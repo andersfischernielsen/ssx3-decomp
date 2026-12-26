@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::anim::with_sequence;
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_MOTION, read_spin_control, with_natural_air_control, with_spin_control,
     with_wipeout_control,
@@ -100,8 +101,6 @@ const ANGVEL_CONST: u32 = 0x004f_f120;
 /// The model's pose array pointer; a pose is 0x20 bytes: the position quad, the rotation quad.
 #[cfg(test)]
 const MODEL_POSES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
-/// An animation sequence's scale (`+0x90`).
-const SEQ_SCALE: u32 = 0x90;
 /// The animation layer the cruise and natural-air exits ask about, the layer the wipeout asks
 /// about and the animation entries they compare with.
 const LAYER_CRUISE: u32 = 1;
@@ -168,10 +167,6 @@ fn rd(c: &mut Cpu, base: u32, off: u32) -> u32 {
     c.lw(base.wrapping_add(off)) as u32
 }
 
-fn wr(c: &mut Cpu, base: u32, off: u32, v: u32) {
-    c.sw(base.wrapping_add(off), v as u64);
-}
-
 fn fl(x: f32) -> FpuF32 {
     FpuF32::from_f32(x)
 }
@@ -185,8 +180,9 @@ fn rdf(c: &mut Cpu, base: u32, off: u32) -> FpuF32 {
     FpuF32(rd(c, base, off))
 }
 
-fn wrf(c: &mut Cpu, base: u32, off: u32, v: FpuF32) {
-    wr(c, base, off, v.0);
+/// A sequence's `TimeScale`.
+fn set_seq_scale(c: &mut Cpu, seq: u32, v: FpuF32) {
+    with_sequence(c, seq, |s| s.time_scale = v.to_f32());
 }
 
 /// A `.lit4` constant or global float at `gp - off`.
@@ -288,7 +284,7 @@ fn exit_fade(c: &mut Cpu, this: u32, rider_at: u32, blend: u32) -> R<()> {
     let rider = rd(c, this, rider_at);
     let anim = rider_anim(c, rider);
     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER_CRUISE])?;
-    wrf(c, seq, SEQ_SCALE, FpuF32::ONE);
+    set_seq_scale(c, seq, FpuF32::ONE);
     Ok(())
 }
 
@@ -517,7 +513,7 @@ pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let s = (attrib * k4 + FpuF32::ONE) * scale_b.max(scale_a) * k5;
     let anim = rider_anim(c, rider);
     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER_WIPEOUT])?;
-    wrf(c, seq, SEQ_SCALE, s);
+    set_seq_scale(c, seq, s);
     with_spin_control(c, this, |s| s.air_adj_state = 1);
     Ok(())
 }

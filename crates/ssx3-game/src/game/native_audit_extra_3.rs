@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{read_anim, with_anim};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_anger_fx, read_board_spark_fx, read_dynamic_spray_fx,
@@ -70,10 +71,6 @@ fn gp_wr(c: &mut Cpu, off: i32, v: u32) {
 
 fn vec_at(c: &mut Cpu, a: u32) -> Vec4 {
     Vec4::from_bits(c.bus.read128(a))
-}
-
-fn put_vec(c: &mut Cpu, a: u32, v: Vec4) {
-    c.bus.write128(a, v.to_bits());
 }
 
 /// Copy `N` bytes (the loads precede the stores, as with the old `ldl`/`ldr` pairs).
@@ -183,9 +180,8 @@ pub fn transition_alloc_data(c: &mut Cpu) -> u32 {
 
 // --- Animation controller. -----------------------------------------------------------------------
 
-/// The controller's table of sequence lists (`+0x50`, 8 bytes per layer) and its per-layer
-/// current animation ids (`+4 * layer`, `NO_ANIM` for an empty layer).
-const ANIM_LAYERS: u32 = 0x50;
+/// The controller's six sequencers (8 bytes per layer) and its per-layer current animation ids
+/// (`NO_ANIM` for an empty layer).
 const ANIM_LAYER_COUNT: u32 = 6;
 const NO_ANIM: u32 = 0x1b6;
 /// The two quadwords copied to `+0x30` and `+0x40` by the reset.
@@ -193,7 +189,18 @@ const ANIM_DEFAULTS: u32 = 0x004f_f230;
 
 /// The sequence list of `layer` (8 bytes per layer from the table at `this + 0x50`).
 fn layer_list(c: &mut Cpu, this: u32, layer: u32) -> u32 {
-    rd32(c, this.wrapping_add(ANIM_LAYERS)).wrapping_add(layer << 3)
+    read_anim(c, this, |a| a.sequencer).wrapping_add(layer << 3)
+}
+
+/// `current_anim_id[layer] = id`; the words after the six (`is_flipped`, `frame_rate_factor`) are
+/// what an out-of-range layer lands on.
+fn set_layer_anim(c: &mut Cpu, this: u32, layer: u32, id: u32) {
+    match layer {
+        0..=5 => with_anim(c, this, |a| a.current_anim_id[layer as usize] = id as i32),
+        6 => with_anim(c, this, |a| a.is_flipped = id as i32),
+        7 => with_anim(c, this, |a| a.frame_rate_factor = f32::from_bits(id)),
+        _ => wr32(c, this.wrapping_add(layer << 2), id),
+    }
 }
 
 /// `AnimSequence* AnimController_GetLayerSequence(AnimController* this, int layer)` (0x311b20):
@@ -210,15 +217,16 @@ pub fn anim_reset(c: &mut Cpu, this: u32) -> R<()> {
     for layer in 0..ANIM_LAYER_COUNT {
         let list = layer_list(c, this, layer);
         gcall(c, SEQ_LIST_CLEAR, [list])?;
-        wr32(c, this.wrapping_add(4 * layer), NO_ANIM);
+        set_layer_anim(c, this, layer, NO_ANIM);
     }
-    wr32(c, this.wrapping_add(0x18), 0);
-    wr32(c, this.wrapping_add(0x1c), FpuF32::ONE.0);
-    c.sd(this.wrapping_add(0x20), u64::MAX);
-    let first = vec_at(c, ANIM_DEFAULTS);
-    put_vec(c, this.wrapping_add(0x30), first);
-    let second = vec_at(c, ANIM_DEFAULTS.wrapping_add(0x10));
-    put_vec(c, this.wrapping_add(0x40), second);
+    let first = vec_at(c, ANIM_DEFAULTS).to_f32s();
+    let second = vec_at(c, ANIM_DEFAULTS.wrapping_add(0x10)).to_f32s();
+    with_anim(c, this, |a| {
+        a.is_flipped = 0;
+        a.frame_rate_factor = FpuF32::ONE.to_f32();
+        a.graft_mask = u64::MAX;
+        a.orientation_offset = [first, second];
+    });
     Ok(())
 }
 
@@ -231,7 +239,7 @@ pub fn anim_fade_out_layer(c: &mut Cpu, this: u32, layer: u32, fade: FpuF32) -> 
     let list = layer_list(c, this, layer);
     c.f[12] = fade.0;
     gcall(c, SEQ_LIST_FADE_OUT_ALL, [list])?;
-    wr32(c, this.wrapping_add(layer << 2), NO_ANIM);
+    set_layer_anim(c, this, layer, NO_ANIM);
     Ok(())
 }
 

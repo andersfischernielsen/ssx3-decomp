@@ -40,6 +40,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{with_anim, with_sequence};
 use ssx3_game_base::race::rider_handler::{
     UBER_GRIND_CONTROL, read_board_press_control, read_railslide_control, read_wipeout_control,
     with_board_press_control, with_railslide_control, with_reset_control, with_uber_grind_control,
@@ -130,11 +131,6 @@ const HANDPLANT_RIDER: u32 = 0x14;
 const SPIN_PHASE: u32 = 0x4;
 const SPIN_RIDER: u32 = 0x58;
 
-/// The model fields: the board press side (`+0x18`) and the two flip quads (`+0x30`, `+0x40`).
-const MODEL_PRESS_SIDE: u32 = 0x18;
-const MODEL_FLIP_QUAD_A: u32 = 0x30;
-const MODEL_FLIP_QUAD_B: u32 = 0x40;
-
 /// The tumble animation arms of `SelectTumbleAnim`, indexed by `anim - 0x148`: the animation
 /// when the sub-state's mode is not 1, and when it is.
 const TUMBLE_ANIMS: [(u32, u32); 34] = [
@@ -196,10 +192,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A float of the `.lit4` pool at `gp + off`.
@@ -338,7 +330,7 @@ pub fn rider_reset_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + RESET_RIDER);
     let model = model_of(c, rider);
     let sequence = gcall(c, ANIM_GET_LAYER_SEQUENCE, [model, 2])?;
-    wr32(c, sequence + 0x90, 0);
+    with_sequence(c, sequence, |s| s.time_scale = 0.0);
     if gcall(c, RESET_IS_LOCAL_PLAYER, [this])? == 0 {
         return Ok(());
     }
@@ -431,10 +423,9 @@ pub fn rider_board_press_sub_flip_stance(c: &mut Cpu, this: u32) -> R<()> {
         };
         let angle = angle * HALF;
         let model = model_of(c, rider);
-        for i in 0..4 {
-            let w = rd32(c, FLIP_QUAD + 4 * i);
-            wr32(c, model + MODEL_FLIP_QUAD_A + 4 * i, w);
-        }
+        let quad: [f32; 4] =
+            std::array::from_fn(|i| f32::from_bits(rd32(c, FLIP_QUAD + 4 * i as u32)));
+        with_anim(c, model, |a| a.orientation_offset[0] = quad);
         c.f[12] = angle.0;
         gcall(c, MATH_SIN_COS, [buf + 0x10, buf + 0x14])?;
         let sin = rdf(c, buf + 0x10);
@@ -443,12 +434,10 @@ pub fn rider_board_press_sub_flip_stance(c: &mut Cpu, this: u32) -> R<()> {
         let k1 = rdf(c, FLIP_SCALE + 4);
         let k2 = rdf(c, FLIP_SCALE + 8);
         let (x, y, z) = (sin * k0, sin * k1, sin * k2);
-        wrf(c, model + MODEL_FLIP_QUAD_B, x);
-        wrf(c, model + MODEL_FLIP_QUAD_B + 4, y);
-        wrf(c, model + MODEL_FLIP_QUAD_B + 8, z);
-        wrf(c, model + MODEL_FLIP_QUAD_B + 12, cos);
+        let rotation = [x, y, z, cos].map(|v| f32::from_bits(v.0));
+        with_anim(c, model, |a| a.orientation_offset[1] = rotation);
         let model = model_of(c, rider);
-        wr32(c, model + MODEL_PRESS_SIDE, side);
+        with_anim(c, model, |a| a.is_flipped = side as i32);
         with_rider(c, rider, |x| {
             match x.railslide_mode {
                 1 => x.railslide_mode = 2,
@@ -542,7 +531,7 @@ pub fn rider_board_press_sub_cancel(c: &mut Cpu, this: u32) -> R<()> {
 
 /// `void RiderBoardPressSub_SettleSlew(self)` (0x1313a8): the rider's steering (`+0x280`) picks
 /// the slew output: below -0.5 it is -1 with the speed scaled by the left constant, above 0.5 it
-/// is 1 with the right constant, else 0 with the centre one.
+/// is 1 with the right constant, else 0 with the centre one. The constants are per 60 Hz frame.
 pub fn rider_board_press_sub_settle_slew(c: &mut Cpu, this: u32) {
     let rider = rd32(c, this + PRESS_RIDER);
     let (steer, speed) = read_rider(c, rider, |x| {
@@ -558,7 +547,7 @@ pub fn rider_board_press_sub_settle_slew(c: &mut Cpu, this: u32) {
     } else {
         (0, lit(c, LIT_SLEW_CENTRE))
     };
-    let value = speed * k;
+    let value = speed * ssx3_game_base::tick::step_from_frame60(c, k);
     with_rider(c, rider, |x| {
         x.slewed[12].target = f32::from_bits(side);
         x.slewed[12].rate = value.to_f32();
@@ -1563,6 +1552,29 @@ mod tests {
             args(c, &[SELF]);
         }
     );
+
+    /// Typed only: the lean's slew step is 0.025 per 60 Hz frame on either side and back.
+    #[test]
+    fn rider_board_press_sub_settle_slew_follows_the_rate() {
+        for steer in [-1.0f32, 0.0, 1.0] {
+            for hz in [60u32, 120, 240] {
+                let mut c = crate::difftest::fresh();
+                world(&mut c, &mut Rng(1), PRESS_RIDER);
+                ssx3_game_base::tick::set_for_test(&mut c, hz);
+                for off in [LIT_SLEW_LEFT, LIT_SLEW_RIGHT, LIT_SLEW_CENTRE] {
+                    put32(&mut c, GAME_GP.wrapping_add(off as u32), 0.025f32.to_bits());
+                }
+                with_rider(&mut c, RIDER, |x| {
+                    x.slewed[12].cur = steer;
+                    x.time_scale = 1.0;
+                });
+                rider_board_press_sub_settle_slew(&mut c, SELF);
+                let step = read_rider(&mut c, RIDER, |x| x.slewed[12].rate);
+                let expected = 0.025 * 60.0 / hz as f32;
+                assert!((step - expected).abs() < 1e-8, "{steer} at {hz} Hz: {step}");
+            }
+        }
+    }
 
     // Branches: steering below -0.5, above 0.5 and in between (also exactly +-0.5 and edge
     // floats), with random constants.

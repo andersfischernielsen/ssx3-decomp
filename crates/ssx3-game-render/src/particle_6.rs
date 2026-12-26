@@ -431,6 +431,12 @@ fn sample_coords(width_bits: u32, height_bits: u32, u: FpuF32, v: FpuF32) -> Coo
     }
 }
 
+/// One byte of a texture's pixels. A sample past the texture's end reads whatever lies there,
+/// which can be a typed object's bytes (a channel-cache node): read it through a peek.
+fn texel_byte(c: &mut Cpu, at: u32) -> u32 {
+    c.peek_span(at, 1, |c| c.bus.read8(at)) as u32
+}
+
 /// PSMT8 texel lookup: swizzled byte index then CSM1 CLUT entry.
 fn texel_psmt8(c: &mut Cpu, x: i32, y: i32, width: u32, pixels: u32, tex: u32) -> u32 {
     let x = x as u32;
@@ -451,7 +457,7 @@ fn texel_psmt8(c: &mut Cpu, x: i32, y: i32, width: u32, pixels: u32, tex: u32) -
         .wrapping_shl(5)
         .wrapping_add(x8.wrapping_add(a3.wrapping_shl(2)));
     let byte_addr = pixels.wrapping_add(sra(v1, 3));
-    let idx = c.bus.read8(byte_addr) as u32;
+    let idx = texel_byte(c, byte_addr);
     let swapped = ((idx & 8) << 1) | (idx & 7) | ((idx & 0x10) >> 1) | (idx & 0xe0);
     let clut = c.bus.read32(tex.wrapping_add(TEX_CLUT));
     c.bus.read32(swapped.wrapping_shl(2).wrapping_add(clut))
@@ -479,7 +485,7 @@ fn texel_psmt4(c: &mut Cpu, x: i32, y: i32, width: u32, pixels: u32, tex: u32) -
     let v1 = v1_mid.wrapping_shl(5).wrapping_add(a2.wrapping_add(t0));
     let byte_addr = pixels.wrapping_add(sra(v1, 3));
     let high = (v1 & 4) != 0;
-    let byte = c.bus.read8(byte_addr) as u32;
+    let byte = texel_byte(c, byte_addr);
     let nibble = if high { byte >> 4 } else { byte & 0xf };
     let clut = c.bus.read32(tex.wrapping_add(TEX_CLUT));
     c.bus.read32(nibble.wrapping_shl(2).wrapping_add(clut))

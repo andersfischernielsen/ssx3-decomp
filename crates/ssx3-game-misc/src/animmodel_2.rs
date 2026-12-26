@@ -2,8 +2,14 @@
 //! `RiderModel_Setup` (0x0030dbd0, DevvyDont: `cAnimModel_compile`), the rider model
 //! post-load compile.
 //!
-//! The model, its parts array, the per-part bone tables and the shared graphics object stay in
-//! guest RAM at their real layouts (named offsets below). Every call into code that is still
+//! The model (`cAnimModel`), its parts, each part's LOD refs and the part index are the typed
+//! values of `ssx3_game_base::anim_model` (read and changed through `read_model`/`with_model`,
+//! `read_record`/`with_record`, `set_part_slot`); the per-bone arrays are the typed arrays of
+//! `ssx3_game_animation::animmodel`. The parts array is released before the raw record copy of
+//! the shrink and before `qsort`; the model's texture file words are lent to `SetShapeBanks`.
+//! A part, ref or part-index slot past its array halts with a message. The per-part bone
+//! tables and the shared graphics object stay in guest RAM at their real layouts (named
+//! offsets below). Every call into code that is still
 //! register-level goes through `gcall` by address with whole 64-bit lanes (the graphics manager's
 //! two vtable slots are read as gcc 2.9x `{ short delta; short; u32 fn }` entries and the adjusted
 //! `this` is passed). The stack scratch the old frame handed to callees (the name word at
@@ -32,9 +38,52 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{
     BoneChannelIndex, BoneMatrix, set_skel_bone, set_skel_matrix,
 };
+use ssx3_game_base::anim_model::{
+    LodRef, ModelPart, read_model, read_record, set_part_slot, with_model, with_record,
+};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
+
+/// Read a field of part `i` of the parts array (halts when the array or the part is missing).
+macro_rules! part {
+    ($c:expr, $parts:expr, $i:expr, $f:expr) => {
+        match read_record::<ModelPart, _>($c, $parts, $i, $f) {
+            Some(v) => v,
+            None => return halt($c, "RiderModel_Setup: part past the parts array"),
+        }
+    };
+}
+
+/// Change part `i` of the parts array (halts when the array or the part is missing).
+macro_rules! part_mut {
+    ($c:expr, $parts:expr, $i:expr, $f:expr) => {
+        match with_record::<ModelPart, _>($c, $parts, $i, $f) {
+            Some(v) => v,
+            None => return halt($c, "RiderModel_Setup: part past the parts array"),
+        }
+    };
+}
+
+/// Read a field of LOD ref `i` of a slot's refs array (halts when it is missing).
+macro_rules! lref {
+    ($c:expr, $refs:expr, $i:expr, $f:expr) => {
+        match read_record::<LodRef, _>($c, $refs, $i, $f) {
+            Some(v) => v,
+            None => return halt($c, "RiderModel_Setup: LOD ref past its array"),
+        }
+    };
+}
+
+/// Change LOD ref `i` of a slot's refs array (halts when it is missing).
+macro_rules! lref_mut {
+    ($c:expr, $refs:expr, $i:expr, $f:expr) => {
+        match with_record::<LodRef, _>($c, $refs, $i, $f) {
+            Some(v) => v,
+            None => return halt($c, "RiderModel_Setup: LOD ref past its array"),
+        }
+    };
+}
 
 // --- Guest functions still called by address. --------------------------------------------------
 
@@ -81,49 +130,13 @@ const TAG_TEXTURE_REFS: u32 = 0x0048_9d40;
 const ALLOC_FLAGS_BLENDED: u32 = 0x2000_0000;
 const ALLOC_FLAGS_PART_BONE_OFFSET: u32 = 0x100;
 
-/// `cAnimModel` fields.
-const MODEL_MAX_PARTS: u32 = 0x00;
-const MODEL_NUM_LOD_REFS: u32 = 0x04;
-const MODEL_NUM_PARTS: u32 = 0x08;
-const MODEL_PARTS: u32 = 0x0c;
-const MODEL_NUM_BONES: u32 = 0x10;
-const MODEL_MAX_PART_INDEX: u32 = 0x14;
-const MODEL_ALLOW_VARIANCE: u32 = 0x18;
-const MODEL_PART_INDEX: u32 = 0x1c;
-const MODEL_BONE_CHANNEL_INDEX: u32 = 0x20;
-const MODEL_LOCAL_POS: u32 = 0x24;
-const MODEL_LOCAL_ROT: u32 = 0x28;
-const MODEL_BONES: u32 = 0x2c;
+/// `cAnimModel` fields the code hands to a callee or reads through the typed arrays' helpers.
 const MODEL_SKEL_MATRICES: u32 = 0x30;
 const MODEL_SKEL_MATRICES_SCALED: u32 = 0x34;
-const MODEL_INV_DEFAULT: u32 = 0x38;
-const MODEL_MORPH_CHANNELS: u32 = 0x3c;
-const MODEL_LOD_INFO: u32 = 0x40;
-const MODEL_NUM_TEXTURE_FILES: u32 = 0x60;
 const MODEL_TEXTURE_FILES: u32 = 0x64;
-const MODEL_NUM_TEXTURE_REFS: u32 = 0x12c;
-const MODEL_TEXTURE_REFS: u32 = 0x130;
-const MODEL_MASK: u32 = 0x150;
-const MODEL_ANIM_MIN_MASK: u32 = 0x158;
 
-/// `sAnimModelPart` (0x58 bytes).
-const PART_ID: u32 = 0x00;
-const PART_FIRST_BONE: u32 = 0x04;
-const PART_MORPH_OFFSET: u32 = 0x08;
-const PART_MORPH_INDEX: u32 = 0x0c;
-const PART_MASK: u32 = 0x10;
-const PART_LOD_REFS: u32 = 0x1c;
-const PART_BONE_NAMES: u32 = 0x38;
-const PART_NUM_BONES: u32 = 0x44;
-const PART_NUM_MORPH_TARGS: u32 = 0x4c;
+/// `sAnimModelPart` size.
 const PART_STRIDE: u32 = 0x58;
-
-/// `sAnimModelLodRef` (0x10) / `sAnimModelLodInfo` (8).
-const REF_PART: u32 = 0x0;
-const REF_DATA: u32 = 0x4;
-const REF_BLEND_COUNT: u32 = 0x8;
-const REF_BLEND_TABLE: u32 = 0xc;
-const LOD_INFO_TABLE: u32 = 0x4;
 
 /// `tMdfBone` (0x50): parent id at +0x12, channel flags at +0x14, offset/rotation quads.
 const NODE_PARENT: u32 = 0x12;
@@ -136,10 +149,6 @@ const NODE_STRIDE: u32 = 0x50;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 /// Run `f` in a scratch frame of `bytes` bytes below `sp`, leaving it lowered on unwind like
@@ -278,15 +287,19 @@ fn normalize_inv_matrix(c: &mut Cpu, m: u32) {
     }
 }
 
-fn morph_weights(c: &mut Cpu, this: u32, part: u32) -> u32 {
-    let mi = c.lw(part.wrapping_add(PART_MORPH_INDEX)) as i64;
-    if mi < 0 {
+/// The part's morph weights pointer: none (0) below a morph index of 0.
+fn morph_weights(c: &mut Cpu, this: u32, morph_index: i32, morph_offset: i32) -> u32 {
+    if morph_index < 0 {
         0
     } else {
-        let off = c.lw(part.wrapping_add(PART_MORPH_OFFSET)) as u32;
-        let channels = rd32(c, this.wrapping_add(MODEL_MORPH_CHANNELS));
-        channels.wrapping_add(off.wrapping_shl(2))
+        let channels = read_model(c, this, |m| m.morph_channels);
+        channels.wrapping_add((morph_offset as u32).wrapping_shl(2))
     }
+}
+
+/// The model's texture file `i` (`None` past its list).
+fn texture_file(c: &mut Cpu, this: u32, i: u32) -> Option<u32> {
+    read_model(c, this, |m| m.texture_files.get(i as usize).copied())
 }
 
 /// The identity matrix source (`MATRIX_SRC`, 16 words).
@@ -294,14 +307,18 @@ fn matrix_words(c: &mut Cpu) -> BoneMatrix {
     std::array::from_fn(|k| c.bus.read32(MATRIX_SRC.wrapping_add(4 * k as u32)))
 }
 
+/// Halt with `msg`: a typed array of the model is missing or too short.
+fn halt(c: &mut Cpu, msg: &str) -> R<()> {
+    (c.hooks.fatal)(c, 0x0030_dbd0, msg);
+    Ok(())
+}
+
 /// A bone matrix or skeleton array is missing or too short: halt.
 fn skeleton_missing(c: &mut Cpu) -> R<()> {
-    (c.hooks.fatal)(
+    halt(
         c,
-        0x0030_dbd0,
         "RiderModel_Setup: skeleton array missing or bone past its block",
-    );
-    Ok(())
+    )
 }
 
 // --- RiderModel_Setup (0x0030dbd0). ------------------------------------------------------------
@@ -311,31 +328,30 @@ fn skeleton_missing(c: &mut Cpu) -> R<()> {
 pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<()> {
     let this = this_full as u32;
     framed(c, 0x31c0, |c, frame| {
-        c.sw(
-            this.wrapping_add(MODEL_ALLOW_VARIANCE),
-            allow_variance as u64,
-        );
+        with_model(c, this, |m| m.allow_variance = allow_variance as i32);
         let out_count = frame.wrapping_add(0x30f0);
         let slots = frame.wrapping_add(0x10);
 
         // --- Shrink the part array to its count when count < capacity. -----------------------
         {
-            let count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
-            let cap = c.lw(this.wrapping_add(MODEL_MAX_PARTS)) as i64;
+            let (count, cap, old_parts) =
+                read_model(c, this, |m| (m.num_parts, m.max_parts, m.parts));
             if count < cap {
-                let old_parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-                let size = (count as i32).wrapping_mul(PART_STRIDE as i32) as u32;
+                let size = count.wrapping_mul(PART_STRIDE as i32) as u32;
                 let new_parts = gcall(c, OPERATOR_NEW_NAMED, [size, TAG_MODEL_REFS, 0, 0])?;
-                let cnt = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
-                c.sw(this.wrapping_add(MODEL_PARTS), new_parts as u64);
+                let cnt = read_model(c, this, |m| m.num_parts);
+                with_model(c, this, |m| m.parts = new_parts);
                 if cnt > 0 {
+                    // The records move as raw bytes: the old array is written back and dropped.
+                    if old_parts != 0 {
+                        c.release_object(old_parts);
+                    }
                     let mut i: u32 = 0;
                     let mut offset: u32 = 0;
                     loop {
-                        let nparts = rd32(c, this.wrapping_add(MODEL_PARTS));
                         let next_i = i.wrapping_add(1);
                         let mut src = old_parts.wrapping_add(offset);
-                        let mut dst = nparts.wrapping_add(offset);
+                        let mut dst = new_parts.wrapping_add(offset);
                         let end = src.wrapping_add(0x40);
                         loop {
                             let a = c.bus.read64(src);
@@ -358,9 +374,8 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                         c.bus.write64(dst, a);
                         c.bus.write64(dst.wrapping_add(8), b);
                         c.bus.write64(dst.wrapping_add(0x10), d);
-                        let new_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
-                        let more = (sx(next_i) as i64) < new_count;
-                        if more {
+                        let new_count = read_model(c, this, |m| m.num_parts);
+                        if (next_i as i32) < new_count {
                             i = next_i;
                             offset = i.wrapping_mul(PART_STRIDE);
                         } else {
@@ -368,8 +383,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                         }
                     }
                 }
-                let final_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as u32;
-                c.sw(this.wrapping_add(MODEL_MAX_PARTS), final_count as u64);
+                with_model(c, this, |m| m.max_parts = m.num_parts);
                 if old_parts != 0 {
                     gcall(c, MEM_FREE, [old_parts])?;
                 }
@@ -379,29 +393,24 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         // --- Sort parts, size the index tables, assign bone/morph ranges. ---------------------
         c.sw(frame.wrapping_add(0x30f4), 0);
         let mut morph_sum: u64 = 0;
-        let qsort_parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-        let qsort_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as u32;
+        let (qsort_parts, qsort_count) = read_model(c, this, |m| (m.parts, m.num_parts));
+        // The sort moves whole records through the pointer.
+        c.release_object(qsort_parts);
         gcall(
             c,
             QSORT,
             [
                 qsort_parts,
-                qsort_count,
+                qsort_count as u32,
                 PART_STRIDE,
                 RIDER_MODEL_COMPARE_INT,
             ],
         )?;
-        let count_after_sort = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
-        let parts_after_sort = rd32(c, this.wrapping_add(MODEL_PARTS));
-        let last_ptr = parts_after_sort
-            .wrapping_add((count_after_sort as i32).wrapping_mul(PART_STRIDE as i32) as u32)
-            .wrapping_sub(PART_STRIDE);
-        let max_part_index = rd32(c, last_ptr);
-        c.sw(
-            this.wrapping_add(MODEL_MAX_PART_INDEX),
-            max_part_index as u64,
-        );
-        let first_size = max_part_index.wrapping_add(1).wrapping_shl(2);
+        let (count_after_sort, parts_after_sort) = read_model(c, this, |m| (m.num_parts, m.parts));
+        let last = (count_after_sort as u32).wrapping_sub(1);
+        let max_part_index = part!(c, parts_after_sort, last, |p| p.id);
+        with_model(c, this, |m| m.max_part_index = max_part_index);
+        let first_size = (max_part_index as u32).wrapping_add(1).wrapping_shl(2);
         let tbl = gcall(
             c,
             OPERATOR_NEW_NAMED,
@@ -412,68 +421,64 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                 0,
             ],
         )?;
-        let first_set_size = rd32(c, this.wrapping_add(MODEL_MAX_PART_INDEX))
+        let first_set_size = (read_model(c, this, |m| m.max_part_index) as u32)
             .wrapping_add(1)
             .wrapping_shl(2);
         gcall(c, MEM_SET, [tbl, u32::MAX, first_set_size, 0])?;
-        let second_max = rd32(c, this.wrapping_add(MODEL_MAX_PART_INDEX));
+        let second_max = read_model(c, this, |m| m.max_part_index) as u32;
         let second_size = second_max.wrapping_add(1).wrapping_shl(2);
         let part_index = gcall(
             c,
             OPERATOR_NEW_NAMED,
             [second_size, TAG_PART_MODEL_OFFSET, 0, 0],
         )?;
-        c.sw(this.wrapping_add(MODEL_PART_INDEX), part_index as u64);
-        let third_size = rd32(c, this.wrapping_add(MODEL_MAX_PART_INDEX))
+        with_model(c, this, |m| m.part_index = part_index);
+        let third_size = (read_model(c, this, |m| m.max_part_index) as u32)
             .wrapping_add(1)
             .wrapping_shl(2);
         gcall(c, MEM_SET, [part_index, u32::MAX, third_size, 0])?;
 
-        let part_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+        let part_count = read_model(c, this, |m| m.num_parts);
         if part_count > 0 {
             let mut sorted_index: u32 = 0;
-            let mut part_off: u32 = 0;
             let mut morph_index: u32 = 0;
             loop {
-                let parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-                let part = parts.wrapping_add(part_off);
+                let parts = read_model(c, this, |m| m.parts);
                 let bit_off = c.lw(frame.wrapping_add(0x30f4));
                 let t4 = c.lw(frame.wrapping_add(0x30f4));
-                let num_bones = c.lw(part.wrapping_add(PART_NUM_BONES));
+                let (part_id, num_bones, nm) = part!(c, parts, sorted_index, |p| (
+                    p.id,
+                    p.num_bones,
+                    p.num_morph_targs
+                ));
                 let v1 =
                     sx(((0x40u32).wrapping_sub(bit_off as u32)).wrapping_sub(num_bones as u32));
                 let v0 = sx((0x40u32).wrapping_sub(num_bones as u32));
                 let mut mask = u64::MAX << ((v1 as u32) & 63);
                 mask >>= (v0 as u32) & 63;
                 mask <<= (t4 as u32) & 63;
-                c.sd(part.wrapping_add(PART_MASK), mask);
-                c.sw(part.wrapping_add(PART_FIRST_BONE), t4);
-                c.sw(part.wrapping_add(PART_MORPH_OFFSET), morph_sum);
-                let part_id = rd32(c, part.wrapping_add(PART_ID));
+                let morph_offset = morph_sum as u32 as i32;
+                let new_morph_index = if nm <= 0 { -1 } else { morph_index as i32 };
+                part_mut!(c, parts, sorted_index, |p| {
+                    p.mask = mask;
+                    p.first_bone = t4 as u32 as i32;
+                    p.morph_offset = morph_offset;
+                    p.morph_index = new_morph_index;
+                });
                 let off_now = c.lw(frame.wrapping_add(0x30f4));
-                c.sw(tbl.wrapping_add(part_id.wrapping_shl(2)), off_now);
+                c.sw(tbl.wrapping_add((part_id as u32).wrapping_shl(2)), off_now);
                 let next_off = sx((off_now as u32).wrapping_add(num_bones as u32));
                 c.sw(frame.wrapping_add(0x30f4), next_off as u64);
-                let parts_now = rd32(c, this.wrapping_add(MODEL_PARTS));
-                let part_now = parts_now.wrapping_add(part_off);
-                let id_now = rd32(c, part_now.wrapping_add(PART_ID));
-                c.sw(
-                    part_index.wrapping_add(id_now.wrapping_shl(2)),
-                    sorted_index as u64,
-                );
-                let nm = c.lw(part_now.wrapping_add(PART_NUM_MORPH_TARGS));
-                let no_morph = (nm as i64) <= 0;
+                if !set_part_slot(c, part_index, part_id as u32, sorted_index as i32) {
+                    return halt(c, "RiderModel_Setup: part number past the part index");
+                }
                 morph_sum = sx((morph_sum as u32).wrapping_add(nm as u32));
-                if no_morph {
-                    c.sw(part_now.wrapping_add(PART_MORPH_INDEX), 0xffff_ffff);
-                } else {
-                    c.sw(part_now.wrapping_add(PART_MORPH_INDEX), morph_index as u64);
+                if nm > 0 {
                     morph_index = morph_index.wrapping_add(1);
                 }
                 sorted_index = sorted_index.wrapping_add(1);
-                part_off = part_off.wrapping_add(PART_STRIDE);
-                let cnt = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
-                if (sx(sorted_index) as i64) < cnt {
+                let cnt = read_model(c, this, |m| m.num_parts);
+                if (sorted_index as i32) < cnt {
                     continue;
                 } else {
                     break;
@@ -482,7 +487,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         }
 
         // --- Total mask at +0x150 (and the morphology bit in each part mask). ----------------
-        c.sd(this.wrapping_add(MODEL_MASK), 0);
+        with_model(c, this, |m| m.mask = 0);
         let total_bits_lw = c.lw(frame.wrapping_add(0x30f4));
         let shifted6 = sx((total_bits_lw as u32).wrapping_shl(6));
         let minus1 = sx((total_bits_lw as u32).wrapping_sub(1));
@@ -491,30 +496,25 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         let s2 = (total_bits_lw as u32).wrapping_shl(5);
         let s3 = (total_bits_lw as u32).wrapping_shl(4);
         let s4 = (total_bits_lw as u32).wrapping_shl(2);
-        let mask_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+        let mask_count = read_model(c, this, |m| m.num_parts);
         if mask_count > 0 {
             let mut a3: u32 = 0;
-            let mut part_off: u32 = 0;
             loop {
-                let parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-                let part = parts.wrapping_add(part_off);
-                let nm = c.lw(part.wrapping_add(PART_NUM_MORPH_TARGS));
-                if nm != 0 {
-                    let mi = c.lw(part.wrapping_add(PART_MORPH_INDEX));
-                    let old_mask = c.ld(part.wrapping_add(PART_MASK));
-                    let total = c.lw(frame.wrapping_add(0x30f4)) as u32;
-                    let shift = total.wrapping_add(mi as u32) & 63;
-                    c.sd(part.wrapping_add(PART_MASK), old_mask | (1u64 << shift));
-                }
-                let common_parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-                let part_common = common_parts.wrapping_add(part_off);
+                let parts = read_model(c, this, |m| m.parts);
+                let total = c.lw(frame.wrapping_add(0x30f4)) as u32;
+                let part_mask = part_mut!(c, parts, a3, |p| {
+                    if p.num_morph_targs != 0 {
+                        let shift = total.wrapping_add(p.morph_index as u32) & 63;
+                        p.mask |= 1u64 << shift;
+                    }
+                    p.mask
+                });
                 a3 = a3.wrapping_add(1);
-                let acc =
-                    c.ld(this.wrapping_add(MODEL_MASK)) | c.ld(part_common.wrapping_add(PART_MASK));
-                let cnt = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
-                part_off = part_off.wrapping_add(PART_STRIDE);
-                c.sd(this.wrapping_add(MODEL_MASK), acc);
-                if (sx(a3) as i64) < cnt {
+                let cnt = with_model(c, this, |m| {
+                    m.mask |= part_mask;
+                    m.num_parts
+                });
+                if (a3 as i32) < cnt {
                     continue;
                 } else {
                     break;
@@ -523,26 +523,25 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         }
 
         // --- Allocate and initialise the matrix/bone arrays. ---------------------------------
-        c.sd(this.wrapping_add(MODEL_ANIM_MIN_MASK), 0);
-        c.sw(this.wrapping_add(MODEL_NUM_BONES), total_bits_lw);
         let size_matrices = c.lw(frame.wrapping_add(0x3118));
+        with_model(c, this, |m| {
+            m.anim_min_parts_mask = 0;
+            m.num_bones = total_bits_lw as u32 as i32;
+        });
         let skel = gcall(
             c,
             OPERATOR_NEW_NAMED,
             [size_matrices as u32, TAG_SKEL_MATRICES, 0, 0],
         )?;
-        c.sw(this.wrapping_add(MODEL_SKEL_MATRICES), skel as u64);
+        with_model(c, this, |m| m.skel_matrices = skel);
         let skel_scaled = gcall(
             c,
             OPERATOR_NEW_NAMED,
             [size_matrices as u32, TAG_SKEL_MATRICES, 0, 0],
         )?;
-        c.sw(
-            this.wrapping_add(MODEL_SKEL_MATRICES_SCALED),
-            skel_scaled as u64,
-        );
+        with_model(c, this, |m| m.skel_matrices_scaled = skel_scaled);
         let bones = gcall(c, OPERATOR_NEW_NAMED, [s2, TAG_SKEL_POSES, 0, 0])?;
-        c.sw(this.wrapping_add(MODEL_BONES), bones as u64);
+        with_model(c, this, |m| m.bones = bones);
         let total_bits_loop = c.lw(frame.wrapping_add(0x30f4)) as i64;
         if total_bits_loop > 0 {
             let mut i: u32 = 0;
@@ -575,49 +574,38 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         }
 
         let local_pos = gcall(c, OPERATOR_NEW_NAMED, [s3, TAG_BONE_OFFSET, 0, 0])?;
-        c.sw(this.wrapping_add(MODEL_LOCAL_POS), local_pos as u64);
+        with_model(c, this, |m| m.local_pos = local_pos);
         let local_rot = gcall(c, OPERATOR_NEW_NAMED, [s3, TAG_BONE_QUATERNION, 0, 0])?;
-        c.sw(this.wrapping_add(MODEL_LOCAL_ROT), local_rot as u64);
+        with_model(c, this, |m| m.local_rot = local_rot);
         let bone_channel = gcall(c, OPERATOR_NEW_NAMED, [s4, TAG_BONE_CHANNEL_OFFSET, 0, 0])?;
-        c.sw(
-            this.wrapping_add(MODEL_BONE_CHANNEL_INDEX),
-            bone_channel as u64,
-        );
+        with_model(c, this, |m| m.bone_channel_index = bone_channel);
 
         // --- Per-bone channel offsets from the bone records' flag bits. ----------------------
-        let channel_part_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+        let channel_part_count = read_model(c, this, |m| m.num_parts);
         if channel_part_count > 0 {
             let mut part_idx: u32 = 0;
-            let mut part_off: u32 = 0;
             let mut t1: u32 = 0;
             loop {
                 let next_idx = part_idx.wrapping_add(1);
-                let parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-                let part = parts.wrapping_add(part_off);
-                let num_bones = c.lw(part.wrapping_add(PART_NUM_BONES)) as i64;
-                let bone_names = rd32(c, part.wrapping_add(PART_BONE_NAMES));
+                let parts = read_model(c, this, |m| m.parts);
+                let (num_bones, bone_names, first_bone) = part!(c, parts, part_idx, |p| (
+                    p.num_bones,
+                    p.bone_names,
+                    p.first_bone as u32
+                ));
                 if num_bones > 0 {
-                    let part_idx_off = part_idx.wrapping_mul(PART_STRIDE);
                     let mut flags_ptr = bone_names.wrapping_add(NODE_FLAGS);
                     let mut j: u32 = 0;
                     loop {
-                        let parts2 = rd32(c, this.wrapping_add(MODEL_PARTS));
                         let a2 = t1.wrapping_add(3);
-                        let part2 = parts2.wrapping_add(part_idx_off);
-                        let first_bone = rd32(c, part2.wrapping_add(PART_FIRST_BONE));
                         let idx = first_bone.wrapping_add(j);
                         j = j.wrapping_add(1);
-                        let more_bone = (sx(j) as i64) < num_bones;
+                        let more_bone = (j as i32) < num_bones;
                         let stored = c
                             .array::<BoneChannelIndex>(bone_channel)
                             .map(|a| a.set(idx, t1));
                         if stored != Some(true) {
-                            (c.hooks.fatal)(
-                                c,
-                                0x0030_dbd0,
-                                "RiderModel_Setup: bone channel offset past its block",
-                            );
-                            return Ok(());
+                            return halt(c, "RiderModel_Setup: bone channel offset past its block");
                         }
                         let flags = c.lhu(flags_ptr) as u32;
                         flags_ptr = flags_ptr.wrapping_add(NODE_STRIDE);
@@ -636,9 +624,8 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                     }
                 }
                 part_idx = next_idx;
-                part_off = part_idx.wrapping_mul(PART_STRIDE);
-                let cnt = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
-                if (sx(part_idx) as i64) < cnt {
+                let cnt = read_model(c, this, |m| m.num_parts);
+                if (part_idx as i32) < cnt {
                     continue;
                 } else {
                     break;
@@ -649,52 +636,57 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         if morph_sum != 0 {
             let size = (morph_sum as u32).wrapping_shl(2);
             let morph = gcall(c, OPERATOR_NEW_NAMED, [size, TAG_MORPH_CHANNELS, 0, 0])?;
-            c.sw(this.wrapping_add(MODEL_MORPH_CHANNELS), morph as u64);
+            with_model(c, this, |m| m.morph_channels = morph);
         }
 
         // --- Register shape banks and look up their texture names. --------------------------
+        // Loading a texture copies its palette in 0x400-byte steps, past the end of the block it
+        // lies in: the old body's parts array (with the masks above) can be the next block, so
+        // its bytes are current from here on, as they were for the old body.
+        let parts = read_model(c, this, |m| m.parts);
+        c.sync_object(parts);
         let gp = c.g[GP][0] as u32;
         let gfx = rd32(c, gp.wrapping_add(GP_GFX));
-        let num_tex_files_lw = c.lw(this.wrapping_add(MODEL_NUM_TEXTURE_FILES));
-        if (num_tex_files_lw as i64) > 0 {
+        let num_tex_files = read_model(c, this, |m| m.num_texture_files);
+        if num_tex_files > 0 {
             let files_ptr = this.wrapping_add(MODEL_TEXTURE_FILES);
-            gcall(
-                c,
-                SET_SHAPE_BANKS,
-                [gfx, num_tex_files_lw as u32, files_ptr],
-            )?;
-            let allow_now = c.lw(this.wrapping_add(MODEL_ALLOW_VARIANCE));
+            // The callee reads the model's texture file words through the pointer.
+            c.lend_span(files_ptr, 4 * 50, |c| {
+                gcall(c, SET_SHAPE_BANKS, [gfx, num_tex_files as u32, files_ptr])
+            })?;
+            let allow_now = read_model(c, this, |m| m.allow_variance);
             if allow_now != 0 {
-                let tex_files = c.lw(this.wrapping_add(MODEL_NUM_TEXTURE_FILES));
-                if (tex_files as i64) > 0 {
+                let tex_files = read_model(c, this, |m| m.num_texture_files);
+                if tex_files > 0 {
                     let mut bank_idx: u32 = 0;
-                    let mut bank_off: u32 = 0;
                     loop {
                         let next_bank = bank_idx.wrapping_add(1);
-                        let slot_addr = files_ptr.wrapping_add(bank_off);
-                        let bank_ptr = rd32(c, slot_addr);
+                        let Some(bank_ptr) = texture_file(c, this, bank_idx) else {
+                            return halt(c, "RiderModel_Setup: texture file past the model's list");
+                        };
                         let entry_count = c.lw(bank_ptr.wrapping_add(8)) as i64;
                         let mut j: u32 = 0;
                         if entry_count > 0 {
-                            let s3 = slot_addr;
-                            let mut bank = rd32(c, s3);
                             loop {
                                 let idx = j;
                                 j = j.wrapping_add(1);
+                                let Some(bank) = texture_file(c, this, bank_idx) else {
+                                    return halt(
+                                        c,
+                                        "RiderModel_Setup: texture file past the model's list",
+                                    );
+                                };
                                 gcall(c, SHPS_GET_ENTRY_NAME, [bank, idx, frame])?;
                                 gcall(c, GET_TEXTURE_BY_NAME, [gfx, frame])?;
                                 if (sx(j) as i64) < entry_count {
-                                    bank = rd32(c, s3);
                                     continue;
                                 } else {
                                     break;
                                 }
                             }
                         }
-                        let files_now = c.lw(this.wrapping_add(MODEL_NUM_TEXTURE_FILES)) as i64;
-                        let more_bank = (sx(next_bank) as i64) < files_now;
-                        bank_off = next_bank.wrapping_shl(2);
-                        if more_bank {
+                        let files_now = read_model(c, this, |m| m.num_texture_files);
+                        if (next_bank as i32) < files_now {
                             bank_idx = next_bank;
                             continue;
                         } else {
@@ -712,24 +704,24 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         loop {
             gcall(c, FREE_BLENDED_MATRIX_HISTORY, [gfx])?;
             let channel = lod.wrapping_add(1);
-            let pcount = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+            let li = lod as usize;
+            let pcount = read_model(c, this, |m| m.num_parts);
             if pcount > 0 {
-                let lod8 = lod.wrapping_shl(3);
                 let mut s0: u32 = 0;
-                let mut allow = c.lw(this.wrapping_add(MODEL_ALLOW_VARIANCE));
+                let mut allow = read_model(c, this, |m| m.allow_variance);
                 loop {
                     let next_part = s0.wrapping_add(1);
-                    let mut count_after: i64 = 0;
-                    let _ = count_after;
+                    let count_after: i32;
                     if allow == 0 {
-                        let parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-                        let part_base = parts.wrapping_add(s0.wrapping_mul(PART_STRIDE));
-                        let refs =
-                            rd32(c, part_base.wrapping_add(lod8).wrapping_add(PART_LOD_REFS));
-                        let part_ptr = rd32(c, refs.wrapping_add(REF_PART));
-                        let data_ptr = rd32(c, refs.wrapping_add(REF_DATA));
+                        let parts = read_model(c, this, |m| m.parts);
+                        let (refs, mi, mo) = part!(c, parts, s0, |p| (
+                            p.lods[li].refs,
+                            p.morph_index,
+                            p.morph_offset
+                        ));
+                        let (part_ptr, data_ptr) = lref!(c, refs, 0, |r| (r.part, r.data));
                         if part_ptr != 0 {
-                            let weights = morph_weights(c, this, part_base);
+                            let weights = morph_weights(c, this, mi, mo);
                             let vt = rd32(c, gfx.wrapping_add(GFX_VTABLE));
                             let delta = c.lh(vt.wrapping_add(VT_RESOLVE_CHAR_MODEL)) as i32 as u32;
                             let func = rd32(c, vt.wrapping_add(VT_RESOLVE_CHAR_MODEL + 4));
@@ -740,26 +732,24 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                                 [this_arg, part_ptr, data_ptr, tbl, out_count, slots, weights],
                             )?;
                         }
-                        count_after = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+                        count_after = read_model(c, this, |m| m.num_parts);
                     } else {
-                        let refs_count = c.lw(this.wrapping_add(MODEL_NUM_LOD_REFS)) as i64;
+                        let refs_count = read_model(c, this, |m| m.num_lod_refs);
                         if refs_count <= 0 {
-                            count_after = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+                            count_after = read_model(c, this, |m| m.num_parts);
                         } else {
-                            let part_off = s0.wrapping_mul(PART_STRIDE);
                             let mut variant: u32 = 0;
                             loop {
-                                let parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-                                let part_base = parts.wrapping_add(part_off);
-                                let refs = rd32(
-                                    c,
-                                    part_base.wrapping_add(lod8).wrapping_add(PART_LOD_REFS),
-                                );
-                                let ref_ptr = refs.wrapping_add(variant.wrapping_shl(4));
-                                let part_ptr = rd32(c, ref_ptr.wrapping_add(REF_PART));
-                                let data_ptr = rd32(c, ref_ptr.wrapping_add(REF_DATA));
+                                let parts = read_model(c, this, |m| m.parts);
+                                let (refs, mi, mo) = part!(c, parts, s0, |p| (
+                                    p.lods[li].refs,
+                                    p.morph_index,
+                                    p.morph_offset
+                                ));
+                                let (part_ptr, data_ptr) =
+                                    lref!(c, refs, variant, |r| (r.part, r.data));
                                 if part_ptr != 0 {
-                                    let weights = morph_weights(c, this, part_base);
+                                    let weights = morph_weights(c, this, mi, mo);
                                     let vt = rd32(c, gfx.wrapping_add(GFX_VTABLE));
                                     let delta =
                                         c.lh(vt.wrapping_add(VT_RESOLVE_CHAR_MODEL)) as i32 as u32;
@@ -774,7 +764,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                                         ],
                                     )?;
                                     let n = c.lw(out_count) as u32;
-                                    c.sw(ref_ptr.wrapping_add(REF_BLEND_COUNT), n as u64);
+                                    lref_mut!(c, refs, variant, |r| r.blend_entries = n as i32);
                                     if n != 0 {
                                         let size = n.wrapping_mul(0xc);
                                         let table = gcall(
@@ -787,40 +777,36 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                                                 0,
                                             ],
                                         )?;
-                                        c.sw(ref_ptr.wrapping_add(REF_BLEND_TABLE), table as u64);
+                                        lref_mut!(c, refs, variant, |r| r.blend_table = table);
                                         let size2 = n.wrapping_mul(0xc);
                                         gcall(c, MEM_COPY, [table, slots, size2, 0])?;
                                         c.sw(out_count, 0);
                                     }
                                 }
                                 variant = variant.wrapping_add(1);
-                                let rc = c.lw(this.wrapping_add(MODEL_NUM_LOD_REFS)) as i64;
-                                if (sx(variant) as i64) < rc {
+                                let rc = read_model(c, this, |m| m.num_lod_refs);
+                                if (variant as i32) < rc {
                                     continue;
                                 } else {
-                                    count_after = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+                                    count_after = read_model(c, this, |m| m.num_parts);
                                     break;
                                 }
                             }
                         }
                     }
-                    if (sx(next_part) as i64) < count_after {
+                    if (next_part as i32) < count_after {
                         s0 = next_part;
-                        allow = c.lw(this.wrapping_add(MODEL_ALLOW_VARIANCE));
+                        allow = read_model(c, this, |m| m.allow_variance);
                         continue;
                     } else {
                         break;
                     }
                 }
             }
-            let allow_end = c.lw(this.wrapping_add(MODEL_ALLOW_VARIANCE));
+            let allow_end = read_model(c, this, |m| m.allow_variance);
             if allow_end == 0 {
                 let n = c.lw(out_count) as u32;
-                let lod8 = lod.wrapping_shl(3);
-                c.sw(
-                    this.wrapping_add(MODEL_LOD_INFO).wrapping_add(lod8),
-                    n as u64,
-                );
+                with_model(c, this, |m| m.lod_info[li][0] = n);
                 if n != 0 {
                     let size = n.wrapping_mul(0xc);
                     let table = gcall(
@@ -828,11 +814,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                         OPERATOR_NEW_NAMED,
                         [size, TAG_BLENDED_MATRIX_TABLE, ALLOC_FLAGS_BLENDED, 0],
                     )?;
-                    c.sw(
-                        this.wrapping_add(MODEL_LOD_INFO + LOD_INFO_TABLE)
-                            .wrapping_add(lod8),
-                        table as u64,
-                    );
+                    with_model(c, this, |m| m.lod_info[li][1] = table);
                     let size2 = n.wrapping_mul(0xc);
                     gcall(c, MEM_COPY, [table, slots, size2, 0])?;
                     c.sw(out_count, 0);
@@ -857,21 +839,18 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             OPERATOR_NEW_NAMED,
             [inv_size, TAG_INV_DEFAULT_MATS, 0, 0],
         )?;
-        c.sw(this.wrapping_add(MODEL_INV_DEFAULT), inv_default as u64);
+        with_model(c, this, |m| m.inv_default_matrices = inv_default);
 
         // --- Compose the rest-pose matrices. -------------------------------------------------
-        let rest_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+        let rest_count = read_model(c, this, |m| m.num_parts);
         if rest_count > 0 {
             let mut part_idx: u32 = 0;
-            let mut part_off: u32 = 0;
             loop {
-                let parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-                let part = parts.wrapping_add(part_off);
-                let num_bones = c.lw(part.wrapping_add(PART_NUM_BONES)) as i64;
+                let parts = read_model(c, this, |m| m.parts);
+                let (num_bones, bone_names) =
+                    part!(c, parts, part_idx, |p| (p.num_bones, p.bone_names));
                 let next_part = part_idx.wrapping_add(1);
                 if num_bones > 0 {
-                    let bone_names = rd32(c, part.wrapping_add(PART_BONE_NAMES));
-                    let part_idx_off = part_idx.wrapping_mul(PART_STRIDE);
                     let mut j: u32 = 0;
                     let mut node = bone_names;
                     loop {
@@ -879,15 +858,10 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                         let quat = read_vec(c, node.wrapping_add(NODE_QUAT));
                         let local = quat_pos_to_matrix(pos, quat);
                         let parent_id = c.lh(node.wrapping_add(NODE_PARENT)) as i64;
-                        let parts_now = rd32(c, this.wrapping_add(MODEL_PARTS));
-                        let first_bone = rd32(
-                            c,
-                            parts_now
-                                .wrapping_add(part_idx_off)
-                                .wrapping_add(PART_FIRST_BONE),
-                        );
+                        let parts_now = read_model(c, this, |m| m.parts);
+                        let first_bone = part!(c, parts_now, part_idx, |p| p.first_bone as u32);
                         let k = first_bone.wrapping_add(j);
-                        let inv_ptr = rd32(c, this.wrapping_add(MODEL_INV_DEFAULT));
+                        let inv_ptr = read_model(c, this, |m| m.inv_default_matrices);
                         if parent_id < 0 {
                             let dst = inv_ptr.wrapping_add(k.wrapping_shl(6));
                             write_vec(c, dst, local[0]);
@@ -912,12 +886,9 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                         }
                         j = j.wrapping_add(1);
                         node = node.wrapping_add(NODE_STRIDE);
-                        let parts_after = rd32(c, this.wrapping_add(MODEL_PARTS));
-                        let cnt_bones = c.lw(parts_after
-                            .wrapping_add(part_idx_off)
-                            .wrapping_add(PART_NUM_BONES))
-                            as i64;
-                        if (sx(j) as i64) < cnt_bones {
+                        let parts_after = read_model(c, this, |m| m.parts);
+                        let cnt_bones = part!(c, parts_after, part_idx, |p| p.num_bones);
+                        if (j as i32) < cnt_bones {
                             continue;
                         } else {
                             break;
@@ -925,9 +896,8 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                     }
                 }
                 part_idx = next_part;
-                part_off = part_idx.wrapping_mul(PART_STRIDE);
-                let cnt = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
-                if (sx(part_idx) as i64) < cnt {
+                let cnt = read_model(c, this, |m| m.num_parts);
+                if (part_idx as i32) < cnt {
                     continue;
                 } else {
                     break;
@@ -940,7 +910,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         if norm_count > 0 {
             let mut i: u32 = 0;
             loop {
-                let inv_ptr = rd32(c, this.wrapping_add(MODEL_INV_DEFAULT));
+                let inv_ptr = read_model(c, this, |m| m.inv_default_matrices);
                 normalize_inv_matrix(c, inv_ptr.wrapping_add(i.wrapping_shl(6)));
                 i = i.wrapping_add(1);
                 let tb = c.lw(frame.wrapping_add(0x30f4)) as i64;
@@ -953,57 +923,46 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         }
 
         // --- Per-bank shadow/vertex compile through the graphics vtable. --------------------
-        let mut a1_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
-        let mut allow_banks = c.lw(this.wrapping_add(MODEL_ALLOW_VARIANCE));
+        let mut a1_count = read_model(c, this, |m| m.num_parts);
+        let mut allow_banks = read_model(c, this, |m| m.allow_variance);
         let mut bank: u32 = 0;
         loop {
             let next_bank = bank.wrapping_add(1);
+            let bi = bank as usize;
             if a1_count > 0 {
                 let mut part_idx: u32 = 0;
                 loop {
                     let next_part = part_idx.wrapping_add(1);
                     if allow_banks == 0 {
-                        let part_off = part_idx.wrapping_mul(PART_STRIDE);
-                        let parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-                        let part_base = parts.wrapping_add(part_off);
-                        let bank_off = bank.wrapping_shl(3);
-                        let refs = rd32(
-                            c,
-                            part_base.wrapping_add(bank_off).wrapping_add(PART_LOD_REFS),
-                        );
-                        let part_ptr = rd32(c, refs.wrapping_add(REF_PART));
+                        let parts = read_model(c, this, |m| m.parts);
+                        let refs = part!(c, parts, part_idx, |p| p.lods[bi].refs);
+                        let part_ptr = lref!(c, refs, 0, |r| r.part);
                         if part_ptr != 0 {
                             let vt = rd32(c, gfx.wrapping_add(GFX_VTABLE));
                             let delta =
                                 c.lh(vt.wrapping_add(VT_INIT_CHAR_MODEL_PART)) as i32 as u32;
                             let func = rd32(c, vt.wrapping_add(VT_INIT_CHAR_MODEL_PART + 4));
                             let this_arg = gfx.wrapping_add(delta);
-                            let info = this.wrapping_add(MODEL_LOD_INFO).wrapping_add(bank_off);
-                            let num = rd32(c, info);
-                            let table = rd32(c, info.wrapping_add(LOD_INFO_TABLE));
+                            let (num, table) =
+                                read_model(c, this, |m| (m.lod_info[bi][0], m.lod_info[bi][1]));
                             gcall(c, func, [this_arg, part_ptr, num, table, 0])?;
                         }
-                        a1_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+                        a1_count = read_model(c, this, |m| m.num_parts);
                     } else {
-                        let refs_count = c.lw(this.wrapping_add(MODEL_NUM_LOD_REFS)) as i64;
+                        let refs_count = read_model(c, this, |m| m.num_lod_refs);
                         if refs_count <= 0 {
-                            a1_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+                            a1_count = read_model(c, this, |m| m.num_parts);
                         } else {
-                            let part_off = part_idx.wrapping_mul(PART_STRIDE);
-                            let bank_off = bank.wrapping_shl(3);
                             let mut variant: u32 = 0;
                             loop {
-                                let parts = rd32(c, this.wrapping_add(MODEL_PARTS));
-                                let part_base = parts.wrapping_add(part_off);
-                                let refs = rd32(
-                                    c,
-                                    part_base.wrapping_add(bank_off).wrapping_add(PART_LOD_REFS),
-                                );
-                                let ref_ptr = refs.wrapping_add(variant.wrapping_shl(4));
-                                let part_ptr = rd32(c, ref_ptr.wrapping_add(REF_PART));
+                                let parts = read_model(c, this, |m| m.parts);
+                                let refs = part!(c, parts, part_idx, |p| p.lods[bi].refs);
+                                let (part_ptr, num, table) = lref!(c, refs, variant, |r| (
+                                    r.part,
+                                    r.blend_entries as u32,
+                                    r.blend_table
+                                ));
                                 if part_ptr != 0 {
-                                    let table = rd32(c, ref_ptr.wrapping_add(REF_BLEND_TABLE));
-                                    let num = rd32(c, ref_ptr.wrapping_add(REF_BLEND_COUNT));
                                     let vt = rd32(c, gfx.wrapping_add(GFX_VTABLE));
                                     let delta = c.lh(vt.wrapping_add(VT_INIT_CHAR_MODEL_PART))
                                         as i32
@@ -1014,18 +973,18 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                                     gcall(c, func, [this_arg, part_ptr, num, table, 0])?;
                                 }
                                 variant = variant.wrapping_add(1);
-                                let rc = c.lw(this.wrapping_add(MODEL_NUM_LOD_REFS)) as i64;
-                                if (sx(variant) as i64) < rc {
+                                let rc = read_model(c, this, |m| m.num_lod_refs);
+                                if (variant as i32) < rc {
                                     continue;
                                 } else {
-                                    a1_count = c.lw(this.wrapping_add(MODEL_NUM_PARTS)) as i64;
+                                    a1_count = read_model(c, this, |m| m.num_parts);
                                     break;
                                 }
                             }
                         }
                     }
-                    allow_banks = c.lw(this.wrapping_add(MODEL_ALLOW_VARIANCE));
-                    if (sx(next_part) as i64) < a1_count {
+                    allow_banks = read_model(c, this, |m| m.allow_variance);
+                    if (next_part as i32) < a1_count {
                         part_idx = next_part;
                         continue;
                     } else {
@@ -1044,21 +1003,20 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         // --- Copy the texture-ref table when variance is off. --------------------------------
         if allow_banks == 0 {
             let count_lw = c.lw(gfx.wrapping_add(GFX_NUM_TEXTURE_REFS));
-            wr32(
-                c,
-                this.wrapping_add(MODEL_NUM_TEXTURE_REFS),
-                count_lw as u32,
-            );
+            with_model(c, this, |m| m.num_texture_refs = count_lw as u32 as i32);
             let size = (count_lw as i32).wrapping_mul(0xc) as u32;
             let refs = gcall(c, OPERATOR_NEW_NAMED, [size, TAG_TEXTURE_REFS, 0, 0])?;
-            c.sw(this.wrapping_add(MODEL_TEXTURE_REFS), refs as u64);
-            let n = c.lw(this.wrapping_add(MODEL_NUM_TEXTURE_REFS)) as i64;
+            let n = with_model(c, this, |m| {
+                m.texture_refs = refs;
+                m.num_texture_refs
+            });
             if n > 0 {
                 let mut src = gfx.wrapping_add(GFX_TEXTURE_REFS);
                 let mut off: u32 = 0;
                 let mut idx: u32 = 0;
                 loop {
-                    let dst_base = rd32(c, this.wrapping_add(MODEL_TEXTURE_REFS));
+                    let (dst_base, count_now) =
+                        read_model(c, this, |m| (m.texture_refs, m.num_texture_refs));
                     let dst = dst_base.wrapping_add(off);
                     idx = idx.wrapping_add(1);
                     let v = crate::guest::Addr(src).read_u64_unaligned(c);
@@ -1066,9 +1024,8 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                     crate::guest::Addr(dst).write_u64_unaligned(c, v);
                     off = off.wrapping_add(0xc);
                     c.sw(dst.wrapping_add(8), third);
-                    let count_now = c.lw(this.wrapping_add(MODEL_NUM_TEXTURE_REFS)) as i64;
                     src = src.wrapping_add(0xc);
-                    if (sx(idx) as i64) < count_now {
+                    if (idx as i32) < count_now {
                         continue;
                     } else {
                         break;
@@ -1122,6 +1079,20 @@ mod tests {
     const MESH_DATA: u32 = FX + 0xb100;
     const HEAP: u32 = FX + 0x1_0000;
     const JOURNAL: u32 = FX + 0x3_0000;
+
+    /// The model and part offsets the fixture writes raw.
+    const MODEL_MAX_PARTS: u32 = 0x00;
+    const MODEL_NUM_LOD_REFS: u32 = 0x04;
+    const MODEL_NUM_PARTS: u32 = 0x08;
+    const MODEL_PARTS: u32 = 0x0c;
+    const MODEL_NUM_TEXTURE_FILES: u32 = 0x60;
+    const PART_ID: u32 = 0x00;
+    const PART_LOD_REFS: u32 = 0x1c;
+    const PART_BONE_NAMES: u32 = 0x38;
+    const PART_NUM_BONES: u32 = 0x44;
+    const PART_NUM_MORPH_TARGS: u32 = 0x4c;
+    const REF_PART: u32 = 0x0;
+    const REF_DATA: u32 = 0x4;
 
     const CTRL_HEAP: u32 = CTRL;
     const CTRL_ZERO_TBL: u32 = CTRL + 4;
@@ -1199,7 +1170,11 @@ mod tests {
                     c.bus.write32(CTRL_HEAP, next);
                     if matches!(
                         a1,
-                        TAG_BONE_CHANNEL_OFFSET | TAG_SKEL_MATRICES | TAG_SKEL_POSES
+                        TAG_BONE_CHANNEL_OFFSET
+                            | TAG_SKEL_MATRICES
+                            | TAG_SKEL_POSES
+                            | TAG_MODEL_REFS
+                            | TAG_PART_MODEL_OFFSET
                     ) {
                         c.note_block(p, step);
                     }
@@ -1311,18 +1286,11 @@ mod tests {
             put32(c, a, 0);
         }
 
-        let count: u32 = match (seed / 4) % 5 {
-            0 => 0,
-            1 => 1,
-            2 => 2,
-            3 => 3,
-            _ => 4,
-        };
+        // The part count is at least one: the old body reads the last part's id for the
+        // highest part number, which no model without parts has.
+        let count: u32 = 1 + (seed / 4) % 4;
         let delta = (seed / 20) % 3;
         let cap = count + delta;
-        let shrink = cap > count;
-        let parts_is_null = count == 0 && shrink && ((seed / 60) % 2 == 0);
-        let zero_tbl = count == 0 && ((seed / 60) % 4 == 3);
         let allow: u32 = match seed % 4 {
             0 => 0,
             1 => 1,
@@ -1387,7 +1355,8 @@ mod tests {
             acc += nbs[pi as usize];
         }
 
-        let parts_ptr = if parts_is_null { 0 } else { PARTS };
+        let parts_ptr = PARTS;
+        c.note_block(PARTS, cap * PART_STRIDE);
         put32(c, MODEL + MODEL_MAX_PARTS, cap);
         put32(c, MODEL + MODEL_NUM_LOD_REFS, num_lod_refs);
         put32(c, MODEL + MODEL_NUM_PARTS, count);
@@ -1421,6 +1390,7 @@ mod tests {
             for lod in 0..4u32 {
                 let table = LOD_TABLES + (i * 4 + lod) * 0x40;
                 put32(c, e + PART_LOD_REFS + 8 * lod, table);
+                c.note_block(table, 0x40);
                 let cap_refs = num_lod_refs.max(1);
                 for j in 0..cap_refs {
                     let part_field = if r.next_u32() % 3 == 0 { 0 } else { MESH_PART };
@@ -1468,7 +1438,7 @@ mod tests {
         put32(c, VTABLE + VT_INIT_CHAR_MODEL_PART + 4, FAKE + 0x10);
 
         put32(c, CTRL_HEAP, HEAP);
-        put32(c, CTRL_ZERO_TBL, zero_tbl as u32);
+        put32(c, CTRL_ZERO_TBL, 0);
         put32(c, CTRL_V109, 0);
         put32(c, CTRL_JOURNAL, JOURNAL);
 
@@ -1477,8 +1447,7 @@ mod tests {
         r
     }
 
-    /// `RiderModel_Setup`. Branches reached: shrink path (count < capacity, positive and zero
-    /// count, old parts null/non-null, chunk copy 0x58) and no-shrink (count >= capacity);
+    /// `RiderModel_Setup`. Branches reached: shrink path (count < capacity, chunk copy 0x58) and no-shrink (count >= capacity);
     /// qsort over empty/small arrays; part mask shifts for 0..3 bones, morph offsets/counters
     /// (zero and non-zero NumMorphTargs, morphology bit in part and total masks); all array
     /// allocations (including zero-size and the null PartBoneOffset table); bone-channel

@@ -223,21 +223,25 @@ pub fn rider_is_control_mode3(c: &mut Cpu, rider: u32) -> bool {
 /// the first 64-bit word and set it in the second word when it was set in the first.
 pub fn flags64_move_to_second(c: &mut Cpu, f: u32, bit: u32) {
     let mask = 1u64 << (bit & 63);
-    let first = c.ld(f);
-    let second = c.ld(f.wrapping_add(8));
-    c.sd(f, first & !mask);
-    c.sd(f.wrapping_add(8), second | (mask & first));
+    // The flags can be a typed object's (a sequence's events): the pair is lent for the change.
+    c.lend_span(f, 0x10, |c| {
+        let first = c.ld(f);
+        let second = c.ld(f.wrapping_add(8));
+        c.sd(f, first & !mask);
+        c.sd(f.wrapping_add(8), second | (mask & first));
+    })
 }
 
 /// `bool Flags64_Test(Flags64* f, int bit)` (0x1446a0): bit `bit` (masked to 0..63) of the first
-/// word.
+/// word (read through a window: the flags can be a typed sequence's events).
 pub fn flags64_test(c: &mut Cpu, f: u32, bit: u32) -> bool {
-    c.ld(f) & (1u64 << (bit & 63)) != 0
+    c.peek_span(f, 8, |c| c.ld(f)) & (1u64 << (bit & 63)) != 0
 }
 
 /// `bool Flags64_TestSecond(Flags64* f, int bit)` (0x1446b8): the same on the second word.
 pub fn flags64_test_second(c: &mut Cpu, f: u32, bit: u32) -> bool {
-    c.ld(f.wrapping_add(8)) & (1u64 << (bit & 63)) != 0
+    let second = f.wrapping_add(8);
+    c.peek_span(second, 8, |c| c.ld(second)) & (1u64 << (bit & 63)) != 0
 }
 
 // --- RiderGroundState_ComputeBoostAccel. -------------------------------------------------------

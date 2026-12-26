@@ -42,6 +42,8 @@ const FIELD_OVERFLOW_MSG: &str =
     "UStr_vsprintf: a number field would overflow the old 128-unit field buffer";
 const ASCII_FORMAT_MSG: &str =
     "UStr_SprintfAsciiFmt: the format does not fit the old 0x400-unit buffer";
+const TOO_FEW_ARGS_MSG: &str = "UStr_sprintf: more conversions than arguments";
+const STORE_COUNT_MSG: &str = "UStr_sprintf: %n has no owned meaning";
 
 /// Halt the machine with a message (`Hooks::fatal`).
 fn halt(c: &mut Cpu, msg: &str) {
@@ -93,11 +95,15 @@ fn read_bytes(c: &mut Cpu, at: u32) -> Vec<u8> {
 /// `regs` (the spilled `a2`/`a3`/`t0`..`t3` words), then 8-byte slots in guest memory from `ap`
 /// (the caller's stack arguments, or a `va_list`). A slot is read as the old body reads it:
 /// `lw` for an integer or a pointer, `ld` for a double.
+///
+/// An owned call ([`WideVa::owned`]) has no stack arguments behind its slots: one conversion too
+/// many, or a `%n`, sets `error`, reads zeros and stores nothing.
 pub struct WideVa<'c, 'r> {
     c: &'c mut Cpu,
     regs: &'r [u64],
-    ap: u32,
+    ap: Option<u32>,
     next: usize,
+    error: Option<&'static str>,
 }
 
 impl<'c, 'r> WideVa<'c, 'r> {
@@ -105,8 +111,20 @@ impl<'c, 'r> WideVa<'c, 'r> {
         Self {
             c,
             regs,
-            ap,
+            ap: Some(ap),
             next: 0,
+            error: None,
+        }
+    }
+
+    /// Only the slots `args`.
+    fn owned(c: &'c mut Cpu, args: &'r [u64]) -> Self {
+        Self {
+            c,
+            regs: args,
+            ap: None,
+            next: 0,
+            error: None,
         }
     }
 
@@ -114,11 +132,15 @@ impl<'c, 'r> WideVa<'c, 'r> {
     fn slot(&mut self) -> u64 {
         let k = self.next;
         self.next += 1;
-        match self.regs.get(k) {
-            Some(&v) => v,
-            None => {
-                let at = self.ap.wrapping_add(8 * (k - self.regs.len()) as u32);
+        match (self.regs.get(k), self.ap) {
+            (Some(&v), _) => v,
+            (None, Some(ap)) => {
+                let at = ap.wrapping_add(8 * (k - self.regs.len()) as u32);
                 self.c.ld(at)
+            }
+            (None, None) => {
+                self.error.get_or_insert(TOO_FEW_ARGS_MSG);
+                0
             }
         }
     }
@@ -145,7 +167,11 @@ impl WideSource for WideVa<'_, '_> {
 
     fn store_count(&mut self, count: u32) {
         let at = self.slot() as u32;
-        self.c.sw(at, count as u64);
+        if self.ap.is_some() {
+            self.c.sw(at, count as u64);
+        } else {
+            self.error.get_or_insert(STORE_COUNT_MSG);
+        }
     }
 }
 
@@ -300,7 +326,7 @@ impl<'a> ArgSource<'a> {
     fn take(&mut self) -> Option<WArg<'a>> {
         let arg = self.args.get(self.next).copied();
         if arg.is_none() {
-            self.fail("UStr_sprintf: more conversions than arguments");
+            self.fail(TOO_FEW_ARGS_MSG);
         }
         self.next += 1;
         arg
@@ -364,7 +390,7 @@ impl WideSource for ArgSource<'_> {
 
     fn store_count(&mut self, _count: u32) {
         let _ = self.take();
-        self.fail("UStr_sprintf: %n has no owned meaning");
+        self.fail(STORE_COUNT_MSG);
     }
 }
 
@@ -410,6 +436,23 @@ pub fn ustr_sprintf_guest_format(c: &mut Cpu, format: u32, args: &[WArg]) -> Vec
         }
         Err(OwnedFault::Args(e)) => {
             halt(c, e);
+            Vec::new()
+        }
+    }
+}
+
+/// [`ustr_sprintf_units`] over guest pointers, for a text of the game's string table: the format
+/// decides whether a string argument is read as bytes (`%S`) or as UTF-16 units (`%s`), as in the
+/// guest's own call. Only the slots `args` are read. A fault (an engine fault, more conversions
+/// than `args`, a `%n`) halts the machine with its message and gives an empty result. A string
+/// without a NUL halts too, but gives the text up to where reading it stopped.
+pub fn ustr_sprintf_guest_args(c: &mut Cpu, format: &[u16], args: &[u64]) -> Vec<u16> {
+    let mut source = WideVa::owned(c, args);
+    let out = format_wide(format, &mut source);
+    match source.error.or(out.fault.map(fault_message)) {
+        None => out.units,
+        Some(msg) => {
+            halt(c, msg);
             Vec::new()
         }
     }
@@ -1373,6 +1416,54 @@ mod tests {
         let mut c = world(&ok, 6);
         ustr_sprintf_ascii_entry(&mut c, DEST, 0, &[], difftest::SP);
         assert_ne!(c.bus.read32(FATAL_FLAG), 0);
+    }
+
+    /// [`ustr_sprintf_guest_args`] picks the string kind by the format, and reads only the slots it
+    /// was given: with pointers at address 0, where a slot too many would be looked up, one
+    /// conversion too many, a `*` without a slot and a `%n` (with and without a slot) halt with the
+    /// argument fault, store nothing and give an empty text.
+    #[test]
+    fn guest_args_read_only_their_slots() {
+        const BYTES: u32 = STRS;
+        const UNITS: u32 = STRS + STR_STRIDE;
+        const COUNT: u32 = DEST;
+        const UNTOUCHED: u32 = 0x5a5a_5a5a;
+        let units = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        let run = |format: &str, args: &[u64]| {
+            let mut c = world(&Case::new(Kind::Vsprintf, "", vec![]), 1);
+            c.hooks.fatal = |c, _, msg| {
+                c.bus
+                    .write32(FATAL_FLAG, if msg == TOO_FEW_ARGS_MSG { 1 } else { 2 });
+            };
+            put8(&mut c, BYTES, b"$12,345");
+            put16(&mut c, UNITS, &units("Name"));
+            c.bus.write32(COUNT, UNTOUCHED);
+            for slot in 0..4 {
+                c.bus.write64(8 * slot, u64::from(COUNT));
+            }
+            c.bus.write32(FATAL_FLAG, 0);
+            let text = ustr_sprintf_guest_args(&mut c, &units(format), args);
+            assert_eq!(c.bus.read32(COUNT), UNTOUCHED, "{format}: stored");
+            (text, c.bus.read32(FATAL_FLAG))
+        };
+        let (bytes, wide) = (u64::from(BYTES), u64::from(UNITS));
+        assert_eq!(run("a %S", &[bytes]), (units("a $12,345"), 0));
+        assert_eq!(run("[%s]", &[wide]), (units("[Name]"), 0));
+        assert_eq!(run("%s %S", &[wide, bytes]), (units("Name $12,345"), 0));
+        assert_eq!(run("%S", &[0]), (units("(null)"), 0));
+        assert_eq!(run("none", &[bytes]), (units("none"), 0));
+        for (format, args) in [
+            ("%S%S", &[bytes][..]),
+            ("%s%s", &[wide]),
+            ("%S %d", &[bytes]),
+            ("%*S", &[bytes]),
+            ("%.*S", &[bytes]),
+            ("%S%n", &[bytes]),
+            ("%S", &[]),
+        ] {
+            assert_eq!(run(format, args), (vec![], 1), "{format}");
+        }
+        assert_eq!(run("%S%n", &[bytes, u64::from(COUNT)]), (vec![], 2));
     }
 
     /// The owned API against the entries, on random cases without `%n`.

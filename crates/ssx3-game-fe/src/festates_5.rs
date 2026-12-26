@@ -29,7 +29,9 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_sys::printf::{Arg as PrintfArg, sprintf_guest_format};
-use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked};
+use ssx3_game_sys::wprintf::{
+    WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked, ustr_sprintf_guest_args,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -973,7 +975,8 @@ value_adapter!(char_equip_update_a, char_equip_update, this = 0);
 /// `cFEStateCharEquip_HandleInput` (0x199a38): in the inventory/preview modes (camera state 1 or
 /// 4) the input object's three axes steer the board: the yaw (`+0xaac`, wrapped into 0..360,
 /// 3 per unit), the pitch (`+0xaa4`, clamped to 0..1) and the height (`+0xaa8`, -1..1), both
-/// by -0.1 per unit. Returns 1 when an axis moved the preview. All arithmetic is the PS2 FPU's.
+/// by -0.1 per unit, all per 60 Hz frame. Returns 1 when an axis moved the preview. All arithmetic
+/// is the PS2 FPU's.
 pub fn char_equip_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     if rd(c, this, ce::EQUIP_MODE) ^ 1 == 0 {
         return Ok(0);
@@ -984,10 +987,12 @@ pub fn char_equip_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     }
     const FULL_TURN: FpuF32 = FpuF32(0x43b4_0000);
     const STEP: FpuF32 = FpuF32(0xbdcc_cccd);
+    let step = ssx3_game_base::tick::step_from_frame60(c, STEP);
     let mut moved = 0u64;
     if vcall(c, input, VTABLE, 0x118, &[])? != 0 {
         vcall(c, input, VTABLE, 0x130, &[])?;
-        let delta = FpuF32(c.f[0]) * FpuF32(0x4040_0000);
+        let turn = ssx3_game_base::tick::step_from_frame60(c, FpuF32(0x4040_0000));
+        let delta = FpuF32(c.f[0]) * turn;
         let mut yaw = FpuF32(c.lw(at(this, ce::CAMERA_YAW)) as u32) + delta;
         c.sw(at(this, ce::CAMERA_YAW), yaw.0 as u64);
         if FULL_TURN.le(yaw) {
@@ -1011,7 +1016,7 @@ pub fn char_equip_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
     }
     if vcall(c, input, VTABLE, 0x108, &[])? != 0 {
         vcall(c, input, VTABLE, 0x120, &[])?;
-        let delta = FpuF32(c.f[0]) * STEP;
+        let delta = FpuF32(c.f[0]) * step;
         let value = FpuF32(c.lw(at(this, ce::BOARD_ROTATION)) as u32) + delta;
         let value = if FpuF32::ZERO.le(value) {
             value.min(FpuF32::ONE)
@@ -1025,7 +1030,7 @@ pub fn char_equip_handle_input(c: &mut Cpu, this: u64, input: u64) -> R<u64> {
         return Ok(moved);
     }
     vcall(c, input, VTABLE, 0x128, &[])?;
-    let delta = FpuF32(c.f[0]) * STEP;
+    let delta = FpuF32(c.f[0]) * step;
     let value = FpuF32(c.lw(at(this, ce::CAMERA_PITCH)) as u32) + delta;
     let minus_one = FpuF32(0xbf80_0000);
     let value = if minus_one.le(value) {
@@ -1476,8 +1481,8 @@ value_adapter!(
 
 /// `cFEStateCharEquip_RequestPreview` (0x19a4e8): `(this, flag)`. Releases the old preview, moves
 /// the current preview texture to the old slot, and for the highlighted row with a file name
-/// starts the countdown (`+0x95c`: 1 for `flag == 0`, else 20) and builds the preview file name
-/// (`format(name, digits, extension)`) in the state's name buffer from the big icon file name.
+/// starts the countdown (`+0x95c`: 1 for `flag == 0`, else 20 frames of 60 Hz) and builds the
+/// preview file name (`format(name, digits, extension)`) in the state's name buffer from the big icon file name.
 /// Returns the old body's `v0`.
 pub fn char_equip_request_preview(c: &mut Cpu, this: u64, flag: u64) -> R<u64> {
     let selection = rd(c, this, ci::SELECTION);
@@ -1502,7 +1507,12 @@ pub fn char_equip_request_preview(c: &mut Cpu, this: u64, flag: u64) -> R<u64> {
     if digits == 0 {
         return Ok(slot);
     }
-    wr(c, this, 0x95c, if flag == 0 { 1 } else { 0x14 });
+    let delay = if flag == 0 {
+        1
+    } else {
+        ssx3_game_base::tick::ticks_from_frames60(c, 20)
+    };
+    wr(c, this, 0x95c, u64::from(delay));
     let library = call(c, BE_GET_INSTANCE, &[])?;
     let buffer = add32(this, 0x960);
     let shop = call(c, BE_GET_INTERFACE, &[library, 9])?;
@@ -3576,11 +3586,10 @@ pub fn reward_list_entry_value(c: &mut Cpu, index: u64) -> R<RewardEntry> {
             let text = reward_locale_text(c, REWARD_MONEY_KEY)?;
             let format = units_at(c, text);
             let cash = call(c, FORMAT_MONEY, &[money])?;
-            let cash = wide_arg(c, cash);
-            return Ok(RewardEntry::Text(fmt_wide(
+            return Ok(RewardEntry::Text(ustr_sprintf_guest_args(
                 c,
                 &format,
-                &[WArg::Wide(cash.as_deref())],
+                &[cash],
             )));
         }
     }
@@ -3680,8 +3689,7 @@ fn reward_cheat_line(c: &mut Cpu, file: u64, count: u64) -> R<RewardEntry> {
     let text = reward_locale_text(c, key)?;
     let format = units_at(c, text);
     let name = call(c, REWARD_TYPE_TEXT, &[file, 8, addi(count, -10)])?;
-    let name = wide_arg(c, name);
-    let inner = fmt_wide(c, &format, &[WArg::Wide(name.as_deref())]);
+    let inner = ustr_sprintf_guest_args(c, &format, &[name]);
     Ok(RewardEntry::Text(reward_padded(c, &inner)))
 }
 
@@ -3693,11 +3701,10 @@ fn reward_trophy_line(c: &mut Cpu, file: u64, kind: i32, bit: u64) -> R<RewardEn
     let text = units_at(c, text);
     let format = reward_padded(c, &text);
     let name = call(c, REWARD_TYPE_TEXT, &[file, kind as u64, bit])?;
-    let name = wide_arg(c, name);
-    Ok(RewardEntry::Text(fmt_wide(
+    Ok(RewardEntry::Text(ustr_sprintf_guest_args(
         c,
         &format,
-        &[WArg::Wide(name.as_deref())],
+        &[name],
     )))
 }
 
@@ -3742,11 +3749,10 @@ fn reward_accessory_line(c: &mut Cpu, new: u64) -> R<RewardEntry> {
     let text = units_at(c, text);
     let format = reward_padded(c, &text);
     let name = rd(c, record, 0x14);
-    let name = wide_arg(c, name);
-    Ok(RewardEntry::Text(fmt_wide(
+    Ok(RewardEntry::Text(ustr_sprintf_guest_args(
         c,
         &format,
-        &[WArg::Wide(name.as_deref())],
+        &[name],
     )))
 }
 
@@ -6971,6 +6977,42 @@ mod tests {
         }
     );
 
+    /// Typed only: a held stick turns and tilts the board as far in the same time at any rate.
+    #[test]
+    fn char_equip_handle_input_follows_the_rate() {
+        const FIELDS: [(u32, f32); 3] = [
+            (ce::CAMERA_YAW, 180.0),
+            (ce::BOARD_ROTATION, 0.5),
+            (ce::CAMERA_PITCH, 0.0),
+        ];
+        const STICK: f32 = 2.0;
+        let moved = |hz: u32| {
+            let mut c = difftest::fresh();
+            setup(&mut c, 0, 0x0019_9a38);
+            // Every axis is held, at `STICK`.
+            c.hooks.miss = |c, _| {
+                (c.g[V0][0], c.f[0]) = (1, STICK.to_bits());
+                c.pc = c.g[RA][0] as u32;
+            };
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            c.bus.write32(THIS + ce::EQUIP_MODE, 0);
+            c.bus.write32(THIS + ce::CAMERA_STATE, 1);
+            for (field, value) in FIELDS {
+                c.bus.write32(THIS + field, value.to_bits());
+            }
+            char_equip_handle_input(&mut c, THIS as u64, INPUT_OBJ as u64).unwrap();
+            FIELDS.map(|(field, value)| f32::from_bits(c.bus.read32(THIS + field)) - value)
+        };
+        let at_60 = moved(60);
+        for (i, delta) in [6.0, -0.2, -0.2].into_iter().enumerate() {
+            assert!((at_60[i] - delta).abs() < 1e-4, "{i}: {}", at_60[i]);
+            for hz in [120u32, 240] {
+                let whole = moved(hz)[i] * hz as f32 / 60.0;
+                assert!((whole - delta).abs() < 1e-4, "{i} at {hz} Hz: {whole}");
+            }
+        }
+    }
+
     // cFEStateCharEquip, part two. Event/kind lists reach every arm of both dispatchers
     // (including values >= 10 and wide words); the item count, the depth, the selection row
     // and top, the item flags (0x20, 4, none), the costs and the budget are drawn from small
@@ -7212,6 +7254,34 @@ mod tests {
         96,
         |c, seed, rng| preview_fixture(c, seed, rng)
     );
+    /// Typed only: the preview waits 20 frames of 60 Hz at any rate, or one tick without the flag.
+    #[test]
+    fn char_equip_request_preview_follows_the_rate() {
+        let delay = |hz: u32, seed: u32, flag: u64| {
+            let mut c = difftest::fresh();
+            let mut rng = setup(&mut c, seed, 0x0019_a4e8);
+            preview_fixture(&mut c, seed, &mut rng);
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            c.bus.write32(THIS + 0x95c, 0x7777);
+            c.bus.write32(UNWIND_AT, u32::MAX);
+            char_equip_request_preview(&mut c, THIS as u64, flag).unwrap();
+            c.flush_objects();
+            c.bus.read32(THIS + 0x95c)
+        };
+        let mut seen = 0;
+        for seed in 0..64 {
+            if delay(60, seed, 1) == 0x7777 {
+                continue;
+            }
+            seen += 1;
+            for hz in [60, 120, 240] {
+                assert_eq!(delay(hz, seed, 1), 20 * hz / 60, "{hz} Hz");
+                assert_eq!(delay(hz, seed, 0), 1, "{hz} Hz");
+            }
+        }
+        assert!(seen > 0);
+    }
+
     boundary_test!(
         char_equip_request_preview_boundary,
         0x0019_a4e8,
@@ -8170,12 +8240,31 @@ mod tests {
         );
     }
 
+    /// The reward list's texts: a string table with both kinds of string argument, `%S` (bytes, as
+    /// in the game's own reward lines) and `%s` (UTF-16 units), the cash as bytes (with a NUL unit
+    /// behind them, for `%s`), and the list's `.rodata` formats.
+    fn reward_formats(c: &mut Cpu) {
+        for (k, text) in ["a%S", "[%s]", "x%Sy"].into_iter().enumerate() {
+            write_wide(c, TEXTS + 0x100 * k as u32, text);
+        }
+        for (at, text) in [
+            (MONEY_TEXT, "$12,345\0\0"),
+            (REWARD_PAD_FORMAT, "      %s"),
+            (REWARD_HEADER_FORMAT, "%s"),
+            (REWARD_EMPTY_FORMAT, ""),
+        ] {
+            for (i, byte) in text.bytes().chain([0]).enumerate() {
+                c.bus.write8(at + i as u32, byte);
+            }
+        }
+    }
+
     // `GetEntryText`: the index walks -1 (the line count, also with high bits), the first lines
-    // (the money line when the interface has cash, then headers and rewards of every type the
-    // answers produce: bit-tested types, type 2, the cheat characters from a count of 11, the
-    // accessories and board graphics with and without a bolt found), and indices past the last
-    // line (the empty text). The interface's platinum word and the category decide the platinum
-    // header. Not reached: a null string table lookup.
+    // (the money line when the interface has cash, then headers and the bit-tested rewards, type 2
+    // among them), and indices past the last line (the empty text). A few seeds ask for the line
+    // of a cheat character (a count of 11), an accessory, a board graphic and a missing bolt. The
+    // interface's platinum word and the category decide the platinum header. Not reached: a null
+    // string table lookup.
     text_boundary_test!(
         reward_list_get_entry_text_boundary,
         0x001f_f7b8,
@@ -8183,8 +8272,9 @@ mod tests {
         reward_list_get_entry_text_a,
         240,
         |c, seed, _rng| {
+            reward_formats(c);
             c.g[A1][0] = OUT as u64;
-            c.g[A2][0] = [
+            let walked = [
                 u64::MAX,
                 0,
                 1,
@@ -8200,6 +8290,15 @@ mod tests {
                 0x1_0000_0003,
                 120,
             ][seed as usize % 14];
+            // The lines the walk misses: the seeds whose fake counts put one at this index.
+            c.g[A2][0] = match seed {
+                7 | 19 | 28 => 19,                         // a cheat character
+                10 | 31 => 16,                             // a cheat character
+                12 | 45 => 18,                             // an accessory
+                4 | 5 => [20, 19][seed as usize - 4],      // a board graphic
+                6 | 27 => [21, 40][(seed == 27) as usize], // no bolt found
+                _ => walked,
+            };
             c.bus
                 .write32(THIS + 0x9c, [0, 3, 7][(seed / 14) as usize % 3]);
         }
@@ -8217,6 +8316,7 @@ mod tests {
         reward_list_show_page_a,
         120,
         |c, seed, _rng| {
+            reward_formats(c);
             c.g[A1][0] = [0, 1, 3, 20, 0x1_0000_0001, 2][seed as usize % 6];
             c.bus
                 .write32(THIS + 0x9c, [0, 5, 9, 10, 15, 30][(seed / 6) as usize % 6]);

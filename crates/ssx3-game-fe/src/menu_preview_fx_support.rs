@@ -10,6 +10,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{read_anim, read_sequence};
 
 mod bolt {
     pub const ATTACHED: u32 = 0;
@@ -32,12 +33,15 @@ mod attached {
 }
 
 mod animation {
+    /// The controller's sequencer block and a sequence's `next` (fixtures write them raw).
+    #[cfg(test)]
     pub const LAYERS: u32 = 0x50;
+    #[cfg(test)]
+    pub const SEQUENCE_NEXT: u32 = 0xc8;
     pub const HANDLERS: u32 = 0x58;
     pub const LAYER_COUNT: u32 = 6;
     pub const LAYER_BYTES: u32 = 8;
     pub const UPDATE_SLOT: u32 = 0x10;
-    pub const SEQUENCE_NEXT: u32 = 0xc8;
 }
 
 const DESTROY_EMITTER: u32 = 0x002f_2218;
@@ -155,15 +159,15 @@ pub(crate) fn anim_controller_update(c: &mut Cpu, this: u64, output: u64, delta:
     let object = this as u32;
     for layer in 0..animation::LAYER_COUNT {
         let offset = layer * animation::LAYER_BYTES;
-        let lists = c.lw(object.wrapping_add(animation::LAYERS)) as u32;
+        let lists = read_anim(c, object, |a| a.sequencer);
         let mut sequence = legacy_call(c, SEQUENCE_GET_AT, &[sx(lists.wrapping_add(offset)), 0])?;
         while sequence != 0 {
             let table = c.lw(object.wrapping_add(animation::HANDLERS)) as u32;
-            let lists = c.lw(object.wrapping_add(animation::LAYERS)) as u32;
+            let lists = read_anim(c, object, |a| a.sequencer);
             let method = table.wrapping_add(animation::UPDATE_SLOT);
             let adjustment = c.lh(method) as u32;
             let target = c.lw(method.wrapping_add(4)) as u32;
-            let next = c.lw((sequence as u32).wrapping_add(animation::SEQUENCE_NEXT));
+            let next = sx(read_sequence(c, sequence as u32, |s| s.next));
             c.f[12] = delta.0;
             legacy_call(
                 c,

@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{read_spin_control, with_spin_control};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
@@ -100,6 +101,7 @@ const SPIN_RIDER: u32 = 0x58;
 /// The body record: the frame table (`+0x24`, 16-byte entries) and the four scale factors
 /// (`+0x140`..`+0x14c`) applied to an entry's lanes.
 const BODY_FRAME_TABLE: u32 = 0x24;
+#[cfg(test)]
 const BODY_SCALE: u32 = 0x140;
 /// The pose: the position quad (`+0`) and the rotation quaternion (`+0x10`).
 const POSE_POS: u32 = 0x0;
@@ -261,10 +263,11 @@ fn apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
             );
             return Ok(());
         };
+        let model_scale = read_model(c, body, |m| m.scale);
         let mut scaled = [FpuF32::ZERO; 4];
         for (i, lane) in scaled.iter_mut().enumerate() {
             let e = FpuF32(entry[i]);
-            let k = rdf(c, body + BODY_SCALE + 4 * i as u32);
+            let k = FpuF32::from_f32(model_scale[i]);
             *lane = e * k;
         }
         let [a, b, cc, d] = read_spin_control(c, this, |s| {

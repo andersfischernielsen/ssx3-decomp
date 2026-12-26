@@ -43,6 +43,8 @@ use ssx3_game_animation::animmodel::{MODEL_LOCAL_POS, MODEL_LOCAL_ROT, set_local
 use ssx3_game_animation::animsequencer::{
     mdf_file_create_model_by_name, mdf_file_ctor, mdf_file_dtor, mdf_file_set_borrowed_data,
 };
+use ssx3_game_base::anim::{read_database, with_anim, with_database};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_render::particle_7::{
     IRRADIANCE_SIZE, IrradianceValue, irradiance_add_camera_relative_light_value,
     irradiance_add_scaled_value, read_irradiance, write_irradiance,
@@ -475,8 +477,10 @@ pub fn rider_preview_setup_model(c: &mut Cpu, this: u64) -> R<u64> {
     call(c, ANIM_CTOR, &[anim])?;
     wr(c, this, P_ANIM, anim);
     wr(c, anim, 0x58, la(0x0046_0000, -0x7ba8) as u64);
-    wr(c, anim, 0x60, 0);
-    wr(c, anim, 0x64, 0);
+    with_anim(c, anim as u32, |a| {
+        a.rider = 0;
+        a.fe_rider = 0;
+    });
     call(c, RIDER_ANIM_SET_ACTOR, &[anim, this])?;
     let anim_now = rd(c, this, P_ANIM);
     call_f12(c, ANIM_PLAY, &[anim_now, 0x1b2, 0], 0xbf80_0000)?;
@@ -556,7 +560,7 @@ pub fn rider_preview_apply_transform(c: &mut Cpu, this: u64) -> R<u64> {
             }
         }
         let model_now = rd(c, this, P_MODEL);
-        let table_b = rd(c, model_now, MODEL_LOCAL_ROT);
+        let table_b = sx(read_model(c, model_now as u32, |m| m.local_rot));
         let model = rd(c, this, P_MODEL);
         with_stack(c, 0x40, |c, buffer| {
             for (i, quad) in quads.into_iter().enumerate() {
@@ -1549,8 +1553,6 @@ const PREVIEW_LIGHT_NAMES: [u32; 10] = [
 ];
 const PREVIEW_LIGHT_NAME_OTHER: u32 = 0x004a_19a0;
 const ROOT_BONE_NAME: u32 = 0x004a_1978;
-/// `RiderModel` field: the bone matrix table (32 bytes a bone, the position quad first).
-const MODEL_BONE_TABLE: u32 = 0x2c;
 /// The graphics manager's `SetLights(lights, count)` slot, its draw state and the draw state's
 /// flag word with the layer in bits 5..9.
 const GFX_SLOT_SET_LIGHTS: u32 = 0x228;
@@ -1605,7 +1607,7 @@ pub fn rider_preview_render(c: &mut Cpu, this: u64) -> R<u64> {
     let model = rd(c, this, P_MODEL);
     let bone = call(c, RIDER_MODEL_FIND_BONE, &[model, 0, sx(ROOT_BONE_NAME)])?;
     let model = rd(c, this, P_MODEL);
-    let bones = rd(c, model, MODEL_BONE_TABLE);
+    let bones = sx(read_model(c, model as u32, |m| m.bones));
     // The skeleton is a typed array: write it back before reading its block.
     c.release_object(bones as u32);
     let position = c
@@ -2051,14 +2053,15 @@ value_adapter!(fe_module_unload_a, fe_module_unload, this = 0);
 /// table pointer when the slot was empty, else the destructor's answer.
 pub fn fe_module_unload_anim_data(c: &mut Cpu) -> R<u64> {
     let table = gpw(c, 0xd08);
-    let bank = c.lw(table as u32);
+    // The bank pointer as `lw` loads it (sign-extended).
+    let bank = read_database(c, table as u32, |d| d.data_sources[0]) as i32 as i64 as u64;
     if bank == 0 {
         return Ok(table);
     }
     let registry = gpw(c, 0xd8c);
     call(c, ANIM_MAP_UNREGISTER_BANK, &[registry, bank])?;
     let table = gpw(c, 0xd08);
-    c.sw(table as u32, 0);
+    with_database(c, table as u32, |d| d.data_sources[0] = 0);
     call(c, ANIM_DATA_FREE_CHAN_CACHES, &[table, bank])?;
     call(c, ADF_DATA_SOURCE_DTOR, &[bank, 3])
 }
@@ -3549,6 +3552,9 @@ mod tests {
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
+
+    /// `cAnimModel::bones`: the bone matrix table (32 bytes a bone, the position quad first).
+    const MODEL_BONE_TABLE: u32 = 0x2c;
 
     const DATA: u32 = 0x0160_0000;
     const GATE: u32 = 0x0160_f000;

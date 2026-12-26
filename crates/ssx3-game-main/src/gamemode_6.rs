@@ -117,9 +117,6 @@ const GM_F94: u32 = 0x94;
 const GM_F98: u32 = 0x98;
 const GM_F9C: u32 = 0x9c;
 
-/// The 0x57e40 tick the DNF entries get.
-const DNF_TICK: u32 = 0x5_7e40;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
@@ -428,7 +425,8 @@ pub fn gm_handler5_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
         let rider = rider_at(c, idx_off);
         let dnf = read_rider(c, rider, |r| r.did_not_finish) != 0;
         if dnf {
-            c.sw(STANDINGS.wrapping_add(idx_off), DNF_TICK as u64);
+            let time = crate::gamemode::out_time(c);
+            c.sw(STANDINGS.wrapping_add(idx_off), time as u64);
             c.sw(OUT_FLAGS.wrapping_add(idx_off), 1);
         } else {
             let tick = read_rider(c, rider, |r| r.finish_tick) as u32;
@@ -1367,6 +1365,29 @@ mod tests {
             36,
             &gm5_finish_fixture,
         );
+    }
+
+    /// A rider who is out has 6000 s at every rate; one who finishes keeps the finish tick, also
+    /// where it is the same number.
+    #[test]
+    fn gm_handler5_out_time_follows_the_rate() {
+        // The first check says that the race is not finished; the rider is number 2.
+        const SEED: u32 = 9;
+        for hz in [60u32, 120, 240] {
+            for (out, time) in [(1, 6000 * hz), (0, 360_000)] {
+                let mut c = crate::difftest::fresh();
+                gm5_finish_fixture(&mut c, SEED);
+                put32(&mut c, CFG + CFG_UNWIND_AT, u32::MAX);
+                ssx3_game_base::tick::set_for_test(&mut c, hz);
+                with_rider(&mut c, RIDERS + 0x2000, |r| {
+                    r.did_not_finish = out;
+                    r.finish_tick = 360_000;
+                });
+                gm_handler5_on_rider_finished(&mut c, 2).unwrap();
+                let got = (c.bus.read32(STANDINGS + 8), c.bus.read32(OUT_FLAGS + 8));
+                assert_eq!(got, (time, out as u32), "{hz} Hz");
+            }
+        }
     }
 
     // --- GMHandler6_OnRiderFinished (0x23bdb8). -----------------------------------------------

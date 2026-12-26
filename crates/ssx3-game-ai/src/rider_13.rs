@@ -28,6 +28,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::expose_skel_bone;
+use ssx3_game_base::anim::{read_sequence, with_anim, with_sequence};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{CHEAT_FX, WIPEOUT_MOTION, read_wipeout_motion};
 use ssx3_game_base::race::{GameModule, OverlapList, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
@@ -64,11 +66,6 @@ const FLAGS_TEST_SECOND: u32 = 0x0014_46b8;
 // --- Offsets and constants. --------------------------------------------------------------------
 
 // Tweak animations (the controller's sequence records).
-const CTRL_EVENT_OWNER: u32 = 0x20;
-const SEQ_FADE: u32 = 0x90;
-const SEQ_WEIGHT: u32 = 0x94;
-const SEQ_TARGET: u32 = 0x98;
-const SEQ_FADE_TIME: u32 = 0x9c;
 const SEQ_FLAGS: u32 = 0xb0;
 const ANIM_BOTH: u32 = 0x142;
 const ANIM_LEFT: u32 = 0x143;
@@ -85,7 +82,6 @@ const MINUS_ONE: u32 = 0xbf80_0000;
 const BOUNDS: u32 = 0x400;
 const COUNTER_A30: u32 = 0xa30;
 const POSITION: u32 = 0x110;
-const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 const APP_MODULE: u32 = 0x84;
 const TREE_STAMP: u32 = 0xa0;
 const CONTROL_MODE: u32 = 0x70;
@@ -125,10 +121,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
@@ -374,15 +366,16 @@ fn layer_seq(c: &mut Cpu, r: u32, layer: u32) -> R<u32> {
 /// `Flags64_Test(layer 1's sequence flags, bit)`.
 fn seq_flag(c: &mut Cpu, r: u32, bit: u32) -> R<bool> {
     let seq = layer_seq(c, r, 1)?;
-    Ok(gcall(c, FLAGS_TEST, [seq.wrapping_add(SEQ_FLAGS), bit])? != 0)
+    let flags = seq.wrapping_add(SEQ_FLAGS);
+    Ok(c.peek_at(&[flags], |c| gcall(c, FLAGS_TEST, [flags, bit]))? != 0)
 }
 
 /// The layer-1 sequence finished: bit 2 of both flag words.
 fn seq_done(c: &mut Cpu, r: u32) -> R<bool> {
     let seq = layer_seq(c, r, 1)?;
     let flags = seq.wrapping_add(SEQ_FLAGS);
-    if gcall(c, FLAGS_TEST, [flags, 2])? != 0 {
-        Ok(gcall(c, FLAGS_TEST_SECOND, [flags, 2])? != 0)
+    if c.peek_at(&[flags], |c| gcall(c, FLAGS_TEST, [flags, 2]))? != 0 {
+        Ok(c.peek_at(&[flags], |c| gcall(c, FLAGS_TEST_SECOND, [flags, 2]))? != 0)
     } else {
         Ok(false)
     }
@@ -392,7 +385,7 @@ fn seq_done(c: &mut Cpu, r: u32) -> R<bool> {
 fn play_stamped(c: &mut Cpu, r: u32, id: u32, flags: u32) -> R<()> {
     let ctrl = anim(c, r);
     let owner = read_rider(c, r, |x| x.upper_body_bone_mask);
-    c.sd(ctrl.wrapping_add(CTRL_EVENT_OWNER), owner);
+    with_anim(c, ctrl, |a| a.graft_mask = owner);
     c.f[12] = MINUS_ONE;
     let a = anim(c, r);
     gcall(c, PLAY_ANIM, [a, id, flags])?;
@@ -401,7 +394,7 @@ fn play_stamped(c: &mut Cpu, r: u32, id: u32, flags: u32) -> R<()> {
 
 fn clear_owner(c: &mut Cpu, r: u32) {
     let ctrl = anim(c, r);
-    c.sd(ctrl.wrapping_add(CTRL_EVENT_OWNER), u64::MAX);
+    with_anim(c, ctrl, |a| a.graft_mask = u64::MAX);
 }
 
 /// Layer 1's sequence weight fade = 1.0, and fade layer 0 out over the time at `gp - lit_off`.
@@ -409,7 +402,7 @@ fn fade_out(c: &mut Cpu, r: u32, lit_off: u32) -> R<()> {
     let seq = layer_seq(c, r, 1)?;
     let t = lit(c, lit_off);
     c.f[12] = t.0;
-    wr32(c, seq.wrapping_add(SEQ_FADE), 0x3f80_0000);
+    with_sequence(c, seq, |s| s.time_scale = f32::from_bits(0x3f80_0000));
     let a = anim(c, r);
     gcall(c, FADE_OUT_LAYER, [a, 0])?;
     Ok(())
@@ -430,18 +423,20 @@ fn layer_both(c: &mut Cpu, r: u32, left: bool, right: bool) -> R<()> {
         return Ok(());
     }
     let seq = layer_seq(c, r, 1)?;
-    wr32(c, seq.wrapping_add(SEQ_FADE), 0);
+    with_sequence(c, seq, |s| s.time_scale = 0.0);
     play_stamped(c, r, ANIM_BOTH_FROM, 0)?;
     // Layer 1's weight, target and fade time, onto layer 0.
     let seq = layer_seq(c, r, 1)?;
-    let weight = rdf(c, seq.wrapping_add(SEQ_WEIGHT));
+    let weight = read_sequence(c, seq, |s| FpuF32::from_f32(s.current_weight));
     let seq = layer_seq(c, r, 1)?;
-    let target = rdf(c, seq.wrapping_add(SEQ_TARGET));
+    let target = read_sequence(c, seq, |s| FpuF32::from_f32(s.target_weight));
     let seq = layer_seq(c, r, 1)?;
-    let fade = rdf(c, seq.wrapping_add(SEQ_FADE_TIME));
+    let fade = read_sequence(c, seq, |s| FpuF32::from_f32(s.weight_timer));
     let seq0 = layer_seq(c, r, 0)?;
-    wrf(c, seq0.wrapping_add(SEQ_WEIGHT), weight);
-    wrf(c, seq0.wrapping_add(SEQ_TARGET), weight);
+    with_sequence(c, seq0, |s| {
+        s.current_weight = weight.to_f32();
+        s.target_weight = weight.to_f32();
+    });
     if !fade.eq_s(FpuF32::ZERO) {
         let seq0 = layer_seq(c, r, 0)?;
         c.f[12] = target.0;
@@ -468,10 +463,10 @@ fn layer_one(c: &mut Cpu, r: u32, left: bool, right: bool) -> R<()> {
     }
     if seq_done(c, r)? {
         let seq = layer_seq(c, r, 1)?;
-        wr32(c, seq.wrapping_add(SEQ_FADE), 0);
+        with_sequence(c, seq, |s| s.time_scale = 0.0);
         let ctrl = anim(c, r);
         let owner = read_rider(c, r, |x| x.upper_body_bone_mask);
-        c.sd(ctrl.wrapping_add(CTRL_EVENT_OWNER), owner);
+        with_anim(c, ctrl, |a| a.graft_mask = owner);
         let out = if id == ANIM_LEFT {
             ANIM_LEFT_OUT
         } else {
@@ -503,8 +498,10 @@ fn layer_one(c: &mut Cpu, r: u32, left: bool, right: bool) -> R<()> {
         with_rider(c, r, |x| x.punch_strength = new.to_f32());
         let seq = layer_seq(c, r, 0)?;
         let b = FpuF32::from_f32(read_rider(c, r, |x| x.punch_strength));
-        wrf(c, seq.wrapping_add(SEQ_WEIGHT), b);
-        wrf(c, seq.wrapping_add(SEQ_TARGET), b);
+        with_sequence(c, seq, |s| {
+            s.current_weight = b.to_f32();
+            s.target_weight = b.to_f32();
+        });
     }
     // Attack direction: the side vector, negated for the side's own animation.
     let mut side = read_rider(c, r, |x| lanes(x.matrix[0]));
@@ -630,7 +627,7 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
         let mut at = r + POSITION;
         if read_rider(c, r, |x| x.nis_show_board_visual_fx) != 0 {
             let (model, bone) = read_rider(c, r, |x| (x.anim_model, x.bone_board_root as u32));
-            let bones = rd32(c, model + MODEL_BONES);
+            let bones = read_model(c, model, |m| m.bones);
             at = bones.wrapping_add(bone << 5);
             // The probe reads the bone through a pointer: expose it; the skeleton stays typed.
             expose_skel_bone(c, model, bone);
@@ -751,6 +748,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    use ssx3_game_animation::animmodel::MODEL_BONES;
+    // Sequence offsets the fixtures write raw.
+    const SEQ_WEIGHT: u32 = 0x94;
+    const SEQ_TARGET: u32 = 0x98;
+    const SEQ_FADE_TIME: u32 = 0x9c;
     // Rider offsets the fixtures write raw.
     const BRAKE_CUR: u32 = 0x214;
     const BRAKE_STEP: u32 = 0x218;

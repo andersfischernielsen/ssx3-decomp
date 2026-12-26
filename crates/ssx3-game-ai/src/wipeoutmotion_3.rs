@@ -26,11 +26,12 @@ use crate::ps2f::{FpuF32, VuF32};
 use crate::ps2f::{floats, lanes};
 use crate::wipeoutmotion::{
     AIR_LAUNCH, GP_APP, HIT_INORM, HIT_IPOS, HIT_IVEL, HIT_STYPE, SPRAY_BURST, V4, WS_RIDER,
-    done_void, fp, framed, lit, rd32, rdf, rdq, vadd, vdot, vscale, vsub, vu, wrq,
+    done_void, fp, framed, lit, rd32, rdq, vadd, vdot, vscale, vsub, vu, wrq,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{GameModule, Rider, read_rider, read_surf_prop, with_rider};
 
@@ -343,7 +344,7 @@ fn ground_hit(c: &mut Cpu, g: &Ground) -> R<()> {
     // The penetration along the hit normal against the limit (model scale times the factor).
     let factor = g.penetration;
     let model = read_rider(c, rider, |r| r.anim_model);
-    let scale = rdf(c, model + 0x140);
+    let scale = FpuF32::from_f32(read_model(c, model, |m| m.scale[0]));
     let pos = rvec(c, rider, |r| r.position);
     let at = rdq(c, hit + HIT_IPOS);
     let offset = vsub(pos, at);

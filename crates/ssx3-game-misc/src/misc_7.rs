@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::world::find_instance;
@@ -127,8 +128,6 @@ const WSUV_BLOCK_WORDS: usize = 13;
 /// `Rider_ResetGrindOrientation`: animation controller root-rotation and heading quadwords, the identity quadword
 /// (`0x004ff130`), the up axis (`0x004ff160`), the quarter-turn `.lit4` slots (`gp - 0x7b70` /
 /// `gp - 0x7b6c`) and the play blend `-1.0`.
-const RGO_ANIM_ROOT_ROT: u32 = 0x30;
-const RGO_ANIM_HEADING: u32 = 0x40;
 const RGO_IDENTITY: u32 = 0x004f_f130;
 const RGO_UP: u32 = 0x004f_f160;
 const RGO_HEADING_X_BASE: u32 = 0x0050_0000;
@@ -258,14 +257,6 @@ fn fpu_at(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
 }
 
-fn write_quad(c: &mut Cpu, a: u32, w: [FpuF32; 4]) {
-    let q = (w[0].0 as u128)
-        | ((w[1].0 as u128) << 32)
-        | ((w[2].0 as u128) << 64)
-        | ((w[3].0 as u128) << 96);
-    c.bus.write128(a, q);
-}
-
 // --- WScriptFn_Crowd2dControl (0x00303ba0). ----------------------------------------------------
 
 /// `WScriptResult WScriptFn_Crowd2dControl(int argc, WScriptArg* args)` (0x0030_3ba0, hidden
@@ -363,8 +354,8 @@ pub fn stream_file_classify_chunk(c: &mut Cpu, this: u32, key_ptr: u32) -> i32 {
 fn rgo_reset_root(c: &mut Cpu, rider: u32) -> (FpuF32, FpuF32) {
     let anim = read_rider(c, rider, |r| r.rider_anim);
     let identity = c.bus.read128(RGO_IDENTITY);
-    c.bus
-        .write128(anim.wrapping_add(RGO_ANIM_ROOT_ROT), identity);
+    let root = [0, 32, 64, 96].map(|sh| f32::from_bits((identity >> sh) as u32));
+    with_anim(c, anim, |a| a.orientation_offset[0] = root);
     fold_sin_cos(FpuF32(RGO_NEG_ZERO))
 }
 
@@ -377,7 +368,8 @@ fn rgo_store_heading(c: &mut Cpu, rider: u32, sin: FpuF32, cos: FpuF32) {
     let f1 = s * y;
     let f2 = s * x;
     let f0 = s * z;
-    write_quad(c, anim.wrapping_add(RGO_ANIM_HEADING), [f2, f0, f1, cos]);
+    let heading = [f2, f0, f1, cos].map(|v| f32::from_bits(v.0));
+    with_anim(c, anim, |a| a.orientation_offset[1] = heading);
 }
 
 fn rgo_turn_sideways(c: &mut Cpu, rider: u32, frame: u32, lit_gp: u32) -> R<(FpuF32, FpuF32)> {

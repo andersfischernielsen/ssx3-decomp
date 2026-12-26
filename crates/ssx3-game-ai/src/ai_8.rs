@@ -39,6 +39,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_sequence;
 use ssx3_game_base::race::rider_handler::{read_spin_control, with_spin_control};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 
@@ -125,8 +126,8 @@ const SYNC_PERIOD: i32 = 60;
 /// (`+4`, `grab_state`) and requested trick (`+8`, `current_grab`, -1: none) are `SpinControl`
 /// fields.
 const SPIN_RIDER: u32 = 0x58;
-/// An animation sequence: its playback speed (`+0x90`) and its flag word (`+0xb0`).
-const SEQ_SPEED: u32 = 0x90;
+/// An animation sequence's flag word (`+0xb0`, `events_set`): the flag test reads it through the
+/// pointer.
 const SEQ_FLAGS: u32 = 0xb0;
 /// The `.lit4` fade times (`gp - off`): the "completed by another trick" fade, the "held" fade
 /// (both layers), the "released" fade and the "chained" fade.
@@ -145,8 +146,9 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
+/// The playback speed (`TimeScale`) of the sequence `seq`, given as float bits.
+fn set_speed(c: &mut Cpu, seq: u32, bits: u32) {
+    with_sequence(c, seq, |s| s.time_scale = f32::from_bits(bits));
 }
 
 /// A call that answers the full `v0` (the old body compares some answers as 64-bit values).
@@ -372,13 +374,14 @@ impl Trk {
     /// Whether `bit` of the flags of layer 2's sequence is set.
     fn flag(&self, c: &mut Cpu, rider: u32, bit: u32) -> R<bool> {
         let seq = self.seq(c, rider, 2)?;
-        Ok(self.call(c, FLAGS64_TEST, &[seq + SEQ_FLAGS, bit])? != 0)
+        let flags = seq + SEQ_FLAGS;
+        Ok(c.peek_at(&[flags], |c| self.call(c, FLAGS64_TEST, &[flags, bit]))? != 0)
     }
 
     /// Store the trick skill factor as the playback speed of `layer`.
     fn set_skill(&self, c: &mut Cpu, rider: u32, layer: u32) -> R<()> {
         let seq = self.seq(c, rider, layer)?;
-        wr32(c, seq + SEQ_SPEED, self.skill);
+        set_speed(c, seq, self.skill);
         Ok(())
     }
 
@@ -493,7 +496,8 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
         if trick != -1 {
             if cur == trick {
                 let seq = u.seq(c, rider0, 2)?;
-                if u.call(c, FLAGS64_TEST, &[seq + SEQ_FLAGS, 0])? != 0 {
+                let flags = seq + SEQ_FLAGS;
+                if c.peek_at(&[flags], |c| u.call(c, FLAGS64_TEST, &[flags, 0]))? != 0 {
                     u.set_state(c, 1);
                 }
             } else {
@@ -508,7 +512,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
         } else if cur != -1 {
             let seq = u.seq(c, rider0, 2)?;
             u.f12 = MINUS_ONE;
-            wr32(c, seq + SEQ_SPEED, MINUS_ONE);
+            set_speed(c, seq, MINUS_ONE);
             let r = u.rider(c);
             u.play(c, r, 0x11f, 0)?;
             with_spin_control(c, this, |s| s.current_grab = trick);
@@ -525,7 +529,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
             u.score(c, METRIX_ADD_TRICK, s0, value)?;
             let r = u.rider(c);
             let seq = u.seq(c, r, 2)?;
-            wr32(c, seq + SEQ_SPEED, 0);
+            set_speed(c, seq, 0);
             let r = u.rider(c);
             if u.field(c, TRICK_FIELD2, r)? != NO_ANIM {
                 let s0 = u.rider(c);
@@ -598,7 +602,7 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
         if at_hold {
             let r = u.rider(c);
             let seq = u.seq(c, r, 2)?;
-            wr32(c, seq + SEQ_SPEED, 0);
+            set_speed(c, seq, 0);
             let r = u.rider(c);
             let entry = u.entry(c, r)?;
             let s0 = u.rider(c);
