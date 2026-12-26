@@ -23,6 +23,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::ui::read_texture_element;
 
 type R<T> = Result<T, Unwound>;
 
@@ -2978,13 +2979,17 @@ pub mod hud_draw {
         for (i, width) in widths.into_iter().enumerate() {
             let next = cursor + width;
             let sprite = c.lw(at(hud, HUD_BOX_PIECES + 4 * i as u32)) as u32;
-            let texture_rect = [
-                fl(c, sprite as u64, 0x10),
-                fl(c, sprite as u64, 0xc),
-                fl(c, sprite as u64, 0x14),
-                fl(c, sprite as u64, 0x18),
-            ];
-            let image = c.lw(sprite);
+            let (texture_rect, image) = read_texture_element(c, sprite, |e| {
+                (
+                    [
+                        FpuF32::from_f32(e.left),
+                        FpuF32::from_f32(e.top),
+                        FpuF32::from_f32(e.right),
+                        FpuF32::from_f32(e.bottom),
+                    ],
+                    e.source_shape as i64 as u64,
+                )
+            });
             let ui = gpw(c, GP_UI);
             let state = rd(c, ui, UI_DRAW_STATE);
             c.sh(at(state, 0x10), image);

@@ -64,6 +64,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_position_value, elem_scale_value, elem_size_value,
 };
@@ -543,12 +544,6 @@ const MB_ELEM_SIZE: u32 = 0x24;
 const MB_ELEM_HALIGN: u32 = 0x20;
 const MB_ELEM_VALIGN: u32 = 0x21;
 const MB_ELEM_BLEND: u32 = 0x22;
-/// `sHudSprite` fields: texture id and the UV rectangle.
-const MB_TEX_ID: u32 = 0x00;
-const MB_TEX_V0: u32 = 0x0c;
-const MB_TEX_U0: u32 = 0x10;
-const MB_TEX_U1: u32 = 0x14;
-const MB_TEX_V1: u32 = 0x18;
 /// `sGaugeBar`: the segment scale and the number of middle segments.
 const MB_BAR_COUNT: u32 = 4;
 /// `sHudVertex` (0x30 bytes): `u, v, q`, the colour words (R, G, B, A), `x, y, 0, 1`.
@@ -603,13 +598,13 @@ struct MbSprite {
 }
 
 fn mb_sprite(c: &mut Cpu, sprite: u32) -> MbSprite {
-    MbSprite {
-        id: c.lw(sprite.wrapping_add(MB_TEX_ID)) as u32,
-        v0: Addr(sprite.wrapping_add(MB_TEX_V0)).read_fpu(c),
-        u0: Addr(sprite.wrapping_add(MB_TEX_U0)).read_fpu(c),
-        u1: Addr(sprite.wrapping_add(MB_TEX_U1)).read_fpu(c),
-        v1: Addr(sprite.wrapping_add(MB_TEX_V1)).read_fpu(c),
-    }
+    read_texture_element(c, sprite, |e| MbSprite {
+        id: e.source_shape as u32,
+        v0: FpuF32::from_f32(e.top),
+        u0: FpuF32::from_f32(e.left),
+        u1: FpuF32::from_f32(e.right),
+        v1: FpuF32::from_f32(e.bottom),
+    })
 }
 
 /// The renderer (`*(gp - 0x854)`).

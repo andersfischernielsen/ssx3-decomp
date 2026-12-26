@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_render::text_draw::measure_text_value;
 
 /// A call into register-level code that can unwind.
@@ -1431,13 +1432,15 @@ fn hint_quad(
     colour: [u32; 4],
     flipped: bool,
 ) -> Res<u64> {
-    let texture = rd(c, sprite, 0);
-    let (u0, v0, u1, v1) = (
-        rdf(c, sprite, 0x10),
-        rdf(c, sprite, 0x0c),
-        rdf(c, sprite, 0x14),
-        rdf(c, sprite, 0x18),
-    );
+    let (texture, u0, v0, u1, v1) = read_texture_element(c, at(sprite, 0), |e| {
+        (
+            e.source_shape as i64 as u64,
+            FpuF32(e.left.to_bits()),
+            FpuF32(e.top.to_bits()),
+            FpuF32(e.right.to_bits()),
+            FpuF32(e.bottom.to_bits()),
+        )
+    });
     let ui = gp_word(c, GP_UI);
     let state = rd(c, ui, UI_RENDER_STATE);
     c.sh(at(state, 0x10), texture);
