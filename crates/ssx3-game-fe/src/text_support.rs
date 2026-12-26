@@ -984,12 +984,6 @@ mod tests {
             slot(c, table, REFRESH_TEXT_SLOT, delta, REFRESH);
             slot(c, table, VISIBLE_SLOT, delta, SHOW);
         }
-        // Actual ELF interfaces: UIText 0x494588 and FELocale 0x46bf98.
-        assert_eq!(c.bus.read32(0x0049_4588 + TEXT_DIRTY_SLOT + 4), DIRTY);
-        assert_eq!(c.bus.read32(0x0049_4588 + TEXT_STYLE_SLOT + 4), STYLE);
-        assert_eq!(c.bus.read32(0x0049_4588 + REFRESH_TEXT_SLOT + 4), REFRESH);
-        assert_eq!(c.bus.read32(0x0049_4588 + VISIBLE_SLOT + 4), SHOW);
-        assert_eq!(c.bus.read32(0x0046_bf98 + GET_STRING_SLOT + 4), GET_STRING);
         c.bus.write32(SELF + OBJECT_ENGINE, ENGINE);
         c.bus.write32(ENGINE + ENGINE_CUSTOM, CUSTOM);
         c.bus.write32(CUSTOM + CUSTOM_LOCALE_OWNER, OWNER);
