@@ -162,8 +162,8 @@ pub fn t_wscript_cache_relocate(
     let index = index_full as u32;
     let d = c.lw(entry.wrapping_add(WSC_ENTRY_DATA)) as u32;
     if d != 0 {
+        let cache = world_cache(c, world);
         let keep = if c.lhu(d) == WSD_COOKIE_VALUE {
-            let cache = world_cache(c, world);
             let app = rd32(c, cache.wrapping_add(WORLD_APP));
             let id = rd32(c, d.wrapping_add(WSD_CHECKSUM));
             let expected = rd32(c, app.wrapping_add(APP_WORLD_CHECKSUM));
@@ -234,7 +234,6 @@ pub fn t_wscript_cache_relocate(
                 let slot = index & 0xff;
                 let mut i: i64 = 0;
                 loop {
-                    let cache = world_cache(c, world);
                     let o = section_resource(c, cache, Resource::Instance, slot, i as u32);
                     let p48 = rd32(c, d.wrapping_add(WSD_PTR_48));
                     let idx = c.lhu(p48.wrapping_add((i as u32).wrapping_shl(1))) as u32;
@@ -266,7 +265,6 @@ pub fn t_wscript_cache_relocate(
                     let ty = c.lw(r);
                     if ty == 1 || ty == 3 {
                         let reference = rd32(c, r.wrapping_add(0x0c));
-                        let cache = world_cache(c, world);
                         let resolved = resource(c, cache, Resource::Kind12, reference);
                         c.sw(r.wrapping_add(0x0c), resolved as u64);
                     } else {
@@ -288,7 +286,6 @@ pub fn t_wscript_cache_relocate(
             if count > 0 {
                 let mut i: i64 = 0;
                 loop {
-                    let cache = world_cache(c, world);
                     let o = section_resource(c, cache, Resource::Spline, index & 0xff, i as u32);
                     let p58 = rd32(c, d.wrapping_add(WSD_PTR_58));
                     let addr = p58.wrapping_add((i as u32).wrapping_shl(2));
@@ -687,10 +684,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     /// The cache's sections, and a section's tables of instances, splines and kind 12.
     const WORLD_SETS: u32 = 0x08;
@@ -1108,6 +1107,7 @@ mod tests {
                 fill(c, &mut r, D, 0x1800 / 4);
 
                 put32(c, WORLD_CELL, WORLD);
+                hold_live::<World>(c, WORLD_CELL);
                 put32(c, WORLD.wrapping_add(WORLD_APP), APP);
                 put32(c, WORLD.wrapping_add(WORLD_SETS), SETS);
                 let id = r.next_u32();

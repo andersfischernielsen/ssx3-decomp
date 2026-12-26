@@ -992,6 +992,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::nash_culling::{
         self,
@@ -1003,6 +1004,7 @@ mod tests {
     use crate::ssx3_ee;
     use crate::ssxapp::{NASH_INSTANCE_BOX, NASH_INSTANCE_SPHERE, NASH_PATCH_BOX};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
+    use ssx3_game_base::world::World;
 
     const MANAGER_TABLES: u32 = 0x08;
     const TABLE_ENTRIES: u32 = 0x1c;
@@ -1157,6 +1159,7 @@ mod tests {
         fill(c, r, TABLES, 0x500 / 4);
         put32(c, SELF + NASH_SECTION_HOLDER, HOLDER);
         put32(c, HOLDER, TABLES);
+        hold_live::<World>(c, HOLDER);
         for i in 0..4u32 {
             for (at, active) in [
                 (i * 8 + SECTION_STATE, SECTION_ACTIVE),
@@ -2080,6 +2083,7 @@ mod tests {
                 fill(c, &mut r, pose, 0x80 / 4);
                 put32(c, GAME_GP.wrapping_add(GP_WORLD_INSTANCE), world);
                 put32(c, world, manager);
+                hold_live::<World>(c, world);
                 put32(c, manager + MANAGER_TABLES, tables);
                 put32(c, tables, 0);
                 put32(c, tables + 4, 0);

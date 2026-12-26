@@ -268,10 +268,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     const WORLD_SETS: u32 = 0x08;
@@ -450,6 +452,7 @@ mod tests {
                 // World_GetInstance() returns the cell whose first word is the world pointer.
                 put32(c, GAME_GP + GP_WORLD_INSTANCE, INSTANCE);
                 put32(c, INSTANCE, WORLD);
+                hold_live::<World>(c, INSTANCE);
                 put32(c, WORLD + WORLD_SETS, SETS);
 
                 let set_idx = r.next_u32() % 4;
@@ -515,6 +518,7 @@ mod tests {
         put32(&mut c, VT + 0x14, FAKE);
         put32(&mut c, GAME_GP + GP_WORLD_INSTANCE, INSTANCE);
         put32(&mut c, INSTANCE, WORLD);
+        hold_live::<World>(&mut c, INSTANCE);
         put32(&mut c, WORLD + WORLD_SETS, SETS);
         put32(&mut c, SETS + 4 * 2, SET);
         put32(&mut c, SET + MODEL_SET_REFS, REFS);

@@ -671,11 +671,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
+    use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
 
     const GP_HANDLE_TABLES: u32 = 0x16c8;
@@ -1306,6 +1308,7 @@ mod tests {
         put32(c, I_VT + GFX_GET_MESH_QUAD_SLOT + 4, fakes::FAKE);
         put32(c, GAME_GP.wrapping_add(GP_HANDLE_TABLES), I_TABLES);
         put32(c, I_TABLES, I_ROOT);
+        hold_live::<World>(c, I_TABLES);
         put32(c, I_ROOT + 8, I_LEVEL1);
         let low = seed % 4;
         let high = (seed / 4) % 3;

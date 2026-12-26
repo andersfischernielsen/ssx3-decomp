@@ -843,10 +843,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, SP, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const MODEL_PAGE: u32 = 0x7d;
     const MODEL_SLOT: u32 = 0x7e;
@@ -1598,6 +1600,7 @@ mod tests {
         fill(c, &mut r, HVT, 0x100 / 4);
         put32(c, GAME_GP + GP_WORLD_STATE, STATES);
         put32(c, STATES, WC);
+        hold_live::<World>(c, STATES);
         put32(c, GAME_GP + GP_GFX_MANAGER, GFX);
         put32(c, SELF + NODE_DEF, MODEL);
         put32(c, SELF + NODE_VT, NVT);

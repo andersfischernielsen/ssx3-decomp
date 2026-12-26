@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -118,8 +119,8 @@ const APP_MODE_MAN: u32 = 0xc0;
 
 /// `World` field: the `cWorldCache*`.
 /// `cWorldCache`: view slot stride, active flag at +0x250, streamer object at +0x10.
-const CACHE_SLOT_STRIDE: u32 = 0x50;
-const CACHE_SLOT_ACTIVE: u32 = 0x250;
+pub(crate) const CACHE_SLOT_STRIDE: u32 = 0x50;
+pub(crate) const CACHE_SLOT_ACTIVE: u32 = 0x250;
 const CACHE_STREAMER: u32 = 0x10;
 /// `GameViewMan` fields (camera array +0x4; camera view count at +0xb0).
 const VIEWS_CAMERA0: u32 = 0x4;
@@ -727,7 +728,7 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
         let app = c.lw(gp_at(c, GP_APP));
         let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
         c.object::<Ai>(race as u32).computers_active = 1;
-        let cache = c.lw(world as u32);
+        let cache = sx(world_cache(c, world as u32));
         c.sw(
             (cache as u32)
                 .wrapping_add(offset)
@@ -739,7 +740,7 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
         let player0 = c.read_object::<Ai, _>(race as u32, |a| sx(a.players[0]));
         let rider = c.lw((player0 as u32).wrapping_add(PLAYER_RIDER));
         call_full(c, RIDER_START_POS, [sx(frame), rider, 0, 0, 0, 0, 0, 0])?;
-        let cache = c.lw(world as u32);
+        let cache = sx(world_cache(c, world as u32));
         let view_distance = c.bus.read32(gp_at(c, GP_STREAM_VIEW_DISTANCE));
         c.f[12] = view_distance;
         call_full(
@@ -792,7 +793,7 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
     if step == 2 {
         let flag = c.lw(this.wrapping_add(GS_COUNT18));
         if flag != 0 {
-            let cache = c.lw(world as u32);
+            let cache = sx(world_cache(c, world as u32));
             call_full(
                 c,
                 STREAMER_CLEARANCE,
@@ -1019,8 +1020,10 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{hold_live, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
     const GATE: u32 = DATA + 0x3510;
@@ -1598,7 +1601,7 @@ mod tests {
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, RIDER_START_POS, ra);
         if cfg_at(c, CFG_MUTATE_CACHE) != 0 {
-            put32(c, WORLD, CACHE2);
+            store32(c, WORLD, CACHE2);
         }
     }
 
@@ -1973,6 +1976,7 @@ mod tests {
         put32(c, GAME_GP.wrapping_sub(0x488), GAME);
         put32(c, GAME_GP.wrapping_sub(0x84c), ENGINE);
         put32(c, WORLD, CACHE);
+        hold_live::<World>(c, WORLD);
         put32(c, VIEWS + VIEWS_CAMERA0, CAM);
     }
 
@@ -2599,6 +2603,7 @@ mod tests {
                 put32(c, GAME_GP.wrapping_sub(0x5170), 45000.0f32.to_bits());
                 put32(c, GAME_GP.wrapping_sub(0x516c), limit_bits);
                 put32(c, WORLD, CACHE);
+                hold_live::<World>(c, WORLD);
                 put32(c, WORLD2, CACHE2);
                 put32(c, RACE + AI_PLAYERS, PLAYER0);
                 put32(c, PLAYER0 + PLAYER_RIDER, RIDER);

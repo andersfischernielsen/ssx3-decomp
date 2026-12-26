@@ -730,6 +730,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::world::World;
 
     const GP_TAG_ROOT: u32 = 0x16c8;
     const SECTION_ENTRIES: u32 = 0x1c;
@@ -1134,6 +1136,7 @@ mod tests {
     fn seed_common(c: &mut Cpu, r: &mut Rng) {
         put32(c, GAME_GP.wrapping_add(GP_TAG_ROOT), ROOT);
         put32(c, ROOT, TABLE);
+        hold_live::<World>(c, ROOT);
         put32(c, TABLE.wrapping_add(TABLE_SECTIONS), SECTIONS);
         put32(c, SECTION.wrapping_add(SECTION_ENTRIES), ENTRIES);
         put32(c, GAME_GP.wrapping_add(GP_MANAGER), MANAGER);

@@ -635,6 +635,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::world::World;
 
     const GP_WORLD_CACHE: u32 = 0x16c8;
     const SECTION_ENTRIES: u32 = 0x1c;
@@ -772,6 +773,7 @@ mod tests {
     fn seed_world_chain(c: &mut Cpu, r: &mut Rng, obj: u32) {
         put32(c, GAME_GP.wrapping_add(GP_WORLD_CACHE), WORLD);
         put32(c, WORLD, ROOT);
+        hold_live::<World>(c, WORLD);
         put32(c, ROOT.wrapping_add(WORLD_SECTIONS), SECTIONS);
         put32(c, SECTIONS, 0);
         put32(c, SECTIONS.wrapping_add(4), SECTION);

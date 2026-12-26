@@ -34,6 +34,7 @@ mod native {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_game_base::race::GameModule;
+    use ssx3_game_base::world::{current_world, world_painter_man};
     use ssx3_game_intersect::aifwddiff::{Key, spatial_key_from_aabb_value};
 
     type R<T> = Result<T, Unwound>;
@@ -88,7 +89,6 @@ mod native {
 
     /// `gp`-relative globals.
     const GP_MISSION_MAN: u32 = 0x2a90;
-    const GP_SCRIPT_RES: u32 = 0x16c8;
     const GP_LOCATORS_NEG: u32 = 0x84c;
     const GP_WORLD_NEG: u32 = 0x848;
 
@@ -368,14 +368,14 @@ mod native {
                     Ok(0)
                 }
                 15 => {
-                    let files = c.lw((c.g[GP][0] as u32).wrapping_add(GP_SCRIPT_RES));
+                    let world = current_world(c);
                     let byte = param_full & 0xff;
-                    if files == 0 {
+                    if world == 0 {
                         return Ok(data_full);
                     }
                     let slot = (byte as u32).wrapping_mul(0xc);
-                    let table = c.lw((files as u32).wrapping_add(8));
-                    let base = c.lw((table as u32).wrapping_add(4));
+                    let painter = world_painter_man(c, world);
+                    let base = c.lw(painter.wrapping_add(4));
                     let entry = sx((base as u32).wrapping_add(slot));
                     let _ = call_full(c, UNLOAD_WP_FILE, [entry, 0, 0, 0, 0, 0, 0, 0])?;
                     Ok(data_full)
@@ -438,12 +438,14 @@ mod native {
 mod tests {
     use super::native::a_cps2_chunk_resolve_release;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::GameModule;
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `worldview_3`).
     const GATE: u32 = DATA + 0x4330;
@@ -929,6 +931,7 @@ mod tests {
         } else {
             c.bus.write32(GAME_GP + 0x16c8, WPF);
             c.bus.write32(WPF + 8, WPF_TABLE);
+            hold_live::<World>(c, WPF);
             c.bus.write32(WPF_TABLE + 4, WPF_ENTRIES);
         }
 

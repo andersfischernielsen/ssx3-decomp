@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::world::world_painter_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -374,7 +375,7 @@ pub fn world_painter_create_view_queries(c: &mut Cpu) -> R<u64> {
     let world = c.lw(gp.wrapping_sub(GP_WORLD));
     let world2 = c.lw((world as u32).wrapping_add(0x84));
     let world3 = c.read_object::<GameModule, _>(world2 as u32, |g| g.world);
-    let pm = c.lw(world3.wrapping_add(0x08));
+    let pm = sx(world_painter_man(c, world3));
     for i in 0..VIEW_COUNT {
         let gp_now = c.g[GP][0] as u32;
         let row = VIEW_TABLE.wrapping_add(i.wrapping_mul(VIEW_STRIDE));
@@ -751,11 +752,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ps2f::FpuF32;
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `lensfx_3`).
     const GATE: u32 = DATA + 0x3ee0;
@@ -1525,6 +1528,7 @@ mod tests {
                 put32(c, world + 0x84, x);
                 put32(c, x + 0x10, F + 0x27300);
                 put32(c, F + 0x27300 + 0x08, pm);
+                hold_live::<World>(c, F + 0x27300);
                 put32(c, CFG + CFG_QUERY_BASE, (F + 0x28000) | 0x0f00_0000);
                 put32(c, GAME_GP + 0xa64, 0xdead_beef);
                 // The real view table is guest RAM; seed it with garbage so every store is visible.

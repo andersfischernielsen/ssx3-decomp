@@ -31,6 +31,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::world_script_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -52,8 +53,6 @@ const ROW_SIZE: u32 = 0x18;
 /// The answer for "no slot" (the all-ones register).
 const NO_SLOT: u32 = u32::MAX;
 
-/// The world's section script-cache table.
-const WORLD_SCRIPTS: u32 = 0x4;
 /// The table's array of section caches (`WScriptCache::entries`; fixtures only).
 #[cfg(test)]
 const SCRIPTS_CACHES: u32 = 0x4;
@@ -102,7 +101,7 @@ pub fn wscript_cache_get_object_slot(c: &mut Cpu, entry: u32, obj: u32, class: u
 /// other 24 bits as the index; its whole 64-bit answer.
 pub fn world_get_section_script_func(c: &mut Cpu, world: u32, handle: u32) -> R<u64> {
     let cell = rd32(c, handle);
-    let scripts = rd32(c, world.wrapping_add(WORLD_SCRIPTS));
+    let scripts = world_script_cache(c, world);
     let cache = ssx3_game_world::wscriptcache::read_cache(c, scripts).entry_addr(cell & 0xff);
     gcall64(c, GET_TABLE_ENTRY, [cache, cell >> 8])
 }
@@ -142,8 +141,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, Rng, fill, hold_live};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
+
+    /// The world's section script-cache table.
+    const WORLD_SCRIPTS: u32 = 0x4;
 
     const SEEDS: u32 = 300;
 
@@ -444,6 +447,10 @@ mod tests {
                 };
                 put32(c, cell, handle);
             }
+            // Not where the handle is a word of the world, or the world's address wraps.
+            if kind != 6 && kind != 8 {
+                hold_live::<World>(c, WORLD);
+            }
             c.g[A0][0] = reg(&mut r, world);
             c.g[A1][0] = reg(&mut r, cell);
         });
@@ -467,6 +474,7 @@ mod tests {
             fill(c, &mut r, HEADER, 0x40);
             fill(c, &mut r, FUNCS, 0x100);
             put32(c, WORLD + WORLD_SCRIPTS, SCRIPTS);
+            hold_live::<World>(c, WORLD);
             put32(c, SCRIPTS + SCRIPTS_CACHES, CACHES);
             let junk = r.next_u32();
             let handle = pick(

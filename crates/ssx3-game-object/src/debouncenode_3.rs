@@ -775,11 +775,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     const GP_WORLD: u32 = 0x16c8;
@@ -1183,6 +1185,7 @@ mod tests {
             put32(c, GAME_GP + GP_WORLD, world);
             put64(c, CFG_WORLD_RET, world as u64);
             put32(c, world, world_obj);
+            hold_live::<World>(c, world);
             put32(c, world_obj + 8, sets);
             let model_id = (seed % 4) | ((seed % 4) << 8);
             put32(c, this + GROUP_MODEL_ID, model_id);
@@ -1421,6 +1424,7 @@ mod tests {
             put32(c, GAME_GP + GP_WORLD, world);
             put64(c, CFG_WORLD_RET, world as u64);
             put32(c, world, world_obj);
+            hold_live::<World>(c, world);
             put32(c, world_obj + 8, sets);
             for k in 0..4u32 {
                 put32(c, sets + 4 * k, if (seed + k) % 5 == 0 { 0 } else { entry });

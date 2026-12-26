@@ -1011,7 +1011,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
     use crate::nash_culling::{
         self,
         scene::{
@@ -1022,6 +1022,7 @@ mod tests {
     use crate::ssx3_ee;
     use crate::ssxapp_2::NASH_SECTION_HOLDER;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `ssxapp`).
     const GATE: u32 = DATA + 0x35c0;
@@ -2171,6 +2172,7 @@ mod tests {
                 fill(c, &mut r, HEAP_I, 0x4000 / 4);
                 put32(c, CELL_I + NASH_SECTION_HOLDER, HOLDER_I);
                 put32(c, HOLDER_I, HEAP_I);
+                hold_live::<World>(c, HOLDER_I);
                 let mut vi1 = 7u32;
                 let mut node_nonnull = false;
                 let mut type_word = 3u32;
@@ -2350,6 +2352,7 @@ mod tests {
                 fill(c, &mut r, HEAP_P, 0x4000 / 4);
                 put32(c, CELL_P + NASH_SECTION_HOLDER, HOLDER_P);
                 put32(c, HOLDER_P, HEAP_P);
+                hold_live::<World>(c, HOLDER_P);
                 let mut vi1 = 7u32;
                 let mut node_nonnull = false;
                 let slot_byte = 1u8;

@@ -763,11 +763,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `deadfadenode`).
     const GATE: u32 = DATA + 0x2b20;
@@ -1165,6 +1167,7 @@ mod tests {
                 let gp = crate::difftest::GAME_GP;
                 put32(c, gp + 0x16c8, RN_CELL);
                 put32(c, RN_CELL, RN_TABLE);
+                hold_live::<World>(c, RN_CELL);
                 put32(c, gp + 0x2a90, RN_GFX);
                 put32(c, RN_GFX + 0x10d8, RN_VT);
                 for (off, f) in [(0x158u32, RN_VIEW), (0x2e8, RN_CULL_FN), (0x2f8, RN_DRAW)] {

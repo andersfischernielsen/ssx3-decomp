@@ -198,13 +198,14 @@ fn camera_frame(c: &mut Cpu) -> R<u32> {
 /// `void cWorldCache_StreamerAreNodeHullsFree(void** streamer, Node* node, int* ok)`
 /// (0x3a95c0): while `*ok` stays set, check the node's referenced hull is free and recurse into
 /// its left then right child; a busy hull clears `*ok`.
+/// The streamer lies in the cache at `+0x10`; its first word is that cache, as a world's is.
 pub fn world_cache_streamer_are_node_hulls_free(
     c: &mut Cpu,
-    world_full: u64,
+    streamer_full: u64,
     node_full: u64,
     ok_full: u64,
 ) -> R<()> {
-    let world = world_full as u32;
+    let streamer = streamer_full as u32;
     let node = node_full as u32;
     let ok = ok_full as u32;
     if rd32(c, ok) == 0 {
@@ -215,7 +216,7 @@ pub fn world_cache_streamer_are_node_hulls_free(
         c.lw(node.wrapping_add(NODE_LEFT))
     } else {
         let hull_id = c.lhu((hull_ref as u32).wrapping_add(HULL_REF_ID));
-        let cache = c.lw(world);
+        let cache = c.lw(streamer);
         call_full(c, IS_HULL_FREE, [cache, hull_id, 0, 0, 0, 0, 0, 0])?;
         if c.g[V0][0] == 0 {
             c.sw(ok, 0);
@@ -227,7 +228,7 @@ pub fn world_cache_streamer_are_node_hulls_free(
         call_full(
             c,
             ARE_NODE_HULLS_FREE,
-            [sx(world), child, ok_full, 0, 0, 0, 0, 0],
+            [sx(streamer), child, ok_full, 0, 0, 0, 0, 0],
         )?;
     }
     let right = c.lw(node.wrapping_add(NODE_RIGHT));
@@ -235,7 +236,7 @@ pub fn world_cache_streamer_are_node_hulls_free(
         call_full(
             c,
             ARE_NODE_HULLS_FREE,
-            [sx(world), right, ok_full, 0, 0, 0, 0, 0],
+            [sx(streamer), right, ok_full, 0, 0, 0, 0, 0],
         )?;
     }
     Ok(())
@@ -247,10 +248,10 @@ pub fn world_cache_streamer_are_node_hulls_free(
 /// siblings re-read after the preceding subtree, as the register-level recursion does.
 pub fn world_cache_streamer_are_node_hulls_free_value(
     c: &mut Cpu,
-    world_full: u64,
+    streamer_full: u64,
     node_full: u64,
 ) -> R<bool> {
-    let world = world_full as u32;
+    let streamer = streamer_full as u32;
     let mut ok = true;
     // (node, whether its left subtree is done).
     let mut stack: Vec<(u32, bool)> = vec![(node_full as u32, false)];
@@ -268,7 +269,7 @@ pub fn world_cache_streamer_are_node_hulls_free_value(
         let hull_ref = c.lw(node.wrapping_add(NODE_HULL_REF));
         if hull_ref != 0 {
             let hull_id = c.lhu((hull_ref as u32).wrapping_add(HULL_REF_ID));
-            let cache = c.lw(world);
+            let cache = c.lw(streamer);
             call_full(c, IS_HULL_FREE, [cache, hull_id, 0, 0, 0, 0, 0, 0])?;
             if c.g[V0][0] == 0 {
                 ok = false;

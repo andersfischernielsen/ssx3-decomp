@@ -1702,7 +1702,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, SP, put_words};
+    use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -2523,6 +2525,7 @@ mod tests {
                 }
                 put32(c, GAME_GP + GP_WORLD, WORLDP);
                 put32(c, WORLDP, WORLD);
+                hold_live::<World>(c, WORLDP);
                 put32(c, WORLD + 8, CACHE);
                 for k in 0..4u32 {
                     let m = pick(r, &[MODEL, MODEL, 0]);

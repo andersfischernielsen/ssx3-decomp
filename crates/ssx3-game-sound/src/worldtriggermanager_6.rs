@@ -1025,10 +1025,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, SP};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const GP_WORLD: u32 = 0x16c8;
 
@@ -1966,6 +1968,7 @@ mod tests {
                 c.bus.write32(REL_BLOB + 0xc, count as u32);
                 c.bus.write32(GAME_GP.wrapping_add(GP_WORLD), REL_ROOT);
                 c.bus.write32(REL_ROOT, REL_OBJ);
+                hold_live::<World>(c, REL_ROOT);
                 c.bus.write32(REL_OBJ + 8, REL_TABLE);
                 zero_words(c, REL_TABLE, 0x100);
                 c.bus.write32(REL_ENTRY + 0x1c, REL_INNER);

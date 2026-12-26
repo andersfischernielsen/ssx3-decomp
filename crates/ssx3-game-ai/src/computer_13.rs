@@ -875,7 +875,9 @@ mod tests {
     const AI_RIDERS: u32 = 0x28;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
+    use ssx3_game_base::world::World;
 
     const GP_RESOURCE_TABLE: u32 = 0x16c8;
 
@@ -1550,6 +1552,7 @@ mod tests {
                 // entries; 1: empty; 3: entry with the slots).
                 put32(c, GAME_GP + GP_RESOURCE_TABLE, GLOBAL);
                 put32(c, GLOBAL, TABLE);
+                hold_live::<World>(c, GLOBAL);
                 put32(c, TABLE + 8, ENTRIES);
                 for (i, e) in [ENTRY, 0, ENTRY, ENTRY].into_iter().enumerate() {
                     put32(c, ENTRIES + 4 * i as u32, e);

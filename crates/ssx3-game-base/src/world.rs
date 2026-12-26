@@ -34,6 +34,19 @@ const INSTANCE_HULL: u32 = 0x7e;
 const PATCH_SECTION: u32 = 0x155;
 const PATCH_HULL: u32 = 0x156;
 
+ssx3_ee_rt::guest_struct! {
+    /// The loaded world. The renderer reads its cache pointer from the frame snapshot; nothing reads
+    /// the words the constructor clears.
+    pub struct World: 0x18 {
+        0x00 => pub cache: u32,
+        0x04 => pub script_cache: u32,
+        0x08 => pub painter_man: u32,
+        0x10 => pub cleared: [u32; 2],
+    }
+    skip [(0xc, 4)]
+    snapshot: true
+}
+
 /// The kinds of resource a section table lists, by row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
@@ -58,7 +71,17 @@ pub fn current_world(c: &mut Cpu) -> u32 {
 
 /// The section cache of `world`.
 pub fn world_cache(c: &mut Cpu, world: u32) -> u32 {
-    c.bus.read32(world)
+    c.read_object::<World, _>(world, |w| w.cache)
+}
+
+/// The script cache of `world`.
+pub fn world_script_cache(c: &mut Cpu, world: u32) -> u32 {
+    c.read_object::<World, _>(world, |w| w.script_cache)
+}
+
+/// The painter manager of `world`.
+pub fn world_painter_man(c: &mut Cpu, world: u32) -> u32 {
+    c.read_object::<World, _>(world, |w| w.painter_man)
 }
 
 /// The section cache of the loaded world.
@@ -146,13 +169,21 @@ mod tests {
     const REFERENCES: u32 = 0x0010_8000;
     const ITEM: u32 = 0x0011_0000;
 
+    /// The world as an object, its block holding other words.
+    fn hold_world(c: &mut Cpu) {
+        for (at, word) in [(0, CACHE), (4, 0x51), (8, 0x52)] {
+            c.bus.write32(WORLD + at, word);
+        }
+        crate::difftest::hold_live::<World>(c, WORLD);
+    }
+
     /// Two sections (1 and 0xff) with every row of their tables; the reference for `index` names an
     /// address of its own, with a count of users below it.
     fn loaded_world() -> Box<Cpu> {
         let mut c = Cpu::detached();
         c.g[GP][0] = u64::from(GAME_GP);
         c.bus.write32(GAME_GP + 0x16c8, WORLD);
-        c.bus.write32(WORLD, CACHE);
+        hold_world(&mut c);
         c.bus.write32(CACHE + 8, TABLES);
         for (n, section) in [1, 0xff].into_iter().enumerate() {
             let table = TABLE + 0x100 * n as u32;
@@ -175,6 +206,49 @@ mod tests {
     }
 
     #[test]
+    fn layout() {
+        World::check_layout();
+        assert_eq!(World::SIZE, 0x18);
+    }
+
+    #[test]
+    fn the_parts_of_the_loaded_world() {
+        let mut c = loaded_world();
+        assert_eq!(current_world(&mut c), WORLD);
+        assert_eq!(current_cache(&mut c), CACHE);
+        assert_eq!(world_script_cache(&mut c, WORLD), 0x51);
+        assert_eq!(world_painter_man(&mut c, WORLD), 0x52);
+        c.flush_objects();
+        assert_eq!(c.bus.read32(WORLD), CACHE);
+    }
+
+    /// Reading makes no object: without one the bytes answer, at any address.
+    #[test]
+    fn a_world_is_an_object_from_its_first_write_to_its_release() {
+        const OTHER: u32 = WORLD + 0x100;
+        let mut c = Cpu::detached();
+        for (at, cache) in [(0, 0x11), (WORLD, 0x22), (OTHER, 0x33)] {
+            c.bus.write32(at, cache);
+            assert_eq!(world_cache(&mut c, at), cache);
+            assert!(c.live_object::<World>(at).is_none());
+        }
+        c.object::<World>(WORLD).cache = CACHE;
+        assert_eq!(world_cache(&mut c, WORLD), CACHE);
+        assert_eq!(c.bus.read32(WORLD), 0x22);
+        assert_eq!(world_cache(&mut c, OTHER), 0x33);
+
+        c.release_object(WORLD);
+        assert!(c.live_object::<World>(WORLD).is_none());
+        // The next owner of the block.
+        c.bus.write32(WORLD, 0x44);
+        assert_eq!(world_cache(&mut c, WORLD), 0x44);
+        c.flush_objects();
+        assert_eq!(c.bus.read32(WORLD), 0x44);
+        c.object::<World>(WORLD).script_cache = 0x55;
+        assert_eq!(world_cache(&mut c, WORLD), 0x44);
+    }
+
+    #[test]
     fn a_handle_names_the_entry_of_its_section_kind_and_index() {
         let mut c = loaded_world();
         for (kind, row) in [
@@ -193,6 +267,8 @@ mod tests {
         }
         assert_eq!(find_instance(&mut c, 0x201), expected(1, 3, 2));
         assert_eq!(find_patch(&mut c, 0x201), expected(1, 1, 2));
+        let model = world_resource(&mut c, WORLD, Resource::Model, 0x201);
+        assert_eq!(model, expected(1, 2, 2));
     }
 
     #[test]
