@@ -1,6 +1,6 @@
 //! n19 writer 2: the `HUD` draw functions the n17/n18 writers skipped for budget: the lerped and
-//! element text draws (`HUD_DrawTextLerp`, `HUD_DrawTextLerpW`, `HUD_DrawTextElemW`) and the
-//! `HUD_DrawPanelSegment` / `HUD_DrawPositionPanel` pair.
+//! element text draws (`HUD_DrawTextLerp`, `HUD_DrawTextLerpW`, `HUD_DrawTextElemW`) and
+//! `HUD_DrawPositionPanel`.
 //!
 //! The vectors, sizes, colours and vertex arrays the old bodies kept in their stack frames are
 //! Rust values here. The HUD getters, the font measures and `HUD_AlignElemPos` are owned results
@@ -672,96 +672,6 @@ struct Vertex {
     /// The words at `+0x10`, `+0x14`, `+0x18`, `+0x1c`.
     colour: [u32; 4],
     pos: [FpuF32; 2],
-}
-
-/// The strip-draw call: the graphics object's slot `0x238` (`*(gp - 0x854) + 0x10d8` is its
-/// vtable; `this = object + delta`) with `(count, vertices, 0)`. The vertices are written into
-/// scratch lent to this one call.
-fn strip_draw(c: &mut Cpu, vertices: &[Vertex]) -> Res<u64> {
-    with_stack(c, 0x30 * vertices.len() as u32, |c, buf| {
-        let base = sx(buf);
-        for (i, vertex) in vertices.iter().enumerate() {
-            let at_vertex = sub(base, 0x30 * i as u32);
-            wrf(c, at_vertex, 0, vertex.u);
-            wrf(c, at_vertex, 4, vertex.v);
-            wrf(c, at_vertex, 8, ONE);
-            for (lane, word) in vertex.colour.into_iter().enumerate() {
-                c.sw(at(at_vertex, 0x10 + 4 * lane as u32), u64::from(word));
-            }
-            wrf(c, at_vertex, 0x20, vertex.pos[0]);
-            wrf(c, at_vertex, 0x24, vertex.pos[1]);
-            c.sw(at(at_vertex, 0x28), 0);
-            wrf(c, at_vertex, 0x2c, ONE);
-        }
-        let ui = gp_word(c, GP_UI);
-        let table = rd(c, ui, UI_GRAPHICS_VTABLE);
-        let delta = c.lh(at(table, STRIP_DRAW_SLOT));
-        let target = c.lw(at(table, STRIP_DRAW_SLOT + 4)) as u32;
-        let this = sx(at(ui, 0).wrapping_add(delta as u32));
-        call(c, target, &[this, vertices.len() as u64, base, 0])
-    })
-}
-
-/// `HUD_DrawPanelSegment(_, colour, pos, w, h, u0, v0, u1, v1)` (0x21ea00): one panel strip at
-/// `pos`, `w` wide and `h` high, in `colour` (`r g b a` times 128 as integers); taller than 72
-/// pixels it is eight vertices with 36-pixel end bands, otherwise four. The texture coordinates
-/// run `u0`/`u1` across and `v0`..`v1` down (the bands' inner edges at the middle of `v`).
-/// Returns the strip draw's `v0`. (`a0` is not read.)
-#[allow(clippy::too_many_arguments)]
-pub fn hud_draw_panel_segment(
-    c: &mut Cpu,
-    colour: u64,
-    pos: u64,
-    width: FpuF32,
-    height: FpuF32,
-    u0: FpuF32,
-    v0: FpuF32,
-    u1: FpuF32,
-    v1: FpuF32,
-) -> Res<u64> {
-    let tall = abi::c_lt_s(c, SEVENTY_TWO, height);
-    let (c0, c1, c2, c3) = {
-        let r = (rdf(c, colour, 0) * ONE_TWENTY_EIGHT).to_i32() as u32;
-        let g = (rdf(c, colour, 4) * ONE_TWENTY_EIGHT).to_i32() as u32;
-        let b = (rdf(c, colour, 8) * ONE_TWENTY_EIGHT).to_i32() as u32;
-        let a = (rdf(c, colour, 12) * ONE_TWENTY_EIGHT).to_i32() as u32;
-        (r, g, b, a)
-    };
-    // The words the vertices carry: `+0x10 = g`, `+0x14 = b`, `+0x18 = a`, `+0x1c = r`.
-    let words = [c1, c2, c3, c0];
-    let (px, py) = (rdf(c, pos, 0), rdf(c, pos, 4));
-    let right = px + width;
-    let bottom = py + height;
-    // Rows of vertex pairs: (y, v).
-    let rows: [(FpuF32, FpuF32); 4];
-    let used;
-    if tall {
-        let middle = (v0 + v1) * HALF;
-        let top_band = py + THIRTY_SIX;
-        let bottom_band = bottom - THIRTY_SIX;
-        rows = [
-            (py, v0),
-            (top_band, middle),
-            (bottom_band, middle),
-            (bottom, v1),
-        ];
-        used = 4;
-    } else {
-        rows = [(py, v0), (bottom, v1), (bottom, v1), (bottom, v1)];
-        used = 2;
-    }
-    let mut vertices = Vec::with_capacity(8);
-    for &(y, v) in &rows[..used] {
-        for (side, x) in [px, right].into_iter().enumerate() {
-            vertices.push(Vertex {
-                u: if side == 0 { u0 } else { u1 },
-                v,
-                colour: words,
-                pos: [x, y],
-            });
-        }
-    }
-    strip_draw(c, &vertices)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1960,24 +1870,6 @@ pub fn hud_draw_wrapped_text_w_a(c: &mut Cpu) {
     finish(c, ra, result);
 }
 
-pub fn hud_draw_panel_segment_a(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let colour = abi::arg64(c, 1);
-    let pos = abi::arg64(c, 2);
-    let floats = [
-        abi::farg(c, 0),
-        abi::farg(c, 1),
-        abi::farg(c, 2),
-        abi::farg(c, 3),
-        abi::farg(c, 4),
-        abi::farg(c, 5),
-    ];
-    let result = hud_draw_panel_segment(
-        c, colour, pos, floats[0], floats[1], floats[2], floats[3], floats[4], floats[5],
-    );
-    finish(c, ra, result);
-}
-
 pub fn hud_draw_position_panel_a(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let args = PositionPanel {
@@ -2048,14 +1940,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "HUD_DrawRiderIndicator",
     ),
 ];
-
-/// Authored adapters, installed by tests only (address, adapter, name).
-#[cfg(test)]
-pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[(
-    0x0021_ea00,
-    hud_draw_panel_segment_a,
-    "HUD_DrawPanelSegment",
-)];
 
 // ---------------------------------------------------------------------------------------------
 // Boundary tests: every candidate against its generated twin (the old body), with the callees
@@ -3274,13 +3158,6 @@ mod tests {
         0x001f_2db0,
         ssx3_ee::s04::f_001f2db0__generated,
         hud_draw_wrapped_text_w_a,
-        192
-    );
-    boundary_test!(
-        hud_draw_panel_segment_boundary,
-        0x0021_ea00,
-        ssx3_ee::s05::f_0021ea00__generated,
-        hud_draw_panel_segment_a,
         192
     );
     boundary_test!(
