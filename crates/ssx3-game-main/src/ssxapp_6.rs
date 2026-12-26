@@ -25,6 +25,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::Input;
 
 type R<T> = Result<T, Unwound>;
 
@@ -350,6 +351,9 @@ pub fn ssxapp_boot_load(c: &mut Cpu, this_full: u64) -> R<()> {
             MEM_ALLOC_NAMED,
             [INPUT_BYTES as u64, sx(TAG_INPUT), 0, 0, 0, 0, 0, 0],
         )?;
+        if input as u32 != 0 {
+            c.object::<Input>(input as u32);
+        }
         let pad = rd32(c, self_lo.wrapping_add(SELF_PADS).wrapping_add(4 * j));
         let map = rd32(c, self_lo.wrapping_add(SELF_INPUT_MAPS));
         call_full(c, INPUT_SET_PAD, [input, sx(pad), 0, 0, 0, 0, 0, 0])?;
