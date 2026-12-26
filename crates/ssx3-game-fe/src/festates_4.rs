@@ -22,6 +22,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 
 type R<T> = Result<T, Unwound>;
 
@@ -141,6 +142,41 @@ fn fw(c: &mut Cpu, base: u64, field: u32, value: FpuF32) {
 /// `swc1` to an absolute address.
 fn fw_at(c: &mut Cpu, address: u32, value: FpuF32) {
     c.sw(address, value.0 as u64);
+}
+
+/// A font's fields (`cFont`, typed).
+fn font_base_scale(c: &mut Cpu, font: u64) -> [FpuF32; 2] {
+    read_font(c, font as u32, |f| f.base_scale.map(FpuF32::from_f32))
+}
+
+/// The font's effective scale words.
+fn font_scale_of(c: &mut Cpu, font: u64) -> [FpuF32; 2] {
+    read_font(c, font as u32, |f| f.scale.map(FpuF32::from_f32))
+}
+
+/// The font's effective scale words, set.
+fn set_font_scale(c: &mut Cpu, font: u64, v: [FpuF32; 2]) {
+    with_font(c, font as u32, |f| f.scale = v.map(FpuF32::to_f32));
+}
+
+/// The font's line height word (`MaxCharHeight`).
+fn font_lines(c: &mut Cpu, font: u64) -> i32 {
+    read_font(c, font as u32, |f| f.max_char_height)
+}
+
+/// The font's colour (`a, r, g, b`), set.
+fn set_font_color(c: &mut Cpu, font: u64, v: [FpuF32; 4]) {
+    with_font(c, font as u32, |f| f.color = v.map(FpuF32::to_f32));
+}
+
+/// The font's shadow colour, set.
+fn set_font_shadow_color(c: &mut Cpu, font: u64, v: [FpuF32; 4]) {
+    with_font(c, font as u32, |f| f.shadow_color = v.map(FpuF32::to_f32));
+}
+
+/// The font's shadow offset, set.
+fn set_font_shadow_offset(c: &mut Cpu, font: u64, v: [FpuF32; 2]) {
+    with_font(c, font as u32, |f| f.shadow_offset = v.map(FpuF32::to_f32));
 }
 
 /// Eight bytes at `address` as `ldl`/`ldr` (an unaligned doubleword) read them.
@@ -1851,11 +1887,9 @@ pub fn hud_layout_icon_text(c: &mut Cpu, this: u64) -> R<u64> {
     let font = rd(c, this, 8);
     // The font's scale for this text object.
     let scale_x = fl(c, this, 0x10);
-    let font_x = fl(c, font, 0x30);
-    let font_y = fl(c, font, 0x34);
-    fw(c, font, 0x38, font_x * scale_x);
+    let [font_x, font_y] = font_base_scale(c, font);
     let scale_y = fl(c, this, 0x14);
-    fw(c, font, 0x3c, font_y * scale_y);
+    set_font_scale(c, font, [font_x * scale_x, font_y * scale_y]);
     wr(c, this, 0x1c, 0);
     let first = c.lhu(at(this, 0x4c));
     let mut height = fl(c, this, 0x1c);
@@ -1867,8 +1901,9 @@ pub fn hud_layout_icon_text(c: &mut Cpu, this: u64) -> R<u64> {
     // A segment's text is measured through the font into a rect the caller never reads.
     let measure = |c: &mut Cpu, font: u64, text: u64, flag: u64| -> R<(FpuF32, u64)> {
         with_stack(c, 0x10, |c, rect| {
-            c.f[12] = c.lw(at(font, 0x38)) as u32;
-            c.f[13] = c.lw(at(font, 0x3c)) as u32;
+            let [x, y] = font_scale_of(c, font);
+            c.f[12] = x.0;
+            c.f[13] = y.0;
             let answer = call(c, FONT_MEASURE_TEXT_W, &[font, text, rect as u64, flag])?;
             Ok((FpuF32(c.f[0]), answer))
         })
@@ -1957,8 +1992,8 @@ pub fn hud_layout_icon_text(c: &mut Cpu, this: u64) -> R<u64> {
     }
     wr(c, this, 0x18, count);
     let scale_y = fl(c, this, 0x14);
-    let line = FpuF32::from_i32(c.lw(at(font, 0x14)) as u32 as i32);
-    let font_y = fl(c, font, 0x34);
+    let line = FpuF32::from_i32(font_lines(c, font));
+    let font_y = font_base_scale(c, font)[1];
     fw(c, this, 0, width);
     let natural = line * font_y * scale_y;
     let total = natural.max(height);
@@ -2149,8 +2184,8 @@ pub fn hud_draw_panel_segment_a(c: &mut Cpu) {
 // the alignment and `sprintf` are owned results (`hud_elements::*_value`,
 // `text_draw::measure_text_value`, `printf::sprintf_guest_format`), so no out-vector is lent to
 // them; vectors, colours and text a still register-level callee reads through a pointer are
-// written into scratch lent to that one call. The font objects and the draw state keep their
-// guest layout and are written at the original points.
+// written into scratch lent to that one call. The draw state keeps its guest layout; the font objects
+// are typed (`ssx3_game_base::font`).
 
 pub mod hud_draw {
     use super::*;
@@ -2175,15 +2210,6 @@ pub mod hud_draw {
     const ELEM_LAYER: u32 = 0x22;
     /// "Take the element's own alignment" for the alignment arguments.
     pub const FROM_ELEMENT: u64 = 0x7f;
-
-    /// Font fields: the base scale, the effective scale, the colour, the shadow colour and the
-    /// shadow offset.
-    const FONT_BASE_SCALE: u32 = 0x30;
-    const FONT_SCALE: u32 = 0x38;
-    const FONT_COLOUR: u32 = 0x40;
-    const FONT_TINT: u32 = 0x50;
-    const FONT_OFFSET: u32 = 0x28;
-    const FONT_LINES: u32 = 0x14;
 
     /// `gp - 0x854`: the UI object; its vtable is at `+0x10d8`, its draw state at `+0xe84`.
     const GP_UI: i32 = -0x854;
@@ -2280,13 +2306,6 @@ pub mod hud_draw {
         [fl(c, pointer, 0), fl(c, pointer, 4)]
     }
 
-    /// Store a colour at `base + field`.
-    fn write_colour(c: &mut Cpu, base: u64, field: u32, colour: [FpuF32; 4]) {
-        for (i, lane) in colour.into_iter().enumerate() {
-            fw(c, base, field + 4 * i as u32, lane);
-        }
-    }
-
     /// Store a 16-byte colour on a lent scratch (`address`) for a call that reads it through a
     /// pointer.
     fn put_floats(c: &mut Cpu, address: u32, values: &[FpuF32]) {
@@ -2297,10 +2316,8 @@ pub mod hud_draw {
 
     /// The shared tail of the text draws: the font gets its effective scale from its base scale.
     fn font_scale(c: &mut Cpu, font: u64, x: FpuF32, y: FpuF32) {
-        let width = fl(c, font, FONT_BASE_SCALE) * x;
-        let height = fl(c, font, FONT_BASE_SCALE + 4) * y;
-        fw(c, font, FONT_SCALE, width);
-        fw(c, font, FONT_SCALE + 4, height);
+        let base = font_base_scale(c, font);
+        set_font_scale(c, font, [base[0] * x, base[1] * y]);
     }
 
     /// Stop with a message: a contract the old body never checked.
@@ -2376,13 +2393,9 @@ pub mod hud_draw {
             scale = [scale[0] * m[0], scale[1] * m[1]];
         }
         // The font measures at its base scale times the element's.
-        let base = [
-            fl(c, font, FONT_BASE_SCALE),
-            fl(c, font, FONT_BASE_SCALE + 4),
-        ];
+        let base = font_base_scale(c, font);
         let sized = [base[0] * scale[0], base[1] * scale[1]];
-        fw(c, font, FONT_SCALE, sized[0]);
-        fw(c, font, FONT_SCALE + 4, sized[1]);
+        set_font_scale(c, font, sized);
         let (extent, _) = measure_text_value(c, font as u32, text as u32, false, sized);
         let size = [extent[2], extent[3]];
         let horizontal = if a.align == FROM_ELEMENT {
@@ -2407,13 +2420,13 @@ pub mod hud_draw {
         };
         let layer = c.lb(at(def, ELEM_LAYER));
         set_draw_layer(c, layer);
-        write_colour(c, font, FONT_COLOUR, colour);
+        set_font_color(c, font, colour);
         c.f[12] = place[0].0;
         c.f[13] = place[1].0;
-        write_colour(c, font, FONT_TINT, [colour[0], ZERO, ZERO, ZERO]);
+        set_font_shadow_color(c, font, [colour[0], ZERO, ZERO, ZERO]);
         call(c, FONT_DRAW_TEXT, &[font, text])?;
         // The tint goes back to (1, 0, 0, 0) and the scale to the base scale.
-        write_colour(c, font, FONT_TINT, [ONE, ZERO, ZERO, ZERO]);
+        set_font_shadow_color(c, font, [ONE, ZERO, ZERO, ZERO]);
         font_scale(c, font, ONE, ONE);
         Ok(())
     }
@@ -2563,8 +2576,8 @@ pub mod hud_draw {
         let separator = fl(c, hud, HUD_SEPARATOR_WIDTH);
         let font = rd(c, hud, HUD_FONT);
         let digit = fl(c, hud, HUD_DIGIT_WIDTH);
-        let lines = FpuF32::from_i32(c.lw(at(font, FONT_LINES)) as i32);
-        let line_height = fl(c, font, FONT_BASE_SCALE + 4);
+        let lines = FpuF32::from_i32(font_lines(c, font));
+        let line_height = font_base_scale(c, font)[1];
         let width = digit * groups + (separator + TWO + TWO) * (groups - ONE);
         let size = [width, lines * line_height];
         let mut pen = align_elem_position_value(
@@ -2579,12 +2592,10 @@ pub mod hud_draw {
         )?;
         // The font's size and colour; the advances of a digit, a narrow one and a separator.
         let font = rd(c, hud, HUD_FONT);
-        let width = fl(c, font, FONT_BASE_SCALE) * t.scale[0];
-        fw(c, font, FONT_SCALE, width);
-        let height = fl(c, font, FONT_BASE_SCALE + 4) * t.scale[1];
-        fw(c, font, FONT_SCALE + 4, height);
+        let base = font_base_scale(c, font);
+        set_font_scale(c, font, [base[0] * t.scale[0], base[1] * t.scale[1]]);
         let font = rd(c, hud, HUD_FONT);
-        write_colour(c, font, FONT_COLOUR, t.colour);
+        set_font_color(c, font, t.colour);
         let digit_advance = (fl(c, hud, HUD_DIGIT_WIDTH) + TWO) * t.scale[0];
         let one_shift = fl(c, hud, HUD_ONE_WIDTH) * t.scale[0];
         let separator_advance = (fl(c, hud, HUD_SEPARATOR_WIDTH) + TWO) * t.scale[0];
@@ -2986,20 +2997,16 @@ pub mod hud_draw {
         let k = gp_fl(c, -0x530c);
         let gap = gp_fl(c, -0x5308);
         let text_a = object_at(c, hud, HUD_TEXT_A);
-        let width = fl(c, text_a, FONT_BASE_SCALE) * scale[0];
-        let height = fl(c, text_a, FONT_BASE_SCALE + 4) * scale[1];
-        fw(c, text_a, FONT_SCALE, width);
-        fw(c, text_a, FONT_SCALE + 4, height);
+        let base = font_base_scale(c, text_a);
+        set_font_scale(c, text_a, [base[0] * scale[0], base[1] * scale[1]]);
         let scale_b = [scale[0] * k, scale[1] * k];
         let text_b = object_at(c, hud, HUD_TEXT_B);
-        let width = fl(c, text_b, FONT_BASE_SCALE) * scale_b[0];
-        fw(c, text_b, FONT_SCALE, width);
-        let height = fl(c, text_b, FONT_BASE_SCALE + 4) * scale_b[1];
-        fw(c, text_b, FONT_SCALE + 4, height);
+        let base = font_base_scale(c, text_b);
+        set_font_scale(c, text_b, [base[0] * scale_b[0], base[1] * scale_b[1]]);
         let text_a = object_at(c, hud, HUD_TEXT_A);
-        store64(c, at(text_a, FONT_OFFSET), 0);
+        set_font_shadow_offset(c, text_a, [ZERO; 2]);
         let text_b = object_at(c, hud, HUD_TEXT_B);
-        store64(c, at(text_b, FONT_OFFSET), 0);
+        set_font_shadow_offset(c, text_b, [ZERO; 2]);
         let lines_row = add32(row, 2);
         set_draw_layer(c, lines_row);
         let count = c.lw(at(hud, HUD_LINE_COUNT));
@@ -3021,7 +3028,7 @@ pub mod hud_draw {
                 let mut colour = read_colour(c, colour_at as u64);
                 let alpha = fl(c, hud, HUD_ALPHA);
                 colour[0] = colour[0] * alpha;
-                write_colour(c, object, FONT_COLOUR, colour);
+                set_font_color(c, object, colour);
                 let width = fl(c, hud, HUD_LINE_WIDTH + offset);
                 let at_x = if (align_x as i64) < 0 {
                     out[0] + margin
@@ -3044,11 +3051,11 @@ pub mod hud_draw {
             }
         }
         // Both text objects' offsets back to (2, 2).
-        let both = 0x4000_0000_4000_0000u64;
+        let both = [TWO; 2];
         let text_a = object_at(c, hud, HUD_TEXT_A);
-        store64(c, at(text_a, FONT_OFFSET), both);
+        set_font_shadow_offset(c, text_a, both);
         let text_b = object_at(c, hud, HUD_TEXT_B);
-        store64(c, at(text_b, FONT_OFFSET), both);
+        set_font_shadow_offset(c, text_b, both);
         Ok(())
     }
 
@@ -3095,7 +3102,7 @@ pub mod hud_draw {
             colour[0] * (rest + rest)
         };
         let font = rd(c, this, 0xb50);
-        store64(c, at(font, FONT_OFFSET), 0x4000_0000_4000_0000);
+        set_font_shadow_offset(c, font, [TWO; 2]);
         let layer = c.lb(at(data, 0xaf6));
         set_draw_layer(c, layer);
         let align_x = c.lb(at(data, 0xaf4));

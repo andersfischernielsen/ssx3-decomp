@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -4522,30 +4523,37 @@ mod pd {
     /// Returns the x the text was drawn at.
     pub fn draw_label(c: &mut Cpu, this: u64, k0: u32) -> R<u32> {
         let font = rd(c, this, li::FONT);
-        store64(c, at(font, 0x40), 0x3f80_0000_3f80_0000);
-        store64(c, at(font, 0x48), 0x3f80_0000);
+        with_font(c, font as u32, |f| f.color = [1.0, 1.0, 1.0, 0.0]);
         let k1 = FpuF32(gpw(c, -0x5554) as u32);
         let font = rd(c, this, li::FONT);
-        let scale_x = FpuF32(rd(c, font, 0x30) as u32) * k1;
-        let scale_y = FpuF32(rd(c, font, 0x34) as u32) * k1;
-        wr(c, font, 0x38, scale_x.0 as u64);
-        wr(c, font, 0x3c, scale_y.0 as u64);
+        let base = read_font(c, font as u32, |f| f.base_scale);
+        let scale_x = FpuF32::from_f32(base[0]) * k1;
+        let scale_y = FpuF32::from_f32(base[1]) * k1;
+        with_font(c, font as u32, |f| {
+            f.scale = [scale_x.to_f32(), scale_y.to_f32()]
+        });
         let font = rd(c, this, li::FONT);
-        store64(c, at(font, 0x50), 0x3f80_0000);
-        store64(c, at(font, 0x58), 0);
+        with_font(c, font as u32, |f| f.shadow_color = [1.0, 0.0, 0.0, 0.0]);
         let font = rd(c, this, li::FONT);
         let shadow = load64(c, gp_at(c, 0x1db8));
-        store64(c, at(font, 0x28), shadow);
+        with_font(c, font as u32, |f| {
+            f.shadow_offset = [
+                f32::from_bits(shadow as u32),
+                f32::from_bits((shadow >> 32) as u32),
+            ]
+        });
         let font = rd(c, this, li::FONT);
         let text = rd(c, this, li::TEXT);
-        c.f[12] = c.lw(at(font, 0x38)) as u32;
-        c.f[13] = c.lw(at(font, 0x3c)) as u32;
+        let scale = read_font(c, font as u32, |f| f.scale);
+        c.f[12] = scale[0].to_bits();
+        c.f[13] = scale[1].to_bits();
         call(c, MEASURE_TEXT, &[font, text, 0, 0])?;
         let width = FpuF32(c.f[0]);
         let font = rd(c, this, li::FONT);
         let k3 = FpuF32(gpw(c, -0x5550) as u32);
-        let line_height = FpuF32::from_i32(rd(c, font, 0x14) as u32 as i32);
-        let base_y = FpuF32(rd(c, font, 0x34) as u32);
+        let (lines, base_y) = read_font(c, font as u32, |f| (f.max_char_height, f.base_scale[1]));
+        let line_height = FpuF32::from_i32(lines);
+        let base_y = FpuF32::from_f32(base_y);
         let x = FpuF32(0x441b_0000) - width;
         let gfx = gpw(c, GFX);
         let y = FpuF32(k0) - (line_height * base_y) * k3;
@@ -4565,7 +4573,7 @@ mod pd {
     /// `0xb0`) and moves the record pointer back. Returns the moved pointer.
     pub fn draw_bar(c: &mut Cpu, this: u64, phase: u32, x: u32, k0: u32) -> R<u64> {
         let font = rd(c, this, li::FONT);
-        store64(c, at(font, 0x28), 0x4000_0000_4000_0000);
+        with_font(c, font as u32, |f| f.shadow_offset = [2.0; 2]);
         let pos_x = FpuF32(x) - FpuF32(0x4188_0000);
         let size_x = FpuF32(phase) * FpuF32(0x4190_0000);
         let gfx = gpw(c, GFX);

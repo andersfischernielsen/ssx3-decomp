@@ -19,6 +19,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_bx::bxstring::{
     bx_string_alloc_buffer_value, bx_string_append_cstr_value, bx_string_ctor_cstr_value,
     bx_string_dtor_value,
@@ -2163,8 +2164,7 @@ fn bytes_at(c: &mut Cpu, at: u32) -> Vec<u8> {
 /// the fitting loop reads), the rectangle itself an owned value.
 fn measure_right_edge(c: &mut Cpu, text: u64, bytes: &[u8]) -> Result<FpuF32, Unwound> {
     let font = call(c, UI_TEXT_GET_FONT, &[text])?;
-    let scale_x = FpuF32(c.lwu(at(font, 56)) as u32);
-    let scale_y = FpuF32(c.lwu(at(font, 60)) as u32);
+    let [scale_x, scale_y] = read_font(c, font as u32, |f| f.scale.map(|v| FpuF32(v.to_bits())));
     c.f[12] = scale_x.0;
     c.f[13] = scale_y.0;
     let (rectangle, _) = ssx3_game_render::text_draw::measure_bytes_value(
@@ -2193,10 +2193,10 @@ fn truncate_text_to_fit(c: &mut Cpu, entry: u32, text: u64, string: u64) -> Flow
         Ok(FpuF32(c.lwu(size) as u32))
     })?;
     let font = call(c, UI_TEXT_GET_FONT, &[text])?;
-    let width = FpuF32(c.lwu(at(font, 48)) as u32) * scale_x;
-    let height = FpuF32(c.lwu(at(font, 52)) as u32) * scale_y;
-    c.sw(at(font, 56), width.0 as u64);
-    c.sw(at(font, 60), height.0 as u64);
+    with_font(c, font as u32, |f| {
+        f.scale[0] = f32::from_bits((FpuF32(f.base_scale[0].to_bits()) * scale_x).0);
+        f.scale[1] = f32::from_bits((FpuF32(f.base_scale[1].to_bits()) * scale_y).0);
+    });
     let length = call(c, STRLEN, &[string])?;
     let mut last = sx((length as u32).wrapping_sub(1));
     let original = bytes_at(c, string as u32);

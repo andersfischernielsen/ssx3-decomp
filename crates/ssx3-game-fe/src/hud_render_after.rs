@@ -32,6 +32,7 @@ use crate::hud_render::{
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::font::read_font;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_render::font_2::font_find_line_break_value;
 use ssx3_game_render::text_draw::measure_bytes_value;
@@ -77,14 +78,6 @@ mod meter {
     pub const RIDER: u32 = 0x44;
     pub const COLOUR: u32 = 0x54;
     pub const GLOW: u32 = 0x64;
-}
-
-/// Font fields.
-mod font {
-    pub const GLYPH_HEIGHT: u32 = 0x14;
-    pub const BASE_SCALE_Y: u32 = 0x34;
-    pub const SCALE_X: u32 = 0x38;
-    pub const SCALE_Y: u32 = 0x3c;
 }
 
 /// Element indexes of the layout table.
@@ -654,7 +647,7 @@ fn trick_name(c: &mut Cpu, r: &HudRender, script: u64) -> Res<()> {
         let mut rest = text;
         loop {
             let font = rd(c, this, hud::FONT);
-            let width = rdf(c, font, font::SCALE_X);
+            let width = FpuF32::from_f32(read_font(c, font as u32, |f| f.scale[0]));
             let broken = font_find_line_break_value(c, font, rest, 0x32, width, size[0]);
             let end = broken
                 .line
@@ -680,15 +673,17 @@ fn trick_name(c: &mut Cpu, r: &HudRender, script: u64) -> Res<()> {
     let name_layer = c.lb(at(r.layout, 0x74e));
     set_layer(c, name_layer);
     let font = rd(c, this, hud::FONT);
-    let height = FpuF32::from_i32(c.lw(at(font, font::GLYPH_HEIGHT)) as u32 as i32);
-    let line_height = (height * rdf(c, font, font::BASE_SCALE_Y)) * scale[1];
+    let (glyph_height, base_y) =
+        read_font(c, font as u32, |f| (f.max_char_height, f.base_scale[1]));
+    let height = FpuF32::from_i32(glyph_height);
+    let line_height = (height * FpuF32::from_f32(base_y)) * scale[1];
     let block = line_height * FpuF32::from_i32(count as i32);
     let valign = c.lb(at(r.layout, 0x74d));
     let mut y = align_y(c, this, valign, pos[1], block)?;
     let halign = c.lb(at(r.layout, 0x74c));
     for line in &lines {
         let font = rd(c, this, hud::FONT);
-        let measure_scale = [rdf(c, font, font::SCALE_X), rdf(c, font, font::SCALE_Y)];
+        let measure_scale = read_font(c, font as u32, |f| f.scale).map(FpuF32::from_f32);
         let (_, width) = measure_bytes_value(c, font as u32, line, false, measure_scale);
         let x = align_x(c, this, halign, pos[0], width)?;
         let font = rd(c, this, hud::FONT);

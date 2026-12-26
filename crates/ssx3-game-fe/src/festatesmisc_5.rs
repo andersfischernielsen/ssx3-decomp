@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::with_font;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -1413,17 +1414,23 @@ fn meter_draw_percent(c: &mut Cpu, this: u64, fraction: FpuF32) -> R<()> {
     let percent = (fraction * HUNDRED + HALF).to_i32();
     let text = sprintf_guest_format(c, PERCENT_FORMAT, &[Arg::Int(sx(percent as u32))]);
     let font = gpw(c, METER_FONT);
+    let font_addr = font as u32;
     let shrink = gpf(c, -0x54dc);
-    copy_bytes(c, TEXT_COLOUR, at(font, 0x40), 16);
-    let scale = [
-        fl(c, at(font, 0x30)) * shrink,
-        fl(c, at(font, 0x34)) * shrink,
-    ];
-    fw(c, at(font, 0x38), scale[0]);
-    fw(c, at(font, 0x3c), scale[1]);
-    copy_bytes(c, TEXT_SHADOW_COLOUR, at(font, 0x50), 16);
-    let offset = gp_at(c, TEXT_SCALE);
-    copy_bytes(c, offset, at(font, 0x28), 8);
+    let colour: [u32; 4] = std::array::from_fn(|i| c.lw(TEXT_COLOUR + 4 * i as u32) as u32);
+    let shadow_colour: [u32; 4] =
+        std::array::from_fn(|i| c.lw(TEXT_SHADOW_COLOUR + 4 * i as u32) as u32);
+    let offset_address = gp_at(c, TEXT_SCALE);
+    let offset: [u32; 2] = std::array::from_fn(|i| c.lw(offset_address + 4 * i as u32) as u32);
+    with_font(c, font_addr, |f| {
+        f.color = colour.map(f32::from_bits);
+        let scale = [
+            FpuF32(f.base_scale[0].to_bits()) * shrink,
+            FpuF32(f.base_scale[1].to_bits()) * shrink,
+        ];
+        f.scale = [f32::from_bits(scale[0].0), f32::from_bits(scale[1].0)];
+        f.shadow_color = shadow_colour.map(f32::from_bits);
+        f.shadow_offset = offset.map(f32::from_bits);
+    });
     let renderer = gpw(c, RENDERER_GLOBAL);
     let state = rd(c, renderer, RENDERER_STATE);
     let word = c.lw(at(state, 8)) as u32;
@@ -1441,9 +1448,7 @@ fn meter_draw_percent(c: &mut Cpu, this: u64, fraction: FpuF32) -> R<()> {
         call(c, DRAW_TEXT_CENTERED, &[font, sx(buffer)])
     })?;
     let font = gpw(c, METER_FONT);
-    let base = [fl(c, at(font, 0x30)), fl(c, at(font, 0x34))];
-    fw(c, at(font, 0x38), base[0]);
-    fw(c, at(font, 0x3c), base[1]);
+    with_font(c, font as u32, |f| f.scale = f.base_scale);
     Ok(())
 }
 

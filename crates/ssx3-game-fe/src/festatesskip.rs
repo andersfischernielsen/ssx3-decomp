@@ -22,6 +22,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -171,21 +172,41 @@ const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
 /// direct entries), the default glyph (`+8`), the first and last direct code (`+0xc`, `+0x10`)
 /// and the two scales (`+0x30`/`+0x34` natural, `+0x38`/`+0x3c` current).
 mod font {
+    #[cfg(test)]
     pub const COUNT: u32 = 0x00;
+    #[cfg(test)]
     pub const TABLE: u32 = 0x04;
+    #[cfg(test)]
     pub const DEFAULT: u32 = 0x08;
+    #[cfg(test)]
     pub const FIRST: u32 = 0x0c;
+    #[cfg(test)]
     pub const LAST: u32 = 0x10;
+    #[cfg(test)]
     pub const NATURAL_X: u32 = 0x30;
+    #[cfg(test)]
     pub const NATURAL_Y: u32 = 0x34;
+    #[cfg(test)]
     pub const SCALE_X: u32 = 0x38;
-    pub const SCALE_Y: u32 = 0x3c;
-    /// The current colour (`+0x40`) and the shadow colour (`+0x50`): four floats each.
-    pub const COLOR: u32 = 0x40;
-    pub const SHADOW: u32 = 0x50;
     pub const GLYPH_SIZE: u32 = 0x0c;
     pub const GLYPH_WIDTH: u32 = 0x02;
     pub const GLYPH_BEARING: u32 = 0x09;
+}
+
+/// Two doublewords (`ldl`/`ldr` of four colour floats) as the float words they hold.
+fn words_color(words: [u64; 2]) -> [f32; 4] {
+    [
+        f32::from_bits(words[0] as u32),
+        f32::from_bits((words[0] >> 32) as u32),
+        f32::from_bits(words[1] as u32),
+        f32::from_bits((words[1] >> 32) as u32),
+    ]
+}
+
+/// The four colour floats as two doublewords (the bits `load64` of the guest bytes gives).
+fn shadow_words(color: &[f32; 4]) -> [u64; 2] {
+    let b = |i: usize| u64::from(color[i].to_bits());
+    [b(0) | b(1) << 32, b(2) | b(3) << 32]
 }
 
 /// The glyph of the signed character `ch` in `font`: the direct entry when the character is
@@ -193,15 +214,22 @@ mod font {
 /// default glyph when the search fails. Below the first code the glyph is the null pointer
 /// (the caller reads its width and bearing at addresses 2 and 9, as the game does).
 fn font_glyph(c: &mut Cpu, font: u64, ch: i64) -> u64 {
-    let first = rd(c, font, font::FIRST) as i64;
+    let (first, last, count, table, default) = read_font(c, font as u32, |f| {
+        (
+            f.first_code,
+            f.last_linear_code,
+            f.num_glyphs,
+            sx(f.glyphs),
+            sx(f.missing_glyph),
+        )
+    });
+    let (first, last) = (i64::from(first), i64::from(last));
     if ch < first {
         return 0;
     }
-    let last = rd(c, font, font::LAST) as i64;
     if last < ch {
-        let mut hi = rd(c, font, font::COUNT) as i64;
+        let mut hi = i64::from(count);
         let mut lo = sx((last as u32).wrapping_sub(first as u32)) as i64;
-        let table = rd(c, font, font::TABLE);
         let mut sum = sx((lo as u32).wrapping_add(hi as u32));
         loop {
             let middle = sx(((sum as u32) as i32 >> 1) as u32);
@@ -219,12 +247,11 @@ fn font_glyph(c: &mut Cpu, font: u64, ch: i64) -> u64 {
             let more = lo < hi;
             sum = sx((lo as u32).wrapping_add(hi as u32));
             if !more {
-                return rd(c, font, font::DEFAULT);
+                return default;
             }
         }
     }
     // Inside the direct range: `table + ch * 12 - first * 12` (32-bit wrap).
-    let table = rd(c, font, font::TABLE);
     let by_char = (ch as u32).wrapping_mul(font::GLYPH_SIZE);
     let by_first = (first as u32).wrapping_mul(font::GLYPH_SIZE);
     sx((table as u32).wrapping_add(by_char).wrapping_sub(by_first))
@@ -246,7 +273,8 @@ pub fn hud_draw_wobble_text(
     pen_x: FpuF32,
     pen_y: FpuF32,
 ) -> R<u64> {
-    let ratio = fl(c, font, font::SCALE_X).div(fl(c, font, font::NATURAL_X));
+    let (scale_x, natural_x) = read_font(c, font as u32, |f| (f.scale[0], f.base_scale[0]));
+    let ratio = FpuF32::from_f32(scale_x).div(FpuF32::from_f32(natural_x));
     let length = call(c, STRLEN, &[text])?;
     if (length as i64) <= 0 {
         return Ok(length);
@@ -410,26 +438,23 @@ pub fn hud_draw_icon_text(
     let one = FpuF32::ONE;
     let alpha = fl(c, color, 0);
     let font = rd(c, this, icon::FONT);
-    let saved = [
-        load64(c, at(font, font::SHADOW)),
-        load64(c, at(font, font::SHADOW + 8)),
-    ];
+    let saved = read_font(c, font as u32, |f| shadow_words(&f.shadow_color));
     // The line's text size, and the shadow colour with its alpha (the first float) scaled.
     let size_x = fl(c, this, icon::FONT_SCALE_X) * fl(c, scale, 0);
     let size_y = fl(c, this, icon::FONT_SCALE_Y) * fl(c, scale, 4);
     let shadow_alpha = FpuF32(saved[0] as u32) * alpha;
     let shadow = [(saved[0] & !0xffff_ffff) | shadow_alpha.0 as u64, saved[1]];
-    let natural_x = fl(c, font, font::NATURAL_X);
-    let natural_y = fl(c, font, font::NATURAL_Y);
-    fw(c, font, font::SCALE_X, natural_x * size_x);
-    fw(c, font, font::SCALE_Y, natural_y * size_y);
+    let natural = read_font(c, font as u32, |f| f.base_scale);
+    let natural_x = FpuF32::from_f32(natural[0]);
+    let natural_y = FpuF32::from_f32(natural[1]);
+    with_font(c, font as u32, |f| {
+        f.scale = [(natural_x * size_x).to_f32(), (natural_y * size_y).to_f32()];
+    });
     let font = rd(c, this, icon::FONT);
     let line_color = [load64(c, at(color, 0)), load64(c, at(color, 8))];
-    store64(c, at(font, font::COLOR), line_color[0]);
-    store64(c, at(font, font::COLOR + 8), line_color[1]);
+    with_font(c, font as u32, |f| f.color = words_color(line_color));
     let font = rd(c, this, icon::FONT);
-    store64(c, at(font, font::SHADOW), shadow[0]);
-    store64(c, at(font, font::SHADOW + 8), shadow[1]);
+    with_font(c, font as u32, |f| f.shadow_color = words_color(shadow));
     // The alignment of `pos`: centred on 0, right-aligned above, left-aligned below.
     if align_x == 0 {
         let factor = fl(c, scale, 0);
@@ -511,13 +536,13 @@ pub fn hud_draw_icon_text(
     }
     // The shadow colour back, and the font scale at the natural size.
     let font = rd(c, this, icon::FONT);
-    store64(c, at(font, font::SHADOW), saved[0]);
-    store64(c, at(font, font::SHADOW + 8), saved[1]);
+    with_font(c, font as u32, |f| f.shadow_color = words_color(saved));
     let font = rd(c, this, icon::FONT);
-    let natural_x = c.lw(at(font, font::NATURAL_X));
-    let natural_y = fl(c, font, font::NATURAL_Y);
-    c.sw(at(font, font::SCALE_X), natural_x);
-    fw(c, font, font::SCALE_Y, natural_y * one);
+    let natural = read_font(c, font as u32, |f| f.base_scale);
+    let natural_y = FpuF32::from_f32(natural[1]);
+    with_font(c, font as u32, |f| {
+        f.scale = [natural[0], (natural_y * one).to_f32()];
+    });
     Ok(font)
 }
 value_adapter!(

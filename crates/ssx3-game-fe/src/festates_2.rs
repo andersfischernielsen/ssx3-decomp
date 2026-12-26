@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -269,13 +270,6 @@ pub const RIDER_BASE_SCORE: u32 = 0x7c;
 /// The game mode byte (`0x535c10`; 0 and 5 show the race clock) and the per-player time table.
 pub const GAME_MODE: u32 = 0x0053_5c10;
 pub const TIME_TABLE: u32 = 0x0053_6640;
-/// Font fields: the glyph height word, the base scale and the effective scale, the colour.
-pub mod font_at {
-    pub const HEIGHT: u32 = 0x14;
-    pub const BASE_SCALE: u32 = 0x30;
-    pub const SCALE: u32 = 0x38;
-    pub const COLOR: u32 = 0x40;
-}
 /// Format strings and colour constants the old bodies point at (`.rodata` / `.data`).
 pub const FMT_CLOCK: u32 = 0x0046_ed68;
 pub const FMT_INT: u32 = 0x004a_2138;
@@ -467,10 +461,30 @@ fn song_title(c: &mut Cpu, this: u64) -> Res<()> {
 
 /// The font's effective scale (`+0x38`, `+0x3c`) from its base scale (`+0x30`, `+0x34`) times `x`, `y`.
 fn draw_text_font_scale(c: &mut Cpu, font: u64, x: FpuF32, y: FpuF32) {
-    let width = rdf(c, font, font_at::BASE_SCALE) * x;
-    let height = rdf(c, font, font_at::BASE_SCALE + 4) * y;
-    wrf(c, font, font_at::SCALE, width);
-    wrf(c, font, font_at::SCALE + 4, height);
+    with_font(c, font as u32, |f| {
+        let width = FpuF32::from_f32(f.base_scale[0]) * x;
+        let height = FpuF32::from_f32(f.base_scale[1]) * y;
+        f.scale = [width.to_f32(), height.to_f32()];
+    });
+}
+
+/// The font's line height (`MaxCharHeight`) as a float, and its base scale's y.
+fn font_line_and_base_y(c: &mut Cpu, font: u64) -> (FpuF32, FpuF32) {
+    read_font(c, font as u32, |f| {
+        (
+            FpuF32::from_i32(f.max_char_height),
+            FpuF32::from_f32(f.base_scale[1]),
+        )
+    })
+}
+
+/// The font's colour (`a, r, g, b`) set from four words at `source` (a static colour).
+fn copy_font_color(c: &mut Cpu, source: u32, font: u64) {
+    let mut color = [0f32; 4];
+    for (i, lane) in color.iter_mut().enumerate() {
+        *lane = f32::from_bits(c.lwu(source.wrapping_add(4 * i as u32)) as u32);
+    }
+    with_font(c, font as u32, |f| f.color = color);
 }
 
 /// A pair of floats a draw call takes by pointer: a finished value the typed code lends for the
@@ -631,7 +645,7 @@ pub fn hud1p_draw_race_time(
     let font = rd(c, this, hud::FONT);
     draw_text_font_scale(c, font, scale_x, scale_y);
     let font = rd(c, this, hud::FONT);
-    copy_words(c, COLOR_TIME_TEXT, at(font, font_at::COLOR), 4);
+    copy_font_color(c, COLOR_TIME_TEXT, font);
     let font = rd(c, this, hud::FONT);
     c.f[12] = middle.0;
     c.f[13] = below.0;
@@ -708,8 +722,8 @@ pub fn hud1p_draw_collected_count(
     // The text: right of the plate, vertically centred on it.
     let next_x = place[0] + size[0];
     let font = rd(c, this, hud::FONT);
-    let line_height = FpuF32::from_i32(c.lw(at(font, font_at::HEIGHT)) as u32 as i32);
-    let text_height = line_height * rdf(c, font, font_at::BASE_SCALE + 4) * scale[1];
+    let (line_height, base_y) = font_line_and_base_y(c, font);
+    let text_height = line_height * base_y * scale[1];
     let centred = place[1] + (size[1] - text_height) * HALF;
     let colour = if threshold.lt(anim) {
         elem_colour_value(c, element)
@@ -719,9 +733,7 @@ pub fn hud1p_draw_collected_count(
     let font = rd(c, this, hud::FONT);
     draw_text_font_scale(c, font, scale[0], scale[1]);
     let font = rd(c, this, hud::FONT);
-    for (i, v) in colour.into_iter().enumerate() {
-        wrf(c, font, font_at::COLOR + 4 * i as u32, v);
-    }
+    with_font(c, font as u32, |f| f.color = colour.map(FpuF32::to_f32));
     let index = virtual_call(c, sub(rider, PLAYER_SCORE), 0, SCORE_SLOT)?;
     let collected = call(c, BE_TRACK_COLLECTED_COUNT, &[iface, index, event])?;
     let total = call(c, BE_TOTAL_COLLECTIBLES, &[iface, event])?;
@@ -830,12 +842,12 @@ pub fn hud1p_draw_mission_status(c: &mut Cpu, this: u64, hud_data: u64) -> Res<u
     )?;
     // The mission number, centred on the plate in the mission text colour.
     let font = rd(c, this, hud::FONT);
-    let line_height = FpuF32::from_i32(c.lw(at(font, font_at::HEIGHT)) as u32 as i32);
-    let text_height = line_height * rdf(c, font, font_at::BASE_SCALE + 4) * gp_float(c, -0x5328);
+    let (line_height, base_y) = font_line_and_base_y(c, font);
+    let text_height = line_height * base_y * gp_float(c, -0x5328);
     let mission = rd(c, this, hud::MISSION);
     let number = call(c, BE_FIND_MISSION, &[iface, mission])?;
     let font = rd(c, this, hud::FONT);
-    copy_words(c, COLOR_MISSION_TEXT, at(font, font_at::COLOR), 4);
+    copy_font_color(c, COLOR_MISSION_TEXT, font);
     let layer = sx((layer as u32).wrapping_add(2));
     let label = sx((number as u32).wrapping_add(1));
     let font = rd(c, this, hud::FONT);
@@ -853,10 +865,7 @@ pub fn hud1p_draw_mission_status(c: &mut Cpu, this: u64, hud_data: u64) -> Res<u
         &[font, sx(FMT_INT), label],
     )?;
     let font = rd(c, this, hud::FONT);
-    let width = rdf(c, font, font_at::BASE_SCALE);
-    let height = rdf(c, font, font_at::BASE_SCALE + 4);
-    wrf(c, font, font_at::SCALE, width);
-    wrf(c, font, font_at::SCALE + 4, height);
+    with_font(c, font as u32, |f| f.scale = f.base_scale);
     Ok(font)
 }
 
@@ -995,6 +1004,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Font fields: the glyph height word and the base scale (fixtures write them raw).
+    mod font_at {
+        pub const HEIGHT: u32 = 0x14;
+        pub const BASE_SCALE: u32 = 0x30;
+    }
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;

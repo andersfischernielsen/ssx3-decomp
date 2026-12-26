@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -219,6 +220,21 @@ fn fl(c: &mut Cpu, address: u32) -> FpuF32 {
     FpuF32(c.lw(address) as u32)
 }
 
+/// The font's base scale (`cFont::BaseScale`).
+fn font_base_scale(c: &mut Cpu, font: u32) -> [FpuF32; 2] {
+    read_font(c, font, |f| f.base_scale).map(FpuF32::from_f32)
+}
+
+/// Set the font's effective scale (`cFont::Scale`).
+fn set_font_scale(c: &mut Cpu, font: u32, scale: [FpuF32; 2]) {
+    with_font(c, font, |f| f.scale = scale.map(FpuF32::to_f32));
+}
+
+/// Set the font's shadow offset (`cFont::ShadowOffset`).
+fn set_font_shadow_offset(c: &mut Cpu, font: u32, x: FpuF32, y: FpuF32) {
+    with_font(c, font, |f| f.shadow_offset = [x.to_f32(), y.to_f32()]);
+}
+
 /// `swc1`.
 fn fw(c: &mut Cpu, address: u32, value: FpuF32) {
     c.sw(address, value.0 as u64);
@@ -267,14 +283,6 @@ fn edit_word(c: &mut Cpu, address: u32, edit: impl FnOnce(u32) -> u32) {
     c.sw(address, edit(value) as u64);
 }
 
-/// Eight bytes at `address` (an unaligned `sdl`/`sdr` pair).
-fn put_pair(c: &mut Cpu, address: u32, first: FpuF32, second: FpuF32) {
-    let value = first.0 as u64 | (second.0 as u64) << 32;
-    for i in 0..8u32 {
-        c.sb(address.wrapping_add(i), (value >> (8 * i)) & 0xff);
-    }
-}
-
 /// Copy `len` bytes (the old body's `ldl`/`ldr` + `sdl`/`sdr` pairs): all read before any write.
 fn copy_bytes(c: &mut Cpu, source: u32, destination: u32, len: u32) {
     let bytes: Vec<u64> = (0..len).map(|i| c.lbu(source.wrapping_add(i))).collect();
@@ -312,7 +320,7 @@ fn rider_slot(c: &mut Cpu, rider: u32) -> R<u64> {
 
 /// The measured width of `text` in `font` (`Font_MeasureText` with the font's own scale).
 fn measure(c: &mut Cpu, font: u32, text: u32) -> FpuF32 {
-    let scale = [fl(c, font + 0x38), fl(c, font + 0x3c)];
+    let scale = read_font(c, font, |f| f.scale).map(FpuF32::from_f32);
     measure_text_value(c, font, text, false, scale).1
 }
 
@@ -559,22 +567,21 @@ fn ticker_layout(c: &mut Cpu, this: u32) -> R<()> {
     let [scale_x, scale_y] = elem_scale_value(c, TICKER_ELEMENT);
 
     let font_b = w(c, this + hud::FONT_B);
-    let base = [fl(c, font_b + 0x30), fl(c, font_b + 0x34)];
-    fw(c, font_b + 0x38, base[0] * scale_x);
-    fw(c, font_b + 0x3c, base[1] * scale_y);
+    let base = font_base_scale(c, font_b);
+    set_font_scale(c, font_b, [base[0] * scale_x, base[1] * scale_y]);
     let k = gpf(c, -0x5768);
     let scaled = [scale_x * k, scale_y * k];
     let font_a = w(c, this + hud::FONT_A);
-    let base = [fl(c, font_a + 0x30), fl(c, font_a + 0x34)];
-    fw(c, font_a + 0x38, base[0] * scaled[0]);
-    fw(c, font_a + 0x3c, base[1] * scaled[1]);
+    let base = font_base_scale(c, font_a);
+    set_font_scale(c, font_a, [base[0] * scaled[0], base[1] * scaled[1]]);
     let font_b = w(c, this + hud::FONT_B);
-    put_pair(c, font_b + 0x28, zero, zero);
+    set_font_shadow_offset(c, font_b, zero, zero);
     let font_a = w(c, this + hud::FONT_A);
-    put_pair(c, font_a + 0x28, zero, zero);
+    set_font_shadow_offset(c, font_a, zero, zero);
     let font_a = w(c, this + hud::FONT_A);
-    let size = FpuF32::from_i32(wi(c, font_a + 0x14));
-    let base_y = fl(c, font_a + 0x34);
+    let (height, base) = read_font(c, font_a, |f| (f.max_char_height, f.base_scale));
+    let size = FpuF32::from_i32(height);
+    let base_y = FpuF32::from_f32(base[1]);
     let line_height = ((size * base_y) * scale_y) * k;
 
     let audio = call(c, SSX_AUDIO_GET_INSTANCE, &[])? as u32;
@@ -607,7 +614,7 @@ fn ticker_layout(c: &mut Cpu, this: u32) -> R<()> {
     let last = loop {
         let index = w(c, this + hud::TICKER_INDEX);
         let font_a = w(c, this + hud::FONT_A);
-        c.f[12] = fl(c, font_a + 0x38).0;
+        c.f[12] = FpuF32::from_f32(read_font(c, font_a, |f| f.scale[0])).0;
         c.f[13] = LINE_LIMIT.0;
         let next = call(
             c,
@@ -664,13 +671,12 @@ fn finish_ticker(c: &mut Cpu, this: u32, widest: FpuF32, total: FpuF32) -> R<()>
     fw(c, this + hud::TICKER_BOX_HEIGHT, total + margin);
     for field in [hud::FONT_B, hud::FONT_A] {
         let font = w(c, this + field);
-        let base = [fl(c, font + 0x30), fl(c, font + 0x34)];
-        fw(c, font + 0x38, base[0]);
-        fw(c, font + 0x3c, base[1] * FpuF32::ONE);
+        let base = font_base_scale(c, font);
+        set_font_scale(c, font, [base[0], base[1] * FpuF32::ONE]);
     }
     for field in [hud::FONT_B, hud::FONT_A] {
         let font = w(c, this + field);
-        put_pair(c, font + 0x28, TWO, TWO);
+        set_font_shadow_offset(c, font, TWO, TWO);
     }
     Ok(())
 }
@@ -694,9 +700,8 @@ fn trick_readout(c: &mut Cpu, this: u32, frame: Frame) -> R<()> {
 
     let [scale_x, scale_y] = elem_scale_value(c, SCORE_ELEMENT);
     let font = w(c, this + hud::FONT_B);
-    let base = [fl(c, font + 0x30), fl(c, font + 0x34)];
-    fw(c, font + 0x38, base[0] * scale_x);
-    fw(c, font + 0x3c, base[1] * scale_y);
+    let base = font_base_scale(c, font);
+    set_font_scale(c, font, [base[0] * scale_x, base[1] * scale_y]);
     c.sw(this + hud::SCORE_WIDEST, 0);
     let mut table = SCORE_SLOTS;
     for k in 0..3u32 {

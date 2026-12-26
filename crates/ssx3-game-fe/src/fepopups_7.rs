@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::with_font;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -1468,12 +1469,11 @@ pub fn debug_menu_module_init(c: &mut Cpu, this: u64, a3: u64) -> R<u64> {
     let font = call(c, STREAM_CTOR, &[font, sx(NAME_FONT_STREAM), 0])?;
     let scale = gpf(c, -0x5a2c);
     wr(c, this, dm::FONT, font);
-    wrf(c, font, 0x30, scale);
-    wrf(c, font, 0x34, scale);
     let font = rd(c, this, dm::FONT);
-    let (low, high) = (c.lwu(at(font, 0x30)), c.lwu(at(font, 0x34)));
-    c.sw(at(font, 0x38), low);
-    c.sw(at(font, 0x3c), high);
+    with_font(c, font as u32, |f| {
+        f.base_scale = [scale.to_f32(); 2];
+        f.scale = f.base_scale;
+    });
     wr(c, this, dm::FONT_ID, u64::MAX);
     let file = call(c, RESOURCE_OPEN, &[sx(NAME_FONT_FILE), 0x100])?;
     if file != 0 {

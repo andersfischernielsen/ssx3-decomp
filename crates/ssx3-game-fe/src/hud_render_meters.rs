@@ -25,6 +25,7 @@ use crate::hud_render::{
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::font::read_font;
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 use ssx3_game_render::text_draw::measure_bytes_value;
 
@@ -269,8 +270,10 @@ fn leaderboard(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let pos = elem_position_value(c, e17 as u32);
     let scale = elem_scale_value(c, e17 as u32);
     let font = font_of(c, this);
-    let font_height = FpuF32::from_i32(sk::rd(c, font, 0x14) as i32);
-    let line = (font_height * sk::rdf(c, font, 0x34)) * scale[1];
+    let (glyph_height, base_y) =
+        read_font(c, font as u32, |f| (f.max_char_height, f.base_scale[1]));
+    let font_height = FpuF32::from_i32(glyph_height);
+    let line = (font_height * FpuF32::from_f32(base_y)) * scale[1];
     let colour = elem_colour_value(c, e17 as u32);
     let font = font_of(c, this);
     font_colour(c, font, colour);
@@ -308,7 +311,7 @@ fn leaderboard(c: &mut Cpu, r: &HudRender) -> Res<()> {
                 Ok(())
             })?;
             let font = font_of(c, this);
-            let measure_scale = [sk::rdf(c, font, 0x38), sk::rdf(c, font, 0x3c)];
+            let measure_scale = read_font(c, font as u32, |f| f.scale).map(FpuF32::from_f32);
             let width = measure_bytes_value(c, font as u32, &digit, false, measure_scale).1;
             let font = font_of(c, this);
             font_scale(c, font, half);

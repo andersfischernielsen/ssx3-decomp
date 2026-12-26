@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_render::text_draw::measure_text_value;
 
@@ -184,12 +185,31 @@ pub mod hud_elem {
     pub const LAYER: u32 = 0x22;
 }
 
-/// Font fields: the glyph height word, the base scale, the effective scale, the colours.
-pub mod font_at {
-    pub const BASE_SCALE: u32 = 0x30;
-    pub const SCALE: u32 = 0x38;
-    pub const COLOR: u32 = 0x40;
-    pub const SHADOW: u32 = 0x50;
+/// The font's base scale lane `lane` (`BaseScale`).
+fn font_base(c: &mut Cpu, font: u64, lane: usize) -> FpuF32 {
+    FpuF32::from_f32(read_font(c, font as u32, |f| f.base_scale[lane]))
+}
+
+/// The font's effective scale lane `lane` (`Scale`).
+fn font_scale_of(c: &mut Cpu, font: u64, lane: usize) -> FpuF32 {
+    FpuF32::from_f32(read_font(c, font as u32, |f| f.scale[lane]))
+}
+
+/// Set the font's effective scale lane `lane`.
+fn set_font_scale(c: &mut Cpu, font: u64, lane: usize, value: FpuF32) {
+    with_font(c, font as u32, |f| f.scale[lane] = value.to_f32());
+}
+
+/// Set the font's text colour, or its shadow colour (`shadow`).
+fn set_font_colour(c: &mut Cpu, font: u64, shadow: bool, colour: [FpuF32; 4]) {
+    let lanes = colour.map(FpuF32::to_f32);
+    with_font(c, font as u32, |f| {
+        if shadow {
+            f.shadow_color = lanes;
+        } else {
+            f.color = lanes;
+        }
+    });
 }
 
 /// `cOVStateHUD1P` fields these draws read.
@@ -312,10 +332,10 @@ pub struct Rect {
 /// The font's effective scale (`+0x38`, `+0x3c`) from its base scale (`+0x30`, `+0x34`) times
 /// `x`, `y`.
 fn font_scale(c: &mut Cpu, font: u64, x: FpuF32, y: FpuF32) {
-    let width = rdf(c, font, font_at::BASE_SCALE) * x;
-    let height = rdf(c, font, font_at::BASE_SCALE + 4) * y;
-    wrf(c, font, font_at::SCALE, width);
-    wrf(c, font, font_at::SCALE + 4, height);
+    let width = font_base(c, font, 0) * x;
+    let height = font_base(c, font, 1) * y;
+    set_font_scale(c, font, 0, width);
+    set_font_scale(c, font, 1, height);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -427,10 +447,10 @@ fn text_lerp(
     let text_word = sx(text as u32);
     let x_word = sx(x as u32);
     // The font draws at its base scale while the text is measured.
-    let font_x = rdf(c, font, font_at::BASE_SCALE);
-    let font_y = rdf(c, font, font_at::BASE_SCALE + 4);
-    wrf(c, font, font_at::SCALE, font_x);
-    wrf(c, font, font_at::SCALE + 4, font_y);
+    let font_x = font_base(c, font, 0);
+    let font_y = font_base(c, font, 1);
+    set_font_scale(c, font, 0, font_x);
+    set_font_scale(c, font, 1, font_y);
     let rect = measure(c, wide, font, text, [font_x, font_y]);
     let (width, height) = (rect[2], rect[3]);
     // Element A: position and scale (times the optional scale).
@@ -490,13 +510,10 @@ fn text_lerp(
     }
     let layer = c.lb(at(elems, hud::TABLE_LAYER));
     set_draw_layer(c, layer);
-    write_colour_at(c, font, font_at::COLOR, text_colour);
-    let (base_x, base_y) = (
-        rdf(c, font, font_at::BASE_SCALE),
-        rdf(c, font, font_at::BASE_SCALE + 4),
-    );
-    wrf(c, font, font_at::SCALE, base_x * blend_scale[0]);
-    wrf(c, font, font_at::SCALE + 4, base_y * blend_scale[1]);
+    set_font_colour(c, font, false, text_colour);
+    let (base_x, base_y) = (font_base(c, font, 0), font_base(c, font, 1));
+    set_font_scale(c, font, 0, base_x * blend_scale[0]);
+    set_font_scale(c, font, 1, base_y * blend_scale[1]);
     c.f[12] = pos[0].0;
     c.f[13] = pos[1].0;
     let drawn = call(c, draw_target, &[font, text_word])?;
@@ -609,10 +626,10 @@ pub fn hud_draw_text_elem_w(c: &mut Cpu, args: &TextElemW) -> Res<u64> {
         scale_v = [scale_v[0] * sx_, scale_v[1] * sy_];
     }
     // The font measures at its base scale times the element's.
-    let font_x = rdf(c, font, font_at::BASE_SCALE) * scale_v[0];
-    let font_y = rdf(c, font, font_at::BASE_SCALE + 4) * scale_v[1];
-    wrf(c, font, font_at::SCALE, font_x);
-    wrf(c, font, font_at::SCALE + 4, font_y);
+    let font_x = font_base(c, font, 0) * scale_v[0];
+    let font_y = font_base(c, font, 1) * scale_v[1];
+    set_font_scale(c, font, 0, font_x);
+    set_font_scale(c, font, 1, font_y);
     let rect = measure(c, true, font, text_word, [font_x, font_y]);
     let h = if h_override == 0x7f {
         elem_byte(c, elem, hud_elem::ALIGN_H)
@@ -644,16 +661,16 @@ pub fn hud_draw_text_elem_w(c: &mut Cpu, args: &TextElemW) -> Res<u64> {
     let shadow = [text_colour[0], FpuF32::ZERO, FpuF32::ZERO, FpuF32::ZERO];
     let layer = elem_byte(c, elem, hud_elem::LAYER);
     set_draw_layer(c, layer);
-    write_colour_at(c, font, font_at::COLOR, text_colour);
-    write_colour_at(c, font, font_at::SHADOW, shadow);
+    set_font_colour(c, font, false, text_colour);
+    set_font_colour(c, font, true, shadow);
     c.f[12] = at_pos[0].0;
     c.f[13] = at_pos[1].0;
     let drawn = call(c, FONT_DRAW_TEXT_W, &[font, text_word])?;
     // The shadow colour goes back to opaque red and the scale to the base scale.
-    write_colour_at(
+    set_font_colour(
         c,
         font,
-        font_at::SHADOW,
+        true,
         [ONE, FpuF32::ZERO, FpuF32::ZERO, FpuF32::ZERO],
     );
     font_scale(c, font, ONE, ONE);
@@ -766,13 +783,13 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     let def_layer = elem_byte(c, letter_def, hud_elem::LAYER);
     set_draw_layer(c, sx((def_layer as u32).wrapping_add(layer as u32)));
     let font = rd(c, hud, hud::FONT);
-    write_colour_at(c, font, font_at::COLOR, colour);
+    set_font_colour(c, font, false, colour);
     let font = rd(c, hud, hud::FONT);
     let (scale_x, scale_y) = (rdf(c, scale, 0), rdf(c, scale, 4));
-    let width = rdf(c, font, font_at::BASE_SCALE) * scale_x;
-    wrf(c, font, font_at::SCALE, width);
-    let height = rdf(c, font, font_at::BASE_SCALE + 4) * scale_y;
-    wrf(c, font, font_at::SCALE + 4, height);
+    let width = font_base(c, font, 0) * scale_x;
+    set_font_scale(c, font, 0, width);
+    let height = font_base(c, font, 1) * scale_y;
+    set_font_scale(c, font, 1, height);
     let font = rd(c, hud, hud::FONT);
     c.f[12] = draw_pos[0].0;
     c.f[13] = draw_pos[1].0;
@@ -798,7 +815,7 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     let bg_draw = align(c, hud, bg_pos, bg_size, h, v, mode)?;
     let bg_colour = elem_color(c, background);
     let font = rd(c, hud, hud::FONT);
-    write_colour_at(c, font, font_at::COLOR, bg_colour);
+    set_font_colour(c, font, false, bg_colour);
     let bg_layer = elem_byte(c, background, hud_elem::LAYER);
     set_draw_layer(c, sx((bg_layer as u32).wrapping_add(layer as u32)));
     let texture = rd(c, hud, hud::UBER_TEXTURE);
@@ -913,7 +930,8 @@ fn panel_segment_call(
 pub const HUD_WRAP_FONT: u32 = 0x428;
 pub const FONT_FIND_LINE_BREAK: u32 = 0x0039_2430;
 pub const FONT_FIND_LINE_BREAK_W: u32 = 0x0039_2680;
-/// The font's glyph height word (`+0x14`, an integer).
+/// The font's glyph height word (`+0x14`, an integer), written by the fixtures.
+#[cfg(test)]
 pub const FONT_HEIGHT: u32 = 0x14;
 /// `65536.0f`: the left edge the reported rectangle starts from.
 const FAR_LEFT: FpuF32 = FpuF32(0x4780_0000);
@@ -1016,10 +1034,10 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut)
     let scale = elem_scale(c, elem);
     // The wrap font measures at its base scale times the element's.
     let wrap_font = rd(c, hud, HUD_WRAP_FONT);
-    let wrap_x = rdf(c, wrap_font, font_at::BASE_SCALE) * scale[0];
-    wrf(c, wrap_font, font_at::SCALE, wrap_x);
-    let wrap_y = rdf(c, wrap_font, font_at::BASE_SCALE + 4) * scale[1];
-    wrf(c, wrap_font, font_at::SCALE + 4, wrap_y);
+    let wrap_x = font_base(c, wrap_font, 0) * scale[0];
+    set_font_scale(c, wrap_font, 0, wrap_x);
+    let wrap_y = font_base(c, wrap_font, 1) * scale[1];
+    set_font_scale(c, wrap_font, 1, wrap_y);
     // The lines.
     let mut lines: Vec<Vec<u8>> = Vec::new();
     if text != 0 {
@@ -1027,7 +1045,7 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut)
         let mut breaker = rd(c, hud, HUD_WRAP_FONT);
         loop {
             c.f[13] = wrap_size[0].0;
-            c.f[12] = rdf(c, breaker, font_at::SCALE).0;
+            c.f[12] = font_scale_of(c, breaker, 0).0;
             let (line, next) = find_line(c, &kind, breaker, rest)?;
             lines.push(line);
             if next == 0 {
@@ -1039,12 +1057,12 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut)
     }
     // The colour, the layer and the block's height and top.
     let colour = elem_color(c, elem);
-    write_colour_at(c, font, font_at::COLOR, colour);
+    set_font_colour(c, font, false, colour);
     let line_count = FpuF32::from_i32(lines.len() as i32);
     let layer = elem_byte(c, elem, hud_elem::LAYER);
     set_draw_layer(c, layer);
-    let glyph_height = FpuF32::from_i32(c.lw(at(font, FONT_HEIGHT)) as u32 as i32);
-    let base_y = rdf(c, font, font_at::BASE_SCALE + 4);
+    let glyph_height = FpuF32::from_i32(read_font(c, font as u32, |f| f.max_char_height));
+    let base_y = font_base(c, font, 1);
     let vertical = elem_byte(c, elem, hud_elem::ALIGN_V);
     let line_height = glyph_height * base_y * scale[1];
     let block = line_height * line_count;
@@ -1062,10 +1080,7 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut)
     let mirrored = flags_word & 1 != 0;
     let keep_alignment = flags_word & 2 != 0;
     for line in &lines {
-        let line_scale = [
-            rdf(c, font, font_at::SCALE),
-            rdf(c, font, font_at::SCALE + 4),
-        ];
+        let line_scale = [font_scale_of(c, font, 0), font_scale_of(c, font, 1)];
         // The line is typed-filled scratch lent to the one measure.
         let width = with_stack(c, line.len() as u32, |c, buf| {
             for (i, byte) in line.iter().enumerate() {
@@ -1104,10 +1119,10 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut)
 
 /// The font's effective scale back to its base scale (a copy, not a product).
 fn font_reset_scale(c: &mut Cpu, font: u64) {
-    let base_x = rdf(c, font, font_at::BASE_SCALE);
-    let base_y = rdf(c, font, font_at::BASE_SCALE + 4);
-    wrf(c, font, font_at::SCALE + 4, base_y);
-    wrf(c, font, font_at::SCALE, base_x);
+    let base_x = font_base(c, font, 0);
+    let base_y = font_base(c, font, 1);
+    set_font_scale(c, font, 1, base_y);
+    set_font_scale(c, font, 0, base_x);
 }
 
 /// Where the wrapped text's `{ left, top, widest, height }` goes: nowhere (null `rect`), the
@@ -1962,6 +1977,11 @@ mod tests {
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
+
+    mod font_at {
+        /// `cFont` base scale (`+0x30`).
+        pub const BASE_SCALE: u32 = 0x30;
+    }
 
     const GATE: u32 = 0x0184_f000;
     const MAGIC: u32 = 0x4e31_3902;

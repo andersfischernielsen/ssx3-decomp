@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::read_font;
 use ssx3_game_seg::seg_14b10::trick_build_name_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -1328,9 +1329,6 @@ const GP_HUD_DATA: i32 = -0x98c;
 const GP_HUD_BAR_SCALE: i32 = -0x54f4;
 const GP_HUD_SIZE_SCALE: i32 = -0x54f0;
 const HUD_BAR_MARGIN: u32 = la(0x004d_0000, -0x7360);
-/// The HUD data's row count (`+0x14`, an integer) and row height (`+0x34`, a float).
-const HUD_DATA_ROWS: u32 = 0x14;
-const HUD_DATA_ROW_HEIGHT: u32 = 0x34;
 /// The constant fallback bar height (30.0), half (0.5), the full-screen rectangle (640 x 480).
 const HUD_BAR_HEIGHT: FpuF32 = FpuF32(0x41f0_0000);
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
@@ -1367,10 +1365,14 @@ fn hud_meter_set_rect_with(
     let bar_height = if c.lw(gp_at(c, GP_HUD_ACTIVE)) as u32 == 0 {
         HUD_BAR_HEIGHT
     } else {
-        let data = c.lw(gp_at(c, GP_HUD_DATA));
+        let data = c.lw(gp_at(c, GP_HUD_DATA)) as u32;
         let scale = FpuF32(c.lwu(gp_at(c, GP_HUD_BAR_SCALE)) as u32);
-        let rows = FpuF32::from_i32(c.lw(at(data, HUD_DATA_ROWS)) as i32);
-        let row_height = FpuF32(c.lwu(at(data, HUD_DATA_ROW_HEIGHT)) as u32);
+        let (rows, row_height) = read_font(c, data, |f| {
+            (
+                FpuF32::from_i32(f.max_char_height),
+                FpuF32(f.base_scale[1].to_bits()),
+            )
+        });
         (rows * row_height) * scale
     };
     let height = rect(c, 3);

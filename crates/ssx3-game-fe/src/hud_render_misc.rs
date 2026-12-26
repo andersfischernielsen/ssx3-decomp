@@ -34,6 +34,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use crate::ui_boundaries::str_hash;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::font::read_font;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::Arg;
@@ -240,7 +241,7 @@ pub fn wobble(c: &mut Cpu, r: &HudRender, it: &Item, kind: u32) -> Res<()> {
     let from = elem_position_value(c, start as u32);
     let to = elem_position_value(c, end as u32);
     let face = hud_font(c, r);
-    let scale = [rdf(c, face, 0x38), rdf(c, face, 0x3c)];
+    let scale = read_font(c, face as u32, |f| f.scale.map(FpuF32::from_f32));
     let width = measure_text_value(c, face as u32, it.text as u32, false, scale).1;
     let size = [width, ZERO];
     let unit = [ONE, ONE];

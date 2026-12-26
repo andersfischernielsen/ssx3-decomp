@@ -48,6 +48,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 use ssx3_game_sys::printf::sprintf_guest_format;
 
@@ -249,14 +250,13 @@ pub mod elem {
     pub const LAYER: u32 = 0x22;
 }
 
-/// Font fields.
-pub mod font {
+/// Font fields the fixtures write raw.
+#[cfg(test)]
+mod font {
     pub const LINE_HEIGHT: u32 = 0x14;
     pub const OFFSET: u32 = 0x28;
     pub const BASE_SCALE: u32 = 0x30;
     pub const SCALE: u32 = 0x38;
-    pub const COLOUR: u32 = 0x40;
-    pub const SHADOW: u32 = 0x50;
 }
 
 pub const ONE: FpuF32 = FpuF32::ONE;
@@ -416,31 +416,30 @@ pub fn set_layer(c: &mut Cpu, layer: u64) {
 
 /// The font's shadow offset (`font + 0x28`, the old body's 8-byte store).
 pub fn font_offset(c: &mut Cpu, font: u64, x: FpuF32, y: FpuF32) {
-    put_float(c, font, font::OFFSET, x);
-    put_float(c, font, font::OFFSET + 4, y);
+    with_font(c, font as u32, |f| {
+        f.shadow_offset = [x.to_f32(), y.to_f32()]
+    });
 }
 
 /// The font's effective scale: `font + 0x38/0x3c = font + 0x30/0x34 * s` (both bases read
 /// first, as the old body did).
 pub fn font_scale(c: &mut Cpu, font: u64, s: [FpuF32; 2]) {
-    let x = float(c, font, font::BASE_SCALE);
-    let y = float(c, font, font::BASE_SCALE + 4);
-    put_float(c, font, font::SCALE, x * s[0]);
-    put_float(c, font, font::SCALE + 4, y * s[1]);
+    let [x, y] = read_font(c, font as u32, |f| f.base_scale).map(FpuF32::from_f32);
+    with_font(c, font as u32, |f| {
+        f.scale = [(x * s[0]).to_f32(), (y * s[1]).to_f32()];
+    });
 }
 
 /// The font's colour (16 bytes at `font + 0x40`).
 pub fn font_colour(c: &mut Cpu, font: u64, colour: [FpuF32; 4]) {
-    for (i, lane) in colour.into_iter().enumerate() {
-        put_float(c, font, font::COLOUR + 4 * i as u32, lane);
-    }
+    with_font(c, font as u32, |f| f.color = colour.map(FpuF32::to_f32));
 }
 
 /// The font's shadow colour (16 bytes at `font + 0x50`).
 fn font_shadow(c: &mut Cpu, font: u64, colour: [FpuF32; 4]) {
-    for (i, lane) in colour.into_iter().enumerate() {
-        put_float(c, font, font::SHADOW + 4 * i as u32, lane);
-    }
+    with_font(c, font as u32, |f| {
+        f.shadow_color = colour.map(FpuF32::to_f32)
+    });
 }
 
 /// The sine-table bounce the old body inlines (`k1`, `k2`, `amp` are gp offsets of `.lit4`
