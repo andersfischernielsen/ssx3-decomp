@@ -41,6 +41,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{
     Ai, ChaseAlgorithm, GameCamera, GameModule, IntHint, algorithm_base, camera_base,
     read_air_predictor, read_algorithm_base, read_chase, read_rider, with_chase,
@@ -2507,8 +2508,7 @@ const CA_SPLINE_C: u32 = 0x334;
 /// (`+4`) evaluated with its code (`+0`) and `a1` (`InputMap_EvalFloat(map, code, a1)`; the
 /// value in `f12` goes on to the callee). Returns the callee's `f0`.
 pub fn input_binding_eval_float(c: &mut Cpu, this: u32, a1: u32) -> R<FpuF32> {
-    let code = rd32(c, this);
-    let map = rd32(c, this + 4);
+    let (code, map) = read_input(c, this, |i| (i.pad, i.map));
     gcall(c, INPUT_MAP_EVAL_FLOAT, [map, code, a1])?;
     Ok(FpuF32(c.f[0]))
 }
@@ -6337,11 +6337,20 @@ mod tests {
     fn input_binding_eval_float_boundary() {
         store_f0!(o, ssx3_ee::s10::f_00320bf0__generated);
         store_f0!(t, a_input_binding_eval_float);
-        run(o, t, 0x0032_0bf0, SEEDS, &|c, r, _| {
+        run(o, t, 0x0032_0bf0, SEEDS, &|c, r, seed| {
             arm4(c);
             let (code, map) = (r.next_u32(), r.next_u32());
-            put32(c, K_BIN, code);
-            put32(c, K_BIN + 4, map);
+            if seed % 2 == 1 {
+                // A live typed input: its words in RAM are stale, the object holds the values.
+                put32(c, K_BIN, !code);
+                put32(c, K_BIN + 4, !map);
+                let i = c.object::<ssx3_game_base::input::Input>(K_BIN);
+                i.pad = code;
+                i.map = map;
+            } else {
+                put32(c, K_BIN, code);
+                put32(c, K_BIN + 4, map);
+            }
             c.f[12] = rf(r);
             let v = r.next_u32();
             args(c, &[K_BIN, v]);

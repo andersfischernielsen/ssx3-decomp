@@ -34,6 +34,7 @@ use ssx3_game_base::race::rider_handler::{
     read_player_indicator_fx, with_cheat_fx, with_dynamic_spray_fx, with_player_indicator_fx,
 };
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
+use ssx3_game_base::world_painter::{WpLighting, WpWeather, read_kind};
 
 type R<T> = Result<T, Unwound>;
 
@@ -193,29 +194,36 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 
 // --- WorldPainter getters. -----------------------------------------------------------------------
 
-/// The pointer the view's object answers at vtable slot `slot` and the float it points at.
-fn view_float(c: &mut Cpu, index: u32, field: u32, slot: u32) -> R<(u32, FpuF32)> {
+/// The query data (`m_data`) of the view's query: the record's word at `field` points at the
+/// query, whose first word is the data.
+fn view_data(c: &mut Cpu, index: u32, field: u32) -> u32 {
     let rec = VIEW_RECORDS.wrapping_add(index.wrapping_mul(VIEW_STRIDE));
     let p = rd32(c, rec.wrapping_add(field));
-    let obj = rd32(c, p);
-    let ptr = gvcall(c, obj, VIEW_VTABLE, slot, &[])?;
-    Ok((ptr, rdf(c, ptr)))
+    rd32(c, p)
 }
 
-/// `float WorldPainter_GetWeather20(int view)` (0x2ee570): slot 46 of the view's object.
+/// `float WorldPainter_GetWeather20(int view)` (0x2ee570): the weather's wind rotation, and the
+/// address of its field (the getter's answer, `v0`).
 pub fn world_painter_get_weather20(c: &mut Cpu, view: u32) -> R<(u32, FpuF32)> {
-    view_float(c, view, VIEW_OBJECT, 46)
+    let data = view_data(c, view, VIEW_OBJECT);
+    let v = read_kind::<WpWeather, _>(c, data, |d| d.wind_rotation);
+    Ok((data.wrapping_add(0x20), v))
 }
 
-/// `float WorldPainter_GetLighting30(int view)` (0x2eefa8): slot 42 of the object of the word at
-/// `+0x1c`.
+/// `float WorldPainter_GetLighting30(int view)` (0x2eefa8): the lighting's rim light intensity
+/// offset of the query at `+0x1c`, and the address of its field.
 pub fn world_painter_get_lighting30(c: &mut Cpu, view: u32) -> R<(u32, FpuF32)> {
-    view_float(c, view, 0x1c, 42)
+    let data = view_data(c, view, 0x1c);
+    let v = read_kind::<WpLighting, _>(c, data, |d| d.rim_offset);
+    Ok((data.wrapping_add(0x50), v))
 }
 
-/// `float WorldPainter_GetWeather28(int view)` (0x2ef0a0): slot 47 of the view's object.
+/// `float WorldPainter_GetWeather28(int view)` (0x2ef0a0): the weather's player wind intensity,
+/// and the address of its field.
 pub fn world_painter_get_weather28(c: &mut Cpu, view: u32) -> R<(u32, FpuF32)> {
-    view_float(c, view, VIEW_OBJECT, 47)
+    let data = view_data(c, view, VIEW_OBJECT);
+    let v = read_kind::<WpWeather, _>(c, data, |d| d.player_wind_intensity);
+    Ok((data.wrapping_add(0x28), v))
 }
 
 /// One pass over the six views: the object's method at slot `slot` is called twice with `arg`.
@@ -1353,6 +1361,17 @@ mod tests {
         entry: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_with(old, typed, entry, fix, vmap)
+    }
+
+    /// As [`run`] with another mapping of the old body's virtual calls.
+    fn run_with(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+        map: fakes::MapFn,
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -1369,7 +1388,7 @@ mod tests {
                 }
                 fix(c, &mut r, seed);
             },
-            vmap,
+            map,
             &[],
         );
     }
@@ -1480,42 +1499,134 @@ mod tests {
         }
     }
 
-    /// A view index in range (the records beyond the six are not data), the object answering a
-    /// pointer to a float of edge values.
-    fn getter(field: u32, slot_off: u32) -> impl Fn(&mut Cpu, &mut Rng, u32) {
+    /// The virtual slots of the old getters' fakes (one each, so that the mapping knows the offset
+    /// the real getter adds to its receiver) and the query data blocks of the getter fixtures.
+    const V_WIND_ROTATION: u32 = 9;
+    const V_RIM_OFFSET: u32 = 10;
+    const V_PLAYER_WIND: u32 = 11;
+    const GETTER_DATA: u32 = VIEWS + 0x1000;
+
+    /// The old body calls the data's virtual getter, which the typed side reads the field for
+    /// instead: the call is not compared, and answers what the real getter does (`this + offset`,
+    /// the receiver is not adjusted).
+    fn getter_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        let t = r[0] as u32;
+        for (idx, off) in [
+            (V_WIND_ROTATION, 0x20),
+            (V_RIM_OFFSET, 0x50),
+            (V_PLAYER_WIND, 0x28),
+        ] {
+            if t == fakes::FAKE + 0x10 * idx {
+                return Map::Drop(sx((r[1] as u32).wrapping_add(off)));
+            }
+        }
+        vmap(c, r)
+    }
+
+    /// The old body sees the typed data's values: the six data blocks are released first.
+    fn release_views(c: &mut Cpu) {
+        for i in 0..VIEW_COUNT {
+            c.release_object(GETTER_DATA + 0x100 * i);
+        }
+    }
+
+    /// A view index in range (the records beyond the six are not data); the record's word at
+    /// `field` points at a query whose data (`size` bytes of edge floats, the vtable at `+4`
+    /// with the getter's slot `slot_off` pointing at the fake `idx`, no receiver adjustment) is
+    /// there. Half of the seeds adopt the data as `adopt` does and then change the block's bytes,
+    /// so that a typed side reading the block shows.
+    fn getter(
+        field: u32,
+        slot_off: u32,
+        idx: u32,
+        size: u32,
+        adopt: fn(&mut Cpu, u32),
+    ) -> impl Fn(&mut Cpu, &mut Rng, u32) {
         move |c, r, seed| {
-            views(c, r, field, slot_off, V_PTR);
-            let f = VIEWS + 0x800;
-            put32(c, ANS + 4 * V_PTR, f);
-            let e = r.edge_f32();
-            put32(c, f, e);
+            let live = r.next_u32() % 2 == 0;
+            for i in 0..VIEW_COUNT {
+                let rec = VIEW_RECORDS + i * VIEW_STRIDE;
+                fill(c, r, rec, VIEW_STRIDE / 4);
+                let cell = VIEWS + 0x100 * i;
+                let vt = cell + 0x80;
+                let data = GETTER_DATA + 0x100 * i;
+                put32(c, rec + field, cell);
+                put32(c, cell, data);
+                vt_slot(c, vt, slot_off, 0, idx);
+                let words = |c: &mut Cpu, r: &mut Rng| {
+                    for w in (0..size / 4).filter(|w| *w != 1) {
+                        let e = r.edge_f32();
+                        put32(c, data + 4 * w, e);
+                    }
+                };
+                words(c, r);
+                put32(c, data + 4, vt);
+                if live {
+                    adopt(c, data);
+                    words(c, r);
+                }
+            }
             args(c, &[seed % VIEW_COUNT]);
         }
     }
 
-    /// Views 0..5 (each object has its own vtable delta, so a wrong record shows in `a0`) and
-    /// an edge-valued float behind the answered pointer; both results are compared.
+    /// Views 0..5 (the six data blocks differ, so a wrong record shows in the float and the
+    /// address), edge-valued floats in every word (a wrong offset shows), the data typed or
+    /// raw; both results are compared.
     #[test]
     fn world_painter_get_weather20_boundary() {
-        store_ret!(o, ssx3_ee::s09::f_002ee570__generated);
+        store_ret!(o, |c: &mut Cpu| {
+            release_views(c);
+            ssx3_ee::s09::f_002ee570__generated(c)
+        });
         store_ret!(t, a_get_weather20);
-        run(o, t, 0x002e_e570, &getter(VIEW_OBJECT, 0x170));
+        run_with(
+            o,
+            t,
+            0x002e_e570,
+            &getter(VIEW_OBJECT, 0x170, V_WIND_ROTATION, 0xa0, |c, a| {
+                c.object::<WpWeather>(a);
+            }),
+            getter_map,
+        );
     }
 
-    /// As above for the word at `+0x1c` and slot 42.
+    /// As above for the word at `+0x1c` and the lighting's rim offset.
     #[test]
     fn world_painter_get_lighting30_boundary() {
-        store_ret!(o, ssx3_ee::s09::f_002eefa8__generated);
+        store_ret!(o, |c: &mut Cpu| {
+            release_views(c);
+            ssx3_ee::s09::f_002eefa8__generated(c)
+        });
         store_ret!(t, a_get_lighting30);
-        run(o, t, 0x002e_efa8, &getter(0x1c, 0x150));
+        run_with(
+            o,
+            t,
+            0x002e_efa8,
+            &getter(0x1c, 0x150, V_RIM_OFFSET, 0x58, |c, a| {
+                c.object::<WpLighting>(a);
+            }),
+            getter_map,
+        );
     }
 
-    /// As above for slot 47.
+    /// As the weather's wind rotation for the player wind intensity.
     #[test]
     fn world_painter_get_weather28_boundary() {
-        store_ret!(o, ssx3_ee::s09::f_002ef0a0__generated);
+        store_ret!(o, |c: &mut Cpu| {
+            release_views(c);
+            ssx3_ee::s09::f_002ef0a0__generated(c)
+        });
         store_ret!(t, a_get_weather28);
-        run(o, t, 0x002e_f0a0, &getter(VIEW_OBJECT, 0x178));
+        run_with(
+            o,
+            t,
+            0x002e_f0a0,
+            &getter(VIEW_OBJECT, 0x178, V_PLAYER_WIND, 0xa0, |c, a| {
+                c.object::<WpWeather>(a);
+            }),
+            getter_map,
+        );
     }
 
     /// All six views are visited twice, in order, with the state pointer as the second argument

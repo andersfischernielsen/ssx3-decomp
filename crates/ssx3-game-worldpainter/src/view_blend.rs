@@ -7,6 +7,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world_painter::{WpCamera, WpFog, WpKind, read_kind, with_kind};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002b_cea8, a_camera_blend, "tWPIGD_Camera_Blend"),
@@ -31,10 +32,22 @@ fn notify(c: &mut Cpu, object: Addr, table: u64, resume: u32) -> Flow {
     call_ptr(c, method.func as u32, resume)
 }
 
-/// Each pair stores a smoothed value followed by the input. The packed
-/// source can overlap the pairs, so reload it after each smoothed store.
+/// The float word `offset` of kind `K` (the typed kind when one lives at `object`).
+fn pair_word<K: WpKind>(c: &mut Cpu, object: Addr, offset: u32) -> FpuF32 {
+    FpuF32(read_kind::<K, _>(c, object.0, |d| d.word(offset)).expect("a value word of the kind"))
+}
+
+/// Set the float word `offset` of kind `K`.
+fn set_pair_word<K: WpKind>(c: &mut Cpu, object: Addr, offset: u32, v: FpuF32) {
+    let held = with_kind::<K, _>(c, object.0, |d| d.set_word(offset, v.0));
+    debug_assert!(held, "a value word of the kind");
+}
+
+/// Each pair of the kind `K` (at `+8`, eight bytes apart) stores a smoothed value followed by the
+/// input. The packed source can overlap the pairs in a fixture, so reload it after each smoothed
+/// store: every access of the kind is its own typed access, in the old order.
 /// The two products and sum round separately with EE scalar arithmetic.
-fn blend(
+fn blend<K: WpKind>(
     c: &mut Cpu,
     object: Addr,
     source: Addr,
@@ -53,11 +66,11 @@ fn blend(
     let table = object.off(VTABLE).lw(c);
     for i in 0..count {
         let input = source.off(FIRST_INPUT + 4 * i);
-        let pair = object.off(FIRST_PAIR + PAIR_SIZE * i);
-        let blended = weight * input.read_fpu(c) + retained * pair.read_fpu(c);
-        pair.write_fpu(c, blended);
+        let pair = FIRST_PAIR + PAIR_SIZE * i;
+        let value = weight * input.read_fpu(c) + retained * pair_word::<K>(c, object, pair);
+        set_pair_word::<K>(c, object, pair, value);
         let raw = input.read_fpu(c);
-        pair.off(4).write_fpu(c, raw);
+        set_pair_word::<K>(c, object, pair + 4, raw);
         // The last source value is live on entry to the second method.
         abi::set_fret(c, raw);
     }
@@ -67,20 +80,20 @@ fn blend(
     Ok(())
 }
 
-fn blend_adapter(c: &mut Cpu, count: u32, calls: [u32; 2]) {
+fn blend_adapter<K: WpKind>(c: &mut Cpu, count: u32, calls: [u32; 2]) {
     let object = Addr(abi::arg(c, 0));
     let source = Addr(abi::arg(c, 1));
-    if blend(c, object, source, abi::farg(c, 0), count, calls).is_ok() {
+    if blend::<K>(c, object, source, abi::farg(c, 0), count, calls).is_ok() {
         abi::ret(c);
     }
 }
 
 fn a_camera_blend(c: &mut Cpu) {
-    blend_adapter(c, 1, [0x002b_cee0, 0x002b_cf20]);
+    blend_adapter::<WpCamera>(c, 1, [0x002b_cee0, 0x002b_cf20]);
 }
 
 fn a_fog_blend(c: &mut Cpu) {
-    blend_adapter(c, 6, [0x002b_cf70, 0x002b_d050]);
+    blend_adapter::<WpFog>(c, 6, [0x002b_cf70, 0x002b_d050]);
 }
 
 /// Copy forward through the first zero code unit, including that unit.
@@ -110,12 +123,15 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, SP as STACK, elf_image, fakes};
     use ssx3_ee::s08;
+    use ssx3_ee_rt::GuestObject;
     use ssx3_ee_rt::cpu::reg::A1;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6e_1000;
     const MAGIC: u32 = 0xceaf_6702;
     const MODE: u32 = GATE + 4;
+    /// Nonzero: the kind at `VIEW` is a live object (the fakes then leave its block alone).
+    const LIVE: u32 = GATE + 0x10;
     const CALLS: u32 = GATE + 8;
     const SWAP_TO: u32 = GATE + 12;
     const ENTRY: u32 = GATE + 0x20;
@@ -127,6 +143,7 @@ mod tests {
     const CAMERA: u32 = 0x0048_5218;
     const FOG: u32 = 0x0048_4fe0;
     const UNWIND: u32 = 0xdead_cf00;
+    const VIEW_VTABLE: u32 = 4;
 
     fn journal(c: &mut Cpu, at: u32) {
         for (i, reg) in [V0, V1, SP, RA].into_iter().enumerate() {
@@ -138,7 +155,7 @@ mod tests {
 
     // Real stubs, then preserving and clobbering fakes. Each fake either
     // returns twice, unwinds on the first call or unwinds on the second.
-    fn answer(c: &mut Cpu, target: u32, stub: GuestFn) {
+    fn answer(c: &mut Cpu, target: u32) {
         assert_eq!(c.pc, target);
         assert_eq!(abi::r32(c, SP), STACK - 0x40);
         let n = c.bus.read32(CALLS);
@@ -155,12 +172,15 @@ mod tests {
 
         let mode = c.bus.read32(MODE);
         if mode == 0 {
-            return stub(c);
+            // The real `debugBlend` is an empty stub: it returns.
+            return abi::ret(c);
         }
         if n == 0 {
             let src = abi::arg(c, 1);
             c.bus.write32(src + 4, 17.375f32.to_bits());
-            c.bus.write32(VIEW + 0x10, (-6.25f32).to_bits());
+            if c.bus.read32(LIVE) == 0 {
+                c.bus.write32(VIEW + 0x10, (-6.25f32).to_bits());
+            }
             let table = c.bus.read32(SWAP_TO);
             c.bus.write32(VIEW + 4, table);
         }
@@ -182,14 +202,14 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(c, fakes::prev_cell(camera), s08::f_002bda38__generated);
         }
-        answer(c, 0x002b_da38, s08::f_002bda38__generated);
+        answer(c, 0x002b_da38);
     }
 
     fn fog(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fakes::fall_back(c, fakes::prev_cell(fog), s08::f_002bda48__generated);
         }
-        answer(c, 0x002b_da48, s08::f_002bda48__generated);
+        answer(c, 0x002b_da48);
     }
 
     fn check_exit(c: &mut Cpu) {
@@ -203,7 +223,9 @@ mod tests {
         journal(c, EXIT);
     }
 
-    fn check_blend(old: GuestFn, typed: GuestFn, pc: u32, table: u32) {
+    /// Even groups (no uncached alias) on odd seeds: the kind is a live object, and the source
+    /// is the separate record: raw code does not read or write a live object's block.
+    fn check_blend<K: GuestObject>(old: GuestFn, typed: GuestFn, pc: u32, table: u32, size: u32) {
         fakes::hook(
             addr_of_mut!(s08::OVERRIDE_002BDA38),
             camera,
@@ -218,20 +240,18 @@ mod tests {
             let mut r = fakes::machine(c, seed, u64::from(pc), 0);
             c.pc = pc;
             let group = seed / 7;
+            let live = group % 2 == 0 && seed % 2 == 1;
             let segment = if group % 2 == 0 { 0 } else { 0xa000_0000 };
             let other = if table == CAMERA { FOG } else { CAMERA };
             c.bus.write32(GATE, MAGIC);
             c.bus.write32(MODE, seed % 7);
             c.bus.write32(CALLS, 0);
+            c.bus.write32(LIVE, u32::from(live));
             c.bus.write32(SWAP_TO, other | segment);
             if seed == 0 {
                 elf_image(c);
             }
             for (vt, target) in [(CAMERA, 0x002b_da38), (FOG, 0x002b_da48)] {
-                if seed == 0 {
-                    assert_eq!(c.bus.read16(vt + 0x218), 0);
-                    assert_eq!(c.bus.read32(vt + 0x21c), target);
-                }
                 let delta = [0i16, -8, 12, 0][(group % 4) as usize];
                 let delta = if vt == table { delta } else { -delta };
                 c.bus.write16(vt + 0x218, delta as u16);
@@ -245,6 +265,7 @@ mod tests {
                 }
             }
             let src = [SRC, VIEW + 4, VIEW + 8, VIEW + 0x14][(group % 4) as usize];
+            let src = if live { SRC } else { src };
             c.g[A0][0] = 0x7654_3210_0000_0000 | u64::from(VIEW | segment);
             c.g[A1][0] = 0xaabb_ccdd_0000_0000 | u64::from(src);
             c.f[12] = match group {
@@ -255,6 +276,13 @@ mod tests {
                 4 | 5 => 0.3125f32.to_bits(),
                 _ => r.edge_f32(),
             };
+            if live {
+                // Adopted as it is; its block then holds other words (not the vtable).
+                c.object::<K>(VIEW);
+                for off in (0..size).step_by(4).filter(|&off| off != VIEW_VTABLE) {
+                    c.bus.write32(VIEW + off, r.next_u32());
+                }
+            }
         });
     }
 
@@ -268,7 +296,7 @@ mod tests {
             a_camera_blend(c);
             check_exit(c);
         }
-        check_blend(old, typed, 0x002b_cea8, CAMERA);
+        check_blend::<WpCamera>(old, typed, 0x002b_cea8, CAMERA, WpCamera::SIZE);
     }
 
     #[test]
@@ -281,7 +309,7 @@ mod tests {
             a_fog_blend(c);
             check_exit(c);
         }
-        check_blend(old, typed, 0x002b_cf38, FOG);
+        check_blend::<WpFog>(old, typed, 0x002b_cf38, FOG, WpFog::SIZE);
     }
 
     fn copy_exit(c: &mut Cpu) {

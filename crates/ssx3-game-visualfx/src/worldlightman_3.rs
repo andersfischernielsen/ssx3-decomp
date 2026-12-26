@@ -47,6 +47,7 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_cheat_fx, read_punch_fx, with_cheat_fx, with_punch_fx,
 };
+use ssx3_game_base::world_painter::{WpLighting, read_kind, with_kind};
 use ssx3_game_object::instancenode::instance_node_matrix_value;
 
 type R<T> = Result<T, Unwound>;
@@ -552,25 +553,60 @@ fn instance_position(c: &mut Cpu, inst: u64, obj: u32) -> R<u128> {
     }
 }
 
-/// Resolve the irradiance reference `r` (a pointer, `r_full` its whole register): if its tag is
-/// not "resolved", look the index up and store it with the tag; then fetch its entry and copy it
-/// into `target`.
-fn resolve_irradiance(c: &mut Cpu, r_full: u64, target: u32) -> R<()> {
-    let r = r_full as u32;
-    if lw_u32(c, r.wrapping_add(4)) != IRRADIANCE_RESOLVED {
-        let index = call_full(
-            c,
-            IRRADIANCE_FIND_INDEX,
-            [sx(IRRADIANCE_TABLE), r_full, 0, 0, 0, 0, 0, 0],
-        )?;
-        sw32(c, r, index as u32);
-        sw32(c, r.wrapping_add(4), IRRADIANCE_RESOLVED);
+/// The irradiance names of the lighting data the instance lighting looks up (`+0x38`, the object
+/// name, is the first reference, `+0x08`, the light name, the second).
+#[derive(Clone, Copy)]
+enum Irradiance {
+    Object,
+    Light,
+}
+
+impl Irradiance {
+    /// The name field's address in the lighting data (what its virtual getter answered).
+    fn at(self, data: u32) -> u32 {
+        data.wrapping_add(match self {
+            Irradiance::Object => 0x38,
+            Irradiance::Light => 0x08,
+        })
     }
-    let index = c.lw(r);
+}
+
+/// The name field (`tWPNameField`: the name, or its index and the resolved tag) of the lighting
+/// data `data`.
+fn irradiance_name(c: &mut Cpu, data: u32, which: Irradiance) -> [u32; 2] {
+    read_kind::<WpLighting, _>(c, data, |d| match which {
+        Irradiance::Object => d.object_name,
+        Irradiance::Light => d.light_name,
+    })
+}
+
+/// Resolve the irradiance name `which` of the lighting data `data`: if its tag is not "resolved",
+/// look the index up (the lookup reads the name's bytes) and store it with the tag; then fetch its
+/// entry and copy it into `target`.
+fn resolve_irradiance(c: &mut Cpu, data: u32, which: Irradiance, target: u32) -> R<()> {
+    let at = which.at(data);
+    let [mut index, tag] = irradiance_name(c, data, which);
+    if tag != IRRADIANCE_RESOLVED {
+        let found = c.peek_span(at, 8, |c| {
+            call_full(
+                c,
+                IRRADIANCE_FIND_INDEX,
+                [sx(IRRADIANCE_TABLE), sx(at), 0, 0, 0, 0, 0, 0],
+            )
+        })?;
+        index = found as u32;
+        with_kind::<WpLighting, _>(c, data, |d| {
+            let name = [index, IRRADIANCE_RESOLVED];
+            match which {
+                Irradiance::Object => d.object_name = name,
+                Irradiance::Light => d.light_name = name,
+            }
+        });
+    }
     let entry = call_full(
         c,
         IRRADIANCE_GET_ENTRY,
-        [sx(IRRADIANCE_TABLE), index, 0, 0, 0, 0, 0, 0],
+        [sx(IRRADIANCE_TABLE), sx(index), 0, 0, 0, 0, 0, 0],
     )?;
     copy_lighting(c, entry as u32, target);
     Ok(())
@@ -734,21 +770,18 @@ pub fn world_light_man_get_instance_lighting(
             c.f[13] = c.bus.read32(node.wrapping_add(WLN_POS + 4));
             c.f[14] = lw_u32(c, gp.wrapping_sub(GP_NEG_99999));
             call_slot(c, world, vtable, 0x10)?;
-            // The first reference.
+            // The first reference: the object name of the world's lighting data (`m_data`, the
+            // first word of the query); it counts when its first byte is set.
             let world = lw_u32(c, this.wrapping_add(WLM_WORLD));
-            let inner = lw_u32(c, world);
-            let vtable = lw_u32(c, inner.wrapping_add(4));
-            let first = call_slot(c, inner, vtable, 0x140)?;
-            if c.lb(first as u32) != 0 {
-                resolve_irradiance(c, first, target)?;
+            let data = lw_u32(c, world);
+            if irradiance_name(c, data, Irradiance::Object)[0] & 0xff != 0 {
+                resolve_irradiance(c, data, Irradiance::Object, target)?;
             } else {
-                // The second reference.
+                // The second reference: the light name.
                 let world = lw_u32(c, this.wrapping_add(WLM_WORLD));
-                let inner = lw_u32(c, world);
-                let vtable = lw_u32(c, inner.wrapping_add(4));
-                let second = call_slot(c, inner, vtable, 0x128)?;
-                if c.lb(second as u32) != 0 {
-                    resolve_irradiance(c, second, target)?;
+                let data = lw_u32(c, world);
+                if irradiance_name(c, data, Irradiance::Light)[0] & 0xff != 0 {
+                    resolve_irradiance(c, data, Irradiance::Light, target)?;
                 } else {
                     // The default entry.
                     let index = c.lw(gp.wrapping_add(GP_DEFAULT_IRRADIANCE));
@@ -1330,8 +1363,9 @@ mod tests {
     const LT_THIS: u32 = 0x0085_0000;
     const LT_CELL: u32 = 0x0087_0000;
     const LT_TREE: u32 = 0x0087_1000;
-    const LT_REF1: u32 = 0x0088_0000;
-    const LT_REF2: u32 = 0x0088_0100;
+    /// The two irradiance names of the lighting data at `LT_INNER` (object, light).
+    const LT_REF1: u32 = LT_INNER + 0x38;
+    const LT_REF2: u32 = LT_INNER + 0x08;
     const LT_ENTRIES: u32 = 0x0089_0000;
     const LT_NAMES: u32 = 0x0089_1000;
     const LT_WORLD: u32 = 0x008a_0000;
@@ -1355,8 +1389,10 @@ mod tests {
             0x002f_59d0 | 0x002f_5a70 | 0x002f_5af0 | 0x002f_5b68 | 0x0034_fed8 => {
                 fakes::Map::Drop(0)
             }
-            t if t == fakes::FAKE + 0x10 => fakes::Map::AsWith(*r, cfg(c, 0)),
-            t if t == fakes::FAKE + 0x20 => fakes::Map::AsWith(*r, cfg(c, 1)),
+            // The lighting data's name getters: the typed side reads the names; the old body's
+            // calls answer what the real getters do (`this + 0x38`, `this + 0x08`).
+            t if t == fakes::FAKE + 0x10 => fakes::Map::Drop(cfg(c, 0)),
+            t if t == fakes::FAKE + 0x20 => fakes::Map::Drop(cfg(c, 1)),
             t if t == fakes::FAKE + 0x40 => fakes::Map::AsWith(*r, cfg(c, 2)),
             t if t == fakes::FAKE + 0x50 => fakes::Map::AsWith(*r, cfg(c, 3)),
             t if t == fakes::FAKE + 0x60 => fakes::Map::AsWith(*r, cfg(c, 4)),
@@ -1364,12 +1400,18 @@ mod tests {
         }
     }
 
+    /// The old body reads the lighting data's block: the typed object is released first.
+    fn old_get_instance_lighting(c: &mut Cpu) {
+        c.release_object(LT_INNER);
+        ssx3_ee::s09::f_002f5400__generated(c)
+    }
+
     #[test]
     fn world_light_man_get_instance_lighting_boundary() {
         use crate::difftest::{elf_image, put_vec, put_words};
         let fl = |x: f32| x.to_bits();
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f5400__generated,
+            old_get_instance_lighting,
             a_world_light_man_get_instance_lighting,
             300,
             &|c, seed| {
@@ -1402,6 +1444,15 @@ mod tests {
                 let k2 = r.next_u32() % 4;
                 reference(c, &mut r, LT_REF1, k1);
                 reference(c, &mut r, LT_REF2, k2);
+                // Half of the seeds: the lighting data is a live typed object, whose block then
+                // holds other names (the typed side must read the object).
+                if r.next_u32() % 2 == 0 {
+                    c.object::<WpLighting>(LT_INNER);
+                    let k1 = r.next_u32() % 4;
+                    let k2 = r.next_u32() % 4;
+                    reference(c, &mut r, LT_REF1, k1);
+                    reference(c, &mut r, LT_REF2, k2);
+                }
                 put_words(c, gp + 0x24c0, &[r.next_u32() % 3, IRRADIANCE_RESOLVED]);
                 put_words(c, gp + GP_IRRADIANCE_OVERRIDE, &[(seed % 5 == 0) as u32]);
                 put_words(c, gp + GP_DEFAULT_IRRADIANCE, &[r.next_u32() % 4]);

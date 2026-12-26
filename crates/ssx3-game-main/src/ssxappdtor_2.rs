@@ -27,6 +27,7 @@ use crate::ssxappdtor::set_hint_text;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -329,14 +330,16 @@ pub fn c_game_load_state_conquer_transition_in(c: &mut Cpu, this_full: u64) -> R
 
 // --- ValuePair setters. ------------------------------------------------------------------------
 
-/// `void ValuePair_SetFirst(ValuePair* p, int v)` (0x244400): `p->first = v`.
+/// `void ValuePair_SetFirst(ValuePair* p, int v)` (0x244400): `p->first = v` (`cInput::setPad`:
+/// the typed input when one lives at `p`, else the guest word).
 pub fn value_pair_set_first(c: &mut Cpu, this_full: u64, value: u64) {
-    c.sw(this_full as u32, value);
+    with_input(c, this_full as u32, |i| i.pad = value as u32);
 }
 
-/// `void ValuePair_SetSecond(ValuePair* p, int v)` (0x244408): `p->second = v`.
+/// `void ValuePair_SetSecond(ValuePair* p, int v)` (0x244408): `p->second = v` (`cInput::setMap`:
+/// the typed input when one lives at `p`, else the guest word).
 pub fn value_pair_set_second(c: &mut Cpu, this_full: u64, value: u64) {
-    c.sw((this_full as u32).wrapping_add(4), value);
+    with_input(c, this_full as u32, |i| i.map = value as u32);
 }
 
 // --- Load-screen constructors. -----------------------------------------------------------------
@@ -1086,6 +1089,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::input::Input;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
     const GATE: u32 = DATA + 0x3640;
@@ -1675,6 +1679,12 @@ mod tests {
                 fill(c, &mut r, SELF, 0x20 / 4);
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
                 c.g[A1][0] = full64(&mut r);
+                if seed % 2 == 1 {
+                    // A live typed input at the pair, its guest words overwritten.
+                    c.object::<Input>(SELF);
+                    c.bus.write32(SELF, full64(&mut r) as u32);
+                    c.bus.write32(SELF + 4, full64(&mut r) as u32);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1699,6 +1709,12 @@ mod tests {
                 fill(c, &mut r, SELF, 0x20 / 4);
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
                 c.g[A1][0] = full64(&mut r);
+                if seed % 2 == 1 {
+                    // A live typed input at the pair, its guest words overwritten.
+                    c.object::<Input>(SELF);
+                    c.bus.write32(SELF, full64(&mut r) as u32);
+                    c.bus.write32(SELF + 4, full64(&mut r) as u32);
+                }
             },
             fakes::kernel_map,
             &[],
