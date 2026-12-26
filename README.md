@@ -84,6 +84,10 @@ The builds, ISO path and `build.log` are under `ssx3-launcher` in
 
 Allow space for two bundles when updating: a failed rebuild does not replace the playable copy.
 
+The game writes what it prints during a run to `ssx3.log`, next to its memory card
+(`~/Library/Application Support/SSX3`, `%APPDATA%\SSX3`, `~/.local/share/ssx3`), emptied each
+time it starts. Attach it to a bug report about a crash.
+
 To build just the launcher from source (no ISO needed), run
 `cargo build --locked --release --manifest-path tools/launcher/Cargo.toml`.
 The launcher's UI is drawn with [Rune](https://github.com/anomalyco/rune). To look at it
