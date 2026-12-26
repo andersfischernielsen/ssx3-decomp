@@ -3,15 +3,9 @@
 //! particle / halo modifier constructors, destructors, updates, renders and replay-frame
 //! serialisers.
 //!
-//! The modifier objects keep their guest layouts (`EffectLink`/`ParticleModifier`/
-//! `DynamicParticleModifier`/`HaloModifier`): the v-table at `+0x8`, the owner/instance/node
-//! words, the embedded emitter (`+0x50` for particle modifiers, `+0x60` for dynamic ones), the
-//! template/state pointers at `+0x1e0`/`+0x260`, the done/shared flags at `+0x18`/`+0x1e4`, the
-//! two transformed points (`+0x20`/`+0x50` local and `+0x30`/`+0x40` world) and the live counts at
-//! `gp + 0xf04`/`gp + 0xf08`/`gp + 0xf0c`/`gp + 0xf10`. All fields are reached through the named
-//! offsets below. Calls into code that is still register-level stay `call_full` calls by address
-//! with whole 64-bit argument lanes (same-unit calls included, so the call logs match the
-//! generated bodies').
+//! The links, vtable and owner pointer stay in the guest list. Only the base constructors
+//! write the owner pointer.
+//! The stream copies the derived fields as bytes. The halo draw takes the texture by pointer.
 //!
 //! `DynamicParticleModifier_TransformPoints` and `HaloModifier_Render` request the node matrix
 //! through `Instance_GetNodeMatrix` (0x34fed8), whose installed typed owner (TYPED in
@@ -37,6 +31,19 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+
+ssx3_ee_rt::guest_struct! {
+    /// Rotation and draw parameters after the texture.
+    struct HaloModifier: 0x14 {
+        0x00 => size: f32,
+        0x04 => mode: u32,
+        0x08 => node: u32,
+        0x0c => step: i32,
+        0x10 => spin: f32,
+    }
+}
+
+const HALO_PARAMS: u32 = 0x20;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -107,6 +114,7 @@ const PMOD_DEF: u32 = 0x1e0;
 const PMOD_SHARED: u32 = 0x1e4;
 
 /// `DynamicParticleModifier` fields.
+#[cfg(test)]
 const DPM_INSTANCE: u32 = 0x0c;
 const DPM_NODE: u32 = 0x10;
 const DPM_EMIT_COUNT: u32 = 0x14;
@@ -125,18 +133,7 @@ const DPM_SAVE_STATIC: u32 = 0x18;
 const DPM_SAVE_STATE: u32 = 0x260;
 
 /// `HaloModifier` fields.
-const HALO_INSTANCE: u32 = 0x0c;
 const HALO_TEXTURE: u32 = 0x10;
-const HALO_SIZE: u32 = 0x20;
-const HALO_MODE: u32 = 0x24;
-const HALO_NODE: u32 = 0x28;
-const HALO_SPIN: u32 = 0x30;
-const HALO_F24: u32 = 0x24;
-const HALO_F28: u32 = 0x28;
-const HALO_QUAT: u32 = 0x10;
-const HALO_F20: u32 = 0x20;
-const HALO_F2C: u32 = 0x2c;
-const HALO_F30: u32 = 0x30;
 
 /// Modifier-list link offsets: `next` at `+0`, `prev` at `+4`.
 const LINK_NEXT: u32 = 0x00;
@@ -570,6 +567,7 @@ pub fn dynamic_particle_modifier_dtor(c: &mut Cpu, this_full: u64, flags_full: u
 /// the whole incoming `self`.
 pub fn halo_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
     let this = this_full as u32;
+    c.release_object(this.wrapping_add(HALO_PARAMS));
     let stream = stream_full as u32;
     call_full(c, BASE_CTOR_2, [this_full, stream_full, 0, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(MODIFIER_VTABLE), sx(HALO_VTABLE));
@@ -618,24 +616,19 @@ pub fn halo_modifier_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()>
 /// at `+0x30` at +-360.
 pub fn halo_modifier_update(c: &mut Cpu, h_full: u64) {
     let h = h_full as u32;
-    let mut step = FpuF32::from_i32(rd32(c, h.wrapping_add(0x2c)) as i32);
     let hz = ssx3_game_base::tick::rate(c);
+    let params = h.wrapping_add(HALO_PARAMS);
+    let halo = c.object::<HaloModifier>(params);
+    let mut step = FpuF32::from_i32(halo.step);
     if hz != 60 {
-        let k = FpuF32::from_f32(60.0 / hz as f32);
-        step = step * k;
+        step = step * FpuF32::from_f32(60.0 / hz as f32);
     }
-    let angle = FpuF32(rd32(c, h.wrapping_add(HALO_SPIN)));
-    let moved = angle + step;
-    c.sw(h.wrapping_add(HALO_SPIN), moved.0 as u64);
-    let hi = FpuF32::from_f32(360.0).le(moved);
-    if hi {
-        c.sw(h.wrapping_add(HALO_SPIN), 0);
+    let moved = FpuF32(halo.spin.to_bits()) + step;
+    halo.spin = if FpuF32::from_f32(360.0).le(moved) || moved.le(FpuF32::from_f32(-360.0)) {
+        0.0
     } else {
-        let lo = moved.le(FpuF32::from_f32(-360.0));
-        if lo {
-            c.sw(h.wrapping_add(HALO_SPIN), 0);
-        }
-    }
+        f32::from_bits(moved.0)
+    };
 }
 
 // --- DynamicParticleModifier_Update. -----------------------------------------------------------
@@ -704,7 +697,7 @@ pub fn dynamic_particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
 pub fn dynamic_particle_modifier_transform_points(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     with_frame(c, 0x80, |c, frame| {
-        let inst = c.lw(this.wrapping_add(DPM_INSTANCE));
+        let inst = c.lw(this.wrapping_add(MODIFIER_OWNER));
         let node = c.lw(this.wrapping_add(DPM_NODE));
         call_full(
             c,
@@ -750,8 +743,9 @@ pub fn dynamic_particle_modifier_render(c: &mut Cpu, this_full: u64) -> R<()> {
 pub fn halo_modifier_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let halo = this_full as u32;
     with_frame(c, 0x80, |c, frame| {
-        let inst = c.lw(halo.wrapping_add(HALO_INSTANCE));
-        let node = c.lw(halo.wrapping_add(HALO_NODE));
+        let params = halo.wrapping_add(HALO_PARAMS);
+        let inst = c.lw(halo.wrapping_add(MODIFIER_OWNER));
+        let node = sx(c.read_object(params, |h: &HaloModifier| h.node));
         call_full(
             c,
             INSTANCE_GET_NODE_MATRIX,
@@ -759,9 +753,10 @@ pub fn halo_modifier_render(c: &mut Cpu, this_full: u64) -> R<()> {
         )?;
         let row3 = rdq(c, frame.wrapping_add(0x30));
         wrq(c, frame.wrapping_add(0x40), row3);
-        c.f[12] = rd32(c, halo.wrapping_add(HALO_SIZE));
-        c.f[13] = rd32(c, halo.wrapping_add(HALO_SPIN));
-        let mode = c.lw(halo.wrapping_add(HALO_MODE));
+        let (size, spin, mode) =
+            c.read_object(params, |h: &HaloModifier| (h.size, h.spin, sx(h.mode)));
+        c.f[12] = size.to_bits();
+        c.f[13] = spin.to_bits();
         call_full(
             c,
             HALO_DRAW_QUAD,
@@ -934,8 +929,7 @@ pub fn particle_modifier_ctor(
         [sx(this.wrapping_add(PMOD_EMITTER)), 0, 0, 0, 0, 0, 0, 0],
     )?;
     c.sw(this.wrapping_add(PMOD_DEF), def_full);
-    let owner = c.lw(this.wrapping_add(MODIFIER_OWNER));
-    let owner = owner as u32;
+    let owner = c.lw(this.wrapping_add(MODIFIER_OWNER)) as u32;
     let obj_full = c.lw(owner.wrapping_add(MODIFIER_OWNER));
     let to = this.wrapping_add(MODIFIER_MATRIX);
     if obj_full != 0 {
@@ -992,6 +986,7 @@ pub fn particle_modifier_ctor(
 /// modifier's save, then the 0x30-byte block at `+0x10`.
 pub fn halo_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
     let this = this_full as u32;
+    c.release_object(this.wrapping_add(HALO_PARAMS));
     call_full(c, BASE_SAVE, [this_full, stream_full, 0, 0, 0, 0, 0, 0])?;
     stream_write(
         c,
@@ -1094,23 +1089,26 @@ pub fn halo_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64, owner_ful
     let gp = c.g[GP][0] as u32;
     let count = rd32(c, gp.wrapping_add(HALO_COUNT_GP));
     c.sw(this.wrapping_add(MODIFIER_VTABLE), sx(HALO_VTABLE));
-    let f24 = c.lw(desc.wrapping_add(4));
-    c.sw(this.wrapping_add(HALO_F24), f24);
-    let f28 = c.lw(desc.wrapping_add(8));
-    c.sw(this.wrapping_add(HALO_F28), f28);
+    let params = this.wrapping_add(HALO_PARAMS);
+    let mode = rd32(c, desc.wrapping_add(4));
+    c.with_view(params, |h: &mut HaloModifier| h.mode = mode);
+    let node = rd32(c, desc.wrapping_add(8));
+    c.with_view(params, |h: &mut HaloModifier| h.node = node);
     let q0 = c.lw(desc.wrapping_add(0x10));
     let q1 = c.lw(desc.wrapping_add(0x14));
     let q2 = c.lw(desc.wrapping_add(0x18));
     let q3 = c.lw(desc.wrapping_add(0x0c));
-    c.sw(this.wrapping_add(HALO_QUAT), q0);
-    c.sw(this.wrapping_add(HALO_QUAT + 4), q1);
-    c.sw(this.wrapping_add(HALO_QUAT + 8), q2);
-    c.sw(this.wrapping_add(HALO_QUAT + 12), q3);
-    let f20 = c.lw(desc.wrapping_add(0x1c));
-    c.sw(this.wrapping_add(HALO_F20), f20);
-    let f2c = c.lw(desc.wrapping_add(0x20));
-    c.sw(this.wrapping_add(HALO_F30), 0);
-    c.sw(this.wrapping_add(HALO_F2C), f2c);
+    c.sw(this.wrapping_add(HALO_TEXTURE), q0);
+    c.sw(this.wrapping_add(HALO_TEXTURE + 4), q1);
+    c.sw(this.wrapping_add(HALO_TEXTURE + 8), q2);
+    c.sw(this.wrapping_add(HALO_TEXTURE + 12), q3);
+    let size = f32::from_bits(rd32(c, desc.wrapping_add(0x1c)));
+    c.with_view(params, |h: &mut HaloModifier| h.size = size);
+    let step = rdi32(c, desc.wrapping_add(0x20));
+    c.with_view(params, |h: &mut HaloModifier| {
+        h.step = step;
+        h.spin = 0.0;
+    });
     c.sw(gp.wrapping_add(HALO_COUNT_GP), sx(count.wrapping_add(1)));
     Ok(this_full)
 }
@@ -1508,6 +1506,11 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `effectlink`).
     const GATE: u32 = DATA + 0x2b70;
     const MAGIC: u32 = 0x5e22_0008;
+    const HALO_INSTANCE: u32 = 0x0c;
+    const HALO_SIZE: u32 = 0x20;
+    const HALO_MODE: u32 = 0x24;
+    const HALO_NODE: u32 = 0x28;
+    const HALO_SPIN: u32 = 0x30;
 
     /// `v0` result word compared outside the stack window.
     const RESULT: u32 = DATA + 0x5f000;
@@ -1575,6 +1578,9 @@ mod tests {
             fn $fake(c: &mut Cpu) {
                 if c.bus.read32(GATE) != MAGIC {
                     return fall_back(c, prev_cell($fake), $generated);
+                }
+                if matches!($target, BASE_CTOR_2 | BASE_SAVE) {
+                    assert!(c.live_object::<HaloModifier>(F + 0x20).is_none());
                 }
                 let ra = c.g[RA][0] as u32;
                 fakes::fake(c, $target, ra);
@@ -1869,6 +1875,22 @@ mod tests {
                 $adm(c);
             }
         };
+    }
+
+    #[test]
+    fn freeing_a_halo_writes_back_its_rotation() {
+        HaloModifier::check_layout();
+        let mut c = crate::difftest::fresh();
+        c.note_block(F, 0x40);
+        particle_modifier_base_ctor(&mut c, sx(F), 0x8123_4567);
+        assert_eq!(c.bus.read32(F + MODIFIER_OWNER), 0x8123_4567);
+        c.bus.write32(F + 0x2c, 7);
+        c.bus.write32(F + 0x30, 0);
+        halo_modifier_update(&mut c, sx(F));
+        c.free_block(F);
+        assert!(c.live_object::<HaloModifier>(F + 0x20).is_none());
+        assert_eq!(c.bus.read32(F + 0xc), 0x8123_4567);
+        assert_eq!(c.bus.read32(F + 0x30), 7.0f32.to_bits());
     }
 
     // --- ModifierList_PushFront (0x345700). ----------------------------------------------------
@@ -2184,6 +2206,7 @@ mod tests {
             slot_target(c, stream, vt, seed, &mut r, 0x10);
             c.bus.write32(GAME_GP + 0xf10, r.next_u32());
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<HaloModifier>(c, F + 0x20);
             c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
         });
     }
@@ -2250,6 +2273,7 @@ mod tests {
                 c.bus.write32(h + 0x2c, step as u32);
                 c.bus.write32(h + HALO_SPIN, angle.to_bits());
                 c.g[A0][0] = ptr_hi(h, high_bits(&mut r, seed));
+                crate::difftest::adopt_stale::<HaloModifier>(c, F + 0x20);
             },
             fakes::kernel_map,
             &[],
@@ -2269,7 +2293,10 @@ mod tests {
                 c.g[A0][0] = sx(F);
                 halo_modifier_update(&mut c, sx(F));
             }
-            f32::from_bits(c.bus.read32(F + HALO_SPIN))
+            let spin = c.live_object::<HaloModifier>(F + 0x20).unwrap().spin;
+            c.release_object(F + 0x20);
+            assert_eq!(c.bus.read32(F + HALO_SPIN), spin.to_bits());
+            spin
         };
         let a60 = angle(60, 60);
         assert_eq!(a60, 60.0);
@@ -2422,6 +2449,7 @@ mod tests {
             }
             fill(c, &mut r, halo + HALO_TEXTURE, 1);
             c.g[A0][0] = ptr_hi(halo, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<HaloModifier>(c, F + 0x20);
         });
     }
 
@@ -2601,6 +2629,7 @@ mod tests {
             fill(c, &mut r, vt, 0x40 / 4);
             slot_target(c, stream, vt, seed, &mut r, 0x08);
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<HaloModifier>(c, F + 0x20);
             c.g[A1][0] = ptr_hi(stream, high_bits(&mut r, seed / 2));
         });
     }
@@ -2713,6 +2742,7 @@ mod tests {
             }
             c.bus.write32(GAME_GP + 0xf10, r.next_u32());
             c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
+            crate::difftest::adopt_stale::<HaloModifier>(c, F + 0x20);
             c.g[A1][0] = ptr_hi(desc, high_bits(&mut r, seed / 2));
             c.g[A2][0] = full64(&mut r);
         });
