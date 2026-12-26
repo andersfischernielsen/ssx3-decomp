@@ -650,7 +650,7 @@ mod tests {
     const CTRL_UNWIND_AT: u32 = CTRL + 12;
     const CTRL_UNWIND_PC: u32 = CTRL + 16;
     const JOURNAL: u32 = CTRL + 0x100;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     fn args(c: &mut Cpu, a: &[u32]) {
         const REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];

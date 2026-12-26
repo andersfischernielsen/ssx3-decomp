@@ -508,7 +508,7 @@ mod tests {
     const RESULT: u32 = F;
     const CTRL: u32 = F + 0x100;
     const CTRL_UNWIND_STATIC_INIT: u32 = CTRL + 4;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     /// Gated fake of `cWorldPainterMan_StaticInitDestroy`: returns a full 64-bit deterministic
     /// hash of `(a0, a1)`, and optionally unwinds the caller through the `CTRL` word.

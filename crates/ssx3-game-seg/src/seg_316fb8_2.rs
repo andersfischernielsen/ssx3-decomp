@@ -979,7 +979,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0041_7ab8, a_svfscanf, "__svfsca
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map};
-    use crate::difftest::{DATA, elf_image, fill};
+    use crate::difftest::{DATA, elf_image, fill, put_char_table};
     use crate::ssx3_ee;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_316fb8_2`).
@@ -1110,9 +1110,57 @@ mod tests {
         }
     }
 
+    /// The four jump tables, with the game's arms.
+    fn jump_tables(c: &mut Cpu) {
+        let spec: &[(&[u8], u32)] = &[
+            (b"\0", SPEC_NUL),
+            (b"%", SPEC_PERCENT),
+            (b"*", SPEC_SUPPRESS),
+            (b"0123456789", SPEC_DIGIT),
+            (b"D", SPEC_BIG_D),
+            (b"EGefg", SPEC_FLOAT),
+            (b"L", SPEC_LONGDBL),
+            (b"O", SPEC_BIG_O),
+            (b"Xx", SPEC_X),
+            (b"[", SPEC_CLASS),
+            (b"c", SPEC_C),
+            (b"d", SPEC_D),
+            (b"h", SPEC_SHORT),
+            (b"i", SPEC_I),
+            (b"l", SPEC_LONG),
+            (b"n", SPEC_N),
+            (b"o", SPEC_O),
+            (b"p", SPEC_P),
+            (b"s", SPEC_S),
+            (b"u", SPEC_U),
+        ];
+        put_char_table(c, SPEC_TABLE, 0, 0x79, spec, SPEC_DEFAULT);
+        let kinds = [KIND_CHARS, KIND_CLASS, KIND_STRING, KIND_INT, KIND_FLOAT];
+        for (i, arm) in kinds.into_iter().enumerate() {
+            c.bus.write32(KIND_TABLE + 4 * i as u32, arm);
+        }
+        let int: &[(&[u8], u32)] = &[
+            (b"+-", INT_SIGN),
+            (b"0", INT_ZERO),
+            (b"1234567", INT_OCT),
+            (b"89", INT_DEC),
+            (b"ABCDEFabcdef", INT_HEX),
+            (b"Xx", INT_X),
+        ];
+        put_char_table(c, INT_TABLE, b'+', 0x4e, int, INT_STOP);
+        let float: &[(&[u8], u32)] = &[
+            (b"+-", FLT_SIGN),
+            (b".", FLT_DOT),
+            (b"0123456789", FLT_DIGIT),
+            (b"Ee", FLT_EXP),
+        ];
+        put_char_table(c, FLOAT_TABLE, b'+', 0x3b, float, FLT_STOP);
+    }
+
     fn setup(c: &mut Cpu, seed: u32) {
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
         elf_image(c);
+        jump_tables(c);
         c.bus.write32(GATE, MAGIC);
         c.bus.write64(RESULT, 0);
         c.bus.write64(RESULT + 8, 0);

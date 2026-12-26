@@ -1391,6 +1391,9 @@ mod tests {
             let forged_state = seed % 53 == 52;
             let forged_switch = seed % 71 == 70;
             let force_state4 = seed % 41 == 40;
+            if forged_state || forged_switch {
+                fakes::may_not_return();
+            }
             if forged_state {
                 for k in 0..9u32 {
                     put32(c, STATE_TABLE + 4 * k, 0x0022_d640);

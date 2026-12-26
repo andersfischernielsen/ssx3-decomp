@@ -8254,7 +8254,10 @@ mod tests {
             pointer,
             owned,
             8,
-            &|c, seed| size_fixture(c, seed, 0x3e1a71, 0x003e_1a70),
+            &|c, seed| {
+                fakes::may_not_return();
+                size_fixture(c, seed, 0x3e1a71, 0x003e_1a70)
+            },
             lmap,
             &[],
         );

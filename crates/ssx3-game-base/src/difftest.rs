@@ -918,6 +918,25 @@ pub fn load_words(c: &mut Cpu) {
     }
 }
 
+/// Write a jump table indexed by character, `count` words from the character `first` on: `arms`
+/// lists the characters of each arm, the others go to `other`. The real tables are over
+/// [`elf_image`] only with the oracle, so that without this a replay halts at the first jump.
+pub fn put_char_table(
+    c: &mut Cpu,
+    at: u32,
+    first: u8,
+    count: u32,
+    arms: &[(&[u8], u32)],
+    other: u32,
+) {
+    for i in 0..count {
+        let ch = first + i as u8;
+        let arm = arms.iter().find(|(chars, _)| chars.contains(&ch));
+        c.bus
+            .write32(at + 4 * i, arm.map_or(other, |&(_, arm)| arm));
+    }
+}
+
 /// Write a string and its zero byte: a name or a format a test's function reads from the image.
 pub fn put_c_str(c: &mut Cpu, at: u32, text: &str) {
     for (i, b) in text.bytes().chain([0]).enumerate() {

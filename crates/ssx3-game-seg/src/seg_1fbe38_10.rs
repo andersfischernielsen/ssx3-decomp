@@ -1152,6 +1152,7 @@ mod tests {
             let idx = ((seed / 11) % 19) as usize;
             desired_vp0 = idx as u32;
             table[idx] = 0x0040_0000;
+            fakes::may_not_return();
             count = 1;
         } else if quirk_ok && special == 2 {
             desired_vp0 = 4;

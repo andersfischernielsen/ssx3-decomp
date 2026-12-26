@@ -1100,7 +1100,7 @@ mod tests {
     const FILE_CTRL: u32 = CTRL + 0x200;
     const VIRT_UNWIND: u32 = F + 0x3_d000;
     const HOOK_UNWIND: u32 = F + 0x3_d004;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
     const STREAM_BUFFERS: u32 = 0x14;
     const STREAM_DESTS: u32 = 0x20;
 

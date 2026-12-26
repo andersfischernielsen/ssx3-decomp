@@ -987,7 +987,7 @@ mod tests {
     const CFG_GET_ANS: u32 = CFG + 8;
     const CFG_FIND_UNWIND: u32 = CFG + 0x10;
     const CFG_GET_UNWIND: u32 = CFG + 0x14;
-    const UNWOUND_PC: u32 = 0x00de_ad00;
+    const UNWOUND_PC: u32 = 0xdead_ff00;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);

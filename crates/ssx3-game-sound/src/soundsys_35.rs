@@ -1076,7 +1076,7 @@ mod tests {
             let v = c.bus.read64(CFG_PLAY_V0);
             answer(c, v);
             if c.bus.read32(CFG_PLAY_UNWINDS) != 0 {
-                c.pc = c.pc.wrapping_add(8);
+                c.pc = 0xdead_ff00;
             }
         };
         fake_add_instance s08 OVERRIDE_002ACFE0 f_002acfe0__generated |c| {

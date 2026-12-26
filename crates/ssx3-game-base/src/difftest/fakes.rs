@@ -42,6 +42,8 @@ thread_local! {
     static STATS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
     /// The unwinds of a [`boundary_unwinding`] so far; `None` in every other boundary test.
     static UNWINDS: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    /// The fixture said [`may_not_return`].
+    static MAY_NOT_RETURN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// `check`, and also require that the setups reached the fakes (the
@@ -71,9 +73,16 @@ pub fn covered(
 /// from the call index alone here (`fake_det`), so the two runs see the same results whatever
 /// the registers and cycles hold. Of the registers only the result is compared: `v0` or `f0`, when
 /// the function at the fixture's `pc` returns one ([`results`]). Both runs must come back, or stop
-/// in the same fake.
+/// in the same fake, or, where the fixture allows it ([`may_not_return`]), both stop elsewhere.
 pub fn boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) {
     boundary_inner(old, typed, seeds, setup, None, &[], seeds as usize / 4)
+}
+
+/// For a fixture's setup: the function may end where no fake unwound it (it throws or halts, or a
+/// jump table has an entry that is wrong on purpose; a test of two typed forms, without their
+/// adapters, ends at the last call). Without it, such an end fails the test.
+pub fn may_not_return() {
+    MAY_NOT_RETURN.with(|m| m.set(true));
 }
 
 /// How a run of a function ended.
@@ -81,8 +90,8 @@ pub fn boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), seeds: u32, setup: &dyn 
 enum End {
     /// It came back to its caller, with these results ([`results`]).
     Returned { v0: Option<u64>, f0: Option<u32> },
-    /// It did not: the mark of the fake that unwound, or `None` where the address says nothing
-    /// (a throw, a jump table without the entry: the typed side has no such place).
+    /// It did not: the mark of the fake that unwound, or `None` if none did ([`may_not_return`]:
+    /// the typed side has no such place, so the address says nothing).
     Stopped(Option<u32>),
 }
 
@@ -90,7 +99,7 @@ impl End {
     /// The end of the run of the function at `pc` that was called from `ra`.
     fn of(c: &Cpu, pc: u32, ra: u32, stack: &std::ops::Range<u32>) -> Self {
         if c.pc != ra {
-            return Self::Stopped((c.pc >> 16 == 0xdead).then_some(c.pc));
+            return Self::Stopped(crate::object_calls::testing::unwound(c.pc).then_some(c.pc));
         }
         let results = results(pc);
         Self::Returned {
@@ -304,6 +313,7 @@ fn boundary_inner(
     for seed in 0..super::seed_count(seeds) {
         let run = |f: fn(&mut Cpu), generated: bool| {
             let mut c = super::fresh();
+            MAY_NOT_RETURN.with(|m| m.set(false));
             setup(&mut c, seed);
             // The results are looked up by it (`End::of`); `tools/fixture_pc.py` checks that it is
             // the function under test.
@@ -347,6 +357,11 @@ fn boundary_inner(
                 }
             }
             let end = End::of(&c, pc, ra, &stack_window(sp));
+            assert!(
+                end != End::Stopped(None) || MAY_NOT_RETURN.with(|m| m.get()),
+                "seed {seed}: the run ended at {:08x}, not at its caller, and no fake unwound it",
+                c.pc
+            );
             (c, log, sp, end)
         };
         if super::vectors::replay() {
@@ -1287,7 +1302,10 @@ mod machine_rt_tests {
                 enter(c, 0x2000);
             },
             1,
-            &|c, _| c.pc = 0x0010_0008,
+            &|c, _| {
+                may_not_return();
+                c.pc = 0x0010_0008;
+            },
             Some(|_, args| {
                 let mut mapped = *args;
                 mapped[1] = 0;

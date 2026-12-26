@@ -2961,7 +2961,9 @@ mod tests {
         boundary_mapped(
             ssx3_ee::s15::f_004273f8__generated,
             |c| {
+                FATAL.with(|f| f.set(0));
                 sce_sif_rpc_loop_a(c);
+                assert_eq!(FATAL.with(|f| f.get()), 1, "the loop halts");
                 c.pc = ASLEEP;
             },
             12,

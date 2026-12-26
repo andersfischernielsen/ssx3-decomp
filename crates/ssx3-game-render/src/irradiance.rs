@@ -141,7 +141,7 @@ mod tests {
     const FILE_BUF: u32 = FIX + 0x1000;
     const INDEX_BUF: u32 = FIX + 0x4000;
     const SAMPLE_BUF: u32 = FIX + 0x8000;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
     const COPY_LIMIT: u32 = 0x400;
 
     fn next_call(c: &mut Cpu) -> u32 {
