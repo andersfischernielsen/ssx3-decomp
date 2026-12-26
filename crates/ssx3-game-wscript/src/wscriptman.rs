@@ -36,6 +36,7 @@ use ssx3_game_base::anim_model::{
     AnimModel, LodRef, ModelPart, read_model, read_record, with_model,
 };
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::world::{Resource, find_instance, world_resource};
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -153,9 +154,6 @@ const REG_DTOR_FLAGS: u32 = 2;
 
 // The HUD target height: the cache's handle table, the `SSXApp` chain (`gp - 0x848`) and the
 // players' objects.
-const CACHE_HANDLES: u32 = 0x0;
-const HANDLES_BY_LOW: u32 = 0x8;
-const HANDLE_ENTRY_TABLE: u32 = 0x1c;
 const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
 #[cfg(test)]
@@ -368,18 +366,9 @@ pub fn wscript_man_get_hud_target_height(c: &mut Cpu, this: u32) -> R<FpuF32> {
     if rd32(c, this + WM_HUD_TARGET) == 0 {
         return Ok(FpuF32(0));
     }
-    let cache = rd32(c, this + WM_CACHE);
+    let world = rd32(c, this + WM_CACHE);
     let handle = rd32(c, this + WM_HUD_HANDLE);
-    let handles = rd32(c, cache + CACHE_HANDLES);
-    let by_low = rd32(c, handles + HANDLES_BY_LOW);
-    let entry = rd32(c, by_low.wrapping_add((handle & 0xff) << 2));
-    let record = if entry == 0 {
-        0
-    } else {
-        let table = rd32(c, entry + HANDLE_ENTRY_TABLE);
-        let packed = rd32(c, table.wrapping_add((handle >> 8) << 2));
-        (packed >> 8) << 2
-    };
+    let record = world_resource(c, world, Resource::Instance, handle);
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
     let player = rd32(c, this + WM_HUD_PLAYER);
@@ -1585,10 +1574,6 @@ const INFO_STREAMER: u32 = 0x10;
 const WORLD_CACHE: u32 = 0x4;
 const SECTION_TYPE_SHUTDOWN: u32 = 3;
 
-/// `cWorld_m_pTheWorld` (`gp + 0x16c8`) and the world cache's section table (`cache + 8`,
-/// `world + 0`), a section's reference array (`+0x1c`).
-const WORLD_PTR: u32 = 0x004a_30f0 + 0x16c8;
-const SECTION_REFS: u32 = 0x1c;
 /// The game-path flag byte and the mission-mode byte.
 const GAME_PATH_BYTE: u32 = 0x0053_5c11;
 const MISSION_MODE_BYTE: u32 = 0x0053_5c10;
@@ -2027,21 +2012,7 @@ pub fn wscript_man_collect_set_add_items(c: &mut Cpu, pool: u32, ids: u32, n: u3
 /// by a dead node: delete its active node through the virtual destructor (flags 3), allocate a
 /// `DeadNode` and construct it for the object.
 fn respawn_instance(c: &mut Cpu, id: u32) -> R<()> {
-    let world = rd32(c, WORLD_PTR);
-    let cache = rd32(c, world + WORLD_INFO);
-    let sections = rd32(c, cache + HANDLES_BY_LOW);
-    let section = rd32(c, sections.wrapping_add((id & 0xff) << 2));
-    let obj = if section == 0 {
-        0
-    } else {
-        let refs = rd32(c, section + SECTION_REFS);
-        let packed = rd32(c, refs.wrapping_add((id >> 8) << 2));
-        if packed >> 8 == 0 {
-            0
-        } else {
-            (packed >> 8) << 2
-        }
-    };
+    let obj = find_instance(c, id);
     let node = rd32(c, obj + OBJ_ACTIVE_NODE);
     if node != 0 {
         gvcall(c, node, EFFECT_VTABLE, 1, &[DELETE_FLAGS])?;
@@ -2870,17 +2841,7 @@ fn gate_instance(c: &mut Cpu, id: u64) -> u32 {
     if id == u64::MAX {
         return 0;
     }
-    let id = id as u32;
-    let world = rd32(c, WORLD_PTR);
-    let cache = rd32(c, world + WORLD_INFO);
-    let sets = rd32(c, cache + HANDLES_BY_LOW);
-    let set = rd32(c, sets.wrapping_add((id & 0xff) << 2));
-    if set == 0 {
-        return 0;
-    }
-    let refs = rd32(c, set + SECTION_REFS);
-    let packed = rd32(c, refs.wrapping_add((id >> 8) << 2));
-    (packed >> 8) << 2
+    find_instance(c, id as u32)
 }
 
 /// The vector at `at` (a quadword load ignores the low four address bits).
@@ -4415,6 +4376,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
+
+    const CACHE_HANDLES: u32 = 0x0;
+    const HANDLES_BY_LOW: u32 = 0x8;
+    const HANDLE_ENTRY_TABLE: u32 = 0x1c;
+    const WORLD_PTR: u32 = 0x004a_30f0 + 0x16c8;
+    const SECTION_REFS: u32 = 0x1c;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0` / `f0`.

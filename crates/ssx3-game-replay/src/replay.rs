@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::{current_world, find_instance};
 
 type R<T> = Result<T, Unwound>;
 
@@ -113,10 +114,8 @@ const VT_GAME_READ_REPLAY_FRAME: u32 = 9;
 const VT_AI_READ_REPLAY_FRAME: u32 = 8;
 const VT_APPLY: u32 = 3;
 const VT_DELETE: u32 = 1;
-/// The process list (`gp + 0x2898`), the handle tables (`gp + 0x16c8`), the world-state globals
-/// the restore reads and writes.
+/// The process list (`gp + 0x2898`) and the world-state globals the restore reads and writes.
 const PROCESS_LIST: u32 = GP + 0x2898;
-const HANDLE_TABLES: u32 = GP + 0x16c8;
 const WSCRIPT_MAN: u32 = GP + 0xce8;
 const CROWD2D_MAN: u32 = GP - 0x6f0;
 const CROWD3D_MAN: u32 = GP + 0xf00;
@@ -219,26 +218,6 @@ fn game(c: &mut Cpu) -> u32 {
 fn game_ai(c: &mut Cpu) -> u32 {
     let g = game(c);
     c.read_object::<GameModule, _>(g, |g| g.ai)
-}
-
-/// The instance a handle (`id`: low byte the set, the rest the index) names, or 0: two table
-/// levels (`tables -> +8 sets[id & 0xff] -> +0x1c refs[id >> 8]`), the reference's upper 24 bits
-/// shifted to a pointer.
-fn resolve_dead_ref(c: &mut Cpu, id: u32) -> u32 {
-    let tables = rd32(c, HANDLE_TABLES);
-    let tables = rd32(c, tables);
-    let sets = rd32(c, tables.wrapping_add(8));
-    let set = rd32(c, sets.wrapping_add((id & 0xff) << 2));
-    if set == 0 {
-        return 0;
-    }
-    let refs = rd32(c, set.wrapping_add(0x1c));
-    let entry = rd32(c, refs.wrapping_add((id >> 8) << 2));
-    if entry >> 8 != 0 {
-        (entry >> 8) << 2
-    } else {
-        0
-    }
 }
 
 // --- Snapshot list. ----------------------------------------------------------------------------
@@ -572,7 +551,7 @@ pub fn world_state_read_dead_objects(c: &mut Cpu, _this: u32, stream: u32) -> R<
                 gvcall(c, stream, 0, VT_READ, &[handle, 4])?;
                 let mem = gcall(c, MEM_ALLOC, [0x1c, DEAD_OBJECT_TAG, OBJECT_FLAGS, 0])?;
                 let id = rd32(c, handle);
-                let model = resolve_dead_ref(c, id);
+                let model = find_instance(c, id);
                 // (`a2` and `a3` are the memory and zero, as the old body left them.)
                 gcall(c, DEAD_NODE_CTOR, [mem, model, mem, 0])?;
                 read = read.wrapping_add(1);
@@ -597,7 +576,7 @@ pub fn world_state_read(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     gcall(c, BUCKET_MERGE, [PROCESS_LIST, 1])?;
     gcall(c, BUCKET_PURGE, [PROCESS_LIST, 1])?;
     gcall(c, BUCKET_PURGE, [PROCESS_LIST, 8])?;
-    let world = rd32(c, HANDLE_TABLES);
+    let world = current_world(c);
     gcall(c, WORLD_RESET_MAP, [world])?;
     gcall(c, REPLAY_STREAM_REWIND_READ, [stream])?;
     framed(c, 0x70, |c, seed| {
@@ -837,8 +816,11 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
+    use crate::sections;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    const THE_WORLD: u32 = GP + 0x16c8;
 
     const SEEDS: u32 = 200;
     /// The gate of the fake callees, their call counter, the scripted answers (the node type
@@ -877,11 +859,7 @@ mod tests {
     const AI_VT: u32 = DATA + 0x3c00;
     const DF_OBJ: u32 = DATA + 0x3d00;
     const DF_VT: u32 = DATA + 0x3e00;
-    const TABLES: u32 = DATA + 0x4000;
-    const LEVEL1: u32 = DATA + 0x4100;
-    const SETS: u32 = DATA + 0x4200;
-    const SET: u32 = DATA + 0x4300;
-    const REFS: u32 = DATA + 0x4400;
+    const WORLD: u32 = DATA + 0x4000;
 
     macro_rules! store_v0 {
         ($name:ident, $f:expr) => {
@@ -1540,26 +1518,18 @@ mod tests {
             0x0026_e340,
             SEEDS,
             map_read_dead,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
                 stream(c, r);
-                put32(c, HANDLE_TABLES, TABLES);
-                put32(c, TABLES, LEVEL1);
-                put32(c, LEVEL1 + 8, SETS);
-                for k in 0..4 {
-                    let set = if r.next_u32() % 4 == 0 { 0 } else { SET };
-                    put32(c, SETS + 4 * k, set);
-                }
-                put32(c, SET + 0x1c, REFS);
-                for j in 0..4 {
-                    let x = r.next_u32();
-                    let e = pick(r, &[0, 0xff, 0x100, 0x1234_5600, 0xffff_ff00, x]);
-                    put32(c, REFS + 4 * j, e);
-                }
+                put32(c, THE_WORLD, WORLD);
+                sections::install(c, r, seed, WORLD, |r, _, _| {
+                    let x = r.next_u32() | 4;
+                    pick(r, &[4, 0x03ff_fffc, x])
+                });
                 let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
                 let mut words = vec![count];
-                for _ in 0..3 {
-                    words.push((r.next_u32() % 4) | ((r.next_u32() % 4) << 8));
+                for next in 0..3 {
+                    words.push(sections::handle(seed + 5 * next));
                 }
                 script(c, &words);
                 let this = r.next_u32();
@@ -1591,7 +1561,7 @@ mod tests {
                 for at in [
                     AI + AI_FOCUS,
                     GAME + GAME_VIEWS,
-                    HANDLE_TABLES,
+                    THE_WORLD,
                     WSCRIPT_MAN,
                     CROWD2D_MAN,
                     CROWD3D_MAN,

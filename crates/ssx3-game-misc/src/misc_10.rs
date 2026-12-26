@@ -42,6 +42,7 @@ use ssx3_game_base::race::rider_handler::{
 };
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
+use ssx3_game_base::world::find_instance;
 use std::ops::Neg;
 
 type R<T> = Result<T, Unwound>;
@@ -117,7 +118,6 @@ const WOFA_DEFAULTS: u32 = 0x004f_b498;
 const WOFA_BLOCK_BYTES: u32 = 0x2c;
 const WOFA_BLOCK_WORDS: usize = 11;
 const WOFA_PARAM_KINDS: u32 = 0x0044_5f48;
-const WOFA_DIRECTORY_GP: u32 = 0x16c8;
 const WOFA_WORLD_GP: u32 = 0xce8;
 const WOFA_WORLD_DEFAULT_OBJECT: u32 = 0x290;
 const WOFA_OBJECT_NODE: u32 = 0xc;
@@ -254,23 +254,6 @@ fn apply_anim_args(
         }
     }
     Ok(())
-}
-
-/// Resolve an object id through the world's object directory:
-/// `gp + table_gp` -> directory -> sections (`id & 0xff`) -> entries (`id >> 8`) ->
-/// object (`entry >> 8 << 2`), or 0 when a step is empty.
-fn resolve_handle(c: &mut Cpu, gp: u32, table_gp: u32, id: u32) -> u32 {
-    let directory = c.lw(gp.wrapping_add(table_gp)) as u32;
-    let sections = c.lw(directory) as u32;
-    let table = c.lw(sections.wrapping_add(8)) as u32;
-    let section = c.lw(table.wrapping_add((id & 0xff) << 2)) as u32;
-    if section == 0 {
-        return 0;
-    }
-    let entries = c.lw(section.wrapping_add(0x1c)) as u32;
-    let entry = c.lw(entries.wrapping_add((id >> 8) << 2)) as u32;
-    let index = entry >> 8;
-    if index == 0 { 0 } else { index << 2 }
 }
 
 // --- Rider_HandleImpact (0x00105d98). ---------------------------------------------------------
@@ -809,7 +792,7 @@ pub fn world_obj_factory_anim_object(
         let world = rd32(c, gp.wrapping_add(WOFA_WORLD_GP));
         rd32(c, world.wrapping_add(WOFA_WORLD_DEFAULT_OBJECT))
     } else {
-        resolve_handle(c, gp, WOFA_DIRECTORY_GP, id)
+        find_instance(c, id)
     };
 
     if obj != 0 {
@@ -885,6 +868,8 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
+
+    const WOFA_DIRECTORY_GP: u32 = 0x16c8;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_10`).
     const GATE: u32 = DATA + 0x49a0;

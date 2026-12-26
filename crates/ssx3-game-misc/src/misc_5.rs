@@ -40,6 +40,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -280,9 +281,7 @@ const SLOT32_GP_DEFAULTS_READY: u32 = 0x25fc;
 const SLOT32_DEFAULTS: u32 = 0x004f_bc00;
 const SLOT32_GP_ARG_TYPES: u32 = 0xba8;
 const SLOT32_TYPE_FLOAT: u32 = 2;
-/// `gp+0x16c8`: the script object manager (`**mgr + 8`: the per-class tables, `+0x1c` of a
-/// class: the handle table); `gp+0xce8`: the world (`+0x290`: the player object, for id -1).
-const SLOT32_GP_OBJECT_MAN: u32 = 0x16c8;
+/// `gp+0xce8`: the script manager (`+0x290`: its current instance, for id -1).
 const SLOT32_GP_WORLD: u32 = 0xce8;
 const SLOT32_WORLD_PLAYER: u32 = 0x290;
 /// `gp-0x3368`: 1/30 (frames to seconds); the controller's slot-32 virtual (`vtable + 0x100`).
@@ -345,17 +344,7 @@ pub fn wscript_fn_get_object_slot32(c: &mut Cpu, ret_full: u64, n: u64, args: u3
         let world = c.lw(gp.wrapping_add(SLOT32_GP_WORLD)) as u32;
         c.lw(world.wrapping_add(SLOT32_WORLD_PLAYER)) as u32
     } else {
-        let man = c.lw(gp.wrapping_add(SLOT32_GP_OBJECT_MAN)) as u32;
-        let m = c.lw(man) as u32;
-        let tables = c.lw(m.wrapping_add(8)) as u32;
-        let class = c.lw(tables.wrapping_add((id & 0xff) << 2)) as u32;
-        if class != 0 {
-            let handles = c.lw(class.wrapping_add(0x1c)) as u32;
-            let word = c.lw(handles.wrapping_add((id >> 8) << 2)) as u32;
-            (word >> 8) << 2
-        } else {
-            0
-        }
+        find_instance(c, id)
     };
 
     let value = if obj == 0 {

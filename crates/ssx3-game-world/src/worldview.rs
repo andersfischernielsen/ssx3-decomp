@@ -26,6 +26,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, world_resource};
 
 type R<T> = Result<T, Unwound>;
 
@@ -107,9 +108,6 @@ const NODE_RESOLVE_ID: u32 = 0x80;
 const NODE_RESOLVE_CLEAR_84: u32 = 0x84;
 const NODE_RESOLVE_CLEAR_8C: u32 = 0x8c;
 const NODE_RESOLVE_VALUE_94: u32 = 0x94;
-const SECTION_HASH_04: u32 = 0x04;
-const SECTION_HASH_14: u32 = 0x14;
-const SECTION_HASH_24: u32 = 0x24;
 
 // Object fields (halo / light).
 const OBJ_FLAGS: u32 = 0x0c;
@@ -662,20 +660,9 @@ pub fn cps2_chunk_resolve_v16(c: &mut Cpu, node: u32) -> u32 {
 /// `node+0x64` through the section table at `*(*(*self)+8)` and each section's `+0x24` array,
 /// store the result and clear `node+0x84`.
 pub fn cps2_chunk_resolve_v17(c: &mut Cpu, this: u32, node: u32) -> u32 {
-    let p1 = rd32(c, this);
-    let p2 = rd32(c, p1);
-    let table = rd32(c, p2.wrapping_add(RESOLVER_VTABLE));
-    let h = rd32(c, node.wrapping_add(NODE_RESOLVE_HASH));
-    let section = rd32(c, table.wrapping_add((h & 0xff).wrapping_mul(4)));
-    let result = if section != 0 {
-        let arr = rd32(c, section.wrapping_add(SECTION_HASH_24));
-        let idx = h >> 8;
-        let word = rd32(c, arr.wrapping_add(idx.wrapping_mul(4)));
-        let i = word >> 8;
-        if i != 0 { i.wrapping_shl(2) } else { 0 }
-    } else {
-        0
-    };
+    let world = rd32(c, this);
+    let handle = rd32(c, node.wrapping_add(NODE_RESOLVE_HASH));
+    let result = world_resource(c, world, Resource::Kind4, handle);
     wr32(c, node.wrapping_add(NODE_RESOLVE_HASH), result);
     wr32(c, node.wrapping_add(NODE_RESOLVE_CLEAR_84), 0);
     1
@@ -712,20 +699,9 @@ pub fn cps2_chunk_resolve_v10(c: &mut Cpu, this: u32, n: i64, data: u32) -> u32 
         let mut j: u32 = 0;
         if count0 > 0 {
             loop {
-                let p1 = rd32(c, this);
-                let p2 = rd32(c, p1);
-                let table = rd32(c, p2.wrapping_add(RESOLVER_VTABLE));
-                let h = rd32(c, hp);
-                let section = rd32(c, table.wrapping_add((h & 0xff).wrapping_mul(4)));
-                let result = if section != 0 {
-                    let arr = rd32(c, section.wrapping_add(SECTION_HASH_04));
-                    let idx = h >> 8;
-                    let word = rd32(c, arr.wrapping_add(idx.wrapping_mul(4)));
-                    let i = word >> 8;
-                    if i != 0 { i.wrapping_shl(2) } else { 0 }
-                } else {
-                    0
-                };
+                let world = rd32(c, this);
+                let handle = rd32(c, hp);
+                let result = world_resource(c, world, Resource::Material, handle);
                 wr32(c, hp, result);
                 j = j.wrapping_add(1);
                 let cur_count = c.lw(data_addr) as i64;
@@ -772,20 +748,9 @@ pub fn cps2_chunk_resolve_v12(c: &mut Cpu, node: u32, v: u32) -> u32 {
 /// `node+0x8c`/`+0x94` from the resolved structure at `+0xc` (reading address `0xc` when the
 /// section is missing).
 pub fn cps2_chunk_resolve_base_v13(c: &mut Cpu, this: u32, node: u32) -> u32 {
-    let p1 = rd32(c, this);
-    let p2 = rd32(c, p1);
-    let table = rd32(c, p2.wrapping_add(RESOLVER_VTABLE));
-    let id = rd32(c, node.wrapping_add(NODE_RESOLVE_ID));
-    let section = rd32(c, table.wrapping_add((id & 0xff).wrapping_mul(4)));
-    let resolved = if section != 0 {
-        let arr = rd32(c, section.wrapping_add(SECTION_HASH_14));
-        let idx = id >> 8;
-        let word = rd32(c, arr.wrapping_add(idx.wrapping_mul(4)));
-        let i = word >> 8;
-        if i != 0 { i.wrapping_shl(2) } else { 0 }
-    } else {
-        0
-    };
+    let world = rd32(c, this);
+    let handle = rd32(c, node.wrapping_add(NODE_RESOLVE_ID));
+    let resolved = world_resource(c, world, Resource::Model, handle);
     wr32(c, node.wrapping_add(NODE_RESOLVE_ID), resolved);
     let value = rd32(c, resolved.wrapping_add(0x0c));
     wr32(c, node.wrapping_add(NODE_RESOLVE_CLEAR_8C), 0);
@@ -1377,6 +1342,11 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+
+    /// A section's tables of materials, models and kind 4.
+    const SECTION_HASH_04: u32 = 0x04;
+    const SECTION_HASH_14: u32 = 0x14;
+    const SECTION_HASH_24: u32 = 0x24;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `worldview`).
     const GATE: u32 = DATA + 0x4310;

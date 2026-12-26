@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -60,16 +61,11 @@ const IS_NETWORK_GAME: u32 = 0x0053_4b30;
 const GP_SSXAPP: u32 = 0x848;
 /// `gp + 0xce8`: the world-script manager (`WScriptMan`).
 const GP_MANAGER: u32 = 0xce8;
-/// `gp + 0x16c8`: the world-cache section table root.
-const GP_TAG_ROOT: u32 = 0x16c8;
 
 const SSXAPP_BE: u32 = 0x78;
 const SSXAPP_GAME: u32 = 0x84;
 const MANAGER_INSTANCE: u32 = 0x290;
 const INSTANCE_RID: u32 = 0x78;
-
-const TABLE_SECTIONS: u32 = 0x08;
-const SECTION_ENTRIES: u32 = 0x1c;
 
 // The static script templates, flags and type tables.
 const AVALANCHE_EMITTER_TEMPLATE: u32 = 0x004f_be58;
@@ -225,24 +221,6 @@ fn fill_args(c: &mut Cpu, table: u32, buf: u32, count: u64, params: u64, head: u
     }
 }
 
-/// Resolve a script id through the world-cache section/tag tables
-/// (`root = gp+0x16c8; sections = *(*(root)+8); section = sections[id & 0xff];
-/// entries = section+0x1c; result = (tag >> 8) << 2` when nonzero, else 0).
-fn lookup_world_cache(c: &mut Cpu, gp: u32, id: u64) -> u32 {
-    let id_low = id as u32;
-    let root = c.lw(gp.wrapping_add(GP_TAG_ROOT)) as u32;
-    let table = c.lw(root) as u32;
-    let sections = c.lw(table.wrapping_add(TABLE_SECTIONS)) as u32;
-    let section = c.lw(sections.wrapping_add((id_low & 0xff).wrapping_shl(2))) as u32;
-    if section == 0 {
-        return 0;
-    }
-    let entries = c.lw(section.wrapping_add(SECTION_ENTRIES)) as u32;
-    let tag = c.lw(entries.wrapping_add((id_low >> 8).wrapping_shl(2)));
-    let index = (tag as u32) >> 8;
-    if index == 0 { 0 } else { index.wrapping_shl(2) }
-}
-
 /// The zone-tag lookup of the four danger wrappers: id -1 selects the manager's current
 /// instance (`*(gp+0xce8)+0x290`), any other id resolves through the world-cache tables.
 fn zone_lookup(c: &mut Cpu, gp: u32, id: u64) -> u32 {
@@ -250,7 +228,7 @@ fn zone_lookup(c: &mut Cpu, gp: u32, id: u64) -> u32 {
         let manager = c.lw(gp.wrapping_add(GP_MANAGER)) as u32;
         return c.lw(manager.wrapping_add(MANAGER_INSTANCE)) as u32;
     }
-    lookup_world_cache(c, gp, id)
+    find_instance(c, id as u32)
 }
 
 /// One-time init of the default avalanche emitter record at `0x4fbe58`; the trailing null byte
@@ -327,7 +305,7 @@ pub fn wscript_set_avalanche_node_emitter(
         fill_args(c, AVALANCHE_EMITTER_TYPES, buf, count, params, 0x0030_60c8);
         let id = c.lw(buf.wrapping_add(AE_INST_ID));
         if id != u64::MAX {
-            let obj = lookup_world_cache(c, gp, id);
+            let obj = find_instance(c, id as u32);
             call_full(
                 c,
                 AVALANCHE_SET_NODE_EMITTER,
@@ -647,7 +625,7 @@ pub fn wscript_fn_check_rider_gate(c: &mut Cpu, out_full: u64, count: u64, param
         )?;
         if gate_result == 1 {
             let lookup_id = c.lw(buf.wrapping_add(CHECK_GATE_INST_ID2));
-            let obj = lookup_world_cache(c, gp, lookup_id);
+            let obj = find_instance(c, lookup_id as u32);
             if obj != 0 {
                 let audio = call_full(c, AUDIO_GET_INSTANCE, [0; 8])?;
                 call_full(c, WORLD_SOUND_PLAY, [audio, sx(obj), 0x5c, 0, 0, 0, 0, 0])?;
@@ -752,6 +730,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const GP_TAG_ROOT: u32 = 0x16c8;
+    const SECTION_ENTRIES: u32 = 0x1c;
+    const TABLE_SECTIONS: u32 = 0x08;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_AI: u32 = 0x0c;

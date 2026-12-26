@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{current_cache, patch_loaded};
 use ssx3_game_base::world_painter::{WpSun, WpWeather, read_kind};
 
 type R<T> = Result<T, Unwound>;
@@ -246,8 +247,6 @@ pub fn world_painter_get_sun_size(c: &mut Cpu, view: u32) -> FpuF32 {
 
 // --- WorldPainter_SampleSurfaceColours (0x2edb20). ---------------------------------------------
 
-/// `gp + 0x16c8`: pointer to the painter tables (first word: the table base).
-const SS_GP_TABLES: u32 = 0x16c8;
 /// `gp - 0x854`: the sampler object; interface at `+0x10d8`, method slot `+0x1d0`.
 const SS_GP_SAMPLER: u32 = (-0x854i32) as u32;
 const SS_SAMPLER_IFACE: u32 = 0x10d8;
@@ -257,15 +256,7 @@ const SS_SAMPLE_SLOT: u32 = 0x1d0;
 const SS_LAYER_KINDS: u32 = 0xc;
 const SS_RECT: u32 = 0x10;
 const SS_QUAD: u32 = 0x20;
-const SS_SURFACE_INDEX: u32 = 0x155;
-const SS_MATERIAL_INDEX: u32 = 0x156;
 const SS_LAYER_IDS: u32 = 0x1a0;
-/// Surface table entries (8 bytes): kind word at `+0x24` that must be 6. Material entries
-/// (`0x18` bytes): kind word at `+0x3f0` (from the table base) that must be 3.
-const SS_SURFACE_KIND: u32 = 0x24;
-const SS_SURFACE_PAINTED: u32 = 6;
-const SS_MATERIAL_KIND: u32 = 0x3f0;
-const SS_MATERIAL_PAINTED: u32 = 3;
 const SS_KIND_RECT: u32 = 5;
 const SS_KIND_QUAD: u32 = 1;
 /// Per-channel weights (`D_004FAB00`, four floats).
@@ -298,27 +289,6 @@ fn sample_colour(c: &mut Cpu, out: u32, x: FpuF32, y: FpuF32, layer_id: Addr) ->
     Ok([0, 4, 8, 12].map(|o| at.off(o).read_fpu(c)))
 }
 
-/// Is the painter's surface and material of the painted kind? Reads in the old order.
-fn is_painted(c: &mut Cpu, this: u32) -> bool {
-    let tables = Addr(gp_low(c).wrapping_add(SS_GP_TABLES)).lw(c);
-    let material = Addr(this.wrapping_add(SS_MATERIAL_INDEX)).lh(c) as i64;
-    let base = Addr(tables as u32).lw(c) as u32;
-    if material < 0 {
-        return false;
-    }
-    let surface = Addr(this.wrapping_add(SS_SURFACE_INDEX)).lbu(c) as u32;
-    let kind = Addr(
-        base.wrapping_add(surface << 3)
-            .wrapping_add(SS_SURFACE_KIND),
-    )
-    .lw(c) as u32;
-    if kind != SS_SURFACE_PAINTED {
-        return false;
-    }
-    let entry = (material as u32).wrapping_mul(0x18).wrapping_add(base);
-    Addr(entry.wrapping_add(SS_MATERIAL_KIND)).lw(c) as u32 == SS_MATERIAL_PAINTED
-}
-
 fn sample_layers(
     c: &mut Cpu,
     this: u32,
@@ -326,7 +296,8 @@ fn sample_layers(
     v: FpuF32,
     out: u32,
 ) -> R<Option<SurfaceColours>> {
-    if this == 0 || !is_painted(c, this) {
+    let cache = current_cache(c);
+    if this == 0 || !patch_loaded(c, cache, this) {
         return Ok(None);
     }
     let rd = |c: &mut Cpu, off: u32| Addr(this.wrapping_add(off)).read_fpu(c);
@@ -874,6 +845,12 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const SS_GP_TABLES: u32 = 0x16c8;
+    const SS_MATERIAL_INDEX: u32 = 0x156;
+    const SS_SURFACE_INDEX: u32 = 0x155;
+    const SS_SURFACE_KIND: u32 = 0x24;
+    const SS_MATERIAL_KIND: u32 = 0x3f0;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `lensfx_2`).
     const GATE: u32 = DATA + 0x3ed0;

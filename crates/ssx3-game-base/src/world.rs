@@ -1,0 +1,241 @@
+//! The loaded world: from a resource handle to its address, and whether the data of an instance or
+//! a patch is there to draw.
+//!
+//! A course is streamed in as sections. The world's cache has a table for each of them that lists
+//! its resources by kind, and the state of every section and of every hull (the pages of memory
+//! the sections' data comes in with). `docs/investigation/structs/world.md` has the layouts.
+
+use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::cpu::reg::GP;
+
+/// `gp + 0x16c8`: the world.
+const WORLD_GP: u32 = 0x16c8;
+
+// `cWorldCache`.
+const SECTION_TABLES: u32 = 0x08;
+const SECTION_STATES: u32 = 0x24;
+const SECTION_STATE_SIZE: u32 = 8;
+const HULL_SLOTS: u32 = 0x3f0;
+const HULL_SLOT_SIZE: u32 = 0x18;
+
+/// A section table's first row: the references of a kind, then their count.
+const TABLE_ROWS: u32 = 0x04;
+const TABLE_ROW_SIZE: u32 = 8;
+
+/// The state of a section that is resident and switched on.
+const SECTION_ACTIVE: u32 = 6;
+/// The state of a hull slot whose data is in memory.
+const HULL_RESIDENT: u32 = 3;
+/// The section of the instances that belong to none: they are always there.
+const NO_SECTION: u32 = 0xff;
+
+const INSTANCE_SECTION: u32 = 0x7d;
+const INSTANCE_HULL: u32 = 0x7e;
+const PATCH_SECTION: u32 = 0x155;
+const PATCH_HULL: u32 = 0x156;
+
+/// The kinds of resource a section table lists, by row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Resource {
+    /// What a model's material list holds.
+    Material = 0,
+    Patch = 1,
+    Model = 2,
+    Instance = 3,
+    /// What a chunk of type 5 refers to.
+    Kind4 = 4,
+    Spline = 8,
+    /// What a script's records of type 1 and 3 refer to.
+    Kind12 = 12,
+}
+
+/// The loaded world (`World_GetInstance`).
+pub fn current_world(c: &mut Cpu) -> u32 {
+    let gp = c.g[GP][0] as u32;
+    c.bus.read32(gp.wrapping_add(WORLD_GP))
+}
+
+/// The section cache of `world`.
+pub fn world_cache(c: &mut Cpu, world: u32) -> u32 {
+    c.bus.read32(world)
+}
+
+/// The section cache of the loaded world.
+pub fn current_cache(c: &mut Cpu) -> u32 {
+    let world = current_world(c);
+    world_cache(c, world)
+}
+
+/// The address of entry `index` of a section's resources of one kind. 0 when the section has no
+/// table, or when the entry's address bits are 0. `section` and `index` are not checked: one past
+/// the row's count reads what follows it.
+pub fn section_resource(c: &mut Cpu, cache: u32, kind: Resource, section: u32, index: u32) -> u32 {
+    let tables = c.bus.read32(cache.wrapping_add(SECTION_TABLES));
+    let table = c.bus.read32(tables.wrapping_add(section << 2));
+    if table == 0 {
+        return 0;
+    }
+    let row = TABLE_ROWS + kind as u32 * TABLE_ROW_SIZE;
+    let references = c.bus.read32(table.wrapping_add(row));
+    // A reference: a count of its users in the low byte, the address in words above it.
+    let reference = c.bus.read32(references.wrapping_add(index << 2));
+    (reference >> 8) << 2
+}
+
+/// The address of the resource `handle` names (the section in the low byte, the index above it), as
+/// [`section_resource`] gives it.
+pub fn resource(c: &mut Cpu, cache: u32, kind: Resource, handle: u32) -> u32 {
+    section_resource(c, cache, kind, handle & 0xff, handle >> 8)
+}
+
+/// [`resource`] in the cache of `world`.
+pub fn world_resource(c: &mut Cpu, world: u32, kind: Resource, handle: u32) -> u32 {
+    let cache = world_cache(c, world);
+    resource(c, cache, kind, handle)
+}
+
+/// The instance `handle` names in the loaded world, or 0.
+pub fn find_instance(c: &mut Cpu, handle: u32) -> u32 {
+    let cache = current_cache(c);
+    resource(c, cache, Resource::Instance, handle)
+}
+
+/// The patch `handle` names in the loaded world, or 0.
+pub fn find_patch(c: &mut Cpu, handle: u32) -> u32 {
+    let cache = current_cache(c);
+    resource(c, cache, Resource::Patch, handle)
+}
+
+fn data_loaded(c: &mut Cpu, cache: u32, section: u32, hull: i16) -> bool {
+    let state = cache.wrapping_add(section * SECTION_STATE_SIZE);
+    if c.bus.read32(state.wrapping_add(SECTION_STATES)) != SECTION_ACTIVE {
+        return false;
+    }
+    let slot = cache.wrapping_add((hull as u32).wrapping_mul(HULL_SLOT_SIZE));
+    c.bus.read32(slot.wrapping_add(HULL_SLOTS)) == HULL_RESIDENT
+}
+
+/// Whether the section of `instance` is on and its hull in memory.
+pub fn instance_loaded(c: &mut Cpu, cache: u32, instance: u32) -> bool {
+    let section = u32::from(c.bus.read8(instance.wrapping_add(INSTANCE_SECTION)));
+    if section == NO_SECTION {
+        return true;
+    }
+    let hull = c.bus.read16(instance.wrapping_add(INSTANCE_HULL)) as i16;
+    data_loaded(c, cache, section, hull)
+}
+
+/// Whether the section of `patch` is on and its hull in memory. A patch without a hull (a negative
+/// one) is never there, and no section is always on for patches.
+pub fn patch_loaded(c: &mut Cpu, cache: u32, patch: u32) -> bool {
+    let hull = c.bus.read16(patch.wrapping_add(PATCH_HULL)) as i16;
+    let section = u32::from(c.bus.read8(patch.wrapping_add(PATCH_SECTION)));
+    hull >= 0 && data_loaded(c, cache, section, hull)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GAME_GP: u32 = 0x0040_0000;
+    const WORLD: u32 = 0x0010_0000;
+    const CACHE: u32 = 0x0010_1000;
+    const TABLES: u32 = 0x0010_4000;
+    const TABLE: u32 = 0x0010_5000;
+    const REFERENCES: u32 = 0x0010_8000;
+    const ITEM: u32 = 0x0011_0000;
+
+    /// Two sections (1 and 0xff) with every row of their tables; the reference for `index` names an
+    /// address of its own, with a count of users below it.
+    fn loaded_world() -> Box<Cpu> {
+        let mut c = Cpu::detached();
+        c.g[GP][0] = u64::from(GAME_GP);
+        c.bus.write32(GAME_GP + 0x16c8, WORLD);
+        c.bus.write32(WORLD, CACHE);
+        c.bus.write32(CACHE + 8, TABLES);
+        for (n, section) in [1, 0xff].into_iter().enumerate() {
+            let table = TABLE + 0x100 * n as u32;
+            c.bus.write32(TABLES + 4 * section, table);
+            for row in 0..28 {
+                let references = REFERENCES + 0x400 * n as u32 + 0x20 * row;
+                c.bus.write32(table + 4 + 8 * row, references);
+                for index in 0..4 {
+                    let address = expected(section, row, index);
+                    c.bus
+                        .write32(references + 4 * index, (address << 6) | (0x5a + index));
+                }
+            }
+        }
+        c
+    }
+
+    fn expected(section: u32, row: u32, index: u32) -> u32 {
+        0x0100_0000 + (section << 12) + (row << 4) + (index << 2)
+    }
+
+    #[test]
+    fn a_handle_names_the_entry_of_its_section_kind_and_index() {
+        let mut c = loaded_world();
+        for (kind, row) in [
+            (Resource::Material, 0),
+            (Resource::Patch, 1),
+            (Resource::Model, 2),
+            (Resource::Instance, 3),
+            (Resource::Kind4, 4),
+            (Resource::Spline, 8),
+            (Resource::Kind12, 12),
+        ] {
+            for (section, index) in [(1, 0), (1, 3), (0xff, 0), (0xff, 2)] {
+                let found = resource(&mut c, CACHE, kind, (index << 8) | section);
+                assert_eq!(found, expected(section, row, index), "{kind:?}");
+            }
+        }
+        assert_eq!(find_instance(&mut c, 0x201), expected(1, 3, 2));
+        assert_eq!(find_patch(&mut c, 0x201), expected(1, 1, 2));
+    }
+
+    #[test]
+    fn a_missing_section_or_entry_has_no_address() {
+        let mut c = loaded_world();
+        // What a missing section would be read through.
+        c.bus.write32(0x1c, REFERENCES);
+        assert_eq!(find_instance(&mut c, 0x002), 0);
+        c.bus.write32(REFERENCES + 0x20 * 3 + 4, 0xff);
+        assert_eq!(find_instance(&mut c, 0x101), 0);
+    }
+
+    /// Section `section` in state `state`, hull `hull` in state `slot`, every other one off.
+    fn loaded(section: u8, state: u32, hull: i16, slot: u32) -> (bool, bool) {
+        let mut c = Cpu::detached();
+        let at = CACHE + 0x24 + 8 * u32::from(section);
+        c.bus.write32(at, state);
+        let at = (CACHE + 0x3f0).wrapping_add((i32::from(hull) * 0x18) as u32);
+        c.bus.write32(at, slot);
+        c.bus.write8(ITEM + 0x7d, section);
+        c.bus.write16(ITEM + 0x7e, hull as u16);
+        c.bus.write8(ITEM + 0x155, section);
+        c.bus.write16(ITEM + 0x156, hull as u16);
+        (
+            instance_loaded(&mut c, CACHE, ITEM),
+            patch_loaded(&mut c, CACHE, ITEM),
+        )
+    }
+
+    #[test]
+    fn data_is_loaded_with_its_section_on_and_its_hull_resident() {
+        assert_eq!(loaded(5, 6, 9, 3), (true, true));
+        assert_eq!(loaded(5, 5, 9, 3), (false, false));
+        assert_eq!(loaded(5, 6, 9, 2), (false, false));
+    }
+
+    #[test]
+    fn only_instances_have_a_section_that_is_always_on() {
+        assert_eq!(loaded(0xff, 0, 9, 0), (true, false));
+    }
+
+    #[test]
+    fn only_patches_need_a_hull_that_is_not_negative() {
+        assert_eq!(loaded(5, 6, -2, 3), (true, false));
+    }
+}

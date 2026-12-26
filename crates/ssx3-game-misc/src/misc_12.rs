@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
+use ssx3_game_base::world::find_instance;
 use ssx3_game_intersect::mod_state::block_of;
 use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
@@ -80,7 +81,6 @@ const DEAD_DEFAULTS: u32 = 0x004f_b500;
 const DEAD_DEFAULTS_TAG: u32 = 8;
 const DEAD_GUARD_GP: u32 = 0x24f4;
 const DEAD_KINDS_GP: u32 = 0xb10;
-const DEAD_TABLES_GP: u32 = 0x16c8;
 const DEAD_WORLD_GP: u32 = 0xce8;
 const WORLD_DEFAULT_OBJECT: u32 = 0x290;
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
@@ -94,7 +94,6 @@ const SOL_DEFAULTS: u32 = 0x004f_bb18;
 const SOL_DEFAULTS_TAG: u32 = 0x0c;
 const SOL_GUARD_GP: u32 = 0x2578;
 const SOL_PARAM_KINDS: u32 = 0x0044_6550;
-const SOL_TABLES_GP: u32 = 0x16c8;
 const SOL_WORLD_GP: u32 = 0xce8;
 const SOL_BLOCK_WORDS: usize = 4;
 const SOL_FRAME: u32 = 0x70;
@@ -106,7 +105,6 @@ const PC_DEFAULTS: u32 = 0x004f_bc30;
 const PC_DEFAULTS_TAG: u32 = 8;
 const PC_GUARD_GP: u32 = 0x2644;
 const PC_KINDS_GP: u32 = 0xbd8;
-const PC_TABLES_GP: u32 = 0x16c8;
 const PC_WORLD_GP: u32 = 0xce8;
 const PC_OBJECT_MODEL: u32 = 0x0c;
 const PC_VT_HAS_PARTICLES: u32 = 0x80;
@@ -189,27 +187,6 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
         c.g[SP][0] = saved;
     }
     r
-}
-
-/// Resolve a world-cache handle through `gp + table_gp`: table pointer, set list at `+8`,
-/// section by the low byte, entries at `+0x1c`, entry by the rest; object = `(entry >> 8) << 2`
-/// (sign-extended), or 0 when a part is empty.
-fn resolve_handle(c: &mut Cpu, gp: u32, table_gp: u32, id: u32) -> u64 {
-    let dir = c.lw(gp.wrapping_add(table_gp)) as u32;
-    let sections = c.lw(dir) as u32;
-    let table = c.lw(sections.wrapping_add(8)) as u32;
-    let section = c.lw(table.wrapping_add((id & 0xff).wrapping_shl(2))) as u32;
-    if section == 0 {
-        return 0;
-    }
-    let entries = c.lw(section.wrapping_add(0x1c)) as u32;
-    let entry = c.lw(entries.wrapping_add((id >> 8).wrapping_shl(2))) as u32;
-    let index = entry >> 8;
-    if index == 0 {
-        0
-    } else {
-        sx(index.wrapping_shl(2))
-    }
 }
 
 /// The world's own object (`world = *(gp + world_gp)`, field `self_off`), sign-extended.
@@ -315,7 +292,7 @@ pub fn wscript_fn_make_dead_node(
         let obj_full = if id == u32::MAX {
             default_object(c, gp, DEAD_WORLD_GP, WORLD_DEFAULT_OBJECT)
         } else {
-            resolve_handle(c, gp, DEAD_TABLES_GP, id)
+            sx(find_instance(c, id))
         };
         if obj_full != 0 {
             let obj = obj_full as u32;
@@ -396,7 +373,7 @@ pub fn wscript_fn_start_object_loop(
         let obj_full = if id == u32::MAX {
             default_object(c, gp, SOL_WORLD_GP, WORLD_DEFAULT_OBJECT)
         } else {
-            resolve_handle(c, gp, SOL_TABLES_GP, id)
+            sx(find_instance(c, id))
         };
         if obj_full != 0 {
             let inst_full = call_full(c, SSX_AUDIO_GET_INSTANCE, [0; 8])?;
@@ -458,7 +435,7 @@ pub fn wscript_fn_particle_control(
         let obj_full = if id == u32::MAX {
             default_object(c, gp, PC_WORLD_GP, WORLD_DEFAULT_OBJECT)
         } else {
-            resolve_handle(c, gp, PC_TABLES_GP, id)
+            sx(find_instance(c, id))
         };
         if obj_full != 0 {
             let obj = obj_full as u32;
@@ -1121,6 +1098,10 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_intersect::mod_state::ModPart;
+
+    const DEAD_TABLES_GP: u32 = 0x16c8;
+    const SOL_TABLES_GP: u32 = 0x16c8;
+    const PC_TABLES_GP: u32 = 0x16c8;
 
     /// The typed words as the guest lays them out.
     const PC_MODEL_MODIFIERS: u32 = 0x1c;

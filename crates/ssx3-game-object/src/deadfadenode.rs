@@ -33,6 +33,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{current_cache, instance_loaded};
 
 type R<T> = Result<T, Unwound>;
 
@@ -511,8 +512,6 @@ pub fn dead_fade_ctor_2(
 
 // --- Graphics-manager helpers shared with the other render functions of this crate. ------------
 
-/// `gp + 0x16c8`: the world cell (`*cell` is the camera/visibility table).
-pub(crate) const GP_WORLD: u32 = 0x16c8;
 /// `gp + 0x2a90`: the graphics manager; its virtual table pointer sits at `+0x10d8`.
 pub(crate) const GP_GRAPHICS: u32 = 0x2a90;
 pub(crate) const GFX_VTABLE: u32 = 0x10d8;
@@ -553,23 +552,6 @@ pub(crate) fn with_stack<T>(
         c.g[SP][0] = old;
     }
     r
-}
-
-/// Whether the instance `inst` is drawn: its state byte (`+0x7d`) is `0xff`, or the table's
-/// `(state << 3) + 0x24` word is `6` and the `0x18`-byte record at `inst->+0x7e` has `3` at
-/// `+0x3f0`.
-pub(crate) fn instance_visible(c: &mut Cpu, inst: u32, table: u32) -> bool {
-    let state = c.lbu(inst.wrapping_add(0x7d)) as u32;
-    if state == 0xff {
-        return true;
-    }
-    let slot = table.wrapping_add(state << 3);
-    if rd32(c, slot.wrapping_add(0x24)) != 6 {
-        return false;
-    }
-    let index = c.lh(inst.wrapping_add(0x7e)) as u32;
-    let record = table.wrapping_add(index.wrapping_mul(0x18));
-    rd32(c, record.wrapping_add(0x3f0)) == 3
 }
 
 /// The graphics manager's box test on the two boxes `buf` (min) and `buf + 0x10` (max): the view
@@ -621,10 +603,9 @@ pub(crate) fn copy_global_matrix(c: &mut Cpu, dst: u32) {
 /// `(0, 0, -self->dist)` through draw slot 95 (`fade` in `f12`, the part materials in `t0`).
 pub fn dead_fade_render(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    let cell = rd32(c, gp.wrapping_add(GP_WORLD));
     let inst = rd32(c, this.wrapping_add(INSTANCE));
-    let table = rd32(c, cell);
-    if !instance_visible(c, inst, table) {
+    let cache = current_cache(c);
+    if !instance_loaded(c, cache, inst) {
         return Ok(());
     }
     let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS));

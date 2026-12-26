@@ -43,6 +43,7 @@ use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 use crate::ps2f::VuF32;
 use crate::ssxapp::CrowdMan2d;
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -129,8 +130,6 @@ const GP_CMDLINE_FLAG: u32 = 0x1450;
 /// `gp + 0x2a90`: graphics manager (above); its vtable slot `+0x308` (this delta, `lh`) / `+0x30c`
 /// (function) is `GetMeshQuad(this, model, 0, pos, uv, col)`.
 const GFX_GET_MESH_QUAD_SLOT: u32 = 0x308;
-/// `gp + 0x16c8`: the resource handle tables the model lookup walks.
-const GP_HANDLE_TABLES: u32 = 0x16c8;
 /// `gp - 0x51f0`: the crowd quad half-extent factor.
 const GP_CROWD_QUAD_SCALE: u32 = 0x51f0;
 /// The `CrowdMan2d_InitSlot` frame and the buffers the virtual call fills.
@@ -513,23 +512,6 @@ fn read_quad(c: &mut Cpu, at: u32) -> V4 {
     ]
 }
 
-/// `HandleToModel(id)`: the model record of a resource handle (0 when the first-level table has
-/// no entry; a second-level entry whose high 24 bits are 0 also gives 0).
-fn handle_to_model(c: &mut Cpu, id: u64) -> u32 {
-    let tables = c.lw(gp_plus(c, GP_HANDLE_TABLES)) as u32;
-    let root = c.lw(tables) as u32;
-    let level1 = c.lw(root.wrapping_add(8)) as u32;
-    let slot = ((id & 0xff) as u32).wrapping_shl(2).wrapping_add(level1);
-    let entry = c.lw(slot) as u32;
-    if entry == 0 {
-        return 0;
-    }
-    let level2 = c.lw(entry.wrapping_add(0x1c)) as u32;
-    let at = ((id as u32) >> 8).wrapping_shl(2).wrapping_add(level2);
-    let word = c.lw(at) as u32;
-    (word >> 8).wrapping_shl(2)
-}
-
 /// A point `(x, y, z, 1)` times the model matrix (rows at `mat`): the old `vu0` `mula`/`madda`/
 /// `madda`/`madd` per lane.
 fn mul_mv(c: &mut Cpu, mat: u32, p: V4) -> V4 {
@@ -567,7 +549,7 @@ pub fn crowd_man2d_init_slot(c: &mut Cpu, this_full: u64, index_full: u64, id_fu
     let index = index_full as u32;
     c.object::<CrowdMan2d>(this).ids[index as usize] = id_full as i32;
     let gfx = c.lw(gp_plus(c, GP_GRAPHICS_MAN)) as u32;
-    let model = handle_to_model(c, id_full);
+    let model = find_instance(c, id_full as u32);
     with_stack(c, INIT_SLOT_FRAME, |c, frame| {
         let pos = frame.wrapping_add(INIT_SLOT_POS);
         let vt = c.lw(gfx.wrapping_add(GFX_VTABLE)) as u32;
@@ -695,6 +677,8 @@ mod tests {
     use ssx3_ee_rt::cpu::sx;
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use std::ptr::addr_of_mut;
+
+    const GP_HANDLE_TABLES: u32 = 0x16c8;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`, row `ssxapp_3`).
     const GATE: u32 = DATA + 0x35e0;

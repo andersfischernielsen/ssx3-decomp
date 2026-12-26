@@ -41,6 +41,7 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
@@ -86,6 +87,8 @@ const NODE_POS: u32 = 0x20;
 const NODE_OPOS: u32 = 0x30;
 const NODE_INST_ID: u32 = 0x40;
 const NODE_COMPONENT_STRIDE: u32 = 0x04;
+/// An instance: nonzero when its nodes take their place from it.
+const INSTANCE_ACTIVE: u32 = 0x0c;
 const MATRIX_ROW_BYTES: u32 = 0x10;
 
 /// The static spline basis matrix (`0x500000 - 0x540`) and the shared zero quad
@@ -386,23 +389,10 @@ pub fn float_rail_node_update_mats(c: &mut Cpu, this: u32) {
 /// refresh the node from its instance (`FloatRail_ResetPosFromInstance(self, node)`).
 fn refresh_node(c: &mut Cpu, this_full: u64, node_full: u64) -> R<()> {
     let node = node_full as u32;
-    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
-    let v1 = rd32(c, world as u32);
-    let inst_id = c.lw(node.wrapping_add(NODE_INST_ID));
-    let table0 = rd32(c, v1.wrapping_add(8));
-    let idx0 = ((inst_id as u32) & 0xff).wrapping_shl(2);
-    let rail = c.lw(table0.wrapping_add(idx0));
-    let mut active_base = 0u32;
-    if rail != 0 {
-        let table1 = rd32(c, (rail as u32).wrapping_add(0x1c));
-        let idx1 = ((inst_id as u32) >> 8).wrapping_shl(2);
-        let second = c.lw(table1.wrapping_add(idx1));
-        let hi = (second as u32) >> 8;
-        if hi != 0 {
-            active_base = hi.wrapping_shl(2);
-        }
-    }
-    let active = c.lw(active_base.wrapping_add(0x0c));
+    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+    let inst_id = rd32(c, node.wrapping_add(NODE_INST_ID));
+    let instance = world_resource(c, world, Resource::Instance, inst_id);
+    let active = c.lw(instance.wrapping_add(INSTANCE_ACTIVE));
     if active != 0 {
         call_full(
             c,

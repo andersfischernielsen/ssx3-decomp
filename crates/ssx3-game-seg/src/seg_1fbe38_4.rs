@@ -34,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -55,7 +56,6 @@ const RIDER_FLAG_EVENT_WORLD: u32 = 0x0010_f1c0;
 /// `gp`-relative globals: script manager, world cache, app pointer (`gp - 0x848`), the
 /// multi-particle manager pointer and the random parameter kinds.
 const GP_MANAGER: u32 = 0x0ce8;
-const GP_WORLD_CACHE: u32 = 0x16c8;
 const GP_APP: u32 = 0x0848;
 const GP_MULTI_PARTICLE_MGR: u32 = 0x0f38;
 const GP_RAND_KINDS: u32 = 0x0c30;
@@ -63,10 +63,6 @@ const GP_RAND_KINDS: u32 = 0x0c30;
 /// `cWScriptMan` fields: `Being` (+0) and the current instance (+0x290).
 const MANAGER_BEING: u32 = 0x00;
 const MANAGER_INSTANCE: u32 = 0x290;
-
-/// World-cache decode: root -> section table at `+8`; section -> tag table at `+0x1c`.
-const CACHE_SECTIONS: u32 = 0x08;
-const SECTION_TAG_ENTRIES: u32 = 0x1c;
 
 /// Instance / active-node / vtable fields.
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
@@ -194,17 +190,7 @@ fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
     }
-    let cache = rd32(c, gp.wrapping_add(GP_WORLD_CACHE));
-    let root = rd32(c, cache);
-    let sections = rd32(c, root.wrapping_add(CACHE_SECTIONS));
-    let section = rd32(c, sections.wrapping_add((id & 0xff).wrapping_shl(2)));
-    if section == 0 {
-        return 0;
-    }
-    let entries = rd32(c, section.wrapping_add(SECTION_TAG_ENTRIES));
-    let word = rd32(c, entries.wrapping_add(id.wrapping_shr(8).wrapping_shl(2)));
-    let v = word >> 8;
-    if v == 0 { 0 } else { v.wrapping_shl(2) }
+    find_instance(c, id)
 }
 
 /// Read a static record from guest RAM into `out`.
@@ -695,6 +681,10 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const CACHE_SECTIONS: u32 = 0x08;
+    const GP_WORLD_CACHE: u32 = 0x16c8;
+    const SECTION_TAG_ENTRIES: u32 = 0x1c;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1fbe38_4`).
     const GATE: u32 = DATA + 0x44b0;

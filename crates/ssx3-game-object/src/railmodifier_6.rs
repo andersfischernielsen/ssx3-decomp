@@ -31,6 +31,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, world_resource};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -49,10 +50,6 @@ const RAIL_REF: u32 = 0x30;
 const RAIL_BONE: u32 = 0x34;
 const RAIL_INSTANCE: u32 = 0x40;
 const RAIL_LOCAL_MATRIX: u32 = 0x50;
-
-/// World-instance lookup fields.
-const WORLD_SETS: u32 = 0x08;
-const MODEL_SET_REFS: u32 = 0x44;
 
 /// Spline record (`sRmSpline`) fields.
 const SPLINE_MASK: u32 = 0x1c;
@@ -184,19 +181,9 @@ pub fn railmodifier_find_closest_point(
 ) -> R<u32> {
     let this = self_full as u32;
     with_frame(c, 0x40, |c, frame| {
-        // World_GetInstance() -> cell -> world -> sets.
-        let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
-        let world = rd32(c, cell);
+        let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
         let id = rd32(c, this.wrapping_add(RAIL_REF));
-        let sets = rd32(c, world.wrapping_add(WORLD_SETS));
-        let set = rd32(c, sets.wrapping_add((id & 0xff) << 2));
-        let spline = if set != 0 {
-            let refs = rd32(c, set.wrapping_add(MODEL_SET_REFS));
-            let word = rd32(c, refs.wrapping_add((id >> 8) << 2));
-            (word >> 8) << 2
-        } else {
-            0
-        };
+        let spline = world_resource(c, world, Resource::Spline, id);
 
         // The spline's mask must overlap the query mask.
         if (c.lw(spline.wrapping_add(SPLINE_MASK)) & mask_full) == 0 {
@@ -537,6 +524,9 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3};
     use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
+
+    const WORLD_SETS: u32 = 0x08;
+    const MODEL_SET_REFS: u32 = 0x44;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_6`).
     const GATE: u32 = DATA + 0x2d80;

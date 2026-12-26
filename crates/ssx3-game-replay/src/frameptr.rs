@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::tick;
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,8 +71,6 @@ const GAME_RIDERS: u32 = 0x84;
 const GAME_INSTANCES: u32 = 0x88;
 const RIDERS_COUNT: u32 = 0x0;
 const RIDERS_ARRAY: u32 = 0x4;
-/// `gp + 0x16c8`: the handle tables.
-const HANDLE_TABLES: u32 = 0x004a_47b8;
 /// The camera trigger manager (`0x4c5830`).
 const CAMERA_TRIGGER_MAN: u32 = 0x004c_5830;
 /// The nine replay cameras (`kReplayCameras`).
@@ -219,8 +218,7 @@ pub fn replay_stream_peek_int(c: &mut Cpu, this: u32) -> R<u32> {
 }
 
 /// `void* ReplayStream_ReadObjectRef(this)` (0x26eb48): read a 32-bit reference and resolve it:
-/// -1 is none; else the instance manager's resolver, else the two-level handle tables
-/// (`tables[id & 0xff]->+0x1c[id >> 8] >> 8 << 2`, or none).
+/// -1 is none; else the instance manager's resolver, else the instance the world has for it.
 pub fn replay_stream_read_object_ref(c: &mut Cpu, this: u32) -> R<u32> {
     framed(c, 0x30, |c, buf| {
         wr32(c, buf, 0xffff_ffff);
@@ -236,20 +234,7 @@ pub fn replay_stream_read_object_ref(c: &mut Cpu, this: u32) -> R<u32> {
         if found != 0 {
             return Ok(found);
         }
-        let tables = rd32(c, HANDLE_TABLES);
-        let tables = rd32(c, tables);
-        let row = rd32(c, tables.wrapping_add(8));
-        let row = rd32(c, row.wrapping_add((id & 0xff) << 2));
-        if row == 0 {
-            return Ok(0);
-        }
-        let column = rd32(c, row.wrapping_add(0x1c));
-        let entry = rd32(c, column.wrapping_add((id >> 8) << 2));
-        Ok(if entry >> 8 != 0 {
-            (entry >> 8) << 2
-        } else {
-            0
-        })
+        Ok(find_instance(c, id))
     })
 }
 
@@ -1187,11 +1172,10 @@ pub fn replay_set_controller_index(c: &mut Cpu, this: u32, index: u32) {
 }
 
 /// `void* ReplayStream_ReadNodeRef(stream, owner)` (0x26ec08): read an 8 byte `{ u32 id; u16
-/// type; }` record through the stream's virtual read; an id of -1 is no node (0). Else the id
-/// resolves through the two-level handle tables (`tables[id & 0xff]->+0x1c[id >> 8] >> 8 << 2`,
-/// none when the row or entry is empty) and the node (`owner` at `+0xc`, flags at `+0x8` keep
-/// `0xffff0300` and take `type & 0xfcff`) is updated. As the old body does, a missing node
-/// is written through address 0 (the stores at 0x8 and 0xc).
+/// type; }` record through the stream's virtual read; an id of -1 is no node (0). Else the node is
+/// the instance the world has for the id, and it is updated: `owner` at `+0xc`, flags at `+0x8`
+/// (keep `0xffff0300`, take `type & 0xfcff`). As the old body does, a missing node is written
+/// through address 0 (the stores at 0x8 and 0xc).
 pub fn replay_stream_read_node_ref(c: &mut Cpu, stream: u32, owner: u32) -> R<u32> {
     framed(c, 0x40, |c, rec| {
         wr32(c, rec, 0xffff_ffff);
@@ -1200,18 +1184,7 @@ pub fn replay_stream_read_node_ref(c: &mut Cpu, stream: u32, owner: u32) -> R<u3
         if id == 0xffff_ffff {
             return Ok(0);
         }
-        let tables = rd32(c, HANDLE_TABLES);
-        let tables = rd32(c, tables);
-        let row = rd32(c, tables.wrapping_add(8));
-        let row = rd32(c, row.wrapping_add((id & 0xff) << 2));
-        let mut node = 0;
-        if row != 0 {
-            let column = rd32(c, row.wrapping_add(0x1c));
-            let entry = rd32(c, column.wrapping_add((id >> 8) << 2));
-            if entry >> 8 != 0 {
-                node = (entry >> 8) << 2;
-            }
-        }
+        let node = find_instance(c, id);
         wr32(c, node.wrapping_add(0xc), owner);
         let flags = rd32(c, node.wrapping_add(8));
         let kind = c.lhu(rec + 4) as u32;
@@ -1484,8 +1457,11 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image};
+    use crate::sections;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    const THE_WORLD: u32 = 0x004a_47b8;
 
     /// A rider (`+0xa8`: its camera).
     const RIDER_CAMERA: u32 = 0xa8;
@@ -1508,11 +1484,7 @@ mod tests {
     const GAME: u32 = DATA + 0x3100;
     const LIST: u32 = DATA + 0x3200;
     const RIDERS: u32 = DATA + 0x3400;
-    const TABLES: u32 = DATA + 0x4000;
-    const LEVEL1: u32 = DATA + 0x4100;
-    const ROWS: u32 = DATA + 0x4200;
-    const ROW: u32 = DATA + 0x4300;
-    const COLUMN: u32 = DATA + 0x4400;
+    const WORLD: u32 = DATA + 0x4000;
     const MGR_CHAIN: u32 = DATA + 0x4800;
 
     macro_rules! store_v0 {
@@ -1777,27 +1749,19 @@ mod tests {
     fn replay_stream_read_object_ref_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026eb48__generated);
         store_v0!(t, a_read_object_ref);
-        run(o, t, 0x0026_eb48, 400, &|c, r, _| {
+        run(o, t, 0x0026_eb48, 400, &|c, r, seed| {
             arm(c);
             vtable(c, r, SELF);
             world(c, r, 0);
-            put32(c, HANDLE_TABLES, TABLES);
-            put32(c, TABLES, LEVEL1);
-            put32(c, LEVEL1 + 8, ROWS);
-            for k in 0..4 {
-                let row = if r.next_u32() % 4 == 0 { 0 } else { ROW };
-                put32(c, ROWS + 4 * k, row);
-            }
-            put32(c, ROW + 0x1c, COLUMN);
-            for j in 0..4 {
-                let x = r.next_u32();
-                let e = pick(r, &[0, 0xff, 0x100, 0x1234_5600, 0xffff_ff00, x]);
-                put32(c, COLUMN + 4 * j, e);
-            }
+            put32(c, THE_WORLD, WORLD);
+            sections::install(c, r, seed, WORLD, |r, _, _| {
+                let x = r.next_u32() | 4;
+                pick(r, &[4, 0x03ff_fffc, x])
+            });
             let id = if r.next_u32() % 5 == 0 {
                 0xffff_ffff
             } else {
-                (r.next_u32() % 4) | ((r.next_u32() % 4) << 8)
+                sections::handle(seed)
             };
             put32(c, READ_ID, id);
             let answer = pick(r, &[0, 0, 0x0080_1230]);
@@ -2540,33 +2504,21 @@ mod tests {
     fn replay_stream_read_node_ref_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026ec08__generated);
         store_v0!(t, a_read_node_ref);
-        run2(o, t, 0x0026_ec08, 400, &|c, r, _| {
+        run2(o, t, 0x0026_ec08, 400, &|c, r, seed| {
             vtable(c, r, SELF);
-            put32(c, HANDLE_TABLES, TABLES);
-            put32(c, TABLES, LEVEL1);
-            put32(c, LEVEL1 + 8, ROWS);
-            for k in 0..4 {
-                let row = if r.next_u32() % 4 == 0 { 0 } else { ROW };
-                put32(c, ROWS + 4 * k, row);
+            put32(c, THE_WORLD, WORLD);
+            for word in 0..0x40 {
+                put32(c, NODES + 4 * word, r.next_u32());
             }
-            put32(c, ROW + 0x1c, COLUMN);
-            for j in 0..4 {
-                let node = NODES + 0x40 * j;
-                let low = r.next_u32() & 0xff;
-                let entry = pick(
-                    r,
-                    &[((node >> 2) << 8) | low, ((node >> 2) << 8) | low, low],
-                );
-                put32(c, COLUMN + 4 * j, entry);
-                put32(c, node + 8, r.next_u32());
-                put32(c, node + 0xc, r.next_u32());
-            }
+            sections::install(c, r, seed, WORLD, |_, section, index| {
+                NODES + 0x10 * (4 * section + index)
+            });
             put32(c, 8, r.next_u32());
             put32(c, 0xc, r.next_u32());
             let id = if r.next_u32() % 5 == 0 {
                 0xffff_ffff
             } else {
-                (r.next_u32() % 4) | ((r.next_u32() % 4) << 8)
+                sections::handle(seed)
             };
             put32(c, READ_ID, id);
             let kind = r.next_u32();

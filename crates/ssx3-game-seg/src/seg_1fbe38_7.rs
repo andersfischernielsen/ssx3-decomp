@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -50,7 +51,6 @@ const SPRING_RAIL_CTOR: u32 = 0x0034_9b48;
 
 /// `gp`-relative globals: world cache root, script manager, and the once-init flags.
 const GP_MANAGER: u32 = 0x0ce8;
-const GP_WORLD_CACHE: u32 = 0x16c8;
 
 const PARENT_INIT_FLAG: u32 = 0x251c;
 const TEX_INIT_FLAG: u32 = 0x2530;
@@ -78,10 +78,6 @@ const GP_SPRING_SCALE: u32 = 0x336c;
 
 /// `cWScriptMan` instance field.
 const MANAGER_INSTANCE: u32 = 0x290;
-
-/// World-cache decode: root -> section table at `+8`; section -> entry table at `+0x1c`.
-const CACHE_SECTIONS: u32 = 0x08;
-const SECTION_ENTRIES: u32 = 0x1c;
 
 /// `tInstanceRecord::m_pActiveNode` and `cInstanceNode` vtable (+0xc).
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
@@ -240,20 +236,7 @@ fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
     }
-    let world = rd32(c, gp.wrapping_add(GP_WORLD_CACHE));
-    let root = rd32(c, world);
-    let sections = rd32(c, root.wrapping_add(CACHE_SECTIONS));
-    let section = rd32(c, sections.wrapping_add((id & 0xff).wrapping_shl(2)));
-    if section == 0 {
-        return 0;
-    }
-    let entries = rd32(c, section.wrapping_add(SECTION_ENTRIES));
-    let word = rd32(c, entries.wrapping_add(id.wrapping_shr(8).wrapping_shl(2)));
-    let v = word >> 8;
-    if v == 0 {
-        return 0;
-    }
-    v.wrapping_shl(2)
+    find_instance(c, id)
 }
 
 /// Read a `{i16 delta; u16; u32 fn}` virtual slot of `node` (`vt = *(node + 0xc)`) and call it
@@ -631,6 +614,10 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
+
+    const CACHE_SECTIONS: u32 = 0x08;
+    const GP_WORLD_CACHE: u32 = 0x16c8;
+    const SECTION_ENTRIES: u32 = 0x1c;
 
     /// This module's gate word and magic (`target/gate/native/n31/gates.tsv` row `seg_1fbe38_7`).
     const GATE: u32 = DATA + 0x44e0;

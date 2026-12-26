@@ -40,6 +40,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, tex_flip_of, transform_of};
 
 type R<T> = Result<T, Unwound>;
@@ -80,9 +81,7 @@ const MOD_OBJ_RUN_SCRIPT_EVENT: u32 = 0x0034_fe00;
 const OBJ_VTABLE: u32 = 0x0c;
 const OBJ_INSTANCE: u32 = 0x18;
 
-/// `gp`-relative globals read by `ModObj_Render`: the layer-switch table pointer and the graphics
-/// manager (its camera vtable pointer is at `+0x10d8`).
-const GP_LAYER_TABLE: u32 = 0x16c8;
+/// `gp + 0x2a90`: the graphics manager (its camera vtable pointer is at `+0x10d8`).
 const GP_GFX_MAN: u32 = 0x2a90;
 const GFX_CAMERA_VTABLE: u32 = 0x10d8;
 /// Camera-vtable slots: cull-test `this` delta and function (0x2e8/0x2ec), the view-vector
@@ -101,8 +100,6 @@ const SLOT_GET_MATRIX: u32 = 0xc0;
 const SLOT_IMPL_KIND: u32 = 0xd0;
 /// Model fields: flags, layer/pass bytes, bounding box, occlusion box and default extra part.
 const MODEL_FLAGS: u32 = 0x08;
-const MODEL_LAYER: u32 = 0x7d;
-const MODEL_PASS: u32 = 0x7e;
 const MODEL_BOX: u32 = 0x60;
 const MODEL_OCCLUDER: u32 = 0x50;
 const MODEL_EXTRA: u32 = 0x94;
@@ -823,18 +820,9 @@ pub fn mod_obj_v23(c: &mut Cpu, this_full: u64) -> R<u64> {
 pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
-    let layers = c.lw(gp.wrapping_add(GP_LAYER_TABLE)) as u32;
-    let table = c.lw(layers) as u32;
+    let cache = current_cache(c);
     let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
-    let layer = c.lbu(model.wrapping_add(MODEL_LAYER)) as u32;
-    let visible = layer == 0xff || {
-        let mode = c.lw(table.wrapping_add(layer << 3).wrapping_add(0x24)) ^ 6;
-        mode == 0 && {
-            let pass = c.lh(model.wrapping_add(MODEL_PASS)) as i16 as i32;
-            let off = pass.wrapping_mul(0x18) as u32;
-            c.lw(table.wrapping_add(off).wrapping_add(0x3f0)) ^ 3 == 0
-        }
-    };
+    let visible = instance_loaded(c, cache, model);
     if !visible {
         return Ok(());
     }
@@ -1231,6 +1219,9 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const MODEL_LAYER: u32 = 0x7d;
+    const MODEL_PASS: u32 = 0x7e;
 
     /// The typed words as the guest lays them out.
     const OBJ_ALPHA: u32 = 0x24;

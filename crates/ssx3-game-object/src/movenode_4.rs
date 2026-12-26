@@ -37,6 +37,7 @@ use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::mod_state::{ModPart, block_of, tex_flip_of, uv_scroll_of};
 use ssx3_game_intersect::transform_modifiers::{
     AvaSplineModifier, MagnetModifier, PositionModifier,
@@ -57,15 +58,10 @@ const WORLD_GET_AVALANCHE_MATRIX: u32 = 0x002d_1cf0;
 
 const OBJ_VTABLE: u32 = 0x0c;
 const OBJ_INSTANCE: u32 = 0x18;
-const OBJ_VIS_GROUP: u32 = 0x7d;
-const OBJ_VIS_SLOT: u32 = 0x7e;
 const OBJ_LIGHT: u32 = 0x94;
 const OBJ_V41_SLOT: u32 = 0x148;
 
-const WORLD_GP: u32 = 0x16c8;
 const GRMAN_GP: u32 = 0x2a90;
-const CACHE_GROUP_LAYER_MODE: u32 = 0x24;
-const CACHE_PASS_MODE: u32 = 0x3f0;
 const GFX_CAMERA_VT: u32 = 0x10d8;
 const GFX_DRAW_SLOT: u32 = 0x2f8;
 
@@ -167,25 +163,9 @@ fn publish_vf_quad(c: &mut Cpu, reg: usize, q: u128) {
 pub fn mod_obj_v05(c: &mut Cpu, this_full: u64, anim_mats_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
-    let world = c.lw(gp.wrapping_add(WORLD_GP));
     let obj = c.lw(this.wrapping_add(OBJ_INSTANCE));
-    let cache = c.lw(world as u32);
-    let group = c.lbu((obj as u32).wrapping_add(OBJ_VIS_GROUP)) as u32;
-    let visible = if group == 0xff {
-        true
-    } else {
-        let layer_addr = (cache as u32)
-            .wrapping_add(group.wrapping_shl(3))
-            .wrapping_add(CACHE_GROUP_LAYER_MODE);
-        if (c.lw(layer_addr) as u32) != 6 {
-            false
-        } else {
-            let pass = c.lh((obj as u32).wrapping_add(OBJ_VIS_SLOT)) as i32;
-            let product = pass.wrapping_mul(0x18) as u32;
-            let slot_addr = (cache as u32).wrapping_add(product);
-            (c.lw(slot_addr.wrapping_add(CACHE_PASS_MODE)) as u32) == 3
-        }
-    };
+    let cache = current_cache(c);
+    let visible = instance_loaded(c, cache, obj as u32);
     if !visible {
         return Ok(());
     }
@@ -645,6 +625,12 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_intersect::mod_state::ModifierBlock;
+
+    const OBJ_VIS_GROUP: u32 = 0x7d;
+    const OBJ_VIS_SLOT: u32 = 0x7e;
+    const CACHE_GROUP_LAYER_MODE: u32 = 0x24;
+    const CACHE_PASS_MODE: u32 = 0x3f0;
+    const WORLD_GP: u32 = 0x16c8;
 
     /// The typed words as the guest lays them out.
     const OBJ_MODIFIERS: u32 = 0x1c;

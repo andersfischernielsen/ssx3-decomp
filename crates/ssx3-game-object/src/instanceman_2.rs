@@ -26,6 +26,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, world_resource};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -298,23 +299,6 @@ fn mat4_to_pos_quat(m: &[[u32; 4]; 4]) -> ([u32; 4], [u32; 4]) {
     (pos, quat)
 }
 
-/// Resolve a `MeshAnimDef::RootInstId` handle through the world instance tables:
-/// `world -> header -> entry[handle & 0xff] -> slot[(handle >> 8)]`, returning the model
-/// pointer (`slot_word >> 8 << 2`) or 0.
-fn resolve_root_model(c: &mut Cpu, world: u32, handle: u32) -> u32 {
-    let header = rd32(c, world);
-    let table = rd32(c, header.wrapping_add(8));
-    let entry = rd32(c, table.wrapping_add((handle & 0xff).wrapping_shl(2)));
-    if entry == 0 {
-        return 0;
-    }
-    let slots = rd32(c, entry.wrapping_add(0x1c));
-    let offset = (handle >> 8).wrapping_shl(2);
-    let word = rd32(c, slots.wrapping_add(offset));
-    let id = word >> 8;
-    if id == 0 { 0 } else { id.wrapping_shl(2) }
-}
-
 // --- MeshAnim_ctor_2 (0x351b40). ----------------------------------------------------------------
 
 /// `MeshAnim* MeshAnim_ctor_2(MeshAnim* self, int list, Node* model, MeshAnimDef* def,
@@ -367,7 +351,7 @@ pub fn mesh_anim_ctor_2(
     let def_model = rd32(c, def.wrapping_add(DEF_MODEL));
     if def_model != NO_PARENT {
         let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
-        let resolved = resolve_root_model(c, world, def_model);
+        let resolved = world_resource(c, world, Resource::Instance, def_model);
         if resolved != 0 {
             let resolved_owner = c.lw(resolved.wrapping_add(0x0c));
             if resolved_owner != 0 {

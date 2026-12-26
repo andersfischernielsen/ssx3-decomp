@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -58,12 +59,6 @@ const MANAGER_INSTANCE: u32 = 0x290;
 const INSTANCE_RID: u32 = 0x78;
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const INSTANCE_POSITION: u32 = 0x40;
-
-/// `gp + 0x16c8`: world-cache cell; `+0` -> root table, `+8` -> section list, section `+0x1c`
-/// -> tag entries, handle `(word >> 8) << 2`.
-const GP_WORLD_CACHE: u32 = 0x16c8;
-const WORLD_SECTIONS: u32 = 0x08;
-const SECTION_ENTRIES: u32 = 0x1c;
 
 /// `gp - 0x848`: `SSXApp*`; `+0x84` -> game; game `+0x0c` -> AI, `+0x78` -> SectionMan.
 const GP_APP_SUB: u32 = 0x848;
@@ -206,21 +201,7 @@ fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
     }
-    let world = rd32(c, gp.wrapping_add(GP_WORLD_CACHE));
-    let root = rd32(c, world);
-    let sections = rd32(c, root.wrapping_add(WORLD_SECTIONS));
-    let section = rd32(c, sections.wrapping_add((id & 0xff).wrapping_shl(2)));
-    if section == 0 {
-        return 0;
-    }
-    let entries = rd32(c, section.wrapping_add(SECTION_ENTRIES));
-    let word = rd32(c, entries.wrapping_add((id >> 8).wrapping_shl(2)));
-    let handle = word >> 8;
-    if handle == 0 {
-        0
-    } else {
-        handle.wrapping_shl(2)
-    }
+    find_instance(c, id)
 }
 
 /// The shared script-argument overlay writing straight into a guest record (the heap block):
@@ -779,6 +760,10 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const GP_WORLD_CACHE: u32 = 0x16c8;
+    const SECTION_ENTRIES: u32 = 0x1c;
+    const WORLD_SECTIONS: u32 = 0x08;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_AI: u32 = 0x0c;

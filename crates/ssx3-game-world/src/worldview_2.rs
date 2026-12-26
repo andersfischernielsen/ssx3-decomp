@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
@@ -45,13 +46,9 @@ const CW_SCRIPT_CACHE_ALLOC: u32 = 0x003a_c800;
 
 // --- Guest layouts and offsets. ----------------------------------------------------------------
 
-// Resolver lookup chain (`self -> +0 -> +0`), section table at `+8`, section array at `+4`/`+0x14`.
-const SELF_FIRST: u32 = 0x00;
+// The resolver: the world at `+0`.
 const RESOLVER_VTABLE: u32 = 0x08;
-const RESOLVER_SECTIONS: u32 = 0x08;
 const RESOLVER_KIND_PTR: u32 = 0x04;
-const SECTION_ENTRIES_04: u32 = 0x04;
-const SECTION_ENTRIES_14: u32 = 0x14;
 const SECTION_RESOLVED_FC: u32 = 0x0c;
 const KIND_WORD: u32 = 0x04;
 const KIND_MARK: u32 = 0x02;
@@ -114,23 +111,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 // --- cPS2ChunkResolve_v05 (0x003abe40). --------------------------------------------------------
 
-/// The two-level resolver lookup: `rid & 0xff` indexes the section table at `*(*self)+8`; the
-/// section's `+4` array at `rid >> 8` holds a word whose high 24 bits are the resolved offset
-/// (`(word >> 8) << 2`), or 0 on a miss.
-fn lookup_v05(c: &mut Cpu, this: u32, rid: u32) -> u32 {
-    let p1 = rd32(c, this.wrapping_add(SELF_FIRST));
-    let p2 = rd32(c, p1);
-    let sections = rd32(c, p2.wrapping_add(RESOLVER_SECTIONS));
-    let section = rd32(c, sections.wrapping_add((rid & 0xff).wrapping_shl(2)));
-    if section == 0 {
-        return 0;
-    }
-    let entries = rd32(c, section.wrapping_add(SECTION_ENTRIES_04));
-    let word = rd32(c, entries.wrapping_add((rid >> 8).wrapping_shl(2)));
-    let inner = word >> 8;
-    if inner == 0 { 0 } else { inner.wrapping_shl(2) }
-}
-
 /// `int cPS2ChunkResolve_v05(self, void* chunk)` (0x3abe40): relocate the chunk's two offsets
 /// (at `+8`/`+0xc`), relocate every word of the count table at `*(chunk+0xc)` through the
 /// resolver's two-level lookup, call the resolver v-table slot at `+0x30/+0x34` and finish the
@@ -151,7 +131,8 @@ pub fn cps2chunkresolve_v05(c: &mut Cpu, this: u64, chunk: u64) -> R<u32> {
         let mut entry = table_lo.wrapping_add(4);
         loop {
             let rid = rd32(c, entry);
-            let resolved = lookup_v05(c, this_lo, rid);
+            let world = rd32(c, this_lo);
+            let resolved = world_resource(c, world, Resource::Material, rid);
             wr32(c, entry, resolved);
             idx = idx.wrapping_add(1);
             let now = c.lw(table_lo) as i64;
@@ -187,19 +168,9 @@ pub fn cps2chunkresolve_v05(c: &mut Cpu, this: u64, chunk: u64) -> R<u32> {
 pub fn cps2_chunk_resolve_v13(c: &mut Cpu, this: u64, node: u64) -> R<u32> {
     let this_lo = this as u32;
     let node_lo = node as u32;
-    let p1 = rd32(c, this_lo.wrapping_add(SELF_FIRST));
+    let world = rd32(c, this_lo);
     let rid = rd32(c, node_lo.wrapping_add(CHUNK_RESOLVED_ID));
-    let p2 = rd32(c, p1);
-    let sections = rd32(c, p2.wrapping_add(RESOLVER_SECTIONS));
-    let section = rd32(c, sections.wrapping_add((rid & 0xff).wrapping_shl(2)));
-    let resolved = if section != 0 {
-        let entries = rd32(c, section.wrapping_add(SECTION_ENTRIES_14));
-        let word = rd32(c, entries.wrapping_add((rid >> 8).wrapping_shl(2)));
-        let inner = word >> 8;
-        if inner != 0 { inner.wrapping_shl(2) } else { 0 }
-    } else {
-        0
-    };
+    let resolved = world_resource(c, world, Resource::Model, rid);
     wr32(c, node_lo.wrapping_add(NODE_RESOLVED_ID), resolved);
     let value = rd32(c, resolved.wrapping_add(SECTION_RESOLVED_FC));
     wr32(c, node_lo.wrapping_add(NODE_RESOLVED_8C), 0);

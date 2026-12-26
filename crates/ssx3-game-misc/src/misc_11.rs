@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
+use ssx3_game_base::world::find_instance;
 use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
 type R<T> = Result<T, Unwound>;
@@ -54,9 +55,7 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `EA_MemCopy` (0x003e_6574); mapped out of the two script functions' logs (folded copy).
 const MEM_COPY: u32 = 0x003e_6574;
 
-/// `gp + 0x16c8`: the world-cache object chain `gp+0x16c8 -> table -> +8 -> class/section
-/// table`; `+0xce8`: the manager/world pointer whose object field is `+0x290`.
-const GP_OBJECT_TABLE: u32 = 0x16c8;
+/// `gp + 0xce8`: the script manager, its current instance at `+0x290`.
 const GP_WORLD: u32 = 0xce8;
 const WORLD_DEFAULT_OBJECT: u32 = 0x290;
 const OBJECT_ACTIVE_NODE: u32 = 0x0c;
@@ -100,28 +99,6 @@ fn write_luno_nil(c: &mut Cpu, dst: u32) {
     let tail = Addr(LUNO_NIL).off(8).lw(c);
     Addr(dst).write_u64_unaligned(c, head);
     Addr(dst).off(8).sw(c, tail);
-}
-
-/// Resolve a packed object handle through the world-cache chain: `table = *(gp+0x16c8)`,
-/// `root = *table`, `classes = *(root + 8)`, class `*(classes + (id & 0xff)*4)`, handler word
-/// `*(class + 0x1c) + (id >> 8)*4`; the record pointer is `(handler >> 8) << 2`, sign-extended,
-/// or 0 when the class or handler is missing.
-fn lookup_object(c: &mut Cpu, gp: u32, id: u32) -> u64 {
-    let table = c.lw(gp.wrapping_add(GP_OBJECT_TABLE)) as u32;
-    let root = c.lw(table) as u32;
-    let classes = c.lw(root.wrapping_add(8)) as u32;
-    let class = c.lw(classes.wrapping_add((id & 0xff).wrapping_shl(2))) as u32;
-    if class == 0 {
-        return 0;
-    }
-    let handlers = c.lw(class.wrapping_add(0x1c)) as u32;
-    let word = c.lw(handlers.wrapping_add((id >> 8).wrapping_shl(2))) as u32;
-    let index = word >> 8;
-    if index == 0 {
-        0
-    } else {
-        sx(index.wrapping_shl(2))
-    }
 }
 
 /// The script-argument overlay into a Rust word block: each 16-byte entry stores its value at
@@ -290,7 +267,7 @@ pub fn world_obj_factory_add_dynamic_particle_data(
             let manager = c.lw(gp.wrapping_add(DPD_SCRIPT_MAN_GP)) as u32;
             c.lw(manager.wrapping_add(WORLD_DEFAULT_OBJECT))
         } else {
-            lookup_object(c, gp, handle as u32)
+            sx(find_instance(c, handle as u32))
         };
         let obj = obj_full as u32;
         let active = c.lw(obj.wrapping_add(OBJECT_ACTIVE_NODE)) as u32;
@@ -376,7 +353,7 @@ pub fn wscript_fn_play_object_sound(c: &mut Cpu, out_full: u64, count: u64, para
             let world = c.lw(gp.wrapping_add(GP_WORLD)) as u32;
             c.lw(world.wrapping_add(WORLD_DEFAULT_OBJECT))
         } else {
-            lookup_object(c, gp, id)
+            sx(find_instance(c, id))
         };
         if obj_full != 0 {
             let sound = sx(block[1]);
@@ -429,7 +406,7 @@ pub fn wscript_fn_set_self_object(c: &mut Cpu, out_full: u64, count: u64, params
             params,
             SELF_FILL_HEAD,
         );
-        let obj = lookup_object(c, gp, block[0]);
+        let obj = sx(find_instance(c, block[0]));
         let world = c.lw(gp.wrapping_add(GP_WORLD)) as u32;
         c.sw(world.wrapping_add(SELF_WORLD_SELF), obj);
         write_luno_nil(c, out);
@@ -919,6 +896,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const GP_OBJECT_TABLE: u32 = 0x16c8;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_11`).
     /// The rider's `uber_flags` offset (the fixtures write it raw).

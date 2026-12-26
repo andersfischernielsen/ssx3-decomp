@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::world::{Resource, section_resource, world_cache};
 use ssx3_game_intersect::mod_state::{
     ModifierBlock, boost_of, tex_flip_of, transform_of, uv_scroll_of,
 };
@@ -163,11 +164,9 @@ const MATRIX_SCRATCH: u32 = 0x50;
 
 // World section lookup (`cSkyBox::setSection`).
 const WORLD_TABLE: u32 = 0x00;
-const WORLD_SETS: u32 = 0x08;
 const TABLE_ENTRIES: u32 = 0x14;
 const ENTRY_SIZE: u32 = 0x58;
 const ENTRY_COUNT: u32 = 0x26;
-const MODEL_SET_REFS: u32 = 0x1c;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -944,25 +943,15 @@ pub fn sky_box_set_section(c: &mut Cpu, this_full: u64, id_full: u64) -> R<()> {
         call_full(c, SKY_BOX_CLEAR, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         return Ok(());
     }
-    let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
-    let world = rd32(c, cell as u32);
-    let table = rd32(c, world.wrapping_add(WORLD_TABLE));
+    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+    let cache = world_cache(c, world);
+    let table = rd32(c, cache.wrapping_add(WORLD_TABLE));
     let entries = rd32(c, table.wrapping_add(TABLE_ENTRIES));
     let entry = entries.wrapping_add(id.wrapping_mul(ENTRY_SIZE));
     let count = c.lh(entry.wrapping_add(ENTRY_COUNT)) as i64;
     if count > 0 {
-        let sets = rd32(c, world.wrapping_add(WORLD_SETS));
-        let id_byte = id & 0xff;
-        let set = rd32(c, sets.wrapping_add(id_byte.wrapping_mul(4)));
-        let result = if set == 0 {
-            0
-        } else {
-            let refs = rd32(c, set.wrapping_add(MODEL_SET_REFS));
-            let word = rd32(c, refs);
-            let shifted = word >> 8;
-            if shifted != 0 { shifted << 2 } else { 0 }
-        };
-        c.sw(sky.wrapping_add(SB_INSTANCE), result as u64);
+        let first = section_resource(c, cache, Resource::Instance, id & 0xff, 0);
+        c.sw(sky.wrapping_add(SB_INSTANCE), u64::from(first));
     }
     Ok(())
 }
@@ -1278,6 +1267,9 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+
+    const WORLD_SETS: u32 = 0x08;
+    const MODEL_SET_REFS: u32 = 0x1c;
 
     /// The typed words as the guest lays them out.
     const MB_TRANSFORM: u32 = 0x00;

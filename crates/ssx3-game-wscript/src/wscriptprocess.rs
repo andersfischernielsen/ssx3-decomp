@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -998,15 +999,7 @@ pub fn man_process_pending_request(c: &mut Cpu, this: u32) -> R<()> {
 fn update_lookup(c: &mut Cpu, man: u32, cmd: u32) {
     let world = rd32(c, man + WM_WORLD);
     let id = rd32(c, cmd + CMD_ID);
-    let first = rd32(c, world);
-    let table = rd32(c, first + 8);
-    let entry = rd32(c, table.wrapping_add((id & 0xff) << 2));
-    let mut found = 0;
-    if entry != 0 {
-        let words = rd32(c, entry + 0x1c);
-        let w = rd32(c, words.wrapping_add((id >> 8) << 2));
-        found = (w >> 8) << 2;
-    }
+    let found = world_resource(c, world, Resource::Instance, id);
     wr32(c, man + WM_LOOKUP, found);
 }
 

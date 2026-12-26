@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type R<T> = Result<T, Unwound>;
@@ -58,8 +59,6 @@ const LOAD_PATH_LOOP_HEAD: u32 = 0x0034_5600;
 const PATH_LENGTH_LOOP_HEAD: u32 = 0x0034_5508;
 
 // The world instance's model-set lookup.
-const WORLD_SETS: u32 = 0x08;
-const MODEL_SET_REFS: u32 = 0x44;
 const TRACK_ENTRY_NODE: u32 = 0x24;
 
 // The node / spline / segment chain.
@@ -112,19 +111,9 @@ pub fn spline_modifier_load_path(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
         [receiver, this, FOLLOWER_STREAM_BYTES, stream, 0, 0, 0, 0],
     )?;
 
-    // World_GetInstance() -> instance cell -> world.
-    let cell = call_full(c, WORLD_GET_INSTANCE, [0; 8])?;
-    let world = rd32(c, cell as u32);
+    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
     let (id, count) = c.read_object(this_lo, |f: &PathFollower| (f.id, f.index as i32));
-    let sets = rd32(c, world.wrapping_add(WORLD_SETS));
-    let set = rd32(c, sets.wrapping_add((id & 0xff).wrapping_mul(4)));
-    let entry = if set != 0 {
-        let refs = rd32(c, set.wrapping_add(MODEL_SET_REFS));
-        let word = rd32(c, refs.wrapping_add((id >> 8).wrapping_mul(4)));
-        (word >> 8) << 2
-    } else {
-        0
-    };
+    let entry = world_resource(c, world, Resource::Spline, id);
     let mut key = rd32(c, entry.wrapping_add(TRACK_ENTRY_NODE));
     let mut remaining = count;
     while remaining > 0 {
@@ -284,6 +273,9 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_intersect::object_call_helpers::make_follower_live;
+
+    const WORLD_SETS: u32 = 0x08;
+    const MODEL_SET_REFS: u32 = 0x44;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `spline3d`).
     const GATE: u32 = DATA + 0x2e30;

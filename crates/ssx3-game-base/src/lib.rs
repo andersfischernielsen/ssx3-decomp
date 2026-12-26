@@ -44,4 +44,5 @@ pub mod qsort;
 pub mod race;
 pub mod tick;
 pub mod waits;
+pub mod world;
 pub mod world_painter;
