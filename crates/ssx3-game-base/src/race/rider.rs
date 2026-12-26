@@ -10,7 +10,8 @@
 //!   object, with its own vtables and matrix);
 //! - `PlayerIrradiance` (`0x7c0`, a `tIrradianceInfo` the lighting functions fill through a
 //!   pointer: the lighting family), `CollideIntersectInfo` (`0x9e0`) and `CollideInfo`
-//!   (`0xa60`, filled by the intersect calls through pointers: the `tIntHint` batch);
+//!   (`0xa60`, filled by the intersect calls through pointers); the four intersect caches the
+//!   rider points to are typed objects of their own (`hints`);
 //! - the bytes the reference does not name (`unk_*`).
 //!
 //! Accessors go through [`read_rider`] and [`with_rider`]: the typed rider when one lives at the

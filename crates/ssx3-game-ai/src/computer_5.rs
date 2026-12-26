@@ -42,7 +42,7 @@ use ssx3_game_base::race::rider_handler::{
     HandplantControl, HandplantMotion, NaturalAirControl, RailslideControl, RailslideMotion,
     ResetControl, SpinControl, UberGrindControl, WipeoutControl, WipeoutMotion,
 };
-use ssx3_game_base::race::{Ai, read_metrix, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, read_hint, read_metrix, read_rider, with_path_info, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -157,6 +157,7 @@ const SLOT_STREAM_WRITE: u32 = 1;
 
 /// `Rider_SelectRacePath`: the AI state object (its `+0x14` word is reset to -1 when the path
 /// jumped) and a path's distance float.
+#[cfg(test)]
 const AI_STATE_RESET: u32 = 0x14;
 const PATH_DIST: u32 = 0x38;
 
@@ -470,11 +471,11 @@ fn stream_write(c: &mut Cpu, stream: u32, buf: u32, len: u32) -> R<()> {
     Ok(())
 }
 
-/// The id word of a target slot: `-1`, or the id of the object the slot's record points to.
+/// The id word of an intersect hint: `-1`, or the id of the patch the hint names.
 fn target_id(c: &mut Cpu, this: u32, field: fn(&Rider) -> u32) -> u32 {
     let rider = rd32(c, this + RB_RIDER);
     let record = read_rider(c, rider, field);
-    let target = rd32(c, record);
+    let target = read_hint(c, record, |h| h.patch);
     if target != 0 {
         rd32(c, target.wrapping_add(TARGET_ID))
     } else {
@@ -611,7 +612,7 @@ pub fn rider_select_race_path(c: &mut Cpu, this: u32, skip_current: bool) -> R<(
                     let jump = (rdf(c, path.wrapping_add(PATH_DIST)) - track_dist - along).abs();
                     if PATH_LOST.lt(jump) {
                         let state = read_rider(c, this, |r| r.track_path_hint);
-                        wr32(c, state.wrapping_add(AI_STATE_RESET), 0xffff_ffff);
+                        with_path_info(c, state, |p| p.node_id = -1);
                     }
                 }
                 let ahead = along + PATH_AHEAD;

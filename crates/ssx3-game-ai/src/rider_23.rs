@@ -33,7 +33,9 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{
     BOARD_WAKE_FX, CHEAT_FX, CheatFx, RIDER_HANDLER_STATE, with_rider_handler_state,
 };
-use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
+use ssx3_game_base::race::{
+    Ai, GameCamera, GameModule, IntHint, read_rider, with_hint, with_rider,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -131,13 +133,6 @@ const LOCATION_AFTER_HUBS: i32 = 22;
 const ANIM_FLIPPED: u32 = 0x18;
 const ANIM_ORIGIN: u32 = 0x30;
 const ANIM_ORIENTATION: u32 = 0x40;
-
-/// Hint structs (`tIntHint`): five fields cleared by `ClearCache`.
-const HINT_PATCH: u32 = 0;
-const HINT_U: u32 = 4;
-const HINT_V: u32 = 6;
-const HINT_FIRST_TRI: u32 = 8;
-const HINT_PRECISION: u32 = 0xc;
 
 /// The world singleton at `gp - 0x848`; its game (`+0x84`) holds the BX nash (`+0x20`), the
 /// game clock (`+0xc`, whose `+8` is the AI tick) and the view table (`+0x84`).
@@ -477,13 +472,9 @@ fn a_rider_reset(c: &mut Cpu) {
 
 // --- Rider_Place. -------------------------------------------------------------------------------
 
-/// `tIntHint` cache clear: the five fields the hint pointer addresses.
+/// `tIntHint::Clear`.
 fn clear_hint(c: &mut Cpu, hint: u32) {
-    wr32(c, hint.wrapping_add(HINT_PRECISION), 0);
-    wr32(c, hint.wrapping_add(HINT_PATCH), 0);
-    c.sh(hint.wrapping_add(HINT_U), 0);
-    c.sh(hint.wrapping_add(HINT_V), 0);
-    wr32(c, hint.wrapping_add(HINT_FIRST_TRI), 0);
+    with_hint(c, hint, IntHint::clear);
 }
 
 /// The guest memory the register-level callees of `Rider_Place` read and fill through pointers,

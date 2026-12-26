@@ -35,7 +35,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
-use ssx3_game_base::race::{Ai, GameModule, read_rider, with_air_predictor, with_rider};
+use ssx3_game_base::race::{
+    Ai, GameModule, read_rider, with_air_predictor, with_path_info, with_rider,
+};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -464,7 +466,7 @@ fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
         // The path changed: reset the new path's cursor and re-measure.
         let (new_path, cursor) = read_rider(c, rider, |x| (x.track_path, x.track_path_hint));
         if new_path != old_path {
-            wr32(c, cursor.wrapping_add(0x14), 0xffff_ffff);
+            with_path_info(c, cursor, |p| p.node_id = -1);
             gcall(c, UPDATE_DIST_TO_FINISH, [rider, p_along, p_other, buf])?;
         }
     }

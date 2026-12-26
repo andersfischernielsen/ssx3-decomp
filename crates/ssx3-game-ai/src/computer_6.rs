@@ -38,7 +38,7 @@ use ssx3_game_base::race::rider_handler::{
     DYNAMIC_SPRAY_FX, RIDER_HANDLER_STATE, read_rider_handler_state,
 };
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
-use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::race::{read_rider, with_path_info, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -111,7 +111,6 @@ const SLOT_TRICK_KIND: u32 = 7;
 const SLOT_PATH_MODE: u32 = 9;
 const SLOT_PATH_WEIGHT: u32 = 20;
 /// The path cursor's "last" word a path switch resets.
-const CURSOR_LAST: u32 = 0x14;
 
 /// The `RiderBase` sub-state word, its dynamic spray effect, and the replay stream's write method
 /// (virtual slot 1).
@@ -373,7 +372,7 @@ fn select_ai_path(c: &mut Cpu, rider: u32, keep: bool, buf: u32) -> R<()> {
         // 796 units ahead.
         let cursor = read_rider(c, rider, |r| r.ai_path_hint);
         with_rider(c, rider, |r| r.ai_path = best);
-        wr32(c, cursor.wrapping_add(CURSOR_LAST), 0xffff_ffff);
+        with_path_info(c, cursor, |p| p.node_id = -1);
         let (path, hint) = read_rider(c, rider, |r| (r.ai_path, r.ai_path_hint));
         c.g[T0][0] = sx(hint);
         c.g[T1][0] = 1;

@@ -32,7 +32,9 @@ use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameModule, OverlapList, read_rider, with_rider};
+use ssx3_game_base::race::{
+    GameModule, IntHint, OverlapList, PathIntersectInfo, read_rider, with_rider,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -342,8 +344,10 @@ pub fn rider_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     });
     // "Track path intersect info" and "AI path intersect info".
     let v = gcall(c, MEM_ALLOC_NAMED, [0x20, 0x0045_0000 + 0x78a8, 0, 0])?;
+    c.object::<PathIntersectInfo>(v);
     with_rider(c, this, |r| r.track_path_hint = v);
     let v = gcall(c, MEM_ALLOC_NAMED, [0x20, 0x0045_0000 + 0x78c8, 0, 0])?;
+    c.object::<PathIntersectInfo>(v);
     with_rider(c, this, |r| r.ai_path_hint = v);
     // "OverlapList", over the cell tree of the game.
     let list = gcall(
@@ -368,8 +372,10 @@ pub fn rider_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     with_rider(c, this, |r| r.bolt_on_fx = v);
     // "Line Intersect Hint" and "Wall Intersect Hint" (0x10 bytes each).
     let v = gcall(c, MEM_ALLOC_NAMED, [0x10, 0x0045_0000 + 0x7920, 0, 0])?;
+    c.object::<IntHint>(v);
     with_rider(c, this, |r| r.line_hint = v);
     let v = gcall(c, MEM_ALLOC_NAMED, [0x10, 0x0045_0000 + 0x7938, 0, 0])?;
+    c.object::<IntHint>(v);
     with_rider(c, this, |r| r.wall_hint = v);
     // MEM_fill(self + 0x794, 0, 0x20): `active_lights`, a pointer handed to the callee.
     gcall(c, MEM_SET, [at(0x794), 0, 0x20])?;
