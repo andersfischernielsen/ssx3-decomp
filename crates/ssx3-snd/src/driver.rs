@@ -100,14 +100,49 @@ struct IopCache {
     wet: i8,
 }
 
-/// The speaker each of SNDDRV's four planes feeds, by plane (`virtualspkrcfg3d`:
-/// 0 front right, 1 rear right, 2 rear left, 3 front left), as indices into
-/// [`SpeakerLayout::Quad`]'s FL FR RL RR.
-const PLANE_SPEAKER: [usize; 4] = [1, 3, 2, 0];
-/// The SPU dry sum each plane adds (`SNDIOPcoreoutaddr`, 0x3abc8: 0x2400,
-/// 0x3400, 0x3000, 0x2000): `(core, side)`, side 0 = L. Core 0 carries the
-/// front pair, core 1 the rear pair.
-const PLANE_CORE: [(usize, usize); 4] = [(0, 1), (1, 1), (1, 0), (0, 0)];
+/// How SNDDRV's planes reach a layout's speakers.
+struct PlaneMap {
+    /// The speaker each plane feeds, by plane, as an index into the
+    /// layout's interleaved frame.
+    speaker: &'static [usize],
+    /// The SPU dry sum each plane adds, `(core, side)` with side 0 = L
+    /// (`SNDIOPcoreoutaddr`, 0x3abc8: 0x2400, 0x3400, 0x3000, 0x2000); core 0
+    /// carries the front pair, core 1 the rear pair. `None`: the IOP adds its
+    /// zero buffer (0x44c70).
+    core: &'static [Option<(usize, usize)>],
+}
+
+/// Four speakers (`virtualspkrcfg3d[3]`: 0 front right, 1 rear right, 2 rear
+/// left, 3 front left) onto [`SpeakerLayout::Quad`]'s FL FR RL RR.
+const QUAD_PLANES: PlaneMap = PlaneMap {
+    speaker: &[1, 3, 2, 0],
+    core: &[Some((0, 1)), Some((1, 1)), Some((1, 0)), Some((0, 0))],
+};
+
+/// Five speakers and the LFE (`virtualspkrcfg3d[4]`: 0 centre, 1 front right,
+/// 2 rear right, 3 rear left, 4 front left; plane 5 the LFE) onto
+/// [`SpeakerLayout::Surround51`]'s FL FR C LFE RL RR. The SPU reaches only the
+/// corners: the library pans its centre into the front pair itself.
+const FIVE_ONE_PLANES: PlaneMap = PlaneMap {
+    speaker: &[2, 1, 5, 4, 0, 3],
+    core: &[
+        None,
+        Some((0, 1)),
+        Some((1, 1)),
+        Some((1, 0)),
+        Some((0, 0)),
+        None,
+    ],
+};
+
+/// The plane map of a layout with one plane per speaker.
+fn plane_map(layout: SpeakerLayout) -> Option<&'static PlaneMap> {
+    match layout {
+        SpeakerLayout::Quad => Some(&QUAD_PLANES),
+        SpeakerLayout::Surround51 => Some(&FIVE_ONE_PLANES),
+        _ => None,
+    }
+}
 
 /// What one tick produces.
 pub struct TickOutput {
@@ -132,22 +167,20 @@ enum Pending {
 }
 
 /// The output path an init block selects: stereo below four channels, else
-/// one plane per speaker. Only the 4-channel (quad) mix at 36/24 kHz that
-/// SSX 3 uses is built.
+/// one plane per speaker. Only the mixes at 36/24 kHz that SSX 3 sets up are
+/// built: four channels (the game's DTS mode) and five with the LFE (5.1).
 fn layout_for(p: &InitParams) -> SpeakerLayout {
-    let planes = p.channels as usize + p.aux as usize;
     if p.channels < 4 {
         return SpeakerLayout::Stereo;
     }
-    assert!(
-        planes == 4 && (p.ee_rate, p.iop_rate) == (36000, 24000),
-        "snd: {} output channels + {} aux at EE {} Hz / IOP {} Hz: only 4 channels at 36000/24000 are built",
-        p.channels,
-        p.aux,
-        p.ee_rate,
-        p.iop_rate
-    );
-    SpeakerLayout::Quad
+    match (p.channels, p.aux, p.ee_rate, p.iop_rate) {
+        (4, 0, 36000, 24000) => SpeakerLayout::Quad,
+        (5, 1, 36000, 24000) => SpeakerLayout::Surround51,
+        _ => panic!(
+            "snd: {} output channels + {} aux at EE {} Hz / IOP {} Hz: only 4, or 5 and the LFE, at 36000/24000 are built",
+            p.channels, p.aux, p.ee_rate, p.iop_rate
+        ),
+    }
 }
 
 pub struct SndDriver {
@@ -312,10 +345,10 @@ impl SndDriver {
         let status = self.status.clone();
         // What was mixed plays now, with the voices as this tick left them.
         let audio = match std::mem::replace(&mut self.pending, Pending::Silence) {
-            Pending::Silence if self.layout == SpeakerLayout::Quad => {
-                quad_frames(&self.spu_planes())
-            }
-            Pending::Silence => self.play_half(&[[0, 0]; TICK_FRAMES]),
+            Pending::Silence => match plane_map(self.layout) {
+                Some(map) => speaker_frames(&self.spu_planes(map), map),
+                None => self.play_half(&[[0, 0]; TICK_FRAMES]),
+            },
             Pending::Stereo(half) => self.play_half(&half),
             Pending::Planes { pcm, mut buses } => self.play_planes(&pcm, &mut buses),
         };
@@ -336,15 +369,17 @@ impl SndDriver {
         audio
     }
 
-    /// The tick's SPU dry sums by plane ([`PLANE_CORE`]); the SPU's own DAC
-    /// output is not used.
-    fn spu_planes(&mut self) -> [[i16; PLANE_FRAMES]; 4] {
-        let mut planes = [[0i16; PLANE_FRAMES]; 4];
+    /// The tick's SPU dry sums by plane ([`PlaneMap::core`]); the SPU's own
+    /// DAC output is not used.
+    fn spu_planes(&mut self, map: &PlaneMap) -> Vec<[i16; PLANE_FRAMES]> {
+        let mut planes = vec![[0i16; PLANE_FRAMES]; map.core.len()];
         for b in 0..TICK_FRAMES / BATCH {
             let dry = self.spu.render_next_parts().dry;
-            for (plane, &(core, side)) in planes.iter_mut().zip(&PLANE_CORE) {
-                for (n, f) in dry[core].iter().enumerate() {
-                    plane[b * BATCH + n] = f[side];
+            for (plane, sum) in planes.iter_mut().zip(map.core) {
+                if let Some((core, side)) = *sum {
+                    for (n, f) in dry[core].iter().enumerate() {
+                        plane[b * BATCH + n] = f[side];
+                    }
                 }
             }
         }
@@ -352,12 +387,13 @@ impl SndDriver {
     }
 
     /// The planes of the EE block and IOP buses with the tick's SPU sums, as
-    /// quad frames (FL FR RL RR).
+    /// frames of the layout.
     fn play_planes(&mut self, pcm: &[i16], buses: &mut [Vec<i32>]) -> Vec<i16> {
-        let spu = self.spu_planes();
-        let mut planes = [[0i16; PLANE_FRAMES]; 4];
+        let map = plane_map(self.layout).expect("planes are mixed for a plane layout");
+        let spu = self.spu_planes(map);
+        let mut planes = vec![[0i16; PLANE_FRAMES]; map.speaker.len()];
         self.planes.ee36_iop24_spu48(pcm, buses, &spu, &mut planes);
-        quad_frames(&planes)
+        speaker_frames(&planes, map)
     }
 
     /// `SNDIOP_spusetvol`: move a voice volume towards the command's target,
@@ -548,7 +584,7 @@ impl SndDriver {
                 self.status.iop[i].1 = -1;
             }
         }
-        if self.layout == SpeakerLayout::Quad {
+        if plane_map(self.layout).is_some() {
             let fresh = vec![vec![0; cfg.iop_frames().max(1)]; self.buses.len()];
             self.pending = Pending::Planes {
                 pcm: pcm.to_vec(),
@@ -577,13 +613,14 @@ impl SndDriver {
     }
 }
 
-/// Four planes as interleaved quad frames, each plane on its speaker
-/// ([`PLANE_SPEAKER`]).
-fn quad_frames(planes: &[[i16; PLANE_FRAMES]; 4]) -> Vec<i16> {
-    let mut out = vec![0i16; PLANE_FRAMES * 4];
-    for (plane, &speaker) in planes.iter().zip(&PLANE_SPEAKER) {
-        for (n, &v) in plane.iter().enumerate() {
-            out[n * 4 + speaker] = v;
+/// The planes as interleaved frames, each plane on its speaker
+/// ([`PlaneMap::speaker`]).
+fn speaker_frames(planes: &[[i16; PLANE_FRAMES]], map: &PlaneMap) -> Vec<i16> {
+    let n = map.speaker.len();
+    let mut out = vec![0i16; PLANE_FRAMES * n];
+    for (plane, &speaker) in planes.iter().zip(map.speaker) {
+        for (f, &v) in plane.iter().enumerate() {
+            out[f * n + speaker] = v;
         }
     }
     out
@@ -594,6 +631,10 @@ mod tests {
     use super::*;
 
     fn init(channels: u8) -> SndDriver {
+        init_aux(channels, 0)
+    }
+
+    fn init_aux(channels: u8, aux: u8) -> SndDriver {
         let mut d = SndDriver::new();
         d.init(InitParams {
             version: 0x0008_0303,
@@ -602,7 +643,7 @@ mod tests {
             ee_rate: 36000,
             iop_rate: 24000,
             channels,
-            aux: 0,
+            aux,
             iop_voices: 8,
             spu_fx_to_mixer: 0,
         });
@@ -649,7 +690,12 @@ mod tests {
 
     /// One channel of interleaved quad frames.
     fn speaker(audio: &[i16], k: usize) -> Vec<i16> {
-        audio.iter().skip(k).step_by(4).copied().collect()
+        channel(audio, k, 4)
+    }
+
+    /// Channel `k` of interleaved `n`-channel frames.
+    fn channel(audio: &[i16], k: usize, n: usize) -> Vec<i16> {
+        audio.iter().skip(k).step_by(n).copied().collect()
     }
 
     #[test]
@@ -681,13 +727,30 @@ mod tests {
     }
 
     #[test]
-    fn quad_frames_put_planes_on_their_speakers() {
-        let mut planes = [[0i16; PLANE_FRAMES]; 4];
-        for (p, plane) in planes.iter_mut().enumerate() {
-            plane.fill(p as i16 + 1);
+    fn speaker_frames_put_planes_on_their_speakers() {
+        let planes = |n: usize| -> Vec<[i16; PLANE_FRAMES]> {
+            (0..n).map(|p| [p as i16 + 1; PLANE_FRAMES]).collect()
+        };
+        let quad = speaker_frames(&planes(4), &QUAD_PLANES);
+        assert_eq!(&quad[..8], &[4, 1, 3, 2, 4, 1, 3, 2]);
+        // FL FR C LFE RL RR from planes C FR RR RL FL LFE.
+        let five_one = speaker_frames(&planes(6), &FIVE_ONE_PLANES);
+        assert_eq!(&five_one[..12], &[5, 2, 1, 6, 4, 3, 5, 2, 1, 6, 4, 3]);
+    }
+
+    #[test]
+    fn five_one_planes_play_on_their_speakers() {
+        let mut d = init_aux(5, 1);
+        // Planes C, FR, RR, RL, FL, LFE.
+        let planes = [100, -200, 300, -400, 500, -600];
+        let out = d.tick(&tags(0, &[], &planes), &[]);
+        assert_eq!(out.layout, SpeakerLayout::Surround51);
+        assert_eq!(out.audio.len(), TICK_FRAMES * 6);
+        for (k, v) in [500, -200, 100, -600, -400, 300].into_iter().enumerate() {
+            let ch = channel(&out.audio, k, 6);
+            assert_eq!(ch[..2], [0, (3 * v) >> 2], "speaker {k}");
+            assert!(ch[2..].iter().all(|&x| x == v), "speaker {k}");
         }
-        let out = quad_frames(&planes);
-        assert_eq!(&out[..8], &[4, 1, 3, 2, 4, 1, 3, 2]);
     }
 
     #[test]
@@ -715,8 +778,35 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "only 4 channels")]
-    fn five_channels_halt() {
+    fn spu_cores_reach_the_corners_of_five_one() {
+        const AT: u32 = 0x6000;
+        let mut block = [0x77u8; 16];
+        block[0] = 0;
+        block[1] = 7;
+        let mut d = init_aux(5, 1);
+        d.spu.dma_write(AT, &block);
+        // Core 0 left (FL), core 1 right (RR).
+        let voices = [
+            (0, 0x0080_0000 | AT, 127, 0),
+            (24, 0x0080_0000 | AT, 0, 127),
+        ];
+        let mut audio = Vec::new();
+        for seq in 0..3 {
+            audio = d.tick(&tags(seq, &voices, &[0; 6]), &[]).audio;
+        }
+        let [fl, fr, c, lfe, rl, rr] = [0, 1, 2, 3, 4, 5].map(|k| channel(&audio, k, 6));
+        assert!(fl.iter().any(|&x| x != 0), "FL");
+        assert!(rr.iter().any(|&x| x != 0), "RR");
+        let silent = fr.iter().chain(&c).chain(&lfe).chain(&rl);
+        assert!(
+            silent.into_iter().all(|&x| x == 0),
+            "FR, C, LFE and RL silent"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "only 4, or 5 and the LFE")]
+    fn five_channels_without_the_lfe_halt() {
         init(5);
     }
 }
