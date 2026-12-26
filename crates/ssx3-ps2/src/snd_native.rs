@@ -76,6 +76,12 @@ pub fn rpc(c: &mut Cpu, fno: u32, args: u32, size: u32) {
     let Some(p) = InitParams::parse(&data) else {
         return;
     };
+    // Once per sound system the game builds (at boot and on a speaker mode
+    // change).
+    eprintln!(
+        "[snd] init: {} channels + {} aux, EE {} Hz / IOP {} Hz",
+        p.channels, p.aux, p.ee_rate, p.iop_rate
+    );
     if m!(c).sif.trace {
         eprintln!("[snd] init {p:?}");
     }
