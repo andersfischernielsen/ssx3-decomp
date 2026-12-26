@@ -29,6 +29,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_path_info, with_path_info};
 
 type R<T> = Result<T, Unwound>;
 
@@ -87,8 +88,11 @@ const PE_JUMP: u32 = 0x10;
 const PE_RESET_ZONE_START: u32 = 0x0c;
 const PE_RESET_ZONE_END: u32 = 0x0e;
 
-/// Path cursor (`Pos` quad at +0, `Param` at +0x10, `NodeID` at +0x14).
+/// Path cursor (`PathIntersectInfo`) in the fixtures: `Pos` quad at +0, `Param` at +0x10, `NodeID`
+/// at +0x14.
+#[cfg(test)]
 const CURSOR_PARAM: u32 = 0x10;
+#[cfg(test)]
 const CURSOR_NODE: u32 = 0x14;
 
 /// `.lit4` constants relative to `gp`.
@@ -667,8 +671,9 @@ pub fn path_get_closest_point_from(
     cursor: u32,
     flat_full: u64,
 ) -> FpuF32 {
-    // As in `path_get_closest_point`; the cursor can be a rider field too.
-    c.lend_at(&[point, out, dist_ptr, cursor], |c| {
+    // As in `path_get_closest_point`; the cursor is a `PathIntersectInfo`, the rider's typed
+    // object or a caller's bytes.
+    c.lend_at(&[point, out, dist_ptr], |c| {
         closest_point_from(c, path, point, out, dist_ptr, cursor, flat_full)
     })
 }
@@ -682,7 +687,7 @@ fn closest_point_from(
     cursor: u32,
     flat_full: u64,
 ) -> FpuF32 {
-    let seg_in = c.lw(cursor.wrapping_add(CURSOR_NODE));
+    let seg_in = read_path_info(c, cursor, |p| p.node_id) as i64 as u64;
     let far = rdf(c, (c.g[GP][0] as u32).wrapping_sub(GP_PATH_FAR_FROM));
     let cached = ((seg_in as u32) as i32) >= 0;
     let mut best_t = FpuF32::ZERO;
@@ -694,9 +699,9 @@ fn closest_point_from(
     let mut seg: u64;
     let mut pos: [VuF32; 4];
     if cached {
-        let param = rdf(c, cursor.wrapping_add(CURSOR_PARAM));
+        let (param, saved) = read_path_info(c, cursor, |p| (FpuF32(p.param), p.pos));
         seg = seg_in;
-        pos = rdq(c, cursor);
+        pos = saved.map(VuF32);
         let window = rdf(c, (c.g[GP][0] as u32).wrapping_sub(GP_PATH_WINDOW));
         along = param;
         limit = param + window;
@@ -760,9 +765,11 @@ fn closest_point_from(
                 }
                 best_t = along + t;
                 wrq(c, out, candidate);
-                wrq(c, cursor, pos);
-                wrf(c, cursor.wrapping_add(CURSOR_PARAM), along);
-                wr32(c, cursor.wrapping_add(CURSOR_NODE), seg as u32);
+                with_path_info(c, cursor, |p| {
+                    p.pos = pos.map(|w| w.0);
+                    p.param = along.0;
+                    p.node_id = seg as u32 as i32;
+                });
                 if cached && t.eq_s(proj) {
                     break;
                 }

@@ -37,7 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, Rider, read_rider, with_rider};
+use ssx3_game_base::race::{Ai, Rider, read_rider, with_hint, with_path_info, with_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -170,7 +170,6 @@ const R_PART: u32 = 0x18;
 const R_POS: u32 = 0x110;
 const R_CONTROLLER: u32 = 0x6c0;
 /// Path cursor state: the cursor word (`+0x14`) reset to -1.
-const STATE_CURSOR: u32 = 0x14;
 /// Marker record: position (`+8`), direction (`+0x14`), the two path objects (`+0x20`, `+0x24`).
 const M_POS: u32 = 0x8;
 const M_DIR: u32 = 0x14;
@@ -451,9 +450,9 @@ pub fn rider_init_track_paths(c: &mut Cpu, this: u32, place: u64) -> R<()> {
 
         // Reset both cursors, take the path objects from the marker.
         let ai_state = read_rider(c, this, |r| r.ai_path_hint);
-        wr32(c, at(ai_state, STATE_CURSOR), u32::MAX);
+        with_path_info(c, ai_state, |p| p.node_id = -1);
         let track_state = read_rider(c, this, |r| r.track_path_hint);
-        wr32(c, at(track_state, STATE_CURSOR), u32::MAX);
+        with_path_info(c, track_state, |p| p.node_id = -1);
         let track_path = rd32(c, at(marker, M_TRACK_PATH));
         let track_state = read_rider(c, this, |r| r.track_path_hint);
         with_rider(c, this, |r| r.track_path = track_path);
@@ -603,7 +602,7 @@ pub fn rider_snap_to_nearest_ai_path(c: &mut Cpu, this: u32) -> R<()> {
             with_rider(c, this, |r| r.ai_path = best_path);
         }
         let state = read_rider(c, this, |r| r.ai_path_hint);
-        wr32(c, at(state, STATE_CURSOR), u32::MAX);
+        with_path_info(c, state, |p| p.node_id = -1);
         let (path, state) = read_rider(c, this, |r| (r.ai_path, r.ai_path_hint));
         c.g[T0][0] = sx(state);
         c.g[T1][0] = 1;
@@ -678,9 +677,8 @@ fn lookup_resource(c: &mut Cpu, id: u32) -> u32 {
     (word >> 8) << 2
 }
 
-/// One resource id of the stream: read the id (`-1` = none) and the record it names (into the
-/// buffer at `part + slot`), then, unless it is none, store the looked-up resource in that
-/// buffer's first word.
+/// One intersect hint of the stream: read the patch id (`-1` = none) and the hint (into the
+/// hint at `part + slot`), then, unless it is none, point the hint at the looked-up patch.
 fn read_resource(
     c: &mut Cpu,
     this: u32,
@@ -699,7 +697,7 @@ fn read_resource(
         let resource = lookup_resource(c, id);
         let part = rd32(c, at(this, R_PART));
         let record = read_rider(c, part, slot);
-        wr32(c, record, resource);
+        with_hint(c, record, |h| h.patch = resource);
     }
     Ok(())
 }

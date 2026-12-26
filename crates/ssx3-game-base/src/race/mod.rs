@@ -13,6 +13,7 @@ pub mod be_race;
 pub mod camera;
 pub mod focus_man;
 pub mod game_module;
+pub mod hints;
 pub mod metrix;
 pub mod occlusion_man;
 pub mod overlap_list;
@@ -31,6 +32,7 @@ pub use camera::{
 };
 pub use focus_man::{FocusMan, read_focus_man, with_focus_man};
 pub use game_module::GameModule;
+pub use hints::{IntHint, PathIntersectInfo, read_hint, read_path_info, with_hint, with_path_info};
 pub use metrix::{RiderMetrix, TrickNameDef, read_metrix, with_metrix};
 pub use occlusion_man::{CurtainInView, OcclusionMan};
 pub use overlap_list::{NOT_GATHERED, OverlapKind, OverlapList, overlaps, set_overlaps};

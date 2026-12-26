@@ -3,8 +3,10 @@
 //! (`AIFwdDiffCache_CollideEntry`), the sphere tree constructor and its reset, the half leaf
 //! radius and the sphere query.
 //!
-//! The trees, the leaves, the query volume, the cached hint and the grid patch keep their guest
-//! layout where the register-level code still reads them, through the named offsets below; the
+//! The cached hint is an `IntHint`, changed through `with_hint` (the owner's typed object, or the
+//! guest bytes of a hint no one adopted). The trees, the leaves, the query volume and the grid
+//! patch keep their guest layout where the register-level code still reads them, through the
+//! named offsets below; the
 //! volume's virtual triangle test and UV refine, the leaf offset computation, the tree node walk
 //! and the reset are `gcall`s by address with the registers the old bodies set (`t0`..`t3` for
 //! the vtable calls, `f12` for the sphere query), so the call logs match the old bodies'.
@@ -36,6 +38,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{IntHint, read_hint, with_hint};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -82,12 +85,18 @@ const VOL_VTABLE: u32 = 0x50;
 const VT_TEST: u32 = 0x20;
 const VT_UV: u32 = 0x40;
 
-/// The cached hint: the object key (`+0x00`), the cell row (`+0x04`) and column (`+0x06`) as
-/// halfwords, the "first triangle" flag (`+0x08`) and the volume kind (`+0x0c`).
+/// The cached hint (`IntHint`) in the fixtures: the object key (`+0x00`), the cell row (`+0x04`)
+/// and column (`+0x06`) as halfwords, the "first triangle" flag (`+0x08`) and the volume kind
+/// (`+0x0c`).
+#[cfg(test)]
 const CACHE_KEY: u32 = 0x00;
+#[cfg(test)]
 const CACHE_ROW: u32 = 0x04;
+#[cfg(test)]
 const CACHE_COL: u32 = 0x06;
+#[cfg(test)]
 const CACHE_FIRST: u32 = 0x08;
+#[cfg(test)]
 const CACHE_KIND: u32 = 0x0c;
 
 /// The grid patch: the vertices (`+0x10`, ten vec4 per row, `0xa0` bytes a row), the fine cells
@@ -442,12 +451,7 @@ impl Collide {
 
     /// The cached hint is dropped.
     fn forget(&self, c: &mut Cpu) {
-        let h = self.a.cache as u32;
-        wr32(c, h.wrapping_add(CACHE_KEY), 0);
-        c.sh(h.wrapping_add(CACHE_ROW), 0);
-        c.sh(h.wrapping_add(CACHE_COL), 0);
-        wr32(c, h.wrapping_add(CACHE_FIRST), 0);
-        wr32(c, h.wrapping_add(CACHE_KIND), 0);
+        with_hint(c, self.a.cache as u32, IntHint::clear);
     }
 
     /// The hint remembers a hit (when there is one): the cell, the object, the triangle and the
@@ -457,12 +461,15 @@ impl Collide {
             return;
         }
         let h = self.a.cache as u32;
-        c.sh(h.wrapping_add(CACHE_ROW), u as u64);
-        wr32(c, h.wrapping_add(CACHE_KEY), self.a.obj);
-        c.sh(h.wrapping_add(CACHE_COL), v as u64);
-        wr32(c, h.wrapping_add(CACHE_FIRST), first as u32);
+        with_hint(c, h, |hint| {
+            hint.u = u as u16;
+            hint.patch = self.a.obj;
+            hint.v = v as u16;
+            hint.first_tri = first as u32;
+        });
+        // The kind is read after the stores (a fixture's volume may hold the hint).
         let kind = rd32(c, self.vol(VOL_KIND));
-        wr32(c, h.wrapping_add(CACHE_KIND), kind);
+        with_hint(c, h, |hint| hint.precision = kind);
     }
 
     /// The hint's cell first, when the hint is for this object and kind: only the triangle the
@@ -472,14 +479,13 @@ impl Collide {
             return Ok(false);
         }
         let h = self.a.cache as u32;
-        if rd32(c, h.wrapping_add(CACHE_KEY)) != self.a.obj {
+        if read_hint(c, h, |hint| hint.patch) != self.a.obj {
             return Ok(false);
         }
-        if rd32(c, h.wrapping_add(CACHE_KIND)) != rd32(c, self.vol(VOL_KIND)) {
+        if read_hint(c, h, |hint| hint.precision) != rd32(c, self.vol(VOL_KIND)) {
             return Ok(false);
         }
-        let u = c.lhu(h.wrapping_add(CACHE_ROW)) as u32;
-        let v = c.lhu(h.wrapping_add(CACHE_COL)) as u32;
+        let (u, v) = read_hint(c, h, |hint| (hint.u as u32, hint.v as u32));
         let g = &self.grid;
         let cell = g
             .cells
@@ -499,7 +505,7 @@ impl Collide {
         if rdf(c, cell.wrapping_add(CELL_LO)).eq_s(UNSET) {
             quad_bounds(c, cell, [p00, p10, p01, p11]);
         }
-        let (normal, tri, uv) = if rd32(c, h.wrapping_add(CACHE_FIRST)) != 0 {
+        let (normal, tri, uv) = if read_hint(c, h, |hint| hint.first_tri) != 0 {
             (
                 cell.wrapping_add(CELL_N0),
                 [p11, p10, p01],
@@ -517,8 +523,7 @@ impl Collide {
             return Ok(false);
         }
         // The cell index is read from the hint again after the test (the old body does).
-        let u = c.lhu(h.wrapping_add(CACHE_ROW)) as u32;
-        let v = c.lhu(h.wrapping_add(CACHE_COL)) as u32;
+        let (u, v) = read_hint(c, h, |hint| (hint.u as u32, hint.v as u32));
         self.deliver(c, u, v, uv)?;
         Ok(true)
     }
