@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneChannelIndex, BonePose, PoseEntry};
+use ssx3_game_base::anim::{read_database, read_source};
 use ssx3_game_base::anim_model::{ModelPart, part_slot, read_model, read_record};
 
 type R<T> = Result<T, Unwound>;
@@ -77,10 +78,8 @@ const L_XF_POS: u32 = 0x20;
 const L_XF_ROT: u32 = 0x30;
 const L_REMAP: u32 = 0x40;
 
-/// An animation bank (`sAnimBank`) and its clip (`sAnimClip`, 0x14 bytes) and entry
-/// (`sAnimEntry`, 8 bytes) arrays.
-const BANK_CLIPS: u32 = 0x08;
-const BANK_ENTRIES: u32 = 0x0c;
+/// A clip (`sAnimClip`, 0x14 bytes) and entry (`sAnimEntry`, 8 bytes) of a bank (an
+/// `AdfDataSource`, read typed).
 const CLIP_SIZE: u32 = 0x14;
 const CLIP_FIRST_ENTRY: u32 = 0x04;
 const CLIP_NUM_CHANNELS: u32 = 0x08;
@@ -401,7 +400,25 @@ fn part_by_number(c: &mut Cpu, h: &Header, part: u32) -> Result<Option<PartView>
 
 fn bank_of(c: &mut Cpu, banks: u32, layer: u32) -> u32 {
     let idx = rd32(c, layer) & 0xff;
-    rd32(c, banks.wrapping_add(idx.wrapping_shl(2)))
+    bank_at(c, banks, idx)
+}
+
+/// `database->DataSources[idx]` (`idx` is a byte: 255 reads the word past the table raw).
+fn bank_at(c: &mut Cpu, banks: u32, idx: u32) -> u32 {
+    match idx {
+        0..=254 => read_database(c, banks, |d| d.data_sources[idx as usize]),
+        _ => rd32(c, banks.wrapping_add(idx.wrapping_shl(2))),
+    }
+}
+
+/// The bank's clip headers (`AdfDataSource::anims`).
+fn bank_clips(c: &mut Cpu, bank: u32) -> u32 {
+    read_source(c, bank, |s| s.anims)
+}
+
+/// The bank's chunk descriptors (`AdfDataSource::chunks`).
+fn bank_entries(c: &mut Cpu, bank: u32) -> u32 {
+    read_source(c, bank, |s| s.chunks)
 }
 
 #[derive(Clone)]
@@ -578,13 +595,13 @@ fn blend_body(
                 let id = rd32(c, layer);
                 let bank_idx = id & 0xff;
                 let clip_idx = id >> 8;
-                let bank_ptr = rd32(c, banks.wrapping_add(bank_idx.wrapping_shl(2)));
-                let clips_ptr = rd32(c, bank_ptr.wrapping_add(BANK_CLIPS));
+                let bank_ptr = bank_at(c, banks, bank_idx);
+                let clips_ptr = bank_clips(c, bank_ptr);
                 let clip_ptr = clips_ptr.wrapping_add(clip_idx.wrapping_mul(CLIP_SIZE));
                 let num_channels = c.lhu(clip_ptr.wrapping_add(CLIP_NUM_CHANNELS)) as u32;
                 let mut m = 0u64;
                 if num_channels != 0 {
-                    let entries = rd32(c, bank_ptr.wrapping_add(BANK_ENTRIES));
+                    let entries = bank_entries(c, bank_ptr);
                     let first_entry = rd32(c, clip_ptr.wrapping_add(CLIP_FIRST_ENTRY));
                     let stride = c.lhu(clip_ptr.wrapping_add(CLIP_STRIDE)) as u32;
                     let mut entry = entries
@@ -688,8 +705,8 @@ fn blend_body(
                     let clip_id = rd32(c, layer);
                     let bank_idx = clip_id & 0xff;
                     let clip_idx = clip_id >> 8;
-                    let bank_ptr = rd32(c, banks.wrapping_add(bank_idx.wrapping_shl(2)));
-                    let clips_ptr = rd32(c, bank_ptr.wrapping_add(BANK_CLIPS));
+                    let bank_ptr = bank_at(c, banks, bank_idx);
+                    let clips_ptr = bank_clips(c, bank_ptr);
                     let clip_ptr = clips_ptr.wrapping_add(clip_idx.wrapping_mul(CLIP_SIZE));
                     let num_channels = c.lhu(clip_ptr.wrapping_add(CLIP_NUM_CHANNELS)) as u32;
                     let mut k = 0u32;
@@ -697,9 +714,9 @@ fn blend_body(
                         let id = rd32(c, layer);
                         let bank_idx = id & 0xff;
                         let clip_idx = id >> 8;
-                        let bank_ptr = rd32(c, banks.wrapping_add(bank_idx.wrapping_shl(2)));
-                        let clips_ptr = rd32(c, bank_ptr.wrapping_add(BANK_CLIPS));
-                        let entries_ptr = rd32(c, bank_ptr.wrapping_add(BANK_ENTRIES));
+                        let bank_ptr = bank_at(c, banks, bank_idx);
+                        let clips_ptr = bank_clips(c, bank_ptr);
+                        let entries_ptr = bank_entries(c, bank_ptr);
                         let clip_ptr = clips_ptr.wrapping_add(clip_idx.wrapping_mul(CLIP_SIZE));
                         let stride = c.lhu(clip_ptr.wrapping_add(CLIP_STRIDE)) as u32;
                         let first_entry = rd32(c, clip_ptr.wrapping_add(CLIP_FIRST_ENTRY));
@@ -1150,6 +1167,9 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T1, V0};
     use ssx3_ee_rt::cpu::sx;
 
+    /// `AdfDataSource` offsets of the clips and the entries (fixtures write them raw).
+    const BANK_CLIPS: u32 = 0x08;
+    const BANK_ENTRIES: u32 = 0x0c;
     /// The model (`cAnimModel`).
     const AM_NUM_PARTS: u32 = 0x08;
     const AM_PARTS: u32 = 0x0c;
