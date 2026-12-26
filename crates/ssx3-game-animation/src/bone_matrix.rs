@@ -30,7 +30,7 @@
 
 use crate::abi::{arg, ret, set_word};
 use crate::animmodel::{
-    BoneMatrix, MODEL_BONES, MODEL_SKEL, MODEL_SKEL_SCALED,
+    BoneMatrix, MODEL_BONES, MODEL_SKEL, MODEL_SKEL_SCALED, model_array,
     set_skel_matrix as set_skel_matrix_words, skel_bone,
 };
 use crate::guest::Addr;
@@ -38,13 +38,8 @@ use crate::ps2f::{Vec4, VuF32, add4, mul4, sub4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A1, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim_model::read_model;
 
-/// `cAnimModel::unk_030`: the local bone matrices, 0x40 bytes per bone.
-const LOCAL_MATRICES: u32 = 0x30;
-/// `cAnimModel::unk_034`: the scaled (skinning) bone matrices, 0x40 bytes per bone.
-const SKIN_MATRICES: u32 = 0x34;
-/// The scale vector: one lane per matrix row.
-const SCALE: u32 = 0x140;
 /// `sAnimModelBone`: the translation (a vec4, `w` is kept) and the rotation quaternion.
 const BONE_POS: u32 = 0x00;
 const BONE_ROT: u32 = 0x10;
@@ -204,7 +199,7 @@ fn matrix_words(m: &Matrix) -> BoneMatrix {
 /// typed array: read it from there (without adopting it) when `xform` is one of its records,
 /// else from guest memory.
 fn read_transform(c: &mut Cpu, model: Addr, xform: Addr) -> (Vec4, Vec4) {
-    let bones = model.off(MODEL_BONES).lw(c) as u32;
+    let bones = model_array(c, model.0, MODEL_BONES);
     let delta = xform.0.wrapping_sub(bones);
     if delta.is_multiple_of(0x20)
         && let Some(rec) = skel_bone(c, model.0, delta / 0x20)
@@ -230,7 +225,7 @@ pub fn set_skel_matrix(c: &mut Cpu, model: Addr, bone: u32, xform: Addr) -> Opti
     let (pos, rot) = read_transform(c, model, xform);
     let built = local_matrix(BoneTransform { pos, rot });
     let local_words = matrix_words(&built.rows);
-    let scale = model.off(SCALE).read_vec4(c);
+    let scale = Vec4::from_f32s(read_model(c, model.0, |m| m.scale));
     let skin_rows = skin_matrix(&built.rows, scale);
     let skin_words = matrix_words(&skin_rows);
     if !set_skel_matrix_words(c, model.0, MODEL_SKEL, index, local_words)
@@ -244,8 +239,8 @@ pub fn set_skel_matrix(c: &mut Cpu, model: Addr, bone: u32, xform: Addr) -> Opti
         return None;
     }
 
-    let local_ptr = (model.off(LOCAL_MATRICES).lw(c) as u32).wrapping_add(offset);
-    let skin_base = model.off(SKIN_MATRICES).lw(c) as u32;
+    let local_ptr = model_array(c, model.0, MODEL_SKEL).wrapping_add(offset);
+    let skin_base = model_array(c, model.0, MODEL_SKEL_SCALED);
     let skin_ptr = skin_base.wrapping_add(offset);
     Some(Leftovers {
         skin_base,

@@ -124,8 +124,8 @@ ssx3_ee_rt::guest_record! {
     /// channels: enabling a part sets `used` on all four.
     pub struct LodSlot: 0x8 {
         0x0 =>
-            /// Drawable at this LOD (`used`, a `bool`; the next three bytes are padding).
-            pub used: u8,
+            /// Drawable at this LOD (`used`, a `bool` the code stores as a word).
+            pub used: u32,
         0x4 =>
             /// The LOD's refs (`sAnimModelLodRef*`, `numLodRefs` [`LodRef`]s).
             pub refs: u32,
@@ -243,7 +243,10 @@ impl<T: Record> GuestArray for Records<T> {
             entries: (0..n)
                 .map(|i| T::load(bus, addr.wrapping_add(T::BYTES * i)))
                 .collect(),
-            tail: bus.read_bytes(addr.wrapping_add(n * T::BYTES), (len - n * T::BYTES) as usize),
+            tail: bus.read_bytes(
+                addr.wrapping_add(n * T::BYTES),
+                (len - n * T::BYTES) as usize,
+            ),
         }
     }
 
@@ -371,10 +374,7 @@ mod tests {
         AnimModel::check_layout();
         ModelPart::check_layout();
         LodRef::check_layout();
-        assert_eq!(
-            <LodSlot as ssx3_ee_rt::guest_struct::GuestField>::SIZE,
-            8
-        );
+        assert_eq!(<LodSlot as ssx3_ee_rt::guest_struct::GuestField>::SIZE, 8);
     }
 
     #[test]
@@ -390,7 +390,11 @@ mod tests {
             read_model(&mut c, LIVE, |m| (m.skel_matrices, m.mask)),
             (0x11, 0x1_0000_0002)
         );
-        assert_eq!(c.bus.read32(LIVE + 0x150), 0, "the live model keeps the value");
+        assert_eq!(
+            c.bus.read32(LIVE + 0x150),
+            0,
+            "the live model keeps the value"
+        );
         assert_eq!(c.bus.read32(RAW + 0x144), 0x3f80_0000);
     }
 
@@ -413,15 +417,23 @@ mod tests {
         })
         .expect("part 1");
         assert_eq!(
-            read_record(&mut c, PARTS, 1, |p: &ModelPart| (p.id, p.ref_index, p.lods[2].used)),
+            read_record(&mut c, PARTS, 1, |p: &ModelPart| (
+                p.id,
+                p.ref_index,
+                p.lods[2].used
+            )),
             Some((raw_id, -1, 1))
         );
-        assert_eq!(c.bus.read_bytes(PARTS, len as usize), before, "typed until flushed");
+        assert_eq!(
+            c.bus.read_bytes(PARTS, len as usize),
+            before,
+            "typed until flushed"
+        );
         c.flush_objects();
         let mut after = before.clone();
         let p1 = ModelPart::SIZE as usize;
         after[p1 + 0x50..p1 + 0x54].copy_from_slice(&(-1i32).to_le_bytes());
-        after[p1 + 0x28] = 1;
+        after[p1 + 0x28..p1 + 0x2c].copy_from_slice(&1u32.to_le_bytes());
         assert_eq!(c.bus.read_bytes(PARTS, len as usize), after);
     }
 
