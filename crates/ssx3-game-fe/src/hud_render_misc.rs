@@ -242,7 +242,8 @@ pub fn wobble(c: &mut Cpu, r: &HudRender, it: &Item, kind: u32) -> Res<()> {
     let to = elem_position_value(c, end as u32);
     let face = hud_font(c, r);
     let scale = read_font(c, face as u32, |f| f.scale.map(FpuF32::from_f32));
-    let width = measure_text_value(c, face as u32, it.text as u32, false, scale).1;
+    let text = it.text as u32;
+    let width = measure_text_value(c, face as u32, text, false, scale).1;
     let size = [width, ZERO];
     let unit = [ONE, ONE];
     let (h, v) = (

@@ -33,7 +33,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_hud_fx, read_metrix, read_rider};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::softfp::fixunssfsi;
@@ -218,6 +218,17 @@ fn wi(c: &mut Cpu, address: u32) -> i32 {
 /// `lwc1`.
 fn fl(c: &mut Cpu, address: u32) -> FpuF32 {
     FpuF32(c.lw(address) as u32)
+}
+
+/// A HUD effect's id (`cHUDFX::ID`; 0x34 in a free slot), duration and elapsed time.
+fn fx_timing(c: &mut Cpu, object: u32) -> (u32, FpuF32, FpuF32) {
+    read_hud_fx(c, object, |x| {
+        (
+            x.id as u32,
+            FpuF32::from_f32(x.max_decay),
+            FpuF32::from_f32(x.cur_decay),
+        )
+    })
 }
 
 /// The font's base scale (`cFont::BaseScale`).
@@ -1033,15 +1044,12 @@ fn element_from_objects(c: &mut Cpu, this: u32, metrix: u64, element_set: &mut b
     } else {
         objects.wrapping_add(0xfd8) as u32
     };
-    if w(c, object) != 0x34 {
-        let denominator = fl(c, object + 4);
-        let numerator = fl(c, object + 8);
-        if numerator.div(denominator).eq_s(FpuF32::ZERO) {
-            c.sw(this + hud::FADE, 0);
-            c.sw(this + hud::FADE_KIND, 8);
-            *element_set = true;
-            c.sw(this + hud::FADE_VALUE, 0);
-        }
+    let (id, denominator, numerator) = fx_timing(c, object);
+    if id != 0x34 && numerator.div(denominator).eq_s(FpuF32::ZERO) {
+        c.sw(this + hud::FADE, 0);
+        c.sw(this + hud::FADE_KIND, 8);
+        *element_set = true;
+        c.sw(this + hud::FADE_VALUE, 0);
     }
     if *element_set {
         return;
@@ -1052,15 +1060,14 @@ fn element_from_objects(c: &mut Cpu, this: u32, metrix: u64, element_set: &mut b
     } else {
         objects.wrapping_add(0x1074) as u32
     };
-    if w(c, object) != 0x34 {
+    let (id, denominator, numerator) = fx_timing(c, object);
+    if id != 0x34 {
         edit_mask(c, this, |m| m | 0x40_0000);
-        let numerator = fl(c, object + 8);
-        let denominator = fl(c, object + 4);
         if numerator.div(denominator).eq_s(FpuF32::ZERO) {
             c.sw(this + hud::FADE, 0);
             c.sw(this + hud::FADE_KIND, 0x3a);
             *element_set = true;
-            let value = c.lw(object + 0x14);
+            let value = read_hud_fx(c, object, |x| x.display_int) as i64 as u64;
             c.sw(this + hud::FADE_VALUE, value);
         }
     }
@@ -1234,11 +1241,12 @@ fn message_fade(c: &mut Cpu, this: u32, p: u32, metrix: u64) -> R<()> {
     } else {
         objects.wrapping_add(0x57c) as u32
     };
-    if w(c, object) == 0x34 {
+    let (id, denominator, numerator) = fx_timing(c, object);
+    if id == 0x34 {
         fw(c, p + player::FADE_MESSAGE, MINUS_ONE);
         return Ok(());
     }
-    let kind = c.lw(object + 0xc) as i64;
+    let kind = read_hud_fx(c, object, |x| x.data) as i64;
     let source = if kind < 5 {
         COLOURS[0]
     } else if kind < 10 {
@@ -1249,8 +1257,6 @@ fn message_fade(c: &mut Cpu, this: u32, p: u32, metrix: u64) -> R<()> {
         COLOURS[3]
     };
     copy_bytes(c, source, p + player::COLOUR, 16);
-    let denominator = fl(c, object + 4);
-    let numerator = fl(c, object + 8);
     let ratio = numerator.div(denominator);
     if ratio.eq_s(FpuF32::ONE) {
         fw(c, p + player::FADE_MESSAGE, MINUS_ONE);
@@ -1304,7 +1310,7 @@ fn trick_fade(c: &mut Cpu, p: u32, metrix: u64) {
     } else {
         objects.wrapping_add(0x618) as u32
     };
-    if w(c, object) == 0x34 {
+    if fx_timing(c, object).0 == 0x34 {
         fw(c, p + player::FADE_TRICK, MINUS_ONE);
         return;
     }
@@ -1330,7 +1336,7 @@ fn wide_fade(c: &mut Cpu, p: u32, metrix: u64) {
     } else {
         objects.wrapping_add(0x9c) as u32
     };
-    if w(c, object) == 0x34 {
+    if fx_timing(c, object).0 == 0x34 {
         let kind = c.lw(p + player::WIDE_KIND);
         if (kind as i64) < 0 {
             return;
@@ -1340,7 +1346,7 @@ fn wide_fade(c: &mut Cpu, p: u32, metrix: u64) {
         return;
     }
     let fade = fl(c, p + player::FADE_WIDE);
-    let kind = c.lw(object + 0xc);
+    let kind = read_hud_fx(c, object, |x| x.data) as i64 as u64;
     if FpuF32::ZERO.le(fade) {
         let step = gpf(c, -0x570c);
         fade_up(c, p + player::FADE_WIDE, fade, step);

@@ -49,7 +49,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
+use ssx3_game_base::race::{Ai, GameModule, HudFx, read_hud_fx, read_metrix, read_rider};
 use ssx3_game_sys::printf::sprintf_guest_format;
 
 pub use crate::festatesskip_2::{Rect, Wrapped, with_stack};
@@ -1094,11 +1094,15 @@ fn meter_head(c: &mut Cpu, r: &mut HudRender) -> Res<bool> {
         0
     };
     r.pulse = ONE;
-    let kind = word(c, probe, item::KIND);
+    let (kind, duration, elapsed) = read_hud_fx(c, probe as u32, |x| {
+        (
+            x.id as i64 as u64,
+            FpuF32::from_f32(x.max_decay),
+            FpuF32::from_f32(x.cur_decay),
+        )
+    });
     r.item24_t = r.hint_t;
     if kind != item::PULSE_KIND {
-        let duration = float(c, probe, item::DURATION);
-        let elapsed = float(c, probe, item::ELAPSED);
         let t = elapsed.div(duration);
         r.item24_t = t;
         r.pulse = pulse(c, t, GP_PULSE_K1, GP_PULSE_K2, GP_PULSE_AMP);
@@ -1125,27 +1129,32 @@ pub fn run_items_from(c: &mut Cpu, r: &mut HudRender, start: u64) -> Res<()> {
                 .wrapping_mul(item::STRIDE)
                 .wrapping_add(items as u32))
         };
-        let elapsed = float(c, base, item::ELAPSED);
         let text = sub(base, item::TEXT);
-        let count = word(c, base, item::COUNT);
-        let duration = float(c, base, item::DURATION);
-        let kind = word(c, base, item::KIND);
+        let (kind, count, param, value, duration, elapsed) = read_hud_fx(c, base as u32, |x| {
+            (
+                x.id as i64 as u64,
+                x.data as i64,
+                x.additional_data as i64,
+                x.display_int as i64,
+                FpuF32::from_f32(x.max_decay),
+                FpuF32::from_f32(x.cur_decay),
+            )
+        });
         let t = elapsed.div(duration);
-        let param = word(c, base, item::PARAM);
         let next = sx((index as u32).wrapping_add(1));
         if kind < item::KINDS {
-            let value = word(c, base, item::VALUE);
             let it = Item {
                 index,
                 at: base,
                 kind: kind as u32,
                 t,
                 text,
-                count: count as i64,
-                param: param as i64,
-                value: value as i64,
+                count,
+                param,
+                value,
             };
-            dispatch(c, r, &it)?;
+            // The arms hand the effect's text to the text draws by pointer.
+            c.peek_span(text as u32, HudFx::TEXT_LEN, |c| dispatch(c, r, &it))?;
         }
         let total = screen_count(c, r.screen);
         if !((next as i64) < (total as i64)) {
