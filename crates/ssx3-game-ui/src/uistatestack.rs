@@ -1082,6 +1082,7 @@ mod tests {
             new_switch_immediate,
             20,
             &|c, seed| {
+                c.pc = 0x0039_f320;
                 let mut r = setup_machine(c, seed, 0x39f320);
                 let mgr = BASE + 0x1000;
                 let st = BASE + 0x1200;
@@ -1145,6 +1146,7 @@ mod tests {
             new_switch_close_popups,
             24,
             &|c, seed| {
+                c.pc = 0x0039_f4c0;
                 let mut r = setup_machine(c, seed, 0x39f4c0);
                 let this = BASE + 0x1000;
                 let st = BASE + 0x1200;
@@ -1243,6 +1245,7 @@ mod tests {
     #[test]
     fn ui_state_mgr_close_unpinned_popups_boundary() {
         fakes::boundary(old_close_unpinned, new_close_unpinned, 20, &|c, seed| {
+            c.pc = 0x0039_f600;
             let mut r = setup_machine(c, seed, 0x39f600);
             let list = BASE + 0x1000;
             let n0 = BASE + 0x1400;
@@ -1326,6 +1329,7 @@ mod tests {
             new_close_all_popups,
             16,
             &|c, seed| {
+                c.pc = 0x0039_f698;
                 let mut r = setup_machine(c, seed, 0x39f698);
                 let list = BASE + 0x1000;
                 let n0 = BASE + 0x1400;
@@ -1395,6 +1399,7 @@ mod tests {
     #[test]
     fn ui_state_mgr_close_top_state_and_popups_boundary() {
         fakes::boundary(old_close_top, new_close_top, 16, &|c, seed| {
+            c.pc = 0x0039_f718;
             let mut r = setup_machine(c, seed, 0x39f718);
             let list = BASE + 0x1000;
             let n0 = BASE + 0x1400;
@@ -1467,6 +1472,7 @@ mod tests {
             new_list_first_wrapper,
             12,
             &|c, seed| {
+                c.pc = 0x0039_fae8;
                 let _ = setup_machine(c, seed, 0x39fae8);
                 let list = BASE + 0x1000;
                 let node = BASE + 0x1400;
@@ -1509,6 +1515,7 @@ mod tests {
     #[test]
     fn uiobject_dtor_boundary() {
         fakes::boundary(old_uiobject_dtor, new_uiobject_dtor, 16, &|c, seed| {
+            c.pc = 0x0039_fc48;
             let mut r = setup_machine(c, seed, 0x39fc48);
             let this = BASE + 0x1000;
             let child = BASE + 0x1400;
@@ -1560,6 +1567,7 @@ mod tests {
             new_apply_alignment,
             64,
             &|c, seed| {
+                c.pc = 0x0039_feb8;
                 let mut r = setup_machine(c, seed, 0x39feb8);
                 let obj = BASE + 0x1000;
                 let dst = BASE + 0x1100;
@@ -1605,6 +1613,7 @@ mod tests {
             new_find_by_id,
             16,
             &|c, seed| {
+                c.pc = 0x0039_ff60;
                 let mut r = setup_machine(c, seed, 0x39ff60);
                 let this = BASE + 0x1000;
                 let mut word = r.next_u32();
@@ -1651,6 +1660,7 @@ mod tests {
             new_get_state_data,
             16,
             &|c, seed| {
+                c.pc = 0x0039_ff50;
                 let mut r = setup_machine(c, seed, 0x39ff50);
                 let obj = BASE + 0x1000;
                 let state = BASE + 0x1100;
@@ -1767,6 +1777,7 @@ mod tests {
             new_set_anim_progress,
             24,
             &|c, seed| {
+                c.pc = 0x0039_fd80;
                 let mut r = setup_machine(c, seed, 0x39fd80);
                 let this = BASE + 0x1000;
                 let anim = BASE + 0x1100;
@@ -1817,6 +1828,7 @@ mod tests {
     #[test]
     fn ui_object_is_anim_done_boundary() {
         fakes::boundary(old_is_anim_done, new_is_anim_done, 15, &|c, seed| {
+            c.pc = 0x0039_fdd8;
             let mut r = setup_machine(c, seed, 0x39fdd8);
             let this = BASE + 0x1000;
             let anim = BASE + 0x1100;
@@ -1853,6 +1865,7 @@ mod tests {
     #[test]
     fn ui_state_mgr_push_popup_boundary() {
         fakes::boundary(old_push_popup, new_push_popup, 32, &|c, seed| {
+            c.pc = 0x0039_f290;
             let mut r = setup_machine(c, seed, 0x39f290);
             let list = BASE + 0x1000;
             let state = BASE + 0x1200;

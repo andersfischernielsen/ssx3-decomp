@@ -1260,6 +1260,7 @@ mod tests {
             v.to_bits()
         }
         run_leaf(old_fade_step, new_fade_step, &|c, r, seed| {
+            c.pc = 0x002b_3e20;
             let this = FIX + 0x4000;
             let song = FIX + 0x5000;
             fill(c, r, this, 0x420 / 4);
@@ -1409,6 +1410,7 @@ mod tests {
     #[test]
     fn snd_enc_buffer_sizes_boundary() {
         run_leaf(old_enc_sizes, new_enc_sizes, &|c, r, seed| {
+            c.pc = 0x003b_eca0;
             for i in 0..(0x200u32 / 4) {
                 put32(c, FIX + 0x5000 + 4 * i, r.next_u32());
             }

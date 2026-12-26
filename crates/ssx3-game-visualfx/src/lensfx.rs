@@ -1220,6 +1220,7 @@ mod tests {
             new_profile,
             64,
             &|c, seed| {
+                c.pc = 0x0014_ad28;
                 let mut r = prepare(c, seed, 0x14ad28);
                 let profile = match seed % 8 {
                     0 => 0,
@@ -1266,6 +1267,7 @@ mod tests {
             new_db,
             16,
             &|c, seed| {
+                c.pc = 0x0014_bdb8;
                 let mut r = prepare(c, seed, 0x14bdb8);
                 c.g[A0][0] = full64(&mut r);
                 c.g[A1][0] = full64(&mut r);
@@ -1296,6 +1298,7 @@ mod tests {
             new_char_bolts,
             96,
             &|c, seed| {
+                c.pc = 0x0014_d998;
                 let mut r = prepare(c, seed, 0x14d998);
                 let db = F + 0x2000;
                 let ch = (seed % 8) as u32;
@@ -1359,6 +1362,7 @@ mod tests {
     #[test]
     fn c_bolt_on_fx_interface_ctor_boundary() {
         fakes::boundary(old_ctor, new_ctor, 32, &|c, seed| {
+            c.pc = 0x002e_c9e0;
             let mut r = prepare(c, seed, 0x002ec9e0);
             let obj = F + 0x1000;
             fill(c, &mut r, obj, 0x200 / 4);
@@ -1379,6 +1383,7 @@ mod tests {
     #[test]
     fn c_bolt_on_fx_interface_ctor_2_boundary() {
         fakes::boundary(old_ctor_2, new_ctor_2, 32, &|c, seed| {
+            c.pc = 0x002e_ca68;
             let mut r = prepare(c, seed, 0x002eca68);
             let obj = F + 0x1000;
             fill(c, &mut r, obj, 0x200 / 4);
@@ -1407,6 +1412,7 @@ mod tests {
             new_clear_emitters,
             32,
             &|c, seed| {
+                c.pc = 0x002e_caf0;
                 let mut r = prepare(c, seed, 0x002ecaf0);
                 let obj = F + 0x2000;
                 fill(c, &mut r, obj, 0x200 / 4);
@@ -1436,6 +1442,7 @@ mod tests {
     #[test]
     fn c_bolt_on_fx_interface_find_or_create_emitter_boundary() {
         fakes::boundary(old_find_emitter, new_find_emitter, 96, &|c, seed| {
+            c.pc = 0x002e_cbc0;
             let mut r = prepare(c, seed, 0x002ecbc0);
             arm_create_emitter(c);
             let obj = F + 0x3000;
@@ -1521,6 +1528,7 @@ mod tests {
     #[test]
     fn c_bolt_on_fx_interface_create_emitter_boundary() {
         fakes::boundary(old_create_emitter, new_create_emitter, 96, &|c, seed| {
+            c.pc = 0x002e_cc28;
             let mut r = prepare(c, seed, 0x002ecc28);
             arm_attached_create(c);
             let obj = F + 0x4000;
@@ -1595,6 +1603,7 @@ mod tests {
     #[test]
     fn world_painter_free_view_queries_boundary() {
         fakes::boundary(old_free_queries, new_free_queries, 64, &|c, seed| {
+            c.pc = 0x002e_cfa0;
             let mut r = prepare(c, seed, 0x002ecfa0);
             let flag = GAME_GP.wrapping_add(GP_PURGE_FLAG);
             put32(c, flag, if seed % 4 == 0 { 0 } else { 1 });
@@ -1663,6 +1672,7 @@ mod tests {
             new_lerp_colours,
             128,
             &|c, seed| {
+                c.pc = 0x002e_d338;
                 let mut r = prepare(c, seed, 0x002ed338);
                 for i in 0..0x20u32 {
                     put32(c, F + 0x1000 + 4 * i, r.edge_f32());
@@ -1721,6 +1731,7 @@ mod tests {
             new_view_irradiance,
             64,
             &|c, seed| {
+                c.pc = 0x002e_dfb8;
                 let mut r = prepare(c, seed, 0x002edfb8);
                 let view = match seed % 8 {
                     0 => 0,
@@ -1761,6 +1772,7 @@ mod tests {
             new_irradiance_resolve,
             64,
             &|c, seed| {
+                c.pc = 0x002e_dfd0;
                 let mut r = prepare(c, seed, 0x002edfd0);
                 arm_find_index(c);
                 let refp = F + 0x2000;

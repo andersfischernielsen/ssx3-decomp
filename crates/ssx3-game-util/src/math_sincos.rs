@@ -362,6 +362,7 @@ mod tests {
             a_sin_cos,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0031_be50;
                 let (x, alias) = setup(c, seed);
                 let x = FpuF32(x);
                 let quadrant = (quarter_turns(x).0 & 3) as u32;
@@ -476,13 +477,14 @@ mod tests {
     /// switch points between quadrants, denormal and exponent-255 angles and the saturating ones
     /// (`n` = i32::MAX/MIN). The seen bits check the coverage: 0-3 quadrants for x >= 0, 4-7
     /// for x < 0, 8 a saturated `n`, 9 a result of -0.
-    fn scalar_boundary(old: fn(&mut Cpu), typed: fn(&mut Cpu), magic: u64, shift: i32) {
+    fn scalar_boundary(entry: u32, old: fn(&mut Cpu), typed: fn(&mut Cpu), magic: u64, shift: i32) {
         let seen = Cell::new(0u32);
         fakes::boundary_mapped(
             old,
             typed,
             SEEDS,
             &|c, seed| {
+                c.pc = entry;
                 let x = scalar_setup(c, seed, magic);
                 let (n, _) = quarter_turns(x);
                 let negative = x.lt(FpuF32::ZERO) as u32;
@@ -505,12 +507,12 @@ mod tests {
 
     #[test]
     fn sin_boundary() {
-        scalar_boundary(old_sin, typed_sin, MAGIC_SIN, 0);
+        scalar_boundary(0x0031_bf60, old_sin, typed_sin, MAGIC_SIN, 0);
     }
 
     #[test]
     fn cos_boundary() {
-        scalar_boundary(old_cos, typed_cos, MAGIC_COS, 1);
+        scalar_boundary(0x0031_c040, old_cos, typed_cos, MAGIC_COS, 1);
     }
 
     /// The whole register file after `Math_Sin`/`Math_Cos` (every GPR and FPR, FCC, `pc`) against

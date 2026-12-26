@@ -4845,7 +4845,7 @@ mod tests {
         store_v0!(t, a_wscript_man_create_mission);
         run(o, t, 0x0030_9568, SEEDS, &|c, r, _| {
             let (mem, mission) = (r.next_u32(), r.next_u32());
-            answers(c, &[mem as u64, mission as u64]);
+            answers(c, &[sx(mem), sx(mission)]);
             let (p1, p2, p3) = (r.next_u32(), r.next_u32(), r.next_u32());
             args(c, &[MAN, p1, p2, p3, pick(r, &[0, 1, 1, 0x40])]);
         });
@@ -5613,6 +5613,12 @@ mod tests {
         answers(c, &a);
     }
 
+    /// [`random_answers`] of callees that return a pointer or an `int`.
+    fn random_words(c: &mut Cpu, r: &mut Rng) {
+        let a: Vec<u64> = (0..8).map(|_| sx(r.next_u32())).collect();
+        answers(c, &a);
+    }
+
     /// Fill `n` words from `at` with random words.
     fn fill_random(c: &mut Cpu, r: &mut Rng, at: u32, n: u32) {
         for i in 0..n {
@@ -5681,7 +5687,7 @@ mod tests {
         store_v0!(t, a_wscript_man_get_collected_count);
         run(o, t, 0x0030_ba80, SEEDS, &|c, r, _| {
             let id = collect_fixture(c, r);
-            random_answers(c, r);
+            random_words(c, r);
             args(c, &[MAN, id]);
         });
     }
@@ -5781,7 +5787,7 @@ mod tests {
         run(o, t, 0x0030_c468, SEEDS, &|c, r, _| {
             let id = r.next_u32();
             put32(c, SET + CS_ID, id);
-            random_answers(c, r);
+            random_words(c, r);
             args(c, &[SET]);
         });
     }
@@ -6922,7 +6928,7 @@ mod tests {
         store_v0!(o, ssx3_ee::s10::f_003094c8__generated);
         store_v0!(t, a_wscript_man_create_process_2);
         run(o, t, 0x0030_94c8, SEEDS, &|c, r, _| {
-            random_answers(c, r);
+            random_words(c, r);
             let (section, data) = (r.next_u32(), r.next_u32());
             args(c, &[MAN, section, data, pick(r, &[0, 1, 1, 0x40])]);
         });

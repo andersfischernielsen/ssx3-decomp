@@ -3442,7 +3442,11 @@ mod tests {
             c.bus.write32(OUT, entry.offset);
             c.bus.write32(RESULT, entry.name);
         }
-        fakes::boundary_mapped(pointer, owned, 384, &big_fixture, map, &[]);
+        let fixture = |c: &mut Cpu, seed| {
+            fakes::may_not_return();
+            big_fixture(c, seed)
+        };
+        fakes::boundary_mapped(pointer, owned, 384, &fixture, map, &[]);
     }
 
     // strchr: every alignment of the string (16-byte aligned: the quad scan; 8-byte aligned:

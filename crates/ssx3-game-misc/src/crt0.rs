@@ -327,6 +327,8 @@ mod tests {
         c.bus.write32(GATE, MAGIC);
         c.hooks.syscall = fixture_syscall;
         c.pc = entry;
+        // It ends with a halt behind `exit`.
+        fakes::may_not_return();
 
         let argc = match seed % 6 {
             0 => 0,

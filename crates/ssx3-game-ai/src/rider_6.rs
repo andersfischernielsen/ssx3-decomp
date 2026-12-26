@@ -205,6 +205,7 @@ mod tests {
             new,
             600,
             &|c, seed| {
+                c.pc = 0x0011_e150;
                 let mut r = fakes::machine(c, seed, 0x5e07_0057_0000 ^ 0x11e150, 0);
                 elf_image(c);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);

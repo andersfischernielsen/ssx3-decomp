@@ -987,7 +987,7 @@ mod tests {
     const CFG_GET_ANS: u32 = CFG + 8;
     const CFG_FIND_UNWIND: u32 = CFG + 0x10;
     const CFG_GET_UNWIND: u32 = CFG + 0x14;
-    const UNWOUND_PC: u32 = 0x00de_ad00;
+    const UNWOUND_PC: u32 = 0xdead_ff00;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1396,6 +1396,7 @@ mod tests {
             a_irradiance_add_camera_relative_light,
             200,
             &|c, seed| {
+                c.pc = 0x0038_9cb8;
                 crate::difftest::elf_image(c);
                 let mut r = fakes::machine(c, seed, 0x0038_9cb8, 0);
                 fill(c, &mut r, crate::difftest::SP - 0x300, 0xc0);

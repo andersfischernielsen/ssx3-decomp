@@ -657,7 +657,7 @@ mod tests {
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_5`).
     const GATE: u32 = DATA + 0x38e0;
     const MAGIC: u32 = 0x5e25_001f;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     /// Private fixture window starts at `DATA + 0xe8_0000` (layout objects are placed at fixed
     /// offsets below it). The live deferred-draw ring (`DEFER_MAN`, 0x69cc8 bytes) is seeded at

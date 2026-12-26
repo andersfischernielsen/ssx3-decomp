@@ -1909,6 +1909,7 @@ mod tests {
     fn game_module_enter_unwinds() {
         fakes::in_child(module_path!(), "game_module_enter_unwinds", || {
             fakes::boundary_unwinding(old_enter, new_enter, 100, &|c, seed| {
+                c.pc = 0x0023_0050;
                 let mut r = fakes::machine(c, seed, 0x23_0050, 9);
                 no_callees();
                 const BASE: u32 = DATA + 0x4_0000;

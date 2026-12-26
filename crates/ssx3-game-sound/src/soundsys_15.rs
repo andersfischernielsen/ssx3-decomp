@@ -878,6 +878,7 @@ mod tests {
     #[test]
     fn ssx_audio_system_get_fade_mask_boundary() {
         run_leaf(old_fade_mask, new_fade_mask, &|c, r, seed| {
+            c.pc = 0x0028_4ba0;
             let quiet = match seed % 4 {
                 0 => 0u64,
                 1 => 1,

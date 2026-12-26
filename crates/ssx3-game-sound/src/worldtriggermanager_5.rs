@@ -667,6 +667,7 @@ mod tests {
             a_world_trigger_instance_update,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x002b_4c38;
                 let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
                 arm(c);

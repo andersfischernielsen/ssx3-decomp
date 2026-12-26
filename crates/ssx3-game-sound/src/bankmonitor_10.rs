@@ -1072,6 +1072,7 @@ mod tests {
             a_path_init
         );
         run_leaf(old_path_init, new_path_init, &|c, r, seed| {
+            c.pc = 0x003d_2290;
             put32(
                 c,
                 PATH_SELECTED_ID,
@@ -1155,6 +1156,7 @@ mod tests {
             a_path_find_map
         );
         run_leaf(old_path_find_map, new_path_find_map, &|c, r, seed| {
+            c.pc = 0x003d_4bb0;
             for i in 0..4u32 {
                 let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
                 fill(c, r, base, PATH_MAP_SIZE / 4);
@@ -1213,6 +1215,7 @@ mod tests {
             ssx3_ee::s14::f_003d4c40__generated,
             a_path_sort_maps,
             &|c, r, seed| {
+                c.pc = 0x003d_4c40;
                 for i in 0..4u32 {
                     let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
                     fill(c, r, base, PATH_MAP_SIZE / 4);
@@ -1262,6 +1265,7 @@ mod tests {
             old_path_count_tracks,
             new_path_count_tracks,
             &|c, r, seed| {
+                c.pc = 0x003d_5330;
                 for i in 0..4u32 {
                     let base = PATH_MAP_TABLE + i * PATH_MAP_SIZE;
                     fill(c, r, base, PATH_MAP_SIZE / 4);

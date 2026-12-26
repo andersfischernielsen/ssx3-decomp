@@ -470,6 +470,9 @@ mod tests {
     /// through `RESULT`/`RESULT_PC`. No branch is unreachable.
     #[test]
     fn wscript_man_focus_leave_boundary() {
-        fakes::boundary(old_body, new_body, 256, &|c, seed| fixture(c, seed));
+        fakes::boundary(old_body, new_body, 256, &|c, seed| {
+            c.pc = 0x0030_a460;
+            fixture(c, seed)
+        });
     }
 }

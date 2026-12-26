@@ -986,6 +986,7 @@ mod tests {
     #[test]
     fn script_obj_unregister_boundary() {
         fakes::boundary(old_unregister, new_unregister, 64, &|c, seed| {
+            c.pc = 0x0028_32d8;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0028_32d8, 0);
             c.g[RA][0] = sx_test(0x0040_0000u32.wrapping_add(8 * seed));
             arm(c);

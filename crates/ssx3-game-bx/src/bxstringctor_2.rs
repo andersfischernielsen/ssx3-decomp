@@ -1586,6 +1586,7 @@ mod tests {
         c.g[V0][0] = sx(records.len() as u32);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
+        c.pc = crate::difftest::RA;
     }
 
     fn drop_query_events(_: &mut Cpu, r: &[u64; 7]) -> fakes::Map {

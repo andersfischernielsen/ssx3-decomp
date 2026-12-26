@@ -785,7 +785,7 @@ mod tests {
     const RESULT: u32 = F;
     const CTRL_CALLS: u32 = F + 0x10;
     const CTRL_UNWIND: u32 = F + 0x14;
-    const UNWIND_PC: u32 = 0x00de_ad00;
+    const UNWIND_PC: u32 = 0xdead_ff00;
 
     /// The real live DeferMan allocation (`render.md`); its key words sit at `+0x69cc0/+0x69cc4`.
     const LIVE_DEFER: u32 = 0x0080_95f0;

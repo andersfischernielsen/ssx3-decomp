@@ -445,6 +445,7 @@ mod tests {
             a_ssx_audio_restart_race_music,
             64,
             &|c, seed| {
+                c.pc = 0x0028_fae0;
                 let mut r = mach(c, seed);
                 restart_scene(c, &mut r);
                 let mode = seed % 8;
@@ -519,6 +520,7 @@ mod tests {
             store_v0(c);
         }
         fakes::boundary(old, new, 64, &|c, seed| {
+            c.pc = 0x002b_9f08;
             let mut r = mach(c, seed);
             put64(c, RESULT, 0);
             for i in 0..NANS {
@@ -569,6 +571,7 @@ mod tests {
             new,
             48,
             &|c, seed| {
+                c.pc = 0x002b_9f88;
                 let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
                 put64(c, RESULT, 0);
                 put32(c, SELF + MAN_BANKS, TABLE);

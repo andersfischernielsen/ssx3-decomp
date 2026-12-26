@@ -1353,6 +1353,7 @@ mod tests {
     }
 
     fn setup(c: &mut Cpu, seed: u32) {
+        c.pc = ENTRY;
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
         c.bus.write32(GATE, MAGIC);
         arm(c);

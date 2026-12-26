@@ -1324,6 +1324,7 @@ mod tests {
     #[test]
     fn music_player_set_song_field50_boundary() {
         run_leaf(old_set_field50, new_set_field50, &|c, r, seed| {
+            c.pc = 0x002b_46d0;
             let this = DATA + 0x20000;
             let song = DATA + 0x20800;
             fill(c, r, this, 0x420 / 4);
@@ -1349,6 +1350,7 @@ mod tests {
     #[test]
     fn music_player_are_loops_active_boundary() {
         run_leaf(old_are_loops_active, new_are_loops_active, &|c, r, seed| {
+            c.pc = 0x002b_46e8;
             let this = DATA + 0x20000;
             let stream = DATA + 0x20800;
             fill(c, r, this, 0x420 / 4);
@@ -1366,6 +1368,7 @@ mod tests {
     #[test]
     fn song_instance_get_duck_to_loops_boundary() {
         run_leaf(old_get_duck_le, new_get_duck_le, &|c, r, _| {
+            c.pc = 0x002b_4868;
             let inst = DATA + 0x20000;
             let owner = DATA + 0x20400;
             fill(c, r, owner, 0x100 / 4);
@@ -1381,6 +1384,7 @@ mod tests {
     #[test]
     fn song_instance_get_sed_value_boundary() {
         run_leaf(old_get_sed_le, new_get_sed_le, &|c, r, _| {
+            c.pc = 0x002b_48b8;
             let inst = DATA + 0x20000;
             let owner = DATA + 0x20400;
             fill(c, r, owner, 0x100 / 4);
@@ -1399,6 +1403,7 @@ mod tests {
     #[test]
     fn music_player_get_selected_song_sed_value_boundary() {
         run_leaf(old_get_selected_sed, new_get_selected_sed, &|c, r, _| {
+            c.pc = 0x002b_4908;
             let mp = DATA + 0x20000;
             let songs = DATA + 0x20800;
             fill(c, r, mp, 0x420 / 4);
@@ -1423,6 +1428,7 @@ mod tests {
             ssx3_ee::s08::f_002b49c0__generated,
             a_music_player_set_song_tag,
             &|c, r, seed| {
+                c.pc = 0x002b_49c0;
                 let this = DATA + 0x20000;
                 let song = DATA + 0x20800;
                 fill(c, r, this, 0x420 / 4);
@@ -1443,6 +1449,7 @@ mod tests {
     #[test]
     fn music_player_get_song_tag_boundary() {
         run_leaf(old_get_tag, new_get_tag, &|c, r, seed| {
+            c.pc = 0x002b_49e0;
             let this = DATA + 0x20000;
             let song = DATA + 0x20800;
             fill(c, r, this, 0x420 / 4);
@@ -1460,6 +1467,7 @@ mod tests {
             ssx3_ee::s08::f_002b4a08__generated,
             a_music_player_set_song_field5c,
             &|c, r, seed| {
+                c.pc = 0x002b_4a08;
                 let this = DATA + 0x20000;
                 let song = DATA + 0x20800;
                 fill(c, r, this, 0x420 / 4);
@@ -1479,6 +1487,7 @@ mod tests {
     #[test]
     fn music_player_is_current_song_enabled_boundary() {
         run_leaf(old_song_enabled, new_song_enabled, &|c, r, _| {
+            c.pc = 0x002b_4af0;
             let mp = DATA + 0x20000;
             fill(c, r, mp, 0x400 / 4);
             let bit = pick(r, &[0, 1, 7, 31, 63, 64, 0xffff_ffff, 0x8000_0000]);
@@ -1499,6 +1508,7 @@ mod tests {
             ssx3_ee::s08::f_002b9ce0__generated,
             a_bank_monitor_set_param_callback,
             &|c, r, seed| {
+                c.pc = 0x002b_9ce0;
                 let this = DATA + 0x20000;
                 fill(c, r, this, 0xc0 / 4);
                 let kind = [0u32, 1, 2, 3][seed as usize % 4];
@@ -1519,6 +1529,7 @@ mod tests {
     #[test]
     fn path_find_track_boundary() {
         run_leaf(old_find_track, new_find_track, &|c, r, seed| {
+            c.pc = 0x003d_5290;
             let low = if seed % 7 == 0 {
                 0
             } else if seed % 7 == 1 {

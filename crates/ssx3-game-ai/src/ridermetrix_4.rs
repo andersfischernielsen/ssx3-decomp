@@ -875,7 +875,7 @@ mod tests {
     const MGR2: u32 = DATA + 0x2_5100;
     const RIDER: u32 = DATA + 0x2_6000;
     /// Where a fake that unwinds leaves `pc` (not the return address).
-    const UNWOUND_PC: u32 = 0x0010_0100;
+    const UNWOUND_PC: u32 = 0xdead_ff00;
 
     const NFAKES: u32 = 27;
     const F_BE: u32 = 0;

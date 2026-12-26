@@ -144,6 +144,7 @@ mod tests {
             new_exit,
             32,
             &|c, seed| {
+                c.pc = 0x0015_3200;
                 let mut r = prepare(c, seed, 0x0015_3200);
                 singleton_fixture(c, &mut r, EXIT_OBJECTS, &EXIT_SINGLETONS, seed);
                 c.bus.write32(GATE, MAGIC);
@@ -172,6 +173,7 @@ mod tests {
             new_enter,
             32,
             &|c, seed| {
+                c.pc = 0x0015_3258;
                 let mut r = prepare(c, seed, 0x0015_3258);
                 singleton_fixture(c, &mut r, ENTER_OBJECTS, &ENTER_SINGLETONS, seed);
                 c.bus.write32(GATE, MAGIC);

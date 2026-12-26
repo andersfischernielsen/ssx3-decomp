@@ -1353,6 +1353,7 @@ mod tests {
         let old = ssx3_ee::s14::f_003d0b78__generated;
         let new = a_path_skip_cond_block;
         run_leaf(old, new, 120, &|c, r, seed| {
+            c.pc = 0x003d_0b78;
             let rec = FIX + 0x1000;
             fill(c, r, rec, 0x400 / 4);
             let mode = seed % 8;
@@ -1535,7 +1536,7 @@ mod tests {
             ssx3_ee::s14::f_003d1658__generated,
             a_path_debug_printf,
             40,
-            &|_c, _r, _seed| {},
+            &|c, _r, _seed| c.pc = 0x003d_1658,
         );
     }
 
@@ -1545,7 +1546,7 @@ mod tests {
             ssx3_ee::s14::f_003d1690__generated,
             a_path_debug_stub,
             40,
-            &|_c, _r, _seed| {},
+            &|c, _r, _seed| c.pc = 0x003d_1690,
         );
     }
 
@@ -1558,7 +1559,7 @@ mod tests {
             ssx3_ee::s14::f_003d16c8__generated,
             a_path_nop_stub,
             40,
-            &|_c, _r, _seed| {},
+            &|c, _r, _seed| c.pc = 0x003d_16c8,
         );
     }
 
@@ -1575,6 +1576,7 @@ mod tests {
     #[test]
     fn path_get_time_value_boundary() {
         run_leaf(old_get_time, new_get_time, 40, &|c, r, seed| {
+            c.pc = 0x003d_16d0;
             let at = 0x0044_f43c;
             let mut v = r.next_u32();
             if seed % 3 == 0 {
@@ -1725,6 +1727,7 @@ mod tests {
         let old = ssx3_ee::s14::f_003d21c0__generated;
         let new = a_path_set_event_mark_bit;
         run_leaf(old, new, 100, &|c, r, seed| {
+            c.pc = 0x003d_21c0;
             let ev = FIX + 0x2000;
             let map = FIX + 0x3000;
             let table = FIX + 0x3400;
@@ -1785,6 +1788,7 @@ mod tests {
         let old = ssx3_ee::s14::f_003d2218__generated;
         let new = a_path_clear_event_mark_bits;
         run_leaf(old, new, 100, &|c, r, seed| {
+            c.pc = 0x003d_2218;
             let map = FIX + 0x3000;
             let table = FIX + 0x4400;
             let base = FIX + 0x4000;

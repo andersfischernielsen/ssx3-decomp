@@ -1335,6 +1335,7 @@ mod tests {
             a_ssx_audio_system_play_rider_grunt,
             288,
             &|c, seed| {
+                c.pc = 0x0029_f660;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_f660, 0);
                 pgr_fixture(c, &mut r, seed);
             },
@@ -1358,6 +1359,7 @@ mod tests {
             a_ssxaudio_rider_say_2083,
             240,
             &|c, seed| {
+                c.pc = 0x0029_fcc8;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_fcc8, 0);
                 say_fixture(c, &mut r, seed);
             },

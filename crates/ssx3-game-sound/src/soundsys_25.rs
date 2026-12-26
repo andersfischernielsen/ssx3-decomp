@@ -1224,6 +1224,7 @@ mod tests {
             a_ssx_audio_system_pa_say_race_intro,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x002a_31c0;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_31c0, 0);
                 arm(c);
                 clear_cfg(c);
@@ -1276,6 +1277,7 @@ mod tests {
             a_ssx_audio_system_pa_say_20bb,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x002a_39e0;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_39e0, 0);
                 arm(c);
                 clear_cfg(c);
@@ -1322,6 +1324,7 @@ mod tests {
             a_ssx_audio_system_arcade_say_2145,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x002a_3eb8;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_3eb8, 0);
                 arm(c);
                 clear_cfg(c);
@@ -1372,6 +1375,7 @@ mod tests {
             a_ssx_audio_system_schedule_intro_music,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x002a_4a78;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_4a78, 0);
                 arm(c);
                 clear_cfg(c);
@@ -1444,6 +1448,7 @@ mod tests {
             new_add_sample_file,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x002a_4c28;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_4c28, 0);
                 arm(c);
                 clear_cfg(c);
@@ -1501,6 +1506,7 @@ mod tests {
             new_init_instance,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x002a_4d68;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_4d68, 0);
                 fill(c, &mut r, INIT_OBJ, 0x200 / 4);
                 c.g[A0][0] = sx(INIT_OBJ);
@@ -1523,6 +1529,7 @@ mod tests {
     fn crowd_audio_ctor_boundary() {
         const SEEDS: u32 = 48;
         fakes::boundary(old_ctor, new_ctor, SEEDS, &|c, seed| {
+            c.pc = 0x002a_69a0;
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x002a_69a0, 0);
             arm(c);
             clear_cfg(c);

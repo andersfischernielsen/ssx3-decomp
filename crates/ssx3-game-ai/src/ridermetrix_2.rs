@@ -982,7 +982,7 @@ mod tests {
     const VT: u32 = DATA + 0x2_7000;
     const SLOTS_N: u32 = 30;
     /// Where a fake that unwinds leaves `pc` (not the return address).
-    const UNWOUND_PC: u32 = 0x0010_0100;
+    const UNWOUND_PC: u32 = 0xdead_ff00;
 
     /// One scripted fake: the index into the tables, whether it writes an out-word through
     /// `a1`, and whether it answers in `f0` (else `v0`).

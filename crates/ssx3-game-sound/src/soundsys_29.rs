@@ -606,6 +606,7 @@ mod tests {
             a_ssx_audio_system_start_trick_meter_sound,
             32,
             &|c, seed| {
+                c.pc = 0x0029_b0e0;
                 let _ = base_state(c, seed, 0x0029_b0e0);
                 let m = seed % 8;
                 let (human, local, replay, previous): (u32, u32, u64, u32) = match m {
@@ -646,6 +647,7 @@ mod tests {
             a_ssx_audio_system_on_trick_landed,
             48,
             &|c, seed| {
+                c.pc = 0x0029_b430;
                 let _ = base_state(c, seed, 0x0029_b430);
                 let m = seed % 6;
                 let replay: u64 = match m {
@@ -711,6 +713,7 @@ mod tests {
             a_ssx_audio_system_play_anim_event_sound51,
             64,
             &|c, seed| {
+                c.pc = 0x0029_b968;
                 let _ = base_state(c, seed, 0x0029_b968);
                 let m = seed % 8;
                 let (human, local) = match m {

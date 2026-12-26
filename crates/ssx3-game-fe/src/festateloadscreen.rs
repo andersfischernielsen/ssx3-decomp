@@ -1388,6 +1388,8 @@ mod tests {
     fn setup(c: &mut Cpu, case: u32, entry: u32) {
         install();
         difftest::elf_image(c);
+        // The synthetic image has no method tables: a call through one halts.
+        fakes::may_not_return();
         c.g[GP][0] = u64::from(difftest::GAME_GP);
         c.g[SP][0] = u64::from(difftest::SP);
         c.g[RA][0] = u64::from(difftest::RA);

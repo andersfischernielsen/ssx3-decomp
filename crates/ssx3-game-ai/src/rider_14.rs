@@ -929,6 +929,7 @@ mod tests {
             new_orient,
             500,
             &|c, seed| {
+                c.pc = 0x0012_1aa0;
                 let mut r = fakes::machine(c, seed, 0x5e07_0043_0000 ^ 0x121aa0, 0);
                 elf_image(c);
                 arm(c);
@@ -1012,6 +1013,7 @@ mod tests {
             new_shadow,
             300,
             &|c, seed| {
+                c.pc = 0x0012_2898;
                 let mut r = fakes::machine(c, seed, 0x5e07_0043_0000 ^ 0x122898, 0);
                 elf_image(c);
                 arm(c);

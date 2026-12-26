@@ -968,6 +968,7 @@ mod tests {
             a_mat4_adjoint,
             96,
             &|c, seed| {
+                c.pc = 0x0031_b310;
                 let mut r = Rng(0x31b3_10 ^ seed as u64);
                 let _ = fakes::machine(c, seed, 0x0031_b310, 0);
                 for i in 0..16u32 {
@@ -1006,6 +1007,7 @@ mod tests {
             new_mat4_determinant,
             120,
             &|c, seed| {
+                c.pc = 0x0031_b178;
                 let mut r = Rng(0x31b1_7800 ^ seed as u64);
                 let _ = fakes::machine(c, seed, 0x0031_b178, 0);
                 for i in 0..16u32 {
@@ -1161,6 +1163,7 @@ mod tests {
             a_quat_rotate_towards,
             96,
             &|c, seed| {
+                c.pc = 0x0031_b9b0;
                 let mut r = fakes::machine(c, seed, 0x0031_b9b0, 0);
                 elf_image(c);
                 let one = 0x3f80_0000u32;
@@ -1228,6 +1231,7 @@ mod tests {
     #[test]
     fn quat_slerp_boundary() {
         fakes::boundary(old_quat_slerp, new_quat_slerp, 96, &|c, seed| {
+            c.pc = 0x0031_bcb0;
             let mut r = fakes::machine(c, seed, 0x0031_bcb0, 0);
             elf_image(c);
             let one = 0x3f80_0000u32;

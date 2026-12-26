@@ -575,6 +575,7 @@ mod tests {
             t,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0031_28e8;
                 let mut r = fakes::machine(c, seed, 0x4e38_4101 ^ 0x28e8, 0);
                 arm(c);
                 fill(c, &mut r, SELF, 0x20);
@@ -629,6 +630,7 @@ mod tests {
             a_anim_sequence_set_track_time,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0031_3cf0;
                 let mut r = fakes::machine(c, seed, 0x4e38_4101 ^ 0x3cf0, 0);
                 fill(c, &mut r, SEQ - 0x40, 0xa0);
                 let track = pick(&mut r, &[0, 1, 2, 3, u32::MAX]);
@@ -702,6 +704,7 @@ mod tests {
             a_irradiance_add_camera_relative_light,
             SEEDS,
             &|c, seed| {
+                c.pc = 0x0038_9cb8;
                 elf_image(c);
                 let mut r = fakes::machine(c, seed, 0x0038_9cb8, 0);
                 fill(c, &mut r, STACK - 0x300, 0xc0);

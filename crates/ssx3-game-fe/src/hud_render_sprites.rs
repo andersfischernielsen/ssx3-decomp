@@ -738,7 +738,12 @@ mod tests {
         fn typed(c: &mut Cpu) {
             let (_, part, _) = RUN.with(|a| a.get()).expect("test set up");
             let (mut r, it) = context_from_frame(c);
-            let _ = part(c, &mut r, &it).and_then(|()| after_arm(c, &mut r, &it));
+            if part(c, &mut r, &it)
+                .and_then(|()| after_arm(c, &mut r, &it))
+                .is_ok()
+            {
+                c.pc = difftest::RA;
+            }
         }
         fakes::boundary_mapped(
             old,

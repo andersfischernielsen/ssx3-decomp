@@ -440,7 +440,7 @@ mod tests {
     /// The award's jump table (read by the old body).
     const AWARD_TABLE: u32 = 0x0045_7870;
     /// Where a fake that unwinds leaves `pc` (not the return address).
-    const UNWOUND_PC: u32 = 0x0010_0100;
+    const UNWOUND_PC: u32 = 0xdead_ff00;
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
 

@@ -4234,6 +4234,9 @@ mod tests {
         let mut rng = fakes::machine(c, seed, 0x4e31_3504_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
         difftest::c_library(c);
+        difftest::put_c_str(c, 0x0046_5d60, "resultsItem0%d");
+        difftest::put_c_str(c, 0x0046_5d70, "pointsItem0%d");
+        difftest::put_c_str(c, 0x0046_5d80, "personaItem0%d");
         install_fakes();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

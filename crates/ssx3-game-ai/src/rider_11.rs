@@ -932,6 +932,7 @@ mod tests {
             slewed_new,
             500,
             &|c, seed| {
+                c.pc = 0x0012_11f8;
                 let mut r = machine(c, seed, 0x1211f8);
                 for i in 0..SLEW_COUNT {
                     let slot = RIDER + R_SLEW_FIRST + SLEW_STRIDE * i;
@@ -986,6 +987,7 @@ mod tests {
             heading_new,
             800,
             &|c, seed| {
+                c.pc = 0x0012_1950;
                 let mut r = machine(c, seed, 0x121950);
                 let ground = if seed % 5 == 0 {
                     0
@@ -1042,6 +1044,7 @@ mod tests {
             lod_new,
             800,
             &|c, seed| {
+                c.pc = 0x0012_1f30;
                 let mut r = machine(c, seed, 0x121f30);
                 c.bus.write32(GAME_GP - GP_DRAWER, DRAWER);
                 c.bus.write32(DRAWER + DRAWER_VT, WTAB);
@@ -1111,6 +1114,7 @@ mod tests {
             render_new,
             800,
             &|c, seed| {
+                c.pc = 0x0012_2448;
                 let mut r = machine(c, seed, 0x122448);
                 c.bus.write32(GAME_GP - GP_DRAWER, DRAWER);
                 c.bus.write32(GAME_GP - GP_WORLD, WORLD_OBJ);
@@ -1301,6 +1305,7 @@ mod tests {
             visibility_new,
             1200,
             &|c, seed| {
+                c.pc = 0x0012_2278;
                 let mut r = machine(c, seed, 0x122278);
                 use_vu0_routines(c);
                 c.bus.write32(GAME_GP - GP_DRAWER, DRAWER);
@@ -1406,6 +1411,7 @@ mod tests {
             marker_new,
             400,
             &|c, seed| {
+                c.pc = 0x0012_2c28;
                 let mut r = machine(c, seed, 0x122c28);
                 c.bus.write32(FX_MARKER, MARKER);
                 for i in 0..10u32 {
@@ -1446,6 +1452,7 @@ mod tests {
             spinning_new,
             400,
             &|c, seed| {
+                c.pc = 0x0012_2c98;
                 let mut r = machine(c, seed, 0x122c98);
                 let limit = 0x3f6c_d22cu32;
                 let x = match r.next_u32() % 9 {
@@ -1487,6 +1494,7 @@ mod tests {
             danger_new,
             600,
             &|c, seed| {
+                c.pc = 0x0012_2cf0;
                 let mut r = machine(c, seed, 0x122cf0);
                 c.bus.write32(GAME_GP - GP_WORLD, WORLD_OBJ);
                 c.bus.write32(WORLD_OBJ + WORLD_INSTANCES_MAN, MAN);

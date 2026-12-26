@@ -646,7 +646,10 @@ mod tests {
             old_dtor,
             new_dtor,
             96,
-            &|c, seed| dtor_setup(c, seed),
+            &|c, seed| {
+                c.pc = 0x002f_0820;
+                dtor_setup(c, seed)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -687,7 +690,10 @@ mod tests {
             old_static_init,
             new_static_init,
             96,
-            &|c, seed| static_init_setup(c, seed),
+            &|c, seed| {
+                c.pc = 0x002b_afb0;
+                static_init_setup(c, seed)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -715,7 +721,10 @@ mod tests {
             old_global_ctors,
             new_global_ctors,
             64,
-            &|c, seed| global_ctors_setup(c, seed),
+            &|c, seed| {
+                c.pc = 0x002b_b0e0;
+                global_ctors_setup(c, seed)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -828,7 +837,10 @@ mod tests {
             old_debug_draw,
             new_debug_draw,
             96,
-            &|c, seed| debug_draw_setup(c, seed),
+            &|c, seed| {
+                c.pc = 0x002b_b928;
+                debug_draw_setup(c, seed)
+            },
             debug_map,
             &[],
         );

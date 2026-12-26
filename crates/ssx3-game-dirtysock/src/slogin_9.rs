@@ -2225,7 +2225,10 @@ mod tests {
             old_cmd00,
             new_cmd00,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f87_f800, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_87f8;
+                mc_setup(c, seed, 0x3f87_f800, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -2246,7 +2249,10 @@ mod tests {
             old_cmd01,
             new_cmd01,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f88_0000, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_8800;
+                mc_setup(c, seed, 0x3f88_0000, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -2279,7 +2285,10 @@ mod tests {
             old_cmd02,
             new_cmd02,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f88_3800, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_8838;
+                mc_setup(c, seed, 0x3f88_3800, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -2313,7 +2322,10 @@ mod tests {
             old_cmd07,
             new_cmd07,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f88_8000, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_8880;
+                mc_setup(c, seed, 0x3f88_8000, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -2334,7 +2346,10 @@ mod tests {
             old_cmd08,
             new_cmd08,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f89_0800, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_8908;
+                mc_setup(c, seed, 0x3f89_0800, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -2355,7 +2370,10 @@ mod tests {
             old_cmd09,
             new_cmd09,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f89_6800, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_8968;
+                mc_setup(c, seed, 0x3f89_6800, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -2376,7 +2394,10 @@ mod tests {
             old_cmd1a,
             new_cmd1a,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f89_c800, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_89c8;
+                mc_setup(c, seed, 0x3f89_c800, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -2397,7 +2418,10 @@ mod tests {
             old_cmd05,
             new_cmd05,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f8a_0800, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_8a08;
+                mc_setup(c, seed, 0x3f8a_0800, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -2418,7 +2442,10 @@ mod tests {
             old_cmd06,
             new_cmd06,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f8a_5800, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_8a58;
+                mc_setup(c, seed, 0x3f8a_5800, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -2452,7 +2479,10 @@ mod tests {
             old_cmd13,
             new_cmd13,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f8a_c000, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_8ac0;
+                mc_setup(c, seed, 0x3f8a_c000, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );
@@ -2473,7 +2503,10 @@ mod tests {
             old_cmd12,
             new_cmd12,
             (PHASES.len() * RESULTS.len() * 2) as u32,
-            &|c, seed| mc_setup(c, seed, 0x3f8b_2800, &PHASES, &RESULTS),
+            &|c, seed| {
+                c.pc = 0x003f_8b28;
+                mc_setup(c, seed, 0x3f8b_2800, &PHASES, &RESULTS)
+            },
             fakes::kernel_map,
             &[],
         );

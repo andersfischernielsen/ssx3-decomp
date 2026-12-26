@@ -945,6 +945,7 @@ mod tests {
             new_slew,
             2400,
             &|c, seed| {
+                c.pc = 0x0011_3f88;
                 let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x113f88);
                 c.f[12] = fl(&mut r, 30);
                 c.f[13] = fl(&mut r, 30);
@@ -1003,6 +1004,7 @@ mod tests {
             new_boost,
             1200,
             &|c, seed| {
+                c.pc = 0x0011_4130;
                 let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x114130);
                 c.bus.write32(RIDER + R_PAD, CTRL);
                 let meter = match r.next_u32() % 6 {
@@ -1068,6 +1070,7 @@ mod tests {
             new_tweak,
             4000,
             &|c, seed| {
+                c.pc = 0x0011_63b0;
                 let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x1163b0);
                 c.bus.write32(RIDER + R_ANIM, CTRL);
                 let state_pick: &[u32] = if seed % 2 == 0 {
@@ -1140,6 +1143,7 @@ mod tests {
             new_begin,
             1600 + 300,
             &|c, seed| {
+                c.pc = 0x0012_0f20;
                 let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x120f20);
                 let gp = c.g[GP][0] as u32;
                 c.bus.write32(gp - GP_APP, APP);
@@ -1203,6 +1207,7 @@ mod tests {
             new_impacts,
             1600,
             &|c, seed| {
+                c.pc = 0x0012_10b0;
                 let mut r = setup_rider(c, seed, 0x5e07_0042_0000 ^ 0x1210b0);
                 c.bus.write32(RIDER + R_PAD, OWNER);
                 c.bus.write32(RIDER + AIR, AIRP);

@@ -2660,6 +2660,7 @@ pub(crate) mod tests {
                 }
             });
             if done.is_ok() {
+                c.pc = difftest::RA;
                 store_context(c, r.panel_row as u32, r.recovered, r.banner as u32);
             }
         }

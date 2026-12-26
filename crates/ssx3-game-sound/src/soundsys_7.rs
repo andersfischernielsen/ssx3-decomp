@@ -1303,7 +1303,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{DATA, GAME_GP, Rng, vectors};
     use crate::sound_state::{CrowdInstance, adopt_stale, crowd_group_word};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -1920,7 +1920,10 @@ mod tests {
             old_instance_remove_source,
             a_crowd_audio_instance_remove_source,
             90,
-            &|c, r, seed| fix_instance_remove_source(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_62f0;
+                fix_instance_remove_source(c, r, seed)
+            },
         );
     }
 
@@ -1956,7 +1959,10 @@ mod tests {
             ssx3_ee::s08::f_002a6430__generated,
             a_crowd_audio_instance_remove_all_sources,
             12,
-            &|c, r, seed| fix_instance_remove_all(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_6430;
+                fix_instance_remove_all(c, r, seed)
+            },
         );
     }
 
@@ -1978,7 +1984,10 @@ mod tests {
             new_crowd_audio_instance_start_anticipate,
             8,
             fakes::kernel_map,
-            &|c, r, seed| fix_instance_start_anticipate(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_67f0;
+                fix_instance_start_anticipate(c, r, seed)
+            },
         );
     }
 
@@ -2008,7 +2017,10 @@ mod tests {
             ssx3_ee::s08::f_002a6808__generated,
             a_crowd_audio_instance_stop_anticipate,
             16,
-            &|c, r, seed| fix_instance_stop_anticipate(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_6808;
+                fix_instance_stop_anticipate(c, r, seed)
+            },
         );
     }
 
@@ -2045,7 +2057,10 @@ mod tests {
             ssx3_ee::s08::f_002a6848__generated,
             a_crowd_audio_instance_stop_sound,
             24,
-            &|c, r, seed| fix_instance_stop_sound(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_6848;
+                fix_instance_stop_sound(c, r, seed)
+            },
         );
     }
 
@@ -2086,9 +2101,10 @@ mod tests {
                     let bytes: Vec<u8> = (0..0x190).map(|i| c.bus.read8(THIS + i)).collect();
                     (c.pc == 0x0040_0000, bytes)
                 };
-                // A replay has no old body: the typed side alone, with its ownership check.
-                if crate::difftest::vectors::replay() {
-                    run(typed);
+                // A replay has no old body: the typed side's result against the recorded one.
+                if vectors::replay() {
+                    vectors::note_debug(&run(typed));
+                    vectors::check_outcome(seed, &vectors::Digest::default());
                     continue;
                 }
                 assert_eq!(run(typed), run(old), "seed {seed}");
@@ -2136,7 +2152,10 @@ mod tests {
             ssx3_ee::s08::f_002a6f38__generated,
             a_crowd_audio_unload,
             12,
-            &|c, r, seed| fix_crowd_unload(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_6f38;
+                fix_crowd_unload(c, r, seed)
+            },
         );
     }
 
@@ -2161,7 +2180,10 @@ mod tests {
             a_crowd_audio_decode_source_handle,
             8,
             fakes::kernel_map,
-            &|c, r, seed| fix_decode_source_handle(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_72c0;
+                fix_decode_source_handle(c, r, seed)
+            },
         );
     }
 
@@ -2195,7 +2217,10 @@ mod tests {
             a_crowd_audio_remove_source,
             16,
             map_drop_decode,
-            &|c, r, seed| fix_crowd_remove_source(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_72d8;
+                fix_crowd_remove_source(c, r, seed)
+            },
         );
     }
 
@@ -2230,7 +2255,10 @@ mod tests {
             a_crowd_audio_set_source_param,
             16,
             map_drop_decode,
-            &|c, r, seed| fix_crowd_set_source_param(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_7340;
+                fix_crowd_set_source_param(c, r, seed)
+            },
         );
     }
 
@@ -2263,7 +2291,10 @@ mod tests {
             ssx3_ee::s08::f_002a73a8__generated,
             a_crowd_audio_play_trick,
             16,
-            &|c, r, seed| fix_crowd_play(c, r, seed, true),
+            &|c, r, seed| {
+                c.pc = 0x002a_73a8;
+                fix_crowd_play(c, r, seed, true)
+            },
         );
     }
 
@@ -2274,7 +2305,10 @@ mod tests {
             ssx3_ee::s08::f_002a73d8__generated,
             a_crowd_audio_play_fall,
             16,
-            &|c, r, seed| fix_crowd_play(c, r, seed, true),
+            &|c, r, seed| {
+                c.pc = 0x002a_73d8;
+                fix_crowd_play(c, r, seed, true)
+            },
         );
     }
 
@@ -2285,7 +2319,10 @@ mod tests {
             ssx3_ee::s08::f_002a7438__generated,
             a_crowd_audio_stop_anticipate,
             16,
-            &|c, r, seed| fix_crowd_play(c, r, seed, false),
+            &|c, r, seed| {
+                c.pc = 0x002a_7438;
+                fix_crowd_play(c, r, seed, false)
+            },
         );
     }
 
@@ -2335,7 +2372,10 @@ mod tests {
             ssx3_ee::s08::f_002a7468__generated,
             a_crowd_audio_push_play_params,
             8,
-            &|c, r, seed| fix_push_play_params(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_7468;
+                fix_push_play_params(c, r, seed)
+            },
         );
     }
 
@@ -2366,7 +2406,10 @@ mod tests {
             new_ini_parser_get_char,
             8,
             fakes::kernel_map,
-            &|c, r, seed| fix_ini_get_char(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_78e0;
+                fix_ini_get_char(c, r, seed)
+            },
         );
     }
 
@@ -2397,7 +2440,10 @@ mod tests {
             old_ini_parser_skip_comment,
             new_ini_parser_skip_comment,
             20,
-            &|c, r, seed| fix_ini_skip_comment(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_79c8;
+                fix_ini_skip_comment(c, r, seed)
+            },
         );
     }
 
@@ -2419,7 +2465,10 @@ mod tests {
             ssx3_ee::s08::f_002a7a20__generated,
             a_ini_parser_skip_section_headers,
             16,
-            &|c, r, seed| fix_ini_skip_section_headers(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_7a20;
+                fix_ini_skip_section_headers(c, r, seed)
+            },
         );
     }
 
@@ -2447,7 +2496,10 @@ mod tests {
             old_ini_parser_skip_to_eol,
             new_ini_parser_skip_to_eol,
             24,
-            &|c, r, seed| fix_ini_skip_to_eol(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_7a90;
+                fix_ini_skip_to_eol(c, r, seed)
+            },
         );
     }
 
@@ -2589,7 +2641,10 @@ mod tests {
             ssx3_ee::s08::f_002a7cf0__generated,
             a_ini_parser_read_quoted_string,
             16,
-            &|c, r, seed| fix_ini_read_quoted(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_7cf0;
+                fix_ini_read_quoted(c, r, seed)
+            },
         );
     }
 
@@ -2619,7 +2674,10 @@ mod tests {
             old_ini_parser_get_float,
             new_ini_parser_get_float,
             24,
-            &|c, r, seed| fix_ini_get_float(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_8070;
+                fix_ini_get_float(c, r, seed)
+            },
         );
     }
 
@@ -2649,7 +2707,10 @@ mod tests {
             old_ini_parser_get_int,
             new_ini_parser_get_int,
             24,
-            &|c, r, seed| fix_ini_get_int(c, r, seed),
+            &|c, r, seed| {
+                c.pc = 0x002a_80d8;
+                fix_ini_get_int(c, r, seed)
+            },
         );
     }
     // --- Owned IniParser value. ----------------------------------------------------------------

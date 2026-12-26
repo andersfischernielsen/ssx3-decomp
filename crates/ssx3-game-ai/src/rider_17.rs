@@ -1088,6 +1088,7 @@ mod tests {
             new_handplant,
             1500,
             &|c, seed| {
+                c.pc = 0x0010_7578;
                 let mut r = machine(c, seed, 0x5e07_0046_0000 ^ 0x107578);
                 fill_floats(c, &mut r, ME, 0x1000);
                 fill_floats(c, &mut r, HANDLER, 0x1000);
@@ -1169,6 +1170,7 @@ mod tests {
             new_collision,
             2400,
             &|c, seed| {
+                c.pc = 0x0010_7e70;
                 let mut r = machine(c, seed, 0x5e07_0046_0000 ^ 0x107e70);
                 fill_floats(c, &mut r, ME, 0x1000);
                 fill_floats(c, &mut r, OTHER, 0x1000);
@@ -1280,6 +1282,7 @@ mod tests {
             new_bump,
             2400,
             &|c, seed| {
+                c.pc = 0x0010_8388;
                 let mut r = machine(c, seed, 0x5e07_0046_0000 ^ 0x108388);
                 fill_floats(c, &mut r, ME, 0x1000);
                 fill_floats(c, &mut r, HANDLER, 0x1000);

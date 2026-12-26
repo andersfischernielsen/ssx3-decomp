@@ -52,8 +52,50 @@ pub fn install_ports() {
     DONE.call_once(|| {
         if let Some(install) = PORTS.get() {
             install();
+            if !vectors::replay() {
+                keep_removed_services();
+            }
         }
     });
+}
+
+/// The kernel's alarm, thread and semaphore calls (the `libkernel` stubs), which the game no
+/// longer has: their ports halt.
+const REMOVED_SERVICES: [std::ops::Range<u32>; 3] = [
+    0x0042_3b20..0x0042_3b40,
+    0x0042_3b80..0x0042_3d80,
+    0x0042_3da0..0x0042_3e00,
+];
+
+static REMOVED_SERVICE_PORTS: std::sync::OnceLock<std::collections::BTreeMap<u32, GuestFn>> =
+    std::sync::OnceLock::new();
+
+thread_local! {
+    /// The function under test runs its generated body.
+    static GENERATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Let the old body under test make its [`REMOVED_SERVICES`] calls (`reference_syscall` or the
+/// fakes answer them) instead of halting in their ports at the first one.
+fn keep_removed_services() {
+    fn service(c: &mut Cpu) {
+        let pc = c.pc;
+        if GENERATED.get() {
+            ssx3_ee::generated_body(pc).expect("a kernel stub")(c)
+        } else {
+            REMOVED_SERVICE_PORTS.get().expect("installed")[&pc](c)
+        }
+    }
+    let ports = REMOVED_SERVICES
+        .into_iter()
+        .flatten()
+        .step_by(4)
+        .filter_map(|pc| Some((pc, ssx3_ee::get_override(pc)?)))
+        .collect();
+    let ports = REMOVED_SERVICE_PORTS.get_or_init(|| ports);
+    for &pc in ports.keys() {
+        ssx3_ee::set_override(pc, service);
+    }
 }
 
 /// The bits of a host float a fixture computed, with every NaN as one pattern: which NaN an
@@ -283,7 +325,17 @@ pub struct Report {
 /// Call a generated function, entering at its start unless `c.pc` is
 /// already an entry inside it (the unwind form dispatches on `pc`).
 pub fn run_generated(c: &mut Cpu, f: GuestFn) {
+    let outer = GENERATED.replace(true);
     f(c);
+    GENERATED.set(outer);
+}
+
+/// Run the old body `f` with the halting ports of the kernel services the game no longer has:
+/// for a port that still makes such a call and halts there.
+pub fn halting_at_services(c: &mut Cpu, f: GuestFn) {
+    let outer = GENERATED.replace(false);
+    f(c);
+    GENERATED.set(outer);
 }
 
 /// Call a generated function at the `pc` its caller set (no entry lookup).
@@ -323,7 +375,7 @@ pub fn compare_with(
     fixture_in_ram(&b);
     let args = [a.g[4][0], a.g[5][0], a.g[6][0], a.g[7][0]];
     ssx3_ee_rt::prof::trace::start();
-    generated(&mut a);
+    run_generated(&mut a, generated);
     a.flush_objects();
     let mut calls_a = ssx3_ee_rt::prof::trace::take();
     ssx3_ee_rt::prof::trace::start();
@@ -866,6 +918,32 @@ pub fn load_words(c: &mut Cpu) {
     }
 }
 
+/// Write a jump table indexed by character, `count` words from the character `first` on: `arms`
+/// lists the characters of each arm, the others go to `other`. The real tables are over
+/// [`elf_image`] only with the oracle, so that without this a replay halts at the first jump.
+pub fn put_char_table(
+    c: &mut Cpu,
+    at: u32,
+    first: u8,
+    count: u32,
+    arms: &[(&[u8], u32)],
+    other: u32,
+) {
+    for i in 0..count {
+        let ch = first + i as u8;
+        let arm = arms.iter().find(|(chars, _)| chars.contains(&ch));
+        c.bus
+            .write32(at + 4 * i, arm.map_or(other, |&(_, arm)| arm));
+    }
+}
+
+/// Write a string and its zero byte: a name or a format a test's function reads from the image.
+pub fn put_c_str(c: &mut Cpu, at: u32, text: &str) {
+    for (i, b) in text.bytes().chain([0]).enumerate() {
+        c.bus.write8(at + i as u32, b);
+    }
+}
+
 /// The game's loaded image: the span of the executable's one load segment (its file bytes,
 /// from 0x100000; `bss` follows and stays zero).
 pub const IMAGE: (usize, usize) = (0x0010_0000, 0x003a_4bf4);
@@ -1063,6 +1141,12 @@ fn jump_tables() -> Vec<(u32, u32)> {
             jump_table_like(w).then_some((vaddr + 4 * i as u32, w))
         })
         .collect()
+}
+
+/// Whether `pc` is in the game's code, whatever function table a fixture has registered.
+pub(crate) fn in_game_code(pc: u32) -> bool {
+    let code = &ssx3_ee::FUNCTIONS;
+    (code[0].start..code[code.len() - 1].end).contains(&pc)
 }
 
 /// A word that could be a switch jump-table entry: an aligned address inside a function but
@@ -1450,6 +1534,7 @@ mod tests {
 
     fn compare(new: fn(&mut Cpu)) {
         let setup = |c: &mut Cpu, _| {
+            c.pc = 0x0010_0008;
             rider(c);
             hold_live::<Rider>(c, RIDER);
         };

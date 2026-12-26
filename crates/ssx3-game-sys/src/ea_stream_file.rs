@@ -1017,7 +1017,10 @@ mod tests {
             }
             put32(c, RESULT, result.code as u32);
         }
-        calls(0x003d_f9d8, pointer, owned, 4 * 5 * 3, &get_result_fix);
+        calls(0x003d_f9d8, pointer, owned, 4 * 5 * 3, &|c, r, seed| {
+            fakes::may_not_return();
+            get_result_fix(c, r, seed)
+        });
     }
 
     // --- Stream files. -------------------------------------------------------------------------

@@ -318,6 +318,18 @@ mod tests {
         c.pc = entry;
         c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
         c.bus.write32(GATE, MAGIC);
+        // `PAGE_T4`'s and `PAGE_T8`'s tables of 32 block numbers: permutations, as in the game (any
+        // other number halts).
+        for (table, step) in [
+            (0x0044_bfe0, 5),
+            (0x0044_c060, 13),
+            (0x0044_c0e0, 21),
+            (0x0044_c160, 29),
+        ] {
+            for i in 0..32 {
+                c.bus.write32(table + 4 * i, (i * step + seed) % 32);
+            }
+        }
         fill(c, &mut r, SRC, 0x2_0000 / 4);
         fill(c, &mut r, DST, 0x1_8000 / 4);
         let (w, h) = SIZES[(seed % 12) as usize];
