@@ -13,6 +13,9 @@
 //! * The device opens its default config; the ring's layout is placed on
 //!   its speakers by their order ([`order`], [`route`]).
 //! * `SSX3_WAV=path.wav` records everything the game mixes.
+//! * The speaker menu's "Headphones" ([`ssx3_core::speakers`]): the game's
+//!   5.1 frames are rendered binaurally to stereo ([`binaural`]) before the
+//!   ring and the WAV capture see them.
 //! * [`suspend`] / [`resume`]: the front end's pause and audio interruptions.
 //!
 //! The game does not run in lock step with the sound card: the ring holds
@@ -20,9 +23,13 @@
 //! empty the device plays silence. Without an audio device the ring is
 //! simply not created.
 
+pub mod binaural;
 mod device;
+pub mod hrir;
 pub mod layout;
 pub mod order;
+#[cfg(target_os = "macos")]
+mod spatial_macos;
 mod wav;
 
 use std::collections::VecDeque;
@@ -293,6 +300,11 @@ pub struct Sink {
     /// The front end drains the ring ([`Output::Pull`]).
     pulled: bool,
     wav: Option<wav::Wav>,
+    /// "Headphones": the renderer of the 5.1 frames, from the first 5.1
+    /// block under that choice to the first block without it.
+    binaural: Option<binaural::Binaural>,
+    /// The renderer's stereo frames of the last block.
+    stereo: Vec<i16>,
 }
 
 impl Sink {
@@ -321,6 +333,8 @@ impl Sink {
             pulled: ring.is_some() && (out == Output::Pull || cfg!(target_arch = "wasm32")),
             ring,
             wav,
+            binaural: None,
+            stereo: Vec::new(),
         }
     }
 
@@ -330,8 +344,29 @@ impl Sink {
     }
 
     /// Interleaved frames in `layout`. A layout other than the ring's
-    /// empties the ring, which then carries the new one.
+    /// empties the ring, which then carries the new one. 5.1 frames under
+    /// "Headphones" go on as their binaural stereo rendering; a block in
+    /// another layout or under another choice drops the renderer, so it
+    /// starts from silence again.
     pub fn push_frames(&mut self, layout: SpeakerLayout, s: &[i16]) {
+        if layout != SpeakerLayout::Surround51
+            || ssx3_core::speakers::surround() != ssx3_core::speakers::Surround::Headphones
+        {
+            self.binaural = None;
+            self.push_out(layout, s);
+            return;
+        }
+        let mut stereo = std::mem::take(&mut self.stereo);
+        stereo.clear();
+        self.binaural
+            .get_or_insert_with(binaural::Binaural::new)
+            .render(s, &mut stereo);
+        self.push_out(SpeakerLayout::Stereo, &stereo);
+        self.stereo = stereo;
+    }
+
+    /// [`Sink::push_frames`] after the rendering.
+    fn push_out(&mut self, layout: SpeakerLayout, s: &[i16]) {
         if let Some(w) = self.wav.as_mut() {
             w.push(layout, s);
         }
@@ -410,6 +445,52 @@ mod tests {
         q.push(SpeakerLayout::Surround51, &vec![0; RING_FRAMES * 6]);
         q.push(SpeakerLayout::Surround51, &[0; 6]);
         assert_eq!(q.frames(), RING_FRAMES);
+    }
+
+    #[test]
+    fn headphones_render_surround51_as_stereo() {
+        use ssx3_core::speakers::{Surround, store};
+        // The only test that changes the process-wide choice; it pushes into
+        // its own ring.
+        let ring = new_ring();
+        let mut sink = Sink {
+            ring: Some(ring.clone()),
+            pulled: false,
+            wav: None,
+            binaural: None,
+            stereo: Vec::new(),
+        };
+        let centre: Vec<i16> = (0..64)
+            .flat_map(|i| [0, 0, (i * 300) as i16, 0, 0, 0])
+            .collect();
+        store(Surround::FivePointOne);
+        sink.push_frames(SpeakerLayout::Surround51, &centre);
+        assert_eq!(lock(&ring).layout(), SpeakerLayout::Surround51);
+        assert!(sink.binaural.is_none());
+        store(Surround::Headphones);
+        sink.push_frames(SpeakerLayout::Surround51, &centre[..32 * 6]);
+        sink.push_frames(SpeakerLayout::Surround51, &centre[32 * 6..]);
+        let mut want = Vec::new();
+        binaural::Binaural::new().render(&centre, &mut want);
+        {
+            let mut q = lock(&ring);
+            assert_eq!((q.layout(), q.frames()), (SpeakerLayout::Stereo, 64));
+            let got: Vec<i16> = q.samples.drain(..).collect();
+            assert_eq!(got, want);
+            assert!(got.chunks_exact(2).all(|f| f[0] == f[1]) && got.iter().any(|&v| v != 0));
+        }
+        // Stereo blocks pass and drop the renderer; quad is not rendered.
+        sink.push(&[1, 2]);
+        assert!(sink.binaural.is_none());
+        sink.push_frames(SpeakerLayout::Quad, &[1, 2, 3, 4]);
+        assert_eq!(lock(&ring).layout(), SpeakerLayout::Quad);
+        // The renderer starts from silence again.
+        sink.push_frames(SpeakerLayout::Surround51, &centre);
+        let got: Vec<i16> = lock(&ring).samples.drain(..).collect();
+        assert_eq!(got, want);
+        store(Surround::Quad);
+        sink.push_frames(SpeakerLayout::Surround51, &centre);
+        assert_eq!(lock(&ring).layout(), SpeakerLayout::Surround51);
     }
 
     #[test]

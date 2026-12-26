@@ -93,9 +93,9 @@ Replace hardware models with host implementations at the game's own interfaces, 
   `ssx3-snd`). The game's DTS speaker mode plays as discrete quad PCM on
   a surround device and folds to stereo elsewhere (`ssx3-audio`, issue
   #347); its S/PDIF and DTS encoder path is not rebuilt. The speaker menu
-  also offers 5.1 (the library's DTS 5.1 setup: five speakers and the LFE).
-  Next: "Headphones" (a binaural render) and "Native Surround" (the OS's
-  spatial audio), then the browser's multichannel output.
+  also offers 5.1 (the library's DTS 5.1 setup: five speakers and the LFE),
+  Headphones (a binaural render of it) and Native Surround (the OS's spatial
+  audio). Next: the browser's multichannel output.
 - ✅ Movies → native MPEG-2 decoder (`ssx3-mpeg`).
 - 🟡 Rendering → the game's draw functions record typed draws, drawn with
   wgpu; higher resolutions, widescreen (`native-rendering.md`: N1, N2 done,
