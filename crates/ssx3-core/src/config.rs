@@ -19,12 +19,37 @@ use std::sync::{OnceLock, RwLock};
 pub type Provider = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 static PROVIDER: OnceLock<Provider> = OnceLock::new();
+static WRITER: OnceLock<Writer> = OnceLock::new();
+
+/// A front end's way to keep a setting the game itself chooses (an in-game
+/// option the memory card has no room for): the key and its new value, empty
+/// for the default.
+pub type Writer = Box<dyn Fn(&str, &str) + Send + Sync>;
 static DEFAULTS: RwLock<Vec<(String, String)>> = RwLock::new(Vec::new());
 
 /// Install the front end's settings, once per process (`ssx3_engine::Engine::boot`
 /// does it with its `Settings`). A second call returns the rejected provider.
 pub fn set_provider(p: Provider) -> Result<(), Provider> {
     PROVIDER.set(p)
+}
+
+/// Install the front end's writer, once per process (`ssx3_engine::Engine::boot`
+/// does it with its `Settings`). A second call returns the rejected writer.
+pub fn set_writer(w: Writer) -> Result<(), Writer> {
+    WRITER.set(w)
+}
+
+/// Whether a writer is installed: whether the game's own choices can be kept.
+pub fn has_writer() -> bool {
+    WRITER.get().is_some()
+}
+
+/// Keep `value` for `key` in the front end's settings (empty: back to the
+/// default). Without a writer (tests, tools) nothing is kept.
+pub fn store(key: &str, value: &str) {
+    if let Some(w) = WRITER.get() {
+        w(key, value);
+    }
 }
 
 /// Whether a provider is installed.

@@ -2151,16 +2151,28 @@ dependencies = [
  "libc",
  "log",
  "pollster",
+ "ssx3-audio",
  "ssx3-core",
  "ssx3-ee-rt",
  "ssx3-engine",
  "ssx3-game",
  "ssx3-gfx",
- "ssx3-iop",
  "ssx3-ps2",
  "wgpu",
  "windows-sys 0.101.0",
  "winit",
+]
+
+[[package]]
+name = "ssx3-audio"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "objc2-audio-toolbox",
+ "objc2-core-audio",
+ "objc2-core-audio-types",
+ "ssx3-core",
+ "windows",
 ]
 
 [[package]]
@@ -2186,6 +2198,7 @@ version = "0.1.0"
 name = "ssx3-engine"
 version = "0.1.0"
 dependencies = [
+ "ssx3-audio",
  "ssx3-core",
  "ssx3-ee",
  "ssx3-ee-rt",
@@ -2725,7 +2738,7 @@ dependencies = [
 name = "ssx3-iop"
 version = "0.1.0"
 dependencies = [
- "cpal",
+ "ssx3-audio",
  "ssx3-core",
 ]
 
@@ -2770,6 +2783,7 @@ name = "ssx3-ps2"
 version = "0.1.0"
 dependencies = [
  "pollster",
+ "ssx3-audio",
  "ssx3-core",
  "ssx3-ee-rt",
  "ssx3-iop",
@@ -2810,6 +2824,7 @@ dependencies = [
 name = "ssx3-snd"
 version = "0.1.0"
 dependencies = [
+ "ssx3-audio",
  "ssx3-iop",
 ]
 
