@@ -1,8 +1,9 @@
 //! `wpigd` (world painter), native (cluster n26, list `list-n26-worldpainter-wpigd-1`):
 //! the world-painter instance-data constructors, the weather state save and the weather blend.
 //!
-//! The instance-data records and their `gp`-relative float literals stay in guest RAM at their
-//! real addresses and layouts, written through the named offsets below. Calls into code that is
+//! The instance-data records are typed objects (`ssx3_game_base::world_painter`): the
+//! constructors adopt their block, the blend reads and writes the weather kind's words. The
+//! vtable words and the `gp`-relative float literals stay guest words. Calls into code that is
 //! still register-level use `call_full` by address with whole 64-bit argument lanes. Floats in
 //! the blend use [`FpuF32`] in the old FPU operation order.
 //!
@@ -16,62 +17,32 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world_painter::{
+    WpAmbience, WpCamera, WpDanger, WpFog, WpKind, WpLightGlow, WpMix, WpMusicTrigger,
+    WpScreenTint, WpSkyBox, WpSpeech, WpSun, WpSurface, WpWeather, read_kind, with_kind,
+};
 
 type R<T> = Result<T, Unwound>;
 
 // --- Instance-data layout offsets and descriptors. -------------------------------------------
 
 const WPIGD_VTABLE: u32 = 0x04;
-const WPIGD_VALUE: u32 = 0x00;
 const F32_ONE: u32 = 0x3f80_0000;
 const F32_ZERO: u32 = 0x0000_0000;
 const F32_SIX: u32 = 0x40c0_0000;
 const F32_TEN: u32 = 0x4120_0000;
-const F32_NEG_ONE: u32 = 0xffff_ffff;
 
-const MUSIC_TRIGGER_DESC: u32 = 0x0048_5af8;
-const MUSIC_TRIGGER_SENTINELS: [u32; 4] = [0x08, 0x0c, 0x10, 0x14];
-
-const MIX_DESC: u32 = 0x0048_58c0;
-const AMBIENCE_DESC: u32 = 0x0048_5688;
-const SPEECH_DESC: u32 = 0x0048_5450;
-const SIMPLE_SENTINELS: [u32; 2] = [0x08, 0x0c];
-
-const CAMERA_DESC: u32 = 0x0048_5218;
-const CAMERA_REPEATED_A: u32 = 0x08;
-const CAMERA_REPEATED_B: u32 = 0x0c;
-
-const FOG_DESC: u32 = 0x0048_4fe0;
-const FOG_ZERO: u32 = 0x08;
-const FOG_FAR: u32 = 0x10;
-const FOG_RANGE: u32 = 0x18;
-const FOG_FALLOFF: u32 = 0x20;
-const FOG_RATIO_A: u32 = 0x28;
-const FOG_RATIO_B: u32 = 0x30;
-
-const LIGHT_GLOW_DESC: u32 = 0x0048_4da8;
 const LIGHT_GLOW_ONE: [u32; 10] = [0x08, 0x0c, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c];
 const LIGHT_GLOW_ZERO: [u32; 4] = [0x30, 0x34, 0x38, 0x3c];
 
-const SCREEN_TINT_DESC: u32 = 0x0048_4b70;
 const SCREEN_TINT_ONE: [u32; 6] = [0x08, 0x0c, 0x10, 0x14, 0x18, 0x1c];
 const SCREEN_TINT_ZERO: [u32; 6] = [0x20, 0x24, 0x28, 0x2c, 0x30, 0x34];
 
-const SKY_BOX_DESC: u32 = 0x0048_4938;
-const SKY_BOX_ZERO_A: u32 = 0x08;
-const SKY_BOX_ZERO_B: u32 = 0x0c;
-
-const SUN_DESC: u32 = 0x0048_4700;
 const SUN_ZERO_LOW: [u32; 4] = [0x08, 0x0c, 0x10, 0x14];
 const SUN_ONE_MID: [u32; 8] = [0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34];
 const SUN_ZERO_HIGH: [u32; 2] = [0x38, 0x3c];
 const SUN_ONE_HIGH: [u32; 4] = [0x40, 0x44, 0x48, 0x4c];
 
-const SURFACE_DESC: u32 = 0x0048_44c8;
-const SURFACE_ONE_A: u32 = 0x08;
-const SURFACE_ONE_B: u32 = 0x0c;
-
-const WEATHER_DESC: u32 = 0x0048_4058;
 const WEATHER_ZERO: [u32; 14] = [
     0x08, 0x0c, 0x18, 0x1c, 0x20, 0x24, 0x28, 0x2c, 0x48, 0x4c, 0x50, 0x54, 0x58, 0x5c,
 ];
@@ -82,12 +53,6 @@ const WEATHER_ONE: [u32; 18] = [
     0x98, 0x9c,
 ];
 const WEATHER_FOG: [u32; 2] = [0x80, 0x84];
-
-const DANGER_DESC: u32 = 0x0048_3e20;
-const DANGER_ZERO_A: u32 = 0x08;
-const DANGER_ZERO_B: u32 = 0x0c;
-const DANGER_ZERO_C: u32 = 0x10;
-const DANGER_ZERO_D: u32 = 0x14;
 
 // `gp`-relative literals (`lwc1 [gp - off]`).
 const GP_MUSIC_TRIGGER_VALUE: u32 = 0x42fc;
@@ -137,20 +102,9 @@ fn rd(c: &mut Cpu, at: u32) -> u32 {
 }
 
 #[inline]
-fn wr(c: &mut Cpu, at: u32, bits: u32) {
-    c.bus.write32(at, bits);
-}
-
-#[inline]
 fn gp_word(c: &mut Cpu, off: u32) -> u32 {
     let gp = c.g[GP][0] as u32;
     rd(c, gp.wrapping_sub(off))
-}
-
-/// Write one 32-bit value at `this + offset` and its pair target at `+4`.
-fn wr_pair(c: &mut Cpu, this: u32, offset: u32, bits: u32) {
-    wr(c, this.wrapping_add(offset), bits);
-    wr(c, this.wrapping_add(offset.wrapping_add(4)), bits);
 }
 
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -163,195 +117,187 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 // --- Instance-data constructors. ---------------------------------------------------------------
 
-/// `tWPIGD_MusicTrigger* tWPIGD_MusicTrigger_ctor(tWPIGD_MusicTrigger* self)` (0x2bc6f8):
-/// descriptor at `+4`, literal at `+0`, `-1` sentinels at `+8..+0x14`.
-pub fn twpigd_music_trigger_ctor(c: &mut Cpu, this_full: u64) -> u64 {
+/// Store the kind's vtable word (it stays a guest word), adopt the block as kind `K` and let `f`
+/// set its fields: the constructors write every word of the block, so none of the old bytes matter.
+fn construct<K: WpKind>(c: &mut Cpu, this_full: u64, f: impl FnOnce(&mut K)) -> u64 {
     let this = this_full as u32;
-    let value = gp_word(c, GP_MUSIC_TRIGGER_VALUE);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), MUSIC_TRIGGER_DESC);
-    wr(c, this.wrapping_add(WPIGD_VALUE), value);
-    for off in MUSIC_TRIGGER_SENTINELS {
-        wr(c, this.wrapping_add(off), F32_NEG_ONE);
-    }
+    c.sw(this.wrapping_add(WPIGD_VTABLE), K::VTABLE as u64);
+    f(c.object::<K>(this));
     this_full
 }
 
-fn simple_ctor(c: &mut Cpu, this_full: u64, desc: u32, gp_off: u32) -> u64 {
-    let this = this_full as u32;
-    let value = gp_word(c, gp_off);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), desc);
-    wr(c, this.wrapping_add(WPIGD_VALUE), value);
-    for off in SIMPLE_SENTINELS {
-        wr(c, this.wrapping_add(off), F32_NEG_ONE);
+/// Set the value words at `offsets` (all inside the kind's values) to `bits`.
+fn set_words<K: WpKind>(d: &mut K, offsets: &[u32], bits: u32) {
+    for &off in offsets {
+        let held = d.set_word(off, bits);
+        debug_assert!(held, "value word {off:#x}");
     }
-    this_full
+}
+
+/// `tWPIGD_MusicTrigger* tWPIGD_MusicTrigger_ctor(tWPIGD_MusicTrigger* self)` (0x2bc6f8):
+/// the literal at `+0`, `-1` sentinels at `+8..+0x14`.
+pub fn twpigd_music_trigger_ctor(c: &mut Cpu, this_full: u64) -> u64 {
+    let value = gp_word(c, GP_MUSIC_TRIGGER_VALUE);
+    construct(c, this_full, |d: &mut WpMusicTrigger| {
+        d.travel = FpuF32(value);
+        d.kind = -1;
+        d.last_kind = -1;
+        d.value = -1;
+        d.last_value = -1;
+    })
 }
 
 /// `tWPIGD_Mix* tWPIGD_Mix_ctor(tWPIGD_Mix* self)` (0x2bc728).
 pub fn twpigd_mix_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    simple_ctor(c, this_full, MIX_DESC, GP_MIX_VALUE)
+    let value = gp_word(c, GP_MIX_VALUE);
+    construct(c, this_full, |d: &mut WpMix| {
+        d.travel = FpuF32(value);
+        d.mix_preset = -1;
+        d.last_mix_preset = -1;
+    })
 }
 
 /// `tWPIGD_Ambience* tWPIGD_Ambience_ctor(tWPIGD_Ambience* self)` (0x2bc750).
 pub fn twpigd_ambience_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    simple_ctor(c, this_full, AMBIENCE_DESC, GP_AMBIENCE_VALUE)
+    let value = gp_word(c, GP_AMBIENCE_VALUE);
+    construct(c, this_full, |d: &mut WpAmbience| {
+        d.travel = FpuF32(value);
+        d.bank_id = -1;
+        d.last_bank_id = -1;
+    })
 }
 
 /// `tWPIGD_Speech* tWPIGD_Speech_ctor(tWPIGD_Speech* self)` (0x2bc778).
 pub fn twpigd_speech_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    simple_ctor(c, this_full, SPEECH_DESC, GP_SPEECH_VALUE)
+    let value = gp_word(c, GP_SPEECH_VALUE);
+    construct(c, this_full, |d: &mut WpSpeech| {
+        d.travel = FpuF32(value);
+        d.speech_id = -1;
+        d.last_speech_id = -1;
+    })
 }
 
-/// `tWPIGD_Camera* tWPIGD_Camera_ctor(tWPIGD_Camera* self)` (0x2bc7a0): descriptor at `+4`,
-/// the frame literal at `+8`/`+0xc`, the travel literal at `+0`.
+/// `tWPIGD_Camera* tWPIGD_Camera_ctor(tWPIGD_Camera* self)` (0x2bc7a0): the frame literal as
+/// the draw distance (and its last value), the travel literal at `+0`.
 pub fn twpigd_camera_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    let this = this_full as u32;
-    let frame = gp_word(c, GP_CAMERA_FRAME);
-    let travel = gp_word(c, GP_CAMERA_TRAVEL);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), CAMERA_DESC);
-    wr(c, this.wrapping_add(CAMERA_REPEATED_A), frame);
-    wr(c, this.wrapping_add(WPIGD_VALUE), travel);
-    wr(c, this.wrapping_add(CAMERA_REPEATED_B), frame);
-    this_full
+    let frame = FpuF32(gp_word(c, GP_CAMERA_FRAME));
+    let travel = FpuF32(gp_word(c, GP_CAMERA_TRAVEL));
+    construct(c, this_full, |d: &mut WpCamera| {
+        d.draw_distance = frame;
+        d.travel = travel;
+        d.last_draw_distance = frame;
+    })
 }
 
-/// `tWPIGD_Fog* tWPIGD_Fog_ctor(tWPIGD_Fog* self)` (0x2bc7c8): descriptor at `+4`, the zero
-/// pair at `+8`/`+0xc`, and five literal pairs from `+0x10`.
+/// `tWPIGD_Fog* tWPIGD_Fog_ctor(tWPIGD_Fog* self)` (0x2bc7c8): the zero density, and five
+/// literal pairs from `+0x10`.
 pub fn twpigd_fog_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    let this = this_full as u32;
-    let f5 = gp_word(c, GP_FOG_F5);
-    let f4 = gp_word(c, GP_FOG_F4);
-    let f3 = gp_word(c, GP_FOG_F3);
-    let f1 = gp_word(c, GP_FOG_F1);
-    let f2 = gp_word(c, GP_FOG_F2);
-    let f0 = gp_word(c, GP_FOG_F0);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), FOG_DESC);
-    wr(c, this.wrapping_add(WPIGD_VALUE), f0);
-    wr_pair(c, this, FOG_ZERO, F32_ZERO);
-    wr_pair(c, this, FOG_FAR, f5);
-    wr_pair(c, this, FOG_RANGE, f4);
-    wr_pair(c, this, FOG_FALLOFF, f3);
-    wr_pair(c, this, FOG_RATIO_A, f1);
-    wr_pair(c, this, FOG_RATIO_B, f2);
-    this_full
+    let f5 = FpuF32(gp_word(c, GP_FOG_F5));
+    let f4 = FpuF32(gp_word(c, GP_FOG_F4));
+    let f3 = FpuF32(gp_word(c, GP_FOG_F3));
+    let f1 = FpuF32(gp_word(c, GP_FOG_F1));
+    let f2 = FpuF32(gp_word(c, GP_FOG_F2));
+    let f0 = FpuF32(gp_word(c, GP_FOG_F0));
+    construct(c, this_full, |d: &mut WpFog| {
+        d.travel = f0;
+        d.density = FpuF32::ZERO;
+        d.last_density = FpuF32::ZERO;
+        d.near = f5;
+        d.last_near = f5;
+        d.far = f4;
+        d.last_far = f4;
+        d.colour_r = f3;
+        d.last_colour_r = f3;
+        d.colour_g = f1;
+        d.last_colour_g = f1;
+        d.colour_b = f2;
+        d.last_colour_b = f2;
+    })
 }
 
 /// `tWPIGD_LightGlow* tWPIGD_LightGlow_ctor(tWPIGD_LightGlow* self)` (0x2bc830):
-/// descriptor at `+4`, literal at `+0`, ten `1.0`s from `+8`, four zeros from `+0x30`.
+/// literal at `+0`, ten `1.0`s from `+8`, four zeros from `+0x30`.
 pub fn twpigd_light_glow_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    let this = this_full as u32;
     let value = gp_word(c, GP_LIGHT_GLOW_VALUE);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), LIGHT_GLOW_DESC);
-    wr(c, this.wrapping_add(WPIGD_VALUE), value);
-    for off in LIGHT_GLOW_ONE {
-        wr(c, this.wrapping_add(off), F32_ONE);
-    }
-    for off in LIGHT_GLOW_ZERO {
-        wr(c, this.wrapping_add(off), F32_ZERO);
-    }
-    this_full
+    construct(c, this_full, |d: &mut WpLightGlow| {
+        d.travel = FpuF32(value);
+        set_words(d, &LIGHT_GLOW_ONE, F32_ONE);
+        set_words(d, &LIGHT_GLOW_ZERO, F32_ZERO);
+    })
 }
 
 /// `tWPIGD_ScreenTint* tWPIGD_ScreenTint_ctor(tWPIGD_ScreenTint* self)` (0x2bc890):
-/// descriptor at `+4`, literal at `+0`, six `1.0`s from `+8`, six zeros from `+0x20`.
+/// literal at `+0`, six `1.0`s from `+8`, six zeros from `+0x20`.
 pub fn twpigd_screen_tint_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    let this = this_full as u32;
     let value = gp_word(c, GP_SCREEN_TINT_VALUE);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), SCREEN_TINT_DESC);
-    wr(c, this.wrapping_add(WPIGD_VALUE), value);
-    for off in SCREEN_TINT_ONE {
-        wr(c, this.wrapping_add(off), F32_ONE);
-    }
-    for off in SCREEN_TINT_ZERO {
-        wr(c, this.wrapping_add(off), F32_ZERO);
-    }
-    this_full
+    construct(c, this_full, |d: &mut WpScreenTint| {
+        d.travel = FpuF32(value);
+        set_words(d, &SCREEN_TINT_ONE, F32_ONE);
+        set_words(d, &SCREEN_TINT_ZERO, F32_ZERO);
+    })
 }
 
-/// `tWPIGD_SkyBox* tWPIGD_SkyBox_ctor(tWPIGD_SkyBox* self)` (0x2bc8e8): descriptor at `+4`,
-/// literal at `+0`, zeros at `+8`/`+0xc`.
+/// `tWPIGD_SkyBox* tWPIGD_SkyBox_ctor(tWPIGD_SkyBox* self)` (0x2bc8e8): literal at `+0`,
+/// a zero rotation.
 pub fn twpigd_sky_box_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    let this = this_full as u32;
     let value = gp_word(c, GP_SKY_BOX_VALUE);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), SKY_BOX_DESC);
-    wr(c, this.wrapping_add(SKY_BOX_ZERO_A), F32_ZERO);
-    wr(c, this.wrapping_add(WPIGD_VALUE), value);
-    wr(c, this.wrapping_add(SKY_BOX_ZERO_B), F32_ZERO);
-    this_full
+    construct(c, this_full, |d: &mut WpSkyBox| {
+        d.rotation = FpuF32::ZERO;
+        d.travel = FpuF32(value);
+        d.last_rotation = FpuF32::ZERO;
+    })
 }
 
-/// `tWPIGD_Sun* tWPIGD_Sun_ctor(tWPIGD_Sun* self)` (0x2bc910): descriptor at `+4`, literal
-/// at `+0`, zeros at `+8..+0x14` and `+0x38`/`+0x3c`, ones at `+0x18..+0x34` and `+0x40..+0x4c`.
+/// `tWPIGD_Sun* tWPIGD_Sun_ctor(tWPIGD_Sun* self)` (0x2bc910): literal at `+0`, zeros at
+/// `+8..+0x14` and `+0x38`/`+0x3c`, ones at `+0x18..+0x34` and `+0x40..+0x4c`.
 pub fn twpigd_sun_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    let this = this_full as u32;
     let value = gp_word(c, GP_SUN_VALUE);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), SUN_DESC);
-    wr(c, this.wrapping_add(WPIGD_VALUE), value);
-    for off in SUN_ZERO_LOW {
-        wr(c, this.wrapping_add(off), F32_ZERO);
-    }
-    for off in SUN_ONE_MID {
-        wr(c, this.wrapping_add(off), F32_ONE);
-    }
-    for off in SUN_ZERO_HIGH {
-        wr(c, this.wrapping_add(off), F32_ZERO);
-    }
-    for off in SUN_ONE_HIGH {
-        wr(c, this.wrapping_add(off), F32_ONE);
-    }
-    this_full
+    construct(c, this_full, |d: &mut WpSun| {
+        d.travel = FpuF32(value);
+        set_words(d, &SUN_ZERO_LOW, F32_ZERO);
+        set_words(d, &SUN_ONE_MID, F32_ONE);
+        set_words(d, &SUN_ZERO_HIGH, F32_ZERO);
+        set_words(d, &SUN_ONE_HIGH, F32_ONE);
+    })
 }
 
-/// `tWPIGD_Surface* tWPIGD_Surface_ctor(tWPIGD_Surface* self)` (0x2bc980): descriptor at `+4`,
-/// literal at `+0`, ones at `+8`/`+0xc`.
+/// `tWPIGD_Surface* tWPIGD_Surface_ctor(tWPIGD_Surface* self)` (0x2bc980): literal at `+0`,
+/// a sparkle density of `1.0`.
 pub fn twpigd_surface_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    let this = this_full as u32;
     let value = gp_word(c, GP_SURFACE_VALUE);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), SURFACE_DESC);
-    wr(c, this.wrapping_add(SURFACE_ONE_A), F32_ONE);
-    wr(c, this.wrapping_add(WPIGD_VALUE), value);
-    wr(c, this.wrapping_add(SURFACE_ONE_B), F32_ONE);
-    this_full
+    construct(c, this_full, |d: &mut WpSurface| {
+        d.snow_sparkle_density = FpuF32::ONE;
+        d.travel = FpuF32(value);
+        d.last_snow_sparkle_density = FpuF32::ONE;
+    })
 }
 
-/// `tWPIGD_Weather* tWPIGD_Weather_ctor(tWPIGD_Weather* self)` (0x2bcaf8): descriptor at `+4`
-/// and nineteen pairs from `+0` with literals, `0`, `6`, `10`, `1` and the fog literal.
+/// `tWPIGD_Weather* tWPIGD_Weather_ctor(tWPIGD_Weather* self)` (0x2bcaf8): the value literal at
+/// `+0` and nineteen pairs from `+8` with `0`, `6`, `10`, `1` and the fog literal.
 pub fn twpigd_weather_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    let this = this_full as u32;
     let fog = gp_word(c, GP_WEATHER_FOG);
     let value = gp_word(c, GP_WEATHER_VALUE);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), WEATHER_DESC);
-    wr(c, this.wrapping_add(WPIGD_VALUE), value);
-    for off in WEATHER_SIX {
-        wr(c, this.wrapping_add(off), F32_SIX);
-    }
-    for off in WEATHER_TEN {
-        wr(c, this.wrapping_add(off), F32_TEN);
-    }
-    for off in WEATHER_ZERO {
-        wr(c, this.wrapping_add(off), F32_ZERO);
-    }
-    for off in WEATHER_ONE {
-        wr(c, this.wrapping_add(off), F32_ONE);
-    }
-    for off in WEATHER_FOG {
-        wr(c, this.wrapping_add(off), fog);
-    }
-    this_full
+    construct(c, this_full, |d: &mut WpWeather| {
+        d.travel = FpuF32(value);
+        set_words(d, &WEATHER_SIX, F32_SIX);
+        set_words(d, &WEATHER_TEN, F32_TEN);
+        set_words(d, &WEATHER_ZERO, F32_ZERO);
+        set_words(d, &WEATHER_ONE, F32_ONE);
+        set_words(d, &WEATHER_FOG, fog);
+    })
 }
 
-/// `tWPIGD_Danger* tWPIGD_Danger_ctor(tWPIGD_Danger* self)` (0x2bcbd0): descriptor at `+4`,
-/// literal at `+0`, zeros at `+8..+0x14`.
+/// `tWPIGD_Danger* tWPIGD_Danger_ctor(tWPIGD_Danger* self)` (0x2bcbd0): literal at `+0`,
+/// a zero level and a zero point rate.
 pub fn twpigd_danger_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    let this = this_full as u32;
     let value = gp_word(c, GP_DANGER_VALUE);
-    wr(c, this.wrapping_add(WPIGD_VTABLE), DANGER_DESC);
-    wr(c, this.wrapping_add(WPIGD_VALUE), value);
-    wr(c, this.wrapping_add(DANGER_ZERO_A), F32_ZERO);
-    wr(c, this.wrapping_add(DANGER_ZERO_B), F32_ZERO);
-    wr(c, this.wrapping_add(DANGER_ZERO_C), F32_ZERO);
-    wr(c, this.wrapping_add(DANGER_ZERO_D), F32_ZERO);
-    this_full
+    construct(c, this_full, |d: &mut WpDanger| {
+        d.travel = FpuF32(value);
+        d.level = 0;
+        d.last_level = 0;
+        d.point_rate = FpuF32::ZERO;
+        d.last_point_rate = FpuF32::ZERO;
+    })
 }
 
 // --- Weather_SaveState (0x2bfeb0). -------------------------------------------------------------
@@ -375,12 +321,24 @@ pub fn weather_save_state(c: &mut Cpu, self_full: u64, owner_full: u64) -> R<()>
         } else {
             self_full
         };
-        call_full(c, target, [a0, a1, SAVE_READ_SIZE as u64, 0, 0, 0, 0, 0])?;
+        // The stream copies the four bytes at `a1` out of the guest block.
+        c.peek_span(a1 as u32, SAVE_READ_SIZE, |c| {
+            call_full(c, target, [a0, a1, SAVE_READ_SIZE as u64, 0, 0, 0, 0, 0])
+        })?;
     }
     Ok(())
 }
 
 // --- Weather_Blend (0x2bd698). -----------------------------------------------------------------
+
+/// Set the value word at `offset` of the weather data at `this`: one typed access per store, as
+/// the old body stored (the target keys are guest bytes read between the stores).
+fn set_weather_word(c: &mut Cpu, this: u32, offset: u32, bits: u32) {
+    with_kind::<WpWeather, _>(c, this, |d| {
+        let held = d.set_word(offset, bits);
+        debug_assert!(held, "weather word {offset:#x}");
+    });
+}
 
 /// One compiled scheduling group of the weather blend: the first pair goes through the
 /// accumulator, the next `count - 1` old currents are loaded up front and scaled by `1 - w`,
@@ -397,38 +355,39 @@ fn blend_group(
     count: u32,
     _tail: bool,
 ) {
-    let cur_at = |i: u32| {
-        this.wrapping_add(WEATHER_PAIRS)
-            .wrapping_add(WEATHER_PAIR_STRIDE.wrapping_mul(i))
-    };
+    let cur_off = |i: u32| WEATHER_PAIRS + WEATHER_PAIR_STRIDE * i;
     let key_at = |i: u32| {
         key.wrapping_add(WEATHER_KEY_VALUES)
             .wrapping_add(WEATHER_KEY_STRIDE.wrapping_mul(i))
     };
 
     let first_key = FpuF32(rd(c, key_at(first)));
-    let first_cur = FpuF32(rd(c, cur_at(first)));
+    let curs = read_kind::<WpWeather, _>(c, this, |d| {
+        std::array::from_fn::<FpuF32, 7, _>(|j| {
+            d.word(cur_off(first + j as u32))
+                .map_or(FpuF32::ZERO, FpuF32)
+        })
+    });
     let scaled_first_key = w * first_key;
-    let scaled_first_cur = inv * first_cur;
+    let scaled_first_cur = inv * curs[0];
 
     let mut old = [FpuF32::ZERO; 7];
     for j in 1..count {
-        let cur = FpuF32(rd(c, cur_at(first + j)));
-        old[j as usize] = inv * cur;
+        old[j as usize] = inv * curs[j as usize];
     }
 
     let new_first = scaled_first_key + scaled_first_cur;
-    wr(c, cur_at(first), new_first.0);
+    set_weather_word(c, this, cur_off(first), new_first.0);
     let first_target = rd(c, key_at(first));
-    wr(c, cur_at(first).wrapping_add(4), first_target);
+    set_weather_word(c, this, cur_off(first) + 4, first_target);
 
     for j in 1..count {
         let i = first + j;
         let k = FpuF32(rd(c, key_at(i)));
         let new = w * k + old[j as usize];
-        wr(c, cur_at(i), new.0);
+        set_weather_word(c, this, cur_off(i), new.0);
         let target = rd(c, key_at(i));
-        wr(c, cur_at(i).wrapping_add(4), target);
+        set_weather_word(c, this, cur_off(i) + 4, target);
     }
 }
 
@@ -603,6 +562,16 @@ mod tests {
         put32(c, GAME_GP.wrapping_sub(off), r.next_u32());
     }
 
+    /// Half of the seeds: a typed object of kind `K` lives at `at` before the call, and its
+    /// block then holds other words (the typed side has to read the object, not a stale block;
+    /// the old side is run on released objects).
+    fn live<K: WpKind>(c: &mut Cpu, r: &mut Rng, at: u32, seed: u32) {
+        if seed % 2 == 1 {
+            c.object::<K>(at);
+            fill(c, r, at, K::BYTES / 4);
+        }
+    }
+
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
         c.bus.write32(GATE, MAGIC);
@@ -647,6 +616,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c6f8);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpMusicTrigger>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_MUSIC_TRIGGER_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -679,6 +649,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c728);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpMix>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_MIX_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -711,6 +682,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c750);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpAmbience>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_AMBIENCE_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -743,6 +715,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c778);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpSpeech>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_SPEECH_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -775,6 +748,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c7a0);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpCamera>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_CAMERA_FRAME);
                 put_lit(c, &mut r, GP_CAMERA_TRAVEL);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -808,6 +782,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c7c8);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpFog>(c, &mut r, OBJ, seed);
                 for off in [
                     GP_FOG_F0, GP_FOG_F1, GP_FOG_F2, GP_FOG_F3, GP_FOG_F4, GP_FOG_F5,
                 ] {
@@ -844,6 +819,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c830);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpLightGlow>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_LIGHT_GLOW_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -876,6 +852,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c890);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpScreenTint>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_SCREEN_TINT_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -908,6 +885,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c8e8);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpSkyBox>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_SKY_BOX_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -940,6 +918,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c910);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpSun>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_SUN_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -972,6 +951,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_c980);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpSurface>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_SURFACE_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -1004,6 +984,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_caf8);
                 fill(c, &mut r, OBJ, 0x100 / 4);
+                live::<WpWeather>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_WEATHER_FOG);
                 put_lit(c, &mut r, GP_WEATHER_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
@@ -1037,6 +1018,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_cbd0);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                live::<WpDanger>(c, &mut r, OBJ, seed);
                 put_lit(c, &mut r, GP_DANGER_VALUE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -1071,6 +1053,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_feb0);
                 fill(c, &mut r, SELF, 0x100 / 4);
+                live::<WpWeather>(c, &mut r, SELF, seed / 2);
                 fill(c, &mut r, OWNER, 0x40 / 4);
                 fill(c, &mut r, VT, 0x40 / 4);
                 put32(c, OWNER.wrapping_add(SAVE_OWNER_VTABLE), VT);
@@ -1113,6 +1096,10 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002b_d698);
                 fill(c, &mut r, SELF, 0x200 / 4);
+                // A live object only where the keys do not alias it.
+                if matches!(seed % 4, 0 | 3) {
+                    live::<WpWeather>(c, &mut r, SELF, (seed / 8) % 2);
+                }
                 let target = match seed % 4 {
                     0 => TARGET,
                     1 => SELF,

@@ -1,11 +1,12 @@
 //! `worldpainterquery` (world painter), native (`docs/plans/single-loop.md`, cluster n26,
 //! list `list-n26-worldpainter-worldpainterquery-1`): the queued-query travel-distance reset.
 //!
-//! The query list head (`gp + 0x790`), each query's data pointer (`+0`) and next link (`+0x14`),
-//! the data's travel-distance word (`+0`) and the gp-relative `-99999.0f` reset literal
-//! (`gp - 0x428c`) stay in guest RAM at their real addresses and layouts, read and written
-//! through the named offsets below. The loop reads the literal once before walking the list and
-//! writes each destination word in place before loading the next link (alias order preserved).
+//! The query list head (`gp + 0x790`), each query's data pointer (`+0`) and next link (`+0x14`)
+//! and the gp-relative `-99999.0f` reset literal (`gp - 0x428c`) stay in guest RAM at their real
+//! addresses and layouts, read and written through the named offsets below. The data's
+//! travel-distance word is changed through the typed query data (`with_travel`). The loop reads
+//! the literal once before walking the list and writes each destination word before loading
+//! the next link (alias order preserved).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers, and the old cycle-driven event-delivery check at the loop back edge
@@ -13,9 +14,11 @@
 //! Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::ret;
+use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world_painter::with_travel;
 
 // --- Guest globals and field offsets. ----------------------------------------------------------
 
@@ -27,9 +30,6 @@ const GP_TRAVEL_RESET: u32 = 0x428c;
 /// `cWorldPainterQuery` fields: the in-game data pointer and the next-query link.
 const QUERY_DATA: u32 = 0x00;
 const QUERY_NEXT: u32 = 0x14;
-
-/// `tWPInGameData::m_wpTravelDistance` (the first word of the query's data).
-const DATA_TRAVEL_DISTANCE: u32 = 0x00;
 
 // --- WorldPainterQuery_ResetList (0x2c03a8). ---------------------------------------------------
 
@@ -48,8 +48,7 @@ pub fn world_painter_query_reset_list(c: &mut Cpu) -> Option<u64> {
     let mut last: u64;
     loop {
         let data = c.bus.read32(node.wrapping_add(QUERY_DATA));
-        c.bus
-            .write32(data.wrapping_add(DATA_TRAVEL_DISTANCE), reset);
+        with_travel(c, data, |t| *t = FpuF32(reset));
         last = sx(data);
         node = c.bus.read32(node.wrapping_add(QUERY_NEXT));
         if node == 0 {
@@ -85,6 +84,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world_painter::WpMix;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
     /// `worldpainterquery`).
@@ -123,6 +123,9 @@ mod tests {
     }
 
     fn old_world_painter_query_reset_list(c: &mut Cpu) {
+        for i in 0..8 {
+            c.release_object(DATA_OBJS + i * DATA_STRIDE);
+        }
         ssx3_ee::s08::f_002c03a8__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
@@ -136,7 +139,8 @@ mod tests {
 
     // Branches: empty list (head word zero: no literal load, no store, v0 left untouched),
     // one node (single store, next zero), two to five nodes (loop back edges, last link zero),
-    // reordered destination objects, and a final data pointer with the KSEG0 high bit set
+    // reordered destination objects, live destination objects with a stale block (odd groups
+    // of eight seeds), and a final data pointer with the KSEG0 high bit set
     // (sign-extended v0 leftover, address low word used for the store). Not reached: the old
     // cycle-driven event check at the loop back edge (the fixture never makes an event due).
 
@@ -168,6 +172,12 @@ mod tests {
                         data |= 0x8000_0000;
                     }
                     put32(c, node + QUERY_DATA, data);
+                    // Odd groups of seeds: the data is a live object whose block holds another
+                    // word.
+                    if (seed / 8) % 2 == 1 && data & 0x8000_0000 == 0 {
+                        c.object::<WpMix>(data);
+                        put32(c, data, r.next_u32());
+                    }
                     let next = if i + 1 == count {
                         0
                     } else {

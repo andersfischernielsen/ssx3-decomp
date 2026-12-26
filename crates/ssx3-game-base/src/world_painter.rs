@@ -25,6 +25,8 @@ pub trait WpKind: GuestObject {
     const VTABLE: u32;
     /// The region id (`tWorldPainterRegionType::m_id`, 0 MusicTrigger .. 13 Danger).
     const ID: u32;
+    /// The block's size in bytes.
+    const BYTES: u32;
     /// The distance travelled since the last region lookup.
     fn travel(&mut self) -> &mut FpuF32;
     /// The value word at `offset` (`0x08..SIZE`, word aligned), `None` outside the values.
@@ -82,6 +84,7 @@ macro_rules! wp_kinds {
         impl WpKind for $name {
             const VTABLE: u32 = $vt;
             const ID: u32 = $id;
+            const BYTES: u32 = $size;
             fn travel(&mut self) -> &mut FpuF32 {
                 &mut self.travel
             }
