@@ -3,7 +3,7 @@
 //! hash item removal, the spline modifier step and the multi/single spline replay-frame writers
 //! and reference increment.
 //!
-//! The spline modifier fields, the spatial-hash nodes/items and the stream vtables stay in guest
+//! The spatial-hash nodes/items and the stream vtables stay in guest
 //! RAM at their real layouts, reached through the named offsets below. Calls into code that is
 //! still register-level stay `call_full`/`call_at` calls by address with whole 64-bit argument
 //! lanes (same-unit recursive call included), so the call logs match the generated bodies'.
@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_intersect::object_call_helpers::PathFollower;
+use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
 
 type R<T> = Result<T, Unwound>;
 
@@ -81,9 +82,6 @@ const GP_END_MARGIN_STOP4: u32 = 0x2a54;
 
 // MultiSplineModifier fields.
 const MS_COUNT: u32 = 0x04;
-const MS_REFS: u32 = 0x34;
-const MS_OWNER: u32 = 0x40;
-const MS_SPLINES: u32 = 0x44;
 const MS_PATH: u32 = 0x48;
 const MULTI_SAVE_LOOP_HEAD: u32 = 0x0035_b618;
 const SPLINE_WORD: u32 = 0x78;
@@ -708,6 +706,7 @@ pub fn spline_modifier_update(c: &mut Cpu, this: u32) -> R<u64> {
 /// final `v0` (`count` when no loop runs, else 0).
 pub fn multi_spline_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
     let this = this_full as u32;
+    c.release_object(this);
     let stream = stream_full as u32;
 
     // s->Write(&self->count, 0x34)
@@ -750,15 +749,15 @@ pub fn multi_spline_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64)
     let vt = rd32(c, stream);
     let delta = c.lh(vt.wrapping_add(STREAM_WRITE_PTR_SLOT)) as u32;
     let target = rd32(c, vt.wrapping_add(STREAM_WRITE_PTR_SLOT + 4));
-    let owner = c.lw(this.wrapping_add(MS_OWNER));
+    let owner = sx(c.read_object(this, |m: &MultiSplineModifier| m.instance));
     let receiver = sx(stream.wrapping_add(delta));
     call_full(c, target, [receiver as u64, owner, 0, 0, 0, 0, 0, 0])?;
 
-    let count = c.lw(this.wrapping_add(MS_COUNT));
+    let count = sx(c.read_object(this, |m: &MultiSplineModifier| m.count) as u32);
     if (count as i64) <= 0 {
         return Ok(count);
     }
-    let mut splines = rd32(c, this.wrapping_add(MS_SPLINES));
+    let mut splines = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
     let mut i: u32 = 0;
     loop {
         let at = (i << 2).wrapping_add(splines);
@@ -782,11 +781,11 @@ pub fn multi_spline_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64)
                 0,
             ],
         )?;
-        let count = c.lw(this.wrapping_add(MS_COUNT));
+        let count = sx(c.read_object(this, |m: &MultiSplineModifier| m.count) as u32);
         if !((sx(i) as i64) < (count as i64)) {
             return Ok(0);
         }
-        splines = rd32(c, this.wrapping_add(MS_SPLINES));
+        splines = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
         if event_due(c) {
             deliver_event_here(c, MULTI_SAVE_LOOP_HEAD);
         }
@@ -841,10 +840,10 @@ pub fn spline_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<
 /// `int MultiSplineModifier_AddRef(MultiSplineModifier* m)` (0x35aad0): increment the reference
 /// count at `+0x34` and return the sign-extended new value.
 pub fn multi_spline_modifier_add_ref(c: &mut Cpu, this: u32) -> u64 {
-    let old = c.lw(this.wrapping_add(MS_REFS));
-    let next = sx((old as u32).wrapping_add(1));
-    c.sw(this.wrapping_add(MS_REFS), next);
-    next
+    c.with_view(this, |m: &mut MultiSplineModifier| {
+        m.focus_count = m.focus_count.wrapping_add(1);
+        sx(m.focus_count)
+    })
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -964,6 +963,10 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_intersect::object_call_helpers::make_follower_live;
+
+    const MS_REFS: u32 = 0x34;
+    const MS_OWNER: u32 = 0x40;
+    const MS_SPLINES: u32 = 0x44;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `splinemodifier_2`).
     const GATE: u32 = DATA + 0x2e50;
@@ -1467,7 +1470,7 @@ mod tests {
     #[test]
     fn multi_spline_modifier_save_boundary() {
         const ENTRY: u32 = 0x0035_b5a8;
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_multi_spline_modifier_save,
             new_multi_spline_modifier_save,
             96,
@@ -1516,10 +1519,18 @@ mod tests {
                 c.bus
                     .write32(VT_MSV + STREAM_WRITE_PTR_SLOT + 4, fakes::FAKE + 0x10);
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF_MSV as u64;
+                crate::difftest::adopt_stale::<MultiSplineModifier>(c, SELF_MSV);
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | STREAM_MSV as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },
+            |c, args| {
+                if args[2] as u32 == SELF_MSV + 4 {
+                    assert!(c.live_object::<MultiSplineModifier>(SELF_MSV).is_none());
+                }
+                fakes::Map::Keep
+            },
+            &[],
         );
     }
 
@@ -1595,6 +1606,7 @@ mod tests {
                 };
                 put32(c, SELF_ADD + MS_REFS, refs);
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF_ADD as u64;
+                crate::difftest::adopt_stale::<MultiSplineModifier>(c, SELF_ADD);
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);

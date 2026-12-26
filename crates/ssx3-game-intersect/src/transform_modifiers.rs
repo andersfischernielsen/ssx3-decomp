@@ -1,6 +1,4 @@
-//! The transform modifiers that place an object without a path, as typed state
-//! (`docs/plans/typed-state.md`): a fixed position, a node of another object, the pull of a magnet
-//! and the avalanche. A modifier block (`ModifierBlock::transform`) owns each alone.
+//! Object transforms owned by a modifier block (`ModifierBlock::transform`).
 //!
 //! Only the fields the modifiers work with are typed. Their vtable word, the bounding box and the
 //! matrix stay guest: the collision, culling, drawing and sound code get pointers to those.
@@ -90,6 +88,43 @@ ssx3_ee_rt::guest_struct! {
     partial: true
 }
 
+ssx3_ee_rt::guest_struct! {
+    /// Instances spaced along one path. Its debug colour is passed to the draw by address,
+    /// and the path follower at +0x48 has its own lifetime.
+    pub struct MultiSplineModifier: 0x48 {
+        0x04 => pub count: i32,
+        0x08 => pub mode: u32,
+        0x0c => pub spin: f32,
+        0x10 => pub distance: f32,
+        0x14 => pub speed: f32,
+        0x18 => pub radius: f32,
+        0x1c => pub draw_path: u32,
+        0x30 => pub dirty: u32,
+        0x34 => pub focus_count: u32,
+        0x38 => pub anim_mats: u32,
+        0x3c => pub nodes: u32,
+        0x40 => pub instance: u32,
+        0x44 => pub node_instances: u32,
+    }
+    partial: true
+}
+
+ssx3_ee_rt::guest_struct! {
+    /// The cached direction squares of a MultiNodes entry. Path evaluation writes the three
+    /// vectors before the box, and collision and drawing take the box by address.
+    pub struct NodeSquares: 0x08 {
+        0x00 => pub x: f32,
+        0x04 => pub y: f32,
+    }
+}
+
+impl NodeSquares {
+    /// After three path vectors and the two corners of the box.
+    pub fn of(node: u32) -> u32 {
+        node.wrapping_add(0x50)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,6 +151,8 @@ mod tests {
 
     #[test]
     fn each_part_stores_its_own_fields_only() {
+        MultiSplineModifier::check_layout();
+        stores_only::<MultiSplineModifier>(&[0x04..0x20, 0x30..0x48]);
         PositionModifier::check_layout();
         ParentPart::check_layout();
         MagnetModifier::check_layout();
@@ -124,6 +161,27 @@ mod tests {
         stores_only::<ParentPart>(&[0x00..0x04, 0x10..0x14]);
         stores_only::<MagnetModifier>(&[0x10..0x20, 0x40..0x58, 0xa0..0xa4]);
         stores_only::<AvaSplineModifier>(&[0x30..0x34, 0x80..0x84]);
+    }
+
+    #[test]
+    fn freeing_the_node_array_writes_back_both_entries() {
+        const STRIDE: u32 = 0x60;
+        NodeSquares::check_layout();
+        let mut c = Cpu::detached();
+        c.note_block(AT, STRIDE * 2);
+        for (node, x) in [(AT, 1.0), (AT + STRIDE, 4.0)] {
+            let squares = c.object::<NodeSquares>(NodeSquares::of(node));
+            squares.x = x;
+            squares.y = x + 1.0;
+            c.bus.write32(node + 0x4c, 0x1234);
+        }
+        c.free_block(AT);
+        for (node, x) in [(AT, 1.0f32), (AT + STRIDE, 4.0)] {
+            assert!(c.live_object::<NodeSquares>(node + 0x50).is_none());
+            assert_eq!(c.bus.read32(node + 0x4c), 0x1234);
+            assert_eq!(c.bus.read32(node + 0x50), x.to_bits());
+            assert_eq!(c.bus.read32(node + 0x54), (x + 1.0).to_bits());
+        }
     }
 
     /// The two parts of a parent modifier are live side by side: neither is loaded from the other's

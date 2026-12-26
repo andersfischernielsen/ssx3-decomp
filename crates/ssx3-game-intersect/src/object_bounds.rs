@@ -24,6 +24,7 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::mod_state::{block_of, transform_of};
+use crate::transform_modifiers::MultiSplineModifier;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -50,9 +51,7 @@ const MAGNET_BOUND_BOX: u32 = 0x20;
 const AVA_SPLINE_BOUND_BOX: u32 = 0x10;
 /// `cSplineModifier::BoundBox`.
 const SPLINE_BOUND_BOX: u32 = 0x10;
-/// `cMultiSplineModifier::Nodes`: the node array; the bounds are in its first element.
-const MULTI_SPLINE_NODES: u32 = 0x3c;
-/// `BoundBox` of that node.
+/// Offset of `BoundBox` in the first node of a multi-spline modifier.
 const MULTI_SPLINE_NODE_BOUND_BOX: u32 = 0x30;
 /// `cRollerModifier::BoundBox`.
 const ROLLER_BOUND_BOX: u32 = 0x220;
@@ -189,7 +188,7 @@ fn spline_modifier_get_transform_bounds(this: u32) -> u32 {
 
 /// `cMultiSplineModifier::GetTransformBounds()`: the `BoundBox` of its first node.
 fn multi_spline_modifier_get_transform_bounds(c: &mut Cpu, this: u32) -> u32 {
-    let nodes = c.lw(this.wrapping_add(MULTI_SPLINE_NODES)) as u32;
+    let nodes = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
     nodes.wrapping_add(MULTI_SPLINE_NODE_BOUND_BOX)
 }
 
@@ -374,6 +373,7 @@ mod tests {
     use crate::mod_state::{ModPart, ModifierBlock};
 
     /// The typed words as the guest lays them out.
+    const MULTI_SPLINE_NODES: u32 = 0x3c;
     const BLOCK_ROOT_TRANSFORM: u32 = 0x00;
     const MOVE_NODE_MODIFIER_BLOCK: u32 = 0x1c;
 
@@ -631,6 +631,9 @@ mod tests {
                     ],
                 );
                 put32(c, object + MULTI_SPLINE_NODES, nodes);
+                if reads {
+                    crate::difftest::adopt_stale::<MultiSplineModifier>(c, object);
+                }
                 let this = if reads { object } else { wild(seed, object) };
                 c.g[A0][0] = junk(&mut r, this);
             },

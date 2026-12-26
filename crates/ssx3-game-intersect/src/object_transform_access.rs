@@ -5,8 +5,7 @@
 //! matrix, and the three one-line modifier methods (`MagnetModifier::hasIntersect`,
 //! `RollerModifier::getRootTransform` and its per-instance twin).
 //!
-//! The objects, their v-tables and the matrix caches stay in guest RAM where the register-level
-//! code still reads them, through the named offsets below. Virtual methods are called through
+//! The v-tables and matrix caches stay in guest RAM. Virtual methods are called through
 //! their slots as the old bodies did (the slot's signed halfword `this` adjustment, the whole
 //! `v0` handed back where the body uses it) and every read that follows a call is a fresh read
 //! (a callee may change the modifier, the instance record, the node or a v-table).
@@ -35,6 +34,7 @@
 
 use crate::abi::{addu, arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
+use crate::transform_modifiers::MultiSplineModifier;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -57,12 +57,6 @@ const VT_UPDATE_MATRICES: u32 = 51 * 8;
 
 /// A modifier object starts with its v-table pointer.
 const OBJECT_VTABLE: u32 = 0x00;
-
-/// `cMultiSplineModifier`: the dirty word, the animation matrices and the owner's instance
-/// record.
-const MSM_DIRTY: u32 = 0x30;
-const MSM_ANIM_MATS: u32 = 0x38;
-const MSM_INSTANCE: u32 = 0x40;
 
 /// `tInstanceRecord`: the active node (an object with its v-table pointer at +0xc) and the
 /// record's own matrix.
@@ -143,11 +137,11 @@ fn active_node(c: &mut Cpu, record: u64) -> (u64, u64) {
 /// record the pointer to the record's own matrix (the record plus 0x10 from its low word).
 pub fn multi_spline_modifier_get_root_transform_for(c: &mut Cpu, this: u64, item: u64) -> R<u64> {
     let obj = this as u32;
-    if c.lw(obj.wrapping_add(MSM_DIRTY)) != 0 {
+    if sx(c.read_object(obj, |m: &MultiSplineModifier| m.dirty)) != 0 {
         let vtable = c.lw(obj.wrapping_add(OBJECT_VTABLE));
         call_virtual(c, vtable, VT_UPDATE_TRANSFORM, this, &[])?;
     }
-    if item != c.lw(obj.wrapping_add(MSM_INSTANCE)) {
+    if item != sx(c.read_object(obj, |m: &MultiSplineModifier| m.instance)) {
         return Ok(sx((item as u32).wrapping_add(INST_MATRIX)));
     }
     let (node, vtable) = active_node(c, item);
@@ -162,22 +156,22 @@ pub fn multi_spline_modifier_get_root_transform_for(c: &mut Cpu, this: u64, item
 /// record's matrix pointer and the whole word at +0x38) and the answer is that word, read again.
 pub fn multi_spline_modifier_get_anim_mats(c: &mut Cpu, this: u64, item: u64) -> R<u64> {
     let obj = this as u32;
-    let current = c.lw(obj.wrapping_add(MSM_INSTANCE));
+    let current = sx(c.read_object(obj, |m: &MultiSplineModifier| m.instance));
     if item == current {
         let (node, vtable) = active_node(c, item);
         if call_virtual(c, vtable, VT_HAS_ANIM_MATS, node, &[])? == 0 {
             return Ok(0);
         }
-        let current = c.lw(obj.wrapping_add(MSM_INSTANCE));
+        let current = sx(c.read_object(obj, |m: &MultiSplineModifier| m.instance));
         let (node, vtable) = active_node(c, current);
         return call_virtual(c, vtable, VT_GET_ANIM_MATS, node, &[]);
     }
     let node = c.lw((current as u32).wrapping_add(INST_NODE));
     let root = sx((item as u32).wrapping_add(INST_MATRIX));
-    let matrices = c.lw(obj.wrapping_add(MSM_ANIM_MATS));
+    let matrices = sx(c.read_object(obj, |m: &MultiSplineModifier| m.anim_mats));
     let vtable = c.lw((node as u32).wrapping_add(NODE_VTABLE));
     call_virtual(c, vtable, VT_SET_MATRIX, node, &[root, matrices])?;
-    Ok(c.lw(obj.wrapping_add(MSM_ANIM_MATS)))
+    Ok(sx(c.read_object(obj, |m: &MultiSplineModifier| m.anim_mats)))
 }
 
 // --- cFloatingNode and cAnimNode. --------------------------------------------------------------
@@ -313,6 +307,11 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
+
+    // Guest offsets used to build the oracle fixtures.
+    const MSM_DIRTY: u32 = 0x30;
+    const MSM_ANIM_MATS: u32 = 0x38;
+    const MSM_INSTANCE: u32 = 0x40;
 
     const SEEDS: u32 = 300;
     /// This list's gate word (the real bodies run when it is off) and magic.
@@ -457,7 +456,7 @@ mod tests {
         let write = MUTATION + 0x10 * id;
         let (to, with) = (c.bus.read32(write), c.bus.read32(write + 4));
         if to != 0 {
-            c.bus.write32(to, with);
+            crate::difftest::store32(c, to, with);
         }
         c.g[V0][0] = v;
         c.pc = if cnt == c.bus.read32(UNWIND_AT) {
@@ -691,6 +690,7 @@ mod tests {
                 _ => {}
             }
             msm_args(c, r, current);
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, MSM);
         });
     }
 
@@ -744,6 +744,7 @@ mod tests {
                 _ => {}
             }
             msm_args(c, r, current);
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, MSM);
         });
     }
 
