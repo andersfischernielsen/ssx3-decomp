@@ -17,11 +17,7 @@ use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked, ustr_sprintf_chec
 const STATE_VTABLE: u32 = 8;
 const STATE_ENGINE: u32 = 0x10;
 const STATE_SCREEN: u32 = 0x40;
-const VERIFY_CHANGED: u32 = 0x48;
-const VERIFY_COUNTDOWN: u32 = 0x4c;
 const WIDGET_NAME: u32 = 0x38;
-const GRAPHICS_VTABLE: u32 = 0x10d8;
-const SET_ENABLED: u32 = 0x40;
 const SET_VISIBLE: u32 = 0x48;
 const NEW_RACE_MODE: u32 = 0x0053_5c11;
 const SORT_VALUES: u32 = 0x0053_6640;
@@ -33,10 +29,7 @@ const GET_INTERFACE: u32 = 0x0014_dd58;
 const CREATE_SCREEN: u32 = 0x0039_7cc0;
 const PLAY_SCREEN: u32 = 0x0039_c870;
 const FIND_OBJECT: u32 = 0x0039_d860;
-const SET_STRING: u32 = 0x003a_0c50;
-const SET_TEXT_ID: u32 = 0x003a_1000;
 const STATE_DTOR: u32 = 0x0039_e390;
-const STATE_UPDATE: u32 = 0x0039_e510;
 const DELETE: u32 = 0x0031_7e50;
 const ALLOCATE: u32 = 0x0031_7d70;
 const MEM_CARD_CTOR: u32 = 0x0018_6a08;
@@ -92,10 +85,6 @@ fn transition_in(c: &mut Cpu, this: u64, progress_slot: u32) -> Result<u32, Unwo
         crate::ui_runtime_support::ui_text_set_wide_string(c, object, &text)?;
     }
     Ok(0)
-}
-
-pub fn hint_transition_in(c: &mut Cpu, this: u64, progress_slot: u32) -> Result<u32, Unwound> {
-    transition_in(c, this, progress_slot)
 }
 
 fn destroy_state(
@@ -856,50 +845,12 @@ pub fn setup_result_widget(c: &mut Cpu, _this: u64, widget: u64) -> Flow {
     Ok(())
 }
 
-fn verify_controls(c: &mut Cpu, this: u64) -> Flow {
-    let message = find(c, this, 0x004a_2ac0)?;
-    if message != 0 {
-        let changed = c.lb(field(this, VERIFY_CHANGED)) != 0;
-        let text = if changed { 0x0047_b930 } else { 0x0047_b8f8 };
-        bridge(c, SET_STRING, &[message, text])?;
-    }
-    let label = find(c, this, 0x004a_2ac8)?;
-    if label != 0 {
-        let id = bridge(c, HASH, &[0x0047_b968])?;
-        bridge(c, SET_TEXT_ID, &[label, id])?;
-    }
-    let button = find(c, this, 0x004a_2ad0)?;
-    if button != 0 {
-        widget_flag(c, button, SET_VISIBLE, 0)?;
-        // Reload the table: SetVisible can replace it.
-        widget_flag(c, button, SET_ENABLED, 1)?;
-    }
-    Ok(())
-}
-
 pub fn progressive_on_widget_notify(action: u64) -> u32 {
     if action == 6 { 0x101 } else { 0 }
 }
 
 pub fn progressive_dtor(c: &mut Cpu, this: u64, flags: u64, destructor_context: u64) -> Flow {
     destroy_state(c, this, flags, destructor_context, None)
-}
-
-pub fn progressive_update(c: &mut Cpu, this: u64, graphics_slot: u32) -> Flow {
-    let countdown = c.lw(field(this, VERIFY_COUNTDOWN)) as u32;
-    if countdown != 0 {
-        let next = countdown.wrapping_sub(1);
-        c.sw(field(this, VERIFY_COUNTDOWN), u64::from(next));
-        if next == 0 && c.lb(field(this, VERIFY_CHANGED)) == 0 {
-            c.sb(field(this, VERIFY_CHANGED), 1);
-            verify_controls(c, this)?;
-            let graphics = c.lw(graphics_slot);
-            let (receiver, target) = virtual_target(c, graphics, GRAPHICS_VTABLE, SET_ENABLED);
-            bridge(c, target, &[receiver, 0, graphics])?;
-        }
-    }
-    bridge(c, STATE_UPDATE, &[this])?;
-    Ok(())
 }
 
 pub fn progressive_on_widget_action(c: &mut Cpu, this: u64, item: u64, action: u64) -> Flow {
@@ -962,7 +913,6 @@ macro_rules! transition_adapter {
     };
 }
 
-transition_adapter!(hint_transition_in_a, hint_transition_in);
 transition_adapter!(load_transition_in_a, load_transition_in);
 transition_adapter!(lodge_transition_in_a, lodge_transition_in);
 
@@ -1035,12 +985,6 @@ pub fn progressive_on_widget_notify_a(c: &mut Cpu) {
     abi::ret(c);
 }
 
-pub fn progressive_update_a(c: &mut Cpu) {
-    let (this, slot, ra) = (abi::arg64(c, 0), global(c, 0x2a90), c.g[RA][0]);
-    let result = progressive_update(c, this, slot);
-    finish_void(c, ra, result);
-}
-
 pub fn progressive_on_widget_action_a(c: &mut Cpu) {
     let (this, item, action, ra) = (
         abi::arg64(c, 0),
@@ -1064,11 +1008,6 @@ pub fn lodge_on_widget_created_a(c: &mut Cpu) {
 
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
-    (
-        0x0024_5ae0,
-        hint_transition_in_a,
-        "cFELoadHintState_TransitionIn",
-    ),
     (0x0024_5b58, load_state_dtor_a, "cFELoadState_dtor"),
     (
         0x0024_5c60,
@@ -1103,11 +1042,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &'static str)] = &[
         0x0024_5f30,
         progressive_dtor_a,
         "cFEStateProgressiveVerifyPS2_dtor",
-    ),
-    (
-        0x0024_6098,
-        progressive_update_a,
-        "cFEStateProgressiveVerifyPS2_Update",
     ),
     (
         0x0024_61e0,
@@ -1238,6 +1172,13 @@ mod tests {
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
+    const VERIFY_CHANGED: u32 = 0x48;
+    const VERIFY_COUNTDOWN: u32 = 0x4c;
+    const GRAPHICS_VTABLE: u32 = 0x10d8;
+    const SET_ENABLED: u32 = 0x40;
+    const SET_STRING: u32 = 0x003a_0c50;
+    const SET_TEXT_ID: u32 = 0x003a_1000;
+    const STATE_UPDATE: u32 = 0x0039_e510;
     const DATA: u32 = 0x0104_0000;
     const GATE: u32 = 0x0104_f000;
     const MAGIC: u32 = 0x4e31_3403;
@@ -1965,7 +1906,6 @@ mod tests {
         c.bus.write16(GRAPHICS_TABLE + SET_ENABLED, (-12i16) as u16);
         c.bus
             .write32(GRAPHICS_TABLE + SET_ENABLED + 4, GRAPHICS_ENABLE);
-        assert_eq!(c.bus.read32(0x0049_3260 + SET_ENABLED + 4), GRAPHICS_ENABLE);
         for (table, delta) in [(TABLE, 8i16), (TABLE_B, -16)] {
             for (slot, target) in [
                 (SET_VISIBLE, VISIBLE),
@@ -1975,7 +1915,6 @@ mod tests {
             ] {
                 c.bus.write16(table + slot, delta as u16);
                 c.bus.write32(table + slot + 4, target);
-                assert_eq!(c.bus.read32(0x0049_4588 + slot + 4), target);
             }
         }
         for widget in [WIDGET, WIDGET_B] {
@@ -2107,11 +2046,13 @@ mod tests {
         );
         c.bus
             .write32(UNWIND_AT, if seed < 48 { u32::MAX } else { seed / 4 % 8 });
-        assert_eq!(c.bus.read32(0x004a_2bd0), u32::from_le_bytes(*b"%3d%"));
+        // "%3d%%", the format of the percentage.
+        c.bus.write32(0x004a_2bd0, u32::from_le_bytes(*b"%3d%"));
+        c.bus.write32(0x004a_2bd4, u32::from(b'%'));
     }
 
     macro_rules! transition_boundary {
-        ($test:ident, $old:path, $new:ident, $entry:expr) => {
+        ($test:ident, $old:path, $new:path, $entry:expr) => {
             #[test]
             fn $test() {
                 fn old(c: &mut Cpu) {
@@ -2140,7 +2081,7 @@ mod tests {
     transition_boundary!(
         hint_transition_in_boundary,
         ee::s06::f_00245ae0__generated,
-        hint_transition_in_a,
+        crate::festatesmisc::load_hint_transition_in_a,
         0x0024_5ae0
     );
     transition_boundary!(
@@ -2284,7 +2225,6 @@ mod tests {
                     c.bus.write16(table + 0x20, delta as u16);
                     c.bus.write32(table + 0x24, LOCALE_GET);
                 }
-                assert_eq!(c.bus.read32(0x0046_bf98 + 0x24), LOCALE_GET);
                 for (i, code) in [b'P' as u16, 0x3042, 0].into_iter().enumerate() {
                     c.bus.write16(LOCALIZED + 2 * i as u32, code);
                 }
@@ -2376,7 +2316,7 @@ mod tests {
     fn progressive_update_boundary() {
         fakes::boundary(
             ee::s06::f_00246098__generated,
-            progressive_update_a,
+            crate::festatesmisc_8::progressive_verify_ps2_update_a,
             160,
             &|c, seed| {
                 setup(c, seed, 0x0024_6098);

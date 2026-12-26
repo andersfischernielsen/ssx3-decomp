@@ -1,7 +1,4 @@
-//! n19 writer 6: the two functions the n17 and n18 writers left legacy for budget:
-//! `cGameLoadState_UpdatePlayerRanking` (the multiplayer load screen's player stats panel) and
-//! `cOVStateHUD1P_Init` (the one-player HUD state initialiser). Their argument pairs are resolved
-//! NO-READ/FIXED.
+//! `cOVStateHUD1P_Init`: the one-player HUD state initialiser.
 //!
 //! Persistent guest layouts (the load-state object, the HUD state object, the game globals,
 //! the network options, the text buffers handed to register-level string/UI callees) keep their
@@ -16,9 +13,6 @@
 //! (`UStr_FromEscapedAscii` / `UStr_sprintf` are still register-level producers: that is what
 //! keeps its scratch frame).
 //! Cycle charges, saved registers and the old frames' spill slots are not reproduced.
-//!
-//! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored
-//! adapters are listed in the test-only `CANDIDATES`.
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -98,51 +92,6 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     result
 }
 
-/// Copy `count` bytes from guest memory to guest memory (the old body's `lwl/lwr` + `swl/swr`
-/// and `lb` + `sb` copies of the small name templates).
-fn copy_bytes(c: &mut Cpu, source: u32, destination: u32, count: u32) {
-    for i in 0..count {
-        let byte = c.lbu(source.wrapping_add(i));
-        c.sb(destination.wrapping_add(i), byte);
-    }
-}
-
-/// Format a signed 32-bit decimal number into guest memory as `sprintf(buf, "%d", value)`
-/// does (including the terminating NUL).
-fn write_i32_decimal(c: &mut Cpu, address: u32, value: i32) {
-    let negative = value < 0;
-    let mut v = i64::from(value);
-    if negative {
-        v = -v;
-    }
-    let mut digits = [0u8; 11];
-    let mut len = 0usize;
-    if v == 0 {
-        digits[0] = b'0';
-        len = 1;
-    } else {
-        while v > 0 {
-            digits[len] = b'0' + (v % 10) as u8;
-            len += 1;
-            v /= 10;
-        }
-    }
-    let mut out = [0u8; 12];
-    let mut n = 0usize;
-    if negative {
-        out[n] = b'-';
-        n += 1;
-    }
-    for i in (0..len).rev() {
-        out[n] = digits[i];
-        n += 1;
-    }
-    for i in 0..n {
-        c.sb(address.wrapping_add(i as u32), u64::from(out[i]));
-    }
-    c.sb(address.wrapping_add(n as u32), 0);
-}
-
 // Adapters: read the registers, run the typed function, write `v0` and return.
 
 /// A typed body that calls guest code and returns `v0`.
@@ -165,228 +114,10 @@ macro_rules! value_adapter {
 
 const BE_GET: u32 = 0x0014_dc80;
 const BE_INTERFACE: u32 = 0x0014_dd58;
-const GET_HUMAN_RIDER: u32 = 0x0014_6e98;
-const GET_OVERALL: u32 = 0x0014_8950;
-const ATTRIB: [u32; 7] = [
-    0x0014_84e0, // Attrib1
-    0x0014_8680, // Attrib3
-    0x0014_8410, // Attrib0
-    0x0014_8750, // Attrib4
-    0x0014_88f0, // Attrib6
-    0x0014_8820, // Attrib5
-    0x0014_85b0, // Attrib2
-];
 const STR_HASH: u32 = 0x0031_7670;
-const FIND_OBJECT: u32 = 0x0039_d860;
-const SET_STRING: u32 = 0x003a_0c50;
-const USTR_SPRINTF: u32 = 0x002c_26d0;
-const SET_WIDE: u32 = 0x003a_0e90;
-const SET_VALUE: u32 = 0x0039_c428;
 
-/// The game path byte (`newRace.cGamePath`): 2 is kGAMEPATH_MULTIPLAYER.
-const GAME_PATH: u32 = 0x0053_5c11;
-/// `cBERules_mRules[]`, 12 bytes per rider (bit 1 = Level1Character).
-const RULES: u32 = 0x0053_08b8;
-/// The network state (`cBENetworkInterface_networkOpt`): `+4` is the ranked flag (0x534b34),
-/// `+0x4a8` the seven opponent attribute bytes.
-const RANKED: u32 = 0x0053_4b34;
-const OPP_ATTR: u32 = 0x0053_4fd8;
 /// `SSXApp`/world pointer at `gp - 0x848` (its `+0x78` is the BE object, `+0x8c` the locale).
 const GP_WORLD: i32 = -0x848;
-/// `cCommSystem_mCommSystem` at `gp - 0x238`.
-const GP_COMM: i32 = -0x238;
-
-/// Widget name templates in the image.
-const STR_100: u32 = 0x004a_2c10;
-const STR_0: u32 = 0x004a_2c18;
-const STR_00PB: u32 = 0x004a_2c20;
-/// `ranking00`, `ranking01` and the locale key `kT_CMNLvNum`.
-const RANKING00: u32 = 0x0047_bc98;
-const RANKING01: u32 = 0x0047_bca8;
-const KEY_LEVEL: u32 = 0x0047_bcb8;
-
-// ---------------------------------------------------------------------------------------------
-// 0x00246cf8 cGameLoadState_UpdatePlayerRanking (`cGameLoadState_showPlayerStats`).
-
-/// `cGameLoadState_UpdatePlayerRanking(this, player)`: fills the multiplayer load screen's
-/// player ranking, seven attribute bars and portrait texture.
-fn game_load_state_update_player_ranking(c: &mut Cpu, this: u64, player_arg: u64) -> R<u64> {
-    let player = (((player_arg as u32 & 0xff) as u8 as i8) as i64) as u64;
-    let this_lo = sx(this as u32);
-    with_stack(c, 0x210, |c, sb| {
-        let be = call(c, BE_GET, &[])?;
-        call(c, BE_INTERFACE, &[be, 0])?;
-        let path = c.lb(GAME_PATH);
-        if path != 2 {
-            return Ok(path);
-        }
-
-        // The three widget name templates: "<player+1>00", "<player>", "<player><i>pb".
-        copy_bytes(c, STR_100, sb, 4);
-        let stat_first = (player as u32).wrapping_add(0x31) & 0xff;
-        c.sb(sb, u64::from(stat_first));
-        copy_bytes(c, STR_0, sb + 0x10, 2);
-        let pic_first = (player as u32).wrapping_add(0x30) & 0xff;
-        c.sb(sb + 0x10, u64::from(pic_first));
-        copy_bytes(c, STR_00PB, sb + 0x20, 5);
-
-        let player_nonzero = u64::from(player != 0);
-        let be = call(c, BE_GET, &[])?;
-        let iface1 = call(c, BE_INTERFACE, &[be, 1])?;
-        let idx1 = call(c, GET_HUMAN_RIDER, &[iface1, player_nonzero])?;
-        let be = call(c, BE_GET, &[])?;
-        let iface3 = call(c, BE_INTERFACE, &[be, 3])?;
-        let rider2 = call(c, GET_HUMAN_RIDER, &[iface1, player_nonzero])?;
-        let mut rank = call(c, GET_OVERALL, &[iface3, rider2])?;
-        let rider3 = call(c, GET_HUMAN_RIDER, &[iface1, player_nonzero])?;
-        let rule3_addr = RULES.wrapping_add((rider3 as u32).wrapping_mul(12));
-        let rule3 = c.lw(rule3_addr);
-        let world = gpw(c, GP_WORLD);
-        let be7 = rd(c, world, 0x78);
-        if ((rule3 as u32) >> 1) & 1 != 0 {
-            rank = 1;
-        }
-        call(c, BE_INTERFACE, &[be7, 7])?;
-
-        let mut stats = [0u64; 7];
-        let comm = gpw(c, GP_COMM);
-        if comm == 0 {
-            offline_stats(c, iface3, idx1, &mut stats)?;
-        } else if player == 1 {
-            if c.lw(RANKED) == 0 {
-                comm_unranked_stats(c, idx1, &mut rank, &mut stats)?;
-            } else {
-                rank = 8;
-                stats = [40; 7];
-            }
-        } else if c.lw(RANKED) == 0 {
-            offline_stats(c, iface3, idx1, &mut stats)?;
-        } else if c.lw(RANKED) == 0 {
-            comm_unranked_stats(c, idx1, &mut rank, &mut stats)?;
-        } else {
-            rank = 8;
-            stats = [40; 7];
-        }
-        for (i, &value) in stats.iter().enumerate() {
-            wr(c, u64::from(sb), 0x30 + 4 * i as u32, value);
-        }
-
-        // The ranking line: hash "ranking00"/"ranking01", find the text object, format the rank.
-        let ranking_name = if player != 0 { RANKING01 } else { RANKING00 };
-        let hash = call(c, STR_HASH, &[sx(ranking_name)])?;
-        let screen = rd(c, this_lo, 0x40);
-        let rank_obj = call(c, FIND_OBJECT, &[screen, hash])?;
-        write_i32_decimal(c, sb + 0x60, rank as u32 as i32);
-        if rank_obj != 0 {
-            call(c, SET_STRING, &[rank_obj, sx(sb + 0x60)])?;
-        }
-
-        // Seven attribute labels and progress bars.
-        let mut i = 0u64;
-        loop {
-            let digit = (i + 0x30) & 0xff;
-            c.sb(sb + 2, digit);
-            let stat_hash = call(c, STR_HASH, &[sx(sb)])?;
-            let screen = rd(c, this_lo, 0x40);
-            let label = call(c, FIND_OBJECT, &[screen, stat_hash])?;
-            let p30 = sx((player as u32).wrapping_add(0x30));
-            c.sb(sb + 0x21, digit);
-            c.sb(sb + 0x20, p30 & 0xff);
-            let bar_hash = call(c, STR_HASH, &[sx(sb + 0x20)])?;
-            let screen = rd(c, this_lo, 0x40);
-            let bar = call(c, FIND_OBJECT, &[screen, bar_hash])?;
-            if label != 0 && bar != 0 {
-                let stat_value = rd(c, u64::from(sb), 0x30 + 4 * i as u32);
-                let level = sx(((stat_value as u32 as i32) / 5) as u32);
-                let world = gpw(c, GP_WORLD);
-                let locale = rd(c, world, 0x8c);
-                let table = rd(c, locale, 4);
-                let delta = c.lh(at(table, 0x20));
-                let receiver = sx((locale as u32).wrapping_add(delta as u32));
-                let key_hash = call(c, STR_HASH, &[sx(KEY_LEVEL)])?;
-                let target = rd(c, table, 0x24) as u32;
-                let format = call(c, target, &[receiver, key_hash])?;
-                call(c, USTR_SPRINTF, &[sx(sb + 0x80), format, level])?;
-                let label_table = rd(c, label, 8);
-                let label_delta = c.lh(at(label_table, 0x48));
-                let label_target = rd(c, label_table, 0x4c) as u32;
-                let label_this = sx((label as u32).wrapping_add(label_delta as u32));
-                call(c, label_target, &[label_this, 1])?;
-                call(c, SET_WIDE, &[label, sx(sb + 0x80)])?;
-                let v55 = 0x37u64;
-                c.sw(at(bar, 0x80), v55);
-                call(c, SET_VALUE, &[bar, stat_value])?;
-            }
-            i += 1;
-            if (i as i64) < 7 {
-                continue;
-            }
-            break;
-        }
-
-        // The portrait picture widget and its texture from the parent load screen.
-        let pic_hash = call(c, STR_HASH, &[sx(sb + 0x10)])?;
-        let screen = rd(c, this_lo, 0x40);
-        let pic = call(c, FIND_OBJECT, &[screen, pic_hash])?;
-        let parent = rd(c, this_lo, 0x48);
-        if parent == 0 || pic == 0 {
-            return Ok(pic);
-        }
-        let player_word = sx(player as u32);
-        let offset = (player_word as u32) << 2;
-        let texture_addr = (parent as u32).wrapping_add(offset).wrapping_add(0x10);
-        let texture = c.lw(texture_addr);
-        if texture == 0 {
-            return Ok(texture);
-        }
-        c.sw(at(pic, 0x78), texture);
-        c.sw(at(pic, 0x7c), 0);
-        Ok(texture)
-    })
-}
-
-/// The offline (or comm + unranked) stats fill: rules bit 1 gives all 5, else the seven
-/// attribute getters fill `stats[0..7]`.
-fn offline_stats(c: &mut Cpu, iface3: u64, idx: u64, stats: &mut [u64; 7]) -> R<()> {
-    let rule_addr = RULES.wrapping_add((idx as u32).wrapping_mul(12));
-    let rule = c.lw(rule_addr);
-    if ((rule as u32) >> 1) & 1 != 0 {
-        *stats = [5; 7];
-        return Ok(());
-    }
-    for (i, &target) in ATTRIB.iter().enumerate() {
-        stats[i] = call(c, target, &[iface3, idx])?;
-    }
-    Ok(())
-}
-
-/// Comm system present, unranked: rules bit 1 gives all 5, else rank is the sum of the seven
-/// opponent attribute bytes divided by 35 and the stats are those bytes.
-fn comm_unranked_stats(c: &mut Cpu, idx: u64, rank: &mut u64, stats: &mut [u64; 7]) -> R<()> {
-    let rule_addr = RULES.wrapping_add((idx as u32).wrapping_mul(12));
-    let rule = c.lw(rule_addr);
-    if ((rule as u32) >> 1) & 1 != 0 {
-        *stats = [5; 7];
-        return Ok(());
-    }
-    let mut sum = 0u32;
-    for i in 0..7u32 {
-        sum = sum.wrapping_add(c.lbu(OPP_ATTR.wrapping_add(i)) as u32);
-    }
-    let quotient = (sum as i32) / 35;
-    *rank = sx(quotient as u32);
-    for (i, slot) in stats.iter_mut().enumerate() {
-        *slot = c.lbu(OPP_ATTR.wrapping_add(i as u32));
-    }
-    Ok(())
-}
-
-value_adapter!(
-    game_load_state_update_player_ranking_a,
-    game_load_state_update_player_ranking,
-    this = 0,
-    player = 1
-);
 
 // ---------------------------------------------------------------------------------------------
 // 0x001e9ad0 cOVStateHUD1P_Init (`cOVStateHUD1P_onCreateScreen`).
@@ -972,24 +703,14 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
 value_adapter!(c_ov_state_hud1p_init_a, c_ov_state_hud1p_init, this = 0);
 
 // ---------------------------------------------------------------------------------------------
-// Candidates and tests.
+// Installed functions and tests.
 
-/// Authored adapters, installed by tests only (address, adapter, name).
-#[cfg(test)]
-pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[(
-    0x0024_6cf8,
-    game_load_state_update_player_ranking_a,
-    "cGameLoadState_UpdatePlayerRanking",
-)];
-
-/// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
-/// qualification.
 pub const TYPED: &[(u32, GuestFn, &str)] =
     &[(0x001e_9ad0, c_ov_state_hud1p_init_a, "cOVStateHUD1P_Init")];
 
 // ---------------------------------------------------------------------------------------------
-// Boundary test for `cGameLoadState_UpdatePlayerRanking`: against its generated twin
-// (`ssx3_ee::s06::f_00246cf8__generated`), all callees faked at their override slots, virtual
+// Boundary test for `cOVStateHUD1P_Init`: against its generated twin
+// (`ssx3_ee::s04::f_001e9ad0__generated`), all callees faked at their override slots, virtual
 // targets answered by the `miss` hook. Fixture range 0x01940000..0x0194f000, gate word
 // 0x0194f000, magic 0x4e313906.
 #[cfg(test)]
@@ -999,6 +720,26 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
 
+    const GET_HUMAN_RIDER: u32 = 0x0014_6e98;
+    const GET_OVERALL: u32 = 0x0014_8950;
+    const ATTRIB: [u32; 7] = [
+        0x0014_84e0, // Attrib1
+        0x0014_8680, // Attrib3
+        0x0014_8410, // Attrib0
+        0x0014_8750, // Attrib4
+        0x0014_88f0, // Attrib6
+        0x0014_8820, // Attrib5
+        0x0014_85b0, // Attrib2
+    ];
+    const FIND_OBJECT: u32 = 0x0039_d860;
+    const SET_STRING: u32 = 0x003a_0c50;
+    const USTR_SPRINTF: u32 = 0x002c_26d0;
+    const SET_WIDE: u32 = 0x003a_0e90;
+    const SET_VALUE: u32 = 0x0039_c428;
+    /// `ranking00`, `ranking01` and the locale key `kT_CMNLvNum`.
+    const RANKING00: u32 = 0x0047_bc98;
+    const RANKING01: u32 = 0x0047_bca8;
+    const KEY_LEVEL: u32 = 0x0047_bcb8;
     const GATE: u32 = 0x0194_f000;
     const MAGIC: u32 = 0x4e31_3906;
     const AREA: u32 = 0x0194_0000;
@@ -1020,15 +761,9 @@ mod tests {
     const VIRT_RENDERER2: u32 = FAKE_BASE + 0x60;
     const VIRT_RIDER: u32 = FAKE_BASE + 0x70;
     const THIS: u32 = AREA + 0x1000;
-    const WORLD: u32 = AREA + 0x1400;
-    const LOCALE: u32 = AREA + 0x1600;
-    const LOCALE_VT: u32 = AREA + 0x1800;
     const SCREEN: u32 = AREA + 0x1a00;
     const SCREEN2: u32 = AREA + 0x1b00;
-    const PARENT_REGION: u32 = AREA + 0x2000;
-    const PARENT: u32 = PARENT_REGION + 0x800;
     const OBJECTS: u32 = AREA + 0x4000;
-    const VTABLES: u32 = AREA + 0x8000;
     const WIDE_FMT: u32 = AREA + 0x9000;
     // Fixture layout of the cOVStateHUD1P_Init boundary test.
     const HUD_THIS: u32 = AREA + 0x1000;
@@ -1080,10 +815,6 @@ mod tests {
 
     fn obj(k: u32) -> u32 {
         OBJECTS + 0x400 * (k % 8)
-    }
-
-    fn vtable(k: u32) -> u32 {
-        VTABLES + 0x100 * (k % 8)
     }
 
     fn set_arg(c: &mut Cpu, index: usize, value: u64) {
@@ -1687,170 +1418,11 @@ mod tests {
         ),
     );
 
-    fn base(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
-        let mut r = fakes::machine(c, seed, 0x4e31_3906_0000_0000 ^ entry as u64, 0);
-        difftest::elf_image(c);
-        install_fakes();
-        c.hooks.miss = miss;
-        c.bus.write32(GATE, MAGIC);
-        c.pc = entry;
-        c.bus.write32(SEED, seed ^ entry);
-        c.bus.write32(CALL_COUNT, 0);
-        c.bus.write32(MODE, 0);
-        c.bus.write32(
-            UNWIND_AT,
-            if seed % 5 != 4 {
-                u32::MAX
-            } else {
-                (seed / 5) % 20
-            },
-        );
-        for off in (0..0x4000).step_by(4) {
-            c.bus.write32(difftest::SP - 0x4000 + off, 0);
-        }
-        for off in (0..0x4000).step_by(4) {
-            c.bus.write32(JOURNAL + off, 0);
-        }
-        fill_words(c, &mut r, THIS, 0x400);
-        fill_words(c, &mut r, WORLD, 0x200);
-        fill_words(c, &mut r, LOCALE, 0x200);
-        fill_words(c, &mut r, LOCALE_VT, 0x200);
-        fill_words(c, &mut r, SCREEN, 0x100);
-        fill_words(c, &mut r, SCREEN2, 0x100);
-        for off in (0..0x1000).step_by(4) {
-            let v = if r.next_u32() % 3 == 0 {
-                0
-            } else {
-                r.next_u32() | 1
-            };
-            c.bus.write32(PARENT_REGION + off, v);
-        }
-        for k in 0..8u32 {
-            fill_words(c, &mut r, obj(k), 0x400);
-            put(c, obj(k) + 8, vtable(k));
-            fill_words(c, &mut r, vtable(k), 0x100);
-            let delta = [0u16, 4, 0xfffc, 8, 0xfff8][(r.next_u32() % 5) as usize];
-            c.bus.write16(vtable(k) + 0x48, delta);
-            c.bus.write16(vtable(k) + 0x4a, 0);
-            put(c, vtable(k) + 0x4c, VIRT_LABEL);
-        }
-        // Strings/constants come from the image; the fixture fills the globals and objects.
-        put(c, WORLD + 0x78, AREA + 0xa200);
-        put(c, WORLD + 0x8c, LOCALE);
-        put(c, LOCALE + 4, LOCALE_VT);
-        let delta = [0i16, 4, -4, 8, -8][(r.next_u32() % 5) as usize];
-        c.bus.write16(LOCALE_VT + 0x20, delta as u16);
-        c.bus.write16(LOCALE_VT + 0x22, 0);
-        put(c, LOCALE_VT + 0x24, VIRT_LOCALE);
-        put(c, WIDE_FMT, 0);
-        set_gp(c, GP_WORLD, WORLD);
-        set_gp(c, GP_COMM, if seed % 2 == 0 { 0 } else { AREA + 0xa300 });
-        c.bus.write8(
-            GAME_PATH,
-            sel(
-                seed,
-                1,
-                &[2u8, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, 3, 0xff, 0x80, 2],
-            ),
-        );
-        let player_arg = sel(
-            seed,
-            2,
-            &[
-                0u64,
-                1,
-                2,
-                0xff,
-                0x80,
-                0x100,
-                0x1_0000_0001,
-                0xffff_ffff_0000_00ff,
-                0x1234_5678_0000_0001,
-                0x0000_0000_0000_0000,
-                0xffff_ffff_0000_0002,
-            ],
-        );
-        set_arg(c, 1, player_arg);
-        set_arg(c, 0, wide(THIS, seed, 3));
-        for i in 0..8u32 {
-            let word = (r.next_u32() & !2) | ((((seed >> (i % 8)) & 1) as u32) << 1);
-            put(c, RULES + 12 * i, word);
-        }
-        put(c, RANKED, sel(seed, 4, &[0u32, 0, 1, 2, 0xffff_ffff]));
-        for i in 0..8u32 {
-            c.bus.write8(OPP_ATTR + i, (r.next_u32() & 0xff) as u8);
-        }
-        put(c, THIS + 0x40, SCREEN);
-        let parent = if seed % 7 == 0 { 0 } else { PARENT };
-        put(c, THIS + 0x48, parent);
-        let player_i8 = (player_arg as u32 & 0xff) as u8 as i8;
-        let texture_addr = PARENT
-            .wrapping_add(0x10)
-            .wrapping_add((player_i8 as i32 * 4) as u32);
-        put(c, TEX_ADDR, if parent == 0 { 0 } else { texture_addr });
-        if parent != 0 {
-            let tex = if seed % 3 == 0 {
-                0
-            } else {
-                0x0041_0000 | (r.next_u32() & 0xffff)
-            };
-            put(c, texture_addr, tex);
-        }
-        c.bus.write32(KNOB, (seed / 5) & 0xf);
-        c.bus.write32(LAST_CAT, 0);
-        c.bus.write32(LAST_INDEX, 0);
-        r
-    }
-
     fn fill_words(c: &mut Cpu, r: &mut Rng, address: u32, bytes: u32) {
         for off in (0..bytes).step_by(4) {
             let v = r.next_u32();
             c.bus.write32(address + off, v);
         }
-    }
-
-    /// Branches: the game path byte 2 or not (early return with the byte in v0, including a
-    /// negative byte); player 0/1/other/negative/noncanonical high word; comm present or not,
-    /// ranked or not, player 1 or not; rules bit 1 set or clear for the rider index (initial
-    /// rank 1 and the stats fill); the seven attribute getters, the 5-fill and the 40-fill,
-    /// and the opponent-attribute sum/35 path; the ranking widget found or null; each loop
-    /// iteration with the label and bar found, label missing or bar missing; the locale vtable
-    /// (delta positive/zero/negative), its getStringByHash call, `UStr_Sprintf`, the label's
-    /// virtual setVisible; the parent load screen present or null, the picture widget present
-    /// or null, the texture zero or nonzero; unwinds at calls 0..19 (seed % 5 == 4).
-    fn update_player_ranking_setup(c: &mut Cpu, seed: u32, entry: u32) {
-        base(c, seed, entry);
-    }
-
-    /// The old body's `sprintf(buf, "%d", rank)` is folded into native formatting by the typed
-    /// body: its traced entry leaves the old call log.
-    fn ranking_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
-        if r[0] as u32 == SPRINTF_ADDR && c.bus.read32(MODE) == 0 {
-            fakes::Map::Drop(0)
-        } else {
-            fakes::kernel_map(c, r)
-        }
-    }
-
-    #[test]
-    fn update_player_ranking_boundary() {
-        fn old(c: &mut Cpu) {
-            ssx3_ee::s06::f_00246cf8__generated(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
-        fn typed(c: &mut Cpu) {
-            game_load_state_update_player_ranking_a(c);
-            c.bus.write64(RESULT, c.g[V0][0]);
-        }
-        let skip = [difftest::SP - 0x4000..difftest::SP - 0x1000];
-        fakes::boundary_mapped(
-            old,
-            typed,
-            240,
-            &|c, seed| update_player_ranking_setup(c, seed, 0x0024_6cf8),
-            ranking_map,
-            &skip,
-        );
     }
 
     /// Branches: the texture table empty, one entry or two; the unrolled reset and both element
