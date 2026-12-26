@@ -40,6 +40,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::{with_anim, with_sequence};
 use ssx3_game_base::race::rider_handler::{
     UBER_GRIND_CONTROL, read_board_press_control, read_railslide_control, read_wipeout_control,
     with_board_press_control, with_railslide_control, with_reset_control, with_uber_grind_control,
@@ -130,11 +131,6 @@ const HANDPLANT_RIDER: u32 = 0x14;
 const SPIN_PHASE: u32 = 0x4;
 const SPIN_RIDER: u32 = 0x58;
 
-/// The model fields: the board press side (`+0x18`) and the two flip quads (`+0x30`, `+0x40`).
-const MODEL_PRESS_SIDE: u32 = 0x18;
-const MODEL_FLIP_QUAD_A: u32 = 0x30;
-const MODEL_FLIP_QUAD_B: u32 = 0x40;
-
 /// The tumble animation arms of `SelectTumbleAnim`, indexed by `anim - 0x148`: the animation
 /// when the sub-state's mode is not 1, and when it is.
 const TUMBLE_ANIMS: [(u32, u32); 34] = [
@@ -196,10 +192,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A float of the `.lit4` pool at `gp + off`.
@@ -338,7 +330,7 @@ pub fn rider_reset_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + RESET_RIDER);
     let model = model_of(c, rider);
     let sequence = gcall(c, ANIM_GET_LAYER_SEQUENCE, [model, 2])?;
-    wr32(c, sequence + 0x90, 0);
+    with_sequence(c, sequence, |s| s.time_scale = 0.0);
     if gcall(c, RESET_IS_LOCAL_PLAYER, [this])? == 0 {
         return Ok(());
     }
@@ -431,10 +423,9 @@ pub fn rider_board_press_sub_flip_stance(c: &mut Cpu, this: u32) -> R<()> {
         };
         let angle = angle * HALF;
         let model = model_of(c, rider);
-        for i in 0..4 {
-            let w = rd32(c, FLIP_QUAD + 4 * i);
-            wr32(c, model + MODEL_FLIP_QUAD_A + 4 * i, w);
-        }
+        let quad: [f32; 4] =
+            std::array::from_fn(|i| f32::from_bits(rd32(c, FLIP_QUAD + 4 * i as u32)));
+        with_anim(c, model, |a| a.orientation_offset[0] = quad);
         c.f[12] = angle.0;
         gcall(c, MATH_SIN_COS, [buf + 0x10, buf + 0x14])?;
         let sin = rdf(c, buf + 0x10);
@@ -443,12 +434,10 @@ pub fn rider_board_press_sub_flip_stance(c: &mut Cpu, this: u32) -> R<()> {
         let k1 = rdf(c, FLIP_SCALE + 4);
         let k2 = rdf(c, FLIP_SCALE + 8);
         let (x, y, z) = (sin * k0, sin * k1, sin * k2);
-        wrf(c, model + MODEL_FLIP_QUAD_B, x);
-        wrf(c, model + MODEL_FLIP_QUAD_B + 4, y);
-        wrf(c, model + MODEL_FLIP_QUAD_B + 8, z);
-        wrf(c, model + MODEL_FLIP_QUAD_B + 12, cos);
+        let rotation = [x, y, z, cos].map(|v| f32::from_bits(v.0));
+        with_anim(c, model, |a| a.orientation_offset[1] = rotation);
         let model = model_of(c, rider);
-        wr32(c, model + MODEL_PRESS_SIDE, side);
+        with_anim(c, model, |a| a.is_flipped = side as i32);
         with_rider(c, rider, |x| {
             match x.railslide_mode {
                 1 => x.railslide_mode = 2,

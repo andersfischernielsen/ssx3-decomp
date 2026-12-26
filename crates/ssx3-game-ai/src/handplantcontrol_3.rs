@@ -44,6 +44,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{expose_skel_bone, skel_bone};
+use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{read_railslide_motion, with_railslide_motion};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::tick;
@@ -111,9 +112,6 @@ const LIT_DETACH_IMPULSE: u32 = 0x711c;
 
 /// The state is the railslide motion part; the rider pointer (`+0x50`) is no named field.
 const ST_RIDER: u32 = 0x50;
-
-/// The pose source's bone list (the model's bone table).
-const POSE_LIST: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 
 /// The hit record (`sp+0`): position, rail normal, contact velocity, kind, object, material.
 const H_POS: u32 = 0x0;
@@ -372,7 +370,7 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let (pose, node, list) = read_rider(c, rider, |r| {
         (r.anim_model, r.bone_board_root as u32, r.overlap_list)
     });
-    let table = rd32(c, pose + POSE_LIST);
+    let table = read_model(c, pose, |m| m.bones);
     let point = table.wrapping_add(node << 5);
     let hit = sp;
     // The search reads the pose point through a pointer: expose it; the skeleton stays typed.
@@ -830,6 +828,9 @@ mod tests {
     const ST_LEAN: u32 = 0x10;
     const ST_ROLL: u32 = 0x1c;
     use super::*;
+
+    /// The pose source's bone list (the model's bone table).
+    const POSE_LIST: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 
     /// The rider offsets the fixtures write raw.
     const R_POS: u32 = 0x110;

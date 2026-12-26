@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -91,8 +92,6 @@ const VT_VELOCITY_CHANGE: u32 = 0x158;
 const GP_AUDIO: u32 = 0x410;
 const AUDIO_RAIL_MATERIAL: u32 = 0x598c;
 /// The animation controller's two quadwords the board turn writes (an axis, a quaternion).
-const ANIM_TURN_AXIS: u32 = 0x30;
-const ANIM_TURN_QUAT: u32 = 0x40;
 /// The state object's rail-slide sub-object and the entry-angle record inside it.
 const STATE_ENTER_ANIM: u32 = 0x2b0;
 const STATE_ENTRY: u32 = 0xb0;
@@ -580,7 +579,7 @@ fn turn(c: &mut Cpu, r: u32, buf: u32, angle: FpuF32, out: u32) -> R<()> {
     c.f[12] = (-FpuF32::ZERO).0;
     let anim = read_rider(c, r, |x| x.rider_anim);
     let anim_axis = rdq(c, RODATA_ANIM_AXIS);
-    wrq(c, anim.wrapping_add(ANIM_TURN_AXIS), anim_axis);
+    with_anim(c, anim, |a| a.orientation_offset[0] = floats(anim_axis));
     gcall(c, MATH_SIN_COS, [buf + out, buf + out + 4])?;
     let sin = rdf(c, buf + out);
     let cos = rdf(c, buf + out + 4);
@@ -590,11 +589,9 @@ fn turn(c: &mut Cpu, r: u32, buf: u32, angle: FpuF32, out: u32) -> R<()> {
     let z = sin * up_z;
     let x = sin * up_x;
     let y = sin * up_y;
-    wrq(
-        c,
-        anim.wrapping_add(ANIM_TURN_QUAT),
-        [vu(x), vu(y), vu(z), vu(cos)],
-    );
+    with_anim(c, anim, |a| {
+        a.orientation_offset[1] = floats([vu(x), vu(y), vu(z), vu(cos)])
+    });
     Ok(())
 }
 

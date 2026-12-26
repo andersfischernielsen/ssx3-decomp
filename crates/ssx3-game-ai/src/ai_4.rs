@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_sequence;
 use ssx3_game_base::race::rider_handler::{
     RAILSLIDE_CONTROL, RAILSLIDE_MOTION, read_railslide_motion, read_spin_control,
     read_uber_grind_control, with_uber_grind_control,
@@ -110,8 +111,7 @@ const REC_INTERRUPT: u32 = 0x18;
 const REC_RELEASE: u32 = 0x1c;
 /// The rider's slewed channel of the pose.
 const POSE_CHANNEL: usize = 6;
-/// The animation sequence's speed (`+0x90`) and its completion flags (`+0xb0`).
-const SEQ_SPEED: u32 = 0x90;
+/// The animation sequence's completion flags (`events_set`, `+0xb0`).
 const SEQ_FLAGS: u32 = 0xb0;
 
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
@@ -123,10 +123,6 @@ const UBER_FULL_TIME: f32 = 60.0;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 /// A float of the `.lit4` pool at `gp + off`.
@@ -272,7 +268,7 @@ fn start_phase(c: &mut Cpu, this: u32, anim: u32, phase: u32) -> R<()> {
     let rider = rd32(c, this + UBER_RIDER);
     let model = model_of(c, rider);
     let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [model, 2])?;
-    wr32(c, seq + SEQ_SPEED, FpuF32::ONE.0);
+    with_sequence(c, seq, |q| q.time_scale = FpuF32::ONE.to_f32());
     with_uber_grind_control(c, this, |u| u.grind_state = phase as i32);
     Ok(())
 }
@@ -368,7 +364,8 @@ fn uber_exit(c: &mut Cpu, this: u32) -> R<()> {
         let rider = rd32(c, this + UBER_RIDER);
         let model = model_of(c, rider);
         let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [model, 2])?;
-        if gcall(c, FLAGS64_TEST, [seq + SEQ_FLAGS, 0])? == 0 {
+        let flags = seq + SEQ_FLAGS;
+        if c.peek_at(&[flags], |c| gcall(c, FLAGS64_TEST, [flags, 0]))? == 0 {
             return Ok(());
         }
     }

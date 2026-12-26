@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_handler::{
     read_board_press_control, read_handplant_control, read_uber_grind_control,
     with_board_press_control, with_handplant_control, with_uber_grind_control,
@@ -161,12 +162,6 @@ const UG_RIDER: u32 = 0x8;
 const HIT_SPLINE: u32 = 0x58;
 const SPLINE_FLAGS: u32 = 0x1c;
 
-/// The animation controller: the flip word (`+0x18`), the frame rate (`+0x1c`), the rotation
-/// base (`+0x30`) and the rotation quaternion (`+0x40`).
-const ANIM_FLIP: u32 = 0x18;
-const ANIM_FRAME_RATE: u32 = 0x1c;
-const ANIM_ROT_BASE: u32 = 0x30;
-const ANIM_ROT_QUAT: u32 = 0x40;
 /// The pad input: the stick word at `+4` (bits 0..5 the x field, bits 6..11 the y field, both
 /// signed 6-bit).
 const PAD_STICK: u32 = 0x4;
@@ -179,10 +174,6 @@ const MINUS_ONE_BITS: u32 = 0xbf80_0000;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn ff(x: f32) -> FpuF32 {
@@ -212,17 +203,11 @@ fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
     FpuF32(gp_word(c, off))
 }
 
-/// A quadword store (`sq` / `sqc2`).
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
-}
-
-/// A quadword copy (`lq` then `sq`).
-fn copy_quad(c: &mut Cpu, from: u32, to: u32) {
-    let q = c.bus.read128(from);
-    c.bus.write128(to, q);
+/// The controller's orientation position becomes the quadword at `ROT_BASE` (`lq` then `sq`).
+fn set_rot_base(c: &mut Cpu, anim_ctrl: u32) {
+    let q = c.bus.read128(ROT_BASE);
+    let v = [0, 1, 2, 3].map(|i| f32::from_bits((q >> (32 * i)) as u32));
+    with_anim(c, anim_ctrl, |a| a.orientation_offset[0] = v);
 }
 
 fn fp(v: VuF32) -> FpuF32 {
@@ -591,7 +576,7 @@ pub fn rider_handplant_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + HP_RIDER);
     let frame_rate = FpuF32(c.f[0]).div(enter_sec);
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    wr32(c, anim_ctrl + ANIM_FRAME_RATE, frame_rate.0);
+    with_anim(c, anim_ctrl, |a| a.frame_rate_factor = frame_rate.to_f32());
 
     // The handplant animation for this mode and type.
     let rider = rd32(c, this + HP_RIDER);
@@ -603,7 +588,7 @@ pub fn rider_handplant_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this + HP_RIDER);
     c.f[12] = blend.0;
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-    wr32(c, anim_ctrl + ANIM_FRAME_RATE, ONE.0);
+    with_anim(c, anim_ctrl, |a| a.frame_rate_factor = ONE.to_f32());
     with_handplant_control(c, this, |h| h.cur_balance = 0.0);
     let rider = rd32(c, this + HP_RIDER);
     let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
@@ -688,7 +673,8 @@ fn uber_rotation(c: &mut Cpu, buf: u32, at: u32, anim_ctrl: u32) -> R<()> {
         VuF32((sin * az).0),
         VuF32(cos.0),
     ];
-    wrq(c, anim_ctrl + ANIM_ROT_QUAT, quat);
+    let quat = floats(quat);
+    with_anim(c, anim_ctrl, |a| a.orientation_offset[1] = quat);
     Ok(())
 }
 
@@ -717,7 +703,7 @@ pub fn rider_uber_grind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
             4 => {
                 let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
                 c.f[12] = gp_word(c, LIT_UBER_ANGLE_4);
-                copy_quad(c, ROT_BASE, anim_ctrl + ANIM_ROT_BASE);
+                set_rot_base(c, anim_ctrl);
                 uber_rotation(c, buf, 0x10, anim_ctrl)?;
                 uber_play(c, this, entry, 0)?;
             }
@@ -732,17 +718,17 @@ pub fn rider_uber_grind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
                 c.f[12] = gp_word(c, LIT_UBER_ANGLE_2);
                 let rider = rd32(c, this + UG_RIDER);
                 let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-                wr32(c, anim_ctrl + ANIM_FLIP, 0);
+                with_anim(c, anim_ctrl, |a| a.is_flipped = 0);
                 let rider = rd32(c, this + UG_RIDER);
                 let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-                copy_quad(c, ROT_BASE, anim_ctrl + ANIM_ROT_BASE);
+                set_rot_base(c, anim_ctrl);
                 uber_rotation(c, buf, 0x18, anim_ctrl)?;
                 uber_play(c, this, entry, UBER_ANIM_2)?;
             }
             _ => {
                 let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
                 c.f[12] = gp_word(c, LIT_UBER_ANGLE_X);
-                copy_quad(c, ROT_BASE, anim_ctrl + ANIM_ROT_BASE);
+                set_rot_base(c, anim_ctrl);
                 uber_rotation(c, buf, 0x20, anim_ctrl)?;
                 uber_play(c, this, entry, UBER_ANIM_3)?;
             }

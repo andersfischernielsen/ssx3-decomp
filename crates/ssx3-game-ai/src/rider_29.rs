@@ -26,6 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{read_rider, with_rider};
 
@@ -56,8 +57,6 @@ const BE_GET_KNEE_OFFSET: u32 = 0x0014_efa8;
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
 /// The animation controller's two quadwords the lean writes (an axis, a rotation quaternion).
-const ANIM_TURN_AXIS: u32 = 0x30;
-const ANIM_TURN_QUAT: u32 = 0x40;
 /// `.data`: the animation's rotation axis (a quadword) and the up vector (x, y, z).
 const DATA_ANIM_AXIS: u32 = 0x004f_f130;
 const DATA_UP: u32 = 0x004f_f160;
@@ -192,7 +191,7 @@ fn lean(c: &mut Cpu, r: u32, buf: u32, l: &Lean) -> R<()> {
     let sin_angle = lit(c, l.sin_angle);
     c.f[12] = sin_angle.0;
     let anim_axis = rdq(c, DATA_ANIM_AXIS);
-    wrq(c, anim.wrapping_add(ANIM_TURN_AXIS), anim_axis);
+    with_anim(c, anim, |a| a.orientation_offset[0] = floats(anim_axis));
     gcall(c, MATH_SIN_COS, [buf + l.out, buf + l.out + 4])?;
     let sin = rdf(c, buf + l.out);
     let cos = rdf(c, buf + l.out + 4);
@@ -202,11 +201,9 @@ fn lean(c: &mut Cpu, r: u32, buf: u32, l: &Lean) -> R<()> {
     let z = sin * up_z;
     let x = sin * up_x;
     let y = sin * up_y;
-    wrq(
-        c,
-        anim.wrapping_add(ANIM_TURN_QUAT),
-        [VuF32(x.0), VuF32(y.0), VuF32(z.0), VuF32(cos.0)],
-    );
+    with_anim(c, anim, |a| {
+        a.orientation_offset[1] = floats([VuF32(x.0), VuF32(y.0), VuF32(z.0), VuF32(cos.0)])
+    });
     Ok(())
 }
 
