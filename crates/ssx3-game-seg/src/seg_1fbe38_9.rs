@@ -737,6 +737,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::world::World;
 
     const GP_TAG_ROOT: u32 = 0x16c8;
     const SECTIONS_LIST_OFFSET: u32 = 0x08;
@@ -826,6 +828,7 @@ mod tests {
         put32(c, GAME_GP.wrapping_add(GP_MANAGER), MANAGER);
         put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
         put32(c, GAME_GP.wrapping_add(GP_TAG_ROOT), TAGS);
+        hold_live::<World>(c, TAGS);
         for i in 0..3u32 {
             put32(c, LUNO_NIL + 4 * i, r.next_u32());
         }
@@ -912,6 +915,7 @@ mod tests {
     fn seed_lookup(c: &mut Cpu, r: &mut Rng, seed: u32) -> u32 {
         put32(c, GAME_GP.wrapping_add(GP_TAG_ROOT), TAGS);
         put32(c, TAGS, TAGS_Q);
+        hold_live::<World>(c, TAGS);
         put32(c, TAGS_Q.wrapping_add(SECTIONS_LIST_OFFSET), SECTIONS);
         put32(c, SECTION.wrapping_add(SECTION_TAG_ENTRIES), TAG_ENTRIES);
         let cat = seed % 6;

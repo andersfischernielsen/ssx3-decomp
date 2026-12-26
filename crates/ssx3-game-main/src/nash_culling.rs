@@ -515,6 +515,7 @@ mod tests {
         reg::{A0, A1, A2},
         sx,
     };
+    use ssx3_game_base::world::World;
 
     const WORLD: u32 = DATA + 0x10000;
     const CTX: u32 = DATA + 0x200;
@@ -547,6 +548,7 @@ mod tests {
         let tables = DATA + 0x40000;
         c.bus.write32(this + 0x90, DATA + 0x100);
         c.bus.write32(DATA + 0x100, tables);
+        hold_live::<World>(c, DATA + 0x100);
         for s in 0..16 {
             c.bus.write32(
                 tables + 8 * s + 0x24,
@@ -934,6 +936,7 @@ mod tests {
                 let tables = DATA + 0x8000;
                 c.bus.write32(WORLD + 0x90, CELL);
                 c.bus.write32(CELL, tables);
+                hold_live::<World>(c, CELL);
                 c.bus.write32(WORLD + 0x209c, 2046);
                 let mask = match seed {
                     0..=10 => 0,

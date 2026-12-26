@@ -564,8 +564,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const GP_HANDLES: u32 = 0x16c8;
     const TYPE_OBJECTS: u32 = 0x1c;
@@ -824,6 +826,7 @@ mod tests {
         c.bus.write32(GAME_GP + GP_HANDLES, HANDLES);
         c.bus.write32(HANDLES, HANDLES + 0x100);
         c.bus.write32(HANDLES + 0x108, TYPES);
+        hold_live::<World>(c, HANDLES);
         for t in 0..4u32 {
             let e = TYPE_ENTRIES + 0x20 * t;
             c.bus.write32(TYPES + 4 * t, if t == 3 { 0 } else { e });

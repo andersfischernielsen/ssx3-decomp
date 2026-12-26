@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, SurfPropCache, read_rider};
 use ssx3_game_base::waits::wait_round;
+use ssx3_game_base::world::{current_world, world_cache, world_script_cache};
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_world::wscriptcache::read_cache;
 
@@ -124,7 +125,6 @@ const GP_SCRIPT_ENGINE: u32 = 0x84c; // gp-0x84c
 const GP_SSX_AUDIO: u32 = 0x410; // gp+0x410
 const GP_ENTER_CLEAR: u32 = 0x9e4; // gp-0x9e4: D_004A270C
 const GP_CAMERA: u32 = 0x1158; // gp+0x1158: camera object
-const GP_WORLD: u32 = 0x16c8; // gp+0x16c8: World*
 const GP_PROCESS_LIST: u32 = 0x2898; // gp+0x2898: GameProcess priority list
 const GP_WSCRIPT: u32 = 0xce8; // gp+0xce8: WScriptMan*
 const GP_WORLD_TRIGGER_MAN: u32 = 0x21e4; // gp+0x21e4: D_004A52D4
@@ -173,12 +173,11 @@ const NETWORK_OPT_OPP_STATS: u32 = 0x3dc;
 const METRIX_STATS: u32 = 0xfc;
 const METRIX_STATS_END: u32 = 0x19c;
 
-/// `World` / `cWScriptCache` fields for the section-script table.
-const WORLD_SCRIPT_CACHE: u32 = 4;
 #[cfg(test)]
 const SCRIPT_CACHE_SECTION_ENTRIES: u32 = 4;
 #[cfg(test)]
 const SCRIPT_ENTRY_SIZE: u32 = 0x0c;
+/// An entry of the script cache: how many functions its script has.
 const SCRIPT_ENTRY_COUNT: u32 = 8;
 
 /// `SSXApp` fields.
@@ -423,8 +422,8 @@ fn renderer_call(c: &mut Cpu, slot: u32, extra: &[u32]) -> R<()> {
 /// kind >= 2 and a nonzero count, create the section's local script table. Returns the old
 /// body's live `v0` (1 for kind < 2, the count word when it is zero, or the callee's answer).
 pub fn game_module_create_section_script_table(c: &mut Cpu, section_id: u64) -> R<u64> {
-    let world = lw(c, gp_at(c, GP_WORLD));
-    let script_cache = lw(c, world.wrapping_add(WORLD_SCRIPT_CACHE));
+    let world = current_world(c);
+    let script_cache = world_script_cache(c, world);
     let entry = read_cache(c, script_cache).entry_addr(section_id as u32);
     let kind = c.lh(entry);
     if (kind as i64) < 2 {
@@ -836,8 +835,8 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     // as loading while it is.
     let mut dir = lw(c, gp_at(c, GP_EMPTY_STRING));
     let world = c.read_object::<GameModule, _>(this, |g| g.world);
-    let world_data = lw(c, world);
-    wr32(c, world_data.wrapping_add(WORLD_DATA_LOADING), 0);
+    let cache = world_cache(c, world);
+    wr32(c, cache.wrapping_add(WORLD_DATA_LOADING), 0);
     dir = assign_world_path(c, iface, RECORD_NAME_SHORT, dir)?;
 
     // Request the race's first section and wait for it.
@@ -869,8 +868,8 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
     let world = c.read_object::<GameModule, _>(this, |g| g.world);
-    let world_data = lw(c, world);
-    wr32(c, world_data.wrapping_add(WORLD_DATA_LOADING), 1);
+    let cache = world_cache(c, world);
+    wr32(c, cache.wrapping_add(WORLD_DATA_LOADING), 1);
 
     // The camera triggers: `|<dir>` + ".cam".
     let prefixed = bx::bx_string_op_plus_cstr_str_value(c, sx(STR_CAM_PREFIX), dir)?;
@@ -976,7 +975,12 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use ssx3_game_base::race::{Rider, RiderMetrix};
+    use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
+
+    const GP_WORLD: u32 = 0x16c8;
+
+    const WORLD_SCRIPT_CACHE: u32 = 4;
 
     // The offsets of typed fields, to fill the block.
     const RIDER_METRIX: u32 = 0x790;
@@ -1069,6 +1073,7 @@ mod tests {
         put64(c, RESULT, 0);
         put32(c, GAME_GP.wrapping_add(GP_WORLD), CREATE_ROOT);
         put32(c, CREATE_ROOT + WORLD_SCRIPT_CACHE, CREATE_CACHE);
+        hold_live::<World>(c, CREATE_ROOT);
         put32(
             c,
             CREATE_CACHE + SCRIPT_CACHE_SECTION_ENTRIES,
@@ -1822,6 +1827,7 @@ mod tests {
         put32(c, L_SELF + GM_BIG_FILE, L_BIG);
         put32(c, L_SELF + GM_WORLD, L_HOLD);
         put32(c, L_HOLD, L_WORLD);
+        hold_live::<World>(c, L_HOLD);
         fill(c, &mut r, L_WORLD, 0x400 / 4);
 
         put32(c, L_NEXT, L_HEAP);

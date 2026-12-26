@@ -32,7 +32,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
-use ssx3_game_base::world::{Resource, world_resource};
+use ssx3_game_base::world::{
+    Resource, current_world, world_painter_man, world_resource, world_script_cache,
+};
 use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
 
 type R<T> = Result<T, Unwound>;
@@ -418,7 +420,6 @@ const OCCLUDER_BOX: u32 = 0x68;
 
 // `gp`-relative globals.
 const GP_WORLD_VIEW: u32 = 0x2a90;
-const GP_SCRIPT_RESOURCES: u32 = 0x16c8;
 const GP_LOCATOR_OWNER_NEG: u32 = 0x84c;
 const GP_WORLD_NEG: u32 = 0x848;
 const VIEW_VTABLE: u32 = 0x10d8;
@@ -625,9 +626,9 @@ pub fn cps2_chunk_resolve_resolve(c: &mut Cpu, this: u64, ty: u64, rid: u64, dat
             }
         }
         15 => {
-            let resources = c.lw(gp.wrapping_add(GP_SCRIPT_RESOURCES)) as u32;
-            if resources != 0 {
-                let painter = c.lw(resources.wrapping_add(8));
+            let world = current_world(c);
+            if world != 0 {
+                let painter = sx(world_painter_man(c, world));
                 call_full(
                     c,
                     WORLD_PAINTER_SET_FILE_DATA,
@@ -636,10 +637,10 @@ pub fn cps2_chunk_resolve_resolve(c: &mut Cpu, this: u64, ty: u64, rid: u64, dat
             }
         }
         16 => {
-            let resources = c.lw(gp.wrapping_add(GP_SCRIPT_RESOURCES)) as u32;
+            let world = current_world(c);
             let section = rid & 0xff;
-            if resources != 0 {
-                let cache = c.lw(resources.wrapping_add(4));
+            if world != 0 {
+                let cache = sx(world_script_cache(c, world));
                 call_full(
                     c,
                     SCRIPT_CACHE_SET_DATA,
@@ -800,10 +801,12 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `worldview_2`).
     const GATE: u32 = DATA + 0x4320;
@@ -996,6 +999,7 @@ mod tests {
             let mut r = prepare(c, seed, 0x003a_be40);
             put32(c, SELF, P1);
             put32(c, P1, P2);
+            hold_live::<World>(c, P1);
             put32(c, P2 + 8, SECTIONS);
             put32(c, SECTIONS, 0);
             put32(c, SECTIONS + 4, SECTION);
@@ -1055,6 +1059,7 @@ mod tests {
             let mut r = prepare(c, seed, 0x003a_c2a8);
             put32(c, SELF, P1);
             put32(c, P1, P2);
+            hold_live::<World>(c, P1);
             put32(c, P2 + 8, SECTIONS);
             put32(c, SECTIONS, 0);
             put32(c, SECTIONS + 4, SECTION);
@@ -1498,6 +1503,7 @@ mod tests {
             put32(c, gp + 0x16c8, if round % 2 == 1 { 0 } else { RS_SCRIPT });
             put32(c, RS_SCRIPT + 4, r.next_u32());
             put32(c, RS_SCRIPT + 8, r.next_u32());
+            hold_live::<World>(c, RS_SCRIPT);
             put32(c, gp.wrapping_sub(0x84c), r.next_u32());
             put32(c, gp.wrapping_sub(0x848), RS_WORLD);
             put32(c, RS_WORLD + 0x84, RS_WORLD2);

@@ -1090,10 +1090,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const MODEL_LOAD_BYTE: u32 = 0x7d;
     const MODEL_TABLE_SLOT: u32 = 0x7e;
@@ -2357,6 +2359,7 @@ mod tests {
             // The load table: `gp+0x16c8` -> holder -> base.
             put32(c, GAME_GP + GP_LOAD_TABLE, R_HOLDER);
             put32(c, R_HOLDER, R_BASE);
+            hold_live::<World>(c, R_HOLDER);
             for b in 0..4u32 {
                 let state = if (seed + b) % 3 == 0 { 5 } else { 6 };
                 put32(c, R_BASE + 8 * b + 0x24, state);

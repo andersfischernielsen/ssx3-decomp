@@ -25,11 +25,13 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::gamestate::{CACHE_SLOT_ACTIVE, CACHE_SLOT_STRIDE};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
 
@@ -365,22 +367,20 @@ pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
     let app2 = read_gp32(c, GP_APP);
     if views != 1 {
         let game = c.lw(app2.wrapping_add(APP_GAME)) as u32;
-        let slots = c.read_object::<GameModule, _>(game, |g| g.world);
-        let table = c.lw(slots) as u32;
-        c.sw(table.wrapping_add(0x250), 0);
-        let game2 = c.lw(app2.wrapping_add(APP_GAME)) as u32;
-        let slots2 = c.read_object::<GameModule, _>(game2, |g| g.world);
-        let table2 = c.lw(slots2) as u32;
-        c.sw(table2.wrapping_add(0x2a0), 0);
+        let world = c.read_object::<GameModule, _>(game, |g| g.world);
+        let cache = world_cache(c, world);
+        let first = cache.wrapping_add(CACHE_SLOT_ACTIVE);
+        c.sw(first, 0);
+        c.sw(first.wrapping_add(CACHE_SLOT_STRIDE), 0);
     } else {
         let cam1 = c.lw(this.wrapping_add(GVM_CAMS + 4)) as u32;
         let app3 = read_gp32(c, GP_APP);
         let index = c.read_object::<GameCamera, _>(cam1, |g| g.stream_focus_id) as u32;
         let game = c.lw(app3.wrapping_add(APP_GAME)) as u32;
-        let offset = index.wrapping_mul(0x50);
-        let slots = c.read_object::<GameModule, _>(game, |g| g.world);
-        let table = c.lw(slots) as u32;
-        let target = table.wrapping_add(offset).wrapping_add(0x250);
+        let offset = index.wrapping_mul(CACHE_SLOT_STRIDE);
+        let world = c.read_object::<GameModule, _>(game, |g| g.world);
+        let cache = world_cache(c, world);
+        let target = cache.wrapping_add(offset).wrapping_add(CACHE_SLOT_ACTIVE);
         c.sw(target, 0);
     }
     Ok(())
@@ -694,10 +694,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     /// Guest offsets the fixtures write (the code reads them through the typed structs).
     const CAM_CONTROLLER: u32 = 0xa0;
@@ -730,7 +732,7 @@ mod tests {
     const APP: u32 = F + 0x1_8000;
     const GAME: u32 = F + 0x1_8100;
     const REPLAY: u32 = F + 0x1_8200;
-    const SLOTS: u32 = F + 0x1_8300;
+    const SLOTS: u32 = F + 0x1_c000;
     const TABLE: u32 = F + 0x1_9000;
     const GM: u32 = F + 0x2_0000;
 
@@ -1209,6 +1211,7 @@ mod tests {
                 put32(c, CAM_BASE + 0x100 + CAM_FAR_CLIP, r.next_u32());
                 put32(c, GAME + GAME_WORLD, SLOTS);
                 put32(c, SLOTS, TABLE);
+                hold_live::<World>(c, SLOTS);
                 fill(c, &mut r, TABLE + 0x200, 0x80);
                 c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
             },

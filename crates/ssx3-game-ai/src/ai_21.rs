@@ -580,7 +580,7 @@ mod tests {
     const RIDER_LEAN_INFO: u32 = 0x77c;
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, elf_image, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, elf_image, fill, put_floats};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 300;
@@ -834,6 +834,18 @@ mod tests {
             &|c, r, seed| {
                 fill(c, r, SELF, 0x10);
                 fill(c, r, RIDER, 0x400);
+                let floats = [
+                    (GP_TICK, 1.0 / 60.0),
+                    (GP_PRESS_SCALE_X, 1.0 / 31.0),
+                    (GP_PRESS_SCALE_Y, 1.0 / 31.0),
+                    (GP_MIX_SCALE, 0.2),
+                    (GP_LEAN_HIGH, 0.8),
+                    (GP_MIN_SPEED, 0.001),
+                ];
+                put_floats(
+                    c,
+                    &floats.map(|(at, v)| (GAME_GP.wrapping_add_signed(at), v)),
+                );
                 put32(c, SELF + PRESS_RIDER, RIDER);
                 let balance = pick(
                     r,

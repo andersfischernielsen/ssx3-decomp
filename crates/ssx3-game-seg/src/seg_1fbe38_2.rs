@@ -635,10 +635,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
 
     const GP_WORLD_CACHE: u32 = 0x16c8;
     const SECTION_ENTRIES: u32 = 0x1c;
@@ -1002,6 +1004,7 @@ mod tests {
     fn seed_world(c: &mut Cpu, mgr_inst: u32, tag0: u32, tag1: u32, tag2: u32) {
         put32(c, GAME_GP.wrapping_add(GP_WORLD_CACHE), CACHE);
         put32(c, CACHE, ROOT);
+        hold_live::<World>(c, CACHE);
         put32(c, ROOT.wrapping_add(WORLD_SECTIONS), SECTIONS);
         put32(c, SECTIONS, SECTION0);
         put32(c, SECTIONS.wrapping_add(4), 0);

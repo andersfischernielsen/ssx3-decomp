@@ -3131,11 +3131,18 @@ mod tests {
                     c.bus.write32(record + group::COUNT, 0x1234 + group as u32);
                 }
             }
-            0x001e_14c0 => set_arg(
-                c,
-                0,
-                sel(seed, 3, &[0, 1, 2, 3, 4, 5, 1, 1, 0x1_0000_0001, u64::MAX]),
-            ),
+            0x001e_14c0 => {
+                // The groups' kinds: 5 goes with every argument.
+                for index in 0..GROUPS {
+                    c.bus
+                        .write32(group_record(index) + group::KIND, index as u32 % 7);
+                }
+                set_arg(
+                    c,
+                    0,
+                    sel(seed, 3, &[0, 1, 2, 3, 4, 5, 1, 1, 0x1_0000_0001, u64::MAX]),
+                );
+            }
             0x001e_1548 => set_arg(c, 0, sel(seed, 3, &[0, 1, 60])),
             0x001e_1a30 => {
                 let x = sel(

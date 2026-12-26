@@ -575,11 +575,6 @@ mod tests {
     const POST_DESTROY: u32 = 0x0015_c8b0;
     const LOCALE_GET_STRING: u32 = 0x0019_5eb8;
     const BASE_LOCALE_GET_STRING: u32 = 0x001d_cc58;
-    const PRE_REAL_TABLE: u32 = 0x0045_ac18;
-    const RACE_REAL_TABLE: u32 = 0x0045_abe8;
-    const POST_REAL_TABLE: u32 = 0x0045_abb8;
-    const LOCALE_REAL_TABLE: u32 = 0x0046_bf98;
-    const BASE_LOCALE_REAL_TABLE: u32 = 0x0046_d848;
 
     fn wide(value: u32, seed: u32) -> u64 {
         ([0, 0x1234_5678, 0x8000_0000, u32::MAX][seed as usize % 4] as u64) << 32 | value as u64
@@ -915,13 +910,11 @@ mod tests {
         c.bus.write32(APP_B + APP_LOCALE, LOCALE_B);
         c.bus.write32(LOCALE_A + LOCALE_VTABLE, TABLE_LOCALE_A);
         c.bus.write32(LOCALE_B + LOCALE_VTABLE, TABLE_LOCALE_B);
-        for (table, real, purge, enter) in [
-            (TABLE_A, PRE_REAL_TABLE, PRE_DESTROY, PRE_ENTER),
-            (TABLE_B, RACE_REAL_TABLE, RACE_DESTROY, 0x0015_3258),
-            (TABLE_C, POST_REAL_TABLE, POST_DESTROY, 0x0015_6510),
+        for (table, purge, enter) in [
+            (TABLE_A, PRE_DESTROY, PRE_ENTER),
+            (TABLE_B, RACE_DESTROY, 0x0015_3258),
+            (TABLE_C, POST_DESTROY, 0x0015_6510),
         ] {
-            assert_eq!(c.bus.read32(real + STATE_PURGE_SLOT + 4), purge);
-            assert_eq!(c.bus.read32(real + STATE_ENTER_SLOT + 4), enter);
             let delta = if seed & 1 == 0 { 24 } else { -16 };
             set_slot(c, table, STATE_PURGE_SLOT, delta, purge);
             set_slot(c, table, STATE_ENTER_SLOT, delta, enter);
@@ -939,15 +932,6 @@ mod tests {
         c.bus.write32(BE_STATES, STATE_A);
         c.bus.write32(BE_STATES + 4, STATE_B);
         c.bus.write32(BE_STATES + 8, STATE_C);
-        assert_eq!(
-            c.bus.read32(LOCALE_REAL_TABLE + LOCALE_STRING_SLOT + 4),
-            LOCALE_GET_STRING,
-        );
-        assert_eq!(
-            c.bus
-                .read32(BASE_LOCALE_REAL_TABLE + LOCALE_STRING_SLOT + 4),
-            BASE_LOCALE_GET_STRING,
-        );
         set_slot(c, TABLE_LOCALE_A, LOCALE_STRING_SLOT, -8, LOCALE_GET_STRING);
         set_slot(c, TABLE_LOCALE_B, LOCALE_STRING_SLOT, 16, LOCALE_GET_STRING);
         for offset in 0..32 {

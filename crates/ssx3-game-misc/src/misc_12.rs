@@ -1092,11 +1092,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use ssx3_game_intersect::mod_state::ModPart;
 
     const DEAD_TABLES_GP: u32 = 0x16c8;
@@ -1552,6 +1554,7 @@ mod tests {
         let objs = [base + 0x400, base + 0x500, base + 0x600, base + 0x700];
         put32(c, GAME_GP + table_gp, dir);
         put32(c, dir, sections);
+        hold_live::<World>(c, dir);
         put32(c, sections + 8, table);
         for i in 0..4u32 {
             put32(c, table + 4 * i, if i == 3 { 0 } else { section });

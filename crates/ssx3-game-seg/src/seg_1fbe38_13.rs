@@ -848,6 +848,8 @@ mod tests {
     const RIDER_VIEW_INDEX: u32 = 0x870;
     const RIDER_IS_LOCAL: u32 = 0x87c;
     use super::*;
+    use crate::difftest::hold_live;
+    use ssx3_game_base::world::World;
 
     const CACHE_SECTIONS: u32 = 0x08;
     const GP_WORLD_CACHE: u32 = 0x16c8;
@@ -1134,6 +1136,7 @@ mod tests {
         put32(c, GAME_GP.wrapping_add(GP_MANAGER), MANAGER);
         put32(c, GAME_GP.wrapping_add(GP_WORLD_CACHE), CACHE);
         put32(c, CACHE, TABLE);
+        hold_live::<World>(c, CACHE);
         put32(c, TABLE.wrapping_add(CACHE_SECTIONS), SECTIONS);
         let _ = seed;
     }

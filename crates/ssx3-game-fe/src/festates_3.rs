@@ -6250,6 +6250,9 @@ mod tests {
                 let hash = a1 as u32;
                 let listed = c.bus.read32(NULLS);
                 let in_list = (0..listed.min(16)).any(|k| c.bus.read32(NULLS + 4 + 4 * k) == hash);
+                if in_list {
+                    NULLS_MET.with_borrow_mut(|met| met.insert(hash));
+                }
                 if in_list || (mask != 0 && (hash >> 5) & mask == 0) {
                     0
                 } else {
@@ -6514,9 +6517,15 @@ mod tests {
         rng
     }
 
+    thread_local! {
+        static NULLS_MET: std::cell::RefCell<std::collections::BTreeSet<u32>> =
+            const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    }
+
     /// Names whose lookup answers null (a list at `NULLS`: count, then hashes), so a null-checked
     /// widget is reached while the unchecked ones stay non-null (`NULL_MASK` 0). `mask` bit `i`
     /// selects `names[i]`.
+    /// `NULLS_MET` keeps the hashes of those that were looked up.
     fn set_null_names(c: &mut Cpu, names: &[&str], mask: u32) {
         let mut count = 0;
         for (i, name) in names.iter().enumerate() {
@@ -6561,9 +6570,8 @@ mod tests {
                         [4u32, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3][digit(k, 5, 12)],
                     );
                 }
-                if digit(k, 6, 3) == 0 {
-                    c.bus.write8(entry + loc::LABEL_NAME, 0);
-                }
+                let label = if digit(k, 6, 3) == 0 { "" } else { "Label" };
+                difftest::put_c_str(c, entry + loc::LABEL_NAME, label);
             }
         }
     }
@@ -6607,7 +6615,7 @@ mod tests {
     /// `boundary_test!(name, entry, old, new, seeds, setup)`: `setup(c, seed, entry)` builds the
     /// fixture (call `world` and `args` first). `v0` is stored for the oracle (`RESULT`).
     macro_rules! boundary_test {
-        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $setup:path) => {
+        ($name:ident, $entry:expr, $old:path, $new:path, $seeds:expr, $setup:path $(, after $after:path)?) => {
             #[test]
             fn $name() {
                 fn old(c: &mut Cpu) {
@@ -6626,6 +6634,7 @@ mod tests {
                     keep,
                     &[],
                 );
+                $($after();)?
             }
         };
     }
@@ -6986,6 +6995,20 @@ mod tests {
             let mut rng = world(c, seed, entry);
             args(c, seed, &mut rng);
             perturb_tables(c, seed);
+            for (at, text) in [
+                (0x0047_0610, "Mountain"),
+                (0x0047_0678, "Peak%dRaceLoc%d"),
+                (0x0047_0688, "Peak%dFreestyleLoc%d"),
+                (0x0047_06a0, "Peak%dFreerideLoc%d"),
+                (0x0047_06b8, "ConfirmMenu_Yes"),
+                (0x0047_06c8, "ConfirmMenu_No"),
+                (0x004a_2560, ""),
+                (0x004a_25e0, "Peak3"),
+                (0x004a_25e8, "Peak2"),
+                (0x004a_25f0, "Peak1"),
+            ] {
+                difftest::put_c_str(c, at, text);
+            }
             c.bus.write32(NULL_MASK, 0);
             let mask = if seed % 3 == 0 {
                 0
@@ -7016,13 +7039,23 @@ mod tests {
             );
         }
 
+        const SEEDS: u32 = 1920;
+
+        /// Six widgets and four locations of each table answered null.
+        fn every_name_met() {
+            if difftest::seed_count(SEEDS) == SEEDS {
+                NULLS_MET.with_borrow(|met| assert_eq!(met.len(), 6 + 3 * 4));
+            }
+        }
+
         boundary_test!(
             setup_peak_texts_boundary,
             0x0020_0de8,
             ee::s05::f_00200de8__generated,
             peaktexts::setup_peak_texts_a,
-            1920,
-            setup
+            SEEDS,
+            setup,
+            after every_name_met
         );
     }
 
@@ -7603,6 +7636,16 @@ mod tests {
         /// The pointer tables of the three peaks' object names and their lengths.
         const PEAK_TABLES: [u32; 3] = [0x0047_13a8, 0x0047_1420, 0x0047_1488];
         const PEAK_LENGTHS: [u32; 3] = [6, 6, 5];
+        /// The pointer tables of the six path lists: address, length, the peak whose objects they
+        /// name.
+        const PATH_TABLES: [(u32, u32, usize); 6] = [
+            (0x0047_14a0, 3, 0),
+            (0x004a_26a8, 2, 0),
+            (0x004a_26b0, 2, 1),
+            (0x004a_26b8, 2, 1),
+            (0x004a_26c0, 2, 2),
+            (0x004a_26c8, 2, 2),
+        ];
         const EMPTY_STRING: u32 = 0x004a_2560;
         /// Names that match none of the fifteen strings: the last `strcmp` answers +1 or -1.
         const NO_MATCH: [&[u8]; 6] = [
@@ -7733,7 +7776,8 @@ mod tests {
         }
 
         /// The peaks' object name tables point at the executable's strings, which the synthetic
-        /// image does not hold: point them at names of the fixture's own.
+        /// image does not hold: point them at names of the fixture's own. Of the two lists of a
+        /// peak one names its even objects, the other its odd ones.
         fn peak_tables(c: &mut Cpu) {
             let mut text = PEAK_TEXT;
             for (peak, (&table, &count)) in PEAK_TABLES.iter().zip(&PEAK_LENGTHS).enumerate() {
@@ -7743,6 +7787,12 @@ mod tests {
                     }
                     c.bus.write32(table + 4 * i, text);
                     text += 0x20;
+                }
+            }
+            for (index, (list, count, peak)) in (0..).zip(PATH_TABLES) {
+                for i in 0..count {
+                    let object = c.bus.read32(PEAK_TABLES[peak] + 8 * i + 4 * (index % 2));
+                    c.bus.write32(list + 4 * i, object);
                 }
             }
         }

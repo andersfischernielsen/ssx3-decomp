@@ -1449,6 +1449,8 @@ mod tests {
         let mut r = machine(c, seed, 0x20fb40);
         difftest::elf_image(c);
         let gp = c.g[GP][0] as u32;
+        // How much of the course the meter shows.
+        put_f(c, gp.wrapping_sub(0x54b8), 10000.0);
         // Early-out flags: mostly continue, some seeds hit each early exit.
         c.bus.write32(
             gp.wrapping_add((-0x990i32) as u32),
@@ -1695,6 +1697,10 @@ mod tests {
         let mut r = machine(c, seed, 0x2f39e0);
         difftest::elf_image(c);
         let gp = c.g[GP][0] as u32;
+        // The camera's speed from its step (ticks a second, the scale), and the drops' size.
+        put_f(c, gp.wrapping_sub(0x3904), 60.0);
+        put_f(c, gp.wrapping_sub(0x3900), 0.036);
+        put_f(c, gp.wrapping_sub(0x38fc), 0.6);
         c.bus.write32(gp.wrapping_add((-0x848i32) as u32), APP);
         splash_fixture(c, &mut r, seed);
         c.g[A0][0] = wide(SPLASH, seed, 3);

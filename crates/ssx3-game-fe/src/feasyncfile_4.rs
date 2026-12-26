@@ -4621,6 +4621,16 @@ mod tests {
                 w(c, this + stats::TIME_FORMAT, [0, 1][digit(s, 6, 2)]);
             }
             0x001c_3668 => {
+                for (at, text) in [
+                    (0x0046_5c78, "EventList"),
+                    (0x0046_5c88, "CourseList"),
+                    (0x0046_5cf0, "Txt_Overal"),
+                    (0x0046_5d00, "Txt_Race"),
+                    (0x0046_5d10, "Txt_FreeStyle"),
+                    (0x0046_5d60, "resultsItem0%d"),
+                ] {
+                    difftest::put_c_str(c, at, text);
+                }
                 c.g[A1][0] = if s % 10 == 9 { 0 } else { sx(widget) };
                 c.g[A2][0] = [
                     1,
@@ -4682,6 +4692,9 @@ mod tests {
                 w(c, FORCED_KEY, key + 1);
             }
             0x001c_47a8 => {
+                // The event ids of the mode 2 and the mode 1 list: 4 is the entry with a text id.
+                difftest::put_words(c, 0x0046_db88, &[6, 4, 7, 9]);
+                difftest::put_words(c, 0x0046_db98, &[5, 4]);
                 w(
                     c,
                     this + stats::CATEGORY,
@@ -4701,6 +4714,8 @@ mod tests {
                 w(c, this + 0x6e4, [0, 1, 2, 3, 4, u32::MAX][s as usize % 6]);
             }
             0x001c_4f58 => {
+                // Sixty ticks a second.
+                difftest::put_floats(c, &[(GAME_GP - 0x590c, 1.0 / 60.0)]);
                 c.g[A1][0] = sx(widget);
                 c.g[A2][0] = [
                     0,

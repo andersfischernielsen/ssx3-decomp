@@ -863,10 +863,12 @@ mod tests {
     const GAME_SURFACES: u32 = 0x44;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
 
     const WOFA_DIRECTORY_GP: u32 = 0x16c8;
@@ -2184,6 +2186,7 @@ mod tests {
         c.bus
             .write32(GAME_GP.wrapping_add(WOFA_DIRECTORY_GP), T3_DIR);
         c.bus.write32(T3_DIR, T3_SECTIONS);
+        hold_live::<World>(c, T3_DIR);
         c.bus.write32(T3_SECTIONS + 8, T3_TABLE);
         c.bus.write32(T3_SECTION + 0x1c, T3_ENTRIES);
         for i in 0..4u32 {

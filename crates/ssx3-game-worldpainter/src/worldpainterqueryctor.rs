@@ -43,6 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::world::world_painter_man;
 use ssx3_game_base::world_painter::with_travel;
 
 type R<T> = Result<T, Unwound>;
@@ -72,7 +73,6 @@ const GP_QUERY_LIST_HEAD: u32 = 0x790; // gp + 0x790 (D_004A3880)
 const WORLD_PAINT_MAN: u32 = 0x84;
 #[cfg(test)]
 const WORLD_HEADER_OWNER: u32 = 0x10;
-const WORLD_HEADER: u32 = 0x08;
 const HEADER_SECTIONS: u32 = 0x04;
 const SECTION_TYPE: u32 = 0x00;
 const SECTION_DATA: u32 = 0x08;
@@ -323,7 +323,7 @@ pub fn world_painter_query_update_at_pos(
     let acc = with_travel(c, obj_full as u32, |t| *t);
     let p3 = c.read_object::<GameModule, _>(p2, |g| g.world);
     let fresh = acc.eq_s(fresh_value);
-    let hdr = rd32(c, p3.wrapping_add(WORLD_HEADER));
+    let hdr = world_painter_man(c, p3);
     if !fresh {
         c.g[S2][0] = 0;
     }
@@ -581,15 +581,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::world::World;
     use ssx3_game_base::world_painter::WpMix;
     use std::ptr::addr_of_mut;
 
     /// The data object's travel word.
     const OBJ_DIST: u32 = 0x00;
+    const WORLD_HEADER: u32 = 0x08;
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
     /// `worldpainterqueryctor`).
@@ -825,6 +828,7 @@ mod tests {
             put32(c, P1 + WORLD_PAINT_MAN, P2);
             put32(c, P2 + WORLD_HEADER_OWNER, P3);
             put32(c, P3 + WORLD_HEADER, HDR);
+            hold_live::<World>(c, P3);
             put32(c, HDR + HEADER_SECTIONS, SECTIONS);
             let layer = (seed / 24 + r.next_u32() % 3) % 3;
             put32(c, GAME_GP.wrapping_add(GP_LAYER), layer);

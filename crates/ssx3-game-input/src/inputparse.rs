@@ -6760,6 +6760,7 @@ mod tests {
                 elf_image(c);
                 arm3(c);
                 pp3_fixture(c);
+                put_str(c, STR_INCLUDE, "include");
                 const TEXTS: &[&str] = &[
                     "include \"a.txt\"\n",
                     " include \"a.txt\"",
