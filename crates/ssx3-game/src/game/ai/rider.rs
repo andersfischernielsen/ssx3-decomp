@@ -1,39 +1,23 @@
 //! `src/ai/rider.cpp`: hand-written replacements (moved from the
 //! batch modules by `tools/reorg_modules.py`).
 
-use crate::abi;
-use crate::abi::r32;
+use ssx3_ee_rt::funcs::GuestFn;
+
 #[cfg(test)]
-use crate::call::Callee;
-use crate::call::Frame;
-use crate::call::call_ptr;
-use crate::call::guest;
-use crate::events::deliver_event_here;
-use crate::events::event_due;
-use crate::guest::Addr;
-use crate::ps2f::FpuF32;
+use crate::{
+    abi,
+    call::{Callee, call_ptr},
+    guest::Addr,
+    ps2f::FpuF32,
+};
 #[cfg(test)]
 use ssx3_ee as ee;
-use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
-use ssx3_ee_rt::funcs::GuestFn;
 #[cfg(test)]
-use ssx3_ee_rt::vu0::Src;
-#[cfg(test)]
-use ssx3_ee_rt::vu0::W;
-#[cfg(test)]
-use ssx3_ee_rt::vu0::X;
-#[cfg(test)]
-use ssx3_ee_rt::vu0::Y;
-#[cfg(test)]
-use ssx3_ee_rt::vu0::Z;
-
-/// The word at `reg + off`.
-#[inline(always)]
-pub(crate) fn lw_4(c: &mut Cpu, reg: usize, off: u32) -> u64 {
-    Addr((c.g[reg][0] as u32).wrapping_add(off)).lw(c)
-}
+use ssx3_ee_rt::{
+    Cpu,
+    cpu::{reg::*, sx},
+    vu0::{Src, W, X, Y, Z},
+};
 
 /// Replacements in this unit: (address, function, name).
 pub const OVERRIDES: &[(u32, GuestFn, &str)] = &[];
@@ -134,16 +118,12 @@ pub(crate) mod rider_anim {}
 
 pub(crate) mod anim_callee {}
 
-/// Cross-shard direct calls the generator emitted as `call_indirect`.
-pub(crate) mod table {
-    pub const STR_CASECMP: u32 = 0x0041_aa88;
-}
-
 // ---------------------------------------------------------------------------
 // Register and memory helpers.
 
 /// `a + off`.
 #[inline(always)]
+#[cfg(test)]
 pub(crate) fn p(a: u32, off: u32) -> u32 {
     a.wrapping_add(off)
 }
@@ -598,77 +578,6 @@ pub(crate) fn setf_2(c: &mut Cpu, f: usize, v: FpuF32) {
 // ---------------------------------------------------------------------------
 // Riders.
 
-/// `int RiderModel_FindBone(model, index, name)` (0x310c48): find the named
-/// bone inside the indexed model part, returning its absolute bone index.
-pub fn rider_model_find_bone(c: &mut Cpu) {
-    guest(c, |c| {
-        c.cycles += 19;
-        let frame = Frame::open(c, 0x50);
-        c.g[A1][0] = sx((c.g[A1][0] as u32) << 2);
-        frame.save(c, S0, 0x40);
-        c.g[V1][0] = 0x58;
-        frame.save(c, S2, 0x20);
-        c.g[S0][0] = 0;
-        frame.save(c, S3, 0x10);
-        frame.save(c, S1, 0x30);
-        let this = abi::arg(c, 0);
-        c.g[S3][0] = c.g[A2][0];
-        frame.save_ra(c, 0);
-        c.g[V0][0] = Addr(this).off(0x1c).lw(c);
-        c.g[A3][0] = Addr(this).off(0xc).lw(c);
-        c.g[A1][0] = sx((c.g[A1][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[V0][0] = Addr(c.g[A1][0] as u32).lw(c);
-        c.mult(0, V0, V0, V1);
-        c.g[S2][0] = sx((c.g[A3][0] as u32).wrapping_add(c.g[V0][0] as u32));
-        c.g[V0][0] = lw_4(c, S2, 0x44);
-        let none = (c.g[V0][0] as i64) <= 0;
-        c.g[A0][0] = lw_4(c, S2, 0x38);
-        if none {
-            c.cycles += 1;
-            c.g[V0][0] = u64::MAX;
-        } else {
-            c.cycles += 1;
-            c.g[S1][0] = c.g[A0][0];
-            'bones: loop {
-                c.cycles += 5;
-                c.g[A0][0] = c.g[S1][0];
-                c.g[A1][0] = c.g[S3][0];
-                call_ptr(c, table::STR_CASECMP, 0x0031_0ca4)?;
-                if c.g[V0][0] != 0 {
-                    c.g[V0][0] = lw_4(c, S2, 0x44);
-                } else {
-                    c.cycles += 3;
-                    c.g[V0][0] = lw_4(c, S2, 0x4);
-                    c.g[V0][0] = sx((c.g[V0][0] as u32).wrapping_add(c.g[S0][0] as u32));
-                    break 'bones;
-                }
-                c.cycles += 4;
-                c.g[S0][0] = sx((c.g[S0][0] as u32).wrapping_add(1));
-                c.g[V0][0] = ((c.g[S0][0] as i64) < (c.g[V0][0] as i64)) as u64;
-                let more = c.g[V0][0] != 0;
-                c.g[S1][0] = sx((c.g[S1][0] as u32).wrapping_add(0x50));
-                if more {
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0031_0c98);
-                    }
-                    continue 'bones;
-                }
-                c.cycles += 1;
-                c.g[V0][0] = u64::MAX;
-                break 'bones;
-            }
-        }
-        c.cycles += 7;
-        frame.restore(c, S0, 0x40);
-        frame.restore(c, S1, 0x30);
-        frame.restore(c, S2, 0x20);
-        frame.restore(c, S3, 0x10);
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 // ---------------------------------------------------------------------------
 // Rider finish time.
 
@@ -677,6 +586,7 @@ pub fn rider_model_find_bone(c: &mut Cpu) {
 /// (`x * 60 / rate`). At 60 the value is returned unchanged, so the
 /// differential test still sees the original bits.
 #[inline]
+#[cfg(test)]
 pub(crate) fn rate_step_60(c: &mut Cpu, x: FpuF32) -> FpuF32 {
     let hz = crate::tick::rate(c);
     if hz == 60 {
@@ -724,35 +634,6 @@ pub(crate) mod slew34 {}
 
 pub(crate) mod begin_frame {}
 
-pub(crate) mod rider_boost {
-
-    /// Boost meter, 0..1.
-    pub const METER: u32 = 0x2f8;
-
-    /// Boost strength while the button is held (0, 0.25, 0.625 or 1; 0
-    /// when not boosting).
-    pub const LEVEL: u32 = 0x2fc;
-
-    /// The meter drains only while this float is 0.
-    pub const DRAIN_HOLD: u32 = 0x2e8;
-
-    /// The meter drains only while this is set ...
-    pub const DRAIN_ON: u32 = 0x304;
-
-    /// ... and this count is below 10.
-    pub const DRAIN_COUNT: u32 = 0x2f4;
-
-    /// The rider's controller record (+0xd20: cheat-code input state).
-    pub const PAD: u32 = 0x77c;
-
-    /// `.lit4`: level thresholds 2/3 and 1/3, and the drain per tick.
-    pub const GP_TWO_THIRDS: u32 = 0x7bfc;
-
-    pub const GP_ONE_THIRD: u32 = 0x7bf8;
-
-    pub const GP_DRAIN: u32 = 0x7bf4;
-}
-
 pub(crate) mod impacts {}
 
 pub(crate) mod tweak {}
@@ -762,161 +643,6 @@ pub(crate) mod rshadow {}
 // ---------------------------------------------------------------------------
 // Rider_UpdateOrientation (0x00121aa0)
 // ---------------------------------------------------------------------------
-
-pub(crate) const RECORD_CHEAT_CODE_INPUT: u32 = 0x002f_6ac8;
-
-pub(crate) const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
-
-pub(crate) const AUDIO_START_BOOST_SOUND: u32 = 0x0029_8d90;
-
-pub(crate) const AUDIO_PLAY_BOOST_EMPTY_SOUND: u32 = 0x0029_9368;
-
-pub(crate) const AUDIO_STOP_BOOST_SOUND: u32 = 0x0029_92d8;
-
-/// `void Rider_HandleBoostInput(Rider* r, int held, int pressed)`
-/// (0x114130): the boost button.
-///
-/// A press is recorded for the cheat-code reader
-/// (`RiderBase_RecordCheatCodeInput(pad+0xd20, 0)`). While boost is held
-/// with meter left (`r+0x2f8 > 0`), the first tick picks the boost level
-/// from the meter (> 2/3: 1, > 1/3: 0.625, else 0.25) and starts the boost
-/// sound; the meter then drains by a fixed step per tick when
-/// `r+0x2e8 == 0`, `r+0x304` is set and `r+0x2f4 < 10`. Held with an empty
-/// meter, a press plays the "empty" sound. Otherwise (and after an empty
-/// press) a running boost sound is stopped and the level cleared.
-///
-/// Registers as the original: the rider in `s0`, `held` in `s2`,
-/// `pressed` in `s1`, the FPU temporaries f0-f2 and f20, every block's
-/// cycle charge.
-pub fn rider_handle_boost_input(c: &mut Cpu) {
-    use rider_boost::*;
-    guest(c, |c| {
-        c.cycles += 10;
-        let frame = Frame::open(c, 0x50);
-        frame.save(c, S0, 0x30);
-        frame.save(c, S1, 0x20);
-        c.g[S0][0] = c.g[A0][0];
-        frame.save(c, S2, 0x10);
-        c.g[S1][0] = c.g[A2][0];
-        frame.save_ra(c, 0);
-        c.g[S2][0] = c.g[A1][0];
-        frame.save_fpr(c, 20, 0x40);
-        if c.g[S1][0] != 0 {
-            c.cycles += 4;
-            let pad = Addr(r32(c, S0) + PAD).lw(c) as u32;
-            c.g[A1][0] = 0;
-            c.g[A0][0] = sx(pad.wrapping_add(0xd20));
-            call_ptr(c, RECORD_CHEAT_CODE_INPUT, 0x0011_4168)?;
-        }
-        let gp = r32(c, GP);
-        // Whether the function leaves through the shared tail (one more
-        // cycle) or straight from the "held with meter" branch.
-        let through_tail = 'level: {
-            c.cycles += 2;
-            if c.g[S2][0] != 0 {
-                c.cycles += 5;
-                let rider = r32(c, S0);
-                c.lwc1(1, rider + METER);
-                c.mtc1(0, 2);
-                c.c_lt_s(2, 1);
-                if c.fcc() {
-                    // Held with meter left.
-                    c.cycles += 5;
-                    c.lwc1(0, rider + LEVEL);
-                    c.c_eq_s(0, 2);
-                    if c.fcc() {
-                        // First tick: pick the level (f0) from the meter (f1).
-                        c.cycles += 6;
-                        c.lwc1(0, gp.wrapping_sub(GP_TWO_THIRDS));
-                        c.c_lt_s(0, 1);
-                        c.g[AT][0] = 0x3f80_0000;
-                        c.mtc1(AT, 0);
-                        if !c.fcc() {
-                            c.cycles += 6;
-                            c.lwc1(0, gp.wrapping_sub(GP_ONE_THIRD));
-                            c.c_lt_s(0, 1);
-                            c.g[AT][0] = 0x3e80_0000;
-                            c.mtc1(AT, 0);
-                            if c.fcc() {
-                                c.cycles += 2;
-                                c.g[AT][0] = 0x3f20_0000;
-                                c.mtc1(AT, 0);
-                            }
-                        }
-                        c.cycles += 7;
-                        c.swc1(0, rider + LEVEL);
-                        call_ptr(c, AUDIO_GET_INSTANCE, 0x0011_41d8)?;
-                        c.g[A0][0] = c.g[V0][0];
-                        c.g[A2][0] = c.g[S1][0];
-                        c.g[A1][0] = c.g[S0][0];
-                        call_ptr(c, AUDIO_START_BOOST_SOUND, 0x0011_41e8)?;
-                    }
-                    let rider = r32(c, S0);
-                    c.lwc1(1, rider + DRAIN_HOLD);
-                    c.cycles += 5;
-                    c.mtc1(0, 0);
-                    c.c_eq_s(1, 0);
-                    if !c.fcc() {
-                        break 'level false;
-                    }
-                    c.cycles += 3;
-                    c.g[V0][0] = Addr(rider + DRAIN_ON).lw(c);
-                    if c.g[V0][0] == 0 {
-                        break 'level false;
-                    }
-                    c.cycles += 4;
-                    let count = Addr(rider + DRAIN_COUNT).lw(c);
-                    c.g[V0][0] = ((count as i64) < 10) as u64;
-                    if c.g[V0][0] == 0 {
-                        break 'level false;
-                    }
-                    c.cycles += 5;
-                    c.lwc1(0, rider + METER);
-                    c.lwc1(1, gp.wrapping_sub(GP_DRAIN));
-                    c.sub_s(0, 0, 1);
-                    c.swc1(0, rider + METER);
-                    break 'level true;
-                }
-                // Held with an empty meter: a press plays the empty sound.
-                c.cycles += 2;
-                if c.g[S1][0] != 0 {
-                    c.cycles += 6;
-                    call_ptr(c, AUDIO_GET_INSTANCE, 0x0011_4240)?;
-                    c.g[A0][0] = c.g[V0][0];
-                    c.g[A1][0] = c.g[S0][0];
-                    call_ptr(c, AUDIO_PLAY_BOOST_EMPTY_SOUND, 0x0011_424c)?;
-                }
-            }
-            // Not boosting: stop a running boost sound, clear the level.
-            let rider = r32(c, S0);
-            c.lwc1(0, rider + LEVEL);
-            c.cycles += 5;
-            c.mtc1(0, 20);
-            c.c_lt_s(20, 0);
-            if c.fcc() {
-                c.cycles += 6;
-                call_ptr(c, AUDIO_GET_INSTANCE, 0x0011_426c)?;
-                c.g[A0][0] = c.g[V0][0];
-                c.g[A1][0] = c.g[S0][0];
-                call_ptr(c, AUDIO_STOP_BOOST_SOUND, 0x0011_4278)?;
-            }
-            let rider = r32(c, S0);
-            c.swc1(20, rider + LEVEL);
-            true
-        };
-        if through_tail {
-            c.cycles += 1;
-        }
-        frame.restore(c, S0, 0x30);
-        c.cycles += 6;
-        frame.restore(c, S1, 0x20);
-        frame.restore(c, S2, 0x10);
-        frame.restore_ra(c, 0);
-        frame.restore_fpr(c, 20, 0x40);
-        frame.close(c);
-        Ok(())
-    })
-}
 
 // ---------------------------------------------------------------------------
 // Rider_UpdateTweakLayerAnim
@@ -1009,7 +735,6 @@ pub(crate) mod rrc {}
 pub(crate) mod tests {
 
     use super::*;
-    use crate::difftest::check;
 
     use crate::difftest::fakes::fake_call;
     use crate::difftest::fakes::machine;
@@ -1018,14 +743,9 @@ pub(crate) mod tests {
 
     use crate::difftest::fakes::LOG_UNWIND_AT;
 
-    use crate::difftest::put_words;
-    use crate::difftest::scramble;
-
     use crate::difftest::DATA;
     use crate::difftest::GAME_GP;
     use crate::difftest::Rng;
-
-    use ssx3_ee as ee;
 
     pub(crate) fn f(x: f32) -> u32 {
         x.to_bits()
@@ -1404,61 +1124,6 @@ pub(crate) mod tests {
     pub(crate) mod meter {}
 
     // ---- Rider_HandleBoostInput (0x114130) ----
-
-    /// A rider with a meter that is empty, negative or 0..1 (every level
-    /// band), a level of 0 (first tick) or running, every drain condition,
-    /// and `held`/`pressed` both ways. The audio calls are real and take
-    /// their short path (no world in game, not a human rider).
-    pub(crate) fn rider_handle_boost_input_setup(c: &mut Cpu, seed: u32) {
-        const RIDER: u32 = 0x00b0_0000;
-        const PAD: u32 = RIDER + 0x1000;
-        const WORLD: u32 = RIDER + 0x2000;
-        const AUDIO: u32 = RIDER + 0x3000;
-        let mut r = Rng(0x0011_4130 ^ (seed as u64) << 4);
-        scramble(c, &mut r);
-        c.g[GP][0] = GAME_GP as u64;
-        put_words(
-            c,
-            GAME_GP - 0x7bfc,
-            &[0x3f2a_aaab, 0x3eaa_aaab, 0x3ac5_7fcc],
-        );
-        c.bus.write32(GAME_GP - 0x848, WORLD);
-        c.bus.write32(GAME_GP + 0x410, AUDIO);
-        c.bus.write32(RIDER + 0x77c, PAD);
-        c.bus.write32(RIDER + 0x874, 0);
-        let meter = match seed % 6 {
-            0 => 0,
-            1 => (-0.5f32).to_bits(),
-            2 => 0.2f32.to_bits(),
-            3 => 0.5f32.to_bits(),
-            _ => 0.9f32.to_bits(),
-        };
-        c.bus.write32(RIDER + 0x2f8, meter);
-        let level = if (seed / 6) % 2 == 0 {
-            0
-        } else {
-            0.625f32.to_bits()
-        };
-        c.bus.write32(RIDER + 0x2fc, level);
-        let hold = if r.next_u32() % 3 == 0 { r.f32(1.0) } else { 0 };
-        c.bus.write32(RIDER + 0x2e8, hold);
-        c.bus.write32(RIDER + 0x304, r.next_u32() & 1);
-        c.bus.write32(RIDER + 0x2f4, r.next_u32() % 16);
-        c.g[A0][0] = RIDER as u64;
-        c.g[A1][0] = ((seed / 12) % 2) as u64;
-        c.g[A2][0] = ((seed / 24) % 2) as u64;
-        c.pc = 0x0011_4130;
-    }
-
-    #[test]
-    fn rider_handle_boost_input_matches() {
-        check(
-            ee::s00::f_00114130__generated,
-            rider_handle_boost_input,
-            288,
-            &rider_handle_boost_input_setup,
-        );
-    }
 
     // ---- Rider_UpdateImpacts (0x1210b0) ----
 

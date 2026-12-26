@@ -55,10 +55,6 @@ pub mod ui;
 pub mod audio_system;
 #[cfg(feature = "streaming")]
 pub mod native_files;
-#[cfg(feature = "oc643")]
-pub mod oc643;
-#[cfg(feature = "oc658")]
-pub mod oc658;
 pub mod plugin_host;
 #[cfg(feature = "rider_logic")]
 pub mod rider_logic;
@@ -75,10 +71,6 @@ const CORE: &[(u32, GuestFn, &str)] = &[];
 pub fn overrides() -> Vec<(u32, GuestFn, &'static str)> {
     let mut v: Vec<(u32, GuestFn, &'static str)> = CORE.to_vec();
     v.extend(game::overrides());
-    #[cfg(feature = "oc658")]
-    v.extend_from_slice(oc658::OVERRIDES);
-    #[cfg(feature = "oc643")]
-    v.extend_from_slice(oc643::OVERRIDES);
     v.extend_from_slice(movie::overrides());
     #[cfg(feature = "camera")]
     v.extend_from_slice(camera::OVERRIDES);

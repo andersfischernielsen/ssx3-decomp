@@ -5,7 +5,6 @@ career_guard::tests::a_plugin_event_keeps_its_placement_out_of_the_career
 career_guard::tests::a_plugin_event_keeps_its_race_result_out_of_the_career
 game::ai::aijobs::tests::ai_create_players_typed_matches
 game::ai::control::handplantcontrol::tests::rider_air_state_last_turn_follows_the_rate
-game::camera::camera::tests::game_camera_ctor_matches
 game::fe::debugfe::tests::feui_input_direction_tail_73_matches
 game::fe::debugfe::tests::feui_input_direction_tail_74_matches
 game::fe::debugfe::tests::feui_input_direction_tail_75_matches
@@ -28,12 +27,4 @@ game::seg::seg_325220::tests::ea_file_cd_init_paths
 game::seg::seg_325220::tests::sce_fs_init_paths
 game::ui::uivector::tests::ui_object_anim_loop_tail_matches
 render::link_tests::install_routes_packet_links
-rider_logic::tests::add_boost
-rider_logic::tests::find_bone
-rider_logic::tests::handle_boost_input
-rider_logic::tests::jump_table_miss
-rider_logic::tests::seq_type02
-rider_logic::tests::seq_type07
 rider_logic::tests::set_slew0_target
-rider_logic::tests::state_dispatchers
-rider_logic::tests::turn_around_if_backward

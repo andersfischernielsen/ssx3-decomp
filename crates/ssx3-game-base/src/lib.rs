@@ -42,6 +42,7 @@ pub mod object_calls;
 pub mod ps2f;
 pub mod qsort;
 pub mod race;
+pub mod section_cache;
 pub mod tick;
 pub mod waits;
 pub mod world;

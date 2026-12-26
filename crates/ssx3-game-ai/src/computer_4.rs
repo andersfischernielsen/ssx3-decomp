@@ -1526,6 +1526,22 @@ mod tests {
         });
     }
 
+    /// The path choice comes round once a second at every rate.
+    #[test]
+    fn reselect_follows_the_rate() {
+        for hz in [60u32, 120, 240] {
+            for now in [0, hz / 2, hz - 1, hz, hz + 1, 2 * hz] {
+                let mut c = crate::difftest::fresh();
+                tick::set_for_test(&mut c, hz);
+                put32(&mut c, AI_MANAGER_PTR, AIMGR);
+                put32(&mut c, AIMGR + AIM_HOLDER, HOLDER);
+                put32(&mut c, HOLDER + HOLDER_AI, AIOBJ);
+                put32(&mut c, AIOBJ + AI_FRAME, now);
+                assert_eq!(reselect_due(&mut c), now % hz == 0, "{hz} Hz, tick {now}");
+            }
+        }
+    }
+
     // --- AirPredictor_ctor and Rider_dtorFree. -----------------------------------------------------
 
     #[test]

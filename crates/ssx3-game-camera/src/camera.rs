@@ -46,6 +46,7 @@ use ssx3_game_base::race::{
     Ai, ChaseAlgorithm, GameCamera, GameModule, IntHint, algorithm_base, camera_base,
     read_air_predictor, read_algorithm_base, read_chase, read_rider, with_chase,
 };
+use ssx3_game_base::section_cache::{move_view, set_view_in_use, streamer};
 use ssx3_game_base::tick;
 use ssx3_game_base::world::current_cache;
 
@@ -2626,55 +2627,6 @@ pub fn camera_wobble_update_target(c: &mut Cpu, this: u32, amount: FpuF32) -> R<
     Ok(())
 }
 
-/// `void cWorldCache_StreamerSetView(cache, index, const Vec4* center, float radius)`
-/// (0x3a9658): the view slot `index` (`0x50` bytes apart behind the cache): the centre at
-/// `+0x250`, the radius clamped at zero at `+0x280`, the box `centre -/+ (r, r, r, 0)` (the
-/// unclamped radius) at `+0x260` / `+0x270`, the enable word `+0x244 = 1` and `+0x248`,
-/// `+0x284`, `+0x288` cleared.
-pub fn world_cache_streamer_set_view(
-    c: &mut Cpu,
-    cache: u32,
-    index: u32,
-    center: u32,
-    radius: FpuF32,
-) {
-    let slot = cache.wrapping_add(index.wrapping_mul(0x50));
-    let q = rdq(c, center);
-    let clamped = radius.max(FpuF32::ZERO);
-    wrq(c, slot + 0x250, q);
-    wrf(c, slot + 0x280, clamped);
-    let q = rdq(c, center);
-    wrq(c, slot + 0x260, q);
-    wrq(c, slot + 0x270, q);
-    let r = vu(radius);
-    let extent = [r, r, r, VuF32::ZERO];
-    let lo = vsub(rdq(c, slot + 0x260), extent);
-    wrq(c, slot + 0x260, lo);
-    let hi = vadd(rdq(c, slot + 0x270), extent);
-    wrq(c, slot + 0x270, hi);
-    wr32(c, slot + 0x244, 1);
-    wr32(c, slot + 0x288, 0);
-    wr32(c, slot + 0x248, 0);
-    wr32(c, slot + 0x284, 0);
-}
-
-/// [`world_cache_streamer_set_view`] with the centre by value (a caller whose centre cannot alias
-/// the view slot).
-fn streamer_set_view_at(c: &mut Cpu, cache: u32, index: u32, center: V4, radius: FpuF32) {
-    let slot = cache.wrapping_add(index.wrapping_mul(0x50));
-    let clamped = radius.max(FpuF32::ZERO);
-    wrq(c, slot + 0x250, center);
-    wrf(c, slot + 0x280, clamped);
-    let r = vu(radius);
-    let extent = [r, r, r, VuF32::ZERO];
-    wrq(c, slot + 0x260, vsub(center, extent));
-    wrq(c, slot + 0x270, vadd(center, extent));
-    wr32(c, slot + 0x244, 1);
-    wr32(c, slot + 0x288, 0);
-    wr32(c, slot + 0x248, 0);
-    wr32(c, slot + 0x284, 0);
-}
-
 /// `void GameCamera_UpdateStreamView(this)` (0x15ec98): keep the world streamer's view of this
 /// camera. `r` is the camera's `+8` (clamped to [0, `gp - 0x6c68`] unless the camera object's
 /// mode word (`+0x10`) is 1) and `near = clamp(r * (gp - 0x6c64), gp - 0x6c60, gp - 0x6c5c)`.
@@ -2709,18 +2661,17 @@ pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
     c.f[12] = (r * fc(1.5)).0;
     let view = cam_word(c, this, |g| g.stream_focus_id as u32);
     let cache = current_cache(c);
-    wr32(c, cache.wrapping_add(view.wrapping_mul(0x50)) + 0x250, 1);
+    set_view_in_use(c, cache, view, true);
     let view = cam_word(c, this, |g| g.stream_focus_id as u32);
-    // `cWorldCache_StreamerSetView(cache + 0x10, view, &this->eye, f12)`, with the eye by value.
     let eye = c.read_object::<GameCamera, _>(this, |g| g.eye.map(VuF32));
-    streamer_set_view_at(c, cache + 0x10, view, eye, r * fc(1.5));
+    move_view(c, streamer(cache), view, eye, r * fc(1.5));
     c.object::<GameCamera>(this).stream_ready = 0;
     framed(c, 0x70, |c, buf| {
         let view = cam_word(c, this, |g| g.stream_focus_id as u32);
         let found = gcall(
             c,
             STREAMER_VIEW_CLEARANCE,
-            [cache + 0x10, view, buf, buf + 0x10],
+            [streamer(cache), view, buf, buf + 0x10],
         )?;
         let clearance = rdf(c, buf + 0x10);
         if found != 0 && (near.le(clearance) || r.le(clearance)) {
@@ -3934,8 +3885,9 @@ fn a_camera_wobble_update_target(c: &mut Cpu) {
 }
 
 fn a_world_cache_streamer_set_view(c: &mut Cpu) {
-    let radius = farg(c, 0);
-    world_cache_streamer_set_view(c, arg(c, 0), arg(c, 1), arg(c, 2), radius);
+    let centre_at = arg(c, 2);
+    let centre = rdq(c, centre_at);
+    move_view(c, arg(c, 0), arg(c, 1), centre, farg(c, 0));
     ret(c);
 }
 

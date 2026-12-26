@@ -1,6 +1,5 @@
 //! n19 writer 3: `OVScreenSaveRecords_Init`, `OVScreenMultiFreestylePre_TransitionIn`,
-//! `OVScreenPauseFreeride_OnWidgetAction`, `OVScreenMultiFreestylePre_Init` and
-//! `OVScreenRacePre_Init`, five of the overlay-screen functions the n17 and n18 writers left
+//! `OVScreenPauseFreeride_OnWidgetAction` and `OVScreenRacePre_Init`, four of the overlay-screen functions the n17 and n18 writers left
 //! legacy for budget. The three HUD draw functions and `OVScreenRewardList_GetEntryText` stay
 //! legacy with their exact frontier (`target/gate/native/n19/festatesskip_3/report.txt`).
 //!
@@ -659,329 +658,20 @@ option_adapter!(
 );
 
 // ---------------------------------------------------------------------------------------------
-// OVScreenRewardList_TransitionIn (0x1fff78; ovstatepause.cpp).
-
-/// `0x535c12`: the pre-event state's event kind byte (the mode byte `0x535c10` is `PRE_MODE`).
-const PRE_EVENT: u32 = la(0x0053_0000, 0x5c12);
-/// The reward screen's "transition done" word.
-const RL_DONE: u32 = 0x48;
+// Callees and words of the pre-event screens.
 
 const TRACK_NAME: u32 = 0x0014_4bf0;
 const GET_HUMAN_RIDER: u32 = 0x0014_6e98;
-const DISPLAY_NAME: u32 = 0x0014_ee58;
-const EVENT_NAME_TEXT: u32 = 0x001f_d190;
-const WIDE_COPY: u32 = 0x002c_2508;
-const WIDE_FROM_ASCII: u32 = 0x002c_2540;
-const WIDE_SPRINTF: u32 = 0x002c_26d0;
-const WIDE_FORMAT: u32 = 0x002c_27c0;
 const SET_WIDE: u32 = 0x003a_0e90;
-
-/// The formats: `"%S - Jam"`, `"%S - %s"`, `"%S"`; the widgets `title_rewardlisting` and `1text`;
-/// the key `kT_OVRCMNCongratUser`.
-const STR_JAM_FORMAT: u32 = la(0x0047_0000, -0xae0);
-const STR_NAME_FORMAT: u32 = la(0x004a_0000, 0x2400);
-const STR_NAME_ONLY: u32 = la(0x004a_0000, 0x2590);
-const STR_TITLE_WIDGET: u32 = la(0x0047_0000, 0x468);
-const STR_TEXT_WIDGET: u32 = la(0x004a_0000, 0x2588);
-const STR_CONGRATS: u32 = la(0x0047_0000, 0x480);
-/// The locale keys of the mode byte's value 0..5 (`0x4704a0` jump table: 0 and 5 the same key,
-/// 4 none).
-const MODE_KEYS: [u32; 6] = [
-    la(0x0047_0000, -0x1ab8),
-    la(0x0047_0000, -0x1c68),
-    la(0x0047_0000, -0x1c58),
-    la(0x0047_0000, -0x1c40),
-    0,
-    la(0x0047_0000, -0x1ab8),
-];
-/// The scratch the old frame gave its four wide-text buffers (`sp`, `sp + 0xd0`, `sp + 0xf0`,
-/// `sp + 0x1c0`): the frame's lowest register save is at `sp + 0x200`.
-const RL_FRAME: u32 = 0x200;
-const RL_BUF_TITLE: u32 = 0x000;
-const RL_BUF_FORMAT: u32 = 0x0d0;
-const RL_BUF_CONGRATS: u32 = 0x0f0;
-const RL_BUF_NAME: u32 = 0x1c0;
-
-/// `OVScreenRewardList_TransitionIn(this)`: once (the done word `+0x48` is set at the end): the
-/// title text on `title_rewardlisting`, by the event kind byte (5: `"%S - Jam"` with the track
-/// name; 6 to 11: the event-name text; else `"%S - %s"` with the track name and the mode's
-/// locale text) and the congratulation text on `1text` (the human rider's name through `"%S"`,
-/// into the locale's `kT_OVRCMNCongratUser` format). The wide text buffers are scratch the
-/// legacy string callees fill and read in turn; this body never reads them. Returns 0.
-pub fn reward_list_transition_in(c: &mut Cpu, this: u64) -> R<u64> {
-    if rd(c, this, RL_DONE) == 0 {
-        let library = call(c, BE_GET_INSTANCE, &[])?;
-        let names = call(c, BE_GET_INTERFACE, &[library, 2])?;
-        let library = call(c, BE_GET_INSTANCE, &[])?;
-        let players = call(c, BE_GET_INTERFACE, &[library, 1])?;
-        let library = call(c, BE_GET_INSTANCE, &[])?;
-        let track = call(c, BE_GET_INTERFACE, &[library, 0])?;
-        let kind = c.lb(PRE_EVENT) as i64;
-        let mode = c.lb(PRE_MODE);
-        with_stack(c, RL_FRAME, |c, base| {
-            let buffer = |offset: u32| sx(base.wrapping_add(offset));
-            if kind == 5 {
-                call(
-                    c,
-                    WIDE_FROM_ASCII,
-                    &[buffer(RL_BUF_FORMAT), STR_JAM_FORMAT as u64],
-                )?;
-                let name = call(c, TRACK_NAME, &[track])?;
-                call(
-                    c,
-                    WIDE_SPRINTF,
-                    &[buffer(RL_BUF_TITLE), buffer(RL_BUF_FORMAT), name],
-                )?;
-            } else if (5..12).contains(&kind) {
-                let text = call(c, EVENT_NAME_TEXT, &[kind as u64])?;
-                call(c, WIDE_COPY, &[buffer(RL_BUF_TITLE), text])?;
-            } else {
-                let text = match MODE_KEYS.get(mode as usize) {
-                    Some(&key) if key != 0 => locale_text(c, key)?,
-                    _ => 0,
-                };
-                call(
-                    c,
-                    WIDE_FROM_ASCII,
-                    &[buffer(RL_BUF_FORMAT), STR_NAME_FORMAT as u64],
-                )?;
-                let name = call(c, TRACK_NAME, &[track])?;
-                call(
-                    c,
-                    WIDE_SPRINTF,
-                    &[buffer(RL_BUF_TITLE), buffer(RL_BUF_FORMAT), name, text],
-                )?;
-            }
-            let widget = find_named(c, this, STR_TITLE_WIDGET)?;
-            call(c, SET_WIDE, &[widget, buffer(RL_BUF_TITLE)])?;
-            let rider = call(c, GET_HUMAN_RIDER, &[players, 0])?;
-            let text_widget = find_named(c, this, STR_TEXT_WIDGET)?;
-            let rider_name = call(c, DISPLAY_NAME, &[names, rider])?;
-            call(
-                c,
-                WIDE_FORMAT,
-                &[buffer(RL_BUF_NAME), STR_NAME_ONLY as u64, rider_name],
-            )?;
-            let format = locale_text(c, STR_CONGRATS)?;
-            call(
-                c,
-                WIDE_SPRINTF,
-                &[buffer(RL_BUF_CONGRATS), format, buffer(RL_BUF_NAME)],
-            )?;
-            call(c, SET_WIDE, &[text_widget, buffer(RL_BUF_CONGRATS)])?;
-            Ok(())
-        })?;
-    }
-    wr(c, this, RL_DONE, 1);
-    Ok(0)
-}
-value_adapter!(
-    reward_list_transition_in_a,
-    reward_list_transition_in,
-    this = 0
-);
-
-// ---------------------------------------------------------------------------------------------
-// OVScreenMultiFreestylePre_Init (0x1fc878; ovstatepause.cpp).
 
 /// `0x535c11`: the multiplayer flag byte (between the mode and event kind bytes).
 const PRE_MP: u32 = la(0x0053_0000, 0x5c11);
 
-/// The pre-event screen's string keys and widget names.
-const MF_SCREEN_NAME: u32 = la(0x0047_0000, -0x1f8);
-const MF_DARK_SCREEN: u32 = la(0x0047_0000, -0x1c88);
-const MF_WIDGET_A: u32 = la(0x004a_0000, 0x21b0);
-const MF_TEXT_ID_A: u32 = la(0x0047_0000, -0x3f8);
-const MF_WIDGET_B: u32 = la(0x004a_0000, 0x21b8);
-const MF_LOCALE_MODE1: u32 = la(0x0047_0000, -0x1c68);
-const MF_LOCALE_MODE2: u32 = la(0x0047_0000, -0x1c58);
-const MF_LOCALE_MODE3: u32 = la(0x0047_0000, -0x1c40);
-const MF_LOCALE_MODE5: u32 = la(0x0047_0000, -0x1ab8);
-const MF_FORMAT_DEFAULT: u32 = la(0x004a_0000, 0x2140);
-const MF_FORMAT_6: u32 = la(0x0047_0000, -0x1aa8);
-const MF_WIDGET_C: u32 = la(0x004a_0000, 0x2520);
-const MF_WIDGET_D: u32 = la(0x004a_0000, 0x2528);
-const MF_SHOW_2530: u32 = la(0x004a_0000, 0x2530);
-const MF_SHOW_2538: u32 = la(0x004a_0000, 0x2538);
-const MF_KEY_MODE1: u32 = la(0x0047_0000, -0x2c8);
-const MF_KEY_MODE23: u32 = la(0x0047_0000, -0x2a8);
-const MF_LOCALE_PLAYER2: u32 = la(0x0047_0000, -0x1e8);
-const MF_WIDGET_E: u32 = la(0x004a_0000, 0x2540);
-const MF_SHOW_46E888: u32 = la(0x0047_0000, -0x1778);
-const MF_SHOW_46FE28: u32 = la(0x0047_0000, -0x1d8);
-const MF_KEY_CAPTION_4: u32 = la(0x0047_0000, -0x1c8);
-const MF_KEY_CAPTION_OTHER: u32 = la(0x0047_0000, -0x1b0);
-const MF_WIDGET_F: u32 = la(0x0047_0000, -0x190);
-const MF_KEY_EVENT_0_4: u32 = la(0x0047_0000, -0x180);
-const MF_KEY_EVENT_OTHER: u32 = la(0x0047_0000, -0x168);
-const MF_KEY_RESULT_WIDGET: u32 = la(0x0047_0000, -0x218);
-const MF_FORMAT_SPRINTF: u32 = la(0x004a_0000, 0x2138);
-
 const GET_RIDER_146F88: u32 = 0x0014_6f88;
 const SHOW_WIDGET_39E948: u32 = 0x0039_e948;
 const SHOW_WIDGET_39E8B8: u32 = 0x0039_e8b8;
-const NAME_COPY_4166F4: u32 = 0x0041_66f4;
 const VALUE_155130: u32 = 0x0015_5130;
 const FORMAT_TEXT_20A1A8: u32 = 0x0020_a1a8;
-const SPRINTF_FN: u32 = 0x0041_7828;
-
-/// `OVScreenMultiFreestylePre_Init(this)`: creates and starts the pre-event screen and its dark
-/// overlay, initialises the overlay, fetches the back-end interfaces (players, track, names,
-/// interface 8), sets the two title/header widgets, builds the wide track title (by the mode byte
-/// `0x535c10`: modes 1/2/3/5 a locale key, mode 6 its own format), sets the rider name (by the
-/// multiplayer flag `0x535c11`: 2 uses the player name), shows/hides the mode widgets, builds the
-/// second-player line, the caption and the result text (event kind `0x535c12`: 0/4 or the
-/// `sprintf` path). The wide text buffers are scratch the legacy string callees fill and read in
-/// turn; this body never reads them. Returns the last `SetString`'s `v0`.
-pub fn mfpre_init(c: &mut Cpu, this: u64) -> R<u64> {
-    let engine = rd(c, this, ENGINE);
-    let hash = call(c, STR_HASH, &[MF_SCREEN_NAME as u64])?;
-    let screen = call(c, CREATE_SCREEN, &[engine, this, hash, 0])?;
-    wr(c, this, SCREEN, screen);
-    if screen != 0 {
-        call(c, START_SCREEN, &[screen, 0, 0])?;
-    }
-    let engine = rd(c, this, ENGINE);
-    let hash = call(c, STR_HASH, &[MF_DARK_SCREEN as u64])?;
-    let overlay = call(c, CREATE_SCREEN, &[engine, this, hash, 0])?;
-    if overlay != 0 {
-        call(c, START_SCREEN, &[overlay, 0, 0])?;
-    }
-    call(c, OV_STATE_INIT, &[this])?;
-    let be = call(c, BE_GET_INSTANCE, &[])?;
-    let players = call(c, BE_GET_INTERFACE, &[be, 1])?;
-    let be = call(c, BE_GET_INSTANCE, &[])?;
-    let track = call(c, BE_GET_INTERFACE, &[be, 0])?;
-    let be = call(c, BE_GET_INSTANCE, &[])?;
-    let names = call(c, BE_GET_INTERFACE, &[be, 2])?;
-    let be = call(c, BE_GET_INSTANCE, &[])?;
-    let misc = call(c, BE_GET_INTERFACE, &[be, 8])?;
-    let event = c.lb(PRE_EVENT) as i64;
-    let mode = c.lb(PRE_MODE) as i64;
-    let hash = call(c, STR_HASH, &[MF_WIDGET_A as u64])?;
-    let screen = rd(c, this, SCREEN);
-    let widget_a = call(c, FIND_OBJECT, &[screen, hash])?;
-    let hash = call(c, STR_HASH, &[MF_TEXT_ID_A as u64])?;
-    call(c, SET_TEXT_ID, &[widget_a, hash])?;
-    let hash = call(c, STR_HASH, &[MF_WIDGET_B as u64])?;
-    let screen = rd(c, this, SCREEN);
-    let widget_b = call(c, FIND_OBJECT, &[screen, hash])?;
-    let track_name = call(c, TRACK_NAME, &[track])?;
-    with_stack(c, 0x490, |c, base| {
-        let buf0 = sx(base);
-        call(c, WIDE_FROM_ASCII, &[buf0, track_name])?;
-        let locale_key = match mode {
-            1 => Some(MF_LOCALE_MODE1),
-            2 => Some(MF_LOCALE_MODE2),
-            3 => Some(MF_LOCALE_MODE3),
-            5 => Some(MF_LOCALE_MODE5),
-            _ => None,
-        };
-        let text = match locale_key {
-            Some(key) => locale_text(c, key)?,
-            None => 0,
-        };
-        let format = if mode == 6 {
-            MF_FORMAT_6
-        } else {
-            MF_FORMAT_DEFAULT
-        };
-        let buf70 = sx(base + 0x70);
-        call(c, WIDE_FORMAT, &[buf70, format as u64, buf0, text])?;
-        call(c, SET_WIDE, &[widget_b, buf70])?;
-        let hash = call(c, STR_HASH, &[MF_WIDGET_C as u64])?;
-        let screen = rd(c, this, SCREEN);
-        let widget_c = call(c, FIND_OBJECT, &[screen, hash])?;
-        let mp = c.lb(PRE_MP) as i64;
-        if mp == 2 {
-            let v = call(c, GET_RIDER_146F88, &[players, 0])?;
-            call(c, SET_ASCII, &[widget_c, v])?;
-        } else {
-            let rider = call(c, GET_HUMAN_RIDER, &[players, 0])?;
-            let v = call(c, DISPLAY_NAME, &[names, rider])?;
-            call(c, SET_ASCII, &[widget_c, v])?;
-        }
-        let hash = call(c, STR_HASH, &[MF_WIDGET_D as u64])?;
-        let screen = rd(c, this, SCREEN);
-        let widget_d = call(c, FIND_OBJECT, &[screen, hash])?;
-        if mode == 1 || mode == 2 || mode == 3 {
-            call(c, SHOW_WIDGET_39E948, &[this, MF_SHOW_2530 as u64])?;
-            call(c, SHOW_WIDGET_39E948, &[this, MF_SHOW_2538 as u64])?;
-            let hash = call(c, STR_HASH, &[MF_SHOW_2530 as u64])?;
-            let screen = rd(c, this, SCREEN);
-            let w = call(c, FIND_OBJECT, &[screen, hash])?;
-            let key = if mode == 1 {
-                MF_KEY_MODE1
-            } else {
-                MF_KEY_MODE23
-            };
-            let hash = call(c, STR_HASH, &[key as u64])?;
-            call(c, SET_TEXT_ID, &[w, hash])?;
-        } else {
-            call(c, SHOW_WIDGET_39E8B8, &[this, MF_SHOW_2530 as u64])?;
-            call(c, SHOW_WIDGET_39E8B8, &[this, MF_SHOW_2538 as u64])?;
-        }
-        let hash = call(c, STR_HASH, &[MF_WIDGET_A as u64])?;
-        let screen = rd(c, this, SCREEN);
-        let widget_e = call(c, FIND_OBJECT, &[screen, hash])?;
-        let hash = call(c, STR_HASH, &[MF_TEXT_ID_A as u64])?;
-        call(c, SET_TEXT_ID, &[widget_e, hash])?;
-        let mp = c.lb(PRE_MP) as i64;
-        let buf140 = sx(base + 0x140);
-        if mp == 2 {
-            let v = call(c, GET_RIDER_146F88, &[players, 1])?;
-            call(c, NAME_COPY_4166F4, &[buf140, v])?;
-        } else {
-            let rider = call(c, GET_HUMAN_RIDER, &[players, 1])?;
-            let v = call(c, DISPLAY_NAME, &[names, rider])?;
-            call(c, NAME_COPY_4166F4, &[buf140, v])?;
-        }
-        let locale = locale_text(c, MF_LOCALE_PLAYER2)?;
-        let buf160 = sx(base + 0x160);
-        call(c, WIDE_SPRINTF, &[buf160, locale, buf140])?;
-        let hash = call(c, STR_HASH, &[MF_WIDGET_E as u64])?;
-        let screen = rd(c, this, SCREEN);
-        let w = call(c, FIND_OBJECT, &[screen, hash])?;
-        call(c, SET_WIDE, &[w, buf160])?;
-        if mode == 2 || mode == 3 {
-            call(c, SHOW_WIDGET_39E8B8, &[this, MF_SHOW_46FE28 as u64])?;
-        } else if mode == 5 || mode == 6 {
-            call(c, SHOW_WIDGET_39E8B8, &[this, MF_SHOW_46E888 as u64])?;
-            call(c, SHOW_WIDGET_39E8B8, &[this, MF_SHOW_46FE28 as u64])?;
-        }
-        let key = if event == 4 {
-            MF_KEY_CAPTION_4
-        } else {
-            MF_KEY_CAPTION_OTHER
-        };
-        let hash = call(c, STR_HASH, &[key as u64])?;
-        call(c, SET_TEXT_ID, &[widget_d, hash])?;
-        let hash = call(c, STR_HASH, &[MF_WIDGET_F as u64])?;
-        let screen = rd(c, this, SCREEN);
-        let w = call(c, FIND_OBJECT, &[screen, hash])?;
-        if event == 0 || event == 4 {
-            let hash = call(c, STR_HASH, &[MF_KEY_EVENT_0_4 as u64])?;
-            call(c, SET_TEXT_ID, &[w, hash])?;
-            let v = call(c, VALUE_155130, &[misc, 0])?;
-            let hash = call(c, STR_HASH, &[MF_KEY_RESULT_WIDGET as u64])?;
-            let screen = rd(c, this, SCREEN);
-            let w2 = call(c, FIND_OBJECT, &[screen, hash])?;
-            let text = call(c, FORMAT_TEXT_20A1A8, &[v])?;
-            call(c, SET_ASCII, &[w2, text])
-        } else {
-            let hash = call(c, STR_HASH, &[MF_KEY_EVENT_OTHER as u64])?;
-            call(c, SET_TEXT_ID, &[w, hash])?;
-            let v = call(c, VALUE_155130, &[misc, 0])?;
-            let hash = call(c, STR_HASH, &[MF_KEY_RESULT_WIDGET as u64])?;
-            let screen = rd(c, this, SCREEN);
-            let w2 = call(c, FIND_OBJECT, &[screen, hash])?;
-            let buf3c0 = sx(base + 0x3c0);
-            call(c, SPRINTF_FN, &[buf3c0, MF_FORMAT_SPRINTF as u64, v])?;
-            call(c, SET_ASCII, &[w2, buf3c0])
-        }
-    })
-}
-value_adapter!(mfpre_init_a, mfpre_init, this = 0);
 
 // ---------------------------------------------------------------------------------------------
 // OVScreenRacePre_Init (0x1fb6b8; ovstatepause.cpp).
@@ -1232,11 +922,6 @@ value_adapter!(race_pre_init_a, race_pre_init, this = 0);
 #[cfg(test)]
 pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
     (
-        0x001f_ff78,
-        reward_list_transition_in_a,
-        "OVScreenRewardList_TransitionIn",
-    ),
-    (
         0x001f_8948,
         pause_freeride_on_widget_action_a,
         "OVScreenPauseFreeride_OnWidgetAction",
@@ -1247,7 +932,6 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[
         "OVScreenMultiFreestylePre_TransitionIn",
     ),
     (0x001f_e9a8, save_records_init_a, "OVScreenSaveRecords_Init"),
-    (0x001f_c878, mfpre_init_a, "OVScreenMultiFreestylePre_Init"),
 ];
 
 /// Nothing is installed yet: the orchestrator registers the entries of `CANDIDATES` after
@@ -1282,6 +966,10 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
 
+    const DISPLAY_NAME: u32 = 0x0014_ee58;
+    const EVENT_NAME_TEXT: u32 = 0x001f_d190;
+    const WIDE_FROM_ASCII: u32 = 0x002c_2540;
+    const WIDE_FORMAT: u32 = 0x002c_27c0;
     const GATE: u32 = 0x0188_f000;
     const MAGIC: u32 = 0x4e31_3903;
     const AREA: u32 = 0x0188_0000;
@@ -2090,8 +1778,6 @@ mod tests {
         pause_setup
     );
 
-    // ----- OVScreenRewardList_TransitionIn -----------------------------------------------------
-
     /// The string fixtures: four wide texts (a format with one `%s` conversion among them) and
     /// four ASCII names, NUL-terminated.
     fn strings(c: &mut Cpu) {
@@ -2110,81 +1796,6 @@ mod tests {
             }
         }
     }
-
-    /// Branches: the done word `+0x48` set (only the word stored) or clear; the event kind byte
-    /// `0x535c12` 5 (the Jam format), 6..11 (the event-name text), 0..4, 12, 13, -1 and 0x80 (the
-    /// generic format); the mode byte `0x535c10` 0..5 (the keyed locale texts, 4 and 5 included,
-    /// 4 with none), 6, 7, -1 and 0x80 (none); the human rider, the names and the locale from the
-    /// fixtures; unwinds at calls 0..11. The wide text each setter is handed is journalled.
-    fn rl_setup(c: &mut Cpu, seed: u32, entry: u32) {
-        base(c, seed, entry);
-        strings(c);
-        put(c, THIS + RL_DONE, sel(seed, 9, &[0, 0, 0, 1, 7]));
-        c.bus.write8(
-            PRE_EVENT,
-            sel(
-                seed,
-                10,
-                &[
-                    5u8, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4, 12, 13, 0xff, 0x80, 5, 5,
-                ],
-            ),
-        );
-        c.bus.write8(
-            PRE_MODE,
-            sel(seed, 11, &[0u8, 1, 2, 3, 4, 5, 6, 7, 0xff, 0x80, 0, 3]),
-        );
-        // The application and its locale object (a vtable at `+4`, slot 4 answers a wide text).
-        set_gp(c, GP_APP, obj(0));
-        put(c, obj(0) + 0x8c, obj(7));
-        put(c, obj(7) + 4, vtable(5));
-        put(c, THIS + SCREEN, obj(1));
-    }
-
-    boundary_test!(
-        reward_list_transition_in_boundary,
-        0x001f_ff78,
-        ssx3_ee::s05::f_001fff78__generated,
-        reward_list_transition_in_a,
-        360,
-        rl_setup
-    );
-
-    // ----- OVScreenMultiFreestylePre_Init ------------------------------------------------------
-
-    /// Branches: the two screens created or null; the mode byte `0x535c10` 0..7, -1 and 0x80
-    /// (modes 1/2/3/5 locale keys, mode 6 its own format, the rest none); the multiplayer flag
-    /// `0x535c11` 0, 2, 1, 3 and 0xff (player name vs display name); the event kind `0x535c12`
-    /// 0, 4 and other (the two caption keys and the result text with or without `sprintf`); the
-    /// widget finder answers; unwinds at calls 0..11.
-    fn mfpre_init_setup(c: &mut Cpu, seed: u32, entry: u32) {
-        base(c, seed, entry);
-        c.bus.write8(
-            PRE_MODE,
-            sel(
-                seed,
-                3,
-                &[0u8, 1, 2, 3, 4, 5, 6, 7, 0xff, 0x80, 1, 2, 3, 5, 6],
-            ),
-        );
-        c.bus
-            .write8(PRE_MP, sel(seed, 4, &[0u8, 2, 2, 1, 3, 0xff, 0, 2]));
-        c.bus
-            .write8(PRE_EVENT, sel(seed, 5, &[0u8, 4, 4, 1, 2, 5, 0xff, 0, 4]));
-        set_gp(c, GP_APP, obj(0));
-        put(c, obj(0) + 0x8c, obj(7));
-        put(c, obj(7) + 4, vtable(5));
-        put(c, THIS + SCREEN, obj(1));
-    }
-
-    boundary_test!(
-        mfpre_init_boundary,
-        0x001f_c878,
-        ssx3_ee::s04::f_001fc878__generated,
-        mfpre_init_a,
-        480,
-        mfpre_init_setup
-    );
 
     // ----- OVScreenRacePre_Init ----------------------------------------------------------------
 
