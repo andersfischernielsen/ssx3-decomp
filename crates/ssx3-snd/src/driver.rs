@@ -15,13 +15,22 @@
 //! while the next tick is pending. The half written in step 3 plays in the
 //! *next* tick's period, as on hardware.
 //!
+//! With four output channels (the game's DTS mode) step 3 builds one plane
+//! per speaker instead (`SNDIOP_ee36_iop24_spu48`), each with its SPU core's
+//! dry voice sum, and the tick's block carries them as quad frames. The PS2
+//! sends those planes on to its DTS encoder and the S/PDIF output; none of
+//! that is rebuilt here. The planes take the SPU sums rendered in the same
+//! tick, which pairs the SPU voices with the EE and IOP mix as the stereo
+//! path does (the PS2 reads the sums back a tick late).
+//!
 //! SPU access goes through LIBSD-style helpers that map to the SPU2 register
 //! file (`ssx3_iop::spu2::Spu2::write_reg16` / `read`).
 
+use ssx3_audio::SpeakerLayout;
 use ssx3_iop::spu2::{BATCH, Spu2};
 
 use crate::iopmix::IopMixer;
-use crate::output::Resampler;
+use crate::output::{PLANE_FRAMES, PlaneMixer, Resampler};
 use crate::proto::*;
 
 /// `volramplut` (0x3abd8): sweep rate by half the volume distance.
@@ -91,13 +100,54 @@ struct IopCache {
     wet: i8,
 }
 
+/// The speaker each of SNDDRV's four planes feeds, by plane (`virtualspkrcfg3d`:
+/// 0 front right, 1 rear right, 2 rear left, 3 front left), as indices into
+/// [`SpeakerLayout::Quad`]'s FL FR RL RR.
+const PLANE_SPEAKER: [usize; 4] = [1, 3, 2, 0];
+/// The SPU dry sum each plane adds (`SNDIOPcoreoutaddr`, 0x3abc8: 0x2400,
+/// 0x3400, 0x3000, 0x2000): `(core, side)`, side 0 = L. Core 0 carries the
+/// front pair, core 1 the rear pair.
+const PLANE_CORE: [(usize, usize); 4] = [(0, 1), (1, 1), (1, 0), (0, 0)];
+
 /// What one tick produces.
 pub struct TickOutput {
     /// Status block for the EE (`StatusBlock::to_bytes` at the init block's
     /// `status_ee`), followed by SIF command 1 type 0.
     pub status: StatusBlock,
-    /// 512 interleaved stereo frames at 48 kHz.
+    /// The speakers of [`TickOutput::audio`].
+    pub layout: SpeakerLayout,
+    /// 512 interleaved frames at 48 kHz in `layout`.
     pub audio: Vec<i16>,
+}
+
+/// What the tick mixed from the EE and the IOP voices, played as it renders the SPU.
+enum Pending {
+    /// Nothing (no PCM in the tag buffer): the SPU voices alone.
+    Silence,
+    /// One AutoDMA half: stereo frames for the SPU's core input.
+    Stereo(Vec<[i16; 2]>),
+    /// The EE planes and the IOP buses, resampled once the SPU sums are
+    /// rendered.
+    Planes { pcm: Vec<i16>, buses: Vec<Vec<i32>> },
+}
+
+/// The output path an init block selects: stereo below four channels, else
+/// one plane per speaker. Only the 4-channel (quad) mix at 36/24 kHz that
+/// SSX 3 uses is built.
+fn layout_for(p: &InitParams) -> SpeakerLayout {
+    let planes = p.channels as usize + p.aux as usize;
+    if p.channels < 4 {
+        return SpeakerLayout::Stereo;
+    }
+    assert!(
+        planes == 4 && (p.ee_rate, p.iop_rate) == (36000, 24000),
+        "snd: {} output channels + {} aux at EE {} Hz / IOP {} Hz: only 4 channels at 36000/24000 are built",
+        p.channels,
+        p.aux,
+        p.ee_rate,
+        p.iop_rate
+    );
+    SpeakerLayout::Quad
 }
 
 pub struct SndDriver {
@@ -105,6 +155,8 @@ pub struct SndDriver {
     pub cfg: Option<InitParams>,
     mix: IopMixer,
     out: Resampler,
+    planes: PlaneMixer,
+    layout: SpeakerLayout,
     spu_cache: [SpuCache; SPU_VOICES],
     /// Volume sweep still running (`0x3b338`): re-evaluated every tick.
     ramp: [[bool; 2]; SPU_VOICES],
@@ -117,9 +169,10 @@ pub struct SndDriver {
     /// `updatevoices` count (`0x3b2f4`): BVOL opens at the third.
     updates: u32,
     seq: u32,
-    buses: [Vec<i32>; 2],
+    /// The IOP mix buses, one per output plane (at least two).
+    buses: Vec<Vec<i32>>,
     /// Mixed in the previous tick; plays during this one.
-    pending: Vec<[i16; 2]>,
+    pending: Pending,
 }
 
 impl Default for SndDriver {
@@ -137,6 +190,8 @@ impl SndDriver {
             cfg: None,
             mix: IopMixer::new(IOP_VOICES, 2),
             out: Resampler::new(),
+            planes: PlaneMixer::new(),
+            layout: SpeakerLayout::Stereo,
             spu_cache: [SpuCache::default(); SPU_VOICES],
             ramp: [[false; 2]; SPU_VOICES],
             iop_cache: [IopCache::default(); IOP_VOICES],
@@ -147,8 +202,8 @@ impl SndDriver {
             quality: 0,
             updates: 0,
             seq: 0,
-            buses: [vec![0; 512], vec![0; 512]],
-            pending: vec![[0, 0]; TICK_FRAMES],
+            buses: vec![vec![0; 512]; 2],
+            pending: Pending::Silence,
         }
     }
 
@@ -199,14 +254,19 @@ impl SndDriver {
             .write_reg16(MASTER + core * 0x28 + reg + 2, lr[1] as u32);
     }
 
-    /// RPC fno 0: `SNDIOP_init` (stereo path).
+    /// RPC fno 0: `SNDIOP_init`. With four channels the PS2 also sets up its
+    /// DTS output (S/PDIF mode, AutoDMA calibration, sound RAM below the safe
+    /// loop cleared); none of that is needed for the planes.
     pub fn init(&mut self, p: InitParams) {
         self.cfg = Some(p);
-        self.mix = IopMixer::new(p.iop_voices as usize, (p.channels + p.aux) as usize);
-        self.buses = [
-            vec![0; p.iop_frames().max(1)],
-            vec![0; p.iop_frames().max(1)],
-        ];
+        let layout = layout_for(&p);
+        if layout != self.layout {
+            self.layout = layout;
+            self.pending = Pending::Silence;
+        }
+        let planes = (p.channels + p.aux) as usize;
+        self.mix = IopMixer::new(p.iop_voices as usize, planes);
+        self.buses = vec![vec![0; p.iop_frames().max(1)]; planes.max(2)];
         for core in 0..2 {
             self.set_master(core, 0x0, [0x3FFF, 0x3FFF]);
             self.set_master(core, 0x4, [0, 0]);
@@ -250,17 +310,54 @@ impl SndDriver {
         self.status.seq = self.seq;
         self.seq = self.seq.wrapping_add(1);
         let status = self.status.clone();
-        // The half mixed last tick plays now.
-        let half = std::mem::take(&mut self.pending);
+        // What was mixed plays now, with the voices as this tick left them.
+        let audio = match std::mem::replace(&mut self.pending, Pending::Silence) {
+            Pending::Silence if self.layout == SpeakerLayout::Quad => {
+                quad_frames(&self.spu_planes())
+            }
+            Pending::Silence => self.play_half(&[[0, 0]; TICK_FRAMES]),
+            Pending::Stereo(half) => self.play_half(&half),
+            Pending::Planes { pcm, mut buses } => self.play_planes(&pcm, &mut buses),
+        };
+        TickOutput {
+            status,
+            layout: self.layout,
+            audio,
+        }
+    }
+
+    /// One AutoDMA half through the SPU's core 0 input: stereo frames.
+    fn play_half(&mut self, half: &[[i16; 2]]) -> Vec<i16> {
         let mut audio = Vec::with_capacity(TICK_FRAMES * 2);
         for chunk in half.chunks(BATCH) {
             self.spu.push_input(0, chunk);
             audio.extend_from_slice(&self.spu.render_next());
         }
-        if self.pending.is_empty() {
-            self.pending = vec![[0, 0]; TICK_FRAMES];
+        audio
+    }
+
+    /// The tick's SPU dry sums by plane ([`PLANE_CORE`]); the SPU's own DAC
+    /// output is not used.
+    fn spu_planes(&mut self) -> [[i16; PLANE_FRAMES]; 4] {
+        let mut planes = [[0i16; PLANE_FRAMES]; 4];
+        for b in 0..TICK_FRAMES / BATCH {
+            let dry = self.spu.render_next_parts().dry;
+            for (plane, &(core, side)) in planes.iter_mut().zip(&PLANE_CORE) {
+                for (n, f) in dry[core].iter().enumerate() {
+                    plane[b * BATCH + n] = f[side];
+                }
+            }
         }
-        TickOutput { status, audio }
+        planes
+    }
+
+    /// The planes of the EE block and IOP buses with the tick's SPU sums, as
+    /// quad frames (FL FR RL RR).
+    fn play_planes(&mut self, pcm: &[i16], buses: &mut [Vec<i32>]) -> Vec<i16> {
+        let spu = self.spu_planes();
+        let mut planes = [[0i16; PLANE_FRAMES]; 4];
+        self.planes.ee36_iop24_spu48(pcm, buses, &spu, &mut planes);
+        quad_frames(&planes)
     }
 
     /// `SNDIOP_spusetvol`: move a voice volume towards the command's target,
@@ -439,7 +536,8 @@ impl SndDriver {
         }
     }
 
-    /// `SNDIOP_mix`: IOP voices and EE PCM into the next AutoDMA half.
+    /// `SNDIOP_mix`: IOP voices and EE PCM into the next AutoDMA half, or
+    /// with four channels kept for the planes.
     fn mix_half(&mut self, cfg: InitParams, pcm: &[i16], iop_ram: &[u8]) {
         let frames = cfg.iop_frames();
         self.mix.slice(iop_ram, &mut self.buses, frames);
@@ -449,6 +547,14 @@ impl SndDriver {
                 self.iop_active[i] = false;
                 self.status.iop[i].1 = -1;
             }
+        }
+        if self.layout == SpeakerLayout::Quad {
+            let fresh = vec![vec![0; cfg.iop_frames().max(1)]; self.buses.len()];
+            self.pending = Pending::Planes {
+                pcm: pcm.to_vec(),
+                buses: std::mem::replace(&mut self.buses, fresh),
+            };
+            return;
         }
         let mut half = [0i16; 1024];
         self.out.mix(
@@ -467,6 +573,150 @@ impl SndDriver {
                 frames_out.push([l[n], r[n]]);
             }
         }
-        self.pending = frames_out;
+        self.pending = Pending::Stereo(frames_out);
+    }
+}
+
+/// Four planes as interleaved quad frames, each plane on its speaker
+/// ([`PLANE_SPEAKER`]).
+fn quad_frames(planes: &[[i16; PLANE_FRAMES]; 4]) -> Vec<i16> {
+    let mut out = vec![0i16; PLANE_FRAMES * 4];
+    for (plane, &speaker) in planes.iter().zip(&PLANE_SPEAKER) {
+        for (n, &v) in plane.iter().enumerate() {
+            out[n * 4 + speaker] = v;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn init(channels: u8) -> SndDriver {
+        let mut d = SndDriver::new();
+        d.init(InitParams {
+            version: 0x0008_0303,
+            status_ee: 0,
+            dts_ee: 0,
+            ee_rate: 36000,
+            iop_rate: 24000,
+            channels,
+            aux: 0,
+            iop_voices: 8,
+            spu_fx_to_mixer: 0,
+        });
+        d
+    }
+
+    fn put(b: &mut [u8], at: usize, bytes: &[u8]) {
+        b[at..at + bytes.len()].copy_from_slice(bytes);
+    }
+
+    /// A tag buffer: the command block (SPU voice records `(voice, word,
+    /// vol_l, vol_r)`, pitch 0x1000), then `planes` planes of 384 EE samples.
+    fn tags(seq: u32, voices: &[(usize, u32, i8, i8)], planes: &[i16]) -> Vec<u8> {
+        let mut b = vec![0u8; 0x2c00];
+        put(&mut b, 4, &seq.to_le_bytes());
+        put(&mut b, 0x10, &3u32.to_le_bytes());
+        put(&mut b, 0x14, &0x2a8u32.to_le_bytes());
+        put(&mut b, 0x18 + 8, &0xffff_ffff_ffffu64.to_le_bytes());
+        for &(v, word, l, r) in voices {
+            let at = 0x18 + 0x20 + v * 8;
+            put(&mut b, at, &word.to_le_bytes());
+            put(&mut b, at + 4, &0x1000u16.to_le_bytes());
+            put(&mut b, at + 6, &[l as u8, r as u8]);
+        }
+        let mut o = 0x2c0;
+        put(&mut b, o, &1u32.to_le_bytes());
+        put(
+            &mut b,
+            o + 4,
+            &((planes.len() * 384 * 2) as u16).to_le_bytes(),
+        );
+        o += 0x10;
+        for &v in planes {
+            for _ in 0..384 {
+                put(&mut b, o, &v.to_le_bytes());
+                o += 2;
+            }
+        }
+        put(&mut b, o, &5u32.to_le_bytes());
+        put(&mut b, o + 4, &seq.to_le_bytes());
+        put(&mut b, o + 0x10, &6u32.to_le_bytes());
+        b
+    }
+
+    /// One channel of interleaved quad frames.
+    fn speaker(audio: &[i16], k: usize) -> Vec<i16> {
+        audio.iter().skip(k).step_by(4).copied().collect()
+    }
+
+    #[test]
+    fn stereo_ticks_stay_stereo() {
+        let mut d = init(2);
+        let out = d.tick(&tags(0, &[], &[0, 0]), &[]);
+        assert_eq!(out.layout, SpeakerLayout::Stereo);
+        assert_eq!(out.audio.len(), TICK_FRAMES * 2);
+    }
+
+    #[test]
+    fn each_plane_plays_on_its_speaker() {
+        let mut d = init(4);
+        // Planes by speaker number: 0 front right, 1 rear right, 2 rear left,
+        // 3 front left.
+        let planes = [100, -200, 300, -400];
+        let first = d.tick(&tags(0, &[], &planes), &[]);
+        assert_eq!(first.layout, SpeakerLayout::Quad);
+        assert_eq!(first.audio.len(), TICK_FRAMES * 4);
+        // FL FR RL RR; frame 0 is the history (0), frame 1 three quarters.
+        for (k, v) in [-400, 100, 300, -200].into_iter().enumerate() {
+            let ch = speaker(&first.audio, k);
+            assert_eq!(ch[..2], [0, (3 * v) >> 2], "speaker {k}");
+            assert!(ch[2..].iter().all(|&x| x == v), "speaker {k}");
+        }
+        // The next tick starts from the history.
+        let second = d.tick(&tags(1, &[], &planes), &[]);
+        assert_eq!(&second.audio[..4], &[-400, 100, 300, -200]);
+    }
+
+    #[test]
+    fn quad_frames_put_planes_on_their_speakers() {
+        let mut planes = [[0i16; PLANE_FRAMES]; 4];
+        for (p, plane) in planes.iter_mut().enumerate() {
+            plane.fill(p as i16 + 1);
+        }
+        let out = quad_frames(&planes);
+        assert_eq!(&out[..8], &[4, 1, 3, 2, 4, 1, 3, 2]);
+    }
+
+    #[test]
+    fn spu_cores_feed_the_front_and_rear_pairs() {
+        // A looping PS-ADPCM block of constant samples at 0x6000.
+        const AT: u32 = 0x6000;
+        let mut block = [0x77u8; 16];
+        block[0] = 0;
+        block[1] = 7;
+        let mut d = init(4);
+        d.spu.dma_write(AT, &block);
+        // Voice 0 (core 0) panned left, voice 24 (core 1) panned right.
+        let voices = [
+            (0, 0x0080_0000 | AT, 127, 0),
+            (24, 0x0080_0000 | AT, 0, 127),
+        ];
+        let mut audio = Vec::new();
+        for seq in 0..3 {
+            audio = d.tick(&tags(seq, &voices, &[0; 4]), &[]).audio;
+        }
+        let [fl, fr, rl, rr] = [0, 1, 2, 3].map(|k| speaker(&audio, k));
+        assert!(fl.iter().any(|&x| x != 0), "FL");
+        assert!(rr.iter().any(|&x| x != 0), "RR");
+        assert!(fr.iter().chain(&rl).all(|&x| x == 0), "FR and RL silent");
+    }
+
+    #[test]
+    #[should_panic(expected = "only 4 channels")]
+    fn five_channels_halt() {
+        init(5);
     }
 }

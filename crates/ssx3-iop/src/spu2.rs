@@ -747,10 +747,26 @@ pub fn tick(c: &mut Iop) {
     flush_irq(c);
 }
 
+/// One rendered batch.
+pub struct Rendered {
+    /// The DAC's stereo frames (core 1 after its MVOL), interleaved.
+    pub out: [i16; BATCH * 2],
+    /// Each core's dry voice sum, `[L, R]` per frame, clamped: what the
+    /// hardware writes to its output rings in sound RAM (core 0 at byte
+    /// 0x2000 L / 0x2400 R, core 1 at 0x3000 / 0x3400), before the core
+    /// input, MMIX, effects and MVOL.
+    pub dry: [[[i16; 2]; BATCH]; 2],
+}
+
 impl Spu2 {
     /// Render one batch (BATCH frames) of output: voices, core inputs,
     /// masters; pushes to the sink and returns the stereo frames.
     pub fn render_batch(&mut self) -> [i16; BATCH * 2] {
+        self.render_parts().out
+    }
+
+    /// [`Self::render_batch`], also returning each core's dry voice sum.
+    fn render_parts(&mut self) -> Rendered {
         let s = self;
         let mut sum = [[[0i32; 2]; BATCH]; 2];
         let mut rings = [[[0i16; BATCH]; 8]; 2];
@@ -812,7 +828,13 @@ impl Spu2 {
             sink.push(&out);
         }
         s.samples_out += BATCH as u64;
-        out
+        let mut dry = [[[0i16; 2]; BATCH]; 2];
+        for (core, frames) in dry.iter_mut().enumerate() {
+            for (n, f) in frames.iter_mut().enumerate() {
+                *f = [rings[core][4][n], rings[core][5][n]];
+            }
+        }
+        Rendered { out, dry }
     }
 
     /// Queue already-decoded frames as core input (what AutoDMA delivers),
@@ -834,9 +856,14 @@ impl Spu2 {
     /// [`Self::render_batch`] for a driver without the IOP: also advances
     /// the batch counter (the output rings' write position).
     pub fn render_next(&mut self) -> [i16; BATCH * 2] {
-        let out = self.render_batch();
+        self.render_next_parts().out
+    }
+
+    /// [`Self::render_next`] with each core's dry voice sum.
+    pub fn render_next_parts(&mut self) -> Rendered {
+        let r = self.render_parts();
         self.ticks += 1;
-        out
+        r
     }
 
     /// Frames waiting in a core's input.

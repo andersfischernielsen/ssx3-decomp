@@ -198,7 +198,7 @@ fn run_tick(c: &mut Cpu) {
     let tag = &iop[TAG_RX as usize..TAG_RX as usize + TAG_MAX];
     let s = m!(c).sif.native_snd.as_mut().unwrap();
     let out = s.drv.tick(tag, &iop);
-    s.sink.push(&out.audio);
+    s.sink.push_frames(out.layout, &out.audio);
     s.ticks += 1;
     s.last_tick = now;
     s.tag_fresh = false;
