@@ -34,6 +34,7 @@ use ssx3_game_base::race::rider_handler::{
     read_player_indicator_fx, with_cheat_fx, with_dynamic_spray_fx, with_player_indicator_fx,
 };
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
+use ssx3_game_base::tick;
 use ssx3_game_base::world_painter::{WpLighting, WpWeather, read_kind};
 
 type R<T> = Result<T, Unwound>;
@@ -385,7 +386,7 @@ pub fn pulse_update(c: &mut Cpu, this: u32) -> R<()> {
 /// `void RiderBase_UpdateCheatCode(RiderBase* this)` (0x2f6518): once a cheat code of the
 /// controller is matched the rider (`*this`) is put in the "cheat" motion (`+0x2f4 == 11`): its
 /// speed is pulled towards the cheat's max speed (`+0x30c`, blended by `+0x314`) and its heading
-/// towards the cheat's direction (`+0x3a0`) by `+0x310`.
+/// towards the cheat's direction (`+0x3a0`) by `+0x310`, both per 60 Hz frame.
 pub fn rider_base_update_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rd32(c, this);
     if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 9)? {
@@ -449,6 +450,8 @@ pub fn rider_base_update_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
             fpu(r.cheat_speed_lerp),
         )
     });
+    let steer = tick::share_from_frame60(c, steer);
+    let blend = tick::share_from_frame60(c, blend);
     let mut vel = vel;
     let mut len = vlen(vel);
     if len.lt(max_speed) && !len.eq_s(FpuF32::ZERO) {
@@ -540,19 +543,28 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
 
     let level = rdf(c, slot);
     let next = if (now as i32) >= 2 {
-        let (high, step) = (lit(c, -0x3d38), lit(c, -0x3d34));
+        // The level snaps to 1 within a step of it: 0.9 to 1.1 at 60 Hz.
+        let step = lit(c, -0x3d34);
+        let step = tick::step_from_frame60(c, step);
+        let (low, high) = if tick::rate(c) == 60 {
+            (lit(c, -0x3d30), lit(c, -0x3d38))
+        } else {
+            (FpuF32::ONE - step, FpuF32::ONE + step)
+        };
         if high.lt(level) {
             level - step
-        } else if level.lt(lit(c, -0x3d30)) {
+        } else if level.lt(low) {
             level + step
         } else {
             FpuF32::ONE
         }
     } else {
-        let step = lit(c, -0x3d2c);
+        let (step, low) = (lit(c, -0x3d2c), lit(c, -0x3d28));
+        let step = tick::step_from_frame60(c, step);
+        let low = tick::step_from_frame60(c, low);
         if step.lt(level) {
             level - step
-        } else if level.lt(lit(c, -0x3d28)) {
+        } else if level.lt(low) {
             level + step
         } else {
             FpuF32::ZERO
@@ -562,19 +574,22 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
     let intensity = next * lit(c, -0x3d24);
     wrf(c, slot.wrapping_add(4), intensity);
 
+    // A counter takes one frame of its table per 60 Hz frame. The ones a new level starts do not
+    // wait for it; `+0x24` runs over and over, so its restart is a frame of the loop as well.
+    let due = tick::frame60_due(c, slot, 0);
     let mut t20 = rd32(c, slot.wrapping_add(0x20)) as i32;
-    if t20 > 0 || old != now {
+    if (t20 > 0 && due) || (t20 <= 0 && old != now) {
         t20 = t20.wrapping_add(1).wrapping_rem(0x29);
         wr32(c, slot.wrapping_add(0x20), t20 as u32);
     }
     let mut t24 = rd32(c, slot.wrapping_add(0x24)) as i32;
-    if t24 > 0 || ((now as i32) >= 4 && t20 == 0) {
+    if due && (t24 > 0 || ((now as i32) >= 4 && t20 == 0)) {
         t24 = t24.wrapping_add(1).wrapping_rem(0x1f);
         wr32(c, slot.wrapping_add(0x24), t24 as u32);
     }
     let mut t28 = rd32(c, slot.wrapping_add(0x28)) as i32;
     let rose = (old as i32) < (now as i32);
-    if t28 > 0 || rose {
+    if (t28 > 0 && due) || rose {
         if rose {
             t28 = 0;
         }
@@ -1878,6 +1893,131 @@ mod tests {
                 args(c, &[OBJ]);
             },
         );
+    }
+
+    /// The answer of a virtual slot (`ANS`) for a run outside the comparison.
+    fn answer_virtual(c: &mut Cpu, target: u32) {
+        let v = ans(c, (target - fakes::FAKE) / 0x10);
+        answer(c, v);
+    }
+
+    /// Typed only: the glow of a rival at level 4 is full after the same time at any rate, and its
+    /// pulse is at the same frame of its table half a second in; at level 0 it fades alike.
+    #[test]
+    fn anger_glow_follows_the_rate() {
+        // The glow, the first pulse and the frames the looping pulse was back at 0 on.
+        let glow = |hz: u32, level: u32, from: f32, frames: u32| {
+            let mut c = crate::difftest::fresh();
+            let mut r = fakes::machine(&mut c, 0, 0, 0);
+            crate::difftest::elf_image(&mut c);
+            arm(&mut c);
+            c.hooks.miss = answer_virtual;
+            rider(&mut c, &mut r);
+            for (off, value) in [
+                (0x3d34, 0.1f32),
+                (0x3d30, 0.9),
+                (0x3d38, 1.1),
+                (0x3d2c, 1.0 / 15.0),
+                (0x3d28, -1.0 / 15.0),
+                (0x3d24, 1.0),
+            ] {
+                put32(&mut c, GAME_GP - off, value.to_bits());
+            }
+            put32(&mut c, OBJ, RIDER);
+            put32(&mut c, OBJ + 4, SLOTS);
+            put32(&mut c, RIVAL + RIDER_SUB, VT + 0x100);
+            vt_slot(&mut c, VT, 0x40, 0, V_FLAG);
+            vt_slot(&mut c, VT, 0x38, 0, V_SELF);
+            vt_slot(&mut c, VT + 0x100, 0x38, 0, V_OTHER);
+            put32(&mut c, ANS + 4 * V_FLAG, 0);
+            put32(&mut c, ANS + 4 * A_PICK, level);
+            put32(&mut c, RIDER + 0xac4, 0);
+            world_fixture(&mut c, 1, 0);
+            put32(&mut c, GAME_OBJ + 0x28, SPLIT);
+            put32(&mut c, SPLIT, 0);
+            put32(&mut c, VIEWMAN + 4, CHAIN);
+            put32(&mut c, CHAIN + 0xa8, CHAIN + 0x100);
+            put32(&mut c, CHAIN + 0x120, CHAIN + 0x180);
+            put32(&mut c, CHAIN + 0x184, RIVAL);
+            for off in (0..SLOT_SIZE).step_by(4) {
+                put32(&mut c, SLOTS + off, 0);
+            }
+            put32(&mut c, SLOTS, from.to_bits());
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            // The clock of the run before starts again.
+            ssx3_game_base::tick::frame60_ran(&mut c, SLOTS, 1);
+            let at = |c: &mut Cpu, off| c.bus.read32(SLOTS + off);
+            let mut wraps = Vec::new();
+            for tick in 0..frames * hz / 60 {
+                let before = at(&mut c, 0x24);
+                anger_update(&mut c, OBJ).unwrap();
+                if before != 0 && at(&mut c, 0x24) == 0 {
+                    wraps.push(tick * 60 / hz + 1);
+                }
+            }
+            (f32::from_bits(at(&mut c, 0)), at(&mut c, 0x20), wraps)
+        };
+        for hz in [60u32, 120, 144, 240] {
+            let (rising, ..) = glow(hz, 4, 0.0, 5);
+            assert!((rising - 0.5).abs() < 1e-3, "{hz} Hz: {rising}");
+            let (full, pulse, _) = glow(hz, 4, 0.0, 30);
+            assert_eq!(full, 1.0, "{hz} Hz");
+            assert!((29..=31).contains(&pulse), "{hz} Hz: frame {pulse}");
+            let (falling, ..) = glow(hz, 0, 1.0, 5);
+            assert!((falling - 2.0 / 3.0).abs() < 1e-3, "{hz} Hz: {falling}");
+            assert_eq!(glow(hz, 0, 1.0, 30).0, 0.0, "{hz} Hz");
+            // 41 frames of the first pulse, then loops of 31.
+            assert_eq!(glow(hz, 4, 0.0, 140).2, [71, 102, 133], "{hz} Hz");
+        }
+    }
+
+    /// Typed only: the cheat motion brings the rider to its speed and direction in the same time at
+    /// any rate.
+    #[test]
+    fn cheat_motion_follows_the_rate() {
+        let velocity = |hz: u32, steer: f32, blend: f32| {
+            let mut c = crate::difftest::fresh();
+            let mut r = fakes::machine(&mut c, 0, 0, 0);
+            crate::difftest::elf_image(&mut c);
+            arm(&mut c);
+            c.hooks.miss = answer_virtual;
+            put32(&mut c, GAME_GP - 0x3898, 1e-3f32.to_bits());
+            put32(&mut c, GAME_GP - 0x3894, 1e-4f32.to_bits());
+            fill(&mut c, &mut r, RIDER, 0x100);
+            put32(&mut c, OBJ, RIDER);
+            put32(&mut c, RIDER + RIDER_SUB, VT);
+            vt_slot(&mut c, VT, 0x48, 0, V_FLAG);
+            put32(&mut c, ANS + 4 * V_FLAG, 0);
+            put32(&mut c, GAME_GP + 0xad0, 0);
+            put32(&mut c, 0x0053_0000 + 0x4b30, 0);
+            c.bus.write8(OBJ + 4, 1);
+            put32(&mut c, RIDER + 0x2fc, 1.0f32.to_bits());
+            for (at, lanes) in [(0x1e0, [10.0f32, 0.0]), (0x3a0, [0.0, 1.0])] {
+                for l in 0..4 {
+                    let v = lanes.get(l).copied().unwrap_or(0.0);
+                    put32(&mut c, RIDER + at + 4 * l as u32, v.to_bits());
+                }
+            }
+            put32(&mut c, RIDER + 0x30c, 50.0f32.to_bits());
+            put32(&mut c, RIDER + 0x314, blend.to_bits());
+            put32(&mut c, RIDER + 0x310, steer.to_bits());
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            for _ in 0..10 * hz / 60 {
+                rider_base_update_cheat_code(&mut c, OBJ).unwrap();
+            }
+            [0u32, 4].map(|l| f32::from_bits(c.bus.read32(RIDER + 0x1e0 + l)))
+        };
+        let speed = 50.0 - 40.0 * 0.9f32.powi(10);
+        for hz in [60u32, 120, 240] {
+            let [x, y] = velocity(hz, 0.0, 0.1);
+            assert!((x - speed).abs() < 0.01 && y == 0.0, "{hz} Hz: {x}, {y}");
+        }
+        let at_60 = velocity(60, 0.1, 0.0);
+        for hz in [120, 240] {
+            let now = velocity(hz, 0.1, 0.0);
+            let apart = (now[0].atan2(now[1]) - at_60[0].atan2(at_60[1])).abs();
+            assert!(apart < 0.05, "{hz} Hz: {now:?}, not {at_60:?}");
+        }
     }
 
     /// The slot-8 answer, the current view's slot with level zero or not, the distance in front

@@ -2130,7 +2130,7 @@ pub fn splash_set_snow_amount(c: &mut Cpu, this: u64, amount: FpuF32) {
     let gain = gp_f(c, -0x38f4);
     let remainder = rd_f(c, at(this, sp::EMIT_REMAINDER));
     let rate = scale * gain;
-    let delta = (amount * sum) * rate;
+    let delta = ssx3_game_base::tick::step_from_frame60(c, (amount * sum) * rate);
     wr_f(c, at(this, sp::EMIT_REMAINDER), remainder + delta);
 }
 pub fn splash_set_snow_amount_a(c: &mut Cpu) {
@@ -2731,12 +2731,9 @@ pub fn splash_add_from_point(c: &mut Cpu, this: u64, point: u64, amount: FpuF32)
         clamped = ratio.min(ONE);
     }
     let gain = gp_f(c, 0x118c);
+    let added = ssx3_game_base::tick::step_from_frame60(c, (inside * clamped) * gain);
     let remainder = rd_f(c, at(this, sp::EMIT_REMAINDER));
-    wr_f(
-        c,
-        at(this, sp::EMIT_REMAINDER),
-        remainder + (inside * clamped) * gain,
-    );
+    wr_f(c, at(this, sp::EMIT_REMAINDER), remainder + added);
     result
 }
 pub fn splash_add_from_point_a(c: &mut Cpu) {
@@ -2791,8 +2788,12 @@ pub fn splash_update_crystal(c: &mut Cpu, crystal: u64, amount: FpuF32) -> u64 {
         let r3 = rng_float(rng_next(c));
         wr_f(c, at(crystal, 0x48), low + (high - low) * r3);
     }
-    let velocity_x = rd_f(c, at(crystal, 0x18)) + rd_f(c, at(crystal, 0x44));
-    let velocity_y = rd_f(c, at(crystal, 0x1c)) + rd_f(c, at(crystal, 0x48));
+    let drift_x = rd_f(c, at(crystal, 0x44));
+    let velocity_x =
+        rd_f(c, at(crystal, 0x18)) + ssx3_game_base::tick::step_from_frame60(c, drift_x);
+    let drift_y = rd_f(c, at(crystal, 0x48));
+    let velocity_y =
+        rd_f(c, at(crystal, 0x1c)) + ssx3_game_base::tick::step_from_frame60(c, drift_y);
     let x = rd_f(c, at(crystal, 8));
     let y = rd_f(c, at(crystal, 0xc));
     wr_f(c, at(crystal, 0x18), velocity_x);
@@ -2821,21 +2822,23 @@ pub fn splash_update_crystal(c: &mut Cpu, crystal: u64, amount: FpuF32) -> u64 {
     let low = gp_f(c, 0x121c);
     let high = gp_f(c, 0x1220);
     let gain = low + (high - low) * r4;
-    let velocity_y = velocity_y + push_y * gain;
-    let velocity_x = velocity_x + push_x * gain;
+    let velocity_y = velocity_y + ssx3_game_base::tick::step_from_frame60(c, push_y * gain);
+    let velocity_x = velocity_x + ssx3_game_base::tick::step_from_frame60(c, push_x * gain);
     wr_f(c, at(crystal, 0x1c), velocity_y);
     wr_f(c, at(crystal, 0x18), velocity_x);
     let speed = (velocity_x * velocity_x + velocity_y * velocity_y).sqrt();
     let r5 = rng_float(rng_next(c));
     let low = gp_f(c, 0x1214);
     let high = gp_f(c, 0x1218);
-    let spin_x = rd_f(c, at(crystal, 0x10)) + (low + (high - low) * r5);
+    let growth = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r5);
+    let spin_x = rd_f(c, at(crystal, 0x10)) + growth;
     wr_f(c, at(crystal, 0x10), spin_x);
     let seed = rng_next(c);
     let r6 = rng_float(seed);
     let low = gp_f(c, 0x1214);
     let high = gp_f(c, 0x1218);
-    let spin_y = rd_f(c, at(crystal, 0x14)) + (low + (high - low) * r6);
+    let growth = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r6);
+    let spin_y = rd_f(c, at(crystal, 0x14)) + growth;
     wr_f(c, at(crystal, 0x14), spin_y);
     let limit = gp_f(c, 0x1224);
     let mut result = seed as u64;
@@ -2850,12 +2853,13 @@ pub fn splash_update_crystal(c: &mut Cpu, crystal: u64, amount: FpuF32) -> u64 {
         wr_f(c, at(crystal, 0x1c), limited_y * limit);
         result = addi(crystal, 0x18);
     }
-    let x = rd_f(c, at(crystal, 8)) + rd_f(c, at(crystal, 0x18));
+    let step_x = rd_f(c, at(crystal, 0x18));
+    let x = rd_f(c, at(crystal, 8)) + ssx3_game_base::tick::step_from_frame60(c, step_x);
     let y_old = rd_f(c, at(crystal, 0xc));
     let y_step = rd_f(c, at(crystal, 0x1c));
     let age = rd_f(c, at(crystal, 0x20));
     let life = rd_f(c, at(crystal, 0x24));
-    let y = y_old + y_step;
+    let y = y_old + ssx3_game_base::tick::step_from_frame60(c, y_step);
     wr_f(c, at(crystal, 8), x);
     let old = c_le_s(c, life, age);
     wr_f(c, at(crystal, 0xc), y);
@@ -2892,8 +2896,8 @@ pub fn splash_update_crystal_a(c: &mut Cpu) {
 /// reference point (`gp + 0x24c8`) scaled by the clamped factor `(amount - gp + 0x1198) / (120 -
 /// gp + 0x1198)` and a random gain, the size words (`+0xc`, `+0x10`) take random increments, the
 /// speed is limited to `gp + 0x11d0`, the position (`+4`, `+8`) follows the velocity scaled by
-/// two random factors, and the drop deactivates (`+0 = 0`) when it is too old or fully off the
-/// 640 x 480 screen. Returns what the old body leaves in `v0`: the sixth generator word.
+/// two random factors (all of it per 60 Hz frame), and the drop deactivates (`+0 = 0`) when it is
+/// too old or fully off the 640 x 480 screen. Returns what the old body leaves in `v0`: the sixth generator word.
 pub fn splash_update_drop(c: &mut Cpu, drop: u64, amount: FpuF32) -> u64 {
     let zero = FpuF32::ZERO;
     let age = rd_f(c, at(drop, 0x1c)) + gp_f(c, -0x3918);
@@ -2903,12 +2907,14 @@ pub fn splash_update_drop(c: &mut Cpu, drop: u64, amount: FpuF32) -> u64 {
     let high = gp_f(c, 0x11b4);
     let x = rd_f(c, at(drop, 4));
     let y = rd_f(c, at(drop, 8));
-    let velocity_x = rd_f(c, at(drop, 0x14)) + (low + (high - low) * r1);
+    let kick = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r1);
+    let velocity_x = rd_f(c, at(drop, 0x14)) + kick;
     wr_f(c, at(drop, 0x14), velocity_x);
     let r2 = rng_float(rng_next(c));
     let low = gp_f(c, 0x11b8);
     let high = gp_f(c, 0x11bc);
-    let velocity_y = rd_f(c, at(drop, 0x18)) + (low + (high - low) * r2);
+    let kick = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r2);
+    let velocity_y = rd_f(c, at(drop, 0x18)) + kick;
     wr_f(c, at(drop, 0x18), velocity_y);
     let reference_x = gp_f(c, 0x24c8);
     let reference_y = gp_f(c, 0x24cc);
@@ -2934,20 +2940,22 @@ pub fn splash_update_drop(c: &mut Cpu, drop: u64, amount: FpuF32) -> u64 {
     let low = gp_f(c, 0x11c8);
     let high = gp_f(c, 0x11cc);
     let gain = low + (high - low) * r3;
-    let velocity_y = velocity_y + push_y * gain;
-    let velocity_x = velocity_x + push_x * gain;
+    let velocity_y = velocity_y + ssx3_game_base::tick::step_from_frame60(c, push_y * gain);
+    let velocity_x = velocity_x + ssx3_game_base::tick::step_from_frame60(c, push_x * gain);
     wr_f(c, at(drop, 0x18), velocity_y);
     wr_f(c, at(drop, 0x14), velocity_x);
     let speed = (velocity_x * velocity_x + velocity_y * velocity_y).sqrt();
     let low = gp_f(c, 0x11c0);
     let high = gp_f(c, 0x11c4);
     let r4 = rng_float(rng_next(c));
-    let size_x = rd_f(c, at(drop, 0xc)) + (low + (high - low) * r4);
+    let growth = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r4);
+    let size_x = rd_f(c, at(drop, 0xc)) + growth;
     wr_f(c, at(drop, 0xc), size_x);
     let low = gp_f(c, 0x11c0);
     let high = gp_f(c, 0x11c4);
     let r5 = rng_float(rng_next(c));
-    let size_y = rd_f(c, at(drop, 0x10)) + (low + (high - low) * r5);
+    let growth = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r5);
+    let size_y = rd_f(c, at(drop, 0x10)) + growth;
     wr_f(c, at(drop, 0x10), size_y);
     let limit = gp_f(c, 0x11d0);
     if abi::c_lt_s(c, limit, speed) {
@@ -2970,10 +2978,10 @@ pub fn splash_update_drop(c: &mut Cpu, drop: u64, amount: FpuF32) -> u64 {
     let s7 = rng_next(c);
     let r6 = rng_float(s6);
     let r7 = rng_float(s7);
-    let step_x = base_x + (high_x - base_x) * r6;
+    let step_x = ssx3_game_base::tick::step_from_frame60(c, base_x + (high_x - base_x) * r6);
     let high_y = vy * jitter_high;
     let base_y = vy * jitter_low;
-    let step_y = base_y + (high_y - base_y) * r7;
+    let step_y = ssx3_game_base::tick::step_from_frame60(c, base_y + (high_y - base_y) * r7);
     let old_x = rd_f(c, at(drop, 4));
     let old_y = rd_f(c, at(drop, 8));
     let age = rd_f(c, at(drop, 0x1c));
@@ -5486,6 +5494,173 @@ mod tests {
             put(c, GAME_GP, 0x2438, seed / 2 & 1);
         }
     );
+
+    /// The machine of the lens rate tests at `hz`: the step follows the rate, and the random ranges
+    /// are single values, so every step is the same.
+    fn lens(hz: u32) -> Box<Cpu> {
+        let mut c = difftest::fresh();
+        setup(&mut c, 0, 0);
+        ssx3_game_base::tick::set_for_test(&mut c, hz);
+        for (field, value) in [
+            // Drops: the growth, the push, the speed limit, the share of the velocity.
+            (0x11c0, 0.02f32),
+            (0x11c4, 0.02),
+            (0x11c8, 0.05),
+            (0x11cc, 0.05),
+            (0x11d0, 6.0),
+            (0x11d4, 1.0),
+            (0x11d8, 1.0),
+            // Crystals: the growth, the push and the speed limit.
+            (0x1214, 0.02),
+            (0x1218, 0.02),
+            (0x121c, 0.05),
+            (0x1220, 0.05),
+            (0x1224, 6.0),
+            // The snow: its least amount and its scale. The spray: its reach, its least amount of
+            // snow, its speed limit and its gain.
+            (0x1190, 1.5),
+            (0x1194, 0.01),
+            (0x1180, 450.0),
+            (0x1188, 1.0),
+            (0x1184, 100.0),
+            (0x118c, 1.0),
+            // The camera speed the push starts at, and the point it goes away from.
+            (0x1198, 50.0),
+            (0x24c8, 320.0),
+            (0x24cc, 240.0),
+        ] {
+            put(&mut c, GAME_GP, field, value.to_bits());
+        }
+        put(&mut c, GAME_GP - 0x38f4, 0, 0.01f32.to_bits());
+        put(&mut c, GAME_GP - 0x38f8, 0, 1.0f32.to_bits());
+        for age in [0x3918, 0x390c] {
+            let step = ssx3_game_base::tick::step_bits(hz);
+            c.bus.write32(GAME_GP - age, step);
+        }
+        c
+    }
+
+    /// The rates and how far a constant kick of 1 per frame takes a drop from rest in half a second:
+    /// `450 + 900 / hz`, worked out by hand (the sum of the speeds of `hz / 2` steps).
+    const WAYS: [(u32, f32); 4] = [(60, 465.0), (120, 457.5), (144, 456.25), (240, 453.75)];
+
+    /// The kick and the push on a drop, and where it starts: the kicks alone (a camera too slow for
+    /// the push), then the push alone, along each axis from the point it goes away from.
+    const KICKS: [([f32; 2], f32, [f32; 2]); 3] = [
+        ([0.02, 0.03], 0.0, [400.0, 200.0]),
+        ([0.0, 0.0], 0.05, [400.0, 240.0]),
+        ([0.0, 0.0], 0.05, [320.0, 300.0]),
+    ];
+
+    fn near(c: &mut Cpu, address: u32, want: f32, slack: f32, hz: u32) {
+        let got = f32::from_bits(c.bus.read32(address));
+        assert!(
+            (got - want).abs() <= slack,
+            "{hz} Hz, {address:#x}: {got}, not {want}"
+        );
+    }
+
+    /// Half a second from rest at `hz`: `step` runs on the particle at `base`, whose place, sizes,
+    /// velocity and age are at `fields`. A size grows by 0.02 per frame.
+    fn half_a_second(
+        c: &mut Cpu,
+        (hz, way): (u32, f32),
+        (kick, push, from): ([f32; 2], f32, [f32; 2]),
+        base: u32,
+        [place, size, velocity, age]: [u32; 4],
+        step: fn(&mut Cpu, u64, FpuF32) -> u64,
+    ) {
+        for axis in 0..2 {
+            let at = 4 * axis as u32;
+            put(c, base, place + at, from[axis].to_bits());
+            put(c, base, size + at, 4.0f32.to_bits());
+            put(c, base, velocity + at, 0);
+        }
+        put(c, base, age, 0);
+        put(c, base, age + 4, 10.0f32.to_bits());
+        let camera = FpuF32::from_f32(if push > 0.0 { 120.0 } else { 0.0 });
+        for _ in 0..hz / 2 {
+            step(c, base as u64, camera);
+        }
+        for axis in 0..2 {
+            let at = base + 4 * axis as u32;
+            let away = from[axis] != [320.0, 240.0][axis];
+            let kick = kick[axis] + if away { push } else { 0.0 };
+            near(c, at + place, from[axis] + kick * way, 0.02, hz);
+            near(c, at + velocity, kick * 30.0, 1e-3, hz);
+            near(c, at + size, 4.6, 1e-3, hz);
+        }
+        near(c, base + age, 0.5, 1e-3, hz);
+    }
+
+    // Typed only: from rest, a drop has the speed and the size it has at 60 Hz after half a second,
+    // and the way of the finer steps.
+    #[test]
+    fn splash_update_drop_follows_the_rate() {
+        for rate in WAYS {
+            for case in KICKS {
+                let mut c = lens(rate.0);
+                for (field, value) in [
+                    (0x11b0, case.0[0]),
+                    (0x11b4, case.0[0]),
+                    (0x11b8, case.0[1]),
+                    (0x11bc, case.0[1]),
+                ] {
+                    put(&mut c, GAME_GP, field, value.to_bits());
+                }
+                let fields = [0x4, 0xc, 0x14, 0x1c];
+                let step = splash_update_drop;
+                half_a_second(&mut c, rate, case, SPLASH + 0x1c, fields, step);
+            }
+        }
+    }
+
+    // Typed only: as for the drop, with the crystal's own drift in place of the kick.
+    #[test]
+    fn splash_update_crystal_follows_the_rate() {
+        for rate in WAYS {
+            for case in KICKS {
+                let mut c = lens(rate.0);
+                let crystal = SPLASH + 0x724;
+                put(&mut c, crystal, 0x40, 10.0f32.to_bits());
+                put(&mut c, crystal, 0x44, case.0[0].to_bits());
+                put(&mut c, crystal, 0x48, case.0[1].to_bits());
+                let fields = [0x8, 0x10, 0x18, 0x20];
+                half_a_second(&mut c, rate, case, crystal, fields, splash_update_crystal);
+            }
+        }
+    }
+
+    // Typed only: the snow and the spray add as many drops in a second at any rate.
+    #[test]
+    fn splash_amounts_follow_the_rate() {
+        let added = |hz: u32| {
+            let mut c = lens(hz);
+            put(&mut c, SPLASH, sp::STATE_1020, 5.0f32.to_bits());
+            put(&mut c, SPLASH, sp::EMIT_REMAINDER, 0);
+            for _ in 0..hz {
+                splash_set_snow_amount(&mut c, SPLASH as u64, FpuF32::from_f32(60.0));
+            }
+            let snow = f32::from_bits(c.bus.read32(SPLASH + sp::EMIT_REMAINDER));
+            put(&mut c, SPLASH, sp::EMIT_REMAINDER, 0);
+            for i in 0..4 {
+                put(&mut c, POS_BUF, 4 * i, 0);
+                put(&mut c, SPLASH, sp::REFERENCE + 4 * i, 0);
+            }
+            for _ in 0..hz {
+                splash_add_from_point(&mut c, SPLASH as u64, POS_BUF as u64, FpuF32::from_f32(1e6));
+            }
+            let spray = f32::from_bits(c.bus.read32(SPLASH + sp::EMIT_REMAINDER));
+            (snow, spray)
+        };
+        let (snow, spray) = added(60);
+        assert!(snow > 0.1 && spray > 0.1, "60 Hz: {snow}, {spray}");
+        for hz in [120, 240] {
+            let (a, b) = added(hz);
+            assert!((a / snow - 1.0).abs() < 1e-3, "{hz} Hz: {a}, not {snow}");
+            assert!((b / spray - 1.0).abs() < 1e-3, "{hz} Hz: {b}, not {spray}");
+        }
+    }
 
     boundary_test!(
         splash_update_crystal_boundary,

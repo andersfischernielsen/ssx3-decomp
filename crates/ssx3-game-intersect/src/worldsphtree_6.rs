@@ -376,16 +376,22 @@ pub fn boost_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
     Ok(this)
 }
 
-/// `Boost_Update(this)`: count down, test every rider (kind 2 skips the computer-controlled
-/// ones) and apply the boost to it through the v-table (`applyDrag` for a negative factor),
-/// bracketed by the start and end hooks, and expire the node (running its script) when nothing
-/// was hit.
+/// `Boost_Update(this)`: count the delay down (in 60 Hz frames); once it is over, or always for
+/// kind 1, test every rider (kind 2 skips the computer-controlled ones) and apply the boost to it
+/// through the v-table (`applyDrag` for a negative factor), bracketed by the start and end hooks,
+/// and expire the node (running its script) when nothing was hit.
 pub fn boost_update(c: &mut Cpu, this: u32) -> R<()> {
     let mut hit = rd32(c, at(this, B_KIND)) != KIND_1;
     let count = rd32(c, at(this, B_COUNT)) as i32;
     if count > 0 {
-        let left = count - 1;
-        wr32(c, at(this, B_COUNT), left as u32);
+        let count_at = at(this, B_COUNT);
+        let left = if ssx3_game_base::tick::frame60_due(c, count_at, count as u32) {
+            count - 1
+        } else {
+            count
+        };
+        ssx3_game_base::tick::frame60_ran(c, count_at, left as u32);
+        wr32(c, count_at, left as u32);
         if left > 0 {
             hit = true;
         }
@@ -1654,6 +1660,8 @@ mod tests {
             0x0034_15d0,
             &|c, r| {
                 fill(c, r, THIS, 0x40);
+                // The original counts ticks, so the two sides agree at 60.
+                put32(c, RATE + RATE_PER_SECOND, 60);
                 put32(c, THIS + B_VTABLE, BOOST_VT);
                 let kind = pick(r, &[0, 1, 1, 2, 2, 3, 0xffff_ffff]);
                 put32(c, THIS + B_KIND, kind);
@@ -1667,6 +1675,36 @@ mod tests {
                 args64(c, &[sx(THIS)]);
             },
         );
+    }
+
+    /// Typed only: a delay of 90 frames of 60 Hz lasts 1.5 s at any rate.
+    #[test]
+    fn boost_update_delay_follows_the_rate() {
+        let ticks = |hz: u32| {
+            let mut c = crate::difftest::fresh();
+            let mut r = fakes::machine(&mut c, 0, MAGIC as u64, 0);
+            elf_image(&mut c);
+            arm(&mut c);
+            world(&mut c, &mut r);
+            put64(&mut c, COUNT_WORD, 0);
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            put32(&mut c, THIS + B_VTABLE, BOOST_VT);
+            put32(&mut c, THIS + B_KIND, 0);
+            put32(&mut c, THIS + B_COUNT, 90);
+            for n in 1..1000 {
+                put32(&mut c, COUNTER, 0);
+                boost_update(&mut c, THIS).unwrap();
+                if c.bus.read32(THIS + B_COUNT) == 0 {
+                    return n;
+                }
+            }
+            panic!("{hz} Hz: the delay never ends");
+        };
+        assert_eq!(ticks(60), 90);
+        for hz in [120, 240] {
+            let (n, k) = (ticks(hz), hz / 60);
+            assert!(n > 89 * k - k && n <= 90 * k, "{hz} Hz: {n} ticks");
+        }
     }
 
     // Branches: the object's velocity quad (a pointer with the low four bits set and a random
