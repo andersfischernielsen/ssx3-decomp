@@ -35,6 +35,7 @@ macro_rules! test_ports {
     };
 }
 pub mod events;
+pub mod font;
 pub mod guest;
 pub mod input;
 pub mod mmi;
