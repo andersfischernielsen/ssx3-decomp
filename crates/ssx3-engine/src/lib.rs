@@ -231,6 +231,11 @@ impl Engine {
         if ssx3_core::config::set_provider(Box::new(move |k| provider.get(k))).is_err() {
             eprintln!("[ssx3-engine] settings provider already installed; keeping the first");
         }
+        // The options the game itself chooses that its memory card has no room for.
+        let writer = settings.clone();
+        if ssx3_core::config::set_writer(Box::new(move |k, v| writer.set(k, v))).is_err() {
+            eprintln!("[ssx3-engine] settings writer already installed; keeping the first");
+        }
         if let Some(cache) = config.cache_root {
             // The front end sets its cache root once: keep the first.
             let _ = ssx3_core::platform_paths::set_cache(cache);

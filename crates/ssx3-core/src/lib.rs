@@ -23,6 +23,7 @@ pub mod pack;
 pub mod platform_paths;
 pub mod png;
 pub mod sha256;
+pub mod speakers;
 pub mod syscall;
 pub mod view;
 
