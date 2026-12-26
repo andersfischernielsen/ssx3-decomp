@@ -216,10 +216,8 @@ def main() -> None:
         lines.append(f"pub const {name}: Pair = (")
         for taps in (left, right):
             lines.append("    [")
-            for i in range(0, TAPS, 8):
-                lines.append(
-                    "        " + ", ".join(f32_literal(v) for v in taps[i : i + 8]) + ","
-                )
+            # One literal per line, as rustfmt lays the arrays out.
+            lines.extend(f"        {f32_literal(v)}," for v in taps)
             lines.append("    ],")
         lines.append(");")
         lines.append("")
