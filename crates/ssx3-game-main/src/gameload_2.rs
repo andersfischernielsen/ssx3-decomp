@@ -1300,6 +1300,8 @@ mod tests {
                 gmu_w(c, GMU_SECTION_MAN + 0x1d0, r.next_u32() & 1);
                 gmu_w(c, GMU_WORLD_REF, GMU_WORLD_OBJ);
                 hold_live::<World>(c, GMU_WORLD_REF);
+                // The reader's throttle, cleared while the game is held.
+                gmu_w(c, GMU_WORLD_OBJ + 0x3d4, 7);
                 let race = match r.next_u32() % 5 {
                     0 => 0,
                     1 => 3,

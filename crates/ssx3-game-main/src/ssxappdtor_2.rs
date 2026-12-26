@@ -2076,6 +2076,8 @@ mod tests {
             put32(c, SELF + MODULE_WORLD, WORLD);
             put32(c, WORLD, INNER);
             hold_live::<World>(c, WORLD);
+            // The reader's throttle, cleared while the sections are not ready.
+            put32(c, INNER + 0x3d4, 7);
             put32(c, SELF + MODULE_SECTIONS, SECTION);
             put32(c, SELF + MODULE_VIEW_MAN, VIEW);
             put32(c, GAME_GP.wrapping_sub(0x854), GFX);

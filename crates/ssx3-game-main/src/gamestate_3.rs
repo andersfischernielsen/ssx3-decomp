@@ -1401,6 +1401,9 @@ mod tests {
             put32(c, GAME + GM_WORLD, WORLD);
             put32(c, WORLD + WORLD_CACHE, CACHE_TABLE);
             hold_live::<World>(c, WORLD);
+            // Both views in use: one is cleared.
+            put32(c, CACHE_TABLE + 0x250, 7);
+            put32(c, CACHE_TABLE + 0x2a0, 7);
             put32(c, VIEWS + VIEWS_CAMERA0, CAMERA);
             c.bus.write8(
                 RACE_SETTINGS.wrapping_add(RACE_NETWORK),
