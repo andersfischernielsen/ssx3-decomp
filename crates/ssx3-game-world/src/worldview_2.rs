@@ -10,12 +10,8 @@
 //! Floats: `cWorldCache_PointBoxDistance` uses [`FpuF32`] in the old `sub.s`/`mul.s`/`add.s`/
 //! `sqrt.s` order and `c.lt.s`/`c.le.s` total order; all other values are raw 32-bit words.
 //!
-//! `cPS2ChunkResolve_Resolve` (0x003aae68), typed in `CANDIDATES` (installed by the orchestrator
-//! after the boundary test passes): the message switch with the chunk's box as Rust values. The
-//! key comes from `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value` as an owned
-//! [`Key`](ssx3_game_intersect::aifwddiff::Key) (no box or key frame); the key is lent to
-//! `SpatialHash_Insert` (still register-level, takes the key by pointer) in a one-call scratch
-//! buffer (`with_stack`). The resolver virtuals, the world view's stream handler and the other
+//! `cPS2ChunkResolve_Resolve` (0x003aae68) is the message switch. Items go into the spatial hash
+//! through [`nash::insert`]. The resolver virtuals, the world view's stream handler and the other
 //! per-message callees stay calls by address / vtable slot, with the argument lanes the old body
 //! left live (`a2` = resource id, `a3` = data on the first call of an arm).
 //!
@@ -35,7 +31,7 @@ use ssx3_game_base::race::GameModule;
 use ssx3_game_base::world::{
     Resource, current_world, world_painter_man, world_resource, world_script_cache,
 };
-use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
+use ssx3_game_intersect::nash::{self, List};
 
 type R<T> = Result<T, Unwound>;
 
@@ -364,7 +360,6 @@ pub fn world_cache_point_box_distance(c: &mut Cpu, pos: u32, bmin: u32, bmax: u3
 
 // --- cPS2ChunkResolve_Resolve (0x003aae68). ----------------------------------------------------
 
-const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
 const AUDIO_GAME_MODULE: u32 = 0x0028_b1c8;
 const WORLD_SOUND_ON_SECTION_LOADED: u32 = 0x002b_6b08;
 const CAMERA_TRIGGER_RELOAD_IF_GLOBAL: u32 = 0x0016_cec8;
@@ -426,19 +421,6 @@ const GP_WORLD_NEG: u32 = 0x848;
 const VIEW_VTABLE: u32 = 0x10d8;
 const VIEW_STREAM_SLOT: u32 = 0x170;
 
-/// Run `f` with a scratch frame of `bytes` below `sp` (the buffer a typed body fills and lends
-/// to one register-level call); restored only on normal return, as an epilogue does.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// The resolver virtual at vtable offset `slot`: `(resolver + delta, data, rid, data)`; the old
 /// body leaves the incoming `a2`/`a3` live there.
 fn resolver_virtual(c: &mut Cpu, this: u64, data: u64, rid: u64, slot: u32) -> R<u64> {
@@ -451,38 +433,12 @@ fn resolver_virtual(c: &mut Cpu, this: u64, data: u64, rid: u64, slot: u32) -> R
     )
 }
 
-/// Key the box `words` (min xyz, max xyz), pick the hash root by the key's signs and insert
-/// `item` as `kind` (`SpatialHash_Insert(root, kind, item, key)`, the key lent in a scratch).
-fn insert_box(c: &mut Cpu, hashes: u32, item: u64, words: [u32; 6], kind: u64) -> R<()> {
-    let key = spatial_key_from_aabb_value(
-        c,
-        [words[0], words[1], words[2]],
-        [words[3], words[4], words[5]],
-    )?;
-    let [sx_, sy_, sz_] = key.signs();
-    let root = hashes
-        .wrapping_add(sx_.wrapping_mul(0x50))
-        .wrapping_add(sy_.wrapping_mul(0x28))
-        .wrapping_add(sz_.wrapping_mul(0x14));
-    with_stack(c, 0x10, |c, buf| {
-        wr32(c, buf, key.level as u32);
-        wr32(c, buf.wrapping_add(4), key.x as u32);
-        wr32(c, buf.wrapping_add(8), key.y as u32);
-        wr32(c, buf.wrapping_add(12), key.z as u32);
-        call_full(
-            c,
-            SPATIAL_HASH_INSERT,
-            [sx(root), kind, item, sx(buf), 0, 0, 0, 0],
-        )
-        .map(|_| ())
-    })
-}
-
-/// The six box words at `at`, then the resolver's hash table, then [`insert_box`].
-fn insert_chunk_box(c: &mut Cpu, this: u32, item: u64, at: u32, kind: u64) -> R<()> {
-    let words: [u32; 6] = std::array::from_fn(|i| rd32(c, at.wrapping_add(4 * i as u32)));
-    let hashes = rd32(c, this.wrapping_add(RESOLVER_HASHES));
-    insert_box(c, hashes, item, words, kind)
+/// Put `item` in the spatial hash, with its box at `item + off`.
+fn insert_item(c: &mut Cpu, this: u32, item: u64, off: u32, list: List) -> R<()> {
+    let at = (item as u32).wrapping_add(off);
+    let [x0, y0, z0, x1, y1, z1] = std::array::from_fn(|i| rd32(c, at.wrapping_add(4 * i as u32)));
+    let hash = rd32(c, this.wrapping_add(RESOLVER_HASHES));
+    nash::insert(c, hash, list, item, [x0, y0, z0], [x1, y1, z1])
 }
 
 /// `char* cPS2ChunkResolve::resolve(eBxStreamDataType type, tResourceID rid, char* data)`
@@ -527,28 +483,28 @@ pub fn cps2_chunk_resolve_resolve(c: &mut Cpu, this: u64, ty: u64, rid: u64, dat
             let counter = data_lo.wrapping_add(MODEL_COUNTER);
             let value = c.lhu(counter);
             c.sh(counter, value.wrapping_add(base));
-            insert_chunk_box(c, this_lo, data, data_lo.wrapping_add(MODEL_BOX), 1)?;
+            insert_item(c, this_lo, data, MODEL_BOX, List::Patches)?;
         }
         3 => {
             resolver_virtual(c, this, data, rid, VT_INSTANCE)?;
-            insert_chunk_box(c, this_lo, data, data_lo.wrapping_add(INSTANCE_BOX), 0)?;
+            insert_item(c, this_lo, data, INSTANCE_BOX, List::Instances)?;
         }
         5 => {
             resolver_virtual(c, this, data, rid, VT_OCCLUDER)?;
             c.sw(data_lo.wrapping_add(CHUNK_KIND), 7);
-            insert_chunk_box(c, this_lo, data, data_lo.wrapping_add(OCCLUDER_BOX), 2)?;
+            insert_item(c, this_lo, data, OCCLUDER_BOX, List::Others)?;
         }
         6 => {
             let accepted = resolver_virtual(c, this, data, rid, VT_VISIBLE)? != 0;
             if accepted {
                 c.sw(data_lo.wrapping_add(CHUNK_KIND), 6);
-                insert_chunk_box(c, this_lo, data, data_lo.wrapping_add(VISIBLE_BOX), 2)?;
+                insert_item(c, this_lo, data, VISIBLE_BOX, List::Others)?;
             }
         }
         7 => {
             resolver_virtual(c, this, data, rid, VT_VOLUME)?;
             c.sw(data_lo.wrapping_add(CHUNK_KIND), 8);
-            insert_chunk_box(c, this_lo, data, data_lo.wrapping_add(VOLUME_BOX), 2)?;
+            insert_item(c, this_lo, data, VOLUME_BOX, List::Others)?;
         }
         8 => {
             resolver_virtual(c, this, data, rid, VT_PATCH_LIST)?;
@@ -559,7 +515,7 @@ pub fn cps2_chunk_resolve_resolve(c: &mut Cpu, this: u64, ty: u64, rid: u64, dat
                 loop {
                     let at = patch as u32;
                     c.sw(at.wrapping_add(CHUNK_KIND), 1);
-                    insert_chunk_box(c, this_lo, patch, at.wrapping_add(PATCH_BOX), 2)?;
+                    insert_item(c, this_lo, patch, PATCH_BOX, List::Others)?;
                     done += 1;
                     let count = c.lw(data_lo.wrapping_add(CHUNK_PATCH_COUNT)) as i64;
                     patch = c.lw(at.wrapping_add(PATCH_NEXT));
@@ -1238,6 +1194,8 @@ mod tests {
     const ZERO_FLAG: u32 = GATE2 + 4;
     const COUNTER: u32 = GATE2 + 8;
     const LOG_LEN: u32 = GATE2 + 12;
+    /// Set: putting in the first patch takes the second one off the list.
+    const SKIP_FLAG: u32 = GATE2 + 16;
 
     // Fixture range for this group: F + 0x1_0000 ..
     const R: u32 = F + 0x1_0000;
@@ -1314,6 +1272,9 @@ mod tests {
             let v = c.bus.read32(key.wrapping_add(4 * i));
             c.bus.write32(at + 0x18 + 4 * i, v);
         }
+        if a2 as u32 == RS_NODES && c.bus.read32(SKIP_FLAG) != 0 {
+            c.bus.write32(RS_NODES + PATCH_NEXT, RS_NODES + 0x200);
+        }
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }
@@ -1364,6 +1325,7 @@ mod tests {
         c.bus.write32(ZERO_FLAG, 0);
         c.bus.write32(COUNTER, 0);
         c.bus.write32(LOG_LEN, 0);
+        c.bus.write32(SKIP_FLAG, 0);
     }
 
     /// A box around a centre: min xyz then max xyz at `at`. The centre's signs follow `signs`
@@ -1490,6 +1452,8 @@ mod tests {
             let count = [0i32, -1, 1, 2, 3][(round % 5) as usize];
             put32(c, RS_DATA + 0x20, count as u32);
             put32(c, RS_DATA + 0x24, RS_NODES);
+            // The next patch is read after the insertion.
+            put32(c, SKIP_FLAG, (msg == 8 && count == 3) as u32);
             for i in 0..4u32 {
                 let node = RS_NODES + 0x100 * i;
                 put32(c, node + 0x64, if i < 3 { node + 0x100 } else { 0 });

@@ -19,13 +19,6 @@
 //! typed owner (`instancenode`) always writes all `0x40` bytes on every path; the body reads the
 //! translation row at `frame+0x30..frame+0x3f` and stores it to `node+0x20`/`node+0x30`.
 //!
-//! `FlexRail_UnregisterSpaceNode` (0x00348c48) is native since n45: the spatial key of the
-//! rail's box is the owned result of `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value`
-//! (the core of `SpatialKey_FromAABB`, which stays installed in its own unit), so the 16-byte key
-//! record the legacy callee wrote into the frame is a Rust value. The key lent to the one
-//! register-level `SpatialHash_Remove` call is a one-call cell that typed code fills
-//! (`multiparticle::remove_from_cell`, shared with `RailMan_DisableRail`).
-//!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the accepted reset matrix frame), the old VU0/FPU register and condition-bit leftovers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
@@ -35,13 +28,12 @@
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::multiparticle::{bump_cell_counter, remove_from_cell};
 use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::{Resource, world_resource};
-use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
+use ssx3_game_intersect::nash::{self, List};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -599,18 +591,14 @@ pub fn float_rail_ctor(c: &mut Cpu, this_full: u64, a1_full: u64, desc_full: u64
 // --- FlexRail_UnregisterSpaceNode. ---------------------------------------------------------------
 
 /// `void cFlexRailNode::remSpaceHash()` (0x00348c48, `FlexRail_UnregisterSpaceNode`): take the
-/// rail out of the world's spatial hash: bump the spatial cell's counter, take the key of the
-/// rail's box (a Rust value), remove the space node from the octant root the key picks (freeing
-/// that root's table when it is left empty), then free the node and clear `+0x54`.
+/// rail out of the world's spatial hash, then free the node and clear `+0x54`.
 pub fn flex_rail_unregister_space_node(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    let cell = call_full(c, WORLD_CELL_GET, [0; 8])? as u32;
-    let node = c.lw(this.wrapping_add(RAIL_SPACE_NODE)) as u32;
-    bump_cell_counter(c, cell);
+    let hash = call_full(c, WORLD_CELL_GET, [0; 8])? as u32;
+    let node = c.lw(this.wrapping_add(RAIL_SPACE_NODE));
     let min = [0, 4, 8].map(|o| c.lw(this.wrapping_add(RAIL_SPACE_BOX_MIN + o)) as u32);
     let max = [0, 4, 8].map(|o| c.lw(this.wrapping_add(RAIL_SPACE_BOX_MAX + o)) as u32);
-    let key = spatial_key_from_aabb_value(c, min, max)?;
-    remove_from_cell(c, cell, node, key)?;
+    nash::remove(c, hash, List::Others, node, min, max)?;
     let node = c.lw(this.wrapping_add(RAIL_SPACE_NODE));
     call_full(c, BUILTIN_DELETE, [node, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(this.wrapping_add(RAIL_SPACE_NODE), 0);
@@ -1007,6 +995,10 @@ mod tests {
     const U_NODE: u32 = F + 0xd200;
     const U_CELL: u32 = F + 0xd800;
     const U_OCTS: u32 = F + 0xe000;
+    /// The keys lent to the hash calls, summed up.
+    const KEY_SUMS: u32 = F + 0xef00;
+    /// The words the removal changes, see [`fakes::change_words`].
+    const CHANGES: u32 = F + 0xef40;
     const GP_KEY_SCALE: u32 = 0x2df8;
     const GP_KEY_MARGIN: u32 = 0x2df4;
 
@@ -1037,6 +1029,12 @@ mod tests {
     fn fake_void_body(c: &mut Cpu) {
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
+    }
+
+    fn fake_hash_remove_body(c: &mut Cpu) {
+        fakes::sum_lent(c, c.g[A3][0] as u32, 4, KEY_SUMS);
+        fakes::change_words(c, CHANGES);
+        fake_void_body(c);
     }
 
     fn fake_new_body(c: &mut Cpu) {
@@ -1179,7 +1177,7 @@ mod tests {
         s10,
         OVERRIDE_003284B8,
         f_003284b8__generated,
-        fake_void_body
+        fake_hash_remove_body
     );
     gated_fake!(
         fake_delete,
@@ -1661,6 +1659,9 @@ mod tests {
                     .write32(U_THIS + 0x40 + 4 * ax, (centre + half).to_bits());
             }
             c.bus.write32(U_CELL + 0xa0, r.next_u32());
+            // Another node after the removal, in every other group of eight seeds.
+            let other = (seed / 8 % 2 == 1).then_some((U_THIS + 0x54, U_NODE + 0x100));
+            fakes::set_changes(c, CHANGES, other);
             for root in 0..8u32 {
                 let at = U_CELL
                     + if root & 1 != 0 { 0x50 } else { 0 }

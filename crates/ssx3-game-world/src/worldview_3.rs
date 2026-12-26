@@ -1,23 +1,18 @@
 //! `worldview_3` (world state), native (`docs/plans/single-loop.md`, cluster n30, list
 //! `list-n30-world-worldview-3`): the `cPS2ChunkResolve_Release` message handler.
 //!
-//! `cPS2ChunkResolve_Release` (0x003a_b498) is native: the item's bounding box is read as Rust
-//! words and its spatial key is the owned result of
-//! `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value`, so no box or key frame is
-//! written by a callee and read back. The hash root is picked from the key's signs; only the
-//! 16-byte key (`level, x, y, z`) lent to the register-level `SpatialHash_Remove` (0x003284b8) is
-//! a one-call `with_frame` buffer this body fills (the accepted bridge).
+//! `cPS2ChunkResolve_Release` (0x003a_b498) is native.
 //!
-//! Messages 1/3/5/6/7/8 re-file items in the spatial hash (box from the item, key, hash remove
-//! and delete an empty root node); 9/10 forward `param >> 8` (plus `self+0x10` for 10) to the
-//! mission manager's vtable slot 50; 11/13-22 call one subsystem each (occluders, world sound,
-//! painter/script paths, camera triggers, locators, mission data, mission stub, track paths,
+//! Messages 1/3/5/6/7/8 take items out of the spatial hash
+//! ([`remove`](ssx3_game_intersect::nash::remove)); 9/10 forward `param >> 8` (plus `self+0x10` for
+//! 10) to the mission manager's vtable slot 50; 11/13-22 call one subsystem each (occluders, world
+//! sound, painter/script paths, camera triggers, locators, mission data, mission stub, track paths,
 //! race paths, avalanche reset). Returns `data` (whole 64-bit lane; 0 for message 14).
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frame saves and register restores
-//! (except the key lent to `SpatialHash_Remove`), event delivery at the old loop back edges (native code
-//! charges no cycles, so 60 Hz boundary fixtures never make an event due), stale argument
-//! registers for callees that ignore them, and register/FPU leftovers. Kernel services: none.
+//! Not reproduced on purpose: cycle charges, guest stack frame saves and register restores, event
+//! delivery at the old loop back edges (native code charges no cycles, so 60 Hz boundary fixtures
+//! never make an event due), stale argument registers for callees that ignore them, and
+//! register/FPU leftovers. Kernel services: none.
 
 use ssx3_ee_rt::funcs::GuestFn;
 
@@ -35,14 +30,12 @@ mod native {
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_game_base::race::GameModule;
     use ssx3_game_base::world::{current_world, world_painter_man};
-    use ssx3_game_intersect::aifwddiff::{Key, spatial_key_from_aabb_value};
+    use ssx3_game_intersect::nash::{self, List};
 
     type R<T> = Result<T, Unwound>;
 
     // --- Guest functions still called by address. ---------------------------------------------
 
-    const HASH_REMOVE: u32 = 0x0032_84b8;
-    const DELETE: u32 = 0x0031_7e50;
     const GET_GAME_MODULE: u32 = 0x0028_b1c8;
     const UNLOAD_SECTION_SOUND: u32 = 0x002b_6b30;
     const CAMERA_RELOAD: u32 = 0x0016_cf18;
@@ -61,17 +54,10 @@ mod native {
 
     // --- Guest layouts and constants. ---------------------------------------------------------
 
-    /// The key lent to `SpatialHash_Remove`: level, x, y, z.
-    const KEY_BYTES: u32 = 0x10;
-
     /// `cPS2ChunkResolve` fields.
     const SELF_VT: u32 = 0x8;
     const SELF_HASH: u32 = 0xc;
     const SELF_BASE: u32 = 0x10;
-
-    /// Spatial hash: update counter and the eight 0x14-byte records (root at +0x10).
-    const HASH_UPDATES: u32 = 0xa0;
-    const ROOT_NODE: u32 = 0x10;
 
     /// Item fields.
     const ITEM_KIND: u32 = 0x8;
@@ -94,19 +80,6 @@ mod native {
 
     // --- Helpers. -----------------------------------------------------------------------------
 
-    /// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return
-    /// and left lowered when `f` unwinds (the generated body does not restore it either).
-    fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-        let stack = c.g[SP][0];
-        let base = (stack as u32).wrapping_sub(bytes);
-        c.g[SP][0] = sx(base);
-        let r = f(c, base);
-        if r.is_ok() {
-            c.g[SP][0] = stack;
-        }
-        r
-    }
-
     /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return
     /// its whole 64-bit `v0`.
     fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -125,84 +98,11 @@ mod native {
         (min, max)
     }
 
-    /// Pick one of the eight hash records by the signs of the key's cell (negative x adds 0x50,
-    /// y adds 0x28, z adds 0x14). Returns the full record pointer lane as the generated code
-    /// computes it.
-    fn pick_root(hash_full: u64, key: Key) -> u64 {
-        let mut rx = sx((hash_full as u32).wrapping_add(0x50));
-        if key.x >= 0 {
-            rx = hash_full;
-        }
-        let mut ry = sx((rx as u32).wrapping_add(0x28));
-        if key.y >= 0 {
-            ry = rx;
-        }
-        let mut root = sx((ry as u32).wrapping_add(0x14));
-        if key.z >= 0 {
-            root = ry;
-        }
-        root
-    }
-
-    /// Read the box, count the hash update, get the key as a value and return the selected hash
-    /// record pointer with it.
-    fn refile_box(c: &mut Cpu, self_full: u64, data_lo: u32, off: u32) -> R<(u64, Key)> {
-        let (min, max) = read_box(c, data_lo, off);
-        let hash_full = c.lw((self_full as u32).wrapping_add(SELF_HASH));
-        let hash_lo = hash_full as u32;
-        let updates = c.lw(hash_lo.wrapping_add(HASH_UPDATES));
-        let updates_plus = (updates as u32).wrapping_add(1);
-        c.sw(hash_lo.wrapping_add(HASH_UPDATES), updates_plus as u64);
-        let key = spatial_key_from_aabb_value(c, min, max)?;
-        Ok((pick_root(hash_full, key), key))
-    }
-
-    /// `SpatialHash_Remove(node, kind, item, &key, root)` with the key lent as a one-call buffer.
-    fn hash_remove(c: &mut Cpu, node_ptr: u64, kind: u64, item: u64, key: Key, root: u64) -> R<()> {
-        with_frame(c, KEY_BYTES, |c, buf| {
-            c.sw(buf, key.level as u32 as u64);
-            c.sw(buf.wrapping_add(4), key.x as u32 as u64);
-            c.sw(buf.wrapping_add(8), key.y as u32 as u64);
-            c.sw(buf.wrapping_add(0xc), key.z as u32 as u64);
-            call_full(
-                c,
-                HASH_REMOVE,
-                [node_ptr, kind, item, sx(buf), root, 0, 0, 0],
-            )?;
-            Ok(())
-        })
-    }
-
-    /// True when the node at `node_lo` has none of its eight child words (`+0..+0x1c`) and its
-    /// three item words (`+0x20..+0x28`) set, in the generated read order.
-    fn node_is_empty(c: &mut Cpu, node_lo: u32) -> bool {
-        for i in 0..8u32 {
-            if c.lw(node_lo.wrapping_add(4 * i)) != 0 {
-                return false;
-            }
-        }
-        for j in 0..3u32 {
-            if c.lw(node_lo.wrapping_add(0x20 + 4 * j)) != 0 {
-                return false;
-            }
-        }
-        true
-    }
-
-    /// The inlined `update_B498`: remove `data` as `kind` from the root selected from the box at
-    /// `data+off`, then delete the root's node when it is empty (and clear the root word).
-    fn update_box_item(c: &mut Cpu, self_full: u64, data_full: u64, off: u32, kind: u64) -> R<()> {
-        let (root, key) = refile_box(c, self_full, data_full as u32, off)?;
-        let root_lo = root as u32;
-        let node_ptr = c.lw(root_lo.wrapping_add(ROOT_NODE));
-        hash_remove(c, node_ptr, kind, data_full, key, root)?;
-        let node_lo = c.lw(root_lo.wrapping_add(ROOT_NODE)) as u32;
-        if node_is_empty(c, node_lo) {
-            let node_ptr = c.lw(root_lo.wrapping_add(ROOT_NODE));
-            call_full(c, DELETE, [node_ptr, 0, 0, 0, 0, 0, 0, 0])?;
-            c.sw(root_lo.wrapping_add(ROOT_NODE), 0);
-        }
-        Ok(())
+    /// Take `data` out of the spatial hash, with its box at `data + off`.
+    fn remove_item(c: &mut Cpu, self_full: u64, data: u64, off: u32, list: List) -> R<()> {
+        let (min, max) = read_box(c, data as u32, off);
+        let hash = c.lw((self_full as u32).wrapping_add(SELF_HASH)) as u32;
+        nash::remove(c, hash, list, data, min, max)
     }
 
     /// The virtual call of message 6 (`self->vt` at `self+8`, slot 22 at `+0xb0`): returns the
@@ -226,10 +126,10 @@ mod native {
         Ok(())
     }
 
-    // --- cPS2ChunkResolve_Release (0x003ab498), held under Rule 4. ----------------------------
+    // --- cPS2ChunkResolve_Release (0x003ab498). ------------------------------------------------
 
     /// `void* cPS2ChunkResolve_Release(self, msg, param, data)` (0x3ab498; the world view's
-    /// message handler). See the module header for the held key/box scratch frontier.
+    /// message handler).
     pub(crate) fn cps2_chunk_resolve_release(
         c: &mut Cpu,
         self_full: u64,
@@ -244,16 +144,16 @@ mod native {
             let data_lo = data_full as u32;
             match msg_full {
                 1 => {
-                    update_box_item(c, self_full, data_full, 0x158, 1)?;
+                    remove_item(c, self_full, data_full, 0x158, List::Patches)?;
                     Ok(data_full)
                 }
                 3 => {
-                    update_box_item(c, self_full, data_full, 0x60, 0)?;
+                    remove_item(c, self_full, data_full, 0x60, List::Instances)?;
                     Ok(data_full)
                 }
                 5 => {
                     c.sw(data_lo.wrapping_add(ITEM_KIND), 7);
-                    update_box_item(c, self_full, data_full, 0x68, 2)?;
+                    remove_item(c, self_full, data_full, 0x68, List::Others)?;
                     Ok(data_full)
                 }
                 6 => {
@@ -262,12 +162,12 @@ mod native {
                         return Ok(data_full);
                     }
                     c.sw(data_lo.wrapping_add(ITEM_KIND), 6);
-                    update_box_item(c, self_full, data_full, 0x44, 2)?;
+                    remove_item(c, self_full, data_full, 0x44, List::Others)?;
                     Ok(data_full)
                 }
                 7 => {
                     c.sw(data_lo.wrapping_add(ITEM_KIND), 8);
-                    update_box_item(c, self_full, data_full, 0x28, 2)?;
+                    remove_item(c, self_full, data_full, 0x28, List::Others)?;
                     Ok(data_full)
                 }
                 8 => {
@@ -279,43 +179,9 @@ mod native {
                     let mut iteration: u32 = 0;
                     loop {
                         let item_lo = item as u32;
-                        let (min, max) = read_box(c, item_lo, ITEM_BOX);
                         c.sw(item_lo.wrapping_add(ITEM_KIND), 1);
-                        let hash_full = c.lw((self_full as u32).wrapping_add(SELF_HASH));
-                        let hash_lo = hash_full as u32;
-                        let updates = c.lw(hash_lo.wrapping_add(HASH_UPDATES));
-                        let updates_plus = (updates as u32).wrapping_add(1);
-                        c.sw(hash_lo.wrapping_add(HASH_UPDATES), updates_plus as u64);
-                        let key = spatial_key_from_aabb_value(c, min, max)?;
-                        let root = pick_root(hash_full, key);
-                        let root_lo = root as u32;
-                        let node_ptr = c.lw(root_lo.wrapping_add(ROOT_NODE));
-                        hash_remove(c, node_ptr, 2, item, key, root)?;
-                        let node_lo = c.lw(root_lo.wrapping_add(ROOT_NODE)) as u32;
-                        // S2 advances exactly once per list item: at the first non-empty child
-                        // 0..5, else unconditionally at child 6.
+                        remove_item(c, self_full, item, ITEM_BOX, List::Others)?;
                         let next_iteration = iteration.wrapping_add(1);
-                        let mut empty = true;
-                        for i in 0..8u32 {
-                            let child = c.lw(node_lo.wrapping_add(4 * i));
-                            if child != 0 {
-                                empty = false;
-                                break;
-                            }
-                        }
-                        if empty {
-                            for j in 0..3u32 {
-                                if c.lw(node_lo.wrapping_add(0x20 + 4 * j)) != 0 {
-                                    empty = false;
-                                    break;
-                                }
-                            }
-                        }
-                        if empty {
-                            let node_ptr = c.lw(root_lo.wrapping_add(ROOT_NODE));
-                            call_full(c, DELETE, [node_ptr, 0, 0, 0, 0, 0, 0, 0])?;
-                            c.sw(root_lo.wrapping_add(ROOT_NODE), 0);
-                        }
                         let count_now = c.lw(data_lo.wrapping_add(LIST_COUNT));
                         let more = (sx(next_iteration) as i64) < (count_now as i64);
                         let next = c.lw(item_lo.wrapping_add(ITEM_NEXT));
@@ -461,6 +327,8 @@ mod tests {
     const CFG_IFACE: u32 = CFG + 0x38;
     const CFG_AUDIO: u32 = CFG + 0x40;
     const CFG_OCC: u32 = CFG + 0x48;
+    /// The words the removal changes, see [`fakes::change_words`].
+    const CHANGES: u32 = CFG + 0x60;
 
     const SELF: u32 = F + 0x1000;
     const VT6: u32 = F + 0x1100;
@@ -569,6 +437,7 @@ mod tests {
             let w = c.bus.read32(key.wrapping_add(4 * i));
             c.bus.write32(rec + 0x20 + 4 * i, w);
         }
+        fakes::change_words(c, CHANGES);
         c.g[V0][0] = 0;
         finish(c);
     }
@@ -910,6 +779,12 @@ mod tests {
             c.bus
                 .write32(item + 0x64, LIST + ITEM_STRIDE * ((k + 1) % 4));
         }
+        // The removals of message 8 change the first item's next, or that and the count.
+        let changes = [
+            (msg == 8 && variant >= 8).then_some((LIST + 0x64, LIST + 2 * ITEM_STRIDE)),
+            (msg == 8 && variant >= 16).then_some((DATA_ITEM + 0x20, 1 + (variant / 2) % 4)),
+        ];
+        fakes::set_changes(c, CHANGES, changes.into_iter().flatten());
 
         // mission manager vtable slot 50.
         c.bus.write32(GAME_GP + 0x2a90, MISSION);

@@ -16,10 +16,7 @@
 //! caller's vectors), so no stack `recMin`/`recMax` is lent to `CalcAudioVolumeBox` any more.
 //!
 //! `cWorldSound_InsertEmitter` (`0x002b7318`) is native too: the region corners are the Rust
-//! value of `region_bounds_value`, the cell key is the owned result of
-//! `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value` (the core of
-//! `SpatialKey_FromAABB`, which stays installed in its own unit), and only the key lent to the
-//! register-level `nash_Octant_addnode` is a one-call `with_stack` cell this body fills.
+//! value of `region_bounds_value`.
 //! `WorldTriggerManager_IsType3` (`0x002b6918`) reads the bank word of
 //! `worldtriggermanager::trigger_to_patch_value`'s `TriggerPatch`, no stack out-record.
 //!
@@ -27,10 +24,9 @@
 //! `FpuF32` in the exact PS2 operation order for every multiply/add/sub/sqrt/div and the total
 //! order `lt` for the min/max comparisons; the initial corners are read from the GP-relative
 //! constants at `gp-0x4544`/`gp-0x4540` as the old body does. `cWorldSound_InsertEmitter` hands the
-//! corners' bits on to the key core. Not reproduced on purpose: cycle charges, guest stack frames
-//! and register saves (apart from the one-call key cell above), stale argument registers for
-//! callees that ignore them, and loop event deliveries beyond the old `event_due` checks. Kernel
-//! services: none.
+//! corners' bits on to the spatial hash. Not reproduced on purpose: cycle charges, guest stack
+//! frames and register saves, stale argument registers for callees that ignore them, and loop event
+//! deliveries beyond the old `event_due` checks. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -46,7 +42,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::world::{Resource, current_world, world_resource};
-use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
+use ssx3_game_intersect::nash::{self, List};
 
 type R<T> = Result<T, Unwound>;
 
@@ -60,7 +56,6 @@ const WORLD_TRIGGER_INSTANCE_DTOR: u32 = 0x002b_4be0;
 const WORLD_TRIGGER_INSTANCE_STOP: u32 = 0x002b_5758;
 const WORLD_SOUND_INSERT_EMITTERS: u32 = 0x002b_6c90;
 const AUDIO_GET_GAME: u32 = 0x0028_b1c8;
-const NASH_OCTANT_ADDNODE: u32 = 0x0032_8c20;
 const CMEM_ALLOC: u32 = 0x0031_7d70;
 const BXFILE_EXISTS: u32 = 0x0031_7f38;
 const FILE_LOADPACK: u32 = 0x003e_22f0;
@@ -170,17 +165,6 @@ fn call_words64(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // --- cWorldSound bounding boxes. ---------------------------------------------------------------
@@ -478,12 +462,8 @@ pub fn cworld_sound_compute_region_bounds(
 }
 
 /// `void cWorldSound::AddInstanceToGrid(cWorldSound* self, tInstanceAudio* entry)`
-/// (0x002b7318, list name `cWorldSound_InsertEmitter`). The region corners are Rust values
-/// (`region_bounds_value`), the cell key of the box is an owned result
-/// (`spatial_key_from_aabb_value`, the core of `SpatialKey_FromAABB`), so there is no private
-/// stack scratch a register-level callee writes. Only the key lent to the register-level
-/// `nash_Octant_addnode` is a one-call `with_stack` copy that this body fills (the accepted
-/// bridge).
+/// (0x002b7318, list name `cWorldSound_InsertEmitter`): put the emitter in the spatial hash
+/// with the box of its region.
 pub fn c_world_sound_insert_emitter(c: &mut Cpu, this: u64, entry: u64) -> R<()> {
     let _ = this;
     if entry == 0 {
@@ -499,30 +479,10 @@ pub fn c_world_sound_insert_emitter(c: &mut Cpu, this: u64, entry: u64) -> R<()>
     }
     let bounds = region_bounds_value(c, entry32);
     let game = call_words64(c, AUDIO_GET_GAME, [0; 8])?;
-    let nash = sx(c.read_object::<GameModule, _>(game as u32, |g| g.nash)) as u64;
+    let hash = c.read_object::<GameModule, _>(game as u32, |g| g.nash);
     wr32(c, entry32.wrapping_add(0x8), 5);
-    let key = spatial_key_from_aabb_value(c, bounds.lo.map(|v| v.0), bounds.hi.map(|v| v.0))?;
-    let nash_low = nash as u32;
-    let mut v1 = sx(nash_low.wrapping_add(0x50)) as u64;
-    if key.x >= 0 {
-        v1 = nash;
-    }
-    let a0_y = sx((v1 as u32).wrapping_add(0x28)) as u64;
-    let a0 = if key.y >= 0 { v1 } else { a0_y };
-    let a0_z = sx((a0 as u32).wrapping_add(0x14)) as u64;
-    let octant = if key.z >= 0 { a0 } else { a0_z };
-    with_stack(c, 0x10, |c, cell| -> R<()> {
-        wr32(c, cell, key.level as u32);
-        wr32(c, cell.wrapping_add(4), key.x as u32);
-        wr32(c, cell.wrapping_add(8), key.y as u32);
-        wr32(c, cell.wrapping_add(0xc), key.z as u32);
-        call_words64(
-            c,
-            NASH_OCTANT_ADDNODE,
-            [octant, 2, entry, sx(cell) as u64, 0, 0, 0, 0],
-        )?;
-        Ok(())
-    })
+    let (min, max) = (bounds.lo.map(|v| v.0), bounds.hi.map(|v| v.0));
+    nash::insert(c, hash, List::Others, entry, min, max)
 }
 
 // --- WorldTriggerManager instance/trigger-info management. -------------------------------------
@@ -1066,6 +1026,10 @@ mod tests {
     const IE_ENTRY: u32 = FIX + 0x2200;
     const IE_AUDIO: u32 = FIX + 0x2300;
     const IE_OBJ: u32 = FIX + 0x2400;
+    /// The key lent to `Octant_addnode`, summed up.
+    const KEY_SUMS: u32 = FIX + 0x2f00;
+    /// The upper half of the item it was given.
+    const ITEM_HIGH: u32 = FIX + 0x2f10;
     const GP_KEY_SCALE: u32 = 0x2df8;
     const GP_KEY_MARGIN: u32 = 0x2df4;
 
@@ -1217,6 +1181,8 @@ mod tests {
     }
 
     gated_fake!(fake_00328c20, s10, f_00328c20__generated, |c| {
+        fakes::sum_lent(c, c.g[A3][0] as u32, 4, KEY_SUMS);
+        c.bus.write32(ITEM_HIGH, (c.g[A2][0] >> 32) as u32);
         zero_args(c);
         0u64
     });
@@ -1639,7 +1605,11 @@ mod tests {
                 random_words(c, &mut r, IE_ENTRY, 0x10);
                 random_words(c, &mut r, IE_NASH, 0x40);
                 let case = seed % 12;
-                let entry = if case == 0 { 0u64 } else { IE_ENTRY as u64 };
+                // The entry's upper half goes along to the hash.
+                let entry = match case {
+                    0 => 0u64,
+                    _ => ((seed as u64 % 3) * 0xdead_beef) << 32 | IE_ENTRY as u64,
+                };
                 c.bus
                     .write32(IE_ENTRY + IA_INSTANCE, if case == 1 { 0 } else { IE_OBJ });
                 c.bus.write32(IE_ENTRY + IA_AUDIO_DATA, IE_AUDIO);
