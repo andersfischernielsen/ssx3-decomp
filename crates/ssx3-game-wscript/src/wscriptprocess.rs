@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::section_cache::streamer;
 use ssx3_game_base::world::{
     Resource, current_world, world_cache, world_resource, world_script_cache,
 };
@@ -814,11 +815,11 @@ const MISSION_DEF_NAME: u32 = 0x4c;
 /// A script section descriptor: 12 bytes, kind (halfword) at +0 and a word at +8.
 const SECTION_SIZE: u32 = 12;
 
-/// `section count`: `cWorldCache_StreamerGetSectionCount` of the world's first word + 0x10.
+/// How many sections the world has.
 fn section_count(c: &mut Cpu, man: u32) -> R<i32> {
     let world = rd32(c, man + WM_WORLD);
     let cache = world_cache(c, world);
-    Ok(gcall(c, WORLD_SECTION_COUNT, [cache.wrapping_add(0x10)])? as i32)
+    Ok(gcall(c, WORLD_SECTION_COUNT, [streamer(cache)])? as i32)
 }
 
 /// Whether script section `i` has a local table: its descriptor (`world->cache->sections`, 12

@@ -34,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, SurfPropCache, read_rider};
+use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::waits::wait_round;
 use ssx3_game_base::world::{current_world, world_cache, world_script_cache};
 use ssx3_game_bx::bxstring as bx;
@@ -153,8 +154,6 @@ const FOG_VTABLE: u32 = 0x0048_82e0;
 /// The race record's location-name offsets.
 const RECORD_NAME_SHORT: u32 = 0x34;
 const RECORD_NAME_LONG: u32 = 0x44;
-/// `World` +0 -> world data; its word at `+0x3d4` is the section-wait flag.
-const WORLD_DATA_LOADING: u32 = 0x3d4;
 /// `SectionMan` flag set to 1 once its first section is requested.
 const SECTION_MAN_FLAG_1A4: u32 = 0x1a4;
 
@@ -836,7 +835,7 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     let mut dir = lw(c, gp_at(c, GP_EMPTY_STRING));
     let world = c.read_object::<GameModule, _>(this, |g| g.world);
     let cache = world_cache(c, world);
-    wr32(c, cache.wrapping_add(WORLD_DATA_LOADING), 0);
+    set_reader_throttled(c, cache, false);
     dir = assign_world_path(c, iface, RECORD_NAME_SHORT, dir)?;
 
     // Request the race's first section and wait for it.
@@ -869,7 +868,7 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     }
     let world = c.read_object::<GameModule, _>(this, |g| g.world);
     let cache = world_cache(c, world);
-    wr32(c, cache.wrapping_add(WORLD_DATA_LOADING), 1);
+    set_reader_throttled(c, cache, true);
 
     // The camera triggers: `|<dir>` + ".cam".
     let prefixed = bx::bx_string_op_plus_cstr_str_value(c, sx(STR_CAM_PREFIX), dir)?;

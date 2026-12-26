@@ -30,6 +30,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::section_cache::shared_textures;
 use ssx3_game_base::world::current_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -91,9 +92,10 @@ const SKELETON_LIST: u32 = 0x0c;
 const PART_ID: u32 = 0x00;
 const PART_STRIDE: u32 = 0x04;
 
-/// The section file (the cache's second word): its flag array and entry count (ids above the low
-/// byte).
+/// The table of the shared resources: its texture references and their count.
+#[cfg(test)]
 const VIS_TABLE_ENTRIES: u32 = 0x4c;
+#[cfg(test)]
 const VIS_TABLE_COUNT: u32 = 0x50;
 const VIS_MASK_HIGH: u64 = 0xffff_ffff_ffff_ff00;
 
@@ -509,10 +511,8 @@ pub fn mesh_anim_render(c: &mut Cpu, this_full: u64) -> R<()> {
         let part_count = c.lw(counts as u32);
         if (part_count as i64) > 0 {
             let cache = current_cache(c);
-            let rec = c.lw(cache.wrapping_add(4));
-            let rec_lo = rec as u32;
-            let count_word = c.lw(rec_lo.wrapping_add(VIS_TABLE_COUNT));
-            let vis_entries = c.lw(rec_lo.wrapping_add(VIS_TABLE_ENTRIES));
+            let (textures, count) = shared_textures(c, cache);
+            let count_word = sx(count);
             let parts = c.lw(model.wrapping_add(MODEL_PARTS));
             let mut next_part = sx((parts as u32).wrapping_add(PART_STRIDE));
             let mut t2: u64 = 0;
@@ -523,7 +523,7 @@ pub fn mesh_anim_render(c: &mut Cpu, this_full: u64) -> R<()> {
                 let visible = if count_word < id {
                     false
                 } else {
-                    let at = sx(((id as u32) << 2).wrapping_add(vis_entries as u32));
+                    let at = sx(((id as u32) << 2).wrapping_add(textures));
                     let flags = c.lw(at as u32);
                     (flags & VIS_MASK_HIGH) != 0
                 };
