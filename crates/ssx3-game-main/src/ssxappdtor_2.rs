@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -128,7 +129,6 @@ const MODULE_FA4: u32 = 0xa4;
 const MODULE_REPLAY: u32 = 0x28;
 #[cfg(test)]
 const MODULE_NODE_BYTE: u32 = 0x228;
-const WORLD_INNER_FLAG: u32 = 0x3d4;
 const PLAYBACK_PAUSED: u32 = 0x70;
 const GM_HOOK_FIELD: u32 = 0x78;
 const GAME_STATE_FLAG40: u32 = 0x40;
@@ -546,7 +546,7 @@ pub fn game_module_update_sections(c: &mut Cpu, this_full: u64) -> R<u64> {
     let world = c.read_object::<GameModule, _>(low, |g| g.world);
     if ready {
         let cache = world_cache(c, world);
-        c.sw(cache.wrapping_add(WORLD_INNER_FLAG), 1);
+        set_reader_throttled(c, cache, true);
         c.object::<GameModule>(low).stream_paused = 0;
         let world = sx(c.read_object::<GameModule, _>(low, |g| g.world));
         c.object::<GameModule>(low).flush_streamer = 0;
@@ -557,7 +557,7 @@ pub fn game_module_update_sections(c: &mut Cpu, this_full: u64) -> R<u64> {
     }
 
     let cache = world_cache(c, world);
-    c.sw(cache.wrapping_add(WORLD_INNER_FLAG), 0);
+    set_reader_throttled(c, cache, false);
     let world = sx(c.read_object::<GameModule, _>(low, |g| g.world));
     call_full(c, WORLD_UPDATE, [world, 0, 0, 0, 0, 0, 0, 0])?;
     let views = sx(c.read_object::<GameModule, _>(low, |g| g.view_man));

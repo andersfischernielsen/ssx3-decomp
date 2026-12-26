@@ -10,6 +10,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
+use ssx3_game_base::section_cache::set_view_in_use;
 use ssx3_game_base::world::world_cache;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -780,7 +781,7 @@ pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
         let focus = c.read_object::<GameCamera, _>(rider as u32, |g| g.stream_focus_id);
         let side = u32::from(focus == 0);
         let cache = world_cache(c, world);
-        c.sw(cache.wrapping_add(0x250 + 0x50 * side), 0);
+        set_view_in_use(c, cache, side, false);
     }
     Ok(())
 }
