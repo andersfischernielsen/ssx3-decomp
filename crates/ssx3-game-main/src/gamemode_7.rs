@@ -453,6 +453,19 @@ pub fn gm_handler0_pick_opponents(c: &mut Cpu) -> R<()> {
 
 // --- GMHandler1_OnRiderFinished (0x0023a760). --------------------------------------------------
 
+/// Whether winning heat `heat` by `lead` ticks takes the player a step towards harder races: by
+/// more than 10 s in the first heat, 5 s in the second and 3 s in the third. The compare is
+/// unsigned, as the original's.
+fn lead_raises_difficulty(c: &mut Cpu, heat: i32, lead: u32) -> bool {
+    let frames = match heat {
+        ..=1 => 600,
+        2 => 300,
+        3 => 180,
+        _ => return false,
+    };
+    lead > ssx3_game_base::tick::ticks_from_frames60(c, frames)
+}
+
 /// `void GMHandler1_OnRiderFinished(self, idx)` (0x23a760): record rider `idx`'s finish time
 /// (or 360000 for a DNF) in `self->tbl[heat-1][idx]` and the out flags unless the first
 /// `AI_AllPlayersFinished`/rider-query check says it is already recorded; when the race is active
@@ -579,17 +592,10 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
         if c.lb(QUICK_RACE) as i64 == 0 {
             if place == 0 {
                 let f0 = rd32(c, gm.wrapping_add(GM_MODE));
-                let diff = sx(rd32(c, STANDINGS.wrapping_add(4)).wrapping_sub(rd32(c, STANDINGS)));
-                let call = if (sx(f0) as i64) < 2 {
-                    diff >= 0x259
-                } else if f0 == 2 {
-                    diff >= 0x12d
-                } else if f0 == 3 {
-                    diff >= 0xb5
-                } else {
-                    false
-                };
-                if call {
+                // Slots 1 and 0 of the times as they are (the sort above orders indices only), so
+                // slot 1 need not be second and a gap below 0 wraps to a large one.
+                let lead = rd32(c, STANDINGS.wrapping_add(4)).wrapping_sub(rd32(c, STANDINGS));
+                if lead_raises_difficulty(c, f0 as i32, lead) {
                     call_full(c, PLAYER_RAISE_DIFFICULTY, [player, 1, 0, 0, 0, 0, 0, 0])?;
                 }
             }
@@ -931,7 +937,15 @@ mod tests {
         c.bus.read64(CFG + CFG_RIVAL)
     });
 
-    gated!(fake_raise_difficulty, s01, f_00147d20__generated, |c| { 0 });
+    std::thread_local! {
+        /// The calls of `fake_raise_difficulty` on this thread.
+        static RAISES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    gated!(fake_raise_difficulty, s01, f_00147d20__generated, |c| {
+        RAISES.set(RAISES.get() + 1);
+        0
+    });
 
     gated!(fake_lower_difficulty, s01, f_00147e18__generated, |c| { 0 });
 
@@ -1592,5 +1606,35 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The lead that counts towards harder races is the same time at every rate.
+    #[test]
+    fn heat_lead_follows_the_rate() {
+        let raises = |hz: u32, heat: u32, lead: u32| {
+            let mut c = crate::difftest::fresh();
+            // The player wins the heat and no rider is left to estimate.
+            a760_fixture(&mut c, 20);
+            ssx3_game_base::tick::set_for_test(&mut c, hz);
+            put32(&mut c, GM + GM_MODE, heat);
+            put32(&mut c, STANDINGS, 5000);
+            put32(&mut c, STANDINGS + 4, 5000u32.wrapping_add(lead));
+            RAISES.set(0);
+            a_gm_handler1_on_rider_finished(&mut c);
+            RAISES.get()
+        };
+        for hz in [60u32, 120, 240] {
+            for (heat, seconds) in [(1, 10), (2, 5), (3, 3)] {
+                let lead = seconds * hz;
+                assert_eq!(raises(hz, heat, lead), 0, "{hz} Hz, heat {heat}");
+                assert_eq!(raises(hz, heat, lead + 1), 1, "{hz} Hz, heat {heat}");
+                // Behind slot 1: the gap wraps, as in the original.
+                assert_eq!(
+                    raises(hz, heat, 1u32.wrapping_neg()),
+                    1,
+                    "{hz} Hz, heat {heat}"
+                );
+            }
+        }
     }
 }
