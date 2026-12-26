@@ -31,6 +31,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::with_font;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, PlayerFields, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, read_rider, with_rider};
 
@@ -681,8 +682,7 @@ pub fn rider_draw_screen_overlay(c: &mut Cpu) -> R<()> {
     let game = rd32(c, g.wrapping_sub(GP_GAME));
     let a = rd32(c, game.wrapping_add(0x84));
     let font = c.read_object::<GameModule, _>(a, |g| g.debug_font);
-    let pair = Addr(font.wrapping_add(0x30)).read_u64_unaligned(c);
-    Addr(font.wrapping_add(0x38)).write_u64_unaligned(c, pair);
+    with_font(c, font, |f| f.scale = f.base_scale);
     gm_call(c, VT_PUSH_VIEWPORT, &[])?;
     gm_call(c, VT_PUSH_VIEW, &[])?;
     // The viewport floats (0, 0, 640, 480, 0, 1) as `SetViewportOrthographic` takes them.
@@ -730,8 +730,8 @@ pub fn rider_draw_screen_overlay(c: &mut Cpu) -> R<()> {
     let w4 = rd32(c, top.wrapping_add(4));
     wr32(c, top.wrapping_add(4), (w4 & 0xffff_ff83) | 0x14);
     // The font's `+0x28` pair is set to (2.0, 2.0) and then to (0.0, 0.0).
-    Addr(font.wrapping_add(0x28)).write_u64_unaligned(c, 0x4000_0000_4000_0000);
-    Addr(font.wrapping_add(0x28)).write_u64_unaligned(c, 0);
+    with_font(c, font, |f| f.shadow_offset = [2.0, 2.0]);
+    with_font(c, font, |f| f.shadow_offset = [0.0, 0.0]);
     gm_call(c, VT_POP_VIEW, &[])?;
     gm_call(c, VT_POP_VIEWPORT, &[])?;
     let gm = rd32(c, g.wrapping_sub(GP_GFX));

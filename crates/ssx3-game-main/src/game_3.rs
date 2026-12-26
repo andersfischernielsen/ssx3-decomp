@@ -31,6 +31,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::with_font;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -173,14 +174,6 @@ const RENDER_STATE_BITS1: u32 = 0x04;
 const RENDER_STATE_BITS2: u32 = 0x08;
 const RENDER_STATE_TEXID: u32 = 0x12;
 
-/// `DebugFont` fields.
-const FONT_SCALE_X: u32 = 0x30;
-const FONT_SCALE_Y: u32 = 0x34;
-const FONT_SCALE_OUT_X: u32 = 0x38;
-const FONT_SCALE_OUT_Y: u32 = 0x3c;
-const FONT_STYLE_VEC: u32 = 0x28;
-const FONT_COLOUR_VEC: u32 = 0x40;
-
 /// `t4mat_Identity`.
 const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
 
@@ -254,24 +247,13 @@ fn raw_to_fpu(v: u64) -> FpuF32 {
 /// Write the debug font scale and colour vectors as the old inlined `SetScale` and assignments
 /// did.
 fn write_font_style(c: &mut Cpu, me: u32, scale: FpuF32, two: FpuF32, one: FpuF32, zero: FpuF32) {
-    let font = sx(c.read_object::<GameModule, _>(me, |g| g.debug_font));
-    let f0 = FpuF32(c.bus.read32((font as u32).wrapping_add(FONT_SCALE_X))) * scale;
-    let f1 = FpuF32(c.bus.read32((font as u32).wrapping_add(FONT_SCALE_Y))) * scale;
-    c.bus
-        .write32((font as u32).wrapping_add(FONT_SCALE_OUT_X), f0.0);
-    c.bus
-        .write32((font as u32).wrapping_add(FONT_SCALE_OUT_Y), f1.0);
     let font = c.read_object::<GameModule, _>(me, |g| g.debug_font);
-    c.bus.write32(font.wrapping_add(FONT_STYLE_VEC), two.0);
-    c.bus.write32(font.wrapping_add(FONT_STYLE_VEC + 4), two.0);
-    let font = c.read_object::<GameModule, _>(me, |g| g.debug_font);
-    c.bus.write32(font.wrapping_add(FONT_COLOUR_VEC), one.0);
-    c.bus
-        .write32(font.wrapping_add(FONT_COLOUR_VEC + 4), scale.0);
-    c.bus
-        .write32(font.wrapping_add(FONT_COLOUR_VEC + 8), scale.0);
-    c.bus
-        .write32(font.wrapping_add(FONT_COLOUR_VEC + 0xc), zero.0);
+    let to_f = FpuF32::to_f32;
+    with_font(c, font, |f| {
+        f.scale = f.base_scale.map(|b| (FpuF32::from_f32(b) * scale).to_f32());
+        f.shadow_offset = [to_f(two); 2];
+        f.color = [to_f(one), to_f(scale), to_f(scale), to_f(zero)];
+    });
 }
 
 // --- SectionMan_ApplySky (0x22de98). -----------------------------------------------------------
