@@ -109,6 +109,22 @@ ssx3_ee_rt::guest_struct! {
     partial: true
 }
 
+ssx3_ee_rt::guest_struct! {
+    /// The cached direction squares of a MultiNodes entry. Path evaluation writes the three
+    /// vectors before the box, and collision and drawing take the box by address.
+    pub struct NodeSquares: 0x08 {
+        0x00 => pub x: f32,
+        0x04 => pub y: f32,
+    }
+}
+
+impl NodeSquares {
+    /// After three path vectors and the two corners of the box.
+    pub fn of(node: u32) -> u32 {
+        node.wrapping_add(0x50)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +161,27 @@ mod tests {
         stores_only::<ParentPart>(&[0x00..0x04, 0x10..0x14]);
         stores_only::<MagnetModifier>(&[0x10..0x20, 0x40..0x58, 0xa0..0xa4]);
         stores_only::<AvaSplineModifier>(&[0x30..0x34, 0x80..0x84]);
+    }
+
+    #[test]
+    fn freeing_the_node_array_writes_back_both_entries() {
+        const STRIDE: u32 = 0x60;
+        NodeSquares::check_layout();
+        let mut c = Cpu::detached();
+        c.note_block(AT, STRIDE * 2);
+        for (node, x) in [(AT, 1.0), (AT + STRIDE, 4.0)] {
+            let squares = c.object::<NodeSquares>(NodeSquares::of(node));
+            squares.x = x;
+            squares.y = x + 1.0;
+            c.bus.write32(node + 0x4c, 0x1234);
+        }
+        c.free_block(AT);
+        for (node, x) in [(AT, 1.0f32), (AT + STRIDE, 4.0)] {
+            assert!(c.live_object::<NodeSquares>(node + 0x50).is_none());
+            assert_eq!(c.bus.read32(node + 0x4c), 0x1234);
+            assert_eq!(c.bus.read32(node + 0x50), x.to_bits());
+            assert_eq!(c.bus.read32(node + 0x54), (x + 1.0).to_bits());
+        }
     }
 
     /// The two parts of a parent modifier are live side by side: neither is loaded from the other's

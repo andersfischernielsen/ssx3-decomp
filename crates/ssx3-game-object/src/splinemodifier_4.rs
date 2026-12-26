@@ -47,7 +47,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_intersect::object_call_helpers::PathFollower;
-use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
+use ssx3_game_intersect::transform_modifiers::{MultiSplineModifier, NodeSquares};
 
 type V4 = [VuF32; 4];
 type R<T> = Result<T, Unwound>;
@@ -86,13 +86,10 @@ const RAIL_MODEL: u32 = 0x40;
 /// Stride of the multi-spline modifier's node array.
 const NODE_STRIDE: u32 = 0x60;
 
-/// One multi-spline node (`sSmNode_AC20`): origin, direction, curvature vector and the two
-/// curvature terms.
+/// Origin, direction and curvature vector in one multi-spline node (`sSmNode_AC20`).
 const NODE_ORIGIN: u32 = 0x00;
 const NODE_DIR: u32 = 0x10;
 const NODE_Q: u32 = 0x20;
-const NODE_FD0: u32 = 0x50;
-const NODE_FD4: u32 = 0x54;
 
 /// An object placed on the spline: the transform matrix starts at `+0x10`.
 const OBJ_MATRIX: u32 = 0x10;
@@ -200,9 +197,10 @@ pub fn multi_spline_modifier_v22(c: &mut Cpu, this: u32, info: u32) {
         let q_y = rdf(c, node.wrapping_add(NODE_Q + 4));
         let q_x = rdf(c, node.wrapping_add(NODE_Q));
         let f7 = q_y.div(dir_x);
-        let fd0 = rdf(c, node.wrapping_add(NODE_FD0));
+        let (fd0, fd4) = c.read_object(NodeSquares::of(node), |q: &NodeSquares| {
+            (FpuF32(q.x.to_bits()), FpuF32(q.y.to_bits()))
+        });
         let sum = q_x + q_y;
-        let fd4 = rdf(c, node.wrapping_add(NODE_FD4));
         let dir_y = rdf(c, node.wrapping_add(NODE_DIR + 4));
         let neg_fd0 = -fd0;
         let dir_z = rdf(c, node.wrapping_add(NODE_DIR + 8));
@@ -614,9 +612,10 @@ mod tests {
                     let sign = if (seed / 5 + i) % 2 == 0 { 1.0 } else { -1.0 };
                     c.bus
                         .write32(node.wrapping_add(NODE_DIR), (first * sign).to_bits());
-                    c.bus.write32(node.wrapping_add(NODE_FD0), 1.0f32.to_bits());
+                    c.bus.write32(node.wrapping_add(0x50), 1.0f32.to_bits());
                     c.bus
-                        .write32(node.wrapping_add(NODE_FD4), (0.5f32 + i as f32).to_bits());
+                        .write32(node.wrapping_add(0x54), (0.5f32 + i as f32).to_bits());
+                    crate::difftest::adopt_stale::<NodeSquares>(c, node + 0x50);
                 }
 
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
