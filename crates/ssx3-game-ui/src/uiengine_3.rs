@@ -40,6 +40,7 @@ use crate::uitext::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::ui::{TextureElement, with_texture_element};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -77,7 +78,6 @@ const BANK_IDS: u32 = 0x4;
 const BANK_ID_COUNT: u32 = 0x8;
 const BANK_ELEMS: u32 = 0xc;
 const BANK_ELEM_COUNT: u32 = 0x10;
-const ELEM_STRIDE: u32 = 0x20;
 /// The shape pack: shape count at `+8`, `(offset, _)` directory entries from `+0x14`.
 const PACK_SHAPE_COUNT: u32 = 0x8;
 const PACK_DIRECTORY: u32 = 0x14;
@@ -85,7 +85,6 @@ const PACK_DIR_STRIDE: u32 = 8;
 /// The source data: element count at `+0`, `0x18`-byte source records from `+4`.
 const SRC_FIRST: u32 = 0x4;
 const SRC_STRIDE: u32 = 0x18;
-const ONE_BITS: u64 = 0x3f80_0000;
 
 // --- Guest data and layouts. -------------------------------------------------------------------
 
@@ -314,9 +313,9 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// `cUITextureBank_setData`): load the screen's pack (`FILE_loadpack(sprintf(fmt, id),
 /// 0x3000100)`), allocate the bank's shape id array (`bank+4`, count at `bank+8` from the pack)
 /// filled with `-1`, upload every shape with a nonzero directory offset through the UI engine's
-/// vtable slot `0x170` into it, free the pack, then store `data` at `bank+0`, allocate and
-/// initialise `count` 32-byte element records (`bank+0xc`, count at `bank+0x10`: id `-1`, scales
-/// `1.0`, zero offsets), `memset` them to `0xff` (`count * 4` bytes, as the old body does) and
+/// vtable slot `0x170` into it, free the pack, then store `data` at `bank+0`, allocate `count`
+/// 32-byte element records (`bank+0xc`, count at `bank+0x10`) and adopt each as a typed
+/// [`TextureElement`] (no shape, size 1, the whole texture), `memset` them to `0xff` (`count * 4` bytes, as the old body does) and
 /// fill each from its `0x18`-byte source record (the shape id looked up by the byte at `+5`).
 /// The shape and element loops re-read the bank words each round, as the old body does.
 pub fn ui_engine_load_textures(c: &mut Cpu, bank_full: u64, id_full: u64, data_full: u64) -> R<()> {
@@ -403,29 +402,18 @@ pub fn ui_engine_load_textures(c: &mut Cpu, bank_full: u64, id_full: u64, data_f
         OPERATOR_NEW,
         [sx((count as u32) << 5), TEXTURE_ELEMS_TAG, 0, 0, 0, 0, 0, 0],
     )?;
-    if count != 0 {
-        // Initialise every record: id -1, 1.0 scales, zero offsets (+0x1c is left alone).
-        let mut rec = elems as u32;
-        let mut left = (count as u32).wrapping_sub(1);
-        loop {
-            c.sw(rec, u64::MAX);
-            c.sw(rec.wrapping_add(0x4), ONE_BITS);
-            c.sw(rec.wrapping_add(0x8), ONE_BITS);
-            c.sw(rec.wrapping_add(0xc), 0);
-            c.sw(rec.wrapping_add(0x10), 0);
-            c.sw(rec.wrapping_add(0x14), ONE_BITS);
-            c.sw(rec.wrapping_add(0x18), ONE_BITS);
-            left = left.wrapping_sub(1);
-            rec = rec.wrapping_add(ELEM_STRIDE);
-            if left == u32::MAX {
-                break;
-            }
-        }
+    // Adopt every record as a fresh element (`+0x1c` keeps what the block held).
+    for i in 0..count as u32 {
+        let rec = (elems as u32).wrapping_add(i.wrapping_mul(TextureElement::STRIDE));
+        c.object::<TextureElement>(rec).reset();
     }
     c.sw(bank.wrapping_add(BANK_ELEMS), elems);
     let elem_bytes = sx((c.lw(bank.wrapping_add(BANK_ELEM_COUNT)) as u32) << 2);
     let elems_now = c.lw(bank.wrapping_add(BANK_ELEMS));
-    call_full(c, MEMSET, [elems_now, 0xff, elem_bytes, 0, 0, 0, 0, 0])?;
+    // `count * 4` bytes: the old body's size, so the first eighth of the records are all ones.
+    c.lend_span(elems_now as u32, elem_bytes as u32, |c| {
+        call_full(c, MEMSET, [elems_now, 0xff, elem_bytes, 0, 0, 0, 0, 0])
+    })?;
 
     // Fill each record from its source record.
     if (c.lw(bank.wrapping_add(BANK_ELEM_COUNT)) as i64) > 0 {
@@ -433,21 +421,23 @@ pub fn ui_engine_load_textures(c: &mut Cpu, bank_full: u64, id_full: u64, data_f
         let mut j: u32 = 0;
         loop {
             let at = j << 5;
-            let rec = |c: &mut Cpu| (c.lw(bank.wrapping_add(BANK_ELEMS)) as u32).wrapping_add(at);
-            for (from, to) in [(0xc, 0xc), (0x8, 0x10), (0x14, 0x18), (0x10, 0x14)] {
-                let word = c.lw(src.wrapping_add(from));
-                let dst = rec(c);
-                c.sw(dst.wrapping_add(to), word);
-            }
+            let word = |c: &mut Cpu, off: u32| c.lw(src.wrapping_add(off)) as u32;
+            let (top, left, bottom, right) =
+                (word(c, 0xc), word(c, 0x8), word(c, 0x14), word(c, 0x10));
             j = j.wrapping_add(1);
-            let key = c.lw(src);
-            let dst = rec(c);
-            c.sw(dst.wrapping_add(0x1c), key);
+            let key = word(c, 0);
             let tex = c.lbu(src.wrapping_add(5)) as u32;
             let ids = c.lw(bank.wrapping_add(BANK_IDS)) as u32;
-            let dst = rec(c);
-            let shape_id = c.lw(ids.wrapping_add(tex << 2));
-            c.sw(dst, shape_id);
+            let shape_id = c.lw(ids.wrapping_add(tex << 2)) as u32;
+            let rec = (c.lw(bank.wrapping_add(BANK_ELEMS)) as u32).wrapping_add(at);
+            with_texture_element(c, rec, |e| {
+                e.top = f32::from_bits(top);
+                e.left = f32::from_bits(left);
+                e.bottom = f32::from_bits(bottom);
+                e.right = f32::from_bits(right);
+                e.hash_id = key;
+                e.source_shape = shape_id as i32;
+            });
             let more = (j as i32 as i64) < (c.lw(bank.wrapping_add(BANK_ELEM_COUNT)) as i64);
             src = src.wrapping_add(SRC_STRIDE);
             if !more {
