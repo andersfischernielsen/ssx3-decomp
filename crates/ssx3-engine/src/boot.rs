@@ -1,7 +1,7 @@
 //! Machine setup: data and save locations, the disc, the executable, the
 //! game's hand-written functions and hooks.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use ssx3_ps2::{Cpu, machine};
@@ -12,7 +12,8 @@ pub fn repo_root() -> PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-static PATHS: OnceLock<bool> = OnceLock::new();
+/// The pack a standalone build plays from (as shown), if [`init_paths`] found one.
+static PATHS: OnceLock<Option<String>> = OnceLock::new();
 
 /// Where the game's files come from and where saves go. Call once, first
 /// thing (before reading a settings file kept with the saves, before
@@ -33,38 +34,49 @@ static PATHS: OnceLock<bool> = OnceLock::new();
 ///
 /// Returns whether a pack was found.
 pub fn init_paths(data_root: Option<PathBuf>, save_root: Option<PathBuf>, find_pack: bool) -> bool {
-    *PATHS.get_or_init(|| {
-        if data_root.is_some() || save_root.is_some() {
-            let _ = ssx3_core::platform_paths::set(ssx3_core::platform_paths::Roots {
-                data: data_root.unwrap_or_else(repo_root),
-                saves: save_root.unwrap_or_else(|| PathBuf::from("saves")),
-            });
-        }
-        find_pack && init_standalone()
-    })
+    PATHS
+        .get_or_init(|| {
+            if data_root.is_some() || save_root.is_some() {
+                let _ = ssx3_core::platform_paths::set(ssx3_core::platform_paths::Roots {
+                    data: data_root.unwrap_or_else(repo_root),
+                    saves: save_root.unwrap_or_else(|| PathBuf::from("saves")),
+                });
+            }
+            find_pack.then(init_standalone).flatten()
+        })
+        .is_some()
 }
 
-fn init_standalone() -> bool {
-    let Some((path, base)) = ssx3_core::pack::Pack::locate() else {
-        return false;
-    };
+/// Prints nothing: a front end may still redirect its output (the windowed
+/// game's log); [`standalone_note`] says where things are.
+fn init_standalone() -> Option<String> {
+    let (path, base) = ssx3_core::pack::Pack::locate()?;
     let shown = path.display().to_string();
     ssx3_core::iso::set_opener(Box::new(move || {
         Ok(Box::new(ssx3_core::pack::Pack::open_at(&path, base)?)
             as Box<dyn ssx3_core::iso::Source>)
     }));
     ssx3_core::platform_paths::set_standalone();
-    match ssx3_core::platform_paths::save_dir() {
-        Some(dir) => eprintln!(
-            "[standalone] game data from {shown}; saves in {}",
+    Some(shown)
+}
+
+/// Where a standalone build's data and saves are; None without a pack.
+pub(crate) fn standalone_note() -> Option<String> {
+    let pack = PATHS.get()?.as_deref()?;
+    Some(note(pack, ssx3_core::platform_paths::save_dir().as_deref()))
+}
+
+fn note(pack: &str, saves: Option<&Path>) -> String {
+    match saves {
+        Some(dir) => format!(
+            "[standalone] game data from {pack}; saves in {}",
             dir.display()
         ),
-        None => eprintln!(
-            "[standalone] game data from {shown}; no user data folder \
+        None => format!(
+            "[standalone] game data from {pack}; no user data folder \
              (HOME, APPDATA or XDG_DATA_HOME unset or without a root), so saves in ./saves"
         ),
     }
-    true
 }
 
 /// At every VSync: the game rate.
@@ -179,4 +191,18 @@ fn read_elf(c: &mut Cpu) -> Vec<u8> {
     let mut v = d.read_vec(e.sector, e.size.div_ceil(2048));
     v.truncate(e.size as usize);
     v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_note_names_the_pack_and_the_saves() {
+        assert_eq!(
+            note("/Apps/SSX3.app/ssx3.pack", Some(Path::new("/Users/a/SSX3"))),
+            "[standalone] game data from /Apps/SSX3.app/ssx3.pack; saves in /Users/a/SSX3"
+        );
+        assert!(note("ssx3.pack", None).ends_with("so saves in ./saves"));
+    }
 }
