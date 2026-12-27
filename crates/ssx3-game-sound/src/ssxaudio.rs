@@ -157,12 +157,17 @@ pub fn ssx_audio_system_create(c: &mut Cpu) -> R<()> {
     let singleton = gp(c).wrapping_add(0x410);
     if rd32(c, singleton) == 0 {
         let alloc = gcall(c, EA_MEM_ALLOC_NAMED, [0x7780, 0x0048_28b0, 0x8000_0400, 0])?;
-        let built = gcall(c, AUDIO_SYSTEM_CTOR, [alloc, 1, 0x1c, 3, incoming])?;
-        c.sw(singleton, built as u64);
-        // From here on the audio system is typed: the constructor's writes come along.
-        if built as u32 != 0 {
-            c.object::<SsxAudio>(built as u32);
+        // The audio system is typed from its allocation on, so its constructors write the
+        // typed fields (adopting after them made each of their typed writes a whole-struct
+        // fallback view).
+        if alloc as u32 != 0 {
+            c.object::<SsxAudio>(alloc as u32);
         }
+        c.state::<ssx3_game_base::audio::Building>().0 = alloc as u32;
+        let built = gcall(c, AUDIO_SYSTEM_CTOR, [alloc, 1, 0x1c, 3, incoming]);
+        c.state::<ssx3_game_base::audio::Building>().0 = 0;
+        let built = built?;
+        c.sw(singleton, built as u64);
     }
     let sound = rd32(c, singleton);
     let root = rd32(c, sound.wrapping_add(0x118));

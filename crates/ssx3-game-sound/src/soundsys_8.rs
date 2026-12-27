@@ -416,13 +416,12 @@ pub fn ps2_sound_manager_shutdown(c: &mut Cpu, this: u32) -> R<()> {
 /// and construct it.
 pub fn ps2_sound_manager_create(c: &mut Cpu) -> R<u64> {
     let ptr = gcall(c, EA_MEM_ALLOC_NAMED, [0x320, 0x0048_3168, 0, 0])?;
-    let _ = gcall(c, PS2_SOUND_MANAGER_CTOR, [ptr, 0x0048_3168, 0, 0])?;
-    let built = c.g[V0][0];
-    // From here on the sound manager is typed: the constructor's writes come along.
-    if built as u32 != 0 {
-        c.object::<Ps2SoundManager>(built as u32);
+    // Typed from its allocation on: the constructor writes the typed fields.
+    if ptr as u32 != 0 {
+        c.object::<Ps2SoundManager>(ptr as u32);
     }
-    Ok(built)
+    let _ = gcall(c, PS2_SOUND_MANAGER_CTOR, [ptr, 0x0048_3168, 0, 0])?;
+    Ok(c.g[V0][0])
 }
 
 /// The index of the node record at `node` in the manager at `this` (`mNodes[32]`), when it is one.

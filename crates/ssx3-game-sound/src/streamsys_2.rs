@@ -585,7 +585,8 @@ fn stream_buffer_ctor(c: &mut Cpu, this: u32, p: u32, heap: u32, extra: u32) -> 
         let idx2 = opts_inst(c, p);
         let base2 = opts(c, p, |a| a.opts_base_vol);
         let baddr = base2.wrapping_add(idx2.wrapping_shl(2));
-        let ctl_bits = c.bus.read32(ctl);
+        // The volume control is a word of the audio system handed out by address.
+        let ctl_bits = c.peek_at(&[ctl], |c| c.bus.read32(ctl));
         let base_bits = c.bus.read32(baddr);
         let prod = FpuF32::from_i32(base_bits as i32) * FpuF32(ctl_bits);
         let scaled = if prod.lt(FpuF32(F127)) {

@@ -41,6 +41,12 @@ pub const TAG: &str = "SSXAudioSystem";
 /// `gSSXAudio`: the word at `gp + 0x410` holds the allocation's address.
 pub const GP_SSX_AUDIO: i32 = 0x410;
 
+/// The audio system while its constructors run: the creator adopts it at its allocation and
+/// sets `gSSXAudio` only after them, so code that finds the audio system through `gSSXAudio`
+/// (the monitor timers' constructor) asks for this instead. 0 when none is being built.
+#[derive(Default)]
+pub struct Building(pub u32);
+
 /// `cController`: the allocation's start.
 pub const CONTROLLER: u32 = 0x0;
 /// `cCrowdSys` (with `cMidiSys` and `cBankSys`, all at 0).

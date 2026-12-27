@@ -165,7 +165,10 @@ fn bank_instances(c: &mut Cpu, monitor: u32) -> u32 {
 /// address, when it is one of the singleton's (`gp + 0x410`); `None` for any other address (a
 /// fixture's), which stays raw guest bytes.
 fn timer_slot(c: &mut Cpu, this: u32) -> Option<(u32, usize)> {
-    let audio = gp_word(c, audio::GP_SSX_AUDIO as u32);
+    let audio = match gp_word(c, audio::GP_SSX_AUDIO as u32) {
+        0 => c.state::<audio::Building>().0,
+        set => set,
+    };
     if audio == 0 {
         return None;
     }
