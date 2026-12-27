@@ -298,7 +298,8 @@ struct where you can (`c.read_object::<GameModule, _>(module, |g| g.world)`).
 
 The engine keeps the way to a loaded course in guest memory for plugins that read it there. The
 words hold from the end of a successful `World_Load` until the course is reset or torn down. After
-that they can point at freed memory: do not follow them.
+that they can point at freed memory: do not follow them. The pool's words hold while a course loads
+too.
 
 | word | what |
 | --- | --- |
@@ -311,6 +312,12 @@ that they can point at freed memory: do not follow them.
 | section table `+0x44`, `+0x48` | its spline references, their count |
 | script cache `+4` | the sections' script entries, `0xc` bytes each: `+0` the state (16 bits), `+8` the script data |
 | script data `+0x38` | the number of its functions |
+| block pool `+0`, `+0x10` | the size of its blocks, the next free block |
+| block `+0`, `+4` | its memory, its size |
+
+`WorldBlockPool_AllocBlock` is entered with the original's return address (`0x3a78a8` for an
+allocator's first block, `0x3a79d0` for another one) and the size of the request in `S1` when the
+section allocator calls it, so a hook can make a block bigger.
 
 The list is what a plugin can read. It says nothing about writes: what a plugin changes in the
 game's memory (names in the section file, track and race settings, script contexts, spline flags) it
@@ -319,8 +326,8 @@ lists and the riders that are not in the list are not part of this interface: ma
 their guest bytes can be old, and they need typed access.
 
 The tests check single links of this way, not a whole load: the words are in guest memory where the
-constructors and the loads set them, and a stand-in for a plugin finds the section file
-through its hooks. The rows of the tables and the script data have no test of their own.
+constructors and the loads set them, and a stand-in for a plugin finds the section file and makes a
+block bigger through its hooks. The rows of the tables and the script data have no test of their own.
 
 ## Hazards for converted and community worlds
 

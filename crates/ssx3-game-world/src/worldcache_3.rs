@@ -130,6 +130,10 @@ const SECTION_ALLOC_TAKE: u32 = 0x003a_792c;
 const SECTION_ALLOC_SCAN: u32 = 0x003a_7978;
 const SECTION_ALLOC_END: u32 = 0x003a_7a20;
 const SECTION_ALLOC_FRAME: u32 = 0x40;
+/// Where the pool's `AllocBlock` returns to: for an allocator without a block, and for a request
+/// no block has room for. Plugins read them (`docs/plugins.md`).
+const SECTION_ALLOC_FIRST_BLOCK: u32 = 0x003a_78a8;
+const SECTION_ALLOC_NEXT_BLOCK: u32 = 0x003a_79d0;
 
 // Loop back-edge heads of the structured loops.
 const WORLD_CACHE_FREE_LOOP_HEAD: u32 = 0x003a_7f08;
@@ -218,10 +222,16 @@ fn alloc_fits(c: &mut Cpu, block: u32, used: u32, align: u32, size: u32) -> (boo
 }
 
 /// Allocate a fresh block from the pool and make it the list head and current block (count + 1),
-/// exactly in the old order (the pool allocation may unwind).
-fn alloc_new_block(c: &mut Cpu, this: u32) -> R<u32> {
+/// exactly in the old order (the pool allocation may unwind). The pool is called with the
+/// original's return address `ret` and the request's size in `s1`: a plugin's hook on it makes a
+/// block bigger for a request the pool's block size cannot hold.
+fn alloc_new_block(c: &mut Cpu, this: u32, ret: u32) -> R<u32> {
     let pool = rd32(c, this);
-    let block = gcall(c, WORLD_BLOCK_POOL_ALLOC_BLOCK, [pool])?;
+    for (reg, value) in [(A0, sx(pool)), (A1, 0), (A2, 0), (A3, 0)] {
+        c.g[reg][0] = value;
+    }
+    call_ptr(c, WORLD_BLOCK_POOL_ALLOC_BLOCK, ret)?;
+    let block = c.g[V0][0] as u32;
     c.sw(block.wrapping_add(BLOCK_USED), 0);
     c.sw(block.wrapping_add(BLOCK_PAD), 0);
     let head = rd(c, this.wrapping_add(ALLOC_HEAD));
@@ -248,7 +258,7 @@ fn alloc_finish(c: &mut Cpu, this: u32, data_plus_used: u32, pad: u32) -> u32 {
 /// The NEW fallback's tail: the fresh block's used word becomes `size` (unaligned) and the
 /// result is its data pointer.
 fn alloc_new_tail(c: &mut Cpu, this: u32, size: u32) -> R<u32> {
-    let block = alloc_new_block(c, this)?;
+    let block = alloc_new_block(c, this, SECTION_ALLOC_NEXT_BLOCK)?;
     let used = rd32(c, block.wrapping_add(BLOCK_USED));
     wr(c, block.wrapping_add(BLOCK_USED), used.wrapping_add(size));
     let cur = rd32(c, this.wrapping_add(ALLOC_CUR));
@@ -369,7 +379,7 @@ pub fn section_allocator_alloc(
     let flags = flags_full as u32;
 
     if rd(c, this.wrapping_add(ALLOC_COUNT)) == 0 {
-        let _ = alloc_new_block(c, this)?;
+        alloc_new_block(c, this, SECTION_ALLOC_FIRST_BLOCK)?;
     }
     let first64 = rd(c, this.wrapping_add(ALLOC_CUR));
     let first = first64 as u32;
