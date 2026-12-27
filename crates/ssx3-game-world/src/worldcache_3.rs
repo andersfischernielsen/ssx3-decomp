@@ -2,9 +2,9 @@
 //! `list-n30-world-worldcache-3`): the section block allocator, the world-cache lifecycle,
 //! hull-page sweeping/eviction and the streamer SDB attach.
 //!
-//! `SectionAllocator` (`+0` block pool, `+8` block count, `+0xc` head, `+0x10` current block),
-//! its blocks (`+0` data, `+4` size, `+8` used, `+0xc` padding total, `+0x14` next),
-//! the cache's hull records (`+0x3f0`, 0x18 bytes each) and the streamer's section states (`+0x14`)
+//! `SectionAllocator` and its blocks are read and changed typed (`world_tables`); `cWorldCache_Load`
+//! adopts the memory manager, the shared table, the table-pointer array and the chunk resolver it
+//! makes, and lends them to the register-level callees that get their addresses. The cache's hull records (`+0x3f0`, 0x18 bytes each) and the streamer's section states (`+0x14`)
 //! stay in guest RAM at their real layouts, reached through the named offsets below. The cache and
 //! its streamer are typed ([`ssx3_game_base::section_cache`]). Calls into code that is still
 //! register-level stay `gcall`/`call_full` calls by address (same-unit calls included), so the call
@@ -43,6 +43,10 @@ use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HullSlot, MAX_HULLS, MAX_SECTIONS,
     SectionCache, Streamer, cache_mut, hull_slot, hull_slot_address, stream_reader, streamer,
     streamer_mut, with_hull_slot,
+};
+use ssx3_game_base::world_tables::{
+    BLOCK_BYTES, ChunkResolve, SectionTable, WorldMemman, adopt_words, block as read_block,
+    read_allocator, set_table_word, table_word, with_allocator, with_block,
 };
 use ssx3_game_bx::bxstring as bx;
 
@@ -91,13 +95,24 @@ const HDR_SECTION_PAIRS: u32 = 0x18;
 
 // --- Guest data, offsets and heads. -----------------------------------------------------------
 
-// SectionAllocator and its blocks.
+// The block pools' size and a pool's free-list head (`BlockPool`, in `WorldMemman`).
+const POOL_BYTES: u32 = 0x14;
+const POOL_FREE_HEAD: u32 = 0x10;
+
+// Offsets of `SectionAllocator` and `WorldBlock`, for the fixtures.
+#[cfg(test)]
 const ALLOC_COUNT: u32 = 0x8;
+#[cfg(test)]
 const ALLOC_HEAD: u32 = 0xc;
+#[cfg(test)]
 const ALLOC_CUR: u32 = 0x10;
+#[cfg(test)]
 const BLOCK_SIZE: u32 = 0x4;
+#[cfg(test)]
 const BLOCK_USED: u32 = 0x8;
+#[cfg(test)]
 const BLOCK_PAD: u32 = 0xc;
+#[cfg(test)]
 const BLOCK_NEXT: u32 = 0x14;
 
 // The section file.
@@ -183,11 +198,6 @@ fn with_slot<R>(c: &mut Cpu, cache: u32, hull: u32, f: impl FnOnce(&mut HullSlot
     })
 }
 
-#[inline]
-fn wr(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, sx(v));
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -221,6 +231,12 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
+/// The first free block of the pool at `pool`.
+fn pool_free_head(c: &mut Cpu, pool: u32) -> u32 {
+    let at = pool.wrapping_add(POOL_FREE_HEAD);
+    c.peek_span(at, 4, |c| c.bus.read32(at))
+}
+
 // --- SectionAllocator_Alloc (0x003a7878). -----------------------------------------------------
 
 /// Signed 32-bit remainder `n % d` as the EE `div` instruction leaves it (the divisor is never
@@ -242,7 +258,7 @@ fn div_rem(n: u32, d: u32) -> u32 {
 fn alloc_fits(c: &mut Cpu, block: u32, used: u32, align: u32, size: u32) -> (bool, u32, u32) {
     let rem = div_rem(used, align);
     let pad = if rem != 0 { align.wrapping_sub(rem) } else { 0 };
-    let block_size = rd32(c, block.wrapping_add(BLOCK_SIZE)) as i32;
+    let block_size = read_block(c, block).size as i32;
     let end = used.wrapping_add(pad).wrapping_add(size) as i32;
     let fits = (end as i64) < (block_size as i64);
     (fits, pad, pad.wrapping_add(size))
@@ -251,28 +267,33 @@ fn alloc_fits(c: &mut Cpu, block: u32, used: u32, align: u32, size: u32) -> (boo
 /// Allocate a fresh block from the pool and make it the list head and current block (count + 1),
 /// exactly in the old order (the pool allocation may unwind).
 fn alloc_new_block(c: &mut Cpu, this: u32) -> R<u32> {
-    let pool = rd32(c, this);
-    let block = gcall(c, WORLD_BLOCK_POOL_ALLOC_BLOCK, [pool])?;
-    c.sw(block.wrapping_add(BLOCK_USED), 0);
-    c.sw(block.wrapping_add(BLOCK_PAD), 0);
-    let head = rd(c, this.wrapping_add(ALLOC_HEAD));
-    c.sw(block.wrapping_add(BLOCK_NEXT), head);
-    c.sw(this.wrapping_add(ALLOC_CUR), sx(block));
-    let count = rd(c, this.wrapping_add(ALLOC_COUNT));
-    c.sw(this.wrapping_add(ALLOC_HEAD), sx(block));
-    c.sw(
-        this.wrapping_add(ALLOC_COUNT),
-        sx((count as u32).wrapping_add(1)),
-    );
+    let pool = read_allocator(c, this, |a| a.pool);
+    let free = pool_free_head(c, pool);
+    let block = c.lend_span(pool, POOL_BYTES, |c| {
+        c.lend_span(free, BLOCK_BYTES, |c| {
+            gcall(c, WORLD_BLOCK_POOL_ALLOC_BLOCK, [pool])
+        })
+    })?;
+    let head = with_allocator(c, this, |a| {
+        let head = a.head;
+        a.current = block;
+        a.head = block;
+        a.block_count = a.block_count.wrapping_add(1);
+        head
+    });
+    with_block(c, block, |b| {
+        b.used = 0;
+        b.padding = 0;
+        b.next = head;
+    });
     Ok(block)
 }
 
 /// The allocation tail: `v0 = data + used + pad` and the current block's padding total += pad.
 fn alloc_finish(c: &mut Cpu, this: u32, data_plus_used: u32, pad: u32) -> u32 {
     let ret = data_plus_used.wrapping_add(pad);
-    let cur = rd32(c, this.wrapping_add(ALLOC_CUR));
-    let total = rd32(c, cur.wrapping_add(BLOCK_PAD));
-    wr(c, cur.wrapping_add(BLOCK_PAD), total.wrapping_add(pad));
+    let cur = read_allocator(c, this, |a| a.current);
+    with_block(c, cur, |b| b.padding = b.padding.wrapping_add(pad));
     ret
 }
 
@@ -280,10 +301,9 @@ fn alloc_finish(c: &mut Cpu, this: u32, data_plus_used: u32, pad: u32) -> u32 {
 /// result is its data pointer.
 fn alloc_new_tail(c: &mut Cpu, this: u32, size: u32) -> R<u32> {
     let block = alloc_new_block(c, this)?;
-    let used = rd32(c, block.wrapping_add(BLOCK_USED));
-    wr(c, block.wrapping_add(BLOCK_USED), used.wrapping_add(size));
-    let cur = rd32(c, this.wrapping_add(ALLOC_CUR));
-    Ok(rd32(c, cur))
+    with_block(c, block, |b| b.used = b.used.wrapping_add(size));
+    let cur = read_allocator(c, this, |a| a.current);
+    Ok(read_block(c, cur).data)
 }
 
 fn open_alloc_frame(c: &mut Cpu) -> u32 {
@@ -309,9 +329,9 @@ fn finish_alloc_frame(c: &mut Cpu, frame: u32) {
 
 /// TAKE stage (`0x003a792c`): commit the found block's used word and return its data pointer.
 fn alloc_take(c: &mut Cpu, this: u32, block: u32, used: u32, pad: u32, plus_size: u32) -> u32 {
-    let data = rd32(c, block);
+    let data = read_block(c, block).data;
     let new_used = used.wrapping_add(plus_size);
-    wr(c, block.wrapping_add(BLOCK_USED), new_used);
+    with_block(c, block, |b| b.used = new_used);
     let data_plus_used = data.wrapping_add(used);
     alloc_finish(c, this, data_plus_used, pad)
 }
@@ -329,12 +349,12 @@ fn alloc_scan_loop(
     let this = this_full as u32;
     let size = size_full as u32;
     loop {
-        let cur64 = rd(c, this.wrapping_add(ALLOC_CUR));
+        let cur64 = sx(read_allocator(c, this, |a| a.current));
         c.g[A3][0] = cur64;
         c.g[T2][0] = cur64;
         let block = cur64 as u32;
         if c.g[A3][0] != sx(first) {
-            let used64 = rd(c, block.wrapping_add(BLOCK_USED));
+            let used64 = sx(read_block(c, block).used);
             c.g[T0][0] = used64;
             c.g[T1][0] = 0;
             let (fits, pad, plus_size) = alloc_fits(c, block, used64 as u32, align, size);
@@ -360,8 +380,8 @@ fn alloc_scan_loop(
                 return Ok(sx(ptr));
             }
         }
-        let next = rd32(c, block.wrapping_add(BLOCK_NEXT));
-        c.sw(this.wrapping_add(ALLOC_CUR), sx(next));
+        let next = read_block(c, block).next;
+        with_allocator(c, this, |a| a.current = next);
         if next == 0 {
             let ptr = alloc_new_tail(c, this, size)?;
             return Ok(sx(ptr));
@@ -399,15 +419,15 @@ pub fn section_allocator_alloc(
     let size = size_full as u32;
     let flags = flags_full as u32;
 
-    if rd(c, this.wrapping_add(ALLOC_COUNT)) == 0 {
+    if read_allocator(c, this, |a| a.block_count) == 0 {
         let _ = alloc_new_block(c, this)?;
     }
-    let first64 = rd(c, this.wrapping_add(ALLOC_CUR));
+    let first64 = sx(read_allocator(c, this, |a| a.current));
     let first = first64 as u32;
     c.g[T3][0] = first64;
     let align = 4u32.wrapping_shl((flags >> 24) & 0xf);
     c.g[A2][0] = sx(align);
-    let used64 = rd(c, first.wrapping_add(BLOCK_USED));
+    let used64 = sx(read_block(c, first).used);
     c.g[A3][0] = used64;
     c.g[T1][0] = 0;
     let (fits, pad, plus_size) = alloc_fits(c, first, used64 as u32, align, size);
@@ -415,21 +435,23 @@ pub fn section_allocator_alloc(
     c.g[V1][0] = sx(plus_size);
     c.g[V0][0] = fits as u64;
     if fits {
-        let data = rd32(c, first);
+        let data = read_block(c, first).data;
         let new_used = (used64 as u32).wrapping_add(plus_size);
-        wr(c, first.wrapping_add(BLOCK_USED), new_used);
+        with_block(c, first, |b| b.used = new_used);
         let ptr = alloc_finish(c, this, data.wrapping_add(used64 as u32), pad);
         finish_alloc_frame(c, frame);
         return Ok(sx(ptr));
     }
-    let count_now = rd(c, this.wrapping_add(ALLOC_COUNT));
+    let count_now = read_allocator(c, this, |a| a.block_count) as i64 as u64;
     if count_now < 2 {
         let ptr = alloc_new_tail(c, this, size)?;
         finish_alloc_frame(c, frame);
         return Ok(sx(ptr));
     }
-    let head = rd32(c, this.wrapping_add(ALLOC_HEAD));
-    c.sw(this.wrapping_add(ALLOC_CUR), sx(head));
+    let head = with_allocator(c, this, |a| {
+        a.current = a.head;
+        a.head
+    });
     if head == 0 {
         let ptr = alloc_new_tail(c, this, size)?;
         finish_alloc_frame(c, frame);
@@ -504,11 +526,13 @@ pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
     gcall(c, WORLD_CACHE_RELEASE_ALL_HULLS, [this])?;
     let chunk = c.read_object::<SectionCache, _>(this, |s| s.resolver);
     if chunk != 0 {
-        let _ = gvcall(c, chunk, 8, 1, &[3])?;
+        let _ = c.lend_span(chunk, ChunkResolve::SIZE, |c| gvcall(c, chunk, 8, 1, &[3]))?;
     }
     let shared = c.read_object::<SectionCache, _>(this, |s| s.shared_table);
     if shared != 0 {
-        gcall(c, SECTION_TABLE_DTOR, [shared, 3])?;
+        c.lend_span(shared, SectionTable::SIZE, |c| {
+            gcall(c, SECTION_TABLE_DTOR, [shared, 3])
+        })?;
     }
     let (table, hdr) = c.read_object::<SectionCache, _>(this, |s| (s.section_tables, s.file));
     if table != 0 {
@@ -547,7 +571,9 @@ pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
     }
     let memman = c.read_object::<SectionCache, _>(this, |s| s.memory_manager);
     if memman != 0 {
-        gcall(c, WORLD_MEMMAN_DTOR, [memman, 3])?;
+        c.lend_span(memman, WorldMemman::SIZE, |c| {
+            gcall(c, WORLD_MEMMAN_DTOR, [memman, 3])
+        })?;
     }
     Ok(())
 }
@@ -578,6 +604,7 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
         [0x13c, sx(TAG_MEMMAN), 0, 0, 0, 0, 0, 0],
     )?;
     let memman = call_full(c, WORLD_MEMMAN_CTOR, [block, 0, 0, 0, 0, 0, 0, 0])?;
+    c.object::<WorldMemman>(memman as u32);
     cache_mut(c, this).memory_manager = memman as u32;
 
     // The header file name: `str_a + name + str_b` (three text values, destroyed newest first).
@@ -624,6 +651,7 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
             0,
         ],
     )?;
+    c.object::<SectionTable>(shared as u32);
     let cache = cache_mut(c, this);
     cache.shared_table = shared as u32;
     let header = cache.file;
@@ -633,6 +661,7 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
         OPERATOR_NEW_NAMED,
         [sx(count << 2), sx(TAG_SECTION_PTRS), 0, 0, 0, 0, 0, 0],
     )?;
+    let _ = adopt_words(c, ptrs as u32);
     let cache = cache_mut(c, this);
     cache.section_tables = ptrs as u32;
 
@@ -644,7 +673,7 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
         loop {
             let at = sx(a0 as u32).wrapping_shl(2) as u32;
             a0 = sx((a0 as u32).wrapping_add(1));
-            c.sw(at.wrapping_add(table), 0);
+            set_table_word(c, at.wrapping_add(table), 0);
             if a0 >= rd(c, header.wrapping_add(HDR_SECTS)) {
                 break;
             }
@@ -657,24 +686,27 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
     }
 
     let resolver = call_full(c, CHUNK_RESOLVE_CREATE, [a0, 0, 0, 0, 0, 0, 0, 0])?;
+    c.object::<ChunkResolve>(resolver as u32);
     cache_mut(c, this).resolver = resolver as u32;
     let vtable = rd32(c, (resolver as u32).wrapping_add(CHUNK_VTABLE));
     let delta = c.lh(vtable.wrapping_add(CHUNK_SLOT_DELTA));
     let target = rd32(c, vtable.wrapping_add(CHUNK_SLOT_FN));
-    call_full(
-        c,
-        target,
-        [
-            sx((resolver as u32).wrapping_add(delta as u32)),
-            chunk_full,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    c.lend_span(resolver as u32, ChunkResolve::SIZE, |c| {
+        call_full(
+            c,
+            target,
+            [
+                sx((resolver as u32).wrapping_add(delta as u32)),
+                chunk_full,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )
+    })?;
     let started = call_full(
         c,
         STREAM_MAN_INIT,
@@ -996,18 +1028,21 @@ fn a_cworld_cache_streamer_ctor(c: &mut Cpu) {
 /// the block count until the link is null.
 pub fn section_allocator_free_all(c: &mut Cpu, self_low: u32) -> R<()> {
     let this = self_low;
-    if rd(c, this.wrapping_add(ALLOC_HEAD)) == 0 {
+    if read_allocator(c, this, |a| a.head) == 0 {
         return Ok(());
     }
     loop {
-        let block64 = rd(c, this.wrapping_add(ALLOC_HEAD));
-        let block = block64 as u32;
-        let pool = rd32(c, this);
-        let next = rd(c, block.wrapping_add(BLOCK_NEXT));
-        gcall(c, WORLD_BLOCK_POOL_FREE_BLOCK, [pool, block])?;
-        c.sw(this.wrapping_add(ALLOC_HEAD), next);
-        let count = rd32(c, this.wrapping_add(ALLOC_COUNT));
-        c.sw(this.wrapping_add(ALLOC_COUNT), sx(count.wrapping_sub(1)));
+        let (block, pool) = read_allocator(c, this, |a| (a.head, a.pool));
+        let next = read_block(c, block).next;
+        c.lend_span(pool, POOL_BYTES, |c| {
+            c.lend_span(block, BLOCK_BYTES, |c| {
+                gcall(c, WORLD_BLOCK_POOL_FREE_BLOCK, [pool, block])
+            })
+        })?;
+        with_allocator(c, this, |a| {
+            a.head = next;
+            a.block_count = a.block_count.wrapping_sub(1);
+        });
         if next == 0 {
             break;
         }
@@ -1032,22 +1067,26 @@ fn a_section_allocator_free_all(c: &mut Cpu) {
 /// if there is one, and clears the word that slot points at. Leaves the slot address in `v0`.
 pub fn world_cache_free_section_table(c: &mut Cpu, self_low: u32, index_full: u64) -> R<u32> {
     let this = self_low;
-    let allocator = sx(c.read_object::<SectionCache, _>(this, |s| s.memory_manager));
-    call_full(
-        c,
-        WORLD_MEMMAN_FREE_SECTION_ALLOCATOR,
-        [allocator, index_full, 0, 0, 0, 0, 0, 0],
-    )?;
+    let memman = c.read_object::<SectionCache, _>(this, |s| s.memory_manager);
+    c.lend_span(memman, WorldMemman::SIZE, |c| {
+        call_full(
+            c,
+            WORLD_MEMMAN_FREE_SECTION_ALLOCATOR,
+            [sx(memman), index_full, 0, 0, 0, 0, 0, 0],
+        )
+    })?;
     let off = (index_full as u32).wrapping_shl(2);
     let table = c.read_object::<SectionCache, _>(this, |s| s.section_tables);
     let slot = table.wrapping_add(off);
-    let entry = rd(c, slot);
+    let entry = table_word(c, slot);
     if entry != 0 {
-        call_full(c, SECTION_TABLE_DTOR, [entry, 3, 0, 0, 0, 0, 0, 0])?;
+        c.lend_span(entry, SectionTable::SIZE, |c| {
+            call_full(c, SECTION_TABLE_DTOR, [sx(entry), 3, 0, 0, 0, 0, 0, 0])
+        })?;
     }
     let table2 = c.read_object::<SectionCache, _>(this, |s| s.section_tables);
     let slot2 = table2.wrapping_add(off);
-    c.sw(slot2, 0);
+    set_table_word(c, slot2, 0);
     Ok(slot2)
 }
 
@@ -2228,14 +2267,16 @@ mod tests {
         };
     }
 
+    // Each allocation has 0x400 bytes: the memory manager, the table and the resolver are typed
+    // objects (0x13c, 0xe8 bytes) and must not overlap.
     ld_fake!(ld_alloc, s10, f_00317d70__generated, |c| {
         let p = c.bus.read32(LD_NEXT);
-        c.bus.write32(LD_NEXT, p.wrapping_add(0x80));
+        c.bus.write32(LD_NEXT, p.wrapping_add(0x400));
         c.g[V0][0] = p as u64;
     });
     ld_fake!(ld_new, s10, f_00317e30__generated, |c| {
         let p = c.bus.read32(LD_NEXT);
-        c.bus.write32(LD_NEXT, p.wrapping_add(0x80));
+        c.bus.write32(LD_NEXT, p.wrapping_add(0x400));
         c.g[V0][0] = p as u64;
     });
     ld_fake!(ld_free, s10, f_00317e98__generated, |c| {
