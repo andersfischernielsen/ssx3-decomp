@@ -27,9 +27,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4};
-use crate::worldcache::{
-    SlotWord, hull_page, lend_sb, lend_sh, peek_lh, peek_lhu, peek_lw, slot_get, slot_set,
-};
+use crate::worldcache::{SlotWord, hull_page, peek_lh, peek_lhu, peek_lw, slot_get, slot_set};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -185,9 +183,8 @@ fn append_page_entry(c: &mut Cpu, page: u32, ty: u64, key: u64, guid: u64) {
     let p = hull_page(c, page);
     let at = p.next_entry_addr();
     p.current = p.current.wrapping_add(1);
-    lend_sb(c, at, ty);
-    lend_sb(c, at.wrapping_add(1), key);
-    lend_sh(c, at.wrapping_add(2), guid);
+    let word = (ty as u32 & 0xff) | (key as u32 & 0xff) << 8 | (guid as u32 & 0xffff) << 16;
+    set_table_word(c, at, word);
 }
 
 /// The render frame number from the camera's `GetFrame` virtual slot (`vt + 0x390`).

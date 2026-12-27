@@ -199,15 +199,6 @@ pub(crate) fn peek_lh(c: &mut Cpu, at: u32) -> u64 {
 pub(crate) fn peek_lhu(c: &mut Cpu, at: u32) -> u64 {
     c.peek_span(at, 2, |c| c.lhu(at))
 }
-pub(crate) fn peek_lbu(c: &mut Cpu, at: u32) -> u64 {
-    c.peek_span(at, 1, |c| c.lbu(at))
-}
-pub(crate) fn lend_sh(c: &mut Cpu, at: u32, v: u64) {
-    c.lend_span(at, 2, |c| c.sh(at, v));
-}
-pub(crate) fn lend_sb(c: &mut Cpu, at: u32, v: u64) {
-    c.lend_span(at, 1, |c| c.sb(at, v));
-}
 
 /// One word of a hull slot.
 #[derive(Clone, Copy)]
@@ -590,6 +581,8 @@ pub fn c_hull_page_ctor(c: &mut Cpu, this_full: u64, data: u32) -> R<u64> {
         [count.wrapping_mul(4), 0x0049_4e00, 0x2000_0000, 0],
     )?;
     hull_page(c, this).entries = buffer as u32;
+    // The entries are written typed (`append_page_entry`) and read by `FreeHullPage`.
+    adopt_words(c, buffer as u32);
     Ok(this_full)
 }
 
@@ -806,10 +799,10 @@ pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
     if (idx as i32) >= 0 {
         loop {
             let entry = read_hull_page(c, page_ptr).entry_addr(idx);
-            let b1 = peek_lbu(c, entry.wrapping_add(1)) as u32;
-            let upper = peek_lhu(c, entry.wrapping_add(2)) as u32;
-            let b0 = peek_lbu(c, entry) as u32;
-            let id = b1 | (upper << 8);
+            // `{type: u8, key: u8, guid: u16}`: the resource id is the key and the guid.
+            let word = table_word(c, entry);
+            let b0 = word & 0xff;
+            let id = word >> 8;
             idx = idx.wrapping_sub(1);
             let _ = gcall(c, WORLD_CACHE_RELEASE_RESOURCE, [this, page, b0, id])?;
             if (idx as i32) < 0 {
