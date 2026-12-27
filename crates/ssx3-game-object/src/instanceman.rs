@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::section_cache::shared_textures;
 use ssx3_game_base::world::current_cache;
+use ssx3_game_base::world_tables::table_word;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -524,7 +525,7 @@ pub fn mesh_anim_render(c: &mut Cpu, this_full: u64) -> R<()> {
                     false
                 } else {
                     let at = sx(((id as u32) << 2).wrapping_add(textures));
-                    let flags = c.lw(at as u32);
+                    let flags = table_word(c, at as u32) as i32 as i64 as u64;
                     (flags & VIS_MASK_HIGH) != 0
                 };
                 if !visible {
