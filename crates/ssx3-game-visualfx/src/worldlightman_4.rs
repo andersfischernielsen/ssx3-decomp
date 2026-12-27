@@ -3,8 +3,9 @@
 //! reset thunks and the rider cheat-code constructor/reset/clear helpers from
 //! `src/visualfx/worldlightman.cpp`.
 //!
-//! Guest objects, meshes, parts, vertices, the graphics manager, the fog output list and the
-//! fixed sort buffer stay in guest RAM at their real layouts and addresses, reached through the
+//! The fog output list is the typed `FogParticleMan` (`ssx3_game_base::fog`: count and sprites).
+//! Guest objects, meshes, parts, vertices, the graphics manager and the fixed sort buffer stay in
+//! guest RAM at their real layouts and addresses, reached through the
 //! named offsets below. Calls into code that is still register-level (`UpdateViewMatrices`,
 //! `cRider_cRider`, `memset`, `RiderBase_ClearCheatCode`, `RiderBase_ResetAttackFX`,
 //! `RiderBase_ResetPowerUpTrail`) stay whole 64-bit `call_full` calls by address, so the call
@@ -41,6 +42,7 @@ use crate::worldlightman::find_strongest_lights_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, with_fog_man};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -107,14 +109,6 @@ const FOG_V02_PART_VERTS: u32 = 0x20;
 const FOG_V02_VERT_SIZE: u32 = 0x1c;
 const FOG_V02_VERT_SIZE_OFF: u32 = 0x18;
 const FOG_V02_VERT_COLOUR: u32 = 0xc;
-
-/// Fog output list: count word at `+0`, entries of 0x30 bytes starting at `+0x10` (corner `a` at
-/// `+0x10`, corner `b` at `+0x20`, colour at `+0x30`).
-const FOG_COUNT: u32 = 0x0;
-const FOG_ENTRY_STRIDE: u32 = 0x30;
-const FOG_ENTRY_A: u32 = 0x10;
-const FOG_ENTRY_B: u32 = 0x20;
-const FOG_ENTRY_COLOUR: u32 = 0x30;
 
 /// `D_00537AC0`: the fixed `{idx, depth}` sort buffer (8 bytes per entry).
 const FOG_V02_SORT_BUF: u32 = 0x0053_7ac0;
@@ -185,14 +179,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
     ]
 }
 
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q = (v[0].0 as u128)
-        | ((v[1].0 as u128) << 32)
-        | ((v[2].0 as u128) << 64)
-        | ((v[3].0 as u128) << 96);
-    c.bus.write128(a, q);
-}
-
 fn rows_at(c: &mut Cpu, a: u32) -> Mat4 {
     [
         rdq(c, a),
@@ -226,42 +212,52 @@ fn sub4(a: V4, b: V4) -> V4 {
 
 /// One corner's clipping outcode: bit 2 x < min, 1 x > max, 8 y < min, 4 y > max, 0x20 z > max,
 /// 0x10 z < min; all but 0x10 flipped when w < 0. The x/y bounds are the saved ones from the
-/// first corner (`f5`/`f4`/`f3`/`f2` of the old body); z bounds are re-read.
-fn corner_outcode(c: &mut Cpu, gfx: u32, p: u32, bounds: [FpuF32; 4]) -> u32 {
+/// first corner (`f5`/`f4`/`f3`/`f2` of the old body); `z_range` is `[min, max]`.
+fn corner_outcode(corner: [f32; 4], bounds: [FpuF32; 4], z_range: [FpuF32; 2]) -> u32 {
+    let fx = |v: f32| FpuF32(v.to_bits());
     let mut code = 0u32;
-    let x = rdf(c, p);
+    let x = fx(corner[0]);
     if x.lt(bounds[0]) {
         code |= 2;
     }
     if bounds[1].lt(x) {
         code |= 1;
     }
-    let y = rdf(c, p.wrapping_add(4));
+    let y = fx(corner[1]);
     if y.lt(bounds[2]) {
         code |= 8;
     }
     if bounds[3].lt(y) {
         code |= 4;
     }
-    let w = rdf(c, p.wrapping_add(0xc));
-    if w.lt(FpuF32::ZERO) {
+    if fx(corner[3]).lt(FpuF32::ZERO) {
         code ^= 0x2f;
     } else {
-        let z = rdf(c, p.wrapping_add(8));
-        let max_z = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MAX_Z));
-        if max_z.lt(z) {
+        let z = fx(corner[2]);
+        if z_range[1].lt(z) {
             code |= 0x20;
         }
-        let min_z = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MIN_Z));
-        if z.lt(min_z) {
+        if z.lt(z_range[0]) {
             code |= 0x10;
         }
     }
     code
 }
 
+/// The four lanes of a projected corner as the typed sprite stores them.
+fn lanes(v: V4) -> [f32; 4] {
+    [
+        f32::from_bits(v[0].0),
+        f32::from_bits(v[1].0),
+        f32::from_bits(v[2].0),
+        f32::from_bits(v[3].0),
+    ]
+}
+
 /// Append one fog quad for the transformed vertex `p` (original `w` in lane 3) with `depth` and
 /// non-zero `alpha`: sort entry, projected corners, clip test, then `(alpha, r, g, b) * 128`.
+/// The corners stay in the sprite when the clip rejects (the count is not incremented). A count
+/// outside the 256 sprites halts (the old body would write past the block).
 fn fog_emit(
     c: &mut Cpu,
     out: u32,
@@ -272,15 +268,23 @@ fn fog_emit(
     depth: i32,
     alpha: FpuF32,
 ) {
+    let count = read_fog_man(c, out, |m| m.num_sphere);
+    if !(0..MAX_SPRITES as i32).contains(&count) {
+        (c.hooks.fatal)(
+            c,
+            0x002d_c190,
+            &format!("cPS2FogParticleMan_v02: {count} of {MAX_SPRITES} fog sprites"),
+        );
+        return;
+    }
+    let id = count as u32;
     let w = FpuF32(p[3].0);
-    let id = c.lhu(out) as u32;
     let inv_w = FpuF32::ONE.div(w);
     let sort_entry = FOG_V02_SORT_BUF.wrapping_add(id << 3);
     c.sw(sort_entry, id as u64);
     c.sw(sort_entry.wrapping_add(SORT_DEPTH), depth as u32 as u64);
     let px = FpuF32(p[0].0) * inv_w;
     let py = FpuF32(p[1].0) * inv_w;
-    let count_a = c.lw(out) as u32;
     let size = rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_SIZE_OFF));
     let scale_x = rdf(c, gfx.wrapping_add(FOG_V02_GFX_SCALE_X));
     let s = size * inv_w;
@@ -289,52 +293,40 @@ fn fog_emit(
     let off_x = scale_x * s;
     let q = [VuF32(px.0), VuF32(py.0), p[2], VuF32(inv_w.0)];
     let off = [VuF32(off_x.0), VuF32(off_y.0), VuF32::ZERO, VuF32::ZERO];
-    let base_a = out.wrapping_add(count_a.wrapping_mul(FOG_ENTRY_STRIDE));
-    let corner_a = sub4(q, off);
-    wrq(c, base_a.wrapping_add(FOG_ENTRY_A), corner_a);
-    let count_b = c.lw(out) as u32;
-    let base_b = out.wrapping_add(count_b.wrapping_mul(FOG_ENTRY_STRIDE));
-    let corner_b = add4(q, off);
-    wrq(c, base_b.wrapping_add(FOG_ENTRY_B), corner_b);
-    if clip != 0 {
-        let count_c = c.lw(out) as u32;
-        let base_c = out.wrapping_add(count_c.wrapping_mul(FOG_ENTRY_STRIDE));
+    let corner_a = lanes(sub4(q, off));
+    let corner_b = lanes(add4(q, off));
+    let clip_bounds = if clip != 0 {
         let min_x = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MIN_X));
         let max_x = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MAX_X));
         let min_y = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MIN_Y));
         let max_y = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MAX_Y));
-        let bounds = [min_x, max_x, min_y, max_y];
-        let code_a = corner_outcode(c, gfx, base_c.wrapping_add(FOG_ENTRY_A), bounds);
-        let code_b = corner_outcode(c, gfx, base_c.wrapping_add(FOG_ENTRY_B), bounds);
-        if code_a & code_b != 0 {
-            return;
-        }
-    }
+        let min_z = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MIN_Z));
+        let max_z = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MAX_Z));
+        Some(([min_x, max_x, min_y, max_y], [min_z, max_z]))
+    } else {
+        None
+    };
     let f128 = FpuF32(0x4300_0000);
-    let cnt = c.lw(out) as u32;
-    let col = alpha * f128;
-    let addr = out.wrapping_add(cnt.wrapping_mul(FOG_ENTRY_STRIDE));
-    c.bus.write32(addr.wrapping_add(FOG_ENTRY_COLOUR), col.0);
-    let cnt = c.lw(out) as u32;
-    let vcol = rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR));
-    let col = vcol * f128;
-    let addr = out.wrapping_add(cnt.wrapping_mul(FOG_ENTRY_STRIDE));
-    c.bus
-        .write32(addr.wrapping_add(FOG_ENTRY_COLOUR + 4), col.0);
-    let cnt = c.lw(out) as u32;
-    let vcol = rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR + 4));
-    let col = vcol * f128;
-    let addr = out.wrapping_add(cnt.wrapping_mul(FOG_ENTRY_STRIDE));
-    c.bus
-        .write32(addr.wrapping_add(FOG_ENTRY_COLOUR + 8), col.0);
-    let cnt = c.lw(out) as u32;
-    let vcol = rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR + 8));
-    let col = vcol * f128;
-    let addr = out.wrapping_add(cnt.wrapping_mul(FOG_ENTRY_STRIDE));
-    c.bus
-        .write32(addr.wrapping_add(FOG_ENTRY_COLOUR + 0xc), col.0);
-    let cnt = c.lw(out) as u32;
-    c.sw(out.wrapping_add(FOG_COUNT), cnt.wrapping_add(1) as u64);
+    let colour = [
+        (alpha * f128).0,
+        (rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR)) * f128).0,
+        (rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR + 4)) * f128).0,
+        (rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR + 8)) * f128).0,
+    ];
+    with_fog_man(c, out, |m| {
+        let sprite = &mut m.sprites[id as usize];
+        sprite.top_left = corner_a;
+        sprite.bottom_right = corner_b;
+        if let Some((bounds, z_range)) = clip_bounds {
+            let code_a = corner_outcode(sprite.top_left, bounds, z_range);
+            let code_b = corner_outcode(sprite.bottom_right, bounds, z_range);
+            if code_a & code_b != 0 {
+                return;
+            }
+        }
+        sprite.colour = colour.map(f32::from_bits);
+        m.num_sphere = count + 1;
+    });
 }
 
 /// `void cPS2FogParticleMan_v02(FogList* out, FogObj** objs, int n, int clip)` (0x2dc190): queue

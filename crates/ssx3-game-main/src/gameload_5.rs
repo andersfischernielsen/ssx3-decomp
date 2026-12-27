@@ -33,6 +33,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::fog::FogParticleMan;
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, SurfPropCache, read_rider};
 use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::waits::wait_round;
@@ -883,6 +884,7 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
 
     // The fog particle manager, lens effects and view queries.
     let fog = alloc(c, 0x3010, TAG_FOG)?;
+    c.object::<FogParticleMan>(fog);
     gcall(c, FOG_PARTICLE_MAN_CTOR, [fog])?;
     wr32(c, fog.wrapping_add(4), FOG_VTABLE);
     c.object::<GameModule>(this).fog_man = fog;

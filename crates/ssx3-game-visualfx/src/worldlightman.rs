@@ -24,6 +24,7 @@ use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::fog::with_fog_man;
 use ssx3_game_base::race::rider_handler::{
     RIDER_HANDLER_STATE, read_board_spark_fx, read_board_trail_fx, read_rider_handler_state,
     with_board_spark_fx, with_board_trail_fx,
@@ -414,7 +415,7 @@ pub fn c_board_spark_fx_reset(c: &mut Cpu, this: u32) {
 /// word, install the fog-particle v-table at `+4` and return the whole incoming `this`.
 pub fn c_ps2_fog_particle_man_base_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let this = this_full as u32;
-    c.sw(this, 0);
+    with_fog_man(c, this, |m| m.num_sphere = 0);
     c.sw(this.wrapping_add(4), FOG_PARTICLE_VTABLE as u64);
     this_full
 }
