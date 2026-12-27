@@ -50,6 +50,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::hud::read_hud;
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
 };
@@ -636,8 +637,13 @@ const SPD_SLOT_GET_VELOCITY: u32 = 2;
 const SPD_ELEM: u32 = 0x384;
 const SPD_ELEM_ALIGN_X: u32 = 0x3a4;
 const SPD_ELEM_ALIGN_Y: u32 = 0x3a5;
-/// The HUD's text object (a `cFont`).
+/// The HUD's text object (a `cFont`), `Hud1P::hud_font`.
+#[cfg(test)]
 const SPD_HUD_TEXT: u32 = 0x42c;
+
+fn hud_font(c: &mut Cpu, hud: u32) -> u32 {
+    read_hud(c, hud, |h| h.hud_font)
+}
 /// The two unit labels (settings bit set / clear) and the number format.
 const SPD_LABEL_A: u32 = 0x004a_2308;
 const SPD_LABEL_B: u32 = 0x004a_2310;
@@ -722,14 +728,14 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
     let position = elem_position_value(c, elem);
     let mut scale = elem_scale_value(c, elem);
     let colour = elem_colour_value(c, elem);
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let text = hud_font(c, hud);
     with_font(c, text, |f| f.color = colour.map(FpuF32::to_f32));
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let text = hud_font(c, hud);
     let base = read_font(c, text, |f| f.base_scale.map(FpuF32::from_f32));
     let font_scale = [base[0] * scale[0], base[1] * scale[1]];
     with_font(c, text, |f| f.scale = font_scale.map(FpuF32::to_f32));
 
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let text = hud_font(c, hud);
     let (edges, _) = measure_text_value(c, text, label, false, font_scale);
     let size = [edges[2], edges[3]];
     let align_x = c.lb(elems.wrapping_add(SPD_ELEM_ALIGN_X));
@@ -744,7 +750,7 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
         align_x,
         align_y,
     )?;
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let text = hud_font(c, hud);
     c.f[12] = label_pos[0].0;
     c.f[13] = label_pos[1].0;
     gcall(c, FONT_DRAW_TEXT, [text, label])?;
@@ -758,7 +764,7 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
         lit(c, SPD_GP_SCALE_LONG)
     };
     scale = [scale[0] * factor, scale[1] * factor];
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let text = hud_font(c, hud);
     let base = read_font(c, text, |f| f.base_scale.map(FpuF32::from_f32));
     with_font(c, text, |f| {
         f.scale = [(base[0] * scale[0]).to_f32(), (base[1] * scale[1]).to_f32()];
@@ -767,7 +773,7 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
     // x = label x + width / 2; y = label y - (line * base.y * scale.y / 2 + offset).
     let offset = lit(c, SPD_GP_LABEL_OFFSET);
     label_pos[0] = label_pos[0] + size[0] * HALF;
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let text = hud_font(c, hud);
     let (line, base_y) = read_font(c, text, |f| {
         (
             FpuF32::from_i32(f.max_char_height),
@@ -786,7 +792,7 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
     })?;
 
     // The font's scale goes back to its base scale.
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let text = hud_font(c, hud);
     with_font(c, text, |f| {
         f.scale = [
             f.base_scale[0],

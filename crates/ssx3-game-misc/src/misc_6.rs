@@ -62,9 +62,10 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
+use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
-use ssx3_game_base::ui::read_texture_element;
+use ssx3_game_base::ui::{TextureElement, read_texture_element};
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_position_value, elem_scale_value, elem_size_value,
 };
@@ -171,11 +172,16 @@ const RACE_MODULE_STATE_END_RACE: u32 = 5;
 
 /// `HUD_DrawStretchedPanel`: HUD texture fields, the world (`gp-0x854`) -> draw state (`+0xe84`)
 /// texture slot, and the panel constants (36.0 cap, 72.0 wide threshold, 0.5, 1.0, 2.0).
-const HUD_TEXTURE_ID: u32 = 0x474;
-const HUD_TEX_V0: u32 = 0x480;
-const HUD_TEX_U0: u32 = 0x484;
-const HUD_TEX_U1: u32 = 0x488;
-const HUD_TEX_V1: u32 = 0x48c;
+#[cfg(test)]
+const HUD_TEXTURE_ID: u32 = Hud1P::GLOW;
+#[cfg(test)]
+const HUD_TEX_V0: u32 = Hud1P::GLOW + 0xc;
+#[cfg(test)]
+const HUD_TEX_U0: u32 = Hud1P::GLOW + 0x10;
+#[cfg(test)]
+const HUD_TEX_U1: u32 = Hud1P::GLOW + 0x14;
+#[cfg(test)]
+const HUD_TEX_V1: u32 = Hud1P::GLOW + 0x18;
 const HUD_WORLD_GP: u32 = 0x854;
 const HUD_WORLD_DRAW_STATE: u32 = 0xe84;
 const HUD_DRAW_STATE_TEXTURE: u32 = 0x10;
@@ -405,6 +411,11 @@ pub fn race_state_race_update(c: &mut Cpu, ai: u64) -> R<()> {
 
 // --- HUD_DrawStretchedPanel (0x21e7e0). --------------------------------------------------------
 
+/// The HUD's `mGlow` texture element (`hud + 0x474`), read typed.
+fn glow<T>(c: &mut Cpu, hud: u32, f: impl FnOnce(&TextureElement) -> T) -> T {
+    read_texture_element(c, hud.wrapping_add(Hud1P::GLOW), f)
+}
+
 /// Call `HUD_DrawPanelSegment(hud, colour, pos)` with the six float arguments in `f12..f17`.
 fn hud_segment(c: &mut Cpu, hud: u32, colour: u32, pos: u32, f: [FpuF32; 6]) -> R<()> {
     for (i, v) in f.into_iter().enumerate() {
@@ -477,7 +488,7 @@ pub fn hud_draw_stretched_panel(
 
         let gp = c.g[GP][0] as u32;
         let world = c.lw(gp.wrapping_sub(HUD_WORLD_GP)) as u32;
-        let texture = c.lw(hud.wrapping_add(HUD_TEXTURE_ID)) as u32;
+        let texture = glow(c, hud, |e| e.source_shape as u32);
         let draw_state = c.lw(world.wrapping_add(HUD_WORLD_DRAW_STATE)) as u32;
         c.sh(
             draw_state.wrapping_add(HUD_DRAW_STATE_TEXTURE),
@@ -487,11 +498,11 @@ pub fn hud_draw_stretched_panel(
         let width = Addr(size).read_fpu(c);
         let wide = crate::abi::c_lt_s(c, wide_limit, width);
         if wide {
-            let u0 = Addr(hud.wrapping_add(HUD_TEX_U0)).read_fpu(c);
-            let u1 = Addr(hud.wrapping_add(HUD_TEX_U1)).read_fpu(c);
+            let u0 = glow(c, hud, |e| FpuF32::from_f32(e.left));
+            let u1 = glow(c, hud, |e| FpuF32::from_f32(e.right));
             let height = Addr(size.wrapping_add(4)).read_fpu(c);
-            let v0 = Addr(hud.wrapping_add(HUD_TEX_V0)).read_fpu(c);
-            let v1 = Addr(hud.wrapping_add(HUD_TEX_V1)).read_fpu(c);
+            let v0 = glow(c, hud, |e| FpuF32::from_f32(e.top));
+            let v1 = glow(c, hud, |e| FpuF32::from_f32(e.bottom));
             let mid = (u0 + u1) * half;
             hud_segment(c, hud, frame, pos, [cap, height, u0, v0, mid, v1])?;
 
@@ -500,8 +511,8 @@ pub fn hud_draw_stretched_panel(
             let width = Addr(size).read_fpu(c);
             let height = Addr(size.wrapping_add(4)).read_fpu(c);
             let middle = width - wide_limit;
-            let v0 = Addr(hud.wrapping_add(HUD_TEX_V0)).read_fpu(c);
-            let v1 = Addr(hud.wrapping_add(HUD_TEX_V1)).read_fpu(c);
+            let v0 = glow(c, hud, |e| FpuF32::from_f32(e.top));
+            let v1 = glow(c, hud, |e| FpuF32::from_f32(e.bottom));
             hud_segment(c, hud, frame, pos, [middle, height, mid, v0, mid, v1])?;
 
             let width = Addr(size).read_fpu(c);
@@ -510,16 +521,16 @@ pub fn hud_draw_stretched_panel(
             let x = px + middle;
             Addr(pos).write_fpu(c, x);
             let height = Addr(size.wrapping_add(4)).read_fpu(c);
-            let v0 = Addr(hud.wrapping_add(HUD_TEX_V0)).read_fpu(c);
-            let u1 = Addr(hud.wrapping_add(HUD_TEX_U1)).read_fpu(c);
-            let v1 = Addr(hud.wrapping_add(HUD_TEX_V1)).read_fpu(c);
+            let v0 = glow(c, hud, |e| FpuF32::from_f32(e.top));
+            let u1 = glow(c, hud, |e| FpuF32::from_f32(e.right));
+            let v1 = glow(c, hud, |e| FpuF32::from_f32(e.bottom));
             hud_segment(c, hud, frame, pos, [cap, height, mid, v0, u1, v1])?;
         } else {
             let height = Addr(size.wrapping_add(4)).read_fpu(c);
-            let u0 = Addr(hud.wrapping_add(HUD_TEX_U0)).read_fpu(c);
-            let v0 = Addr(hud.wrapping_add(HUD_TEX_V0)).read_fpu(c);
-            let u1 = Addr(hud.wrapping_add(HUD_TEX_U1)).read_fpu(c);
-            let v1 = Addr(hud.wrapping_add(HUD_TEX_V1)).read_fpu(c);
+            let u0 = glow(c, hud, |e| FpuF32::from_f32(e.left));
+            let v0 = glow(c, hud, |e| FpuF32::from_f32(e.top));
+            let u1 = glow(c, hud, |e| FpuF32::from_f32(e.right));
+            let v1 = glow(c, hud, |e| FpuF32::from_f32(e.bottom));
             hud_segment(c, hud, frame, pos, [width, height, u0, v0, u1, v1])?;
         }
         Ok(())
@@ -595,6 +606,61 @@ struct MbSprite {
     u0: FpuF32,
     u1: FpuF32,
     v1: FpuF32,
+}
+
+/// `HUDState.mpAdrenalinElem[style][k]` (`hud + 0x4fc + 12 * style + 4 * k`): typed for the five
+/// styles the table holds, else the guest word.
+fn mb_sprite_ptr(c: &mut Cpu, hud: u32, style: u32, k: usize) -> u32 {
+    if style < 5 {
+        read_hud(c, hud, |h| h.adrenalin_elem[style as usize][k])
+    } else {
+        let at = hud
+            .wrapping_add(style.wrapping_mul(12))
+            .wrapping_add(MB_HUD_SPRITES)
+            .wrapping_add(4 * k as u32);
+        c.lw(at) as u32
+    }
+}
+
+/// The HUD a `BarConfig` pointer lives in and which config it is (`boost_bar_config[0..2]`,
+/// then the 1P and 2P wipeout meters); `None` for a bar anywhere else (its words are guest bytes).
+fn mb_bar_home(c: &mut Cpu, seg: u32) -> Option<(u32, usize)> {
+    [0x53c_u32, 0x544, 0x54c, 0x554]
+        .into_iter()
+        .enumerate()
+        .find_map(|(i, off)| {
+            let hud = seg.wrapping_sub(off);
+            c.live_object::<Hud1P>(hud).map(|_| (hud, i))
+        })
+}
+
+/// `sGaugeBar.scale` (`float` at `+0`).
+fn mb_bar_scale(c: &mut Cpu, seg: u32) -> FpuF32 {
+    match mb_bar_home(c, seg) {
+        Some((hud, i)) => read_hud(c, hud, |h| {
+            let b = match i {
+                0 => h.boost_bar_config[0],
+                1 => h.boost_bar_config[1],
+                2 => h.wipeout_meter_config_1p,
+                _ => h.wipeout_meter_config_2p,
+            };
+            FpuF32::from_f32(b.part_scale)
+        }),
+        None => Addr(seg).read_fpu(c),
+    }
+}
+
+/// `sGaugeBar.count` (`int` at `+4`).
+fn mb_bar_count(c: &mut Cpu, seg: u32) -> i32 {
+    match mb_bar_home(c, seg) {
+        Some((hud, i)) => read_hud(c, hud, |h| match i {
+            0 => h.boost_bar_config[0].num_mid_segments,
+            1 => h.boost_bar_config[1].num_mid_segments,
+            2 => h.wipeout_meter_config_1p.num_mid_segments,
+            _ => h.wipeout_meter_config_2p.num_mid_segments,
+        }),
+        None => c.lw(seg.wrapping_add(MB_BAR_COUNT)) as i32,
+    }
 }
 
 fn mb_sprite(c: &mut Cpu, sprite: u32) -> MbSprite {
@@ -701,10 +767,6 @@ pub fn hud_draw_meter_bar_with(
     let elem = bar
         .elems
         .wrapping_add((bar.elem as i32 as u32).wrapping_mul(MB_ELEM_SIZE));
-    let sprites = bar
-        .hud
-        .wrapping_add(bar.style.wrapping_mul(12))
-        .wrapping_add(MB_HUD_SPRITES);
 
     // The element's position, size and scale; scaled by (sx, sy) and the segment scale.
     let position = elem_position_value(c, elem);
@@ -712,7 +774,7 @@ pub fn hud_draw_meter_bar_with(
     let scale = elem_scale_value(c, elem);
     let scale_x = scale[0] * bar.scale_x;
     let scale_y = scale[1] * bar.scale_y;
-    let seg_scale = Addr(bar.seg).read_fpu(c);
+    let seg_scale = mb_bar_scale(c, bar.seg);
     let width = size[0] * scale_x;
     let height = size[1] * scale_y;
     let piece_scale = scale_y * seg_scale;
@@ -764,7 +826,7 @@ pub fn hud_draw_meter_bar_with(
             rect(c, [(0, x), (12, height), (4, y), (8, width)]);
 
             // Bottom cap (sprite 2).
-            let sprite = c.lw(sprites.wrapping_add(8)) as u32;
+            let sprite = mb_sprite_ptr(c, bar.hud, bar.style, 2);
             let sprite = mb_sprite(c, sprite);
             y = y + height;
             mb_bind(c, &sprite);
@@ -776,26 +838,26 @@ pub fn hud_draw_meter_bar_with(
 
             // Segments (sprite 1), `count` of them, each `piece` high.
             y = y - piece;
-            let sprite = c.lw(sprites.wrapping_add(4)) as u32;
+            let sprite = mb_sprite_ptr(c, bar.hud, bar.style, 1);
             let sprite = mb_sprite(c, sprite);
             mb_bind(c, &sprite);
             mb_put_uvs(c, quad, &sprite, sprite.v0);
             let mut drawn = 0i32;
-            if (c.lw(bar.seg.wrapping_add(MB_BAR_COUNT)) as i32) > 0 {
+            if mb_bar_count(c, bar.seg) > 0 {
                 loop {
                     let top = y - piece;
                     mb_put_xy(c, quad, x, x + width, top, y);
                     drawn = drawn.wrapping_add(1);
                     mb_draw_quad(c, quad)?;
                     y = y - piece;
-                    if drawn >= c.lw(bar.seg.wrapping_add(MB_BAR_COUNT)) as i32 {
+                    if drawn >= mb_bar_count(c, bar.seg) {
                         break;
                     }
                 }
             }
 
             // Top cap (sprite 0), 31 high.
-            let sprite = c.lw(sprites) as u32;
+            let sprite = mb_sprite_ptr(c, bar.hud, bar.style, 0);
             let sprite = mb_sprite(c, sprite);
             mb_bind(c, &sprite);
             let top = y - piece_scale * top_cap_h;
@@ -813,7 +875,7 @@ pub fn hud_draw_meter_bar_with(
             );
 
             // Bottom cap (sprite 2), clipped at the fill line.
-            let sprite = c.lw(sprites.wrapping_add(8)) as u32;
+            let sprite = mb_sprite_ptr(c, bar.hud, bar.style, 2);
             let sprite = mb_sprite(c, sprite);
             let piece = piece_scale * segment_h;
             let (top, v_top, clipped) = mb_clip_cap(&sprite, bottom - piece, fill_line, piece);
@@ -827,12 +889,12 @@ pub fn hud_draw_meter_bar_with(
             }
 
             // Segments (sprite 1) until one crosses the fill line.
-            let sprite = c.lw(sprites.wrapping_add(4)) as u32;
+            let sprite = mb_sprite_ptr(c, bar.hud, bar.style, 1);
             let sprite = mb_sprite(c, sprite);
             mb_bind(c, &sprite);
             mb_put_uvs(c, quad, &sprite, sprite.v0);
             let mut crossed = false;
-            if (c.lw(bar.seg.wrapping_add(MB_BAR_COUNT)) as i32) > 0 {
+            if mb_bar_count(c, bar.seg) > 0 {
                 let mut drawn = 0i32;
                 let mut top = bottom - piece;
                 loop {
@@ -853,7 +915,7 @@ pub fn hud_draw_meter_bar_with(
                         break;
                     }
                     drawn = drawn.wrapping_add(1);
-                    if drawn < c.lw(bar.seg.wrapping_add(MB_BAR_COUNT)) as i32 {
+                    if drawn < mb_bar_count(c, bar.seg) {
                         top = bottom - piece;
                     } else {
                         break;
@@ -865,7 +927,7 @@ pub fn hud_draw_meter_bar_with(
             }
 
             // Top cap (sprite 0), clipped at the fill line.
-            let sprite = c.lw(sprites) as u32;
+            let sprite = mb_sprite_ptr(c, bar.hud, bar.style, 0);
             let sprite = mb_sprite(c, sprite);
             let piece = piece_scale * top_cap_h;
             let (top, v_top, _) = mb_clip_cap(&sprite, bottom - piece, fill_line, piece);
