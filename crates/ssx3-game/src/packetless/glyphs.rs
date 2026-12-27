@@ -3,6 +3,7 @@
 //! (`eaaa404^:docs/investigation/n2-capture/direct2d.md` §6), one `Step::Gif`.
 
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::font::read_font;
 use ssx3_render::direct::{Cmd, Step};
 
 use super::vu0::{self, V};
@@ -28,23 +29,41 @@ fn st(s: FpuF32, t: FpuF32) -> u64 {
     sx64(s.0) | (t.0 as u64) << 32
 }
 
+/// The fields of the font a glyph lookup reads, taken once per draw call.
+#[derive(Clone, Copy)]
+struct GlyphTable {
+    num_glyphs: i32,
+    glyphs: u32,
+    missing: u32,
+    first: i32,
+    last: i32,
+}
+
+fn glyph_table(c: &mut Cpu, font: u32) -> GlyphTable {
+    read_font(c, font, |x| GlyphTable {
+        num_glyphs: x.num_glyphs,
+        glyphs: x.glyphs,
+        missing: x.missing_glyph,
+        first: x.first_code,
+        last: x.last_linear_code,
+    })
+}
+
 /// The font's glyph for `code` (0: none): below the first direct code
 /// none; up to the last direct code by index; else a binary search of the
-/// rest of the table, the default glyph when not found.
-fn glyph(c: &mut Cpu, font: u32, code: i32) -> u32 {
-    let first = r32(c, font + 0xc) as i32;
+/// rest of the table (file data), the default glyph when not found.
+fn glyph(c: &mut Cpu, t: GlyphTable, code: i32) -> u32 {
+    let (first, last, table) = (t.first, t.last, t.glyphs);
     if code < first {
         return 0;
     }
-    let last = r32(c, font + 0x10) as i32;
-    let table = r32(c, font + 4);
     if code <= last {
         return table
             .wrapping_add((code as u32).wrapping_mul(12))
             .wrapping_sub((first as u32).wrapping_mul(12));
     }
     let mut lo = last.wrapping_sub(first);
-    let mut hi = r32(c, font) as i32;
+    let mut hi = t.num_glyphs;
     loop {
         let mid = lo.wrapping_add(hi) >> 1;
         let e = (mid as u32).wrapping_mul(12).wrapping_add(table);
@@ -58,7 +77,7 @@ fn glyph(c: &mut Cpu, font: u32, code: i32) -> u32 {
             lo = mid.wrapping_add(1);
         }
         if lo >= hi {
-            return r32(c, font + 8);
+            return t.missing;
         }
     }
 }
@@ -87,6 +106,7 @@ fn draw_glyphs_with(c: &mut Cpu, wide: bool, view_ret: u32) {
     let zi = (f(c, gm + 0x6b18) * z + f(c, gm + 0x6b28)).to_i32();
     let m = qm(c, gm + 0x6b30);
     let half = FpuF32(0x3f00_0000);
+    let table = glyph_table(c, font);
     let mut data: Vec<u128> = Vec::new();
     let mut n = 0u64;
     loop {
@@ -99,7 +119,7 @@ fn draw_glyphs_with(c: &mut Cpu, wide: bool, view_ret: u32) {
             break;
         }
         s = s.wrapping_add(if wide { 2 } else { 1 });
-        let gl = glyph(c, font, code as i32);
+        let gl = glyph(c, table, code as i32);
         if gl == 0 {
             continue;
         }
@@ -147,10 +167,14 @@ fn draw_glyphs_with(c: &mut Cpu, wide: bool, view_ret: u32) {
     }
     // RGBAQ: colour {a, r, g, b}, RGB × 204, A × 128, Q 1.
     let (k204, k128) = (FpuF32(0x434c_0000), FpuF32(0x4300_0000));
-    let r = (f(c, col + 4) * k204).to_i32() as u32;
-    let gg = (f(c, col + 8) * k204).to_i32() as u32;
-    let b = (f(c, col + 0xc) * k204).to_i32() as u32;
-    let a = (f(c, col) * k128).to_i32() as u32;
+    // The colour may be the font's own (`Color`, `ShadowColor`): a typed font owns those bytes.
+    let (ca, cr, cg, cb) = c.peek_span(col, 16, |c| {
+        (f(c, col), f(c, col + 4), f(c, col + 8), f(c, col + 0xc))
+    });
+    let r = (cr * k204).to_i32() as u32;
+    let gg = (cg * k204).to_i32() as u32;
+    let b = (cb * k204).to_i32() as u32;
+    let a = (ca * k128).to_i32() as u32;
     let rgbaq = sx64(r) | sx64(gg) << 8 | sx64(b) << 16 | sx64(a) << 24 | 0x3f80_0000u64 << 32;
     // GIFtag {PRIM, RGBAQ}, PRIM 0x56 (sprite, TME, ABE), the colour, then
     // the glyphs' tag (EOP, REGLIST ST XYZ2 ST XYZ2).

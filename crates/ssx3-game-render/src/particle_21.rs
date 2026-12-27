@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::read_font;
 
 type R<T> = Result<T, Unwound>;
 
@@ -72,13 +73,6 @@ const ENTRY_FLAG: u32 = 0x1e;
 const RENDER_STATE_FLAGS: u32 = 0x08;
 const RENDER_STATE_TEX: u32 = 0x10;
 const UNCACHED: u32 = 0x3000_0000;
-
-/// `sFontRes8808` fields.
-const FONT_COUNT: u32 = 0x00;
-const FONT_TABLE: u32 = 0x04;
-const FONT_DEF: u32 = 0x08;
-const FONT_FIRST: u32 = 0x0c;
-const FONT_LAST: u32 = 0x10;
 
 /// `sGlyph8808` layout (`0x0c` bytes).
 const GLYPH_STRIDE: i32 = 0x0c;
@@ -157,20 +151,24 @@ fn read_row(c: &mut Cpu, a: u32) -> [VuF32; 4] {
 /// address of the copy of the loop that is running.
 fn find_glyph(c: &mut Cpu, font: u32, ch: u8, bin_head: u32) -> u32 {
     let cval = ch as i32;
-    let first = c.lw(font.wrapping_add(FONT_FIRST)) as i32;
+    let (first, last, table, count, default) = read_font(c, font, |f| {
+        (
+            f.first_code,
+            f.last_linear_code,
+            f.glyphs,
+            f.num_glyphs,
+            f.missing_glyph,
+        )
+    });
     if (cval as i64) < (first as i64) {
         return 0;
     }
-    let last = c.lw(font.wrapping_add(FONT_LAST)) as i32;
     if !((last as i64) < (cval as i64)) {
         let v1 = cval.wrapping_mul(GLYPH_STRIDE) as u32;
         let t2 = first.wrapping_mul(GLYPH_STRIDE) as u32;
-        let table = c.lw(font.wrapping_add(FONT_TABLE)) as u32;
         let v0 = table.wrapping_add(v1);
         return v0.wrapping_sub(t2);
     }
-    let count = c.lw(font.wrapping_add(FONT_COUNT)) as i32;
-    let table = c.lw(font.wrapping_add(FONT_TABLE)) as u32;
     let mut lo = last.wrapping_sub(first);
     let mut hi = count;
     loop {
@@ -191,7 +189,7 @@ fn find_glyph(c: &mut Cpu, font: u32, ch: u8, bin_head: u32) -> u32 {
             }
             continue;
         }
-        return c.lw(font.wrapping_add(FONT_DEF)) as u32;
+        return default;
     }
 }
 
@@ -441,10 +439,19 @@ pub fn draw_glyphs(
     let next = q & 0x0fff_ffff;
     let scale204 = FpuF32(SCALE_204_F32);
     let scale128 = FpuF32(SCALE_128_F32);
-    let c2 = FpuF32(rd32(c, color_ptr.wrapping_add(8))) * scale204;
-    let c3 = FpuF32(rd32(c, color_ptr.wrapping_add(0x0c))) * scale204;
-    let c1 = FpuF32(rd32(c, color_ptr.wrapping_add(4))) * scale204;
-    let c0 = FpuF32(rd32(c, color_ptr)) * scale128;
+    // The colour may be a font's (`cFont+0x40`/`+0x50`): read it through the typed object's bytes.
+    let [w0, w1, w2, w3] = c.peek_span(color_ptr, 16, |c| {
+        [
+            rd32(c, color_ptr),
+            rd32(c, color_ptr.wrapping_add(4)),
+            rd32(c, color_ptr.wrapping_add(8)),
+            rd32(c, color_ptr.wrapping_add(0x0c)),
+        ]
+    });
+    let c2 = FpuF32(w2) * scale204;
+    let c3 = FpuF32(w3) * scale204;
+    let c1 = FpuF32(w1) * scale204;
+    let c0 = FpuF32(w0) * scale128;
     let p7 = sxw(c1.to_i32())
         | (sxw(c2.to_i32()) << 8)
         | (sxw(c3.to_i32()) << 16)
@@ -524,6 +531,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0037_8808, a_draw_glyphs, "DrawG
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// `sFontRes8808` fields.
+    const FONT_COUNT: u32 = 0x00;
+    const FONT_TABLE: u32 = 0x04;
+    const FONT_DEF: u32 = 0x08;
+    const FONT_FIRST: u32 = 0x0c;
+    const FONT_LAST: u32 = 0x10;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;

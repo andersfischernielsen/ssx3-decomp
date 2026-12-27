@@ -7,7 +7,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, T4, T5, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{read_metrix, with_metrix};
+use ssx3_game_base::race::{read_hud_fx, read_metrix, with_metrix};
 
 /// Address of the bit set inside the metrix (`active_fx_list_cache`).
 const ACTIVE_BITS: u32 = 0x1b8;
@@ -38,7 +38,7 @@ fn add_listed(c: &mut Cpu) {
         let metrix = Addr(abi::r32(c, A2));
         let messages = read_metrix(c, metrix.0, |m| m.hu_dfx);
         let record = abi::addu(abi::reg(c, T0), sx(messages));
-        let id = Addr(record as u32).lw(c);
+        let id = sx(read_hud_fx(c, record as u32, |f| f.id) as u32);
         abi::set_reg(c, V1, id);
         if id != UNTRACKED_ID {
             let (word, mask) = bit(abi::reg(c, T1), id);

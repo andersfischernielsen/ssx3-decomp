@@ -28,6 +28,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::read_font;
+use ssx3_game_base::hud::{Hud1P, HudRadar, read_hud, with_hud};
 use ssx3_game_seg::seg_14b10::trick_build_name_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -1328,15 +1330,68 @@ const GP_HUD_DATA: i32 = -0x98c;
 const GP_HUD_BAR_SCALE: i32 = -0x54f4;
 const GP_HUD_SIZE_SCALE: i32 = -0x54f0;
 const HUD_BAR_MARGIN: u32 = la(0x004d_0000, -0x7360);
-/// The HUD data's row count (`+0x14`, an integer) and row height (`+0x34`, a float).
-const HUD_DATA_ROWS: u32 = 0x14;
-const HUD_DATA_ROW_HEIGHT: u32 = 0x34;
 /// The constant fallback bar height (30.0), half (0.5), the full-screen rectangle (640 x 480).
 const HUD_BAR_HEIGHT: FpuF32 = FpuF32(0x41f0_0000);
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
 const SCREEN_WIDTH: FpuF32 = FpuF32(0x4420_0000);
 const SCREEN_HEIGHT: FpuF32 = FpuF32(0x43f0_0000);
 const HUD_DELETE: u32 = DELETE;
+
+/// The typed HUD a meter lives in, with its rider slot: the meter is the `cHUDRadar` of
+/// `Hud1P::rider_info[slot]` (`hud + 0x48 + 0x8c * slot + 8`). `None` for a meter anywhere else
+/// (or in a HUD that is not adopted): its words are guest bytes.
+fn meter_home(c: &mut Cpu, this: u64) -> Option<(u32, usize)> {
+    (0..2usize).find_map(|slot| {
+        let hud = (this as u32).wrapping_sub(0x50 + 0x8c * slot as u32);
+        c.live_object::<Hud1P>(hud).map(|_| (hud, slot))
+    })
+}
+
+/// The float word of the radar at byte offset `field` (the `METER_*` words).
+fn radar_word(r: &mut HudRadar, field: u32) -> &mut f32 {
+    match field {
+        METER_CENTER_X => &mut r.text_pos[0],
+        METER_CENTER_Y => &mut r.text_pos[1],
+        METER_TOP => &mut r.strip_top,
+        METER_BOTTOM => &mut r.strip_bottom,
+        METER_BAR_X => &mut r.strip_center_x,
+        METER_BAR_TOP => &mut r.bar_top,
+        METER_BAR_BOTTOM => &mut r.bottom_arrow_row,
+        METER_BAR_HEIGHT => &mut r.pixels_per_unit,
+        METER_RECT..=0x2c => &mut r.rect[((field - METER_RECT) / 4) as usize],
+        METER_RECT_HEIGHT_SCALED => &mut r.split_pixels_per_unit,
+        _ => panic!("HUDMeter has no float word at {field:#x}"),
+    }
+}
+
+/// `swc1 this+field` of a meter word: into the typed HUD that holds the meter, else the bytes.
+fn meter_wr(c: &mut Cpu, this: u64, field: u32, value: FpuF32) {
+    match meter_home(c, this) {
+        Some((hud, slot)) => with_hud(c, hud, |h| {
+            *radar_word(&mut h.rider_info[slot].radar, field) = f32::from_bits(value.0);
+        }),
+        None => wrf(c, this, field, value),
+    }
+}
+
+/// `lwc1 this+field` of a meter word.
+fn meter_rd(c: &mut Cpu, this: u64, field: u32) -> FpuF32 {
+    match meter_home(c, this) {
+        Some((hud, slot)) => read_hud(c, hud, |h| {
+            let mut radar = h.rider_info[slot].radar;
+            FpuF32(radar_word(&mut radar, field).to_bits())
+        }),
+        None => rdf(c, this, field),
+    }
+}
+
+/// `sw this+0x38`: the meter's vtable pointer.
+fn meter_set_vptr(c: &mut Cpu, this: u64, vptr: u32) {
+    match meter_home(c, this) {
+        Some((hud, slot)) => with_hud(c, hud, |h| h.rider_info[slot].radar.vptr = vptr),
+        None => wr(c, this, HUD_VTABLE_FIELD, u64::from(vptr)),
+    }
+}
 
 /// The words `HUDMeter_SetRect` writes (byte offsets into the meter) and reads from the
 /// rectangle (`x`, `y`, `w`, `h` at `+0`, `+4`, `+8`, `+0xc`).
@@ -1367,10 +1422,14 @@ fn hud_meter_set_rect_with(
     let bar_height = if c.lw(gp_at(c, GP_HUD_ACTIVE)) as u32 == 0 {
         HUD_BAR_HEIGHT
     } else {
-        let data = c.lw(gp_at(c, GP_HUD_DATA));
+        let data = c.lw(gp_at(c, GP_HUD_DATA)) as u32;
         let scale = FpuF32(c.lwu(gp_at(c, GP_HUD_BAR_SCALE)) as u32);
-        let rows = FpuF32::from_i32(c.lw(at(data, HUD_DATA_ROWS)) as i32);
-        let row_height = FpuF32(c.lwu(at(data, HUD_DATA_ROW_HEIGHT)) as u32);
+        let (rows, row_height) = read_font(c, data, |f| {
+            (
+                FpuF32::from_i32(f.max_char_height),
+                FpuF32(f.base_scale[1].to_bits()),
+            )
+        });
         (rows * row_height) * scale
     };
     let height = rect(c, 3);
@@ -1381,29 +1440,29 @@ fn hud_meter_set_rect_with(
     let size_scale = FpuF32(c.lwu(gp_at(c, GP_HUD_SIZE_SCALE)) as u32);
     let bottom = (y + height) - bar_height;
     let center_x = x + width * HALF;
-    wrf(c, this, METER_CENTER_X, center_x);
-    wrf(c, this, METER_CENTER_Y, bottom);
+    meter_wr(c, this, METER_CENTER_X, center_x);
+    meter_wr(c, this, METER_CENTER_Y, bottom);
     let top = rect(c, 1);
-    wrf(c, this, METER_TOP, top);
+    meter_wr(c, this, METER_TOP, top);
     let height = rect(c, 3);
     let y = rect(c, 1);
     let bar_bottom = ((y + height) - bar_height) - margin;
-    wrf(c, this, METER_BOTTOM, bar_bottom);
+    meter_wr(c, this, METER_BOTTOM, bar_bottom);
     let width = rect(c, 2);
     let x = rect(c, 0);
     let span = ((bar_bottom - top) - margin) * size_scale;
     let bar_x = x + width * HALF;
-    wrf(c, this, METER_BAR_X, bar_x);
+    meter_wr(c, this, METER_BAR_X, bar_x);
     let y = rect(c, 1);
-    wrf(c, this, METER_BAR_HEIGHT, span);
-    wrf(c, this, METER_BAR_BOTTOM, bar_bottom);
-    wrf(c, this, METER_BAR_TOP, y + margin);
+    meter_wr(c, this, METER_BAR_HEIGHT, span);
+    meter_wr(c, this, METER_BAR_BOTTOM, bar_bottom);
+    meter_wr(c, this, METER_BAR_TOP, y + margin);
     let words = [rect(c, 0), rect(c, 1), rect(c, 2), rect(c, 3)];
     for (i, word) in words.iter().copied().enumerate() {
-        wrf(c, this, METER_RECT + 4 * i as u32, word);
+        meter_wr(c, this, METER_RECT + 4 * i as u32, word);
     }
-    let scaled = rdf(c, this, METER_RECT + 12) * size_scale;
-    wrf(c, this, METER_RECT_HEIGHT_SCALED, scaled);
+    let scaled = meter_rd(c, this, METER_RECT + 12) * size_scale;
+    meter_wr(c, this, METER_RECT_HEIGHT_SCALED, scaled);
     u64::from(words[0].0) | u64::from(words[1].0) << 32
 }
 
@@ -1425,7 +1484,7 @@ pub fn hud_meter_set_rect_a(c: &mut Cpu) {
 /// out by `SetRect` (the rectangle lived in the old frame; it is a Rust value here) and the
 /// instance count bumped. Returns `this`.
 pub fn hud_meter_ctor(c: &mut Cpu, this: u64) -> u64 {
-    wr(c, this, HUD_VTABLE_FIELD, HUD_METER_VTABLE as u64);
+    meter_set_vptr(c, this, HUD_METER_VTABLE);
     let screen = [FpuF32::ZERO, FpuF32::ZERO, SCREEN_WIDTH, SCREEN_HEIGHT];
     let _ = hud_meter_set_rect_with(c, this, |_, i| screen[i as usize]);
     let address = gp_at(c, GP_HUD_INSTANCES);
@@ -1441,7 +1500,7 @@ leaf_adapter!(hud_meter_ctor_a, hud_meter_ctor, this = 0);
 pub fn hud_meter_dtor(c: &mut Cpu, this: u64, flags: u64, a2: u64, a3: u64) -> R<u64> {
     let address = gp_at(c, GP_HUD_INSTANCES);
     let count = (c.lw(address) as u32).wrapping_sub(1);
-    wr(c, this, HUD_VTABLE_FIELD, HUD_METER_VTABLE as u64);
+    meter_set_vptr(c, this, HUD_METER_VTABLE);
     c.sw(address, sx(count));
     if count == 0 {
         let active = gp_at(c, GP_HUD_ACTIVE);

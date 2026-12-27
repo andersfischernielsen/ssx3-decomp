@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{GameModule, ai_table_word, read_rider};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -846,26 +847,15 @@ mod debug_screen {
     pub const NETWORK_MODE: u32 = 0x8c44;
 }
 
-/// The debug font: the character height, the base scales and the colour it draws with.
-mod debug_font {
-    pub const MAX_CHAR_HEIGHT: u32 = 0x14;
-    pub const BASE_SCALE_X: u32 = 0x30;
-    pub const BASE_SCALE_Y: u32 = 0x34;
-    pub const SCALE_X: u32 = 0x38;
-    pub const SCALE_Y: u32 = 0x3c;
-    pub const COLOUR: u32 = 0x40;
-}
-
 const FLOAT_ONE_BITS: u32 = 0x3f80_0000;
 
 /// `font->setColor(colour)`: the four words are copied into the font.
 fn debug_set_colour(c: &mut Cpu, font: u64, colour: &[u32; 4]) {
-    for (i, word) in colour.iter().enumerate() {
-        c.sw(
-            at(font, debug_font::COLOUR + 4 * i as u32),
-            u64::from(*word),
-        );
-    }
+    with_font(c, font as u32, |f| {
+        for (slot, word) in f.color.iter_mut().zip(colour) {
+            *slot = f32::from_bits(*word);
+        }
+    });
 }
 
 /// A font call with its position in `f12`/`f13`.
@@ -932,13 +922,18 @@ pub fn debug_menu_render(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
     let player = call(c, BE_GET_INTERFACE, &[backend, 1])?;
 
     // The font metrics (read before any font call) and `setScale(1, 1)`: the scale is the base.
-    let scale_y = FpuF32(rd(c, font, debug_font::BASE_SCALE_Y) as u32);
-    let max_height = rd(c, font, debug_font::MAX_CHAR_HEIGHT) as u32 as i32;
-    let scale_x = FpuF32(rd(c, font, debug_font::BASE_SCALE_X) as u32);
+    let (scale_x, scale_y, max_height) = read_font(c, font as u32, |f| {
+        (
+            FpuF32::from_f32(f.base_scale[0]),
+            FpuF32::from_f32(f.base_scale[1]),
+            f.max_char_height,
+        )
+    });
     let normal_level = FpuF32(c.lw(global(c, DEBUG_NORMAL_GP)) as u32);
     let disabled_level = FpuF32(c.lw(global(c, DEBUG_DISABLED_GP)) as u32);
-    wr(c, font, debug_font::SCALE_X, u64::from(scale_x.0));
-    wr(c, font, debug_font::SCALE_Y, u64::from(scale_y.0));
+    with_font(c, font as u32, |f| {
+        f.scale = [scale_x.to_f32(), scale_y.to_f32()]
+    });
     let line_height = FpuF32::from_i32(max_height) * scale_y;
     let select = [FLOAT_ONE_BITS, normal_level.0, 0, 0];
     let normal = [

@@ -20,7 +20,7 @@
 use crate::call::Unwound;
 use crate::festates_4::hud_get_elem_color_rotated_value;
 use crate::festatesskip::hud_draw_wobble_text;
-use crate::festatesskip_2::{at, call, gp_float, gp_word, rd, rdf, with_stack};
+use crate::festatesskip_2::{at, call, gp_float, gp_word, rd, with_stack};
 use crate::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
 };
@@ -34,6 +34,8 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use crate::ui_boundaries::str_hash;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::font::read_font;
+use ssx3_game_base::hud::{HudRiderInfo, read_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::Arg;
@@ -55,18 +57,11 @@ const HUD_DRAW_TEXT_ELEM_W: u32 = 0x001f_22e8;
 const HUD_DRAW_PIP_METER: u32 = 0x0021_f338;
 const HUD_DRAW_POSITION_PANEL: u32 = 0x0021_ed48;
 
-/// `this + 0x428`: the wide font. `this + 0x42c`: the HUD font.
-const THIS_FONT_WIDE: u32 = 0x428;
-const THIS_FONT: u32 = 0x42c;
-/// `this + 0x3cc`: the indicator flags (bit 4: the time element, bit 0x80000: the sprite).
-const THIS_FLAGS: u32 = 0x3cc;
-/// `this + 0x3d0`: the time element's alpha, `this + 0x164`: the sprite's.
-const THIS_TIME_ALPHA: u32 = 0x3d0;
-const THIS_SPRITE_ALPHA: u32 = 0x164;
-/// `this + 0x4a4`: the indicator sprite's texture.
-const THIS_TEX_INDICATOR: u32 = 0x4a4;
-/// `this + 0x17c..0x188`: the four words of the time element.
-const THIS_TIME_WORDS: [u32; 4] = [0x17c, 0x180, 0x184, 0x188];
+/// The indicator flags (`render_flags`; bit 4: the time element, bit 0x80000: the sprite).
+/// The time element's alpha is `time_alert_anim_frame`, the sprite's `flash_icon_phase`, the
+/// sprite's texture `gen_tex_elem[INDICATOR_TEXTURE]` (`this + 0x4a4`) and the time element's
+/// four words `time_hour..time_sec_frac`.
+const INDICATOR_TEXTURE: usize = 4;
 
 /// `F & 0x4000000`: the trick-line group of items is drawn.
 const FLAG_TRICKS: u64 = 0x400_0000;
@@ -153,7 +148,18 @@ fn with_floats<T>(
 
 /// `font = *(this + 0x42c)`, loaded at the point of use.
 fn hud_font(c: &mut Cpu, r: &HudRender) -> u64 {
-    rd(c, r.this, THIS_FONT)
+    read_hud(c, r.this as u32, |h| sx(h.hud_font))
+}
+
+/// `font = *(this + 0x428)`: the wide font.
+fn wide_font(c: &mut Cpu, r: &HudRender) -> u64 {
+    read_hud(c, r.this as u32, |h| sx(h.fe_font))
+}
+
+/// The meter's rider panel (`this + 0x48 + 0x8c * m`), read through the typed HUD. The meter
+/// index is 0 or 1 whenever an item draws.
+fn meter_info<T>(c: &mut Cpu, r: &HudRender, f: impl FnOnce(&HudRiderInfo) -> T) -> T {
+    read_hud(c, r.this as u32, |h| f(&h.rider_info[r.m as usize & 1]))
 }
 
 /// A plain text element: scale, offset and colour as given, the alignment words 0x7f.
@@ -240,8 +246,9 @@ pub fn wobble(c: &mut Cpu, r: &HudRender, it: &Item, kind: u32) -> Res<()> {
     let from = elem_position_value(c, start as u32);
     let to = elem_position_value(c, end as u32);
     let face = hud_font(c, r);
-    let scale = [rdf(c, face, 0x38), rdf(c, face, 0x3c)];
-    let width = measure_text_value(c, face as u32, it.text as u32, false, scale).1;
+    let scale = read_font(c, face as u32, |f| f.scale.map(FpuF32::from_f32));
+    let text = it.text as u32;
+    let width = measure_text_value(c, face as u32, text, false, scale).1;
     let size = [width, ZERO];
     let unit = [ONE, ONE];
     let (h, v) = (
@@ -283,7 +290,9 @@ pub fn pips(c: &mut Cpu, r: &HudRender, it: &Item) -> Res<()> {
         return Ok(());
     }
     let face = hud_font(c, r);
-    let timer = rdf(c, r.meter, 0x70);
+    let timer = meter_info(c, r, |m| {
+        FpuF32(m.potential_trick_level_change_anim_frame.to_bits())
+    });
     let size = if ZERO.le(timer) {
         let p = pulse(c, timer, -0x562c, -0x5628, -0x5624);
         [p, p]
@@ -335,7 +344,7 @@ pub fn banner(_c: &mut Cpu, r: &mut HudRender, _it: &Item, kind: u32) -> Res<()>
 /// (gate `F & 0x100000`).
 pub fn collect(c: &mut Cpu, r: &mut HudRender, it: &Item) -> Res<()> {
     r.collect_t = it.t;
-    if r.flags & FLAG_COLLECT == 0 || rd(c, r.meter, 0x88) != 3 {
+    if r.flags & FLAG_COLLECT == 0 || meter_info(c, r, |m| m.render_center_area_display) != 3 {
         return Ok(());
     }
     let money = format_money(c, it.value as u64)?;
@@ -354,7 +363,7 @@ pub fn panel_row(c: &mut Cpu, r: &mut HudRender, it: &Item) -> Res<()> {
     if r.flags & FLAG_PANEL_ROW == 0 {
         return Ok(());
     }
-    let level = rdf(c, r.meter, 0x68);
+    let level = meter_info(c, r, |m| FpuF32(m.uber_spin_frame.to_bits()));
     if level.lt(ZERO) {
         return Ok(());
     }
@@ -416,7 +425,7 @@ pub fn panel_row(c: &mut Cpu, r: &mut HudRender, it: &Item) -> Res<()> {
 /// A23: "RECOVERED!" on the wide font, then the hint timer takes `t`, the recovered flag is set
 /// and the hint fill restarts at 1.
 pub fn recovered(c: &mut Cpu, r: &mut HudRender, it: &Item) -> Res<()> {
-    let face = rd(c, r.this, THIS_FONT_WIDE);
+    let face = wide_font(c, r);
     text_line(c, r, face, 0x35, TEXT_RECOVERED, None, None)?;
     r.hint_t = it.t;
     r.recovered = true;
@@ -538,7 +547,7 @@ fn resume_countdown(c: &mut Cpu, r: &HudRender, frames: i32) -> Res<()> {
     let grow = u * gp_float(c, -0x5568) + gp_float(c, -0x5564);
     let number = sprintf_text(c, FMT_COUNT, &[Arg::Int(seconds as u64)]);
     let text = get_string(c, KEY_RESUMING)?;
-    let wide = rd(c, r.this, THIS_FONT_WIDE);
+    let wide = wide_font(c, r);
     call_stack(
         c,
         HUD_DRAW_TEXT_ELEM_W,
@@ -546,7 +555,7 @@ fn resume_countdown(c: &mut Cpu, r: &HudRender, frames: i32) -> Res<()> {
         &[],
         &[0, 0, 0x7f, 0x7f],
     )?;
-    let wide = rd(c, r.this, THIS_FONT_WIDE);
+    let wide = wide_font(c, r);
     // The old call at 0x1f0d70 passes x 0 (`t1`), not the meter index.
     with_text(c, &number, |c, text| {
         draw_text_elem(
@@ -587,7 +596,7 @@ fn time_left(c: &mut Cpu, r: &HudRender) -> Res<()> {
             break;
         }
     }
-    let wide = rd(c, r.this, THIS_FONT_WIDE);
+    let wide = wide_font(c, r);
     call_stack(
         c,
         HUD_DRAW_TEXT_ELEM_W,
@@ -616,11 +625,15 @@ fn time_left(c: &mut Cpu, r: &HudRender) -> Res<()> {
 
 /// The HUD's two indicators: the time element (flag 4) and the indicator sprite (flag 0x80000).
 fn indicators(c: &mut Cpu, r: &HudRender) -> Res<()> {
-    let flags = rd(c, r.this, THIS_FLAGS);
+    let flags = read_hud(c, r.this as u32, |h| sx(h.render_flags));
     if flags & 4 != 0 {
-        let alpha = rdf(c, r.this, THIS_TIME_ALPHA);
+        let alpha = read_hud(c, r.this as u32, |h| {
+            FpuF32(h.time_alert_anim_frame.to_bits())
+        });
         let colour = colour_at(c, COLOUR_TIME_ELEM);
-        let words = THIS_TIME_WORDS.map(|field| rd(c, r.this, field));
+        let words = read_hud(c, r.this as u32, |h| {
+            [h.time_hour, h.time_min, h.time_sec, h.time_sec_frac].map(|w| sx(w as u32))
+        });
         let bright = HALF.le(alpha);
         with_floats(c, &colour, |c, pointer| {
             call_stack(
@@ -642,17 +655,17 @@ fn indicators(c: &mut Cpu, r: &HudRender) -> Res<()> {
             .map(|_| ())
         })?;
     }
-    let flags = rd(c, r.this, THIS_FLAGS);
+    let flags = read_hud(c, r.this as u32, |h| sx(h.render_flags));
     if flags & 0x8_0000 == 0 {
         return Ok(());
     }
-    let alpha = rdf(c, r.this, THIS_SPRITE_ALPHA);
+    let alpha = read_hud(c, r.this as u32, |h| FpuF32(h.flash_icon_phase.to_bits()));
     let colour = if HALF.lt(alpha) {
         colour_at(c, COLOUR_SPRITE_BRIGHT)
     } else {
         colour_at(c, COLOUR_SPRITE_DIM)
     };
-    let texture = rd(c, r.this, THIS_TEX_INDICATOR);
+    let texture = read_hud(c, r.this as u32, |h| sx(h.gen_tex_elem[INDICATOR_TEXTURE]));
     draw_elem_sprite(c, r, ELEM_INDICATOR_SPRITE, texture, 0, None, Some(colour)).map(|_| ())
 }
 

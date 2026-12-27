@@ -32,8 +32,8 @@
 //! `sprintf` and `strlen` are owned results (`ssx3_game_fe::hud_elements::*_value`,
 //! `ssx3_game_render::text_draw::measure_text_value`, `ssx3_game_sys::printf`), the speed is a
 //! Rust value (VU0 length as `VuF32` lanes), and only the number's text is lent on a one-call stack
-//! buffer to `Font_DrawTextCentered`. The font's colour and scale are written in guest RAM at the
-//! original points. Its boundary test folds the old side's getters, measure, `sprintf` and `strlen`.
+//! buffer to `Font_DrawTextCentered`. The font's colour and scale are written through `with_font` at
+//! the original points. Its boundary test folds the old side's getters, measure, `sprintf` and `strlen`.
 //!
 //! `StreamFile_GetChunk` (0x003e12e0, n47) is typed (`stream_file_get_chunk`): the stream block and
 //! the channel entry come from the owned `stream_file_validate_value` core (no out-pointer
@@ -49,6 +49,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::hud::read_hud;
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
 };
@@ -635,12 +637,13 @@ const SPD_SLOT_GET_VELOCITY: u32 = 2;
 const SPD_ELEM: u32 = 0x384;
 const SPD_ELEM_ALIGN_X: u32 = 0x3a4;
 const SPD_ELEM_ALIGN_Y: u32 = 0x3a5;
-/// The HUD's text object, and its fields (the font record: line height, base scale, scale, colour).
+/// The HUD's text object (a `cFont`), `Hud1P::hud_font`.
+#[cfg(test)]
 const SPD_HUD_TEXT: u32 = 0x42c;
-const SPD_TEXT_LINE: u32 = 0x14;
-const SPD_TEXT_BASE_SCALE: u32 = 0x30;
-const SPD_TEXT_SCALE: u32 = 0x38;
-const SPD_TEXT_COLOUR: u32 = 0x40;
+
+fn hud_font(c: &mut Cpu, hud: u32) -> u32 {
+    read_hud(c, hud, |h| h.hud_font)
+}
 /// The two unit labels (settings bit set / clear) and the number format.
 const SPD_LABEL_A: u32 = 0x004a_2308;
 const SPD_LABEL_B: u32 = 0x004a_2310;
@@ -664,14 +667,6 @@ const HALF: FpuF32 = FpuF32(0x3f00_0000);
 fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     let gp = c.g[GP][0] as u32;
     FpuF32(rd32(c, gp.wrapping_sub(off)))
-}
-
-fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// The length of the quadword at `a` as the old body computes it on VU0: `lqc2`, the product,
@@ -701,8 +696,7 @@ fn quad_length(c: &mut Cpu, a: u32) -> FpuF32 {
 ///
 /// The getters, the measure, the alignment, `sprintf` and `strlen` are owned results; the draws
 /// read their text from guest memory, so the number is lent on a one-call stack buffer. The
-/// font's scale and colour are written where the draw calls read them (guest RAM), at the
-/// original points.
+/// font's scale and colour are written where the draw calls read them, at the original points.
 ///
 /// Not reproduced on purpose: the 0x288-byte copy of the settings block (only word 0 is read),
 /// the 8-byte `sprintf` buffer (a number of eight digits or more would have overrun it; the
@@ -734,20 +728,14 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
     let position = elem_position_value(c, elem);
     let mut scale = elem_scale_value(c, elem);
     let colour = elem_colour_value(c, elem);
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
-    for (i, v) in colour.into_iter().enumerate() {
-        wrf(c, text.wrapping_add(SPD_TEXT_COLOUR + 4 * i as u32), v);
-    }
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
-    let base = [
-        rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE)),
-        rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE + 4)),
-    ];
+    let text = hud_font(c, hud);
+    with_font(c, text, |f| f.color = colour.map(FpuF32::to_f32));
+    let text = hud_font(c, hud);
+    let base = read_font(c, text, |f| f.base_scale.map(FpuF32::from_f32));
     let font_scale = [base[0] * scale[0], base[1] * scale[1]];
-    wrf(c, text.wrapping_add(SPD_TEXT_SCALE), font_scale[0]);
-    wrf(c, text.wrapping_add(SPD_TEXT_SCALE + 4), font_scale[1]);
+    with_font(c, text, |f| f.scale = font_scale.map(FpuF32::to_f32));
 
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let text = hud_font(c, hud);
     let (edges, _) = measure_text_value(c, text, label, false, font_scale);
     let size = [edges[2], edges[3]];
     let align_x = c.lb(elems.wrapping_add(SPD_ELEM_ALIGN_X));
@@ -762,7 +750,7 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
         align_x,
         align_y,
     )?;
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
+    let text = hud_font(c, hud);
     c.f[12] = label_pos[0].0;
     c.f[13] = label_pos[1].0;
     gcall(c, FONT_DRAW_TEXT, [text, label])?;
@@ -776,20 +764,22 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
         lit(c, SPD_GP_SCALE_LONG)
     };
     scale = [scale[0] * factor, scale[1] * factor];
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
-    let base = [
-        rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE)),
-        rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE + 4)),
-    ];
-    wrf(c, text.wrapping_add(SPD_TEXT_SCALE), base[0] * scale[0]);
-    wrf(c, text.wrapping_add(SPD_TEXT_SCALE + 4), base[1] * scale[1]);
+    let text = hud_font(c, hud);
+    let base = read_font(c, text, |f| f.base_scale.map(FpuF32::from_f32));
+    with_font(c, text, |f| {
+        f.scale = [(base[0] * scale[0]).to_f32(), (base[1] * scale[1]).to_f32()];
+    });
 
     // x = label x + width / 2; y = label y - (line * base.y * scale.y / 2 + offset).
     let offset = lit(c, SPD_GP_LABEL_OFFSET);
     label_pos[0] = label_pos[0] + size[0] * HALF;
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
-    let line = FpuF32::from_i32(rd32(c, text.wrapping_add(SPD_TEXT_LINE)) as i32);
-    let base_y = rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE + 4));
+    let text = hud_font(c, hud);
+    let (line, base_y) = read_font(c, text, |f| {
+        (
+            FpuF32::from_i32(f.max_char_height),
+            FpuF32::from_f32(f.base_scale[1]),
+        )
+    });
     let above = line * base_y * scale[1] * HALF + offset;
     label_pos[1] = label_pos[1] - above;
     with_stack(c, 0x10, |c, buf| {
@@ -802,15 +792,13 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
     })?;
 
     // The font's scale goes back to its base scale.
-    let text = rd32(c, hud.wrapping_add(SPD_HUD_TEXT));
-    let base_x = rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE));
-    let base_y = rdf(c, text.wrapping_add(SPD_TEXT_BASE_SCALE + 4));
-    wrf(c, text.wrapping_add(SPD_TEXT_SCALE), base_x);
-    wrf(
-        c,
-        text.wrapping_add(SPD_TEXT_SCALE + 4),
-        base_y * FpuF32::ONE,
-    );
+    let text = hud_font(c, hud);
+    with_font(c, text, |f| {
+        f.scale = [
+            f.base_scale[0],
+            (FpuF32::from_f32(f.base_scale[1]) * FpuF32::ONE).to_f32(),
+        ];
+    });
     Ok(())
 }
 
@@ -1374,6 +1362,8 @@ mod tests {
     const SPD_MAGIC: u32 = 0x5e43_0022;
     const SPD_HUD: u32 = F + 0x1_0000;
     const SPD_FONT: u32 = F + 0x1_1000;
+    const SPD_TEXT_LINE: u32 = 0x14;
+    const SPD_TEXT_BASE_SCALE: u32 = 0x30;
     const SPD_GLYPHS: u32 = F + 0x1_2000;
     const SPD_ELEMS: u32 = F + 0x1_3000;
     const SPD_RIDER: u32 = F + 0x1_4000;

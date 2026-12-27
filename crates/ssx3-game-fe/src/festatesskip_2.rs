@@ -31,7 +31,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::ui::{TextureElement, read_texture_element};
 use ssx3_game_render::text_draw::measure_text_value;
 
 /// A call into register-level code that can unwind.
@@ -63,6 +66,94 @@ pub fn rdf(c: &mut Cpu, base: u64, field: u32) -> FpuF32 {
 /// `swc1 base+field`.
 pub fn wrf(c: &mut Cpu, base: u64, field: u32, value: FpuF32) {
     c.sw(at(base, field), u64::from(value.0));
+}
+
+/// Which named pointer word of the typed HUD a byte offset is (the words 0x434..0x53c and each
+/// panel's `rider`), if any.
+#[derive(Clone, Copy)]
+enum HudWord {
+    HudFont,
+    FeFont,
+    Countdown(usize),
+    White(usize),
+    Ordinal(usize),
+    Slash,
+    Switch,
+    Gen(usize),
+    Adrenalin(usize),
+    Sphere,
+    Rider(usize),
+}
+
+fn hud_word_slot(off: u32) -> Option<HudWord> {
+    let run = |start: u32, len: u32| {
+        (off >= start && off < start + 4 * len && off % 4 == 0)
+            .then(|| ((off - start) / 4) as usize)
+    };
+    match off {
+        0x428 => Some(HudWord::FeFont),
+        0x42c => Some(HudWord::HudFont),
+        0x46c => Some(HudWord::Slash),
+        0x470 => Some(HudWord::Switch),
+        0x538 => Some(HudWord::Sphere),
+        _ => run(0x434, 4)
+            .map(HudWord::Countdown)
+            .or_else(|| run(0x444, 6).map(HudWord::White))
+            .or_else(|| run(0x45c, 4).map(HudWord::Ordinal))
+            .or_else(|| run(0x494, 26).map(HudWord::Gen))
+            .or_else(|| run(0x4fc, 15).map(HudWord::Adrenalin))
+            .or_else(|| {
+                (0..2usize)
+                    .find(|&s| off == 0x48 + 0x8c * s as u32)
+                    .map(HudWord::Rider)
+            }),
+    }
+}
+
+fn hud_slot_value(h: &Hud1P, slot: HudWord) -> u32 {
+    match slot {
+        HudWord::HudFont => h.hud_font,
+        HudWord::FeFont => h.fe_font,
+        HudWord::Countdown(i) => h.countdown_elements[i],
+        HudWord::White(i) => h.num_white[i],
+        HudWord::Ordinal(i) => h.num_ordinal[i],
+        HudWord::Slash => h.num_slash,
+        HudWord::Switch => h.switch_elem,
+        HudWord::Gen(i) => h.gen_tex_elem[i],
+        HudWord::Adrenalin(i) => h.adrenalin_elem[i / 3][i % 3],
+        HudWord::Sphere => h.sphere_elem,
+        HudWord::Rider(i) => h.rider_info[i].rider as u32,
+    }
+}
+
+/// `lw hud+off`, sign-extended: a pointer word of the HUD, from the typed HUD when `off` is one of
+/// its named words (the guest bytes of those are stale), else the guest word.
+pub fn hud_word_at(c: &mut Cpu, hud: u64, off: u32) -> u64 {
+    match hud_word_slot(off) {
+        Some(slot) => sx(read_hud(c, hud as u32, |h| hud_slot_value(h, slot))),
+        None => c.lw(at(hud, off)),
+    }
+}
+
+/// `lwc1 hud+off` of the glow element (`mGlow` at `Hud1P::GLOW`): a texture rectangle edge.
+fn glow_float(c: &mut Cpu, hud: u64, off: u32) -> FpuF32 {
+    let pick: fn(&TextureElement) -> f32 = match off - Hud1P::GLOW {
+        0x0c => |e| e.top,
+        0x10 => |e| e.left,
+        0x14 => |e| e.right,
+        0x18 => |e| e.bottom,
+        other => panic!("mGlow has no float at +{other:#x}"),
+    };
+    FpuF32(read_texture_element(c, at(hud, Hud1P::GLOW), |e| {
+        pick(e).to_bits()
+    }))
+}
+
+/// `lw hud+0x474`: the glow's source shape word, sign-extended.
+fn glow_shape(c: &mut Cpu, hud: u64) -> u64 {
+    sx(read_texture_element(c, at(hud, Hud1P::GLOW), |e| {
+        e.source_shape as u32
+    }))
 }
 
 /// `gp + offset` (a global's address).
@@ -184,12 +275,31 @@ pub mod hud_elem {
     pub const LAYER: u32 = 0x22;
 }
 
-/// Font fields: the glyph height word, the base scale, the effective scale, the colours.
-pub mod font_at {
-    pub const BASE_SCALE: u32 = 0x30;
-    pub const SCALE: u32 = 0x38;
-    pub const COLOR: u32 = 0x40;
-    pub const SHADOW: u32 = 0x50;
+/// The font's base scale lane `lane` (`BaseScale`).
+fn font_base(c: &mut Cpu, font: u64, lane: usize) -> FpuF32 {
+    FpuF32::from_f32(read_font(c, font as u32, |f| f.base_scale[lane]))
+}
+
+/// The font's effective scale lane `lane` (`Scale`).
+fn font_scale_of(c: &mut Cpu, font: u64, lane: usize) -> FpuF32 {
+    FpuF32::from_f32(read_font(c, font as u32, |f| f.scale[lane]))
+}
+
+/// Set the font's effective scale lane `lane`.
+fn set_font_scale(c: &mut Cpu, font: u64, lane: usize, value: FpuF32) {
+    with_font(c, font as u32, |f| f.scale[lane] = value.to_f32());
+}
+
+/// Set the font's text colour, or its shadow colour (`shadow`).
+fn set_font_colour(c: &mut Cpu, font: u64, shadow: bool, colour: [FpuF32; 4]) {
+    let lanes = colour.map(FpuF32::to_f32);
+    with_font(c, font as u32, |f| {
+        if shadow {
+            f.shadow_color = lanes;
+        } else {
+            f.color = lanes;
+        }
+    });
 }
 
 /// `cOVStateHUD1P` fields these draws read.
@@ -312,10 +422,10 @@ pub struct Rect {
 /// The font's effective scale (`+0x38`, `+0x3c`) from its base scale (`+0x30`, `+0x34`) times
 /// `x`, `y`.
 fn font_scale(c: &mut Cpu, font: u64, x: FpuF32, y: FpuF32) {
-    let width = rdf(c, font, font_at::BASE_SCALE) * x;
-    let height = rdf(c, font, font_at::BASE_SCALE + 4) * y;
-    wrf(c, font, font_at::SCALE, width);
-    wrf(c, font, font_at::SCALE + 4, height);
+    let width = font_base(c, font, 0) * x;
+    let height = font_base(c, font, 1) * y;
+    set_font_scale(c, font, 0, width);
+    set_font_scale(c, font, 1, height);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -427,10 +537,10 @@ fn text_lerp(
     let text_word = sx(text as u32);
     let x_word = sx(x as u32);
     // The font draws at its base scale while the text is measured.
-    let font_x = rdf(c, font, font_at::BASE_SCALE);
-    let font_y = rdf(c, font, font_at::BASE_SCALE + 4);
-    wrf(c, font, font_at::SCALE, font_x);
-    wrf(c, font, font_at::SCALE + 4, font_y);
+    let font_x = font_base(c, font, 0);
+    let font_y = font_base(c, font, 1);
+    set_font_scale(c, font, 0, font_x);
+    set_font_scale(c, font, 1, font_y);
     let rect = measure(c, wide, font, text, [font_x, font_y]);
     let (width, height) = (rect[2], rect[3]);
     // Element A: position and scale (times the optional scale).
@@ -490,13 +600,10 @@ fn text_lerp(
     }
     let layer = c.lb(at(elems, hud::TABLE_LAYER));
     set_draw_layer(c, layer);
-    write_colour_at(c, font, font_at::COLOR, text_colour);
-    let (base_x, base_y) = (
-        rdf(c, font, font_at::BASE_SCALE),
-        rdf(c, font, font_at::BASE_SCALE + 4),
-    );
-    wrf(c, font, font_at::SCALE, base_x * blend_scale[0]);
-    wrf(c, font, font_at::SCALE + 4, base_y * blend_scale[1]);
+    set_font_colour(c, font, false, text_colour);
+    let (base_x, base_y) = (font_base(c, font, 0), font_base(c, font, 1));
+    set_font_scale(c, font, 0, base_x * blend_scale[0]);
+    set_font_scale(c, font, 1, base_y * blend_scale[1]);
     c.f[12] = pos[0].0;
     c.f[13] = pos[1].0;
     let drawn = call(c, draw_target, &[font, text_word])?;
@@ -609,10 +716,10 @@ pub fn hud_draw_text_elem_w(c: &mut Cpu, args: &TextElemW) -> Res<u64> {
         scale_v = [scale_v[0] * sx_, scale_v[1] * sy_];
     }
     // The font measures at its base scale times the element's.
-    let font_x = rdf(c, font, font_at::BASE_SCALE) * scale_v[0];
-    let font_y = rdf(c, font, font_at::BASE_SCALE + 4) * scale_v[1];
-    wrf(c, font, font_at::SCALE, font_x);
-    wrf(c, font, font_at::SCALE + 4, font_y);
+    let font_x = font_base(c, font, 0) * scale_v[0];
+    let font_y = font_base(c, font, 1) * scale_v[1];
+    set_font_scale(c, font, 0, font_x);
+    set_font_scale(c, font, 1, font_y);
     let rect = measure(c, true, font, text_word, [font_x, font_y]);
     let h = if h_override == 0x7f {
         elem_byte(c, elem, hud_elem::ALIGN_H)
@@ -644,16 +751,16 @@ pub fn hud_draw_text_elem_w(c: &mut Cpu, args: &TextElemW) -> Res<u64> {
     let shadow = [text_colour[0], FpuF32::ZERO, FpuF32::ZERO, FpuF32::ZERO];
     let layer = elem_byte(c, elem, hud_elem::LAYER);
     set_draw_layer(c, layer);
-    write_colour_at(c, font, font_at::COLOR, text_colour);
-    write_colour_at(c, font, font_at::SHADOW, shadow);
+    set_font_colour(c, font, false, text_colour);
+    set_font_colour(c, font, true, shadow);
     c.f[12] = at_pos[0].0;
     c.f[13] = at_pos[1].0;
     let drawn = call(c, FONT_DRAW_TEXT_W, &[font, text_word])?;
     // The shadow colour goes back to opaque red and the scale to the base scale.
-    write_colour_at(
+    set_font_colour(
         c,
         font,
-        font_at::SHADOW,
+        true,
         [ONE, FpuF32::ZERO, FpuF32::ZERO, FpuF32::ZERO],
     );
     font_scale(c, font, ONE, ONE);
@@ -765,15 +872,15 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     wrf(c, scale, 0, new_x);
     let def_layer = elem_byte(c, letter_def, hud_elem::LAYER);
     set_draw_layer(c, sx((def_layer as u32).wrapping_add(layer as u32)));
-    let font = rd(c, hud, hud::FONT);
-    write_colour_at(c, font, font_at::COLOR, colour);
-    let font = rd(c, hud, hud::FONT);
+    let font = hud_word_at(c, hud, hud::FONT);
+    set_font_colour(c, font, false, colour);
+    let font = hud_word_at(c, hud, hud::FONT);
     let (scale_x, scale_y) = (rdf(c, scale, 0), rdf(c, scale, 4));
-    let width = rdf(c, font, font_at::BASE_SCALE) * scale_x;
-    wrf(c, font, font_at::SCALE, width);
-    let height = rdf(c, font, font_at::BASE_SCALE + 4) * scale_y;
-    wrf(c, font, font_at::SCALE + 4, height);
-    let font = rd(c, hud, hud::FONT);
+    let width = font_base(c, font, 0) * scale_x;
+    set_font_scale(c, font, 0, width);
+    let height = font_base(c, font, 1) * scale_y;
+    set_font_scale(c, font, 1, height);
+    let font = hud_word_at(c, hud, hud::FONT);
     c.f[12] = draw_pos[0].0;
     c.f[13] = draw_pos[1].0;
     with_stack(c, 0x10, |c, buf| {
@@ -782,7 +889,7 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
         c.sb(buf + 2, 0);
         call(c, FONT_DRAW_TEXT, &[font, sx(buf)])
     })?;
-    let font = rd(c, hud, hud::FONT);
+    let font = hud_word_at(c, hud, hud::FONT);
     font_scale(c, font, ONE, ONE);
     if kind_word == 0 {
         return Ok(font);
@@ -797,11 +904,11 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     let v = elem_byte(c, letter_def, hud_elem::ALIGN_V);
     let bg_draw = align(c, hud, bg_pos, bg_size, h, v, mode)?;
     let bg_colour = elem_color(c, background);
-    let font = rd(c, hud, hud::FONT);
-    write_colour_at(c, font, font_at::COLOR, bg_colour);
+    let font = hud_word_at(c, hud, hud::FONT);
+    set_font_colour(c, font, false, bg_colour);
     let bg_layer = elem_byte(c, background, hud_elem::LAYER);
     set_draw_layer(c, sx((bg_layer as u32).wrapping_add(layer as u32)));
-    let texture = rd(c, hud, hud::UBER_TEXTURE);
+    let texture = hud_word_at(c, hud, hud::UBER_TEXTURE);
     with_stack(c, 0x40, |c, buf| {
         let base = sx(buf);
         wrf(c, base, 0, ONE);
@@ -828,7 +935,7 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     if kind_word != 2 {
         return Ok(2);
     }
-    let frame = rdf(c, rider_word, RIDER_GLOW_FRAME);
+    let frame = panel_float(c, rider_word, RIDER_GLOW_FRAME);
     let glowing = FpuF32::ZERO.le(frame);
     abi::set_fcc(c, glowing);
     if !glowing {
@@ -841,8 +948,8 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     );
     let ramp = gp_float(c, GP_GLOW_RAMP);
     let gain = gp_float(c, GP_GLOW_GAIN);
-    let mut glow_colour = read_colour(c, sub(rider_word, RIDER_GLOW_COLOUR));
-    let frame = rdf(c, rider_word, RIDER_GLOW_FRAME);
+    let mut glow_colour = [0, 4, 8, 12].map(|k| panel_float(c, rider_word, RIDER_GLOW_COLOUR + k));
+    let frame = panel_float(c, rider_word, RIDER_GLOW_FRAME);
     let mut glow_pos = bg_draw;
     let ramp_input = if abi::c_lt_s(c, ONE, frame) {
         (TWO - frame) * gain
@@ -853,7 +960,7 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     glow_colour[0] = glow_colour[0] * (ramp_input + ramp);
     let grown_x = bg_size[0] * grow;
     let grown_y = bg_size[1] * grow;
-    let state_half = rd(c, hud, hud::GLOW_STATE);
+    let state_half = glow_shape(c, hud);
     let ui = gp_word(c, GP_UI);
     let size_x = bg_size[0] + grown_x;
     glow_pos[1] = glow_pos[1] - grown_y * HALF;
@@ -863,24 +970,24 @@ pub fn hud_draw_position_panel(c: &mut Cpu, args: &PositionPanel) -> Res<u64> {
     c.sh(at(state, 0x10), state_half);
     // One strip, or three (two 36-pixel ends around the stretched middle) over 72 pixels wide.
     let segment = |c: &mut Cpu, pos: [FpuF32; 2], width: FpuF32, u0: FpuF32, u1: FpuF32| {
-        let v0 = rdf(c, hud, hud::GLOW_V0);
-        let v1 = rdf(c, hud, hud::GLOW_V1);
+        let v0 = glow_float(c, hud, hud::GLOW_V0);
+        let v1 = glow_float(c, hud, hud::GLOW_V1);
         panel_segment_call(c, hud, glow_colour, pos, [width, size_y, u0, v0, u1, v1])
     };
     c.f[12] = size_x.0;
     if abi::c_lt_s(c, SEVENTY_TWO, size_x) {
-        let u0 = rdf(c, hud, hud::GLOW_U0);
-        let u1 = rdf(c, hud, hud::GLOW_U1);
+        let u0 = glow_float(c, hud, hud::GLOW_U0);
+        let u1 = glow_float(c, hud, hud::GLOW_U1);
         let middle = (u0 + u1) * HALF;
         segment(c, glow_pos, THIRTY_SIX, u0, middle)?;
         glow_pos[0] = glow_pos[0] + THIRTY_SIX;
         segment(c, glow_pos, size_x - SEVENTY_TWO, middle, middle)?;
         glow_pos[0] = glow_pos[0] + (size_x - SEVENTY_TWO);
-        let u1 = rdf(c, hud, hud::GLOW_U1);
+        let u1 = glow_float(c, hud, hud::GLOW_U1);
         segment(c, glow_pos, THIRTY_SIX, middle, u1)
     } else {
-        let u0 = rdf(c, hud, hud::GLOW_U0);
-        let u1 = rdf(c, hud, hud::GLOW_U1);
+        let u0 = glow_float(c, hud, hud::GLOW_U0);
+        let u1 = glow_float(c, hud, hud::GLOW_U1);
         segment(c, glow_pos, size_x, u0, u1)
     }
 }
@@ -913,7 +1020,8 @@ fn panel_segment_call(
 pub const HUD_WRAP_FONT: u32 = 0x428;
 pub const FONT_FIND_LINE_BREAK: u32 = 0x0039_2430;
 pub const FONT_FIND_LINE_BREAK_W: u32 = 0x0039_2680;
-/// The font's glyph height word (`+0x14`, an integer).
+/// The font's glyph height word (`+0x14`, an integer), written by the fixtures.
+#[cfg(test)]
 pub const FONT_HEIGHT: u32 = 0x14;
 /// `65536.0f`: the left edge the reported rectangle starts from.
 const FAR_LEFT: FpuF32 = FpuF32(0x4780_0000);
@@ -1015,36 +1123,36 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut)
     let pos = elem_pos(c, elem);
     let scale = elem_scale(c, elem);
     // The wrap font measures at its base scale times the element's.
-    let wrap_font = rd(c, hud, HUD_WRAP_FONT);
-    let wrap_x = rdf(c, wrap_font, font_at::BASE_SCALE) * scale[0];
-    wrf(c, wrap_font, font_at::SCALE, wrap_x);
-    let wrap_y = rdf(c, wrap_font, font_at::BASE_SCALE + 4) * scale[1];
-    wrf(c, wrap_font, font_at::SCALE + 4, wrap_y);
+    let wrap_font = hud_word_at(c, hud, HUD_WRAP_FONT);
+    let wrap_x = font_base(c, wrap_font, 0) * scale[0];
+    set_font_scale(c, wrap_font, 0, wrap_x);
+    let wrap_y = font_base(c, wrap_font, 1) * scale[1];
+    set_font_scale(c, wrap_font, 1, wrap_y);
     // The lines.
     let mut lines: Vec<Vec<u8>> = Vec::new();
     if text != 0 {
         let mut rest = text;
-        let mut breaker = rd(c, hud, HUD_WRAP_FONT);
+        let mut breaker = hud_word_at(c, hud, HUD_WRAP_FONT);
         loop {
             c.f[13] = wrap_size[0].0;
-            c.f[12] = rdf(c, breaker, font_at::SCALE).0;
+            c.f[12] = font_scale_of(c, breaker, 0).0;
             let (line, next) = find_line(c, &kind, breaker, rest)?;
             lines.push(line);
             if next == 0 {
                 break;
             }
             rest = next;
-            breaker = rd(c, hud, HUD_WRAP_FONT);
+            breaker = hud_word_at(c, hud, HUD_WRAP_FONT);
         }
     }
     // The colour, the layer and the block's height and top.
     let colour = elem_color(c, elem);
-    write_colour_at(c, font, font_at::COLOR, colour);
+    set_font_colour(c, font, false, colour);
     let line_count = FpuF32::from_i32(lines.len() as i32);
     let layer = elem_byte(c, elem, hud_elem::LAYER);
     set_draw_layer(c, layer);
-    let glyph_height = FpuF32::from_i32(c.lw(at(font, FONT_HEIGHT)) as u32 as i32);
-    let base_y = rdf(c, font, font_at::BASE_SCALE + 4);
+    let glyph_height = FpuF32::from_i32(read_font(c, font as u32, |f| f.max_char_height));
+    let base_y = font_base(c, font, 1);
     let vertical = elem_byte(c, elem, hud_elem::ALIGN_V);
     let line_height = glyph_height * base_y * scale[1];
     let block = line_height * line_count;
@@ -1062,10 +1170,7 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut)
     let mirrored = flags_word & 1 != 0;
     let keep_alignment = flags_word & 2 != 0;
     for line in &lines {
-        let line_scale = [
-            rdf(c, font, font_at::SCALE),
-            rdf(c, font, font_at::SCALE + 4),
-        ];
+        let line_scale = [font_scale_of(c, font, 0), font_scale_of(c, font, 1)];
         // The line is typed-filled scratch lent to the one measure.
         let width = with_stack(c, line.len() as u32, |c, buf| {
             for (i, byte) in line.iter().enumerate() {
@@ -1104,10 +1209,10 @@ fn wrapped_text(c: &mut Cpu, args: &Wrapped, kind: WrapKind, rect: &mut RectOut)
 
 /// The font's effective scale back to its base scale (a copy, not a product).
 fn font_reset_scale(c: &mut Cpu, font: u64) {
-    let base_x = rdf(c, font, font_at::BASE_SCALE);
-    let base_y = rdf(c, font, font_at::BASE_SCALE + 4);
-    wrf(c, font, font_at::SCALE + 4, base_y);
-    wrf(c, font, font_at::SCALE, base_x);
+    let base_x = font_base(c, font, 0);
+    let base_y = font_base(c, font, 1);
+    set_font_scale(c, font, 1, base_y);
+    set_font_scale(c, font, 0, base_x);
 }
 
 /// Where the wrapped text's `{ left, top, widest, height }` goes: nowhere (null `rect`), the
@@ -1416,13 +1521,15 @@ fn hint_quad(
     colour: [u32; 4],
     flipped: bool,
 ) -> Res<u64> {
-    let texture = rd(c, sprite, 0);
-    let (u0, v0, u1, v1) = (
-        rdf(c, sprite, 0x10),
-        rdf(c, sprite, 0x0c),
-        rdf(c, sprite, 0x14),
-        rdf(c, sprite, 0x18),
-    );
+    let (texture, u0, v0, u1, v1) = read_texture_element(c, at(sprite, 0), |e| {
+        (
+            e.source_shape as i64 as u64,
+            FpuF32(e.left.to_bits()),
+            FpuF32(e.top.to_bits()),
+            FpuF32(e.right.to_bits()),
+            FpuF32(e.bottom.to_bits()),
+        )
+    });
     let ui = gp_word(c, GP_UI);
     let state = rd(c, ui, UI_RENDER_STATE);
     c.sh(at(state, 0x10), texture);
@@ -1519,9 +1626,13 @@ pub fn hud_draw_control_hint(c: &mut Cpu, args: &ControlHint) -> Res<u64> {
     } = *args;
     let instance = call(c, BE_LIBRARY_GET_INSTANCE, &[])?;
     let interface = call(c, BE_LIBRARY_GET_INTERFACE, &[instance, 1])?;
-    let player =
-        sx((hud as u32).wrapping_add((idx as u32).wrapping_mul(HUD_CONTROL_HINT_PLAYER_STRIDE)));
-    let rider = rd(c, player as u64, HUD_CONTROL_HINT_PLAYER_RIDER);
+    let rider = hud_word_at(
+        c,
+        hud,
+        (idx as u32)
+            .wrapping_mul(HUD_CONTROL_HINT_PLAYER_STRIDE)
+            .wrapping_add(HUD_CONTROL_HINT_PLAYER_RIDER),
+    );
     let alt = call(c, BE_NEW_PLAYER_CONTROLLER_MAPPING, &[interface, rider])?;
     if icon != 0 {
         let icon_elem = sub(elems, HUD_CONTROL_HINT_ICON_ELEM);
@@ -1551,9 +1662,8 @@ pub fn hud_draw_control_hint(c: &mut Cpu, args: &ControlHint) -> Res<u64> {
     set_draw_layer(c, row);
     let red = (alpha * ONE_TWENTY_EIGHT).to_i32() as u32;
     let colour = [0x80, 0x80, 0x80, red];
-    let sprites = sx((hud as u32).wrapping_add(HUD_CONTROL_HINT_SPRITES));
     let cap_off = if alt == 0 { 0x48u32 } else { 0x4cu32 };
-    let cap_sprite = rd(c, sx((sprites as u32).wrapping_add(cap_off)), 0);
+    let cap_sprite = hud_word_at(c, hud, HUD_CONTROL_HINT_SPRITES.wrapping_add(cap_off));
     let cap_h = sc[1] * TWENTY;
     let cap_w = sc[0] * TWENTY;
     let cap_x = p[0];
@@ -1563,19 +1673,18 @@ pub fn hud_draw_control_hint(c: &mut Cpu, args: &ControlHint) -> Res<u64> {
     t[0] = t[0] - span;
     p[0] = p[0] + span;
     let v = p;
-    let end_sprite = rd(c, hud, HUD_CONTROL_HINT_END_SPRITE);
-    let bar_scale = rdf(c, bar, 0);
+    let end_sprite = hud_word_at(c, hud, HUD_CONTROL_HINT_END_SPRITE);
+    let (bar_scale, count) = bar_config(c, bar);
     let seg_w = sc[0] * (bar_scale * NINE);
     let _ = hint_quad(c, end_sprite, p, [seg_w, t[1]], colour, false)?;
-    let count = rd(c, bar, 4);
     p[0] = p[0] + seg_w;
     if (count as i64) > 0 {
-        let mid_sprite = rd(c, hud, HUD_CONTROL_HINT_MID_SPRITE);
+        let mid_sprite = hud_word_at(c, hud, HUD_CONTROL_HINT_MID_SPRITE);
         let mid_w = t[0] - (seg_w + seg_w);
         let _ = hint_quad(c, mid_sprite, p, [mid_w, t[1]], colour, false)?;
         p[0] = p[0] + mid_w;
     }
-    let end_sprite_flip = rd(c, hud, HUD_CONTROL_HINT_END_SPRITE);
+    let end_sprite_flip = hud_word_at(c, hud, HUD_CONTROL_HINT_END_SPRITE);
     let mirrored = hint_quad(c, end_sprite_flip, p, [seg_w, t[1]], colour, true)?;
     let empty = fill.le(FpuF32::ZERO);
     abi::set_fcc(c, empty);
@@ -1606,6 +1715,73 @@ pub fn hud_draw_control_hint(c: &mut Cpu, args: &ControlHint) -> Res<u64> {
     let fill_row = elem_byte(c, elems, 0x7ba);
     set_draw_layer(c, sx((fill_row as u32).wrapping_add(1)));
     draw_rect_call(c, hud, fill_pos, fill_size, fill_colour)
+}
+
+/// `lw rider+0`: the rider's index. In the race `rider` is a HUD panel (`rider_info[slot]` of a
+/// typed HUD), read typed; any other pointer (a fixture's) is read raw.
+fn rider_index(c: &mut Cpu, rider: u64) -> u64 {
+    match panel_home(c, rider) {
+        Some((hud, slot)) => sx(read_hud(c, hud, |h| h.rider_info[slot].rider as u32)),
+        None => rd(c, rider, RIDER_INDEX),
+    }
+}
+
+/// The typed HUD and slot whose panel (`rider_info[slot]`, at `hud + 0x48 + 0x8c * slot`) is at
+/// `panel`, if one lives there.
+fn panel_home(c: &mut Cpu, panel: u64) -> Option<(u32, usize)> {
+    (0..2u32).find_map(|slot| {
+        let hud = (panel as u32).wrapping_sub(0x48 + 0x8c * slot);
+        c.live_object::<Hud1P>(hud).map(|_| (hud, slot as usize))
+    })
+}
+
+/// `lwc1 panel+field` of a HUD panel's float: typed when a HUD owns the panel, else raw.
+fn panel_float(c: &mut Cpu, panel: u64, field: u32) -> FpuF32 {
+    let Some((hud, slot)) = panel_home(c, panel) else {
+        return rdf(c, panel, field);
+    };
+    let bits = read_hud(c, hud, |h| {
+        let p = &h.rider_info[slot];
+        match field {
+            RIDER_TIMER => p.rank_anim_frame,
+            RIDER_PULSE => p.rank_glow_frame,
+            0x54..=0x60 => p.uber_glow_colour[((field - 0x54) / 4) as usize],
+            RIDER_GLOW_FRAME => p.uber_glow_frame,
+            _ => panic!("tHUDRiderInfo has no float at {field:#x}"),
+        }
+        .to_bits()
+    });
+    FpuF32(bits)
+}
+
+/// The typed HUD and member index (0, 1: `mBoostBarConfig`; 2, 3: the wipeout meters) whose
+/// `tBarConfig` is at `bar`, if one lives there.
+fn bar_home(c: &mut Cpu, bar: u64) -> Option<(u32, usize)> {
+    [0x53c, 0x544, 0x54c, 0x554]
+        .into_iter()
+        .enumerate()
+        .find_map(|(k, off)| {
+            let hud = (bar as u32).wrapping_sub(off);
+            c.live_object::<Hud1P>(hud).map(|_| (hud, k))
+        })
+}
+
+/// The `tBarConfig` at `bar` (`partScale`, `numMidSegments`): typed when a HUD owns it, else raw.
+fn bar_config(c: &mut Cpu, bar: u64) -> (FpuF32, u64) {
+    match bar_home(c, bar) {
+        Some((hud, k)) => read_hud(c, hud, |h| {
+            let b = match k {
+                0 | 1 => h.boost_bar_config[k],
+                2 => h.wipeout_meter_config_1p,
+                _ => h.wipeout_meter_config_2p,
+            };
+            (
+                FpuF32(b.part_scale.to_bits()),
+                sx(b.num_mid_segments as u32),
+            )
+        }),
+        None => (rdf(c, bar, 0), rd(c, bar, 4)),
+    }
 }
 
 /// The rider's `RaceRanking` (the indicator's style), as the sign-extended word `lw` gave.
@@ -1639,7 +1815,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     let world = gp_word(c, GP_RIDER_WORLD);
     let race = rd(c, world, 0x84);
     let ai = c.read_object::<GameModule, _>(race as u32, |g| g.ai);
-    let index = rd(c, rider, RIDER_INDEX);
+    let index = rider_index(c, rider);
     // `ai + 0x28 + index * 4`: the rider table; an index past it is a state the game never reaches.
     let Some(rider_slot) =
         c.read_object::<Ai, _>(ai, |a| a.riders.get(index as u32 as usize).copied())
@@ -1654,7 +1830,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     let style = rider_style(c, rider_slot);
     let style_elem = element(HUD_RIDER_INDICATOR_ELEMS as u64, style);
     let mut colour = hud_elements::elem_colour_value(c, style_elem as u32);
-    let timer = rdf(c, rider, RIDER_TIMER);
+    let timer = panel_float(c, rider, RIDER_TIMER);
     let running = FpuF32::ZERO.le(timer);
     abi::set_fcc(c, running);
     let mut bounce = ONE;
@@ -1689,10 +1865,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     let mut size1 = [raw1[0] * sc[0], raw1[1] * sc[1]];
     let style_now = rider_style(c, rider_slot);
     let style_elem_now = element(HUD_RIDER_INDICATOR_ELEMS as u64, style_now);
-    let tex_addr = sx((hud as u32)
-        .wrapping_add(0x444)
-        .wrapping_add((style_now as u32) << 2));
-    let texture_style = rd(c, tex_addr as u64, 0);
+    let texture_style = hud_word_at(c, hud, 0x444u32.wrapping_add((style_now as u32) << 2));
     let raw2 = hud_elements::elem_size_value(c, style_elem_now as u32, texture_style as u32);
     let mut size2 = [raw2[0] * sc[0], raw2[1] * sc[1]];
     let mut dim = [size2[0] + size1[0], size2[1]];
@@ -1708,7 +1881,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     let w3 = raw_marker[0] * sc[0];
     let h3 = raw_marker[1] * sc[1];
     let marker_size = [w3, h3];
-    let texture_marker = rd(c, hud, 0x46c);
+    let texture_marker = hud_word_at(c, hud, 0x46c);
     let _ = sprite_call(
         c,
         hud,
@@ -1725,10 +1898,11 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     let instance = call(c, BE_LIBRARY_GET_INSTANCE, &[])?;
     let _ = call(c, BE_LIBRARY_GET_INTERFACE, &[instance, 0])?;
     let badge = rd(c, HUD_RIDER_INDICATOR_BADGE as u64, 0);
-    let badge_addr = sx((hud as u32)
-        .wrapping_add(0x444)
-        .wrapping_add(((badge as u32).wrapping_sub(1)) << 2));
-    let texture_badge = rd(c, badge_addr as u64, 0);
+    let texture_badge = hud_word_at(
+        c,
+        hud,
+        0x444u32.wrapping_add(((badge as u32).wrapping_sub(1)) << 2),
+    );
     let _ = sprite_call(c, hud, texture_badge, p, badge_size, sc, badge_colour)?;
     let unit_bounce = bounce.eq_s(ONE);
     abi::set_fcc(c, unit_bounce);
@@ -1743,10 +1917,7 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     let row = elem_byte(c, obj, RIDER_OBJ_LAYER);
     set_draw_layer(c, row);
     let style_arrow = rider_style(c, rider_slot);
-    let arrow_addr = sx((hud as u32)
-        .wrapping_add(0x444)
-        .wrapping_add((style_arrow as u32) << 2));
-    let texture_arrow = rd(c, arrow_addr as u64, 0);
+    let texture_arrow = hud_word_at(c, hud, 0x444u32.wrapping_add((style_arrow as u32) << 2));
     let _ = sprite_call(c, hud, texture_arrow, p, size2, [ONE, ONE], colour)?;
     let style_side = rider_style(c, rider_slot);
     let clamped = if (style_side as i64) < 4 {
@@ -1756,10 +1927,10 @@ pub fn hud_draw_rider_indicator(c: &mut Cpu, args: &RiderIndicator) -> Res<u64> 
     };
     let shifted = sx((clamped as u32) << 24);
     let off = sx(((shifted as u32) as i32 >> 22) as u32);
-    let texture_side = rd(c, sx((hud as u32).wrapping_add(off as u32)), 0x45c);
+    let texture_side = hud_word_at(c, hud, (off as u32).wrapping_add(0x45c));
     let side_pos = [p[0] + size2[0], p[1]];
     let side_v0 = sprite_call(c, hud, texture_side, side_pos, size1, [ONE, ONE], colour)?;
-    let pulse = rdf(c, rider, RIDER_PULSE);
+    let pulse = panel_float(c, rider, RIDER_PULSE);
     let pulsing = FpuF32::ZERO.le(pulse);
     abi::set_fcc(c, pulsing);
     if !pulsing {
@@ -1962,6 +2133,11 @@ mod tests {
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;
+
+    mod font_at {
+        /// `cFont` base scale (`+0x30`).
+        pub const BASE_SCALE: u32 = 0x30;
+    }
 
     const GATE: u32 = 0x0184_f000;
     const MAGIC: u32 = 0x4e31_3902;

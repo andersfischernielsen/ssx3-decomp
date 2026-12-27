@@ -1,6 +1,6 @@
 //! The pop-up messages of the race HUD: set a message's text and show it.
 //!
-//! The race code owns the message records, and the renderer reads them, so they stay in guest RAM.
+//! The messages are `cHUDFX` effects (`HudFx`).
 
 use crate::abi::{arg64, farg, ret};
 use crate::call::Flow;
@@ -9,6 +9,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{back_edge, call, enter};
+use ssx3_game_base::race::{HudFx, with_hud_fx};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (SET_TEXT, a_set_text, "cHUDFX_SetText"),
@@ -27,43 +28,40 @@ const SPRINTF: u32 = 0x0041_7828;
 const NUMBER_TEXT: u64 = 0x004a_5e20;
 const NUMBER_FORMAT: u64 = 0x004a_1070;
 
-const KIND: u32 = 0;
-/// Seconds since the message appeared, or -1 while it waits for its delay to pass.
-const TIMER: u32 = 4;
-/// The delay, counting up from a negative number of seconds.
-const DELAY: u32 = 8;
-const STYLE: u32 = 0xc;
-const NUMBER: u32 = 0x14;
-const TEXT: u32 = 0x18;
-
 /// Copy `text` into a message; null gives an empty text.
 fn set_text(c: &mut Cpu, message: u32, text: u64) {
-    let mut to = message.wrapping_add(TEXT);
+    let mut index = 0usize;
     if text != 0 {
         let mut from = text as u32;
-        let mut character = c.bus.read8(from);
+        let mut character = c.peek_span(from, 1, |c| c.bus.read8(from));
         while character != 0 {
-            c.sb(to, character as u64);
+            if index < HudFx::TEXT_LEN as usize {
+                with_hud_fx(c, message, |x| x.display_str[index] = character);
+            }
             from = from.wrapping_add(1);
-            to = to.wrapping_add(1);
-            character = c.bus.read8(from);
+            index += 1;
+            character = c.peek_span(from, 1, |c| c.bus.read8(from));
             if character != 0 {
                 back_edge(c, 0x0011_7020);
             }
         }
     }
-    c.sb(to, 0);
+    if index < HudFx::TEXT_LEN as usize {
+        with_hud_fx(c, message, |x| x.display_str[index] = 0);
+    }
 }
 
 /// Show `text` at once.
 fn show(c: &mut Cpu, message: u64, kind: u64, text: u64, style: u64, timer: FpuF32) -> Flow {
-    call(c, SET_TEXT, &[message, text])?;
     let message = message as u32;
-    c.sw(message.wrapping_add(KIND), kind);
-    c.sw(message.wrapping_add(TIMER), timer.0 as u64);
-    c.sw(message.wrapping_add(STYLE), style);
-    c.sw(message.wrapping_add(NUMBER), 0);
-    c.sw(message.wrapping_add(DELAY), 0);
+    call(c, SET_TEXT, &[message as u64, text])?;
+    with_hud_fx(c, message, |x| {
+        x.id = kind as u32 as i32;
+        x.max_decay = timer.to_f32();
+        x.data = style as u32 as i32;
+        x.display_int = 0;
+        x.cur_decay = 0.0;
+    });
     Ok(())
 }
 
@@ -77,13 +75,15 @@ fn show_number_delayed(
     delay: FpuF32,
 ) -> Flow {
     call(c, SPRINTF, &[NUMBER_TEXT, NUMBER_FORMAT, number, style])?;
-    call(c, SET_TEXT, &[message, NUMBER_TEXT])?;
     let message = message as u32;
-    c.sw(message.wrapping_add(NUMBER), number);
-    c.sw(message.wrapping_add(KIND), kind);
-    c.sw(message.wrapping_add(DELAY), (-delay).0 as u64);
-    c.sw(message.wrapping_add(STYLE), style);
-    c.sw(message.wrapping_add(TIMER), FpuF32::from_f32(-1.0).0 as u64);
+    call(c, SET_TEXT, &[message as u64, NUMBER_TEXT])?;
+    with_hud_fx(c, message, |x| {
+        x.display_int = number as u32 as i32;
+        x.id = kind as u32 as i32;
+        x.cur_decay = (-delay).to_f32();
+        x.data = style as u32 as i32;
+        x.max_decay = -1.0;
+    });
     Ok(())
 }
 
@@ -114,6 +114,7 @@ fn a_show_number_delayed(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const TEXT: u32 = HudFx::TEXT;
     use crate::difftest::fakes::{fall_back, hook, prev_cell};
     use ssx3_ee::s15;
     use ssx3_game_base::object_calls::testing::*;

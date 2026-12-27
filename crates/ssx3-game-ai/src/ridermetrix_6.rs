@@ -40,7 +40,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{read_metrix, read_rider, with_metrix};
+use ssx3_game_base::race::{read_metrix, read_rider, with_hud_fx, with_metrix};
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,8 +51,6 @@ const GP_BASE: u32 = 0x004a_30f0;
 
 /// The HUD bank (`HUDfx`) has slots of 0x9c bytes.
 const HUD_SLOT_SIZE: u32 = 0x9c;
-/// The slot index of a `cHUDFX` (+0x98).
-const HUD_INDEX: u32 = 0x98;
 /// The number of `cHUDFX` entries `InitHUDFX` allocates (0x1ad0 bytes) and their pool tag.
 const HUD_COUNT: u32 = 44;
 const HUD_BYTES: u32 = HUD_COUNT * HUD_SLOT_SIZE;
@@ -534,10 +532,8 @@ pub fn init_hudfx(c: &mut Cpu, m: u32, rider: u32) -> R<()> {
     let mut i = 0i32;
     loop {
         let bank = read_metrix(c, m, |x| x.hu_dfx);
-        let at = bank
-            .wrapping_add(HUD_SLOT_SIZE.wrapping_mul(i as u32))
-            .wrapping_add(HUD_INDEX);
-        wr32(c, at, i as u32);
+        let at = bank.wrapping_add(HUD_SLOT_SIZE.wrapping_mul(i as u32));
+        with_hud_fx(c, at, |f| f.slot_id = i);
         i = i.wrapping_add(1);
         let count = read_metrix(c, m, |x| x.num_hu_dfx);
         if i >= count {

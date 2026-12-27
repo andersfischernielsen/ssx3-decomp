@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 
 type R<T> = Result<T, Unwound>;
 
@@ -110,12 +111,14 @@ const VT_DRAW_BOX: u32 = 8;
 const VT_DRAW_BOX_FLAG: u32 = 9;
 /// The font's integer line height, y scale, and the two floats `Font_MeasureText` takes; its shadow
 /// offset (two floats) and colour (four).
+#[cfg(test)]
 const FONT_LINE: u32 = 0x14;
+#[cfg(test)]
 const FONT_SCALE: u32 = 0x34;
+#[cfg(test)]
 const FONT_ARG0: u32 = 0x38;
+#[cfg(test)]
 const FONT_ARG1: u32 = 0x3c;
-const FONT_SHADOW: u32 = 0x28;
-const FONT_COLOR: u32 = 0x40;
 
 // The class vtables.
 const INT_VTABLE: u32 = 0x0048_6bb0;
@@ -269,7 +272,7 @@ fn point_font(c: &mut Cpu, item: u32) -> u32 {
 /// The width of a text through `Font_MeasureText(font, text, 0, 0)` with the font's two floats in
 /// `f12` / `f13`: the width in `f0`.
 fn measure_text_width(c: &mut Cpu, font: u32, text: u32) -> R<FpuF32> {
-    let (f12, f13) = (rd32(c, font + FONT_ARG0), rd32(c, font + FONT_ARG1));
+    let [f12, f13] = read_font(c, font, |f| f.scale.map(f32::to_bits));
     c.f[12] = f12;
     c.f[13] = f13;
     gcall(c, FONT_MEASURE_TEXT, [font, text, 0, 0])?;
@@ -944,13 +947,16 @@ pub fn menu_sys_text_edit_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<()> 
         };
         let (cr, cg, cb) = (rd32(c, rgb), rd32(c, rgb + 4), rd32(c, rgb + 8));
         let font = point_font(c, item);
-        wr32(c, font + FONT_COLOR, F_ONE.0);
-        wr32(c, font + FONT_COLOR + 4, cr);
-        wr32(c, font + FONT_COLOR + 8, cg);
-        wr32(c, font + FONT_COLOR + 12, cb);
+        with_font(c, font, |f| {
+            f.color = [
+                F_ONE.to_f32(),
+                f32::from_bits(cr),
+                f32::from_bits(cg),
+                f32::from_bits(cb),
+            ];
+        });
         let font = point_font(c, item);
-        wr32(c, font + FONT_SHADOW, F_TWO);
-        wr32(c, font + FONT_SHADOW + 4, F_TWO);
+        with_font(c, font, |f| f.shadow_offset = [FpuF32(F_TWO).to_f32(); 2]);
         let caption = rd32(c, item + IT_F14);
         if caption != 0 {
             let x = rdf(c, rect) + F_SIXTEEN;
@@ -995,8 +1001,7 @@ pub fn menu_sys_text_edit_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<()> 
             draw_strip(c, 4, 4, verts)?;
         }
         let font = point_font(c, item);
-        wr32(c, font + FONT_SHADOW, 0);
-        wr32(c, font + FONT_SHADOW + 4, 0);
+        with_font(c, font, |f| f.shadow_offset = [0.0; 2]);
         Ok(())
     })
 }
@@ -1067,8 +1072,12 @@ pub fn menu_sys_color_channel_item_measure(c: &mut Cpu, out: u32, item: u32) -> 
         wr32(c, buf, 0);
         wr32(c, buf + 4, 0);
         let font = point_font(c, item);
-        let line = FpuF32::from_i32(rd32(c, font + FONT_LINE) as i32);
-        let scale = rdf(c, font + FONT_SCALE);
+        let (line, scale) = read_font(c, font, |f| {
+            (
+                FpuF32::from_i32(f.max_char_height),
+                FpuF32::from_f32(f.base_scale[1]),
+            )
+        });
         wr32(c, buf + 0xc, ((line * scale) + F_TWELVE).0);
         let n2 = rd32(c, CHANNEL_NAMES + 8);
         let w2 = row_text_width(c, item, n2)?;
@@ -1146,10 +1155,10 @@ pub fn menu_sys_color_channel_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<
         wr32(c, buf + 8, cg);
         wr32(c, buf + 0xc, cb);
         let font = point_font(c, item);
-        copy16(c, font + FONT_COLOR, buf);
+        let words = [0, 4, 8, 12].map(|o| f32::from_bits(rd32(c, buf + o)));
+        with_font(c, font, |f| f.color = words);
         let font = point_font(c, item);
-        wr32(c, font + FONT_SHADOW, F_TWO);
-        wr32(c, font + FONT_SHADOW + 4, F_TWO);
+        with_font(c, font, |f| f.shadow_offset = [FpuF32(F_TWO).to_f32(); 2]);
         // The channel's name.
         let index = rd32(c, item + IT_F18);
         let name = rd32(c, CHANNEL_NAMES.wrapping_add(index << 2));

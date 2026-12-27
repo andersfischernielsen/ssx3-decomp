@@ -15,6 +15,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
+use ssx3_game_base::ui::read_texture_element;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x001e_91a8, a_colour, "HUD_GetElemColor"),
@@ -37,16 +38,6 @@ mod element {
     pub const COLOUR: u32 = 0x10;
 }
 
-mod texture {
-    /// The image, for the draw state.
-    pub const IMAGE: u32 = 0;
-    pub const SIZE: u32 = 4;
-    pub const TOP: u32 = 0xc;
-    pub const LEFT: u32 = 0x10;
-    pub const RIGHT: u32 = 0x14;
-    pub const BOTTOM: u32 = 0x18;
-}
-
 mod renderer {
     /// `gp` minus this holds the renderer.
     pub const BELOW_GP: u32 = 0x854;
@@ -66,6 +57,15 @@ mod vertex {
     pub const COLOUR: u32 = 0x10;
     pub const POSITION: u32 = 0x20;
 }
+
+/// The `cTextureElement` width (axis 0) or height (axis 1).
+fn texture_size(c: &mut Cpu, texture: u32, axis: u32) -> FpuF32 {
+    let (w, h) = read_texture_element(c, texture, |e| (e.width, e.height));
+    FpuF32([w, h][axis as usize].to_bits())
+}
+
+/// Where the width and height lie in a `cTextureElement`.
+const TEXTURE_SIZE: u32 = 4;
 
 fn float(c: &mut Cpu, at: u32) -> FpuF32 {
     FpuF32(c.bus.read32(at))
@@ -190,7 +190,7 @@ pub fn elem_size_value(c: &mut Cpu, element: u32, texture: u32) -> [FpuF32; 2] {
     [0, 1].map(|i| {
         let own = c.lh(element.wrapping_add(element::SIZE + 2 * i)) as i32;
         if own < 0 && texture != 0 {
-            float(c, texture.wrapping_add(texture::SIZE + 4 * i))
+            texture_size(c, texture, i)
         } else {
             FpuF32::from_i32(own.max(0))
         }
@@ -288,7 +288,7 @@ fn size(c: &mut Cpu, element: u32, out: u32, texture: u64) -> u64 {
         let own = own as i32;
         put_float(c, to, FpuF32::from_i32(own.max(0)));
         if own < 0 && texture != 0 {
-            let v = float(c, (texture as u32).wrapping_add(texture::SIZE + 4 * i));
+            let v = texture_size(c, texture as u32, i);
             put_float(c, to, v);
         }
     }
@@ -309,7 +309,7 @@ struct Alignment {
 fn draw_sprite(c: &mut Cpu, texture: u32, [position, size, scale, colour]: [u32; 4]) -> Flow {
     let global = (c.g[GP][0] as u32).wrapping_sub(renderer::BELOW_GP);
     let renderer = c.bus.read32(global);
-    let image = c.lw(texture.wrapping_add(texture::IMAGE));
+    let image = read_texture_element(c, texture, |e| e.source_shape as i64 as u64);
     let state = c.bus.read32(renderer.wrapping_add(renderer::DRAW_STATE));
     c.sh(state.wrapping_add(DRAW_STATE_IMAGE), image);
 
@@ -343,9 +343,11 @@ fn draw_sprite(c: &mut Cpu, texture: u32, [position, size, scale, colour]: [u32;
         [start, start + size * float(c, scale.wrapping_add(at))]
     };
     let (x, y) = (span(0), span(1));
-    let mut edge = |at: u32| float(c, texture.wrapping_add(at));
-    let u = [edge(texture::LEFT), edge(texture::RIGHT)];
-    let v = [edge(texture::TOP), edge(texture::BOTTOM)];
+    // Read after the colour stores, as the old body does (a frame over the element sees them).
+    let (u, v) = read_texture_element(c, texture, |e| {
+        let f = |x: f32| FpuF32(x.to_bits());
+        ([f(e.left), f(e.right)], [f(e.top), f(e.bottom)])
+    });
     for i in 0..4 {
         let vertex = vertices + vertex::SIZE * i;
         let (column, row) = (i as usize % 2, i as usize / 2);
@@ -411,7 +413,7 @@ fn a_position(c: &mut Cpu) {
 fn a_size(c: &mut Cpu) {
     let (element, out, texture) = (arg(c, 0), arg(c, 1), arg64(c, 2));
     let from_texture =
-        texture != 0 && overlaps(out, 8, (texture as u32).wrapping_add(texture::SIZE), 8);
+        texture != 0 && overlaps(out, 8, (texture as u32).wrapping_add(TEXTURE_SIZE), 8);
     if overlaps(out, 8, element.wrapping_add(element::SIZE), 4) || from_texture {
         c.g[V0][0] = size(c, element, out, texture);
     } else {
@@ -525,6 +527,10 @@ mod tests {
     use ssx3_ee::s05;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
+
+    mod texture {
+        pub const SIZE: u32 = super::TEXTURE_SIZE;
+    }
 
     scripted_callees! { arm:
         quiet align_x = s05::OVERRIDE_0021E750, f_0021e750__generated;

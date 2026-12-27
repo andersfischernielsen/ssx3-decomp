@@ -37,7 +37,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::with_font;
+use ssx3_game_base::hud::{Hud1P, HudRadar, read_hud, with_hud};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -1146,6 +1149,61 @@ mod meter {
     pub const LAST_RIDER: u32 = 0x34;
 }
 
+/// The typed HUD the meter lives in, with its rider slot: the meter is the `cHUDRadar` of
+/// `Hud1P::rider_info[slot]` (`hud + 0x48 + 0x8c * slot + 8`). `None` for a meter anywhere else
+/// (a fixture's meter): its words are guest bytes.
+fn meter_home(c: &mut Cpu, this: u64) -> Option<(u32, usize)> {
+    (0..2usize).find_map(|slot| {
+        let hud = (this as u32).wrapping_sub(0x50 + 0x8c * slot as u32);
+        c.live_object::<Hud1P>(hud).map(|_| (hud, slot))
+    })
+}
+
+/// The float word of the radar at byte offset `field` (the `meter::` words).
+fn radar_word(r: &HudRadar, field: u32) -> f32 {
+    match field {
+        meter::TEXT_X => r.text_pos[0],
+        meter::TEXT_Y => r.text_pos[1],
+        meter::TOP => r.strip_top,
+        meter::BOTTOM => r.strip_bottom,
+        meter::CENTRE_X => r.strip_center_x,
+        meter::BAR_BOTTOM => r.bar_top,
+        meter::BAR_TOP => r.bottom_arrow_row,
+        meter::SCALE => r.pixels_per_unit,
+        _ => panic!("meter has no float word at {field:#x}"),
+    }
+}
+
+/// `lwc1 this+field` of a meter word: from the typed HUD that holds the meter, else the bytes.
+fn meter_f(c: &mut Cpu, this: u64, field: u32) -> FpuF32 {
+    match meter_home(c, this) {
+        Some((hud, slot)) => read_hud(c, hud, |h| {
+            FpuF32(radar_word(&h.rider_info[slot].radar, field).to_bits())
+        }),
+        None => fl(c, at(this, field)),
+    }
+}
+
+/// `lw this+0x34`: the rider slot the meter drew last, sign-extended.
+fn meter_last_rider(c: &mut Cpu, this: u64) -> u64 {
+    match meter_home(c, this) {
+        Some((hud, slot)) => read_hud(c, hud, |h| {
+            sx(h.rider_info[slot].radar.viewer_ai_index as u32)
+        }),
+        None => rd(c, this, meter::LAST_RIDER),
+    }
+}
+
+/// `sw this+0x34`.
+fn set_meter_last_rider(c: &mut Cpu, this: u64, value: u64) {
+    match meter_home(c, this) {
+        Some((hud, slot)) => with_hud(c, hud, |h| {
+            h.rider_info[slot].radar.viewer_ai_index = value as u32 as i32;
+        }),
+        None => wr(c, this, meter::LAST_RIDER, value),
+    }
+}
+
 /// A race-progress record (`RACE_RECORDS`): course distance and position, the displayed offset
 /// and whether it is valid.
 mod racer_row {
@@ -1155,17 +1213,31 @@ mod racer_row {
     pub const VALID: u32 = 0x14;
 }
 
-/// A meter icon entry (`METER_TABLE`, 0x10 bytes): width, height, texture; and the texture
-/// record's handle and the four texture coordinates.
+/// A meter icon entry (`METER_TABLE`, 0x10 bytes): width, height and the texture element.
 mod icon {
     pub const WIDTH: u32 = 0x04;
     pub const HEIGHT: u32 = 0x08;
     pub const TEXTURE: u32 = 0x0c;
-    pub const TEX_HANDLE: u32 = 0x00;
-    pub const TEX_V0: u32 = 0x0c;
-    pub const TEX_U0: u32 = 0x10;
-    pub const TEX_U1: u32 = 0x14;
-    pub const TEX_V1: u32 = 0x18;
+}
+
+/// The fields of a meter icon's `cTextureElement` the quads use: the shape handle (a sign-extended
+/// word) and the UV rectangle.
+struct TexRect {
+    handle: u64,
+    u0: FpuF32,
+    u1: FpuF32,
+    v0: FpuF32,
+    v1: FpuF32,
+}
+
+fn tex_rect(c: &mut Cpu, texture: u32) -> TexRect {
+    read_texture_element(c, texture, |e| TexRect {
+        handle: e.source_shape as i64 as u64,
+        u0: FpuF32(e.left.to_bits()),
+        u1: FpuF32(e.right.to_bits()),
+        v0: FpuF32(e.top.to_bits()),
+        v1: FpuF32(e.bottom.to_bits()),
+    })
 }
 
 /// The meter-enabled flag (`gp - 0x994`); `PROGRESS_RESET` (`gp - 0x990`) hides the HUD.
@@ -1350,7 +1422,7 @@ fn meter_slew_rows(c: &mut Cpu, this: u64, me: u64, count: u64, my_pos: FpuF32) 
     let neg_step = gpf(c, -0x54ec);
     for i in 0..6u32 {
         let row = RACE_RECORDS.wrapping_add(RECORD_SIZE * i);
-        if rd(c, this, meter::LAST_RIDER) != me {
+        if meter_last_rider(c, this) != me {
             c.sw(row.wrapping_add(racer_row::VALID), 0);
         }
         if (i as i64) < (count as i64) {
@@ -1413,17 +1485,23 @@ fn meter_draw_percent(c: &mut Cpu, this: u64, fraction: FpuF32) -> R<()> {
     let percent = (fraction * HUNDRED + HALF).to_i32();
     let text = sprintf_guest_format(c, PERCENT_FORMAT, &[Arg::Int(sx(percent as u32))]);
     let font = gpw(c, METER_FONT);
+    let font_addr = font as u32;
     let shrink = gpf(c, -0x54dc);
-    copy_bytes(c, TEXT_COLOUR, at(font, 0x40), 16);
-    let scale = [
-        fl(c, at(font, 0x30)) * shrink,
-        fl(c, at(font, 0x34)) * shrink,
-    ];
-    fw(c, at(font, 0x38), scale[0]);
-    fw(c, at(font, 0x3c), scale[1]);
-    copy_bytes(c, TEXT_SHADOW_COLOUR, at(font, 0x50), 16);
-    let offset = gp_at(c, TEXT_SCALE);
-    copy_bytes(c, offset, at(font, 0x28), 8);
+    let colour: [u32; 4] = std::array::from_fn(|i| c.lw(TEXT_COLOUR + 4 * i as u32) as u32);
+    let shadow_colour: [u32; 4] =
+        std::array::from_fn(|i| c.lw(TEXT_SHADOW_COLOUR + 4 * i as u32) as u32);
+    let offset_address = gp_at(c, TEXT_SCALE);
+    let offset: [u32; 2] = std::array::from_fn(|i| c.lw(offset_address + 4 * i as u32) as u32);
+    with_font(c, font_addr, |f| {
+        f.color = colour.map(f32::from_bits);
+        let scale = [
+            FpuF32(f.base_scale[0].to_bits()) * shrink,
+            FpuF32(f.base_scale[1].to_bits()) * shrink,
+        ];
+        f.scale = [f32::from_bits(scale[0].0), f32::from_bits(scale[1].0)];
+        f.shadow_color = shadow_colour.map(f32::from_bits);
+        f.shadow_offset = offset.map(f32::from_bits);
+    });
     let renderer = gpw(c, RENDERER_GLOBAL);
     let state = rd(c, renderer, RENDERER_STATE);
     let word = c.lw(at(state, 8)) as u32;
@@ -1433,17 +1511,15 @@ fn meter_draw_percent(c: &mut Cpu, this: u64, fraction: FpuF32) -> R<()> {
             c.sb(buffer.wrapping_add(i as u32), byte as u64);
         }
         c.sb(buffer.wrapping_add(text.len() as u32), 0);
-        let x = fl(c, at(this, meter::TEXT_X));
+        let x = meter_f(c, this, meter::TEXT_X);
         let x = slid(c, x);
-        let y = fl(c, at(this, meter::TEXT_Y));
+        let y = meter_f(c, this, meter::TEXT_Y);
         c.f[12] = x.0;
         c.f[13] = y.0;
         call(c, DRAW_TEXT_CENTERED, &[font, sx(buffer)])
     })?;
     let font = gpw(c, METER_FONT);
-    let base = [fl(c, at(font, 0x30)), fl(c, at(font, 0x34))];
-    fw(c, at(font, 0x38), base[0]);
-    fw(c, at(font, 0x3c), base[1]);
+    with_font(c, font as u32, |f| f.scale = f.base_scale);
     Ok(())
 }
 
@@ -1463,21 +1539,21 @@ fn meter_draw_arrows(c: &mut Cpu, this: u64, count: u64, lo: FpuF32, hi: FpuF32)
             continue;
         }
         let step = gpf(c, -0x54d8);
-        let mut va = fl(c, texture.wrapping_add(icon::TEX_V1));
+        let tex = tex_rect(c, texture);
+        let mut va = tex.v1;
         let shown = fl(c, row.wrapping_add(racer_row::SHOWN));
-        let centre = fl(c, at(this, meter::CENTRE_X));
+        let centre = meter_f(c, this, meter::CENTRE_X);
         let centre = slid(c, centre);
         let width = fl(c, arrow.wrapping_add(icon::WIDTH));
-        let mut vb = fl(c, texture.wrapping_add(icon::TEX_V0));
-        let mut y = fl(c, at(this, meter::BOTTOM));
+        let mut vb = tex.v0;
+        let mut y = meter_f(c, this, meter::BOTTOM);
         let half_width = width * HALF;
         let x = centre + (-shown) * step;
         if hi.lt(distance) {
             std::mem::swap(&mut va, &mut vb);
-            y = fl(c, at(this, meter::TOP));
+            y = meter_f(c, this, meter::TOP);
         }
-        let u0 = fl(c, texture.wrapping_add(icon::TEX_U0));
-        let u1 = fl(c, texture.wrapping_add(icon::TEX_U1));
+        let (u0, u1) = (tex.u0, tex.u1);
         let height = fl(c, arrow.wrapping_add(icon::HEIGHT));
         let quad = corners(
             (u0, u1),
@@ -1485,7 +1561,7 @@ fn meter_draw_arrows(c: &mut Cpu, this: u64, count: u64, lo: FpuF32, hi: FpuF32)
             (x - half_width, x + half_width),
             (y, y + height),
         );
-        let handle = c.lw(texture.wrapping_add(icon::TEX_HANDLE));
+        let handle = tex.handle;
         draw_meter_quad(c, 10, [0x80; 3], handle, quad)?;
     }
     Ok(())
@@ -1505,24 +1581,21 @@ fn meter_draw_track(
 ) -> R<()> {
     let length = fl(c, at(course, 0x10));
     let texture = c.lw(METER_TABLE.wrapping_add(icon::TEXTURE)) as u32;
-    let mut top = fl(c, at(this, meter::BAR_TOP));
-    let mut bottom = fl(c, at(this, meter::BAR_BOTTOM));
+    let mut top = meter_f(c, this, meter::BAR_TOP);
+    let mut bottom = meter_f(c, this, meter::BAR_BOTTOM);
     if length.lt(hi) {
-        let scale = fl(c, at(this, meter::SCALE));
+        let scale = meter_f(c, this, meter::SCALE);
         bottom = bottom + (hi - length) * scale;
     }
     if lo.lt(FpuF32::ZERO) {
-        let scale = fl(c, at(this, meter::SCALE));
+        let scale = meter_f(c, this, meter::SCALE);
         top = top + lo * scale;
     }
-    let u0 = fl(c, texture.wrapping_add(icon::TEX_U0));
-    let centre = fl(c, at(this, meter::CENTRE_X));
+    let tex = tex_rect(c, texture);
+    let (u0, u1, v0, v1, handle) = (tex.u0, tex.u1, tex.v0, tex.v1, tex.handle);
+    let centre = meter_f(c, this, meter::CENTRE_X);
     let centre = slid(c, centre);
     let half = gpf(c, -0x54d4);
-    let v0 = fl(c, texture.wrapping_add(icon::TEX_V0));
-    let u1 = fl(c, texture.wrapping_add(icon::TEX_U1));
-    let v1 = fl(c, texture.wrapping_add(icon::TEX_V1));
-    let handle = c.lw(texture.wrapping_add(icon::TEX_HANDLE));
     draw_meter_quad(
         c,
         9,
@@ -1535,7 +1608,7 @@ fn meter_draw_track(
             (top, bottom),
         ),
     )?;
-    let centre = fl(c, at(this, meter::CENTRE_X));
+    let centre = meter_f(c, this, meter::CENTRE_X);
     let centre = slid(c, centre);
     let half = gpf(c, -0x54d0);
     let mark = top + (bottom - top) * fraction;
@@ -1615,9 +1688,9 @@ fn meter_draw_racers(
             continue;
         }
         let offset = distance - lo;
-        let scale = fl(c, at(this, meter::SCALE));
-        let bar_top = fl(c, at(this, meter::BAR_TOP));
-        let centre = fl(c, at(this, meter::CENTRE_X));
+        let scale = meter_f(c, this, meter::SCALE);
+        let bar_top = meter_f(c, this, meter::BAR_TOP);
+        let centre = meter_f(c, this, meter::CENTRE_X);
         let mut centre = slid(c, centre);
         let y = bar_top - offset * scale;
         let mut top_edge = bar_top;
@@ -1629,16 +1702,16 @@ fn meter_draw_racers(
             let side = gpf(c, -0x54cc);
             centre = centre - shown * side;
             let human = meter_rider_is_human(c, rider)?;
-            top_edge = fl(c, at(this, meter::BAR_TOP));
+            top_edge = meter_f(c, this, meter::BAR_TOP);
             if human == 0 { (0x0e, 2) } else { (0x0d, 3) }
         };
         let icon = icon_entry(entry);
         let height = fl(c, icon.wrapping_add(icon::HEIGHT));
         let texture = c.lw(icon.wrapping_add(icon::TEXTURE)) as u32;
         let half_height = height * HALF;
-        let bar_bottom = fl(c, at(this, meter::BAR_BOTTOM));
-        let v0 = fl(c, texture.wrapping_add(icon::TEX_V0));
-        let v1 = fl(c, texture.wrapping_add(icon::TEX_V1));
+        let bar_bottom = meter_f(c, this, meter::BAR_BOTTOM);
+        let tex = tex_rect(c, texture);
+        let (v0, v1) = (tex.v0, tex.v1);
         let Some((y0, y1, va, vb)) = clip_icon(
             top_edge,
             bar_bottom,
@@ -1649,10 +1722,9 @@ fn meter_draw_racers(
         ) else {
             continue;
         };
-        let u0 = fl(c, texture.wrapping_add(icon::TEX_U0));
-        let u1 = fl(c, texture.wrapping_add(icon::TEX_U1));
+        let (u0, u1) = (tex.u0, tex.u1);
         let half_width = fl(c, icon.wrapping_add(icon::WIDTH)) * HALF;
-        let handle = c.lw(texture.wrapping_add(icon::TEX_HANDLE));
+        let handle = tex.handle;
         draw_meter_quad(
             c,
             prim,
@@ -1727,8 +1799,8 @@ fn marker_quad(
     lo: FpuF32,
 ) -> R<Option<(u64, [Corner; 4])>> {
     let offset = distance - lo;
-    let scale = fl(c, at(this, meter::SCALE));
-    let top_edge = fl(c, at(this, meter::BAR_TOP));
+    let scale = meter_f(c, this, meter::SCALE);
+    let top_edge = meter_f(c, this, meter::BAR_TOP);
     let icon = icon_entry(5).wrapping_add(kind << 4);
     let y = top_edge - offset * scale;
     let height = fl(c, icon.wrapping_add(icon::HEIGHT));
@@ -1736,18 +1808,17 @@ fn marker_quad(
     let half_height = height * HALF;
     let texture = c.lw(icon.wrapping_add(icon::TEXTURE)) as u32;
     let half_width = width * HALF;
-    let bar_bottom = fl(c, at(this, meter::BAR_BOTTOM));
-    let v0 = fl(c, texture.wrapping_add(icon::TEX_V0));
-    let v1 = fl(c, texture.wrapping_add(icon::TEX_V1));
+    let bar_bottom = meter_f(c, this, meter::BAR_BOTTOM);
+    let tex = tex_rect(c, texture);
+    let (v0, v1) = (tex.v0, tex.v1);
     let Some((y0, y1, va, vb)) = clip_icon(top_edge, bar_bottom, y, half_height, height, (v0, v1))
     else {
         return Ok(None);
     };
-    let u0 = fl(c, texture.wrapping_add(icon::TEX_U0));
-    let u1 = fl(c, texture.wrapping_add(icon::TEX_U1));
-    let centre = fl(c, at(this, meter::CENTRE_X));
+    let (u0, u1) = (tex.u0, tex.u1);
+    let centre = meter_f(c, this, meter::CENTRE_X);
     let centre = slid(c, centre);
-    let handle = c.lw(texture.wrapping_add(icon::TEX_HANDLE));
+    let handle = tex.handle;
     Ok(Some((
         handle,
         corners(
@@ -1817,7 +1888,7 @@ pub fn hud1p_draw_progress_meter(c: &mut Cpu, this: u64, rider: u64) -> R<u64> {
     meter_draw_percent(c, this, fraction)?;
     meter_draw_arrows(c, this, count, lo, hi)?;
     meter_draw_track(c, this, course, lo, hi, fraction)?;
-    let scale = fl(c, at(this, meter::SCALE));
+    let scale = meter_f(c, this, meter::SCALE);
     let margin = TWENTY.div(scale);
     let hi2 = hi + margin;
     let lo2 = lo - margin;
@@ -1828,7 +1899,7 @@ pub fn hud1p_draw_progress_meter(c: &mut Cpu, this: u64, rider: u64) -> R<u64> {
     let state = rd(c, renderer, RENDERER_STATE);
     wr(c, renderer, RENDERER_STATE, addi(state, -0x14));
     let result = renderer_call(c, renderer, 0x100, &[])?;
-    wr(c, this, meter::LAST_RIDER, me);
+    set_meter_last_rider(c, this, me);
     Ok(result)
 }
 value_adapter!(

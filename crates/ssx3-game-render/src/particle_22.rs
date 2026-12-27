@@ -29,6 +29,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::read_font;
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,13 +66,6 @@ const GM_TEX_READY: u32 = 0x6b90; // matricesValid (0 = dirty)
 const GM_VIEWS: u32 = 0x6d20; // viewStack
 const VIEW_STRIDE: u32 = 0x230;
 const VIEW_MODE: u32 = 0x20; // projection type (0 = VU0-projected)
-
-/// `sFontRes9028` fields.
-const FONT_COUNT: u32 = 0x00;
-const FONT_TABLE: u32 = 0x04;
-const FONT_DEF: u32 = 0x08;
-const FONT_FIRST: u32 = 0x0c;
-const FONT_LAST: u32 = 0x10;
 
 /// `sGlyph9028` (12-byte record): code, w/h bytes, u/v words, adv/xoff/yoff signed bytes.
 const GLYPH_SIZE: u32 = 12;
@@ -171,15 +165,21 @@ fn pack_xyz(ax: i32, ay: i32, az: i32) -> u64 {
 /// `Find9028(font, code)`: direct index in [first, last], binary search above last, the default
 /// glyph for a miss (0 if the font has none), and 0 below first.
 fn find_glyph(c: &mut Cpu, font: u32, code: u32, search_head: u32) -> u32 {
-    let first = c.lw(font.wrapping_add(FONT_FIRST));
+    let (first, last, table, count, default) = read_font(c, font, |f| {
+        (
+            f.first_code as i64 as u64,
+            f.last_linear_code as i64 as u64,
+            f.glyphs,
+            f.num_glyphs,
+            f.missing_glyph,
+        )
+    });
     if (code as i64) < (first as i64) {
         return 0;
     }
-    let last = c.lw(font.wrapping_add(FONT_LAST));
     if (last as i64) < (code as i64) {
-        let table = rd32(c, font.wrapping_add(FONT_TABLE));
         let mut lo = ((last as u32).wrapping_sub(first as u32)) as i32;
-        let mut hi = (c.lw(font.wrapping_add(FONT_COUNT)) as u32) as i32;
+        let mut hi = count;
         let mut sum = lo.wrapping_add(hi);
         loop {
             let mid = sum >> 1;
@@ -196,14 +196,13 @@ fn find_glyph(c: &mut Cpu, font: u32, code: u32, search_head: u32) -> u32 {
             let more = lo < hi;
             sum = lo.wrapping_add(hi);
             if !more {
-                return c.lw(font.wrapping_add(FONT_DEF)) as u32;
+                return default;
             }
             if event_due(c) {
                 deliver_event_here(c, search_head);
             }
         }
     } else {
-        let table = rd32(c, font.wrapping_add(FONT_TABLE));
         let code_bytes = code.wrapping_mul(GLYPH_SIZE);
         let first_bytes = (first as u32).wrapping_mul(GLYPH_SIZE);
         table.wrapping_add(code_bytes).wrapping_sub(first_bytes)
@@ -580,11 +579,15 @@ pub fn ps2_graphics_man_draw_glyphs_w(
 
     let f204 = FpuF32(0x434c_0000);
     let f128 = FpuF32(0x4300_0000);
-    let c2 = rdf(c, color.wrapping_add(0x08));
-    let c3 = rdf(c, color.wrapping_add(0x0c));
+    // The colour may be a font's (`cFont+0x40`/`+0x50`): read it through the typed object's bytes.
+    let (c2, c3, c1, c0) = c.peek_span(color, 16, |c| {
+        let c2 = rdf(c, color.wrapping_add(0x08));
+        let c3 = rdf(c, color.wrapping_add(0x0c));
+        let c1 = rdf(c, color.wrapping_add(0x04));
+        let c0 = rdf(c, color);
+        (c2, c3, c1, c0)
+    });
     let c2b = c2 * f204;
-    let c1 = rdf(c, color.wrapping_add(0x04));
-    let c0 = rdf(c, color);
     let c3b = c3 * f204;
     let c1b = c1 * f204;
     wr64(c, block.wrapping_add(0x48), 0x5252);
@@ -677,6 +680,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// `sFontRes9028` fields.
+    const FONT_COUNT: u32 = 0x00;
+    const FONT_TABLE: u32 = 0x04;
+    const FONT_DEF: u32 = 0x08;
+    const FONT_FIRST: u32 = 0x0c;
+    const FONT_LAST: u32 = 0x10;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

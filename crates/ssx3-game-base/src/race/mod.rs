@@ -15,6 +15,7 @@ pub mod focus_man;
 pub mod fwd_diff;
 pub mod game_module;
 pub mod hints;
+pub mod hudfx;
 pub mod metrix;
 pub mod occlusion_man;
 pub mod overlap_list;
@@ -39,6 +40,7 @@ pub use fwd_diff::{
 };
 pub use game_module::GameModule;
 pub use hints::{IntHint, PathIntersectInfo, read_hint, read_path_info, with_hint, with_path_info};
+pub use hudfx::{HudFx, read_hud_fx, with_hud_fx};
 pub use metrix::{RiderMetrix, TrickNameDef, read_metrix, with_metrix};
 pub use occlusion_man::{CurtainInView, OcclusionMan};
 pub use overlap_list::{NOT_GATHERED, OverlapKind, OverlapList, overlaps, set_overlaps};

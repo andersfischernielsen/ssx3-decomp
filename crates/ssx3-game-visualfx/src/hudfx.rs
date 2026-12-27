@@ -2,8 +2,8 @@
 //! `list-n27-visualfx-hudfx-1`): the `cHUDFX` constructor and the number/delayed message
 //! setters.
 //!
-//! The shared number buffer (`0x4a5e20`), its `"%d"` format (`0x4a1070`) and the `cHUDFX` fields
-//! stay in guest RAM at their real addresses and layouts through the named offsets below. Calls
+//! The shared number buffer (`0x4a5e20`) and its `"%d"` format (`0x4a1070`) stay in guest RAM at
+//! their real addresses; the `cHUDFX` fields are the typed `HudFx` (the text is lent to `cHUDFX_SetText`). Calls
 //! into code that is still register-level (including the same-unit `cHUDFX_SetText` and libc
 //! `sprintf`) stay whole 64-bit `call_full` calls by address, so the call logs match the
 //! generated bodies'.
@@ -22,6 +22,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{HudFx, with_hud_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -39,18 +40,6 @@ const NUMBER_TEXT: u32 = 0x004a_5e20;
 /// The `"%d"` format string (`D_004A1070`).
 const NUMBER_FORMAT: u32 = 0x004a_1070;
 
-/// `cHUDFX` fields.
-const FX_TYPE: u32 = 0x0;
-const FX_TIMER: u32 = 0x4;
-const FX_DELAY: u32 = 0x8;
-const FX_STYLE: u32 = 0xc;
-const FX_NUMBER: u32 = 0x14;
-
-/// Constructor value in the state word (`0x34`).
-const FX_CTOR_STATE: u64 = 0x34;
-/// `-1.0f`, the timer `cHUDFX_ShowDelayed` stores.
-const MINUS_ONE: u64 = 0xbf80_0000;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -65,10 +54,10 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 // --- cHUDFX_ctor (0x116fa8). -------------------------------------------------------------------
 
-/// `cHUDFX* cHUDFX_ctor(cHUDFX* this)` (0x116fa8): store `0x34` at `this+0` and return the
-/// whole incoming `this`.
+/// `cHUDFX* cHUDFX_ctor(cHUDFX* this)` (0x116fa8): adopt the effect as a free slot
+/// (`kHFX_Null`) and return the whole incoming `this`.
 pub fn chudfx_ctor(c: &mut Cpu, this_full: u64) -> u64 {
-    c.sw(this_full as u32, FX_CTOR_STATE);
+    c.object::<HudFx>(this_full as u32).id = HudFx::NULL;
     this_full
 }
 
@@ -105,11 +94,13 @@ pub fn chudfx_show_number(
         HUDFX_SET_TEXT,
         [this_full, NUMBER_TEXT as u64, 0, 0, 0, 0, 0, 0],
     )?;
-    c.sw(this.wrapping_add(FX_NUMBER), value_full);
-    c.sw(this.wrapping_add(FX_TYPE), id_full);
-    c.sw(this.wrapping_add(FX_TIMER), decay.0 as u64);
-    c.sw(this.wrapping_add(FX_STYLE), data_full);
-    c.sw(this.wrapping_add(FX_DELAY), 0);
+    with_hud_fx(c, this, |x| {
+        x.display_int = value_full as u32 as i32;
+        x.id = id_full as u32 as i32;
+        x.max_decay = decay.to_f32();
+        x.data = data_full as u32 as i32;
+        x.cur_decay = 0.0;
+    });
     Ok(())
 }
 
@@ -133,11 +124,13 @@ pub fn chudfx_show_delayed_00117138(
         [this_full, text_full, text_full, data_full, 0, 0, 0, 0],
     )?;
     let delay = -decay;
-    c.sw(this.wrapping_add(FX_TYPE), id_full);
-    c.sw(this.wrapping_add(FX_STYLE), data_full);
-    c.sw(this.wrapping_add(FX_DELAY), delay.0 as u64);
-    c.sw(this.wrapping_add(FX_TIMER), MINUS_ONE);
-    c.sw(this.wrapping_add(FX_NUMBER), 0);
+    with_hud_fx(c, this, |x| {
+        x.id = id_full as u32 as i32;
+        x.data = data_full as u32 as i32;
+        x.cur_decay = delay.to_f32();
+        x.max_decay = -1.0;
+        x.display_int = 0;
+    });
     Ok(())
 }
 

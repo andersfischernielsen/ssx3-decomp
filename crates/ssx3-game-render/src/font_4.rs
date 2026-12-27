@@ -2,9 +2,10 @@
 //! `list-n25-render-font-4`): the light-manager destructor/getter/reset and empty virtuals, the
 //! grid-mesh validity query, the renderer static constructor/destructor wrappers, the graphics
 //! manager destructor, small accessors and matrix-stack helpers, the view-matrix builder `v33`,
-//! and the font glyph loader and texture uploader.
+//! and the font glyph loader and texture uploader (the `cFont` itself through
+//! `read_font`/`with_font`).
 //!
-//! Guest objects, font/file headers, the graphics-manager fields and the matrix stack stay in
+//! Guest objects, file headers, the graphics-manager fields and the matrix stack stay in
 //! guest RAM at their real layouts, reached through the named offsets below. Calls into code that
 //! is still register-level stay `call_full` calls by address with whole 64-bit argument lanes
 //! (same-unit calls included so the call logs match the generated twins'). `Font_UploadTexture`
@@ -35,6 +36,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -94,19 +96,9 @@ const V33_SIN_COS_1: u32 = 0x40;
 const V33_SIN_COS_2: u32 = 0x48;
 const V33_SIN_COS_3: u32 = 0x50;
 
-/// `Font` / `sGlyphTable` layout.
-const FONT_COUNT: u32 = 0x00;
-const FONT_TABLE: u32 = 0x04;
-const FONT_DEFAULT: u32 = 0x08;
-const FONT_FIRST: u32 = 0x0c;
-const FONT_LAST: u32 = 0x10;
-const FONT_MAX_H: u32 = 0x14;
-const FONT_PAD_X: u32 = 0x18;
-const FONT_PAD_Y: u32 = 0x1c;
-const FONT_UV_U: u32 = 0x20;
-const FONT_UV_V: u32 = 0x24;
-const FONT_TEXTURE: u32 = 0x60;
-const FONT_PALETTE_DST: u32 = 0x64;
+/// `Font` name (`+0x64`, `"font:<name>"`), which `Font_UploadTexture` hands to `AddTexture1`.
+const FONT_NAME: u32 = 0x64;
+const FONT_NAME_BYTES: u32 = 32;
 const GLYPH_STRIDE: u32 = 0x0c;
 
 /// `FontFile` header layout (`sFontTexHdr` is the texture header at `file + 0x1c`).
@@ -542,11 +534,6 @@ pub fn ps2_graphics_man_get_matrix(c: &mut Cpu, this_full: u64) -> u32 {
 
 // --- Font glyph loader and texture uploader. ---------------------------------------------------
 
-#[inline]
-fn font_table(c: &mut Cpu, font: u32) -> u32 {
-    c.lw(font.wrapping_add(FONT_TABLE)) as u32
-}
-
 /// `void Font_ParseGlyphs(Font* font, const FontFile* file, int flags)` (0x391788,
 /// reference `cFont_linkFont`): builds the font's glyph table from a font file. Copies the pad
 /// floats and count, allocates `count` 12-byte glyph records (`font+4`, passing the incoming
@@ -563,11 +550,10 @@ pub fn font_parse_glyphs(c: &mut Cpu, font_full: u64, file_full: u64, flags: u64
     let pad_y = FpuF32::from_i32(c.lb(file.wrapping_add(FILE_PAD_Y)) as i32);
     let glyph_off = c.lw(file.wrapping_add(FILE_GLYPHS)) as u32;
     let glyphs = file.wrapping_add(glyph_off);
-    c.sw(font.wrapping_add(FONT_PAD_X), pad_x.0 as u64);
-    c.sw(font.wrapping_add(FONT_PAD_Y), pad_y.0 as u64);
+    with_font(c, font, |f| f.offset = [pad_x.to_f32(), pad_y.to_f32()]);
 
     let count_raw = c.lh(file.wrapping_add(FILE_COUNT));
-    c.sw(font.wrapping_add(FONT_COUNT), count_raw);
+    with_font(c, font, |f| f.num_glyphs = count_raw as u32 as i32);
     let alloc_size = (count_raw as u32 as i32).wrapping_mul(GLYPH_STRIDE as i32);
     let table_ret = call_full(
         c,
@@ -583,96 +569,99 @@ pub fn font_parse_glyphs(c: &mut Cpu, font_full: u64, file_full: u64, flags: u64
             0,
         ],
     )?;
-    c.sw(font.wrapping_add(FONT_TABLE), table_ret);
-    c.sw(font.wrapping_add(FONT_MAX_H), 0);
     let first_code = c.lhu(glyphs);
-    c.sw(font.wrapping_add(FONT_LAST), first_code);
-    c.sw(font.wrapping_add(FONT_FIRST), first_code);
+    with_font(c, font, |f| {
+        f.glyphs = table_ret as u32;
+        f.max_char_height = 0;
+        f.last_linear_code = first_code as u32 as i32;
+        f.first_code = first_code as u32 as i32;
+    });
+    let (table, num_glyphs) = read_font(c, font, |f| (f.glyphs, f.num_glyphs));
 
     let mut space_index: u32 = 0;
     let mut i: i32 = 0;
-    while (i as i64) < (c.lw(font) as i32 as i64) {
+    while (i as i64) < (num_glyphs as i64) {
         let src_off = (i as u32).wrapping_mul(GLYPH_STRIDE);
         let dst_off = src_off;
         let src = glyphs.wrapping_add(src_off);
 
         let v = c.lhu(src);
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let dst = table.wrapping_add(dst_off);
         c.sh(dst, v);
         let v = c.lbu(src.wrapping_add(2));
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let dst = table.wrapping_add(dst_off);
         c.sb(dst.wrapping_add(2), v);
         let v = c.lbu(src.wrapping_add(3));
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let dst = table.wrapping_add(dst_off);
         c.sb(dst.wrapping_add(3), v);
         let v = c.lhu(src.wrapping_add(4));
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let dst = table.wrapping_add(dst_off);
         c.sh(dst.wrapping_add(4), v);
         let v = c.lhu(src.wrapping_add(6));
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let dst = table.wrapping_add(dst_off);
         c.sh(dst.wrapping_add(6), v);
         let v = c.lbu(src.wrapping_add(8));
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let dst = table.wrapping_add(dst_off);
         c.sb(dst.wrapping_add(8), v);
         let v = c.lbu(src.wrapping_add(9));
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let dst = table.wrapping_add(dst_off);
         c.sb(dst.wrapping_add(9), v);
         let v = c.lbu(src.wrapping_add(0xa));
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let dst = table.wrapping_add(dst_off);
         c.sb(dst.wrapping_add(0xa), v);
 
         if i != 0 {
-            let dst = font_table(c, font).wrapping_add(dst_off);
+            let dst = table.wrapping_add(dst_off);
             let code = c.lhu(dst) as u32;
-            let next = rd32(c, font.wrapping_add(FONT_LAST)).wrapping_add(1);
+            let next = (read_font(c, font, |f| f.last_linear_code) as u32).wrapping_add(1);
             if code == next {
-                c.sw(font.wrapping_add(FONT_LAST), code as u64);
+                with_font(c, font, |f| f.last_linear_code = code as i32);
             }
         }
 
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let dst = table.wrapping_add(dst_off);
         let code = c.lhu(dst) as u32;
         if code == 0x20 {
             space_index = i as u32;
         }
         if code == 0xac {
-            c.sw(font.wrapping_add(FONT_DEFAULT), dst as u64);
+            with_font(c, font, |f| f.missing_glyph = dst);
         }
 
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let dst = table.wrapping_add(dst_off);
         let code = c.lhu(dst) as u32;
         if code == 0xa0 {
             let space_src = glyphs.wrapping_add(space_index.wrapping_mul(GLYPH_STRIDE));
             let v = c.lbu(space_src.wrapping_add(2));
-            let dst = font_table(c, font).wrapping_add(dst_off);
+            let dst = table.wrapping_add(dst_off);
             c.sb(dst.wrapping_add(2), v);
             let v = c.lbu(space_src.wrapping_add(3));
-            let dst = font_table(c, font).wrapping_add(dst_off);
+            let dst = table.wrapping_add(dst_off);
             c.sb(dst.wrapping_add(3), v);
             let v = c.lhu(space_src.wrapping_add(4));
-            let dst = font_table(c, font).wrapping_add(dst_off);
+            let dst = table.wrapping_add(dst_off);
             c.sh(dst.wrapping_add(4), v);
             let v = c.lhu(space_src.wrapping_add(6));
-            let dst = font_table(c, font).wrapping_add(dst_off);
+            let dst = table.wrapping_add(dst_off);
             c.sh(dst.wrapping_add(6), v);
             let v = c.lbu(space_src.wrapping_add(8));
-            let dst = font_table(c, font).wrapping_add(dst_off);
+            let dst = table.wrapping_add(dst_off);
             c.sb(dst.wrapping_add(8), v);
             let v = c.lbu(space_src.wrapping_add(9));
-            let dst = font_table(c, font).wrapping_add(dst_off);
+            let dst = table.wrapping_add(dst_off);
             c.sb(dst.wrapping_add(9), v);
             let v = c.lbu(space_src.wrapping_add(0xa));
-            let dst = font_table(c, font).wrapping_add(dst_off);
+            let dst = table.wrapping_add(dst_off);
             c.sb(dst.wrapping_add(0xa), v);
         }
 
-        let max_h = c.lw(font.wrapping_add(FONT_MAX_H)) as i32;
-        let dst = font_table(c, font).wrapping_add(dst_off);
+        let max_h = read_font(c, font, |f| f.max_char_height);
+        let dst = table.wrapping_add(dst_off);
         let yoff = c.lb(dst.wrapping_add(0xa)) as i32;
         let h = c.lbu(dst.wrapping_add(3)) as i32;
         let height = (h as u32).wrapping_add(yoff as u32) as i32;
         if (max_h as i64) < (height as i64) {
-            c.sw(font.wrapping_add(FONT_MAX_H), height as u32 as u64);
+            with_font(c, font, |f| f.max_char_height = height);
         }
 
         i = i.wrapping_add(1);
@@ -707,8 +696,7 @@ pub fn font_upload_texture(c: &mut Cpu, font_full: u64, img_full: u64) -> R<()> 
         let one = FpuF32::ONE;
         let inv_h = one.div(FpuF32::from_i32(p2));
         let inv_w = one.div(FpuF32::from_i32(width));
-        c.sw(font.wrapping_add(FONT_UV_U), inv_w.0 as u64);
-        c.sw(font.wrapping_add(FONT_UV_V), inv_h.0 as u64);
+        with_font(c, font, |f| f.uv_scale = [inv_w.to_f32(), inv_h.to_f32()]);
 
         let width = c.lh(img.wrapping_add(TEX_WIDTH)) as i32;
         let size = (width.wrapping_mul(p2) >> 1) as u32;
@@ -773,18 +761,21 @@ pub fn font_upload_texture(c: &mut Cpu, font_full: u64, img_full: u64) -> R<()> 
         let delta = c.lh(vtable.wrapping_add(VTABLE_ADD_TEX_SLOT)) as u32;
         let target = c.lw(vtable.wrapping_add(VTABLE_ADD_TEX_FN)) as u32;
         let a0 = sx(gfx.wrapping_add(delta));
-        let a2 = sx(font.wrapping_add(FONT_PALETTE_DST));
+        let a2 = sx(font.wrapping_add(FONT_NAME));
         let width_full = c.lh(img.wrapping_add(TEX_WIDTH));
         c.sw(frame, pal);
         c.sw(frame.wrapping_add(8), 0);
         c.sw(frame.wrapping_add(0x10), 1);
         c.sw(frame.wrapping_add(0x18), u64::MAX);
-        let handle = call_full(
-            c,
-            target,
-            [a0, pix, a2, width_full, sx(p2 as u32), 0, 0xb, 1],
-        )?;
-        c.sw(font.wrapping_add(FONT_TEXTURE), handle);
+        // `AddTexture1` reads the font's name through `a2`.
+        let handle = c.peek_span(font.wrapping_add(FONT_NAME), FONT_NAME_BYTES, |c| {
+            call_full(
+                c,
+                target,
+                [a0, pix, a2, width_full, sx(p2 as u32), 0, 0xb, 1],
+            )
+        })?;
+        with_font(c, font, |f| f.texture_id = handle as u32 as i32);
 
         if pix != 0 {
             let _ = call_full(c, EA_MEM_FREE, [pix, 0, 0, 0, 0, 0, 0, 0])?;

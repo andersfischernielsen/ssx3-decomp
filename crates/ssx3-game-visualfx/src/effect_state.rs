@@ -7,31 +7,33 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::{read_hud_fx, with_hud_fx};
 
 const FINISHED: u32 = 0x34;
 const UNTIMED: FpuF32 = FpuF32(0xbf80_0000);
-const DURATION: u32 = 4;
-const ELAPSED: u32 = 8;
 const STEP_BELOW_GP: u32 = 0x7b18;
 
 /// The step word in the literal pool already follows the app rate. Keep the
 /// original state as the return value even on the tick that ends the effect.
 fn update_hud(c: &mut Cpu, effect: Addr, step_word: Addr) -> (u32, Option<(FpuF32, bool)>) {
-    let state = effect.read_u32(c);
+    let (state, duration) = read_hud_fx(c, effect.0, |x| {
+        (x.id as u32, FpuF32::from_f32(x.max_decay))
+    });
     if state == FINISHED {
         return (state, None);
     }
-    let duration = effect.off(DURATION).read_fpu(c);
     if duration.eq_s(UNTIMED) {
         return (state, Some((duration, true)));
     }
     let step = step_word.read_fpu(c);
-    let elapsed = effect.off(ELAPSED).read_fpu(c) + step;
+    let elapsed = FpuF32::from_f32(read_hud_fx(c, effect.0, |x| x.cur_decay)) + step;
     let done = duration.le(elapsed);
-    effect.off(ELAPSED).write_fpu(c, elapsed);
-    if done {
-        effect.write_u32(c, FINISHED);
-    }
+    with_hud_fx(c, effect.0, |x| {
+        x.cur_decay = elapsed.to_f32();
+        if done {
+            x.id = FINISHED as i32;
+        }
+    });
     (state, Some((elapsed, done)))
 }
 

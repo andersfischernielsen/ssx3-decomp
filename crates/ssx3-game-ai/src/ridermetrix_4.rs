@@ -35,7 +35,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
-use ssx3_game_base::race::{GameModule, TrickNameDef, read_metrix, with_metrix};
+use ssx3_game_base::race::{
+    GameModule, HudFx, TrickNameDef, read_hud_fx, read_metrix, with_metrix,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -53,11 +55,9 @@ const T_TRICKS_AT_LEVEL: u32 = 0x16c;
 /// The bytes of the metrics block `SaveState` writes.
 const SAVED_BYTES: u32 = 0x1ac;
 
-/// The HUD bank's combo slot (index 3, 0x9c bytes each): its id (+0) and displayed value (+0x14);
-/// the id the "money" message uses (0x34), whose value the combo does not continue from.
+/// The HUD bank's combo slot (index 3, 0x9c bytes each): a free slot's value (id 0x34) is not
+/// continued by the combo.
 const HUDFX_COMBO_SLOT: u32 = 0x1d4;
-const HUDFX_COMBO_VALUE: u32 = 0x1e8;
-const HUDFX_ID_MONEY: u32 = 0x34;
 
 // --- `.lit4` constants (`gp - off`). -----------------------------------------------------------
 
@@ -679,12 +679,13 @@ pub fn add_combo_points(c: &mut Cpu, m: u32, points: i32) -> R<()> {
         return Ok(());
     }
     let slot = bank.wrapping_add(HUDFX_COMBO_SLOT);
-    let id = rd32(c, slot);
-    let shown = if id == HUDFX_ID_MONEY {
-        0
-    } else {
-        rd32(c, bank.wrapping_add(HUDFX_COMBO_VALUE))
-    };
+    let shown = read_hud_fx(c, slot, |f| {
+        if f.id == HudFx::NULL {
+            0
+        } else {
+            f.display_int as u32
+        }
+    });
     c.f[12] = 0;
     gcall(c, HUDFX_SHOW_NUMBER_DELAYED, [slot, 3, shown, n])?;
     Ok(())
