@@ -31,6 +31,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{read_dyn_emitter, read_static_emitter};
 
 ssx3_ee_rt::guest_struct! {
     /// Rotation and draw parameters after the texture.
@@ -145,6 +146,7 @@ const PMOD_SHARED: u32 = 0x1e4;
 const DPM_WORLD_A: u32 = 0x30;
 const DPM_WORLD_B: u32 = 0x40;
 const DPM_EMITTER: u32 = 0x60;
+#[cfg(test)]
 const DPM_LIVE: u32 = 0x240;
 const DPM_SUB_VTABLE: u32 = 0x258;
 const DPM_DEF_POINT: u32 = 0x48;
@@ -508,6 +510,11 @@ pub fn particle_modifier_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
 
 // --- ParticleModifier_Update. ------------------------------------------------------------------
 
+/// The static emitter's `duration` bits (`m + 0x50`).
+fn pm_life(c: &mut Cpu, this: u32) -> u32 {
+    read_static_emitter(c, this.wrapping_add(PMOD_EMITTER), |e| e.duration.to_bits())
+}
+
 /// `void ParticleModifier_Update(ParticleModifier* m)` (0x345b40): unless done (`+0x1e4`),
 /// tick the emitter (`m + 0x50`) with the live step (`gp - 0x2b50`); on the non-negative life
 /// path re-check the life and mark the modifier done once it has run out. A negative life takes
@@ -518,7 +525,7 @@ pub fn particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
     if c.object::<ParticleModifier>(params).shared != 0 {
         return Ok(());
     }
-    let life = FpuF32(rd32(c, this.wrapping_add(PMOD_EMITTER)));
+    let life = FpuF32(pm_life(c, this));
     let gp = c.g[GP][0] as u32;
     if !life.lt(FpuF32::ZERO) {
         c.f[12] = rd32(c, gp.wrapping_sub(PMOD_STEP_LIVE_GP));
@@ -527,7 +534,7 @@ pub fn particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
             EMITTER_UPDATE_0788,
             [sx(this.wrapping_add(PMOD_EMITTER)), 0, 0, 0, 0, 0, 0, 0],
         )?;
-        let life = FpuF32(rd32(c, this.wrapping_add(PMOD_EMITTER)));
+        let life = FpuF32(pm_life(c, this));
         if life.le(FpuF32::ZERO) {
             c.with_view(params, |p: &mut ParticleModifier| p.shared = 1);
         }
@@ -680,6 +687,11 @@ fn particle_update(c: &mut Cpu, s: u32, emit: u64, step: u32) -> R<()> {
     Ok(())
 }
 
+/// The dynamic emitter's `duration` bits (`m + 0x60`).
+fn dpm_life(c: &mut Cpu, this: u32) -> u32 {
+    read_dyn_emitter(c, this.wrapping_add(DPM_EMITTER), |e| e.duration.to_bits())
+}
+
 /// `void DynamicParticleModifier::Update()` (0x345f90): unless finished (`+0x18`), move the
 /// emitter points with the instance (`TransformPoints`), then update the particle system: a
 /// continuous emitter (`emit_count > 0`) updates while particles live and finishes when none are
@@ -692,19 +704,19 @@ pub fn dynamic_particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
     }
     call_full(c, TRANSFORM_POINTS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     if c.read_object(params, |p: &DynamicParticleModifier| p.fade) > 0 {
-        let live = rdi32(c, this.wrapping_add(DPM_LIVE));
+        let live = read_dyn_emitter(c, this.wrapping_add(DPM_EMITTER), |e| e.enabled_count);
         if live <= 0 {
             c.with_view(params, |p: &mut DynamicParticleModifier| p.done = 1);
         } else {
             particle_update(c, this, 0, DPM_STEP_LIVE_GP)?;
         }
     } else {
-        let life = FpuF32(rd32(c, this.wrapping_add(DPM_EMITTER)));
+        let life = FpuF32(dpm_life(c, this));
         if life.lt(FpuF32::ZERO) {
             particle_update(c, this, 1, DPM_STEP_EXPIRED_GP)?;
         } else {
             particle_update(c, this, 1, DPM_STEP_DYING_GP)?;
-            let life = FpuF32(rd32(c, this.wrapping_add(DPM_EMITTER)));
+            let life = FpuF32(dpm_life(c, this));
             if life.le(FpuF32::ZERO) {
                 c.with_view(params, |p: &mut DynamicParticleModifier| p.done = 1);
             }

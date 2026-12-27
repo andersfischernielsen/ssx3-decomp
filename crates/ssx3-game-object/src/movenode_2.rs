@@ -35,6 +35,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{PARTICLE_IN_STATIC, read_particle_emitter};
 use ssx3_game_intersect::mod_state::block_of;
 use ssx3_game_intersect::transform_modifiers::{
     AvaSplineModifier, MagnetModifier, ParentPart, PositionModifier,
@@ -862,8 +863,9 @@ pub fn multi_particle_man_on_section_unload(c: &mut Cpu, this_full: u64, arg_ful
 
 /// `sMultiPart* MultiParticle_ctor(mem, src, capacity)` (0x357dd8): store the capacity at `+0`, clear
 /// `+4`, allocate the 0xd8-byte data block at `+8` and copy `src` into it, create the emitter,
-/// then copy the descriptor's two quads (`+0x160`, `+0x170`) and its three position floats
-/// (`+0xc0..+0xc8`) plus a zero word to `+0x20`, `+0x30`, `+0x40`; return whole `mem`.
+/// then copy the descriptor's two quads (`+0x160`, `+0x170`) and its position (the `x0` of the
+/// particle emitter at `desc + 0x10`, `+0xc0..+0xc8`) plus a zero word to `+0x20`, `+0x30`,
+/// `+0x40`; return whole `mem`.
 pub fn multi_particle_ctor(
     c: &mut Cpu,
     this_full: u64,
@@ -904,9 +906,8 @@ pub fn multi_particle_ctor(
     let desc = c.read_object::<MultiParticle, _>(this, |p| p.desc);
     let q1 = rdq(c, desc.wrapping_add(0x160));
     let q2 = rdq(c, desc.wrapping_add(0x170));
-    let f2 = c.bus.read32(desc.wrapping_add(0xc8));
-    let f0 = c.bus.read32(desc.wrapping_add(0xc0));
-    let f1 = c.bus.read32(desc.wrapping_add(0xc4));
+    // The position is the particle emitter's `x0` (`desc + 0x10`, `+0xb0`); floats keep their bits.
+    let x0 = read_particle_emitter(c, desc.wrapping_add(PARTICLE_IN_STATIC), |p| p.x0);
     {
         let p = c.object::<MultiParticle>(this);
         p.box_min = [
@@ -921,7 +922,7 @@ pub fn multi_particle_ctor(
             (q2 >> 64) as u32,
             (q2 >> 96) as u32,
         ];
-        p.center = [f0, f1, f2, 0];
+        p.center = [x0[0].to_bits(), x0[1].to_bits(), x0[2].to_bits(), 0];
     }
     Ok(this_full)
 }

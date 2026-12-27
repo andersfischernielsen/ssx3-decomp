@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_particle_emitter};
 use ssx3_game_base::race::attached_emitter_fx::{read_attached_fx, with_attached_fx};
 
 type R<T> = Result<T, Unwound>;
@@ -70,7 +71,9 @@ const ATTACHED_EMITTER_STOPPED: u32 = 0x204;
 const ATTACHED_EMITTER_PHASE: u32 = 0x208;
 /// `cAttachedDynamicEmitter::mTypeData` (`0x20c`).
 const ATTACHED_EMITTER_TYPE_DATA: u32 = 0x20c;
-/// First word of the embedded emitter (`m_emitter.SeedX0`, `0x58`).
+/// First word of the embedded emitter (`m_emitter.SeedX0`, `0x58`): `ParticleEmitter::seed_x[0]`
+/// at `PARTICLE_IN_DYNAMIC + 0x38`. The fixture writes it; the code reads the typed field.
+#[cfg(test)]
 const ATTACHED_EMITTER_SEED_X0: u32 = 0x58;
 /// `cAttachedEmitterFX::mEmitters[10]` (`0x6c`).
 #[cfg(test)]
@@ -193,8 +196,8 @@ pub fn c_attached_dynamic_emitter_create(
     let vtable = c.lw(object.wrapping_add(ATTACHED_EMITTER_VTABLE)) as u32;
     let type_data = c.lw(object.wrapping_add(ATTACHED_EMITTER_TYPE_DATA)) as u32;
     let setup_delta = c.lh(vtable.wrapping_add(ATTACHED_EMITTER_VT_SETUP)) as u32;
-    // The setup call's `f12` is the raw word at `object + 0x58`.
-    c.f[12] = c.bus.read32(object.wrapping_add(ATTACHED_EMITTER_SEED_X0));
+    // The setup call's `f12` is the first RNG seed of the embedded emitter (`seed_x[0]`, `+0x58`).
+    c.f[12] = read_particle_emitter(c, object.wrapping_add(PARTICLE_IN_DYNAMIC), |p| p.seed_x[0]);
     let setup_fn = c.lw(vtable.wrapping_add(ATTACHED_EMITTER_VT_SETUP + 4)) as u32;
     let setup_this = object.wrapping_add(setup_delta);
     gcall(c, setup_fn, [setup_this, type_data])?;
