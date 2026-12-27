@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio_base};
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -214,38 +215,57 @@ const SE_NEXT: u32 = 0x20;
 /// The audio system: the push systems (`+0x0` and, through a pointer, `+0x118`), the bank and
 /// patch arrays.
 const SND_PUSH: u32 = 0x0;
+#[cfg(test)]
 const SND_BANK: u32 = 0x4;
+#[cfg(test)]
 const SND_PATCH: u32 = 0x8;
 const SND_VOLUME_PUSH: u32 = 0x118;
 /// A push system: the sub-record at `+0x1d8` (`sWtSub`), whose `+0x1c` is the current index (so
 /// at `+0x1f4`) and `+0x4` the 24-byte default entry (`+0x1dc`).
 const PS_SUB: u32 = 0x1d8;
+#[cfg(test)]
 const PS_CUR: u32 = 0x1f4;
 const PS_DEFAULT: u32 = 0x1dc;
 const PS_DEFAULT_SIZE: u32 = 0x18;
 /// The sub-record's fields: the entry array (`+0x20`), the per-index pointer arrays and the
 /// 8-byte inline records (`+0x40`); the inline word array is at `+0x24` (`0x1fc` in the system).
+#[cfg(test)]
 const SUB_ENTRIES: u32 = 0x20;
 const SUB_INLINE_WORDS: u32 = 0x1fc;
+#[cfg(test)]
 const SUB_P34: u32 = 0x34;
+#[cfg(test)]
 const SUB_P38: u32 = 0x38;
+#[cfg(test)]
 const SUB_P3C: u32 = 0x3c;
 const SUB_INLINE_RECORDS: u32 = 0x40;
+#[cfg(test)]
 const SUB_P60: u32 = 0x60;
+#[cfg(test)]
 const SUB_P64: u32 = 0x64;
+#[cfg(test)]
 const SUB_P68: u32 = 0x68;
+#[cfg(test)]
 const SUB_P6C: u32 = 0x6c;
+#[cfg(test)]
 const SUB_P70: u32 = 0x70;
+#[cfg(test)]
 const SUB_P74: u32 = 0x74;
+#[cfg(test)]
 const SUB_P78: u32 = 0x78;
+#[cfg(test)]
 const SUB_P7C: u32 = 0x7c;
+#[cfg(test)]
 const SUB_P80: u32 = 0x80;
+#[cfg(test)]
 const SUB_P84: u32 = 0x84;
 /// An entry (`0x18` bytes): its first byte is the volume.
 const ENTRY_SIZE: u32 = 0x18;
 /// The volume push system's arrays seen from the system: the third array pointer (`+0x214`) and
 /// the sixth (`+0x23c`).
+#[cfg(test)]
 const PS_P3C: u32 = 0x214;
+#[cfg(test)]
 const PS_P64: u32 = 0x23c;
 /// The `{ f0, f4, f8, fC }` records of the `+0x70` array are 16 bytes each.
 const REC_SIZE_SHIFT: u32 = 4;
@@ -449,12 +469,34 @@ fn record_abort_pair(c: &mut Cpu, this: u32, hash: u32, owner: u32) {
     wr32(c, this.wrapping_add(A_PAIR_COUNT), n.wrapping_add(1));
 }
 
-/// A word of a push system's per-index array: `*(*(sub + ptr_off) + (cur << shift) + add) =
-/// value`, with the current index read from the system as the old body re-read it for each store.
-fn store_indexed(c: &mut Cpu, system: u32, ptr_off: u32, shift: u32, add: u32, value: u32) {
-    let sub = system.wrapping_add(PS_SUB);
-    let cur = rd32(c, system.wrapping_add(PS_CUR));
-    let base = rd32(c, sub.wrapping_add(ptr_off));
+/// The audio system around the bank manager at `man` (the push system's base).
+fn bm<T>(c: &mut Cpu, man: u32, f: impl FnOnce(&SsxAudio) -> T) -> T {
+    read_audio_base(c, man, BANK_MANAGER, f)
+}
+
+/// Change the audio system around the bank manager at `man`.
+fn bm_mut<T>(c: &mut Cpu, man: u32, f: impl FnOnce(&mut SsxAudio) -> T) -> T {
+    with_audio_base(c, man, BANK_MANAGER, f)
+}
+
+/// The push system's current index (`opts_inst`).
+fn push_cursor(c: &mut Cpu, system: u32) -> u32 {
+    bm(c, system, |a| a.opts_inst as u32)
+}
+
+/// A word of a push system's per-index array: `*(table + (cur << shift) + add) = value`, with the
+/// table pointer `field` reads and the current index read from the system as the old body re-read
+/// them for each store.
+fn store_indexed(
+    c: &mut Cpu,
+    system: u32,
+    field: fn(&SsxAudio) -> u32,
+    shift: u32,
+    add: u32,
+    value: u32,
+) {
+    let cur = push_cursor(c, system);
+    let base = bm(c, system, field);
     wr32(c, base.wrapping_add(cur << shift).wrapping_add(add), value);
 }
 
@@ -480,14 +522,13 @@ fn push_sound(
 ) -> R<()> {
     let p0 = rd32(c, snd.wrapping_add(SND_PUSH));
     let sub = p0.wrapping_add(PS_SUB);
-    let cur_at = p0.wrapping_add(PS_CUR);
-    let next = rd32(c, cur_at).wrapping_add(1);
-    wr32(c, cur_at, next);
+    let next = push_cursor(c, p0).wrapping_add(1);
+    bm_mut(c, p0, |a| a.opts_inst = next as i32);
 
     // The default entry (24 bytes, unaligned doublewords: all read, then all written) to
     // `entries[cur]`.
-    let cur = rd32(c, cur_at);
-    let entries = rd32(c, sub.wrapping_add(SUB_ENTRIES));
+    let cur = push_cursor(c, p0);
+    let entries = bm(c, p0, |a| a.opts_current);
     let dst = entries.wrapping_add(cur.wrapping_mul(ENTRY_SIZE));
     let mut default = [0u8; PS_DEFAULT_SIZE as usize];
     for (i, b) in default.iter_mut().enumerate() {
@@ -498,46 +539,51 @@ fn push_sound(
     }
 
     // The per-index arrays.
-    let cur = rd32(c, cur_at);
-    wr32(
-        c,
-        p0.wrapping_add(cur << 2).wrapping_add(SUB_INLINE_WORDS),
-        0,
-    );
-    store_indexed(c, p0, SUB_P34, 2, 0, 0);
-    // `p38[cur]` takes the first (signed) byte of `entries[cur]`.
-    let cur = rd32(c, cur_at);
-    let entries = rd32(c, sub.wrapping_add(SUB_ENTRIES));
+    let cur = push_cursor(c, p0);
+    if (cur as usize) < 4 {
+        bm_mut(c, p0, |a| a.opts_position[cur as usize] = 0);
+    } else {
+        wr32(
+            c,
+            p0.wrapping_add(cur << 2).wrapping_add(SUB_INLINE_WORDS),
+            0,
+        );
+    }
+    store_indexed(c, p0, |a| a.opts_pos_static, 2, 0, 0);
+    // `base_vol[cur]` takes the first (signed) byte of `entries[cur]`.
+    let cur = push_cursor(c, p0);
+    let entries = bm(c, p0, |a| a.opts_current);
     let b0 = c.lb(entries.wrapping_add(cur.wrapping_mul(ENTRY_SIZE))) as u32;
-    let p38 = rd32(c, sub.wrapping_add(SUB_P38));
-    wr32(c, p38.wrapping_add(cur << 2), b0);
-    store_indexed(c, p0, SUB_P3C, 2, 0, 0);
-    // The 8-byte inline record at `sub + cur * 8 + 0x40` is cleared by `memset`.
-    let cur = rd32(c, cur_at);
+    let base_vol = bm(c, p0, |a| a.opts_base_vol);
+    wr32(c, base_vol.wrapping_add(cur << 2), b0);
+    store_indexed(c, p0, |a| a.opts_vol_control, 2, 0, 0);
+    // The 8-byte callback slot at `sub + cur * 8 + 0x40` is cleared by `memset` (a guest
+    // routine: the slot is lent).
+    let cur = push_cursor(c, p0);
     let record = sub.wrapping_add(cur << 3).wrapping_add(SUB_INLINE_RECORDS);
-    gcall(c, MEMSET, [record, 0, 8])?;
-    store_indexed(c, p0, SUB_P60, 2, 0, 0);
-    store_indexed(c, p0, SUB_P64, 2, 0, 0);
-    store_indexed(c, p0, SUB_P68, 2, 0, 0);
-    store_indexed(c, p0, SUB_P6C, 2, 0, 0);
-    store_indexed(c, p0, SUB_P70, REC_SIZE_SHIFT, 4, 0);
-    store_indexed(c, p0, SUB_P70, REC_SIZE_SHIFT, 0, 100);
-    store_indexed(c, p0, SUB_P70, REC_SIZE_SHIFT, 8, 90);
-    store_indexed(c, p0, SUB_P70, REC_SIZE_SHIFT, 0xc, 50);
-    store_indexed(c, p0, SUB_P74, 2, 0, 0);
-    store_indexed(c, p0, SUB_P80, 2, 0, 0);
-    store_indexed(c, p0, SUB_P84, 2, 0, 0);
-    store_indexed(c, p0, SUB_P78, 2, 0, 0x7f);
-    store_indexed(c, p0, SUB_P7C, 2, 0, 1);
+    c.lend_at(&[record], |c| gcall(c, MEMSET, [record, 0, 8]))?;
+    store_indexed(c, p0, |a| a.opts_ptr, 2, 0, 0);
+    store_indexed(c, p0, |a| a.opts_viewport, 2, 0, 0);
+    store_indexed(c, p0, |a| a.opts_vanish, 2, 0, 0);
+    store_indexed(c, p0, |a| a.opts_radius, 2, 0, 0);
+    store_indexed(c, p0, |a| a.opts_delay, REC_SIZE_SHIFT, 4, 0);
+    store_indexed(c, p0, |a| a.opts_delay, REC_SIZE_SHIFT, 0, 100);
+    store_indexed(c, p0, |a| a.opts_delay, REC_SIZE_SHIFT, 8, 90);
+    store_indexed(c, p0, |a| a.opts_delay, REC_SIZE_SHIFT, 0xc, 50);
+    store_indexed(c, p0, |a| a.opts_external_vol, 2, 0, 0);
+    store_indexed(c, p0, |a| a.opts_two_player_pan, 2, 0, 0);
+    store_indexed(c, p0, |a| a.opts_two_player_side, 2, 0, 0);
+    store_indexed(c, p0, |a| a.opts_map_to_max_vol, 2, 0, 0x7f);
+    store_indexed(c, p0, |a| a.opts_close_on_end, 2, 0, 1);
 
     // The bank and the patch of the current index.
     let p0_now = rd32(c, snd.wrapping_add(SND_PUSH));
-    let banks = rd32(c, snd.wrapping_add(SND_BANK));
-    let cur = rd32(c, p0_now.wrapping_add(PS_CUR));
+    let banks = read_audio(c, snd, |a| a.bank_sys_bank);
+    let cur = push_cursor(c, p0_now);
     wr32(c, banks.wrapping_add(cur << 2), bank);
     let p0_now = rd32(c, snd.wrapping_add(SND_PUSH));
-    let patches = rd32(c, snd.wrapping_add(SND_PATCH));
-    let cur = rd32(c, p0_now.wrapping_add(PS_CUR));
+    let patches = read_audio(c, snd, |a| a.bank_sys_patch);
+    let cur = push_cursor(c, p0_now);
     wr32(c, patches.wrapping_add(cur << 2), index);
 
     // The volume push system: the sound's volume (a signed byte) and its clamp into the entry.
@@ -545,15 +591,14 @@ fn push_sound(
     let volume_ptr = rd32(c, entry.wrapping_add(SE_VOLUME));
     let p1 = rd32(c, vol_sys);
     let volume = c.lb(volume_ptr) as u32;
-    let sub1 = p1.wrapping_add(PS_SUB);
-    let cur1 = rd32(c, p1.wrapping_add(PS_CUR));
-    let p38b = rd32(c, sub1.wrapping_add(SUB_P38));
-    wr32(c, p38b.wrapping_add(cur1 << 2), volume);
-    let cur1 = rd32(c, p1.wrapping_add(PS_CUR));
-    let cur_s = rd32(c, sub1.wrapping_add(0x1c));
-    let p38b = rd32(c, sub1.wrapping_add(SUB_P38));
-    let entries1 = rd32(c, sub1.wrapping_add(SUB_ENTRIES));
-    let stored = rd32(c, p38b.wrapping_add(cur_s << 2)) as i32;
+    let cur1 = push_cursor(c, p1);
+    let base_vol = bm(c, p1, |a| a.opts_base_vol);
+    wr32(c, base_vol.wrapping_add(cur1 << 2), volume);
+    let cur1 = push_cursor(c, p1);
+    let cur_s = push_cursor(c, p1);
+    let base_vol = bm(c, p1, |a| a.opts_base_vol);
+    let entries1 = bm(c, p1, |a| a.opts_current);
+    let stored = rd32(c, base_vol.wrapping_add(cur_s << 2)) as i32;
     let clamped = if stored >= 127 {
         0x7f
     } else if stored < 0 {
@@ -570,13 +615,13 @@ fn push_sound(
     let sys = rd32(c, snd.wrapping_add(SND_VOLUME_PUSH));
     let setting = gcall(c, CHANNEL_GAIN, [snd, 4, 0])?;
     let p1 = rd32(c, sys);
-    let cur = rd32(c, p1.wrapping_add(PS_CUR));
-    let arr = rd32(c, p1.wrapping_add(PS_P3C));
+    let cur = push_cursor(c, p1);
+    let arr = bm(c, p1, |a| a.opts_vol_control);
     wr32(c, arr.wrapping_add(cur << 2), setting);
     let sys = rd32(c, snd.wrapping_add(SND_VOLUME_PUSH));
     let p1 = rd32(c, sys);
-    let cur = rd32(c, p1.wrapping_add(PS_CUR));
-    let arr = rd32(c, p1.wrapping_add(PS_P64));
+    let cur = push_cursor(c, p1);
+    let arr = bm(c, p1, |a| a.opts_viewport);
     wr32(c, arr.wrapping_add(cur << 2), 0);
 
     // Start it: the handle, the sound and the end flag into the trigger.
