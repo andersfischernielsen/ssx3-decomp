@@ -30,7 +30,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
-use ssx3_game_base::hud::{Hud1P, read_hud, with_hud};
+use ssx3_game_base::hud::{Hud1P, HudRiderInfo, read_hud, with_hud};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::ui::TextureElement;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -534,6 +534,24 @@ fn lend_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T
     })
 }
 
+/// `lw panel+offset` of one of the HUD's rider panels (`rider_info[slot]`, at
+/// `this + 0x48 + 0x8c * slot`): the typed field when the live HUD owns the panel, else the guest
+/// word (fixtures).
+fn panel_word(
+    c: &mut Cpu,
+    this: u64,
+    panel: u64,
+    offset: u32,
+    field: fn(&HudRiderInfo) -> i32,
+) -> u64 {
+    let rel = (panel as u32).wrapping_sub(this as u32).wrapping_sub(0x48);
+    let slot = (rel / 0x8c) as usize;
+    if rel % 0x8c == 0 && slot < 2 && c.live_object::<Hud1P>(this as u32).is_some() {
+        return sx(read_hud(c, this as u32, |h| field(&h.rider_info[slot])) as u32);
+    }
+    rd(c, panel, offset)
+}
+
 /// Four colour floats at a guest constant.
 fn colour_at(c: &mut Cpu, address: u32) -> [FpuF32; 4] {
     [0, 4, 8, 12].map(|i| FpuF32(c.lwu(address.wrapping_add(i)) as u32))
@@ -557,7 +575,7 @@ pub fn hud1p_draw_race_time(
 ) -> Res<u64> {
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, APP_GAME);
-    let slot = rd(c, rider, 0);
+    let slot = panel_word(c, this, rider, 0, |p| p.rider);
     let ai = c.read_object::<GameModule, _>(game as u32, |g| g.ai);
     let riders = c.read_object::<Ai, _>(ai, |a| a.riders);
     // A slot past the six-entry rider table is a state the game never reaches: halt.
@@ -624,7 +642,7 @@ pub fn hud1p_draw_race_time(
             ],
         )
     } else {
-        let base_score = rd(c, rider, RIDER_BASE_SCORE);
+        let base_score = panel_word(c, this, rider, RIDER_BASE_SCORE, |p| p.point_offset);
         let score = sx((value as u32).wrapping_add(base_score as u32));
         sprintf_guest_format(c, FMT_INT, &[Arg::Int(score)])
     };
