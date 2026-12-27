@@ -11,9 +11,11 @@
 //!   draws by pointer;
 //! - `mGlow` (`GLOW`, 0x474): an embedded `cTextureElement`, adopted as its own
 //!   [`TextureElement`](crate::ui::TextureElement);
+//! - the text buffers (the messages `MESSAGE` and `NET_STATUS_MESSAGE`, the radio lines'
+//!   strings at `BIG_RADIO_TEXT` and the slope-style scores at `SLOPE_STYLE_PLACE`): string code
+//!   fills and draws them by pointer; the numbers beside them are named;
 //! - `unk_3B8` and `unk_3BC` (no retail code reads them).
 //!
-//! The two message arrays are passed to callees by pointer (`MESSAGE`, `NET_STATUS_MESSAGE`).
 //! The HUD is read through [`read_hud`] and [`with_hud`], which use the guest bytes when no typed
 //! HUD lives at the address (a fixture's HUD). Neither adopts.
 
@@ -120,30 +122,13 @@ ssx3_ee_rt::guest_record! {
 }
 
 ssx3_ee_rt::guest_record! {
-    /// `tBigRadioText` (0x68): one line of the radio's title box.
-    pub struct BigRadioText: 0x68 {
-        0x00 =>
-            /// `text`: the line, a C string.
-            pub text: [u8; 96],
-        0x60 =>
-            /// `width`: the text's extent.
-            pub width: f32,
-        0x64 =>
-            /// `height`: the text's extent.
-            pub height: f32,
-    }
-}
-
-ssx3_ee_rt::guest_record! {
-    /// `tSSPlaceInfo` (0x18): one slope-style place line.
-    pub struct SsPlaceInfo: 0x18 {
-        0x00 =>
-            /// `scoreText`: the score, a C string.
-            pub score_text: [u8; 16],
-        0x10 =>
+    /// The numbers of a `tSSPlaceInfo` (0x18: `scoreText[16]` at 0, these from +0x10). The text
+    /// stays guest bytes, as the radio lines do: string code fills and draws it by pointer.
+    pub struct SsPlace: 0x8 {
+        0x0 =>
             /// `aiIndex`: the rider's AI index, -1 for none.
             pub ai_index: i32,
-        0x14 =>
+        0x4 =>
             /// `scoreOffsetX`: the score text's extent.
             pub score_offset_x: f32,
     }
@@ -212,9 +197,21 @@ ssx3_ee_rt::guest_struct! {
         0x198 =>
             /// `mBigRadioTextAnimFrame`.
             pub big_radio_text_anim_frame: f32,
-        0x19c =>
-            /// `mBigRadioText`: the title box's lines.
-            pub big_radio_text: [BigRadioText; 5],
+        0x1fc =>
+            /// `mBigRadioText[0]`'s `width` and `height` (its text stays guest bytes).
+            pub big_radio_text_size_0: [f32; 2],
+        0x264 =>
+            /// `mBigRadioText[1]`'s `width` and `height` (its text stays guest bytes).
+            pub big_radio_text_size_1: [f32; 2],
+        0x2cc =>
+            /// `mBigRadioText[2]`'s `width` and `height` (its text stays guest bytes).
+            pub big_radio_text_size_2: [f32; 2],
+        0x334 =>
+            /// `mBigRadioText[3]`'s `width` and `height` (its text stays guest bytes).
+            pub big_radio_text_size_3: [f32; 2],
+        0x39c =>
+            /// `mBigRadioText[4]`'s `width` and `height` (its text stays guest bytes).
+            pub big_radio_text_size_4: [f32; 2],
         0x3a4 =>
             /// `mBigRadioTextLinesNum`.
             pub big_radio_text_lines_num: i32,
@@ -248,9 +245,15 @@ ssx3_ee_rt::guest_struct! {
         0x3d8 =>
             /// `mHideHUDOV`: a hide count.
             pub hide_hud_ov: i32,
-        0x3dc =>
-            /// `mSlopeStylePlaceInfo`: the place lines.
-            pub slope_style_place_info: [SsPlaceInfo; 3],
+        0x3ec =>
+            /// `mSlopeStylePlaceInfo[0]`'s numbers (its score text stays guest bytes).
+            pub slope_style_place_0: SsPlace,
+        0x404 =>
+            /// `mSlopeStylePlaceInfo[1]`'s numbers (its score text stays guest bytes).
+            pub slope_style_place_1: SsPlace,
+        0x41c =>
+            /// `mSlopeStylePlaceInfo[2]`'s numbers (its score text stays guest bytes).
+            pub slope_style_place_2: SsPlace,
         0x424 =>
             /// `mMaxScoreTextWidth`: the widest score text.
             pub max_score_text_width: f32,
@@ -299,19 +302,14 @@ ssx3_ee_rt::guest_struct! {
         0x55c =>
             /// `mTextUberIndexLast`: which Uber hint `TEXT_UBER_HELP` shows.
             pub text_uber_index_last: i32,
-        0x944 =>
-            /// `mMessage`: the message, UTF-16 (`MESSAGE`).
-            pub message: [u16; 128],
         0xa44 =>
             /// `mMessageFrame`.
             pub message_frame: f32,
-        0xa48 =>
-            /// `mNetStatusMessage`: the net status text, UTF-16 (`NET_STATUS_MESSAGE`).
-            pub net_status_message: [u16; 128],
         0xc94 =>
             /// `mNISSkipMessageFrame`: -1.0 for none.
             pub nis_skip_message_frame: f32,
     }
+    skip [(0x474, 0x20)]
     partial: true
 }
 
@@ -338,6 +336,48 @@ impl Hud1P {
     pub const MESSAGE_BYTES: u32 = 0x100;
     /// The stride of a `tTextPictLine`.
     pub const TEXT_PICT_LINE_SIZE: u32 = 0x14c;
+    /// `mBigRadioText[5]`: 0x68-byte lines, a 96-byte C string then the size.
+    pub const BIG_RADIO_TEXT: u32 = 0x19c;
+    pub const BIG_RADIO_TEXT_STRIDE: u32 = 0x68;
+    pub const BIG_RADIO_TEXT_LEN: u32 = 96;
+    /// `mSlopeStylePlaceInfo[3]`: 0x18-byte lines, a 16-byte C string then [`SsPlace`].
+    pub const SLOPE_STYLE_PLACE: u32 = 0x3dc;
+    pub const SLOPE_STYLE_PLACE_STRIDE: u32 = 0x18;
+    pub const SLOPE_STYLE_SCORE_LEN: u32 = 16;
+
+    /// `mBigRadioText[i]`'s size.
+    pub fn big_radio_text_size(&mut self, i: usize) -> &mut [f32; 2] {
+        match i {
+            0 => &mut self.big_radio_text_size_0,
+            1 => &mut self.big_radio_text_size_1,
+            2 => &mut self.big_radio_text_size_2,
+            3 => &mut self.big_radio_text_size_3,
+            4 => &mut self.big_radio_text_size_4,
+            _ => panic!("mBigRadioText[{i}] is out of range"),
+        }
+    }
+
+    /// `mBigRadioText[i]`'s size, read.
+    pub fn radio_text_size(&self, i: usize) -> [f32; 2] {
+        match i {
+            0 => self.big_radio_text_size_0,
+            1 => self.big_radio_text_size_1,
+            2 => self.big_radio_text_size_2,
+            3 => self.big_radio_text_size_3,
+            4 => self.big_radio_text_size_4,
+            _ => panic!("mBigRadioText[{i}] is out of range"),
+        }
+    }
+
+    /// `mSlopeStylePlaceInfo[i]`'s numbers.
+    pub fn slope_style_place(&mut self, i: usize) -> &mut SsPlace {
+        match i {
+            0 => &mut self.slope_style_place_0,
+            1 => &mut self.slope_style_place_1,
+            2 => &mut self.slope_style_place_2,
+            _ => panic!("mSlopeStylePlaceInfo[{i}] is out of range"),
+        }
+    }
 }
 
 /// Read the HUD at `addr` (the typed HUD when one lives there, else the guest bytes).
@@ -361,8 +401,15 @@ mod tests {
         assert_eq!(Hud1P::SIZE, 0xc98);
         assert_eq!(<HudRadar as GuestField>::SIZE, 0x3c);
         assert_eq!(<HudRiderInfo as GuestField>::SIZE, 0x8c);
-        assert_eq!(<BigRadioText as GuestField>::SIZE, 0x68);
-        assert_eq!(<SsPlaceInfo as GuestField>::SIZE, 0x18);
+        assert_eq!(<SsPlace as GuestField>::SIZE, 0x8);
+        assert_eq!(
+            Hud1P::BIG_RADIO_TEXT + 5 * Hud1P::BIG_RADIO_TEXT_STRIDE,
+            0x3a4
+        );
+        assert_eq!(
+            Hud1P::SLOPE_STYLE_PLACE + 3 * Hud1P::SLOPE_STYLE_PLACE_STRIDE,
+            0x424
+        );
         assert_eq!(<BarConfig as GuestField>::SIZE, 0x8);
     }
 
@@ -377,8 +424,9 @@ mod tests {
         };
         assert_eq!(at("fe_font"), Hud1P::FE_FONT);
         assert_eq!(at("hud_font"), Hud1P::HUD_FONT);
-        assert_eq!(at("message"), Hud1P::MESSAGE);
-        assert_eq!(at("net_status_message"), Hud1P::NET_STATUS_MESSAGE);
+        assert_eq!(at("message_frame"), Hud1P::MESSAGE + Hud1P::MESSAGE_BYTES);
+        assert_eq!(at("big_radio_text_size_4"), 0x39c);
+        assert_eq!(at("slope_style_place_2"), 0x41c);
         assert_eq!(Hud1P::MESSAGE_BYTES, 0x100);
         assert_eq!(at("render_flags"), 0x3cc);
         assert_eq!(at("nis_skip_message_frame"), 0xc94);
