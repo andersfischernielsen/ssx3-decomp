@@ -58,7 +58,7 @@ use ssx3_game_fe::hud_elements::{
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
-use ssx3_game_visualfx::lensfx_state::FlareSet;
+use ssx3_game_visualfx::lensfx_state::{FlareSet, LensFx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -204,12 +204,9 @@ pub fn lens_fx_draw_sun(c: &mut Cpu, fx: u32, vp: u32, second_view: u64) -> R<()
 
         // View setup (slot 0xd0): viewport floats in f12..f15 and 0.0/1.0 in f16/f17.
         let vt = rd32(c, rend.wrapping_add(RENDER_VTABLE));
-        let vx = FpuF32(rd32(c, vp));
+        let [vx, vy, vz, vw] = c.read_object::<LensFx, _>(vp, |f| f.viewport).map(FpuF32);
         let delta = c.lh(vt.wrapping_add(SLOT_VIEW_SETUP)) as u32;
-        let vy = FpuF32(rd32(c, vp.wrapping_add(4)));
-        let vz = FpuF32(rd32(c, vp.wrapping_add(8)));
         let target = c.lw(vt.wrapping_add(SLOT_VIEW_SETUP.wrapping_add(4))) as u32;
-        let vw = FpuF32(rd32(c, vp.wrapping_add(0xc)));
         c.f[12] = vx.0;
         c.f[13] = vy.0;
         c.f[14] = vz.0;

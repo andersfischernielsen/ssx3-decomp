@@ -182,9 +182,7 @@ pub fn lens_fx_update_sun_position(c: &mut Cpu, fx: u32, cam: u32, alt: u64) -> 
     // The projected point, the 16x16 rect centred on it, and the rect clamped to the viewport.
     let x = FpuF32(point[0]) - SPRITE_HALF;
     let y = FpuF32(point[1]) - SPRITE_HALF;
-    let view_x = rdf(c, cam);
-    let width = rdf(c, cam.wrapping_add(8));
-    let height = rdf(c, cam.wrapping_add(0xc));
+    let [view_x, _, width, height] = c.read_object::<LensFx, _>(cam, |f| f.viewport).map(FpuF32);
     // Each coordinate: 0 when negative, else the smaller of it and (edge - 16).
     let clamp = |v: FpuF32, edge: FpuF32| {
         if FpuF32::ZERO.le(v) {

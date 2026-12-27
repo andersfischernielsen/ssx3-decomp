@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lens::{LensViews, with_lens_views};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_board_wake_fx, with_dynamic_spray_fx,
@@ -155,7 +156,6 @@ const SPRAY_BONE_NAMES: [u32; 30] = [
 /// `cLensFxMan` fields, table constants and callback registration.
 const LENS_VTABLE_OFF: u32 = 0x649c;
 const LENS_VTABLE: u32 = 0x0048_86b0;
-const LENS_LOCKED: u32 = 0x6494;
 const GP_EFFECT_CONTEXT: u32 = 0x2a90;
 const CTX_VTABLE: u32 = 0x10d8;
 const SLOT_REGISTER_DRAW: u32 = 0x3a8;
@@ -478,6 +478,8 @@ pub fn spray_fx_configure_for_rider(c: &mut Cpu, this: u32) -> R<()> {
 /// vtable slot 117 and set `gp+0xa28`; returns the whole incoming `this`.
 pub fn lens_fx_base_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
+    // The view count and busy words are typed from here on (the vptr word stays guest).
+    c.object::<LensViews>(LensViews::at(this));
     c.bus
         .write32(this.wrapping_add(LENS_VTABLE_OFF), LENS_VTABLE);
     for block in 0..LensFx::LISTS {
@@ -490,7 +492,7 @@ pub fn lens_fx_base_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
         let addr = LensFx::set_at(this, i);
         let _ = gcall(c, LENS_FX_INIT_FLARE_SET, [addr])?;
     }
-    c.bus.write32(this.wrapping_add(LENS_LOCKED), 1);
+    with_lens_views(c, this, |v| v.busy = 1);
     c.object::<LensFx>(this).counts = [0; 2];
 
     let gp = c.g[GP][0] as u32;

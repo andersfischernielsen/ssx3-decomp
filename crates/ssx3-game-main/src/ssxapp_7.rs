@@ -44,6 +44,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::lens::with_lens_views;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_bx::matrix_math::mat4_inverse_value;
 
@@ -94,6 +95,7 @@ const GP_WORLD_TRIGGER_MANAGER: u32 = 0x21e4;
 // --- The game module (`this`). -----------------------------------------------------------------
 
 /// The model state's copy of the view count.
+#[cfg(test)]
 const MODEL_STATE_VIEW_COUNT: u32 = 0x6490;
 /// The loader's vtable: step slot (delta at `+0x10`, function at `+0x14`).
 const LOADER_STEP: u32 = 0x10;
@@ -564,7 +566,7 @@ pub fn game_module_render(c: &mut Cpu, this64: u64) -> R<u64> {
     };
     let model_state = module(c, this, |g| g.lens_fx_man);
     let n = view_count(c);
-    c.sw(model_state.wrapping_add(MODEL_STATE_VIEW_COUNT), n);
+    with_lens_views(c, model_state, |v| v.view_count = n as i32);
     let n = view_count(c);
     c.sw(gfx.wrapping_add(GFX_VIEW_COUNT), n);
     if view_count(c) != 0 {

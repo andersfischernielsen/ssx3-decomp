@@ -161,18 +161,6 @@ fn load_u64_unaligned(c: &mut Cpu, a: u32) -> u64 {
     v
 }
 
-/// A 16-byte unaligned copy (two `ldl`/`ldr` pairs, loads before stores).
-#[inline]
-fn copy16_unaligned(c: &mut Cpu, src: u32, dst: u32) {
-    let mut b = [0u8; 16];
-    for i in 0..16u32 {
-        b[i as usize] = c.bus.read8(src.wrapping_add(i));
-    }
-    for i in 0..16u32 {
-        c.bus.write8(dst.wrapping_add(i), b[i as usize]);
-    }
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 #[inline]
@@ -492,7 +480,12 @@ pub fn lens_fx_prepare_view(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<()> 
             func,
             [sx(buf), sx(cam.wrapping_add(delta)), 0, 0, 0, 0, 0, 0],
         )?;
-        copy16_unaligned(c, buf, fx);
+        let mut rect = [0u32; 4];
+        for (i, w) in rect.iter_mut().enumerate() {
+            let a = buf.wrapping_add(4 * i as u32);
+            *w = u32::from_le_bytes([0, 1, 2, 3].map(|k| c.bus.read8(a.wrapping_add(k))));
+        }
+        c.object::<LensFx>(fx).viewport = rect;
         Ok(())
     })?;
 

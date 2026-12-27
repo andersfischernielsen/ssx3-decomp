@@ -27,6 +27,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lens::with_lens_views;
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -93,6 +94,7 @@ const FOG_SLOT_RENDER: u32 = 0x10 / 8;
 #[cfg(test)]
 const GM_LENS_FX: u32 = 0x1c;
 /// Lens FX: the "rendering" flag around the render.
+#[cfg(test)]
 const LENS_FX_RENDERING: u32 = 0x6494;
 /// World: fog volume lists (kind 0 at +0x78b4/+0x78b8, kind 2 at +0x7abc/+0x7ac0).
 const WORLD_FOG_LISTS: [(u32, u32, u32); 2] = [(0x78b4, 0x78b8, 0), (0x7abc, 0x7ac0, 2)];
@@ -699,7 +701,7 @@ pub fn game_module_render_fog_particles(c: &mut Cpu, this: u32, world: u32) -> R
 /// (sign-extended 64-bit; on unwind the callee's `v0` is left, as the old body leaves it).
 pub fn game_module_render_lens_flares(c: &mut Cpu, this: u32, world: u32, view: u64) -> R<u64> {
     let fx = c.read_object::<GameModule, _>(this, |g| g.lens_fx_man);
-    c.sw(fx.wrapping_add(LENS_FX_RENDERING), 1);
+    with_lens_views(c, fx, |v| v.busy = 1);
     let fx = sx(c.read_object::<GameModule, _>(this, |g| g.lens_fx_man));
     call_full(c, LENS_CLEAR_SOURCES, [fx, view, 0, 0, 0, 0, 0, 0])?;
     for (count_off, list_off, kind) in WORLD_SOURCES {
@@ -717,7 +719,7 @@ pub fn game_module_render_lens_flares(c: &mut Cpu, this: u32, world: u32, view: 
     let fx = sx(c.read_object::<GameModule, _>(this, |g| g.lens_fx_man));
     call_full(c, LENS_RENDER, [fx, view, 0, 0, 0, 0, 0, 0])?;
     let fx = c.read_object::<GameModule, _>(this, |g| g.lens_fx_man);
-    c.sw(fx.wrapping_add(LENS_FX_RENDERING), 0);
+    with_lens_views(c, fx, |v| v.busy = 0);
     Ok(sx(fx))
 }
 
@@ -961,7 +963,8 @@ mod tests {
     const WORLD: u32 = BASE + 0x10000;
     const LENSFX: u32 = BASE + 0x18000;
     const FOGMAN: u32 = BASE + 0x20000;
-    const VT_FOG: u32 = BASE + 0x20200;
+    /// Outside the fog manager's 0x3010-byte extent (`FOGMAN`..`FOGMAN + 0x3010`).
+    const VT_FOG: u32 = BASE + 0x24000;
     /// A real leaf (`return 0`) used as the vtable method target; its body reads no arguments.
     const VMETH: u32 = 0x0020_2768;
 
