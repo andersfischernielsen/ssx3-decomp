@@ -955,7 +955,9 @@ const LOBBY: &[Part] = &[
 const ROOM: &[Part] = &[Part::shift(0x013b_b775, LEFT)];
 
 /// Bragging Rights, before [`ONLINE`]: its backdrop (drawn -1..639), frame,
-/// band and button legend have ids of their own.
+/// band and button legend have ids of their own. In Multi Play the frame is
+/// one group with the band, the description, the legend and the explanation
+/// over the panel, which stays there.
 const BRAGGING_RIGHTS: &[Part] = &[
     Part::span(0x07ac_4687, -1.0, 639.0, 0.0, 0.0).reaching(),
     Part::shift(0x07f2_2720, LEFT).bleed().past_box(),
@@ -965,6 +967,8 @@ const BRAGGING_RIGHTS: &[Part] = &[
     Part::shift(0x07f7_6170, LEFT),
     Part::shift(0x081a_8545, LEFT),
     Part::shift(0x0d83_3743, LEFT),
+    Part::shift(0x0cbe_9600, LEFT).bleed().past_box(),
+    Part::shift(0x0f66_314f, 0.0),
 ];
 
 /// High Scores: the tab bar runs from edge to edge of the screen (its end
@@ -2736,6 +2740,9 @@ mod tests {
         let t = template(0x14, BRAGGING_RIGHTS_CLASS, || Screen::FrontEnd).unwrap();
         assert!(is_online(t) && t.fill == Some(Fill::COVERED));
         assert!(!is_online(fe(0x14).unwrap()));
+        // Without an entry of its own the explanation would move with the
+        // Multi Play frame's group.
+        assert!(find(t.parts, 0x0f66_314f).is_some());
         for (width, edge) in WIDTHS {
             let moved = edge.min(EDGE);
             // The backdrop, drawn -1..639, covers the window.
@@ -2755,8 +2762,19 @@ mod tests {
             }
             let tag = put(t, width, 0x0046_ffbf, 560.0);
             assert!((tag - 560.0 - moved).abs() < 0.1);
-            // The panel, the explanation over it, the names and the rows.
-            for id in [0x0d60_8b15, 0x0cf4_4f8f, 0x00b0_b231, 0x0f67_c524] {
+            // Multi Play's frame, and its band in it.
+            for id in [0x0cbe_9600, 0x0170_2662] {
+                assert!((put(t, width, id, 100.0) - 100.0 + moved).abs() < 0.1);
+            }
+            // The panel, the explanation over it (Multi Play's in the frame's
+            // group), the names and the rows.
+            for id in [
+                0x0d60_8b15,
+                0x0cf4_4f8f,
+                0x0f66_314f,
+                0x00b0_b231,
+                0x0f67_c524,
+            ] {
                 assert_eq!(put(t, width, id, 100.0), 100.0, "{id:#x}");
             }
         }
