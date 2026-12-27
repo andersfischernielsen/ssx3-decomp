@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::anim::with_anim;
+use ssx3_game_base::audio::with_audio;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -88,9 +89,8 @@ const RR_INST: u32 = 0x50;
 const INST_OWNER: u32 = 0xc;
 const OWNER_VTABLE: u32 = 0xc;
 const VT_VELOCITY_CHANGE: u32 = 0x158;
-/// The audio singleton (`gp + 0x410`) and its rail material word.
+/// The audio singleton (`gp + 0x410`); its rail material word is `SsxAudio::rail_type`.
 const GP_AUDIO: u32 = 0x410;
-const AUDIO_RAIL_MATERIAL: u32 = 0x598c;
 /// The animation controller's two quadwords the board turn writes (an axis, a quaternion).
 /// The state object's rail-slide sub-object and the entry-angle record inside it.
 const STATE_ENTER_ANIM: u32 = 0x2b0;
@@ -144,10 +144,6 @@ const FR_SIN_COS_FROM_4: u32 = 0xc8;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
@@ -489,7 +485,7 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
     let gp = c.g[GP][0] as u32;
     let audio = rd32(c, gp.wrapping_add(GP_AUDIO));
     let material = rd32(c, buf + RR_MATERIAL);
-    wr32(c, audio.wrapping_add(AUDIO_RAIL_MATERIAL), material);
+    with_audio(c, audio, |a| a.rail_type = material as i32);
     gcall(c, SET_MAIN_STATE, [r, STATE_GRINDING])?;
 
     // From a sub-state a fresh slide starts in (0, 4, 5, 0xb) the stance is aligned and the entry
