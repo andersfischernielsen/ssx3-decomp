@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -60,7 +61,9 @@ const CELL_Z: u32 = 0xc;
 const LEAF_LEVEL: u32 = 0xb;
 
 /// A tree node: eight child pointers, then the heads of the patch chain and of the typed chain.
+#[cfg(test)]
 const NODE_PATCHES: u32 = 0x24;
+#[cfg(test)]
 const NODE_TYPED: u32 = 0x28;
 
 /// A patch chain element (the next element at +0): its bounds, `min` then `max`, three floats
@@ -166,7 +169,7 @@ fn patch_overlaps(c: &mut Cpu, boxp: u32, p: u32) -> bool {
 /// collector's box (re-read every step: the appends may write the box pointer or the box).
 fn gather_patches(c: &mut Cpu, ctx: u32, node: u32) {
     let sub = ctx.wrapping_add(CTX_PATCHES);
-    let mut p = rd32(c, node.wrapping_add(NODE_PATCHES));
+    let mut p = read_cell(c, node, |n| n.lists[1]);
     while p != 0 {
         let boxp = rd32(c, sub.wrapping_add(COLL_BOX));
         if patch_overlaps(c, boxp, p) {
@@ -179,7 +182,7 @@ fn gather_patches(c: &mut Cpu, ctx: u32, node: u32) {
 /// The node's typed chain into the context's typed collector (no box test).
 fn gather_typed(c: &mut Cpu, ctx: u32, node: u32) {
     let sub = ctx.wrapping_add(CTX_TYPED);
-    let mut p = rd32(c, node.wrapping_add(NODE_TYPED));
+    let mut p = read_cell(c, node, |n| n.lists[2]);
     while p != 0 {
         append(c, sub, p);
         p = rd32(c, p);
@@ -199,7 +202,7 @@ fn visit(c: &mut Cpu, ctx: u64, node: u64) -> R<()> {
 fn collect(c: &mut Cpu, ctx2: u64, node: u32) -> R<()> {
     visit(c, ctx2, sx(node))?;
     for k in 0..8 {
-        let child = rd32(c, node.wrapping_add(4 * k));
+        let child = read_cell(c, node, |n| n.children[k as usize]);
         if child != 0 {
             call_regs(c, GATHER_ALL_SUBTREE, [sx(child), ctx2, 0, 0], &[])?;
         }
@@ -290,7 +293,7 @@ fn cell_gather_all_recursive(
     let node = node as u32;
     framed(c, KEY_SIZE, |c, buf| {
         for (off, [i, j, k], step) in OCTANTS {
-            let child = rd32(c, node.wrapping_add(off));
+            let child = read_cell(c, node, |n| n.children[(off / 4) as usize]);
             if let Some((axis, d)) = step {
                 key[axis] = key[axis].wrapping_add(d);
             }

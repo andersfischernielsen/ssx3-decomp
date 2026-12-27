@@ -59,6 +59,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{NashHash, read_cell, read_hash};
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,13 +87,22 @@ const ARG_REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
 /// The grid: eight top-level cells (`{ level, x, y, z, node }`, the first at the grid's own
 /// address).
 const GRID_CELLS: u32 = 8;
+/// A cell's key (four words), as the recursion reads it.
+const KEY_BYTES: u32 = 0x10;
+/// Test fixtures: a top-level cell's size and its node.
+#[cfg(test)]
 const CELL_SIZE: u32 = 0x14;
+#[cfg(test)]
 const CELL_NODE: u32 = 0x10;
 
 /// A tree node: the eight children and the head of the typed list (rails, flex rails and
 /// spline segments; each item's `next` is its first word).
+#[cfg(test)]
 const NODE_CHILDREN: u32 = 0x00;
+#[cfg(test)]
 const NODE_TYPED: u32 = 0x28;
+/// The typed list among a node's `lists`.
+const LIST_TYPED: usize = 2;
 
 /// A typed item: the next item, its type, the rail it carries and, for a segment, its parent
 /// (whose flags are tested against the mask).
@@ -236,7 +246,7 @@ fn find_nearest_on_segment(c: &mut Cpu, buf: u32, item: u32) -> R<()> {
 /// after the item's call), then each child subtree (the first child after the list, each next
 /// child after the previous child's call).
 fn search_whole(c: &mut Cpu, buf: u32, node: u32) -> R<()> {
-    let mut item = rd32(c, plus(node, NODE_TYPED));
+    let mut item = read_cell(c, node, |n| n.lists[LIST_TYPED]);
     while item != 0 {
         match rd32(c, plus(item, ITEM_TYPE)) {
             TYPE_RAIL => find_closest_on_rail(c, RAIL_FIND_CLOSEST, buf, item)?,
@@ -246,14 +256,14 @@ fn search_whole(c: &mut Cpu, buf: u32, node: u32) -> R<()> {
         }
         item = rd32(c, plus(item, ITEM_NEXT));
     }
-    let mut child = rd32(c, plus(node, NODE_CHILDREN));
-    for k in 0..8u32 {
+    let mut child = read_cell(c, node, |n| n.children[0]);
+    for k in 0..8usize {
         if child != 0 {
             let query = sx(plus(buf, FRAME_QUERY));
             call64(c, FIND_RAIL_SUBTREE, &[sx(child), query])?;
         }
         if k < 7 {
-            child = rd32(c, plus(node, NODE_CHILDREN + 4 * (k + 1)));
+            child = read_cell(c, node, |n| n.children[k + 1]);
         }
     }
     Ok(())
@@ -271,7 +281,10 @@ fn search_cell(c: &mut Cpu, buf: u32, k: u32, cell: u64, node: u32) -> R<()> {
             let flag = sx(plus(buf, FRAME_FLAGS + k));
             let query = sx(plus(buf, FRAME_QUERY));
             let args = [flag, query, query, boxp, sx(node), cell];
-            call64(c, FIND_RAIL_RECURSIVE, &args)?;
+            // The recursion reads the cell's key (the hash's root) through `t1`.
+            c.peek_span(cell as u32, KEY_BYTES, |c| {
+                call64(c, FIND_RAIL_RECURSIVE, &args)
+            })?;
             Ok(())
         }
         _ => Ok(()),
@@ -318,8 +331,8 @@ pub fn nash_find_nearest_rail(
         wr32(c, plus(buf, FRAME_COUNT), 0);
         wr32(c, plus(buf, FRAME_DIST), 0);
         for k in 0..GRID_CELLS {
-            let cell_at = plus(base, CELL_SIZE * k);
-            let node = rd32(c, plus(cell_at, CELL_NODE));
+            let cell_at = plus(base, NashHash::root_offset(k));
+            let node = read_hash(c, base, |h| h.roots[k as usize].cell);
             if node != 0 {
                 let cell = if k == 0 { grid } else { sx(cell_at) };
                 search_cell(c, buf, k, cell, node)?;

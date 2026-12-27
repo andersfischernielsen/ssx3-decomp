@@ -4,33 +4,42 @@
 //! Both walk the world's cell tree with a box: a node's own records come before those of its
 //! children, and the entries keep the order of the walk.
 //!
-//! The tree and its records are streamed data in guest RAM. The register-level walks
-//! (`Cell_GatherAllRecursive` and its siblings) do the same for the callers that pass their own
-//! collectors.
+//! The tree is typed (`ssx3_game_base::nash`: the hash's roots and its count of removals are read
+//! once per gather, each cell once per visit); the records are streamed data in guest RAM. The
+//! register-level walks (`Cell_GatherAllRecursive` and its siblings) do the same for the callers
+//! that pass their own collectors.
 
 use crate::abi::arg;
-use crate::aifwddiff::{Key, cell_size, classify_box, get_key};
+#[cfg(test)]
+use crate::aifwddiff::classify_box;
+use crate::aifwddiff::{Key, cell_size, classify_key};
 use crate::call::Unwound;
 use crate::ps2f::FpuF32;
 use crate::worldsphtree::node_object_box;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{read_cell, read_hash};
 use ssx3_game_base::race::{NOT_GATHERED, OverlapKind, OverlapList, set_overlaps};
 
 type R<T> = Result<T, Unwound>;
 
-/// The tree (`nash`): eight top-level cells, each a key and the address of its node, and the
-/// count of deletions.
+/// Test fixtures: the tree (`nash`, `NashHash`): eight top-level cells, each a key and the address
+/// of its node.
+#[cfg(test)]
 const NASH_CELLS: u32 = 8;
+#[cfg(test)]
 const NASH_CELL_SIZE: u32 = 0x14;
+#[cfg(test)]
 const NASH_CELL_NODE: u32 = 0x10;
-const NASH_DELETIONS: u32 = 0xa0;
 
-/// A node: its eight children, then the heads of three linked lists (`next` is the first word of
-/// a record).
+/// Test fixtures: a node (`NashCell`): its eight children, then the heads of three linked lists
+/// (`next` is the first word of a record): the instances, the patches, the typed records.
+#[cfg(test)]
 const NODE_INSTANCES: u32 = 0x20;
+#[cfg(test)]
 const NODE_PATCHES: u32 = 0x24;
+#[cfg(test)]
 const NODE_TYPED: u32 = 0x28;
 
 /// An instance: which box it has (its own, or its object's), and its own box.
@@ -112,18 +121,21 @@ impl Gather {
             patches: Vec::new(),
             typed: Vec::new(),
         };
-        for k in 0..NASH_CELLS {
-            let cell = nash.wrapping_add(NASH_CELL_SIZE * k);
-            let node = rd32(c, cell.wrapping_add(NASH_CELL_NODE));
-            if node == 0 {
+        let roots = read_hash(c, nash, |h| h.roots);
+        for root in roots {
+            if root.cell == 0 {
                 continue;
             }
-            match classify_box(c, cell, min, max) {
-                0 => found.whole(c, node)?,
-                2 => {
-                    let key = get_key(c, cell);
-                    found.partly(c, node, key)?;
-                }
+            let [x, y, z] = root.xyz;
+            let key = Key {
+                level: root.level,
+                x,
+                y,
+                z,
+            };
+            match classify_key(c, key, min, max) {
+                0 => found.whole(c, root.cell)?,
+                2 => found.partly(c, root.cell, key)?,
                 _ => {}
             }
         }
@@ -134,17 +146,18 @@ impl Gather {
         (0..3).all(|i| self.min[i].le(max[i]) && min[i].le(self.max[i]))
     }
 
-    /// The records of one node.
-    fn node(&mut self, c: &mut Cpu, node: u32) -> R<()> {
+    /// The records of one node, from the heads of its lists (`[instances, patches, typed]`).
+    fn node(&mut self, c: &mut Cpu, lists: [u32; 3]) -> R<()> {
+        let [instances, patches, typed] = lists;
         if self.take == Take::All {
-            let mut instance = rd32(c, node.wrapping_add(NODE_INSTANCES));
+            let mut instance = instances;
             while instance != 0 {
                 if self.meets_instance(c, instance)? {
                     self.instances.push(instance);
                 }
                 instance = rd32(c, instance);
             }
-            let mut patch = rd32(c, node.wrapping_add(NODE_PATCHES));
+            let mut patch = patches;
             while patch != 0 {
                 let min = rd_vec3(c, patch.wrapping_add(PATCH_MIN));
                 let max = rd_vec3(c, patch.wrapping_add(PATCH_MAX));
@@ -154,7 +167,7 @@ impl Gather {
                 patch = rd32(c, patch);
             }
         }
-        let mut record = rd32(c, node.wrapping_add(NODE_TYPED));
+        let mut record = typed;
         while record != 0 {
             self.typed.push(record);
             record = rd32(c, record);
@@ -183,9 +196,9 @@ impl Gather {
 
     /// A node and everything below it.
     fn whole(&mut self, c: &mut Cpu, node: u32) -> R<()> {
-        self.node(c, node)?;
-        for k in 0..8 {
-            let child = rd32(c, node.wrapping_add(4 * k));
+        let (children, lists) = read_cell(c, node, |n| (n.children, n.lists));
+        self.node(c, lists)?;
+        for child in children {
             if child != 0 {
                 self.whole(c, child)?;
             }
@@ -195,7 +208,8 @@ impl Gather {
 
     /// The node of the cell `key`, and of the cells below it what the box touches.
     fn partly(&mut self, c: &mut Cpu, node: u32, key: Key) -> R<()> {
-        self.node(c, node)?;
+        let (children, lists) = read_cell(c, node, |n| (n.children, n.lists));
+        self.node(c, lists)?;
         if key.level == LEAF_LEVEL {
             return Ok(());
         }
@@ -212,7 +226,7 @@ impl Gather {
             if !on_all(|axis| axis.touched) {
                 continue;
             }
-            let child = rd32(c, node.wrapping_add(4 * k));
+            let child = children[k as usize];
             if child == 0 {
                 continue;
             }
@@ -232,7 +246,7 @@ impl Gather {
 fn overlap_list_gather_all(c: &mut Cpu, list: u32, aabb: u32) -> R<()> {
     const NAME: &str = "OverlapList_GatherAll";
     let nash = c.object::<OverlapList>(list).nash;
-    let deletions = rd32(c, nash.wrapping_add(NASH_DELETIONS));
+    let deletions = read_hash(c, nash, |h| h.removals);
     let found = Gather::run(c, nash, aabb, Take::All)?;
     c.object::<OverlapList>(list).deletions = deletions;
     set_overlaps(c, list, OverlapKind::Instances, &found.instances, NAME)?;
@@ -244,7 +258,7 @@ fn overlap_list_gather_all(c: &mut Cpu, list: u32, aabb: u32) -> R<()> {
 /// table only.
 fn overlap_list_gather_type2(c: &mut Cpu, list: u32, aabb: u32) -> R<()> {
     let nash = c.object::<OverlapList>(list).nash;
-    let deletions = rd32(c, nash.wrapping_add(NASH_DELETIONS));
+    let deletions = read_hash(c, nash, |h| h.removals);
     let found = Gather::run(c, nash, aabb, Take::TypedOnly)?;
     let l = c.object::<OverlapList>(list);
     l.deletions = deletions;

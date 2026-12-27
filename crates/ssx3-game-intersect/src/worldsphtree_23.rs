@@ -49,6 +49,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -91,14 +92,22 @@ const GET_UPDATE_TIME: u32 = 0x002d_1c70;
 // --- Cell and list items. ------------------------------------------------------------------------
 
 /// The eight child pointers (words).
+#[cfg(test)]
 const CELL_CHILDREN: u32 = 0x00;
 /// The head of the object list.
+#[cfg(test)]
 const CELL_OBJECTS: u32 = 0x20;
 /// The head of the instance list (`Cell_GatherAllSubtree`: the nodes the box test filters).
+#[cfg(test)]
 const CELL_INSTANCES: u32 = 0x24;
 /// The head of the typed list (rails, flex rails, spline segments; `Cell_Gather*`: the nodes
 /// collected whole).
+#[cfg(test)]
 const CELL_TYPED: u32 = 0x28;
+/// The lists among a cell's `lists`.
+const LIST_OBJECTS: usize = 0;
+const LIST_INSTANCES: usize = 1;
+const LIST_TYPED: usize = 2;
 /// An item of any list: the next item.
 const ITEM_NEXT: u32 = 0x00;
 
@@ -299,8 +308,8 @@ fn vcall(c: &mut Cpu, obj: u32, slot: u32, a1: u64) -> R<u64> {
 /// Each non-empty child of `cell` to `callee` with `a1` whole; each child pointer is read after
 /// the call on the child before.
 fn each_child(c: &mut Cpu, cell: u32, callee: u32, a1: u64) -> R<()> {
-    for k in 0..8 {
-        let child = rd32(c, at(cell, CELL_CHILDREN + 4 * k));
+    for k in 0..8usize {
+        let child = read_cell(c, cell, |n| n.children[k]);
         if child != 0 {
             call_regs(c, callee, [sx(child), a1, 0, 0])?;
         }
@@ -333,10 +342,10 @@ fn push_list(c: &mut Cpu, mut node: u32, items_at: u32, count_at: u32) {
 /// the callback returned.
 fn cell_collide_volume_subtree(c: &mut Cpu, cell: u32, query: u64) -> R<()> {
     for (head, callee) in [
-        (CELL_INSTANCES, COLLIDE_INSTANCE),
-        (CELL_OBJECTS, COLLIDE_OBJECT),
+        (LIST_INSTANCES, COLLIDE_INSTANCE),
+        (LIST_OBJECTS, COLLIDE_OBJECT),
     ] {
-        let mut item = rd32(c, at(cell, head));
+        let mut item = read_cell(c, cell, |n| n.lists[head]);
         while item != 0 {
             call_regs(c, callee, [query, sx(item), 0, 0])?;
             item = rd32(c, at(item, ITEM_NEXT));
@@ -348,7 +357,7 @@ fn cell_collide_volume_subtree(c: &mut Cpu, cell: u32, query: u64) -> R<()> {
 /// `Cell_CollideObjectsSubtree(cell, context)`: the cell's objects to the object callback with
 /// the context whole, then each child. There is no instance list.
 fn cell_collide_objects_subtree(c: &mut Cpu, cell: u32, ctx: u64) -> R<()> {
-    let mut item = rd32(c, at(cell, CELL_OBJECTS));
+    let mut item = read_cell(c, cell, |n| n.lists[LIST_OBJECTS]);
     while item != 0 {
         call_regs(c, COLLIDE_OBJECT_EX, [ctx, sx(item), 0, 0])?;
         item = rd32(c, at(item, ITEM_NEXT));
@@ -378,7 +387,7 @@ fn find_closest_on_rail(c: &mut Cpu, callee: u32, node: u32, query: u32) -> R<()
 /// query's mask; then each child. The next node is read after the call.
 fn cell_find_rail_subtree(c: &mut Cpu, cell: u32, query: u64) -> R<()> {
     let q = query as u32;
-    let mut node = rd32(c, at(cell, CELL_TYPED));
+    let mut node = read_cell(c, cell, |n| n.lists[LIST_TYPED]);
     while node != 0 {
         match rd32(c, at(node, TYPED_TYPE)) {
             TYPE_RAIL => find_closest_on_rail(c, RAIL_FIND_CLOSEST, node, q)?,
@@ -417,7 +426,7 @@ fn collision_global_ctors(c: &mut Cpu) -> R<()> {
 /// the collector, then each child with the same collector.
 fn cell_gather_type2_subtree(c: &mut Cpu, cell: u32, out: u64) -> R<()> {
     let o = out as u32;
-    let head = rd32(c, at(cell, CELL_TYPED));
+    let head = read_cell(c, cell, |n| n.lists[LIST_TYPED]);
     push_list(c, head, at(o, OUT_ITEMS), at(o, OUT_COUNT));
     each_child(c, cell, GATHER_TYPE2_SUBTREE, out)
 }
@@ -444,7 +453,7 @@ fn box_overlaps(c: &mut Cpu, node: u32, bx: u32) -> bool {
 fn cell_gather_all_subtree(c: &mut Cpu, cell: u64, ctx: u64) -> R<()> {
     call_regs(c, GATHER_OBJECTS, [ctx, cell, 0, 0])?;
     let (cell, x) = (cell as u32, ctx as u32);
-    let mut node = rd32(c, at(cell, CELL_INSTANCES));
+    let mut node = read_cell(c, cell, |n| n.lists[LIST_INSTANCES]);
     while node != 0 {
         let bx = rd32(c, at(x, CTX_BOX));
         if box_overlaps(c, node, bx) {
@@ -453,7 +462,7 @@ fn cell_gather_all_subtree(c: &mut Cpu, cell: u64, ctx: u64) -> R<()> {
         }
         node = rd32(c, at(node, ITEM_NEXT));
     }
-    let head = rd32(c, at(cell, CELL_TYPED));
+    let head = read_cell(c, cell, |n| n.lists[LIST_TYPED]);
     let items = at(x, CTX_OTHERS);
     push_list(c, head, items, at(items, COLLECTOR_COUNT));
     each_child(c, cell, GATHER_ALL_SUBTREE, ctx)

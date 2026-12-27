@@ -52,6 +52,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -67,6 +68,7 @@ const GATHER_SUBTREE: u32 = 0x0034_0b18;
 
 /// A node: eight child pointers from `+0` (the slots are visited in the order of `CHILDREN`),
 /// and the head of the type-2 item list (a linked list, `next` is the first word of an item).
+#[cfg(test)]
 const NODE_TYPE2: u32 = 0x28;
 /// A child node has eight grandchild pointers, from `+0`.
 const GRANDCHILDREN: u32 = 8;
@@ -157,10 +159,10 @@ fn append_list(c: &mut Cpu, head: u32, ctx: u32) {
 /// callee takes two arguments; `a2` is 0 (the end of the list loop) and `a3` stays the box, as
 /// in the old body.
 fn gather_whole(c: &mut Cpu, child: u32, ctx2: u64, bx: u64) -> R<()> {
-    let head = rd32(c, plus(child, NODE_TYPE2));
+    let head = read_cell(c, child, |n| n.lists[2]);
     append_list(c, head, ctx2 as u32);
     for k in 0..GRANDCHILDREN {
-        let grand = rd32(c, plus(child, 4 * k));
+        let grand = read_cell(c, child, |n| n.children[k as usize]);
         if grand != 0 {
             call_raw(c, GATHER_SUBTREE, [sx(grand), ctx2, 0, bx])?;
         }
@@ -222,7 +224,7 @@ pub fn cell_gather_type2_recursive(
     node: u32,
     cell: u32,
 ) -> R<()> {
-    let head = rd32(c, plus(node, NODE_TYPE2));
+    let head = read_cell(c, node, |n| n.lists[2]);
     append_list(c, head, ctx as u32);
     let level = rd32(c, plus(cell, CELL_LEVEL));
     if level == LEAF_LEVEL {
@@ -252,7 +254,7 @@ pub fn cell_gather_type2_recursive(
     c.f[13] = x.min.0;
     framed(c, FRAME, |c, buf| {
         for (slot, [hx, hy, hz]) in CHILDREN {
-            let child = rd32(c, plus(node, slot));
+            let child = read_cell(c, node, |n| n.children[(slot / 4) as usize]);
             let (hx, hy, hz) = (hx as usize, hy as usize, hz as usize);
             if child == 0 || !(x.overlap[hx] && y.overlap[hy] && z.overlap[hz]) {
                 continue;

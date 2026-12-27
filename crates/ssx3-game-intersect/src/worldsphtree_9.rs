@@ -3,8 +3,11 @@
 //! world tree query that collides a volume with the instances, the objects and the child
 //! subtrees of the top-level cells (the C++ `query_5D78` with its eight inlined cell visits).
 //!
-//! The grid, its cells and the tree nodes stay in guest RAM where the register-level readers
-//! still see them, through the named offsets below. The collide context (`{ query, hits, cap,
+//! The grid and its tree nodes are typed (`ssx3_game_base::nash`: the hash's roots and cache
+//! pointer through `read_hash`, the nodes' words through `read_cell`), each word read where the
+//! old body read it (a callee may change them between two reads). A cell's key handed to the
+//! recursion is a root of the hash, peeked for the call (the recursion reads it through the
+//! pointer; `SpatialKey_ClassifyAABB` peeks its key itself). The collide context (`{ query, hits, cap,
 //! &count, arg, cache }`, the volume's box as two quadwords, the hit count and the eight tag
 //! bytes the recursion forwards) is a scratch buffer on the guest stack: the register-level
 //! callees (`Cell_CollideInstance`, `Cell_CollideObject`, `Cell_CollideVolumeSubtree`,
@@ -36,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{NashHash, read_cell, read_hash};
 
 type R<T> = Result<T, Unwound>;
 
@@ -58,18 +62,28 @@ const ARG_REGS: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
 
 // --- Guest layouts (`devvydont-ssx3/include/intersect/`). --------------------------------------
 
-/// The grid: eight top-level cells (`{ level, x, y, z, tree }`, the first at the grid's own
-/// address) and the cache word handed to the callees.
+/// The grid (`NashHash`): eight top-level cells (`{ level, x, y, z, tree }`, the first at the
+/// grid's own address) and the cache word handed to the callees.
 const GRID_CELLS: u32 = 8;
+/// Test fixtures: a top-level cell's size and its tree.
+#[cfg(test)]
 const CELL_SIZE: u32 = 0x14;
+#[cfg(test)]
 const CELL_TREE: u32 = 0x10;
-const GRID_CACHE: u32 = 0xa4;
+/// A cell's key (four words), as the recursion reads it.
+const KEY_BYTES: u32 = 0x10;
 
-/// A tree node: the eight children, the objects list and the instances list (each a linked
-/// list whose `next` is the first word).
+/// Test fixtures: a tree node (`NashCell`): the eight children, the objects list and the
+/// instances list (each a linked list whose `next` is the first word).
+#[cfg(test)]
 const NODE_CHILDREN: u32 = 0x0;
+#[cfg(test)]
 const NODE_OBJECTS: u32 = 0x20;
+#[cfg(test)]
 const NODE_INSTANCES: u32 = 0x24;
+/// The objects list and the instances list among a node's `lists`.
+const LIST_OBJECTS: usize = 0;
+const LIST_INSTANCES: usize = 1;
 
 /// The query: the two quadwords of the volume's box (the frame box takes them swapped, the
 /// minimum from +0x30 and the maximum from +0x20).
@@ -138,23 +152,23 @@ fn call64(c: &mut Cpu, f: u32, args: &[u64]) -> R<u64> {
 /// after the object calls (a callee can change them); the next node and the next child pointer
 /// are read after the previous one's call.
 fn collide_whole(c: &mut Cpu, ctx: u32, tree: u32) -> R<()> {
-    let mut instance = rd32(c, plus(tree, NODE_INSTANCES));
+    let mut instance = read_cell(c, tree, |n| n.lists[LIST_INSTANCES]);
     while instance != 0 {
         call64(c, COLLIDE_INSTANCE, &[sx(ctx), sx(instance)])?;
         instance = rd32(c, instance);
     }
-    let mut object = rd32(c, plus(tree, NODE_OBJECTS));
+    let mut object = read_cell(c, tree, |n| n.lists[LIST_OBJECTS]);
     while object != 0 {
         call64(c, COLLIDE_OBJECT, &[sx(ctx), sx(object)])?;
         object = rd32(c, object);
     }
-    let mut child = rd32(c, plus(tree, NODE_CHILDREN));
-    for k in 0..8u32 {
+    let mut child = read_cell(c, tree, |n| n.children[0]);
+    for k in 0..8usize {
         if child != 0 {
             call64(c, COLLIDE_SUBTREE, &[sx(child), sx(ctx)])?;
         }
         if k < 7 {
-            child = rd32(c, plus(tree, NODE_CHILDREN + 4 * (k + 1)));
+            child = read_cell(c, tree, |n| n.children[k + 1]);
         }
     }
     Ok(())
@@ -171,7 +185,10 @@ fn query_cell(c: &mut Cpu, ctx: u32, k: u32, cell: u64, tree: u32) -> R<()> {
         2 => {
             let tag = sx(plus(ctx, FRAME_TAGS + k));
             let args = [tag, sx(ctx), sx(ctx), boxp, sx(tree), cell];
-            call64(c, COLLIDE_RECURSIVE, &args)?;
+            // The recursion reads the cell's key (the hash's root) through `t1`.
+            c.peek_span(cell as u32, KEY_BYTES, |c| {
+                call64(c, COLLIDE_RECURSIVE, &args)
+            })?;
             Ok(())
         }
         _ => Ok(()),
@@ -196,9 +213,9 @@ pub fn nash_collide_volume(
 ) -> R<u64> {
     let base = grid as u32;
     let box_max = c.bus.read128(plus(query, QUERY_BOX_MAX));
-    let cache = rd32(c, plus(base, GRID_CACHE));
+    let cache = read_hash(c, base, |h| h.fwd_diff_cache);
     let box_min = c.bus.read128(plus(query, QUERY_BOX_MIN));
-    let first_tree = rd32(c, plus(base, CELL_TREE));
+    let first_tree = read_hash(c, base, |h| h.roots[0].cell);
     framed(c, FRAME, |c, ctx| {
         wr32(c, plus(ctx, CTX_HITS), hits);
         wr32(c, plus(ctx, CTX_CAP), cap);
@@ -213,13 +230,13 @@ pub fn nash_collide_volume(
             let tree = if k == 0 {
                 first_tree
             } else {
-                rd32(c, plus(base, CELL_SIZE * k + CELL_TREE))
+                read_hash(c, base, |h| h.roots[k as usize].cell)
             };
             if tree != 0 {
                 let cell = if k == 0 {
                     grid
                 } else {
-                    sx(plus(base, CELL_SIZE * k))
+                    sx(plus(base, NashHash::root_offset(k)))
                 };
                 query_cell(c, ctx, k, cell, tree)?;
             }

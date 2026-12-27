@@ -62,6 +62,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{read_cell, read_hash};
 use ssx3_game_base::race::OverlapList;
 
 type R<T> = Result<T, Unwound>;
@@ -85,9 +86,14 @@ const MAX_ENTRIES: u32 = 0x40;
 /// `ROOT_CHILDREN` child pointers, then the head of its patch chain.
 const GRID_CELLS: u32 = 8;
 const CELL_SIZE: u32 = 0x14;
+#[cfg(test)]
 const CELL_ROOT: u32 = 0x10;
+/// The bytes of a root's key (level and coordinates).
+const KEY_BYTES: u32 = 0x10;
+#[cfg(test)]
 const GRID_DELETE_COUNT: u32 = 0xa0;
 const ROOT_CHILDREN: u32 = 8;
+#[cfg(test)]
 const ROOT_PATCHES: u32 = 0x24;
 
 /// A patch chain element (the next element at +0): its bounds, `min` then `max`, three floats
@@ -200,7 +206,7 @@ fn append(c: &mut Cpu, sub: u32, p: u32) {
 /// next link is read after the append's stores).
 fn gather_patches(c: &mut Cpu, ctx: u32, root: u32) {
     let sub = at(ctx, CB_PATCHES);
-    let mut p = rd32(c, at(root, ROOT_PATCHES));
+    let mut p = read_cell(c, root, |n| n.lists[1]);
     while p != 0 {
         let boxp = rd32(c, at(sub, COLL_BOX));
         if patch_overlaps(c, boxp, p) {
@@ -217,7 +223,7 @@ fn gather_inside(c: &mut Cpu, ctx: u32, root: u32) -> R<()> {
     call_args(c, GATHER_OBJECTS, [sx(ctx), sx(root), 0, 0, 0, 0, 0, 0])?;
     gather_patches(c, ctx, root);
     for j in 0..ROOT_CHILDREN {
-        let child = rd32(c, at(root, 4 * j));
+        let child = read_cell(c, root, |n| n.children[j as usize]);
         if child != 0 {
             call_args(c, GATHER_SUBTREE, [sx(child), sx(ctx), 0, 0, 0, 0, 0, 0])?;
         }
@@ -231,27 +237,32 @@ fn gather_inside(c: &mut Cpu, ctx: u32, root: u32) -> R<()> {
 /// with its flag byte. Anything else: outside, skipped.
 fn gather_cell(c: &mut Cpu, grid: u32, k: u32, ctx: u32, box_reg: u64) -> R<()> {
     let cell = at(grid, CELL_SIZE * k);
-    let root = rd32(c, at(cell, CELL_ROOT));
+    let root = read_hash(c, grid, |h| h.roots[k as usize].cell);
     if root == 0 {
         return Ok(());
     }
-    call_args(c, CLASSIFY_AABB, [sx(cell), box_reg, 0, 0, 0, 0, 0, 0])?;
+    // The register-level callees read the root's key (the hash's word) through `cell`.
+    c.peek_span(cell, KEY_BYTES, |c| {
+        call_args(c, CLASSIFY_AABB, [sx(cell), box_reg, 0, 0, 0, 0, 0, 0])
+    })?;
     match c.g[V0][0] {
         0 => gather_inside(c, ctx, root),
-        2 => call_args(
-            c,
-            GATHER_RECURSIVE,
-            [
-                sx(at(ctx, CB_FLAGS + k)),
-                sx(ctx),
-                sx(ctx),
-                box_reg,
-                sx(root),
-                sx(cell),
-                0,
-                0,
-            ],
-        ),
+        2 => c.peek_span(cell, KEY_BYTES, |c| {
+            call_args(
+                c,
+                GATHER_RECURSIVE,
+                [
+                    sx(at(ctx, CB_FLAGS + k)),
+                    sx(ctx),
+                    sx(ctx),
+                    box_reg,
+                    sx(root),
+                    sx(cell),
+                    0,
+                    0,
+                ],
+            )
+        }),
         _ => Ok(()),
     }
 }
@@ -264,7 +275,7 @@ fn gather_cell(c: &mut Cpu, grid: u32, k: u32, ctx: u32, box_reg: u64) -> R<()> 
 fn overlap_list_gather_objects_and_instances(c: &mut Cpu, list: u32, box_reg: u64) -> R<()> {
     framed(c, FRAME, |c, ctx| {
         let grid = rd32(c, at(list, LIST_NASH));
-        let deletes = rd32(c, at(grid, GRID_DELETE_COUNT));
+        let deletes = read_hash(c, grid, |h| h.removals);
         for (coll, array, count) in [
             (CB_INSTANCES, LIST_INSTANCES, LIST_NUM_INSTANCES),
             (CB_PATCHES, LIST_PATCHES, LIST_NUM_PATCHES),

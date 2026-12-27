@@ -4,8 +4,10 @@
 //! the cell walk that gathers the objects whose box meets the query box (`Cell_GatherObjects`)
 //! and the overlap list's volume query (`OverlapList_CollideVolume`).
 //!
-//! The volumes, cells, nodes, objects, vtables and hit records keep their guest layout (the
-//! register-level callers and the virtual methods read them) through the named offsets below.
+//! The spatial hash and its cells are typed (`ssx3_game_base::nash`: the hash's cache pointer
+//! through `read_hash`, a cell's first list head through `read_cell`). The volumes, nodes,
+//! objects, vtables and hit records keep their guest layout (the register-level callers and the
+//! virtual methods read them) through the named offsets below.
 //! The calls the old bodies make stay `gcall`s by address (the sphere tree walks, the node cache
 //! lookup, the object hit test, the instance walk and the delete) or calls through the object's
 //! vtable, with every register those callees read as whole 64-bit words: `a0`..`a3`, `t0`..`t3`
@@ -31,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{read_cell, read_hash};
 use ssx3_game_base::race::{OverlapKind, OverlapList, overlaps};
 
 type R<T> = Result<T, Unwound>;
@@ -89,7 +92,8 @@ const BOX_MAX: u32 = 0x10;
 const CTX_LIST: u32 = 0x00;
 const CTX_COUNT: u32 = 0x04;
 const CTX_BOX: u32 = 0x0c;
-/// A cell: the head of its node list (`+0x20`).
+/// Test fixtures: a cell's head of its node list (`+0x20`, `NashCell::lists[0]`).
+#[cfg(test)]
 const CELL_HEAD: u32 = 0x20;
 /// A node: the next node (`+0x00`), the flags (`+0x08`: `0x20` the node's own box is the bound,
 /// `0x40` the object's), the object (`+0x0c`), the box minimum (`+0x60`) and maximum (`+0x6c`)
@@ -114,7 +118,9 @@ const OBJ_MAX: u32 = 0x164;
 const VSLOT_TEST: u32 = 0x160;
 const VSLOT_BOX: u32 = 0x168;
 
-/// The cell tree of an overlap list has the node cache at `+0xa4`.
+/// Test fixtures: the cell tree of an overlap list has the node cache at `+0xa4`
+/// (`NashHash::fwd_diff_cache`).
+#[cfg(test)]
 const OWNER_CACHE: u32 = 0xa4;
 /// The query volume's bounds: the first box corner (`+0x20`) and the second (`+0x30`).
 const Q_MAX: u32 = 0x20;
@@ -465,7 +471,7 @@ fn node_object_meets_ctx(c: &mut Cpu, ctx: u32, node: u32) -> R<bool> {
 /// set) is appended to the context's list (`list[*count] = node; *count += 1`, the element
 /// stored before the count and the next node read after both).
 fn cell_gather_objects(c: &mut Cpu, ctx: u32, cell: u32) -> R<()> {
-    let mut node = rd32(c, cell.wrapping_add(CELL_HEAD));
+    let mut node = read_cell(c, cell, |n| n.lists[0]);
     while node != 0 {
         let flags = rd32(c, node.wrapping_add(NODE_FLAGS));
         let meets = if flags & NODE_OWN_BOX != 0 {
@@ -578,7 +584,7 @@ fn overlap_list_collide_volume(
                     FpuF32::lt,
                 )
             {
-                let cache = sx(rd32(c, nash.wrapping_add(OWNER_CACHE)));
+                let cache = sx(read_hash(c, nash, |h| h.fwd_diff_cache));
                 gcall64(
                     c,
                     NODE_FOR_OBJECT,

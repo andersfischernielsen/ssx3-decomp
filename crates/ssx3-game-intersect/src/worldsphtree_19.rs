@@ -77,6 +77,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -251,7 +252,7 @@ fn axis_halves(c: &mut Cpu, bounds: u32, axis: u32, coord: u32, size: FpuF32) ->
 fn gather_inside(c: &mut Cpu, ctx: u64, child: u32) -> R<()> {
     call_args(c, GATHER_OBJECTS, [ctx, sx(child), 0, 0, 0, 0, 0, 0])?;
     for j in 0..NODE_CHILDREN {
-        let sub = rd32(c, at(child, 4 * j));
+        let sub = read_cell(c, child, |n| n.children[j as usize]);
         if sub != 0 {
             call_args(c, GATHER_SUBTREE, [sx(sub), ctx, 0, 0, 0, 0, 0, 0])?;
         }
@@ -318,7 +319,7 @@ fn cell_gather_objects_recursive(c: &mut Cpu, w: Walk, node_reg: u64, cell: u32)
 
         let node = node_reg as u32;
         for (off, half) in OCTANTS {
-            let child = rd32(c, at(node, off));
+            let child = read_cell(c, node, |n| n.children[(off / 4) as usize]);
             if child == 0 || !axes.iter().zip(half).all(|(a, h)| a.overlaps[h]) {
                 continue;
             }

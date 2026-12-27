@@ -99,6 +99,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{NashHash, read_cell, read_hash};
 use ssx3_game_base::race::OverlapList;
 
 type R<T> = Result<T, Unwound>;
@@ -142,9 +143,14 @@ const MAX_INSTANCES: u32 = 0x40;
 /// sphere tree root at `CELL_TREE`); the delete count follows the last cell. A tree root holds
 /// `TREE_CHILDREN` child pointers.
 const GRID_CELLS: u32 = 8;
+#[cfg(test)]
 const CELL_SIZE: u32 = 0x14;
+#[cfg(test)]
 const CELL_TREE: u32 = 0x10;
+#[cfg(test)]
 const GRID_DELETE_COUNT: u32 = 0xa0;
+/// A cell's key (four words), as the recursion reads it.
+const KEY_BYTES: u32 = 0x10;
 const TREE_CHILDREN: u32 = 8;
 
 /// The callback buffer the gather builds below `sp` and hands to the register-level walkers: the
@@ -353,7 +359,7 @@ fn world_sph_tree_construct(c: &mut Cpu, this_reg: u64, owner_reg: u64, flag_reg
 fn gather_inside(c: &mut Cpu, ctx: u32, tree: u32) -> R<()> {
     call_args(c, GATHER_OBJECTS, [sx(ctx), sx(tree), 0, 0, 0, 0, 0, 0])?;
     for j in 0..TREE_CHILDREN {
-        let child = rd32(c, at(tree, 4 * j));
+        let child = read_cell(c, tree, |n| n.children[j as usize]);
         if child != 0 {
             call_args(c, GATHER_SUBTREE, [sx(child), sx(ctx), 0, 0, 0, 0, 0, 0])?;
         }
@@ -366,18 +372,16 @@ fn gather_inside(c: &mut Cpu, ctx: u32, tree: u32) -> R<()> {
 /// children go to the callback walkers. Crossing (exactly 2): the cell goes to the recursive
 /// collector with its flag byte. Anything else: outside, skipped.
 fn gather_cell(c: &mut Cpu, grid: u32, k: u32, ctx: u32, box_reg: u64) -> R<()> {
-    let cell = at(grid, CELL_SIZE * k);
-    let tree = rd32(c, at(cell, CELL_TREE));
+    let cell = at(grid, NashHash::root_offset(k));
+    let tree = read_hash(c, grid, |h| h.roots[k as usize].cell);
     if tree == 0 {
         return Ok(());
     }
     call_args(c, CLASSIFY_AABB, [sx(cell), box_reg, 0, 0, 0, 0, 0, 0])?;
     match c.g[V0][0] {
         0 => gather_inside(c, ctx, tree),
-        2 => call_args(
-            c,
-            GATHER_RECURSIVE,
-            [
+        2 => {
+            let args = [
                 sx(at(ctx, CB_FLAGS + k)),
                 sx(ctx),
                 sx(ctx),
@@ -386,8 +390,10 @@ fn gather_cell(c: &mut Cpu, grid: u32, k: u32, ctx: u32, box_reg: u64) -> R<()> 
                 sx(cell),
                 0,
                 0,
-            ],
-        ),
+            ];
+            // The recursion reads the cell's key (the hash's root) through `t1`.
+            c.peek_span(cell, KEY_BYTES, |c| call_args(c, GATHER_RECURSIVE, args))
+        }
         _ => Ok(()),
     }
 }
@@ -399,7 +405,7 @@ fn gather_cell(c: &mut Cpu, grid: u32, k: u32, ctx: u32, box_reg: u64) -> R<()> 
 fn overlap_list_gather_objects(c: &mut Cpu, list: u32, box_reg: u64) -> R<()> {
     framed(c, FRAME, |c, ctx| {
         let grid = rd32(c, at(list, LIST_NASH));
-        let deletes = rd32(c, at(grid, GRID_DELETE_COUNT));
+        let deletes = read_hash(c, grid, |h| h.removals);
         wr32(c, at(ctx, CB_INSTANCES), at(list, LIST_INSTANCES));
         wr32(c, at(list, LIST_DELETE_COUNT), deletes);
         wr32(c, at(ctx, CB_NUMBER), at(list, LIST_NUM_INSTANCES));

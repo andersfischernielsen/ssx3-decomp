@@ -3,10 +3,13 @@
 //! box volume with the instances and objects of a tree node and of the children of its cell the
 //! box touches.
 //!
-//! The tree nodes (eight child pointers, the object and instance list heads), the list items
-//! (the `next` link), the cell (level and three coordinates) and the box (minimum and maximum
-//! floats) stay in guest RAM where the register-level callers and callees read them, through the
-//! named offsets below. The child cell handed to the recursion lives in a scratch frame of the
+//! The tree nodes are typed cells (`ssx3_game_base::nash::NashCell`: eight child pointers, the
+//! object and instance list heads), each word read through `read_cell` where the old body read it
+//! (a callee may change the node between two reads). The list items (the `next` link), the cell
+//! (level and three coordinates: a root of the typed hash for the first call, which the caller
+//! peeks) and the box (minimum and maximum floats) stay in guest RAM where the register-level
+//! callers and callees read them, through the named offsets below. The child cell handed to the
+//! recursion lives in a scratch frame of the
 //! old body's size (`0xe0`), so the address the callee gets is the old body's; the coordinate
 //! step between two children is a read-modify-write of that frame, as the old body does, so a
 //! callee that changes the cell is seen by the next child.
@@ -34,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,12 +55,17 @@ const COLLIDE_VOLUME_RECURSIVE: u32 = 0x0033_ccf8;
 
 // --- Tree node and list item. -------------------------------------------------------------------
 
-/// The eight child pointers, indexed `x * 4 + y * 2 + z` (words).
+/// Test fixtures: the eight child pointers, indexed `x * 4 + y * 2 + z` (words), the head of the
+/// object list and of the instance list.
+#[cfg(test)]
 const NODE_CHILDREN: u32 = 0x00;
-/// The head of the object list.
+#[cfg(test)]
 const NODE_OBJECTS: u32 = 0x20;
-/// The head of the instance list.
+#[cfg(test)]
 const NODE_INSTANCES: u32 = 0x24;
+/// The object list and the instance list among a cell's `lists`.
+const LIST_OBJECTS: usize = 0;
+const LIST_INSTANCES: usize = 1;
 /// An item of either list: the next item.
 const ITEM_NEXT: u32 = 0x00;
 
@@ -82,52 +91,53 @@ const MARGIN: FpuF32 = FpuF32(0x3e4c_cccd);
 
 // --- Children. --------------------------------------------------------------------------------
 
-/// One child in the order the walk visits them: its slot in the node, the slab (0 or 1) of each
-/// axis it lies in, and the step of the child cell (field, delta) that comes before it.
+/// One child in the order the walk visits them: its index among the node's children, the slab
+/// (0 or 1) of each axis it lies in, and the step of the child cell (field, delta) that comes
+/// before it.
 struct Step {
-    child: u32,
+    child: usize,
     slab: [usize; 3],
     mutate: Option<(u32, i32)>,
 }
 
 const STEPS: [Step; 8] = [
     Step {
-        child: 0x00,
+        child: 0,
         slab: [0, 0, 0],
         mutate: None,
     },
     Step {
-        child: 0x04,
+        child: 1,
         slab: [0, 0, 1],
         mutate: Some((CELL_Z, 1)),
     },
     Step {
-        child: 0x0c,
+        child: 3,
         slab: [0, 1, 1],
         mutate: Some((CELL_Y, 1)),
     },
     Step {
-        child: 0x08,
+        child: 2,
         slab: [0, 1, 0],
         mutate: Some((CELL_Z, -1)),
     },
     Step {
-        child: 0x18,
+        child: 6,
         slab: [1, 1, 0],
         mutate: Some((CELL_X, 1)),
     },
     Step {
-        child: 0x1c,
+        child: 7,
         slab: [1, 1, 1],
         mutate: Some((CELL_Z, 1)),
     },
     Step {
-        child: 0x14,
+        child: 5,
         slab: [1, 0, 1],
         mutate: Some((CELL_Y, -1)),
     },
     Step {
-        child: 0x10,
+        child: 4,
         slab: [1, 0, 0],
         mutate: Some((CELL_Z, -1)),
     },
@@ -166,11 +176,11 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// The instances, then the objects, of `node`, each to its callback with `query` whole in `a0`.
 /// The next item is read after the callback returned.
 fn collide_lists(c: &mut Cpu, query: u64, node: u32) -> R<()> {
-    for (head, callee) in [
-        (NODE_INSTANCES, COLLIDE_INSTANCE),
-        (NODE_OBJECTS, COLLIDE_OBJECT),
+    for (list, callee) in [
+        (LIST_INSTANCES, COLLIDE_INSTANCE),
+        (LIST_OBJECTS, COLLIDE_OBJECT),
     ] {
-        let mut item = rd32(c, node.wrapping_add(head));
+        let mut item = read_cell(c, node, |n| n.lists[list]);
         while item != 0 {
             call_regs(c, callee, [query, sx(item), 0, 0])?;
             item = rd32(c, item.wrapping_add(ITEM_NEXT));
@@ -184,7 +194,7 @@ fn collide_lists(c: &mut Cpu, query: u64, node: u32) -> R<()> {
 fn collect_node(c: &mut Cpu, query: u64, node: u32) -> R<()> {
     collide_lists(c, query, node)?;
     for k in 0..8 {
-        let child = rd32(c, node.wrapping_add(NODE_CHILDREN + 4 * k));
+        let child = read_cell(c, node, |n| n.children[k]);
         if child != 0 {
             call_regs(c, COLLIDE_VOLUME_SUBTREE, [sx(child), query, 0, 0])?;
         }
@@ -279,7 +289,7 @@ fn cell_collide_volume_recursive(
                 let v = rd32(c, at).wrapping_add(delta as u32);
                 wr32(c, at, v);
             }
-            let child = rd32(c, node.wrapping_add(NODE_CHILDREN + step.child));
+            let child = read_cell(c, node, |n| n.children[step.child]);
             let hit = |m: &[[bool; 2]; 3]| step.slab.iter().enumerate().all(|(a, &k)| m[a][k]);
             if child == 0 || !hit(&touched) {
                 continue;

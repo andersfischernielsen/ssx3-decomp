@@ -4,8 +4,12 @@
 //! a sphere tree, the tree-against-shape test and the two level walks.
 //!
 //! The cache and its entries are typed (`ssx3_game_base::race::FwdDiffCache`, `FwdDiff`: every
-//! entry is adopted before `AIFwdDiffCache_Init` links it). The hash root and nodes, the sphere trees and their level blocks stay in guest RAM
-//! where the register-level code still reads them, through the named offsets below. Calls into
+//! entry is adopted before `AIFwdDiffCache_Init` links it). The spatial hash and its nodes are
+//! typed too (`ssx3_game_base::nash`: the roots of `NashHash`, through `read_hash`/`with_hash`, and
+//! the `NashCell`s, adopted where `new_node` allocates them): `SpatialHash_Insert` gets the address
+//! of a root, and the hash is that address less the root's offset for the key's sign octant (the
+//! octant every caller picks the root by). The sphere trees and their level blocks stay in guest
+//! RAM where the register-level code still reads them, through the named offsets below. Calls into
 //! code that is still register level (the allocators, `EA_MemSet`/`EA_MemCopy`, the cache entry
 //! constructor, the mask lookup, the node collision, `SpatialHash_InsertAtKey` and the draw
 //! method of the world object) are `gcall`s (`call_raw` for whole registers) by address, with the
@@ -42,7 +46,11 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{NashCell, NashHash, read_hash, with_cell, with_hash};
 use ssx3_game_base::race::{FwdDiff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache};
+
+use crate::aifwddiff::{Key, root_holds};
+use crate::aifwddiff_2::push_item;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -137,18 +145,17 @@ const SUB_RADIUS: u32 = 0x10;
 
 // --- Spatial hash. --------------------------------------------------------------------------
 
-/// The root cell: level, x, y, z (a 16-byte cell), then the top node.
+/// Test fixtures: a root (`NashRoot`): the level, x (y and z follow), then the top node.
+#[cfg(test)]
 const ROOT_LEVEL: u32 = 0x00;
+#[cfg(test)]
 const ROOT_X: u32 = 0x04;
-const ROOT_Y: u32 = 0x08;
-const ROOT_Z: u32 = 0x0c;
+#[cfg(test)]
 const ROOT_NODE: u32 = 0x10;
-/// A node: eight child pointers, then three list heads.
-const NODE_SIZE: u32 = 0x2c;
-const NODE_LISTS: u32 = 0x20;
-/// An item: the next and the previous item of its list.
-const ITEM_NEXT: u32 = 0x00;
-const ITEM_PREV: u32 = 0x04;
+/// A key (16 bytes, the old body copies it with two unaligned doublewords).
+const KEY_BYTES: u32 = 0x10;
+/// The bytes of a node's child pointers (the `EA_MemSet` of a new node).
+const NODE_CHILDREN_BYTES: u32 = 0x20;
 /// More root growths than any real level difference needs: halt.
 const MAX_GROWTH: u32 = 256;
 
@@ -212,22 +219,16 @@ fn ld_unaligned(c: &mut Cpu, a: u32) -> u64 {
     })
 }
 
-/// A doubleword store at any alignment (the `sdl`/`sdr` pair).
-fn sd_unaligned(c: &mut Cpu, a: u32, v: u64) {
-    if a & 7 == 0 {
-        return c.bus.write64(a, v);
+/// The 16-byte key at `at` (any alignment: the two doublewords the old body copies it with).
+fn read_key(c: &mut Cpu, at: u32) -> Key {
+    let lo = ld_unaligned(c, at);
+    let hi = ld_unaligned(c, at.wrapping_add(8));
+    Key {
+        level: lo as i32,
+        x: (lo >> 32) as i32,
+        y: hi as i32,
+        z: (hi >> 32) as i32,
     }
-    for i in 0..8 {
-        c.bus.write8(a.wrapping_add(i), (v >> (8 * i)) as u8);
-    }
-}
-
-/// Copy a 16-byte cell (both loads first, then both stores, as the old body does).
-fn copy_cell(c: &mut Cpu, dst: u32, src: u32) {
-    let lo = ld_unaligned(c, src);
-    let hi = ld_unaligned(c, src.wrapping_add(8));
-    sd_unaligned(c, dst, lo);
-    sd_unaligned(c, dst.wrapping_add(8), hi);
 }
 
 /// Call the guest function at `f` with the argument registers as given (doublewords the old body
@@ -253,79 +254,49 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 
 // --- SpatialHash_Insert. ----------------------------------------------------------------------
 
-/// A new node's block (the list heads and the children are cleared by the callers, in the order
-/// the old body does).
+/// A new node's block, adopted as a typed cell (the list heads and the children are cleared by
+/// the callers, in the order the old body does).
 fn new_node(c: &mut Cpu) -> R<u32> {
-    gcall(
+    let n = gcall(
         c,
         EA_MEM_ALLOC_NAMED,
-        [NODE_SIZE, NAME_NODE, 0x2000_0000, 0],
-    )
+        [NashCell::SIZE, NAME_NODE, 0x2000_0000, 0],
+    )?;
+    c.object::<NashCell>(n);
+    Ok(n)
 }
 
 fn clear_lists(c: &mut Cpu, node: u32) {
-    for k in 0..3 {
-        wr32(c, node.wrapping_add(NODE_LISTS + 4 * k), 0);
-    }
+    with_cell(c, node, |n| n.lists = [0; 3]);
 }
 
+/// The child words, by `EA_MemSet` in a lent window of the cell.
 fn clear_children(c: &mut Cpu, node: u32) -> R<()> {
-    gcall(c, EA_MEM_SET, [node, 0, NODE_LISTS])?;
+    c.lend_span(node, NODE_CHILDREN_BYTES, |c| {
+        gcall(c, EA_MEM_SET, [node, 0, NODE_CHILDREN_BYTES])
+    })?;
     Ok(())
 }
 
-/// Whether the root cell contains `cell`: the root's level is not below the cell's, and each
-/// coordinate of the cell shifted down by the level difference is the root's.
-fn root_contains(c: &mut Cpu, root: u32, cell: u32) -> bool {
-    let d = rd32(c, root.wrapping_add(ROOT_LEVEL)).wrapping_sub(rd32(c, cell)) as i32;
-    if d < 0 {
-        return false;
-    }
-    let shift = d as u32 & 31;
-    for k in [ROOT_X, ROOT_Y, ROOT_Z] {
-        let v = (rd32(c, cell.wrapping_add(k)) as i32 >> shift) as u32;
-        if v != rd32(c, root.wrapping_add(k)) {
-            return false;
-        }
-    }
-    true
-}
-
-/// Push `item` at the front of the list whose head word is at `head_at`.
-fn push_front(c: &mut Cpu, head_at: u32, item: u32) {
-    let head = rd32(c, head_at);
-    if head != 0 {
-        wr32(c, head.wrapping_add(ITEM_PREV), item);
-    }
-    let head = rd32(c, head_at);
-    wr32(c, item.wrapping_add(ITEM_PREV), 0);
-    wr32(c, item.wrapping_add(ITEM_NEXT), head);
-    wr32(c, head_at, item);
-}
-
-/// Make the root one level coarser: the old top node becomes the child of a new top node at the
-/// slot the old cell has inside the parent cell.
-fn grow_root(c: &mut Cpu, root: u32) -> R<()> {
-    let level = rd32(c, root.wrapping_add(ROOT_LEVEL));
-    let x = rd32(c, root.wrapping_add(ROOT_X)) as i32;
-    let y = rd32(c, root.wrapping_add(ROOT_Y)) as i32;
-    let z = rd32(c, root.wrapping_add(ROOT_Z)) as i32;
-    let (px, py, pz) = ((x >> 1) as u32, (y >> 1) as u32, (z >> 1) as u32);
+/// Make the root `o` of the hash one level coarser: the old top node becomes the child of a new
+/// top node at the slot the old cell has inside the parent cell.
+fn grow_root(c: &mut Cpu, hash: u32, o: usize) -> R<()> {
+    let root = read_hash(c, hash, |h| h.roots[o]);
+    let parent = root.xyz.map(|v| v >> 1);
     let node = new_node(c)?;
-    let old_node = rd32(c, root.wrapping_add(ROOT_NODE));
     clear_lists(c, node);
-    let xb = rd32(c, root.wrapping_add(ROOT_X)).wrapping_sub(px << 1);
-    let yb = rd32(c, root.wrapping_add(ROOT_Y)).wrapping_sub(py << 1);
-    let zb = rd32(c, root.wrapping_add(ROOT_Z)).wrapping_sub(pz << 1);
+    // The old cell's half of the parent cell on each axis: 0 or 1.
+    let [xb, yb, zb]: [u32; 3] =
+        std::array::from_fn(|k| (root.xyz[k] as u32).wrapping_sub((parent[k] as u32) << 1));
     clear_children(c, node)?;
-    sd_unaligned(c, root, level.wrapping_add(1) as u64 | (px as u64) << 32);
-    sd_unaligned(c, root.wrapping_add(8), py as u64 | (pz as u64) << 32);
-    wr32(c, root.wrapping_add(ROOT_NODE), node);
-    let slot = node
-        .wrapping_add(zb << 2)
-        .wrapping_add(yb << 3)
-        .wrapping_add(xb << 4);
-    wr32(c, slot, old_node);
+    with_hash(c, hash, |h| {
+        let r = &mut h.roots[o];
+        r.level = root.level.wrapping_add(1);
+        r.xyz = parent;
+        r.cell = node;
+    });
+    let slot = (xb * 4 + yb * 2 + zb) as usize;
+    with_cell(c, node, |n| n.children[slot] = root.cell);
     Ok(())
 }
 
@@ -333,7 +304,8 @@ fn grow_root(c: &mut Cpu, root: u32) -> R<()> {
 /// item in list `idx` of a new top node; otherwise the root grows until it contains `cell`, then
 /// `SpatialHash_InsertAtKey` descends to the cell's node. `root`, `item` and `cell` are the
 /// registers whole: the old body addresses with their low words and hands them on unchanged
-/// (`t0 = root`, `a2 = item`, `a3 = cell`).
+/// (`t0 = root`, `a2 = item`, `a3 = cell`). The root is the one of the key's sign octant, so the
+/// hash is `root` less that root's offset.
 fn spatial_hash_insert(
     c: &mut Cpu,
     root_reg: u64,
@@ -342,22 +314,25 @@ fn spatial_hash_insert(
     cell_reg: u64,
 ) -> R<()> {
     let (root, item, cell) = (root_reg as u32, item_reg as u32, cell_reg as u32);
-    if rd32(c, root.wrapping_add(ROOT_NODE)) == 0 {
-        copy_cell(c, root, cell);
+    let key = read_key(c, cell);
+    let o = key.octant();
+    let hash = root.wrapping_sub(NashHash::root_offset(o));
+    let o = o as usize;
+    if read_hash(c, hash, |h| h.roots[o].cell) == 0 {
+        with_hash(c, hash, |h| {
+            h.roots[o].level = key.level;
+            h.roots[o].xyz = [key.x, key.y, key.z];
+        });
         let node = new_node(c)?;
         clear_lists(c, node);
         clear_children(c, node)?;
-        wr32(c, root.wrapping_add(ROOT_NODE), node);
-        let node = rd32(c, root.wrapping_add(ROOT_NODE));
-        push_front(
-            c,
-            node.wrapping_add(idx << 2).wrapping_add(NODE_LISTS),
-            item,
-        );
+        with_hash(c, hash, |h| h.roots[o].cell = node);
+        let node = read_hash(c, hash, |h| h.roots[o].cell);
+        push_item(c, node, idx, item);
         return Ok(());
     }
     let mut grown = 0;
-    while !root_contains(c, root, cell) {
+    while !root_holds(&read_hash(c, hash, |h| h.roots[o]), key) {
         grown += 1;
         if grown > MAX_GROWTH {
             return Err(halt(
@@ -365,15 +340,18 @@ fn spatial_hash_insert(
                 "SpatialHash_Insert: the root never contains the cell",
             ));
         }
-        grow_root(c, root)?;
+        grow_root(c, hash, o)?;
     }
     c.g[T0][0] = root_reg;
-    let node = rd32(c, root.wrapping_add(ROOT_NODE));
-    call_raw(
-        c,
-        SPATIAL_HASH_INSERT_AT_KEY,
-        [sx(node), sx(idx), item_reg, cell_reg],
-    )?;
+    let node = read_hash(c, hash, |h| h.roots[o].cell);
+    // `SpatialHash_InsertAtKey` reads the root's key (`t0`) through the pointer.
+    c.peek_span(root, KEY_BYTES, |c| {
+        call_raw(
+            c,
+            SPATIAL_HASH_INSERT_AT_KEY,
+            [sx(node), sx(idx), item_reg, cell_reg],
+        )
+    })?;
     Ok(())
 }
 

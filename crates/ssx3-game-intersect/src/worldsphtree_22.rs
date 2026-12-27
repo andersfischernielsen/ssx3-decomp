@@ -52,6 +52,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,8 +71,12 @@ const GATHER_OBJINST_SUBTREE: u32 = 0x0034_0c20;
 // --- Guest layouts. ---------------------------------------------------------------------------------
 
 /// A tree node: eight child pointers, then (at `+0x24`) the head of its instance list.
+#[cfg(test)]
 const NODE_CHILDREN: u32 = 0x00;
+#[cfg(test)]
 const NODE_INSTANCES: u32 = 0x24;
+/// The instance list among a node's `lists`.
+const LIST_INSTANCES: usize = 1;
 
 /// An instance (the next one at `+0`): its bounds, `min` then `max`, three floats each.
 const OBJ_NEXT: u32 = 0x00;
@@ -184,8 +189,8 @@ fn call_regs(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<()> {
 /// `f(child, ctx)` for each non-null child of the node, in order; a child is read after the
 /// previous call returned (the callee may change the node).
 fn each_child(c: &mut Cpu, node: u32, f: u32, ctx: u64) -> R<()> {
-    for k in 0..8 {
-        let child = c.lw(node.wrapping_add(NODE_CHILDREN + 4 * k));
+    for k in 0..8usize {
+        let child = read_cell(c, node, |n| n.children[k]) as i32 as i64 as u64;
         if child != 0 {
             call_regs(c, f, [child, ctx, 0, 0])?;
         }
@@ -236,7 +241,7 @@ fn cell_gather_objinst_subtree(c: &mut Cpu, tree: u64, ctx: u64) -> R<()> {
     call_regs(c, GATHER_OBJECTS, [ctx, tree, 0, 0])?;
     let node = tree as u32;
     let sub = (ctx as u32).wrapping_add(CTX_INSTANCES);
-    let mut o = rd32(c, node.wrapping_add(NODE_INSTANCES));
+    let mut o = read_cell(c, node, |n| n.lists[LIST_INSTANCES]);
     while o != 0 {
         let bx = rd32(c, sub.wrapping_add(COLL_BOX));
         if box_overlaps(c, bx, o) {

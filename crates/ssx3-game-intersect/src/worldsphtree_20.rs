@@ -69,6 +69,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -91,7 +92,10 @@ const FIND_RAIL_SUBTREE: u32 = 0x0034_11b8;
 
 /// A node: eight child pointers from `+0` (the slots are visited in the order of `CHILDREN`),
 /// and the head of the rail list (a linked list, `next` is the first word of an item).
+#[cfg(test)]
 const NODE_RAILS: u32 = 0x28;
+/// The rail list among a node's `lists`.
+const LIST_RAILS: usize = 2;
 /// A child node has eight grandchild pointers, from `+0`.
 const GRANDCHILDREN: u32 = 8;
 /// A rail list item: `next`, the type, the rail it holds (rail and flex rail), and, for a
@@ -245,10 +249,10 @@ fn find_on_rails(c: &mut Cpu, head: u32, q: u32) -> R<()> {
 /// rails and after the previous grandchild's call) to `Cell_FindRailSubtree` with `query2`
 /// whole.
 fn search_whole(c: &mut Cpu, child: u32, query2: u64) -> R<()> {
-    let head = rd32(c, plus(child, NODE_RAILS));
+    let head = read_cell(c, child, |n| n.lists[LIST_RAILS]);
     find_on_rails(c, head, query2 as u32)?;
     for k in 0..GRANDCHILDREN {
-        let grand = rd32(c, plus(child, 4 * k));
+        let grand = read_cell(c, child, |n| n.children[k as usize]);
         if grand != 0 {
             call_regs(c, FIND_RAIL_SUBTREE, [sx(grand), query2, 0, 0])?;
         }
@@ -318,7 +322,7 @@ pub fn cell_find_rail_recursive(
     cell: u32,
 ) -> R<()> {
     framed(c, FRAME, |c, key| {
-        let head = rd32(c, plus(node, NODE_RAILS));
+        let head = read_cell(c, node, |n| n.lists[LIST_RAILS]);
         find_on_rails(c, head, query as u32)?;
         let level = rd32(c, plus(cell, CELL_LEVEL));
         if level == LEAF_LEVEL {
@@ -357,7 +361,7 @@ pub fn cell_find_rail_recursive(
                 let v = rd32(c, at);
                 wr32(c, at, v.wrapping_add(by));
             }
-            let child = rd32(c, plus(node, slot));
+            let child = read_cell(c, node, |n| n.children[(slot / 4) as usize]);
             let (hx, hy, hz) = (hx as usize, hy as usize, hz as usize);
             if child == 0 || !(x.overlap[hx] && y.overlap[hy] && z.overlap[hz]) {
                 continue;
