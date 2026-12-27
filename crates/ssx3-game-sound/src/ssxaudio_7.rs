@@ -26,6 +26,10 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER as ASYNC_SYS, CircBuffer, SsxAudio, read_audio, read_audio_base, with_audio,
+    with_audio_base,
+};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -49,6 +53,81 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 
 fn gp(c: &Cpu) -> u32 {
     c.g[GP][0] as u32
+}
+
+// --- Typed views of the audio system's fields. -------------------------------------------------
+
+/// One of the six world-painter query pointers (`music_trigger_query`, `ambience_query`,
+/// `mix_query`).
+#[derive(Clone, Copy)]
+enum Query {
+    Music(usize),
+    Ambience(usize),
+    Mix(usize),
+}
+
+fn query_slot(a: &mut SsxAudio, q: Query) -> &mut u32 {
+    match q {
+        Query::Music(i) => &mut a.music_trigger_query[i],
+        Query::Ambience(i) => &mut a.ambience_query[i],
+        Query::Mix(i) => &mut a.mix_query[i],
+    }
+}
+
+fn query(c: &mut Cpu, this: u32, q: Query) -> u32 {
+    with_audio(c, this, |a| *query_slot(a, q))
+}
+
+fn set_query(c: &mut Cpu, this: u32, q: Query, value: u32) {
+    with_audio(c, this, |a| *query_slot(a, q) = value);
+}
+
+/// One of the async loader's four request rings (the `cCircBuffer`s of the bank manager base).
+#[derive(Clone, Copy)]
+enum Ring {
+    UserHandle,
+    Filename,
+    Kind,
+    Flags,
+}
+
+fn ring_of(a: &mut SsxAudio, r: Ring) -> &mut CircBuffer {
+    match r {
+        Ring::UserHandle => &mut a.async_user_handle,
+        Ring::Filename => &mut a.async_filename_index,
+        Ring::Kind => &mut a.async_mem_type,
+        Ring::Flags => &mut a.async_main_mem_flags,
+    }
+}
+
+/// `(size, array, head, tail)` of a request ring of the async loader `this`.
+fn ring_state(c: &mut Cpu, this: u32, r: Ring) -> (u32, u32, u32, u32) {
+    with_audio_base(c, this, ASYNC_SYS, |a| {
+        let ring = ring_of(a, r);
+        (
+            ring.array_size as u32,
+            ring.array,
+            ring.head as u32,
+            ring.tail as u32,
+        )
+    })
+}
+
+fn set_ring_tail(c: &mut Cpu, this: u32, r: Ring, tail: u32) {
+    with_audio_base(c, this, ASYNC_SYS, |a| ring_of(a, r).tail = tail as i32);
+}
+
+/// Channel `ch`'s `setVolume` as float bits (a channel past the eleven stays guest bytes).
+fn channel_volume(c: &mut Cpu, this: u32, ch: u32) -> FpuF32 {
+    let typed = read_audio(c, this, |a| {
+        a.sound_volume
+            .get(ch as usize)
+            .map(|v| v.set_volume.to_bits())
+    });
+    match typed {
+        Some(bits) => FpuF32(bits),
+        None => rdf(c, this.wrapping_add(ch << 4).wrapping_add(CHANNEL_VOLUMES)),
+    }
 }
 
 // --- Guest functions still called by address. --------------------------------------------------
@@ -112,23 +191,35 @@ const MUSIC_VPTR: u32 = 0x5558;
 const SPEECH_SYS: u32 = 0x5560;
 const BANK_MONITOR_DESTROYALL_VT: u32 = 0xab0;
 const BANK_CFG: u32 = 0xacc;
+#[cfg(test)]
 const SONG_PLAYING: u32 = 0x530;
 const BANK_MANAGER: u32 = 0x1d8;
+#[cfg(test)]
 const MGR_GRUNT_CYCLE: u32 = 0x582c;
+#[cfg(test)]
 const SONG_ANNOUNCE_PENDING: u32 = 0x5774;
+#[cfg(test)]
 const SONG_ANNOUNCE_NUM: u32 = 0x5778;
+#[cfg(test)]
 const SONG_REMARK_FROM_LOCATION: u32 = 0x5788;
+#[cfg(test)]
 const RACE_MUSIC_FLAG: u32 = 0x627c;
+#[cfg(test)]
 const PRESET: u32 = 0x6470;
+#[cfg(test)]
 const OUTPUT_MODE: u32 = 0x62b0;
 const CHANNEL_VOLUMES: u32 = 0x62bc;
+#[cfg(test)]
 const BOOT_MOVIE_FLAG: u32 = 0x6c88;
 const BANK_OBJECTS: u32 = 0x6c70;
 const BANK_SECTIONS: u32 = 0x6c78;
 /// The six `tWorldPainterQuery` pointers, and the two follow-up link offsets used while deleting
 /// them (`cSSXAudio::InGameDeInit`).
+#[cfg(test)]
 const MUSIC_TRIGGER_QUERIES: [u32; 2] = [0x625c, 0x6260];
+#[cfg(test)]
 const AMBIENCE_QUERIES: [u32; 2] = [0x5fa0, 0x5fa4];
+#[cfg(test)]
 const MIX_QUERIES: [u32; 2] = [0x6c80, 0x6c84];
 /// The cBankMonitor config's bank-status words.
 const BANK_STATUS_0: u32 = 0x300;
@@ -139,11 +230,10 @@ const BANK_HANDLE_1: u32 = 0x364;
 /// (user handle, filename slot, memory kind, main-memory flags; each 0x10 bytes: size, array,
 /// head, tail), and the vptr whose slot 5 is the owner's completion callback.
 const ASYNC_HANDLE: u32 = 0x0;
+#[cfg(test)]
 const ASYNC_BUSY: u32 = 0x4;
+#[cfg(test)]
 const RING_USER_HANDLE: u32 = 0x18c;
-const RING_FILENAME: u32 = 0x19c;
-const RING_KIND: u32 = 0x1ac;
-const RING_FLAGS: u32 = 0x1bc;
 const ASYNC_VPTR: u32 = 0x1d4;
 /// One byte of the new-race interface in the game's data: game mode, game path, game event.
 const NEW_RACE: u32 = 0x0053_5bc8;
@@ -183,25 +273,25 @@ pub fn ssx_audio_system_exit_game(c: &mut Cpu, this: u32) -> R<()> {
     // DeleteQuery on the six world-painter queries, in the compiled order: the first delete has
     // no clear store yet; each later link loads its object, clears the previous pointer, and
     // calls the deleting destructor with flags 3.
-    let first = rd32(c, this.wrapping_add(MUSIC_TRIGGER_QUERIES[0]));
+    let first = query(c, this, Query::Music(0));
     if first != 0 {
         gvcall(c, first, 4, 1, &[3])?;
     }
     let links = [
-        (MUSIC_TRIGGER_QUERIES[1], MUSIC_TRIGGER_QUERIES[0]),
-        (AMBIENCE_QUERIES[0], MUSIC_TRIGGER_QUERIES[1]),
-        (AMBIENCE_QUERIES[1], AMBIENCE_QUERIES[0]),
-        (MIX_QUERIES[0], AMBIENCE_QUERIES[1]),
-        (MIX_QUERIES[1], MIX_QUERIES[0]),
+        (Query::Music(1), Query::Music(0)),
+        (Query::Ambience(0), Query::Music(1)),
+        (Query::Ambience(1), Query::Ambience(0)),
+        (Query::Mix(0), Query::Ambience(1)),
+        (Query::Mix(1), Query::Mix(0)),
     ];
     for (load, clear) in links {
-        let obj = rd32(c, this.wrapping_add(load));
-        wr32(c, this.wrapping_add(clear), 0);
+        let obj = query(c, this, load);
+        set_query(c, this, clear, 0);
         if obj != 0 {
             gvcall(c, obj, 4, 1, &[3])?;
         }
     }
-    wr32(c, this.wrapping_add(MIX_QUERIES[1]), 0);
+    set_query(c, this, Query::Mix(1), 0);
     gcall(c, STOP_ALL_OBJECT_LOOPS, [this])?;
     gcall(c, MIX_VOLUME, [this, 0])?;
 
@@ -224,6 +314,54 @@ pub fn ssx_audio_system_exit_game(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 // --- SSXAudioSystem::UnloadMemoryBank. ----------------------------------------------------------
+
+/// `track_bank_loaded_section[bank]` (a bank past the two stays guest bytes).
+fn bank_section(c: &mut Cpu, this: u32, bank: u32) -> u32 {
+    let typed = read_audio(c, this, |a| {
+        a.track_bank_loaded_section
+            .get(bank as usize)
+            .map(|v| *v as u32)
+    });
+    typed.unwrap_or_else(|| rd32(c, this.wrapping_add(bank << 2).wrapping_add(BANK_SECTIONS)))
+}
+
+fn set_bank_section(c: &mut Cpu, this: u32, bank: u32, value: u32) {
+    let typed = with_audio(c, this, |a| {
+        a.track_bank_loaded_section
+            .get_mut(bank as usize)
+            .map(|v| *v = value as i32)
+    });
+    if typed.is_none() {
+        wr32(
+            c,
+            this.wrapping_add(bank << 2).wrapping_add(BANK_SECTIONS),
+            value,
+        );
+    }
+}
+
+/// `track_bank_loaded[bank]`, the bank's object slot (a bank past the two stays guest bytes).
+fn bank_object(c: &mut Cpu, this: u32, bank: u32) -> u32 {
+    let typed = read_audio(c, this, |a| {
+        a.track_bank_loaded.get(bank as usize).map(|v| *v as u32)
+    });
+    typed.unwrap_or_else(|| rd32(c, this.wrapping_add(bank << 2).wrapping_add(BANK_OBJECTS)))
+}
+
+fn set_bank_object(c: &mut Cpu, this: u32, bank: u32, value: u32) {
+    let typed = with_audio(c, this, |a| {
+        a.track_bank_loaded
+            .get_mut(bank as usize)
+            .map(|v| *v = value as i32)
+    });
+    if typed.is_none() {
+        wr32(
+            c,
+            this.wrapping_add(bank << 2).wrapping_add(BANK_OBJECTS),
+            value,
+        );
+    }
+}
 
 /// The bank-monitor probe of the unload chain: `mgr = **(self+0x118)`, `cfg = mgr->mBank`; the
 /// bank status at `cfg[off]` is 1 when idle (then `a1 = cfg[off_next]`), else busy (`a1 = -1`);
@@ -250,8 +388,7 @@ fn unload_probe(c: &mut Cpu, this: u32, off: u32, off_next: u32) -> (u32, u32) {
 /// the handle slot (`-1`).
 pub fn ssx_audio_system_unload_memory_bank(c: &mut Cpu, this: u32, handle: u32) -> R<()> {
     let bank = handle >> 8;
-    let scaled = bank << 2;
-    let stored = rd32(c, this.wrapping_add(scaled).wrapping_add(BANK_SECTIONS));
+    let stored = bank_section(c, this, bank);
     if stored != (handle & 0xff) {
         return Ok(());
     }
@@ -268,20 +405,15 @@ pub fn ssx_audio_system_unload_memory_bank(c: &mut Cpu, this: u32, handle: u32) 
     };
     gcall(c, BANKMONITOR_STOP_BANK, [a0, a1])?;
 
-    let slot = this.wrapping_add(BANK_OBJECTS).wrapping_add(scaled);
-    let obj = rd32(c, slot);
+    let obj = bank_object(c, this, bank);
     if obj == 0 {
         return Ok(());
     }
     let vbase = rd32(c, this.wrapping_add(MUSIC_SYS));
     let mgr = rd32(c, vbase);
     gcall(c, BANK_UNATTACH, [mgr, bank.wrapping_add(8)])?;
-    wr32(c, slot, 0);
-    wr32(
-        c,
-        this.wrapping_add(scaled).wrapping_add(BANK_SECTIONS),
-        0xffff_ffff,
-    );
+    set_bank_object(c, this, bank, 0);
+    set_bank_section(c, this, bank, 0xffff_ffff);
     Ok(())
 }
 
@@ -310,7 +442,7 @@ pub fn ssx_audio_system_start_pre_race_music(c: &mut Cpu, this: u32) -> R<()> {
     let game = gcall(c, GET_GAME, NO_ARGS)?;
     let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let tick = c.read_object::<Ai, _>(race, |a| a.tick) as u32;
-    wr32(c, this.wrapping_add(MGR_GRUNT_CYCLE), tick);
+    with_audio(c, this, |a| a.grunt_cycle = tick as i32);
     let be = gcall(c, BE_GET_BE, NO_ARGS)?;
     gcall(c, BE_GET_INTERFACE, [be, 0])?;
 
@@ -319,7 +451,7 @@ pub fn ssx_audio_system_start_pre_race_music(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let music = this.wrapping_add(MUSIC_SYS);
-    if rd32(c, this.wrapping_add(SONG_PLAYING)) != 0 {
+    if read_audio(c, this, |a| a.music_song_playing) != 0 {
         gvcall(c, music, MUSIC_VPTR - MUSIC_SYS, 4, &[0])?;
     } else {
         gcall(c, PICK_RANDOM_SONG, [this])?;
@@ -335,12 +467,12 @@ pub fn ssx_audio_system_start_pre_race_music(c: &mut Cpu, this: u32) -> R<()> {
             gcall(c, SPEAK_DJ_CHOICE_LINE, [this, 0, 0])?;
             gcall(c, START_NEXT_SPEECH, [this.wrapping_add(SPEECH_SYS), 0])?;
         } else {
-            wr32(c, this.wrapping_add(SONG_REMARK_FROM_LOCATION), 1);
+            with_audio(c, this, |a| a.rider_remark_pending = 1);
         }
     }
-    wr32(c, this.wrapping_add(SONG_ANNOUNCE_PENDING), 1);
+    with_audio(c, this, |a| a.song_announce_pending = 1);
     let sed = gcall(c, GET_CURRENT_SONG_SED_VALUE, [music])?;
-    wr32(c, this.wrapping_add(SONG_ANNOUNCE_NUM), sed);
+    with_audio(c, this, |a| a.song_announce_num = sed as i32);
     Ok(())
 }
 
@@ -349,9 +481,8 @@ pub fn ssx_audio_system_start_pre_race_music(c: &mut Cpu, this: u32) -> R<()> {
 /// Raise channel `ch`'s volume (`self + 16*ch + 0x62bc`) by the `gp - 0x4628` step (`add.s`) and
 /// apply it through `SetChannelVolume(self, ch)`.
 pub fn ssx_audio_system_inc_channel_volume(c: &mut Cpu, this: u32, ch: u32) -> R<()> {
-    let at = this.wrapping_add(ch << 4);
     let step = rdf(c, gp(c).wrapping_add(GP_STEP_UP as u32));
-    let volume = rdf(c, at.wrapping_add(CHANNEL_VOLUMES));
+    let volume = channel_volume(c, this, ch);
     c.f[12] = (volume + step).0;
     gcall(c, SET_CHANNEL_VOLUME, [this, ch])?;
     Ok(())
@@ -360,9 +491,8 @@ pub fn ssx_audio_system_inc_channel_volume(c: &mut Cpu, this: u32, ch: u32) -> R
 /// Lower channel `ch`'s volume by the `gp - 0x4624` step (`sub.s`) and apply it through
 /// `SetChannelVolume(self, ch)`.
 pub fn ssx_audio_system_dec_channel_volume(c: &mut Cpu, this: u32, ch: u32) -> R<()> {
-    let at = this.wrapping_add(ch << 4);
     let step = rdf(c, gp(c).wrapping_add(GP_STEP_DOWN as u32));
-    let volume = rdf(c, at.wrapping_add(CHANNEL_VOLUMES));
+    let volume = channel_volume(c, this, ch);
     c.f[12] = (volume - step).0;
     gcall(c, SET_CHANNEL_VOLUME, [this, ch])?;
     Ok(())
@@ -373,13 +503,13 @@ pub fn ssx_audio_system_dec_channel_volume(c: &mut Cpu, this: u32, ch: u32) -> R
 /// `void SSXAudioSystem_PrevDebugMode(SSXAudioSystem* self)` (0x289398): step the preset at
 /// `self + 0x6470` down (to 5 when it was 0) and apply it through `SetDebugMode(self, preset)`.
 pub fn ssx_audio_system_prev_debug_mode(c: &mut Cpu, this: u32) -> R<()> {
-    let current = rd32(c, this.wrapping_add(PRESET));
+    let current = read_audio(c, this, |a| a.preset) as u32;
     let preset = if current != 0 {
         current.wrapping_sub(1)
     } else {
         5
     };
-    wr32(c, this.wrapping_add(PRESET), preset);
+    with_audio(c, this, |a| a.preset = preset as i32);
     gcall(c, SET_DEBUG_MODE, [this, preset])?;
     Ok(())
 }
@@ -387,9 +517,9 @@ pub fn ssx_audio_system_prev_debug_mode(c: &mut Cpu, this: u32) -> R<()> {
 /// `void SSXAudioSystem_NextDebugMode(SSXAudioSystem* self)` (0x2893c8): step the preset at
 /// `self + 0x6470` up (to 0 when it would be 6) and apply it through `SetDebugMode(self, preset)`.
 pub fn ssx_audio_system_next_debug_mode(c: &mut Cpu, this: u32) -> R<()> {
-    let next = rd32(c, this.wrapping_add(PRESET)).wrapping_add(1);
+    let next = (read_audio(c, this, |a| a.preset) as u32).wrapping_add(1);
     let preset = if next == 6 { 0 } else { next };
-    wr32(c, this.wrapping_add(PRESET), preset);
+    with_audio(c, this, |a| a.preset = preset as i32);
     gcall(c, SET_DEBUG_MODE, [this, preset])?;
     Ok(())
 }
@@ -475,40 +605,36 @@ pub fn ssx_audio_system_apply_music_trigger_paint(
 /// `int SSXAudioSystem_GetOutputModeOption(SSXAudioSystem* self)` (0x289dc0): the option index
 /// of the sound mode in `self + 0x62b0`, through `OutputModeToOption`.
 pub fn ssx_audio_system_get_output_mode_option(c: &mut Cpu, this: u32) -> R<u32> {
-    let mode = rd32(c, this.wrapping_add(OUTPUT_MODE));
+    let mode = read_audio(c, this, |a| a.audio_mode) as u32;
     gcall(c, OUTPUT_MODE_TO_OPTION, [this, mode])
 }
 
 /// `bool SSXAudioSystem_TakeBootMovieFlag(SSXAudioSystem* self)` (0x289de0): return the
 /// boot-movie flag at `self + 0x6c88` and clear it.
 pub fn ssx_audio_system_take_boot_movie_flag(c: &mut Cpu, this: u32) -> u32 {
-    let at = this.wrapping_add(BOOT_MOVIE_FLAG);
-    let flag = rd32(c, at);
-    wr32(c, at, 0);
-    flag
+    with_audio(c, this, |a| {
+        std::mem::take(&mut a.play_intro_movie_with_dj) as u32
+    })
 }
 
 // --- SndLoadQueue_FinishCurrent. ---------------------------------------------------------------
 
-/// Pop the front entry of one circular request ring at `this + base`: the ring is empty when
-/// `+8` and `+0xc` are equal (answer -1); otherwise read `array[+0xc]`, advance `+0xc` (wrapping
-/// to 0 at `size`) and return the sign-extended 32-bit entry.
-fn pop_ring(c: &mut Cpu, this: u32, base: u32) -> u64 {
-    let ring = this.wrapping_add(base);
-    if rd32(c, ring.wrapping_add(8)) == rd32(c, ring.wrapping_add(0xc)) {
+/// Pop the front entry of one circular request ring of the async loader `this`: the ring is empty
+/// when head and tail are equal (answer -1); otherwise read `array[tail]`, advance the tail
+/// (wrapping to 0 at `size`) and return the sign-extended 32-bit entry.
+fn pop_ring(c: &mut Cpu, this: u32, ring: Ring) -> u64 {
+    let (size, data, head, tail) = ring_state(c, this, ring);
+    if head == tail {
         return u64::MAX;
     }
-    let index = rd32(c, ring.wrapping_add(0xc));
-    let data = rd32(c, ring.wrapping_add(4));
-    let entry = rd32(c, data.wrapping_add(index << 2));
-    let next = index.wrapping_add(1);
-    let size = lw32(c, ring);
-    let stored = if (next as i32 as i64) < (size as i64) {
+    let entry = rd32(c, data.wrapping_add(tail << 2));
+    let next = tail.wrapping_add(1);
+    let stored = if (next as i32 as i64) < (size as i32 as i64) {
         next
     } else {
         0
     };
-    wr32(c, ring.wrapping_add(0xc), stored);
+    set_ring_tail(c, this, ring, stored);
     sext(entry)
 }
 
@@ -541,7 +667,7 @@ fn finish_async_load(c: &mut Cpu, this: u32, handle: u64, slot: u64) -> R<()> {
         fnptr,
         [a0, handle as u32, 0xffff_ffff, state, name, 0, 0],
     )?;
-    wr32(c, this.wrapping_add(ASYNC_BUSY), 0);
+    with_audio_base(c, this, ASYNC_SYS, |a| a.async_busy = 0);
     Ok(())
 }
 
@@ -550,35 +676,31 @@ fn finish_async_load(c: &mut Cpu, this: u32, handle: u64, slot: u64) -> R<()> {
 /// flags), complete a busy load by kind (0 or 2 and 1 share the cancel/release/report path),
 /// flush the rings' tails to their heads when `flush` is set, and start the next load.
 pub fn snd_load_queue_finish_current(c: &mut Cpu, this: u32, flush: u32) -> R<()> {
-    let handle = pop_ring(c, this, RING_USER_HANDLE);
-    let slot = pop_ring(c, this, RING_FILENAME);
-    let kind = pop_ring(c, this, RING_KIND);
+    let handle = pop_ring(c, this, Ring::UserHandle);
+    let slot = pop_ring(c, this, Ring::Filename);
+    let kind = pop_ring(c, this, Ring::Kind);
     // Flags ring: pop and drop.
-    let head = rd32(c, this.wrapping_add(RING_FLAGS + 8));
-    let tail = rd32(c, this.wrapping_add(RING_FLAGS + 0xc));
+    let (size, _, head, tail) = ring_state(c, this, Ring::Flags);
     if head != tail {
         let next = tail.wrapping_add(1);
-        let size = lw32(c, this.wrapping_add(RING_FLAGS));
-        wr32(c, this.wrapping_add(RING_FLAGS + 0xc), next);
-        if !((next as i32 as i64) < (size as i64)) {
-            wr32(c, this.wrapping_add(RING_FLAGS + 0xc), 0);
-        }
+        let stored = if (next as i32 as i64) < (size as i32 as i64) {
+            next
+        } else {
+            0
+        };
+        set_ring_tail(c, this, Ring::Flags, stored);
     }
-    if rd32(c, this.wrapping_add(ASYNC_BUSY)) != 0 {
+    if read_audio_base(c, this, ASYNC_SYS, |a| a.async_busy) != 0 {
         let kind = kind as i32;
         if kind == 0 || kind == 2 || kind == 1 {
             finish_async_load(c, this, handle, slot)?;
         }
     }
     if flush != 0 {
-        let h0 = rd32(c, this.wrapping_add(RING_USER_HANDLE + 8));
-        let h1 = rd32(c, this.wrapping_add(RING_FILENAME + 8));
-        let h2 = rd32(c, this.wrapping_add(RING_KIND + 8));
-        let h3 = rd32(c, this.wrapping_add(RING_FLAGS + 8));
-        wr32(c, this.wrapping_add(RING_USER_HANDLE + 0xc), h0);
-        wr32(c, this.wrapping_add(RING_FILENAME + 0xc), h1);
-        wr32(c, this.wrapping_add(RING_KIND + 0xc), h2);
-        wr32(c, this.wrapping_add(RING_FLAGS + 0xc), h3);
+        for ring in [Ring::UserHandle, Ring::Filename, Ring::Kind, Ring::Flags] {
+            let (_, _, head, _) = ring_state(c, this, ring);
+            set_ring_tail(c, this, ring, head);
+        }
     }
     gcall(c, START_NEXT_LOAD, [this])?;
     Ok(())
@@ -625,7 +747,7 @@ pub fn ssx_audio_system_on_rider_finish_2(c: &mut Cpu, this: u32, rider: u32) ->
     {
         gvcall(c, music, MUSIC_VPTR - MUSIC_SYS, 4, &[0x24])?;
         flag = 0;
-        wr32(c, this.wrapping_add(RACE_MUSIC_FLAG), 0);
+        with_audio(c, this, |a| a.race_music_on = 0);
     }
     if flag != 0 && gcall(c, IS_GAME_MUSIC_ENABLED, [this])? != 0 {
         gvcall(c, music, MUSIC_VPTR - MUSIC_SYS, 4, &[0xa])?;

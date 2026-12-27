@@ -28,6 +28,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::with_audio;
 use ssx3_game_base::input::Input;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::section_cache::{VIEW_SIZE, set_view_in_use};
@@ -118,11 +119,6 @@ const RESET_OVERLAY_F14: u32 = 0x14;
 const RESET_OVERLAY_F18: u32 = 0x18;
 /// `GameStateResults` state-object `done` flag cleared on entry.
 const RESULTS_F08: u32 = 0x08;
-
-/// `SSXAudioSystem` fields set by the first-time-on-track flag in the reset overlay entry.
-const AUDIO_F578C: u32 = 0x578c;
-const AUDIO_F5790: u32 = 0x5790;
-const AUDIO_F6254: u32 = 0x6254;
 
 /// `InputSync` and its `0x18`-byte synced-pad records.
 const SYNC_SEND_LIMIT: u32 = 0x00;
@@ -329,9 +325,11 @@ pub fn game_state_reset_overlay_enter(c: &mut Cpu, this: u64) -> R<u64> {
     }
     let audio = call_full(c, AUDIO_INSTANCE, [0; 8])?;
     let audio_lo = audio as u32;
-    c.sw(audio_lo.wrapping_add(AUDIO_F5790), 0);
-    c.sw(audio_lo.wrapping_add(AUDIO_F6254), 1);
-    c.sw(audio_lo.wrapping_add(AUDIO_F578C), 1);
+    with_audio(c, audio_lo, |a| {
+        a.peak_intro_done = 0;
+        a.in_transport = 1;
+        a.first_time_on_peak = 1;
+    });
     c.sw(base.wrapping_add(RESET_OVERLAY_F14), 1);
     c.sw(base.wrapping_add(RESET_OVERLAY_F10), 0);
     Ok(audio)

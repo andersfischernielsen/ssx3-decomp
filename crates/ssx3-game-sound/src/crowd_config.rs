@@ -16,6 +16,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 
 type R<T> = Result<T, Unwound>;
 
@@ -31,7 +32,7 @@ const INSTANCES_NAME: u32 = 0x0048_3108;
 
 // --- `CrowdAudio` fields. ----------------------------------------------------------------------
 
-const INSTANCE_COUNT: u32 = 0x14;
+#[cfg(test)]
 const INSTANCES: u32 = 0x18;
 /// The three reactions, `REACTION_SIZE` bytes each: lists of files, then floats.
 const REACTIONS: u32 = 3;
@@ -39,6 +40,8 @@ const REACTION_SIZE: u32 = 0x54;
 const TRICK_FILES: u32 = 0x1c;
 const FALL_FILES: u32 = 0x34;
 const ANTICIPATE_FILES: u32 = 0x4c;
+/// The floats of a reaction (`crowd_data[i].attack`, `.decay`, `.max_bend`): the offsets name them
+/// in the key table and the tests; the values live in the typed audio system.
 const ATTACK: u32 = 0x64;
 const DECAY: u32 = 0x68;
 const MAX_BEND: u32 = 0x6c;
@@ -51,6 +54,20 @@ const ARRAY_HEADER: u32 = 0x10;
 fn reaction_field(crowd: u32, reaction: u32, field: u32) -> u32 {
     let offset = reaction.wrapping_mul(REACTION_SIZE).wrapping_add(field);
     crowd.wrapping_add(offset)
+}
+
+/// Set a float of a reaction (`ATTACK`, `DECAY` or `MAX_BEND`) of the crowd record at `crowd`, from
+/// its bits (copied, not worked with).
+fn set_reaction_float(c: &mut Cpu, crowd: u32, reaction: u32, field: u32, bits: u32) {
+    let value = f32::from_bits(bits);
+    with_audio(c, crowd, |a| {
+        let data = &mut a.crowd_data[reaction as usize];
+        match field {
+            ATTACK => data.attack = value,
+            DECAY => data.decay = value,
+            _ => data.max_bend = value,
+        }
+    });
 }
 
 /// `void CrowdAudio_Load(CrowdAudio*, const char* path, const char* section, int count, int
@@ -71,7 +88,7 @@ pub(crate) fn crowd_audio_load(
     let at = crowd as u32;
     with_stack(c, FRAME, |c| {
         let size = (count as u32).wrapping_mul(INSTANCE_SIZE);
-        c.sw(at.wrapping_add(INSTANCE_COUNT), count);
+        with_audio(c, at, |a| a.crowd_num_instances = count as i32);
         let size = sx(size.wrapping_add(ARRAY_HEADER));
         let array = [size, INSTANCES_NAME.into(), 0, 0];
         let array = call_words(c, OPERATOR_NEW_NAMED, &array)? as u32;
@@ -84,25 +101,27 @@ pub(crate) fn crowd_audio_load(
             let instance = first.wrapping_add(i.wrapping_mul(INSTANCE_SIZE));
             call_words(c, INIT_INSTANCE, &[sx(instance)])?;
         }
-        c.sw(at.wrapping_add(INSTANCES), first.into());
+        with_audio(c, at, |a| a.crowd_instances = first);
 
         for reaction in 0..REACTIONS {
             if reaction != 0 {
                 loop_head(c, CLEAR_HEAD);
             }
             for field in [ATTACK, DECAY, MAX_BEND] {
-                c.sw(reaction_field(at, reaction, field), 0);
+                set_reaction_float(c, at, reaction, field, 0);
             }
             for field in [ANTICIPATE_FILES, FALL_FILES, TRICK_FILES] {
                 let files = sx(reaction_field(at, reaction, field));
-                call_words(c, FREE_SAMPLE_LIST, &[files])?;
+                c.lend_at(&[files as u32], |c| {
+                    call_words(c, FREE_SAMPLE_LIST, &[files])
+                })?;
             }
         }
         for i in 0..count as u32 {
             if i != 0 {
                 loop_head(c, VOICES_HEAD);
             }
-            let instances = c.lw(at.wrapping_add(INSTANCES)) as u32;
+            let instances = read_audio(c, at, |a| a.crowd_instances);
             let instance = instances.wrapping_add(i.wrapping_mul(INSTANCE_SIZE));
             c.object::<crate::sound_state::CrowdInstance>(instance)
                 .handle = voices;
@@ -184,12 +203,14 @@ pub(crate) fn crowd_audio_parse_config(c: &mut Cpu, crowd: u32, file: &mut IniPa
                             TRICK_FILES => is_new.into(),
                             _ => (reaction * REACTION_SIZE).into(),
                         };
-                        call_words(c, ADD_SAMPLE_FILE, &[files, at, 0])?;
+                        c.lend_at(&[files as u32], |c| {
+                            call_words(c, ADD_SAMPLE_FILE, &[files, at, 0])
+                        })?;
                     }
                 }
                 Some((key, reaction, Number(field))) => {
                     if let Some(number) = file.float(c, &key)? {
-                        c.sw(reaction_field(crowd, reaction, field), number.into());
+                        set_reaction_float(c, crowd, reaction, field, number);
                     }
                 }
                 None => {}

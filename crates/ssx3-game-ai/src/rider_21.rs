@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio_base};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -113,7 +114,9 @@ const SN_NEXT: u32 = 0x20;
 /// sound index (`+8`) per play slot, and `+0x118`, the cell that points at the bank manager the
 /// monitor code goes through.
 const SND_BANK_MAN: u32 = 0x0;
+#[cfg(test)]
 const SND_TYPES: u32 = 0x4;
+#[cfg(test)]
 const SND_INDICES: u32 = 0x8;
 const SND_MONITOR_REF: u32 = 0x118;
 
@@ -122,27 +125,43 @@ const SND_MONITOR_REF: u32 = 0x118;
 /// offsets are from the bank manager.
 const BM_MONITOR: u32 = 0x1d8;
 const BM_DEFAULT_OPTS: u32 = 0x1dc;
+#[cfg(test)]
 const BM_SLOT: u32 = 0x1f4;
 /// Inline per-slot positions (4-byte elements).
+/// (Past the four typed levels a position stays a guest write.)
 const BM_POSITIONS: u32 = 0x1fc;
 /// Pointers to per-slot arrays (4-byte elements unless noted); the offsets are of the pointer.
+#[cfg(test)]
 const BM_ARR_34: u32 = BM_MONITOR + 0x34;
+#[cfg(test)]
 const BM_BASE_VOL: u32 = BM_MONITOR + 0x38;
+#[cfg(test)]
 const BM_VOL_CONTROL: u32 = BM_MONITOR + 0x3c;
 /// The array of 24-byte play option records (`vol` first), and the inline 8-byte per-slot
 /// callback records.
+#[cfg(test)]
 const BM_OPTS: u32 = BM_MONITOR + 0x20;
 const BM_CALLBACKS: u32 = BM_MONITOR + 0x40;
+#[cfg(test)]
 const BM_ARR_60: u32 = BM_MONITOR + 0x60;
+#[cfg(test)]
 const BM_VIEWPORT: u32 = BM_MONITOR + 0x64;
+#[cfg(test)]
 const BM_ARR_68: u32 = BM_MONITOR + 0x68;
+#[cfg(test)]
 const BM_ARR_6C: u32 = BM_MONITOR + 0x6c;
 /// The delay records (16 bytes per slot: time, count, feedback, level).
+#[cfg(test)]
 const BM_DELAY: u32 = BM_MONITOR + 0x70;
+#[cfg(test)]
 const BM_ARR_74: u32 = BM_MONITOR + 0x74;
+#[cfg(test)]
 const BM_ARR_78: u32 = BM_MONITOR + 0x78;
+#[cfg(test)]
 const BM_ARR_7C: u32 = BM_MONITOR + 0x7c;
+#[cfg(test)]
 const BM_ARR_80: u32 = BM_MONITOR + 0x80;
+#[cfg(test)]
 const BM_ARR_84: u32 = BM_MONITOR + 0x84;
 
 /// Play slot defaults of a pushed script sound: the delay record, the volume map and the flag.
@@ -159,6 +178,38 @@ const BOLT_SIZE: u32 = 0x38;
 const BOLT_LOD_NAMES: u32 = 0x18;
 
 // --- Helpers. ----------------------------------------------------------------------------------
+
+/// The audio system around the bank manager at `bm` (its play-option stack), read.
+fn bm_read<T>(c: &mut Cpu, bm: u32, f: impl FnOnce(&SsxAudio) -> T) -> T {
+    read_audio_base(c, bm, BANK_MANAGER, f)
+}
+
+/// The audio system around the bank manager at `bm`, changed.
+fn bm_write<T>(c: &mut Cpu, bm: u32, f: impl FnOnce(&mut SsxAudio) -> T) -> T {
+    with_audio_base(c, bm, BANK_MANAGER, f)
+}
+
+/// The current play slot of the bank manager `bm` (`opts_inst`).
+fn slot_of(c: &mut Cpu, bm: u32) -> u32 {
+    bm_read(c, bm, |a| a.opts_inst as u32)
+}
+
+fn set_slot(c: &mut Cpu, bm: u32, slot: u32) {
+    bm_write(c, bm, |a| a.opts_inst = slot as i32);
+}
+
+/// `mPosition[slot] = value` (a slot past the four inline ones stays a guest write).
+fn set_position(c: &mut Cpu, bm: u32, slot: u32, value: u32) {
+    if slot < 4 {
+        bm_write(c, bm, |a| a.opts_position[slot as usize] = value);
+    } else {
+        wr32(
+            c,
+            bm.wrapping_add(slot << 2).wrapping_add(BM_POSITIONS),
+            value,
+        );
+    }
+}
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -198,16 +249,16 @@ fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
 
 /// `*(*(bm + array) + slot * 4) = value` with `slot = *(bm + 0x1f4)`: one per-slot array of the
 /// bank manager `bm`.
-fn put_slot(c: &mut Cpu, bm: u32, array: u32, value: u32) {
-    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
-    let base = rd32(c, bm.wrapping_add(array));
+fn put_slot(c: &mut Cpu, bm: u32, array: fn(&SsxAudio) -> u32, value: u32) {
+    let slot = slot_of(c, bm);
+    let base = bm_read(c, bm, array);
     wr32(c, base.wrapping_add(slot << 2), value);
 }
 
 /// `*(*(bm + 0x1d8 + 0x70) + slot * 16 + field) = value`: a field of the slot's delay record.
 fn put_delay(c: &mut Cpu, bm: u32, field: u32, value: u32) {
-    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
-    let base = rd32(c, bm.wrapping_add(BM_DELAY));
+    let slot = slot_of(c, bm);
+    let base = bm_read(c, bm, |a| a.opts_delay);
     wr32(c, base.wrapping_add(slot << 4).wrapping_add(field), value);
 }
 
@@ -222,10 +273,10 @@ fn monitor(c: &mut Cpu, snd: u32) -> u32 {
 /// scripted sound (no position, delay 100/90/50, volume map 127, close on end). `bm` is the
 /// audio system's own bank manager (`*snd`).
 fn push_play_slot(c: &mut Cpu, bm: u32) -> R<()> {
-    let slot = rd32(c, bm.wrapping_add(BM_SLOT)).wrapping_add(1);
-    wr32(c, bm.wrapping_add(BM_SLOT), slot);
-    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
-    let opts = rd32(c, bm.wrapping_add(BM_OPTS));
+    let slot = slot_of(c, bm).wrapping_add(1);
+    set_slot(c, bm, slot);
+    let slot = slot_of(c, bm);
+    let opts = bm_read(c, bm, |a| a.opts_current);
     let record = slot.wrapping_mul(OPTS_SIZE).wrapping_add(opts);
     // The record is the 24-byte default (three unaligned doublewords, loaded before they are
     // stored).
@@ -238,33 +289,33 @@ fn push_play_slot(c: &mut Cpu, bm: u32) -> R<()> {
     for (k, w) in words.into_iter().enumerate() {
         Addr(record.wrapping_add(8 * k as u32)).write_u64_unaligned(c, w);
     }
-    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
-    wr32(c, bm.wrapping_add(slot << 2).wrapping_add(BM_POSITIONS), 0);
-    put_slot(c, bm, BM_ARR_34, 0);
+    let slot = slot_of(c, bm);
+    set_position(c, bm, slot, 0);
+    put_slot(c, bm, |a| a.opts_pos_static, 0);
     // The base volume starts as the record's volume byte (sign-extended).
-    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
-    let slot2 = rd32(c, bm.wrapping_add(BM_SLOT));
-    let opts = rd32(c, bm.wrapping_add(BM_OPTS));
-    let base = rd32(c, bm.wrapping_add(BM_BASE_VOL));
+    let slot = slot_of(c, bm);
+    let slot2 = slot_of(c, bm);
+    let opts = bm_read(c, bm, |a| a.opts_current);
+    let base = bm_read(c, bm, |a| a.opts_base_vol);
     let vol = c.lb(slot2.wrapping_mul(OPTS_SIZE).wrapping_add(opts)) as u32;
     wr32(c, (slot << 2).wrapping_add(base), vol);
-    put_slot(c, bm, BM_VOL_CONTROL, 0);
-    let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+    put_slot(c, bm, |a| a.opts_vol_control, 0);
+    let slot = slot_of(c, bm);
     let callbacks = bm.wrapping_add(BM_CALLBACKS).wrapping_add(slot << 3);
-    gcall(c, MEMSET, [callbacks, 0, 8])?;
-    put_slot(c, bm, BM_ARR_60, 0);
-    put_slot(c, bm, BM_VIEWPORT, 0);
-    put_slot(c, bm, BM_ARR_68, 0);
-    put_slot(c, bm, BM_ARR_6C, 0);
+    c.lend_at(&[callbacks], |c| gcall(c, MEMSET, [callbacks, 0, 8]))?;
+    put_slot(c, bm, |a| a.opts_ptr, 0);
+    put_slot(c, bm, |a| a.opts_viewport, 0);
+    put_slot(c, bm, |a| a.opts_vanish, 0);
+    put_slot(c, bm, |a| a.opts_radius, 0);
     put_delay(c, bm, 4, 0);
     put_delay(c, bm, 0, DELAY_TIME);
     put_delay(c, bm, 8, DELAY_FEEDBACK);
     put_delay(c, bm, 0xc, DELAY_LEVEL);
-    put_slot(c, bm, BM_ARR_74, 0);
-    put_slot(c, bm, BM_ARR_80, 0);
-    put_slot(c, bm, BM_ARR_84, 0);
-    put_slot(c, bm, BM_ARR_78, MAP_TO_MAX_VOL);
-    put_slot(c, bm, BM_ARR_7C, 1);
+    put_slot(c, bm, |a| a.opts_external_vol, 0);
+    put_slot(c, bm, |a| a.opts_two_player_pan, 0);
+    put_slot(c, bm, |a| a.opts_two_player_side, 0);
+    put_slot(c, bm, |a| a.opts_map_to_max_vol, MAP_TO_MAX_VOL);
+    put_slot(c, bm, |a| a.opts_close_on_end, 1);
     Ok(())
 }
 
@@ -343,12 +394,12 @@ pub fn rider_update_script_sounds(
 
                 // The slot's sound type and game sound index.
                 let bm = rd32(c, snd.wrapping_add(SND_BANK_MAN));
-                let types = rd32(c, snd.wrapping_add(SND_TYPES));
-                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+                let types = read_audio(c, snd, |a| a.bank_sys_bank);
+                let slot = slot_of(c, bm);
                 wr32(c, (slot << 2).wrapping_add(types), sound_type);
                 let bm = rd32(c, snd.wrapping_add(SND_BANK_MAN));
-                let indices = rd32(c, snd.wrapping_add(SND_INDICES));
-                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
+                let indices = read_audio(c, snd, |a| a.bank_sys_patch);
+                let slot = slot_of(c, bm);
                 wr32(c, (slot << 2).wrapping_add(indices), game_index);
 
                 // The volume: the node's byte is the base volume, the option record gets it
@@ -357,13 +408,13 @@ pub fn rider_update_script_sounds(
                 let custom = rd32(c, node.wrapping_add(SN_CUSTOM));
                 let bm = rd32(c, cell);
                 let volume = c.lb(custom) as u32;
-                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
-                let base = rd32(c, bm.wrapping_add(BM_BASE_VOL));
+                let slot = slot_of(c, bm);
+                let base = bm_read(c, bm, |a| a.opts_base_vol);
                 wr32(c, (slot << 2).wrapping_add(base), volume);
-                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
-                let current = rd32(c, bm.wrapping_add(BM_SLOT));
-                let base = rd32(c, bm.wrapping_add(BM_BASE_VOL));
-                let opts = rd32(c, bm.wrapping_add(BM_OPTS));
+                let slot = slot_of(c, bm);
+                let current = slot_of(c, bm);
+                let base = bm_read(c, bm, |a| a.opts_base_vol);
+                let opts = bm_read(c, bm, |a| a.opts_current);
                 let base_volume = rd32(c, (current << 2).wrapping_add(base)) as i32;
                 let record = slot.wrapping_mul(OPTS_SIZE).wrapping_add(opts);
                 let clamped = if base_volume >= 127 {
@@ -379,22 +430,18 @@ pub fn rider_update_script_sounds(
                 let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
                 let gain = gcall(c, GET_GAIN_PTR, [snd, VOLUME_CLASS, 0])?;
                 let bm = rd32(c, cell);
-                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
-                let controls = rd32(c, bm.wrapping_add(BM_VOL_CONTROL));
+                let slot = slot_of(c, bm);
+                let controls = bm_read(c, bm, |a| a.opts_vol_control);
                 wr32(c, (slot << 2).wrapping_add(controls), gain);
                 let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
                 let bm = rd32(c, cell);
-                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
-                wr32(
-                    c,
-                    bm.wrapping_add(slot << 2).wrapping_add(BM_POSITIONS),
-                    position,
-                );
+                let slot = slot_of(c, bm);
+                set_position(c, bm, slot, position);
                 let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
                 let listener = gcall(c, GET_LISTENER_INDEX, [snd, rider])?;
                 let bm = rd32(c, cell);
-                let slot = rd32(c, bm.wrapping_add(BM_SLOT));
-                let viewports = rd32(c, bm.wrapping_add(BM_VIEWPORT));
+                let slot = slot_of(c, bm);
+                let viewports = bm_read(c, bm, |a| a.opts_viewport);
                 wr32(c, (slot << 2).wrapping_add(viewports), listener);
 
                 // Play it and keep the handle.
