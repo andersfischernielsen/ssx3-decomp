@@ -380,7 +380,7 @@ pub fn with_resolver<R>(c: &mut Cpu, addr: u32, f: impl FnOnce(&mut ChunkResolve
 
 /// The byte offset of `kind`'s row in a section table.
 pub const fn row_offset(kind: u32) -> u32 {
-    4 + 8 * kind
+    kind.wrapping_mul(8).wrapping_add(4)
 }
 
 /// The table of `section` in the cache at `cache` (0xff: the shared table), or 0.
