@@ -51,6 +51,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::read_hud;
+use ssx3_game_base::pathfinder::{read_track, with_track};
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
 };
@@ -331,17 +332,29 @@ const PATH_SLOT0: u32 = 0x58;
 const PATH_TICK_NORMAL: u32 = 0x0c;
 const PATH_TICK_STREAMED: u32 = 0x10;
 
+#[cfg(test)]
 const TRACK_BUSY: u32 = 0x03;
+#[cfg(test)]
 const TRACK_VOLUME_FADE: u32 = 0x0d;
+#[cfg(test)]
 const TRACK_PLAY_STATE: u32 = 0x0e;
+#[cfg(test)]
 const TRACK_AUX_FADE: u32 = 0x15;
+#[cfg(test)]
 const TRACK_FADE3: u32 = 0x1d;
+#[cfg(test)]
 const TRACK_LEAD: u32 = 0x24;
+#[cfg(test)]
 const TRACK_STREAMED: u32 = 0x2f;
+#[cfg(test)]
 const TRACK_ACTIVE: u32 = 0x30;
+#[cfg(test)]
 const TRACK_NODE: u32 = 0x36;
+#[cfg(test)]
 const TRACK_DEADLINE: u32 = 0x48;
+#[cfg(test)]
 const TRACK_STOP_AT: u32 = 0x4c;
+#[cfg(test)]
 const TRACK_HANDLE: u32 = 0x54;
 
 const PATH_SERVICE_QUEUES: u32 = 0x003d_1e80;
@@ -358,28 +371,25 @@ const TRACK_LOOP_HEAD: u32 = 0x003d_4f90;
 const DRAIN_LOOP_HEAD: u32 = 0x003d_50e0;
 
 /// One idle PATH voice slot `idx` at `t` (the inlined `path_update_track` of the old body).
+/// The track is the typed record when one lives at `t`; the callees that take the pointer (the
+/// fades, the queued count, the advance) are typed and read it themselves.
 fn path_update_track(c: &mut Cpu, t: u32, idx: u32, streamed: bool, tick: u64, half: u64) -> R<()> {
-    let lead = c.lw(t.wrapping_add(TRACK_LEAD));
+    let (lead, node, active) = read_track(c, t, |k| (k.lead, k.node, k.header != 0));
     let time = c.lw(PATH_TIME);
-    let mut s1 = sx((time as u32).wrapping_add(lead as u32));
-    let node = c.lh(t.wrapping_add(TRACK_NODE)) as i64;
-    let active = if node >= 0 {
-        c.lw(t.wrapping_add(TRACK_ACTIVE)) != 0
-    } else {
-        false
-    };
+    let mut s1 = sx((time as u32).wrapping_add(lead));
+    let active = node >= 0 && active;
     if active {
-        if (c.lb(t.wrapping_add(TRACK_VOLUME_FADE)) as i64) >= 0 {
+        if (read_track(c, t, |k| k.level[1]) as i8) >= 0 {
             gcall(c, PATH_VOLUME_FADE, [t])?;
         }
-        if (c.lb(t.wrapping_add(TRACK_AUX_FADE)) as i64) >= 0 {
+        if (read_track(c, t, |k| k.dry[1]) as i8) >= 0 {
             gcall(c, PATH_AUX_FADE, [t])?;
         }
-        if (c.lb(t.wrapping_add(TRACK_FADE3)) as i64) >= 0 {
+        if (read_track(c, t, |k| k.send[1]) as i8) >= 0 {
             gcall(c, PATH_FADE3, [t])?;
         }
     }
-    let track_streamed = c.lbu(t.wrapping_add(TRACK_STREAMED)) != 0;
+    let track_streamed = read_track(c, t, |k| k.streamed) != 0;
     if track_streamed != streamed {
         return Ok(());
     }
@@ -387,39 +397,39 @@ fn path_update_track(c: &mut Cpu, t: u32, idx: u32, streamed: bool, tick: u64, h
         return Ok(());
     }
 
-    let stop_at = c.lw(t.wrapping_add(TRACK_STOP_AT));
+    let stop_at = read_track(c, t, |k| k.stop_at);
     let now = c.lw(PATH_TIME);
     if stop_at != 0 {
         let sum = sx((now as u32).wrapping_add(half as u32));
-        if sum < stop_at {
+        if sum < sx(stop_at) {
             return Ok(());
         }
-        let handle = c.lw(t.wrapping_add(TRACK_HANDLE)) as u32;
+        let handle = read_track(c, t, |k| k.handle);
         gcall(c, PATH_RELEASE_HOLD, [handle, 0])?;
-        wr32(c, t.wrapping_add(TRACK_STOP_AT), 0);
+        with_track(c, t, |k| k.stop_at = 0);
         return Ok(());
     }
 
-    let handle = c.lw(t.wrapping_add(TRACK_HANDLE)) as u32;
+    let handle = read_track(c, t, |k| k.handle);
     if call_u64(c, PATH_IS_BUSY, &[handle])? == 0 {
         return Ok(());
     }
     let queued = call_u64(c, PATH_QUEUED_COUNT, &[t])?;
-    let deadline = c.lw(t.wrapping_add(TRACK_DEADLINE));
+    let deadline = read_track(c, t, |k| k.deadline);
     s1 = sx((s1 as u32).wrapping_add(tick as u32));
     let not_yet = if deadline != 0 {
-        s1 < deadline
+        s1 < sx(deadline)
     } else {
-        let lead_now = c.lw(t.wrapping_add(TRACK_LEAD));
-        (lead_now as i64) < (queued as i64)
+        let lead_now = read_track(c, t, |k| k.lead);
+        ((lead_now as i32) as i64) < (queued as i64)
     };
     if not_yet {
         return Ok(());
     }
-    if c.lb(t.wrapping_add(TRACK_PLAY_STATE)) == 0 {
-        let handle = c.lw(t.wrapping_add(TRACK_HANDLE)) as u32;
+    if read_track(c, t, |k| k.level[2]) == 0 {
+        let handle = read_track(c, t, |k| k.handle);
         if call_u64(c, PATH_GET_VOLUME, &[handle])? == 0 {
-            c.sb(t.wrapping_add(TRACK_PLAY_STATE), u64::MAX);
+            with_track(c, t, |k| k.level[2] = 0xff);
         }
     }
     gcall(c, PATH_TRACK_ADVANCE, [idx])?;
@@ -456,7 +466,7 @@ pub fn path_update_tracks(c: &mut Cpu) -> R<u64> {
         let t = c.lw(slot_addr);
         if t != 0 {
             let t32 = t as u32;
-            if c.lbu(t32.wrapping_add(TRACK_BUSY)) == 0 {
+            if read_track(c, t32, |k| k.paused) == 0 {
                 path_update_track(c, t32, i, streamed, tick, half)?;
             }
         }

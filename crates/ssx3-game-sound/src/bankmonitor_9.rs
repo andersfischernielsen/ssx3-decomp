@@ -30,6 +30,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, MUSIC_SYS, SND_PLAY_OPTS, SPEECH_SYS, SsxAudio, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::pathfinder::{read_track, with_track};
 use ssx3_game_sys::printf::Arg;
 
 type R<T> = Result<T, Unwound>;
@@ -160,8 +161,8 @@ const PATH_MAP_SIZE: u32 = 0x928;
 const PATH_MAP_ID: u32 = 0x30;
 const PATH_MAP_DATA: u32 = 0x34;
 const PATH_PLAYER_LIST: u32 = 0x58;
+#[cfg(test)]
 const PATH_TRACK_VOICE: u32 = 0x54;
-const PATH_TRACK_PAUSED: u32 = 0x03;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -856,9 +857,9 @@ pub fn path_set_paused(c: &mut Cpu, mask: u64, paused: u32) -> R<()> {
                                 .wrapping_add(PATH_PLAYER_LIST);
                             let track = rd32(c, list_at);
                             if track != 0 && (((mask as u32) >> (j & 31)) & 1) != 0 {
-                                let voice = c.lw(track.wrapping_add(PATH_TRACK_VOICE));
+                                let voice = sx(read_track(c, track, |t| t.handle));
                                 call_args(c, PATHX_SND_SET_PAUSED, &[voice, paused as u64])?;
-                                c.sb(track.wrapping_add(PATH_TRACK_PAUSED), paused as u64);
+                                with_track(c, track, |t| t.paused = paused as u8);
                             }
                             j = j.wrapping_add(1);
                             player = rd32(c, PATH_SELECTED_PLAYER);

@@ -16,7 +16,9 @@
 //! the four quadwords from `.rodata` and fills the scratch frame itself).
 //!
 //! `PATH_TrackSubmitQueue` takes the master track's position from [`beat_pos`] and
-//! [`repeat_count`] as values. `SpeechBank_Load` formats the file name in Rust and lends it on the
+//! [`repeat_count`] as values, and reads and writes the track typed
+//! (`ssx3_game_base::pathfinder::PathTrack`); its name stays guest bytes, which the platform queue
+//! reads by pointer. `SpeechBank_Load` formats the file name in Rust and lends it on the
 //! stack to the two file calls.
 //!
 //! Floats: none computed here. Not reproduced on purpose: cycle charges, guest stack frames and
@@ -33,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, with_audio_base};
+use ssx3_game_base::pathfinder::{read_track, with_track};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -255,30 +258,34 @@ const SYNC_BEAT: u32 = 0x100;
 const SYNC_REPEAT: u32 = 0x200;
 const SYNC_BAR: u32 = 0x300;
 
-const TRACK_VOLUME: u32 = 4;
-/// Bits 4 to 8: how often the node still plays, signed. Bits 14 to 18 and 19 to 23: the size of
-/// the history and where its next entry goes.
+/// A PATH track's fields are typed (`ssx3_game_base::pathfinder::PathTrack`); the fixtures write
+/// them at these offsets. Bits 4 to 8 of the flags: how often the node still plays, signed. Bits
+/// 14 to 18 and 19 to 23: the size of the history and where its next entry goes.
+#[cfg(test)]
 const TRACK_FLAGS: u32 = 0x20;
 const TRACK_PLAYS: u32 = 0x1f0;
-/// Set for a track that plays in step with the master track.
+/// Set for a track that plays in step with the master track (`PathTrack::streamed`).
+#[cfg(test)]
 const TRACK_IN_STEP: u32 = 0x2f;
+#[cfg(test)]
 const TRACK_NEXT_NODE: u32 = 0x30;
-const TRACK_LEVEL: u32 = 0x34;
+#[cfg(test)]
 const TRACK_NODE: u32 = 0x36;
+#[cfg(test)]
 const TRACK_LENGTH_MS: u32 = 0x40;
-const TRACK_ROW_MS: u32 = 0x44;
-const TRACK_SYNC_TICK: u32 = 0x48;
+#[cfg(test)]
 const TRACK_START_TICK: u32 = 0x4c;
-const TRACK_HANDLE: u32 = 0x54;
-const TRACK_QUEUED: u32 = 0x58;
+/// The track's name (guest bytes, handed to the platform queue by pointer).
 const TRACK_NAME: u32 = 0x5c;
+#[cfg(test)]
 const TRACK_HISTORY: u32 = 0xfc;
-/// Not to be queued before this tick, unless 0.
+/// Not to be queued before this tick, unless 0 (`PathTrack::retry_tick`).
+#[cfg(test)]
 const TRACK_RETRY_TICK: u32 = 0x10c;
 
 /// The track must be submitted again later.
 const BUSY: i32 = -9999;
-/// How early, in milliseconds, a track may be queued before [`TRACK_RETRY_TICK`].
+/// How early, in milliseconds, a track may be queued before its retry tick.
 const RETRY_LEAD_MS: u32 = 5;
 
 /// `int PATH_TrackSubmitQueue(PATHTrack* track)` (0x3d41a8): queues the node that `track` is in
@@ -315,7 +322,6 @@ fn pattern_word(c: &mut Cpu, pattern: u32, word: u32) -> u32 {
 
 fn submit_queue(c: &mut Cpu, track_register: u64) -> R<i32> {
     let track = track_register as u32;
-    let at = |offset: u32| track.wrapping_add(offset);
     let map = rd32(c, PATH_CURRENT_MAP);
     let master = rd32(c, map.wrapping_add(MAP_MASTER));
     let master = if (master as i32) < 0 {
@@ -324,50 +330,51 @@ fn submit_queue(c: &mut Cpu, track_register: u64) -> R<i32> {
         let tracks = map.wrapping_add(MAP_TRACKS);
         rd32(c, tracks.wrapping_add(master.wrapping_shl(2)))
     };
-    if (c.lh(at(TRACK_NODE)) as i64) < 0 {
-        let flags = rd32(c, at(TRACK_FLAGS));
-        wr32(c, at(TRACK_NEXT_NODE), 0);
-        c.sh(at(TRACK_NODE), u64::MAX);
-        wr32(c, at(TRACK_FLAGS), with_plays(flags, 0));
-        wr32(c, at(TRACK_QUEUED), u32::MAX);
+    if read_track(c, track, |t| t.node) < 0 {
+        with_track(c, track, |t| {
+            t.header = 0;
+            t.node = -1;
+            t.flags = with_plays(t.flags, 0);
+            t.active = u32::MAX;
+        });
         return Ok(0);
     }
 
     let queued_ms = queued_time(c, track)?;
-    let node = c.lh(at(TRACK_NODE)) as u32;
+    let node = node_of(c, track) as u32;
     let record = node_record(c, node);
-    let mut in_step = c.lbu(at(TRACK_IN_STEP)) != 0;
+    let mut in_step = read_track(c, track, |t| t.streamed) != 0;
     let mut starts = false;
     let mut counted = None;
     if in_step {
-        if plays_of(rd32(c, at(TRACK_FLAGS))) <= 0 {
+        if plays_of(read_track(c, track, |t| t.flags)) <= 0 {
             let (plays, position) = repeat_count(c, record, master)?;
             let plays = (plays << 27) as i32 >> 27;
-            let flags = rd32(c, at(TRACK_FLAGS));
-            wr32(c, at(TRACK_FLAGS), with_plays(flags, plays.max(1)));
+            with_track(c, track, |t| t.flags = with_plays(t.flags, plays.max(1)));
             counted = Some((plays, MasterBeat::new(position.as_ref())));
         }
     } else {
         if queued_ms <= 0 {
             starts = true;
-            if rd32(c, at(TRACK_START_TICK)) == 0 {
+            if read_track(c, track, |t| t.stop_at) == 0 {
                 let tick = rd32(c, PATH_TICK);
-                wr32(c, at(TRACK_START_TICK), tick);
+                with_track(c, track, |t| t.stop_at = tick);
             }
         }
-        let flags = rd32(c, at(TRACK_FLAGS));
-        wr32(c, at(TRACK_FLAGS), flags | TRACK_PLAYS);
+        with_track(c, track, |t| t.flags |= TRACK_PLAYS);
     }
 
-    let history_plays = plays_of(rd32(c, at(TRACK_FLAGS)));
+    let history_plays = plays_of(read_track(c, track, |t| t.flags));
     let volume = track_volume(c, track)?;
     let next = rd32(c, record.wrapping_add(NODE_NEXT)) >> 20;
     let next = node_record(c, next);
-    wr32(c, at(TRACK_NEXT_NODE), next);
+    with_track(c, track, |t| t.header = next);
     let pattern = c.lh(record) as u32;
     let length = pattern_word(c, pattern, 1);
-    wr32(c, at(TRACK_LENGTH_MS), length);
-    wr32(c, at(TRACK_ROW_MS), length);
+    with_track(c, track, |t| {
+        t.play_ms = length;
+        t.row_ms = length;
+    });
     let node = node_of(c, track);
     let request = Request {
         starts,
@@ -375,66 +382,65 @@ fn submit_queue(c: &mut Cpu, track_register: u64) -> R<i32> {
         volume,
     };
 
-    in_step = c.lbu(at(TRACK_IN_STEP)) != 0;
+    in_step = read_track(c, track, |t| t.streamed) != 0;
     if in_step && master != 0 && sx(master) != track_register && sync_of(c, track) != 0 {
         let row = rd32(c, record.wrapping_add(NODE_GRID)) >> 20 & 0xf;
         if row != 0 {
-            let row_ms = rd32(c, at(TRACK_ROW_MS)) / row;
-            wr32(c, at(TRACK_ROW_MS), row_ms);
+            with_track(c, track, |t| t.row_ms /= row);
         }
         let grid = rd32(c, record.wrapping_add(NODE_GRID));
         let (rows, beats) = (grid >> 20 & 0xf, grid >> 24 & 0xf);
         if beats != 0 {
-            let length = rd32(c, at(TRACK_LENGTH_MS));
+            let length = read_track(c, track, |t| t.play_ms);
             let (beat_ms, _) = divu(c, length, rows * beats);
-            wr32(c, at(TRACK_LENGTH_MS), beat_ms);
+            with_track(c, track, |t| t.play_ms = beat_ms);
         }
         if !set_sync_tick(c, track, master, counted)? {
             return Ok(BUSY);
         }
         let since = rd32(c, PATH_TICK).wrapping_sub(rd32(c, PATH_LAST_SYNC));
-        if since < rd32(c, at(TRACK_LENGTH_MS)) >> 1 {
-            wr32(c, at(TRACK_START_TICK), 0);
+        if since < read_track(c, track, |t| t.play_ms) >> 1 {
+            with_track(c, track, |t| t.stop_at = 0);
         } else {
             queue(c, track, &request)?;
             let tick = rd32(c, PATH_TICK);
             wr32(c, PATH_LAST_SYNC, tick);
-            wr32(c, at(TRACK_START_TICK), 0);
-            let flags = rd32(c, at(TRACK_FLAGS));
+            with_track(c, track, |t| t.stop_at = 0);
+            let flags = read_track(c, track, |t| t.flags);
             let plays = plays_of(flags);
             let grid = rd32(c, record.wrapping_add(NODE_GRID));
             let more = plays < ((grid >> 20 & 0xf) * (grid >> 24 & 0xf)) as i32
                 && rd32(c, record.wrapping_add(NODE_FLAGS)) & NODE_PLAYED_BY_BEAT != 0;
             let plays = if more { plays + 1 } else { 0 };
-            wr32(c, at(TRACK_FLAGS), with_plays(flags, plays));
+            with_track(c, track, |t| t.flags = with_plays(flags, plays));
         }
     } else {
         if in_step {
-            wr32(c, at(TRACK_SYNC_TICK), 0);
+            with_track(c, track, |t| t.deadline = 0);
         }
         queue(c, track, &request)?;
         if in_step {
-            wr32(c, at(TRACK_START_TICK), 0);
+            with_track(c, track, |t| t.stop_at = 0);
         }
     }
 
-    let handle = rd32(c, at(TRACK_QUEUED));
+    let handle = read_track(c, track, |t| t.active);
     if handle as i32 >= 0 {
         add_to_history(c, track, handle, history_plays);
     }
-    Ok(rd32(c, at(TRACK_QUEUED)) as i32)
+    Ok(read_track(c, track, |t| t.active) as i32)
 }
 
 /// How long the platform track's requests still play, as many as the track's history holds.
 fn queued_time(c: &mut Cpu, track: u32) -> R<i32> {
-    let requests = |c: &mut Cpu| rd32(c, track.wrapping_add(TRACK_FLAGS)) >> 14 & 0x1f;
+    let requests = |c: &mut Cpu| read_track(c, track, |t| t.flags) >> 14 & 0x1f;
     let mut total = 0i32;
     let mut request = 0;
     if requests(c) == 0 {
         return Ok(0);
     }
     loop {
-        let handle = c.lw(track.wrapping_add(TRACK_HANDLE));
+        let handle = sx(read_track(c, track, |t| t.handle));
         let ms = call_words(c, PATH_PLAT_GET_REQUEST_POSITION, &[handle, request.into()])?;
         if ms as i64 >= 0 {
             total = total.wrapping_add(ms as i32);
@@ -451,23 +457,23 @@ fn queued_time(c: &mut Cpu, track: u32) -> R<i32> {
 
 /// The track's level in percent of its volume, or the platform track's volume if that is negative.
 fn track_volume(c: &mut Cpu, track: u32) -> R<u32> {
-    let volume = c.lb(track.wrapping_add(TRACK_VOLUME));
+    let volume = read_track(c, track, |t| t.volume as i8 as i64 as u64);
     let volume = call_words(c, INT_TO_DOUBLE, &[volume])?;
     let percent = c.ld(PERCENT);
     let scale = call_words(c, DOUBLE_MUL, &[volume, percent])?;
-    let level = c.lb(track.wrapping_add(TRACK_LEVEL));
+    let level = read_track(c, track, |t| t.scale as i64 as u64);
     let level = call_words(c, INT_TO_DOUBLE, &[level])?;
     let volume = call_words(c, DOUBLE_MUL, &[scale, level])?;
     let volume = call_words(c, DOUBLE_TO_INT, &[volume])?;
     if volume as i64 >= 0 {
         return Ok(volume as u32);
     }
-    let handle = rd32(c, track.wrapping_add(TRACK_HANDLE));
+    let handle = read_track(c, track, |t| t.handle);
     gcall(c, PATH_PLAT_GET_TRACK_VOLUME, [handle])
 }
 
 fn node_of(c: &mut Cpu, track: u32) -> i32 {
-    c.lh(track.wrapping_add(TRACK_NODE)) as i32
+    read_track(c, track, |t| t.node).into()
 }
 
 /// The sound of a node's pattern, 0 without one.
@@ -486,7 +492,7 @@ fn node_sound(c: &mut Cpu, node: i32) -> u32 {
 }
 
 fn sync_of(c: &mut Cpu, track: u32) -> u32 {
-    let next = rd32(c, track.wrapping_add(TRACK_NEXT_NODE));
+    let next = read_track(c, track, |t| t.header);
     rd32(c, next.wrapping_add(NODE_NEXT)) & SYNC_MASK
 }
 
@@ -539,13 +545,14 @@ fn set_sync_tick(
     master: u32,
     counted: Option<(i32, MasterBeat)>,
 ) -> R<bool> {
-    let at = |offset: u32| track.wrapping_add(offset);
     let wait_ms = if let Some((plays, beat)) = counted {
         match sync_of(c, track) {
             SYNC_BEAT | SYNC_BAR => {
                 let tick = beat.to_beat_ms.wrapping_add(rd32(c, PATH_TICK));
-                wr32(c, at(TRACK_SYNC_TICK), 0);
-                wr32(c, at(TRACK_RETRY_TICK), tick - tick % 10);
+                with_track(c, track, |t| {
+                    t.deadline = 0;
+                    t.retry_tick = tick - tick % 10;
+                });
                 return Ok(false);
             }
             SYNC_REPEAT if plays < 0 => {
@@ -556,22 +563,22 @@ fn set_sync_tick(
             _ => return Ok(true),
         }
     } else {
-        let retry = rd32(c, at(TRACK_RETRY_TICK));
+        let retry = read_track(c, track, |t| t.retry_tick);
         if retry != 0 {
             if retry >= rd32(c, PATH_TICK).wrapping_add(RETRY_LEAD_MS) {
                 return Ok(false);
             }
-            wr32(c, at(TRACK_RETRY_TICK), 0);
+            with_track(c, track, |t| t.retry_tick = 0);
             let beat = MasterBeat::of(c, master)?;
             beat.to_beat_after(beat.beat_ms)
         } else {
             let beat = MasterBeat::of(c, master)?;
-            let length = rd32(c, at(TRACK_LENGTH_MS));
+            let length = read_track(c, track, |t| t.play_ms);
             beat.to_beat_after(length)
         }
     };
     let tick = rd32(c, PATH_TICK);
-    wr32(c, at(TRACK_SYNC_TICK), tick.wrapping_add(wait_ms));
+    with_track(c, track, |t| t.deadline = tick.wrapping_add(wait_ms));
     Ok(true)
 }
 
@@ -583,28 +590,28 @@ struct Request {
 }
 
 fn queue(c: &mut Cpu, track: u32, request: &Request) -> R<()> {
-    let at = |offset: u32| track.wrapping_add(offset);
-    let flags = rd32(c, at(TRACK_FLAGS));
+    let (flags, handle, play_ms) = read_track(c, track, |t| (t.flags, t.handle, t.play_ms));
+    // The name stays guest bytes: the platform queue reads it by pointer.
     let args = [
-        c.lw(at(TRACK_HANDLE)),
+        sx(handle),
         if request.starts { u64::MAX } else { 0 },
-        sx(at(TRACK_NAME)),
+        sx(track.wrapping_add(TRACK_NAME)),
         sx(request.sound),
-        c.lw(at(TRACK_LENGTH_MS)),
+        sx(play_ms),
         request.volume as i8 as u64,
         plays_of(flags) as u64,
         0,
     ];
     let handle = call_words(c, PATH_PLAT_QUEUE, &args)?;
-    wr32(c, at(TRACK_QUEUED), handle as u32);
+    with_track(c, track, |t| t.active = handle as u32);
     Ok(())
 }
 
 /// Notes in the track's history that `handle` plays its node.
 fn add_to_history(c: &mut Cpu, track: u32, handle: u32, plays: i32) {
-    let at = |offset: u32| track.wrapping_add(offset);
-    let index = rd32(c, at(TRACK_FLAGS)) >> 19 & 0x1f;
-    let entry = rd32(c, at(TRACK_HISTORY)).wrapping_add(0x10 * index);
+    let (flags, history) = read_track(c, track, |t| (t.flags, t.req_table));
+    let index = flags >> 19 & 0x1f;
+    let entry = history.wrapping_add(0x10 * index);
     let node = node_of(c, track) as u32;
     let record = node_record(c, node);
     let pattern = c.lh(record) as u32;
@@ -612,10 +619,15 @@ fn add_to_history(c: &mut Cpu, track: u32, handle: u32, plays: i32) {
     for (at, word) in (0..).step_by(4).zip([node, length, plays as u32, handle]) {
         wr32(c, entry.wrapping_add(at), word);
     }
-    let flags = rd32(c, at(TRACK_FLAGS));
-    let next = (flags >> 19).wrapping_add(1) & 0x1f;
-    let next = if next < (flags >> 14 & 0x1f) { next } else { 0 };
-    wr32(c, at(TRACK_FLAGS), flags & !(0x1f << 19) | next << 19);
+    with_track(c, track, |t| {
+        let next = (t.flags >> 19).wrapping_add(1) & 0x1f;
+        let next = if next < (t.flags >> 14 & 0x1f) {
+            next
+        } else {
+            0
+        };
+        t.flags = t.flags & !(0x1f << 19) | next << 19;
+    });
 }
 
 // --- SpeechBank_Load. --------------------------------------------------------------------------

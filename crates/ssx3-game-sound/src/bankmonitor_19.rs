@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
 
 use crate::soundsys_10::set_position;
 
@@ -56,26 +57,79 @@ const INPUT_PREPROC_RUN: u32 = 0x0032_5f48;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// PATH player state: the selected player pointer at `0x450000 - 0xbe0` and the PATH tick at
-/// `0x450000 - 0xbc8`; a voice's handle is at `+0x54`.
+/// `0x450000 - 0xbc8`.
 const PATH_SELECTED_PLAYER: u32 = 0x0044_f420;
 const PATH_TICK: u32 = 0x0044_f438;
-const VOICE_HANDLE: u32 = 0x54;
 
-/// Voice ramp field layouts: the effect-send ramp uses current/spare/target bytes at `+0x14..`
-/// with its start tick at `+0x10` and the player's second ramp setting (mode word `+0x20`,
-/// duration halfword `+0x1c`); the dry ramp uses `+0x1c..` / `+0x18` and the third setting
+/// The voice ramps (the voice is a `PathTrack`): the effect-send ramp keeps its current, spare
+/// and target bytes in `dry` (`+0x14..`) with its start tick in `dry_tick` (`+0x10`) and uses
+/// the player's second ramp setting (mode word `+0x20`, duration halfword `+0x1c`); the dry ramp
+/// keeps them in `send` (`+0x1c..`) and `send_tick` (`+0x18`) and uses the third setting
 /// (`+0x28` / `+0x24`).
-const AUX_CUR: u32 = 0x14;
-const AUX_TARGET: u32 = 0x16;
-const AUX_START: u32 = 0x10;
+#[derive(Clone, Copy)]
+enum Ramp {
+    Aux,
+    Dry,
+}
+
+impl Ramp {
+    /// The current, spare and target bytes.
+    fn bytes(self, t: &PathTrack) -> [u8; 3] {
+        match self {
+            Ramp::Aux => t.dry,
+            Ramp::Dry => t.send,
+        }
+    }
+
+    /// The tick the ramp started at.
+    fn tick(self, t: &PathTrack) -> u32 {
+        match self {
+            Ramp::Aux => t.dry_tick,
+            Ramp::Dry => t.send_tick,
+        }
+    }
+
+    /// Clear the ramp: the bytes -1, the tick 0.
+    fn clear(self, t: &mut PathTrack) {
+        match self {
+            Ramp::Aux => {
+                t.dry = [0xff; 3];
+                t.dry_tick = 0;
+            }
+            Ramp::Dry => {
+                t.send = [0xff; 3];
+                t.send_tick = 0;
+            }
+        }
+    }
+
+    /// The player's mode word and duration halfword offsets.
+    fn setting(self) -> (u32, u32) {
+        match self {
+            Ramp::Aux => (AUX_MODE, AUX_DUR),
+            Ramp::Dry => (DRY_MODE, DRY_DUR),
+        }
+    }
+}
+
 const AUX_MODE: u32 = 0x20;
 const AUX_DUR: u32 = 0x1c;
-
-const DRY_CUR: u32 = 0x1c;
-const DRY_TARGET: u32 = 0x1e;
-const DRY_START: u32 = 0x18;
 const DRY_MODE: u32 = 0x28;
 const DRY_DUR: u32 = 0x24;
+
+/// The voice offsets the fixture writes.
+#[cfg(test)]
+const AUX_CUR: u32 = 0x14;
+#[cfg(test)]
+const AUX_TARGET: u32 = 0x16;
+#[cfg(test)]
+const AUX_START: u32 = 0x10;
+#[cfg(test)]
+const DRY_CUR: u32 = 0x1c;
+#[cfg(test)]
+const DRY_TARGET: u32 = 0x1e;
+#[cfg(test)]
+const DRY_START: u32 = 0x18;
 
 const MINUS_ONE_F32: u32 = 0xbf80_0000;
 const TWENTY_FIVE_F32: u32 = 0x41c8_0000;
@@ -235,20 +289,13 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// `PATH_PlatSetAuxSend(handle, 0, level)` / `PATH_PlatSetDryLevel(handle, level)`, and
 /// clearing the ramp to -1/0 once it has run out. All arithmetic uses `FpuF32` in the old
 /// operation order (the level value, comparisons and truncated argument are observable).
-fn step_ramp(
-    c: &mut Cpu,
-    track: u32,
-    a3_in: u64,
-    cur_off: u32,
-    target_off: u32,
-    start_off: u32,
-    mode_off: u32,
-    dur_off: u32,
-    dry: bool,
-) -> R<()> {
+fn step_ramp(c: &mut Cpu, track: u32, a3_in: u64, ramp: Ramp) -> R<()> {
+    let dry = matches!(ramp, Ramp::Dry);
+    let (mode_off, dur_off) = ramp.setting();
+    // `lb`: the bytes sign-extended.
+    let signed = |b: u8| b as i8 as i64 as u64;
     let player = rd32(c, PATH_SELECTED_PLAYER);
-    let target_b = c.lb(track.wrapping_add(target_off));
-    let cur_b = c.lb(track.wrapping_add(cur_off));
+    let [cur_b, _, target_b] = read_track(c, track, |t| ramp.bytes(t)).map(signed);
     let mut diff = FpuF32::from_i32(target_b as i32) - FpuF32::from_i32(cur_b as i32);
     let mut curve = FpuF32(MINUS_ONE_F32);
     let mode_word = rd32(c, player.wrapping_add(mode_off));
@@ -256,7 +303,7 @@ fn step_ramp(
     let mode = mode_word & 0x7f;
     let pos = !diff.lt(FpuF32::ZERO);
     let tick = rd32(c, PATH_TICK);
-    let start = rd32(c, track.wrapping_add(start_off));
+    let start = read_track(c, track, |t| ramp.tick(t));
     let delta = tick.wrapping_sub(start);
     let ticks = if (delta as i32) >= 0 {
         FpuF32::from_i32(delta as i32)
@@ -272,22 +319,17 @@ fn step_ramp(
     let packed64 = sx(packed);
 
     if one.le(elapsed) {
-        let handle = c.lw(track.wrapping_add(VOICE_HANDLE));
+        let (handle, target) = read_track(c, track, |t| (sx(t.handle), signed(ramp.bytes(t)[2])));
         if dry {
-            let a1 = c.lb(track.wrapping_add(target_off));
             call_regs4(
                 c,
                 PATH_PLAT_SET_DRY_LEVEL,
-                [handle, a1, 0xffff_ffff_ffff_ff80u64, packed64],
+                [handle, target, 0xffff_ffff_ffff_ff80u64, packed64],
             )?;
         } else {
-            let a2 = c.lb(track.wrapping_add(target_off));
-            call_regs4(c, PATH_PLAT_SET_AUX_SEND, [handle, 0, a2, packed64])?;
+            call_regs4(c, PATH_PLAT_SET_AUX_SEND, [handle, 0, target, packed64])?;
         }
-        c.sb(track.wrapping_add(cur_off), 0xff);
-        c.sb(track.wrapping_add(cur_off + 1), 0xff);
-        c.sw(track.wrapping_add(start_off), 0);
-        c.sb(track.wrapping_add(target_off), 0xff);
+        with_track(c, track, |t| ramp.clear(t));
         c.g[V0][0] = u64::MAX;
         return Ok(());
     }
@@ -307,8 +349,7 @@ fn step_ramp(
         }
         _ => {}
     }
-    let cur = c.lb(track.wrapping_add(cur_off));
-    let tgt = c.lb(track.wrapping_add(target_off));
+    let [cur, _, tgt] = read_track(c, track, |t| ramp.bytes(t)).map(signed);
     let low_is_target = (tgt as i64) < (cur as i64);
     let mut low = FpuF32::from_i32(cur as i32);
     if low_is_target {
@@ -326,7 +367,7 @@ fn step_ramp(
     let value = low + scaled;
     let value_u32 = value.to_i32() as u32;
     let value64 = sx(value_u32);
-    let handle = c.lw(track.wrapping_add(VOICE_HANDLE));
+    let handle = sx(read_track(c, track, |t| t.handle));
     if dry {
         call_regs4(
             c,
@@ -341,16 +382,12 @@ fn step_ramp(
 
 /// `void PATH_TrackUpdateAuxSendFade(Voice* v)` (0x3d5cc0): step the effect-send ramp.
 pub fn path_track_update_aux_send_fade(c: &mut Cpu, track: u32, a3_in: u64) -> R<()> {
-    step_ramp(
-        c, track, a3_in, AUX_CUR, AUX_TARGET, AUX_START, AUX_MODE, AUX_DUR, false,
-    )
+    step_ramp(c, track, a3_in, Ramp::Aux)
 }
 
 /// `void PATH_TrackUpdateFade3(Voice* v)` (0x3d5ee8): step the dry-level ramp.
 pub fn path_track_update_fade3(c: &mut Cpu, track: u32, a3_in: u64) -> R<()> {
-    step_ramp(
-        c, track, a3_in, DRY_CUR, DRY_TARGET, DRY_START, DRY_MODE, DRY_DUR, true,
-    )
+    step_ramp(c, track, a3_in, Ramp::Dry)
 }
 
 // --- Music player wrappers. --------------------------------------------------------------------

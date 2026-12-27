@@ -34,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::pathfinder::{read_player, read_request, read_track, with_player, with_track};
 
 type R<T> = Result<T, Unwound>;
 
@@ -72,13 +73,17 @@ const SONG_LOOPS_ACTIVE: u32 = 0x4c;
 const BANK_TABLE: u32 = 0xacc;
 const BANK_RECORD_SIZE: u32 = 0x60;
 
-/// Platform track table (30 slots of 4-byte track pointers) and a track's sound flag (`+0x64`),
-/// dirty/stopped flag (`+0x65`), sound-channel pointer (`+0x6c`, handle at `+4`) and stream
-/// handle (`+0`).
+/// Platform track table (30 slots of 4-byte pointers to `PathPlayer`s) and the player fields the
+/// fixtures write: the bank flag (`+0x64`), dirty flag (`+0x65`), request table (`+0x6c`, the
+/// first request's handle at `+4`) and stream handle (`+0`).
 const PLAT_TRACKS: u32 = 0x004d_3e98;
+#[cfg(test)]
 const TRACK_SOUND_FLAG: u32 = 0x64;
+#[cfg(test)]
 const TRACK_STOPPED: u32 = 0x65;
+#[cfg(test)]
 const TRACK_SOUND: u32 = 0x6c;
+#[cfg(test)]
 const TRACK_STREAM: u32 = 0x0;
 
 /// PATH global state: started byte, selected map id, selected map pointer, current time value.
@@ -213,16 +218,16 @@ pub fn path_plat_stop_track_sound(c: &mut Cpu, index: u32) -> R<i32> {
     let slot = PLAT_TRACKS.wrapping_add(index.wrapping_shl(2));
     let track = rd32(c, slot);
     gcall(c, SND_LOCK, [slot])?;
-    if c.lb(track.wrapping_add(TRACK_SOUND_FLAG)) != 0 {
-        let sound = rd32(c, track.wrapping_add(TRACK_SOUND));
-        let handle = rd32(c, sound.wrapping_add(4));
+    if read_player(c, track, |p| p.is_bank) != 0 {
+        let sound = read_player(c, track, |p| p.requests);
+        let handle = read_request(c, sound, |r| r.handle);
         gcall(c, SND_STOP, [handle])?;
     } else {
-        let stream = rd32(c, track.wrapping_add(TRACK_STREAM));
+        let stream = read_player(c, track, |p| p.handle);
         gcall(c, SNDSTRM_STOP, [stream])?;
     }
     gcall(c, SND_UNLOCK, [])?;
-    c.sb(track.wrapping_add(TRACK_STOPPED), 1);
+    with_player(c, track, |p| p.dirty = 1);
     Ok(0)
 }
 
@@ -287,12 +292,14 @@ pub fn path_get_track_status(c: &mut Cpu, id: u64) -> R<i32> {
     Ok(status as i32)
 }
 
-/// A PATH track.
+/// A PATH track (`PathTrack`): the fields the fixture writes. `stop_at` is the tick to start at
+/// (or 0), `word100` the status the track keeps.
+#[cfg(test)]
 const PT_LEAD_MS: u32 = 0x24;
+#[cfg(test)]
 const PT_NODE: u32 = 0x36;
-/// The tick to start at, or 0.
+#[cfg(test)]
 const PT_START_TICK: u32 = 0x4c;
-const PT_STATUS: u32 = 0x100;
 
 const STATUS_NO_TRACK: i32 = 1;
 const STATUS_IDLE: u32 = 2;
@@ -309,25 +316,25 @@ pub fn path_track_get_status(c: &mut Cpu, track: u32) -> R<i32> {
         if track == 0 {
             return Ok(STATUS_NO_TRACK);
         }
-        let status = track.wrapping_add(PT_STATUS);
-        let start = rd32(c, track.wrapping_add(PT_START_TICK));
-        wr32(c, status, STATUS_IDLE);
+        let set = |c: &mut Cpu, status: u32| with_track(c, track, |t| t.word100 = status);
+        let start = read_track(c, track, |t| t.stop_at);
+        set(c, STATUS_IDLE);
         if start != 0 {
             let waits = rd32(c, PATH_TICK) < start;
-            wr32(c, status, if waits { STATUS_WAITING } else { STATUS_DUE });
-        } else if c.lh(track.wrapping_add(PT_NODE)) as i64 >= 0 {
-            wr32(c, status, STATUS_PLAYING);
+            set(c, if waits { STATUS_WAITING } else { STATUS_DUE });
+        } else if read_track(c, track, |t| t.node) >= 0 {
+            set(c, STATUS_PLAYING);
             let position = beat_pos(c, track)?;
             if position.beat >= 0 {
-                let lead = rd32(c, track.wrapping_add(PT_LEAD_MS));
+                let lead = read_track(c, track, |t| t.lead);
                 let map = rd32(c, PATH_SELECTED_MAP);
                 let lead = lead.wrapping_add(rd32(c, map.wrapping_add(MAP_LEAD_MS)));
                 if lead >= position.remaining_ms {
-                    wr32(c, status, STATUS_ENDING);
+                    set(c, STATUS_ENDING);
                 }
             }
         }
-        Ok(c.lw(status) as i32)
+        Ok(read_track(c, track, |t| t.word100) as i32)
     })
 }
 

@@ -32,6 +32,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, read_audio_base};
+use ssx3_game_base::pathfinder::{
+    read_player, read_request, read_track, with_player, with_request, with_track,
+};
 use ssx3_game_sys::printf::Arg;
 
 type R<T> = Result<T, Unwound>;
@@ -74,10 +77,14 @@ const MP_ACTIVE: u32 = 0x418;
 const MP_SONG: u32 = 0x408;
 
 const PATH_PLAT_TRACKS: u32 = 0x004d_3e98;
+#[cfg(test)]
 const PLAT_TRACK_DIRTY: u32 = 0x65;
+#[cfg(test)]
 const PLAT_TRACK_STATE: u32 = 0x58;
 
+#[cfg(test)]
 const PATH_TRACK_FLAGS: u32 = 0x20;
+#[cfg(test)]
 const PATH_TRACK_SLOT: u32 = 0x54;
 
 #[cfg(test)]
@@ -91,17 +98,21 @@ const PLAT_QUEUE_BANK_SLOTS: u32 = 0x004d_3ef8;
 const BANK_SLOT_SIZE: u32 = 0x28;
 const BANK_SLOT_HANDLE: u32 = 0x4;
 const BANK_SLOT_LAST_PLAY: u32 = 0x24;
+#[cfg(test)]
 const PL_HANDLE: u32 = 0x0;
-const PL_PATCH: u32 = 0x4;
+#[cfg(test)]
 const PL_PRELOAD_DATA: u32 = 0x28;
+#[cfg(test)]
 const PL_PRELOAD_LIMIT: u32 = 0x2c;
 const PL_VOLUME: u32 = 0x30;
+#[cfg(test)]
 const PL_IS_BANK_PLAYER: u32 = 0x64;
+#[cfg(test)]
 const PL_DIRTY: u32 = 0x65;
+#[cfg(test)]
 const PL_REQUEST_COUNT: u32 = 0x66;
+#[cfg(test)]
 const PL_REQUESTS: u32 = 0x6c;
-const REQ_LENGTH: u32 = 0x0;
-const REQ_HANDLE: u32 = 0x4;
 const REQ_SIZE: u32 = 0xc;
 
 /// PATH network and node/tracker layout.
@@ -124,11 +135,17 @@ const PATH_MAP_SIZE: u32 = 0x928;
 const MAP_FLAGS: u32 = 0x30;
 const MAP_LOADED: u32 = 0x34;
 const MAP_TRACKS: u32 = 0x58;
+#[cfg(test)]
 const TRACK_CONTROL: u32 = 0x1;
+#[cfg(test)]
 const TRACK_PREV: u32 = 0x2;
+#[cfg(test)]
 const TRACK_DISABLED: u32 = 0x3;
+#[cfg(test)]
 const TRACK_LENGTH: u32 = 0x24;
+#[cfg(test)]
 const TRACK_HEADER: u32 = 0x30;
+#[cfg(test)]
 const TRACK_FLAGS: u32 = 0x36;
 
 /// Speech system/instance/event layout.
@@ -247,14 +264,14 @@ pub fn path_plat_get_track_state(c: &mut Cpu, index: u32) -> R<i32> {
     if track == 0 {
         return Ok(-8);
     }
-    if c.lb(track.wrapping_add(PLAT_TRACK_DIRTY)) != 0 {
+    if read_player(c, track, |p| p.dirty) != 0 {
         gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
         track = rd32(c, slot);
     } else {
         // The old body re-reads the slot pointer in both arms before loading its state.
         track = rd32(c, slot);
     }
-    Ok(rd32(c, track.wrapping_add(PLAT_TRACK_STATE)) as i32)
+    Ok(read_player(c, track, |p| p.busy) as i32)
 }
 
 fn queued_slots(flags: u32) -> u32 {
@@ -267,11 +284,11 @@ fn queued_slots(flags: u32) -> u32 {
 pub fn path_track_get_queued_count(c: &mut Cpu, track: u32) -> R<i32> {
     let mut sum: u32 = 0;
     let mut index: u32 = 0;
-    let mut count = queued_slots(rd32(c, track.wrapping_add(PATH_TRACK_FLAGS)));
+    let mut count = queued_slots(read_track(c, track, |t| t.flags));
     while index < count {
-        let slot = rd32(c, track.wrapping_add(PATH_TRACK_SLOT));
+        let slot = read_track(c, track, |t| t.handle);
         let value = gcall(c, PATH_PLAT_GET_QUEUED_ENTRY_VALUE, [slot, index])? as i32;
-        count = queued_slots(rd32(c, track.wrapping_add(PATH_TRACK_FLAGS)));
+        count = queued_slots(read_track(c, track, |t| t.flags));
         let next = index.wrapping_add(1);
         if value >= 0 {
             sum = sum.wrapping_add(value as u32);
@@ -331,7 +348,7 @@ pub fn path_plat_queue(
         c.sb(slot.wrapping_add(PL_VOLUME), volume as u8 as u64);
         gcall(c, PATH_PLAT_SET_VOLUME, [track, volume as i32 as u32])?;
     }
-    if c.lb(slot.wrapping_add(PL_IS_BANK_PLAYER)) != 0 {
+    if read_player(c, slot, |p| p.is_bank) != 0 {
         let mut patch_offset = patch_offset;
         if patch_offset <= -1 {
             patch_offset = 0;
@@ -350,7 +367,7 @@ pub fn path_plat_queue(
         let m_patch = (key & 0xffff)
             .wrapping_add(patch_offset as u32)
             .wrapping_sub(1);
-        wr32(c, slot.wrapping_add(PL_PATCH), m_patch);
+        with_player(c, slot, |p| p.patch = m_patch);
         gcall(c, SND_LOCK, [])?;
         let play_handle = gcall(
             c,
@@ -362,31 +379,33 @@ pub fn path_plat_queue(
         let bank_slot =
             PLAT_QUEUE_BANK_SLOTS.wrapping_add((bank_index as u32).wrapping_mul(BANK_SLOT_SIZE));
         wr32(c, bank_slot.wrapping_add(BANK_SLOT_LAST_PLAY), now);
-        wr32(c, slot.wrapping_add(PL_HANDLE), bank_handle as u32);
-        let reqs = rd32(c, slot.wrapping_add(PL_REQUESTS));
-        wr32(c, reqs.wrapping_add(REQ_HANDLE), play_handle);
-        let reqs2 = rd32(c, slot.wrapping_add(PL_REQUESTS));
-        wr32(c, reqs2.wrapping_add(REQ_LENGTH), request_length);
-        c.sb(slot.wrapping_add(PL_DIRTY), 1);
+        let reqs = with_player(c, slot, |p| {
+            p.handle = bank_handle as u32;
+            p.requests
+        });
+        with_request(c, reqs, |r| r.handle = play_handle);
+        let reqs2 = read_player(c, slot, |p| p.requests);
+        with_request(c, reqs2, |r| r.length = request_length);
+        with_player(c, slot, |p| p.dirty = 1);
         return Ok(play_handle as i32);
     }
     // Stream mode.
     let file_offset = sx(key.wrapping_shl(7));
     if purge_first != 0 {
-        let stream_handle = rd32(c, slot.wrapping_add(PL_HANDLE));
+        let stream_handle = read_player(c, slot, |p| p.handle);
         gcall(c, SNDSTRM_PURGE, [stream_handle])?;
-        let count = c.lb(slot.wrapping_add(PL_REQUEST_COUNT)) as i32;
+        let count = read_player(c, slot, |p| p.request_count) as i32;
         let mut left = count.wrapping_sub(1);
         if left > 0 {
             let mut offset = mult(c, left as u32, REQ_SIZE);
             while left > 0 {
-                let subs = rd32(c, slot.wrapping_add(PL_REQUESTS));
+                let subs = read_player(c, slot, |p| p.requests);
                 left = left.wrapping_sub(1);
                 let at = offset.wrapping_add(subs);
-                wr32(c, at.wrapping_sub(8), u32::MAX);
-                let subs2 = rd32(c, slot.wrapping_add(PL_REQUESTS));
-                let at2 = offset.wrapping_add(subs2);
-                wr32(c, at2.wrapping_sub(0xc), u32::MAX);
+                with_request(c, at.wrapping_sub(REQ_SIZE), |r| {
+                    r.handle = u32::MAX;
+                    r.length = u32::MAX;
+                });
                 offset = offset.wrapping_sub(REQ_SIZE);
                 if left <= 0 {
                     break;
@@ -397,16 +416,16 @@ pub fn path_plat_queue(
             }
         }
     }
-    let preload = rd32(c, slot.wrapping_add(PL_PRELOAD_DATA));
-    let handle = if preload != 0 && file_offset < sx(rd32(c, slot.wrapping_add(PL_PRELOAD_LIMIT))) {
-        let stream_handle = rd32(c, slot.wrapping_add(PL_HANDLE));
+    let (preload, preload_limit) = read_player(c, slot, |p| (p.preload_data, p.preload_size));
+    let handle = if preload != 0 && file_offset < sx(preload_limit) {
+        let stream_handle = read_player(c, slot, |p| p.handle);
         gcall(
             c,
             SNDSTRM_QUEUE_MEMORY,
             [stream_handle, hold, preload, file_offset as u32],
         )?
     } else {
-        let stream_handle = rd32(c, slot.wrapping_add(PL_HANDLE));
+        let stream_handle = read_player(c, slot, |p| p.handle);
         gcall(
             c,
             SNDSTRM_QUEUE_FILE,
@@ -414,18 +433,22 @@ pub fn path_plat_queue(
         )?
     };
     if (handle as i32) >= 0 {
-        let count = c.lb(slot.wrapping_add(PL_REQUEST_COUNT)) as i32;
+        let count = read_player(c, slot, |p| p.request_count) as i32;
         let mut left = count.wrapping_sub(1);
         if left > 0 {
             let mut offset = mult(c, left as u32, REQ_SIZE);
             while left > 0 {
-                let subs = rd32(c, slot.wrapping_add(PL_REQUESTS));
+                let subs = read_player(c, slot, |p| p.requests);
                 left = left.wrapping_sub(1);
                 let at = offset.wrapping_add(subs);
-                let value = Addr(at.wrapping_sub(REQ_SIZE)).read_u64_unaligned(c);
-                let pos = rd32(c, at.wrapping_sub(4));
-                Addr(at).write_u64_unaligned(c, value);
-                wr32(c, at.wrapping_add(8), pos);
+                let (length, handle, pos) = read_request(c, at.wrapping_sub(REQ_SIZE), |r| {
+                    (r.length, r.handle, r.position)
+                });
+                with_request(c, at, |r| {
+                    r.length = length;
+                    r.handle = handle;
+                    r.position = pos;
+                });
                 offset = offset.wrapping_sub(REQ_SIZE);
                 if left <= 0 {
                     break;
@@ -435,12 +458,12 @@ pub fn path_plat_queue(
                 }
             }
         }
-        let reqs = rd32(c, slot.wrapping_add(PL_REQUESTS));
-        wr32(c, reqs.wrapping_add(REQ_HANDLE), handle);
-        let reqs2 = rd32(c, slot.wrapping_add(PL_REQUESTS));
-        wr32(c, reqs2.wrapping_add(REQ_LENGTH), request_length);
+        let reqs = read_player(c, slot, |p| p.requests);
+        with_request(c, reqs, |r| r.handle = handle);
+        let reqs2 = read_player(c, slot, |p| p.requests);
+        with_request(c, reqs2, |r| r.length = request_length);
     }
-    c.sb(slot.wrapping_add(PL_DIRTY), 1);
+    with_player(c, slot, |p| p.dirty = 1);
     Ok(handle as i32)
 }
 
@@ -565,21 +588,15 @@ pub fn path_select_master_track(c: &mut Cpu) {
     let mut track = rd32(c, state.wrapping_add(MAP_TRACKS));
     loop {
         if track != 0 {
-            let disabled = c.lbu(track.wrapping_add(TRACK_DISABLED));
+            let (disabled, node, header, len) =
+                read_track(c, track, |t| (t.paused, t.node, t.header, t.lead));
             if disabled == 0 {
-                let flags = c.lh(track.wrapping_add(TRACK_FLAGS)) as i64;
-                let mut valid = false;
-                if flags >= 0 {
-                    let header = rd32(c, track.wrapping_add(TRACK_HEADER));
-                    valid = header != 0;
-                }
+                let valid = node >= 0 && header != 0;
                 if valid {
-                    let len = rd32(c, track.wrapping_add(TRACK_LENGTH));
                     let cur = rd32(c, state.wrapping_add(4));
                     if sx(cur) < sx(len) {
                         wr32(c, state.wrapping_add(4), len);
                         wr32(c, state, i);
-                        let header = rd32(c, track.wrapping_add(TRACK_HEADER));
                         let word = rd32(c, header);
                         wr32(c, state.wrapping_add(8), (word >> 21) & 0x3f);
                     }
@@ -793,9 +810,11 @@ fn set_map_tracks(c: &mut Cpu, value: u32) -> R<()> {
         let track = rd32(c, slot);
         let next = index.wrapping_add(1);
         if track != 0 {
-            let old = c.lbu(track.wrapping_add(TRACK_CONTROL));
-            c.sb(track.wrapping_add(TRACK_CONTROL), value as u64);
-            c.sb(track.wrapping_add(TRACK_PREV), old);
+            with_track(c, track, |t| {
+                let old = t.control;
+                t.control = value as u8;
+                t.prev = old;
+            });
         }
         index = next;
         let more = (sx(index) as i64) < 24;

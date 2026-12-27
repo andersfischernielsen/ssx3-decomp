@@ -6,9 +6,10 @@
 //!
 //! The PATH globals and maps (`0x44f420` selected player, `0x44f42c` ready byte, `0x44f430`
 //! busy word, the four 0x928-byte maps at `0x517610`, the platform track table at `0x4d3e98`),
-//! the caller-provided track record (`+0..+0x110`), the bank monitor/nested sound-system objects
-//! and the instance array stay in guest RAM at their addresses and layouts, through the named
-//! offsets below because other areas are still register-level. Calls to every other function
+//! the bank monitor/nested sound-system objects and the instance array stay in guest RAM at
+//! their addresses and layouts, through the named offsets below because other areas are still
+//! register-level. The caller-provided track record (`+0..+0x110`) is a `PathTrack`
+//! (`ssx3_game_base::pathfinder`), adopted after the record is cleared. Calls to every other function
 //! stay `gcall`s by address so the call logs match the generated bodies' (same-unit calls
 //! included, until the old bodies are deleted).
 //!
@@ -40,6 +41,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, read_audio_base};
+use ssx3_game_base::pathfinder::{PathTrack, read_player, read_request, read_track, with_track};
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,42 +88,31 @@ const MAP_FLAGS: u32 = 0x30;
 const MAP_DATA: u32 = 0x34;
 const MAP_TRACKS: u32 = 0x58;
 const MAP_FLUSH_WORD: u32 = 0xb8;
+#[cfg(test)]
 const TRACK_HANDLE: u32 = 0x54;
 
 /// `PATH_AddTrack` record (`0x110` bytes) fields, built in the caller's `t2` buffer.
-const REC_SLOT: u32 = 0x00;
-const REC_MAP_BYTE: u32 = 0x01;
-const REC_ZERO: u32 = 0x02;
-const REC_FLAGS_BYTE: u32 = 0x04;
-const REC_VOLUME: u32 = 0x0c;
-const REC_DRY: u32 = 0x14;
-const REC_SEND: u32 = 0x1c;
-const REC_MASKED: u32 = 0x20;
-const REC_PARAM: u32 = 0x24;
-const REC_FIXED: u32 = 0x2c;
-const REC_FX: u32 = 0x2e;
-const REC_FLAG: u32 = 0x2f;
-const REC_WORD34: u32 = 0x34;
-const REC_WORD38: u32 = 0x38;
-const REC_WORD3C: u32 = 0x3c;
-const REC_RESULT: u32 = 0x54;
-const REC_ACTIVE: u32 = 0x58;
 const REC_NAME: u32 = 0x5c;
 const REC_FMT: u32 = 0xdc;
 const REC_NAME_END: u32 = 0xe7;
 const REC_REQ_TABLE: u32 = 0xfc;
-const REC_WORD100: u32 = 0x100;
 const REC_SIZE: u32 = 0x110;
 const TRACK_FORMAT: u32 = 0x0049_5b90;
 const PATH_ALLOC_NAME: u32 = 0x0048_3288;
 
 /// PATH platform player-slot table (`tPathPlayer*[24]`) and the player record bytes used here.
 const PATH_PLAT_TRACKS: u32 = 0x004d_3e98;
+#[cfg(test)]
 const PLAT_DIRTY: u32 = 0x65;
+#[cfg(test)]
 const PLAT_REQUEST_COUNT: u32 = 0x66;
+#[cfg(test)]
 const PLAT_REQUESTS: u32 = 0x6c;
+#[cfg(test)]
 const PLAT_BUFFERED: u32 = 0x50;
+#[cfg(test)]
 const REQUEST_HANDLE: u32 = 0x04;
+#[cfg(test)]
 const REQUEST_POSITION: u32 = 0x08;
 
 /// `BankMonitor` / `cMonitor` object layout and vtable tables (`.rodata`).
@@ -161,10 +152,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn wr8(c: &mut Cpu, a: u32, v: u8) {
     c.sb(a, v as u64);
-}
-
-fn wr16(c: &mut Cpu, a: u32, v: u16) {
-    c.sh(a, v as u64);
 }
 
 /// Run `f` in a scratch frame of `bytes` bytes below `sp`; restore `sp` when `f` succeeds (an
@@ -255,9 +242,11 @@ pub fn path_add_track(
     }
 
     let s1 = memory;
-    gcall(c, MEMSET, [s1, 0, REC_SIZE])?;
+    c.lend_span(s1, PathTrack::SIZE, |c| gcall(c, MEMSET, [s1, 0, REC_SIZE]))?;
+    // The track record: from here on its fields live in the typed object.
+    c.object::<PathTrack>(s1);
     let req_table = s1.wrapping_add(REC_SIZE);
-    wr32(c, s1.wrapping_add(REC_REQ_TABLE), req_table);
+    with_track(c, s1, |t| t.req_table = req_table);
     let req_bytes = count.wrapping_shl(4);
     let s3_after = req_table.wrapping_add(req_bytes);
     let a3 = s3_after.wrapping_sub(s1);
@@ -271,14 +260,14 @@ pub fn path_add_track(
     let t0_ptr = s3_after.wrapping_add(0x10);
     let s3_final = t0_ptr.wrapping_sub(a3_adj);
     let size_adj = size.wrapping_sub(s3_final.wrapping_sub(s1));
-    let table_ptr = rd32(c, s1.wrapping_add(REC_REQ_TABLE));
+    let table_ptr = read_track(c, s1, |t| t.req_table);
     gcall(c, MEMSET, [table_ptr, 0, req_bytes])?;
 
     let count_i = count as i32 as i64;
     if count_i > 0 {
         let mut i: u32 = 0;
         loop {
-            let table = rd32(c, s1.wrapping_add(REC_REQ_TABLE));
+            let table = read_track(c, s1, |t| t.req_table);
             let at = i.wrapping_shl(4).wrapping_add(table);
             i = i.wrapping_add(1);
             wr32(c, at.wrapping_add(0xc), 0xffff_ffff);
@@ -291,39 +280,42 @@ pub fn path_add_track(
     let selected = rd32(c, PATH_SELECTED);
     let map_byte = c.lbu(selected.wrapping_add(0x2c)) as u8;
     let flags_byte = c.lbu(PATH_DEBUG_BYTE) as u8;
-    let old20 = rd32(c, s1.wrapping_add(REC_MASKED));
-    let new20 = (old20 & 0xfff8_3fff) | ((count & 0x1f) << 14);
     let t2 = (a2 & 0xffff) as u32;
     let a2_lt50 = (a2 as i64) < 50;
 
-    wr8(c, s1.wrapping_add(REC_SLOT), slot as u8);
-    wr8(c, s1.wrapping_add(REC_MAP_BYTE), map_byte);
-    wr8(c, s1.wrapping_add(REC_ZERO), 0);
-    wr8(c, s1.wrapping_add(REC_FLAGS_BYTE), flags_byte);
-    wr32(c, s1.wrapping_add(REC_WORD34), 0xffff_00ff);
-    wr8(c, s1.wrapping_add(REC_WORD34), 0x7f);
-    wr32(c, s1.wrapping_add(REC_WORD38), 0xffff_00ff);
-    wr32(c, s1.wrapping_add(REC_WORD3C), 0xffff_00ff);
-    wr32(c, s1.wrapping_add(REC_PARAM), t2);
-    wr32(c, s1.wrapping_add(REC_WORD100), 2);
-    wr8(c, s1.wrapping_add(REC_VOLUME), 0xff);
-    wr8(c, s1.wrapping_add(REC_VOLUME + 1), 0xff);
-    wr8(c, s1.wrapping_add(REC_VOLUME + 2), 0xff);
-    wr8(c, s1.wrapping_add(REC_DRY), 0xff);
-    wr8(c, s1.wrapping_add(REC_DRY + 1), 0xff);
-    wr8(c, s1.wrapping_add(REC_DRY + 2), 0xff);
-    wr8(c, s1.wrapping_add(REC_SEND), 0xff);
-    wr8(c, s1.wrapping_add(REC_SEND + 1), 0xff);
-    wr16(c, s1.wrapping_add(REC_FIXED), 0xffff);
-    wr8(c, s1.wrapping_add(REC_FX), 0xff);
-    wr32(c, s1.wrapping_add(REC_MASKED), new20);
-    if a2_lt50 {
-        wr8(c, s1.wrapping_add(REC_FLAG), 1);
-    } else {
-        wr32(c, s1.wrapping_add(REC_MASKED), new20 | 0x1f0);
-    }
+    with_track(c, s1, |t| {
+        let new20 = (t.flags & 0xfff8_3fff) | ((count & 0x1f) << 14);
+        t.slot = slot as u8;
+        t.control = map_byte;
+        t.prev = 0;
+        t.volume = flags_byte;
+        // `0xffff00ff` as a word, then its low byte 0x7f.
+        t.scale = 0x7f;
+        t.b35 = 0;
+        t.node = -1;
+        t.word38 = 0xffff_00ff;
+        t.word3c = 0xffff_00ff;
+        t.lead = t2;
+        t.word100 = 2;
+        t.level = [0xff; 3];
+        t.dry = [0xff; 3];
+        // Only the first two send bytes; the third keeps the memset's zero.
+        t.send[0] = 0xff;
+        t.send[1] = 0xff;
+        t.fixed = 0xffff;
+        t.fx = 0xff;
+        t.flags = new20;
+        if a2_lt50 {
+            t.streamed = 1;
+        } else {
+            t.flags = new20 | 0x1f0;
+        }
+    });
 
-    gcall(c, STRCPY, [s1.wrapping_add(REC_NAME), name])?;
+    // The name text is guest bytes; a long name runs on into the typed fields behind it.
+    c.lend_span(s1.wrapping_add(REC_NAME), REC_SIZE - REC_NAME, |c| {
+        gcall(c, STRCPY, [s1.wrapping_add(REC_NAME), name])
+    })?;
     let len = gcall(c, STRLEN, [name])?;
     let s0 = name.wrapping_add(len);
     let mut cur = s0;
@@ -356,16 +348,18 @@ pub fn path_add_track(
         }
     }
     let sep_arg = cur.wrapping_add(1);
-    gcall(
-        c,
-        SPRINTF,
-        [
-            s1.wrapping_add(REC_FMT),
-            TRACK_FORMAT,
-            fmt_index.wrapping_add(1),
-            sep_arg,
-        ],
-    )?;
+    c.lend_span(s1.wrapping_add(REC_FMT), REC_SIZE - REC_FMT, |c| {
+        gcall(
+            c,
+            SPRINTF,
+            [
+                s1.wrapping_add(REC_FMT),
+                TRACK_FORMAT,
+                fmt_index.wrapping_add(1),
+                sep_arg,
+            ],
+        )
+    })?;
 
     let mut p = s1.wrapping_add(REC_FMT + 1);
     let end = s1.wrapping_add(REC_REQ_TABLE);
@@ -422,7 +416,7 @@ pub fn path_add_track(
         ],
     )?;
     let raw = c.g[V0][0];
-    wr32(c, s1.wrapping_add(REC_RESULT), raw as u32);
+    with_track(c, s1, |t| t.handle = raw as u32);
     if (raw as i64) < 0 {
         let selected_fail = rd32(c, PATH_SELECTED);
         wr32(
@@ -432,12 +426,12 @@ pub fn path_add_track(
                 .wrapping_add(MAP_TRACKS),
             0,
         );
-        let result = rd32(c, s1.wrapping_add(REC_RESULT)) as i32;
+        let result = read_track(c, s1, |t| t.handle) as i32;
         wr32(c, PATH_BUSY, 0);
         wr32(c, PATH_SELECTED, 0);
         Ok(result)
     } else {
-        wr32(c, s1.wrapping_add(REC_ACTIVE), 0xffff_ffff);
+        with_track(c, s1, |t| t.active = 0xffff_ffff);
         wr32(c, PATH_BUSY, 0);
         wr32(c, PATH_SELECTED, 0);
         Ok(0)
@@ -483,7 +477,7 @@ pub fn path_stop_tracks(c: &mut Cpu, mask: u32) -> R<u32> {
                         if track != 0 {
                             let bit = (mask >> (j & 31)) & 1;
                             if bit == 1 {
-                                let handle = rd32(c, track.wrapping_add(TRACK_HANDLE));
+                                let handle = read_track(c, track, |t| t.handle);
                                 wr32(c, slot_addr, 0);
                                 gcall(c, PATH_PLAT_STOP_TRACK, [handle])?;
                                 break 'outer;
@@ -720,11 +714,11 @@ pub fn path_plat_free(c: &mut Cpu, block: u32) -> R<()> {
 /// refreshing every slot first when the selected slot is dirty.
 pub fn path_plat_get_track_position(c: &mut Cpu, idx: u32) -> R<u32> {
     let slot = rd32(c, PATH_PLAT_TRACKS.wrapping_add(idx.wrapping_shl(2)));
-    if slot != 0 && c.lb(slot.wrapping_add(PLAT_DIRTY)) != 0 {
+    if slot != 0 && read_player(c, slot, |p| p.dirty) != 0 {
         gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
     }
     let slot2 = rd32(c, PATH_PLAT_TRACKS.wrapping_add(idx.wrapping_shl(2)));
-    Ok(c.lw(slot2.wrapping_add(PLAT_BUFFERED)) as u32)
+    Ok(read_player(c, slot2, |p| p.buffered))
 }
 
 /// `PATH_PlatFindQueuedById` (0x002aeb40): the position (`+8` of a 12-byte request record) whose
@@ -732,20 +726,19 @@ pub fn path_plat_get_track_position(c: &mut Cpu, idx: u32) -> R<u32> {
 /// -8 when the request count is not positive or no request matches.
 pub fn path_plat_find_queued_by_id(c: &mut Cpu, idx: u32, key: u64) -> R<i32> {
     let player = rd32(c, PATH_PLAT_TRACKS.wrapping_add(idx.wrapping_shl(2)));
-    if player != 0 && c.lb(player.wrapping_add(PLAT_DIRTY)) != 0 {
+    if player != 0 && read_player(c, player, |p| p.dirty) != 0 {
         gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
     }
-    let count = c.lb(player.wrapping_add(PLAT_REQUEST_COUNT)) as i8 as i64;
+    let (count, requests) = read_player(c, player, |p| (p.request_count as i64, p.requests));
     if count <= 0 {
         return Ok(-8);
     }
-    let requests = rd32(c, player.wrapping_add(PLAT_REQUESTS));
     let mut at = requests;
     let mut i: u32 = 0;
     loop {
-        let handle = c.lw(at.wrapping_add(REQUEST_HANDLE));
-        if handle == key {
-            return Ok(c.lw(at.wrapping_add(REQUEST_POSITION)) as i32);
+        let (handle, position) = read_request(c, at, |r| (r.handle, r.position));
+        if sx(handle) == key {
+            return Ok(position as i32);
         }
         i = i.wrapping_add(1);
         if !((i as i64) < count) {

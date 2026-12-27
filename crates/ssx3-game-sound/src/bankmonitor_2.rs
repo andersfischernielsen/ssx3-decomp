@@ -16,6 +16,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{self, SsxAudio};
+use ssx3_game_base::pathfinder::{read_player, read_request, with_player};
 use ssx3_game_sys::sndstrm::{RequestStatus, get_request_status_value};
 
 type R<T> = Result<T, Unwound>;
@@ -88,19 +89,24 @@ const AUDIO_RAND: u32 = 0x002a_df60;
 /// The track/platform entry table (`PATH_PlatGetStatus` and friends).
 const TRACK_TABLE: u32 = 0x004d_3e98;
 /// `tPathPlayer`/`sMonSlot` fields used here.
-const ENTRY_HANDLE: u32 = 0x0;
-const ENTRY_PENDING: u32 = 0x8;
+#[cfg(test)]
 const ENTRY_VOLUME: u32 = 0xc;
-const ENTRY_AUX: u32 = 0x10;
-const ENTRY_LEVEL: u32 = 0x14;
+#[cfg(test)]
 const ENTRY_PAUSE: u32 = 0x18;
 const ENTRY_F3C: u32 = 0x3c;
+#[cfg(test)]
 const ENTRY_F48: u32 = 0x48;
+#[cfg(test)]
 const ENTRY_F4C: u32 = 0x4c;
+#[cfg(test)]
 const ENTRY_F5C: u32 = 0x5c;
+#[cfg(test)]
 const ENTRY_F60: u32 = 0x60;
+#[cfg(test)]
 const ENTRY_IS_SOUND: u32 = 0x64;
+#[cfg(test)]
 const ENTRY_DIRTY: u32 = 0x65;
+#[cfg(test)]
 const ENTRY_SOUND: u32 = 0x6c;
 
 /// `SpeechBank` fields.
@@ -199,9 +205,9 @@ pub fn path_plat_get_status(c: &mut Cpu, index: u32, out_a: u32, out_b: u32) -> 
     let Some(entry) = refreshed_player(c, index)? else {
         return Ok(NO_PLAYER);
     };
-    let elapsed = c.lw(entry.wrapping_add(ENTRY_F48)) as u32;
+    let elapsed = read_player(c, entry, |p| p.elapsed);
     Addr(out_a).write_u32(c, elapsed);
-    let remaining = c.lw(entry.wrapping_add(ENTRY_F4C)) as u32;
+    let remaining = read_player(c, entry, |p| p.remaining);
     Addr(out_b).write_u32(c, remaining);
     Ok(played_handle(c, entry))
 }
@@ -221,8 +227,8 @@ pub(crate) fn plat_status(c: &mut Cpu, index: u32) -> R<Option<PlatStatus>> {
         return Ok(None);
     };
     Ok(Some(PlatStatus {
-        elapsed_ms: c.lw(entry.wrapping_add(ENTRY_F48)) as u32,
-        remaining_ms: c.lw(entry.wrapping_add(ENTRY_F4C)) as u32,
+        elapsed_ms: read_player(c, entry, |p| p.elapsed),
+        remaining_ms: read_player(c, entry, |p| p.remaining),
         handle: played_handle(c, entry) as i32,
     }))
 }
@@ -234,15 +240,15 @@ fn refreshed_player(c: &mut Cpu, index: u32) -> R<Option<u32>> {
     if entry == 0 {
         return Ok(None);
     }
-    if c.lb(entry.wrapping_add(ENTRY_DIRTY)) != 0 {
+    if read_player(c, entry, |p| p.dirty) != 0 {
         gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
     }
     Ok(Some(entry))
 }
 
 fn played_handle(c: &mut Cpu, entry: u32) -> u32 {
-    match c.lw(entry.wrapping_add(ENTRY_F60)) as u32 {
-        0 => c.lw(entry.wrapping_add(ENTRY_F5C)) as u32,
+    match read_player(c, entry, |p| p.status) {
+        0 => read_player(c, entry, |p| p.current),
         main => main,
     }
 }
@@ -254,11 +260,11 @@ pub fn path_plat_get_track_volume(c: &mut Cpu, index: u32) -> R<u32> {
     if entry == 0 {
         return Ok(0xffff_fff8);
     }
-    if c.lb(entry.wrapping_add(ENTRY_DIRTY)) != 0 {
+    if read_player(c, entry, |p| p.dirty) != 0 {
         gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
     }
     let entry_after = Addr(slot).read_u32(c);
-    Ok(c.lw(entry_after.wrapping_add(ENTRY_VOLUME)) as u32)
+    Ok(read_player(c, entry_after, |p| p.volume))
 }
 
 /// `int PATH_PlatGetTrackAuxSend(int index)` (0x002af4b0).
@@ -268,7 +274,7 @@ pub fn path_plat_get_track_aux_send(c: &mut Cpu, index: u32) -> u32 {
     if entry == 0 {
         0xffff_fff8
     } else {
-        c.lw(entry.wrapping_add(ENTRY_AUX)) as u32
+        read_player(c, entry, |p| p.fx_level)
     }
 }
 
@@ -279,15 +285,14 @@ pub fn path_plat_set_track_level(c: &mut Cpu, index: u32, level: u32) -> R<u32> 
     let mut result = 0xffff_fff8u32;
     if entry != 0 {
         gcall(c, SND_LOCK, [])?;
-        let is_sound = c.lb(entry.wrapping_add(ENTRY_IS_SOUND)) != 0;
-        let handle = c.lw(entry.wrapping_add(ENTRY_HANDLE)) as u32;
+        let (is_sound, handle) = read_player(c, entry, |p| (p.is_bank != 0, p.handle));
         result = if is_sound {
             gcall(c, SND_SET_FX_ENABLE, [handle, level])?
         } else {
             gcall(c, SNDSTRM_SET_FX_ENABLE, [handle, level])?
         };
         gcall(c, SND_UNLOCK, [])?;
-        Addr(entry.wrapping_add(ENTRY_LEVEL)).write_u32(c, level);
+        with_player(c, entry, |p| p.dry_level = level);
     }
     Ok(result)
 }
@@ -306,15 +311,15 @@ pub fn path_plat_fade_volume(
     let mut result = 0u32;
     if !immediate {
         gcall(c, SND_LOCK, [])?;
-        let is_sound = c.lb(entry.wrapping_add(ENTRY_IS_SOUND)) != 0;
-        Addr(entry.wrapping_add(ENTRY_PENDING)).write_u32(c, target);
+        let is_sound = read_player(c, entry, |p| p.is_bank) != 0;
+        with_player(c, entry, |p| p.pending = target);
         result = if is_sound {
-            let sound = Addr(entry.wrapping_add(ENTRY_SOUND)).read_u32(c);
+            let sound = read_player(c, entry, |p| p.requests);
             let (q, _) = abi::div(c, time, 10);
-            let handle = Addr(sound.wrapping_add(4)).read_u32(c);
+            let handle = read_request(c, sound, |r| r.handle);
             gcall(c, SND_FADE_VOLUME, [handle, q, target])?
         } else {
-            let handle = Addr(entry.wrapping_add(ENTRY_HANDLE)).read_u32(c);
+            let handle = read_player(c, entry, |p| p.handle);
             gcall(c, SNDSTRM_FADE_VOLUME, [handle, time, target])?
         };
         gcall(c, SND_UNLOCK, [])?;
@@ -328,23 +333,23 @@ pub fn path_plat_set_paused(c: &mut Cpu, index: u32, pause: u64) -> R<u32> {
     let entry = Addr(slot).read_u32(c);
     let old_flag = if pause != 0 {
         let v = Addr(entry.wrapping_add(ENTRY_F3C)).read_u16(c) as u32;
-        Addr(entry.wrapping_add(ENTRY_PAUSE)).write_u32(c, v);
+        with_player(c, entry, |p| p.pause = v);
         0
     } else {
-        Addr(entry.wrapping_add(ENTRY_PAUSE)).read_u16(c) as u32
+        read_player(c, entry, |p| p.pause & 0xffff)
     };
     gcall(c, SND_LOCK, [])?;
-    let is_sound = c.lb(entry.wrapping_add(ENTRY_IS_SOUND)) != 0;
+    let is_sound = read_player(c, entry, |p| p.is_bank) != 0;
     if is_sound {
-        let sound = Addr(entry.wrapping_add(ENTRY_SOUND)).read_u32(c);
-        let handle = Addr(sound.wrapping_add(4)).read_u32(c);
+        let sound = read_player(c, entry, |p| p.requests);
+        let handle = read_request(c, sound, |r| r.handle);
         gcall(c, SND_SET_PITCH, [handle, old_flag])?;
     } else {
-        let handle = Addr(entry.wrapping_add(ENTRY_HANDLE)).read_u32(c);
+        let handle = read_player(c, entry, |p| p.handle);
         gcall(c, SNDSTRM_SET_PITCH, [handle, old_flag])?;
     }
     gcall(c, SND_UNLOCK, [])?;
-    Addr(entry.wrapping_add(ENTRY_DIRTY)).write_u8(c, 1);
+    with_player(c, entry, |p| p.dirty = 1);
     Ok(0)
 }
 

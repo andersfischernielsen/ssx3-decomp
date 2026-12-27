@@ -42,6 +42,7 @@ pub mod hud;
 pub mod input;
 pub mod mmi;
 pub mod object_calls;
+pub mod pathfinder;
 pub mod ps2f;
 pub mod qsort;
 pub mod race;

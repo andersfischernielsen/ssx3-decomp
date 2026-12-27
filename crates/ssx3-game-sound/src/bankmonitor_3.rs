@@ -32,14 +32,16 @@ use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call::{self, call_words, loop_head, put_text};
 use crate::ps2f::FpuF32;
-use crate::sound_state::BankMonitorInstance;
+use crate::sound_state::{BankMonitorInstance, INSTANCE_SOURCE, member_fn_from_words};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MONITOR, MUSIC_SYS, SPEECH_SYS, SsxAudio, read_audio, read_audio_base, with_audio_base,
+    BANK_MONITOR, MUSIC_SYS, MemberFn, SPEECH_SYS, SsxAudio, read_audio, read_audio_base,
+    with_audio_base,
 };
+use ssx3_game_base::pathfinder::{read_player, read_request, with_player};
 use ssx3_game_sys::printf::Arg;
 use ssx3_game_sys::speech::bank_type;
 
@@ -142,12 +144,9 @@ const BM_ADD_COUNT: u32 = 0x8dc;
 const BM_INSTANCES: u32 = 0x8ec;
 const BM_INSTANCE_SIZE: u32 = 0xc0;
 
-/// A `BankMonitor` instance: type (`+0`), handle (`+4`), active flag (`+8`), close state (`+0x58`),
-/// slot (`+0x60`), base volume (`+0x64`), position pointer (`+0x68`), copied position (`+0x70`),
-/// floats/words/params written by `AddInstance` (`+0x80`..`+0xa8`), close state (`+0x58`).
+/// A `BankMonitor` instance's close state (`+0x58`), for the fixtures.
 #[cfg(test)]
 const BMI_CLOSE_LOCKED: u32 = 0x58;
-const BMI_SOURCE_COPY: u32 = 0x70;
 /// "Out of BankMonitor instances" warning message (`bxLogPrintf` format string).
 const BM_FULL_MESSAGE: u32 = 0x0048_3250;
 const MINUS_ONE_F32: u32 = 0xbf80_0000;
@@ -155,24 +154,36 @@ const MINUS_ONE_F32: u32 = 0xbf80_0000;
 /// `SPCHI_hooks` callback slot at `0x450000 - 0x70 + 8`.
 const SPCH_HOOKS_B040_CB: u32 = 0x0044_ff98;
 
-/// `PATH_PlatTrack` tables: the player records at `0x4d3e98`, fields stream handle (`+0`), pending
-/// volume (`+8`), current volume (`+0xc`), sound flag (`+0x64`), dirty flag (`+0x65`), sound channel
-/// pointer (`+0x6c`), the 24 path-player slots at `0x517610` (0x928 bytes each, class mask `+0x30`,
-/// loaded word `+0x34`, voices `+0x58`), and the selected PATH player (`+0xbe0` state pointer,
-/// `+0xbc8` tick, queues `+0xdc`, queue count `+0x91c`).
+/// `PATH_PlatTrack` tables: the player pointers at `0x4d3e98` (the players and their requests are
+/// `ssx3_game_base::pathfinder::PathPlayer`/`PathRequest`; the offsets below are the fixtures'),
+/// the 24 path-player slots at `0x517610` (0x928 bytes each, class mask `+0x30`, loaded word
+/// `+0x34`, voices `+0x58`), and the selected PATH player (`+0xbe0` state pointer, `+0xbc8` tick,
+/// queues `+0xdc`, queue count `+0x91c`).
 const PLAT_PLAYERS: u32 = 0x004d_3e98;
+#[cfg(test)]
 const PLAT_HANDLE: u32 = 0x0;
+#[cfg(test)]
 const PLAT_PENDING: u32 = 0x8;
+#[cfg(test)]
 const PLAT_CURRENT: u32 = 0xc;
+#[cfg(test)]
 const PLAT_IS_SOUND: u32 = 0x64;
+#[cfg(test)]
 const PLAT_DIRTY: u32 = 0x65;
+#[cfg(test)]
 const PLAT_SOUND: u32 = 0x6c;
+#[cfg(test)]
 const PLAT_MON_VALUE: u32 = 0x54;
+#[cfg(test)]
 const PLAT_MON_STALE: u32 = 0x65;
+#[cfg(test)]
 const PLAT_MON_SUB_COUNT: u32 = 0x66;
+#[cfg(test)]
 const PLAT_MON_SUBS: u32 = 0x6c;
 const PLAT_SUB_SIZE: u32 = 0xc;
+#[cfg(test)]
 const PLAT_SUB_HANDLE: u32 = 0x4;
+#[cfg(test)]
 const PLAT_SUB_VALUE: u32 = 0x8;
 #[cfg(test)]
 const AUDIO_ENABLED: u32 = 0x6280;
@@ -280,21 +291,15 @@ fn monitor_source(c: &mut Cpu, this: u32, kind: u32) -> u32 {
     }
 }
 
-/// The 8 bytes of `mCallback[kind]` as the pair of words at `this + 0x40 + kind * 8`.
-fn monitor_callback_words(c: &mut Cpu, this: u32, kind: u32) -> (u32, u32) {
-    let typed = monitor(c, this, |a| {
-        a.opts_callback.get(kind as usize).map(|m| {
-            (
-                (m.delta as u16 as u32) | ((m.index as u16 as u32) << 16),
-                m.pfn,
-            )
-        })
-    });
+/// `mCallback[kind]`, the 8 bytes at `this + 0x40 + kind * 8` (past the typed table: the guest
+/// words).
+fn monitor_callback(c: &mut Cpu, this: u32, kind: u32) -> MemberFn {
+    let typed = monitor(c, this, |a| a.opts_callback.get(kind as usize).copied());
     typed.unwrap_or_else(|| {
         let pair = this.wrapping_add(kind.wrapping_shl(3));
         let lo = c.lwu(pair.wrapping_add(BM_PARAMS)) as u32;
         let hi = c.lwu(pair.wrapping_add(BM_PARAMS + 4)) as u32;
-        (lo, hi)
+        member_fn_from_words(lo, hi)
     })
 }
 
@@ -586,15 +591,14 @@ pub fn path_plat_set_volume(c: &mut Cpu, path: u32, volume: u64) -> R<u32> {
     if read_audio(c, audio, |a| a.pathfinder_can_change_volume) == 0 {
         return Ok(0);
     }
-    if c.lb(player.wrapping_add(PLAT_DIRTY)) != 0 {
+    if read_player(c, player, |p| p.dirty) != 0 {
         gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
     }
-    let pending = c.lw(player.wrapping_add(PLAT_PENDING));
-    let current = c.lw(player.wrapping_add(PLAT_CURRENT));
+    let (pending, current) = read_player(c, player, |p| (sx(p.pending), sx(p.volume)));
     if (pending as i64) >= 0 && pending != current {
         return Ok(0xffff_fff8);
     }
-    wr32(c, player.wrapping_add(PLAT_PENDING), u32::MAX);
+    with_player(c, player, |p| p.pending = u32::MAX);
     if current == volume {
         return Ok(0);
     }
@@ -605,16 +609,16 @@ pub fn path_plat_set_volume(c: &mut Cpu, path: u32, volume: u64) -> R<u32> {
         return Ok(0);
     }
     gcall(c, SND_LOCK, [])?;
-    if c.lb(player.wrapping_add(PLAT_IS_SOUND)) != 0 {
-        let sound = rd32(c, player.wrapping_add(PLAT_SOUND));
-        let handle = rd32(c, sound.wrapping_add(4));
+    if read_player(c, player, |p| p.is_bank) != 0 {
+        let first = read_player(c, player, |p| p.requests);
+        let handle = read_request(c, first, |r| r.handle);
         gcall(c, SND_SET_VOLUME, [handle, volume as u32])?;
     } else {
-        let stream = rd32(c, player.wrapping_add(PLAT_HANDLE));
+        let stream = read_player(c, player, |p| p.handle);
         gcall(c, SNDSTRM_SET_VOLUME, [stream, volume as u32])?;
     }
     gcall(c, SND_UNLOCK, [])?;
-    wr32(c, player.wrapping_add(PLAT_CURRENT), volume as u32);
+    with_player(c, player, |p| p.volume = volume as u32);
     Ok(0)
 }
 
@@ -816,9 +820,8 @@ pub fn bank_monitor_add_instance(
         let source = monitor_source(c, this, kind_ix);
         c.object::<Inst>(inst).position = source;
         let kind_ix = monitor_kind(c, this);
-        let (lo, hi) = monitor_callback_words(c, this, kind_ix);
-        c.bus.write32(inst.wrapping_add(0xa8), lo);
-        c.bus.write32(inst.wrapping_add(0xac), hi);
+        let callback = monitor_callback(c, this, kind_ix);
+        c.object::<Inst>(inst).callback = callback;
         let w = kind_word(c, this, |a| a.opts_ptr);
         c.object::<Inst>(inst).owner = w;
         let w = kind_word(c, this, |a| a.opts_viewport);
@@ -829,8 +832,10 @@ pub fn bank_monitor_add_instance(
             // The source is a position the caller keeps, often a rider's own: read it
             // through `peek_at`, since it may live inside a typed object.
             let quad = c.peek_at(&[source], |c| c.bus.read128(source));
-            c.bus.write128(inst.wrapping_add(BMI_SOURCE_COPY), quad);
-            c.object::<Inst>(inst).position = inst.wrapping_add(BMI_SOURCE_COPY);
+            let words: [u32; 4] = std::array::from_fn(|i| (quad >> (32 * i)) as u32);
+            let copy = c.object::<Inst>(inst);
+            copy.source = words;
+            copy.position = inst.wrapping_add(INSTANCE_SOURCE);
         }
         let locked = c.read_object::<Inst, _>(inst, |i| i.locked);
         let f1 = kind_word(c, this, |a| a.opts_vanish);
@@ -870,23 +875,23 @@ pub fn bank_monitor_add_instance(
 pub fn path_plat_get_queued_entry_value(c: &mut Cpu, slot: u32, sub: u64) -> R<u32> {
     let slot_addr = slot.wrapping_shl(2).wrapping_add(PLAT_PLAYERS);
     let monitor = rd32(c, slot_addr);
-    if monitor != 0 && c.lb(monitor.wrapping_add(PLAT_MON_STALE)) != 0 {
+    if monitor != 0 && read_player(c, monitor, |p| p.dirty) != 0 {
         gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
     }
     if (sub as i64) >= 0 {
-        let count = c.lb(monitor.wrapping_add(PLAT_MON_SUB_COUNT)) as i64;
+        let count = read_player(c, monitor, |p| p.request_count as i64);
         if (sub as i64) >= count {
             return Ok(0xffff_fff8);
         }
-        let subs = rd32(c, monitor.wrapping_add(PLAT_MON_SUBS));
+        let subs = read_player(c, monitor, |p| p.requests);
         let entry = subs.wrapping_add((sub as u32).wrapping_mul(PLAT_SUB_SIZE));
-        let handle = c.lw(entry.wrapping_add(PLAT_SUB_HANDLE)) as i64;
-        if handle < 0 {
+        let (handle, position) = read_request(c, entry, |r| (r.handle, r.position));
+        if (handle as i32) < 0 {
             return Ok(0xffff_fff8);
         }
-        Ok(rd32(c, entry.wrapping_add(PLAT_SUB_VALUE)))
+        Ok(position)
     } else {
-        Ok(rd32(c, monitor.wrapping_add(PLAT_MON_VALUE)))
+        Ok(read_player(c, monitor, |p| p.pos_total))
     }
 }
 
