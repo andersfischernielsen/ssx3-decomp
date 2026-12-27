@@ -63,6 +63,7 @@ pub mod renderstateman_2;
 pub mod renderstateman_3;
 pub mod renderstateman_4;
 mod snowstate;
+pub mod sprayfx_render;
 pub mod vfx_state;
 pub mod view_colours;
 pub mod worldlightman;
@@ -126,6 +127,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         renderstateman_2::TYPED,
         renderstateman_3::TYPED,
         renderstateman_4::TYPED,
+        sprayfx_render::TYPED,
         view_colours::TYPED,
         worldlightman::TYPED,
         worldlightman_2::TYPED,

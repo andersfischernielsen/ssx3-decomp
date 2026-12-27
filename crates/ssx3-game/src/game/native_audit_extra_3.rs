@@ -1,18 +1,14 @@
-//! Native versions of eleven callees of the third n8 dropped-argument audit
-//! (`target/gate/native/n8/audit-extra-3.tsv`): the world painter query reset, the anger effect
-//! reset, the path data buffer, length and first-event readers, the transition effect pool, the
-//! animation controller layer queries (`GetLayerSequence`, `Reset`, `FadeOutLayer`), and the
-//! dynamic spray and board spark renderers. Their old bodies were register-level
-//! (`worldpainter/worldpainterman.rs`,
-//! `visualfx/{angerfx,boardwakefx,boardsparkfx}.rs`, `bx/bxstringctor.rs`,
-//! `skeleton.rs`, `world_cache.rs`, `fe/festatecharsetup.rs`); the generated twins are the oracle
-//! of the tests.
+//! Native versions of eight callees of the third n8 dropped-argument audit
+//! (`target/gate/native/n8/audit-extra-3.tsv`): the world painter query reset, the path data
+//! buffer, length and first-event readers, the transition effect pool and the animation
+//! controller layer queries (`GetLayerSequence`, `Reset`, `FadeOutLayer`). Their old bodies were
+//! register-level (`worldpainter/worldpainterman.rs`, `bx/bxstringctor.rs`, `skeleton.rs`,
+//! `world_cache.rs`, `fe/festatecharsetup.rs`); the generated twins are the oracle of the tests.
 //!
-//! The effect objects, the path tables, the animation controller and its sequence lists, the
-//! transition pool and the graphics object with its render state stack stay in guest RAM where register-level code still reads them, through named offsets. Calls into code
-//! that is still register-level (the list walkers, the emitters, `PathData_Parse`, the graphics
-//! object's methods) stay `gcall` / `gvcall` by address; the float and `t0` / `t1` arguments of
-//! those calls are set where the old body set them.
+//! The path tables, the animation controller and its sequence lists and the transition pool stay in
+//! guest RAM where register-level code still reads them, through named offsets. Calls into code
+//! that is still register-level (the list walkers, `PathData_Parse`) stay `gcall` by address; the
+//! float arguments of those calls are set where the old body set them.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers (a scratch frame
 //! only where a callee reads a buffer, at the old body's offset), the argument registers the old
@@ -21,15 +17,13 @@
 //! the leaf bodies and the `LO` / `HI` of the index multiplies.
 
 use crate::abi::{arg, ret, set_fret, set_ret};
-use crate::call::{Unwound, gcall, gvcall};
+use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, with_anim};
-use ssx3_game_base::race::rider_handler::{read_board_spark_fx, read_dynamic_spray_fx};
-use ssx3_game_base::race::{read_path, read_rider};
+use ssx3_game_base::race::read_path;
 
 type R<T> = Result<T, Unwound>;
 
@@ -45,8 +39,6 @@ const SEQ_LIST_GET_AT: u32 = 0x0031_4760;
 const SEQ_LIST_CLEAR: u32 = 0x0031_4668;
 const SEQ_LIST_FADE_OUT_ALL: u32 = 0x0031_46d0;
 const SEQ_LIST_REMOVE_EVENT_TRIGGER: u32 = 0x0031_4718;
-/// `mEmitter_Render(emitter, 7)`.
-const EMITTER_RENDER: u32 = 0x0037_1688;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
@@ -61,34 +53,8 @@ fn gp_rd(c: &mut Cpu, off: i32) -> u32 {
     rd32(c, GP_BASE.wrapping_add(off as u32))
 }
 
-fn gp_wr(c: &mut Cpu, off: i32, v: u32) {
-    wr32(c, GP_BASE.wrapping_add(off as u32), v);
-}
-
 fn vec_at(c: &mut Cpu, a: u32) -> Vec4 {
     Vec4::from_bits(c.bus.read128(a))
-}
-
-/// Copy `N` bytes (the loads precede the stores, as with the old `ldl`/`ldr` pairs).
-fn copy_bytes<const N: usize>(c: &mut Cpu, from: u32, to: u32) {
-    let mut b = [0u8; N];
-    for (i, v) in b.iter_mut().enumerate() {
-        *v = c.bus.read8(from.wrapping_add(i as u32));
-    }
-    for (i, v) in b.iter().enumerate() {
-        c.bus.write8(to.wrapping_add(i as u32), *v);
-    }
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- World painter query, anger effect. ----------------------------------------------------------
@@ -230,144 +196,6 @@ pub fn anim_fade_out_layer(c: &mut Cpu, this: u32, layer: u32, fade: FpuF32) -> 
     Ok(())
 }
 
-// --- Dynamic spray and board spark renderers. ----------------------------------------------------
-
-/// The graphics object whose render state stack the effects push to (`gp - 0x854`) and the one
-/// that draws the sprites (`gp + 0x2a90`); the object at `+0x10d8` answers the draw calls.
-const GFX_STATE_OBJECT: i32 = -0x854;
-const GFX_SPRITE_OBJECT: i32 = 0x2a90;
-const GFX_SUB: u32 = 0x10d8;
-const GFX_STACK_TOP: u32 = 0xe84;
-const STATE_SIZE: u32 = 0x14;
-/// Slot 78 draws a textured quad (`DrawSprite3D`), slot 82 an emitter's strip (`DrawEmitter`).
-const GFX_DRAW_SPRITE: u32 = 78;
-const GFX_DRAW_EMITTER: u32 = 82;
-
-/// An emitter of the effects: the live particle count (`+0x1e0`), and for the dynamic spray's
-/// ten wakes the emitter pointer (`+0x174`), ten wakes of 0x210 bytes from `spray->wakes`.
-const EMITTER_LIVE: u32 = 0x1e0;
-const WAKE_EMITTER: u32 = 0x174;
-const WAKE_SIZE: u32 = 0x210;
-const WAKE_COUNT: u32 = 10;
-
-/// `void cDynamicSprayFX_Render(cDynamicSprayFX* this)` (0x2e24d0): when the configuration is
-/// enabled, render (`mEmitter_Render(emitter, 7)`) each of the ten wakes that has an emitter and
-/// live particles.
-pub fn spray_render(c: &mut Cpu, this: u32) -> R<()> {
-    let config = rd32(c, this);
-    if read_rider(c, config, |r| r.is_on_screen) == 0 {
-        return Ok(());
-    }
-    for i in 0..WAKE_COUNT {
-        let wake = read_dynamic_spray_fx(c, this, |s| s.emitters).wrapping_add(i * WAKE_SIZE);
-        if rd32(c, wake.wrapping_add(WAKE_EMITTER)) != 0
-            && (rd32(c, wake.wrapping_add(EMITTER_LIVE)) as i32) > 0
-        {
-            gcall(c, EMITTER_RENDER, [wake, 7])?;
-        }
-    }
-    Ok(())
-}
-
-const SPARK_QUADS: u32 = 0x30;
-const SPARK_SIZES: u32 = 0x60;
-const SPARK_TRAIL_STATE: u32 = 0x7c;
-const SPARK_QUAD_STATE: u32 = 0x90;
-const SPARK_QUAD_COUNT: u32 = 3;
-
-/// The one-time statics of the quad draw: the texture origin (`gp + 0x23e0`, flag `0x23e8`), the
-/// tint (`gp + 0x23f0..0x23f8`, flag `0x23f8`) and the scale vector (`0x4d57a0`, flag `0x23fc`).
-const UV_ORIGIN: i32 = 0x23e0;
-const UV_READY: i32 = 0x23e8;
-const TINT: i32 = 0x23f0;
-const TINT_READY: i32 = 0x23f8;
-const SCALE_READY: i32 = 0x23fc;
-const SCALE: u32 = 0x004d_57a0;
-
-/// Push a copy of the top render state, then `from` on top of it.
-fn push_state(c: &mut Cpu, from: u32) {
-    let gfx = gp_rd(c, GFX_STATE_OBJECT);
-    let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP));
-    copy_bytes::<0x14>(c, top, top.wrapping_add(STATE_SIZE));
-    let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP)).wrapping_add(STATE_SIZE);
-    wr32(c, gfx.wrapping_add(GFX_STACK_TOP), top);
-    copy_bytes::<0x14>(c, from, top);
-}
-
-fn pop_state(c: &mut Cpu) {
-    let gfx = gp_rd(c, GFX_STATE_OBJECT);
-    let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP));
-    wr32(
-        c,
-        gfx.wrapping_add(GFX_STACK_TOP),
-        top.wrapping_sub(STATE_SIZE),
-    );
-}
-
-/// Set up the shared sprite statics the first time they are used.
-fn init_sprite_statics(c: &mut Cpu) {
-    let one = FpuF32::ONE.0;
-    if gp_rd(c, UV_READY) == 0 {
-        gp_wr(c, UV_ORIGIN, 0);
-        gp_wr(c, UV_READY, 1);
-        gp_wr(c, UV_ORIGIN + 4, 0);
-    }
-    if gp_rd(c, TINT_READY) == 0 {
-        gp_wr(c, TINT_READY, 1);
-        gp_wr(c, TINT + 4, one);
-        gp_wr(c, TINT, one);
-    }
-    if gp_rd(c, SCALE_READY) == 0 {
-        for lane in 0..4 {
-            wr32(c, SCALE + 4 * lane, one);
-        }
-        gp_wr(c, SCALE_READY, 1);
-    }
-}
-
-/// `void cBoardSparkFX_Render(cBoardSparkFX* this)` (0x2db478): step the spark emitter when it has
-/// live particles; then (each in its own pushed render state) draw the trail strip (the
-/// graphics object's slot 82 with `this + 0x28`) when `+0x70` is set and the three spark quads
-/// (slot 78 of the sprite object, with the quad, a two-float size buffer, the texture origin, the
-/// tint in `t0` and the scale vector in `t1`) when `+0x74` is set.
-pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
-    let emitter = read_board_spark_fx(c, this, |s| s.emitter);
-    if (rd32(c, emitter.wrapping_add(EMITTER_LIVE)) as i32) > 0 {
-        gcall(c, EMITTER_RENDER, [emitter, 7])?;
-    }
-    if read_board_spark_fx(c, this, |s| s.render_sparks) != 0 {
-        let state = this.wrapping_add(SPARK_TRAIL_STATE);
-        c.peek_span(state, 0x14, |c| push_state(c, state));
-        let gfx = gp_rd(c, GFX_STATE_OBJECT);
-        let strip = read_board_spark_fx(c, this, |s| s.spark_emitter);
-        gvcall(c, gfx, GFX_SUB, GFX_DRAW_EMITTER, &[strip])?;
-        pop_state(c);
-    }
-    if read_board_spark_fx(c, this, |s| s.render_spark_flash) != 0 {
-        let state = this.wrapping_add(SPARK_QUAD_STATE);
-        c.peek_span(state, 0x14, |c| push_state(c, state));
-        init_sprite_statics(c);
-        framed(c, 0x80, |c, buf| {
-            for i in 0..SPARK_QUAD_COUNT {
-                let size = rd32(c, this.wrapping_add(SPARK_SIZES + 4 * i));
-                wr32(c, buf, size);
-                wr32(c, buf.wrapping_add(4), size);
-                let quad = this.wrapping_add(SPARK_QUADS + 0x10 * i);
-                let gfx = gp_rd(c, GFX_SPRITE_OBJECT);
-                c.g[T0][0] = sx(GP_BASE.wrapping_add(TINT as u32));
-                c.g[T1][0] = sx(SCALE);
-                let origin = GP_BASE.wrapping_add(UV_ORIGIN as u32);
-                c.peek_at(&[quad], |c| {
-                    gvcall(c, gfx, GFX_SUB, GFX_DRAW_SPRITE, &[quad, buf, origin])
-                })?;
-            }
-            Ok(())
-        })?;
-        pop_state(c);
-    }
-    Ok(())
-}
-
 // --- Adapters. -----------------------------------------------------------------------------------
 
 /// Finish a function that made calls: put the caller's return address back (nothing if a callee
@@ -437,18 +265,6 @@ fn a_anim_fade_out_layer(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-fn a_spray_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spray_render(c, arg(c, 0));
-    done_void(c, ra, r);
-}
-
-fn a_board_spark_render(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = board_spark_render(c, arg(c, 0));
-    done_void(c, ra, r);
-}
-
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_03e8, a_query_reset_all, "WorldPainterQuery_ResetAll"),
@@ -475,15 +291,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_anim_fade_out_layer,
         "AnimController_FadeOutLayer",
     ),
-    (0x002e_24d0, a_spray_render, "cDynamicSprayFX_Render"),
-    (0x002d_b478, a_board_spark_render, "cBoardSparkFX_Render"),
 ];
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
+    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes: they answer only while it holds the magic.
@@ -491,28 +306,14 @@ mod tests {
     const MAGIC: u32 = 0x4e38_4503;
     const STACK: u32 = crate::difftest::SP;
 
-    /// Where the wrappers store `v0` and `f0`, and the records of the sprite calls (the cursor,
-    /// then `{t0, t1, size, size}` per call).
+    /// Where the wrappers store `v0` and `f0`.
     const RES: u32 = DATA + 0x7_0000;
-    const REC_N: u32 = DATA + 0x7_01f0;
-    const REC: u32 = DATA + 0x7_0200;
 
     /// Fixture areas (all within `DATA + 0x7_0000..0x8_0000`).
     const OBJ: u32 = DATA + 0x7_1000;
     const AUX: u32 = DATA + 0x7_1800;
     const LISTS: u32 = DATA + 0x7_2000;
     const TABLE: u32 = DATA + 0x7_3000;
-    const GFX: u32 = DATA + 0x7_4000;
-    const GFX2: u32 = DATA + 0x7_5200;
-    const VT: u32 = DATA + 0x7_6400;
-    const TOP: u32 = DATA + 0x7_6800;
-    const CONFIG: u32 = DATA + 0x7_6a00;
-    const WAKES: u32 = DATA + 0x7_8000;
-
-    /// The fakes at the virtual slots: `FAKE + 0x10 * i`.
-    const V_DRAW: u32 = 0;
-    const V_SPRITE: u32 = 1;
-    const V_COUNT: u32 = 2;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -531,38 +332,6 @@ mod tests {
         for (i, v) in a.iter().enumerate() {
             c.g[[A0, A1, A2, A3, T0, T1, T2, T3][i]][0] = sx(*v);
         }
-    }
-
-    /// A vtable slot at byte offset `off`: `{delta, fake index}`.
-    fn vt_slot(c: &mut Cpu, vt: u32, off: u32, delta: i16, idx: u32) {
-        c.bus.write16(vt + off, delta as u16);
-        c.bus.write32(vt + off + 4, fakes::FAKE + 0x10 * idx);
-    }
-
-    fn delta(r: &mut Rng) -> i16 {
-        (r.next_u32() % 8 * 4) as i16
-    }
-
-    /// The sprite call takes `t0`, `t1` and the two floats of its size buffer as well; they are
-    /// kept in `REC` where the RAM comparison sees them. The calls through the slots answer
-    /// their hashed `v0` (the same on both sides).
-    fn vmap(c: &mut Cpu, r: &[u64; 7]) -> Map {
-        let t = r[0] as u32;
-        if (fakes::FAKE..fakes::FAKE + 0x10 * V_COUNT).contains(&t) {
-            if (t - fakes::FAKE) / 0x10 == V_SPRITE {
-                let n = c.bus.read32(REC_N);
-                let at = REC + 0x10 * (n % 8);
-                let buf = r[3] as u32;
-                let (t0, t1) = (c.g[T0][0] as u32, c.g[T1][0] as u32);
-                let (s0, s1) = (c.bus.read32(buf), c.bus.read32(buf.wrapping_add(4)));
-                for (i, v) in [t0, t1, s0, s1].into_iter().enumerate() {
-                    c.bus.write32(at + 4 * i as u32, v);
-                }
-                c.bus.write32(REC_N, n + 1);
-            }
-            return Map::Keep;
-        }
-        fakes::kernel_map(c, r)
     }
 
     /// The real bodies of the register-level callees that are too heavy or too far from these
@@ -594,7 +363,6 @@ mod tests {
         fake_seq_clear s10 OVERRIDE_00314668 f_00314668__generated;
         fake_seq_fade_out_all s10 OVERRIDE_003146D0 f_003146d0__generated;
         fake_seq_remove_trigger s10 OVERRIDE_00314718 f_00314718__generated;
-        fake_emitter_render s12 OVERRIDE_00371688 f_00371688__generated;
     }
 
     /// A scrambled machine at `entry`, the fakes armed, the stack window zeroed, then `fix`.
@@ -617,7 +385,7 @@ mod tests {
                 }
                 fix(c, &mut r, seed);
             },
-            vmap,
+            fakes::kernel_map,
             &[],
         );
     }
@@ -806,87 +574,6 @@ mod tests {
                 fill(c, r, LISTS, 0x20);
                 args(c, &[OBJ, seed % 8]);
                 c.f[12] = r.edge_f32();
-            },
-        );
-    }
-
-    /// Disabled and enabled configuration; ten wakes whose emitter word is zero, one or random
-    /// and whose live count is negative, zero, one or larger; the wake table pointer is re-read.
-    #[test]
-    fn spray_render_boundary() {
-        run(
-            ssx3_ee::s09::f_002e24d0__generated,
-            a_spray_render,
-            0x002e_24d0,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x20);
-                fill(c, r, CONFIG, 0x400);
-                put32(c, OBJ, CONFIG);
-                put32(c, OBJ + 0x28, WAKES);
-                let enabled = if seed % 4 == 0 { 0 } else { r.next_u32() | 1 };
-                put32(c, CONFIG + 0xb18, enabled);
-                for i in 0..10 {
-                    let wake = WAKES + 0x210 * i;
-                    fill(c, r, wake, 0x80);
-                    let emitter = pick(r, &[0, 1, 0x1234, 0xffff_ffff]);
-                    put32(c, wake + 0x174, emitter);
-                    let live = pick(r, &[0xffff_fffd, 0, 1, 7, 0x8000_0000]);
-                    put32(c, wake + 0x1e0, live);
-                }
-                args(c, &[OBJ]);
-            },
-        );
-    }
-
-    /// The emitter step (live count at or below zero, positive), the trail (`+0x70`) and the
-    /// quads (`+0x74`) each off and on, the sprite statics unset, set or half set, the state
-    /// object and the sprite object the same or not; the pushed states, the sprite calls' `t0`,
-    /// `t1` and size buffers and the statics are compared as RAM, the calls' arguments as calls.
-    #[test]
-    fn board_spark_render_boundary() {
-        run(
-            ssx3_ee::s09::f_002db478__generated,
-            a_board_spark_render,
-            0x002d_b478,
-            &|c, r, seed| {
-                fill(c, r, OBJ, 0x40);
-                put32(c, OBJ + 0x20, WAKES);
-                let live = [0xffff_fffe, 0, 1, 5][seed as usize % 4];
-                put32(c, WAKES + 0x1e0, live);
-                let trail = (seed / 4) % 2;
-                let quads = (seed / 8) % 2;
-                put32(c, OBJ + 0x70, if trail == 0 { 0 } else { r.next_u32() | 1 });
-                put32(c, OBJ + 0x74, if quads == 0 { 0 } else { r.next_u32() | 1 });
-                for i in 0..3 {
-                    let size = pickf(r, &POOL);
-                    put32(c, OBJ + 0x60 + 4 * i, size);
-                }
-                let gfx2 = if seed % 3 == 0 { GFX } else { GFX2 };
-                for g in [GFX, GFX2] {
-                    fill(c, r, g, 0x440);
-                    put32(c, g + 0x10d8, VT);
-                    put32(c, g + 0xe84, TOP);
-                }
-                put32(c, GAME_GP.wrapping_sub(0x854), GFX);
-                put32(c, GAME_GP + 0x2a90, gfx2);
-                let d = delta(r);
-                vt_slot(c, VT, 0x290, d, V_DRAW);
-                let d = delta(r);
-                vt_slot(c, VT, 0x270, d, V_SPRITE);
-                fill(c, r, TOP, 0x20);
-                for off in [0x23e0u32, 0x23e4, 0x23f0, 0x23f4] {
-                    let v = pickf(r, &POOL);
-                    put32(c, GAME_GP + off, v);
-                }
-                for off in [0x23e8u32, 0x23f8, 0x23fc] {
-                    let flag = pick(r, &[0, 1, 7]);
-                    put32(c, GAME_GP + off, flag);
-                }
-                for i in 0..4 {
-                    let v = pickf(r, &POOL);
-                    put32(c, 0x004d_57a0 + 4 * i, v);
-                }
-                args(c, &[OBJ]);
             },
         );
     }
