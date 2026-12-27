@@ -26,6 +26,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{AnimFrame, with_frame, with_frame_matrix};
 use ssx3_game_base::world::{Resource, world_resource};
 
 type R<T> = Result<T, Unwound>;
@@ -120,13 +121,14 @@ const RAND_HALF_BITS: u32 = 0x3f00_0000;
 const RAND_NEG_ONE_BITS: u32 = 0xbf80_0000;
 
 /// `IntersectInfo` / `InstancesMan` fields and static tables/matrix.
+#[cfg(test)]
 const INFO_SOURCE: u32 = 0x40;
 #[cfg(test)]
 const INFO_VALS: u32 = 0x44;
 const INFO_TABLE: u32 = 0x84;
+#[cfg(test)]
 const INFO_MATRIX: u32 = 0x90;
 const INFO_CLEAR_UPPER: u32 = 0x44;
-const INFO_CLEAR_MID: u32 = 0x40;
 const INFO_BYTES: u32 = 0x40;
 const INFO_TABLE_CTOR: u32 = 0x0049_0af0;
 const INFO_TABLE_CTOR_2: u32 = 0x0049_0ad0;
@@ -532,18 +534,22 @@ pub fn mesh_anim_ctor_2(
 /// at `+0` and `+0x44` with `MEM_fill`, then the word between them at `+0x40`.
 pub fn intersect_info_clear(c: &mut Cpu, this_full: u64, a3_full: u64) -> R<()> {
     let this = this_full as u32;
-    call_full(
-        c,
-        MEM_FILL,
-        [this_full, 0, INFO_BYTES as u64, a3_full, 0, 0, 0, 0],
-    )?;
+    c.lend_span(this, INFO_BYTES, |c| {
+        call_full(
+            c,
+            MEM_FILL,
+            [this_full, 0, INFO_BYTES as u64, a3_full, 0, 0, 0, 0],
+        )
+    })?;
     let upper = sx(this.wrapping_add(INFO_CLEAR_UPPER));
-    call_full(
-        c,
-        MEM_FILL,
-        [upper, 0, INFO_BYTES as u64, a3_full, 0, 0, 0, 0],
-    )?;
-    wr32(c, this.wrapping_add(INFO_CLEAR_MID), 0);
+    c.lend_span(this.wrapping_add(INFO_CLEAR_UPPER), INFO_BYTES, |c| {
+        call_full(
+            c,
+            MEM_FILL,
+            [upper, 0, INFO_BYTES as u64, a3_full, 0, 0, 0, 0],
+        )
+    })?;
+    with_frame(c, this, |f| f.record = 0);
     Ok(())
 }
 
@@ -778,30 +784,36 @@ pub fn intersect_info_ctor(
 /// bytes from `self` through the object's virtual slot at `vt+8` (`a0 = obj + delta`,
 /// `a1 = self`, `a2 = 0x40`, `a3 = obj`).
 pub fn intersect_info_save_channels(c: &mut Cpu, self_full: u64, obj_full: u64) -> R<()> {
-    let _ = vcall4(
-        c,
-        obj_full,
-        0,
-        SAVE_SLOT,
-        self_full,
-        INFO_BYTES as u64,
-        obj_full,
-    )?;
+    let this = self_full as u32;
+    let _ = c.peek_span(this, INFO_BYTES, |c| {
+        vcall4(
+            c,
+            obj_full,
+            0,
+            SAVE_SLOT,
+            self_full,
+            INFO_BYTES as u64,
+            obj_full,
+        )
+    })?;
     Ok(())
 }
 
 /// `void IntersectInfo_LoadChannels(IntersectInfo* self, Obj** obj)` (0x351448): the load twin
 /// of [`intersect_info_save_channels`], using the slot at `vt+0x10`.
 pub fn intersect_info_load_channels(c: &mut Cpu, self_full: u64, obj_full: u64) -> R<()> {
-    let _ = vcall4(
-        c,
-        obj_full,
-        0,
-        LOAD_SLOT,
-        self_full,
-        INFO_BYTES as u64,
-        obj_full,
-    )?;
+    let this = self_full as u32;
+    let _ = c.lend_span(this, INFO_BYTES, |c| {
+        vcall4(
+            c,
+            obj_full,
+            0,
+            LOAD_SLOT,
+            self_full,
+            INFO_BYTES as u64,
+            obj_full,
+        )
+    })?;
     Ok(())
 }
 
@@ -834,11 +846,14 @@ pub fn intersect_info_ctor_2(
         rdq(c, DEFAULT_MATRIX.wrapping_add(0x20)),
         rdq(c, DEFAULT_MATRIX.wrapping_add(0x30)),
     ];
-    let dst = this.wrapping_add(INFO_MATRIX);
-    for (i, row) in rows.into_iter().enumerate() {
-        wrq(c, dst.wrapping_add(0x10 * i as u32), row);
-    }
-    wr32(c, this.wrapping_add(INFO_SOURCE), obj_full as u32);
+    with_frame_matrix(c, this, |m| {
+        for (i, row) in rows.into_iter().enumerate() {
+            for (j, lane) in row.into_iter().enumerate() {
+                m.matrix[4 * i + j] = f32::from_bits(lane.0);
+            }
+        }
+    });
+    with_frame(c, this, |f| f.record = obj_full as u32);
     c.f[12] = r.0;
     call_full(
         c,
@@ -876,6 +891,8 @@ pub fn intersect_info_ctor_3(
         INTERSECT_INFO_EVALUATE_CHANNELS,
         [self_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
+    // Adopt the frame after the last raw write.
+    c.object::<AnimFrame>(this);
     Ok(self_full)
 }
 

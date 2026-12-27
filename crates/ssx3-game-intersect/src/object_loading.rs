@@ -85,7 +85,9 @@ use ssx3_ee_rt::bus::RAM_SIZE;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{node_instance, read_anim_node, with_anim_node};
+use ssx3_game_base::obj_node::{
+    AnimFrame, FrameMatrix, node_instance, read_anim_node, with_anim_node,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -376,6 +378,10 @@ pub fn anim_object_alloc_node_info(c: &mut Cpu, this: u32) -> R<()> {
         let first = at(table, ARRAY_HEADER);
         let mut mesh = first;
         for _ in 0..meshes {
+            // The element's frame and matrix words are typed from here on (the vtable word at
+            // +0x84 stays guest); `Clear`, `ResetMatrix` and `SetSource` write them typed.
+            c.object::<AnimFrame>(mesh);
+            c.object::<FrameMatrix>(mesh);
             wr32(c, at(mesh, MESH_VTABLE), MESH_VTABLE_BASE);
             call64(c, INTERSECT_INFO_CLEAR, [sx(mesh), 0, 0, 0])?;
             wr32(c, at(mesh, MESH_VTABLE), MESH_VTABLE_ANIMATED);

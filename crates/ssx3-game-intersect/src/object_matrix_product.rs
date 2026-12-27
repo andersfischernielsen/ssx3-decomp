@@ -36,11 +36,13 @@ use crate::object_matrices::mat_mul_acc;
 use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{read_frame_matrix, with_frame_matrix};
 
 /// Four VU lanes (x, y, z, w).
 type V4 = [VuF32; 4];
 
-/// The matrix `dst` of the intersect info, from `self`.
+/// The matrix `dst` of the intersect info, from `self` (the typed `FrameMatrix`).
+#[cfg(test)]
 const DST_OFFSET: u32 = 0x90;
 
 /// A quadword (`lqc2`: the low four address bits are ignored).
@@ -52,13 +54,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-/// A quadword (`sqc2`: the low four address bits are ignored).
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
 }
 
 /// The four rows of the matrix at `mat`.
@@ -120,14 +115,21 @@ fn leave_vu0(c: &mut Cpu, m: &[V4; 4], dst: &[V4; 4], p: &Product) {
 
 /// `IntersectInfo_MulMatrix(this, m)`: the matrix at `this + 0x90` becomes `m * it`.
 pub fn intersect_info_mul_matrix(c: &mut Cpu, this: u32, m: u32) {
-    let dst = this.wrapping_add(DST_OFFSET);
     let m_rows = rows_at(c, m);
-    let dst_rows = rows_at(c, dst);
+    let dst_rows = read_frame_matrix(c, this, |f| rows_of(&f.matrix));
     let product = mul_matrix(m_rows, dst_rows);
-    for (j, row) in product.rows.iter().enumerate() {
-        wrq(c, dst.wrapping_add(0x10 * j as u32), *row);
-    }
+    let out = product.rows.map(|row| row.map(|l| f32::from_bits(l.0)));
+    with_frame_matrix(c, this, |f| {
+        for (j, row) in out.iter().enumerate() {
+            f.matrix[4 * j..4 * j + 4].copy_from_slice(row);
+        }
+    });
     leave_vu0(c, &m_rows, &dst_rows, &product);
+}
+
+/// The four rows of a typed matrix.
+fn rows_of(matrix: &[f32; 16]) -> [V4; 4] {
+    std::array::from_fn(|j| std::array::from_fn(|l| VuF32(matrix[4 * j + l].to_bits())))
 }
 
 fn a_intersect_info_mul_matrix(c: &mut Cpu) {
@@ -282,9 +284,10 @@ mod tests {
     }
 
     // Branches: 16 placements by `seed % 16` (`dst` is `this + 0x90`):
+    //   (`dst` is always aligned: the frame's typed matrix is read word by word)
     //   0 `m` 0x100 above `dst`, 1 `m` 0x100 below, 2 `m == dst`, 3..5 `m` 0x10, 0x20, 0x30
     //   above `dst` and 6..8 below (partial overlaps: rows are all read before any is stored),
-    //   9 `dst` unaligned, 10 `m` unaligned, 11 both unaligned, `m` a row above `dst`, 12 `m`
+    //   9 `m` unaligned far above, 10 `m` unaligned, 11 `m` unaligned a row above `dst`, 12 `m`
     //   unaligned inside `dst`'s first row (same quadword), 13 `self + 0x90` wraps the low word
     //   (`dst` at 0x50), 14 `m` the uncached mirror of `dst`, 15 wrapping `dst` with `m` a row
     //   above it. The words by `(seed / 16) % 3` (the first 32 seeds reach every placement and
@@ -322,9 +325,9 @@ mod tests {
                     2 => (d, d),
                     s @ 3..=5 => (d, d + 0x10 * (s - 2)),
                     s @ 6..=8 => (d, d - 0x10 * (s - 5)),
-                    9 => (d + k, d + 0x100),
+                    9 => (d, d + 0x110 + k),
                     10 => (d, d + 0x100 + k),
-                    11 => (d + k, d + 0x10 + k2),
+                    11 => (d, d + 0x10 + k2),
                     12 => (d, d + k),
                     13 => (LOW_DST, d + 0x100),
                     14 => (d, d | 0xa000_0000),

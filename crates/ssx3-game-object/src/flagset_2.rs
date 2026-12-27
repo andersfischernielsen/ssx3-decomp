@@ -217,19 +217,20 @@ pub fn anim_object_build_matrices(
         let parent = c.lw(bone.wrapping_add(BONE_PARENT));
         let dest = out.wrapping_add(index.wrapping_mul(MATRIX_BYTES));
 
-        let matrix_ptr = if animated == 0 {
-            c.lw(bone.wrapping_add(BONE_MATRIX)) as u32
+        let part = if animated == 0 {
+            let matrix_ptr = c.lw(bone.wrapping_add(BONE_MATRIX)) as u32;
+            rows_at(c, matrix_ptr)
         } else {
             let a1 = sx(counter);
             counter = counter.wrapping_add(1);
-            call_full(
+            let matrix_ptr = call_full(
                 c,
                 ANIM_OBJECT_GET_NODE_INTERSECT_MATRIX,
                 [self_arg, a1, 0, 0, 0, 0, 0, 0],
-            )? as u32
+            )? as u32;
+            // `&frame.matrix` of a typed mesh frame: its 0x40 bytes are read through a peek.
+            c.peek_span(matrix_ptr, MATRIX_BYTES, |c| rows_at(c, matrix_ptr))
         };
-
-        let part = rows_at(c, matrix_ptr);
         let local = [part[0], part[1], part[2], scale_translation(part[3], scale)];
         let base = if parent == NO_PARENT {
             rows_at(c, root)

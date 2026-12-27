@@ -32,6 +32,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{AnimFrame, FrameMatrix};
 use ssx3_game_base::world::{Resource, current_cache, instance_loaded, world_resource};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 
@@ -226,6 +227,9 @@ pub fn crowd_man3d_group_create_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
         let mut record = meshes;
         let mut remaining = sx((n_active as u32).wrapping_sub(1));
         loop {
+            // Adopt the fresh element's typed words before `_Clear`/`_ResetMatrix` write them.
+            c.object::<AnimFrame>(record);
+            c.object::<FrameMatrix>(record);
             wr32(c, record.wrapping_add(MESH_RECORD_VTABLE), MESH_VTABLE_A);
             call_full(
                 c,

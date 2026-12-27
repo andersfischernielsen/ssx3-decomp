@@ -41,6 +41,7 @@ use crate::railmodifier_3::{gs_pkt_finish, lend_cursor, with_frame};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{AnimFrame, FrameMatrix};
 
 type R<T> = Result<T, Unwound>;
 
@@ -131,6 +132,8 @@ pub fn intersect_info_ctor_5(c: &mut Cpu, this_full: u64) -> R<u64> {
         this.wrapping_add(ANIM_VTABLE_FIELD),
         ANIMFRAME_VTABLE as u64,
     );
+    c.object::<AnimFrame>(this);
+    c.object::<FrameMatrix>(this);
     call_full(c, INTERSECT_INFO_CLEAR, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(
         this.wrapping_add(ANIM_VTABLE_FIELD),
@@ -151,6 +154,7 @@ pub fn intersect_info_ctor_6(c: &mut Cpu, this_full: u64) -> R<u64> {
         this.wrapping_add(ANIM_VTABLE_FIELD),
         ANIMFRAME_VTABLE as u64,
     );
+    c.object::<AnimFrame>(this);
     call_full(c, INTERSECT_INFO_CLEAR, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     c.sw(
         this.wrapping_add(ANIM_VTABLE_FIELD),

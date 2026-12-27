@@ -42,7 +42,9 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{node_flags, node_instance, read_anim_node, with_anim_node};
+use ssx3_game_base::obj_node::{
+    node_flags, node_instance, read_anim_node, read_frame, with_anim_node,
+};
 use std::ops::Mul;
 
 type R<T> = Result<T, Unwound>;
@@ -117,10 +119,6 @@ const ENTRY_ACTIVE: u32 = 0x08;
 const ENTRY_STRIDE: u32 = 0x10;
 /// Size of one node info record: the k-th active node's info is at `nodes + k * 0xd0`.
 const NODE_INFO_STRIDE: u32 = 0xd0;
-/// Node info fields: the rotation angles in degrees (`y`, `z`; the old body also loaded and
-/// negated `+0x50`, which nothing reads).
-const NODE_AXIS_Y: u32 = 0x54;
-const NODE_AXIS_Z: u32 = 0x58;
 /// The guest globals: `gp - 0x2aa4` is `pi / 180` in `.lit4`; `gp + 0x2a74` the app manager
 /// whose `+0x10` is the rate word; `0x4ff120` is the zero vector the delta table starts from.
 const DEG_TO_RAD_BITS: u32 = 0x3c8e_fa36;
@@ -531,8 +529,9 @@ fn node_velocity(c: &mut Cpu, this: u32, entry: u32, i: u32, active_index: &mut 
             INTERSECT_INFO_EVAL_DERIVATIVE,
             [info, buf, buf.wrapping_add(0x10)],
         )?;
-        let ay = -rd_f32(c, info.wrapping_add(NODE_AXIS_Y));
-        let az = -rd_f32(c, info.wrapping_add(NODE_AXIS_Z));
+        let (ay, az) = read_frame(c, info, |f| (f.vals[4].to_bits(), f.vals[5].to_bits()));
+        let ay = -FpuF32(ay);
+        let az = -FpuF32(az);
         let app = rd32(c, (c.g[GP][0] as u32).wrapping_add(GP_APP));
         let rate = FpuF32::from_i32(rd32(c, app.wrapping_add(APP_RATE)) as i32);
         let scaled = speed * rate;

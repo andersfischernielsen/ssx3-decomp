@@ -35,7 +35,9 @@ use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{node_instance, read_anim_node, with_anim_object};
+use ssx3_game_base::obj_node::{
+    node_instance, read_anim_node, read_frame_matrix, with_anim_object,
+};
 use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::nash::{self, List};
 
@@ -129,7 +131,6 @@ const MODEL_PART_COUNT: u32 = 0x04;
 const MODEL_PARTS: u32 = 0x08;
 const PART_INFO: u32 = 0x08;
 const PART_STRIDE: u32 = 0x10;
-const SRC_MAT_OFFSET: u32 = 0x90;
 const SRC_BONE_STRIDE: u32 = 0xd0;
 
 /// `cAnimDeltaNode` fields.
@@ -224,14 +225,18 @@ fn vu_add_3_4_5(c: &mut Cpu, a_bits: u128, b_bits: u128) -> u128 {
     r.to_bits()
 }
 
-/// Four VU lanes loaded/stored by `lqc2`/`sqc2` for one matrix copy, publishing VF1..VF4.
-fn copy_matrix_quads(c: &mut Cpu, src: u32, dst: u32) {
-    let q = [
-        rdq(c, src),
-        rdq(c, src.wrapping_add(0x10)),
-        rdq(c, src.wrapping_add(0x20)),
-        rdq(c, src.wrapping_add(0x30)),
-    ];
+/// Four VU lanes loaded/stored by `lqc2`/`sqc2` for one matrix copy, publishing VF1..VF4. The
+/// source is the matrix of the mesh frame element at `frame`.
+fn copy_matrix_quads(c: &mut Cpu, frame: u32, dst: u32) {
+    let q = read_frame_matrix(c, frame, |m| {
+        let mut q = [0u128; 4];
+        for (i, quad) in q.iter_mut().enumerate() {
+            for l in 0..4 {
+                *quad |= (m.matrix[i * 4 + l].to_bits() as u128) << (32 * l);
+            }
+        }
+        q
+    });
     for (i, &v) in q.iter().enumerate() {
         vu0_scratch::set_vf(c, i + 1, 0b1111, Vec4::from_bits(v));
     }
@@ -806,7 +811,6 @@ pub fn anim_combo_snapshot_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
             let snap = c.lw(this_lo.wrapping_add(AC_SNAPSHOT));
             let src = sx((src_off as u32).wrapping_add(base));
             let dst = sx((v1 as u32).wrapping_add(snap as u32));
-            let src = sx((src as u32).wrapping_add(SRC_MAT_OFFSET));
             copy_matrix_quads(c, src as u32, dst as u32);
             src_off = sx((src_off as u32).wrapping_add(SRC_BONE_STRIDE));
             copied = sx((copied as u32).wrapping_add(1));

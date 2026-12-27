@@ -34,7 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::node_sort_index;
+use ssx3_game_base::obj_node::{node_sort_index, with_frame_matrix};
 use ssx3_game_intersect::mod_state::{ModifierBlock, tex_flip_of, uv_scroll_of};
 use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
@@ -125,7 +125,6 @@ const SPLINE_MODIFIER_V01_VTABLE: u32 = 0x0049_13f8;
 
 /// The identity matrix copied into every `IntersectInfo` (`D_004FF1A0`).
 const INTERSECT_IDENTITY: u32 = 0x004f_f1a0;
-const INTERSECT_MATRIX: u32 = 0x90;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -738,16 +737,14 @@ pub fn object_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 /// before any destination store. Returns the source pointer left in `v0`.
 pub fn intersect_info_reset_matrix(c: &mut Cpu, this_full: u64) -> u32 {
     let src = INTERSECT_IDENTITY;
-    let dst = (this_full as u32).wrapping_add(INTERSECT_MATRIX);
-    let quads = [
-        c.bus.read128(src),
-        c.bus.read128(src.wrapping_add(0x10)),
-        c.bus.read128(src.wrapping_add(0x20)),
-        c.bus.read128(src.wrapping_add(0x30)),
-    ];
-    for (i, quad) in quads.into_iter().enumerate() {
-        c.bus.write128(dst.wrapping_add(0x10 * i as u32), quad);
+    let mut matrix = [0f32; 16];
+    for (i, row) in matrix.chunks_exact_mut(4).enumerate() {
+        let quad = c.bus.read128(src.wrapping_add(0x10 * i as u32));
+        for (l, w) in row.iter_mut().enumerate() {
+            *w = f32::from_bits((quad >> (32 * l)) as u32);
+        }
     }
+    with_frame_matrix(c, this_full as u32, |f| f.matrix = matrix);
     src
 }
 
