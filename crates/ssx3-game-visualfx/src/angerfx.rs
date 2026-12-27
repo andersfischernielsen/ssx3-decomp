@@ -27,6 +27,7 @@
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::fx_buffers::AngerSlots;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -344,6 +345,8 @@ pub fn c_anger_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64> {
                 0,
             ],
         )?;
+        // The slots are typed state from their allocation on (before the reset).
+        c.object::<AngerSlots>(buffer as u32);
         with_anger_fx(c, this, |a| a.slots = buffer as u32);
         // The reset reads and writes the part's buffer word.
         c.lend_at(&[this], |c| {
