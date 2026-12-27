@@ -41,6 +41,7 @@ use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_particle_emitter};
 use ssx3_game_base::race::attached_emitter_fx::read_attached_fx;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
@@ -110,6 +111,9 @@ const FX_COLOUR: u32 = 0x90;
 const EMITTER_RECORD_STRIDE: u32 = 0x210;
 const EMITTER_DATA_STRIDE: u32 = 0xe8;
 const EMITTER_VTABLE_AT_REC: u32 = 0x1f8;
+/// The fixture's `SeedX0` word (`rec + 0x58`, `seed_x[0]` of the record's `ParticleEmitter`);
+/// production reads it typed.
+#[cfg(test)]
 const EMITTER_FLOAT_AT_REC: u32 = 0x58;
 const EMITTER_SLOT: u32 = 0x18;
 const EMITTER_SLOT_FN: u32 = 4;
@@ -778,9 +782,19 @@ pub fn dynamic_spray_fx_reset(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- cDynamicSprayFX_SetupEmitters (0x002df448). -----------------------------------------------
 
+/// The bytes of an emitter record `rec` and of the `this` a slot-3 method gets (`rec + delta`)
+/// lent to that register-level method, which may write them: the typed parts they hold are
+/// written back before the call and loaded again after it.
+fn lend_record<R>(c: &mut Cpu, rec: u32, this: u32, f: impl FnOnce(&mut Cpu) -> R) -> R {
+    let lo = rec.min(this);
+    let hi = rec.max(this).wrapping_add(EMITTER_RECORD_STRIDE);
+    c.lend_span(lo, hi.wrapping_sub(lo), f)
+}
+
 /// `void cDynamicSprayFX_SetupEmitters(SprayFX* self)` (0x002df448): call the slot-3 method of
-/// each of the ten emitter records in turn with `(record + delta, data + i*0xe8, record+0x58)`,
-/// re-reading the emitter/data bases after every call, then clear `self+0x60`.
+/// each of the ten emitter records in turn with `(record + delta, data + i*0xe8, SeedX0)`, the
+/// `SeedX0` of the record's particle emitter (`rec + 0x20 + 0x38`), re-reading the emitter/data
+/// bases after every call, then clear `self+0x60`.
 pub fn c_dynamic_spray_fx_setup_emitters(c: &mut Cpu, this: u32) -> R<()> {
     let mut counter: i32 = 9;
     let mut rec_off: u32 = 0;
@@ -792,14 +806,17 @@ pub fn c_dynamic_spray_fx_setup_emitters(c: &mut Cpu, this: u32) -> R<()> {
         let rec = rec_off.wrapping_add(base);
         let vt = c.lw(rec.wrapping_add(EMITTER_VTABLE_AT_REC)) as u32;
         let a1 = sx(data.wrapping_add(data_off));
-        let f12 = c.lw(rec.wrapping_add(EMITTER_FLOAT_AT_REC)) as u32;
+        let seed_x0 =
+            read_particle_emitter(c, rec.wrapping_add(PARTICLE_IN_DYNAMIC), |p| p.seed_x[0]);
         data_off = data_off.wrapping_add(EMITTER_DATA_STRIDE);
         let delta = c.lh(vt.wrapping_add(EMITTER_SLOT)) as u32;
         rec_off = rec_off.wrapping_add(EMITTER_RECORD_STRIDE);
         let func = c.lw(vt.wrapping_add(EMITTER_SLOT + EMITTER_SLOT_FN)) as u32;
-        let a0 = sx(rec.wrapping_add(delta));
-        c.f[12] = f12;
-        call_full(c, func, [a0, a1, 0, 0, 0, 0, 0, 0])?;
+        let this_rec = rec.wrapping_add(delta);
+        c.f[12] = seed_x0;
+        lend_record(c, rec, this_rec, |c| {
+            call_full(c, func, [sx(this_rec), a1, 0, 0, 0, 0, 0, 0])
+        })?;
         if counter >= 0 {
             base = read_dynamic_spray_fx(c, this, |s| s.emitters);
             if event_due(c) {

@@ -20,6 +20,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::read_dyn_emitter;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_board_spark_fx, read_dynamic_spray_fx};
 
@@ -82,26 +83,25 @@ const STATE_SIZE: u32 = 0x14;
 const GFX_DRAW_SPRITE: u32 = 78;
 const GFX_DRAW_EMITTER: u32 = 82;
 
-/// An emitter of the effects: the live particle count (`+0x1e0`), and for the dynamic spray's
-/// ten wakes the emitter pointer (`+0x174`), ten wakes of 0x210 bytes from `spray->wakes`.
-const EMITTER_LIVE: u32 = 0x1e0;
-const WAKE_EMITTER: u32 = 0x174;
+/// The wakes of the dynamic spray: ten `DynEmitter` elements of 0x210 bytes from `spray->emitters`.
+/// Each one's `enabled` word (`+0x174`) and live particle count (`enabled_count`, `+0x1e0`) decide
+/// whether it renders.
 const WAKE_SIZE: u32 = 0x210;
 const WAKE_COUNT: u32 = 10;
 
 /// `void cDynamicSprayFX_Render(cDynamicSprayFX* this)` (0x2e24d0): when the configuration is
-/// enabled, render (`mEmitter_Render(emitter, 7)`) each of the ten wakes that has an emitter and
+/// enabled, render (`mEmitter_Render(emitter, 7)`) each of the ten wakes that is enabled and has
 /// live particles.
 pub fn spray_render(c: &mut Cpu, this: u32) -> R<()> {
     let config = rd32(c, this);
     if read_rider(c, config, |r| r.is_on_screen) == 0 {
         return Ok(());
     }
+    let emitters = read_dynamic_spray_fx(c, this, |s| s.emitters);
     for i in 0..WAKE_COUNT {
-        let wake = read_dynamic_spray_fx(c, this, |s| s.emitters).wrapping_add(i * WAKE_SIZE);
-        if rd32(c, wake.wrapping_add(WAKE_EMITTER)) != 0
-            && (rd32(c, wake.wrapping_add(EMITTER_LIVE)) as i32) > 0
-        {
+        let wake = emitters.wrapping_add(i * WAKE_SIZE);
+        let (enabled, live) = read_dyn_emitter(c, wake, |e| (e.enabled, e.enabled_count));
+        if enabled != 0 && live > 0 {
             gcall(c, EMITTER_RENDER, [wake, 7])?;
         }
     }
@@ -171,7 +171,7 @@ fn init_sprite_statics(c: &mut Cpu) {
 /// tint in `t0` and the scale vector in `t1`) when `+0x74` is set.
 pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
     let emitter = read_board_spark_fx(c, this, |s| s.emitter);
-    if (rd32(c, emitter.wrapping_add(EMITTER_LIVE)) as i32) > 0 {
+    if read_dyn_emitter(c, emitter, |e| e.enabled_count) > 0 {
         gcall(c, EMITTER_RENDER, [emitter, 7])?;
     }
     if read_board_spark_fx(c, this, |s| s.render_sparks) != 0 {
@@ -193,11 +193,18 @@ pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
                 wr32(c, buf.wrapping_add(4), size);
                 let quad = this.wrapping_add(SPARK_QUADS + 0x10 * i);
                 let gfx = gp_rd(c, GFX_SPRITE_OBJECT);
-                c.g[T0][0] = sx(GP_BASE.wrapping_add(TINT as u32));
-                c.g[T1][0] = sx(SCALE);
                 let origin = GP_BASE.wrapping_add(UV_ORIGIN as u32);
+                let tint = GP_BASE.wrapping_add(TINT as u32);
+                // `a1..a3` take the quad, the size buffer and the origin; `t0`/`t1` the tint and
+                // the scale vector.
                 c.peek_at(&[quad], |c| {
-                    gvcall(c, gfx, GFX_SUB, GFX_DRAW_SPRITE, &[quad, buf, origin])
+                    gvcall(
+                        c,
+                        gfx,
+                        GFX_SUB,
+                        GFX_DRAW_SPRITE,
+                        &[quad, buf, origin, tint, SCALE],
+                    )
                 })?;
             }
             Ok(())

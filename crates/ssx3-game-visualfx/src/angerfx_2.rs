@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneMatrix, MODEL_SKEL, skel_matrix};
+use ssx3_game_base::emitter::{SPRAY_STRIDE, read_dyn_emitter};
 use ssx3_game_base::race::rider_handler::{
     read_anger_fx, read_board_trail_fx, read_cheat_fx, read_dynamic_spray_fx,
     read_player_indicator_fx, with_cheat_fx, with_dynamic_spray_fx, with_player_indicator_fx,
@@ -990,17 +991,17 @@ const SPRAY_BURST: u32 = 0x002e_23e0;
 /// The spray part's size: the span lent to the register-level callees.
 const SPRAY_LEN: u32 = 0x130;
 const SPRAY_ENABLES: u32 = 0x002e_2550;
-/// The emitters and the word of the spray's config (`*(fx + 0x28)`) that enables each, in the
-/// order they run.
+/// The emitters of the spray (the element of `*(fx + 0x28)` whose `m_enabled` enables each) and
+/// the update that runs it, in the order they run.
 const SPRAY_EMITTERS: [(u32, u32); 8] = [
-    (0x384, 0x002e_02b8),
-    (0x7a4, 0x002d_fe88),
-    (0x174, 0x002e_0ee8),
-    (0x9b4, 0x002e_1120),
-    (0xbc4, 0x002e_1598),
-    (0xfe4, 0x002e_1a80),
-    (0x1404, 0x002e_2260),
-    (0x11f4, 0x002e_1f70),
+    (1, 0x002e_02b8),
+    (3, 0x002d_fe88),
+    (0, 0x002e_0ee8),
+    (4, 0x002e_1120),
+    (5, 0x002e_1598),
+    (7, 0x002e_1a80),
+    (9, 0x002e_2260),
+    (8, 0x002e_1f70),
 ];
 /// The snow colours under the board (0xf0 bytes per surface; the colour is words 1 to 3).
 const SPRAY_COLOURS: u32 = 0x0050_0000 - 0x5c68;
@@ -1142,9 +1143,10 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     colour[3] = FpuF32::ONE.to_f32();
     with_dynamic_spray_fx(c, this, |x| x.colour = colour);
 
-    for (enable, emitter) in SPRAY_EMITTERS {
+    for (element, emitter) in SPRAY_EMITTERS {
         let config = read_dynamic_spray_fx(c, this, |x| x.emitters);
-        if rd32(c, config.wrapping_add(enable)) != 0 {
+        let at = config.wrapping_add(element * SPRAY_STRIDE);
+        if read_dyn_emitter(c, at, |e| e.enabled) != 0 {
             c.lend_span(this, SPRAY_LEN, |c| gcall(c, emitter, [this]))?;
         }
     }
@@ -2228,8 +2230,12 @@ mod tests {
                 fill(c, r, OBJ, 0x4c);
                 put32(c, OBJ, RIDER);
                 put32(c, OBJ + 0x28, CONFIG);
-                for (flag, _) in SPRAY_EMITTERS {
-                    put32(c, CONFIG + flag, pick(r, &[0, 0, 1]));
+                for (element, _) in SPRAY_EMITTERS {
+                    put32(
+                        c,
+                        CONFIG + 0x174 + element * SPRAY_STRIDE,
+                        pick(r, &[0, 0, 1]),
+                    );
                 }
                 put32(c, OBJ + 0x60, pick(r, &[0, 1]));
                 put32(c, OBJ + 0x80, pick(r, &[0, 5]));
