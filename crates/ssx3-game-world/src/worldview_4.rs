@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::section_cache::{FILE_SECTION_SIZE, Streamer};
+use ssx3_game_base::world_tables::ChunkResolve;
 
 type R<T> = Result<T, Unwound>;
 
@@ -86,7 +87,6 @@ const RELOC_RECORD_FC: u32 = 0x0c;
 const RELOC_RECORD_F10: u32 = 0x10;
 
 const RESOLVER_VTABLE: u32 = 0x08;
-const RESOLVER_STATE: u32 = 0x04;
 const RESOLVER_STATE_LAST: u32 = 0x08;
 const RESOLVER_STATE_FC: u32 = 0x0c;
 const RESOLVER_STATE_BASE: u32 = 0x0050_8f50;
@@ -591,11 +591,12 @@ pub fn c_ps2_chunk_resolve_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let guard = c.lw(gp.wrapping_add(GP_RESOLVER_STATE_INIT));
+    // The resolver is constructed here: adopt it (its v-table word at `+8` stays guest memory).
+    c.object::<ChunkResolve>(this).world = 0;
     c.sw(
         this.wrapping_add(RESOLVER_VTABLE),
         RESOLVER_VTABLE_CHUNK as u64,
     );
-    c.sw(this, 0);
     if guard == 0 {
         c.sw(
             RESOLVER_STATE_BASE.wrapping_add(RESOLVER_STATE_LAST),
@@ -604,7 +605,7 @@ pub fn c_ps2_chunk_resolve_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
         c.sw(gp.wrapping_add(GP_RESOLVER_STATE_INIT), 1);
     }
     let state = RESOLVER_STATE_BASE;
-    c.sw(this.wrapping_add(RESOLVER_STATE), state as u64);
+    c.object::<ChunkResolve>(this).state = state;
     let _ = gcall(c, EA_MEM_SET, [state, 0, RESOLVER_STATE_SIZE])?;
     c.sw(state.wrapping_add(RESOLVER_STATE_LAST), u32::MAX as u64);
     c.sw(state.wrapping_add(RESOLVER_STATE_FC), u32::MAX as u64);

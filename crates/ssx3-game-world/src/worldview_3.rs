@@ -30,6 +30,7 @@ mod native {
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_game_base::race::GameModule;
     use ssx3_game_base::world::{current_world, world_painter_man};
+    use ssx3_game_base::world_tables::read_resolver;
     use ssx3_game_intersect::nash::{self, List};
 
     type R<T> = Result<T, Unwound>;
@@ -56,8 +57,8 @@ mod native {
 
     /// `cPS2ChunkResolve` fields.
     const SELF_VT: u32 = 0x8;
-    const SELF_HASH: u32 = 0xc;
-    const SELF_BASE: u32 = 0x10;
+    /// The bytes of a `cPS2ChunkResolve`.
+    const RESOLVER_BYTES: u32 = 0x14;
 
     /// Item fields.
     const ITEM_KIND: u32 = 0x8;
@@ -101,7 +102,7 @@ mod native {
     /// Take `data` out of the spatial hash, with its box at `data + off`.
     fn remove_item(c: &mut Cpu, self_full: u64, data: u64, off: u32, list: List) -> R<()> {
         let (min, max) = read_box(c, data as u32, off);
-        let hash = c.lw((self_full as u32).wrapping_add(SELF_HASH)) as u32;
+        let hash = read_resolver(c, self_full as u32, |r| r.count);
         nash::remove(c, hash, list, data, min, max)
     }
 
@@ -113,7 +114,9 @@ mod native {
         let delta = c.lh(vt_lo.wrapping_add(VT_SLOT6_DELTA));
         let target = c.lw(vt_lo.wrapping_add(VT_SLOT6_FN)) as u32;
         let this = addu(self_full, delta);
-        call_full(c, target, [this, data_full, 0, 0, 0, 0, 0, 0])
+        c.lend_span(self_full as u32, RESOLVER_BYTES, |c| {
+            call_full(c, target, [this, data_full, 0, 0, 0, 0, 0, 0])
+        })
     }
 
     /// The mission manager's vtable slot 50 (`mgr+0x10d8` vtable, slot at `+0x190/+0x194`).
@@ -203,9 +206,9 @@ mod native {
                 10 => {
                     let manager = c.lw((c.g[GP][0] as u32).wrapping_add(GP_MISSION_MAN));
                     let shifted = sx((param_full as u32) >> 8);
-                    let base = c.lw((self_full as u32).wrapping_add(SELF_BASE));
+                    let base = read_resolver(c, self_full as u32, |r| r.section_count);
                     let vt = c.lw((manager as u32).wrapping_add(MISSION_VTABLE));
-                    let arg = sx((shifted as u32).wrapping_add(base as u32));
+                    let arg = sx((shifted as u32).wrapping_add(base));
                     call_mission(c, manager, vt, arg)?;
                     Ok(data_full)
                 }

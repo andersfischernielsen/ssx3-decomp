@@ -31,6 +31,7 @@ use ssx3_game_base::section_cache::{
     section_state_address, streamer_mut, with_section_state,
 };
 use ssx3_game_base::world::{Resource, current_world, world_cache, world_resource};
+use ssx3_game_base::world_tables::{read_resolver, with_resolver};
 
 type R<T> = Result<T, Unwound>;
 
@@ -73,8 +74,8 @@ const GP_CLAMP_5000: u32 = 0x23b8; // gp - 0x23b8
 
 // Resolver / chunk descriptor layouts.
 const RESOLVER_VTABLE: u32 = 0x08;
-const RESOLVER_COUNT: u32 = 0x0c;
-const RESOLVER_SECTION_COUNT: u32 = 0x10;
+/// The bytes of a `cPS2ChunkResolve`.
+const RESOLVER_BYTES: u32 = 0x14;
 const CHUNK_DESC_COUNT: u32 = 0x04;
 const CHUNK_DESC_ENTRIES: u32 = 0x08;
 const ENTRY_STRIDE: u32 = 0x10;
@@ -113,7 +114,12 @@ const OBJ_CLEAR_44: u32 = 0x44;
 const OBJ_LIGHT_FLAG: u32 = 0x100;
 
 // Init world fields.
+#[cfg(test)]
 const INIT_WORLD: u32 = 0x00;
+#[cfg(test)]
+const RESOLVER_COUNT: u32 = 0x0c;
+#[cfg(test)]
+const RESOLVER_SECTION_COUNT: u32 = 0x10;
 const WORLD_SECTION_COUNT: u32 = 0x2a;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -467,7 +473,9 @@ pub fn c_ps2_chunk_resolve_base_v05(c: &mut Cpu, this: u32, chunk: u64) -> R<u32
     let delta = c.lh(vt.wrapping_add(0x30));
     let target = rd32(c, vt.wrapping_add(0x34));
     let a0 = sx(this.wrapping_add(delta as u32));
-    let _ = call_full_ret(c, target, 0x003a_a428, [a0, chunk, resolver, 0, 0, 0, 0, 0])?;
+    let _ = c.lend_span(this, RESOLVER_BYTES, |c| {
+        call_full_ret(c, target, 0x003a_a428, [a0, chunk, resolver, 0, 0, 0, 0, 0])
+    })?;
     Ok(1)
 }
 
@@ -490,7 +498,9 @@ pub fn c_ps2_chunk_resolve_v06(c: &mut Cpu, this: u32, chunk: u64) -> R<u32> {
                 let delta = c.lh(vt.wrapping_add(0x38));
                 let target = rd32(c, vt.wrapping_add(0x3c));
                 let a0 = sx(this.wrapping_add(delta as u32));
-                let _ = call_full_ret(c, target, 0x003aa4a8, [a0, ptr, chunk, 0, 0, 0, 0, 0])?;
+                let _ = c.lend_span(this, RESOLVER_BYTES, |c| {
+                    call_full_ret(c, target, 0x003aa4a8, [a0, ptr, chunk, 0, 0, 0, 0, 0])
+                })?;
             }
             let fc = c.lw(e.wrapping_add(ENTRY_FC));
             let newc = sx((fc as u32).wrapping_add(chunk_lo));
@@ -507,7 +517,9 @@ pub fn c_ps2_chunk_resolve_v06(c: &mut Cpu, this: u32, chunk: u64) -> R<u32> {
                 let delta = c.lh(vt.wrapping_add(0x58));
                 let target = rd32(c, vt.wrapping_add(0x5c));
                 let a0 = sx(this.wrapping_add(delta as u32));
-                let _ = call_full_ret(c, target, 0x003aa4e8, [a0, ptr, chunk, 0, 0, 0, 0, 0])?;
+                let _ = c.lend_span(this, RESOLVER_BYTES, |c| {
+                    call_full_ret(c, target, 0x003aa4e8, [a0, ptr, chunk, 0, 0, 0, 0, 0])
+                })?;
             }
             remaining -= 1;
             let more = remaining != 0;
@@ -554,7 +566,9 @@ pub(crate) fn chunk_resolve(
         let delta = c.lh(vt.wrapping_add(slot));
         let target = rd32(c, vt.wrapping_add(slot + 4));
         let a0 = sx(this.wrapping_add(delta as u32));
-        let _ = call_full_ret(c, target, entry_addr + 0x70, [a0, ptr, base, 0, 0, 0, 0, 0])?;
+        let _ = c.lend_span(this, RESOLVER_BYTES, |c| {
+            call_full_ret(c, target, entry_addr + 0x70, [a0, ptr, base, 0, 0, 0, 0, 0])
+        })?;
         let count_now = c.lw(chunk.wrapping_add(RELOC_CHUNK_COUNT)) as i64;
         let more = (sx(idx) as i64) < count_now;
         if !more {
@@ -585,7 +599,9 @@ pub fn ps2_chunk_resolve_v14(c: &mut Cpu, this: u32, chunk: u64) -> R<u32> {
     let delta = c.lh(vt.wrapping_add(0x78));
     let target = rd32(c, vt.wrapping_add(0x7c));
     let a0 = sx(this.wrapping_add(delta as u32));
-    let _ = call_full_ret(c, target, 0x003aa5f4, [a0, chunk, owner, 0, 0, 0, 0, 0])?;
+    let _ = c.lend_span(this, RESOLVER_BYTES, |c| {
+        call_full_ret(c, target, 0x003aa5f4, [a0, chunk, owner, 0, 0, 0, 0, 0])
+    })?;
     Ok(1)
 }
 
@@ -608,7 +624,9 @@ pub fn c_ps2_chunk_resolve_v15(c: &mut Cpu, this: u32, chunk: u64) -> R<u32> {
                 let delta = c.lh(vt.wrapping_add(0x80));
                 let target = rd32(c, vt.wrapping_add(0x84));
                 let a0 = sx(this.wrapping_add(delta as u32));
-                let _ = call_full_ret(c, target, 0x003aa674, [a0, ptr, 0, 0, 0, 0, 0, 0])?;
+                let _ = c.lend_span(this, RESOLVER_BYTES, |c| {
+                    call_full_ret(c, target, 0x003aa674, [a0, ptr, 0, 0, 0, 0, 0, 0])
+                })?;
             }
             let fc = c.lw(e.wrapping_add(ENTRY_FC));
             let newc = sx((fc as u32).wrapping_add(chunk_lo));
@@ -625,7 +643,9 @@ pub fn c_ps2_chunk_resolve_v15(c: &mut Cpu, this: u32, chunk: u64) -> R<u32> {
                 let delta = c.lh(vt.wrapping_add(0x58));
                 let target = rd32(c, vt.wrapping_add(0x5c));
                 let a0 = sx(this.wrapping_add(delta as u32));
-                let _ = call_full_ret(c, target, 0x003aa6b4, [a0, ptr, 0, 0, 0, 0, 0, 0])?;
+                let _ = c.lend_span(this, RESOLVER_BYTES, |c| {
+                    call_full_ret(c, target, 0x003aa6b4, [a0, ptr, 0, 0, 0, 0, 0, 0])
+                })?;
             }
             remaining -= 1;
             let more = remaining != 0;
@@ -657,7 +677,7 @@ pub fn cps2_chunk_resolve_v16(c: &mut Cpu, node: u32) -> u32 {
 /// `node+0x64` through the section table at `*(*(*self)+8)` and each section's `+0x24` array,
 /// store the result and clear `node+0x84`.
 pub fn cps2_chunk_resolve_v17(c: &mut Cpu, this: u32, node: u32) -> u32 {
-    let world = rd32(c, this);
+    let world = read_resolver(c, this, |r| r.world);
     let handle = rd32(c, node.wrapping_add(NODE_RESOLVE_HASH));
     let result = world_resource(c, world, Resource::Kind4, handle);
     wr32(c, node.wrapping_add(NODE_RESOLVE_HASH), result);
@@ -696,7 +716,7 @@ pub fn cps2_chunk_resolve_v10(c: &mut Cpu, this: u32, n: i64, data: u32) -> u32 
         let mut j: u32 = 0;
         if count0 > 0 {
             loop {
-                let world = rd32(c, this);
+                let world = read_resolver(c, this, |r| r.world);
                 let handle = rd32(c, hp);
                 let result = world_resource(c, world, Resource::Material, handle);
                 wr32(c, hp, result);
@@ -745,7 +765,7 @@ pub fn cps2_chunk_resolve_v12(c: &mut Cpu, node: u32, v: u32) -> u32 {
 /// `node+0x8c`/`+0x94` from the resolved structure at `+0xc` (reading address `0xc` when the
 /// section is missing).
 pub fn cps2_chunk_resolve_base_v13(c: &mut Cpu, this: u32, node: u32) -> u32 {
-    let world = rd32(c, this);
+    let world = read_resolver(c, this, |r| r.world);
     let handle = rd32(c, node.wrapping_add(NODE_RESOLVE_ID));
     let resolved = world_resource(c, world, Resource::Model, handle);
     wr32(c, node.wrapping_add(NODE_RESOLVE_ID), resolved);
@@ -930,12 +950,14 @@ pub fn c_ps2_chunk_resolve_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<u64> {
 /// `gp+0x16c8`, the chunk count and the world's section count. Leaves `*(world)` in `v0`.
 pub fn cps2_chunk_resolve_init(c: &mut Cpu, this: u32, n: u32) -> u32 {
     let world = current_world(c);
-    wr32(c, this.wrapping_add(RESOLVER_COUNT), n);
-    wr32(c, this.wrapping_add(INIT_WORLD), world);
+    with_resolver(c, this, |r| {
+        r.count = n;
+        r.world = world;
+    });
     let v0 = world_cache(c, world);
     let file = c.read_object::<SectionCache, _>(v0, |s| s.file);
     let section_count = c.lh(file.wrapping_add(WORLD_SECTION_COUNT)) as u32;
-    wr32(c, this.wrapping_add(RESOLVER_SECTION_COUNT), section_count);
+    with_resolver(c, this, |r| r.section_count = section_count);
     v0
 }
 
