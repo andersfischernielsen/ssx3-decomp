@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::{Input, read_input};
+use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
 use ssx3_game_base::race::{Ai, GameModule};
 
@@ -187,6 +188,7 @@ const PAD_VALUE: u32 = 0x4;
 
 // The process list: a node's object (`+0x18`, the id at `+0x78` of it), its vtable (`+0xc`, the
 // save at slot 12). The stream's `Write` is slot 1 of the vtable at `+0x0`.
+#[cfg(test)]
 const NODE_OBJECT: u32 = 0x18;
 const OBJECT_ID: u32 = 0x78;
 const NODE_VTABLE: u32 = 0xc;
@@ -704,7 +706,7 @@ pub fn world_state_write_dead_objects(c: &mut Cpu, _this: u32, s: u32) -> R<()> 
         if (count as i32) > 0 {
             let mut node = gcall(c, PROCESS_LIST_FIRST, [PROCESS_MANAGER, DEAD_LIST])?;
             while node != 0 {
-                let object = rd32(c, node + NODE_OBJECT);
+                let object = node_instance(c, node);
                 let id = rd32(c, object + OBJECT_ID);
                 wr32(c, buf + 0x10, id);
                 gvcall(c, s, 0, VT_STREAM_WRITE, &[buf + 0x10, 4])?;

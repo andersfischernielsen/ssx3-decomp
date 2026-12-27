@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::tick;
 use ssx3_game_base::world::find_instance;
@@ -105,7 +106,8 @@ const R_INSTANT_CAMERA: u32 = 0x634;
 /// An object (`+0x78`: its id, `+0x8`: its type).
 const OBJ_ID: u32 = 0x78;
 const OBJ_TYPE: u32 = 0x8;
-/// A node reference (`+0x18`: the object it points at).
+/// A node reference (`+0x18`: the object it points at), only the test fixture writes it raw.
+#[cfg(test)]
 const NODE_OBJECT: u32 = 0x18;
 
 /// `Replay_Init`: the streams' size (`0x14000`), the number of streams, and the state they start in.
@@ -258,7 +260,7 @@ pub fn replay_stream_write_object_ref(c: &mut Cpu, out: u32, obj: u32) -> R<()> 
 pub fn replay_stream_write_node_ref(c: &mut Cpu, out: u32, node: u32) -> R<()> {
     framed(c, 0x20, |c, rec| {
         wr32(c, rec, 0xffff_ffff);
-        let obj = rd32(c, node + NODE_OBJECT);
+        let obj = node_instance(c, node);
         if obj == 0 {
             c.sh(rec + 4, 0);
         } else {
