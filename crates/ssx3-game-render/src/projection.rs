@@ -10,7 +10,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 
 /// Advance the 23-bit random state carried in the seed's mantissa. The next
 /// sample lies in `[1, 2)`, independent of the previous R.
-fn vu0_rand_next(seed: FpuF32) -> FpuF32 {
+pub fn vu0_rand_next(seed: FpuF32) -> FpuF32 {
     let feedback = ((seed.0 >> 4) ^ (seed.0 >> 22)) & 1;
     let mantissa = ((seed.0 << 1) | feedback) & 0x007f_ffff;
     FpuF32(0x3f80_0000 | mantissa)

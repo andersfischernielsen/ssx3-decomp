@@ -35,6 +35,7 @@ macro_rules! test_ports {
         }
     };
 }
+pub mod emitter;
 pub mod events;
 pub mod fog;
 pub mod font;
