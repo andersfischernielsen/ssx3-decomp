@@ -358,6 +358,13 @@ pub fn speech_get_language_from_suffix(c: &mut Cpu, name: u32) -> R<u32> {
     Ok(0)
 }
 
+/// A word of the message at `msg`: a timer record (`monitor_instance[i]`) of the audio system,
+/// handed to its callback by address.
+fn msg_word(c: &mut Cpu, msg: u32, offset: u32) -> u32 {
+    let at = msg.wrapping_add(offset);
+    c.peek_at(&[at], |c| rd32(c, at))
+}
+
 // --- SpeechSystem_StreamWaitCallback (0x2b1348). ----------------------------------------------
 
 /// `int SpeechSystem_StreamWaitCallback(SpeechSystem* self, SndMsg* msg)` (0x2b1348): if the
@@ -366,7 +373,7 @@ pub fn speech_get_language_from_suffix(c: &mut Cpu, name: u32) -> R<u32> {
 /// start callback; the first state always runs the start callback and a different request
 /// returns 0.
 pub fn speech_system_stream_wait_callback(c: &mut Cpu, self_: u32, msg: u32) -> R<u32> {
-    let entry = rd32(c, msg.wrapping_add(STREAM_MSG_ENTRY));
+    let entry = msg_word(c, msg, STREAM_MSG_ENTRY);
     let array = rd32(c, self_);
     let index = rd32(c, entry.wrapping_add(STREAM_ENTRY_STREAM));
     let state = gcall(c, STREAM_ARRAY_GET_STATE, [array, index])?;
@@ -382,7 +389,7 @@ pub fn speech_system_stream_wait_callback(c: &mut Cpu, self_: u32, msg: u32) -> 
         let instance = gcall(c, STREAM_GET_INSTANCE_SLOT, [speech, slot])?;
         let array = rd32(c, self_);
         let current = gcall(c, STREAM_ARRAY_CURRENT, [array, instance])?;
-        if current != rd32(c, msg.wrapping_add(STREAM_MSG_REQUEST)) {
+        if current != msg_word(c, msg, STREAM_MSG_REQUEST) {
             return Ok(0);
         }
         return gcall(c, STREAM_START_CALLBACK, [self_, msg]);
@@ -396,8 +403,8 @@ pub fn speech_system_stream_wait_callback(c: &mut Cpu, self_: u32, msg: u32) -> 
     let base = rd32(c, stream_sys);
     let monitor = base.wrapping_add(STREAM_MONITOR_OFFSET);
     let desc = load_u64_at(c, STREAM_DESC_WAIT);
-    let request = rd32(c, msg.wrapping_add(STREAM_MSG_REQUEST));
-    let timer_id = rd32(c, msg.wrapping_add(STREAM_MSG_SLOT));
+    let request = msg_word(c, msg, STREAM_MSG_REQUEST);
+    let timer_id = msg_word(c, msg, STREAM_MSG_SLOT);
     let _ = gcall_words(
         c,
         BANK_MONITOR_ADD_TIMER,
@@ -586,23 +593,23 @@ pub fn speech_system_clear_prebuffer(c: &mut Cpu, self_: u32, stream: u32) -> R<
 /// for a scale pointer and store it on the entry, then clear the prebuffer and return its
 /// result.
 pub fn speech_system_stream_start_callback(c: &mut Cpu, self_: u32, msg: u32) -> R<u32> {
-    let entry = rd32(c, msg.wrapping_add(STREAM_MSG_ENTRY));
+    let entry = msg_word(c, msg, STREAM_MSG_ENTRY);
     let speech = rd32(c, (c.g[GP][0] as u32).wrapping_add(STREAM_GP_SND));
     let stream_slot = rd32(c, entry.wrapping_add(STREAM_ENTRY_SLOT));
     let instance = gcall(c, STREAM_GET_INSTANCE_SLOT, [speech, stream_slot])?;
     let array = rd32(c, self_);
     let current = gcall(c, STREAM_ARRAY_CURRENT, [array, instance])?;
-    let request = rd32(c, msg.wrapping_add(STREAM_MSG_REQUEST));
-    let slot = rd32(c, msg.wrapping_add(STREAM_MSG_SLOT));
+    let request = msg_word(c, msg, STREAM_MSG_REQUEST);
+    let slot = msg_word(c, msg, STREAM_MSG_SLOT);
     if current != request {
         let speech = rd32(c, (c.g[GP][0] as u32).wrapping_add(STREAM_GP_SND));
         let stream_sys = rd32(c, speech);
         let base = rd32(c, stream_sys);
         let monitor = base.wrapping_add(STREAM_MONITOR_OFFSET);
         let desc = load_u64_at(c, STREAM_DESC_START);
-        let entry = rd32(c, msg.wrapping_add(STREAM_MSG_ENTRY));
-        let request = rd32(c, msg.wrapping_add(STREAM_MSG_REQUEST));
-        let slot = rd32(c, msg.wrapping_add(STREAM_MSG_SLOT));
+        let entry = msg_word(c, msg, STREAM_MSG_ENTRY);
+        let request = msg_word(c, msg, STREAM_MSG_REQUEST);
+        let slot = msg_word(c, msg, STREAM_MSG_SLOT);
         let _ = gcall_words(
             c,
             BANK_MONITOR_ADD_TIMER,

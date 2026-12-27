@@ -730,7 +730,8 @@ pub fn stream_buffer_update_volume(c: &mut Cpu, sb: u32) -> R<()> {
         return Ok(());
     }
     let volume = c.lb(sb.wrapping_add(SB_VOLUME)) as i32;
-    let scale = FpuF32(rd32(c, scale_ptr));
+    // A volume control of the audio system, handed out by address.
+    let scale = FpuF32(c.peek_at(&[scale_ptr], |c| rd32(c, scale_ptr)));
     let product = FpuF32::from_i32(volume) * scale;
     let mut clamped: i64 = product.to_i32() as i64;
     if !(clamped < 128) {

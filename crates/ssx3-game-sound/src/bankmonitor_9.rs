@@ -655,7 +655,8 @@ pub fn music_player_start_song(
     let base_vol = c.lb(bv_slot);
     if vol_ctrl != 0 {
         let base_f = FpuF32::from_i32(base_vol as i32);
-        let scale = FpuF32(rd32(c, vol_ctrl as u32));
+        // A volume control of the audio system, handed out by address.
+        let scale = FpuF32(c.peek_at(&[vol_ctrl as u32], |c| rd32(c, vol_ctrl as u32)));
         let prod = (base_f * scale).min(FpuF32(0x42fe_0000)).max(FpuF32::ZERO);
         let truncated = prod.to_i32();
         let signed_byte = (truncated as i8) as i32;

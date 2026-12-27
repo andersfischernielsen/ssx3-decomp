@@ -356,6 +356,13 @@ fn clamp_record(c: &mut Cpu, monitor: u32, queue: u32) -> (u32, u32) {
     (record, byte)
 }
 
+/// A word of the request at `req`: a timer record (`monitor_instance[i]`) of the audio system,
+/// handed to its callback by address.
+fn timer_word(c: &mut Cpu, req: u32, offset: u32) -> u32 {
+    let at = req.wrapping_add(offset);
+    c.peek_at(&[at], |c| rd32(c, at))
+}
+
 // --- Audio_OnDelayedSoundPitched. --------------------------------------------------------------
 
 /// `bool Audio_OnDelayedSoundPitched(void* ev, Request* req)` (0x290358): claim the next
@@ -368,8 +375,8 @@ pub fn audio_on_delayed_sound_pitched(c: &mut Cpu, req64: u64) -> R<u32> {
     let gp = gp32(c);
     let bank_sys = rd32(c, gp.wrapping_add(GP_BANK_SYS));
     let monitor = rd32(c, bank_sys);
-    let req_bank = rd32(c, req.wrapping_add(REQ_BANK));
-    let req_sample = rd32(c, req.wrapping_add(REQ_SAMPLE));
+    let req_bank = timer_word(c, req, REQ_BANK);
+    let req_sample = timer_word(c, req, REQ_SAMPLE);
     push_common_entry(c, monitor)?;
     // pushBank[count] and pushSample[count] through the captured bank system.
     let monitor_b = rd32(c, bank_sys);
@@ -387,7 +394,7 @@ pub fn audio_on_delayed_sound_pitched(c: &mut Cpu, req64: u64) -> R<u32> {
     // gains[count] = req->+0x18 through the fresh global pointer.
     let gp = gp32(c);
     let bank_sys_gain = rd32(c, gp.wrapping_add(GP_BANK_SYS));
-    let gain_value = rd32(c, req.wrapping_add(REQ_PTR));
+    let gain_value = timer_word(c, req, REQ_PTR);
     let monitor_g = rd32(c, bank_sys_gain);
     let count = mgr_word(c, monitor_g, MON_COUNT);
     let gains = mgr_word(c, monitor_g, MON_GAINS);
@@ -395,7 +402,7 @@ pub fn audio_on_delayed_sound_pitched(c: &mut Cpu, req64: u64) -> R<u32> {
     // table38[count] = req->+0x24 (the raw volume word), then clamp it into the record byte.
     let gp = gp32(c);
     let bank_sys_vol = rd32(c, gp.wrapping_add(GP_BANK_SYS));
-    let req_vol = rd32(c, req.wrapping_add(REQ_VOLUME));
+    let req_vol = timer_word(c, req, REQ_VOLUME);
     let monitor_v = rd32(c, bank_sys_vol);
     let count = mgr_word(c, monitor_v, MON_COUNT);
     let queue_v = monitor_v.wrapping_add(MON_QUEUE);
@@ -406,7 +413,9 @@ pub fn audio_on_delayed_sound_pitched(c: &mut Cpu, req64: u64) -> R<u32> {
     // table 0x1f8[count] halfword at +0xc = req->+0x28 (pitch), then play.
     let gp = gp32(c);
     let bank_sys_play = rd32(c, gp.wrapping_add(GP_BANK_SYS));
-    let pitch = c.lhu(req.wrapping_add(REQ_PITCH));
+    let pitch = c.peek_at(&[req.wrapping_add(REQ_PITCH)], |c| {
+        c.lhu(req.wrapping_add(REQ_PITCH))
+    });
     let monitor_p = rd32(c, bank_sys_play);
     let count = mgr_word(c, monitor_p, MON_COUNT);
     let records_1f8 = mgr_word(c, monitor_p, MON_RECORDS_1F8);

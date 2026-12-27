@@ -436,7 +436,9 @@ pub fn bank_monitor_instance_update_3d(c: &mut Cpu, this: u64, monitor: u64, dt:
         }
         let gain = sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.gain_ptr));
         let volume = if gain != 0 {
-            let scaled = FpuF32::from_i32(volume as i32) * rdf(c, gain as u32);
+            // A channel gain of the audio system, handed out by address.
+            let gain = c.peek_at(&[gain as u32], |c| rdf(c, gain as u32));
+            let scaled = FpuF32::from_i32(volume as i32) * gain;
             sx(scaled.to_i32() as u32)
         } else {
             volume
