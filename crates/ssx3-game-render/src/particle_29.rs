@@ -391,19 +391,13 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
             let v_after = (SEG_MAX as u32).wrapping_sub(over as u32) as i32;
             let pad = (v_after as u32).wrapping_sub(first as u32) as i32;
 
-            let last_idx: i32;
-            if !done_below_m {
-                // 'b_380f5c: last index from done - 1.
-                let v = (done as u32).wrapping_sub(1);
-                let v2 = v.wrapping_add(wrap);
-                let (_, rem) = ps2_div(v2 as i32, m_u32 as i32);
-                last_idx = rem;
+            // 'b_380f5c: last index from done - 1; 'b_380f44: from done.
+            let last = if done_below_m {
+                done as u32
             } else {
-                // 'b_380f44: last index from done.
-                let v2 = (done as u32).wrapping_add(wrap);
-                let (_, rem) = ps2_div(v2 as i32, m_u32 as i32);
-                last_idx = rem;
-            }
+                (done as u32).wrapping_sub(1)
+            };
+            let (_, last_idx) = ps2_div(last.wrapping_add(wrap) as i32, m_u32 as i32);
 
             // 'b_380fdc: address and length setup.
             let e_u = last_idx as u32;
