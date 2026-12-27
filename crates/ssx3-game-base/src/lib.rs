@@ -41,6 +41,7 @@ pub mod guest;
 pub mod hud;
 pub mod input;
 pub mod mmi;
+pub mod nash;
 pub mod object_calls;
 pub mod pathfinder;
 pub mod ps2f;
