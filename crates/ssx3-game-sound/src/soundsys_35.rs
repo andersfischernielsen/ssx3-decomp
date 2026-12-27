@@ -37,6 +37,12 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MONITOR, Ps2SoundManager, SsxAudio, read_audio, read_audio_base, read_ps2_sound_manager,
+    with_ps2_sound_manager,
+};
+
+use crate::soundsys_10::{bm, bm_mut, set_position};
 
 type R<T> = Result<T, Unwound>;
 
@@ -82,6 +88,7 @@ const GAME_MODE_BYTE: u32 = 0x0053_5c11;
 /// `gp + 0x608` points at the MIDI bank object: `*bank` is the bank monitor, `+0x10` the
 /// 8-byte sound-table entries. Per-voice crowd records start 0x1c into the bank object (0x54
 /// bytes each, the two bend floats at `+0x48`/`+0x4c` relative to the record).
+#[cfg(test)]
 const BANK_ENTRIES: u32 = 0x10;
 const BANK_RECORDS: u32 = 0x1c;
 const BANK_RECORD_STRIDE: u32 = 0x54;
@@ -93,25 +100,34 @@ const BANK_RECORD_RISE: u32 = 0x4c;
 /// (`+0x210`), samples pointer (`+0x214`), global pointers (`+0x23c`, `+0x24c`), radii pointer
 /// (`+0x244`), echo timers pointer (`+0x248`), bank table pointer (`+0xacc`), and the SPU block
 /// manager fields (`+0x30c`, `+0x318`, `+0x31c`).
+#[cfg(test)]
 const MON_TOP: u32 = 0x1f4;
 const MON_HANDLES: u32 = 0x1fc;
+#[cfg(test)]
 const MON_PARAMS: u32 = 0x1f8;
+#[cfg(test)]
 const MON_SAMPLES: u32 = 0x214;
+#[cfg(test)]
 const MON_GLOBALS_23C: u32 = 0x23c;
+#[cfg(test)]
 const MON_GLOBALS_24C: u32 = 0x24c;
+#[cfg(test)]
 const MON_TIMERS: u32 = 0x248;
+#[cfg(test)]
 const MON_BANKS: u32 = 0xacc;
+#[cfg(test)]
 const MON_SPU_SIZE: u32 = 0x30c;
+#[cfg(test)]
 const MON_SPU_HEAD: u32 = 0x318;
+#[cfg(test)]
 const MON_SPU_LOCKED: u32 = 0x31c;
 
 /// The embedded push queue (`monitor + 0x1d8`); its fields overlap the monitor words at the
 /// same absolute offsets.
 const QUEUE: u32 = 0x1d8;
-const QUEUE_TOP: u32 = 0x1c;
-const QUEUE_PARAMS: u32 = 0x20;
+#[cfg(test)]
 const QUEUE_VOLUMES: u32 = 0x38;
-const QUEUE_SAMPLES: u32 = 0x3c;
+#[cfg(test)]
 const QUEUE_RADII: u32 = 0x6c;
 
 /// `CrowdAudioInstance` (`this`): the active handle checked at `+0xd4`, fields copied into the
@@ -205,6 +221,100 @@ fn gp(c: &Cpu) -> u32 {
     c.g[GP][0] as u32
 }
 
+/// A word of the audio system around the play-option queue at `queue` (`monitor + 0x1d8`).
+fn qd<T>(c: &mut Cpu, queue: u32, f: impl FnOnce(&SsxAudio) -> T) -> T {
+    read_audio_base(c, queue, BANK_MONITOR, f)
+}
+
+/// A float (`field`, `CROWD_ATTACK` or `CROWD_DECAY`) of the crowd record of `voice` in the audio
+/// system `bank` as its bits (a voice past the three records stays a guest read).
+fn crowd_float(c: &mut Cpu, bank: u32, voice: u32, decay: bool) -> u32 {
+    let typed = read_audio(c, bank, |a| {
+        a.crowd_data.get(voice as usize).map(|d| {
+            if decay {
+                d.decay.to_bits()
+            } else {
+                d.attack.to_bits()
+            }
+        })
+    });
+    typed.unwrap_or_else(|| {
+        let record = bank
+            .wrapping_add(voice.wrapping_mul(BANK_RECORD_STRIDE))
+            .wrapping_add(BANK_RECORDS);
+        let at = record.wrapping_add(if decay {
+            BANK_RECORD_RISE
+        } else {
+            BANK_RECORD_FALL
+        });
+        rd32(c, at)
+    })
+}
+
+/// `mPosition[count]` of the bank manager at `monitor` (a count past the four stays a guest read).
+fn position_at(c: &mut Cpu, monitor: u32, count: u32) -> u32 {
+    let typed = bm(c, monitor, |a| a.opts_position.get(count as usize).copied());
+    typed.unwrap_or_else(|| {
+        let at = monitor.wrapping_add(count << 2).wrapping_add(MON_HANDLES);
+        rd32(c, at)
+    })
+}
+
+/// The index of the node record at `node` in the sound manager at `this` (`mNodes[32]`), when it
+/// is one.
+fn node_index(this: u32, node: u32) -> Option<usize> {
+    let off = node.wrapping_sub(this).wrapping_sub(SPU_BLOCK_START);
+    if off % SPU_BLOCK_STRIDE == 0 && off / SPU_BLOCK_STRIDE < Ps2SoundManager::NODES as u32 {
+        Some((off / SPU_BLOCK_STRIDE) as usize)
+    } else {
+        None
+    }
+}
+
+/// The word at `off` of the node record at `node` (the sound manager's `mNodes`, or a record
+/// elsewhere, read through a peek).
+fn node_get(c: &mut Cpu, this: u32, node: u32, off: u32) -> u32 {
+    match node_index(this, node) {
+        Some(i) => read_ps2_sound_manager(c, this, |m| {
+            let n = &m.nodes[i];
+            match off {
+                SPU_BLOCK_PTR => n.index as u32,
+                SPU_BLOCK_LENGTH => n.low_addr as u32,
+                SPU_BLOCK_FIELD => n.high_addr as u32,
+                SPU_BLOCK_SIZE => n.size as u32,
+                SPU_BLOCK_KIND => n.state as u32,
+                _ => n.next as u32,
+            }
+        }),
+        None => {
+            let at = node.wrapping_add(off);
+            c.peek_at(&[at], |c| rd32(c, at))
+        }
+    }
+}
+
+/// Set the word at `off` of the node record at `node`.
+fn node_set(c: &mut Cpu, this: u32, node: u32, off: u32, value: u32) {
+    match node_index(this, node) {
+        Some(i) => with_ps2_sound_manager(c, this, |m| {
+            let n = &mut m.nodes[i];
+            let v = value as i32;
+            match off {
+                SPU_BLOCK_PTR => n.index = v,
+                SPU_BLOCK_LENGTH => n.low_addr = v,
+                SPU_BLOCK_FIELD => n.high_addr = v,
+                SPU_BLOCK_SIZE => n.size = v,
+                SPU_BLOCK_KIND => n.state = v,
+                _ => n.next = v,
+            }
+        }),
+        None => {
+            let at = node.wrapping_add(off);
+            c.lend_at(&[at], |c| wr32(c, at, value));
+        }
+    }
+}
+
 /// The low-byte clamp of a signed level word: negative `0`, 127 or more `127`, otherwise its
 /// low byte (the `sb` result of the old clamp sequences).
 fn clamp_level(word: u32) -> u32 {
@@ -275,16 +385,19 @@ fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> 
     let rec_off = voice.wrapping_mul(BANK_RECORD_STRIDE);
     change_crowd(c, this, |i| i.cheer_kind = voice);
     let record = bank.wrapping_add(rec_off).wrapping_add(BANK_RECORDS);
-    let f0 = FpuF32(rd32(c, record.wrapping_add(BANK_RECORD_FALL)));
+    let f0 = FpuF32(crowd_float(c, bank, voice, false));
     let pick_arg = if fall {
         sx(record.wrapping_add(0x18))
     } else {
         sx(record)
     };
-    let f1 = FpuF32(rd32(c, record.wrapping_add(BANK_RECORD_RISE)));
+    let f1 = FpuF32(crowd_float(c, bank, voice, true));
     let bend = f0 + f1;
     change_crowd(c, this, |i| i.volume = bend.0);
-    let sample = call4(c, CROWD_AUDIO_PICK_RANDOM_SAMPLE, [pick_arg, 0, 0, 0])?;
+    // `pick_arg` is a sample list inside the audio system, read (and kept) by the pick.
+    let sample = c.lend_at(&[pick_arg as u32], |c| {
+        call4(c, CROWD_AUDIO_PICK_RANDOM_SAMPLE, [pick_arg, 0, 0, 0])
+    })?;
     if sample == 0 {
         return Ok(());
     }
@@ -299,23 +412,22 @@ fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> 
     // Queue the instance's active copy.
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
     let monitor = rd32(c, bank);
-    let count = rd32(c, monitor.wrapping_add(MON_TOP));
-    let slot = monitor.wrapping_add(count << 2).wrapping_add(MON_HANDLES);
-    wr32(c, slot, this.wrapping_add(INST_ACTIVE));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    set_position(c, monitor, count, this.wrapping_add(INST_ACTIVE));
     // Store the level word at volumes[count].
     let monitor = rd32(c, bank);
     let field = read_crowd(c, this, |i| i.loudness);
-    let count = rd32(c, monitor.wrapping_add(MON_TOP));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
     let queue = monitor.wrapping_add(QUEUE);
-    let levels = rd32(c, queue.wrapping_add(QUEUE_VOLUMES));
+    let levels = bm(c, monitor, |a| a.opts_base_vol);
     let addr = levels.wrapping_add(count << 2);
     wr32(c, addr, field);
     // Clamp the volumes[idx] level word into its params record byte at params + count * 0x18.
-    let count = rd32(c, monitor.wrapping_add(MON_TOP));
-    let idx = rd32(c, queue.wrapping_add(QUEUE_TOP));
-    let levels2 = rd32(c, queue.wrapping_add(QUEUE_VOLUMES));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let idx = qd(c, queue, |a| a.opts_inst as u32);
+    let levels2 = bm(c, monitor, |a| a.opts_base_vol);
     let offset = count.wrapping_mul(0x18);
-    let params = rd32(c, queue.wrapping_add(QUEUE_PARAMS));
+    let params = bm(c, monitor, |a| a.opts_current);
     let levels_at = levels2.wrapping_add(idx << 2);
     let word = rd32(c, levels_at);
     let target = offset.wrapping_add(params);
@@ -323,22 +435,22 @@ fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> 
     // Store the level's fields into the per-count tables and remember `*this`.
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
     let monitor = rd32(c, bank);
-    let count = rd32(c, monitor.wrapping_add(MON_TOP));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
     let field17c = read_crowd(c, this, |i| i.vol_control);
-    let table = rd32(c, monitor.wrapping_add(MON_SAMPLES));
+    let table = bm(c, monitor, |a| a.opts_vol_control);
     let slot = table.wrapping_add(count << 2);
     wr32(c, slot, field17c);
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
     let monitor = rd32(c, bank);
-    let count = rd32(c, monitor.wrapping_add(MON_TOP));
-    let table = rd32(c, monitor.wrapping_add(MON_GLOBALS_24C));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let table = bm(c, monitor, |a| a.opts_external_vol);
     let slot = table.wrapping_add(count << 2);
     wr32(c, slot, 1);
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
     let self_word = read_crowd(c, this, |i| i.id_word);
     let monitor = rd32(c, bank);
-    let count = rd32(c, monitor.wrapping_add(MON_TOP));
-    let table = rd32(c, monitor.wrapping_add(MON_GLOBALS_23C));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let table = bm(c, monitor, |a| a.opts_viewport);
     let slot = table.wrapping_add(count << 2);
     wr32(c, slot, self_word);
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
@@ -374,39 +486,38 @@ pub fn crowd_audio_instance_play_fall(c: &mut Cpu, this: u32, voice: u32) -> R<(
 pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
     let monitor = rd32(c, self_);
     let queue = monitor.wrapping_add(QUEUE);
-    let idx = rd32(c, queue.wrapping_add(QUEUE_TOP));
-    let count = rd32(c, monitor.wrapping_add(MON_TOP));
-    let entry_levels = rd32(c, queue.wrapping_add(QUEUE_VOLUMES));
+    let idx = qd(c, queue, |a| a.opts_inst as u32);
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let entry_levels = qd(c, queue, |a| a.opts_base_vol);
     let level = rd32(c, entry_levels.wrapping_add(idx << 2));
-    let handle_slot = monitor.wrapping_add(count << 2).wrapping_add(MON_HANDLES);
-    let handle = rd32(c, handle_slot);
+    let handle = position_at(c, monitor, count);
     let s5 = level;
     if handle != 0 {
         // 0x8718: clear the count's level entry and store the idx level byte into the count's
         // record.
-        let count = rd32(c, monitor.wrapping_add(MON_TOP));
-        let levels = rd32(c, queue.wrapping_add(QUEUE_VOLUMES));
+        let count = bm(c, monitor, |a| a.opts_inst as u32);
+        let levels = qd(c, queue, |a| a.opts_base_vol);
         wr32(c, levels.wrapping_add(count << 2), 0);
-        let count = rd32(c, monitor.wrapping_add(MON_TOP));
-        let idx = rd32(c, queue.wrapping_add(QUEUE_TOP));
-        let levels = rd32(c, queue.wrapping_add(QUEUE_VOLUMES));
+        let count = bm(c, monitor, |a| a.opts_inst as u32);
+        let idx = qd(c, queue, |a| a.opts_inst as u32);
+        let levels = qd(c, queue, |a| a.opts_base_vol);
         let offset = count.wrapping_mul(0x18);
-        let params = rd32(c, queue.wrapping_add(QUEUE_PARAMS));
+        let params = qd(c, queue, |a| a.opts_current);
         let addr = levels.wrapping_add(idx << 2);
         let word = rd32(c, addr);
         let target = offset.wrapping_add(params);
         wr8(c, target, clamp_level(word) as u8);
     } else {
         // 0x87a0: a new sample for this level scales the level word by the sample's float.
-        let samples = rd32(c, queue.wrapping_add(QUEUE_SAMPLES));
-        let idx = rd32(c, queue.wrapping_add(QUEUE_TOP));
+        let samples = qd(c, queue, |a| a.opts_vol_control);
+        let idx = qd(c, queue, |a| a.opts_inst as u32);
         let sample = rd32(c, samples.wrapping_add(idx << 2));
         if sample != 0 {
             // 0x87bc.
-            let idx1 = rd32(c, queue.wrapping_add(QUEUE_TOP));
-            let count1 = rd32(c, monitor.wrapping_add(MON_TOP));
-            let idx2 = rd32(c, queue.wrapping_add(QUEUE_TOP));
-            let samples = rd32(c, queue.wrapping_add(QUEUE_SAMPLES));
+            let idx1 = qd(c, queue, |a| a.opts_inst as u32);
+            let count1 = bm(c, monitor, |a| a.opts_inst as u32);
+            let idx2 = qd(c, queue, |a| a.opts_inst as u32);
+            let samples = qd(c, queue, |a| a.opts_vol_control);
             let sample_ptr = rd32(c, samples.wrapping_add(idx1 << 2));
             let levels_at = entry_levels.wrapping_add(idx2 << 2);
             let levels_count = entry_levels.wrapping_add(count1 << 2);
@@ -423,10 +534,10 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
             wr32(c, levels_count, stored);
             // 0x8888: clamp the idx level word into the idx record byte (re-reading the word
             // just stored when count == idx).
-            let idx_a = rd32(c, queue.wrapping_add(QUEUE_TOP));
-            let idx_b = rd32(c, queue.wrapping_add(QUEUE_TOP));
-            let levels = rd32(c, queue.wrapping_add(QUEUE_VOLUMES));
-            let params = rd32(c, queue.wrapping_add(QUEUE_PARAMS));
+            let idx_a = qd(c, queue, |a| a.opts_inst as u32);
+            let idx_b = qd(c, queue, |a| a.opts_inst as u32);
+            let levels = qd(c, queue, |a| a.opts_base_vol);
+            let params = qd(c, queue, |a| a.opts_current);
             let offset = (idx_a as i32).wrapping_mul(0x18) as u32;
             let addr = levels.wrapping_add(idx_b << 2);
             let word = rd32(c, addr);
@@ -436,9 +547,9 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
     }
     // 0x8904.
     let monitor = rd32(c, self_);
-    let count = rd32(c, monitor.wrapping_add(MON_TOP));
-    let entries = rd32(c, self_.wrapping_add(BANK_ENTRIES));
-    let banks = rd32(c, monitor.wrapping_add(MON_BANKS));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let entries = read_audio(c, self_, |a| a.midi_banks);
+    let banks = bm(c, monitor, |a| a.bank_manager_bank);
     let entry = entries.wrapping_add(count << 3);
     let bank_index = rd32(c, entry);
     let bank = banks.wrapping_add(bank_index.wrapping_mul(0x60));
@@ -451,8 +562,8 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
     // 0x8944.
     let monitor = rd32(c, self_);
     let queue = monitor.wrapping_add(QUEUE);
-    let idx = rd32(c, queue.wrapping_add(QUEUE_TOP));
-    let radii = rd32(c, queue.wrapping_add(QUEUE_RADII));
+    let idx = qd(c, queue, |a| a.opts_inst as u32);
+    let radii = qd(c, queue, |a| a.opts_radius);
     let radius = FpuF32(rd32(c, radii.wrapping_add(idx << 2)));
     let mut fp: u64 = u64::MAX;
     if radius.eq_s(FpuF32::ZERO) && (sound as i64) >= 0 {
@@ -461,8 +572,8 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
         let sample_word = rd32(c, entry_addr.wrapping_add(4));
         let _ = call4(c, SND_LOCK, [sx(radii), sx(banks), 0x60, sx(entries)])?;
         let monitor = rd32(c, self_);
-        let count_now = rd32(c, monitor.wrapping_add(MON_TOP));
-        let params_base = rd32(c, monitor.wrapping_add(MON_PARAMS));
+        let count_now = bm(c, monitor, |a| a.opts_inst as u32);
+        let params_base = bm(c, monitor, |a| a.opts_current);
         let play_params = params_base.wrapping_add(count_now.wrapping_mul(0x18));
         let result = call_t0(
             c,
@@ -481,7 +592,7 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
         [sx(monitor.wrapping_add(QUEUE)), fp, sx(s5), 2],
     )?;
     if inst != 0 {
-        let entries2 = rd32(c, self_.wrapping_add(BANK_ENTRIES));
+        let entries2 = read_audio(c, self_, |a| a.midi_banks);
         let entry = entries2.wrapping_add(count << 3);
         let sample_word = rd32(c, entry.wrapping_add(4));
         let _ = call4(
@@ -492,8 +603,8 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
     }
     // 0x89f0: queue the echo timers.
     let monitor = rd32(c, self_);
-    let count_now = rd32(c, monitor.wrapping_add(MON_TOP));
-    let timers = rd32(c, monitor.wrapping_add(MON_TIMERS));
+    let count_now = bm(c, monitor, |a| a.opts_inst as u32);
+    let timers = bm(c, monitor, |a| a.opts_delay);
     let slot = timers.wrapping_add(count_now << 4);
     let count_word = rd32(c, slot.wrapping_add(4));
     if (count_word as i32 as i64) > 0 {
@@ -524,9 +635,9 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
             let period = Addr(MIDI_ECHO_PERIOD).read_u64_unaligned(c);
             let monitor = rd32(c, self_);
             let queue = monitor.wrapping_add(QUEUE);
-            let entries = rd32(c, self_.wrapping_add(BANK_ENTRIES));
-            let idx = rd32(c, queue.wrapping_add(QUEUE_TOP));
-            let samples = rd32(c, queue.wrapping_add(QUEUE_SAMPLES));
+            let entries = read_audio(c, self_, |a| a.midi_banks);
+            let idx = qd(c, queue, |a| a.opts_inst as u32);
+            let samples = qd(c, queue, |a| a.opts_vol_control);
             let entry = entries.wrapping_add(s7);
             let entry1 = rd32(c, entry.wrapping_add(4));
             let sample = rd32(c, samples.wrapping_add(idx << 2));
@@ -560,8 +671,8 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
     }
     // 0x8ae0: pop the level and return the play result.
     let monitor = rd32(c, self_);
-    let top = rd32(c, monitor.wrapping_add(MON_TOP));
-    wr32(c, monitor.wrapping_add(MON_TOP), top.wrapping_sub(1));
+    let top = bm(c, monitor, |a| a.opts_inst as u32);
+    bm_mut(c, monitor, |a| a.opts_inst = top.wrapping_sub(1) as i32);
     Ok(fp)
 }
 
@@ -573,7 +684,7 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
 /// free block from the SND SPU memory manager when the largest unused chunk fits (returns `-1`
 /// when it does not, `-2` when the manager is locked).
 pub fn ps2_sound_manager_alloc_spu_block(c: &mut Cpu, this: u32, size: u64) -> R<u64> {
-    let head = rd32(c, this.wrapping_add(MON_SPU_HEAD)) as i32;
+    let head = read_ps2_sound_manager(c, this, |m| m.free_node_head);
     if head < 0 {
         return alloc_spu_fresh(c, this, size);
     }
@@ -581,7 +692,7 @@ pub fn ps2_sound_manager_alloc_spu_block(c: &mut Cpu, this: u32, size: u64) -> R
     let mut prev: u32 = 0;
     loop {
         let block = this.wrapping_add(offset).wrapping_add(SPU_BLOCK_START);
-        let block_size_word = sx(rd32(c, block.wrapping_add(SPU_BLOCK_SIZE)));
+        let block_size_word = sx(node_get(c, this, block, SPU_BLOCK_SIZE));
         if block_size_word != size {
             let smaller = (size as i64) < (block_size_word as i64);
             if smaller {
@@ -589,22 +700,22 @@ pub fn ps2_sound_manager_alloc_spu_block(c: &mut Cpu, this: u32, size: u64) -> R
                 let new_block =
                     call4(c, PS2_SOUND_MANAGER_POP_FREE_SPU_BLOCK, [sx(this), 0, 0, 0])?;
                 let nb = new_block as u32;
-                let field = rd32(c, block.wrapping_add(SPU_BLOCK_FIELD));
+                let field = node_get(c, this, block, SPU_BLOCK_FIELD);
                 let len = field.wrapping_sub(size as u32);
-                wr32(c, nb.wrapping_add(SPU_BLOCK_KIND), 2);
-                wr32(c, nb.wrapping_add(SPU_BLOCK_NEXT), 0xffff_ffff);
-                wr32(c, nb.wrapping_add(SPU_BLOCK_FIELD), field);
-                wr32(c, nb.wrapping_add(SPU_BLOCK_LENGTH), len);
-                wr32(c, nb.wrapping_add(SPU_BLOCK_SIZE), size as u32);
-                wr32(c, block.wrapping_add(SPU_BLOCK_FIELD), len);
-                let old_size = rd32(c, block.wrapping_add(SPU_BLOCK_SIZE));
+                node_set(c, this, nb, SPU_BLOCK_KIND, 2);
+                node_set(c, this, nb, SPU_BLOCK_NEXT, 0xffff_ffff);
+                node_set(c, this, nb, SPU_BLOCK_FIELD, field);
+                node_set(c, this, nb, SPU_BLOCK_LENGTH, len);
+                node_set(c, this, nb, SPU_BLOCK_SIZE, size as u32);
+                node_set(c, this, block, SPU_BLOCK_FIELD, len);
+                let old_size = node_get(c, this, block, SPU_BLOCK_SIZE);
                 let new_size = old_size.wrapping_sub(size as u32);
-                wr32(c, block.wrapping_add(SPU_BLOCK_SIZE), new_size);
-                let value = rd32(c, nb);
+                node_set(c, this, block, SPU_BLOCK_SIZE, new_size);
+                let value = node_get(c, this, nb, SPU_BLOCK_PTR);
                 return Ok(sx(value));
             }
             // 0x9054: advance to the next block or take a fresh one.
-            let next = rd32(c, block.wrapping_add(SPU_BLOCK_NEXT)) as i32;
+            let next = node_get(c, this, block, SPU_BLOCK_NEXT) as i32;
             if next >= 0 {
                 prev = block;
                 offset = (next as u32).wrapping_mul(SPU_BLOCK_STRIDE);
@@ -616,13 +727,13 @@ pub fn ps2_sound_manager_alloc_spu_block(c: &mut Cpu, this: u32, size: u64) -> R
             return alloc_spu_fresh(c, this, size);
         }
         // 0x9030: exact size; unlink from the previous block and return it.
-        wr32(c, block.wrapping_add(SPU_BLOCK_KIND), 2);
+        node_set(c, this, block, SPU_BLOCK_KIND, 2);
         if prev != 0 {
-            let next = rd32(c, block.wrapping_add(SPU_BLOCK_NEXT));
-            wr32(c, prev.wrapping_add(SPU_BLOCK_NEXT), next);
+            let next = node_get(c, this, block, SPU_BLOCK_NEXT);
+            node_set(c, this, prev, SPU_BLOCK_NEXT, next);
         }
-        wr32(c, block.wrapping_add(SPU_BLOCK_NEXT), 0xffff_ffff);
-        let value = rd32(c, block.wrapping_add(SPU_BLOCK_PTR));
+        node_set(c, this, block, SPU_BLOCK_NEXT, 0xffff_ffff);
+        let value = node_get(c, this, block, SPU_BLOCK_PTR);
         return Ok(sx(value));
     }
 }
@@ -636,24 +747,24 @@ fn alloc_spu_fresh(c: &mut Cpu, this: u32, size: u64) -> R<u64> {
     if (free as i64) < (size as i64) {
         return Ok(u64::MAX);
     }
-    if rd32(c, this.wrapping_add(MON_SPU_LOCKED)) != 0 {
+    if read_ps2_sound_manager(c, this, |m| m.mem_load_limited) != 0 {
         return Ok(0xffff_ffff_ffff_fffe);
     }
     // 0x9084.
     let popped = call4(c, PS2_SOUND_MANAGER_POP_FREE_SPU_BLOCK, [sx(this), 0, 0, 0])?;
     let nb = popped as u32;
-    let old_size = rd32(c, this.wrapping_add(MON_SPU_SIZE));
+    let old_size = read_ps2_sound_manager(c, this, |m| m.main_mem_high_addr as u32);
     let len = old_size.wrapping_sub(size as u32);
-    wr32(c, nb.wrapping_add(SPU_BLOCK_KIND), 2);
-    wr32(c, nb.wrapping_add(SPU_BLOCK_LENGTH), len);
-    wr32(c, nb.wrapping_add(SPU_BLOCK_NEXT), 0xffff_ffff);
-    wr32(c, nb.wrapping_add(SPU_BLOCK_FIELD), old_size);
-    wr32(c, nb.wrapping_add(SPU_BLOCK_SIZE), size as u32);
-    let old2 = rd32(c, this.wrapping_add(MON_SPU_SIZE));
+    node_set(c, this, nb, SPU_BLOCK_KIND, 2);
+    node_set(c, this, nb, SPU_BLOCK_LENGTH, len);
+    node_set(c, this, nb, SPU_BLOCK_NEXT, 0xffff_ffff);
+    node_set(c, this, nb, SPU_BLOCK_FIELD, old_size);
+    node_set(c, this, nb, SPU_BLOCK_SIZE, size as u32);
+    let old2 = read_ps2_sound_manager(c, this, |m| m.main_mem_high_addr as u32);
     let new_size = old2.wrapping_sub(size as u32);
-    wr32(c, this.wrapping_add(MON_SPU_SIZE), new_size);
+    with_ps2_sound_manager(c, this, |m| m.main_mem_high_addr = new_size as i32);
     let _ = call4(c, SNDSYS_SET_MEM_LIMITS, [u64::MAX, sx(new_size), 0, 0])?;
-    let value = rd32(c, nb);
+    let value = node_get(c, this, nb, SPU_BLOCK_PTR);
     Ok(sx(value))
 }
 
@@ -729,17 +840,16 @@ pub fn crowd_audio_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             if entries_start != entry {
                 entry = entry.wrapping_sub(CROWD_ENTRY_STRIDE);
                 loop {
-                    call4(
-                        c,
-                        CROWD_AUDIO_DELETE_SAMPLE_LIST,
-                        [sx(entry.wrapping_add(CROWD_SAMPLE_LIST_A)), 2, 0, 0],
-                    )?;
-                    call4(
-                        c,
-                        CROWD_AUDIO_DELETE_SAMPLE_LIST,
-                        [sx(entry.wrapping_add(CROWD_SAMPLE_LIST_B)), 2, 0, 0],
-                    )?;
-                    call4(c, CROWD_AUDIO_DELETE_SAMPLE_LIST, [sx(entry), 2, 0, 0])?;
+                    // The sample lists are `crowd_data[i]` members, cleared by the delete.
+                    for list in [
+                        entry.wrapping_add(CROWD_SAMPLE_LIST_A),
+                        entry.wrapping_add(CROWD_SAMPLE_LIST_B),
+                        entry,
+                    ] {
+                        c.lend_at(&[list], |c| {
+                            call4(c, CROWD_AUDIO_DELETE_SAMPLE_LIST, [sx(list), 2, 0, 0])
+                        })?;
+                    }
                     if entries_start != entry {
                         entry = entry.wrapping_sub(CROWD_ENTRY_STRIDE);
                         if event_due(c) {

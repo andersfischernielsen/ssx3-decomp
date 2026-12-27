@@ -25,8 +25,7 @@ use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::sound_state::BankMonitorInstance;
 use crate::soundsys_31::{
-    AVALANCHE_INDEX, CALC_AVALANCHE_VOLUME, GET_RACE_MAN, LISTENER_VT_SLOT_28, call_listener,
-    update_avalanche_data,
+    CALC_AVALANCHE_VOLUME, GET_RACE_MAN, LISTENER_VT_SLOT_28, call_listener, update_avalanche_data,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -338,15 +337,15 @@ pub fn ssxaudio_avalanche_update_stub(_c: &mut Cpu) {}
 /// rider it plays for is now, if that rider is still in the race.
 pub fn ssxaudio_avalanche_sound_callback(c: &mut Cpu, this: u64, inst: u32) -> R<()> {
     let audio = this as u32;
-    let index_at = audio.wrapping_add(AVALANCHE_INDEX);
     guest_call::with_stack(c, 0x70, |c| {
         let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
         let riders = i64::from(c.read_object::<Ai, _>(race, |a| a.riders_allocated));
-        if c.lw(index_at) as i64 >= riders {
+        let index = read_audio(c, audio, |a| a.avalanche_rider_index);
+        if i64::from(index) >= riders {
             return Ok(());
         }
         let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
-        let index = c.lw(index_at) as u32;
+        let index = read_audio(c, audio, |a| a.avalanche_rider_index) as u32;
         // `race + 0x28 + 4 * index`: rider -1 and riders 6 and 7 are the words next to the table.
         let off = RACE_RIDERS.wrapping_add(index << 2);
         let Some(rider) = c.read_object::<Ai, _>(race, |a| a.table_word(off)) else {

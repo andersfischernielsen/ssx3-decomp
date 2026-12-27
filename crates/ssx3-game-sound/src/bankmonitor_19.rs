@@ -33,6 +33,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
+use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base};
+
+use crate::soundsys_10::set_position;
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,10 +83,15 @@ const TWENTY_FIVE_F32: u32 = 0x41c8_0000;
 /// `MusicPlayer`: current song instance (`+0x408`), the fade record read by 0x2b3e20
 /// (song pointer `+0x408`, step/cur floats `+0x40c`/`+0x410`, target int `+0x414`), and the
 /// song instance's base-volume byte (`+0x40`).
+#[cfg(test)]
 const MP_SONG: u32 = 0x408;
+#[cfg(test)]
 const FADE_SONG: u32 = 0x408;
+#[cfg(test)]
 const FADE_STEP: u32 = 0x40c;
+#[cfg(test)]
 const FADE_CUR: u32 = 0x410;
+#[cfg(test)]
 const FADE_TARGET: u32 = 0x414;
 const SONG_BASE_VOLUME: u32 = 0x40;
 
@@ -111,24 +119,41 @@ const SONG_INSTANCE_SIZE: u32 = 0xc4;
 const SONG_INSTANCE_TAG: u32 = 0x0048_33e0;
 const SONG_CREATE_FRAME: u32 = 0xa0;
 
+/// The bank monitor base inside its bank manager (`bm + 0x1d8`).
+const MONITOR_OFFSET: u32 = 0x1d8;
+
 /// `cSndPlayOpts` parameter bank layout (offsets on the bank passed as `self`).
 const OPT_DEFAULT: u32 = 0x04;
+#[cfg(test)]
 const OPT_INST: u32 = 0x1c;
+#[cfg(test)]
 const OPT_CURRENT: u32 = 0x20;
-const OPT_POSITION: u32 = 0x24;
+#[cfg(test)]
 const OPT_POS_STATIC: u32 = 0x34;
+#[cfg(test)]
 const OPT_BASE_VOL: u32 = 0x38;
+#[cfg(test)]
 const OPT_VOL_CONTROL: u32 = 0x3c;
 const OPT_CALLBACK: u32 = 0x40;
+#[cfg(test)]
 const OPT_PTR: u32 = 0x60;
+#[cfg(test)]
 const OPT_VIEWPORT: u32 = 0x64;
+#[cfg(test)]
 const OPT_VANISH: u32 = 0x68;
+#[cfg(test)]
 const OPT_RADIUS: u32 = 0x6c;
+#[cfg(test)]
 const OPT_DELAY: u32 = 0x70;
+#[cfg(test)]
 const OPT_EXTERNAL_VOL: u32 = 0x74;
+#[cfg(test)]
 const OPT_MAP_TO_MAX_VOL: u32 = 0x78;
+#[cfg(test)]
 const OPT_CLOSE_ON_END: u32 = 0x7c;
+#[cfg(test)]
 const OPT_TWO_PLAYER_PAN: u32 = 0x80;
+#[cfg(test)]
 const OPT_TWO_PLAYER_SIDE: u32 = 0x84;
 const SNDPLAYOPTS_RECORD_SIZE: u32 = 0x18;
 const CALLBACK_SLOT_SIZE: u32 = 8;
@@ -143,6 +168,26 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
+}
+
+/// A word of the audio system around the music system at `this`.
+fn mu<T>(c: &mut Cpu, this: u32, f: impl FnOnce(&SsxAudio) -> T) -> T {
+    read_audio_base(c, this, MUSIC_SYS, f)
+}
+
+/// Change the audio system around the music system at `this`.
+fn mu_mut<T>(c: &mut Cpu, this: u32, f: impl FnOnce(&mut SsxAudio) -> T) -> T {
+    with_audio_base(c, this, MUSIC_SYS, f)
+}
+
+/// A word of the audio system around the bank monitor / play options at `mon`.
+fn mon_get<T>(c: &mut Cpu, mon: u32, f: impl FnOnce(&SsxAudio) -> T) -> T {
+    read_audio_base(c, mon, BANK_MONITOR, f)
+}
+
+/// Change the audio system around the bank monitor / play options at `mon`.
+fn mon_set<T>(c: &mut Cpu, mon: u32, f: impl FnOnce(&mut SsxAudio) -> T) -> T {
+    with_audio_base(c, mon, BANK_MONITOR, f)
 }
 
 /// Call `f` with whole 64-bit `a0`..`a3` (leaving `t0`..`t3` untouched), returning to `JOB_RA`.
@@ -319,7 +364,7 @@ pub fn music_player_get_song_stream_handle(
     a2: u64,
     a3: u64,
 ) -> R<()> {
-    let song = c.lw(this.wrapping_add(MP_SONG));
+    let song = mu(c, this, |a| a.music_song_instance as i32 as i64 as u64);
     if song == 0 {
         c.g[V0][0] = u64::MAX;
         return Ok(());
@@ -330,7 +375,9 @@ pub fn music_player_get_song_stream_handle(
 /// `void MusicPlayer_ApplyDelayParams(MusicPlayer* self, ...)` (0x2bac98): form the
 /// `(song instance, self)` pair (the remaining register arguments are passed through).
 pub fn music_player_apply_delay_params(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<()> {
-    let song = c.lw((this as u32).wrapping_add(MP_SONG));
+    let song = mu(c, this as u32, |a| {
+        a.music_song_instance as i32 as i64 as u64
+    });
     call_regs4(c, SONG_INSTANCE_APPLY_DELAY_PARAMS, [song, this, a2, a3])
 }
 
@@ -410,33 +457,33 @@ pub fn song_instance_create(c: &mut Cpu, a: [u64; 8]) -> R<()> {
 /// fading or as the target byte once the target is reached; returns 1 at the target, 0 while
 /// still fading.
 pub fn bank_monitor_fade_step(c: &mut Cpu, this: u32) -> u32 {
-    let step = FpuF32(c.bus.read32(this.wrapping_add(FADE_STEP)));
-    let cur = FpuF32(c.bus.read32(this.wrapping_add(FADE_CUR)));
+    let step = FpuF32(mu(c, this, |a| a.music_fade_step.to_bits()));
+    let cur = FpuF32(mu(c, this, |a| a.music_fade_volume.to_bits()));
     let new = cur + step;
-    c.bus.write32(this.wrapping_add(FADE_CUR), new.0);
+    mu_mut(c, this, |a| a.music_fade_volume = f32::from_bits(new.0));
     let mut fading = false;
     if FpuF32::ZERO.lt(step) {
-        let target = FpuF32::from_i32(c.bus.read32(this.wrapping_add(FADE_TARGET)) as i32);
+        let target = FpuF32::from_i32(mu(c, this, |a| a.music_fade_target));
         if new.lt(target) {
             fading = true;
         }
     }
     if !fading {
-        let target = FpuF32::from_i32(c.bus.read32(this.wrapping_add(FADE_TARGET)) as i32);
+        let target = FpuF32::from_i32(mu(c, this, |a| a.music_fade_target));
         if step.lt(FpuF32::ZERO) && target.lt(new) {
             fading = true;
         }
     }
     if fading {
-        let song = rd32(c, this.wrapping_add(FADE_SONG));
+        let song = mu(c, this, |a| a.music_song_instance);
         // The old fading path reloads the stored current value (`+0x410`) and truncates it.
-        let stored = FpuF32(c.bus.read32(this.wrapping_add(FADE_CUR)));
+        let stored = FpuF32(mu(c, this, |a| a.music_fade_volume.to_bits()));
         let value = stored.to_i32() as u32;
         c.sb(song.wrapping_add(SONG_BASE_VOLUME), value as u64);
         0
     } else {
-        let song = rd32(c, this.wrapping_add(FADE_SONG));
-        let target = c.lb(this.wrapping_add(FADE_TARGET));
+        let song = mu(c, this, |a| a.music_song_instance);
+        let target = mu(c, this, |a| a.music_fade_target as i8 as i64 as u64);
         c.sb(song.wrapping_add(SONG_BASE_VOLUME), target);
         1
     }
@@ -454,17 +501,24 @@ pub fn bank_monitor_init_current_play_params(
     a2: u64,
     a3: u64,
 ) -> R<()> {
-    let kind = rd32(c, this.wrapping_add(OPT_INST));
-    let base = rd32(c, this.wrapping_add(OPT_CURRENT));
+    let kind = mon_get(c, this, |a| a.opts_inst as u32);
+    let base = mon_get(c, this, |a| a.opts_current);
     let entry = base.wrapping_add(kind.wrapping_mul(SNDPLAYOPTS_RECORD_SIZE));
     call_regs4(c, PLAY_OPTS_RESET_DEFAULTS, [sx(entry), a1, a2, a3])
 }
 
 /// Store one word in a per-level array (`base[field] + (kind << shift) + extra`), re-reading
 /// the level index and the array pointer at the old body's point.
-fn opts_array_store(c: &mut Cpu, this: u32, field: u32, shift: u32, extra: u32, value: u32) {
-    let kind = rd32(c, this.wrapping_add(OPT_INST));
-    let base = rd32(c, this.wrapping_add(field));
+fn opts_array_store(
+    c: &mut Cpu,
+    this: u32,
+    field: fn(&SsxAudio) -> u32,
+    shift: u32,
+    extra: u32,
+    value: u32,
+) {
+    let kind = mon_get(c, this, |a| a.opts_inst as u32);
+    let base = mon_get(c, this, field);
     let at = base
         .wrapping_add(kind.wrapping_shl(shift))
         .wrapping_add(extra);
@@ -478,11 +532,11 @@ fn opts_array_store(c: &mut Cpu, this: u32, field: u32, shift: u32, extra: u32, 
 /// leftover `+0x7c` array pointer.
 fn opts_reset(c: &mut Cpu, this: u32, push: bool) -> R<()> {
     if push {
-        let next = rd32(c, this.wrapping_add(OPT_INST)).wrapping_add(1);
-        wr32(c, this.wrapping_add(OPT_INST), next);
+        let next = mon_get(c, this, |a| a.opts_inst as u32).wrapping_add(1);
+        mon_set(c, this, |a| a.opts_inst = next as i32);
     }
-    let kind = rd32(c, this.wrapping_add(OPT_INST));
-    let recs = rd32(c, this.wrapping_add(OPT_CURRENT));
+    let kind = mon_get(c, this, |a| a.opts_inst as u32);
+    let recs = mon_get(c, this, |a| a.opts_current);
     let rec = recs.wrapping_add(kind.wrapping_mul(SNDPLAYOPTS_RECORD_SIZE));
     let q0 = Addr(this.wrapping_add(OPT_DEFAULT)).read_u64_unaligned(c);
     let q1 = Addr(this.wrapping_add(OPT_DEFAULT + 8)).read_u64_unaligned(c);
@@ -491,54 +545,51 @@ fn opts_reset(c: &mut Cpu, this: u32, push: bool) -> R<()> {
     Addr(rec.wrapping_add(8)).write_u64_unaligned(c, q1);
     Addr(rec.wrapping_add(16)).write_u64_unaligned(c, q2);
 
-    let kind = rd32(c, this.wrapping_add(OPT_INST));
-    wr32(
-        c,
-        this.wrapping_add(OPT_POSITION)
-            .wrapping_add(kind.wrapping_shl(2)),
-        0,
-    );
-    opts_array_store(c, this, OPT_POS_STATIC, 2, 0, 0);
+    let kind = mon_get(c, this, |a| a.opts_inst as u32);
+    set_position(c, this.wrapping_sub(MONITOR_OFFSET), kind, 0);
+    opts_array_store(c, this, |a| a.opts_pos_static, 2, 0, 0);
 
     // vals[idx] = (int)(i8)recs[idx].first_byte, with the array address computed first.
-    let kind_vals = rd32(c, this.wrapping_add(OPT_INST));
-    let base_vol = rd32(c, this.wrapping_add(OPT_BASE_VOL));
+    let kind_vals = mon_get(c, this, |a| a.opts_inst as u32);
+    let base_vol = mon_get(c, this, |a| a.opts_base_vol);
     let vals_at = (kind_vals.wrapping_shl(2)).wrapping_add(base_vol);
-    let kind_rec = rd32(c, this.wrapping_add(OPT_INST));
-    let recs_rec = rd32(c, this.wrapping_add(OPT_CURRENT));
+    let kind_rec = mon_get(c, this, |a| a.opts_inst as u32);
+    let recs_rec = mon_get(c, this, |a| a.opts_current);
     let rec_at = kind_rec
         .wrapping_mul(SNDPLAYOPTS_RECORD_SIZE)
         .wrapping_add(recs_rec);
     let first = c.lb(rec_at);
     wr32(c, vals_at, first as u32);
-    opts_array_store(c, this, OPT_VOL_CONTROL, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_vol_control, 2, 0, 0);
 
     // memset(self + 0x40 + kind*8, 0, 8); a3 keeps the vals array address.
-    let kind_blk = rd32(c, this.wrapping_add(OPT_INST));
+    let kind_blk = mon_get(c, this, |a| a.opts_inst as u32);
     let blk = this
         .wrapping_add(OPT_CALLBACK)
         .wrapping_add(kind_blk.wrapping_shl(3));
-    call_regs4(
-        c,
-        MEMSET,
-        [sx(blk), 0, CALLBACK_SLOT_SIZE as u64, sx(vals_at)],
-    )?;
+    c.lend_at(&[blk], |c| {
+        call_regs4(
+            c,
+            MEMSET,
+            [sx(blk), 0, CALLBACK_SLOT_SIZE as u64, sx(vals_at)],
+        )
+    })?;
 
-    opts_array_store(c, this, OPT_PTR, 2, 0, 0);
-    opts_array_store(c, this, OPT_VIEWPORT, 2, 0, 0);
-    opts_array_store(c, this, OPT_VANISH, 2, 0, 0);
-    opts_array_store(c, this, OPT_RADIUS, 2, 0, 0);
-    opts_array_store(c, this, OPT_DELAY, 4, 4, 0);
-    opts_array_store(c, this, OPT_DELAY, 4, 0, 0x64);
-    opts_array_store(c, this, OPT_DELAY, 4, 8, 0x5a);
-    opts_array_store(c, this, OPT_DELAY, 4, 0xc, 0x32);
-    opts_array_store(c, this, OPT_EXTERNAL_VOL, 2, 0, 0);
-    opts_array_store(c, this, OPT_TWO_PLAYER_PAN, 2, 0, 0);
-    opts_array_store(c, this, OPT_TWO_PLAYER_SIDE, 2, 0, 0);
-    opts_array_store(c, this, OPT_MAP_TO_MAX_VOL, 2, 0, 0x7f);
+    opts_array_store(c, this, |a| a.opts_ptr, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_viewport, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_vanish, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_radius, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_delay, 4, 4, 0);
+    opts_array_store(c, this, |a| a.opts_delay, 4, 0, 0x64);
+    opts_array_store(c, this, |a| a.opts_delay, 4, 8, 0x5a);
+    opts_array_store(c, this, |a| a.opts_delay, 4, 0xc, 0x32);
+    opts_array_store(c, this, |a| a.opts_external_vol, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_two_player_pan, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_two_player_side, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_map_to_max_vol, 2, 0, 0x7f);
 
-    let kind = rd32(c, this.wrapping_add(OPT_INST));
-    let base7c = c.lw(this.wrapping_add(OPT_CLOSE_ON_END));
+    let kind = mon_get(c, this, |a| a.opts_inst as u32);
+    let base7c = mon_get(c, this, |a| a.opts_close_on_end as i32 as i64 as u64);
     let at = (kind.wrapping_shl(2)).wrapping_add(base7c as u32);
     wr32(c, at, 1);
     c.g[V0][0] = base7c;

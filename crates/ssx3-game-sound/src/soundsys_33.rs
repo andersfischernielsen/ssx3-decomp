@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::read_audio;
 use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -72,6 +73,7 @@ const GET_SPEECH_CONTEXT_MASK: u32 = 0x002a_1bd8;
 
 /// `SSXAudioSystem`: the music player pointer, the race-intro playing flag and the speech system.
 const AUDIO_MUSIC_PLAYER: u32 = 0x118;
+#[cfg(test)]
 const AUDIO_RACE_FLAG: u32 = 0x530;
 const AUDIO_SPEECH: u32 = 0x5560;
 
@@ -359,7 +361,7 @@ pub fn ssx_audio_system_rider_say_20b8(c: &mut Cpu, this: u64, rider: u64) -> R<
 pub fn ssx_audio_system_trigger_speech_event(c: &mut Cpu, this: u64, event: u64) -> R<u32> {
     if event == 0 {
         call_r(c, PAS_RACE_INTRO, [this, 0, 0, 0, 0, 0, 0, 0])?;
-        let playing = c.lw((this as u32).wrapping_add(AUDIO_RACE_FLAG));
+        let playing = read_audio(c, this as u32, |a| a.music_song_playing);
         if playing != 0 {
             return Ok(1);
         }

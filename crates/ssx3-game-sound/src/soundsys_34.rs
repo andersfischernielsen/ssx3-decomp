@@ -27,6 +27,7 @@ use crate::streamsys::{STATE_UNKNOWN, locked_request_status};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{ai_table_word, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -87,24 +88,38 @@ const GP_SPEECH_POST: u32 = 0x173c;
 
 /// `PlayDJChatter` fields: pending flag (`+0x5790`), busy flag (`+0x6258`), used-line mask
 /// (`+0x573c`), queued line index (`+0x5798`), flag at `+0x578c`.
+#[cfg(test)]
 const DJ_PENDING: u32 = 0x5790;
+#[cfg(test)]
 const DJ_BUSY: u32 = 0x6258;
+#[cfg(test)]
 const DJ_LINE_MASK: u32 = 0x573c;
+#[cfg(test)]
 const DJ_LINE_INDEX: u32 = 0x5798;
+#[cfg(test)]
 const DJ_FLAG_578C: u32 = 0x578c;
 
 /// `PlayDJResultChatter` fields: pending (`+0x57f8`), candidate-list flag (`+0x57fc`), the
 /// three candidate words (`+0x5800`, `+0x5804`, `+0x5808`), last-picked index (`+0x580c`),
 /// the track id/context word (`+0x5810`), the location id (`+0x5814`) and the location-enabled
 /// flag (`+0x6254`).
+#[cfg(test)]
 const DJR_PENDING: u32 = 0x57f8;
+#[cfg(test)]
 const DJR_CANDIDATE_LIST: u32 = 0x57fc;
+#[cfg(test)]
 const DJR_CAND0: u32 = 0x5800;
+#[cfg(test)]
 const DJR_CAND1: u32 = 0x5804;
+#[cfg(test)]
 const DJR_CAND2: u32 = 0x5808;
+#[cfg(test)]
 const DJR_LAST: u32 = 0x580c;
+#[cfg(test)]
 const DJR_TRACK_ID: u32 = 0x5810;
+#[cfg(test)]
 const DJR_LOCATION: u32 = 0x5814;
+#[cfg(test)]
 const DJR_LOCATION_ON: u32 = 0x6254;
 
 /// The interface's race-active flag (`interface + 0x14`).
@@ -116,6 +131,7 @@ const RANKING_TABLE: u32 = 0x0053_6730;
 
 /// The rider's finish time float (`+0x470`), checked by the arcade wrappers and the section
 /// speech flag (`+0x5818`).
+#[cfg(test)]
 const SECTION_PENDING: u32 = 0x5818;
 /// The monitor's stream handle word (`+0x1c`) used by the crowd callback.
 const MONITOR_STREAM: u32 = 0x1c;
@@ -128,11 +144,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 }
 
 #[inline]
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
-
-#[inline]
 fn gp(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
 }
@@ -141,9 +152,11 @@ fn gp(c: &Cpu, off: u32) -> u32 {
 /// matching `DJSay*` line when `s5 < 8`, then cancel the pending speech instance. The mask is
 /// re-read here (the reset/category path may have set bit 3).
 fn dj_chatter_tail(c: &mut Cpu, this: u32, s5: i64) -> R<()> {
-    let mask = rd32(c, this.wrapping_add(DJ_LINE_MASK));
+    let mask = read_audio(c, this, |a| a.used_between_events_picks as u32);
     let bit = 1u32.wrapping_shl((s5 as u32) & 31);
-    wr32(c, this.wrapping_add(DJ_LINE_MASK), mask | bit);
+    with_audio(c, this, |a| {
+        a.used_between_events_picks = (mask | bit) as i32
+    });
     if (s5 as u64) < 8 {
         match s5 as u32 {
             0 => {
@@ -182,7 +195,7 @@ fn dj_chatter_tail(c: &mut Cpu, this: u32, s5: i64) -> R<()> {
 /// unused, then pick one unused line with `Audio_Rand` and set its bit.
 fn dj_chatter_pick(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
     let limit: i64 = if a1 == 0 { 8 } else { 5 };
-    let mask = rd32(c, this.wrapping_add(DJ_LINE_MASK));
+    let mask = read_audio(c, this, |a| a.used_between_events_picks as u32);
     let mut unused: u32 = 0;
     if limit != 0 {
         let mut idx: u32 = 0;
@@ -202,7 +215,7 @@ fn dj_chatter_pick(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
     }
     let mut s3 = unused;
     if s3 == 0 {
-        wr32(c, this.wrapping_add(DJ_LINE_MASK), 0);
+        with_audio(c, this, |a| a.used_between_events_picks = 0 as i32);
         s3 = limit as u32;
         let _ = gcall(c, BE_GET_INSTANCE, [])?;
         let be = c.g[V0][0] as u32;
@@ -239,8 +252,8 @@ fn dj_chatter_pick(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
         let second = c.g[V0][0];
         let second_ok = !second != 0;
         if first_ok && second_ok {
-            let m = rd32(c, this.wrapping_add(DJ_LINE_MASK)) | 0x8;
-            wr32(c, this.wrapping_add(DJ_LINE_MASK), m);
+            let m = read_audio(c, this, |a| a.used_between_events_picks as u32) | 0x8;
+            with_audio(c, this, |a| a.used_between_events_picks = m as i32);
         }
     }
     let sys = rd32(c, this.wrapping_add(SYS_MUSIC_BASE));
@@ -253,7 +266,7 @@ fn dj_chatter_pick(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
     let target = q.wrapping_add(1);
     let mut s5: i64 = 0;
     if (target as i32 as i64) > 0 {
-        let mask = rd32(c, this.wrapping_add(DJ_LINE_MASK));
+        let mask = read_audio(c, this, |a| a.used_between_events_picks as u32);
         let mut count: u32 = 0;
         let mut idx: u32 = 0;
         loop {
@@ -282,27 +295,29 @@ fn dj_chatter_pick(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
 /// (`Audio_Rand` over the unused bits of `+0x573c`, resetting the mask and resolving the
 /// location/category remark when all limited lines were used).
 pub fn ssx_audio_system_play_dj_chatter(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
-    if rd32(c, this.wrapping_add(DJ_PENDING)) == 0 && rd32(c, this.wrapping_add(DJ_BUSY)) == 0 {
-        let mask = rd32(c, this.wrapping_add(DJ_LINE_MASK)) | 0x80;
-        wr32(c, this.wrapping_add(DJ_PENDING), 1);
-        wr32(c, this.wrapping_add(DJ_LINE_INDEX), 3);
-        wr32(c, this.wrapping_add(DJ_LINE_MASK), mask);
-        wr32(c, this.wrapping_add(DJ_FLAG_578C), 0);
+    if read_audio(c, this, |a| a.peak_intro_done as u32) == 0
+        && read_audio(c, this, |a| a.bonus_line_queued as u32) == 0
+    {
+        let mask = read_audio(c, this, |a| a.used_between_events_picks as u32) | 0x80;
+        with_audio(c, this, |a| a.peak_intro_done = 1 as i32);
+        with_audio(c, this, |a| a.queued_between_events_pick = 3 as i32);
+        with_audio(c, this, |a| a.used_between_events_picks = mask as i32);
+        with_audio(c, this, |a| a.first_time_on_peak = 0 as i32);
         return dj_chatter_tail(c, this, 0);
     }
     let _ = gcall(c, PLAY_DJ_RESULT_CHATTER, [this])?;
     if c.g[V0][0] != 0 {
         return Ok(());
     }
-    let v1 = c.lw(this.wrapping_add(DJ_LINE_INDEX));
+    let v1 = read_audio(c, this, |a| a.queued_between_events_pick as i64 as u64);
     if v1 == u64::MAX {
         return dj_chatter_pick(c, this, a1);
     }
-    if rd32(c, this.wrapping_add(DJ_BUSY)) != 0 {
+    if read_audio(c, this, |a| a.bonus_line_queued as u32) != 0 {
         return dj_chatter_pick(c, this, a1);
     }
     let s5 = v1 as i64;
-    wr32(c, this.wrapping_add(DJ_LINE_INDEX), u32::MAX);
+    with_audio(c, this, |a| a.queued_between_events_pick = u32::MAX as i32);
     dj_chatter_tail(c, this, s5)
 }
 
@@ -311,25 +326,25 @@ pub fn ssx_audio_system_play_dj_chatter(c: &mut Cpu, this: u32, a1: u64) -> R<()
 /// among the selected result remarks (`+0x5800`, `+0x5804`, `+0x5808` against the track group
 /// limit 24/27) or the location remark, plays it and stores the chosen index at `+0x580c`.
 pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32> {
-    if rd32(c, this.wrapping_add(DJR_PENDING)) == 0 {
+    if read_audio(c, this, |a| a.event_result_pending as u32) == 0 {
         return Ok(0);
     }
-    wr32(c, this.wrapping_add(DJR_PENDING), 0);
+    with_audio(c, this, |a| a.event_result_pending = 0 as i32);
     let mut flags = [0u32; 3];
     let mut selected: i64 = 0;
-    if rd32(c, this.wrapping_add(DJR_CANDIDATE_LIST)) != 0 {
-        let v04 = if c.lw(this.wrapping_add(DJR_CAND0)) != 0 {
-            c.lw(this.wrapping_add(DJR_CAND1)) as i64
+    if read_audio(c, this, |a| a.event_finished as u32) != 0 {
+        let v04 = if read_audio(c, this, |a| a.event_result_place as i64 as u64) != 0 {
+            read_audio(c, this, |a| a.event_result_frags as i64 as u64) as i64
         } else {
             selected = 1;
             flags[0] = 1;
-            c.lw(this.wrapping_add(DJR_CAND1)) as i64
+            read_audio(c, this, |a| a.event_result_frags as i64 as u64) as i64
         };
         if !(v04 < 5) {
             selected = ((selected as u32).wrapping_add(1)) as i32 as i64;
             flags[1] = 1;
         }
-        let id = rd32(c, this.wrapping_add(DJR_TRACK_ID));
+        let id = read_audio(c, this, |a| a.event_result_location as u32);
         let _ = gcall(c, IS_TRACK_ID_GROUP0, [this, id])?;
         let cutoff: u32 = if c.g[V0][0] != 0 {
             0x1b
@@ -342,21 +357,21 @@ pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32>
                 if c.g[V0][0] != 0 { 0x1b } else { 0x18 }
             }
         };
-        let w08 = c.lw(this.wrapping_add(DJR_CAND2)) as i64;
+        let w08 = read_audio(c, this, |a| a.event_result_uber_tricks as i64 as u64) as i64;
         if !(w08 < cutoff as i64) {
             selected = ((selected as u32).wrapping_add(1)) as i32 as i64;
             flags[2] = 1;
         }
     }
-    wr32(c, this.wrapping_add(DJR_CANDIDATE_LIST), 0);
+    with_audio(c, this, |a| a.event_finished = 0 as i32);
     if selected == 0 {
-        if rd32(c, this.wrapping_add(DJR_LOCATION_ON)) == 0 {
+        if read_audio(c, this, |a| a.in_transport as u32) == 0 {
             return Ok(0);
         }
-        if c.lw(this.wrapping_add(DJR_LOCATION)) == 0x17 {
+        if read_audio(c, this, |a| a.last_transport_track as i64 as u64) == 0x17 {
             return Ok(0);
         }
-        let id = rd32(c, this.wrapping_add(DJR_LOCATION));
+        let id = read_audio(c, this, |a| a.last_transport_track as u32);
         let _ = gcall(c, IS_TRACK_ID_GROUP5, [this, id])?;
         if c.g[V0][0] != 0 {
             let _ = gcall(c, PLAY_DJ_CHATTER, [this, 0])?;
@@ -371,7 +386,7 @@ pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32>
         return Ok(1);
     }
     if selected >= 2 {
-        let last = c.lw(this.wrapping_add(DJR_LAST));
+        let last = read_audio(c, this, |a| a.last_event_result_line as i64 as u64);
         if last != u64::MAX {
             let slot = last as u32;
             if (slot as usize) < 3 && flags[slot as usize] != 0 {
@@ -413,16 +428,16 @@ pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32>
             let _ = gcall(c, DJ_SAY_2102, [this])?;
         }
         1 => {
-            let id = rd32(c, this.wrapping_add(DJR_TRACK_ID));
+            let id = read_audio(c, this, |a| a.event_result_location as u32);
             let _ = gcall(c, DJ_SAY_212E, [this, id])?;
         }
         2 => {
-            let id = rd32(c, this.wrapping_add(DJR_TRACK_ID));
+            let id = read_audio(c, this, |a| a.event_result_location as u32);
             let _ = gcall(c, DJ_SAY_212F, [this, id])?;
         }
         _ => {}
     }
-    wr32(c, this.wrapping_add(DJR_LAST), s1);
+    with_audio(c, this, |a| a.last_event_result_line = s1 as i32);
     Ok(1)
 }
 
@@ -607,7 +622,7 @@ pub fn ssx_audio_system_arcade_say_2133(c: &mut Cpu, this: u32, obj: u64, ev: u3
 /// the section-speech flag (`+0x5818`) is set and `IsCharacterSpeaking(self, 10)` returns a
 /// positive 64-bit value.
 pub fn ssx_audio_system_is_section_speech_pending(c: &mut Cpu, this: u32) -> R<u32> {
-    if rd32(c, this.wrapping_add(SECTION_PENDING)) == 0 {
+    if read_audio(c, this, |a| a.scripted_dj_line as u32) == 0 {
         return Ok(0);
     }
     let _ = gcall(c, IS_CHARACTER_SPEAKING, [this, 0xa])?;
@@ -628,7 +643,9 @@ pub fn ssx_audio_system_crowd_stream_done_callback(
 ) -> R<bool> {
     guest_call::with_stack(c, 0x40, |c| {
         gcall(c, SND_LOCK, [])?;
-        let handle = rd32(c, monitor.wrapping_add(MONITOR_STREAM));
+        // `monitor` is a timer record inside the audio system, read through a peek.
+        let handle_at = monitor.wrapping_add(MONITOR_STREAM);
+        let handle = c.peek_at(&[handle_at], |c| rd32(c, handle_at));
         let request = locked_request_status(c, handle)?;
         gcall(c, SND_UNLOCK, [])?;
         if (request.code as i32) < 0 || request.state != STATE_UNKNOWN {

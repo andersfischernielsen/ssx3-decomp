@@ -190,6 +190,7 @@ const MUSIC_SYS: u32 = 0x118;
 const MUSIC_VPTR: u32 = 0x5558;
 const SPEECH_SYS: u32 = 0x5560;
 const BANK_MONITOR_DESTROYALL_VT: u32 = 0xab0;
+#[cfg(test)]
 const BANK_CFG: u32 = 0xacc;
 #[cfg(test)]
 const SONG_PLAYING: u32 = 0x530;
@@ -369,7 +370,7 @@ fn set_bank_object(c: &mut Cpu, this: u32, bank: u32, value: u32) {
 fn unload_probe(c: &mut Cpu, this: u32, off: u32, off_next: u32) -> (u32, u32) {
     let vbase = rd32(c, this.wrapping_add(MUSIC_SYS));
     let mgr = rd32(c, vbase);
-    let cfg = rd32(c, mgr.wrapping_add(BANK_CFG));
+    let cfg = read_audio_base(c, mgr, ASYNC_SYS, |a| a.bank_manager_bank);
     let busy = (rd32(c, cfg.wrapping_add(off)) ^ 1) != 0;
     let a0 = mgr.wrapping_add(BANK_MANAGER);
     let a1 = if busy {
