@@ -23,6 +23,7 @@
 use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::fx_buffers::AirStreamerSegs;
 use crate::ps2f::FpuF32;
 use crate::view_colours::query_data;
 use ssx3_ee_rt::Cpu;
@@ -374,6 +375,8 @@ pub fn c_air_streamer_fx_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u6
                 0,
             ],
         )?;
+        // The segments are typed state from their allocation on (before the Reset).
+        c.object::<AirStreamerSegs>(alloc as u32);
         with_air_streamer_fx(c, this, |x| x.stream_buf = alloc as u32);
         c.lend_span(this, AIR_FX_LEN, |c| {
             call_full(c, AIR_STREAMER_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])
