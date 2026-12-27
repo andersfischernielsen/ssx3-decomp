@@ -26,6 +26,7 @@ use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::fx_buffers::{AIR_STREAMER_SEGS, read_air_streamer_segs};
 use crate::ps2f::{FpuF32, VuF32};
+use crate::vfx_state::VfxMan;
 use crate::view_colours::query_data;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -724,6 +725,10 @@ pub fn ps2_visual_effects_man_create(c: &mut Cpu) -> R<u64> {
             0,
         ],
     )?;
+    // The manager is typed state from its allocation on (before the constructors clear it).
+    if alloc as u32 != 0 {
+        c.object::<VfxMan>(alloc as u32);
+    }
     call_full(c, PS2_VISUAL_EFFECTS_MAN_CTOR, [alloc, 0, 0, 0, 0, 0, 0, 0])
 }
 

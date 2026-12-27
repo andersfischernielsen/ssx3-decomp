@@ -28,6 +28,7 @@
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::ps2f::{Vec4, VuF32};
+use crate::vfx_state::read_vfx_man;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -48,8 +49,6 @@ const WORLD_PAINTER_DEBUG_DRAW_NODE: u32 = 0x002b_b928;
 
 /// `PS2VisualEffectsMan`: the v-table word and its seventeen owned-object pointers at `+0`.
 const VFX_MAN_VPTR: u32 = 0x44;
-const VFX_MAN_OBJECTS: u32 = 17;
-const VFX_MAN_OBJECT_STRIDE: u32 = 4;
 /// gcc 2.9x deleting-destructor slot `{ delta at +8; fn at +0xc }`, called with flag 3.
 const VFX_MAN_OBJECT_DTOR_SLOT: u32 = 0x8;
 const VFX_DELETING_DTOR_FLAG: u64 = 3;
@@ -165,8 +164,8 @@ fn wr_quad(c: &mut Cpu, a: u32, w0: u32, w1: u32, w2: u32, w3: u32) {
 pub fn ps2_visual_effects_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     let this = this_full as u32;
     wr32(c, this.wrapping_add(VFX_MAN_VPTR), PS2_VFX_MAN_VTABLE);
-    for i in 0..VFX_MAN_OBJECTS {
-        let obj = rd32(c, this.wrapping_add(VFX_MAN_OBJECT_STRIDE * i));
+    let effects = read_vfx_man(c, this, |m| m.effects);
+    for obj in effects {
         if obj != 0 {
             let vt = rd32(c, obj);
             let slot = VSlot::read(c, vt as u64, VFX_MAN_OBJECT_DTOR_SLOT);
