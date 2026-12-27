@@ -160,7 +160,9 @@ fn member_target(c: &mut Cpu, member: &Member, owner: u32) -> MemberTarget {
     let (func, slot) = if (index as i64) < 0 {
         (member.func, None)
     } else {
-        let table = rd32(c, owner.wrapping_add(member.vptr_offset));
+        // The owner may be the typed audio system: peek the word.
+        let at = owner.wrapping_add(member.vptr_offset);
+        let table = c.peek_at(&[at], |c| rd32(c, at));
         let slot = c.ld(table.wrapping_add((index as u32) << 3).wrapping_sub(8));
         (((slot as i64) >> 32) as u64, Some(slot))
     };

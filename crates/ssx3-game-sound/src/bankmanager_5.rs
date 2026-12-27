@@ -111,6 +111,13 @@ const AUDIO_OVERLAY_LEVEL: u32 = 0x60a0;
 const MT_EVENT_DATA1: u32 = 0x1c;
 const MT_EVENT_DATA2: u32 = 0x20;
 
+/// A word of the timer record `event` (`monitor_instance[i]` of the audio system), handed to its
+/// callback by address.
+fn event_word(c: &mut Cpu, event: u32, offset: u32) -> u32 {
+    let at = event.wrapping_add(offset);
+    c.peek_at(&[at], |c| rd(c, at))
+}
+
 /// `cSongInstance` / `cSongConfiguration` fields.
 const SONG_CONFIG: u32 = 0x00;
 const SONG_BANK_INDEX: u32 = 0x34;
@@ -822,23 +829,23 @@ pub fn ssxaudio_song_end_callback(c: &mut Cpu, this: u32, event: u32) -> R<u32> 
     let song = read_audio(c, this, |a| a.music_song_instance);
     if song == 0 {
         with_audio(c, this, |a| a.music_request_pending = 1);
-        let request = rd(c, event.wrapping_add(MT_EVENT_DATA1));
+        let request = event_word(c, event, MT_EVENT_DATA1);
         with_audio(c, this, |a| a.music_request = request as i32);
         return Ok(1);
     }
     let status = gcall_v0(c, SONG_INSTANCE_GET_PATH_STATUS, [song])?;
     if status == u64::MAX {
         with_audio(c, this, |a| a.music_request_pending = 1);
-        let request = rd(c, event.wrapping_add(MT_EVENT_DATA1));
+        let request = event_word(c, event, MT_EVENT_DATA1);
         with_audio(c, this, |a| a.music_request = request as i32);
         return Ok(1);
     }
-    let data2 = rd(c, event.wrapping_add(MT_EVENT_DATA2));
+    let data2 = event_word(c, event, MT_EVENT_DATA2);
     if data2 != 1 {
         return Ok(0);
     }
     with_audio(c, this, |a| a.music_request_pending = 1);
-    let request = rd(c, event.wrapping_add(MT_EVENT_DATA1));
+    let request = event_word(c, event, MT_EVENT_DATA1);
     with_audio(c, this, |a| a.music_request = request as i32);
     Ok(1)
 }

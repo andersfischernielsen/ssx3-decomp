@@ -403,11 +403,12 @@ pub fn reset_wipeout_sfx(c: &mut Cpu, this: u32, rider: u32) {
             a.last_wipeout_recover_percent[voice as usize] = 0.0;
         });
     } else {
-        // A view past the two players lands past the array: guest bytes.
+        // A view past the two players (an AI rider's -1) lands beside the array, in the audio
+        // system's own words: lend them.
         let at = this
             .wrapping_add(voice.wrapping_shl(2))
             .wrapping_add(LAST_WIPEOUT_RECOVER);
-        wr32(c, at, 0);
+        c.lend_at(&[at], |c| wr32(c, at, 0));
     }
 }
 
