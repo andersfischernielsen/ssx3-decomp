@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -41,8 +42,11 @@ const GP_TREE_MARGIN: u32 = 0x452c;
 
 /// `nash_Cell`: the eight child cells at `+0` (flattened `children[2][2][2]`), then
 /// `nodesinside[3]` at `+0x20`; the typed-node list (`kNash_NodeTyped = 2`) is at `+0x28`.
-const NODE_CHILDREN: u32 = 0x0;
+/// The typed-node list is `lists[2]` of the typed cell.
+const TYPED_LIST: usize = 2;
+#[cfg(test)]
 const NODE_TYPED_LIST: u32 = 0x28;
+#[cfg(test)]
 const CHILD_PTR: u32 = 0x4;
 
 /// `cTypedSpaceNode`: the intrusive `nash_Node` link (`next` at `+0`) and its type at `+8`.
@@ -154,8 +158,10 @@ pub fn world_sound_query_tree_node(
     if classify(c, pos, key, margin) != 2 {
         return Ok(());
     }
+    // The whole cell once: the recursion below never changes it.
+    let (cell_children, cell_lists) = read_cell(c, node, |n| (n.children, n.lists));
     // Append the cell's kSNT_AudioVolume (type 5) nodes to partial->overlaplist.
-    let mut item = rd32(c, node + NODE_TYPED_LIST);
+    let mut item = cell_lists[TYPED_LIST];
     while item != 0 {
         let kind = rd32(c, item + ITEM_TYPE);
         if kind == SPACE_NODE_AUDIO_VOLUME {
@@ -188,7 +194,7 @@ pub fn world_sound_query_tree_node(
         wr32(c, scratch + KEY_X, x);
         wr32(c, scratch + KEY_Y, y);
         wr32(c, scratch + KEY_Z, z);
-        let child = rd32(c, node + NODE_CHILDREN);
+        let child = cell_children[0];
         if child != 0 {
             gcall(
                 c,
@@ -198,7 +204,7 @@ pub fn world_sound_query_tree_node(
         }
         x = x.wrapping_add(1);
         wr32(c, scratch + KEY_X, x);
-        let child = rd32(c, node + 4 * CHILD_PTR);
+        let child = cell_children[4];
         if child != 0 {
             gcall(
                 c,
@@ -208,7 +214,7 @@ pub fn world_sound_query_tree_node(
         }
         y = y.wrapping_add(1);
         wr32(c, scratch + KEY_Y, y);
-        let child = rd32(c, node + 6 * CHILD_PTR);
+        let child = cell_children[6];
         if child != 0 {
             gcall(
                 c,
@@ -218,7 +224,7 @@ pub fn world_sound_query_tree_node(
         }
         x = x.wrapping_sub(1);
         wr32(c, scratch + KEY_X, x);
-        let child = rd32(c, node + 2 * CHILD_PTR);
+        let child = cell_children[2];
         if child != 0 {
             gcall(
                 c,
@@ -228,7 +234,7 @@ pub fn world_sound_query_tree_node(
         }
         z = z.wrapping_add(1);
         wr32(c, scratch + KEY_Z, z);
-        let child = rd32(c, node + 3 * CHILD_PTR);
+        let child = cell_children[3];
         if child != 0 {
             gcall(
                 c,
@@ -238,7 +244,7 @@ pub fn world_sound_query_tree_node(
         }
         x = x.wrapping_add(1);
         wr32(c, scratch + KEY_X, x);
-        let child = rd32(c, node + 7 * CHILD_PTR);
+        let child = cell_children[7];
         if child != 0 {
             gcall(
                 c,
@@ -248,7 +254,7 @@ pub fn world_sound_query_tree_node(
         }
         y = y.wrapping_sub(1);
         wr32(c, scratch + KEY_Y, y);
-        let child = rd32(c, node + 5 * CHILD_PTR);
+        let child = cell_children[5];
         if child != 0 {
             gcall(
                 c,
@@ -258,7 +264,7 @@ pub fn world_sound_query_tree_node(
         }
         x = x.wrapping_sub(1);
         wr32(c, scratch + KEY_X, x);
-        let child = rd32(c, node + CHILD_PTR);
+        let child = cell_children[1];
         if child != 0 {
             gcall(
                 c,

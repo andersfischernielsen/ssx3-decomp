@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -49,7 +50,9 @@ const COLLECT_NODE: u32 = 0x0017_6890;
 
 // --- Guest object layouts. ---------------------------------------------------------------------
 
-// An octree node: eight child pointers at +0x0..+0x1c, its trigger list at +0x28.
+// An octree node is a typed `NashCell`: its trigger list is `lists[2]` (+0x28).
+const TYPED_LIST: usize = 2;
+#[cfg(test)]
 const NODE_LIST: u32 = 0x28;
 
 // A trigger-list entry (`cCTNode`): next entry at +0, kind at +8 (4 = camera trigger), trigger
@@ -174,12 +177,12 @@ fn walk_list(c: &mut Cpu, mut entry: u32, mgr: u32) -> R<()> {
 /// The "child wholly inside the box" path: walk the child's own list with `mgr`, then collect
 /// each of its eight non-null children.
 fn collect_subtree(c: &mut Cpu, node: u32, mgr: u32) -> R<()> {
-    let list = rd32(c, node.wrapping_add(NODE_LIST));
+    let (cell_children, cell_lists) = read_cell(c, node, |n| (n.children, n.lists));
+    let list = cell_lists[TYPED_LIST];
     if list != 0 {
         walk_list(c, list, mgr)?;
     }
-    for i in 0..8u32 {
-        let child = rd32(c, node.wrapping_add(4 * i));
+    for child in cell_children {
         if child != 0 {
             gcall(c, COLLECT_NODE, [child, mgr])?;
         }
@@ -192,8 +195,7 @@ fn collect_subtree(c: &mut Cpu, node: u32, mgr: u32) -> R<()> {
 #[allow(clippy::too_many_arguments)]
 fn visit_child(
     c: &mut Cpu,
-    node: u32,
-    offset: u32,
+    child: u32,
     overlap: bool,
     inside: bool,
     hit: u32,
@@ -202,7 +204,6 @@ fn visit_child(
     box_: u32,
     frame: u32,
 ) -> R<()> {
-    let child = rd32(c, node.wrapping_add(offset));
     if child != 0 && overlap {
         if inside {
             collect_subtree(c, child, ctx2)?;
@@ -225,7 +226,9 @@ pub fn collect_octree_triggers_in_box(
     cell: u32,
 ) -> R<()> {
     framed(c, FRAME_SIZE, |c, frame| {
-        let root_list = rd32(c, node.wrapping_add(NODE_LIST));
+        // The whole cell once: nothing below changes the octree.
+        let (cell_words_children, cell_words_lists) = read_cell(c, node, |n| (n.children, n.lists));
+        let root_list = cell_words_lists[TYPED_LIST];
         if root_list != 0 {
             walk_list(c, root_list, ctx1)?;
         }
@@ -309,8 +312,7 @@ pub fn collect_octree_triggers_in_box(
         write_desc(c, frame, child_level, dx, dy, dz);
         visit_child(
             c,
-            node,
-            0x00,
+            cell_words_children[0],
             fu0 && fv0 && fw0,
             iu0 && iv0 && iw0,
             hit,
@@ -323,8 +325,7 @@ pub fn collect_octree_triggers_in_box(
         write_desc(c, frame, child_level, dx, dy, dz);
         visit_child(
             c,
-            node,
-            0x04,
+            cell_words_children[1],
             fu0 && fv0 && fw1,
             iu0 && iv0 && iw1,
             hit,
@@ -337,8 +338,7 @@ pub fn collect_octree_triggers_in_box(
         write_desc(c, frame, child_level, dx, dy, dz);
         visit_child(
             c,
-            node,
-            0x0c,
+            cell_words_children[3],
             fu0 && fv1 && fw1,
             iu0 && iv1 && iw1,
             hit,
@@ -351,8 +351,7 @@ pub fn collect_octree_triggers_in_box(
         write_desc(c, frame, child_level, dx, dy, dz);
         visit_child(
             c,
-            node,
-            0x08,
+            cell_words_children[2],
             fu0 && fv1 && fw0,
             iu0 && iv1 && iw0,
             hit,
@@ -365,8 +364,7 @@ pub fn collect_octree_triggers_in_box(
         write_desc(c, frame, child_level, dx, dy, dz);
         visit_child(
             c,
-            node,
-            0x18,
+            cell_words_children[6],
             fu1 && fv1 && fw0,
             iu1 && iv1 && iw0,
             hit,
@@ -379,8 +377,7 @@ pub fn collect_octree_triggers_in_box(
         write_desc(c, frame, child_level, dx, dy, dz);
         visit_child(
             c,
-            node,
-            0x1c,
+            cell_words_children[7],
             fu1 && fv1 && fw1,
             iu1 && iv1 && iw1,
             hit,
@@ -393,8 +390,7 @@ pub fn collect_octree_triggers_in_box(
         write_desc(c, frame, child_level, dx, dy, dz);
         visit_child(
             c,
-            node,
-            0x14,
+            cell_words_children[5],
             fu1 && fv0 && fw1,
             iu1 && iv0 && iw1,
             hit,
@@ -407,8 +403,7 @@ pub fn collect_octree_triggers_in_box(
         write_desc(c, frame, child_level, dx, dy, dz);
         visit_child(
             c,
-            node,
-            0x10,
+            cell_words_children[4],
             fu1 && fv0 && fw0,
             iu1 && iv0 && iw0,
             hit,

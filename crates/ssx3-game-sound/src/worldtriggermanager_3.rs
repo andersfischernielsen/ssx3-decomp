@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_game_base::audio::read_audio;
+use ssx3_game_base::nash::{NashHash, read_hash};
 use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -76,7 +77,9 @@ const NEAR_REFRESH: u32 = 0x11c;
 /// `+0x10`, reached through `module + 0x20`.
 #[cfg(test)]
 const SOUND_TREE: u32 = 0x20;
+#[cfg(test)]
 const CELL_SIZE: u32 = 0x14;
+#[cfg(test)]
 const CELL_SUBTREE: u32 = 0x10;
 
 /// An emitter source (`a3`): the placed object (`+0xc`) and the data block (`+0x10`); the
@@ -598,27 +601,21 @@ fn refresh_query(c: &mut Cpu, list: u32, pos: [u32; 4], base: u32) -> R<()> {
     }
     wr32(c, ctx + 4, pos_copy);
     let ctx_pos = ctx + 4;
-    let root_sub = rd32(c, tree.wrapping_add(CELL_SUBTREE));
-    for k in 0..8u32 {
-        let cell = tree.wrapping_add(CELL_SIZE.wrapping_mul(k));
-        let sub = if k == 0 {
-            root_sub
-        } else {
-            rd32(c, cell.wrapping_add(CELL_SUBTREE))
-        };
-        if sub == 0 {
+    let roots = read_hash(c, tree, |h| h.roots);
+    for (k, root) in (0u32..).zip(roots) {
+        let node = root.cell;
+        if node == 0 {
             continue;
         }
-        let node = if k == 0 {
-            sub
-        } else {
-            rd32(c, cell.wrapping_add(CELL_SUBTREE))
-        };
-        gcall(
-            c,
-            WORLD_SOUND_QUERY_TREE_NODE,
-            [base + 0x28 + k, ctx, ctx, ctx_pos, node, cell],
-        )?;
+        // The root key is the hash's own words: the query reads it as raw guest bytes.
+        let cell = tree.wrapping_add(NashHash::root_offset(k));
+        c.peek_at(&[cell], |c| {
+            gcall(
+                c,
+                WORLD_SOUND_QUERY_TREE_NODE,
+                [base + 0x28 + k, ctx, ctx, ctx_pos, node, cell],
+            )
+        })?;
     }
     c.object::<WorldSoundList>(list).pos = pos;
     Ok(())
