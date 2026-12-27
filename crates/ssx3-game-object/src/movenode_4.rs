@@ -37,6 +37,7 @@ use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::mod_state::{ModPart, block_of, tex_flip_of, uv_scroll_of};
 use ssx3_game_intersect::transform_modifiers::{
@@ -57,6 +58,7 @@ const WORLD_GET_AVALANCHE_MATRIX: u32 = 0x002d_1cf0;
 // --- Object / move-node / modifier layout. -----------------------------------------------------
 
 const OBJ_VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const OBJ_INSTANCE: u32 = 0x18;
 const OBJ_LIGHT: u32 = 0x94;
 const OBJ_V41_SLOT: u32 = 0x148;
@@ -163,7 +165,7 @@ fn publish_vf_quad(c: &mut Cpu, reg: usize, q: u128) {
 pub fn mod_obj_v05(c: &mut Cpu, this_full: u64, anim_mats_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
-    let obj = c.lw(this.wrapping_add(OBJ_INSTANCE));
+    let obj = sx(node_instance(c, this));
     let cache = current_cache(c);
     let visible = instance_loaded(c, cache, obj as u32);
     if !visible {
@@ -193,13 +195,13 @@ pub fn mod_obj_v05(c: &mut Cpu, this_full: u64, anim_mats_full: u64, flags_full:
         let light = if light_ptr != 0 {
             sx((light_ptr as u32).wrapping_add(0x24))
         } else {
-            let obj = c.lw(this.wrapping_add(OBJ_INSTANCE));
+            let obj = sx(node_instance(c, this));
             c.lw((obj as u32).wrapping_add(OBJ_LIGHT))
         };
         let vt = c.lw((grman as u32).wrapping_add(GFX_CAMERA_VT));
         let (delta, func) = slot(c, vt as u32, GFX_DRAW_SLOT);
         let fade = c.read_object(this, |o: &ModPart| o.alpha.to_bits());
-        let obj = c.lw(this.wrapping_add(OBJ_INSTANCE));
+        let obj = sx(node_instance(c, this));
         let receiver = sx((grman as u32).wrapping_add(delta));
         c.f[12] = fade;
         call_full(
@@ -337,7 +339,7 @@ pub fn mod_obj_add_multi_spline_modifier(c: &mut Cpu, this_full: u64, desc_full:
             0,
         ],
     )?;
-    let instance = c.lw((this_full as u32).wrapping_add(OBJ_INSTANCE));
+    let instance = sx(node_instance(c, this_full as u32));
     let modifier = call_full(
         c,
         MULTI_SPLINE_MODIFIER_CTOR,

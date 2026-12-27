@@ -48,6 +48,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_flags;
 
 type R<T> = Result<T, Unwound>;
 
@@ -84,10 +85,11 @@ const LINK_LIST: u32 = 0x18;
 const ANIM_SCRIPT_LIST: u32 = 0x2c;
 const LIST_HEAD: u32 = 0xc;
 /// The move node: its base sub-object (`this + 0x14`), the base's v-table word (`this + 0x20`),
-/// the flags halfword (bit 0: ask the base first), the matrix table; and slot 51 of the base's
+/// the flags halfword (bit 0: ask the base first; `NodePart::flags` of the base), the matrix table; and slot 51 of the base's
 /// v-table (a halfword `this` adjustment, then the method at +4; 8 bytes per slot).
 const MOD_BASE: u32 = 0x14;
 const MOD_BASE_VTABLE: u32 = 0x20;
+#[cfg(test)]
 const MOD_FLAGS: u32 = 0x26;
 const MOD_MATRICES: u32 = 0x44;
 const VTABLE_SLOT_51: u32 = 0x198;
@@ -187,8 +189,8 @@ pub fn anim_object_fire_end_script(c: &mut Cpu, this: u32) -> R<u32> {
 /// the base adjusted by the slot's halfword); then the address of the `index`th 64-byte matrix
 /// of the matrix table (read after the call).
 pub fn mod_obj_get_matrix_at(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let flags = c.lhu(at(this, MOD_FLAGS));
     let base = at(this, MOD_BASE);
+    let flags = node_flags(c, base);
     if flags & 1 != 0 {
         let vtable = rd32(c, at(this, MOD_BASE_VTABLE));
         let adjust = c.lh(at(vtable, VTABLE_SLOT_51)) as u32;

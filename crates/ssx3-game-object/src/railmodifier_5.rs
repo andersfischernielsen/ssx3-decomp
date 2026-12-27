@@ -34,6 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_sort_index;
 use ssx3_game_intersect::mod_state::{ModifierBlock, tex_flip_of, uv_scroll_of};
 use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
@@ -111,8 +112,7 @@ const ALLOC_TAG: u32 = 0x0048_ea60;
 const STREAM_WRITE_BYTES_SLOT: u32 = 0x8;
 const STREAM_WRITE_PTR_SLOT: u32 = 0x28;
 
-/// `SyncProcess::id` field and the object's "get id" v-table slot.
-const SYNC_ID: u32 = 0x14;
+/// The object's "get id" v-table slot.
 const OBJ_GET_ID_SLOT: u32 = 0x40;
 
 /// V-table constants installed by the destructors (`+0xc` on object nodes, `+0` on spline
@@ -540,7 +540,7 @@ pub fn sync_process_id_equals(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<b
     let (delta, target) = vtable_slot(c, vt, OBJ_GET_ID_SLOT);
     let this_arg = sx(obj.wrapping_add(delta));
     let reported = call_full(c, target, [this_arg, obj_full, 0, 0, 0, 0, 0, 0])?;
-    let id = c.lw(this.wrapping_add(SYNC_ID));
+    let id = node_sort_index(c, this) as i32 as i64 as u64;
     Ok((id ^ reported) == 0)
 }
 
@@ -1828,7 +1828,7 @@ mod tests {
                 3 => 0,
                 _ => r.next_u32(),
             };
-            put32(c, this.wrapping_add(SYNC_ID), id);
+            put32(c, this.wrapping_add(0x14), id);
             let reported = match seed % 5 {
                 0 => sx(id),
                 1 => sx(id ^ 1),

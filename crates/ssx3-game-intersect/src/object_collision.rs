@@ -67,6 +67,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -82,8 +83,10 @@ const MESH_LEAF_TRIANGLES: u32 = 0x0032_c0f8;
 
 /// Every object starts with its v-table pointer.
 const OBJECT_VTABLE: u32 = 0x00;
-/// `cMoveNode`: the node's own v-table (at +0xc of the node) and the object instance.
+/// `cMoveNode`: the node's own v-table (at +0xc of the node); the object instance (+0x18) is
+/// `NodePart::instance`.
 const NODE_VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const NODE_INSTANCE: u32 = 0x18;
 
 /// The modifier v-table's entries (8 bytes each: a signed halfword `this` adjustment, a padding
@@ -306,7 +309,7 @@ pub fn mod_obj_get_root_transform1(c: &mut Cpu, this: u64, a1: u64) -> R<u64> {
     let node = this as u32;
     let object = modifier_object(c, node);
     if object == 0 {
-        let instance = rd32(c, node.wrapping_add(NODE_INSTANCE));
+        let instance = node_instance(c, node);
         return Ok(sx(instance.wrapping_add(INST_MATRIX)));
     }
     let vtable = object_vtable(c, object);
@@ -389,7 +392,7 @@ pub fn flex_bridge_intersect(
             wrq(c, inverse_at.wrapping_add(0x10 * r as u32), row);
         }
 
-        let instance = rd32(c, node.wrapping_add(NODE_INSTANCE));
+        let instance = node_instance(c, node);
         let scale = rdf(c, instance.wrapping_add(INST_SCALE));
         c.f[12] = FpuF32::ONE.div(scale).0;
         let query_vtable = c.lw((query as u32).wrapping_add(VOLUME_VTABLE));
@@ -451,7 +454,7 @@ fn hit_to_node_space(c: &mut Cpu, node: u32, matrix_at: u32, hit: u32) {
     wr32(c, hit.wrapping_add(HIT_CLEAR_E), 0);
     let w = rdf(c, hit.wrapping_add(HIT_POSITION + 12));
 
-    let instance = rd32(c, node.wrapping_add(NODE_INSTANCE));
+    let instance = node_instance(c, node);
     let scale = rdf(c, instance.wrapping_add(INST_SCALE));
     let position = [
         VuF32((x * scale).0),
@@ -468,9 +471,9 @@ fn hit_to_node_space(c: &mut Cpu, node: u32, matrix_at: u32, hit: u32) {
     wr32(c, hit.wrapping_add(HIT_KIND), KIND_NODE);
     wrq(c, hit.wrapping_add(HIT_NORMAL), normal);
 
-    let instance = rd32(c, node.wrapping_add(NODE_INSTANCE));
+    let instance = node_instance(c, node);
     wr32(c, hit.wrapping_add(HIT_INSTANCE), instance);
-    let instance = rd32(c, node.wrapping_add(NODE_INSTANCE));
+    let instance = node_instance(c, node);
     let parts = rd32(c, instance.wrapping_add(INST_PARTS));
     let part_count = rd32(c, parts.wrapping_add(PARTS_COUNT));
     wr32(c, hit.wrapping_add(HIT_TRIANGLE), 0);
@@ -480,7 +483,7 @@ fn hit_to_node_space(c: &mut Cpu, node: u32, matrix_at: u32, hit: u32) {
     wrq(c, hit.wrapping_add(HIT_ZERO_A), zero);
     let zero = rdq(c, ZERO_VECTOR);
     wrq(c, hit.wrapping_add(HIT_ZERO_B), zero);
-    let instance = rd32(c, node.wrapping_add(NODE_INSTANCE));
+    let instance = node_instance(c, node);
     let record = rd32(c, instance.wrapping_add(INST_RECORD));
     let part_at = (part as i32)
         .wrapping_mul(RECORD_PART_SIZE as i32)

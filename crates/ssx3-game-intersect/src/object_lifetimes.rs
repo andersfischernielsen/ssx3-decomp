@@ -44,6 +44,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,6 +80,7 @@ const SYNC_PROCESS_VTABLE: u32 = 0x0049_1e00;
 const MOD_OBJ_VTABLE: u32 = 0x0049_1028;
 const ANIM_OBJECT_VTABLE: u32 = 0x0049_0cc8;
 /// `WorldObj`: its node reference (an instance node) and the node's flags.
+#[cfg(test)]
 const WORLD_NODE_REF: u32 = 0x18;
 const NODE_FLAGS: u32 = 0x8;
 /// The flags the node keeps of its low half (`& 0xffff0300`) and the bit set last.
@@ -213,19 +215,19 @@ pub fn sync_process_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
 pub fn world_obj_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
     let this32 = this as u32;
     wr32(c, at(this32, OBJ_VTABLE), WORLD_OBJ_VTABLE);
-    let node = rd32(c, at(this32, WORLD_NODE_REF));
+    let node = node_instance(c, this32);
     call64(c, WORLD_OBJ_UNLINK_INSTANCE, [this, sx(node), 0, 0])?;
-    let node = rd32(c, at(this32, WORLD_NODE_REF));
+    let node = node_instance(c, this32);
     let node_flags = rd32(c, at(node, NODE_FLAGS));
     wr32(c, at(node, NODE_FLAGS), node_flags & KEEP_FLAGS);
-    let node = rd32(c, at(this32, WORLD_NODE_REF));
+    let node = node_instance(c, this32);
     let node_flags = rd32(c, at(node, NODE_FLAGS));
     wr32(
         c,
         at(node, NODE_FLAGS),
         node_flags | ((node_flags as i32) >> 16) as u32,
     );
-    let node = rd32(c, at(this32, WORLD_NODE_REF));
+    let node = node_instance(c, this32);
     let node_flags = rd32(c, at(node, NODE_FLAGS));
     wr32(c, at(node, NODE_FLAGS), node_flags | KILLED_FLAG);
     call64(c, SYNC_PROCESS_DTOR, [this, flags, 0, 0])?;

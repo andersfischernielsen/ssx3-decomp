@@ -77,6 +77,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{adopt_node, node_flags, node_type, set_node_flags, with_node};
 
 type R<T> = Result<T, Unwound>;
 
@@ -100,9 +101,15 @@ const WORLD_OBJ_VTABLE: u32 = 0x0049_1c80;
 /// The process object: v-table, process type (a halfword), flags (a halfword), and the world
 /// object's node reference.
 const OBJ_VTABLE: u32 = 0xc;
+/// The process type and the node reference live in the typed `NodePart` (`obj_node`).
+#[cfg(test)]
 const PROCESS_TYPE: u32 = 0x10;
+#[cfg(test)]
 const OBJ_FLAGS: u32 = 0x12;
+#[cfg(test)]
 const WORLD_NODE_REF: u32 = 0x18;
+/// The span of the node's words the replay stream's `Read` writes (type and flags).
+const STREAM_SPAN: u32 = 0x10;
 /// The node's flags word; bit 8 keeps the node from becoming a focus object.
 const NODE_FLAGS: u32 = 8;
 const NODE_NO_FOCUS: u32 = 0x100;
@@ -199,9 +206,11 @@ pub fn typed_process_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u
     let this32 = this as u32;
     call64(c, GAME_PROCESS_CTOR_2, [this, a1, 0, 0])?;
     wr32(c, at(this32, OBJ_VTABLE), TYPED_PROCESS_VTABLE);
-    let dst = sx(at(this32, PROCESS_TYPE));
-    vcall(c, stream as u32, 0, STREAM_READ, [dst, 4, 0])?;
-    let kind = c.lh(at(this32, PROCESS_TYPE)) as u32;
+    let dst = sx(at(this32, STREAM_SPAN));
+    c.lend_span(at(this32, STREAM_SPAN), 4, |c| {
+        vcall(c, stream as u32, 0, STREAM_READ, [dst, 4, 0])
+    })?;
+    let kind = node_type(c, this32) as i32 as u32;
     let count = at(TYPE_COUNTS, kind << 2);
     let n = rd32(c, count).wrapping_add(1);
     wr32(c, count, n);
@@ -215,7 +224,8 @@ pub fn typed_process_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u
 pub fn world_obj_ctor(c: &mut Cpu, this: u64, a1: u64, kind: u64, node: u64) -> R<u64> {
     let this32 = this as u32;
     call64(c, SYNC_PROCESS_CTOR, [this, a1, kind, 0])?;
-    wr32(c, at(this32, WORLD_NODE_REF), node as u32);
+    adopt_node(c, this32);
+    with_node(c, this32, |n| n.instance = node as u32);
     wr32(c, at(this32, OBJ_VTABLE), WORLD_OBJ_VTABLE);
     call64(c, WORLD_OBJ_LINK_INSTANCE, [this, node, 0, 0])?;
     let flags = rd32(c, at(node as u32, NODE_FLAGS));
@@ -232,8 +242,8 @@ pub fn game_process_post_update() {}
 
 /// `ModObj_v51(this)`: clear bit 0 of the object's flags (the bit `ModObj_ctor_2` sets).
 pub fn mod_obj_v51(c: &mut Cpu, this: u32) {
-    let flags = c.lhu(at(this, OBJ_FLAGS));
-    c.sh(at(this, OBJ_FLAGS), flags & !1);
+    let flags = node_flags(c, this);
+    set_node_flags(c, this, flags & !1);
 }
 
 // --- Adapters. -------------------------------------------------------------------------------

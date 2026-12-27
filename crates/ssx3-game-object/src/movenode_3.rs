@@ -38,6 +38,7 @@ use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, transform_of};
 use ssx3_game_intersect::transform_modifiers::PositionModifier;
 
@@ -88,6 +89,7 @@ const SPATIAL_HASH_UPDATE: u32 = 0x0032_91e0;
 
 /// Move-node / modifier layout.
 const MODOBJ_VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const MODOBJ_NODE: u32 = 0x18;
 const MODOBJ_FIELD_20: u32 = 0x20;
 const MODOBJ_FIELD_24: u32 = 0x24;
@@ -180,6 +182,12 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     r
 }
 
+/// The instance record of the move node at `this` (`NodePart::instance`), as the sign-extended
+/// word a `lw` gives.
+fn move_node_instance(c: &mut Cpu, this: u32) -> u64 {
+    sx(node_instance(c, this))
+}
+
 fn publish_vf_row(c: &mut Cpu, reg: usize, row: [VuF32; 4]) {
     vu0_scratch::set_vf(
         c,
@@ -213,28 +221,30 @@ pub fn mod_obj_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let stream_lo = stream as u32;
     with_frame(c, 0x40, |c, frame| {
         call_full(c, WORLD_OBJ_SAVE, [this, stream, 0, 0, 0, 0, 0, 0])?;
-        // The stream copies the three words out of the object.
-        c.release_object(this_lo);
-        for off in [MODOBJ_FIELD_20, MODOBJ_FIELD_24, MODOBJ_FLAG_28] {
-            let vt_full = c.lw(stream_lo);
-            let vt = vt_full as u32;
-            let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
-            let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
-            call_full(
-                c,
-                target,
-                [
-                    sx(stream_lo.wrapping_add(delta)),
-                    sx(this_lo.wrapping_add(off)),
-                    4,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-        }
+        // The stream copies the three words out of the object: they are written back first.
+        c.peek_span(this_lo.wrapping_add(MODOBJ_FIELD_20), 12, |c| -> R<()> {
+            for off in [MODOBJ_FIELD_20, MODOBJ_FIELD_24, MODOBJ_FLAG_28] {
+                let vt_full = c.lw(stream_lo);
+                let vt = vt_full as u32;
+                let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
+                let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
+                call_full(
+                    c,
+                    target,
+                    [
+                        sx(stream_lo.wrapping_add(delta)),
+                        sx(this_lo.wrapping_add(off)),
+                        4,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    ],
+                )?;
+            }
+            Ok(())
+        })?;
         let vt_full = c.lw(stream_lo);
         let vt = vt_full as u32;
         let has = (block_of(c, this_lo) != 0) as u32;
@@ -316,7 +326,7 @@ pub fn mod_obj_v49(c: &mut Cpu, this: u64) -> R<()> {
             return Ok(());
         }
         let old_ptr = call_full(c, MODIFIER_BLOCK_GET_BOUNDS, [block, 0, 0, 0, 0, 0, 0, 0])?;
-        let node = c.lw(this_lo.wrapping_add(MODOBJ_NODE));
+        let node = move_node_instance(c, this_lo);
         let old0 = c.bus.read128(old_ptr as u32);
         let old1 = c.bus.read128((old_ptr as u32).wrapping_add(0x10));
         c.bus.write128(frame.wrapping_add(0x20), old0);
@@ -347,7 +357,7 @@ pub fn mod_obj_v49(c: &mut Cpu, this: u64) -> R<()> {
             MODIFIER_BLOCK_SET_BOUNDS,
             [block2, sx(frame), 0, 0, 0, 0, 0, 0],
         )?;
-        let node2 = c.lw(this_lo.wrapping_add(MODOBJ_NODE));
+        let node2 = move_node_instance(c, this_lo);
         let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
         call_full(
             c,
@@ -397,18 +407,18 @@ pub fn object_ctor(c: &mut Cpu, this: u64, list: u64, node: u64, a3: u64, a4: u6
         .write32(this_lo.wrapping_add(MODOBJ_VTABLE), OBJECT_VTABLE);
     let mut set_bit2 = a4 != 0;
     if !set_bit2 {
-        let node_lo = c.lw(this_lo.wrapping_add(MODOBJ_NODE)) as u32;
+        let node_lo = move_node_instance(c, this_lo) as u32;
         let flags = c.lw(node_lo.wrapping_add(NODE_FLAGS)) as u32;
         set_bit2 = (flags & 3) == 3;
     }
     if set_bit2 {
-        let node_lo = c.lw(this_lo.wrapping_add(MODOBJ_NODE)) as u32;
+        let node_lo = move_node_instance(c, this_lo) as u32;
         let flags = c.bus.read32(node_lo.wrapping_add(NODE_FLAGS));
         c.bus
             .write32(node_lo.wrapping_add(NODE_FLAGS), (flags & !2) | 4);
     }
     if a3 != 0 {
-        let node_lo = c.lw(this_lo.wrapping_add(MODOBJ_NODE)) as u32;
+        let node_lo = move_node_instance(c, this_lo) as u32;
         let flags = c.bus.read32(node_lo.wrapping_add(NODE_FLAGS));
         c.bus
             .write32(node_lo.wrapping_add(NODE_FLAGS), (flags & !0x40) | 0x20);
@@ -513,7 +523,7 @@ pub fn mod_obj_take_over_object(c: &mut Cpu, this: u64, src: u64) -> R<()> {
         target,
         [sx(src_lo.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
     )?;
-    let own_node = c.lw(self_lo.wrapping_add(MODOBJ_NODE));
+    let own_node = move_node_instance(c, self_lo);
     let own = sx((own_node as u32).wrapping_add(0x10));
     if matrix == own {
         let vt = c.lw(src_lo.wrapping_add(MODOBJ_VTABLE)) as u32;
@@ -541,7 +551,7 @@ pub fn mod_obj_take_over_object(c: &mut Cpu, this: u64, src: u64) -> R<()> {
         let vt = c.lw(src_lo.wrapping_add(MODOBJ_VTABLE)) as u32;
         let delta = c.lh(vt.wrapping_add(VT_DESTROY)) as u32;
         let target = c.lw(vt.wrapping_add(VT_DESTROY + 4)) as u32;
-        let node = c.lw(self_lo.wrapping_add(MODOBJ_NODE));
+        let node = move_node_instance(c, self_lo);
         let kept_flags = c.lw((node as u32).wrapping_add(NODE_FLAGS));
         call_full(
             c,
@@ -549,7 +559,7 @@ pub fn mod_obj_take_over_object(c: &mut Cpu, this: u64, src: u64) -> R<()> {
             [sx(src_lo.wrapping_add(delta)), 3, 0, 0, 0, 0, 0, 0],
         )?;
 
-        let node2 = c.lw(self_lo.wrapping_add(MODOBJ_NODE));
+        let node2 = move_node_instance(c, self_lo);
         c.sw((node2 as u32).wrapping_add(NODE_FLAGS), kept_flags);
         call_full(
             c,
@@ -742,7 +752,7 @@ pub fn mod_obj_set_transform_modifier(c: &mut Cpu, this: u64, modifier: u64) -> 
         target,
         [sx(this_lo.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
     )?;
-    let node = c.lw(this_lo.wrapping_add(MODOBJ_NODE));
+    let node = move_node_instance(c, this_lo);
     let flags = c.lw((node as u32).wrapping_add(NODE_FLAGS));
     let new_flags = (flags & !0x20u64) | 0x40;
     c.sw((node as u32).wrapping_add(NODE_FLAGS), new_flags);
@@ -770,7 +780,7 @@ pub fn mod_obj_add_particle_modifier(c: &mut Cpu, this: u64, desc: u64) -> R<()>
             0,
         ],
     )?;
-    let node = c.lw(this_lo.wrapping_add(MODOBJ_NODE));
+    let node = move_node_instance(c, this_lo);
     let modifier = call_full(
         c,
         PARTICLE_MODIFIER_CTOR,
@@ -800,7 +810,7 @@ pub fn modobj_add_dynamic_particle_modifier(
     let in_range = if (index as i64) < 0 {
         false
     } else {
-        let node = c.lw(this_lo.wrapping_add(MODOBJ_NODE));
+        let node = move_node_instance(c, this_lo);
         let model = c.lw((node as u32).wrapping_add(NODE_MODEL_80));
         let count = c.lw((model as u32).wrapping_add(MODEL_PART_COUNT));
         (index as i64) < (count as i64)
@@ -822,7 +832,7 @@ pub fn modobj_add_dynamic_particle_modifier(
                 0,
             ],
         )?;
-        let node = c.lw(this_lo.wrapping_add(MODOBJ_NODE));
+        let node = move_node_instance(c, this_lo);
         let modifier = call_full(
             c,
             DYNAMIC_PARTICLE_MODIFIER_CTOR,
@@ -1052,7 +1062,7 @@ pub fn mod_obj_add_rail_modifier_2(c: &mut Cpu, this: u64, desc: u64) -> R<()> {
             0,
         ],
     )?;
-    let node = c.lw(this_lo.wrapping_add(MODOBJ_NODE));
+    let node = move_node_instance(c, this_lo);
     let modifier = call_full(c, RAIL_MODIFIER_CTOR, [alloc, desc, node, 0, 0, 0, 0, 0])?;
     call_full(
         c,
@@ -1083,7 +1093,7 @@ pub fn mod_obj_add_halo_modifier(c: &mut Cpu, this: u64, desc: u64) -> R<()> {
             0,
         ],
     )?;
-    let node = c.lw(this_lo.wrapping_add(MODOBJ_NODE));
+    let node = move_node_instance(c, this_lo);
     let modifier = call_full(c, HALO_MODIFIER_CTOR, [alloc, desc, node, 0, 0, 0, 0, 0])?;
     call_full(
         c,
@@ -1902,10 +1912,11 @@ mod tests {
         c.bus.write32(CFG + C_W_IDX, idx.wrapping_add(1));
         journal_regs(c, J_WRITE_ARGS + idx.wrapping_mul(0x20), &[A0, A1, A2]);
         let src = c.g[A1][0] as u32;
+        // `ModObj_Save` hands its words over in a window (the part stays live);
+        // `PositionModifier_Save` releases its part first.
         if (SELF..SELF + ModPart::SIZE).contains(&src) {
             assert!(
-                c.live_object::<ModPart>(SELF).is_none()
-                    && c.live_object::<PositionModifier>(SELF).is_none(),
+                c.live_object::<PositionModifier>(SELF).is_none(),
                 "the words belong to the stream now"
             );
         }

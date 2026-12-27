@@ -63,6 +63,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,6 +110,7 @@ const FENCE_MESH: u32 = 0x40;
 const BRIDGE_MESH: u32 = 0x78;
 const BRIDGE_BLOCKS: [u32; 3] = [0x84, 0x80, 0x7c];
 const BRIDGE_SPRINGS: u32 = 0x50;
+#[cfg(test)]
 const BRIDGE_INSTANCE: u32 = 0x18;
 const BRIDGE_CORNERS: u32 = 0x90;
 const INSTANCE_CORNERS: u32 = 0x60;
@@ -257,7 +259,7 @@ pub fn flex_bridge_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
         for (k, quad) in quads.into_iter().enumerate() {
             c.bus.write128(at(old_box, k as u32 * QUAD_SIZE), quad);
         }
-        let inst = rd32(c, at(this32, BRIDGE_INSTANCE));
+        let inst = node_instance(c, this32);
         for k in 0..2 {
             let quad = corner(c, inst, INSTANCE_CORNERS + 12 * k);
             c.bus.write128(at(corners, k * QUAD_SIZE), quad);

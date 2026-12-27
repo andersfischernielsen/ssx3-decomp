@@ -28,6 +28,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_type, with_node};
 
 type R<T> = Result<T, Unwound>;
 
@@ -47,11 +48,8 @@ const GAME_PROCESS_VTABLE: u32 = 0x0049_1f00;
 const TYPED_PROCESS_VTABLE: u32 = 0x0049_1e80;
 const SYNC_PROCESS_VTABLE: u32 = 0x0049_1e00;
 
-/// `GameProcess` / `TypedProcess` / `SyncProcess` fields.
+/// `GameProcess` / `TypedProcess` / `SyncProcess` fields (type, flags and id are the node part).
 const PROCESS_VTABLE: u32 = 0x0c;
-const TYPED_PROCESS_TYPE: u32 = 0x10;
-const TYPED_PROCESS_FLAGS: u32 = 0x12;
-const SYNC_PROCESS_ID: u32 = 0x14;
 
 /// The two virtual-method slots (`writeToReplayFrame`) and the two replay-frame buffer offsets.
 const VTABLE_DELTA: u32 = 8;
@@ -108,7 +106,9 @@ fn call_save_slot(c: &mut Cpu, obj_full: u64, buffer: u64, a3: u64) -> R<()> {
 /// the object pointer in `a3`.
 pub fn typed_process_save(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<()> {
     let buffer = sx((this_full as u32).wrapping_add(TYPED_SAVE_BUFFER));
-    call_save_slot(c, obj_full, buffer, obj_full)
+    c.peek_span((this_full as u32).wrapping_add(TYPED_SAVE_BUFFER), 4, |c| {
+        call_save_slot(c, obj_full, buffer, obj_full)
+    })
 }
 
 /// `void SyncProcess_Save(SyncProcess* self, void* obj)` (0x354980): save the typed half
@@ -122,7 +122,9 @@ pub fn sync_process_save(c: &mut Cpu, self_full: u64, obj_full: u64, a2: u64, a3
     )?;
     let a3_after = c.g[A3][0];
     let buffer = sx((self_full as u32).wrapping_add(SYNC_SAVE_BUFFER));
-    call_save_slot(c, obj_full, buffer, a3_after)
+    c.peek_span((self_full as u32).wrapping_add(SYNC_SAVE_BUFFER), 4, |c| {
+        call_save_slot(c, obj_full, buffer, a3_after)
+    })
 }
 
 // --- GameProcess_dtor / TypedProcess_dtor. ----------------------------------------------------
@@ -162,7 +164,7 @@ pub fn typed_process_dtor(c: &mut Cpu, self_full: u64, flags_full: u64, a3: u64)
         this.wrapping_add(PROCESS_VTABLE),
         TYPED_PROCESS_VTABLE as u64,
     );
-    let ty = c.lh(this.wrapping_add(TYPED_PROCESS_TYPE)) as u32;
+    let ty = node_type(c, this) as i32 as u32;
     let slot = sx(ty.wrapping_shl(2).wrapping_add(PROCESS_TYPE_COUNTS));
     let count = sx(rd32(c, slot as u32).wrapping_sub(1));
     c.sw(slot as u32, count);
@@ -188,12 +190,12 @@ pub fn typed_process_ctor(c: &mut Cpu, self_full: u64, a1: u64, type_full: u64, 
     )?;
     let this = self_full as u32;
     let ty = type_full as u32;
-    c.sh(this.wrapping_add(TYPED_PROCESS_TYPE), ty as u64);
+    with_node(c, this, |n| n.ty = ty as i16);
     c.sw(
         this.wrapping_add(PROCESS_VTABLE),
         TYPED_PROCESS_VTABLE as u64,
     );
-    c.sh(this.wrapping_add(TYPED_PROCESS_FLAGS), 0);
+    with_node(c, this, |n| n.flags = 0);
     let index = (((ty << 16) as i32) >> 14) as u32;
     let slot = PROCESS_TYPE_COUNTS.wrapping_add(index);
     let next = sx(rd32(c, slot).wrapping_add(1));
@@ -225,7 +227,7 @@ pub fn sync_process_ctor(c: &mut Cpu, self_full: u64, a1: u64, type_full: u64, a
     let id = c.lw(at);
     let next = sx((id as u32).wrapping_add(1));
     c.sw(at, next);
-    c.sw(this.wrapping_add(SYNC_PROCESS_ID), id);
+    with_node(c, this, |n| n.sort_index = id as u32);
     Ok(self_full)
 }
 

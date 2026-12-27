@@ -36,6 +36,7 @@ use crate::ps2f::VuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::nash::{self, List};
 
@@ -65,6 +66,7 @@ const FLAG_VTABLE_VALUE: u32 = 0x0048_fc10;
 
 /// `Flag` / `cFlagNode` fields.
 const FLAG_VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const FLAG_INSTANCE: u32 = 0x18;
 
 /// `cFloatRailNode` / `cSpringRailNode` fields and node stride.
@@ -175,7 +177,7 @@ pub fn flag_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
     let this_lo = this as u32;
     c.sw(this_lo.wrapping_add(FLAG_VTABLE), FLAG_VTABLE_VALUE as u64);
     let manager = call_full(c, WORLD_GET_FLAG_MANAGER, [this, flags, 0, 0, 0, 0, 0, 0])?;
-    let instance = c.lw(this_lo.wrapping_add(FLAG_INSTANCE));
+    let instance = node_instance(c, this_lo) as i32 as i64 as u64;
     call_full(
         c,
         FLAG_MANAGER_REMOVE_FLAG,

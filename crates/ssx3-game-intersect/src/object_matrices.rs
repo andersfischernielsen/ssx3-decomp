@@ -68,6 +68,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_flags, node_instance, set_node_flags};
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,16 +110,20 @@ const OBJECT_VTABLE: u32 = 0x00;
 /// pointer, the flags (bit 0: the matrices are out of date) and the matrix cache pointer.
 const MODOBJ_MODIFIER: u32 = 0x14;
 const MODOBJ_VTABLE: u32 = 0x20;
+#[cfg(test)]
 const MODOBJ_FLAGS: u32 = 0x26;
 const MODOBJ_MATRICES: u32 = 0x44;
 /// A `cFloatingNode`: the v-table pointer, the same flags and the matrix cache pointer.
 const FLOATING_VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const FLOATING_FLAGS: u32 = 0x12;
 const FLOATING_MATRICES: u32 = 0x74;
 /// The flag bit the matrix cache refreshes clear.
 const FLAG_STALE: u64 = 0x0001;
 
-/// `cMoveNode`: the instance (its matrix is the node's own at +0x10).
+/// `cMoveNode`: the instance (its matrix is the node's own at +0x10); the node's word 0x18 is
+/// `NodePart::instance`.
+#[cfg(test)]
 const NODE_INSTANCE: u32 = 0x18;
 const INST_MATRIX: u32 = 0x10;
 
@@ -309,7 +314,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// modifier at +0x14) when the stale bit is set. The cache pointer is read after the call.
 pub fn mod_obj_get_matrices(c: &mut Cpu, this: u64) -> R<u64> {
     let obj = this as u32;
-    if c.lhu(obj.wrapping_add(MODOBJ_FLAGS)) & FLAG_STALE != 0 {
+    if u64::from(node_flags(c, obj.wrapping_add(MODOBJ_MODIFIER))) & FLAG_STALE != 0 {
         let vtable = c.lw(obj.wrapping_add(MODOBJ_VTABLE));
         let modifier = sx(obj.wrapping_add(MODOBJ_MODIFIER));
         call_virtual(c, vtable, VT_UPDATE_MATRICES, modifier, &[])?;
@@ -322,7 +327,7 @@ pub fn mod_obj_get_matrices(c: &mut Cpu, this: u64) -> R<u64> {
 /// call.
 pub fn floating_get_matrices(c: &mut Cpu, this: u64) -> R<u64> {
     let obj = this as u32;
-    if c.lhu(obj.wrapping_add(FLOATING_FLAGS)) & FLAG_STALE != 0 {
+    if u64::from(node_flags(c, obj)) & FLAG_STALE != 0 {
         let vtable = c.lw(obj.wrapping_add(FLOATING_VTABLE));
         call_virtual(c, vtable, VT_UPDATE_MATRICES, this, &[])?;
     }
@@ -342,7 +347,7 @@ pub fn floating_update_matrices(c: &mut Cpu, this: u64) -> R<()> {
     let set_matrix = c.lw((vtable as u32).wrapping_add(VT_SET_MATRIX + 4));
     let matrices = c.lw(obj.wrapping_add(FLOATING_MATRICES));
     call_regs(c, set_matrix as u32, &[target, matrix, matrices])?;
-    clear_stale(c, obj.wrapping_add(FLOATING_FLAGS));
+    clear_stale(c, obj);
     Ok(())
 }
 
@@ -362,14 +367,14 @@ pub fn anim_object_update_matrices(c: &mut Cpu, this: u64) -> R<()> {
     let set_matrix = c.lw((vtable as u32).wrapping_add(VT_SET_MATRIX + 4));
     let matrices = c.lw(obj.wrapping_add(MODOBJ_MATRICES));
     call_regs(c, set_matrix as u32, &[target, matrix, matrices])?;
-    clear_stale(c, obj.wrapping_add(MODOBJ_FLAGS));
+    clear_stale(c, obj.wrapping_add(MODOBJ_MODIFIER));
     Ok(())
 }
 
-/// The flag halfword at `at` without the stale bit (read again).
-fn clear_stale(c: &mut Cpu, at: u32) {
-    let flags = c.lhu(at) & 0xfffe;
-    c.sh(at, flags);
+/// Clear the stale bit of the node at `node`'s flags (read again).
+fn clear_stale(c: &mut Cpu, node: u32) {
+    let flags = node_flags(c, node) & 0xfffe;
+    set_node_flags(c, node, flags);
 }
 
 /// `void* cMoveNode::getMatrix()` (0x356078, slot 24): the modifier object's root transform (its
@@ -385,7 +390,7 @@ pub fn mod_obj_get_matrix(c: &mut Cpu, this: u64) -> R<u64> {
         transform_of(c, block)
     };
     if object == 0 {
-        let instance = rd32(c, node.wrapping_add(NODE_INSTANCE));
+        let instance = node_instance(c, node);
         return Ok(sx(instance.wrapping_add(INST_MATRIX)));
     }
     let vtable = c.lw((object as u32).wrapping_add(OBJECT_VTABLE));

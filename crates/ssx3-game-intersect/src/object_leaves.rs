@@ -2,15 +2,15 @@
 
 use crate::abi;
 use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::obj_node::node_instance;
 
+#[cfg(test)]
 const INSTANCE_RECORD: u32 = 0x18;
 const RECORD_MATRIX: u32 = 0x10;
 const RECORD_OBJECT: u32 = 0x0c;
 
 pub fn world_obj_matrix(c: &mut Cpu, object: u32) -> u32 {
-    c.bus
-        .read32(object.wrapping_add(INSTANCE_RECORD))
-        .wrapping_add(RECORD_MATRIX)
+    node_instance(c, object).wrapping_add(RECORD_MATRIX)
 }
 
 pub fn world_obj_has_matrices() -> bool {

@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_sort_index, node_type};
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
 use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
@@ -84,8 +85,10 @@ const STREAM_SAVE_GROUP_SLOT: u32 = 0x28;
 const STREAM_SAVE_GROUP_BYTES: u64 = 0x18;
 
 /// Process / object-node / modifier v-table fields and slots.
+#[cfg(test)]
 const TYPED_PROCESS_TYPE: u32 = 0x10;
 const SYNC_PROCESS_VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const SYNC_PROCESS_ID: u32 = 0x14;
 const OBJECT_GET_ID_SLOT: u32 = 0x40;
 const OBJECT_VTABLE: u32 = 0x0c;
@@ -544,7 +547,7 @@ pub fn game_process_v11() -> u64 {
 /// `int TypedProcess_IsType(TypedProcess* this, int type)` (0x3607a0): 1 when the sign-extended
 /// type tag at `+0x10` equals the whole incoming type lane.
 pub fn typed_process_is_type(c: &mut Cpu, this_full: u64, type_full: u64) -> u64 {
-    let tag = c.lh((this_full as u32).wrapping_add(TYPED_PROCESS_TYPE));
+    let tag = node_type(c, this_full as u32) as i64 as u64;
     ((tag ^ type_full) < 1) as u64
 }
 
@@ -563,7 +566,7 @@ pub fn sync_process_id_less_equal(c: &mut Cpu, this_full: u64, obj_full: u64) ->
         target,
         [sx(obj.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
     )?;
-    let limit = c.lw(this.wrapping_add(SYNC_PROCESS_ID));
+    let limit = node_sort_index(c, this) as i32 as i64 as u64;
     let less = id < limit;
     Ok((less as u64) ^ 1)
 }
