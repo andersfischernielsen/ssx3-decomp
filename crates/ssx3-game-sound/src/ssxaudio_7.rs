@@ -449,7 +449,8 @@ pub fn ssx_audio_system_apply_music_trigger_paint(
     let delta = c.lh(vt.wrapping_add(0x20)) as u32;
     let method = rd32(c, vt.wrapping_add(0x24));
     let ret = gcall(c, method, [obj.wrapping_add(delta)])?;
-    let code = rd32(c, ret);
+    // The method answers a pointer to the ambience bank ID in the query, a typed object.
+    let code = c.peek_at(&[ret], |c| rd32(c, ret));
     let music = this.wrapping_add(MUSIC_SYS);
     match code {
         0xffff_ffff | 0x21 => {}
@@ -882,9 +883,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{adopt_stale, hold_live};
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::world_painter::WpAmbience;
 
     // The offsets of typed fields, to fill the block.
     const RIDER_VIEW_INDEX: u32 = 0x870;
@@ -1873,6 +1875,21 @@ mod tests {
             a_ssx_audio_system_apply_music_trigger_paint,
             300,
             &apply_paint_setup,
+        );
+    }
+
+    /// The ambience bank ID lies in a live ambience query, and memory holds old bytes there.
+    #[test]
+    fn ssx_audio_system_apply_music_trigger_paint_typed_ambience_boundary() {
+        fakes::boundary(
+            ssx3_ee::s07::f_002899f8__generated,
+            a_ssx_audio_system_apply_music_trigger_paint,
+            300,
+            &|c, seed| {
+                apply_paint_setup(c, seed);
+                // `CODE_WORD` is the query's `bank_id`, at +8.
+                adopt_stale::<WpAmbience>(c, CODE_WORD - 8);
+            },
         );
     }
 

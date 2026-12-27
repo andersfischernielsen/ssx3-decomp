@@ -1,7 +1,6 @@
 //! `worldsphtree`: native `CollSphereTree` volume methods and the world overlap list queries
 //! (`docs/plans/single-loop.md`, cluster n10, list `list-n10-intersect-worldsphtree-1`): the
-//! destructor, box overlap, diameter, transform, the two triangle tests, the tree and box tests,
-//! the cell walk that gathers the objects whose box meets the query box (`Cell_GatherObjects`)
+//! destructor, box overlap, diameter, transform, the two triangle tests, the tree and box tests
 //! and the overlap list's volume query (`OverlapList_CollideVolume`).
 //!
 //! The volumes, cells, nodes, objects, vtables and hit records keep their guest layout (the
@@ -16,7 +15,7 @@
 //! for the box tests and the VU0 lane functions (`VuF32`) for the sums and differences of the
 //! box overlap and the dot product, square root and reciprocal of the normalisations. Loads and
 //! stores keep the old order wherever a store can change a later load (the hit records, the
-//! append to the gathered list, the normalised direction).
+//! normalised direction).
 //!
 //! Not reproduced on purpose: cycle charges, the saved registers and stack temporaries of the old
 //! bodies (the frames the callees see have the old size where a callee gets a buffer in it), the
@@ -84,17 +83,6 @@ const HIT_LEN: u32 = 0x40;
 const BOX_MIN: u32 = 0x00;
 const BOX_MAX: u32 = 0x10;
 
-/// `sWsListCtx` (the gather context): the list array (`+0x00`), the pointer to the count word
-/// (`+0x04`) and the query box (`+0x0c`).
-const CTX_LIST: u32 = 0x00;
-const CTX_COUNT: u32 = 0x04;
-const CTX_BOX: u32 = 0x0c;
-/// A cell: the head of its node list (`+0x20`).
-const CELL_HEAD: u32 = 0x20;
-/// A node: the next node (`+0x00`), the flags (`+0x08`: `0x20` the node's own box is the bound,
-/// `0x40` the object's), the object (`+0x0c`), the box minimum (`+0x60`) and maximum (`+0x6c`)
-/// and a word (`+0x88`) that is zero for a node that takes no part.
-const NODE_NEXT: u32 = 0x00;
 const NODE_FLAGS: u32 = 0x08;
 const NODE_OBJ: u32 = 0x0c;
 const NODE_MIN: u32 = 0x60;
@@ -433,7 +421,7 @@ fn coll_sphere_tree_collide_aabb(c: &mut Cpu, this: u32, a1: u64, a2: u64, hit: 
     Ok(1)
 }
 
-// --- Cell_GatherObjects. ------------------------------------------------------------------------
+// --- The box of an object. ----------------------------------------------------------------------
 
 /// The address of the box of the object a node holds: the object's test (no box when it answers
 /// zero, all 64 bits), then its box getter (the object read again for each call).
@@ -444,53 +432,6 @@ pub(crate) fn node_object_box(c: &mut Cpu, node: u32) -> R<Option<u32>> {
     }
     let obj = rd32(c, node.wrapping_add(NODE_OBJ));
     Ok(Some(call_virtual(c, obj, VSLOT_BOX)? as u32))
-}
-
-/// Whether the object a node holds meets the box at `ctx` (read after the calls).
-fn node_object_meets_ctx(c: &mut Cpu, ctx: u32, node: u32) -> R<bool> {
-    let Some(held) = node_object_box(c, node)? else {
-        return Ok(false);
-    };
-    let ctx_box = rd32(c, ctx.wrapping_add(CTX_BOX));
-    Ok(boxes_meet(
-        c,
-        (ctx_box.wrapping_add(BOX_MIN), ctx_box.wrapping_add(BOX_MAX)),
-        (held.wrapping_add(BOX_MIN), held.wrapping_add(BOX_MAX)),
-        FpuF32::le,
-    ))
-}
-
-/// `Cell_GatherObjects(ctx, cell)`: walk the cell's node list; a node whose bound meets the
-/// context's box (its own box when flag `0x20` is set, else its object's box when flag `0x40` is
-/// set) is appended to the context's list (`list[*count] = node; *count += 1`, the element
-/// stored before the count and the next node read after both).
-fn cell_gather_objects(c: &mut Cpu, ctx: u32, cell: u32) -> R<()> {
-    let mut node = rd32(c, cell.wrapping_add(CELL_HEAD));
-    while node != 0 {
-        let flags = rd32(c, node.wrapping_add(NODE_FLAGS));
-        let meets = if flags & NODE_OWN_BOX != 0 {
-            let ctx_box = rd32(c, ctx.wrapping_add(CTX_BOX));
-            boxes_meet(
-                c,
-                (ctx_box.wrapping_add(BOX_MIN), ctx_box.wrapping_add(BOX_MAX)),
-                (node.wrapping_add(NODE_MIN), node.wrapping_add(NODE_MAX)),
-                FpuF32::le,
-            )
-        } else if flags & NODE_OBJ_BOX != 0 {
-            node_object_meets_ctx(c, ctx, node)?
-        } else {
-            false
-        };
-        if meets {
-            let count = rd32(c, ctx.wrapping_add(CTX_COUNT));
-            let list = rd32(c, ctx.wrapping_add(CTX_LIST));
-            let n = rd32(c, count);
-            wr32(c, list.wrapping_add(n << 2), node);
-            wr32(c, count, n.wrapping_add(1));
-        }
-        node = rd32(c, node.wrapping_add(NODE_NEXT));
-    }
-    Ok(())
 }
 
 // --- OverlapList_CollideVolume. -----------------------------------------------------------------
@@ -736,12 +677,6 @@ fn a_coll_sphere_tree_collide_aabb(c: &mut Cpu) {
     done(c, ra, r);
 }
 
-fn a_cell_gather_objects(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cell_gather_objects(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
-}
-
 fn a_overlap_list_collide_volume(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = overlap_list_collide_volume(c, arg(c, 0), arg64(c, 1), arg(c, 2), arg(c, 3), arg(c, 4));
@@ -786,7 +721,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         a_coll_sphere_tree_collide_aabb,
         "CollSphereTree_CollideAABB",
     ),
-    (0x0033_09d8, a_cell_gather_objects, "Cell_GatherObjects"),
     (
         0x0033_3ef8,
         a_overlap_list_collide_volume,
@@ -832,13 +766,7 @@ mod tests {
     const LO: u32 = DATA + 0x1_1780;
     const HI: u32 = DATA + 0x1_1790;
     const OPAQUE: u32 = DATA + 0x1_1800;
-    // The gather context, its list and count word, two boxes, the cell and its nodes.
-    const CTX: u32 = DATA + 0x1_2000;
-    const LIST: u32 = DATA + 0x1_2100;
-    const CNTW: u32 = DATA + 0x1_2300;
-    const BOX_A: u32 = DATA + 0x1_2400;
-    const BOX_B: u32 = DATA + 0x1_2440;
-    const CELL: u32 = DATA + 0x1_2500;
+    // The nodes.
     const NODES: u32 = DATA + 0x1_2600;
     // Two objects with their vtables and the boxes the box getters answer.
     const OBJ_A: u32 = DATA + 0x1_3000;
@@ -1548,8 +1476,6 @@ mod tests {
         });
     }
 
-    // --- Cell_GatherObjects. ---------------------------------------------------------------------
-
     // The two objects, their vtables (a random delta word and the method for each slot: the
     // test at `+0x160`/`+0x164`, the box getter at `+0x168`/`+0x16c`) and the boxes the getters
     // answer.
@@ -1593,69 +1519,6 @@ mod tests {
         e
     }
 
-    // Branches: the node list empty or up to five nodes; per node the own-box flag (`0x20`: the
-    // six compares of the node's box against the context's box, in the old order: a failing
-    // one stops the rest), only the object flag (`0x40`: the object's test, answering 0 skips
-    // the node (all of `v0`: a high word only counts as true), then the box getter, the
-    // object, vtable and the context's box read again around the calls and compared as `<=`), both
-    // flags (the own box wins), neither or random flags; the append (`list[*count] = node`,
-    // element first, then `*count += 1`, the next node read after both) with the count word
-    // the list's first element or the list lying so that the element store hits the count word;
-    // the methods' effects (the node's object, an object's vtable, the context's box, a vtable's
-    // deltas and methods change inside the calls); the box pointer with noise above; a
-    // random delta (the `a0` the method gets) for each slot; upper halves of `a0`, `a1` random.
-    #[test]
-    fn cell_gather_objects_boundary() {
-        run(
-            ssx3_ee::s11::f_003309d8__generated,
-            a_cell_gather_objects,
-            0x0033_09d8,
-            &|c, r| {
-                build_scripts(c, r);
-                put_objects(c, r);
-                fill(c, r, CTX - 0x40, 0x40);
-                fill(c, r, CELL - 0x40, 0x40);
-                fill(c, r, LIST - 0x40, 0x90);
-                for b in [BOX_A, BOX_B] {
-                    put_box(c, r, b + BOX_MIN, b + BOX_MAX);
-                }
-                let m = 1 + r.next_u32() % 5;
-                let head = if r.next_u32() % 8 == 0 { 0 } else { NODES };
-                c.bus.write32(CELL + CELL_HEAD, head);
-                for i in 0..m {
-                    let node = NODES + 0x100 * i;
-                    fill(c, r, node, 0x40);
-                    let next = if i + 1 < m { node + 0x100 } else { 0 };
-                    c.bus.write32(node + NODE_NEXT, next);
-                    let any = r.next_u32();
-                    let flags = pick(r, &[0x20, 0x20, 0x40, 0x40, 0x60, 0, 0x2, any]);
-                    c.bus.write32(node + NODE_FLAGS, flags);
-                    let obj = pick(r, &[OBJ_A, OBJ_B]);
-                    c.bus.write32(node + NODE_OBJ, obj);
-                    put_box(c, r, node + NODE_MIN, node + NODE_MAX);
-                }
-                let n0 = r.next_u32() % 4;
-                c.bus.write32(CNTW, n0);
-                let (list, count) = match r.next_u32() % 6 {
-                    0 => (LIST, LIST),
-                    1 => (CNTW - 4 * n0, CNTW),
-                    _ => (LIST, CNTW),
-                };
-                if count == LIST {
-                    c.bus.write32(LIST, n0);
-                }
-                c.bus.write32(CTX + CTX_LIST, list);
-                c.bus.write32(CTX + CTX_COUNT, count);
-                c.bus.write32(CTX + CTX_BOX, BOX_A);
-                let effects =
-                    virtual_effects(r, m, &[(CTX + CTX_BOX, BOX_B), (CTX + CTX_BOX, BOX_A)]);
-                build_effects(c, r, &effects);
-                c.g[A0][0] = CTX as u64 | high(r);
-                c.g[A1][0] = CELL as u64 | high(r);
-            },
-        );
-    }
-
     // --- OverlapList_CollideVolume. --------------------------------------------------------------
 
     // Branches: no objects, no nodes or up to five of each; an object skipped (flags `0x41` not
@@ -1671,7 +1534,7 @@ mod tests {
     // then the box getter, the object read again) and then the instance walk with `hits + n *
     // 0x80`, `max - n` and the mode 2, its count added to `n` (a high word only, minus one
     // included: the low word counts); `max` and the mode with upper noise (the mode passed on
-    // sign-extended from its low word); the effects as in the gather test, plus stores to the
+    // sign-extended from its low word); the methods' effects (`virtual_effects`), plus stores to the
     // query box, the object bounds, the node words and the global quadword.
     #[test]
     fn overlap_list_collide_volume_boundary() {
