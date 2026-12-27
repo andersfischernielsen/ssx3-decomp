@@ -159,6 +159,10 @@ pub fn ssx_audio_system_create(c: &mut Cpu) -> R<()> {
         let alloc = gcall(c, EA_MEM_ALLOC_NAMED, [0x7780, 0x0048_28b0, 0x8000_0400, 0])?;
         let built = gcall(c, AUDIO_SYSTEM_CTOR, [alloc, 1, 0x1c, 3, incoming])?;
         c.sw(singleton, built as u64);
+        // From here on the audio system is typed: the constructor's writes come along.
+        if built as u32 != 0 {
+            c.object::<SsxAudio>(built as u32);
+        }
     }
     let sound = rd32(c, singleton);
     let root = rd32(c, sound.wrapping_add(0x118));
