@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units};
 
 type R<T> = Result<T, Unwound>;
@@ -2264,13 +2265,6 @@ const WIDGET_SET_SIZE: u32 = 0xa8;
 const WIDGET_POSITION: u32 = 0x44;
 const WIDGET_FLAGS: u32 = 0x14;
 
-/// The rect's four float words `SetButtonIcon` reads (the width is `+0x14 - +0x10`, the height
-/// `+0x18 - +0x0c`).
-const RECT_A: u32 = 0x0c;
-const RECT_B: u32 = 0x10;
-const RECT_C: u32 = 0x14;
-const RECT_D: u32 = 0x18;
-
 /// `OVScreenSession` fields of the update: the fade (`+0xcc`), the label positions (`+0x124`).
 const SS_FADE: u32 = 0xcc;
 const SS_ICON_POS: u32 = 0x124;
@@ -2339,24 +2333,23 @@ fn put_float(c: &mut Cpu, address: u32, value: FpuF32) {
     c.sw(address, value.0 as u64);
 }
 
-/// `cFEStateUberTrick_SetButtonIcon` (0x183d08): without a rect the icon widget is hidden;
-/// with one its size becomes the rect's width and height times `scale * 256` (the widget's
-/// current size vector, lent below `sp`, keeps its z word) and the widget is shown. The size
+/// `cFEStateUberTrick_SetButtonIcon` (0x183d08): without a texture element the icon widget is
+/// hidden; with one its size becomes the element's UV width and height times `scale * 256` (the
+/// widget's current size vector, lent below `sp`, keeps its z word) and the widget is shown. The size
 /// vector is lent to the virtual `getSize` and `setSize` slots: an ABI view at a real boundary.
 /// Returns the last call's `v0`.
-pub fn uber_trick_set_button_icon(c: &mut Cpu, this: u64, rect: u64, scale: FpuF32) -> R<u64> {
-    if rect == 0 {
+pub fn uber_trick_set_button_icon(c: &mut Cpu, this: u64, element: u64, scale: FpuF32) -> R<u64> {
+    if element == 0 {
         return wcall(c, this, WIDGET_SET_VISIBLE, &[0]);
     }
     with_stack(c, 0x10, |c, size| {
         wcall(c, this, WIDGET_GET_SIZE, &[sx(size)])?;
-        let a = float_at(c, rect, RECT_A);
-        let c_word = float_at(c, rect, RECT_C);
-        let b = float_at(c, rect, RECT_B);
-        let d = float_at(c, rect, RECT_D);
+        let [top, left, right, bottom] = read_texture_element(c, element as u32, |e| {
+            [e.top, e.left, e.right, e.bottom].map(FpuF32::from_f32)
+        });
         let factor = scale * F_256;
-        let height = (d - a) * factor;
-        let width = (c_word - b) * factor;
+        let height = (bottom - top) * factor;
+        let width = (right - left) * factor;
         put_float(c, size + 4, height);
         put_float(c, size, width);
         wcall(c, this, WIDGET_SET_SIZE, &[sx(size)])?;
@@ -2364,13 +2357,13 @@ pub fn uber_trick_set_button_icon(c: &mut Cpu, this: u64, rect: u64, scale: FpuF
     })
 }
 
-/// The adapter: `a0` the state, `a1` the rect, `f12` the scale.
+/// The adapter: `a0` the widget, `a1` the texture element, `f12` the scale.
 pub fn uber_trick_set_button_icon_a(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let this = abi::arg64(c, 0);
-    let rect = abi::arg64(c, 1);
+    let element = abi::arg64(c, 1);
     let scale = abi::farg(c, 0);
-    if let Ok(value) = uber_trick_set_button_icon(c, this, rect, scale) {
+    if let Ok(value) = uber_trick_set_button_icon(c, this, element, scale) {
         c.g[V0][0] = value;
         c.g[RA][0] = ra;
         abi::ret(c);
@@ -3151,6 +3144,7 @@ mod tests {
     use crate::difftest::{self, LiveQuads, fakes, hold_live};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1};
+    use ssx3_game_base::ui::TextureElement;
     use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 4).
@@ -5421,26 +5415,47 @@ mod tests {
         );
     }
 
-    // Branch coverage: no rect (the icon hidden) and a rect (the size read back from the lent
-    // vector, its z word kept, the scale 1, 0.5 and the other float words), the rect pointer
-    // with a stale upper half; unwinds from call 0 up.
+    // Branch coverage: no element (the icon hidden) and an element (the size read back from the
+    // lent vector, its z word kept, the scale 1, 0.5 and the other float words), its pointer with
+    // a stale upper half; unwinds from call 0 up.
+    fn button_icon_element(c: &mut Cpu, seed: u32) {
+        let element = widget(seed / 4 + 3);
+        c.g[A1][0] = match seed % 4 {
+            0 => 0,
+            1 => wide(element, seed),
+            _ => element as u64,
+        };
+        for k in 0..4u32 {
+            put(
+                c,
+                element,
+                0x0c + 4 * k,
+                FLOATS[((seed + 3 * k) % 8) as usize],
+            );
+        }
+        c.f[12] = FLOATS[(seed / 4 % 8) as usize];
+    }
+
     n47_test!(
         uber_trick_set_button_icon_boundary,
         0x0018_3d08,
         ee::s02::f_00183d08__generated,
         uber_trick_set_button_icon_a,
         160,
+        |c, seed, _rng| button_icon_element(c, seed)
+    );
+
+    // The same with a typed element, as `UIEngine_LoadTextures` makes them: its guest bytes are
+    // wrong.
+    n47_test!(
+        uber_trick_set_button_icon_typed_element,
+        0x0018_3d08,
+        ee::s02::f_00183d08__generated,
+        uber_trick_set_button_icon_a,
+        160,
         |c, seed, _rng| {
-            let rect = widget(seed / 4 + 3);
-            c.g[A1][0] = match seed % 4 {
-                0 => 0,
-                1 => wide(rect, seed),
-                _ => rect as u64,
-            };
-            for k in 0..4u32 {
-                put(c, rect, 0x0c + 4 * k, FLOATS[((seed + 3 * k) % 8) as usize]);
-            }
-            c.f[12] = FLOATS[(seed / 4 % 8) as usize];
+            button_icon_element(c, seed);
+            difftest::adopt_stale::<TextureElement>(c, widget(seed / 4 + 3));
         }
     );
 

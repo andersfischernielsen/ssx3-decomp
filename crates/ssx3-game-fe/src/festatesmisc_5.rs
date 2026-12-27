@@ -1134,10 +1134,11 @@ value_adapter!(autosave_ctor_2_a, autosave_ctor_2, this = 0);
 // ---------------------------------------------------------------------------------------------
 // cOVStateHUD1P_DrawProgressMeter (0x0020eda0).
 
-/// `cOVStateHUD1P` fields the 1P progress meter reads: where the percentage text goes, the top
-/// and bottom `y` of the arrow rows, the track's centre `x`, its two ends and the `y` per course
-/// unit; and the rider slot it drew last.
-mod meter {
+/// `cOVStateHUD1P` fields the progress meters read. One player: where the percentage text goes,
+/// the top and bottom `y` of the arrow rows, the track's centre `x`, its two ends and the `y` per
+/// course unit. Split screen: the strip's rectangle and its `y` per course unit. Both: the rider
+/// slot drawn last.
+pub(crate) mod meter {
     pub const TEXT_X: u32 = 0x00;
     pub const TEXT_Y: u32 = 0x04;
     pub const TOP: u32 = 0x08;
@@ -1146,7 +1147,16 @@ mod meter {
     pub const BAR_BOTTOM: u32 = 0x14;
     pub const BAR_TOP: u32 = 0x18;
     pub const SCALE: u32 = 0x1c;
+    pub const RECT_X: u32 = 0x20;
+    pub const RECT_Y: u32 = 0x24;
+    pub const RECT_WIDTH: u32 = 0x28;
+    pub const RECT_HEIGHT: u32 = 0x2c;
+    pub const SPLIT_SCALE: u32 = 0x30;
     pub const LAST_RIDER: u32 = 0x34;
+
+    /// The meter in the first rider's panel of a `Hud1P`, and the next panel.
+    pub const IN_PANEL: u32 = 0x50;
+    pub const PANEL_STRIDE: u32 = 0x8c;
 }
 
 /// The typed HUD the meter lives in, with its rider slot: the meter is the `cHUDRadar` of
@@ -1154,7 +1164,7 @@ mod meter {
 /// (a fixture's meter): its words are guest bytes.
 fn meter_home(c: &mut Cpu, this: u64) -> Option<(u32, usize)> {
     (0..2usize).find_map(|slot| {
-        let hud = (this as u32).wrapping_sub(0x50 + 0x8c * slot as u32);
+        let hud = (this as u32).wrapping_sub(meter::IN_PANEL + meter::PANEL_STRIDE * slot as u32);
         c.live_object::<Hud1P>(hud).map(|_| (hud, slot))
     })
 }
@@ -1170,12 +1180,17 @@ fn radar_word(r: &HudRadar, field: u32) -> f32 {
         meter::BAR_BOTTOM => r.bar_top,
         meter::BAR_TOP => r.bottom_arrow_row,
         meter::SCALE => r.pixels_per_unit,
+        meter::RECT_X => r.rect[0],
+        meter::RECT_Y => r.rect[1],
+        meter::RECT_WIDTH => r.rect[2],
+        meter::RECT_HEIGHT => r.rect[3],
+        meter::SPLIT_SCALE => r.split_pixels_per_unit,
         _ => panic!("meter has no float word at {field:#x}"),
     }
 }
 
 /// `lwc1 this+field` of a meter word: from the typed HUD that holds the meter, else the bytes.
-fn meter_f(c: &mut Cpu, this: u64, field: u32) -> FpuF32 {
+pub(crate) fn meter_f(c: &mut Cpu, this: u64, field: u32) -> FpuF32 {
     match meter_home(c, this) {
         Some((hud, slot)) => read_hud(c, hud, |h| {
             FpuF32(radar_word(&h.rider_info[slot].radar, field).to_bits())
@@ -1185,7 +1200,7 @@ fn meter_f(c: &mut Cpu, this: u64, field: u32) -> FpuF32 {
 }
 
 /// `lw this+0x34`: the rider slot the meter drew last, sign-extended.
-fn meter_last_rider(c: &mut Cpu, this: u64) -> u64 {
+pub(crate) fn meter_last_rider(c: &mut Cpu, this: u64) -> u64 {
     match meter_home(c, this) {
         Some((hud, slot)) => read_hud(c, hud, |h| {
             sx(h.rider_info[slot].radar.viewer_ai_index as u32)
@@ -1195,7 +1210,7 @@ fn meter_last_rider(c: &mut Cpu, this: u64) -> u64 {
 }
 
 /// `sw this+0x34`.
-fn set_meter_last_rider(c: &mut Cpu, this: u64, value: u64) {
+pub(crate) fn set_meter_last_rider(c: &mut Cpu, this: u64, value: u64) {
     match meter_home(c, this) {
         Some((hud, slot)) => with_hud(c, hud, |h| {
             h.rider_info[slot].radar.viewer_ai_index = value as u32 as i32;
@@ -1222,15 +1237,15 @@ mod icon {
 
 /// The fields of a meter icon's `cTextureElement` the quads use: the shape handle (a sign-extended
 /// word) and the UV rectangle.
-struct TexRect {
-    handle: u64,
-    u0: FpuF32,
-    u1: FpuF32,
-    v0: FpuF32,
-    v1: FpuF32,
+pub(crate) struct TexRect {
+    pub handle: u64,
+    pub u0: FpuF32,
+    pub u1: FpuF32,
+    pub v0: FpuF32,
+    pub v1: FpuF32,
 }
 
-fn tex_rect(c: &mut Cpu, texture: u32) -> TexRect {
+pub(crate) fn tex_rect(c: &mut Cpu, texture: u32) -> TexRect {
     read_texture_element(c, texture, |e| TexRect {
         handle: e.source_shape as i64 as u64,
         u0: FpuF32(e.left.to_bits()),
