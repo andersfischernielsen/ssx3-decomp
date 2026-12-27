@@ -36,10 +36,12 @@ macro_rules! test_ports {
     };
 }
 pub mod events;
+pub mod fog;
 pub mod font;
 pub mod guest;
 pub mod hud;
 pub mod input;
+pub mod lens;
 pub mod mmi;
 pub mod nash;
 pub mod obj_node;
@@ -49,6 +51,7 @@ pub mod ps2f;
 pub mod qsort;
 pub mod race;
 pub mod section_cache;
+pub mod splash;
 pub mod tick;
 pub mod ui;
 pub mod waits;
