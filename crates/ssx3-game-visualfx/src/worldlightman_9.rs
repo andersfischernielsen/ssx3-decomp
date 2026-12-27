@@ -748,6 +748,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002f_9040);
                 elf_image(c);
+                crate::difftest::colour_pool(c, 0x0049_f9ec, |k| COLOUR_ROWS[k / 4].1[k % 4]);
                 fill(c, &mut r, COLOUR_ROWS[0].0, 0x380 / 4);
                 let (init, prio) = match seed % 8 {
                     0 => (0u64, INIT_PRIORITY),

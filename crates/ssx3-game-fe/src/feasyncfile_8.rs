@@ -4125,6 +4125,14 @@ mod tests {
             if target == BX_STRING_FORMAT {
                 return fakes::fold(c, ssx3_ee::s10::f_003194a8__generated);
             }
+            if target == BX_STRING_CTOR_CSTR && r32(c, ENTRY_WORD) == 0x0026_0e50 {
+                // Both sides call the same public constructor for the two named errors.
+                return fakes::fall_back(
+                    c,
+                    fakes::prev_cell(fake_003182d8),
+                    ssx3_ee::s10::f_003182d8__generated,
+                );
+            }
             if let Some(body) = real_string_body(target) {
                 return body(c);
             }
@@ -6127,6 +6135,14 @@ mod tests {
     }
 
     fn prep_lobby_error(c: &mut Cpu, rng: &mut Rng, seed: u32) {
+        // Keep 19 literal characters before %08x for the size scan.
+        difftest::put_c_str(
+            c,
+            UNKNOWN_ERROR_FORMAT,
+            "Test response code %08x '%c%c%c%c'\n",
+        );
+        difftest::put_c_str(c, 0x0048_0e10, "Repeated!");
+        difftest::put_c_str(c, 0x004a_3320, "Expired");
         quick_base(c, rng);
         let tag = pick(
             &[

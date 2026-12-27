@@ -1564,6 +1564,8 @@ mod store_tests {
     }
 
     fn alloc_block(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        c.bus.write64(0x0049_7550, BLOCK_MAGIC_QWORD);
+        c.bus.write32(0x0049_7558, BLOCK_MAGIC_WORD);
         const OUT: u32 = SPARE;
         s.always(SLOGIN_STORE_CALC_ALLOC_SIZE, sx(r.next_u32()));
         // The block at each alignment.

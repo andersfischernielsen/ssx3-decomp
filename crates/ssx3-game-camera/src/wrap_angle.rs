@@ -69,6 +69,7 @@ mod tests {
                 c.pc = 0x0016_bce0;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 elf_image(c);
+                crate::difftest::put_words(c, 0x0049_cc78, &[TURNS_PER_RADIAN.0, TWO_PI.0]);
                 let sign = r.next_u32() & 0x8000_0000;
                 let angle = match seed % 6 {
                     0 => r.edge_f32(),

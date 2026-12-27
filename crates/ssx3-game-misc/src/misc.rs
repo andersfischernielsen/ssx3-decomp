@@ -369,6 +369,9 @@ mod tests {
         let mut r = fakes::machine(c, seed, 0x5e47_f204_0000, 0);
         // The folded `Math_SinCos` reads its `.lit4` constants from the image.
         elf_image(c);
+        use ssx3_game_util::math_sincos::{HALF_PI, SIN_POLY, TWO_OVER_PI};
+        crate::difftest::put_words(c, 0x004a_0230, &[TWO_OVER_PI.0, HALF_PI.0]);
+        crate::difftest::put_words(c, 0x004a_0238, &SIN_POLY.map(|v| v.0));
         c.pc = ENTRY;
         arm(c);
         // `.lit4`: degrees to radians, the default azimuth and elevation.

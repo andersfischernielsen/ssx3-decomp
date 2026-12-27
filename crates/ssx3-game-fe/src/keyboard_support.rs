@@ -338,6 +338,18 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         install_fakes();
         difftest::elf_image(c);
+        if matches!(entry, 0x0018_09b0 | 0x0018_0a90) {
+            for (at, name) in [
+                (0x0045_d550, "keyboard_"),
+                (0x004a_1368, "cursor_"),
+                (0x004a_1350, "arrLeft"),
+                (0x0045_d560, "arrRight"),
+                (0x004a_1358, "spc"),
+                (0x004a_1360, "end"),
+            ] {
+                difftest::put_c_str(c, at, name);
+            }
+        }
         NAME_ACTIVE.with(|active| active.set(false));
         INTERNAL_NAME_COPIES.with(|copies| copies.borrow_mut().clear());
         c.pc = entry;

@@ -884,7 +884,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, mix, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, vectors};
     use std::cell::RefCell;
     use std::sync::atomic::AtomicUsize;
 
@@ -1010,6 +1010,18 @@ mod tests {
     /// group functions do so too while they belong to the function under test (`COMPOSED`).
     fn fake_common(c: &mut Cpu, generated: fn(&mut Cpu), prev: &'static AtomicUsize, fake: Fake) {
         let composed = c.bus.read32(COMPOSED) != 0;
+        if c.bus.read32(GATE) == MAGIC
+            && composed
+            && matches!(
+                fake.target,
+                CALC_SURFACE_LOOP_REMOTE_GROUP0
+                    | CALC_SURFACE_LOOP_REMOTE_GROUP1
+                    | CALC_SURFACE_LOOP_REMOTE_GROUP2
+            )
+        {
+            // The guard words just above the curve depend on its producer's frame.
+            return generated(c);
+        }
         if c.bus.read32(GATE) != MAGIC || (composed && fake.kind == GROUP_FN) {
             return fall_back(c, prev, generated);
         }
@@ -1125,6 +1137,8 @@ mod tests {
         if unwind {
             let s = snapshot(c);
             AT_UNWIND.with(|a| *a.borrow_mut() = s);
+        } else if fake.kind == CURVE && c.bus.read32(REAL_CURVES) == 2 {
+            return fall_back(c, prev, generated);
         } else if fake.kind == CURVE && c.bus.read32(REAL_CURVES) != 0 {
             return generated(c);
         }
@@ -1685,6 +1699,9 @@ mod tests {
                 let mut ends = Vec::new();
                 for (side, f) in [("old", old), ("typed", typed)] {
                     let mut c = crate::difftest::fresh();
+                    if side == "old" && vectors::replay() {
+                        continue;
+                    }
                     setup(&mut c, seed, entry, composed, fix);
                     put32(&mut c, UNWIND_AT, n);
                     AT_UNWIND.with(|a| a.borrow_mut().clear());
@@ -1703,6 +1720,12 @@ mod tests {
                         .map(|i| BASE + 4 * i)
                         .collect();
                     assert!(moved.is_empty(), "{at}: stored after it at {moved:x?}");
+                    if side == "typed" {
+                        let mut d = vectors::Digest::default();
+                        d.u64(c.g[SP][0]);
+                        d.u64(c.g[V0][0]);
+                        vectors::check_outcome(seed * MAX_CALLS + n, &d);
+                    }
                     reached[n as usize] += 1;
                     ends.push((c.g[SP][0], c.g[V0][0], now));
                 }
@@ -1712,7 +1735,10 @@ mod tests {
                     assert_eq!(a.1, b.1, "{at}: v0");
                     assert!(a.2 == b.2, "{at}: old and typed memory differ");
                 } else {
-                    assert!(ends.is_empty(), "seed {seed} call {n}: one side only");
+                    assert!(
+                        ends.is_empty() || vectors::replay(),
+                        "seed {seed} call {n}: one side only"
+                    );
                 }
             }
         }
@@ -2324,6 +2350,10 @@ mod tests {
     /// Branches: ground and rail slide (not their low words alone) or another state; the type
     /// changed and unchanged; each group and none; paused by the flag, the replay, or neither.
     fn remote_loop_fix(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        // Evaluate real curves with the installed function on both sides.
+        if c.bus.read32(REAL_CURVES) != 0 {
+            put32(c, REAL_CURVES, 2);
+        }
         let states = [0, 0, 0, 4, 4, 4, 1, 2, 5, HIGH, HIGH | 4];
         update_fix(c, r, seed, &states, false);
         put32(c, RIDER + RIDER_LOOP_STATE, choice(seed, 0x14, &[0, 1, 4]));

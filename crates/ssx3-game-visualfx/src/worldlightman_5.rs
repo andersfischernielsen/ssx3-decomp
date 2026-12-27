@@ -1076,6 +1076,40 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed);
                 elf_image(c);
+                // Populate GP-relative operands from the existing record fields.
+                crate::difftest::put_words(
+                    c,
+                    0x0049_f980,
+                    &[
+                        ETD_TYPES[1].particle.force_z,
+                        ETD_TYPES[2].particle.life,
+                        ETD_TYPES[2].particle.force_z,
+                        ETD_TYPES[3].particle.life,
+                        ETD_TYPES[3].particle.size,
+                        ETD_TYPES[3].particle.start_col_g,
+                        ETD_TYPES[4].particle.life,
+                        ETD_TYPES[5].particle.end_col_g,
+                        ETD_TYPES[5].particle.start_col_a,
+                        ETD_TYPES[5].particle.start_col_r,
+                        ETD_TYPES[5].particle.end_col_r,
+                        ETD_TYPES[5].particle.end_col_b,
+                        ETD_TYPES[5].vel_scale,
+                        ETD_TYPES[6].particle.blur_step,
+                        ETD_TYPES[6].vel_scale,
+                        ETD_TYPES[6].particle.start_col_r,
+                        ETD_TYPES[6].particle.start_col_g,
+                        ETD_TYPES[6].particle.end_col_g,
+                        ETD_TYPES[6].dir_x,
+                        ETD_TYPES[8].particle.size,
+                        ETD_TYPES[8].particle.size_r,
+                        ETD_TYPES[8].particle.blur_step,
+                        ETD_TYPES[8].particle.start_col_a,
+                        ETD_TYPES[8].particle.start_col_b,
+                        ETD_TYPES[8].particle.end_col_r,
+                        ETD_TYPES[8].particle.size_final,
+                        ETD_TYPES[8].dir_x,
+                    ],
+                );
                 c.g[GP][0] = GAME_GP as u64;
                 let table = TABLE + 0x40 * (seed % 16);
                 c.bus.write32(GAME_GP + GP_TYPE_DATA_ARRAY, table);

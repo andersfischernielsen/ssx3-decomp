@@ -479,6 +479,9 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_HASH64);
                 elf_image(c);
+                // MD5 finalization appends a one bit followed by zeroes.
+                c.bus.ram[0x48_daf8..0x48_daf8 + 64].fill(0);
+                c.bus.write8(0x0048_daf8, 0x80);
                 let base = put_string(c, &mut r, seed);
                 let out = OUT0 + 8 * (seed % 16);
                 fill(c, &mut r, OUT0, 0x200 / 4);
@@ -543,6 +546,9 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_HASH);
                 elf_image(c);
+                // MD5 finalization appends a one bit followed by zeroes.
+                c.bus.ram[0x48_daf8..0x48_daf8 + 64].fill(0);
+                c.bus.write8(0x0048_daf8, 0x80);
                 let base = put_string(c, &mut r, seed);
                 fill(c, &mut r, OUT0, 0x300 / 4);
                 let (out0, out1) = match seed % 8 {

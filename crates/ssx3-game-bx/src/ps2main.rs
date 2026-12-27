@@ -1166,6 +1166,7 @@ mod tests {
                 c.pc = 0x0031_b9b0;
                 let mut r = fakes::machine(c, seed, 0x0031_b9b0, 0);
                 elf_image(c);
+                crate::difftest::put_words(c, 0x004a_0218, &[LIMIT.0, PI.0]);
                 let one = 0x3f80_0000u32;
                 let half = 0x3f00_0000u32;
                 let neg_half = 0xbf00_0000u32;
@@ -1234,6 +1235,7 @@ mod tests {
             c.pc = 0x0031_bcb0;
             let mut r = fakes::machine(c, seed, 0x0031_bcb0, 0);
             elf_image(c);
+            crate::difftest::put_words(c, 0x004a_0228, &[SLERP_THRESHOLD.0, HALF_PI.0]);
             let one = 0x3f80_0000u32;
             let cos60 = 0.5f32.to_bits();
             let sin60 = 0.866_025_4f32.to_bits();

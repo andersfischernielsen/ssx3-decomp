@@ -662,6 +662,27 @@ pub(crate) mod tests {
         journal(c, RESULT);
     }
 
+    // The journal includes the scratch lanes produced by these folded
+    // getters. Chain to the installed slots for other fixtures.
+    fn reference_getters() {
+        macro_rules! getter {
+            ($name:ident,$shard:ident,$slot:ident,$generated:ident) => {
+                fn $name(c: &mut Cpu) {
+                    let body = $shard::$generated;
+                    if c.bus.read32(GATE) == MAGIC {
+                        body(c)
+                    } else {
+                        fakes::fall_back(c, fakes::prev_cell($name), body)
+                    }
+                }
+                fakes::hook(addr_of_mut!($shard::$slot), $name, fakes::prev_cell($name));
+            };
+        }
+        getter!(position, s01, OVERRIDE_0015F568, f_0015f568__generated);
+        getter!(rider_hips, s00, OVERRIDE_0011FF48, f_0011ff48__generated);
+        getter!(forward, s01, OVERRIDE_0015F5F8, f_0015f5f8__generated);
+    }
+
     fn boundary(
         entry: u32,
         old: GuestFn,
@@ -684,6 +705,13 @@ pub(crate) mod tests {
             &|c, seed| {
                 let (shape, n, variant) = cases[seed as usize];
                 apply_machine(c, entry, seed);
+                if matches!(entry, CHECK_DISTANCE | 0x166550) {
+                    reference_getters();
+                    for (slot, method) in [(8, 0x0015_f568), (0x20, 0x0015_f5f8)] {
+                        c.bus.write16(0x45b7a8 + slot, 0);
+                        c.bus.write32(0x45b7a8 + slot + 4, method);
+                    }
+                }
                 c.bus.write32(EXPECT, n);
                 if variant >= 2 {
                     c.bus.write32(STOP, 1 + (variant - 2) / 3);
@@ -785,6 +813,7 @@ pub(crate) mod tests {
             |_| 0,
             |c, shape| {
                 skeleton(c, shape + 1);
+                c.note_block(BONES, 32 * (shape + 2));
                 let x =
                     [0f32, 19.999, 20.0, 20.001, 249.999, 250.0, 250.001, 400.0][shape as usize];
                 c.bus.write32(GAME_GP - 0x6778, 250f32.to_bits());
@@ -796,7 +825,9 @@ pub(crate) mod tests {
                     [0.5f32, -0.25, 0.75, -1.0].map(f32::to_bits),
                 );
                 if shape == 7 {
-                    c.bus.write32(POSE + 0x2c, ALGO + LOOK - 32 * (shape + 1));
+                    let alias = ALGO + LOOK - 32 * (shape + 1);
+                    c.note_block(alias, 32 * (shape + 2));
+                    c.bus.write32(POSE + 0x2c, alias);
                 }
             },
         );

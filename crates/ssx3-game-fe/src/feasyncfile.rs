@@ -4366,6 +4366,35 @@ mod tests {
         fn new(c: &'a mut Cpu, seed: u32, entry: u32) -> Fx<'a> {
             fakes::machine(c, seed, 0x4e31_3501_0000_0000 ^ u64::from(entry), 0);
             difftest::elf_image(c);
+            if entry == 0x001a_7390 {
+                for (at, text) in [
+                    (0x004a_1390, " "),
+                    (0x004a_1a28, "LOCID"),
+                    (0x004a_1a30, "SSX3ID"),
+                    (0x004a_1a38, "SZ1"),
+                    (0x004a_1a40, "SZ2"),
+                    (0x004a_1a48, "SZ3"),
+                    (0x004a_1408, ""),
+                ] {
+                    difftest::put_c_str(c, at, text);
+                }
+                for (k, name) in ["elite", "adv", "inter", "begin"].into_iter().enumerate() {
+                    let x = 0x0046_1a00 + 16 * k as u32;
+                    difftest::put_c_str(c, x, name);
+                    c.bus.write32(0x004a_1a60 + 4 * k as u32, x);
+                }
+            }
+            if matches!(entry, 0x001a_5fb8 | 0x001a_4330 | 0x001a_66a8) {
+                difftest::put_c_str(c, 0x0046_15a0, "persona%02d");
+                difftest::put_c_str(c, 0x0046_15b0, "ps2X%02d");
+                difftest::put_c_str(c, 0x0046_1830, "overlay%02d");
+                difftest::put_words(c, 0x0049_d784, &ROW_HIGHLIGHT);
+                difftest::put_words(
+                    c,
+                    0x0049_d798,
+                    &[ROW_OFFLINE, ROW_DEFAULT[0], ROW_DEFAULT[1], ROW_DEFAULT[2]],
+                );
+            }
             install_fakes();
             install_folds();
             c.hooks.miss = miss;

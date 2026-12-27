@@ -159,6 +159,19 @@ mod tests {
                 c.pc = entry;
                 let mut r = fakes::machine(c, seed, MAGIC, 0);
                 elf_image(c);
+                crate::difftest::put_words(
+                    c,
+                    0x004a_0290,
+                    &[
+                        (-SQRT_HALF).0,
+                        (-HALF_PI).0,
+                        SQRT_HALF.0,
+                        HALF_PI.0,
+                        (-HALF_PI).0,
+                        HALF_PI.0,
+                    ],
+                );
+                crate::difftest::put_words(c, COEFFICIENTS.0, &OTHER_COEFFICIENTS);
                 c.f[12] = r.edge_f32();
             },
             kernel_map,

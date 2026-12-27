@@ -3732,6 +3732,18 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        let map: fakes::MapFn = if entry == 0x0027_3208 {
+            |c, r| {
+                // FireKey reads this and key. NextKey reads only this.
+                match r[0] as u32 {
+                    IN_SEQ_EVENT_TRACK_FIRE_KEY => fakes::Map::As([r[0], r[1], r[2], 0, 0, 0, 0]),
+                    IN_SEQ_EVENT_TRACK_NEXT_KEY => fakes::Map::As([r[0], r[1], 0, 0, 0, 0, 0]),
+                    _ => fakes::kernel_map(c, r),
+                }
+            }
+        } else {
+            fakes::kernel_map
+        };
         fakes::boundary_mapped(
             old,
             typed,
@@ -3742,7 +3754,7 @@ mod tests {
                 c.pc = entry;
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }

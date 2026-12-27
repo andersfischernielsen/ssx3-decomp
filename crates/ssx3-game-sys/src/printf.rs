@@ -573,6 +573,50 @@ mod tests {
         difftest::SP - 0x3800
     }
 
+    // The old multibyte reader indexes one word per state and class.
+    // Use the JIS transitions from ssx3_printf::mbtowc for non-C locales.
+    fn jis_tables(c: &mut Cpu) {
+        const JIS_ACTIONS: [[u32; 9]; 10] = [
+            [5, 0, 0, 0, 0, 0, 6, 0, 0],
+            [0, 5, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 0, 4, 4, 0, 0, 0, 0],
+            [5, 5, 5, 5, 5, 5, 7, 5, 7],
+            [7, 5, 5, 5, 5, 5, 7, 5, 7],
+            [5, 2, 2, 2, 2, 2, 7, 2, 2],
+            [7, 7, 5, 7, 7, 7, 7, 7, 7],
+            [7, 7, 7, 7, 5, 5, 7, 7, 7],
+            [7, 7, 5, 7, 7, 7, 7, 7, 7],
+            [7, 7, 7, 7, 1, 1, 7, 7, 7],
+        ];
+        const JIS_STATES: [[u32; 9]; 10] = [
+            [1, 10, 10, 10, 10, 10, 10, 10, 10],
+            [10, 2, 10, 10, 10, 10, 10, 10, 10],
+            [10, 10, 10, 3, 3, 10, 10, 10, 10],
+            [6, 4, 4, 4, 4, 4, 11, 4, 11],
+            [11, 5, 5, 5, 5, 5, 11, 5, 11],
+            [8, 10, 10, 10, 10, 10, 11, 10, 10],
+            [11, 11, 7, 11, 11, 11, 11, 11, 11],
+            [11, 11, 11, 11, 0, 0, 11, 11, 11],
+            [11, 11, 9, 11, 11, 11, 11, 11, 11],
+            [11, 11, 11, 11, 10, 10, 11, 11, 11],
+        ];
+
+        difftest::put_words(c, 0x0045_4af8, JIS_ACTIONS.as_flattened());
+        difftest::put_words(c, 0x0045_4948, JIS_STATES.as_flattened());
+    }
+
+    fn record_result(c: &Cpu, seed: u32, result: u64) -> bool {
+        use difftest::vectors;
+        if !vectors::replay() {
+            return false;
+        }
+        let mut digest = vectors::Digest::default();
+        digest.ram(c, &skips());
+        digest.u64(result);
+        vectors::check_outcome(seed, &digest);
+        true
+    }
+
     /// A machine for `case`: the game image, a zeroed reent with the case's locale name, the
     /// format, strings, `%n` targets and the destination, the `va_list` block for the new side
     /// and the stack arguments of the old call (slots past the sixth, from `sp`).
@@ -580,6 +624,10 @@ mod tests {
         let mut c = difftest::fresh();
         fakes::machine(&mut c, seed, SALT, 0);
         elf_image(&mut c);
+        jis_tables(&mut c);
+        // Grouped conversion scans the scratch buffer through its end.
+        // Give vfprintf a zero terminator after its digits.
+        c.bus.write8(difftest::SP - 0xe0 - 0x50 + 0x28, 0);
         for k in 0..0x100 {
             c.bus.write32(REENT + 4 * k, 0);
         }
@@ -735,6 +783,9 @@ mod tests {
         }
         if new.bytes.len() > LARGE_OUTPUT {
             SKIPPED_LARGE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            return;
+        }
+        if record_result(&b, seed, new.result as i32 as i64 as u64) {
             return;
         }
         // Debug aid: print each case before the old run (to find a runaway).
@@ -1552,6 +1603,12 @@ mod tests {
     /// arguments from slot 5 (the fifth register slot is the last).
     fn entry_world(case: &Case, seed: u32, entry: Entry) -> Box<Cpu> {
         let mut c = world(case, seed);
+        let frame = match entry {
+            Entry::SprintfR => 0xe0,
+            Entry::Vsprintf => 0x70,
+            Entry::Vsnprintf(_) => 0x80,
+        };
+        c.bus.write8(difftest::SP - frame - 0x50 + 0x28, 0);
         if let Entry::SprintfR = entry {
             for k in 0..0x100 {
                 c.bus.write32(REENT2 + 4 * k, 0);
@@ -1622,14 +1679,17 @@ mod tests {
     /// adapter, compared on the destination bytes through the NUL, all of `v0`, the return
     /// address and all RAM outside the stack window and the old chain's statics (`skips`).
     fn check_entry(case: &Case, seed: u32, entry: Entry) {
-        let mut a = entry_world(case, seed, entry);
-        entry_regs(&mut a, case, entry);
-        difftest::events::drive(&mut a, entry.twin());
         let mut b = entry_world(case, seed, entry);
         entry_regs(&mut b, case, entry);
         entry.adapter()(&mut b);
         let what = format!("{entry:?}\n{}", describe(case, seed));
         assert_eq!(b.pc, difftest::RA, "{what}\nreturn address");
+        if record_result(&b, seed, b.g[V0][0]) {
+            return;
+        }
+        let mut a = entry_world(case, seed, entry);
+        entry_regs(&mut a, case, entry);
+        difftest::events::drive(&mut a, entry.twin());
         let (old_bytes, new_bytes) = (until_nul(&mut a, DEST), until_nul(&mut b, DEST));
         assert!(
             old_bytes == new_bytes,

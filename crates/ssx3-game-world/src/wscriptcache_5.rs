@@ -558,6 +558,7 @@ mod tests {
             32,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY, true);
+                crate::difftest::colour_pool(c, 0x004a_0d44, |k| STATIC_RECORD_WORDS[k / 4][k % 4]);
                 fill(c, &mut r, 0x0050_9080, 0x3c0 / 4);
                 fill(c, &mut r, 0x004a_5a70, 0x78 / 4);
                 let (init, priority) = match seed % 8 {

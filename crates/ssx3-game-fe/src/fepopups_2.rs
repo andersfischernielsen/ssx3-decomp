@@ -3931,6 +3931,35 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3602_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if entry == 0x001c_d0d8 {
+            difftest::put_c_str(c, 0x0045_d550, "keyboard_");
+            c.bus.write8(GLYPHS + 1, NO_KEY as u8); // No widget, only the prefix.
+            difftest::put_c_str(c, 0x004a_1cc8, "Q%d");
+            difftest::put_c_str(c, NAME_PREFIX_SHIFTED, "cursor_");
+            // A suffix branch, a numbered key, or a single glyph.
+            for key in 0..KEY_COUNT {
+                let target = match key {
+                    27 => 0x001c_d15c,
+                    42 => 0x001c_d174,
+                    56 => 0x001c_d18c,
+                    70 => 0x001c_d1a4,
+                    76 => 0x001c_d1bc,
+                    83 => 0x001c_d1d4,
+                    28 => 0x001c_d1ec,
+                    55 => 0x001c_d204,
+                    69 => 0x001c_d21c,
+                    79 => 0x001c_d234,
+                    75 => 0x001c_d24c,
+                    0 => 0x001c_d264,
+                    4..=13 => 0x001c_d27c,
+                    _ => 0x001c_d2a4,
+                };
+                c.bus.write32(0x0046_65b0 + 4 * key, target);
+                if let Some(suffix) = key_suffix(key) {
+                    difftest::put_c_str(c, suffix as u32, &format!("K{key}"));
+                }
+            }
+        }
         install_fakes();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

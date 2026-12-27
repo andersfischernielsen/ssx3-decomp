@@ -1132,18 +1132,12 @@ mod tests {
     // one or two nodes (id < 6 written and id >= 6 skipped, bit 14 set) stopping at a hidden
     // node whose id < 6 or >= 6 / bit6 clear or set; covered and uncovered st flag updates.
 
-    pair!(
-        old_switch_close_popups,
-        new_switch_close_popups,
-        ssx3_ee::s13::f_0039f4c0__generated,
-        a_ui_state_mgr_switch_state_close_popups
-    );
-
+    // The final UIList_PushFront returns void. Its caller observes the list and flags.
     #[test]
     fn ui_state_mgr_switch_state_close_popups_boundary() {
         fakes::boundary(
-            old_switch_close_popups,
-            new_switch_close_popups,
+            ssx3_ee::s13::f_0039f4c0__generated,
+            a_ui_state_mgr_switch_state_close_popups,
             24,
             &|c, seed| {
                 c.pc = 0x0039_f4c0;
@@ -1855,66 +1849,65 @@ mod tests {
     // UIList_First call); popup layer 0..3 wrapping; popup bit 5 clear/set; popup aliasing the
     // state; high garbage forwarded in list/state lanes.
 
-    pair!(
-        old_push_popup,
-        new_push_popup,
-        ssx3_ee::s13::f_0039f290__generated,
-        a_ui_state_mgr_push_popup
-    );
-
+    // The final UIList_PushFront returns void. Its caller observes the list and flags.
     #[test]
     fn ui_state_mgr_push_popup_boundary() {
-        fakes::boundary(old_push_popup, new_push_popup, 32, &|c, seed| {
-            c.pc = 0x0039_f290;
-            let mut r = setup_machine(c, seed, 0x39f290);
-            let list = BASE + 0x1000;
-            let state = BASE + 0x1200;
-            let popup = BASE + 0x1400;
-            let sentinel = BASE + 0x1500;
-            let bits = (seed / 4) % 4;
-            let popup_word = (r.next_u32() & !(NODE_B5 | NODE_LAYER_MASK))
-                | (bits << 1)
-                | (if seed % 2 == 0 { NODE_B5 } else { 0 });
-            w32(
-                c,
-                state + 0x1c,
-                if seed % 4 == 3 {
-                    popup_word
+        fakes::boundary(
+            ssx3_ee::s13::f_0039f290__generated,
+            a_ui_state_mgr_push_popup,
+            32,
+            &|c, seed| {
+                c.pc = 0x0039_f290;
+                let mut r = setup_machine(c, seed, 0x39f290);
+                let list = BASE + 0x1000;
+                let state = BASE + 0x1200;
+                let popup = BASE + 0x1400;
+                let sentinel = BASE + 0x1500;
+                let bits = (seed / 4) % 4;
+                let popup_word = (r.next_u32() & !(NODE_B5 | NODE_LAYER_MASK))
+                    | (bits << 1)
+                    | (if seed % 2 == 0 { NODE_B5 } else { 0 });
+                w32(
+                    c,
+                    state + 0x1c,
+                    if seed % 4 == 3 {
+                        popup_word
+                    } else {
+                        r.next_u32()
+                    },
+                );
+                w32(c, popup + 0x1c, popup_word);
+                match seed % 4 {
+                    0 => {
+                        w32(c, state + 0x20, 0);
+                        chain(c, list, &[], sentinel, list);
+                    }
+                    1 => {
+                        w32(c, state + 0x20, 0);
+                        chain(c, list, &[popup], sentinel, list);
+                    }
+                    2 => {
+                        w32(c, state + 0x20, popup);
+                        chain(c, list, &[popup], sentinel, list);
+                    }
+                    _ => {
+                        w32(c, state + 0x20, state);
+                        chain(c, list, &[popup], sentinel, list);
+                    }
+                }
+                let hi_a = if seed % 5 == 0 {
+                    0xdead_beef_0000_0000u64
                 } else {
-                    r.next_u32()
-                },
-            );
-            w32(c, popup + 0x1c, popup_word);
-            match seed % 4 {
-                0 => {
-                    w32(c, state + 0x20, 0);
-                    chain(c, list, &[], sentinel, list);
-                }
-                1 => {
-                    w32(c, state + 0x20, 0);
-                    chain(c, list, &[popup], sentinel, list);
-                }
-                2 => {
-                    w32(c, state + 0x20, popup);
-                    chain(c, list, &[popup], sentinel, list);
-                }
-                _ => {
-                    w32(c, state + 0x20, state);
-                    chain(c, list, &[popup], sentinel, list);
-                }
-            }
-            let hi_a = if seed % 5 == 0 {
-                0xdead_beef_0000_0000u64
-            } else {
-                0
-            };
-            let hi_b = if seed % 3 == 0 {
-                0x0000_0001_0000_0000u64
-            } else {
-                0
-            };
-            c.g[A0][0] = hi_a | list as u64;
-            c.g[A1][0] = hi_b | state as u64;
-        });
+                    0
+                };
+                let hi_b = if seed % 3 == 0 {
+                    0x0000_0001_0000_0000u64
+                } else {
+                    0
+                };
+                c.g[A0][0] = hi_a | list as u64;
+                c.g[A1][0] = hi_b | state as u64;
+            },
+        );
     }
 }

@@ -1160,6 +1160,16 @@ mod tests {
     fn drop_sin_cos(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         if r[0] as u32 == SIN_COS {
             fakes::Map::Drop(0)
+        } else if r[0] as u32 == WORLD_GET_NASH {
+            fakes::Map::As([r[0], 0, 0, 0, 0, 0, 0])
+        } else if r[0] as u32 == SPATIAL_HASH_UPDATE {
+            // Both boxes, including the one passed in t0, are journaled above.
+            fakes::Map::As([r[0], r[1], r[2], r[3], r[4], 0, 0])
+        } else if r[0] as u32 == GRID_UPDATE {
+            fakes::Map::As([r[0], r[1], r[2], 0, 0, 0, 0])
+        } else if r[0] as u32 == GET_MATRIX {
+            // WorldObj_v24 takes just the adjusted receiver.
+            fakes::Map::As([r[0], r[1], 0, 0, 0, 0, 0])
         } else {
             fakes::kernel_map(c, r)
         }

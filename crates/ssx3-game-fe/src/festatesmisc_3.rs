@@ -2757,7 +2757,8 @@ mod n35_pages {
                 if in_stack(args[0]) {
                     return fakes::fold(c, ee::s10::f_00317670__generated);
                 }
-                return ee::s10::f_00317670__generated(c);
+                // A static label is hashed on both sides. Use the installed hash.
+                return fakes::fall_back(c, &P_HASH, ee::s10::f_00317670__generated);
             }
             HIDE_OBJECT | SHOW_OBJECT | SET_STRING | BUILD_NAME | MEM_SET => {
                 return run_generated(c, target);
@@ -3125,6 +3126,17 @@ mod n35_pages {
             96,
             &|c, seed| {
                 let mut rng = setup(c, seed, 0x001f_6890);
+                for (at, text) in [
+                    (FMT_INT, "%d"),
+                    (FMT_METERS, "%0.1f m"),
+                    (FMT_SEC, "%d sec."),
+                    (FMT_BRACKET, "[%s]"),
+                    (TEXT_DASH, "-"),
+                    (TEXT_NO_EVENT, "- - -"),
+                ] {
+                    difftest::put_c_str(c, at, text);
+                }
+                c.bus.write32(0x0049_dba8, (1.0f32 / 60.0).to_bits());
                 let block = RECORDS + [0, 4, 2][(seed % 3) as usize];
                 for offset in (0..RECORD_BLOCK).step_by(4) {
                     let value = if offset & 4 == 0 {

@@ -883,6 +883,9 @@ mod tests {
             0x0017_7650,
             &|c, r, seed| {
                 elf_image(c);
+                crate::difftest::colour_pool(c, 0x0049_d1bc, |k| {
+                    DIRECTION_NE_COLOURS[k / 4][k % 4]
+                });
                 let init = match seed % 5 {
                     0 => 0,
                     1 => 1,

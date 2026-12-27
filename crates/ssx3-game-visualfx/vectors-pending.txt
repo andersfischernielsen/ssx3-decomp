@@ -17,7 +17,3 @@ view_colours::tests::world_painter_get_sun_texture_boundary
 view_colours::tests::world_painter_get_weather68_boundary
 view_colours::tests::world_painter_get_weather70_boundary
 view_colours::tests::world_painter_get_weather78_boundary
-worldlightman_10::tests::attached_emitter_type_data_static_init2_boundary
-worldlightman_5::tests::attached_emitter_type_data_init_part1_boundary
-worldlightman_6::tests::attached_emitter_type_data_init_part2_boundary
-worldlightman_9::tests::attached_emitter_type_data_static_init1_boundary

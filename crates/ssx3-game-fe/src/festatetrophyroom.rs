@@ -3208,6 +3208,17 @@ mod n37_tests {
 
     fn save_data_setup(c: &mut Cpu, seed: u32) {
         base(c, seed, 0x001d_59a0);
+        for (at, word) in [
+            (SAVE_TITLE_FORMAT, "%s-%s%04d"),
+            (PRODUCT_CODE, "TEST-PRODUCT"),
+            (SAVE_TAG_NEW, "New"),
+            (SAVE_TAG_CURRENT, "Now"),
+            (SAVE_TAG_OTHER, "Alt"),
+            (0x004a_29e8, ""),
+            (0x004a_2c28, "%d"),
+        ] {
+            difftest::put_c_str(c, at, word);
+        }
         card_wiring(c, seed);
         let h = fakes::mix(u64::from(seed) ^ 0x4e47_5344);
         let pick = |shift: u32, n: usize| ((h >> shift) as usize) % n;

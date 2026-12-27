@@ -5479,6 +5479,9 @@ mod tests {
             &|c, seed| {
                 w4_setup(c, seed, 0x4254d0);
                 crate::difftest::elf_image(c);
+                for (i, scale) in [0.1f64, 0.1, 1_000_000.0].into_iter().enumerate() {
+                    c.bus.write64(0x0049_ab98 + 8 * i as u32, scale.to_bits());
+                }
                 install_w4_fakes();
                 gate(c, &[]);
                 c.bus.write32(PUTC_HOOK, FAKE);

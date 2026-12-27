@@ -6347,6 +6347,47 @@ mod tests {
     fn world(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let mut rng = fakes::machine(c, seed, 0x4e31_3703_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if matches!(entry, 0x0020_7430 | 0x0020_5098 | 0x0020_3d40) {
+            for (at, text) in [
+                (0x004a_2138, "%d"),
+                (0x004a_2398, "%d/%d"),
+                (0x004a_23c0, "[%s]"),
+                (0x004a_2550, "%s %s"),
+            ] {
+                difftest::put_c_str(c, at, text);
+            }
+            for (i, at) in [
+                0x0047_15d0,
+                0x0047_15e8,
+                0x0047_15f8,
+                0x0047_1608,
+                0x0047_1628,
+                0x0047_06d8,
+                0x0047_0ee0,
+                0x0047_0ef0,
+                0x0047_0f00,
+                0x0047_1040,
+                0x0047_1058,
+                0x0047_1068,
+                0x0047_1078,
+                0x0047_10f0,
+                0x0047_0b20,
+                0x0047_0b38,
+                0x004a_2658,
+                0x004a_2660,
+                0x004a_2668,
+                0x004a_2670,
+                0x004a_2678,
+                0x004a_2680,
+                0x004a_2688,
+                0x004a_2690,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                difftest::put_c_str(c, at, &format!("w{i}%d"));
+            }
+        }
         install_fakes();
         c.bus.write32(GATE, MAGIC);
         c.pc = entry;

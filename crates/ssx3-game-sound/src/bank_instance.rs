@@ -875,8 +875,11 @@ mod tests {
     );
 
     /// `SNDSTRM_GetRequestStatus` for the old body: the installed adapter where the fixture asks
-    /// for it, else what the slot held.
+    /// for it, the generated frame for the unwind comparison, else the prior slot.
     fn status_query(c: &mut Cpu) {
+        if c.bus.read32(GATE) == MAGIC && c.bus.read32(INSTALLED_STATUS) == 2 {
+            return ssx3_ee::s13::f_003b7c40__generated(c);
+        }
         if c.bus.read32(GATE) != MAGIC || c.bus.read32(INSTALLED_STATUS) == 0 {
             let generated = ssx3_ee::s13::f_003b7c40__generated;
             return fall_back(c, prev_cell(status_query), generated);
@@ -1059,9 +1062,16 @@ mod tests {
         for seed in 0..seeds {
             for n in 0..MAX_CALLS {
                 let mut ends = Vec::new();
+                let mut typed_only = false;
                 for (side, f) in [("old", old), ("typed", typed)] {
                     let mut c = crate::difftest::fresh();
                     setup(&mut c, seed, entry, fix);
+                    use crate::difftest::vectors;
+                    let record = c.bus.read32(INSTALLED_STATUS) == 2;
+                    if record && side == "old" && vectors::replay() {
+                        typed_only = true;
+                        continue;
+                    }
                     put32(&mut c, UNWIND_AT, n);
                     f(&mut c);
                     let made = c.bus.read32(FAKE_N);
@@ -1077,16 +1087,26 @@ mod tests {
                     let calls = callees(&mut c);
                     let mut sp = c.g[SP][0];
                     if side == "old"
-                        && c.bus.read32(INSTALLED_STATUS) == 0
+                        && c.bus.read32(INSTALLED_STATUS) == 2
                         && STATUS_CALLS.contains(calls.last().unwrap())
                     {
                         sp += GET_REQUEST_STATUS_FRAME;
+                    }
+                    if record && side == "typed" {
+                        let mut d = vectors::Digest::default();
+                        d.u64(sp);
+                        d.u64(c.g[V0][0]);
+                        for &w in &now {
+                            d.u64(w.into());
+                        }
+                        vectors::check_outcome(seed * MAX_CALLS + n, &d);
                     }
                     unwound.insert(calls);
                     ends.push((now, sp, c.g[V0][0]));
                 }
                 match &ends[..] {
                     [] => break,
+                    [_] if typed_only => {}
                     [a, b] => {
                         assert!(a.0 == b.0, "seed {seed} unwind at call {n}: memory differs");
                         assert_eq!(a.1, b.1, "seed {seed} unwind at call {n}: sp");
@@ -1238,11 +1258,15 @@ mod tests {
 
     #[test]
     fn is_done_unwinds() {
+        arm_status_query();
         unwinds(
             0x002a_ba40,
             ssx3_ee::s08::f_002aba40__generated,
             a_is_done,
-            &is_done_fix,
+            &|c, r, seed| {
+                is_done_fix(c, r, seed);
+                put32(c, INSTALLED_STATUS, 2);
+            },
             72,
             &[
                 VOICE_DONE,

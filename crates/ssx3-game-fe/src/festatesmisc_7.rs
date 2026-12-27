@@ -4398,6 +4398,9 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3807_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if entry == 0x0019_3338 {
+            difftest::put_c_str(c, 0x004a_1788, "11");
+        }
         install_fakes();
         fakes::hook(
             addr_of_mut!(ee::s08::OVERRIDE_002C26D0),

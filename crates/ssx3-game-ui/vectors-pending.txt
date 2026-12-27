@@ -19,5 +19,3 @@ state_passes::tests::restart_state_in_phase_boundary
 state_passes::tests::set_parent_chain_visible_boundary
 state_passes::tests::update_boundary
 state_passes::tests::update_screens_boundary
-uistatestack::tests::ui_state_mgr_push_popup_boundary
-uistatestack::tests::ui_state_mgr_switch_state_close_popups_boundary
