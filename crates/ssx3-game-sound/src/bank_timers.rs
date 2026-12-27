@@ -15,6 +15,7 @@ use crate::abi::{arg, arg64};
 use crate::call::Unwound;
 use crate::guest_call::{call_words, with_stack};
 use crate::ps2f::FpuF32;
+use crate::sound_state::BankMonitorInstance;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -52,9 +53,10 @@ const SOUND_PAUSED: u32 = 0xac0;
 #[cfg(test)]
 const SOUND_INSTANCES: u32 = 0xac4;
 
-/// `BankMonitorInstance`: record size, count and the per-frame callback.
+/// `BankMonitorInstance`: record size, count and (for the fixtures) the per-frame callback.
 const INSTANCE_SIZE: u32 = 0xc0;
 const INSTANCE_COUNT: u32 = 64;
+#[cfg(test)]
 const INSTANCE_CALLBACK: u32 = 0xa8;
 
 /// `BankMonitor`: the number of timers being added, the timers and the vtable pointer.
@@ -256,11 +258,8 @@ pub fn ssx_audio_system_update_bank_monitor_instance(
         if free != 0 || !FpuF32::ZERO.lt(dt) {
             return Ok(free);
         }
-        // The callback record is resolved from guest bytes below: write the typed view back
-        // first (the instance stays typed).
-        c.sync_object(inst as u32);
-        let callback = (inst as u32).wrapping_add(INSTANCE_CALLBACK);
-        let member = Member::raw(c, callback);
+        let callback = c.read_object::<BankMonitorInstance, _>(inst as u32, |i| i.callback);
+        let member = Member::typed(&callback);
         if member.index != 0 {
             let m = member_target(c, &member, sys as u32);
             c.f[12] = dt.0;

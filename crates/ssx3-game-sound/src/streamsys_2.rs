@@ -318,7 +318,7 @@ fn bank_monitor_instance_play(c: &mut Cpu, inst: u32, st: u32) -> R<()> {
             let d = opts_inst(c, st);
             let descs = opts(c, st, |a| a.opts_current);
             let bank = c.read_object::<BankMonitorInstance, _>(inst, |i| i.bank);
-            let patch = c.bus.read32(inst.wrapping_add(0x10));
+            let patch = c.read_object::<BankMonitorInstance, _>(inst, |i| i.sample);
             let desc = descs.wrapping_add(d.wrapping_mul(PLAY_OPT_SIZE));
             let handle = gcall(c, SND_MIDI_PLAY, [desc, bank, patch, 0xffff_ffff])?;
             bank_play_finish(c, inst, st, handle)?;
@@ -329,7 +329,7 @@ fn bank_monitor_instance_play(c: &mut Cpu, inst: u32, st: u32) -> R<()> {
             let d = opts_inst(c, st);
             let descs = opts(c, st, |a| a.opts_current);
             let bank = c.read_object::<BankMonitorInstance, _>(inst, |i| i.bank);
-            let patch = c.bus.read32(inst.wrapping_add(0x10));
+            let patch = c.read_object::<BankMonitorInstance, _>(inst, |i| i.sample);
             let desc = descs.wrapping_add(d.wrapping_mul(PLAY_OPT_SIZE));
             let handle = gcall(c, SND_PLAY_PATCH, [bank, patch, desc])?;
             bank_play_finish(c, inst, st, handle)?;

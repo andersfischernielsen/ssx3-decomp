@@ -21,7 +21,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
-use crate::sound_state::BankMonitorInstance;
+use crate::sound_state::{BankMonitorInstance, instance_source};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -366,14 +366,9 @@ fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) 
     let players = c.read_object::<GameModule, _>(module, |g| g.view_man);
     let pos_ptr = c.read_object::<BankMonitorInstance, _>(emitter, |i| i.position);
     let slot = players.wrapping_add(player.wrapping_shl(2));
-    // The emitter keeps a pointer to its source's position, often a rider's own.
-    let (z, x, y) = c.peek_at(&[pos_ptr], |c| {
-        (
-            Addr(pos_ptr.wrapping_add(8)).read_fpu(c),
-            Addr(pos_ptr).read_fpu(c),
-            Addr(pos_ptr.wrapping_add(4)).read_fpu(c),
-        )
-    });
+    // The emitter keeps a pointer to its source's position: its own copy, or the caller's,
+    // often a rider's own.
+    let [x, y, z] = instance_source(c, emitter, pos_ptr).map(FpuF32);
     let listener = rd32(c, slot.wrapping_add(4));
     let m = c.read_object::<GameCamera, _>(listener, |g| g.view_matrix);
     let row = |i: usize| {

@@ -926,10 +926,9 @@ pub fn sound_manager_ref_dtor(c: &mut Cpu, this: u32, flags: u64, gp: u32) -> R<
 /// `void SoundRequest_SetBankSample(SoundRequest *r, int bank, int sample)` (0x002abce8):
 /// stores `sample` at `+0x10` and `bank` at `+0xc` (in the old order).
 pub fn sound_request_set_bank_sample(c: &mut Cpu, request: u32, bank: u32, sample: u32) {
-    // The word at +0x10 (a voice's patch, a stream's name) is lent by address and stays
-    // on the bus; the bank word is typed.
-    c.bus.write32(request.wrapping_add(0x10), sample);
-    c.object::<BankMonitorInstance>(request).bank = bank;
+    let inst = c.object::<BankMonitorInstance>(request);
+    inst.sample = sample;
+    inst.bank = bank;
 }
 
 // --- Register adapters (the override table). ----------------------------------------------------
