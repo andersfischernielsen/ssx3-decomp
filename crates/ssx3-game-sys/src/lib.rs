@@ -58,6 +58,7 @@ pub mod snd_fx;
 pub mod snd_handles;
 pub mod snd_lookup;
 pub mod snd_memory;
+pub mod snd_state;
 pub mod snd_util;
 pub mod sndenc;
 pub mod sndstrm;

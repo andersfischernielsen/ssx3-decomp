@@ -34,6 +34,7 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::snd_state::{ENCODER_HOOKS, EncoderHooks};
 use crate::waits::{At, pass_scanline};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -88,9 +89,12 @@ const QUANTIZE5: u32 = 0x003c_0640;
 const STATE: u32 = 0x0050_ac68;
 /// Word holding the pointer to the work area.
 const WORK: u32 = 0x0050_ac6c;
+#[cfg(test)]
 /// The three hook words `SNDENC_InstallDts` fills (buffer sizes, init, encode).
 const HOOK_SIZES: u32 = 0x0050_c840;
+#[cfg(test)]
 const HOOK_INIT: u32 = 0x0050_c844;
+#[cfg(test)]
 const HOOK_ENCODE: u32 = 0x0050_c848;
 
 /// Encoder state fields.
@@ -262,11 +266,12 @@ fn dma_start(c: &mut Cpu, chan: u32, madr: u32, sadr: u32, qwc: u32, flags: u32)
 // --- Hooks, DMA, header. ---------------------------------------------------------------------
 
 /// `void SNDENC_InstallDts(void)` (0x3bc930): hang the three encoder entry points on the output
-/// effect hook words.
+/// effect hooks (the typed [`EncoderHooks`], adopted here).
 pub fn sndenc_install_dts(c: &mut Cpu) {
-    c.sw(HOOK_SIZES, GET_MEM_SIZE as u64);
-    c.sw(HOOK_INIT, INIT as u64);
-    c.sw(HOOK_ENCODE, ENCODE_FRAME as u64);
+    let hooks = c.object::<EncoderHooks>(ENCODER_HOOKS);
+    hooks.get_mem_size = GET_MEM_SIZE;
+    hooks.init = INIT;
+    hooks.encode_frame = ENCODE_FRAME;
 }
 
 /// `void SNDENC_DmaToSpr(mem, spr, qwc, flags)` (0x3bc968): copy `qwc` quadwords to the

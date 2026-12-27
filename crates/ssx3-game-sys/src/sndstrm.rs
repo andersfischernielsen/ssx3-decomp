@@ -137,6 +137,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 const STREAMS: u32 = 0x0050_a0a0;
 /// The sound driver state; the stream count (u8) is at `+0x46`.
 const SND_STATE: u32 = 0x0050_a8e8;
+#[cfg(test)]
 const STATE_STREAM_COUNT: u32 = 0x46;
 /// The packet player state (`sndpps`): the callback event count, the events (8 bytes: `u16`
 /// kind, `u16` instance, `u32` value) from `+4`, and the instance pointers from `+0x304`.
@@ -1141,7 +1142,7 @@ fn service_stream(c: &mut Cpu, stream: u32, index: u32) -> Result<(), Unwound> {
 pub fn service(c: &mut Cpu) -> Result<(), Unwound> {
     gcall(c, SND_LOCK, [])?;
     let mut i = 0u32;
-    while (i as i32) < rb(c, SND_STATE + STATE_STREAM_COUNT) as i32 {
+    while (i as i32) < (crate::snd_state::max_streams(c) as u8) as i32 {
         let stream = rw(c, STREAMS.wrapping_add(i << 2));
         service_stream(c, stream, i)?;
         i += 1;
@@ -1402,7 +1403,7 @@ pub fn start_playback(c: &mut Cpu, stream: u32) -> Result<u32, Unwound> {
 /// of the packet player instance whose voice handle resolves (`SND_HandleToChannel`) to `key`,
 /// or -1.
 pub fn find_by_channel(c: &mut Cpu, key: u32) -> Result<u32, Unwound> {
-    if rb(c, SND_STATE.wrapping_add(STATE_STREAM_COUNT)) != 0 {
+    if (crate::snd_state::max_streams(c) as u8) != 0 {
         let mut i = 0u32;
         loop {
             let q = rw(c, PPS_INSTANCES.wrapping_add(4 * i));
@@ -1413,7 +1414,7 @@ pub fn find_by_channel(c: &mut Cpu, key: u32) -> Result<u32, Unwound> {
                 }
             }
             i += 1;
-            if i >= rb(c, SND_STATE.wrapping_add(STATE_STREAM_COUNT)) as u32 {
+            if i >= (crate::snd_state::max_streams(c) as u8) as u32 {
                 break;
             }
         }
@@ -1500,7 +1501,7 @@ pub fn set_fx_enable(c: &mut Cpu, id: u32, level: u32) -> Result<u32, Unwound> {
 /// the stream count, in order. Returns 0.
 pub fn close_all(c: &mut Cpu) -> Result<u32, Unwound> {
     let mut i = 0u32;
-    while i < rb(c, SND_STATE.wrapping_add(STATE_STREAM_COUNT)) as u32 {
+    while i < (crate::snd_state::max_streams(c) as u8) as u32 {
         gcall(c, CLOSE, [i])?;
         i += 1;
     }
@@ -1510,7 +1511,7 @@ pub fn close_all(c: &mut Cpu) -> Result<u32, Unwound> {
 /// `int SNDSTRMI_numcreated(void)` (0x3b7410, `SNDSTRM_CountOpen`): the number of open stream
 /// slots below the stream count.
 pub fn count_open(c: &mut Cpu) -> u32 {
-    let count = rb(c, SND_STATE.wrapping_add(STATE_STREAM_COUNT)) as u32;
+    let count = (crate::snd_state::max_streams(c) as u8) as u32;
     let mut open = 0;
     for i in 0..count {
         if rw(c, STREAMS.wrapping_add(4 * i)) != 0 {
@@ -1961,7 +1962,7 @@ pub fn alloc_slot(
     size: u32,
 ) -> Result<u32, Unwound> {
     gcall(c, SND_LOCK, [])?;
-    let count = rb(c, SND_STATE.wrapping_add(STATE_STREAM_COUNT)) as u32;
+    let count = (crate::snd_state::max_streams(c) as u8) as u32;
     let mut slot = 0u32;
     let free = loop {
         if slot >= count {
@@ -2037,7 +2038,7 @@ pub fn open(
     tap: u32,
     ext: u32,
 ) -> Result<u32, Unwound> {
-    let count = rb(c, SND_STATE.wrapping_add(STATE_STREAM_COUNT)) as u32;
+    let count = (crate::snd_state::max_streams(c) as u8) as u32;
     let mut slot = 0u32;
     loop {
         if slot >= count {

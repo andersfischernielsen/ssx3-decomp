@@ -1,7 +1,7 @@
 //! The speaker mode of the sound library (`PS2SoundManager_SetOutputMode`).
 //!
-//! The library's settings are a value here. They are lent to `SND_SetConfig` on the stack, where
-//! the game has them.
+//! The library's settings are a value here (`SndOptions`, read from the typed settings). They are
+//! lent to `SND_SetConfig` on the stack, where the game has them.
 
 use crate::abi::{arg, arg64};
 use crate::call::Unwound;
@@ -11,7 +11,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_ps2_sound_manager, with_ps2_sound_manager};
-use ssx3_game_sys::snd::config_value;
+use ssx3_game_sys::snd::options;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 type R<T> = Result<T, Unwound>;
@@ -24,18 +24,6 @@ const SND_SET_CONFIG: u32 = 0x003b_4fc0;
 const OUTPUT: u32 = 0x8;
 const OUTPUT_PCM: u8 = 1;
 const OUTPUT_SPDIF: u8 = 2;
-
-/// The settings that a speaker mode changes (`SndOptions`), as offsets.
-const MAX_BANKS: usize = 0x28;
-const EE_RATE: usize = 0x2a;
-const IOP_RATE: usize = 0x2c;
-const CORE_PARAMS: usize = 0x2e;
-const SERVICE_FLAG: usize = 0x3f;
-const PERCENTS: usize = 0x40;
-const SPEAKERS: usize = 0x47;
-const OUTPUT_MODE: usize = 0x49;
-const RENDER_MODE_COUNT: usize = 0x4c;
-const RENDER_MODES: usize = 0x4e;
 
 const STEREO_RENDER_MODES: &[u16] = &[0x28, 0x120, 0x24];
 const SURROUND_RENDER_MODES: &[u16] = &[0x48, 0x140, 0x44, 0x28, 0x120, 0x24];
@@ -117,13 +105,14 @@ fn set_output_mode(c: &mut Cpu, manager: u32, mode: u64) -> R<u32> {
     const CHANGED: u32 = 2;
     const REBUILD: u32 = 1;
     with_stack(c, FRAME, |c| {
-        let mut config = config_value(c)?;
-        let mut set = |at: usize, bytes: &[u8]| config[at..at + bytes.len()].copy_from_slice(bytes);
-        set(MAX_BANKS, &20u16.to_le_bytes());
-        set(EE_RATE, &36_000u16.to_le_bytes());
-        set(IOP_RATE, &24_000u16.to_le_bytes());
-        set(SERVICE_FLAG, &[0]);
-        set(PERCENTS, &[50, 50]);
+        let mut config = options(c)?;
+        let set = &mut config.set;
+        set.max_banks = 20;
+        set.output_rate = 36_000;
+        set.output_rate_iop_cpu = 24_000;
+        set.load_iop_modules = 0;
+        set.resample_quality = 50;
+        set.iop_cpu_resample_quality = 50;
 
         let spdif_speakers = SPDIF_SPEAKERS.load(Ordering::Relaxed);
         match change(
@@ -137,20 +126,18 @@ fn set_output_mode(c: &mut Cpu, manager: u32, mode: u64) -> R<u32> {
                 if setup.output == OUTPUT_SPDIF {
                     SPDIF_SPEAKERS.store(setup.speakers, Ordering::Relaxed);
                 }
-                set(CORE_PARAMS, &setup.voices);
-                set(SPEAKERS, &[setup.speakers]);
-                set(OUTPUT_MODE, &[setup.output]);
-                set(RENDER_MODE_COUNT, &[setup.render_modes.len() as u8]);
-                for (at, mode) in (RENDER_MODES..).step_by(2).zip(setup.render_modes) {
-                    set(at, &mode.to_le_bytes());
-                }
+                [set.voices_main_cpu, set.voices_iop_cpu, set.voices_spu] = setup.voices;
+                set.output_channels = setup.speakers;
+                set.output_spdif_mode = setup.output;
+                set.num_render_modes = setup.render_modes.len() as u8;
+                set.render_mode[..setup.render_modes.len()].copy_from_slice(setup.render_modes);
                 with_ps2_sound_manager(c, manager, |m| m.mode_group = setup.output.into());
             }
             Change::Unknown => {}
         }
 
         let lent = c.g[SP][0];
-        for (at, &byte) in (lent as u32..).zip(&config) {
+        for (at, byte) in (lent as u32..).zip(config.to_bytes()) {
             c.sb(at, byte.into());
         }
         call_words(c, SND_SET_CONFIG, &[lent])?;
