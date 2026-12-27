@@ -17,6 +17,24 @@ pub trait GuestField: Sized {
     const SIZE: usize;
     fn from_le(b: &[u8]) -> Self;
     fn to_le(&self, out: &mut [u8]);
+
+    /// Store bytes `[start, end)` of this field. `addr` is the guest address of byte `start`.
+    fn store_part(&self, bus: &mut crate::Bus, addr: u32, start: usize, end: usize) {
+        with_buf(Self::SIZE, |b| {
+            self.to_le(b);
+            bus.write_bytes(addr, &b[start..end]);
+        });
+    }
+
+    /// Load bytes `[start, end)` of this field, preserving the rest.
+    /// `addr` is the guest address of byte `start`.
+    fn load_part(&mut self, bus: &mut crate::Bus, addr: u32, start: usize, end: usize) {
+        with_buf(Self::SIZE, |b| {
+            self.to_le(b);
+            b[start..end].copy_from_slice(&bus.read_bytes(addr, end - start));
+            *self = Self::from_le(b);
+        });
+    }
 }
 
 macro_rules! int_field {
@@ -57,6 +75,36 @@ impl<T: GuestField, const N: usize> GuestField for [T; N] {
             v.to_le(&mut out[i * T::SIZE..]);
         }
     }
+
+    // A triangle test can ask for one vertex in a grid of 100. Convert only
+    // the elements the window touches, including partial ones at either end.
+    fn store_part(&self, bus: &mut crate::Bus, addr: u32, start: usize, end: usize) {
+        let first = start / T::SIZE;
+        let last = end.div_ceil(T::SIZE);
+        let offset = start % T::SIZE;
+        with_buf((last - first) * T::SIZE, |b| {
+            for (v, bytes) in self[first..last].iter().zip(b.chunks_exact_mut(T::SIZE)) {
+                v.to_le(bytes);
+            }
+            bus.write_bytes(addr, &b[offset..offset + (end - start)]);
+        });
+    }
+
+    fn load_part(&mut self, bus: &mut crate::Bus, addr: u32, start: usize, end: usize) {
+        let first = start / T::SIZE;
+        let last = end.div_ceil(T::SIZE);
+        let offset = start % T::SIZE;
+        let elements = &mut self[first..last];
+        with_buf(elements.len() * T::SIZE, |b| {
+            for (v, bytes) in elements.iter().zip(b.chunks_exact_mut(T::SIZE)) {
+                v.to_le(bytes);
+            }
+            b[offset..offset + (end - start)].copy_from_slice(&bus.read_bytes(addr, end - start));
+            for (v, bytes) in elements.iter_mut().zip(b.chunks_exact(T::SIZE)) {
+                *v = T::from_le(bytes);
+            }
+        });
+    }
 }
 
 /// Copy `src` into `dst` except the `skip` ranges (`(offset, len)`).
@@ -90,10 +138,7 @@ pub fn store_field_range<T: GuestField>(
     let Some((s, e)) = clip(off, T::SIZE, lo, hi) else {
         return;
     };
-    with_buf(T::SIZE, |b| {
-        field.to_le(b);
-        bus.write_bytes(addr.wrapping_add(off + s as u32), &b[s..e]);
-    });
+    field.store_part(bus, addr.wrapping_add(off + s as u32), s, e);
 }
 
 /// Load again the bytes of `field` inside the offsets `[lo, hi)` from the block; its other bytes
@@ -109,11 +154,7 @@ pub fn load_field_range<T: GuestField>(
     let Some((s, e)) = clip(off, T::SIZE, lo, hi) else {
         return;
     };
-    with_buf(T::SIZE, |b| {
-        field.to_le(b);
-        b[s..e].copy_from_slice(&bus.read_bytes(addr.wrapping_add(off + s as u32), e - s));
-        *field = T::from_le(b);
-    });
+    field.load_part(bus, addr.wrapping_add(off + s as u32), s, e);
 }
 
 pub fn copy_skipping(dst: &mut [u8], src: &[u8], skip: &[(usize, usize)]) {
@@ -321,6 +362,28 @@ mod tests {
     }
 
     #[test]
+    fn an_array_window_can_start_and_end_inside_different_elements() {
+        let mut c = Cpu::detached();
+        let base = 0x0010_0000;
+        let mut grid = [[0x1111_1111u32; 4]; 100];
+        grid[72][3] = 0x4433_2211;
+        grid[73][0] = 0x8877_6655;
+        let offset = 0x10;
+        let at = offset + 72 * 16 + 12;
+        c.bus.write32(base + at, 0xaaaa_aaaa);
+        c.bus.write32(base + at + 4, 0xbbbb_bbbb);
+        super::store_field_range(&grid, &mut c.bus, base, offset, at + 1, at + 6);
+        assert_eq!(c.bus.read32(base + at), 0x4433_22aa);
+        assert_eq!(c.bus.read32(base + at + 4), 0xbbbb_6655);
+
+        c.bus.write32(base + at, 0xdead_beef);
+        c.bus.write32(base + at + 4, 0xcafe_f00d);
+        super::load_field_range(&mut grid, &mut c.bus, base, offset, at + 2, at + 5);
+        assert_eq!(grid[72][3], 0xdead_2211);
+        assert_eq!(grid[73][0], 0x8877_660d);
+    }
+
+    #[test]
     fn ranges_store_and_load_only_the_fields_they_touch() {
         let mut c = Cpu::detached();
         let base = 0x0010_0000;
@@ -380,6 +443,37 @@ mod tests {
             0x00 => pub recs: [Rec; 2],
         }
         partial: true
+    }
+
+    #[test]
+    fn every_record_array_window_preserves_other_bytes() {
+        let mut c = Cpu::detached();
+        let base = 0x0010_0000;
+        let src: [u8; 0x18] = std::array::from_fn(|i| i as u8);
+        let dst = src.map(|b| !b);
+        c.bus.write_bytes(base, &src);
+        let records = WithRecs::load(&mut c.bus, base);
+
+        for lo in 0..WithRecs::SIZE {
+            for hi in lo + 1..=WithRecs::SIZE {
+                // The records own even their unnamed bytes, but not the trailing eight.
+                let mut expected = dst;
+                let range = lo.min(0x10) as usize..hi.min(0x10) as usize;
+                expected[range.clone()].copy_from_slice(&src[range]);
+
+                c.bus.write_bytes(base, &dst);
+                records.store_range(&mut c.bus, base, lo, hi);
+                assert_eq!(c.bus.read_bytes(base, 0x18), expected, "store {lo}..{hi}");
+
+                c.bus.write_bytes(base, &dst);
+                let mut loaded = WithRecs::load(&mut c.bus, base);
+                c.bus.write_bytes(base, &src);
+                loaded.load_range(&mut c.bus, base, lo, hi);
+                c.bus.write_bytes(base, &dst);
+                loaded.store(&mut c.bus, base);
+                assert_eq!(c.bus.read_bytes(base, 0x18), expected, "load {lo}..{hi}");
+            }
+        }
     }
 
     #[test]
