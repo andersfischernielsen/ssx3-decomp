@@ -8,7 +8,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{call, enter};
 use ssx3_game_base::section_cache::{
-    FILE_SECTION_SIZE, SECTION_STATE_SIZE, SECTION_STATES, Streamer, streamer_mut,
+    FILE_SECTION_SIZE, MAX_SECTIONS, Streamer, section_state, section_state_address, streamer_mut,
 };
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -25,6 +25,9 @@ const UPDATE_VIEW_NODE: u32 = 0x003a_a028;
 /// The game clock, from `gp`, and its frame counter.
 const CLOCK: u32 = 0x2a74;
 const CLOCK_FRAME: u32 = 0x18;
+
+/// Where the streamer lies in its cache.
+const STREAMER_IN_CACHE: u32 = 0x10;
 
 /// In the section file.
 const SECTION_COUNT: u32 = 8;
@@ -61,8 +64,13 @@ fn update_view(c: &mut Cpu, streamer: u64, view: u64) -> Flow {
     let mut more = c.bus.read32(file.wrapping_add(SECTION_COUNT)) != 0;
     let mut section = 0u32;
     while more {
-        let state_at = at.wrapping_add(SECTION_STATES + SECTION_STATE_SIZE * section);
-        let state = c.bus.read32(state_at);
+        let cache = at.wrapping_sub(STREAMER_IN_CACHE);
+        let state = if section < MAX_SECTIONS {
+            section_state(c, cache, section).state
+        } else {
+            let state_at = section_state_address(cache, section);
+            c.peek_span(state_at, 4, |c| c.bus.read32(state_at))
+        };
         if matches!(state, LOADED | LOADED_AND_USED) {
             let record = sections.wrapping_add(section * FILE_SECTION_SIZE);
             let root = c.lw(record.wrapping_add(SECTION_ROOT));
@@ -102,6 +110,7 @@ mod tests {
     use crate::difftest::{adopt_stale, maybe_stale};
     use ssx3_game_base::journaled;
     use ssx3_game_base::object_calls::testing::*;
+    use ssx3_game_base::section_cache::{SECTION_STATE_SIZE, SECTION_STATES};
 
     const GATE: u32 = gate(module_path!());
     const STREAMER: u32 = BASE + 0x1000;

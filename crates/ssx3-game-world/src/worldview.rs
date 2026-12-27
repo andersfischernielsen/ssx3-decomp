@@ -27,7 +27,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::section_cache::{
-    FILE_SECTION_SIZE, SECTION_STATES, SectionCache, StreamView, Streamer, VIEW_SIZE, streamer_mut,
+    FILE_SECTION_SIZE, MAX_SECTIONS, SectionCache, StreamView, Streamer, VIEW_SIZE, section_state,
+    section_state_address, streamer_mut, with_section_state,
 };
 use ssx3_game_base::world::{Resource, current_world, world_cache, world_resource};
 
@@ -127,6 +128,43 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
+/// Where a streamer lies in its cache: the section helpers take the cache.
+const STREAMER_IN_CACHE: u32 = 0x10;
+
+/// The state of section `index` of `streamer`. An index past the states keeps the raw read.
+pub(crate) fn streamer_section_state(c: &mut Cpu, streamer: u32, index: u32) -> u32 {
+    let cache = streamer.wrapping_sub(STREAMER_IN_CACHE);
+    if index < MAX_SECTIONS {
+        section_state(c, cache, index).state
+    } else {
+        let at = section_state_address(cache, index);
+        c.peek_span(at, 4, |c| c.bus.read32(at))
+    }
+}
+
+/// Sets the state of section `index` of `streamer`. An index past the states keeps the raw write.
+pub(crate) fn set_streamer_section_state(c: &mut Cpu, streamer: u32, index: u32, state: u32) {
+    let cache = streamer.wrapping_sub(STREAMER_IN_CACHE);
+    if index < MAX_SECTIONS {
+        with_section_state(c, cache, index, |st| st.state = state);
+    } else {
+        let at = section_state_address(cache, index);
+        c.lend_span(at, 4, |c| c.bus.write32(at, state));
+    }
+}
+
+/// Sets the priority bits of section `index` of `streamer`. An index past the states keeps the raw
+/// write.
+pub(crate) fn set_streamer_section_priority(c: &mut Cpu, streamer: u32, index: u32, bits: u32) {
+    let cache = streamer.wrapping_sub(STREAMER_IN_CACHE);
+    if index < MAX_SECTIONS {
+        with_section_state(c, cache, index, |st| st.priority = f32::from_bits(bits));
+    } else {
+        let at = section_state_address(cache, index).wrapping_add(4);
+        c.lend_span(at, 4, |c| c.bus.write32(at, bits));
+    }
+}
+
 #[inline]
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
@@ -198,10 +236,7 @@ pub fn c_world_cache_streamer_is_section_resident(c: &mut Cpu, this: u32, index:
         return false;
     }
     if index < c.lw(file.wrapping_add(LIST_COUNT)) {
-        let entry = this
-            .wrapping_add((index as u32).wrapping_shl(3))
-            .wrapping_add(SECTION_STATES);
-        sx(rd32(c, entry).wrapping_sub(5)) < 2
+        sx(streamer_section_state(c, this, index as u32).wrapping_sub(5)) < 2
     } else {
         false
     }
@@ -215,10 +250,7 @@ pub fn c_world_cache_streamer_is_section_unloaded(c: &mut Cpu, this: u32, index:
         return false;
     }
     if index < c.lw(file.wrapping_add(LIST_COUNT)) {
-        let entry = this
-            .wrapping_add((index as u32).wrapping_shl(3))
-            .wrapping_add(SECTION_STATES);
-        c.lw(entry) < 1
+        sx(streamer_section_state(c, this, index as u32)) < 1
     } else {
         false
     }
@@ -236,12 +268,9 @@ pub fn c_world_cache_streamer_activate_section(c: &mut Cpu, this: u64, index: u6
     if !(index < c.lw(file.wrapping_add(LIST_COUNT))) {
         return Ok(0);
     }
-    let entry = this_lo
-        .wrapping_add(SECTION_STATES)
-        .wrapping_add((index as u32).wrapping_shl(3));
-    let state = c.lw(entry);
+    let state = sx(streamer_section_state(c, this_lo, index as u32));
     if state == 5 {
-        wr32(c, entry, 6);
+        set_streamer_section_state(c, this_lo, index as u32, 6);
         let cache = sx(c.read_object::<Streamer, _>(this_lo, |s| s.cache));
         let _ = call_full_ret(
             c,
@@ -1305,6 +1334,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::maybe_stale;
+    use ssx3_game_base::section_cache::SECTION_STATES;
 
     // Streamer fields.
     const STREAMER_LIST: u32 = 0x04;

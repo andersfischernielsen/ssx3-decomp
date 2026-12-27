@@ -789,7 +789,8 @@ mod tests {
     const VIEW_TABLE: u32 = 0x08;
     const SECTION_TABLE_SUBS: u32 = 0x1c;
     const R_WORLD: u32 = F + 0x1000;
-    const R_A: u32 = F + 0x1100;
+    // Outside the other fixtures: the cache owns its 0x1c00 bytes.
+    const R_A: u32 = F + 0x1_0000;
     const R_B: u32 = F + 0x1200;
     const R_TBL: u32 = F + 0x1300;
     const R_SECS: u32 = F + 0x2000;

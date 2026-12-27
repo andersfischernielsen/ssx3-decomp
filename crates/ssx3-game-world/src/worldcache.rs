@@ -24,9 +24,11 @@ use crate::guest::Addr;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Bus, Cpu, GuestObject};
+#[cfg(test)]
+use ssx3_game_base::section_cache::HULL_SLOTS;
 use ssx3_game_base::section_cache::{
-    FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HULL_SLOTS, MAX_SECTIONS, SECTION_STATE_SIZE,
-    SECTION_STATES, SectionCache, Streamer, cache_mut, stream_reader, streamer, streamer_mut,
+    FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HullSlot, MAX_HULLS, SectionCache, Streamer,
+    cache_mut, hull_slot, hull_slot_address, stream_reader, streamer, streamer_mut, with_hull_slot,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -178,6 +180,97 @@ const SLOT_LOCKED: u32 = 0x04;
 const SLOT_PAGE: u32 = 0x08;
 const SLOT_PRIORITY: u32 = 0x0c;
 const SLOT_TIME: u32 = 0x10;
+const SLOT_RELEASE: u32 = 0x14;
+
+/// Raw guest accesses that see the typed objects' words, not the stale bytes of their blocks.
+pub(crate) fn peek_lw(c: &mut Cpu, at: u32) -> u64 {
+    c.peek_span(at, 4, |c| c.lw(at))
+}
+pub(crate) fn peek_lh(c: &mut Cpu, at: u32) -> u64 {
+    c.peek_span(at, 2, |c| c.lh(at))
+}
+pub(crate) fn peek_lhu(c: &mut Cpu, at: u32) -> u64 {
+    c.peek_span(at, 2, |c| c.lhu(at))
+}
+pub(crate) fn peek_lbu(c: &mut Cpu, at: u32) -> u64 {
+    c.peek_span(at, 1, |c| c.lbu(at))
+}
+pub(crate) fn lend_sw(c: &mut Cpu, at: u32, v: u64) {
+    c.lend_span(at, 4, |c| c.sw(at, v));
+}
+pub(crate) fn lend_sh(c: &mut Cpu, at: u32, v: u64) {
+    c.lend_span(at, 2, |c| c.sh(at, v));
+}
+pub(crate) fn lend_sb(c: &mut Cpu, at: u32, v: u64) {
+    c.lend_span(at, 1, |c| c.sb(at, v));
+}
+
+/// One word of a hull slot.
+#[derive(Clone, Copy)]
+pub(crate) enum SlotWord {
+    State,
+    Pinned,
+    Page,
+    Priority,
+    LastUse,
+    ReleaseFrame,
+}
+
+impl SlotWord {
+    /// Where the word is in its slot: for an index the typed cache has no slot for.
+    fn offset(self) -> u32 {
+        match self {
+            Self::State => SLOT_STATE,
+            Self::Pinned => SLOT_LOCKED,
+            Self::Page => SLOT_PAGE,
+            Self::Priority => SLOT_PRIORITY,
+            Self::LastUse => SLOT_TIME,
+            Self::ReleaseFrame => SLOT_RELEASE,
+        }
+    }
+
+    fn get(self, s: &HullSlot) -> u32 {
+        match self {
+            Self::State => s.state,
+            Self::Pinned => s.pinned,
+            Self::Page => s.page,
+            Self::Priority => s.priority.to_bits(),
+            Self::LastUse => s.last_use,
+            Self::ReleaseFrame => s.release_frame,
+        }
+    }
+
+    fn set(self, s: &mut HullSlot, v: u32) {
+        match self {
+            Self::State => s.state = v,
+            Self::Pinned => s.pinned = v,
+            Self::Page => s.page = v,
+            Self::Priority => s.priority = f32::from_bits(v),
+            Self::LastUse => s.last_use = v,
+            Self::ReleaseFrame => s.release_frame = v,
+        }
+    }
+}
+
+/// A word of the slot of hull `index`. The numbers come from the game and the original doesn't
+/// check them: one the cache has no slot for is read from the words after the cache.
+pub(crate) fn slot_get(c: &mut Cpu, cache: u32, index: u32, word: SlotWord) -> u32 {
+    if index < MAX_HULLS {
+        return word.get(&hull_slot(c, cache, index));
+    }
+    let at = hull_slot_address(cache, index).wrapping_add(word.offset());
+    c.peek_span(at, 4, |c| c.bus.read32(at))
+}
+
+/// Write a word of the slot of hull `index`, as [`slot_get`] reads it.
+pub(crate) fn slot_set(c: &mut Cpu, cache: u32, index: u32, word: SlotWord, v: u32) {
+    if index < MAX_HULLS {
+        with_hull_slot(c, cache, index, |s| word.set(s, v));
+        return;
+    }
+    let at = hull_slot_address(cache, index).wrapping_add(word.offset());
+    c.lend_span(at, 4, |c| c.sw(at, v as u64));
+}
 
 /// The count of the objects to flag, in a section's description in the file.
 const SECTION_DESC_COUNT: u32 = 0x22;
@@ -591,11 +684,16 @@ pub fn c_world_cache_create_section_table(
 pub fn c_world_cache_init_hull_slots(c: &mut Cpu, this: u32) -> R<u32> {
     let count = gcall(c, WORLD_CACHE_STREAMER_GET_HULL_COUNT, [streamer(this)])?;
     cache_mut(c, this).hull_count = count;
-    let slots = this.wrapping_add(HULL_SLOTS);
     for i in 0..count {
-        let at = slots.wrapping_add(i.wrapping_mul(HULL_SLOT_SIZE));
-        for word in (0..HULL_SLOT_SIZE).step_by(4) {
-            c.sw(at.wrapping_add(word), 0);
+        for word in [
+            SlotWord::State,
+            SlotWord::Pinned,
+            SlotWord::Page,
+            SlotWord::Priority,
+            SlotWord::LastUse,
+            SlotWord::ReleaseFrame,
+        ] {
+            slot_set(c, this, i, word, 0);
         }
     }
     Ok(0)
@@ -609,27 +707,21 @@ pub fn c_world_cache_request_hull(
     index: u32,
     priority_bits: u32,
 ) -> R<u32> {
-    let offset = index.wrapping_mul(HULL_SLOT_SIZE);
     let gp = c.g[GP][0] as u32;
-    let clock = c.lw(gp.wrapping_add(GP_CLOCK)) as u32;
-    let stamp = c.lw(clock.wrapping_add(CLOCK_FRAME)) as u32;
-    let base = this.wrapping_add(offset);
-    let slot = this.wrapping_add(HULL_SLOTS).wrapping_add(offset);
-    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_TIME), stamp as u64);
-    c.sw(
-        base.wrapping_add(HULL_SLOTS + SLOT_PRIORITY),
-        priority_bits as u64,
-    );
-    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_LOCKED), 0);
-    let state = c.lw(slot) as i64;
+    let clock = peek_lw(c, gp.wrapping_add(GP_CLOCK)) as u32;
+    let stamp = peek_lw(c, clock.wrapping_add(CLOCK_FRAME)) as u32;
+    slot_set(c, this, index, SlotWord::LastUse, stamp);
+    slot_set(c, this, index, SlotWord::Priority, priority_bits);
+    slot_set(c, this, index, SlotWord::Pinned, 0);
+    let state = slot_get(c, this, index, SlotWord::State) as i32 as i64;
     if state < 4 {
         if state <= 0 && state == 0 {
-            c.sw(slot, 1);
+            slot_set(c, this, index, SlotWord::State, 1);
         }
         Ok(1)
     } else {
         if state == 4 {
-            c.sw(slot, 3);
+            slot_set(c, this, index, SlotWord::State, 3);
         }
         Ok(3)
     }
@@ -638,42 +730,35 @@ pub fn c_world_cache_request_hull(
 /// `void cWorldCache_ExpireHull(cWorldCache* self, int index)` (0x3a84c8): clear the slot lock
 /// and set its time stamp to the clock frame minus the cache expiry.
 pub fn c_world_cache_expire_hull(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let offset = index.wrapping_mul(HULL_SLOT_SIZE);
     let gp = c.g[GP][0] as u32;
-    let clock = c.lw(gp.wrapping_add(GP_CLOCK)) as u32;
-    let base = this.wrapping_add(offset);
-    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_LOCKED), 0);
-    let now = c.lw(clock.wrapping_add(CLOCK_FRAME)) as u32;
+    let clock = peek_lw(c, gp.wrapping_add(GP_CLOCK)) as u32;
+    slot_set(c, this, index, SlotWord::Pinned, 0);
+    let now = peek_lw(c, clock.wrapping_add(CLOCK_FRAME)) as u32;
     let lifetime = c.read_object::<SectionCache, _>(this, |s| s.hull_lifetime);
     let diff = now.wrapping_sub(lifetime);
-    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_TIME), diff as u64);
+    slot_set(c, this, index, SlotWord::LastUse, diff);
     Ok(diff)
 }
 
 /// `void cWorldCache_SetHullPinned(cWorldCache* self, int index, int pinned)` (0x3a84f8):
 /// store the pinned word in the slot lock field; returns the 0x18 constant left in `v0`.
 pub fn c_world_cache_set_hull_pinned(c: &mut Cpu, this: u32, index: u32, pinned: u32) -> R<u32> {
-    let slot = this.wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
-    c.sw(slot.wrapping_add(HULL_SLOTS + SLOT_LOCKED), pinned as u64);
+    slot_set(c, this, index, SlotWord::Pinned, pinned);
     Ok(0x18)
 }
 
 /// `void cWorldCache_FreeHullPage(cWorldCache* self, int page)` (0x3a8528): release every
 /// resource of the slot's hull page, destroy the page, and clear the slot's page/state words.
 pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
-    let offset = page.wrapping_mul(HULL_SLOT_SIZE);
-    let page_field = this
-        .wrapping_add(offset)
-        .wrapping_add(HULL_SLOTS + SLOT_PAGE);
-    let page_ptr = c.lw(page_field) as u32;
+    let page_ptr = slot_get(c, this, page, SlotWord::Page);
     let count = read_hull_page(c, page_ptr).current;
     let mut idx = count.wrapping_sub(1);
     if (idx as i32) >= 0 {
         loop {
             let entry = read_hull_page(c, page_ptr).entry_addr(idx);
-            let b1 = c.lbu(entry.wrapping_add(1)) as u32;
-            let upper = c.lhu(entry.wrapping_add(2)) as u32;
-            let b0 = c.lbu(entry) as u32;
+            let b1 = peek_lbu(c, entry.wrapping_add(1)) as u32;
+            let upper = peek_lhu(c, entry.wrapping_add(2)) as u32;
+            let b0 = peek_lbu(c, entry) as u32;
             let id = b1 | (upper << 8);
             idx = idx.wrapping_sub(1);
             let _ = gcall(c, WORLD_CACHE_RELEASE_RESOURCE, [this, page, b0, id])?;
@@ -683,46 +768,34 @@ pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
         }
     }
 
-    let page_field = this
-        .wrapping_add(HULL_SLOTS + SLOT_PAGE)
-        .wrapping_add(page.wrapping_mul(HULL_SLOT_SIZE));
     let base = this.wrapping_add(page.wrapping_mul(HULL_SLOT_SIZE));
-    let page_ptr = c.lw(page_field);
+    let page_ptr = slot_get(c, this, page, SlotWord::Page) as i32 as i64 as u64;
     if page_ptr != 0 {
         let _ = gcall(c, HULL_PAGE_DTOR, [page_ptr as u32, 3])?;
     }
-    c.sw(page_field, 0);
-    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_STATE), 0);
+    slot_set(c, this, page, SlotWord::Page, 0);
+    slot_set(c, this, page, SlotWord::State, 0);
     Ok(base)
 }
 
 /// `int cWorldCache_IsHullResident(cWorldCache* self, int index)` (0x3a8618): true when the
 /// slot state is 3.
 pub fn c_world_cache_is_hull_resident(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let slot = this
-        .wrapping_add(HULL_SLOTS)
-        .wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
-    let state = c.lw(slot.wrapping_add(SLOT_STATE));
+    let state = slot_get(c, this, index, SlotWord::State) as i32 as i64 as u64;
     Ok(((state ^ 3) < 1) as u32)
 }
 
 /// `int cWorldCache_IsHullFree(cWorldCache* self, int index)` (0x3a8638): true when the slot
 /// state is 0.
 pub fn c_world_cache_is_hull_free(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let slot = this
-        .wrapping_add(HULL_SLOTS)
-        .wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
-    let state = c.lw(slot.wrapping_add(SLOT_STATE));
+    let state = slot_get(c, this, index, SlotWord::State) as i32 as i64 as u64;
     Ok((state < 1) as u32)
 }
 
 /// `void cWorldCache_SetHullResident(cWorldCache* self, int index)` (0x3a8650): set the slot
 /// state to 3; returns the 0x18 constant left in `v0`.
 pub fn c_world_cache_set_hull_resident(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let slot = this
-        .wrapping_add(HULL_SLOTS)
-        .wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
-    c.sw(slot.wrapping_add(SLOT_STATE), 3);
+    slot_set(c, this, index, SlotWord::State, 3);
     Ok(0x18)
 }
 
@@ -785,8 +858,9 @@ pub fn cworldcache_streamer_reset(c: &mut Cpu, this: u32) -> R<u32> {
     s.hulls = 0;
     s.bounds_min = source;
     s.bounds_max = source;
-    for word in (0..MAX_SECTIONS * SECTION_STATE_SIZE).step_by(4) {
-        c.sw(this.wrapping_add(SECTION_STATES + word), 0);
+    for state in &mut s.section_states {
+        state.state = 0;
+        state.priority = 0.0;
     }
 
     for i in 0..2u32 {
