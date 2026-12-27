@@ -146,9 +146,58 @@ pub fn adopt(c: &mut Cpu, table: u32) {
     let _ = c.array::<BankBytes>(table);
 }
 
+/// The slot list of the table pointers (`gp + 0x1734`, "bank mem"): one word per slot, from the
+/// list's start to the end of its block.
+pub struct TableSlots(pub Vec<u32>);
+
+impl GuestArray for TableSlots {
+    fn load(bus: &mut Bus, addr: u32, len: u32) -> Self {
+        TableSlots(
+            (0..len / 4)
+                .map(|i| bus.read32(addr.wrapping_add(4 * i)))
+                .collect(),
+        )
+    }
+
+    fn store(&self, bus: &mut Bus, addr: u32) {
+        for (i, v) in self.0.iter().enumerate() {
+            bus.write32(addr.wrapping_add(4 * i as u32), *v);
+        }
+    }
+}
+
+/// Adopt the slot list at `list` (nothing when it is in no live block).
+pub fn adopt_slots(c: &mut Cpu, list: u32) {
+    let _ = c.array::<TableSlots>(list);
+}
+
+/// The table pointer in slot `i` of the list at `list` (the guest word when no typed list lives
+/// there or `i` is past it).
+pub fn slot(c: &mut Cpu, list: u32, i: u32) -> u32 {
+    if let Some(v) = c
+        .live_array::<TableSlots>(list)
+        .and_then(|a| a.0.get(i as usize).copied())
+    {
+        return v;
+    }
+    c.lw(list.wrapping_add(i << 2)) as u32
+}
+
+/// Set slot `i` of the list at `list`.
+pub fn set_slot(c: &mut Cpu, list: u32, i: u32, v: u32) {
+    if let Some(w) = c
+        .live_array::<TableSlots>(list)
+        .and_then(|a| a.0.get_mut(i as usize))
+    {
+        *w = v;
+        return;
+    }
+    c.sw(list.wrapping_add(i << 2), v as u64);
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Bank, adopt, bank, byte, first_not, set_byte, word};
+    use super::{Bank, adopt, adopt_slots, bank, byte, first_not, set_byte, set_slot, slot, word};
     use ssx3_ee_rt::Cpu;
 
     #[test]
@@ -191,5 +240,15 @@ mod tests {
         assert_eq!(word(&mut c, AT, 0x20), 0xff);
         assert_eq!(first_not(&mut c, AT, 0x20, 1, 0xff), None);
         assert_eq!(first_not(&mut c, AT, 0x20, 2, 0xff), Some(1));
+    }
+
+    #[test]
+    fn slots_fall_back_to_the_guest_words() {
+        const AT: u32 = 0x0010_0400;
+        let mut c = Cpu::detached();
+        adopt_slots(&mut c, AT);
+        set_slot(&mut c, AT, 3, 0xdead);
+        assert_eq!(slot(&mut c, AT, 3), 0xdead);
+        assert_eq!(c.lw(AT + 12) as u32, 0xdead);
     }
 }

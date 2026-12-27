@@ -25,7 +25,10 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::speech_bank::{adopt, bank, byte as tbyte, first_not, set_byte as tset, word as tword};
+use crate::speech_bank::{
+    adopt, adopt_slots, bank, byte as tbyte, first_not, set_byte as tset, set_slot, slot,
+    word as tword,
+};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -943,7 +946,7 @@ pub fn resolve_event_parts(
                 let table = rhs(c, e) as u32;
                 let tables_at = gp(c).wrapping_add(GP_TABLES);
                 let tables = rw(c, tables_at);
-                let bank = rw(c, tables.wrapping_add(table << 2));
+                let bank = slot(c, tables, table);
                 let cur = rb(c, e + SEL_ENT_CUR);
                 let row = rb(c, sel.wrapping_add(SEL_ROWS).wrapping_add(cur));
                 if gcall(c, DECODE_SAMPLE_ENTRY, [bank, row, sp])? != 0 {
@@ -1040,7 +1043,7 @@ pub fn notify_play_callback(c: &mut Cpu, phrase: u32, key: u32, first: u32) -> R
             let table = rhs(c, entry) as u32;
             let tables_at = gp(c).wrapping_add(GP_TABLES);
             let tables = rw(c, tables_at);
-            let bank = rw(c, tables.wrapping_add(table << 2));
+            let bank = slot(c, tables, table);
             let head = crate::speech_bank::bank(c, bank);
             let flags = head.flags;
             let row = rh(c, entry + 4);
@@ -1270,13 +1273,11 @@ pub fn find_bank_by_id(c: &mut Cpu, id: u32) -> i32 {
     }
     let id = id & 0xffff;
     let mut i: i16 = 0;
-    let mut at = slots;
     loop {
-        let data = rw(c, at);
+        let data = slot(c, slots, i as u16 as u32);
         if data != 0 && bank(c, data).id == id {
             return i as i32;
         }
-        at = at.wrapping_add(4);
         i = i.wrapping_add(1);
         if (i as i32) >= count {
             return -1;
@@ -1754,7 +1755,7 @@ pub fn add_bank(c: &mut Cpu, table: u32) -> i32 {
     let count = rw(c, base.wrapping_add(GP_TABLE_COUNT)) as i32;
     let mut free = -1;
     for i in 0..count.max(0) {
-        if rw(c, slots.wrapping_add(4 * i as u32)) == 0 {
+        if slot(c, slots, i as u32) == 0 {
             free = i;
             break;
         }
@@ -1785,7 +1786,7 @@ pub fn add_bank(c: &mut Cpu, table: u32) -> i32 {
             }
         }
     }
-    ww(c, slots.wrapping_add(4 * free as u32), table);
+    set_slot(c, slots, free as u32, table);
     free
 }
 
@@ -1984,7 +1985,7 @@ pub fn choose_sample(c: &mut Cpu, set: u32, sel: u32, event: u32, cond: u32, tbl
     let base = gp(c);
     let tables = rw(c, base.wrapping_add(GP_TABLES));
     let which = rhs(c, event) as u32;
-    let speech = rw(c, tables.wrapping_add(which << 2));
+    let speech = slot(c, tables, which);
     let head = bank(c, speech);
     let rows = head.rows;
     let cols = head.cols();
@@ -2231,7 +2232,7 @@ fn play_part(c: &mut Cpu, sp: u32, channel: u32, i: u32, played: &mut u32) -> R<
                 let base = gp(c);
                 let tables = rw(c, base.wrapping_add(GP_TABLES));
                 let which = rhs(c, line) as u32;
-                let bank = rw(c, tables.wrapping_add(which << 2));
+                let bank = slot(c, tables, which);
                 let row = rh(c, line + 4);
                 if gcall(c, DECODE_SAMPLE_ENTRY, [bank, row, sp + 0x10])? != 0 {
                     let tag = rb(c, sp + 0x1c + k);
@@ -2326,8 +2327,9 @@ pub fn set_bank_table(c: &mut Cpu, count: u32, table: u32) {
     if table == 0 || (count as i32) <= 0 {
         return;
     }
+    adopt_slots(c, table);
     for i in 0..count {
-        ww(c, table.wrapping_add(i << 2), 0);
+        set_slot(c, table, i, 0);
     }
 }
 
@@ -2475,7 +2477,7 @@ pub fn set_variation(c: &mut Cpu, seed: u32) -> R<()> {
     }
     loop {
         let tables = rw(c, base.wrapping_add(GP_TABLES));
-        let table = rw(c, tables.wrapping_add(i << 2));
+        let table = slot(c, tables, i);
         if table != 0 && bank(c, table).subset() {
             gcall(c, BANK_CLEAR_USAGE_BITS, [table])?;
             gcall(c, BANK_MARK_VARIATION_BITS, [table])?;
@@ -2489,23 +2491,23 @@ pub fn set_variation(c: &mut Cpu, seed: u32) -> R<()> {
 
 /// `void SPCH_RemoveBank(slot)` (0x3d6ca0): empty slot `slot` of the table array (no range
 /// check); nothing without an array.
-pub fn remove_bank(c: &mut Cpu, slot: u32) {
+pub fn remove_bank(c: &mut Cpu, slot_index: u32) {
     let base = gp(c);
     let tables = rw(c, base.wrapping_add(GP_TABLES));
     if tables != 0 {
-        ww(c, tables.wrapping_add(slot << 2), 0);
+        set_slot(c, tables, slot_index, 0);
     }
 }
 
 /// `bool SPCH_BankHasSample(slot, entry)` (0x3d6cf8): `entry` is below the entry count (half-word
 /// +0xa) of the table in `slot`; false for a negative slot, no array or a count of 0xffff.
-pub fn bank_has_sample(c: &mut Cpu, slot: i32, entry: u32) -> bool {
+pub fn bank_has_sample(c: &mut Cpu, slot_index: i32, entry: u32) -> bool {
     let base = gp(c);
     let tables = rw(c, base.wrapping_add(GP_TABLES));
-    if tables == 0 || slot < 0 {
+    if tables == 0 || slot_index < 0 {
         return false;
     }
-    let table = rw(c, tables.wrapping_add((slot as u32) << 2));
+    let table = slot(c, tables, slot_index as u32);
     let count = bank(c, table).entries;
     count != 0xffff && entry < count
 }
@@ -2525,16 +2527,14 @@ pub fn find_bank(c: &mut Cpu, id: u32, sub: u32) -> i32 {
         return -1;
     }
     let mut i: i16 = 0;
-    let mut at = tables;
     loop {
-        let table = rw(c, at);
+        let table = slot(c, tables, i as u16 as u32);
         if table != 0 && {
             let head = bank(c, table);
             head.id == id && head.sub_id == sub
         } {
             return i as i32;
         }
-        at = at.wrapping_add(4);
         i = i.wrapping_add(1);
         if (i as i32) >= count {
             return -1;
@@ -2973,7 +2973,7 @@ fn decode_slot(c: &mut Cpu, sel: u32, i: u32, out: u32) -> R<bool> {
     let cur = rb(c, ent + SEL_ENT_CUR);
     let base = gp(c);
     let tables = rw(c, base.wrapping_add(GP_TABLES));
-    let bank = rw(c, tables.wrapping_add(which << 2));
+    let bank = slot(c, tables, which);
     let row = rb(c, sel.wrapping_add(cur).wrapping_add(SEL_ROWS));
     Ok(gcall(c, DECODE_SAMPLE_ENTRY, [bank, row, out])? != 0)
 }
@@ -3381,7 +3381,7 @@ pub fn notify_event_callback(c: &mut Cpu, key: u32, event: u32, phrase: u32, fir
                 let base = gp(c);
                 let tables = rw(c, base.wrapping_add(GP_TABLES));
                 let which = rhs(c, line) as u32;
-                let bank = rw(c, tables.wrapping_add(which << 2));
+                let bank = slot(c, tables, which);
                 let row = rh(c, line + 4);
                 if gcall(c, DECODE_SAMPLE_ENTRY, [bank, row, sp])? != 0 {
                     let tag = rb(c, sp + 0xc + k);
