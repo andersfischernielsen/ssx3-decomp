@@ -53,3 +53,4 @@ pub mod ui;
 pub mod waits;
 pub mod world;
 pub mod world_painter;
+pub mod world_tables;

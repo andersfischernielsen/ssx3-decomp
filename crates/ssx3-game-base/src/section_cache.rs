@@ -11,7 +11,7 @@
 use ssx3_ee_rt::Cpu;
 
 use crate::ps2f::{FpuF32, VuF32, floats};
-use crate::world::{Resource, TABLE_ROW_SIZE, TABLE_ROWS};
+use crate::world::Resource;
 
 const STREAMER: u32 = 0x10;
 const STREAM_READER: u32 = 0x300;
@@ -397,9 +397,8 @@ pub fn instance_count(c: &mut Cpu, cache: u32, section: u32) -> i16 {
 /// The references to the textures that belong to no section, and their count.
 pub fn shared_textures(c: &mut Cpu, cache: u32) -> (u32, u32) {
     let table = c.read_object::<SectionCache, _>(cache, |s| s.shared_table);
-    let row = table.wrapping_add(TABLE_ROWS + Resource::Texture as u32 * TABLE_ROW_SIZE);
-    let count = c.bus.read32(row.wrapping_add(4));
-    (c.bus.read32(row), count)
+    let (references, count) = crate::world_tables::row(c, table, Resource::Texture as u32);
+    (references, count as u32)
 }
 
 #[cfg(test)]
@@ -433,7 +432,7 @@ mod tests {
         let description = SECTIONS + 2 * FILE_SECTION_SIZE;
         c.bus
             .write16(description + FILE_INSTANCE_COUNT, -3i16 as u16);
-        let row = TABLE + TABLE_ROWS + Resource::Texture as u32 * TABLE_ROW_SIZE;
+        let row = TABLE + crate::world_tables::row_offset(Resource::Texture as u32);
         c.bus.write32(row, 0x51);
         c.bus.write32(row + 4, 0x52);
         adopt_stale::<SectionCache>(&mut c, CACHE);
