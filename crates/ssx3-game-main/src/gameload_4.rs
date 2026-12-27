@@ -346,7 +346,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     c.object::<GameModule>(this).occlusion_man = r;
     let p = new(c, 0x18, STR_WORLD, 0)?;
     let r = gcall(c, WORLD_CTOR, [p])?;
-    c.object::<GameModule>(this).world = r;
+    GameModule::set_world(c, this, r);
     let p = new(c, 0x32a0, STR_WORLD_LIGHT_MAN, 0x2000_0000)?;
     let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
     let r = gcall(c, WORLD_LIGHT_MAN_CTOR, [p, nash])?;
@@ -713,6 +713,8 @@ mod tests {
     const VIEW_OBJ: u32 = F + 0x1200;
     const CROWD_OBJ: u32 = F + 0x1300;
     const FILE_OBJ: u32 = F + 0x1400;
+    /// The world its constructor returns.
+    const WORLD_OBJ: u32 = F + 0x1f00;
     const COMM_OBJ: u32 = F + 0x1500;
     const APP: u32 = F + 0x1700;
     const GRMAN: u32 = F + 0x1800;
@@ -839,6 +841,13 @@ mod tests {
         match r[0] as u32 {
             0x003e_52b0 | 0x003e_5398 => Map::Drop(0), // THREAD_yieldticks / THREAD_yield
             0x0012_86a0 => Map::AsWith(*r, AI_OBJ as u64), // cAI_cAI
+            WORLD_CTOR => Map::AsWith(*r, WORLD_OBJ as u64),
+            TRACK_LOAD => {
+                // Plugins look for the world from here on, in guest memory (`docs/plugins.md`). Not
+                // to be made typed.
+                assert_eq!(c.bus.read32(SELF + 0x10), WORLD_OBJ);
+                Map::Keep
+            }
             0x003e_18c8 => {
                 let null = c.bus.read32(CFG + CFG_FILE_NULL) != 0;
                 Map::AsWith(*r, if null { 0 } else { FILE_OBJ as u64 })

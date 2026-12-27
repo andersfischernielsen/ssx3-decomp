@@ -200,6 +200,75 @@ mod tests {
         HEARD.with(|h| assert_eq!(*h.borrow(), ["start p/e 0x1234", "end"]));
     }
 
+    /// `cWorldCache_StreamerAttachSdb(streamer, file, cache)`, `cWorldCache_StreamerReset(streamer)`.
+    const ATTACH: u32 = 0x003a_9000;
+    const RESET: u32 = 0x003a_9188;
+
+    static PREV_ATTACH: Prev = Prev::new();
+    static PREV_RESET: Prev = Prev::new();
+
+    const MODULE: u32 = 0x0100_0000;
+
+    thread_local! {
+        static SEEN: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The way a course plugin takes to the section file, from guest memory alone: the game module's
+    /// world, its cache, the file. It is built outside this repository: these offsets are its
+    /// interface (`docs/plugins.md`), so do not replace the reads with typed ones. That the loads and
+    /// the constructors write the words is for their own tests.
+    fn look(c: &mut Cpu) {
+        if ACTIVE.get() {
+            let world = c.bus.read32(MODULE + 0x10);
+            let cache = c.bus.read32(world);
+            let file = c.bus.read32(cache + 0x14);
+            SEEN.with(|s| s.borrow_mut().push(file));
+        }
+    }
+
+    fn after_attach(c: &mut Cpu) {
+        PREV_ATTACH.call(c);
+        look(c);
+    }
+
+    fn after_reset(c: &mut Cpu) {
+        PREV_RESET.call(c);
+        look(c);
+    }
+
+    #[test]
+    fn a_plugin_finds_the_section_file_in_guest_memory() {
+        const WORLD: u32 = 0x0100_1000;
+        const CACHE: u32 = 0x0100_2000;
+        const STREAMER: u32 = CACHE + 0x10;
+        const FILE: u32 = 0x0100_8000;
+
+        let mut owners = Owners::default();
+        let mut slots = GameSlots;
+        let mut hooks = Hooks::new(&mut slots, &mut owners, "course");
+        hooks.chain(ATTACH, after_attach, &PREV_ATTACH).unwrap();
+        hooks.chain(RESET, after_reset, &PREV_RESET).unwrap();
+
+        let mut c = fresh();
+        let call = |c: &mut Cpu, addr: u32, args: [u32; 3]| {
+            for (i, a) in args.into_iter().enumerate() {
+                c.g[A0 + i][0] = u64::from(a);
+            }
+            ssx3_ee_rt::funcs::lookup(addr).expect("function table")(c);
+        };
+        // The live objects, as the load makes them: no frame in between.
+        ssx3_game_base::race::GameModule::set_world(&mut c, MODULE, WORLD);
+        c.object::<ssx3_game_base::world::World>(WORLD).cache = CACHE;
+        c.sync_object(WORLD);
+        // The streamer is live, and memory does not hold what it does.
+        call(&mut c, RESET, [STREAMER, 0, 0]);
+        ACTIVE.set(true);
+        call(&mut c, ATTACH, [STREAMER, FILE, CACHE]);
+        call(&mut c, RESET, [STREAMER, 0, 0]);
+        ACTIVE.set(false);
+        SEEN.with(|s| assert_eq!(*s.borrow(), [FILE, 0]));
+    }
+
     #[test]
     fn every_function_has_a_slot() {
         // Every function has a slot (ported or not); 0x3fd810, the game's

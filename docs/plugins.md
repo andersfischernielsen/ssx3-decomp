@@ -285,9 +285,42 @@ no-ops without a plugin that uses them (the race replay gate stays identical).
   native renderer's model draw (`base_state`'s pair; `None` keeps the game's).
   Such a model skips the fast bucket path. For models that are not ordinary
   textures, such as a screen playing a movie.
-- Mid-function edits of a draw call can often be made at the callee: when
-  `PS2GraphicsMan_DrawModel` is entered, `RA` says which caller made the call
-  and the caller's saved registers (`S0`..`S7`) are still in place.
+- Mid-function edits of a draw call can sometimes be made at the callee,
+  `PS2GraphicsMan_DrawModel`: `RA` can say which caller made the call, with the
+  caller's saved registers still in place. Native callers do not all set them:
+  check the one you need.
+
+### Reading the game's structs from guest memory
+
+The game's structs move into Rust one by one (`docs/plans/typed-state.md`). The guest bytes of a
+struct that has moved can be old, and what a plugin writes there can be lost. Use the typed
+struct where you can (`c.read_object::<GameModule, _>(module, |g| g.world)`).
+
+The engine keeps the way to a loaded course in guest memory for plugins that read it there. The
+words hold from the end of a successful `World_Load` until the course is reset or torn down. After
+that they can point at freed memory: do not follow them.
+
+| word | what |
+| --- | --- |
+| section manager `+0x1b0` | the game module |
+| game module `+0x10`, `gp + 0x16c8`, script manager `+0x28c` | the world |
+| world `+0`, `+4` | its section cache, its script cache |
+| section cache `+8` | the pointers to the sections' tables, one word per section |
+| section cache `+0x14` | the section file (`.sdb`) |
+| section table `+0x1c`, `+0x20` | its instance references, their count |
+| section table `+0x44`, `+0x48` | its spline references, their count |
+| script cache `+4` | the sections' script entries, `0xc` bytes each: `+0` the state (16 bits), `+8` the script data |
+| script data `+0x38` | the number of its functions |
+
+The list is what a plugin can read. It says nothing about writes: what a plugin changes in the
+game's memory (names in the section file, track and race settings, script contexts, spline flags) it
+does on its own account. Fields of the game module, the cameras, the AI, the paths, the overlap
+lists and the riders that are not in the list are not part of this interface: many are typed, so
+their guest bytes can be old, and they need typed access.
+
+The tests check single links of this way, not a whole load: the words are in guest memory where the
+constructors and the loads set them, and a stand-in for a plugin finds the section file
+through its hooks. The rows of the tables and the script data have no test of their own.
 
 ## Hazards for converted and community worlds
 

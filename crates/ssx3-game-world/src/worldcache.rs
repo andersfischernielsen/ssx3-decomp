@@ -26,7 +26,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Bus, Cpu, GuestObject};
 use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HULL_SLOTS, MAX_SECTIONS, SECTION_STATE_SIZE,
-    SECTION_STATES, SectionCache, Streamer, cache_mut, stream_reader, streamer, streamer_mut,
+    SECTION_STATES, SectionCache, Streamer, cache_mut, set_streamer_file, stream_reader, streamer,
+    streamer_mut,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -779,12 +780,12 @@ pub fn cworldcache_streamer_reset(c: &mut Cpu, this: u32) -> R<u32> {
     let source = Addr(STREAMER_VIEW_SOURCE).read_vec4(c).to_f32s();
     let s = streamer_mut(c, this);
     s.cache = 0;
-    s.file = 0;
     s.sections = 0;
     s.nodes = 0;
     s.hulls = 0;
     s.bounds_min = source;
     s.bounds_max = source;
+    set_streamer_file(c, this, 0);
     for word in (0..MAX_SECTIONS * SECTION_STATE_SIZE).step_by(4) {
         c.sw(this.wrapping_add(SECTION_STATES + word), 0);
     }

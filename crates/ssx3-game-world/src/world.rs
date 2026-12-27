@@ -161,6 +161,9 @@ pub fn world_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let world = c.object::<World>(this);
     world.cleared = [0; 2];
     world.painter_man = painter_obj as u32;
+    // Plugins find a course through the world's pointers, in guest RAM, before the load's first
+    // frame.
+    c.sync_object(this);
     call_full(c, WORLD_PATH_INIT, [0xa, 4, 2, 5, 0, 0, 0, 0])?;
 
     Ok(this_full)
@@ -1079,6 +1082,10 @@ mod tests {
     fn new_world_ctor(c: &mut Cpu) {
         a_world_ctor(c);
         assert!(c.live_object::<World>(CT_THIS).is_some());
+        // Read as a plugin does (`docs/plugins.md`), before any frame: not to be made typed.
+        let raw = [0, 4].map(|at| c.bus.read32(CT_THIS + at));
+        let world = c.read_object::<World, _>(CT_THIS, |w| [w.cache, w.script_cache]);
+        assert_eq!(raw, world);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
     }

@@ -40,8 +40,8 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HULL_SLOTS, MAX_HULLS, MAX_SECTIONS,
-    SECTION_STATE_SIZE, SECTION_STATES, SectionCache, Streamer, cache_mut, stream_reader, streamer,
-    streamer_mut,
+    SECTION_STATE_SIZE, SECTION_STATES, SectionCache, Streamer, cache_mut, set_section_tables,
+    set_streamer_file, stream_reader, streamer, streamer_mut,
 };
 use ssx3_game_bx::bxstring as bx;
 
@@ -603,8 +603,8 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
         OPERATOR_NEW_NAMED,
         [sx(count << 2), sx(TAG_SECTION_PTRS), 0, 0, 0, 0, 0, 0],
     )?;
+    set_section_tables(c, this, ptrs as u32);
     let cache = cache_mut(c, this);
-    cache.section_tables = ptrs as u32;
 
     // Clear the section pointer array. The count is read again every round, and the next round's
     // table before the event that can come first.
@@ -818,10 +818,10 @@ pub fn cworld_cache_streamer_attach_sdb(c: &mut Cpu, this: u32, hdr: u32, id: u3
     let leaves = nodes.wrapping_add(nnodes.wrapping_mul(NODE_STRIDE));
     let s = streamer_mut(c, this);
     s.cache = id;
-    s.file = hdr;
     s.sections = sects;
     s.nodes = nodes;
     s.hulls = leaves;
+    set_streamer_file(c, this, hdr);
 
     if rd(c, hdr.wrapping_add(HDR_SECTS)) != 0 {
         let mut i: u32 = 0;
@@ -934,8 +934,8 @@ pub fn world_cache_ctor(c: &mut Cpu, self_full: u64, gp: u32) -> R<u64> {
     cache.resolver = 0;
     cache.memory_manager = 0;
     cache.shared_table = 0;
-    cache.section_tables = 0;
     cache.hull_lifetime = (FpuF32::from_i32(count as i32) * scale).to_i32() as u32;
+    set_section_tables(c, this, 0);
     Ok(self_full)
 }
 
@@ -2559,5 +2559,34 @@ mod tests {
             let made = [cache.shared_table, cache.section_tables, cache.resolver];
             assert_eq!(made.map(|p| p != 0), [fits; 3], "{what}");
         }
+    }
+
+    /// Plugins read the word at `cache + 8`, the pointers to the sections' tables, from guest
+    /// memory (`docs/plugins.md`), while the cache is a live object. These reads stand in for theirs:
+    /// do not replace them with typed ones.
+    #[test]
+    fn guest_memory_holds_the_section_tables_for_plugins() {
+        const CHILD_ENV: &str = "SSX3_WORLD_WORLDCACHE_3_TABLES_CHILD";
+        const NAME: &str = "guest_memory_holds_the_section_tables_for_plugins";
+        if std::env::var_os(CHILD_ENV).is_none() {
+            return in_child(NAME, CHILD_ENV);
+        }
+        let mut c = Cpu::detached();
+        setup_ld(&mut c, 1);
+        put64(&mut c, LD_CFG_STREAM, 1);
+        put64(&mut c, LD_CFG_ATTACH, 1);
+        crate::difftest::adopt_stale::<SectionCache>(&mut c, LD_THIS);
+        assert_eq!(world_cache_load(&mut c, LD_THIS as u64, 0, 0).ok(), Some(1));
+        let tables = cache_mut(&mut c, LD_THIS).section_tables;
+        assert_ne!(tables, 0);
+        assert_eq!(c.bus.read32(LD_THIS + 8), tables, "after the load");
+
+        let mut c = Cpu::detached();
+        prepare(&mut c, 0, ENTRY_CTOR);
+        put32(&mut c, GAME_GP + APP_INSTANCE_GP, APP);
+        put32(&mut c, SELF + 8, tables);
+        cache_mut(&mut c, SELF);
+        assert!(world_cache_ctor(&mut c, SELF as u64, GAME_GP).is_ok());
+        assert_eq!(c.bus.read32(SELF + 8), 0, "in a new cache");
     }
 }

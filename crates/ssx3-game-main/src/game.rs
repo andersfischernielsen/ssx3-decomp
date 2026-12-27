@@ -1025,6 +1025,10 @@ mod tests {
         OVERRIDE_0022CD40,
         f_0022cd40__generated,
         |c| {
+            // The way of plugins from here to the game module, in guest memory (`docs/plugins.md`):
+            // not to be made typed.
+            let module = c.bus.read32(c.g[A0][0] as u32 + 0x1b0);
+            assert_eq!(module, c.g[A1][0] as u32);
             let n = begin_call(c);
             c.g[V0][0] = sx(0x1234);
             if unwind_now(c, n) {
