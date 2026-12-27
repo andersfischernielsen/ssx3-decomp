@@ -26,6 +26,7 @@
 use crate::abi::{arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::lensfx_state::{FlareElement, FlareSet};
 use crate::ps2f::FpuF32;
 use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
@@ -425,6 +426,28 @@ pub fn world_painter_get_irradiance3(c: &mut Cpu, a0_full: u64) -> R<u64> {
 
 // --- LensFX_v04 (0x002ec478). ------------------------------------------------------------------
 
+/// The ten words of the visibility query record at `at` (`+0x00..+0x28`: the two rectangles, the
+/// source word, the depth): the live `FlareElement` or `FlareSet` there, else the guest words.
+/// A set has no named word at `+0x20`; it is read from the block.
+pub fn lens_query_record(c: &mut Cpu, at: u32) -> [u32; 10] {
+    if c.live_object::<FlareElement>(at).is_some() {
+        return c.read_object::<FlareElement, _>(at, |e| {
+            let r = e.rect;
+            [
+                r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], e.source, e.depth,
+            ]
+        });
+    }
+    if c.live_object::<FlareSet>(at).is_some() {
+        let gap = c.bus.read32(at.wrapping_add(0x20));
+        return c.read_object::<FlareSet, _>(at, |s| {
+            let (r, k) = (s.rect, s.clamped);
+            [r[0], r[1], r[2], r[3], k[0], k[1], k[2], k[3], gap, s.depth]
+        });
+    }
+    std::array::from_fn(|i| c.bus.read32(at.wrapping_add(4 * i as u32)))
+}
+
 /// `int PS2LensFxMan_sampleZBuffer(PS2LensFxMan* self, float* params, float* out)`
 /// (0x2ec478): build the GIF packet pair at `self+0x64a0`/`+0x64c0`, read the Z-buffer
 /// rectangle back through VIF1 DMA into `self+0x6510`, count the rectangle pixels and those at
@@ -435,18 +458,19 @@ pub fn lens_fx_v04(c: &mut Cpu, self_full: u64, params_full: u64, out_full: u64)
     let params = params_full as u32;
     let out_low = out_full as u32;
 
-    let threshold_bits = c.bus.read32(params.wrapping_add(0x24));
-    let xo_i = FpuF32(c.bus.read32(params.wrapping_add(0x10))).to_i32();
-    let yo_bits = c.bus.read32(params.wrapping_add(0x14));
-    let bw_bits = c.bus.read32(params.wrapping_add(0x18));
-    let bh_bits = c.bus.read32(params.wrapping_add(0x1c));
+    let rec = lens_query_record(c, params);
+    let threshold_bits = rec[9];
+    let xo_i = FpuF32(rec[4]).to_i32();
+    let yo_bits = rec[5];
+    let bw_bits = rec[6];
+    let bh_bits = rec[7];
     let yo_i = FpuF32(yo_bits).to_i32();
-    let rw_bits = c.bus.read32(params.wrapping_add(0x08));
+    let rw_bits = rec[2];
     let bw_i = FpuF32(bw_bits).to_i32();
     let bh_i = FpuF32(bh_bits).to_i32();
-    let x_i = FpuF32(c.bus.read32(params)).to_i32();
-    let y_bits = c.bus.read32(params.wrapping_add(0x04));
-    let rh_bits = c.bus.read32(params.wrapping_add(0x0c));
+    let x_i = FpuF32(rec[0]).to_i32();
+    let y_bits = rec[1];
+    let rh_bits = rec[3];
     let rw_i = FpuF32(rw_bits).to_i32();
     let y_i = FpuF32(y_bits).to_i32();
     let rh_i = FpuF32(rh_bits).to_i32();
@@ -539,9 +563,9 @@ pub fn lens_fx_v04(c: &mut Cpu, self_full: u64, params_full: u64, out_full: u64)
     c.sw(VIF1_STAT, 0x80_0000);
     c.sd(GS_BUSDIR, 1);
     c.sw(VIF1_MADR, buffer as u64);
-    let params10 = params.wrapping_add(0x10);
-    let bh_f = FpuF32(c.bus.read32(params10.wrapping_add(0x0c)));
-    let bw_f = FpuF32(c.bus.read32(params10.wrapping_add(0x08)));
+    let now = lens_query_record(c, params);
+    let bh_f = FpuF32(now[7]);
+    let bw_f = FpuF32(now[6]);
     let count_int = (bw_f * bh_f).to_i32();
     let count_u32 = count_int as u32;
     let v1 = sx(count_u32) as u64;
@@ -632,8 +656,8 @@ pub fn lens_fx_v04(c: &mut Cpu, self_full: u64, params_full: u64, out_full: u64)
         }
     }
 
-    let rh_now = c.bus.read32(params.wrapping_add(0x0c));
-    let rw_now = c.bus.read32(params.wrapping_add(0x08));
+    let now = lens_query_record(c, params);
+    let (rh_now, rw_now) = (now[3], now[2]);
     let area = FpuF32(rw_now) * FpuF32(rh_now);
     let out_val = if f3.eq_s(area) {
         f5.div(f3)

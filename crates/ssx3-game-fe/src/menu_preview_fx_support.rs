@@ -612,7 +612,8 @@ mod tests {
         c.g[A1][0] = wide((seed / 16) % 4, seed / 64);
         crate::difftest::elf_image(c);
         // The emitter's release slot, as the executable has it.
-        c.bus.write32(EMITTER_RELEASE_ELF_WORD, ATTACHED_EMITTER_RELEASE);
+        c.bus
+            .write32(EMITTER_RELEASE_ELF_WORD, ATTACHED_EMITTER_RELEASE);
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F1810),
             fake_free_type_data,

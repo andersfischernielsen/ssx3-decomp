@@ -30,6 +30,8 @@ ssx3-render = { path = "../ssx3-render" }
 ssx3-ee-rt = { path = "../ssx3-ee-rt" }
 ssx3-ee-threads = { path = "../ssx3-ee", package = "ssx3-ee", optional = true }
 ssx3-game = { path = "../ssx3-game", default-features = false, features = ["packages"] }
+# The lens query record (`lensfx_3::lens_query_record`), read by the occlusion hook.
+ssx3-game-visualfx = { path = "../ssx3-game-visualfx", default-features = false }
 ssx3-iop = { path = "../ssx3-iop" }
 ssx3-audio = { path = "../ssx3-audio" }
 
