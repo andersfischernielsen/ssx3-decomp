@@ -218,7 +218,10 @@ pub fn ssx_audio_system_is_race_type6_to11(c: &mut Cpu) -> R<u32> {
 /// `void MusicPlayer_ClearLoopsActive(MusicPlayer* p)` (0x2b4708): clears the loops-active word
 /// at `+0x4c` of the current song (at `+0x408` of the player), if there is one.
 pub fn music_player_clear_loops_active(c: &mut Cpu, this: u32) {
-    let song = rd32(c, this.wrapping_add(0x408));
+    let song =
+        ssx3_game_base::audio::read_audio_base(c, this, ssx3_game_base::audio::MUSIC_SYS, |a| {
+            a.music_song_instance
+        });
     if song != 0 {
         wr32(c, song.wrapping_add(0x4c), 0);
     }
