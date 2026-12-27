@@ -1,0 +1,37 @@
+//! Walks of the world's cell tree that nothing calls any more. `overlap_gather` fills an
+//! overlap list in one native walk, and no code asked for the rest (the gathers of objects or
+//! instances alone, the nearest rail in the whole world). Their addresses keep a port, as every
+//! function has one: it halts with a message.
+
+use ssx3_ee_rt::Cpu;
+use ssx3_ee_rt::funcs::GuestFn;
+
+fn a_removed_walk(c: &mut Cpu) {
+    c.fatal(
+        c.pc,
+        "a walk of the cell tree that was removed: nothing called it",
+    );
+    crate::abi::set_ret(c, 0);
+    crate::abi::ret(c);
+}
+
+pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0033_09d8, a_removed_walk, "Cell_GatherObjects"),
+    (0x0033_0ba8, a_removed_walk, "OverlapList_GatherObjects"),
+    (
+        0x0033_1e90,
+        a_removed_walk,
+        "OverlapList_GatherObjectsAndInstances",
+    ),
+    (0x0033_7a48, a_removed_walk, "Nash_FindNearestRail"),
+    (0x0033_8920, a_removed_walk, "Cell_GatherObjectsRecursive"),
+    (0x0033_9598, a_removed_walk, "Cell_GatherType2Recursive"),
+    (0x0033_a3d8, a_removed_walk, "Cell_GatherObjInstRecursive"),
+    (0x0033_b748, a_removed_walk, "Cell_GatherAllRecursive"),
+    (0x0033_ed60, a_removed_walk, "Cell_FindRailRecursive"),
+    (0x0034_0a40, a_removed_walk, "Cell_GatherObjectsSubtree"),
+    (0x0034_0b18, a_removed_walk, "Cell_GatherType2Subtree"),
+    (0x0034_0c20, a_removed_walk, "Cell_GatherObjInstSubtree"),
+    (0x0034_0dc0, a_removed_walk, "Cell_GatherAllSubtree"),
+    (0x0034_11b8, a_removed_walk, "Cell_FindRailSubtree"),
+];
