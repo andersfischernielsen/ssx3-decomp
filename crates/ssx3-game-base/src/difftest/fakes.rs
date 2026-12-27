@@ -754,7 +754,12 @@ fn rec_add_handler(c: &mut Cpu, dmac: bool, cause: u32, entry: u32, arg: u32) ->
     ];
     record_hook(c, r) as i32
 }
-fn rec_remove_handler(c: &mut Cpu, dmac: bool, id: i32) {
+
+/// Result of a handler removal, shared by the syscall stand-in and the typed hook.
+#[derive(Default)]
+pub struct RemoveResult(pub i32);
+
+fn rec_remove_handler(c: &mut Cpu, dmac: bool, id: i32) -> i32 {
     let r = [
         hook::REMOVE_HANDLER as u64,
         dmac as u64,
@@ -765,6 +770,7 @@ fn rec_remove_handler(c: &mut Cpu, dmac: bool, id: i32) {
         0,
     ];
     record_hook(c, r);
+    c.state::<RemoveResult>().0
 }
 fn rec_irq_enable(c: &mut Cpu, dmac: bool, n: u32, enable: bool) -> bool {
     let r = [
@@ -899,15 +905,18 @@ pub fn kernel_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
             0,
             0,
         ]),
-        "RemoveIntcHandler" | "RemoveDmacHandler" => Map::As([
-            hook::REMOVE_HANDLER as u64,
-            (name == "RemoveDmacHandler") as u64,
-            a(1),
-            0,
-            0,
-            0,
-            0,
-        ]),
+        "RemoveIntcHandler" | "RemoveDmacHandler" => Map::AsWith(
+            [
+                hook::REMOVE_HANDLER as u64,
+                (name == "RemoveDmacHandler") as u64,
+                a(1),
+                0,
+                0,
+                0,
+                0,
+            ],
+            c.state::<RemoveResult>().0 as u64,
+        ),
         "EnableIntc" | "DisableIntc" | "EnableDmac" | "DisableDmac" => Map::AsWith(
             [
                 hook::IRQ_ENABLE as u64,
