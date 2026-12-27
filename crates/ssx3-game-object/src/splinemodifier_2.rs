@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::{read_cell, with_cell};
+use ssx3_game_base::world_tables::table_word;
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
 
@@ -791,7 +792,7 @@ pub fn multi_spline_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64)
         let at = (i << 2).wrapping_add(splines);
         let vt = rd32(c, stream);
         i = i.wrapping_add(1);
-        let spline = rd32(c, at);
+        let spline = table_word(c, at);
         let delta = c.lh(vt.wrapping_add(STREAM_WRITE_SLOT)) as u32;
         let target = rd32(c, vt.wrapping_add(STREAM_WRITE_SLOT + 4));
         let receiver = sx(stream.wrapping_add(delta));

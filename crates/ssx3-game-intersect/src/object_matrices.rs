@@ -69,6 +69,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{node_flags, node_instance, read_anim_node, set_node_flags};
+use ssx3_game_base::world_tables::table_word;
 
 type R<T> = Result<T, Unwound>;
 
@@ -442,7 +443,7 @@ pub fn multi_spline_modifier_get_root_transform(c: &mut Cpu, this: u64) -> R<u64
     let dirty = c.read_object(this as u32, |m: &MultiSplineModifier| m.dirty) != 0;
     update_transform_if(c, this, dirty)?;
     let nodes = c.read_object(this as u32, |m: &MultiSplineModifier| m.node_instances);
-    let first = rd32(c, nodes);
+    let first = table_word(c, nodes);
     Ok(sx(first.wrapping_add(NODE_MATRIX)))
 }
 
@@ -677,7 +678,7 @@ fn update_node(
     };
 
     let nodes = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
-    let obj = rd32(c, nodes.wrapping_add(4 * index as u32));
+    let obj = table_word(c, nodes.wrapping_add(4 * index as u32));
     let roll = sin_cos(c, zero)?;
     let pitch = sin_cos(c, pitch)?;
     let yaw = sin_cos(c, yaw)?;
