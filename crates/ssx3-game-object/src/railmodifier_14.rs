@@ -26,7 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_intersect::transform_modifiers::{
-    AvaSplineModifier, MagnetModifier, ParentPart, PositionModifier,
+    AvaSplineModifier, MagnetModifier, MultiSplineModifier, ParentPart, PositionModifier,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -62,7 +62,6 @@ const ANIM_OBJECT_KIND: u32 = 0x08;
 const SPLINE_MODIFIER_FINISHED: u32 = 0x50;
 const SPLINE_MODIFIER_CHANGED: u32 = 0x58;
 const SPLINE_MODIFIER_TRANSFORM_RADIUS: u32 = 0x4c;
-const MULTI_SPLINE_TRANSFORM_RADIUS: u32 = 0x18;
 const ROLLER_MODIFIER_TRANSFORM_RADIUS: u32 = 0x24;
 const CONVEYOR_NODE_PTR: u32 = 0x1c;
 const FLOATING_NODE_PTR: u32 = 0x2c;
@@ -1167,10 +1166,9 @@ pub fn spline_modifier_get_type_00361bd8() -> u64 {
 
 /// `float MultiSplineModifier_GetTransformRadius(void* this)` (0x00361c10): the float at `this+0x18`.
 pub fn multi_spline_modifier_get_transform_radius_00361c10(c: &mut Cpu, this_full: u64) -> FpuF32 {
-    FpuF32(rd32(
-        c,
-        (this_full as u32).wrapping_add(MULTI_SPLINE_TRANSFORM_RADIUS),
-    ))
+    FpuF32(c.read_object(this_full as u32, |m: &MultiSplineModifier| {
+        m.radius.to_bits()
+    }))
 }
 
 // --- MultiSplineModifier_SetTransformRadius (0x00361c18). -----------------------
@@ -1181,11 +1179,9 @@ pub fn multi_spline_modifier_set_transform_radius_00361c18(
     this_full: u64,
     radius: FpuF32,
 ) {
-    wr32(
-        c,
-        (this_full as u32).wrapping_add(MULTI_SPLINE_TRANSFORM_RADIUS),
-        radius.0,
-    );
+    c.with_view(this_full as u32, |m: &mut MultiSplineModifier| {
+        m.radius = f32::from_bits(radius.0);
+    });
 }
 
 // --- MultiSplineModifier_GetType (0x00361c70). ----------------------------------
@@ -4397,7 +4393,8 @@ mod tests {
         0x00361c10,
         FloatLoad,
         0,
-        pair_v0_f0
+        pair_v0_f0,
+        MultiSplineModifier
     );
     leaf_case!(
         multi_spline_modifier_set_transform_radius_00361c18_boundary,
@@ -4408,7 +4405,8 @@ mod tests {
         0x00361c18,
         Store,
         0,
-        pair_void
+        pair_void,
+        MultiSplineModifier
     );
     leaf_case!(
         multi_spline_modifier_get_type_00361c70_boundary,

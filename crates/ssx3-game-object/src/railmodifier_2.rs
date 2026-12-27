@@ -27,6 +27,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
 use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
 type R<T> = Result<T, Unwound>;
@@ -129,7 +130,6 @@ const XFORM_BOUNDS_A: u32 = 0x10;
 const XFORM_BOUNDS_B: u32 = 0x20;
 const MAGNET_BOUNDS_A: u32 = 0x20;
 const MAGNET_BOUNDS_B: u32 = 0x30;
-const MULTI_SPLINE_SUB: u32 = 0x3c;
 const MULTI_SPLINE_BOUNDS_A: u32 = 0x30;
 const MULTI_SPLINE_BOUNDS_B: u32 = 0x40;
 const ROLLER_BOUNDS_A: u32 = 0x220;
@@ -826,7 +826,7 @@ pub fn spline_modifier_set_transform_bounds(c: &mut Cpu, this_full: u64, src_ful
 pub fn multi_spline_modifier_set_transform_bounds(c: &mut Cpu, this_full: u64, src_full: u64) {
     let this = this_full as u32;
     let src = src_full as u32;
-    let sub = rd32(c, this.wrapping_add(MULTI_SPLINE_SUB));
+    let sub = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
     copy_quad(c, sub.wrapping_add(MULTI_SPLINE_BOUNDS_A), src);
     copy_quad(
         c,
@@ -1290,6 +1290,8 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    const MULTI_SPLINE_SUB: u32 = 0x3c;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `railmodifier_2`).
     const GATE: u32 = DATA + 0x2d40;
@@ -2823,6 +2825,7 @@ mod tests {
                 fill(c, &mut r, src, 0x40 / 4);
                 put32(c, this.wrapping_add(MULTI_SPLINE_SUB), sub);
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+                crate::difftest::adopt_stale::<MultiSplineModifier>(c, this);
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | src as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);

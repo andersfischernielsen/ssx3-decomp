@@ -2,10 +2,8 @@
 //! `list-n22-object-splinemodifier-3`): the multi-spline modifier's description constructor,
 //! array allocation and instance cloning.
 //!
-//! The modifier and its descriptor/model/instance records stay in guest RAM at their original
-//! layouts and are reached through the named offsets below. Calls into code that is still
-//! register-level stay `call_full` calls by address with whole 64-bit argument lanes (same-unit
-//! calls included), so the call logs match the generated bodies'.
+//! A descriptor may overlap the modifier. Release it before construction so the descriptor
+//! sees each store in order. The first update adopts it.
 //!
 //! `RailModifier_ctor` (0x0035b708), `MultiSplineModifier_InsertNodeInstances` (0x0035a5f8) and
 //! `RailModifier_v01` (0x0035bd70) are native since n47: the 16-byte key records the legacy
@@ -41,6 +39,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_intersect::aifwddiff::{Key, spatial_key_from_aabb_value};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
+use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,18 +82,8 @@ const ALLOC_FLAGS_SEGS: u64 = 0xffff_ffff_a000_0000;
 
 /// `MultiSplineModifier` fields (`desc` fields are the matching source words).
 const MS_VTABLE: u32 = 0x00;
-const MS_COUNT: u32 = 0x04;
-const MS_FIELD_08: u32 = 0x08;
-const MS_RATE_SCALE: u32 = 0x0c;
-const MS_POS: u32 = 0x10;
 const MS_RADIUS: u32 = 0x18;
-const MS_DRAW_PATH: u32 = 0x1c;
 const MS_QUAD: u32 = 0x20;
-const MS_REFS: u32 = 0x34;
-const MS_NODES: u32 = 0x38;
-const MS_DATA: u32 = 0x3c;
-const MS_MODEL: u32 = 0x40;
-const MS_INSTS: u32 = 0x44;
 const MS_FOLLOW: u32 = 0x48;
 
 /// `MultiSplineModifier` descriptor (`tAddMultiSplineData`) fields.
@@ -208,21 +197,24 @@ pub(crate) fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// from `model->flags & 0x100`; returns the whole incoming `self`.
 pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model: u32) -> R<u64> {
     let this = this_full as u32;
+    c.release_object(this);
     // Defaults, in the old store order (a descriptor or model may alias `self`).
-    c.sw(this.wrapping_add(MS_MODEL), model as u64);
+    c.with_view(this, |m: &mut MultiSplineModifier| m.instance = model);
     c.sw(this.wrapping_add(MS_VTABLE), MULTI_SPLINE_VTABLE as u64);
     let follower = this.wrapping_add(MS_FOLLOW);
     c.with_view(follower, PathFollower::reset);
-    c.sw(this.wrapping_add(MS_RADIUS), 0);
+    c.with_view(this, |m: &mut MultiSplineModifier| m.radius = 0.0);
 
     let scale = rdf(c, gp_minus(c, GP_DESC_SCALE));
     let count = rd32(c, desc.wrapping_add(DESC_COUNT));
-    c.sw(this.wrapping_add(MS_COUNT), count as u64);
+    c.with_view(this, |m: &mut MultiSplineModifier| m.count = count as i32);
     let field_08 = rd32(c, desc.wrapping_add(DESC_FIELD_08));
-    c.sw(this.wrapping_add(MS_FIELD_08), field_08 as u64);
+    c.with_view(this, |m: &mut MultiSplineModifier| m.mode = field_08);
     let factor = rdf(c, desc.wrapping_add(DESC_SCALE));
     let rate_scale = factor * scale;
-    c.sw(this.wrapping_add(MS_RATE_SCALE), rate_scale.0 as u64);
+    c.with_view(this, |m: &mut MultiSplineModifier| {
+        m.spin = f32::from_bits(rate_scale.0)
+    });
 
     let spline_id = rd32(c, desc.wrapping_add(DESC_SPLINE_ID));
     call_full(
@@ -239,14 +231,16 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
     // after the call, as the old body does).
     let speed = rdf(c, desc.wrapping_add(DESC_SPEED));
     if FpuF32::ZERO.le(speed) {
-        c.sw(this.wrapping_add(MS_POS), 0);
+        c.with_view(this, |m: &mut MultiSplineModifier| m.distance = 0.0);
     } else {
         let length = c.read_object(follower, PathFollower::length);
-        c.sw(this.wrapping_add(MS_POS), length.0 as u64);
+        c.with_view(this, |m: &mut MultiSplineModifier| {
+            m.distance = f32::from_bits(length.0)
+        });
     }
 
     let draw_path = (rd32(c, desc.wrapping_add(DESC_DRAW_PATH)) != 0) as u32;
-    c.sw(this.wrapping_add(MS_DRAW_PATH), draw_path as u64);
+    c.with_view(this, |m: &mut MultiSplineModifier| m.draw_path = draw_path);
 
     // The colour quad is staged through locals before its four stores (read-before-write).
     let q0 = rd32(c, desc.wrapping_add(DESC_QUAD));
@@ -260,13 +254,18 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
 
     let offset_override = rdf(c, desc.wrapping_add(DESC_OFFSET));
     if !offset_override.eq_s(FpuF32::ZERO) {
-        c.sw(this.wrapping_add(MS_POS), offset_override.0 as u64);
+        c.with_view(this, |m: &mut MultiSplineModifier| {
+            m.distance = f32::from_bits(offset_override.0)
+        });
     }
 
-    let offset = rdf(c, this.wrapping_add(MS_POS));
+    let offset = FpuF32(
+        c.read_object(this, |m: &MultiSplineModifier| m.distance)
+            .to_bits(),
+    );
     let length = c.read_object(follower, PathFollower::length);
     if offset.lt(FpuF32::ZERO) || length.lt(offset) {
-        c.sw(this.wrapping_add(MS_POS), 0);
+        c.with_view(this, |m: &mut MultiSplineModifier| m.distance = 0.0);
     }
 
     call_full(
@@ -295,10 +294,10 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
         [this_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
 
-    let model_now = rd32(c, this.wrapping_add(MS_MODEL));
+    let model_now = c.read_object(this, |m: &MultiSplineModifier| m.instance);
     let model_flags = rd32(c, model_now.wrapping_add(MODEL_FLAGS));
     let refs = ((model_flags & FLAG_FOCUS) != 0) as u32;
-    c.sw(this.wrapping_add(MS_REFS), refs as u64);
+    c.with_view(this, |m: &mut MultiSplineModifier| m.focus_count = refs);
     Ok(this_full)
 }
 
@@ -311,7 +310,7 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
 /// 4 bytes times `self+4`) with `operator new[]`; a zero element count becomes the `new[]`
 /// `-1` size sentinel before the call, which the next size calculation overwrites.
 pub fn multi_spline_modifier_alloc_arrays(c: &mut Cpu, this: u32) -> R<()> {
-    let owner = rd32(c, this.wrapping_add(MS_MODEL));
+    let owner = c.read_object(this, |m: &MultiSplineModifier| m.instance);
     let model = rd32(c, owner.wrapping_add(INSTANCE_MODEL));
     let node_count = rd32(c, model.wrapping_add(MODEL_COUNT));
     let nodes_size = sx(node_count.wrapping_shl(6)) as u64;
@@ -329,9 +328,11 @@ pub fn multi_spline_modifier_alloc_arrays(c: &mut Cpu, this: u32) -> R<()> {
             0,
         ],
     )?;
-    c.sw(this.wrapping_add(MS_NODES), nodes);
+    c.with_view(this, |m: &mut MultiSplineModifier| {
+        m.anim_mats = nodes as u32
+    });
 
-    let count = rd32(c, this.wrapping_add(MS_COUNT));
+    let count = c.read_object(this, |m: &MultiSplineModifier| m.count) as u32;
     let segs_size = sx(count.wrapping_mul(ELEMENT_BYTES)) as u64;
     let data = call_full(
         c,
@@ -347,9 +348,9 @@ pub fn multi_spline_modifier_alloc_arrays(c: &mut Cpu, this: u32) -> R<()> {
             0,
         ],
     )?;
-    c.sw(this.wrapping_add(MS_DATA), data);
+    c.with_view(this, |m: &mut MultiSplineModifier| m.nodes = data as u32);
 
-    let count = rd32(c, this.wrapping_add(MS_COUNT));
+    let count = c.read_object(this, |m: &MultiSplineModifier| m.count) as u32;
     let insts_size = sx(count.wrapping_shl(2)) as u64;
     let insts = call_full(
         c,
@@ -365,7 +366,9 @@ pub fn multi_spline_modifier_alloc_arrays(c: &mut Cpu, this: u32) -> R<()> {
             0,
         ],
     )?;
-    c.sw(this.wrapping_add(MS_INSTS), insts);
+    c.with_view(this, |m: &mut MultiSplineModifier| {
+        m.node_instances = insts as u32
+    });
     Ok(())
 }
 
@@ -377,9 +380,10 @@ pub fn multi_spline_modifier_alloc_arrays(c: &mut Cpu, this: u32) -> R<()> {
 /// `InstancesMan_CopyInstance(man, insts[i], self+0x40)` and rewrite its flags at `+8`:
 /// `(flags & ~0x40) | 0x20`, then clear `0x100`.
 pub fn multi_spline_modifier_clone_instances(c: &mut Cpu, this: u32) -> R<()> {
-    let insts_ptr = c.lw(this.wrapping_add(MS_INSTS));
-    let tmpl = c.lw(this.wrapping_add(MS_MODEL));
-    let first = c.lw(insts_ptr as u32);
+    let (insts_ptr, tmpl) = c.read_object(this, |m: &MultiSplineModifier| {
+        (m.node_instances, sx(m.instance))
+    });
+    let first = c.lw(insts_ptr);
     let keep = c.lw((first as u32).wrapping_add(INSTANCE_KEEP));
 
     call_full(
@@ -388,11 +392,11 @@ pub fn multi_spline_modifier_clone_instances(c: &mut Cpu, this: u32) -> R<()> {
         [first, tmpl, INSTANCE_BYTES as u64, 0, 0, 0, 0, 0],
     )?;
 
-    let insts_ptr = rd32(c, this.wrapping_add(MS_INSTS));
+    let insts_ptr = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
     let first_now = rd32(c, insts_ptr);
     c.sw(first_now.wrapping_add(INSTANCE_KEEP), keep);
 
-    if (rd32(c, this.wrapping_add(MS_COUNT)) as i32) <= 1 {
+    if c.read_object(this, |m: &MultiSplineModifier| m.count) <= 1 {
         return Ok(());
     }
 
@@ -400,8 +404,9 @@ pub fn multi_spline_modifier_clone_instances(c: &mut Cpu, this: u32) -> R<()> {
     loop {
         let offset = (i as u32) << 2;
         let man = call_full(c, GET_INSTANCE_MAN, [0; 8])?;
-        let insts = rd32(c, this.wrapping_add(MS_INSTS));
-        let tmpl = c.lw(this.wrapping_add(MS_MODEL));
+        let (insts, tmpl) = c.read_object(this, |m: &MultiSplineModifier| {
+            (m.node_instances, sx(m.instance))
+        });
         i = i.wrapping_add(1);
         let inst = c.lw(insts.wrapping_add(offset));
         call_full(
@@ -410,19 +415,19 @@ pub fn multi_spline_modifier_clone_instances(c: &mut Cpu, this: u32) -> R<()> {
             [man, inst, tmpl, 0, 0, 0, 0, 0],
         )?;
 
-        let insts = rd32(c, this.wrapping_add(MS_INSTS));
+        let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
         let inst_ptr = rd32(c, insts.wrapping_add(offset));
         let flags = rd32(c, inst_ptr.wrapping_add(INSTANCE_FLAGS));
         let flags = (flags & FLAG_CLEAR_40) | FLAG_SET_20;
         c.sw(inst_ptr.wrapping_add(INSTANCE_FLAGS), flags as u64);
 
-        let insts = rd32(c, this.wrapping_add(MS_INSTS));
+        let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
         let inst_ptr = rd32(c, insts.wrapping_add(offset));
         let flags = rd32(c, inst_ptr.wrapping_add(INSTANCE_FLAGS));
         let flags = flags & FLAG_CLEAR_100;
         c.sw(inst_ptr.wrapping_add(INSTANCE_FLAGS), flags as u64);
 
-        let count = rd32(c, this.wrapping_add(MS_COUNT)) as i32;
+        let count = c.read_object(this, |m: &MultiSplineModifier| m.count);
         if !((i as i64) < (count as i64)) {
             break;
         }
@@ -695,39 +700,36 @@ pub fn rail_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64, model_ful
 /// array (`+0x3c`, stride 0x60: minimum `+0x30`, maximum `+0x40`) and hash the instance in
 /// (`SpatialHash_Insert(root, 0, item, key)`).
 pub fn multi_spline_modifier_insert_node_instances(c: &mut Cpu, this: u32) -> R<()> {
-    let model = rd32(c, this.wrapping_add(MS_MODEL));
+    let model = c.read_object(this, |m: &MultiSplineModifier| m.instance);
     let object = rd32(c, model.wrapping_add(MODEL_OBJECT));
+    let radius = this.wrapping_add(MS_RADIUS);
     with_frame(c, 0x20, |c, buf| {
-        gcall(
-            c,
-            WORLD_OBJ_GET_BOUND_BOX,
-            [object, buf, this.wrapping_add(MS_RADIUS)],
-        )
+        c.lend_span(radius, 4, |c| {
+            gcall(c, WORLD_OBJ_GET_BOUND_BOX, [object, buf, radius])
+        })
         .map(|_| ())
     })?;
-    if !((1i64) < (c.lw(this.wrapping_add(MS_COUNT)) as i64)) {
+    if c.read_object(this, |m: &MultiSplineModifier| m.count) <= 1 {
         return Ok(());
     }
     let mut i: i32 = 1;
     loop {
-        let r = VuF32(rd32(c, this.wrapping_add(MS_RADIUS)));
+        let (r, insts, nodes) = c.read_object(this, |m: &MultiSplineModifier| {
+            (VuF32(m.radius.to_bits()), m.node_instances, m.nodes)
+        });
         let ext = [r, r, r, VuF32::ZERO];
         let off = (i as u32) << 2;
         let node_off = (i as u32).wrapping_mul(ELEMENT_BYTES);
         i = i.wrapping_add(1);
         // box.min = instance position - extent
-        let insts = rd32(c, this.wrapping_add(MS_INSTS));
         let inst = rd32(c, insts.wrapping_add(off));
-        let nodes = rd32(c, this.wrapping_add(MS_DATA));
         let pos = rdq(c, inst.wrapping_add(INSTANCE_POS));
         wrq(
             c,
             nodes.wrapping_add(node_off).wrapping_add(NODE_BOX_MIN),
             std::array::from_fn(|l| pos[l] - ext[l]),
         );
-        // box.max = instance position + extent (pointers and position reloaded)
-        let insts = rd32(c, this.wrapping_add(MS_INSTS));
-        let nodes = rd32(c, this.wrapping_add(MS_DATA));
+        // box.max = instance position + extent (instance and position reloaded)
         let inst = rd32(c, insts.wrapping_add(off));
         let pos = rdq(c, inst.wrapping_add(INSTANCE_POS));
         wrq(
@@ -736,13 +738,12 @@ pub fn multi_spline_modifier_insert_node_instances(c: &mut Cpu, this: u32) -> R<
             std::array::from_fn(|l| pos[l] + ext[l]),
         );
         // Hash the instance under the key of the box.
-        let insts = rd32(c, this.wrapping_add(MS_INSTS));
         let item = rd32(c, insts.wrapping_add(off));
         let cell = gcall(c, WORLD_GET_NASH, [0u32; 0])?;
-        let nodes = rd32(c, this.wrapping_add(MS_DATA));
+        let nodes = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
         let key = guest_box_key(c, nodes.wrapping_add(node_off).wrapping_add(NODE_BOX_MIN))?;
         hash_insert(c, cell, 0, item, key)?;
-        if !((i as i64) < (c.lw(this.wrapping_add(MS_COUNT)) as i64)) {
+        if i >= c.read_object(this, |m: &MultiSplineModifier| m.count) {
             return Ok(());
         }
     }
@@ -1038,6 +1039,10 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_intersect::object_call_helpers::make_follower_live;
+
+    const MS_COUNT: u32 = 0x04;
+    const MS_MODEL: u32 = 0x40;
+    const MS_INSTS: u32 = 0x44;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `splinemodifier_3`).
     const GATE: u32 = DATA + 0x2e60;
@@ -1335,6 +1340,7 @@ mod tests {
                     },
                 );
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                crate::difftest::adopt_stale::<MultiSplineModifier>(c, SELF);
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | desc as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | MODEL as u64;
                 c.g[A3][0] = full64(&mut r);
@@ -1390,6 +1396,7 @@ mod tests {
                 put64(c, CFG + CFG_ALLOC_RES + 8 * n, p);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, this);
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
@@ -1442,6 +1449,7 @@ mod tests {
                 put64(c, CFG + CFG_MAN_RES + 8 * n, p);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
+            crate::difftest::adopt_stale::<MultiSplineModifier>(c, this);
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
@@ -1586,6 +1594,7 @@ mod tests {
                 fill(c, &mut r, R_MODEL, 0x20 / 4);
                 put32(c, R_MODEL + 0x0c, R_OBJ);
                 c.g[A0][0] = high_bits(&mut r, seed) | R_SELF as u64;
+                crate::difftest::adopt_stale::<MultiSplineModifier>(c, R_SELF);
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
