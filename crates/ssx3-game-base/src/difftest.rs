@@ -63,10 +63,15 @@ pub fn install_ports() {
 /// Functions the game no longer has: their ports halt. The kernel's alarm, thread and semaphore
 /// calls (the `libkernel` stubs), then the walks of the cell tree that `ssx3-game-intersect`
 /// (`overlap_gather`, `cell_walk`) does in Rust.
-const REMOVED_FUNCTIONS: [std::ops::Range<u32>; 13] = [
+const REMOVED_FUNCTIONS: [std::ops::Range<u32>; 18] = [
     0x0042_3b20..0x0042_3b40,
     0x0042_3b80..0x0042_3d80,
     0x0042_3da0..0x0042_3e00,
+    0x0010_1a28..0x0010_1a2c,
+    0x0014_4368..0x0014_436c,
+    0x0017_4848..0x0017_484c,
+    0x0017_6890..0x0017_6894,
+    0x002b_83f8..0x002b_83fc,
     0x0033_09d8..0x0033_09dc,
     0x0033_9598..0x0033_959c,
     0x0033_b748..0x0033_b74c,

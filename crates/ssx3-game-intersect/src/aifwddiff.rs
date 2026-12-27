@@ -506,7 +506,7 @@ fn key_holds(key: Key, margin: FpuF32, lo: [FpuF32; 3], hi: [FpuF32; 3]) -> bool
         && (0..3).all(|i| hi[i].le((FpuF32::from_i32(at[i].wrapping_add(1)) + margin) * scale))
 }
 
-pub(crate) fn get_key(c: &mut Cpu, at: u32) -> Key {
+pub fn get_key(c: &mut Cpu, at: u32) -> Key {
     Key {
         level: rd32(c, at) as i32,
         x: rd32(c, at.wrapping_add(KEY_X)) as i32,

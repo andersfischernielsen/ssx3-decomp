@@ -33,6 +33,11 @@ pub fn root(c: &mut Cpu, nash: u32, k: u32) -> u32 {
     c.bus.read32(root_key(nash, k).wrapping_add(ROOT_CELL))
 }
 
+/// Child `k` of the cell at `at`, 0 for none.
+pub fn child(c: &mut Cpu, at: u32, k: usize) -> u32 {
+    c.bus.read32(at.wrapping_add(4 * k as u32))
+}
+
 /// The cell at `at`.
 pub fn cell(c: &mut Cpu, at: u32) -> Cell {
     let mut word = |k: u32| c.bus.read32(at.wrapping_add(4 * k));

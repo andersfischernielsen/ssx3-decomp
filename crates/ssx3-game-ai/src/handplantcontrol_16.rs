@@ -4,7 +4,7 @@
 //! `RiderIface_AddTrickMultiplier`, the four rumble stubs, `RaceStateRace_Exit`), the rider field
 //! getters (`Rider_GetPosition`, `Rider_GetVelocity`, `Rider_GetIndex`, `Rider_IsHuman`,
 //! `RiderScriptObj_GetSelf`), `Player_ScorePathBranch` (a float zero) and
-//! the float-zero score stub. The focus walks now live in `focus_nodes`.
+//! the float-zero score stub. The focus walk is in `focus_update`.
 
 use crate::abi::{arg, ret, set_ret};
 use crate::ps2f::FpuF32;

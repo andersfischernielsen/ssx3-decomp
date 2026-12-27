@@ -1,7 +1,7 @@
-//! Walks of the world's cell tree that nothing calls any more. `overlap_gather` and `cell_walk`
-//! walk the tree in Rust, without a call for the cells below, and no code asked for the rest (the
-//! gathers of objects or instances alone, the nearest rail in the whole world). Their addresses
-//! keep a port, as every function has one: it halts with a message.
+//! Walks of the world's cell tree that nothing calls any more. `overlap_gather`, `cell_walk` and
+//! the focus (`ssx3-game-ai`) walk the tree in Rust, without a call for the cells below, and no
+//! code asked for the rest (the gathers of objects or instances alone, the nearest rail in the
+//! whole world). Their addresses keep a port, as every function has one: it halts with a message.
 
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -16,6 +16,19 @@ fn a_removed_walk(c: &mut Cpu) {
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
+    (0x0010_1a28, a_removed_walk, "FocusMan_CollectNodeObjects"),
+    (0x0014_4368, a_removed_walk, "FocusMan_CollectOctreeNode"),
+    (
+        0x0017_4848,
+        a_removed_walk,
+        "CameraTriggerMan_CollectOctreeTriggersInBox",
+    ),
+    (
+        0x0017_6890,
+        a_removed_walk,
+        "CameraTriggerMan_CollectOctreeNodeTriggers",
+    ),
+    (0x002b_83f8, a_removed_walk, "cWorldSound_QueryTreeNode"),
     (0x0033_09d8, a_removed_walk, "Cell_GatherObjects"),
     (0x0033_0ba8, a_removed_walk, "OverlapList_GatherObjects"),
     (

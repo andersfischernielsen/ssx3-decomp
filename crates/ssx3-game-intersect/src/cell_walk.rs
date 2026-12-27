@@ -26,12 +26,12 @@ const COLLIDE_INSTANCE: u32 = 0x0033_5b90;
 const COLLIDE_OBJECT: u32 = 0x0033_6d40;
 
 /// The level whose cells have no children.
-const LEAF_LEVEL: i32 = 11;
+pub const LEAF_LEVEL: i32 = 11;
 /// What a cell is widened by, in cells (0.2).
 const MARGIN: FpuF32 = FpuF32(0x3e4c_cccd);
 /// The orders the children are visited in: neighbours share a face.
 const BOX_ORDER: [usize; 8] = [0, 1, 3, 2, 6, 7, 5, 4];
-const POINT_ORDER: [usize; 8] = [0, 4, 6, 2, 3, 7, 5, 1];
+pub const POINT_ORDER: [usize; 8] = [0, 4, 6, 2, 3, 7, 5, 1];
 
 /// The collision cache of the hash.
 const NASH_CACHE: u32 = 0xa4;
@@ -43,7 +43,7 @@ const FRAME: u32 = 0x100;
 const FRAME_COUNT: u32 = 0x40;
 
 /// Two corners.
-type Box3 = ([FpuF32; 3], [FpuF32; 3]);
+pub type Box3 = ([FpuF32; 3], [FpuF32; 3]);
 
 /// The half of a cell that child `k` is in, along x, y and z.
 fn halves(k: usize) -> [usize; 3] {
@@ -51,7 +51,7 @@ fn halves(k: usize) -> [usize; 3] {
 }
 
 /// The key of child `k`.
-fn child_key(key: Key, k: usize) -> Key {
+pub fn child_key(key: Key, k: usize) -> Key {
     let [x, y, z] = halves(k).map(|half| half as i32);
     Key {
         level: key.level.wrapping_sub(1),
@@ -72,6 +72,12 @@ fn span(size: FpuF32, at: i32) -> (FpuF32, FpuF32) {
     let low = FpuF32::from_i32(at) - MARGIN;
     let high = FpuF32::from_i32(at.wrapping_add(1)) + MARGIN;
     (low * size, high * size)
+}
+
+/// Where a cell begins and ends along x, y and z, widened.
+pub fn widened(key: Key) -> [(FpuF32, FpuF32); 3] {
+    let size = cell_size(key.level);
+    [key.x, key.y, key.z].map(|at| span(size, at))
 }
 
 /// The two halves of a cell along one axis, against a box.
@@ -157,7 +163,7 @@ impl<F: FnMut(&mut Cpu, u32, Cell) -> R<bool>> BoxWalk<'_, F> {
 
 /// Give `visit` every cell of the hash that the box touches, with its address. It answers whether
 /// it called game code.
-pub(crate) fn touched_cells(
+pub fn touched_cells(
     c: &mut Cpu,
     nash: u32,
     (min, max): Box3,
@@ -195,12 +201,9 @@ where
     F: FnMut(&mut Cpu, u32, Cell) -> R<bool>,
 {
     fn holds(&self, c: &mut Cpu, key: Key) -> bool {
-        let size = cell_size(key.level);
         let point = (self.point)(c);
-        [key.x, key.y, key.z].into_iter().zip(point).all(|(at, v)| {
-            let (low, high) = span(size, at);
-            !v.lt(low) && !high.lt(v)
-        })
+        let mut axes = widened(key).into_iter().zip(point);
+        axes.all(|((low, high), v)| !v.lt(low) && !high.lt(v))
     }
 
     /// The cell at `at` and those below it, if they hold the point; `root` as for [`key_now`].
@@ -232,7 +235,7 @@ where
 /// Give `visit` every cell of the hash, widened, that holds the point, as [`touched_cells`] does.
 /// Of two coordinates it is every cell in the point's column. `point` is asked for each cell: game
 /// code can move it.
-pub(crate) fn cells_at<const N: usize>(
+pub fn cells_at<const N: usize>(
     c: &mut Cpu,
     nash: u32,
     point: impl Fn(&mut Cpu) -> [FpuF32; N],
