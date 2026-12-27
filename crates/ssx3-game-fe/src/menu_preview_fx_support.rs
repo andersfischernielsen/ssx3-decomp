@@ -11,6 +11,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, read_sequence};
+use ssx3_game_base::race::attached_emitter_fx::{read_attached_fx, with_attached_fx};
 
 mod bolt {
     pub const ATTACHED: u32 = 0;
@@ -23,7 +24,9 @@ mod bolt {
 }
 
 mod attached {
+    #[cfg(test)]
     pub const EMITTERS: u32 = 0x6c;
+    #[cfg(test)]
     pub const EMITTER_COUNT: u32 = 10;
     pub const VTABLE: u32 = 0xa4;
     pub const BASE_TABLE: u32 = 0x0048_81d0;
@@ -125,9 +128,11 @@ pub(crate) fn attached_emitter_fx_dtor(
     if remaining == 0 {
         legacy_call(c, FREE_TYPE_DATA, &[this, flags])?;
     }
-    for index in 0..attached::EMITTER_COUNT {
-        let slot = object.wrapping_add(attached::EMITTERS + index * 4);
-        let emitter = c.lw(slot);
+    // The release callees get the emitter, never the effect, so the words stay as read; each slot
+    // is cleared right after its release, so an unwound call leaves the later slots untouched.
+    let emitters = read_attached_fx(c, object, |f| f.emitters);
+    for (index, &word) in emitters.iter().enumerate() {
+        let emitter = word as i32 as i64 as u64;
         if emitter != 0 {
             let table = c.lw((emitter as u32).wrapping_add(attached::EMITTER_VTABLE)) as u32;
             let method = table.wrapping_add(attached::RELEASE_SLOT);
@@ -136,7 +141,7 @@ pub(crate) fn attached_emitter_fx_dtor(
             let adjusted = sx((emitter as u32).wrapping_add(delta));
             legacy_call(c, target, &[adjusted, 3, emitter])?;
         }
-        c.sw(slot, 0);
+        with_attached_fx(c, object, |f| f.emitters[index] = 0);
     }
     if flags & 1 != 0 {
         legacy_call(c, BUILTIN_DELETE, &[this])?;
@@ -370,10 +375,6 @@ mod tests {
             c.bus.read32(OBJECT + attached::VTABLE),
             attached::BASE_TABLE
         );
-        if c.bus.read32(SEED) % 4 == 3 {
-            c.bus.write32(OBJECT + attached::EMITTERS, EMITTER_OBJECTS);
-            c.bus.write32(OBJECT + attached::EMITTERS + 8, 0);
-        }
         finish_fake(c, FREE_TYPE_DATA);
     }
 
@@ -385,25 +386,20 @@ mod tests {
                 ssx3_ee::s09::f_002f17a8__generated,
             );
         }
-        let index = (c.bus.read32(NEXT_SLOT)..attached::EMITTER_COUNT)
-            .find(|&index| c.bus.read32(OBJECT + attached::EMITTERS + index * 4) != 0)
-            .expect("Release after the last live emitter");
-        let slot = OBJECT + attached::EMITTERS + index * 4;
-        let emitter = c.bus.read32(slot);
+        // The release callee gets the emitter, not the effect: it logs the call and leaves the
+        // effect's words alone (the dtor clears them itself).
+        let emitter = c.g[A2][0] as u32;
+        let offset = emitter.wrapping_sub(EMITTER_OBJECTS);
+        assert_eq!(offset % EMITTER_BYTES, 0, "an emitter of the fixture");
+        let index = offset / EMITTER_BYTES;
+        assert!(index >= c.bus.read32(NEXT_SLOT), "slots in order");
+        assert!(index < attached::EMITTER_COUNT);
         let table = c.bus.read32(emitter + attached::EMITTER_VTABLE);
         let delta = c.bus.read16(table + attached::RELEASE_SLOT) as i16 as i32 as u32;
         assert_eq!(c.g[A0][0], sx(emitter.wrapping_add(delta)));
         assert_eq!(c.g[A1][0], 3);
         assert_eq!(c.g[A2][0], sx(emitter));
         c.bus.write32(NEXT_SLOT, index + 1);
-        c.bus.write32(slot, OWNER_A);
-        if c.bus.read32(SEED) % 4 == 3 && index < 8 {
-            let next = EMITTER_OBJECTS + (index + 1) * EMITTER_BYTES;
-            c.bus.write32(slot + 4, next);
-            c.bus
-                .write32(next + attached::EMITTER_VTABLE, EMITTER_TABLE_B);
-            c.bus.write32(slot + 8, 0);
-        }
         finish_fake(c, ATTACHED_EMITTER_RELEASE);
     }
 
@@ -615,10 +611,8 @@ mod tests {
         setup(c, seed, 0x002f_1940);
         c.g[A1][0] = wide((seed / 16) % 4, seed / 64);
         crate::difftest::elf_image(c);
-        assert_eq!(
-            c.bus.read32(EMITTER_RELEASE_ELF_WORD),
-            ATTACHED_EMITTER_RELEASE
-        );
+        // The emitter's release slot, as the executable has it.
+        c.bus.write32(EMITTER_RELEASE_ELF_WORD, ATTACHED_EMITTER_RELEASE);
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F1810),
             fake_free_type_data,

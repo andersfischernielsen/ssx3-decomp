@@ -35,11 +35,13 @@
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::fx_buffers::{WAKE_LINES, read_wake_lines};
 use crate::guest::Addr;
 use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::race::attached_emitter_fx::read_attached_fx;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     DynamicSprayFx, read_board_wake_fx, read_dynamic_spray_fx, with_dynamic_spray_fx,
@@ -80,7 +82,7 @@ const FADE_LIMIT: FpuF32 = FpuF32(0x3f4c_cccd);
 const RENDER_K: FpuF32 = FpuF32(0x3fa0_0000); // 1.25
 
 const WAKE_STRIP: u32 = 0x10;
-const VERTEX_STRIDE: u32 = 0x70;
+#[cfg(test)]
 const VERTEX_AGE: u32 = 0x64;
 
 /// Render-state word masks and values, in the generated twin's update order.
@@ -247,8 +249,13 @@ pub fn board_wake_fx_render(c: &mut Cpu, this: u32) -> R<()> {
     let over = sx((count_raw as u32).wrapping_add(2).wrapping_sub(max));
     let over_lt_one = (over as i64) < 1;
     let draw = sx((count_raw as u32).wrapping_sub(over as u32));
-    let record = verts.wrapping_add(remainder.wrapping_mul(VERTEX_STRIDE));
-    let age = FpuF32(c.lw(record.wrapping_add(VERTEX_AGE)) as u32);
+    let age = FpuF32(read_wake_lines(c, verts, |w| {
+        w.lines
+            .get(remainder as usize)
+            .unwrap_or_else(|| panic!("cBoardWakeFX_Render: wake line {remainder} of {WAKE_LINES}"))
+            .age
+            .to_bits()
+    }));
     let ratio = (life - age).div(life);
     let alpha = if ratio.le(FADE_LIMIT) {
         ratio * RENDER_K
@@ -407,6 +414,7 @@ const RIDER_VTABLE: u32 = 0x6c0;
 /// `{i16 delta; i16; u32 fn}` slot `+0x10` of the rider's `+0x6c0` sub-object: the trail point.
 const RIDER_VT_TRAIL: u32 = 0x10;
 /// The word `+0xa0` of the rider's attached emitter fx (`rider.attached_emitter_fx`).
+#[cfg(test)]
 const FLAG_WORD: u32 = 0xa0;
 
 /// Spray config: emitter 0 enable word, emitter 3 spawn-interval limit.
@@ -515,7 +523,7 @@ fn update_emitter0(c: &mut Cpu, fx: u32) -> R<()> {
         (s.mb_spray_on != 0, s.emitters as i32 as i64 as u64)
     });
     let flag_ptr = read_rider(c, rider, |r| r.attached_emitter_fx);
-    let flag = c.lw(flag_ptr.wrapping_add(FLAG_WORD)) as u32;
+    let flag = read_attached_fx(c, flag_ptr, |f| f.disable_snow_trail_spray);
 
     let mut spawn = false;
     if has_emitter {
