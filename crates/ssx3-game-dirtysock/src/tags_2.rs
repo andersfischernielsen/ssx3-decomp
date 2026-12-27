@@ -1663,6 +1663,7 @@ mod tests {
             |c| writer_result(c, a_tag_field_set_date),
             7,
             |c, case| {
+                crate::difftest::put_c_str(c, DATE_FORMAT, "%d-%d-%d %d:%02d:%02d");
                 c.g[A3][0] = [
                     0,
                     1,

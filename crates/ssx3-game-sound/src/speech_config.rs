@@ -713,6 +713,8 @@ mod tests {
         fn fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
             let lent = LENT.with(|lent| lent.borrow().clone());
             config_fakes::game_data(c);
+            // SpeechBank_Load formats the header path even when the data is already present.
+            crate::difftest::put_c_str(c, 0x004a_37c0, "%s.hdr");
             fill(c, r, BANK, 0x40);
             put_bytes(c, TEXT, lent.as_bytes());
             s.always(MEM_MAN_ALLOC, sx(BANK));

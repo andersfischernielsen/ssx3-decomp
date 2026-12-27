@@ -1214,6 +1214,38 @@ mod tests {
                 ssx3_ee::s12::f_00391c48__generated,
             );
         }
+        journal_draw_args(c);
+    }
+
+    fn fake_centered(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_centered),
+                ssx3_ee::s13::f_003929f8__generated,
+            );
+        }
+        journal_aligned(c, 0x0039_29f8);
+    }
+
+    fn fake_right(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_right),
+                ssx3_ee::s13::f_00392b40__generated,
+            );
+        }
+        journal_aligned(c, 0x0039_2b40);
+    }
+
+    fn journal_aligned(c: &mut Cpu, target: u32) {
+        c.bus.write32(JOURNAL + 4, target);
+        c.bus.write64(JOURNAL + 8, c.g[A1][0]);
+        journal_draw_args(c);
+    }
+
+    fn journal_draw_args(c: &mut Cpu) {
         let n = c.bus.read32(JOURNAL);
         let base = JOURNAL + 0x10 + n * 0x80;
         let va = (c.g[A2][0] as u32).wrapping_sub(0x10);
@@ -1855,7 +1887,7 @@ mod tests {
     // --- Font_DrawTextVarargs / CenteredVarargs / RightVarargs. --------------------------------
     // Each wrapper builds the old 0x70-byte save area (`a2,a3,t0..t3` at +0x40..+0x68 and
     // f14/f16/f18 at +0x34/+0x38/+0x3c), passes the pointer in a2 with whole a0/a1/a3 and
-    // untouched f12..f18, and forwards the callee's whole 64-bit v0. The fake at 0x391c48
+    // untouched f12..f18, and forwards the callee's whole 64-bit v0. Each drawing fake
     // journals the buffer words, f12..f18 and the font scales at +0x30..+0x3c and returns a whole
     // 64-bit result (normally or unwinding); no branches inside the wrappers.
 
@@ -1902,6 +1934,22 @@ mod tests {
         );
     }
 
+    // The aligned wrappers call different targets. Intercept both so a misplaced argument
+    // is visible in the saved slots even when the drawing code would ignore it.
+    fn aligned_fixture(c: &mut Cpu, seed: u32, salt: u64) {
+        varargs_fixture(c, seed, salt);
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003929F8),
+            fake_centered,
+            prev_cell(fake_centered),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392B40),
+            fake_right,
+            prev_cell(fake_right),
+        );
+    }
+
     pair_u64!(
         old_font_draw_text_centered_varargs,
         new_font_draw_text_centered_varargs,
@@ -1917,7 +1965,7 @@ mod tests {
             48,
             &|c, seed| {
                 c.pc = 0x001d_ca40;
-                let _ = varargs_fixture(c, seed, 0x1dca_40);
+                aligned_fixture(c, seed, 0x1dca_40);
             },
         );
     }
@@ -1937,7 +1985,7 @@ mod tests {
             48,
             &|c, seed| {
                 c.pc = 0x001d_ca80;
-                let _ = varargs_fixture(c, seed, 0x1dca_80);
+                aligned_fixture(c, seed, 0x1dca_80);
             },
         );
     }

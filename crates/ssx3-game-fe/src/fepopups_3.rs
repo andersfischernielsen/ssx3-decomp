@@ -3711,6 +3711,7 @@ mod tests {
             }
             // StartNetRace: host flag zero / nonzero, random addresses and port.
             0x0017_de70 => {
+                difftest::put_c_str(c, STR_IP_FORMAT as u32, "%d.%d.%d.%d");
                 c.bus.write32(NET + 0xb4, [0, 1, 5, 0x100][(s / 2) % 4]);
                 c.bus.write32(NET + 0xa8, r.next_u32());
                 c.bus.write32(NET + 0xac, r.next_u32());

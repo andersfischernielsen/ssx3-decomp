@@ -516,6 +516,22 @@ mod request_tests {
             INTERRUPTED + LONG,
             &|c, seed| {
                 setup(c, seed, 0x0025_a948, 0x100);
+                // Distinct version parts and four keys. Keep the record lengths so long
+                // languages still cross the point where the last field stops fitting.
+                for (at, text) in [
+                    (0x0048_0818, "%s/%s-%s"),
+                    (0x004a_2fd0, "box"),
+                    (0x0048_13b0, "build1234"),
+                    (0x0048_0828, "01 Feb 2003"),
+                    (0x004a_2fc8, "GAME"),
+                    (0x004a_2fd8, "BLST"),
+                    (0x004a_2fe0, "TEXT"),
+                    (0x004a_2fe8, "DISC"),
+                    (0x0048_13a0, "test-product"),
+                    (0x0048_1390, "test-disc1"),
+                ] {
+                    crate::difftest::put_c_str(c, at, text);
+                }
                 let language = match seed.checked_sub(INTERRUPTED) {
                     Some(n) => vec![b'e'; 0xa8 + 4 * n as usize],
                     None if seed == 1 => Vec::new(),

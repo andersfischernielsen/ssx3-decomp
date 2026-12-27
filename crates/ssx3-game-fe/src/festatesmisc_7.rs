@@ -4634,6 +4634,7 @@ mod tests {
     fn setup_mc_message(c: &mut Cpu, rng: &mut difftest::Rng, seed: u32, entry: u32) {
         c.bus.write32(PDA_REAL, 1);
         c.bus.write32(TEXT_JOURNAL, 1);
+        difftest::put_c_str(c, STR_SLOT_NAME, "%d");
         let formats: &[&str] = match entry {
             // One wide argument (the slot name).
             0x0018_6c98 | 0x0018_76a8 => &["%s", "[%s]", "Memory card %s", "none", ">%s<"],

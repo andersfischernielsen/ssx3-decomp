@@ -8419,6 +8419,9 @@ mod tests {
             240,
             &|c, seed| {
                 setup(c, seed, 0x001f_ff78);
+                difftest::put_c_str(c, RLT_JAM_FORMAT, "%S - Run");
+                difftest::put_c_str(c, RLT_NAME_FORMAT, "%S - %s");
+                difftest::put_c_str(c, RLT_NAME_ONLY, "%S");
                 names_fixture(
                     c,
                     seed,
