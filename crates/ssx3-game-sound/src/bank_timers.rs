@@ -187,7 +187,8 @@ const SYS_TIMERS: u32 = BANK_MONITOR + MONITOR_TIMERS;
 /// timer outside the audio system: a fixture's, read as guest bytes).
 fn timer_slot(sys: u32, timer: u32) -> Option<usize> {
     let off = timer.wrapping_sub(sys.wrapping_add(SYS_TIMERS));
-    (off % TIMER_SIZE == 0 && off / TIMER_SIZE < TIMER_COUNT).then_some((off / TIMER_SIZE) as usize)
+    (off.is_multiple_of(TIMER_SIZE) && off / TIMER_SIZE < TIMER_COUNT)
+        .then_some((off / TIMER_SIZE) as usize)
 }
 
 /// One word of a timer.

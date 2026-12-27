@@ -171,7 +171,7 @@ fn timer_slot(c: &mut Cpu, this: u32) -> Option<(u32, usize)> {
     }
     let rel = this.wrapping_sub(audio.wrapping_add(audio::MONITOR + 0x98));
     let index = rel / audio::SsxAudio::MONITOR_INSTANCE_SIZE;
-    if rel % audio::SsxAudio::MONITOR_INSTANCE_SIZE == 0 && index < 48 {
+    if rel.is_multiple_of(audio::SsxAudio::MONITOR_INSTANCE_SIZE) && index < 48 {
         Some((audio, index as usize))
     } else {
         None

@@ -264,7 +264,9 @@ fn position_at(c: &mut Cpu, monitor: u32, count: u32) -> u32 {
 /// is one.
 fn node_index(this: u32, node: u32) -> Option<usize> {
     let off = node.wrapping_sub(this).wrapping_sub(SPU_BLOCK_START);
-    if off % SPU_BLOCK_STRIDE == 0 && off / SPU_BLOCK_STRIDE < Ps2SoundManager::NODES as u32 {
+    if off.is_multiple_of(SPU_BLOCK_STRIDE)
+        && off / SPU_BLOCK_STRIDE < Ps2SoundManager::NODES as u32
+    {
         Some((off / SPU_BLOCK_STRIDE) as usize)
     } else {
         None

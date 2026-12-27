@@ -212,7 +212,9 @@ fn obj_word(c: &mut Cpu, obj: u32, offset: u32) -> u32 {
 /// is one.
 fn node_index(this: u32, node: u32) -> Option<usize> {
     let off = node.wrapping_sub(this).wrapping_sub(SPU_ENTRIES);
-    if off % SPU_ENTRY_STRIDE == 0 && off / SPU_ENTRY_STRIDE < Ps2SoundManager::NODES as u32 {
+    if off.is_multiple_of(SPU_ENTRY_STRIDE)
+        && off / SPU_ENTRY_STRIDE < Ps2SoundManager::NODES as u32
+    {
         Some((off / SPU_ENTRY_STRIDE) as usize)
     } else {
         None

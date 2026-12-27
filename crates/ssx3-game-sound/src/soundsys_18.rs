@@ -123,7 +123,6 @@ const QUEUE_TABLE_7C: u32 = 0x7c;
 const QUEUE_TABLE_80: u32 = 0x80;
 #[cfg(test)]
 const QUEUE_TABLE_84: u32 = 0x84;
-/// The owner's channel-gain pointer table (`owner + 0x214`, also `queue + 0x3c`).
 
 const RECORD_SIZE: u32 = 24;
 const TEN_F32: u32 = 0x4120_0000;

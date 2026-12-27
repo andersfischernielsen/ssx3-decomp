@@ -70,11 +70,6 @@ const AUDIO_MODE: u32 = 0x0053_5c11;
 const LOCAL_LOOP_KEY: u32 = 0x004a_3690;
 const REMOTE_LOOP_KEY: u32 = 0x004a_3698;
 
-/// Push-queue entry parameters and tables (queue-relative offsets).
-
-/// Root-monitor tables written by the caller (monitor-relative offsets: the queue at `+0x1d8`
-/// plus the queue table offsets above).
-
 /// `.to_bits()` of the radius `100.0f` and vanish `-1.0f` passed to
 /// `SndPlayParams_SetRadiusVanish`.
 const RADIUS_100: u32 = 0x42c8_0000;

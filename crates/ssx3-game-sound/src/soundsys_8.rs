@@ -428,7 +428,7 @@ pub fn ps2_sound_manager_create(c: &mut Cpu) -> R<u64> {
 /// The index of the node record at `node` in the manager at `this` (`mNodes[32]`), when it is one.
 fn node_index(this: u32, node: u32) -> Option<usize> {
     let off = node.wrapping_sub(this).wrapping_sub(SM_ENTRY_BASE);
-    if off % SM_ENTRY_SIZE == 0 && off / SM_ENTRY_SIZE < Ps2SoundManager::NODES as u32 {
+    if off.is_multiple_of(SM_ENTRY_SIZE) && off / SM_ENTRY_SIZE < Ps2SoundManager::NODES as u32 {
         Some((off / SM_ENTRY_SIZE) as usize)
     } else {
         None

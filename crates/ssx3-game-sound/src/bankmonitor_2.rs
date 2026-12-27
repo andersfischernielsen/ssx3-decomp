@@ -688,10 +688,8 @@ pub fn song_instance_apply_delay_params(c: &mut Cpu, p: u32, q: u32) -> u32 {
 /// `void MusicPlayer_SetSongVolume(MusicPlayer* mp, s8 volume)` (0x002b3c98).
 pub fn music_player_set_song_volume(c: &mut Cpu, this: u32, volume: u32) {
     let (active, song) = music_read(c, this, |a| (a.music_song_playing, a.music_song_instance));
-    if active != 0 {
-        if song != 0 {
-            Addr(song.wrapping_add(SONG_VOLUME_BYTE)).write_u8(c, volume as u8);
-        }
+    if active != 0 && song != 0 {
+        Addr(song.wrapping_add(SONG_VOLUME_BYTE)).write_u8(c, volume as u8);
     }
 }
 

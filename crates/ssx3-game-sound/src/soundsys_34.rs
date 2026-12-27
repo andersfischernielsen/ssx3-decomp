@@ -215,7 +215,7 @@ fn dj_chatter_pick(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
     }
     let mut s3 = unused;
     if s3 == 0 {
-        with_audio(c, this, |a| a.used_between_events_picks = 0 as i32);
+        with_audio(c, this, |a| a.used_between_events_picks = 0_i32);
         s3 = limit as u32;
         let _ = gcall(c, BE_GET_INSTANCE, [])?;
         let be = c.g[V0][0] as u32;
@@ -299,10 +299,10 @@ pub fn ssx_audio_system_play_dj_chatter(c: &mut Cpu, this: u32, a1: u64) -> R<()
         && read_audio(c, this, |a| a.bonus_line_queued as u32) == 0
     {
         let mask = read_audio(c, this, |a| a.used_between_events_picks as u32) | 0x80;
-        with_audio(c, this, |a| a.peak_intro_done = 1 as i32);
-        with_audio(c, this, |a| a.queued_between_events_pick = 3 as i32);
+        with_audio(c, this, |a| a.peak_intro_done = 1_i32);
+        with_audio(c, this, |a| a.queued_between_events_pick = 3_i32);
         with_audio(c, this, |a| a.used_between_events_picks = mask as i32);
-        with_audio(c, this, |a| a.first_time_on_peak = 0 as i32);
+        with_audio(c, this, |a| a.first_time_on_peak = 0_i32);
         return dj_chatter_tail(c, this, 0);
     }
     let _ = gcall(c, PLAY_DJ_RESULT_CHATTER, [this])?;
@@ -329,7 +329,7 @@ pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32>
     if read_audio(c, this, |a| a.event_result_pending as u32) == 0 {
         return Ok(0);
     }
-    with_audio(c, this, |a| a.event_result_pending = 0 as i32);
+    with_audio(c, this, |a| a.event_result_pending = 0_i32);
     let mut flags = [0u32; 3];
     let mut selected: i64 = 0;
     if read_audio(c, this, |a| a.event_finished as u32) != 0 {
@@ -363,7 +363,7 @@ pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32>
             flags[2] = 1;
         }
     }
-    with_audio(c, this, |a| a.event_finished = 0 as i32);
+    with_audio(c, this, |a| a.event_finished = 0_i32);
     if selected == 0 {
         if read_audio(c, this, |a| a.in_transport as u32) == 0 {
             return Ok(0);

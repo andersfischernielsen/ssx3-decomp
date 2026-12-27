@@ -537,7 +537,9 @@ fn monitor_data1(c: &mut Cpu, this: u32, timer: u32) -> u32 {
     let sys = audio_of(this, STREAM_SYS);
     let first = sys.wrapping_add(BANK_MONITOR + MONITOR_INSTANCES);
     let off = timer.wrapping_sub(first);
-    if off % MONITOR_INSTANCE_SIZE == 0 && off / MONITOR_INSTANCE_SIZE < MONITOR_INSTANCE_COUNT {
+    if off.is_multiple_of(MONITOR_INSTANCE_SIZE)
+        && off / MONITOR_INSTANCE_SIZE < MONITOR_INSTANCE_COUNT
+    {
         let i = (off / MONITOR_INSTANCE_SIZE) as usize;
         read_audio_base(c, sys, 0, |a| a.monitor_instance[i].data1) as u32
     } else {
