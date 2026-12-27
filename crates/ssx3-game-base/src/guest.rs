@@ -134,34 +134,36 @@ impl Addr {
 
     // ------------------------------------------------ unaligned doublewords
 
-    /// An unaligned doubleword load as the `ldl a+7; ldr a` pair performs it
-    /// (straight to the bus).
+    /// An unaligned doubleword load, the value of the `ldl a+7; ldr a` pair (straight to the bus).
+    /// Only the eight bytes at `a` are read: the pair's aligned doublewords around them may hold a
+    /// typed object's fields, which are not read raw.
     pub fn read_u64_unaligned(self, c: &mut Cpu) -> u64 {
         let a = self.0;
-        let hi = c.bus.read64(a.wrapping_add(7) & !7);
-        let lo = c.bus.read64(a & !7);
-        let s = a & 7;
-        if s == 0 {
-            lo
-        } else {
-            (lo >> (s * 8)) | (hi << ((8 - s) * 8))
+        match a & 7 {
+            0 => c.bus.read64(a),
+            4 => u64::from(c.bus.read32(a)) | u64::from(c.bus.read32(a.wrapping_add(4))) << 32,
+            _ => (0..8).fold(0, |v, i| {
+                v | u64::from(c.bus.read8(a.wrapping_add(i))) << (i * 8)
+            }),
         }
     }
 
-    /// An unaligned doubleword store as the `sdl a+7; sdr a` pair performs
-    /// it (two read-modify-writes of the aligned doublewords, high one
-    /// first; straight to the bus).
+    /// An unaligned doubleword store, the effect of the `sdl a+7; sdr a` pair (straight to the
+    /// bus). Only the eight bytes at `a` are written: the pair writes the bytes around them back
+    /// unchanged, and those may be a typed object's fields.
     pub fn write_u64_unaligned(self, c: &mut Cpu, v: u64) {
         let a = self.0;
-        let hi_at = a.wrapping_add(7);
-        let s = hi_at & 7;
-        let mem = c.bus.read64(hi_at & !7);
-        let keep = if s == 7 { 0 } else { u64::MAX << ((s + 1) * 8) };
-        c.bus
-            .write64(hi_at & !7, (mem & keep) | (v >> (56 - s * 8)));
-        let s = a & 7;
-        let mem = c.bus.read64(a & !7);
-        let keep = if s == 0 { 0 } else { u64::MAX >> ((8 - s) * 8) };
-        c.bus.write64(a & !7, (mem & keep) | (v << (s * 8)));
+        match a & 7 {
+            0 => c.bus.write64(a, v),
+            4 => {
+                c.bus.write32(a, v as u32);
+                c.bus.write32(a.wrapping_add(4), (v >> 32) as u32);
+            }
+            _ => {
+                for i in 0..8 {
+                    c.bus.write8(a.wrapping_add(i), (v >> (i * 8)) as u8);
+                }
+            }
+        }
     }
 }
