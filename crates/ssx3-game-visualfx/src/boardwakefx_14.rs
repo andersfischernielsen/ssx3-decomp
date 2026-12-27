@@ -21,6 +21,7 @@
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::fx_buffers::WakeLines;
 use crate::lensfx_state::LensFx;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
@@ -374,6 +375,8 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
             OPERATOR_NEW_NAMED,
             [BWFX_STRIP_POOL_SIZE, BWFX_STRIPS_NAME],
         )?;
+        // The wake lines are typed state from their allocation on (nothing wrote them yet).
+        c.object::<WakeLines>(first);
         with_board_wake_fx(c, this, |w| w.wake_lines = first);
         let second = gcall(c, OPERATOR_NEW_NAMED, [BWFX_ROW_POOL_SIZE, BWFX_ROWS_NAME])?;
         with_board_wake_fx(c, this, |w| w.wake_verts[0] = second);
