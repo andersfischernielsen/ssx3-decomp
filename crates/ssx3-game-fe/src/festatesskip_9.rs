@@ -24,6 +24,7 @@
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::festatesmisc_5::{meter, meter_f, meter_last_rider, set_meter_last_rider, tex_rect};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
@@ -737,7 +738,7 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
     let step = gpf(c, -0x54c4);
     for i in 0..RACER_COUNT_MAX {
         let row = sx(RACER_TABLE.wrapping_add(i.wrapping_mul(RACER_ROW)));
-        if rd(c, this, 0x34) != me {
+        if meter_last_rider(c, this) != me {
             wr(c, row, 0x14, 0);
         }
         if (i as i64) < (racer_count as i64) {
@@ -765,8 +766,12 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
     }
 
     // Base x depends on which side of the meter this HUD draws.
-    let x = fl(c, this, 0x20);
-    let base_x = if right != 0 { x } else { x + fl(c, this, 0x28) };
+    let x = meter_f(c, this, meter::RECT_X);
+    let base_x = if right != 0 {
+        x
+    } else {
+        x + meter_f(c, this, meter::RECT_WIDTH)
+    };
 
     let renderer = gpw(c, -0x854);
     renderer_call(c, renderer, 0xf8, &[])?;
@@ -774,14 +779,11 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
     let renderer = gpw(c, -0x854);
     renderer_call(c, renderer, 0x110, &[0x004f_f1a0])?;
 
-    let top = fl(c, this, 0x24);
-    let height = fl(c, this, 0x2c);
+    let top = meter_f(c, this, meter::RECT_Y);
+    let height = meter_f(c, this, meter::RECT_HEIGHT);
     let bottom = top + height;
-    let tex0 = rd(c, ICON_TABLE as u64, 0x0c) as u32;
-    let v_top = fl(c, tex0 as u64, 0x0c);
-    let v_bottom = fl(c, tex0 as u64, 0x18);
-    let u_left = fl(c, tex0 as u64, 0x10);
-    let u_right = fl(c, tex0 as u64, 0x14);
+    let bar = rd(c, ICON_TABLE as u64, 0x0c) as u32;
+    let bar = tex_rect(c, bar);
     let half_width = gpf(c, -0x54c0);
     let left_x = base_x - half_width;
     let right_x = base_x + half_width;
@@ -790,17 +792,16 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
     let margin = FpuF32(0x4270_0000); // 60.0
     let top_margin = top + margin;
     let bottom_margin = bottom - margin;
-    let handle0 = rd(c, tex0 as u64, 0);
     draw_strip(
         c,
         [
-            (u_left, v_top, 0x80, left_x, bottom),
-            (u_right, v_top, 0x80, right_x, bottom),
-            (u_left, v_bottom, 0x80, left_x, top),
-            (u_right, v_bottom, 0x80, right_x, top),
+            (bar.u0, bar.v0, 0x80, left_x, bottom),
+            (bar.u1, bar.v0, 0x80, right_x, bottom),
+            (bar.u0, bar.v1, 0x80, left_x, top),
+            (bar.u1, bar.v1, 0x80, right_x, top),
         ],
         0x120,
-        handle0,
+        bar.handle,
     )?;
 
     // One icon per visible racer.
@@ -812,7 +813,7 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
             let row = sx(RACER_TABLE.wrapping_add(i.wrapping_mul(RACER_ROW)));
             let distance = fl(c, row, 8);
             if !distance.lt(f26) && !f29.lt(distance) {
-                let scale = fl(c, this, 0x30);
+                let scale = meter_f(c, this, meter::SPLIT_SCALE);
                 let offset = (distance - f26) * scale;
                 let center_y = bottom - offset;
                 let (layer, icon) = if me == sx(i) {
@@ -856,28 +857,28 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
                         fade_factor,
                     );
                     let a = alpha_byte(alpha);
-                    let t10 = fl(c, tex as u64, 0x10);
-                    let t14 = fl(c, tex as u64, 0x14);
-                    let (ul, ur) = if right == 0 { (t14, t10) } else { (t10, t14) };
-                    let vt = fl(c, tex as u64, 0x0c);
-                    let vb = fl(c, tex as u64, 0x18);
+                    let tex = tex_rect(c, tex);
+                    let (ul, ur) = if right == 0 {
+                        (tex.u1, tex.u0)
+                    } else {
+                        (tex.u0, tex.u1)
+                    };
                     let width = fl(c, entry, 4);
                     let (left, right_x2) = if right != 0 {
                         (base_x, base_x + width)
                     } else {
                         (base_x - width, base_x)
                     };
-                    let handle = rd(c, tex as u64, 0);
                     draw_strip(
                         c,
                         [
-                            (ul, vt, a, left, icon_top),
-                            (ur, vt, a, right_x2, icon_top),
-                            (ul, vb, a, left, icon_bottom),
-                            (ur, vb, a, right_x2, icon_bottom),
+                            (ul, tex.v0, a, left, icon_top),
+                            (ur, tex.v0, a, right_x2, icon_top),
+                            (ul, tex.v1, a, left, icon_bottom),
+                            (ur, tex.v1, a, right_x2, icon_bottom),
                         ],
                         layer << 5,
-                        handle,
+                        tex.handle,
                     )?;
                 }
             }
@@ -907,7 +908,7 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
                 if !distance.lt(f26) && !f29.lt(distance) {
                     let marker_type = c.lw(marker as u32) as u32;
                     if marker_type != 1 || show_type1 {
-                        let scale = fl(c, this, 0x30);
+                        let scale = meter_f(c, this, meter::SPLIT_SCALE);
                         let offset = (distance - f26) * scale;
                         let center_y = bottom - offset;
                         let entry = sx(MARKER_ICON_TABLE.wrapping_add(marker_type.wrapping_shl(4)));
@@ -925,31 +926,28 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
                                 fade_factor,
                             );
                             let a = alpha_byte(alpha);
-                            let mut f3 = fl(c, tex as u64, 0x10);
-                            let mut f4 = fl(c, tex as u64, 0x14);
+                            let tex = tex_rect(c, tex);
+                            let (mut f3, mut f4) = (tex.u0, tex.u1);
                             if right == 0 {
                                 f4 = (f3 + f4) * half;
                             } else {
                                 f3 = (f3 + f4) * half;
                             }
-                            let vt = fl(c, tex as u64, 0x0c);
-                            let vb = fl(c, tex as u64, 0x18);
                             let (left, right_x) = if right != 0 {
                                 (base_x, base_x + half_w)
                             } else {
                                 (base_x - half_w, base_x)
                             };
-                            let handle = rd(c, tex as u64, 0);
                             draw_strip(
                                 c,
                                 [
-                                    (f3, vt, a, left, icon_top),
-                                    (f4, vt, a, right_x, icon_top),
-                                    (f3, vb, a, left, icon_bottom),
-                                    (f4, vb, a, right_x, icon_bottom),
+                                    (f3, tex.v0, a, left, icon_top),
+                                    (f4, tex.v0, a, right_x, icon_top),
+                                    (f3, tex.v1, a, left, icon_bottom),
+                                    (f4, tex.v1, a, right_x, icon_bottom),
                                 ],
                                 0x160,
-                                handle,
+                                tex.handle,
                             )?;
                         }
                     }
@@ -972,7 +970,7 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
         sx((ptr as u32).wrapping_sub(0x14)),
     );
     let result = renderer_call(c, renderer, 0x100, &[])?;
-    wr(c, this, 0x34, me);
+    set_meter_last_rider(c, this, me);
     Ok(result)
 }
 
@@ -1032,6 +1030,8 @@ mod tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
+    use ssx3_game_base::hud::Hud1P;
+    use ssx3_game_base::ui::TextureElement;
     use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x01a0_0000;
@@ -1606,6 +1606,29 @@ mod tests {
         draw_progress_meter_mp_a,
         96,
         setup_draw_mp
+    );
+
+    /// The same meter as a race has it: a panel's radar (either rider's) of a typed HUD, and typed
+    /// icon elements. Their guest bytes are wrong on purpose.
+    fn setup_draw_mp_typed(c: &mut Cpu, seed: u32) {
+        setup_draw_mp(c, seed);
+        // Half the bar's width, and how far behind the rider the shown part starts.
+        let gp = c.g[GP][0] as u32;
+        put_f(c, gp.wrapping_sub(0x54c0), 2.0);
+        put_f(c, gp.wrapping_sub(0x54bc), 5000.0);
+        for k in 0..11 {
+            difftest::adopt_stale::<TextureElement>(c, TEX + TEX_STRIDE * k);
+        }
+        let panel = HUD - meter::IN_PANEL - meter::PANEL_STRIDE * (seed / 2 % 2);
+        difftest::adopt_stale::<Hud1P>(c, panel);
+    }
+
+    boundary_test!(
+        draw_progress_meter_mp_in_a_typed_hud,
+        ssx3_ee::s05::f_0020fb40__generated,
+        draw_progress_meter_mp_a,
+        96,
+        setup_draw_mp_typed
     );
 
     // ----- cSplashManager_Update fixture ----------------------------------------------------
