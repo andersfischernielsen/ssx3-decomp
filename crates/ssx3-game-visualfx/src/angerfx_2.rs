@@ -41,6 +41,9 @@ type R<T> = Result<T, Unwound>;
 
 const GP_BASE: u32 = 0x004a_30f0;
 
+/// `EA_MemSet(dst, value, size)`.
+const MEM_SET: u32 = 0x003e_6448;
+
 /// The `WorldPainter` view records (six of `VIEW_STRIDE` bytes); the word at `+0x20` points at a
 /// pointer to the view's object, whose vtable is at `+4`.
 const VIEW_RECORDS: u32 = 0x0050_0000 - 0x5c90;
@@ -613,6 +616,14 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
     Ok(false)
 }
 
+/// `void cAngerFX_Reset(cAngerFX* this)` (0x2d4be0): zero the 0x58-byte state at `this->state`
+/// (`+4`).
+pub fn anger_reset(c: &mut Cpu, this: u32) -> R<()> {
+    let state = read_anger_fx(c, this, |a| a.slots);
+    gcall(c, MEM_SET, [state, 0, 0x58])?;
+    Ok(())
+}
+
 /// `void cAngerFX_Update(cAngerFX* this)` (0x2d4c08): one anger slot per view whose rider is
 /// present.
 pub fn anger_update(c: &mut Cpu, this: u32) -> R<()> {
@@ -1158,6 +1169,7 @@ void_adapter!(a_transition_stop, transition_stop);
 void_adapter!(a_board_trail_render, board_trail_render);
 void_adapter!(a_pulse_update, pulse_update);
 void_adapter!(a_cheat_code, rider_base_update_cheat_code);
+void_adapter!(a_anger_reset, anger_reset);
 void_adapter!(a_anger_update, anger_update);
 void_adapter!(a_anger_render, anger_render);
 void_adapter!(a_pulse_render, pulse_render);
@@ -1174,6 +1186,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002e_a480, a_board_trail_render, "cBoardTrailFX_Render"),
     (0x002e_39d8, a_pulse_update, "cPlayerPulseFX_Update"),
     (0x002f_6518, a_cheat_code, "RiderBase_UpdateCheatCode"),
+    (0x002d_4be0, a_anger_reset, "cAngerFX_Reset"),
     (0x002d_4c08, a_anger_update, "cAngerFX_Update"),
     (0x002d_5048, a_anger_render, "cAngerFX_Render"),
     (0x002e_3af8, a_pulse_render, "cPlayerPulseFX_Render"),
@@ -1185,6 +1198,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::ssx3_ee;
     use ssx3_game_base::difftest::Portable as _;
 
     const SEEDS: u32 = 200;
@@ -1832,6 +1846,49 @@ mod tests {
             },
         );
     }
+    /// The gate of the `EA_MemSet` fake, opened only by the tests that need it.
+    const MEM_GATE: u32 = DATA + 0x7f8;
+
+    /// `EA_MemSet(dst, value, size)`: fills the block bytewise and answers `dst`.
+    fn fake_mem_fill(c: &mut Cpu) {
+        if c.bus.read32(MEM_GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_mem_fill),
+                ssx3_ee::s14::f_003e6448__generated,
+            );
+        }
+        let (dst, value, size) = (arg(c, 0), arg(c, 1) as u8, arg(c, 2).min(0x1000));
+        for i in 0..size {
+            c.bus.write8(dst.wrapping_add(i), value);
+        }
+        c.g[V0][0] = sx(dst);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// The block behind `+4` is random: only the first 0x58 bytes are cleared (the fill's
+    /// arguments are compared as well).
+    #[test]
+    fn anger_reset_boundary() {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
+            fake_mem_fill,
+            prev_cell(fake_mem_fill),
+        );
+        run(
+            ssx3_ee::s09::f_002d4be0__generated,
+            a_anger_reset,
+            0x002d_4be0,
+            &|c, r, _| {
+                put32(c, MEM_GATE, MAGIC);
+                fill(c, r, OBJ, 0x20);
+                fill(c, r, SLOTS, 0x40);
+                put32(c, OBJ + 4, SLOTS);
+                args(c, &[OBJ]);
+            },
+        );
+    }
+
     /// The rider's own slot-8 answer ends the update at once; otherwise each of up to three
     /// views (the rival missing for some) gets its slot: the player out or the game split (the
     /// slot cleared and the update ends), the anger level against its last value (colour, the

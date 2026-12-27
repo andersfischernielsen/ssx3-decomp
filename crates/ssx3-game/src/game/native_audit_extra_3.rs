@@ -28,9 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, with_anim};
-use ssx3_game_base::race::rider_handler::{
-    read_anger_fx, read_board_spark_fx, read_dynamic_spray_fx,
-};
+use ssx3_game_base::race::rider_handler::{read_board_spark_fx, read_dynamic_spray_fx};
 use ssx3_game_base::race::{read_path, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -39,8 +37,6 @@ const GP_BASE: u32 = 0x004a_30f0;
 
 /// `WorldPainterQuery_ResetList()` (0x2c03a8): writes the reset float into every query slot.
 const QUERY_RESET_LIST: u32 = 0x002c_03a8;
-/// `EA_MemSet(dst, value, size)`.
-const MEM_SET: u32 = 0x003e_6448;
 /// `PathData_Parse(PathData* this)`.
 const PATH_DATA_PARSE: u32 = 0x0026_adf0;
 /// `AnimSeqList_GetAt(list, index)`, `_Clear(list)`, `_FadeOutAll(list)` (time in `f12`) and
@@ -100,14 +96,6 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// `void WorldPainterQuery_ResetAll(void)` (0x2c03e8): forwards to `WorldPainterQuery_ResetList`.
 pub fn world_painter_query_reset_all(c: &mut Cpu) -> R<()> {
     gcall(c, QUERY_RESET_LIST, [])?;
-    Ok(())
-}
-
-/// `void cAngerFX_Reset(cAngerFX* this)` (0x2d4be0): zero the 0x58-byte state at `this->state`
-/// (`+4`).
-pub fn anger_reset(c: &mut Cpu, this: u32) -> R<()> {
-    let state = read_anger_fx(c, this, |a| a.slots);
-    gcall(c, MEM_SET, [state, 0, 0x58])?;
     Ok(())
 }
 
@@ -406,12 +394,6 @@ fn a_query_reset_all(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-fn a_anger_reset(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = anger_reset(c, arg(c, 0));
-    done_void(c, ra, r);
-}
-
 fn a_path_set_buffer(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = path_data_set_buffer(c, arg(c, 0), arg(c, 1));
@@ -470,7 +452,6 @@ fn a_board_spark_render(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002c_03e8, a_query_reset_all, "WorldPainterQuery_ResetAll"),
-    (0x002d_4be0, a_anger_reset, "cAngerFX_Reset"),
     (0x0026_ad70, a_path_set_buffer, "PathData_SetBuffer"),
     (0x0026_ac48, a_path_get_length, "Path_GetLength"),
     (
@@ -603,11 +584,6 @@ mod tests {
             // this machine.
             fn arm(c: &mut Cpu) {
                 $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
-                hook(
-                    std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
-                    fake_mem_fill,
-                    prev_cell(fake_mem_fill),
-                );
                 c.bus.write32(GATE, MAGIC);
             }
         };
@@ -619,23 +595,6 @@ mod tests {
         fake_seq_fade_out_all s10 OVERRIDE_003146D0 f_003146d0__generated;
         fake_seq_remove_trigger s10 OVERRIDE_00314718 f_00314718__generated;
         fake_emitter_render s12 OVERRIDE_00371688 f_00371688__generated;
-    }
-
-    /// `EA_MemSet(dst, value, size)`: fills the block bytewise and answers `dst`.
-    fn fake_mem_fill(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_mem_fill),
-                ssx3_ee::s14::f_003e6448__generated,
-            );
-        }
-        let (dst, value, size) = (arg(c, 0), arg(c, 1) as u8, arg(c, 2).min(0x1000));
-        for i in 0..size {
-            c.bus.write8(dst.wrapping_add(i), value);
-        }
-        c.g[V0][0] = sx(dst);
-        c.pc = c.g[RA][0] as u32;
     }
 
     /// A scrambled machine at `entry`, the fakes armed, the stack window zeroed, then `fix`.
@@ -711,23 +670,6 @@ mod tests {
                 put32(c, GAME_GP + 0x790, if n == 0 { 0 } else { TABLE });
                 let lit = pickf(r, &POOL);
                 put32(c, GAME_GP.wrapping_sub(0x428c), lit);
-            },
-        );
-    }
-
-    /// The block behind `+4` is random: only the first 0x58 bytes are cleared (the fill's
-    /// arguments are compared as well).
-    #[test]
-    fn anger_reset_boundary() {
-        run(
-            ssx3_ee::s09::f_002d4be0__generated,
-            a_anger_reset,
-            0x002d_4be0,
-            &|c, r, _| {
-                fill(c, r, OBJ, 0x20);
-                fill(c, r, AUX, 0x40);
-                put32(c, OBJ + 4, AUX);
-                args(c, &[OBJ]);
             },
         );
     }

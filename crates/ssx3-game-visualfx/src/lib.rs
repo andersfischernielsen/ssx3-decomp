@@ -15,6 +15,7 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f, waits};
 use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod angerfx;
+pub mod angerfx_2;
 pub mod attachedemitterfx;
 pub mod avalanche;
 pub mod avalanche_2;
@@ -78,6 +79,7 @@ pub mod worldlightman_9;
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
         angerfx::TYPED,
+        angerfx_2::TYPED,
         attachedemitterfx::TYPED,
         avalanche::TYPED,
         avalanche_2::TYPED,
