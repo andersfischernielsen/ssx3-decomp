@@ -3,18 +3,19 @@
 //! descriptor builder; the dynamic emitter destructor; the particle descriptor step; the
 //! deferred-delete bucket advance and the bloom-parameter reset.
 //!
-//! Emitter descriptors, render states, the deferred-delete buckets and the bloom parameters stay
-//! in guest RAM at their original layouts, reached through the named offsets below. Calls into
+//! The emitter descriptor and the static emitter's own words are typed state
+//! (`ssx3_game_base::emitter`, read and changed through its helpers); the bound boxes, vtables,
+//! render states, the deferred-delete buckets and the bloom parameters stay in guest RAM at their
+//! original layouts, reached through the named offsets below. Calls into
 //! code that is still register-level (including same-unit calls) stay `call_full` calls by
 //! address with whole 64-bit argument lanes, so the call logs match the generated bodies'.
 //!
 //! Floats: `Emitter_Update` runs its FPU compares/arithmetic on [`FpuF32`] in the original
-//! order; `Emitter_UpdateDescriptor` compares through [`FpuF32`] and runs the descriptor
-//! position add through [`VuF32`] (publishing VF3..VF5 at the point the old inline VU code did);
-//! `Emitter_BuildDescriptor` runs its scalar curve setup/time on [`FpuF32`] and its matrix,
-//! vector and colour work on [`VuF32`] in the old `mula`/`madda`/`madd`/`add`/`sub`/`mul` order,
-//! publishing the final VF6/VF7/VF8/VF12/ACC leftovers the old body left for readers after the
-//! last legacy callee. `Emitter_Save` and `PS2GraphicsMan_ResetBloomParams` only move raw float
+//! order; `Emitter_UpdateDescriptor` compares through [`FpuF32`], adds the position step through
+//! [`VuF32`] and rolls the seeds with the pure `vu0_rand_next`; `Emitter_BuildDescriptor` runs
+//! its scalar curve setup/time on [`FpuF32`] and its matrix, vector and colour work on [`VuF32`]
+//! in the old `mula`/`madda`/`madd`/`add`/`sub`/`mul` order. The VU0 register leftovers
+//! (VF3..VF8, VF12, ACC, the R register) of the old bodies are not reproduced. `Emitter_Save` and `PS2GraphicsMan_ResetBloomParams` only move raw float
 //! words.
 //!
 //! `Emitter_Render` (0x0037_08c0): the net matrix of the graphics manager's view call (slot 43,
@@ -36,10 +37,14 @@
 use crate::abi::{arg, arg64, farg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use crate::projection::vu0_rand_next;
+use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{
+    ParticleEmitter, read_static_emitter, with_particle_emitter, with_static_emitter,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -48,6 +53,7 @@ type R<T> = Result<T, Unwound>;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 const EMITTER_UPDATE_DESCRIPTOR: u32 = 0x0036_d428;
 const EMITTER_ADVANCE_DESC_TIME: u32 = 0x0036_d3e8;
+#[cfg(test)]
 const VU0_RAND_NEXT: u32 = 0x0036_d400;
 const EMITTER_RENDER: u32 = 0x0037_08c0;
 const DYNAMIC_EMITTER_FREE_DATA: u32 = 0x0037_0cf8;
@@ -79,8 +85,6 @@ const RS_FLAGS_B: u32 = 0x08;
 const RS_TEX: u32 = 0x10;
 /// `D_0044B420`: the render layer of each emitter kind.
 const EMITTER_LAYERS: u32 = 0x0044_b420;
-const EMITTER_BASE_TEX: u32 = 0x4;
-const EMITTER_KIND: u32 = 0x8;
 const EMITTER_CULL_A: u32 = 0x160;
 const EMITTER_CULL_B: u32 = 0x170;
 /// The stream's `read(buf, len)` virtual (`{ delta, fn }` at `vt+0x10`).
@@ -91,11 +95,15 @@ const STREAM_READ: u32 = 0x10;
 /// `Emitter` and `EmitterDesc` fields.
 const EMITTER_VTABLE: u32 = 0x18c;
 const EMITTER_VTABLE_VALUE: u32 = 0x0049_3160;
+#[cfg(test)]
 const EMITTER_LIFE: u32 = 0x0;
 const EMITTER_STARTED: u32 = 0xc;
 const EMITTER_DESC: u32 = 0x10;
+#[cfg(test)]
 const EMITTER_LIMIT: u32 = 0x180;
+#[cfg(test)]
 const EMITTER_PROGRESS: u32 = 0x184;
+#[cfg(test)]
 const EMITTER_RATE: u32 = 0x188;
 
 const DYNAMIC_EMITTER_VTABLE: u32 = 0x1f8;
@@ -105,16 +113,17 @@ const DYNAMIC_EMITTER_VTABLE_VALUE: u32 = 0x0049_3118;
 const GP_CLOCK: u32 = 0x2a74;
 const CLOCK_TIMER_HZ: u32 = 0x10;
 
-/// `EmitterDesc` fields used by `Emitter_UpdateDescriptor`.
+/// `EmitterDesc` fields used by the `Emitter_UpdateDescriptor` fixtures.
+#[cfg(test)]
 const ED_COUNT: u32 = 0x00;
+#[cfg(test)]
 const ED_TIME: u32 = 0x08;
+#[cfg(test)]
 const ED_INTERVAL: u32 = 0x0c;
+#[cfg(test)]
 const ED_POS: u32 = 0xb0;
+#[cfg(test)]
 const ED_POS_STEP: u32 = 0xe0;
-const ED_EVENT_HEAD: u32 = 0x0036_d468;
-
-/// The nine per-emission random seed fields re-rolled by `Vu0_RandNext`.
-const ED_RANDOM_FIELDS: [u32; 9] = [0x38, 0x3c, 0x40, 0x44, 0x48, 0x50, 0x54, 0x58, 0x5c];
 
 /// Deferred-delete bucket index at `gp + 0x2a98` and the four bucket heads at `0x53ab40`
 /// (`0x540000 - 0x54c0`).
@@ -153,15 +162,6 @@ const BD_COLOR1: u32 = 0x94;
 const BD_COLOR2: u32 = 0xa4;
 const BD_COLOR3: u32 = 0xb4;
 
-const BD_START_TIME: u32 = 0x38;
-const BD_OUT_VEL1: u32 = 0x70;
-const BD_OUT_VEL2: u32 = 0x80;
-const BD_OUT_VEL3: u32 = 0x90;
-const BD_OUT_VEL4: u32 = 0xa0;
-const BD_OUT_POS: u32 = 0xb0;
-const BD_OUT_AXIS1: u32 = 0xc0;
-const BD_OUT_AXIS2: u32 = 0xd0;
-
 const HALF_BITS: u32 = 0x3f00_0000;
 const ONE_AND_HALF_BITS: u32 = 0x3fc0_0000;
 const EIGHT_TIMES_16_BITS: u32 = 0x4300_0000;
@@ -183,9 +183,16 @@ fn rd_f32(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
 }
 
+/// The FPU value of a typed float field (its bits).
 #[inline]
-fn wr_f32(c: &mut Cpu, a: u32, v: FpuF32) {
-    c.bus.write32(a, v.0);
+fn fpu(v: f32) -> FpuF32 {
+    FpuF32(v.to_bits())
+}
+
+/// The typed float field of an FPU value (its bits).
+#[inline]
+fn field(v: FpuF32) -> f32 {
+    f32::from_bits(v.0)
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -239,13 +246,14 @@ fn rd_mat(c: &mut Cpu, a: u32) -> M4 {
     ]
 }
 
-fn as_vec4(v: V4) -> Vec4 {
-    Vec4 {
-        x: v[0],
-        y: v[1],
-        z: v[2],
-        w: v[3],
-    }
+/// The four lanes of a typed quad field as VU values (their bits).
+fn vu_quad(q: [f32; 4]) -> V4 {
+    q.map(|x| VuF32(x.to_bits()))
+}
+
+/// The typed quad field of four VU lanes (their bits).
+fn quad_field(v: V4) -> [f32; 4] {
+    v.map(|x| f32::from_bits(x.0))
 }
 
 fn vadd(a: V4, b: V4) -> V4 {
@@ -261,19 +269,16 @@ fn vscale(v: V4, scalar: VuF32) -> V4 {
     [v[0] * scalar, v[1] * scalar, v[2] * scalar, v[3] * scalar]
 }
 
-/// The old `mula`/`madda`/`madda`/`madd` matrix-vector product: returns the four-lane result
-/// and the accumulator after the first three terms.
-fn mat_vec(m: &M4, v: V4) -> (V4, V4) {
+/// The old `mula`/`madda`/`madda`/`madd` matrix-vector product (four-lane result).
+fn mat_vec(m: &M4, v: V4) -> V4 {
     let mut out = [VuF32::ZERO; 4];
-    let mut acc = [VuF32::ZERO; 4];
     for l in 0..4 {
         let a0 = m[0][l] * v[0];
         let a1 = VuF32::madd(a0, m[1][l], v[1]);
         let a2 = VuF32::madd(a1, m[2][l], v[2]);
-        acc[l] = a2;
         out[l] = VuF32::madd(a2, m[3][l], v[3]);
     }
-    (out, acc)
+    out
 }
 
 // --- Emitter_dtor (0x370758). ------------------------------------------------------------------
@@ -301,7 +306,15 @@ pub fn emitter_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
 /// `rate * dt` (closing to zero once the converted value reaches the integer limit) and mark
 /// the emitter started.
 pub fn emitter_update(c: &mut Cpu, this: u32, dt: FpuF32) -> R<()> {
-    let life = rd_f32(c, this.wrapping_add(EMITTER_LIFE));
+    // The emitter's own words: nothing the descriptor calls below writes them.
+    let (life, rate, progress, limit) = read_static_emitter(c, this, |s| {
+        (
+            fpu(s.duration),
+            fpu(s.flip_texture_rate),
+            fpu(s.current_flip_texture),
+            s.num_flip_textures,
+        )
+    });
     if life.eq_s(FpuF32::ZERO) {
         return Ok(());
     }
@@ -312,10 +325,10 @@ pub fn emitter_update(c: &mut Cpu, this: u32, dt: FpuF32) -> R<()> {
     let frame_time = FpuF32::ONE.div(FpuF32::from_i32(hz));
     let desc = sx(this.wrapping_add(EMITTER_DESC));
 
-    let rate = if life.lt(FpuF32::ZERO) {
+    let new_life = if life.lt(FpuF32::ZERO) {
         c.f[12] = frame_time.0;
         call_full(c, EMITTER_UPDATE_DESCRIPTOR, [desc, 0, 0, 0, 0, 0, 0, 0])?;
-        rd_f32(c, this.wrapping_add(EMITTER_RATE))
+        None
     } else {
         c.f[12] = frame_time.0;
         call_full(c, EMITTER_ADVANCE_DESC_TIME, [desc, 0, 0, 0, 0, 0, 0, 0])?;
@@ -323,28 +336,23 @@ pub fn emitter_update(c: &mut Cpu, this: u32, dt: FpuF32) -> R<()> {
         let clock = rd32(c, gp.wrapping_add(GP_CLOCK));
         let hz = rd32(c, clock.wrapping_add(CLOCK_TIMER_HZ)) as i32;
         let inv = FpuF32::ONE.div(FpuF32::from_i32(hz));
-        let current = rd_f32(c, this.wrapping_add(EMITTER_LIFE));
-        let remaining = current - inv;
-        let negative = remaining.lt(FpuF32::ZERO);
-        wr_f32(c, this.wrapping_add(EMITTER_LIFE), remaining);
-        if negative {
-            wr_f32(c, this.wrapping_add(EMITTER_LIFE), FpuF32::ZERO);
-        }
-        rd_f32(c, this.wrapping_add(EMITTER_RATE))
+        let remaining = life - inv;
+        Some(if remaining.lt(FpuF32::ZERO) {
+            FpuF32::ZERO
+        } else {
+            remaining
+        })
     };
 
-    let progress = rd_f32(c, this.wrapping_add(EMITTER_PROGRESS));
-    let delta = rate * dt;
-    let next = progress + delta;
-    let converted = next.to_i32();
-    let limit = rd32(c, this.wrapping_add(EMITTER_LIMIT)) as i32;
-    let running = converted < limit;
-    if running {
-        wr_f32(c, this.wrapping_add(EMITTER_PROGRESS), next);
-    } else {
-        c.sw(this.wrapping_add(EMITTER_PROGRESS), 0);
-    }
-    c.sw(this.wrapping_add(EMITTER_STARTED), 1);
+    let next = progress + rate * dt;
+    let running = next.to_i32() < limit;
+    with_static_emitter(c, this, |s| {
+        if let Some(life) = new_life {
+            s.duration = field(life);
+        }
+        s.current_flip_texture = if running { field(next) } else { 0.0 };
+        s.initialized = 1;
+    });
     Ok(())
 }
 
@@ -357,12 +365,16 @@ pub fn emitter_render_at(c: &mut Cpu, this_full: u64, box_full: u64, center_full
     let desc = this_full as u32;
     let bbox = box_full as u32;
     let center = center_full as u32;
-    let q0 = c.bus.read128(bbox);
-    c.bus.write128(desc.wrapping_add(0x160), q0);
-    let q1 = c.bus.read128(bbox.wrapping_add(0x10));
-    c.bus.write128(desc.wrapping_add(0x170), q1);
-    let q2 = c.bus.read128(center);
-    c.bus.write128(desc.wrapping_add(0xc0), q2);
+    // The bound box is guest (`ComputeDescBounds` and the cull read it raw); the centre is the
+    // typed `x0`.
+    let [q0, q1] = c.peek_span(bbox, 0x20, |c| {
+        [c.bus.read128(bbox), c.bus.read128(bbox.wrapping_add(0x10))]
+    });
+    c.bus.write128(desc.wrapping_add(EMITTER_CULL_A), q0);
+    c.bus.write128(desc.wrapping_add(EMITTER_CULL_B), q1);
+    let q2 = c.peek_span(center, 0x10, |c| c.bus.read128(center));
+    let x0 = [0, 32, 64, 96].map(|sh| f32::from_bits((q2 >> sh) as u32));
+    with_particle_emitter(c, desc.wrapping_add(EMITTER_DESC), |p| p.x0 = x0);
     call_full(c, EMITTER_RENDER, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     Ok(())
 }
@@ -391,56 +403,39 @@ pub fn dynamic_emitter_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
 
 // --- Emitter_UpdateDescriptor (0x36D428). -----------------------------------------------------
 
-fn descriptor_emission_due(c: &mut Cpu, d: u32) -> bool {
-    let count = FpuF32::from_i32(rd32(c, d.wrapping_add(ED_COUNT)) as i32);
-    let interval = FpuF32(rd32(c, d.wrapping_add(ED_INTERVAL)));
-    let time = FpuF32(rd32(c, d.wrapping_add(ED_TIME)));
-    let due_by = count * interval;
-    due_by.lt(time)
+/// Whether `count * interval < time`.
+fn descriptor_emission_due(p: &ParticleEmitter) -> bool {
+    (FpuF32::from_i32(p.num_particles) * fpu(p.time_step)).lt(fpu(p.end_time))
 }
 
 /// `void Emitter_UpdateDescriptor(EmitterDesc* d, float dt)` (0x0036_d428): advance the
-/// descriptor's clock with `Emitter_AdvanceDescTime`, then while `count * interval < time` store
-/// the time minus one interval, add the position step through VU0 and re-roll the nine random
-/// seeds with `Vu0_RandNext`.
-pub fn emitter_update_descriptor(c: &mut Cpu, d_full: u64, dt: FpuF32) -> R<()> {
+/// descriptor's clock with `Emitter_AdvanceDescTime`, then while `count * interval < time` take
+/// one interval off the time, add the position step and re-roll the nine random seeds.
+pub fn update_descriptor(c: &mut Cpu, d: u32, dt: f32) -> R<()> {
+    update_descriptor_lane(c, u64::from(d), dt)
+}
+
+/// [`update_descriptor`] for the register-level entry, which passes the whole 64-bit `a0` lane on.
+fn update_descriptor_lane(c: &mut Cpu, d_full: u64, dt: f32) -> R<()> {
     let d = d_full as u32;
-    c.f[12] = dt.0;
+    c.f[12] = dt.to_bits();
     call_full(c, EMITTER_ADVANCE_DESC_TIME, [d_full, 0, 0, 0, 0, 0, 0, 0])?;
-    if !descriptor_emission_due(c, d) {
-        return Ok(());
-    }
-
-    let time = FpuF32(rd32(c, d.wrapping_add(ED_TIME)));
-    let interval = FpuF32(rd32(c, d.wrapping_add(ED_INTERVAL)));
-    let mut next_time = time - interval;
-    loop {
-        wr_f32(c, d.wrapping_add(ED_TIME), next_time);
-
-        let pos = rd_vec(c, d.wrapping_add(ED_POS));
-        let step = rd_vec(c, d.wrapping_add(ED_POS_STEP));
-        let sum = vadd(pos, step);
-        vu0_scratch::set_vf(c, 3, 0b1111, as_vec4(pos));
-        vu0_scratch::set_vf(c, 4, 0b1111, as_vec4(step));
-        vu0_scratch::set_vf(c, 5, 0b1111, as_vec4(sum));
-        wr_vec(c, d.wrapping_add(ED_POS), sum);
-
-        for off in ED_RANDOM_FIELDS {
-            let ptr = sx(d.wrapping_add(off));
-            call_full(c, VU0_RAND_NEXT, [ptr, 0, 0, 0, 0, 0, 0, 0])?;
+    with_particle_emitter(c, d, |p| {
+        while descriptor_emission_due(p) {
+            p.end_time = field(fpu(p.end_time) - fpu(p.time_step));
+            p.x0 = quad_field(vadd(vu_quad(p.x0), vu_quad(p.xi)));
+            for k in 0..ParticleEmitter::SEEDS.len() {
+                let seed = p.seed_mut(k);
+                *seed = vu0_rand_next(FpuF32(*seed)).0;
+            }
         }
-
-        if !descriptor_emission_due(c, d) {
-            break;
-        }
-        let time = FpuF32(rd32(c, d.wrapping_add(ED_TIME)));
-        let interval = FpuF32(rd32(c, d.wrapping_add(ED_INTERVAL)));
-        next_time = time - interval;
-        if event_due(c) {
-            deliver_event_here(c, ED_EVENT_HEAD);
-        }
-    }
+    });
     Ok(())
+}
+
+/// The register-level entry of [`update_descriptor`].
+pub fn emitter_update_descriptor(c: &mut Cpu, d_full: u64, dt: FpuF32) -> R<()> {
+    update_descriptor_lane(c, d_full, field(dt))
 }
 
 // --- DeferredDelete_AdvanceFrame (0x36A1E8). ---------------------------------------------------
@@ -542,7 +537,7 @@ pub fn emitter_build_descriptor(
             [desc_full, 0, 0, 0, 0, 0, 0, 0],
         )?;
 
-        // Start time, or random seeds for a negative time.
+        // Start time (the first seed word), or random seeds for a negative time.
         if time.lt(FpuF32::ZERO) {
             call_full(
                 c,
@@ -550,7 +545,7 @@ pub fn emitter_build_descriptor(
                 [desc_full, 0, 0, 0, 0, 0, 0, 0],
             )?;
         } else {
-            wr_f32(c, desc.wrapping_add(BD_START_TIME), time);
+            with_particle_emitter(c, desc, |p| p.seed_x[0] = time.0);
         }
 
         call_full(
@@ -559,95 +554,37 @@ pub fn emitter_build_descriptor(
             [desc_full, 0, 0, 0, 0, 0, 0, 0],
         )?;
 
-        // Spawn position (w = 1) through the matrix -> desc+0xb0.
-        let pos_in = [
-            VuF32(rd32(c, p.wrapping_add(BD_POS))),
-            VuF32(rd32(c, p.wrapping_add(BD_POS + 4))),
-            VuF32(rd32(c, p.wrapping_add(BD_POS + 8))),
-            VuF32::ONE,
-        ];
+        // The spawn position (w = 1), the two spread axes and the four velocity vectors (w = 0)
+        // through the matrix; the velocities divided by the lifetime.
         let mat = rd_mat(c, m);
-        let (pos_out, _) = mat_vec(&mat, pos_in);
-        wr_vec(c, desc.wrapping_add(BD_OUT_POS), pos_out);
-
-        // Spread axis 1 (w = 0) -> desc+0xc0.
-        let axis1_in = [
-            VuF32(rd32(c, p.wrapping_add(BD_AXIS1))),
-            VuF32(rd32(c, p.wrapping_add(BD_AXIS1 + 4))),
-            VuF32(rd32(c, p.wrapping_add(BD_AXIS1 + 8))),
-            VuF32::ZERO,
-        ];
-        let mat = rd_mat(c, m);
-        let (axis1_out, _) = mat_vec(&mat, axis1_in);
-        wr_vec(c, desc.wrapping_add(BD_OUT_AXIS1), axis1_out);
-
-        // Spread axis 2 (w = 0) -> desc+0xd0.
-        let axis2_in = [
-            VuF32(rd32(c, p.wrapping_add(BD_AXIS2))),
-            VuF32(rd32(c, p.wrapping_add(BD_AXIS2 + 4))),
-            VuF32(rd32(c, p.wrapping_add(BD_AXIS2 + 8))),
-            VuF32::ZERO,
-        ];
-        let mat = rd_mat(c, m);
-        let (axis2_out, _) = mat_vec(&mat, axis2_in);
-        wr_vec(c, desc.wrapping_add(BD_OUT_AXIS2), axis2_out);
-
+        let vec3 = |c: &mut Cpu, at: u32, w: VuF32| -> V4 {
+            [
+                VuF32(rd32(c, p.wrapping_add(at))),
+                VuF32(rd32(c, p.wrapping_add(at + 4))),
+                VuF32(rd32(c, p.wrapping_add(at + 8))),
+                w,
+            ]
+        };
+        let pos = mat_vec(&mat, vec3(c, BD_POS, VuF32::ONE));
+        let axis1 = mat_vec(&mat, vec3(c, BD_AXIS1, VuF32::ZERO));
+        let axis2 = mat_vec(&mat, vec3(c, BD_AXIS2, VuF32::ZERO));
         // position -= 1.5 * (axis1 + axis2).
-        let axis1 = rd_vec(c, desc.wrapping_add(BD_OUT_AXIS1));
-        let axis2 = rd_vec(c, desc.wrapping_add(BD_OUT_AXIS2));
-        let spread = vadd(axis1, axis2);
-        let scaled = vscale(spread, VuF32(ONE_AND_HALF_BITS));
-        let position = rd_vec(c, desc.wrapping_add(BD_OUT_POS));
-        let centered = vsub(position, scaled);
-        wr_vec(c, desc.wrapping_add(BD_OUT_POS), centered);
-
-        // Four velocity vectors / lifetime -> desc+0x70..+0xa0.
-        let vel_src = [BD_VEL1, BD_VEL2, BD_VEL3, BD_VEL4];
-        let vel_dst = [BD_OUT_VEL1, BD_OUT_VEL2, BD_OUT_VEL3, BD_OUT_VEL4];
-        let mut last_input = [VuF32::ZERO; 4];
-        let mut last_xformed = [VuF32::ZERO; 4];
-        let mut last_acc = [VuF32::ZERO; 4];
-        let mut last_mat = [[VuF32::ZERO; 4]; 4];
-        for i in 0..4usize {
-            let src = vel_src[i];
-            let dst = vel_dst[i];
-            let input = [
-                VuF32(rd32(c, p.wrapping_add(src))),
-                VuF32(rd32(c, p.wrapping_add(src + 4))),
-                VuF32(rd32(c, p.wrapping_add(src + 8))),
-                VuF32::ZERO,
-            ];
-            let mat = rd_mat(c, m);
-            let (xformed, acc) = mat_vec(&mat, input);
-            let lifetime = VuF32(rd32(c, p.wrapping_add(BD_LIFETIME)));
-            let q = VuF32::div(VuF32::ONE, lifetime);
-            let scaled = vscale(xformed, q);
-            wr_vec(c, desc.wrapping_add(dst), scaled);
-            if i == 3 {
-                last_input = input;
-                last_xformed = xformed;
-                last_acc = acc;
-                last_mat = mat;
-            }
-        }
-
-        // Final VU0 leftovers that survive the later callees.
-        vu0_scratch::set_vf(c, 6, 0b1111, as_vec4(last_mat[2]));
-        vu0_scratch::set_vf(c, 7, 0b1111, as_vec4(last_mat[3]));
-        vu0_scratch::set_vf(c, 8, 0b1111, as_vec4(last_input));
-        vu0_scratch::set_vf(c, 12, 0b1111, as_vec4(last_xformed));
-        vu0_scratch::set_acc(c, 0b1111, as_vec4(last_acc));
-
+        let centered = vsub(pos, vscale(vadd(axis1, axis2), VuF32(ONE_AND_HALF_BITS)));
+        let lifetime = VuF32(rd32(c, p.wrapping_add(BD_LIFETIME)));
+        let q = VuF32::div(VuF32::ONE, lifetime);
+        let [v1, v2, v3, v4] = [BD_VEL1, BD_VEL2, BD_VEL3, BD_VEL4]
+            .map(|src| vscale(mat_vec(&mat, vec3(c, src, VuF32::ZERO)), q));
         // v1 -= 1.5 * (v2 + v3 + v4).
-        let v2 = rd_vec(c, desc.wrapping_add(BD_OUT_VEL2));
-        let v3 = rd_vec(c, desc.wrapping_add(BD_OUT_VEL3));
-        let v23 = vadd(v2, v3);
-        let v4 = rd_vec(c, desc.wrapping_add(BD_OUT_VEL4));
-        let v234 = vadd(v23, v4);
-        let scaled = vscale(v234, VuF32(ONE_AND_HALF_BITS));
-        let v1 = rd_vec(c, desc.wrapping_add(BD_OUT_VEL1));
-        let v1_out = vsub(v1, scaled);
-        wr_vec(c, desc.wrapping_add(BD_OUT_VEL1), v1_out);
+        let v1 = vsub(v1, vscale(vadd(vadd(v2, v3), v4), VuF32(ONE_AND_HALF_BITS)));
+        with_particle_emitter(c, desc, |d| {
+            d.x0 = quad_field(centered);
+            d.xr0 = quad_field(axis1);
+            d.xr1 = quad_field(axis2);
+            d.v0 = quad_field(v1);
+            d.vr0 = quad_field(v2);
+            d.vr1 = quad_field(v3);
+            d.vr2 = quad_field(v4);
+        });
 
         // The four colours (w first in the block) * 128 on the caller's frame, for
         // SetDescVelocityCurve.
@@ -773,10 +710,20 @@ pub fn emitter_render(c: &mut Cpu, this_full: u64) -> R<()> {
                 0,
             ],
         )?;
-        if culled == 1 || rd32(c, e.wrapping_add(EMITTER_STARTED)) == 0 {
+        if culled == 1 {
             return Ok(());
         }
-        let kind = rd32(c, e.wrapping_add(EMITTER_KIND));
+        let (started, kind, progress, base_tex) = read_static_emitter(c, e, |s| {
+            (
+                s.initialized,
+                s.blend_mode,
+                fpu(s.current_flip_texture),
+                s.texture_id as u32,
+            )
+        });
+        if started == 0 {
+            return Ok(());
+        }
         let layer = rd32(c, EMITTER_LAYERS.wrapping_add(kind << 2));
         // Push: `top[1] = top[0]; top++`.
         let top = rd32(c, ctx.wrapping_add(GFX_TOP));
@@ -795,8 +742,8 @@ pub fn emitter_render(c: &mut Cpu, this_full: u64) -> R<()> {
         flags_a = (flags_a & 0xfff0_0fff) | 0x1_4000;
         flags_a = (flags_a & !0x7c) | ((layer << 2) & 0x7c);
         wr32(c, state.wrapping_add(RS_FLAGS_A), flags_a);
-        let frame = FpuF32(rd32(c, e.wrapping_add(EMITTER_PROGRESS))).to_i32() as u32;
-        let slot = rd32(c, e.wrapping_add(EMITTER_BASE_TEX)).wrapping_add(frame);
+        let frame = progress.to_i32() as u32;
+        let slot = base_tex.wrapping_add(frame);
         let tex = rd32(c, ctx.wrapping_add(slot << 2).wrapping_add(GFX_TEX_IDS));
         c.sh(state.wrapping_add(RS_TEX), tex as u64);
         // Draw the descriptor, then pop.
@@ -1328,8 +1275,8 @@ mod tests {
 
     // --- Emitter_UpdateDescriptor. ------------------------------------------------------------
     // Branches: emission due false (loop skipped), due once and due several times (each loop
-    // iteration stores time, adds the position step, re-rolls nine seeds through the real
-    // Vu0_RandNext and re-checks); the real AdvanceDescTime advances time first.
+    // iteration stores time, adds the position step, re-rolls nine seeds (the old side through the
+    // real Vu0_RandNext, dropped from the compared calls) and re-checks); the real AdvanceDescTime advances time first.
 
     pair_void!(
         old_emitter_update_descriptor,
@@ -1340,7 +1287,7 @@ mod tests {
 
     #[test]
     fn emitter_update_descriptor_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_emitter_update_descriptor,
             new_emitter_update_descriptor,
             240,
@@ -1367,7 +1314,18 @@ mod tests {
                 c.f[12] = fbits((r.next_u32() % 4) as f32 * 0.0625);
                 c.f[13] = r.edge_f32();
             },
+            rand_map,
+            &[],
         );
+    }
+
+    /// The typed side rolls the seeds itself (`vu0_rand_next`): the old body's nine
+    /// `Vu0_RandNext` calls ran for real (the RAM is compared) and are not compared as calls.
+    fn rand_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            VU0_RAND_NEXT => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
     }
 
     // --- DeferredDelete_AdvanceFrame. ---------------------------------------------------------

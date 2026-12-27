@@ -30,6 +30,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::ParticleEmitter;
 use ssx3_game_base::race::rider_handler::{read_cheat_fx, with_cheat_fx};
 
 type R<T> = Result<T, Unwound>;
@@ -393,9 +394,10 @@ pub fn rider_base_get_cheat_code_events(c: &mut Cpu, this: u32) -> u32 {
 
 // --- Small leaves. -----------------------------------------------------------------------------
 
-/// `void* BoardSparkEmitter_ctor(BoardSparkEmitter* e)` (0x002f7a68): the constructor returns
-/// its whole argument.
-pub fn board_spark_emitter_ctor(this_full: u64) -> u64 {
+/// `void* BoardSparkEmitter_ctor(BoardSparkEmitter* e)` (0x002f7a68): the constructor adopts the
+/// `tParticleEmitter` at `e` (its base, at offset 0) and returns its whole argument.
+pub fn board_spark_emitter_ctor(c: &mut Cpu, this_full: u64) -> u64 {
+    c.object::<ParticleEmitter>(this_full as u32);
     this_full
 }
 
@@ -597,7 +599,7 @@ fn a_rider_base_get_cheat_code_events(c: &mut Cpu) {
 
 fn a_board_spark_emitter_ctor(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let v = board_spark_emitter_ctor(arg64(c, 0));
+    let v = board_spark_emitter_ctor(c, arg64(c, 0));
     c.g[V0][0] = v;
     c.g[RA][0] = ra;
     c.pc = ra as u32;
@@ -858,6 +860,8 @@ mod tests {
     const CHEAT: u32 = BASE + 0x6000;
     const HANDLE: u32 = BASE + 0x6100;
     const DTOR_THIS: u32 = BASE + 0x1_0000;
+    /// The emitter the spark constructor adopts: 0x150 bytes of its own, nothing else.
+    const EMITTER_THIS: u32 = BASE + 0x2_0000;
 
     const ENTRY_CONTRIBUTION: u32 = 0x002f_5d30;
     const ENTRY_DISTANCE: u32 = 0x002f_6168;
@@ -1436,7 +1440,8 @@ mod tests {
             48,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_EMITTER_CTOR);
-                c.g[A0][0] = full64(&mut r);
+                fill(c, &mut r, EMITTER_THIS, 0x150 / 4);
+                c.g[A0][0] = ptr_hi(EMITTER_THIS, high_bits(&mut r, seed));
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);

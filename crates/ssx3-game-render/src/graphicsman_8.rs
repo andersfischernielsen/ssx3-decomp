@@ -36,6 +36,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::with_particle_emitter;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -88,11 +89,11 @@ const VIEW_WIDTH_SLOT: u32 = 0x50; // slot 10: `{ i16 delta; i16; u32 fn }`
 const GM_LINE_STRIP_SLOT: u32 = 0x248; // slot 73: `RenderLineStrip`
 
 /// `Emitter` / `EmitterDesc` descriptor fields.
+#[cfg(test)]
 const EMITTER_ACCEL_SCALE: u32 = 0x0c;
+#[cfg(test)]
 const EMITTER_RATE: u32 = 0x4c;
-const EMITTER_COEFF_B0: u32 = 0xb0;
-const EMITTER_COEFF_C0: u32 = 0xc0;
-const EMITTER_COEFF_D0: u32 = 0xd0;
+#[cfg(test)]
 const EMITTER_ACCEL: u32 = 0xe0;
 
 /// Spline vertex layout: `st[3]` at +0, padding at +0xc, `rgba[4]` at +0x10, `pos` at +0x20.
@@ -113,15 +114,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-#[inline]
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q = (v[0].0 as u128)
-        | ((v[1].0 as u128) << 32)
-        | ((v[2].0 as u128) << 64)
-        | ((v[3].0 as u128) << 96);
-    c.bus.write128(a, q);
 }
 
 #[inline]
@@ -384,19 +376,40 @@ pub fn ps2_graphics_man_emit_bloom_composite(
 
 /// `void Emitter_SetDescLinearPath(Emitter* self, Vec4* a, Vec4* b)` (0x36ce80): store
 /// `2a - b` at `+0xb0`, `b - a` at `+0xc0` (both inputs re-read after the `+0xb0` store) and the
-/// constant quad at `D_004FF120` at `+0xd0`.
+/// constant quad at `D_004FF120` at `+0xd0`. The adapter reads the inputs through `peek_span`
+/// and, where `a`/`b` is the `+0xb0` quad itself, hands the core the re-read values.
 pub fn emitter_set_desc_linear_path(c: &mut Cpu, this: u32, a: u32, b: u32) {
-    let two = VuF32(0x4000_0000);
-    let va = rdq(c, a);
-    let vb = rdq(c, b);
-    let coeff_b0 = vsub(vmul(va, two), vb);
-    wrq(c, this.wrapping_add(EMITTER_COEFF_B0), coeff_b0);
-    let vb2 = rdq(c, b);
-    let va2 = rdq(c, a);
-    let coeff_c0 = vsub(vb2, va2);
-    wrq(c, this.wrapping_add(EMITTER_COEFF_C0), coeff_c0);
+    let va = c.peek_span(a, 16, |c| rdq(c, a));
+    let vb = c.peek_span(b, 16, |c| rdq(c, b));
+    let coeff_b0 = vsub(vmul(va, VuF32(0x4000_0000)), vb);
+    // The re-read after the `+0xb0` store sees the new value where an input is that quad.
+    let b0_quad = this.wrapping_add(0xb0) & !15;
+    let va2 = if a & !15 == b0_quad { coeff_b0 } else { va };
+    let vb2 = if b & !15 == b0_quad { coeff_b0 } else { vb };
+    linear_path_with(c, this, va, vb, va2, vb2);
+}
+
+/// Value core of `Emitter_SetDescLinearPath` on the `ParticleEmitter` at `d`: `x0 = 2a - b`,
+/// `xr0 = b - a`, `xr1` = the constant quad.
+pub fn linear_path(c: &mut Cpu, d: u32, a: [f32; 4], b: [f32; 4]) {
+    let (a, b) = (f32_to_v4(a), f32_to_v4(b));
+    linear_path_with(c, d, a, b, a, b);
+}
+
+fn linear_path_with(c: &mut Cpu, d: u32, a: V4, b: V4, a2: V4, b2: V4) {
+    let x0 = vsub(vmul(a, VuF32(0x4000_0000)), b);
+    let xr0 = vsub(b2, a2);
     let q = c.bus.read128(ZERO_ACCEL);
-    c.bus.write128(this.wrapping_add(EMITTER_COEFF_D0), q);
+    with_particle_emitter(c, d, |e| {
+        e.x0 = v4_to_f32(x0);
+        e.xr0 = v4_to_f32(xr0);
+        e.xr1 = [
+            f32::from_bits(q as u32),
+            f32::from_bits((q >> 32) as u32),
+            f32::from_bits((q >> 64) as u32),
+            f32::from_bits((q >> 96) as u32),
+        ];
+    });
 }
 
 // --- Emitter_SetDescAccelScaled (0x0036cfa8). --------------------------------------------------
@@ -405,14 +418,29 @@ pub fn emitter_set_desc_linear_path(c: &mut Cpu, this: u32, a: u32, b: u32) {
 /// `(v * self.+0xC) / (s * self.+0x4C)` at `+0xe0` through the old VU0 `mul`/`vdiv`/`mulq`
 /// sequence.
 pub fn emitter_set_desc_accel_scaled(c: &mut Cpu, this: u32, v: u32, s: FpuF32) {
-    let factor = VuF32(c.bus.read32(this.wrapping_add(EMITTER_ACCEL_SCALE)));
-    let vv = rdq(c, v);
-    let scaled = vmul(vv, factor);
-    let rate = FpuF32(c.bus.read32(this.wrapping_add(EMITTER_RATE)));
-    let denom = s * rate;
-    let q = VuF32::div(VuF32::ONE, VuF32(denom.0));
-    let out = vmul(scaled, q);
-    wrq(c, this.wrapping_add(EMITTER_ACCEL), out);
+    let vv = c.peek_span(v, 16, |c| rdq(c, v));
+    accel_scaled(c, this, v4_to_f32(vv), f32::from_bits(s.0));
+}
+
+/// Value core of `Emitter_SetDescAccelScaled` on the `ParticleEmitter` at `d`:
+/// `xi = (v * time_step) / (s * damp)`.
+pub fn accel_scaled(c: &mut Cpu, d: u32, v: [f32; 4], s: f32) {
+    let vv = f32_to_v4(v);
+    let s = FpuF32(s.to_bits());
+    with_particle_emitter(c, d, |e| {
+        let scaled = vmul(vv, VuF32(e.time_step.to_bits()));
+        let denom = s * FpuF32(e.damp.to_bits());
+        let q = VuF32::div(VuF32::ONE, VuF32(denom.0));
+        e.xi = v4_to_f32(vmul(scaled, q));
+    });
+}
+
+fn f32_to_v4(v: [f32; 4]) -> V4 {
+    v.map(|x| VuF32(x.to_bits()))
+}
+
+fn v4_to_f32(v: V4) -> [f32; 4] {
+    v.map(|x| f32::from_bits(x.0))
 }
 
 // --- cGraphicsMan_RenderSpline (0x0036a048). ---------------------------------------------------

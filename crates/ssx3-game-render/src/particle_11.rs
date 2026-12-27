@@ -25,11 +25,13 @@
 
 use crate::abi::{arg, arg64, farg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{
+    PARTICLE_IN_DYNAMIC, read_dyn_emitter, read_particle_emitter, with_dyn_emitter,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,29 +78,9 @@ const GM_RENDERER: u32 = 0x10d8;
 const RENDERER_UPLOAD_DELTA: u32 = 0x178;
 const RENDERER_UPLOAD_FN: u32 = 0x17c;
 
-/// `DynamicEmitter` / emitter descriptor fields.
-const EMITTER_START: u32 = 0x0;
-const EMITTER_RATE_A: u32 = 0x4;
-const EMITTER_RATE_B: u32 = 0x8;
-const EMITTER_BURST: u32 = 0xc;
-const EMITTER_BURST_DELAY: u32 = 0x10;
-const EMITTER_BURST_SPACING: u32 = 0x14;
-const EMITTER_SYSTEM: u32 = 0x20;
-const EMITTER_ACTIVE: u32 = 0x170;
-const EMITTER_COUNT: u32 = 0x178;
-const EMITTER_LIVE: u32 = 0x17c;
-const EMITTER_PARAMS: u32 = 0x180;
-const EMITTER_PARTICLES: u32 = 0x1a0;
-const EMITTER_STATES: u32 = 0x1a4;
-const EMITTER_BOUNDS: u32 = 0x1b0;
-const EMITTER_LAYERED: u32 = 0x1e0;
-const EMITTER_GS_STATE: u32 = 0x1e4;
-const EMITTER_VTABLE: u32 = 0x1f8;
-const EMITTER_SAVE_RATE: u32 = 0x28;
-const EMITTER_SAVE_COUNT_A: u32 = 0x170;
-const EMITTER_SAVE_COUNT_B: u32 = 0x174;
-const EMITTER_SAVE_STATE: u32 = 0x17c;
-
+/// `DynamicEmitter` words the old bodies reach by address (the typed fields are in
+/// `ssx3_game_base::emitter`).
+// The emitter definition record (`def`) the setup reads.
 const DEF_PER_EMIT: u32 = 0x0;
 const DEF_KIND: u32 = 0x4;
 const DEF_START: u32 = 0x8;
@@ -111,15 +93,30 @@ const DEF_RATE_A: u32 = 0xc4;
 const DEF_RATE_B: u32 = 0xc8;
 const DEF_BURST: u32 = 0xd0;
 const DEF_BURST_SPACING: u32 = 0xd4;
-
-/// The zero bounds quadword (`D_004FF120`), its use in `DynamicEmitter_Setup` and
-/// `DynamicEmitter_ResetParticles`; the descriptor template (`D_004FF1A0`) and GS template
-/// (`D_00501420`).
+const EMITTER_SYSTEM: u32 = 0x20;
+const EMITTER_PARAMS: u32 = 0x180;
+const EMITTER_VTABLE: u32 = 0x1f8;
+#[cfg(test)]
+const EMITTER_COUNT: u32 = 0x178;
+#[cfg(test)]
+const EMITTER_LIVE: u32 = 0x17c;
+#[cfg(test)]
+const EMITTER_PARTICLES: u32 = 0x1a0;
+#[cfg(test)]
+const EMITTER_STATES: u32 = 0x1a4;
+#[cfg(test)]
+const EMITTER_LAYERED: u32 = 0x1e0;
+#[cfg(test)]
+const EMITTER_SAVE_RATE: u32 = 0x28;
+#[cfg(test)]
+const EMITTER_SAVE_COUNT_A: u32 = 0x170;
+#[cfg(test)]
+const EMITTER_SAVE_COUNT_B: u32 = 0x174;
+#[cfg(test)]
+const EMITTER_SAVE_STATE: u32 = 0x17c;
 const ZERO_BOUNDS: u32 = 0x004f_f120;
 const DESCRIPTOR_TEMPLATE: u32 = 0x004f_f1a0;
 const GS_TEMPLATE: u32 = 0x0050_1420;
-
-const EMITTER_RESET_HEAD: u32 = 0x0037_0d80;
 
 /// Emitter vtable reset slots called when the particle count changes.
 const VTABLE_RESET_SLOTS: [u32; 3] = [0x8, 0x28, 0x10];
@@ -349,44 +346,41 @@ fn dynamic_emitter_ceil(frames: FpuF32) -> FpuF32 {
 /// mark the emitter active and install the GS state template.
 pub fn dynamic_emitter_setup(c: &mut Cpu, this: u32, def: u32, time: FpuF32) -> R<u64> {
     with_frame(c, 0x70, |c, frame| -> R<u64> {
-        let burst = c.lw(def.wrapping_add(DEF_BURST));
-        c.sw(this.wrapping_add(EMITTER_BURST), burst);
-        let spacing = c.lw(def.wrapping_add(DEF_BURST_SPACING));
-        c.sw(this.wrapping_add(EMITTER_BURST_SPACING), spacing);
-        if (burst as i64) < 2 {
-            c.sw(this.wrapping_add(EMITTER_BURST_DELAY), 0);
-        } else {
-            let burst_f = FpuF32::from_i32(burst as i32);
+        let burst = c.lw(def.wrapping_add(DEF_BURST)) as u32 as i32;
+        let spacing = c.lw(def.wrapping_add(DEF_BURST_SPACING)) as u32;
+        with_dyn_emitter(c, this, |d| {
+            d.num_flip_textures = burst;
+            d.flip_texture_rate = f32::from_bits(spacing);
+            if burst < 2 {
+                d.current_flip_texture = 0.0;
+            }
+        });
+        if burst >= 2 {
+            let burst_f = FpuF32::from_i32(burst);
             let _ = call_full(c, RAND_NEXT_MAIN, [0; 8])?;
             let bits = ((c.g[V0][0] as u32) & 0x007f_ffff) | 0x3f80_0000;
             let r = FpuF32(bits);
             let unit = r - FpuF32::ONE;
             let delay = burst_f * unit;
-            c.sw(this.wrapping_add(EMITTER_BURST_DELAY), delay.0 as u64);
+            with_dyn_emitter(c, this, |d| {
+                d.current_flip_texture = f32::from_bits(delay.0)
+            });
         }
-        let rate_a = c.lw(def.wrapping_add(DEF_RATE_A));
-        c.sw(this.wrapping_add(EMITTER_RATE_A), rate_a);
-        let rate_b = c.lw(def.wrapping_add(DEF_RATE_B));
-        c.sw(this.wrapping_add(EMITTER_RATE_B), rate_b);
+        let rate_a = c.lw(def.wrapping_add(DEF_RATE_A)) as u32;
+        let rate_b = c.lw(def.wrapping_add(DEF_RATE_B)) as u32;
         let start = FpuF32(c.lw(def.wrapping_add(DEF_START)) as u32);
+        let half = FpuF32(0x3f00_0000);
+        let fade_in = FpuF32(c.lw(def.wrapping_add(DEF_FADE_IN)) as u32);
+        let fade = FpuF32(c.lw(def.wrapping_add(DEF_FADE)) as u32);
+        let half_fade = fade * half;
         let time_val = if start.lt(FpuF32::ZERO) {
             start
         } else {
-            let fade_in = FpuF32(c.lw(def.wrapping_add(DEF_FADE_IN)) as u32);
-            let fade = FpuF32(c.lw(def.wrapping_add(DEF_FADE)) as u32);
-            let half = FpuF32(0x3f00_0000);
-            let half_fade = fade * half;
             (start + fade_in) + half_fade
         };
-        c.sw(this.wrapping_add(EMITTER_START), time_val.0 as u64);
-        let start_span = FpuF32(c.lw(def.wrapping_add(DEF_START)) as u32);
-        let span = if FpuF32::ZERO.le(start_span) {
-            start_span
+        let span = if FpuF32::ZERO.le(start) {
+            start
         } else {
-            let fade = FpuF32(c.lw(def.wrapping_add(DEF_FADE)) as u32);
-            let half = FpuF32(0x3f00_0000);
-            let fade_in = FpuF32(c.lw(def.wrapping_add(DEF_FADE_IN)) as u32);
-            let half_fade = fade * half;
             fade_in + half_fade
         };
         let rate = ssx3_game_base::tick::rate(c);
@@ -396,34 +390,28 @@ pub fn dynamic_emitter_setup(c: &mut Cpu, this: u32, def: u32, time: FpuF32) -> 
             (rate as f32).to_bits()
         };
         let frames = span * FpuF32(ticks_per_second);
-        let count = dynamic_emitter_ceil(frames);
-        let n = count.to_i32() as u32;
-        let mut changed = false;
-        let old_count = rd32(c, this.wrapping_add(EMITTER_COUNT));
-        if old_count != n {
-            let count2 = dynamic_emitter_ceil(frames);
-            let n2 = count2.to_i32() as u32;
-            c.sw(this.wrapping_add(EMITTER_COUNT), n2 as u64);
-            changed = true;
-        }
-
-        for off in [0u32, 0x10, 0x20] {
-            let q = c.bus.read128(ZERO_BOUNDS);
-            c.bus
-                .write128(this.wrapping_add(EMITTER_BOUNDS).wrapping_add(off), q);
-        }
-        let descriptor_count = rd32(c, this.wrapping_add(EMITTER_COUNT));
-        let start_life = FpuF32(c.lw(def.wrapping_add(DEF_START)) as u32);
-        let life = if FpuF32::ZERO.le(start_life) {
-            start_life
-        } else {
-            let fade = FpuF32(c.lw(def.wrapping_add(DEF_FADE)) as u32);
-            let half = FpuF32(0x3f00_0000);
-            let fade_in = FpuF32(c.lw(def.wrapping_add(DEF_FADE_IN)) as u32);
-            let half_fade = fade * half;
-            fade_in + half_fade
-        };
-        c.f[12] = life.0;
+        let n = dynamic_emitter_ceil(frames).to_i32();
+        let zero = c.bus.read128(ZERO_BOUNDS);
+        let zero = [
+            f32::from_bits(zero as u32),
+            f32::from_bits((zero >> 32) as u32),
+            f32::from_bits((zero >> 64) as u32),
+            f32::from_bits((zero >> 96) as u32),
+        ];
+        let (changed, descriptor_count) = with_dyn_emitter(c, this, |d| {
+            d.texture_id = rate_a as i32;
+            d.blend_mode = rate_b;
+            d.duration = f32::from_bits(time_val.0);
+            let changed = d.num_sub_emitters != n;
+            if changed {
+                d.num_sub_emitters = n;
+            }
+            d.curr_position = zero;
+            d.curr_velocity = zero;
+            d.curr_colour = zero;
+            (changed, d.num_sub_emitters as u32)
+        });
+        c.f[12] = span.0;
 
         let per_emit = rd32(c, def.wrapping_add(DEF_PER_EMIT));
         let total_word = crate::abi::mult(c, per_emit, descriptor_count);
@@ -465,23 +453,24 @@ pub fn dynamic_emitter_setup(c: &mut Cpu, this: u32, def: u32, time: FpuF32) -> 
             }
         }
 
-        c.sw(this.wrapping_add(EMITTER_ACTIVE), 1);
-        let lo0 = rd32(c, GS_TEMPLATE);
-        let lo1 = rd32(c, GS_TEMPLATE + 4);
-        let hi0 = rd32(c, GS_TEMPLATE + 8);
-        let hi1 = rd32(c, GS_TEMPLATE + 0xc);
-        let last = rd32(c, GS_TEMPLATE + 0x10);
-        c.sw(this.wrapping_add(EMITTER_GS_STATE), lo0 as u64);
-        c.sw(this.wrapping_add(EMITTER_GS_STATE + 4), lo1 as u64);
-        c.sw(this.wrapping_add(EMITTER_GS_STATE + 8), hi0 as u64);
-        c.sw(this.wrapping_add(EMITTER_GS_STATE + 0xc), hi1 as u64);
-        c.sw(this.wrapping_add(EMITTER_GS_STATE + 0x10), last as u64);
-        let word2 = rd32(c, this.wrapping_add(EMITTER_GS_STATE + 8)) & 0xe000_03ff;
-        c.sw(this.wrapping_add(EMITTER_GS_STATE + 8), word2 as u64);
-        let mut word1 = rd32(c, this.wrapping_add(EMITTER_GS_STATE + 4));
-        word1 = (((word1 & 0xffbf_ffff) | 0x0040_0000) & 0xffcf_ffff) & 0xffff_fffc;
-        word1 |= 2;
-        c.sw(this.wrapping_add(EMITTER_GS_STATE + 4), word1 as u64);
+        let template = [
+            rd32(c, GS_TEMPLATE),
+            rd32(c, GS_TEMPLATE + 4),
+            rd32(c, GS_TEMPLATE + 8),
+            rd32(c, GS_TEMPLATE + 0xc),
+            rd32(c, GS_TEMPLATE + 0x10),
+        ];
+        let word1 = with_dyn_emitter(c, this, |d| {
+            d.initialized = 1;
+            d.draw_bits = [template[0], template[1], template[2], template[3]];
+            d.draw_ids = [template[4] as u16, (template[4] >> 16) as u16];
+            d.draw_bits[2] &= 0xe000_03ff;
+            let mut word1 = d.draw_bits[1];
+            word1 = (((word1 & 0xffbf_ffff) | 0x0040_0000) & 0xffcf_ffff) & 0xffff_fffc;
+            word1 |= 2;
+            d.draw_bits[1] = word1;
+            word1
+        });
         Ok(sx(word1))
     })
 }
@@ -493,16 +482,22 @@ pub fn dynamic_emitter_setup(c: &mut Cpu, this: u32, def: u32, time: FpuF32) -> 
 /// the stream's write virtual (`vt+8` delta, `vt+0xc` method).
 pub fn dynamic_emitter_save(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     with_frame(c, 0x30, |c, rec| -> R<()> {
-        let state = c.lw(this.wrapping_add(EMITTER_SAVE_STATE));
-        let time = c.lw(this);
-        let rate = c.lw(this.wrapping_add(EMITTER_SAVE_RATE));
-        let count_b = c.lw(this.wrapping_add(EMITTER_SAVE_COUNT_B));
-        let count_a = c.lw(this.wrapping_add(EMITTER_SAVE_COUNT_A));
-        c.sw(rec, time);
-        c.sw(rec.wrapping_add(4), rate);
-        c.sw(rec.wrapping_add(8), count_b);
-        c.sw(rec.wrapping_add(0xc), count_a);
-        c.sw(rec.wrapping_add(0x10), state);
+        let (time, count_a, count_b, state) = read_dyn_emitter(c, this, |d| {
+            (
+                d.duration.to_bits(),
+                d.initialized,
+                d.enabled,
+                d.sub_emitter_id as u32,
+            )
+        });
+        let rate = read_particle_emitter(c, this.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
+            p.end_time.to_bits()
+        });
+        c.sw(rec, time as u64);
+        c.sw(rec.wrapping_add(4), rate as u64);
+        c.sw(rec.wrapping_add(8), count_b as u64);
+        c.sw(rec.wrapping_add(0xc), count_a as u64);
+        c.sw(rec.wrapping_add(0x10), state as u64);
         let vt = rd32(c, stream);
         let delta = c.lh(vt.wrapping_add(STREAM_WRITE_SLOT));
         let target = rd32(c, vt.wrapping_add(STREAM_WRITE_SLOT).wrapping_add(4));
@@ -532,7 +527,7 @@ pub fn dynamic_emitter_save(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 /// (`+0x178`) and store them at `+0x1a0`/`+0x1a4`; the second count is reloaded after the first
 /// allocation.
 pub fn dynamic_emitter_alloc_data(c: &mut Cpu, this: u32) -> R<u64> {
-    let count = rd32(c, this.wrapping_add(EMITTER_COUNT));
+    let count = read_dyn_emitter(c, this, |d| d.num_sub_emitters as u32);
     let p = call_full(
         c,
         OPERATOR_NEW_NAMED,
@@ -547,8 +542,10 @@ pub fn dynamic_emitter_alloc_data(c: &mut Cpu, this: u32) -> R<u64> {
             0,
         ],
     )?;
-    c.sw(this.wrapping_add(EMITTER_PARTICLES), p);
-    let count2 = rd32(c, this.wrapping_add(EMITTER_COUNT));
+    let count2 = with_dyn_emitter(c, this, |d| {
+        d.positions = p as u32;
+        d.num_sub_emitters as u32
+    });
     let s = call_full(
         c,
         OPERATOR_NEW_NAMED,
@@ -563,7 +560,7 @@ pub fn dynamic_emitter_alloc_data(c: &mut Cpu, this: u32) -> R<u64> {
             0,
         ],
     )?;
-    c.sw(this.wrapping_add(EMITTER_STATES), s);
+    with_dyn_emitter(c, this, |d| d.velocities = s as u32);
     Ok(s)
 }
 
@@ -573,19 +570,21 @@ pub fn dynamic_emitter_alloc_data(c: &mut Cpu, this: u32) -> R<u64> {
 /// particle and state arrays when present and clear their slots; when `reset` is non-zero (whole
 /// lane), clear the element count and set the last index to -1.
 pub fn dynamic_emitter_free_data(c: &mut Cpu, this: u32, reset: u64) -> R<u64> {
-    let particles = c.lw(this.wrapping_add(EMITTER_PARTICLES));
+    let particles = read_dyn_emitter(c, this, |d| d.positions);
     if particles != 0 {
-        let _ = call_full(c, EA_MEM_FREE, [particles, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(EMITTER_PARTICLES), 0);
+        let _ = call_full(c, EA_MEM_FREE, [sx(particles), 0, 0, 0, 0, 0, 0, 0])?;
+        with_dyn_emitter(c, this, |d| d.positions = 0);
     }
-    let states = c.lw(this.wrapping_add(EMITTER_STATES));
+    let states = read_dyn_emitter(c, this, |d| d.velocities);
     if states != 0 {
-        let _ = call_full(c, EA_MEM_FREE, [states, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(EMITTER_STATES), 0);
+        let _ = call_full(c, EA_MEM_FREE, [sx(states), 0, 0, 0, 0, 0, 0, 0])?;
+        with_dyn_emitter(c, this, |d| d.velocities = 0);
     }
     if reset != 0 {
-        c.sw(this.wrapping_add(EMITTER_ACTIVE), 0);
-        c.sw(this.wrapping_add(EMITTER_COUNT), 0xffff_ffff);
+        with_dyn_emitter(c, this, |d| {
+            d.initialized = 0;
+            d.num_sub_emitters = -1;
+        });
     }
     Ok(u64::MAX)
 }
@@ -596,34 +595,24 @@ pub fn dynamic_emitter_free_data(c: &mut Cpu, this: u32, reset: u64) -> R<u64> {
 /// and layered flag, writing the zero vector to each position and velocity entry when the count
 /// (signed 32-bit) is positive.
 pub fn dynamic_emitter_reset_particles(c: &mut Cpu, this: u32) -> u64 {
-    let count_word = c.lw(this.wrapping_add(EMITTER_COUNT));
-    let count = count_word as i64;
-    c.sw(this.wrapping_add(EMITTER_LIVE), 0);
-    if count > 0 {
-        let mut i: u32 = 0;
-        loop {
-            let pos_base = rd32(c, this.wrapping_add(EMITTER_PARTICLES));
-            let off = i.wrapping_shl(4);
-            let zero = c.bus.read128(ZERO_BOUNDS);
-            c.bus.write128(pos_base.wrapping_add(off), zero);
-            i = i.wrapping_add(1);
-            let vel_base = rd32(c, this.wrapping_add(EMITTER_STATES));
-            let zero2 = c.bus.read128(ZERO_BOUNDS);
-            c.bus.write128(vel_base.wrapping_add(off), zero2);
-            c.sw(this.wrapping_add(EMITTER_LIVE), 0);
-            let count_now = c.lw(this.wrapping_add(EMITTER_COUNT)) as i64;
-            let more = (sx(i) as i64) < count_now;
-            c.sw(this.wrapping_add(EMITTER_LAYERED), 0);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, EMITTER_RESET_HEAD);
-            }
-        }
-        return 0;
+    let (count, positions, velocities) = with_dyn_emitter(c, this, |d| {
+        d.sub_emitter_id = 0;
+        (d.num_sub_emitters, d.positions, d.velocities)
+    });
+    if count <= 0 {
+        return count as i64 as u64;
     }
-    count_word
+    let zero = c.bus.read128(ZERO_BOUNDS);
+    for i in 0..count as u32 {
+        let off = i.wrapping_shl(4);
+        c.bus.write128(positions.wrapping_add(off), zero);
+        c.bus.write128(velocities.wrapping_add(off), zero);
+    }
+    with_dyn_emitter(c, this, |d| {
+        d.sub_emitter_id = 0;
+        d.enabled_count = 0;
+    });
+    0
 }
 
 // --- 0x0037d090 PS2GraphicsMan_SetTextureFilter. -----------------------------------------------

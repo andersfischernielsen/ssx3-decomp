@@ -32,6 +32,9 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{
+    ColourEmitter, read_colour_emitter, read_dyn_emitter, with_colour_emitter, with_dyn_emitter,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -57,26 +60,42 @@ const OPERATOR_DELETE: u32 = 0x0031_7e50;
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
 /// `Emitter` / `mEmitter` fields.
+#[cfg(test)]
 const EMITTER_PERIOD: u32 = 0x0c;
+#[cfg(test)]
 const EMITTER_TIME: u32 = 0x10;
+#[cfg(test)]
 const EMITTER_RATE: u32 = 0x14;
 const EMITTER_VTABLE: u32 = 0x1f8;
+#[cfg(test)]
 const EMITTER_RENDER_STATE: u32 = 0x1e4;
+#[cfg(test)]
 const EMITTER_ENABLED: u32 = 0x174;
+#[cfg(test)]
 const EMITTER_CAPACITY: u32 = 0x178;
+#[cfg(test)]
 const EMITTER_CURSOR: u32 = 0x17c;
+#[cfg(test)]
 const EMITTER_POSITIONS: u32 = 0x1a0;
+#[cfg(test)]
 const EMITTER_VELOCITIES: u32 = 0x1a4;
 const EMITTER_DEFAULT_POS: u32 = 0x1b0;
 const EMITTER_DEFAULT_VEL: u32 = 0x1c0;
+#[cfg(test)]
 const EMITTER_DEFAULT_COLOUR: u32 = 0x1d0;
+#[cfg(test)]
 const EMITTER_LAYERED: u32 = 0x1e0;
+#[cfg(test)]
 const EMITTER_LIVE: u32 = 0x1e0;
+#[cfg(test)]
 const EMITTER_BASE: u32 = 0x04;
+#[cfg(test)]
 const EMITTER_KIND: u32 = 0x08;
+#[cfg(test)]
 const EMITTER_FLAGS_A: u32 = 0x1e8;
+#[cfg(test)]
 const EMITTER_FLAGS_B: u32 = 0x1ec;
-const EMITTER_TEX: u32 = 0x1f4;
+#[cfg(test)]
 const EMITTER_COLOURS: u32 = 0x204;
 const M_EMITTER_VTABLE: u32 = 0x4930d0;
 const M_EMITTER_TAG: u32 = 0x0049_30d0;
@@ -252,6 +271,18 @@ fn copy_render_state(c: &mut Cpu, src: u32, dst: u32) {
     c.sw(dst.wrapping_add(RENDER_STATE_SIZE + RENDER_STATE_WORD), w);
 }
 
+/// [`copy_render_state`] from a draw state held as bytes (the emitter's typed words).
+fn store_render_state(c: &mut Cpu, state: &[u8; RENDER_STATE_SIZE as usize], dst: u32) {
+    let q = |at: usize| u64::from_le_bytes(state[at..at + 8].try_into().expect("qword"));
+    let w = u32::from_le_bytes(state[0x10..0x14].try_into().expect("word"));
+    wr64_unaligned(c, dst.wrapping_add(RENDER_STATE_SIZE), q(0));
+    wr64_unaligned(c, dst.wrapping_add(RENDER_STATE_SIZE + 8), q(8));
+    c.sw(
+        dst.wrapping_add(RENDER_STATE_SIZE + RENDER_STATE_WORD),
+        w as u64,
+    );
+}
+
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
         c.g[RA][0] = ra;
@@ -268,6 +299,18 @@ fn done_ret(c: &mut Cpu, ra: u64, r: R<u64>) {
 }
 
 // --- DynamicEmitter_Spawn (0x3710d0). ----------------------------------------------------------
+
+/// The four floats of a vector as the quadword the guest holds.
+fn quad_bits(q: [f32; 4]) -> u128 {
+    q.iter()
+        .enumerate()
+        .fold(0u128, |a, (i, f)| a | ((f.to_bits() as u128) << (32 * i)))
+}
+
+/// The four floats of a guest quadword.
+fn bits_quad(q: u128) -> [f32; 4] {
+    std::array::from_fn(|i| f32::from_bits((q >> (32 * i)) as u32))
+}
 
 /// A quadword read through a caller's pointer: the position, velocity and colour passed to the
 /// emitters may point into a rider handler's typed `DynamicSprayFx` (`board_pos`, `burst_pos`,
@@ -289,108 +332,102 @@ pub fn dynamic_emitter_spawn(
     dt: FpuF32,
 ) -> R<()> {
     let e = e_full as u32;
-    if c.lw(e.wrapping_add(EMITTER_ENABLED)) == 0 {
+    // One read of the emitter's words.
+    let (enabled, cursor, velocities, positions, live_count, def_pos, def_vel) =
+        read_dyn_emitter(c, e, |d| {
+            (
+                d.enabled,
+                d.sub_emitter_id as u32,
+                d.velocities,
+                d.positions,
+                d.enabled_count as u32,
+                quad_bits(d.curr_position),
+                quad_bits(d.curr_velocity),
+            )
+        });
+    if enabled == 0 {
         return Ok(());
     }
 
     // Was the slot's previous particle alive (velocity w > 0)?
-    let cursor = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
-    let velocities = c.lw(e.wrapping_add(EMITTER_VELOCITIES)) as u32;
     let vel_addr = cursor.wrapping_shl(4).wrapping_add(velocities);
     let age = FpuF32(c.bus.read32(vel_addr.wrapping_add(0xc)));
     let alive = FpuF32::ZERO.lt(age);
-    let alive_flag = if alive { 1u64 } else { 0u64 };
 
-    // Live count: a reused live slot without jitter -1, a dead slot with
-    // jitter +1.
-    let mut store_live = false;
-    let mut live = 0u32;
-    if alive_flag != 0 {
-        if jitter_lane == 0 {
-            live = (c.lw(e.wrapping_add(EMITTER_LIVE)) as u32).wrapping_sub(1);
-            store_live = true;
-        }
-    } else if jitter_lane != 0 {
-        live = (c.lw(e.wrapping_add(EMITTER_LIVE)) as u32).wrapping_add(1);
-        store_live = true;
-    }
-    if store_live {
-        c.sw(e.wrapping_add(EMITTER_LIVE), live as u64);
-    }
+    // Live count: a reused live slot without jitter -1, a dead slot with jitter +1.
+    let live = match (alive, jitter_lane != 0) {
+        (true, false) => Some(live_count.wrapping_sub(1)),
+        (false, true) => Some(live_count.wrapping_add(1)),
+        _ => None,
+    };
 
-    // Default position / velocity, or copy the given ones as the defaults.
+    // The position / velocity written (null: the emitter's own defaults, left as they are).
     let mut pos_lane = pos_in;
-    if pos_lane == 0 {
+    let mut new_pos = None;
+    let pos_q = if pos_lane == 0 {
         pos_lane = sx(e.wrapping_add(EMITTER_DEFAULT_POS));
+        def_pos
     } else {
         let q = peek_quad(c, pos_lane as u32);
-        c.bus.write128(e.wrapping_add(EMITTER_DEFAULT_POS), q);
-    }
+        new_pos = Some(q);
+        q
+    };
     let mut vel_lane = vel_in;
-    if vel_lane == 0 {
+    let mut new_vel = None;
+    let vel_q = if vel_lane == 0 {
         vel_lane = sx(e.wrapping_add(EMITTER_DEFAULT_VEL));
+        def_vel
     } else {
         let q = peek_quad(c, vel_lane as u32);
-        c.bus.write128(e.wrapping_add(EMITTER_DEFAULT_VEL), q);
-    }
+        new_vel = Some(q);
+        q
+    };
 
     // positions[cursor] = pos, w = 0; velocities[cursor] = vel.
-    let cursor1 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
-    let positions = c.lw(e.wrapping_add(EMITTER_POSITIONS)) as u32;
-    let pos_slot = cursor1.wrapping_shl(4).wrapping_add(positions);
-    let qp = peek_quad(c, pos_lane as u32);
-    c.bus.write128(pos_slot, qp);
+    let pos_slot = cursor.wrapping_shl(4).wrapping_add(positions);
+    c.bus.write128(pos_slot, pos_q);
+    c.bus.write32(pos_slot.wrapping_add(0xc), 0);
+    c.bus.write128(vel_addr, vel_q);
 
-    let cursor2 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
-    let positions2 = c.lw(e.wrapping_add(EMITTER_POSITIONS)) as u32;
-    let pos_slot2 = cursor2.wrapping_shl(4).wrapping_add(positions2);
-    c.sw(pos_slot2.wrapping_add(0xc), 0);
-
-    let cursor3 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
-    let velocities3 = c.lw(e.wrapping_add(EMITTER_VELOCITIES)) as u32;
-    let vel_slot = cursor3.wrapping_shl(4).wrapping_add(velocities3);
-    let qv = peek_quad(c, vel_lane as u32);
-    c.bus.write128(vel_slot, qv);
-
-    let cursor4 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
-    let velocities4 = c.lw(e.wrapping_add(EMITTER_VELOCITIES)) as u32;
-    let vel_slot2 = cursor4.wrapping_shl(4).wrapping_add(velocities4);
-
-    if jitter_lane != 0 {
+    let slot_age = if jitter_lane != 0 {
         // The old `lq 4, vel` leaves the velocity quad's low word in a0; a1 still holds pos.
-        let vel_q0 = qv as u64;
         let raw = call_full(
             c,
             RANDOM,
-            [vel_q0, pos_lane, vel_lane, jitter_lane, 0, 0, 0, 0],
+            [vel_q as u64, pos_lane, vel_lane, jitter_lane, 0, 0, 0, 0],
         )? as u32;
         let r_bits = (raw & 0x007f_ffff) | 0x3f80_0000;
         let one = FpuF32::ONE;
-        let age = (FpuF32(r_bits) - one) + one;
-        c.sw(vel_slot2.wrapping_add(0xc), age.0 as u64);
+        ((FpuF32(r_bits) - one) + one).0
     } else {
-        c.sw(vel_slot2.wrapping_add(0xc), 0);
-    }
+        0
+    };
+    c.bus.write32(vel_addr.wrapping_add(0xc), slot_age);
 
-    // cursor-- (wrap to capacity - 1).
-    let next_cursor = (c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32).wrapping_sub(1);
-    c.sw(e.wrapping_add(EMITTER_CURSOR), next_cursor as u64);
-    if (next_cursor as i32) < 0 {
-        let cap = c.lw(e.wrapping_add(EMITTER_CAPACITY)) as u32;
-        c.sw(e.wrapping_add(EMITTER_CURSOR), cap.wrapping_sub(1) as u64);
-    }
-
-    // time += rate * dt, back to 0 once (int)time reaches the period.
-    let rate = FpuF32(c.bus.read32(e.wrapping_add(EMITTER_RATE)));
-    let time = FpuF32(c.bus.read32(e.wrapping_add(EMITTER_TIME)));
-    let step = rate * dt;
-    let period = c.lw(e.wrapping_add(EMITTER_PERIOD));
-    let new_time = time + step;
-    let keep = (new_time.to_i32() as i64) < (period as i64);
-    c.sw(e.wrapping_add(EMITTER_TIME), new_time.0 as u64);
-    if !keep {
-        c.sw(e.wrapping_add(EMITTER_TIME), 0);
-    }
+    // cursor-- (wrap to capacity - 1); time += rate * dt, back to 0 once (int)time reaches the
+    // period.
+    with_dyn_emitter(c, e, |d| {
+        if let Some(n) = live {
+            d.enabled_count = n as i32;
+        }
+        if let Some(q) = new_pos {
+            d.curr_position = bits_quad(q);
+        }
+        if let Some(q) = new_vel {
+            d.curr_velocity = bits_quad(q);
+        }
+        let next = d.sub_emitter_id.wrapping_sub(1);
+        d.sub_emitter_id = if next < 0 {
+            d.num_sub_emitters.wrapping_sub(1)
+        } else {
+            next
+        };
+        let rate = FpuF32(d.flip_texture_rate.to_bits());
+        let time = FpuF32(d.current_flip_texture.to_bits());
+        let new_time = time + rate * dt;
+        let keep = (new_time.to_i32() as i64) < (d.num_flip_textures as i64);
+        d.current_flip_texture = f32::from_bits(if keep { new_time.0 } else { 0 });
+    });
     Ok(())
 }
 
@@ -401,10 +438,13 @@ pub fn dynamic_emitter_spawn(
 /// `self`.
 pub fn emitter_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
+    c.object::<ColourEmitter>(this);
     call_full(c, DYNAMIC_EMITTER_CTOR, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(0x200), 0);
+    with_colour_emitter(c, this, |k| {
+        k.is_avalanche = 0;
+        k.colours = 0;
+    });
     c.sw(this.wrapping_add(EMITTER_VTABLE), M_EMITTER_VTABLE as u64);
-    c.sw(this.wrapping_add(EMITTER_COLOURS), 0);
     Ok(this_full)
 }
 
@@ -432,36 +472,21 @@ pub fn memitter_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 pub fn memitter_reset_particles(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     call_full(c, DYNAMIC_EMITTER_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-    let count = c.lw(this.wrapping_add(EMITTER_CAPACITY)) as i64;
+    let count = read_dyn_emitter(c, this, |d| d.num_sub_emitters);
     if count <= 0 {
         return Ok(());
     }
-    let mut i: u32 = 0;
-    let mut flag = c.lw(gp_addr(c, SCRATCH_COLOUR_READY_GP));
-    loop {
-        if flag == 0 {
-            let g = gp_addr(c, SCRATCH_COLOUR_GP);
-            c.sb(g, 0);
-            c.sb(g.wrapping_add(1), 0);
-            c.sb(g.wrapping_add(2), 0);
-            c.sb(g.wrapping_add(3), 0);
-            c.sw(gp_addr(c, SCRATCH_COLOUR_READY_GP), 1);
+    let colours = read_colour_emitter(c, this, |k| k.colours);
+    if c.lw(gp_addr(c, SCRATCH_COLOUR_READY_GP)) == 0 {
+        let g = gp_addr(c, SCRATCH_COLOUR_GP);
+        for k in 0..4 {
+            c.sb(g.wrapping_add(k), 0);
         }
-        let colours = c.lw(this.wrapping_add(EMITTER_COLOURS)) as u32;
-        let dst = i.wrapping_shl(2).wrapping_add(colours);
-        i = i.wrapping_add(1);
-        let src = gp_addr(c, SCRATCH_COLOUR_GP);
-        let v = read_u32_unaligned(c, src);
-        write_u32_unaligned(c, dst, v);
-        let count2 = c.lw(this.wrapping_add(EMITTER_CAPACITY)) as i64;
-        let more = (sx(i) as i64) < count2;
-        flag = c.lw(gp_addr(c, SCRATCH_COLOUR_READY_GP));
-        if !more {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0037_1628);
-        }
+        c.sw(gp_addr(c, SCRATCH_COLOUR_READY_GP), 1);
+    }
+    let v = read_u32_unaligned(c, gp_addr(c, SCRATCH_COLOUR_GP));
+    for i in 0..count as u32 {
+        write_u32_unaligned(c, i.wrapping_shl(2).wrapping_add(colours), v);
     }
     Ok(())
 }
@@ -473,16 +498,23 @@ pub fn memitter_reset_particles(c: &mut Cpu, this_full: u64) -> R<()> {
 /// push a copy on the render-state stack and draw it through vtable slot 84.
 pub fn m_emitter_render(c: &mut Cpu, e_full: u64, blend: u32) -> R<()> {
     let e = e_full as u32;
-    if c.lw(e.wrapping_add(EMITTER_ENABLED)) == 0 {
+    let (enabled, layered, time, base, kind) = read_dyn_emitter(c, e, |d| {
+        (
+            d.enabled,
+            d.enabled_count,
+            d.current_flip_texture,
+            d.texture_id as u32,
+            d.blend_mode,
+        )
+    });
+    if enabled == 0 {
         return Ok(());
     }
-    let layered = c.lw(e.wrapping_add(EMITTER_LAYERED));
     let ctx = c.lw(gp_addr(c, GFX_MAN_GP)) as u32;
     if layered == 0 {
         return Ok(());
     }
-    let frame = FpuF32(c.bus.read32(e.wrapping_add(EMITTER_TIME))).to_i32() as u32;
-    let base = c.lw(e.wrapping_add(EMITTER_BASE)) as u32;
+    let frame = FpuF32(time.to_bits()).to_i32() as u32;
     let index = base.wrapping_add(frame);
     let tex = c.lw(ctx
         .wrapping_add(CTX_TEX_IDS)
@@ -490,22 +522,27 @@ pub fn m_emitter_render(c: &mut Cpu, e_full: u64, blend: u32) -> R<()> {
     if (tex as i64) < 0 {
         return Ok(());
     }
-    let kind = c.lw(e.wrapping_add(EMITTER_KIND)) as u32;
     let layer = c.lw(EMITTER_BLEND_TABLE.wrapping_add(kind.wrapping_shl(2))) as u32;
-    let flags_a = c.lw(e.wrapping_add(EMITTER_FLAGS_A)) as u32;
-    let flags_b = c.lw(e.wrapping_add(EMITTER_FLAGS_B)) as u32;
-    let new_a = (flags_a & !0x7c) | (layer.wrapping_shl(2) & 0x7c);
-    let new_b = (flags_b & !0x3e0) | (blend.wrapping_shl(5) & 0x3e0);
-    c.sw(e.wrapping_add(EMITTER_FLAGS_A), new_a as u64);
-    c.sw(e.wrapping_add(EMITTER_FLAGS_B), new_b as u64);
-    c.sh(e.wrapping_add(EMITTER_TEX), tex);
+    // Patch the layer, blend and texture bits; the render state is the patched draw state.
+    let state = with_dyn_emitter(c, e, |d| {
+        d.draw_bits[1] = (d.draw_bits[1] & !0x7c) | (layer.wrapping_shl(2) & 0x7c);
+        d.draw_bits[2] = (d.draw_bits[2] & !0x3e0) | (blend.wrapping_shl(5) & 0x3e0);
+        d.draw_ids[0] = tex as u16;
+        let mut state = [0u8; RENDER_STATE_SIZE as usize];
+        for (k, w) in d.draw_bits.iter().enumerate() {
+            state[4 * k..4 * k + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        state[0x10..0x12].copy_from_slice(&d.draw_ids[0].to_le_bytes());
+        state[0x12..0x14].copy_from_slice(&d.draw_ids[1].to_le_bytes());
+        state
+    });
 
     let top = c.lw(ctx.wrapping_add(CTX_TOP)) as u32;
     copy_render_state(c, top, top);
     let top2 = c.lw(ctx.wrapping_add(CTX_TOP)) as u32;
     let new_top = top2.wrapping_add(RENDER_STATE_SIZE);
     c.sw(ctx.wrapping_add(CTX_TOP), new_top as u64);
-    copy_render_state(c, e.wrapping_add(EMITTER_RENDER_STATE), top2);
+    store_render_state(c, &state, top2);
 
     let vt = c.lw(ctx.wrapping_add(CTX_VTABLE)) as u32;
     let delta = c.lh(vt.wrapping_add(DRAW_ME_SLOT)) as u32;
@@ -521,10 +558,10 @@ pub fn m_emitter_render(c: &mut Cpu, e_full: u64, blend: u32) -> R<()> {
 // --- DynamicEmitter_SpawnAt (0x3717c0). --------------------------------------------------------
 
 /// Clamp one colour channel (`v * 255`, `0 <= x ? min(x, 255) : 0`, `cvt.w.s`).
-fn clamp_colour_channel(c: &mut Cpu, addr: u32) -> u32 {
+fn clamp_colour_channel(bits: u32) -> u32 {
     let limit = FpuF32(0x437f_0000);
     let zero = FpuF32::ZERO;
-    let scaled = FpuF32(c.peek_at(&[addr], |c| c.bus.read32(addr))) * limit;
+    let scaled = FpuF32(bits) * limit;
     if zero.le(scaled) {
         scaled.min(limit).to_i32() as u32
     } else {
@@ -546,41 +583,27 @@ pub fn dynamic_emitter_spawn_at(
     dt: FpuF32,
 ) -> R<()> {
     let e = e_full as u32;
-    let colour_ptr = if colour_lane == 0 {
-        e.wrapping_add(EMITTER_DEFAULT_COLOUR)
+    // The colour (the argument's, which becomes the default, or the default itself) and the
+    // ring head.
+    let (colour, cursor) = if colour_lane == 0 {
+        read_dyn_emitter(c, e, |d| {
+            (d.curr_colour.map(f32::to_bits), d.sub_emitter_id as u32)
+        })
     } else {
         let q = peek_quad(c, colour_lane as u32);
-        c.bus.write128(e.wrapping_add(EMITTER_DEFAULT_COLOUR), q);
-        colour_lane as u32
+        with_dyn_emitter(c, e, |d| {
+            d.curr_colour = bits_quad(q);
+            (d.curr_colour.map(f32::to_bits), d.sub_emitter_id as u32)
+        })
     };
+    let colours = read_colour_emitter(c, e, |k| k.colours);
+    let slot = cursor.wrapping_shl(2).wrapping_add(colours);
 
-    // Alpha -> slot byte 3.
-    let alpha = clamp_colour_channel(c, colour_ptr.wrapping_add(0xc));
-    let cursor1 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
-    let colours1 = c.lw(e.wrapping_add(EMITTER_COLOURS)) as u32;
-    let slot1 = cursor1.wrapping_shl(2).wrapping_add(colours1);
-    c.sb(slot1.wrapping_add(3), alpha as u64);
-
-    // Red -> slot byte 0.
-    let red = clamp_colour_channel(c, colour_ptr);
-    let cursor2 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
-    let colours2 = c.lw(e.wrapping_add(EMITTER_COLOURS)) as u32;
-    let slot2 = cursor2.wrapping_shl(2).wrapping_add(colours2);
-    c.sb(slot2, red as u64);
-
-    // Green -> slot byte 1.
-    let green = clamp_colour_channel(c, colour_ptr.wrapping_add(4));
-    let cursor3 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
-    let colours3 = c.lw(e.wrapping_add(EMITTER_COLOURS)) as u32;
-    let slot3 = cursor3.wrapping_shl(2).wrapping_add(colours3);
-    c.sb(slot3.wrapping_add(1), green as u64);
-
-    // Blue -> slot byte 2, then spawn with the stored flag.
-    let blue = clamp_colour_channel(c, colour_ptr.wrapping_add(8));
-    let cursor4 = c.lw(e.wrapping_add(EMITTER_CURSOR)) as u32;
-    let colours4 = c.lw(e.wrapping_add(EMITTER_COLOURS)) as u32;
-    let slot4 = cursor4.wrapping_shl(2).wrapping_add(colours4);
-    c.sb(slot4.wrapping_add(2), blue as u64);
+    // Alpha, red, green, blue -> slot bytes 3, 0, 1, 2.
+    for (byte, channel) in [(3, 3), (0, 0), (1, 1), (2, 2)] {
+        let v = clamp_colour_channel(colour[channel]);
+        c.sb(slot.wrapping_add(byte), v as u64);
+    }
     c.f[12] = dt.0;
     call_full(
         c,

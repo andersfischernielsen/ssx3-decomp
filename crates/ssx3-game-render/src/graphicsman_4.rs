@@ -3,8 +3,12 @@
 //! emitter constructors, the blended-matrix history, the deferred-delete flush, indexed triangle
 //! drawing, Morton spreading and the empty graphics hook.
 //!
-//! Emitter descriptors, emitters, the graphics manager's vtable pointer and the deferred-delete
-//! globals stay in guest RAM at their real layouts, reached through the named field offsets below.
+//! The emitter descriptor (`ParticleEmitter`), the static emitter's and the dynamic emitter's own
+//! words are typed (`ssx3_game_base::emitter`; the two constructors adopt them); their vtable
+//! pointers and bound boxes stay guest bytes. The graphics manager's vtable pointer and the
+//! deferred-delete globals stay in guest RAM at their real layouts, reached through the named
+//! field offsets below. `velocity_curve` is the value core of `Emitter_SetDescVelocityCurve`
+//! (`[a, b, c, d]` and `t`).
 //! Calls into code that is still register-level stay `call_full` calls by address with whole
 //! 64-bit argument lanes (same-unit callees included), so the call logs match the generated
 //! bodies'. `Emitter_Setup`'s velocity quad is typed-owned scratch in its old `0x60`-byte frame
@@ -37,6 +41,10 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{
+    DynEmitter, PARTICLE_IN_DYNAMIC, PARTICLE_IN_STATIC, StaticEmitter, read_particle_emitter,
+    with_dyn_emitter, with_particle_emitter, with_static_emitter,
+};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -51,7 +59,8 @@ const EMITTER_INIT_DESCRIPTOR: u32 = 0x0036_cbf8;
 const EMITTER_BUILD_DESCRIPTOR: u32 = 0x0037_0058;
 /// `func_002F7A68(ptr)` (0x002f7a68): returns its first argument.
 const BASE_CTOR_2F7A68: u32 = 0x002f_7a68;
-/// `memset(ptr, 0, 0x10)` (0x00416210).
+/// `memset(ptr, 0, 0x10)` (0x00416210): the old `DynamicEmitter_ctor`'s call (a typed clear now).
+#[cfg(test)]
 const MEMSET_416210: u32 = 0x0041_6210;
 /// `operator_new__FUi(size, tag, flags, align)` (0x00317e30).
 const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
@@ -62,30 +71,23 @@ const DEFERRED_DELETE_ADVANCE_FRAME: u32 = 0x0036_a1e8;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
 
-// Emitter descriptor (`tParticleEmitter` descriptor at `Emitter + 0x10`).
-const EMD_WIDTH: u32 = 0x00;
-const EMD_HEIGHT: u32 = 0x04;
-const EMD_U_STEP: u32 = 0x0c;
-const EMD_INV_HEIGHT: u32 = 0x30;
-const EMD_V_SPAN: u32 = 0x34;
-const EMD_SCALE: u32 = 0x4c;
-const EMD_VELOCITY: u32 = 0x60;
-const EMD_GS_STATE: u32 = 0x130;
-const EMD_UV_SCALE: u32 = 0x140;
 /// The default GS state quadword copied into every descriptor.
 const EMD_DEFAULT_GS_STATE: u32 = 0x004f_f120;
 
-/// The emitter descriptor's nine random seed floats (in `[1, 2)`).
-const EMITTER_SEED_FIELDS: [u32; 9] = [0x38, 0x3c, 0x40, 0x44, 0x48, 0x50, 0x54, 0x58, 0x5c];
-
-/// Emitter desc -> lifetime (float).
+// `ParticleEmitter` offsets the tests aim aliases at.
+#[cfg(test)]
+const EMD_SCALE: u32 = 0x4c;
+/// Emitter desc -> lifetime (`ParticleEmitter::damp`).
+#[cfg(test)]
 const EMITTER_LIFETIME: u32 = 0x4c;
-/// Emitter desc -> curve base `a - 1.5 * (c + d)` (vec4).
+/// Emitter desc -> curve base `a - 1.5 * (c + d)` (`c0`).
+#[cfg(test)]
 const EMITTER_CURVE_BASE: u32 = 0xf0;
-/// Emitter desc -> curve control points `c` and `d` (vec4 each).
+/// Emitter desc -> curve control points `c` and `d` (`cr0`, `cr1`).
+#[cfg(test)]
 const EMITTER_CURVE_C: u32 = 0x100;
-const EMITTER_CURVE_D: u32 = 0x110;
-/// Emitter desc -> linear velocity rate `(b - a) / (t * lifetime)` (vec4).
+/// Emitter desc -> linear velocity rate `(b - a) / (t * lifetime)` (`ct`).
+#[cfg(test)]
 const EMITTER_CURVE_RATE: u32 = 0x120;
 
 /// Emitter definition fields read by `Emitter_Setup`.
@@ -104,24 +106,14 @@ const DEF_TEX_B: u32 = 0xc8;
 const DEF_MODE_A: u32 = 0xd0;
 const DEF_MODE_B: u32 = 0xd4;
 
-/// Emitter fields touched by `Emitter_Setup` and the constructors.
-const EMITTER_START: u32 = 0x00;
-const EMITTER_TEX_A: u32 = 0x04;
-const EMITTER_TEX_B: u32 = 0x08;
-const EMITTER_DESC: u32 = 0x10;
+/// The static emitter's bound box (the out-pointer of `BuildDescriptor`; guest bytes).
 const EMITTER_BOUNDS: u32 = 0x160;
-const EMITTER_GS_A: u32 = 0x180;
-const EMITTER_GS_B: u32 = 0x188;
-
 const EMITTER_VTABLE: u32 = 0x18c;
-const EMITTER_ZERO_0C: u32 = 0x0c;
-const EMITTER_CTOR_ZERO: u32 = 0x184;
 const EMITTER_CTOR_VTABLE: u32 = 0x0049_3160;
 
 const DYNAMIC_EMITTER_VTABLE: u32 = 0x1f8;
-const DYNAMIC_EMITTER_BLOCK: u32 = 0x1e4;
+#[cfg(test)]
 const DYNAMIC_EMITTER_BLOCK_LEN: u32 = 0x10;
-const DYNAMIC_EMITTER_IDS: u32 = 0x1f4;
 const DYNAMIC_EMITTER_CTOR_VTABLE: u32 = 0x0049_3118;
 
 /// `PS2GraphicsMan+0xf48`: the blended-matrix history (0x200 entries of 0xc bytes:
@@ -215,13 +207,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
 }
 
 #[inline]
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
-}
-
-#[inline]
 fn vadd(a: V4, b: V4) -> V4 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2], a[3] + b[3]]
 }
@@ -266,24 +251,58 @@ fn write_u32_unaligned(c: &mut Cpu, a: u32, v: u32) {
     c.bus.write32(a & !3, w);
 }
 
+// --- Typed quad helpers. -----------------------------------------------------------------------
+
+/// A VU quad as the typed descriptor's floats (bits unchanged).
+fn f4(v: V4) -> [f32; 4] {
+    v.map(|x| f32::from_bits(x.0))
+}
+
+/// The typed descriptor's floats as a VU quad (bits unchanged).
+fn v4(q: [f32; 4]) -> V4 {
+    q.map(|x| VuF32(x.to_bits()))
+}
+
+/// Where a setter reads one of its vectors: through a pointer (the adapter, read at the moment
+/// the old body read it: the pointer may alias the descriptor) or as a value (the core).
+#[derive(Clone, Copy)]
+enum Quad {
+    At(u32),
+    Val(V4),
+}
+
+fn fetch(c: &mut Cpu, q: Quad) -> V4 {
+    match q {
+        Quad::Val(v) => v,
+        Quad::At(a) => c.peek_span(a, 16, |c| rdq(c, a)),
+    }
+}
+
 // --- Emitter_RandomizeDescSeeds (0x0036ccb8). --------------------------------------------------
 
 /// `void Emitter_RandomizeDescSeeds(EmitterDesc* self)` (0x36ccb8): fill the descriptor's nine
 /// seed floats (`+0x38..+0x48`, `+0x50..+0x5c`) with random values in `[1, 2)`:
 /// `((r & 0x7fffff) | 1.0f)` then `(x - 1) + 1` as the original FPU computes it. Returns the
-/// masked float bits the old body leaves in `v0` from the last random draw.
+/// masked float bits the old body leaves in `v0` from the last random draw. The nine draws are
+/// made first, then the typed seeds are stored together.
 pub fn emitter_randomize_desc_seeds(c: &mut Cpu, desc_full: u64) -> R<u64> {
     let desc = desc_full as u32;
     let one = FpuF32(0x3f80_0000);
+    let mut seeds = [0u32; 9];
     let mut last = 0u64;
-    for &field in EMITTER_SEED_FIELDS.iter() {
+    for seed in &mut seeds {
         let rand = call_full(c, RAND_NEXT_MAIN, [0; 8])? as u32;
         let bits = (rand & 0x007f_ffff) | 0x3f80_0000;
         let x = FpuF32(bits);
         let v = (x - one) + one;
-        wr32(c, desc.wrapping_add(field), v.0);
+        *seed = v.0;
         last = bits as u64;
     }
+    with_particle_emitter(c, desc, |p| {
+        for (k, v) in seeds.into_iter().enumerate() {
+            *p.seed_mut(k) = v;
+        }
+    });
     Ok(last)
 }
 
@@ -293,7 +312,8 @@ pub fn emitter_randomize_desc_seeds(c: &mut Cpu, desc_full: u64) -> R<u64> {
 /// const Vec4* velocity)` (0x36cbf8): set up a particle system's descriptor: raw grid size, the
 /// per-column u step (`x * scale / width`), the v span (`y * scale`), `1 / height`, the scale, the
 /// velocity divided twice by the scale through the VU0 Q reciprocal, the default GS state and a
-/// `(1, 1, 0, 0)` uv scale.
+/// `(1, 1, 0, 0)` uv scale. The velocity is read after the first three stores, as the old body
+/// did (it may alias the descriptor).
 pub fn emitter_init_descriptor(
     c: &mut Cpu,
     desc: u32,
@@ -304,40 +324,77 @@ pub fn emitter_init_descriptor(
     y: FpuF32,
     scale: FpuF32,
 ) {
-    wr32(c, desc.wrapping_add(EMD_HEIGHT), height);
     let width_f = FpuF32::from_i32(width as i32);
     let x_scale = x * scale;
-    wr32(c, desc.wrapping_add(EMD_WIDTH), width);
     let v_span = y * scale;
     let u_step = x_scale.div(width_f);
-    wr32(c, desc.wrapping_add(EMD_U_STEP), u_step.0);
+    with_particle_emitter(c, desc, |p| {
+        p.num_blur = height as i32;
+        p.num_particles = width as i32;
+        p.time_step = f32::from_bits(u_step.0);
+    });
 
     // velocity / scale / scale through VU0 vdiv/vmul (Q = 1.0 / scale).
     let q = VuF32::div(VuF32::ONE, VuF32(scale.0));
-    let vel = rdq(c, velocity);
+    let vel = fetch(c, Quad::At(velocity));
     let v1 = vscale(vel, q);
     // The old body copies the intermediate quad through stack slots; the values are unchanged.
     let v2 = vscale(v1, q);
 
-    let height_now = FpuF32::from_i32(rd32(c, desc.wrapping_add(EMD_HEIGHT)) as i32);
-    wr32(c, desc.wrapping_add(EMD_V_SPAN), v_span.0);
-    wrq(c, desc.wrapping_add(EMD_VELOCITY), v2);
-    let inv_height = FpuF32::ONE.div(height_now);
-    wr32(c, desc.wrapping_add(EMD_SCALE), scale.0);
-    wr32(c, desc.wrapping_add(EMD_INV_HEIGHT), inv_height.0);
-
+    let inv_height = FpuF32::ONE.div(FpuF32::from_i32(height as i32));
     let gs = rdq(c, EMD_DEFAULT_GS_STATE);
-    let uv = [VuF32::ONE, VuF32::ONE, VuF32::ZERO, VuF32::ZERO];
-    wrq(c, desc.wrapping_add(EMD_UV_SCALE), uv);
-    wrq(c, desc.wrapping_add(EMD_GS_STATE), gs);
+    with_particle_emitter(c, desc, |p| {
+        p.blur_step = f32::from_bits(v_span.0);
+        p.force = f4(v2);
+        p.damp = f32::from_bits(scale.0);
+        p.blur_alpha = f32::from_bits(inv_height.0);
+        p.lower_uv = [1.0, 1.0, 0.0, 0.0];
+        p.upper_uv = f4(gs);
+    });
 }
 
 // --- Emitter_SetDescVelocityCurve (0x0036d318). ------------------------------------------------
 
-/// `void Emitter_SetDescVelocityCurve(desc, a, b, c, d, t)` (0x36d318): set the velocity curve of
-/// an emitter descriptor: base `a - 1.5 * (c + d)`, control points `c`/`d`, and rate
-/// `(b - a) / (t * lifetime)` through the VU0 reciprocal. The final `c`/`d` loads happen after the
-/// base and rate stores, as the original's aliasing order requires.
+/// The velocity curve of the descriptor at `d`: base `a - 1.5 * (c + d)`, control points `c`/`d`,
+/// and rate `(b - a) / (t * lifetime)` through the VU0 reciprocal. `v` is `[a, b, c, d]`.
+/// (`t` is the old body's `f12`: the value core takes it as a fourth argument.)
+pub fn velocity_curve(c: &mut Cpu, d: u32, v: &[[f32; 4]; 4], t: f32) {
+    let [a, b, cp, dp] = v.map(|q| Quad::Val(v4(q)));
+    velocity_curve_from(c, d, a, b, cp, dp, FpuF32(t.to_bits()));
+}
+
+/// The body of the setter, reading each vector where the old body read it (the final `c`/`d`
+/// reads happen after the base and rate stores, as the original's aliasing order requires).
+fn velocity_curve_from(c: &mut Cpu, desc: u32, a: Quad, b: Quad, cp: Quad, dp: Quad, t: FpuF32) {
+    let one_half = VuF32(0x3fc0_0000);
+    // sum = c + d; scaled = sum * 1.5; base = a - scaled.
+    let cp_val = fetch(c, cp);
+    let dp_val = fetch(c, dp);
+    let sum = vadd(cp_val, dp_val);
+    let scaled = vscale(sum, one_half);
+    let a_for_base = fetch(c, a);
+    let base = vsub(a_for_base, scaled);
+    with_particle_emitter(c, desc, |p| p.c0 = f4(base));
+
+    // delta = b - a; rate = delta / (t * lifetime).
+    let b_val = fetch(c, b);
+    let a_val = fetch(c, a);
+    let delta = vsub(b_val, a_val);
+    let lifetime = FpuF32(read_particle_emitter(c, desc, |p| p.damp.to_bits()));
+    let denom = t * lifetime;
+    let q = VuF32::div(VuF32::ONE, VuF32(denom.0));
+    let rate = vscale(delta, q);
+    with_particle_emitter(c, desc, |p| p.ct = f4(rate));
+
+    // Control points, re-read after the two descriptor stores above.
+    let cp_now = fetch(c, cp);
+    with_particle_emitter(c, desc, |p| p.cr0 = f4(cp_now));
+    let dp_now = fetch(c, dp);
+    with_particle_emitter(c, desc, |p| p.cr1 = f4(dp_now));
+}
+
+/// `void Emitter_SetDescVelocityCurve(desc, a, b, c, d, t)` (0x36d318), the pointer ABI: the
+/// vectors are read through `a`, `b`, `cp`, `dp`.
 pub fn emitter_set_desc_velocity_curve(
     c: &mut Cpu,
     desc: u32,
@@ -347,31 +404,15 @@ pub fn emitter_set_desc_velocity_curve(
     dp: u32,
     t: FpuF32,
 ) {
-    let one_half = VuF32(0x3fc0_0000);
-    // sum = c + d; scaled = sum * 1.5; base = a - scaled.
-    let cp_val = rdq(c, cp);
-    let dp_val = rdq(c, dp);
-    let sum = vadd(cp_val, dp_val);
-    let scaled = vscale(sum, one_half);
-    let a_for_base = rdq(c, a);
-    let base = vsub(a_for_base, scaled);
-    wrq(c, desc.wrapping_add(EMITTER_CURVE_BASE), base);
-
-    // delta = b - a; rate = delta / (t * lifetime).
-    let b_val = rdq(c, b);
-    let a_val = rdq(c, a);
-    let delta = vsub(b_val, a_val);
-    let lifetime = FpuF32(rd32(c, desc.wrapping_add(EMITTER_LIFETIME)));
-    let denom = t * lifetime;
-    let q = VuF32::div(VuF32::ONE, VuF32(denom.0));
-    let rate = vscale(delta, q);
-    wrq(c, desc.wrapping_add(EMITTER_CURVE_RATE), rate);
-
-    // Control points, re-read after the two descriptor stores above.
-    let cp_now = rdq(c, cp);
-    wrq(c, desc.wrapping_add(EMITTER_CURVE_C), cp_now);
-    let dp_now = rdq(c, dp);
-    wrq(c, desc.wrapping_add(EMITTER_CURVE_D), dp_now);
+    velocity_curve_from(
+        c,
+        desc,
+        Quad::At(a),
+        Quad::At(b),
+        Quad::At(cp),
+        Quad::At(dp),
+        t,
+    );
 }
 
 // --- Emitter_Setup (0x003705e0). ---------------------------------------------------------------
@@ -381,20 +422,18 @@ pub fn emitter_set_desc_velocity_curve(
 /// `self+0` is `def->start` (`+8`) when negative, else `start + fade_in + fade / 2` (`+0x14`,
 /// `+0x1c`); then initialise the particle descriptor at `self+0x10` (grid `+0`/`+4`, span = the
 /// non-negative start or `fade_in + fade / 2`, scale `+0x20`, life `+0xc`, velocity `+0x78..`)
-/// and build it for time `-1` with bounds at `self+0x160`.
+/// and build it for time `-1` with bounds at `self+0x160`. The `self` words are the typed
+/// [`StaticEmitter`]'s (one store); the definition is read first. `InitDescriptor` and
+/// `BuildDescriptor` stay calls by address: the velocity quad lives in the `0x60`-byte scratch
+/// frame the pointer ABI of `InitDescriptor` needs.
 pub fn emitter_setup(c: &mut Cpu, self_full: u64, matrix_full: u64, def_full: u64) -> R<()> {
     let this = self_full as u32;
     let def = def_full as u32;
 
-    let mode_a = c.lw(def.wrapping_add(DEF_MODE_A));
-    c.sw(this.wrapping_add(EMITTER_GS_A), mode_a);
+    let mode_a = rd32(c, def.wrapping_add(DEF_MODE_A));
     let mode_b = rd32(c, def.wrapping_add(DEF_MODE_B));
-    wr32(c, this.wrapping_add(EMITTER_GS_B), mode_b);
-
-    let tex_a = c.lw(def.wrapping_add(DEF_TEX_A));
-    c.sw(this.wrapping_add(EMITTER_TEX_A), tex_a);
-    let tex_b = c.lw(def.wrapping_add(DEF_TEX_B));
-    c.sw(this.wrapping_add(EMITTER_TEX_B), tex_b);
+    let tex_a = rd32(c, def.wrapping_add(DEF_TEX_A));
+    let tex_b = rd32(c, def.wrapping_add(DEF_TEX_B));
 
     let half = FpuF32(0x3f00_0000);
     let start = FpuF32(rd32(c, def.wrapping_add(DEF_START)));
@@ -405,7 +444,13 @@ pub fn emitter_setup(c: &mut Cpu, self_full: u64, matrix_full: u64, def_full: u6
         let fade = FpuF32(rd32(c, def.wrapping_add(DEF_FADE)));
         (start + fade_in) + fade * half
     };
-    wr32(c, this.wrapping_add(EMITTER_START), span.0);
+    with_static_emitter(c, this, |s| {
+        s.num_flip_textures = mode_a as i32;
+        s.flip_texture_rate = f32::from_bits(mode_b);
+        s.texture_id = tex_a as i32;
+        s.blend_mode = tex_b;
+        s.duration = f32::from_bits(span.0);
+    });
 
     let start2 = FpuF32(rd32(c, def.wrapping_add(DEF_START)));
     let x_arg = if FpuF32::ZERO.le(start2) {
@@ -426,7 +471,7 @@ pub fn emitter_setup(c: &mut Cpu, self_full: u64, matrix_full: u64, def_full: u6
         rd32(c, def.wrapping_add(DEF_VEL_Z)),
         0,
     ];
-    let desc = this.wrapping_add(EMITTER_DESC);
+    let desc = this.wrapping_add(PARTICLE_IN_STATIC);
     with_frame(c, 0x60, |c, frame| {
         for (i, v) in velocity.into_iter().enumerate() {
             wr32(c, frame.wrapping_add(4 * i as u32), v);
@@ -484,63 +529,56 @@ pub fn morton_spread8(x: u32) -> u32 {
 
 // --- Emitter_ctor (0x00370018). ---------------------------------------------------------------
 
-/// `Emitter* Emitter_ctor(Emitter* self)` (0x370018): install the vtable, construct the emitter
-/// base at `+0x10` and clear the two state words; returns whole incoming `self`.
+/// `Emitter* Emitter_ctor(Emitter* self)` (0x370018): adopt the typed [`StaticEmitter`], install
+/// the vtable (raw: it stays guest), construct the emitter base at `+0x10` and clear the two
+/// state words; returns whole incoming `self`.
 pub fn emitter_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
+    c.object::<StaticEmitter>(this);
     c.sw(
         this.wrapping_add(EMITTER_VTABLE),
         EMITTER_CTOR_VTABLE as u64,
     );
-    let base = this.wrapping_add(EMITTER_DESC);
+    let base = this.wrapping_add(PARTICLE_IN_STATIC);
     call_full(c, BASE_CTOR_2F7A68, [sx(base) as u64, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(EMITTER_ZERO_0C), 0);
-    c.sw(this.wrapping_add(EMITTER_CTOR_ZERO), 0);
+    with_static_emitter(c, this, |s| {
+        s.initialized = 0;
+        s.current_flip_texture = 0.0;
+    });
     Ok(this_full)
 }
 
 // --- DynamicEmitter_ctor (0x00370b60). --------------------------------------------------------
 
-/// `sGmView* DynamicEmitter_ctor(sGmView* self)` (0x370b60): clear the view header, install the
-/// vtable, construct the emitter base at `+0x20`, set the default state words, mark both 16-bit
-/// id slots free (`-1`) and zero the `0x10`-byte block with `memset`; returns whole incoming
-/// `self`.
+/// `sGmView* DynamicEmitter_ctor(sGmView* self)` (0x370b60): adopt the typed [`DynEmitter`],
+/// clear the view header, install the vtable (raw), construct the emitter base at `+0x20`, set
+/// the default state words, mark both 16-bit id slots free (`-1`) and clear the draw bits (the
+/// old body's `memset` of the `0x10`-byte block is a typed clear); returns whole incoming `self`.
 pub fn dynamic_emitter_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(0x0c), 0);
-    c.sw(this.wrapping_add(0x10), 0);
-    c.sw(this.wrapping_add(0x14), 0);
+    c.object::<DynEmitter>(this);
+    with_dyn_emitter(c, this, |e| {
+        e.num_flip_textures = 0;
+        e.current_flip_texture = 0.0;
+        e.flip_texture_rate = 0.0;
+    });
     c.sw(
         this.wrapping_add(DYNAMIC_EMITTER_VTABLE),
         DYNAMIC_EMITTER_CTOR_VTABLE as u64,
     );
-    let base = this.wrapping_add(0x20);
+    let base = this.wrapping_add(PARTICLE_IN_DYNAMIC);
     call_full(c, BASE_CTOR_2F7A68, [sx(base) as u64, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(0x170), 0);
-    c.sw(this.wrapping_add(0x174), 1);
-    c.sw(this.wrapping_add(0x178), 0xffff_ffff);
-    c.sw(this.wrapping_add(0x17c), 0);
-    c.sw(this.wrapping_add(0x1a0), 0);
-    c.sw(this.wrapping_add(0x1a4), 0);
-    c.sw(this.wrapping_add(0x1e0), 0);
-    let ids = this.wrapping_add(DYNAMIC_EMITTER_IDS);
-    c.sh(ids, 0xffff);
-    c.sh(ids.wrapping_add(2), 0xffff);
-    let block = this.wrapping_add(DYNAMIC_EMITTER_BLOCK);
-    call_full(
-        c,
-        MEMSET_416210,
-        [
-            sx(block) as u64,
-            0,
-            DYNAMIC_EMITTER_BLOCK_LEN as u64,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    with_dyn_emitter(c, this, |e| {
+        e.initialized = 0;
+        e.enabled = 1;
+        e.num_sub_emitters = -1;
+        e.sub_emitter_id = 0;
+        e.positions = 0;
+        e.velocities = 0;
+        e.enabled_count = 0;
+        e.draw_ids = [0xffff; 2];
+        e.draw_bits = [0; 4];
+    });
     Ok(this_full)
 }
 
@@ -1191,7 +1229,7 @@ mod tests {
                 if seed % 5 != 0 {
                     c.bus.write32(DEF + DEF_SCALE, 1.5f32.to_bits());
                     c.bus
-                        .write32(EMITTER + EMITTER_DESC + EMD_SCALE, 0.25f32.to_bits());
+                        .write32(EMITTER + PARTICLE_IN_STATIC + EMD_SCALE, 0.25f32.to_bits());
                 }
                 for i in 0..6 {
                     c.bus.write32(RAND_STATE + 4 * i, r.next_u32());
@@ -1290,7 +1328,7 @@ mod tests {
     fn dynamic_emitter_ctor_boundary() {
         const ENTRY: u32 = 0x0037_0b60;
         const EMITTER: u32 = BASE + 0x8000;
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_dynamic_emitter_ctor,
             new_dynamic_emitter_ctor,
             48,
@@ -1302,7 +1340,24 @@ mod tests {
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
             },
+            ctor_map,
+            &[],
         );
+    }
+
+    /// The typed constructor clears the draw bits itself: the old body's `memset` of the block is
+    /// not compared (its clear is applied here, so the RAM is compared).
+    fn ctor_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == MEMSET_416210 {
+            let dst = r[1] as u32;
+            assert_eq!(r[2] as u32, 0);
+            assert_eq!(r[3] as u32, DYNAMIC_EMITTER_BLOCK_LEN);
+            for i in 0..DYNAMIC_EMITTER_BLOCK_LEN {
+                c.bus.write8(dst.wrapping_add(i), 0);
+            }
+            return fakes::Map::Drop(sx(dst));
+        }
+        fakes::kernel_map(c, r)
     }
 
     // --- PS2GraphicsMan_AllocBlendedMatrixHistory (0x003698e0). -------------------------------
