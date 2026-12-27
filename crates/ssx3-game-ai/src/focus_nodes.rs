@@ -56,6 +56,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 use std::collections::HashSet;
 use std::hash::{BuildHasherDefault, Hasher};
 
@@ -95,7 +96,8 @@ const SCRIPT_MAN_AT: u32 = 0xce8;
 /// The 0.2 of a cell the boxes are grown by: a `.lit4` word at `gp - 0x6e1c`.
 const GROW_AT: u32 = 0x6e1c;
 
-/// An octree node: eight child pointers, then the head of its object chain.
+/// The head of an octree node's object chain (`NashCell::lists[0]`).
+#[cfg(test)]
 const NODE_ITEMS: u32 = 0x20;
 /// An object: the next one in the chain.
 const OBJ_NEXT: u32 = 0x0;
@@ -205,7 +207,7 @@ fn repeat_at(path: &[u32], node: u32) -> String {
 /// to an object halts (cycle detection: `mark` is the object at the last power-of-two step), a
 /// few objects after the loop starts rather than after it has filled the list.
 fn collect_objects(c: &mut Cpu, script_man: u32, out: &mut Out, node: u32) -> R<()> {
-    let head = rd32(c, node.wrapping_add(NODE_ITEMS));
+    let head = read_cell(c, node, |n| n.lists[0]);
     if head == 0 {
         return Ok(());
     }
@@ -299,7 +301,8 @@ fn walk_nodes(c: &mut Cpu, script_man: u32, out: &mut Out, node: u32, recurse: b
                 open.pop();
                 continue;
             }
-            let kid = rd32(c, top.0.wrapping_add(4 * top.1));
+            let slot = top.1 as usize;
+            let kid = read_cell(c, top.0, |n| n.children[slot]);
             top.1 += 1;
             if kid != 0 {
                 (at, descend) = (kid, true);
@@ -629,7 +632,7 @@ fn walk_octree(
             if let Some(w) = word {
                 top.key.xyz[w] = top.key.xyz[w].wrapping_add(step);
             }
-            let kid = rd32(c, top.node.wrapping_add(off));
+            let kid = read_cell(c, top.node, |n| n.children[(off / 4) as usize]);
             if kid != 0 {
                 (node, key) = (kid, Key::Own(top.key));
                 break;

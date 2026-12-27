@@ -46,6 +46,7 @@ use crate::ssxapp::{nash_classify_instance, nash_classify_patch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{read_cell, read_hash};
 use ssx3_game_base::race::OcclusionMan;
 use ssx3_game_base::world::{Resource, patch_loaded, world_resource};
 use ssx3_game_render::model_view::{Row, world_to_clip_matrix_value};
@@ -99,7 +100,9 @@ const NASH_CLEARED: [u32; 13] = [
     0x94, 0x1098, 0x209c, 0x40a0, 0x50a8, 0x70ac, 0x78b4, 0x7abc, 0x7bc0, 0x7fc4, 0x50a4, 0x78b0,
     0x7ab8,
 ];
-/// The eight octant roots: cell at +0, node at +0x10, `0x14` bytes apart.
+/// The eight octant roots (`NashHash::roots`), `0x14` bytes apart; the cull gets a root's key by
+/// address.
+#[cfg(test)]
 const ROOT_NODE: u32 = 0x10;
 const ROOT_SIZE: u32 = 0x14;
 const ROOT_COUNT: u32 = 8;
@@ -154,8 +157,10 @@ const NASH_PATCHES: u32 = NASH_PATCH_COUNT + 4;
 pub(crate) const PAIR_NODE: u32 = 0x00;
 pub(crate) const PAIR_CLIP: u32 = 0x04;
 pub(crate) const PAIR_SIZE: u32 = 0x08;
-/// A world node: patch list head at +0x24, effect list head at +0x28.
+/// A world node's patch list head at +0x24 and effect list head at +0x28 (`NashCell::lists`).
+#[cfg(test)]
 const NODE_PATCHES: u32 = 0x24;
+#[cfg(test)]
 const NODE_EFFECTS: u32 = 0x28;
 const NODE_TYPE: u32 = 0x08;
 /// An effect: next at +0, kind at +8, bounding sphere at +0x50.
@@ -176,7 +181,9 @@ const MODEL_NODE_HEAD: u32 = 0x28;
 const LIST_SRC: u32 = 0x00;
 const LIST_FRUSTUM: u32 = 0x04;
 const LIST_SIZE: u32 = 0x08;
+#[cfg(test)]
 pub(crate) const SRC_INSTANCE_HEAD: u32 = 0x20;
+#[cfg(test)]
 const SRC_PATCH_HEAD: u32 = 0x24;
 
 /// `Nash_ClassifyEffect` node box (`boxMin` at +0x68, `boxMax` at +0x74) and sphere at +0x50.
@@ -291,7 +298,7 @@ pub fn nash_collect_patches(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
     loop {
         let node = c.lw(pair.wrapping_add(PAIR_NODE)) as u32;
         remaining = sx((remaining as u32).wrapping_sub(1));
-        let mut patch = c.lw(node.wrapping_add(NODE_PATCHES));
+        let mut patch = sx(read_cell(c, node, |n| n.lists[1]));
         let next_pair = pair.wrapping_add(PAIR_SIZE);
         if patch != 0 {
             loop {
@@ -484,7 +491,7 @@ pub fn nash_collect_effects(c: &mut Cpu, this: u32, nodes: u32, count: u64) {
     loop {
         let node = c.lw(pair) as u32;
         remaining = sx((remaining as u32).wrapping_sub(1));
-        let mut fx = c.lw(node.wrapping_add(NODE_EFFECTS));
+        let mut fx = sx(read_cell(c, node, |n| n.lists[2]));
         let next_pair = pair.wrapping_add(PAIR_SIZE);
         if fx != 0 {
             loop {
@@ -546,7 +553,7 @@ pub fn nash_classify_instances(c: &mut Cpu, this: u32, lists: u32, count: u64) {
             let list = list_ptr;
             let src = c.lw(list.wrapping_add(LIST_SRC)) as u32;
             remaining = sx((remaining as u32).wrapping_sub(1));
-            let mut node = c.lw(src.wrapping_add(SRC_INSTANCE_HEAD));
+            let mut node = sx(read_cell(c, src, |n| n.lists[0]));
             let next_list = list.wrapping_add(LIST_SIZE);
             if node != 0 {
                 let mut occluders = c.lw(list.wrapping_add(LIST_FRUSTUM)) as u32;
@@ -586,7 +593,7 @@ pub fn nash_classify_patches(c: &mut Cpu, this: u32, lists: u32, count: u64) {
             let list = list_ptr;
             let src = c.lw(list.wrapping_add(LIST_SRC)) as u32;
             remaining = sx((remaining as u32).wrapping_sub(1));
-            let mut node = c.lw(src.wrapping_add(SRC_PATCH_HEAD));
+            let mut node = sx(read_cell(c, src, |n| n.lists[1]));
             let next_list = list.wrapping_add(LIST_SIZE);
             if node != 0 {
                 let mut occluders = c.lw(list.wrapping_add(LIST_FRUSTUM)) as u32;
@@ -794,7 +801,7 @@ pub fn nash_gather_visible(
     call_full(c, NASH_EMPTY_HOOK, [hook, 0, 0, 0, 0, 0, 0, 0])?;
 
     let occ = c.lw(this.wrapping_add(NASH_OCCLUSION));
-    let first_node = c.lw(roots.wrapping_add(ROOT_NODE));
+    let first_node = sx(read_hash(c, roots, |h| h.roots[0].cell));
     let mask = c.read_object::<OcclusionMan, _>(occ as u32, |man| man.mask);
     with_stack(c, CULL_CONTEXT_BYTES, |c, ctx| {
         c.sw(ctx.wrapping_add(CULL_OCCLUSION), occ);
@@ -802,17 +809,22 @@ pub fn nash_gather_visible(
         c.sw(ctx.wrapping_add(CULL_WORLD), this64);
         c.sw(ctx.wrapping_add(CULL_INSIDE), 0);
         if first_node != 0 {
-            call_full(
-                c,
-                NASH_CULL_NODE,
-                [sx(ctx), first_node, roots64, 0, 0, 0, 0, 0],
-            )?;
+            // The key of the root is read by address.
+            c.peek_at(&[roots], |c| {
+                call_full(
+                    c,
+                    NASH_CULL_NODE,
+                    [sx(ctx), first_node, roots64, 0, 0, 0, 0, 0],
+                )
+            })?;
         }
         for k in 1..ROOT_COUNT {
             let root = roots.wrapping_add(ROOT_SIZE * k);
-            let node = c.lw(root.wrapping_add(ROOT_NODE));
+            let node = sx(read_hash(c, roots, |h| h.roots[k as usize].cell));
             if node != 0 {
-                call_full(c, NASH_CULL_NODE, [sx(ctx), node, sx(root), 0, 0, 0, 0, 0])?;
+                c.peek_at(&[root], |c| {
+                    call_full(c, NASH_CULL_NODE, [sx(ctx), node, sx(root), 0, 0, 0, 0, 0])
+                })?;
             }
         }
         Ok(())

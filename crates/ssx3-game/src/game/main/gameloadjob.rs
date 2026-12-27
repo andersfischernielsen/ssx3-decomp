@@ -108,18 +108,24 @@ pub(crate) async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
 
     // The 168-byte grid ("Nash"): 2x2x2 entries of 0x14 bytes, the word at +0x10 cleared.
     let grid = new(c, 0xa8, 0x4a_0000 + 0x2a58, 0)?;
-    for k in 0..8u32 {
-        c.sw(grid + k * 0x14 + 0x10, 0);
+    // The hash is typed from its allocation on (`ssx3_game_base::nash`).
+    c.object::<ssx3_game_base::nash::NashHash>(grid);
+    for k in 0..8usize {
+        ssx3_game_base::nash::with_hash(c, grid, |h| h.roots[k].cell = 0);
     }
     c.object::<GameModule>(this).nash = grid;
-    c.sw(grid + 0xa0, 0);
-    c.sw(grid + 0xa4, 0);
-    // (a0..a3 as the grid loops leave them)
-    let be = call(
-        c,
-        BE_GET_BE,
-        &[0xffff_ffff, grid + 0xa0, 0xffff_ffff, grid + 0xa0],
-    )?;
+    ssx3_game_base::nash::with_hash(c, grid, |h| {
+        h.removals = 0;
+        h.fwd_diff_cache = 0;
+    });
+    // (a0..a3 as the grid loops leave them; the removals' address goes along)
+    let be = c.lend_at(&[grid + 0xa0], |c| {
+        call(
+            c,
+            BE_GET_BE,
+            &[0xffff_ffff, grid + 0xa0, 0xffff_ffff, grid + 0xa0],
+        )
+    })?;
     call(c, BE_GET_INTERFACE, &[be, 0])?;
     let font = new(c, 0x84, base - 0x4ab8, 0)?;
     let font = call(c, 0x0039_15e8, &[font, base - 0x4aa8, 0])?; // cFont_cFont (debug font)
