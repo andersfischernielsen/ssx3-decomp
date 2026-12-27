@@ -175,6 +175,7 @@ pub(crate) const PATCH_SPHERE: u32 = 0x140;
 const ITEM_MODEL: u32 = 0x00;
 const ITEM_ARG: u32 = 0x04;
 const ITEM_SIZE: u32 = 0x08;
+#[cfg(test)]
 const MODEL_NODE_HEAD: u32 = 0x28;
 /// A visible-list entry (8 bytes): source at +0, frustum at +4; source heads: instance +0x20,
 /// patch +0x24.
@@ -438,7 +439,8 @@ pub fn nash_classify_effects(c: &mut Cpu, this: u32, items: u32, count: u64) {
             let item = item_ptr;
             let model = c.lw(item.wrapping_add(ITEM_MODEL)) as u32;
             remaining = sx((remaining as u32).wrapping_sub(1));
-            let mut node = c.lw(model.wrapping_add(MODEL_NODE_HEAD));
+            // `model` is a Nash cell: the head of its third item list.
+            let mut node = sx(read_cell(c, model, |cell| cell.lists[2]));
             let next_item = item.wrapping_add(ITEM_SIZE);
             if node != 0 {
                 loop {
