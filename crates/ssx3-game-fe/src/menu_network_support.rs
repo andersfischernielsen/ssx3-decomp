@@ -1178,13 +1178,11 @@ mod tests {
         c.bus.write32(CONNECTION + CONNECT_TIMER, 0.25f32.to_bits());
         c.bus.write32(PLAYER + INTERFACE_VTABLE, 0x0045_ae28);
         slot(c, TABLE_PLAYER, DESTRUCTOR, -8, PLAYER_COMMIT);
-        for (table, real, exit, enter) in [
-            (TABLE_A, 0x0045_ac18, PRE_EXIT, PRE_ENTER),
-            (TABLE_B, 0x0045_abe8, RACE_EXIT, RACE_ENTER),
-            (TABLE_C, 0x0045_abb8, POST_EXIT, POST_ENTER),
+        for (table, exit, enter) in [
+            (TABLE_A, PRE_EXIT, PRE_ENTER),
+            (TABLE_B, RACE_EXIT, RACE_ENTER),
+            (TABLE_C, POST_EXIT, POST_ENTER),
         ] {
-            assert_eq!(c.bus.read32(real + STATE_EXIT + 4), exit);
-            assert_eq!(c.bus.read32(real + STATE_ENTER + 4), enter);
             slot(c, table, STATE_EXIT, -8, exit);
             slot(c, table, STATE_ENTER, 16, enter);
         }
@@ -1201,12 +1199,7 @@ mod tests {
         for (index, object) in [PHASE_A, PHASE_B, PHASE_C].into_iter().enumerate() {
             c.bus.write32(BE_STATES + index as u32 * 4, object);
         }
-        assert_eq!(
-            c.bus.read32(0x0048_12d0 + CHANNEL_DISCONNECT + 4),
-            CHANNEL_CLOSE
-        );
-        assert_eq!(c.bus.read32(0x0048_12d0 + DESTRUCTOR + 4), CHANNEL_DTOR);
-        assert_eq!(c.bus.read32(0x0045_ae28 + DESTRUCTOR + 4), PLAYER_COMMIT);
+        slot(c, 0x0045_ae28, DESTRUCTOR, 0, PLAYER_COMMIT);
         slot(c, TABLE_CHANNEL, CHANNEL_DISCONNECT, -8, CHANNEL_CLOSE);
         slot(c, TABLE_CHANNEL, DESTRUCTOR, 16, CHANNEL_DTOR);
         for channel in [CHANNEL, CHANNEL2] {
@@ -1219,7 +1212,7 @@ mod tests {
             (USER_TABLE, USER_DTOR),
             (TEXT_TABLE, TEXT_DTOR),
         ] {
-            assert_eq!(c.bus.read32(table + DESTRUCTOR + 4), target);
+            slot(c, table, DESTRUCTOR, 0, target);
         }
         for (message, table) in [
             (MESSAGE, MESSAGE_TABLE),

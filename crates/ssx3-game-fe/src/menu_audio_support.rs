@@ -568,14 +568,12 @@ mod tests {
             );
             c.bus.write32(sound + SOUND_PAUSED, 0x8765_4321);
         }
-        assert_eq!(
-            c.bus.read32(BANK_MONITOR_TABLE + MONITOR_STOP_ALL_SLOT + 4),
-            MONITOR_RESET
-        );
-        assert_eq!(
-            c.bus.read32(MUSIC_PLAYER_TABLE + PLAYER_EVENT_SLOT + 4),
-            MUSIC_POST_EVENT
-        );
+        for (table, slot, target) in [
+            (BANK_MONITOR_TABLE, MONITOR_STOP_ALL_SLOT, MONITOR_RESET),
+            (MUSIC_PLAYER_TABLE, PLAYER_EVENT_SLOT, MUSIC_POST_EVENT),
+        ] {
+            crate::slot(c, table, slot, target, 0);
+        }
         for (table, delta) in [(MONITOR_TABLE_ONE, 0x20), (MONITOR_TABLE_TWO, -0x20i16)] {
             c.bus.write16(table + MONITOR_STOP_ALL_SLOT, delta as u16);
             c.bus

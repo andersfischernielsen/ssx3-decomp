@@ -14,6 +14,13 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f, waits};
 
 use ssx3_ee_rt::funcs::GuestFn;
 
+/// Install one virtual method and its signed receiver adjustment in a fixture.
+#[cfg(test)]
+fn slot(c: &mut ssx3_ee_rt::Cpu, table: u32, slot: u32, target: u32, delta: i16) {
+    c.bus.write16(table + slot, delta as u16);
+    c.bus.write32(table + slot + 4, target);
+}
+
 pub mod all_in_one_fe;
 pub mod audio_lock_support;
 pub mod audio_update_support;

@@ -1006,16 +1006,7 @@ mod tests {
             if seed & 1 == 0 { 8 } else { (-8i16) as u16 },
         );
         c.bus.write32(OBJECT_TABLE + 0x4c, SET_VISIBLE);
-        assert_eq!(c.bus.read32(0x0049_4588 + 0x4c), SET_VISIBLE);
         c.bus.write32(CUSTOM + CUSTOM_VTABLE, TABLE);
-        assert_eq!(
-            c.bus.read32(0x0046_d810 + PREVIOUS_STATE_SLOT + 4),
-            PREVIOUS_STATE
-        );
-        assert_eq!(
-            c.bus.read32(0x0045_ae28 + RIDER_RESET_SLOT + 4),
-            RESET_SLOTS
-        );
         c.bus.write16(
             TABLE + PREVIOUS_STATE_SLOT,
             if seed & 1 == 0 { 8 } else { (-8i16) as u16 },

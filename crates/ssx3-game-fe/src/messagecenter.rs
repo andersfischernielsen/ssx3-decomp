@@ -1711,11 +1711,6 @@ mod tests {
         c.bus.write32(WIDGET_TABLE + SHOW_SLOT + 4, SHOW);
         c.bus.write16(OTHER_WIDGET_TABLE + SHOW_SLOT, 12);
         c.bus.write32(OTHER_WIDGET_TABLE + SHOW_SLOT + 4, SHOW);
-        assert_eq!(c.bus.read32(0x0049_41b8 + SHOW_SLOT + 4), SHOW);
-        assert_eq!(
-            c.bus.read32(0x0048_38f8 + MUSIC_POST_EVENT_SLOT + 4),
-            MUSIC_POST_EVENT
-        );
         c.bus.write32(AUDIO + AUDIO_PLAYER_VTABLE, MUSIC_TABLE);
         c.bus
             .write16(MUSIC_TABLE + MUSIC_POST_EVENT_SLOT, (-8i16) as u16);

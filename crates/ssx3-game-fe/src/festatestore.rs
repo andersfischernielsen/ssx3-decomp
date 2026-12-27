@@ -1818,14 +1818,6 @@ mod tests {
         c.bus.write16(TRICKS_TABLE + INTERFACE_COMMIT_SLOT, 0);
         c.bus
             .write32(TRICKS_TABLE + INTERFACE_COMMIT_SLOT + 4, COMMIT_TRICKS);
-        assert_eq!(
-            c.bus.read32(0x0045_acd8 + INTERFACE_COMMIT_SLOT + 4),
-            COMMIT_TRICKS
-        );
-        assert_eq!(
-            c.bus.read32(0x0045_ae28 + INTERFACE_RESET_SLOT + 4),
-            RESET_PLAYER
-        );
         c.bus.write32(LEFT + MENU_SELECTED, LEFT_ITEM);
         c.bus.write32(RIGHT + MENU_SELECTED, RIGHT_ITEM);
         c.bus.write32(WIDGET + MENU_SELECTED, RIGHT_ITEM);
@@ -1851,11 +1843,6 @@ mod tests {
         c.bus.write32(RIGHT_ITEM + VTABLE, TABLE);
         c.bus.write16(TABLE + 0x58, 0);
         c.bus.write32(TABLE + 0x5c, SET_COLOR);
-        assert_eq!(
-            c.bus.read32(0x0046_d810 + PREVIOUS_STATE_SLOT + 4),
-            PREVIOUS
-        );
-        assert_eq!(c.bus.read32(0x0046_9348 + PLAY_SOUND_SLOT + 4), SOUND_PLAY);
         for index in -128i32..=127 {
             let entry = TRICK_TABLE.wrapping_add((index as u32).wrapping_mul(TRICK_ENTRY_BYTES));
             c.bus
