@@ -122,7 +122,9 @@ const NET_NODE_INDEX: u32 = 0x38;
 const NET_TRACKERS: u32 = 0x58;
 const NODE_WORD1: u32 = 0x4;
 const NODE_BRANCHES: u32 = 0x10;
+#[cfg(test)]
 const TRACKER_LANE: u32 = 0x20;
+#[cfg(test)]
 const TRACKER_NODE: u32 = 0x2c;
 
 /// PATH player state and map/track layout.
@@ -490,22 +492,23 @@ pub fn path_select_branch(c: &mut Cpu, node: i64, lane_arg: i64) -> i32 {
     let header32 = header as u32;
     let tracker_table = net.wrapping_add((header32 >> 14) & 0x7c);
     let tracker = rd32(c, tracker_table.wrapping_add(NET_TRACKERS));
-    let tracker_node = c.lh(tracker.wrapping_add(TRACKER_NODE)) as i16 as i64;
+    let tracker_node =
+        ssx3_game_base::pathfinder::read_track(c, tracker, |t| t.fixed) as i16 as i64;
     let branches = record.wrapping_add(NODE_BRANCHES);
     let mut best: i64 = -1;
     let mut lane = lane_arg;
     if tracker_node == node {
-        let lane_word = rd32(c, tracker.wrapping_add(TRACKER_LANE));
+        let lane_word = ssx3_game_base::pathfinder::read_track(c, tracker, |t| t.flags);
         let lane4 = sext4(lane_word) as i32;
         let node_count = (header32 as i32) >> 28;
         lane = (lane4 & 0x7f) as i64;
         if node_count > 0 {
             let new_lane = lane4.wrapping_sub(1);
             let new_word = (lane_word & 0xffff_fff0) | (new_lane as u32 & 0xf);
-            wr32(c, tracker.wrapping_add(TRACKER_LANE), new_word);
+            ssx3_game_base::pathfinder::with_track(c, tracker, |t| t.flags = new_word);
             let low4 = sext4((new_lane & 0xf) as u32) as i32;
             if low4 == -1 {
-                c.sh(tracker.wrapping_add(TRACKER_NODE), u64::MAX);
+                ssx3_game_base::pathfinder::with_track(c, tracker, |t| t.fixed = 0xffff);
             }
         }
     }

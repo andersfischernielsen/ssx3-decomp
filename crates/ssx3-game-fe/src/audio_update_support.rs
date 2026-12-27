@@ -121,8 +121,9 @@ pub fn stream_handle(c: &mut Cpu) -> Result<u64, Unwound> {
     if (stream as i64) < 0 {
         return Ok(u64::MAX);
     }
-    let data = legacy_call(c, PATH_GET_TRACK_DATA, &[stream])?;
-    Ok(c.lw(data as u32))
+    let player = legacy_call(c, PATH_GET_TRACK_DATA, &[stream])?;
+    let handle = ssx3_game_base::pathfinder::read_player(c, player as u32, |p| p.handle);
+    Ok(handle as i32 as i64 as u64)
 }
 
 fn legacy_monitor_update(c: &mut Cpu, root: u64, dt: FpuF32) -> Flow {
