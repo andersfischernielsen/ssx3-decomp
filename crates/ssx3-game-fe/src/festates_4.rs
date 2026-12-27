@@ -2195,8 +2195,19 @@ pub mod hud_draw {
         align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
         elem_size_value,
     };
+    use ssx3_game_base::hud::{Hud1P, read_hud};
     use ssx3_game_render::text_draw::measure_text_value;
     use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
+
+    /// A float of the HUD at `hud`.
+    fn hud_fl(c: &mut Cpu, hud: u64, f: impl FnOnce(&Hud1P) -> f32) -> FpuF32 {
+        FpuF32::from_f32(read_hud(c, hud as u32, f))
+    }
+
+    /// A word of the HUD at `hud`, sign-extended as `lw` gives it.
+    fn hud_word(c: &mut Cpu, hud: u64, f: impl FnOnce(&Hud1P) -> u32) -> u64 {
+        sx(read_hud(c, hud as u32, f))
+    }
 
     const FONT_DRAW_TEXT: u32 = 0x0039_1cb0;
     const FONT_DRAW_TEXT_VARARGS: u32 = 0x001d_c990;
@@ -2219,27 +2230,9 @@ pub mod hud_draw {
     const UI_STRIP_DRAW_SLOT: u32 = 0x238;
     const UI_SCREEN_SLOT: u32 = 0x150;
 
-    /// The HUD (`cOVStateHUD1P`) fields the draws read.
-    const HUD_SEPARATOR_WIDTH: u32 = 0x16c;
-    const HUD_DIGIT_WIDTH: u32 = 0x170;
-    const HUD_SIGN_ADVANCE: u32 = 0x174;
-    const HUD_ONE_WIDTH: u32 = 0x178;
-    const HUD_FADE: u32 = 0x194;
-    const HUD_ALPHA: u32 = 0x198;
-    const HUD_LINES: u32 = 0x19c;
-    const HUD_LINE_WIDTH: u32 = 0x1fc;
-    const HUD_LINE_HEIGHT: u32 = 0x200;
-    const LINE_STRIDE: u32 = 0x68;
-    const HUD_LINE_COUNT: u32 = 0x3a4;
-    const HUD_LIT_LINES: u32 = 0x3a8;
-    const HUD_BOX_SIZE: u32 = 0x3ac;
-    const HUD_TEXT_B: u32 = 0x428;
-    /// The HUD font (the time draws) and the first text object (the fading text) are one word.
-    const HUD_FONT: u32 = 0x42c;
-    const HUD_TEXT_A: u32 = 0x42c;
-    const HUD_SEPARATOR: u32 = 0x430;
-    const HUD_SPRITE_TEXTURE: u32 = 0x4a0;
-    const HUD_BOX_PIECES: u32 = 0x4e4;
+    /// The radio lines' text (`Hud1P::BIG_RADIO_TEXT`, guest bytes), one per stride.
+    const HUD_LINES: u32 = Hud1P::BIG_RADIO_TEXT;
+    const LINE_STRIDE: u32 = Hud1P::BIG_RADIO_TEXT_STRIDE;
     /// The fading text's element in the element table.
     const FADING_ELEMENT: u32 = 0x870;
 
@@ -2543,7 +2536,7 @@ pub mod hud_draw {
             c.sb(buffer.wrapping_add(text.len() as u32), 0);
             c.f[12] = at_xy[0].0;
             c.f[13] = at_xy[1].0;
-            let font = rd(c, hud, HUD_FONT);
+            let font = hud_word(c, hud, |h| h.hud_font);
             call(c, FONT_DRAW_TEXT, &[font, sx(buffer)]).map(|_| ())
         })
     }
@@ -2574,9 +2567,9 @@ pub mod hud_draw {
             FpuF32(0x4040_0000)
         };
         // The box: `digit * groups + (separator + 4) * (groups - 1)` wide, the font's lines high.
-        let separator = fl(c, hud, HUD_SEPARATOR_WIDTH);
-        let font = rd(c, hud, HUD_FONT);
-        let digit = fl(c, hud, HUD_DIGIT_WIDTH);
+        let separator = hud_fl(c, hud, |h| h.time_separator_width);
+        let font = hud_word(c, hud, |h| h.hud_font);
+        let digit = hud_fl(c, hud, |h| h.time_value_width);
         let lines = FpuF32::from_i32(font_lines(c, font));
         let line_height = font_base_scale(c, font)[1];
         let width = digit * groups + (separator + TWO + TWO) * (groups - ONE);
@@ -2592,14 +2585,14 @@ pub mod hud_draw {
             t.vertical,
         )?;
         // The font's size and colour; the advances of a digit, a narrow one and a separator.
-        let font = rd(c, hud, HUD_FONT);
+        let font = hud_word(c, hud, |h| h.hud_font);
         let base = font_base_scale(c, font);
         set_font_scale(c, font, [base[0] * t.scale[0], base[1] * t.scale[1]]);
-        let font = rd(c, hud, HUD_FONT);
+        let font = hud_word(c, hud, |h| h.hud_font);
         set_font_color(c, font, t.colour);
-        let digit_advance = (fl(c, hud, HUD_DIGIT_WIDTH) + TWO) * t.scale[0];
-        let one_shift = fl(c, hud, HUD_ONE_WIDTH) * t.scale[0];
-        let separator_advance = (fl(c, hud, HUD_SEPARATOR_WIDTH) + TWO) * t.scale[0];
+        let digit_advance = (hud_fl(c, hud, |h| h.time_value_width) + TWO) * t.scale[0];
+        let one_shift = hud_fl(c, hud, |h| h.digit_one_offset_x) * t.scale[0];
+        let separator_advance = (hud_fl(c, hud, |h| h.time_separator_width) + TWO) * t.scale[0];
 
         if t.flags & FLAG_SIGN != 0 {
             let text = if t.flags & FLAG_MINUS != 0 {
@@ -2609,9 +2602,9 @@ pub mod hud_draw {
             };
             c.f[12] = pen[0].0;
             c.f[13] = pen[1].0;
-            let font = rd(c, hud, HUD_FONT);
+            let font = hud_word(c, hud, |h| h.hud_font);
             call(c, FONT_DRAW_TEXT, &[font, sx(text)])?;
-            pen[0] = pen[0] + fl(c, hud, HUD_SIGN_ADVANCE);
+            pen[0] = pen[0] + hud_fl(c, hud, |h| h.time_prefix_width);
         }
 
         let mut text: Vec<Vec<u8>> = Vec::with_capacity(3);
@@ -2625,8 +2618,8 @@ pub mod hud_draw {
             // The separator, then the next group.
             c.f[12] = pen[0].0;
             c.f[13] = pen[1].0;
-            let font = rd(c, hud, HUD_FONT);
-            let separator_text = rd(c, hud, HUD_SEPARATOR);
+            let font = hud_word(c, hud, |h| h.hud_font);
+            let separator_text = hud_word(c, hud, |h| h.time_divider);
             call(c, FONT_DRAW_TEXT, &[font, separator_text])?;
             pen[0] = pen[0] + separator_advance;
             let next = [pen[0] + narrowing(group, one_shift), pen[1]];
@@ -2634,7 +2627,7 @@ pub mod hud_draw {
             pen[0] = pen[0] + digit_advance;
         }
         if t.flags & FLAG_FRACTION != 0 {
-            let font = rd(c, hud, HUD_FONT);
+            let font = hud_word(c, hud, |h| h.hud_font);
             c.f[12] = pen[0].0;
             c.f[13] = pen[1].0;
             call(
@@ -2821,7 +2814,7 @@ pub mod hud_draw {
         }
         let element = (obj as u32).wrapping_add(0x240);
         let start = elem_position_value(c, element);
-        let texture = c.lw(at(this, HUD_SPRITE_TEXTURE));
+        let texture = hud_word(c, this, |h| h.gen_tex_elem[3]);
         let size = elem_size_value(c, element, texture as u32);
         let mut scale_of = elem_scale_value(c, element);
         if let Some(m) = scale {
@@ -2853,7 +2846,7 @@ pub mod hud_draw {
         colour[0] = colour[0] * alpha;
         let step = (size[0] + TWO) * scale_of[0];
         for _ in 0..count {
-            let texture = c.lw(at(this, HUD_SPRITE_TEXTURE));
+            let texture = hud_word(c, this, |h| h.gen_tex_elem[3]);
             draw_pip(c, this, texture, p, size, scale_of, colour)?;
             p[0] = p[0] + step;
         }
@@ -2944,14 +2937,16 @@ pub mod hud_draw {
         let row = c.lb(at(element64, ELEM_LAYER));
         let align_y = c.lb(at(element64, ELEM_ALIGN_V));
         scale[1] = scale[1] * inverse;
-        let size = [fl(c, hud, HUD_BOX_SIZE), fl(c, hud, HUD_BOX_SIZE + 4)];
+        let size = read_hud(c, hud as u32, |h| {
+            h.big_radio_bkgd_size.map(FpuF32::from_f32)
+        });
         let size = [size[0], size[1] * inverse];
         let mut out =
             align_elem_position_value(c, position, size, [ONE, ONE], hud, 0, align_x, align_y)?;
 
         // Slide in: `(1 - fade)^2` of the way from the bottom of the screen (510) or from left
         // of the screen edge.
-        let fade = fl(c, hud, HUD_FADE);
+        let fade = hud_fl(c, hud, |h| h.big_radio_bkgd_anim_frame);
         if fade.lt(ONE) {
             let k = ONE - fade;
             let k = k * k;
@@ -2978,7 +2973,7 @@ pub mod hud_draw {
         let top = out[1];
         for (i, width) in widths.into_iter().enumerate() {
             let next = cursor + width;
-            let sprite = c.lw(at(hud, HUD_BOX_PIECES + 4 * i as u32)) as u32;
+            let sprite = read_hud(c, hud as u32, |h| h.gen_tex_elem[20 + i]);
             let (texture_rect, image) = read_texture_element(c, sprite, |e| {
                 (
                     [
@@ -3001,20 +2996,20 @@ pub mod hud_draw {
         // (0, 0); the lines are drawn two rows above the box's.
         let k = gp_fl(c, -0x530c);
         let gap = gp_fl(c, -0x5308);
-        let text_a = object_at(c, hud, HUD_TEXT_A);
+        let text_a = hud_word(c, hud, |h| h.hud_font);
         let base = font_base_scale(c, text_a);
         set_font_scale(c, text_a, [base[0] * scale[0], base[1] * scale[1]]);
         let scale_b = [scale[0] * k, scale[1] * k];
-        let text_b = object_at(c, hud, HUD_TEXT_B);
+        let text_b = hud_word(c, hud, |h| h.fe_font);
         let base = font_base_scale(c, text_b);
         set_font_scale(c, text_b, [base[0] * scale_b[0], base[1] * scale_b[1]]);
-        let text_a = object_at(c, hud, HUD_TEXT_A);
+        let text_a = hud_word(c, hud, |h| h.hud_font);
         set_font_shadow_offset(c, text_a, [ZERO; 2]);
-        let text_b = object_at(c, hud, HUD_TEXT_B);
+        let text_b = hud_word(c, hud, |h| h.fe_font);
         set_font_shadow_offset(c, text_b, [ZERO; 2]);
         let lines_row = add32(row, 2);
         set_draw_layer(c, lines_row);
-        let count = c.lw(at(hud, HUD_LINE_COUNT));
+        let count = hud_word(c, hud, |h| h.big_radio_text_lines_num as u32);
         out[1] = out[1] + gap;
         if (count as i64) > 0 {
             let margin = FpuF32(0x41a0_0000);
@@ -3022,19 +3017,19 @@ pub mod hud_draw {
             loop {
                 let offset = LINE_STRIDE.wrapping_mul(index as u32);
                 let text = sx(at(hud, HUD_LINES).wrapping_add(offset));
-                let lit = c.lw(at(hud, HUD_LIT_LINES));
+                let lit = hud_word(c, hud, |h| h.big_radio_text_line_song_index_max as u32);
                 let (object, colour_at) = if (lit as i64) < (index as i64) {
-                    (object_at(c, hud, HUD_TEXT_B), COLOUR_DIM)
+                    (hud_word(c, hud, |h| h.fe_font), COLOUR_DIM)
                 } else if index == 0 {
-                    (object_at(c, hud, HUD_TEXT_A), COLOUR_FIRST)
+                    (hud_word(c, hud, |h| h.hud_font), COLOUR_FIRST)
                 } else {
-                    (object_at(c, hud, HUD_TEXT_B), COLOUR_LIT)
+                    (hud_word(c, hud, |h| h.fe_font), COLOUR_LIT)
                 };
                 let mut colour = read_colour(c, colour_at as u64);
-                let alpha = fl(c, hud, HUD_ALPHA);
+                let alpha = hud_fl(c, hud, |h| h.big_radio_text_anim_frame);
                 colour[0] = colour[0] * alpha;
                 set_font_color(c, object, colour);
-                let width = fl(c, hud, HUD_LINE_WIDTH + offset);
+                let width = hud_fl(c, hud, |h| h.radio_text_size(index as usize)[0]);
                 let at_x = if (align_x as i64) < 0 {
                     out[0] + margin
                 } else if (align_x as i64) > 0 {
@@ -3046,10 +3041,10 @@ pub mod hud_draw {
                 c.f[13] = out[1].0;
                 call(c, FONT_DRAW_TEXT, &[object, text])?;
                 // The next line: down by its height in screen units.
-                let height = fl(c, hud, HUD_LINE_HEIGHT + offset) * inverse;
+                let height = hud_fl(c, hud, |h| h.radio_text_size(index as usize)[1]) * inverse;
                 out[1] = out[1] + height;
                 index += 1;
-                let count = c.lw(at(hud, HUD_LINE_COUNT));
+                let count = hud_word(c, hud, |h| h.big_radio_text_lines_num as u32);
                 if (index as i64) >= (count as i64) {
                     break;
                 }
@@ -3057,16 +3052,11 @@ pub mod hud_draw {
         }
         // Both text objects' offsets back to (2, 2).
         let both = [TWO; 2];
-        let text_a = object_at(c, hud, HUD_TEXT_A);
+        let text_a = hud_word(c, hud, |h| h.hud_font);
         set_font_shadow_offset(c, text_a, both);
-        let text_b = object_at(c, hud, HUD_TEXT_B);
+        let text_b = hud_word(c, hud, |h| h.fe_font);
         set_font_shadow_offset(c, text_b, both);
         Ok(())
-    }
-
-    /// The text object (a font) in the HUD word at `field`.
-    fn object_at(c: &mut Cpu, hud: u64, field: u32) -> u64 {
-        rd(c, hud, field)
     }
 
     pub fn hud_draw_fading_text_a(c: &mut Cpu) {

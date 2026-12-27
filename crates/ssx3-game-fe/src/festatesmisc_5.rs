@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
+use ssx3_game_base::hud::{Hud1P, HudRadar, read_hud, with_hud};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -1148,6 +1149,61 @@ mod meter {
     pub const LAST_RIDER: u32 = 0x34;
 }
 
+/// The typed HUD the meter lives in, with its rider slot: the meter is the `cHUDRadar` of
+/// `Hud1P::rider_info[slot]` (`hud + 0x48 + 0x8c * slot + 8`). `None` for a meter anywhere else
+/// (a fixture's meter): its words are guest bytes.
+fn meter_home(c: &mut Cpu, this: u64) -> Option<(u32, usize)> {
+    (0..2usize).find_map(|slot| {
+        let hud = (this as u32).wrapping_sub(0x50 + 0x8c * slot as u32);
+        c.live_object::<Hud1P>(hud).map(|_| (hud, slot))
+    })
+}
+
+/// The float word of the radar at byte offset `field` (the `meter::` words).
+fn radar_word(r: &HudRadar, field: u32) -> f32 {
+    match field {
+        meter::TEXT_X => r.text_pos[0],
+        meter::TEXT_Y => r.text_pos[1],
+        meter::TOP => r.strip_top,
+        meter::BOTTOM => r.strip_bottom,
+        meter::CENTRE_X => r.strip_center_x,
+        meter::BAR_BOTTOM => r.bar_top,
+        meter::BAR_TOP => r.bottom_arrow_row,
+        meter::SCALE => r.pixels_per_unit,
+        _ => panic!("meter has no float word at {field:#x}"),
+    }
+}
+
+/// `lwc1 this+field` of a meter word: from the typed HUD that holds the meter, else the bytes.
+fn meter_f(c: &mut Cpu, this: u64, field: u32) -> FpuF32 {
+    match meter_home(c, this) {
+        Some((hud, slot)) => read_hud(c, hud, |h| {
+            FpuF32(radar_word(&h.rider_info[slot].radar, field).to_bits())
+        }),
+        None => fl(c, at(this, field)),
+    }
+}
+
+/// `lw this+0x34`: the rider slot the meter drew last, sign-extended.
+fn meter_last_rider(c: &mut Cpu, this: u64) -> u64 {
+    match meter_home(c, this) {
+        Some((hud, slot)) => read_hud(c, hud, |h| {
+            sx(h.rider_info[slot].radar.viewer_ai_index as u32)
+        }),
+        None => rd(c, this, meter::LAST_RIDER),
+    }
+}
+
+/// `sw this+0x34`.
+fn set_meter_last_rider(c: &mut Cpu, this: u64, value: u64) {
+    match meter_home(c, this) {
+        Some((hud, slot)) => with_hud(c, hud, |h| {
+            h.rider_info[slot].radar.viewer_ai_index = value as u32 as i32;
+        }),
+        None => wr(c, this, meter::LAST_RIDER, value),
+    }
+}
+
 /// A race-progress record (`RACE_RECORDS`): course distance and position, the displayed offset
 /// and whether it is valid.
 mod racer_row {
@@ -1366,7 +1422,7 @@ fn meter_slew_rows(c: &mut Cpu, this: u64, me: u64, count: u64, my_pos: FpuF32) 
     let neg_step = gpf(c, -0x54ec);
     for i in 0..6u32 {
         let row = RACE_RECORDS.wrapping_add(RECORD_SIZE * i);
-        if rd(c, this, meter::LAST_RIDER) != me {
+        if meter_last_rider(c, this) != me {
             c.sw(row.wrapping_add(racer_row::VALID), 0);
         }
         if (i as i64) < (count as i64) {
@@ -1455,9 +1511,9 @@ fn meter_draw_percent(c: &mut Cpu, this: u64, fraction: FpuF32) -> R<()> {
             c.sb(buffer.wrapping_add(i as u32), byte as u64);
         }
         c.sb(buffer.wrapping_add(text.len() as u32), 0);
-        let x = fl(c, at(this, meter::TEXT_X));
+        let x = meter_f(c, this, meter::TEXT_X);
         let x = slid(c, x);
-        let y = fl(c, at(this, meter::TEXT_Y));
+        let y = meter_f(c, this, meter::TEXT_Y);
         c.f[12] = x.0;
         c.f[13] = y.0;
         call(c, DRAW_TEXT_CENTERED, &[font, sx(buffer)])
@@ -1486,16 +1542,16 @@ fn meter_draw_arrows(c: &mut Cpu, this: u64, count: u64, lo: FpuF32, hi: FpuF32)
         let tex = tex_rect(c, texture);
         let mut va = tex.v1;
         let shown = fl(c, row.wrapping_add(racer_row::SHOWN));
-        let centre = fl(c, at(this, meter::CENTRE_X));
+        let centre = meter_f(c, this, meter::CENTRE_X);
         let centre = slid(c, centre);
         let width = fl(c, arrow.wrapping_add(icon::WIDTH));
         let mut vb = tex.v0;
-        let mut y = fl(c, at(this, meter::BOTTOM));
+        let mut y = meter_f(c, this, meter::BOTTOM);
         let half_width = width * HALF;
         let x = centre + (-shown) * step;
         if hi.lt(distance) {
             std::mem::swap(&mut va, &mut vb);
-            y = fl(c, at(this, meter::TOP));
+            y = meter_f(c, this, meter::TOP);
         }
         let (u0, u1) = (tex.u0, tex.u1);
         let height = fl(c, arrow.wrapping_add(icon::HEIGHT));
@@ -1525,19 +1581,19 @@ fn meter_draw_track(
 ) -> R<()> {
     let length = fl(c, at(course, 0x10));
     let texture = c.lw(METER_TABLE.wrapping_add(icon::TEXTURE)) as u32;
-    let mut top = fl(c, at(this, meter::BAR_TOP));
-    let mut bottom = fl(c, at(this, meter::BAR_BOTTOM));
+    let mut top = meter_f(c, this, meter::BAR_TOP);
+    let mut bottom = meter_f(c, this, meter::BAR_BOTTOM);
     if length.lt(hi) {
-        let scale = fl(c, at(this, meter::SCALE));
+        let scale = meter_f(c, this, meter::SCALE);
         bottom = bottom + (hi - length) * scale;
     }
     if lo.lt(FpuF32::ZERO) {
-        let scale = fl(c, at(this, meter::SCALE));
+        let scale = meter_f(c, this, meter::SCALE);
         top = top + lo * scale;
     }
     let tex = tex_rect(c, texture);
     let (u0, u1, v0, v1, handle) = (tex.u0, tex.u1, tex.v0, tex.v1, tex.handle);
-    let centre = fl(c, at(this, meter::CENTRE_X));
+    let centre = meter_f(c, this, meter::CENTRE_X);
     let centre = slid(c, centre);
     let half = gpf(c, -0x54d4);
     draw_meter_quad(
@@ -1552,7 +1608,7 @@ fn meter_draw_track(
             (top, bottom),
         ),
     )?;
-    let centre = fl(c, at(this, meter::CENTRE_X));
+    let centre = meter_f(c, this, meter::CENTRE_X);
     let centre = slid(c, centre);
     let half = gpf(c, -0x54d0);
     let mark = top + (bottom - top) * fraction;
@@ -1632,9 +1688,9 @@ fn meter_draw_racers(
             continue;
         }
         let offset = distance - lo;
-        let scale = fl(c, at(this, meter::SCALE));
-        let bar_top = fl(c, at(this, meter::BAR_TOP));
-        let centre = fl(c, at(this, meter::CENTRE_X));
+        let scale = meter_f(c, this, meter::SCALE);
+        let bar_top = meter_f(c, this, meter::BAR_TOP);
+        let centre = meter_f(c, this, meter::CENTRE_X);
         let mut centre = slid(c, centre);
         let y = bar_top - offset * scale;
         let mut top_edge = bar_top;
@@ -1646,14 +1702,14 @@ fn meter_draw_racers(
             let side = gpf(c, -0x54cc);
             centre = centre - shown * side;
             let human = meter_rider_is_human(c, rider)?;
-            top_edge = fl(c, at(this, meter::BAR_TOP));
+            top_edge = meter_f(c, this, meter::BAR_TOP);
             if human == 0 { (0x0e, 2) } else { (0x0d, 3) }
         };
         let icon = icon_entry(entry);
         let height = fl(c, icon.wrapping_add(icon::HEIGHT));
         let texture = c.lw(icon.wrapping_add(icon::TEXTURE)) as u32;
         let half_height = height * HALF;
-        let bar_bottom = fl(c, at(this, meter::BAR_BOTTOM));
+        let bar_bottom = meter_f(c, this, meter::BAR_BOTTOM);
         let tex = tex_rect(c, texture);
         let (v0, v1) = (tex.v0, tex.v1);
         let Some((y0, y1, va, vb)) = clip_icon(
@@ -1743,8 +1799,8 @@ fn marker_quad(
     lo: FpuF32,
 ) -> R<Option<(u64, [Corner; 4])>> {
     let offset = distance - lo;
-    let scale = fl(c, at(this, meter::SCALE));
-    let top_edge = fl(c, at(this, meter::BAR_TOP));
+    let scale = meter_f(c, this, meter::SCALE);
+    let top_edge = meter_f(c, this, meter::BAR_TOP);
     let icon = icon_entry(5).wrapping_add(kind << 4);
     let y = top_edge - offset * scale;
     let height = fl(c, icon.wrapping_add(icon::HEIGHT));
@@ -1752,7 +1808,7 @@ fn marker_quad(
     let half_height = height * HALF;
     let texture = c.lw(icon.wrapping_add(icon::TEXTURE)) as u32;
     let half_width = width * HALF;
-    let bar_bottom = fl(c, at(this, meter::BAR_BOTTOM));
+    let bar_bottom = meter_f(c, this, meter::BAR_BOTTOM);
     let tex = tex_rect(c, texture);
     let (v0, v1) = (tex.v0, tex.v1);
     let Some((y0, y1, va, vb)) = clip_icon(top_edge, bar_bottom, y, half_height, height, (v0, v1))
@@ -1760,7 +1816,7 @@ fn marker_quad(
         return Ok(None);
     };
     let (u0, u1) = (tex.u0, tex.u1);
-    let centre = fl(c, at(this, meter::CENTRE_X));
+    let centre = meter_f(c, this, meter::CENTRE_X);
     let centre = slid(c, centre);
     let handle = tex.handle;
     Ok(Some((
@@ -1832,7 +1888,7 @@ pub fn hud1p_draw_progress_meter(c: &mut Cpu, this: u64, rider: u64) -> R<u64> {
     meter_draw_percent(c, this, fraction)?;
     meter_draw_arrows(c, this, count, lo, hi)?;
     meter_draw_track(c, this, course, lo, hi, fraction)?;
-    let scale = fl(c, at(this, meter::SCALE));
+    let scale = meter_f(c, this, meter::SCALE);
     let margin = TWENTY.div(scale);
     let hi2 = hi + margin;
     let lo2 = lo - margin;
@@ -1843,7 +1899,7 @@ pub fn hud1p_draw_progress_meter(c: &mut Cpu, this: u64, rider: u64) -> R<u64> {
     let state = rd(c, renderer, RENDERER_STATE);
     wr(c, renderer, RENDERER_STATE, addi(state, -0x14));
     let result = renderer_call(c, renderer, 0x100, &[])?;
-    wr(c, this, meter::LAST_RIDER, me);
+    set_meter_last_rider(c, this, me);
     Ok(result)
 }
 value_adapter!(
