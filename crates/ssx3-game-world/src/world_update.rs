@@ -6,6 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{call, enter};
+use ssx3_game_base::section_cache::{stream_reader, streamer};
 use ssx3_game_base::world::world_cache;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -18,10 +19,6 @@ const UPDATE_STREAMER: u32 = 0x003a_9258;
 const UPDATE_HULL_AGES: u32 = 0x003a_8668;
 const UPDATE_STREAMS: u32 = 0x003a_7098;
 
-/// Parts of the world cache.
-const STREAMER: u32 = 0x10;
-const STREAM_MANAGER: u32 = 0x300;
-
 fn update_world(c: &mut Cpu, world: u32) -> Flow {
     let cache = sx(world_cache(c, world));
     call(c, UPDATE_CACHE, &[cache])?;
@@ -29,10 +26,9 @@ fn update_world(c: &mut Cpu, world: u32) -> Flow {
 }
 
 fn update_cache(c: &mut Cpu, cache: u64) -> Flow {
-    let part = |offset: u32| sx((cache as u32).wrapping_add(offset));
-    call(c, UPDATE_STREAMER, &[part(STREAMER)])?;
+    call(c, UPDATE_STREAMER, &[sx(streamer(cache as u32))])?;
     call(c, UPDATE_HULL_AGES, &[cache])?;
-    call(c, UPDATE_STREAMS, &[part(STREAM_MANAGER)])?;
+    call(c, UPDATE_STREAMS, &[sx(stream_reader(cache as u32))])?;
     Ok(())
 }
 

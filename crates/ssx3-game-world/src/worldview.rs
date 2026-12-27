@@ -22,10 +22,13 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::section_cache::{
+    FILE_SECTION_SIZE, SECTION_STATES, SectionCache, StreamView, Streamer, VIEW_SIZE, streamer_mut,
+};
 use ssx3_game_base::world::{Resource, current_world, world_cache, world_resource};
 
 type R<T> = Result<T, Unwound>;
@@ -46,24 +49,11 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 // --- Guest layouts and constants. --------------------------------------------------------------
 
 // Streamer / section table / hull array.
-const STREAMER_LIST: u32 = 0x04;
-const STREAMER_BASE: u32 = 0x08;
 const LIST_COUNT: u32 = 0x08;
-const LIST_ENTRIES: u32 = 0x14;
-const SECTION_STATE: u32 = 0x14;
-const SECTION_STRIDE: u32 = 0x58;
-const HULL_BASE: u32 = 0x10;
+const FILE_HULL_COUNT: u32 = 0x10;
 const HULL_STRIDE: u32 = 0x44;
-
-// View records (stride 0x50 at the streamer base).
-const VIEW_STRIDE: u32 = 0x50;
-const VIEW_EYE: u32 = 0x250;
-const VIEW_BOX: u32 = 0x260;
-const VIEW_LEFT_POINT: u32 = 0x260;
-const VIEW_RIGHT_POINT: u32 = 0x270;
-const VIEW_HULL_RANGE: u32 = 0x280;
-const VIEW_HULL_DIST: u32 = 0x284;
-const VIEW_NEAREST: u32 = 0x288;
+/// The centre of the streamer's first view.
+const VIEW_CENTRE: u32 = 0x250;
 
 // Streamer tree nodes.
 const NODE_BOX_MIN: u32 = 0x00;
@@ -176,28 +166,25 @@ fn vdot(a: [VuF32; 4], b: [VuF32; 4]) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// The view record address (`wc + view * 0x50`).
-#[inline]
-fn view_record(wc: u32, view: u32) -> u32 {
-    wc.wrapping_add(view.wrapping_mul(VIEW_STRIDE))
+/// View `view` of the streamer as it is now.
+fn view_of(c: &mut Cpu, streamer: u32, view: u32) -> StreamView {
+    c.read_object::<Streamer, _>(streamer, |s| s.views[view as usize])
 }
 
 // --- World-cache streamer section queries. -----------------------------------------------------
 
-/// `Section* cWorldCache_StreamerGetSection(Streamer* self, int index)` (0x3a9820): look the
-/// section up in the table at `self+4` (`list+8` count); records are `0x58` bytes at
-/// `self+8`. The range test compares the whole incoming index register against the sign-extended
-/// count word.
+/// `Section* cWorldCache_StreamerGetSection(Streamer* self, int index)` (0x3a9820): the
+/// section's record (`0x58` bytes), 0 past the file's count (`+8`). The range test compares the
+/// whole incoming index register against the sign-extended count word.
 pub fn c_world_cache_streamer_get_section(c: &mut Cpu, this: u64, index: u64) -> u32 {
     let this_lo = this as u32;
-    let list = rd32(c, this_lo.wrapping_add(STREAMER_LIST));
-    if list == 0 {
+    let (file, sections) = c.read_object::<Streamer, _>(this_lo, |s| (s.file, s.sections));
+    if file == 0 {
         return 0;
     }
-    let count = c.lw(list.wrapping_add(LIST_COUNT));
+    let count = c.lw(file.wrapping_add(LIST_COUNT));
     if index < count {
-        let base = rd32(c, this_lo.wrapping_add(STREAMER_BASE));
-        base.wrapping_add((index as u32).wrapping_mul(SECTION_STRIDE))
+        sections.wrapping_add((index as u32).wrapping_mul(FILE_SECTION_SIZE))
     } else {
         0
     }
@@ -206,14 +193,14 @@ pub fn c_world_cache_streamer_get_section(c: &mut Cpu, this: u64, index: u64) ->
 /// `bool cWorldCache_StreamerIsSectionResident(Streamer* self, int index)` (0x3a9858): true when
 /// the section state at `self + 0x14 + index*8` is 5 or 6.
 pub fn c_world_cache_streamer_is_section_resident(c: &mut Cpu, this: u32, index: u64) -> bool {
-    let list = rd32(c, this.wrapping_add(STREAMER_LIST));
-    if list == 0 {
+    let file = c.read_object::<Streamer, _>(this, |s| s.file);
+    if file == 0 {
         return false;
     }
-    if index < c.lw(list.wrapping_add(LIST_COUNT)) {
+    if index < c.lw(file.wrapping_add(LIST_COUNT)) {
         let entry = this
             .wrapping_add((index as u32).wrapping_shl(3))
-            .wrapping_add(SECTION_STATE);
+            .wrapping_add(SECTION_STATES);
         sx(rd32(c, entry).wrapping_sub(5)) < 2
     } else {
         false
@@ -223,14 +210,14 @@ pub fn c_world_cache_streamer_is_section_resident(c: &mut Cpu, this: u32, index:
 /// `bool cWorldCache_StreamerIsSectionUnloaded(Streamer* self, int index)` (0x3a9890): true when
 /// the section state word is zero.
 pub fn c_world_cache_streamer_is_section_unloaded(c: &mut Cpu, this: u32, index: u64) -> bool {
-    let list = rd32(c, this.wrapping_add(STREAMER_LIST));
-    if list == 0 {
+    let file = c.read_object::<Streamer, _>(this, |s| s.file);
+    if file == 0 {
         return false;
     }
-    if index < c.lw(list.wrapping_add(LIST_COUNT)) {
+    if index < c.lw(file.wrapping_add(LIST_COUNT)) {
         let entry = this
             .wrapping_add((index as u32).wrapping_shl(3))
-            .wrapping_add(SECTION_STATE);
+            .wrapping_add(SECTION_STATES);
         c.lw(entry) < 1
     } else {
         false
@@ -242,25 +229,25 @@ pub fn c_world_cache_streamer_is_section_unloaded(c: &mut Cpu, this: u32, index:
 /// 6 returns 1; out of range or any other state returns 0.
 pub fn c_world_cache_streamer_activate_section(c: &mut Cpu, this: u64, index: u64) -> R<u32> {
     let this_lo = this as u32;
-    let list = rd32(c, this_lo.wrapping_add(STREAMER_LIST));
-    if list == 0 {
+    let file = c.read_object::<Streamer, _>(this_lo, |s| s.file);
+    if file == 0 {
         return Ok(0);
     }
-    if !(index < c.lw(list.wrapping_add(LIST_COUNT))) {
+    if !(index < c.lw(file.wrapping_add(LIST_COUNT))) {
         return Ok(0);
     }
     let entry = this_lo
-        .wrapping_add(LIST_ENTRIES)
+        .wrapping_add(SECTION_STATES)
         .wrapping_add((index as u32).wrapping_shl(3));
     let state = c.lw(entry);
     if state == 5 {
         wr32(c, entry, 6);
-        let world = c.lw(this_lo);
+        let cache = sx(c.read_object::<Streamer, _>(this_lo, |s| s.cache));
         let _ = call_full_ret(
             c,
             FLAG_SECTION_OBJECTS,
             0x003a_9a28,
-            [world, index, state, this, 0, 0, 0, 0],
+            [cache, index, state, this, 0, 0, 0, 0],
         )?;
         Ok(1)
     } else if state == 6 {
@@ -273,76 +260,57 @@ pub fn c_world_cache_streamer_activate_section(c: &mut Cpu, this: u64, index: u6
 /// `Hull* cWorldCache_StreamerGetHull(Streamer* self, int index)` (0x3a9a98): the hull array
 /// base at `self+0x10` plus `index * 0x44`.
 pub fn c_world_cache_streamer_get_hull(c: &mut Cpu, this: u32, index: u32) -> u32 {
-    let base = rd32(c, this.wrapping_add(HULL_BASE));
-    base.wrapping_add(index.wrapping_mul(HULL_STRIDE))
+    let hulls = c.read_object::<Streamer, _>(this, |s| s.hulls);
+    hulls.wrapping_add(index.wrapping_mul(HULL_STRIDE))
 }
 
-/// `int cWorldCache_StreamerGetHullCount(Streamer* self)` (0x3a9ab0): the hull count at
-/// `list->+0x10`.
+/// `int cWorldCache_StreamerGetHullCount(Streamer* self)` (0x3a9ab0): the hull count at `+0x10`
+/// of the section file.
 pub fn c_world_cache_streamer_get_hull_count(c: &mut Cpu, this: u32) -> u32 {
-    let owner = rd32(c, this.wrapping_add(STREAMER_LIST));
-    rd32(c, owner.wrapping_add(HULL_BASE))
+    let file = c.read_object::<Streamer, _>(this, |s| s.file);
+    rd32(c, file.wrapping_add(FILE_HULL_COUNT))
 }
 
 // --- World-cache view-node tree walk. ----------------------------------------------------------
 
-/// The overlap test of the view box against the node's box (all three axes, inclusive).
-fn view_box_overlap(c: &mut Cpu, vbox: u32, nd: u32) -> bool {
-    let f1 = rdf(c, nd.wrapping_add(NODE_BOX_MAX));
-    let f0 = rdf(c, vbox);
-    if !f0.le(f1) {
-        return false;
-    }
-    let f1 = rdf(c, vbox.wrapping_add(0x10));
-    let f0 = rdf(c, nd.wrapping_add(NODE_BOX_MIN));
-    if !f0.le(f1) {
-        return false;
-    }
-    let f1 = rdf(c, vbox.wrapping_add(0x04));
-    let f0 = rdf(c, nd.wrapping_add(NODE_BOX_MAX + 4));
-    if !f1.le(f0) {
-        return false;
-    }
-    let f1 = rdf(c, vbox.wrapping_add(0x14));
-    let f0 = rdf(c, nd.wrapping_add(NODE_BOX_MIN + 4));
-    if !f0.le(f1) {
-        return false;
-    }
-    let f1 = rdf(c, vbox.wrapping_add(0x08));
-    let f0 = rdf(c, nd.wrapping_add(NODE_BOX_MAX + 8));
-    if !f1.le(f0) {
-        return false;
-    }
-    let f1 = rdf(c, vbox.wrapping_add(0x18));
-    let f0 = rdf(c, nd.wrapping_add(NODE_BOX_MIN + 8));
-    f0.le(f1)
+/// The overlap test of the view's box against the node's box (all three axes, inclusive).
+fn view_box_overlap(c: &mut Cpu, view: &StreamView, nd: u32) -> bool {
+    (0..3).all(|axis| {
+        let node_max = rdf(c, nd.wrapping_add(NODE_BOX_MAX + 4 * axis));
+        let node_min = rdf(c, nd.wrapping_add(NODE_BOX_MIN + 4 * axis));
+        let axis = axis as usize;
+        FpuF32::from_f32(view.box_min[axis]).le(node_max)
+            && node_min.le(FpuF32::from_f32(view.box_max[axis]))
+    })
 }
 
 /// The hull request/priorities of an overlapping node; returns `Ok(false)` when the node box is
-/// beyond the view's hull range (neither request nor children).
+/// beyond the view's radius (neither request nor children).
 fn streamer_hull_block(c: &mut Cpu, this: u64, node: u64, view: u64, loaded: u64) -> R<bool> {
-    let wc = this as u32;
+    let streamer = this as u32;
     let nd = node as u32;
-    let cam = view as u32;
+    let index = view as u32;
     let hull0 = c.lw(nd.wrapping_add(NODE_HULL));
     if hull0 == 0 {
         return Ok(true);
     }
-    let eye = view_record(wc, cam).wrapping_add(VIEW_EYE);
+    let centre = streamer.wrapping_add(VIEW_CENTRE + index * VIEW_SIZE);
     let box_max = nd.wrapping_add(NODE_BOX_MAX);
     let _ = call_full_ret(
         c,
         POINT_BOX_DISTANCE_FN,
         0x003a_a128,
-        [this, sx(eye), node, sx(box_max), 0, 0, 0, 0],
+        [this, sx(centre), node, sx(box_max), 0, 0, 0, 0],
     )?;
     let dist = FpuF32(c.f[0]);
-    let rec = view_record(wc, cam);
-    let mut keep = rdf(c, rec.wrapping_add(VIEW_HULL_DIST));
+    let (cache, radius, clearance) = c.read_object::<Streamer, _>(streamer, |s| {
+        let v = &s.views[index as usize];
+        (s.cache, FpuF32::from_f32(v.radius), v.clearance)
+    });
+    let mut keep = FpuF32::from_f32(clearance);
 
     let priority = if dist.lt(FpuF32::ZERO) {
         let hull = c.lw(nd.wrapping_add(NODE_HULL));
-        let cache = c.lw(wc);
         let id = c.lhu((hull as u32).wrapping_add(HULL_ID));
         let gp = c.g[GP][0] as u32;
         let inside_priority = rdf(c, gp.wrapping_sub(GP_INSIDE_PRIORITY));
@@ -350,18 +318,17 @@ fn streamer_hull_block(c: &mut Cpu, this: u64, node: u64, view: u64, loaded: u64
             c,
             IS_HULL_RESIDENT_FN,
             0x003a_a154,
-            [cache, id, 0, 0, 0, 0, 0, 0],
+            [sx(cache), id, 0, 0, 0, 0, 0, 0],
         )?;
         if resident == 0 {
             keep = FpuF32::ZERO;
         }
         inside_priority
     } else {
-        let range = rdf(c, rec.wrapping_add(VIEW_HULL_RANGE));
-        if range.lt(dist) {
+        if radius.lt(dist) {
             return Ok(false);
         }
-        let ratio = dist.div(range);
+        let ratio = dist.div(radius);
         let gp = c.g[GP][0] as u32;
         let scale = rdf(c, gp.wrapping_sub(GP_PRIORITY_SCALE));
         let nearer = dist.lt(keep);
@@ -369,13 +336,12 @@ fn streamer_hull_block(c: &mut Cpu, this: u64, node: u64, view: u64, loaded: u64
         let prio = inv * scale;
         if nearer {
             let hull = c.lw(nd.wrapping_add(NODE_HULL));
-            let cache = c.lw(wc);
             let id = c.lhu((hull as u32).wrapping_add(HULL_ID));
             let resident = call_full_ret(
                 c,
                 IS_HULL_RESIDENT_FN,
                 0x003a_a1a8,
-                [cache, id, 0, 0, 0, 0, 0, 0],
+                [sx(cache), id, 0, 0, 0, 0, 0, 0],
             )?;
             if resident == 0 {
                 keep = dist;
@@ -383,32 +349,31 @@ fn streamer_hull_block(c: &mut Cpu, this: u64, node: u64, view: u64, loaded: u64
         }
         prio
     };
+    let s = streamer_mut(c, streamer);
+    let v = &mut s.views[index as usize];
     if loaded != 0 {
-        let rec2 = view_record(wc, cam);
-        wrf(c, rec2.wrapping_add(VIEW_HULL_DIST), keep);
+        v.clearance = keep.to_f32();
     }
-    let rec3 = view_record(wc, cam);
-    let nearest = rdf(c, rec3.wrapping_add(VIEW_NEAREST));
-    if keep.lt(nearest) {
-        wrf(c, rec3.wrapping_add(VIEW_NEAREST), keep);
+    if keep.lt(FpuF32::from_f32(v.clearance_all)) {
+        v.clearance_all = keep.to_f32();
     }
+    let cache = s.cache;
     let hull = c.lw(nd.wrapping_add(NODE_HULL));
-    let cache = c.lw(wc);
     let id = c.lhu((hull as u32).wrapping_add(HULL_ID));
     c.f[12] = priority.0;
     let _ = call_full_ret(
         c,
         REQUEST_HULL_FN,
         0x003a_a1f8,
-        [cache, id, 0, 0, 0, 0, 0, 0],
+        [sx(cache), id, 0, 0, 0, 0, 0, 0],
     )?;
     Ok(true)
 }
 
-/// `void cWorldCache_StreamerUpdateViewNode(cWorldCache* wc, Node* node, int view, int
+/// `void cWorldCache_StreamerUpdateViewNode(cWorldView* self, Node* node, int view, int
 /// store_dist)` (0x3aa028): if the node's box overlaps the view's box, request its hull with a
-/// priority from the eye's distance to the node box, keep the nearest distance per view, and
-/// recurse into the children whose split plane faces the view. Whole incoming `wc`, `node`,
+/// priority from the centre's distance to the node box, keep the nearest distance per view, and
+/// recurse into the children whose split plane faces the view. Whole incoming `self`, `node`,
 /// `view` and `loaded` lanes are forwarded to the calls.
 pub fn world_cache_streamer_update_view_node(
     c: &mut Cpu,
@@ -417,27 +382,31 @@ pub fn world_cache_streamer_update_view_node(
     view: u64,
     loaded: u64,
 ) -> R<()> {
-    let wc = this as u32;
+    let streamer = this as u32;
     let nd = node as u32;
-    let cam = view as u32;
-    let vbox = view_record(wc, cam).wrapping_add(VIEW_BOX);
-    if !view_box_overlap(c, vbox, nd) {
+    let index = view as u32;
+    let around = view_of(c, streamer, index);
+    if !view_box_overlap(c, &around, nd) {
         return Ok(());
     }
     if !streamer_hull_block(c, this, node, view, loaded)? {
         return Ok(());
     }
-    for (child_off, plane_off, point_off, ret_addr) in [
-        (NODE_LEFT, NODE_LEFT_PLANE, VIEW_LEFT_POINT, 0x003a_a250u32),
-        (NODE_RIGHT, NODE_RIGHT_PLANE, VIEW_RIGHT_POINT, 0x003a_a2a8),
-    ] {
+    for left in [true, false] {
+        let (child_off, plane_off, ret_addr) = if left {
+            (NODE_LEFT, NODE_LEFT_PLANE, 0x003a_a250)
+        } else {
+            (NODE_RIGHT, NODE_RIGHT_PLANE, 0x003a_a2a8)
+        };
         let child = c.lw(nd.wrapping_add(child_off));
         if child == 0 {
             continue;
         }
-        let rec = view_record(wc, cam);
+        // Read again: the left child's update may have moved the view.
+        let around = view_of(c, streamer, index);
+        let corner = if left { around.box_min } else { around.box_max };
+        let point = lanes(corner);
         let plane = rdq(c, nd.wrapping_add(plane_off));
-        let point = rdq(c, rec.wrapping_add(point_off));
         let side = FpuF32(vdot(plane, point).0);
         if side.lt(FpuF32::ZERO) {
             let _ = call_full_ret(
@@ -935,8 +904,8 @@ pub fn cps2_chunk_resolve_init(c: &mut Cpu, this: u32, n: u32) -> u32 {
     wr32(c, this.wrapping_add(RESOLVER_COUNT), n);
     wr32(c, this.wrapping_add(INIT_WORLD), world);
     let v0 = world_cache(c, world);
-    let inner = rd32(c, v0);
-    let section_count = c.lh(inner.wrapping_add(WORLD_SECTION_COUNT)) as u32;
+    let file = c.read_object::<SectionCache, _>(v0, |s| s.file);
+    let section_count = c.lh(file.wrapping_add(WORLD_SECTION_COUNT)) as u32;
     wr32(c, this.wrapping_add(RESOLVER_SECTION_COUNT), section_count);
     v0
 }
@@ -1335,6 +1304,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::maybe_stale;
+
+    // Streamer fields.
+    const STREAMER_LIST: u32 = 0x04;
+    const STREAMER_BASE: u32 = 0x08;
+    const HULL_BASE: u32 = 0x10;
+    const VIEW_STRIDE: u32 = 0x50;
+    const VIEW_BOX: u32 = 0x260;
+    const VIEW_HULL_RANGE: u32 = 0x280;
+    const VIEW_HULL_DIST: u32 = 0x284;
+    const VIEW_NEAREST: u32 = 0x288;
+
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
@@ -1362,6 +1343,8 @@ mod tests {
     const CFG_HOOK_F0: u32 = 0x08;
     const CFG_RESIDENT: u32 = 0x0c;
     const CFG_UNWIND: u32 = 0x10;
+    /// The view that a hull request moves to the other side, from 1; 0 for none.
+    const CFG_MOVED_VIEW: u32 = 0x14;
     const CFG_DIST: u32 = 0x40;
 
     // Fixture objects.
@@ -1499,6 +1482,14 @@ mod tests {
                 prev_cell(fake_request_hull),
                 ssx3_ee::s13::f_003a8448__generated,
             );
+        }
+        let moved = c.bus.read32(CFG + CFG_MOVED_VIEW);
+        if moved != 0 {
+            c.with_view::<Streamer, _>(WC, |s| {
+                let view = &mut s.views[moved as usize - 1];
+                view.box_min[0] = -view.box_min[0];
+                view.box_max[0] = -view.box_max[0];
+            });
         }
         zero_caller_v0(c);
         c.pc = c.g[RA][0] as u32;
@@ -1673,6 +1664,7 @@ mod tests {
                 c.g[A1][0] = index;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<Streamer>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -1721,12 +1713,13 @@ mod tests {
                     5 => 7,
                     _ => 0xffff_ffff,
                 };
-                let entry = OBJ.wrapping_add(SECTION_STATE).wrapping_add(low << 3);
+                let entry = OBJ.wrapping_add(SECTION_STATES).wrapping_add(low << 3);
                 put32(c, entry, state);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = index;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<Streamer>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -1775,12 +1768,13 @@ mod tests {
                     5 => 7,
                     _ => 0xffff_ffff,
                 };
-                let entry = OBJ.wrapping_add(SECTION_STATE).wrapping_add(low << 3);
+                let entry = OBJ.wrapping_add(SECTION_STATES).wrapping_add(low << 3);
                 put32(c, entry, state);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = index;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<Streamer>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -1836,13 +1830,14 @@ mod tests {
                     _ => 4,
                 };
                 put32(c, OBJ, AUX);
-                let entry = OBJ.wrapping_add(LIST_ENTRIES).wrapping_add(low << 3);
+                let entry = OBJ.wrapping_add(SECTION_STATES).wrapping_add(low << 3);
                 put32(c, entry, state);
                 put32(c, CFG + CFG_UNWIND, (seed % 13 == 0) as u32);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = index;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<Streamer>(c, &mut r, OBJ);
             },
         );
     }
@@ -1873,6 +1868,7 @@ mod tests {
                 } as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<Streamer>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -1908,6 +1904,7 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<Streamer>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -1928,7 +1925,7 @@ mod tests {
         // outside beyond; outside nearer true resident/non-resident; outside nearer false;
         // loaded/store and children recursion combinations.
         let s = seed % 12;
-        let cam = (seed / 12) % 4;
+        let cam = (seed / 12) % 2;
         let rec = WC + cam * VIEW_STRIDE;
         for i in 0..3u32 {
             put32(c, rec + VIEW_BOX + 4 * i, (-2.0f32).to_bits());
@@ -2062,6 +2059,15 @@ mod tests {
             put32(c, base + NODE_RIGHT, 0);
             put32(c, base + NODE_HULL, 0);
         }
+        // The left one asks for the hull again, and the request can move the view.
+        if has_hull && seed % 3 != 0 {
+            put32(c, NODES + NODE_STRIDE + NODE_HULL, HULLS + 0x20 * hidx);
+        }
+        put32(
+            c,
+            CFG + CFG_MOVED_VIEW,
+            if seed % 5 < 2 { cam + 1 } else { 0 },
+        );
         let loaded = match (seed / 12) % 4 {
             0 => 0u64,
             1 => 1,
@@ -2079,7 +2085,8 @@ mod tests {
         // Branches: overlap false (early on x/y/z either side); no hull; hull inside/outside;
         // resident/non-resident for both; outside nearer false; beyond range early return;
         // loaded zero/nonzero (including nonzero high word only); nearest compare both ways;
-        // left/right child absent, present skipped, present recursed; recursive calls hit leaves.
+        // left/right child absent, present skipped, present recursed; recursive calls hit leaves;
+        // a hull request, the node's own or its left child's, moves the view.
         fakes::boundary(
             old_update_view_node,
             new_update_view_node,
@@ -2087,6 +2094,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x003a_a028);
                 setup_view_node(c, seed, &mut r);
+                maybe_stale::<Streamer>(c, &mut r, WC);
                 // The fakes are read from CFG in arm()'s gate; hook arm wrote the gate.
             },
         );
@@ -2884,6 +2892,7 @@ mod tests {
                 c.g[A1][0] = (full64(&mut r) & 0xffff_ffff_0000_0000) | r.next_u32() as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<SectionCache>(c, &mut r, p);
             },
             fakes::kernel_map,
             &[],

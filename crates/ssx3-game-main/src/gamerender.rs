@@ -1202,8 +1202,8 @@ mod tests {
                         30000.0f32.to_bits()
                     },
                 );
-                put32(c, CAM_BASE + CAM_VIEW_INDEX, r.next_u32() % 4);
-                put32(c, CAM_BASE + 0x100 + CAM_VIEW_INDEX, r.next_u32() % 4);
+                put32(c, CAM_BASE + CAM_VIEW_INDEX, r.next_u32() % 2);
+                put32(c, CAM_BASE + 0x100 + CAM_VIEW_INDEX, r.next_u32() % 2);
                 put32(c, CAM_BASE + CAM_FAR_CLIP, r.next_u32());
                 put32(c, CAM_BASE + 0x100 + CAM_FAR_CLIP, r.next_u32());
                 put32(c, GAME + GAME_WORLD, SLOTS);

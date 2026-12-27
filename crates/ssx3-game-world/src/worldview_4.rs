@@ -24,6 +24,9 @@ use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::section_cache::{
+    FILE_SECTION_SIZE, SECTION_STATE_SIZE, SECTION_STATES, Streamer,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -95,16 +98,9 @@ const GP_RESOLVER_STATE_INIT: u32 = 0x2978;
 
 // --- Section streamer / section tree layouts. --------------------------------------------------
 
-const STREAMER_CACHE: u32 = 0x00;
-const STREAMER_INFO: u32 = 0x04;
-const STREAMER_SECTIONS: u32 = 0x08;
-const STREAMER_HULLS: u32 = 0x10;
-const STREAMER_ENTRIES: u32 = 0x14;
 const INFO_SECTION_COUNT: u32 = 0x08;
 const SECTION_ID: u32 = 0x18;
 const SECTION_TREE: u32 = 0x1c;
-const SECTION_STRIDE: u32 = 0x58;
-const SECTION_STATE_STRIDE: u32 = 0x08;
 const SECTION_ENTRY_STATE: u32 = 0x00;
 const SECTION_ENTRY_PRIORITY: u32 = 0x04;
 const HULL_STRIDE: u32 = 0x44;
@@ -559,16 +555,16 @@ pub fn c_ps2_chunk_resolve_relocate_mesh_dma_part(
 /// (returns 0), other states unchanged; returns 1 otherwise. `value` is the raw f12 bit
 /// pattern. The old body's jump table at `0x494f10` is a `match` here.
 pub fn world_cache_streamer_request_section(c: &mut Cpu, this: u32, index: u64, value: u32) -> u32 {
-    let list = c.lw(this.wrapping_add(STREAMER_INFO));
-    if list == 0 {
+    let file = c.read_object::<Streamer, _>(this, |s| s.file);
+    if file == 0 {
         return 1;
     }
-    let count = c.lw((list as u32).wrapping_add(INFO_SECTION_COUNT));
+    let count = c.lw(file.wrapping_add(INFO_SECTION_COUNT));
     if !(index < count) {
         return 1;
     }
     let offset = sx((index as u32) << 3) as u32;
-    let entry = this.wrapping_add(STREAMER_ENTRIES).wrapping_add(offset);
+    let entry = this.wrapping_add(SECTION_STATES).wrapping_add(offset);
     c.sw(entry.wrapping_add(SECTION_ENTRY_PRIORITY), value as u64);
     let state = c.lw(entry.wrapping_add(SECTION_ENTRY_STATE));
     if !(state < 7) {
@@ -635,16 +631,16 @@ pub fn c_ps2_chunk_resolve_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 /// state 1 stores 0, states 5 and 6 store 3, state 2 returns 0, states 0/3/4 return 1 without
 /// writing. The old jump table at `0x494f30` is a `match` here.
 pub fn cworld_cache_streamer_release_section(c: &mut Cpu, this: u32, index: u64) -> u32 {
-    let list = c.lw(this.wrapping_add(STREAMER_INFO));
-    if list == 0 {
+    let file = c.read_object::<Streamer, _>(this, |s| s.file);
+    if file == 0 {
         return 1;
     }
-    let count = c.lw((list as u32).wrapping_add(INFO_SECTION_COUNT));
+    let count = c.lw(file.wrapping_add(INFO_SECTION_COUNT));
     if !(index < count) {
         return 1;
     }
     let offset = sx((index as u32) << 3) as u32;
-    let entry = this.wrapping_add(STREAMER_ENTRIES).wrapping_add(offset);
+    let entry = this.wrapping_add(SECTION_STATES).wrapping_add(offset);
     let state = c.lw(entry.wrapping_add(SECTION_ENTRY_STATE));
     if !(state < 7) {
         return 1;
@@ -675,22 +671,19 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
     box_full: u64,
 ) -> R<u32> {
     let this = this_full as u32;
-    let sections = c.lw(this.wrapping_add(STREAMER_SECTIONS)) as u32;
-    let hulls = c.lw(this.wrapping_add(STREAMER_HULLS)) as u32;
+    let (cache, sections, hulls) =
+        c.read_object::<Streamer, _>(this, |s| (s.cache, s.sections, s.hulls));
     let hull_index = c.lw(sections.wrapping_add(SECTION_ID)) as u32;
     let hull_addr = hulls.wrapping_add(hull_index.wrapping_mul(HULL_STRIDE));
     let has_hull = c.lhu(hull_addr) != 0;
-    let info = if !has_hull {
-        c.lw(this.wrapping_add(STREAMER_INFO)) as u32
-    } else {
-        let cache = c.lw(this.wrapping_add(STREAMER_CACHE)) as u32;
+    if has_hull {
         let id = c.lw(sections.wrapping_add(SECTION_ID)) as u32;
         if gcall(c, IS_HULL_RESIDENT, [cache, id])? == 0 {
             return Ok(0);
         }
-        c.lw(this.wrapping_add(STREAMER_INFO)) as u32
-    };
-    let count = c.lw(info.wrapping_add(INFO_SECTION_COUNT));
+    }
+    let (mut file, mut sections) = c.read_object::<Streamer, _>(this, |s| (s.file, s.sections));
+    let count = c.lw(file.wrapping_add(INFO_SECTION_COUNT));
     if count == 0 {
         return with_frame(c, 0x80, |c, frame| {
             c.sw(frame, 1);
@@ -701,13 +694,12 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
         c.sw(frame, 1);
         let mut index: u64 = 0;
         let mut off: u32 = 0;
-        let mut entry = this.wrapping_add(STREAMER_ENTRIES);
+        let mut entry = this.wrapping_add(SECTION_STATES);
         loop {
             let state = c.lw(entry);
 
-            let next_info = if state == STATE_ACTIVE {
-                let secs = c.lw(this.wrapping_add(STREAMER_SECTIONS)) as u32;
-                let node = c.lw(secs.wrapping_add(off).wrapping_add(SECTION_TREE)) as u32;
+            if state == STATE_ACTIVE {
+                let node = c.lw(sections.wrapping_add(off).wrapping_add(SECTION_TREE)) as u32;
                 let _ = call_full(
                     c,
                     CHECK_NODE_BOX,
@@ -722,14 +714,12 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
                         0,
                     ],
                 )?;
-                c.lw(this.wrapping_add(STREAMER_INFO)) as u32
-            } else {
-                c.lw(this.wrapping_add(STREAMER_INFO)) as u32
-            };
+                (file, sections) = c.read_object::<Streamer, _>(this, |s| (s.file, s.sections));
+            }
             index = sx((index as u32).wrapping_add(1)) as u64;
-            off = sx(off.wrapping_add(SECTION_STRIDE)) as u32;
-            let more = index < c.lw(next_info.wrapping_add(INFO_SECTION_COUNT));
-            entry = sx(entry.wrapping_add(SECTION_STATE_STRIDE)) as u32;
+            off = sx(off.wrapping_add(FILE_SECTION_SIZE)) as u32;
+            let more = index < c.lw(file.wrapping_add(INFO_SECTION_COUNT));
+            entry = sx(entry.wrapping_add(SECTION_STATE_SIZE)) as u32;
             if !more {
                 break;
             }
@@ -884,6 +874,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::maybe_stale;
+
+    // Streamer fields.
+    const STREAMER_CACHE: u32 = 0x00;
+    const STREAMER_INFO: u32 = 0x04;
+    const STREAMER_SECTIONS: u32 = 0x08;
+    const STREAMER_HULLS: u32 = 0x10;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
@@ -1596,7 +1593,7 @@ mod tests {
                 }
                 put32(c, LIST + INFO_SECTION_COUNT, count);
                 for i in 0..8u32 {
-                    let e = THIS + STREAMER_ENTRIES + 8 * i;
+                    let e = THIS + SECTION_STATES + 8 * i;
                     let state = if i < 7 { i } else { 7 };
                     put32(c, e, state);
                     put32(c, e + 4, r.next_u32());
@@ -1604,6 +1601,7 @@ mod tests {
                 c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
                 c.g[A1][0] = index | (high_bits(&mut r, seed + 1) & 0xffff_ffff_0000_0000);
                 c.f[12] = r.edge_f32();
+                maybe_stale::<Streamer>(c, &mut r, THIS);
             },
             fakes::kernel_map,
             &[],
@@ -1722,13 +1720,14 @@ mod tests {
                 }
                 put32(c, LIST + INFO_SECTION_COUNT, count);
                 for i in 0..8u32 {
-                    let e = THIS + STREAMER_ENTRIES + 8 * i;
+                    let e = THIS + SECTION_STATES + 8 * i;
                     let state = if i < 7 { i } else { 7 };
                     put32(c, e, state);
                     put32(c, e + 4, r.next_u32());
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
                 c.g[A1][0] = index | (high_bits(&mut r, seed + 1) & 0xffff_ffff_0000_0000);
+                maybe_stale::<Streamer>(c, &mut r, THIS);
             },
             fakes::kernel_map,
             &[],
@@ -1763,10 +1762,10 @@ mod tests {
                 } else {
                     1 + (i % 5)
                 };
-                put32(c, THIS + STREAMER_ENTRIES + SECTION_STATE_STRIDE * i, state);
+                put32(c, THIS + SECTION_STATES + SECTION_STATE_SIZE * i, state);
                 put32(
                     c,
-                    SECTIONS + SECTION_STRIDE * i + SECTION_TREE,
+                    SECTIONS + FILE_SECTION_SIZE * i + SECTION_TREE,
                     NODES + 0x100 * i,
                 );
             }
@@ -1780,6 +1779,7 @@ mod tests {
             c.g[A1][0] = high_bits(&mut r, seed + 1) | BOX as u64;
             c.g[A2][0] = 0;
             c.g[A3][0] = 0;
+            maybe_stale::<Streamer>(c, &mut r, THIS);
         });
     }
 }

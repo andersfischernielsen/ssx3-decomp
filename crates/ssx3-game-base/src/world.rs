@@ -8,22 +8,15 @@
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::GP;
 
-use crate::section_cache::section_active;
+use crate::section_cache::{SectionCache, hull_resident, section_active};
 
 /// `gp + 0x16c8`: the world.
 const WORLD_GP: u32 = 0x16c8;
-
-// `cWorldCache`.
-const SECTION_TABLES: u32 = 0x08;
-const HULL_SLOTS: u32 = 0x3f0;
-const HULL_SLOT_SIZE: u32 = 0x18;
 
 /// A section table's first row: the references of a kind, then their count.
 pub(crate) const TABLE_ROWS: u32 = 0x04;
 pub(crate) const TABLE_ROW_SIZE: u32 = 8;
 
-/// The state of a hull slot whose data is in memory.
-const HULL_RESIDENT: u32 = 3;
 /// The section of the instances that belong to none: they are always there.
 const NO_SECTION: u32 = 0xff;
 
@@ -93,7 +86,7 @@ pub fn current_cache(c: &mut Cpu) -> u32 {
 /// table, or when the entry's address bits are 0. `section` and `index` are not checked: one past
 /// the row's count reads what follows it.
 pub fn section_resource(c: &mut Cpu, cache: u32, kind: Resource, section: u32, index: u32) -> u32 {
-    let tables = c.bus.read32(cache.wrapping_add(SECTION_TABLES));
+    let tables = c.read_object::<SectionCache, _>(cache, |s| s.section_tables);
     let table = c.bus.read32(tables.wrapping_add(section << 2));
     if table == 0 {
         return 0;
@@ -129,14 +122,6 @@ pub fn find_patch(c: &mut Cpu, handle: u32) -> u32 {
     resource(c, cache, Resource::Patch, handle)
 }
 
-fn data_loaded(c: &mut Cpu, cache: u32, section: u32, hull: i16) -> bool {
-    if !section_active(c, cache, section) {
-        return false;
-    }
-    let slot = cache.wrapping_add((hull as u32).wrapping_mul(HULL_SLOT_SIZE));
-    c.bus.read32(slot.wrapping_add(HULL_SLOTS)) == HULL_RESIDENT
-}
-
 /// Whether the section of `instance` is on and its hull in memory.
 pub fn instance_loaded(c: &mut Cpu, cache: u32, instance: u32) -> bool {
     let section = u32::from(c.bus.read8(instance.wrapping_add(INSTANCE_SECTION)));
@@ -144,7 +129,7 @@ pub fn instance_loaded(c: &mut Cpu, cache: u32, instance: u32) -> bool {
         return true;
     }
     let hull = c.bus.read16(instance.wrapping_add(INSTANCE_HULL)) as i16;
-    data_loaded(c, cache, section, hull)
+    section_active(c, cache, section) && hull_resident(c, cache, hull)
 }
 
 /// Whether the section of `patch` is on and its hull in memory. A patch without a hull (a negative
@@ -152,12 +137,13 @@ pub fn instance_loaded(c: &mut Cpu, cache: u32, instance: u32) -> bool {
 pub fn patch_loaded(c: &mut Cpu, cache: u32, patch: u32) -> bool {
     let hull = c.bus.read16(patch.wrapping_add(PATCH_HULL)) as i16;
     let section = u32::from(c.bus.read8(patch.wrapping_add(PATCH_SECTION)));
-    hull >= 0 && data_loaded(c, cache, section, hull)
+    hull >= 0 && section_active(c, cache, section) && hull_resident(c, cache, hull)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::section_cache::{reader_mut, stream_reader};
 
     const GAME_GP: u32 = 0x0040_0000;
     const WORLD: u32 = 0x0010_0000;
@@ -282,6 +268,10 @@ mod tests {
     /// Section `section` in state `state`, hull `hull` in state `slot`, every other one off.
     fn loaded(section: u8, state: u32, hull: i16, slot: u32) -> (bool, bool) {
         let mut c = Cpu::detached();
+        loaded_in(&mut c, section, state, hull, slot)
+    }
+
+    fn loaded_in(c: &mut Cpu, section: u8, state: u32, hull: i16, slot: u32) -> (bool, bool) {
         let at = CACHE + 0x24 + 8 * u32::from(section);
         c.bus.write32(at, state);
         let at = (CACHE + 0x3f0).wrapping_add((i32::from(hull) * 0x18) as u32);
@@ -291,8 +281,8 @@ mod tests {
         c.bus.write8(ITEM + 0x155, section);
         c.bus.write16(ITEM + 0x156, hull as u16);
         (
-            instance_loaded(&mut c, CACHE, ITEM),
-            patch_loaded(&mut c, CACHE, ITEM),
+            instance_loaded(c, CACHE, ITEM),
+            patch_loaded(c, CACHE, ITEM),
         )
     }
 
@@ -311,5 +301,12 @@ mod tests {
     #[test]
     fn only_patches_need_a_hull_that_is_not_negative() {
         assert_eq!(loaded(5, 6, -2, 3), (true, false));
+        // The word belongs to the stream reader, and the live one answers.
+        let mut c = Cpu::detached();
+        for (size, instance) in [(3, true), (0, false)] {
+            reader_mut(&mut c, stream_reader(CACHE)).size = size;
+            let memory = 3 - size as u32;
+            assert_eq!(loaded_in(&mut c, 5, 6, -2, memory), (instance, false));
+        }
     }
 }

@@ -2,10 +2,14 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Flow;
+use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::object_calls::{back_edge, call, enter};
+use ssx3_game_base::object_calls::{call, enter};
+use ssx3_game_base::section_cache::{
+    FILE_SECTION_SIZE, SECTION_STATE_SIZE, SECTION_STATES, Streamer, streamer_mut,
+};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -22,72 +26,60 @@ const UPDATE_VIEW_NODE: u32 = 0x003a_a028;
 const CLOCK: u32 = 0x2a74;
 const CLOCK_FRAME: u32 = 0x18;
 
-/// Streamer fields. The section database holds the section count.
-const DATABASE: u32 = 4;
+/// In the section file.
 const SECTION_COUNT: u32 = 8;
-const SECTIONS: u32 = 8;
-const SECTION_SIZE: u32 = 0x58;
 const SECTION_ROOT: u32 = 0x1c;
-/// Each section's streaming state, in an array of `(state, _)` pairs.
-const STATES: u32 = 0x14;
-const STATE_SIZE: u32 = 8;
+/// The section states.
 const LOADED: u32 = 5;
 const LOADED_AND_USED: u32 = 6;
 
-/// A streamer's views and their fields.
-const VIEW_SIZE: u32 = 0x50;
-const VIEW_ACTIVE: u32 = 0x240;
-const VIEW_244: u32 = 0x244;
-const VIEW_FRAME: u32 = 0x248;
-const VIEW_280: u32 = 0x280;
-const VIEW_284: u32 = 0x284;
-const VIEW_288: u32 = 0x288;
-
-/// The number of sections, or 0 without a database.
+/// The number of sections, or 0 without a section file.
 fn section_count(c: &mut Cpu, streamer: u32) -> u32 {
-    match c.bus.read32(streamer.wrapping_add(DATABASE)) {
+    match c.read_object::<Streamer, _>(streamer, |s| s.file) {
         0 => 0,
-        database => c.bus.read32(database.wrapping_add(SECTION_COUNT)),
+        file => c.bus.read32(file.wrapping_add(SECTION_COUNT)),
     }
 }
 
 /// Walk the tree of every loaded section for an active view, then stamp the view with the
-/// frame the walk began in. A walk can load or drop sections, so the database, the count and
-/// the section table are read again for each section.
+/// frame the walk began in. A walk can load or drop sections, so the file, the count and the
+/// section table are read again after each.
 fn update_view(c: &mut Cpu, streamer: u64, view: u64) -> Flow {
     let at = streamer as u32;
-    let fields = (view as u32).wrapping_mul(VIEW_SIZE).wrapping_add(at);
-    if c.bus.read32(fields.wrapping_add(VIEW_ACTIVE)) == 0 {
+    let index = view as u32 as usize;
+    if c.read_object::<Streamer, _>(at, |s| s.views[index].in_use) == 0 {
         return Ok(());
     }
     let clock = c.bus.read32((c.g[GP][0] as u32).wrapping_add(CLOCK));
-    let start = c.lw(fields.wrapping_add(VIEW_280));
-    let frame = c.lw(clock.wrapping_add(CLOCK_FRAME));
-    c.sw(fields.wrapping_add(VIEW_288), start);
-    c.sw(fields.wrapping_add(VIEW_284), start);
+    let frame = c.bus.read32(clock.wrapping_add(CLOCK_FRAME));
+    let s = streamer_mut(c, at);
+    let this_view = &mut s.views[index];
+    this_view.clearance_all = this_view.radius;
+    this_view.clearance = this_view.radius;
 
-    let database = c.bus.read32(at.wrapping_add(DATABASE));
-    let mut more = c.bus.read32(database.wrapping_add(SECTION_COUNT)) != 0;
+    let (mut file, mut sections) = (s.file, s.sections);
+    let mut more = c.bus.read32(file.wrapping_add(SECTION_COUNT)) != 0;
     let mut section = 0u32;
     while more {
-        let state_at = at.wrapping_add(STATES + STATE_SIZE * section);
+        let state_at = at.wrapping_add(SECTION_STATES + SECTION_STATE_SIZE * section);
         let state = c.bus.read32(state_at);
         if matches!(state, LOADED | LOADED_AND_USED) {
-            let sections = c.bus.read32(at.wrapping_add(SECTIONS));
-            let record = sections.wrapping_add(section * SECTION_SIZE);
+            let record = sections.wrapping_add(section * FILE_SECTION_SIZE);
             let root = c.lw(record.wrapping_add(SECTION_ROOT));
             let used = (state == LOADED_AND_USED) as u64;
             call(c, UPDATE_VIEW_NODE, &[streamer, root, view, used])?;
+            (file, sections) = c.read_object::<Streamer, _>(at, |s| (s.file, s.sections));
         }
-        let database = c.bus.read32(at.wrapping_add(DATABASE));
         section += 1;
-        more = section < c.bus.read32(database.wrapping_add(SECTION_COUNT));
-        if more {
-            back_edge(c, 0x003a_9dc8);
+        more = section < c.bus.read32(file.wrapping_add(SECTION_COUNT));
+        if more && event_due(c) {
+            deliver_event_here(c, 0x003a_9dc8);
+            (file, sections) = c.read_object::<Streamer, _>(at, |s| (s.file, s.sections));
         }
     }
-    c.sw(fields.wrapping_add(VIEW_FRAME), frame);
-    c.sw(fields.wrapping_add(VIEW_244), 0);
+    let this_view = &mut streamer_mut(c, at).views[index];
+    this_view.frame = frame;
+    this_view.stale = 0;
     Ok(())
 }
 
@@ -107,11 +99,18 @@ mod tests {
     use super::*;
     use crate::difftest::GAME_GP;
     use crate::difftest::fakes::{fall_back, hook, prev_cell};
+    use crate::difftest::{adopt_stale, maybe_stale};
     use ssx3_game_base::journaled;
     use ssx3_game_base::object_calls::testing::*;
 
     const GATE: u32 = gate(module_path!());
     const STREAMER: u32 = BASE + 0x1000;
+    // Its fields.
+    const DATABASE: u32 = 4;
+    const SECTIONS: u32 = 8;
+    const VIEW_SIZE: u32 = 0x50;
+    const VIEW_ACTIVE: u32 = 0x240;
+    const VIEW_280: u32 = 0x280;
     const TIME: u32 = BASE + 0x2000;
     const RECORDS: u32 = BASE + 0x3000;
     const OTHER_RECORDS: u32 = BASE + 0x3800;
@@ -176,6 +175,9 @@ mod tests {
             // What a missing null check would answer.
             put(c, SECTION_COUNT, 0x55);
             c.g[A0][0] = STREAMER as u64;
+            if seed / 6 % 2 == 0 {
+                adopt_stale::<Streamer>(c, STREAMER);
+            }
         });
     }
 
@@ -184,7 +186,7 @@ mod tests {
         let setup = |c: &mut Cpu, seed: u32| {
             arm();
             let mut r = machine(c, GATE, seed, 0x003a_9d60, 5);
-            let view = r.next_u32() % 3;
+            let view = r.next_u32() % 2;
             for i in 0..0x100 {
                 let v = r.next_u32();
                 put(c, STREAMER + 4 * i, v);
@@ -202,10 +204,10 @@ mod tests {
                 } else {
                     [0, 4, 5, 6, 7, 5, 6, 0x8000_0005][r.next_u32() as usize % 8]
                 };
-                put(c, STREAMER + STATES + STATE_SIZE * i, state);
+                put(c, STREAMER + SECTION_STATES + SECTION_STATE_SIZE * i, state);
                 for table in [RECORDS, OTHER_RECORDS] {
                     let root = r.next_u32();
-                    put(c, table + SECTION_SIZE * i + SECTION_ROOT, root);
+                    put(c, table + FILE_SECTION_SIZE * i + SECTION_ROOT, root);
                 }
             }
             put(c, GAME_GP + CLOCK, TIME);
@@ -214,7 +216,7 @@ mod tests {
             let count = if seed % 4 == 3 { 5 } else { r.next_u32() % 6 };
             put(c, DATA_BASE + SECTION_COUNT, count);
             put(c, OTHER_DATA_BASE + SECTION_COUNT, 2);
-            let next_state = STREAMER + STATES + STATE_SIZE;
+            let next_state = STREAMER + SECTION_STATES + SECTION_STATE_SIZE;
             match r.next_u32() % 10 {
                 0 => store_in_call(c, 0, TIME + CLOCK_FRAME, 0x1234),
                 1 => store_in_call(c, 0, STREAMER + SECTIONS, OTHER_RECORDS),
@@ -226,7 +228,7 @@ mod tests {
                 6 if seed / 4 % 2 == 0 => {
                     store_in_call(c, 0, DATA_BASE + SECTION_COUNT, 0x8000_0000);
                     store_in_event(c, 1, DATA_BASE + SECTION_COUNT, 3);
-                    put(c, STREAMER + STATES, 5);
+                    put(c, STREAMER + SECTION_STATES, 5);
                 }
                 7 => store_in_event(c, 0, next_state, 6),
                 8 => store_in_call(c, 0, STREAMER + VIEW_SIZE * view + VIEW_280, 5),
@@ -234,6 +236,7 @@ mod tests {
             }
             c.g[A0][0] = STREAMER as u64 | (seed as u64) << 32;
             c.g[A1][0] = view as u64 | (r.next_u32() as u64) << 32;
+            maybe_stale::<Streamer>(c, &mut r, STREAMER);
         };
         compare(old_view, new_view, 700, (5, 0), &[0x003a_9dc8], &setup);
     }
