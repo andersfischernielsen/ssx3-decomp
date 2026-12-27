@@ -18,6 +18,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base};
 
 type R<T> = Result<T, Unwound>;
 
@@ -38,30 +39,26 @@ const GP_MUSIC_PLAYER: u32 = 0x6fc;
 
 /// `MusicPlayer`: the songs.
 const STREAMS: u32 = 0x0;
+/// `mSongConfig`: a song's settings, one word each.
 const SONG_SETTINGS: u32 = 0x4;
 const BASE_PATH: u32 = 0x104;
 const BASE_PATH_SIZE: usize = 0x20;
 const SONG_NAMES: u32 = 0x124;
 const SONG_NAME_SIZE: usize = 11;
+#[cfg(test)]
 const SONG_COUNT: u32 = 0x3e4;
-const ENABLED_SONG_COUNT: u32 = 0x3e8;
+#[cfg(test)]
 const FRONT_END_SONG_COUNT: u32 = 0x3ec;
-const CURRENT_SONG: u32 = 0x3f0;
+#[cfg(test)]
 const ENABLED_SONGS: u32 = 0x3f8;
-const SONG_INSTANCE: u32 = 0x408;
-const SONG_IS_PLAYING: u32 = 0x418;
-/// Whether each song is in each category, and how many are.
+/// Whether each song is in each category (`mCategory`, at `0x420` of the player), and how many.
 const CATEGORIES: u32 = 0x420;
-const CATEGORY_SIZES: u32 = 0x920;
 const CATEGORY_COUNT: u32 = 5;
 /// The texts that the player sees, each with room for [`SHOWN_TEXT_SIZE`].
 const TITLES: u32 = 0x934;
 const ARTISTS: u32 = 0x2234;
 const ALBUMS: u32 = 0x3b34;
 const SHOWN_TEXT_SIZE: usize = 100;
-const PATH_BUFFER: u32 = 0x5434;
-const PATH_HANDLE: u32 = 0x5438;
-const SHORTCUT: u32 = 0x543c;
 const METHODS: u32 = 0x5440;
 const MAX_SONGS: u32 = 64;
 
@@ -135,21 +132,76 @@ impl Player {
         c.lw(banks.wrapping_add(BANKS_SOUND)) as u32
     }
 
-    /// The entry of the song that is being read in a table with entries of `size` bytes.
+    /// Read the music system around the player.
+    fn read<R>(self, c: &mut Cpu, f: impl FnOnce(&SsxAudio) -> R) -> R {
+        read_audio_base(c, self.0, MUSIC_SYS, f)
+    }
+
+    /// Change the music system around the player.
+    fn with<R>(self, c: &mut Cpu, f: impl FnOnce(&mut SsxAudio) -> R) -> R {
+        with_audio_base(c, self.0, MUSIC_SYS, f)
+    }
+
+    /// `mNumSongs`: the song that is being read.
+    fn song(self, c: &mut Cpu) -> u32 {
+        self.read(c, |a| a.music_num_songs as u32)
+    }
+
+    /// The entry of the song that is being read in a table of text with entries of `size` bytes.
     fn song_entry(self, c: &mut Cpu, table: u32, size: u32) -> u32 {
-        let song = c.lw(self.field(SONG_COUNT)) as u32;
+        let song = self.song(c);
         self.field(table).wrapping_add(song.wrapping_mul(size))
     }
 
     /// The settings of the song that is being read.
     fn settings(self, c: &mut Cpu) -> u32 {
-        let entry = self.song_entry(c, SONG_SETTINGS, 4);
-        c.lw(entry) as u32
+        let song = self.song(c);
+        if song < MAX_SONGS {
+            self.read(c, |a| a.music_song_config[song as usize])
+        } else {
+            // A song past the table is read as the old body did, from the bytes after it.
+            c.lw(self.field(SONG_SETTINGS).wrapping_add(song.wrapping_mul(4))) as u32
+        }
     }
 
-    fn add_one(self, c: &mut Cpu, offset: u32) {
-        let count = c.lw(self.field(offset)).wrapping_add(1);
-        c.sw(self.field(offset), count);
+    /// `mSongConfig[song] = settings`.
+    fn set_settings(self, c: &mut Cpu, settings: u32) {
+        let song = self.song(c);
+        if song < MAX_SONGS {
+            self.with(c, |a| a.music_song_config[song as usize] = settings);
+        } else {
+            c.sw(
+                self.field(SONG_SETTINGS).wrapping_add(song.wrapping_mul(4)),
+                settings.into(),
+            );
+        }
+    }
+
+    /// `mCategory[song][category] = 1`, `category` a signed index into the song's row; a place
+    /// outside the array is written as the old body did, into the bytes around it.
+    fn set_category(self, c: &mut Cpu, category: u32) {
+        let song = self.song(c);
+        let flat = i64::from(song as i32) * i64::from(CATEGORY_COUNT) + i64::from(category as i32);
+        let cells = i64::from(MAX_SONGS * CATEGORY_COUNT);
+        if (0..cells).contains(&flat) {
+            let (row, cell) = (flat / 5, flat % 5);
+            self.with(c, |a| a.music_category[row as usize][cell as usize] = 1);
+        } else {
+            let at = self
+                .field(CATEGORIES)
+                .wrapping_add((flat as u32).wrapping_shl(2));
+            c.sw(at, 1);
+        }
+    }
+
+    fn add_song(self, c: &mut Cpu) {
+        self.with(c, |a| a.music_num_songs = a.music_num_songs.wrapping_add(1));
+    }
+
+    fn add_front_end_song(self, c: &mut Cpu) {
+        self.with(c, |a| {
+            a.music_num_fe_songs = a.music_num_fe_songs.wrapping_add(1)
+        });
     }
 }
 
@@ -197,25 +249,23 @@ fn music_player_ctor(
             use_own_method_tables(c, this);
         }
 
-        for offset in [
-            SONG_COUNT,
-            ENABLED_SONG_COUNT,
-            FRONT_END_SONG_COUNT,
-            CURRENT_SONG,
-            SONG_INSTANCE,
-            SONG_IS_PLAYING,
-            PATH_HANDLE,
-            SHORTCUT,
-        ] {
-            c.sw(this.field(offset), 0);
-        }
+        this.with(c, |a| {
+            a.music_num_songs = 0;
+            a.music_num_active_songs = 0;
+            a.music_num_fe_songs = 0;
+            a.music_current_song_num = 0;
+            a.music_song_instance = 0;
+            a.music_song_playing = 0;
+            a.music_mpf_file_handle = 0;
+            a.music_shortcut = 0;
+        });
         c.sw(this.field(METHODS), MUSIC_PLAYER_METHODS.into());
-        c.sd(this.field(ENABLED_SONGS), 0);
+        this.with(c, |a| a.music_active_map = 0);
         let global = (c.g[GP][0] as u32).wrapping_add(GP_MUSIC_PLAYER);
         c.sw(global, player);
         let buffer = [PATH_BUFFER_SIZE, PATH_BUFFER_NAME.into(), 0, 0];
         let buffer = call_words(c, OPERATOR_NEW_NAMED, &buffer)?;
-        c.sw(this.field(PATH_BUFFER), buffer);
+        this.with(c, |a| a.music_mpf_file = buffer as u32);
         clear_songs(c, this);
         read_songs(c, this)
     })
@@ -261,9 +311,9 @@ fn clear_songs(c: &mut Cpu, this: Player) {
     const SONG_HEAD: u32 = 0x002b_2ab8;
     const CATEGORY_SIZE_HEAD: u32 = 0x002b_2b00;
     const TEXTS_HEAD: u32 = 0x002b_2b30;
-    let clear = |c: &mut Cpu, words: u32, head: u32| {
+    let clear = |c: &mut Cpu, set: &dyn Fn(&mut SsxAudio, usize), head: u32| {
         for i in (0..CATEGORY_COUNT).rev() {
-            c.sw(words.wrapping_add(4 * i), 0);
+            this.with(c, |a| set(a, i as usize));
             if i != 0 {
                 loop_head(c, head);
             }
@@ -273,10 +323,18 @@ fn clear_songs(c: &mut Cpu, this: Player) {
         if song != 0 {
             loop_head(c, SONG_HEAD);
         }
-        let categories = this.field(CATEGORIES + 4 * CATEGORY_COUNT * song);
-        clear(c, categories, CATEGORY_HEAD);
+        let row = song as usize;
+        clear(
+            c,
+            &|a: &mut SsxAudio, i: usize| a.music_category[row][i] = 0,
+            CATEGORY_HEAD,
+        );
     }
-    clear(c, this.field(CATEGORY_SIZES), CATEGORY_SIZE_HEAD);
+    clear(
+        c,
+        &|a: &mut SsxAudio, i: usize| a.music_category_count[i] = 0,
+        CATEGORY_SIZE_HEAD,
+    );
     for song in 0..MAX_SONGS {
         if song != 0 {
             loop_head(c, TEXTS_HEAD);
@@ -303,27 +361,30 @@ fn read_songs(c: &mut Cpu, this: Player) -> R<()> {
         }
     }
     file.rewind(c);
-    c.sw(this.field(SONG_COUNT), 0);
-    c.sw(this.field(FRONT_END_SONG_COUNT), 0);
+    this.with(c, |a| {
+        a.music_num_songs = 0;
+        a.music_num_fe_songs = 0;
+    });
 
     let mut last = LastValues::default();
-    while (c.lw(this.field(SONG_COUNT)) as i64) < MAX_SONGS.into() && file.next_section(c) {
+    while this.read(c, |a| i64::from(a.music_num_songs)) < MAX_SONGS.into() && file.next_section(c)
+    {
         loop_head(c, SONG_HEAD);
         if file.token_is("GLOBAL") {
             continue;
         }
-        let song = c.lw(this.field(SONG_COUNT));
-        let enabled = c.ld(this.field(ENABLED_SONGS)) | 1 << (song & 63);
-        c.sd(this.field(ENABLED_SONGS), enabled);
+        this.with(c, |a| {
+            let song = i64::from(a.music_num_songs) as u64;
+            a.music_active_map |= 1 << (song & 63);
+        });
         let name = this.song_entry(c, SONG_NAMES, SONG_NAME_SIZE as u32);
         put_bytes(c, name, cut(file.token(), SONG_NAME_SIZE));
         let settings = [SETTINGS_SIZE.into(), SETTINGS_NAME.into(), 0, 0];
         let settings = call_words(c, EA_MEM_ALLOC_NAMED, &settings)?;
         let settings = call_words(c, SONG_CONFIGURATION_CTOR, &[settings])?;
-        let entry = this.song_entry(c, SONG_SETTINGS, 4);
-        c.sw(entry, settings);
+        this.set_settings(c, settings as u32);
         read_song(c, this, &mut file, &mut last)?;
-        this.add_one(c, SONG_COUNT);
+        this.add_song(c);
     }
     file.close(c, 0)
 }
@@ -379,7 +440,7 @@ fn read_song(c: &mut Cpu, this: Player, file: &mut IniParser, last: &mut LastVal
         } else if file.token_is("ADDTOFE") {
             last.in_front_end = file.int(c, "ADDTOFE")?.or(last.in_front_end);
             if last.in_front_end == Some(1) {
-                this.add_one(c, FRONT_END_SONG_COUNT);
+                this.add_front_end_song(c);
             }
         } else if file.token_is("CATEGORY") {
             last.category = file.int(c, "CATEGORY")?.or(last.category);
@@ -387,8 +448,7 @@ fn read_song(c: &mut Cpu, this: Player, file: &mut IniParser, last: &mut LastVal
                 .category
                 .filter(|&n| (n as i32) < CATEGORY_COUNT as i32)
             {
-                let categories = this.song_entry(c, CATEGORIES, 4 * CATEGORY_COUNT);
-                c.sw(categories.wrapping_add(category << 2), 1);
+                this.set_category(c, category);
             }
         } else if file.token_is("BPM") {
             last.beats_per_minute = file.float(c, "BPM")?.or(last.beats_per_minute);

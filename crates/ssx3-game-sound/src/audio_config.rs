@@ -22,6 +22,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{AudioMix, read_audio, with_audio};
 
 type R<T> = Result<T, Unwound>;
 
@@ -63,26 +64,22 @@ const FRONT_END_MUSIC: u32 = 0x004a_3598;
 
 /// The music player, whose first word leads to the bank manager.
 const MUSIC: u32 = 0x118;
-/// The songs of the current playlist, a bit for each, and a copy of them.
-const PLAYLIST_SONGS: u32 = 0x510;
-const PLAYLIST_SONGS_COPY: u32 = 0x518;
 const MUSIC_METHODS: u32 = 0x5558;
 /// The entry in these methods that plays the front end's music.
 const METHOD_PLAY: u32 = 0x10;
-/// The name of the bank to swap in, its state, and where to find it.
+/// The name of the bank to swap in and where to find it (guest text buffers).
 const SWAP_BANK_NAME: u32 = 0x5838;
-const SWAP_BANK_STATE: u32 = 0x5878;
 const SWAP_BANK_BASE: u32 = 0x587c;
+#[cfg(test)]
 const RADIO_MODE: u32 = 0x608c;
-const FRONT_END_RADIO_MODE: u32 = 0x6090;
-/// Up to `PLAYLISTS` names of `PLAYLIST_NAME_SIZE` bytes, how many there are, and the current one.
+/// Up to `PLAYLISTS` names of `PLAYLIST_NAME_SIZE` bytes (guest text buffers).
 const PLAYLIST_NAMES: u32 = 0x60a4;
+#[cfg(test)]
 const PLAYLIST_COUNT: u32 = 0x6234;
-const PLAYLIST_INDEX: u32 = 0x6238;
-const RACE_MUSIC_ON: u32 = 0x627c;
-const CHANNEL_GAIN_SET: u32 = 0x6290;
-/// How many mixes there are, and the mixes, `MIX_SIZE` bytes each.
+/// How many mixes there are, and the mixes.
+#[cfg(test)]
 const MIX_COUNT: u32 = 0x6478;
+#[cfg(test)]
 const MIXES: u32 = 0x647c;
 
 const PLAYLISTS: u32 = 20;
@@ -102,7 +99,6 @@ const MIX_VOLUMES: [&str; 9] = [
     "ARCADESPEECH",
 ];
 const MIX_TIME: u32 = 4 * MIX_VOLUMES.len() as u32;
-const MIX_SIZE: u32 = MIX_TIME + 4;
 const FULL_VOLUME: u64 = 100;
 
 /// The sizes of the game's buffers for the directory of the banks, the file of one, and a song.
@@ -112,6 +108,24 @@ const SONG_NAME_SIZE: usize = 0x40;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
+}
+
+/// The word at byte `offset` of a mix: the nine volumes, then the time.
+fn set_mix_word(mix: &mut AudioMix, offset: u32, bits: u32) {
+    let word = bits as i32;
+    match offset / 4 {
+        0 => mix.music_level = word,
+        1 => mix.dj_level = word,
+        2 => mix.pa_level = word,
+        3 => mix.character_level = word,
+        4 => mix.board_level = word,
+        5 => mix.collision_level = word,
+        6 => mix.ambient_level = word,
+        7 => mix.arcade_sfx_level = word,
+        8 => mix.arcade_speech_level = word,
+        9 => mix.time = f32::from_bits(bits),
+        _ => unreachable!("no mix word at {offset:#x}"),
+    }
 }
 
 /// The audio system's bank manager.
@@ -192,9 +206,11 @@ fn load_front_end_audio(c: &mut Cpu, audio: u64) -> R<()> {
         let song = [player, FRONT_END_MUSIC.into(), MUSIC_BANK, gain, 1];
         call_words(c, play, &song)?;
         call_words(c, MUSIC_PLAYER_SET_SONG_TAG, &[music, SONG_TAG])?;
-        let mode = c.lw(at.wrapping_add(RADIO_MODE));
-        c.sw(at.wrapping_add(CHANNEL_GAIN_SET), GAIN_SET);
-        c.sw(at.wrapping_add(FRONT_END_RADIO_MODE), mode);
+        let mode = read_audio(c, at, |a| a.radio_mode_id);
+        with_audio(c, at, |a| {
+            a.front_end_music_mode = GAIN_SET as i32;
+            a.front_end_radio_mode_id = mode;
+        });
         // What the game has in `v0`: the call may leave it.
         c.g[V0][0] = GAIN_SET;
         let left = call_words(c, RESUME_GAME_AUDIO, &[audio])?;
@@ -231,7 +247,7 @@ fn load_world_audio(c: &mut Cpu, audio: u64) -> R<()> {
         call_words(c, SETUP_CHANNEL_GAINS, &[audio, 1])?;
         let queue = bank_manager(c, at);
         call_words(c, LOAD_QUEUE_ALLOC_ASYNC_BUFFER, &[queue, 0, 0])?;
-        c.sw(at.wrapping_add(SWAP_BANK_STATE), 0);
+        with_audio(c, at, |a| a.next_used_bank = 0);
         c.sb(at.wrapping_add(SWAP_BANK_NAME), 0);
 
         let path = gp_word(c, GP_BANKS_PATH);
@@ -282,7 +298,7 @@ fn load_world_audio(c: &mut Cpu, audio: u64) -> R<()> {
         let path = gp_word(c, GP_CROWD_PATH);
         crowd_audio_load(c, audio, path, SECTION, crowds, CROWD_VOICES)?;
         call_words(c, LOAD_GRUNT_BANK, &[audio, 0])?;
-        c.sw(at.wrapping_add(RACE_MUSIC_ON), 1);
+        with_audio(c, at, |a| a.race_music_on = 1);
         file.close(c, 1)
     })
 }
@@ -294,27 +310,29 @@ fn load_volume_config(c: &mut Cpu, audio: u32) -> R<()> {
     const DEFAULTS_HEAD: u32 = 0x0028_8060;
     const SECTION_HEAD: u32 = 0x0028_82f8;
     const KEY_HEAD: u32 = 0x0028_80a0;
-    let count_at = audio.wrapping_add(MIX_COUNT);
-    let mix_at = |index: u32| {
-        let mixes = audio.wrapping_add(MIXES);
-        mixes.wrapping_add(index.wrapping_mul(MIX_SIZE))
-    };
+    let mix_count = |c: &mut Cpu| read_audio(c, audio, |a| a.num_audio_mixes);
     with_stack(c, FRAME, |c| {
         let path = gp_word(c, GP_MIX_PATH);
-        c.sw(count_at, 0);
+        with_audio(c, audio, |a| a.num_audio_mixes = 0);
         let mut file = IniParser::open(c, path)?;
         for index in 0..MIX_LIMIT {
             if index != 0 {
                 loop_head(c, DEFAULTS_HEAD);
             }
-            for offset in (0..MIX_TIME).step_by(4) {
-                c.sw(mix_at(index).wrapping_add(offset), FULL_VOLUME);
-            }
-            c.sw(mix_at(index).wrapping_add(MIX_TIME), 0);
+            with_audio(c, audio, |a| {
+                for offset in (0..MIX_TIME).step_by(4) {
+                    set_mix_word(
+                        &mut a.audio_mixes[index as usize],
+                        offset,
+                        FULL_VOLUME as u32,
+                    );
+                }
+                set_mix_word(&mut a.audio_mixes[index as usize], MIX_TIME, 0);
+            });
         }
 
         let mut value = None;
-        while (rd32(c, count_at) as i32) < MIX_LIMIT as i32 && file.next_section(c) {
+        while mix_count(c) < MIX_LIMIT as i32 && file.next_section(c) {
             loop_head(c, SECTION_HEAD);
             while !file.at_section_end(c) {
                 loop_head(c, KEY_HEAD);
@@ -332,11 +350,14 @@ fn load_volume_config(c: &mut Cpu, audio: u32) -> R<()> {
                 } else {
                     value
                 };
-                let mix = mix_at(rd32(c, count_at));
-                c.sw(mix.wrapping_add(offset), stored.into());
+                with_audio(c, audio, |a| {
+                    let mix = &mut a.audio_mixes[a.num_audio_mixes as usize];
+                    set_mix_word(mix, offset, stored);
+                });
             }
-            let count = rd32(c, count_at).wrapping_add(1);
-            c.sw(count_at, count.into());
+            with_audio(c, audio, |a| {
+                a.num_audio_mixes = a.num_audio_mixes.wrapping_add(1)
+            });
         }
         file.close(c, 0)
     })
@@ -347,24 +368,25 @@ fn load_volume_config(c: &mut Cpu, audio: u32) -> R<()> {
 fn read_playlist_names(c: &mut Cpu, audio: u32) -> R<()> {
     const FRAME: u32 = 0x840;
     const NAME_HEAD: u32 = 0x0028_94b0;
-    let count_at = audio.wrapping_add(PLAYLIST_COUNT);
+    let count = |c: &mut Cpu| read_audio(c, audio, |a| a.num_play_lists);
     with_stack(c, FRAME, |c| {
         let path = gp_word(c, GP_PLAYLIST_PATH);
         let exists = call_words(c, EA_FILE_PATH_EXISTS, &[path])? != 0;
         if !exists {
-            c.sw(count_at, 0);
+            with_audio(c, audio, |a| a.num_play_lists = 0);
             return Ok(());
         }
         let path = gp_word(c, GP_PLAYLIST_PATH);
         let mut file = IniParser::open(c, path)?;
-        c.sw(count_at, 0);
-        while (rd32(c, count_at) as i32) < PLAYLISTS as i32 && file.next_section(c) {
+        with_audio(c, audio, |a| a.num_play_lists = 0);
+        while count(c) < PLAYLISTS as i32 && file.next_section(c) {
             // The game picks the place before its event check, and counts after it.
-            let name = playlist_name(audio, rd32(c, count_at));
+            let name = playlist_name(audio, count(c) as u32);
             loop_head(c, NAME_HEAD);
             put_bytes(c, name, cut(file.token(), PLAYLIST_NAME_SIZE));
-            let count = rd32(c, count_at).wrapping_add(1);
-            c.sw(count_at, count.into());
+            with_audio(c, audio, |a| {
+                a.num_play_lists = a.num_play_lists.wrapping_add(1)
+            });
         }
         file.close(c, 0)
     })
@@ -384,7 +406,6 @@ fn load_playlist(c: &mut Cpu, audio: u32, name: u32) -> R<()> {
     const SONG_HEAD: u32 = 0x0028_9588;
     const SEARCH_HEAD: u32 = 0x0028_95e8;
     let music = sx(audio.wrapping_add(MUSIC));
-    let index_at = audio.wrapping_add(PLAYLIST_INDEX);
     with_stack(c, FRAME, |c| {
         call_words(c, MUSIC_PLAYER_CLEAR_PLAYLIST, &[music])?;
         let path = gp_word(c, GP_PLAYLIST_PATH);
@@ -408,18 +429,21 @@ fn load_playlist(c: &mut Cpu, audio: u32, name: u32) -> R<()> {
             }
         }
 
-        c.sw(index_at, PLAYLISTS.into());
+        with_audio(c, audio, |a| a.play_list_index = PLAYLISTS as i32);
         for index in 0..PLAYLISTS {
             if text_at(c, playlist_name(audio, index), name.len() + 1) == name {
-                c.sw(index_at, index.into());
+                with_audio(c, audio, |a| a.play_list_index = index as i32);
                 break;
             }
             loop_head(c, SEARCH_HEAD);
         }
         c.g[V0][0] = 0;
         call_words(c, MUSIC_PLAYER_EMPTY_PLAYLIST_HOOK, &[music])?;
-        let songs = c.ld(audio.wrapping_add(PLAYLIST_SONGS));
-        c.sd(audio.wrapping_add(PLAYLIST_SONGS_COPY), songs);
+        let songs = with_audio(c, audio, |a| {
+            let songs = a.music_active_map;
+            a.music_default_active_map = songs;
+            songs
+        });
         file.close(c, songs)
     })
 }

@@ -10,6 +10,7 @@ use ssx3_core::speakers::{Surround, surround};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_ps2_sound_manager, with_ps2_sound_manager};
 use ssx3_game_sys::snd::config_value;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -17,7 +18,9 @@ type R<T> = Result<T, Unwound>;
 
 const SND_SET_CONFIG: u32 = 0x003b_4fc0;
 
-/// `PS2SoundManager`: how the library puts sound out, 1 PCM or 2 S/PDIF (the game's DTS).
+/// `PS2SoundManager.mModeGroup`: how the library puts sound out, 1 PCM or 2 S/PDIF (the game's
+/// DTS). The tests' fixtures place it by offset.
+#[cfg(test)]
 const OUTPUT: u32 = 0x8;
 const OUTPUT_PCM: u8 = 1;
 const OUTPUT_SPDIF: u8 = 2;
@@ -113,7 +116,6 @@ fn set_output_mode(c: &mut Cpu, manager: u32, mode: u64) -> R<u32> {
     const FRAME: u32 = 0x120;
     const CHANGED: u32 = 2;
     const REBUILD: u32 = 1;
-    let output = manager.wrapping_add(OUTPUT);
     with_stack(c, FRAME, |c| {
         let mut config = config_value(c)?;
         let mut set = |at: usize, bytes: &[u8]| config[at..at + bytes.len()].copy_from_slice(bytes);
@@ -124,7 +126,12 @@ fn set_output_mode(c: &mut Cpu, manager: u32, mode: u64) -> R<u32> {
         set(PERCENTS, &[50, 50]);
 
         let spdif_speakers = SPDIF_SPEAKERS.load(Ordering::Relaxed);
-        match change(mode, c.lw(output) as u32, surround(), spdif_speakers) {
+        match change(
+            mode,
+            read_ps2_sound_manager(c, manager, |m| m.mode_group) as u32,
+            surround(),
+            spdif_speakers,
+        ) {
             Change::Rebuild => return Ok(REBUILD),
             Change::Set(setup) => {
                 if setup.output == OUTPUT_SPDIF {
@@ -137,7 +144,7 @@ fn set_output_mode(c: &mut Cpu, manager: u32, mode: u64) -> R<u32> {
                 for (at, mode) in (RENDER_MODES..).step_by(2).zip(setup.render_modes) {
                     set(at, &mode.to_le_bytes());
                 }
-                c.sw(output, setup.output.into());
+                with_ps2_sound_manager(c, manager, |m| m.mode_group = setup.output.into());
             }
             Change::Unknown => {}
         }
