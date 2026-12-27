@@ -4,9 +4,7 @@
 //! `WorldTriggerManager_SetEnabled` and `cWorldSound_DebugPrintf`.
 //!
 //! `cWorldSound_UnlinkEmitter` (0x002b7410) is native: the region corners are the Rust value of
-//! `worldtriggermanager_6::region_bounds_value`, the spatial key the owned result of
-//! `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value`; only the key lent to the
-//! register-level `SpatialHash_Remove` is a one-call `with_stack` cell this body fills.
+//! `worldtriggermanager_6::region_bounds_value`.
 //!
 //! `cWorldSound_StaticInit` is the translation unit's static initialiser: in the full-init branch
 //! (`a0 != 0` and `a1 == 0xffff`, both compared as whole 64-bit registers) it writes the 224
@@ -32,7 +30,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
-use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
+use ssx3_game_intersect::nash::{self, List};
 
 type R<T> = Result<T, Unwound>;
 
@@ -40,8 +38,6 @@ type R<T> = Result<T, Unwound>;
 
 const C_WORLD_SOUND_UNLINK_EMITTER: u32 = 0x002b_7410;
 const SSX_AUDIO_SYSTEM_GET_GAME_MODULE: u32 = 0x0028_b1c8;
-const SPATIAL_HASH_REMOVE: u32 = 0x0032_84b8;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const C_WORLD_SOUND_REMOVE_EMITTER: u32 = 0x002b_77c0;
 const SSX_AUDIO_SYSTEM_GET_INSTANCE: u32 = 0x0028_b180;
 const SSX_AUDIO_SYSTEM_SCHEDULE_TRIGGER_TIMER: u32 = 0x0028_9400;
@@ -59,12 +55,6 @@ const EMITTER_RECORD_FIELD: u32 = 0x0c;
 const EMITTER_GRID_CELL: u32 = 0x0c;
 const EMITTER_FIRST_ENTRY: u32 = 0x10;
 const ENTRY_HAS_EMITTER: u32 = 0x04;
-const HASH_CELL_POINTER: u32 = 0x10;
-const HASH_REGION_COUNT: u32 = 0xa0;
-const SPATIAL_HASH_LEVEL: u32 = 2;
-const SPATIAL_HASH_BASE: u32 = 0x50;
-const SPATIAL_HASH_WORD_OFFSET: u32 = 0x28;
-const SPATIAL_HASH_LEAF_OFFSET: u32 = 0x14;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -91,29 +81,14 @@ fn copy_gp_word(c: &mut Cpu, dst: u32, off: u32) {
     wr32(c, dst, v);
 }
 
-/// Call a guest function by address with `a0..a3` as whole 64-bit values and optionally `t0`;
-/// leaves `t1..t3` untouched: the old bodies leave whatever the previous callee put there.
-fn call_words(c: &mut Cpu, f: u32, a: [u64; 4], t0: Option<u64>) -> R<u64> {
+/// Call a guest function by address with `a0..a3` as whole 64-bit values; leaves
+/// `t0..t3` untouched: the old bodies leave whatever the previous callee put there.
+fn call_words(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
     for (i, v) in a.into_iter().enumerate() {
         c.g[A0 + i][0] = v;
     }
-    if let Some(t0) = t0 {
-        c.g[T0][0] = t0;
-    }
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `size` bytes below `sp`; restore `sp` when `f` succeeds.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- cWorldSound_UnlinkEmitters (0x002b6c20). --------------------------------------------------
@@ -132,12 +107,7 @@ pub fn c_world_sound_unlink_emitters(c: &mut Cpu, self_: u64, emitters: u64) -> 
             if rd32(c, rec.wrapping_add(EMITTER_RECORD_FIELD)) != 0 {
                 let la2 = c.g[A2][0];
                 let la3 = c.g[A3][0];
-                call_words(
-                    c,
-                    C_WORLD_SOUND_UNLINK_EMITTER,
-                    [self_, sx(rec), la2, la3],
-                    None,
-                )?;
+                call_words(c, C_WORLD_SOUND_UNLINK_EMITTER, [self_, sx(rec), la2, la3])?;
             }
             remaining = remaining.wrapping_sub(1);
             rec = rec.wrapping_add(EMITTER_RECORD_SIZE);
@@ -157,11 +127,6 @@ pub fn c_world_sound_unlink_emitters(c: &mut Cpu, self_: u64, emitters: u64) -> 
 /// `void cWorldSound_UnlinkEmitter(cWorldSound* self, Emitter* e)` (0x002b7410): unlink the
 /// emitter from its spatial hash cell (freeing the cell's list when it was the last instance)
 /// and remove it from the world sound's overlap list. A null emitter does nothing.
-///
-/// The region corners are the Rust value of `region_bounds_value` and the cell key is the owned
-/// result of `spatial_key_from_aabb_value`, so no private stack scratch is written by a callee
-/// and read back. Only the key lent to the register-level `SpatialHash_Remove` is a one-call
-/// `with_stack` cell this body fills (the accepted bridge).
 pub fn world_sound_unlink_emitter(c: &mut Cpu, self_: u64, e: u64) -> R<()> {
     if e == 0 {
         return Ok(());
@@ -177,61 +142,14 @@ pub fn world_sound_unlink_emitter(c: &mut Cpu, self_: u64, e: u64) -> R<()> {
     }
 
     let bounds = region_bounds_value(c, e32);
-    let module = call_words(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [0; 4], None)?;
+    let module = call_words(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [0; 4])?;
     let hash = c.read_object::<GameModule, _>(module as u32, |g| g.nash);
 
-    let count = rd32(c, hash.wrapping_add(HASH_REGION_COUNT)).wrapping_add(1);
-    wr32(c, hash.wrapping_add(HASH_REGION_COUNT), count);
-
-    let key = spatial_key_from_aabb_value(c, bounds.lo.map(|v| v.0), bounds.hi.map(|v| v.0))?;
-
-    // Which of the eight hash sub-cells the key selects.
-    let mut v1 = hash.wrapping_add(SPATIAL_HASH_BASE);
-    if key.x >= 0 {
-        v1 = hash;
-    }
-    let mut v0p = v1.wrapping_add(SPATIAL_HASH_WORD_OFFSET);
-    if key.y >= 0 {
-        v0p = v1;
-    }
-    let mut s0 = v0p.wrapping_add(SPATIAL_HASH_LEAF_OFFSET);
-    if key.z >= 0 {
-        s0 = v0p;
-    }
-
-    // Remove the emitter's key from the selected hash cell. The cell pointer is re-read after
-    // the call (the callee may update it).
-    let cell0 = rd32(c, s0.wrapping_add(HASH_CELL_POINTER));
-    with_stack(c, 0x10, |c, cell| -> R<()> {
-        wr32(c, cell, key.level as u32);
-        wr32(c, cell.wrapping_add(4), key.x as u32);
-        wr32(c, cell.wrapping_add(8), key.y as u32);
-        wr32(c, cell.wrapping_add(0xc), key.z as u32);
-        call_words(
-            c,
-            SPATIAL_HASH_REMOVE,
-            [sx(cell0), SPATIAL_HASH_LEVEL as u64, e, sx(cell)],
-            Some(sx(s0)),
-        )?;
-        Ok(())
-    })?;
-
-    // Free the cell's list when none of its eleven slots is still in use.
-    let list = rd32(c, s0.wrapping_add(HASH_CELL_POINTER));
-    let mut empty = true;
-    for slot in 0..11u32 {
-        if rd32(c, list.wrapping_add(4 * slot)) != 0 {
-            empty = false;
-            break;
-        }
-    }
-    if empty {
-        call_words(c, BUILTIN_DELETE, [sx(list), 0, 0, 0], None)?;
-        wr32(c, s0.wrapping_add(HASH_CELL_POINTER), 0);
-    }
+    let (min, max) = (bounds.lo.map(|v| v.0), bounds.hi.map(|v| v.0));
+    nash::remove(c, hash, List::Others, e, min, max)?;
 
     // Unlink the emitter from the overlap list.
-    call_words(c, C_WORLD_SOUND_REMOVE_EMITTER, [self_, e, 0, 0], None)?;
+    call_words(c, C_WORLD_SOUND_REMOVE_EMITTER, [self_, e, 0, 0])?;
     Ok(())
 }
 
@@ -506,12 +424,11 @@ pub fn world_trigger_manager_set_enabled(c: &mut Cpu, a0: u64, a1: u64, a2: u64,
         c.object::<Wtm>(a0 as u32).monitor_triggers = a1 as u32;
         return Ok(());
     }
-    let instance = call_words(c, SSX_AUDIO_SYSTEM_GET_INSTANCE, [a0, a1, a2, a3], None)?;
+    let instance = call_words(c, SSX_AUDIO_SYSTEM_GET_INSTANCE, [a0, a1, a2, a3])?;
     call_words(
         c,
         SSX_AUDIO_SYSTEM_SCHEDULE_TRIGGER_TIMER,
         [instance, c.g[A1][0], c.g[A2][0], c.g[A3][0]],
-        None,
     )?;
     Ok(())
 }
@@ -621,6 +538,8 @@ mod tests {
     const CFG_T0J: u32 = 0x30;
     const CFG_V0: u32 = 0x34;
     const CFG_MUT: u32 = 0x38;
+    const CFG_KEY_SUMS: u32 = 0x80;
+    const CFG_ITEM_HIGH: u32 = 0x90;
     const CFG_NEW_A1: u32 = 0x3c;
     const CFG_NEW_A2: u32 = 0x40;
     const CFG_NEW_A3: u32 = 0x44;
@@ -672,7 +591,8 @@ mod tests {
     // 0x002b6cf8 cWorldSound_ComputeRegionBounds: the typed core, folded (real bounds).
     // 0x0028b1c8 SSXAudioSystem_GetGameModule: returns the configured game module pointer.
     // 0x00328f28 SpatialKey_FromAABB: the real body, folded (real key from the real bounds).
-    // 0x003284b8 SpatialHash_Remove: records its T0 argument (not covered by the oracle).
+    // 0x003284b8 SpatialHash_Remove: records its T0 argument (not covered by the oracle)
+    //            and sums up the key it is lent.
     // 0x00317e50 __builtin_delete, 0x002b77c0 cWorldSound_RemoveEmitter: no-ops.
     // 0x0028b180 SSXAudioSystem_GetInstance: returns the configured instance pointer and mutates
     //            A1..A3 when asked (to check the forwarding lanes of SetEnabled).
@@ -698,6 +618,9 @@ mod tests {
         fake_spatial_hash_remove s10 OVERRIDE_003284B8 f_003284b8__generated |c| {
             let t0 = c.g[T0][0] as u32;
             wr32(c, CFG + CFG_T0J, t0);
+            fakes::sum_lent(c, c.g[A3][0] as u32, 4, CFG + CFG_KEY_SUMS);
+            let high = (c.g[A2][0] >> 32) as u32;
+            wr32(c, CFG + CFG_ITEM_HIGH, high);
             answer(c, 0)
         };
         fake_builtin_delete s10 OVERRIDE_00317E50 f_00317e50__generated |c| {
@@ -851,7 +774,11 @@ mod tests {
             };
         }
         c.g[A0][0] = sx(FIX + 0x2000);
-        c.g[A1][0] = if variant == 0 { 0 } else { sx(obj) };
+        // The emitter's upper half goes along to the hash.
+        c.g[A1][0] = match variant {
+            0 => 0,
+            _ => ((seed as u64 % 3) * 0xdead_beef) << 32 | obj as u64,
+        };
         c.g[A2][0] = sx(0x1234_5678);
         c.g[A3][0] = sx(0x9abc_def0);
         c.g[RA][0] = sx(0x0040_0000 + 8 * seed);

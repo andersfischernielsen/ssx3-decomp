@@ -8,13 +8,6 @@
 //! with whole 64-bit argument lanes (same-unit calls included), so the call logs match the
 //! generated bodies' and live argument lanes are forwarded unchanged.
 //!
-//! `RailMan_DisableRail` (0x0035_8780) is native since n45: the spatial key of each particle
-//! node's box is the owned result of `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value`
-//! (the core of `SpatialKey_FromAABB`), so the 16-byte key record the legacy callee wrote into
-//! the frame is a Rust value. The key lent to the one register-level `SpatialHash_Remove` call
-//! is a one-call cell that typed code fills (`multiparticle::remove_from_cell`, shared with
-//! `FlexRail_UnregisterSpaceNode`).
-//!
 //! Floats: `SplineModifier_ctor`, `AnimCombo_ctor` and the two `AnimCombo_v15`/`AnimDelta_v15`
 //! clock steps use [`FpuF32`] for their scalar `mul.s`/`div.s`/`add.s`/`sub.s`/`abs.s` and PS2
 //! total-order comparisons, in the old operation order, so every value reaching RAM is
@@ -34,13 +27,13 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::multiparticle::{bump_cell_counter, rail_node_box, rail_ref_part, remove_from_cell};
+use crate::multiparticle::{rail_node_box, rail_ref_part};
 use crate::multiparticle_state::MultiParticle;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
+use ssx3_game_intersect::nash::{self, List};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 
 type R<T> = Result<T, Unwound>;
@@ -425,10 +418,8 @@ pub fn boost_modifier_base_ctor_2(c: &mut Cpu, this_full: u64, obj_full: u64) ->
 // --- RailMan_DisableRail (0x00358780). ---------------------------------------------------------
 
 /// `void cRailManNode::disableRail(int idx)` (0x00358780): remove every particle node of the rail
-/// slot's part from the world's spatial hash: bump the cell's counter, take the key of the node's
-/// box (a Rust value), remove the node from the octant root the key picks and free that root's
-/// table when it is left empty. The count word is re-read after every removal, as the old loop
-/// does. Not reproduced: the stale `v0` the old body leaves.
+/// slot's part from the world's spatial hash. The count word is re-read after every removal, as the
+/// old loop does. Not reproduced: the stale `v0` the old body leaves.
 pub fn rail_man_disable_rail(c: &mut Cpu, this_full: u64, idx_full: u64) -> R<()> {
     let this = this_full as u32;
     let slot = this
@@ -444,10 +435,8 @@ pub fn rail_man_disable_rail(c: &mut Cpu, this_full: u64, idx_full: u64) -> R<()
     let mut done: u32 = 0;
     loop {
         let (min, max) = rail_node_box(c, node);
-        let cell = call_full(c, WORLD_CELL_GET, [0; 8])? as u32;
-        bump_cell_counter(c, cell);
-        let key = spatial_key_from_aabb_value(c, min, max)?;
-        remove_from_cell(c, cell, node, key)?;
+        let hash = call_full(c, WORLD_CELL_GET, [0; 8])? as u32;
+        nash::remove(c, hash, List::Others, sx(node), min, max)?;
         done = done.wrapping_add(1);
         let count = c.lw(part.wrapping_add(RAIL_PART_COUNT)) as i64;
         node = rd32(c, node.wrapping_add(RAIL_NODE_NEXT));
@@ -1079,6 +1068,8 @@ mod tests {
             fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
         };
         fake_hash_remove s10 OVERRIDE_003284B8 f_003284b8__generated |c| {
+            fakes::sum_lent(c, c.g[A3][0] as u32, 4, KEY_SUMS);
+            fakes::change_words(c, CHANGES);
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
         };
@@ -1938,6 +1929,10 @@ mod tests {
     const RAIL_NODES: u32 = FIX + 0x1_5a00;
     const RAIL_CELL: u32 = FIX + 0x1_7000;
     const RAIL_OCTS: u32 = FIX + 0x1_8000;
+    /// The keys lent to the hash calls, summed up.
+    const KEY_SUMS: u32 = FIX + 0x1_8f00;
+    /// The words the hash calls change, see [`fakes::change_words`].
+    const CHANGES: u32 = FIX + 0x1_8f40;
     const GP_KEY_SCALE: u32 = 0x2df8;
     const GP_KEY_MARGIN: u32 = 0x2df4;
 
@@ -1994,6 +1989,14 @@ mod tests {
                 put32(c, node + 0x78 + 4 * ax, (centre + half).to_bits());
             }
         }
+        // The hash calls change the count, the first node's next, or both.
+        let count = (RAIL_PART + RAIL_PART_COUNT, 1 + (seed / 3) % 4);
+        let next = (RAIL_NODES + RAIL_NODE_NEXT, RAIL_NODES + 0x200);
+        let changes = [
+            (seed / 13 % 2 == 1).then_some(count),
+            (seed / 26 % 2 == 1).then_some(next),
+        ];
+        fakes::set_changes(c, CHANGES, changes.into_iter().flatten());
         // The null part reads address 0x20 / 0x24.
         put32(c, 0x20, 0);
         put32(c, 0x24, 0);

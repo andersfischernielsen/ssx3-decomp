@@ -5,13 +5,6 @@
 //! `MultiSplineModifier_ctor_2` (0x0035a118), `MultiSplineModifier_RemoveNodeInstances`
 //! (0x0035a780) and `RailModifier_ctor_2` (0x0035ba88) are native since n47:
 //!
-//! - the 16-byte key records the legacy `SpatialKey_FromAABB` (0x00328f28) wrote into the old
-//!   frames and the bodies read back (octant root choice, `a3` of `SpatialHash_Insert` /
-//!   `SpatialHash_Remove`) are Rust values: the owned result of
-//!   `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value`, lent to the one
-//!   register-level hash call in a one-call frame cell typed code fills (accepted bridge; the
-//!   hash calls have no owned core and stay register-level, shared helpers in
-//!   `splinemodifier_3`);
 //! - `MultiSplineModifier_ctor_2`'s per-model instance id (`frame+0`, written by the stream's
 //!   virtual read slot `vt+0x10/+0x14` with `a1 = frame`, `a2 = 4`, read back as `a1` of
 //!   `InstancesMan_AllocByHandle`) lives in a four-byte frame cell lent to that virtual call
@@ -39,13 +32,13 @@ use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::splinemodifier_3::{
-    RAIL_MODIFIER_VTABLE, STREAM_SLOT_INSTANCE, STREAM_SLOT_READ, bump_cell_counter, call_full,
-    guest_box_key, hash_remove_pruned, rail_insert_entry, rail_remove_segments, stream_call,
-    with_frame,
+    RAIL_MODIFIER_VTABLE, STREAM_SLOT_INSTANCE, STREAM_SLOT_READ, call_full, guest_box,
+    rail_insert_entry, rail_remove_segments, stream_call, with_frame,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_intersect::nash::{self, List};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 use ssx3_game_intersect::transform_modifiers::{MultiSplineModifier, NodeSquares};
 
@@ -373,10 +366,8 @@ pub fn multi_spline_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u6
 // --- MultiSplineModifier_RemoveNodeInstances (0x0035a780). -------------------------------------
 
 /// `void MultiSplineModifier_RemoveNodeInstances(MultiSplineModifier* self)` (0x35a780): for
-/// every element `1..count` take its instance (`insts[i]`) out of the world's spatial hash: count
-/// the removal in the cell (`+0xa0`), key the element's box (`nodes[i]+0x30` minimum, `+0x40`
-/// maximum), `SpatialHash_Remove(table, 0, item, key, root)` in the octant root the key picks and
-/// free that root's table when it is left empty. The count is re-read every round.
+/// every element `1..count` take its instance (`insts[i]`) out of the world's spatial hash, with
+/// the element's box (`nodes[i]+0x30` minimum, `+0x40` maximum). The count is re-read every round.
 pub fn multi_spline_modifier_remove_node_instances(c: &mut Cpu, this: u32) -> R<()> {
     if c.read_object(this, |m: &MultiSplineModifier| m.count) <= 1 {
         return Ok(());
@@ -385,14 +376,13 @@ pub fn multi_spline_modifier_remove_node_instances(c: &mut Cpu, this: u32) -> R<
     loop {
         let insts = c.read_object(this, |m: &MultiSplineModifier| m.node_instances);
         let item = c.lw(insts.wrapping_add((i as u32) << 2)) as u32;
-        let cell = gcall(c, WORLD_GET_NASH, [0u32; 0])?;
+        let hash = gcall(c, WORLD_GET_NASH, [0u32; 0])?;
         let nodes = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
         let at = nodes
             .wrapping_add((i as u32).wrapping_mul(0x60))
             .wrapping_add(NODE_BOX_MIN);
-        bump_cell_counter(c, cell);
-        let key = guest_box_key(c, at)?;
-        hash_remove_pruned(c, cell, 0, item, key)?;
+        let (min, max) = guest_box(c, at);
+        nash::remove(c, hash, List::Instances, sx(item), min, max)?;
         i = i.wrapping_add(1);
         if i >= c.read_object(this, |m: &MultiSplineModifier| m.count) {
             return Ok(());
@@ -859,6 +849,7 @@ mod tests {
             put32(c, G_SELF + 0x3c, G_NODES);
             put32(c, G_SELF + 0x44, G_INSTS);
             c.g[A0][0] = high_bits(&mut r, seed) | G_SELF as u64;
+            nash_fx::move_nodes(c, &mut r, seed, G_SELF);
             crate::difftest::adopt_stale::<MultiSplineModifier>(c, G_SELF);
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
