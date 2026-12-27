@@ -43,6 +43,7 @@ pub mod guest;
 pub mod hud;
 pub mod input;
 pub mod lens;
+pub mod lighting;
 pub mod mmi;
 pub mod nash;
 pub mod obj_node;
