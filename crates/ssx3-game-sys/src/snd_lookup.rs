@@ -375,6 +375,11 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+        // Each answer is already in the boundary journal. Only the original has
+        // the cycle costs that distinguish its paths.
+        if crate::difftest::vectors::replay() {
+            return;
+        }
         let (mut costs, mut given) = (BTreeSet::new(), BTreeSet::new());
         for seed in 0..SEEDS {
             let mut c = fresh();

@@ -42,11 +42,6 @@ feasyncfile_8::tests::step1_validate_account_name_boundary
 feasyncfile_8::tests::step1_validate_email_boundary
 feasyncfile_8::tests::step1_validate_password_boundary
 fepopups::tests::t_001c6230_cfepopupconfirmfindwidgets
-fepopups::tests::t_001c6d30_cfepopupconfirmlayouttextentry
-fepopups::tests::t_001c7258_cfepopupconfirmlayoutbodytext
-fepopups::tests::t_001c7388_cfepopupconfirmlayoutoptions
-fepopups::tests::t_001c8320_cfepopupconfirmmeasuredesc
-fepopups::tests::t_001c8678_cfepopupconfirmlayouttitle
 fepopups::tests::t_001ca6a0_cfepopupconfirmcheckandfixtextentry
 fepopups_2::tests::keyboard_popup_append_quick_message_boundary
 fepopups_2::tests::keyboard_popup_handle_input_boundary
@@ -106,12 +101,10 @@ festateriderbiodetail::tests::fill_faves_boundary
 festateriderbiodetail::tests::fill_qna_boundary
 festateriderbiodetail::tests::init_boundary
 festateriderbiodetail::tests::show_rider_image_boundary
-festateruleselect::tests::apply_rule_dependencies_boundary
 festateruleselect::tests::fill_rule_list_boundary
 festateruleselect::tests::hide_unused_rows_boundary
 festateruleselect::tests::init_boundary
 festateruleselect::tests::on_widget_notify_boundary
-festateruleselect::tests::set_rows_visible_boundary
 festateruleselect::tests::update_row_visibility_boundary
 festates_2::tests::hud1p_draw_collected_count_boundary
 festates_2::tests::hud1p_draw_race_time_boundary
@@ -155,12 +148,6 @@ festatestore::tests::update_initializes_preview_once_at_every_rate
 festatestore::tests::v13_boundary
 festatetrophyroom::n37_tests::set_event_name_boundary
 festatetrophyroom::n37_tests::set_event_stat_text_boundary
-hud_elements::tests::align_position_boundary
-hud_elements::tests::draw_sprite_boundary
-hud_elements::tests::element_colour_boundary
-hud_elements::tests::element_position_boundary
-hud_elements::tests::element_scale_boundary
-hud_elements::tests::element_size_boundary
 hud_render::tests::after_items_entry_boundary
 hud_render::tests::c_ov_state_hud1p_render_boundary
 hud_render_after::tests::after_items_arm_entry_matches
@@ -195,7 +182,6 @@ ovstateenterlodge::n37_top_times::top_times_init_boundary
 ovstaterewardslist::tests::popup_action_boundary
 ovstates::tests::title_child_event_boundary
 ovtemplatepausemenu::tests::on_activate_boundary
-ovtemplatepausemenu::tests::on_deactivate_boundary
 ovtemplatepausemenu::tests::on_widget_action_boundary
 ovtemplatepausemenu::tests::play_icon_anim_boundary
 ovtemplatepausemenu::tests::transition_in_boundary

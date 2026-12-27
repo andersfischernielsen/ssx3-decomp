@@ -1,10 +1,6 @@
 # Tests without recorded outcomes yet (docs/porting/oracle-vectors.md): their fixtures still
 # need data of the real executable, or do not end on the synthetic image. Replay skips them.
 # Fix the fixture, record the test, then delete its line.
-anim_object_state::tests::anim_object_base_save_boundary
-anim_object_state::tests::anim_object_save_boundary
-anim_object_state::tests::anim_object_step_boundary
-anim_object_state::tests::step_ends_with_the_kill
 anim_object_state::tests::unused_word_does_not_reach_a_loaded_object
 object_effect_stream::tests::particle_modifier_base_ctor_2_real_stream_vtables
 object_matrices::tests::multi_spline_modifier_update_nodes_boundary

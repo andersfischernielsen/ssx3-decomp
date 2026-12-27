@@ -1023,26 +1023,28 @@ mod tests {
         r
     }
 
-    /// Compare the whole 64-bit return value over `seeds` fresh runs (the boundary oracle itself
-    /// compares calls and RAM, not `v0`).
+    /// Keep the full 64-bit return even for entries without an inferred result in the boundary.
     fn same_result(
         old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         setup: &dyn Fn(&mut Cpu, u32),
         seeds: u32,
     ) {
+        use crate::difftest::vectors;
+        let result = |body: fn(&mut Cpu), seed| {
+            let mut c = fresh();
+            setup(&mut c, seed);
+            body(&mut c);
+            c.g[V0][0]
+        };
         for seed in 0..seeds {
-            let mut a = fresh();
-            setup(&mut a, seed);
-            old(&mut a);
-            let mut b = fresh();
-            setup(&mut b, seed);
-            typed(&mut b);
-            assert_eq!(
-                a.g[V0][0], b.g[V0][0],
-                "seed {seed}: v0 {:x} vs {:x}",
-                a.g[V0][0], b.g[V0][0]
-            );
+            if vectors::replay() {
+                let mut digest = vectors::Digest::default();
+                digest.u64(result(typed, seed));
+                vectors::check_outcome(seed, &digest);
+            } else {
+                assert_eq!(result(old, seed), result(typed, seed), "seed {seed}: v0");
+            }
         }
     }
 

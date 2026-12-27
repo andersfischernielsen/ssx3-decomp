@@ -185,7 +185,7 @@ mod tests {
         static WORDS: std::cell::Cell<usize> = const { std::cell::Cell::new(1) };
     }
 
-    /// The `syscall` hook: `Deci2Call` is real generated code on both sides and traps at its
+    /// The `syscall` hook: both sides run `Deci2Call`, which traps at its
     /// `syscall` instruction (`a0` = operation, `a1` = buffer).
     fn recording_syscall(c: &mut Cpu, at: u32) {
         if (DECI2_CALL..DECI2_CALL + 0x10).contains(&at) {
@@ -206,12 +206,13 @@ mod tests {
     fn typed_run(typed: fn(&mut Cpu), c: &mut Cpu) {
         SEEN.with(|s| s.borrow_mut().clear());
         typed(c);
-        let (a, b) = (
-            OLD.with(|o| o.borrow().clone()),
-            SEEN.with(|s| s.borrow().clone()),
-        );
-        assert_eq!(a, b, "Deci2Call operation and buffer words");
-        assert_eq!(a.len(), 1);
+        let calls = SEEN.take();
+        assert_eq!(calls.len(), 1);
+        if crate::difftest::vectors::replay() {
+            crate::difftest::vectors::note_debug(&calls);
+        } else {
+            assert_eq!(OLD.take(), calls, "Deci2Call operation and buffer words");
+        }
     }
 
     macro_rules! deci2_test {
