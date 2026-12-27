@@ -571,6 +571,7 @@ mod tests {
     fn static_init2_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_INIT2);
         elf_image(c);
+        crate::difftest::colour_pool(c, 0x0049_fc40, |k| EMITTER_TYPE_RECORDS[k / 4][k % 4]);
         c.g[GP][0] = GAME_GP as u64;
         fill(c, &mut r, EMITTER_TYPE_DATA, 56 * 4);
         let (init, mask) = match seed % 8 {

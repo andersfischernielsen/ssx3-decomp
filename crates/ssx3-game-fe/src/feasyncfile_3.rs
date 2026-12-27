@@ -7107,6 +7107,9 @@ mod f7c_tests {
     fn base(c: &mut Cpu, seed: u32, entry: u32, calls: u32) -> difftest::Rng {
         let r = fakes::machine(c, seed, 0x4e31_3547_0000_0000 ^ entry as u64, calls);
         difftest::elf_image(c);
+        if entry == 0x001b_4cd8 {
+            difftest::put_c_str(c, 0x004a_1b98, "%d: ");
+        }
         install();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

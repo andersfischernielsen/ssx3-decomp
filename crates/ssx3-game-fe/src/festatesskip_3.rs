@@ -1511,6 +1511,15 @@ mod tests {
     fn base(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let mut r = fakes::machine(c, seed, 0x4e31_3903_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if entry == 0x001f_e9a8 {
+            difftest::put_c_str(c, 0x0047_0148, "%dmemory card");
+            difftest::put_c_str(c, 0x004a_2138, "%d");
+        }
+        if entry == 0x001f_b6b8 {
+            difftest::put_c_str(c, 0x004a_2140, "%s - %s");
+            difftest::put_c_str(c, RP_NAME_FMT, "line_%d");
+            difftest::put_c_str(c, 0x004a_24f0, "%s (%s)");
+        }
         install_fakes();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

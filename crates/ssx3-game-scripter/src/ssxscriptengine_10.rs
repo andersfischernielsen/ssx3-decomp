@@ -1161,6 +1161,7 @@ mod tests {
             0x0028_3e60,
             &|c, r, _| {
                 elf_image(c);
+                crate::difftest::colour_pool(c, 0x0049_e97c, |k| COLOURS[k / 4].1[k % 4]);
                 clear_stack(c);
                 arm(c);
                 noise(c, r, COLOUR_AREA, 56 * 4);

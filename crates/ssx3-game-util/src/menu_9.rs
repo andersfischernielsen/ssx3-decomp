@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,12 +124,11 @@ const VT_PAGE_DRAW_ROW: u32 = 9;
 const VT_INPUT: u32 = 2;
 /// The menu system's font (`sys + 0x58`).
 const SYS_FONT: u32 = 0x58;
-/// The font: line height (int) at `+0x14`, its scale at `+0x34`, the shadow offset at `+0x28`, the
-/// colour at `+0x40`.
+/// The font's line height (int) and y scale, in the fixture's raw font.
+#[cfg(test)]
 const FONT_HEIGHT: u32 = 0x14;
+#[cfg(test)]
 const FONT_SCALE_Y: u32 = 0x34;
-const FONT_OFFSET: u32 = 0x28;
-const FONT_COLOR: u32 = 0x40;
 
 // The group item.
 const GI_HEADER: u32 = 0x14;
@@ -841,8 +841,13 @@ fn point2d_draw(c: &mut Cpu, item: u32, rect: u32, b: u32) -> R<u32> {
     let focused = (item == selected) as u32;
     gvcall(c, menu, PG_VTABLE, VT_PAGE_DRAW_ROW, &[rect, focused])?;
     let font = item_font(c, item);
-    let height = FpuF32::from_i32(rd32(c, at(font, FONT_HEIGHT)) as i32);
-    let line_h = height * rdf(c, at(font, FONT_SCALE_Y));
+    let (height, scale_y) = read_font(c, font, |f| {
+        (
+            FpuF32::from_i32(f.max_char_height),
+            FpuF32::from_f32(f.base_scale[1]),
+        )
+    });
+    let line_h = height * scale_y;
     let menu = rd32(c, at(item, P2_MENU));
     let selected = gcall(c, PAGE_GET_SELECTED_ITEM, [menu])?;
     let color = if item == selected {
@@ -859,13 +864,13 @@ fn point2d_draw(c: &mut Cpu, item: u32, rect: u32, b: u32) -> R<u32> {
     wrf(c, at(b, 8), r1);
     wrf(c, at(b, 0xc), r2);
     let font = item_font(c, item);
-    copy8(c, b, at(font, FONT_COLOR));
-    copy8(c, at(b, 8), at(font, FONT_COLOR + 8));
+    let color = [0, 4, 8, 0xc].map(|o| f32::from_bits(rd32(c, at(b, o))));
+    with_font(c, font, |f| f.color = color);
     let two = FpuF32(0x4000_0000);
     let font = item_font(c, item);
     wrf(c, at(b, 0x14), two);
     wrf(c, at(b, 0x10), two);
-    copy8(c, at(b, 0x10), at(font, FONT_OFFSET));
+    with_font(c, font, |f| f.shadow_offset = [two.to_f32(); 2]);
     let rx = rdf(c, rect);
     let ry = rdf(c, at(rect, 4));
     let one = FpuF32(ONE);

@@ -37,6 +37,7 @@ use crate::waits::{At, pass_scanline};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::Font;
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,19 +75,8 @@ const VERTEX_POS_Y: u32 = 0x24;
 const VERTEX_POS_Z: u32 = 0x28;
 const VERTEX_POS_W: u32 = 0x2c;
 
-/// `Font` layout written by `Font_ctor`.
-const FONT_ZERO_8: u32 = 0x08;
-const FONT_V28: u32 = 0x28;
-const FONT_V30: u32 = 0x30;
-const FONT_V38: u32 = 0x38;
-const FONT_V40: u32 = 0x40;
-const FONT_V50: u32 = 0x50;
-const FONT_B64: u32 = 0x64;
-
-/// One word and `1.0f` as raw bits.
+/// `1.0f` as raw bits.
 const ONE_BITS: u32 = 0x3f80_0000;
-const ONE2_BITS: u64 = 0x3f80_0000_3f80_0000;
-const ONE_ZERO_BITS: u64 = 0x0000_0000_3f80_0000;
 
 /// `Dma_SendGifChain` registers: GIF mode, channel 2 TADR/CHCR.
 const GIF_MODE: u32 = 0x1000_3010;
@@ -211,19 +201,10 @@ pub fn render2d_draw_filled_rect(c: &mut Cpu, p0: u32, p1: u32, colour: u32, z: 
 
 // --- Font_ctor (0x003915e8). -------------------------------------------------------------------
 
-/// `Font* Font_ctor(Font* self, const char* name, int flags)` (0x3915e8): initialise the
-/// default UV transforms/colours, then call `Font_Load(self, name, flags)` and return `self`.
+/// `Font* Font_ctor(Font* self, const char* name, int flags)` (0x3915e8): adopt the font with
+/// its defaults ([`Font::reset`]), then call `Font_Load(self, name, flags)` and return `self`.
 pub fn font_ctor(c: &mut Cpu, self_full: u64, name_full: u64, flags_full: u64) -> R<u64> {
-    let self32 = self_full as u32;
-    c.sw(self32.wrapping_add(FONT_ZERO_8), 0);
-    wr64_unaligned(c, self32.wrapping_add(FONT_V28), 0);
-    wr64_unaligned(c, self32.wrapping_add(FONT_V30), ONE2_BITS);
-    wr64_unaligned(c, self32.wrapping_add(FONT_V38), ONE2_BITS);
-    wr64_unaligned(c, self32.wrapping_add(FONT_V40), ONE2_BITS);
-    wr64_unaligned(c, self32.wrapping_add(FONT_V40 + 8), ONE2_BITS);
-    wr64_unaligned(c, self32.wrapping_add(FONT_V50), ONE_ZERO_BITS);
-    wr64_unaligned(c, self32.wrapping_add(FONT_V50 + 8), 0);
-    c.sb(self32.wrapping_add(FONT_B64), 0);
+    c.object::<Font>(self_full as u32).reset();
     call_full(
         c,
         FONT_LOAD,
@@ -885,9 +866,9 @@ mod tests {
     const FONT_NAME: u32 = F + 0x200;
     const ENTRY_FONT_CTOR: u32 = 0x0039_15e8;
 
-    /// Branches reached over the 32 seeds: straight-line stores at 8-byte-unaligned object
-    /// offsets (0..7), followed by the `Font_Load` call (the unaligned `sdl`/`sdr` pairs and
-    /// byte/word stores). High bits on `self`, `name` and `flags` are passed through whole.
+    /// The defaults, then the `Font_Load` call. The font is 16-byte aligned (the typed fields are
+    /// written at their offsets; the old `sw` rounded an unaligned address down). High bits on
+    /// `self`, `name` and `flags` are passed through whole.
     #[test]
     fn font_ctor_boundary() {
         install_fakes();
@@ -898,7 +879,7 @@ mod tests {
             c.bus.write32(GATE, MAGIC);
             fill(c, &mut r, FONT_OBJ, 0x40);
             c.bus.write8(FONT_NAME, 0);
-            let self_ptr = FONT_OBJ + (seed % 8);
+            let self_ptr = FONT_OBJ;
             c.g[A0][0] = high64(&mut r) | self_ptr as u64;
             c.g[A1][0] = high64(&mut r) | FONT_NAME as u64;
             c.g[A2][0] = full64(&mut r);

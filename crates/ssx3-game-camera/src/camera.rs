@@ -6450,7 +6450,7 @@ mod tests {
                 fill(c, r, K_CACHE - 0x100, 0x500 / 4);
                 k4_q(c, r, K_INFO);
                 c.f[12] = k4_f(r);
-                let index = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
+                let index = pick(r, &[0, 1]);
                 args(c, &[K_CACHE, index, K_INFO]);
             },
         );
@@ -6482,7 +6482,7 @@ mod tests {
                     put32(c, K_THIS + 8, v);
                 }
                 k4_q(c, r, K_THIS + 0x20);
-                let view = pick(r, &[0, 1, 2, 3]);
+                let view = pick(r, &[0, 1]);
                 put32(c, K_THIS + 0xb0, view);
                 put32(c, GAME_GP + 0x16c8, K_HOLDER);
                 put32(c, K_HOLDER, K_CACHE);

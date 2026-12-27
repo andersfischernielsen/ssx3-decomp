@@ -34,7 +34,9 @@ use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{RiderMetrix, read_metrix, read_rider, with_metrix};
+use ssx3_game_base::race::{
+    HudFx, RiderMetrix, read_hud_fx, read_metrix, read_rider, with_hud_fx, with_metrix,
+};
 use ssx3_game_base::tick;
 
 pub type R<T> = Result<T, Unwound>;
@@ -243,7 +245,7 @@ pub fn clear_hud_messages(c: &mut Cpu, m: u32) {
     loop {
         let bank = read_metrix(c, m, |x| x.hu_dfx);
         i = i.wrapping_add(1);
-        wr32(c, bank.wrapping_add(off), HUDFX_FREE);
+        with_hud_fx(c, bank.wrapping_add(off), |f| f.id = HudFx::NULL);
         let n = read_metrix(c, m, |x| x.num_hu_dfx);
         off = off.wrapping_add(HUDFX_SIZE);
         if i >= n {
@@ -387,10 +389,11 @@ pub fn find_hud_slot(c: &mut Cpu, m: u32, ty: i32) -> i32 {
         let mut slot = bank.wrapping_add(HUDFX_FIRST_DYNAMIC as u32 * HUDFX_SIZE);
         let mut i = HUDFX_FIRST_DYNAMIC;
         loop {
-            if rd32(c, slot) == HUDFX_FREE {
+            let (id, cur, max) = read_hud_fx(c, slot, |f| (f.id, f.cur_decay, f.max_decay));
+            if id == HudFx::NULL {
                 return i;
             }
-            let ratio = rdf(c, slot + HUDFX_CUR_DECAY).div(rdf(c, slot + HUDFX_MAX_DECAY));
+            let ratio = FpuF32::from_f32(cur).div(FpuF32::from_f32(max));
             if ratio.lt(best) {
                 best = ratio;
                 found = i;

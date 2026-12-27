@@ -325,12 +325,8 @@ mod tests {
 
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         difftest::elf_image(c);
-        assert_eq!(
-            c.bus
-                .read32(SONY_CODEC_TABLE + CODEC_RELEASE_FRAME_SLOT + 4),
-            SONY_RELEASE_FRAME,
-        );
-        assert_eq!(c.bus.read16(SONY_CODEC_TABLE + CODEC_RELEASE_FRAME_SLOT), 0,);
+        let slot = CODEC_RELEASE_FRAME_SLOT;
+        crate::slot(c, SONY_CODEC_TABLE, slot, SONY_RELEASE_FRAME, 0);
         fakes::machine(c, seed, u64::from(MAGIC ^ entry), 0);
         c.pc = entry;
         c.g[RA][0] = u64::from(RETURN_PC);
@@ -647,11 +643,7 @@ mod tests {
 
     fn shutdown_setup(c: &mut Cpu, seed: u32) {
         setup(c, seed, 0x003a_e300);
-        assert_eq!(
-            c.bus.read32(DECODER_TABLE + DECODER_DESTROY_SLOT + 4),
-            DECODER_DESTROY,
-        );
-        assert_eq!(c.bus.read16(DECODER_TABLE + DECODER_DESTROY_SLOT), 0,);
+        crate::slot(c, DECODER_TABLE, DECODER_DESTROY_SLOT, DECODER_DESTROY, 0);
         c.bus.write32(MODE, 1);
         c.bus.write32(MUTATE, (seed / 12) & 1);
         c.bus.write32(

@@ -721,7 +721,7 @@ mod tests {
             put(c, state(4) + PARENT, state(6));
         };
         boundary(old, new, 64, &setup);
-        for body in [old, new] {
+        let check = |body: GuestFn| {
             let mut c = crate::difftest::fresh();
             setup(&mut c, 0);
             body(&mut c);
@@ -731,7 +731,11 @@ mod tests {
                 .collect();
             let method = |i: u32| FAKE + 0x400 * i + 2 * slot;
             assert_eq!(methods, [method(4), method(5)]);
+        };
+        if !crate::difftest::vectors::replay() {
+            check(old);
         }
+        check(new);
     }
 
     #[test]

@@ -641,8 +641,10 @@ pub fn snd_iop_shutdown(c: &mut Cpu) -> R<u32> {
     let id = rd32(c, drv + 0x1aa8) as i32;
     if id >= 0 {
         disable_intc(c, 2)?;
-        (c.hooks.remove_handler)(c, false, id);
-        enable_intc(c, 2)?;
+        // The renderer can still be waiting for VBlank on this line.
+        if (c.hooks.remove_handler)(c, false, id) > 0 {
+            enable_intc(c, 2)?;
+        }
     }
     gcall(c, SND_IOP_CALL_RPC, [1, 0, 0])?;
     // (The driver thread and its semaphore are deleted here: both are gone.)
@@ -3992,6 +3994,42 @@ mod tests {
     }
 
     #[test]
+    fn snd_iop_shutdown_leaves_the_renderers_pending_swap_running() {
+        use ssx3_game::game::bx::handlers::HANDLERS;
+        use ssx3_ps2::kernel::{register_native_handler, service};
+
+        const RENDERER: u32 = 0x0038_25c0;
+        const SOUND: u32 = 0x003c_1980;
+        const SWAP_STATE: u32 = DATA + 0x5a8c;
+        const WAIT_COUNT: u32 = DATA + 0x5ab8;
+        install_fakes();
+        let mut c = crate::difftest::fresh();
+        st(&mut c, 0, 0x3c2268);
+        gate(&mut c, &[]);
+        for &(entry, handler) in HANDLERS {
+            if matches!(entry, RENDERER | SOUND) {
+                register_native_handler(entry, handler);
+            }
+        }
+        let renderer = (c.hooks.add_handler)(&mut c, false, 2, RENDERER, DATA);
+        let sound = (c.hooks.add_handler)(&mut c, false, 2, SOUND, 0);
+        assert!(renderer >= 0 && sound >= 0);
+        (c.hooks.irq_enable)(&mut c, false, 2, true);
+        c.bus.write32(SND_DRV + 0x1aa8, sound as u32);
+        c.bus.write32(SWAP_STATE, 4);
+        c.bus.write32(WAIT_COUNT, 1);
+        // Stop at the kick, before the next stage consumes the swap.
+        c.hooks.kick = |_, interrupt| assert!(interrupt);
+        assert!(snd_iop_shutdown(&mut c).is_ok());
+        assert_eq!(c.bus.read32(SWAP_STATE), 4);
+        assert_eq!((c.hooks.remove_handler)(&mut c, false, sound), -1);
+        c.cop0[12] = 0x1_0001;
+        ssx3_ps2::m!(&mut c).hw.raise(2);
+        service(&mut c);
+        assert_eq!(c.bus.read32(SWAP_STATE), 5);
+    }
+
+    #[test]
     fn snd_iop_shutdown_matches() {
         install_fakes();
         boundary_mapped(
@@ -4002,6 +4040,7 @@ mod tests {
                 let mut r = st(c, seed, 0x3c2268);
                 c.pc = 0x003c_2268;
                 gate(c, &[]);
+                c.state::<crate::difftest::fakes::RemoveResult>().0 = (seed % 3) as i32 - 1;
                 let x = r.next_u32();
                 c.bus.write8(SNDGS + 0x176, (x & 3) as u8);
                 c.bus.write32(
@@ -4014,7 +4053,11 @@ mod tests {
                 );
                 c.bus.write32(
                     SND_DRV + 0x1aa8,
-                    if (x >> 3) & 1 != 0 { u32::MAX } else { 0x1234 },
+                    if seed >= 3 && (x >> 3) & 1 != 0 {
+                        u32::MAX
+                    } else {
+                        0x1234
+                    },
                 );
                 c.bus.write32(
                     SND_DRV + 0x1ad4,
@@ -5436,6 +5479,9 @@ mod tests {
             &|c, seed| {
                 w4_setup(c, seed, 0x4254d0);
                 crate::difftest::elf_image(c);
+                for (i, scale) in [0.1f64, 0.1, 1_000_000.0].into_iter().enumerate() {
+                    c.bus.write64(0x0049_ab98 + 8 * i as u32, scale.to_bits());
+                }
                 install_w4_fakes();
                 gate(c, &[]);
                 c.bus.write32(PUTC_HOOK, FAKE);

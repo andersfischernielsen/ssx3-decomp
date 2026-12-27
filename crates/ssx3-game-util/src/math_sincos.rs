@@ -336,6 +336,8 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32) -> (u32, bool) {
         let mut r = fakes::machine(c, seed, MAGIC, 0);
         elf_image(c);
+        crate::difftest::put_words(c, 0x004a_0230, &[TWO_OVER_PI.0, HALF_PI.0]);
+        crate::difftest::put_words(c, 0x004a_0238, &SIN_POLY.map(|x| x.0));
         let x = angle(seed, &mut r);
         let alias = r.next_u32() % 8 == 0;
         c.f[12] = x;
@@ -435,6 +437,15 @@ mod tests {
     fn scalar_setup(c: &mut Cpu, seed: u32, magic: u64) -> FpuF32 {
         let mut r = fakes::machine(c, seed, magic, 0);
         elf_image(c);
+        let base = if magic == MAGIC_SIN {
+            0x004a_0248
+        } else {
+            0x004a_026c
+        };
+        crate::difftest::put_words(c, base, &[TWO_OVER_PI.0, HALF_PI.0]);
+        let (sin, cos) = if magic == MAGIC_SIN { (20, 8) } else { (8, 24) };
+        crate::difftest::put_words(c, base + sin, &SIN_POLY.map(|x| x.0));
+        crate::difftest::put_words(c, base + cos, &COS_POLY.map(|x| x.0));
         let x = scalar_angle(seed, &mut r);
         c.f[12] = x;
         c.bus.write32(RESULT, FILL);
@@ -525,20 +536,28 @@ mod tests {
         for seed in 0..seed_count(SEEDS) {
             let mut o = fresh();
             let mut t = fresh();
-            let x = scalar_setup(&mut o, seed, magic);
-            scalar_setup(&mut t, seed, magic);
+            use crate::difftest::vectors;
+            let x = scalar_setup(&mut t, seed, magic);
             assert_ne!(
                 t.g[AT],
                 [0, 0],
                 "seed {seed}: the state must not start at zero"
             );
             let cycles = t.cycles;
-            old(&mut o);
             typed(&mut t);
             assert_eq!(
                 t.cycles, cycles,
                 "seed {seed}: the typed side charged cycles"
             );
+            series_runs[scalar(x, shift).cosine as usize] += 1;
+            let fcc = ssx3_ee_rt::fpu::FCC;
+            vectors::note_debug(&(&t.g, &t.f, t.fcr31 & fcc, t.pc));
+            vectors::check_outcome(seed, &vectors::Digest::default());
+            if vectors::replay() {
+                continue;
+            }
+            scalar_setup(&mut o, seed, magic);
+            old(&mut o);
             let mut diff: Vec<String> = (0..32)
                 .filter(|&i| o.g[i] != t.g[i])
                 .map(|i| format!("g{i} {:x?} vs {:x?}", o.g[i], t.g[i]))
@@ -548,7 +567,7 @@ mod tests {
                         .map(|i| format!("f{i} {:08x} vs {:08x}", o.f[i], t.f[i])),
                 )
                 .collect();
-            let fcc = ssx3_ee_rt::fpu::FCC;
+
             if o.fcr31 & fcc != t.fcr31 & fcc {
                 diff.push(format!("fcc {} vs {}", o.fcr31 & fcc, t.fcr31 & fcc));
             }
@@ -556,7 +575,6 @@ mod tests {
                 diff.push(format!("pc {:x} vs {:x}", o.pc, t.pc));
             }
             assert!(diff.is_empty(), "seed {seed} x {:08x}: {diff:?}", x.0);
-            series_runs[scalar(x, shift).cosine as usize] += 1;
         }
         if seed_count(SEEDS) == SEEDS {
             assert!(

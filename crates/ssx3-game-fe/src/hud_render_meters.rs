@@ -25,6 +25,8 @@ use crate::hud_render::{
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::font::read_font;
+use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 use ssx3_game_render::text_draw::measure_bytes_value;
 
@@ -60,8 +62,6 @@ pub mod colours {
 /// `cOVStateHUD1P` fields these arms read (the HUD font, the leaderboard rows, the row's tail).
 mod hud {
     pub const FONT: u32 = 0x42c;
-    /// The row's x slack (`HUD_DrawRect` width adds it).
-    pub const ROW_PAD: u32 = 0x424;
 }
 
 /// The three leaderboard rows (0x18 bytes each, from `this + 0x3dc`).
@@ -69,8 +69,6 @@ mod row {
     pub const BASE: u32 = 0x3dc;
     pub const STRIDE: u32 = 0x18;
     pub const COUNT: u32 = 3;
-    /// The rider index (negative: the row shows an ordinal instead of a name).
-    pub const RIDER: u32 = 0x10;
 }
 
 /// `HUDMeter` fields (`this + 0x48 + M * 0x8c`).
@@ -149,9 +147,103 @@ fn lend_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T
     })
 }
 
-/// The HUD font (`this + 0x42c`), read where the old body loaded it.
+/// The HUD font (`this + 0x42c`, `mpHUDFont`), read where the old body loaded it.
 fn font_of(c: &mut Cpu, this: u64) -> u64 {
-    sk::rd(c, this, hud::FONT)
+    debug_assert_eq!(hud::FONT, Hud1P::HUD_FONT);
+    read_hud(c, this as u32, |h| sx(h.hud_font))
+}
+
+/// The slot of `meter` when it is `this`'s `rider_info[slot]` (`this + 0x48 + 0x8c * slot`); `None`
+/// for a meter anywhere else (its words are guest bytes). `read_hud` itself falls back to the
+/// bytes when no typed HUD lives at `this`.
+fn meter_slot(this: u64, meter: u64) -> Option<usize> {
+    (0..2usize)
+        .find(|&slot| (meter as u32) == (this as u32).wrapping_add(0x48 + 0x8c * slot as u32))
+}
+
+/// `meter.player_id` (`+0x04`, `lw`).
+fn meter_side(c: &mut Cpu, r: &HudRender) -> u64 {
+    match meter_slot(r.this, r.meter) {
+        Some(slot) => read_hud(
+            c,
+            r.this as u32,
+            |h| sx(h.rider_info[slot].player_id as u32),
+        ),
+        None => c.lw(sk::at(r.meter, meter_at::SIDE)),
+    }
+}
+
+/// `meter.uber_glow_frame` (`+0x64`, `lwc1`): the glow fill.
+fn meter_glow(c: &mut Cpu, r: &HudRender) -> FpuF32 {
+    match meter_slot(r.this, r.meter) {
+        Some(slot) => read_hud(c, r.this as u32, |h| {
+            FpuF32(h.rider_info[slot].uber_glow_frame.to_bits())
+        }),
+        None => sk::rdf(c, r.meter, meter_at::GLOW),
+    }
+}
+
+/// `meter.beat_point_challenge` (`+0x74`, `lw`).
+fn meter_goal_coloured(c: &mut Cpu, r: &HudRender) -> u64 {
+    match meter_slot(r.this, r.meter) {
+        Some(slot) => read_hud(c, r.this as u32, |h| {
+            sx(h.rider_info[slot].beat_point_challenge as u32)
+        }),
+        None => sk::rd(c, r.meter, meter_at::GOAL_COLOURED),
+    }
+}
+
+/// `meter.point_challenge_success_anim_frame` (`+0x78`, `lwc1`): the goal pulse timer.
+fn meter_goal_pulse(c: &mut Cpu, r: &HudRender) -> FpuF32 {
+    match meter_slot(r.this, r.meter) {
+        Some(slot) => read_hud(c, r.this as u32, |h| {
+            FpuF32(
+                h.rider_info[slot]
+                    .point_challenge_success_anim_frame
+                    .to_bits(),
+            )
+        }),
+        None => sk::rdf(c, r.meter, meter_at::GOAL_PULSE),
+    }
+}
+
+/// `meter.point_offset` (`+0x7c`, `lw`): the points added to the item's value.
+fn meter_bonus(c: &mut Cpu, r: &HudRender) -> u64 {
+    match meter_slot(r.this, r.meter) {
+        Some(slot) => read_hud(c, r.this as u32, |h| {
+            sx(h.rider_info[slot].point_offset as u32)
+        }),
+        None => sk::rd(c, r.meter, meter_at::BONUS),
+    }
+}
+
+/// `mSlopeStylePlaceInfo[k].aiIndex` (`this + 0x3ec + 0x18 * k`, `lw`): a leaderboard row's rider.
+fn row_rider(c: &mut Cpu, this: u64, k: u32) -> u64 {
+    read_hud(c, this as u32, |h| {
+        let place = match k {
+            0 => &h.slope_style_place_0,
+            1 => &h.slope_style_place_1,
+            _ => &h.slope_style_place_2,
+        };
+        sx(place.ai_index as u32)
+    })
+}
+
+/// `mSlopeStylePlaceInfo[k].scoreOffsetX` (`this + 0x3f0 + 0x18 * k`, `lwc1`).
+fn row_offset_x(c: &mut Cpu, this: u64, k: u32) -> FpuF32 {
+    read_hud(c, this as u32, |h| {
+        let place = match k {
+            0 => &h.slope_style_place_0,
+            1 => &h.slope_style_place_1,
+            _ => &h.slope_style_place_2,
+        };
+        FpuF32(place.score_offset_x.to_bits())
+    })
+}
+
+/// `mMaxScoreTextWidth` (`this + 0x424`, `lwc1`): the row strip's x slack.
+fn row_pad(c: &mut Cpu, this: u64) -> FpuF32 {
+    read_hud(c, this as u32, |h| FpuF32(h.max_score_text_width.to_bits()))
 }
 
 /// The element's layer byte (`lb`, sign-extended).
@@ -221,7 +313,7 @@ pub fn meter_bar(c: &mut Cpu, r: &mut HudRender, it: &Item, kind: u32) -> Res<()
         6 => (6u32, 2u64),
         _ => return halt(c, 0x001e_ccb8, "meter_bar: not a meter bar item"),
     };
-    let glow = FpuF32::ZERO.le(sk::rdf(c, r.meter, meter_at::GLOW));
+    let glow = FpuF32::ZERO.le(meter_glow(c, r));
     let colour = if glow {
         colour_at(c, colours::METER_GLOW)
     } else if kind == 5 {
@@ -251,7 +343,7 @@ pub fn meter_bar(c: &mut Cpu, r: &mut HudRender, it: &Item, kind: u32) -> Res<()
 
 /// The points shown: the item's value plus the meter's bonus, or the script's number.
 fn score_value(c: &mut Cpu, r: &HudRender, it: &Item) -> i32 {
-    let bonus = sk::rd(c, r.meter, meter_at::BONUS) as i32;
+    let bonus = meter_bonus(c, r) as i32;
     let value = (it.value as i32).wrapping_add(bonus);
     if r.flags & F_SCORE_FROM_SCRIPT == 0 {
         return value;
@@ -269,8 +361,10 @@ fn leaderboard(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let pos = elem_position_value(c, e17 as u32);
     let scale = elem_scale_value(c, e17 as u32);
     let font = font_of(c, this);
-    let font_height = FpuF32::from_i32(sk::rd(c, font, 0x14) as i32);
-    let line = (font_height * sk::rdf(c, font, 0x34)) * scale[1];
+    let (glyph_height, base_y) =
+        read_font(c, font as u32, |f| (f.max_char_height, f.base_scale[1]));
+    let font_height = FpuF32::from_i32(glyph_height);
+    let line = (font_height * FpuF32::from_f32(base_y)) * scale[1];
     let colour = elem_colour_value(c, e17 as u32);
     let font = font_of(c, this);
     font_colour(c, font, colour);
@@ -283,7 +377,7 @@ fn leaderboard(c: &mut Cpu, r: &HudRender) -> Res<()> {
         let stride = row::STRIDE * k;
         let layer = elem_layer(c, e17);
         set_layer(c, layer);
-        let x = x0 + sk::rdf(c, this, row::BASE + 0x14 + stride);
+        let x = x0 + row_offset_x(c, this, k);
         let font = font_of(c, this);
         let text = sk::sub(this, row::BASE + stride);
         call_stack(c, FONT_DRAW_TEXT, &[font, text], &[x, y], &[])?;
@@ -294,8 +388,7 @@ fn leaderboard(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let half = [scale[0] * HALF, scale[1] * HALF];
     let (x, mut y) = (pos[0], pos[1]);
     for k in 0..row::COUNT {
-        let rider_at = sk::at(this, row::BASE + row::RIDER + row::STRIDE * k);
-        if (c.lw(rider_at) as i64) < 0 {
+        if (row_rider(c, this, k) as i64) < 0 {
             // The ordinal: its digit, then its suffix in half size after it.
             let layer = elem_layer(c, e17);
             set_layer(c, layer);
@@ -308,7 +401,7 @@ fn leaderboard(c: &mut Cpu, r: &HudRender) -> Res<()> {
                 Ok(())
             })?;
             let font = font_of(c, this);
-            let measure_scale = [sk::rdf(c, font, 0x38), sk::rdf(c, font, 0x3c)];
+            let measure_scale = read_font(c, font as u32, |f| f.scale).map(FpuF32::from_f32);
             let width = measure_bytes_value(c, font as u32, &digit, false, measure_scale).1;
             let font = font_of(c, this);
             font_scale(c, font, half);
@@ -330,7 +423,7 @@ fn leaderboard(c: &mut Cpu, r: &HudRender) -> Res<()> {
             font_scale(c, font, scale);
             let instance = call_stack(c, BE_LIBRARY_GET_INSTANCE, &[], &[], &[])?;
             let interface = call_stack(c, BE_LIBRARY_GET_INTERFACE, &[instance, 2], &[], &[])?;
-            let rider = c.lw(rider_at);
+            let rider = row_rider(c, this, k);
             let name = call_stack(c, BE_GET_RIDER_DISPLAY_NAME, &[interface, rider], &[], &[])?;
             let mut label = Vec::new();
             for i in 0..3u32 {
@@ -345,7 +438,7 @@ fn leaderboard(c: &mut Cpu, r: &HudRender) -> Res<()> {
                 call_stack(c, FONT_DRAW_TEXT, &[font, text], &[x, y], &[])?;
                 Ok(())
             })?;
-            let pad = sk::rdf(c, this, hud::ROW_PAD);
+            let pad = row_pad(c, this);
             let size = [(x0 - x) + pad, line];
             let strip = colour_at(c, colours::LEADERBOARD_ROW);
             let layer = elem_layer(c, e17).wrapping_sub(1);
@@ -370,14 +463,14 @@ fn goal(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let goals = sk::rd(c, app, 0xc0);
     let target = sk::rd(c, goals, 0x7c) as i32;
     let text = format!("GOAL: {target}");
-    let timer = sk::rdf(c, r.meter, meter_at::GOAL_PULSE);
+    let timer = meter_goal_pulse(c, r);
     let scale = if FpuF32::ZERO.lt(timer) {
         let p = pulse(c, timer, -0x56c8, -0x56c4, -0x56c0);
         Some([p, p])
     } else {
         None
     };
-    let coloured = sk::rd(c, r.meter, meter_at::GOAL_COLOURED) != 0;
+    let coloured = meter_goal_coloured(c, r) != 0;
     let colour = coloured.then(|| colour_at(c, colours::GOAL));
     lend_text(c, text.as_bytes(), |c, text| {
         let font = font_of(c, r.this);
@@ -399,7 +492,7 @@ fn opponent(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let other = if allocated < 2 {
         computer
     } else {
-        let side = c.lw(sk::at(r.meter, meter_at::SIDE)) as u32;
+        let side = meter_side(c, r) as u32;
         let index = 1u32.wrapping_sub(side) as usize;
         match players.get(index) {
             Some(&other) => other,

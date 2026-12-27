@@ -4513,6 +4513,19 @@ mod tests {
                 c.g[A2][0] = sel(s, 5, &[0, 1, 0x1_0000_0000]);
             }
             0x001b_1b98 => {
+                for i in 0..31 {
+                    let row = 0x0044_1500 + 16 * i;
+                    c.bus.write32(online::STAT_ROWS + 4 * i, row);
+                    difftest::put_c_str(c, row, &format!("stat{i}"));
+                }
+                for (at, text) in [
+                    (0x004a_12c0, "%d"),
+                    (0x004a_19f8, "%s%s"),
+                    (0x004a_1b18, "L"),
+                    (0x004a_1b20, "R"),
+                ] {
+                    difftest::put_c_str(c, at, text);
+                }
                 c.g[A1][0] = [0, 3, 29, 30, 31, 32, 0x1_0000_0003, u64::MAX][s as usize % 8];
                 c.g[A2][0] = sel(s, 5, &[0, 1, 0x1_0000_0000]);
                 c.g[A3][0] = sel(s, 6, &[0, 1, 0x1_0000_0000, 5]);
@@ -4686,8 +4699,19 @@ mod tests {
             }
             0x001c_49c8 => {
                 // Pairs (mode, key) that have rows in the course table.
-                let (mode, key) =
-                    [(0, 0), (1, 0), (1, 4), (2, 1), (2, 2), (2, 3), (2, 4)][digit(s, 5, 7)];
+                let pairs = [(0, 0), (1, 0), (1, 4), (2, 1), (2, 2), (2, 3), (2, 4)];
+                let (mode, key) = pairs[digit(s, 5, 7)];
+                // Give each query one or more course entries, including a single match.
+                for i in 0..29u32 {
+                    let (category, tag) = pairs[if i < 9 {
+                        0
+                    } else if i == 9 {
+                        1
+                    } else {
+                        2 + (i as usize - 10) % 5
+                    }];
+                    difftest::put_words(c, COURSE_TABLE + 16 * i, &[i, 100 + i, tag, category]);
+                }
                 w(c, this + stats::CATEGORY, mode);
                 w(c, FORCED_KEY, key + 1);
             }

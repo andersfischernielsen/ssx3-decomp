@@ -2,18 +2,13 @@
 //! `list-n30-world-streamman-1`): the world hull stream manager, its destructor, constructor,
 //! read queue, rate limit, per-frame update, decompression adapter, chunk parser and cancel.
 //!
-//! The manager stays in guest RAM at its real layout (`+0x00` cache, `+0x84`/`+0x8c` buffers,
-//! `+0x88` stream file, `+0x90` active, `+0x94` hull/group, `+0x98` remaining chunks, `+0x9c`
-//! request id, `+0xa0`/`+0xa4` split header, `+0xac` pending retry, `+0xb0`/`+0xb4` buffer
-//! length/cursor, `+0xb8`/`+0xbc`/`+0xc0` chunk id/key/size, `+0xc4`/`+0xc8` empty-resolve/
-//! copying flags, `+0xcc` allocation, `+0xd0` destination, `+0xd4` throttled, `+0xd8`/`+0xdc`
-//! rate/interval, `+0xe0`/`+0xe4` wait/last tick), reached through the named offsets below.
+//! The manager is typed ([`ssx3_game_base::section_cache::StreamReader`]).
 //! Calls into code that is still register-level stay `call_full`/`gcall` calls by address with
 //! whole 64-bit argument lanes (same-unit calls included), so the call logs match the generated
 //! twins'. `cStreamMan_ParseChunks` is dispatcher-shaped with six event resume heads; its
 //! resumable state (including the private 8-byte header that the old body kept in its stack
 //! frame and never passed to a callee) lives in a Rust [`ParseChunksState`] reached through
-//! `c.state`, and its partial-header bytes (`+0xa4`) stay in guest RAM.
+//! `c.state`.
 //!
 //! Floats: `cStreamMan_SetRate` uses [`FpuF32`] for the PS2 `cvt.s.w`, `mul.s` and `div.s`
 //! sequence and the whole 64-bit signed `max(0x8000, rate)` compare; `cStreamMan_Update` uses
@@ -38,6 +33,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::section_cache::{StreamReader, reader_mut};
 
 type R<T> = Result<T, Unwound>;
 
@@ -69,34 +65,7 @@ const STREAM_FILE_RELEASE_CHUNK: u32 = 0x003e_13e8;
 const STREAM_FILE_IS_IDLE: u32 = 0x003e_1530;
 const EA_MEM_COPY: u32 = 0x003e_6574;
 
-// --- Manager fields, globals and constants. ----------------------------------------------------
-
-const CACHE: u32 = 0x00;
-const NAME: u32 = 0x04;
-const ALLOC_BUF: u32 = 0x84;
-const FILE: u32 = 0x88;
-const DECOMP_BUF: u32 = 0x8c;
-const ACTIVE: u32 = 0x90;
-const HULL: u32 = 0x94;
-const REMAINING: u32 = 0x98;
-const REQUEST_ID: u32 = 0x9c;
-const PARTIAL: u32 = 0xa0;
-const PARTIAL_BUF: u32 = 0xa4;
-const RETRY: u32 = 0xac;
-const LEFT: u32 = 0xb0;
-const CURSOR: u32 = 0xb4;
-const ID: u32 = 0xb8;
-const KEY: u32 = 0xbc;
-const SIZE: u32 = 0xc0;
-const EMPTY_RESOLVE: u32 = 0xc4;
-const COPYING: u32 = 0xc8;
-const ALLOCATION: u32 = 0xcc;
-const DEST: u32 = 0xd0;
-const THROTTLED: u32 = 0xd4;
-const RATE: u32 = 0xd8;
-const INTERVAL: u32 = 0xdc;
-const WAIT: u32 = 0xe0;
-const LAST_TICK: u32 = 0xe4;
+// --- Globals and constants. ----------------------------------------------------
 
 /// `gp + 0x2a74`: the audio frame clock; ticks at `+0x18`, period word at `+0x10`.
 const GP_CLOCK: u32 = 0x2a74;
@@ -118,7 +87,8 @@ const STREAM_BUFFER_TAG: u32 = 0x0049_4d90;
 const DECOMP_BUFFER_TAG: u32 = 0x0049_4da8;
 const FORMAT_STRING: u32 = 0x004a_47d8;
 const FORMAT_END: u32 = 0x004a_47e0;
-const HEADER_SIZE_MASK: u64 = 0x00ff_ffff;
+/// The section byte of a handle that belongs to no section.
+const NO_SECTION: u32 = 0xff;
 
 // --- ParseChunks resume heads and extent. ------------------------------------------------------
 
@@ -162,14 +132,15 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 
 // --- cStreamMan_dtor (0x003a6e20). -------------------------------------------------------------
 
-/// `void cStreamMan_dtor(cStreamMan* self, int flags)` (0x3a6e20): when the allocation at
-/// `+0xcc` exists, the size at `+0xc0` is nonzero and the key byte at `+0xbc` is `0xff`, free
-/// it; reset and free the buffers; delete `self` when bit 0 of the whole incoming `flags` is set.
+/// `void cStreamMan_dtor(cStreamMan* self, int flags)` (0x3a6e20): free the memory of a chunk
+/// that is not complete, unless it is a section's own; reset and free the buffers; delete `self`
+/// when bit 0 of the whole incoming `flags` is set.
 pub fn c_stream_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
-    let buf = c.lw(this.wrapping_add(ALLOCATION));
-    if buf != 0 && c.lw(this.wrapping_add(SIZE)) != 0 && c.lbu(this.wrapping_add(KEY)) == 0xff {
-        call_full(c, EA_MEM_FREE, [buf, 0, 0, 0, 0, 0, 0, 0])?;
+    let (allocation, size, handle) =
+        c.read_object::<StreamReader, _>(this, |r| (r.allocation, r.size, r.handle));
+    if allocation != 0 && size != 0 && handle & 0xff == NO_SECTION {
+        call_full(c, EA_MEM_FREE, [sx(allocation), 0, 0, 0, 0, 0, 0, 0])?;
     }
     call_full(c, STREAM_MAN_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     call_full(c, STREAM_MAN_FREE_BUFFERS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
@@ -182,23 +153,26 @@ pub fn c_stream_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> 
 // --- cStreamMan_Init (0x003a6e98). -------------------------------------------------------------
 
 /// `int cStreamMan_Init(cStreamMan* self, const char* name, void* owner)` (0x3a6e98): store the
-/// owner word at `+0`, sprintf the name into `+4` with the two format words and report success.
+/// owner, sprintf the name with the two format words and report success.
 pub fn stream_man_init(c: &mut Cpu, this: u32, name_full: u64, owner: u32) -> R<u64> {
-    c.sw(this, owner as u64);
-    call_full(
-        c,
-        SPRINTF,
-        [
-            sx(this.wrapping_add(NAME)),
-            FORMAT_STRING as u64,
-            name_full,
-            FORMAT_END as u64,
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    reader_mut(c, this).cache = owner;
+    let name = this.wrapping_add(StreamReader::NAME);
+    c.lend_span(name, StreamReader::NAME_SIZE, |c| {
+        call_full(
+            c,
+            SPRINTF,
+            [
+                sx(name),
+                FORMAT_STRING as u64,
+                name_full,
+                FORMAT_END as u64,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )
+    })?;
     Ok(1)
 }
 
@@ -208,19 +182,20 @@ pub fn stream_man_init(c: &mut Cpu, this: u32, name_full: u64, owner: u32) -> R<
 /// store the default rate and call `cStreamMan_SetRate(self, 0x19000)`.
 pub fn c_stream_man_reset(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(HULL), 0xffff_ffff);
-    c.sw(this.wrapping_add(THROTTLED), 1);
-    c.sw(this.wrapping_add(REMAINING), 0);
-    c.sb(this.wrapping_add(NAME), 0);
-    c.sw(this.wrapping_add(ACTIVE), 0);
-    c.sw(this.wrapping_add(SIZE), 0);
-    c.sw(this.wrapping_add(ALLOCATION), 0);
-    c.sw(this.wrapping_add(DEST), 0);
-    c.sw(this.wrapping_add(COPYING), 0);
-    c.sw(this.wrapping_add(EMPTY_RESOLVE), 0);
-    c.sw(this.wrapping_add(RETRY), 0);
-    c.sw(this.wrapping_add(LEFT), 0);
-    c.sw(this.wrapping_add(CURSOR), 0);
+    let r = reader_mut(c, this);
+    r.hull = -1;
+    r.throttled = 1;
+    r.chunks_left = 0;
+    r.name[0] = 0;
+    r.active = 0;
+    r.size = 0;
+    r.allocation = 0;
+    r.destination = 0;
+    r.copying = 0;
+    r.resolve_empty = 0;
+    r.retry = 0;
+    r.bytes_left = 0;
+    r.cursor = 0;
     call_full(
         c,
         STREAM_MAN_SET_RATE,
@@ -234,49 +209,53 @@ pub fn c_stream_man_reset(c: &mut Cpu, this_full: u64) -> R<()> {
 /// `void cStreamMan_FreeBuffers(cStreamMan* self)` (0x3a6f38): destroy the stream file and
 /// free the stream and decompression buffers when present.
 pub fn c_stream_man_free_buffers(c: &mut Cpu, this: u32) -> R<()> {
-    let file = c.lw(this.wrapping_add(FILE));
-    call_full(c, STREAM_FILE_DESTROY, [file, 0, 0, 0, 0, 0, 0, 0])?;
-    let buf = c.lw(this.wrapping_add(ALLOC_BUF));
-    if buf != 0 {
-        call_full(c, EA_MEM_FREE, [buf, 0, 0, 0, 0, 0, 0, 0])?;
+    let file = c.read_object::<StreamReader, _>(this, |r| r.file);
+    call_full(c, STREAM_FILE_DESTROY, [sx(file), 0, 0, 0, 0, 0, 0, 0])?;
+    let buffer = c.read_object::<StreamReader, _>(this, |r| r.file_buffer);
+    if buffer != 0 {
+        call_full(c, EA_MEM_FREE, [sx(buffer), 0, 0, 0, 0, 0, 0, 0])?;
     }
-    let decomp = c.lw(this.wrapping_add(DECOMP_BUF));
-    if decomp != 0 {
-        call_full(c, EA_MEM_FREE, [decomp, 0, 0, 0, 0, 0, 0, 0])?;
+    let buffer = c.read_object::<StreamReader, _>(this, |r| r.unpack_buffer);
+    if buffer != 0 {
+        call_full(c, EA_MEM_FREE, [sx(buffer), 0, 0, 0, 0, 0, 0, 0])?;
     }
     Ok(())
 }
 
 // --- cStreamMan_QueueRead (0x003a6f88). --------------------------------------------------------
 
-/// `int cStreamMan_QueueRead(cStreamMan* self, u32 offset, u32 size, u64 tag)` (0x3a6f88): when
-/// no hull is streaming, queue a range read on `+0x88` with `(self+4, tag, "DNEC")`, store the
-/// request id at `+0x9c`, and when the call answers non-zero clear the wait/retry state and
-/// record `offset`/`size`; returns 1 when queued, 0 otherwise.
+/// `int cStreamMan_QueueRead(cStreamMan* self, int hull, u32 chunks, u64 offset)` (0x3a6f88): when
+/// no hull is streaming, queue a read of the stream file from `offset` to the end tag "DNEC", and
+/// when that is accepted record the hull and its number of chunks; returns 1 when queued, 0
+/// otherwise.
 pub fn c_stream_man_queue_read(
     c: &mut Cpu,
     this: u32,
-    offset: u32,
-    size: u32,
-    tag_full: u64,
+    hull: u32,
+    chunks: u32,
+    offset: u64,
 ) -> R<u64> {
-    if c.lw(this.wrapping_add(ACTIVE)) == 0 {
-        let file = c.lw(this.wrapping_add(FILE));
-        let name = sx(this.wrapping_add(NAME));
-        let result = call_full(
-            c,
-            STREAM_FILE_QUEUE_RANGE,
-            [file, name, tag_full, QUEUE_TAG as u64, 0, 0, 0, 0],
-        )?;
-        c.sw(this.wrapping_add(REQUEST_ID), result);
+    let (active, file) = c.read_object::<StreamReader, _>(this, |r| (r.active, r.file));
+    if active == 0 {
+        // The callee copies the name.
+        let name = this.wrapping_add(StreamReader::NAME);
+        let result = c.peek_span(name, StreamReader::NAME_SIZE, |c| {
+            call_full(
+                c,
+                STREAM_FILE_QUEUE_RANGE,
+                [sx(file), sx(name), offset, QUEUE_TAG as u64, 0, 0, 0, 0],
+            )
+        })?;
+        let r = reader_mut(c, this);
+        r.request = result as u32;
         if result != 0 {
-            c.sw(this.wrapping_add(HULL), offset as u64);
-            c.sw(this.wrapping_add(ACTIVE), 1);
-            c.sw(this.wrapping_add(REMAINING), size as u64);
-            c.sw(this.wrapping_add(WAIT), 0);
-            c.sw(this.wrapping_add(PARTIAL), 0);
-            c.sw(this.wrapping_add(EMPTY_RESOLVE), 0);
-            c.sw(this.wrapping_add(LAST_TICK), 0);
+            r.hull = hull as i32;
+            r.active = 1;
+            r.chunks_left = chunks;
+            r.wait = 0.0;
+            r.partial_len = 0;
+            r.resolve_empty = 0;
+            r.last_tick = 0;
             return Ok(1);
         }
     }
@@ -286,8 +265,10 @@ pub fn c_stream_man_queue_read(
 // --- cStreamMan_SetRate (0x003a7058). ----------------------------------------------------------
 
 /// `void cStreamMan_SetRate(cStreamMan* man, int rate)` (0x3a7058): clamp the whole 64-bit
-/// signed `rate` to at least `0x8000`, store it at `+0xd8`, and store the PS2 float
-/// `ticks / ((float)rate * 2^-15)` at `+0xdc` (ticks from the audio clock object's `+0x10`).
+/// signed `rate` to at least `0x8000`, store it, and store the PS2 float
+/// `ticks / ((float)rate * 2^-15)` as the interval. The ticks are a word of the app manager
+/// (`cAppMan`), a block of its own from the start of the program to its end: that the original
+/// stores the rate before it reads them can't be seen.
 pub fn cstream_man_set_rate(c: &mut Cpu, man: u32, rate_full: u64) {
     let rate = if (rate_full as i64) < (MIN_RATE as i64) {
         MIN_RATE as u64
@@ -296,74 +277,68 @@ pub fn cstream_man_set_rate(c: &mut Cpu, man: u32, rate_full: u64) {
     };
     let clock = c.lw((c.g[GP][0] as u32).wrapping_add(GP_CLOCK));
     let divisor = FpuF32::from_i32(rate as u32 as i32) * FpuF32(RATE_SCALE_BITS);
-    c.sw(man.wrapping_add(RATE), rate);
     let ticks = c.lw((clock as u32).wrapping_add(CLOCK_PERIOD));
     let numerator = FpuF32::from_i32(ticks as u32 as i32);
     let interval = numerator.div(divisor);
-    c.sw(man.wrapping_add(INTERVAL), interval.0 as u64);
+    let r = reader_mut(c, man);
+    r.rate = rate as u32;
+    r.interval = interval.to_f32();
 }
 
 // --- cStreamMan_Update (0x003a7098). -----------------------------------------------------------
 
 /// `void cStreamMan_Update(cStreamMan* self)` (0x3a7098): per-frame hull streaming. While
-/// `+0x90` is set: resume a pending parse, apply the throttling wait from the audio clock, take
-/// each chunk the stream file has (decompress into `+0x8c`, release it, parse the buffer,
-/// marking `+0xac` and stopping when parsing stalls, and stopping after one chunk when
-/// throttled), then when the stream file is idle mark the hull resident at the world cache and
-/// clear `+0x90`/`+0x94`.
+/// a hull is being read: resume a pending parse, apply the throttling wait from the audio clock,
+/// take each block the stream file has (decompress, release it, parse the buffer, marking a retry
+/// and stopping when parsing stalls, and stopping after one block when throttled), then when the
+/// stream file is idle mark the hull resident at the world cache.
 pub fn c_stream_man_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    if c.lw(this.wrapping_add(ACTIVE)) == 0 {
+    let (active, retry) = c.read_object::<StreamReader, _>(this, |r| (r.active, r.retry));
+    if active == 0 {
         return Ok(());
     }
-    if c.lw(this.wrapping_add(RETRY)) != 0 {
-        let left = sx(this.wrapping_add(LEFT));
-        let cursor = sx(this.wrapping_add(CURSOR));
+    let left_ptr = sx(this.wrapping_add(StreamReader::BYTES_LEFT));
+    let cursor_ptr = sx(this.wrapping_add(StreamReader::CURSOR));
+    if retry != 0 {
         let resumed = call_full(
             c,
             STREAM_MAN_PARSE_CHUNKS,
-            [this_full, left, cursor, 0, 0, 0, 0, 0],
+            [this_full, left_ptr, cursor_ptr, 0, 0, 0, 0, 0],
         )?;
         if resumed == 0 {
             return Ok(());
         }
     }
-    let throttled = c.lw(this.wrapping_add(THROTTLED)) != 0;
-    let clock = c.lw((c.g[GP][0] as u32).wrapping_add(GP_CLOCK));
-    if throttled {
-        let last_tick = c.lw(this.wrapping_add(LAST_TICK));
-        let ticks = c.lw((clock as u32).wrapping_add(CLOCK_TICKS));
-        let same = last_tick == ticks;
-        let delta = sx((ticks as u32).wrapping_sub(last_tick as u32));
-        if !same {
-            let wait = FpuF32(c.lw(this.wrapping_add(WAIT)) as u32);
-            let ticks_f = FpuF32::from_i32(delta as u32 as i32);
-            set_fpr(c, 1, ticks_f);
-            c.sw(this.wrapping_add(LAST_TICK), ticks);
-            let wait = wait - ticks_f;
-            set_fpr(c, 0, wait);
-            c.sw(this.wrapping_add(WAIT), wait.0 as u64);
+    let clock = c.bus.read32((c.g[GP][0] as u32).wrapping_add(GP_CLOCK));
+    let ticks = c.bus.read32(clock.wrapping_add(CLOCK_TICKS));
+    let r = reader_mut(c, this);
+    let file = r.file;
+    if r.throttled != 0 {
+        let mut wait = FpuF32::from_f32(r.wait);
+        if r.last_tick != ticks {
+            wait = wait - FpuF32::from_i32(ticks.wrapping_sub(r.last_tick) as i32);
+            r.last_tick = ticks;
+            r.wait = wait.to_f32();
         }
-        let wait = FpuF32(c.lw(this.wrapping_add(WAIT)) as u32);
         set_fpr(c, 1, wait);
         set_fpr(c, 0, FpuF32::ZERO);
         if c_lt_s(c, FpuF32::ZERO, wait) {
             return Ok(());
         }
     }
-    let file = c.lw(this.wrapping_add(FILE));
-    let mut chunk = call_full(c, STREAM_FILE_GET_CHUNK, [file, 0, 0, 0, 0, 0, 0, 0])?;
+    let mut chunk = call_full(c, STREAM_FILE_GET_CHUNK, [sx(file), 0, 0, 0, 0, 0, 0, 0])?;
     if chunk != 0 {
-        let mut interval = FpuF32(c.lw(this.wrapping_add(INTERVAL)) as u32);
-        set_fpr(c, 0, interval);
+        let mut interval = reader_mut(c, this).interval;
         loop {
-            c.sw(this.wrapping_add(WAIT), interval.0 as u64);
+            let r = reader_mut(c, this);
+            r.wait = interval;
+            let buffer = sx(r.unpack_buffer);
             let chunk_low = chunk as u32;
             let size = ((c.lbu(chunk_low.wrapping_add(7)) as u32) << 24)
                 | ((c.lbu(chunk_low.wrapping_add(6)) as u32) << 16)
                 | ((c.lbu(chunk_low.wrapping_add(5)) as u32) << 8)
                 | (c.lbu(chunk_low.wrapping_add(4)) as u32);
-            let buffer = c.lw(this.wrapping_add(DECOMP_BUF));
             let a2 = sx(size.wrapping_sub(8));
             let a3 = sx(chunk_low.wrapping_add(8));
             let left = call_full(
@@ -371,55 +346,55 @@ pub fn c_stream_man_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 STREAM_MAN_DECOMPRESS,
                 [this_full, buffer, a2, a3, 0, 0, 0, 0],
             )?;
-            let file = c.lw(this.wrapping_add(FILE));
-            c.sw(this.wrapping_add(LEFT), left);
+            let r = reader_mut(c, this);
+            r.bytes_left = left as i32;
+            let file = sx(r.file);
             call_full(
                 c,
                 STREAM_FILE_RELEASE_CHUNK,
                 [file, chunk, 0, 0, 0, 0, 0, 0],
             )?;
-            let buffer = c.lw(this.wrapping_add(DECOMP_BUF));
-            c.sw(this.wrapping_add(CURSOR), buffer);
-            let left_ptr = sx(this.wrapping_add(LEFT));
-            let cursor_ptr = sx(this.wrapping_add(CURSOR));
+            let r = reader_mut(c, this);
+            r.cursor = r.unpack_buffer;
             let parsed = call_full(
                 c,
                 STREAM_MAN_PARSE_CHUNKS,
                 [this_full, left_ptr, cursor_ptr, 0, 0, 0, 0, 0],
             )?;
+            let r = reader_mut(c, this);
             if parsed == 0 {
-                c.sw(this.wrapping_add(RETRY), 1);
+                r.retry = 1;
                 return Ok(());
             }
-            if c.lw(this.wrapping_add(THROTTLED)) != 0 {
+            if r.throttled != 0 {
                 break;
             }
-            let file = c.lw(this.wrapping_add(FILE));
+            let file = sx(r.file);
             chunk = call_full(c, STREAM_FILE_GET_CHUNK, [file, 0, 0, 0, 0, 0, 0, 0])?;
             if chunk == 0 {
                 break;
             }
-            interval = FpuF32(c.lw(this.wrapping_add(INTERVAL)) as u32);
-            set_fpr(c, 0, interval);
+            // The next round's wait, read before the event that can come first.
+            interval = reader_mut(c, this).interval;
             if event_due(c) {
                 deliver_event_here(c, UPDATE_CHUNK_HEAD);
             }
         }
     }
-    let file = c.lw(this.wrapping_add(FILE));
-    let idle = call_full(c, STREAM_FILE_IS_IDLE, [file, 0, 0, 0, 0, 0, 0, 0])?;
+    let file = c.read_object::<StreamReader, _>(this, |r| r.file);
+    let idle = call_full(c, STREAM_FILE_IS_IDLE, [sx(file), 0, 0, 0, 0, 0, 0, 0])?;
     if idle == 0 {
         return Ok(());
     }
-    let cache = c.lw(this.wrapping_add(CACHE));
-    let hull = c.lw(this.wrapping_add(HULL));
+    let (cache, hull) = c.read_object::<StreamReader, _>(this, |r| (r.cache, r.hull));
     call_full(
         c,
         WORLD_CACHE_SET_HULL_RESIDENT,
-        [cache, hull, 0, 0, 0, 0, 0, 0],
+        [sx(cache), sx(hull as u32), 0, 0, 0, 0, 0, 0],
     )?;
-    c.sw(this.wrapping_add(ACTIVE), 0);
-    c.sw(this.wrapping_add(HULL), 0xffff_ffff);
+    let r = reader_mut(c, this);
+    r.active = 0;
+    r.hull = -1;
     Ok(())
 }
 
@@ -438,25 +413,21 @@ pub fn cstream_man_decompress(c: &mut Cpu, a1_full: u64, a2_full: u64, a3_full: 
 // --- cStreamMan_ParseChunks (0x003a7238). ------------------------------------------------------
 
 /// Resumable state of [`cstreamman_parse_chunks`]. The eight header bytes were private stack
-/// scratch in the old body; every other field mirrors a loop value or pointer across an event
-/// back-edge unwind.
+/// scratch in the old body; every other field mirrors a loop value across an event back-edge
+/// unwind.
 #[derive(Default, Clone, Copy)]
 struct ParseChunksState {
     ra: u64,
     this: u32,
-    count_ptr: u32,
-    data_ptr: u32,
     header: [u8; 8],
-    value: u64,
-    count_value: u64,
-    alloc_cache: u64,
-    n: u64,
-    copy_index: u64,
-    copy_partial: u64,
+    bytes_left: i32,
+    retry: u32,
+    alloc_cache: u32,
+    copy_index: i32,
+    copy_partial: i32,
     chunk_pos: u32,
-    chunk_left: i64,
-    tail_index: u64,
-    tail_data: u64,
+    tail_index: i32,
+    tail_data: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -464,22 +435,16 @@ enum ParseStage {
     Check,
     RetryHead,
     AllocRetry,
-    AllocHeader,
     NewHeader,
     CopyPartial,
     PartialDone,
     FillHeader,
+    SplitHeaderDone,
     WholeHeader,
-    ExtractClear,
-    ExtractWhole,
-    CopyStart,
-    SkipStart,
+    HeaderDone,
     ChunkBytes,
-    AllChunks,
     Trailing,
     TailCopy,
-    DoneZero,
-    DoneOne,
 }
 
 /// Event check at a ParseChunks loop back edge: spill the resumable state when an event is
@@ -493,11 +458,111 @@ fn parse_back_edge(c: &mut Cpu, st: &ParseChunksState, head: u32) -> bool {
     }
 }
 
+/// The next byte that was read.
+fn next_byte(c: &mut Cpu, this: u32) -> u8 {
+    let r = reader_mut(c, this);
+    let at = r.cursor;
+    r.cursor = at.wrapping_add(1);
+    r.bytes_left = r.bytes_left.wrapping_sub(1);
+    c.bus.read8(at)
+}
+
+/// Ask the cache for the chunk's memory: its data is copied there, or skipped when the cache wants
+/// none. False when there is no room now.
+fn allocate_chunk(c: &mut Cpu, this: u32, cache: u32) -> R<bool> {
+    let (hull, kind, handle, size) =
+        c.read_object::<StreamReader, _>(this, |r| (r.hull, r.kind, r.handle, r.size));
+    let result = call_full(
+        c,
+        WORLD_CACHE_ALLOC_RESOURCE,
+        [
+            sx(cache),
+            sx(hull as u32),
+            sx(kind),
+            sx(handle),
+            sx(size as u32),
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let r = reader_mut(c, this);
+    r.allocation = result as u32;
+    if result == u64::MAX {
+        return Ok(false);
+    }
+    if result == 0 {
+        r.copying = 0;
+        if r.size == 0 {
+            r.resolve_empty = 1;
+        }
+    } else {
+        r.destination = result as u32;
+        r.copying = 1;
+    }
+    Ok(true)
+}
+
+/// Tell the cache that the chunk is complete, at `data`.
+fn resolve_chunk(c: &mut Cpu, this: u32, data: u32) -> R<()> {
+    let (cache, hull, kind, handle) =
+        c.read_object::<StreamReader, _>(this, |r| (r.cache, r.hull, r.kind, r.handle));
+    call_full(
+        c,
+        WORLD_CACHE_RESOLVE_RESOURCE,
+        [
+            sx(cache),
+            sx(hull as u32),
+            sx(kind),
+            sx(handle),
+            sx(data),
+            0,
+            0,
+            0,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Use up to `count` of the bytes that were read for the chunk's data, and resolve the chunk with
+/// its last one. Returns how many were used.
+fn chunk_bytes(c: &mut Cpu, this: u32, count: i32) -> R<i32> {
+    let r = reader_mut(c, this);
+    let n = count.min(r.size);
+    r.size = r.size.wrapping_sub(n);
+    if r.copying != 0 {
+        let (destination, data) = (r.destination, r.cursor);
+        call_full(
+            c,
+            EA_MEM_COPY,
+            [sx(destination), sx(data), sx(n as u32), 0, 0, 0, 0, 0],
+        )?;
+        let r = reader_mut(c, this);
+        r.destination = r.destination.wrapping_add(n as u32);
+        if r.size == 0 {
+            let allocation = r.allocation;
+            resolve_chunk(c, this, allocation)?;
+            let r = reader_mut(c, this);
+            r.allocation = 0;
+            r.chunks_left = r.chunks_left.wrapping_sub(1);
+        }
+    } else if r.size == 0 {
+        r.chunks_left = r.chunks_left.wrapping_sub(1);
+        if r.resolve_empty != 0 {
+            let empty = (c.g[GP][0] as u32).wrapping_add(GP_EMPTY_RESOLVE);
+            resolve_chunk(c, this, empty)?;
+            reader_mut(c, this).resolve_empty = 0;
+        }
+    }
+    Ok(n)
+}
+
 /// `int cStreamMan_ParseChunks(cStreamMan* self, int* count, u8** data)` (0x3a7238): consume
-/// streamed bytes: 8-byte chunk headers (id, 24-bit size, key; a split header is kept at
-/// `+0xa4`), obtain each chunk's allocation from the world cache (0 skips it, -1 lets the
-/// caller retry), copy (or skip) the chunk bytes, resolve completed/empty chunks and keep a
-/// trailing partial header in `+0xa4`. Dispatcher-shaped: resumes at its six event back-edge
+/// the bytes that were read: 8-byte chunk headers (id, 24-bit size, key; the start of a split
+/// header is kept in the reader), obtain each chunk's allocation from the world cache (0 skips it,
+/// -1 lets the caller retry), copy (or skip) the chunk bytes, resolve completed/empty chunks and
+/// keep a trailing partial header. `count` and `data` are always the reader's own `bytes_left` and
+/// `cursor`, and are used as such. Dispatcher-shaped: resumes at its six event back-edge
 /// heads; returns `(ra, v0)` when complete and `None` when an event unwound the call.
 pub fn cstreamman_parse_chunks(c: &mut Cpu) -> R<Option<(u64, u64)>> {
     let head = c.pc;
@@ -507,9 +572,7 @@ pub fn cstreamman_parse_chunks(c: &mut Cpu) -> R<Option<(u64, u64)>> {
         PARSE_ENTRY => {
             st.ra = c.g[RA][0];
             st.this = arg(c, 0);
-            st.count_ptr = arg(c, 1);
-            st.data_ptr = arg(c, 2);
-            st.count_value = c.lw(st.count_ptr);
+            st.bytes_left = c.read_object::<StreamReader, _>(st.this, |r| r.bytes_left);
             stage = ParseStage::Check;
         }
         PARSE_RETRY_HEAD => {
@@ -541,360 +604,183 @@ pub fn cstreamman_parse_chunks(c: &mut Cpu) -> R<Option<(u64, u64)>> {
             return Ok(None);
         }
     }
+    let this = st.this;
     loop {
         match stage {
             ParseStage::Check => {
-                let count = st.count_value;
-                if (count as i64) >= 8 {
-                    st.value = c.lw(st.this.wrapping_add(RETRY));
+                let (size, retry, cache) =
+                    c.read_object::<StreamReader, _>(this, |r| (r.size, r.retry, r.cache));
+                st.retry = retry;
+                if st.bytes_left >= 8 || (st.bytes_left > 0 && size != 0) {
                     if parse_back_edge(c, &st, PARSE_RETRY_HEAD) {
                         return Ok(None);
                     }
                     stage = ParseStage::RetryHead;
-                } else if (count as i64) > 0 {
-                    let size = c.lw(st.this.wrapping_add(SIZE));
-                    let going = size != 0;
-                    st.value = c.lw(st.this.wrapping_add(RETRY));
-                    if going {
-                        if parse_back_edge(c, &st, PARSE_RETRY_HEAD) {
-                            return Ok(None);
-                        }
-                        stage = ParseStage::RetryHead;
-                    } else if st.value != 0 {
-                        st.alloc_cache = c.lw(st.this.wrapping_add(CACHE));
-                        if parse_back_edge(c, &st, PARSE_ALLOC_HEAD) {
-                            return Ok(None);
-                        }
-                        stage = ParseStage::AllocRetry;
-                    } else {
-                        stage = ParseStage::Trailing;
+                } else if retry != 0 {
+                    st.alloc_cache = cache;
+                    if parse_back_edge(c, &st, PARSE_ALLOC_HEAD) {
+                        return Ok(None);
                     }
+                    stage = ParseStage::AllocRetry;
                 } else {
-                    st.value = c.lw(st.this.wrapping_add(RETRY));
-                    if st.value != 0 {
-                        st.alloc_cache = c.lw(st.this.wrapping_add(CACHE));
-                        if parse_back_edge(c, &st, PARSE_ALLOC_HEAD) {
-                            return Ok(None);
-                        }
-                        stage = ParseStage::AllocRetry;
-                    } else {
-                        stage = ParseStage::Trailing;
-                    }
+                    stage = ParseStage::Trailing;
                 }
             }
             ParseStage::RetryHead => {
-                if st.value == 0 {
-                    st.value = c.lw(st.this.wrapping_add(SIZE));
-                    if st.value != 0 {
-                        stage = ParseStage::ChunkBytes;
-                    } else {
-                        stage = ParseStage::NewHeader;
-                    }
+                let (size, cache) = c.read_object::<StreamReader, _>(this, |r| (r.size, r.cache));
+                stage = if st.retry != 0 {
+                    st.alloc_cache = cache;
+                    ParseStage::AllocRetry
+                } else if size != 0 {
+                    ParseStage::ChunkBytes
                 } else {
-                    st.alloc_cache = c.lw(st.this.wrapping_add(CACHE));
-                    stage = ParseStage::AllocRetry;
-                }
+                    ParseStage::NewHeader
+                };
             }
             ParseStage::AllocRetry => {
-                let cache = st.alloc_cache;
-                let group = c.lw(st.this.wrapping_add(HULL));
-                let id = c.lw(st.this.wrapping_add(ID));
-                let key = c.lw(st.this.wrapping_add(KEY));
-                let size = c.lw(st.this.wrapping_add(SIZE));
-                let result = call_full(
-                    c,
-                    WORLD_CACHE_ALLOC_RESOURCE,
-                    [cache, group, id, key, size, 0, 0, 0],
-                )?;
-                c.sw(st.this.wrapping_add(ALLOCATION), result);
-                st.value = result;
-                if result == u64::MAX {
-                    stage = ParseStage::DoneZero;
-                } else {
-                    c.sw(st.this.wrapping_add(RETRY), 0);
-                    if result == 0 {
-                        st.value = c.lw(st.this.wrapping_add(SIZE));
-                        stage = ParseStage::SkipStart;
-                    } else {
-                        stage = ParseStage::CopyStart;
-                    }
+                if !allocate_chunk(c, this, st.alloc_cache)? {
+                    return Ok(Some((st.ra, 0)));
                 }
-            }
-            ParseStage::AllocHeader => {
-                let cache = c.lw(st.this.wrapping_add(CACHE));
-                let group = c.lw(st.this.wrapping_add(HULL));
-                let id = c.lw(st.this.wrapping_add(ID));
-                let key = c.lw(st.this.wrapping_add(KEY));
-                let size = c.lw(st.this.wrapping_add(SIZE));
-                let result = call_full(
-                    c,
-                    WORLD_CACHE_ALLOC_RESOURCE,
-                    [cache, group, id, key, size, 0, 0, 0],
-                )?;
-                c.sw(st.this.wrapping_add(ALLOCATION), result);
-                st.value = result;
-                if result == u64::MAX {
-                    stage = ParseStage::DoneZero;
-                } else if result == 0 {
-                    st.value = c.lw(st.this.wrapping_add(SIZE));
-                    stage = ParseStage::SkipStart;
-                } else {
-                    stage = ParseStage::CopyStart;
-                }
+                reader_mut(c, this).retry = 0;
+                stage = ParseStage::ChunkBytes;
             }
             ParseStage::NewHeader => {
-                let partial = c.lw(st.this.wrapping_add(PARTIAL));
-                st.header[4] = 0xff;
-                st.header[5] = 0xff;
-                st.header[6] = 0xff;
-                st.header[7] = 0xff;
-                if partial == 0 {
+                let partial = c.read_object::<StreamReader, _>(this, |r| r.partial_len);
+                st.header[4..].fill(0xff);
+                st.copy_index = 0;
+                stage = if partial == 0 {
                     st.chunk_pos = 0;
-                    st.chunk_left = 7;
-                    stage = ParseStage::WholeHeader;
+                    ParseStage::WholeHeader
+                } else if partial < 0 {
+                    ParseStage::PartialDone
                 } else {
-                    st.copy_index = 0;
-                    if (partial as i64) <= 0 {
-                        stage = ParseStage::PartialDone;
-                    } else {
-                        st.copy_partial = partial;
-                        stage = ParseStage::CopyPartial;
-                    }
-                }
+                    st.copy_partial = partial;
+                    ParseStage::CopyPartial
+                };
             }
             ParseStage::CopyPartial => loop {
-                let idx = st.copy_index as u32;
-                let src = st.this.wrapping_add(PARTIAL_BUF).wrapping_add(idx);
-                let byte = c.lbu(src) as u8;
-                if idx < 8 {
-                    st.header[idx as usize] = byte;
+                let at = st.copy_index as usize;
+                if at < 8 {
+                    st.header[at] =
+                        c.read_object::<StreamReader, _>(this, |r| r.partial_header[at]);
                 }
-                let next = sx((st.copy_index as u32).wrapping_add(1));
-                st.copy_index = next;
-                let more = (next as i64) < (st.copy_partial as i64);
-                if more {
-                    if parse_back_edge(c, &st, PARSE_COPY_PARTIAL_HEAD) {
-                        return Ok(None);
-                    }
-                } else {
+                st.copy_index += 1;
+                if st.copy_index >= st.copy_partial {
                     stage = ParseStage::PartialDone;
                     break;
                 }
+                if parse_back_edge(c, &st, PARSE_COPY_PARTIAL_HEAD) {
+                    return Ok(None);
+                }
             },
             ParseStage::PartialDone => {
-                let partial = c.lw(st.this.wrapping_add(PARTIAL));
-                if (partial as i64) < 8 {
-                    st.copy_index = partial;
-                    stage = ParseStage::FillHeader;
+                st.copy_index = c.read_object::<StreamReader, _>(this, |r| r.partial_len);
+                stage = if st.copy_index < 8 {
+                    ParseStage::FillHeader
                 } else {
-                    stage = ParseStage::ExtractClear;
-                }
+                    ParseStage::SplitHeaderDone
+                };
             }
             ParseStage::FillHeader => loop {
-                let idx = st.copy_index as u32;
-                let data_cur = c.lw(st.data_ptr);
-                let byte = c.lbu(data_cur as u32) as u8;
-                let next = sx((st.copy_index as u32).wrapping_add(1));
-                let more = (next as i64) < 8;
-                let next_data = sx((data_cur as u32).wrapping_add(1));
-                c.sw(st.data_ptr, next_data);
-                if idx < 8 {
-                    st.header[idx as usize] = byte;
+                let byte = next_byte(c, this);
+                if let Some(b) = st.header.get_mut(st.copy_index as usize) {
+                    *b = byte;
                 }
-                let count = c.lw(st.count_ptr);
-                let next_count = sx((count as u32).wrapping_sub(1));
-                c.sw(st.count_ptr, next_count);
-                st.copy_index = next;
-                if more {
-                    if parse_back_edge(c, &st, PARSE_FILL_HEAD) {
-                        return Ok(None);
-                    }
-                } else {
-                    stage = ParseStage::ExtractClear;
+                st.copy_index += 1;
+                if st.copy_index >= 8 {
+                    stage = ParseStage::SplitHeaderDone;
                     break;
                 }
+                if parse_back_edge(c, &st, PARSE_FILL_HEAD) {
+                    return Ok(None);
+                }
             },
+            ParseStage::SplitHeaderDone => {
+                reader_mut(c, this).partial_len = 0;
+                stage = ParseStage::HeaderDone;
+            }
             ParseStage::WholeHeader => loop {
-                let data_cur = c.lw(st.data_ptr);
-                let left = st.chunk_left - 1;
-                let byte = c.lbu(data_cur as u32) as u8;
-                let next_data = sx((data_cur as u32).wrapping_add(1));
-                c.sw(st.data_ptr, next_data);
-                let pos = st.chunk_pos;
-                if pos < 8 {
-                    st.header[pos as usize] = byte;
-                }
-                st.chunk_pos = pos.wrapping_add(1);
-                let count = c.lw(st.count_ptr);
-                c.sw(st.count_ptr, sx((count as u32).wrapping_sub(1)));
-                st.chunk_left = left;
-                if left >= 0 {
-                    if parse_back_edge(c, &st, PARSE_WHOLE_HEAD) {
-                        return Ok(None);
-                    }
-                } else {
-                    stage = ParseStage::ExtractWhole;
+                st.header[st.chunk_pos as usize] = next_byte(c, this);
+                st.chunk_pos += 1;
+                if st.chunk_pos >= 8 {
+                    stage = ParseStage::HeaderDone;
                     break;
                 }
-            },
-            ParseStage::ExtractClear | ParseStage::ExtractWhole => {
-                let h = st.header;
-                let id = h[0] as u64;
-                let key = u32::from_le_bytes([h[4], h[5], h[6], h[7]]) as u64;
-                let size = (u32::from_le_bytes([h[1], h[2], h[3], 0]) as u64) & HEADER_SIZE_MASK;
-                c.sw(st.this.wrapping_add(ID), id);
-                c.sw(st.this.wrapping_add(KEY), key);
-                c.sw(st.this.wrapping_add(SIZE), size);
-                if stage == ParseStage::ExtractClear {
-                    c.sw(st.this.wrapping_add(PARTIAL), 0);
+                if parse_back_edge(c, &st, PARSE_WHOLE_HEAD) {
+                    return Ok(None);
                 }
-                stage = ParseStage::AllocHeader;
-            }
-            ParseStage::CopyStart => {
-                c.sw(st.this.wrapping_add(DEST), st.value);
-                c.sw(st.this.wrapping_add(COPYING), 1);
-                stage = ParseStage::ChunkBytes;
-            }
-            ParseStage::SkipStart => {
-                c.sw(st.this.wrapping_add(COPYING), 0);
-                if st.value == 0 {
-                    c.sw(st.this.wrapping_add(EMPTY_RESOLVE), 1);
+            },
+            ParseStage::HeaderDone => {
+                let h = st.header;
+                let r = reader_mut(c, this);
+                r.kind = u32::from(h[0]);
+                r.handle = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
+                r.size = i32::from_le_bytes([h[1], h[2], h[3], 0]);
+                let cache = r.cache;
+                if !allocate_chunk(c, this, cache)? {
+                    return Ok(Some((st.ra, 0)));
                 }
                 stage = ParseStage::ChunkBytes;
             }
             ParseStage::ChunkBytes => {
-                let count = c.lw(st.count_ptr);
-                st.n = count;
-                if count == 0 {
-                    stage = ParseStage::AllChunks;
-                    continue;
-                }
-                let size = c.lw(st.this.wrapping_add(SIZE));
-                let copying = c.lw(st.this.wrapping_add(COPYING));
-                if (size as i64) < (st.n as i64) {
-                    st.n = size;
-                }
-                let new_size = sx((size as u32).wrapping_sub(st.n as u32));
-                c.sw(st.this.wrapping_add(SIZE), new_size);
-                if copying != 0 {
-                    let dest = c.lw(st.this.wrapping_add(DEST));
-                    let data = c.lw(st.data_ptr);
-                    call_full(c, EA_MEM_COPY, [dest, data, st.n, 0, 0, 0, 0, 0])?;
-                    let dest_now = c.lw(st.this.wrapping_add(DEST));
-                    let size_now = c.lw(st.this.wrapping_add(SIZE));
-                    let dest_next = sx((dest_now as u32).wrapping_add(st.n as u32));
-                    c.sw(st.this.wrapping_add(DEST), dest_next);
-                    if size_now == 0 {
-                        let cache = c.lw(st.this.wrapping_add(CACHE));
-                        let group = c.lw(st.this.wrapping_add(HULL));
-                        let id = c.lw(st.this.wrapping_add(ID));
-                        let key = c.lw(st.this.wrapping_add(KEY));
-                        let alloc = c.lw(st.this.wrapping_add(ALLOCATION));
-                        call_full(
-                            c,
-                            WORLD_CACHE_RESOLVE_RESOURCE,
-                            [cache, group, id, key, alloc, 0, 0, 0],
-                        )?;
-                        let rem = c.lw(st.this.wrapping_add(REMAINING));
-                        c.sw(st.this.wrapping_add(ALLOCATION), 0);
-                        c.sw(
-                            st.this.wrapping_add(REMAINING),
-                            sx((rem as u32).wrapping_sub(1)),
-                        );
-                    }
-                } else if new_size == 0 {
-                    let rem = c.lw(st.this.wrapping_add(REMAINING));
-                    let flag = c.lw(st.this.wrapping_add(EMPTY_RESOLVE));
-                    c.sw(
-                        st.this.wrapping_add(REMAINING),
-                        sx((rem as u32).wrapping_sub(1)),
-                    );
-                    if flag != 0 {
-                        let cache = c.lw(st.this.wrapping_add(CACHE));
-                        let t0 = sx((c.g[GP][0] as u32).wrapping_add(GP_EMPTY_RESOLVE));
-                        let group = c.lw(st.this.wrapping_add(HULL));
-                        let id = c.lw(st.this.wrapping_add(ID));
-                        let key = c.lw(st.this.wrapping_add(KEY));
-                        call_full(
-                            c,
-                            WORLD_CACHE_RESOLVE_RESOURCE,
-                            [cache, group, id, key, t0, 0, 0, 0],
-                        )?;
-                        c.sw(st.this.wrapping_add(EMPTY_RESOLVE), 0);
-                    }
-                }
-                let data_now = c.lw(st.data_ptr);
-                let added = sx((data_now as u32).wrapping_add(st.n as u32));
-                c.sw(st.data_ptr, added);
-                let count_now = c.lw(st.count_ptr);
-                let reduced = sx((count_now as u32).wrapping_sub(st.n as u32));
-                c.sw(st.count_ptr, reduced);
-                stage = ParseStage::AllChunks;
-            }
-            ParseStage::AllChunks => {
-                let rem = c.lw(st.this.wrapping_add(REMAINING));
-                if rem != 0 {
-                    st.count_value = c.lw(st.count_ptr);
+                let count = c.read_object::<StreamReader, _>(this, |r| r.bytes_left);
+                let n = if count == 0 {
+                    0
+                } else {
+                    chunk_bytes(c, this, count)?
+                };
+                let r = reader_mut(c, this);
+                r.cursor = r.cursor.wrapping_add(n as u32);
+                r.bytes_left = r.bytes_left.wrapping_sub(n);
+                if r.chunks_left != 0 {
+                    st.bytes_left = r.bytes_left;
                     stage = ParseStage::Check;
                 } else {
-                    c.sw(st.count_ptr, 0);
+                    r.bytes_left = 0;
                     stage = ParseStage::Trailing;
                 }
             }
             ParseStage::Trailing => {
-                let count = c.lw(st.count_ptr);
-                if count == 0 {
-                    stage = ParseStage::DoneOne;
-                    continue;
+                let r = reader_mut(c, this);
+                if r.bytes_left == 0 {
+                    return Ok(Some((st.ra, 1)));
                 }
-                c.sw(st.this.wrapping_add(PARTIAL), count);
-                let count2 = c.lw(st.count_ptr);
-                if (count2 as i64) <= 0 {
-                    stage = ParseStage::DoneOne;
-                    continue;
+                r.partial_len = r.bytes_left;
+                if r.bytes_left < 0 {
+                    return Ok(Some((st.ra, 1)));
                 }
                 st.tail_index = 0;
-                st.tail_data = c.lw(st.data_ptr);
+                st.tail_data = r.cursor;
                 stage = ParseStage::TailCopy;
             }
             ParseStage::TailCopy => loop {
-                let addr = st
-                    .this
-                    .wrapping_add(PARTIAL_BUF)
-                    .wrapping_add(st.tail_index as u32);
-                let next_index = sx((st.tail_index as u32).wrapping_add(1));
-                let byte = c.lbu(st.tail_data as u32);
-                let next_data = sx((st.tail_data as u32).wrapping_add(1));
-                c.sb(addr, byte);
-                c.sw(st.data_ptr, next_data);
-                let count = c.lw(st.count_ptr);
-                let more = (next_index as i64) < (count as i64);
-                st.tail_index = next_index;
-                if more {
-                    st.tail_data = c.lw(st.data_ptr);
-                    if parse_back_edge(c, &st, PARSE_TAIL_HEAD) {
-                        return Ok(None);
-                    }
-                } else {
+                let byte = c.bus.read8(st.tail_data);
+                st.tail_data = st.tail_data.wrapping_add(1);
+                let r = reader_mut(c, this);
+                // Fewer than eight bytes are left here: a whole header would have been used.
+                r.partial_header[st.tail_index as usize] = byte;
+                r.cursor = st.tail_data;
+                st.tail_index += 1;
+                if st.tail_index >= r.bytes_left {
                     return Ok(Some((st.ra, 1)));
                 }
+                if parse_back_edge(c, &st, PARSE_TAIL_HEAD) {
+                    return Ok(None);
+                }
             },
-            ParseStage::DoneZero => return Ok(Some((st.ra, 0))),
-            ParseStage::DoneOne => return Ok(Some((st.ra, 1))),
         }
     }
 }
 
 // --- cStreamMan_ctor (0x003a6d50). -------------------------------------------------------------
 
-/// `cStreamMan* cStreamMan_ctor(cStreamMan* self)` (0x3a6d50): set the chunk key at `+0xbc` to
+/// `cStreamMan* cStreamMan_ctor(cStreamMan* self)` (0x3a6d50): set the chunk's handle to
 /// -1, size (`0x18000 + 0x50000 + StreamFile_CalcMemSize(2, 1, 1)`, capped at `0x80000`) and
-/// allocate the stream buffer (`+0x84`), create the stream file (`+0x88`), clear `+0x9c`,
-/// allocate the decompression buffer (`+0x8c`, `0x14000`), reset the manager and return the
-/// whole incoming `self`.
+/// allocate the stream buffer, create the stream file, allocate the decompression buffer
+/// (`0x14000`), reset the manager and return the whole incoming `self`.
 pub fn c_stream_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(KEY), 0xffff_ffff);
+    reader_mut(c, this).handle = u32::MAX;
     let mem = call_full(c, STREAM_FILE_CALC_MEM_SIZE, [2, 1, 1, 0, 0, 0, 0, 0])?;
     let sum = sx((mem as u32).wrapping_add(STREAM_BUFFER_EXTRA));
     let sum = sx((sum as u32).wrapping_add(STREAM_BUFFER_BASE));
@@ -908,10 +794,11 @@ pub fn c_stream_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
         OPERATOR_NEW,
         [size, STREAM_BUFFER_TAG as u64, 0, 0, 0, 0, 0, 0],
     )?;
-    c.sw(this.wrapping_add(ALLOC_BUF), buf);
+    reader_mut(c, this).file_buffer = buf as u32;
     let handle = call_full(c, STREAM_FILE_CREATE, [2, 1, 1, buf, size, 0, 0, 0])?;
-    c.sw(this.wrapping_add(REQUEST_ID), 0);
-    c.sw(this.wrapping_add(FILE), handle);
+    let r = reader_mut(c, this);
+    r.request = 0;
+    r.file = handle as u32;
     let decomp = call_full(
         c,
         OPERATOR_NEW,
@@ -926,27 +813,27 @@ pub fn c_stream_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
             0,
         ],
     )?;
-    c.sw(this.wrapping_add(DECOMP_BUF), decomp);
+    reader_mut(c, this).unpack_buffer = decomp as u32;
     call_full(c, STREAM_MAN_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     Ok(this_full)
 }
 
 // --- cStreamMan_Cancel (0x003a7010). -----------------------------------------------------------
 
-/// `void cStreamMan_Cancel(cStreamMan* self)` (0x3a7010): when a request is pending (`+0x90`
-/// non-zero), call the stream's cancel with `(+0x88, +0x9c)`, then clear `+0x90` and set
-/// `+0x94` to -1.
+/// `void cStreamMan_Cancel(cStreamMan* self)` (0x3a7010): cancel the read of the current hull, if
+/// there is one.
 pub fn stream_man_cancel(c: &mut Cpu, this: u32) -> R<()> {
-    if c.lw(this.wrapping_add(ACTIVE)) != 0 {
-        let file = c.lw(this.wrapping_add(FILE));
-        let request = c.lw(this.wrapping_add(REQUEST_ID));
+    let (active, file, request) =
+        c.read_object::<StreamReader, _>(this, |r| (r.active, r.file, r.request));
+    if active != 0 {
         call_full(
             c,
             STREAM_FILE_CANCEL_REQUEST,
-            [file, request, 0, 0, 0, 0, 0, 0],
+            [sx(file), sx(request), 0, 0, 0, 0, 0, 0],
         )?;
-        c.sw(this.wrapping_add(ACTIVE), 0);
-        c.sw(this.wrapping_add(HULL), 0xffff_ffff);
+        let r = reader_mut(c, this);
+        r.active = 0;
+        r.hull = -1;
     }
     Ok(())
 }
@@ -1057,6 +944,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0, V1};
@@ -1075,6 +963,7 @@ mod tests {
     const CFG_EAC_RET: u32 = CFG + 0x08;
     const CFG_CALC_RET: u32 = CFG + 0x10;
     const CFG_CREATE_RET: u32 = CFG + 0x18;
+    const EVENT: u32 = F + 0x180;
     const JOURNAL: u32 = F + 0x200;
     const JOURNAL_START: u32 = F + 0x240;
     const JOURNAL_STRIDE: u32 = 0x40;
@@ -1082,13 +971,36 @@ mod tests {
     const OBJ: u32 = F + 0x2000;
     const CLOCK: u32 = F + 0x3000;
     const SCRIPT: u32 = F + 0x4000;
-    const SCRATCH: u32 = F + 0x8000;
     const STREAM: u32 = F + 0x9000;
     const DEST_BUF: u32 = F + 0xa000;
     const CHUNK1: u32 = F + 0xc000;
     const CHUNK2: u32 = F + 0xc100;
-    const COUNT_VAR: u32 = SCRATCH;
-    const DATA_VAR: u32 = SCRATCH + 4;
+
+    // Offsets in the reader.
+    const CACHE: u32 = 0x00;
+    const ALLOC_BUF: u32 = 0x84;
+    const FILE: u32 = 0x88;
+    const DECOMP_BUF: u32 = 0x8c;
+    const ACTIVE: u32 = 0x90;
+    const HULL: u32 = 0x94;
+    const REMAINING: u32 = 0x98;
+    const REQUEST_ID: u32 = 0x9c;
+    const PARTIAL: u32 = 0xa0;
+    const PARTIAL_BUF: u32 = 0xa4;
+    const RETRY: u32 = 0xac;
+    const LEFT: u32 = StreamReader::BYTES_LEFT;
+    const CURSOR: u32 = StreamReader::CURSOR;
+    const ID: u32 = 0xb8;
+    const KEY: u32 = 0xbc;
+    const SIZE: u32 = 0xc0;
+    const EMPTY_RESOLVE: u32 = 0xc4;
+    const COPYING: u32 = 0xc8;
+    const ALLOCATION: u32 = 0xcc;
+    const DEST: u32 = 0xd0;
+    const THROTTLED: u32 = 0xd4;
+    const INTERVAL: u32 = 0xdc;
+    const WAIT: u32 = 0xe0;
+    const LAST_TICK: u32 = 0xe4;
 
     // Script slots (`0x200` bytes each: u32 position at +0, u64 values from +0x40).
     const SCR_GET_CHUNK: u32 = 0;
@@ -1173,6 +1085,11 @@ mod tests {
             );
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
+        // The text, over the whole buffer.
+        let (to, text) = (c.g[A0][0] as u32, c.g[A2][0] as u8);
+        for i in 0..StreamReader::NAME_SIZE {
+            c.bus.write8(to + i, text.wrapping_add(i as u8));
+        }
         answer(c, 0);
     }
 
@@ -1258,6 +1175,11 @@ mod tests {
             );
         }
         journal(c, &[c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]]);
+        let name = c.g[A1][0] as u32;
+        for at in (name..name + StreamReader::NAME_SIZE).step_by(16) {
+            let words = [at, at + 4, at + 8, at + 12].map(|a| c.bus.read32(a).into());
+            journal(c, &words);
+        }
         let v = c.bus.read64(CFG_QUEUE_RET);
         answer(c, v);
     }
@@ -1573,6 +1495,22 @@ mod tests {
         r
     }
 
+    /// Make events due at every loop head. The first one at `head` writes a word of the reader.
+    fn write_at_event(c: &mut Cpu, head: u32, offset: u32, value: u32) {
+        for (at, v) in [(EVENT, head), (EVENT + 4, OBJ + offset), (EVENT + 8, value)] {
+            put32(c, at, v);
+        }
+        c.next_event = 0;
+        c.hooks.event = |c| {
+            if c.pc == c.bus.read32(EVENT) {
+                let [at, value] = [4, 8].map(|k| c.bus.read32(EVENT + k));
+                put32(c, EVENT, 0);
+                c.lend_at(&[at], |c| put32(c, at, value));
+            }
+            false
+        };
+    }
+
     macro_rules! pair_u64 {
         ($old:ident, $new:ident, $oldf:expr, $adm:ident) => {
             fn $old(c: &mut Cpu) {
@@ -1631,7 +1569,7 @@ mod tests {
                     1 | ((seed as u32) & 0xfe)
                 },
             );
-            let key_byte = if scenario == 3 {
+            let key_byte = if scenario % 2 == 1 {
                 0xff
             } else if scenario == 2 {
                 0x80 | ((seed as u8) & 0x7e)
@@ -1648,6 +1586,7 @@ mod tests {
             };
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
             c.g[A1][0] = flags;
+            maybe_stale::<StreamReader>(c, &mut r, OBJ);
         });
     }
 
@@ -1671,6 +1610,7 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
+            maybe_stale::<StreamReader>(c, &mut r, OBJ);
         });
     }
 
@@ -1693,6 +1633,7 @@ mod tests {
             fill(c, &mut r, OBJ, 0x100 / 4);
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
             c.g[A1][0] = full64(&mut r);
+            maybe_stale::<StreamReader>(c, &mut r, OBJ);
         });
     }
 
@@ -1733,6 +1674,7 @@ mod tests {
                 },
             );
             c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+            maybe_stale::<StreamReader>(c, &mut r, OBJ);
         });
     }
 
@@ -1769,14 +1711,15 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<StreamReader>(c, &mut r, OBJ);
         });
     }
 
     // --- cStreamMan_SetRate. -------------------------------------------------------------------
     // Leaf (no calls; boundary_mapped with kernel map and no skip). Branches: none; rate clamped
     // at 0x8000 vs kept (whole signed 64-bit compare, including non-zero high words), low-word
-    // float conversion for edge rates, PS2 mul/div result bits, and the store-before-clock-read
-    // order exercised by aliasing man+0xd8 with the clock tick word.
+    // float conversion for edge rates, PS2 mul/div result bits. Not covered: a clock that shares
+    // the reader's memory.
 
     pair_void!(
         old_set_rate,
@@ -1794,12 +1737,6 @@ mod tests {
             72,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY);
-                let aliases = seed % 6 == 5;
-                let man = if aliases {
-                    CLOCK.wrapping_add(CLOCK_PERIOD).wrapping_sub(RATE)
-                } else {
-                    OBJ
-                };
                 fill(c, &mut r, OBJ, 0x100 / 4);
                 fill(c, &mut r, CLOCK - 0x40, 0x100 / 4);
                 put32(c, GAME_GP + GP_CLOCK, CLOCK);
@@ -1828,8 +1765,9 @@ mod tests {
                     10 => 0xffff_ffff_8000_0000,
                     _ => full64(&mut r),
                 };
-                c.g[A0][0] = high_bits(&mut r, seed) | man as u64;
+                c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = rate;
+                maybe_stale::<StreamReader>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -1852,111 +1790,129 @@ mod tests {
         a_c_stream_man_update
     );
 
+    fn update_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, 0x003a_7098);
+        let scenario = seed % 11;
+        fill(c, &mut r, OBJ, 0x100 / 4);
+        let this_full = high_bits(&mut r, seed) | OBJ as u64;
+        c.g[A0][0] = this_full;
+        c.g[A1][0] = full64(&mut r);
+        c.g[A2][0] = full64(&mut r);
+        c.g[A3][0] = full64(&mut r);
+        put32(c, OBJ + CACHE, 0xdead_0000u32 | ((seed as u32) & 0xff));
+        put32(c, OBJ + FILE, 0x9000_0010u32 | ((seed as u32) & 0xff0));
+        put32(
+            c,
+            OBJ + DECOMP_BUF,
+            0x8000_0040u32 | ((seed as u32) & 0xff0),
+        );
+        put32(c, OBJ + ACTIVE, if scenario == 0 { 0 } else { 1 });
+        put32(c, OBJ + HULL, 0x8000_0001u32 | ((seed as u32) & 0xfe));
+        put32(c, OBJ + RETRY, 0);
+        put32(c, OBJ + LEFT, r.next_u32());
+        put32(c, OBJ + CURSOR, r.next_u32());
+        put32(c, OBJ + REMAINING, r.next_u32());
+        put32(c, OBJ + INTERVAL, (2.0f32).to_bits());
+        put32(c, OBJ + WAIT, (1.0f32).to_bits());
+        put32(c, OBJ + LAST_TICK, 0);
+        put32(c, OBJ + THROTTLED, 0);
+        put32(c, GAME_GP + GP_CLOCK, CLOCK);
+        put32(c, CLOCK + CLOCK_TICKS, 10);
+        put32(c, CLOCK + CLOCK_PERIOD, 50);
+        put32(c, CHUNK1 + 4, 8);
+        put32(c, CHUNK2 + 4, 0x28);
+        let chunk1 = 0xdead_beef_0000_0000u64 | CHUNK1 as u64;
+        let chunk2 = 0xffff_ffff_0000_0000u64 | CHUNK2 as u64;
+        match scenario {
+            0 => {}
+            1 => {
+                script_reset(c, SCR_GET_CHUNK, &[0]);
+                script_reset(c, SCR_IDLE, &[0]);
+            }
+            2 => {
+                put32(c, OBJ + RETRY, 1);
+                script_reset(c, SCR_PARSE_UPDATE, &[0]);
+            }
+            3 => {
+                put32(c, OBJ + RETRY, 1);
+                script_reset(c, SCR_PARSE_UPDATE, &[1u64 << 32]);
+                script_reset(c, SCR_GET_CHUNK, &[0]);
+                script_reset(c, SCR_IDLE, &[0]);
+            }
+            4 => {
+                put32(c, OBJ + THROTTLED, 1);
+                put32(c, OBJ + LAST_TICK, 10);
+                put32(c, CLOCK + CLOCK_TICKS, 10);
+                put32(c, OBJ + WAIT, (2.0f32).to_bits());
+            }
+            5 => {
+                put32(c, OBJ + THROTTLED, 1);
+                put32(c, OBJ + LAST_TICK, 10);
+                put32(c, CLOCK + CLOCK_TICKS, 8);
+                put32(c, OBJ + WAIT, (0.5f32).to_bits());
+            }
+            6 => {
+                put32(c, OBJ + THROTTLED, 1);
+                put32(c, OBJ + LAST_TICK, 10);
+                put32(c, CLOCK + CLOCK_TICKS, 12);
+                put32(c, OBJ + WAIT, (0.5f32).to_bits());
+                script_reset(c, SCR_GET_CHUNK, &[chunk1]);
+                script_reset(c, SCR_DECOMP, &[0x1234_5678_0000_0040]);
+                script_reset(c, SCR_PARSE_UPDATE, &[1]);
+                script_reset(c, SCR_IDLE, &[1u64 << 40]);
+            }
+            7 => {
+                script_reset(c, SCR_GET_CHUNK, &[chunk1, chunk2, 0]);
+                script_reset(
+                    c,
+                    SCR_DECOMP,
+                    &[0x1111_0000_0000_0010, 0x2222_0000_0000_0020],
+                );
+                script_reset(c, SCR_PARSE_UPDATE, &[1, 1]);
+                script_reset(c, SCR_IDLE, &[0]);
+            }
+            8 => {
+                script_reset(c, SCR_GET_CHUNK, &[chunk1]);
+                script_reset(c, SCR_DECOMP, &[0x5555_0000_0000_0008]);
+                script_reset(c, SCR_PARSE_UPDATE, &[0]);
+            }
+            9 => {
+                script_reset(c, SCR_GET_CHUNK, &[chunk1, 0]);
+                script_reset(c, SCR_DECOMP, &[0x6666_0000_0000_0004]);
+                script_reset(c, SCR_PARSE_UPDATE, &[1u64 << 32]);
+                script_reset(c, SCR_IDLE, &[0]);
+            }
+            _ => {
+                put32(c, OBJ + THROTTLED, 1);
+                put32(c, OBJ + LAST_TICK, 10);
+                put32(c, CLOCK + CLOCK_TICKS, 12);
+                put32(c, OBJ + WAIT, (0.5f32).to_bits());
+                script_reset(c, SCR_GET_CHUNK, &[0]);
+                script_reset(c, SCR_IDLE, &[0]);
+            }
+        }
+        maybe_stale::<StreamReader>(c, &mut r, OBJ);
+    }
+
     #[test]
     fn c_stream_man_update_boundary() {
-        const ENTRY: u32 = 0x003a_7098;
-        fakes::boundary(old_update, new_update, 110, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY);
-            let scenario = seed % 11;
-            fill(c, &mut r, OBJ, 0x100 / 4);
-            let this_full = high_bits(&mut r, seed) | OBJ as u64;
-            c.g[A0][0] = this_full;
-            c.g[A1][0] = full64(&mut r);
-            c.g[A2][0] = full64(&mut r);
-            c.g[A3][0] = full64(&mut r);
-            put32(c, OBJ + CACHE, 0xdead_0000u32 | ((seed as u32) & 0xff));
-            put32(c, OBJ + FILE, 0x9000_0010u32 | ((seed as u32) & 0xff0));
-            put32(
-                c,
-                OBJ + DECOMP_BUF,
-                0x8000_0040u32 | ((seed as u32) & 0xff0),
-            );
-            put32(c, OBJ + ACTIVE, if scenario == 0 { 0 } else { 1 });
-            put32(c, OBJ + HULL, 0x8000_0001u32 | ((seed as u32) & 0xfe));
-            put32(c, OBJ + RETRY, 0);
-            put32(c, OBJ + LEFT, r.next_u32());
-            put32(c, OBJ + CURSOR, r.next_u32());
-            put32(c, OBJ + REMAINING, r.next_u32());
-            put32(c, OBJ + INTERVAL, (2.0f32).to_bits());
-            put32(c, OBJ + WAIT, (1.0f32).to_bits());
-            put32(c, OBJ + LAST_TICK, 0);
-            put32(c, OBJ + THROTTLED, 0);
-            put32(c, GAME_GP + GP_CLOCK, CLOCK);
-            put32(c, CLOCK + CLOCK_TICKS, 10);
-            put32(c, CLOCK + CLOCK_PERIOD, 50);
-            put32(c, CHUNK1 + 4, 8);
-            put32(c, CHUNK2 + 4, 0x28);
-            let chunk1 = 0xdead_beef_0000_0000u64 | CHUNK1 as u64;
-            let chunk2 = 0xffff_ffff_0000_0000u64 | CHUNK2 as u64;
-            match scenario {
-                0 => {}
-                1 => {
-                    script_reset(c, SCR_GET_CHUNK, &[0]);
-                    script_reset(c, SCR_IDLE, &[0]);
-                }
-                2 => {
-                    put32(c, OBJ + RETRY, 1);
-                    script_reset(c, SCR_PARSE_UPDATE, &[0]);
-                }
-                3 => {
-                    put32(c, OBJ + RETRY, 1);
-                    script_reset(c, SCR_PARSE_UPDATE, &[1u64 << 32]);
-                    script_reset(c, SCR_GET_CHUNK, &[0]);
-                    script_reset(c, SCR_IDLE, &[0]);
-                }
-                4 => {
-                    put32(c, OBJ + THROTTLED, 1);
-                    put32(c, OBJ + LAST_TICK, 10);
-                    put32(c, CLOCK + CLOCK_TICKS, 10);
-                    put32(c, OBJ + WAIT, (2.0f32).to_bits());
-                }
-                5 => {
-                    put32(c, OBJ + THROTTLED, 1);
-                    put32(c, OBJ + LAST_TICK, 10);
-                    put32(c, CLOCK + CLOCK_TICKS, 8);
-                    put32(c, OBJ + WAIT, (0.5f32).to_bits());
-                }
-                6 => {
-                    put32(c, OBJ + THROTTLED, 1);
-                    put32(c, OBJ + LAST_TICK, 10);
-                    put32(c, CLOCK + CLOCK_TICKS, 12);
-                    put32(c, OBJ + WAIT, (0.5f32).to_bits());
-                    script_reset(c, SCR_GET_CHUNK, &[chunk1]);
-                    script_reset(c, SCR_DECOMP, &[0x1234_5678_0000_0040]);
-                    script_reset(c, SCR_PARSE_UPDATE, &[1]);
-                    script_reset(c, SCR_IDLE, &[1u64 << 40]);
-                }
-                7 => {
-                    script_reset(c, SCR_GET_CHUNK, &[chunk1, chunk2, 0]);
-                    script_reset(
-                        c,
-                        SCR_DECOMP,
-                        &[0x1111_0000_0000_0010, 0x2222_0000_0000_0020],
-                    );
-                    script_reset(c, SCR_PARSE_UPDATE, &[1, 1]);
-                    script_reset(c, SCR_IDLE, &[0]);
-                }
-                8 => {
-                    script_reset(c, SCR_GET_CHUNK, &[chunk1]);
-                    script_reset(c, SCR_DECOMP, &[0x5555_0000_0000_0008]);
-                    script_reset(c, SCR_PARSE_UPDATE, &[0]);
-                }
-                9 => {
-                    script_reset(c, SCR_GET_CHUNK, &[chunk1, 0]);
-                    script_reset(c, SCR_DECOMP, &[0x6666_0000_0000_0004]);
-                    script_reset(c, SCR_PARSE_UPDATE, &[1u64 << 32]);
-                    script_reset(c, SCR_IDLE, &[0]);
-                }
-                _ => {
-                    put32(c, OBJ + THROTTLED, 1);
-                    put32(c, OBJ + LAST_TICK, 10);
-                    put32(c, CLOCK + CLOCK_TICKS, 12);
-                    put32(c, OBJ + WAIT, (0.5f32).to_bits());
-                    script_reset(c, SCR_GET_CHUNK, &[0]);
-                    script_reset(c, SCR_IDLE, &[0]);
-                }
-            }
-        });
+        fakes::boundary(old_update, new_update, 110, &update_fixture);
+    }
+
+    /// The wait of the next round is the interval from before the event at the loop's head.
+    #[test]
+    fn an_event_between_two_chunks_does_not_change_the_wait() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            // Two chunks.
+            update_fixture(c, 7 + 11 * seed);
+            write_at_event(c, UPDATE_CHUNK_HEAD, INTERVAL, 5.0f32.to_bits());
+        };
+        fakes::boundary(old_update, new_update, 8, &setup);
+        let mut c = crate::difftest::fresh();
+        setup(&mut c, 0);
+        new_update(&mut c);
+        let r = reader_mut(&mut c, OBJ);
+        assert_eq!((r.wait, r.interval), (2.0, 5.0));
     }
 
     // --- cStreamMan_Decompress. ----------------------------------------------------------------
@@ -2007,158 +1963,174 @@ mod tests {
         [id, s[0], s[1], s[2], k[0], k[1], k[2], k[3]]
     }
 
+    fn parse_fixture(c: &mut Cpu, seed: u32) {
+        let mut r = prepare(c, seed, PARSE_ENTRY);
+        let scenario = seed % 16;
+        let variant = (seed / 16) % 4;
+        fill(c, &mut r, OBJ, 0x100 / 4);
+        put32(c, OBJ + CACHE, 0xdead_0000);
+        put32(c, OBJ + HULL, 0x8000_0001);
+        put32(c, OBJ + ID, 0x8000_0077);
+        put32(c, OBJ + KEY, 0xfedc_ba98);
+        let block_ptrs = [
+            0xdead_beef_0000_0000u64 | DEST_BUF as u64,
+            1u64 << 32,
+            0xffff_ffff_0000_0000u64 | DEST_BUF as u64,
+            0x10u64,
+        ];
+        let block = block_ptrs[variant as usize];
+        let mut bytes: Vec<u8> = Vec::new();
+        let mut alloc_script: Vec<u64> = Vec::new();
+        let mut partial: u32 = 0;
+        let mut partial_prefix: Vec<u8> = Vec::new();
+        let mut retry: u32 = 0;
+        let mut size_field: u32 = 0;
+        let mut remaining: u32 = 1;
+        let mut empty_resolve: u32 = 0;
+        let mut copying: u32 = 0;
+        let mut dest: u32 = DEST_BUF;
+        let mut allocation: u32 = 0;
+        let mut count_word: Option<u32> = None;
+        match scenario {
+            0 => {
+                let h = make_header(1, 4, 0x9123_4567);
+                bytes.extend_from_slice(&h);
+                bytes.extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+                alloc_script.push(block);
+            }
+            1 => {
+                let h = make_header(2, 0, 0x1122_3344);
+                bytes.extend_from_slice(&h);
+                bytes.extend_from_slice(&[1, 2, 3, 4]);
+                alloc_script.push(0);
+            }
+            2 => {
+                let h = make_header(3, 4, 0x2233_4455);
+                bytes.extend_from_slice(&h);
+                bytes.extend_from_slice(&[5, 6, 7, 8]);
+                alloc_script.push(0);
+            }
+            3 => {
+                let h = make_header(4, 8, 0x3344_5566);
+                bytes.extend_from_slice(&h);
+                bytes.extend_from_slice(&[9, 10, 11, 12]);
+                alloc_script.push(0);
+                empty_resolve = 1;
+            }
+            4 => {
+                let h = make_header(5, 4, 0x4455_6677);
+                partial = 3;
+                partial_prefix.extend_from_slice(&h[0..3]);
+                bytes.extend_from_slice(&h[3..8]);
+                bytes.extend_from_slice(&[0x21, 0x22, 0x23, 0x24]);
+                alloc_script.push(block);
+            }
+            5 => {
+                let h = make_header(6, 8, 0xd566_7788);
+                partial = 7;
+                partial_prefix.extend_from_slice(&h[0..7]);
+                bytes.extend_from_slice(&h[7..8]);
+                bytes.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+                alloc_script.push(block);
+            }
+            6 => {
+                let h = make_header(7, 0, 0x6677_8899);
+                partial = 8;
+                partial_prefix.extend_from_slice(&h[0..8]);
+                bytes.extend_from_slice(&[0xaa; 8]);
+                alloc_script.push(0);
+            }
+            7 => {
+                retry = 1;
+                size_field = 8;
+                alloc_script.push(u64::MAX);
+            }
+            8 => {
+                retry = 1;
+                size_field = 8;
+                alloc_script.push(0);
+            }
+            9 => {
+                retry = 1;
+                size_field = 8;
+                alloc_script.push(block);
+            }
+            10 => {
+                retry = 1;
+                size_field = 4;
+                bytes.extend_from_slice(&[0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38]);
+                alloc_script.push(block);
+            }
+            11 => {
+                size_field = 8;
+                remaining = 2;
+                copying = (variant & 1) as u32;
+                dest = DEST_BUF;
+                allocation = 0x1111_1111;
+                bytes.extend_from_slice(&[0x41, 0x42, 0x43, 0x44]);
+            }
+            12 => {
+                let count = 3 + variant;
+                bytes.extend((0..count).map(|i| 0x50 + i as u8));
+                count_word = Some(count);
+            }
+            13 => {
+                count_word = Some(0xffff_ffff);
+            }
+            14 => {
+                let h = make_header(8, 4, 0x7788_99aa);
+                bytes.extend_from_slice(&h);
+                bytes.extend_from_slice(&[0x61, 0x62, 0x63, 0x64]);
+                alloc_script.push(u64::MAX);
+            }
+            _ => {
+                let h = make_header(9, 4, 0x8899_aabb);
+                bytes.extend_from_slice(&h);
+                bytes.extend_from_slice(&[0x71, 0x72, 0x73, 0x74]);
+                alloc_script.push(0);
+                empty_resolve = 1;
+            }
+        }
+        for (i, &b) in bytes.iter().enumerate() {
+            c.bus.write8(STREAM + i as u32, b);
+        }
+        for (i, &b) in partial_prefix.iter().enumerate() {
+            c.bus.write8(OBJ + PARTIAL_BUF + i as u32, b);
+        }
+        put32(c, OBJ + PARTIAL, partial);
+        put32(c, OBJ + RETRY, retry);
+        put32(c, OBJ + SIZE, size_field);
+        put32(c, OBJ + REMAINING, remaining);
+        put32(c, OBJ + EMPTY_RESOLVE, empty_resolve);
+        put32(c, OBJ + COPYING, copying);
+        put32(c, OBJ + DEST, dest);
+        put32(c, OBJ + ALLOCATION, allocation);
+        put32(c, OBJ + LEFT, count_word.unwrap_or(bytes.len() as u32));
+        put32(c, OBJ + CURSOR, STREAM);
+        script_reset(c, SCR_ALLOC, &alloc_script);
+        c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
+        c.g[A1][0] = high_bits(&mut r, seed / 2) | (OBJ + LEFT) as u64;
+        c.g[A2][0] = high_bits(&mut r, seed / 3) | (OBJ + CURSOR) as u64;
+        maybe_stale::<StreamReader>(c, &mut r, OBJ);
+    }
+
     #[test]
     fn cstreamman_parse_chunks_boundary() {
-        const ENTRY: u32 = PARSE_ENTRY;
-        fakes::boundary(old_parse_chunks, new_parse_chunks, 64, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY);
-            let scenario = seed % 16;
-            let variant = (seed / 16) % 4;
-            fill(c, &mut r, OBJ, 0x100 / 4);
-            put32(c, OBJ + CACHE, 0xdead_0000);
-            put32(c, OBJ + HULL, 0x8000_0001);
-            put32(c, OBJ + ID, 0x8000_0077);
-            put32(c, OBJ + KEY, 0xfedc_ba98);
-            let block_ptrs = [
-                0xdead_beef_0000_0000u64 | DEST_BUF as u64,
-                1u64 << 32,
-                0xffff_ffff_0000_0000u64 | DEST_BUF as u64,
-                0x10u64,
-            ];
-            let block = block_ptrs[variant as usize];
-            let mut bytes: Vec<u8> = Vec::new();
-            let mut alloc_script: Vec<u64> = Vec::new();
-            let mut partial: u32 = 0;
-            let mut partial_prefix: Vec<u8> = Vec::new();
-            let mut retry: u32 = 0;
-            let mut size_field: u32 = 0;
-            let mut remaining: u32 = 1;
-            let mut empty_resolve: u32 = 0;
-            let mut copying: u32 = 0;
-            let mut dest: u32 = DEST_BUF;
-            let mut allocation: u32 = 0;
-            let mut count_word: Option<u32> = None;
-            match scenario {
-                0 => {
-                    let h = make_header(1, 4, 0x9123_4567);
-                    bytes.extend_from_slice(&h);
-                    bytes.extend_from_slice(&[0x11, 0x22, 0x33, 0x44]);
-                    alloc_script.push(block);
-                }
-                1 => {
-                    let h = make_header(2, 0, 0x1122_3344);
-                    bytes.extend_from_slice(&h);
-                    bytes.extend_from_slice(&[1, 2, 3, 4]);
-                    alloc_script.push(0);
-                }
-                2 => {
-                    let h = make_header(3, 4, 0x2233_4455);
-                    bytes.extend_from_slice(&h);
-                    bytes.extend_from_slice(&[5, 6, 7, 8]);
-                    alloc_script.push(0);
-                }
-                3 => {
-                    let h = make_header(4, 8, 0x3344_5566);
-                    bytes.extend_from_slice(&h);
-                    bytes.extend_from_slice(&[9, 10, 11, 12]);
-                    alloc_script.push(0);
-                    empty_resolve = 1;
-                }
-                4 => {
-                    let h = make_header(5, 4, 0x4455_6677);
-                    partial = 3;
-                    partial_prefix.extend_from_slice(&h[0..3]);
-                    bytes.extend_from_slice(&h[3..8]);
-                    bytes.extend_from_slice(&[0x21, 0x22, 0x23, 0x24]);
-                    alloc_script.push(block);
-                }
-                5 => {
-                    let h = make_header(6, 8, 0xd566_7788);
-                    partial = 7;
-                    partial_prefix.extend_from_slice(&h[0..7]);
-                    bytes.extend_from_slice(&h[7..8]);
-                    bytes.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
-                    alloc_script.push(block);
-                }
-                6 => {
-                    let h = make_header(7, 0, 0x6677_8899);
-                    partial = 8;
-                    partial_prefix.extend_from_slice(&h[0..8]);
-                    bytes.extend_from_slice(&[0xaa; 8]);
-                    alloc_script.push(0);
-                }
-                7 => {
-                    retry = 1;
-                    size_field = 8;
-                    alloc_script.push(u64::MAX);
-                }
-                8 => {
-                    retry = 1;
-                    size_field = 8;
-                    alloc_script.push(0);
-                }
-                9 => {
-                    retry = 1;
-                    size_field = 8;
-                    alloc_script.push(block);
-                }
-                10 => {
-                    retry = 1;
-                    size_field = 4;
-                    bytes.extend_from_slice(&[0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38]);
-                    alloc_script.push(block);
-                }
-                11 => {
-                    size_field = 8;
-                    remaining = 2;
-                    copying = (variant & 1) as u32;
-                    dest = DEST_BUF;
-                    allocation = 0x1111_1111;
-                    bytes.extend_from_slice(&[0x41, 0x42, 0x43, 0x44]);
-                }
-                12 => {
-                    let count = 3 + variant;
-                    bytes.extend((0..count).map(|i| 0x50 + i as u8));
-                    count_word = Some(count);
-                }
-                13 => {
-                    count_word = Some(0xffff_ffff);
-                }
-                14 => {
-                    let h = make_header(8, 4, 0x7788_99aa);
-                    bytes.extend_from_slice(&h);
-                    bytes.extend_from_slice(&[0x61, 0x62, 0x63, 0x64]);
-                    alloc_script.push(u64::MAX);
-                }
-                _ => {
-                    let h = make_header(9, 4, 0x8899_aabb);
-                    bytes.extend_from_slice(&h);
-                    bytes.extend_from_slice(&[0x71, 0x72, 0x73, 0x74]);
-                    alloc_script.push(0);
-                    empty_resolve = 1;
-                }
-            }
-            for (i, &b) in bytes.iter().enumerate() {
-                c.bus.write8(STREAM + i as u32, b);
-            }
-            for (i, &b) in partial_prefix.iter().enumerate() {
-                c.bus.write8(OBJ + PARTIAL_BUF + i as u32, b);
-            }
-            put32(c, OBJ + PARTIAL, partial);
-            put32(c, OBJ + RETRY, retry);
-            put32(c, OBJ + SIZE, size_field);
-            put32(c, OBJ + REMAINING, remaining);
-            put32(c, OBJ + EMPTY_RESOLVE, empty_resolve);
-            put32(c, OBJ + COPYING, copying);
-            put32(c, OBJ + DEST, dest);
-            put32(c, OBJ + ALLOCATION, allocation);
-            put32(c, COUNT_VAR, count_word.unwrap_or(bytes.len() as u32));
-            put32(c, DATA_VAR, STREAM);
-            script_reset(c, SCR_ALLOC, &alloc_script);
-            c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
-            c.g[A1][0] = high_bits(&mut r, seed / 2) | COUNT_VAR as u64;
-            c.g[A2][0] = high_bits(&mut r, seed / 3) | DATA_VAR as u64;
-        });
+        fakes::boundary(old_parse_chunks, new_parse_chunks, 64, &parse_fixture);
+    }
+
+    /// Only a split header clears the length of its first part.
+    #[test]
+    fn a_whole_header_leaves_the_partial_length() {
+        let setup = |c: &mut Cpu, seed: u32| {
+            parse_fixture(c, 16 * seed);
+            write_at_event(c, PARSE_WHOLE_HEAD, PARTIAL, 3);
+        };
+        fakes::boundary(old_parse_chunks, new_parse_chunks, 4, &setup);
+        let mut c = crate::difftest::fresh();
+        setup(&mut c, 0);
+        new_parse_chunks(&mut c);
+        assert_eq!(reader_mut(&mut c, OBJ).partial_len, 3);
     }
 
     // --- cStreamMan_ctor. ----------------------------------------------------------------------
@@ -2196,6 +2168,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<StreamReader>(c, &mut r, OBJ);
         });
     }
 
@@ -2230,6 +2203,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<StreamReader>(c, &mut r, OBJ);
         });
     }
 }

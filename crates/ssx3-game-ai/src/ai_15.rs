@@ -1407,6 +1407,23 @@ mod tests {
     }
 
     fn ai_create_players_checked() {
+        // The reference caller writes the new player by address after the
+        // installed constructor has adopted it. Publish the fields first.
+        fn publish(c: &mut Cpu) {
+            let raw = c.bus.read32(OC428_CTRL) == OC428_MAGIC && c.g[RA][0] == 0x0012_99d4;
+            fall_back(c, prev_cell(publish), ssx3_ee::s00::f_00125c70__generated);
+            if raw && c.pc == 0x0012_99d4 && c.g[V0][0] != 0 {
+                let player = c.g[V0][0] as u32;
+                c.release_object(player + OWN_FIELDS);
+                let rider = c.bus.read32(player + 0x18);
+                c.release_object(rider);
+            }
+        }
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s00::OVERRIDE_00125C70),
+            publish,
+            prev_cell(publish),
+        );
         oc428_install_fakes();
         fakes::boundary_unwinding(
             ssx3_ee::s00::f_001298e0__generated,

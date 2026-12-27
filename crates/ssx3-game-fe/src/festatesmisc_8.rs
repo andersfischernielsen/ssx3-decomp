@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_sys::printf::{Arg, sprintf_bytes, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -2580,7 +2581,10 @@ fn credits_draw(c: &mut Cpu, this: u64, widget: u64) -> R<()> {
     if font == 0 {
         return Ok(());
     }
-    let line_height = FpuF32::from_i32(c.lw(at(font, 0x14)) as i32) * rd_float(c, at(font, 0x34));
+    let (max_height, base_y) = read_font(c, font as u32, |f| {
+        (f.max_char_height, FpuF32(f.base_scale[1].to_bits()))
+    });
+    let line_height = FpuF32::from_i32(max_height) * base_y;
     let widget = rd(c, this, CREDITS_SCROLL);
     let white = [FpuF32::ONE; 4];
     let colour = rd_floats::<4>(c, at(widget, 0x1c));
@@ -2649,10 +2653,14 @@ fn credits_draw(c: &mut Cpu, this: u64, widget: u64) -> R<()> {
                 } else {
                     let mut scale = [size[0], size[1]];
                     if first_char == 0x5e {
-                        wr_floats(c, at(font, 0x40), &white);
+                        with_font(c, font as u32, |f| {
+                            f.color = white.map(|v| f32::from_bits(v.0))
+                        });
                         text = addi(text, 2);
                     } else {
-                        wr_floats(c, at(font, 0x40), &colour);
+                        with_font(c, font as u32, |f| {
+                            f.color = colour.map(|v| f32::from_bits(v.0))
+                        });
                         scale = [scale[0] - shrink, scale[1] - shrink];
                     }
                     let measured = text_layout::font_measure_text_w(
@@ -2664,16 +2672,17 @@ fn credits_draw(c: &mut Cpu, this: u64, widget: u64) -> R<()> {
                         scale[1],
                     );
                     at_line[0] = (screen_width - measured.x1) * half;
-                    let wide = rd_float(c, at(font, 0x30)) * scale[0];
-                    wr_float(c, at(font, 0x38), wide);
-                    let tall = rd_float(c, at(font, 0x34)) * scale[1];
-                    wr_float(c, at(font, 0x3c), tall);
+                    with_font(c, font as u32, |f| {
+                        let wide = FpuF32(f.base_scale[0].to_bits()) * scale[0];
+                        f.scale[0] = f32::from_bits(wide.0);
+                        let tall = FpuF32(f.base_scale[1].to_bits()) * scale[1];
+                        f.scale[1] = f32::from_bits(tall.0);
+                    });
                     c.f[12] = at_line[0].0;
                     c.f[13] = at_line[1].0;
                     call(c, CREDITS_DRAW_TEXT, &[font, text])?;
                     // The font's scale pair goes back to its base scale.
-                    let base = rd_floats::<2>(c, at(font, 0x30));
-                    wr_floats(c, at(font, 0x38), &base);
+                    with_font(c, font as u32, |f| f.scale = f.base_scale);
                 }
             }
             y = y + rows_float;

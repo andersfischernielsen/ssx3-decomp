@@ -19,6 +19,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A2, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_render::text_draw::{measure_bytes_value, measure_text_value};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -1012,10 +1013,13 @@ pub fn keyboard_popup_apply_font_scale(c: &mut Cpu, object: u64) -> Flow {
     // The scale is copied before the font is looked up.
     let scale = load64(c, at(object, 0x50));
     let font = call(c, UI_TEXT_GET_FONT, &[object])?;
-    let x = float_at(c, at(font, 0x30)) * FpuF32(scale as u32);
-    let y = float_at(c, at(font, 0x34)) * FpuF32((scale >> 32) as u32);
-    c.sw(at(font, 0x38), x.0 as u64);
-    c.sw(at(font, 0x3c), y.0 as u64);
+    let (sx_, sy_) = (FpuF32(scale as u32), FpuF32((scale >> 32) as u32));
+    with_font(c, font as u32, |f| {
+        f.scale = [
+            (FpuF32::from_f32(f.base_scale[0]) * sx_).to_f32(),
+            (FpuF32::from_f32(f.base_scale[1]) * sy_).to_f32(),
+        ];
+    });
     Ok(())
 }
 
@@ -1060,7 +1064,9 @@ enum Text<'a> {
 /// fixed-advance switch.
 fn measure_string(c: &mut Cpu, object: u64, text: Text, flag: bool) -> Result<FpuF32, Unwound> {
     let font = call(c, UI_TEXT_GET_FONT, &[object])?;
-    let scale = [float_at(c, at(font, 0x38)), float_at(c, at(font, 0x3c))];
+    let scale = read_font(c, font as u32, |f| {
+        [FpuF32::from_f32(f.scale[0]), FpuF32::from_f32(f.scale[1])]
+    });
     c.f[12] = scale[0].0;
     c.f[13] = scale[1].0;
     let font = font as u32;
@@ -3925,6 +3931,35 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3602_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if entry == 0x001c_d0d8 {
+            difftest::put_c_str(c, 0x0045_d550, "keyboard_");
+            c.bus.write8(GLYPHS + 1, NO_KEY as u8); // No widget, only the prefix.
+            difftest::put_c_str(c, 0x004a_1cc8, "Q%d");
+            difftest::put_c_str(c, NAME_PREFIX_SHIFTED, "cursor_");
+            // A suffix branch, a numbered key, or a single glyph.
+            for key in 0..KEY_COUNT {
+                let target = match key {
+                    27 => 0x001c_d15c,
+                    42 => 0x001c_d174,
+                    56 => 0x001c_d18c,
+                    70 => 0x001c_d1a4,
+                    76 => 0x001c_d1bc,
+                    83 => 0x001c_d1d4,
+                    28 => 0x001c_d1ec,
+                    55 => 0x001c_d204,
+                    69 => 0x001c_d21c,
+                    79 => 0x001c_d234,
+                    75 => 0x001c_d24c,
+                    0 => 0x001c_d264,
+                    4..=13 => 0x001c_d27c,
+                    _ => 0x001c_d2a4,
+                };
+                c.bus.write32(0x0046_65b0 + 4 * key, target);
+                if let Some(suffix) = key_suffix(key) {
+                    difftest::put_c_str(c, suffix as u32, &format!("K{key}"));
+                }
+            }
+        }
         install_fakes();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

@@ -87,8 +87,8 @@ pub struct Hooks {
     /// Route interrupt `cause` (a DMAC channel when `dmac`) to the native handler registered
     /// for `entry`, called with `arg`; the handler's id (`AddIntcHandler`/`AddDmacHandler`).
     pub add_handler: fn(&mut Cpu, bool, u32, u32, u32) -> i32,
-    /// Remove handler `id` (`RemoveIntcHandler`/`RemoveDmacHandler`).
-    pub remove_handler: fn(&mut Cpu, bool, i32),
+    /// Remove handler `id`. Return the number left on its cause or channel, or -1 for an unknown id.
+    pub remove_handler: fn(&mut Cpu, bool, i32) -> i32,
     /// Mask (`false`) or unmask interrupt `cause` (a DMAC channel when `dmac`); true when that
     /// changed it (`EnableIntc`/`DisableIntc`/`EnableDmac`/`DisableDmac`).
     pub irq_enable: fn(&mut Cpu, bool, u32, bool) -> bool,
@@ -147,7 +147,9 @@ fn no_kick(_: &mut Cpu, _: bool) {}
 fn no_add_handler(_: &mut Cpu, _: bool, _: u32, _: u32, _: u32) -> i32 {
     panic!("add_handler without a platform");
 }
-fn no_remove_handler(_: &mut Cpu, _: bool, _: i32) {}
+fn no_remove_handler(_: &mut Cpu, _: bool, _: i32) -> i32 {
+    -1
+}
 fn no_irq_enable(_: &mut Cpu, _: bool, _: u32, _: bool) -> bool {
     false
 }

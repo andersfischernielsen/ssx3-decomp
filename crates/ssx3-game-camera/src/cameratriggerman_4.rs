@@ -31,14 +31,11 @@
 //! trigger stacks, the trigger list (`CameraTriggerMan_Destroy`), both active lists and the chase
 //! controller switches are reset through register-level calls by address.
 //!
-//! `CameraTriggerMan_UpdateTriggers` (0x16cf48) is typed (n43; a candidate, not installed: see
-//! `CANDIDATES`): the volume's slot-6 `boundBox` virtual has two possible targets, the sphere and
-//! box getters, so it dispatches to `cameratriggerfactory::camera_trigger_get_bounds_value` and
-//! any other target halts with a message; the key comes from
-//! `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value` as a Rust value, lent to
-//! `SpatialHash_Insert` / `SpatialHash_Remove` (still called by address) in a one-call
-//! `with_stack` buffer; the empty-node check and the free stay in Rust over guest RAM. Not
-//! reproduced: event delivery on the loop's back edge and the stale argument registers.
+//! `CameraTriggerMan_UpdateTriggers` (0x16cf48): the volume's slot-6 `boundBox` virtual has two
+//! possible targets, the sphere and box getters, so it dispatches to
+//! `cameratriggerfactory::camera_trigger_get_bounds_value` and any other target halts with a
+//! message. Not reproduced: event delivery on the loop's back edge and the stale argument
+//! registers.
 //!
 
 use crate::abi::{arg, arg64, ret};
@@ -50,7 +47,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
-use ssx3_game_intersect::aifwddiff::{Key, spatial_key_from_aabb_value};
+use ssx3_game_intersect::nash::{self, List};
 
 type R<T> = Result<T, Unwound>;
 
@@ -118,11 +115,6 @@ const STACK_LAST_ENTER_PLAYED: u32 = 0x4;
 
 // --- CameraTriggerMan_UpdateTriggers: guest data. ---------------------------------------------
 
-/// `SpatialHash_Insert(root, kind, item, key)`, `SpatialHash_Remove(node, kind, item, key,
-/// root)` and `__builtin_delete(ptr)`, still register-level.
-const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
-const SPATIAL_HASH_REMOVE: u32 = 0x0032_84b8;
-const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// The two `boundBox` virtuals (slot 6) a trigger volume can have, and the value core of both.
 const SPHERE_GET_BOUNDS: u32 = 0x0017_21c0;
 const BOX_GET_BOUNDS: u32 = 0x0017_2840;
@@ -130,12 +122,6 @@ const BOX_GET_BOUNDS: u32 = 0x0017_2840;
 /// +0x20.
 const GP_APP: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-/// The hash's update counter, bumped by a removal.
-const HASH_UPDATES: u32 = 0xa0;
-/// The eight roots are 0x14-byte records, picked by the signs of the key (x: four records, y:
-/// two, z: one); the node pointer is at +0x10.
-const ROOT_STRIDE: u32 = 0x14;
-const ROOT_NODE: u32 = 0x10;
 /// The trigger: game-mode mask (+4), volume (+8), space node (+0x14), registered word (+0x20).
 const TRIGGER_GAME_MODE: u32 = 0x4;
 const TRIGGER_VOLUME: u32 = 0x8;
@@ -473,47 +459,13 @@ pub(crate) fn trigger_bounds(c: &mut Cpu, trigger: u32, owner: (u32, &str)) -> R
     Ok((hash, bounds))
 }
 
-/// The key of a bounds box.
-pub(crate) fn bounds_key(c: &mut Cpu, b: [u32; 8]) -> R<Key> {
-    spatial_key_from_aabb_value(c, [b[0], b[1], b[2]], [b[4], b[5], b[6]])
-}
-
-/// The hash root that holds `key`: by the signs of its cell.
-pub(crate) fn hash_root(hash: u32, key: Key) -> u32 {
-    let [sx_, sy_, sz_] = key.signs();
-    hash.wrapping_add(sx_.wrapping_mul(4 * ROOT_STRIDE))
-        .wrapping_add(sy_.wrapping_mul(2 * ROOT_STRIDE))
-        .wrapping_add(sz_.wrapping_mul(ROOT_STRIDE))
-}
-
-/// `key` in a scratch buffer lent to one register-level call (`level`, x, y, z).
-pub(crate) fn with_key<T>(c: &mut Cpu, key: Key, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    with_stack(c, 0x10, |c, buf| {
-        wr32(c, buf, key.level as u32);
-        wr32(c, buf.wrapping_add(4), key.x as u32);
-        wr32(c, buf.wrapping_add(8), key.y as u32);
-        wr32(c, buf.wrapping_add(12), key.z as u32);
-        f(c, buf)
-    })
-}
-
-/// True when the hash node has none of its eight child words (`+0..+0x1c`) and its three list
-/// words (`+0x20..+0x28`) set.
-pub(crate) fn node_is_empty(c: &mut Cpu, node: u32) -> bool {
-    (0..8u32).all(|i| rd32(c, node.wrapping_add(4 * i)) == 0)
-        && (0..3u32).all(|j| rd32(c, node.wrapping_add(0x20 + 4 * j)) == 0)
-}
-
 /// Register a trigger: mark it, key its volume's bounds and `SpatialHash_Insert` its space node.
 fn register_trigger(c: &mut Cpu, trigger: u32) -> R<()> {
     wr32(c, trigger.wrapping_add(TRIGGER_REGISTERED), trigger);
     let item = trigger.wrapping_add(TRIGGER_SPACE_NODE);
     let (hash, bounds) = trigger_bounds(c, trigger, OWNER_UPDATE_TRIGGERS)?;
-    let key = bounds_key(c, bounds)?;
-    let root = hash_root(hash, key);
-    with_key(c, key, |c, buf| {
-        gcall(c, SPATIAL_HASH_INSERT, [root, 2, item, buf]).map(|_| ())
-    })
+    let [x0, y0, z0, _, x1, y1, z1, _] = bounds;
+    nash::insert(c, hash, List::Others, sx(item), [x0, y0, z0], [x1, y1, z1])
 }
 
 /// The owner a bounds halt names: `UpdateTriggers`.
@@ -521,28 +473,13 @@ const OWNER_UPDATE_TRIGGERS: (u32, &str) = (CTM_UPDATE_TRIGGERS, "CameraTriggerM
 /// The owner a bounds halt names: `RemoveAllTriggers`.
 const OWNER_REMOVE_ALL: (u32, &str) = (REMOVE_ALL_TRIGGERS, "CameraTriggerMan_RemoveAllTriggers");
 
-/// Take a trigger's space node out of the game's spatial hash: count the removal, key its
-/// volume's bounds, `SpatialHash_Remove` its space node and free the root's node when it is left
-/// empty (clearing the root's node word). The trigger's own registered word is not touched.
-/// The bounds and key are Rust values; the key is lent to `SpatialHash_Remove` in a one-call
-/// scratch buffer.
+/// Take a trigger's space node out of the game's spatial hash. The trigger's own registered word is
+/// not touched.
 pub(crate) fn remove_from_hash(c: &mut Cpu, trigger: u32, owner: (u32, &str)) -> R<()> {
     let item = trigger.wrapping_add(TRIGGER_SPACE_NODE);
     let (hash, bounds) = trigger_bounds(c, trigger, owner)?;
-    let updates = rd32(c, hash.wrapping_add(HASH_UPDATES)).wrapping_add(1);
-    wr32(c, hash.wrapping_add(HASH_UPDATES), updates);
-    let key = bounds_key(c, bounds)?;
-    let root = hash_root(hash, key);
-    let node = rd32(c, root.wrapping_add(ROOT_NODE));
-    with_key(c, key, |c, buf| {
-        gcall(c, SPATIAL_HASH_REMOVE, [node, 2, item, buf, root]).map(|_| ())
-    })?;
-    let node = rd32(c, root.wrapping_add(ROOT_NODE));
-    if node_is_empty(c, node) {
-        gcall(c, BUILTIN_DELETE, [node])?;
-        wr32(c, root.wrapping_add(ROOT_NODE), 0);
-    }
-    Ok(())
+    let [x0, y0, z0, _, x1, y1, z1, _] = bounds;
+    nash::remove(c, hash, List::Others, sx(item), [x0, y0, z0], [x1, y1, z1])
 }
 
 /// Unregister a trigger: [`remove_from_hash`], then clear the registered word.
@@ -1226,12 +1163,12 @@ mod tests {
         put32(c, gp.wrapping_sub(GP_APP), UT_APP);
         put32(c, UT_APP + APP_GAME, UT_GAME);
         put32(c, UT_GAME + 0x20, UT_HASH);
-        put32(c, UT_HASH + HASH_UPDATES, r.next_u32());
+        put32(c, UT_HASH + 0xa0, r.next_u32());
         for k in 0..8u32 {
             // Root k: bit 2 = x negative (0x50), bit 1 = y (0x28), bit 0 = z (0x14).
             let root = UT_HASH + (k >> 2) * 0x50 + ((k >> 1) & 1) * 0x28 + (k & 1) * 0x14;
             let node = UT_NODES + 0x100 * k;
-            put32(c, root + ROOT_NODE, node);
+            put32(c, root + 0x10, node);
             for w in 0..11u32 {
                 put32(c, node + 4 * w, 0);
             }

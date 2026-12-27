@@ -81,7 +81,7 @@ const SPATIAL_HASH_REMOVE: u32 = 0x0032_84b8;
 /// `SpatialHash_Move(table, type, node, old key, new key, root)`.
 const SPATIAL_HASH_MOVE: u32 = 0x0032_8808;
 /// `SpatialHash_Insert(root, type, node, key)`.
-const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
+pub(crate) const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
 /// `__builtin_delete(ptr)`.
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 
@@ -210,7 +210,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 
 /// `gcall` with whole 64-bit argument registers (the old bodies hand their arguments on as they
 /// got them, upper halves included); the callee's `v0` stays in the register, whole.
-fn gcall_wide(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<()> {
+pub(crate) fn gcall_wide(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<()> {
     for (i, v) in a.into_iter().enumerate() {
         c.g[A0 + i][0] = v;
     }
@@ -448,7 +448,7 @@ impl Key {
     }
 }
 
-fn put_key(c: &mut Cpu, at: u32, k: Key) {
+pub(crate) fn put_key(c: &mut Cpu, at: u32, k: Key) {
     wr32(c, at, k.level as u32);
     wr32(c, at.wrapping_add(KEY_X), k.x as u32);
     wr32(c, at.wrapping_add(KEY_Y), k.y as u32);
@@ -649,7 +649,7 @@ pub fn spatial_key_from_aabb_value(c: &mut Cpu, min: [u32; 3], max: [u32; 3]) ->
 }
 
 /// The root of the spatial hash for the sign bits of a key.
-fn root_address(this: u32, signs: [u32; 3]) -> u32 {
+pub(crate) fn root_address(this: u32, signs: [u32; 3]) -> u32 {
     this.wrapping_add(signs[0].wrapping_mul(ROOT_STRIDE[0]))
         .wrapping_add(signs[1].wrapping_mul(ROOT_STRIDE[1]))
         .wrapping_add(signs[2].wrapping_mul(ROOT_STRIDE[2]))
@@ -658,9 +658,19 @@ fn root_address(this: u32, signs: [u32; 3]) -> u32 {
 /// Remove the object from the root's table (with the key it was put in with), and free the
 /// table when it is left empty. `ty` and `node` are the whole registers the caller got.
 fn remove_from_root(c: &mut Cpu, root: u32, ty: u64, node: u64, key: u32) -> R<()> {
+    remove_from_table(c, root, ty, node, key)?;
+    free_empty_table(c, root)
+}
+
+/// Remove the object from the root's table, which can stay empty.
+pub(crate) fn remove_from_table(c: &mut Cpu, root: u32, ty: u64, node: u64, key: u32) -> R<()> {
     let table = rd32(c, root.wrapping_add(ROOT_TABLE));
     c.g[T0][0] = sx(root);
-    gcall_wide(c, SPATIAL_HASH_REMOVE, [sx(table), ty, node, sx(key)])?;
+    gcall_wide(c, SPATIAL_HASH_REMOVE, [sx(table), ty, node, sx(key)])
+}
+
+/// Free the root's table if nothing is left in it.
+pub(crate) fn free_empty_table(c: &mut Cpu, root: u32) -> R<()> {
     let table = rd32(c, root.wrapping_add(ROOT_TABLE));
     let mut empty = true;
     for i in 0..TABLE_WORDS {

@@ -1188,6 +1188,8 @@ mod connect_tests {
     const LONGEST: [usize; 3] = [0x3f, 0x1f, 0x3f];
 
     fn connect(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        put_text(c, 0x004a_3330, b":");
+        put_text(c, 0x004a_3338, b"/cso/");
         c.bus
             .write32(MAN + BUDDY_API, if seed & 1 == 0 { 0 } else { 0x8123_0000 });
         s.effect(BUDDY_MAN_CREATE_API, |c, _| {

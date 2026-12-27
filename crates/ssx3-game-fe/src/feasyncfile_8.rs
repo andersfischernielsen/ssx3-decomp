@@ -19,6 +19,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_bx::bxstring::{
     bx_string_alloc_buffer_value, bx_string_append_cstr_value, bx_string_ctor_cstr_value,
     bx_string_dtor_value,
@@ -2163,8 +2164,7 @@ fn bytes_at(c: &mut Cpu, at: u32) -> Vec<u8> {
 /// the fitting loop reads), the rectangle itself an owned value.
 fn measure_right_edge(c: &mut Cpu, text: u64, bytes: &[u8]) -> Result<FpuF32, Unwound> {
     let font = call(c, UI_TEXT_GET_FONT, &[text])?;
-    let scale_x = FpuF32(c.lwu(at(font, 56)) as u32);
-    let scale_y = FpuF32(c.lwu(at(font, 60)) as u32);
+    let [scale_x, scale_y] = read_font(c, font as u32, |f| f.scale.map(|v| FpuF32(v.to_bits())));
     c.f[12] = scale_x.0;
     c.f[13] = scale_y.0;
     let (rectangle, _) = ssx3_game_render::text_draw::measure_bytes_value(
@@ -2193,10 +2193,10 @@ fn truncate_text_to_fit(c: &mut Cpu, entry: u32, text: u64, string: u64) -> Flow
         Ok(FpuF32(c.lwu(size) as u32))
     })?;
     let font = call(c, UI_TEXT_GET_FONT, &[text])?;
-    let width = FpuF32(c.lwu(at(font, 48)) as u32) * scale_x;
-    let height = FpuF32(c.lwu(at(font, 52)) as u32) * scale_y;
-    c.sw(at(font, 56), width.0 as u64);
-    c.sw(at(font, 60), height.0 as u64);
+    with_font(c, font as u32, |f| {
+        f.scale[0] = f32::from_bits((FpuF32(f.base_scale[0].to_bits()) * scale_x).0);
+        f.scale[1] = f32::from_bits((FpuF32(f.base_scale[1].to_bits()) * scale_y).0);
+    });
     let length = call(c, STRLEN, &[string])?;
     let mut last = sx((length as u32).wrapping_sub(1));
     let original = bytes_at(c, string as u32);
@@ -4124,6 +4124,14 @@ mod tests {
             // callees run as generated bodies, their entries dropped by the test's map.
             if target == BX_STRING_FORMAT {
                 return fakes::fold(c, ssx3_ee::s10::f_003194a8__generated);
+            }
+            if target == BX_STRING_CTOR_CSTR && r32(c, ENTRY_WORD) == 0x0026_0e50 {
+                // Both sides call the same public constructor for the two named errors.
+                return fakes::fall_back(
+                    c,
+                    fakes::prev_cell(fake_003182d8),
+                    ssx3_ee::s10::f_003182d8__generated,
+                );
             }
             if let Some(body) = real_string_body(target) {
                 return body(c);
@@ -6127,6 +6135,14 @@ mod tests {
     }
 
     fn prep_lobby_error(c: &mut Cpu, rng: &mut Rng, seed: u32) {
+        // Keep 19 literal characters before %08x for the size scan.
+        difftest::put_c_str(
+            c,
+            UNKNOWN_ERROR_FORMAT,
+            "Test response code %08x '%c%c%c%c'\n",
+        );
+        difftest::put_c_str(c, 0x0048_0e10, "Repeated!");
+        difftest::put_c_str(c, 0x004a_3320, "Expired");
         quick_base(c, rng);
         let tag = pick(
             &[

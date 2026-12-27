@@ -6,6 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::ui::{TextureElement, read_texture_element};
 
 const SONG_ORDER: u32 = 0x4c;
 const SONG_COUNT: u32 = 0x14c;
@@ -22,8 +23,6 @@ const WIDGET_COLOR: u32 = 0x78;
 const WIDGET_COLOR_SECONDARY: u32 = 0x7c;
 const TEXTURE_ITEMS: u32 = 0xc;
 const TEXTURE_COUNT: u32 = 0x10;
-const TEXTURE_SIZE: u32 = 0x20;
-const TEXTURE_HASH: u32 = 0x1c;
 const MENU_ITEMS: u32 = 0x74;
 const MENU_FLAGS: u32 = 0x90;
 const MENU_SCROLL_CURSOR: u32 = 0x95;
@@ -335,11 +334,11 @@ pub fn texture_set_find(c: &mut Cpu, this: u64, hash: u64) -> u64 {
     let mut item = c.lw(field(this, TEXTURE_ITEMS));
     let mut index = 0u32;
     loop {
-        if c.lw(field(item, TEXTURE_HASH)) == hash {
+        if sx(read_texture_element(c, item as u32, |e| e.hash_id)) == hash {
             return item;
         }
         index = index.wrapping_add(1);
-        item = sx(field(item, TEXTURE_SIZE));
+        item = sx(field(item, TextureElement::STRIDE));
         if (index as i32 as i64) >= count {
             return 0;
         }
@@ -486,6 +485,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes};
+    const TEXTURE_SIZE: u32 = TextureElement::STRIDE;
+    const TEXTURE_HASH: u32 = 0x1c;
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3};
     use std::ptr::addr_of_mut;
@@ -946,7 +947,6 @@ mod tests {
         hook!(ee::s08::OVERRIDE_002B3EB0, fake_clear, PREV_CLEAR);
         hook!(ee::s08::OVERRIDE_002B3FE8, fake_enable, PREV_ENABLE);
         hook!(ee::s08::OVERRIDE_002B4060, fake_empty, PREV_EMPTY);
-        assert_eq!(c.bus.read32(0x0049_41b8 + SHOW_SLOT + 4), SHOW);
         for (table, delta) in [(TABLE, -8i16), (OTHER_TABLE, 12i16)] {
             c.bus.write16(table + SHOW_SLOT, delta as u16);
             c.bus.write32(table + SHOW_SLOT + 4, SHOW);

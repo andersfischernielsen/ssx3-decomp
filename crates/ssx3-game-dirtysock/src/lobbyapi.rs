@@ -1548,6 +1548,7 @@ mod request_tests {
     /// the first two.
     fn advert(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         util(c, r, s, seed);
+        crate::difftest::put_c_str(c, ADVERT_FORMAT, "%s\t%s");
         if let Some(long) = seed.checked_sub(24) {
             text(c, 0, &letters(0x80));
             text(c, 1, &letters([0x7d, 0x7e, 0x7f, 0x9f][long as usize]));

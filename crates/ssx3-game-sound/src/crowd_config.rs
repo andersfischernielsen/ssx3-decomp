@@ -257,7 +257,7 @@ mod tests {
     const KEYS: [&str; 6] = ["TRICK", "FALL", "ANTICIPATE", "ATTACK", "DECAY", "MAXBEND"];
 
     fn crowd(c: &mut Cpu, r: &mut Rng, s: &mut Script, text: Vec<u8>) {
-        config_fakes::game_data(c);
+        config_fakes::library_data(c);
         fill(c, r, BASE + 0x1000, 0xf000 / 4);
         config_fakes::files(s, vec![text]);
         s.effect(ADD_SAMPLE_FILE, |c, _| record_text(c, c.g[A1][0] as u32));
@@ -296,6 +296,7 @@ mod tests {
         }
         let text = if seed % 16 == 0 { vec![] } else { t.text };
         crowd(c, r, s, text);
+        config_fakes::parser_words(c);
         let text = buffer(r, FILE_TEXT);
         s.answers(NEW, &[sx(ARRAY), text]);
         put_bytes(c, SECTION, b"WORLD");
@@ -398,6 +399,7 @@ mod tests {
         }
         let text = t.text;
         parse(c, r, s, text);
+        config_fakes::parser_words(c);
     }
 
     const PARSE: Row = Row {

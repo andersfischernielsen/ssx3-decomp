@@ -429,10 +429,22 @@ mod tests {
         setup(c, 0x0016_2a20, seed);
         elf_image(c);
         tick::set_for_test(c, 60);
-        // The real slot calls the generated previous-normal getter on the
-        // reference side. Seed all four lanes and the unused adjacent quad.
-        assert_eq!(c.bus.read16(TABLE + 0x48), 0);
-        assert_eq!(c.bus.read32(TABLE + 0x4c), 0x0015_f668);
+        // Preserve the original getter's scratch lanes in the journal.
+        fn normal(c: &mut Cpu) {
+            let body = s01::f_0015f668__generated;
+            if c.bus.read32(GATE) == MAGIC {
+                body(c)
+            } else {
+                fakes::fall_back(c, fakes::prev_cell(normal), body)
+            }
+        }
+        fakes::hook(
+            addr_of_mut!(s01::OVERRIDE_0015F668),
+            normal,
+            fakes::prev_cell(normal),
+        );
+        c.bus.write16(TABLE + 0x48, 0);
+        c.bus.write32(TABLE + 0x4c, 0x0015_f668);
         c.bus.write32(CAMERA + 0x30, OBJECT);
         c.bus.write32(OBJECT, TABLE);
         c.bus.write32(OBJECT + 4, RIDER);

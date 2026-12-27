@@ -1192,6 +1192,15 @@ mod tests {
         fakes::boundary(old_v01, new_v01, SEEDS, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_V01);
             elf_image(c);
+            for (at, text) in [
+                (NAME_FORMAT, "%s-%s%04d"),
+                (STR_PRODUCT_CODE, "TEST"),
+                (STR_TAG_NEW, "NEW"),
+                (STR_TAG_CURRENT, "CUR"),
+                (STR_TAG_OTHER, "ALT"),
+            ] {
+                crate::difftest::put_c_str(c, at, text);
+            }
             let (st, variant) = v01_case(seed % V01_CASES);
             let rep = seed / V01_CASES;
             if rep == 3 {

@@ -213,13 +213,13 @@ mod tests {
         };
     }
 
-    /// Every `v0` the generated body answers over the seeds.
-    fn answers(twin: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) -> BTreeSet<u64> {
+    /// Every typed answer. The live boundary checks each one against the original via `journal`.
+    fn answers(typed: GuestFn, seeds: u32, setup: &dyn Fn(&mut Cpu, u32)) -> BTreeSet<u64> {
         (0..seeds)
             .map(|seed| {
                 let mut c = fresh();
                 setup(&mut c, seed);
-                twin(&mut c);
+                typed(&mut c);
                 c.g[V0][0]
             })
             .collect()
@@ -250,7 +250,7 @@ mod tests {
         let seeds = scores.len() as u32;
         boundary!(s00::f_00119310__generated, get_score_tier, seeds, &setup);
         assert_eq!(
-            answers(ssx3_ee::s00::f_00119310__generated, seeds, &setup),
+            answers(get_score_tier, seeds, &setup),
             BTreeSet::from([0, 1, 2, 3, 4, 5])
         );
     }
@@ -266,10 +266,7 @@ mod tests {
         };
         let seeds = STEPS.len() as u32;
         boundary!(s00::f_0011d640__generated, is_loaded, seeds, &setup);
-        assert_eq!(
-            answers(ssx3_ee::s00::f_0011d640__generated, seeds, &setup),
-            BTreeSet::from([0, 1])
-        );
+        assert_eq!(answers(is_loaded, seeds, &setup), BTreeSet::from([0, 1]));
     }
 
     /// The state word at `field` of the owner, among noise. Odd seeds let the
@@ -289,7 +286,7 @@ mod tests {
         let setup = |c: &mut Cpu, seed: u32| state_fixture(c, seed, 0x11_fe98, OWNER_MAIN_STATE);
         boundary!(s00::f_0011fe98__generated, get_main_state, 10, &setup);
         assert_eq!(
-            answers(ssx3_ee::s00::f_0011fe98__generated, 10, &setup),
+            answers(get_main_state, 10, &setup),
             BTreeSet::from([0, 6, 14, 0xffff_ffff_8000_0000, u64::MAX])
         );
     }
@@ -299,7 +296,7 @@ mod tests {
         let setup = |c: &mut Cpu, seed: u32| state_fixture(c, seed, 0x11_fee8, OWNER_SUB_STATE);
         boundary!(s00::f_0011fee8__generated, get_sub_state, 10, &setup);
         assert_eq!(
-            answers(ssx3_ee::s00::f_0011fee8__generated, 10, &setup),
+            answers(get_sub_state, 10, &setup),
             BTreeSet::from([0, 6, 14, 0xffff_ffff_8000_0000, u64::MAX])
         );
     }
@@ -335,7 +332,7 @@ mod tests {
         boundary!(s00::f_0011ff48__generated, get_hips_position, seeds, &setup);
         // Whole addresses come back, noise included.
         assert_eq!(
-            answers(ssx3_ee::s00::f_0011ff48__generated, seeds, &setup).len(),
+            answers(get_hips_position, seeds, &setup).len(),
             seeds as usize
         );
     }
@@ -406,7 +403,7 @@ mod tests {
         boundary!(s10::f_003115c8__generated, get_anim_table_entry, 8, &setup);
         // Index 0x80000000 wraps back to the first entry and 0x05000000
         // gives a negative address.
-        let answers = answers(ssx3_ee::s10::f_003115c8__generated, 8, &setup);
+        let answers = answers(get_anim_table_entry, 8, &setup);
         assert_eq!(answers.len(), 7);
         assert!(answers.iter().any(|&entry| (entry as i64) < 0));
     }

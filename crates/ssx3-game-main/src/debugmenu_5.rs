@@ -972,6 +972,7 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32) {
         let _ = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
         elf_image(c);
+        crate::difftest::colour_pool(c, 0x0049_e11c, |k| COLOUR_VECTORS[k / 4].1[k % 4]);
         c.pc = ENTRY;
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, 0);
@@ -1020,15 +1021,28 @@ mod tests {
     // destructors plus the seven inlined item/base blocks). Unwind returns are reached after
     // the 9th initialiser call, the 17th (last) initialiser call, the 20th destructor call
     // (SnowSurface item) and the 80th (last) destructor call. The fakes journal nothing; the
-    // call arguments, f12/f13 lanes, RAM (including the colour/slot globals and RESULT) are
+    // receiver, destructor flags, RAM (including the colour/slot globals and RESULT) are
     // compared. The old body reads its float bit patterns from `.sdata` through `elf_image`.
     #[test]
     fn visual_effects_menus_static_init_destroy_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_visual_effects_menus_static_init_destroy,
             new_visual_effects_menus_static_init_destroy,
             64,
             &setup,
+            // Constructors take the receiver, destructors also take flags.
+            |_, call| {
+                let flags = if MENU_CTORS
+                    .iter()
+                    .any(|&(target, _)| target == call[0] as u32)
+                {
+                    0
+                } else {
+                    call[2]
+                };
+                fakes::Map::As([call[0], call[1], flags, 0, 0, 0, 0])
+            },
+            &[],
         );
     }
 }

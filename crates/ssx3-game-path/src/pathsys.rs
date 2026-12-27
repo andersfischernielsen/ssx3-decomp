@@ -1071,6 +1071,8 @@ mod tests {
             60,
             &|c, r, seed| {
                 elf_image(c);
+                c.bus.write32(0x0049_e7cc, NINE[7]);
+                crate::difftest::colour_pool(c, 0x0049_e6b8, |k| V4_TABLE[k / 4].1[k % 4]);
                 let (init, prio) = match seed % 4 {
                     0 | 1 => (pick(r, &[1, 5, 0xffff_ffff]), INIT_PRIORITY),
                     2 => (0, INIT_PRIORITY),

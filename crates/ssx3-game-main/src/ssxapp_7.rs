@@ -17,7 +17,7 @@
 //! `Nash_GatherVisible` and its cull/collect callees (which write it through the pointer) and
 //! read by the four render passes, whose fog and flare passes hand list pointers inside it to
 //! register-level managers. The pass signatures are unchanged (guest world pointer). The
-//! graphics, view, camera, HUD, renderer and packet objects stay in guest RAM at their real
+//! graphics, view, camera, renderer and packet objects stay in guest RAM at their real
 //! layouts (named offsets below); every callee is called by address (`call_full`, whole 64-bit
 //! lanes), virtual calls through `VSlot`.
 //!
@@ -43,6 +43,7 @@ use crate::ssxapp_2::{GFX_VTABLE, GP_GRAPHICS, world_to_clip_matrix};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_bx::matrix_math::mat4_inverse_value;
 
@@ -145,13 +146,6 @@ const V_SELECT_VIEW: u32 = 0x3a0; // slot 116
 const SCREEN_TRANSFORM: u32 = 0x004f_f1a0;
 /// The overlay's GS state packet template (0x14 bytes).
 const OVERLAY_PACKET: u32 = 0x0050_1420;
-
-// --- The HUD. ----------------------------------------------------------------------------------
-
-const HUD_SCALE: u32 = 0x28;
-const HUD_SIZE: u32 = 0x30;
-const HUD_SCALED_SIZE: u32 = 0x38;
-const HUD_COLOR: u32 = 0x40;
 
 const ONE: u32 = 0x3f80_0000;
 const TWO: u32 = 0x4000_0000;
@@ -313,19 +307,17 @@ fn write_words(c: &mut Cpu, at: u32, words: &[u32]) {
     }
 }
 
-/// The HUD's 2D scale (two floats, unaligned doubleword store at `hud + 0x28`).
+/// The HUD's 2D scale (the debug font's shadow offset).
 fn hud_scale(c: &mut Cpu, this: u32, s: u32) {
     let hud = module(c, this, |g| g.debug_font);
-    let v = (s as u64) << 32 | s as u64;
-    Addr(hud.wrapping_add(HUD_SCALE)).write_u64_unaligned(c, v);
+    with_font(c, hud, |f| f.shadow_offset = [FpuF32(s).to_f32(); 2]);
 }
 
-/// The HUD colour `(1, factor, factor, 0)` (two unaligned doubleword stores at `hud + 0x40`).
+/// The HUD colour `(1, factor, factor, 0)` (the debug font's colour).
 fn hud_color(c: &mut Cpu, this: u32, factor: u32) {
     let hud = module(c, this, |g| g.debug_font);
-    let at = Addr(hud.wrapping_add(HUD_COLOR));
-    at.write_u64_unaligned(c, (factor as u64) << 32 | ONE as u64);
-    at.off(8).write_u64_unaligned(c, factor as u64);
+    let (one, factor) = (FpuF32(ONE).to_f32(), FpuF32(factor).to_f32());
+    with_font(c, hud, |f| f.color = [one, factor, factor, 0.0]);
 }
 
 /// One view `i`: select it, set the viewport, camera transform and projection, the depth state,
@@ -463,12 +455,9 @@ fn render_overlay(c: &mut Cpu, this: u32) -> R<()> {
     packet_alpha(c, gfx, 0x300);
     patch(c, gfx, 4, 0xffff_ff83, 0x14);
     let hud = module(c, this, |g| g.debug_font);
-    let size = [HUD_SIZE, HUD_SIZE + 4].map(|o| FpuF32(lw(c, hud.wrapping_add(o))));
-    for (k, s) in size.into_iter().enumerate() {
-        let scaled = s * FpuF32(factor);
-        c.bus
-            .write32(hud.wrapping_add(HUD_SCALED_SIZE + 4 * k as u32), scaled.0);
-    }
+    let size = read_font(c, hud, |f| f.base_scale.map(FpuF32::from_f32));
+    let scaled = size.map(|s| (s * FpuF32(factor)).to_f32());
+    with_font(c, hud, |f| f.scale = scaled);
     hud_scale(c, this, TWO);
     hud_color(c, this, factor);
 
@@ -674,6 +663,8 @@ mod tests {
     const SCENE: u32 = F + 0x4400;
     const SCENE_VT: u32 = F + 0x4600;
     const HUD: u32 = F + 0x4800;
+    /// The font's `base_scale`.
+    const HUD_SIZE: u32 = 0x30;
     const MODEL_STATE: u32 = F + 0x5000;
     const APP: u32 = F + 0xc000;
     const PACKET: u32 = F + 0xd000;

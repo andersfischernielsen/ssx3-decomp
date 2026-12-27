@@ -32,6 +32,7 @@ use crate::uistatestack::uiobject_apply_alignment_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
@@ -161,18 +162,17 @@ pub fn ui_icon_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> R<()
     let mut uv_v = [0u32; 4];
     let tex = rd32(c, this.wrapping_add(OBJ_TEX));
     if tex != 0 {
-        let id = c.lw(tex);
+        let (id, u0, v0, u1, v1) = read_texture_element(c, tex, |e| {
+            (
+                e.source_shape as i64 as u64,
+                e.left.to_bits(),
+                e.top.to_bits(),
+                e.right.to_bits(),
+                e.bottom.to_bits(),
+            )
+        });
         let top = rd32(c, ctx.wrapping_add(CTX_TOP));
         c.sh(top.wrapping_add(0x10), id);
-        let tex = rd32(c, this.wrapping_add(OBJ_TEX));
-        let (u0, v0) = (
-            rd32(c, tex.wrapping_add(0x10)),
-            rd32(c, tex.wrapping_add(0xc)),
-        );
-        let (u1, v1) = (
-            rd32(c, tex.wrapping_add(0x14)),
-            rd32(c, tex.wrapping_add(0x18)),
-        );
         uv_u = [u0, u1, u0, u1];
         uv_v = [v0, v0, v1, v1];
     } else {

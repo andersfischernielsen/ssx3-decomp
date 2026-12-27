@@ -561,8 +561,8 @@ mod tests {
         c.bus.write32(ENGINE2 + 0xc, PAD2);
         c.bus.write32(PAD + INTERFACE_VTABLE, FE_INPUT_TABLE);
         c.bus.write32(PAD2 + INTERFACE_VTABLE, FE_INPUT_TABLE);
-        assert_eq!(c.bus.read32(FE_INPUT_TABLE + 0x164), SET_PORT);
-        assert_eq!(c.bus.read32(FE_INPUT_TABLE + 0x16c), HAS_BINDING);
+        crate::slot(c, FE_INPUT_TABLE, 0x160, SET_PORT, 0);
+        crate::slot(c, FE_INPUT_TABLE, 0x168, HAS_BINDING, 0);
         c.bus
             .write32((c.g[GP][0] as u32).wrapping_sub(0x1f04), MODULE);
 

@@ -558,6 +558,18 @@ mod reply_tests {
     const GET_RACE: u32 = 8;
     const GET_SETUP: u32 = 14;
 
+    fn start_keys(c: &mut Cpu) {
+        crate::difftest::put_c_str(c, 0x004a_2f40, "");
+        for (k, name) in [
+            "NAME", "SELF", "HOST", "OPPO", "AUTH", "WHEN", "P1", "P2", "FROM", "ADDR", "SEED",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            crate::difftest::put_c_str(c, KEY_NAME + 8 * k as u32, name);
+        }
+    }
+
     fn start(c: &mut Cpu, seed: u32, state: u32, flag: u32, fields: &[Field]) {
         reply(c, seed, 0x0025_a1d0, 0, fields);
         put32(c, LOBBY + L_STATE, state);
@@ -611,6 +623,7 @@ mod reply_tests {
                     ("SEED", SEEDS[n % 4]),
                 ];
                 start(c, seed, STATE_CHALLENGE_JOIN, 1, &fields);
+                start_keys(c);
             },
         );
     }
@@ -644,6 +657,7 @@ mod reply_tests {
                     ("WHEN", TIMES[n % TIMES.len()]),
                 ];
                 start(c, seed, STATE_CHALLENGE_JOIN, 0, &fields);
+                start_keys(c);
                 put32(c, LOBBY + L_START_TIME, 0x7777_7777);
                 clock(c, CLOCKS[n / TIMES.len()]);
             },
@@ -743,6 +757,7 @@ mod reply_tests {
                 // The state counts once the peer is known.
                 let early = if seed < PAIRS { 1 } else { state };
                 start(c, seed, early, flag, &fields);
+                start_keys(c);
                 poke(c, 2, LOBBY + L_IS_HOST, 0x77);
                 if seed < PAIRS {
                     poke(c, 6, LOBBY + L_STATE, state);

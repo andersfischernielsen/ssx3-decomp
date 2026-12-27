@@ -2,7 +2,7 @@
 //! memory that changes during a call or an event.
 
 use crate::difftest::fakes::{self, FAKE};
-use crate::difftest::{DATA, Rng, fresh, release_objects, store32};
+use crate::difftest::{DATA, Rng, fresh, store32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -241,7 +241,7 @@ pub fn journal(c: &mut Cpu, answer: Answer) {
     }
 }
 
-/// Compare the two bodies, then check that the original unwound at each of the first
+/// Compare the two bodies, then check that the port unwound at each of the first
 /// `calls` (faked, real) calls and delivered an event at each head in `heads`.
 pub fn compare(
     old: GuestFn,
@@ -271,8 +271,7 @@ pub fn compare_mapped(
     for seed in 0..seeds {
         let mut c = fresh();
         setup(&mut c, seed);
-        release_objects(&mut c);
-        old(&mut c);
+        new(&mut c);
         if unwound(c.pc) {
             unwinds.insert((c.pc >> 16, c.pc >> 4 & 0xfff));
         }

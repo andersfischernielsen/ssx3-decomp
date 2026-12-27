@@ -3,9 +3,10 @@
 //! manager, the hull page and section-table objects, and the world cache's hull slots and
 //! streamer entry points.
 //!
-//! Guest state stays in RAM at its original addresses and layouts (block pool fields, section
-//! allocator fields, world memory manager slot array, hull page and section table, cache hull
-//! slots and streamer fields), reached through the named offsets below. Calls into code that is
+//! The cache and its streamer are typed ([`ssx3_game_base::section_cache`]). The other guest state
+//! stays in RAM at its original addresses and layouts (block pool fields, section allocator fields,
+//! world memory manager slot array, section table, the cache's hull slots and section states),
+//! reached through the named offsets below. Calls into code that is
 //! still register-level stay `gcall` calls by address; same-unit calls are included so the call
 //! logs match the generated bodies'. Floats: only the raw `f12` priority word stored by
 //! `cWorldCache_RequestHull` and the zero `f12` passed by `cWorldCache_StreamerReset` are
@@ -19,9 +20,14 @@ use crate::abi::arg;
 use crate::abi::arg64;
 use crate::call::Unwound;
 use crate::call::gcall;
+use crate::guest::Addr;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::{Bus, Cpu, GuestObject};
+use ssx3_game_base::section_cache::{
+    FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HULL_SLOTS, MAX_SECTIONS, SECTION_STATE_SIZE,
+    SECTION_STATES, SectionCache, Streamer, cache_mut, stream_reader, streamer, streamer_mut,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -166,39 +172,19 @@ const SECTION_TABLE_ENTRY_COUNT: u32 = 0x04;
 const SECTION_TABLE_SIZES: u32 = 0xe4;
 const SECTION_TABLE_COUNT_BYTES: u32 = 0xe0;
 
-/// `cWorldCache` fields.
-const WC_WORLD: u32 = 0x00;
-const WC_LISTS: u32 = 0x08;
-const WC_MEMMAN: u32 = 0x0c;
-const WC_STREAMER: u32 = 0x10;
-const WC_STREAM_MAN: u32 = 0x300;
-const WC_HULL_PAGE: u32 = 0x3e8;
-const WC_SLOT_COUNT: u32 = 0x3ec;
-const WC_SLOTS: u32 = 0x3f0;
-const WC_EXPIRY: u32 = 0x1bf0;
-
-/// Hull slot fields (`0x18` bytes each).
-const SLOT_SIZE: u32 = 0x18;
+/// Hull slot fields.
 const SLOT_STATE: u32 = 0x00;
 const SLOT_LOCKED: u32 = 0x04;
 const SLOT_PAGE: u32 = 0x08;
 const SLOT_PRIORITY: u32 = 0x0c;
 const SLOT_TIME: u32 = 0x10;
-const SLOT_STAMP: u32 = 0x14;
 
-/// Section table stride in the world's section description array.
-const SECTION_DESC_STRIDE: u32 = 0x58;
+/// The count of the objects to flag, in a section's description in the file.
 const SECTION_DESC_COUNT: u32 = 0x22;
 
 /// Section object list/entry layouts used by `FlagSectionObjects`.
 const LIST_ENTRIES: u32 = 0x0c;
 const FLAG_BIT: u16 = 0x40;
-
-/// Streamer view fields.
-const STREAMER_VIEW0: u32 = 0x240;
-const STREAMER_VIEW_SIZE: u32 = 0x50;
-const STREAMER_RESIDENT: u32 = 0x2e0;
-const STREAMER_FADING: u32 = 0x2e4;
 
 /// Streamer node fields.
 const NODE_LEFT: u32 = 0x50;
@@ -551,25 +537,22 @@ pub fn section_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
 /// stream manager and the streamer, then optionally delete the cache.
 pub fn world_cache_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
     let _ = gcall(c, WORLD_CACHE_FREE, [this])?;
-    let _ = gcall(c, STREAM_MAN_DTOR, [this.wrapping_add(WC_STREAM_MAN), 2])?;
-    let last = gcall(
-        c,
-        WORLD_CACHE_STREAMER_DTOR,
-        [this.wrapping_add(WC_STREAMER), 2],
-    )?;
+    let _ = gcall(c, STREAM_MAN_DTOR, [stream_reader(this), 2])?;
+    let last = gcall(c, WORLD_CACHE_STREAMER_DTOR, [streamer(this), 2])?;
     if flags & 1 == 0 {
         return Ok(last);
     }
     gcall(c, DELETE, [this])
 }
 
-/// `void cWorldCache_Reset(cWorldCache* self)` (0x3a7f90): free the cache and clear the hull
-/// page pointer, world pointer and hull count.
+/// `void cWorldCache_Reset(cWorldCache* self)` (0x3a7f90): free the cache and clear its resolver,
+/// its file and its hull count.
 pub fn c_world_cache_reset(c: &mut Cpu, this: u32) -> R<u32> {
     let last = gcall(c, WORLD_CACHE_FREE, [this])?;
-    c.sw(this.wrapping_add(WC_HULL_PAGE), 0);
-    c.sw(this.wrapping_add(WC_WORLD), 0);
-    c.sw(this.wrapping_add(WC_SLOT_COUNT), 0);
+    let cache = cache_mut(c, this);
+    cache.resolver = 0;
+    cache.file = 0;
+    cache.hull_count = 0;
     Ok(last)
 }
 
@@ -582,19 +565,19 @@ pub fn c_world_cache_create_section_table(
     index: u32,
     section: u32,
 ) -> R<u32> {
-    let memman = c.lw(this.wrapping_add(WC_MEMMAN)) as u32;
+    let memman = c.read_object::<SectionCache, _>(this, |s| s.memory_manager);
     let _ = gcall(
         c,
         WORLD_MEMMAN_CREATE_SECTION_ALLOCATOR,
         [memman, index, section],
     )?;
-    let sections = c.lw(this.wrapping_add(WC_LISTS)) as u32;
+    let sections = c.read_object::<SectionCache, _>(this, |s| s.section_tables);
     let slot = sections.wrapping_add(index.wrapping_mul(4));
     let obj = gcall(c, EA_MEM_ALLOC_NAMED, [0xe8, 0x0049_4e60, 0, 0])?;
-    let world = c.lw(this.wrapping_add(WC_WORLD)) as u32;
-    let table = c.lw(world.wrapping_add(0x14)) as u32;
+    let file = c.read_object::<SectionCache, _>(this, |s| s.file);
+    let table = c.lw(file.wrapping_add(FILE_SECTIONS)) as u32;
     let entry = table
-        .wrapping_add(index.wrapping_mul(SECTION_DESC_STRIDE))
+        .wrapping_add(index.wrapping_mul(FILE_SECTION_SIZE))
         .wrapping_add(0x20);
     let created = gcall(c, SECTION_TABLE_CTOR, [obj, entry])?;
     c.sw(slot, created as u64);
@@ -606,29 +589,13 @@ pub fn c_world_cache_create_section_table(
 /// `void cWorldCache_InitHullSlots(cWorldCache* self)` (0x3a82c8): fetch the hull count from the
 /// streamer and clear that many hull slots.
 pub fn c_world_cache_init_hull_slots(c: &mut Cpu, this: u32) -> R<u32> {
-    let count = gcall(
-        c,
-        WORLD_CACHE_STREAMER_GET_HULL_COUNT,
-        [this.wrapping_add(WC_STREAMER)],
-    )?;
-    c.sw(this.wrapping_add(WC_SLOT_COUNT), count as u64);
-    if count != 0 {
-        let mut i: u32 = 0;
-        let mut at = this.wrapping_add(WC_SLOTS);
-        loop {
-            c.sw(at, 0);
-            c.sw(at.wrapping_add(4), 0);
-            c.sw(at.wrapping_add(8), 0);
-            c.sw(at.wrapping_add(SLOT_STAMP), 0);
-            c.sw(at.wrapping_add(SLOT_PRIORITY), 0);
-            c.sw(at.wrapping_add(SLOT_TIME), 0);
-            i = i.wrapping_add(1);
-            let stored = c.lw(this.wrapping_add(WC_SLOT_COUNT));
-            let more = sx(i) < stored;
-            at = at.wrapping_add(SLOT_SIZE);
-            if !more {
-                break;
-            }
+    let count = gcall(c, WORLD_CACHE_STREAMER_GET_HULL_COUNT, [streamer(this)])?;
+    cache_mut(c, this).hull_count = count;
+    let slots = this.wrapping_add(HULL_SLOTS);
+    for i in 0..count {
+        let at = slots.wrapping_add(i.wrapping_mul(HULL_SLOT_SIZE));
+        for word in (0..HULL_SLOT_SIZE).step_by(4) {
+            c.sw(at.wrapping_add(word), 0);
         }
     }
     Ok(0)
@@ -642,18 +609,18 @@ pub fn c_world_cache_request_hull(
     index: u32,
     priority_bits: u32,
 ) -> R<u32> {
-    let offset = index.wrapping_mul(SLOT_SIZE);
+    let offset = index.wrapping_mul(HULL_SLOT_SIZE);
     let gp = c.g[GP][0] as u32;
     let clock = c.lw(gp.wrapping_add(GP_CLOCK)) as u32;
     let stamp = c.lw(clock.wrapping_add(CLOCK_FRAME)) as u32;
     let base = this.wrapping_add(offset);
-    let slot = this.wrapping_add(WC_SLOTS).wrapping_add(offset);
-    c.sw(base.wrapping_add(WC_SLOTS + SLOT_TIME), stamp as u64);
+    let slot = this.wrapping_add(HULL_SLOTS).wrapping_add(offset);
+    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_TIME), stamp as u64);
     c.sw(
-        base.wrapping_add(WC_SLOTS + SLOT_PRIORITY),
+        base.wrapping_add(HULL_SLOTS + SLOT_PRIORITY),
         priority_bits as u64,
     );
-    c.sw(base.wrapping_add(WC_SLOTS + SLOT_LOCKED), 0);
+    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_LOCKED), 0);
     let state = c.lw(slot) as i64;
     if state < 4 {
         if state <= 0 && state == 0 {
@@ -671,31 +638,33 @@ pub fn c_world_cache_request_hull(
 /// `void cWorldCache_ExpireHull(cWorldCache* self, int index)` (0x3a84c8): clear the slot lock
 /// and set its time stamp to the clock frame minus the cache expiry.
 pub fn c_world_cache_expire_hull(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let offset = index.wrapping_mul(SLOT_SIZE);
+    let offset = index.wrapping_mul(HULL_SLOT_SIZE);
     let gp = c.g[GP][0] as u32;
     let clock = c.lw(gp.wrapping_add(GP_CLOCK)) as u32;
     let base = this.wrapping_add(offset);
-    c.sw(base.wrapping_add(WC_SLOTS + SLOT_LOCKED), 0);
+    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_LOCKED), 0);
     let now = c.lw(clock.wrapping_add(CLOCK_FRAME)) as u32;
-    let expiry = c.lw(this.wrapping_add(WC_EXPIRY)) as u32;
-    let diff = now.wrapping_sub(expiry);
-    c.sw(base.wrapping_add(WC_SLOTS + SLOT_TIME), diff as u64);
+    let lifetime = c.read_object::<SectionCache, _>(this, |s| s.hull_lifetime);
+    let diff = now.wrapping_sub(lifetime);
+    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_TIME), diff as u64);
     Ok(diff)
 }
 
 /// `void cWorldCache_SetHullPinned(cWorldCache* self, int index, int pinned)` (0x3a84f8):
 /// store the pinned word in the slot lock field; returns the 0x18 constant left in `v0`.
 pub fn c_world_cache_set_hull_pinned(c: &mut Cpu, this: u32, index: u32, pinned: u32) -> R<u32> {
-    let slot = this.wrapping_add(index.wrapping_mul(SLOT_SIZE));
-    c.sw(slot.wrapping_add(WC_SLOTS + SLOT_LOCKED), pinned as u64);
+    let slot = this.wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
+    c.sw(slot.wrapping_add(HULL_SLOTS + SLOT_LOCKED), pinned as u64);
     Ok(0x18)
 }
 
 /// `void cWorldCache_FreeHullPage(cWorldCache* self, int page)` (0x3a8528): release every
 /// resource of the slot's hull page, destroy the page, and clear the slot's page/state words.
 pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
-    let offset = page.wrapping_mul(SLOT_SIZE);
-    let page_field = this.wrapping_add(offset).wrapping_add(WC_SLOTS + SLOT_PAGE);
+    let offset = page.wrapping_mul(HULL_SLOT_SIZE);
+    let page_field = this
+        .wrapping_add(offset)
+        .wrapping_add(HULL_SLOTS + SLOT_PAGE);
     let page_ptr = c.lw(page_field) as u32;
     let count = read_hull_page(c, page_ptr).current;
     let mut idx = count.wrapping_sub(1);
@@ -715,15 +684,15 @@ pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
     }
 
     let page_field = this
-        .wrapping_add(WC_SLOTS + SLOT_PAGE)
-        .wrapping_add(page.wrapping_mul(SLOT_SIZE));
-    let base = this.wrapping_add(page.wrapping_mul(SLOT_SIZE));
+        .wrapping_add(HULL_SLOTS + SLOT_PAGE)
+        .wrapping_add(page.wrapping_mul(HULL_SLOT_SIZE));
+    let base = this.wrapping_add(page.wrapping_mul(HULL_SLOT_SIZE));
     let page_ptr = c.lw(page_field);
     if page_ptr != 0 {
         let _ = gcall(c, HULL_PAGE_DTOR, [page_ptr as u32, 3])?;
     }
     c.sw(page_field, 0);
-    c.sw(base.wrapping_add(WC_SLOTS + SLOT_STATE), 0);
+    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_STATE), 0);
     Ok(base)
 }
 
@@ -731,8 +700,8 @@ pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
 /// slot state is 3.
 pub fn c_world_cache_is_hull_resident(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
     let slot = this
-        .wrapping_add(WC_SLOTS)
-        .wrapping_add(index.wrapping_mul(SLOT_SIZE));
+        .wrapping_add(HULL_SLOTS)
+        .wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
     let state = c.lw(slot.wrapping_add(SLOT_STATE));
     Ok(((state ^ 3) < 1) as u32)
 }
@@ -741,8 +710,8 @@ pub fn c_world_cache_is_hull_resident(c: &mut Cpu, this: u32, index: u32) -> R<u
 /// state is 0.
 pub fn c_world_cache_is_hull_free(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
     let slot = this
-        .wrapping_add(WC_SLOTS)
-        .wrapping_add(index.wrapping_mul(SLOT_SIZE));
+        .wrapping_add(HULL_SLOTS)
+        .wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
     let state = c.lw(slot.wrapping_add(SLOT_STATE));
     Ok((state < 1) as u32)
 }
@@ -751,8 +720,8 @@ pub fn c_world_cache_is_hull_free(c: &mut Cpu, this: u32, index: u32) -> R<u32> 
 /// state to 3; returns the 0x18 constant left in `v0`.
 pub fn c_world_cache_set_hull_resident(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
     let slot = this
-        .wrapping_add(WC_SLOTS)
-        .wrapping_add(index.wrapping_mul(SLOT_SIZE));
+        .wrapping_add(HULL_SLOTS)
+        .wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
     c.sw(slot.wrapping_add(SLOT_STATE), 3);
     Ok(0x18)
 }
@@ -762,10 +731,9 @@ pub fn c_world_cache_set_hull_resident(c: &mut Cpu, this: u32, index: u32) -> R<
 /// `void cWorldCache_FlagSectionObjects(cWorldCache* self, int section)` (0x3a8f10): OR the
 /// `0x40` flag into every section object's `+0xa` word.
 pub fn c_world_cache_flag_section_objects(c: &mut Cpu, this: u32, section: u32) -> R<u32> {
-    let owner = c.lw(this) as u32;
-    let lists = c.lw(this.wrapping_add(WC_LISTS)) as u32;
-    let table_base = c.lw(owner.wrapping_add(0x14)) as u32;
-    let entry = table_base.wrapping_add(section.wrapping_mul(SECTION_DESC_STRIDE));
+    let (file, lists) = c.read_object::<SectionCache, _>(this, |s| (s.file, s.section_tables));
+    let table_base = c.lw(file.wrapping_add(FILE_SECTIONS)) as u32;
+    let entry = table_base.wrapping_add(section.wrapping_mul(FILE_SECTION_SIZE));
     let count = c.lh(entry.wrapping_add(SECTION_DESC_COUNT));
     let list = c.lw(lists.wrapping_add(section.wrapping_mul(4))) as u32;
     if count == 0 {
@@ -808,27 +776,21 @@ pub fn c_world_cache_streamer_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> 
 /// `void cWorldCache_StreamerReset(cWorldCache_Streamer* self)` (0x3a9188): clear the streamer
 /// state and its slot arrays, copy the view vector, and reset both view objects.
 pub fn cworldcache_streamer_reset(c: &mut Cpu, this: u32) -> R<u32> {
-    c.sw(this, 0);
-    c.sw(this.wrapping_add(4), 0);
-    c.sw(this.wrapping_add(8), 0);
-    c.sw(this.wrapping_add(0x0c), 0);
-    c.sw(this.wrapping_add(0x10), 0);
-
-    let q1 = c.bus.read128(STREAMER_VIEW_SOURCE);
-    c.bus.write128(this.wrapping_add(0x220), q1);
-    let q2 = c.bus.read128(STREAMER_VIEW_SOURCE);
-    c.bus.write128(this.wrapping_add(0x230), q2);
-
-    for i in 0..128u32 {
-        c.sw(this.wrapping_add(0x14).wrapping_add(i.wrapping_mul(4)), 0);
+    let source = Addr(STREAMER_VIEW_SOURCE).read_vec4(c).to_f32s();
+    let s = streamer_mut(c, this);
+    s.cache = 0;
+    s.file = 0;
+    s.sections = 0;
+    s.nodes = 0;
+    s.hulls = 0;
+    s.bounds_min = source;
+    s.bounds_max = source;
+    for word in (0..MAX_SECTIONS * SECTION_STATE_SIZE).step_by(4) {
+        c.sw(this.wrapping_add(SECTION_STATES + word), 0);
     }
 
     for i in 0..2u32 {
-        c.sw(
-            this.wrapping_add(STREAMER_VIEW0)
-                .wrapping_add(i.wrapping_mul(STREAMER_VIEW_SIZE)),
-            0,
-        );
+        streamer_mut(c, this).views[i as usize].in_use = 0;
         c.f[12] = 0;
         let _ = gcall(
             c,
@@ -837,19 +799,20 @@ pub fn cworldcache_streamer_reset(c: &mut Cpu, this: u32) -> R<u32> {
         )?;
     }
 
-    c.sw(this.wrapping_add(STREAMER_FADING), 0);
-    c.sw(this.wrapping_add(STREAMER_RESIDENT), 0);
+    let s = streamer_mut(c, this);
+    s.active_sections = 0;
+    s.loaded_sections = 0;
     Ok(0)
 }
 
-/// `void cWorldCache_StreamerReleaseNodeHulls(cWorldCache** self, Node* node)` (0x3a9558):
+/// `void cWorldCache_StreamerReleaseNodeHulls(cWorldCache_Streamer* self, Node* node)` (0x3a9558):
 /// recursively expire the node's section hull and release its left and right subtrees.
 pub fn c_world_cache_streamer_release_node_hulls(c: &mut Cpu, this: u32, node: u32) -> R<u32> {
     let mut last: u32 = 0;
     let section = c.lw(node.wrapping_add(NODE_SECTION)) as u32;
     if section != 0 {
         let index = c.lhu(section.wrapping_add(SECTION_INDEX)) as u32;
-        let cache = c.lw(this) as u32;
+        let cache = c.read_object::<Streamer, _>(this, |s| s.cache);
         last = gcall(c, WORLD_CACHE_EXPIRE_HULL, [cache, index])?;
     }
     let left = c.lw(node.wrapping_add(NODE_LEFT)) as u32;
@@ -1177,6 +1140,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::maybe_stale;
+
+    // `cWorldCache` fields.
+    const WC_WORLD: u32 = 0x00;
+    const WC_LISTS: u32 = 0x08;
+    const WC_MEMMAN: u32 = 0x0c;
+    const WC_EXPIRY: u32 = 0x1bf0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
@@ -2043,6 +2013,7 @@ mod tests {
             fill(c, &mut r, OBJ, 0x400 / 4);
             c.g[A0][0] = sx(OBJ);
             c.g[A1][0] = (seed % 2) as u64;
+            maybe_stale::<SectionCache>(c, &mut r, OBJ);
         });
     }
 
@@ -2064,6 +2035,7 @@ mod tests {
             put32(c, CFG + CFG_WORLD_CACHE_FREE, 0x1234);
             fill(c, &mut r, OBJ, 0x400 / 4);
             c.g[A0][0] = sx(OBJ);
+            maybe_stale::<SectionCache>(c, &mut r, OBJ);
         });
     }
 
@@ -2100,6 +2072,7 @@ mod tests {
             c.g[A0][0] = sx(OBJ);
             c.g[A1][0] = index as u64;
             c.g[A2][0] = section as u64;
+            maybe_stale::<SectionCache>(c, &mut r, OBJ);
         });
     }
 
@@ -2121,6 +2094,7 @@ mod tests {
             put32(c, CFG + CFG_GET_HULL_COUNT, (seed % 4) as u32);
             fill(c, &mut r, OBJ, 0x480 / 4);
             c.g[A0][0] = sx(OBJ);
+            maybe_stale::<SectionCache>(c, &mut r, OBJ);
         });
     }
 
@@ -2150,13 +2124,14 @@ mod tests {
                 put32(c, clock + CLOCK_FRAME, r.next_u32());
                 let index = (seed % 6) as u32;
                 let states = [0xffff_ffffu32, 0, 1, 3, 4, 5, 0x7fff_ffff, 0x8000_0000];
-                let slot = OBJ + WC_SLOTS + index * SLOT_SIZE;
+                let slot = OBJ + HULL_SLOTS + index * HULL_SLOT_SIZE;
                 put32(c, slot + SLOT_STATE, states[(seed % 8) as usize]);
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = index as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
                 c.f[12] = r.edge_f32();
+                maybe_stale::<SectionCache>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -2184,7 +2159,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_EXPIRE_HULL);
                 let index = (seed % 4) as u32;
-                let slot = OBJ + WC_SLOTS + index * SLOT_SIZE;
+                let slot = OBJ + HULL_SLOTS + index * HULL_SLOT_SIZE;
                 fill(c, &mut r, slot, 0x20 / 4);
                 let expiry = r.next_u32();
                 put32(c, OBJ + WC_EXPIRY, expiry);
@@ -2197,6 +2172,7 @@ mod tests {
                 put32(c, GAME_GP + GP_CLOCK, clock);
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = index as u64;
+                maybe_stale::<SectionCache>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -2227,6 +2203,7 @@ mod tests {
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = index as u64;
                 c.g[A2][0] = full64(&mut r);
+                maybe_stale::<SectionCache>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -2254,7 +2231,7 @@ mod tests {
             fill(c, &mut r, OBJ, 0x500 / 4);
             let page = (seed % 3) as u32;
             let mode = ((seed / 3) % 3) as u32;
-            let slot_page_field = OBJ + WC_SLOTS + page * SLOT_SIZE + SLOT_PAGE;
+            let slot_page_field = OBJ + HULL_SLOTS + page * HULL_SLOT_SIZE + SLOT_PAGE;
             let page_addr = BASE + 0x18000;
             let res_addr = BASE + 0x19000;
             if mode == 0 {
@@ -2273,6 +2250,7 @@ mod tests {
             }
             c.g[A0][0] = sx(OBJ);
             c.g[A1][0] = page as u64;
+            maybe_stale::<SectionCache>(c, &mut r, OBJ);
         });
     }
 
@@ -2309,10 +2287,11 @@ mod tests {
                     5,
                     0x0001_0003,
                 ];
-                let slot = OBJ + WC_SLOTS + index * SLOT_SIZE;
+                let slot = OBJ + HULL_SLOTS + index * HULL_SLOT_SIZE;
                 put32(c, slot + SLOT_STATE, states[(seed as usize) % states.len()]);
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = index as u64;
+                maybe_stale::<SectionCache>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -2341,10 +2320,11 @@ mod tests {
                 fill(c, &mut r, OBJ, 0x480 / 4);
                 let index = (seed % 6) as u32;
                 let states = [0u32, 1, 2, 3, 0xffff_ffff, 0x8000_0000];
-                let slot = OBJ + WC_SLOTS + index * SLOT_SIZE;
+                let slot = OBJ + HULL_SLOTS + index * HULL_SLOT_SIZE;
                 put32(c, slot + SLOT_STATE, states[(seed as usize) % states.len()]);
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = index as u64;
+                maybe_stale::<SectionCache>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -2374,6 +2354,7 @@ mod tests {
                 let index = (seed % 6) as u32;
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = index as u64;
+                maybe_stale::<SectionCache>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -2412,7 +2393,7 @@ mod tests {
                 let count = [0u16, 1, 2, 3][(seed % 4) as usize];
                 put16(
                     c,
-                    table + index * SECTION_DESC_STRIDE + SECTION_DESC_COUNT,
+                    table + index * FILE_SECTION_SIZE + SECTION_DESC_COUNT,
                     count,
                 );
                 put32(c, lists + index * 4, list);
@@ -2428,6 +2409,7 @@ mod tests {
                 }
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = index as u64;
+                maybe_stale::<SectionCache>(c, &mut r, OBJ);
             },
             fakes::kernel_map,
             &[],
@@ -2453,6 +2435,7 @@ mod tests {
             fill(c, &mut r, OBJ, 0x20 / 4);
             c.g[A0][0] = sx(OBJ);
             c.g[A1][0] = (seed % 2) as u64;
+            maybe_stale::<Streamer>(c, &mut r, OBJ);
         });
     }
 
@@ -2478,6 +2461,7 @@ mod tests {
                 put32(c, STREAMER_VIEW_SOURCE + 4 * i, r.next_u32());
             }
             c.g[A0][0] = sx(OBJ);
+            maybe_stale::<Streamer>(c, &mut r, OBJ);
         });
     }
 
@@ -2517,6 +2501,7 @@ mod tests {
             put32(c, AUX + NODE_RIGHT, if has_right { AUX + 0x400 } else { 0 });
             c.g[A0][0] = sx(OBJ);
             c.g[A1][0] = sx(AUX);
+            maybe_stale::<Streamer>(c, &mut r, OBJ);
         });
     }
 }

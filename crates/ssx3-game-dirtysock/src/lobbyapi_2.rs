@@ -1971,6 +1971,7 @@ mod request_tests {
     const ROOM: u32 = OBJECT;
 
     fn room_count(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        crate::difftest::put_c_str(c, 0x004a_4870, "%d");
         const COUNTS: [u64; 8] = [
             7,
             0,

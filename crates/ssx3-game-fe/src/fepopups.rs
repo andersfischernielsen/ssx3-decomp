@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::tick;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -1699,10 +1700,34 @@ fn measure_font_value(c: &mut Cpu, text: u64, string: Measured, wide: bool) -> R
         Measured::InfoWord(info) => Measured::Value(rd(c, info, 4)),
         other => other,
     };
-    let scale = (rdf(c, font, 0x38), rdf(c, font, 0x3c));
+    let scale = font_size(c, font);
     c.f[12] = scale.0.0;
     c.f[13] = scale.1.0;
     Ok(font_rect(c, font, &string, wide, scale))
+}
+
+/// The font's scaled size (`Scale`, `+0x38/+0x3c`).
+fn font_size(c: &mut Cpu, font: u64) -> (FpuF32, FpuF32) {
+    read_font(c, font as u32, |f| {
+        (FpuF32::from_f32(f.scale[0]), FpuF32::from_f32(f.scale[1]))
+    })
+}
+
+/// `font.Scale = font.BaseScale * scale` (`+0x38/+0x3c` from `+0x30/+0x34`).
+fn set_font_size(c: &mut Cpu, font: u64, scale: (FpuF32, FpuF32)) {
+    with_font(c, font as u32, |f| {
+        f.scale = [
+            (FpuF32::from_f32(f.base_scale[0]) * scale.0).to_f32(),
+            (FpuF32::from_f32(f.base_scale[1]) * scale.1).to_f32(),
+        ];
+    });
+}
+
+/// `MaxCharHeight * BaseScale.y` (the font's line height before the text's y scale).
+fn font_line(c: &mut Cpu, font: u64) -> FpuF32 {
+    read_font(c, font as u32, |f| {
+        int_to_float(f.max_char_height as u32 as u64) * FpuF32::from_f32(f.base_scale[1])
+    })
 }
 
 fn store_rect(c: &mut Cpu, out: u64, rect: [FpuF32; 4]) {
@@ -1716,9 +1741,7 @@ fn store_rect(c: &mut Cpu, out: u64, rect: [FpuF32; 4]) {
 fn scale_font(c: &mut Cpu, text: u64) -> R<(FpuF32, FpuF32)> {
     let scale = (rdf(c, text, 0x50), rdf(c, text, 0x54));
     let font = call(c, GET_FONT, &[text])?;
-    let size = (rdf(c, font, 0x30) * scale.0, rdf(c, font, 0x34) * scale.1);
-    wrf(c, font, 0x38, size.0);
-    wrf(c, font, 0x3c, size.1);
+    set_font_size(c, font, scale);
     Ok(scale)
 }
 
@@ -1809,7 +1832,7 @@ fn measure_line(c: &mut Cpu, text: u64, string: u64, out: u64, wide: bool) -> Fl
     let rect = measure_font_value(c, text, Measured::Value(string), wide)?;
     store_rect(c, out, rect);
     let font = call(c, GET_FONT, &[text])?;
-    let line = int_to_float(rd(c, font, 0x14)) * rdf(c, font, 0x34);
+    let line = font_line(c, font);
     wrf(c, out, 0xc, scale_y * line);
     Ok(())
 }
@@ -1821,7 +1844,7 @@ fn measure_line_value(c: &mut Cpu, text: u64, string: u64, wide: bool) -> R<[Fpu
     let (_, scale_y) = scale_font(c, text)?;
     let mut rect = measure_font_value(c, text, Measured::Value(string), wide)?;
     let font = call(c, GET_FONT, &[text])?;
-    let line = int_to_float(rd(c, font, 0x14)) * rdf(c, font, 0x34);
+    let line = font_line(c, font);
     rect[3] = scale_y * line;
     Ok(rect)
 }
@@ -3251,9 +3274,7 @@ pub fn popup_confirm_check_and_fix_text_entry(
     // text and dots are owned rectangles.
     let (size_x, _) = widget_size_value(c, text)?;
     let font = call(c, GET_FONT, &[text])?;
-    let font_size = (rdf(c, font, 0x30) * scale.0, rdf(c, font, 0x34) * scale.1);
-    wrf(c, font, 0x38, font_size.0);
-    wrf(c, font, 0x3c, font_size.1);
+    set_font_size(c, font, scale);
     let capacity = rd(c, this, 0x328);
     let buffer = call(
         c,

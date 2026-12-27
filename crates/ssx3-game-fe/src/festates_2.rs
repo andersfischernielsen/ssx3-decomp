@@ -29,7 +29,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::hud::{Hud1P, HudRiderInfo, read_hud, with_hud};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::ui::TextureElement;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 /// A call into register-level code that can unwind.
@@ -182,45 +185,26 @@ pub mod hud {
     pub const METER_COUNT: u32 = 2;
     pub const METER_STRIDE: u32 = 0x8c;
     pub const METER_OBJECT: u32 = 0x8;
-    /// The "extra" HUD (event handler messages 8 and 9): active flag, two animation timers.
-    pub const EXTRA_ACTIVE: u32 = 0x160;
-    pub const EXTRA_TIMER: u32 = 0x164;
-    pub const EXTRA_TIMER_2: u32 = 0x168;
-    /// The mission the HUD shows (-1: none) and the song title slide (`+0x190..`).
+    /// The mission the HUD shows (-1: none).
+    #[cfg(test)]
     pub const MISSION: u32 = 0x18c;
-    pub const SLIDE_TIMER: u32 = 0x190;
-    pub const SLIDE_ALPHA_IN: u32 = 0x194;
-    pub const SLIDE_ALPHA_OUT: u32 = 0x198;
-    pub const SONG_LINES: u32 = 0x3a4;
-    pub const SONG_ARTIST_LINE: u32 = 0x3a8;
+    #[cfg(test)]
     pub const SONG_TITLE_HASH: u32 = 0x3b4;
-    pub const MESSAGE_TIMER: u32 = 0x3c0;
-    pub const MESSAGE_ID: u32 = 0x3c4;
-    pub const MESSAGE_PARAM: u32 = 0x3c8;
-    pub const FLAGS: u32 = 0x3cc;
-    pub const HOLD_A: u32 = 0x3d4;
-    pub const HOLD_B: u32 = 0x3d8;
     /// The HUD font (`Font*`).
+    #[cfg(test)]
     pub const FONT: u32 = 0x42c;
-    pub const F474: u32 = 0x474;
-    pub const F478: u32 = 0x478;
-    pub const F47C: u32 = 0x47c;
-    pub const F480: u32 = 0x480;
-    pub const F484: u32 = 0x484;
-    pub const F488: u32 = 0x488;
-    pub const F48C: u32 = 0x48c;
     /// Textures (`UITexture*`): collected-count icon, race-time plates, mission plates.
+    #[cfg(test)]
     pub const TEX_COLLECTED: u32 = 0x4a8;
-    pub const TEX_TIME_ALT: u32 = 0x49c;
-    pub const TEX_TIME: u32 = 0x4b4;
+    #[cfg(test)]
     pub const TEX_MISSION: u32 = 0x4cc;
+    #[cfg(test)]
     pub const TEX_MISSION_ICON: u32 = 0x4d0;
     /// The wide texts of messages 12..15: text A at `+0x944` (its fade timer at `+0xa44`), text B
     /// at `+0xa48`.
     pub const TEXT_A: u32 = 0x944;
-    pub const TEXT_A_ALPHA: u32 = 0xa44;
     pub const TEXT_B: u32 = 0xa48;
-    /// Flag bits of `FLAGS` the event handler sets and clears.
+    /// Flag bits of `mRenderFlags` the event handler sets and clears.
     pub const FLAG_TITLE: u32 = 0x1_0000;
     pub const FLAG_TEXT_A: u32 = 0x2_0000;
     pub const FLAG_TEXT_B: u32 = 0x4_0000;
@@ -269,13 +253,6 @@ pub const RIDER_BASE_SCORE: u32 = 0x7c;
 /// The game mode byte (`0x535c10`; 0 and 5 show the race clock) and the per-player time table.
 pub const GAME_MODE: u32 = 0x0053_5c10;
 pub const TIME_TABLE: u32 = 0x0053_6640;
-/// Font fields: the glyph height word, the base scale and the effective scale, the colour.
-pub mod font_at {
-    pub const HEIGHT: u32 = 0x14;
-    pub const BASE_SCALE: u32 = 0x30;
-    pub const SCALE: u32 = 0x38;
-    pub const COLOR: u32 = 0x40;
-}
 /// Format strings and colour constants the old bodies point at (`.rodata` / `.data`).
 pub const FMT_CLOCK: u32 = 0x0046_ed68;
 pub const FMT_INT: u32 = 0x004a_2138;
@@ -302,41 +279,39 @@ fn meter_object(this: u64, meter: u32) -> u64 {
     )
 }
 
+/// Adopt the HUD at `this` once the base state and the two radars are built (they write their
+/// bytes raw), and its embedded glow element as a fresh [`TextureElement`].
+fn adopt_hud(c: &mut Cpu, this: u64) -> &mut Hud1P {
+    let hud = this as u32;
+    c.object::<TextureElement>(hud.wrapping_add(Hud1P::GLOW))
+        .reset();
+    c.object::<Hud1P>(hud)
+}
+
 /// `cOVStateHUD1P_ctor(this)` (0x1e9a30): the base `UIState` (the caller's `a1` is passed on
-/// unchanged), the vtable, the two `HUDMeter`s, then the display fields. Returns `this`.
+/// unchanged), the vtable and the two `HUDMeter`s, then adopts the HUD and its glow element and
+/// clears the hide counters. Returns `this`.
 pub fn hud1p_ctor(c: &mut Cpu, this: u64, arg1: u64) -> Res<u64> {
     call(c, UI_STATE_CTOR, &[this, arg1])?;
     wr(c, this, STATE_VTABLE, u64::from(HUD1P_VTABLE));
     for meter in 0..hud::METER_COUNT {
         call(c, HUD_METER_CTOR, &[meter_object(this, meter)])?;
     }
-    wr(c, this, hud::F474, u64::MAX);
-    wr(c, this, hud::F48C, u64::from(ONE.0));
-    wr(c, this, hud::HOLD_A, 0);
-    wr(c, this, hud::HOLD_B, 0);
-    wr(c, this, hud::F478, u64::from(ONE.0));
-    wr(c, this, hud::F47C, u64::from(ONE.0));
-    wr(c, this, hud::F480, 0);
-    wr(c, this, hud::F484, 0);
-    wr(c, this, hud::F488, u64::from(ONE.0));
+    let hud = adopt_hud(c, this);
+    hud.hide_hud = 0;
+    hud.hide_hud_ov = 0;
     Ok(this)
 }
 
 /// `cOVStateHUD1P_ctor_2(this)` (0x21cba0): as the first constructor with the base state's
-/// `a1` cleared, and without the two hold counters. Returns `this`.
+/// `a1` cleared, and without clearing the hide counters. Returns `this`.
 pub fn hud1p_ctor_2(c: &mut Cpu, this: u64) -> Res<u64> {
     call(c, UI_STATE_CTOR, &[this, 0])?;
     wr(c, this, STATE_VTABLE, u64::from(HUD1P_VTABLE));
     for meter in 0..hud::METER_COUNT {
         call(c, HUD_METER_CTOR, &[meter_object(this, meter)])?;
     }
-    wr(c, this, hud::F474, u64::MAX);
-    wr(c, this, hud::F48C, u64::from(ONE.0));
-    wr(c, this, hud::F478, u64::from(ONE.0));
-    wr(c, this, hud::F47C, u64::from(ONE.0));
-    wr(c, this, hud::F480, 0);
-    wr(c, this, hud::F484, 0);
-    wr(c, this, hud::F488, u64::from(ONE.0));
+    adopt_hud(c, this);
     Ok(this)
 }
 
@@ -362,65 +337,63 @@ pub fn hud1p_handle_event(c: &mut Cpu, this: u64, message: u64, param: u64) -> R
     if message >= 0x10 {
         return Ok(0);
     }
+    let hud = this as u32;
     match message as u32 {
-        0 => wr(c, this, hud::HOLD_A, 1),
-        1 => wr(c, this, hud::HOLD_A, 0),
-        2 => wr(c, this, hud::HOLD_B, 0),
-        3 => {
-            let count = rd(c, this, hud::HOLD_B);
-            wr(c, this, hud::HOLD_B, sx((count as u32).wrapping_add(1)));
-        }
-        4 => {
-            let count = rd(c, this, hud::HOLD_B);
-            if (count as i64) > 0 {
-                wr(c, this, hud::HOLD_B, sx((count as u32).wrapping_sub(1)));
+        0 => with_hud(c, hud, |h| h.hide_hud = 1),
+        1 => with_hud(c, hud, |h| h.hide_hud = 0),
+        2 => with_hud(c, hud, |h| h.hide_hud_ov = 0),
+        3 => with_hud(c, hud, |h| h.hide_hud_ov = h.hide_hud_ov.wrapping_add(1)),
+        4 => with_hud(c, hud, |h| {
+            if h.hide_hud_ov > 0 {
+                h.hide_hud_ov = h.hide_hud_ov.wrapping_sub(1);
             }
-        }
+        }),
         5 => song_title(c, this)?,
-        6 => {
-            wr(c, this, hud::MESSAGE_PARAM, 0);
-            wr(c, this, hud::MESSAGE_ID, 8);
-            wr(c, this, hud::MESSAGE_TIMER, 0);
-        }
+        6 => with_hud(c, hud, |h| {
+            h.event_state_data = 0;
+            h.event_state_hfx = 8;
+            h.event_state_frame = f32::from_bits(0);
+        }),
         7 => {
-            let flags = rd(c, this, hud::FLAGS) as u32;
-            wr(c, this, hud::FLAGS, u64::from(flags & 0xffbd_c3ff));
-            wr(c, this, hud::MISSION, 0xffff_ffff);
-            wr(c, this, hud::MESSAGE_ID, 0x50);
-            wr(c, this, hud::MESSAGE_TIMER, 0);
-            wr(c, this, hud::TEXT_A_ALPHA, 0);
+            with_hud(c, hud, |h| {
+                h.render_flags &= 0xffbd_c3ff;
+                h.last_mission_id = 0xffff_ffff;
+                h.event_state_hfx = 0x50;
+                h.event_state_frame = f32::from_bits(0);
+                h.message_frame = f32::from_bits(0);
+            });
             c.sh(at(this, hud::TEXT_A), 0);
         }
-        8 => {
-            wr(c, this, hud::EXTRA_TIMER_2, 0);
-            wr(c, this, hud::EXTRA_ACTIVE, 1);
-        }
-        9 => {
-            wr(c, this, hud::EXTRA_TIMER, 0);
-            wr(c, this, hud::EXTRA_ACTIVE, 0);
-            wr(c, this, hud::EXTRA_TIMER_2, 0);
-        }
+        8 => with_hud(c, hud, |h| {
+            h.flash_icon_time = f32::from_bits(0);
+            h.flash_icon = 1;
+        }),
+        9 => with_hud(c, hud, |h| {
+            h.flash_icon_phase = f32::from_bits(0);
+            h.flash_icon = 0;
+            h.flash_icon_time = f32::from_bits(0);
+        }),
         12 => {
-            let flags = rd(c, this, hud::FLAGS) as u32;
-            wr(c, this, hud::TEXT_A_ALPHA, 0);
-            wr(c, this, hud::FLAGS, u64::from(flags | hud::FLAG_TEXT_A));
+            with_hud(c, hud, |h| {
+                h.message_frame = f32::from_bits(0);
+                h.render_flags |= hud::FLAG_TEXT_A;
+            });
             call(c, USTR_COPY, &[sub(this, hud::TEXT_A), param])?;
         }
         13 => {
-            let flags = rd(c, this, hud::FLAGS) as u32;
             c.sh(at(this, hud::TEXT_A), 0);
-            wr(c, this, hud::TEXT_A_ALPHA, 0);
-            wr(c, this, hud::FLAGS, u64::from(flags & !hud::FLAG_TEXT_A));
+            with_hud(c, hud, |h| {
+                h.message_frame = f32::from_bits(0);
+                h.render_flags &= !hud::FLAG_TEXT_A;
+            });
         }
         14 => {
-            let flags = rd(c, this, hud::FLAGS) as u32;
-            wr(c, this, hud::FLAGS, u64::from(flags | hud::FLAG_TEXT_B));
+            with_hud(c, hud, |h| h.render_flags |= hud::FLAG_TEXT_B);
             call(c, USTR_COPY, &[sub(this, hud::TEXT_B), param])?;
         }
         15 => {
-            let flags = rd(c, this, hud::FLAGS) as u32;
             c.sh(at(this, hud::TEXT_B), 0);
-            wr(c, this, hud::FLAGS, u64::from(flags & !hud::FLAG_TEXT_B));
+            with_hud(c, hud, |h| h.render_flags &= !hud::FLAG_TEXT_B);
         }
         // 10 and 11 have no handler.
         _ => {}
@@ -431,8 +404,8 @@ pub fn hud1p_handle_event(c: &mut Cpu, this: u64, message: u64, param: u64) -> R
 /// Message 5: look up the current song title; when there is one, its hash is the key. The
 /// slide (`+0x190..`) restarts unless the same title is already shown.
 fn song_title(c: &mut Cpu, this: u64) -> Res<()> {
-    let flags = rd(c, this, hud::FLAGS) as u32;
-    wr(c, this, hud::FLAGS, u64::from(flags & !hud::FLAG_TITLE));
+    let hud = this as u32;
+    with_hud(c, hud, |h| h.render_flags &= !hud::FLAG_TITLE);
     let audio = call(c, AUDIO_GET_INSTANCE, &[])?;
     let title = call(
         c,
@@ -442,35 +415,68 @@ fn song_title(c: &mut Cpu, this: u64) -> Res<()> {
     // The key: `0xf0000000` (sign-extended) when there is no title text.
     let mut hash: u64 = 0xffff_ffff_f000_0000;
     if title != 0 && c.lb(title as u32) != 0 {
-        let flags = rd(c, this, hud::FLAGS) as u32;
-        wr(c, this, hud::FLAGS, u64::from(flags | hud::FLAG_TITLE));
+        with_hud(c, hud, |h| h.render_flags |= hud::FLAG_TITLE);
         hash = call(c, STR_HASH, &[title])?;
     }
-    let flags = rd(c, this, hud::FLAGS) as u32;
-    if flags & hud::FLAG_TITLE != 0 {
-        let shown = rd(c, this, hud::SONG_TITLE_HASH);
-        if hash == shown {
-            return Ok(());
-        }
+    let (flags, shown) = read_hud(c, hud, |h| (h.render_flags, h.last_song_name_hash_id));
+    if flags & hud::FLAG_TITLE != 0 && hash == sx(shown) {
+        return Ok(());
     }
-    wr(c, this, hud::SONG_TITLE_HASH, hash);
-    wr(c, this, hud::SLIDE_TIMER, 0xbf80_0000);
-    wr(c, this, hud::SLIDE_ALPHA_IN, 0);
-    wr(c, this, hud::SLIDE_ALPHA_OUT, 0);
-    wr(c, this, hud::SONG_LINES, 0);
-    wr(c, this, hud::SONG_ARTIST_LINE, 0);
+    with_hud(c, hud, |h| {
+        h.last_song_name_hash_id = hash as u32;
+        h.big_radio_anim_frame = f32::from_bits(0xbf80_0000);
+        h.big_radio_bkgd_anim_frame = f32::from_bits(0);
+        h.big_radio_text_anim_frame = f32::from_bits(0);
+        h.big_radio_text_lines_num = 0;
+        h.big_radio_text_line_song_index_max = 0;
+    });
     Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
 // HUD draw helpers.
 
+/// `mpHUDFont`, sign-extended as `lw` reads it.
+fn hud_font(c: &mut Cpu, this: u64) -> u64 {
+    sx(read_hud(c, this as u32, |h| h.hud_font))
+}
+
+/// `mLastMissionID`, sign-extended as `lw` reads it.
+fn hud_mission(c: &mut Cpu, this: u64) -> u64 {
+    sx(read_hud(c, this as u32, |h| h.last_mission_id))
+}
+
+/// `mpGenTexElem[index]`, sign-extended as `lw` reads it.
+fn hud_tex(c: &mut Cpu, this: u64, index: usize) -> u64 {
+    sx(read_hud(c, this as u32, |h| h.gen_tex_elem[index]))
+}
+
 /// The font's effective scale (`+0x38`, `+0x3c`) from its base scale (`+0x30`, `+0x34`) times `x`, `y`.
 fn draw_text_font_scale(c: &mut Cpu, font: u64, x: FpuF32, y: FpuF32) {
-    let width = rdf(c, font, font_at::BASE_SCALE) * x;
-    let height = rdf(c, font, font_at::BASE_SCALE + 4) * y;
-    wrf(c, font, font_at::SCALE, width);
-    wrf(c, font, font_at::SCALE + 4, height);
+    with_font(c, font as u32, |f| {
+        let width = FpuF32::from_f32(f.base_scale[0]) * x;
+        let height = FpuF32::from_f32(f.base_scale[1]) * y;
+        f.scale = [width.to_f32(), height.to_f32()];
+    });
+}
+
+/// The font's line height (`MaxCharHeight`) as a float, and its base scale's y.
+fn font_line_and_base_y(c: &mut Cpu, font: u64) -> (FpuF32, FpuF32) {
+    read_font(c, font as u32, |f| {
+        (
+            FpuF32::from_i32(f.max_char_height),
+            FpuF32::from_f32(f.base_scale[1]),
+        )
+    })
+}
+
+/// The font's colour (`a, r, g, b`) set from four words at `source` (a static colour).
+fn copy_font_color(c: &mut Cpu, source: u32, font: u64) {
+    let mut color = [0f32; 4];
+    for (i, lane) in color.iter_mut().enumerate() {
+        *lane = f32::from_bits(c.lwu(source.wrapping_add(4 * i as u32)) as u32);
+    }
+    with_font(c, font as u32, |f| f.color = color);
 }
 
 /// A pair of floats a draw call takes by pointer: a finished value the typed code lends for the
@@ -528,6 +534,24 @@ fn lend_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T
     })
 }
 
+/// `lw panel+offset` of one of the HUD's rider panels (`rider_info[slot]`, at
+/// `this + 0x48 + 0x8c * slot`): the typed field when the live HUD owns the panel, else the guest
+/// word (fixtures).
+fn panel_word(
+    c: &mut Cpu,
+    this: u64,
+    panel: u64,
+    offset: u32,
+    field: fn(&HudRiderInfo) -> i32,
+) -> u64 {
+    let rel = (panel as u32).wrapping_sub(this as u32).wrapping_sub(0x48);
+    let slot = (rel / 0x8c) as usize;
+    if rel % 0x8c == 0 && slot < 2 && c.live_object::<Hud1P>(this as u32).is_some() {
+        return sx(read_hud(c, this as u32, |h| field(&h.rider_info[slot])) as u32);
+    }
+    rd(c, panel, offset)
+}
+
 /// Four colour floats at a guest constant.
 fn colour_at(c: &mut Cpu, address: u32) -> [FpuF32; 4] {
     [0, 4, 8, 12].map(|i| FpuF32(c.lwu(address.wrapping_add(i)) as u32))
@@ -551,7 +575,7 @@ pub fn hud1p_draw_race_time(
 ) -> Res<u64> {
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, APP_GAME);
-    let slot = rd(c, rider, 0);
+    let slot = panel_word(c, this, rider, 0, |p| p.rider);
     let ai = c.read_object::<GameModule, _>(game as u32, |g| g.ai);
     let riders = c.read_object::<Ai, _>(ai, |a| a.riders);
     // A slot past the six-entry rider table is a state the game never reaches: halt.
@@ -560,10 +584,10 @@ pub fn hud1p_draw_race_time(
         return Ok(0);
     };
     let player = sx(player);
-    let mut texture = rd(c, this, hud::TEX_TIME);
+    let mut texture = hud_tex(c, this, 8);
     let mut element = TIME_ELEM;
     if flag != 0 {
-        texture = rd(c, this, hud::TEX_TIME_ALT);
+        texture = hud_tex(c, this, 2);
         element = TIME_ELEM_ALT;
     }
     let elem = sx(((element as u32).wrapping_mul(hud_elem::STRIDE)).wrapping_add(elems as u32));
@@ -618,7 +642,7 @@ pub fn hud1p_draw_race_time(
             ],
         )
     } else {
-        let base_score = rd(c, rider, RIDER_BASE_SCORE);
+        let base_score = panel_word(c, this, rider, RIDER_BASE_SCORE, |p| p.point_offset);
         let score = sx((value as u32).wrapping_add(base_score as u32));
         sprintf_guest_format(c, FMT_INT, &[Arg::Int(score)])
     };
@@ -628,17 +652,17 @@ pub fn hud1p_draw_race_time(
     let text_scale = gp_float(c, -0x5340);
     let scale_y = scale[1] * text_scale;
     let scale_x = scale[0] * text_scale;
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
     draw_text_font_scale(c, font, scale_x, scale_y);
-    let font = rd(c, this, hud::FONT);
-    copy_words(c, COLOR_TIME_TEXT, at(font, font_at::COLOR), 4);
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
+    copy_font_color(c, COLOR_TIME_TEXT, font);
+    let font = hud_font(c, this);
     c.f[12] = middle.0;
     c.f[13] = below.0;
     lend_text(c, &text, |c, text| {
         call(c, FONT_DRAW_TEXT_CENTERED, &[font, text])
     })?;
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
     draw_text_font_scale(c, font, ONE, ONE);
     Ok(font)
 }
@@ -684,7 +708,7 @@ pub fn hud1p_draw_collected_count(
     let elem = sub(elems, COLLECTED_ELEM);
     let element = elem as u32;
     let position = elem_position_value(c, element);
-    let texture = rd(c, this, hud::TEX_COLLECTED);
+    let texture = hud_tex(c, this, 5);
     let size = elem_size_value(c, element, texture as u32);
     let scale = elem_scale_value(c, element);
     let size = [size[0] * pop, size[1] * pop];
@@ -695,7 +719,7 @@ pub fn hud1p_draw_collected_count(
         align_elem_position_value(c, position, size, [ONE, ONE], this, x, align_h, align_v)?;
     let layer = c.lb(at(elems, COLLECTED_LAYER));
     set_draw_layer(c, layer);
-    let texture = rd(c, this, hud::TEX_COLLECTED);
+    let texture = hud_tex(c, this, 5);
     draw_sprite(
         c,
         this,
@@ -707,30 +731,28 @@ pub fn hud1p_draw_collected_count(
     )?;
     // The text: right of the plate, vertically centred on it.
     let next_x = place[0] + size[0];
-    let font = rd(c, this, hud::FONT);
-    let line_height = FpuF32::from_i32(c.lw(at(font, font_at::HEIGHT)) as u32 as i32);
-    let text_height = line_height * rdf(c, font, font_at::BASE_SCALE + 4) * scale[1];
+    let font = hud_font(c, this);
+    let (line_height, base_y) = font_line_and_base_y(c, font);
+    let text_height = line_height * base_y * scale[1];
     let centred = place[1] + (size[1] - text_height) * HALF;
     let colour = if threshold.lt(anim) {
         elem_colour_value(c, element)
     } else {
         colour_at(c, COLOR_COLLECTED_DIM)
     };
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
     draw_text_font_scale(c, font, scale[0], scale[1]);
-    let font = rd(c, this, hud::FONT);
-    for (i, v) in colour.into_iter().enumerate() {
-        wrf(c, font, font_at::COLOR + 4 * i as u32, v);
-    }
+    let font = hud_font(c, this);
+    with_font(c, font as u32, |f| f.color = colour.map(FpuF32::to_f32));
     let index = virtual_call(c, sub(rider, PLAYER_SCORE), 0, SCORE_SLOT)?;
     let collected = call(c, BE_TRACK_COLLECTED_COUNT, &[iface, index, event])?;
     let total = call(c, BE_TOTAL_COLLECTIBLES, &[iface, event])?;
     let text = sprintf_guest_format(c, FMT_COUNT, &[Arg::Int(collected), Arg::Int(total)]);
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
     c.f[12] = next_x.0;
     c.f[13] = centred.0;
     lend_text(c, &text, |c, text| call(c, FONT_DRAW_TEXT, &[font, text]))?;
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
     draw_text_font_scale(c, font, ONE, ONE);
     Ok(font)
 }
@@ -779,7 +801,7 @@ pub fn hud1p_draw_mission_status(c: &mut Cpu, this: u64, hud_data: u64) -> Res<u
     let unit = sx(gp_addr(c, GP_STATIC_SCALE));
     let element = elem as u32;
     let position = elem_position_value(c, element);
-    let texture = rd(c, this, hud::TEX_MISSION);
+    let texture = hud_tex(c, this, 14);
     let size = elem_size_value(c, element, texture as u32);
     let align_h = c.lb(at(hud_data, MISSION_ALIGN_H));
     let align_v = c.lb(at(hud_data, MISSION_ALIGN_V));
@@ -790,7 +812,7 @@ pub fn hud1p_draw_mission_status(c: &mut Cpu, this: u64, hud_data: u64) -> Res<u
     let place = align_elem_position_value(c, position, size, scale, this, 0, align_h, align_v)?;
     let colour = elem_colour_value(c, element);
     set_draw_layer(c, layer);
-    let texture = rd(c, this, hud::TEX_MISSION);
+    let texture = hud_tex(c, this, 14);
     draw_sprite(
         c,
         this,
@@ -802,7 +824,7 @@ pub fn hud1p_draw_mission_status(c: &mut Cpu, this: u64, hud_data: u64) -> Res<u
     )?;
     let instance = call(c, BE_GET, &[])?;
     let iface = call(c, BE_INTERFACE, &[instance, 0xa])?;
-    let mission = rd(c, this, hud::MISSION);
+    let mission = hud_mission(c, this);
     let complete = call(c, BE_IS_MISSION_COMPLETE, &[iface, mission])?;
     let colour = colour_at(
         c,
@@ -818,7 +840,7 @@ pub fn hud1p_draw_mission_status(c: &mut Cpu, this: u64, hud_data: u64) -> Res<u
     let icon_y = left + gp_float(c, GP_STATIC_OFFSET + 4);
     let layer = sx((layer as u32).wrapping_add(1));
     set_draw_layer(c, layer);
-    let icon = rd(c, this, hud::TEX_MISSION_ICON);
+    let icon = hud_tex(c, this, 15);
     draw_sprite(
         c,
         this,
@@ -829,22 +851,22 @@ pub fn hud1p_draw_mission_status(c: &mut Cpu, this: u64, hud_data: u64) -> Res<u
         colour,
     )?;
     // The mission number, centred on the plate in the mission text colour.
-    let font = rd(c, this, hud::FONT);
-    let line_height = FpuF32::from_i32(c.lw(at(font, font_at::HEIGHT)) as u32 as i32);
-    let text_height = line_height * rdf(c, font, font_at::BASE_SCALE + 4) * gp_float(c, -0x5328);
-    let mission = rd(c, this, hud::MISSION);
+    let font = hud_font(c, this);
+    let (line_height, base_y) = font_line_and_base_y(c, font);
+    let text_height = line_height * base_y * gp_float(c, -0x5328);
+    let mission = hud_mission(c, this);
     let number = call(c, BE_FIND_MISSION, &[iface, mission])?;
-    let font = rd(c, this, hud::FONT);
-    copy_words(c, COLOR_MISSION_TEXT, at(font, font_at::COLOR), 4);
+    let font = hud_font(c, this);
+    copy_font_color(c, COLOR_MISSION_TEXT, font);
     let layer = sx((layer as u32).wrapping_add(2));
     let label = sx((number as u32).wrapping_add(1));
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
     let label_scale = gp_float(c, -0x5324);
     draw_text_font_scale(c, font, label_scale, label_scale);
     set_draw_layer(c, layer);
     let centre_x = place[0] + text_x;
     let centre_y = place[1] + text_y;
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
     c.f[12] = centre_x.0;
     c.f[13] = (centre_y - text_height).0;
     call(
@@ -852,11 +874,8 @@ pub fn hud1p_draw_mission_status(c: &mut Cpu, this: u64, hud_data: u64) -> Res<u
         FONT_DRAW_TEXT_CENTERED_VARARGS,
         &[font, sx(FMT_INT), label],
     )?;
-    let font = rd(c, this, hud::FONT);
-    let width = rdf(c, font, font_at::BASE_SCALE);
-    let height = rdf(c, font, font_at::BASE_SCALE + 4);
-    wrf(c, font, font_at::SCALE, width);
-    wrf(c, font, font_at::SCALE + 4, height);
+    let font = hud_font(c, this);
+    with_font(c, font as u32, |f| f.scale = f.base_scale);
     Ok(font)
 }
 
@@ -995,6 +1014,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Font fields: the glyph height word and the base scale (fixtures write them raw).
+    mod font_at {
+        pub const HEIGHT: u32 = 0x14;
+        pub const BASE_SCALE: u32 = 0x30;
+    }
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use std::ptr::addr_of_mut;

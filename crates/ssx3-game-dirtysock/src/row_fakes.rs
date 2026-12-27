@@ -168,7 +168,7 @@ fn suite() -> &'static Suite {
     SUITE.get().expect("a suite")
 }
 
-fn row() -> Row {
+pub(crate) fn row() -> Row {
     ROW.get().expect("a row")
 }
 
@@ -343,7 +343,13 @@ macro_rules! callees {
                 fall_back(c, prev_cell($name), ssx3_ee::$sshard::$sgenerated);
             }
             if active($suite) {
-                stand_in(c, body, $stores);
+                // BuddyMan_Connect returns the second destructor's v0.
+                // Run its original body, the installed destructor is void.
+                if $starget == 0x0031_8260 && $crate::row_fakes::row().entry == 0x0026_1248 {
+                    stand_in(c, ssx3_ee::$sshard::$sgenerated, $stores);
+                } else {
+                    stand_in(c, body, $stores);
+                }
             } else {
                 body(c);
             }
@@ -522,11 +528,29 @@ fn unwinds(seeds: u32) {
             let memory = snapshot(&mut c);
             (outcome, script, memory)
         };
-        let total = end(None, row.old).0.calls.len();
+        let replay = difftest::vectors::replay();
+        let total = end(None, if replay { typed(&row) } else { row.old })
+            .0
+            .calls
+            .len();
         for n in 0..total {
             let at = format!("seed {seed}, call {n} of {total} unwinds");
-            let old = end(Some(n), row.old);
             let typed = end(Some(n), typed(&row));
+            let mut d = difftest::vectors::Digest::default();
+            d.u64(typed.0.sp);
+            d.u64(typed.0.v0);
+            difftest::vectors::check_outcome(seed * MAX_CALLS as u32 + n as u32, &d);
+            if replay {
+                assert_eq!(typed.0.calls.len(), n + 1, "{at}");
+                assert_eq!(typed.0.pc, UNWOUND_PC | (n as u32) << 4, "{at}");
+                assert!(
+                    typed.1.at_unwind.as_ref() == Some(&typed.2),
+                    "{at}: stored after unwind"
+                );
+                unwound.extend(typed.0.calls.last().map(|c| c.target));
+                continue;
+            }
+            let old = end(Some(n), row.old);
             for (side, (outcome, script, memory)) in [("old", &old), ("typed", &typed)] {
                 assert_eq!(outcome.calls.len(), n + 1, "{at}: {side} went on");
                 assert_eq!(outcome.pc, UNWOUND_PC | (n as u32) << 4, "{at}: {side} pc");
@@ -534,6 +558,7 @@ fn unwinds(seeds: u32) {
                 assert!(then == memory, "{at}: {side} stored after it");
             }
             assert_same(&old.0.calls, &typed.0.calls, &at);
+            assert_eq!(old.0.v0, typed.0.v0, "{at}: v0");
             assert!(old.2 == typed.2, "{at}: memory differs");
             let target = old.0.calls.last().map(|call| call.target);
             if target.is_some_and(|at| suite().lent_below.contains(&at)) {

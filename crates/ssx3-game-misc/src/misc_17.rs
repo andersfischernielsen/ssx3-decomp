@@ -354,17 +354,15 @@ pub fn sce_pad_init(c: &mut Cpu, arg0: u32) -> R<u32> {
 // --- Remaining libkernel syscall stubs (0x00423aa0..0x00424200). ------------------------------
 
 /// `int RemoveIntcHandler(int cause, int id)` (0x423aa0): unregister handler `id` through the
-/// machine hook; returns 0.
+/// machine hook and return its count or error.
 pub fn remove_intc_handler(c: &mut Cpu, _cause: u32, id: u32) -> u32 {
-    (c.hooks.remove_handler)(c, false, id as i32);
-    0
+    (c.hooks.remove_handler)(c, false, id as i32) as u32
 }
 
 /// `int RemoveDmacHandler(int channel, int id)` (0x423ad0): unregister DMAC handler `id`
-/// through the machine hook; returns 0.
+/// through the machine hook and return its count or error.
 pub fn remove_dmac_handler(c: &mut Cpu, _channel: u32, id: u32) -> u32 {
-    (c.hooks.remove_handler)(c, true, id as i32);
-    0
+    (c.hooks.remove_handler)(c, true, id as i32) as u32
 }
 
 /// `int ReleaseAlarm(int id)` (0x423b30): syscall 0xfd. Alarms are gone; halts and answers -1.
@@ -1756,16 +1754,12 @@ mod tests {
     }
 
     /// The old bodies' kernel calls as the typed side makes them: removed services dropped with
-    /// -1, the two handler removals mapped to the remove-handler hook with v0 = 0, hardware
-    /// traps kept.
+    /// -1, hardware traps kept.
     fn stub_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
         match r[0] as u32 {
             0x0042_3b34 | 0x0042_3ba4 | 0x0042_3bb4 | 0x0042_3be4 | 0x0042_3c34 | 0x0042_3cc4
             | 0x0042_3da4 | 0x0042_3db4 => Map::Drop(u64::MAX),
-            _ => match fakes::kernel_map(c, r) {
-                Map::As(rec) if rec[0] == fakes::hook::REMOVE_HANDLER as u64 => Map::AsWith(rec, 0),
-                m => m,
-            },
+            _ => fakes::kernel_map(c, r),
         }
     }
 
@@ -1789,7 +1783,7 @@ mod tests {
         a_remove_intc_handler
     );
 
-    /// `RemoveIntcHandler`: hook removal with the incoming handler id, returns 0.
+    /// `RemoveIntcHandler`: hook removal with the incoming handler id, returning the count or error.
     #[test]
     fn remove_intc_handler_boundary() {
         boundary_mapped(
@@ -1798,6 +1792,7 @@ mod tests {
             8,
             &|c, seed| {
                 stub_args(c, seed, 0x0042_3aa0);
+                c.state::<fakes::RemoveResult>().0 = (seed % 3) as i32 - 1;
                 c.g[A0][0] = (seed % 16) as u64;
                 c.g[A1][0] = (0x100 + seed) as u64;
             },
@@ -1813,7 +1808,7 @@ mod tests {
         a_remove_dmac_handler
     );
 
-    /// `RemoveDmacHandler`: hook removal with dmac=true and the incoming id, returns 0.
+    /// `RemoveDmacHandler`: hook removal with dmac=true and the incoming id, returning the count or error.
     #[test]
     fn remove_dmac_handler_boundary() {
         boundary_mapped(
@@ -1822,6 +1817,7 @@ mod tests {
             8,
             &|c, seed| {
                 stub_args(c, seed, 0x0042_3ad0);
+                c.state::<fakes::RemoveResult>().0 = (seed % 3) as i32 - 1;
                 c.g[A0][0] = (seed % 8) as u64;
                 c.g[A1][0] = (0x200 + seed) as u64;
             },

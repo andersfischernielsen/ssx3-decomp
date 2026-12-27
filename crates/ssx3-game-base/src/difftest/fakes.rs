@@ -568,6 +568,41 @@ thread_local! {
     static FOLDING: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
+/// For a fake whose callee is lent a buffer on the stack (a pointer the harness counts as equal):
+/// fold the buffer's `words` words into the ones at `sums`, which the RAM comparison covers.
+pub fn sum_lent(c: &mut Cpu, lent: u32, words: u32, sums: u32) {
+    for at in (0..4 * words).step_by(4) {
+        let v = c.bus.read32(lent.wrapping_add(at));
+        let sum = c.bus.read32(sums + at);
+        c.bus
+            .write32(sums + at, sum.wrapping_mul(31).wrapping_add(v));
+    }
+}
+
+/// For a fake whose callee changes words its caller read before the call: the changes, pairs of
+/// address and value, for [`change_words`] to make.
+pub fn set_changes(c: &mut Cpu, list: u32, changes: impl IntoIterator<Item = (u32, u32)>) {
+    let mut end = list;
+    for (at, v) in changes {
+        c.bus.write32(end, at);
+        c.bus.write32(end + 4, v);
+        end += 8;
+    }
+    c.bus.write32(end, 0);
+}
+
+/// Make the changes [`set_changes`] put at `list`.
+pub fn change_words(c: &mut Cpu, list: u32) {
+    for pair in (list..).step_by(8) {
+        let at = c.bus.read32(pair);
+        if at == 0 {
+            break;
+        }
+        let v = c.bus.read32(pair + 4);
+        c.bus.write32(at, v);
+    }
+}
+
 /// Run a producer the typed side folds into Rust (`sprintf`, `StrHash` on private text,
 /// `strcat`, ...) for real, from a test's fake on the old side, and leave its whole call subtree
 /// out of the boundary comparison: neither its own entry (recorded just before the override ran,
@@ -754,7 +789,12 @@ fn rec_add_handler(c: &mut Cpu, dmac: bool, cause: u32, entry: u32, arg: u32) ->
     ];
     record_hook(c, r) as i32
 }
-fn rec_remove_handler(c: &mut Cpu, dmac: bool, id: i32) {
+
+/// Result of a handler removal, shared by the syscall stand-in and the typed hook.
+#[derive(Default)]
+pub struct RemoveResult(pub i32);
+
+fn rec_remove_handler(c: &mut Cpu, dmac: bool, id: i32) -> i32 {
     let r = [
         hook::REMOVE_HANDLER as u64,
         dmac as u64,
@@ -765,6 +805,7 @@ fn rec_remove_handler(c: &mut Cpu, dmac: bool, id: i32) {
         0,
     ];
     record_hook(c, r);
+    c.state::<RemoveResult>().0
 }
 fn rec_irq_enable(c: &mut Cpu, dmac: bool, n: u32, enable: bool) -> bool {
     let r = [
@@ -899,15 +940,18 @@ pub fn kernel_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
             0,
             0,
         ]),
-        "RemoveIntcHandler" | "RemoveDmacHandler" => Map::As([
-            hook::REMOVE_HANDLER as u64,
-            (name == "RemoveDmacHandler") as u64,
-            a(1),
-            0,
-            0,
-            0,
-            0,
-        ]),
+        "RemoveIntcHandler" | "RemoveDmacHandler" => Map::AsWith(
+            [
+                hook::REMOVE_HANDLER as u64,
+                (name == "RemoveDmacHandler") as u64,
+                a(1),
+                0,
+                0,
+                0,
+                0,
+            ],
+            c.state::<RemoveResult>().0 as u64,
+        ),
         "EnableIntc" | "DisableIntc" | "EnableDmac" | "DisableDmac" => Map::AsWith(
             [
                 hook::IRQ_ENABLE as u64,

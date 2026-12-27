@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::with_font;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 // ---------------------------------------------------------------------------------------------
@@ -1120,15 +1121,6 @@ pub fn lobby_menu_cancel_challenge(c: &mut Cpu, this: u64) -> Flow {
 // ---------------------------------------------------------------------------------------------
 // LobbyMenu_Render: the debug text.
 
-/// Font object fields (`cFont`): the base scale, the scaled size and the colour.
-mod font {
-    pub const SCALE_X: u32 = 0x30;
-    pub const SCALE_Y: u32 = 0x34;
-    pub const SIZE_X: u32 = 0x38;
-    pub const SIZE_Y: u32 = 0x3c;
-    pub const COLOR: u32 = 0x40;
-}
-
 /// PS2 float words of the original `.lit4`/immediates the renderer uses.
 mod fbits {
     pub const ONE: u32 = 0x3f80_0000;
@@ -1152,18 +1144,22 @@ mod fbits {
 /// `font.size = font.scale * factor` (`SetScale`): `mul.s` on the two scale words, the `+0x34`
 /// product to `+0x3c` and the `+0x30` product to `+0x38`.
 fn set_scale(c: &mut Cpu, font: u64, factor: u32) {
-    let x = FpuF32(rd(c, font, font::SCALE_X) as u32);
-    let y = FpuF32(rd(c, font, font::SCALE_Y) as u32);
     let factor = FpuF32(factor);
-    wr(c, font, font::SIZE_Y, (y * factor).0 as u64);
-    wr(c, font, font::SIZE_X, (x * factor).0 as u64);
+    with_font(c, font as u32, |f| {
+        let x = FpuF32::from_f32(f.base_scale[0]);
+        let y = FpuF32::from_f32(f.base_scale[1]);
+        f.scale = [(x * factor).to_f32(), (y * factor).to_f32()];
+    });
 }
 
 /// `font.color = {r, g, b, a}` (`SetColor`): the four words at `+0x40`.
 fn set_color(c: &mut Cpu, font: u64, color: [u32; 4]) {
-    for (index, word) in color.into_iter().enumerate() {
-        wr(c, font, font::COLOR + 4 * index as u32, word as u64);
-    }
+    with_font(c, font as u32, |f| {
+        color
+            .iter()
+            .zip(&mut f.color)
+            .for_each(|(w, x)| *x = f32::from_bits(*w))
+    });
 }
 
 /// A text call of the font object: `f12 = x`, `f13 = y`, `a0 = font` and the integer
@@ -3566,6 +3562,44 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = fakes::machine(c, seed, 0x4e31_3603_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if entry == 0x0017_e5c8 {
+            // Dispatch by page as in render_screen. Set the title and detail scales.
+            for state in 0..25 {
+                let pc = match state {
+                    0 | 1 => 0x0017_e628,
+                    2 => 0x0017_e688,
+                    4 => 0x0017_e6e8,
+                    5 => 0x0017_e748,
+                    7 => 0x0017_e868,
+                    8 => 0x0017_e7a8,
+                    9 => 0x0017_e808,
+                    11 => 0x0017_e8c8,
+                    13 => 0x0017_e928,
+                    17 => 0x0017_e93c,
+                    18 => 0x0017_e9c8,
+                    19 => 0x0017_eaa0,
+                    20 => 0x0017_eb78,
+                    21 => 0x0017_ec64,
+                    22 => 0x0017_eb8c,
+                    23 => 0x0017_ed3c,
+                    24 => 0x0017_ee14,
+                    16 => 0x0017_ef20,
+                    _ => 0x0017_f1a8,
+                };
+                c.bus.write32(0x0045_d450 + 4 * state, pc);
+            }
+            let mut at = 0x0049_d5e0;
+            for value in [0.2f32, 0.9]
+                .into_iter()
+                .cycle()
+                .take(18)
+                .chain([0.2, 0.9, 0.8].into_iter().cycle().take(20))
+                .chain([0.7, 0.6, 530., 530., 530., 0.9, 0.8, 0.9, 0.2])
+            {
+                c.bus.write32(at, value.to_bits());
+                at += 4;
+            }
+        }
         install_fakes();
         c.hooks.miss = miss;
         c.hooks.jump_out = miss_jump;
@@ -3677,6 +3711,7 @@ mod tests {
             }
             // StartNetRace: host flag zero / nonzero, random addresses and port.
             0x0017_de70 => {
+                difftest::put_c_str(c, STR_IP_FORMAT as u32, "%d.%d.%d.%d");
                 c.bus.write32(NET + 0xb4, [0, 1, 5, 0x100][(s / 2) % 4]);
                 c.bus.write32(NET + 0xa8, r.next_u32());
                 c.bus.write32(NET + 0xac, r.next_u32());

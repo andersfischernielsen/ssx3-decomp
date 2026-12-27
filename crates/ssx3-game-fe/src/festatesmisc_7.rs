@@ -4398,6 +4398,9 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) {
         let mut rng = fakes::machine(c, seed, 0x4e31_3807_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if entry == 0x0019_3338 {
+            difftest::put_c_str(c, 0x004a_1788, "11");
+        }
         install_fakes();
         fakes::hook(
             addr_of_mut!(ee::s08::OVERRIDE_002C26D0),
@@ -4631,6 +4634,7 @@ mod tests {
     fn setup_mc_message(c: &mut Cpu, rng: &mut difftest::Rng, seed: u32, entry: u32) {
         c.bus.write32(PDA_REAL, 1);
         c.bus.write32(TEXT_JOURNAL, 1);
+        difftest::put_c_str(c, STR_SLOT_NAME, "%d");
         let formats: &[&str] = match entry {
             // One wide argument (the slot name).
             0x0018_6c98 | 0x0018_76a8 => &["%s", "[%s]", "Memory card %s", "none", ">%s<"],

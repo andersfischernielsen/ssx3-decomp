@@ -21,16 +21,6 @@
 //! scratch at the old frame (`frame+0..frame+0x4f`) and lends it to its single
 //! `Emitter_RenderAt` call.
 //!
-//! `RailMan_EnableRail` (0x0035_8998) is native since n45: the spatial key of each particle
-//! node's box is the owned result of `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value`
-//! (the core of `SpatialKey_FromAABB`, which stays installed in its own unit), so the 16-byte
-//! key record the legacy callee wrote at `frame+0x20` is a Rust value. Only the key lent to the
-//! one register-level `SpatialHash_Insert` (0x00328c20) / `SpatialHash_Remove` (0x003284b8) call
-//! is a one-call `with_frame` cell that typed code fills (the accepted bridge). The shared pieces
-//! (`rail_ref_part`, `rail_node_box`, `bump_cell_counter`, `remove_from_cell`) are
-//! `pub(crate)` for `RailMan_DisableRail` (`multiparticle_2`) and
-//! `FlexRail_UnregisterSpaceNode` (`flexrailnode_3`).
-//!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the accepted box scratch), event back-edge delivery timing (native code charges no cycles;
 //! the 60 Hz boundary fixtures never make an event due), stale argument registers for callees
@@ -46,7 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::{Resource, world_resource};
-use ssx3_game_intersect::aifwddiff::{Key, spatial_key_from_aabb_value};
+use ssx3_game_intersect::nash::{self, List};
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,8 +64,6 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const EA_MEM_FREE: u32 = 0x0031_7e98;
 const WORLD_CELL_GET: u32 = 0x002d_1be0;
-const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
-const SPATIAL_HASH_REMOVE: u32 = 0x0032_84b8;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
@@ -112,13 +100,6 @@ const RAIL_PART_FIRST: u32 = 0x24;
 const RAIL_NODE_NEXT: u32 = 0x64;
 const RAIL_NODE_BOX_MIN: u32 = 0x6c;
 const RAIL_NODE_BOX_MAX: u32 = 0x78;
-/// The spatial cell (`func_002D1BE0`): eight octant roots (`+0x50`, `+0x28`, `+0x14` for a
-/// negative x, y, z), each with its table pointer at `+0x10`, and a visit counter at `+0xa0`.
-const CELL_ROOT_STRIDE: [u32; 3] = [0x50, 0x28, 0x14];
-const ROOT_TABLE: u32 = 0x10;
-const CELL_COUNTER: u32 = 0xa0;
-/// The words of a root table the empty test reads (eight child links, three lists).
-const ROOT_TABLE_WORDS: u32 = 11;
 
 /// `cAnimComboNode` fields and the snapshot matrix layout.
 const AC_VTABLE: u32 = 0x54;
@@ -577,19 +558,6 @@ pub fn railman_on_section_unload(c: &mut Cpu, kind_full: u64) -> R<()> {
 
 // --- Shared by the rail spatial-hash functions. -------------------------------------------------
 
-/// Call `target` with `a0..a3` (whole registers) and optionally `t0`; the other argument
-/// registers are left as they are (the old bodies never set them for these callees).
-fn call_args(c: &mut Cpu, target: u32, a: [u64; 4], t0: Option<u64>) -> R<u64> {
-    for (r, v) in [A0, A1, A2, A3].into_iter().zip(a) {
-        c.g[r][0] = v;
-    }
-    if let Some(t0) = t0 {
-        c.g[T0][0] = t0;
-    }
-    call_ptr(c, target, JOB_RA)?;
-    Ok(c.g[V0][0])
-}
-
 /// The particle part a rail slot's reference id resolves to through the world's reference
 /// tables (`func_002D1BD8`'s manager): null when the table or the entry is absent. The reads
 /// are those of the old body, in order; a null part is read through as it is.
@@ -605,77 +573,12 @@ pub(crate) fn rail_node_box(c: &mut Cpu, node: u32) -> ([u32; 3], [u32; 3]) {
     (min, max)
 }
 
-/// The octant root of the spatial cell for the signs of the key's cell.
-fn octant_root(cell: u32, key: Key) -> u32 {
-    let mut root = cell;
-    for (negative, stride) in [key.x < 0, key.y < 0, key.z < 0]
-        .into_iter()
-        .zip(CELL_ROOT_STRIDE)
-    {
-        if negative {
-            root = root.wrapping_add(stride);
-        }
-    }
-    root
-}
-
-/// Lend the key to one register-level call: a `with_frame` cell that this code fills.
-fn lend_key(c: &mut Cpu, key: Key, f: impl FnOnce(&mut Cpu, u32) -> R<u64>) -> R<u64> {
-    with_frame(c, 0x10, |c, cell| {
-        c.sw(cell, key.level as u32 as u64);
-        c.sw(cell.wrapping_add(4), key.x as u32 as u64);
-        c.sw(cell.wrapping_add(8), key.y as u32 as u64);
-        c.sw(cell.wrapping_add(0xc), key.z as u32 as u64);
-        f(c, cell)
-    })
-}
-
-/// Whether a root table holds nothing: its eight child links and three lists are all zero.
-fn oct_table_empty(c: &mut Cpu, table: u32) -> bool {
-    (0..ROOT_TABLE_WORDS).all(|i| rd32(c, table.wrapping_add(4 * i)) == 0)
-}
-
-/// The counter the old body bumps in the spatial cell before each key (`cell+0xa0`).
-pub(crate) fn bump_cell_counter(c: &mut Cpu, cell: u32) {
-    let at = cell.wrapping_add(CELL_COUNTER);
-    let n = rd32(c, at);
-    c.sw(at, n.wrapping_add(1) as u64);
-}
-
-const fn root_table_at(root: u32) -> u32 {
-    root.wrapping_add(ROOT_TABLE)
-}
-
-/// `SpatialHash_Remove(root table, 2, node, key, root)` for the octant root the key picks in
-/// the cell, then free the root's table when it is left empty (and clear the pointer). The
-/// table pointer is read before the call and again after it, as the old body does.
-pub(crate) fn remove_from_cell(c: &mut Cpu, cell: u32, node: u32, key: Key) -> R<()> {
-    let root = octant_root(cell, key);
-    let table = rd32(c, root_table_at(root));
-    lend_key(c, key, |c, cell_key| {
-        call_args(
-            c,
-            SPATIAL_HASH_REMOVE,
-            [sx(table), 2, sx(node), sx(cell_key)],
-            Some(sx(root)),
-        )
-    })?;
-    let table = rd32(c, root_table_at(root));
-    if oct_table_empty(c, table) {
-        call_args(c, BUILTIN_DELETE, [sx(table), 0, 0, 0], None)?;
-        c.sw(root_table_at(root), 0);
-    }
-    Ok(())
-}
-
 // --- RailMan_EnableRail. -----------------------------------------------------------------------
 
 /// `void cRailManNode::enableRail(int idx)` (0x00358998): put every particle node of the rail
-/// slot's part into the world's spatial hash (the key of the node's box, in the octant root the
-/// key's signs pick), then free the slot (`-1`). The keys are Rust values
-/// (`spatial_key_from_aabb_value`); the key lent to `SpatialHash_Insert` is a one-call cell.
-/// The count word is re-read after every insertion, as the old loop does. Not reproduced: the
-/// stale `v0` (all ones) the old body leaves.
+/// slot's part into the world's spatial hash, then free the slot (`-1`). The count word is re-read
+/// after every insertion, as the old loop does. Not reproduced: the stale `v0` (all ones) the old
+/// body leaves.
 pub fn rail_man_enable_rail(c: &mut Cpu, this_full: u64, idx_full: u64) -> R<()> {
     let this = this_full as u32;
     let slot = this
@@ -690,17 +593,8 @@ pub fn rail_man_enable_rail(c: &mut Cpu, this_full: u64, idx_full: u64) -> R<()>
         loop {
             done = done.wrapping_add(1);
             let (min, max) = rail_node_box(c, node);
-            let cell = call_full(c, WORLD_CELL_GET, [0; 8])? as u32;
-            let key = spatial_key_from_aabb_value(c, min, max)?;
-            let root = octant_root(cell, key);
-            lend_key(c, key, |c, cell_key| {
-                call_args(
-                    c,
-                    SPATIAL_HASH_INSERT,
-                    [sx(root), 2, sx(node), sx(cell_key)],
-                    None,
-                )
-            })?;
+            let hash = call_full(c, WORLD_CELL_GET, [0; 8])? as u32;
+            nash::insert(c, hash, List::Others, sx(node), min, max)?;
             let count = c.lw(part.wrapping_add(RAIL_PART_COUNT)) as i64;
             node = rd32(c, node.wrapping_add(RAIL_NODE_NEXT));
             if !((sx(done) as i64) < count) {
@@ -1656,10 +1550,14 @@ mod tests {
             fakes::fold(c, ssx3_ee::s10::f_00328f28__generated)
         };
         fake_hash_insert s10 OVERRIDE_00328C20 f_00328c20__generated |c| {
+            fakes::sum_lent(c, c.g[A3][0] as u32, 4, KEY_SUMS);
+            fakes::change_words(c, CHANGES);
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
         };
         fake_hash_remove s10 OVERRIDE_003284B8 f_003284b8__generated |c| {
+            fakes::sum_lent(c, c.g[A3][0] as u32, 4, KEY_SUMS);
+            fakes::change_words(c, CHANGES);
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
         };
@@ -2720,6 +2618,10 @@ mod tests {
     const RAIL_NODES: u32 = FIX + 0x1_0a00;
     const RAIL_CELL: u32 = FIX + 0x1_2000;
     const RAIL_OCTS: u32 = FIX + 0x1_3000;
+    /// The keys lent to the hash calls, summed up.
+    const KEY_SUMS: u32 = FIX + 0x1_3f00;
+    /// The words the hash calls change, see [`fakes::change_words`].
+    const CHANGES: u32 = FIX + 0x1_3f40;
     const GP_KEY_SCALE: u32 = 0x2df8;
     const GP_KEY_MARGIN: u32 = 0x2df4;
 
@@ -2782,6 +2684,14 @@ mod tests {
                 put32(c, node + 0x78 + 4 * ax, (centre + half).to_bits());
             }
         }
+        // The hash calls change the count, the first node's next, or both.
+        let count = (RAIL_PART + RAIL_PART_COUNT, 1 + (seed / 3) % 4);
+        let next = (RAIL_NODES + RAIL_NODE_NEXT, RAIL_NODES + 0x200);
+        let changes = [
+            (seed / 13 % 2 == 1).then_some(count),
+            (seed / 26 % 2 == 1).then_some(next),
+        ];
+        fakes::set_changes(c, CHANGES, changes.into_iter().flatten());
         // The null part reads address 0x20 / 0x24.
         put32(c, 0x20, 0);
         put32(c, 0x24, 0);

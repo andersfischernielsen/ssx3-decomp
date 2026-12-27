@@ -1254,6 +1254,13 @@ mod tests {
         fake_spawn_sprites s05 OVERRIDE_00229530 f_00229530__generated |c| {
             answer(c, 0);
         };
+        add_sprite s05 OVERRIDE_00229738 f_00229738__generated |c| {
+            // The installed port owns a library copy of the manager. Write its ring count
+            // back and drop that copy before either caller resumes changing the timers.
+            let man = c.g[A0][0] as u32;
+            fall_back(c, prev_cell(add_sprite), ssx3_ee::s05::f_00229738__generated);
+            c.release_object(man);
+        };
         fake_audio_reaction s08 OVERRIDE_002A77C8 f_002a77c8__generated |c| {
             let v = c.bus.read64(CFG_RET_AUDIO);
             answer(c, v);
@@ -1816,7 +1823,7 @@ mod tests {
     // Branches: reaction raw >=0 / negative (64-bit abs), same as previous (skip update) /
     // changed, changed value >0 / <=0, free slot vs occupied, timer still >0 vs expired, spawn
     // (two randoms, VU vector arithmetic, AddSprite, third random and 300..599 reload); 128
-    // emitter loop; event check not due. The real generated AddSprite writes the manager ring,
+    // emitter loop; event check not due. The installed AddSprite writes the manager ring,
     // so its RAM is compared.
 
     pair_void!(

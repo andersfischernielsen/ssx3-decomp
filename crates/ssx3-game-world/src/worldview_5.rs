@@ -21,8 +21,9 @@ use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::section_cache::Streamer;
 
 type R<T> = Result<T, Unwound>;
 
@@ -155,12 +156,11 @@ fn split_dot_negative(c: &mut Cpu, plane: u32, point: u32) -> bool {
 /// after the left recursive call, as the old body does.
 pub fn cworld_cache_streamer_check_node_box(
     c: &mut Cpu,
-    world: u64,
+    streamer: u64,
     node: u64,
     box_ptr: u64,
     ok: u64,
 ) -> R<()> {
-    let world_lo = world as u32;
     let node_lo = node as u32;
     let box_lo = box_ptr as u32;
     let ok_lo = ok as u32;
@@ -173,7 +173,7 @@ pub fn cworld_cache_streamer_check_node_box(
     let hull = c.lw(node_lo.wrapping_add(NODE_HULL));
     if hull != 0 {
         let id = c.lhu((hull as u32).wrapping_add(HULL_ID));
-        let cache = c.lw(world_lo);
+        let cache = sx(c.read_object::<Streamer, _>(streamer as u32, |s| s.cache));
         let resident = call_full(c, IS_HULL_RESIDENT, [cache, id, 0, 0, 0, 0, 0, 0])?;
         if resident == 0 {
             c.sw(ok_lo, 0);
@@ -183,7 +183,11 @@ pub fn cworld_cache_streamer_check_node_box(
     let mut child = c.lw(node_lo.wrapping_add(NODE_LEFT));
     if child != 0 {
         if split_dot_negative(c, node_lo.wrapping_add(NODE_LEFT_PLANE), box_lo) {
-            let _ = call_full(c, CHECK_NODE_BOX, [world, child, box_ptr, ok, 0, 0, 0, 0])?;
+            let _ = call_full(
+                c,
+                CHECK_NODE_BOX,
+                [streamer, child, box_ptr, ok, 0, 0, 0, 0],
+            )?;
             if c.lw(ok_lo) == 0 {
                 return Ok(());
             }
@@ -200,7 +204,11 @@ pub fn cworld_cache_streamer_check_node_box(
         node_lo.wrapping_add(NODE_RIGHT_PLANE),
         box_lo.wrapping_add(BOX_MAX),
     ) {
-        let _ = call_full(c, CHECK_NODE_BOX, [world, child, box_ptr, ok, 0, 0, 0, 0])?;
+        let _ = call_full(
+            c,
+            CHECK_NODE_BOX,
+            [streamer, child, box_ptr, ok, 0, 0, 0, 0],
+        )?;
     }
     Ok(())
 }
@@ -305,6 +313,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
+    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
@@ -587,6 +596,7 @@ mod tests {
         c.g[A1][0] = high_bits(r, seed / 2) | NODES as u64;
         c.g[A2][0] = high_bits(r, seed / 3) | BOX as u64;
         c.g[A3][0] = high_bits(r, seed / 5) | OK as u64;
+        maybe_stale::<Streamer>(c, r, WORLD);
     }
 
     #[test]

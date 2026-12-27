@@ -88,6 +88,7 @@ const PLAYER_PROFILE: u32 = 0x0014_6e98;
 const PLAYER_CONTROLLER: u32 = 0x0014_7318;
 const PROFILE_NAME: u32 = 0x0014_ee58;
 const SET_OPTION: u32 = 0x001c_57c0;
+const UI_STATE_RENDER: u32 = 0x0039_e6b8;
 const SET_POPUP_COUNT: u32 = 0x001d_a528;
 const SET_POPUP_TEXT: u32 = 0x001d_a530;
 const SET_POPUP_ACTION: u32 = 0x001d_a510;
@@ -408,7 +409,8 @@ pub fn init(c: &mut Cpu, this: u64) -> Flow {
 }
 
 pub fn render(c: &mut Cpu, this: u64) -> Flow {
-    crate::widget_support::ui_state_render(c, this)
+    // By its slot, where the host adds the wide menu layout.
+    call(c, UI_STATE_RENDER, &[this]).map(|_| ())
 }
 
 pub fn update(c: &mut Cpu, this: u64) -> Flow {
@@ -998,6 +1000,8 @@ mod tests {
     const CANCEL_RESULT: u32 = CONTROL + 0x50;
     const WIDGET_NAME: u32 = CONTROL + 0x58;
     const JOURNAL: u32 = BASE + 0x18000;
+    const HOST_RENDER: u32 = BASE + 0x17000;
+    const HOST_RENDER_MAGIC: u32 = 0x4c41_594f;
     const MUTATE: u32 = 1;
     const ALLOCATE_NULL: u32 = 2;
     const REAL_FIND_ROW: u32 = 4;
@@ -1012,7 +1016,6 @@ mod tests {
     const FIND_OBJECT: u32 = 0x0039_d860;
     const ALLOC: u32 = 0x0031_7d70;
     const FIND_ITEM: u32 = 0x0039_a768;
-    const STATE_RENDER: u32 = 0x0039_e6b8;
     const ADD_ID: u32 = 0x0039_a568;
     const SET_ID: u32 = 0x003a_1000;
     const SET_STRING: u32 = 0x003a_0c50;
@@ -1893,7 +1896,7 @@ mod tests {
             CREATE_SCREEN,
             PLAY_FRAME,
             FIND_OBJECT,
-            STATE_RENDER,
+            UI_STATE_RENDER,
             ADD_ID,
             SET_ID,
             SET_STRING,
@@ -1919,13 +1922,6 @@ mod tests {
             fakes::Map::Drop(0)
         } else {
             fakes::Map::Keep
-        }
-    }
-
-    fn clone_table(c: &mut Cpu, destination: u32, source: u32, bytes: u32) {
-        for offset in (0..bytes).step_by(4) {
-            let word = c.bus.read32(source + offset);
-            c.bus.write32(destination + offset, word);
         }
     }
 
@@ -1983,27 +1979,21 @@ mod tests {
         c.bus.write32(SELF + SCREEN, SCR);
         c.bus.write32(SELF + POPUP, POP);
         c.bus.write32(SELF + STATE_KIND, 0x14);
-        clone_table(c, STATE_TABLE, 0x0046_af68, 0x110);
-        clone_table(c, INPUT_TABLE, 0x0046_d1d0, 0x170);
-        clone_table(c, MENU_TABLE, 0x0049_4928, 0xb8);
-        assert_eq!(c.bus.read32(STATE_TABLE + 0xc8 + 4), 0x0019_3c00);
-        assert_eq!(c.bus.read32(STATE_TABLE + 0x68 + 4), STATE_PRE_RENDER);
-        assert_eq!(c.bus.read32(INPUT_TABLE + 0x160 + 4), INPUT_SET);
-        assert_eq!(c.bus.read32(INPUT_TABLE + 0x140 + 4), INPUT_CONFIRM);
-        assert_eq!(c.bus.read32(INPUT_TABLE + 0x30 + 4), INPUT_CANCEL);
-        assert_eq!(c.bus.read32(MENU_TABLE + 0x78 + 4), MENU_INPUT);
-        assert_eq!(c.bus.read32(0x0049_4798 + 0xc0 + 4), ITEM_STYLE);
-        assert_eq!(c.bus.read32(0x0049_4588 + 0x28 + 4), TEXT_DIRTY);
-        assert_eq!(c.bus.read32(0x0049_4588 + 0xc0 + 4), TEXT_STYLE);
-        for (table, slot) in [
-            (STATE_TABLE, 0x68),
-            (INPUT_TABLE, 0x160),
-            (INPUT_TABLE, 0x140),
-            (INPUT_TABLE, 0x30),
-            (MENU_TABLE, 0x78),
+        let adjustment = [0, 4, -4][seed as usize % 3];
+        for (table, slot, delta, target) in [
+            (STATE_TABLE, 0xc8, 0, 0x0019_3c00),
+            (STATE_TABLE, 0x68, adjustment, STATE_PRE_RENDER),
+            (INPUT_TABLE, 0x160, adjustment, INPUT_SET),
+            (INPUT_TABLE, 0x140, adjustment, INPUT_CONFIRM),
+            (INPUT_TABLE, 0x30, adjustment, INPUT_CANCEL),
+            (MENU_TABLE, 0x78, adjustment, MENU_INPUT),
+            (0x0049_4798, 0xc0, 0, ITEM_STYLE),
+            (0x0049_4588, 0x28, 0, TEXT_DIRTY),
+            (0x0049_4588, 0xc0, 0, TEXT_STYLE),
+            (0x0046_d810, 0x20, 0, CUSTOM_NEXT),
+            (0x0046_d810, 0x28, 0, CUSTOM_BACK),
         ] {
-            c.bus
-                .write16(table + slot, [0, 4, 0xfffc][seed as usize % 3]);
+            crate::slot(c, table, slot, target, delta);
         }
         for ui in [UI, UI2] {
             c.bus.write32(ui, CUSTOM);
@@ -2345,6 +2335,39 @@ mod tests {
             composed,
             &[],
         );
+    }
+
+    /// Stands in for what the host puts in the slot of `UIState_Render` (the wide menu layout).
+    fn host_render(c: &mut Cpu) {
+        if c.bus.read32(HOST_RENDER) != HOST_RENDER_MAGIC {
+            fakes::fall_back(
+                c,
+                fakes::prev_cell(host_render),
+                ee::s13::f_0039e6b8__generated,
+            );
+            return;
+        }
+        let state = c.g[A0][0];
+        c.bus.write64(HOST_RENDER + 8, state);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    // The host lays the screen out for a wide window in the slot of `UIState_Render`: a render
+    // that runs the typed body directly leaves it at 4:3.
+    #[test]
+    fn render_goes_through_the_slot_of_the_base_render() {
+        fakes::hook(
+            addr_of_mut!(ee::s13::OVERRIDE_0039E6B8),
+            host_render,
+            fakes::prev_cell(host_render),
+        );
+        let mut c = difftest::fresh();
+        c.bus.write32(HOST_RENDER, HOST_RENDER_MAGIC);
+        c.g[A0][0] = u64::from(SELF);
+        c.g[RA][0] = 0x0010_0000;
+        render_adapter(&mut c);
+        assert_eq!(c.pc, 0x0010_0000);
+        assert_eq!(c.bus.read64(HOST_RENDER + 8), u64::from(SELF));
     }
 
     #[test]

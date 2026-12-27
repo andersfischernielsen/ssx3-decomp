@@ -829,6 +829,7 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x003b_2a68);
                 elf_image(c);
+                crate::difftest::put_c_str(c, 0x0049_56b0, "SHP%dx%dx%d");
                 hook(
                     addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B2B68),
                     fake_create_hook,

@@ -1411,6 +1411,10 @@ mod reply_tests {
                 let mode = MODES[case % MODES.len()];
                 let status = u32::from(failed) << 31;
                 reply(c, seed, 0x0025_f8a0, status, &[("MODE", mode)]);
+                crate::difftest::put_c_str(c, 0x004a_2f40, "");
+                for (k, name) in ["MODE", "chal", "idle", "play"].into_iter().enumerate() {
+                    crate::difftest::put_c_str(c, TAG_MODE + 8 * k as u32, name);
+                }
                 put32(c, LOBBY + L_STATE, STATES[case / MODES.len() % 3]);
                 put32(c, LOBBY + L_PEER_NAME, 0x8765_4321);
                 poke(c, seed % 2, INFO + 8, 0x7788_99aa);

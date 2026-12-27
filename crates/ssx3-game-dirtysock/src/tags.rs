@@ -1288,7 +1288,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
@@ -1334,7 +1334,7 @@ mod tests {
         c.bus.write8(at.wrapping_add(bytes.len() as u32), 0);
     }
 
-    fn write_tag_tables(c: &mut Cpu) {
+    pub(crate) fn write_tag_tables(c: &mut Cpu) {
         // 0x4963c0: case-fold table (lowercase -> uppercase, everything else identity).
         for i in 0..256u32 {
             let f = if (b'a' as u32..=b'z' as u32).contains(&i) {

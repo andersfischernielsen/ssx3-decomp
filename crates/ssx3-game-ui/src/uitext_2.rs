@@ -26,9 +26,9 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 
 use crate::uitext::{
-    R_COLOR, R_FONT_COLOR, R_FONT_CUR, R_FONT_SCALE_X, R_FONT_SHADOW_OFS, R_SCALE_X, R_SCALE_Y,
-    R_X, R_Y, align_value, bit, call_refresh_slot, copy16, draw_text, font_measure_value,
-    set_draw_layer, set_font_shadow,
+    R_COLOR, R_SCALE_X, R_SCALE_Y, R_X, R_Y, align_value, bit, call_refresh_slot, draw_text,
+    font_height_and_scale_y, font_measure_value, set_draw_layer, set_font_color,
+    set_font_draw_scale, set_font_shadow, set_font_shadow_offset,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -213,9 +213,6 @@ const SCROLL_TOP: u32 = 0xc6;
 const SCROLL_HEIGHT: u32 = 0x64;
 const SCROLL_SELECTED_COLOR: u32 = 0xa8;
 const SCROLL_LINE_OFFSET_Y: u32 = 0xcc;
-/// `sFont` fields.
-const FONT_HEIGHT: u32 = 0x14;
-const FONT_SCALE_Y: u32 = 0x34;
 
 /// Loop head of the line loop (event resume point).
 const RENDER_LINE_HEAD: u32 = 0x003a_1748;
@@ -242,14 +239,11 @@ pub fn c_ui_text_scroll_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32
     // Font scale.
     let scale_x = Addr(this.wrapping_add(R_SCALE_X)).read_fpu(c);
     let scale_y = Addr(this.wrapping_add(R_SCALE_Y)).read_fpu(c);
-    let font_scale_x = Addr(font.wrapping_add(R_FONT_SCALE_X)).read_fpu(c);
-    let font_scale_y = Addr(font.wrapping_add(R_FONT_SCALE_X + 4)).read_fpu(c);
-    Addr(font.wrapping_add(R_FONT_CUR)).write_fpu(c, font_scale_x * scale_x);
-    Addr(font.wrapping_add(R_FONT_CUR + 4)).write_fpu(c, font_scale_y * scale_y);
+    set_font_draw_scale(c, font, [scale_x, scale_y]);
 
     // Shadow: the shadow colour with the text's red and a (2, 2) offset, or none.
     if !bit(rd32(c, this.wrapping_add(SCROLL_FLAGS)), 3) {
-        Addr(font.wrapping_add(R_FONT_SHADOW_OFS)).write_u64_unaligned(c, 0);
+        set_font_shadow_offset(c, font, 0);
     } else {
         set_font_shadow(c, this, font, 0x4000_0000_4000_0000);
     }
@@ -262,8 +256,7 @@ pub fn c_ui_text_scroll_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32
     ];
     let box_scale = Addr(this.wrapping_add(R_SCALE_Y)).read_fpu(c);
     let box_height = Addr(this.wrapping_add(SCROLL_HEIGHT)).read_fpu(c);
-    let height = FpuF32::from_i32(rd32(c, font.wrapping_add(FONT_HEIGHT)) as i32);
-    let font_line = Addr(font.wrapping_add(FONT_SCALE_Y)).read_fpu(c);
+    let (height, font_line) = font_height_and_scale_y(c, font);
     let row = box_scale * (height * font_line) + FpuF32(0x4040_0000);
     let rows = box_height.div(row).to_i32() as u8 as i8 as i64;
 
@@ -276,13 +269,12 @@ pub fn c_ui_text_scroll_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32
             if ((index & 0xffff) as u64) >= count {
                 break;
             }
-            let font_color = font.wrapping_add(R_FONT_COLOR);
             let cursor = c.lhu(this.wrapping_add(SCROLL_CURSOR));
             if bit(rd32(c, this.wrapping_add(SCROLL_FLAGS)), 0) && (index & 0xffff) as u64 == cursor
             {
-                copy16(c, this.wrapping_add(SCROLL_SELECTED_COLOR), font_color);
+                set_font_color(c, this.wrapping_add(SCROLL_SELECTED_COLOR), font);
             } else {
-                copy16(c, this.wrapping_add(R_COLOR), font_color);
+                set_font_color(c, this.wrapping_add(R_COLOR), font);
             }
             let top = c.lhu(this.wrapping_add(SCROLL_TOP)) as u32;
             let lines = rd32(c, this.wrapping_add(SCROLL_LINES));
@@ -295,8 +287,7 @@ pub fn c_ui_text_scroll_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32
             let scale_x = Addr(this.wrapping_add(R_SCALE_X)).read_fpu(c);
             let scale_y = Addr(this.wrapping_add(R_SCALE_Y)).read_fpu(c);
             let rect = font_measure_value(c, font, line, false, scale_x, scale_y);
-            let height = FpuF32::from_i32(rd32(c, font.wrapping_add(FONT_HEIGHT)) as i32);
-            let font_line = Addr(font.wrapping_add(FONT_SCALE_Y)).read_fpu(c);
+            let (height, font_line) = font_height_and_scale_y(c, font);
             let box_scale = Addr(this.wrapping_add(R_SCALE_Y)).read_fpu(c);
             let size = [rect.x1, box_scale * (height * font_line)];
             let at = align_value(rd32(c, this.wrapping_add(SCROLL_FLAGS14)), pen, size);

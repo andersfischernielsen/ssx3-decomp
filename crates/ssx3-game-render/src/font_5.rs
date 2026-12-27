@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,13 +62,6 @@ const DEFER_BLOCK_CLEAR: u32 = 0x10;
 const DEFER_MARK_0: u32 = 0x10;
 const DEFER_MARK_1: u32 = 0x12;
 
-/// `sFont` fields (`sFont_19E8`).
-const FONT_WORD_0: u32 = 0x0;
-const FONT_PIX: u32 = 0x4;
-const FONT_SCALE_X: u32 = 0x38;
-const FONT_SCALE_Y: u32 = 0x3c;
-const FONT_HANDLE: u32 = 0x60;
-
 /// `gp + 0x2a90`: the `sFontGfx` singleton; its v-table pointer is at `+0x10d8` and slot 50's
 /// record (`{i16 delta; i16; fn}`) at `+0x190`.
 const GP_FONT_GRAPHICS: u32 = 0x2a90;
@@ -75,13 +69,7 @@ const FONT_GRAPHICS_VTABLE: u32 = 0x10d8;
 const FONT_GRAPHICS_SLOT: u32 = 0x190;
 const FONT_GRAPHICS_SLOT_FN: u32 = 0x194;
 
-/// `sGlyphTable` / `sGlyph` layout used by `Font_FindLineBreakW`.
-const FONT_GLYPH_COUNT: u32 = 0x0;
-const FONT_GLYPH_TABLE: u32 = 0x4;
-const FONT_GLYPH_DEFAULT: u32 = 0x8;
-const FONT_GLYPH_FIRST: u32 = 0xc;
-const FONT_GLYPH_LAST: u32 = 0x10;
-const FONT_PAD_X: u32 = 0x28;
+/// `sGlyph` layout used by `Font_FindLineBreakW`.
 const GLYPH_WIDTH: u32 = 0x2;
 const GLYPH_ADV: u32 = 0x8;
 const GLYPH_XOFF: u32 = 0x9;
@@ -305,13 +293,15 @@ pub fn font_draw_text_centered_varargs_2(
 /// then call the graphics manager's `v50(handle)` slot when the handle is nonnegative. Leaves
 /// the live `v0` (the v-table pointer before the teardown call, or the last callee's result).
 pub fn font_free(c: &mut Cpu, this: u32) -> R<()> {
-    let pix = c.lw(this.wrapping_add(FONT_PIX));
+    let pix = read_font(c, this, |f| f.glyphs);
     if pix != 0 {
-        gcall(c, EA_MEM_FREE, [pix as u32])?;
+        gcall(c, EA_MEM_FREE, [pix])?;
     }
-    let handle = c.lw(this.wrapping_add(FONT_HANDLE));
-    c.sw(this.wrapping_add(FONT_PIX), 0);
-    c.sw(this.wrapping_add(FONT_WORD_0), 0);
+    let handle = read_font(c, this, |f| f.texture_id) as i64 as u64;
+    with_font(c, this, |f| {
+        f.glyphs = 0;
+        f.num_glyphs = 0;
+    });
     let negative = (handle as i64) < 0;
     let gfx = c.lw(gp(c).wrapping_add(GP_FONT_GRAPHICS));
     if !negative {
@@ -341,7 +331,16 @@ pub fn font_find_line_break_w(
     scale: FpuF32,
     width: FpuF32,
 ) -> u64 {
-    let pad = FpuF32(c.lw(font.wrapping_add(FONT_PAD_X)) as u32).abs();
+    let (first, last, count, table, default, pad) = read_font(c, font, |f| {
+        (
+            f.first_code as i64 as u64,
+            f.last_linear_code as i64 as u64,
+            f.num_glyphs as i64 as u64,
+            f.glyphs as i32 as i64 as u64,
+            f.missing_glyph as i32 as i64 as u64,
+            FpuF32::from_f32(f.shadow_offset[0]).abs(),
+        )
+    });
     let mut width = width - pad;
     if width.lt(FpuF32::ZERO) {
         width = FpuF32::ZERO;
@@ -396,16 +395,12 @@ pub fn font_find_line_break_w(
             };
 
             let t2: u64;
-            let first = c.lw(font.wrapping_add(FONT_GLYPH_FIRST));
             let t4 = t5 << 1;
             if (v1 as i64) < (first as i64) {
                 t2 = 0;
             } else {
-                let last = c.lw(font.wrapping_add(FONT_GLYPH_LAST));
                 if (last as i64) < (v1 as i64) {
                     // Above `last`: binary search the sorted tail.
-                    let count = c.lw(font.wrapping_add(FONT_GLYPH_COUNT));
-                    let table = c.lw(font.wrapping_add(FONT_GLYPH_TABLE));
                     let mut low = sx((last as u32).wrapping_sub(first as u32));
                     let mut high = count;
                     let mut v = sx((low as u32).wrapping_add(high as u32));
@@ -428,14 +423,13 @@ pub fn font_find_line_break_w(
                         if searching {
                             continue;
                         }
-                        t2 = c.lw(font.wrapping_add(FONT_GLYPH_DEFAULT));
+                        t2 = default;
                         break;
                     }
                 } else {
                     // Direct index below `last`.
                     let v1s = sx((v1 as u32).wrapping_mul(GLYPH_STRIDE));
                     let firsts = sx((first as u32).wrapping_mul(GLYPH_STRIDE));
-                    let table = c.lw(font.wrapping_add(FONT_GLYPH_TABLE));
                     let off = sx((table as u32).wrapping_add(v1s as u32));
                     t2 = sx((off as u32).wrapping_sub(firsts as u32));
                 }
@@ -513,8 +507,7 @@ pub fn font_find_line_break_w(
 /// scales and draw it at `x - width * 0.5, y`.
 pub fn font_draw_text_centered_w(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y: FpuF32) -> R<()> {
     let font32 = font as u32;
-    c.f[12] = FpuF32(c.lw(font32.wrapping_add(FONT_SCALE_X)) as u32).0;
-    c.f[13] = FpuF32(c.lw(font32.wrapping_add(FONT_SCALE_Y)) as u32).0;
+    [c.f[12], c.f[13]] = read_font(c, font32, |f| f.scale.map(|v| FpuF32::from_f32(v).0));
     call_full(c, FONT_MEASURE_TEXT_W, [font, text, 0, 0, 0, 0, 0, 0])?;
     let width = FpuF32(c.f[0]);
     let half = width * FpuF32(FLOAT_HALF);
@@ -527,8 +520,7 @@ pub fn font_draw_text_centered_w(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y
 /// and draw it right-aligned at `x - width, y`.
 pub fn font_draw_text_right_w(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y: FpuF32) -> R<()> {
     let font32 = font as u32;
-    c.f[12] = FpuF32(c.lw(font32.wrapping_add(FONT_SCALE_X)) as u32).0;
-    c.f[13] = FpuF32(c.lw(font32.wrapping_add(FONT_SCALE_Y)) as u32).0;
+    [c.f[12], c.f[13]] = read_font(c, font32, |f| f.scale.map(|v| FpuF32::from_f32(v).0));
     call_full(c, FONT_MEASURE_TEXT_W, [font, text, 0, 0, 0, 0, 0, 0])?;
     let width = FpuF32(c.f[0]);
     c.f[12] = (x - width).0;
@@ -1441,6 +1433,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    const FONT_PIX: u32 = 0x4;
+    const FONT_SCALE_X: u32 = 0x38;
+    const FONT_SCALE_Y: u32 = 0x3c;
+    const FONT_HANDLE: u32 = 0x60;
+    const FONT_GLYPH_COUNT: u32 = 0x0;
+    const FONT_GLYPH_TABLE: u32 = 0x4;
+    const FONT_GLYPH_DEFAULT: u32 = 0x8;
+    const FONT_GLYPH_FIRST: u32 = 0xc;
+    const FONT_GLYPH_LAST: u32 = 0x10;
+    const FONT_PAD_X: u32 = 0x28;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;

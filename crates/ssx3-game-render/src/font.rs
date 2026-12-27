@@ -31,6 +31,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::read_font;
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,11 +89,6 @@ const TRAIL_START: u32 = 0xa0;
 const TRAIL_END: u32 = 0xa4;
 
 /// `sGlyphTable` / `sGlyph` layout.
-const GLYPH_COUNT: u32 = 0x00;
-const GLYPH_LIST: u32 = 0x04;
-const GLYPH_FALLBACK: u32 = 0x08;
-const GLYPH_FIRST: u32 = 0x0c;
-const GLYPH_LAST: u32 = 0x10;
 const GLYPH_CODE: u32 = 0x00;
 const GLYPH_WIDTH: u32 = 0x08;
 const GLYPH_STRIDE: u32 = 0x0c;
@@ -349,8 +345,7 @@ pub fn font_draw_text_centered_f(
 /// X/Y scales, subtract the width from `x`, and draw the string.
 pub fn font_draw_text_right(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y: FpuF32) -> R<()> {
     let font_lo = font as u32;
-    let scale_x = FpuF32(rd32(c, font_lo.wrapping_add(0x38)));
-    let scale_y = FpuF32(rd32(c, font_lo.wrapping_add(0x3c)));
+    let [scale_x, scale_y] = read_font(c, font_lo, |f| f.scale.map(FpuF32::from_f32));
     c.f[12] = scale_x.0;
     c.f[13] = scale_y.0;
     call_full(c, FONT_MEASURE_TEXT, [font, text, 0, 0, 0, 0, 0, 0])?;
@@ -385,14 +380,21 @@ pub fn font_draw_text_right_f(
 pub fn font_get_char_width(c: &mut Cpu, font_full: u64, ch_full: u64) -> FpuF32 {
     let font = font_full as u32;
     let c_code = (ch_full as u8) as i8 as i32;
-    let first = rd32(c, font.wrapping_add(GLYPH_FIRST)) as i32;
-    let last = rd32(c, font.wrapping_add(GLYPH_LAST)) as i32;
+    let (first, last, glyph_list, glyph_count, fallback) = read_font(c, font, |f| {
+        (
+            f.first_code,
+            f.last_linear_code,
+            f.glyphs,
+            f.num_glyphs,
+            f.missing_glyph,
+        )
+    });
     let mut glyph = 0u32;
     if (c_code as i64) >= (first as i64) {
         if (last as i64) < (c_code as i64) {
-            let glyphs = rd32(c, font.wrapping_add(GLYPH_LIST));
+            let glyphs = glyph_list;
             let mut lo = ((last as u32).wrapping_sub(first as u32)) as i32;
-            let mut hi = rd32(c, font.wrapping_add(GLYPH_COUNT)) as i32;
+            let mut hi = glyph_count;
             loop {
                 let mid = lo.wrapping_add(hi) >> 1;
                 let code_at = glyphs.wrapping_add((mid as u32).wrapping_mul(GLYPH_STRIDE));
@@ -412,11 +414,11 @@ pub fn font_get_char_width(c: &mut Cpu, font_full: u64, ch_full: u64) -> FpuF32 
                     }
                     continue;
                 }
-                glyph = rd32(c, font.wrapping_add(GLYPH_FALLBACK));
+                glyph = fallback;
                 break;
             }
         } else {
-            let glyphs = rd32(c, font.wrapping_add(GLYPH_LIST));
+            let glyphs = glyph_list;
             let a0 = (c_code as u32).wrapping_mul(GLYPH_STRIDE);
             let first_off = (first as u32).wrapping_mul(GLYPH_STRIDE);
             let v1 = glyphs.wrapping_add(a0);
@@ -438,14 +440,21 @@ pub fn font_get_char_width(c: &mut Cpu, font_full: u64, ch_full: u64) -> FpuF32 
 pub fn font_get_char_width_w(c: &mut Cpu, font_full: u64, ch_full: u64) -> FpuF32 {
     let font = font_full as u32;
     let c_code = (ch_full as u32) & 0xffff;
-    let first = rd32(c, font.wrapping_add(GLYPH_FIRST)) as i32;
-    let last = rd32(c, font.wrapping_add(GLYPH_LAST)) as i32;
+    let (first, last, glyph_list, glyph_count, fallback) = read_font(c, font, |f| {
+        (
+            f.first_code,
+            f.last_linear_code,
+            f.glyphs,
+            f.num_glyphs,
+            f.missing_glyph,
+        )
+    });
     let mut glyph = 0u32;
     if (c_code as i64) >= (first as i64) {
         if (last as i64) < (c_code as i64) {
-            let glyphs = rd32(c, font.wrapping_add(GLYPH_LIST));
+            let glyphs = glyph_list;
             let mut lo = ((last as u32).wrapping_sub(first as u32)) as i32;
-            let mut hi = rd32(c, font.wrapping_add(GLYPH_COUNT)) as i32;
+            let mut hi = glyph_count;
             loop {
                 let mid = lo.wrapping_add(hi) >> 1;
                 let code_at = glyphs.wrapping_add((mid as u32).wrapping_mul(GLYPH_STRIDE));
@@ -465,11 +474,11 @@ pub fn font_get_char_width_w(c: &mut Cpu, font_full: u64, ch_full: u64) -> FpuF3
                     }
                     continue;
                 }
-                glyph = rd32(c, font.wrapping_add(GLYPH_FALLBACK));
+                glyph = fallback;
                 break;
             }
         } else {
-            let glyphs = rd32(c, font.wrapping_add(GLYPH_LIST));
+            let glyphs = glyph_list;
             let a0 = c_code.wrapping_mul(GLYPH_STRIDE);
             let first_off = (first as u32).wrapping_mul(GLYPH_STRIDE);
             let v1 = glyphs.wrapping_add(a0);
@@ -1316,6 +1325,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    const GLYPH_COUNT: u32 = 0x00;
+    const GLYPH_LIST: u32 = 0x04;
+    const GLYPH_FALLBACK: u32 = 0x08;
+    const GLYPH_FIRST: u32 = 0x0c;
+    const GLYPH_LAST: u32 = 0x10;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use crate::ssx3_ee;

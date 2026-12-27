@@ -11,13 +11,8 @@
 //! by address with whole 64-bit argument lanes (same-unit calls included), so the call logs
 //! match the generated bodies'.
 //!
-//! `FlexRail_RegisterSpaceNode` (0x00348b90) is typed here too: the 16-byte key record the old
-//! body had `nash_Nash_findkey` (`SpatialKey_FromAABB`, 0x00328f28) write at `sp+0` is now the
-//! owned result of `ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value` (the node's
-//! box read as Rust values); the octant cell is picked from its sign bits, and the key is lent to
-//! `nash_Octant_addnode` (`SpatialHash_Insert`, 0x00328c20) in a one-call `with_frame` buffer
-//! (accepted bridge). The old body's `findkey` call is no longer made: a key no cell holds halts
-//! with a message instead of spinning.
+//! `FlexRail_RegisterSpaceNode` (0x00348b90) is typed here too. A box that no cell of the spatial
+//! hash holds halts with a message instead of spinning.
 //!
 //! Floats: `cFloatRailNode_updateMats` performs the old three VU0 MAC passes (`mula`, `madda`,
 //! `madda`, `madd`) through [`VuF32`] in the original lane order and transposes the completed
@@ -42,7 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::{Resource, world_resource};
-use ssx3_game_intersect::aifwddiff::spatial_key_from_aabb_value;
+use ssx3_game_intersect::nash::{self, List};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -59,7 +54,6 @@ const WORLD_GET_SECONDS_PER_TICK: u32 = 0x002d_1c70;
 const FLOAT_RAIL_RESET_POS: u32 = 0x0034_9220;
 const MEM_ALLOC: u32 = 0x0031_7d70;
 const WORLD_GET_NASH: u32 = 0x002d_1be0;
-const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
 
 /// The entry of `cFlagManager_GroupAddFlag`, which its roster halt names.
 const GROUP_ADD_FLAG: u32 = 0x0034_b038;
@@ -110,10 +104,6 @@ const SPACE_NODE_TYPE: u32 = 0x08;
 const SPACE_NODE_OWNER: u32 = 0x0c;
 const SPACE_NODE_KIND: u32 = 3;
 const ALLOC_PERSISTENT: u64 = 0x2000_0000;
-/// The spatial hash's eight octant cells hang off the nash object: a negative x, y or z coordinate
-/// of the key moves the cell by `0x50`, `0x28` and `0x14` bytes. `SpatialHash_Insert` type 2.
-const NASH_CELL_STRIDE: [u32; 3] = [0x50, 0x28, 0x14];
-const SPATIAL_TYPE_RAIL: u64 = 2;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -465,25 +455,11 @@ pub fn float_rail_node_update_nodes(c: &mut Cpu, this_full: u64) -> R<()> {
     Ok(())
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 // --- FlexRail_RegisterSpaceNode (0x348b90). ----------------------------------------------------
 
 /// `void FlexRail_RegisterSpaceNode(FlexRail* self)` (0x348b90): allocate the 0x10-byte space
-/// node (owner `self`, type 3), store it at `self + 0x54`, and add it to the octant cell of the
-/// nash object that the sign bits of the key of the node's box (`self + 0x30`/`0x40`) pick; the
-/// key record is lent to `SpatialHash_Insert` with type 2 and the node.
+/// node (owner `self`, type 3), store it at `self + 0x54`, and put it in the spatial hash with
+/// the rail's box (`self + 0x30`/`0x40`).
 pub fn flex_rail_register_space_node(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let node = call_full(
@@ -503,7 +479,7 @@ pub fn flex_rail_register_space_node(c: &mut Cpu, this_full: u64) -> R<()> {
     c.sw(node.wrapping_add(SPACE_NODE_OWNER), this_full);
     c.sw(node.wrapping_add(SPACE_NODE_TYPE), SPACE_NODE_KIND as u64);
     c.sw(this.wrapping_add(RAIL_SPACE_NODE), node as u64);
-    let cell = call_full(c, WORLD_GET_NASH, [0; 8])? as u32;
+    let hash = call_full(c, WORLD_GET_NASH, [0; 8])? as u32;
     let node = c.lw(this.wrapping_add(RAIL_SPACE_NODE));
     let mut min = [0u32; 3];
     let mut max = [0u32; 3];
@@ -511,22 +487,7 @@ pub fn flex_rail_register_space_node(c: &mut Cpu, this_full: u64) -> R<()> {
         min[k as usize] = rd32(c, this.wrapping_add(RAIL_BOX_MIN + 4 * k));
         max[k as usize] = rd32(c, this.wrapping_add(RAIL_BOX_MAX + 4 * k));
     }
-    let key = spatial_key_from_aabb_value(c, min, max)?;
-    let signs = key.signs();
-    let root = (0..3).fold(cell, |at, k| {
-        at.wrapping_add(signs[k].wrapping_mul(NASH_CELL_STRIDE[k]))
-    });
-    with_frame(c, 0x50, |c, frame| {
-        for (i, word) in [key.level, key.x, key.y, key.z].into_iter().enumerate() {
-            c.sw(frame.wrapping_add(4 * i as u32), word as u32 as u64);
-        }
-        call_full(
-            c,
-            SPATIAL_HASH_INSERT,
-            [sx(root), SPATIAL_TYPE_RAIL, node, sx(frame), 0, 0, 0, 0],
-        )?;
-        Ok(())
-    })
+    nash::insert(c, hash, List::Others, node, min, max)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -616,11 +577,13 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
+
+    const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `flexrailnode_2`).
     const GATE: u32 = DATA + 0x2c20;
@@ -780,6 +743,8 @@ mod tests {
     const JOURNAL: u32 = F + 0x200;
     const CFG_NASH: u32 = CFG + 0x40;
     const CFG_ALLOC: u32 = CFG + 0x48;
+    /// The words `World_GetNash` changes, see [`fakes::change_words`].
+    const CHANGES: u32 = CFG + 0x60;
 
     fn fake_mem_alloc(c: &mut Cpu) {
         if !gated_fake_generated(c) {
@@ -805,6 +770,7 @@ mod tests {
         let ra = c.g[RA][0] as u32;
         fakes::fake(c, WORLD_GET_NASH, ra);
         c.g[V0][0] = c.bus.read64(CFG_NASH);
+        fakes::change_words(c, CHANGES);
     }
 
     /// The old side's `SpatialKey_FromAABB` runs for real (its own entry is not compared: the
@@ -1192,9 +1158,9 @@ mod tests {
     // through its low word), `World_GetNash()` (whole result, low word used for the cell), the
     // key of the node's box (in Rust on the typed side, the real `SpatialKey_FromAABB` on the old
     // side) and the octant cell the key's three sign bits pick: every one of the eight
-    // combinations is reached by seed (boxes lie wholly on one side of each axis). The key record
-    // `SpatialHash_Insert` receives is journaled. Not reached: a box no key holds (the old body
-    // spins; the typed one halts with a message).
+    // combinations is reached by seed (boxes lie wholly on one side of each axis; some straddle a
+    // cell border, so the key grows). The key record `SpatialHash_Insert` receives is journaled.
+    // Not reached: a box no key holds (the old body spins; the typed one halts with a message).
 
     pair_void!(
         old_register_space_node,
@@ -1212,9 +1178,14 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0034_8b90);
                 fill(c, &mut r, OBJ, 0x80 / 4);
+                let factor = [0.714_285_7f32, 1.0, 0.5, 2.0][((seed / 8) % 4) as usize];
+                let margin = [0.2f32, 0.05, 0.5][((seed / 8) % 3) as usize];
+                let span = [10.0f32, 3000.0, 40000.0][((seed / 32) % 3) as usize];
+                put32(c, GAME_GP - 0x2df8, factor.to_bits());
+                put32(c, GAME_GP - 0x2df4, margin.to_bits());
                 for k in 0..3u32 {
-                    let a = 1.0 + (r.next_u32() % 100) as f32;
-                    let len = 1.0 + (r.next_u32() % 40) as f32;
+                    let a = 1.0 + f32::from_bits(r.f32(span * 0.5)).abs();
+                    let len = 1.0 + f32::from_bits(r.f32(span * 0.2)).abs();
                     let (lo, hi) = if (seed >> k) & 1 == 1 {
                         (-a - len, -a)
                     } else {
@@ -1224,6 +1195,9 @@ mod tests {
                     put32(c, OBJ + RAIL_BOX_MAX + 4 * k, hi.to_bits());
                 }
                 put64(c, CFG_NASH, full64(&mut r));
+                // Another node after `World_GetNash`, in every other run of eight seeds.
+                let other = (seed / 8 % 2 == 1).then_some((OBJ + RAIL_SPACE_NODE, NODE_BUF + 0x40));
+                fakes::set_changes(c, CHANGES, other);
                 put64(
                     c,
                     CFG_ALLOC,

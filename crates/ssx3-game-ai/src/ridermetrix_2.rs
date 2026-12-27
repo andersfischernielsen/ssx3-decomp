@@ -39,7 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{SPIN_CONTROL, WIPEOUT_CONTROL, read_wipeout_control};
-use ssx3_game_base::race::{read_metrix, read_rider, with_metrix};
+use ssx3_game_base::race::{HudFx, read_hud_fx, read_metrix, read_rider, with_hud_fx, with_metrix};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -79,15 +79,7 @@ fn rider_owner(c: &mut Cpu, rider: u32) -> u32 {
 
 const SLOT_SIZE: u32 = 0x9c;
 /// `ID == 0x34` marks a free slot.
-const SLOT_FREE: u32 = 0x34;
-/// `+4` and `+8`: the two floats whose quotient (`+8 / +4`) is the slot's current fraction.
-const SLOT_ELAPSED: u32 = 4;
-const SLOT_DURATION: u32 = 8;
-/// `+0xc`: the argument the slot was shown with, `+0x10`: the combo's clock tag, `+0x14`: the
-/// value it shows.
-const SLOT_ARG: u32 = 0xc;
-const SLOT_TAG: u32 = 0x10;
-const SLOT_VALUE: u32 = 0x14;
+const SLOT_FREE: u32 = HudFx::NULL as u32;
 
 // --- `.lit4` offsets (`gp - off`). ---------------------------------------------------------------
 
@@ -319,14 +311,13 @@ fn slot_ptr(slots: u32, i: u32) -> u32 {
 }
 
 fn slot_free(c: &mut Cpu, slot: u32) -> bool {
-    rd32(c, slot) == SLOT_FREE
+    read_hud_fx(c, slot, |f| f.id) == HudFx::NULL
 }
 
-/// The slot's current fraction: `+8 / +4`.
+/// The slot's current fraction: `CurDecay / MaxDecay`.
 fn slot_fraction(c: &mut Cpu, slot: u32) -> FpuF32 {
-    let elapsed = rdf(c, slot + SLOT_ELAPSED);
-    let duration = rdf(c, slot + SLOT_DURATION);
-    duration.div(elapsed)
+    let (max, cur) = read_hud_fx(c, slot, |f| (f.max_decay, f.cur_decay));
+    FpuF32::from_f32(cur).div(FpuF32::from_f32(max))
 }
 
 fn bank(c: &mut Cpu, m: u32) -> u32 {
@@ -634,7 +625,7 @@ fn trick_messages(c: &mut Cpu, m: u32, buf: u32) -> R<()> {
     let prev = if slot_free(c, s14) {
         0
     } else {
-        rd32(c, s14 + SLOT_ARG)
+        read_hud_fx(c, s14, |f| f.data as u32)
     };
     if rd32(c, buf) != 0 {
         return Ok(());
@@ -845,7 +836,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     let s3 = slot_ptr(slots, 3);
     if !slot_free(c, s3) {
         let target = read_metrix(c, m, |x| x.combo_points);
-        let shown = rd32(c, s3 + SLOT_VALUE) as i32;
+        let shown = read_hud_fx(c, s3, |f| f.display_int);
         let cur = slot_fraction(c, s3);
         let points = approach_i(target, shown, 70);
         let step = lit(c, L_S3_STEP);
@@ -863,7 +854,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
             let k = lit(c, L_S3_CLOCK);
             (clock * k).to_i32() as u32
         };
-        wr32(c, slot_ptr(slots, 3) + SLOT_TAG, tag);
+        with_hud_fx(c, slot_ptr(slots, 3), |f| f.additional_data = tag as i32);
     }
 
     // Slot 2: the bonus the combo would bank; the number shows the new total.
@@ -873,8 +864,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
     let sum = points.wrapping_add(n);
     let s2 = slot_ptr(slots, 2);
     if !slot_free(c, s2) {
-        let value = rd32(c, s2 + SLOT_VALUE);
-        let arg = rd32(c, s2 + SLOT_ARG);
+        let (value, arg) = read_hud_fx(c, s2, |f| (f.display_int as u32, f.data as u32));
         if value.wrapping_sub(arg) != points {
             set_f12(c, FpuF32::ZERO);
         } else {
@@ -907,7 +897,7 @@ pub fn update_trick_hud(c: &mut Cpu, m: u32) -> R<()> {
         let step = lit(c, L_S4_STEP);
         let hi = band(c, L_S4_HI, step, true);
         let lo = band(c, L_S4_LO, step, false);
-        let shown = rd32(c, s4 + SLOT_VALUE);
+        let shown = read_hud_fx(c, s4, |f| f.display_int as u32);
         set_f12(c, approach_band(cur, hi, lo, step));
         show_delayed(c, s4, 4, shown, 0)?;
     }
@@ -930,6 +920,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The fixture's slot offsets: `MaxDecay`, `CurDecay`, `Data`, `AdditionalData`, `DisplayInt`.
+    const SLOT_ELAPSED: u32 = 4;
+    const SLOT_DURATION: u32 = 8;
+    const SLOT_ARG: u32 = 0xc;
+    const SLOT_VALUE: u32 = 0x14;
 
     /// The owner's wipeout control: the mode (`+0x2c0`) and the meter (`+0x330`) the fixture writes raw.
     const O_MODE: u32 = WIPEOUT_CONTROL;

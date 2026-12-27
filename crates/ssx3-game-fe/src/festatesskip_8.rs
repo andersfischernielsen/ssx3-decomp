@@ -1,9 +1,10 @@
 //! n43: `cOVStateHUD1P_Update` (0x1ea930), the 1P HUD's per-frame update, as typed Rust, and
 //! `cOVStateHUD1P_DrawProgressMeter` (0x20eda0, typed in `festatesmisc_5`).
 //!
-//! The HUD object (`this`) and the HUD players inside it (`this + 0x48`, 0x8c bytes each) are
-//! persistent guest state that register-level code still reads: their fields keep their
-//! addresses and are reached through the named offsets of [`hud`] and [`player`]. Everything
+//! The HUD object (`this`) is the typed [`Hud1P`] (`ssx3_game_base::hud`, adopted by the
+//! constructor) and the HUD players inside it its `rider_info`: their named fields are read and
+//! changed through `read_hud`/`with_hud`. The text buffers, the `tTextPictLine`s and the ticker
+//! lines' strings stay guest bytes, reached by pointer. Everything
 //! the old body kept on its stack frame is a Rust value: the game mode, the BE mode, the
 //! score-attack flag, the clock kind, the two scale out-vectors (owned results of
 //! `HUD_GetElemScale`), the text widths (owned results of `Font_MeasureText`), the settings
@@ -32,7 +33,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
+use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::hud::{Hud1P, HudRiderInfo, read_hud, with_hud};
+use ssx3_game_base::race::{Ai, GameModule, read_hud_fx, read_metrix, read_rider};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::softfp::fixunssfsi;
@@ -41,85 +44,6 @@ type R<T> = Result<T, Unwound>;
 
 // ---------------------------------------------------------------------------------------------
 // Layouts, addresses and constants.
-
-/// `cOVStateHUD1P` fields (byte offsets into `this`).
-mod hud {
-    /// The 0x8c-byte HUD player entries.
-    pub const PLAYERS: u32 = 0x48;
-    /// The race-over style pulse: flag, phase and timer.
-    pub const PULSE: u32 = 0x160;
-    pub const PULSE_PHASE: u32 = 0x164;
-    pub const PULSE_TIMER: u32 = 0x168;
-    /// The clock split: hours, minutes, seconds and hundredths.
-    pub const HOURS: u32 = 0x17c;
-    pub const MINUTES: u32 = 0x180;
-    pub const SECONDS: u32 = 0x184;
-    pub const HUNDREDTHS: u32 = 0x188;
-    pub const MISSION: u32 = 0x18c;
-    /// The music ticker: timer, the two alphas and the lines (0x68 bytes each: 0x60 text bytes,
-    /// the measured width at `+0x60`, the height at `+0x64`).
-    pub const TICKER_TIMER: u32 = 0x190;
-    pub const TICKER_IN: u32 = 0x194;
-    pub const TICKER_OUT: u32 = 0x198;
-    pub const TICKER_LINES: u32 = 0x19c;
-    pub const LINE_SIZE: u32 = 0x68;
-    pub const LINE_WIDTH: u32 = 0x60;
-    pub const LINE_HEIGHT: u32 = 0x64;
-    pub const TICKER_INDEX: u32 = 0x3a4;
-    pub const TICKER_LAST: u32 = 0x3a8;
-    pub const TICKER_BOX_WIDTH: u32 = 0x3ac;
-    pub const TICKER_BOX_HEIGHT: u32 = 0x3b0;
-    pub const TICKER_STATE: u32 = 0x3b4;
-    /// The element fade: value, kind (0x50 = none) and its argument.
-    pub const FADE: u32 = 0x3c0;
-    pub const FADE_KIND: u32 = 0x3c4;
-    pub const FADE_VALUE: u32 = 0x3c8;
-    /// The element mask.
-    pub const MASK: u32 = 0x3cc;
-    /// The last-ten-seconds pulse of the clock.
-    pub const WARN: u32 = 0x3d0;
-    /// Words that hold the meter pulse back.
-    pub const PULSE_HOLD_A: u32 = 0x3d4;
-    pub const PULSE_HOLD_B: u32 = 0x3d8;
-    /// The trick-score readout: three entries of 0x18 bytes (text 0x10, the rider slot, the
-    /// right-aligned offset) and the widest text.
-    pub const SCORE: u32 = 0x3dc;
-    pub const SCORE_STRIDE: u32 = 0x18;
-    pub const SCORE_SLOT: u32 = 0x3ec;
-    pub const SCORE_OFFSET: u32 = 0x3f0;
-    pub const SCORE_WIDEST: u32 = 0x424;
-    /// The two fonts.
-    pub const FONT_A: u32 = 0x428;
-    pub const FONT_B: u32 = 0x42c;
-    /// The icon text toggle and the icon.
-    pub const ICON_TOGGLE: u32 = 0x55c;
-    pub const ICON: u32 = 0x560;
-    /// The wide-message flag half word and fade.
-    pub const WIDE_FLAG: u32 = 0x944;
-    pub const WIDE_FADE: u32 = 0xa44;
-    /// The blink phase.
-    pub const BLINK: u32 = 0xc94;
-}
-
-/// One HUD player entry (`this + 0x48 + 0x8c * slot`).
-mod player {
-    pub const SIZE: u32 = 0x8c;
-    pub const ID: u32 = 0x00;
-    pub const SHOWN_RIDER: u32 = 0x44;
-    pub const FADE_RIDER: u32 = 0x48;
-    pub const FADE_POSITION: u32 = 0x4c;
-    pub const COLOUR: u32 = 0x54;
-    pub const FADE_MESSAGE: u32 = 0x64;
-    pub const FADE_TRICK: u32 = 0x68;
-    pub const WIDE_KIND: u32 = 0x6c;
-    pub const FADE_WIDE: u32 = 0x70;
-    pub const SCORE_HELD: u32 = 0x74;
-    pub const FADE_SCORE: u32 = 0x78;
-    pub const TARGET: u32 = 0x7c;
-    pub const FLAGS: u32 = 0x80;
-    pub const FLAGS_B: u32 = 0x84;
-    pub const STATE: u32 = 0x88;
-}
 
 /// Globals through `gp`.
 const WORLD: i32 = -0x848;
@@ -187,7 +111,6 @@ const LINE_LIMIT: FpuF32 = bits(0x4396_0000);
 // ---------------------------------------------------------------------------------------------
 // Helpers.
 
-/// `lw`, as an unsigned word.
 /// The game module behind the application object (`world + 0x84`).
 fn game_module(c: &mut Cpu, world: u32) -> u32 {
     w(c, world + 0x84)
@@ -205,6 +128,7 @@ fn ai_read<T>(c: &mut Cpu, world: u32, f: impl FnOnce(&Ai) -> T) -> T {
     c.read_object::<Ai, _>(ai, f)
 }
 
+/// `lw`, as an unsigned word.
 fn w(c: &mut Cpu, address: u32) -> u32 {
     c.lw(address) as u32
 }
@@ -217,6 +141,32 @@ fn wi(c: &mut Cpu, address: u32) -> i32 {
 /// `lwc1`.
 fn fl(c: &mut Cpu, address: u32) -> FpuF32 {
     FpuF32(c.lw(address) as u32)
+}
+
+/// A HUD effect's id (`cHUDFX::ID`; 0x34 in a free slot), duration and elapsed time.
+fn fx_timing(c: &mut Cpu, object: u32) -> (u32, FpuF32, FpuF32) {
+    read_hud_fx(c, object, |x| {
+        (
+            x.id as u32,
+            FpuF32::from_f32(x.max_decay),
+            FpuF32::from_f32(x.cur_decay),
+        )
+    })
+}
+
+/// The font's base scale (`cFont::BaseScale`).
+fn font_base_scale(c: &mut Cpu, font: u32) -> [FpuF32; 2] {
+    read_font(c, font, |f| f.base_scale).map(FpuF32::from_f32)
+}
+
+/// Set the font's effective scale (`cFont::Scale`).
+fn set_font_scale(c: &mut Cpu, font: u32, scale: [FpuF32; 2]) {
+    with_font(c, font, |f| f.scale = scale.map(FpuF32::to_f32));
+}
+
+/// Set the font's shadow offset (`cFont::ShadowOffset`).
+fn set_font_shadow_offset(c: &mut Cpu, font: u32, x: FpuF32, y: FpuF32) {
+    with_font(c, font, |f| f.shadow_offset = [x.to_f32(), y.to_f32()]);
 }
 
 /// `swc1`.
@@ -255,32 +205,43 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
+/// `mRenderFlags` (the element mask).
+fn get_mask(c: &mut Cpu, this: u32) -> u32 {
+    read_hud(c, this, |h| h.render_flags)
+}
+
+fn set_mask(c: &mut Cpu, this: u32, mask: u32) {
+    with_hud(c, this, |h| h.render_flags = mask);
+}
+
 /// Read-modify-write of the element mask.
 fn edit_mask(c: &mut Cpu, this: u32, edit: impl FnOnce(u32) -> u32) {
-    let mask = w(c, this + hud::MASK);
-    c.sw(this + hud::MASK, edit(mask) as u64);
+    with_hud(c, this, |h| h.render_flags = edit(h.render_flags));
 }
 
-/// Read-modify-write of a word.
-fn edit_word(c: &mut Cpu, address: u32, edit: impl FnOnce(u32) -> u32) {
-    let value = w(c, address);
-    c.sw(address, edit(value) as u64);
+/// `mpHUDFont` (the ticker's first font).
+fn hud_font(c: &mut Cpu, this: u32) -> u32 {
+    read_hud(c, this, |h| h.hud_font)
 }
 
-/// Eight bytes at `address` (an unaligned `sdl`/`sdr` pair).
-fn put_pair(c: &mut Cpu, address: u32, first: FpuF32, second: FpuF32) {
-    let value = first.0 as u64 | (second.0 as u64) << 32;
-    for i in 0..8u32 {
-        c.sb(address.wrapping_add(i), (value >> (8 * i)) & 0xff);
-    }
+/// `mpFEFont` (the ticker's second font).
+fn fe_font(c: &mut Cpu, this: u32) -> u32 {
+    read_hud(c, this, |h| h.fe_font)
 }
 
-/// Copy `len` bytes (the old body's `ldl`/`ldr` + `sdl`/`sdr` pairs): all read before any write.
-fn copy_bytes(c: &mut Cpu, source: u32, destination: u32, len: u32) {
-    let bytes: Vec<u64> = (0..len).map(|i| c.lbu(source.wrapping_add(i))).collect();
-    for (i, byte) in bytes.into_iter().enumerate() {
-        c.sb(destination.wrapping_add(i as u32), byte);
-    }
+/// A field of HUD player entry `slot` (`mRiderInfo[slot]`), read.
+fn rider_r<T>(c: &mut Cpu, this: u32, slot: usize, f: impl FnOnce(&HudRiderInfo) -> T) -> T {
+    read_hud(c, this, |h| f(&h.rider_info[slot]))
+}
+
+/// A field of HUD player entry `slot`, changed.
+fn rider_w<T>(c: &mut Cpu, this: u32, slot: usize, f: impl FnOnce(&mut HudRiderInfo) -> T) -> T {
+    with_hud(c, this, |h| f(&mut h.rider_info[slot]))
+}
+
+/// A float field's value: the exact bits of `value`.
+fn bits_f(value: FpuF32) -> f32 {
+    value.to_f32()
 }
 
 /// What `sprintf` stores: the bytes and the NUL.
@@ -312,38 +273,81 @@ fn rider_slot(c: &mut Cpu, rider: u32) -> R<u64> {
 
 /// The measured width of `text` in `font` (`Font_MeasureText` with the font's own scale).
 fn measure(c: &mut Cpu, font: u32, text: u32) -> FpuF32 {
-    let scale = [fl(c, font + 0x38), fl(c, font + 0x3c)];
+    let scale = read_font(c, font, |f| f.scale).map(FpuF32::from_f32);
     measure_text_value(c, font, text, false, scale).1
 }
 
-/// The address of ticker line `index`.
+/// The address of ticker line `index` (its string stays guest bytes).
 fn line_at(this: u32, index: u32) -> u32 {
-    (this + hud::TICKER_LINES).wrapping_add(index.wrapping_mul(hud::LINE_SIZE))
+    (this + Hud1P::BIG_RADIO_TEXT).wrapping_add(index.wrapping_mul(Hud1P::BIG_RADIO_TEXT_STRIDE))
 }
 
-/// A fade stepped up to 1.0: `1.0 <= value` finishes it (-1.0 stored), otherwise it grows by
-/// `step`, capped at 1.0 (both stores happen, as in the old body). Returns whether it finished.
-fn fade_up(c: &mut Cpu, address: u32, value: FpuF32, step: FpuF32) -> bool {
-    if FpuF32::ONE.le(value) {
-        fw(c, address, MINUS_ONE);
-        true
-    } else {
-        let next = value + step;
-        fw(c, address, next);
-        if FpuF32::ONE.lt(next) {
-            fw(c, address, FpuF32::ONE);
-        }
-        false
+/// `mBigRadioText[i]`'s `width` and `height`.
+fn line_size_of(h: &Hud1P, i: usize) -> [f32; 2] {
+    match i {
+        0 => h.big_radio_text_size_0,
+        1 => h.big_radio_text_size_1,
+        2 => h.big_radio_text_size_2,
+        3 => h.big_radio_text_size_3,
+        _ => h.big_radio_text_size_4,
     }
 }
 
-/// Subtracts `period` from the float stored at `address` while it stays above `period`.
-fn wrap_stored(c: &mut Cpu, address: u32, period: FpuF32) {
+/// The ticker line's width (`which` 0) or height (1). A line past the fifth (the old body wrote
+/// there without a bound; the game's titles wrap to at most two lines) stays raw.
+fn line_dim(c: &mut Cpu, this: u32, index: u32, which: usize) -> FpuF32 {
+    if index < 5 {
+        read_hud(c, this, |h| {
+            FpuF32::from_f32(line_size_of(h, index as usize)[which])
+        })
+    } else {
+        fl(c, line_at(this, index) + 0x60 + 4 * which as u32)
+    }
+}
+
+fn set_line_dim(c: &mut Cpu, this: u32, index: u32, which: usize, value: FpuF32) {
+    if index < 5 {
+        with_hud(c, this, |h| {
+            h.big_radio_text_size(index as usize)[which] = value.to_f32();
+        });
+    } else {
+        fw(c, line_at(this, index) + 0x60 + 4 * which as u32, value);
+    }
+}
+
+/// `mBigRadioTextLinesNum`.
+fn ticker_index(c: &mut Cpu, this: u32) -> u32 {
+    read_hud(c, this, |h| h.big_radio_text_lines_num as u32)
+}
+
+fn set_ticker_index(c: &mut Cpu, this: u32, index: u32) {
+    with_hud(c, this, |h| h.big_radio_text_lines_num = index as i32);
+}
+
+/// A fade stepped up to 1.0: `1.0 <= value` finishes it (-1.0 is the result), otherwise it grows
+/// by `step`, capped at 1.0. Returns the new value and whether it finished.
+fn fade_up(value: FpuF32, step: FpuF32) -> (FpuF32, bool) {
+    if FpuF32::ONE.le(value) {
+        (MINUS_ONE, true)
+    } else {
+        let next = value + step;
+        (
+            if FpuF32::ONE.lt(next) {
+                FpuF32::ONE
+            } else {
+                next
+            },
+            false,
+        )
+    }
+}
+
+/// Subtracts `period` from `value` while the result stays above `period`.
+fn wrapped(mut value: FpuF32, period: FpuF32) -> FpuF32 {
     loop {
-        let value = fl(c, address) - period;
-        fw(c, address, value);
+        value = value - period;
         if !period.lt(value) {
-            break;
+            return value;
         }
     }
 }
@@ -398,10 +402,10 @@ fn element_mask(c: &mut Cpu, this: u32) -> R<Frame> {
     call(c, BE_GET_INTERFACE, &[instance, 0])?;
     let sub_mode = c.lb(BE_SUB_MODE) as u32;
     let table = w(c, MASK_TABLE.wrapping_add(sub_mode << 2));
-    let kept = w(c, this + hud::MASK) & 0x7_0000;
+    let kept = get_mask(c, this) & 0x7_0000;
     let world = gpw(c, WORLD);
     let mut mask = table | kept;
-    c.sw(this + hud::MASK, mask as u64);
+    set_mask(c, this, mask);
     let game_mode = w(c, world + 0xc0);
     let be_mode = c.lb(BE_MODE) as i32;
     let mut score_attack = false;
@@ -410,7 +414,7 @@ fn element_mask(c: &mut Cpu, this: u32) -> R<Frame> {
     }
     if w(c, game_mode + 0x8c) != 0 {
         mask = (mask | 0x22) & !0x100;
-        c.sw(this + hud::MASK, mask as u64);
+        set_mask(c, this, mask);
     }
     Ok(Frame {
         game_mode,
@@ -457,6 +461,11 @@ fn clock_kind(c: &mut Cpu, this: u32, frame: Frame) -> u32 {
     1
 }
 
+/// `mNISSkipMessageFrame`, the blink phase.
+fn set_blink(c: &mut Cpu, this: u32, value: FpuF32) {
+    with_hud(c, this, |h| h.nis_skip_message_frame = bits_f(value));
+}
+
 /// The blink phase: advances by a `.lit4` step and wraps to [0, 1] while the HUD is allowed
 /// (`gp - 0x6a0` bit 3 clear, script engine not in state 2, `ScriptEngine_IsHUDAllowed`), else -1.
 fn blink_phase(c: &mut Cpu, this: u32) -> R<()> {
@@ -470,33 +479,44 @@ fn blink_phase(c: &mut Cpu, this: u32) -> R<()> {
     if allowed {
         allowed = call(c, IS_HUD_ALLOWED, &[engine])? != 0;
     }
-    let address = this + hud::BLINK;
     if !allowed {
-        fw(c, address, MINUS_ONE);
+        set_blink(c, this, MINUS_ONE);
         return Ok(());
     }
-    let phase = fl(c, address);
+    let phase = FpuF32::from_f32(read_hud(c, this, |h| h.nis_skip_message_frame));
     if !FpuF32::ZERO.le(phase) {
-        fw(c, address, FpuF32::ZERO);
+        set_blink(c, this, FpuF32::ZERO);
         return Ok(());
     }
     let step = gpf(c, -0x576c);
     let next = phase + step;
-    fw(c, address, next);
-    if FpuF32::ONE.lt(next) {
-        wrap_stored(c, address, FpuF32::ONE);
-    }
+    let value = if FpuF32::ONE.lt(next) {
+        wrapped(next, FpuF32::ONE)
+    } else {
+        next
+    };
+    set_blink(c, this, value);
     Ok(())
+}
+
+/// The ticker's timer, fade-in alpha and fade-out alpha (`mBigRadio*AnimFrame`).
+fn set_ticker(c: &mut Cpu, this: u32, timer: FpuF32, fade_in: FpuF32, fade_out: FpuF32) {
+    with_hud(c, this, |h| {
+        h.big_radio_anim_frame = bits_f(timer);
+        h.big_radio_bkgd_anim_frame = bits_f(fade_in);
+        h.big_radio_text_anim_frame = bits_f(fade_out);
+    });
 }
 
 /// The music ticker (mask 0x10000): the timer runs through fade-in, hold and fade-out (alphas at
 /// `+0x194`/`+0x198`); a negative timer lays out the "now playing" lines.
 fn music_ticker(c: &mut Cpu, this: u32) -> R<()> {
-    let mask = w(c, this + hud::MASK);
+    let (mask, timer) = read_hud(c, this, |h| {
+        (h.render_flags, FpuF32::from_f32(h.big_radio_anim_frame))
+    });
     if mask & 0x1_0000 == 0 {
         return Ok(());
     }
-    let timer = fl(c, this + hud::TICKER_TIMER);
     if timer.lt(FpuF32::ZERO) {
         return ticker_layout(c, this);
     }
@@ -504,45 +524,41 @@ fn music_ticker(c: &mut Cpu, this: u32) -> R<()> {
     let step = gpf(c, -0x5758);
     let first = gpf(c, -0x5754);
     let timer = timer + step;
-    fw(c, this + hud::TICKER_TIMER, timer);
     if timer.lt(first) {
-        fw(c, this + hud::TICKER_OUT, zero);
-        fw(c, this + hud::TICKER_IN, timer * TWO_HALF);
+        set_ticker(c, this, timer, timer * TWO_HALF, zero);
         return Ok(());
     }
     let second = gpf(c, -0x5750);
     if timer.lt(second) {
         let out = (timer - first) * TWO_HALF;
-        fw(c, this + hud::TICKER_IN, FpuF32::ONE);
-        fw(c, this + hud::TICKER_OUT, out);
+        set_ticker(c, this, timer, FpuF32::ONE, out);
         return Ok(());
     }
     let third = gpf(c, -0x574c);
     if timer.lt(third) {
-        fw(c, this + hud::TICKER_OUT, FpuF32::ONE);
-        fw(c, this + hud::TICKER_IN, FpuF32::ONE);
+        set_ticker(c, this, timer, FpuF32::ONE, FpuF32::ONE);
         return Ok(());
     }
     let fourth = gpf(c, -0x5748);
     if timer.lt(fourth) {
         let out = (timer - third) * TWO_HALF;
-        fw(c, this + hud::TICKER_IN, FpuF32::ONE);
-        fw(c, this + hud::TICKER_OUT, FpuF32::ONE - out);
+        set_ticker(c, this, timer, FpuF32::ONE, FpuF32::ONE - out);
         return Ok(());
     }
     if timer.lt(EIGHT) {
         let fade = (timer - fourth) * TWO_HALF;
-        fw(c, this + hud::TICKER_OUT, zero);
-        fw(c, this + hud::TICKER_IN, FpuF32::ONE - fade);
+        set_ticker(c, this, timer, FpuF32::ONE - fade, zero);
         return Ok(());
     }
-    c.sw(this + hud::TICKER_STATE, 0xf000_0000);
-    c.sw(this + hud::MASK, (mask & !0x1_0000) as u64);
-    fw(c, this + hud::TICKER_TIMER, MINUS_ONE);
-    fw(c, this + hud::TICKER_OUT, zero);
-    fw(c, this + hud::TICKER_IN, zero);
-    c.sw(this + hud::TICKER_INDEX, 0);
-    c.sw(this + hud::TICKER_LAST, 0);
+    with_hud(c, this, |h| {
+        h.last_song_name_hash_id = 0xf000_0000;
+        h.render_flags = mask & !0x1_0000;
+        h.big_radio_anim_frame = bits_f(MINUS_ONE);
+        h.big_radio_text_anim_frame = bits_f(zero);
+        h.big_radio_bkgd_anim_frame = bits_f(zero);
+        h.big_radio_text_lines_num = 0;
+        h.big_radio_text_line_song_index_max = 0;
+    });
     Ok(())
 }
 
@@ -551,30 +567,31 @@ fn music_ticker(c: &mut Cpu, this: u32) -> R<()> {
 /// album (font A) with their widths and heights, and the box takes the widest line.
 fn ticker_layout(c: &mut Cpu, this: u32) -> R<()> {
     let zero = FpuF32::ZERO;
-    fw(c, this + hud::TICKER_TIMER, zero);
-    fw(c, this + hud::TICKER_IN, zero);
-    fw(c, this + hud::TICKER_OUT, zero);
-    c.sw(this + hud::TICKER_INDEX, 0);
-    c.sw(this + hud::TICKER_LAST, 0);
+    with_hud(c, this, |h| {
+        h.big_radio_anim_frame = bits_f(zero);
+        h.big_radio_bkgd_anim_frame = bits_f(zero);
+        h.big_radio_text_anim_frame = bits_f(zero);
+        h.big_radio_text_lines_num = 0;
+        h.big_radio_text_line_song_index_max = 0;
+    });
     let [scale_x, scale_y] = elem_scale_value(c, TICKER_ELEMENT);
 
-    let font_b = w(c, this + hud::FONT_B);
-    let base = [fl(c, font_b + 0x30), fl(c, font_b + 0x34)];
-    fw(c, font_b + 0x38, base[0] * scale_x);
-    fw(c, font_b + 0x3c, base[1] * scale_y);
+    let font_b = hud_font(c, this);
+    let base = font_base_scale(c, font_b);
+    set_font_scale(c, font_b, [base[0] * scale_x, base[1] * scale_y]);
     let k = gpf(c, -0x5768);
     let scaled = [scale_x * k, scale_y * k];
-    let font_a = w(c, this + hud::FONT_A);
-    let base = [fl(c, font_a + 0x30), fl(c, font_a + 0x34)];
-    fw(c, font_a + 0x38, base[0] * scaled[0]);
-    fw(c, font_a + 0x3c, base[1] * scaled[1]);
-    let font_b = w(c, this + hud::FONT_B);
-    put_pair(c, font_b + 0x28, zero, zero);
-    let font_a = w(c, this + hud::FONT_A);
-    put_pair(c, font_a + 0x28, zero, zero);
-    let font_a = w(c, this + hud::FONT_A);
-    let size = FpuF32::from_i32(wi(c, font_a + 0x14));
-    let base_y = fl(c, font_a + 0x34);
+    let font_a = fe_font(c, this);
+    let base = font_base_scale(c, font_a);
+    set_font_scale(c, font_a, [base[0] * scaled[0], base[1] * scaled[1]]);
+    let font_b = hud_font(c, this);
+    set_font_shadow_offset(c, font_b, zero, zero);
+    let font_a = fe_font(c, this);
+    set_font_shadow_offset(c, font_a, zero, zero);
+    let font_a = fe_font(c, this);
+    let (height, base) = read_font(c, font_a, |f| (f.max_char_height, f.base_scale));
+    let size = FpuF32::from_i32(height);
+    let base_y = FpuF32::from_f32(base[1]);
     let line_height = ((size * base_y) * scale_y) * k;
 
     let audio = call(c, SSX_AUDIO_GET_INSTANCE, &[])? as u32;
@@ -582,75 +599,71 @@ fn ticker_layout(c: &mut Cpu, this: u32) -> R<()> {
     let mut total;
 
     // Line 0: the fixed "now playing" text, in font B.
-    let index = w(c, this + hud::TICKER_INDEX);
+    let index = ticker_index(c, this);
     let intro_at = gp_at(c, INTRO_TEXT);
     let intro = c.lw(intro_at);
     call(c, STRCPY, &[sx(line_at(this, index)), intro])?;
-    let font_b = w(c, this + hud::FONT_B);
+    let font_b = hud_font(c, this);
     let right = measure(c, font_b, line_at(this, index));
-    let width_at = |index: u32| line_at(this, index) + hud::LINE_WIDTH;
-    let height_at = |index: u32| line_at(this, index) + hud::LINE_HEIGHT;
-    fw(c, width_at(index), right);
-    let stored = fl(c, width_at(index));
-    if widest.lt(stored) {
-        widest = stored;
+    set_line_dim(c, this, index, 0, right);
+    if widest.lt(right) {
+        widest = right;
     }
     let gap = gpf(c, -0x5764);
     total = gap;
-    fw(c, height_at(index), gap);
-    let index = index.wrapping_add(1);
-    c.sw(this + hud::TICKER_INDEX, index as u64);
+    set_line_dim(c, this, index, 1, gap);
+    set_ticker_index(c, this, index.wrapping_add(1));
 
     // The title, wrapped.
     let songs = audio.wrapping_add(0x118);
     let mut rest = call(c, SONG_TITLE, &[sx(songs), u64::MAX])?;
     let last = loop {
-        let index = w(c, this + hud::TICKER_INDEX);
-        let font_a = w(c, this + hud::FONT_A);
-        c.f[12] = fl(c, font_a + 0x38).0;
+        let index = ticker_index(c, this);
+        let font_a = fe_font(c, this);
+        c.f[12] = FpuF32::from_f32(read_font(c, font_a, |f| f.scale[0])).0;
         c.f[13] = LINE_LIMIT.0;
         let next = call(
             c,
             FIND_LINE_BREAK,
             &[sx(font_a), rest, sx(line_at(this, index)), 0x60],
         )?;
-        let font_a = w(c, this + hud::FONT_A);
+        let font_a = fe_font(c, this);
         let right = measure(c, font_a, line_at(this, index));
-        fw(c, width_at(index), right);
-        let stored = fl(c, width_at(index));
-        if widest.lt(stored) {
-            widest = stored;
+        set_line_dim(c, this, index, 0, right);
+        if widest.lt(right) {
+            widest = right;
         }
-        fw(c, height_at(index), line_height);
-        let stored = fl(c, height_at(index));
-        c.sw(this + hud::TICKER_INDEX, index.wrapping_add(1) as u64);
+        set_line_dim(c, this, index, 1, line_height);
+        let stored = line_dim(c, this, index, 1);
+        set_ticker_index(c, this, index.wrapping_add(1));
         total = total + stored;
         rest = next;
         if next == 0 {
             break index;
         }
     };
-    c.sw(this + hud::TICKER_LAST, last as u64);
+    with_hud(c, this, |h| {
+        h.big_radio_text_line_song_index_max = last as i32
+    });
     let extra = gpf(c, -0x5760);
     total = total + extra;
-    let stored = fl(c, height_at(last));
-    fw(c, height_at(last), stored + extra);
+    let stored = line_dim(c, this, last, 1);
+    set_line_dim(c, this, last, 1, stored + extra);
 
     // The artist, then the album.
     for song in [SONG_ARTIST, SONG_ALBUM] {
-        let index = w(c, this + hud::TICKER_INDEX);
+        let index = ticker_index(c, this);
         let text = call(c, song, &[sx(songs), u64::MAX])?;
         call(c, STRCPY, &[sx(line_at(this, index)), text])?;
-        let font_a = w(c, this + hud::FONT_A);
+        let font_a = fe_font(c, this);
         let right = measure(c, font_a, line_at(this, index));
-        fw(c, width_at(index), right);
-        let stored = fl(c, width_at(index));
-        if widest.lt(stored) {
-            widest = stored;
+        set_line_dim(c, this, index, 0, right);
+        if widest.lt(right) {
+            widest = right;
         }
-        fw(c, height_at(index), line_height);
-        let stored = fl(c, height_at(index));
-        c.sw(this + hud::TICKER_INDEX, index.wrapping_add(1) as u64);
+        set_line_dim(c, this, index, 1, line_height);
+        let stored = line_dim(c, this, index, 1);
+        set_ticker_index(c, this, index.wrapping_add(1));
         total = total + stored;
     }
     finish_ticker(c, this, widest, total)
@@ -660,25 +673,33 @@ fn ticker_layout(c: &mut Cpu, this: u32) -> R<()> {
 /// go back to their base scale (y times 1.0) with a (2, 2) shadow.
 fn finish_ticker(c: &mut Cpu, this: u32, widest: FpuF32, total: FpuF32) -> R<()> {
     let margin = gpf(c, -0x575c);
-    fw(c, this + hud::TICKER_BOX_WIDTH, widest + FORTY);
-    fw(c, this + hud::TICKER_BOX_HEIGHT, total + margin);
-    for field in [hud::FONT_B, hud::FONT_A] {
-        let font = w(c, this + field);
-        let base = [fl(c, font + 0x30), fl(c, font + 0x34)];
-        fw(c, font + 0x38, base[0]);
-        fw(c, font + 0x3c, base[1] * FpuF32::ONE);
+    with_hud(c, this, |h| {
+        h.big_radio_bkgd_size = [bits_f(widest + FORTY), bits_f(total + margin)];
+    });
+    for font in [hud_font(c, this), fe_font(c, this)] {
+        let base = font_base_scale(c, font);
+        set_font_scale(c, font, [base[0], base[1] * FpuF32::ONE]);
     }
-    for field in [hud::FONT_B, hud::FONT_A] {
-        let font = w(c, this + field);
-        put_pair(c, font + 0x28, TWO, TWO);
+    for font in [hud_font(c, this), fe_font(c, this)] {
+        set_font_shadow_offset(c, font, TWO, TWO);
     }
     Ok(())
+}
+
+/// `mSlopeStylePlaceInfo[k]`'s numbers, read.
+fn ss_place_of(h: &Hud1P, k: usize) -> (i32, f32) {
+    let p = match k {
+        0 => &h.slope_style_place_0,
+        1 => &h.slope_style_place_1,
+        _ => &h.slope_style_place_2,
+    };
+    (p.ai_index, p.score_offset_x)
 }
 
 /// The trick-score readout (mask 0x10): the next of the three score thresholds as text in the
 /// HUD's score buffers (`this + 0x3dc`, 0x18 bytes each) with their right-aligned offsets.
 fn trick_readout(c: &mut Cpu, this: u32, frame: Frame) -> R<()> {
-    if w(c, this + hud::MASK) & 0x10 == 0 {
+    if get_mask(c, this) & 0x10 == 0 {
         return Ok(());
     }
     let world = gpw(c, WORLD);
@@ -693,46 +714,47 @@ fn trick_readout(c: &mut Cpu, this: u32, frame: Frame) -> R<()> {
     }
 
     let [scale_x, scale_y] = elem_scale_value(c, SCORE_ELEMENT);
-    let font = w(c, this + hud::FONT_B);
-    let base = [fl(c, font + 0x30), fl(c, font + 0x34)];
-    fw(c, font + 0x38, base[0] * scale_x);
-    fw(c, font + 0x3c, base[1] * scale_y);
-    c.sw(this + hud::SCORE_WIDEST, 0);
+    let font = hud_font(c, this);
+    let base = font_base_scale(c, font);
+    set_font_scale(c, font, [base[0] * scale_x, base[1] * scale_y]);
+    with_hud(c, this, |h| h.max_score_text_width = bits_f(FpuF32::ZERO));
     let mut table = SCORE_SLOTS;
-    for k in 0..3u32 {
-        let text = this + hud::SCORE + hud::SCORE_STRIDE * k;
-        let slot_at = this + hud::SCORE_SLOT + hud::SCORE_STRIDE * k;
-        let width_at = this + hud::SCORE_OFFSET + hud::SCORE_STRIDE * k;
+    for k in 0..3usize {
+        let text = this + Hud1P::SLOPE_STYLE_PLACE + Hud1P::SLOPE_STYLE_PLACE_STRIDE * k as u32;
         let index = c.lb(table) as u32;
         let threshold = wi(c, SCORE_THRESHOLDS.wrapping_add(index << 2));
         let shown;
+        let ai_index;
         if score < threshold {
-            c.sw(slot_at, u64::MAX);
+            ai_index = -1;
             table = table.wrapping_add(4);
             shown = threshold;
         } else {
             let current = w(c, entry + 0x18);
             let slot = rider_slot(c, current)?;
-            c.sw(slot_at, slot);
+            ai_index = slot as i32;
             shown = score;
             score = -1;
         }
+        with_hud(c, this, |h| h.slope_style_place(k).ai_index = ai_index);
         let digits = sprintf_guest_format(c, SCORE_FORMAT, &[Arg::Int(sx(shown as u32))]);
         put_string(c, text, &digits);
-        let font = w(c, this + hud::FONT_B);
+        let font = hud_font(c, this);
         let right = measure(c, font, text);
-        fw(c, width_at, right);
-        let widest = fl(c, this + hud::SCORE_WIDEST);
-        if widest.lt(right) {
-            fw(c, this + hud::SCORE_WIDEST, right);
+        with_hud(c, this, |h| {
+            h.slope_style_place(k).score_offset_x = bits_f(right);
+            if FpuF32::from_f32(h.max_score_text_width).lt(right) {
+                h.max_score_text_width = bits_f(right);
+            }
+        });
+    }
+    with_hud(c, this, |h| {
+        let widest = FpuF32::from_f32(h.max_score_text_width);
+        for k in 0..3usize {
+            let width = FpuF32::from_f32(ss_place_of(h, k).1);
+            h.slope_style_place(k).score_offset_x = bits_f(widest - width);
         }
-    }
-    for k in 0..3u32 {
-        let width_at = this + hud::SCORE_OFFSET + hud::SCORE_STRIDE * k;
-        let width = fl(c, width_at);
-        let widest = fl(c, this + hud::SCORE_WIDEST);
-        fw(c, width_at, widest - width);
-    }
+    });
     Ok(())
 }
 
@@ -748,11 +770,14 @@ fn mission_timers(c: &mut Cpu, this: u32, clock: &mut u32) -> R<u32> {
     if call(c, IS_MISSION_TYPE2_ACTIVE, &[sx(wscript)])? == 0 {
         return Ok(wscript);
     }
-    c.sw(this + hud::MISSION, sx(mission));
-    let mask = (w(c, this + hud::MASK) | 0x40_0000) & !0x80;
-    c.sw(this + hud::MASK, mask as u64);
+    let mask = with_hud(c, this, |h| {
+        h.last_mission_id = mission;
+        let mask = (h.render_flags | 0x40_0000) & !0x80;
+        h.render_flags = mask;
+        mask
+    });
     if w(c, wscript + 0x4) != 0 {
-        c.sw(this + hud::MASK, ((mask | 0x400) & !0x302) as u64);
+        set_mask(c, this, (mask | 0x400) & !0x302);
     }
     if w(c, wscript + 0x10) != 0 {
         edit_mask(c, this, |m| m | 0x800);
@@ -772,28 +797,38 @@ fn mission_timers(c: &mut Cpu, this: u32, clock: &mut u32) -> R<u32> {
 /// The element fade `this + 0x3c0` of the element kind `this + 0x3c4` (0x50 = none): done
 /// clears the fade and the kind.
 fn element_fade(c: &mut Cpu, this: u32) {
-    if w(c, this + hud::FADE_KIND) == 0x50 {
+    let (kind, value) = read_hud(c, this, |h| {
+        (h.event_state_hfx, FpuF32::from_f32(h.event_state_frame))
+    });
+    if kind as u32 == 0x50 {
         return;
     }
-    let value = fl(c, this + hud::FADE);
     let step = gpf(c, -0x5744);
-    if fade_up(c, this + hud::FADE, value, step) {
-        c.sw(this + hud::FADE, 0);
-        c.sw(this + hud::FADE_KIND, 0x50);
-    }
+    let (value, done) = fade_up(value, step);
+    with_hud(c, this, |h| {
+        h.event_state_frame = bits_f(value);
+        if done {
+            h.event_state_frame = bits_f(FpuF32::ZERO);
+            h.event_state_hfx = 0x50;
+        }
+    });
 }
 
 /// The wide-message fade `this + 0xa44` (mask 0x20000): done clears the message.
 fn wide_message_fade(c: &mut Cpu, this: u32) {
-    if w(c, this + hud::MASK) & 0x2_0000 == 0 {
+    let (mask, value) = read_hud(c, this, |h| {
+        (h.render_flags, FpuF32::from_f32(h.message_frame))
+    });
+    if mask & 0x2_0000 == 0 {
         return;
     }
-    let value = fl(c, this + hud::WIDE_FADE);
     let step = gpf(c, -0x5740);
-    if fade_up(c, this + hud::WIDE_FADE, value, step) {
-        let mask = w(c, this + hud::MASK);
-        c.sh(this + hud::WIDE_FLAG, 0);
-        c.sw(this + hud::MASK, (mask & !0x2_0000) as u64);
+    let (value, done) = fade_up(value, step);
+    with_hud(c, this, |h| h.message_frame = bits_f(value));
+    if done {
+        // The message buffer's first half word stays guest bytes.
+        c.sh(this + Hud1P::MESSAGE, 0);
+        set_mask(c, this, mask & !0x2_0000);
     }
 }
 
@@ -803,8 +838,8 @@ fn run_clock(c: &mut Cpu, this: u32, frame: Frame, kind: u32, wscript: u32) -> R
     if kind == 0 {
         return Ok(());
     }
-    let before = w(c, this + hud::MASK);
-    c.sw(this + hud::MASK, (before | 4) as u64);
+    let before = get_mask(c, this);
+    set_mask(c, this, before | 4);
     let (ticks, countdown) = if kind == 1 {
         let world = gpw(c, WORLD);
         let mut ticks = ai_read(c, world, |a| a.event_timer_tick);
@@ -829,7 +864,7 @@ fn run_clock(c: &mut Cpu, this: u32, frame: Frame, kind: u32, wscript: u32) -> R
         (ticks, countdown)
     } else {
         let ticks = wi(c, wscript + 0x20);
-        c.sw(this + hud::MASK, (before | 0xc) as u64);
+        set_mask(c, this, before | 0xc);
         (ticks, w(c, wscript + 0x24) >> 31 != 0)
     };
     clock_display(c, this, countdown, ticks);
@@ -840,19 +875,22 @@ fn run_clock(c: &mut Cpu, this: u32, frame: Frame, kind: u32, wscript: u32) -> R
 /// and steps the warning pulse of the last ten seconds.
 fn clock_display(c: &mut Cpu, this: u32, countdown: bool, ticks: i32) {
     if ticks <= 0 {
-        for field in [hud::HOURS, hud::MINUTES, hud::SECONDS, hud::HUNDREDTHS] {
-            c.sw(this + field, 0);
-        }
+        with_hud(c, this, |h| {
+            h.time_hour = 0;
+            h.time_min = 0;
+            h.time_sec = 0;
+            h.time_sec_frac = 0;
+        });
     } else {
         let per_tick = gpf(c, -0x5738);
         let exact = FpuF32::from_i32(ticks) * per_tick;
         let mut seconds = exact.to_i32();
-        if w(c, this + hud::MASK) & 8 != 0 {
+        let hundredths;
+        if get_mask(c, this) & 8 != 0 {
             let whole = FpuF32::from_i32(seconds);
-            let hundredths = ((exact - whole) * HUNDRED).to_i32();
-            c.sw(this + hud::HUNDREDTHS, hundredths as u32 as u64);
+            hundredths = ((exact - whole) * HUNDRED).to_i32();
         } else {
-            c.sw(this + hud::HUNDREDTHS, 0);
+            hundredths = 0;
             if countdown {
                 // Whether ticks are left over after the whole seconds: the seconds go back to
                 // ticks of this rate (60 at 60).
@@ -863,30 +901,37 @@ fn clock_display(c: &mut Cpu, this: u32, countdown: bool, ticks: i32) {
                 }
             }
         }
-        c.sw(this + hud::HOURS, seconds.wrapping_div(3600) as u32 as u64);
-        let rest = seconds.wrapping_rem(3600);
-        c.sw(this + hud::MINUTES, rest.wrapping_div(60) as u32 as u64);
-        c.sw(this + hud::SECONDS, rest.wrapping_rem(60) as u32 as u64);
+        with_hud(c, this, |h| {
+            h.time_sec_frac = hundredths;
+            h.time_hour = seconds.wrapping_div(3600);
+            let rest = seconds.wrapping_rem(3600);
+            h.time_min = rest.wrapping_div(60);
+            h.time_sec = rest.wrapping_rem(60);
+        });
     }
 
     // The clock blinks in its last 600 60 Hz frames (10 s); `ticks` counts ticks.
     let warn = ssx3_game_base::tick::ticks_from_frames60(c, 600) as i64 + 1;
-    let address = this + hud::WARN;
+    let set = |c: &mut Cpu, value: FpuF32| {
+        with_hud(c, this, |h| h.time_alert_anim_frame = bits_f(value));
+    };
     if !countdown || (ticks as i64) >= warn {
-        fw(c, address, MINUS_ONE);
+        set(c, MINUS_ONE);
     } else if ticks <= 0 {
-        fw(c, address, HALF);
+        set(c, HALF);
     } else {
-        let phase = fl(c, address);
+        let phase = FpuF32::from_f32(read_hud(c, this, |h| h.time_alert_anim_frame));
         if phase.lt(FpuF32::ZERO) {
-            fw(c, address, FpuF32::ZERO);
+            set(c, FpuF32::ZERO);
         } else {
             let step = gpf(c, -0x5734);
             let next = phase + step;
-            fw(c, address, next);
-            if FpuF32::ONE.lt(next) {
-                wrap_stored(c, address, FpuF32::ONE);
-            }
+            let value = if FpuF32::ONE.lt(next) {
+                wrapped(next, FpuF32::ONE)
+            } else {
+                next
+            };
+            set(c, value);
         }
     }
 }
@@ -894,44 +939,47 @@ fn clock_display(c: &mut Cpu, this: u32, countdown: bool, ticks: i32) {
 /// The meter pulse (`this + 0x160`: flag, `+0x164` phase, `+0x168` timer; mask 0x80000): runs
 /// while neither hold word is set; the timer ends at 5.0 and clears the pulse.
 fn meter_pulse(c: &mut Cpu, this: u32) {
-    if w(c, this + hud::PULSE) == 0
-        || w(c, this + hud::PULSE_HOLD_A) != 0
-        || w(c, this + hud::PULSE_HOLD_B) != 0
-    {
+    let (flag, hold_a, hold_b, phase, timer) = read_hud(c, this, |h| {
+        (
+            h.flash_icon,
+            h.hide_hud,
+            h.hide_hud_ov,
+            FpuF32::from_f32(h.flash_icon_phase),
+            FpuF32::from_f32(h.flash_icon_time),
+        )
+    });
+    if flag == 0 || hold_a != 0 || hold_b != 0 {
         return;
     }
-    let phase = fl(c, this + hud::PULSE_PHASE);
     let step = gpf(c, -0x5730);
     let next = phase + step;
-    edit_mask(c, this, |m| m | 0x8_0000);
-    fw(c, this + hud::PULSE_PHASE, next);
-    if FpuF32::ONE.lt(next) {
+    let phase = if FpuF32::ONE.lt(next) {
         let mut rest = next - FpuF32::ONE;
         while FpuF32::ONE.lt(rest) {
             rest = rest - FpuF32::ONE;
         }
-        fw(c, this + hud::PULSE_PHASE, rest);
-    }
-    let timer = fl(c, this + hud::PULSE_TIMER);
-    let done = if FIVE.le(timer) {
-        fw(c, this + hud::PULSE_TIMER, MINUS_ONE);
-        true
+        rest
+    } else {
+        next
+    };
+    let (timer, done) = if FIVE.le(timer) {
+        (MINUS_ONE, true)
     } else {
         let step = gpf(c, -0x572c);
         let next = timer + step;
-        fw(c, this + hud::PULSE_TIMER, next);
-        if FIVE.lt(next) {
-            fw(c, this + hud::PULSE_TIMER, FIVE);
-        }
-        false
+        (if FIVE.lt(next) { FIVE } else { next }, false)
     };
-    if done {
-        let mask = w(c, this + hud::MASK);
-        c.sw(this + hud::PULSE, 0);
-        c.sw(this + hud::PULSE_PHASE, 0);
-        c.sw(this + hud::MASK, (mask & !0x8_0000) as u64);
-        c.sw(this + hud::PULSE_TIMER, 0);
-    }
+    with_hud(c, this, |h| {
+        h.render_flags |= 0x8_0000;
+        h.flash_icon_phase = bits_f(phase);
+        h.flash_icon_time = bits_f(timer);
+        if done {
+            h.flash_icon = 0;
+            h.flash_icon_phase = bits_f(FpuF32::ZERO);
+            h.render_flags &= !0x8_0000;
+            h.flash_icon_time = bits_f(FpuF32::ZERO);
+        }
+    });
 }
 
 /// With more than one viewport (`race manager + 0x84 -> +0x10`) the 0x1000000 bit goes.
@@ -956,8 +1004,8 @@ fn settings_and_race_over(c: &mut Cpu, this: u32) -> R<(u64, bool)> {
     let mut race_over = false;
     if w(c, SETTINGS) & 0xc000_0000 == 0x4000_0000 {
         race_over = true;
-        let mask = w(c, this + hud::MASK);
-        c.sw(this + hud::MASK, (mask & 0xf8ef_7fbf) as u64);
+        let mask = get_mask(c, this);
+        set_mask(c, this, mask & 0xf8ef_7fbf);
         if mask & 0x2000 == 0 {
             edit_mask(c, this, |m| m & !0x4000);
         }
@@ -970,47 +1018,38 @@ fn settings_and_race_over(c: &mut Cpu, this: u32) -> R<(u64, bool)> {
     Ok((interface, race_over))
 }
 
-/// The HUD players (`this + 0x48`, 0x8c bytes each, at most two while their id is not negative):
-/// the rider's message flags, boost/trick meters and the element fades.
+/// The HUD players (`mRiderInfo`, at most two while their id is not negative): the rider's
+/// message flags, boost/trick meters and the element fades.
 fn hud_players(c: &mut Cpu, this: u32, frame: Frame, interface: u64, race_over: bool) -> R<()> {
-    let base = this + hud::PLAYERS;
-    for field in [0xc8, 0xcc, 0xc4] {
-        c.sw(this + field, 0);
-    }
-    let first = c.lw(base + player::ID);
-    c.sw(this + 0xd0, 0);
-    if (first as i64) < 0 {
+    let first = rider_w(c, this, 0, |r| {
+        r.render_filter_mask = 0;
+        r.render_add_mask = 0;
+        r.point_offset = 0;
+        let first = r.rider;
+        r.render_center_area_display = 0;
+        first
+    });
+    if first < 0 {
         return Ok(());
     }
     // Set once a fade has been assigned to the element by one of the players.
     let mut element_set = false;
-    let mut slot = 0u32;
-    let mut entry = base;
+    let mut slot = 0usize;
     loop {
-        hud_player(
-            c,
-            this,
-            frame,
-            entry,
-            interface,
-            race_over,
-            &mut element_set,
-        )?;
+        hud_player(c, this, frame, slot, interface, race_over, &mut element_set)?;
         slot += 1;
         if slot >= 2 {
             return Ok(());
         }
-        entry = base + slot * player::SIZE;
-        let id = c.lw(entry + player::ID);
-        for field in [
-            player::FLAGS,
-            player::FLAGS_B,
-            player::TARGET,
-            player::STATE,
-        ] {
-            c.sw(entry + field, 0);
-        }
-        if (id as i64) < 0 {
+        let id = rider_w(c, this, slot, |r| {
+            let id = r.rider;
+            r.render_filter_mask = 0;
+            r.render_add_mask = 0;
+            r.point_offset = 0;
+            r.render_center_area_display = 0;
+            id
+        });
+        if id < 0 {
             return Ok(());
         }
     }
@@ -1028,15 +1067,14 @@ fn element_from_objects(c: &mut Cpu, this: u32, metrix: u64, element_set: &mut b
     } else {
         objects.wrapping_add(0xfd8) as u32
     };
-    if w(c, object) != 0x34 {
-        let denominator = fl(c, object + 4);
-        let numerator = fl(c, object + 8);
-        if numerator.div(denominator).eq_s(FpuF32::ZERO) {
-            c.sw(this + hud::FADE, 0);
-            c.sw(this + hud::FADE_KIND, 8);
-            *element_set = true;
-            c.sw(this + hud::FADE_VALUE, 0);
-        }
+    let (id, denominator, numerator) = fx_timing(c, object);
+    if id != 0x34 && numerator.div(denominator).eq_s(FpuF32::ZERO) {
+        with_hud(c, this, |h| {
+            h.event_state_frame = bits_f(FpuF32::ZERO);
+            h.event_state_hfx = 8;
+            h.event_state_data = 0;
+        });
+        *element_set = true;
     }
     if *element_set {
         return;
@@ -1047,16 +1085,17 @@ fn element_from_objects(c: &mut Cpu, this: u32, metrix: u64, element_set: &mut b
     } else {
         objects.wrapping_add(0x1074) as u32
     };
-    if w(c, object) != 0x34 {
+    let (id, denominator, numerator) = fx_timing(c, object);
+    if id != 0x34 {
         edit_mask(c, this, |m| m | 0x40_0000);
-        let numerator = fl(c, object + 8);
-        let denominator = fl(c, object + 4);
         if numerator.div(denominator).eq_s(FpuF32::ZERO) {
-            c.sw(this + hud::FADE, 0);
-            c.sw(this + hud::FADE_KIND, 0x3a);
             *element_set = true;
-            let value = c.lw(object + 0x14);
-            c.sw(this + hud::FADE_VALUE, value);
+            let value = read_hud_fx(c, object, |x| x.display_int);
+            with_hud(c, this, |h| {
+                h.event_state_frame = bits_f(FpuF32::ZERO);
+                h.event_state_hfx = 0x3a;
+                h.event_state_data = value;
+            });
         }
     }
 }
@@ -1067,13 +1106,13 @@ fn hud_player(
     c: &mut Cpu,
     this: u32,
     frame: Frame,
-    p: u32,
+    slot: usize,
     interface: u64,
     race_over: bool,
     element_set: &mut bool,
 ) -> R<()> {
     let world = gpw(c, WORLD);
-    let id = w(c, p + player::ID);
+    let id = rider_r(c, this, slot, |r| r.rider) as u32;
     // `ai + 0x28 + id * 4`: the rider table; an index past it is a state the game never reaches.
     let Some(rider) = ai_read(c, world, |a| a.riders.get(id as usize).copied()) else {
         (c.hooks.fatal)(
@@ -1084,9 +1123,9 @@ fn hud_player(
         return Err(Unwound);
     };
     if frame.score_attack {
-        let slot = rider_slot(c, rider)?;
-        let target = call(c, GAME_MODE_HANDLER, &[sx(frame.game_mode), slot, 0])?;
-        c.sw(p + player::TARGET, target);
+        let rider_slot = rider_slot(c, rider)?;
+        let target = call(c, GAME_MODE_HANDLER, &[sx(frame.game_mode), rider_slot, 0])?;
+        rider_w(c, this, slot, |r| r.point_offset = target as i32);
     }
 
     // Outside BE mode 4 a rider whose `+0x470` is not negative takes the state 1 or 2 (by
@@ -1099,24 +1138,26 @@ fn hud_player(
         } else {
             1
         };
-        c.sw(p + player::STATE, state);
-        c.sw(p + player::FLAGS, 0xffef_ffff);
+        rider_w(c, this, slot, |r| {
+            r.render_center_area_display = state;
+            r.render_filter_mask = 0xffef_ffff;
+        });
         return Ok(());
     }
 
     // The BE profile flag.
-    let id = c.lw(p + player::ID);
+    let id = rider_r(c, this, slot, |r| r.rider) as i64 as u64;
     let mut flagged = call(c, BE_PROFILE_CALL, &[interface, id, 1])? != 0;
     if !flagged {
-        let id = c.lw(p + player::ID);
+        let id = rider_r(c, this, slot, |r| r.rider) as i64 as u64;
         flagged = call(c, BE_PROFILE_CALL, &[interface, id, 2])? != 0;
     }
     if flagged {
-        edit_word(c, p + player::FLAGS, |f| f | 0x100_0000);
+        rider_w(c, this, slot, |r| r.render_filter_mask |= 0x100_0000);
     }
 
     // The rider's HUD messages.
-    let mask = w(c, this + hud::MASK);
+    let mask = get_mask(c, this);
     let metrix = read_rider(c, rider, |x| x.metrix) as i32 as i64 as u64;
     if mask & 0x10_0000 != 0 {
         let mut shown = false;
@@ -1125,13 +1166,13 @@ fn hud_player(
                 || message_active(c, metrix, 0x2a)?
                 || message_active(c, metrix, 0x2b)?)
         {
-            edit_word(c, p + player::FLAGS, |f| f | 0x10_0000);
+            rider_w(c, this, slot, |r| r.render_filter_mask |= 0x10_0000);
             shown = true;
         }
         if !shown {
             let state = if message_active(c, metrix, 0x33)? {
                 Some(4)
-            } else if w(c, this + hud::MASK) & 0x4000 != 0 && message_active(c, metrix, 0x32)? {
+            } else if get_mask(c, this) & 0x4000 != 0 && message_active(c, metrix, 0x32)? {
                 Some(5)
             } else if message_active(c, metrix, 0x2c)? {
                 Some(6)
@@ -1139,101 +1180,116 @@ fn hud_player(
                 None
             };
             if let Some(state) = state {
-                c.sw(p + player::STATE, state);
+                rider_w(c, this, slot, |r| r.render_center_area_display = state);
             }
         }
     }
     if message_active(c, metrix, 0x31)? {
-        let b = w(c, p + player::FLAGS_B);
-        let flags = w(c, p + player::FLAGS);
-        let state = c.lw(p + player::STATE) as i64;
-        c.sw(p + player::FLAGS_B, (b | 0x80) as u64);
-        c.sw(p + player::FLAGS, (flags | 0x840_0031) as u64);
-        if state == 0 || state >= 4 {
-            c.sw(p + player::STATE, 3);
-        }
+        rider_w(c, this, slot, |r| {
+            let state = r.render_center_area_display as i64;
+            r.render_add_mask |= 0x80;
+            r.render_filter_mask |= 0x840_0031;
+            if state == 0 || state >= 4 {
+                r.render_center_area_display = 3;
+            }
+        });
     }
     if message_active(c, metrix, 0xb)? || message_active(c, metrix, 0x21)? {
-        edit_word(c, p + player::FLAGS, |f| f | 0x4000);
+        rider_w(c, this, slot, |r| r.render_filter_mask |= 0x4000);
     }
 
-    rider_fades(c, this, p, rider);
-    message_fade(c, this, p, metrix)?;
-    trick_fade(c, p, metrix);
-    wide_fade(c, p, metrix);
-    score_fade(c, this, frame, p, rider);
+    rider_fades(c, this, slot, rider);
+    message_fade(c, this, slot, metrix)?;
+    trick_fade(c, this, slot, metrix);
+    wide_fade(c, this, slot, metrix);
+    score_fade(c, this, frame, slot, rider);
     element_from_objects(c, this, metrix, element_set);
     if race_over {
-        edit_word(c, p + player::FLAGS_B, |f| f & 0xf8ef_7fbf);
+        rider_w(c, this, slot, |r| r.render_add_mask &= 0xf8ef_7fbf);
     }
     Ok(())
 }
 
 /// The fades that follow the shown rider (mask bit 0, the position display): the rider fade
-/// `+0x48` grows while the shown rider `+0x44` is the rider's `+0xec` and restarts when it
-/// changes; the position fade `+0x4c` grows (and wraps at 2.0) once the rider is shown.
-fn rider_fades(c: &mut Cpu, this: u32, p: u32, rider: u32) {
-    let minus_one = MINUS_ONE;
-    if w(c, this + hud::MASK) & 1 == 0 {
-        if (c.lw(p + player::SHOWN_RIDER) as i64) >= 0 {
-            fw(c, p + player::FADE_RIDER, minus_one);
-            c.sw(p + player::SHOWN_RIDER, u64::MAX);
-            fw(c, p + player::FADE_POSITION, minus_one);
-        }
+/// (`rankAnimFrame`) grows while the shown rider (`currRank`) is the rider's `+0xec` and restarts
+/// when it changes; the position fade (`rankGlowFrame`) grows (and wraps at 2.0) once the rider is
+/// shown.
+fn rider_fades(c: &mut Cpu, this: u32, slot: usize, rider: u32) {
+    let minus_one = bits_f(MINUS_ONE);
+    if get_mask(c, this) & 1 == 0 {
+        rider_w(c, this, slot, |r| {
+            if r.curr_rank >= 0 {
+                r.rank_anim_frame = minus_one;
+                r.curr_rank = -1;
+                r.rank_glow_frame = minus_one;
+            }
+        });
         return;
     }
-    let current = rider_ranking(c, rider);
-    let shown = c.lw(p + player::SHOWN_RIDER);
-    if (shown as i64) >= 0 {
-        let fade = fl(c, p + player::FADE_RIDER);
+    let current = rider_ranking(c, rider) as i32;
+    let (shown, fade) = rider_r(c, this, slot, |r| {
+        (r.curr_rank, FpuF32::from_f32(r.rank_anim_frame))
+    });
+    if shown >= 0 {
+        let mut fade_value = None;
         if FpuF32::ZERO.le(fade) {
             let step = if current == 0 {
                 gpf(c, -0x5724)
             } else {
                 gpf(c, -0x5728)
             };
-            fade_up(c, p + player::FADE_RIDER, fade, step);
+            fade_value = Some(fade_up(fade, step).0);
         }
-        let shown = c.lw(p + player::SHOWN_RIDER);
-        let current = rider_ranking(c, rider);
-        if shown != current {
-            c.sw(p + player::FADE_RIDER, 0);
-        }
+        rider_w(c, this, slot, |r| {
+            if let Some(value) = fade_value {
+                r.rank_anim_frame = bits_f(value);
+            }
+            if shown != current {
+                r.rank_anim_frame = bits_f(FpuF32::ZERO);
+            }
+        });
     }
-    let current = rider_ranking(c, rider);
-    c.sw(p + player::SHOWN_RIDER, current);
     if current != 0 {
-        fw(c, p + player::FADE_POSITION, minus_one);
+        rider_w(c, this, slot, |r| {
+            r.curr_rank = current;
+            r.rank_glow_frame = minus_one;
+        });
         return;
     }
-    let position = fl(c, p + player::FADE_POSITION);
-    if FpuF32::ZERO.le(position) {
+    let position = rider_r(c, this, slot, |r| FpuF32::from_f32(r.rank_glow_frame));
+    let position = if FpuF32::ZERO.le(position) {
         let step = gpf(c, -0x5720);
         let next = position + step;
-        fw(c, p + player::FADE_POSITION, next);
         if TWO.lt(next) {
-            wrap_stored(c, p + player::FADE_POSITION, TWO);
+            wrapped(next, TWO)
+        } else {
+            next
         }
     } else {
-        c.sw(p + player::FADE_POSITION, 0);
-    }
+        FpuF32::ZERO
+    };
+    rider_w(c, this, slot, |r| {
+        r.curr_rank = current;
+        r.rank_glow_frame = bits_f(position);
+    });
 }
 
 /// The rider's message object (`metrix + 0x1b0` then `+0x57c`; a tag word of 0x34 means none):
 /// its kind picks the player's colour, and a ratio of exactly 1.0 swaps the icon text while any
-/// other ratio steps the message fade `+0x64`.
-fn message_fade(c: &mut Cpu, this: u32, p: u32, metrix: u64) -> R<()> {
+/// other ratio steps the message fade (`uberGlowFrame`).
+fn message_fade(c: &mut Cpu, this: u32, slot: usize, metrix: u64) -> R<()> {
     let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
         objects.wrapping_add(0x57c) as u32
     };
-    if w(c, object) == 0x34 {
-        fw(c, p + player::FADE_MESSAGE, MINUS_ONE);
+    let (id, denominator, numerator) = fx_timing(c, object);
+    if id == 0x34 {
+        rider_w(c, this, slot, |r| r.uber_glow_frame = bits_f(MINUS_ONE));
         return Ok(());
     }
-    let kind = c.lw(object + 0xc) as i64;
+    let kind = read_hud_fx(c, object, |x| x.data) as i64;
     let source = if kind < 5 {
         COLOURS[0]
     } else if kind < 10 {
@@ -1243,153 +1299,179 @@ fn message_fade(c: &mut Cpu, this: u32, p: u32, metrix: u64) -> R<()> {
     } else {
         COLOURS[3]
     };
-    copy_bytes(c, source, p + player::COLOUR, 16);
-    let denominator = fl(c, object + 4);
-    let numerator = fl(c, object + 8);
+    let colour = [0, 4, 8, 12].map(|k| f32::from_bits(w(c, source + k)));
+    rider_w(c, this, slot, |r| r.uber_glow_colour = colour);
     let ratio = numerator.div(denominator);
     if ratio.eq_s(FpuF32::ONE) {
-        fw(c, p + player::FADE_MESSAGE, MINUS_ONE);
-        let toggle = wi(c, this + hud::ICON_TOGGLE).wrapping_add(1);
-        let toggle = toggle.wrapping_rem(2);
-        c.sw(this + hud::ICON_TOGGLE, toggle as u32 as u64);
+        let toggle = with_hud(c, this, |h| {
+            let toggle = h.text_uber_index_last.wrapping_add(1).wrapping_rem(2);
+            h.text_uber_index_last = toggle;
+            toggle
+        });
+        rider_w(c, this, slot, |r| r.uber_glow_frame = bits_f(MINUS_ONE));
         let table = gp_at(c, ICON_TEXTS).wrapping_add((toggle as u32) << 2);
         let text = c.lw(table);
-        let font = c.lw(this + hud::FONT_A);
+        let font = sx(fe_font(c, this));
         let position = gp_at(c, ICON_POSITION);
         call(
             c,
             HUD_SET_ICON_TEXT,
-            &[sx(this + hud::ICON), text, font, sx(position)],
+            &[sx(this + Hud1P::TEXT_UBER_HELP), text, font, sx(position)],
         )?;
         return Ok(());
     }
-    let fade = fl(c, p + player::FADE_MESSAGE);
-    if fade.lt(FpuF32::ZERO) {
-        fw(c, p + player::FADE_MESSAGE, FpuF32::ONE);
+    let fade = rider_r(c, this, slot, |r| FpuF32::from_f32(r.uber_glow_frame));
+    let value = if fade.lt(FpuF32::ZERO) {
+        FpuF32::ONE
     } else {
         let c3 = gpf(c, -0x571c);
         let c2 = gpf(c, -0x5718);
         let c1 = gpf(c, -0x5714);
         let delay = (FpuF32::ONE - ratio) * c2 + c3;
         let next = fade + c1.div(delay);
-        fw(c, p + player::FADE_MESSAGE, next);
         if TWO.lt(next) {
-            let mut rest = next - TWO;
-            while TWO.lt(rest) {
-                rest = rest - TWO;
-            }
-            fw(c, p + player::FADE_MESSAGE, rest);
+            wrapped(next, TWO)
+        } else {
+            next
         }
-    }
+    };
+    rider_w(c, this, slot, |r| r.uber_glow_frame = bits_f(value));
     let metrix_word = metrix;
     if !(message_active(c, metrix_word, 0)?
         || message_active(c, metrix_word, 0x21)?
         || message_active(c, metrix_word, 0xb)?)
     {
-        edit_word(c, p + player::FLAGS_B, |f| f | 0x200_0000);
+        rider_w(c, this, slot, |r| r.render_add_mask |= 0x200_0000);
     }
     Ok(())
 }
 
-/// The trick fade `+0x68` from the rider's second message object (`+0x618`).
-fn trick_fade(c: &mut Cpu, p: u32, metrix: u64) {
+/// The trick fade (`uberSpinFrame`) from the rider's second message object (`+0x618`).
+fn trick_fade(c: &mut Cpu, this: u32, slot: usize, metrix: u64) {
     let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
         objects.wrapping_add(0x618) as u32
     };
-    if w(c, object) == 0x34 {
-        fw(c, p + player::FADE_TRICK, MINUS_ONE);
+    if fx_timing(c, object).0 == 0x34 {
+        rider_w(c, this, slot, |r| r.uber_spin_frame = bits_f(MINUS_ONE));
         return;
     }
-    let fade = fl(c, p + player::FADE_TRICK);
+    let fade = rider_r(c, this, slot, |r| FpuF32::from_f32(r.uber_spin_frame));
     if fade.lt(FpuF32::ZERO) {
-        fw(c, p + player::FADE_TRICK, HALF);
+        rider_w(c, this, slot, |r| r.uber_spin_frame = bits_f(HALF));
         return;
     }
     let step = gpf(c, -0x5710);
     let next = fade + step;
-    fw(c, p + player::FADE_TRICK, next);
-    if FpuF32::ONE.lt(next) {
-        wrap_stored(c, p + player::FADE_TRICK, FpuF32::ONE);
-    }
+    let value = if FpuF32::ONE.lt(next) {
+        wrapped(next, FpuF32::ONE)
+    } else {
+        next
+    };
+    rider_w(c, this, slot, |r| r.uber_spin_frame = bits_f(value));
 }
 
-/// The wide-message fade `+0x70` and kind `+0x6c` from the rider's third message object
-/// (`+0x9c`).
-fn wide_fade(c: &mut Cpu, p: u32, metrix: u64) {
+/// The wide-message fade (`potentialTrickLevelChangeAnimFrame`) and kind
+/// (`lastPotentialTrickLevel`) from the rider's third message object (`+0x9c`).
+fn wide_fade(c: &mut Cpu, this: u32, slot: usize, metrix: u64) {
     let objects = sx(read_metrix(c, metrix as u32, |x| x.hu_dfx));
     let object = if objects == 0 {
         0
     } else {
         objects.wrapping_add(0x9c) as u32
     };
-    if w(c, object) == 0x34 {
-        let kind = c.lw(p + player::WIDE_KIND);
-        if (kind as i64) < 0 {
-            return;
-        }
-        fw(c, p + player::FADE_WIDE, MINUS_ONE);
-        c.sw(p + player::WIDE_KIND, u64::MAX);
+    if fx_timing(c, object).0 == 0x34 {
+        rider_w(c, this, slot, |r| {
+            if r.last_potential_trick_level >= 0 {
+                r.potential_trick_level_change_anim_frame = bits_f(MINUS_ONE);
+                r.last_potential_trick_level = -1;
+            }
+        });
         return;
     }
-    let fade = fl(c, p + player::FADE_WIDE);
-    let kind = c.lw(object + 0xc);
+    let (fade, shown) = rider_r(c, this, slot, |r| {
+        (
+            FpuF32::from_f32(r.potential_trick_level_change_anim_frame),
+            r.last_potential_trick_level,
+        )
+    });
+    let kind = read_hud_fx(c, object, |x| x.data) as i64 as u64;
+    let mut fade_value = None;
     if FpuF32::ZERO.le(fade) {
         let step = gpf(c, -0x570c);
-        fade_up(c, p + player::FADE_WIDE, fade, step);
+        fade_value = Some(fade_up(fade, step).0);
     }
-    let shown = c.lw(p + player::WIDE_KIND);
-    if (shown as i64) >= 0 && shown != kind {
-        c.sw(p + player::FADE_WIDE, 0);
-    }
-    c.sw(p + player::WIDE_KIND, kind);
+    rider_w(c, this, slot, |r| {
+        if let Some(value) = fade_value {
+            r.potential_trick_level_change_anim_frame = bits_f(value);
+        }
+        if shown >= 0 && shown as i64 as u64 != kind {
+            r.potential_trick_level_change_anim_frame = bits_f(FpuF32::ZERO);
+        }
+        r.last_potential_trick_level = kind as i32;
+    });
 }
 
-/// The score fade `+0x78` and its hold `+0x74` (mask 0x20): the hold starts when the rider's
-/// score reaches the game mode's target and ends when it falls below again.
-fn score_fade(c: &mut Cpu, this: u32, frame: Frame, p: u32, rider: u32) {
-    let fade_at = p + player::FADE_SCORE;
-    let hold_at = p + player::SCORE_HELD;
-    if w(c, this + hud::MASK) & 0x20 == 0 {
-        if c.lw(hold_at) == 0 || c.lw(frame.game_mode + 0x8c) != 0 {
+/// The score fade (`pointChallengeSuccessAnimFrame`) and its hold (`beatPointChallenge`) (mask
+/// 0x20): the hold starts when the rider's score reaches the game mode's target and ends when it
+/// falls below again.
+fn score_fade(c: &mut Cpu, this: u32, frame: Frame, slot: usize, rider: u32) {
+    if get_mask(c, this) & 0x20 == 0 {
+        let hold = rider_r(c, this, slot, |r| r.beat_point_challenge);
+        if hold == 0 || c.lw(frame.game_mode + 0x8c) != 0 {
             return;
         }
-        c.sw(hold_at, 0);
-        fw(c, fade_at, MINUS_ONE);
+        rider_w(c, this, slot, |r| {
+            r.beat_point_challenge = 0;
+            r.point_challenge_success_anim_frame = bits_f(MINUS_ONE);
+        });
         return;
     }
-    let fade = fl(c, fade_at);
+    let (fade, hold) = rider_r(c, this, slot, |r| {
+        (
+            FpuF32::from_f32(r.point_challenge_success_anim_frame),
+            r.beat_point_challenge,
+        )
+    });
     let metrix = read_rider(c, rider, |x| x.metrix);
     let score = read_metrix(c, metrix, |x| x.totals.total_points);
     let target = wi(c, frame.game_mode + 0x7c);
     if FpuF32::ZERO.le(fade) {
         let step = gpf(c, -0x5708);
-        fade_up(c, fade_at, fade, step);
+        let (value, _) = fade_up(fade, step);
+        rider_w(c, this, slot, |r| {
+            r.point_challenge_success_anim_frame = bits_f(value)
+        });
         return;
     }
-    if c.lw(hold_at) == 0 {
+    if hold == 0 {
         if score < target {
             return;
         }
-        c.sw(fade_at, 0);
-        c.sw(hold_at, 1);
+        rider_w(c, this, slot, |r| {
+            r.point_challenge_success_anim_frame = bits_f(FpuF32::ZERO);
+            r.beat_point_challenge = 1;
+        });
         return;
     }
     if score < target {
-        c.sw(hold_at, 0);
-        fw(c, fade_at, MINUS_ONE);
+        rider_w(c, this, slot, |r| {
+            r.beat_point_challenge = 0;
+            r.point_challenge_success_anim_frame = bits_f(MINUS_ONE);
+        });
     }
 }
 
 /// Clears 0x100000 unless an element fades, publishes bit 6 of the mask to `gp - 0x994` and
 /// updates the race progress bar.
 fn publish_meter(c: &mut Cpu, this: u32) -> R<()> {
-    if w(c, this + hud::FADE_KIND) != 0x50 {
+    let kind = read_hud(c, this, |h| h.event_state_hfx);
+    if kind as u32 != 0x50 {
         edit_mask(c, this, |m| m & !0x10_0000);
     }
-    let mask = w(c, this + hud::MASK);
+    let mask = get_mask(c, this);
     let address = gp_at(c, METER_ENABLED);
     c.sw(address, ((mask >> 6) & 1) as u64);
     call(c, UPDATE_RACE_PROGRESS, &[])?;
@@ -1718,6 +1800,7 @@ mod update_tests {
     /// one or two HUD players with every rider-message combination and fade state.
     fn setup_update(c: &mut Cpu, seed: u32) {
         let mut r = machine(c, seed);
+        difftest::put_c_str(c, SCORE_FORMAT, "%d");
         let d = |k: u32, n: usize| digit(seed, k, n);
         let gp = c.g[GP][0] as u32;
         let at_gp = |offset: i32| gp.wrapping_add(offset as u32);

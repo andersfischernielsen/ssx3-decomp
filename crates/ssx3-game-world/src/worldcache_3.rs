@@ -4,13 +4,11 @@
 //!
 //! `SectionAllocator` (`+0` block pool, `+8` block count, `+0xc` head, `+0x10` current block),
 //! its blocks (`+0` data, `+4` size, `+8` used, `+0xc` padding total, `+0x14` next),
-//! `cWorldCache` (`+0` header, `+4` shared table, `+8` section table, `+0xc` world memory
-//! manager, `+0x3e8` chunk resolver, `+0x3ec` hull count, `+0x3f0` 0x18-byte hull records) and
-//! the streamer view (`+0` id, `+4` header, `+8` sections, `+0xc` nodes, `+0x10` leaves,
-//! `+0x14` section pairs, `+0x220`/`+0x230` bounds) stay in guest RAM at their real layouts,
-//! reached through the named offsets below. Calls into code that is still register-level stay
-//! `gcall`/`call_full` calls by address (same-unit calls included), so the call logs match the
-//! generated twins'.
+//! the cache's hull records (`+0x3f0`, 0x18 bytes each) and the streamer's section states (`+0x14`)
+//! stay in guest RAM at their real layouts, reached through the named offsets below. The cache and
+//! its streamer are typed ([`ssx3_game_base::section_cache`]). Calls into code that is still
+//! register-level stay `gcall`/`call_full` calls by address (same-unit calls included), so the call
+//! logs match the generated twins'.
 //!
 //! `SectionAllocator_Alloc` (0x003a7878) is dispatcher-shaped at its two loop back edges
 //! (`0x003a792c` take and `0x003a7978` scan): it keeps the old `0x40`-byte resumable frame
@@ -35,10 +33,16 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
 use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::section_cache::{
+    FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HULL_SLOTS, MAX_HULLS, MAX_SECTIONS,
+    SECTION_STATE_SIZE, SECTION_STATES, SectionCache, Streamer, cache_mut, stream_reader, streamer,
+    streamer_mut,
+};
 use ssx3_game_bx::bxstring as bx;
 
 type R<T> = Result<T, Unwound>;
@@ -53,6 +57,7 @@ const WORLD_MEMMAN_DTOR: u32 = 0x003a_7aa8;
 const WORLD_MEMMAN_FREE_SECTION_ALLOCATOR: u32 = 0x003a_7b98;
 const SECTION_TABLE_DTOR: u32 = 0x003a_7d80;
 const WORLD_CACHE_FREE_SECTION_TABLE: u32 = 0x003a_8230;
+const WORLD_CACHE_LOAD: u32 = 0x003a_7fc0;
 const WORLD_CACHE_RELEASE_ALL_HULLS: u32 = 0x003a_8330;
 const WORLD_CACHE_FREE_HULL_PAGE: u32 = 0x003a_8528;
 const WORLD_CACHE_STREAMER_CTOR: u32 = 0x003a_8f80;
@@ -77,13 +82,10 @@ const TAG_SECTION_TABLE: u32 = 0x0049_4e40;
 const TAG_SECTION_PTRS: u32 = 0x0049_4e50;
 const FILE_LOAD_FLAGS: u64 = 0x0200_0000;
 const LOAD_CLEAR_HEAD: u32 = 0x003a_80f8;
-const CACHE_STREAMER: u32 = 0x10;
-const CACHE_STREAM_MAN: u32 = 0x300;
 const CHUNK_VTABLE: u32 = 0x8;
 const CHUNK_SLOT_DELTA: u32 = 0x10;
 const CHUNK_SLOT_FN: u32 = 0x14;
 const HDR_SECTION_TABLE_END: u32 = 0x50;
-const HDR_SECTION_TABLE_PTR: u32 = 0x14;
 const HDR_SECTION_PAIRS: u32 = 0x18;
 
 // --- Guest data, offsets and heads. -----------------------------------------------------------
@@ -97,35 +99,18 @@ const BLOCK_USED: u32 = 0x8;
 const BLOCK_PAD: u32 = 0xc;
 const BLOCK_NEXT: u32 = 0x14;
 
-// cWorldCache.
-const CACHE_HEADER: u32 = 0x0;
-const CACHE_SHARED: u32 = 0x4;
-const CACHE_SECTIONS: u32 = 0x8;
-const CACHE_MEMMAN: u32 = 0xc;
-const CACHE_RESOLVER: u32 = 0x3e8;
-const CACHE_HULL_COUNT: u32 = 0x3ec;
-const CACHE_HULLS: u32 = 0x3f0;
-const CACHE_HULL_STRIDE: u32 = 0x18;
+// The hull records of cWorldCache.
 const CACHE_PRIORITY: u32 = 0xc;
-const CACHE_DISTANCE: u32 = 0x1bf0;
 
 // Hull record fields.
 const HULL_STATE: u32 = 0x0;
 const HULL_PINNED: u32 = 0x4;
 const HULL_AGE: u32 = 0x10;
 
-// cWorldCache header and streamer view.
+// The section file.
 const HDR_SECTS: u32 = 0x8;
 const HDR_NODES: u32 = 0xc;
-const VIEW_ID: u32 = 0x0;
-const VIEW_HDR: u32 = 0x4;
-const VIEW_SECTS: u32 = 0x8;
-const VIEW_NODES: u32 = 0xc;
-const VIEW_LEAVES: u32 = 0x10;
-const VIEW_PAIRS: u32 = 0x14;
-const VIEW_MIN: u32 = 0x220;
-const VIEW_MAX: u32 = 0x230;
-const SECT_STRIDE: u32 = 0x58;
+const HDR_HULLS: u32 = 0x10;
 const SECT_NODE: u32 = 0x1c;
 const NODE_STRIDE: u32 = 0x60;
 const NODE_LEFT: u32 = 0x50;
@@ -486,17 +471,16 @@ fn a_section_allocator_alloc(c: &mut Cpu) {
 pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
     let this = self_low;
     gcall(c, WORLD_CACHE_RELEASE_ALL_HULLS, [this])?;
-    let chunk = rd32(c, this.wrapping_add(CACHE_RESOLVER));
+    let chunk = c.read_object::<SectionCache, _>(this, |s| s.resolver);
     if chunk != 0 {
         let _ = gvcall(c, chunk, 8, 1, &[3])?;
     }
-    let shared = rd32(c, this.wrapping_add(CACHE_SHARED));
+    let shared = c.read_object::<SectionCache, _>(this, |s| s.shared_table);
     if shared != 0 {
         gcall(c, SECTION_TABLE_DTOR, [shared, 3])?;
     }
-    let table = rd32(c, this.wrapping_add(CACHE_SECTIONS));
+    let (table, hdr) = c.read_object::<SectionCache, _>(this, |s| (s.section_tables, s.file));
     if table != 0 {
-        let hdr = rd32(c, this.wrapping_add(CACHE_HEADER));
         let count = rd(c, hdr.wrapping_add(HDR_SECTS));
         if count != 0 {
             let mut i: u32 = 0;
@@ -504,13 +488,13 @@ pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
                 let unloaded = gcall(
                     c,
                     WORLD_CACHE_STREAMER_IS_SECTION_UNLOADED,
-                    [this.wrapping_add(0x10), i],
+                    [streamer(this), i],
                 )?;
                 if unloaded == 0 {
                     gcall(c, WORLD_CACHE_FREE_SECTION_TABLE, [this, i])?;
                 }
                 i = i.wrapping_add(1);
-                let hdr = rd32(c, this.wrapping_add(CACHE_HEADER));
+                let hdr = c.read_object::<SectionCache, _>(this, |s| s.file);
                 let count = rd(c, hdr.wrapping_add(HDR_SECTS));
                 let more = sx(i) < count;
                 if !more {
@@ -521,18 +505,18 @@ pub fn world_cache_free(c: &mut Cpu, self_low: u32) -> R<()> {
                 }
             }
         }
-        let table2 = rd32(c, this.wrapping_add(CACHE_SECTIONS));
+        let table2 = c.read_object::<SectionCache, _>(this, |s| s.section_tables);
         if table2 != 0 {
             gcall(c, CMEM_MAN_FREE, [table2])?;
         }
     }
-    let hdr = rd(c, this.wrapping_add(CACHE_HEADER));
+    let hdr = c.read_object::<SectionCache, _>(this, |s| s.file);
     if hdr != 0 {
-        gcall(c, CMEM_MAN_FREE, [hdr as u32])?;
+        gcall(c, CMEM_MAN_FREE, [hdr])?;
     }
-    let memman = rd(c, this.wrapping_add(CACHE_MEMMAN));
+    let memman = c.read_object::<SectionCache, _>(this, |s| s.memory_manager);
     if memman != 0 {
-        gcall(c, WORLD_MEMMAN_DTOR, [memman as u32, 3])?;
+        gcall(c, WORLD_MEMMAN_DTOR, [memman, 3])?;
     }
     Ok(())
 }
@@ -552,6 +536,9 @@ fn a_world_cache_free(c: &mut Cpu) {
 /// chunk resolver (`+0x3e8`) and initialise it through its virtual slot 2 with `chunkArg`, start
 /// the stream manager (`+0x300`) and attach the streamer view (`+0x10`); initialise the hull
 /// slots when that succeeds. Answers the attach result (0 when the stream manager failed).
+///
+/// A file with more sections or hulls than the cache has room for halts the machine: the original
+/// doesn't check and writes past its arrays.
 pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full: u64) -> R<u64> {
     let this = this_full as u32;
     let block = call_full(
@@ -560,22 +547,31 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
         [0x13c, sx(TAG_MEMMAN), 0, 0, 0, 0, 0, 0],
     )?;
     let memman = call_full(c, WORLD_MEMMAN_CTOR, [block, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(CACHE_MEMMAN), memman);
+    cache_mut(c, this).memory_manager = memman as u32;
 
     // The header file name: `str_a + name + str_b` (three text values, destroyed newest first).
     let base = bx::bx_string_ctor_cstr_value(c, name_full)?;
     let full = bx::bx_string_op_plus_cstr_str_value(c, sx(STR_FILE_PREFIX), base)?;
     let path = bx::bx_string_op_plus_str_cstr_value(c, full, sx(STR_FILE_SUFFIX))?;
     let file = call_full(c, FILE_LOAD, [sx(path), FILE_LOAD_FLAGS, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this, file);
+    cache_mut(c, this).file = file as u32;
     bx::bx_string_dtor_value(c, path)?;
     bx::bx_string_dtor_value(c, full)?;
     bx::bx_string_dtor_value(c, base)?;
 
-    let header = rd32(c, this);
+    let header = c.read_object::<SectionCache, _>(this, |s| s.file);
+    let sections = rd32(c, header.wrapping_add(HDR_SECTS));
+    let hulls = rd32(c, header.wrapping_add(HDR_HULLS));
+    if sections > MAX_SECTIONS || hulls > MAX_HULLS {
+        let msg = format!(
+            "{sections} sections and {hulls} hulls do not fit {MAX_SECTIONS} and {MAX_HULLS}"
+        );
+        c.fatal(WORLD_CACHE_LOAD, &msg);
+        return Err(Unwound);
+    }
     wr(
         c,
-        header.wrapping_add(HDR_SECTION_TABLE_PTR),
+        header.wrapping_add(FILE_SECTIONS),
         header.wrapping_add(HDR_SECTION_TABLE_END),
     );
     let table_block = call_full(
@@ -583,7 +579,7 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
         MEM_ALLOC_NAMED,
         [0xe8, sx(TAG_SECTION_TABLE), 0, 0, 0, 0, 0, 0],
     )?;
-    let header = rd32(c, this);
+    let header = c.read_object::<SectionCache, _>(this, |s| s.file);
     let shared = call_full(
         c,
         SECTION_TABLE_CTOR,
@@ -598,39 +594,40 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
             0,
         ],
     )?;
-    c.sw(this.wrapping_add(CACHE_SHARED), shared);
-    let header = rd32(c, this);
+    let cache = cache_mut(c, this);
+    cache.shared_table = shared as u32;
+    let header = cache.file;
     let count = rd32(c, header.wrapping_add(HDR_SECTS));
     let ptrs = call_full(
         c,
         OPERATOR_NEW_NAMED,
         [sx(count << 2), sx(TAG_SECTION_PTRS), 0, 0, 0, 0, 0, 0],
     )?;
-    c.sw(this.wrapping_add(CACHE_SECTIONS), ptrs);
+    let cache = cache_mut(c, this);
+    cache.section_tables = ptrs as u32;
 
-    // Clear the section pointer array; the count is read again every round.
-    let header = rd32(c, this);
+    // Clear the section pointer array. The count is read again every round, and the next round's
+    // table before the event that can come first.
+    let (mut table, mut header) = (cache.section_tables, cache.file);
     let mut a0: u64 = 0;
     if rd(c, header.wrapping_add(HDR_SECTS)) != 0 {
-        let mut table = rd32(c, this.wrapping_add(CACHE_SECTIONS));
         loop {
             let at = sx(a0 as u32).wrapping_shl(2) as u32;
             a0 = sx((a0 as u32).wrapping_add(1));
             c.sw(at.wrapping_add(table), 0);
-            let header = rd32(c, this);
-            let count = rd(c, header.wrapping_add(HDR_SECTS));
-            if a0 >= count {
+            if a0 >= rd(c, header.wrapping_add(HDR_SECTS)) {
                 break;
             }
-            table = rd32(c, this.wrapping_add(CACHE_SECTIONS));
+            table = c.read_object::<SectionCache, _>(this, |s| s.section_tables);
             if event_due(c) {
                 deliver_event_here(c, LOAD_CLEAR_HEAD);
+                header = c.read_object::<SectionCache, _>(this, |s| s.file);
             }
         }
     }
 
     let resolver = call_full(c, CHUNK_RESOLVE_CREATE, [a0, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(CACHE_RESOLVER), resolver);
+    cache_mut(c, this).resolver = resolver as u32;
     let vtable = rd32(c, (resolver as u32).wrapping_add(CHUNK_VTABLE));
     let delta = c.lh(vtable.wrapping_add(CHUNK_SLOT_DELTA));
     let target = rd32(c, vtable.wrapping_add(CHUNK_SLOT_FN));
@@ -651,34 +648,16 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
     let started = call_full(
         c,
         STREAM_MAN_INIT,
-        [
-            sx(this.wrapping_add(CACHE_STREAM_MAN)),
-            name_full,
-            this_full,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
+        [sx(stream_reader(this)), name_full, this_full, 0, 0, 0, 0, 0],
     )?;
     if started == 0 {
         return Ok(0);
     }
-    let header = rd(c, this);
+    let header = sx(c.read_object::<SectionCache, _>(this, |s| s.file));
     let attached = call_full(
         c,
         STREAMER_ATTACH_SDB,
-        [
-            sx(this.wrapping_add(CACHE_STREAMER)),
-            header,
-            this_full,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
+        [sx(streamer(this)), header, this_full, 0, 0, 0, 0, 0],
     )?;
     if attached == 0 {
         return Ok(0);
@@ -700,18 +679,18 @@ fn a_world_cache_load(c: &mut Cpu) {
 /// the stream first; states 2..4 free the page) and clear the slot's six words.
 pub fn c_world_cache_release_all_hulls(c: &mut Cpu, self_low: u32) -> R<()> {
     let this = self_low;
-    let initial = rd(c, this.wrapping_add(CACHE_HULL_COUNT));
+    let initial = c.read_object::<SectionCache, _>(this, |s| s.hull_count);
     if initial != 0 {
         let mut i: u32 = 0;
         loop {
             let slot = this
-                .wrapping_add(CACHE_HULLS)
-                .wrapping_add(i.wrapping_mul(CACHE_HULL_STRIDE));
+                .wrapping_add(HULL_SLOTS)
+                .wrapping_add(i.wrapping_mul(HULL_SLOT_SIZE));
             let state = rd(c, slot.wrapping_add(HULL_STATE));
             if state < 5 {
                 match state as u32 {
                     2 => {
-                        gcall(c, STREAM_MAN_CANCEL, [this.wrapping_add(0x300), i])?;
+                        gcall(c, STREAM_MAN_CANCEL, [stream_reader(this), i])?;
                         c.sw(slot, 4);
                         gcall(c, WORLD_CACHE_FREE_HULL_PAGE, [this, i])?;
                     }
@@ -722,7 +701,7 @@ pub fn c_world_cache_release_all_hulls(c: &mut Cpu, self_low: u32) -> R<()> {
                     _ => {}
                 }
             }
-            let rec = this.wrapping_add(i.wrapping_mul(CACHE_HULL_STRIDE));
+            let rec = this.wrapping_add(i.wrapping_mul(HULL_SLOT_SIZE));
             c.sw(slot, 0);
             c.sw(rec.wrapping_add(0x3f8), 0);
             c.sw(rec.wrapping_add(0x3f4), 0);
@@ -730,7 +709,7 @@ pub fn c_world_cache_release_all_hulls(c: &mut Cpu, self_low: u32) -> R<()> {
             c.sw(rec.wrapping_add(0x404), 0);
             c.sw(rec.wrapping_add(0x3fc), 0);
             i = i.wrapping_add(1);
-            let count = rd(c, this.wrapping_add(CACHE_HULL_COUNT));
+            let count = sx(c.read_object::<SectionCache, _>(this, |s| s.hull_count));
             let more = sx(i) < count;
             if !more {
                 break;
@@ -759,13 +738,13 @@ pub fn c_world_cache_flush_hull_pages(c: &mut Cpu, self_low: u32, gp: u32) -> R<
     let this = self_low;
     let app = rd(c, gp.wrapping_add(APP_INSTANCE_GP));
     let now = rd(c, (app as u32).wrapping_add(APP_FRAME_COUNT));
-    let initial = rd(c, this.wrapping_add(CACHE_HULL_COUNT));
+    let initial = c.read_object::<SectionCache, _>(this, |s| s.hull_count);
     if initial != 0 {
         let mut i: u32 = 0;
         loop {
             let slot = this
-                .wrapping_add(CACHE_HULLS)
-                .wrapping_add(i.wrapping_mul(CACHE_HULL_STRIDE));
+                .wrapping_add(HULL_SLOTS)
+                .wrapping_add(i.wrapping_mul(HULL_SLOT_SIZE));
             let state = rd(c, slot);
             if state != 0 {
                 let pinned = rd(c, slot.wrapping_add(HULL_PINNED));
@@ -797,7 +776,7 @@ pub fn c_world_cache_flush_hull_pages(c: &mut Cpu, self_low: u32, gp: u32) -> R<
                 }
             }
             i = i.wrapping_add(1);
-            let count = rd(c, this.wrapping_add(CACHE_HULL_COUNT));
+            let count = sx(c.read_object::<SectionCache, _>(this, |s| s.hull_count));
             let more = sx(i) < count;
             if !more {
                 break;
@@ -829,36 +808,37 @@ fn a_c_world_cache_flush_hull_pages_2(c: &mut Cpu) {
 /// left/right/leaf index (negative -> 0) into pointers, clears the per-section pairs and copies
 /// the first section's root node bounds to `self + 0x220`/`+0x230`. Returns 1.
 pub fn cworld_cache_streamer_attach_sdb(c: &mut Cpu, this: u32, hdr: u32, id: u32) -> u32 {
-    let sects = hdr.wrapping_add(0x50);
-    c.sw(this.wrapping_add(VIEW_ID), sx(id));
-    c.sw(this.wrapping_add(VIEW_HDR), sx(hdr));
-    c.sw(this.wrapping_add(VIEW_SECTS), sx(sects));
     let nsect = rd32(c, hdr.wrapping_add(HDR_SECTS));
+    let sects = hdr.wrapping_add(HDR_SECTION_TABLE_END);
     let nodes_raw = sects
-        .wrapping_add(nsect.wrapping_mul(SECT_STRIDE))
+        .wrapping_add(nsect.wrapping_mul(FILE_SECTION_SIZE))
         .wrapping_add(0xf);
     let nodes = nodes_raw & !0xfu32;
-    c.sw(this.wrapping_add(VIEW_NODES), sx(nodes));
     let nnodes = rd32(c, hdr.wrapping_add(HDR_NODES));
     let leaves = nodes.wrapping_add(nnodes.wrapping_mul(NODE_STRIDE));
-    c.sw(this.wrapping_add(VIEW_LEAVES), sx(leaves));
+    let s = streamer_mut(c, this);
+    s.cache = id;
+    s.file = hdr;
+    s.sections = sects;
+    s.nodes = nodes;
+    s.hulls = leaves;
 
     if rd(c, hdr.wrapping_add(HDR_SECTS)) != 0 {
         let mut i: u32 = 0;
         loop {
-            let sects_base = rd32(c, this.wrapping_add(VIEW_SECTS));
-            let sec = sects_base.wrapping_add(i.wrapping_mul(SECT_STRIDE));
+            let (sects_base, nodes_base) =
+                c.read_object::<Streamer, _>(this, |s| (s.sections, s.nodes));
+            let sec = sects_base.wrapping_add(i.wrapping_mul(FILE_SECTION_SIZE));
             let idx = rd32(c, sec.wrapping_add(SECT_NODE));
-            let nodes_base = rd32(c, this.wrapping_add(VIEW_NODES));
             let node_ptr = nodes_base.wrapping_add(idx.wrapping_mul(NODE_STRIDE));
             c.sw(sec.wrapping_add(SECT_NODE), sx(node_ptr));
-            let pair_a = this
-                .wrapping_add(VIEW_PAIRS)
-                .wrapping_add(i.wrapping_mul(8));
-            c.sw(pair_a, 0);
-            c.sw(pair_a.wrapping_add(4), 0);
+            let state = this
+                .wrapping_add(SECTION_STATES)
+                .wrapping_add(i.wrapping_mul(SECTION_STATE_SIZE));
+            c.sw(state, 0);
+            c.sw(state.wrapping_add(4), 0);
             i = i.wrapping_add(1);
-            let h = rd32(c, this.wrapping_add(VIEW_HDR));
+            let h = c.read_object::<Streamer, _>(this, |s| s.file);
             let count = rd(c, h.wrapping_add(HDR_SECTS));
             let more = sx(i) < count;
             if !more {
@@ -870,14 +850,15 @@ pub fn cworld_cache_streamer_attach_sdb(c: &mut Cpu, this: u32, hdr: u32, id: u3
         }
     }
 
-    let hdr_now = rd32(c, this.wrapping_add(VIEW_HDR));
+    let hdr_now = c.read_object::<Streamer, _>(this, |s| s.file);
     let node_count = rd(c, hdr_now.wrapping_add(HDR_NODES));
     if node_count != 0 {
         let mut i: u32 = 0;
         loop {
             let off = i.wrapping_mul(NODE_STRIDE);
+            let (nodes_base, leaves_base) =
+                c.read_object::<Streamer, _>(this, |s| (s.nodes, s.hulls));
             // left
-            let nodes_base = rd32(c, this.wrapping_add(VIEW_NODES));
             let node = nodes_base.wrapping_add(off);
             let left = rd(c, node.wrapping_add(NODE_LEFT));
             if (left as i64) < 0 {
@@ -887,8 +868,6 @@ pub fn cworld_cache_streamer_attach_sdb(c: &mut Cpu, this: u32, hdr: u32, id: u3
                 c.sw(node.wrapping_add(NODE_LEFT), sx(ptr));
             }
             // right
-            let nodes_base = rd32(c, this.wrapping_add(VIEW_NODES));
-            let node = nodes_base.wrapping_add(off);
             let right = rd(c, node.wrapping_add(NODE_RIGHT));
             if (right as i64) < 0 {
                 c.sw(node.wrapping_add(NODE_RIGHT), 0);
@@ -897,18 +876,15 @@ pub fn cworld_cache_streamer_attach_sdb(c: &mut Cpu, this: u32, hdr: u32, id: u3
                 c.sw(node.wrapping_add(NODE_RIGHT), sx(ptr));
             }
             // leaf
-            let nodes_base = rd32(c, this.wrapping_add(VIEW_NODES));
-            let node = nodes_base.wrapping_add(off);
             let leaf = rd(c, node.wrapping_add(NODE_LEAF));
             if (leaf as i64) < 0 {
                 c.sw(node.wrapping_add(NODE_LEAF), 0);
             } else {
-                let leaves_base = rd32(c, this.wrapping_add(VIEW_LEAVES));
                 let ptr = leaves_base.wrapping_add((leaf as u32).wrapping_mul(LEAF_STRIDE));
                 c.sw(node.wrapping_add(NODE_LEAF), sx(ptr));
             }
             i = i.wrapping_add(1);
-            let h = rd32(c, this.wrapping_add(VIEW_HDR));
+            let h = c.read_object::<Streamer, _>(this, |s| s.file);
             let count = rd(c, h.wrapping_add(HDR_NODES));
             let more = sx(i) < count;
             if !more {
@@ -920,13 +896,13 @@ pub fn cworld_cache_streamer_attach_sdb(c: &mut Cpu, this: u32, hdr: u32, id: u3
         }
     }
 
-    let sects_base = rd32(c, this.wrapping_add(VIEW_SECTS));
-    let root = rd32(c, sects_base.wrapping_add(SECT_NODE));
-    let q_min = c.bus.read128(root);
-    c.bus.write128(this.wrapping_add(VIEW_MIN), q_min);
-    let root2 = rd32(c, sects_base.wrapping_add(SECT_NODE));
-    let q_max = c.bus.read128(root2.wrapping_add(0x10));
-    c.bus.write128(this.wrapping_add(VIEW_MAX), q_max);
+    let sects_base = c.read_object::<Streamer, _>(this, |s| s.sections);
+    let root = Addr(rd32(c, sects_base.wrapping_add(SECT_NODE)));
+    let min = root.read_vec4(c).to_f32s();
+    let max = root.off(0x10).read_vec4(c).to_f32s();
+    let s = streamer_mut(c, this);
+    s.bounds_min = min;
+    s.bounds_max = max;
     1
 }
 
@@ -947,19 +923,19 @@ fn a_cworld_cache_streamer_attach_sdb(c: &mut Cpu) {
 /// whole incoming `this`.
 pub fn world_cache_ctor(c: &mut Cpu, self_full: u64, gp: u32) -> R<u64> {
     let this = self_full as u32;
-    gcall(c, WORLD_CACHE_STREAMER_CTOR, [this.wrapping_add(0x10)])?;
-    gcall(c, STREAM_MAN_CTOR, [this.wrapping_add(0x300)])?;
+    gcall(c, WORLD_CACHE_STREAMER_CTOR, [streamer(this)])?;
+    gcall(c, STREAM_MAN_CTOR, [stream_reader(this)])?;
     let app = rd(c, gp.wrapping_add(APP_INSTANCE_GP));
-    c.sw(this, 0);
-    c.sw(this.wrapping_add(0x3ec), 0);
-    c.sw(this.wrapping_add(0x3e8), 0);
-    c.sw(this.wrapping_add(0xc), 0);
-    c.sw(this.wrapping_add(0x4), 0);
-    c.sw(this.wrapping_add(0x8), 0);
     let scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_CTOR_SCALE)));
     let count = c.bus.read32((app as u32).wrapping_add(APP_TICK_RATE));
-    let stored = (FpuF32::from_i32(count as i32) * scale).to_i32() as u32;
-    c.sw(this.wrapping_add(CACHE_DISTANCE), stored as u64);
+    let cache = cache_mut(c, this);
+    cache.file = 0;
+    cache.hull_count = 0;
+    cache.resolver = 0;
+    cache.memory_manager = 0;
+    cache.shared_table = 0;
+    cache.section_tables = 0;
+    cache.hull_lifetime = (FpuF32::from_i32(count as i32) * scale).to_i32() as u32;
     Ok(self_full)
 }
 
@@ -1035,21 +1011,21 @@ fn a_section_allocator_free_all(c: &mut Cpu) {
 /// if there is one, and clears the word that slot points at. Leaves the slot address in `v0`.
 pub fn world_cache_free_section_table(c: &mut Cpu, self_low: u32, index_full: u64) -> R<u32> {
     let this = self_low;
-    let allocator = rd(c, this.wrapping_add(CACHE_MEMMAN));
+    let allocator = sx(c.read_object::<SectionCache, _>(this, |s| s.memory_manager));
     call_full(
         c,
         WORLD_MEMMAN_FREE_SECTION_ALLOCATOR,
         [allocator, index_full, 0, 0, 0, 0, 0, 0],
     )?;
     let off = (index_full as u32).wrapping_shl(2);
-    let table = rd(c, this.wrapping_add(CACHE_SECTIONS));
-    let slot = (table as u32).wrapping_add(off);
+    let table = c.read_object::<SectionCache, _>(this, |s| s.section_tables);
+    let slot = table.wrapping_add(off);
     let entry = rd(c, slot);
     if entry != 0 {
         call_full(c, SECTION_TABLE_DTOR, [entry, 3, 0, 0, 0, 0, 0, 0])?;
     }
-    let table2 = rd(c, this.wrapping_add(CACHE_SECTIONS));
-    let slot2 = (table2 as u32).wrapping_add(off);
+    let table2 = c.read_object::<SectionCache, _>(this, |s| s.section_tables);
+    let slot2 = table2.wrapping_add(off);
     c.sw(slot2, 0);
     Ok(slot2)
 }
@@ -1068,15 +1044,15 @@ fn a_world_cache_free_section_table_2(c: &mut Cpu) {
 /// `cWorldCache_FreeHullPage(self, best)`, and its state cleared.
 pub fn cworld_cache_evict_lowest_priority_hull(c: &mut Cpu, self_full: u64) -> R<()> {
     let this = self_full as u32;
-    let count = rd(c, this.wrapping_add(CACHE_HULL_COUNT));
+    let count = sx(c.read_object::<SectionCache, _>(this, |s| s.hull_count));
     let mut best: i64 = -1;
     let mut best_pri = FpuF32::ONE;
     if count != 0 {
         let mut i: u32 = 0;
         loop {
             let slot = this
-                .wrapping_add(CACHE_HULLS)
-                .wrapping_add(i.wrapping_mul(CACHE_HULL_STRIDE));
+                .wrapping_add(HULL_SLOTS)
+                .wrapping_add(i.wrapping_mul(HULL_SLOT_SIZE));
             let state = rd(c, slot);
             if state != 0 {
                 let signed = state as i64;
@@ -1105,8 +1081,8 @@ pub fn cworld_cache_evict_lowest_priority_hull(c: &mut Cpu, self_full: u64) -> R
     if best >= 0 {
         let b = best as u32;
         let slot = this
-            .wrapping_add(CACHE_HULLS)
-            .wrapping_add(b.wrapping_mul(CACHE_HULL_STRIDE));
+            .wrapping_add(HULL_SLOTS)
+            .wrapping_add(b.wrapping_mul(HULL_SLOT_SIZE));
         c.sw(slot, 4);
         let _ = call_full(
             c,
@@ -1197,6 +1173,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::maybe_stale;
+
+    // `cWorldCache` fields.
+    const CACHE_HEADER: u32 = 0x0;
+    const CACHE_SHARED: u32 = 0x4;
+    const CACHE_SECTIONS: u32 = 0x8;
+    const CACHE_MEMMAN: u32 = 0xc;
+    const CACHE_RESOLVER: u32 = 0x3e8;
+    const CACHE_HULL_COUNT: u32 = 0x3ec;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
     use crate::ssx3_ee;
@@ -1695,6 +1680,15 @@ mod tests {
         fakes::boundary(old_free, new_free, 128, &|c, seed| {
             let mut r = prepare(c, seed, ENTRY_FREE);
             fill(c, &mut r, SELF, 0x400 / 4);
+            for field in [
+                CACHE_RESOLVER,
+                CACHE_SHARED,
+                CACHE_SECTIONS,
+                CACHE_HEADER,
+                CACHE_MEMMAN,
+            ] {
+                put32(c, SELF + field, 0);
+            }
             let present = seed & 0x1f;
             if present & 1 != 0 {
                 put32(c, SELF + CACHE_RESOLVER, CHUNK);
@@ -1727,6 +1721,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<SectionCache>(c, &mut r, SELF);
         });
     }
 
@@ -1764,7 +1759,7 @@ mod tests {
             let count = seed % 4;
             put32(c, SELF + CACHE_HULL_COUNT, count);
             for i in 0..3u32 {
-                let slot = SELF + CACHE_HULLS + i * CACHE_HULL_STRIDE;
+                let slot = SELF + HULL_SLOTS + i * HULL_SLOT_SIZE;
                 let st = states[(((seed / 4) + i * 3) % 7) as usize];
                 put32(c, slot, st);
             }
@@ -1775,6 +1770,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<SectionCache>(c, &mut r, SELF);
         });
     }
 
@@ -1812,7 +1808,7 @@ mod tests {
             let now = nows[(s / 70) % 5] as u32;
             put32(c, APP + APP_FRAME_COUNT, now);
             for i in 0..3u32 {
-                let slot = SELF + CACHE_HULLS + i * CACHE_HULL_STRIDE;
+                let slot = SELF + HULL_SLOTS + i * HULL_SLOT_SIZE;
                 let si = if i == 0 {
                     state
                 } else {
@@ -1845,6 +1841,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<SectionCache>(c, &mut r, SELF);
         });
     }
 
@@ -1886,9 +1883,9 @@ mod tests {
                     } else {
                         (seed / 16 + i) % 4
                     };
-                    put32(c, sects + i * SECT_STRIDE + SECT_NODE, idx);
+                    put32(c, sects + i * FILE_SECTION_SIZE + SECT_NODE, idx);
                 }
-                let nodes = (sects + nsect * SECT_STRIDE + 0xf) & !0xfu32;
+                let nodes = (sects + nsect * FILE_SECTION_SIZE + 0xf) & !0xfu32;
                 for i in 0..nnodes {
                     let node = nodes + i * NODE_STRIDE;
                     for (k, off) in [NODE_LEFT, NODE_RIGHT, NODE_LEAF].into_iter().enumerate() {
@@ -1904,6 +1901,7 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | hdr as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<Streamer>(c, &mut r, this);
             },
             fakes::kernel_map,
             &[],
@@ -1963,6 +1961,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<SectionCache>(c, &mut r, this);
         });
     }
 
@@ -1991,6 +1990,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<Streamer>(c, &mut r, this);
         });
     }
 
@@ -2082,6 +2082,7 @@ mod tests {
             c.g[A1][0] = idx_full;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<SectionCache>(c, &mut r, SELF);
         });
     }
 
@@ -2110,7 +2111,7 @@ mod tests {
             put32(c, SELF + CACHE_HULL_COUNT, count);
             let s = seed as usize;
             for i in 0..5u32 {
-                let slot = SELF + CACHE_HULLS + i * CACHE_HULL_STRIDE;
+                let slot = SELF + HULL_SLOTS + i * HULL_SLOT_SIZE;
                 let st = states[(s / 5 + i as usize * 3) % states.len()];
                 put32(c, slot, st);
                 put32(
@@ -2132,6 +2133,7 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_stale::<SectionCache>(c, &mut r, SELF);
         });
     }
 
@@ -2171,8 +2173,9 @@ mod tests {
     // null, empty, short, long with stray upper bits; `gp + 0xda0` as the shared empty string or a
     // static string of its own; section counts 0..4 (0 skips the clearing loop); stream manager
     // answering 0 (early exit), attach answering 0 (no hull init) or a 64-bit non-zero value.
-    // Not reached: callee unwinds (the deterministic boundary fake never unwinds), the loop's
-    // event delivery.
+    // In every third seed events swap the file and the table in the clearing loop; that takes two
+    // sections or more, so it happens in three of five of them.
+    // Not reached: callee unwinds (the deterministic boundary fake never unwinds).
 
     const LD_GATE: u32 = DATA + 0x4304;
     const LD_MAGIC: u32 = 0x5e47_0005;
@@ -2186,6 +2189,8 @@ mod tests {
     const LD_VT: u32 = F + 0x1_0900;
     const LD_NAME: u32 = F + 0x1_0a00;
     const LD_ALT: u32 = F + 0x1_0b00;
+    const LD_OTHER_HEADER: u32 = LD_HEADER + 0x200;
+    const LD_TABLES: u32 = F + 0x1_0c00;
     const LD_HEAP: u32 = F + 0x2_0000;
     const LD_VFN: u32 = 0x0020_0ac0;
     const LD_EMPTY: u32 = 0x0048_dcd4;
@@ -2411,7 +2416,10 @@ mod tests {
         ld_put_text(c, 0x004a_47c8, b".sdb");
         fill(c, &mut r, LD_THIS, 0x400 / 4);
         fill(c, &mut r, LD_HEADER, 0x400 / 4);
-        put32(c, LD_HEADER + HDR_SECTS, (seed >> 6) % 5);
+        fill(c, &mut r, LD_TABLES, 0x100 / 4);
+        put32(c, LD_HEADER + HDR_SECTS, (seed / 3) % 5);
+        put32(c, LD_HEADER + HDR_HULLS, r.next_u32() % (MAX_HULLS + 1));
+        put32(c, LD_OTHER_HEADER + HDR_SECTS, 3);
         put32(c, LD_CHUNK + 8, LD_VT);
         put16(
             c,
@@ -2448,6 +2456,27 @@ mod tests {
         c.g[A1][0] = name;
         c.g[A2][0] = full64(&mut r);
         c.g[A3][0] = 0;
+        maybe_stale::<SectionCache>(c, &mut r, LD_THIS);
+        if seed % 3 == 0 {
+            c.next_event = 0;
+            c.hooks.event = |c| {
+                if c.pc == LOAD_CLEAR_HEAD {
+                    swap_words(c);
+                }
+                false
+            };
+        }
+    }
+
+    /// Another array of table pointers, all of them set, after every round, and another file.
+    fn swap_words(c: &mut Cpu) {
+        c.with_view::<SectionCache, _>(LD_THIS, |s| {
+            s.file = LD_OTHER_HEADER;
+            s.section_tables = match s.section_tables {
+                at if (LD_TABLES..LD_TABLES + 0x100).contains(&at) => at + 0x20,
+                _ => LD_TABLES,
+            };
+        });
     }
 
     pair_result!(
@@ -2494,5 +2523,41 @@ mod tests {
             return;
         }
         in_child("world_cache_load_boundary", CHILD_ENV);
+    }
+
+    /// As many sections and hulls as there is room for are loaded. One more of either halts before
+    /// anything is made for them.
+    #[test]
+    fn a_file_with_too_many_sections_or_hulls_halts() {
+        const CHILD_ENV: &str = "SSX3_WORLD_WORLDCACHE_3_LIMITS_CHILD";
+        const NAME: &str = "a_file_with_too_many_sections_or_hulls_halts";
+        if std::env::var_os(CHILD_ENV).is_none() {
+            return in_child(NAME, CHILD_ENV);
+        }
+        for (sections, hulls, fits) in [
+            (MAX_SECTIONS, MAX_HULLS, true),
+            (MAX_SECTIONS + 1, MAX_HULLS, false),
+            (MAX_SECTIONS, MAX_HULLS + 1, false),
+            (u32::MAX, 0, false),
+            (0, u32::MAX, false),
+        ] {
+            let mut c = Cpu::detached();
+            setup_ld(&mut c, 1);
+            c.hooks.fatal = |c, at, _| c.bus.write32(RESULT, at);
+            put32(&mut c, LD_HEADER + HDR_SECTS, sections);
+            put32(&mut c, LD_HEADER + HDR_HULLS, hulls);
+            put64(&mut c, LD_CFG_STREAM, 1);
+            put64(&mut c, LD_CFG_ATTACH, 1);
+            let cache = cache_mut(&mut c, LD_THIS);
+            (cache.shared_table, cache.section_tables, cache.resolver) = (0, 0, 0);
+            let result = world_cache_load(&mut c, LD_THIS as u64, 0, 0);
+            let what = format!("{sections} sections, {hulls} hulls");
+            assert_eq!(result.ok(), fits.then_some(1), "{what}");
+            let halted = if fits { 0 } else { WORLD_CACHE_LOAD };
+            assert_eq!(c.bus.read32(RESULT), halted, "{what}");
+            let cache = cache_mut(&mut c, LD_THIS);
+            let made = [cache.shared_table, cache.section_tables, cache.resolver];
+            assert_eq!(made.map(|p| p != 0), [fits; 3], "{what}");
+        }
     }
 }

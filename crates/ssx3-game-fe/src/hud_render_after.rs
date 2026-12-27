@@ -32,6 +32,8 @@ use crate::hud_render::{
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::font::read_font;
+use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_render::font_2::font_find_line_break_value;
 use ssx3_game_render::text_draw::measure_bytes_value;
@@ -60,14 +62,6 @@ const HUD_ALIGN_Y: u32 = 0x0021_e7a8;
 
 /// `cOVStateHUD1P` fields.
 mod hud {
-    /// `fontW`: the wide (big) font.
-    pub const FONT_WIDE: u32 = 0x428;
-    /// The HUD font.
-    pub const FONT: u32 = 0x42c;
-    /// The speed-boost sprite's texture.
-    pub const TEX_SPEED_BOOST: u32 = 0x470;
-    /// The boost meter's sprite texture.
-    pub const TEX_BOOST: u32 = 0x538;
     /// The icon-text object.
     pub const ICON_TEXT: u32 = 0x560;
 }
@@ -77,14 +71,6 @@ mod meter {
     pub const RIDER: u32 = 0x44;
     pub const COLOUR: u32 = 0x54;
     pub const GLOW: u32 = 0x64;
-}
-
-/// Font fields.
-mod font {
-    pub const GLYPH_HEIGHT: u32 = 0x14;
-    pub const BASE_SCALE_Y: u32 = 0x34;
-    pub const SCALE_X: u32 = 0x38;
-    pub const SCALE_Y: u32 = 0x3c;
 }
 
 /// Element indexes of the layout table.
@@ -101,6 +87,50 @@ const LENT: u32 = 0x40;
 
 // ---------------------------------------------------------------------------------------------
 // Small helpers.
+
+/// A word of the typed HUD at `this`, sign-extended (guest bytes when none is adopted there).
+fn hud_tex(c: &mut Cpu, this: u64, f: impl FnOnce(&Hud1P) -> u32) -> u64 {
+    read_hud(c, this as u32, |h| sx(f(h)))
+}
+
+/// `hudFont` of the HUD at `this`.
+fn hud_font(c: &mut Cpu, this: u64) -> u64 {
+    hud_tex(c, this, |h| h.hud_font)
+}
+
+/// The typed HUD a meter lives in, with its rider slot: the meter is
+/// `Hud1P::rider_info[slot]` (`hud + 0x48 + 0x8c * slot`). `None` for a meter anywhere else (or
+/// in a HUD that is not adopted): its words are guest bytes.
+fn meter_home(c: &mut Cpu, meter: u64) -> Option<(u32, usize)> {
+    (0..2usize).find_map(|slot| {
+        let hud = (meter as u32).wrapping_sub(0x48 + 0x8c * slot as u32);
+        c.live_object::<Hud1P>(hud).map(|_| (hud, slot))
+    })
+}
+
+/// The word of the meter record at byte offset `field` (the `meter::*` words), as raw bits.
+fn meter_word(c: &mut Cpu, meter: u64, field: u32) -> u32 {
+    match meter_home(c, meter) {
+        Some((hud, slot)) => read_hud(c, hud, |h| {
+            let info = &h.rider_info[slot];
+            match field {
+                meter::RIDER => info.curr_rank as u32,
+                meter::COLOUR => info.uber_glow_colour[0].to_bits(),
+                x if x == meter::COLOUR + 4 => info.uber_glow_colour[1].to_bits(),
+                x if x == meter::COLOUR + 8 => info.uber_glow_colour[2].to_bits(),
+                x if x == meter::COLOUR + 12 => info.uber_glow_colour[3].to_bits(),
+                meter::GLOW => info.uber_glow_frame.to_bits(),
+                _ => panic!("HUDMeter has no typed word at {field:#x}"),
+            }
+        }),
+        None => c.lwu(at(meter, field)) as u32,
+    }
+}
+
+/// `lwc1 meter+field`.
+fn meter_float(c: &mut Cpu, meter: u64, field: u32) -> FpuF32 {
+    FpuF32(meter_word(c, meter, field))
+}
 
 /// Write floats to guest memory from `address` on.
 fn put(c: &mut Cpu, address: u32, floats: &[FpuF32]) {
@@ -171,10 +201,10 @@ fn draw_sprite(
 /// The meter's colour (`meter + 0x54`, 16 bytes: the old body moved it with two `ldl/ldr` pairs).
 fn meter_colour(c: &mut Cpu, meter: u64) -> [FpuF32; 4] {
     [
-        rdf(c, meter, meter::COLOUR),
-        rdf(c, meter, meter::COLOUR + 4),
-        rdf(c, meter, meter::COLOUR + 8),
-        rdf(c, meter, meter::COLOUR + 12),
+        meter_float(c, meter, meter::COLOUR),
+        meter_float(c, meter, meter::COLOUR + 4),
+        meter_float(c, meter, meter::COLOUR + 8),
+        meter_float(c, meter, meter::COLOUR + 12),
     ]
 }
 
@@ -193,7 +223,7 @@ fn lend_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T
 /// A HUD text line on the HUD font at element `idx`, the screen word 0 and no scale, offset or
 /// colour (the mission texts).
 fn hud_line(c: &mut Cpu, r: &HudRender, idx: u64, text: &[u8]) -> Res<()> {
-    let font = rd(c, r.this, hud::FONT);
+    let font = hud_font(c, r.this);
     lend_text(c, text, |c, ptr| {
         draw_text_elem(
             c,
@@ -270,7 +300,7 @@ fn glow_panel(
         put(c, colour_ptr, &colour);
         put(c, pos_ptr, &pos);
         put(c, size_ptr, &size);
-        let glow = rdf(c, r.meter, meter::GLOW);
+        let glow = meter_float(c, r.meter, meter::GLOW);
         call_stack(
             c,
             HUD_DRAW_STRETCHED_PANEL,
@@ -326,7 +356,7 @@ pub fn after_items(c: &mut Cpu, r: &mut HudRender) -> Res<()> {
         boost_meter(c, r)?;
     }
     if flags & 1 != 0 {
-        let rider = c.lw(at(r.meter, meter::RIDER)) as u32 as i32;
+        let rider = meter_word(c, r.meter, meter::RIDER) as i32;
         if rider >= 0 {
             call(
                 c,
@@ -362,7 +392,7 @@ fn banner(c: &mut Cpu, r: &HudRender) -> Res<()> {
     if r.banner as u32 == 0 || r.players != 1 || (r.flags as u32) & 0x0400_0000 == 0 {
         return Ok(());
     }
-    let font = rd(c, r.this, hud::FONT_WIDE);
+    let font = hud_tex(c, r.this, |h| h.fe_font);
     draw_text_elem(
         c,
         r,
@@ -426,16 +456,16 @@ fn control_hint(c: &mut Cpu, r: &HudRender) -> Res<()> {
 fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let flags = r.flags as u32;
     let this = r.this;
-    let glow = FpuF32::ZERO.le(rdf(c, r.meter, meter::GLOW));
+    let glow = FpuF32::ZERO.le(meter_float(c, r.meter, meter::GLOW));
     // The layer below the second bar's (the glow panels draw behind the bars).
     let panel_layer = c.lb(at(r.layout, 0xd6)).wrapping_sub(1);
     let sprite = elem(r, ELEM_BOOST_SPRITE);
     let pos = hud_elements::elem_position_value(c, sprite as u32);
-    let texture = rd(c, this, hud::TEX_BOOST);
+    let texture = hud_tex(c, this, |h| h.sphere_elem);
     let mut size = hud_elements::elem_size_value(c, sprite as u32, texture as u32);
     let colour = if glow {
         let colour = meter_colour(c, r.meter);
-        let level = rdf(c, r.meter, meter::GLOW);
+        let level = meter_float(c, r.meter, meter::GLOW);
         size[0] = if level.lt(ONE) {
             size[0] * level
         } else {
@@ -450,7 +480,7 @@ fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let aligned = align(c, this, pos, size, [ONE, ONE], h, v, r.m)?;
     let sprite_layer = c.lb(at(sprite, 0x22));
     set_layer(c, sprite_layer);
-    let texture = rd(c, this, hud::TEX_BOOST);
+    let texture = hud_tex(c, this, |h| h.sphere_elem);
     draw_sprite(c, this, texture, aligned, size, [ONE, ONE], colour)?;
 
     // The glow panel is a little larger than the sprite.
@@ -458,7 +488,7 @@ fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let widen = gp_float(c, -0x55dc);
     let panel_pos = [aligned[0] - grow, aligned[1] - grow];
     let panel_size = [size[0] + widen, size[1] + widen];
-    if FpuF32::ZERO.le(rdf(c, r.meter, meter::GLOW)) {
+    if FpuF32::ZERO.le(meter_float(c, r.meter, meter::GLOW)) {
         let tail = [ONE, ONE, gp_float(c, -0x55d8), gp_float(c, -0x55d4)];
         glow_panel(c, r, panel_layer, panel_pos, panel_size, tail)?;
     }
@@ -470,7 +500,7 @@ fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
         hud_elements::elem_colour_value(c, elem(r, ELEM_BAR_FILL) as u32)
     };
     let rect = draw_meter_bar(c, r, u64::from(ELEM_BAR_FILL), 0, colour, r.pulse)?;
-    if FpuF32::ZERO.le(rdf(c, r.meter, meter::GLOW)) {
+    if FpuF32::ZERO.le(meter_float(c, r.meter, meter::GLOW)) {
         let tail = [
             gp_float(c, -0x55d0),
             gp_float(c, -0x55cc),
@@ -497,7 +527,7 @@ fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
         )
     };
     let rect = draw_meter_bar(c, r, u64::from(ELEM_BAR_OVERFLOW), style, colour, r.pulse)?;
-    if FpuF32::ZERO.le(rdf(c, r.meter, meter::GLOW)) {
+    if FpuF32::ZERO.le(meter_float(c, r.meter, meter::GLOW)) {
         let tail = [
             gp_float(c, -0x55c0),
             gp_float(c, -0x55bc),
@@ -517,12 +547,12 @@ fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
     // The empty places of the position panel (nine in all) from the row on: the whole word says
     // whether there are any, its signed low byte is the first of them.
     if (r.panel_row as i32) < 9 {
-        let font = rd(c, this, hud::FONT);
+        let font = hud_font(c, this);
         font_offset(c, font, FpuF32::ZERO, FpuF32::ZERO);
         for place in i64::from(r.panel_row as u8 as i8)..9 {
             position_panel(c, r, place as u64)?;
         }
-        let font = rd(c, this, hud::FONT);
+        let font = hud_font(c, this);
         font_offset(c, font, TWO, TWO);
     }
 
@@ -561,7 +591,7 @@ fn speed_boost_sprite(c: &mut Cpu, r: &HudRender) -> Res<()> {
     if fakie == goofy {
         colour[0] = colour[0] * gp_float(c, -0x55b0);
     }
-    let texture = rd(c, r.this, hud::TEX_SPEED_BOOST);
+    let texture = hud_tex(c, r.this, |h| h.switch_elem);
     draw_elem_sprite(c, r, ELEM_SPEED_BOOST, texture, r.m, None, Some(colour))?;
     Ok(())
 }
@@ -645,7 +675,7 @@ fn trick_name(c: &mut Cpu, r: &HudRender, script: u64) -> Res<()> {
     let size = hud_elements::elem_size_value(c, element as u32, 0);
     let pos = hud_elements::elem_position_value(c, element as u32);
     let scale = hud_elements::elem_scale_value(c, element as u32);
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
     font_scale(c, font, scale);
 
     // The lines: each break is made on the text in guest memory (the owned core reads it there).
@@ -653,8 +683,8 @@ fn trick_name(c: &mut Cpu, r: &HudRender, script: u64) -> Res<()> {
         let mut lines = Vec::new();
         let mut rest = text;
         loop {
-            let font = rd(c, this, hud::FONT);
-            let width = rdf(c, font, font::SCALE_X);
+            let font = hud_font(c, this);
+            let width = FpuF32::from_f32(read_font(c, font as u32, |f| f.scale[0]));
             let broken = font_find_line_break_value(c, font, rest, 0x32, width, size[0]);
             let end = broken
                 .line
@@ -675,29 +705,31 @@ fn trick_name(c: &mut Cpu, r: &HudRender, script: u64) -> Res<()> {
     let count = lines.len() as u32;
 
     let colour = hud_elements::elem_colour_value(c, element as u32);
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
     font_colour(c, font, colour);
     let name_layer = c.lb(at(r.layout, 0x74e));
     set_layer(c, name_layer);
-    let font = rd(c, this, hud::FONT);
-    let height = FpuF32::from_i32(c.lw(at(font, font::GLYPH_HEIGHT)) as u32 as i32);
-    let line_height = (height * rdf(c, font, font::BASE_SCALE_Y)) * scale[1];
+    let font = hud_font(c, this);
+    let (glyph_height, base_y) =
+        read_font(c, font as u32, |f| (f.max_char_height, f.base_scale[1]));
+    let height = FpuF32::from_i32(glyph_height);
+    let line_height = (height * FpuF32::from_f32(base_y)) * scale[1];
     let block = line_height * FpuF32::from_i32(count as i32);
     let valign = c.lb(at(r.layout, 0x74d));
     let mut y = align_y(c, this, valign, pos[1], block)?;
     let halign = c.lb(at(r.layout, 0x74c));
     for line in &lines {
-        let font = rd(c, this, hud::FONT);
-        let measure_scale = [rdf(c, font, font::SCALE_X), rdf(c, font, font::SCALE_Y)];
+        let font = hud_font(c, this);
+        let measure_scale = read_font(c, font as u32, |f| f.scale).map(FpuF32::from_f32);
         let (_, width) = measure_bytes_value(c, font as u32, line, false, measure_scale);
         let x = align_x(c, this, halign, pos[0], width)?;
-        let font = rd(c, this, hud::FONT);
+        let font = hud_font(c, this);
         lend_text(c, line, |c, text| {
             call_stack(c, FONT_DRAW_TEXT, &[font, text], &[x, y], &[]).map(|_| ())
         })?;
         y = y + line_height;
     }
-    let font = rd(c, this, hud::FONT);
+    let font = hud_font(c, this);
     font_scale(c, font, [ONE, ONE]);
     Ok(())
 }

@@ -1338,7 +1338,6 @@ mod tests {
     const PAD_ANSWER_1: u32 = BASE + 0xe058;
     const RESULT: u32 = BASE + 0xe060;
     const JOURNAL: u32 = BASE + 0x10000;
-    const UI_TABLE: u32 = 0x0049_4588;
     const OWNER_TABLE: u32 = 0x0046_d810;
     const CARD_TABLE: u32 = 0x0048_6f78;
     const RACE_TABLE: u32 = 0x0045_ae58;
@@ -1371,8 +1370,6 @@ mod tests {
     const WIDE_COPY: u32 = 0x003d_be20;
     const WIDE_NCOPY: u32 = 0x003d_be40;
     const TO_ASCII: u32 = 0x002c_2580;
-    // The card's virtual slots, the profile screen's own and the player's, as the real tables
-    // list them; the two FAKE addresses stand in for table entries the fixture builds.
     const CARD_TITLE_FN: u32 = 0x002c_6128;
     const CARD_DATE_FN: u32 = 0x002c_64a8;
     const CARD_TIME_FN: u32 = 0x002c_64d0;
@@ -1382,6 +1379,7 @@ mod tests {
     const HIGHLIGHT_FN: u32 = 0x001d_9258;
     const PROFILE_CONFIRM: u32 = 0x001d_69e0;
     const PLAYER_COMMIT: u32 = 0x0014_59b8;
+    // Stand-ins for the locale and manager methods in the fixture's own tables.
     const LOCALE_FN: u32 = fakes::FAKE + 0x120;
     const MANAGER_SLOT: u32 = fakes::FAKE + 0x108;
     const KEYBOARD_OLD: u32 = DATA + 0x6_0000;
@@ -2409,14 +2407,42 @@ mod tests {
         c.bus.write32(CARD, CARD_TABLE);
         c.bus.write32(RACE + 0x0c, RACE_TABLE);
         c.bus.write32(PLAYER + 0x0c, PLAYER_TABLE);
-        for offset in (0..0x100).step_by(4) {
-            let word = c.bus.read32(UI_TABLE + offset);
-            c.bus.write32(TABLE_A + offset, word);
-            c.bus.write32(TABLE_B + offset, word);
+        for (table, slot, target) in [
+            (PROFILE_TABLE, state::IS_READY, READY),
+            (PROFILE_TABLE, state::SET_DISPLAY_STATE, DISPLAY),
+            (PROFILE_TABLE, state::SHOW_MESSAGE, MESSAGE),
+            (PROFILE_TABLE, state::HIGHLIGHT, HIGHLIGHT_FN),
+            (PROFILE_TABLE, 0x160, PROFILE_CONFIRM),
+            (OWNER_TABLE, 0x20, NEXT),
+            (OWNER_TABLE, 0x28, PREVIOUS),
+            (CARD_TABLE, card_slot::IS_AVAILABLE, CARD_PRESENT),
+            (CARD_TABLE, card_slot::IS_ACTIONABLE, CARD_USABLE),
+            (CARD_TABLE, card_slot::IS_FORMATTED, CARD_FORMATTED_FN),
+            (CARD_TABLE, card_slot::IS_DISABLED, CARD_DISABLED_FN),
+            (CARD_TABLE, card_slot::HAS_FILE, CARD_HAS_FILE_FN),
+            (CARD_TABLE, card_slot::TITLE, CARD_TITLE_FN),
+            (CARD_TABLE, card_slot::DATE, CARD_DATE_FN),
+            (CARD_TABLE, card_slot::TIME, CARD_TIME_FN),
+            (RACE_TABLE, 8, COMMIT),
+            (PLAYER_TABLE, 8, PLAYER_COMMIT),
+        ] {
+            crate::slot(c, table, slot, target, 0);
         }
-        // Same concrete UIText implementation, with a different legitimate
-        // this adjustment. Every invocation resolves the live object's table.
-        c.bus.write16(TABLE_B + widget::VISIBLE, (-4i16) as u16);
+        // Callbacks can replace the table. A cached receiver adjustment
+        // must be observable on each of the four flag setters.
+        for (table, delta) in [(TABLE_A, 0), (TABLE_B, -4)] {
+            for (slot, target, adjustment) in [
+                (0x28, DIRTY, 0),
+                (widget::ENABLE, ENABLE, delta),
+                (widget::STATIC, STATIC, delta),
+                (widget::VISIBLE, SHOW, delta),
+                (0x58, COLOR, 0),
+                (0xc0, STYLE, 0),
+                (widget::TEXT_ENABLED, TEXT_ENABLED, delta),
+            ] {
+                crate::slot(c, table, slot, target, adjustment);
+            }
+        }
         for index in 0..64 {
             let object = OBJECTS + index * 0x200;
             c.bus.write32(object + widget::VTABLE, TABLE_A);
@@ -2439,26 +2465,6 @@ mod tests {
         c.bus.write32(THIS + state::STATUS_POPUP, 0);
         c.bus.write32(THIS + state::ERROR_POPUP, 0);
         c.bus.write8(RACE_OPTIONS + 0x49, 2);
-        assert_eq!(c.bus.read32(PROFILE_TABLE + state::IS_READY + 4), READY);
-        assert_eq!(
-            c.bus.read32(PROFILE_TABLE + state::SET_DISPLAY_STATE + 4),
-            DISPLAY
-        );
-        assert_eq!(
-            c.bus.read32(PROFILE_TABLE + state::SHOW_MESSAGE + 4),
-            MESSAGE
-        );
-        assert_eq!(c.bus.read32(UI_TABLE + widget::VISIBLE + 4), SHOW);
-        assert_eq!(c.bus.read32(UI_TABLE + 0x58 + 4), COLOR);
-        assert_eq!(
-            c.bus.read32(UI_TABLE + widget::TEXT_ENABLED + 4),
-            TEXT_ENABLED
-        );
-        assert_eq!(c.bus.read32(OWNER_TABLE + 0x20 + 4), NEXT);
-        assert_eq!(c.bus.read32(OWNER_TABLE + 0x28 + 4), PREVIOUS);
-        assert_eq!(c.bus.read32(CARD_TABLE + 0x1a8 + 4), CARD_PRESENT);
-        assert_eq!(c.bus.read32(CARD_TABLE + 0x1b0 + 4), CARD_USABLE);
-        assert_eq!(c.bus.read32(RACE_TABLE + 8 + 4), COMMIT);
     }
 
     fn boundary(old: GuestFn, new: GuestFn, entry: u32, seeds: u32, fixture: fn(&mut Cpu, u32)) {
@@ -2861,6 +2867,32 @@ mod tests {
                 }
             },
         );
+    }
+
+    #[test]
+    fn widget_flags_reload_the_table_after_a_callback() {
+        install_fakes();
+        let mut c = difftest::fresh();
+        setup(&mut c, 0, 0x0018_f9d8);
+        c.bus.write32(fakes::LOG_UNWIND_AT, u32::MAX);
+        c.bus.write32(MUTATE, CHANGE_TABLE);
+        // The visibility callback replaces the table on the same object.
+        for (i, slot) in [
+            widget::VISIBLE,
+            widget::STATIC,
+            widget::TEXT_ENABLED,
+            widget::ENABLE,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert!(widget_flag(&mut c, u64::from(OBJECTS), slot, 1).is_ok());
+            let receiver = c.bus.read64(JOURNAL + i as u32 * 0x80 + 8);
+            assert_eq!(
+                receiver,
+                u64::from(if i == 0 { OBJECTS } else { OBJECTS - 4 })
+            );
+        }
     }
 
     #[test]

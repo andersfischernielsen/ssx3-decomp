@@ -6,6 +6,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::read_font;
 use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -17,22 +18,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 const DRAW_TEXT: u32 = 0x0039_1cb0;
 const MEASURE_TEXT: u32 = 0x0039_1fb0;
 
+/// `cFont` offsets the draw hands to the glyph drawer as colour pointers.
 mod font {
-    pub const GLYPH_COUNT: u32 = 0;
-    pub const GLYPHS: u32 = 4;
-    /// The glyph for characters the font does not have, or null.
-    pub const FALLBACK: u32 = 8;
-    /// The glyphs of the characters `FIRST` to `LAST` are in order at the start of the table.
-    /// Those of higher characters follow, sorted.
-    pub const FIRST: u32 = 0xc;
-    pub const LAST: u32 = 0x10;
-    pub const OFFSET: u32 = 0x18;
-    pub const SPACING: u32 = 0x20;
-    pub const SHADOW: u32 = 0x28;
-    pub const SCALE: u32 = 0x38;
     pub const COLOUR: u32 = 0x40;
     pub const SHADOW_COLOUR: u32 = 0x50;
-    pub const TEXTURE: u32 = 0x60;
 }
 
 mod glyph {
@@ -65,11 +54,6 @@ fn float(c: &mut Cpu, at: u32) -> FpuF32 {
     FpuF32(c.bus.read32(at))
 }
 
-/// Two floats that belong together, such as a position.
-fn pair(c: &mut Cpu, at: u32) -> [FpuF32; 2] {
-    [float(c, at), float(c, at.wrapping_add(4))]
-}
-
 fn draw_glyphs(
     c: &mut Cpu,
     renderer: u32,
@@ -80,8 +64,12 @@ fn draw_glyphs(
 ) -> Flow {
     let table = c.bus.read32(renderer.wrapping_add(renderer::TABLE));
     let base = font as u32;
-    let scale = pair(c, base.wrapping_add(font::SCALE));
-    let spacing = pair(c, base.wrapping_add(font::SPACING));
+    let (scale, spacing) = read_font(c, base, |f| {
+        (
+            f.scale.map(FpuF32::from_f32),
+            f.uv_scale.map(FpuF32::from_f32),
+        )
+    });
     let depth = FpuF32::ZERO;
     let floats = position.into_iter().chain(scale).chain(spacing);
     for (i, v) in floats.chain([depth]).enumerate() {
@@ -116,17 +104,21 @@ fn draw_text(c: &mut Cpu, font: u64, text: u64, position: [FpuF32; 2]) -> Flow {
     let base = font as u32;
     let global = (c.g[GP][0] as u32).wrapping_add(renderer::GLOBAL);
     let renderer = c.bus.read32(global);
-    let texture = c.lw(base.wrapping_add(font::TEXTURE));
+    let texture = read_font(c, base, |f| f.texture_id) as i64 as u64;
     let state = c.bus.read32(renderer.wrapping_add(renderer::DRAW_STATE));
     c.sh(state.wrapping_add(draw_state::TEXTURE), texture);
 
-    let offset = pair(c, base.wrapping_add(font::OFFSET));
-    let scale = pair(c, base.wrapping_add(font::SCALE));
+    let (offset, scale, shadow) = read_font(c, base, |f| {
+        (
+            f.offset.map(FpuF32::from_f32),
+            f.scale.map(FpuF32::from_f32),
+            f.shadow_offset.map(FpuF32::from_f32),
+        )
+    });
     let at = [0, 1].map(|i| position[i] + offset[i] * scale[i]);
-    let shadow = pair(c, base.wrapping_add(font::SHADOW));
     if shadow.into_iter().any(|v| !v.eq_s(FpuF32::ZERO)) {
         let layer = change_layer(c, renderer, |layer| layer.saturating_sub(1));
-        let shadow = pair(c, base.wrapping_add(font::SHADOW));
+        let shadow = read_font(c, base, |f| f.shadow_offset.map(FpuF32::from_f32));
         let shadow_at = [0, 1].map(|i| at[i] + shadow[i]);
         draw_glyphs(c, renderer, font, text, font::SHADOW_COLOUR, shadow_at)?;
         change_layer(c, renderer, |_| layer);
@@ -165,19 +157,24 @@ impl Bounds {
 /// The glyph for `character`, or null.
 fn find_glyph(c: &mut Cpu, font: u32, character: u32) -> u32 {
     let wanted = character as i32;
-    let first = c.bus.read32(font.wrapping_add(font::FIRST)) as i32;
+    let (first, last, glyphs, count, fallback) = read_font(c, font, |f| {
+        (
+            f.first_code,
+            f.last_linear_code,
+            f.glyphs,
+            f.num_glyphs,
+            f.missing_glyph,
+        )
+    });
     if wanted < first {
         return 0;
     }
-    let last = c.bus.read32(font.wrapping_add(font::LAST)) as i32;
     if wanted <= last {
-        let glyphs = c.bus.read32(font.wrapping_add(font::GLYPHS));
         let index = wanted.wrapping_sub(first) as u32;
         return glyphs.wrapping_add(index.wrapping_mul(glyph::SIZE));
     }
     let mut low = last.wrapping_sub(first);
-    let mut high = c.bus.read32(font.wrapping_add(font::GLYPH_COUNT)) as i32;
-    let glyphs = c.bus.read32(font.wrapping_add(font::GLYPHS));
+    let mut high = count;
     loop {
         let middle = low.wrapping_add(high) >> 1;
         let glyph = glyphs.wrapping_add((middle as u32).wrapping_mul(glyph::SIZE));
@@ -191,7 +188,7 @@ fn find_glyph(c: &mut Cpu, font: u32, character: u32) -> u32 {
             low = middle.wrapping_add(1);
         }
         if low >= high {
-            return c.bus.read32(font.wrapping_add(font::FALLBACK));
+            return fallback;
         }
         back_edge(c, 0x0039_2048);
     }
@@ -234,14 +231,15 @@ fn add_glyph(
 }
 
 /// Make room for the shadow, which can lie to either side: `low` and `high` are the edges.
-fn add_shadow(c: &mut Cpu, bounds: &mut Bounds, shadow: u32, low: u32, high: u32) {
-    if float(c, shadow).lt(FpuF32::ZERO) {
-        let edge = bounds.get(c, low) - float(c, shadow);
+fn add_shadow(c: &mut Cpu, bounds: &mut Bounds, font: u32, axis: usize, low: u32, high: u32) {
+    let shadow = |c: &mut Cpu| read_font(c, font, |f| FpuF32::from_f32(f.shadow_offset[axis]));
+    if shadow(c).lt(FpuF32::ZERO) {
+        let edge = bounds.get(c, low) - shadow(c);
         bounds.set(c, low, edge);
-        let edge = bounds.get(c, high) - float(c, shadow);
+        let edge = bounds.get(c, high) - shadow(c);
         bounds.set(c, high, edge);
     } else {
-        let edge = bounds.get(c, high) + float(c, shadow);
+        let edge = bounds.get(c, high) + shadow(c);
         bounds.set(c, high, edge);
     }
 }
@@ -276,8 +274,8 @@ fn measure_text(
     let (x1, y1) = (bounds.get(c, X1), bounds.get(c, Y1));
     bounds.set(c, X1, x1 + x0);
     bounds.set(c, Y1, y1 + y0);
-    add_shadow(c, bounds, font.wrapping_add(font::SHADOW), X0, X1);
-    add_shadow(c, bounds, font.wrapping_add(font::SHADOW + 4), Y0, Y1);
+    add_shadow(c, bounds, font, 0, X0, X1);
+    add_shadow(c, bounds, font, 1, Y0, Y1);
     bounds.get(c, X1)
 }
 
@@ -319,8 +317,8 @@ pub fn measure_bytes_value(
     let (x1, y1) = (bounds.get(c, X1), bounds.get(c, Y1));
     bounds.set(c, X1, x1 + x0);
     bounds.set(c, Y1, y1 + y0);
-    add_shadow(c, &mut bounds, font.wrapping_add(font::SHADOW), X0, X1);
-    add_shadow(c, &mut bounds, font.wrapping_add(font::SHADOW + 4), Y0, Y1);
+    add_shadow(c, &mut bounds, font, 0, X0, X1);
+    add_shadow(c, &mut bounds, font, 1, Y0, Y1);
     let right = bounds.get(c, X1);
     let Bounds::Own(edges) = bounds else {
         unreachable!("an owned rectangle stays owned")
@@ -330,7 +328,7 @@ pub fn measure_bytes_value(
 
 /// Draw `text` with its middle at `x`.
 fn draw_text_centered(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y: FpuF32) -> Flow {
-    let scale = pair(c, (font as u32).wrapping_add(font::SCALE));
+    let scale = read_font(c, font as u32, |f| f.scale.map(FpuF32::from_f32));
     [c.f[12], c.f[13]] = scale.map(|v| v.0);
     call(c, MEASURE_TEXT, &[font, text, 0, 0])?;
     let width = FpuF32(c.f[0]);
@@ -368,6 +366,23 @@ fn a_draw_text_centered(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `cFont` offsets.
+    mod font {
+        pub const GLYPH_COUNT: u32 = 0;
+        pub const GLYPHS: u32 = 4;
+        pub const FALLBACK: u32 = 8;
+        pub const FIRST: u32 = 0xc;
+        pub const LAST: u32 = 0x10;
+        pub const SHADOW: u32 = 0x28;
+        pub const SCALE: u32 = 0x38;
+        pub const TEXTURE: u32 = 0x60;
+    }
+
+    /// Two floats that belong together, such as a position.
+    fn pair(c: &mut Cpu, at: u32) -> [FpuF32; 2] {
+        [float(c, at), float(c, at.wrapping_add(4))]
+    }
     use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{GAME_GP, Rng};
     use ssx3_ee::s12;

@@ -144,6 +144,7 @@ const VU0_HEAD_B_SECOND: u32 = 0x0039_13e8;
 
 /// `Font_Load` writes its name into the font object at +0x64.
 const FONT_NAME_BUFFER: u32 = 0x64;
+const FONT_NAME_BYTES: u32 = 32;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -837,7 +838,12 @@ pub fn font_load(c: &mut Cpu, self_full: u64, name_full: u64, flags_full: u64) -
     let self_lo = self_full as u32;
     let buffer = sx(self_lo.wrapping_add(FONT_NAME_BUFFER)) as u64;
     let format = sx(0x0049_2f30) as u64;
-    let _ = call_full(c, SPRINTF, [buffer, format, name_full, 0, 0, 0, 0, 0])?;
+    // `sprintf` writes the name into the typed font.
+    let _ = c.lend_span(
+        self_lo.wrapping_add(FONT_NAME_BUFFER),
+        FONT_NAME_BYTES,
+        |c| call_full(c, SPRINTF, [buffer, format, name_full, 0, 0, 0, 0, 0]),
+    )?;
     let data = call_full(
         c,
         FILE_LOAD,

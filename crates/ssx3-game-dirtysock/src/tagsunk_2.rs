@@ -3030,6 +3030,9 @@ mod tests {
                 &|c, seed| {
                     let case = setup(c, seed, PC);
                     c.g[A1][0] = if case == 4 { 0 } else { sx(NAME) };
+                    crate::difftest::put_c_str(c, ROOM_FORMAT, "%s.%s");
+                    text(c, KEY_NAME as u32, b"ROOM");
+                    text(c, KEY_PASS as u32, b"CODE");
                     c.g[A2][0] = if case == 5 {
                         0
                     } else {

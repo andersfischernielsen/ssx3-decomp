@@ -1576,6 +1576,21 @@ mod send_tests {
     const PLAIN: &[u8] = b"CHAN=5 START=1";
 
     fn send(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        crate::tags::tests::write_tag_tables(c);
+        for (at, name) in [
+            (KEY_PASS as u32, "PASS"),
+            (KEY_MASK as u32, "MASK"),
+            (KEY_CHAN, "CHAN"),
+            (0x004a_4888, ""),
+            (0x004a_4a88, "ID"),
+        ] {
+            crate::difftest::put_c_str(c, at, name);
+        }
+        let hex = b"0123456789ABCDEF";
+        for i in 0..256 {
+            c.bus.write8(0x0049_5fc0 + i, hex[(i >> 4) as usize]);
+            c.bus.write8(0x0049_60c0 + i, hex[(i & 15) as usize]);
+        }
         const KINDS: [u32; 8] = [
             TAG_AUTH, TAG_ACCT, TAG_PASS, TAG_SNAP, TAG_USER, TAG_AUTH, TAG_SNAP, TAG_PASS,
         ];

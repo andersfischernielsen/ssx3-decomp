@@ -44,7 +44,9 @@ use ssx3_game_base::race::rider_handler::{
     with_rider_handler_state,
 };
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
-use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider, with_rider};
+use ssx3_game_base::race::{
+    Ai, GameModule, HudFx, read_hud_fx, read_metrix, read_rider, with_hud_fx, with_rider,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -103,11 +105,9 @@ const GAME_REPLAY_HOLDER: u32 = 0x84;
 #[cfg(test)]
 const HOLDER_REPLAY: u32 = 0x28;
 
-// The HUD messages (`RiderMetrix`): an array of 0x9c-byte entries whose first word is the
-// message id; ids below `HUD_FIRST_SCANNED` are their own index.
-const HUD_ENTRY_SIZE: u32 = 0x9c;
+// The HUD messages (`RiderMetrix::hu_dfx`, `HudFx`): ids below `HUD_FIRST_SCANNED` are their own
+// index.
 const HUD_FIRST_SCANNED: i32 = 35;
-const HUD_REMOVED: u32 = 0x34;
 
 // The computer's actor (`ComputerActorRider`).
 const CAR_RIDER: u32 = 0x18;
@@ -287,13 +287,13 @@ pub fn rider_check_reset_path(c: &mut Cpu, rider: u32, force: u32, reason: u32) 
 /// again every round).
 pub fn rider_metrix_remove_hud_message(c: &mut Cpu, m: u32, id: u32) {
     let array = |c: &mut Cpu| read_metrix(c, m, |x| x.hu_dfx);
-    let entry = |c: &mut Cpu, i: u32| array(c).wrapping_add(i.wrapping_mul(HUD_ENTRY_SIZE));
+    let entry = |c: &mut Cpu, i: u32| array(c).wrapping_add(i.wrapping_mul(HudFx::STRIDE));
     if array(c) == 0 {
         return;
     }
     if (id as i32) < 34 {
         let at = entry(c, id);
-        wr32(c, at, HUD_REMOVED);
+        with_hud_fx(c, at, |x| x.id = HudFx::NULL);
         return;
     }
     let count = |c: &mut Cpu| read_metrix(c, m, |x| x.num_hu_dfx);
@@ -303,8 +303,8 @@ pub fn rider_metrix_remove_hud_message(c: &mut Cpu, m: u32, id: u32) {
     let mut i = HUD_FIRST_SCANNED;
     loop {
         let at = entry(c, i as u32);
-        if rd32(c, at) == id {
-            wr32(c, at, HUD_REMOVED);
+        if read_hud_fx(c, at, |x| x.id) as u32 == id {
+            with_hud_fx(c, at, |x| x.id = HudFx::NULL);
         }
         i = i.wrapping_add(1);
         if i >= count(c) {
@@ -874,7 +874,7 @@ mod tests {
                 );
                 for i in 0..40 {
                     if r.next_u32() % 3 == 0 {
-                        put32(c, ARRAY + i * HUD_ENTRY_SIZE, id);
+                        put32(c, ARRAY + i * HudFx::STRIDE, id);
                     }
                 }
                 put32(c, METRIX + HUD_ARRAY, if seed % 8 == 0 { 0 } else { ARRAY });

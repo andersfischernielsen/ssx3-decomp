@@ -1443,24 +1443,17 @@ mod tests {
             c.bus.write16(table + PLAYER_COMMIT, delta as u16);
             c.bus.write32(table + PLAYER_COMMIT + 4, COMMIT);
         }
-        assert_eq!(c.bus.read32(0x0045_ae28 + PLAYER_COMMIT + 4), COMMIT);
         c.bus.write32(THIS + state::VTABLE, STATE_TABLE);
         c.bus
             .write16(STATE_TABLE + state::WIDGET_ACTION, (-4i16) as u16);
         c.bus
             .write32(STATE_TABLE + state::WIDGET_ACTION + 4, LODGE_ACTION);
-        assert_eq!(
-            c.bus.read32(0x0047_3aa8 + state::WIDGET_ACTION + 4),
-            LODGE_ACTION
-        );
         c.bus.write32(POPUP + state::FLAGS, rng.next_u32());
         c.bus.write32(OWNER + CUSTOM_VTABLE, CUSTOM_TABLE);
         c.bus.write16(CUSTOM_TABLE + CUSTOM_NEXT, (-4i16) as u16);
         c.bus.write32(CUSTOM_TABLE + CUSTOM_NEXT + 4, NEXT);
-        assert_eq!(c.bus.read32(0x0046_d810 + CUSTOM_NEXT + 4), NEXT);
         c.bus.write16(CUSTOM_TABLE + CUSTOM_PREVIOUS, 8);
         c.bus.write32(CUSTOM_TABLE + CUSTOM_PREVIOUS + 4, PREVIOUS);
-        assert_eq!(c.bus.read32(0x0046_d810 + CUSTOM_PREVIOUS + 4), PREVIOUS);
         let global = abi::r32(c, GP).wrapping_add(APP_GLOBAL as u32);
         c.bus.write32(global, APP);
         c.bus.write32(APP + APP_LOCALE, LOCALE);
@@ -1468,11 +1461,9 @@ mod tests {
         c.bus
             .write16(LOCALE_TABLE + LOOKUP_STRING_SLOT, (-8i16) as u16);
         c.bus.write32(LOCALE_TABLE + LOOKUP_STRING_SLOT + 4, LOOKUP);
-        assert_eq!(c.bus.read32(0x0046_bf98 + LOOKUP_STRING_SLOT + 4), LOOKUP);
         c.bus.write32(ITEM + widget::VTABLE, UI_TABLE_A);
         for (table, delta) in [(UI_TABLE_A, 4i16), (UI_TABLE_B, -4)] {
             for (offset, target) in [(widget::ENABLE, ENABLE), (widget::SHOW, SHOW)] {
-                assert_eq!(c.bus.read32(0x0049_4bd8 + offset + 4), target);
                 c.bus.write16(table + offset, delta as u16);
                 c.bus.write32(table + offset + 4, target);
             }

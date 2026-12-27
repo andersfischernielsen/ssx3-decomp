@@ -4,7 +4,7 @@
 //! `PS2GraphicsMan` acquire/idle wrappers, `Font_DrawTextW`, `Font_FindLineBreak` and the four
 //! font varargs forwarders.
 //!
-//! The graphics manager, fonts, glyph tables, texture manager, render-state stack and the
+//! The graphics manager, glyph tables, texture manager, render-state stack and the
 //! caller's stack layout stay in guest RAM where register-level code still reads them, through
 //! the named field offsets below. Calls into code that is still register-level go by address
 //! through [`call_full`]/[`gcall`] (or the font draw vtable slot), preserving whole 64-bit
@@ -24,11 +24,11 @@
 use crate::abi::{arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::font::{read_font, with_font};
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,25 +65,10 @@ const GM_VT_DRAW_GLYPHS_W: u32 = 0x288;
 const STATE_FLAGS: u32 = 8;
 const STATE_TEX: u32 = 0x10;
 
-/// cFont fields: offset (+0x18), UV scale (+0x20), shadow offset (+0x28), base scale
-/// (+0x30/+0x34), draw scale (+0x38/+0x3c), colour (+0x40), shadow colour (+0x50), texture
-/// id (+0x60).
-const FONT_OFFSET: u32 = 0x18;
-const FONT_UV_SCALE: u32 = 0x20;
-const FONT_SHADOW: u32 = 0x28;
-const FONT_SCALE_BASE: u32 = 0x30;
-const FONT_SCALE: u32 = 0x38;
+/// cFont colour (+0x40) and shadow colour (+0x50) offsets, handed to the glyph drawer as pointers;
+/// the glyph entry size.
 const FONT_COLOUR: u32 = 0x40;
 const FONT_SHADOW_COLOUR: u32 = 0x50;
-const FONT_TEXTURE: u32 = 0x60;
-
-/// Glyph-table fields: count (+0), table (+4), default glyph (+8), low char (+0xc), high char
-/// (+0x10); 12-byte entries.
-const FONT_GLYPH_COUNT: u32 = 0x0;
-const FONT_GLYPH_TABLE: u32 = 0x4;
-const FONT_GLYPH_DEFAULT: u32 = 0x8;
-const FONT_GLYPH_LO: u32 = 0xc;
-const FONT_GLYPH_HI: u32 = 0x10;
 const GLYPH_STRIDE: u32 = 0xc;
 
 /// Texture manager bound slots (+0x1f4c and +0x1f50) and bound palette (+0x1f54).
@@ -388,10 +373,9 @@ fn font_draw_glyphs(
     let a3 = sx(font.wrapping_add(colour_off)) as u64;
     c.f[12] = x.0;
     c.f[13] = y.0;
-    c.f[14] = rd_f32(c, font.wrapping_add(FONT_SCALE)).0;
-    c.f[15] = rd_f32(c, font.wrapping_add(FONT_SCALE + 4)).0;
-    c.f[16] = rd_f32(c, font.wrapping_add(FONT_UV_SCALE)).0;
-    c.f[17] = rd_f32(c, font.wrapping_add(FONT_UV_SCALE + 4)).0;
+    let (scale, uv_scale) = read_font(c, font, |f| (f.scale, f.uv_scale));
+    [c.f[14], c.f[15]] = scale.map(|v| FpuF32::from_f32(v).0);
+    [c.f[16], c.f[17]] = uv_scale.map(|v| FpuF32::from_f32(v).0);
     c.f[18] = FpuF32::ZERO.0;
     call_full(c, func, [this, font_full, str_full, a3, 0, 0, 0, 0])
 }
@@ -410,22 +394,27 @@ pub fn font_draw_text_w(
     let font = font_full as u32;
     let gp = c.g[GP][0] as u32;
     let grman = c.lw(gp.wrapping_add(AVALANCHE_GRMAN_GP)) as u32;
-    let tex = c.lw(font.wrapping_add(FONT_TEXTURE));
+    let tex = read_font(c, font, |f| f.texture_id) as i64 as u64;
     let ds = c.lw(grman.wrapping_add(GM_STATE_TOP)) as u32;
     c.sh(ds.wrapping_add(STATE_TEX), tex);
 
-    let scale_x = rd_f32(c, font.wrapping_add(FONT_SCALE));
-    let offset_x = rd_f32(c, font.wrapping_add(FONT_OFFSET));
-    let offset_y = rd_f32(c, font.wrapping_add(FONT_OFFSET + 4));
-    let scale_y = rd_f32(c, font.wrapping_add(FONT_SCALE + 4));
+    let (scale, offset, shadow_offset) = read_font(c, font, |f| {
+        (
+            f.scale.map(FpuF32::from_f32),
+            f.offset.map(FpuF32::from_f32),
+            f.shadow_offset.map(FpuF32::from_f32),
+        )
+    });
+    let (scale_x, scale_y) = (scale[0], scale[1]);
+    let (offset_x, offset_y) = (offset[0], offset[1]);
     let dx = offset_x * scale_x;
-    let shadow_x = rd_f32(c, font.wrapping_add(FONT_SHADOW));
+    let shadow_x = shadow_offset[0];
     let dy = offset_y * scale_y;
     let pos_x = x + dx;
     let pos_y = y + dy;
     let mut shadow = !shadow_x.eq_s(FpuF32::ZERO);
     if !shadow {
-        let shadow_y = rd_f32(c, font.wrapping_add(FONT_SHADOW + 4));
+        let shadow_y = shadow_offset[1];
         shadow = !shadow_y.eq_s(FpuF32::ZERO);
     }
     if shadow {
@@ -441,8 +430,7 @@ pub fn font_draw_text_w(
         c.sw(ds.wrapping_add(STATE_FLAGS), patched);
 
         let vt = c.lw(grman.wrapping_add(GM_VTABLE)) as u32;
-        let shadow_dx = rd_f32(c, font.wrapping_add(FONT_SHADOW));
-        let shadow_dy = rd_f32(c, font.wrapping_add(FONT_SHADOW + 4));
+        let [shadow_dx, shadow_dy] = read_font(c, font, |f| f.shadow_offset.map(FpuF32::from_f32));
         let shadow_x = pos_x + shadow_dx;
         let shadow_y = pos_y + shadow_dy;
         let _ = font_draw_glyphs(
@@ -517,14 +505,20 @@ fn find_line_break_tail(
 /// Find the glyph entry pointer for byte `ccode`: none below `lo`, direct `lo..=hi`, else a
 /// binary search of the sorted extra entries after `hi - lo`, falling back to the default glyph.
 fn find_glyph(c: &mut Cpu, font: u32, ccode: u64) -> u32 {
-    let lo = c.lw(font.wrapping_add(FONT_GLYPH_LO));
+    let (lo, hi, count, table, default) = read_font(c, font, |f| {
+        (
+            f.first_code as i64 as u64,
+            f.last_linear_code as i64 as u64,
+            f.num_glyphs as i64,
+            f.glyphs,
+            f.missing_glyph,
+        )
+    });
     if (ccode as i64) < (lo as i64) {
         return 0;
     }
-    let hi = c.lw(font.wrapping_add(FONT_GLYPH_HI));
     if (hi as i64) < (ccode as i64) {
-        let mut hi_bound = c.lw(font.wrapping_add(FONT_GLYPH_COUNT)) as i64;
-        let table = c.lw(font.wrapping_add(FONT_GLYPH_TABLE)) as u32;
+        let mut hi_bound = count;
         let mut lo_index = sx32((hi as u32).wrapping_sub(lo as u32));
         let mut v0 = sx32((lo_index as u32).wrapping_add(hi_bound as u32));
         loop {
@@ -543,11 +537,10 @@ fn find_glyph(c: &mut Cpu, font: u32, ccode: u64) -> u32 {
             let more = lo_index < hi_bound;
             v0 = sx32((lo_index as u32).wrapping_add(hi_bound as u32));
             if !more {
-                return c.lw(font.wrapping_add(FONT_GLYPH_DEFAULT)) as u32;
+                return default;
             }
         }
     }
-    let table = c.lw(font.wrapping_add(FONT_GLYPH_TABLE)) as u32;
     let char_off = (ccode as u32).wrapping_mul(GLYPH_STRIDE);
     let lo_off = (lo as u32).wrapping_mul(GLYPH_STRIDE);
     table.wrapping_add(char_off).wrapping_sub(lo_off)
@@ -583,7 +576,7 @@ pub fn font_find_line_break_value(
     let mut p = start;
     let mut line: Vec<u8> = Vec::new();
 
-    let shadow_x = rd_f32(c, font.wrapping_add(FONT_SHADOW));
+    let shadow_x = read_font(c, font, |f| FpuF32::from_f32(f.shadow_offset[0]));
     let adjusted = width - shadow_x.abs();
     let limit = if adjusted.lt(FpuF32::ZERO) {
         FpuF32::ZERO
@@ -840,8 +833,8 @@ pub fn font_draw_text_scaled_varargs(
     with_frame(c, 0x70, |c, base| -> R<u64> {
         c.sd(base.wrapping_add(0x40), a2);
         let ap = sx(base.wrapping_add(0x40));
-        let base_scale_x = rd_f32(c, obj.wrapping_add(FONT_SCALE_BASE));
-        let base_scale_y = rd_f32(c, obj.wrapping_add(FONT_SCALE_BASE + 4));
+        let [base_scale_x, base_scale_y] =
+            read_font(c, obj, |f| f.base_scale.map(FpuF32::from_f32));
         let f1 = base_scale_x * f14;
         c.sd(base.wrapping_add(0x48), a3);
         let f0 = base_scale_y * f15;
@@ -851,12 +844,11 @@ pub fn font_draw_text_scaled_varargs(
         c.sd(base.wrapping_add(0x68), t3);
         c.sw(base.wrapping_add(0x38), f16.0 as u64);
         c.sw(base.wrapping_add(0x3c), f18.0 as u64);
-        wr_f32(c, obj.wrapping_add(FONT_SCALE), f1);
-        wr_f32(c, obj.wrapping_add(FONT_SCALE + 4), f0);
+        with_font(c, obj, |f| f.scale = [f1.to_f32(), f0.to_f32()]);
         call_full(c, FONT_DRAW_TEXT_F, [a0, a1, ap, a3, 0, 0, 0, 0])?;
-        let copied = Addr(obj.wrapping_add(FONT_SCALE_BASE)).read_u64_unaligned(c);
-        Addr(obj.wrapping_add(FONT_SCALE)).write_u64_unaligned(c, copied);
-        Ok(copied)
+        let base_scale = read_font(c, obj, |f| f.base_scale);
+        with_font(c, obj, |f| f.scale = base_scale);
+        Ok(u64::from(base_scale[0].to_bits()) | (u64::from(base_scale[1].to_bits()) << 32))
     })
 }
 
@@ -1123,6 +1115,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    const FONT_GLYPH_HI: u32 = 0x10;
+    const FONT_GLYPH_LO: u32 = 0xc;
+    const FONT_GLYPH_DEFAULT: u32 = 0x8;
+    const FONT_GLYPH_TABLE: u32 = 0x4;
+    const FONT_GLYPH_COUNT: u32 = 0x0;
+    const FONT_TEXTURE: u32 = 0x60;
+    const FONT_SCALE: u32 = 0x38;
+    const FONT_SCALE_BASE: u32 = 0x30;
+    const FONT_SHADOW: u32 = 0x28;
+    const FONT_UV_SCALE: u32 = 0x20;
+    const FONT_OFFSET: u32 = 0x18;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
@@ -1211,6 +1214,38 @@ mod tests {
                 ssx3_ee::s12::f_00391c48__generated,
             );
         }
+        journal_draw_args(c);
+    }
+
+    fn fake_centered(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_centered),
+                ssx3_ee::s13::f_003929f8__generated,
+            );
+        }
+        journal_aligned(c, 0x0039_29f8);
+    }
+
+    fn fake_right(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_right),
+                ssx3_ee::s13::f_00392b40__generated,
+            );
+        }
+        journal_aligned(c, 0x0039_2b40);
+    }
+
+    fn journal_aligned(c: &mut Cpu, target: u32) {
+        c.bus.write32(JOURNAL + 4, target);
+        c.bus.write64(JOURNAL + 8, c.g[A1][0]);
+        journal_draw_args(c);
+    }
+
+    fn journal_draw_args(c: &mut Cpu) {
         let n = c.bus.read32(JOURNAL);
         let base = JOURNAL + 0x10 + n * 0x80;
         let va = (c.g[A2][0] as u32).wrapping_sub(0x10);
@@ -1852,7 +1887,7 @@ mod tests {
     // --- Font_DrawTextVarargs / CenteredVarargs / RightVarargs. --------------------------------
     // Each wrapper builds the old 0x70-byte save area (`a2,a3,t0..t3` at +0x40..+0x68 and
     // f14/f16/f18 at +0x34/+0x38/+0x3c), passes the pointer in a2 with whole a0/a1/a3 and
-    // untouched f12..f18, and forwards the callee's whole 64-bit v0. The fake at 0x391c48
+    // untouched f12..f18, and forwards the callee's whole 64-bit v0. Each drawing fake
     // journals the buffer words, f12..f18 and the font scales at +0x30..+0x3c and returns a whole
     // 64-bit result (normally or unwinding); no branches inside the wrappers.
 
@@ -1899,6 +1934,22 @@ mod tests {
         );
     }
 
+    // The aligned wrappers call different targets. Intercept both so a misplaced argument
+    // is visible in the saved slots even when the drawing code would ignore it.
+    fn aligned_fixture(c: &mut Cpu, seed: u32, salt: u64) {
+        varargs_fixture(c, seed, salt);
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003929F8),
+            fake_centered,
+            prev_cell(fake_centered),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_00392B40),
+            fake_right,
+            prev_cell(fake_right),
+        );
+    }
+
     pair_u64!(
         old_font_draw_text_centered_varargs,
         new_font_draw_text_centered_varargs,
@@ -1914,7 +1965,7 @@ mod tests {
             48,
             &|c, seed| {
                 c.pc = 0x001d_ca40;
-                let _ = varargs_fixture(c, seed, 0x1dca_40);
+                aligned_fixture(c, seed, 0x1dca_40);
             },
         );
     }
@@ -1934,7 +1985,7 @@ mod tests {
             48,
             &|c, seed| {
                 c.pc = 0x001d_ca80;
-                let _ = varargs_fixture(c, seed, 0x1dca_80);
+                aligned_fixture(c, seed, 0x1dca_80);
             },
         );
     }

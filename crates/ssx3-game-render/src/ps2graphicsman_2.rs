@@ -31,6 +31,8 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions called by address. --------------------------------------------------------
 
+/// The bytes of a texture name the loader's callees read (a `cFont` name is 32 bytes).
+const NAME_WINDOW: u32 = 32;
 /// `TexMan_AllocNBTexInfo(TexMan*)` (0x0036_7150).
 const TEX_LOAD_NB_ALLOC: u32 = 0x0036_7150;
 /// `TexMan_AllocBTexInfo(TexMan*, int)` (0x0036_7260).
@@ -216,11 +218,14 @@ pub fn tex_man_load_texture(
         man.wrapping_add(slot_id.wrapping_shl(2))
             .wrapping_add(tm::SLOTS),
     );
-    call_full(
-        c,
-        TEX_LOAD_STRNCPY,
-        [sx(tex.wrapping_add(ti::NAME)), sx(name), 8, 0, 0, 0, 0, 0],
-    )?;
+    // A font hands its name (`cFont+0x64`) here: the copy reads through the pointer.
+    c.peek_span(name, NAME_WINDOW, |c| {
+        call_full(
+            c,
+            TEX_LOAD_STRNCPY,
+            [sx(tex.wrapping_add(ti::NAME)), sx(name), 8, 0, 0, 0, 0, 0],
+        )
+    })?;
 
     let owned_word = rd32(c, stack.wrapping_add(0x10));
     c.sw(tex.wrapping_add(ti::UNUSED_34), u64::MAX);
@@ -309,7 +314,9 @@ pub fn tex_man_load_texture(
         if owned != 0 {
             let flags = c.lw(man.wrapping_add(tm::ALLOC_FLAGS));
             let a2 = sx((flags as u32) | 0x0500_0000);
-            let p = call_full(c, TEX_LOAD_NEW, [data_bytes, sx(name), a2, 0, 0, 0, 0, 0])?;
+            let p = c.peek_span(name, NAME_WINDOW, |c| {
+                call_full(c, TEX_LOAD_NEW, [data_bytes, sx(name), a2, 0, 0, 0, 0, 0])
+            })?;
             c.sw(tex.wrapping_add(ti::PIXELS), p);
             call_full(c, TEX_LOAD_MEMCOPY, [p, pixels, data_bytes, 0, 0, 0, 0, 0])?;
             clut_val = c.lw(stack);
@@ -375,7 +382,9 @@ pub fn tex_man_load_texture(
         if owned_c != 0 {
             let flags = c.lw(man.wrapping_add(tm::ALLOC_FLAGS));
             let a2 = sx((flags as u32) | 0x0500_0000);
-            let p = call_full(c, TEX_LOAD_NEW, [0x400, sx(name), a2, 0, 0, 0, 0, 0])?;
+            let p = c.peek_span(name, NAME_WINDOW, |c| {
+                call_full(c, TEX_LOAD_NEW, [0x400, sx(name), a2, 0, 0, 0, 0, 0])
+            })?;
             let size = sx((entries as u32).wrapping_mul(entry_size as u32));
             let clut_now = c.lw(stack);
             c.sw(tex.wrapping_add(ti::CLUT), p);

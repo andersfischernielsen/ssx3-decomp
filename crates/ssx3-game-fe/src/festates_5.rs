@@ -6582,6 +6582,24 @@ mod tests {
     fn setup(c: &mut Cpu, seed: u32, entry: u32) -> difftest::Rng {
         let mut rng = fakes::machine(c, seed, 0x4e31_3705_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if entry == 0x001f_c878 {
+            // The fake selects its "vs %S" answer by hashing this key.
+            for (at, text) in [
+                (MFI_LOCALE_PLAYER2, "kT_OVRCMNVs"),
+                (MFI_FORMAT_DEFAULT, "%s - %s"),
+                (MFI_FORMAT_6, "%s - Run"),
+                (MFI_FORMAT_NUMBER, "%d"),
+            ] {
+                difftest::put_c_str(c, at, text);
+            }
+        }
+        if entry == 0x0018_c478 {
+            difftest::put_c_str(c, 0x004a_1398, "Menu");
+            difftest::put_c_str(c, 0x004a_14f8, "1");
+        }
+        if entry == 0x0019_9a38 {
+            difftest::put_words(c, 0x0049_d748, &[(-0.1f32).to_bits(); 2]);
+        }
         install_fakes();
         c.hooks.miss = fake_miss;
         c.bus.write32(GATE, MAGIC);
@@ -8401,6 +8419,9 @@ mod tests {
             240,
             &|c, seed| {
                 setup(c, seed, 0x001f_ff78);
+                difftest::put_c_str(c, RLT_JAM_FORMAT, "%S - Run");
+                difftest::put_c_str(c, RLT_NAME_FORMAT, "%S - %s");
+                difftest::put_c_str(c, RLT_NAME_ONLY, "%S");
                 names_fixture(
                     c,
                     seed,

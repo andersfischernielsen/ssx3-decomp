@@ -122,10 +122,45 @@ fn hash_directory(c: &mut Cpu) {
     );
 }
 
+// The installed key and hash producers are frameless. Use the original
+// frames for the reference caller at the injected unwind sites.
+fn key_char_frame(c: &mut Cpu) {
+    let body = ssx3_ee::s14::f_003f65f8__generated;
+    if active("login") && row_fakes::row().entry == 0x003f_6838 {
+        body(c)
+    } else {
+        fall_back(c, prev_cell(key_char_frame), body)
+    }
+}
+
+fn hash_frame(c: &mut Cpu) {
+    let body = ssx3_ee::s15::f_003fbb50__generated;
+    if active("login")
+        && matches!(
+            row_fakes::row().entry,
+            0x003f_bbe0 | 0x003f_bfe0 | 0x003f_c548
+        )
+    {
+        body(c)
+    } else {
+        fall_back(c, prev_cell(hash_frame), body)
+    }
+}
+
 fn arm_all() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     arm();
     ONCE.call_once(|| {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FBB50),
+            hash_frame,
+            prev_cell(hash_frame),
+        );
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003F65F8),
+            key_char_frame,
+            prev_cell(key_char_frame),
+        );
         let slot = std::ptr::addr_of_mut!(ssx3_ee::s15::OVERRIDE_003FBBE0);
         hook(slot, hash_directory, prev_cell(hash_directory));
     });

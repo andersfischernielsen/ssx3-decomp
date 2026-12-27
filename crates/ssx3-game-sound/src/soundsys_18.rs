@@ -30,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
+use ssx3_game_base::race::{Ai, GameModule, read_hud_fx, read_metrix, read_rider};
 
 type R<T> = Result<T, Unwound>;
 
@@ -390,8 +390,9 @@ fn boost_meter_rider(c: &mut Cpu, this: u32, slot_offset: u32, pitch_base: u32) 
         meter.wrapping_add(METER_VALUES)
     };
     c.f[2] = TEN_F32;
-    let max = FpuF32(Addr(values.wrapping_add(4)).read_u32(c));
-    let cur = FpuF32(Addr(values.wrapping_add(8)).read_u32(c));
+    let (max, cur) = read_hud_fx(c, values, |f| {
+        (FpuF32::from_f32(f.max_decay), FpuF32::from_f32(f.cur_decay))
+    });
     c.f[1] = max.0;
     let x = cur.div(max) * FpuF32(c.f[2]);
     let fl = floor_f0(c, x);

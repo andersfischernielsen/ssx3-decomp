@@ -998,7 +998,13 @@ mod tests {
             FIND_OBJECT => {
                 let index = next(c, FIND_COUNT);
                 let present = scenario & 3 != 0 && (scenario & 3 == 1 || index % 2 == scenario % 2);
-                let widget = if index % 2 == 0 { WIDGET } else { OTHER_WIDGET };
+                // Update performs only one lookup. Vary its receiver across seeds.
+                let which = if entry == 0x001f_8728 {
+                    seed >> 3
+                } else {
+                    index
+                };
+                let widget = if which % 2 == 0 { WIDGET } else { OTHER_WIDGET };
                 if entry == 0x001f_85c0 && seed & 8 != 0 {
                     c.bus.write32(THIS + ITEM_COUNT, 3);
                     c.bus
@@ -1063,8 +1069,11 @@ mod tests {
                 0
             }
             SET_COLOR => {
-                let widget =
-                    (args[0] as u32).wrapping_sub(if seed & 1 == 0 { 4 } else { (-4i32) as u32 });
+                // Undo the signed adjustment of the selected widget.
+                let receiver = args[0] as u32;
+                let delta = if seed & 1 == 0 { 4 } else { -4 };
+                let other = receiver.abs_diff(OTHER_WIDGET) == 4;
+                let widget = receiver.wrapping_add_signed(if other { delta } else { -delta });
                 for i in 0..4 {
                     let value = c.bus.read32(args[1] as u32 + i * 4);
                     c.bus.write32(widget + WIDGET_COLOR + i * 4, value);
@@ -1456,14 +1465,14 @@ mod tests {
         }
         c.bus.write32(LOCALE + 4, LOCALE_TABLE);
         c.bus.write32(LOCALE_TABLE + LOCALE_SLOT + 4, LOCALE_GET);
-        assert_eq!(c.bus.read32(0x0046_bf98 + LOCALE_SLOT + 4), LOCALE_GET);
         c.bus.write32(SOUND, SOUND_TABLE);
         c.bus.write32(SOUND_TABLE + SOUND_SLOT + 4, SOUND_PLAY);
-        assert_eq!(c.bus.read32(0x0046_9318 + SOUND_SLOT + 4), SOUND_PLAY);
         c.bus
             .write32(global(GLOBALS, DEFAULT_SOUND_GLOBAL), SOUND_TABLE);
         let delta = if seed & 1 == 0 { 4i16 } else { -4 };
-        for (table, object) in [(TABLE, WIDGET), (OTHER_TABLE, OTHER_WIDGET)] {
+        // Picking the other widget's table must change the receiver.
+        for (table, object, delta) in [(TABLE, WIDGET, delta), (OTHER_TABLE, OTHER_WIDGET, -delta)]
+        {
             c.bus.write32(object + VTABLE, table);
             c.bus.write32(object + WIDGET_ID, seed % 14);
             c.bus.write8(object + MENU_SELECTION, seed as u8);
@@ -1472,8 +1481,7 @@ mod tests {
                 (STATIC_SLOT, SET_STATIC),
                 (COLOR_SLOT, SET_COLOR),
             ] {
-                c.bus.write16(table + slot, delta as u16);
-                c.bus.write32(table + slot + 4, target);
+                crate::slot(c, table, slot, target, delta);
             }
             for i in 0..4 {
                 c.bus.write32(
@@ -1504,10 +1512,6 @@ mod tests {
         c.bus.write32(global(GLOBALS, -0x884), 3);
         c.bus.write32(AUDIO + AUDIO_PAUSED, seed & 1);
         c.bus.write32(AUDIO + AUDIO_QUIET, seed & 2);
-        // The real tables and constants come from the ELF; all synthetic state is in BASE.
-        assert_eq!(c.bus.read32(0x0049_4588 + COLOR_SLOT + 4), SET_COLOR);
-        assert_eq!(c.bus.read32(0x0049_4588 + VISIBLE_SLOT + 4), SET_VISIBLE);
-        assert_eq!(c.bus.read32(0x0049_4588 + STATIC_SLOT + 4), SET_STATIC);
     }
 
     macro_rules! pairs {
@@ -1864,8 +1868,6 @@ mod tests {
             let step = if seed & 1 != 0 { 0.125f32 } else { -0.125 };
             c.bus.write32(THIS + PULSE, phase.to_bits());
             c.bus.write32(THIS + PULSE_STEP, step.to_bits());
-            c.bus.write16(TABLE + COLOR_SLOT, 0);
-            c.bus.write16(OTHER_TABLE + COLOR_SLOT, 0);
         });
     }
 

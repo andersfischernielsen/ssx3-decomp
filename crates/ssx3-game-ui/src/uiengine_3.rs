@@ -34,11 +34,13 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::uitext::{
-    align_value, bit, draw_text, font_measure_value, set_draw_layer, set_font_shadow,
+    align_value, bit, draw_text, font_height_and_scale_y, font_measure_value, set_draw_layer,
+    set_font_color, set_font_draw_scale, set_font_shadow, set_font_shadow_offset,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::ui::{TextureElement, with_texture_element};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -76,7 +78,6 @@ const BANK_IDS: u32 = 0x4;
 const BANK_ID_COUNT: u32 = 0x8;
 const BANK_ELEMS: u32 = 0xc;
 const BANK_ELEM_COUNT: u32 = 0x10;
-const ELEM_STRIDE: u32 = 0x20;
 /// The shape pack: shape count at `+8`, `(offset, _)` directory entries from `+0x14`.
 const PACK_SHAPE_COUNT: u32 = 0x8;
 const PACK_DIRECTORY: u32 = 0x14;
@@ -84,7 +85,6 @@ const PACK_DIR_STRIDE: u32 = 8;
 /// The source data: element count at `+0`, `0x18`-byte source records from `+4`.
 const SRC_FIRST: u32 = 0x4;
 const SRC_STRIDE: u32 = 0x18;
-const ONE_BITS: u64 = 0x3f80_0000;
 
 // --- Guest data and layouts. -------------------------------------------------------------------
 
@@ -313,9 +313,9 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// `cUITextureBank_setData`): load the screen's pack (`FILE_loadpack(sprintf(fmt, id),
 /// 0x3000100)`), allocate the bank's shape id array (`bank+4`, count at `bank+8` from the pack)
 /// filled with `-1`, upload every shape with a nonzero directory offset through the UI engine's
-/// vtable slot `0x170` into it, free the pack, then store `data` at `bank+0`, allocate and
-/// initialise `count` 32-byte element records (`bank+0xc`, count at `bank+0x10`: id `-1`, scales
-/// `1.0`, zero offsets), `memset` them to `0xff` (`count * 4` bytes, as the old body does) and
+/// vtable slot `0x170` into it, free the pack, then store `data` at `bank+0`, allocate `count`
+/// 32-byte element records (`bank+0xc`, count at `bank+0x10`) and adopt each as a typed
+/// [`TextureElement`] (no shape, size 1, the whole texture), `memset` them to `0xff` (`count * 4` bytes, as the old body does) and
 /// fill each from its `0x18`-byte source record (the shape id looked up by the byte at `+5`).
 /// The shape and element loops re-read the bank words each round, as the old body does.
 pub fn ui_engine_load_textures(c: &mut Cpu, bank_full: u64, id_full: u64, data_full: u64) -> R<()> {
@@ -402,29 +402,18 @@ pub fn ui_engine_load_textures(c: &mut Cpu, bank_full: u64, id_full: u64, data_f
         OPERATOR_NEW,
         [sx((count as u32) << 5), TEXTURE_ELEMS_TAG, 0, 0, 0, 0, 0, 0],
     )?;
-    if count != 0 {
-        // Initialise every record: id -1, 1.0 scales, zero offsets (+0x1c is left alone).
-        let mut rec = elems as u32;
-        let mut left = (count as u32).wrapping_sub(1);
-        loop {
-            c.sw(rec, u64::MAX);
-            c.sw(rec.wrapping_add(0x4), ONE_BITS);
-            c.sw(rec.wrapping_add(0x8), ONE_BITS);
-            c.sw(rec.wrapping_add(0xc), 0);
-            c.sw(rec.wrapping_add(0x10), 0);
-            c.sw(rec.wrapping_add(0x14), ONE_BITS);
-            c.sw(rec.wrapping_add(0x18), ONE_BITS);
-            left = left.wrapping_sub(1);
-            rec = rec.wrapping_add(ELEM_STRIDE);
-            if left == u32::MAX {
-                break;
-            }
-        }
+    // Adopt every record as a fresh element (`+0x1c` keeps what the block held).
+    for i in 0..count as u32 {
+        let rec = (elems as u32).wrapping_add(i.wrapping_mul(TextureElement::STRIDE));
+        c.object::<TextureElement>(rec).reset();
     }
     c.sw(bank.wrapping_add(BANK_ELEMS), elems);
     let elem_bytes = sx((c.lw(bank.wrapping_add(BANK_ELEM_COUNT)) as u32) << 2);
     let elems_now = c.lw(bank.wrapping_add(BANK_ELEMS));
-    call_full(c, MEMSET, [elems_now, 0xff, elem_bytes, 0, 0, 0, 0, 0])?;
+    // `count * 4` bytes: the old body's size, so the first eighth of the records are all ones.
+    c.lend_span(elems_now as u32, elem_bytes as u32, |c| {
+        call_full(c, MEMSET, [elems_now, 0xff, elem_bytes, 0, 0, 0, 0, 0])
+    })?;
 
     // Fill each record from its source record.
     if (c.lw(bank.wrapping_add(BANK_ELEM_COUNT)) as i64) > 0 {
@@ -432,21 +421,23 @@ pub fn ui_engine_load_textures(c: &mut Cpu, bank_full: u64, id_full: u64, data_f
         let mut j: u32 = 0;
         loop {
             let at = j << 5;
-            let rec = |c: &mut Cpu| (c.lw(bank.wrapping_add(BANK_ELEMS)) as u32).wrapping_add(at);
-            for (from, to) in [(0xc, 0xc), (0x8, 0x10), (0x14, 0x18), (0x10, 0x14)] {
-                let word = c.lw(src.wrapping_add(from));
-                let dst = rec(c);
-                c.sw(dst.wrapping_add(to), word);
-            }
+            let word = |c: &mut Cpu, off: u32| c.lw(src.wrapping_add(off)) as u32;
+            let (top, left, bottom, right) =
+                (word(c, 0xc), word(c, 0x8), word(c, 0x14), word(c, 0x10));
             j = j.wrapping_add(1);
-            let key = c.lw(src);
-            let dst = rec(c);
-            c.sw(dst.wrapping_add(0x1c), key);
+            let key = word(c, 0);
             let tex = c.lbu(src.wrapping_add(5)) as u32;
             let ids = c.lw(bank.wrapping_add(BANK_IDS)) as u32;
-            let dst = rec(c);
-            let shape_id = c.lw(ids.wrapping_add(tex << 2));
-            c.sw(dst, shape_id);
+            let shape_id = c.lw(ids.wrapping_add(tex << 2)) as u32;
+            let rec = (c.lw(bank.wrapping_add(BANK_ELEMS)) as u32).wrapping_add(at);
+            with_texture_element(c, rec, |e| {
+                e.top = f32::from_bits(top);
+                e.left = f32::from_bits(left);
+                e.bottom = f32::from_bits(bottom);
+                e.right = f32::from_bits(right);
+                e.hash_id = key;
+                e.source_shape = shape_id as i32;
+            });
             let more = (j as i32 as i64) < (c.lw(bank.wrapping_add(BANK_ELEM_COUNT)) as i64);
             src = src.wrapping_add(SRC_STRIDE);
             if !more {
@@ -486,10 +477,6 @@ fn rf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.lw(a) as u32)
 }
 
-fn wf(c: &mut Cpu, a: u32, v: FpuF32) {
-    c.sw(a, v.0 as u64);
-}
-
 /// `void UIListBox_Render(UIListBox* self, float x, float y)` (0x399f00): draw the selected
 /// string (the first one when flag `+0x74` bit 4 is set) with the mode's font: the font's scaled
 /// size (`+0x38/+0x3c` = `+0x30/+0x34` times the box scale), colour (highlight `+0x88` when
@@ -512,25 +499,20 @@ pub fn ui_list_box_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> 
         rf(c, this.wrapping_add(0x50)),
         rf(c, this.wrapping_add(0x54)),
     ];
-    let (f30, f34) = (
-        rf(c, font.wrapping_add(0x30)),
-        rf(c, font.wrapping_add(0x34)),
-    );
-    wf(c, font.wrapping_add(0x38), f30 * scale[0]);
-    wf(c, font.wrapping_add(0x3c), f34 * scale[1]);
+    set_font_draw_scale(c, font, scale);
     let mut highlight = bit(rd32(c, this.wrapping_add(0x14)), 5);
     if highlight {
         highlight = bit(rd32(c, this.wrapping_add(0x74)), 5);
     }
-    crate::uitext::copy16(
+    set_font_color(
         c,
         this.wrapping_add(if highlight { 0x88 } else { 0x1c }),
-        font.wrapping_add(0x40),
+        font,
     );
     if bit(rd32(c, this.wrapping_add(0x74)), 2) {
         set_font_shadow(c, this, font, 0x4000_0000_4000_0000);
     } else {
-        Addr(font.wrapping_add(0x28)).write_u64_unaligned(c, 0);
+        set_font_shadow_offset(c, font, 0);
     }
 
     // The string: the first, or the selected entry (0x14 bytes each from +0x9c).
@@ -548,8 +530,7 @@ pub fn ui_list_box_render(c: &mut Cpu, this_full: u64, x: FpuF32, y: FpuF32) -> 
     set_draw_layer(c, this);
     let rect = font_measure_value(c, font, text, false, scale[0], scale[1]);
     let over = rf(c, this.wrapping_add(0x60)).lt(rect.x1);
-    let height = FpuF32::from_i32(rd32(c, font.wrapping_add(0x14)) as i32);
-    let font_scale_y = rf(c, font.wrapping_add(0x34));
+    let (height, font_scale_y) = font_height_and_scale_y(c, font);
     let box_scale_y = rf(c, this.wrapping_add(0x54));
     let (own_x, own_y) = (
         rf(c, this.wrapping_add(0x44)),
@@ -1061,6 +1042,8 @@ mod tests {
     const GATE_TEX: u32 = BASE + 0x7000;
     const MAGIC_TEX: u32 = 0x5e47_0001;
     const TEX_BANK: u32 = BASE + 0x5000;
+    const TEX_ID: u32 = BASE + 0x5040;
+    const TEX_NAME: u32 = BASE + 0x5080;
     const TEX_SRC: u32 = BASE + 0x5100;
     const TEX_ENGINE: u32 = BASE + 0x5800;
     const TEX_VT: u32 = BASE + 0x5a00;
@@ -1077,7 +1060,26 @@ mod tests {
         };
     }
 
-    tex_fake!(tex_fake_loadpack, 0x003e_22f0, s14, f_003e22f0__generated);
+    fn tex_fake_loadpack(c: &mut Cpu) {
+        if c.bus.read32(GATE_TEX) != MAGIC_TEX {
+            return fall_back(
+                c,
+                prev_cell(tex_fake_loadpack),
+                ssx3_ee::s14::f_003e22f0__generated,
+            );
+        }
+        // The comparison skips the stack. Save the name while FILE_loadpack can see it.
+        let name = c.g[A0][0] as u32;
+        for i in 0..PACK_NAME_BYTES as u32 {
+            let b = c.bus.read8(name + i);
+            c.bus.write8(TEX_NAME + i, b);
+            if b == 0 {
+                break;
+            }
+        }
+        fakes::fake(c, FILE_LOADPACK, c.g[RA][0] as u32);
+    }
+
     tex_fake!(tex_fake_new, 0x0031_7e30, s10, f_00317e30__generated);
     tex_fake!(tex_fake_memset, 0x0041_6210, s15, f_00416210__generated);
     tex_fake!(tex_fake_free, 0x0025_23a8, s06, f_002523a8__generated);
@@ -1146,9 +1148,8 @@ mod tests {
             96,
             &|c, seed| {
                 let mut r = fakes::machine(c, seed, MAGIC_TEX as u64, 0);
-                // The real image: the folded `sprintf` reads its format string and jump tables
-                // from `.rodata`.
                 elf_image(c);
+                crate::difftest::put_c_str(c, TEXTURE_NAME_FORMAT, "%s_t.pic");
                 c.pc = 0x0039_8138;
                 c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
                 put32(c, GATE_TEX, MAGIC_TEX);
@@ -1172,7 +1173,9 @@ mod tests {
                 fill(c, &mut r, TEX_SRC, 0x200 / 4);
                 let elems = [0u32, 1, 2, 3][(seed / 6 % 4) as usize];
                 put32(c, TEX_SRC, elems);
-                let id = (r.next_u32() % 1000) as u64 | high_bits(&mut r, seed / 2);
+                let name = format!("pack{}", r.next_u32() % 1000);
+                crate::difftest::put_c_str(c, TEX_ID, &name);
+                let id = TEX_ID as u64 | high_bits(&mut r, seed / 2);
                 c.g[A0][0] = high_bits(&mut r, seed) | TEX_BANK as u64;
                 c.g[A1][0] = id;
                 c.g[A2][0] = high_bits(&mut r, seed / 3 + 1) | TEX_SRC as u64;

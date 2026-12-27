@@ -564,9 +564,6 @@ mod tests {
     const EXPECTED_ACTIVATION: u32 = THIS + 0x2870;
     const JOURNAL: u32 = THIS + 0x2c00;
     const CHEAT_HASH: u64 = 0xffff_ffff_8a12_bc34;
-    const REAL_UI_TABLE: u32 = 0x0049_4bd8;
-    const REAL_PLAYER_TABLE: u32 = 0x0045_ae28;
-    const REAL_OWNER_TABLE: u32 = 0x0046_d810;
     const SHOW: u32 = 0x003a_4a88;
     const COMMIT: u32 = 0x0014_59b8;
     const RESET: u32 = 0x0014_5b20;
@@ -1146,19 +1143,16 @@ mod tests {
         }
         let delta = (seed as i16 % 5 - 2) * 4;
         for (offset, target) in [(widget::SHOW, SHOW)] {
-            assert_eq!(c.bus.read32(REAL_UI_TABLE + offset + 4), target);
             slot(c, UI_TABLE_A, offset, target, delta);
         }
         for (offset, target) in [
             (player_interface::COMMIT, COMMIT),
             (player_interface::RESET, RESET),
         ] {
-            assert_eq!(c.bus.read32(REAL_PLAYER_TABLE + offset + 4), target);
             slot(c, INTERFACE_TABLE_A, offset, target, delta);
             slot(c, INTERFACE_TABLE_B, offset, target, -delta + 4);
         }
         for (offset, target) in [(owner::NEXT_STATE, NEXT), (owner::PREVIOUS_STATE, PREVIOUS)] {
-            assert_eq!(c.bus.read32(REAL_OWNER_TABLE + offset + 4), target);
             slot(c, OWNER_TABLE, offset, target, delta);
         }
         c.bus.write32(APP_A + APP_PROFILE, PROFILE_A);

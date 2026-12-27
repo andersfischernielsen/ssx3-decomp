@@ -1089,6 +1089,7 @@ mod tests {
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use crate::ssxappdtor::hint_fixture;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::input::Input;
@@ -1316,6 +1317,7 @@ mod tests {
             fakes::fold(c, ssx3_ee::s08::f_002c27c0__generated);
         };
         fake_ui_set_wide s13 OVERRIDE_003A0E90 f_003a0e90__generated |c| {
+            hint_fixture::save_line(c, F + 0x300);
             c.g[V0][0] = 0;
         };
         fake_app_module_ctor s06 OVERRIDE_00231CD0 f_00231cd0__generated |c| {
@@ -1586,6 +1588,7 @@ mod tests {
 
     fn transition_fixture(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let mut r = prepare(c, seed, entry);
+        let raw = hint_fixture::timer(c, seed);
         fill(c, &mut r, SELF, 0x100 / 4);
         fill(c, &mut r, APP, 0x40 / 4);
         let screen_word = if (seed / 4) % 3 == 0 {
@@ -1595,16 +1598,6 @@ mod tests {
         };
         put32(c, SELF + STATE_SCREEN, screen_word);
         put32(c, GAME_GP.wrapping_add(GP_APP_MAN as u32), APP);
-        let raw = [
-            0x3f80_0000u32,
-            0xc060_0000,
-            0x0000_0000,
-            0x8000_0000,
-            0x4b7f_ffff,
-            0xcf00_0000,
-            0x3e4c_cccd,
-            0xc47a_0000,
-        ][(seed as usize) % 8];
         put32(c, APP + APP_MAN_TIMER, raw);
         put64(c, CFG + CFG_HASH, full64(&mut r));
         let obj = if seed % 2 == 0 {

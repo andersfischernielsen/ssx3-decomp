@@ -923,6 +923,42 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 // --- Tests. ------------------------------------------------------------------------------------
 
 #[cfg(test)]
+pub(crate) mod hint_fixture {
+    use super::*;
+    use crate::difftest::{elf_image, put_c_str};
+
+    pub(crate) fn timer(c: &mut Cpu, seed: u32) -> u32 {
+        elf_image(c);
+        put_c_str(c, HINT_FORMAT, "%3d%%");
+        // Even seeds skip the setter. Exercise every conversion on the odd seeds.
+        [
+            0x3f80_0000, // 1.0
+            0xc060_0000, // -3.5
+            0x0000_0000, // 0.0
+            0x8000_0000, // -0.0
+            0x4b7f_ffff, // 16777215.0
+            0xcf00_0000, // -2147483648.0
+            0x3e4c_cccd, // 0.2
+            0xc47a_0000, // -1000.0
+        ][(seed / 2 % 8) as usize]
+    }
+
+    // The stack is skipped. Save the line while the setter has it, including the NUL.
+    pub(crate) fn save_line(c: &mut Cpu, dest: u32) {
+        let text = c.g[ssx3_ee_rt::cpu::reg::A1][0] as u32;
+        const MAX_HINT_UNITS: u32 = 11 + 1 + 1; // Signed i32, percent sign and NUL.
+        for i in 0..MAX_HINT_UNITS {
+            let unit = c.bus.read16(text + 2 * i);
+            c.bus.write16(dest + 2 * i, unit);
+            if unit == 0 {
+                return;
+            }
+        }
+        panic!("load hint exceeds a signed decimal word and a percent sign");
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
@@ -1095,6 +1131,7 @@ mod tests {
             c.g[V0][0] = 0;
         };
         fake_ui_set_wide s13 OVERRIDE_003A0E90 f_003a0e90__generated |c| {
+            hint_fixture::save_line(c, F + 0x300);
             c.g[V0][0] = 0;
         };
     }
@@ -1955,19 +1992,10 @@ mod tests {
             32,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0024_54f8);
+                let raw = hint_fixture::timer(c, seed);
                 fill(c, &mut r, OBJ, 0x80 / 4);
                 fill(c, &mut r, APP, 0x40 / 4);
                 put32(c, GAME_GP.wrapping_add(GP_APP_MAN), APP);
-                let raw = [
-                    0x3f80_0000u32, // 1.0
-                    0xc060_0000,    // -3.5
-                    0x0000_0000,    // 0.0
-                    0x8000_0000,    // -0.0
-                    0x4b7f_ffff,    // 16777215.0
-                    0xcf00_0000,    // -2147483648.0
-                    0x3e4c_cccd,    // 0.2
-                    0xc47a_0000,    // -1000.0
-                ][(seed as usize) % 8];
                 put32(c, APP + APP_MAN_TIMER, raw);
                 let screen_word = if (seed / 4) % 3 == 0 {
                     0x8000_0000 | OBJ2

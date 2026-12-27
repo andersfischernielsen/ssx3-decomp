@@ -7,16 +7,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A2, A3, SP, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-
-mod font {
-    pub const GLYPH_COUNT: u32 = 0;
-    pub const GLYPHS: u32 = 4;
-    pub const FALLBACK_GLYPH: u32 = 8;
-    pub const FIRST_DIRECT: u32 = 0x0c;
-    pub const LAST_DIRECT: u32 = 0x10;
-    pub const SHADOW_X: u32 = 0x28;
-    pub const SHADOW_Y: u32 = 0x2c;
-}
+use ssx3_game_base::font::{Font, read_font};
 
 mod glyph {
     pub const SIZE: u32 = 12;
@@ -92,6 +83,17 @@ impl RectangleSink for GuestRectangle {
     }
 }
 
+/// A field of the font at `font` (the typed font, or the guest bytes of a fixture's), as a
+/// register word (`lw`: sign-extended).
+fn font_word(c: &mut Cpu, font: u32, field: impl FnOnce(&Font) -> i32) -> u64 {
+    read_font(c, font, |f| field(f) as i64 as u64)
+}
+
+/// A shadow offset component of the font at `font`.
+fn font_shadow(c: &mut Cpu, font: u32, field: impl FnOnce(&Font) -> f32) -> FpuF32 {
+    read_font(c, font, |f| FpuF32::from_f32(field(f)))
+}
+
 /// Measure a UTF-16 guest string without allocating a guest output rectangle.
 pub fn font_measure_text_w(
     c: &mut Cpu,
@@ -122,21 +124,21 @@ fn measure_into(
     let y = x;
     while c.lhu(text) != 0 {
         let character = c.lhu(text);
-        let first = c.lw(font.wrapping_add(font::FIRST_DIRECT));
+        let first = font_word(c, font, |f| f.first_code);
         let next = text.wrapping_add(2);
         let found = if (character as i64) < (first as i64) {
             0
         } else {
-            let last = c.lw(font.wrapping_add(font::LAST_DIRECT));
+            let last = font_word(c, font, |f| f.last_linear_code);
             if (last as i64) >= (character as i64) {
-                let table = c.lw(font.wrapping_add(font::GLYPHS)) as u32;
+                let table = read_font(c, font, |f| f.glyphs);
                 table
                     .wrapping_add((character as u32).wrapping_mul(glyph::SIZE))
                     .wrapping_sub((first as u32).wrapping_mul(glyph::SIZE))
             } else {
                 let mut lower = (last as u32).wrapping_sub(first as u32) as i32;
-                let mut upper = c.lw(font.wrapping_add(font::GLYPH_COUNT)) as i64;
-                let table = c.lw(font.wrapping_add(font::GLYPHS)) as u32;
+                let mut upper = font_word(c, font, |f| f.num_glyphs) as i64;
+                let table = read_font(c, font, |f| f.glyphs);
                 loop {
                     let middle = (lower as u32).wrapping_add(upper as u32) as i32 >> 1;
                     let candidate = table.wrapping_add((middle as u32).wrapping_mul(glyph::SIZE));
@@ -150,7 +152,7 @@ fn measure_into(
                         lower = middle.wrapping_add(1);
                     }
                     if lower as i64 >= upper {
-                        break c.lw(font.wrapping_add(font::FALLBACK_GLYPH)) as u32;
+                        break read_font(c, font, |f| f.missing_glyph);
                     }
                 }
             }
@@ -199,21 +201,21 @@ fn measure_into(
     let height = y1 + y0;
     rectangle.write(c, Edge::X1, width);
     rectangle.write(c, Edge::Y1, height);
-    let shadow_x = FpuF32(c.lw(font.wrapping_add(font::SHADOW_X)) as u32);
+    let shadow_x = font_shadow(c, font, |f| f.shadow_offset[0]);
     let width = if shadow_x.lt(FpuF32::ZERO) {
         rectangle.write(c, Edge::X0, x0 - shadow_x);
-        let shadow_x = FpuF32(c.lw(font.wrapping_add(font::SHADOW_X)) as u32);
+        let shadow_x = font_shadow(c, font, |f| f.shadow_offset[0]);
         width - shadow_x
     } else {
         width + shadow_x
     };
     rectangle.write(c, Edge::X1, width);
-    let shadow_y = FpuF32(c.lw(font.wrapping_add(font::SHADOW_Y)) as u32);
+    let shadow_y = font_shadow(c, font, |f| f.shadow_offset[1]);
     if shadow_y.lt(FpuF32::ZERO) {
         let y0 = rectangle.read(c, Edge::Y0);
         let height = rectangle.read(c, Edge::Y1);
         rectangle.write(c, Edge::Y0, y0 - shadow_y);
-        let shadow_y = FpuF32(c.lw(font.wrapping_add(font::SHADOW_Y)) as u32);
+        let shadow_y = font_shadow(c, font, |f| f.shadow_offset[1]);
         rectangle.write(c, Edge::Y1, height - shadow_y);
     } else {
         let height = rectangle.read(c, Edge::Y1);
@@ -298,6 +300,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod font {
+        pub const GLYPH_COUNT: u32 = 0;
+        pub const GLYPHS: u32 = 4;
+        pub const FALLBACK_GLYPH: u32 = 8;
+        pub const FIRST_DIRECT: u32 = 0x0c;
+        pub const LAST_DIRECT: u32 = 0x10;
+        pub const SHADOW_X: u32 = 0x28;
+        pub const SHADOW_Y: u32 = 0x2c;
+    }
     use crate::difftest::{self, DATA, Rng, fakes, ram_diff_skipping, vectors};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA};
 

@@ -2209,41 +2209,34 @@ mod tests {
         );
     }
 
-    /// Call a generated body from a fixture (to build state the way the game does).
-    fn call_gen(c: &mut Cpu, f: fn(&mut Cpu), entry: u32, a: &[u32]) {
+    /// Build with installed tables even on replay. Publish and release their
+    /// fields before the fixture edits the same memory by address.
+    fn setup_call(c: &mut Cpu, f: fn(&mut Cpu), entry: u32, a: &[u32]) {
         let (ra, pc) = (c.g[RA][0], c.pc);
         args(c, a);
         c.g[RA][0] = crate::difftest::RA as u64;
         c.pc = entry;
         f(c);
+        c.flush_objects();
+        c.forget_objects(0, u32::MAX);
         c.g[RA][0] = ra;
         c.pc = pc;
     }
 
     /// A table reference at `at`, built by the real constructor over the fake allocator.
     fn make_table(c: &mut Cpu, at: u32, n: u32) -> u32 {
-        call_gen(
-            c,
-            ssx3_ee::s05::f_00224da0__generated,
-            0x0022_4da0,
-            &[at, n],
-        );
+        setup_call(c, a_table_ctor, 0x0022_4da0, &[at, n]);
         c.bus.read32(at)
     }
 
     /// `table[key] = val` through the real `cLunoTable_Set`.
-    fn gen_set(c: &mut Cpu, tref: u32, key: [u32; 3], val: [u32; 3]) {
+    fn setup_set(c: &mut Cpu, tref: u32, key: [u32; 3], val: [u32; 3]) {
         let (k, v) = (DATA + 0x7f80, DATA + 0x7f90);
         for i in 0..3 {
             put32(c, k + 4 * i as u32, key[i]);
             put32(c, v + 4 * i as u32, val[i]);
         }
-        call_gen(
-            c,
-            ssx3_ee::s05::f_00225338__generated,
-            0x0022_5338,
-            &[tref, k, v],
-        );
+        setup_call(c, a_table_set, 0x0022_5338, &[tref, k, v]);
     }
 
     /// A table object at `at` with the given refcount and node block (modulus 0x1f).
@@ -2739,7 +2732,7 @@ mod tests {
                 };
                 for _ in 0..(r.next_u32() % 8) {
                     let (k, v) = (key(r), val(r));
-                    gen_set(c, tref, k, v);
+                    setup_set(c, tref, k, v);
                 }
                 let (kp, vp) = (DATA + 0x300, DATA + 0x310);
                 let (k, v) = (key(r), val(r));
@@ -3005,7 +2998,7 @@ mod tests {
                     for _ in 0..(r.next_u32() % 5) {
                         let key = [r.next_u32() % 6, 0, pick_of(r, &[1, 1, 3])];
                         let ty = pick_of(r, &[1, 2, 3, 5]);
-                        gen_set(c, t, key, [r.next_u32() % 100, 0, ty]);
+                        setup_set(c, t, key, [r.next_u32() % 100, 0, ty]);
                     }
                 }
                 put32(c, t0 + TB_REFCOUNT, 3);
@@ -3084,6 +3077,14 @@ mod tests {
             SEEDS,
             &|c, r, seed| {
                 static_area(c, r);
+                // First store of each GP-relative literal, in pool order.
+                let stores = [
+                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 14, 15, 16, 17, 20, 21, 22, 33, 34, 35, 36, 37,
+                    39, 40, 46, 69, 70, 80, 82, 79, 84, 85, 102, 103, 117, 123, 112, 104, 108, 107,
+                    111, 114, 124, 127, 136, 137, 138, 139, 141, 149, 150, 152, 154, 157, 171, 172,
+                    182, 184, 186, 189, 190, 204, 205, 207, 208, 211, 212, 214, 215,
+                ];
+                crate::difftest::put_words(c, 0x0049_ddec, &stores.map(|i| STATIC_INIT_WORDS[i].1));
                 let (init, prio) =
                     [(1, 0xffff), (0, 0xffff), (1, 5), (0, 0xfffe)][(seed % 4) as usize];
                 args(c, &[init, prio]);
@@ -3141,7 +3142,7 @@ mod tests {
         for _ in 0..(r.next_u32() % 8) {
             let ty = pick_of(r, key_types);
             let (k, w) = ([word(r), r.next_u32(), ty], pick_of(r, &[1, 2, 3, 5]));
-            gen_set(c, tref, k, [r.next_u32(), r.next_u32(), w]);
+            setup_set(c, tref, k, [r.next_u32(), r.next_u32(), w]);
         }
         tref
     }

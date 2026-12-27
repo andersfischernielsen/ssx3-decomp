@@ -5632,6 +5632,22 @@ mod tests {
     fn base(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let mut r = fakes::machine(c, seed, 0x4e31_3708_0000_0000 ^ entry as u64, 0);
         difftest::elf_image(c);
+        if entry == 0x001f_d320 {
+            difftest::put_c_str(c, RP_FORMAT_TIME, "%s %s");
+            difftest::put_c_str(c, RP_FORMAT_SCORE, "%s %d");
+            difftest::put_c_str(c, RP_FORMAT_RACE, "%s - %s");
+            difftest::put_c_str(c, RP_FORMAT_JAM, "%s - Run");
+            c.bus.write32(0x0049_dbb0, (1.0f32 / 60.0).to_bits());
+            for mode in 4..12 {
+                let target = match mode {
+                    4 => 0x001f_d6ac,
+                    5 => 0x001f_d794,
+                    6..=8 => 0x001f_d8c0,
+                    _ => 0x001f_da18,
+                };
+                c.bus.write32(0x0047_00c0 + (mode - 4) * 4, target);
+            }
+        }
         install_fakes();
         c.hooks.miss = miss;
         c.bus.write32(GATE, MAGIC);

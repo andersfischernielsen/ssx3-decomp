@@ -569,6 +569,7 @@ mod tests {
     fn static_init_setup(c: &mut Cpu, seed: u32) {
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY_STATIC_INIT as u64, 0);
         elf_image(c);
+        crate::difftest::colour_pool(c, 0x0049_e230, |k| COLOUR_VECTORS[k / 4].1[k % 4]);
         c.pc = ENTRY_STATIC_INIT;
         c.bus.write32(CALLS, 0);
         c.bus.write32(UNWIND_AT, 0);
@@ -639,16 +640,26 @@ mod tests {
     // high-word-only nonzero init) — all 56 colour vectors, the two zeroed globals and the 14
     // slot words, then the 0x2501e8 constructor call; `prio == 0xffff` with `init == 0` — the
     // 0x250ae0 flagged constructor call. Unwind returns are reached after both branches' single
-    // call. The fakes journal nothing; call arguments, f12/f13 lanes and RAM (including the
+    // call. The fakes journal nothing; receiver, destructor flags and RAM (including the
     // junk-seeded colour/slot globals) are compared, with the old body reading `.sdata` through
     // `elf_image`.
     #[test]
     fn aivisual_effects_menus_static_init_destroy_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_aivisual_effects_menus_static_init_destroy,
             new_aivisual_effects_menus_static_init_destroy,
             64,
             &static_init_setup,
+            // Constructors take the receiver, destructors also take flags.
+            |_, call| {
+                let flags = if call[0] as u32 == AVALANCHE_MENU_CTOR {
+                    0
+                } else {
+                    call[2]
+                };
+                fakes::Map::As([call[0], call[1], flags, 0, 0, 0, 0])
+            },
+            &[],
         );
     }
 }

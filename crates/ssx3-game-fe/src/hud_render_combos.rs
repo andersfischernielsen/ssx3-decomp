@@ -15,7 +15,7 @@
 //! game's.
 
 use crate::call::gcall;
-use crate::festatesskip_2::{at, gp_float, rd, with_stack};
+use crate::festatesskip_2::{at, gp_float, with_stack};
 use crate::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
     elem_size_value,
@@ -28,6 +28,7 @@ use crate::messagecenter::format_money;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::hud::read_hud;
 use ssx3_game_sys::printf::Arg;
 
 const ONE: FpuF32 = FpuF32::ONE;
@@ -204,12 +205,12 @@ fn box_sprites(
     with_sprite_vectors(c, vectors, |c, buffers| {
         let layer = layout_byte(c, element, ELEM_LAYER);
         set_layer(c, layer);
-        let texture = rd(c, r.this, THIS_TEX_COMBO_BOX);
+        let texture = hud_word(c, r.this, THIS_TEX_COMBO_BOX);
         draw_sprite(c, r.this, texture, buffers)?;
         let layer = layout_byte(c, element, ELEM_LAYER);
         set_layer(c, layer.wrapping_add(1));
         if let Some(field) = parameter_texture(param) {
-            let texture = rd(c, r.this, field);
+            let texture = hud_word(c, r.this, field);
             draw_sprite(c, r.this, texture, buffers)?;
         }
         Ok(())
@@ -244,7 +245,18 @@ fn box_icon(c: &mut Cpu, r: &HudRender, param: i64, size: [FpuF32; 2], off_x: Fp
 
 /// `font = *(this + 0x42c)`, loaded at the point of use.
 fn font(c: &mut Cpu, r: &HudRender) -> u64 {
-    rd(c, r.this, THIS_FONT)
+    hud_word(c, r.this, THIS_FONT)
+}
+
+/// `lw hud+field` of a HUD pointer word (`mpHUDFont` or one of `mpGenTexElem`), sign-extended,
+/// from the typed HUD (its guest bytes when none lives there).
+fn hud_word(c: &mut Cpu, hud: u64, field: u32) -> u64 {
+    let word = read_hud(c, hud as u32, |h| match field {
+        THIS_FONT => h.hud_font,
+        0x494..=0x4f8 => h.gen_tex_elem[((field - 0x494) / 4) as usize],
+        _ => panic!("cOVStateHUD1P has no pointer word at {field:#x}"),
+    });
+    sx(word)
 }
 
 /// `HUD_DrawTextLerp(this, font, layout, 2, 0x11, text, M, scale, t, [0, colour, &R, 0x7f, 0x7f])`:
@@ -441,7 +453,7 @@ pub fn points_icon(c: &mut Cpu, r: &mut HudRender, it: &Item) -> Res<()> {
         draw_text_elem(c, r, &args)
     })?;
     let element = elem(r, 15);
-    let texture = rd(c, r.this, THIS_TEX_POINTS);
+    let texture = hud_word(c, r.this, THIS_TEX_POINTS);
     let position = elem_position_value(c, element as u32);
     let size = elem_size_value(c, element as u32, texture as u32);
     let scale = elem_scale_value(c, element as u32);

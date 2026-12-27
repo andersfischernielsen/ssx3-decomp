@@ -1643,6 +1643,7 @@ mod request_tests {
     // --- MAC. ---
 
     fn mac(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
+        crate::difftest::put_c_str(c, 0x0049_7028, "0123456789abcdef");
         let known: &[u8] = if seed % 4 == 3 { b"$0123456789ab" } else { b"" };
         put_text(c, NET_CONN_MAC_TEXT, known);
         let bytes = [r.next_u32() | 0x8f00_0000, r.next_u32() & 0xffff_0fff];
