@@ -28,8 +28,7 @@ use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4};
 use crate::worldcache::{
-    SlotWord, hull_page, lend_sb, lend_sh, lend_sw, peek_lbu, peek_lh, peek_lhu, peek_lw, slot_get,
-    slot_set,
+    SlotWord, hull_page, lend_sb, lend_sh, peek_lh, peek_lhu, peek_lw, slot_get, slot_set,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -40,6 +39,9 @@ use ssx3_game_base::section_cache::{
 };
 #[cfg(test)]
 use ssx3_game_base::section_cache::{HULL_SLOT_SIZE, HULL_SLOTS};
+use ssx3_game_base::world_tables::{
+    read_memman, reference_address, row_references, section_table, set_table_word, table_word,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -119,7 +121,9 @@ const HULL_PAGE_FLAGS: u64 = 0x2000_0000;
 
 #[cfg(test)]
 const CACHE_SLOT_LISTS: u32 = 0x3f8;
+#[cfg(test)]
 const SECTION_ALLOCATOR: u32 = 0x3c;
+#[cfg(test)]
 const BANK_TYPES: u32 = 0x4;
 #[cfg(test)]
 const LIST_COUNT: u32 = 0x8;
@@ -165,12 +169,14 @@ fn vtable_slot(c: &mut Cpu, vt: u32, off: u32, obj: u32) -> (u64, u32) {
     (sx(obj.wrapping_add(delta)), target)
 }
 
-/// The resource table of a section, or the one of the resources that belong to none.
-fn section_table(c: &mut Cpu, shared: u32, tables: u32, section: u64) -> u32 {
-    if section == GLOBAL_BANK {
-        return shared;
+/// The allocator of `bank` in the memory manager at `memory` (the typed manager's array holds
+/// 64; a bank past it reads the guest word where it would be).
+fn bank_allocator(c: &mut Cpu, memory: u32, bank: u32) -> u32 {
+    if bank < 64 {
+        return read_memman(c, memory, |m| m.allocators[bank as usize]);
     }
-    rd32(c, (section as u32).wrapping_shl(2).wrapping_add(tables))
+    let at = memory.wrapping_add(0x3c).wrapping_add(bank << 2);
+    peek_lw(c, at) as u32
 }
 
 /// Append `{type, key & 0xff, guid}` to the hull page's entry buffer and count it
@@ -677,18 +683,19 @@ pub fn c_world_cache_alloc_resource(
     let cache = cache_full as u32;
     let bank = key_full & 0xff;
     let id = ((key_full as u32) >> 8) as u64;
-    let (shared, tables, memory) = c.read_object::<SectionCache, _>(cache, |s| {
-        (s.shared_table, s.section_tables, s.memory_manager)
-    });
-    let bank_obj = section_table(c, shared, tables, bank);
-    let types = bank_obj.wrapping_add(BANK_TYPES);
-    let type_off = (type_full as u32).wrapping_shl(3);
-    let refs = peek_lw(c, types.wrapping_add(type_off));
+    let memory = c.read_object::<SectionCache, _>(cache, |s| s.memory_manager);
+    let bank_obj = section_table(c, cache, bank as u32);
+    let refs = row_references(c, bank_obj, type_full as u32);
     let id_off = (id as u32).wrapping_shl(2);
-    let ref_addr = id_off.wrapping_add(refs as u32);
-    let refcount = peek_lbu(c, ref_addr);
+    let ref_addr = id_off.wrapping_add(refs);
+    let word = table_word(c, ref_addr);
+    let refcount = (word & 0xff) as u64;
     let referenced = refcount != 0;
-    lend_sb(c, ref_addr, refcount.wrapping_add(1));
+    set_table_word(
+        c,
+        ref_addr,
+        (word & !0xff) | (refcount.wrapping_add(1) & 0xff) as u32,
+    );
     if referenced {
         let slot = slot_full as u32;
         let page = slot_get(c, cache, slot, SlotWord::Page);
@@ -706,12 +713,11 @@ pub fn c_world_cache_alloc_resource(
         _ => 0,
     };
     let alloc = if use_section {
-        let at = (bank as u32).wrapping_shl(2).wrapping_add(memory);
-        let allocator = peek_lw(c, at.wrapping_add(SECTION_ALLOCATOR));
+        let allocator = bank_allocator(c, memory, bank as u32);
         call_full(
             c,
             SECTION_ALLOCATOR_ALLOC,
-            [allocator, size, flags, 0, 0, 0, 0, 0],
+            [allocator as u64, size, flags, 0, 0, 0, 0, 0],
         )?
     } else {
         let name = if ty == 14 {
@@ -724,13 +730,13 @@ pub fn c_world_cache_alloc_resource(
     if alloc != 0 {
         return Ok(alloc);
     }
-    let at = types.wrapping_add(type_off);
-    let refs_now = peek_lw(c, at);
-    let ref_addr = id_off.wrapping_add(refs_now as u32);
-    let n = sx((peek_lbu(c, ref_addr) as u32).wrapping_sub(1));
-    lend_sb(c, ref_addr, n);
-    if (n & 0xff) == 0 {
-        lend_sw(c, ref_addr, 0);
+    let refs_now = row_references(c, bank_obj, type_full as u32);
+    let ref_addr = id_off.wrapping_add(refs_now);
+    let word = table_word(c, ref_addr);
+    let n = (word & 0xff).wrapping_sub(1) & 0xff;
+    set_table_word(c, ref_addr, (word & !0xff) | n);
+    if n == 0 {
+        set_table_word(c, ref_addr, 0);
     }
     Ok(u64::MAX)
 }
@@ -752,9 +758,8 @@ pub fn world_cache_resolve_resource(
     let this = self_full as u32;
     let bank = key_full & 0xff;
     let key_hi = ((key_full as u32) >> 8) as u64;
-    let (shared, tables, loader) =
-        c.read_object::<SectionCache, _>(this, |s| (s.shared_table, s.section_tables, s.resolver));
-    let table = section_table(c, shared, tables, bank);
+    let loader = c.read_object::<SectionCache, _>(this, |s| s.resolver);
+    let table = section_table(c, this, bank as u32);
     let gp = c.g[GP][0] as u32;
     let sentinel = sx(gp.wrapping_add(WC_NO_HANDLE_GP));
     let no_handle = handle_full == sentinel;
@@ -766,15 +771,11 @@ pub fn world_cache_resolve_resource(
     let a3 = if no_handle { 0 } else { handle_full };
     let resolved = call_full(c, target, [this_obj, id_full, key_full, a3, 0, 0, 0, 0])?;
     let handle = if no_handle { handle_full } else { resolved };
-    let id_low = id_full as u32;
-    let id8 = id_low.wrapping_shl(3);
-    let entry_at = table.wrapping_add(id8);
-    let bits_ptr = peek_lw(c, entry_at.wrapping_add(4)) as u32;
+    let bits_ptr = row_references(c, table, id_full as u32);
     let hi_at = (key_hi as u32).wrapping_shl(2).wrapping_add(bits_ptr);
-    let old_byte = peek_lbu(c, hi_at);
+    let old_byte = table_word(c, hi_at) & 0xff;
     let shifted = (((handle as u32 as i32) >> 2) as u32).wrapping_shl(8);
-    let new = (old_byte | shifted as u64) & 0xffff_ffff;
-    lend_sw(c, hi_at, new);
+    set_table_word(c, hi_at, old_byte | shifted);
     Ok(())
 }
 
@@ -792,21 +793,19 @@ pub fn cworld_cache_release_resource(
     let cache = cache_full as u32;
     let slot = handle_full & 0xff;
     let index = (handle_full as u32) >> 8;
-    let (shared, tables, owner) =
-        c.read_object::<SectionCache, _>(cache, |s| (s.shared_table, s.section_tables, s.resolver));
-    let table = section_table(c, shared, tables, slot);
-    let entry = table.wrapping_add((kind_full as u32).wrapping_shl(3));
-    let refs = peek_lw(c, entry.wrapping_add(4));
-    let word_at = index.wrapping_shl(2).wrapping_add(refs as u32);
-    let count = sx((peek_lbu(c, word_at) as u32).wrapping_sub(1));
-    lend_sb(c, word_at, count);
-    let resource = if (count & 0xff) != 0 {
+    let owner = c.read_object::<SectionCache, _>(cache, |s| s.resolver);
+    let table = section_table(c, cache, slot as u32);
+    let refs = row_references(c, table, kind_full as u32);
+    let word_at = index.wrapping_shl(2).wrapping_add(refs);
+    let word = table_word(c, word_at);
+    let count = (word & 0xff).wrapping_sub(1) & 0xff;
+    set_table_word(c, word_at, (word & !0xff) | count);
+    let resource = if count != 0 {
         0u64
     } else {
-        let word = peek_lw(c, word_at);
-        let addr_bits = sx((word as u32) >> 8);
-        lend_sw(c, word_at, word & 0xff);
-        sx((addr_bits as u32).wrapping_shl(2))
+        let word = table_word(c, word_at);
+        set_table_word(c, word_at, word & 0xff);
+        sx(reference_address(word))
     };
     if resource == 0 {
         return Ok(());
