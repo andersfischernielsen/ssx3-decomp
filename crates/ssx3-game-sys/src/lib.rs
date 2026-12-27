@@ -63,6 +63,7 @@ pub mod sndenc;
 pub mod sndstrm;
 pub mod softfp;
 pub mod speech;
+pub mod speech_bank;
 pub mod stdio;
 pub mod string;
 pub mod usbkb;
