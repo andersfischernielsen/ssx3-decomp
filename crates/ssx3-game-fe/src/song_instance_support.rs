@@ -207,7 +207,10 @@ fn stream_level(c: &mut Cpu, song: u64, control: u64) -> FpuF32 {
     let control = if control == 0 {
         None
     } else {
-        Some(FpuF32(c.lw(control as u32) as u32))
+        // `control` is a volume word inside the audio system, kept by address.
+        Some(FpuF32(
+            c.peek_at(&[control as u32], |c| c.lw(control as u32)) as u32,
+        ))
     };
     let path = FpuF32::from_i32(c.lw(field(config, CONFIG_PATH_LEVEL)) as i32);
     let level = base * scale * path;

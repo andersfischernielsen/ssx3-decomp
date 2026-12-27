@@ -6,23 +6,32 @@
 //! MusicPlayer slot is already native; its old a2 preparation is not an input.
 
 use crate::abi;
+use crate::audio_update_support::player_song;
 use crate::call::{Flow, JOB_RA, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, MUSIC_SYS, SPEECH_SYS, read_audio, read_audio_base, with_audio, with_audio_base,
+};
 
 const AUDIO_PLAYER: u32 = 0x118;
+#[cfg(test)]
 const AUDIO_SFX_PAUSED: u32 = 0x5fb0;
+#[cfg(test)]
 const AUDIO_GAME_PAUSED: u32 = 0x5fb4;
+#[cfg(test)]
 const AUDIO_MODE: u32 = 0x608c;
-const AUDIO_NEXT_MODE: u32 = 0x6090;
 const SOUND_MONITOR: u32 = 0x1d8;
+#[cfg(test)]
 const SOUND_PAUSED: u32 = 0x26c;
 const SOUND_MONITOR_VTABLE: u32 = 0xab0;
 const MONITOR_STOP_ALL_SLOT: u32 = 0x10;
+#[cfg(test)]
 const SPEECH_INSTANCES: u32 = 4;
 const PLAYER_ENTRIES: u32 = 4;
+#[cfg(test)]
 const PLAYER_SONG: u32 = 0x408;
 const PLAYER_VTABLE: u32 = 0x5440;
 const PLAYER_EVENT_SLOT: u32 = 0x18;
@@ -63,7 +72,10 @@ fn sound_system(c: &mut Cpu, audio: u64) -> u64 {
 
 pub fn unload_front_end_audio(c: &mut Cpu, audio: u64) -> Flow {
     let player = sx(field(audio, AUDIO_PLAYER));
-    if c.lw(field(audio, AUDIO_MODE)) == 2 || c.lw(field(audio, AUDIO_NEXT_MODE)) == 2 {
+    let (mode, next_mode) = read_audio(c, audio as u32, |a| {
+        (a.radio_mode_id, a.front_end_radio_mode_id)
+    });
+    if mode == 2 || next_mode == 2 {
         legacy_call(c, MUSIC_STOP, &[player])?;
     } else {
         c.f[12] = 1.0f32.to_bits();
@@ -84,23 +96,23 @@ pub fn unload_front_end_audio(c: &mut Cpu, audio: u64) -> Flow {
 }
 
 pub fn pause_game_audio(c: &mut Cpu, audio: u64) -> Flow {
-    if c.lw(field(audio, AUDIO_GAME_PAUSED)) == 0 {
+    if read_audio(c, audio as u32, |a| a.audio_paused) == 0 {
         legacy_call(c, AUDIO_PAUSE_SFX, &[audio])?;
         legacy_call(c, MUSIC_PAUSE, &[sx(field(audio, AUDIO_PLAYER))])?;
-        c.sw(field(audio, AUDIO_GAME_PAUSED), 1);
+        with_audio(c, audio as u32, |a| a.audio_paused = 1);
     }
     Ok(())
 }
 
 pub fn resume_sfx(c: &mut Cpu, audio: u64, trigger_manager_slot: u32) -> Flow {
-    if c.lw(field(audio, AUDIO_SFX_PAUSED)) != 0 {
+    if read_audio(c, audio as u32, |a| a.sfx_paused) != 0 {
         // The player is sampled before clearing the flag, its pointee after.
         let player = c.lw(field(audio, AUDIO_PLAYER));
-        c.sw(field(audio, AUDIO_SFX_PAUSED), 0);
+        with_audio(c, audio as u32, |a| a.sfx_paused = 0);
         let sound = c.lw(player as u32);
         legacy_call(c, MONITOR_RESUME, &[sx(field(sound, SOUND_MONITOR))])?;
         let sound = sound_system(c, audio);
-        c.sw(field(sound, SOUND_PAUSED), 0);
+        with_audio_base(c, sound as u32, BANK_MANAGER, |a| a.monitor_paused = 0);
         let sound = sound_system(c, audio);
         legacy_call(
             c,
@@ -114,7 +126,9 @@ pub fn resume_sfx(c: &mut Cpu, audio: u64, trigger_manager_slot: u32) -> Flow {
 }
 
 pub fn stop_speech_instance(c: &mut Cpu, speech: u64, index: u32) -> Flow {
-    let instances = c.lw(field(speech, SPEECH_INSTANCES));
+    let instances = sx(read_audio_base(c, speech as u32, SPEECH_SYS, |a| {
+        a.speech_instance
+    }));
     let slot = (instances as u32).wrapping_add(index.wrapping_mul(4));
     let instance = c.lw(slot);
     if instance != 0 {
@@ -126,7 +140,7 @@ pub fn stop_speech_instance(c: &mut Cpu, speech: u64, index: u32) -> Flow {
 }
 
 pub fn pause_music(c: &mut Cpu, player: u64) -> Flow {
-    let song = c.lw(field(player, PLAYER_SONG));
+    let song = player_song(c, player);
     if song != 0 {
         legacy_call(c, SONG_PAUSE, &[song])?;
     }
@@ -134,7 +148,7 @@ pub fn pause_music(c: &mut Cpu, player: u64) -> Flow {
 }
 
 pub fn resume_music(c: &mut Cpu, player: u64) -> Flow {
-    let song = c.lw(field(player, PLAYER_SONG));
+    let song = player_song(c, player);
     if song != 0 {
         legacy_call(c, SONG_RESUME, &[song])?;
     }
@@ -142,8 +156,14 @@ pub fn resume_music(c: &mut Cpu, player: u64) -> Flow {
 }
 
 pub fn play_preview(c: &mut Cpu, player: u64, index: u32) -> Flow {
-    let entry = field(player, index.wrapping_mul(4).wrapping_add(PLAYER_ENTRIES));
-    let config = c.lw(entry);
+    let config = if index < 64 {
+        sx(read_audio_base(c, player as u32, MUSIC_SYS, |a| {
+            a.music_song_config[index as usize]
+        }))
+    } else {
+        let entry = field(player, index.wrapping_mul(4).wrapping_add(PLAYER_ENTRIES));
+        c.lw(entry)
+    };
     let event = c.lw(field(config, SONG_PREVIEW_EVENT));
     if (event as i64) >= 0 {
         let table = c.lw(field(player, PLAYER_VTABLE));
@@ -250,6 +270,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    const AUDIO_NEXT_MODE: u32 = 0x6090;
     use super::*;
     use crate::difftest::{self, DATA, fakes};
     use ssx3_ee as ee;

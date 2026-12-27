@@ -9,6 +9,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 use ssx3_game_base::section_cache::set_view_in_use;
 use ssx3_game_base::world::world_cache;
@@ -621,13 +622,13 @@ pub fn game_state_pre_race_load_load_state(c: &mut Cpu, this: u64, stream: u64) 
 }
 
 pub fn ssx_audio_system_stop_loading_screen_loop(c: &mut Cpu, this: u64, fade: FpuF32) -> Flow {
-    let instance = read(c, this, 0x62a8);
+    let instance = read_audio(c, this as u32, |a| sx(a.loading_loop_handle as u32));
     if instance as i64 >= 0 {
         let monitor = read(c, this, 0x118);
         let bank = read(c, monitor, 0);
         c.f[12] = fade.0;
         legacy_call(c, 0x002a_d5f0, &[subobject(bank, 0x1d8), instance, 1])?;
-        c.sw(field(this, 0x62a8), u64::MAX);
+        with_audio(c, this as u32, |a| a.loading_loop_handle = -1);
     }
     Ok(())
 }

@@ -28,8 +28,11 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{MUSIC_SYS, read_audio_base, with_audio_base};
 
+#[cfg(test)]
 const PLAYER_SONG: u32 = 0x408;
+#[cfg(test)]
 const PLAYER_SEQUENCE: u32 = 0x418;
 const SONG_PENDING_LOOP_BANK: u32 = 0x50;
 const SONG_POST_EVENT: u32 = 0x002b_20c8;
@@ -53,6 +56,32 @@ fn field(object: u64, offset: u32) -> u32 {
     (object as u32).wrapping_add(offset)
 }
 
+/// `mSongInstance` of the music player (`cMusicSys`) at `player`, sign-extended.
+pub(crate) fn player_song(c: &mut Cpu, player: u64) -> u64 {
+    read_audio_base(c, player as u32, MUSIC_SYS, |a| sx(a.music_song_instance))
+}
+
+/// `mSongPlaying` of the music player at `player`, sign-extended.
+pub(crate) fn player_sequence(c: &mut Cpu, player: u64) -> u64 {
+    read_audio_base(c, player as u32, MUSIC_SYS, |a| {
+        sx(a.music_song_playing as u32)
+    })
+}
+
+/// Set `mSongInstance` of the music player at `player`.
+pub(crate) fn set_player_song(c: &mut Cpu, player: u64, song: u32) {
+    with_audio_base(c, player as u32, MUSIC_SYS, |a| {
+        a.music_song_instance = song
+    });
+}
+
+/// Set `mSongPlaying` of the music player at `player`.
+pub(crate) fn set_player_sequence(c: &mut Cpu, player: u64, playing: i32) {
+    with_audio_base(c, player as u32, MUSIC_SYS, |a| {
+        a.music_song_playing = playing
+    });
+}
+
 fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
     assert!(arguments.len() <= 8);
     // Only explicit call-site arguments change. Opaque forwarding lanes stay
@@ -65,8 +94,8 @@ fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwou
 }
 
 pub fn post_event(c: &mut Cpu, player: u64, event: u64) -> Flow {
-    if c.lw(field(player, PLAYER_SEQUENCE)) != 0 {
-        let song = c.lw(field(player, PLAYER_SONG));
+    if player_sequence(c, player) != 0 {
+        let song = player_song(c, player);
         if song != 0 {
             legacy_call(c, SONG_POST_EVENT, &[song, event, 0])?;
         }
@@ -75,11 +104,11 @@ pub fn post_event(c: &mut Cpu, player: u64, event: u64) -> Flow {
 }
 
 pub fn update_music(c: &mut Cpu, player: u64) -> Flow {
-    let song = c.lw(field(player, PLAYER_SONG));
+    let song = player_song(c, player);
     if song != 0 {
         legacy_call(c, SONG_UPDATE, &[song, 0])?;
         // Updating the song can replace or clear the player's current song.
-        let current_song = c.lw(field(player, PLAYER_SONG));
+        let current_song = player_song(c, player);
         if c.lw(field(current_song, SONG_PENDING_LOOP_BANK)) != 0 {
             legacy_call(c, ATTACH_LOOP_BANK, &[player])?;
         }

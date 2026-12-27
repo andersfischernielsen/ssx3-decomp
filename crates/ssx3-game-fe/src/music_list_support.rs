@@ -6,6 +6,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{MUSIC_SYS, read_audio, read_audio_base, with_audio};
 use ssx3_game_base::ui::{TextureElement, read_texture_element};
 
 const SONG_ORDER: u32 = 0x4c;
@@ -46,13 +47,21 @@ const DISABLE_KEY: u64 = 0x0046_0738;
 const ENABLE_KEY: u64 = 0x0046_0748;
 const BUY_KEY: u64 = 0x0046_0758;
 const AUDIO_PLAYER: u32 = 0x118;
+#[cfg(test)]
 const AUDIO_DEFAULT_PLAYLIST: u32 = 0x518;
+#[cfg(test)]
 const AUDIO_MUSIC_ACTIVE: u32 = 0x530;
+#[cfg(test)]
 const AUDIO_MUSIC_MODE: u32 = 0x608c;
+#[cfg(test)]
 const AUDIO_REQUEST_PLAYLIST: u32 = 0x6098;
+#[cfg(test)]
 const AUDIO_FADE_STATE: u32 = 0x5fd0;
+#[cfg(test)]
 const AUDIO_FADE_TIME: u32 = 0x5fd4;
+#[cfg(test)]
 const AUDIO_CHANNEL_ENABLED: u32 = 0x62b8;
+#[cfg(test)]
 const PLAYER_SONG_COUNT: u32 = 0x3ec;
 const CONFIG: u32 = 0x0053_5610;
 const CONFIG_LAST_BLOCK: u32 = 0x260;
@@ -269,29 +278,44 @@ fn play_music(c: &mut Cpu, this: u64) -> Flow {
     Ok(())
 }
 
+/// `radio_mode_id` (the music mode), sign-extended.
+fn music_mode(c: &mut Cpu, audio: u64) -> u64 {
+    read_audio(c, audio as u32, |a| sx(a.radio_mode_id as u32))
+}
+
+/// `mNumFESongs` of the music player at `player`, sign-extended.
+fn music_num_fe_songs(c: &mut Cpu, player: u64) -> u64 {
+    read_audio_base(c, player as u32, MUSIC_SYS, |a| {
+        sx(a.music_num_fe_songs as u32)
+    })
+}
+
 pub fn set_music_mode(c: &mut Cpu, this: u64, mode: u64) -> Flow {
-    if c.lw(field(this, AUDIO_MUSIC_MODE)) == mode {
+    if music_mode(c, this) == mode {
         return Ok(());
     }
-    c.sw(field(this, AUDIO_MUSIC_MODE), mode);
+    with_audio(c, this as u32, |a| a.radio_mode_id = mode as i32);
     let player = sx(field(this, AUDIO_PLAYER));
     match mode {
         0 | 1 | 3 => {
             let request = mode != 0;
-            let playlist_offset = if request {
-                AUDIO_REQUEST_PLAYLIST
-            } else {
-                AUDIO_DEFAULT_PLAYLIST
-            };
-            let playlist = c.ld(field(this, playlist_offset));
+            let playlist = read_audio(c, this as u32, |a| {
+                if request {
+                    a.radio_play_list
+                } else {
+                    a.music_default_active_map
+                }
+            });
             call(c, SET_PLAYLIST, &[player, playlist])?;
             let be = call(c, BE_GET, &[])?;
             call(c, BE_INTERFACE, &[be, 4])?;
             config_channel_call(c, this, request)?;
-            if request && c.ld(field(this, AUDIO_REQUEST_PLAYLIST)) == 0 {
+            if request && read_audio(c, this as u32, |a| a.radio_play_list) == 0 {
                 return Ok(());
             }
-            if call(c, IS_IN_GAME, &[])? == 0 || c.lw(field(this, AUDIO_MUSIC_ACTIVE)) == 0 {
+            if call(c, IS_IN_GAME, &[])? == 0
+                || read_audio(c, this as u32, |a| a.music_song_playing) == 0
+            {
                 return Ok(());
             }
             let tag = call(c, SONG_TAG, &[player])?;
@@ -318,8 +342,10 @@ pub fn set_music_mode(c: &mut Cpu, this: u64, mode: u64) -> Flow {
                 return Ok(());
             }
             play_music(c, this)?;
-            c.sw(field(this, AUDIO_FADE_STATE), 0);
-            c.sw(field(this, AUDIO_FADE_TIME), 0);
+            with_audio(c, this as u32, |a| {
+                a.cur_big_challenge_type = 0;
+                a.in_big_challenge = 0;
+            });
         }
         _ => {}
     }
@@ -358,14 +384,14 @@ pub fn reset_scroll(c: &mut Cpu, this: u64, visible_items: u64) -> Flow {
 
 pub fn set_music_channel_enabled(c: &mut Cpu, this: u64, enabled: u64) -> Flow {
     let active = if enabled != 0 {
-        let mode = c.lw(field(this, AUDIO_MUSIC_MODE));
+        let mode = music_mode(c, this);
         mode != 2 && mode != 3
     } else {
         false
     };
     let volume = if active { channel_volume(c, this)? } else { 0 };
     set_channel_volume(c, this, volume)?;
-    c.sw(field(this, AUDIO_CHANNEL_ENABLED), u64::from(active));
+    with_audio(c, this as u32, |a| a.dj_speech = i32::from(active));
     Ok(())
 }
 
@@ -383,7 +409,7 @@ fn set_channel_volume(c: &mut Cpu, this: u64, bits: u32) -> Flow {
 pub fn set_playlist_mask(c: &mut Cpu, player: u64, mask: u64) -> Flow {
     call(c, CLEAR_PLAYLIST, &[player, mask])?;
     let mut index = 0u32;
-    while (index as i32 as i64) < c.lw(field(player, PLAYER_SONG_COUNT)) as i64 {
+    while (index as i32 as i64) < music_num_fe_songs(c, player) as i64 {
         if mask >> (index & 63) & 1 != 0 {
             call(c, ENABLE_SONG, &[player, sx(index)])?;
         }

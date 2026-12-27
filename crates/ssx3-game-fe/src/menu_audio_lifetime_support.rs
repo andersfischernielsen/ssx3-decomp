@@ -11,23 +11,29 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MONITOR, STREAM_SYS, read_audio_base, with_audio_base};
 
 const BANK_LOADED: u32 = 0;
 const BANK_HANDLE: u32 = 4;
 const BANK_ALLOCATION: u32 = 8;
 const BANK_DATA: u32 = 0x10;
 const BANK_DATA_SIZE: u32 = 0x14;
+#[cfg(test)]
 const STREAMS_ENTRIES: u32 = 8;
 const INSTANCE_KIND: u32 = 0;
 const INSTANCE_HANDLE: u32 = 4;
+#[cfg(test)]
 const MONITOR_PAUSED: u32 = 0x8e8;
+#[cfg(test)]
 const MONITOR_INSTANCES: u32 = 0x8ec;
 const INSTANCE_COUNT: u32 = 64;
 const INSTANCE_SIZE: u32 = 0xc0;
 const MONITOR_TIMERS: u32 = 0x98;
 const TIMER_COUNT: u32 = 48;
 const TIMER_SIZE: u32 = 0x2c;
+#[cfg(test)]
 const TIMER_CALLBACK_TAG: u32 = 0xe;
+#[cfg(test)]
 const TIMER_CALLBACK_VALUE: u32 = 0x10;
 const SONG_CONFIG: u32 = 0;
 const SONG_BUFFER_ONE: u32 = 0x24;
@@ -85,7 +91,9 @@ pub fn unload_bank(c: &mut Cpu, bank: u64) -> Flow {
 }
 
 pub fn stop_stream(c: &mut Cpu, streams: u64, index: u32) -> Flow {
-    let entries = c.lw(field(streams, STREAMS_ENTRIES));
+    let entries = sx(read_audio_base(c, streams as u32, STREAM_SYS, |a| {
+        a.stream_instance
+    }));
     let slot = (entries as u32).wrapping_add(index.wrapping_mul(4));
     let stream = c.lw(slot);
     if stream != 0 {
@@ -113,9 +121,13 @@ pub fn resume_instance(c: &mut Cpu, instance: u64) -> Flow {
 }
 
 pub fn pause_all(c: &mut Cpu, monitor: u64) -> Flow {
-    c.sw(field(monitor, MONITOR_PAUSED), 1);
+    with_audio_base(c, monitor as u32, BANK_MONITOR, |a| {
+        a.bank_monitor_paused = 1
+    });
     for index in 0..INSTANCE_COUNT {
-        let instances = c.lw(field(monitor, MONITOR_INSTANCES));
+        let instances = sx(read_audio_base(c, monitor as u32, BANK_MONITOR, |a| {
+            a.bank_monitor_instance
+        }));
         let instance = (instances as u32).wrapping_add(index * INSTANCE_SIZE);
         legacy_call(c, INSTANCE_PAUSE, &[sx(instance)])?;
     }
@@ -125,7 +137,8 @@ pub fn pause_all(c: &mut Cpu, monitor: u64) -> Flow {
 pub fn kill_all_timers(c: &mut Cpu, monitor: u64) -> Flow {
     let first = field(monitor, MONITOR_TIMERS);
     for index in 0..TIMER_COUNT {
-        gcall(c, TIMER_KILL, [first.wrapping_add(index * TIMER_SIZE)])?;
+        let timer = first.wrapping_add(index * TIMER_SIZE);
+        c.lend_at(&[timer], |c| gcall(c, TIMER_KILL, [timer]))?;
     }
     Ok(())
 }
@@ -136,17 +149,20 @@ pub fn kill_timers_by_callback(c: &mut Cpu, monitor: u64, callback: u64) -> Flow
     let value = (callback >> 32) as u32;
     for index in 0..TIMER_COUNT {
         let timer = first.wrapping_add(index * TIMER_SIZE);
-        if c.lh(timer.wrapping_add(TIMER_CALLBACK_TAG)) as i16 != tag {
+        let (timer_tag, timer_value) = read_audio_base(c, monitor as u32, BANK_MONITOR, |a| {
+            let cb = &a.monitor_instance[index as usize].callback;
+            (cb.index, cb.pfn)
+        });
+        if timer_tag != tag {
             continue;
         }
-        let matches =
-            if tag != -1 && c.lh(timer.wrapping_add(TIMER_CALLBACK_VALUE)) as i16 == value as i16 {
-                true
-            } else {
-                c.lw(timer.wrapping_add(TIMER_CALLBACK_VALUE)) as u32 == value
-            };
+        let matches = if tag != -1 && timer_value as u16 as i16 == value as i16 {
+            true
+        } else {
+            timer_value == value
+        };
         if matches {
-            gcall(c, TIMER_KILL, [timer])?;
+            c.lend_at(&[timer], |c| gcall(c, TIMER_KILL, [timer]))?;
         }
     }
     Ok(())

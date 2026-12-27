@@ -16,14 +16,14 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{MUSIC_SYS, read_audio, read_audio_base, with_audio, with_audio_base};
 
+#[cfg(test)]
 const PLAYER_SEQUENCE: u32 = 0x418;
+#[cfg(test)]
 const PLAYER_EVENT: u32 = 0x41c;
 const PLAYER_VTABLE: u32 = 0x5440;
 const POST_EVENT_SLOT: u32 = 0x18;
-const PLAYLIST_COUNT: u32 = 0x3e8;
-const PLAYLIST_MASK: u32 = 0x3f8;
-const PLAYLIST_PENDING: u32 = 0x920;
 const AUDIO_PLAYER: u32 = 0x118;
 const CHANNEL_VOLUMES: u32 = 0x62bc;
 const CHANNEL_BASE_GAIN: u32 = 4;
@@ -31,6 +31,7 @@ const CHANNEL_MIX_GAIN: u32 = 8;
 const CHANNEL_FINAL_GAIN: u32 = 12;
 const CHANNEL_MIX_MULTIPLIERS: u32 = 0x6394;
 const CHANNEL_FINAL_MULTIPLIERS: u32 = 0x63e4;
+#[cfg(test)]
 const BANK_GAINS: u32 = 0x636c;
 const VOLUME_CONFIG_GP: u32 = 0x414;
 const BANK_SCALE_CONFIG: u32 = 0x28;
@@ -52,7 +53,10 @@ fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<(), Unwoun
 }
 
 pub fn set_event_state(c: &mut Cpu, player: u64, event: u64) -> Result<bool, Unwound> {
-    if c.lw(field(player, PLAYER_SEQUENCE)) == 0 || event == c.lw(field(player, PLAYER_EVENT)) {
+    let (playing, current) = read_audio_base(c, player as u32, MUSIC_SYS, |a| {
+        (sx(a.music_song_playing as u32), sx(a.music_state as u32))
+    });
+    if playing == 0 || event == current {
         return Ok(false);
     }
     let table = c.lw(field(player, PLAYER_VTABLE));
@@ -61,20 +65,98 @@ pub fn set_event_state(c: &mut Cpu, player: u64, event: u64) -> Result<bool, Unw
     legacy_call(c, target, &[sx((player as u32).wrapping_add(delta)), event])?;
     // The callback can change the event, sequence and vtable. Only the event
     // word is committed afterward, on the original player.
-    c.sw(field(player, PLAYER_EVENT), event);
+    with_audio_base(c, player as u32, MUSIC_SYS, |a| {
+        a.music_state = event as i32
+    });
     Ok(true)
 }
 
 pub fn clear_playlist(c: &mut Cpu, player: u64) {
-    c.sd(field(player, PLAYLIST_MASK), 0);
-    c.sw(field(player, PLAYLIST_COUNT), 0);
-    for index in (0..5).rev() {
-        c.sw(field(player, PLAYLIST_PENDING + index * 4), 0);
-    }
+    with_audio_base(c, player as u32, MUSIC_SYS, |a| {
+        a.music_active_map = 0;
+        a.music_num_active_songs = 0;
+        for count in a.music_category_count.iter_mut().rev() {
+            *count = 0;
+        }
+    });
 }
 
 fn read_float(c: &mut Cpu, address: u32) -> FpuF32 {
     FpuF32(c.lw(address) as u32)
+}
+
+/// A word of the channel's volume record: 0 `setVolume`, 4 `curVolume`, 8 `duckedVolume`, 12
+/// `appliedVolume`. A channel past `eVolumeControl`'s eleven reaches the bytes that follow the
+/// array, so those stay raw.
+fn get_record(c: &mut Cpu, audio: u64, channel: u32, word: u32) -> u32 {
+    if channel < 11 {
+        read_audio(c, audio as u32, |a| {
+            let v = &a.sound_volume[channel as usize];
+            match word {
+                0 => v.set_volume,
+                4 => v.cur_volume,
+                8 => v.ducked_volume,
+                _ => v.applied_volume,
+            }
+            .to_bits()
+        })
+    } else {
+        let at = field(
+            audio,
+            CHANNEL_VOLUMES.wrapping_add(channel.wrapping_mul(16)),
+        );
+        c.lw(at.wrapping_add(word)) as u32
+    }
+}
+
+/// [`get_record`]'s store.
+fn set_record(c: &mut Cpu, audio: u64, channel: u32, word: u32, bits: u32) {
+    if channel < 11 {
+        let value = f32::from_bits(bits);
+        with_audio(c, audio as u32, |a| {
+            let v = &mut a.sound_volume[channel as usize];
+            match word {
+                0 => v.set_volume = value,
+                4 => v.cur_volume = value,
+                8 => v.ducked_volume = value,
+                _ => v.applied_volume = value,
+            }
+        });
+    } else {
+        let at = field(
+            audio,
+            CHANNEL_VOLUMES.wrapping_add(channel.wrapping_mul(16)),
+        );
+        c.sw(at.wrapping_add(word), u64::from(bits));
+    }
+}
+
+/// The channel's duck level (`mix` false: `mDuckLevel`) or mix level (`mMixLevel`).
+fn get_multiplier(c: &mut Cpu, audio: u64, channel: u32, mix: bool) -> u32 {
+    if channel < 11 {
+        read_audio(c, audio as u32, |a| {
+            if mix {
+                a.mix_level[channel as usize]
+            } else {
+                a.duck_level[channel as usize]
+            }
+            .to_bits()
+        })
+    } else {
+        let base = if mix {
+            CHANNEL_FINAL_MULTIPLIERS
+        } else {
+            CHANNEL_MIX_MULTIPLIERS
+        };
+        c.lw(field(audio, base.wrapping_add(channel.wrapping_mul(4)))) as u32
+    }
+}
+
+/// `mCharacterVolume[slot]` (the ten bank gains).
+fn set_bank_gain(c: &mut Cpu, audio: u64, slot: u32, bits: u32) {
+    with_audio(c, audio as u32, |a| {
+        a.character_volume[slot as usize] = f32::from_bits(bits);
+    });
 }
 
 pub fn set_channel_volume(
@@ -86,23 +168,20 @@ pub fn set_channel_volume(
 ) -> Flow {
     let volume = volume.min(FpuF32::ONE).max(FpuF32::ZERO);
     c.f[12] = volume.0;
-    let record = field(
-        audio,
-        CHANNEL_VOLUMES.wrapping_add((channel as u32).wrapping_mul(16)),
-    );
+    let index = channel as u32;
     if channel < 11 {
         if channel == 0 {
-            c.sw(record.wrapping_add(CHANNEL_BASE_GAIN), u64::from(volume.0));
-            c.sw(record, u64::from(volume.0));
+            set_record(c, audio, index, CHANNEL_BASE_GAIN, volume.0);
+            set_record(c, audio, index, 0, volume.0);
         } else {
             let scale_offsets = [0, 4, 12, 16, 8, 0, 20, 24, 28, 32, 36];
             let scale = read_float(
                 c,
                 volume_config.wrapping_add(scale_offsets[channel as usize]),
             );
-            c.sw(record, u64::from(volume.0));
+            set_record(c, audio, index, 0, volume.0);
             let scaled = volume * scale;
-            c.sw(record.wrapping_add(CHANNEL_BASE_GAIN), u64::from(scaled.0));
+            set_record(c, audio, index, CHANNEL_BASE_GAIN, scaled.0);
             if channel == 1 {
                 legacy_call(c, MUSIC_UPDATE, &[sx(field(audio, AUDIO_PLAYER))])?;
             }
@@ -111,29 +190,13 @@ pub fn set_channel_volume(
 
     // The first music callback can change all three source words. The
     // intermediate store can itself alias the final multiplier (channel 24).
-    let base_gain = read_float(c, record.wrapping_add(CHANNEL_BASE_GAIN));
-    let multiplier_offset = (channel as u32).wrapping_mul(4);
-    let mix_multiplier = read_float(
-        c,
-        field(
-            audio,
-            CHANNEL_MIX_MULTIPLIERS.wrapping_add(multiplier_offset),
-        ),
-    );
+    let base_gain = FpuF32(get_record(c, audio, index, CHANNEL_BASE_GAIN));
+    let mix_multiplier = FpuF32(get_multiplier(c, audio, index, false));
     let mix_gain = base_gain * mix_multiplier;
-    c.sw(record.wrapping_add(CHANNEL_MIX_GAIN), u64::from(mix_gain.0));
-    let final_multiplier = read_float(
-        c,
-        field(
-            audio,
-            CHANNEL_FINAL_MULTIPLIERS.wrapping_add(multiplier_offset),
-        ),
-    );
+    set_record(c, audio, index, CHANNEL_MIX_GAIN, mix_gain.0);
+    let final_multiplier = FpuF32(get_multiplier(c, audio, index, true));
     let final_gain = mix_gain * final_multiplier;
-    c.sw(
-        record.wrapping_add(CHANNEL_FINAL_GAIN),
-        u64::from(final_gain.0),
-    );
+    set_record(c, audio, index, CHANNEL_FINAL_GAIN, final_gain.0);
 
     if channel == 1 {
         legacy_call(c, MUSIC_UPDATE, &[sx(field(audio, AUDIO_PLAYER))])?;
@@ -152,16 +215,16 @@ pub fn set_channel_volume(
         let third_scale = read_float(c, scales.wrapping_add(8));
         let fourth_scale = read_float(c, scales.wrapping_add(12));
         let fifth_scale = read_float(c, scales.wrapping_add(16));
-        c.sw(field(audio, BANK_GAINS), u64::from(first.0));
+        set_bank_gain(c, audio, 0, first.0);
         let sixth_scale = read_float(c, scales.wrapping_add(20));
-        let live_gain = read_float(c, record.wrapping_add(CHANNEL_FINAL_GAIN));
+        let live_gain = FpuF32(get_record(c, audio, index, CHANNEL_FINAL_GAIN));
         let seventh_scale = read_float(c, scales.wrapping_add(24));
         let second = live_gain * second_scale;
         let eighth_scale = read_float(c, scales.wrapping_add(28));
         let ninth_scale = read_float(c, scales.wrapping_add(32));
         let tenth_scale = read_float(c, scales.wrapping_add(36));
-        c.sw(field(audio, BANK_GAINS + 4), u64::from(second.0));
-        for (index, scale) in [
+        set_bank_gain(c, audio, 1, second.0);
+        for (slot, scale) in [
             third_scale,
             fourth_scale,
             fifth_scale,
@@ -174,12 +237,9 @@ pub fn set_channel_volume(
         .into_iter()
         .enumerate()
         {
-            let live_gain = read_float(c, record.wrapping_add(CHANNEL_FINAL_GAIN));
+            let live_gain = FpuF32(get_record(c, audio, index, CHANNEL_FINAL_GAIN));
             let gain = live_gain * scale;
-            c.sw(
-                field(audio, BANK_GAINS + (index as u32 + 2) * 4),
-                u64::from(gain.0),
-            );
+            set_bank_gain(c, audio, slot as u32 + 2, gain.0);
         }
     }
     Ok(())

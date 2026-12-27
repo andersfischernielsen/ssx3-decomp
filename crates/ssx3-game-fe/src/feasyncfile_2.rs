@@ -13,6 +13,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_ps2_sound_manager, with_ps2_sound_manager};
 use ssx3_game_bx::bxstring::{
     bx_string_copy_before_write_value, bx_string_ctor_copy_value, bx_string_ctor_cstr_value,
     bx_string_dtor_value,
@@ -3473,16 +3474,6 @@ const SND_INIT: u32 = 0x003b_5158;
 const SND_START_TIMER_SERVICE: u32 = 0x003b_5478;
 const SND_LOCK: u32 = 0x003b_58a0;
 const SND_UNLOCK: u32 = 0x003b_58d8;
-/// `PS2SoundManager` fields: the voice buffer, the 32 voice slots (`0x18` bytes each from `+0xc`:
-/// index, two handles, two counters, the free-list link), the free-list head and the SPU's largest
-/// free block.
-const SM_BUFFER: u32 = 0x4;
-const SM_VOICES: u32 = 0xc;
-const SM_VOICE_SIZE: u32 = 0x18;
-const SM_SPU_FREE: u32 = 0x30c;
-const SM_FREE_HEAD: u32 = 0x310;
-const SM_LAST_VOICE: u32 = 0x318;
-const SM_FIELD_31C: u32 = 0x31c;
 const SM_VOICE_COUNT: u32 = 32;
 /// The vtable slot (`+0x10`) the sound system's own initialiser sits in.
 const SM_SLOT_INIT: u32 = 0x10;
@@ -3498,11 +3489,11 @@ pub fn ps2_sound_manager_init(c: &mut Cpu, this: u64, arg: u64) -> Flow {
         OPERATOR_NEW_NAMED,
         &[u64::from(SND_BUFFER_SIZE), u64::from(SND_BUFFER_TAG), 0, 0],
     )?;
-    c.sw(field(this, SM_BUFFER), buffer);
+    with_ps2_sound_manager(c, this as u32, |m| m.sound_heap = buffer as u32);
     call(c, SND_START_TIMER_SERVICE, &[])?;
     let (adjusted, target) = virtual_target(c, this, 0, SM_SLOT_INIT);
     call(c, target, &[adjusted, arg])?;
-    let buffer = c.lw(field(this, SM_BUFFER));
+    let buffer = read_ps2_sound_manager(c, this as u32, |m| sx(m.sound_heap));
     call(
         c,
         SND_INIT,
@@ -3512,22 +3503,25 @@ pub fn ps2_sound_manager_init(c: &mut Cpu, this: u64, arg: u64) -> Flow {
             u64::from(SND_INIT_FLAGS),
         ],
     )?;
-    c.sw(field(this, SM_LAST_VOICE), u64::MAX);
-    c.sw(field(this, SM_FREE_HEAD), u64::from(SM_VOICE_COUNT - 1));
-    for index in (0..SM_VOICE_COUNT).rev() {
-        let voice = field(this, SM_VOICES + SM_VOICE_SIZE * index);
-        c.sw(voice, u64::from(index));
-        c.sw(voice + 4, u64::MAX);
-        c.sw(voice + 8, u64::MAX);
-        c.sw(voice + 0xc, 0);
-        c.sw(voice + 0x10, 0);
-        c.sw(voice + 0x14, u64::from(index.wrapping_sub(1)));
-    }
-    c.sw(field(this, SM_FIELD_31C), 0);
+    with_ps2_sound_manager(c, this as u32, |m| {
+        m.free_node_head = -1;
+        m.unused_node_head = (SM_VOICE_COUNT - 1) as i32;
+        for (index, node) in m.nodes.iter_mut().enumerate().rev() {
+            node.index = index as i32;
+            node.low_addr = -1;
+            node.high_addr = -1;
+            node.size = 0;
+            node.state = 0;
+            node.next = (index as i32).wrapping_sub(1);
+        }
+        m.mem_load_limited = 0;
+    });
     call(c, SND_LOCK, &[])?;
     let (largest, result) = ssx3_game_sys::snd_chan::spu_mem_get_free_value(c, 0)?;
     call(c, SND_UNLOCK, &[])?;
-    c.sw(field(this, SM_SPU_FREE), sx(largest.wrapping_add(result)));
+    with_ps2_sound_manager(c, this as u32, |m| {
+        m.main_mem_high_addr = largest.wrapping_add(result) as i32;
+    });
     Ok(())
 }
 
