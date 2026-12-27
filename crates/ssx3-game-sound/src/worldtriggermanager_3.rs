@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
+use ssx3_game_base::audio::read_audio;
 use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -49,7 +50,9 @@ const WORLD_TRIGGER_MANAGER_ADD_TRIGGER: u32 = 0x002b_5c68;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
-/// `SSXAudioSystem`: the "audio paused" word in the app returned by `GetApp`.
+/// `SSXAudioSystem::mSFXPaused` (typed, through the audio system the app is): the old offset,
+/// for the fixtures that write it as a guest word.
+#[cfg(test)]
 const APP_PAUSED: u32 = 0x5fb0;
 const EMPTY_TRIGGER_NAME: u32 = 0x004a_35a8;
 
@@ -630,7 +633,7 @@ fn refresh_query(c: &mut Cpu, list: u32, pos: [u32; 4], base: u32) -> R<()> {
 /// touched flag.
 pub fn world_trigger_manager_update(c: &mut Cpu, self_: u32) -> R<()> {
     let app = gcall(c, SSX_AUDIO_SYSTEM_GET_APP, [])?;
-    let paused = rd32(c, app.wrapping_add(APP_PAUSED)) != 0;
+    let paused = read_audio(c, app, |a| a.sfx_paused) != 0;
     if paused {
         return Ok(());
     }
