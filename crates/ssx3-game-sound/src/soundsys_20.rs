@@ -3,11 +3,15 @@
 //! rider-collision speech dispatcher, the rail-glide surface-loop program, the trick-points
 //! tick and the INI whitespace skipper.
 //!
-//! The audio system, riders, speech system, bank monitor push queue, parser cursor and the
-//! `.rodata`/`.data` constants stay in guest RAM at their addresses and layout because other
-//! areas and register-level callees still read them; fields are accessed through named offsets
-//! below. Calls to every other function stay `gcall`/`call_words` by address (including the
-//! virtual rider slots and the same-unit parsers) so the call logs match the old bodies.
+//! The audio system is a typed object (`ssx3_game_base::audio::SsxAudio`): its named fields (the
+//! points tick, the glide levels, the bank and patch tables, the play options and the bank
+//! manager's counters, which the push block reaches through the manager pointer by offset:
+//! [`mgr_word`]/[`opts_word`]) are read and written through `read_audio`/`with_audio`; the vptrs,
+//! the virtual-base pointers and the play options' default block stay guest bytes. Riders, the
+//! speech system, the heap tables the push block fills, the parser cursor and the
+//! `.rodata`/`.data` constants stay in guest RAM. Calls to every other function stay
+//! `gcall`/`call_words` by address (including the virtual rider slots and the same-unit
+//! parsers) so the call logs match the old bodies.
 //!
 //! Floats: `SSXAudioSystem_CalcSurfaceLoopGroup2` uses [`FpuF32`] in the twin's operation order
 //! (threshold compare, `1 - (a + b)`, slow scale, `abs`, quarter-way smoothing and the curve
@@ -31,6 +35,9 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, BANK_MONITOR, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+};
 use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
@@ -71,11 +78,15 @@ const INI_PARSER_GET_CHAR: u32 = 0x002a_78e0;
 
 /// `SSXAudioSystem` fields used by the speech collision and trick-points tick.
 const SYS_TRACK: u32 = 0x0;
+#[cfg(test)]
 const SYS_PUSH_BANK: u32 = 0x4;
+#[cfg(test)]
 const SYS_PUSH_SAMPLE: u32 = 0x8;
 const SYS_SOUND_ROOT: u32 = 0x118;
 const SYS_SPEECH: u32 = 0x5560;
+#[cfg(test)]
 const SYS_POINTS_LAST: u32 = 0x5fa8;
+#[cfg(test)]
 const SYS_POINTS_HANDLE: u32 = 0x5fac;
 
 /// `Rider` / `cBeing`: the embedded controller object (`0x6c0`, not a named field) + its vtable
@@ -180,14 +191,223 @@ fn copy_curve(c: &mut Cpu, src: u32, dst: u32) {
 /// A push-queue table store (`table[count] = value`, with a shift and optional extra offset),
 /// re-reading the count and table base each time as the old inlined block does.
 fn push_table(c: &mut Cpu, track: u32, sub: u32, table: u32, shift: u32, extra: u32, value: u32) {
-    let idx = rd32(c, track.wrapping_add(MON_PUSH_COUNT));
-    let base = rd32(c, sub.wrapping_add(table));
+    let idx = mgr_word(c, track, MON_PUSH_COUNT);
+    let base = opts_word(c, sub, table);
     wr32(
         c,
         base.wrapping_add(idx.wrapping_shl(shift))
             .wrapping_add(extra),
         value,
     );
+}
+
+// --- The play-option and bank-manager words of the audio system. ------------------------------
+
+/// A named word of the audio system that code reaches through a pointer to its bank manager (the
+/// shared virtual base `cBankManager` at [`BANK_MANAGER`]): the play options' (`cSndPlayOpts`)
+/// words, the monitor's counters and the bank table. The pushed-sound code addresses them as
+/// `manager + off` or `options + off` with a runtime slot index, so they are picked by offset.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum MgrWord {
+    Inst,
+    Current,
+    Position(usize),
+    PosStatic,
+    BaseVol,
+    VolControl,
+    /// The `__delta` and `__index` halves of `opts_callback[i]`.
+    CallbackHead(usize),
+    /// The `__pfn` word of `opts_callback[i]`.
+    CallbackPfn(usize),
+    Ptr,
+    Viewport,
+    Vanish,
+    Radius,
+    Delay,
+    ExternalVol,
+    MapToMaxVol,
+    CloseOnEnd,
+    TwoPlayerPan,
+    TwoPlayerSide,
+    Counter,
+    LastCounter,
+    MaxBanks,
+    Bank,
+}
+
+impl MgrWord {
+    /// The word at `at`, an offset of the audio allocation, if a field of it is named there.
+    pub(crate) fn at(at: u32) -> Option<MgrWord> {
+        use MgrWord::*;
+        if at & 3 != 0 {
+            return None;
+        }
+        Some(match at {
+            0x6e8c => Inst,
+            0x6e90 => Current,
+            0x6e94..=0x6ea3 => Position(((at - 0x6e94) / 4) as usize),
+            0x6ea4 => PosStatic,
+            0x6ea8 => BaseVol,
+            0x6eac => VolControl,
+            0x6eb0..=0x6ecf => {
+                let (i, half) = (((at - 0x6eb0) / 8) as usize, (at - 0x6eb0) % 8);
+                if half == 0 {
+                    CallbackHead(i)
+                } else {
+                    CallbackPfn(i)
+                }
+            }
+            0x6ed0 => Ptr,
+            0x6ed4 => Viewport,
+            0x6ed8 => Vanish,
+            0x6edc => Radius,
+            0x6ee0 => Delay,
+            0x6ee4 => ExternalVol,
+            0x6ee8 => MapToMaxVol,
+            0x6eec => CloseOnEnd,
+            0x6ef0 => TwoPlayerPan,
+            0x6ef4 => TwoPlayerSide,
+            0x6ef8 => Counter,
+            0x6efc => LastCounter,
+            0x7760 => MaxBanks,
+            0x7764 => Bank,
+            _ => return None,
+        })
+    }
+
+    fn get(self, a: &SsxAudio) -> u32 {
+        match self {
+            MgrWord::Inst => a.opts_inst as u32,
+            MgrWord::Current => a.opts_current,
+            MgrWord::Position(i) => a.opts_position[i],
+            MgrWord::PosStatic => a.opts_pos_static,
+            MgrWord::BaseVol => a.opts_base_vol,
+            MgrWord::VolControl => a.opts_vol_control,
+            MgrWord::CallbackHead(i) => {
+                let f = &a.opts_callback[i];
+                u32::from(f.delta as u16) | (u32::from(f.index as u16) << 16)
+            }
+            MgrWord::CallbackPfn(i) => a.opts_callback[i].pfn,
+            MgrWord::Ptr => a.opts_ptr,
+            MgrWord::Viewport => a.opts_viewport,
+            MgrWord::Vanish => a.opts_vanish,
+            MgrWord::Radius => a.opts_radius,
+            MgrWord::Delay => a.opts_delay,
+            MgrWord::ExternalVol => a.opts_external_vol,
+            MgrWord::MapToMaxVol => a.opts_map_to_max_vol,
+            MgrWord::CloseOnEnd => a.opts_close_on_end,
+            MgrWord::TwoPlayerPan => a.opts_two_player_pan,
+            MgrWord::TwoPlayerSide => a.opts_two_player_side,
+            MgrWord::Counter => a.monitor_counter as u32,
+            MgrWord::LastCounter => a.monitor_last_counter as u32,
+            MgrWord::MaxBanks => a.bank_manager_max_banks as u32,
+            MgrWord::Bank => a.bank_manager_bank,
+        }
+    }
+
+    fn set(self, a: &mut SsxAudio, v: u32) {
+        match self {
+            MgrWord::Inst => a.opts_inst = v as i32,
+            MgrWord::Current => a.opts_current = v,
+            MgrWord::Position(i) => a.opts_position[i] = v,
+            MgrWord::PosStatic => a.opts_pos_static = v,
+            MgrWord::BaseVol => a.opts_base_vol = v,
+            MgrWord::VolControl => a.opts_vol_control = v,
+            MgrWord::CallbackHead(i) => {
+                a.opts_callback[i].delta = v as u16 as i16;
+                a.opts_callback[i].index = (v >> 16) as u16 as i16;
+            }
+            MgrWord::CallbackPfn(i) => a.opts_callback[i].pfn = v,
+            MgrWord::Ptr => a.opts_ptr = v,
+            MgrWord::Viewport => a.opts_viewport = v,
+            MgrWord::Vanish => a.opts_vanish = v,
+            MgrWord::Radius => a.opts_radius = v,
+            MgrWord::Delay => a.opts_delay = v,
+            MgrWord::ExternalVol => a.opts_external_vol = v,
+            MgrWord::MapToMaxVol => a.opts_map_to_max_vol = v,
+            MgrWord::CloseOnEnd => a.opts_close_on_end = v,
+            MgrWord::TwoPlayerPan => a.opts_two_player_pan = v,
+            MgrWord::TwoPlayerSide => a.opts_two_player_side = v,
+            MgrWord::Counter => a.monitor_counter = v as i32,
+            MgrWord::LastCounter => a.monitor_last_counter = v as i32,
+            MgrWord::MaxBanks => a.bank_manager_max_banks = v as i32,
+            MgrWord::Bank => a.bank_manager_bank = v,
+        }
+    }
+}
+
+/// `*(manager + off)`: the word at `off` of the bank manager `mgr` (a pointer to the shared
+/// virtual base). A named word is read from the typed audio system; any other word (the
+/// templates, the vptrs) is a guest word.
+pub(crate) fn mgr_word(c: &mut Cpu, mgr: u32, off: u32) -> u32 {
+    match MgrWord::at(BANK_MANAGER.wrapping_add(off)) {
+        Some(w) => read_audio_base(c, mgr, BANK_MANAGER, |a| w.get(a)),
+        None => rd32(c, mgr.wrapping_add(off)),
+    }
+}
+
+/// `*(manager + off) = v`: [`mgr_word`]'s store.
+pub(crate) fn set_mgr_word(c: &mut Cpu, mgr: u32, off: u32, v: u32) {
+    match MgrWord::at(BANK_MANAGER.wrapping_add(off)) {
+        Some(w) => with_audio_base(c, mgr, BANK_MANAGER, |a| w.set(a, v)),
+        None => wr32(c, mgr.wrapping_add(off), v),
+    }
+}
+
+/// The play options (`cSndPlayOpts`) sit this far into the bank manager.
+const OPTS_IN_MGR: u32 = BANK_MONITOR - BANK_MANAGER;
+
+/// `*(options + off)`: a word of the play options `opts` (the manager's `+0x1d8`).
+pub(crate) fn opts_word(c: &mut Cpu, opts: u32, off: u32) -> u32 {
+    mgr_word(
+        c,
+        opts.wrapping_sub(OPTS_IN_MGR),
+        OPTS_IN_MGR.wrapping_add(off),
+    )
+}
+
+/// `*(u64*)(manager + off) = v` (unaligned): a pair of the named words, or the guest bytes when
+/// the address is not word-aligned.
+pub(crate) fn set_mgr_dword(c: &mut Cpu, mgr: u32, off: u32, v: u64) {
+    if mgr.wrapping_add(off) & 3 != 0 {
+        Addr(mgr.wrapping_add(off)).write_u64_unaligned(c, v);
+        return;
+    }
+    set_mgr_word(c, mgr, off, v as u32);
+    set_mgr_word(c, mgr, off.wrapping_add(4), (v >> 32) as u32);
+}
+
+/// `mLastGlide[index]` as float bits: the guest word at the same address past the array.
+fn last_glide_bits(c: &mut Cpu, this: u32, index: u32) -> u32 {
+    read_audio(c, this, |a| {
+        a.last_glide.get(index as usize).map(|v| v.to_bits())
+    })
+    .unwrap_or_else(|| {
+        rd32(
+            c,
+            this.wrapping_add(SYS_LEVELS)
+                .wrapping_add(index.wrapping_shl(2)),
+        )
+    })
+}
+
+/// `mLastGlide[index] = bits`: the guest word past the array.
+fn set_last_glide_bits(c: &mut Cpu, this: u32, index: u32, bits: u32) {
+    let stored = with_audio(c, this, |a| match a.last_glide.get_mut(index as usize) {
+        Some(v) => {
+            *v = f32::from_bits(bits);
+            true
+        }
+        None => false,
+    });
+    if !stored {
+        wr32(
+            c,
+            this.wrapping_add(SYS_LEVELS)
+                .wrapping_add(index.wrapping_shl(2)),
+            bits,
+        );
+    }
 }
 
 // --- SSXAudioSystem_SpeechRiderCollision (0x2a0a30). ------------------------------------------
@@ -436,9 +656,7 @@ pub(crate) fn surface_loop_group2(
             ai_target,
             &[sx(ai_this), sx(base), volume_out, pitch_out],
         )? as u32;
-        let levels = this.wrapping_add(SYS_LEVELS);
-        let slot = levels.wrapping_add(index.wrapping_shl(2));
-        let prev = FpuF32(rd32(c, slot));
+        let prev = FpuF32(last_glide_bits(c, this, index));
         let diff = prev - level;
         let abs_diff = diff.abs();
         if threshold.lt(abs_diff) {
@@ -450,7 +668,7 @@ pub(crate) fn surface_loop_group2(
         }
 
         copy_curve(c, RAIL_VOLUME_CURVE, frame);
-        wr32(c, slot, level.0);
+        set_last_glide_bits(c, this, index, level.0);
         copy_curve(c, RAIL_BEND_CURVE, frame.wrapping_add(0x30));
         c.f[12] = level.0;
         call_words(c, AUDIO_EVAL_CURVE5, &[sx(frame)])?;
@@ -487,16 +705,16 @@ pub fn ssx_audio_system_play_trick_points_tick(
     }
     let rem = ((points64 as u32 as i32) % 0x64) as u32;
     let cur = sx(rem);
-    let last = c.lw(this.wrapping_add(SYS_POINTS_LAST));
+    let last = read_audio(c, this, |a| sx(a.points_last_value as u32));
     if (cur as i64) < (last as i64) {
         call_words(c, SND_LOCK, &[])?;
-        let handle = c.lw(this.wrapping_add(SYS_POINTS_HANDLE));
+        let handle = read_audio(c, this, |a| sx(a.points_event_handle as u32));
         let done = call_words(c, SND_IS_HANDLE_DONE, &[handle])?;
         call_words(c, SND_UNLOCK, &[])?;
         if done == 0 {
             let audio = c.lw(this.wrapping_add(SYS_SOUND_ROOT)) as u32;
             let base = c.lw(audio) as u32;
-            let handle2 = c.lw(this.wrapping_add(SYS_POINTS_HANDLE));
+            let handle2 = read_audio(c, this, |a| sx(a.points_event_handle as u32));
             c.f[12] = 0;
             call_words(
                 c,
@@ -506,10 +724,10 @@ pub fn ssx_audio_system_play_trick_points_tick(
         }
         let track = c.lw(this.wrapping_add(SYS_TRACK)) as u32;
         let sub = track.wrapping_add(MON_QUEUE);
-        let inst = rd32(c, track.wrapping_add(MON_PUSH_COUNT)).wrapping_add(1);
-        wr32(c, track.wrapping_add(MON_PUSH_COUNT), inst);
-        let idx = rd32(c, track.wrapping_add(MON_PUSH_COUNT));
-        let records = rd32(c, sub.wrapping_add(MON_RECORDS));
+        let inst = mgr_word(c, track, MON_PUSH_COUNT).wrapping_add(1);
+        set_mgr_word(c, track, MON_PUSH_COUNT, inst);
+        let idx = mgr_word(c, track, MON_PUSH_COUNT);
+        let records = opts_word(c, sub, MON_RECORDS);
         let slot = records.wrapping_add(idx.wrapping_mul(MON_RECORD_SIZE));
         let src = track.wrapping_add(MON_TEMPLATE);
         let w0 = Addr(src).read_u64_unaligned(c);
@@ -518,27 +736,27 @@ pub fn ssx_audio_system_play_trick_points_tick(
         Addr(slot).write_u64_unaligned(c, w0);
         Addr(slot.wrapping_add(8)).write_u64_unaligned(c, w1);
         Addr(slot.wrapping_add(16)).write_u64_unaligned(c, w2);
-        let idx = rd32(c, track.wrapping_add(MON_PUSH_COUNT));
-        wr32(
+        let idx = mgr_word(c, track, MON_PUSH_COUNT);
+        set_mgr_word(
             c,
-            track
-                .wrapping_add(idx.wrapping_shl(2))
-                .wrapping_add(MON_PUSH_COUNT + 8),
+            track,
+            idx.wrapping_shl(2).wrapping_add(MON_PUSH_COUNT + 8),
             0,
         );
         push_table(c, track, sub, MON_TABLE34, 2, 0, 0);
-        let idx = rd32(c, track.wrapping_add(MON_PUSH_COUNT));
-        let records = rd32(c, sub.wrapping_add(MON_RECORDS));
+        let idx = mgr_word(c, track, MON_PUSH_COUNT);
+        let records = opts_word(c, sub, MON_RECORDS);
         let rec = records.wrapping_add(idx.wrapping_mul(MON_RECORD_SIZE));
         let vol = c.lb(rec) as u32;
-        let base_vol = rd32(c, sub.wrapping_add(MON_TABLE38));
+        let base_vol = opts_word(c, sub, MON_TABLE38);
         wr32(c, base_vol.wrapping_add(idx.wrapping_shl(2)), vol);
         push_table(c, track, sub, MON_TABLE3C, 2, 0, 0);
-        let idx = rd32(c, track.wrapping_add(MON_PUSH_COUNT));
+        let idx = mgr_word(c, track, MON_PUSH_COUNT);
         let dest = sub
             .wrapping_add(idx.wrapping_shl(3))
             .wrapping_add(MON_SLOTS);
-        call_words(c, MEMSET, &[sx(dest), 0, 8])?;
+        // The slot is a callback of the play options (a named field): lent to the memset.
+        c.lend_at(&[dest], |c| call_words(c, MEMSET, &[sx(dest), 0, 8]))?;
         push_table(c, track, sub, MON_TABLE60, 2, 0, 0);
         push_table(c, track, sub, MON_TABLE64, 2, 0, 0);
         push_table(c, track, sub, MON_TABLE68, 2, 0, 0);
@@ -553,28 +771,30 @@ pub fn ssx_audio_system_play_trick_points_tick(
         push_table(c, track, sub, MON_TABLE78, 2, 0, 0x7f);
         push_table(c, track, sub, MON_TABLE7C, 2, 0, 1);
         let track_now = rd32(c, this.wrapping_add(SYS_TRACK));
-        let bank = rd32(c, this.wrapping_add(SYS_PUSH_BANK));
-        let idx = rd32(c, track_now.wrapping_add(MON_PUSH_COUNT));
+        let bank = read_audio(c, this, |a| a.bank_sys_bank);
+        let idx = mgr_word(c, track_now, MON_PUSH_COUNT);
         wr32(c, bank.wrapping_add(idx.wrapping_shl(2)), 0);
         let track_now = rd32(c, this.wrapping_add(SYS_TRACK));
-        let patch = rd32(c, this.wrapping_add(SYS_PUSH_SAMPLE));
-        let idx = rd32(c, track_now.wrapping_add(MON_PUSH_COUNT));
+        let patch = read_audio(c, this, |a| a.bank_sys_patch);
+        let idx = mgr_word(c, track_now, MON_PUSH_COUNT);
         wr32(c, patch.wrapping_add(idx.wrapping_shl(2)), 0x4d);
         let sys = rd32(c, this.wrapping_add(SYS_SOUND_ROOT));
         let gain = call_words(c, GET_CHANNEL_GAIN_PTR, &[this64, 9, 0])?;
         let track_end = rd32(c, sys);
-        let idx = rd32(c, track_end.wrapping_add(MON_PUSH_COUNT));
-        let volumes = rd32(c, track_end.wrapping_add(MON_PUSH_COUNT + 0x20));
+        let idx = mgr_word(c, track_end, MON_PUSH_COUNT);
+        let volumes = mgr_word(c, track_end, MON_PUSH_COUNT + 0x20);
         wr32(c, volumes.wrapping_add(idx.wrapping_shl(2)), gain as u32);
         let pushed = call_words(
             c,
             AUDIO_PLAY_PUSHED_SOUND,
             &[this64, sx(track_end), sx(volumes)],
         )?;
-        wr32(c, this.wrapping_add(SYS_POINTS_HANDLE), pushed as u32);
-        wr32(c, this.wrapping_add(SYS_POINTS_LAST), cur as u32);
+        with_audio(c, this, |a| {
+            a.points_event_handle = pushed as u32 as i32;
+            a.points_last_value = cur as u32 as i32;
+        });
     } else {
-        wr32(c, this.wrapping_add(SYS_POINTS_LAST), cur as u32);
+        with_audio(c, this, |a| a.points_last_value = cur as u32 as i32);
     }
     Ok(())
 }
@@ -1425,6 +1645,57 @@ mod tests {
                 c.bus.write8(TEXT + len, 0);
                 c.g[A0][0] = sx(PARSER);
             },
+        );
+    }
+    /// The bank-manager words [`MgrWord`] picks by offset sit where the typed audio system names
+    /// them.
+    #[test]
+    fn manager_words_are_the_named_fields() {
+        use ssx3_game_base::audio::SsxAudio;
+        let at = |name: &str| {
+            SsxAudio::FIELDS
+                .iter()
+                .find(|f| f.0 == name)
+                .map(|f| f.1 as u32)
+                .unwrap_or_else(|| panic!("no field {name}"))
+        };
+        let table = [
+            ("opts_inst", "Inst"),
+            ("opts_current", "Current"),
+            ("opts_pos_static", "PosStatic"),
+            ("opts_base_vol", "BaseVol"),
+            ("opts_vol_control", "VolControl"),
+            ("opts_ptr", "Ptr"),
+            ("opts_viewport", "Viewport"),
+            ("opts_vanish", "Vanish"),
+            ("opts_radius", "Radius"),
+            ("opts_delay", "Delay"),
+            ("opts_external_vol", "ExternalVol"),
+            ("opts_map_to_max_vol", "MapToMaxVol"),
+            ("opts_close_on_end", "CloseOnEnd"),
+            ("opts_two_player_pan", "TwoPlayerPan"),
+            ("opts_two_player_side", "TwoPlayerSide"),
+            ("monitor_counter", "Counter"),
+            ("monitor_last_counter", "LastCounter"),
+            ("bank_manager_max_banks", "MaxBanks"),
+            ("bank_manager_bank", "Bank"),
+        ];
+        for (field, word) in table {
+            let w = MgrWord::at(at(field)).unwrap_or_else(|| panic!("{field} unmapped"));
+            assert_eq!(format!("{w:?}"), word, "{field}");
+        }
+        assert!(matches!(
+            MgrWord::at(at("opts_position") + 8),
+            Some(MgrWord::Position(2))
+        ));
+        assert!(matches!(
+            MgrWord::at(at("opts_callback") + 8 * 3 + 4),
+            Some(MgrWord::CallbackPfn(3))
+        ));
+        assert!(MgrWord::at(at("opts_callback") + 8 * 4).is_some());
+        assert!(
+            MgrWord::at(at("opts_inst") - 4).is_none(),
+            "mDefault stays guest"
         );
     }
 }

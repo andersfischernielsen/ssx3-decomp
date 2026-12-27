@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -100,6 +101,7 @@ const CAPSULE_CHANNEL_PITCH: u32 = 0x5fe8;
 const AUDIO_SOUND_ROOT: u32 = 0x118;
 const AUDIO_SPEECH: u32 = 0x5560;
 const AUDIO_CATEGORY_GAIN: u32 = 0x5730;
+#[cfg(test)]
 const AUDIO_CATEGORY: u32 = 0x5738;
 const EDGE_LEVELS: u32 = 0x5990;
 const BANK_MONITOR_OFFSET: u32 = 0x1d8;
@@ -159,6 +161,34 @@ fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) 
     }
     r
 }
+/// A float of the crowd bend table (`gp + 0x608` points at the audio system, whose `crowd_data`
+/// the voice reads): peeked where it is read, as the table may be a typed object.
+fn crowd_bend(c: &mut Cpu, at: u32) -> FpuF32 {
+    c.peek_at(&[at], |c| rdf(c, at))
+}
+
+/// `levels[index]`, the last edge level of the edge loop (`last_carve_edging`, the ten floats at
+/// `this + 0x5990`; an index past them stays a guest read).
+fn edge_level(c: &mut Cpu, this: u32, index: u32, at: u32) -> FpuF32 {
+    match read_audio(c, this, |a| {
+        a.last_carve_edging.get(index as usize).map(|v| v.to_bits())
+    }) {
+        Some(bits) => FpuF32(bits),
+        None => rdf(c, at),
+    }
+}
+
+/// Set `levels[index]` (see [`edge_level`]).
+fn set_edge_level(c: &mut Cpu, this: u32, index: u32, at: u32, v: FpuF32) {
+    let typed = with_audio(c, this, |a| {
+        a.last_carve_edging
+            .get_mut(index as usize)
+            .map(|slot| *slot = f32::from_bits(v.0))
+    });
+    if typed.is_none() {
+        c.bus.write32(at, v.0);
+    }
+}
 
 // --- CrowdAudio_UpdatePitchBend. ---------------------------------------------------------------
 
@@ -185,15 +215,15 @@ pub fn crowd_audio_update_pitch_bend(c: &mut Cpu, self_: u32, voice: u32, dt: Fp
     let bend = table
         .wrapping_add(curve.wrapping_mul(CROWD_ENTRY_SIZE))
         .wrapping_add(CROWD_ENTRY_BEND);
-    let rise = rdf(c, bend.wrapping_add(BEND_RISE));
+    let rise = crowd_bend(c, bend.wrapping_add(BEND_RISE));
     let scaled = if rise.lt(left) {
         let over = left - rise;
-        let fall = rdf(c, bend.wrapping_add(BEND_FALL));
-        let depth = rdf(c, bend.wrapping_add(BEND_DEPTH));
+        let fall = crowd_bend(c, bend.wrapping_add(BEND_FALL));
+        let depth = crowd_bend(c, bend.wrapping_add(BEND_DEPTH));
         let remaining = fall - over;
         Some((depth * remaining).div(fall))
     } else if FpuF32::ZERO.lt(left) {
-        let depth = rdf(c, bend.wrapping_add(BEND_DEPTH));
+        let depth = crowd_bend(c, bend.wrapping_add(BEND_DEPTH));
         Some((depth * left).div(rise))
     } else {
         None
@@ -304,7 +334,7 @@ pub(crate) fn edge_loop_group1(
         let levels_at = this
             .wrapping_add(EDGE_LEVELS)
             .wrapping_add(index.wrapping_shl(2));
-        let prev = rdf(c, levels_at);
+        let prev = edge_level(c, this, index, levels_at);
         let diff = prev - level;
         let dist = diff.abs();
         if threshold.lt(dist) {
@@ -321,7 +351,7 @@ pub(crate) fn edge_loop_group1(
             let v = Addr(EDGE_VOLUME_CURVE.wrapping_add(off)).read_u64_unaligned(c);
             Addr(base.wrapping_add(off)).write_u64_unaligned(c, v);
         }
-        c.bus.write32(levels_at, level.0);
+        set_edge_level(c, this, index, levels_at, level);
         for i in 0..5u32 {
             let off = 8 * i;
             let v = Addr(EDGE_PITCH_CURVE.wrapping_add(off)).read_u64_unaligned(c);
@@ -415,7 +445,14 @@ pub fn ssx_audio_system_reset_boost_tick_pitch(c: &mut Cpu, manager: u32, rider:
         let at = manager
             .wrapping_add(channel.wrapping_shl(1))
             .wrapping_add(CAPSULE_CHANNEL_PITCH);
-        c.sh(at, 0x1000);
+        let typed = with_audio(c, manager, |a| {
+            a.boost_bar_pitch_mult
+                .get_mut(channel as usize)
+                .map(|slot| *slot = 0x1000)
+        });
+        if typed.is_none() {
+            c.sh(at, 0x1000);
+        }
     }
     Ok(())
 }
@@ -452,8 +489,8 @@ pub fn ssxaudiosystem_get_speech_category(c: &mut Cpu, this: u32, flag: u64, nam
     {
         category = 0xa;
     }
-    c.bus.write32(this.wrapping_add(AUDIO_CATEGORY), category);
-    Ok(sx(c.bus.read32(this.wrapping_add(AUDIO_CATEGORY))))
+    with_audio(c, this, |a| a.speech_volume_id = category as i32);
+    Ok(sx(read_audio(c, this, |a| a.speech_volume_id) as u32))
 }
 
 // --- SSXAudioSystem_GetGruntVoice. -------------------------------------------------------------

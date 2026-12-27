@@ -36,6 +36,10 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, BANK_MONITOR, MIDI_SYS, Ps2SoundManager, SsxAudio, read_audio, read_audio_base,
+    read_ps2_sound_manager, with_audio, with_audio_base, with_ps2_sound_manager,
+};
 use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -62,13 +66,15 @@ const SSX_AUDIO_STOP_LOOP_SFX: u32 = 0x0029_d678;
 /// constructor (`+8`, `+0x318`), the current SPU base/block (`+0x30c`, `+0x310`), the SPU-block
 /// entry array at `+0xc` (0x18 bytes each) and the "base set" flag (`+0x31c`).
 const SM_VTABLE: u32 = 0x0048_35f8;
+#[cfg(test)]
 const SM_BUFFER: u32 = 0x4;
-const SM_UNUSED0: u32 = 0x8;
 const SM_ENTRY_BASE: u32 = 0x0c;
 const SM_ENTRY_SIZE: u32 = 0x18;
+#[cfg(test)]
 const SM_SPU_BASE: u32 = 0x30c;
+#[cfg(test)]
 const SM_FREE_HEAD: u32 = 0x310;
-const SM_UNUSED318: u32 = 0x318;
+#[cfg(test)]
 const SM_BASE_SET: u32 = 0x31c;
 const SPU_BLOCK_SIZE: u32 = 0x18;
 
@@ -78,25 +84,41 @@ const SPU_BLOCK_SIZE: u32 = 0x18;
 /// `+0x60..+0x84` are the parameter arrays. `+0x1f4` is the write cursor and `+0x1dc..+0x1f4`
 /// the 24 copied parameter bytes; `+0x1fc` is the per-record queue word array.
 const MIDI_TRACK: u32 = 0x0;
+#[cfg(test)]
 const MIDI_TRACK_SLOTS: u32 = 0x10;
 const MIDI_DESC: u32 = 0x1d8;
 const MIDI_PARAMS: u32 = 0x1dc;
+#[cfg(test)]
 const MIDI_CURSOR: u32 = 0x1f4;
+#[cfg(test)]
 const MIDI_RECORD_BASE: u32 = 0x20;
 const MIDI_QUEUE: u32 = 0x1fc;
+#[cfg(test)]
 const MIDI_DESC_34: u32 = 0x34;
+#[cfg(test)]
 const MIDI_DESC_38: u32 = 0x38;
+#[cfg(test)]
 const MIDI_DESC_3C: u32 = 0x3c;
 const MIDI_DESC_40: u32 = 0x40;
+#[cfg(test)]
 const MIDI_DESC_60: u32 = 0x60;
+#[cfg(test)]
 const MIDI_DESC_64: u32 = 0x64;
+#[cfg(test)]
 const MIDI_DESC_68: u32 = 0x68;
+#[cfg(test)]
 const MIDI_DESC_6C: u32 = 0x6c;
+#[cfg(test)]
 const MIDI_DESC_70: u32 = 0x70;
+#[cfg(test)]
 const MIDI_DESC_74: u32 = 0x74;
+#[cfg(test)]
 const MIDI_DESC_78: u32 = 0x78;
+#[cfg(test)]
 const MIDI_DESC_7C: u32 = 0x7c;
+#[cfg(test)]
 const MIDI_DESC_80: u32 = 0x80;
+#[cfg(test)]
 const MIDI_DESC_84: u32 = 0x84;
 const MIDI_CLEAR_SIZE: u32 = 8;
 const MIDI_RECORD_SIZE: u32 = 0x18;
@@ -106,13 +128,20 @@ const MIDI_RECORD_SIZE: u32 = 0x18;
 /// bytes each). The engine's audio object (`*engine`) has its tick at `+0x260`, its bank monitor
 /// at `+0x1d8`, its event table at `+0xacc` and the race-man state pointer at `+0x28`.
 const AUDIO_ENGINE: u32 = 0x118;
+#[cfg(test)]
 const AUDIO_LOOP_SEEN: u32 = 0x5fc0;
+#[cfg(test)]
 const RING_COUNT: u32 = 0x597c;
+#[cfg(test)]
 const RING_BUF: u32 = 0x5980;
+#[cfg(test)]
 const RING_WRITE: u32 = 0x5984;
+#[cfg(test)]
 const RING_READ: u32 = 0x5988;
+#[cfg(test)]
 const AUDIO_TICK: u32 = 0x260;
 const AUDIO_BANK_MONITOR: u32 = 0x1d8;
+#[cfg(test)]
 const ENGINE_EVENTS: u32 = 0xacc;
 #[cfg(test)]
 const RACE_MAN_STATE: u32 = 0x28;
@@ -125,12 +154,19 @@ const EVENT_B: u32 = 0x360;
 /// its own position at `+0x40`; the node's vtable is at `+0xc` with the world-matrix (`+0xc0`),
 /// has-bones (`+0xd0`) and bone-matrix (`+0xe8`) slots, and matrices hold the translation at
 /// `+0x30`.
+#[cfg(test)]
 const LOOP_SLOTS: u32 = 0x5a00;
+#[cfg(test)]
 const LOOP_SLOT_SIZE: u32 = 0x30;
+#[cfg(test)]
 const LOOP_ACTIVE: u32 = 0x0;
+#[cfg(test)]
 const LOOP_OBJECT: u32 = 0x4;
+#[cfg(test)]
 const LOOP_BONE: u32 = 0x8;
+#[cfg(test)]
 const LOOP_POSITION: u32 = 0x10;
+#[cfg(test)]
 const LOOP_HANDLE: u32 = 0x24;
 const OBJ_NODE: u32 = 0xc;
 const OBJ_POSITION: u32 = 0x40;
@@ -155,6 +191,16 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
+}
+
+/// The play-option levels (`cSndPlayOpts`) of the audio system whose bank monitor is at `desc`.
+fn opts<R>(c: &mut Cpu, desc: u32, f: impl FnOnce(&SsxAudio) -> R) -> R {
+    read_audio_base(c, desc, BANK_MONITOR, f)
+}
+
+/// The level the play-option `desc` is filling (`mInst`).
+fn opts_cursor(c: &mut Cpu, desc: u32) -> u32 {
+    opts(c, desc, |a| a.opts_inst as u32)
 }
 
 /// A `gp`-relative address (`gp - off`).
@@ -194,10 +240,12 @@ pub fn midi_banks_push_play_params(c: &mut Cpu, banks: u32, p: u32, channel: u32
     let track = rd32(c, banks.wrapping_add(MIDI_TRACK));
     let desc = track.wrapping_add(MIDI_DESC);
 
-    let cursor = rd32(c, track.wrapping_add(MIDI_CURSOR)).wrapping_add(1);
-    wr32(c, track.wrapping_add(MIDI_CURSOR), cursor);
+    let cursor = with_audio_base(c, desc, BANK_MONITOR, |a| {
+        a.opts_inst = a.opts_inst.wrapping_add(1);
+        a.opts_inst as u32
+    });
 
-    let rec_base = rd32(c, track.wrapping_add(MIDI_DESC + MIDI_RECORD_BASE));
+    let rec_base = opts(c, desc, |a| a.opts_current);
     let dest = cursor.wrapping_mul(MIDI_RECORD_SIZE).wrapping_add(rec_base);
     let w0 = Addr(track.wrapping_add(MIDI_PARAMS)).read_u64_unaligned(c);
     let w1 = Addr(track.wrapping_add(MIDI_PARAMS + 8)).read_u64_unaligned(c);
@@ -206,107 +254,115 @@ pub fn midi_banks_push_play_params(c: &mut Cpu, banks: u32, p: u32, channel: u32
     Addr(dest.wrapping_add(8)).write_u64_unaligned(c, w1);
     Addr(dest.wrapping_add(16)).write_u64_unaligned(c, w2);
 
-    let cur = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    wr32(
-        c,
-        track
-            .wrapping_add(MIDI_QUEUE)
-            .wrapping_add(cur.wrapping_shl(2)),
-        0,
-    );
+    // The level's saved position (`mPosition[4]`; a cursor past the four words is raw).
+    let cur = opts_cursor(c, desc);
+    if (cur as usize) < 4 {
+        with_audio_base(c, desc, BANK_MONITOR, |a| a.opts_position[cur as usize] = 0);
+    } else {
+        wr32(
+            c,
+            track
+                .wrapping_add(MIDI_QUEUE)
+                .wrapping_add(cur.wrapping_shl(2)),
+            0,
+        );
+    }
 
-    let cur = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let arr34 = rd32(c, desc.wrapping_add(MIDI_DESC_34));
+    let cur = opts_cursor(c, desc);
+    let arr34 = opts(c, desc, |a| a.opts_pos_static);
     wr32(c, cur.wrapping_shl(2).wrapping_add(arr34), 0);
 
-    let cur = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let rec_base = rd32(c, desc.wrapping_add(MIDI_RECORD_BASE));
-    let arr38 = rd32(c, desc.wrapping_add(MIDI_DESC_38));
-    let t0 = rd32(c, desc.wrapping_add(MIDI_RECORD_BASE));
+    let cur = opts_cursor(c, desc);
+    let rec_base = opts(c, desc, |a| a.opts_current);
+    let arr38 = opts(c, desc, |a| a.opts_base_vol);
+    let t0 = opts(c, desc, |a| a.opts_current);
     let a3 = cur.wrapping_shl(2).wrapping_add(arr38);
     let byte = c.lb(cur.wrapping_mul(MIDI_RECORD_SIZE).wrapping_add(rec_base));
     c.sw(a3, byte);
 
-    let cur = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let arr3c = rd32(c, desc.wrapping_add(MIDI_DESC_3C));
+    let cur = opts_cursor(c, desc);
+    let arr3c = opts(c, desc, |a| a.opts_vol_control);
     wr32(c, cur.wrapping_shl(2).wrapping_add(arr3c), 0);
 
-    let cur = rd32(c, track.wrapping_add(MIDI_CURSOR));
+    let cur = opts_cursor(c, desc);
     let memset_at = cur
         .wrapping_shl(3)
         .wrapping_add(desc)
         .wrapping_add(MIDI_DESC_40);
-    gcall(
-        c,
-        MEMSET,
-        [memset_at, 0, MIDI_CLEAR_SIZE, a3, t0, MIDI_RECORD_SIZE],
-    )?;
+    // The cleared slot is the level's callback (`mCallback[4]`).
+    c.lend_at(&[memset_at], |c| {
+        gcall(
+            c,
+            MEMSET,
+            [memset_at, 0, MIDI_CLEAR_SIZE, a3, t0, MIDI_RECORD_SIZE],
+        )
+    })?;
 
-    let v1 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v0 = rd32(c, desc.wrapping_add(MIDI_DESC_60));
+    let v1 = opts_cursor(c, desc);
+    let v0 = opts(c, desc, |a| a.opts_ptr);
     wr32(c, v1.wrapping_shl(2).wrapping_add(v0), 0);
 
-    let v0 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v1 = rd32(c, desc.wrapping_add(MIDI_DESC_64));
+    let v0 = opts_cursor(c, desc);
+    let v1 = opts(c, desc, |a| a.opts_viewport);
     wr32(c, v0.wrapping_shl(2).wrapping_add(v1), 0);
 
-    let v1 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v0 = rd32(c, desc.wrapping_add(MIDI_DESC_68));
+    let v1 = opts_cursor(c, desc);
+    let v0 = opts(c, desc, |a| a.opts_vanish);
     wr32(c, v1.wrapping_shl(2).wrapping_add(v0), 0);
 
-    let v0 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v1 = rd32(c, desc.wrapping_add(MIDI_DESC_6C));
+    let v0 = opts_cursor(c, desc);
+    let v1 = opts(c, desc, |a| a.opts_radius);
     wr32(c, v0.wrapping_shl(2).wrapping_add(v1), 0);
 
-    let v1 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v0 = rd32(c, desc.wrapping_add(MIDI_DESC_70));
+    let v1 = opts_cursor(c, desc);
+    let v0 = opts(c, desc, |a| a.opts_delay);
     let at = v1.wrapping_shl(4).wrapping_add(v0);
     wr32(c, at.wrapping_add(4), 0);
 
-    let v0 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v1 = rd32(c, desc.wrapping_add(MIDI_DESC_70));
+    let v0 = opts_cursor(c, desc);
+    let v1 = opts(c, desc, |a| a.opts_delay);
     let at = v0.wrapping_shl(4).wrapping_add(v1);
     wr32(c, at, 0x64);
 
-    let v1 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v0 = rd32(c, desc.wrapping_add(MIDI_DESC_70));
+    let v1 = opts_cursor(c, desc);
+    let v0 = opts(c, desc, |a| a.opts_delay);
     let at = v1.wrapping_shl(4).wrapping_add(v0);
     wr32(c, at.wrapping_add(8), 0x5a);
 
-    let v0 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v1 = rd32(c, desc.wrapping_add(MIDI_DESC_70));
+    let v0 = opts_cursor(c, desc);
+    let v1 = opts(c, desc, |a| a.opts_delay);
     let at = v0.wrapping_shl(4).wrapping_add(v1);
     wr32(c, at.wrapping_add(0xc), 0x32);
 
-    let v1 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v0 = rd32(c, desc.wrapping_add(MIDI_DESC_74));
+    let v1 = opts_cursor(c, desc);
+    let v0 = opts(c, desc, |a| a.opts_external_vol);
     wr32(c, v1.wrapping_shl(2).wrapping_add(v0), 0);
 
-    let v0 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v1 = rd32(c, desc.wrapping_add(MIDI_DESC_80));
+    let v0 = opts_cursor(c, desc);
+    let v1 = opts(c, desc, |a| a.opts_two_player_pan);
     wr32(c, v0.wrapping_shl(2).wrapping_add(v1), 0);
 
-    let v1 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v0 = rd32(c, desc.wrapping_add(MIDI_DESC_84));
+    let v1 = opts_cursor(c, desc);
+    let v0 = opts(c, desc, |a| a.opts_two_player_side);
     wr32(c, v1.wrapping_shl(2).wrapping_add(v0), 0);
 
-    let v0 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v1 = rd32(c, desc.wrapping_add(MIDI_DESC_78));
+    let v0 = opts_cursor(c, desc);
+    let v1 = opts(c, desc, |a| a.opts_map_to_max_vol);
     wr32(c, v0.wrapping_shl(2).wrapping_add(v1), 0x7f);
 
-    let v1 = rd32(c, track.wrapping_add(MIDI_CURSOR));
-    let v0 = rd32(c, desc.wrapping_add(MIDI_DESC_7C));
+    let v1 = opts_cursor(c, desc);
+    let v0 = opts(c, desc, |a| a.opts_close_on_end);
     wr32(c, v1.wrapping_shl(2).wrapping_add(v0), 1);
 
     let track = rd32(c, banks.wrapping_add(MIDI_TRACK));
-    let slots = rd32(c, banks.wrapping_add(MIDI_TRACK_SLOTS));
-    let cur = rd32(c, track.wrapping_add(MIDI_CURSOR));
+    let slots = read_audio_base(c, banks, MIDI_SYS, |a| a.midi_banks);
+    let cur = opts_cursor(c, track.wrapping_add(MIDI_DESC));
     let at = cur.wrapping_shl(3).wrapping_add(slots);
     wr32(c, at, p);
 
     let track = rd32(c, banks.wrapping_add(MIDI_TRACK));
-    let slots = rd32(c, banks.wrapping_add(MIDI_TRACK_SLOTS));
-    let cur = rd32(c, track.wrapping_add(MIDI_CURSOR));
+    let slots = read_audio_base(c, banks, MIDI_SYS, |a| a.midi_banks);
+    let cur = opts_cursor(c, track.wrapping_add(MIDI_DESC));
     let at = cur.wrapping_shl(3).wrapping_add(slots);
     wr32(c, at.wrapping_add(4), channel);
     Ok(())
@@ -317,13 +373,15 @@ pub fn midi_banks_push_play_params(c: &mut Cpu, banks: u32, p: u32, channel: u32
 /// `void PS2SoundManager_ctor(PS2SoundManager *self)` (0x2a8c20): install the vtable `0x4835f8`,
 /// the `-1` sentinels and the zero words; returns `self`.
 pub fn ps2_sound_manager_ctor(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this.wrapping_add(SM_UNUSED318), 0xffff_ffff);
     wr32(c, this, SM_VTABLE);
-    wr32(c, this.wrapping_add(SM_BUFFER), 0);
-    wr32(c, this.wrapping_add(SM_UNUSED0), 0);
-    wr32(c, this.wrapping_add(SM_SPU_BASE), 0xffff_ffff);
-    wr32(c, this.wrapping_add(SM_FREE_HEAD), 0xffff_ffff);
-    wr32(c, this.wrapping_add(SM_BASE_SET), 0);
+    with_ps2_sound_manager(c, this, |m| {
+        m.free_node_head = -1;
+        m.sound_heap = 0;
+        m.mode_group = 0;
+        m.main_mem_high_addr = -1;
+        m.unused_node_head = -1;
+        m.mem_load_limited = 0;
+    });
     this
 }
 
@@ -331,7 +389,7 @@ pub fn ps2_sound_manager_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// free the owned buffer at `+4`, and delete the object when bit 0 of `flags` is set.
 pub fn ps2_sound_manager_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     wr32(c, this, SM_VTABLE);
-    let buf = rd32(c, this.wrapping_add(SM_BUFFER));
+    let buf = read_ps2_sound_manager(c, this, |m| m.sound_heap);
     if buf != 0 {
         gcall(c, EA_MEM_FREE, [buf, flags as u32])?;
     }
@@ -346,11 +404,11 @@ pub fn ps2_sound_manager_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 pub fn ps2_sound_manager_shutdown(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, SND_SPU_MEM_SET_BASE, [0xffff_ffff, 0xffff_ffff])?;
     gcall(c, SND_SHUTDOWN, [0xffff_ffff, 0xffff_ffff])?;
-    let buf = rd32(c, this.wrapping_add(SM_BUFFER));
+    let buf = read_ps2_sound_manager(c, this, |m| m.sound_heap);
     if buf != 0 {
         gcall(c, EA_MEM_FREE, [buf, 0xffff_ffff])?;
     }
-    wr32(c, this.wrapping_add(SM_BUFFER), 0);
+    with_ps2_sound_manager(c, this, |m| m.sound_heap = 0);
     Ok(())
 }
 
@@ -362,6 +420,16 @@ pub fn ps2_sound_manager_create(c: &mut Cpu) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
+/// The index of the node record at `node` in the manager at `this` (`mNodes[32]`), when it is one.
+fn node_index(this: u32, node: u32) -> Option<usize> {
+    let off = node.wrapping_sub(this).wrapping_sub(SM_ENTRY_BASE);
+    if off % SM_ENTRY_SIZE == 0 && off / SM_ENTRY_SIZE < Ps2SoundManager::NODES as u32 {
+        Some((off / SM_ENTRY_SIZE) as usize)
+    } else {
+        None
+    }
+}
+
 /// `void PS2SoundManager_SetSpuMemBase(PS2SoundManager* this, int index)` (0x2a9250): mark the
 /// base as set and hand the entry's two words to `SND_SpuMemSetBase`.
 pub fn ps2_sound_manager_set_spu_mem_base(c: &mut Cpu, this: u32, index: u32) -> R<()> {
@@ -370,9 +438,18 @@ pub fn ps2_sound_manager_set_spu_mem_base(c: &mut Cpu, this: u32, index: u32) ->
             .wrapping_mul(SM_ENTRY_SIZE)
             .wrapping_add(SM_ENTRY_BASE),
     );
-    wr32(c, this.wrapping_add(SM_BASE_SET), 1);
-    let flag = rd32(c, entry.wrapping_add(8));
-    let base = rd32(c, entry.wrapping_add(4));
+    with_ps2_sound_manager(c, this, |m| m.mem_load_limited = 1);
+    let (flag, base) = match node_index(this, entry) {
+        Some(i) => read_ps2_sound_manager(c, this, |m| {
+            (m.nodes[i].high_addr as u32, m.nodes[i].low_addr as u32)
+        }),
+        None => c.peek_at(&[entry], |c| {
+            (
+                rd32(c, entry.wrapping_add(8)),
+                rd32(c, entry.wrapping_add(4)),
+            )
+        }),
+    };
     gcall(c, SND_SPU_MEM_SET_BASE, [base, flag])?;
     Ok(())
 }
@@ -380,9 +457,9 @@ pub fn ps2_sound_manager_set_spu_mem_base(c: &mut Cpu, this: u32, index: u32) ->
 /// `void PS2SoundManager_v07(PS2SoundManager* this)` (0x2a9288): set the SPU base to the cached
 /// value at `+0x30c` with `-1`, then clear the pending flag at `+0x31c`.
 pub fn ps2_sound_manager_v07(c: &mut Cpu, this: u32) -> R<()> {
-    let base = rd32(c, this.wrapping_add(SM_SPU_BASE));
+    let base = read_ps2_sound_manager(c, this, |m| m.main_mem_high_addr as u32);
     gcall(c, SND_SPU_MEM_SET_BASE, [0xffff_ffff, base])?;
-    wr32(c, this.wrapping_add(SM_BASE_SET), 0);
+    with_ps2_sound_manager(c, this, |m| m.mem_load_limited = 0);
     Ok(())
 }
 
@@ -390,16 +467,25 @@ pub fn ps2_sound_manager_v07(c: &mut Cpu, this: u32) -> R<()> {
 /// off the free list at `+0x310` (0x18-byte entries behind `+0xc`) and return it, or 0 when the
 /// list sentinel `-1` is reached.
 pub fn ps2_sound_manager_pop_free_spu_block(c: &mut Cpu, this: u32) -> u32 {
-    let head = c.lw(this.wrapping_add(SM_FREE_HEAD));
-    if (head as i64) < 0 {
+    let head = read_ps2_sound_manager(c, this, |m| m.unused_node_head);
+    if head < 0 {
         return 0;
     }
     let block = this
         .wrapping_add((head as u32).wrapping_mul(SPU_BLOCK_SIZE))
         .wrapping_add(SM_ENTRY_BASE);
-    let next = rd32(c, block.wrapping_add(0x14));
-    wr32(c, this.wrapping_add(SM_FREE_HEAD), next);
-    wr32(c, block.wrapping_add(0x14), 0xffff_ffff);
+    match node_index(this, block) {
+        Some(i) => with_ps2_sound_manager(c, this, |m| {
+            let next = m.nodes[i].next;
+            m.unused_node_head = next;
+            m.nodes[i].next = -1;
+        }),
+        None => {
+            let next = c.peek_at(&[block], |c| rd32(c, block.wrapping_add(0x14)));
+            with_ps2_sound_manager(c, this, |m| m.unused_node_head = next as i32);
+            c.lend_at(&[block], |c| wr32(c, block.wrapping_add(0x14), 0xffff_ffff));
+        }
+    }
     block
 }
 
@@ -407,18 +493,35 @@ pub fn ps2_sound_manager_pop_free_spu_block(c: &mut Cpu, this: u32) -> u32 {
 /// block back onto the free list and, before the SPU base has been set, hand the block's cached
 /// base to the driver.
 pub fn ps2_sound_manager_free_spu_block(c: &mut Cpu, this: u32, e: u32) -> R<()> {
-    let f8 = rd32(c, e.wrapping_add(8));
-    wr32(c, this.wrapping_add(SM_SPU_BASE), f8);
-    wr32(c, e.wrapping_add(8), 0xffff_ffff);
-    wr32(c, e.wrapping_add(4), 0xffff_ffff);
-    wr32(c, e.wrapping_add(0xc), 0);
-    wr32(c, e.wrapping_add(0x10), 0);
-    let next = rd32(c, e);
-    let head = rd32(c, this.wrapping_add(SM_FREE_HEAD));
-    wr32(c, e.wrapping_add(0x14), head);
-    wr32(c, this.wrapping_add(SM_FREE_HEAD), next);
-    if rd32(c, this.wrapping_add(SM_BASE_SET)) == 0 {
-        let base = rd32(c, this.wrapping_add(SM_SPU_BASE));
+    match node_index(this, e) {
+        Some(i) => with_ps2_sound_manager(c, this, |m| {
+            m.main_mem_high_addr = m.nodes[i].high_addr;
+            let n = &mut m.nodes[i];
+            n.high_addr = -1;
+            n.low_addr = -1;
+            n.size = 0;
+            n.state = 0;
+            let next = n.index;
+            n.next = m.unused_node_head;
+            m.unused_node_head = next;
+        }),
+        None => {
+            let f8 = c.peek_at(&[e], |c| rd32(c, e.wrapping_add(8)));
+            with_ps2_sound_manager(c, this, |m| m.main_mem_high_addr = f8 as i32);
+            let next = c.lend_at(&[e], |c| {
+                wr32(c, e.wrapping_add(8), 0xffff_ffff);
+                wr32(c, e.wrapping_add(4), 0xffff_ffff);
+                wr32(c, e.wrapping_add(0xc), 0);
+                wr32(c, e.wrapping_add(0x10), 0);
+                rd32(c, e)
+            });
+            let head = read_ps2_sound_manager(c, this, |m| m.unused_node_head);
+            c.lend_at(&[e], |c| wr32(c, e.wrapping_add(0x14), head as u32));
+            with_ps2_sound_manager(c, this, |m| m.unused_node_head = next as i32);
+        }
+    }
+    if read_ps2_sound_manager(c, this, |m| m.mem_load_limited) == 0 {
+        let base = read_ps2_sound_manager(c, this, |m| m.main_mem_high_addr as u32);
         gcall(c, SND_SPU_MEM_SET_BASE, [0xffff_ffff, base])?;
     }
     Ok(())
@@ -436,30 +539,32 @@ struct PopState {
 
 fn tracked_pop_step(c: &mut Cpu, this: u32, first: bool, reload: bool, st: &mut PopState) -> i64 {
     let idx: u32 = if first {
-        let read = c.lw(this.wrapping_add(RING_READ)) as i64;
+        let read = read_audio(c, this, |a| a.play_history.tail) as i64;
         st.a0 = st.v1;
         st.a1 = read;
         if st.v1 == read {
             return -1;
         }
-        rd32(c, this.wrapping_add(RING_READ))
+        read_audio(c, this, |a| a.play_history.tail as u32)
     } else {
         if st.a0 == st.a1 {
             return -1;
         }
-        rd32(c, this.wrapping_add(RING_READ))
+        read_audio(c, this, |a| a.play_history.tail as u32)
     };
     st.a1 = (st.a1 as u32).wrapping_add(1) as i32 as i64;
-    let buf = rd32(c, this.wrapping_add(RING_BUF));
-    let count = c.lw(this.wrapping_add(RING_COUNT)) as i64;
+    let (buf, count) = read_audio(c, this, |a| {
+        (a.play_history.array, a.play_history.array_size as i64)
+    });
     let word = c.lw(idx.wrapping_shl(2).wrapping_add(buf)) as i64;
-    c.sw(this.wrapping_add(RING_READ), st.a1 as u64);
+    with_audio(c, this, |a| a.play_history.tail = st.a1 as i32);
     if !(st.a1 < count) {
-        c.sw(this.wrapping_add(RING_READ), 0);
+        with_audio(c, this, |a| a.play_history.tail = 0);
     }
     if reload {
-        st.a0 = c.lw(this.wrapping_add(RING_WRITE)) as i64;
-        st.a1 = c.lw(this.wrapping_add(RING_READ)) as i64;
+        let (head, tail) = read_audio(c, this, |a| (a.play_history.head, a.play_history.tail));
+        st.a0 = head as i64;
+        st.a1 = tail as i64;
     }
     word
 }
@@ -467,26 +572,31 @@ fn tracked_pop_step(c: &mut Cpu, this: u32, first: bool, reload: bool, st: &mut 
 /// One tracked-sound ring push (`tracked_push`): push `value` unless full; returns whether it
 /// was stored.
 fn tracked_push_word(c: &mut Cpu, this: u32, value: u64) -> bool {
-    let write = c.lw(this.wrapping_add(RING_WRITE));
+    let (write, count, read) = read_audio(c, this, |a| {
+        (
+            a.play_history.head,
+            a.play_history.array_size,
+            a.play_history.tail as i64,
+        )
+    });
     let next = (write as u32).wrapping_add(1) as i32;
-    let count = c.lw(this.wrapping_add(RING_COUNT)) as i32;
     let rem = div_rem(next, count) as i64;
-    let read = c.lw(this.wrapping_add(RING_READ)) as i64;
     if rem == read {
         return false;
     }
-    let buf = rd32(c, this.wrapping_add(RING_BUF));
-    let at = rd32(c, this.wrapping_add(RING_WRITE))
-        .wrapping_shl(2)
-        .wrapping_add(buf);
+    let (buf, head) = read_audio(c, this, |a| {
+        (a.play_history.array, a.play_history.head as u32)
+    });
+    let at = head.wrapping_shl(2).wrapping_add(buf);
     c.sw(at, value);
-    let write = c.lw(this.wrapping_add(RING_WRITE)) as i64;
-    let count = c.lw(this.wrapping_add(RING_COUNT)) as i64;
+    let (write, count) = read_audio(c, this, |a| {
+        (a.play_history.head as i64, a.play_history.array_size as i64)
+    });
     let next = (write as u32).wrapping_add(1) as i32 as i64;
     let in_range = next < count;
-    c.sw(this.wrapping_add(RING_WRITE), next as u64);
+    with_audio(c, this, |a| a.play_history.head = next as i32);
     if !in_range {
-        c.sw(this.wrapping_add(RING_WRITE), 0);
+        with_audio(c, this, |a| a.play_history.head = 0);
     }
     true
 }
@@ -496,9 +606,13 @@ fn tracked_push_word(c: &mut Cpu, this: u32, value: u64) -> bool {
 /// handle, or no bank-monitor instance) is dropped; a live one is queued again until its expiry
 /// tick, then dropped, stopping its sound first if the record asks for it.
 pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
-    let read = rd32(c, this.wrapping_add(RING_READ));
-    let write = rd32(c, this.wrapping_add(RING_WRITE));
-    let count = rd32(c, this.wrapping_add(RING_COUNT));
+    let (read, write, count) = read_audio(c, this, |a| {
+        (
+            a.play_history.tail as u32,
+            a.play_history.head as u32,
+            a.play_history.array_size as u32,
+        )
+    });
     let num = write.wrapping_sub(read).wrapping_add(count) as i32;
     let rem = div_rem(num, count as i32);
     let records = div_lo(rem, 5);
@@ -508,7 +622,7 @@ pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
     let mut remaining = records as i64;
     loop {
         let mut st = PopState {
-            v1: c.lw(this.wrapping_add(RING_WRITE)) as i64,
+            v1: read_audio(c, this, |a| a.play_history.head) as i64,
             a0: 0,
             a1: 0,
         };
@@ -532,7 +646,7 @@ pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
             if alive {
                 let audio = rd32(c, this.wrapping_add(AUDIO_ENGINE));
                 let sys = rd32(c, audio);
-                let tick = c.lw(sys.wrapping_add(AUDIO_TICK)) as i64;
+                let tick = read_audio_base(c, sys, BANK_MANAGER, |a| a.monitor_counter) as i64;
                 let bm = sys.wrapping_add(AUDIO_BANK_MONITOR);
                 let keep = tick < expire || expire == -1;
                 if keep {
@@ -565,23 +679,22 @@ pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
 /// otherwise the position is the node's world matrix translation (bone -1), the bone's matrix
 /// translation (node with bones) or the object's own position.
 pub fn ssx_audio_system_update_object_loops(c: &mut Cpu, this: u32) -> R<()> {
-    for i in 0..30u32 {
-        let slot = this
-            .wrapping_add(LOOP_SLOTS)
-            .wrapping_add(i.wrapping_mul(LOOP_SLOT_SIZE));
-        if rd32(c, slot.wrapping_add(LOOP_ACTIVE)) == 1 {
-            let obj = rd32(c, slot.wrapping_add(LOOP_OBJECT));
+    for i in 0..30usize {
+        let (used, obj) = read_audio(c, this, |a| {
+            (a.attached_sounds[i].used, a.attached_sounds[i].inst)
+        });
+        if used == 1 {
             let node = rd32(c, obj.wrapping_add(OBJ_NODE));
             if node == 0 {
                 let chans = rd32(c, this.wrapping_add(AUDIO_ENGINE));
                 let bm = rd32(c, chans).wrapping_add(AUDIO_BANK_MONITOR);
-                let handle = rd32(c, slot.wrapping_add(LOOP_HANDLE));
+                let handle = read_audio(c, this, |a| a.attached_sounds[i].handle as u32);
                 c.f[12] = 0;
                 let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle, 1])?;
-                wr32(c, slot.wrapping_add(LOOP_ACTIVE), 0);
+                with_audio(c, this, |a| a.attached_sounds[i].used = 0);
             } else {
-                let bone = c.lw(slot.wrapping_add(LOOP_BONE));
-                if bone == u64::MAX {
+                let bone = read_audio(c, this, |a| a.attached_sounds[i].mesh);
+                if bone == -1 {
                     let vt = rd32(c, node.wrapping_add(NODE_VTABLE));
                     let delta = c.lh(vt.wrapping_add(VT_MATRIX));
                     let f = rd32(c, vt.wrapping_add(VT_MATRIX + 4));
@@ -589,7 +702,7 @@ pub fn ssx_audio_system_update_object_loops(c: &mut Cpu, this: u32) -> R<()> {
                     let _ = gcall(c, f, [recv, node])?;
                     let v0 = c.g[V0][0] as u32;
                     let q = c.bus.read128(v0.wrapping_add(MATRIX_TRANSLATION));
-                    c.bus.write128(slot.wrapping_add(LOOP_POSITION), q);
+                    set_loop_position(c, this, i, q);
                 } else {
                     let vt = rd32(c, node.wrapping_add(NODE_VTABLE));
                     let delta = c.lh(vt.wrapping_add(VT_HAS_BONES));
@@ -597,12 +710,13 @@ pub fn ssx_audio_system_update_object_loops(c: &mut Cpu, this: u32) -> R<()> {
                     let recv = node.wrapping_add(delta as u32);
                     let _ = gcall(c, f, [recv, node])?;
                     if c.g[V0][0] == 0 {
-                        let obj = rd32(c, slot.wrapping_add(LOOP_OBJECT));
+                        let obj = read_audio(c, this, |a| a.attached_sounds[i].inst);
                         let q = c.bus.read128(obj.wrapping_add(OBJ_POSITION));
-                        c.bus.write128(slot.wrapping_add(LOOP_POSITION), q);
+                        set_loop_position(c, this, i, q);
                     } else {
-                        let obj = rd32(c, slot.wrapping_add(LOOP_OBJECT));
-                        let bone = rd32(c, slot.wrapping_add(LOOP_BONE));
+                        let (obj, bone) = read_audio(c, this, |a| {
+                            (a.attached_sounds[i].inst, a.attached_sounds[i].mesh as u32)
+                        });
                         let node = rd32(c, obj.wrapping_add(OBJ_NODE));
                         let vt = rd32(c, node.wrapping_add(NODE_VTABLE));
                         let delta = c.lh(vt.wrapping_add(VT_BONE_MATRIX));
@@ -611,7 +725,7 @@ pub fn ssx_audio_system_update_object_loops(c: &mut Cpu, this: u32) -> R<()> {
                         let _ = gcall(c, f, [recv, bone, node])?;
                         let v0 = c.g[V0][0] as u32;
                         let q = c.bus.read128(v0.wrapping_add(MATRIX_TRANSLATION));
-                        c.bus.write128(slot.wrapping_add(LOOP_POSITION), q);
+                        set_loop_position(c, this, i, q);
                     }
                 }
             }
@@ -623,12 +737,21 @@ pub fn ssx_audio_system_update_object_loops(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
+/// Store the emitter position (a `t4Vector`, as its four raw words) of object-loop slot `i`.
+fn set_loop_position(c: &mut Cpu, this: u32, i: usize, q: u128) {
+    with_audio(c, this, |a| {
+        for (k, lane) in a.attached_sounds[i].pos.iter_mut().enumerate() {
+            *lane = f32::from_bits((q >> (32 * k)) as u32);
+        }
+    });
+}
+
 // --- SSXAudioSystem_UpdateRaceLoopSfx. ---------------------------------------------------------
 
 fn stop_event_bank(c: &mut Cpu, this: u32, on: u32, fade_gp: u32) -> R<()> {
     let engine = rd32(c, this.wrapping_add(AUDIO_ENGINE));
     let obj = rd32(c, engine);
-    let events = rd32(c, obj.wrapping_add(ENGINE_EVENTS));
+    let events = read_audio_base(c, obj, BANK_MANAGER, |a| a.bank_manager_bank);
     let bank = if rd32(c, events.wrapping_add(on)) == 1 {
         rd32(c, events.wrapping_add(on.wrapping_add(4)))
     } else {
@@ -652,11 +775,11 @@ pub fn ssx_audio_system_update_race_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
     if loop_id == 0xffff_ffff {
         return Ok(());
     }
-    let seen = c.lbu(this.wrapping_add(AUDIO_LOOP_SEEN)) as u32;
+    let seen = read_audio(c, this, |a| a.last_patch_rid) & 0xff;
     if (loop_id & 0xff) == seen {
         return Ok(());
     }
-    wr32(c, this.wrapping_add(AUDIO_LOOP_SEEN), loop_id);
+    with_audio(c, this, |a| a.last_patch_rid = loop_id);
     let phase = read_rider(c, race_state, |x| x.ground_material) as i64;
     if phase < RACE_PHASE_LOOPING {
         let _ = gcall(c, SSX_AUDIO_START_LOOP_SFX, [this, race_state])?;

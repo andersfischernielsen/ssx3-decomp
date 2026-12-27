@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MONITOR, CROWD_SYS, SsxAudio, read_audio_base, with_audio_base};
 
 type R<T> = Result<T, Unwound>;
 
@@ -64,12 +65,13 @@ const LIBC_STRSTR: u32 = 0x0041_ad80;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// `CrowdAudio` object fields.
-const CROWD_VOICES: u32 = 0x18;
 const CROWD_STOP_HANDLE_GP: u32 = 0x608;
 #[cfg(test)]
 const CROWD_SOURCES: u32 = 0x20;
 #[cfg(test)]
 const CROWD_SOURCE_SIZE: u32 = 0xc;
+#[cfg(test)]
+const CROWD_VOICES: u32 = 0x18;
 const CROWD_VOICE_SIZE: u32 = 0x190;
 #[cfg(test)]
 const CROWD_INSTANCE_SOURCES: u32 = 0xd4;
@@ -86,35 +88,51 @@ const CROWD_INSTANCE_VOLUME: u32 = 0x188;
 #[cfg(test)]
 const CROWD_INSTANCE_FIELD_18C: u32 = 0x18c;
 const CROWD_SOUND_MANAGER_REF: u32 = 0x1d8;
+#[cfg(test)]
 const CROWD_INSTANCE_COUNT: u32 = 0x18;
 
-/// `CrowdAudio` sample-list arrays around `this + 0x1c .. 0x168`.
-const CROWD_LISTS_BASE_1C: u32 = 0x1c;
-const CROWD_LISTS_BASE_34: u32 = 0x34;
-const CROWD_LISTS_BASE_4C: u32 = 0x4c;
-const CROWD_LISTS_COUNT_64: u32 = 0x64;
-const CROWD_LISTS_COUNT_68: u32 = 0x68;
-const CROWD_LISTS_COUNT_6C: u32 = 0x6c;
-const CROWD_LISTS_END: u32 = 0x168;
+/// `CrowdAudio` sample lists: `crowd_data[i]` is at `this + 0x1c + 0x54 * i`, its `trick`,
+/// `fall` and `anticipate` lists at +0, +0x18 and +0x30.
+const CROWD_DATA: u32 = 0x1c;
 const CROWD_LIST_SIZE: u32 = 0x54;
+const CROWD_INTENSITIES: usize = 3;
+
+/// The crowd instance array (`mpCrowdInstances`) of the `CrowdAudio` at `this`.
+fn crowd_instances(c: &mut Cpu, this: u32) -> u32 {
+    read_audio_base(c, this, CROWD_SYS, |a| a.crowd_instances)
+}
 
 /// `CrowdAudio_PushPlayParams` object (`S0`) and its `S1 = S0 + 0x1d8` sub-object.
 const PP_SOURCE: u32 = 0x1dc;
+#[cfg(test)]
 const PP_COUNT: u32 = 0x1f4;
 const PP_SUB: u32 = 0x1d8;
 const PP_SAVE_1FC: u32 = 0x1fc;
+#[cfg(test)]
 const PP_ARRAY_34: u32 = 0x34;
+#[cfg(test)]
 const PP_ARRAY_38: u32 = 0x38;
+#[cfg(test)]
 const PP_ARRAY_3C: u32 = 0x3c;
+#[cfg(test)]
 const PP_ARRAY_60: u32 = 0x60;
+#[cfg(test)]
 const PP_ARRAY_64: u32 = 0x64;
+#[cfg(test)]
 const PP_ARRAY_68: u32 = 0x68;
+#[cfg(test)]
 const PP_ARRAY_6C: u32 = 0x6c;
+#[cfg(test)]
 const PP_ARRAY_70: u32 = 0x70;
+#[cfg(test)]
 const PP_ARRAY_74: u32 = 0x74;
+#[cfg(test)]
 const PP_ARRAY_78: u32 = 0x78;
+#[cfg(test)]
 const PP_ARRAY_7C: u32 = 0x7c;
+#[cfg(test)]
 const PP_ARRAY_80: u32 = 0x80;
+#[cfg(test)]
 const PP_ARRAY_84: u32 = 0x84;
 const PP_ENTRY_SIZE: u32 = 0x18;
 const PP_EMBEDDED: u32 = 0x40;
@@ -317,7 +335,7 @@ pub fn crowd_audio_instance_stop_sound(c: &mut Cpu, instance: u32) -> R<()> {
 /// arrays for three progress groups.
 pub fn crowd_audio_unload(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, CROWD_STOP_ALL, [this])?;
-    let instances = rd32(c, this.wrapping_add(CROWD_INSTANCE_COUNT));
+    let instances = crowd_instances(c, this);
     if instances != 0 {
         let count = rd32(c, instances.wrapping_sub(0x10));
         let end = instances.wrapping_add(count.wrapping_mul(CROWD_VOICE_SIZE));
@@ -325,7 +343,7 @@ pub fn crowd_audio_unload(c: &mut Cpu, this: u32) -> R<()> {
             let mut p = end.wrapping_sub(CROWD_VOICE_SIZE);
             loop {
                 gcall(c, CROWD_DESTROY_INSTANCE, [p, 0])?;
-                let base = rd32(c, this.wrapping_add(CROWD_INSTANCE_COUNT));
+                let base = crowd_instances(c, this);
                 let more = base != p;
                 p = p.wrapping_sub(CROWD_VOICE_SIZE);
                 if !more {
@@ -333,37 +351,27 @@ pub fn crowd_audio_unload(c: &mut Cpu, this: u32) -> R<()> {
                 }
             }
         }
-        let base = rd32(c, this.wrapping_add(CROWD_INSTANCE_COUNT));
+        let base = crowd_instances(c, this);
         gcall(c, EA_MEM_FREE, [base.wrapping_sub(0x10)])?;
-        wr32(c, this.wrapping_add(CROWD_INSTANCE_COUNT), 0);
-        wr32(c, this.wrapping_add(0x14), 0);
+        with_audio_base(c, this, CROWD_SYS, |a| {
+            a.crowd_instances = 0;
+            a.crowd_num_instances = 0;
+        });
     }
-    let mut p64 = this.wrapping_add(CROWD_LISTS_COUNT_64);
-    let mut p68 = this.wrapping_add(CROWD_LISTS_COUNT_68);
-    let mut p6c = this.wrapping_add(CROWD_LISTS_COUNT_6C);
-    let mut p4c = this.wrapping_add(CROWD_LISTS_BASE_4C);
-    let mut p34 = this.wrapping_add(CROWD_LISTS_BASE_34);
-    let mut p1c = this.wrapping_add(CROWD_LISTS_BASE_1C);
-    let end = this.wrapping_add(CROWD_LISTS_END);
-    loop {
-        wr32(c, p64, 0);
-        let arg_a = p4c;
-        wr32(c, p68, 0);
-        p4c = p4c.wrapping_add(CROWD_LIST_SIZE);
-        wr32(c, p6c, 0);
-        p68 = p68.wrapping_add(CROWD_LIST_SIZE);
-        p6c = p6c.wrapping_add(CROWD_LIST_SIZE);
-        p64 = p64.wrapping_add(CROWD_LIST_SIZE);
-        gcall(c, CROWD_FREE_SAMPLE_LIST, [arg_a])?;
-        let arg_b = p34;
-        gcall(c, CROWD_FREE_SAMPLE_LIST, [arg_b])?;
-        p34 = p34.wrapping_add(CROWD_LIST_SIZE);
-        let arg_c = p1c;
-        gcall(c, CROWD_FREE_SAMPLE_LIST, [arg_c])?;
-        let more = (p6c as i32 as i64) < (end as i32 as i64);
-        p1c = p1c.wrapping_add(CROWD_LIST_SIZE);
-        if !more {
-            break;
+    for i in 0..CROWD_INTENSITIES {
+        with_audio_base(c, this, CROWD_SYS, |a| {
+            let d = &mut a.crowd_data[i];
+            d.attack = 0.0;
+            d.decay = 0.0;
+            d.max_bend = 0.0;
+        });
+        let data = this
+            .wrapping_add(CROWD_DATA)
+            .wrapping_add(CROWD_LIST_SIZE * i as u32);
+        // anticipate, fall and trick lists: each is handed to the raw sample-list free.
+        for list in [0x30, 0x18, 0] {
+            let at = data.wrapping_add(list);
+            c.lend_at(&[at], |c| gcall(c, CROWD_FREE_SAMPLE_LIST, [at]))?;
         }
     }
     Ok(())
@@ -384,7 +392,7 @@ pub fn crowd_audio_remove_source(c: &mut Cpu, this: u32, id: u64, fade: FpuF32) 
     if (id as i64) < 0 {
         return Ok(());
     }
-    let instances = rd32(c, this.wrapping_add(CROWD_INSTANCE_COUNT));
+    let instances = crowd_instances(c, this);
     if instances == 0 {
         return Ok(());
     }
@@ -401,7 +409,7 @@ pub fn crowd_audio_set_source_param(c: &mut Cpu, this: u32, id: u64, param: u32)
     if (id as i64) < 0 {
         return Ok(());
     }
-    let instances = rd32(c, this.wrapping_add(CROWD_INSTANCE_COUNT));
+    let instances = crowd_instances(c, this);
     if instances == 0 {
         return Ok(());
     }
@@ -414,7 +422,7 @@ pub fn crowd_audio_set_source_param(c: &mut Cpu, this: u32, id: u64, param: u32)
 /// The shared body of `CrowdAudio_PlayTrick`/`PlayFall`: select voice `voice` in the pool at
 /// `self + 0x18` and forward all three arguments to the instance player.
 fn crowd_play_voice(c: &mut Cpu, this: u32, arg: u32, voice: u32, target: u32) -> R<()> {
-    let voices = rd32(c, this.wrapping_add(CROWD_VOICES));
+    let voices = crowd_instances(c, this);
     if voices == 0 {
         return Ok(());
     }
@@ -436,7 +444,7 @@ pub fn crowd_audio_play_fall(c: &mut Cpu, this: u32, arg: u32, voice: u32) -> R<
 /// `void CrowdAudio_StopAnticipate(CrowdAudio* self, int voice)` (0x002a7438): the voice index
 /// is in `a1` here; stop anticipation on that voice.
 pub fn crowd_audio_stop_anticipate(c: &mut Cpu, this: u32, voice: u32) -> R<()> {
-    let voices = rd32(c, this.wrapping_add(CROWD_VOICES));
+    let voices = crowd_instances(c, this);
     if voices == 0 {
         return Ok(());
     }
@@ -453,11 +461,11 @@ pub fn crowd_audio_stop_anticipate(c: &mut Cpu, this: u32, voice: u32) -> R<()> 
 pub fn crowd_audio_push_play_params(c: &mut Cpu, holder: u32) -> R<()> {
     let s0 = rd32(c, holder);
     let s1 = s0.wrapping_add(PP_SUB);
-    let count = rd32(c, s0.wrapping_add(PP_COUNT)).wrapping_add(1);
-    wr32(c, s0.wrapping_add(PP_COUNT), count);
-    let read_count = rd32(c, s0.wrapping_add(PP_COUNT));
-    let entries = rd32(c, s1.wrapping_add(0x20));
-    let dest = entries.wrapping_add(read_count.wrapping_mul(PP_ENTRY_SIZE));
+    let (count, entries) = with_audio_base(c, s1, BANK_MONITOR, |a| {
+        a.opts_inst = a.opts_inst.wrapping_add(1);
+        (a.opts_inst as u32, a.opts_current)
+    });
+    let dest = entries.wrapping_add(count.wrapping_mul(PP_ENTRY_SIZE));
     let q0 = Addr(s0.wrapping_add(PP_SOURCE)).read_u64_unaligned(c);
     let q1 = Addr(s0.wrapping_add(PP_SOURCE + 8)).read_u64_unaligned(c);
     let q2 = Addr(s0.wrapping_add(PP_SOURCE + 0x10)).read_u64_unaligned(c);
@@ -465,99 +473,85 @@ pub fn crowd_audio_push_play_params(c: &mut Cpu, holder: u32) -> R<()> {
     Addr(dest.wrapping_add(8)).write_u64_unaligned(c, q1);
     Addr(dest.wrapping_add(0x10)).write_u64_unaligned(c, q2);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let addr = s0
-        .wrapping_add(idx.wrapping_shl(2))
-        .wrapping_add(PP_SAVE_1FC);
-    wr32(c, addr, 0);
+    let idx = count;
+    // The saved position of the level (a window of four words; further words are raw).
+    if (idx as usize) < 4 {
+        with_audio_base(c, s1, BANK_MONITOR, |a| a.opts_position[idx as usize] = 0);
+    } else {
+        wr32(
+            c,
+            s0.wrapping_add(idx.wrapping_shl(2))
+                .wrapping_add(PP_SAVE_1FC),
+            0,
+        );
+    }
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array = rd32(c, s1.wrapping_add(PP_ARRAY_34));
+    // Each per-level array is a heap block named by an option word: read it where it is used.
+    let level = |c: &mut Cpu, f: fn(&SsxAudio) -> u32| read_audio_base(c, s1, BANK_MONITOR, f);
+    let array = level(c, |a| a.opts_pos_static);
     wr32(c, array.wrapping_add(idx.wrapping_shl(2)), 0);
 
-    let idx_a3 = rd32(c, s0.wrapping_add(PP_COUNT));
-    let idx_a0 = rd32(c, s0.wrapping_add(PP_COUNT));
-    let entries = rd32(c, s1.wrapping_add(0x20));
-    let idx_a3 = idx_a3.wrapping_shl(2);
-    let entry_off = idx_a0.wrapping_mul(PP_ENTRY_SIZE);
-    let array_38 = rd32(c, s1.wrapping_add(PP_ARRAY_38));
-    let at_a3 = array_38.wrapping_add(idx_a3);
-    let at_a0 = entries.wrapping_add(entry_off);
+    let entries = read_audio_base(c, s1, BANK_MONITOR, |a| a.opts_current);
+    let array_38 = level(c, |a| a.opts_base_vol);
+    let at_a3 = array_38.wrapping_add(idx.wrapping_shl(2));
+    let at_a0 = entries.wrapping_add(idx.wrapping_mul(PP_ENTRY_SIZE));
     let first_byte = c.lb(at_a0) as u32;
     wr32(c, at_a3, first_byte);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_3c = rd32(c, s1.wrapping_add(PP_ARRAY_3C));
+    let array_3c = level(c, |a| a.opts_vol_control);
     wr32(c, array_3c.wrapping_add(idx.wrapping_shl(2)), 0);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
     let mem = s1
         .wrapping_add(idx.wrapping_shl(3))
         .wrapping_add(PP_EMBEDDED);
-    gcall(c, LIBC_MEMSET, [mem, 0, 8])?;
+    c.lend_at(&[mem], |c| gcall(c, LIBC_MEMSET, [mem, 0, 8]))?;
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_60 = rd32(c, s1.wrapping_add(PP_ARRAY_60));
+    let array_60 = level(c, |a| a.opts_ptr);
     wr32(c, array_60.wrapping_add(idx.wrapping_shl(2)), 0);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_64 = rd32(c, s1.wrapping_add(PP_ARRAY_64));
+    let array_64 = level(c, |a| a.opts_viewport);
     wr32(c, array_64.wrapping_add(idx.wrapping_shl(2)), 0);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_68 = rd32(c, s1.wrapping_add(PP_ARRAY_68));
+    let array_68 = level(c, |a| a.opts_vanish);
     wr32(c, array_68.wrapping_add(idx.wrapping_shl(2)), 0);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_6c = rd32(c, s1.wrapping_add(PP_ARRAY_6C));
+    let array_6c = level(c, |a| a.opts_radius);
     wr32(c, array_6c.wrapping_add(idx.wrapping_shl(2)), 0);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_70 = rd32(c, s1.wrapping_add(PP_ARRAY_70));
+    let array_70 = level(c, |a| a.opts_delay);
     wr32(
         c,
         array_70.wrapping_add(idx.wrapping_shl(4)).wrapping_add(4),
         0,
     );
-
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_70 = rd32(c, s1.wrapping_add(PP_ARRAY_70));
+    let array_70 = level(c, |a| a.opts_delay);
     wr32(c, array_70.wrapping_add(idx.wrapping_shl(4)), 0x64);
-
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_70 = rd32(c, s1.wrapping_add(PP_ARRAY_70));
+    let array_70 = level(c, |a| a.opts_delay);
     wr32(
         c,
         array_70.wrapping_add(idx.wrapping_shl(4)).wrapping_add(8),
         0x5a,
     );
-
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_70 = rd32(c, s1.wrapping_add(PP_ARRAY_70));
+    let array_70 = level(c, |a| a.opts_delay);
     wr32(
         c,
         array_70.wrapping_add(idx.wrapping_shl(4)).wrapping_add(0xc),
         0x32,
     );
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_74 = rd32(c, s1.wrapping_add(PP_ARRAY_74));
+    let array_74 = level(c, |a| a.opts_external_vol);
     wr32(c, array_74.wrapping_add(idx.wrapping_shl(2)), 0);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_80 = rd32(c, s1.wrapping_add(PP_ARRAY_80));
+    let array_80 = level(c, |a| a.opts_two_player_pan);
     wr32(c, array_80.wrapping_add(idx.wrapping_shl(2)), 0);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_84 = rd32(c, s1.wrapping_add(PP_ARRAY_84));
+    let array_84 = level(c, |a| a.opts_two_player_side);
     wr32(c, array_84.wrapping_add(idx.wrapping_shl(2)), 0);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_78 = rd32(c, s1.wrapping_add(PP_ARRAY_78));
+    let array_78 = level(c, |a| a.opts_map_to_max_vol);
     wr32(c, array_78.wrapping_add(idx.wrapping_shl(2)), 0x7f);
 
-    let idx = rd32(c, s0.wrapping_add(PP_COUNT));
-    let array_7c = rd32(c, s1.wrapping_add(PP_ARRAY_7C));
+    let array_7c = level(c, |a| a.opts_close_on_end);
     wr32(c, array_7c.wrapping_add(idx.wrapping_shl(2)), 1);
     Ok(())
 }

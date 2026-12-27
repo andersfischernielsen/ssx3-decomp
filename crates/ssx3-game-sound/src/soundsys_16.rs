@@ -23,9 +23,11 @@
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
+use crate::soundsys_10::{bm, bm_mut, set_callback, set_position, table_set};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::read_audio;
 use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
@@ -50,12 +52,15 @@ const RIDER_SOURCE: u32 = 0x110;
 /// `SSXAudioSystem`: the bank monitor, the push-bank and push-sample tables, the sound root
 /// (`*sndRoot` is the monitor that plays).
 const SYS_MONITOR: u32 = 0x0;
+#[cfg(test)]
 const SYS_PUSH_BANK: u32 = 0x4;
+#[cfg(test)]
 const SYS_PUSH_SAMPLE: u32 = 0x8;
 const SYS_SND_ROOT: u32 = 0x118;
 
 /// Bank monitor: the inline push queue (`+0x1d8`) and its entry count (`+0x1f4`).
 const PUSH_QUEUE: u32 = 0x1d8;
+#[cfg(test)]
 const PUSH_COUNT: u32 = 0x1f4;
 
 /// The audio mode byte at `0x535c11` (2: record the replay listener).
@@ -66,29 +71,9 @@ const LOCAL_LOOP_KEY: u32 = 0x004a_3690;
 const REMOTE_LOOP_KEY: u32 = 0x004a_3698;
 
 /// Push-queue entry parameters and tables (queue-relative offsets).
-const Q_RECORD_TABLE: u32 = 0x20;
-const Q_TABLE_34: u32 = 0x34;
-const Q_TABLE_38: u32 = 0x38;
-const Q_TABLE_3C: u32 = 0x3c;
-const Q_TABLE_60: u32 = 0x60;
-const Q_TABLE_64: u32 = 0x64;
-const Q_TABLE_68: u32 = 0x68;
-const Q_TABLE_6C: u32 = 0x6c;
-const Q_TABLE_70: u32 = 0x70;
-const Q_TABLE_74: u32 = 0x74;
-const Q_TABLE_78: u32 = 0x78;
-const Q_TABLE_7C: u32 = 0x7c;
-const Q_TABLE_80: u32 = 0x80;
-const Q_TABLE_84: u32 = 0x84;
 
 /// Root-monitor tables written by the caller (monitor-relative offsets: the queue at `+0x1d8`
 /// plus the queue table offsets above).
-const MON_SOURCE_TABLE: u32 = 0x1fc;
-const MON_TABLE_238: u32 = 0x238;
-const MON_TABLE_23C: u32 = 0x23c;
-const MON_TABLE_254: u32 = 0x254;
-const MON_TABLE_258: u32 = 0x258;
-const MON_TABLE_25C: u32 = 0x25c;
 
 /// `.to_bits()` of the radius `100.0f` and vanish `-1.0f` passed to
 /// `SndPlayParams_SetRadiusVanish`.
@@ -107,33 +92,13 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// The old `sbsl_queue_store`: re-read the count and table pointer, then store `value` into
-/// `table[count]` scaled by `shift` plus `extra`.
-fn queue_store(
-    c: &mut Cpu,
-    monitor: u32,
-    queue: u32,
-    table: u32,
-    shift: u32,
-    extra: u32,
-    value: u32,
-) {
-    let count = rd32(c, monitor.wrapping_add(PUSH_COUNT));
-    let table_ptr = rd32(c, queue.wrapping_add(table));
-    let at = count
-        .wrapping_shl(shift)
-        .wrapping_add(table_ptr)
-        .wrapping_add(extra);
-    wr32(c, at, value);
-}
-
 /// The `b_291fa4` tail of the volume clamp: reload `table38[idx]`; below 127 return its low
 /// byte, otherwise 127.
-fn clamp_tail(c: &mut Cpu, queue: u32, table38: u32) -> u32 {
-    let idx = rd32(c, queue.wrapping_add(0x1c));
+fn clamp_tail(c: &mut Cpu, monitor: u32, table38: u32) -> u32 {
+    let idx = bm(c, monitor, |a| a.opts_inst as u32);
     let v = c.lw(table38.wrapping_add(idx.wrapping_mul(4)));
     if (v as i64) < 127 {
-        let idx = rd32(c, queue.wrapping_add(0x1c));
+        let idx = bm(c, monitor, |a| a.opts_inst as u32);
         c.lbu(table38.wrapping_add(idx.wrapping_mul(4))) as u32
     } else {
         0x7f
@@ -171,14 +136,12 @@ fn push_entry(c: &mut Cpu, sys: u32, surface: u32, sample: u32) -> R<()> {
     let monitor = rd32(c, sys.wrapping_add(SYS_MONITOR));
     let sample_index = surface.wrapping_shl(3).wrapping_add(sample);
     let queue = monitor.wrapping_add(PUSH_QUEUE);
-    let count_before = rd32(c, monitor.wrapping_add(PUSH_COUNT));
-    wr32(
-        c,
-        monitor.wrapping_add(PUSH_COUNT),
-        count_before.wrapping_add(1),
-    );
-    let count = rd32(c, monitor.wrapping_add(PUSH_COUNT));
-    let record_table = rd32(c, queue.wrapping_add(Q_RECORD_TABLE));
+    let count_before = bm(c, monitor, |a| a.opts_inst as u32);
+    bm_mut(c, monitor, |a| {
+        a.opts_inst = count_before.wrapping_add(1) as i32
+    });
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let record_table = bm(c, monitor, |a| a.opts_current);
     let record = count.wrapping_mul(0x18).wrapping_add(record_table);
     let q0 = Addr(monitor.wrapping_add(0x1dc)).read_u64_unaligned(c);
     let q1 = Addr(monitor.wrapping_add(0x1e4)).read_u64_unaligned(c);
@@ -188,19 +151,13 @@ fn push_entry(c: &mut Cpu, sys: u32, surface: u32, sample: u32) -> R<()> {
     Addr(record.wrapping_add(0x10)).write_u64_unaligned(c, q2);
 
     // The inline source array at monitor+0x1fc.
-    let count_src = rd32(c, monitor.wrapping_add(PUSH_COUNT));
-    wr32(
-        c,
-        monitor
-            .wrapping_add(count_src.wrapping_mul(4))
-            .wrapping_add(MON_SOURCE_TABLE),
-        0,
-    );
-    queue_store(c, monitor, queue, Q_TABLE_34, 2, 0, 0);
+    let count_src = bm(c, monitor, |a| a.opts_inst as u32);
+    set_position(c, monitor, count_src, 0);
+    table_set(c, monitor, |a| a.opts_pos_static, 4, 0, 0);
     // Table 0x38[count] = the copied record's first byte (sign-extended).
-    let count_38 = rd32(c, monitor.wrapping_add(PUSH_COUNT));
-    let rec_table_38 = rd32(c, queue.wrapping_add(Q_RECORD_TABLE));
-    let table38 = rd32(c, queue.wrapping_add(Q_TABLE_38));
+    let count_38 = bm(c, monitor, |a| a.opts_inst as u32);
+    let rec_table_38 = bm(c, monitor, |a| a.opts_current);
+    let table38 = bm(c, monitor, |a| a.opts_base_vol);
     let record_38 = count_38.wrapping_mul(0x18).wrapping_add(rec_table_38);
     let first_byte = c.lb(record_38) as u32;
     wr32(
@@ -208,38 +165,38 @@ fn push_entry(c: &mut Cpu, sys: u32, surface: u32, sample: u32) -> R<()> {
         table38.wrapping_add(count_38.wrapping_mul(4)),
         first_byte,
     );
-    queue_store(c, monitor, queue, Q_TABLE_3C, 2, 0, 0);
+    table_set(c, monitor, |a| a.opts_vol_control, 4, 0, 0);
 
     // memset(&queue->slots[count], 0, 8).
-    let memset_count = rd32(c, monitor.wrapping_add(PUSH_COUNT));
+    let memset_count = bm(c, monitor, |a| a.opts_inst as u32);
     let slot = queue
         .wrapping_add(memset_count.wrapping_mul(8))
         .wrapping_add(0x40);
-    gcall(c, MEMSET, [slot, 0, 8])?;
+    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
 
     // Entry parameters: volume 100, pan pair 90/50, 127 and flag 1.
-    queue_store(c, monitor, queue, Q_TABLE_60, 2, 0, 0);
-    queue_store(c, monitor, queue, Q_TABLE_64, 2, 0, 0);
-    queue_store(c, monitor, queue, Q_TABLE_68, 2, 0, 0);
-    queue_store(c, monitor, queue, Q_TABLE_6C, 2, 0, 0);
-    queue_store(c, monitor, queue, Q_TABLE_70, 4, 4, 0);
-    queue_store(c, monitor, queue, Q_TABLE_70, 4, 0, 0x64);
-    queue_store(c, monitor, queue, Q_TABLE_70, 4, 8, 0x5a);
-    queue_store(c, monitor, queue, Q_TABLE_70, 4, 0xc, 0x32);
-    queue_store(c, monitor, queue, Q_TABLE_74, 2, 0, 0);
-    queue_store(c, monitor, queue, Q_TABLE_80, 2, 0, 0);
-    queue_store(c, monitor, queue, Q_TABLE_84, 2, 0, 0);
-    queue_store(c, monitor, queue, Q_TABLE_78, 2, 0, 0x7f);
-    queue_store(c, monitor, queue, Q_TABLE_7C, 2, 0, 1);
+    table_set(c, monitor, |a| a.opts_ptr, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_viewport, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_vanish, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_radius, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_delay, 16, 4, 0);
+    table_set(c, monitor, |a| a.opts_delay, 16, 0, 0x64);
+    table_set(c, monitor, |a| a.opts_delay, 16, 8, 0x5a);
+    table_set(c, monitor, |a| a.opts_delay, 16, 0xc, 0x32);
+    table_set(c, monitor, |a| a.opts_external_vol, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_two_player_pan, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_two_player_side, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_map_to_max_vol, 4, 0, 0x7f);
+    table_set(c, monitor, |a| a.opts_close_on_end, 4, 0, 1);
 
     // sys->pushBank[count] = bank; sys->pushSample[count] = sample_index.
     let monitor_bank = rd32(c, sys.wrapping_add(SYS_MONITOR));
-    let push_bank = rd32(c, sys.wrapping_add(SYS_PUSH_BANK));
-    let count_bank = rd32(c, monitor_bank.wrapping_add(PUSH_COUNT));
+    let push_bank = read_audio(c, sys, |a| a.bank_sys_bank);
+    let count_bank = bm(c, monitor_bank, |a| a.opts_inst as u32);
     wr32(c, push_bank.wrapping_add(count_bank.wrapping_mul(4)), bank);
     let monitor_sample = rd32(c, sys.wrapping_add(SYS_MONITOR));
-    let push_sample = rd32(c, sys.wrapping_add(SYS_PUSH_SAMPLE));
-    let count_sample = rd32(c, monitor_sample.wrapping_add(PUSH_COUNT));
+    let push_sample = read_audio(c, sys, |a| a.bank_sys_patch);
+    let count_sample = bm(c, monitor_sample, |a| a.opts_inst as u32);
     wr32(
         c,
         push_sample.wrapping_add(count_sample.wrapping_mul(4)),
@@ -250,26 +207,25 @@ fn push_entry(c: &mut Cpu, sys: u32, surface: u32, sample: u32) -> R<()> {
     // entry's first byte.
     let root = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let root_mon = rd32(c, root);
-    let root_count = rd32(c, root_mon.wrapping_add(PUSH_COUNT));
-    let root_queue = root_mon.wrapping_add(PUSH_QUEUE);
-    let table38_zero = rd32(c, root_queue.wrapping_add(Q_TABLE_38));
+    let root_count = bm(c, root_mon, |a| a.opts_inst as u32);
+    let table38_zero = bm(c, root_mon, |a| a.opts_base_vol);
     wr32(c, table38_zero.wrapping_add(root_count.wrapping_mul(4)), 0);
-    let count_rec = rd32(c, root_mon.wrapping_add(PUSH_COUNT));
-    let idx0 = rd32(c, root_queue.wrapping_add(0x1c));
-    let table38_clamp = rd32(c, root_queue.wrapping_add(Q_TABLE_38));
-    let rec_table_clamp = rd32(c, root_queue.wrapping_add(Q_RECORD_TABLE));
+    let count_rec = bm(c, root_mon, |a| a.opts_inst as u32);
+    let idx0 = bm(c, root_mon, |a| a.opts_inst as u32);
+    let table38_clamp = bm(c, root_mon, |a| a.opts_base_vol);
+    let rec_table_clamp = bm(c, root_mon, |a| a.opts_current);
     let clamp_record = count_rec.wrapping_mul(0x18).wrapping_add(rec_table_clamp);
     let value = c.lw(table38_clamp.wrapping_add(idx0.wrapping_mul(4)));
     let clamped = if (value as i64) < 127 {
-        let idx1 = rd32(c, root_queue.wrapping_add(0x1c));
+        let idx1 = bm(c, root_mon, |a| a.opts_inst as u32);
         let v1 = c.lw(table38_clamp.wrapping_add(idx1.wrapping_mul(4)));
         if (v1 as i64) < 0 {
             0
         } else {
-            clamp_tail(c, root_queue, table38_clamp)
+            clamp_tail(c, root_mon, table38_clamp)
         }
     } else {
-        clamp_tail(c, root_queue, table38_clamp)
+        clamp_tail(c, root_mon, table38_clamp)
     };
     c.sb(clamp_record, clamped as u64);
     Ok(())
@@ -292,39 +248,29 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     let root_before_gain = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let gain = gcall(c, AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 6, 0])?;
     let mon_gain = rd32(c, root_before_gain);
-    let count_gain = rd32(c, mon_gain.wrapping_add(PUSH_COUNT));
-    let table_gain = rd32(c, mon_gain.wrapping_add(0x214));
+    let count_gain = bm(c, mon_gain, |a| a.opts_inst as u32);
+    let table_gain = bm(c, mon_gain, |a| a.opts_vol_control);
     wr32(c, table_gain.wrapping_add(count_gain.wrapping_mul(4)), gain);
 
     // source[count] = &rider->position (inline array at monitor+0x1fc).
     let rider_source = rider.wrapping_add(RIDER_SOURCE);
     let root_src = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let mon_src = rd32(c, root_src);
-    let count_src = rd32(c, mon_src.wrapping_add(PUSH_COUNT));
-    wr32(
-        c,
-        mon_src
-            .wrapping_add(count_src.wrapping_mul(4))
-            .wrapping_add(MON_SOURCE_TABLE),
-        rider_source,
-    );
+    let count_src = bm(c, mon_src, |a| a.opts_inst as u32);
+    set_position(c, mon_src, count_src, rider_source);
 
     // key[count] = the 8-byte local loop key at 0x4a3690.
     let root_key = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let mon_key = rd32(c, root_key);
     let key = Addr(LOCAL_LOOP_KEY).read_u64_unaligned(c);
-    let queue_key = mon_key.wrapping_add(PUSH_QUEUE);
-    let count_key = rd32(c, mon_key.wrapping_add(PUSH_COUNT));
-    let key_at = queue_key
-        .wrapping_add(count_key.wrapping_mul(8))
-        .wrapping_add(0x40);
-    Addr(key_at).write_u64_unaligned(c, key);
+    let count_key = bm(c, mon_key, |a| a.opts_inst as u32);
+    set_callback(c, mon_key, count_key, key);
 
     // object[count] = rider.
     let root_obj = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let mon_obj = rd32(c, root_obj);
-    let count_obj = rd32(c, mon_obj.wrapping_add(PUSH_COUNT));
-    let table_obj = rd32(c, mon_obj.wrapping_add(MON_TABLE_238));
+    let count_obj = bm(c, mon_obj, |a| a.opts_inst as u32);
+    let table_obj = bm(c, mon_obj, |a| a.opts_ptr);
     wr32(c, table_obj.wrapping_add(count_obj.wrapping_mul(4)), rider);
 
     // listener[count] = GetRiderListenerIndex(sys, rider); the root pointer is captured
@@ -332,8 +278,8 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     let root_before_listener = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let listener = gcall(c, AUDIO_SYSTEM_GET_RIDER_LISTENER_INDEX, [sys, rider])?;
     let mon_listener = rd32(c, root_before_listener);
-    let count_listener = rd32(c, mon_listener.wrapping_add(PUSH_COUNT));
-    let table_listener = rd32(c, mon_listener.wrapping_add(MON_TABLE_23C));
+    let count_listener = bm(c, mon_listener, |a| a.opts_inst as u32);
+    let table_listener = bm(c, mon_listener, |a| a.opts_viewport);
     c.f[12] = RADIUS_100;
     c.f[13] = VANISH_MINUS_1;
     wr32(
@@ -345,8 +291,8 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     // table 0x254[count] = 0.
     let root_254 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let mon_254 = rd32(c, root_254);
-    let count_254 = rd32(c, mon_254.wrapping_add(PUSH_COUNT));
-    let table_254 = rd32(c, mon_254.wrapping_add(MON_TABLE_254));
+    let count_254 = bm(c, mon_254, |a| a.opts_inst as u32);
+    let table_254 = bm(c, mon_254, |a| a.opts_close_on_end);
     wr32(c, table_254.wrapping_add(count_254.wrapping_mul(4)), 0);
 
     // SndPlayParams_SetRadiusVanish(&root->queue, 100.0f, -1.0f).
@@ -359,14 +305,14 @@ fn start_local_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
         // table 0x258[count] = 1 and table 0x25c[count] = rider->view.
         let root_flag = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
         let mon_flag = rd32(c, root_flag);
-        let count_flag = rd32(c, mon_flag.wrapping_add(PUSH_COUNT));
-        let table_flag = rd32(c, mon_flag.wrapping_add(MON_TABLE_258));
+        let count_flag = bm(c, mon_flag, |a| a.opts_inst as u32);
+        let table_flag = bm(c, mon_flag, |a| a.opts_two_player_pan);
         wr32(c, table_flag.wrapping_add(count_flag.wrapping_mul(4)), 1);
         let root_view = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
         let view = read_rider(c, rider, |r| r.view_index) as u32;
         let mon_view = rd32(c, root_view);
-        let count_view = rd32(c, mon_view.wrapping_add(PUSH_COUNT));
-        let table_view = rd32(c, mon_view.wrapping_add(MON_TABLE_25C));
+        let count_view = bm(c, mon_view, |a| a.opts_inst as u32);
+        let table_view = bm(c, mon_view, |a| a.opts_two_player_side);
         wr32(c, table_view.wrapping_add(count_view.wrapping_mul(4)), view);
     }
     gcall(c, AUDIO_PLAY_PUSHED_SOUND, [sys])?;
@@ -384,46 +330,36 @@ fn start_remote_loop(c: &mut Cpu, sys: u32, rider: u32, surface: u32) -> R<()> {
     let mon_gain = rd32(c, root_before_gain);
     c.f[12] = RADIUS_100;
     c.f[13] = VANISH_MINUS_1;
-    let count_gain = rd32(c, mon_gain.wrapping_add(PUSH_COUNT));
-    let table_gain = rd32(c, mon_gain.wrapping_add(0x214));
+    let count_gain = bm(c, mon_gain, |a| a.opts_inst as u32);
+    let table_gain = bm(c, mon_gain, |a| a.opts_vol_control);
     wr32(c, table_gain.wrapping_add(count_gain.wrapping_mul(4)), gain);
 
     // source[count] = &rider->position (inline array at monitor+0x1fc).
     let rider_source = rider.wrapping_add(RIDER_SOURCE);
     let root_src = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let mon_src = rd32(c, root_src);
-    let count_src = rd32(c, mon_src.wrapping_add(PUSH_COUNT));
-    wr32(
-        c,
-        mon_src
-            .wrapping_add(count_src.wrapping_mul(4))
-            .wrapping_add(MON_SOURCE_TABLE),
-        rider_source,
-    );
+    let count_src = bm(c, mon_src, |a| a.opts_inst as u32);
+    set_position(c, mon_src, count_src, rider_source);
 
     // key[count] = the 8-byte remote loop key at 0x4a3698.
     let root_key = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let mon_key = rd32(c, root_key);
     let key = Addr(REMOTE_LOOP_KEY).read_u64_unaligned(c);
-    let queue_key = mon_key.wrapping_add(PUSH_QUEUE);
-    let count_key = rd32(c, mon_key.wrapping_add(PUSH_COUNT));
-    let key_at = queue_key
-        .wrapping_add(count_key.wrapping_mul(8))
-        .wrapping_add(0x40);
-    Addr(key_at).write_u64_unaligned(c, key);
+    let count_key = bm(c, mon_key, |a| a.opts_inst as u32);
+    set_callback(c, mon_key, count_key, key);
 
     // table 0x254[count] = 0.
     let root_254 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let mon_254 = rd32(c, root_254);
-    let count_254 = rd32(c, mon_254.wrapping_add(PUSH_COUNT));
-    let table_254 = rd32(c, mon_254.wrapping_add(MON_TABLE_254));
+    let count_254 = bm(c, mon_254, |a| a.opts_inst as u32);
+    let table_254 = bm(c, mon_254, |a| a.opts_close_on_end);
     wr32(c, table_254.wrapping_add(count_254.wrapping_mul(4)), 0);
 
     // object[count] = rider.
     let root_obj = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let mon_obj = rd32(c, root_obj);
-    let count_obj = rd32(c, mon_obj.wrapping_add(PUSH_COUNT));
-    let table_obj = rd32(c, mon_obj.wrapping_add(MON_TABLE_238));
+    let count_obj = bm(c, mon_obj, |a| a.opts_inst as u32);
+    let table_obj = bm(c, mon_obj, |a| a.opts_ptr);
     wr32(c, table_obj.wrapping_add(count_obj.wrapping_mul(4)), rider);
 
     // SndPlayParams_SetRadiusVanish(&root->queue, 100.0f, -1.0f).

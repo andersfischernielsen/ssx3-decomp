@@ -24,10 +24,12 @@ use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::soundsys_10::{bm, bm_mut};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::read_audio;
 use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -77,12 +79,15 @@ const GRR_V07: u32 = 0x38;
 const AI_TRACK_MODE: u32 = 0x78;
 
 /// `CrowdAudio`: the instance array pointer at `+0x18`, instances of 0x190 bytes.
+#[cfg(test)]
 const CROWD_INSTANCES: u32 = 0x18;
 const CROWD_INSTANCE_SIZE: u32 = 0x190;
 
 /// `PushedSound`: `p[0]` the audio root (`sys`), `p[1]` the per-level bank-index array and `p[2]`
 /// the per-level sample array.
+#[cfg(test)]
 const PUSHED_SOUND_BANKS: u32 = 0x4;
+#[cfg(test)]
 const PUSHED_SOUND_SAMPLES: u32 = 0x8;
 /// The audio root's embedded bank monitor at `sys + 0x1d8`; its fields overlap the push stack:
 /// depth (`mon+0x1c` == `sys+0x1f4`), play params pointer (`mon+0x20` == `sys+0x1f8`),
@@ -90,15 +95,14 @@ const PUSHED_SOUND_SAMPLES: u32 = 0x8;
 /// `sys+0x214`), keep-flag array pointer (`mon+0x7c` == `sys+0x254`), inline mute flags at
 /// `sys+0x1fc + depth*4`, echo array pointer at `sys+0x248`, bank entries at `sys+0xacc`.
 const PUSHED_MONITOR: u32 = 0x1d8;
+#[cfg(test)]
 const PUSHED_DEPTH: u32 = 0x1f4;
-const PUSHED_DEPTH_IN_MON: u32 = 0x1c;
+#[cfg(test)]
 const PUSHED_PARAMS: u32 = 0x1f8;
-const PUSHED_PARAMS_IN_MON: u32 = 0x20;
 const PUSHED_MUTE_BASE: u32 = 0x1fc;
-const PUSHED_VOLUMES_IN_MON: u32 = 0x38;
-const PUSHED_SCALES_IN_MON: u32 = 0x3c;
+#[cfg(test)]
 const PUSHED_ECHOES: u32 = 0x248;
-const PUSHED_KEEP_IN_MON: u32 = 0x7c;
+#[cfg(test)]
 const PUSHED_BANKS: u32 = 0xacc;
 const PUSHED_BANK_STRIDE: u32 = 0x60;
 const PUSHED_PARAM_STRIDE: u32 = 0x18;
@@ -181,9 +185,22 @@ fn rider_v07(c: &mut Cpu, rider: u32) -> R<u32> {
 
 /// The pop of the pushed level: decrement the depth word at `sys+0x1f4` and return the handle.
 fn pop_pushed_level(c: &mut Cpu, sys: u32, handle: u64) -> u64 {
-    let depth = rd32(c, sys.wrapping_add(PUSHED_DEPTH));
-    wr32(c, sys.wrapping_add(PUSHED_DEPTH), depth.wrapping_sub(1));
+    let depth = bm(c, sys, |a| a.opts_inst as u32);
+    bm_mut(c, sys, |a| a.opts_inst = depth.wrapping_sub(1) as i32);
     handle
+}
+
+/// The mute flag of level `depth` (`opts_position[depth]`, the array inline in the bank manager
+/// at `sys`; a depth past it stays a guest read).
+fn mute_flag(c: &mut Cpu, sys: u32, depth: u32) -> u32 {
+    match bm(c, sys, |a| a.opts_position.get(depth as usize).copied()) {
+        Some(flag) => flag,
+        None => rd32(
+            c,
+            sys.wrapping_add(PUSHED_MUTE_BASE)
+                .wrapping_add(depth.wrapping_shl(2)),
+        ),
+    }
 }
 
 /// The echo timers of `Audio_PlayPushedSound` (states 0x290a1c .. 0x290b10): for every echo
@@ -197,8 +214,8 @@ fn pushed_echoes(
     depth4_before: u32,
     handle: u64,
 ) -> R<u64> {
-    let depth = rd32(c, sys.wrapping_add(PUSHED_DEPTH));
-    let echo_base = rd32(c, sys.wrapping_add(PUSHED_ECHOES));
+    let depth = bm(c, sys, |a| a.opts_inst as u32);
+    let echo_base = bm(c, sys, |a| a.opts_delay);
     let echo = echo_base.wrapping_add(depth.wrapping_mul(PUSHED_ECHO_STRIDE));
     let count_word = rd32(c, echo.wrapping_add(PUSHED_ECHO_COUNT));
     if (count_word as i32) <= 0 {
@@ -236,13 +253,12 @@ fn pushed_echoes(
         }
         // 0x290a78: one timer.
         let sys_l = rd32(c, p);
-        let mon_l = sys_l.wrapping_add(PUSHED_MONITOR);
-        let depth_now = rd32(c, mon_l.wrapping_add(PUSHED_DEPTH_IN_MON));
-        let banks_arr = rd32(c, p.wrapping_add(PUSHED_SOUND_BANKS));
-        let samples_arr = rd32(c, p.wrapping_add(PUSHED_SOUND_SAMPLES));
+        let depth_now = bm(c, sys_l, |a| a.opts_inst as u32);
+        let banks_arr = read_audio(c, p, |a| a.bank_sys_bank);
+        let samples_arr = read_audio(c, p, |a| a.bank_sys_patch);
         let bank = rd32(c, banks_arr.wrapping_add(depth4_before));
         let sample = rd32(c, samples_arr.wrapping_add(depth4_before));
-        let scale_base = rd32(c, mon_l.wrapping_add(PUSHED_SCALES_IN_MON));
+        let scale_base = bm(c, sys_l, |a| a.opts_vol_control);
         let scale = rd32(c, scale_base.wrapping_add(depth_now.wrapping_shl(2)));
         let period = Addr(PUSHED_ECHO_PERIOD).read_u64_unaligned(c);
         let _ = gcall_words(
@@ -367,7 +383,7 @@ pub fn ssx_audio_system_get_rider_voice_mask(c: &mut Cpu, this: u32, rider: u32)
 /// `void CrowdAudio_StartAnticipate(CrowdAudio* self, int i)` (0x002a_7408): request the
 /// anticipation sound of crowd instance `i`, when the instance array exists.
 pub fn crowd_audio_start_anticipate(c: &mut Cpu, this: u32, index: u32) -> R<()> {
-    let instances = rd32(c, this.wrapping_add(CROWD_INSTANCES));
+    let instances = read_audio(c, this, |a| a.crowd_instances);
     if instances != 0 {
         let addr = instances.wrapping_add(index.wrapping_mul(CROWD_INSTANCE_SIZE));
         let _ = gcall(c, CROWD_INSTANCE_START_ANTICIPATE, [addr, index])?;
@@ -384,27 +400,27 @@ pub fn crowd_audio_start_anticipate(c: &mut Cpu, this: u32, index: u32) -> R<()>
 /// sound handle.
 pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
     let sys = rd32(c, p);
-    let mon = sys.wrapping_add(PUSHED_MONITOR);
-    let depth = rd32(c, mon.wrapping_add(PUSHED_DEPTH_IN_MON));
+    let depth = bm(c, sys, |a| a.opts_inst as u32);
     let depth4 = depth.wrapping_shl(2);
-    let vol_base = rd32(c, mon.wrapping_add(PUSHED_VOLUMES_IN_MON));
+    let vol_base = bm(c, sys, |a| a.opts_base_vol);
     let vol_at = vol_base.wrapping_add(depth4);
     let entry_volume = rd32(c, vol_at);
-    let muted = rd32(c, sys.wrapping_add(PUSHED_MUTE_BASE).wrapping_add(depth4)) != 0;
+    let muted = mute_flag(c, sys, depth) != 0;
     if muted {
         // Volume 0 in the volume slot; the params byte is clamped from it.
         wr32(c, vol_base.wrapping_add(depth4), 0);
-        let d = rd32(c, mon.wrapping_add(PUSHED_DEPTH_IN_MON));
-        let base = rd32(c, mon.wrapping_add(PUSHED_VOLUMES_IN_MON));
+        let d = bm(c, sys, |a| a.opts_inst as u32);
+        let base = bm(c, sys, |a| a.opts_base_vol);
         let word = rd32(c, base.wrapping_add(d.wrapping_shl(2)));
-        let params_base = rd32(c, mon.wrapping_add(PUSHED_PARAMS_IN_MON));
+        let params_base = bm(c, sys, |a| a.opts_current);
         let params_addr = params_base.wrapping_add(d.wrapping_mul(PUSHED_PARAM_STRIDE));
         c.sb(params_addr, clamp_volume(word) as u64);
     } else {
-        let scale_table = rd32(c, mon.wrapping_add(PUSHED_SCALES_IN_MON));
+        let scale_table = bm(c, sys, |a| a.opts_vol_control);
         let scale_ptr = rd32(c, scale_table.wrapping_add(depth4));
         if scale_ptr != 0 {
-            let scale = FpuF32(rd32(c, scale_ptr));
+            // The scale is a volume control inside the audio system: peeked where it is read.
+            let scale = FpuF32(c.peek_at(&[scale_ptr], |c| rd32(c, scale_ptr)));
             let limit = FpuF32(F127_BITS);
             let scaled = |c: &mut Cpu| FpuF32::from_i32(rd32(c, vol_at) as i32) * scale;
             let v = scaled(c);
@@ -432,23 +448,23 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
             // 0x29085c / 0x290884: the clamped word goes into the volume slot; then the byte
             // clamp of 0x290888 reloads the depth, volume base and params base.
             wr32(c, vol_at, stored);
-            let d = rd32(c, mon.wrapping_add(PUSHED_DEPTH_IN_MON));
-            let base = rd32(c, mon.wrapping_add(PUSHED_VOLUMES_IN_MON));
+            let d = bm(c, sys, |a| a.opts_inst as u32);
+            let base = bm(c, sys, |a| a.opts_base_vol);
             let word = rd32(c, base.wrapping_add(d.wrapping_shl(2)));
-            let params_base = rd32(c, mon.wrapping_add(PUSHED_PARAMS_IN_MON));
+            let params_base = bm(c, sys, |a| a.opts_current);
             let params_addr = params_base.wrapping_add(d.wrapping_mul(PUSHED_PARAM_STRIDE));
             c.sb(params_addr, clamp_volume(word) as u64);
         }
     }
     // 0x290904: play under the sound lock.
     let sys_lock = rd32(c, p);
-    let depth_before = rd32(c, sys_lock.wrapping_add(PUSHED_DEPTH));
+    let depth_before = bm(c, sys_lock, |a| a.opts_inst as u32);
     let _ = gcall(c, SND_LOCK, [])?;
     // pushed_bank_of: bank[depth_before] entry's value when its state word is 1, else -1.
-    let banks_ptr = rd32(c, p.wrapping_add(PUSHED_SOUND_BANKS));
+    let banks_ptr = read_audio(c, p, |a| a.bank_sys_bank);
     let bank_index = rd32(c, banks_ptr.wrapping_add(depth_before.wrapping_shl(2)));
     let sys_bank = rd32(c, p);
-    let banks_base = rd32(c, sys_bank.wrapping_add(PUSHED_BANKS));
+    let banks_base = bm(c, sys_bank, |a| a.bank_manager_bank);
     let bank_entry = banks_base.wrapping_add(bank_index.wrapping_mul(PUSHED_BANK_STRIDE));
     let bank = if rd32(c, bank_entry) == PUSHED_BANK_STATE_ON {
         rd32(c, bank_entry.wrapping_add(4))
@@ -457,10 +473,10 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
     };
     // 0x290948: SND_Play(bank, sample[depth_before], &params[depth_after]).
     let sys_play = rd32(c, p);
-    let samples_ptr = rd32(c, p.wrapping_add(PUSHED_SOUND_SAMPLES));
+    let samples_ptr = read_audio(c, p, |a| a.bank_sys_patch);
     let depth4_before = depth_before.wrapping_shl(2);
-    let depth_after = rd32(c, sys_play.wrapping_add(PUSHED_DEPTH));
-    let params_base = rd32(c, sys_play.wrapping_add(PUSHED_PARAMS));
+    let depth_after = bm(c, sys_play, |a| a.opts_inst as u32);
+    let params_base = bm(c, sys_play, |a| a.opts_current);
     let sample = rd32(c, samples_ptr.wrapping_add(depth4_before));
     let params = params_base.wrapping_add(depth_after.wrapping_mul(PUSHED_PARAM_STRIDE));
     let _ = gcall(c, SND_PLAY, [bank, sample, params, params_base])?;
@@ -483,9 +499,8 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
         }
     } else {
         // 0x29098c: a failed play pops at once when the level's keep flag is set.
-        let mon_b = sys_after_unlock.wrapping_add(PUSHED_MONITOR);
-        let depth_now = rd32(c, mon_b.wrapping_add(PUSHED_DEPTH_IN_MON));
-        let keep_base = rd32(c, mon_b.wrapping_add(PUSHED_KEEP_IN_MON));
+        let depth_now = bm(c, sys_after_unlock, |a| a.opts_inst as u32);
+        let keep_base = bm(c, sys_after_unlock, |a| a.opts_close_on_end);
         let keep = rd32(c, keep_base.wrapping_add(depth_now.wrapping_shl(2)));
         let sys_b = rd32(c, p);
         if keep != 0 {
@@ -505,16 +520,16 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
     }
     // 0x2909d0: set the bank and sample on the instance.
     let sys_s = rd32(c, p);
-    let banks_ptr = rd32(c, p.wrapping_add(PUSHED_SOUND_BANKS));
+    let banks_ptr = read_audio(c, p, |a| a.bank_sys_bank);
     let bank_index = rd32(c, banks_ptr.wrapping_add(depth4_before));
-    let banks_base = rd32(c, sys_s.wrapping_add(PUSHED_BANKS));
+    let banks_base = bm(c, sys_s, |a| a.bank_manager_bank);
     let bank_entry = banks_base.wrapping_add(bank_index.wrapping_mul(PUSHED_BANK_STRIDE));
     let bank = if (rd32(c, bank_entry) ^ 1) == 0 {
         rd32(c, bank_entry.wrapping_add(4))
     } else {
         0xffff_ffff
     };
-    let samples_ptr = rd32(c, p.wrapping_add(PUSHED_SOUND_SAMPLES));
+    let samples_ptr = read_audio(c, p, |a| a.bank_sys_patch);
     let sample = rd32(c, samples_ptr.wrapping_add(depth4_before));
     let _ = gcall(
         c,

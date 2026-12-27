@@ -26,6 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, audio_of, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, ai_table_word, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -64,36 +65,48 @@ const GET_CHANNEL_VOLUME: u32 = 0x0028_7920;
 /// vtable pointer (`+0x5558`), the speech-system subobject (`+0x5560`) and the current speech
 /// category (`+0x5738`).
 const AUDIO_SND_ROOT: u32 = 0x118;
+#[cfg(test)]
 const AUDIO_PUSH_BANK: u32 = 0x4;
+#[cfg(test)]
 const AUDIO_PUSH_SAMPLE: u32 = 0x8;
 const AUDIO_MUSIC_VPTR: u32 = 0x5558;
 const AUDIO_SPEECH_SYS: u32 = 0x5560;
+#[cfg(test)]
 const SPEECH_CATEGORY: u32 = 0x5738;
+#[cfg(test)]
 const LOOP_HANDLE: u32 = 0x5fc8;
+#[cfg(test)]
 const LOOP_ACTIVE: u32 = 0x5fc4;
+#[cfg(test)]
 const WIPEOUT_ABORTED: u32 = 0x5fd4;
+#[cfg(test)]
 const WIPEOUT_ABORT_PENDING: u32 = 0x5fd0;
+#[cfg(test)]
 const RIDER_LOOP_HANDLE: u32 = 0x59e0;
+#[cfg(test)]
 const RIDER_LOOP_COUNT: u32 = 0x59e4;
+#[cfg(test)]
 const LOOP_SFX_ARMED: u32 = 0x6c74;
+/// `mCallback` of the play options, and `mLastWipeoutRecoverPercent`, for a slot past their arrays.
+const OPTS_CALLBACK: u32 = 0x6eb0;
+const LAST_WIPEOUT_RECOVER: u32 = 0x6080;
+/// The attached object-loop slots.
+const OBJECT_SLOTS: usize = 30;
 
 /// The bank manager / monitor layout (the old bodies address the manager pointer `mgr` at
 /// `+0x1d8` of the monitor: push template `+0x1dc`, push count `+0x1f4`, record array `+0x1f8`,
 /// inline handle array `+0x1fc`, table pointers at `+0x20c`..`+0x25c`, gains array `+0x214`).
 const MONITOR_OFFSET: u32 = 0x1d8;
+#[cfg(test)]
 const PUSH_COUNT: u32 = 0x1f4;
+#[cfg(test)]
 const PUSH_RECORDS: u32 = 0x1f8;
 const PUSH_TEMPLATE: u32 = 0x1dc;
 const PUSH_HANDLES: u32 = 0x1fc;
 const PUSH_RECORD_SIZE: u32 = 0x18;
-const PUSH_TABLE_GAIN: u32 = 0x3c;
+#[cfg(test)]
 const PUSH_GAIN_PTR: u32 = 0x214;
 
-/// `SSXAudioSystem` attached object-loop slots: 30 slots of 0x30 bytes at `+0x5a00`, active word
-/// at `+0`, handle at `+0x24`.
-const OBJECT_SLOT: u32 = 0x5a00;
-const OBJECT_SLOT_STRIDE: u32 = 0x30;
-const OBJECT_SLOT_HANDLE: u32 = 0x24;
 const OBJECT_ACTIVE: u32 = 1;
 
 /// The 64-bit echo period in the image.
@@ -129,19 +142,23 @@ fn call_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u32> {
     Ok(c.g[V0][0] as u32)
 }
 
+/// `cSndPlayOpts::mInst` of the audio system at `a`: the play-option slot being filled.
+fn push_count(c: &mut Cpu, a: u32) -> u32 {
+    read_audio(c, a, |s| s.opts_inst) as u32
+}
+
 /// One word-table store of the inlined play-option push: `table[count] = value` (or `+extra`),
-/// reading the count and table base from memory each time as the old body does.
+/// reading the count and table base from the audio system `a` each time as the old body does.
 fn push_store(
     c: &mut Cpu,
-    mgr: u32,
-    monitor: u32,
-    table_off: u32,
+    a: u32,
+    table: fn(&SsxAudio) -> u32,
     shift: u32,
     extra: u32,
     value: u32,
 ) {
-    let count = rd32(c, mgr.wrapping_add(PUSH_COUNT));
-    let base = rd32(c, monitor.wrapping_add(table_off));
+    let count = push_count(c, a);
+    let base = read_audio(c, a, table);
     let at = base
         .wrapping_add(count.wrapping_shl(shift))
         .wrapping_add(extra);
@@ -155,11 +172,11 @@ fn push_store(
 /// play the pushed sound and return its handle.
 fn push_and_play(c: &mut Cpu, this: u32, bank: u32, sample: u32, channel: u32) -> R<u32> {
     let mgr = rd32(c, this);
-    let monitor = mgr.wrapping_add(MONITOR_OFFSET);
-    let bumped = rd32(c, mgr.wrapping_add(PUSH_COUNT)).wrapping_add(1);
-    wr32(c, mgr.wrapping_add(PUSH_COUNT), bumped);
-    let count = rd32(c, mgr.wrapping_add(PUSH_COUNT));
-    let records = rd32(c, mgr.wrapping_add(PUSH_RECORDS));
+    let a = audio_of(mgr, BANK_MANAGER);
+    let bumped = push_count(c, a).wrapping_add(1);
+    with_audio(c, a, |s| s.opts_inst = bumped as i32);
+    let count = push_count(c, a);
+    let records = read_audio(c, a, |s| s.opts_current);
     let dest = records.wrapping_add(count.wrapping_mul(PUSH_RECORD_SIZE));
     // Load the whole 24-byte template before storing any of it (old ldl/ldr then sdl/sdr pairs).
     let w0 = Addr(mgr.wrapping_add(PUSH_TEMPLATE)).read_u64_unaligned(c);
@@ -168,64 +185,74 @@ fn push_and_play(c: &mut Cpu, this: u32, bank: u32, sample: u32, channel: u32) -
     Addr(dest).write_u64_unaligned(c, w0);
     Addr(dest.wrapping_add(8)).write_u64_unaligned(c, w1);
     Addr(dest.wrapping_add(16)).write_u64_unaligned(c, w2);
-    // Inline handle array entry (`monitor + 0x24 + 4 * count`) = 0.
-    let count = rd32(c, mgr.wrapping_add(PUSH_COUNT));
-    let handle_at = mgr
-        .wrapping_add(count.wrapping_shl(2))
-        .wrapping_add(PUSH_HANDLES);
-    wr32(c, handle_at, 0);
+    // Inline handle array entry (`mPosition[count]`) = 0.
+    let count = push_count(c, a);
+    if count < 4 {
+        with_audio(c, a, |s| s.opts_position[count as usize] = 0);
+    } else {
+        let handle_at = mgr
+            .wrapping_add(count.wrapping_shl(2))
+            .wrapping_add(PUSH_HANDLES);
+        wr32(c, handle_at, 0);
+    }
     // Table 0x34 (positions) entry = 0.
-    let count = rd32(c, mgr.wrapping_add(PUSH_COUNT));
-    let t34 = rd32(c, monitor.wrapping_add(0x34));
+    let count = push_count(c, a);
+    let t34 = read_audio(c, a, |s| s.opts_pos_static);
     wr32(c, t34.wrapping_add(count.wrapping_shl(2)), 0);
     // Table 0x38 entry = sign-extended first byte of the new record.
-    let count_a = rd32(c, mgr.wrapping_add(PUSH_COUNT));
-    let count_b = rd32(c, mgr.wrapping_add(PUSH_COUNT));
-    let record = rd32(c, monitor.wrapping_add(0x20));
+    let count_a = push_count(c, a);
+    let count_b = push_count(c, a);
+    let record = read_audio(c, a, |s| s.opts_current);
     let idx4 = count_a.wrapping_shl(2);
     let rec_off = count_b.wrapping_mul(PUSH_RECORD_SIZE);
-    let t38 = rd32(c, monitor.wrapping_add(0x38));
+    let t38 = read_audio(c, a, |s| s.opts_base_vol);
     let first = c.lb(record.wrapping_add(rec_off)) as u32;
     wr32(c, t38.wrapping_add(idx4), first);
     // Table 0x3c entry = 0.
-    let count = rd32(c, mgr.wrapping_add(PUSH_COUNT));
-    let t3c = rd32(c, monitor.wrapping_add(PUSH_TABLE_GAIN));
+    let count = push_count(c, a);
+    let t3c = read_audio(c, a, |s| s.opts_vol_control);
     wr32(c, t3c.wrapping_add(count.wrapping_shl(2)), 0);
-    // memset(monitor + 0x40 + 8 * count, 0, 8).
-    let count = rd32(c, mgr.wrapping_add(PUSH_COUNT));
-    let slot = monitor
-        .wrapping_add(count.wrapping_shl(3))
-        .wrapping_add(0x40);
-    gcall(c, MEMSET, [slot, 0, 8])?;
+    // memset(&mCallback[count], 0, 8): the callee clears the member pointer in the audio system.
+    let count = push_count(c, a);
+    let slot = a
+        .wrapping_add(OPTS_CALLBACK)
+        .wrapping_add(count.wrapping_shl(3));
+    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
     // Zero the remaining entries (the old compiler order).
-    for off in [0x60u32, 0x64, 0x68, 0x6c] {
-        push_store(c, mgr, monitor, off, 2, 0, 0);
+    let zeroed: [fn(&SsxAudio) -> u32; 4] = [
+        |s| s.opts_ptr,
+        |s| s.opts_viewport,
+        |s| s.opts_vanish,
+        |s| s.opts_radius,
+    ];
+    for table in zeroed {
+        push_store(c, a, table, 2, 0, 0);
     }
     // Table 0x70 (16-byte records): [1]=0, [0]=100, [2]=90, [3]=50.
-    push_store(c, mgr, monitor, 0x70, 4, 4, 0);
-    push_store(c, mgr, monitor, 0x70, 4, 0, 0x64);
-    push_store(c, mgr, monitor, 0x70, 4, 8, 0x5a);
-    push_store(c, mgr, monitor, 0x70, 4, 0xc, 0x32);
-    push_store(c, mgr, monitor, 0x74, 2, 0, 0);
-    push_store(c, mgr, monitor, 0x80, 2, 0, 0);
-    push_store(c, mgr, monitor, 0x84, 2, 0, 0);
-    push_store(c, mgr, monitor, 0x78, 2, 0, 0x7f);
-    push_store(c, mgr, monitor, 0x7c, 2, 0, 1);
+    push_store(c, a, |s| s.opts_delay, 4, 4, 0);
+    push_store(c, a, |s| s.opts_delay, 4, 0, 0x64);
+    push_store(c, a, |s| s.opts_delay, 4, 8, 0x5a);
+    push_store(c, a, |s| s.opts_delay, 4, 0xc, 0x32);
+    push_store(c, a, |s| s.opts_external_vol, 2, 0, 0);
+    push_store(c, a, |s| s.opts_two_player_pan, 2, 0, 0);
+    push_store(c, a, |s| s.opts_two_player_side, 2, 0, 0);
+    push_store(c, a, |s| s.opts_map_to_max_vol, 2, 0, 0x7f);
+    push_store(c, a, |s| s.opts_close_on_end, 2, 0, 1);
     // pushBank[count] and pushSample[count].
     let mgr_now = rd32(c, this);
-    let bank_base = rd32(c, this.wrapping_add(AUDIO_PUSH_BANK));
-    let count = rd32(c, mgr_now.wrapping_add(PUSH_COUNT));
+    let bank_base = read_audio(c, this, |s| s.bank_sys_bank);
+    let count = push_count(c, audio_of(mgr_now, BANK_MANAGER));
     wr32(c, bank_base.wrapping_add(count.wrapping_shl(2)), bank);
     let mgr_now = rd32(c, this);
-    let sample_base = rd32(c, this.wrapping_add(AUDIO_PUSH_SAMPLE));
-    let count = rd32(c, mgr_now.wrapping_add(PUSH_COUNT));
+    let sample_base = read_audio(c, this, |s| s.bank_sys_patch);
+    let count = push_count(c, audio_of(mgr_now, BANK_MANAGER));
     wr32(c, sample_base.wrapping_add(count.wrapping_shl(2)), sample);
     // Refresh the entry's gain pointer (channel gain lookup, then the monitor's gains table).
     let snd_root = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
     let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [this, channel, 0])?;
-    let mgr_now = rd32(c, snd_root);
-    let count = rd32(c, mgr_now.wrapping_add(PUSH_COUNT));
-    let gains = rd32(c, mgr_now.wrapping_add(PUSH_GAIN_PTR));
+    let now = audio_of(rd32(c, snd_root), BANK_MANAGER);
+    let count = push_count(c, now);
+    let gains = read_audio(c, now, |s| s.opts_vol_control);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain);
     gcall(c, PLAY_PUSHED_SOUND, [this])
 }
@@ -236,23 +263,22 @@ fn push_and_play(c: &mut Cpu, this: u32, bank: u32, sample: u32, channel: u32) -
 /// attached object-loop slots and stop every active one (handle at `+0x24`, monitor at
 /// `** 0x118 + 0x1d8`, argument `a2 = 1`, `f12 = 0`), clearing its active word.
 pub fn stop_all_object_loops(c: &mut Cpu, this: u32) -> R<()> {
-    let end = this.wrapping_add(0x5a0);
-    let mut slot = this;
-    let mut active = rd32(c, slot.wrapping_add(OBJECT_SLOT));
+    let mut slot = 0;
+    let mut active = read_audio(c, this, |a| a.attached_sounds[slot].used) as u32;
     loop {
         if active == OBJECT_ACTIVE {
             let root = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-            let handle = rd32(c, slot.wrapping_add(OBJECT_SLOT + OBJECT_SLOT_HANDLE));
+            let handle = read_audio(c, this, |a| a.attached_sounds[slot].handle) as u32;
             let monitor = rd32(c, root).wrapping_add(MONITOR_OFFSET);
             c.f[12] = 0;
             gcall(c, STOP_HANDLE, [monitor, handle, 1])?;
-            wr32(c, slot.wrapping_add(OBJECT_SLOT), 0);
+            with_audio(c, this, |a| a.attached_sounds[slot].used = 0);
         }
-        slot = slot.wrapping_add(OBJECT_SLOT_STRIDE);
-        if !((slot as i32 as i64) < (end as i32 as i64)) {
+        slot += 1;
+        if slot >= OBJECT_SLOTS {
             break;
         }
-        active = rd32(c, slot.wrapping_add(OBJECT_SLOT));
+        active = read_audio(c, this, |a| a.attached_sounds[slot].used) as u32;
         if event_due(c) {
             deliver_event_here(c, 0x0029_80e0);
         }
@@ -311,11 +337,11 @@ pub fn on_bonus_trick(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
 /// armed (`+0x6c74`), push sample 0 of bank 9 through channel 5, play it and store its handle at
 /// `+0x5fc8`; always mark the loop active (`+0x5fc4 = 1`).
 pub fn start_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(LOOP_SFX_ARMED)) != 0 {
+    if read_audio(c, this, |a| a.track_bank_loaded[1]) != 0 {
         let handle = push_and_play(c, this, 9, 0, 5)?;
-        wr32(c, this.wrapping_add(LOOP_HANDLE), handle);
+        with_audio(c, this, |a| a.tone_handle = handle as i32);
     }
-    wr32(c, this.wrapping_add(LOOP_ACTIVE), 1);
+    with_audio(c, this, |a| a.playing_tone = 1);
     Ok(())
 }
 
@@ -323,15 +349,15 @@ pub fn start_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
 /// active, stop its handle when non-negative and clear the handle to -1, then clear the active
 /// flag.
 pub fn stop_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(LOOP_ACTIVE)) != 0 {
-        let handle = rd32(c, this.wrapping_add(LOOP_HANDLE));
+    if read_audio(c, this, |a| a.playing_tone) != 0 {
+        let handle = read_audio(c, this, |a| a.tone_handle) as u32;
         if (handle as i32) >= 0 {
             let root = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
             let monitor = rd32(c, root).wrapping_add(MONITOR_OFFSET);
             gcall(c, STOP_HANDLE, [monitor, handle, 1])?;
-            wr32(c, this.wrapping_add(LOOP_HANDLE), u32::MAX);
+            with_audio(c, this, |a| a.tone_handle = -1);
         }
-        wr32(c, this.wrapping_add(LOOP_ACTIVE), 0);
+        with_audio(c, this, |a| a.playing_tone = 0);
     }
     Ok(())
 }
@@ -342,7 +368,7 @@ pub fn stop_loop_sfx(c: &mut Cpu, this: u32) -> R<()> {
 /// the music-system vtable slot 0x20 with `(this + 0x118, 0x27, this + 0x118)`, and clear the
 /// abort words.
 pub fn on_mission_abort(c: &mut Cpu, this: u32, flag: u64) -> R<()> {
-    if rd32(c, this.wrapping_add(WIPEOUT_ABORTED)) == 0 {
+    if read_audio(c, this, |a| a.in_big_challenge) == 0 {
         return Ok(());
     }
     if flag == 0 {
@@ -361,8 +387,10 @@ pub fn on_mission_abort(c: &mut Cpu, this: u32, flag: u64) -> R<()> {
     let target = rd32(c, vt.wrapping_add(0x24));
     let method_this = obj.wrapping_add(delta);
     gcall(c, target, [method_this, 0x27, obj])?;
-    wr32(c, this.wrapping_add(WIPEOUT_ABORTED), 0);
-    wr32(c, this.wrapping_add(WIPEOUT_ABORT_PENDING), 0);
+    with_audio(c, this, |a| {
+        a.in_big_challenge = 0;
+        a.cur_big_challenge_type = 0;
+    });
     Ok(())
 }
 
@@ -370,10 +398,17 @@ pub fn on_mission_abort(c: &mut Cpu, this: u32, flag: u64) -> R<()> {
 /// clear the per-voice wipeout flag at `self + 4 * *(rider + 0x870) + 0x6080`.
 pub fn reset_wipeout_sfx(c: &mut Cpu, this: u32, rider: u32) {
     let voice = read_rider(c, rider, |x| x.view_index as u32);
-    let at = this
-        .wrapping_add(voice.wrapping_shl(2))
-        .wrapping_add(0x6080);
-    wr32(c, at, 0);
+    if voice < 2 {
+        with_audio(c, this, |a| {
+            a.last_wipeout_recover_percent[voice as usize] = 0.0;
+        });
+    } else {
+        // A view past the two players lands past the array: guest bytes.
+        let at = this
+            .wrapping_add(voice.wrapping_shl(2))
+            .wrapping_add(LAST_WIPEOUT_RECOVER);
+        wr32(c, at, 0);
+    }
 }
 
 /// `void SSXAudioSystem_StopRiderLoops(SSXAudioSystem* self)` (0x29ed18): stop the two wipeout
@@ -388,14 +423,14 @@ pub fn stop_rider_loops(c: &mut Cpu, this: u32) -> R<()> {
     let rider = c.read_object::<Ai, _>(race, |a| a.riders[0]);
     gcall(c, STOP_WIPEOUT_LOOP2, [this, rider])?;
     gcall(c, STOP_TRICK_METER_SOUND, [this, 0])?;
-    let count = rd32(c, this.wrapping_add(RIDER_LOOP_COUNT));
+    let count = read_audio(c, this, |a| a.turbo_ref) as u32;
     if (count as i32) > 0 {
         let root = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
-        let handle = rd32(c, this.wrapping_add(RIDER_LOOP_HANDLE));
+        let handle = read_audio(c, this, |a| a.turbo_handle) as u32;
         let monitor = rd32(c, root).wrapping_add(MONITOR_OFFSET);
         c.f[12] = 0;
         gcall(c, STOP_HANDLE, [monitor, handle, 1])?;
-        wr32(c, this.wrapping_add(RIDER_LOOP_COUNT), 0);
+        with_audio(c, this, |a| a.turbo_ref = 0);
     }
     Ok(())
 }
@@ -406,7 +441,7 @@ pub fn get_current_speech_category(c: &mut Cpu, this: u32, flag: u64) -> u32 {
     if flag != 0 {
         u32::MAX
     } else {
-        rd32(c, this.wrapping_add(SPEECH_CATEGORY))
+        read_audio(c, this, |a| a.speech_volume_id) as u32
     }
 }
 
