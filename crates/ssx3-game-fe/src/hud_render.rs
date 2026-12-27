@@ -49,6 +49,7 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::hud::read_hud;
 use ssx3_game_base::race::{Ai, GameModule, HudFx, read_hud_fx, read_metrix, read_rider};
 use ssx3_game_sys::printf::sprintf_guest_format;
 
@@ -360,6 +361,18 @@ fn screen_items(c: &mut Cpu, screen: u64) -> u64 {
 /// The screen's item count (`metrix.num_hu_dfx`), sign-extended like `lw`.
 fn screen_count(c: &mut Cpu, screen: u64) -> u64 {
     read_metrix(c, screen as u32, |x| x.num_hu_dfx) as i64 as u64
+}
+
+/// The HUD's `mRenderFlags`, sign-extended like `lw`.
+fn render_flags(c: &mut Cpu, this: u64) -> u64 {
+    sx(read_hud(c, this as u32, |h| h.render_flags))
+}
+
+/// The HUD's hold words `mbHideHUD` and `mHideHUDOV`, sign-extended like `lw`.
+fn hold_words(c: &mut Cpu, this: u64) -> (u64, u64) {
+    read_hud(c, this as u32, |h| {
+        (h.hide_hud as i64 as u64, h.hide_hud_ov as i64 as u64)
+    })
 }
 
 /// `lwc1 base+field`.
@@ -885,8 +898,8 @@ pub fn c_ov_state_hud1p_render(c: &mut Cpu, this: u64) -> Res<()> {
         return Ok(());
     };
     font_setup(c, &mut r);
-    let first = word(c, this, hud::METERS);
-    if (first as i64) >= 0 {
+    let first = read_hud(c, this as u32, |h| h.rider_info[0].rider);
+    if first >= 0 {
         r.panel_row = 0;
         run_meters(c, &mut r)?;
     }
@@ -921,10 +934,10 @@ fn prologue(c: &mut Cpu, this: u64) -> Res<Option<HudRender>> {
     };
 
     // Text A, with a backing rect around the block the draw reports.
-    if word(c, this, hud::FLAGS) & hud::FLAG_TEXT_A != 0 {
+    if render_flags(c, this) & hud::FLAG_TEXT_A != 0 {
         let args = Wrapped {
             hud: this,
-            font: word(c, this, hud::FONT_W),
+            font: sx(read_hud(c, this as u32, |h| h.fe_font)),
             elems: r.layout,
             index: hud::TEXT_A_ELEM,
             text: sub(this, hud::TEXT_A),
@@ -947,10 +960,10 @@ fn prologue(c: &mut Cpu, this: u64) -> Res<Option<HudRender>> {
         draw_rect(c, this, [left, top], [width, height], UNIT, colour)?;
     }
     // Text B.
-    if word(c, this, hud::FLAGS) & hud::FLAG_TEXT_B != 0 {
+    if render_flags(c, this) & hud::FLAG_TEXT_B != 0 {
         let args = Wrapped {
             hud: this,
-            font: word(c, this, hud::FONT_W),
+            font: sx(read_hud(c, this as u32, |h| h.fe_font)),
             elems: r.layout,
             index: hud::TEXT_B_ELEM,
             text: sub(this, hud::TEXT_B),
@@ -960,15 +973,17 @@ fn prologue(c: &mut Cpu, this: u64) -> Res<Option<HudRender>> {
         hud_text::hud_draw_wrapped_text_w(c, &args)?;
     }
     // The fading text while the slide timer runs.
-    if word(c, this, hud::HOLD_B) == 0
-        && word(c, this, hud::FLAGS) & hud::FLAG_FADING_TEXT != 0
-        && ZERO.lt(float(c, this, hud::SLIDE_TIMER))
+    if hold_words(c, this).1 == 0
+        && render_flags(c, this) & hud::FLAG_FADING_TEXT != 0
+        && ZERO.lt(FpuF32::from_f32(read_hud(c, this as u32, |h| {
+            h.big_radio_anim_frame
+        })))
     {
         let one_player = (r.players == 1) as u64;
         call(c, HUD_DRAW_FADING_TEXT, &[this, r.layout, one_player])?;
     }
     // The option icon text.
-    let option_t = float(c, this, hud::OPTION_ICON_T);
+    let option_t = FpuF32::from_f32(read_hud(c, this as u32, |h| h.nis_skip_message_frame));
     if ZERO.le(option_t) {
         c.f[12] = option_t.0;
         call(c, HUD_DRAW_OPTION_ICON_TEXT, &[this, r.layout])?;
@@ -976,7 +991,8 @@ fn prologue(c: &mut Cpu, this: u64) -> Res<Option<HudRender>> {
     r.options_hidden = c.lwu(OPTIONS) as u32 & 0xc000_0000 == 0x8000_0000;
 
     // Bail while held or while the replay is in its first frames (1..9, or negative).
-    let bail = if word(c, this, hud::HOLD_A) != 0 || word(c, this, hud::HOLD_B) != 0 {
+    let (hold_a, hold_b) = hold_words(c, this);
+    let bail = if hold_a != 0 || hold_b != 0 {
         true
     } else {
         let gapp = gp_word(c, GP_APP);
@@ -999,15 +1015,11 @@ fn font_setup(c: &mut Cpu, r: &mut HudRender) {
     r.m = 0;
     r.meter = sub(this, hud::METERS);
     let two = TWO;
-    let font_w = word(c, this, hud::FONT_W);
+    let (font_w, font) = read_hud(c, this as u32, |h| (sx(h.fe_font), sx(h.hud_font)));
     font_shadow(c, font_w, SHADOW);
-    let font_w = word(c, this, hud::FONT_W);
     font_offset(c, font_w, two, two);
-    let font = word(c, this, hud::FONT);
     font_shadow(c, font, SHADOW);
-    let font = word(c, this, hud::FONT);
     font_offset(c, font, two, two);
-    let font = word(c, this, hud::FONT);
     font_scale(c, font, UNIT);
 }
 
@@ -1038,7 +1050,7 @@ pub fn next_meter(c: &mut Cpu, r: &mut HudRender) -> bool {
         .wrapping_add(hud::METERS);
     let meter = sx((r.this as u32).wrapping_add(offset));
     r.meter = meter;
-    if (c.lw(meter as u32) as i64) < 0 {
+    if read_hud(c, r.this as u32, |h| h.rider_info[m as usize].rider) < 0 {
         return false;
     }
     r.panel_row = 0;
@@ -1051,7 +1063,8 @@ pub fn next_meter(c: &mut Cpu, r: &mut HudRender) -> bool {
 fn meter_head(c: &mut Cpu, r: &mut HudRender) -> Res<bool> {
     let this = r.this;
     let meter = r.meter;
-    let slot = word(c, meter, meter::PLAYER) as u32 as i32;
+    let m = r.m as usize;
+    let slot = read_hud(c, this as u32, |h| h.rider_info[m].rider);
     let gapp = gp_word(c, GP_APP);
     let game = word(c, gapp, app::GAME);
     let ai = c.read_object::<GameModule, _>(game as u32, |g| g.ai);
@@ -1071,12 +1084,17 @@ fn meter_head(c: &mut Cpu, r: &mut HudRender) -> Res<bool> {
     if (index as i64) >= r.players {
         return Ok(false);
     }
-    let clear = word(c, meter, meter::CLEAR);
-    let flags = word(c, this, hud::FLAGS);
-    let set = word(c, meter, meter::SET);
+    let (clear, flags, set, style) = read_hud(c, this as u32, |h| {
+        let info = &h.rider_info[m];
+        (
+            info.render_filter_mask as i32 as i64 as u64,
+            h.render_flags as i32 as i64 as u64,
+            info.render_add_mask as i32 as i64 as u64,
+            info.render_center_area_display as i64,
+        )
+    });
     r.flags = sx(((flags & !clear) | set) as u32);
     if r.flags & meter::FLAG_RACE_TIME != 0 {
-        let style = word(c, meter, meter::STYLE) as i64;
         if style == 2 {
             call(c, DRAW_RACE_TIME, &[this, r.layout, meter, r.m, 1])?;
         } else if style == 1 {

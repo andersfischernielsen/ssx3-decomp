@@ -36,6 +36,7 @@ use crate::hud_render::{
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::{Ai, GameModule};
 
 // ---------------------------------------------------------------------------------------------
@@ -50,8 +51,6 @@ const FE_FORMAT_MONEY: u32 = 0x0019_8af0;
 
 /// `cOVStateHUD1P` fields these arms read.
 mod hud_at {
-    /// `MESSAGE_TIMER` (float).
-    pub const MESSAGE_TIMER: u32 = 0x3c0;
     pub const MESSAGE_ID: u32 = 0x3c4;
     /// The money the "mission success" line shows.
     pub const MESSAGE_PARAM: u32 = 0x3c8;
@@ -103,6 +102,45 @@ const OUTGOING: u32 = 0x30;
 /// `lw base+offset`, sign-extended.
 fn word(c: &mut Cpu, base: u64, offset: u32) -> u64 {
     c.lw((base as u32).wrapping_add(offset))
+}
+
+/// The word of the typed HUD at byte offset `offset` (a `hud_at` field), sign-extended like the
+/// `lw` it replaces; the guest bytes when no typed HUD lives at `this`.
+fn hud_word(c: &mut Cpu, this: u64, offset: u32) -> u64 {
+    read_hud(c, this as u32, |h| {
+        let value = match offset {
+            0x3c4 => h.event_state_hfx as u32,
+            0x3c8 => h.event_state_data as u32,
+            0x428 => h.fe_font,
+            0x42c => h.hud_font,
+            0x434..=0x443 => h.countdown_elements[((offset - 0x434) / 4) as usize],
+            0x444..=0x45b => h.num_white[((offset - 0x444) / 4) as usize],
+            0x45c..=0x46b => h.num_ordinal[((offset - 0x45c) / 4) as usize],
+            0x494..=0x4fb => h.gen_tex_elem[((offset - 0x494) / 4) as usize],
+            _ => panic!("HUD field at {offset:#x} is not a word these arms read"),
+        };
+        sx(value)
+    })
+}
+
+/// `lwc1`-bits of `mEventStateFrame` (`MESSAGE_TIMER`).
+fn message_timer(c: &mut Cpu, this: u64) -> FpuF32 {
+    read_hud(c, this as u32, |h| FpuF32(h.event_state_frame.to_bits()))
+}
+
+/// `mRenderCenterAreaDisplay` of the rider panel `meter` (`this + 0x48 + 0x8c * slot`, `+0x88`):
+/// from the typed HUD that holds it, else the guest bytes.
+fn center_area_display(c: &mut Cpu, meter: u64) -> i64 {
+    let home = (0..2usize).find_map(|slot| {
+        let hud = (meter as u32).wrapping_sub(0x48 + 0x8c * slot as u32);
+        c.live_object::<Hud1P>(hud).map(|_| (hud, slot))
+    });
+    match home {
+        Some((hud, slot)) => read_hud(c, hud, |h| {
+            i64::from(h.rider_info[slot].render_center_area_display)
+        }),
+        None => word(c, meter, 0x88) as i64,
+    }
 }
 
 /// A sign-extended `int` as a whole register.
@@ -164,7 +202,7 @@ pub fn wrapped(c: &mut Cpu, r: &HudRender, it: &Item) -> Res<()> {
     if r.flags & 0x4000 == 0 {
         return Ok(());
     }
-    let font = word(c, r.this, hud_at::FONT_WIDE);
+    let font = hud_word(c, r.this, hud_at::FONT_WIDE);
     bridge(
         c,
         HUD_DRAW_WRAPPED_TEXT,
@@ -181,7 +219,7 @@ pub fn bonus_line(c: &mut Cpu, r: &HudRender, it: &Item) -> Res<()> {
     if r.players != 1 || r.flags & 0x400_0000 == 0 {
         return Ok(());
     }
-    let font = word(c, r.this, hud_at::FONT_WIDE);
+    let font = hud_word(c, r.this, hud_at::FONT_WIDE);
     draw_text_elem(
         c,
         r,
@@ -208,14 +246,14 @@ pub fn time_bonus(c: &mut Cpu, r: &HudRender, it: &Item, kind: u32) -> Res<()> {
     if r.flags & 4 == 0 {
         return Ok(());
     }
-    if word(c, r.this, hud_at::MESSAGE_ID) as i64 != MESSAGE_COUNTDOWN {
+    if hud_word(c, r.this, hud_at::MESSAGE_ID) as i64 != MESSAGE_COUNTDOWN {
         return Ok(());
     }
     let p = bonus_pulse(c, it.t, -0x56b4, -0x56b0, -0x56ac);
     let value = it.value as i32;
     // Kind 42 (0x2a) has its own element and texture and a colour by the sign.
     let (index, texture, colour_at_address) = if kind == 0x2a {
-        let texture = word(c, r.this, hud_at::TEXTURE_BONUS_A);
+        let texture = hud_word(c, r.this, hud_at::TEXTURE_BONUS_A);
         let colour = if value < 0 {
             COLOUR_NEGATIVE
         } else {
@@ -223,7 +261,7 @@ pub fn time_bonus(c: &mut Cpu, r: &HudRender, it: &Item, kind: u32) -> Res<()> {
         };
         (0x40, texture, colour)
     } else {
-        let texture = word(c, r.this, hud_at::TEXTURE_BONUS_B);
+        let texture = hud_word(c, r.this, hud_at::TEXTURE_BONUS_B);
         (0x41, texture, COLOUR_TIME)
     };
     let colour = colour_at(c, colour_at_address);
@@ -270,11 +308,11 @@ pub fn bonus_points(c: &mut Cpu, r: &HudRender, it: &Item) -> Res<()> {
     if r.flags & 2 == 0 {
         return Ok(());
     }
-    if word(c, r.this, hud_at::MESSAGE_ID) as i64 != MESSAGE_COUNTDOWN {
+    if hud_word(c, r.this, hud_at::MESSAGE_ID) as i64 != MESSAGE_COUNTDOWN {
         return Ok(());
     }
     let p = bonus_pulse(c, it.t, -0x56a4, -0x56a0, -0x569c);
-    let texture = word(c, r.this, hud_at::TEXTURE_BONUS_A);
+    let texture = hud_word(c, r.this, hud_at::TEXTURE_BONUS_A);
     let (aligned, size, scale) = draw_elem_sprite(c, r, 0x40, texture, r.m, Some(p), None)?;
 
     let [x, y] = bottom_middle(aligned, size);
@@ -288,11 +326,11 @@ pub fn bonus_points(c: &mut Cpu, r: &HudRender, it: &Item) -> Res<()> {
     };
     let colour = colour_at(c, colour_address);
 
-    let font = word(c, r.this, hud_at::FONT);
+    let font = hud_word(c, r.this, hud_at::FONT);
     font_scale(c, font, text_scale);
-    let font = word(c, r.this, hud_at::FONT);
+    let font = hud_word(c, r.this, hud_at::FONT);
     font_colour(c, font, colour);
-    let font = word(c, r.this, hud_at::FONT);
+    let font = hud_word(c, r.this, hud_at::FONT);
     lend_text(c, text.as_bytes(), |c, at| {
         bridge(
             c,
@@ -303,7 +341,7 @@ pub fn bonus_points(c: &mut Cpu, r: &HudRender, it: &Item) -> Res<()> {
         )
         .map(|_| ())
     })?;
-    let font = word(c, r.this, hud_at::FONT);
+    let font = hud_word(c, r.this, hud_at::FONT);
     font_scale(c, font, [FpuF32::ONE, FpuF32::ONE]);
     Ok(())
 }
@@ -330,10 +368,10 @@ pub fn style_sprite(c: &mut Cpu, r: &HudRender, _it: &Item, kind: u32) -> Res<()
     if r.flags & 0x10_0000 == 0 {
         return Ok(());
     }
-    if word(c, r.meter, 0x88) as i64 != style {
+    if center_area_display(c, r.meter) != style {
         return Ok(());
     }
-    let texture = word(c, r.this, texture_offset);
+    let texture = hud_word(c, r.this, texture_offset);
     draw_elem_sprite(c, r, index, texture, r.m, None, None)?;
     Ok(())
 }
@@ -345,14 +383,14 @@ pub fn trick_lerp(c: &mut Cpu, r: &HudRender, it: &Item, kind: u32) -> Res<()> {
     if r.flags & 0x400_0000 == 0 || r.flags & 0x200 != 0 {
         return Ok(());
     }
-    let font = word(c, r.this, hud_at::FONT);
+    let font = hud_word(c, r.this, hud_at::FONT);
     font_offset(c, font, FpuF32::ZERO, FpuF32::ZERO);
     let second = kind == 0x24;
     let first_index = if second { 0x16 } else { 0x15 };
     let from = gp_float(c, -0x5694);
     let mut p = FpuF32::ONE;
     let rect = if from.le(it.t) {
-        let font = word(c, r.this, hud_at::FONT);
+        let font = hud_word(c, r.this, hud_at::FONT);
         draw_text_lerp_rect(
             c,
             r,
@@ -374,7 +412,7 @@ pub fn trick_lerp(c: &mut Cpu, r: &HudRender, it: &Item, kind: u32) -> Res<()> {
         let x = it.t * gp_float(c, -0x5690);
         p = pulse(c, x, -0x568c, -0x5688, -0x5684);
         let colour = colour_at(c, if second { 0x004c_8548 } else { 0x004c_8528 });
-        let font = word(c, r.this, hud_at::FONT);
+        let font = hud_word(c, r.this, hud_at::FONT);
         draw_text_lerp_rect(
             c,
             r,
@@ -425,7 +463,7 @@ pub fn trick_lerp(c: &mut Cpu, r: &HudRender, it: &Item, kind: u32) -> Res<()> {
         )?;
         Ok(())
     })?;
-    let font = word(c, r.this, hud_at::FONT);
+    let font = hud_word(c, r.this, hud_at::FONT);
     font_offset(c, font, TWO, TWO);
     Ok(())
 }
@@ -487,7 +525,7 @@ fn faded_sprite(
 /// `MESSAGE_ID` 0x50 the countdown digit, on 8 its sprite, on 0x3a "MISSION SUCCESS" and the
 /// money, else nothing.
 pub fn message_tail_a(c: &mut Cpu, r: &HudRender) -> Res<()> {
-    match word(c, r.this, hud_at::MESSAGE_ID) as i64 {
+    match hud_word(c, r.this, hud_at::MESSAGE_ID) as i64 {
         MESSAGE_COUNTDOWN => countdown(c, r),
         MESSAGE_EIGHT => message_eight(c, r),
         MESSAGE_SUCCESS => mission_success(c, r),
@@ -520,19 +558,22 @@ fn countdown(c: &mut Cpu, r: &HudRender) -> Res<()> {
             FpuF32::ONE
         }
     };
-    let texture_holder = r.this.wrapping_add((int(digit)) << 2);
-    let texture = word(c, texture_holder, hud_at::DIGIT_TEXTURES);
+    let texture = hud_word(
+        c,
+        r.this,
+        hud_at::DIGIT_TEXTURES.wrapping_add((int(digit) as u32) << 2),
+    );
     let grow = u * gp_float(c, -0x5580) + gp_float(c, -0x557c);
     faded_sprite(c, r, (digit + 8) as u32, texture, grow, alpha)
 }
 
 /// Message 8 (old 0x1f0814): element 8 with `hud + 0x434`, grown and faded with the timer.
 fn message_eight(c: &mut Cpu, r: &HudRender) -> Res<()> {
-    let texture = word(c, r.this, hud_at::DIGIT_TEXTURES);
+    let texture = hud_word(c, r.this, hud_at::DIGIT_TEXTURES);
     let from = gp_float(c, -0x55a8);
-    let timer = FpuF32(c.lwu((r.this as u32).wrapping_add(hud_at::MESSAGE_TIMER)) as u32);
+    let timer = message_timer(c, r.this);
     let grow = timer * from + gp_float(c, -0x55a4);
-    let timer = FpuF32(c.lwu((r.this as u32).wrapping_add(hud_at::MESSAGE_TIMER)) as u32);
+    let timer = message_timer(c, r.this);
     let alpha = FpuF32::ONE - (timer - from) * gp_float(c, -0x55a0);
     faded_sprite(c, r, 8, texture, grow, alpha)
 }
@@ -540,7 +581,7 @@ fn message_eight(c: &mut Cpu, r: &HudRender) -> Res<()> {
 /// Message 0x3a (old 0x1f0928): "MISSION SUCCESS" (element 0x3a) and, with money, its amount
 /// (element 0x3b), grown with the timer and faded after 0.6.
 fn mission_success(c: &mut Cpu, r: &HudRender) -> Res<()> {
-    let timer = FpuF32(c.lwu((r.this as u32).wrapping_add(hud_at::MESSAGE_TIMER)) as u32);
+    let timer = message_timer(c, r.this);
     let from = gp_float(c, -0x559c);
     let mut alpha = FpuF32::ONE;
     if from.lt(timer) {
@@ -549,7 +590,7 @@ fn mission_success(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let grow = timer * from + gp_float(c, -0x5594);
     let mut colour = elem_colour_value(c, elem(r, 0x3a) as u32);
     colour[0] = colour[0] * alpha;
-    let font = word(c, r.this, hud_at::FONT);
+    let font = hud_word(c, r.this, hud_at::FONT);
     draw_text_elem(
         c,
         r,
@@ -565,14 +606,14 @@ fn mission_success(c: &mut Cpu, r: &HudRender) -> Res<()> {
             valign: 0x7f,
         },
     )?;
-    let money = word(c, r.this, hud_at::MESSAGE_PARAM);
+    let money = hud_word(c, r.this, hud_at::MESSAGE_PARAM);
     if (money as i64) <= 0 {
         return Ok(());
     }
     let mut colour = elem_colour_value(c, elem(r, 0x3b) as u32);
     colour[0] = colour[0] * alpha;
     let text = bridge(c, FE_FORMAT_MONEY, [money, 0, 0, 0, 0, 0, 0, 0], &[], &[])?;
-    let font = word(c, r.this, hud_at::FONT);
+    let font = hud_word(c, r.this, hud_at::FONT);
     draw_text_elem(
         c,
         r,
