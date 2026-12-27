@@ -37,6 +37,9 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{
+    PARTICLE_IN_DYNAMIC, read_colour_emitter, read_dyn_emitter, read_particle_emitter,
+};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -79,15 +82,21 @@ const RING_KEY_FLAGS: u32 = 0x69cc4;
 const RING_MAX_ENTRIES: i64 = 2600;
 const UNCACHED_ACCEL: u32 = 0x3000_0000;
 
-/// `sTrail_0CE0` fields.
-const MITTER_Q: u32 = 0x20;
-const MITTER_Q_QUADS: i32 = 0x15;
+/// `sTrail_0CE0` (the dynamic emitter) fields, for the fixtures: the code reads them through
+/// `DynEmitter`, `ParticleEmitter` and `ColourEmitter`.
+#[cfg(test)]
 const MITTER_SCALE: u32 = 0x2c;
+#[cfg(test)]
 const MITTER_COUNT: u32 = 0x178;
+#[cfg(test)]
 const MITTER_HEAD: u32 = 0x17c;
+#[cfg(test)]
 const MITTER_POS_A: u32 = 0x1a0;
+#[cfg(test)]
 const MITTER_POS_B: u32 = 0x1a4;
+#[cfg(test)]
 const MITTER_ALT: u32 = 0x200;
+#[cfg(test)]
 const MITTER_COLS: u32 = 0x204;
 
 /// Segment header fields and the fixed 44-quad slot layout.
@@ -124,11 +133,6 @@ const TRAIL_Q_HEAD: u32 = 0x0038_1568;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-#[inline]
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -162,6 +166,18 @@ fn copy_quads(c: &mut Cpu, mut dst: u32, mut src: u32, n: i32, head: u32) {
         dst = dst.wrapping_add(0x10);
         src = src.wrapping_add(0x10);
         if i + 1 < n && event_due(c) {
+            deliver_event_here(c, head);
+        }
+    }
+}
+
+/// `copy_quads` from a typed source: write the quads of `src` to `dst`, with the old back-edge
+/// event check after each non-final quad.
+fn write_quads(c: &mut Cpu, mut dst: u32, src: &[u128], head: u32) {
+    for (i, q) in src.iter().enumerate() {
+        c.bus.write128(dst, *q);
+        dst = dst.wrapping_add(0x10);
+        if i + 1 < src.len() && event_due(c) {
             deliver_event_here(c, head);
         }
     }
@@ -278,13 +294,25 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
     }
 
     // 'b_380d78 / 'b_380db8: count, segment step, float step, block count and program word.
-    let count_i = c.lw(obj.wrapping_add(MITTER_COUNT)) as i32;
-    let step_src = c.lw(obj.wrapping_add(MITTER_Q)) as i32; // *(int*)(obj + 0x20)
+    // One read per struct: the particle emitter (`+0x20`: the 21 copied quads, `NumParticles`,
+    // `TimeStep`), the dynamic part (ring length, head, ring pointers) and the colour tail.
+    let (descriptor, step_src, time_step) =
+        read_particle_emitter(c, obj.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
+            (p.qwords(), p.num_particles, p.time_step.to_bits())
+        });
+    let (count_i, head, pos_a_ptr, pos_b_ptr) = read_dyn_emitter(c, obj, |d| {
+        (
+            d.num_sub_emitters,
+            d.sub_emitter_id as u32,
+            d.positions,
+            d.velocities,
+        )
+    });
+    let (alt, cols_ptr) = read_colour_emitter(c, obj, |k| (k.is_avalanche, k.colours));
     let (q1, _r1) = ps2_div(count_i, SEG_MAX);
     let (step, _r2) = ps2_div(step_src, count_i);
     let nb = q1.wrapping_add(1);
     let fstep = FpuF32::from_i32(step);
-    let alt = c.lw(obj.wrapping_add(MITTER_ALT));
     let prog = if alt != 0 {
         0xf10u32 >> 3
     } else {
@@ -317,10 +345,8 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
             c.sd(base.wrapping_add(0x10), 0);
             c.sd(base.wrapping_add(0x18), a1_const);
             let prod = i.wrapping_mul(SEG_MAX);
-            let hv =
-                (fstep * FpuF32::from_i32(prod)) * FpuF32(rd32(c, obj.wrapping_add(MITTER_SCALE)));
-            let count_full = c.lw(obj.wrapping_add(MITTER_COUNT));
-            let diff = (count_full as u32).wrapping_sub(done as u32) as i32;
+            let hv = (fstep * FpuF32::from_i32(prod)) * FpuF32(time_step);
+            let diff = (count_i as u32).wrapping_sub(done as u32) as i32;
             let seg = if (diff as i64) < SEG_LIMIT {
                 diff
             } else {
@@ -328,11 +354,10 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
             };
 
             // Copy the 21 trail quads and the 16-byte segment header.
-            copy_quads(
+            write_quads(
                 c,
                 base.wrapping_add(PACKET_HEADER),
-                obj.wrapping_add(MITTER_Q),
-                MITTER_Q_QUADS,
+                &descriptor,
                 ME_QP_COPY_HEAD,
             );
             let hdr_offset = base.wrapping_add(HDR_OFFSET);
@@ -343,14 +368,13 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
             let mut cursor = base.wrapping_add(HDR_OFFSET + 0x10);
 
             // 'b_380ef4 / 'b_380f68: wrap, segment bounds, pad and last-element index.
-            let head = c.lw(obj.wrapping_add(MITTER_HEAD)) as u32;
             let wrap = head.wrapping_add(1);
-            let m_full = c.lw(obj.wrapping_add(MITTER_COUNT));
-            let m_u32 = m_full as u32;
+            let m_full = count_i as i64;
+            let m_u32 = count_i as u32;
             let (_, s_rem) = ps2_div((done as u32).wrapping_add(wrap) as i32, m_u32 as i32);
             let s = s_rem;
             done = (done as u32).wrapping_add(seg as u32) as i32;
-            let done_below_m = (done as i64) < (m_full as i64);
+            let done_below_m = (done as i64) < m_full;
             let sum = (s as u32).wrapping_add(seg as u32) as i32;
             let m_minus_s = m_u32.wrapping_sub(s as u32) as i32;
             let over_raw = (sum as u32).wrapping_sub(m_u32) as i32;
@@ -367,26 +391,21 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
             let v_after = (SEG_MAX as u32).wrapping_sub(over as u32) as i32;
             let pad = (v_after as u32).wrapping_sub(first as u32) as i32;
 
-            let pos_b_ptr: u32;
             let last_idx: i32;
             if !done_below_m {
                 // 'b_380f5c: last index from done - 1.
                 let v = (done as u32).wrapping_sub(1);
                 let v2 = v.wrapping_add(wrap);
                 let (_, rem) = ps2_div(v2 as i32, m_u32 as i32);
-                pos_b_ptr = c.lw(obj.wrapping_add(MITTER_POS_B)) as u32;
                 last_idx = rem;
             } else {
                 // 'b_380f44: last index from done.
                 let v2 = (done as u32).wrapping_add(wrap);
                 let (_, rem) = ps2_div(v2 as i32, m_u32 as i32);
-                pos_b_ptr = c.lw(obj.wrapping_add(MITTER_POS_B)) as u32;
                 last_idx = rem;
             }
 
             // 'b_380fdc: address and length setup.
-            let pos_a_ptr = c.lw(obj.wrapping_add(MITTER_POS_A)) as u32;
-            let cols_ptr = c.lw(obj.wrapping_add(MITTER_COLS)) as u32;
             let e_u = last_idx as u32;
             let e4 = e_u.wrapping_shl(2);
             let e16 = e_u.wrapping_shl(4);
@@ -409,16 +428,14 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
                 cursor = cursor.wrapping_add(first16);
             }
             if over > 0 {
-                let pos_a_over = c.lw(obj.wrapping_add(MITTER_POS_A)) as u32;
-                copy_quads(c, cursor, pos_a_over, over, ME_A_OVER_HEAD);
+                copy_quads(c, cursor, pos_a_ptr, over, ME_A_OVER_HEAD);
                 cursor = cursor.wrapping_add((over as u32).wrapping_shl(4));
             }
             copy_quads(c, cursor, last_a_addr, 1, ME_A_LAST_HEAD);
             cursor = cursor.wrapping_add(0x10);
 
             // posB: pad to the fixed 44-quad slot, then first/over/last.
-            let pos_b_reload = c.lw(obj.wrapping_add(MITTER_POS_B)) as u32;
-            let src_b = pos_b_reload.wrapping_add(s16);
+            let src_b = pos_b_ptr.wrapping_add(s16);
             cursor = cursor.wrapping_add(pad16);
             let dst_b = cursor;
             if first != 0 {
@@ -426,8 +443,7 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
             }
             cursor = dst_b.wrapping_add(first16);
             if over > 0 {
-                let pos_b_over = c.lw(obj.wrapping_add(MITTER_POS_B)) as u32;
-                copy_quads(c, cursor, pos_b_over, over, ME_B_OVER_HEAD);
+                copy_quads(c, cursor, pos_b_ptr, over, ME_B_OVER_HEAD);
                 cursor = cursor.wrapping_add((over as u32).wrapping_shl(4));
             }
             copy_quads(c, cursor, last_b_addr, 1, ME_B_LAST_HEAD);
@@ -440,13 +456,13 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
             cursor = cursor.wrapping_add(0x10);
 
             // Folded EA_MemCopy calls into the old stack colour buffer.
-            let cols_src = c.lw(obj.wrapping_add(MITTER_COLS)) as u32;
+            let cols_src = cols_ptr;
             let first_bytes = first4 as usize;
             if first > 0 {
                 read_bytes(c, cols_src.wrapping_add(s4), &mut cols[..first_bytes]);
             }
             if over > 0 {
-                let cols_src2 = c.lw(obj.wrapping_add(MITTER_COLS)) as u32;
+                let cols_src2 = cols_ptr;
                 let over_bytes = (over as u32).wrapping_shl(2) as usize;
                 let dst_off = first4 as usize;
                 read_bytes(

@@ -29,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{read_dyn_emitter, with_colour_emitter};
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,9 +80,9 @@ const MODE_FMT: u32 = 0x98;
 const MODE_FLAG: u32 = 0x9c;
 const MODE_ID: u32 = 0xa0;
 
-// `mEmitter` fields and allocator tag.
+// `mEmitter` allocator tag (its sub-emitter count and data pointer are typed fields now).
+#[cfg(test)]
 const EMITTER_COUNT: u32 = 0x178;
-const EMITTER_DATA: u32 = 0x204;
 const EMITTER_DATA_TAG: u32 = 0x0049_2690;
 
 // Character-model relocation header (`sRelHdr_66F0`), record layouts and constants.
@@ -676,14 +677,14 @@ pub fn m_emitter_alloc_data(c: &mut Cpu, this_full: u64) -> R<u64> {
         DYNAMIC_EMITTER_ALLOC_DATA,
         [this_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    let count = c.lw(this.wrapping_add(EMITTER_COUNT)) as u32;
+    let count = read_dyn_emitter(c, this, |d| d.num_sub_emitters) as u32;
     let size = count.wrapping_shl(2);
     let ret = call_full(
         c,
         OPERATOR_NEW_NAMED,
         [sx(size), EMITTER_DATA_TAG as u64, 0, 0, 0, 0, 0, 0],
     )?;
-    c.sw(this.wrapping_add(EMITTER_DATA), ret);
+    with_colour_emitter(c, this, |e| e.colours = ret as u32);
     Ok(ret)
 }
 

@@ -43,7 +43,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{
-    ParticleEmitter, read_static_emitter, with_particle_emitter, with_static_emitter,
+    ParticleEmitter, read_particle_emitter, read_static_emitter, with_particle_emitter,
+    with_static_emitter,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -97,6 +98,7 @@ const EMITTER_VTABLE: u32 = 0x18c;
 const EMITTER_VTABLE_VALUE: u32 = 0x0049_3160;
 #[cfg(test)]
 const EMITTER_LIFE: u32 = 0x0;
+#[cfg(test)]
 const EMITTER_STARTED: u32 = 0xc;
 const EMITTER_DESC: u32 = 0x10;
 #[cfg(test)]
@@ -137,8 +139,11 @@ const BLOOM_PARAMS_SIZE: u32 = 0x1c;
 const BLOOM_DEFAULTS_GP: [u32; 7] = [0x12e4, 0x12e8, 0x12ec, 0x12f0, 0x12f4, 0x1300, 0x1304];
 
 /// `Emitter_Save`: rate, lifetime, count and the stream's write slot (`vt+8` delta, `vt+0xc`).
+#[cfg(test)]
 const EMS_RATE: u32 = 0x0;
+#[cfg(test)]
 const EMS_LIFE: u32 = 0x18;
+#[cfg(test)]
 const EMS_COUNT: u32 = 0xc;
 const EMS_STREAM_WRITE: u32 = 0x8;
 
@@ -651,9 +656,9 @@ pub fn emitter_save(c: &mut Cpu, desc_full: u64, stream_full: u64) -> R<()> {
     let desc = desc_full as u32;
     let stream = stream_full as u32;
     with_frame(c, 0x20, |c, base| -> R<()> {
-        let count = rd32(c, desc.wrapping_add(EMS_COUNT));
-        let rate = rd32(c, desc.wrapping_add(EMS_RATE));
-        let life = rd32(c, desc.wrapping_add(EMS_LIFE));
+        let (rate, count) = read_static_emitter(c, desc, |s| (s.duration.to_bits(), s.initialized));
+        let life =
+            read_particle_emitter(c, desc.wrapping_add(EMITTER_DESC), |p| p.end_time.to_bits());
         wr32(c, base, rate);
         wr32(c, base.wrapping_add(4), life);
         wr32(c, base.wrapping_add(8), count);
@@ -798,8 +803,10 @@ pub fn emitter_load(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
         )?;
         let a = rd32(c, buf);
         let b = rd32(c, buf.wrapping_add(4));
-        wr32(c, this, a);
-        wr32(c, this.wrapping_add(0x18), b);
+        with_static_emitter(c, this, |s| s.duration = f32::from_bits(a));
+        with_particle_emitter(c, this.wrapping_add(EMITTER_DESC), |p| {
+            p.end_time = f32::from_bits(b);
+        });
         call_full(
             c,
             EMITTER_COMPUTE_DESC_BOUNDS,
@@ -815,7 +822,7 @@ pub fn emitter_load(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
             ],
         )?;
         let record_c = rd32(c, buf.wrapping_add(8));
-        wr32(c, this.wrapping_add(EMITTER_STARTED), record_c);
+        with_static_emitter(c, this, |s| s.initialized = record_c);
         Ok(())
     })
 }

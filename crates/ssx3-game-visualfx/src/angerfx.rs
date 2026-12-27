@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{read_colour_emitter, with_colour_emitter};
 use ssx3_game_base::race::rider_handler::{read_anger_fx, with_anger_fx};
 
 type R<T> = Result<T, Unwound>;
@@ -62,7 +63,9 @@ const C_ANGER_FX_RESET: u32 = 0x002d_4be0;
 /// `gp + 0x948`: `D_004A3A38`, the colour scale of `Avalanche_PackClamped255x3`.
 const GP_COLOUR_SCALE: u32 = 0x948;
 
-/// `mEmitter` owned point list at `+0x204`.
+/// `mEmitter` owned point list at `+0x204` (the typed `ColourEmitter::colours`; the tests write it
+/// as raw guest words).
+#[cfg(test)]
 const EMITTER_OWNED_DATA: u32 = 0x204;
 
 /// `cAngerFX` fields: `+0` owner pointer (the part's virtual-base pointer, raw); the `+4` buffer is
@@ -248,10 +251,14 @@ pub fn avalanche_compare_u16(c: &mut Cpu, lhs: u32, rhs: u32) -> i32 {
 /// the whole incoming arguments.
 pub fn memitter_free_data(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
-    let owned = c.lw(this.wrapping_add(EMITTER_OWNED_DATA));
+    let owned = read_colour_emitter(c, this, |k| k.colours);
     if owned != 0 {
-        call_full(c, C_MEMMAN_FREE, [owned, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(EMITTER_OWNED_DATA), 0);
+        call_full(
+            c,
+            C_MEMMAN_FREE,
+            [owned as i32 as i64 as u64, 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        with_colour_emitter(c, this, |k| k.colours = 0);
     }
     call_full(
         c,

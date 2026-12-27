@@ -33,7 +33,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{
-    ColourEmitter, read_colour_emitter, read_dyn_emitter, with_colour_emitter, with_dyn_emitter,
+    ColourEmitter, PARTICLE_IN_DYNAMIC, read_colour_emitter, read_dyn_emitter, with_colour_emitter,
+    with_dyn_emitter, with_particle_emitter,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -194,16 +195,20 @@ pub fn dynamic_emitter_load(c: &mut Cpu, this_full: u64, data_full: u64) -> R<()
                 0,
             ],
         )?;
-        let a = c.bus.read32(buf);
-        let b = c.bus.read32(buf.wrapping_add(4));
+        let a = f32::from_bits(c.bus.read32(buf));
+        let b = f32::from_bits(c.bus.read32(buf.wrapping_add(4)));
         let rec_c = c.bus.read32(buf.wrapping_add(8));
         let rec_d = c.bus.read32(buf.wrapping_add(0xc));
         let rec_e = c.bus.read32(buf.wrapping_add(0x10));
-        c.bus.write32(this, a);
-        c.bus.write32(this.wrapping_add(0x17c), rec_e);
-        c.bus.write32(this.wrapping_add(0x28), b);
-        c.bus.write32(this.wrapping_add(0x170), rec_d);
-        c.bus.write32(this.wrapping_add(0x174), rec_c);
+        with_dyn_emitter(c, this, |d| {
+            d.duration = a;
+            d.sub_emitter_id = rec_e as i32;
+            d.initialized = rec_d;
+            d.enabled = rec_c;
+        });
+        with_particle_emitter(c, this.wrapping_add(PARTICLE_IN_DYNAMIC), |p| {
+            p.end_time = b
+        });
         Ok(())
     })
 }
