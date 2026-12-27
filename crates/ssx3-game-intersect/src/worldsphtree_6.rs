@@ -74,6 +74,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    AnimObjectPart, is_typed_node, node_flags, node_instance, node_type, read_anim_node,
+    read_anim_object, set_node_flags, with_anim_node, with_anim_object,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -193,20 +197,21 @@ const P_POS: u32 = 0x14;
 
 /// The stepper state of an animated object: the done flag, the time in ticks, the speed, the
 /// limits, the value and the value of the last step.
-const S_DONE: u32 = 0x8;
-const S_TIME: u32 = 0xc;
+#[cfg(test)]
 const S_SPEED: u32 = 0x10;
+#[cfg(test)]
 const S_MIN: u32 = 0x14;
+#[cfg(test)]
 const S_MAX: u32 = 0x18;
+#[cfg(test)]
 const S_VALUE: u32 = 0x1c;
-const S_LAST: u32 = 0x28;
 
 /// `AnimObject`: the base at `+ 0x1c` (its size), the sub-object at `+ 0x30`, the v-table
 /// pointer (`0x490b10`), the flags halfword and the owner (whose block holds the value limit).
 const A_BASE: u32 = 0x1c;
 const A_SUB: u32 = 0x30;
 const A_VTABLE: u32 = 0x3c;
-const A_FLAGS: u32 = 0x42;
+#[cfg(test)]
 const A_OWNER: u32 = 0x48;
 const ANIM_DATA_BYTES: u64 = 0x1c;
 const ANIM_VTABLE: u32 = 0x0049_0b10;
@@ -229,9 +234,10 @@ const T_LEAN: u32 = 0x4;
 const T_LO: u32 = 0x10;
 const T_HI: u32 = 0x14;
 const T_BASE: u32 = 0x30;
+#[cfg(test)]
 const T_VALUE: u32 = 0x30;
 const T_VTABLE: u32 = 0x50;
-const T_FLAGS: u32 = 0x56;
+const T_NODE: u32 = 0x44;
 const TEETER_DATA_BYTES: u64 = 0x30;
 const TEETER_VTABLE: u32 = 0x0049_08f8;
 
@@ -472,6 +478,51 @@ pub fn boost_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
 
 // --- AnimObject. -------------------------------------------------------------------------------
 
+fn f32_of(v: f32) -> FpuF32 {
+    FpuF32(v.to_bits())
+}
+
+/// The stepper's speed, limits and done flag are the `AnimObjectPart` at `this`; the value and
+/// the value of the last step are the `AnimNodePart` at `this + A_BASE`.
+fn o_speed(c: &mut Cpu, this: u32) -> FpuF32 {
+    read_anim_object(c, this, |o| f32_of(o.speed))
+}
+
+fn set_speed(c: &mut Cpu, this: u32, v: FpuF32) {
+    with_anim_object(c, this, |o| o.speed = f32::from_bits(v.0));
+}
+
+fn o_min(c: &mut Cpu, this: u32) -> FpuF32 {
+    read_anim_object(c, this, |o| f32_of(o.from_time))
+}
+
+fn set_min(c: &mut Cpu, this: u32, v: FpuF32) {
+    with_anim_object(c, this, |o| o.from_time = f32::from_bits(v.0));
+}
+
+fn o_max(c: &mut Cpu, this: u32) -> FpuF32 {
+    read_anim_object(c, this, |o| f32_of(o.to_time))
+}
+
+fn set_max(c: &mut Cpu, this: u32, v: FpuF32) {
+    with_anim_object(c, this, |o| o.to_time = f32::from_bits(v.0));
+}
+
+/// The value of the anim node at `anim`.
+fn o_value(c: &mut Cpu, anim: u32) -> FpuF32 {
+    read_anim_node(c, anim, |a| f32_of(a.curr_time))
+}
+
+fn set_value(c: &mut Cpu, anim: u32, v: FpuF32) {
+    with_anim_node(c, anim, |a| a.curr_time = f32::from_bits(v.0));
+}
+
+/// The value is moved to `next` by a step: it and the value of the last step.
+fn set_stepped(c: &mut Cpu, anim: u32, next: FpuF32) {
+    set_value(c, anim, next);
+    with_anim_node(c, anim, |a| a.frame_end = f32::from_bits(next.0));
+}
+
 /// `AnimObject_ctor_2(this, a1, stream)`: the base, the v-table, the block read from the stream,
 /// the loaded flag; `this`.
 pub fn anim_object_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
@@ -482,36 +533,41 @@ pub fn anim_object_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64
         [sx(at(t, A_BASE)), a1, stream, 0],
     )?;
     wr32(c, at(t, A_VTABLE), ANIM_VTABLE);
-    vcall(c, stream as u32, 0, STREAM_READ, [this, ANIM_DATA_BYTES, 0])?;
-    let flags = c.lhu(at(t, A_FLAGS));
-    c.sh(at(t, A_FLAGS), flags | FLAG_LOADED);
+    c.lend_span(t, ANIM_DATA_BYTES as u32, |c| {
+        vcall(c, stream as u32, 0, STREAM_READ, [this, ANIM_DATA_BYTES, 0])
+    })?;
+    let node = at(t, A_SUB);
+    if is_typed_node(node_type(c, node)) {
+        c.object::<AnimObjectPart>(t);
+    }
+    let flags = node_flags(c, node) as u64;
+    set_node_flags(c, node, (flags | FLAG_LOADED) as u16);
     Ok(this)
 }
 
 /// `AnimObject_StepLoop(this)`: the value moves by the speed and wraps into `[min, max]`.
 pub fn anim_object_step_loop(c: &mut Cpu, this: u32) {
-    let speed = rdf(c, at(this, S_SPEED));
+    let anim = at(this, A_BASE);
+    let speed = o_speed(c, this);
     let negative = !FpuF32::ZERO.le(speed);
-    let value = rdf(c, at(this, S_VALUE));
+    let val = o_value(c, anim);
     if negative {
-        let min = rdf(c, at(this, S_MIN));
-        let next = value + speed;
-        wrf(c, at(this, S_VALUE), next);
-        wrf(c, at(this, S_LAST), next);
+        let min = o_min(c, this);
+        let next = val + speed;
+        set_stepped(c, anim, next);
         if next.lt(min) {
             let under = min - next;
-            let max = rdf(c, at(this, S_MAX));
-            wrf(c, at(this, S_VALUE), max - under);
+            let max = o_max(c, this);
+            set_value(c, anim, max - under);
         }
     } else {
-        let max = rdf(c, at(this, S_MAX));
-        let next = value + speed;
-        wrf(c, at(this, S_VALUE), next);
-        wrf(c, at(this, S_LAST), next);
+        let max = o_max(c, this);
+        let next = val + speed;
+        set_stepped(c, anim, next);
         if max.lt(next) {
             let over = next - max;
-            let min = rdf(c, at(this, S_MIN));
-            wrf(c, at(this, S_VALUE), min + over);
+            let min = o_min(c, this);
+            set_value(c, anim, min + over);
         }
     }
 }
@@ -519,50 +575,55 @@ pub fn anim_object_step_loop(c: &mut Cpu, this: u32) {
 /// `AnimObject_StepPingPong(this)`: the value moves by the speed and is reflected at the limit
 /// it crosses, the speed turning around.
 pub fn anim_object_step_ping_pong(c: &mut Cpu, this: u32) {
-    let speed = rdf(c, at(this, S_SPEED));
-    let value = rdf(c, at(this, S_VALUE));
+    let anim = at(this, A_BASE);
+    let speed = o_speed(c, this);
+    let val = o_value(c, anim);
     let reflected = if FpuF32::ZERO.le(speed) {
-        let max = rdf(c, at(this, S_MAX));
-        let next = value + speed;
-        wrf(c, at(this, S_VALUE), next);
-        wrf(c, at(this, S_LAST), next);
+        let max = o_max(c, this);
+        let next = val + speed;
+        set_stepped(c, anim, next);
         max.lt(next).then(|| max - (next - max))
     } else {
-        let min = rdf(c, at(this, S_MIN));
-        let next = value + speed;
-        wrf(c, at(this, S_VALUE), next);
-        wrf(c, at(this, S_LAST), next);
+        let min = o_min(c, this);
+        let next = val + speed;
+        set_stepped(c, anim, next);
         next.lt(min).then(|| min + (min - next))
     };
-    if let Some(value) = reflected {
-        wrf(c, at(this, S_SPEED), -speed);
-        wrf(c, at(this, S_VALUE), value);
+    if let Some(val) = reflected {
+        set_speed(c, this, -speed);
+        set_value(c, anim, val);
     }
 }
 
 /// `AnimObject_StepClamp(this)`: the done flag is set when the value is at the limit it moves
 /// toward; the value moves by the speed and is clamped to that limit.
 pub fn anim_object_step_clamp(c: &mut Cpu, this: u32) {
-    let negative = !FpuF32::ZERO.le(rdf(c, at(this, S_SPEED)));
-    let limit_at = if negative { S_MIN } else { S_MAX };
-    let value = rdf(c, at(this, S_VALUE));
-    let limit = rdf(c, at(this, limit_at));
-    if value.eq_s(limit) {
-        wr32(c, at(this, S_DONE), 1);
+    let anim = at(this, A_BASE);
+    let negative = !FpuF32::ZERO.le(o_speed(c, this));
+    let limit_of = |c: &mut Cpu| {
+        if negative {
+            o_min(c, this)
+        } else {
+            o_max(c, this)
+        }
+    };
+    let val = o_value(c, anim);
+    let limit = limit_of(c);
+    if val.eq_s(limit) {
+        with_anim_object(c, this, |o| o.complete = 1);
     }
-    let value = rdf(c, at(this, S_VALUE));
-    let speed = rdf(c, at(this, S_SPEED));
-    let limit = rdf(c, at(this, limit_at));
-    let next = value + speed;
+    let val = o_value(c, anim);
+    let speed = o_speed(c, this);
+    let limit = limit_of(c);
+    let next = val + speed;
     let clamp = if negative {
         next.lt(limit)
     } else {
         limit.lt(next)
     };
-    wrf(c, at(this, S_VALUE), next);
-    wrf(c, at(this, S_LAST), next);
+    set_stepped(c, anim, next);
     if clamp {
-        wrf(c, at(this, S_VALUE), limit);
+        set_value(c, anim, limit);
     }
 }
 
@@ -577,21 +638,23 @@ pub fn anim_object_kill_restorable(c: &mut Cpu, this: u32, kill: u64) -> R<()> {
 /// `AnimObject_v36(this, message; f12 = value)`: the stepper's setters (the owner's block
 /// limits the maximum and the minimum), the reset of the head halfword, and every other message
 /// to the sub-object (`ModObj_v36` reads the message and `f12`, the value: set again for it).
-pub fn anim_object_v36(c: &mut Cpu, this: u32, message: u64, value: FpuF32) -> R<()> {
+pub fn anim_object_v36(c: &mut Cpu, this: u32, message: u64, val: FpuF32) -> R<()> {
+    let anim = at(this, A_BASE);
     match message {
         MSG_TIME => {
             let rate = rate_object(c);
             let per_second = ticks_per_second(c, rate);
-            wr32(c, at(this, S_TIME), (value * per_second).to_i32() as u32);
+            let ticks = (val * per_second).to_i32();
+            with_anim_object(c, this, |o| o.delay = ticks);
         }
         MSG_VALUE => {
             let factor = lit(c, LIT_VALUE);
-            let min = rdf(c, at(this, S_MIN));
-            let next = value * factor;
+            let min = o_min(c, this);
+            let next = val * factor;
             if min.le(next) {
-                let max = rdf(c, at(this, S_MAX));
+                let max = o_max(c, this);
                 if next.le(max) {
-                    wrf(c, at(this, S_VALUE), next);
+                    set_value(c, anim, next);
                 }
             }
         }
@@ -599,27 +662,27 @@ pub fn anim_object_v36(c: &mut Cpu, this: u32, message: u64, value: FpuF32) -> R
             let rate = rate_object(c);
             let factor = lit(c, LIT_SPEED);
             let per_second = ticks_per_second(c, rate);
-            wrf(c, at(this, S_SPEED), (value * factor).div(per_second));
+            set_speed(c, this, (val * factor).div(per_second));
         }
         MSG_MAX => {
-            let next = limited(c, this, value, LIT_MAX);
-            let current = rdf(c, at(this, S_VALUE));
-            wrf(c, at(this, S_MAX), next);
+            let next = limited(c, this, val, LIT_MAX);
+            let current = o_value(c, anim);
+            set_max(c, this, next);
             if next.lt(current) {
-                wrf(c, at(this, S_VALUE), next);
+                set_value(c, anim, next);
             }
         }
         MSG_MIN => {
-            let next = limited(c, this, value, LIT_MIN);
-            let current = rdf(c, at(this, S_VALUE));
-            wrf(c, at(this, S_MIN), next);
+            let next = limited(c, this, val, LIT_MIN);
+            let current = o_value(c, anim);
+            set_min(c, this, next);
             if current.lt(next) {
-                wrf(c, at(this, S_VALUE), next);
+                set_value(c, anim, next);
             }
         }
-        MSG_RESET => c.sh(this, 0),
+        MSG_RESET => with_anim_object(c, this, |o| o.anim_type = 0),
         _ => {
-            c.f[12] = value.0;
+            c.f[12] = val.0;
             call64(c, MOD_OBJ_V36, [sx(at(this, A_SUB)), message, 0, 0])?;
         }
     }
@@ -627,11 +690,11 @@ pub fn anim_object_v36(c: &mut Cpu, this: u32, message: u64, value: FpuF32) -> R
 }
 
 /// `value * factor` clamped to `[0, limit]`, the limit being in the owner's block.
-fn limited(c: &mut Cpu, this: u32, value: FpuF32, factor_off: u32) -> FpuF32 {
-    let owner = rd32(c, at(this, A_OWNER));
+fn limited(c: &mut Cpu, this: u32, val: FpuF32, factor_off: u32) -> FpuF32 {
+    let owner = node_instance(c, at(this, A_SUB));
     let factor = lit(c, factor_off);
     let block = rd32(c, at(owner, OWNER_BLOCK));
-    let mut next = value * factor;
+    let mut next = val * factor;
     let limit = rdf(c, at(block, BLOCK_LIMIT));
     if limit.lt(next) {
         next = limit;
@@ -661,23 +724,24 @@ pub fn anim_teeter_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64
         STREAM_READ,
         [this, TEETER_DATA_BYTES, 0],
     )?;
-    let flags = c.lhu(at(t, T_FLAGS));
-    c.sh(at(t, T_FLAGS), flags | FLAG_LOADED);
+    let node = at(t, T_NODE);
+    let flags = node_flags(c, node) as u64;
+    set_node_flags(c, node, (flags | FLAG_LOADED) as u16);
     Ok(this)
 }
 
 /// `AnimTeeter_v53(this)`: the lean, zero when it pushes the value past a limit it is at.
 pub fn anim_teeter_v53(c: &mut Cpu, this: u32) -> FpuF32 {
-    let value = rdf(c, at(this, T_VALUE));
+    let val = o_value(c, at(this, T_BASE));
     let lo = rdf(c, at(this, T_LO));
-    if value.le(lo) {
+    if val.le(lo) {
         let lean = rdf(c, at(this, T_LEAN));
         if lean.lt(FpuF32::ZERO) {
             return FpuF32::ZERO;
         }
     }
     let hi = rdf(c, at(this, T_HI));
-    if hi.le(value) {
+    if hi.le(val) {
         let lean = rdf(c, at(this, T_LEAN));
         if FpuF32::ZERO.lt(lean) {
             return FpuF32::ZERO;

@@ -25,7 +25,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{node_instance, node_sort_index};
+use ssx3_game_base::obj_node::{node_instance, node_sort_index, read_anim_object};
 use ssx3_game_intersect::transform_modifiers::{
     AvaSplineModifier, MagnetModifier, MultiSplineModifier, ParentPart, PositionModifier,
 };
@@ -59,7 +59,6 @@ const WORLD_OBJ_TARGET_FLAG: u32 = 0x78;
 const WORLD_OBJ_TARGET_OFFSET: u32 = 0x10;
 /// Named field offsets of the modifier getters/setters and list nodes.
 const BOOST_MODIFIER_KIND: u32 = 0x00;
-const ANIM_OBJECT_KIND: u32 = 0x08;
 const SPLINE_MODIFIER_FINISHED: u32 = 0x50;
 const SPLINE_MODIFIER_CHANGED: u32 = 0x58;
 const SPLINE_MODIFIER_TRANSFORM_RADIUS: u32 = 0x4c;
@@ -899,9 +898,9 @@ pub fn anim_object_v19_00361150(this: u64) -> u64 {
 
 // --- AnimObject_v17 (0x00361198). -----------------------------------------------
 
-/// `int AnimObject_v17(void* this)` (0x00361198): the sign-extended word at `this+0x8`.
+/// `int AnimObject_v17(void* this)` (0x00361198): the sign-extended `complete` word (`this+0x8`).
 pub fn anim_object_v17_00361198(c: &mut Cpu, this_full: u64) -> u64 {
-    c.lw((this_full as u32).wrapping_add(ANIM_OBJECT_KIND))
+    read_anim_object(c, this_full as u32, |o| o.complete as i32 as i64 as u64)
 }
 
 // --- AnimTeeter_v19 (0x00361458). -----------------------------------------------

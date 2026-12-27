@@ -44,7 +44,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::obj_node::{node_instance, read_anim_node};
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,8 +92,11 @@ const DESTRUCT_AND_FREE: u64 = 3;
 /// and the buffer.
 const ANIM_MODOBJ: u32 = 0x14;
 const ANIM_VTABLE: u32 = 0x20;
+#[cfg(test)]
 const ANIM_CACHE: u32 = 0x44;
+#[cfg(test)]
 const ANIM_ITEMS: u32 = 0x48;
+#[cfg(test)]
 const ANIM_BUF: u32 = 0x4c;
 /// The item array (`IntersectInfo[]`): a count word 0x10 before the first item, items of 0xd0
 /// bytes, each with its v-table at +0x84; the v-table's destructor slot (`+8` the `this`
@@ -148,11 +151,11 @@ fn destruct_item(c: &mut Cpu, item: u32) -> R<()> {
 pub fn anim_object_base_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
     let this32 = this as u32;
     wr32(c, at(this32, ANIM_VTABLE), ANIM_OBJECT_VTABLE);
-    let cache = rd32(c, at(this32, ANIM_CACHE));
+    let cache = read_anim_node(c, this32, |n| n.anim_mats);
     if cache != 0 {
         call64(c, EA_MEM_FREE, [sx(cache), 0, 0, 0])?;
     }
-    let items = rd32(c, at(this32, ANIM_ITEMS));
+    let items = read_anim_node(c, this32, |n| n.anim_frames);
     if items != 0 {
         let count = rd32(c, items.wrapping_sub(ITEMS_HEADER));
         let end = items.wrapping_add(count.wrapping_mul(ITEM_SIZE));
@@ -160,20 +163,20 @@ pub fn anim_object_base_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
             let mut item = end.wrapping_sub(ITEM_SIZE);
             loop {
                 destruct_item(c, item)?;
-                if rd32(c, at(this32, ANIM_ITEMS)) == item {
+                if read_anim_node(c, this32, |n| n.anim_frames) == item {
                     break;
                 }
                 item = item.wrapping_sub(ITEM_SIZE);
             }
         }
-        let items = rd32(c, at(this32, ANIM_ITEMS));
+        let items = read_anim_node(c, this32, |n| n.anim_frames);
         call64(
             c,
             EA_MEM_FREE,
             [sx(items.wrapping_sub(ITEMS_HEADER)), 0, 0, 0],
         )?;
     }
-    let buf = rd32(c, at(this32, ANIM_BUF));
+    let buf = read_anim_node(c, this32, |n| n.mesh_velocity);
     if buf != 0 {
         call64(c, EA_MEM_FREE, [sx(buf), 0, 0, 0])?;
     }

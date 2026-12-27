@@ -50,6 +50,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    AnimObjectPart, is_typed_node, node_flags, node_type, read_anim_node, read_anim_object,
+    set_node_flags, with_anim_node, with_anim_object,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,21 +89,15 @@ const INFO_LIMIT: u32 = 0x14;
 /// The `ReplayStream` v-table slot of `Write(this, src, size)`.
 const STREAM_WRITE: u32 = 0x8;
 
-/// `AnimObject`: the stepper's fields, the base at `+ 0x1c`, the v-table pointer (`0x490b10`),
-/// the flags halfword and the base's instance word.
-const A_ID: u32 = 0x0;
-const A_ACTIVE: u32 = 0x4;
-const A_DONE: u32 = 0x8;
-const A_TIME: u32 = 0xc;
-const A_SPEED: u32 = 0x10;
-const A_MIN: u32 = 0x14;
-const A_MAX: u32 = 0x18;
-const A_VALUE: u32 = 0x1c;
-const A_START: u32 = 0x20;
+/// `AnimObject`: the stepper's fields are the `AnimObjectPart` at the object, the base (the
+/// `cAnimNode`, an `AnimNodePart`: value and start are its time words, the instance word its
+/// frame array) at `+ 0x1c`, the v-table pointer (`0x490b10`) and the node at `+ 0x30`.
 const A_BASE: u32 = 0x1c;
+const A_NODE: u32 = 0x30;
 const A_VTABLE: u32 = 0x3c;
+/// The node's flags halfword (a `NodePart` word; the tests place it).
+#[cfg(test)]
 const A_FLAGS: u32 = 0x42;
-const A_INSTANCE: u32 = 0x64;
 const ANIM_VTABLE: u32 = 0x0049_0b10;
 /// The `AnimObject` definition: id halfword, direction, minimum and maximum (seconds at 60 Hz
 /// per tick), speed, speed variation, value, randomize flag, scripted flag.
@@ -121,10 +119,10 @@ const LIT_SPEED: u32 = 0x2b84;
 /// Direction 1 reverses the speed.
 const DIRECTION_REVERSE: u32 = 1;
 /// The loaded flag.
-const FLAG_LOADED: u64 = 1;
+const FLAG_LOADED: u16 = 1;
 
-/// `AnimTeeter`: the base at `+ 0x30` (its size), the v-table pointer (`0x4908f8`), the flags
-/// halfword and the base's instance word; the fields the constructor sets.
+/// `AnimTeeter`: the base (`cAnimNode`) at `+ 0x30` (its size), the node at `+ 0x44`, the v-table
+/// pointer (`0x4908f8`); the fields the constructor sets.
 const T_STATE: u32 = 0x0;
 const T_STATE_4: u32 = 0x4;
 const T_TIME: u32 = 0x8;
@@ -138,9 +136,11 @@ const T_SCALE: u32 = 0x24;
 const T_LAST: u32 = 0x28;
 const T_COUNT: u32 = 0x2c;
 const T_BASE: u32 = 0x30;
+const T_NODE: u32 = 0x44;
 const T_VTABLE: u32 = 0x50;
+/// The node's flags halfword (the tests place it).
+#[cfg(test)]
 const T_FLAGS: u32 = 0x56;
-const T_INSTANCE: u32 = 0x78;
 const TEETER_VTABLE: u32 = 0x0049_08f8;
 /// The bytes of the teeter's saved block (the stream's write).
 const TEETER_DATA_BYTES: u64 = 0x30;
@@ -245,6 +245,16 @@ fn vcall(c: &mut Cpu, obj: u32, vtable_at: u32, slot: u32, rest: [u64; 3]) -> R<
     call64(c, method, [sx(at(obj, adjust)), rest[0], rest[1], rest[2]])
 }
 
+/// The `anim_frames` word of the `cAnimNode` at `anim` (the node's info block).
+fn anim_frames(c: &mut Cpu, anim: u32) -> u32 {
+    read_anim_node(c, anim, |a| a.anim_frames)
+}
+
+/// A float word of the stepper at `object` (typed when live, else the guest word).
+fn obj_f32(c: &mut Cpu, object: u32, f: impl FnOnce(&AnimObjectPart) -> f32) -> FpuF32 {
+    FpuF32(read_anim_object(c, object, f).to_bits())
+}
+
 /// The animation's duration for an instance word (`IntersectInfo_GetDuration`), zero for none.
 fn instance_duration(c: &mut Cpu, instance: u32) -> R<FpuF32> {
     if instance == 0 {
@@ -287,19 +297,24 @@ pub fn anim_object_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, node: u64, def
     let scripted = rd32(c, at(def, D_SCRIPTED)) != 0;
     c.g[T0][0] = scripted as u64;
     call64(c, ANIM_OBJECT_BASE_CTOR, [sx(at(t, A_BASE)), a1, a2, node])?;
-    let instance = rd32(c, at(t, A_INSTANCE));
+    // The base constructor has written the node's type: the stepper's words are typed from here
+    // for every gated class.
+    if is_typed_node(node_type(c, at(t, A_NODE))) {
+        c.object::<AnimObjectPart>(t);
+    }
+    let instance = anim_frames(c, at(t, A_BASE));
     wr32(c, at(t, A_VTABLE), ANIM_VTABLE);
     let info = rd32(c, at(node as u32, NODE_INFO));
     let duration = instance_duration(c, instance)?;
     let id = c.lhu(at(def, D_ID));
-    c.sh(at(t, A_ID), id);
+    with_anim_object(c, t, |o| o.anim_type = id as i16);
     let min = lower_limit(c, at(def, D_MIN), LIT_MIN, duration);
-    wrf(c, at(t, A_MIN), min);
+    with_anim_object(c, t, |o| o.from_time = f32::from_bits(min.0));
     let max = upper_limit(c, at(def, D_MAX), LIT_MAX, info);
-    wrf(c, at(t, A_MAX), max);
+    with_anim_object(c, t, |o| o.to_time = f32::from_bits(max.0));
 
     let v = rdf(c, at(def, D_VALUE));
-    let lo = rdf(c, at(t, A_MIN));
+    let lo = obj_f32(c, t, |o| o.from_time);
     let mut value = if v.lt(FpuF32::ZERO) {
         lo
     } else {
@@ -308,14 +323,14 @@ pub fn anim_object_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, node: u64, def
     if value.lt(lo) {
         value = lo;
     }
-    let hi = rdf(c, at(t, A_MAX));
+    let hi = obj_f32(c, t, |o| o.to_time);
     if hi.lt(value) {
         value = hi;
     }
     if rd32(c, at(def, D_RANDOM)) != 0 {
         value = fcall(c, RAND_RANGE, lo, hi)?;
     }
-    wrf(c, at(t, A_VALUE), value);
+    with_anim_node(c, at(t, A_BASE), |a| a.curr_time = f32::from_bits(value.0));
 
     let spread = rdf(c, at(def, D_SPEED_VAR));
     let speed = if spread.eq_s(FpuF32::ZERO) {
@@ -331,18 +346,20 @@ pub fn anim_object_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, node: u64, def
         let rate = rate_object(c);
         varied.div(ticks_per_second(c, rate))
     };
-    wrf(c, at(t, A_SPEED), speed);
+    with_anim_object(c, t, |o| o.speed = f32::from_bits(speed.0));
     if rd32(c, at(def, D_DIRECTION)) == DIRECTION_REVERSE {
-        let s = rdf(c, at(t, A_SPEED));
-        wrf(c, at(t, A_SPEED), -s);
+        let s = obj_f32(c, t, |o| o.speed);
+        with_anim_object(c, t, |o| o.speed = f32::from_bits((-s).0));
     }
-    let flags = c.lhu(at(t, A_FLAGS));
-    let start = rdf(c, at(t, A_VALUE));
-    wr32(c, at(t, A_ACTIVE), 1);
-    wrf(c, at(t, A_START), start);
-    c.sh(at(t, A_FLAGS), flags | FLAG_LOADED);
-    wr32(c, at(t, A_TIME), 0);
-    wr32(c, at(t, A_DONE), 0);
+    let flags = node_flags(c, at(t, A_NODE));
+    let start = read_anim_node(c, at(t, A_BASE), |a| FpuF32(a.curr_time.to_bits()));
+    with_anim_object(c, t, |o| {
+        o.active = 1;
+        o.delay = 0;
+        o.complete = 0;
+    });
+    with_anim_node(c, at(t, A_BASE), |a| a.cache_time = f32::from_bits(start.0));
+    set_node_flags(c, at(t, A_NODE), flags | FLAG_LOADED);
     Ok(this)
 }
 
@@ -370,7 +387,7 @@ pub fn anim_teeter_ctor(c: &mut Cpu, this: u64, a1: u64, obj: u64, def: u32) -> 
         ANIM_OBJECT_BASE_CTOR,
         [sx(at(t, T_BASE)), a1, TEETER_BASE_KIND, obj],
     )?;
-    let instance = rd32(c, at(t, T_INSTANCE));
+    let instance = anim_frames(c, at(t, T_BASE));
     wr32(c, at(t, T_VTABLE), TEETER_VTABLE);
     let info = rd32(c, at(obj as u32, NODE_INFO));
     let duration = instance_duration(c, instance)?;
@@ -385,7 +402,7 @@ pub fn anim_teeter_ctor(c: &mut Cpu, this: u64, a1: u64, obj: u64, def: u32) -> 
     wrf(c, at(t, T_RATE), rate_word);
     let k_speed = lit(c, LIT_T_SPEED);
     let time = rdf(c, at(def, TD_TIME));
-    let flags = c.lhu(at(t, T_FLAGS));
+    let flags = node_flags(c, at(t, T_NODE));
     wrf(c, at(t, T_TIME), time * k_time);
     let speed = rdf(c, at(def, TD_SPEED));
     let per_second = ticks_per_second(c, rate);
@@ -397,7 +414,7 @@ pub fn anim_teeter_ctor(c: &mut Cpu, this: u64, a1: u64, obj: u64, def: u32) -> 
     let lean = rdf(c, at(def, TD_LEAN));
     wrf(c, at(t, T_LEAN), lean);
     let strength = rdf(c, at(def, TD_STRENGTH));
-    c.sh(at(t, T_FLAGS), flags | FLAG_LOADED);
+    set_node_flags(c, at(t, T_NODE), flags | FLAG_LOADED);
     wrf(c, at(t, T_STRENGTH), strength);
     wr32(c, at(t, T_STATE), 0);
     wr32(c, at(t, T_STATE_4), 0);

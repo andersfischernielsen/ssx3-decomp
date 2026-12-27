@@ -70,7 +70,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{
-    adopt_node, is_typed_node, node_flags, node_instance, node_type, set_node_flags, with_node,
+    AnimNodePart, adopt_node, is_typed_node, node_flags, node_instance, node_type, set_node_flags,
+    with_node,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -220,13 +221,21 @@ pub fn anim_object_base_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> 
     let table = call64(c, OPERATOR_NEW_NAMED, [size, ALLOC_NAME, ALLOC_FLAGS, 0])?;
     wr32(c, at(this32, ANIM_NODES), table as u32);
     call64(c, ANIM_OBJECT_ALLOC_NODE_INFO, [this, 0, 0, 0])?;
-    vcall(
-        c,
-        stream as u32,
-        0,
-        STREAM_READ,
-        [this, ANIM_HEADER_BYTES, 0],
-    )?;
+    // The stream writes the header into the anim node's own words.
+    c.lend_span(this32, ANIM_HEADER_BYTES as u32, |c| {
+        vcall(
+            c,
+            stream as u32,
+            0,
+            STREAM_READ,
+            [this, ANIM_HEADER_BYTES, 0],
+        )
+    })?;
+    // The base constructors have written the node's type; the anim node's words are typed from
+    // here for every gated class.
+    if is_typed_node(node_type(c, base)) {
+        c.object::<AnimNodePart>(this32);
+    }
     framed(c, SCRATCH, |c, unused| {
         vcall(c, stream as u32, 0, STREAM_READ, [sx(unused), 4, 0])
     })?;

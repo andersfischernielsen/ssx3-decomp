@@ -50,6 +50,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::{NashHash, read_cell, read_hash};
+use ssx3_game_base::obj_node::node_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,8 +78,9 @@ const T_DIR: u32 = 0x8;
 const T_MASK: u32 = 0x2c;
 const T_SUB: u32 = 0x44;
 const T_VTABLE: u32 = 0x50;
-/// The sub-object's info pointer, the info's table, the table's entry array and an entry's
-/// live word (entries are 16 bytes).
+/// The sub-object is the teeter's node: its instance word is the info, whose table, the table's
+/// entry array and an entry's live word (entries are 16 bytes) are read raw.
+#[cfg(test)]
 const SUB_INFO: u32 = 0x18;
 const INFO_TABLE: u32 = 0x80;
 const TABLE_ENTRIES: u32 = 0x8;
@@ -237,7 +239,7 @@ pub fn anim_teeter_v43(c: &mut Cpu, this: u32, hit: u32, force: u32) -> R<()> {
         return Ok(());
     }
     let sub = at(this, T_SUB);
-    let info = rd32(c, at(sub, SUB_INFO));
+    let info = node_instance(c, sub);
     let table = rd32(c, at(info, INFO_TABLE));
     let entries = rd32(c, at(table, TABLE_ENTRIES));
     if rd32(c, at(at(entries, index << 4), ENTRY_LIVE)) == 0 {

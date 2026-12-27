@@ -42,6 +42,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_flags, node_instance, read_anim_node, with_anim_node};
 use std::ops::Mul;
 
 type R<T> = Result<T, Unwound>;
@@ -72,31 +73,33 @@ const FRAME_ALLOC_FLAGS: u64 = 0x2000_0000;
 const NO_WINDOW_BITS: u32 = 0x5015_02f9;
 const ONE_E_MINUS6_BITS: u32 = 0x3586_37bd;
 
-// `AnimObject` fields used by IsTimeInWindow.
-const AO_START: u32 = 0x08;
-const AO_END: u32 = 0x0c;
-
 // `AnimObject` fields of the node queries and the velocity pass.
 /// The embedded animation object (`this + 0x14`) the virtual slots receive as `this`.
 const AO_BASE: u32 = 0x14;
-/// `this + 0x10`: the "velocities are stale" flag `ComputeNodeVelocities` clears.
+#[cfg(test)]
+const AO_START: u32 = 0x08;
+#[cfg(test)]
+const AO_END: u32 = 0x0c;
+/// Test layout of the anim node: the stale flag, flags, time, selected node, model, mats, nodes, deltas.
+#[cfg(test)]
 const AO_STALE: u32 = 0x10;
+#[cfg(test)]
+const AO_FLAGS: u32 = 0x26;
+#[cfg(test)]
+const AO_TIME: u32 = 0x04;
+#[cfg(test)]
+const AO_SELECTED: u32 = 0x2c;
+#[cfg(test)]
+const AO_MODEL_FROM_BASE: u32 = 0x18;
+#[cfg(test)]
+const AO_MATS: u32 = 0x44;
+#[cfg(test)]
+const AO_NODES: u32 = 0x48;
+#[cfg(test)]
+const AO_DELTAS: u32 = 0x4c;
 /// The vtable pointer (`this + 0x20`), which is `AO_BASE + 0xc`.
 const AO_VTABLE: u32 = 0x20;
 const AO_VTABLE_FROM_BASE: u32 = 0x0c;
-/// `lhu this + 0x26`: bit 0 asks for the pre-update slot before the pass.
-const AO_FLAGS: u32 = 0x26;
-/// `float` frame time.
-const AO_TIME: u32 = 0x04;
-/// The selected node id compared by `GetNodePosition`.
-const AO_SELECTED: u32 = 0x2c;
-/// The node's model pointer (`base + 0x18`).
-const AO_MODEL_FROM_BASE: u32 = 0x18;
-/// Bone matrices (`+0x44`, 0x40 bytes per bone), node infos (`+0x48`) and the per-bone delta
-/// table (`+0x4c`, 0x20 bytes per bone: velocity quad, angular-velocity quad).
-const AO_MATS: u32 = 0x44;
-const AO_NODES: u32 = 0x48;
-const AO_DELTAS: u32 = 0x4c;
 /// Virtual slots (byte offsets in the vtable).
 const SLOT_NODE_MATRIX: u32 = 0xe8;
 const SLOT_NODE_TABLE: u32 = 0x108;
@@ -202,11 +205,11 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// object's `[start, end)` play window? A start equal to the `1e10` sentinel means no window;
 /// a window whose end is not after its start wraps (`end <= t < start`).
 pub fn anim_object_is_time_in_window(c: &mut Cpu, this: u32, t: FpuF32) -> u32 {
-    let start = rd_f32(c, this.wrapping_add(AO_START));
+    let start = FpuF32(read_anim_node(c, this, |a| a.frame_start).to_bits());
     if start.eq_s(FpuF32(NO_WINDOW_BITS)) {
         return 0;
     }
-    let end = rd_f32(c, this.wrapping_add(AO_END));
+    let end = FpuF32(read_anim_node(c, this, |a| a.frame_end).to_bits());
     if start.lt(end) {
         return ((start.le(t)) && t.lt(end)) as u32;
     }
@@ -409,7 +412,8 @@ fn rd_matrix(c: &mut Cpu, a: u32) -> [V4; 4] {
 /// word).
 pub fn anim_object_node_position_value(c: &mut Cpu, obj: u32, node: u64, idx: u64) -> R<u128> {
     let base = obj.wrapping_add(AO_BASE);
-    let selected = c.lw(obj.wrapping_add(AO_SELECTED));
+    // The node's instance word (`base + 0x18`), sign-extended like the old `lw`.
+    let selected = node_instance(c, base) as i32 as i64 as u64;
     let vt = c.lw(obj.wrapping_add(AO_VTABLE));
     if node == selected {
         let slot = VSlot::read(c, vt, SLOT_NODE_MATRIX);
@@ -451,7 +455,7 @@ pub fn anim_object_v42(c: &mut Cpu, this: u32, body: u32) -> R<()> {
     if (bone as i64) < 0 {
         return Ok(());
     }
-    if rd32(c, this.wrapping_add(AO_STALE)) != 0 {
+    if read_anim_node(c, this, |a| a.mesh_velocity_dirty) != 0 {
         gcall(c, ANIM_COMPUTE_NODE_VELOCITIES, [this])?;
     }
     let anim = c.lw(body.wrapping_add(BODY_ANIM));
@@ -459,7 +463,7 @@ pub fn anim_object_v42(c: &mut Cpu, this: u32, body: u32) -> R<()> {
     let pos = rdq(c, body.wrapping_add(BODY_POS));
     let d = vsub(pos, p);
     let at = (bone as u32) << 5;
-    let delta = rd32(c, this.wrapping_add(AO_DELTAS)).wrapping_add(at);
+    let delta = read_anim_node(c, this, |a| a.mesh_velocity).wrapping_add(at);
     let omega = rdq(c, delta.wrapping_add(0x10));
     let lever = cross(&d, &omega);
     let y = vadd(rdq(c, delta), lever);
@@ -478,10 +482,10 @@ pub fn anim_object_v42(c: &mut Cpu, this: u32, body: u32) -> R<()> {
 /// store the result in the per-bone delta table (`+0x4c`). Clears `+0x10`.
 pub fn anim_object_compute_node_velocities(c: &mut Cpu, this: u32) -> R<()> {
     let anim = this.wrapping_add(AO_BASE);
-    if c.lhu(this.wrapping_add(AO_FLAGS)) & 1 != 0 {
+    if node_flags(c, anim) & 1 != 0 {
         gvcall(c, anim, AO_VTABLE_FROM_BASE, SLOT_PRE_UPDATE, &[])?;
     }
-    let model = rd32(c, anim.wrapping_add(AO_MODEL_FROM_BASE));
+    let model = node_instance(c, anim);
     let defs = rd32(c, model.wrapping_add(MODEL_DEFS));
     let mut entry = rd32(c, defs.wrapping_add(DEFS_ENTRIES));
     if (c.lw(defs.wrapping_add(DEFS_COUNT)) as i64) > 0 {
@@ -498,7 +502,7 @@ pub fn anim_object_compute_node_velocities(c: &mut Cpu, this: u32) -> R<()> {
             }
         }
     }
-    wr32(c, this.wrapping_add(AO_STALE), 0);
+    with_anim_node(c, this, |a| a.mesh_velocity_dirty = 0);
     Ok(())
 }
 
@@ -506,19 +510,19 @@ pub fn anim_object_compute_node_velocities(c: &mut Cpu, this: u32) -> R<()> {
 fn node_velocity(c: &mut Cpu, this: u32, entry: u32, i: u32, active_index: &mut u32) -> R<()> {
     let at = i << 5;
     for off in [0, 0x10] {
-        let deltas = rd32(c, this.wrapping_add(AO_DELTAS));
+        let deltas = read_anim_node(c, this, |a| a.mesh_velocity);
         let zero = rdq(c, ZERO_QUAD);
         wrq(c, deltas.wrapping_add(at).wrapping_add(off), zero);
     }
     if rd32(c, entry.wrapping_add(ENTRY_ACTIVE)) == 0 {
         return Ok(());
     }
-    let info = rd32(c, this.wrapping_add(AO_NODES))
+    let info = read_anim_node(c, this, |a| a.anim_frames)
         .wrapping_add(active_index.wrapping_mul(NODE_INFO_STRIDE));
     *active_index = active_index.wrapping_add(1);
     gvcall(c, this, AO_VTABLE, SLOT_SPEED, &[])?;
     let speed = FpuF32(c.f[0]);
-    c.f[12] = rd32(c, this.wrapping_add(AO_TIME));
+    c.f[12] = read_anim_node(c, this, |a| a.cache_time).to_bits();
     // The derivative's two out-vectors (`+0`, `+0x10`) and the two sine/cosine pairs
     // (`+0xb0..0xbf`) live in the old `0x180`-byte frame.
     let (vel, rot, sin1, cos1, sin2, cos2) = with_stack(c, 0x180, |c, buf| {
@@ -566,7 +570,7 @@ fn node_velocity(c: &mut Cpu, this: u32, entry: u32, i: u32, active_index: &mut 
         [zero, zero, zero, one],
     ];
     let rot1 = vecmat(&rows, rot);
-    let bone = rd32(c, this.wrapping_add(AO_MATS)).wrapping_add(i << 6);
+    let bone = read_anim_node(c, this, |a| a.anim_mats).wrapping_add(i << 6);
     let bone_rows = rd_matrix(c, bone);
     let vel1 = vecmat(&bone_rows, vel);
     let rot2 = vecmat(&bone_rows, rot1);
@@ -574,14 +578,14 @@ fn node_velocity(c: &mut Cpu, this: u32, entry: u32, i: u32, active_index: &mut 
     let (vel_out, rot_out) = if parent < 0 {
         (vel1, rot2)
     } else {
-        let mats = rd32(c, this.wrapping_add(AO_MATS));
+        let mats = read_anim_node(c, this, |a| a.anim_mats);
         let own = rdq(c, mats.wrapping_add(i << 6).wrapping_add(0x30));
         let up = rdq(
             c,
             mats.wrapping_add((parent as u32) << 6).wrapping_add(0x30),
         );
         let d = vsub(own, up);
-        let deltas = rd32(c, this.wrapping_add(AO_DELTAS));
+        let deltas = read_anim_node(c, this, |a| a.mesh_velocity);
         let p = deltas.wrapping_add((parent as u32) << 5);
         let omega = rdq(c, p.wrapping_add(0x10));
         let rot3 = vadd(rot2, omega);
@@ -589,9 +593,9 @@ fn node_velocity(c: &mut Cpu, this: u32, entry: u32, i: u32, active_index: &mut 
         let y = vadd(rdq(c, p), lever);
         (vadd(vel1, y), rot3)
     };
-    let own = rd32(c, this.wrapping_add(AO_DELTAS)).wrapping_add(at);
+    let own = read_anim_node(c, this, |a| a.mesh_velocity).wrapping_add(at);
     wrq(c, own, vel_out);
-    let own = rd32(c, this.wrapping_add(AO_DELTAS)).wrapping_add(at);
+    let own = read_anim_node(c, this, |a| a.mesh_velocity).wrapping_add(at);
     let r1 = rdq(c, own.wrapping_add(0x10));
     wrq(c, own.wrapping_add(0x10), vadd(r1, rot_out));
     Ok(())

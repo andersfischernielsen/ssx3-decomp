@@ -35,6 +35,7 @@ use crate::ps2f::{FpuF32, Vec4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_instance, read_anim_node, with_anim_object};
 use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::nash::{self, List};
 
@@ -105,13 +106,23 @@ const RAIL_NODE_BOX_MAX: u32 = 0x78;
 const AC_VTABLE: u32 = 0x54;
 const AC_ANIM_OBJECT: u32 = 0x18;
 const AC_FLAG: u32 = 0x14;
+#[cfg(test)]
 const AC_F38: u32 = 0x38;
+#[cfg(test)]
+const AC_INSTANCE: u32 = 0x60;
+#[cfg(test)]
+const AC_BONE_COUNT: u32 = 0x74;
+#[cfg(test)]
+const AC_SRC_BASE: u32 = 0x7c;
+#[cfg(test)]
+const DELTA_FIELD4: u32 = 0x04;
+/// The `cAnimNode` of a combo node (`AnimNodePart`): `AC_ANIM_OBJECT + 0x1c`.
+const AC_ANIM_NODE: u32 = 0x34;
+/// The `cObjNode` of a combo node (`NodePart`): `AC_ANIM_OBJECT + 0x30`.
+const AC_NODE: u32 = 0x48;
 const AC_F10: u32 = 0x10;
 const AC_F8: u32 = 0x08;
 const AC_F4: u32 = 0x04;
-const AC_INSTANCE: u32 = 0x60;
-const AC_BONE_COUNT: u32 = 0x74;
-const AC_SRC_BASE: u32 = 0x7c;
 const AC_SNAPSHOT: u32 = 0x84;
 const INST_MODEL: u32 = 0x80;
 const MODEL_PART_COUNT: u32 = 0x04;
@@ -124,7 +135,6 @@ const SRC_BONE_STRIDE: u32 = 0xd0;
 /// `cAnimDeltaNode` fields.
 const DELTA_VALUE: u32 = 0x6c;
 const DELTA_VTABLE: u32 = 0x3c;
-const DELTA_FIELD4: u32 = 0x04;
 
 /// Serializer stream vtable slots: slot 1 (`Write`) at `+8`, slot 2 (`Read`) at `+0x10`.
 const WRITE_SLOT: u32 = 0x08;
@@ -654,7 +664,7 @@ pub fn anim_combo_ctor_2(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64)
     let (delta, func) = read_slot(c, vt as u32, READ_SLOT);
     let adjusted = sx(stream_lo.wrapping_add(delta));
     call_full(c, func as u32, [adjusted, this_full, 0x18, 0, 0, 0, 0, 0])?;
-    let count = c.lw(this_lo.wrapping_add(AC_BONE_COUNT));
+    let count = read_anim_node(c, this_lo.wrapping_add(AC_ANIM_NODE), |a| a.num_anim_meshes);
     let size = sx((count as u32) << 6) as u64;
     let alloc = call_full(
         c,
@@ -758,7 +768,7 @@ pub fn anim_combo_v36(c: &mut Cpu, this_full: u64, msg_full: u64, a2: u64, a3: u
     if flag != 0 {
         return Ok(());
     }
-    let f = rd32(c, this_lo.wrapping_add(AC_F38));
+    let f = read_anim_node(c, this_lo.wrapping_add(AC_ANIM_NODE), |a| a.cache_time).to_bits();
     c.sw(this_lo.wrapping_add(AC_F10), f as u64);
     call_full(c, ANIM_COMBO_SNAPSHOT, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     let f = rd32(c, this_lo.wrapping_add(AC_F8));
@@ -774,11 +784,12 @@ pub fn anim_combo_v36(c: &mut Cpu, this_full: u64, msg_full: u64, a2: u64, a3: u
 /// 0x90` into `self->snap + copy_index*0x40`. Publishes the final VF1..VF4 quad state.
 pub fn anim_combo_snapshot_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
     let this_lo = this_full as u32;
-    if (c.lw(this_lo.wrapping_add(AC_BONE_COUNT)) as i64) <= 0 {
+    let bones = read_anim_node(c, this_lo.wrapping_add(AC_ANIM_NODE), |a| a.num_anim_meshes);
+    if (bones as i64) <= 0 {
         return Ok(());
     }
-    let inst = c.lw(this_lo.wrapping_add(AC_INSTANCE));
-    let model = c.lw((inst as u32).wrapping_add(INST_MODEL));
+    let inst = node_instance(c, this_lo.wrapping_add(AC_NODE));
+    let model = c.lw(inst.wrapping_add(INST_MODEL));
     let part_count = c.lw((model as u32).wrapping_add(MODEL_PART_COUNT));
     let mut parts = c.lw((model as u32).wrapping_add(MODEL_PARTS));
     if (part_count as i64) <= 0 {
@@ -791,9 +802,9 @@ pub fn anim_combo_snapshot_matrices(c: &mut Cpu, this_full: u64) -> R<()> {
         let info = c.lw((parts as u32).wrapping_add(PART_INFO));
         let v1 = sx((copied as u32) << 6);
         if info != 0 {
-            let base = c.lw(this_lo.wrapping_add(AC_SRC_BASE));
+            let base = read_anim_node(c, this_lo.wrapping_add(AC_ANIM_NODE), |a| a.anim_frames);
             let snap = c.lw(this_lo.wrapping_add(AC_SNAPSHOT));
-            let src = sx((src_off as u32).wrapping_add(base as u32));
+            let src = sx((src_off as u32).wrapping_add(base));
             let dst = sx((v1 as u32).wrapping_add(snap as u32));
             let src = sx((src as u32).wrapping_add(SRC_MAT_OFFSET));
             copy_matrix_quads(c, src as u32, dst as u32);
@@ -869,7 +880,7 @@ pub fn anim_delta_ctor(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -
         this_lo.wrapping_add(DELTA_VTABLE),
         sx(ANIM_DELTA_VTABLE) as u64,
     );
-    c.sw(this_lo.wrapping_add(DELTA_FIELD4), 0);
+    with_anim_object(c, this_lo, |o| o.active = 0);
     Ok(this_full)
 }
 

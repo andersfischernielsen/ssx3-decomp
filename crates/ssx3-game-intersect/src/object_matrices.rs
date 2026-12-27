@@ -68,7 +68,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{node_flags, node_instance, set_node_flags};
+use ssx3_game_base::obj_node::{node_flags, node_instance, read_anim_node, set_node_flags};
 
 type R<T> = Result<T, Unwound>;
 
@@ -112,6 +112,7 @@ const MODOBJ_MODIFIER: u32 = 0x14;
 const MODOBJ_VTABLE: u32 = 0x20;
 #[cfg(test)]
 const MODOBJ_FLAGS: u32 = 0x26;
+#[cfg(test)]
 const MODOBJ_MATRICES: u32 = 0x44;
 /// A `cFloatingNode`: the v-table pointer, the same flags and the matrix cache pointer.
 const FLOATING_VTABLE: u32 = 0x0c;
@@ -319,7 +320,7 @@ pub fn mod_obj_get_matrices(c: &mut Cpu, this: u64) -> R<u64> {
         let modifier = sx(obj.wrapping_add(MODOBJ_MODIFIER));
         call_virtual(c, vtable, VT_UPDATE_MATRICES, modifier, &[])?;
     }
-    Ok(c.lw(obj.wrapping_add(MODOBJ_MATRICES)))
+    Ok(sx(read_anim_node(c, obj, |a| a.anim_mats)))
 }
 
 /// `Matrix* cFloatingNode::getMatrices()` (0x3617b8): the matrix cache (+0x74), first refreshed
@@ -365,7 +366,7 @@ pub fn anim_object_update_matrices(c: &mut Cpu, this: u64) -> R<()> {
     let target = addu(modifier, set_delta);
     let matrix = call_virtual(c, vtable, VT_GET_MATRIX, modifier, &[])?;
     let set_matrix = c.lw((vtable as u32).wrapping_add(VT_SET_MATRIX + 4));
-    let matrices = c.lw(obj.wrapping_add(MODOBJ_MATRICES));
+    let matrices = sx(read_anim_node(c, obj, |a| a.anim_mats));
     call_regs(c, set_matrix as u32, &[target, matrix, matrices])?;
     clear_stale(c, obj.wrapping_add(MODOBJ_MODIFIER));
     Ok(())

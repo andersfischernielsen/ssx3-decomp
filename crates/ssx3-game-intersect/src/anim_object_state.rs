@@ -5,6 +5,9 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    node_flags, read_anim_node, read_anim_object, set_node_flags, with_anim_node, with_anim_object,
+};
 use ssx3_game_base::object_calls::{Held, call, enter, method};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -23,17 +26,20 @@ const SAVE_MODIFIED_OBJECT: u32 = 0x0035_6b30;
 /// The time of an event that never comes, from `gp`.
 const NEVER: u32 = 0x2b80;
 
-/// Playback fields, at the start of the object.
+/// The `cAnimNode` inside the object (its `curr_time`, `cache_time`, `frame_start`, `frame_end`).
+const ANIM_NODE: u32 = 0x1c;
+/// Playback fields, at the start of the object (tests write them raw).
+#[cfg(test)]
 const MODE: u32 = 0x00;
+#[cfg(test)]
 const PLAYING: u32 = 0x04;
+#[cfg(test)]
 const EXTERNAL: u32 = 0x08;
+#[cfg(test)]
 const DELAY: u32 = 0x0c;
-const TIME: u32 = 0x1c;
-const PUBLISHED_TIME: u32 = 0x20;
-const NEXT_EVENT: u32 = 0x24;
-const NEXT_EVENT_2: u32 = 0x28;
-const FLAGS: u32 = 0x42;
-const TIME_CHANGED: u64 = 1;
+#[cfg(test)]
+const TIME: u32 = ANIM_NODE;
+const TIME_CHANGED: u16 = 1;
 
 const LOOPS: u64 = 1;
 const PING_PONGS: u64 = 2;
@@ -55,22 +61,23 @@ const BASE_SIZE: u32 = 0x14;
 /// The delay counts calls down, whatever the update rate.
 fn step_playback(c: &mut Cpu, whole: u64) -> Result<bool, Unwound> {
     let this = whole as u32;
-    let at = |field: u32| this.wrapping_add(field);
-    let never = c.lw((c.g[GP][0] as u32).wrapping_sub(NEVER));
-    c.sw(at(NEXT_EVENT_2), never);
-    let external = c.bus.read32(at(EXTERNAL));
-    c.sw(at(NEXT_EVENT), never);
+    let anim = this.wrapping_add(ANIM_NODE);
+    let node = this.wrapping_add(MOVING_OBJECT);
+    let never = c.lw((c.g[GP][0] as u32).wrapping_sub(NEVER)) as u32;
+    with_anim_node(c, anim, |a| a.frame_end = f32::from_bits(never));
+    let external = read_anim_object(c, this, |o| o.complete);
+    with_anim_node(c, anim, |a| a.frame_start = f32::from_bits(never));
     if external != 0 {
         return Ok(true);
     }
-    if c.bus.read32(at(PLAYING)) != 0 {
-        let delay = c.lw(at(DELAY));
-        if delay as i64 > 0 {
-            c.sw(at(DELAY), delay - 1);
+    if read_anim_object(c, this, |o| o.active) != 0 {
+        let delay = read_anim_object(c, this, |o| o.delay);
+        if delay > 0 {
+            with_anim_object(c, this, |o| o.delay = delay - 1);
         } else if delay == 0 {
-            let time = c.lw(at(TIME));
-            let mode = c.lh(at(MODE));
-            c.sw(at(NEXT_EVENT), time);
+            let time = read_anim_node(c, anim, |a| a.curr_time);
+            let mode = read_anim_object(c, this, |o| o.anim_type) as i64 as u64;
+            with_anim_node(c, anim, |a| a.frame_start = time);
             let step = match mode {
                 LOOPS => STEP_LOOP,
                 PING_PONGS => STEP_PING_PONG,
@@ -79,22 +86,22 @@ fn step_playback(c: &mut Cpu, whole: u64) -> Result<bool, Unwound> {
             // The mode the original compared last; two of the steps leave it in `v0`.
             c.g[V0][0] = if mode == LOOPS { LOOPS } else { PING_PONGS };
             call(c, step, &[whole])?;
-            if call(c, FIRE_END_SCRIPT, &[sx(at(TIME))])? == 0 {
+            if call(c, FIRE_END_SCRIPT, &[sx(anim)])? == 0 {
                 return Ok(false);
             }
         }
     }
-    let flags = c.lhu(at(FLAGS));
-    let time = c.lw(at(TIME));
+    let flags = node_flags(c, node);
+    let time = read_anim_node(c, anim, |a| a.curr_time);
     // A step or the script can have handed the object over.
-    let external = c.bus.read32(at(EXTERNAL));
-    c.sh(at(FLAGS), flags | TIME_CHANGED);
-    c.sw(at(PUBLISHED_TIME), time);
+    let external = read_anim_object(c, this, |o| o.complete);
+    set_node_flags(c, node, flags | TIME_CHANGED);
+    with_anim_node(c, anim, |a| a.cache_time = time);
     if external == 0 {
         return Ok(true);
     }
-    let object = at(MOVING_OBJECT);
-    let table = c.bus.read32(at(OBJECT_TABLE));
+    let object = node;
+    let table = c.bus.read32(this.wrapping_add(OBJECT_TABLE));
     c.g[A2][0] = sx(object);
     method(c, object, table, KILL_RESTORABLE, Held::Table, &[1])?;
     Ok(false)
@@ -116,7 +123,9 @@ fn write(c: &mut Cpu, stream: u64, data: u64, size: u32) -> Flow {
 fn save(c: &mut Cpu, this: u64, stream: u64) -> Flow {
     let base = sx((this as u32).wrapping_add(PLAYBACK_SIZE));
     call(c, SAVE_BASE, &[base, stream])?;
-    write(c, stream, this, PLAYBACK_SIZE)
+    c.peek_span(this as u32, PLAYBACK_SIZE, |c| {
+        write(c, stream, this, PLAYBACK_SIZE)
+    })
 }
 
 /// Save the base part. The format has four more bytes here, which the loader skips. The original
@@ -125,7 +134,9 @@ fn save(c: &mut Cpu, this: u64, stream: u64) -> Flow {
 fn save_base(c: &mut Cpu, this: u64, stream: u64) -> Flow {
     let object = sx((this as u32).wrapping_add(BASE_SIZE));
     call(c, SAVE_MODIFIED_OBJECT, &[object, stream])?;
-    write(c, stream, this, BASE_SIZE)?;
+    c.peek_span(this as u32, BASE_SIZE, |c| {
+        write(c, stream, this, BASE_SIZE)
+    })?;
     let unused = c.g[SP][0];
     c.sw(unused as u32, 0);
     write(c, stream, unused, 4)

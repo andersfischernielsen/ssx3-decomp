@@ -40,6 +40,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_flags, read_anim_node, set_node_flags, with_anim_node};
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,13 +89,23 @@ const TEETER_DAMPING: u32 = 0x1c;
 const TEETER_STIFFNESS: u32 = 0x20;
 const TEETER_REST: u32 = 0x24;
 const TEETER_VEL: u32 = 0x28;
+/// The teeter's `cAnimNode` (position, copy, previous position and position copy are its
+/// `curr_time`, `cache_time`, `frame_start` and `frame_end`) and its node (the flags, bit 0 set
+/// when the end script fired).
+const TEETER_ANIM: u32 = 0x30;
+const TEETER_NODE: u32 = 0x44;
+#[cfg(test)]
 const TEETER_POS: u32 = 0x30;
+#[cfg(test)]
 const TEETER_POS_OUT: u32 = 0x34;
+#[cfg(test)]
 const TEETER_PREV: u32 = 0x38;
+#[cfg(test)]
 const TEETER_POS_COPY: u32 = 0x3c;
-/// The flags halfword; bit 0 is set when the end script fired.
+/// The node's flags halfword (test fixtures).
+#[cfg(test)]
 const TEETER_FLAGS: u32 = 0x56;
-const FLAG_FIRED: u32 = 0x1;
+const FLAG_FIRED: u16 = 0x1;
 
 /// The game's `gp`: the speed limits below which a bounce stops are read at `gp - off`.
 const GP_BASE: u32 = 0x004a_30f0;
@@ -245,8 +256,9 @@ fn nash_find_closest_contact(c: &mut Cpu, grid: u64, query: u64, out: u32, hint:
 fn anim_teeter_v15(c: &mut Cpu, s: u32) -> R<u32> {
     let at = |off: u32| s.wrapping_add(off);
 
-    let pos = rdf(c, at(TEETER_POS));
-    wrf(c, at(TEETER_PREV), pos);
+    let anim = at(TEETER_ANIM);
+    let pos = FpuF32(read_anim_node(c, anim, |a| a.curr_time.to_bits()));
+    with_anim_node(c, anim, |a| a.frame_start = f32::from_bits(pos.0));
     gcall64(c, GET_FRAME_TIME, [0; 4])?;
     let dt = FpuF32(c.f[0]);
 
@@ -259,7 +271,7 @@ fn anim_teeter_v15(c: &mut Cpu, s: u32) -> R<u32> {
 
     let rest = rdf(c, at(TEETER_REST));
     let stiffness = rdf(c, at(TEETER_STIFFNESS));
-    let pos = rdf(c, at(TEETER_POS));
+    let pos = FpuF32(read_anim_node(c, anim, |a| a.curr_time.to_bits()));
     let damping = rdf(c, at(TEETER_DAMPING));
     let vel = rdf(c, at(TEETER_VEL));
     let max_step = rdf(c, at(TEETER_MAX_STEP));
@@ -279,8 +291,10 @@ fn anim_teeter_v15(c: &mut Cpu, s: u32) -> R<u32> {
     let min = rdf(c, at(TEETER_MIN));
     let new_pos = pos + step;
     let new_vel = vel + accel * dt;
-    wrf(c, at(TEETER_POS), new_pos);
-    wrf(c, at(TEETER_POS_COPY), new_pos);
+    with_anim_node(c, anim, |a| {
+        a.curr_time = f32::from_bits(new_pos.0);
+        a.frame_end = f32::from_bits(new_pos.0);
+    });
     wrf(c, at(TEETER_VEL), new_vel);
 
     // Past an end: the position is clamped to it, the velocity bounces or stops.
@@ -293,7 +307,7 @@ fn anim_teeter_v15(c: &mut Cpu, s: u32) -> R<u32> {
     let mut pos = new_pos;
     if let Some((limit, stop_at)) = end {
         let stop = gp_float(c, stop_at);
-        wrf(c, at(TEETER_POS), limit);
+        with_anim_node(c, anim, |a| a.curr_time = f32::from_bits(limit.0));
         pos = limit;
         if stop.lt(new_vel.abs()) {
             let bounce = rdf(c, at(TEETER_BOUNCE));
@@ -305,13 +319,14 @@ fn anim_teeter_v15(c: &mut Cpu, s: u32) -> R<u32> {
     }
 
     wr32(c, at(TEETER_FORCE), 0);
-    wrf(c, at(TEETER_POS_OUT), pos);
-    let fired = gcall64(c, FIRE_END_SCRIPT, [sx(at(TEETER_POS)), 0, 0, 0])?;
+    with_anim_node(c, anim, |a| a.cache_time = f32::from_bits(pos.0));
+    let fired = gcall64(c, FIRE_END_SCRIPT, [sx(anim), 0, 0, 0])?;
     if fired == 0 {
         return Ok(0);
     }
-    let flags = c.lhu(at(TEETER_FLAGS)) as u32 | FLAG_FIRED;
-    c.sh(at(TEETER_FLAGS), flags as u64);
+    let node = at(TEETER_NODE);
+    let flags = node_flags(c, node) | FLAG_FIRED;
+    set_node_flags(c, node, flags);
     Ok(1)
 }
 

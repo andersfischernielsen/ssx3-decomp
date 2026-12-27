@@ -28,6 +28,7 @@ use crate::ps2f::{FpuF32, VuF32, combine_rows};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 
 type R<T> = Result<T, Unwound>;
@@ -48,7 +49,10 @@ const STREAM_WRITE_SLOT: u32 = 0x08;
 const FENCE_SAVE_OFFSET: u32 = 0x1c;
 const FENCE_SAVE_LEN: u32 = 0x24;
 
-/// `AnimObject`, model and skeleton layouts.
+/// `AnimObject` (the `cAnimNode`): its node at `+0x14` (the instance word at `+0x18` of the
+/// node is the model), and the model and skeleton layouts.
+const ANIM_OBJECT_NODE: u32 = 0x14;
+#[cfg(test)]
 const ANIM_OBJECT_MODEL: u32 = 0x2c;
 const MODEL_SKELETON: u32 = 0x80;
 const MODEL_SCALE: u32 = 0x84;
@@ -195,7 +199,7 @@ pub fn anim_object_build_matrices(
     let this = self_full as u32;
     let root = root_full as u32;
     let out = out_full as u32;
-    let model = c.lw(this.wrapping_add(ANIM_OBJECT_MODEL)) as u32;
+    let model = node_instance(c, this.wrapping_add(ANIM_OBJECT_NODE));
     let skel = c.lw(model.wrapping_add(MODEL_SKELETON)) as u32;
     let scale = FpuF32(c.lw(model.wrapping_add(MODEL_SCALE)) as u32);
     let mut bone = c.lw(skel.wrapping_add(SKELETON_BONES)) as u32;

@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_flags, read_anim_node};
 
 type R<T> = Result<T, Unwound>;
 
@@ -67,7 +68,6 @@ const NODE_VTABLE: u32 = 0x0c;
 /// A `cFloatingNode`: the v-table pointer, the flags (bit 0: the matrices are out of date) and
 /// the matrix cache pointer.
 const FLOATING_VTABLE: u32 = 0x0c;
-const FLOATING_FLAGS: u32 = 0x12;
 const FLOATING_MATRICES: u32 = 0x74;
 const FLAG_STALE: u64 = 0x0001;
 /// One matrix of the cache: `index << 6`.
@@ -76,6 +76,7 @@ const MATRIX_SHIFT: u32 = 6;
 /// A `cAnimNode`: the table of the per-mesh animation frames (`cMeshAnimFrame`, 0xd0 each, the
 /// intersect matrix at +0x90) and the engine's identity matrix `t4mat_Identity` (the answer
 /// without a table, `0x500000 - 0xe60`).
+#[cfg(test)]
 const ANIM_FRAMES: u32 = 0x48;
 const FRAME_SIZE: u32 = 0xd0;
 const FRAME_MATRIX: u32 = 0x90;
@@ -85,10 +86,6 @@ const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
 const ROLLER_MATRIX: u32 = 0x240;
 
 // --- Helpers. ----------------------------------------------------------------------------------
-
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
 
 /// Call the guest function at `f` with the whole registers `a` (`a0`..`a3`; the registers `a`
 /// does not reach are zeroed, so nothing stale gets through); its whole `v0`.
@@ -182,7 +179,7 @@ pub fn multi_spline_modifier_get_anim_mats(c: &mut Cpu, this: u64, item: u64) ->
 /// call.
 pub fn floating_get_anim_mat(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
     let obj = this as u32;
-    if c.lhu(obj.wrapping_add(FLOATING_FLAGS)) & FLAG_STALE != 0 {
+    if u64::from(node_flags(c, obj)) & FLAG_STALE != 0 {
         let vtable = c.lw(obj.wrapping_add(FLOATING_VTABLE));
         call_virtual(c, vtable, VT_UPDATE_MATRICES, this, &[])?;
     }
@@ -194,7 +191,7 @@ pub fn floating_get_anim_mat(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
 /// frame `node` (the frame table at +0x48, 0xd0 bytes a frame, the matrix at +0x90 of it, the
 /// product wrapped to 32 bits like the machine's `mult`), the identity matrix without a table.
 pub fn anim_object_get_node_intersect_matrix(c: &mut Cpu, this: u32, node: u32) -> u32 {
-    let frames = rd32(c, this.wrapping_add(ANIM_FRAMES));
+    let frames = read_anim_node(c, this, |a| a.anim_frames);
     if frames == 0 {
         return IDENTITY_MATRIX;
     }
