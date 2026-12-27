@@ -3015,8 +3015,21 @@ mod n37_tests {
         0x1_0000_0001,
     ];
 
+    fn save_name_parts(c: &mut Cpu) {
+        for (at, word) in [
+            (PRODUCT_CODE, "TEST-PRODUCT"),
+            (SAVE_TAG_NEW, "New"),
+            (SAVE_TAG_CURRENT, "Now"),
+            (SAVE_TAG_OTHER, "Alt"),
+        ] {
+            difftest::put_c_str(c, at, word);
+        }
+    }
+
     fn callbacks_setup(c: &mut Cpu, seed: u32) {
         base(c, seed, 0x001d_5488);
+        save_name_parts(c);
+        difftest::put_c_str(c, SAVE_NAME_FORMAT, "%s-%s*");
         for offset in (0..0x230).step_by(4) {
             c.bus.write32(
                 STATE + offset,
@@ -3208,17 +3221,10 @@ mod n37_tests {
 
     fn save_data_setup(c: &mut Cpu, seed: u32) {
         base(c, seed, 0x001d_59a0);
-        for (at, word) in [
-            (SAVE_TITLE_FORMAT, "%s-%s%04d"),
-            (PRODUCT_CODE, "TEST-PRODUCT"),
-            (SAVE_TAG_NEW, "New"),
-            (SAVE_TAG_CURRENT, "Now"),
-            (SAVE_TAG_OTHER, "Alt"),
-            (0x004a_29e8, ""),
-            (0x004a_2c28, "%d"),
-        ] {
-            difftest::put_c_str(c, at, word);
-        }
+        save_name_parts(c);
+        difftest::put_c_str(c, SAVE_TITLE_FORMAT, "%s-%s%04d");
+        difftest::put_c_str(c, 0x004a_29e8, "");
+        difftest::put_c_str(c, 0x004a_2c28, "%d");
         card_wiring(c, seed);
         let h = fakes::mix(u64::from(seed) ^ 0x4e47_5344);
         let pick = |shift: u32, n: usize| ((h >> shift) as usize) % n;

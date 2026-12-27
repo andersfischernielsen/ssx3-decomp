@@ -2377,6 +2377,9 @@ pub(crate) mod tests {
     fn machine(c: &mut Cpu, seed: u32, salt: u64, unwind_period: u32) -> Rng {
         let mut rng = fakes::machine(c, seed, 0x4e34_3645_0000_0000 ^ salt, 0);
         difftest::elf_image(c);
+        if salt == 0x001e_ee44 {
+            difftest::put_c_str(c, 0x004a_22c0, "+%s");
+        }
         if matches!(
             salt,
             0x001e_e8a0

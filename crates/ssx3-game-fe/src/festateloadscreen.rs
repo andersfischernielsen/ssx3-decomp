@@ -1649,11 +1649,16 @@ mod tests {
             0x0023_3640,
             |c, seed| {
                 let suffix = DATA + 0x3b000;
-                for (i, byte) in b"sfx\0".iter().enumerate() {
-                    c.bus.write8(suffix + i as u32, *byte);
+                difftest::put_c_str(c, PICTURE_NAME_FORMAT, "|%s%s.pic");
+                for id in 0..6 {
+                    let name = suffix + 0x10 * (id + 1);
+                    c.bus.write32(CHAR_NAME_TABLE + 4 * id, name);
+                    difftest::put_c_str(c, name, &format!("rider{id}"));
                 }
+                difftest::put_c_str(c, suffix, "sfx");
+                difftest::put_c_str(c, suffix + 8, "pair");
                 c.sw(global(c, FIRST_SUFFIX), u64::from(suffix));
-                c.sw(global(c, PAIR_SUFFIX), u64::from(suffix));
+                c.sw(global(c, PAIR_SUFFIX), u64::from(suffix + 8));
                 c.sw(LOAD_OPTIONS, u64::from(seed & 1));
                 c.sw(LOAD_OPTIONS_ALTERNATE, u64::from(seed >> 1 & 1));
                 c.sb(

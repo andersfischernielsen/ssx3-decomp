@@ -1061,6 +1061,8 @@ mod tests {
     const GATE_TEX: u32 = BASE + 0x7000;
     const MAGIC_TEX: u32 = 0x5e47_0001;
     const TEX_BANK: u32 = BASE + 0x5000;
+    const TEX_ID: u32 = BASE + 0x5040;
+    const TEX_NAME: u32 = BASE + 0x5080;
     const TEX_SRC: u32 = BASE + 0x5100;
     const TEX_ENGINE: u32 = BASE + 0x5800;
     const TEX_VT: u32 = BASE + 0x5a00;
@@ -1077,7 +1079,26 @@ mod tests {
         };
     }
 
-    tex_fake!(tex_fake_loadpack, 0x003e_22f0, s14, f_003e22f0__generated);
+    fn tex_fake_loadpack(c: &mut Cpu) {
+        if c.bus.read32(GATE_TEX) != MAGIC_TEX {
+            return fall_back(
+                c,
+                prev_cell(tex_fake_loadpack),
+                ssx3_ee::s14::f_003e22f0__generated,
+            );
+        }
+        // The comparison skips the stack. Save the name while FILE_loadpack can see it.
+        let name = c.g[A0][0] as u32;
+        for i in 0..PACK_NAME_BYTES as u32 {
+            let b = c.bus.read8(name + i);
+            c.bus.write8(TEX_NAME + i, b);
+            if b == 0 {
+                break;
+            }
+        }
+        fakes::fake(c, FILE_LOADPACK, c.g[RA][0] as u32);
+    }
+
     tex_fake!(tex_fake_new, 0x0031_7e30, s10, f_00317e30__generated);
     tex_fake!(tex_fake_memset, 0x0041_6210, s15, f_00416210__generated);
     tex_fake!(tex_fake_free, 0x0025_23a8, s06, f_002523a8__generated);
@@ -1146,9 +1167,8 @@ mod tests {
             96,
             &|c, seed| {
                 let mut r = fakes::machine(c, seed, MAGIC_TEX as u64, 0);
-                // The real image: the folded `sprintf` reads its format string and jump tables
-                // from `.rodata`.
                 elf_image(c);
+                crate::difftest::put_c_str(c, TEXTURE_NAME_FORMAT, "%s_t.pic");
                 c.pc = 0x0039_8138;
                 c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
                 put32(c, GATE_TEX, MAGIC_TEX);
@@ -1172,7 +1192,9 @@ mod tests {
                 fill(c, &mut r, TEX_SRC, 0x200 / 4);
                 let elems = [0u32, 1, 2, 3][(seed / 6 % 4) as usize];
                 put32(c, TEX_SRC, elems);
-                let id = (r.next_u32() % 1000) as u64 | high_bits(&mut r, seed / 2);
+                let name = format!("pack{}", r.next_u32() % 1000);
+                crate::difftest::put_c_str(c, TEX_ID, &name);
+                let id = TEX_ID as u64 | high_bits(&mut r, seed / 2);
                 c.g[A0][0] = high_bits(&mut r, seed) | TEX_BANK as u64;
                 c.g[A1][0] = id;
                 c.g[A2][0] = high_bits(&mut r, seed / 3 + 1) | TEX_SRC as u64;

@@ -1517,6 +1517,7 @@ mod tests {
         }
         if entry == 0x001f_b6b8 {
             difftest::put_c_str(c, 0x004a_2140, "%s - %s");
+            difftest::put_c_str(c, RP_NAME_FMT, "line_%d");
             difftest::put_c_str(c, 0x004a_24f0, "%s (%s)");
         }
         install_fakes();

@@ -1718,6 +1718,7 @@ mod update_tests {
     /// one or two HUD players with every rider-message combination and fade state.
     fn setup_update(c: &mut Cpu, seed: u32) {
         let mut r = machine(c, seed);
+        difftest::put_c_str(c, SCORE_FORMAT, "%d");
         let d = |k: u32, n: usize| digit(seed, k, n);
         let gp = c.g[GP][0] as u32;
         let at_gp = |offset: i32| gp.wrapping_add(offset as u32);

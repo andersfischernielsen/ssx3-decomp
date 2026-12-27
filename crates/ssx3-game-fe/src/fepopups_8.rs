@@ -4379,6 +4379,7 @@ mod tests {
             // run, place, settings bytes, scores, localisation table), drawn from one hash.
             0x001e_8200 => {
                 let h = fakes::mix(seed as u64 ^ 0x1e82_0000);
+                difftest::put_c_str(c, PLACE_FORMAT, "slot_%d");
                 c.bus
                     .write64(SCREEN_ANSWER, if h % 5 == 0 { 0 } else { SCREEN as u64 });
                 c.bus.write32(THIS + 0x10, ENGINE);
