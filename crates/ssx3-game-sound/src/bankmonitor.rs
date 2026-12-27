@@ -28,6 +28,7 @@ use crate::streamsys::{STATE_INACTIVE, STATE_PLAYING, STATE_QUEUED};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio;
 use ssx3_game_sys::snd_util::get_sound_info_value;
 use ssx3_game_sys::sndstrm::{get_request_status_value, get_status_value};
 
@@ -67,8 +68,11 @@ const FP_PTR: u32 = 0x8;
 /// `cMonitorInstance` / `cMonitor` / `cBankMonitor` fields.
 const MI_COUNT_RESET: u32 = 0x4;
 const MI_COUNTDOWN: u32 = 0x8;
+#[cfg(test)]
 const MON_COUNTER: u32 = 0x88;
+#[cfg(test)]
 const MON_PAUSED: u32 = 0x94;
+#[cfg(test)]
 const BM_INSTANCES: u32 = 0x8ec;
 const BMI_SIZE: u32 = 0xc0;
 const BMI_COUNT: u32 = 64;
@@ -155,6 +159,28 @@ fn set_gp_word(c: &mut Cpu, off: u32, v: u32) {
     wr32(c, gp.wrapping_add(off), v);
 }
 
+/// `mBankMonitorInstance` of the `cBankMonitor` at `monitor`: the 64 instances' array.
+fn bank_instances(c: &mut Cpu, monitor: u32) -> u32 {
+    audio::read_audio_base(c, monitor, audio::BANK_MONITOR, |a| a.bank_monitor_instance)
+}
+
+/// The `mMonitorInstance` index of the `cMonitorInstance` at `this`, with the audio system's
+/// address, when it is one of the singleton's (`gp + 0x410`); `None` for any other address (a
+/// fixture's), which stays raw guest bytes.
+fn timer_slot(c: &mut Cpu, this: u32) -> Option<(u32, usize)> {
+    let audio = gp_word(c, audio::GP_SSX_AUDIO as u32);
+    if audio == 0 {
+        return None;
+    }
+    let rel = this.wrapping_sub(audio.wrapping_add(audio::MONITOR + 0x98));
+    let index = rel / audio::SsxAudio::MONITOR_INSTANCE_SIZE;
+    if rel % audio::SsxAudio::MONITOR_INSTANCE_SIZE == 0 && index < 48 {
+        Some((audio, index as usize))
+    } else {
+        None
+    }
+}
+
 fn player_base(idx: u32) -> u32 {
     PATH_PLAYERS.wrapping_add(idx.wrapping_shl(2))
 }
@@ -212,7 +238,7 @@ pub fn ini_parser_at_section_end(c: &mut Cpu, this: u32) -> R<u32> {
 
 /// `cBankMonitor::BANKMONITOR_Destroy(self, i)` (0x2ad398): reset `mBankMonitorInstance[i]`.
 pub fn bank_monitor_reset_instance(c: &mut Cpu, self_: u32, index: u32) -> R<()> {
-    let base = rd32(c, self_.wrapping_add(BM_INSTANCES));
+    let base = bank_instances(c, self_);
     let inst = base.wrapping_add(index.wrapping_mul(BMI_SIZE));
     gcall(c, BANK_MONITOR_INSTANCE_RESET, [inst])?;
     Ok(())
@@ -235,7 +261,7 @@ pub fn bank_monitor_stop_by_callback(c: &mut Cpu, self_: u32, key: u64) -> R<()>
     let key_fn16 = (((key >> 32) as u16) as i16) as i32;
     let key_fn32 = ((key >> 32) as u32) as i32;
     for i in 0..BMI_COUNT {
-        let base = rd32(c, self_.wrapping_add(BM_INSTANCES));
+        let base = bank_instances(c, self_);
         let inst = base.wrapping_add(i.wrapping_mul(BMI_SIZE));
         let callback = [
             rd32(c, inst.wrapping_add(0xa8)),
@@ -257,7 +283,7 @@ pub fn bank_monitor_stop_by_callback(c: &mut Cpu, self_: u32, key: u64) -> R<()>
 /// whose owner pointer (`+0x80`) equals `owner`.
 pub fn bank_monitor_stop_by_owner(c: &mut Cpu, self_: u32, owner: u32) -> R<()> {
     for i in 0..BMI_COUNT {
-        let base = rd32(c, self_.wrapping_add(BM_INSTANCES));
+        let base = bank_instances(c, self_);
         let inst = base.wrapping_add(i.wrapping_mul(BMI_SIZE));
         if c.read_object::<BankMonitorInstance, _>(inst, |i| i.owner) == owner {
             gcall(c, BANK_MONITOR_INSTANCE_RESET, [inst])?;
@@ -271,13 +297,13 @@ pub fn bank_monitor_stop_by_owner(c: &mut Cpu, self_: u32, owner: u32) -> R<()> 
 pub fn bank_monitor_stop_by_bank(c: &mut Cpu, self_: u32, id: u32, fade_time: FpuF32) -> R<()> {
     let fade_zero = fade_time.eq_s(FpuF32::ZERO);
     for i in 0..BMI_COUNT {
-        let base = rd32(c, self_.wrapping_add(BM_INSTANCES));
+        let base = bank_instances(c, self_);
         let inst = base.wrapping_add(i.wrapping_mul(BMI_SIZE));
         let free = gcall(c, BANK_MONITOR_INSTANCE_POLL_FREE, [inst])?;
         if free != 0 {
             continue;
         }
-        let inst = rd32(c, self_.wrapping_add(BM_INSTANCES)).wrapping_add(i.wrapping_mul(BMI_SIZE));
+        let inst = bank_instances(c, self_).wrapping_add(i.wrapping_mul(BMI_SIZE));
         if c.read_object::<BankMonitorInstance, _>(inst, |i| i.kind) != 1 {
             continue;
         }
@@ -298,8 +324,16 @@ pub fn bank_monitor_stop_by_bank(c: &mut Cpu, self_: u32, id: u32, fade_time: Fp
 
 /// `cMonitorInstance::cMonitorInstance(self)` (0x2ad848): `mEnabled = 0`, `mCountReset = -1`.
 pub fn bank_monitor_timer_init(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this, 0);
-    wr32(c, this.wrapping_add(MI_COUNT_RESET), 0xffff_ffff);
+    match timer_slot(c, this) {
+        Some((audio, i)) => audio::with_audio(c, audio, |a| {
+            a.monitor_instance[i].enabled = 0;
+            a.monitor_instance[i].count_reset = -1;
+        }),
+        None => {
+            wr32(c, this, 0);
+            wr32(c, this.wrapping_add(MI_COUNT_RESET), 0xffff_ffff);
+        }
+    }
     this
 }
 
@@ -314,35 +348,57 @@ pub fn bank_monitor_timer_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 
 /// `cMonitorInstance::IsFree(self)` (0x2ad930): `mCountReset == -1`.
 pub fn bank_monitor_timer_is_free(c: &mut Cpu, this: u32) -> u32 {
-    (rd32(c, this.wrapping_add(MI_COUNT_RESET)) == 0xffff_ffff) as u32
+    match timer_slot(c, this) {
+        Some((audio, i)) => {
+            audio::read_audio(c, audio, |a| a.monitor_instance[i].count_reset == -1) as u32
+        }
+        None => (rd32(c, this.wrapping_add(MI_COUNT_RESET)) == 0xffff_ffff) as u32,
+    }
 }
 
 /// `cMonitorInstance::CountReset(self, period)` (0x2ad970): `mCountdown` and `mCountReset`.
 pub fn bank_monitor_timer_set_period(c: &mut Cpu, this: u32, period: u32) {
-    wr32(c, this.wrapping_add(MI_COUNTDOWN), period);
-    wr32(c, this.wrapping_add(MI_COUNT_RESET), period);
+    match timer_slot(c, this) {
+        Some((audio, i)) => audio::with_audio(c, audio, |a| {
+            a.monitor_instance[i].countdown = period as i32;
+            a.monitor_instance[i].count_reset = period as i32;
+        }),
+        None => {
+            wr32(c, this.wrapping_add(MI_COUNTDOWN), period);
+            wr32(c, this.wrapping_add(MI_COUNT_RESET), period);
+        }
+    }
 }
 
 /// `cMonitorInstance::Enable(self)` (0x2ad980): `mEnabled = 1`.
 pub fn bank_monitor_timer_enable(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this, 1);
+    set_timer_enabled(c, this, 1);
     1
 }
 
 /// `cMonitorInstance::Disable(self)` (0x2ad990): `mEnabled = 0`.
 pub fn bank_monitor_timer_disable(c: &mut Cpu, this: u32) {
-    wr32(c, this, 0);
+    set_timer_enabled(c, this, 0);
+}
+
+fn set_timer_enabled(c: &mut Cpu, this: u32, enabled: i32) {
+    match timer_slot(c, this) {
+        Some((audio, i)) => {
+            audio::with_audio(c, audio, |a| a.monitor_instance[i].enabled = enabled)
+        }
+        None => wr32(c, this, enabled as u32),
+    }
 }
 
 /// `cMonitor::MONITOR_Update(self)` (0x2adc10): advance `mCounter` unless paused.
 pub fn bank_monitor_tick(c: &mut Cpu, this: u32) -> u32 {
-    let paused = rd32(c, this.wrapping_add(MON_PAUSED));
-    if paused != 0 {
-        return paused;
-    }
-    let count = rd32(c, this.wrapping_add(MON_COUNTER)).wrapping_add(1);
-    wr32(c, this.wrapping_add(MON_COUNTER), count);
-    count
+    audio::with_audio_base(c, this, audio::MONITOR, |a| {
+        if a.monitor_paused != 0 {
+            return a.monitor_paused as u32;
+        }
+        a.monitor_counter = a.monitor_counter.wrapping_add(1);
+        a.monitor_counter as u32
+    })
 }
 
 // --- Audio random. -----------------------------------------------------------------------------

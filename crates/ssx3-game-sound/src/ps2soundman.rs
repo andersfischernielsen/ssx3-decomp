@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SND_PLAY_OPTS, SsxAudio, read_audio_base, with_audio_base};
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,23 +52,39 @@ const SNDP_VBASE: u32 = 0x00;
 /// `SNDPLAYOPTS mDefault` (0x18 bytes).
 const SNDP_DEFAULT: u32 = 0x04;
 /// `volatile int mInst`: the current option level (-1 when empty).
+#[cfg(test)]
 const SNDP_INST: u32 = 0x1c;
+#[cfg(test)]
 const SNDP_CURRENT: u32 = 0x20;
+/// `mPosition[4]`, inline.
 const SNDP_POSITION: u32 = 0x24;
+#[cfg(test)]
 const SNDP_POS_STATIC: u32 = 0x34;
+#[cfg(test)]
 const SNDP_BASE_VOL: u32 = 0x38;
+#[cfg(test)]
 const SNDP_VOL_CONTROL: u32 = 0x3c;
 /// `tSndCallback mCallback[4]`, 8 bytes each.
 const SNDP_CALLBACK: u32 = 0x40;
+#[cfg(test)]
 const SNDP_PTR: u32 = 0x60;
+#[cfg(test)]
 const SNDP_VIEWPORT: u32 = 0x64;
+#[cfg(test)]
 const SNDP_VANISH: u32 = 0x68;
+#[cfg(test)]
 const SNDP_RADIUS: u32 = 0x6c;
+#[cfg(test)]
 const SNDP_DELAY: u32 = 0x70;
+#[cfg(test)]
 const SNDP_EXTERNAL_VOL: u32 = 0x74;
+#[cfg(test)]
 const SNDP_MAP_TO_MAX_VOL: u32 = 0x78;
+#[cfg(test)]
 const SNDP_CLOSE_ON_END: u32 = 0x7c;
+#[cfg(test)]
 const SNDP_TWO_PLAYER_PAN: u32 = 0x80;
+#[cfg(test)]
 const SNDP_TWO_PLAYER_SIDE: u32 = 0x84;
 
 /// `sizeof(SNDPLAYOPTS)` and `sizeof(cDelayOpts)`.
@@ -86,6 +103,7 @@ const DELAY_TIME: u32 = 100;
 const DELAY_FEEDBACK: u32 = 90;
 const DELAY_LEVEL: u32 = 50;
 /// The member pointers the destructor frees, in order (from `mCurrent` through `mTwoPlayerSide`).
+#[cfg(test)]
 const DTOR_MEMBERS: [u32; 14] = [
     SNDP_CURRENT,
     SNDP_POS_STATIC,
@@ -172,16 +190,84 @@ fn fix_vtable(c: &mut Cpu, this: u32, flag: u32, frame_base: u32) {
 
 // --- Tables of the play-option stack. ---------------------------------------------------------
 
-/// `this + table`'s entry `index` for the 4-byte member arrays (`mViewport`, `mRadius`, ...).
-fn word_array_entry(c: &mut Cpu, this: u32, table_off: u32, index: u32) -> u32 {
-    let base = rd32(c, this.wrapping_add(table_off));
+/// The `cSndPlayOpts` members of the audio system around the base `this`.
+fn opts<R>(c: &mut Cpu, this: u32, f: impl FnOnce(&SsxAudio) -> R) -> R {
+    read_audio_base(c, this, SND_PLAY_OPTS, f)
+}
+
+/// Change the `cSndPlayOpts` members of the audio system around the base `this`.
+fn opts_mut<R>(c: &mut Cpu, this: u32, f: impl FnOnce(&mut SsxAudio) -> R) -> R {
+    with_audio_base(c, this, SND_PLAY_OPTS, f)
+}
+
+/// `mInst`.
+fn inst(c: &mut Cpu, this: u32) -> u32 {
+    opts(c, this, |a| a.opts_inst as u32)
+}
+
+/// `mCurrent[index]`'s address (0x18-byte `SNDPLAYOPTS` entries of the heap array).
+fn current_entry(c: &mut Cpu, this: u32, index: u32) -> u32 {
+    let base = opts(c, this, |a| a.opts_current);
+    base.wrapping_add(index.wrapping_mul(SNDP_OPT_SIZE))
+}
+
+/// The entry `index` of the 4-byte member arrays (`mViewport`, `mRadius`, ...): `table` picks
+/// the array's pointer.
+fn word_array_entry(
+    c: &mut Cpu,
+    this: u32,
+    index: u32,
+    table: impl FnOnce(&SsxAudio) -> u32,
+) -> u32 {
+    let base = opts(c, this, table);
     base.wrapping_add(index.wrapping_mul(4))
 }
 
 /// The same for the 0x10-byte `cDelayOpts` entries.
 fn delay_entry(c: &mut Cpu, this: u32, index: u32) -> u32 {
-    let base = rd32(c, this.wrapping_add(SNDP_DELAY));
+    let base = opts(c, this, |a| a.opts_delay);
     base.wrapping_add(index.wrapping_mul(SNDP_DELAY_SIZE))
+}
+
+/// Store the per-level array pointer `index` (the order of [`array_member`]).
+fn set_array_member(a: &mut SsxAudio, index: usize, p: u32) {
+    *[
+        &mut a.opts_current,
+        &mut a.opts_pos_static,
+        &mut a.opts_base_vol,
+        &mut a.opts_vol_control,
+        &mut a.opts_ptr,
+        &mut a.opts_viewport,
+        &mut a.opts_vanish,
+        &mut a.opts_radius,
+        &mut a.opts_delay,
+        &mut a.opts_external_vol,
+        &mut a.opts_map_to_max_vol,
+        &mut a.opts_close_on_end,
+        &mut a.opts_two_player_pan,
+        &mut a.opts_two_player_side,
+    ][index] = p;
+}
+
+/// The per-level array pointers the destructor frees, in order (`mCurrent` through
+/// `mTwoPlayerSide`).
+fn array_member(a: &SsxAudio, index: usize) -> u32 {
+    [
+        a.opts_current,
+        a.opts_pos_static,
+        a.opts_base_vol,
+        a.opts_vol_control,
+        a.opts_ptr,
+        a.opts_viewport,
+        a.opts_vanish,
+        a.opts_radius,
+        a.opts_delay,
+        a.opts_external_vol,
+        a.opts_map_to_max_vol,
+        a.opts_close_on_end,
+        a.opts_two_player_pan,
+        a.opts_two_player_side,
+    ][index]
 }
 
 // --- SndPlayParams_SetRadiusVanish (0x2a9988). -----------------------------------------------
@@ -194,13 +280,13 @@ fn delay_entry(c: &mut Cpu, this: u32, index: u32) -> u32 {
 /// `SndPlayParams` wrapper's pointer arithmetic in callers, but the fields are the ones at
 /// 0x1c/0x68/0x6c).
 pub fn snd_play_params_set_radius_vanish(c: &mut Cpu, params: u32, radius: FpuF32, vanish: FpuF32) {
-    let slot = rd32(c, params.wrapping_add(SNDP_INST));
-    let radius_table = rd32(c, params.wrapping_add(SNDP_RADIUS));
+    let slot = inst(c, params);
+    let radius_table = opts(c, params, |a| a.opts_radius);
     let use_radius = vanish.lt(FpuF32::ZERO);
     let entry = radius_table.wrapping_add(slot.wrapping_mul(4));
     wr32(c, entry, radius.0);
-    let slot_now = rd32(c, params.wrapping_add(SNDP_INST));
-    let vanish_table = rd32(c, params.wrapping_add(SNDP_VANISH));
+    let slot_now = inst(c, params);
+    let vanish_table = opts(c, params, |a| a.opts_vanish);
     let entry = vanish_table.wrapping_add(slot_now.wrapping_mul(4));
     let value = if use_radius { radius } else { vanish };
     wr32(c, entry, value.0);
@@ -226,143 +312,143 @@ pub fn snd_play_params_ctor(c: &mut Cpu, this: u32, in_charge: u32, audio_mode: 
         if in_charge != 0 {
             let vbase = this.wrapping_add(0x88);
             wr32(c, this.wrapping_add(SNDP_VBASE), vbase);
-            gcall(c, SOUND_MANAGER_REF_CTOR, [vbase, audio_mode])?;
+            // The `cSoundSys` constructor sets `pManager`, the word at `vbase`.
+            c.lend_at(&[vbase], |c| {
+                gcall(c, SOUND_MANAGER_REF_CTOR, [vbase, audio_mode])
+            })?;
         }
         fix_vtable(c, this, in_charge, base);
 
         // mInst = -1.
-        wr32(c, this.wrapping_add(SNDP_INST), 0xffff_ffff);
+        opts_mut(c, this, |a| a.opts_inst = -1);
 
         // The fourteen allocations (sizes 0x60, 12 x 0x10 and 0x40; tags are the member string
         // addresses the retail binary passes).
-        let allocs: [(u32, u32, u32); 14] = [
-            (0x60, 0x0048_3178, SNDP_CURRENT),
-            (0x10, 0x0048_3188, SNDP_POS_STATIC),
-            (0x10, 0x0048_3198, SNDP_BASE_VOL),
-            (0x10, 0x0048_31a8, SNDP_VOL_CONTROL),
-            (0x10, 0x004a_3750, SNDP_PTR),
-            (0x10, 0x0048_31b8, SNDP_VIEWPORT),
-            (0x10, 0x004a_3758, SNDP_VANISH),
-            (0x10, 0x004a_3760, SNDP_RADIUS),
-            (0x40, 0x004a_3768, SNDP_DELAY),
-            (0x10, 0x0048_31c8, SNDP_EXTERNAL_VOL),
-            (0x10, 0x0048_31d8, SNDP_MAP_TO_MAX_VOL),
-            (0x10, 0x0048_31e8, SNDP_CLOSE_ON_END),
-            (0x10, 0x0048_31f8, SNDP_TWO_PLAYER_PAN),
-            (0x10, 0x0048_3208, SNDP_TWO_PLAYER_SIDE),
+        let allocs: [(u32, u32); 14] = [
+            (0x60, 0x0048_3178),
+            (0x10, 0x0048_3188),
+            (0x10, 0x0048_3198),
+            (0x10, 0x0048_31a8),
+            (0x10, 0x004a_3750),
+            (0x10, 0x0048_31b8),
+            (0x10, 0x004a_3758),
+            (0x10, 0x004a_3760),
+            (0x40, 0x004a_3768),
+            (0x10, 0x0048_31c8),
+            (0x10, 0x0048_31d8),
+            (0x10, 0x0048_31e8),
+            (0x10, 0x0048_31f8),
+            (0x10, 0x0048_3208),
         ];
-        for (size, tag, field) in allocs {
+        for (index, (size, tag)) in allocs.into_iter().enumerate() {
             let p = gcall(c, OPERATOR_NEW_NAMED, [size, tag])?;
-            wr32(c, this.wrapping_add(field), p);
+            opts_mut(c, this, |a| set_array_member(a, index, p));
         }
 
         // mInst++ (from -1 to 0); mCurrent[mInst] = mDefault (24 bytes, all read before write).
-        let inst = rd32(c, this.wrapping_add(SNDP_INST)).wrapping_add(1);
-        wr32(c, this.wrapping_add(SNDP_INST), inst);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let current = rd32(c, this.wrapping_add(SNDP_CURRENT));
-        let current_entry = current.wrapping_add(inst.wrapping_mul(SNDP_OPT_SIZE));
+        let next = inst(c, this).wrapping_add(1);
+        opts_mut(c, this, |a| a.opts_inst = next as i32);
+        let at = inst(c, this);
+        let current_entry_at = current_entry(c, this, at);
         copy_bytes(
             c,
             this.wrapping_add(SNDP_DEFAULT),
-            current_entry,
+            current_entry_at,
             SNDP_OPT_SIZE,
         );
 
-        // mPosition[mInst] = 0 (inline at +0x24); mPosStatic[mInst] = 0.
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        wr32(
-            c,
-            this.wrapping_add(SNDP_POSITION)
-                .wrapping_add(inst.wrapping_mul(4)),
-            0,
-        );
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_POS_STATIC, inst);
+        // mPosition[mInst] = 0 (inline); mPosStatic[mInst] = 0.
+        let at = inst(c, this);
+        if (at as usize) < 4 {
+            opts_mut(c, this, |a| a.opts_position[at as usize] = 0);
+        } else {
+            let position = this.wrapping_add(SNDP_POSITION);
+            wr32(c, position.wrapping_add(at.wrapping_mul(4)), 0);
+        }
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_pos_static);
         wr32(c, addr, 0);
 
         // mBaseVol[mInst] = mCurrent[mInst].vol (a signed byte, sign-extended into the word).
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let base_vol_entry = word_array_entry(c, this, SNDP_BASE_VOL, inst);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let current = rd32(c, this.wrapping_add(SNDP_CURRENT));
-        let vol = rd8(c, current.wrapping_add(inst.wrapping_mul(SNDP_OPT_SIZE))) as i8 as i32;
+        let at = inst(c, this);
+        let base_vol_entry = word_array_entry(c, this, at, |a| a.opts_base_vol);
+        let at = inst(c, this);
+        let current_entry_at = current_entry(c, this, at);
+        let vol = rd8(c, current_entry_at) as i8 as i32;
         wr32(c, base_vol_entry, vol as u32);
 
         // mVolControl[mInst] = 0.
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_VOL_CONTROL, inst);
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_vol_control);
         wr32(c, addr, 0);
 
         // memset(&mCallback[mInst], 0, 8) (a null member-function pointer).
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
+        let at = inst(c, this);
         let callback = this
             .wrapping_add(SNDP_CALLBACK)
-            .wrapping_add(inst.wrapping_mul(8));
-        gcall(c, MEMSET, [callback, 0, 8])?;
+            .wrapping_add(at.wrapping_mul(8));
+        c.lend_at(&[callback], |c| gcall(c, MEMSET, [callback, 0, 8]))?;
 
         // mPtr[mInst] = 0.
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_PTR, inst);
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_ptr);
         wr32(c, addr, 0);
 
         // mViewport[mInst], mVanish[mInst] and mRadius[mInst] = 0.
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_VIEWPORT, inst);
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_viewport);
         wr32(c, addr, 0);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_VANISH, inst);
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_vanish);
         wr32(c, addr, 0);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_RADIUS, inst);
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_radius);
         wr32(c, addr, 0);
 
         // mDelay[mInst]: mCount 0, mTime 100, mFeedback 90, mLevel 50.
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = delay_entry(c, this, inst);
+        let at = inst(c, this);
+        let addr = delay_entry(c, this, at);
         wr32(c, addr.wrapping_add(SNDP_DELAY_COUNT), 0);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = delay_entry(c, this, inst);
+        let at = inst(c, this);
+        let addr = delay_entry(c, this, at);
         wr32(c, addr.wrapping_add(SNDP_DELAY_TIME), DELAY_TIME);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = delay_entry(c, this, inst);
+        let at = inst(c, this);
+        let addr = delay_entry(c, this, at);
         wr32(c, addr.wrapping_add(SNDP_DELAY_FEEDBACK), DELAY_FEEDBACK);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = delay_entry(c, this, inst);
+        let at = inst(c, this);
+        let addr = delay_entry(c, this, at);
         wr32(c, addr.wrapping_add(SNDP_DELAY_LEVEL), DELAY_LEVEL);
 
         // mExternalVol[mInst], mTwoPlayerPan[mInst], mTwoPlayerSide[mInst] = 0.
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_EXTERNAL_VOL, inst);
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_external_vol);
         wr32(c, addr, 0);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_TWO_PLAYER_PAN, inst);
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_two_player_pan);
         wr32(c, addr, 0);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_TWO_PLAYER_SIDE, inst);
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_two_player_side);
         wr32(c, addr, 0);
 
         // mMapToMaxVol[mInst] = kSNDMaxVol; mCloseOnEnd[mInst] = 1.
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_MAP_TO_MAX_VOL, inst);
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_map_to_max_vol);
         wr32(c, addr, SND_MAX_VOL);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let addr = word_array_entry(c, this, SNDP_CLOSE_ON_END, inst);
+        let at = inst(c, this);
+        let addr = word_array_entry(c, this, at, |a| a.opts_close_on_end);
         wr32(c, addr, 1);
 
         // SNDplaysetdef(&mCurrent[mInst]).
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let current = rd32(c, this.wrapping_add(SNDP_CURRENT));
-        let desc = current.wrapping_add(inst.wrapping_mul(SNDP_OPT_SIZE));
+        let at = inst(c, this);
+        let desc = current_entry(c, this, at);
         gcall(c, SND_PLAY_SET_DEF, [desc])?;
 
         // mDefault = mCurrent[mInst] (24 bytes, all read before write), then mInst--.
-        let inst = rd32(c, this.wrapping_add(SNDP_INST));
-        let current = rd32(c, this.wrapping_add(SNDP_CURRENT));
-        let desc = current.wrapping_add(inst.wrapping_mul(SNDP_OPT_SIZE));
+        let at = inst(c, this);
+        let desc = current_entry(c, this, at);
         copy_bytes(c, desc, this.wrapping_add(SNDP_DEFAULT), SNDP_OPT_SIZE);
-        let inst = rd32(c, this.wrapping_add(SNDP_INST)).wrapping_sub(1);
-        wr32(c, this.wrapping_add(SNDP_INST), inst);
+        let last = inst(c, this).wrapping_sub(1);
+        opts_mut(c, this, |a| a.opts_inst = last as i32);
         Ok(())
     })
 }
@@ -388,15 +474,15 @@ pub fn snd_play_params_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     framed(c, 0x50, |c, base| {
         fix_vtable(c, this, flags, base);
 
-        for off in DTOR_MEMBERS {
-            let p = rd32(c, this.wrapping_add(off));
+        for index in 0..14 {
+            let p = opts(c, this, |a| array_member(a, index));
             if p != 0 {
                 gcall(c, EA_MEM_FREE, [p])?;
             }
         }
         if flags & 2 != 0 {
             let vbase = rd32(c, this.wrapping_add(SNDP_VBASE));
-            gcall(c, SOUND_MANAGER_REF_DTOR, [vbase, 0])?;
+            c.lend_at(&[vbase], |c| gcall(c, SOUND_MANAGER_REF_DTOR, [vbase, 0]))?;
         }
         if flags & 1 != 0 {
             gcall(c, BUILTIN_DELETE, [this])?;

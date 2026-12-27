@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MANAGER, SOUND_SYS, read_audio, read_audio_base, with_audio};
 
 type R<T> = Result<T, Unwound>;
 
@@ -81,8 +82,6 @@ const SOUND_MAN_GLOBAL: u32 = 0x524;
 const SOUND_MAN_STREAM: u32 = 0x1d8;
 /// `gp + 0x530`: the global music-event restart flag (read by `OnMusicPostEvent`).
 const RESTART_FLAG_GLOBAL: u32 = 0x530;
-/// `SndBankMan`'s array of banks (`self + 0xacc`).
-const MAN_BANKS: u32 = 0xacc;
 /// One `SndBank` is `0x60` bytes.
 const BANK_STRIDE: u32 = 0x60;
 
@@ -97,26 +96,10 @@ const BANK_NEXT: u32 = 0x18;
 const BANK_PREV: u32 = 0x1c;
 const BANK_NAME: u32 = 0x20;
 
-/// `SSXAudioSystem` fields.
+/// `SSXAudioSystem` fields that stay guest bytes: the `cStreamSys` virtual-base pointer at the
+/// start of the music base (`AUDIO_PLAYER`, the music player's `this`) and the music base's vptr.
 const AUDIO_PLAYER: u32 = 0x118;
-const AUDIO_REPLAY_SAVED_TAG: u32 = 0x508;
-const AUDIO_FLAG530: u32 = 0x530;
 const AUDIO_MIXER_VT: u32 = 0x5558;
-const AUDIO_577C: u32 = 0x577c;
-const AUDIO_578C: u32 = 0x578c;
-const AUDIO_SFX_HANDLE: u32 = 0x6088;
-const AUDIO_MUSIC_ENABLED: u32 = 0x608c;
-const AUDIO_TRIGGER_PREV: u32 = 0x623c;
-const AUDIO_TRIGGER_CUR: u32 = 0x6240;
-const AUDIO_SCRIPT_MUSIC: u32 = 0x6254;
-const AUDIO_6258: u32 = 0x6258;
-const AUDIO_PEAK_TRACK: u32 = 0x6284;
-const AUDIO_REPLAY_PLAYING: u32 = 0x6294;
-const AUDIO_REPLAY_PENDING: u32 = 0x6298;
-const AUDIO_MUSIC_STATE: u32 = 0x629c;
-const AUDIO_TRIGGER_FIELD: u32 = 0x62a0;
-const AUDIO_62A8: u32 = 0x62a8;
-const AUDIO_62AC: u32 = 0x62ac;
 
 /// The bank allocation tag string passed as `a0` to `MEM_AllocNamed128`.
 const ALLOC_NAME: u32 = 0x0048_2998;
@@ -153,10 +136,20 @@ fn gcall_words(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u32> {
     Ok(c.g[V0][0] as u32)
 }
 
-/// The bank pointer for `bank` index: `banks + index * 0x60` (`banks = lw(self + 0xacc)`).
+/// `SndBankMan`'s array of banks (`cBankManager::mBank`, the bank manager's `this`).
+fn bank_array(c: &mut Cpu, man: u32) -> u32 {
+    read_audio_base(c, man, BANK_MANAGER, |a| a.bank_manager_bank)
+}
+
+/// The bank pointer for `bank` index: `banks + index * 0x60`.
 fn bank_at(c: &mut Cpu, self_: u32, bank: u32) -> u32 {
-    let base = rd(c, self_.wrapping_add(MAN_BANKS));
+    let base = bank_array(c, self_);
     base.wrapping_add(bank.wrapping_mul(BANK_STRIDE))
+}
+
+/// `cSoundSys::pManager` of the sound system at `sound_sys` (the monitor's virtual base).
+fn sound_manager(c: &mut Cpu, sound_sys: u32) -> u32 {
+    read_audio_base(c, sound_sys, SOUND_SYS, |a| a.sound_sys_manager)
 }
 
 // --- Bank methods. -----------------------------------------------------------------------------
@@ -338,7 +331,7 @@ pub fn snd_bank_man_init_load_request(
 ) -> R<()> {
     let man = gp_word(c, SOUND_MAN_GLOBAL);
     let x = rd(c, man.wrapping_add(SOUND_MAN_STREAM));
-    let obj = rd(c, x);
+    let obj = sound_manager(c, x);
     let vt = rd(c, obj);
     let delta = lh(c, vt.wrapping_add(0x38));
     let func = rd(c, vt.wrapping_add(0x3c));
@@ -358,14 +351,14 @@ pub fn snd_bank_man_load_bank_async(
     id: u32,
 ) -> R<()> {
     let off = bank.wrapping_mul(BANK_STRIDE);
-    let base = rd(c, self_.wrapping_add(MAN_BANKS));
+    let base = bank_array(c, self_);
     let ptr = base.wrapping_add(off);
     let loaded = gcall(c, SND_BANK_IS_LOADED_WITH_NAME, [ptr, name, name, id])?;
     if loaded != 0 {
         return Ok(());
     }
     gcall(c, SND_LOAD_QUEUE_CANCEL_BANK, [self_, bank])?;
-    let base = rd(c, self_.wrapping_add(MAN_BANKS));
+    let base = bank_array(c, self_);
     let ptr = base.wrapping_add(off);
     let mem = rd(c, ptr.wrapping_add(BANK_KIND));
     gcall(c, SND_LOAD_QUEUE_PUSH, [self_, bank, name, mem, id])?;
@@ -468,7 +461,7 @@ pub fn ssx_audio_system_play_peak_transition_music(c: &mut Cpu, self_: u32) -> R
 
 /// `void SSXAudioSystem_UpdateMusicTier(self, int tier)` (0x28d5a0).
 pub fn ssx_audio_system_update_music_tier(c: &mut Cpu, self_: u32, tier: u32) -> R<()> {
-    if rd(c, self_.wrapping_add(AUDIO_PEAK_TRACK)) == 0x17 {
+    if read_audio(c, self_, |a| a.transport_track) == 0x17 {
         return Ok(());
     }
     let tag = gcall(
@@ -497,10 +490,10 @@ pub fn ssx_audio_system_confirm_music_trigger(
     req: u32,
     owner: u32,
 ) -> R<()> {
-    if rd(c, self_.wrapping_add(AUDIO_TRIGGER_CUR)) == req {
+    if read_audio(c, self_, |a| a.next_rider_music_event) as u32 == req {
         return Ok(());
     }
-    let field = rd(c, self_.wrapping_add(AUDIO_TRIGGER_FIELD));
+    let field = read_audio(c, self_, |a| a.music_event_owner) as u32;
     let mut confirmed = false;
     if field != 0xffff_ffff {
         let obj = owner.wrapping_add(0x6c0);
@@ -508,50 +501,55 @@ pub fn ssx_audio_system_confirm_music_trigger(
         let delta = lh(c, vt.wrapping_add(0x38));
         let func = rd(c, vt.wrapping_add(0x3c));
         let ret = gcall(c, func, [obj.wrapping_add(delta), obj, owner])?;
-        let now = rd(c, self_.wrapping_add(AUDIO_TRIGGER_FIELD));
+        let now = read_audio(c, self_, |a| a.music_event_owner) as u32;
         confirmed = ret == now;
     }
     if !confirmed {
         return Ok(());
     }
-    if rd(c, self_.wrapping_add(AUDIO_TRIGGER_PREV)) != req {
+    if read_audio(c, self_, |a| a.rider_music_event) as u32 != req {
         gcall(c, SSX_AUDIO_SYSTEM_CLEAR_MUSIC_TRIGGER, [self_, owner])?;
     } else {
-        wr(c, self_.wrapping_add(AUDIO_TRIGGER_CUR), req);
+        with_audio(c, self_, |a| a.next_rider_music_event = req as i32);
     }
     Ok(())
 }
 
 /// `bool SSXAudioSystem_IsGameMusicEnabled(self)` (0x28d960).
 pub fn ssx_audio_system_is_game_music_enabled(c: &mut Cpu, self_: u32) -> u32 {
-    let state = rd(c, self_.wrapping_add(AUDIO_MUSIC_ENABLED));
+    let state = read_audio(c, self_, |a| a.radio_mode_id) as u32;
     if state < 2 || state == 3 { 1 } else { 0 }
 }
 
 /// `bool SSXAudioSystem_SetMusicState(self, int state)` (0x28def0): returns whether the new
 /// state differs from the old one (whole 64-bit register comparison in the old body).
 pub fn ssx_audio_system_set_music_state(c: &mut Cpu, self_: u32, state: u64) -> u32 {
-    let old = rd(c, self_.wrapping_add(AUDIO_MUSIC_STATE));
-    wr(c, self_.wrapping_add(AUDIO_MUSIC_STATE), state as u32);
+    let old = with_audio(c, self_, |a| {
+        let old = a.last_music_state as u32;
+        a.last_music_state = state as u32 as i32;
+        old
+    });
     let diff = sx(old) ^ state;
     (diff > 0) as u32
 }
 
 /// `void SSXAudioSystem_EndScriptMusic(self)` (0x28e888).
 pub fn ssx_audio_system_end_script_music(c: &mut Cpu, self_: u32) -> R<()> {
-    if rd(c, self_.wrapping_add(AUDIO_SCRIPT_MUSIC)) != 0 {
+    if read_audio(c, self_, |a| a.in_transport) != 0 {
         gcall(c, SSX_AUDIO_SYSTEM_HANDLE_MUSIC_EVENT, [self_, 0x13, 1])?;
-        wr(c, self_.wrapping_add(AUDIO_SCRIPT_MUSIC), 0);
+        with_audio(c, self_, |a| a.in_transport = 0);
     }
     Ok(())
 }
 
 /// `void SSXAudioSystem_RestartPeakMusic(self)` (0x28ef90).
 pub fn ssx_audio_system_restart_peak_music(c: &mut Cpu, self_: u32) -> R<()> {
-    wr(c, self_.wrapping_add(AUDIO_6258), 0);
-    wr(c, self_.wrapping_add(AUDIO_577C), 0);
+    with_audio(c, self_, |a| {
+        a.bonus_line_queued = 0;
+        a.pending_line_8492 = 0;
+    });
     gcall(c, SSX_AUDIO_SYSTEM_RESET_MUSIC_STATE, [self_])?;
-    wr(c, self_.wrapping_add(AUDIO_578C), 0);
+    with_audio(c, self_, |a| a.first_time_on_peak = 0);
     gcall(c, SSX_AUDIO_SYSTEM_SELECT_RANDOM_SONG, [self_])?;
     let player = rd(c, self_.wrapping_add(AUDIO_PLAYER));
     let timer = c.ld(TIMER_CONST);
@@ -563,58 +561,64 @@ pub fn ssx_audio_system_restart_peak_music(c: &mut Cpu, self_: u32) -> R<()> {
 
 /// `void SSXAudioSystem_OnReplayBegin(self)` (0x28f200).
 pub fn ssx_audio_system_on_replay_begin(c: &mut Cpu, self_: u32) -> R<()> {
-    wr(c, self_.wrapping_add(AUDIO_REPLAY_PLAYING), 0);
-    wr(c, self_.wrapping_add(AUDIO_REPLAY_PENDING), 0);
+    let song_playing = with_audio(c, self_, |a| {
+        a.replay_music_started = 0;
+        a.replay_song_playing = 0;
+        a.music_song_playing
+    });
     let player = self_.wrapping_add(AUDIO_PLAYER);
-    if rd(c, self_.wrapping_add(AUDIO_FLAG530)) != 0 {
+    if song_playing != 0 {
         let tag = gcall(c, MUSIC_PLAYER_GET_SONG_TAG, [player])?;
         if tag != 0xc9 {
-            wr(c, self_.wrapping_add(AUDIO_REPLAY_PENDING), 1);
+            with_audio(c, self_, |a| a.replay_song_playing = 1);
             return Ok(());
         }
     }
     let enabled = gcall(c, SSX_AUDIO_SYSTEM_IS_GAME_MUSIC_ENABLED, [self_])?;
     if enabled == 0 {
-        wr(c, self_.wrapping_add(AUDIO_REPLAY_PLAYING), 1);
+        with_audio(c, self_, |a| a.replay_music_started = 1);
         return Ok(());
     }
     let tag = gcall(c, MUSIC_PLAYER_GET_SONG_TAG, [player])?;
     let v = if tag != 0xc9 {
         rd(c, self_.wrapping_add(AUDIO_PLAYER))
     } else {
-        let saved = rd(c, self_.wrapping_add(AUDIO_62AC));
-        wr(c, self_.wrapping_add(AUDIO_REPLAY_SAVED_TAG), saved);
+        with_audio(c, self_, |a| a.music_current_song_num = a.saved_song_num);
         rd(c, self_.wrapping_add(AUDIO_PLAYER))
     };
     let base = rd(c, v);
     let timer = c.ld(TIMER_CONST);
     let a0 = sx(base.wrapping_add(0x1d8));
     gcall_words(c, BANK_MONITOR_ADD_TIMER, [a0, 0xa, timer, 0, 3, 1, 0, 0])?;
-    wr(c, self_.wrapping_add(AUDIO_REPLAY_PLAYING), 1);
+    with_audio(c, self_, |a| a.replay_music_started = 1);
     Ok(())
 }
 
 /// `void SSXAudioSystem_OnReplayEnd(self)` (0x28f2c0).
 pub fn ssx_audio_system_on_replay_end(c: &mut Cpu, self_: u32) -> R<()> {
-    if rd(c, self_.wrapping_add(AUDIO_REPLAY_PLAYING)) != 0 {
+    if read_audio(c, self_, |a| a.replay_music_started) != 0 {
         gcall(
             c,
             MUSIC_PLAYER_STOP_SONG,
             [self_.wrapping_add(AUDIO_PLAYER)],
         )?;
-        wr(c, self_.wrapping_add(AUDIO_REPLAY_PENDING), 0);
-        wr(c, self_.wrapping_add(AUDIO_REPLAY_PLAYING), 0);
+        with_audio(c, self_, |a| {
+            a.replay_song_playing = 0;
+            a.replay_music_started = 0;
+        });
         return Ok(());
     }
-    if rd(c, self_.wrapping_add(AUDIO_REPLAY_PENDING)) != 0 {
+    if read_audio(c, self_, |a| a.replay_song_playing) != 0 {
         let vt = rd(c, self_.wrapping_add(AUDIO_MIXER_VT));
         let delta = lh(c, vt.wrapping_add(0x20));
         let func = rd(c, vt.wrapping_add(0x24));
         let player = self_.wrapping_add(AUDIO_PLAYER);
         gcall(c, func, [player.wrapping_add(delta), 0x24, player])?;
     }
-    wr(c, self_.wrapping_add(AUDIO_REPLAY_PENDING), 0);
-    wr(c, self_.wrapping_add(AUDIO_REPLAY_PLAYING), 0);
+    with_audio(c, self_, |a| {
+        a.replay_song_playing = 0;
+        a.replay_music_started = 0;
+    });
     Ok(())
 }
 
@@ -632,14 +636,14 @@ pub fn ssx_audio_system_on_music_post_event(c: &mut Cpu, self_: u32, event: u64)
         return Ok(());
     }
     if gp_word(c, RESTART_FLAG_GLOBAL) != 1 {
-        wr(c, self_.wrapping_add(AUDIO_FLAG530), 0);
+        with_audio(c, self_, |a| a.music_song_playing = 0);
         return Ok(());
     }
     let vt = rd(c, self_.wrapping_add(AUDIO_MIXER_VT));
     let delta = lh(c, vt.wrapping_add(0x18));
     let func = rd(c, vt.wrapping_add(0x1c));
     gcall(c, func, [player.wrapping_add(delta), 8])?;
-    wr(c, self_.wrapping_add(AUDIO_FLAG530), 0);
+    with_audio(c, self_, |a| a.music_song_playing = 0);
     Ok(())
 }
 
@@ -658,7 +662,7 @@ pub fn ssx_audio_system_stop_fe_music(c: &mut Cpu, self_: u32) -> R<()> {
 
 /// `void SSXAudioSystem_SetSelectedPeak(self, int id)` (0x28f558).
 pub fn ssx_audio_system_set_selected_peak(c: &mut Cpu, self_: u32, id: u32) -> R<()> {
-    wr(c, self_.wrapping_add(AUDIO_PEAK_TRACK), id);
+    with_audio(c, self_, |a| a.transport_track = id as i32);
     let be = gcall(c, BE_GET_INSTANCE, [self_, id])?;
     let iface = gcall(c, BE_GET_INTERFACE, [be, 0])?;
     if iface == 0 {
@@ -666,7 +670,7 @@ pub fn ssx_audio_system_set_selected_peak(c: &mut Cpu, self_: u32, id: u32) -> R
     }
     let track = gcall(c, BE_RACE_GET_TRACK_INFO, [iface])?;
     let track_id = rd(c, track);
-    let selected = rd(c, self_.wrapping_add(AUDIO_PEAK_TRACK));
+    let selected = read_audio(c, self_, |a| a.transport_track) as u32;
     if track_id == selected {
         gcall(c, SSX_AUDIO_SYSTEM_RESTART_PEAK_MUSIC, [self_])?;
     }
@@ -676,12 +680,12 @@ pub fn ssx_audio_system_set_selected_peak(c: &mut Cpu, self_: u32, id: u32) -> R
 /// `void SSXAudioSystem_OnEventSelectExit(self, int resume)` (0x28f678).
 pub fn ssx_audio_system_on_event_select_exit(c: &mut Cpu, self_: u32, resume: u32) -> R<()> {
     let mut resumed = false;
-    if rd(c, self_.wrapping_add(AUDIO_SFX_HANDLE)) != 0 {
+    if read_audio(c, self_, |a| a.paused_sfx_for_map_screen) != 0 {
         gcall(c, SSX_AUDIO_SYSTEM_RESUME_SFX, [self_, resume])?;
-        wr(c, self_.wrapping_add(AUDIO_SFX_HANDLE), 0);
+        with_audio(c, self_, |a| a.paused_sfx_for_map_screen = 0);
         resumed = true;
     }
-    let field = rd(c, self_.wrapping_add(AUDIO_62A8));
+    let field = read_audio(c, self_, |a| a.loading_loop_handle) as u32;
     if (field as i32) < 0 {
         return Ok(());
     }
@@ -1180,6 +1184,27 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    /// `SndBankMan`'s array of banks (`self + 0xacc`).
+    const MAN_BANKS: u32 = 0xacc;
+    /// `SSXAudioSystem` fields (raw offsets of the fixtures).
+    const AUDIO_REPLAY_SAVED_TAG: u32 = 0x508;
+    const AUDIO_FLAG530: u32 = 0x530;
+    const AUDIO_577C: u32 = 0x577c;
+    const AUDIO_578C: u32 = 0x578c;
+    const AUDIO_SFX_HANDLE: u32 = 0x6088;
+    const AUDIO_MUSIC_ENABLED: u32 = 0x608c;
+    const AUDIO_TRIGGER_PREV: u32 = 0x623c;
+    const AUDIO_TRIGGER_CUR: u32 = 0x6240;
+    const AUDIO_SCRIPT_MUSIC: u32 = 0x6254;
+    const AUDIO_6258: u32 = 0x6258;
+    const AUDIO_PEAK_TRACK: u32 = 0x6284;
+    const AUDIO_REPLAY_PLAYING: u32 = 0x6294;
+    const AUDIO_REPLAY_PENDING: u32 = 0x6298;
+    const AUDIO_MUSIC_STATE: u32 = 0x629c;
+    const AUDIO_TRIGGER_FIELD: u32 = 0x62a0;
+    const AUDIO_62A8: u32 = 0x62a8;
+    const AUDIO_62AC: u32 = 0x62ac;
 
     /// The gate word of the fakes (the real bodies run while it is off).
     const GATE: u32 = DATA + 0x2120;

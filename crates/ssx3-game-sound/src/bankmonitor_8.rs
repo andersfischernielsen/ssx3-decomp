@@ -26,6 +26,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,12 +78,9 @@ const PLAT_NAME_FORMAT: u32 = 0x004a_37a8;
 const SPEECH_INSTANCE_READY: u32 = 0x900;
 const GP_SPEECH_SYSTEM: u32 = 0x6c4;
 
-/// `SpeechSystem` fields and vtable tables written by the constructor.
-const SPEECH_INSTANCES: u32 = 0x4;
-const SPEECH_CALLBACK_INSTANCE: u32 = 0x10;
+/// `SpeechSystem` vtable tables written by the constructor (its data members are `SsxAudio`
+/// fields: `speech_instance`, `speech_bank_mem`, `speech_callback`, `speech_callback_instance`).
 const SPEECH_VTABLE: u32 = 0x1bc;
-const SPEECH_BANK_MEM: u32 = 0x8;
-const SPEECH_CALLBACK: u32 = 0xc;
 const SPEECH_BIG_NAMES: u32 = 0x158;
 const SPEECH_SOUNDSYS_BASE: u32 = 0x1c0;
 const SPEECH_BANKMANAGER_BASE: u32 = 0x1c8;
@@ -415,17 +413,19 @@ pub fn speech_system_ctor(
                 orig_bank.wrapping_add(delta) as u64,
             );
         }
-        wr32(c, this.wrapping_add(SPEECH_CALLBACK_INSTANCE), 0xffff_ffff);
+        with_audio_base(c, this, SPEECH_SYS, |a| a.speech_callback_instance = -1);
         wr32(c, this.wrapping_add(SPEECH_VTABLE), VT_SPEECH_SYSTEM);
-        wr32(c, this.wrapping_add(SPEECH_BANK_MEM), 0);
-        wr32(c, this.wrapping_add(SPEECH_CALLBACK), 0);
+        with_audio_base(c, this, SPEECH_SYS, |a| {
+            a.speech_bank_mem = 0;
+            a.speech_callback = 0;
+        });
         let at = gp(c, GP_SPEECH_SYSTEM);
         wr32(c, at, this);
         let array = gcall(c, OPERATOR_NEW, [8, SPEECH_INSTANCE_NAME, 0, 0])?;
-        wr32(c, this.wrapping_add(SPEECH_INSTANCES), array);
+        with_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance = array);
         let mut i: u32 = 0;
         loop {
-            let array = rd32(c, this.wrapping_add(SPEECH_INSTANCES));
+            let array = read_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance);
             let at = i.wrapping_shl(2).wrapping_add(array);
             i = sx(i.wrapping_add(1)) as u32;
             let more = (i as i64) < 2;

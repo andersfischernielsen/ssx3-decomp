@@ -35,6 +35,9 @@ use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+};
 use ssx3_game_base::race::GameModule;
 
 type R<T> = Result<T, Unwound>;
@@ -93,25 +96,41 @@ const AUDIO_MUSIC_VT: u32 = 0x5558;
 /// `cBankSys` virtual-base pointer to the bank manager (`+0x0`), its `mBank`/`mPatch` arrays
 /// (`+0x4`, `+0x8`).
 const AUDIO_BANK_VBASE: u32 = 0x0;
+#[cfg(test)]
 const AUDIO_BANK_ARRAY: u32 = 0x4;
+#[cfg(test)]
 const AUDIO_PATCH_ARRAY: u32 = 0x8;
 
 /// `cMusicSys.mNumFESongs` (`+0x3ec` in the music system) and `mCurrentSongNum` (`+0x3f0`).
+#[cfg(test)]
 const MUSIC_NUM_FE_SONGS: u32 = 0x504;
+#[cfg(test)]
 const MUSIC_CURRENT_SONG_NUM: u32 = 0x508;
 
 /// `cSSXAudio` fields.
+#[cfg(test)]
 const SONG_ANNOUNCE_NUM: u32 = 0x5778;
+#[cfg(test)]
 const SCRIPTED_DJ_LINE: u32 = 0x5818;
+#[cfg(test)]
 const AUDIO_PAUSED: u32 = 0x5fb4;
+#[cfg(test)]
 const PAUSED_SFX_FOR_MAP_SCREEN: u32 = 0x6088;
+#[cfg(test)]
 const RADIO_MODE: u32 = 0x608c;
+#[cfg(test)]
 const RIDER_MUSIC_EVENT: u32 = 0x623c;
+#[cfg(test)]
 const NEXT_RIDER_MUSIC_EVENT: u32 = 0x6240;
+#[cfg(test)]
 const PATHFINDER_CAN_CHANGE_VOLUME: u32 = 0x6280;
+#[cfg(test)]
 const REPLAY_MUSIC_STARTED: u32 = 0x6294;
+#[cfg(test)]
 const MUSIC_EVENT_OWNER: u32 = 0x62a0;
+#[cfg(test)]
 const LAST_PLAYLIST_SONG: u32 = 0x62a4;
+#[cfg(test)]
 const LOADING_LOOP_HANDLE: u32 = 0x62a8;
 
 /// Radio modes (`eRadioModeID`): 2 is `kRADIOMODE_MOUNTAIN`.
@@ -154,22 +173,37 @@ const UI_HANDLE_EVENT_ARG: u32 = 5;
 /// `cBankManager`: the `cBankMonitor` base (`cAsyncSys` is 0x1D8 bytes) and its play-option
 /// stack fields (offsets relative to the bank manager).
 const BM_MONITOR: u32 = 0x1d8;
+#[cfg(test)]
 const BM_INST: u32 = 0x1f4;
+#[cfg(test)]
 const BM_CURRENT: u32 = 0x1f8;
 const BM_POSITION: u32 = 0x1fc;
+#[cfg(test)]
 const BM_POS_STATIC: u32 = 0x20c;
+#[cfg(test)]
 const BM_BASE_VOL: u32 = 0x210;
+#[cfg(test)]
 const BM_VOL_CONTROL: u32 = 0x214;
 const BM_CALLBACK: u32 = 0x218;
+#[cfg(test)]
 const BM_PTR: u32 = 0x238;
+#[cfg(test)]
 const BM_VIEWPORT: u32 = 0x23c;
+#[cfg(test)]
 const BM_VANISH: u32 = 0x240;
+#[cfg(test)]
 const BM_RADIUS: u32 = 0x244;
+#[cfg(test)]
 const BM_DELAY: u32 = 0x248;
+#[cfg(test)]
 const BM_EXTERNAL_VOL: u32 = 0x24c;
+#[cfg(test)]
 const BM_MAP_TO_MAX_VOL: u32 = 0x250;
+#[cfg(test)]
 const BM_CLOSE_ON_END: u32 = 0x254;
+#[cfg(test)]
 const BM_TWO_PLAYER_PAN: u32 = 0x258;
+#[cfg(test)]
 const BM_TWO_PLAYER_SIDE: u32 = 0x25c;
 /// `cSndPlayOpts.mDefault` (the copy source) and the size of a play-option entry.
 const BM_DEFAULT: u32 = 0x1dc;
@@ -191,6 +225,26 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
+}
+
+/// A word of the audio system at `audio` (the allocation's start), by field.
+fn rd_audio(c: &mut Cpu, audio: u32, field: impl FnOnce(&SsxAudio) -> i32) -> u32 {
+    read_audio(c, audio, |a| field(a) as u32)
+}
+
+/// Store a word of the audio system at `audio`, by field.
+fn wr_audio(c: &mut Cpu, audio: u32, field: impl FnOnce(&mut SsxAudio) -> &mut i32, v: u32) {
+    with_audio(c, audio, |a| *field(a) = v as i32);
+}
+
+/// A word of the audio system around the bank manager `bank` (its play-option stack).
+fn bm_word(c: &mut Cpu, bank: u32, field: impl FnOnce(&SsxAudio) -> u32) -> u32 {
+    read_audio_base(c, bank, BANK_MANAGER, field)
+}
+
+/// Change the audio system around the bank manager `bank`.
+fn bm_mut(c: &mut Cpu, bank: u32, f: impl FnOnce(&mut SsxAudio)) {
+    with_audio_base(c, bank, BANK_MANAGER, f);
 }
 
 fn set_audio_string_tag(c: &mut Cpu, sys: u32, name: u32, bank: u32, tag: u32) -> R<()> {
@@ -242,14 +296,14 @@ pub fn ssx_audio_system_play_music(
         AUDIO_REPLAY_MODE,
         [sys, start_event, skip_peak_theme, type_arg],
     )?;
-    if replay != 0 && rd32(c, sys.wrapping_add(REPLAY_MUSIC_STARTED)) == 0 {
+    if replay != 0 && rd_audio(c, sys, |a| a.replay_music_started) == 0 {
         return Ok(());
     }
-    let radio = rd32(c, sys.wrapping_add(RADIO_MODE));
-    wr32(c, sys.wrapping_add(PATHFINDER_CAN_CHANGE_VOLUME), 0);
-    wr32(c, sys.wrapping_add(MUSIC_EVENT_OWNER), PEAK_FROM_LOCATION);
-    wr32(c, sys.wrapping_add(RIDER_MUSIC_EVENT), 0);
-    wr32(c, sys.wrapping_add(NEXT_RIDER_MUSIC_EVENT), 0);
+    let radio = rd_audio(c, sys, |a| a.radio_mode_id);
+    wr_audio(c, sys, |a| &mut a.pathfinder_can_change_volume, 0);
+    wr_audio(c, sys, |a| &mut a.music_event_owner, PEAK_FROM_LOCATION);
+    wr_audio(c, sys, |a| &mut a.rider_music_event, 0);
+    wr_audio(c, sys, |a| &mut a.next_rider_music_event, 0);
     let monitor = sys.wrapping_add(AUDIO_MUSIC_SYS);
 
     if radio == RADIO_MODE_MOUNTAIN {
@@ -269,7 +323,7 @@ pub fn ssx_audio_system_play_music(
         };
         set_audio_string_tag(c, sys, name, 8, tag)?;
         gcall(c, MUSIC_REQUEST_OVERLAY, [monitor])?;
-        wr32(c, sys.wrapping_add(PATHFINDER_CAN_CHANGE_VOLUME), 1);
+        wr_audio(c, sys, |a| &mut a.pathfinder_can_change_volume, 1);
         gcall(c, MUSIC_SET_VOLUME_ENABLED, [monitor, 0])?;
         gcall(c, MUSIC_SET_VOLUME, [monitor, MAX_VOLUME])?;
         return Ok(());
@@ -294,10 +348,10 @@ pub fn ssx_audio_system_play_music(
         let gain = gcall(c, AUDIO_GET_CURR_APPLIED_VOLUME_PTR, [sys, 1, 0])?;
         let f = rd32(c, vt.wrapping_add(0x14));
         gcall(c, f, [this, 0, 0xc, gain, 0])?;
-        let current_song = rd32(c, sys.wrapping_add(MUSIC_CURRENT_SONG_NUM));
-        wr32(c, sys.wrapping_add(LAST_PLAYLIST_SONG), current_song);
+        let current_song = rd_audio(c, sys, |a| a.music_current_song_num);
+        wr_audio(c, sys, |a| &mut a.last_playlist_song, current_song);
         let sed = gcall(c, MUSIC_GET_CURRENT_SONG_SED_VALUE, [monitor])?;
-        wr32(c, sys.wrapping_add(SONG_ANNOUNCE_NUM), sed);
+        wr_audio(c, sys, |a| &mut a.song_announce_num, sed);
         gcall(c, MUSIC_SET_VOLUME_ENABLED, [monitor, 1])?;
         let mut event = start_event;
         if request_line != 0 && !location_below_hub {
@@ -362,7 +416,7 @@ pub fn ssx_audio_system_get_track_music_group(c: &mut Cpu, sys: u32) -> R<u32> {
 /// from there), while `a0` is the audio system as the old body leaves it.
 pub fn ssx_audio_system_reset_music_fade_in(c: &mut Cpu, sys: u32, rider: u32) -> R<u32> {
     let tier = gcall(c, AUDIO_GET_CHARACTER_LEVEL, [sys, rider])?;
-    wr32(c, sys.wrapping_add(0x628c), 0);
+    wr_audio(c, sys, |a| &mut a.music_ramp_counter, 0);
     Ok(u32::from(tier != 0))
 }
 
@@ -371,20 +425,20 @@ pub fn ssx_audio_system_reset_music_fade_in(c: &mut Cpu, sys: u32, rider: u32) -
 /// the mountain radio mode, fade the song, start the loading-screen loop and set the music state
 /// to 0 at full volume.
 pub fn ssx_audio_system_on_event_select_enter(c: &mut Cpu, sys: u32) -> R<()> {
-    wr32(c, sys.wrapping_add(PAUSED_SFX_FOR_MAP_SCREEN), 0);
-    if rd32(c, sys.wrapping_add(AUDIO_PAUSED)) != 0 {
+    wr_audio(c, sys, |a| &mut a.paused_sfx_for_map_screen, 0);
+    if rd_audio(c, sys, |a| a.audio_paused) != 0 {
         return Ok(());
     }
     if gcall(c, AUDIO_IS_IN_GAME, [])? == 0 {
         return Ok(());
     }
-    if rd32(c, sys.wrapping_add(SCRIPTED_DJ_LINE)) == 0 {
+    if rd_audio(c, sys, |a| a.scripted_dj_line) == 0 {
         gcall(c, AUDIO_PAUSE_SFX, [sys])?;
-        wr32(c, sys.wrapping_add(PAUSED_SFX_FOR_MAP_SCREEN), 1);
+        wr_audio(c, sys, |a| &mut a.paused_sfx_for_map_screen, 1);
     }
     gcall(c, AUDIO_MENU_SOUND, [sys, 9])?;
     let monitor = sys.wrapping_add(AUDIO_MUSIC_SYS);
-    if rd32(c, sys.wrapping_add(RADIO_MODE)) != RADIO_MODE_MOUNTAIN {
+    if rd_audio(c, sys, |a| a.radio_mode_id) != RADIO_MODE_MOUNTAIN {
         c.f[12] = 0x3f80_0000;
         gcall(c, MUSIC_FADE_OUT, [monitor])?;
         gcall(c, AUDIO_PLAY_LOADING_SCREEN_LOOP, [sys])?;
@@ -411,10 +465,10 @@ pub fn ssx_audio_system_load_loading_screen_bank(c: &mut Cpu, sys: u32) -> R<()>
 /// as its volume control, plays the pushed sound and stores its handle at `+0x62a8`.
 pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()> {
     let bank = rd32(c, sys.wrapping_add(AUDIO_BANK_VBASE));
-    let new_inst = rd32(c, bank.wrapping_add(BM_INST)).wrapping_add(1);
-    wr32(c, bank.wrapping_add(BM_INST), new_inst);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let current = rd32(c, bank.wrapping_add(BM_CURRENT));
+    let new_inst = bm_word(c, bank, |a| a.opts_inst as u32).wrapping_add(1);
+    bm_mut(c, bank, |a| a.opts_inst = new_inst as i32);
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let current = bm_word(c, bank, |a| a.opts_current);
     let dst = current.wrapping_add(inst.wrapping_mul(SNDPLAYOPTS_SIZE));
     let src = bank.wrapping_add(BM_DEFAULT);
     let w0 = Addr(src).read_u64_unaligned(c);
@@ -423,88 +477,93 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
     Addr(dst).write_u64_unaligned(c, w0);
     Addr(dst.wrapping_add(8)).write_u64_unaligned(c, w1);
     Addr(dst.wrapping_add(16)).write_u64_unaligned(c, w2);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    wr32(
-        c,
-        bank.wrapping_add(BM_POSITION)
-            .wrapping_add(inst.wrapping_mul(4)),
-        0,
-    );
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let pos_static = rd32(c, bank.wrapping_add(BM_POS_STATIC));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    // `mPosition[mInst] = 0`, the array inline in the object.
+    if (inst as usize) < 4 {
+        bm_mut(c, bank, |a| a.opts_position[inst as usize] = 0);
+    } else {
+        wr32(
+            c,
+            bank.wrapping_add(BM_POSITION)
+                .wrapping_add(inst.wrapping_mul(4)),
+            0,
+        );
+    }
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let pos_static = bm_word(c, bank, |a| a.opts_pos_static);
     wr32(c, pos_static.wrapping_add(inst.wrapping_mul(4)), 0);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let base_vol = rd32(c, bank.wrapping_add(BM_BASE_VOL));
-    let current = rd32(c, bank.wrapping_add(BM_CURRENT));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let base_vol = bm_word(c, bank, |a| a.opts_base_vol);
+    let current = bm_word(c, bank, |a| a.opts_current);
     let vol = c.lb(current
         .wrapping_add(inst.wrapping_mul(SNDPLAYOPTS_SIZE))
         .wrapping_add(SNDPLAYOPTS_VOL)) as u32;
     wr32(c, base_vol.wrapping_add(inst.wrapping_mul(4)), vol);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let vol_control = rd32(c, bank.wrapping_add(BM_VOL_CONTROL));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let vol_control = bm_word(c, bank, |a| a.opts_vol_control);
     wr32(c, vol_control.wrapping_add(inst.wrapping_mul(4)), 0);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
     let callback = bank
         .wrapping_add(BM_CALLBACK)
         .wrapping_add(inst.wrapping_mul(8));
-    gcall(c, LIBC_MEMSET, [callback, 0, 8])?;
+    c.lend_at(&[callback], |c| gcall(c, LIBC_MEMSET, [callback, 0, 8]))?;
 
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_PTR));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let ptr = bm_word(c, bank, |a| a.opts_ptr);
     wr32(c, ptr.wrapping_add(inst.wrapping_mul(4)), 0);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let viewport = rd32(c, bank.wrapping_add(BM_VIEWPORT));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let viewport = bm_word(c, bank, |a| a.opts_viewport);
     wr32(c, viewport.wrapping_add(inst.wrapping_mul(4)), 0);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let vanish = rd32(c, bank.wrapping_add(BM_VANISH));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let vanish = bm_word(c, bank, |a| a.opts_vanish);
     wr32(c, vanish.wrapping_add(inst.wrapping_mul(4)), 0);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let radius = rd32(c, bank.wrapping_add(BM_RADIUS));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let radius = bm_word(c, bank, |a| a.opts_radius);
     wr32(c, radius.wrapping_add(inst.wrapping_mul(4)), 0);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let delay = rd32(c, bank.wrapping_add(BM_DELAY));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let delay = bm_word(c, bank, |a| a.opts_delay);
     let delay_entry = delay.wrapping_add(inst.wrapping_mul(0x10));
     wr32(c, delay_entry.wrapping_add(4), 0);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let delay = rd32(c, bank.wrapping_add(BM_DELAY));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let delay = bm_word(c, bank, |a| a.opts_delay);
     let delay_entry = delay.wrapping_add(inst.wrapping_mul(0x10));
     wr32(c, delay_entry, 100);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let delay = rd32(c, bank.wrapping_add(BM_DELAY));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let delay = bm_word(c, bank, |a| a.opts_delay);
     let delay_entry = delay.wrapping_add(inst.wrapping_mul(0x10));
     wr32(c, delay_entry.wrapping_add(8), 90);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let delay = rd32(c, bank.wrapping_add(BM_DELAY));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let delay = bm_word(c, bank, |a| a.opts_delay);
     let delay_entry = delay.wrapping_add(inst.wrapping_mul(0x10));
     wr32(c, delay_entry.wrapping_add(0xc), 50);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let external = rd32(c, bank.wrapping_add(BM_EXTERNAL_VOL));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let external = bm_word(c, bank, |a| a.opts_external_vol);
     wr32(c, external.wrapping_add(inst.wrapping_mul(4)), 0);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let pan = rd32(c, bank.wrapping_add(BM_TWO_PLAYER_PAN));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let pan = bm_word(c, bank, |a| a.opts_two_player_pan);
     wr32(c, pan.wrapping_add(inst.wrapping_mul(4)), 0);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let side = rd32(c, bank.wrapping_add(BM_TWO_PLAYER_SIDE));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let side = bm_word(c, bank, |a| a.opts_two_player_side);
     wr32(c, side.wrapping_add(inst.wrapping_mul(4)), 0);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let map_to_max = rd32(c, bank.wrapping_add(BM_MAP_TO_MAX_VOL));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let map_to_max = bm_word(c, bank, |a| a.opts_map_to_max_vol);
     wr32(c, map_to_max.wrapping_add(inst.wrapping_mul(4)), MAX_VOLUME);
-    let inst = rd32(c, bank.wrapping_add(BM_INST));
-    let close_on_end = rd32(c, bank.wrapping_add(BM_CLOSE_ON_END));
+    let inst = bm_word(c, bank, |a| a.opts_inst as u32);
+    let close_on_end = bm_word(c, bank, |a| a.opts_close_on_end);
     wr32(c, close_on_end.wrapping_add(inst.wrapping_mul(4)), 1);
 
     // `audio->mBank[mInst] = 13`, `audio->mPatch[mInst] = 0`.
     let sys_bank = rd32(c, sys.wrapping_add(AUDIO_BANK_VBASE));
-    let bank_array = rd32(c, sys.wrapping_add(AUDIO_BANK_ARRAY));
-    let inst = rd32(c, sys_bank.wrapping_add(BM_INST));
+    let bank_array = read_audio(c, sys, |a| a.bank_sys_bank);
+    let inst = bm_word(c, sys_bank, |a| a.opts_inst as u32);
     wr32(
         c,
         bank_array.wrapping_add(inst.wrapping_mul(4)),
         PUSHED_BANK,
     );
     let sys_bank = rd32(c, sys.wrapping_add(AUDIO_BANK_VBASE));
-    let patch_array = rd32(c, sys.wrapping_add(AUDIO_PATCH_ARRAY));
-    let inst = rd32(c, sys_bank.wrapping_add(BM_INST));
+    let patch_array = read_audio(c, sys, |a| a.bank_sys_patch);
+    let inst = bm_word(c, sys_bank, |a| a.opts_inst as u32);
     wr32(
         c,
         patch_array.wrapping_add(inst.wrapping_mul(4)),
@@ -514,8 +573,8 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
     // The stream system's virtual base pointer reaches the bank manager.
     let stream = rd32(c, sys.wrapping_add(AUDIO_MUSIC_SYS));
     let stream_bank = rd32(c, stream);
-    let inst = rd32(c, stream_bank.wrapping_add(BM_INST));
-    let stream_base_vol = rd32(c, stream_bank.wrapping_add(BM_BASE_VOL));
+    let inst = bm_word(c, stream_bank, |a| a.opts_inst as u32);
+    let stream_base_vol = bm_word(c, stream_bank, |a| a.opts_base_vol);
     wr32(
         c,
         stream_base_vol.wrapping_add(inst.wrapping_mul(4)),
@@ -525,18 +584,18 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
     // Clamp the pushed level's current volume: max(min(base vol, 127), 0). The old body
     // recomputes the destination index and the base-volume slot after the store above, so a
     // base-volume pointer aliasing the instance word changes the index seen here.
-    let current_index = rd32(c, stream_bank.wrapping_add(BM_INST));
-    let base_index = rd32(c, stream_bank.wrapping_add(BM_INST));
-    let base_vol = rd32(c, stream_bank.wrapping_add(BM_BASE_VOL));
-    let current_ptr = rd32(c, stream_bank.wrapping_add(BM_CURRENT));
+    let current_index = bm_word(c, stream_bank, |a| a.opts_inst as u32);
+    let base_index = bm_word(c, stream_bank, |a| a.opts_inst as u32);
+    let base_vol = bm_word(c, stream_bank, |a| a.opts_base_vol);
+    let current_ptr = bm_word(c, stream_bank, |a| a.opts_current);
     let base_value = c.lw(base_vol.wrapping_add(base_index.wrapping_mul(4))) as i64;
     let clamped = if base_value < 127 {
-        let check_index = rd32(c, stream_bank.wrapping_add(BM_INST));
+        let check_index = bm_word(c, stream_bank, |a| a.opts_inst as u32);
         let check_value = c.lw(base_vol.wrapping_add(check_index.wrapping_mul(4))) as i64;
         if check_value < 0 {
             0u32
         } else {
-            let byte_index = rd32(c, stream_bank.wrapping_add(BM_INST));
+            let byte_index = bm_word(c, stream_bank, |a| a.opts_inst as u32);
             c.lbu(base_vol.wrapping_add(byte_index.wrapping_mul(4))) as u32
         }
     } else {
@@ -549,11 +608,11 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
     let stream_again = rd32(c, sys.wrapping_add(AUDIO_MUSIC_SYS));
     let gain = gcall(c, AUDIO_GET_CURR_APPLIED_VOLUME_PTR, [sys, 1, 0])?;
     let bank2 = rd32(c, stream_again);
-    let inst = rd32(c, bank2.wrapping_add(BM_INST));
-    let vol_control = rd32(c, bank2.wrapping_add(BM_VOL_CONTROL));
+    let inst = bm_word(c, bank2, |a| a.opts_inst as u32);
+    let vol_control = bm_word(c, bank2, |a| a.opts_vol_control);
     wr32(c, vol_control.wrapping_add(inst.wrapping_mul(4)), gain);
     let handle = gcall(c, BANK_SYS_SFX_END, [sys])?;
-    wr32(c, sys.wrapping_add(LOADING_LOOP_HANDLE), handle);
+    wr_audio(c, sys, |a| &mut a.loading_loop_handle, handle);
     Ok(())
 }
 
@@ -562,13 +621,13 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
 /// current category, and if the result is the last playlist song, step once more with the
 /// filter and, when still the same, once without it.
 pub fn ssx_audio_system_select_random_song(c: &mut Cpu, sys: u32) -> R<()> {
-    let count = rd32(c, sys.wrapping_add(MUSIC_NUM_FE_SONGS));
-    let previous = rd32(c, sys.wrapping_add(LAST_PLAYLIST_SONG));
+    let count = rd_audio(c, sys, |a| a.music_num_fe_songs);
+    let previous = rd_audio(c, sys, |a| a.last_playlist_song);
     let soundsys = sound_sys_ptr(c, sys);
     let r1 = gcall(c, SOUND_SYS_SND_RAND, [soundsys])? & 0x7fff;
     let product = (r1 as i32).wrapping_mul(count as i32) as u32;
     let quotient = product / 0x7fff;
-    wr32(c, sys.wrapping_add(MUSIC_CURRENT_SONG_NUM), quotient);
+    wr_audio(c, sys, |a| &mut a.music_current_song_num, quotient);
     let soundsys = sound_sys_ptr(c, sys);
     let r2 = gcall(c, SOUND_SYS_SND_RAND, [soundsys])? & 0x7fff;
     let product = (r2 as i32).wrapping_mul(10) as u32;
@@ -583,11 +642,11 @@ pub fn ssx_audio_system_select_random_song(c: &mut Cpu, sys: u32) -> R<()> {
             }
         }
     }
-    let current = rd32(c, sys.wrapping_add(MUSIC_CURRENT_SONG_NUM));
+    let current = rd_audio(c, sys, |a| a.music_current_song_num);
     if previous == current {
         let category = gcall(c, AUDIO_GET_TRACK_MUSIC_GROUP_ENTRY, [sys])?;
         gcall(c, MUSIC_NEXT_ACTIVE_SONG, [monitor, 1, category])?;
-        let current = rd32(c, sys.wrapping_add(MUSIC_CURRENT_SONG_NUM));
+        let current = rd_audio(c, sys, |a| a.music_current_song_num);
         if previous == current {
             gcall(c, MUSIC_NEXT_ACTIVE_SONG, [monitor, 0, 0])?;
         }

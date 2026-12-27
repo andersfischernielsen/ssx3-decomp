@@ -4,7 +4,8 @@
 //! queueing, the bank-monitor free-instance search, the PATH branch and master-track picks,
 //! the speech event player and the PATH track-control setter.
 //!
-//! The game objects (music players, PATH maps/tracks/network, bank monitor, speech system and
+//! The music player's (`cMusicSys`) and the bank monitor's (`cBankMonitor`) own fields are typed
+//! (`ssx3_game_base::audio::SsxAudio`). The other game objects (music players, PATH maps/tracks/network, bank monitor, speech system and
 //! player, platform track slots and bank slots) stay in guest RAM at their game addresses and
 //! layouts, through the named offsets below. Calls to every register-level callee stay calls by
 //! address so the call logs match the generated bodies; the same-unit call in
@@ -30,6 +31,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, read_audio_base};
 use ssx3_game_sys::printf::Arg;
 
 type R<T> = Result<T, Unwound>;
@@ -66,7 +68,9 @@ const PATH_SELECT_MAP: u32 = 0x003d_5450;
 
 const SONG_INSTANCE_PLAYING: u32 = 0x54;
 
+#[cfg(test)]
 const MP_ACTIVE: u32 = 0x418;
+#[cfg(test)]
 const MP_SONG: u32 = 0x408;
 
 const PATH_PLAT_TRACKS: u32 = 0x004d_3e98;
@@ -76,6 +80,7 @@ const PLAT_TRACK_STATE: u32 = 0x58;
 const PATH_TRACK_FLAGS: u32 = 0x20;
 const PATH_TRACK_SLOT: u32 = 0x54;
 
+#[cfg(test)]
 const BANK_MONITOR_INSTANCES: u32 = 0x8ec;
 const BANK_MONITOR_INSTANCE_SIZE: u32 = 0xc0;
 const BANK_MONITOR_INSTANCE_COUNT: i32 = 64;
@@ -171,6 +176,13 @@ fn speech_system(c: &mut Cpu) -> u32 {
     rd32(c, gp.wrapping_add(SPEECH_SYSTEM_GP))
 }
 
+/// The music player's (`cMusicSys`, `this`) playing flag and current song instance.
+fn music_player(c: &mut Cpu, this: u32) -> (bool, u32) {
+    read_audio_base(c, this, MUSIC_SYS, |a| {
+        (a.music_song_playing != 0, a.music_song_instance)
+    })
+}
+
 // --- Simple wrappers. --------------------------------------------------------------------------
 
 /// `void SongInstance_SetVolumePercent(SongInstance* self, s8 percent)` (0x2b23e8): when the
@@ -191,11 +203,9 @@ pub fn song_instance_set_volume_percent(c: &mut Cpu, this: u32, percent: i8) -> 
 /// and has a song instance, forward PATH command A to it with `value`, the track control value
 /// that picks the music's branches.
 pub fn music_player_path_cmd_a(c: &mut Cpu, this: u32, value: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(MP_ACTIVE)) != 0 {
-        let song = rd32(c, this.wrapping_add(MP_SONG));
-        if song != 0 {
-            gcall(c, SONG_INSTANCE_PATH_CMD_A, [song, value])?;
-        }
+    let (active, song) = music_player(c, this);
+    if active && song != 0 {
+        gcall(c, SONG_INSTANCE_PATH_CMD_A, [song, value])?;
     }
     Ok(())
 }
@@ -203,15 +213,13 @@ pub fn music_player_path_cmd_a(c: &mut Cpu, this: u32, value: u32) -> R<()> {
 /// `void MusicPlayer_SetVolumePercent(MusicPlayer* self, s8 percent)` (0x2b3d10): when the
 /// player is active and has a song instance, sets the song's PATH volume percentage.
 pub fn music_player_set_volume_percent(c: &mut Cpu, this: u32, percent: i8) -> R<()> {
-    if rd32(c, this.wrapping_add(MP_ACTIVE)) != 0 {
-        let song = rd32(c, this.wrapping_add(MP_SONG));
-        if song != 0 {
-            gcall(
-                c,
-                SONG_INSTANCE_SET_VOLUME_PERCENT,
-                [song, percent as i32 as u32],
-            )?;
-        }
+    let (active, song) = music_player(c, this);
+    if active && song != 0 {
+        gcall(
+            c,
+            SONG_INSTANCE_SET_VOLUME_PERCENT,
+            [song, percent as i32 as u32],
+        )?;
     }
     Ok(())
 }
@@ -286,7 +294,7 @@ pub fn bank_monitor_find_free_instance(c: &mut Cpu, this: u32, n: u32) -> R<i32>
     let mut index: u32 = 0;
     let mut offset: u32 = 0;
     loop {
-        let base = rd32(c, this.wrapping_add(BANK_MONITOR_INSTANCES));
+        let base = read_audio_base(c, this, BANK_MONITOR, |a| a.bank_monitor_instance);
         let free = gcall(c, BANK_MONITOR_POLL_FREE, [base.wrapping_add(offset)])?;
         if free != 0 {
             left = left.wrapping_sub(1);

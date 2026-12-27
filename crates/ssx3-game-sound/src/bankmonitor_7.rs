@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MONITOR, with_audio_base};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -62,9 +63,6 @@ const OPERATOR_NEW_SIZE: u32 = 0x3010;
 /// (`+0x8d8`), and the embedded `cSoundSys` virtual base at `+0x8dc`.
 const BASE_VBASE: u32 = 0x8dc;
 const BASE_VTABLE: u32 = 0x8d8;
-const BASE_COUNTER: u32 = 0x88;
-const BASE_LAST_COUNTER: u32 = 0x8c;
-const BASE_REENTRY: u32 = 0x90;
 const BASE_SLOTS: u32 = 0x98;
 const BASE_SLOT_SIZE: u32 = 0x2c;
 const BASE_SLOT_COUNT: u32 = 48;
@@ -73,10 +71,6 @@ const BASE_SLOT_COUNT: u32 = 48;
 /// positional enables (`+0x8e0`, `+0x8e4`), vtable word (`+0x8d8`), the instance array pointer
 /// (`+0x8ec`), the 64-byte instance count header, and the embedded `cSoundSys` base at `+0x8f0`.
 const BANK_VBASE: u32 = 0x8f0;
-const BANK_REENTRY: u32 = 0x8dc;
-const BANK_DOPPLER: u32 = 0x8e0;
-const BANK_POSITIONAL: u32 = 0x8e4;
-const BANK_INSTANCES: u32 = 0x8ec;
 const BANK_INSTANCE_SIZE: u32 = 0xc0;
 const BANK_INSTANCE_COUNT: u32 = 64;
 const BANK_INSTANCE_COUNT_HEADER: u32 = 0x40;
@@ -151,10 +145,12 @@ pub fn bank_monitor_base_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) ->
         if inchrg == 0 {
             copy_vtable_to_stack(c, this, frame, VT_MONITOR_SOUND_SYS, BASE_VBASE);
         }
-        wr32(c, this.wrapping_add(BASE_COUNTER), 0);
-        wr32(c, this.wrapping_add(BASE_LAST_COUNTER), 0);
+        with_audio_base(c, this, BANK_MONITOR, |a| {
+            a.monitor_counter = 0;
+            a.monitor_last_counter = 0;
+        });
         wr32(c, this.wrapping_add(BASE_VTABLE), VT_MONITOR);
-        wr32(c, this.wrapping_add(BASE_REENTRY), 0);
+        with_audio_base(c, this, BANK_MONITOR, |a| a.monitor_re_entry_check = 0);
         let mut slot = this.wrapping_add(BASE_SLOTS);
         for i in 0..BASE_SLOT_COUNT {
             gcall(c, BANK_MONITOR_TIMER_INIT, [slot])?;
@@ -191,9 +187,11 @@ pub fn bank_monitor_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u3
         if inchrg == 0 {
             copy_vtable_to_stack(c, this, frame, VT_BANK_MONITOR, BANK_VBASE);
         }
-        wr32(c, this.wrapping_add(BANK_REENTRY), 0);
-        wr32(c, this.wrapping_add(BANK_POSITIONAL), 1);
-        wr32(c, this.wrapping_add(BANK_DOPPLER), 1);
+        with_audio_base(c, this, BANK_MONITOR, |a| {
+            a.bank_monitor_re_entry = 0;
+            a.bank_monitor_positional_enable = 1;
+            a.bank_monitor_doppler_enable = 1;
+        });
         wr32(c, this.wrapping_add(BASE_VTABLE), VT_MONITOR_BASE);
         let alloc = gcall(
             c,
@@ -210,7 +208,7 @@ pub fn bank_monitor_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u3
                 deliver_event_here(c, 0x002a_ce00);
             }
         }
-        wr32(c, this.wrapping_add(BANK_INSTANCES), base);
+        with_audio_base(c, this, BANK_MONITOR, |a| a.bank_monitor_instance = base);
         Ok(this)
     })
 }

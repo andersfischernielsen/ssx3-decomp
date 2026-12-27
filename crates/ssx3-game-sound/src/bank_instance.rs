@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MONITOR, read_audio_base};
 
 type R<T> = Result<T, Unwound>;
 
@@ -140,7 +141,11 @@ const PITCH_ONE: FpuF32 = FpuF32(0x4580_0000); // 4096.0
 /// The method table of the listener, with the 3D pan at `SLOT_COMPUTE_3D_PAN`.
 const MONITOR_LISTENER: u32 = 0x8d8;
 const SLOT_COMPUTE_3D_PAN: u32 = 0x30;
+/// `mDopplerEnable` and `mPositionalEnable` of the monitor are `SsxAudio` fields; the tests'
+/// fixtures place them by offset.
+#[cfg(test)]
 const MONITOR_DOPPLER: u32 = 0x8e0;
+#[cfg(test)]
 const MONITOR_3D: u32 = 0x8e4;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -408,7 +413,9 @@ pub fn bank_monitor_instance_update_3d(c: &mut Cpu, this: u64, monitor: u64, dt:
             }
             _ => {}
         }
-        let is_placed = rd32(c, (monitor as u32).wrapping_add(MONITOR_3D)) != 0
+        let is_placed = read_audio_base(c, monitor as u32, BANK_MONITOR, |a| {
+            a.bank_monitor_positional_enable
+        }) != 0
             && c.read_object::<BankMonitorInstance, _>(inst, |i| i.position) != 0;
         let volume = if is_placed {
             place(c, this, monitor, dt)?
@@ -483,7 +490,7 @@ fn doppler(c: &mut Cpu, this: u64, monitor: u32, distance: FpuF32, dt: FpuF32) -
     if last.eq_s(DISTANCE_UNKNOWN) {
         return Ok(FpuF32::ONE);
     }
-    if rd32(c, monitor.wrapping_add(MONITOR_DOPPLER)) == 0 {
+    if read_audio_base(c, monitor, BANK_MONITOR, |a| a.bank_monitor_doppler_enable) == 0 {
         return Ok(FpuF32::ONE);
     }
     c.f[12] = (last - distance).0;

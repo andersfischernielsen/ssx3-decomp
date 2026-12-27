@@ -15,9 +15,43 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{self, SsxAudio};
 use ssx3_game_sys::sndstrm::{RequestStatus, get_request_status_value};
 
 type R<T> = Result<T, Unwound>;
+
+/// Read the audio system around the `cSpeechSys` base at `sys`.
+fn speech_read<T>(c: &mut Cpu, sys: u32, f: impl FnOnce(&SsxAudio) -> T) -> T {
+    audio::read_audio_base(c, sys, audio::SPEECH_SYS, f)
+}
+
+/// Change the audio system around the `cSpeechSys` base at `sys`.
+fn speech_with<T>(c: &mut Cpu, sys: u32, f: impl FnOnce(&mut SsxAudio) -> T) -> T {
+    audio::with_audio_base(c, sys, audio::SPEECH_SYS, f)
+}
+
+/// Read the audio system around the `cMusicSys` base at `this`.
+fn music_read<T>(c: &mut Cpu, this: u32, f: impl FnOnce(&SsxAudio) -> T) -> T {
+    audio::read_audio_base(c, this, audio::MUSIC_SYS, f)
+}
+
+/// Change the audio system around the `cMusicSys` base at `this`.
+fn music_with<T>(c: &mut Cpu, this: u32, f: impl FnOnce(&mut SsxAudio) -> T) -> T {
+    audio::with_audio_base(c, this, audio::MUSIC_SYS, f)
+}
+
+/// `mActiveMap`, `mNumActiveSongs` and the per-category counters after song `index` is enabled.
+fn enable_song_in(a: &mut SsxAudio, index: u32) {
+    let mask = 1u64 << (index & 63);
+    a.music_active_map |= mask;
+    a.music_num_active_songs = a.music_num_active_songs.wrapping_add(1);
+    let row = a.music_category[index as usize];
+    for (k, word) in row.iter().enumerate() {
+        if *word != 0 {
+            a.music_category_count[k] = a.music_category_count[k].wrapping_add(1);
+        }
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Callees (register-level addresses).
@@ -81,22 +115,24 @@ const SPEECH_INSTANCE_BANK_ARRAY: u32 = 0xf4;
 const SPEECH_INSTANCE_STREAM_SLOT: u32 = 0x4;
 
 /// `SpeechSystem` fields.
+#[cfg(test)]
 const SPEECH_SYS_INSTANCES: u32 = 0x4;
+#[cfg(test)]
 const SPEECH_SYS_BUFFER: u32 = 0x8;
 const SPEECH_GLOBAL_BANK_COUNT: u32 = 0x6c8;
 const SPEECH_RNG_GP: u32 = 0x68c;
 
 /// `SpeechSystem`'s ten event contexts at `sys + 0x18`.
+#[cfg(test)]
 const SPEECH_CTX_SLOTS: u32 = 0x18;
+#[cfg(test)]
 const SPEECH_CTX_SLOT_SIZE: u32 = 0x20;
-const SPEECH_CTX_COUNT: u32 = 10;
+#[cfg(test)]
 const SPEECH_CTX_LIFE: u32 = 0x4;
+#[cfg(test)]
 const SPEECH_CTX_KEY_A: u32 = 0x8;
+#[cfg(test)]
 const SPEECH_CTX_KEY_B: u32 = 0xc;
-const SPEECH_CTX_ARG_A3: u32 = 0x10;
-const SPEECH_CTX_ARG_T0: u32 = 0x14;
-const SPEECH_CTX_ARG_F12: u32 = 0x18;
-const SPEECH_CTX_ARG_T1: u32 = 0x1c;
 /// The lifetime in 60 Hz frames (3 s).
 const SPEECH_CTX_LIFETIME_FRAMES: u32 = 0xb4;
 
@@ -126,18 +162,24 @@ const SONG_CONFIG_VTABLE: u32 = 0x0048_3980;
 const SONG_CONFIG_SOURCE_BYTES: u32 = 0x004a_35a8;
 
 /// `MusicPlayer` and `SongInstance` fields.
+#[cfg(test)]
 const MP_SONG: u32 = 0x408;
+#[cfg(test)]
 const MP_ACTIVE: u32 = 0x418;
+#[cfg(test)]
 const MP_CURRENT_SONG: u32 = 0x3f0;
 const MP_NAME_TABLE: u32 = 0x124;
+#[cfg(test)]
 const MP_SONG_COUNT: u32 = 0x3e4;
+#[cfg(test)]
 const MP_ENABLED_COUNT: u32 = 0x3e8;
+#[cfg(test)]
 const MP_MASK: u32 = 0x3f8;
+#[cfg(test)]
 const MP_GRID: u32 = 0x420;
-const MP_COUNTERS: u32 = 0x920;
 const MP_NAME_STRIDE: u32 = 0xb;
+#[cfg(test)]
 const MP_GRID_STRIDE: u32 = 0x14;
-const MP_GRID_WORDS: u32 = 5;
 const SONG_ROW_BYTES: u32 = 0x64;
 const SONG_TITLE_OFFSET: u32 = 0x934;
 const SONG_ARTIST_OFFSET: u32 = 0x2234;
@@ -363,13 +405,13 @@ pub fn speech_instance_add_bank(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u3
 pub fn speechsystem_shutdown(c: &mut Cpu, sys: u32) -> R<()> {
     let mut index: u32 = 0;
     loop {
-        let array = Addr(sys.wrapping_add(SPEECH_SYS_INSTANCES)).read_u32(c);
+        let array = speech_read(c, sys, |a| a.speech_instance);
         let off = index.wrapping_mul(4);
         let inst = Addr(array.wrapping_add(off)).read_u32(c);
         if inst != 0 {
             gcall(c, SPEECH_INSTANCE_DTOR, [inst, 3])?;
         }
-        let array_after = Addr(sys.wrapping_add(SPEECH_SYS_INSTANCES)).read_u32(c);
+        let array_after = speech_read(c, sys, |a| a.speech_instance);
         index = index.wrapping_add(1);
         let more = ((index as i32) as i64) < 2;
         Addr(array_after.wrapping_add(off)).write_u32(c, 0);
@@ -378,9 +420,9 @@ pub fn speechsystem_shutdown(c: &mut Cpu, sys: u32) -> R<()> {
         }
     }
     gcall(c, SPCH_SHUTDOWN, [])?;
-    let buffer = Addr(sys.wrapping_add(SPEECH_SYS_BUFFER)).read_u32(c);
+    let buffer = speech_read(c, sys, |a| a.speech_bank_mem);
     gcall(c, MEM_FREE, [buffer])?;
-    Addr(sys.wrapping_add(SPEECH_SYS_BUFFER)).write_u32(c, 0);
+    speech_with(c, sys, |a| a.speech_bank_mem = 0);
     Ok(())
 }
 
@@ -396,7 +438,7 @@ pub fn spch_create_instance(
     t1: u32,
     t2: u32,
 ) -> R<u32> {
-    let table = Addr(owner.wrapping_add(SPEECH_SYS_INSTANCES)).read_u32(c);
+    let table = speech_read(c, owner, |a| a.speech_instance);
     let slot = table.wrapping_add(id.wrapping_shl(2));
     let mem = gcall(c, MEM_MAN_ALLOC, [0x904, 0x0048_33b8, 0, 0])?;
     let inst = gcall(c, SPEECH_INSTANCE_CTOR, [mem, id, a2, a3, t0, t1, t2])?;
@@ -406,7 +448,7 @@ pub fn spch_create_instance(
 
 /// `void* SpeechSystem_GetInstanceStreamSlot(SpeechSystem* sys, int slot)` (0x002b1220).
 pub fn speech_system_get_instance_stream_slot(c: &mut Cpu, sys: u32, slot: u32) -> u32 {
-    let table = Addr(sys.wrapping_add(SPEECH_SYS_INSTANCES)).read_u32(c);
+    let table = speech_read(c, sys, |a| a.speech_instance);
     let inst = Addr(table.wrapping_add(slot.wrapping_shl(2))).read_u32(c);
     if inst == 0 {
         0xffff_ffff
@@ -428,71 +470,51 @@ pub fn speech_system_set_event_context(
     f12: FpuF32,
     refresh: u64,
 ) -> u32 {
-    let slots = sys.wrapping_add(SPEECH_CTX_SLOTS);
     let life = ssx3_game_base::tick::ticks_from_frames60(c, SPEECH_CTX_LIFETIME_FRAMES);
-    let mut first_free: Option<u32> = None;
-    let mut index: u32 = 0;
-    loop {
-        let used_addr = slots.wrapping_add(index.wrapping_mul(SPEECH_CTX_SLOT_SIZE));
-        let used = c.lw(used_addr);
-        if used == 0 {
-            if first_free.is_none() {
-                first_free = Some(index);
-            }
-        } else {
-            let ka = c.lw(used_addr.wrapping_add(SPEECH_CTX_KEY_A));
-            if ka == key_a {
-                let kb = c.lw(used_addr.wrapping_add(SPEECH_CTX_KEY_B));
-                if kb == key_b {
-                    if refresh == 0 {
-                        return 0;
-                    }
-                    Addr(used_addr.wrapping_add(SPEECH_CTX_LIFE)).write_u32(c, life);
-                    return 1;
+    speech_with(c, sys, |a| {
+        let mut first_free: Option<usize> = None;
+        for index in 0..a.speech_request.len() {
+            let slot = &a.speech_request[index];
+            if slot.used == 0 {
+                if first_free.is_none() {
+                    first_free = Some(index);
                 }
+            } else if slot.instance as i64 as u64 == key_a && slot.id as i64 as u64 == key_b {
+                if refresh == 0 {
+                    return 0;
+                }
+                a.speech_request[index].timer = life as i32;
+                return 1;
             }
         }
-        index = index.wrapping_add(1);
-        if !(index < SPEECH_CTX_COUNT) {
-            break;
-        }
-    }
-    let Some(free) = first_free else {
-        return 0;
-    };
-    let slot_base = sys.wrapping_add(free.wrapping_shl(5));
-    Addr(slot_base.wrapping_add(SPEECH_CTX_SLOTS)).write_u32(c, 1);
-    Addr(slot_base.wrapping_add(SPEECH_CTX_SLOTS + SPEECH_CTX_LIFE)).write_u32(c, life);
-    Addr(slot_base.wrapping_add(SPEECH_CTX_SLOTS + SPEECH_CTX_KEY_A)).write_u32(c, key_a as u32);
-    Addr(slot_base.wrapping_add(SPEECH_CTX_SLOTS + SPEECH_CTX_KEY_B)).write_u32(c, key_b as u32);
-    Addr(slot_base.wrapping_add(SPEECH_CTX_SLOTS + SPEECH_CTX_ARG_A3)).write_u32(c, ctx_a3);
-    Addr(slot_base.wrapping_add(SPEECH_CTX_SLOTS + SPEECH_CTX_ARG_T0)).write_u32(c, ctx_t0);
-    Addr(slot_base.wrapping_add(SPEECH_CTX_SLOTS + SPEECH_CTX_ARG_F12)).write_u32(c, f12.0);
-    Addr(slot_base.wrapping_add(SPEECH_CTX_SLOTS + SPEECH_CTX_ARG_T1)).write_u32(c, ctx_t1);
-    1
+        let Some(free) = first_free else {
+            return 0;
+        };
+        let slot = &mut a.speech_request[free];
+        slot.used = 1;
+        slot.timer = life as i32;
+        slot.instance = key_a as u32 as i32;
+        slot.id = key_b as u32 as i32;
+        slot.object = ctx_a3;
+        slot.user_info = ctx_t0 as i32;
+        slot.radius = f32::from_bits(f12.0);
+        slot.callback = ctx_t1;
+        1
+    })
 }
 
 /// `void SpeechSystem_TickEventContexts(SpeechSystem* sys)` (0x002b1720).
 pub fn speech_system_tick_event_contexts(c: &mut Cpu, sys: u32) {
-    let mut v1: i32 = (SPEECH_CTX_COUNT - 1) as i32;
-    let mut addr = sys.wrapping_add(SPEECH_CTX_SLOTS + SPEECH_CTX_LIFE);
-    loop {
-        let used = c.lw(addr.wrapping_sub(SPEECH_CTX_LIFE));
-        v1 = v1.wrapping_sub(1);
-        if used != 0 {
-            let old = c.lw(addr) as u32;
-            let new = old.wrapping_sub(1);
-            Addr(addr).write_u32(c, new);
-            if (new as i32) <= 0 {
-                Addr(addr.wrapping_sub(SPEECH_CTX_LIFE)).write_u32(c, 0);
+    speech_with(c, sys, |a| {
+        for slot in a.speech_request.iter_mut() {
+            if slot.used != 0 {
+                slot.timer = slot.timer.wrapping_sub(1);
+                if slot.timer <= 0 {
+                    slot.used = 0;
+                }
             }
         }
-        let more = v1 >= 0;
-        addr = addr.wrapping_add(SPEECH_CTX_SLOT_SIZE);
-        if !more {
-            break;
-        }
-    }
+    });
 }
 
 /// `cSongConfiguration_ctor(cSongConfiguration* self)` (0x002b1a98).
@@ -660,8 +682,8 @@ pub fn song_instance_apply_delay_params(c: &mut Cpu, p: u32, q: u32) -> u32 {
 
 /// `void MusicPlayer_SetSongVolume(MusicPlayer* mp, s8 volume)` (0x002b3c98).
 pub fn music_player_set_song_volume(c: &mut Cpu, this: u32, volume: u32) {
-    if Addr(this.wrapping_add(MP_ACTIVE)).read_u32(c) != 0 {
-        let song = Addr(this.wrapping_add(MP_SONG)).read_u32(c);
+    let (active, song) = music_read(c, this, |a| (a.music_song_playing, a.music_song_instance));
+    if active != 0 {
         if song != 0 {
             Addr(song.wrapping_add(SONG_VOLUME_BYTE)).write_u8(c, volume as u8);
         }
@@ -670,7 +692,7 @@ pub fn music_player_set_song_volume(c: &mut Cpu, this: u32, volume: u32) {
 
 /// `void MusicPlayer_SetSongField54(MusicPlayer* p, int v)` (0x002b3cc0).
 pub fn music_player_set_song_field54(c: &mut Cpu, this: u32, value: u32) {
-    let song = Addr(this.wrapping_add(MP_SONG)).read_u32(c);
+    let song = music_read(c, this, |a| a.music_song_instance);
     if song != 0 {
         Addr(song.wrapping_add(SONG_FIELD54)).write_u32(c, value);
     }
@@ -678,54 +700,26 @@ pub fn music_player_set_song_field54(c: &mut Cpu, this: u32, value: u32) {
 
 /// `void MusicPlayer_EnableSongByName(self, name)` (0x002b3ee8).
 pub fn music_player_enable_song_by_name(c: &mut Cpu, this: u32, name: u32) -> R<()> {
-    let enabled = c.lw(this.wrapping_add(MP_ENABLED_COUNT));
+    let enabled = music_read(c, this, |a| a.music_num_active_songs);
     if !((enabled as i64) < 64) {
         return Ok(());
     }
-    let mut count = c.lw(this.wrapping_add(MP_SONG_COUNT));
+    let mut count = music_read(c, this, |a| a.music_num_songs);
     if (count as i64) <= 0 {
         return Ok(());
     }
     let mut index: u32 = 0;
     let mut name_ptr = this.wrapping_add(MP_NAME_TABLE);
-    let mut grid_off: u32 = 0;
     loop {
         let r = gcall(c, STRSTR, [name_ptr, name])?;
-        let mask = 1u64 << (index & 63);
         if r != 0 {
-            let old_mask = c.ld(this.wrapping_add(MP_MASK));
-            let cnt = c.lw(this.wrapping_add(MP_ENABLED_COUNT)) as u32;
-            let new_mask = old_mask | mask;
-            let new_count = cnt.wrapping_add(1);
-            let row = this.wrapping_add(MP_GRID).wrapping_add(grid_off);
-            Addr(this.wrapping_add(MP_MASK)).write_u64(c, new_mask);
-            Addr(this.wrapping_add(MP_ENABLED_COUNT)).write_u32(c, new_count);
-            let mut counter_ptr = this.wrapping_add(MP_COUNTERS);
-            let mut grid_ptr = row;
-            let mut v1: i32 = (MP_GRID_WORDS as i32) - 1;
-            loop {
-                let word = c.lw(grid_ptr) as u32;
-                if word == 0 {
-                    counter_ptr = counter_ptr.wrapping_add(4);
-                } else {
-                    let old = c.lw(counter_ptr) as u32;
-                    Addr(counter_ptr).write_u32(c, old.wrapping_add(1));
-                    counter_ptr = counter_ptr.wrapping_add(4);
-                }
-                v1 = v1.wrapping_sub(1);
-                let more = v1 >= 0;
-                grid_ptr = grid_ptr.wrapping_add(4);
-                if !more {
-                    break;
-                }
-            }
+            music_with(c, this, |a| enable_song_in(a, index));
             return Ok(());
         }
-        count = c.lw(this.wrapping_add(MP_SONG_COUNT));
+        count = music_read(c, this, |a| a.music_num_songs);
         index = index.wrapping_add(1);
         name_ptr = name_ptr.wrapping_add(MP_NAME_STRIDE);
         let more = ((index as i32) as i64) < (count as i64);
-        grid_off = grid_off.wrapping_add(MP_GRID_STRIDE);
         if !more {
             return Ok(());
         }
@@ -734,35 +728,11 @@ pub fn music_player_enable_song_by_name(c: &mut Cpu, this: u32, name: u32) -> R<
 
 /// `void MusicPlayer_EnableSong(self, idx)` (0x002b3fe8).
 pub fn music_player_enable_song(c: &mut Cpu, this: u32, index: u32) {
-    let count = c.lw(this.wrapping_add(MP_ENABLED_COUNT));
-    if !((count as i64) < 64) {
-        return;
-    }
-    let offset = MP_GRID_STRIDE.wrapping_mul(index);
-    let old_mask = c.ld(this.wrapping_add(MP_MASK));
-    let new_mask = old_mask | (1u64 << (index & 63));
-    let new_count = (count as u32).wrapping_add(1);
-    Addr(this.wrapping_add(MP_ENABLED_COUNT)).write_u32(c, new_count);
-    Addr(this.wrapping_add(MP_MASK)).write_u64(c, new_mask);
-    let mut counter_ptr = this.wrapping_add(MP_COUNTERS);
-    let mut grid_ptr = this.wrapping_add(MP_GRID).wrapping_add(offset);
-    let mut v1: i32 = (MP_GRID_WORDS as i32) - 1;
-    loop {
-        let word = c.lw(grid_ptr) as u32;
-        if word == 0 {
-            counter_ptr = counter_ptr.wrapping_add(4);
-        } else {
-            let old = c.lw(counter_ptr) as u32;
-            Addr(counter_ptr).write_u32(c, old.wrapping_add(1));
-            counter_ptr = counter_ptr.wrapping_add(4);
+    music_with(c, this, |a| {
+        if (a.music_num_active_songs as i64) < 64 {
+            enable_song_in(a, index);
         }
-        v1 = v1.wrapping_sub(1);
-        let more = v1 >= 0;
-        grid_ptr = grid_ptr.wrapping_add(4);
-        if !more {
-            break;
-        }
-    }
+    });
 }
 
 /// `MusicPlayer_GetSongTitle/Artist/Album` shared address computation.
@@ -770,7 +740,7 @@ fn music_player_get_song_part(c: &mut Cpu, this: u32, song: i64, table: u32) -> 
     let base = if song >= 0 {
         SONG_ROW_BYTES.wrapping_mul(song as u32)
     } else {
-        let current = c.lw(this.wrapping_add(MP_CURRENT_SONG));
+        let current = music_read(c, this, |a| a.music_current_song_num);
         if (current as i64) < 0 {
             return 0;
         }

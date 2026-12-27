@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, read_audio_base};
 
 type R<T> = Result<T, Unwound>;
 
@@ -125,6 +126,9 @@ const REQUEST_POSITION: u32 = 0x08;
 
 /// `BankMonitor` / `cMonitor` object layout and vtable tables (`.rodata`).
 const MONITOR_VTABLE: u32 = 0x8d8;
+/// `cBankMonitor::mBankMonitorInstance` (`SsxAudio::bank_monitor_instance`); the tests' fixtures
+/// place it by offset.
+#[cfg(test)]
 const MONITOR_INSTANCES: u32 = 0x8ec;
 const MONITOR_VBASE_OFFSET: u32 = 0x8f0;
 const MONITOR_BASE_VBASE_OFFSET: u32 = 0x8dc;
@@ -144,6 +148,11 @@ const VT_MONITOR_SOUND: u32 = 0x0048_3bc0;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
+}
+
+/// `mBankMonitorInstance` of the `cBankMonitor` at `this`: the array of its 64 instances.
+fn monitor_instances(c: &mut Cpu, this: u32) -> u32 {
+    read_audio_base(c, this, BANK_MONITOR, |a| a.bank_monitor_instance)
 }
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
@@ -514,9 +523,9 @@ pub fn path_stop_tracks(c: &mut Cpu, mask: u32) -> R<u32> {
 /// `MusicPlayer_EmptyPlaylistHook` (0x002b4060): an empty hook (`jr ra`).
 pub fn music_player_empty_playlist_hook(_c: &mut Cpu) {}
 
-/// `MusicPlayer_GetSongDataBuffer` (0x002b4ae8): the word at `player + 0x5434`.
+/// `MusicPlayer_GetSongDataBuffer` (0x002b4ae8): `mMPFFile`, the word at `player + 0x5434`.
 pub fn music_player_get_song_data_buffer(c: &mut Cpu, this: u32) -> u32 {
-    c.lw(this.wrapping_add(0x5434)) as u32
+    read_audio_base(c, this, MUSIC_SYS, |a| a.music_mpf_file)
 }
 
 // --- Bank monitor. -----------------------------------------------------------------------------
@@ -535,7 +544,7 @@ pub fn bank_monitor_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 
         let bit0 = flags & 1;
         let bit1 = flags & 2;
-        let arr = rd32(c, this.wrapping_add(MONITOR_INSTANCES));
+        let arr = monitor_instances(c, this);
         if arr != 0 {
             let count = rd32(c, arr.wrapping_sub(MONITOR_INSTANCE_HEADER));
             let end = arr.wrapping_add(count.wrapping_mul(MONITOR_INSTANCE_SIZE));
@@ -543,14 +552,14 @@ pub fn bank_monitor_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                 let mut slot = end.wrapping_sub(MONITOR_INSTANCE_SIZE);
                 loop {
                     gcall(c, BANK_MONITOR_INSTANCE_DTOR, [slot, 0])?;
-                    let ptr = rd32(c, this.wrapping_add(MONITOR_INSTANCES));
+                    let ptr = monitor_instances(c, this);
                     if ptr == slot {
                         break;
                     }
                     slot = slot.wrapping_sub(MONITOR_INSTANCE_SIZE);
                 }
             }
-            let base = rd32(c, this.wrapping_add(MONITOR_INSTANCES));
+            let base = monitor_instances(c, this);
             gcall(c, EA_MEM_FREE, [base.wrapping_sub(MONITOR_INSTANCE_HEADER)])?;
         }
         gcall(c, BANK_MONITOR_BASE_DTOR, [this, 0])?;
@@ -636,7 +645,7 @@ pub fn bank_monitor_count_playing(c: &mut Cpu, this: u32) -> R<u32> {
     let mut count: u32 = 0;
     let mut left: u32 = 0x3f;
     loop {
-        let base = rd32(c, this.wrapping_add(MONITOR_INSTANCES));
+        let base = monitor_instances(c, this);
         let busy = gcall(
             c,
             BANK_MONITOR_INSTANCE_POLL_FREE,
@@ -644,7 +653,7 @@ pub fn bank_monitor_count_playing(c: &mut Cpu, this: u32) -> R<u32> {
         )?;
         left = left.wrapping_sub(1);
         if busy == 0 {
-            let base2 = rd32(c, this.wrapping_add(MONITOR_INSTANCES));
+            let base2 = monitor_instances(c, this);
             // `PollFree` may have changed the live value: read the typed `playing` word.
             let playing =
                 c.read_object::<BankMonitorInstance, _>(base2.wrapping_add(offset), |i| i.playing);
@@ -668,7 +677,7 @@ pub fn bank_monitor_count_active(c: &mut Cpu, this: u32) -> R<u32> {
     let mut left: u32 = 0x3f;
     let mut offset: u32 = 0;
     loop {
-        let base = rd32(c, this.wrapping_add(MONITOR_INSTANCES));
+        let base = monitor_instances(c, this);
         left = left.wrapping_sub(1);
         let free = gcall(
             c,
