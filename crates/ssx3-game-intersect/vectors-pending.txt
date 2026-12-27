@@ -13,15 +13,6 @@ riderspheretree_11::tests::coll_segment_refine_triangle_hit_paths
 riderspheretree_3::tests::shell_sort_desc_key_val_boundary
 riderspheretree_4::tests::coll_sphere_hits_triangle_edges_boundary
 riderspheretree_4::tests::coll_sphere_plane_distance_boundary
-worldsphtree_15::tests::margin_matches_the_image
-worldsphtree_18::tests::nash_find_nearest_rail_alias_boundary
-worldsphtree_18::tests::nash_find_nearest_rail_boundary
-worldsphtree_18::tests::nash_find_nearest_rail_callbacks_boundary
-worldsphtree_18::tests::nash_find_nearest_rail_mixed_boundary
-worldsphtree_18::tests::nash_find_nearest_rail_unwind_boundary
-worldsphtree_18::tests::nash_find_nearest_rail_wide_boundary
-worldsphtree_20::tests::cell_find_rail_recursive_margins_are_point_two
 worldsphtree_22::tests::collision_static_init_old_body_writes_the_tables
-worldsphtree_4::tests::margin_matches_the_image
 worldsphtree_6::tests::boost_modifier_v02_real_child_tail
 worldsphtree_6::tests::boost_update_real_child_tail

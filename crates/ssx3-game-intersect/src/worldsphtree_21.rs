@@ -1,22 +1,14 @@
 //! `worldsphtree` (the world's sphere tree and its Nash grid), native (`docs/plans/single-loop.md`,
 //! cluster n10, list `list-n10-intersect-worldsphtree-21`): the `CollSphereTree` constructor
-//! (`cWorldSphTree_cWorldSphTree`, 0x3303f0), the overlap list's gather over the grid's eight
-//! octant roots (`cOverlapList_getinstances`, 0x330ba8) and the instance callback
+//! (`cWorldSphTree_cWorldSphTree`, 0x3303f0) and the instance callback
 //! `Cell_CollideObjectEx` (`StaticObjectCallback_intersectinstance`, 0x336d40).
 //!
-//! All three work on guest-RAM structures that register-level code still reads and writes (the
-//! tree, its owner, the overlap list, the grid, the callback context, the instance records), kept
-//! at their layout and reached through the named offsets below. What was PS2-shaped is gone: the
-//! constructor's stack temporary becomes the quadword it held, the gather's eight copies of one
-//! octant walk become one loop over the cells and one walk over a root's children, and the
-//! callback's goto-style test chain becomes the three paths it is (static box, active
-//! sub-object, neither) and one collect. The volume tests are `FpuF32` compares (the PS2 total
-//! order) and the constructor's box math is `FpuF32` add and subtract.
-//!
-//! The only memory below `sp` is the gather's callback buffer (`CB_*`, a genuine legacy ABI
-//! buffer: the register-level `Cell_GatherObjects` family reads the instance array, the count
-//! pointer, the capacity and the box from it, and writes the flag bytes at `CB_FLAGS`), laid out
-//! as the old frame had it.
+//! Both work on guest-RAM structures that register-level code still reads and writes (the tree, its
+//! owner, the callback context, the instance records), kept at their layout and reached through the
+//! named offsets below. What was PS2-shaped is gone: the constructor's stack temporary becomes the
+//! quadword it held, and the callback's goto-style test chain becomes the three paths it is (static
+//! box, active sub-object, neither) and one collect. The volume tests are `FpuF32` compares (the PS2
+//! total order) and the constructor's box math is `FpuF32` add and subtract.
 //!
 //! Calls into register-level code are made by address with whole 64-bit registers (`call_args`:
 //! `a0`..`a3`, `t0`..`t3`; the ones a callee does not read are zero). The callee ABI, read from
@@ -28,10 +20,6 @@
 //! | 0x32c590 `SphereTree_GetRadius` | `a0`; the radius is in `f0` |
 //! | 0x317d70 `EA_MemAllocNamed` | `a0` (size), `a2`, `a3` (both zero); the name in `a1` is not read |
 //! | 0x32c508 `SphereTree_ctor` | `a0` (it calls 0x32c540 `SphereTree_ResetTransform`, `a0` only) |
-//! | 0x328360 `SpatialKey_ClassifyAABB` | `a0`, `a1` |
-//! | 0x3309d8 `Cell_GatherObjects` | `a0`, `a1`; `a2`..`t3` reach only the slot 44/45 virtuals below |
-//! | 0x340a40 `Cell_GatherObjectsSubtree` | `a0` (child), `a1` (context); forwards both to 0x3309d8 |
-//! | 0x338920 `Cell_GatherObjectsRecursive` | `a0`..`a3`, `t0`, `t1` (six); `t2`/`t3` reach only 0x3309d8 |
 //! | 0x334888 `Collide_VolumeObject` | `a0`..`a3`, `t0` (five; `t1`..`t3` are written before they are read) |
 //! | slot 44/45 virtuals (`{ short delta; short; fn }` at `+0x160`/`+0x168` of the sub-object's vtable) | `a0` only |
 //!
@@ -52,16 +40,13 @@
 //! call at 0x336e28 (everything after it overwrites `a3` at 0x336eec and `a2` at 0x336ef4), so they
 //! are unused; 0x3410c0 `Cell_CollideObjectsSubtree` never reads `a2`/`a3`/`t0`..`t3`, it only
 //! forwards them to 0x336d40 (0x3410e8) and to its own recursion, so its pairs are unused by
-//! induction; and 0x3309d8's pending `a2`/`a3` rows are unused for the same reason.
+//! induction.
 //!
 //! The 64-bit audit (the old bodies forward and test whole registers): the constructor hands the
 //! owner register on whole (`SphereTree_GetRadius`), tests the flag register as a whole (`!= 0`
 //! in 64 bits) and returns the `this` register whole; the allocation's `v0` is handed on whole to
-//! `SphereTree_ctor` (its low word is stored). The gather forwards the box register whole
-//! (`ClassifyAABB` and the recursive collector's `a3`) and tests the classifier's answer whole (`0`:
-//! inside, exactly `2`: crossing, anything else, an upper half with a zero low word included:
-//! skipped). `Cell_CollideObjectEx` forwards the node register whole to `Collide_VolumeObject`,
-//! tests `hasBoundBox`'s answer whole (an upper half with a zero low word is a hit) and uses
+//! `SphereTree_ctor` (its low word is stored). `Cell_CollideObjectEx` forwards the node
+//! register whole to `Collide_VolumeObject`, tests `hasBoundBox`'s answer whole (an upper half with a zero low word is a hit) and uses
 //! `getBoundBox`'s and `Collide_VolumeObject`'s answers by their low words. Every other value
 //! the old bodies test came out of a `lw`/`lh`, so it is the same as its 32-bit value
 //! (sign-extended where the old code handed the register on).
@@ -71,9 +56,6 @@
 //!   reads the owner's sphere quadword (`lq`: the low four address bits are ignored), keeps it as a
 //!   value across the radius call, stores the centre, plus and minus quadwords (`sq`, same
 //!   alignment), and only then allocates; the node pointer is stored last;
-//! - the gather reads the grid and its delete count before its stores, reads the first root after
-//!   zeroing the instance count (the count word can be that root's word), reads each root after
-//!   the calls of the previous cell, and the children of a root one by one after each call;
 //! - the callback reads the flags and the mode word first, the query after the virtual calls (the
 //!   instance's sub-object is read again for the second call), and the collect reads the count
 //!   pointer, the capacity, the count, the array and the query in that order and re-reads the
@@ -83,15 +65,13 @@
 //! bodies, the constructor's stack temporary, the FPU condition bit and `f0`/`f1` leftovers, the
 //! register garbage after each function (`v0` of the two void ones, `v1`, `a*`, `t*`, `s*`), and
 //! the stale argument registers the old bodies leave for callees that do not read them
-//! (`t1` = the array in front of `Collide_VolumeObject`, `t2`/`t3` of the gather's recursive
-//! collector).
+//! (`t1` = the array in front of `Collide_VolumeObject`).
 //!
 //! Uncertain: the vtable scan is static (a vtable whose pointer is stored from a computed address
 //! would be missed); that 0x334888 does not read `t1`..`t3` before writing them is read from its
 //! entry dataflow only, its own virtual calls (`Collide_VolumeObject`'s unit) are not closed here;
-//! the C++ reference (`cWorldSphTree_cWorldSphTree`, `cOverlapList_getinstances`,
-//! `StaticObjectCallback_intersectinstance`) is a readability aid, the generated twins are the
-//! authority.
+//! the C++ reference (`cWorldSphTree_cWorldSphTree`, `StaticObjectCallback_intersectinstance`) is a
+//! readability aid, the generated twins are the authority.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -99,7 +79,6 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::OverlapList;
 
 type R<T> = Result<T, Unwound>;
 
@@ -126,37 +105,6 @@ const NODE_STORAGE_SIZE: u32 = 0x140;
 const OWNER_SPHERE: u32 = 0x80;
 /// `1.0f`, the `w` lane of the plus and minus corners.
 const ONE: FpuF32 = FpuF32(0x3f80_0000);
-
-/// The overlap list: the Nash grid, the grid's delete count copied at gather time, the instance
-/// count (zeroed by the gather), the instance array (`MAX_INSTANCES` words) and the patch and
-/// typed counts (both -1: not collected).
-const LIST_NASH: u32 = 0x00;
-const LIST_DELETE_COUNT: u32 = 0x04;
-const LIST_NUM_INSTANCES: u32 = 0x08;
-const LIST_INSTANCES: u32 = 0x0c;
-const LIST_NUM_PATCHES: u32 = 0x10c;
-const LIST_NUM_TYPED: u32 = 0x210;
-const MAX_INSTANCES: u32 = 0x40;
-
-/// The Nash grid: the root cell is the grid itself, the other seven follow at `CELL_SIZE` (a cell's
-/// sphere tree root at `CELL_TREE`); the delete count follows the last cell. A tree root holds
-/// `TREE_CHILDREN` child pointers.
-const GRID_CELLS: u32 = 8;
-const CELL_SIZE: u32 = 0x14;
-const CELL_TREE: u32 = 0x10;
-const GRID_DELETE_COUNT: u32 = 0xa0;
-const TREE_CHILDREN: u32 = 8;
-
-/// The callback buffer the gather builds below `sp` and hands to the register-level walkers: the
-/// instance array, the pointer to the count, the capacity, the box, and the eight flag bytes the
-/// recursive collector writes.
-const CB_INSTANCES: u32 = 0x00;
-const CB_NUMBER: u32 = 0x04;
-const CB_MAXIMUM: u32 = 0x08;
-const CB_BOX: u32 = 0x0c;
-const CB_FLAGS: u32 = 0x10;
-/// The frame of the old `OverlapList_GatherObjects` (the buffer lives at its bottom).
-const FRAME: u32 = 0xa0;
 
 /// The `Cell_CollideObjectEx` context (`StaticObjectCallback`): the query volume, the contact
 /// array, its capacity, the pointer to the count and whether ridable instances are included.
@@ -201,14 +149,6 @@ const SPHERE_TREE_RADIUS: u32 = 0x0032_c590;
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 /// `SphereTree_ctor(storage)`.
 const SPHERE_TREE_CTOR: u32 = 0x0032_c508;
-/// `SpatialKey_ClassifyAABB(cell, box)`: 0 inside, 2 crossing, else outside.
-const CLASSIFY_AABB: u32 = 0x0032_8360;
-/// `Cell_GatherObjects(context, root)`.
-const GATHER_OBJECTS: u32 = 0x0033_09d8;
-/// `Cell_GatherObjectsSubtree(child, context)`.
-const GATHER_SUBTREE: u32 = 0x0034_0a40;
-/// `Cell_GatherObjectsRecursive(flags, context, context, box, root, cell)`.
-const GATHER_RECURSIVE: u32 = 0x0033_8920;
 /// `Collide_VolumeObject(query, node, &records[n], max - n, mode)`.
 const COLLIDE_VOLUME_OBJECT: u32 = 0x0033_4888;
 
@@ -247,17 +187,6 @@ fn quad(lanes: [FpuF32; 4]) -> u128 {
         .iter()
         .enumerate()
         .fold(0, |q, (i, l)| q | (l.0 as u128) << (32 * i))
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the buffer the
-/// register-level callees read and fill); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Call the guest function at `f` with whole 64-bit registers `a0`..`a3`, `t0`..`t3` (the ones
@@ -345,76 +274,6 @@ fn world_sph_tree_construct(c: &mut Cpu, this_reg: u64, owner_reg: u64, flag_reg
     Ok(this_reg)
 }
 
-// --- OverlapList_GatherObjects. ----------------------------------------------------------------
-
-/// A root with a tree whose whole subtree is inside the box: the root goes to the callback
-/// (`Cell_GatherObjects`), then each of its children, read after the previous call, to the
-/// subtree walker.
-fn gather_inside(c: &mut Cpu, ctx: u32, tree: u32) -> R<()> {
-    call_args(c, GATHER_OBJECTS, [sx(ctx), sx(tree), 0, 0, 0, 0, 0, 0])?;
-    for j in 0..TREE_CHILDREN {
-        let child = rd32(c, at(tree, 4 * j));
-        if child != 0 {
-            call_args(c, GATHER_SUBTREE, [sx(child), sx(ctx), 0, 0, 0, 0, 0, 0])?;
-        }
-    }
-    Ok(())
-}
-
-/// Octant `k` of the grid: nothing without a tree (read now, after the calls of the previous
-/// cell); otherwise the cell is classified against the box. Inside (0): the root and its
-/// children go to the callback walkers. Crossing (exactly 2): the cell goes to the recursive
-/// collector with its flag byte. Anything else: outside, skipped.
-fn gather_cell(c: &mut Cpu, grid: u32, k: u32, ctx: u32, box_reg: u64) -> R<()> {
-    let cell = at(grid, CELL_SIZE * k);
-    let tree = rd32(c, at(cell, CELL_TREE));
-    if tree == 0 {
-        return Ok(());
-    }
-    call_args(c, CLASSIFY_AABB, [sx(cell), box_reg, 0, 0, 0, 0, 0, 0])?;
-    match c.g[V0][0] {
-        0 => gather_inside(c, ctx, tree),
-        2 => call_args(
-            c,
-            GATHER_RECURSIVE,
-            [
-                sx(at(ctx, CB_FLAGS + k)),
-                sx(ctx),
-                sx(ctx),
-                box_reg,
-                sx(tree),
-                sx(cell),
-                0,
-                0,
-            ],
-        ),
-        _ => Ok(()),
-    }
-}
-
-/// `void OverlapList_GatherObjects(List *self, tBoundBox *box)` (0x330ba8): collects into
-/// `self`'s instance array the instances whose bounds overlap `box`, walking the Nash grid's
-/// eight octant roots. The delete count is copied from the grid, the instance count is cleared,
-/// and the patch and typed counts end at -1 (not collected).
-fn overlap_list_gather_objects(c: &mut Cpu, list: u32, box_reg: u64) -> R<()> {
-    framed(c, FRAME, |c, ctx| {
-        let grid = rd32(c, at(list, LIST_NASH));
-        let deletes = rd32(c, at(grid, GRID_DELETE_COUNT));
-        wr32(c, at(ctx, CB_INSTANCES), at(list, LIST_INSTANCES));
-        wr32(c, at(list, LIST_DELETE_COUNT), deletes);
-        wr32(c, at(ctx, CB_NUMBER), at(list, LIST_NUM_INSTANCES));
-        wr32(c, at(ctx, CB_MAXIMUM), MAX_INSTANCES);
-        wr32(c, at(ctx, CB_BOX), box_reg as u32);
-        wr32(c, at(list, LIST_NUM_INSTANCES), 0);
-        for k in 0..GRID_CELLS {
-            gather_cell(c, grid, k, ctx, box_reg)?;
-        }
-        wr32(c, at(list, LIST_NUM_TYPED), !0);
-        wr32(c, at(list, LIST_NUM_PATCHES), !0);
-        Ok(())
-    })
-}
-
 // --- Cell_CollideObjectEx. ---------------------------------------------------------------------
 
 /// Call the method in slot `slot` of the sub-object's vtable (`this + delta`, the sub-object in
@@ -497,15 +356,6 @@ fn a_coll_sphere_tree_ctor(c: &mut Cpu) {
     done(c, ra, r.map(|_| ()));
 }
 
-fn a_overlap_list_gather_objects(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let (list, box_reg) = (arg(c, 0), arg64(c, 1));
-    // Nothing in the game calls this one, so it lends the list to the old walk.
-    let r =
-        c.lend_object::<OverlapList, _>(list, |c| overlap_list_gather_objects(c, list, box_reg));
-    done(c, ra, r);
-}
-
 fn a_cell_collide_object_ex(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = cell_collide_object_ex(c, arg(c, 0), arg64(c, 1));
@@ -515,11 +365,6 @@ fn a_cell_collide_object_ex(c: &mut Cpu) {
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0033_03f0, a_coll_sphere_tree_ctor, "CollSphereTree_ctor"),
-    (
-        0x0033_0ba8,
-        a_overlap_list_gather_objects,
-        "OverlapList_GatherObjects",
-    ),
     (
         0x0033_6d40,
         a_cell_collide_object_ex,
@@ -533,7 +378,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, SP as STACK, fill, hold_live};
+    use crate::difftest::{DATA, Rng, SP as STACK, fill};
     use std::cell::Cell;
 
     const SEEDS: u32 = 300;
@@ -542,39 +387,32 @@ mod tests {
     const GATE: u32 = DATA + 0x81d0;
     const MAGIC: u32 = 0x5e0a_001d;
     const CTOR_ENTRY: u32 = 0x0033_03f0;
-    const GATHER_ENTRY: u32 = 0x0033_0ba8;
     const COLLIDE_ENTRY: u32 = 0x0033_6d40;
 
     /// The control words (all in `DATA + 0x10000..0x40000`): the call counter, the call number at
     /// which the fakes unwind (`u32::MAX`: none), the outcome the wrappers store (the whole `v0` at
-    /// +0, the `pc` at +8), the grid the classifier numbers its cells from, the radius bits, the
-    /// scheduled mutations (call number, address, value; 12 bytes each), the scripted whole answers
-    /// (the classifier's answer for cell `k` at `8 * k`, then the allocation's, `hasBoundBox`'s,
-    /// `getBoundBox`'s and `Collide_VolumeObject`'s), the scripted count increments (16 words),
-    /// the word `Collide_VolumeObject` stores, and the journal: one 0x100-byte slot per call
+    /// +0, the `pc` at +8), the radius bits, the scheduled mutations (call number, address, value; 12
+    /// bytes each), the scripted whole answers (the allocation's, `hasBoundBox`'s, `getBoundBox`'s
+    /// and `Collide_VolumeObject`'s), the word `Collide_VolumeObject` stores, and the journal: one 0x100-byte slot per call
     /// (tag and call number, the registers the callee reads, whole, from +0x08, five context words
     /// at +0x48 and the count they lead to at +0x5c, a snapshot of the tree at +0x80).
     const COUNTER: u32 = DATA + 0x10000;
     const UNWIND_AT: u32 = DATA + 0x10004;
     const RESULT: u32 = DATA + 0x10010;
-    const GRID_WORD: u32 = DATA + 0x10020;
     const RADIUS_WORD: u32 = DATA + 0x10024;
     const MUTS: u32 = DATA + 0x10100;
     const MUT_SLOTS: u32 = 4;
-    const SCRIPT: u32 = DATA + 0x10200;
     const ANS_ALLOC: u32 = DATA + 0x10240;
     const ANS_HAS: u32 = DATA + 0x10248;
     const ANS_BOX: u32 = DATA + 0x10250;
     const ANS_COLLIDE: u32 = DATA + 0x10258;
-    const ADDS: u32 = DATA + 0x10300;
     const PATTERN: u32 = DATA + 0x10340;
     const JOURNAL: u32 = DATA + 0x12000;
     const SLOT: u32 = 0x100;
     const SLOTS: u32 = 128;
 
     /// The fixture area (random words, 16-aligned) and what sits in it. The constructor's: the
-    /// tree block, the owner block and the node storage the allocation hands out. The gather's: the
-    /// overlap list, the grid, eight trees (0x40 bytes each) and the box. The callback's: the
+    /// tree block, the owner block and the node storage the allocation hands out. The callback's: the
     /// context, the instance, the volume and the one a mutation swaps in, the two sub-objects and
     /// their vtables, the box `getBoundBox` returns, two count words, a spare word and the
     /// contact array.
@@ -583,11 +421,6 @@ mod tests {
     const THIS_BLOCK: u32 = FIXTURE + 0x100;
     const OWNER_BLOCK: u32 = FIXTURE + 0x400;
     const NODES: u32 = FIXTURE + 0x800;
-    const LIST: u32 = FIXTURE + 0x40;
-    const GRID: u32 = FIXTURE + 0x400;
-    const TREES: u32 = FIXTURE + 0x600;
-    const TREE_STRIDE: u32 = 0x40;
-    const BOX_ARG: u32 = FIXTURE + 0x800;
     const CTX: u32 = FIXTURE + 0x000;
     const NODE: u32 = FIXTURE + 0x100;
     const VOL: u32 = FIXTURE + 0x200;
@@ -615,16 +448,6 @@ mod tests {
     const SEEN_ALLOC: u32 = 1 << 1;
     const SEEN_TREE_CTOR: u32 = 1 << 2;
     const SEEN_FLAG_UPPER: u32 = 1 << 3;
-    const SEEN_CLASSIFY_0: u32 = 1 << 4;
-    const SEEN_CLASSIFY_2: u32 = 1 << 5;
-    const SEEN_CLASSIFY_OTHER: u32 = 1 << 6;
-    const SEEN_INSIDE: u32 = 1 << 7;
-    const SEEN_SUBTREE: u32 = 1 << 8;
-    const SEEN_RECURSIVE: u32 = 1 << 9;
-    const SEEN_LATER_CELL: u32 = 1 << 10;
-    const SEEN_LAST_CELL: u32 = 1 << 11;
-    const SEEN_EMPTY_CELL: u32 = 1 << 12;
-    const SEEN_COUNT: u32 = 1 << 13;
     const SEEN_HAS_ZERO: u32 = 1 << 14;
     const SEEN_HAS_HIT: u32 = 1 << 15;
     const SEEN_GET_BOX: u32 = 1 << 16;
@@ -763,17 +586,6 @@ mod tests {
         Some(n)
     }
 
-    /// What a gather callee does to the instance count (the scripted increment of call `n`).
-    fn add_count(c: &mut Cpu, ctx: u32, n: u32) {
-        let count_at = c.bus.read32(ctx.wrapping_add(CB_NUMBER));
-        let add = c.bus.read32(ADDS + 4 * (n % 16));
-        let count = c.bus.read32(count_at).wrapping_add(add);
-        put32(c, count_at, count);
-        if add != 0 {
-            note(SEEN_COUNT);
-        }
-    }
-
     fn answer(c: &mut Cpu, v: u64) {
         c.g[V0][0] = v;
         c.pc = c.g[RA][0] as u32;
@@ -824,52 +636,6 @@ mod tests {
             enter(c, 3, &[A0], None, Some(THIS_BLOCK))?;
             note(SEEN_TREE_CTOR);
             Some(c.g[A0][0])
-        };
-        // `SpatialKey_ClassifyAABB(cell, box)`: the scripted whole answer of the cell (by its
-        // number in the grid); both registers logged.
-        fake_classify s10 OVERRIDE_00328360 f_00328360__generated |c| {
-            let cell = c.g[A0][0] as u32;
-            enter(c, 4, &[A0, A1], None, None)?;
-            let k = cell.wrapping_sub(c.bus.read32(GRID_WORD)) / CELL_SIZE % GRID_CELLS;
-            let v = c.bus.read64(SCRIPT + 8 * k);
-            note(match v {
-                0 => SEEN_CLASSIFY_0,
-                2 => SEEN_CLASSIFY_2,
-                _ => SEEN_CLASSIFY_OTHER,
-            });
-            if k > 0 {
-                note(SEEN_LATER_CELL);
-            }
-            if k == GRID_CELLS - 1 {
-                note(SEEN_LAST_CELL);
-            }
-            Some(v)
-        };
-        // `Cell_GatherObjects(context, root)` (reads `a0`, `a1`): both logged with the context;
-        // the instance count grows by the scripted increment.
-        fake_gather s11 OVERRIDE_003309D8 f_003309d8__generated |c| {
-            let ctx = c.g[A0][0] as u32;
-            let n = enter(c, 5, &[A0, A1], Some((ctx, CB_NUMBER)), None)?;
-            note(SEEN_INSIDE);
-            add_count(c, ctx, n);
-            Some(fakes::mix(n as u64))
-        };
-        // `Cell_GatherObjectsSubtree(child, context)` (reads `a0`, `a1`).
-        fake_subtree s11 OVERRIDE_00340A40 f_00340a40__generated |c| {
-            let ctx = c.g[A1][0] as u32;
-            let n = enter(c, 6, &[A0, A1], Some((ctx, CB_NUMBER)), None)?;
-            note(SEEN_SUBTREE);
-            add_count(c, ctx, n);
-            Some(fakes::mix(n as u64 ^ 1 << 40))
-        };
-        // `Cell_GatherObjectsRecursive(flags, context, context, box, root, cell)` (reads `a0`..`a3`,
-        // `t0`, `t1`): all six logged whole.
-        fake_recursive s11 OVERRIDE_00338920 f_00338920__generated |c| {
-            let ctx = c.g[A1][0] as u32;
-            let n = enter(c, 7, &[A0, A1, A2, A3, T0, T1], Some((ctx, CB_NUMBER)), None)?;
-            note(SEEN_RECURSIVE);
-            add_count(c, ctx, n);
-            Some(fakes::mix(n as u64 ^ 2 << 40))
         };
         // `cFlexBridgeNode::hasBoundBox(this)` (0x361568, reads `a0` only): the scripted whole
         // answer.
@@ -946,18 +712,6 @@ mod tests {
         let ra = c.g[RA][0];
         a_coll_sphere_tree_ctor(c);
         outcome(c, ra, true);
-    }
-
-    fn old_gather(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        ssx3_ee::s11::f_00330ba8__generated(c);
-        outcome(c, ra, false);
-    }
-
-    fn typed_gather(c: &mut Cpu) {
-        let ra = c.g[RA][0];
-        a_overlap_list_gather_objects(c);
-        outcome(c, ra, false);
     }
 
     fn old_collide(c: &mut Cpu) {
@@ -1105,149 +859,6 @@ mod tests {
                 | SEEN_ALLOC
                 | SEEN_TREE_CTOR
                 | SEEN_FLAG_UPPER
-                | SEEN_UNWIND
-                | SEEN_MUTATION,
-        );
-    }
-
-    // --- OverlapList_GatherObjects. ------------------------------------------------------------
-
-    /// A gather over a grid of eight cells. Each cell has a tree (one in six does not: skipped
-    /// without a classification) of the eight in the fixture, whose child words are zero one time
-    /// in three; the classifier answers per cell 0, 2, 1, 1 << 32, 2 | 1 << 32, -1 and a word with
-    /// a zero low half (the three answers that are not 0 and not exactly 2 skip the cell); the box
-    /// and the list register carry a random upper half one time in four (the box goes on whole);
-    /// the callees add scripted counts to the instance count (the count word is one of the
-    /// words the first tree's children read in the aliasing seeds). Mutations (up to four, at calls
-    /// 0..9) rewrite a cell's tree pointer (the next cells' are read after the calls before them), a
-    /// child word of a tree (read after the call before it) or the instance count; the unwind is
-    /// at any of the first 14 calls. Every third seed aliases: the grid sits on the list so that the
-    /// first cell's tree word is the list's instance count (zeroed first: no tree) or its delete
-    /// count (copied first: the tree), or the first cell's tree overlaps the list's count words,
-    /// or another cell's tree overlaps the list's delete count or the grid's own tree words (the
-    /// children are read from memory the callees and the mutations change).
-    fn gather_world(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        let alias = seed % 3 == 2;
-        let class = (seed / 3) % 5;
-        let mut grid = GRID;
-        let mut trees = [0u32; 8];
-        for t in trees.iter_mut() {
-            *t = if r.next_u32() % 6 == 0 {
-                note(SEEN_EMPTY_CELL);
-                0
-            } else {
-                TREES + TREE_STRIDE * (r.next_u32() % 8)
-            };
-        }
-        for i in 0..8 {
-            for j in 0..TREE_CHILDREN {
-                let w = if r.next_u32() % 3 == 0 {
-                    0
-                } else {
-                    r.next_u32() | 1
-                };
-                put32(c, TREES + TREE_STRIDE * i + 4 * j, w);
-            }
-        }
-        let k = 1 + r.next_u32() % 7;
-        let j = r.next_u32() % 8;
-        if alias {
-            match class {
-                0 => grid = LIST - 8,
-                1 => grid = LIST - 0xc,
-                2 => trees[0] = LIST + LIST_NUM_INSTANCES - 4 * j,
-                3 => trees[k as usize] = LIST + LIST_DELETE_COUNT - 4 * j,
-                _ => trees[k as usize] = grid + CELL_TREE - 4 * j,
-            }
-        }
-        for (i, t) in trees.iter().enumerate() {
-            put32(c, grid + CELL_SIZE * i as u32 + CELL_TREE, *t);
-        }
-        if alias && class == 1 {
-            put32(c, grid + GRID_DELETE_COUNT, TREES);
-        }
-        put32(c, LIST + LIST_NASH, grid);
-        put32(c, GRID_WORD, grid);
-
-        for i in 0..GRID_CELLS {
-            let v = pick(
-                r,
-                &[
-                    0,
-                    0,
-                    0,
-                    2,
-                    2,
-                    2,
-                    1,
-                    1 << 32,
-                    2 | 1 << 32,
-                    !0,
-                    0xdead_beef_0000_0000,
-                ],
-            );
-            put64(c, SCRIPT + 8 * i, v);
-        }
-        for i in 0..16 {
-            let w = if r.next_u32() % 2 == 0 {
-                0
-            } else {
-                1 + r.next_u32() % 3
-            };
-            put32(c, ADDS + 4 * i, w);
-        }
-
-        for slot in 0..MUT_SLOTS {
-            if r.next_u32() % 2 == 0 {
-                continue;
-            }
-            let n = r.next_u32() % 10;
-            let (addr, v) = match r.next_u32() % 3 {
-                0 => {
-                    let cell = r.next_u32() % GRID_CELLS;
-                    let tree = if r.next_u32() % 4 == 0 {
-                        0
-                    } else {
-                        TREES + TREE_STRIDE * (r.next_u32() % 8)
-                    };
-                    (grid + CELL_SIZE * cell + CELL_TREE, tree)
-                }
-                1 => {
-                    let tree = TREES + TREE_STRIDE * (r.next_u32() % 8);
-                    let v = if r.next_u32() % 2 == 0 {
-                        0
-                    } else {
-                        r.next_u32() | 1
-                    };
-                    (tree + 4 * (r.next_u32() % TREE_CHILDREN), v)
-                }
-                _ => (LIST + LIST_NUM_INSTANCES, r.next_u32() % 4),
-            };
-            schedule(c, slot, n, addr, v);
-        }
-        if r.next_u32() % 4 == 0 {
-            let n = r.next_u32() % 14;
-            put32(c, UNWIND_AT, n);
-        }
-        c.g[A0][0] = junk(r, LIST);
-        c.g[A1][0] = junk(r, BOX_ARG);
-        hold_live::<OverlapList>(c, LIST);
-    }
-
-    #[test]
-    fn overlap_list_gather_objects_boundary() {
-        run(old_gather, typed_gather, GATHER_ENTRY, &gather_world);
-        assert_seen(
-            SEEN_CLASSIFY_0
-                | SEEN_CLASSIFY_2
-                | SEEN_CLASSIFY_OTHER
-                | SEEN_INSIDE
-                | SEEN_SUBTREE
-                | SEEN_RECURSIVE
-                | SEEN_LATER_CELL
-                | SEEN_LAST_CELL
-                | SEEN_EMPTY_CELL
-                | SEEN_COUNT
                 | SEEN_UNWIND
                 | SEEN_MUTATION,
         );

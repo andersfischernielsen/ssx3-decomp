@@ -1,12 +1,11 @@
 //! `worldsphtree` (the world's cell tree and the boost nodes), native
 //! (`docs/plans/single-loop.md`, cluster n10, list `list-n10-intersect-worldsphtree-23`): the
-//! subtree walks that collide, collect or search the cells (`Cell_CollideVolumeSubtree`,
-//! `Cell_CollideObjectsSubtree`, `Cell_FindRailSubtree`, `Cell_GatherType2Subtree`,
-//! `Cell_GatherAllSubtree`), the static constructor thunk (`Collision_GlobalCtors`) and the boost
+//! subtree walks that collide the cells (`Cell_CollideVolumeSubtree`,
+//! `Cell_CollideObjectsSubtree`), the static constructor thunk (`Collision_GlobalCtors`) and the boost
 //! node (`cBoostNode` constructor and `applyBoost`, `BoostModifier_v07`).
 //!
 //! The cells (eight child pointers and three list heads), the list items (the `next` link), the
-//! typed rail nodes, the query, the collectors (`sOctCollect`, the callback context), the boost
+//! query, the callback context, the boost
 //! node and its definition, the objects and their v-tables stay in guest RAM where the
 //! register-level callers and callees read them, through the named offsets below. Everything
 //! else is typed values: the walks are loops over the list and the children, the boost vectors
@@ -16,25 +15,20 @@
 //!
 //! The callees belong to other units and are called by address with the registers they take:
 //! `Cell_CollideInstance`/`Cell_CollideObject`/`Cell_CollideObjectEx` (`a0` the query or
-//! context whole, `a1` the item), the five recursions of this file (`a0` the child, `a1` the
-//! query/context/collector whole), `Cell_GatherObjects` (`a0` the context and `a1` the cell,
-//! both whole), the three closest-point routines of `Cell_FindRailSubtree` (`a0..a3` and `t0..t3`
-//! for the rail and the flex rail, `a0..a3`, `t0`, `t1` for the segment), `Collision_StaticInit`
+//! context whole, `a1` the item), the two recursions of this file (`a0` the child, `a1` the
+//! query or context whole), `Collision_StaticInit`
 //! (`a0`, `a1`), `WorldObj_ctor` (`a0..a3` and `t0` as they came in, `t1..t3` left as the caller
 //! had them: the old body never touches them), the object's `getVelocity` and `applyBoost`
 //! through its v-table (`a0` the object plus the halfword adjustment; `applyBoost` also `a1` the
 //! vector) and `World_GetSecondsPerTick` (`f0`). Doublewords the old bodies hand on unchanged
-//! (the query, the context, the collector, `this`, the cell of `Cell_GatherAllSubtree`) go on
+//! (the query, the context, `this`) go on
 //! whole; the pointers loaded from RAM are sign-extended words. A callee's stale `a2`/`a3` (the
 //! old bodies leave their own values there) are not reproduced: the typed side passes zero for
 //! registers the callee does not take. Every call, the recursion included, goes by address so it
 //! is the same call the register-level bodies make.
 //!
 //! The order of reads and stores is the old body's: a list item's `next` link is read after the
-//! callback returned (and after the item was stored to the collector), each child pointer after
-//! the call on the child before, the collector's array and count pointers and the count again
-//! for every item, the item is stored before the count, the box of the callback context again for
-//! every node.
+//! callback returned, each child pointer after the call on the child before.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery at the loop back edges, the saved
 //! registers and frames of the old bodies, the VU0 registers (`vf3..vf8`, ACC, Q) and the FPU
@@ -67,24 +61,10 @@ const COLLIDE_OBJECT_EX: u32 = 0x0033_6d40;
 const COLLIDE_VOLUME_SUBTREE: u32 = 0x0034_0fa0;
 /// `Cell_CollideObjectsSubtree(cell, context)`.
 const COLLIDE_OBJECTS_SUBTREE: u32 = 0x0034_10c0;
-/// `Cell_FindRailSubtree(cell, query)`.
-const FIND_RAIL_SUBTREE: u32 = 0x0034_11b8;
-/// `RailModifier_FindClosestPoint(rail, dist, dist, box_min; mask, pos, hit, box_max)`.
-const RAIL_FIND_CLOSEST: u32 = 0x0035_c698;
-/// `FlexRail_FindClosestPoint`, the same registers.
-const FLEX_RAIL_FIND_CLOSEST: u32 = 0x0034_8290;
-/// `Rail_FindNearestPoint(node, dist, box_min, pos; hit, box_max)`.
-const RAIL_FIND_NEAREST: u32 = 0x0033_5128;
 /// `Collision_StaticInit(1, 0xffff)`.
 const COLLISION_STATIC_INIT: u32 = 0x0034_00d8;
 /// `WorldObj_ctor(this, bucket, type, instance; definition)`.
 const WORLD_OBJ_CTOR: u32 = 0x0034_fb00;
-/// `Cell_GatherObjects(context, cell)`.
-const GATHER_OBJECTS: u32 = 0x0033_09d8;
-/// `Cell_GatherType2Subtree(cell, collector)`.
-const GATHER_TYPE2_SUBTREE: u32 = 0x0034_0b18;
-/// `Cell_GatherAllSubtree(cell, context)`.
-const GATHER_ALL_SUBTREE: u32 = 0x0034_0dc0;
 /// `World_GetSecondsPerTick()` (`f0`).
 const GET_UPDATE_TIME: u32 = 0x002d_1c70;
 
@@ -94,52 +74,10 @@ const GET_UPDATE_TIME: u32 = 0x002d_1c70;
 const CELL_CHILDREN: u32 = 0x00;
 /// The head of the object list.
 const CELL_OBJECTS: u32 = 0x20;
-/// The head of the instance list (`Cell_GatherAllSubtree`: the nodes the box test filters).
+/// The head of the instance list.
 const CELL_INSTANCES: u32 = 0x24;
-/// The head of the typed list (rails, flex rails, spline segments; `Cell_Gather*`: the nodes
-/// collected whole).
-const CELL_TYPED: u32 = 0x28;
 /// An item of any list: the next item.
 const ITEM_NEXT: u32 = 0x00;
-
-/// A typed node: its type, the rail it carries and the parent of a segment.
-const TYPED_TYPE: u32 = 0x08;
-const TYPED_RAIL: u32 = 0x0c;
-const TYPED_PARENT: u32 = 0x68;
-/// The flags word of a segment's parent, tested against the query's mask.
-const PARENT_FLAGS: u32 = 0x1c;
-const TYPE_SEGMENT: u32 = 1;
-const TYPE_RAIL: u32 = 2;
-const TYPE_FLEX_RAIL: u32 = 3;
-
-/// The spline query: the box corners (words), the mask, the position, the hit and the distance.
-const QUERY_BOX_MIN: u32 = 0x00;
-const QUERY_BOX_MAX: u32 = 0x04;
-const QUERY_MASK: u32 = 0x08;
-const QUERY_POS: u32 = 0x0c;
-const QUERY_HIT: u32 = 0x10;
-const QUERY_DIST: u32 = 0x14;
-
-// --- Collectors. -----------------------------------------------------------------------------------
-
-/// `sOctCollect`: the pointer to the item array and the pointer to the count word.
-const OUT_ITEMS: u32 = 0x00;
-const OUT_COUNT: u32 = 0x04;
-
-/// The callback context of `Cell_GatherAllSubtree`: the collector of the filtered nodes (the
-/// array and the count pointer words), the box pointer, the collector of the others.
-const CTX_FILTERED: u32 = 0x10;
-const CTX_BOX: u32 = 0x1c;
-const CTX_OTHERS: u32 = 0x20;
-/// The distance from a collector's array pointer word to its count pointer word.
-const COLLECTOR_COUNT: u32 = 0x04;
-
-/// A node's bounding box (three minimum floats, then three maximum floats) and the context's box
-/// (three minimum floats, a word, three maximum floats).
-const NODE_MIN: u32 = 0x158;
-const NODE_MAX: u32 = 0x164;
-const BOX_MIN: u32 = 0x00;
-const BOX_MAX: u32 = 0x10;
 
 // --- The boost node. --------------------------------------------------------------------------------
 
@@ -308,24 +246,6 @@ fn each_child(c: &mut Cpu, cell: u32, callee: u32, a1: u64) -> R<()> {
     Ok(())
 }
 
-/// Append `node` to the array the pointer words at `items_at` and `count_at` lead to: the node
-/// is stored first, then the count (the two may overlap).
-fn push(c: &mut Cpu, node: u32, items_at: u32, count_at: u32) {
-    let items = rd32(c, items_at);
-    let count = rd32(c, count_at);
-    let n = rd32(c, count);
-    wr32(c, at(items, n << 2), node);
-    wr32(c, count, n.wrapping_add(1));
-}
-
-/// Push every node of the list starting at `node` (the next link is read after the stores).
-fn push_list(c: &mut Cpu, mut node: u32, items_at: u32, count_at: u32) {
-    while node != 0 {
-        push(c, node, items_at, count_at);
-        node = rd32(c, at(node, ITEM_NEXT));
-    }
-}
-
 // --- The subtree walks. ---------------------------------------------------------------------------
 
 /// `Cell_CollideVolumeSubtree(cell, query)`: the cell's instances, then its objects, each to its
@@ -356,107 +276,9 @@ fn cell_collide_objects_subtree(c: &mut Cpu, cell: u32, ctx: u64) -> R<()> {
     each_child(c, cell, COLLIDE_OBJECTS_SUBTREE, ctx)
 }
 
-/// The closest-point routine of a rail (`RAIL_FIND_CLOSEST`, a flex rail's the same registers):
-/// the rail of the node, the distance twice, the box minimum in `a0..a3`, the mask, the
-/// position, the hit and the box maximum in `t0..t3`.
-fn find_closest_on_rail(c: &mut Cpu, callee: u32, node: u32, query: u32) -> R<()> {
-    let dist = rd32(c, at(query, QUERY_DIST));
-    let rail = rd32(c, at(node, TYPED_RAIL));
-    let box_min = rd32(c, at(query, QUERY_BOX_MIN));
-    let mask = rd32(c, at(query, QUERY_MASK));
-    let pos = rd32(c, at(query, QUERY_POS));
-    let hit = rd32(c, at(query, QUERY_HIT));
-    let box_max = rd32(c, at(query, QUERY_BOX_MAX));
-    for (reg, v) in [T0, T1, T2, T3].into_iter().zip([mask, pos, hit, box_max]) {
-        c.g[reg][0] = sx(v);
-    }
-    call_regs(c, callee, [sx(rail), sx(dist), sx(dist), sx(box_min)])
-}
-
-/// `Cell_FindRailSubtree(cell, query)`: each node of the typed list is tested against the
-/// query: rails and flex rails always, spline segments only when their parent's flags pass the
-/// query's mask; then each child. The next node is read after the call.
-fn cell_find_rail_subtree(c: &mut Cpu, cell: u32, query: u64) -> R<()> {
-    let q = query as u32;
-    let mut node = rd32(c, at(cell, CELL_TYPED));
-    while node != 0 {
-        match rd32(c, at(node, TYPED_TYPE)) {
-            TYPE_RAIL => find_closest_on_rail(c, RAIL_FIND_CLOSEST, node, q)?,
-            TYPE_FLEX_RAIL => find_closest_on_rail(c, FLEX_RAIL_FIND_CLOSEST, node, q)?,
-            TYPE_SEGMENT => {
-                let parent = rd32(c, at(node, TYPED_PARENT));
-                let mask = rd32(c, at(q, QUERY_MASK));
-                if rd32(c, at(parent, PARENT_FLAGS)) & mask != 0 {
-                    let dist = rd32(c, at(q, QUERY_DIST));
-                    let box_min = rd32(c, at(q, QUERY_BOX_MIN));
-                    let pos = rd32(c, at(q, QUERY_POS));
-                    let hit = rd32(c, at(q, QUERY_HIT));
-                    let box_max = rd32(c, at(q, QUERY_BOX_MAX));
-                    c.g[T0][0] = sx(hit);
-                    c.g[T1][0] = sx(box_max);
-                    call_regs(
-                        c,
-                        RAIL_FIND_NEAREST,
-                        [sx(node), sx(dist), sx(box_min), sx(pos)],
-                    )?;
-                }
-            }
-            _ => {}
-        }
-        node = rd32(c, at(node, ITEM_NEXT));
-    }
-    each_child(c, cell, FIND_RAIL_SUBTREE, query)
-}
-
 /// `Collision_GlobalCtors()`: `Collision_StaticInit(1, 0xffff)` (its `v0` is left as it is).
 fn collision_global_ctors(c: &mut Cpu) -> R<()> {
     call_regs(c, COLLISION_STATIC_INIT, [1, 0xffff, 0, 0])
-}
-
-/// `Cell_GatherType2Subtree(cell, collector)`: every node of the cell's typed list appended to
-/// the collector, then each child with the same collector.
-fn cell_gather_type2_subtree(c: &mut Cpu, cell: u32, out: u64) -> R<()> {
-    let o = out as u32;
-    let head = rd32(c, at(cell, CELL_TYPED));
-    push_list(c, head, at(o, OUT_ITEMS), at(o, OUT_COUNT));
-    each_child(c, cell, GATHER_TYPE2_SUBTREE, out)
-}
-
-/// The node's box overlaps the context's box on all three axes (`box.min <= node.max` and
-/// `node.min <= box.max`, the x axis first, each pair only while the first holds).
-fn box_overlaps(c: &mut Cpu, node: u32, bx: u32) -> bool {
-    (0..3).all(|axis| {
-        let min = rdf(c, at(bx, BOX_MIN + 4 * axis));
-        let node_max = rdf(c, at(node, NODE_MAX + 4 * axis));
-        if !min.le(node_max) {
-            return false;
-        }
-        let node_min = rdf(c, at(node, NODE_MIN + 4 * axis));
-        let max = rdf(c, at(bx, BOX_MAX + 4 * axis));
-        node_min.le(max)
-    })
-}
-
-/// `Cell_GatherAllSubtree(cell, context)`: `Cell_GatherObjects` first, then the instances the
-/// context's box overlaps to the first collector (the box pointer is read again for every
-/// node), every typed node to the second collector, then each child. The cell is handed on
-/// whole.
-fn cell_gather_all_subtree(c: &mut Cpu, cell: u64, ctx: u64) -> R<()> {
-    call_regs(c, GATHER_OBJECTS, [ctx, cell, 0, 0])?;
-    let (cell, x) = (cell as u32, ctx as u32);
-    let mut node = rd32(c, at(cell, CELL_INSTANCES));
-    while node != 0 {
-        let bx = rd32(c, at(x, CTX_BOX));
-        if box_overlaps(c, node, bx) {
-            let items = at(x, CTX_FILTERED);
-            push(c, node, items, at(items, COLLECTOR_COUNT));
-        }
-        node = rd32(c, at(node, ITEM_NEXT));
-    }
-    let head = rd32(c, at(cell, CELL_TYPED));
-    let items = at(x, CTX_OTHERS);
-    push_list(c, head, items, at(items, COLLECTOR_COUNT));
-    each_child(c, cell, GATHER_ALL_SUBTREE, ctx)
 }
 
 // --- The boost node. -------------------------------------------------------------------------------
@@ -621,12 +443,6 @@ fn a_cell_collide_objects_subtree(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-fn a_cell_find_rail_subtree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cell_find_rail_subtree(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
-}
-
 fn a_collision_global_ctors(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = collision_global_ctors(c);
@@ -658,18 +474,6 @@ fn a_boost_modifier_v07(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-fn a_cell_gather_type2_subtree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cell_gather_type2_subtree(c, arg(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
-}
-
-fn a_cell_gather_all_subtree(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = cell_gather_all_subtree(c, arg64(c, 0), arg64(c, 1));
-    done_void(c, ra, r);
-}
-
 /// The replacements of this unit: (address, adapter, name).
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -683,11 +487,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "Cell_CollideObjectsSubtree",
     ),
     (
-        0x0034_11b8,
-        a_cell_find_rail_subtree,
-        "Cell_FindRailSubtree",
-    ),
-    (
         0x0034_1368,
         a_collision_global_ctors,
         "Collision_GlobalCtors",
@@ -699,16 +498,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         "cBoostNode_applyBoost",
     ),
     (0x0034_2a88, a_boost_modifier_v07, "BoostModifier_v07"),
-    (
-        0x0034_0b18,
-        a_cell_gather_type2_subtree,
-        "Cell_GatherType2Subtree",
-    ),
-    (
-        0x0034_0dc0,
-        a_cell_gather_all_subtree,
-        "Cell_GatherAllSubtree",
-    ),
 ];
 
 // --- Tests. ----------------------------------------------------------------------------------
@@ -726,11 +515,13 @@ mod tests {
     const GATE: u32 = DATA + 0x81f0;
     const MAGIC: u32 = 0x5e0a_001f;
     const STACK: u32 = crate::difftest::SP;
+    /// The head of the cell's third list, which none of the walks here reads.
+    const CELL_TYPED: u32 = 0x28;
 
     // The fakes' state: the call counter, the call index at which a fake unwinds (`u32::MAX`:
     // none), the word the result wrappers store `v0` in, the scripted pokes (six `(call index,
     // address, value)` triples: when the fake of that call returns it stores the word, as a callee
-    // that changes the tree, a list, a collector or the object would) and the journal (one slot
+    // that changes the tree, a list or the object would) and the journal (one slot
     // per call: a tag, the registers the callee takes whole at `+0x08`, the `applyBoost` quad at
     // `+0x50`).
     const COUNTER: u32 = DATA + 0x10000;
@@ -743,23 +534,14 @@ mod tests {
     const LOG_SLOTS: u32 = 64;
 
     // The tree: the cell under test, its eight children (identities: the recursion is faked), the
-    // pool of list items (instances, objects and typed nodes share it, and their `next` links only
-    // point forward), the parents of the spline segments.
+    // pool of list items (the lists share it, and their `next` links only point forward).
     const ROOT: u32 = DATA + 0x14000;
     const CHILD: u32 = DATA + 0x14100;
     const NODES: u32 = DATA + 0x15000;
     const NODE_SIZE: u32 = 0x180;
     const NODE_COUNT: u32 = 32;
-    const PARENTS: u32 = DATA + 0x18000;
-    // The query, the collector, the callback context, the boxes, the counts and the arrays the
-    // collectors fill, and the words the aliasing modes put a count on.
+    // The query (or the callback context).
     const QUERY: u32 = DATA + 0x18400;
-    const OUT: u32 = DATA + 0x18500;
-    const CTX: u32 = DATA + 0x18600;
-    const BOXES: u32 = DATA + 0x18700;
-    const COUNTS: u32 = DATA + 0x18800;
-    const ARRAYS: u32 = DATA + 0x19000;
-    const ALIAS: u32 = DATA + 0x1a000;
     // The boost: the node or modifier, its definition, the instances, the application managers,
     // the object with the two v-tables it switches between, the velocity quads and the pointers
     // `getVelocity` answers, the world.
@@ -790,22 +572,14 @@ mod tests {
     const B_INSTANCE: u32 = 8;
     const B_OBJECT: u32 = 9;
     const B_OBJECT_EX: u32 = 10;
-    const B_GATHER: u32 = 11;
     const B_STATIC: u32 = 12;
-    const B_RAIL: u32 = 13;
-    const B_FLEX: u32 = 14;
-    const B_NEAREST: u32 = 15;
     /// `applyBoost` reached / `getVelocity` answered and nothing applied, plus 1 for a type 2
     /// boost node.
     const B_APPLIED: u32 = 20;
     const B_SKIPPED: u32 = 22;
     const B_ZERO_DIR: u32 = 24;
-    const B_SEG_MASKED: u32 = 26;
-    const B_OTHER_TYPE: u32 = 27;
-    /// The constructor's classes (0..8, see `classify_ctor`), and the box test's verdicts of the
-    /// gather (the failing step 0..5, 6 passed).
+    /// The constructor's classes (0..8, see `classify_ctor`).
     const B_CTOR: u32 = 32;
-    const B_BOX: u32 = 48;
 
     thread_local! {
         static SEEN: Cell<u64> = const { Cell::new(0) };
@@ -898,27 +672,6 @@ mod tests {
         )
     }
 
-    /// Coordinates of the box tests: a few values around zero, so that the comparisons meet
-    /// equal values (`0` and `-0` too).
-    fn small(r: &mut Rng) -> u32 {
-        if r.next_u32() % 16 == 0 {
-            return r.edge_f32();
-        }
-        pick(
-            r,
-            &[
-                0x0000_0000,
-                0x8000_0000,
-                0x3f80_0000,
-                0xbf80_0000,
-                0x3f00_0000,
-                0xbf00_0000,
-                0x4000_0000,
-                0xc000_0000,
-            ],
-        )
-    }
-
     /// A journal register: the callees see the stack buffers of the two bodies at other
     /// addresses (they lay their frames out alike, but the harness's windows differ): a low word
     /// in the stack window is logged as 1 (the upper half is kept).
@@ -979,7 +732,7 @@ mod tests {
         leave(c, n)
     }
 
-    /// One of the five subtree walks called on a child: the child cell (`a0`) and what it is
+    /// One of the two subtree walks called on a child: the child cell (`a0`) and what it is
     /// given (`a1`), whole.
     fn recurse(c: &mut Cpu, tag: u64) {
         let Some(n) = enter(c) else {
@@ -995,44 +748,6 @@ mod tests {
         }
         log(c, n, tag, &[A0, A1]);
         leave(c, n)
-    }
-
-    /// What the box test of the gather will make of the instance list now: the failing step of
-    /// each node (the x axis's two comparisons, then y's, then z's), or that it passes.
-    fn classify_gather(c: &mut Cpu) {
-        let bx = c.bus.read32(CTX + CTX_BOX);
-        let mut node = c.bus.read32(ROOT + CELL_INSTANCES);
-        for _ in 0..NODE_COUNT {
-            if node == 0 {
-                break;
-            }
-            let mut verdict = 6;
-            for step in 0..6 {
-                let axis = 4 * (step / 2);
-                let (lo, hi) = if step % 2 == 0 {
-                    (bx + BOX_MIN + axis, node + NODE_MAX + axis)
-                } else {
-                    (node + NODE_MIN + axis, bx + BOX_MAX + axis)
-                };
-                let (lo, hi) = (FpuF32(c.bus.read32(lo)), FpuF32(c.bus.read32(hi)));
-                if !lo.le(hi) {
-                    verdict = step;
-                    break;
-                }
-            }
-            see(B_BOX + verdict);
-            node = c.bus.read32(node + ITEM_NEXT);
-        }
-    }
-
-    fn gather_objects(c: &mut Cpu) {
-        let Some(n) = enter(c) else {
-            return;
-        };
-        see(B_GATHER);
-        log(c, n, 0x0b, &[A0, A1]);
-        leave(c, n);
-        classify_gather(c);
     }
 
     /// The constructor's cases, after the callee's pokes: the direction (all three components
@@ -1137,25 +852,9 @@ mod tests {
         };
         fake_volume s11 OVERRIDE_00340FA0 f_00340fa0__generated |c| recurse(c, 4);
         fake_objects s11 OVERRIDE_003410C0 f_003410c0__generated |c| recurse(c, 5);
-        fake_rails s11 OVERRIDE_003411B8 f_003411b8__generated |c| recurse(c, 6);
-        fake_type2 s11 OVERRIDE_00340B18 f_00340b18__generated |c| recurse(c, 7);
-        fake_all s11 OVERRIDE_00340DC0 f_00340dc0__generated |c| recurse(c, 8);
-        fake_gather_objects s11 OVERRIDE_003309D8 f_003309d8__generated |c| gather_objects(c);
         fake_static_init s11 OVERRIDE_003400D8 f_003400d8__generated |c| {
             see(B_STATIC);
             leaf(c, 9, &[A0, A1])
-        };
-        fake_rail s11 OVERRIDE_0035C698 f_0035c698__generated |c| {
-            see(B_RAIL);
-            leaf(c, 0x0c, &ALL8)
-        };
-        fake_flex s11 OVERRIDE_00348290 f_00348290__generated |c| {
-            see(B_FLEX);
-            leaf(c, 0x0d, &ALL8)
-        };
-        fake_nearest s11 OVERRIDE_00335128 f_00335128__generated |c| {
-            see(B_NEAREST);
-            leaf(c, 0x0e, &[A0, A1, A2, A3, T0, T1])
         };
         fake_world_obj_ctor s11 OVERRIDE_0034FB00 f_0034fb00__generated |c| world_obj_ctor(c);
         fake_get_velocity s01 OVERRIDE_00140910 f_00140910__generated |c| get_velocity(c);
@@ -1229,10 +928,6 @@ mod tests {
 
     fn child_at(k: u32) -> u32 {
         CHILD + 0x40 * k
-    }
-
-    fn parent_at(k: u32) -> u32 {
-        PARENTS + 0x40 * k
     }
 
     /// The item `j`, or none past the pool (items only link forward: no cycles).
@@ -1317,209 +1012,6 @@ mod tests {
         let w = r.next_u32();
         let (cell, query) = (reg(r, ROOT, w & 1 != 0), reg(r, QUERY, w & 2 != 0));
         set_args(c, &[cell, query]);
-    }
-
-    fn rail_type(r: &mut Rng) -> u32 {
-        pick(
-            r,
-            &[
-                0,
-                1,
-                1,
-                1,
-                2,
-                2,
-                3,
-                3,
-                4,
-                0xffff_ffff,
-                0x0001_0002,
-                0x0001_0001,
-            ],
-        )
-    }
-
-    fn parent_flags(r: &mut Rng) -> u32 {
-        let any = r.next_u32();
-        pick(r, &[0, 1, 2, 3, 0x8000_0000, any])
-    }
-
-    fn query_mask(r: &mut Rng) -> u32 {
-        let any = r.next_u32();
-        pick(r, &[0, 1, 0xffff_ffff, any])
-    }
-
-    /// The typed list of the cell: nodes of every type (rails, flex rails, segments with a
-    /// parent, other types, types that differ from 1..3 only above the low halfword) and the
-    /// query with its mask; the pokes change a node's type, a parent's flags, the mask. What the
-    /// walk skips (a segment the mask rejects, another type) is classified at the fixture, from
-    /// the typed list of the cell as it is before the pokes.
-    fn rail_fixture(c: &mut Cpu, r: &mut Rng, _seed: u32) {
-        tree(c, r);
-        for i in 0..NODE_COUNT {
-            let ty = rail_type(r);
-            let parent = parent_at(r.next_u32() % 8);
-            put32(c, node_at(i) + TYPED_TYPE, ty);
-            put32(c, node_at(i) + TYPED_PARENT, parent);
-        }
-        for k in 0..8 {
-            fill(c, r, parent_at(k), 0x10);
-            let flags = parent_flags(r);
-            put32(c, parent_at(k) + PARENT_FLAGS, flags);
-        }
-        fill(c, r, QUERY, 8);
-        let mask = query_mask(r);
-        put32(c, QUERY + QUERY_MASK, mask);
-        let mut node = c.bus.read32(ROOT + CELL_TYPED);
-        for _ in 0..NODE_COUNT {
-            if node == 0 {
-                break;
-            }
-            let ty = c.bus.read32(node + TYPED_TYPE);
-            if ty == TYPE_SEGMENT {
-                let parent = c.bus.read32(node + TYPED_PARENT);
-                if c.bus.read32(parent + PARENT_FLAGS) & mask == 0 {
-                    see(B_SEG_MASKED);
-                }
-            } else if ty != TYPE_RAIL && ty != TYPE_FLEX_RAIL {
-                see(B_OTHER_TYPE);
-            }
-            node = c.bus.read32(node + ITEM_NEXT);
-        }
-        put_pokes(c, r, 12, &|r| match r.next_u32() % 5 {
-            0 | 1 => tree_poke(r),
-            2 => (
-                node_at(r.next_u32() % NODE_COUNT) + TYPED_TYPE,
-                rail_type(r),
-            ),
-            3 => (parent_at(r.next_u32() % 8) + PARENT_FLAGS, parent_flags(r)),
-            _ => (QUERY + QUERY_MASK, query_mask(r)),
-        });
-        let w = r.next_u32();
-        let (cell, query) = (reg(r, ROOT, w & 1 != 0), reg(r, QUERY, w & 2 != 0));
-        set_args(c, &[cell, query]);
-    }
-
-    /// A collector's two pointer words (the array, the count) at `items_at`, and the count.
-    fn collector(c: &mut Cpu, items_at: u32, items: u32, count: u32, n0: u32) {
-        put32(c, items_at, items);
-        put32(c, items_at + COLLECTOR_COUNT, count);
-        put32(c, count, n0);
-    }
-
-    /// The collector of `Cell_GatherType2Subtree`, by seed: separate words; the count word
-    /// where the first item lands (the order of the item store and the count store shows);
-    /// the collector's own array word where the first item lands (the array and count pointers
-    /// are read again for every item); a count that wraps.
-    fn type2_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        tree(c, r);
-        let n0 = if seed % 4 == 3 {
-            0xffff_fffe
-        } else {
-            pick(r, &[0, 1, 2, 5])
-        };
-        match seed % 4 {
-            0 | 3 => collector(c, OUT, ARRAYS + 0x100, COUNTS, n0),
-            1 => {
-                let cw = ALIAS + 0x20;
-                collector(c, OUT, cw.wrapping_sub(4 * n0), cw, n0)
-            }
-            _ => collector(c, OUT, OUT.wrapping_sub(4 * n0), COUNTS, n0),
-        }
-        put_pokes(c, r, 12, &tree_poke);
-        let w = r.next_u32();
-        let (cell, out) = (reg(r, ROOT, w & 1 != 0), reg(r, OUT, w & 2 != 0));
-        set_args(c, &[cell, out]);
-    }
-
-    /// The boxes of the gather: small coordinates (ties and equal values included); wide (all
-    /// nodes inside); equal minimum and maximum.
-    fn put_boxes(c: &mut Cpu, r: &mut Rng, mode: u32) {
-        for k in 0..4 {
-            let b = BOXES + 0x20 * k;
-            fill(c, r, b, 8);
-            for axis in 0..3 {
-                let (mut lo, mut hi) = (small(r), small(r));
-                match mode {
-                    1 => (lo, hi) = (0xc040_0000, 0x4040_0000),
-                    2 => hi = lo,
-                    _ => {}
-                }
-                put32(c, b + BOX_MIN + 4 * axis, lo);
-                put32(c, b + BOX_MAX + 4 * axis, hi);
-            }
-        }
-    }
-
-    /// The context of `Cell_GatherAllSubtree`: the instances with a small bounding box each, the
-    /// box of the context, the two collectors by seed (separate; the filtered collector's count
-    /// word where its first item lands; the box pointer where its first item lands: the box is
-    /// read again for every node; one count word shared by both). The pokes at the first call
-    /// change the box pointer, a box, a node's box, a collector's words, the lists.
-    fn gather_all_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        tree(c, r);
-        for i in 0..NODE_COUNT {
-            for axis in 0..3 {
-                let (lo, hi) = (small(r), small(r));
-                put32(c, node_at(i) + NODE_MIN + 4 * axis, lo);
-                put32(c, node_at(i) + NODE_MAX + 4 * axis, hi);
-            }
-        }
-        put_boxes(c, r, seed / 4 % 3);
-        fill(c, r, CTX, 0x10);
-        let bx = BOXES + 0x20 * (r.next_u32() % 4);
-        put32(c, CTX + CTX_BOX, bx);
-        let n0 = pick(r, &[0, 1, 2, 5]);
-        let (filtered, others) = (CTX + CTX_FILTERED, CTX + CTX_OTHERS);
-        match seed % 4 {
-            0 => {
-                collector(c, filtered, ARRAYS, COUNTS, n0);
-                collector(c, others, ARRAYS + 0x400, COUNTS + 4, n0 + 1);
-            }
-            1 => {
-                let cw = ALIAS + 0x20;
-                collector(c, filtered, cw - 4 * n0, cw, n0);
-                collector(c, others, ARRAYS + 0x400, COUNTS + 4, n0);
-            }
-            2 => {
-                collector(
-                    c,
-                    filtered,
-                    (CTX + CTX_BOX).wrapping_sub(4 * n0),
-                    COUNTS,
-                    n0,
-                );
-                collector(c, others, ARRAYS + 0x400, COUNTS + 4, 0);
-            }
-            _ => {
-                collector(c, filtered, ARRAYS, COUNTS, n0);
-                collector(c, others, ARRAYS + 0x400, COUNTS, n0);
-            }
-        }
-        put_pokes(c, r, 2, &|r| match r.next_u32() % 6 {
-            0 => tree_poke(r),
-            1 => (CTX + CTX_BOX, BOXES + 0x20 * (r.next_u32() % 4)),
-            2 => {
-                let side = [BOX_MIN, BOX_MAX][(r.next_u32() % 2) as usize];
-                let word = BOXES + 0x20 * (r.next_u32() % 4) + side + 4 * (r.next_u32() % 3);
-                (word, small(r))
-            }
-            3 => {
-                let side = [NODE_MIN, NODE_MAX][(r.next_u32() % 2) as usize];
-                let word = node_at(r.next_u32() % NODE_COUNT) + side + 4 * (r.next_u32() % 3);
-                (word, small(r))
-            }
-            4 => [
-                (CTX + CTX_FILTERED, ARRAYS + 0x200),
-                (CTX + CTX_FILTERED + COLLECTOR_COUNT, COUNTS + 8),
-                (CTX + CTX_OTHERS, ARRAYS + 0x600),
-                (CTX + CTX_OTHERS + COLLECTOR_COUNT, COUNTS + 12),
-            ][(r.next_u32() % 4) as usize],
-            _ => (ROOT + CELL_INSTANCES, list_head(r)),
-        });
-        let w = r.next_u32();
-        let (cell, ctx) = (reg(r, ROOT, w & 1 != 0), reg(r, CTX, w & 2 != 0));
-        set_args(c, &[cell, ctx]);
     }
 
     // --- The boost fixtures. ------------------------------------------------------------------
@@ -1832,41 +1324,6 @@ mod tests {
         );
     }
 
-    // Branches: the typed list of none to many nodes of the types 0 to 4 and types that differ
-    // from 1..3 above the low halfword; a rail (type 2) and a flex rail (type 3) to their
-    // closest-point routines with the distance twice, the box minimum, the mask, the position,
-    // the hit and the box maximum (all eight registers whole); a spline segment (type 1) to the
-    // nearest-point routine when its parent's flags pass the query's mask (six registers), skipped
-    // when they do not (classified on the typed list of the cell at the fixture); any other type
-    // skipped; the next node read after the call; the children each with the query whole. Pokes
-    // change a node's type, a parent's flags, the mask, a link, a child slot, a list head.
-    #[test]
-    fn cell_find_rail_subtree_boundary() {
-        run(
-            0x0034_11b8,
-            ssx3_ee::s11::f_003411b8__generated,
-            a_cell_find_rail_subtree,
-            SEEDS,
-            12,
-            &rail_fixture,
-        );
-        covered(&[
-            0,
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-            B_RAIL,
-            B_FLEX,
-            B_NEAREST,
-            B_SEG_MASKED,
-            B_OTHER_TYPE,
-        ]);
-    }
-
     // Branches: the one call, `Collision_StaticInit(1, 0xffff)` (the other registers are not
     // compared: the callee takes two); on some seeds the call unwinds.
     #[test]
@@ -1953,64 +1410,5 @@ mod tests {
             &modifier_fixture,
         );
         covered(&[B_APPLIED, B_SKIPPED]);
-    }
-
-    // Branches: the typed list of none to many nodes appended to the collector (the array and
-    // count pointer words and the count read for every item, the item stored before the count,
-    // the next item read after the count store), the collector by seed: separate words; the count
-    // word where the first item lands; the collector's own array word where the first item lands;
-    // a count that wraps; then the eight children each with the collector whole. Pokes change a
-    // link, a child slot, a list head.
-    #[test]
-    fn cell_gather_type2_subtree_boundary() {
-        run(
-            0x0034_0b18,
-            ssx3_ee::s11::f_00340b18__generated,
-            a_cell_gather_type2_subtree,
-            SEEDS,
-            12,
-            &type2_fixture,
-        );
-        covered(&[0, 1, 2, 3, 4, 5, 6, 7]);
-    }
-
-    // Branches: `Cell_GatherObjects` first (the context and the cell whole); the instance list
-    // through the box test (the x, y, z axes' two comparisons each, the first that fails stops,
-    // equal values and `0`/`-0` pass; the box pointer read again for every node; passing nodes
-    // appended to the filtered collector, the others not); the typed list to the second collector
-    // unconditionally; the children each with the context whole; the collectors by seed
-    // (separate, the count word where the first item lands, the box pointer where the first item
-    // lands, one count word for both); the box small, wide (every node passes) or equal minimum
-    // and maximum. The verdicts of the box test are classified at the first fake from the box and
-    // the instance list as they are then. Pokes at the first call change the box pointer, a box, a
-    // node's box, a collector's words, a list.
-    #[test]
-    fn cell_gather_all_subtree_boundary() {
-        run(
-            0x0034_0dc0,
-            ssx3_ee::s11::f_00340dc0__generated,
-            a_cell_gather_all_subtree,
-            SEEDS,
-            2,
-            &gather_all_fixture,
-        );
-        covered(&[
-            0,
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-            B_GATHER,
-            B_BOX,
-            B_BOX + 1,
-            B_BOX + 2,
-            B_BOX + 3,
-            B_BOX + 4,
-            B_BOX + 5,
-            B_BOX + 6,
-        ]);
     }
 }

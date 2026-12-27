@@ -4,9 +4,7 @@
 //! Both walk the world's cell tree with a box: a node's own records come before those of its
 //! children, and the entries keep the order of the walk.
 //!
-//! The tree and its records are streamed data in guest RAM. The register-level walks
-//! (`Cell_GatherAllRecursive` and its siblings) do the same for the callers that pass their own
-//! collectors.
+//! The tree and its records are streamed data in guest RAM.
 
 use crate::abi::arg;
 use crate::aifwddiff::{Key, cell_size, classify_box, get_key};
@@ -453,8 +451,12 @@ mod tests {
         let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
         c.pc = GATHER_ALL;
         elf_image(c);
-        // The cells' margin, a small-data word of the executable: the fixture's edges assume it.
+        // The cells' margin, small-data words of the executable: the classifier's, then those of the
+        // old bodies below the two gathers (`0x339598`, `0x33b748`).
         c.bus.write32(GAME_GP - GP_CLASSIFY_MARGIN, MARGIN.0);
+        for at in (0x2cfc..=0x2d40).step_by(4) {
+            c.bus.write32(GAME_GP - at, MARGIN.0);
+        }
         let slot = std::ptr::addr_of_mut!(ssx3_ee::s12::OVERRIDE_00360A10);
         hook(slot, fake_has_box, prev_cell(fake_has_box));
         c.bus.write32(GATE, MAGIC);

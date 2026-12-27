@@ -53,21 +53,27 @@ pub fn install_ports() {
         if let Some(install) = PORTS.get() {
             install();
             if !vectors::replay() {
-                keep_removed_services();
+                keep_removed_functions();
             }
         }
     });
 }
 
-/// The kernel's alarm, thread and semaphore calls (the `libkernel` stubs), which the game no
-/// longer has: their ports halt.
-const REMOVED_SERVICES: [std::ops::Range<u32>; 3] = [
+/// Functions the game no longer has: their ports halt. The kernel's alarm, thread and semaphore
+/// calls (the `libkernel` stubs), then the walks of the cell tree below the two gathers of an
+/// overlap list (`ssx3-game-intersect`, `overlap_gather`).
+const REMOVED_FUNCTIONS: [std::ops::Range<u32>; 8] = [
     0x0042_3b20..0x0042_3b40,
     0x0042_3b80..0x0042_3d80,
     0x0042_3da0..0x0042_3e00,
+    0x0033_09d8..0x0033_09dc,
+    0x0033_9598..0x0033_959c,
+    0x0033_b748..0x0033_b74c,
+    0x0034_0b18..0x0034_0b1c,
+    0x0034_0dc0..0x0034_0dc4,
 ];
 
-static REMOVED_SERVICE_PORTS: std::sync::OnceLock<std::collections::BTreeMap<u32, GuestFn>> =
+static REMOVED_FUNCTION_PORTS: std::sync::OnceLock<std::collections::BTreeMap<u32, GuestFn>> =
     std::sync::OnceLock::new();
 
 thread_local! {
@@ -75,26 +81,27 @@ thread_local! {
     static GENERATED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// Let the old body under test make its [`REMOVED_SERVICES`] calls (`reference_syscall` or the
-/// fakes answer them) instead of halting in their ports at the first one.
-fn keep_removed_services() {
-    fn service(c: &mut Cpu) {
+/// Let the old body under test make its calls of [`REMOVED_FUNCTIONS`] (their old bodies run;
+/// `reference_syscall` or the fakes answer the kernel's) instead of halting in their ports at the
+/// first one.
+fn keep_removed_functions() {
+    fn removed(c: &mut Cpu) {
         let pc = c.pc;
         if GENERATED.get() {
-            ssx3_ee::generated_body(pc).expect("a kernel stub")(c)
+            ssx3_ee::generated_body(pc).expect("a removed function")(c)
         } else {
-            REMOVED_SERVICE_PORTS.get().expect("installed")[&pc](c)
+            REMOVED_FUNCTION_PORTS.get().expect("installed")[&pc](c)
         }
     }
-    let ports = REMOVED_SERVICES
+    let ports = REMOVED_FUNCTIONS
         .into_iter()
         .flatten()
         .step_by(4)
         .filter_map(|pc| Some((pc, ssx3_ee::get_override(pc)?)))
         .collect();
-    let ports = REMOVED_SERVICE_PORTS.get_or_init(|| ports);
+    let ports = REMOVED_FUNCTION_PORTS.get_or_init(|| ports);
     for &pc in ports.keys() {
-        ssx3_ee::set_override(pc, service);
+        ssx3_ee::set_override(pc, removed);
     }
 }
 
