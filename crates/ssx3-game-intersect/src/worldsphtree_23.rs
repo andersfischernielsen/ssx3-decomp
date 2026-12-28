@@ -3,8 +3,8 @@
 //!
 //! The node, its definition, the objects and their v-tables stay in guest RAM where the
 //! register-level callers and callees read them. The boost vectors are four-lane values in the VU0
-//! arithmetic of the old bodies, in the same order; the vector `applyBoost` is handed lives in a
-//! `framed` buffer of the old frame's size, at the old offset.
+//! arithmetic of the old bodies, in the same order; the vector `applyBoost` is handed is a quad
+//! of guest memory lent below `sp` (`scratch::lend`) for that call.
 //!
 //! The callees are called by address with the registers they take: `Collision_StaticInit`
 //! (`a0`, `a1`), `WorldObj_ctor` (`a0..a3` and `t0` as they came in, `t1..t3` left as the caller
@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -82,12 +83,6 @@ const MOD_GAIN: u32 = 0x24;
 /// adjustment, then the method pointer one word further).
 const VT_GET_VELOCITY: u32 = 0x10;
 const VT_APPLY_BOOST: u32 = 0x20;
-
-/// The frames of the old bodies: `applyBoost`'s vector lives at `+ 0x20` of its frame, the
-/// modifier's at `+ 0`.
-const APPLY_FRAME: u32 = 0x90;
-const APPLY_VECTOR: u32 = 0x20;
-const MODIFIER_FRAME: u32 = 0x70;
 
 // --- Helpers. ---------------------------------------------------------------------------------
 
@@ -172,17 +167,6 @@ fn call_regs(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<()> {
         c.g[A0 + i][0] = v;
     }
     call_ptr(c, f, JOB_RA)
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the vector a
-/// register-level callee reads); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// The method at `slot` of the v-table of `obj`, called with `this = obj + adjustment` (the
@@ -270,37 +254,41 @@ fn boost_node_ctor(
 /// seconds per tick, goes to the object's `applyBoost` through its v-table.
 fn boost_node_apply_boost(c: &mut Cpu, this: u32, obj: u64) -> R<()> {
     let obj = obj as u32;
-    framed(c, APPLY_FRAME, |c, buf| {
-        let velocity = vcall(c, obj, VT_GET_VELOCITY, 0)? as u32;
-        let boost = rdq(c, at(this, NODE_BOOST));
-        let vel = c.peek_at(&[velocity], |c| rdq(c, velocity));
-        let zero = FpuF32::ZERO;
-        let boost = if boost[..3].iter().all(|l| FpuF32(l.0).eq_s(zero)) {
-            normalised(vel)
-        } else {
-            boost
-        };
-        let along = FpuF32(dot4(vel, boost).0);
-        let max_speed = rdf(c, at(this, NODE_MAX_SPEED));
-        let room = max_speed - along;
-        let strength = if rd32(c, at(this, NODE_TYPE)) == 2 {
-            if !zero.le(along) {
-                return Ok(());
-            }
-            max_speed
-        } else {
-            if !zero.lt(room) {
-                return Ok(());
-            }
-            room
-        };
-        let drag = rdf(c, at(this, NODE_DRAG));
-        let push = scale(scale(boost, VuF32(strength.0)), VuF32(drag.0));
-        call_regs(c, GET_UPDATE_TIME, [0; 4])?;
-        let push = scale(push, VuF32(c.f[0]));
-        let at_buf = at(buf, APPLY_VECTOR);
-        wrq(c, at_buf, push);
-        vcall(c, obj, VT_APPLY_BOOST, sx(at_buf))?;
+    let velocity = vcall(c, obj, VT_GET_VELOCITY, 0)? as u32;
+    let boost = rdq(c, at(this, NODE_BOOST));
+    let vel = c.peek_at(&[velocity], |c| rdq(c, velocity));
+    let zero = FpuF32::ZERO;
+    let boost = if boost[..3].iter().all(|l| FpuF32(l.0).eq_s(zero)) {
+        normalised(vel)
+    } else {
+        boost
+    };
+    let along = FpuF32(dot4(vel, boost).0);
+    let max_speed = rdf(c, at(this, NODE_MAX_SPEED));
+    let room = max_speed - along;
+    let strength = if rd32(c, at(this, NODE_TYPE)) == 2 {
+        if !zero.le(along) {
+            return Ok(());
+        }
+        max_speed
+    } else {
+        if !zero.lt(room) {
+            return Ok(());
+        }
+        room
+    };
+    let drag = rdf(c, at(this, NODE_DRAG));
+    let push = scale(scale(boost, VuF32(strength.0)), VuF32(drag.0));
+    call_regs(c, GET_UPDATE_TIME, [0; 4])?;
+    let push = scale(push, VuF32(c.f[0]));
+    apply_push(c, obj, push)
+}
+
+/// The push to the object's `applyBoost` (through its v-table), in a quad lent to it.
+fn apply_push(c: &mut Cpu, obj: u32, push: V4) -> R<()> {
+    lend(c, 0x10, |c, buf| {
+        wrq(c, buf, push);
+        vcall(c, obj, VT_APPLY_BOOST, sx(buf))?;
         Ok(())
     })
 }
@@ -310,23 +298,19 @@ fn boost_node_apply_boost(c: &mut Cpu, this: u32, obj: u64) -> R<()> {
 /// gain times the seconds per tick goes to the object's `applyBoost`.
 fn boost_modifier_v07(c: &mut Cpu, this: u32, obj: u64) -> R<()> {
     let obj = obj as u32;
-    framed(c, MODIFIER_FRAME, |c, buf| {
-        let velocity = vcall(c, obj, VT_GET_VELOCITY, 0)? as u32;
-        let limit = rdf(c, at(this, MOD_LIMIT));
-        let vel = c.peek_at(&[velocity], |c| rdq(c, velocity));
-        let dir = rdq(c, at(this, MOD_DIRECTION));
-        let room = limit - FpuF32(dot4(vel, dir).0);
-        if !FpuF32::ZERO.lt(room) {
-            return Ok(());
-        }
-        let gain = rdf(c, at(this, MOD_GAIN));
-        let push = scale(scale(dir, VuF32(room.0)), VuF32(gain.0));
-        call_regs(c, GET_UPDATE_TIME, [0; 4])?;
-        let push = scale(push, VuF32(c.f[0]));
-        wrq(c, buf, push);
-        vcall(c, obj, VT_APPLY_BOOST, sx(buf))?;
-        Ok(())
-    })
+    let velocity = vcall(c, obj, VT_GET_VELOCITY, 0)? as u32;
+    let limit = rdf(c, at(this, MOD_LIMIT));
+    let vel = c.peek_at(&[velocity], |c| rdq(c, velocity));
+    let dir = rdq(c, at(this, MOD_DIRECTION));
+    let room = limit - FpuF32(dot4(vel, dir).0);
+    if !FpuF32::ZERO.lt(room) {
+        return Ok(());
+    }
+    let gain = rdf(c, at(this, MOD_GAIN));
+    let push = scale(scale(dir, VuF32(room.0)), VuF32(gain.0));
+    call_regs(c, GET_UPDATE_TIME, [0; 4])?;
+    let push = scale(push, VuF32(c.f[0]));
+    apply_push(c, obj, push)
 }
 
 // --- Adapters. --------------------------------------------------------------------------------
@@ -555,7 +539,7 @@ mod tests {
     }
 
     /// A journal register: the callees see the stack buffers of the two bodies at other
-    /// addresses (they lay their frames out alike, but the harness's windows differ): a low word
+    /// addresses (the old frame, the typed side's lent quad): a low word
     /// in the stack window is logged as 1 (the upper half is kept).
     fn win(v: u64) -> u64 {
         if (STACK - 0x1000..STACK).contains(&(v as u32)) {
@@ -1086,7 +1070,7 @@ mod tests {
     // normalised) or not, a type 2 node (skipped when the velocity along the vector is negative,
     // else the maximum speed) and the other types (skipped when the room, maximum speed minus
     // along, is not positive, else the room); the drag, the real `World_GetSecondsPerTick`, the
-    // vector stored in the frame and handed to `applyBoost` through the v-table read again (the
+    // vector stored in a lent quad and handed to `applyBoost` through the v-table read again (the
     // pokes swap the v-table and its adjustment, change the node's words, a velocity lane after
     // `getVelocity` returned, the tick). The journal has the quad `applyBoost` received. A fake
     // unwinds at a chosen call on some seeds.

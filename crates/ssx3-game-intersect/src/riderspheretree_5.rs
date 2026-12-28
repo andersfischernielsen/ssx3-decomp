@@ -40,6 +40,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::ps2f::lanes;
 use ssx3_game_base::race::read_sphere_tree;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,17 +124,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     let acc = p[0] + p[1];
     let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
     VuF32::madd(acc, VuF32::ONE, p[3])
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the quad the triangle test reads);
-/// `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// A sphere of the tree at `.0`: the root (`None`) or child `.1`.
@@ -232,7 +222,7 @@ fn touches_triangle(
     let offset = vscale(normal.q(c), vu(dist));
     let contact = vsub(sphere.centre(c), offset);
     let on_triangle = match p {
-        Verts::At(at) => framed(c, 0x10, |c, scratch| {
+        Verts::At(at) => lend(c, 0x10, |c, scratch| -> R<bool> {
             c.f[12] = lit(c, tolerance).0;
             wrq(c, scratch, contact);
             c.g[A0][0] = at[0];

@@ -3,11 +3,10 @@
 //! (`Nash_FindClosestObjectContact`) and four small leaves of the collision volumes' vtables.
 //!
 //! `Nash_FindClosestObjectContact` asks the object collision (`Nash_CollideObjects`) for up to
-//! 128 hits in a scratch frame below `sp` (the old frame's hit array, at the same address: the
-//! callee fills it), takes the query's reference parameter from its virtual slot 3 and keeps
+//! 128 hits in guest memory lent below `sp` (`scratch::lend`: the callee fills it), takes the query's reference parameter from its virtual slot 3 and keeps
 //! the hit whose parameter is closest to it; on a tie an object hit beats an instance hit and
 //! the lower id wins. The winning 0x80-byte hit goes to `out` as quadword pairs, in the old
-//! order (`out` may overlap the frame), and its parameter at `+0x40` is the answer. The query,
+//! order (`out` may overlap the lent array), and its parameter at `+0x40` is the answer. The query,
 //! the hits, the objects, the instances and the query's vtable stay in guest RAM, read through
 //! the named offsets below, every one at the point the old body read it (after the object
 //! collision and the virtual call, which may change them); the first hit's parameter is read
@@ -17,8 +16,8 @@
 //! 64 bits), the first two as they came; the hit count is the whole `v0`: zero (all 64 bits) is
 //! no contact, a negative count (never answered by the real collision) behaves as one hit like
 //! the old loop (its first hit is copied), and a count above 128 (the old loop would run past
-//! its array, or for ever for a count with high bits) stops the machine with a message. A
-//! callee that does not come back leaves the frame as the old body did (`sp` stays down).
+//! its array, or for ever for a count with high bits) stops the machine with a message. `sp` is
+//! put back whether the callees come back or not.
 //!
 //! The leaves: `CollSphereTree_ResetTransform` makes the original tree current again and clears
 //! the transformed flag (`cWorldSphTree::UnTransform`), `Nash_ReturnSelf` answers its first
@@ -40,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -52,8 +52,11 @@ const NASH_COLLIDE_OBJECTS: u32 = 0x0033_6f30;
 
 // --- Guest data. -----------------------------------------------------------------------------
 
-/// The old frame: the hit array at its bottom (`sp`), then the saved registers.
-const FRAME: u32 = 0x4050;
+/// The guest memory lent to the object collision: the hit array at its bottom, then 0x50 bytes
+/// nothing reads. The array stays at the old frame's address (its size, not only the array's):
+/// a pointer 0x4050 bytes below the caller's `sp` is past the 0x4000-byte stack window the
+/// boundary harness counts as one token, so the two sides must hand on the same address.
+const HITS_LENT: u32 = 0x4050;
 /// The most hits `Nash_CollideObjects` is asked for.
 const HIT_CAPACITY: u32 = 0x80;
 /// One hit: the parameter at `+0x40` (float), the object at `+0x50` and the instance at `+0x54`
@@ -104,18 +107,6 @@ fn gcall64(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills, at the address the old body had it); `sp` is put back when `f` came back, and stays
-/// down when a callee did not (as in the old body).
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf)?;
-    c.g[SP][0] = old;
-    Ok(r)
-}
-
 /// Stop the machine with a diagnostic at `pc`; the caller returns the `Unwound` this gives.
 fn halt(c: &mut Cpu, pc: u32, msg: &str) -> Unwound {
     c.fatal(pc, msg);
@@ -157,7 +148,7 @@ fn nash_find_closest_object_contact(
     out: u32,
     full: u64,
 ) -> R<FpuF32> {
-    framed(c, FRAME, |c, hits| {
+    lend(c, HITS_LENT, |c, hits| {
         c.g[T0][0] = full;
         let count = gcall64(
             c,
@@ -342,7 +333,7 @@ mod tests {
     const QUERY: u32 = DATA + 0x4_0000;
     const THIS: u32 = DATA + 0x5_0000;
     /// The hit array of both bodies (the old frame's bottom).
-    const BUF: u32 = STACK - FRAME;
+    const BUF: u32 = STACK - HITS_LENT;
 
     /// The real slot-3 (`GetDiameter`) implementations the query's vtables point at, one vtable
     /// each: `CollSegment_GetDiameter` (`f0 = *(a0 + 0xa0)`), `CollSphere_GetDiameter` (-1.0
@@ -663,8 +654,8 @@ mod tests {
         );
     }
 
-    // What the oracle compares (it compares RAM, not registers): the `pc` and `sp` the function
-    // ended with, and, when it came back, the result its caller reads.
+    // What the oracle compares (it compares RAM, not registers): the `pc` the function ended
+    // with, and, when it came back, `sp` and the result its caller reads.
     fn rec_f0(c: &mut Cpu) {
         let v = c.f[0];
         c.bus.write32(RESULT, v);
@@ -694,10 +685,12 @@ mod tests {
             fn $name(c: &mut Cpu) {
                 let ra = c.g[RA][0] as u32;
                 ($f)(c);
+                // `sp` only when the function came back: after an unwind the old body left its
+                // frame open, the typed one gave its lent memory back.
                 let (pc, sp) = (c.pc, c.g[SP][0]);
                 c.bus.write32(RESULT + 4, pc);
-                c.bus.write64(RESULT + 8, sp);
                 if pc == ra {
+                    c.bus.write64(RESULT + 8, sp);
                     $rec(c);
                 }
             }

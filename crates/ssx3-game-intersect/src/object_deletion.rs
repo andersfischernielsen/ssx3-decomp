@@ -17,8 +17,8 @@
 //!
 //! Guest layouts stay where register-level code still reads them (named offsets below); the
 //! bodies are typed functions over the guest words: no frame of their own (the old-box buffer
-//! of `FlexBridge_dtor` is the one scratch a callee reads through a pointer), no saved registers,
-//! no cycle charges. `this`, `flags` and the 64-bit results are whole registers: a pointer's
+//! of `FlexBridge_dtor` is the one lent buffer a callee reads through a pointer), no saved
+//! registers, no cycle charges. `this`, `flags` and the 64-bit results are whole registers: a pointer's
 //! upper half and the flags are handed on unchanged. Every word of an object is read when it is
 //! needed, after the calls and stores before it (a callee can change it, and in `FlexBridge_dtor`
 //! the instance's corner words alias the object's own corner quads: the second corner reads
@@ -64,6 +64,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -169,17 +170,6 @@ fn gp(c: &Cpu) -> u32 {
     c.g[GP][0] as u32
 }
 
-/// Run `f` with a scratch buffer of `size` bytes below `sp` (what a register-level callee reads
-/// through a pointer); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Call the guest function at `f` with the whole 64-bit registers `a0`..`a3`; its whole `v0`.
 fn call64(c: &mut Cpu, f: u32, args: [u64; 4]) -> R<u64> {
     for (reg, v) in [A0, A1, A2, A3].into_iter().zip(args) {
@@ -234,7 +224,7 @@ fn corner(c: &mut Cpu, inst: u32, offset: u32) -> u128 {
 
 /// `FlexBridge_dtor(this, flags)`: set the v-table; free the three blocks that are set, each word
 /// read after the previous free; destroy the mesh (the manager is read after the frees); copy the
-/// two corner quads into a scratch (the old box); read the instance node (after the mesh
+/// two corner quads into lent memory (the old box); read the instance node (after the mesh
 /// destruction) and replace the corner quads with its two corners, the second corner's words read
 /// after the first quad's store (the instance can overlap the object's own quads); tell the
 /// spatial hash the instance moved from the old box to the new one; destruct the springs; the
@@ -251,7 +241,8 @@ pub fn flex_bridge_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
     let handle = rd32(c, at(this32, BRIDGE_MESH));
     destroy_grid_mesh(c, handle)?;
     let corners = at(this32, BRIDGE_CORNERS);
-    framed(c, 2 * QUAD_SIZE, |c, old_box| {
+    // The old box is lent to the spatial hash's update.
+    lend(c, 2 * QUAD_SIZE, |c, old_box| -> R<()> {
         let quads = [
             c.bus.read128(at(corners, 0)),
             c.bus.read128(at(corners, QUAD_SIZE)),

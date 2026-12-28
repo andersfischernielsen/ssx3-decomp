@@ -22,8 +22,8 @@
 //! the point along the segment, the box centre, the square root and the normalisation.
 //!
 //! Not reproduced on purpose: cycle charges, the saved `ra` and callee-saved registers and the
-//! stack temporaries of the old bodies (the stack frames callees see are the old sizes where a
-//! callee reads the stack or the frame is handed out), the leftover values in `v0`/`v1`/`at`/`t*`
+//! stack temporaries of the old bodies (a callee that reads the stack arguments or fills a buffer
+//! gets guest memory lent below `sp`, `scratch::lend`, only as much as it reads), the leftover values in `v0`/`v1`/`at`/`t*`
 //! and the float registers (`f0`..`f8`) and the VU0 registers (ACC, Q, `vf3`..`vf6`), the stale
 //! `t3` of the tree node call of `SphereTree_CollideSphereTree` and the stale `a2`/`a3` of the
 //! child sort call (neither callee reads them), the store order inside the box clip's two hit
@@ -40,6 +40,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_sphere_tree;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -233,17 +234,6 @@ fn gcall_t(c: &mut Cpu, f: u32, a: [u64; 4], t: [u64; 4]) -> R<u64> {
     gcall64(c, f, a)
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the callees see
-/// the same stack pointer and the scratch words have the old addresses); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Stop the machine with a diagnostic; the caller returns the `Unwound` this gives.
 fn halt(c: &mut Cpu, msg: &str) -> Unwound {
     let pc = c.pc;
@@ -297,9 +287,9 @@ fn sphere_tree_collide_triangle(
     refresh_leaf(c, at, a)?;
     gcall64(c, SORT_CHILD_ORDER, [tree, t0, 0, 0])?;
     wr32(c, at.wrapping_add(TREE_RESULT), 0);
-    framed(c, 0x90, |c, buf| {
-        wr32(c, buf, t1);
-        wr32(c, buf.wrapping_add(8), t2);
+    lend(c, 0x10, |c, args| {
+        wr32(c, args, t1);
+        wr32(c, args.wrapping_add(8), t2);
         gcall_t(
             c,
             COLLIDE_TRIANGLE_NODE,
@@ -708,7 +698,7 @@ fn coll_hull_get_diameter(c: &mut Cpu, this: u32) -> FpuF32 {
 /// answers the test's `v0`, whole.
 fn coll_hull_collide_triangle2_sided(c: &mut Cpu, this: u32, a: [u64; 3], t: [u64; 4]) -> R<u64> {
     let tree = sx(rd32(c, this.wrapping_add(HULL_TREE)));
-    framed(c, 0x60, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         let v = gcall_t(
             c,
             RIDER_TREE_COLLIDE_TRIANGLE2,
@@ -1097,6 +1087,13 @@ mod tests {
     // reads (the first `a` of `a0`..`a3`, the first `t` of `t0`..`t3`, whole 64 bits; the others
     // are not recorded: a stale register the callee never reads may differ), `f12` when it is
     // read. The two sides must write the same record. Further words (`+0x50..`) are the fake's own.
+    /// A register value, or one token for a pointer into the frames below the fixture's `sp`
+    /// (the two sides lay them out differently), as [`fakes::boundary`] counts them.
+    fn token(v: u64) -> u64 {
+        let top = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(top - 0x4000..top))
+    }
+
     fn journal(c: &mut Cpu, id: u64, a: usize, t: usize, f12: bool) -> u32 {
         let n = c.bus.read32(CNT);
         c.bus.write32(CNT, n.wrapping_add(1));
@@ -1108,7 +1105,7 @@ mod tests {
             } else {
                 (T0 + i - 4, i - 4 < t)
             };
-            let v = if read { c.g[reg][0] } else { 0 };
+            let v = if read { token(c.g[reg][0]) } else { 0 };
             c.bus.write64(at + 8 + 8 * i as u32, v);
         }
         let f = if f12 { c.f[12] as u64 } else { 0 };
@@ -2071,8 +2068,8 @@ mod tests {
     // frame buffer normalised (a zero normal included: the VU divide of one by zero); the tree word
     // an address, an opaque pointer, a word with the top bit or minus one (passed on
     // sign-extended); the extra registers passed on whole (`t0`, `t1` to the buffer's slot, `t3`);
-    // the length output overlapping the output direction (`+4`..`+12`) or the frame buffer
-    // (the normal is read again after the length is stored); upper halves of `a0`, the
+    // the length output overlapping the output direction (`+4`..`+12`; the normal is read again
+    // after the length is stored); upper halves of `a0`, the
     // outputs random.
     #[test]
     fn coll_hull_collide_triangle2_sided_boundary() {
@@ -2083,11 +2080,9 @@ mod tests {
             let low = 0x8000_0000 | (r.next_u32() & 0xfff0);
             let tree = pick(r, &[HULL_TREE_OBJ, OPAQUE, low, 0xffff_ffff]);
             c.bus.write32(HULL_OBJ + HULL_TREE, tree);
-            let sp = c.g[SP][0] as u32;
             let k = 4 * (r.next_u32() % 4);
             let out_len = match r.next_u32() % 6 {
-                0 => sp - 0x60 + k,
-                1 => TRI + k,
+                0 | 1 => TRI + k,
                 _ => TRI + 0x40,
             };
             let regs = [

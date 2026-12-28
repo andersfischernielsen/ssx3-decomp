@@ -19,8 +19,8 @@
 //! order; the FPU arithmetic that reaches RAM or a branch (the sign test, the radius minus the
 //! distance, the scale of the transform, the `cvt.w.s` of the sort keys) goes through `FpuF32`.
 //! The vector scratch is Rust values. The buffers a register-level callee reads or fills (the
-//! distance slot, the node centre, the sort keys, the cleared plane) live in a scratch frame
-//! below `sp`, at the old offsets.
+//! distance slot, the node centre, the sort keys, the cleared plane) are guest memory lent below
+//! `sp` (`scratch::lend`), only as much as the callee reads.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers (all restored by
 //! the old bodies), the dead scratch copies of the VU0 results the old bodies bounce through
@@ -43,6 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -182,17 +183,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// `gcall` with whole 64-bit argument registers (the tree node hands `this`, `other` and its
 /// extras on as it got them) and the whole `v0`.
 fn gcall64(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
@@ -224,8 +214,7 @@ pub fn coll_sphere_collide_triangle_2sided(
     out_dist: u32,
 ) -> R<bool> {
     let mut dir = rdq(c, plane);
-    framed(c, 0x50, |c, buf| {
-        let slot = buf.wrapping_add(0x40);
+    lend(c, 0x10, |c, slot| {
         if gcall(c, PLANE_DISTANCE, [this, plane, p0, slot])? == 0 {
             return Ok(false);
         }
@@ -316,7 +305,7 @@ pub fn sphere_tree_collide_tree_node(
     let level = (depth as u32).wrapping_mul(LEVEL_SIZE);
     let levels = rd32(c, info.wrapping_add(TI_LEVELS));
     let step = rdf(c, levels.wrapping_add(level).wrapping_add(LV_CHILD_STEP));
-    framed(c, 0x50, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         for i in 0..8u32 {
             if (mask >> i) & 1 == 0 {
                 continue;
@@ -369,7 +358,7 @@ pub fn sphere_tree_sort_child_order(c: &mut Cpu, this: u32, dir: u32) -> R<()> {
         wr32(c, order.wrapping_add(4 * i), i);
         wr32(c, order.wrapping_add(4 * (7 - i)), 7 - i);
     }
-    framed(c, 0x40, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         for (i, key) in keys.into_iter().enumerate() {
             wr32(c, buf.wrapping_add(4 * i as u32), key);
         }
@@ -397,7 +386,7 @@ pub fn sphere_tree_collide_plane(
     }
     let mut normal = rdq(c, plane);
     normal[3] = VuF32::ZERO;
-    framed(c, 0x20, |c, buf| {
+    lend(c, 0x10, |c, buf| -> R<()> {
         wrq(c, buf, normal);
         gcall(c, SORT_CHILD_ORDER, [this, buf])?;
         Ok(())

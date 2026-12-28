@@ -19,7 +19,7 @@
 //! through `FpuF32`. The matrices the old body builds on its stack (the scaled local matrix, the
 //! parts' matrices, the product temporaries) are Rust values; the buffers a register-level
 //! callee reads or fills (the contacts, the inverse matrix, the query box and its counters)
-//! live in a scratch frame below `sp`, at the old offsets.
+//! are guest memory lent below `sp` (`scratch::lend`), only as much as the callees use.
 //!
 //! Guest reads and stores keep the old order, because the outputs may alias inputs: the
 //! part's bone matrix is read again for every product (the contact copy may land on it), the
@@ -50,6 +50,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{OverlapKind, overlaps};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,7 +89,7 @@ const CT_OBJECT: u32 = 0x50;
 const CT_SURFACE: u32 = 0x54;
 const OBJECT_KEY: u32 = 0x78;
 const SURFACE_KEY: u32 = 0x150;
-/// The contacts the callees fill (the old frames hold 64).
+/// The contacts the callees fill (64, in the lent buffers).
 const MAX_CONTACTS: u64 = 64;
 
 /// `WorldObject`: the type (2 rail modifier, 3 flex rail, 1 plain rail), the data, the instance
@@ -98,8 +99,9 @@ const OBJ_DATA: u32 = 0x0c;
 const OBJ_INSTANCE: u32 = 0x68;
 const INSTANCE_FLAGS: u32 = 0x1c;
 
-/// The rail query's frame: the box (min, max), the extent, the contact count and the nearest
-/// distance.
+/// The rail query's lent buffer: the box (min, max), the extent, the contact count and the
+/// nearest distance (and the position of the value core, `Q_POINT`).
+const Q_LENT: u32 = 0x50;
 const Q_BOX_MIN: u32 = 0x00;
 const Q_BOX_MAX: u32 = 0x10;
 const Q_EXT: u32 = 0x20;
@@ -148,11 +150,12 @@ const VT_SPHERE_TREE_INT: u32 = 0x30;
 const VT_BOX_INT: u32 = 0x38;
 const VT_IN_BOX: u32 = 0x48;
 
-/// The frame of `Collide_VolumeObject`: the inverse matrix and the 64 contacts the callees fill.
-const CVO_FRAME: u32 = 0x27d0;
-const CVO_INV: u32 = 0x610;
-const CVO_HITS: u32 = 0x6f0;
-/// The parts' matrices the old frame holds (at its bottom).
+/// The guest memory `Collide_VolumeObject` lends its callees: the inverse matrix and the 64
+/// contacts they fill.
+const CVO_INV: u32 = 0x00;
+const CVO_HITS: u32 = 0x40;
+const CVO_LENT: u32 = CVO_HITS + CT_SIZE * MAX_CONTACTS as u32;
+/// The parts' matrices the old frame held (at its bottom; Rust values here).
 const MAX_PARTS: u32 = 24;
 
 /// The game's zero vector (`t4vect_Zero`).
@@ -239,17 +242,6 @@ fn mat_mul(rows: [V4; 4], v: V4) -> V4 {
     })
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Call the guest function at `f` with the whole argument registers `a` (`a0`..`a3`, then
 /// `t0`.. for the ones the callee reads; the others keep what they hold); its whole `v0`.
 fn gcall_regs(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
@@ -287,8 +279,8 @@ fn halt(c: &mut Cpu, msg: &str) -> Unwound {
 /// The reference is read once, the contact distances against it every time; a contact that is
 /// exactly as close as the best so far wins the tie when it has an object and the best has
 /// none, or both have one and its key is smaller, or (both world contacts) its surface key is
-/// smaller. A negative count is a count with one contact to look at. The contacts live in the
-/// frame at its bottom, as the old body has them.
+/// smaller. A negative count is a count with one contact to look at. The contacts are guest
+/// memory lent to the volume collision.
 pub fn overlap_list_find_closest_contact(
     c: &mut Cpu,
     list: u64,
@@ -296,7 +288,7 @@ pub fn overlap_list_find_closest_contact(
     out: u64,
     flags: u64,
 ) -> R<FpuF32> {
-    framed(c, 0x2050, |c, hits| {
+    lend(c, CT_SIZE * MAX_CONTACTS as u32, |c, hits| {
         let count = gcall_regs(c, COLLIDE_VOLUME, &[list, volume, sx(hits), 0x40, flags])?;
         if count == 0 {
             return Ok(FpuF32(0xbf80_0000));
@@ -364,10 +356,10 @@ fn contact_wins_tie(c: &mut Cpu, hit: u32, best: u32) -> bool {
 }
 
 /// `int OverlapList_FindNearestRail(list, pos*, out*, mask, f12 = r)` (0x334680): the query
-/// box `pos -/+ (r, r, r, 0)` in the frame, then every rail-like object of the list (rail
+/// box `pos -/+ (r, r, r, 0)` in lent memory, then every rail-like object of the list (rail
 /// modifiers and flex rails always, plain rails when their instance flags pass `mask`) is asked
 /// for its closest point to `pos`; the callees count the contacts and keep the nearest
-/// distance in the frame. Answers the contact count.
+/// distance in it. Answers the contact count.
 pub fn overlap_list_find_nearest_rail(
     c: &mut Cpu,
     list: u64,
@@ -381,7 +373,7 @@ pub fn overlap_list_find_nearest_rail(
 
 /// The value core of `OverlapList_FindNearestRail` for typed callers (the rider's bones): the
 /// position `pos` by value. The rail searches are still register-level and read the position
-/// through a pointer: it is lent to them in this function's query frame (at `+0x40`, past the
+/// through a pointer: it is lent to them with this function's query buffers (at `+0x40`, past the
 /// box, the extents and the cells they are handed), the accepted bridge of a buffer the typed
 /// code fills and only register-level callees read. Answers the contact count.
 pub fn overlap_list_find_nearest_rail_at(
@@ -396,14 +388,14 @@ pub fn overlap_list_find_nearest_rail_at(
 }
 
 /// Where the rail searches find the position: the caller's pointer (handed on whole), or a value
-/// lent to them in the query frame.
+/// lent to them with the query buffers.
 #[derive(Clone, Copy)]
 enum Point {
     At(u64),
     Value(V4),
 }
 
-/// The lent position in the query frame (value core only).
+/// The lent position in the query buffers (value core only).
 const Q_POINT: u32 = 0x40;
 
 /// The size of the rail hit record the rail point searches fill (`out`).
@@ -421,7 +413,7 @@ pub fn overlap_list_find_nearest_rail_hit(
     mask: u64,
     r: FpuF32,
 ) -> R<(u64, V4)> {
-    framed(c, RAIL_HIT_SIZE, |c, hit| {
+    lend(c, RAIL_HIT_SIZE, |c, hit| {
         for off in (0..RAIL_HIT_SIZE).step_by(4) {
             wr32(c, hit.wrapping_add(off), 0);
         }
@@ -441,7 +433,7 @@ fn nearest_rail(c: &mut Cpu, list: u64, pos: Point, out: u64, mask: u64, r: FpuF
     // The radius stays in f12 across the per-object calls, as the old body left it (the callees
     // read it).
     c.f[12] = r.0;
-    framed(c, 0xe0, |c, frame| {
+    lend(c, Q_LENT, |c, frame| {
         let (min, max, ext) = (
             frame.wrapping_add(Q_BOX_MIN),
             frame.wrapping_add(Q_BOX_MAX),
@@ -611,7 +603,7 @@ pub fn collide_volume_object(
         bone_mats,
         scl: [scale, scale, scale, FpuF32::ONE],
     };
-    framed(c, CVO_FRAME, |c, frame| {
+    lend(c, CVO_LENT, |c, frame| {
         let mut mats = [[[VuF32(0); 4]; 4]; MAX_PARTS as usize];
         let mut progress = Progress { k: 0, n: 0 };
         let mut i = 0u32;
@@ -891,7 +883,7 @@ mod tests {
     // `id + 16`), the scene and the journal (256 records of 0x100 bytes).
     const CNT: u32 = DATA + 0x1_0000;
     /// [`BY_VALUE`] here: the rail fakes journal the 16 bytes behind the position pointer instead
-    /// of the pointer (the value core lends the position in its own frame).
+    /// of the pointer (the value core lends the position with its query buffers).
     const POS_MODE: u32 = DATA + 0x1_0008;
     const BY_VALUE: u32 = 0x5e0a_b1e5;
     const COUNTERS: u32 = DATA + 0x1_0010;
@@ -1099,12 +1091,18 @@ mod tests {
             } else {
                 (T0 + i - 4, i - 4 < t)
             };
-            let v = if read { c.g[reg][0] } else { 0 };
+            let v = if read { token(c.g[reg][0]) } else { 0 };
             c.bus.write64(at + 8 + 8 * i as u32, v);
         }
         let f = if f12 { c.f[12] as u64 } else { 0 };
         c.bus.write64(at + 0x48, f);
         at
+    }
+
+    /// A register value, or one token for a pointer into the frames below the fixture's `sp`
+    /// (the two sides lay them out differently), as [`fakes::boundary`] counts them.
+    fn token(v: u64) -> u64 {
+        crate::difftest::vectors::value_or_stack(v, &(STACK - 0x4000..STACK))
     }
 
     // Journal the call, and the scripted answer (and its index) of fake `id`.

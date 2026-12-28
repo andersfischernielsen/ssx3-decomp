@@ -15,11 +15,11 @@ use crate::aifwddiff::{Key, cell_size, classify_key};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, SP};
-use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::read_hash;
 use ssx3_game_base::race::nash::{self, Cell};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -40,7 +40,8 @@ pub const POINT_ORDER: [usize; 8] = [0, 4, 6, 2, 3, 7, 5, 1];
 /// The corners of a query's box, each a vector.
 const QUERY_MAX: u32 = 0x20;
 const QUERY_MIN: u32 = 0x30;
-/// The frame of the two entry points: the context the collision functions read, then the count.
+/// The lent context of the two entry points (the old frame's size): the context the collision
+/// functions read, then the count.
 const FRAME: u32 = 0x100;
 const FRAME_COUNT: u32 = 0x40;
 
@@ -307,21 +308,20 @@ fn collide_box(
         [0, 32, 64].map(|bit| FpuF32((v >> bit) as u32))
     };
     let bounds = (corner(QUERY_MIN), corner(QUERY_MAX));
-    let stack = c.g[SP][0];
-    let context = (stack as u32).wrapping_sub(FRAME);
-    c.g[SP][0] = sx(context);
-    let count = context.wrapping_add(FRAME_COUNT);
-    let words = [query, records, room, count, last, cache];
-    for (at, v) in (context..).step_by(4).zip(words) {
-        c.bus.write32(at, v);
-    }
-    c.bus.write32(count, 0);
-    let walked = touched_cells(c, nash, bounds, &mut |c, at, cell| {
-        collide(c, at, cell, context)
-    });
-    c.g[SP][0] = stack;
-    walked?;
-    Ok(c.bus.read32(count))
+    // The context is lent to the collision functions (they read it and fill the records and
+    // the count through it); the count is read once after the walk.
+    lend(c, FRAME, |c, context| {
+        let count = context.wrapping_add(FRAME_COUNT);
+        let words = [query, records, room, count, last, cache];
+        for (at, v) in (context..).step_by(4).zip(words) {
+            c.bus.write32(at, v);
+        }
+        c.bus.write32(count, 0);
+        touched_cells(c, nash, bounds, &mut |c, at, cell| {
+            collide(c, at, cell, context)
+        })?;
+        Ok(c.bus.read32(count))
+    })
 }
 
 /// `int Nash_CollideVolume(Nash* nash, Query* query, Record* records, int room, int hint)`
@@ -372,6 +372,7 @@ mod tests {
     use crate::difftest::{DATA, elf_image, fill, seed_count};
     use crate::worldsphtree_14;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, V0};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 400;
     const COLLIDE_VOLUME: u32 = 0x0033_5d78;

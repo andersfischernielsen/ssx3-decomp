@@ -75,6 +75,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{node_flags, node_instance, read_anim_node, set_node_flags};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world_tables::table_word;
 
 type R<T> = Result<T, Unwound>;
@@ -247,17 +248,6 @@ fn leave_vf(c: &mut Cpu, reg: usize, v: V4) {
 /// ACC = `v`, all four lanes.
 fn leave_acc(c: &mut Cpu, v: V4) {
     vu0_scratch::set_acc(c, 0b1111, vec4(v));
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// writes); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Stop the machine with a diagnostic; the caller returns the `Unwound` this gives.
@@ -515,9 +505,9 @@ pub fn multi_spline_modifier_update_transform(c: &mut Cpu, this: u64) -> R<()> {
     multi_spline_modifier_update_nodes(c, this)
 }
 
-/// The sine and cosine of `angle` (the guest routine, results in a scratch frame).
+/// The sine and cosine of `angle` (the guest routine writes them into lent memory; read once).
 fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
-    framed(c, 0x20, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         c.f[12] = angle.0;
         call_regs(c, SIN_COS, &[sx(buf), sx(buf.wrapping_add(4))])?;
         Ok((rdf(c, buf), rdf(c, buf.wrapping_add(4))))

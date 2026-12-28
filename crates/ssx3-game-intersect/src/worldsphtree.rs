@@ -20,7 +20,7 @@
 //! normalised direction).
 //!
 //! Not reproduced on purpose: cycle charges, the saved registers and stack temporaries of the old
-//! bodies (the frames the callees see have the old size where a callee gets a buffer in it), the
+//! bodies (a callee that fills a buffer gets guest memory lent below `sp`, `scratch::lend`), the
 //! leftover values in `v0`/`v1`/`at`/`t*` and the float registers (`f0`..`f8`, `f20`, `f21`) and
 //! the VU0 registers (ACC, Q, `vf3`..`vf6`), the stale `a1`..`a3`/`t1`..`t3` the callees do not
 //! read, the `v0` of the void methods and the event check at the loops' back-edges.
@@ -35,6 +35,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::read_hash;
 use ssx3_game_base::obj_node::read_box;
 use ssx3_game_base::race::{OverlapKind, OverlapList, overlaps};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -117,9 +118,10 @@ const OWNER_CACHE: u32 = 0xa4;
 const Q_MAX: u32 = 0x20;
 const Q_MIN: u32 = 0x30;
 
-/// The frame of `OverlapList_CollideVolume` (0xe0 bytes): the uv pair (`+0x00`), point (`+0x10`),
-/// normal (`+0x20`), node (`+0x30`) and time (`+0x34`) the object hit test fills.
-const FRAME_SIZE: u32 = 0xe0;
+/// The guest memory `OverlapList_CollideVolume` lends its callees: the uv pair (`+0x00`), point
+/// (`+0x10`), normal (`+0x20`), node (`+0x30`) and time (`+0x34`) the node lookup and the object
+/// hit test fill.
+const BUF_LENT: u32 = 0x40;
 const BUF_UV: u32 = 0x00;
 const BUF_POINT: u32 = 0x10;
 const BUF_NORMAL: u32 = 0x20;
@@ -222,17 +224,6 @@ fn gcall_t(c: &mut Cpu, f: u32, a: [u64; 4], t: [u64; 4]) -> R<u64> {
         c.g[reg][0] = v;
     }
     gcall64(c, f, a)
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the callees see
-/// the same stack pointer and the scratch words have the old addresses); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// A virtual call through the slot `{i16 delta; fn}` at `slot` in `obj`'s vtable: `fn(obj +
@@ -398,7 +389,7 @@ fn coll_sphere_tree_transform(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
 // --- CollSphereTree_CollideTriangle and CollideTriangle2Sided. ----------------------------------
 
 /// `CollSphereTree_CollideTriangle[2Sided](this, a1, a2, a3, t0, t1, out_dir, out_len)`: the
-/// tree's triangle test (`callee`) on the volume's tree with a frame buffer for the normal (and
+/// tree's triangle test (`callee`) on the volume's tree with a lent buffer for the normal (and
 /// `t1` as its last argument); no hit answers its `v0` (0). A hit's normal is normalised: the
 /// length stored to `out_len`, the normal (read again after that store) times the reciprocal to
 /// `out_dir`; answers the test's `v0`, whole.
@@ -410,7 +401,7 @@ fn coll_sphere_tree_collide_triangle(
     t: [u64; 4],
 ) -> R<u64> {
     let tree = sx(rd32(c, this.wrapping_add(ST_TREE)));
-    framed(c, 0x60, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         let v = gcall_t(
             c,
             callee,
@@ -477,7 +468,7 @@ pub(crate) fn node_object_box(c: &mut Cpu, node: u32) -> R<Option<u32>> {
 
 // --- OverlapList_CollideVolume. -----------------------------------------------------------------
 
-/// The hit record of an object hit at `rec`, from the hit test's frame buffer `buf`: the
+/// The hit record of an object hit at `rec`, from the hit test's lent buffer `buf`: the
 /// constant words, the point, normal, the two boxes (both copies of the global record quadword,
 /// the second read after the first store), the time, the object's id and the uv. The loads and
 /// stores go in the old body's order: the time and uv are read after the stores before them.
@@ -526,7 +517,7 @@ fn node_object_meets_query(c: &mut Cpu, node: u32, q: u32) -> R<bool> {
 
 /// `int OverlapList_CollideVolume(this, q, hits, max, mode)`: first the list's objects (flags
 /// `0x41` set, bounds meeting the query strictly): the node cache lookup and the object hit test
-/// (the frame buffer for its outputs), a hit written as a record at `hits[n]`; then the list's
+/// (a lent buffer for its outputs), a hit written as a record at `hits[n]`; then the list's
 /// nodes that take part (word `+0x88` nonzero; the node's own box or its object's, as above):
 /// the instance walk fills `hits[n..]` up to `max - n` records and adds its count to `n`.
 /// Answers `n`.
@@ -543,7 +534,7 @@ fn overlap_list_collide_volume(
     let patches = overlaps(c, this, OverlapKind::Patches, NAME)?;
     let instances = overlaps(c, this, OverlapKind::Instances, NAME)?;
     let nash = c.read_object::<OverlapList, _>(this, |l| l.nash);
-    framed(c, FRAME_SIZE, |c, buf| {
+    lend(c, BUF_LENT, |c, buf| {
         let mut n = 0u32;
         let mut rec = hits;
         for obj in patches {
@@ -983,6 +974,13 @@ mod tests {
     // reads (the first `a` of `a0`..`a3`, the first `t` of `t0`..`t3`, whole 64 bits; the others
     // are not recorded: a stale register the callee never reads may differ), `f12` when it is
     // read. The two sides must write the same record. Answers the call index.
+    /// A register value, or one token for a pointer into the frames below the fixture's `sp`
+    /// (the two sides lay them out differently), as [`fakes::boundary`] counts them.
+    fn token(v: u64) -> u64 {
+        let top = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(top - 0x4000..top))
+    }
+
     fn journal(c: &mut Cpu, id: u64, a: usize, t: usize, f12: bool) -> u32 {
         let n = tick(c);
         let at = JOURNAL + 0x80 * (n % 256);
@@ -993,7 +991,7 @@ mod tests {
             } else {
                 (T0 + i - 4, i - 4 < t)
             };
-            let v = if read { c.g[reg][0] } else { 0 };
+            let v = if read { token(c.g[reg][0]) } else { 0 };
             c.bus.write64(at + 8 + 8 * i as u32, v);
         }
         let f = if f12 { c.f[12] as u64 } else { 0 };
@@ -1394,18 +1392,15 @@ mod tests {
     // --- CollSphereTree_CollideTriangle and CollideTriangle2Sided. -------------------------------
 
     // The fixture: the tree word, the extra registers whole (`t0`, `t1` to the callee's `t2`),
-    // the outputs (the direction at `t2`, the length at `t3`: the length overlapping the direction
-    // or the callee's buffer in the frame).
+    // the outputs (the direction at `t2`, the length at `t3`: the length overlapping the direction).
     fn tri_fixture(c: &mut Cpu, r: &mut Rng) {
         build_scripts(c, r);
         let tree = passed_tree(r);
         put_volume(c, r, tree, 0);
         fill(c, r, OUT - 0x40, 0x40);
-        let sp = c.g[SP][0] as u32;
         let k = 4 * (r.next_u32() % 4);
         let out_len = match r.next_u32() % 6 {
-            0 => sp - 0x60 + k,
-            1 => OUT + k,
+            0 | 1 => OUT + k,
             _ => OUT + 0x40,
         };
         let out_dir = if r.next_u32() % 6 == 0 {
@@ -1428,12 +1423,11 @@ mod tests {
 
     // Branches: the triangle test answering 0 (nothing more: 0), or any other 64-bit value (a
     // high word only included: the zero test is on all of `v0`) and then the normal from the
-    // frame buffer normalised (a zero normal included: the VU divide of one by zero); the tree
+    // lent buffer normalised (a zero normal included: the VU divide of one by zero); the tree
     // word an address, an opaque pointer, a word with the top bit or minus one (passed on
     // sign-extended); the extra registers passed on whole (`t0`, `t1` to the callee's `t2`);
     // the length output overlapping the output direction (`+4`..`+12`: the quadword store
-    // comes after the length store) or the frame buffer (the normal is read again after the
-    // length is stored); the direction output unaligned (low four bits ignored); upper halves of
+    // comes after the length store); the direction output unaligned (low four bits ignored); upper halves of
     // `a0` and the outputs random.
     #[test]
     fn coll_sphere_tree_collide_triangle_boundary() {

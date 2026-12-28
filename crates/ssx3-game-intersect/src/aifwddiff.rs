@@ -23,9 +23,9 @@
 //! Calls the old bodies make through the call table stay calls by address (`gcall`, or the whole
 //! registers with `gcall_wide`): `SphereTree_GetRadius`, `SphereTree_CollideTriangle`,
 //! `SpatialKey_FromAABB` (from `Update`, twice, the old key then the new one), `SpatialHash_Remove`,
-//! `SpatialHash_Insert`, `__builtin_delete`; the arguments past a3 are put in t0..t2 first. The buffers the old bodies built in their frames (the negated direction, the
-//! two keys of `Update`) are a scratch frame of the old size below `sp`, as the callees get
-//! pointers into it.
+//! `SpatialHash_Insert`, `__builtin_delete`; the arguments past a3 are put in t0..t2 first. The
+//! buffers the old bodies built in their frames (the negated direction, the two keys of `Update`)
+//! are lent guest memory (`scratch::lend`), as the callees get pointers into them.
 //!
 //! The 64-bit audit (the old bodies compare and forward whole registers): `Touch` compares
 //! the node register whole against the (sign-extended) list words, so a node with a stray upper
@@ -74,6 +74,7 @@ use ssx3_game_base::obj_node::read_box;
 use ssx3_game_base::race::{
     read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -117,8 +118,6 @@ const MATRIX_TAIL_CHUNKS: u32 = 4;
 
 /// A sphere tree: the centre (a quadword), and the radius is read by `SphereTree_GetRadius`.
 const TREE_CENTRE: u32 = 0x80;
-/// The size of the scratch frame of `SphereTree_CollideTriangle2Sided` and `SpatialHash_Update`.
-const FRAME_SIZE: u32 = 0xb0;
 
 /// A cell key `{level, x, y, z}` (`KEY_BYTES` bytes), and a box in the tests' fixtures: the
 /// minimum and the maximum quadwords (the game's boxes are `tBoundBox`es, read with `read_box`).
@@ -215,17 +214,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     let acc = p[0] + p[1];
     let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
     VuF32::madd(acc, VuF32::ONE, p[3])
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the buffers the
-/// register-level callees fill and read); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// `gcall` with whole 64-bit argument registers (the old bodies hand their arguments on as they
@@ -418,10 +406,10 @@ fn collide_triangle(c: &mut Cpu, a: [u64; 4], t: [u64; 3]) -> R<u64> {
 
 /// `SphereTree_CollideTriangle2Sided(tree, point, a2, a3, dir, t1, t2)`: 0 when the plane of the
 /// direction is farther from the tree's centre than the radius, else the one-sided test with the
-/// direction turned to face the centre (negated into a frame buffer when the centre is behind).
+/// direction turned to face the centre (negated into a lent buffer when the centre is behind).
 ///
 /// The arguments are whole registers: they are handed on to the callees as they came (the
-/// negated direction is the frame buffer instead), and the answer is the callee's whole `v0`
+/// negated direction is the lent buffer instead), and the answer is the callee's whole `v0`
 /// (0 when nothing is called); the addresses use the low words.
 fn sphere_tree_collide_triangle2_sided(c: &mut Cpu, args: [u64; 7]) -> R<u64> {
     let [tree, point, a2, a3, dir, t1, t2] = args;
@@ -436,7 +424,8 @@ fn sphere_tree_collide_triangle2_sided(c: &mut Cpu, args: [u64; 7]) -> R<u64> {
         return Ok(0);
     }
     if dot.lt(FpuF32::ZERO) {
-        framed(c, FRAME_SIZE, |c, buf| {
+        // The negated direction is lent to the one-sided test.
+        lend(c, 0x10, |c, buf| {
             let dir_q = rdq(c, dir as u32);
             wrq(c, buf, vscale(dir_q, MINUS_ONE));
             collide_triangle(c, [tree, point, a2, a3], [sx(buf), t1, t2])
@@ -752,7 +741,8 @@ pub(crate) fn root_holds(root: &NashRoot, key: Key) -> bool {
 /// the object moves within the root's table when the root holds the new cell, else it is removed
 /// and inserted again.
 ///
-/// The keys come from `SpatialKey_FromAABB` called by address (old box first, into the frame);
+/// The keys come from `SpatialKey_FromAABB` called by address (old box first, into lent memory:
+/// the removal, the insertion and the move take their addresses);
 /// `ty`, `node` and the boxes are the whole registers, handed on as they came.
 fn spatial_hash_update(
     c: &mut Cpu,
@@ -762,7 +752,7 @@ fn spatial_hash_update(
     new_box: u64,
     old_box: u64,
 ) -> R<()> {
-    framed(c, FRAME_SIZE, |c, buf| {
+    lend(c, 2 * KEY_BYTES, |c, buf| {
         let (old_at, new_at) = (buf, buf.wrapping_add(0x10));
         gcall_wide(c, SPATIAL_KEY_FROM_AABB, [sx(old_at), old_box, 0, 0])?;
         gcall_wide(c, SPATIAL_KEY_FROM_AABB, [sx(new_at), new_box, 0, 0])?;

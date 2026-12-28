@@ -47,6 +47,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{
     FwdDiff, FwdInfo, IntHint, read_fwd_diff, read_hint, with_fwd_diff, with_hint,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -131,14 +132,6 @@ const CELL_LO: u32 = 0x20;
 const CELL_HI: u32 = 0x30;
 const CELL_SIZE: u32 = 0x40;
 
-/// The frame of `AIFwdDiffCache_CollideEntry` and where it keeps the `(u, v)` pair the volume's UV
-/// refine reads and writes (cached cell: first/second triangle; scan: first/second triangle).
-const ENTRY_FRAME: u32 = 0x160;
-const UV_CACHED_0: u32 = 0x10;
-const UV_CACHED_1: u32 = 0x18;
-const UV_SCAN_0: u32 = 0x20;
-const UV_SCAN_1: u32 = 0x28;
-
 /// The `.sdata` floats the old bodies read (`gp + offset`): the "not computed" marker (1e10), the
 /// degenerate normal marker (1e11), the facing limit (0.8), 10.0 (a normal is degenerate when
 /// `1 / |n|` is above it) and 0.5.
@@ -194,17 +187,6 @@ fn gcall64(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
     }
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the callees see
-/// the same stack pointer and the scratch pairs have the old addresses); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- SphereTree_ResetTransform. ----------------------------------------------------------------------
@@ -543,19 +525,22 @@ impl Collide {
         Ok(())
     }
 
-    /// A hit at cell `(u, v)`: its UV pair at `uv` in the frame (kind-2 volumes refine it there),
-    /// then copied to the caller's answer.
-    fn deliver(&self, c: &mut Cpu, u: u32, v: u32, uv: u32) -> R<()> {
+    /// A hit at cell `(u, v)`: its UV pair (kind-2 volumes refine it, in guest memory lent for
+    /// the refine to read and write), then copied to the caller's answer.
+    fn deliver(&self, c: &mut Cpu, u: u32, v: u32) -> R<()> {
         let g = &self.grid;
         let s = FpuF32::from_i32(u as i32) * g.scale + g.half;
         let t = FpuF32::from_i32(v as i32) * g.scale + g.half;
-        wrf(c, uv, s);
-        wrf(c, uv.wrapping_add(4), t);
-        if rd32(c, self.vol(VOL_KIND)) == 2 {
-            self.refine(c, uv)?;
-        }
-        let s = rdf(c, uv);
-        let t = rdf(c, uv.wrapping_add(4));
+        let (s, t) = if rd32(c, self.vol(VOL_KIND)) == 2 {
+            lend(c, 0x10, |c, uv| -> R<(FpuF32, FpuF32)> {
+                wrf(c, uv, s);
+                wrf(c, uv.wrapping_add(4), t);
+                self.refine(c, uv)?;
+                Ok((rdf(c, uv), rdf(c, uv.wrapping_add(4))))
+            })?
+        } else {
+            (s, t)
+        };
         wrf(c, self.a.uv_out, s);
         wrf(c, self.a.uv_out.wrapping_add(4), t);
         Ok(())
@@ -607,7 +592,7 @@ impl Collide {
 
     /// The hint's cell first, when the hint is for this object and kind: only the triangle the
     /// hint names is tried; a miss drops the hint. True on a hit (the hint is left as it is).
-    fn try_cached(&self, c: &mut Cpu, buf: u32) -> R<bool> {
+    fn try_cached(&self, c: &mut Cpu) -> R<bool> {
         if self.a.cache == 0 {
             return Ok(false);
         }
@@ -630,10 +615,10 @@ impl Collide {
         };
         let [p00, p10, p01, p11] = quad;
         self.bounds(c, cell, quad);
-        let (second, tri, uv) = if read_hint(c, h, |hint| hint.first_tri) != 0 {
-            (false, [p11, p10, p01], buf.wrapping_add(UV_CACHED_0))
+        let (second, tri) = if read_hint(c, h, |hint| hint.first_tri) != 0 {
+            (false, [p11, p10, p01])
         } else {
-            (true, [p01, p10, p00], buf.wrapping_add(UV_CACHED_1))
+            (true, [p01, p10, p00])
         };
         if !self.triangle(c, cell, second, tri)? {
             self.forget(c);
@@ -641,7 +626,7 @@ impl Collide {
         }
         // The cell index is read from the hint again after the test (the old body does).
         let (u, v) = read_hint(c, h, |hint| (hint.u as u32, hint.v as u32));
-        self.deliver(c, u, v, uv)?;
+        self.deliver(c, u, v)?;
         Ok(true)
     }
 
@@ -660,7 +645,7 @@ impl Collide {
 
     /// One cell of the scan: its box (computed on first use), the overlap with the volume, then its
     /// two triangles. True on a hit (the UV delivered, the hint remembered).
-    fn scan_cell(&self, c: &mut Cpu, buf: u32, at: Cell) -> R<bool> {
+    fn scan_cell(&self, c: &mut Cpu, at: Cell) -> R<bool> {
         let Cell {
             u,
             v,
@@ -674,12 +659,12 @@ impl Collide {
         }
         let (u, v) = (u as u32, v as u32);
         if self.triangle(c, cell, false, [p11, p10, p01])? {
-            self.deliver(c, u, v, buf.wrapping_add(UV_SCAN_0))?;
+            self.deliver(c, u, v)?;
             self.remember(c, u, v, true);
             return Ok(true);
         }
         if self.triangle(c, cell, true, [p01, p10, p00])? {
-            self.deliver(c, u, v, buf.wrapping_add(UV_SCAN_1))?;
+            self.deliver(c, u, v)?;
             self.remember(c, u, v, false);
             return Ok(true);
         }
@@ -687,9 +672,9 @@ impl Collide {
     }
 
     /// Every cell in turn, row by row.
-    fn scan(&self, c: &mut Cpu, buf: u32) -> R<bool> {
+    fn scan(&self, c: &mut Cpu) -> R<bool> {
         for cell in self.grid.cells() {
-            if self.scan_cell(c, buf, cell)? {
+            if self.scan_cell(c, cell)? {
                 return Ok(true);
             }
         }
@@ -709,12 +694,10 @@ fn ai_fwd_diff_cache_collide_entry(c: &mut Cpu, a: EntryArgs) -> R<u32> {
         grid: Grid::of(kind),
         a,
     };
-    framed(c, ENTRY_FRAME, |c, buf| {
-        if q.try_cached(c, buf)? {
-            return Ok(1);
-        }
-        Ok(q.scan(c, buf)? as u32)
-    })
+    if q.try_cached(c)? {
+        return Ok(1);
+    }
+    Ok(q.scan(c)? as u32)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------------
@@ -932,6 +915,12 @@ mod tests {
     // reads (the first `a` of `a0`..`a3`, the first `t` of `t0`..`t3`, whole 64 bits; the others
     // are not recorded: a stale register the callee never reads may differ), `f12` when it is
     // read. The two sides must write the same record. Further words (`+0x50..`) are the fake's own.
+    /// A register value, or one token for a pointer into the frames below the fixture's `sp`
+    /// (the two sides lay them out differently), as [`fakes::boundary`] counts them.
+    fn token(v: u64) -> u64 {
+        crate::difftest::vectors::value_or_stack(v, &(STACK_TOP - 0x4000..STACK_TOP))
+    }
+
     fn journal(c: &mut Cpu, id: u64, a: usize, t: usize, f12: bool) -> u32 {
         let n = c.bus.read32(CNT);
         c.bus.write32(CNT, n.wrapping_add(1));
@@ -943,7 +932,7 @@ mod tests {
             } else {
                 (T0 + i - 4, i - 4 < t)
             };
-            let v = if read { c.g[reg][0] } else { 0 };
+            let v = if read { token(c.g[reg][0]) } else { 0 };
             c.bus.write64(at + 8 + 8 * i as u32, v);
         }
         let f = if f12 { c.f[12] as u64 } else { 0 };
@@ -973,15 +962,15 @@ mod tests {
         answer(c, v)
     }
 
-    // The volume's UV refine (reads `a0`..`a3` and `t0`..`t2`): the pair it got (the frame
-    // pointers relative to the stack top, the floats the body stored) go to the journal; it may
+    // The volume's UV refine (reads `a0`..`a3` and `t0`..`t2`): the pair it got (whether the
+    // second pointer is the first plus 4, the floats the body stored) go to the journal; it may
     // rewrite the pair (the body must reload it).
     fn body_uv(c: &mut Cpu) {
         let at = journal(c, 2, 4, 3, false);
         let (a2, a3) = (c.g[A2][0] as u32, c.g[A3][0] as u32);
         let (s, t) = (c.bus.read32(a2), c.bus.read32(a3));
-        c.bus.write64(at + 0x50, a2.wrapping_sub(STACK_TOP) as u64);
-        c.bus.write64(at + 0x58, a3.wrapping_sub(STACK_TOP) as u64);
+        c.bus.write64(at + 0x50, token(a2 as u64));
+        c.bus.write64(at + 0x58, a3.wrapping_sub(a2) as u64);
         c.bus.write64(at + 0x60, (s as u64) | ((t as u64) << 32));
         let n = next(c, CNT_UV);
         let mode = c.bus.read32(UV_MUT + 16 * n);
