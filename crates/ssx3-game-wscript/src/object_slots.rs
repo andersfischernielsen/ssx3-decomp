@@ -3,10 +3,12 @@
 //! object) and `World_GetSectionScriptFunc` (the script function a handle names in the world's
 //! section caches).
 //!
-//! The world, its script table, the cache records, the entries, the objects' scripts and the
-//! slot rows stay in guest RAM where the register-level code still reads them, through named
-//! offsets. The reads happen in the old bodies' order (the handle cell is read before the world,
-//! and nothing is read after the call).
+//! The script cache header and its entries are typed state
+//! (`ssx3_game_base::wscript_state::{WScriptCache, WScriptCacheEntry}`, issue #407): the slot
+//! lookup reads the entry's script data with one `read_cache_entry`. The objects' scripts, the
+//! script images and their slot rows stay in guest RAM, through named offsets. The reads happen
+//! in the old bodies' order (the handle cell is read before the world, and nothing is read after
+//! the call).
 //!
 //! Widths: every argument of both functions is consumed as a 32-bit word. Read from the twins:
 //! `a0` and `a1` of the slot lookup only as the base of a `lw` address, `a2` only as
@@ -32,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::world_script_cache;
+use ssx3_game_base::wscript_state::{read_cache, read_cache_entry};
 
 type R<T> = Result<T, Unwound>;
 
@@ -42,8 +45,6 @@ const GET_TABLE_ENTRY: u32 = 0x003a_dc50;
 
 /// The object's script.
 const OBJ_SCRIPT: u32 = 0x88;
-/// The cache entry's slot table.
-const ENTRY_TABLE: u32 = 0x8;
 /// The script's id (`-1`: none; the slot row is `id >> 8`).
 const SCRIPT_ID: u32 = 0x8;
 /// The slot table's rows.
@@ -83,7 +84,7 @@ pub fn wscript_cache_get_object_slot(c: &mut Cpu, entry: u32, obj: u32, class: u
     if script == 0 {
         return NO_SLOT;
     }
-    let table = rd32(c, entry.wrapping_add(ENTRY_TABLE));
+    let table = read_cache_entry(c, entry, |e| e.script_header);
     if table == 0 {
         return NO_SLOT;
     }
@@ -102,7 +103,7 @@ pub fn wscript_cache_get_object_slot(c: &mut Cpu, entry: u32, obj: u32, class: u
 pub fn world_get_section_script_func(c: &mut Cpu, world: u32, handle: u32) -> R<u64> {
     let cell = rd32(c, handle);
     let scripts = world_script_cache(c, world);
-    let cache = ssx3_game_world::wscriptcache::read_cache(c, scripts).entry_addr(cell & 0xff);
+    let cache = read_cache(c, scripts).entry_addr(cell & 0xff);
     gcall64(c, GET_TABLE_ENTRY, [cache, cell >> 8])
 }
 
@@ -141,9 +142,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill, hold_live};
+    use crate::difftest::{DATA, Rng, fill, hold_live, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptCacheEntry;
+
+    /// The cache entry's script data (`WScriptCacheEntry::script_header`): the slot table.
+    const ENTRY_TABLE: u32 = 0x8;
 
     /// The world's section script-cache table.
     const WORLD_SCRIPTS: u32 = 0x4;
@@ -358,6 +363,10 @@ mod tests {
         c.g[A0][0] = reg(r, entry);
         c.g[A1][0] = reg(r, obj);
         c.g[A2][0] = reg(r, class);
+        // A live entry, except where it wraps the address space (7) or is the script too (10).
+        if kind != 7 && kind != 10 {
+            maybe_stale::<WScriptCacheEntry>(c, r, entry);
+        }
     }
 
     /// No script, no table, id `-1`, the largest row, wrapped fields, aliased fields, and real
@@ -504,6 +513,7 @@ mod tests {
             put32(c, HANDLE, handle);
             c.g[A0][0] = reg(&mut r, WORLD);
             c.g[A1][0] = reg(&mut r, HANDLE);
+            maybe_stale::<WScriptCacheEntry>(c, &mut r, entry);
         });
     }
 }
