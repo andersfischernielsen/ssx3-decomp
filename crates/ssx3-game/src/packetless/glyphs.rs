@@ -187,7 +187,7 @@ fn draw_glyphs_with(c: &mut Cpu, wide: bool, view_ret: u32) {
     let start = empty_packet(c, gm);
     record(start, Cmd::Vu(vec![Step::Gif(gif)]));
     add_record(c, gm, start, start, false);
-    ret(c, 80 + 60 * n);
+    ret(c);
 }
 
 /// `PS2GraphicsMan_DrawGlyphs` (slot 80, 0x378808): byte text.

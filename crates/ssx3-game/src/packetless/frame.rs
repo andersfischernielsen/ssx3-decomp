@@ -126,7 +126,7 @@ pub fn render_frame(c: &mut Cpu) {
     end_tag(c, vif, 0x3000_0000);
     guest_call(c, VRAM_NODES_FROM_SPR, &[tm + 0x1f60], 0x0036_3be0);
     guest_call(c, SPR_STREAM_SET_MODE, &[spr, mode], 0x0036_3bec);
-    ret(c, 3000);
+    ret(c);
 }
 
 /// [`render_frame`] while packetless and `SSX3_NATIVE_RENDER_FRAME` is not

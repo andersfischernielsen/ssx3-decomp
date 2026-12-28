@@ -414,5 +414,5 @@ pub fn render_depth_fog(c: &mut Cpu) {
             windows,
         },
     });
-    ret(c, if windows == 0 { 40 } else { 3000 });
+    ret(c);
 }

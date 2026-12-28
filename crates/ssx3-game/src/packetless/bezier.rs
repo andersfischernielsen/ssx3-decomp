@@ -281,7 +281,7 @@ pub fn end_pass(c: &mut Cpu) {
     c.bus.write16(st + 0x12, 0xffff);
     clear_type(c, gm);
     guest_call(c, RENDER_PATCH_FX, &[bm, cursor], 0x0038_c548);
-    ret(c, 2000);
+    ret(c);
 }
 
 /// A queued patch's cache slot, tessellated (and its slot packet built)
