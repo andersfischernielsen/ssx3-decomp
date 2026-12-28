@@ -14,10 +14,20 @@ that machinery (coroutines, `threads.rs`, `corosensei`, the `StackSwitcher`, tas
 ## Decisions (owner)
 
 - **Time model: new.** Native code charges no cycles. One call of the main frame function is one
-  VSync; game time is frames over the game rate. Code that is still register-level keeps the
-  cycle counter, advanced by a fixed budget per frame, for the remaining cycle-based consumers
-  (SPU2, timers). Built: `Cpu::clock` is the time; only the frame driver and
-  `ssx3_game_base::waits` move it, and nothing reads what register-level code charges.
+  VSync; game time is frames over the game rate. The machine's time stays a fine-grained
+  wall-clock unit (`tick::dt` is 1/60, a VSync 1.001/60, and the timers and the sound must keep
+  the wall clock at every game rate): `ssx3_ee_rt::Time`, one EE clock period (1/294,912,000 s),
+  with the console's schedules as named durations built from their frequencies
+  (`time::video::{VSYNC, SCANLINE, VBLANK}`, the timer clocks as bus clock / divider in
+  `hw.rs`, `snd_native::SOUND_TICK` as 512 frames at 48 kHz, the SIF DMA's start and per-byte
+  time in `sif.rs`); every one is the number the machine always used. Built: `Cpu::clock` is
+  the time (`Cpu::now`); only the frame driver and `ssx3_game_base::waits` (`pass(c, Time, at)`)
+  move it, typed event checks compare `now` with the next event (`Cpu::event_due`), and nothing
+  reads what register-level code charges: the stall watchdog counts early event checks, each
+  as the time to the next event. Charges count as time only without a clock: unit tests, and
+  `SSX3_CHARGES=1` in an `ee-reference` build (generated code waits by charging). `Cpu::cycles`
+  stays for the generated code (the oracle) and the test harness's cycle budget. The recompiled
+  IOP (`ssx3-iop`, not started in the default build) keeps its own cycle counter.
 - **The gate is re-baselined per step**, old copies kept in `target/gate/base/` (`ds1-*.bin`),
   said in the PR. Equivalence is judged by the nine events, the eight scenarios, the replay
   without a halt, and screenshots.
