@@ -5,14 +5,20 @@
 //!
 //! Persistent guest objects and tables keep their real addresses and layouts, reached through
 //! the named offsets below: the `cBoltOnFXInterface` object (`+0` active, `+4` rider, `+8` UI
-//! entry, `+0xc` fx system, fifteen `0xc`-byte emitter entries from `+0x10`), the lens-FX vtable
-//! word at `+0x649c` (`0x0048_7f00`) and its view packet/readback block at `+0x64a0..+0x6510`,
+//! entry, `+0xc` fx system, fifteen `0xc`-byte emitter entries from `+0x10`), the lens-FX view
+//! packet/readback block at `+0x64a0..+0x6510`,
 //! the world-painter view table (`0x004f_a370`, `0xf0` bytes per view, nine query pointers, the
 //! tunnel word at `+0x24`, the two colour vectors at `+0x28`/`+0x38`), the frame initialised flag
 //! at `gp+0xa64`, the renderer behind `gp+0x2a90` (`+0x59c8` target index, `+0x59cc` 0xa4-byte
 //! targets, `+0x5a80` Z-buffer base), the GS/VIF1 hardware registers (`0x1000_9000`/`0x1000_a000`
 //! CHCR, `0x1000_9010` MADR, `0x1000_9020` QWC, `0x1000_3c00` VIF1 status, `0x1200_1000` GS CSR
 //! and `0x1200_1040` BUSDIR).
+//!
+//! Typed state: the lens-FX vptr at `+0x649c` (`0x0048_7f00`) goes through
+//! `ssx3_game_base::lens::set_lens_vptr`; `RefreshEmitters` reads the profile's "Profile Bolts
+//! Map" (`mpBoltsMap`, profile `+0x288`) through `ssx3_game_base::profile_bolts::bolt_slot_at`;
+//! `CreateViewQueries` adopts the eight view irradiance sets (`view+0x50`). The loops have no
+//! event back-edges (native code charges no cycles).
 //!
 //! Calls into code that is still register-level (same-unit callees included) stay `call_full`
 //! calls by address with whole 64-bit argument lanes, so the call logs match the generated
@@ -32,6 +38,9 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lens::set_lens_vptr;
+use ssx3_game_base::lighting::adopt_view_irradiance;
+use ssx3_game_base::profile_bolts::bolt_slot_at;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::world::world_painter_man;
 
@@ -75,7 +84,11 @@ const FX_SYS: u32 = 0x0c;
 const FX_ENTRY_BASE: u32 = 0x10;
 const FX_ENTRY_STRIDE: u32 = 0x0c;
 const FX_ENTRY_COUNT: usize = 15;
+/// `cBECharProfileDB::mpBoltsMap` in the profile record `BE_GetBoltTable` answers.
+const PROFILE_BOLTS_MAP: u32 = 0x288;
 
+/// The lens vptr word (`ssx3_game_base::lens`), read by the fixture's base destructor.
+#[cfg(test)]
 const LENS_FX_VTABLE_OFF: u32 = 0x649c;
 const LENS_FX_VTABLE: u32 = 0x0048_7f00;
 const LENS_FX_SIZE: u32 = 0x6820;
@@ -118,9 +131,6 @@ const GS_CSR_MODE_VALUE: u64 = 0x4000;
 
 /// Old loop heads (event-delivery points).
 const HEAD_RECORD_IDS: u32 = 0x002e_ce80;
-const HEAD_RECORD_LOOP: u32 = 0x002e_ce00;
-const HEAD_DESTROY_LOOP: u32 = 0x002e_cf10;
-const HEAD_VIEW_LOOP: u32 = 0x002e_d0b0;
 const HEAD_VIF1_AFTER_FLUSH: u32 = 0x002e_c618;
 const HEAD_GIF_IDLE: u32 = 0x002e_c650;
 const HEAD_VIF1_STAT: u32 = 0x002e_c678;
@@ -237,11 +247,11 @@ pub fn c_bolt_on_fx_interface_refresh_emitters(c: &mut Cpu, self_full: u64) -> R
             let next_index = index.wrapping_add(1);
             let next_ptr = rec_ptr.wrapping_add(0x38);
             if kind_full != u64::MAX {
-                let lookup = c.lw(tbl_word.wrapping_add(0x288)) as u32;
+                // The profile's `mpBoltsMap` ("Profile Bolts Map") and the record's bolt id.
+                let lookup = c.lw(tbl_word.wrapping_add(PROFILE_BOLTS_MAP)) as u32;
                 let slot = c.lh(rec_ptr.wrapping_add(0x04));
-                let slot_word = slot as u32;
-                let entry_addr = lookup.wrapping_add(slot_word.wrapping_shl(1));
-                let s_full = c.lh(entry_addr);
+                let entry_addr = lookup.wrapping_add((slot as u32).wrapping_shl(1));
+                let s_full = bolt_slot_at(c, entry_addr) as i64 as u64;
                 let q_ptr = if (s_full as i64) < 0 {
                     0u32
                 } else {
@@ -287,18 +297,12 @@ pub fn c_bolt_on_fx_interface_refresh_emitters(c: &mut Cpu, self_full: u64) -> R
                             }
                         }
                         j_ptr = j_ptr.wrapping_add(1);
-                        if (sx(j_ptr) as i64) < (sx(end_ptr) as i64) && event_due(c) {
-                            deliver_event_here(c, HEAD_RECORD_IDS);
-                        }
                     }
                 }
             }
             index = next_index;
             rec_ptr = next_ptr;
             if (sx(index) as i64) < (count_signed as i64) {
-                if event_due(c) {
-                    deliver_event_here(c, HEAD_RECORD_LOOP);
-                }
                 continue;
             }
             break;
@@ -314,9 +318,6 @@ pub fn c_bolt_on_fx_interface_refresh_emitters(c: &mut Cpu, self_full: u64) -> R
             c.sw(entry, u64::MAX);
         }
         entry = entry.wrapping_add(FX_ENTRY_STRIDE);
-        if i + 1 < FX_ENTRY_COUNT && event_due(c) {
-            deliver_event_here(c, HEAD_DESTROY_LOOP);
-        }
     }
     c.sw(this.wrapping_add(FX_ACTIVE), 0);
     Ok(())
@@ -347,13 +348,11 @@ pub fn lens_fx_create(c: &mut Cpu) -> R<u64> {
 // --- LensFX_ctor (0x002ec418). -----------------------------------------------------------------
 
 /// `LensFX* LensFX_ctor(LensFX* self)` (0x2ec418): run the base constructor, then store the
-/// `0x00487f00` vtable at `self+0x649c`; returns the whole incoming `self`.
+/// `0x00487f00` vtable at `self+0x649c` (the typed lens vptr, `ssx3_game_base::lens`); returns
+/// the whole incoming `self`.
 pub fn lens_fx_ctor(c: &mut Cpu, self_full: u64) -> R<u64> {
     call_full(c, LENS_FX_BASE_CTOR, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(
-        (self_full as u32).wrapping_add(LENS_FX_VTABLE_OFF),
-        LENS_FX_VTABLE as u64,
-    );
+    set_lens_vptr(c, self_full as u32, LENS_FX_VTABLE);
     Ok(self_full)
 }
 
@@ -370,8 +369,12 @@ pub fn bolt_on_fx_interface_init_handle(c: &mut Cpu, handle_full: u64) -> u64 {
 
 /// `int WorldPainter_CreateViewQueries(void)` (0x2ed048): for each of the eight lens views,
 /// create the nine world-painter queries in order, clear `view+0x24` and fill the two colour
-/// vectors at `view+0x28`/`+0x38` with `1.0f`; set `gp+0xa64` and return 1.
+/// vectors at `view+0x28`/`+0x38` with `1.0f`; set `gp+0xa64` and return 1. The creator of the
+/// view records: it adopts the eight view irradiance sets (`view+0x50`, statics) first
+/// ([`adopt_view_irradiance`]; the old body does not touch them, so nothing else changes).
 pub fn world_painter_create_view_queries(c: &mut Cpu) -> R<u64> {
+    // The views' irradiance sets (`view+0x50`, static) are typed from here on.
+    adopt_view_irradiance(c);
     let gp = c.g[GP][0] as u32;
     let world = c.lw(gp.wrapping_sub(GP_WORLD));
     let world2 = c.lw((world as u32).wrapping_add(0x84));
@@ -389,9 +392,6 @@ pub fn world_painter_create_view_queries(c: &mut Cpu) -> R<u64> {
         for off in [0x28u32, 0x2c, 0x30, 0x34, 0x38, 0x3c, 0x40, 0x44] {
             c.sw(row.wrapping_add(off), VIEW_ONE_F32 as u64);
         }
-        if i + 1 < VIEW_COUNT && event_due(c) {
-            deliver_event_here(c, HEAD_VIEW_LOOP);
-        }
     }
     c.sw((c.g[GP][0] as u32).wrapping_add(GP_VIEW_READY), 1);
     Ok(1)
@@ -400,13 +400,10 @@ pub fn world_painter_create_view_queries(c: &mut Cpu) -> R<u64> {
 // --- LensFX_dtor (0x002ec450). -----------------------------------------------------------------
 
 /// `void LensFX_dtor(LensFX* self, int flags)` (0x2ec450): store the `0x00487f00` vtable at
-/// `self+0x649c`, then call the base destructor with the whole incoming `self` and `flags`;
-/// leaves the base destructor's whole `v0`.
+/// `self+0x649c` (the typed lens vptr, `ssx3_game_base::lens`), then call the base destructor
+/// with the whole incoming `self` and `flags`; leaves the base destructor's whole `v0`.
 pub fn lens_fx_dtor(c: &mut Cpu, self_full: u64, flags_full: u64) -> R<u64> {
-    c.sw(
-        (self_full as u32).wrapping_add(LENS_FX_VTABLE_OFF),
-        LENS_FX_VTABLE as u64,
-    );
+    set_lens_vptr(c, self_full as u32, LENS_FX_VTABLE);
     call_full(
         c,
         LENS_FX_BASE_DTOR,
@@ -782,6 +779,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `lensfx_3`).
@@ -806,6 +804,8 @@ mod tests {
     const CHAR_PTR: u32 = F + 0x20500;
     const TBL: u32 = F + 0x21000;
     const LOOKUP: u32 = F + 0x21200;
+    /// The fixture's bolts map block (24 slots and a tail; ends before `TBL + 0x288`).
+    const LOOKUP_BYTES: u32 = 0x40;
     const RECS: u32 = F + 0x22000;
     const FX_OBJ: u32 = F + 0x23000;
 
@@ -1274,7 +1274,8 @@ mod tests {
     // below/at/above 50 (two FindOrCreate calls at/above 50, one below); slot lookup signed
     // halfword negative (q=0) and non-negative; UI id below 10 with flag bit 0x10 set/clear and
     // id at/above 10; per-record id bytes -1 skipped and non--1 processed; destroy loop skips
-    // id -1, skips used entries, and destroys unmarked positive ids; self+0 cleared.
+    // id -1, skips used entries, and destroys unmarked positive ids; self+0 cleared. Seeds 96 and
+    // up read the slots from a live typed "Profile Bolts Map".
 
     pair_void!(
         old_refresh_emitters,
@@ -1435,6 +1436,16 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                // Half of the seeds adopt the "Profile Bolts Map" (a fixture-sized block), after
+                // every raw write, then leave other halfwords in its block: the typed side must
+                // read the typed slots.
+                if seed >= 96 {
+                    c.note_block(LOOKUP, LOOKUP_BYTES);
+                    adopt_profile_bolts_map(c, LOOKUP);
+                    for i in 0..LOOKUP_BYTES / 2 {
+                        c.bus.write16(LOOKUP + 2 * i, 0x7fff);
+                    }
+                }
             },
         );
     }

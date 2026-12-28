@@ -40,7 +40,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::obj_node::{BLOCK_RAILS, node_instance};
 use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, tex_flip_of, transform_of};
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
@@ -109,7 +109,6 @@ const MODEL_EXTRA: u32 = 0x94;
 /// `0x4ff1a0`: the identity matrix handed to the draw when the object has its own matrix.
 const IDENTITY_MATRIX: u64 = 0x004f_f1a0;
 const FLOAT_ONE: u32 = 0x3f80_0000;
-const BLOCK_RAIL_LIST: u32 = 0x1c;
 const POSITION_CORNER: u32 = 0x30;
 
 const SLOT_V14_DELTA: u32 = 0x40;
@@ -269,7 +268,7 @@ pub fn mod_obj_set_rail_modifier(c: &mut Cpu, this_full: u64, item_full: u64) ->
         )?;
     }
     let block = block_of(c, self_lo);
-    let list = sx((block as u32).wrapping_add(BLOCK_RAIL_LIST));
+    let list = sx((block as u32).wrapping_add(BLOCK_RAILS));
     call_full(
         c,
         RAIL_MODIFIER_LIST_PUSH_FRONT,

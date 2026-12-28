@@ -3,6 +3,11 @@
 //! and head reset, the spray bone lookup and rider tuning, the flare constructor stub, the
 //! board-wake constructor and the lens-effect manager constructor.
 //!
+//! Typed state: the spray part's `_vb$6cRider` word (`+0`) goes through `vbase`; the lens
+//! manager's `LensViews` (`+0x6490..+0x64a0`: view count, busy word and the vtable word at
+//! `+0x649c`) is adopted by `LensFXBase_ctor`, which sets the vtable word through
+//! `ssx3_game_base::lens::set_lens_vptr`.
+//!
 //! Guest objects and tables stay in guest RAM at their real addresses and layouts, reached through
 //! the named offsets below. Calls into code that is still register-level stay whole-64-bit calls
 //! by address (`call_full` / `gcall`, same-unit calls included), so the call logs match the
@@ -28,11 +33,13 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, SPRAY_STRIDE, read_particle_emitter};
-use ssx3_game_base::lens::{LensViews, with_lens_views};
+use ssx3_game_base::lens::{LensViews, set_lens_vptr, with_lens_views};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_board_wake_fx, with_dynamic_spray_fx,
 };
+use ssx3_game_base::vbase::{set_vbase, vbase};
+use ssx3_game_base::wake::{adopt_wake_verts, with_wake_vertex};
 
 type R<T> = Result<T, Unwound>;
 
@@ -153,8 +160,8 @@ const SPRAY_BONE_NAMES: [u32; 30] = [
     0x0048_7af8,
 ];
 
-/// `cLensFxMan` fields, table constants and callback registration.
-const LENS_VTABLE_OFF: u32 = 0x649c;
+/// `cLensFxMan` table constants and callback registration (the vtable word at `+0x649c` is
+/// `LensViews::vptr`).
 const LENS_VTABLE: u32 = 0x0048_86b0;
 const GP_EFFECT_CONTEXT: u32 = 0x2a90;
 const CTX_VTABLE: u32 = 0x10d8;
@@ -201,7 +208,7 @@ pub fn c_transition_man_script_dtor(c: &mut Cpu, this_full: u64, flags_full: u64
 /// call `cBoardWakeFX_ResetHead(this + 0x60)`; when the count changed, rebuild the five columns'
 /// 32-entry tables and the five value words.
 pub fn cboardwakefx_reset(c: &mut Cpu, this: u32) -> R<()> {
-    let obj = c.bus.read32(this);
+    let obj = vbase(c, this);
     let view = read_rider(c, obj, |r| r.view_index) as u32;
     let old_count = read_board_wake_fx(c, this, |w| w.wake_line_segs) as u32;
     let (count, b8, factor) = if (view as i32) < 0 {
@@ -241,16 +248,17 @@ pub fn cboardwakefx_reset(c: &mut Cpu, this: u32) -> R<()> {
             let fi = FpuF32::from_i32(i as i32);
             let height = top - (fi * step.div(denom));
             let slot = i as usize;
+            // The column's row table word, read once: the vertex writes do not change the part.
+            let row = read_board_wake_fx(c, this, |w| w.wake_verts[slot]);
+            let (height, one) = (height.to_f32(), one.to_f32());
             let mut offset = 0u32;
             for _ in 0..BWFX_ROW_COUNT {
-                let at = offset.wrapping_add(read_board_wake_fx(c, this, |w| w.wake_verts[slot]));
-                c.bus.write32(at, 0);
-                let at = offset.wrapping_add(read_board_wake_fx(c, this, |w| w.wake_verts[slot]));
-                c.bus.write32(at.wrapping_add(4), height.0);
-                let at = offset.wrapping_add(read_board_wake_fx(c, this, |w| w.wake_verts[slot]));
-                c.bus.write32(at.wrapping_add(8), one.0);
-                let at = offset.wrapping_add(read_board_wake_fx(c, this, |w| w.wake_verts[slot]));
-                c.bus.write32(at.wrapping_add(0xc), 0);
+                with_wake_vertex(c, row.wrapping_add(offset), |v| {
+                    v.u = 0.0;
+                    v.v = height;
+                    v.one = one;
+                    v.w = 0;
+                });
                 offset = offset.wrapping_add(BWFX_ROW_STRIDE);
             }
             let count_v = read_board_wake_fx(c, this, |w| w.wake_line_segs) as u32;
@@ -271,7 +279,8 @@ pub fn cboardwakefx_reset(c: &mut Cpu, this: u32) -> R<()> {
 /// the `mBoneIndicies` array at `this->+0x7c`, and set the ready word at `this+0x80`; returns 1.
 pub fn cdynamic_spray_fx_find_bones(c: &mut Cpu, this: u32) -> R<u64> {
     for (i, &name) in SPRAY_BONE_NAMES.iter().enumerate() {
-        let rider = c.bus.read32(this);
+        // The part's `_vb$6cRider` word (`+0`), read again each round as the old body does.
+        let rider = vbase(c, this);
         let model = read_rider(c, rider, |r| r.anim_model);
         let bone = gcall(c, GET_BONE_SKEL_INDEX, [model, 0, name])?;
         let out = read_dynamic_spray_fx(c, this, |s| s.bone_indicies);
@@ -300,7 +309,7 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
     let this = this_full as u32;
     if from_derived != 0 {
         let rider = this.wrapping_add(BWFX_RIDER_OFFSET);
-        c.bus.write32(this, rider);
+        set_vbase(c, this, rider);
         let _ = gcall(c, RIDER_CTOR, [rider])?;
     }
 
@@ -311,13 +320,13 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
         c.g[SP][0] = sx(base);
     }
     let body = (|| -> R<()> {
-        let owner = c.bus.read32(this);
+        let owner = vbase(c, this);
         c.bus
             .write32(owner.wrapping_add(OWNER_HOOK_6E8), BOARD_WAKE_TABLE_A);
-        let owner = c.bus.read32(this);
+        let owner = vbase(c, this);
         c.bus
             .write32(owner.wrapping_add(OWNER_HOOK_6D0), BOARD_WAKE_STATIC_6D0);
-        let owner = c.bus.read32(this);
+        let owner = vbase(c, this);
         c.bus
             .write32(owner.wrapping_add(OWNER_HOOK_6C0), BOARD_WAKE_TABLE_B);
 
@@ -334,11 +343,11 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
                 src = src.wrapping_add(0x20);
                 dst = dst.wrapping_add(0x20);
             }
-            let owner_a = c.bus.read32(this);
+            let owner_a = vbase(c, this);
             let tail = c.bus.read64(src);
             c.bus.write64(dst, tail);
             c.bus.write32(owner_a.wrapping_add(OWNER_HOOK_6E8), base);
-            let rider = c.bus.read32(this);
+            let rider = vbase(c, this);
             let offset = this.wrapping_sub(rider.wrapping_sub(BWFX_RIDER_OFFSET));
             let patch1 =
                 (c.bus.read16(BOARD_WAKE_TABLE_A.wrapping_add(8)) as u32).wrapping_add(offset);
@@ -356,7 +365,7 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
                 src = src.wrapping_add(0x20);
                 dst = dst.wrapping_add(0x20);
             }
-            let owner_b = c.bus.read32(this);
+            let owner_b = vbase(c, this);
             let patch_base = c.bus.read16(BOARD_WAKE_TABLE_B.wrapping_add(8)) as u32;
             let e0 = c.bus.read64(src);
             let e1 = c.bus.read64(src.wrapping_add(8));
@@ -379,6 +388,8 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
         c.object::<WakeLines>(first);
         with_board_wake_fx(c, this, |w| w.wake_lines = first);
         let second = gcall(c, OPERATOR_NEW_NAMED, [BWFX_ROW_POOL_SIZE, BWFX_ROWS_NAME])?;
+        // The wake's vertices are typed state from their allocation on (nothing wrote them yet).
+        adopt_wake_verts(c, second);
         with_board_wake_fx(c, this, |w| w.wake_verts[0] = second);
         for i in 1..=4u32 {
             let rows = read_board_wake_fx(c, this, |w| w.wake_verts[0]);
@@ -448,7 +459,8 @@ fn notify_spray_element(c: &mut Cpu, this: u32, element: u32, params_off: u32) -
 /// parameter block (reloading its pointer before each store), then notify emitters 5 and 6
 /// through vtable slot 3 with their parameter slices and f12.
 pub fn spray_fx_configure_for_rider(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = c.bus.read32(this);
+    // The part's `_vb$6cRider` word (`+0`).
+    let rider = vbase(c, this);
     let view = read_rider(c, rider, |r| r.view_index) as u32;
     let is_player = (view as i32) >= 0;
     let flag = is_player as u32;
@@ -469,17 +481,17 @@ pub fn spray_fx_configure_for_rider(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- LensFXBase_ctor (0x2e2e18). ---------------------------------------------------------------
 
-/// `cLensFxMan* LensFXBase_ctor(cLensFxMan* this)` (0x2e2e18): install the vtable word at
-/// `+0x649c`, run `LensFX_FlareCtorStub` over 2 x 256 halo records from `+0x68`,
-/// `LensFX_InitFlareSet` over the two sun-halo sets from `+0x6070`, set `mbLocked`, clear the
-/// wake pair at `+0x60`/`+0x64`, register the draw callback through the graphics manager's
-/// vtable slot 117 and set `gp+0xa28`; returns the whole incoming `this`.
+/// `cLensFxMan* LensFXBase_ctor(cLensFxMan* this)` (0x2e2e18): adopt the manager's `LensViews`
+/// (`+0x6490..+0x64a0`), install the vtable word at `+0x649c` (typed), run
+/// `LensFX_FlareCtorStub` over 2 x 256 halo records from `+0x68`, `LensFX_InitFlareSet` over the
+/// two sun-halo sets from `+0x6070`, set `mbLocked`, clear the wake pair at `+0x60`/`+0x64`,
+/// register the draw callback through the graphics manager's vtable slot 117 and set
+/// `gp+0xa28`; returns the whole incoming `this`.
 pub fn lens_fx_base_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    // The view count and busy words are typed from here on (the vptr word stays guest).
+    // The view count, busy and vtable words are typed from here on.
     c.object::<LensViews>(LensViews::at(this));
-    c.bus
-        .write32(this.wrapping_add(LENS_VTABLE_OFF), LENS_VTABLE);
+    set_lens_vptr(c, this, LENS_VTABLE);
     for block in 0..LensFx::LISTS {
         for item in 0..LensFx::LIST_LEN {
             let addr = LensFx::element_at(this, block, item);
@@ -631,10 +643,12 @@ mod tests {
     const RIDER_VIEW_INDEX: u32 = 0x870;
     const RIDER_ANIM_MODEL: u32 = 0x780;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+    use ssx3_game_base::wake::WakeVerts;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardwakefx_14`).
@@ -800,7 +814,9 @@ mod tests {
                 c.bus
                     .write32(GAME_GP.wrapping_sub(0x3c38), (-25.0f32).to_bits());
                 fill(c, &mut r, F + 0x1000, 0x200 / 4);
-                fill(c, &mut r, F + 0x10000, 0x2800 / 4);
+                // The wake's vertex block (`WakeVerts`, 0x1e00 bytes), five rows of 0x600.
+                fill(c, &mut r, F + 0x10000, 0x1e00 / 4);
+                c.note_block(F + 0x10000, 0x1e00);
                 let this = F + 0x1000 + 0x10 * (seed % 4);
                 let obj = F + 0x4000;
                 let neg = seed % 2 == 0;
@@ -829,10 +845,16 @@ mod tests {
                 for i in 0..5u32 {
                     c.bus.write32(
                         this.wrapping_add(BWFX_ROW_POINTERS + 4 * i),
-                        F + 0x10000 + i * 0x800,
+                        F + 0x10000 + i * 0x600,
                     );
                 }
                 c.g[A0][0] = sx(this);
+                // Half the seeds adopt the vertex block and the part's `_vb$6cRider` word,
+                // after the last raw write.
+                if (seed / 24) % 2 == 1 {
+                    adopt_stale::<WakeVerts>(c, F + 0x10000);
+                    adopt_stale::<VbPtr>(c, this);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -873,6 +895,10 @@ mod tests {
                 c.bus.write32(this.wrapping_add(SPRAY_READY), r.next_u32());
                 c.bus.write32(rider.wrapping_add(RIDER_ANIM_MODEL), model);
                 c.g[A0][0] = sx(this);
+                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+                if (seed / 2) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, this);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -955,6 +981,14 @@ mod tests {
                     6 => 0,
                     _ => full64(&mut r) | 1,
                 };
+                // The two allocations land clear of the fakes' log (the wake adopts both blocks):
+                // the strips at F + 0x8000, the vertex rows (0x1e00 bytes) at F + 0x10000. With
+                // `fromDerived` the rider constructor is call 0.
+                let first_call = (from_derived != 0) as u32;
+                c.bus
+                    .write32(fakes::LOG_RESULTS + 4 * first_call, F + 0x8000);
+                c.bus
+                    .write32(fakes::LOG_RESULTS + 4 * (first_call + 1), F + 0x10000);
                 let high = high_bits(&mut r, seed);
                 c.g[A0][0] = (high & 0xffff_ffff_0000_0000) | this as u64;
                 c.g[A1][0] = from_derived;
@@ -1049,6 +1083,10 @@ mod tests {
                 c.bus
                     .write32(t6.wrapping_add(VSLOT_FUNC), fakes::FAKE + 0x10);
                 c.g[A0][0] = sx(this);
+                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+                if (seed / 6) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, this);
+                }
             },
             fakes::kernel_map,
             &[],

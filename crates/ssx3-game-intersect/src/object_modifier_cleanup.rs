@@ -14,6 +14,9 @@
 //!
 //! - a list walk reads a link's `next` before the link's destructor runs and its v-table
 //!   afterwards, link by link (the destructor deletes the link and can change what follows);
+//!   the links and the block's two list heads are typed (`ModLink`, through the `obj_node`
+//!   helpers: a link with no live object is the guest words), the link v-table and the rail id
+//!   stay guest;
 //! - the owner's word (`node`, the boost) is cleared after the destructor returned, not before
 //!   and not only if the destructor left it alone; a callee that unwinds leaves it as it is;
 //! - the rail modifier id is compared as a whole 64-bit register: `-1` (every register bit
@@ -50,18 +53,17 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{BLOCK_EFFECTS, BLOCK_RAILS, mod_link_next};
 
 type R<T> = Result<T, Unwound>;
 
 // --- Guest layouts. ------------------------------------------------------------------------------
 
-/// `tModifierBlock`: the heads of the particle/effect modifier list and the rail modifier list.
-const BLOCK_PARTICLES: u32 = 0x10;
-const BLOCK_RAIL_MODIFIERS: u32 = 0x1c;
 /// The node's v-table word is its first word, the boost's is at +4.
 const NODE_VTABLE: u32 = 0x00;
 const BOOST_VTABLE: u32 = 0x04;
-/// A list link: `next`, the v-table word and, for a rail modifier, its id.
+/// A list link: `next` (typed), the v-table word and, for a rail modifier, its id.
+#[cfg(test)]
 const LINK_NEXT: u32 = 0x00;
 const LINK_VTABLE: u32 = 0x08;
 const RAIL_LINK_ID: u32 = 0x30;
@@ -122,7 +124,7 @@ fn delete_object(c: &mut Cpu, object: u32, vtable_at: u32) -> R<()> {
 /// runs, its v-table after the destructors of the links before it.
 fn delete_list(c: &mut Cpu, mut link: u32) -> R<()> {
     while link != 0 {
-        let next = rd32(c, at(link, LINK_NEXT));
+        let next = mod_link_next(c, link);
         delete_object(c, link, LINK_VTABLE)?;
         link = next;
     }
@@ -168,7 +170,7 @@ pub fn modifier_block_free_boost(c: &mut Cpu, block: u32) -> R<()> {
 /// `ModifierBlock_FreeParticles(block)` (`remEffectModifier`): delete every link of the block's
 /// particle/effect modifier list. The block's list word is the destructors' to change.
 pub fn modifier_block_free_particles(c: &mut Cpu, block: u32) -> R<()> {
-    let head = rd32(c, at(block, BLOCK_PARTICLES));
+    let head = mod_link_next(c, at(block, BLOCK_EFFECTS));
     delete_list(c, head)
 }
 
@@ -176,7 +178,7 @@ pub fn modifier_block_free_particles(c: &mut Cpu, block: u32) -> R<()> {
 /// whose id (a sign-extended word) equals the whole register `id`, or every rail modifier when
 /// `id` is `-1`.
 pub fn modifier_block_free_rail_modifiers(c: &mut Cpu, block: u32, id: u64) -> R<()> {
-    let head = rd32(c, at(block, BLOCK_RAIL_MODIFIERS));
+    let head = mod_link_next(c, at(block, BLOCK_RAILS));
     if head == 0 {
         return Ok(());
     }
@@ -188,7 +190,7 @@ pub fn modifier_block_free_rail_modifiers(c: &mut Cpu, block: u32, id: u64) -> R
         if c.lw(at(link, RAIL_LINK_ID)) == id {
             return delete_object(c, link, LINK_VTABLE);
         }
-        link = rd32(c, at(link, LINK_NEXT));
+        link = mod_link_next(c, link);
     }
     Ok(())
 }
@@ -275,7 +277,8 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, fill};
-    use crate::difftest::{maybe_stale, store32};
+    use crate::difftest::{adopt_stale, maybe_stale, store32};
+    use ssx3_game_base::obj_node::ModLink;
 
     /// The typed words as the guest lays them out.
     const BLOCK_NODE: u32 = 0x00;
@@ -458,12 +461,7 @@ mod tests {
         put64(c, slot, tag);
         put64(c, slot + 8, a0);
         put64(c, slot + 0x10, a1);
-        let owners = [
-            BLOCK_NODE,
-            BLOCK_BOOST,
-            BLOCK_PARTICLES,
-            BLOCK_RAIL_MODIFIERS,
-        ];
+        let owners = [BLOCK_NODE, BLOCK_BOOST, BLOCK_EFFECTS, BLOCK_RAILS];
         for (i, off) in owners.into_iter().enumerate() {
             let v = c.peek_span(BLOCK + off, 4, |c| get32(c, BLOCK + off));
             put64(c, slot + 0x20 + 8 * i as u32, v as u64);
@@ -708,6 +706,17 @@ mod tests {
         }
     }
 
+    // On half of the seeds the list head at `head_off` and every link of the chain are typed
+    // (`ModLink`), after all the raw writes (the scripted mutations store through `store32`).
+    fn maybe_typed_links(c: &mut Cpu, r: &mut Rng, head_off: u32, order: &[u32]) {
+        if r.next_u32() % 2 == 0 {
+            adopt_stale::<ModLink>(c, BLOCK + head_off);
+            for &link in order {
+                adopt_stale::<ModLink>(c, link);
+            }
+        }
+    }
+
     // The block with a chain of zero to five links at the list word `head_off`: the family's
     // v-tables built, the block's other words random.
     fn list_fixture(
@@ -891,9 +900,10 @@ mod tests {
             600,
             5,
             &|c, r| {
-                list_fixture(c, r, BLOCK_PARTICLES, &PARTICLE_VTS, &PARTICLE_DELETES);
+                let order = list_fixture(c, r, BLOCK_EFFECTS, &PARTICLE_VTS, &PARTICLE_DELETES);
                 let block = junk(r, BLOCK);
                 args64(c, &[block]);
+                maybe_typed_links(c, r, BLOCK_EFFECTS, &order);
             },
         );
     }
@@ -948,10 +958,11 @@ mod tests {
             600,
             5,
             &|c, r| {
-                let order = list_fixture(c, r, BLOCK_RAIL_MODIFIERS, &RAIL_VTS, &RAIL_DELETES);
+                let order = list_fixture(c, r, BLOCK_RAILS, &RAIL_VTS, &RAIL_DELETES);
                 let id = rail_id(c, r, &order);
                 let block = junk(r, BLOCK);
                 args64(c, &[block, id]);
+                maybe_typed_links(c, r, BLOCK_RAILS, &order);
             },
         );
     }

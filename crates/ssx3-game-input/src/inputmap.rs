@@ -4,19 +4,21 @@
 //! and the parser's small helpers (`cInputMapParser`: node pool, error report, statement skip,
 //! button names).
 //!
-//! All state stays in guest RAM where the register-level code still reads it, through named
-//! offsets: the map (`+0x0` count, `+0x4` offsets table, `+0x8` parser, `+0xc` capacity, `+0x10`
-//! used, `+0x14` code buffer), the pad (`+0x0` count, 0x1c-byte buttons from `+0x4`) and the
-//! parser (0x109ec bytes: the file cursor, the error state, the 0x800 parse nodes of 16 bytes
-//! and the stack of free register ids).
+//! The map header is typed ([`InputMap`]); its code buffers ("TempOpCodes", "InputOpCodes") and
+//! its statement offsets ("InputMapTable") are typed arrays (`crate::vmdata`: `OpCodes`,
+//! `MapOffsets`), adopted here at their creators (`init`, `CompileEntry`, `purgeMapFile`) and
+//! written back when the block is freed. The pad is typed (`crate::pad`). The parser (0x109ec
+//! bytes: the file cursor, the error state, the 0x800 parse nodes of 16 bytes and the stack of
+//! free register ids) is still read through named offsets here.
 //!
 //! Calls into code that is still register-level (the allocator, the EA memory helpers, libc, the
-//! input VM, the parser's token reader and statement compiler) stay `gcall`s by address, as do
-//! the calls between functions of this file (so the call logs match the old bodies').
+//! parser's token reader and statement compiler) stay `gcall`s by address, as do the calls
+//! between functions of this file (so the call logs match the old bodies').
 //!
-//! `cInputExec` (the VM state, 0x1d0 bytes for `getValue`/`getState`, 0x220 for the `1`
-//! variants) lives in a frame below `sp` for the duration of the calls; the config values the
-//! `1` variants hand the VM (`modifier` at `+0`, `f12..f19` at `+0x10c..`) are written there.
+//! `cInputExec` (the VM state) is a Rust value ([`InputExec`]) of the four `getValue*` /
+//! `getState*`: zeroed, with the modifier and (`1` variants) the config values `f12..f19` in
+//! `Config[1..9]`; the statement's words are copied once and the VM runs natively on them
+//! (`crate::inputparse::vm_run`).
 //!
 //! Floats: the pad's pressed test (`0 < value`) and the bool variants' zero test go through
 //! [`FpuF32`] (`c.lt.s` / `c.eq.s` ordering: denormals as zero, NaN by sign-magnitude key).
@@ -31,6 +33,9 @@ use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::pad::{self, MAX_BUTTONS};
 use crate::ps2f::FpuF32;
+use crate::vmdata::{
+    InputExec, adopt_map_offsets, adopt_opcodes, map_offset, set_map_offset, statement_words,
+};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -59,9 +64,6 @@ const VSPRINTF: u32 = 0x0041_86c8;
 const STRNCASECMP: u32 = 0x0041_ab78;
 /// `EAFile_LoadFileGetSizeEx(path, &size, align)`: the loaded buffer.
 const EA_FILE_LOAD_GET_SIZE_EX: u32 = 0x003e_1a10;
-/// `cInputExec::cInputExec(vm)` and `cInputExec_execute(vm, pad, code)` (result in f0).
-const VM_INIT: u32 = 0x0032_5250;
-const VM_EXECUTE: u32 = 0x0032_5450;
 /// `cInputMapParser::compileStatement(parser, src, out, room, 5)`: the words written.
 const COMPILE_IDENTIFIER: u32 = 0x0032_45a8;
 /// `cInputMapParser::cInputMapParser(parser, file, length)` and `parseFile(parser)`.
@@ -213,13 +215,6 @@ const BUTTON_PREFIX: u32 = 0x004a_3ef0;
 /// The button numbers from this one up are not buttons.
 const BUTTON_LIMIT: i32 = 924;
 
-/// The size of `cInputExec` for `getValue` / `getState`, and for the `1` variants (which keep
-/// the eight config values at `+0x10c`).
-const VM_SIZE: u32 = 0x1d0;
-const VM_SIZE_ARGS: u32 = 0x220;
-const VM_MODIFIER: u32 = 0x0;
-const VM_CONFIG: u32 = 0x10c;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -247,6 +242,7 @@ use ssx3_game_base::tick::ticks_from_frames60;
 
 /// `void cInputMap::init(int count)` (0x320ca0, `InputMap_Init`): size the map, allocate the
 /// `count` word offsets table and fill it with -1; no parser, no statements, no code buffer.
+/// The table is adopted after the fill (`MapOffsets`).
 pub fn init(c: &mut Cpu, this: u32, count: u32) -> R<()> {
     map(c, this).count = count;
     let offsets = gcall(
@@ -258,6 +254,7 @@ pub fn init(c: &mut Cpu, this: u32, count: u32) -> R<()> {
     m.offsets = offsets;
     let bytes = m.count.wrapping_shl(2);
     gcall(c, EA_MEM_SET, [offsets, 0xffff_ffff, bytes])?;
+    adopt_map_offsets(c, offsets);
     let m = map(c, this);
     m.used = 0;
     m.code = 0;
@@ -267,7 +264,8 @@ pub fn init(c: &mut Cpu, this: u32, count: u32) -> R<()> {
 
 /// `void cInputMap::purgeMapFile()` (0x320f10, `InputMap_FinalizeOpcodes`): delete the parser,
 /// copy the `used` words of the code buffer into a buffer of exactly that size, free the old
-/// buffer and set the capacity to `used`.
+/// buffer and set the capacity to `used`. The copy reads the old buffer's guest bytes (written
+/// back from its typed array for the copy); the new buffer is adopted after it (`OpCodes`).
 pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
     let parser = map(c, this).parser;
     if parser != 0 {
@@ -282,7 +280,11 @@ pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
         [used.wrapping_shl(2), TAG_OPCODES, 0, 0],
     )?;
     let m = *map(c, this);
-    gcall(c, EA_MEM_COPY, [copy, m.code, m.used.wrapping_shl(2)])?;
+    let bytes = m.used.wrapping_shl(2);
+    c.peek_span(m.code, bytes, |c| {
+        gcall(c, EA_MEM_COPY, [copy, m.code, bytes])
+    })?;
+    adopt_opcodes(c, copy);
     if m.code != 0 {
         gcall(c, EA_MEM_FREE, [m.code])?;
     }
@@ -295,19 +297,22 @@ pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
 /// The statement `id`'s code: `code + 4 * offsets[id]`.
 fn statement_code(c: &mut Cpu, this: u32, id: u32) -> u32 {
     let m = read_map(c, this);
-    let offset = rd32(c, m.offsets.wrapping_add(id.wrapping_shl(2)));
+    let offset = map_offset(c, m.offsets, id);
     m.code.wrapping_add(offset.wrapping_shl(2))
 }
 
+/// Run the statement `id` on a VM state `exec`: the statement's words are copied once, the VM
+/// runs natively on them; the value is the VM's float result (temp 0).
+fn run_statement(c: &mut Cpu, this: u32, id: u32, mut exec: InputExec) -> R<FpuF32> {
+    let code = statement_code(c, this, id);
+    let words = statement_words(c, code);
+    crate::inputparse::vm_run(c, &mut exec, &words)
+}
+
 /// `float cInputMap::getValue(cInputPad* pad, int id)` (0x320fa8, `InputMap_EvalFloat`): run a
-/// fresh VM over the statement's code, the value is the VM's float result (`f0`).
+/// fresh VM (modifier 0, the pad) over the statement's code, the value is the VM's float result.
 pub fn eval_float(c: &mut Cpu, this: u32, pad: u32, id: u32) -> R<FpuF32> {
-    framed(c, VM_SIZE, |c, vm| {
-        gcall(c, VM_INIT, [vm])?;
-        let code = statement_code(c, this, id);
-        gcall(c, VM_EXECUTE, [vm, pad, code])?;
-        Ok(FpuF32(c.f[0]))
-    })
+    run_statement(c, this, id, InputExec::new(0, pad))
 }
 
 /// `bool cInputMap::getState(cInputPad* pad, int id)` (0x321108, `InputMap_EvalBool`): whether
@@ -317,40 +322,55 @@ pub fn eval_bool(c: &mut Cpu, this: u32, pad: u32, id: u32) -> R<bool> {
     Ok(!value.eq_s(FpuF32::ZERO))
 }
 
-/// The VM, its modifier and the eight config values (`f12..f19`), the statement run: the shared
-/// body of `getValue1` and `getState1`.
-fn eval_with_config(c: &mut Cpu, this: u32, pad: u32, id: u32, modifier: u32) -> R<FpuF32> {
-    let config: [u32; 8] = std::array::from_fn(|i| c.f[12 + i]);
-    framed(c, VM_SIZE_ARGS, |c, vm| {
-        gcall(c, VM_INIT, [vm])?;
-        wr32(c, vm + VM_MODIFIER, modifier);
-        for (i, v) in config.into_iter().enumerate() {
-            wr32(c, vm + VM_CONFIG + 4 * i as u32, v);
-        }
-        let code = statement_code(c, this, id);
-        gcall(c, VM_EXECUTE, [vm, pad, code])?;
-        Ok(FpuF32(c.f[0]))
-    })
+/// The VM with its modifier and the eight config values (`Config[1..9]`), the statement run:
+/// the shared body of `getValue1` and `getState1`.
+fn eval_with_config(
+    c: &mut Cpu,
+    this: u32,
+    pad: u32,
+    id: u32,
+    modifier: u32,
+    config: [u32; 8],
+) -> R<FpuF32> {
+    let mut exec = InputExec::new(modifier, pad);
+    exec.config[1..9].copy_from_slice(&config);
+    run_statement(c, this, id, exec)
 }
 
 /// `float cInputMap::getValue1(cInputPad* pad, int id, int modifier, float c0..c7)` (0x321010,
 /// `InputMap_EvalFloatArgs`): as `getValue` with the modifier and the eight config values
-/// (`f12..f19`) stored in the VM first.
-pub fn eval_float_args(c: &mut Cpu, this: u32, pad: u32, id: u32, modifier: u32) -> R<FpuF32> {
-    eval_with_config(c, this, pad, id, modifier)
+/// (float bits, `f12..f19` in the adapter) in the VM.
+pub fn eval_float_args(
+    c: &mut Cpu,
+    this: u32,
+    pad: u32,
+    id: u32,
+    modifier: u32,
+    config: [u32; 8],
+) -> R<FpuF32> {
+    eval_with_config(c, this, pad, id, modifier, config)
 }
 
 /// `bool cInputMap::getState1(cInputPad* pad, int id, int modifier, float c0..c7)` (0x321188,
 /// `InputMap_EvalBoolArgs`): as `getValue1`, whether the value is not 0.0.
-pub fn eval_bool_args(c: &mut Cpu, this: u32, pad: u32, id: u32, modifier: u32) -> R<bool> {
-    let value = eval_with_config(c, this, pad, id, modifier)?;
+pub fn eval_bool_args(
+    c: &mut Cpu,
+    this: u32,
+    pad: u32,
+    id: u32,
+    modifier: u32,
+    config: [u32; 8],
+) -> R<bool> {
+    let value = eval_with_config(c, this, pad, id, modifier, config)?;
     Ok(!value.eq_s(FpuF32::ZERO))
 }
 
 /// `void cInputMap::CompileEntry(int idx, const char* src)` (0x320e18, `InputMap_CompileEntry`):
 /// grow the code buffer by 0x400 words when fewer than 0x100 are left (copy, free the old one),
 /// record the current `used` as `offsets[idx]`, compile the statement at the end of the buffer
-/// and add the words it produced to `used`.
+/// and add the words it produced to `used`. The grown buffer is adopted (`OpCodes`) after the
+/// copy (which reads the old buffer's guest bytes), or right away when there was none; the
+/// compiler writes the code through the typed array.
 pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
     let m = *map(c, this);
     if (m.cap.wrapping_sub(m.used) as i32) < 0x100 {
@@ -362,27 +382,36 @@ pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
         )?;
         let m = *map(c, this);
         if m.code != 0 {
-            gcall(c, EA_MEM_COPY, [buf, m.code, m.cap.wrapping_shl(2)])?;
+            let bytes = m.cap.wrapping_shl(2);
+            c.peek_span(m.code, bytes, |c| {
+                gcall(c, EA_MEM_COPY, [buf, m.code, bytes])
+            })?;
+            adopt_opcodes(c, buf);
             gcall(c, EA_MEM_FREE, [m.code])?;
+        } else {
+            adopt_opcodes(c, buf);
         }
         let m = map(c, this);
         m.code = buf;
         m.cap = new_cap;
     }
     let m = *map(c, this);
-    wr32(c, m.offsets.wrapping_add(idx.wrapping_shl(2)), m.used);
+    set_map_offset(c, m.offsets, idx, m.used);
     let room = m.cap.wrapping_sub(m.used);
     let code = m.code.wrapping_add(m.used.wrapping_shl(2));
     // The fifth argument (the statement kind) goes in `t0`.
-    c.g[T0][0] = TOKEN_SEMICOLON as u64;
-    let words = gcall(c, COMPILE_IDENTIFIER, [m.parser, src, code, room])?;
+    let words = gcall(
+        c,
+        COMPILE_IDENTIFIER,
+        [m.parser, src, code, room, TOKEN_SEMICOLON],
+    )?;
     let m = map(c, this);
     m.used = m.used.wrapping_add(words);
     Ok(())
 }
 
 /// `void cInputMap::free()` (0x320d08, `InputMap_Free`): frees the offsets table (`+4`) and the
-/// code buffer (`+0x14`), each only when set.
+/// code buffer (`+0x14`), each only when set (the free writes a typed array back and drops it).
 pub fn free(c: &mut Cpu, this: u32) -> R<()> {
     let m = read_map(c, this);
     if m.offsets != 0 {
@@ -712,15 +741,22 @@ fn a_parse_file(c: &mut Cpu) {
     finish(c, ra, r);
 }
 
+/// The eight config values of the `1` variants (`f12..f19`).
+fn config_args(c: &Cpu) -> [u32; 8] {
+    std::array::from_fn(|i| c.f[12 + i])
+}
+
 fn a_eval_float_args(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = eval_float_args(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let config = config_args(c);
+    let r = eval_float_args(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), config);
     done_f(c, ra, r);
 }
 
 fn a_eval_bool_args(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = eval_bool_args(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let config = config_args(c);
+    let r = eval_bool_args(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), config);
     done(c, ra, r.map(|b| b as u32));
 }
 
@@ -873,13 +909,12 @@ mod tests {
         };
     }
 
-    /// As `store_v0`, and `f0` too.
-    macro_rules! store_vf {
+    /// As `store_v0` for the float functions: `f0` (their `v0` is register residue of the
+    /// callees).
+    macro_rules! store_f {
         ($name:ident, $f:expr) => {
             fn $name(c: &mut Cpu) {
                 ($f)(c);
-                let v = c.g[V0][0] as u32;
-                c.bus.write32(RES, v);
                 let f = c.f[0];
                 c.bus.write32(RESF, f);
             }
@@ -989,8 +1024,6 @@ mod tests {
     gfake!(fake_strcmp, ssx3_ee::s15::f_0041ab78__generated, |c| c
         .bus
         .read32(ANS_STRCMP));
-    gfake!(fake_vm_init, ssx3_ee::s10::f_00325250__generated, |_c| 0);
-    gfake!(fake_vm_exec, ssx3_ee::s10::f_00325450__generated, |_c| 0);
     gfake!(fake_compile, ssx3_ee::s10::f_003245a8__generated, |c| c
         .bus
         .read32(ANS_COMPILE));
@@ -1041,7 +1074,7 @@ mod tests {
                 (std::ptr::addr_of_mut!($p), $f as fn(&mut Cpu))
             };
         }
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 18] = [
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 16] = [
             slot!(ssx3_ee::s10::OVERRIDE_00317E30, fake_new),
             slot!(ssx3_ee::s10::OVERRIDE_00317E50, fake_delete),
             slot!(ssx3_ee::s10::OVERRIDE_00317E98, fake_free),
@@ -1052,8 +1085,6 @@ mod tests {
             slot!(ssx3_ee::s15::OVERRIDE_00417828, fake_sprintf),
             slot!(ssx3_ee::s15::OVERRIDE_004186C8, fake_vsprintf),
             slot!(ssx3_ee::s15::OVERRIDE_0041AB78, fake_strcmp),
-            slot!(ssx3_ee::s10::OVERRIDE_00325250, fake_vm_init),
-            slot!(ssx3_ee::s10::OVERRIDE_00325450, fake_vm_exec),
             slot!(ssx3_ee::s10::OVERRIDE_003245A8, fake_compile),
             slot!(ssx3_ee::s10::OVERRIDE_00321428, fake_ctor),
             slot!(ssx3_ee::s10::OVERRIDE_00323098, fake_parse_all),
@@ -1083,7 +1114,12 @@ mod tests {
                     let v = r.next_u32();
                     put32(c, SELF + off, v);
                 }
-                args(c, &[SELF, 1 + seed % 8]);
+                let count = 1 + seed % 8;
+                args(c, &[SELF, count]);
+                // Half the seeds: the new table is a block, adopted after its fill.
+                if (seed / 8) % 2 == 1 {
+                    c.note_block(NEWMEM, 4 * count);
+                }
             },
         );
     }
@@ -1114,43 +1150,164 @@ mod tests {
                 );
                 let v = r.next_u32();
                 put32(c, SELF + IM_CAP, v);
+                for i in 0..4 {
+                    let w = r.next_u32();
+                    put32(c, DATA + 0x2000 + 4 * i, w);
+                }
                 args(c, &[SELF]);
+                // Half the seeds: both code buffers are blocks, the old one adopted (the copy
+                // reads it through a window), the new one adopted after the copy.
+                if (seed / 6) % 2 == 1 {
+                    c.note_block(NEWMEM, 4 * (seed % 5));
+                    c.note_block(DATA + 0x2000, 0x10);
+                    adopt_opcodes(c, DATA + 0x2000);
+                }
             },
         );
     }
 
-    /// The map's statement table and code; the pad pointer and id; `f0` random (the VM leaves it
-    /// untouched under the fakes).
-    fn eval_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+    /// The VM addresses the old `Eval*` reach (`InputVM_Init`, `_Execute`, `_ReadOperand`,
+    /// `_GetRegPtr`, `_ReadPadChannel`, `_ReadBuiltin`): the typed side runs the VM natively on a
+    /// Rust `InputExec`, the old side runs the real VM ports over the same bytecode.
+    const VM_CALLS: [u32; 6] = [
+        0x0032_5250,
+        0x0032_5450,
+        0x0032_5260,
+        0x0032_52e8,
+        0x0032_52f8,
+        0x0032_5430,
+    ];
+
+    fn vm_map(c: &mut Cpu, a: &[u64; 7]) -> fakes::Map {
+        if VM_CALLS.contains(&(a[0] as u32)) {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, a)
+        }
+    }
+
+    /// The opcode that ends a statement.
+    const END: u32 = 0x20;
+    /// The one-word opcodes a program body uses: move, or/and, the compares, the arithmetic,
+    /// max/min, floor/ceil, abs and sqrt (no maths callees, no `gp` literals).
+    const BODY_OPS: [u32; 19] = [
+        1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 25, 26, 27, 28,
+    ];
+
+    /// An operand id: a temp 0..3, a pad channel of buttons 0..4 (kind 5 takes the modifier's
+    /// kind), with `config` a config slot 0..8 (slot 0 reads 0.0).
+    fn operand(r: &mut Rng, config: bool) -> u32 {
+        match r.next_u32() % if config { 3 } else { 2 } {
+            0 => r.next_u32() % 4,
+            1 => 0x60 + 6 * (r.next_u32() % 5) + r.next_u32() % 6,
+            _ => 0x40 + r.next_u32() % 9,
+        }
+    }
+
+    /// A statement: literals into temps 0..3 (every temp is written before it is read), up to
+    /// eight one-word ops over the temps, the pad channels and (with `config`) the config slots,
+    /// among them conditional (op 2) and plain (op 3) skips that land inside the body or on END
+    /// and opcodes above END (no-ops); then END. The result is temp 0.
+    fn program(r: &mut Rng, config: bool) -> Vec<u32> {
+        let mut w = Vec::new();
+        for t in 0..4u32 {
+            w.push(t << 6);
+            w.push(r.edge_f32());
+        }
+        let n = r.next_u32() % 9;
+        for i in 0..n {
+            let left = n - 1 - i;
+            let word = match r.next_u32() % 8 {
+                0 => 2 | (operand(r, config) << 6) | ((r.next_u32() % (left + 1)) << 16),
+                1 => 3 | ((r.next_u32() % (left + 1)) << 16),
+                2 => (0x21 + r.next_u32() % 0x1f) | (r.next_u32() << 6),
+                _ => {
+                    let op = BODY_OPS[(r.next_u32() % BODY_OPS.len() as u32) as usize];
+                    let dst = r.next_u32() % 4;
+                    let a = operand(r, config);
+                    let b = operand(r, config);
+                    op | (dst << 6) | (a << 12) | (b << 22)
+                }
+            };
+            w.push(word);
+        }
+        w.push(END);
+        w
+    }
+
+    /// The VM's pad: 0..4 buttons (channels name buttons 0..4: one past the count reads 0.0),
+    /// edge values and flag words.
+    fn pad_fixture(c: &mut Cpu, r: &mut Rng) {
+        put32(c, PAD + PAD_COUNT, r.next_u32() % 5);
+        for i in 0..5 {
+            let b = PAD + PAD_BUTTONS + BUTTON_SIZE * i;
+            let v = r.edge_f32();
+            put32(c, b + B_VALUE, v);
+            for off in [B_PRESSED, B_RELEASED, B_HELD, B_REPEAT] {
+                let v = r.next_u32() % 3;
+                put32(c, b + off, v);
+            }
+        }
+    }
+
+    /// The map's statement table and code (four statements of real bytecode, `forced` the
+    /// value of statement `id` when set), the pad and the id. Half the seeds the table and the
+    /// code are adopted blocks.
+    fn eval_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, config: bool, forced: Option<u32>) {
+        let id = seed % 4;
+        let mut code = Vec::new();
+        for k in 0..4 {
+            put32(c, TABLE + 4 * k, code.len() as u32);
+            match forced {
+                Some(v) if k == id => code.extend([0, v, END]),
+                _ => code.extend(program(r, config)),
+            }
+        }
+        for (i, w) in code.iter().enumerate() {
+            put32(c, CODE + 4 * i as u32, *w);
+        }
         put32(c, SELF + IM_OFFSETS, TABLE);
         put32(c, SELF + IM_CODE, CODE);
-        for k in 0..4 {
-            put32(c, TABLE + 4 * k, r.next_u32() % 8);
+        pad_fixture(c, r);
+        args(c, &[SELF, PAD, id]);
+        if (seed / 4) % 2 == 1 {
+            c.note_block(TABLE, 16);
+            c.note_block(CODE, 4 * code.len() as u32);
+            adopt_map_offsets(c, TABLE);
+            adopt_opcodes(c, CODE);
         }
-        c.f[0] = r.f32(10.0);
-        args(c, &[SELF, PAD, seed % 4]);
+    }
+
+    /// The values `getState*` tests: 0.0 (false), 1.0, a denormal (zero by the FPU's rule), a
+    /// NaN pattern and -0.0.
+    const BOOL_VALUES: [u32; 5] = [0, 0x3f80_0000, 0x0000_0001, 0x7fc0_0000, 0x8000_0000];
+
+    fn bool_value(seed: u32) -> Option<u32> {
+        (seed % 3 != 0).then_some(BOOL_VALUES[(seed % 5) as usize])
     }
 
     #[test]
     fn eval_float_boundary() {
-        store_vf!(o, ssx3_ee::s10::f_00320fa8__generated);
-        store_vf!(t, a_eval_float);
-        run(o, t, 0x0032_0fa8, SEEDS, &eval_fixture);
+        store_f!(o, ssx3_ee::s10::f_00320fa8__generated);
+        store_f!(t, a_eval_float);
+        run_mapped(o, t, 0x0032_0fa8, SEEDS, vm_map, &|c, r, seed| {
+            eval_fixture(c, r, seed, false, None)
+        });
     }
 
-    /// The VM's value 0.0 (false), 1.0, a denormal (zero by the FPU's rule), a NaN and -0.0.
+    /// Random statements and the edge values of [`BOOL_VALUES`].
     #[test]
     fn eval_bool_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00321108__generated);
         store_v0!(t, a_eval_bool);
-        run(o, t, 0x0032_1108, SEEDS, &|c, r, seed| {
-            eval_fixture(c, r, seed);
-            c.f[0] = [0, 0x3f80_0000, 0x0000_0001, 0x7fc0_0000, 0x8000_0000][(seed % 5) as usize];
+        run_mapped(o, t, 0x0032_1108, SEEDS, vm_map, &|c, r, seed| {
+            eval_fixture(c, r, seed, false, bool_value(seed))
         });
     }
 
-    fn config_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
-        eval_fixture(c, r, seed);
+    /// The statements read the config slots too; modifiers 0..4 (the pad's default kind).
+    fn config_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, forced: Option<u32>) {
+        eval_fixture(c, r, seed, true, forced);
         args(c, &[SELF, PAD, seed % 4, seed % 5]);
         for i in 0..8usize {
             c.f[12 + i] = r.f32(100.0);
@@ -1159,18 +1316,19 @@ mod tests {
 
     #[test]
     fn eval_float_args_boundary() {
-        store_vf!(o, ssx3_ee::s10::f_00321010__generated);
-        store_vf!(t, a_eval_float_args);
-        run(o, t, 0x0032_1010, SEEDS, &config_fixture);
+        store_f!(o, ssx3_ee::s10::f_00321010__generated);
+        store_f!(t, a_eval_float_args);
+        run_mapped(o, t, 0x0032_1010, SEEDS, vm_map, &|c, r, seed| {
+            config_fixture(c, r, seed, None)
+        });
     }
 
     #[test]
     fn eval_bool_args_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00321188__generated);
         store_v0!(t, a_eval_bool_args);
-        run(o, t, 0x0032_1188, SEEDS, &|c, r, seed| {
-            config_fixture(c, r, seed);
-            c.f[0] = [0, 0x3f80_0000, 0x0000_0001, 0x7fc0_0000, 0x8000_0000][(seed % 5) as usize];
+        run_mapped(o, t, 0x0032_1188, SEEDS, vm_map, &|c, r, seed| {
+            config_fixture(c, r, seed, bool_value(seed))
         });
     }
 
@@ -1323,7 +1481,23 @@ mod tests {
                     SELF + IM_CODE,
                     if seed % 5 == 0 { 0 } else { DATA + 0x2000 },
                 );
+                for i in 0..8 {
+                    let v = r.next_u32();
+                    put32(c, DATA + 0x1800 + 4 * i, v);
+                    let w = r.next_u32();
+                    put32(c, DATA + 0x2000 + 4 * i, w);
+                }
                 args(c, &[SELF, seed % 8, DATA + 0x700]);
+                // Half the seeds: the offsets table and the code buffers are blocks, the table
+                // and the old buffer adopted (the copy reads it through a window), the new
+                // buffer adopted by the typed side after the copy (or at once without one).
+                if (seed / 4) % 2 == 1 {
+                    c.note_block(DATA + 0x1800, 0x20);
+                    c.note_block(DATA + 0x2000, 0x400);
+                    c.note_block(NEWMEM, cap.wrapping_add(0x400).wrapping_shl(2));
+                    adopt_map_offsets(c, DATA + 0x1800);
+                    adopt_opcodes(c, DATA + 0x2000);
+                }
             },
         );
     }
@@ -1386,6 +1560,13 @@ mod tests {
                     if seed % 2 == 0 { 0 } else { DATA + 0x800 },
                 );
                 args(c, &[SELF]);
+                // Half the seeds: both are adopted arrays.
+                if (seed / 6) % 2 == 1 {
+                    c.note_block(DATA + 0x400, 0x20);
+                    c.note_block(DATA + 0x800, 0x40);
+                    adopt_map_offsets(c, DATA + 0x400);
+                    adopt_opcodes(c, DATA + 0x800);
+                }
             },
         );
     }

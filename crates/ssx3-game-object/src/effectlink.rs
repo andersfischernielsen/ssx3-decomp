@@ -3,8 +3,14 @@
 //! particle / halo modifier constructors, destructors, updates, renders and replay-frame
 //! serialisers.
 //!
-//! The links, vtable and owner pointer stay in the guest list. Only the base constructors
-//! write the owner pointer.
+//! The modifier links (`cEffectLink`: `next` `+0x00`, `prev` `+0x04`) are the typed
+//! [`ModLink`](ssx3_game_base::obj_node::ModLink) keyed at the modifier (and at a modifier
+//! block's list heads), adopted by `ParticleModifier_BaseCtor`; the list functions read and write
+//! them through its helpers. The link vtable (`+0x08`) and the owner pointer (`+0x0c`) stay in
+//! guest RAM. Only the base constructors write the owner pointer.
+//! The dynamic modifier's world points (`Pos` `+0x30`, `Vel` `+0x40`) are fields of its typed
+//! part: `TransformPoints` writes them typed, and `Update` opens them to `DynamicEmitter_Spawn`,
+//! which reads them through its pointers, with a peek.
 //! The stream copies the derived fields as bytes. The halo draw takes the texture by pointer.
 //!
 //! `DynamicParticleModifier_TransformPoints` and `HaloModifier_Render` request the node matrix
@@ -20,18 +26,21 @@
 //! use `FpuF32`/`VuF32` (the same PS2 operation order; `row_combine` is the old
 //! `mula`/`madda`/`madda`/`madd` sequence). The matrix copies are whole 128-bit qword copies in
 //! the old read-all-then-write order. Not reproduced on purpose: cycle charges, guest stack
-//! frames and saved registers (apart from the two scratch buffers), event back-edge timing in
-//! the push-back walk (a native loop charges no cycles), the old VU0/FPU/FCC scratch leftovers,
-//! and stale argument lanes for callees that ignore them. Kernel services: none.
+//! frames and saved registers (apart from the two scratch buffers), the event back-edge in the
+//! push-back walk (a native loop charges no cycles), the old VU0/FPU/FCC scratch leftovers, and
+//! stale argument lanes for callees that ignore them. Kernel services: none.
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{read_dyn_emitter, read_static_emitter};
+use ssx3_game_base::obj_node::{
+    adopt_mod_link, mod_link_next, mod_link_prev, set_mod_link_next, set_mod_link_prev,
+    with_mod_link,
+};
 
 ssx3_ee_rt::guest_struct! {
     /// Rotation and draw parameters after the texture.
@@ -55,13 +64,19 @@ ssx3_ee_rt::guest_struct! {
 }
 
 ssx3_ee_rt::guest_struct! {
-    /// The moving emitter's inputs, starting after the effect owner. The transformed points
-    /// and the emitter itself stay available by address to the particle system.
+    /// The moving emitter's inputs, starting after the effect owner, and its world points. The
+    /// emitter itself stays available by address to the particle system.
     pub(crate) struct DynamicParticleModifier: 0x254 {
         0x00 => node: u32,
         0x04 => pub(crate) fade: i32,
         0x08 => done: u32,
         0x10 => local_a: [u32; 4],
+        0x20 =>
+            /// `Pos` (`+0x30`): `local_a` in world space, read by `DynamicEmitter_Spawn`.
+            pos: [u32; 4],
+        0x30 =>
+            /// `Vel` (`+0x40`): `local_b` in world space, read by `DynamicEmitter_Spawn`.
+            vel: [u32; 4],
         0x40 => local_b: [u32; 4],
         0x250 => definition: u32,
     }
@@ -142,9 +157,12 @@ const PMOD_EMITTER: u32 = 0x50;
 const PMOD_DEF: u32 = 0x1e0;
 const PMOD_SHARED: u32 = 0x1e4;
 
-/// `DynamicParticleModifier` fields.
-const DPM_WORLD_A: u32 = 0x30;
-const DPM_WORLD_B: u32 = 0x40;
+/// `DynamicParticleModifier` fields: `Pos` and `Vel` (the world points handed to the emitter by
+/// address; typed as `DynamicParticleModifier::pos`/`vel`).
+const DPM_POS: u32 = 0x30;
+const DPM_VEL: u32 = 0x40;
+/// The bytes of `Pos` and `Vel` together.
+const DPM_POINTS_LEN: u32 = 0x20;
 const DPM_EMITTER: u32 = 0x60;
 #[cfg(test)]
 const DPM_LIVE: u32 = 0x240;
@@ -153,10 +171,6 @@ const DPM_DEF_POINT: u32 = 0x48;
 
 /// `HaloModifier` fields.
 const HALO_TEXTURE: u32 = 0x10;
-
-/// Modifier-list link offsets: `next` at `+0`, `prev` at `+4`.
-const LINK_NEXT: u32 = 0x00;
-const LINK_PREV: u32 = 0x04;
 
 /// The stream write block lengths (`ParticleModifier_Save`, `HaloModifier_Save`, dynamic save).
 const BLOCK_SHARED_LEN: u64 = 4;
@@ -266,19 +280,19 @@ fn stream_write(c: &mut Cpu, stream_full: u64, data: u64, size: u64) -> R<()> {
 
 /// `void ModifierList_PushFront(ModifierList* list, Modifier* m)` (0x345700): push `m` at the
 /// head. Returns the old final `v0` (the sign-extended head word reloaded after the first
-/// link write).
+/// link write: `m` can be the list's own head link).
 pub fn modifier_list_push_front(c: &mut Cpu, list_full: u64, m_full: u64) -> u64 {
     let list = list_full as u32;
     let m = m_full as u32;
-    let head = c.lw(list);
+    let head = mod_link_next(c, list);
     if head != 0 {
-        c.sw((head as u32).wrapping_add(LINK_PREV), m_full);
+        set_mod_link_prev(c, head, m);
     }
-    c.sw(m.wrapping_add(LINK_PREV), list_full);
-    let v0 = c.lw(list);
-    c.sw(m.wrapping_add(LINK_NEXT), v0);
-    c.sw(list.wrapping_add(LINK_NEXT), m_full);
-    v0
+    set_mod_link_prev(c, m, list);
+    let first = mod_link_next(c, list);
+    set_mod_link_next(c, m, first);
+    set_mod_link_next(c, list, m);
+    sx(first)
 }
 
 // --- ModifierList_Unlink. ----------------------------------------------------------------------
@@ -288,41 +302,44 @@ pub fn modifier_list_push_front(c: &mut Cpu, list_full: u64, m_full: u64) -> u64
 /// leaves `v0` untouched.
 pub fn modifier_list_unlink(c: &mut Cpu, m_full: u64) -> Option<u64> {
     let m = m_full as u32;
-    let next = c.lw(m.wrapping_add(LINK_NEXT));
+    let next = mod_link_next(c, m);
     let mut v0 = None;
-    let v1;
-    if next == 0 {
-        v1 = c.lw(m.wrapping_add(LINK_PREV));
+    let prev = if next == 0 {
+        mod_link_prev(c, m)
     } else {
-        let prev = c.lw(m.wrapping_add(LINK_PREV));
-        c.sw((next as u32).wrapping_add(LINK_PREV), prev);
-        v1 = c.lw(m.wrapping_add(LINK_PREV));
-        v0 = Some(prev);
+        let prev = mod_link_prev(c, m);
+        set_mod_link_prev(c, next, prev);
+        v0 = Some(sx(prev));
+        // Read again: `next` can be `m` itself.
+        mod_link_prev(c, m)
+    };
+    if prev != 0 {
+        let next = mod_link_next(c, m);
+        set_mod_link_next(c, prev, next);
+        v0 = Some(sx(next));
     }
-    if v1 == 0 {
-        c.sw(m.wrapping_add(LINK_PREV), 0);
-    } else {
-        let n = c.lw(m.wrapping_add(LINK_NEXT));
-        c.sw(v1 as u32, n);
-        c.sw(m.wrapping_add(LINK_PREV), 0);
-        v0 = Some(n);
-    }
-    c.sw(m.wrapping_add(LINK_NEXT), 0);
+    set_mod_link_prev(c, m, 0);
+    set_mod_link_next(c, m, 0);
     v0
 }
 
 // --- ParticleModifier_BaseCtor. ----------------------------------------------------------------
 
 /// `ParticleModifier* ParticleModifier_BaseCtor(ParticleModifier* m, void* o, ...)` (0x345798):
-/// initialise the base fields and bump the instance counter. Returns the whole incoming `m`.
+/// initialise the base fields, adopt the effect link (`ModLink`, cleared) and bump the instance
+/// counter. Returns the whole incoming `m`.
 pub fn particle_modifier_base_ctor(c: &mut Cpu, this_full: u64, owner_full: u64) -> u64 {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let count = rd32(c, gp.wrapping_add(MODIFIER_COUNT_GP));
     c.sw(this.wrapping_add(MODIFIER_OWNER), owner_full);
     c.sw(this.wrapping_add(MODIFIER_VTABLE), sx(PMOD_BASE_VTABLE));
-    c.sw(this.wrapping_add(0), 0);
-    c.sw(this.wrapping_add(4), 0);
+    // The effect link is typed from here on (the vtable and owner words stay guest).
+    adopt_mod_link(c, this);
+    with_mod_link(c, this, |l| {
+        l.next = 0;
+        l.prev = 0;
+    });
     c.sw(
         gp.wrapping_add(MODIFIER_COUNT_GP),
         sx(count.wrapping_add(1)),
@@ -670,20 +687,23 @@ pub fn halo_modifier_update(c: &mut Cpu, h_full: u64) {
 fn particle_update(c: &mut Cpu, s: u32, emit: u64, step: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     c.f[12] = rd32(c, gp.wrapping_sub(step));
-    call_full(
-        c,
-        EMITTER_UPDATE_10D0,
-        [
-            sx(s.wrapping_add(DPM_EMITTER)),
-            sx(s.wrapping_add(DPM_WORLD_A)),
-            sx(s.wrapping_add(DPM_WORLD_B)),
-            emit,
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    // `DynamicEmitter_Spawn` reads `Pos`/`Vel` through its pointers: open them to it.
+    c.peek_span(s.wrapping_add(DPM_POS), DPM_POINTS_LEN, |c| {
+        call_full(
+            c,
+            EMITTER_UPDATE_10D0,
+            [
+                sx(s.wrapping_add(DPM_EMITTER)),
+                sx(s.wrapping_add(DPM_POS)),
+                sx(s.wrapping_add(DPM_VEL)),
+                emit,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )
+    })?;
     Ok(())
 }
 
@@ -729,8 +749,8 @@ pub fn dynamic_particle_modifier_update(c: &mut Cpu, this_full: u64) -> R<()> {
 
 /// `void DynamicParticleModifier_TransformPoints(DynamicParticleModifier* m)` (0x345ef8):
 /// fetch the world matrix of the modifier's node on its instance into the old frame's stack
-/// matrix, and transform the two node-space points (`+0x20`, `+0x50`) into world space (`+0x30`,
-/// `+0x40`) with the VU0 `mula`/`madda`/`madda`/`madd` sequence.
+/// matrix, and transform the two node-space points (`+0x20`, `+0x50`) into world space (`Pos`
+/// `+0x30`, `Vel` `+0x40`, typed) with the VU0 `mula`/`madda`/`madda`/`madd` sequence.
 pub fn dynamic_particle_modifier_transform_points(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let params = DynamicParticleModifier::of(this);
@@ -751,10 +771,12 @@ pub fn dynamic_particle_modifier_transform_points(c: &mut Cpu, this_full: u64) -
         let (a, b) = c.read_object(params, |p: &DynamicParticleModifier| {
             (p.local_a.map(VuF32), p.local_b.map(VuF32))
         });
-        let out_a = row_combine(rows, a);
-        wrq(c, this.wrapping_add(DPM_WORLD_A), out_a);
-        let out_b = row_combine(rows, b);
-        wrq(c, this.wrapping_add(DPM_WORLD_B), out_b);
+        let pos = row_combine(rows, a).map(|v| v.0);
+        let vel = row_combine(rows, b).map(|v| v.0);
+        c.with_view(params, |p: &mut DynamicParticleModifier| {
+            p.pos = pos;
+            p.vel = vel;
+        });
         Ok(())
     })
 }
@@ -1065,24 +1087,15 @@ pub fn dynamic_particle_modifier_ctor(
 pub fn modifier_list_push_back(c: &mut Cpu, list_full: u64, node_full: u64) -> u64 {
     let list = list_full as u32;
     let node = node_full as u32;
-    let mut last = list_full;
-    let head = c.lw(list);
-    if head != 0 {
-        last = c.lw(list);
-        loop {
-            let next = c.lw(last as u32);
-            if next == 0 {
-                break;
-            }
-            last = c.lw(last as u32);
-            if event_due(c) {
-                deliver_event_here(c, 0x0034_5730);
-            }
-        }
+    let mut last = list;
+    let mut next = mod_link_next(c, list);
+    while next != 0 {
+        last = next;
+        next = mod_link_next(c, last);
     }
-    c.sw(node.wrapping_add(LINK_NEXT), 0);
-    c.sw(node.wrapping_add(LINK_PREV), last);
-    c.sw(last as u32, node_full);
+    set_mod_link_next(c, node, 0);
+    set_mod_link_prev(c, node, last);
+    set_mod_link_next(c, last, node);
     0
 }
 
@@ -1205,8 +1218,8 @@ pub fn dynamic_particle_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full
             EMITTER_UPDATE_10D0,
             [
                 emitter,
-                sx(this.wrapping_add(DPM_WORLD_A)),
-                sx(this.wrapping_add(DPM_WORLD_B)),
+                sx(this.wrapping_add(DPM_POS)),
+                sx(this.wrapping_add(DPM_VEL)),
                 1,
                 0,
                 0,
@@ -1517,6 +1530,17 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::obj_node::ModLink;
+
+    /// Adopt the links at `links` (all of them, stale: the block holds other bytes) on about half
+    /// of the seeds, after the fixture's raw writes.
+    fn maybe_adopt_links(c: &mut Cpu, adopt: bool, links: &[u32]) {
+        if adopt {
+            for &at in links {
+                crate::difftest::adopt_stale::<ModLink>(c, at);
+            }
+        }
+    }
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `effectlink`).
     const GATE: u32 = DATA + 0x2b70;
@@ -1946,6 +1970,7 @@ mod tests {
                 c.bus.write32(list, if seed % 3 == 0 { 0 } else { head });
                 c.g[A0][0] = ptr_hi(list, high_bits(&mut r, seed));
                 c.g[A1][0] = ptr_hi(m, high_bits(&mut r, seed / 2));
+                maybe_adopt_links(c, seed % 2 == 1, &[list, m, head]);
             },
             fakes::kernel_map,
             &[],
@@ -1984,6 +2009,7 @@ mod tests {
                 c.bus.write32(m, if has_next { next } else { 0 });
                 c.bus.write32(m + 4, if has_prev { prev } else { 0 });
                 c.g[A0][0] = ptr_hi(m, high_bits(&mut r, seed));
+                maybe_adopt_links(c, (seed / 4) % 2 == 1, &[m, next, prev]);
             },
             fakes::kernel_map,
             &[],
@@ -2020,6 +2046,8 @@ mod tests {
                 c.bus.write32(GAME_GP + 0xf04, count);
                 c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
                 c.g[A1][0] = full64(&mut r);
+                // A link already live at the block (the typed side adopts it either way).
+                maybe_adopt_links(c, (seed / 4) % 2 == 1, &[this]);
             },
             fakes::kernel_map,
             &[],
@@ -2351,7 +2379,7 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_dynamic_modifier_leaves_world_points_and_emitter_to_the_renderer() {
+    fn a_finished_dynamic_modifier_writes_back_its_world_points_and_leaves_the_emitter() {
         DynamicParticleModifier::check_layout();
         let mut c = crate::difftest::fresh();
         c.note_block(F, 0x270);
@@ -2359,19 +2387,53 @@ mod tests {
         dynamic_particle_modifier_update(&mut c, sx(F)).unwrap();
         let p = c.live_object::<DynamicParticleModifier>(F + 0x10).unwrap();
         p.local_a = [1, 2, 3, 4];
+        p.pos = [9, 10, 11, 12];
+        p.vel = [13, 14, 15, 16];
         p.local_b = [5, 6, 7, 8];
         p.definition = 0x8123_4567;
-        for at in [0x30, 0x40, 0x60, 0x240, 0x258] {
+        for at in [0x60, 0x240, 0x258] {
             c.bus.write32(F + at, !at);
         }
         c.free_block(F);
         assert!(c.live_object::<DynamicParticleModifier>(F + 0x10).is_none());
-        for at in [0x30, 0x40, 0x60, 0x240, 0x258] {
+        for at in [0x60, 0x240, 0x258] {
             assert_eq!(c.bus.read32(F + at), !at);
         }
         assert_eq!(c.bus.read32(F + 0x20), 1);
+        assert_eq!(c.bus.read32(F + DPM_POS), 9);
+        assert_eq!(c.bus.read32(F + DPM_VEL + 0xc), 16);
         assert_eq!(c.bus.read32(F + 0x5c), 8);
         assert_eq!(c.bus.read32(F + 0x260), 0x8123_4567);
+    }
+
+    /// The base constructor adopts the effect link; the list functions then keep it typed, and
+    /// the block's free writes it back.
+    #[test]
+    fn the_base_ctor_adopts_the_effect_link() {
+        let mut c = crate::difftest::fresh();
+        let head = F + 0x400;
+        c.note_block(F, 0x40);
+        c.note_block(F + 0x100, 0x40);
+        c.bus.write32(head, 0);
+        c.bus.write32(head + 4, 0);
+        particle_modifier_base_ctor(&mut c, sx(F), 0x8123_4567);
+        particle_modifier_base_ctor(&mut c, sx(F + 0x100), 0x8123_4568);
+        assert!(c.live_object::<ModLink>(F).is_some());
+        assert!(c.live_object::<ModLink>(F + 0x100).is_some());
+        modifier_list_push_back(&mut c, sx(head), sx(F));
+        modifier_list_push_front(&mut c, sx(head), sx(F + 0x100));
+        assert_eq!(mod_link_next(&mut c, head), F + 0x100);
+        assert_eq!(mod_link_next(&mut c, F + 0x100), F);
+        assert_eq!(mod_link_prev(&mut c, F), F + 0x100);
+        modifier_list_unlink(&mut c, sx(F + 0x100));
+        assert_eq!(mod_link_next(&mut c, head), F);
+        assert_eq!(mod_link_prev(&mut c, F), head);
+        c.free_block(F);
+        assert!(c.live_object::<ModLink>(F).is_none());
+        assert_eq!(c.bus.read32(F), 0);
+        assert_eq!(c.bus.read32(F + 4), head);
+        assert_eq!(c.bus.read32(F + MODIFIER_VTABLE), PMOD_BASE_VTABLE);
+        assert_eq!(c.bus.read32(F + MODIFIER_OWNER), 0x8123_4567);
     }
 
     // --- DynamicParticleModifier_Update (0x345f90). --------------------------------------------
@@ -2788,6 +2850,9 @@ mod tests {
                 fill(c, &mut r, node, 4);
                 c.g[A0][0] = ptr_hi(head, high_bits(&mut r, seed));
                 c.g[A1][0] = ptr_hi(node, high_bits(&mut r, seed / 2));
+                let mut links: Vec<u32> = (0..links).map(|i| F + 0x100 + 0x20 * i).collect();
+                links.extend([head, node]);
+                maybe_adopt_links(c, seed % 2 == 1, &links);
             },
             fakes::kernel_map,
             &[],

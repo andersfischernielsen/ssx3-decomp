@@ -27,6 +27,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{adopt_mod_link, with_mod_link};
 use ssx3_game_base::world_tables::table_word;
 use ssx3_game_intersect::nash::{self, List};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
@@ -584,8 +585,12 @@ pub fn rail_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64, model_ful
         this.wrapping_add(RAIL_VTABLE_FIELD),
         RAIL_MODIFIER_VTABLE as u64,
     );
-    c.sw(this, 0);
-    c.sw(this.wrapping_add(4), 0);
+    // The `cRailLink` base: a typed `ModLink` from here on (the vtable word stays guest).
+    adopt_mod_link(c, this);
+    with_mod_link(c, this, |l| {
+        l.next = 0;
+        l.prev = 0;
+    });
     c.sw(this.wrapping_add(RAIL_MODEL), model_full);
     let id = c.lw(desc.wrapping_add(RAIL_DESC_ID));
     c.sw(this.wrapping_add(RAIL_REF), id);

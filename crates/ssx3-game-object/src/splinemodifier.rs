@@ -35,6 +35,9 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    mod_link_next, mod_link_prev, set_mod_link_next, set_mod_link_prev, with_mod_link,
+};
 use ssx3_game_base::world_tables::{adopt_words, set_table_word, table_word};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
@@ -127,15 +130,16 @@ const FLAGS_MISS: u32 = 0x400;
 /// Vtable slot 3 (callback invoked while dirty) and its `{delta, fn}` entry.
 const VTABLE_DIRTY_SLOT: u32 = 0x18;
 
-/// Rail-link fields: `{ next @ +0, prev @ +4 }`.
+/// `cRailLink` fields (`ModLink`: `next` `+0x00`, `prev` `+0x04`), for the fixtures.
+#[cfg(test)]
 const LINK_NEXT: u32 = 0x00;
+#[cfg(test)]
 const LINK_PREV: u32 = 0x04;
 
 /// Loop back-edge resume points (`event` resumes at the loop head).
 const DTOR_LOOP_HEAD: u32 = 0x0035_a2b0;
 const ALLOC_INSTANCES_LOOP_HEAD: u32 = 0x0035_a410;
 const V24_LOOP_HEAD: u32 = 0x0035_a970;
-const PUSH_BACK_LOOP_HEAD: u32 = 0x0035_b6a0;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -661,63 +665,54 @@ pub fn multi_spline_modifier_release(c: &mut Cpu, this: u32) -> u64 {
 
 // --- Rail modifier list helpers. ---------------------------------------------------------------
 
-/// `void RailModifier_ListPushFront(Link** list, Link* item)` (0x35b670): insert `item` at the
-/// head of the list whose head word sits at `*list`.
-pub fn rail_modifier_list_push_front(c: &mut Cpu, list: u32, node: u32) {
-    let head = rd32(c, list);
+/// `void RailModifier_ListPushFront(cRailLink* list, cRailLink* item)` (0x35b670): insert `item`
+/// at the head of `list` (the head is `list->next`). `list->next` is read again after the stores,
+/// as the old body does: `item` may be the list or its head.
+pub fn rail_modifier_list_push_front(c: &mut Cpu, list: u32, item: u32) {
+    let head = mod_link_next(c, list);
     if head != 0 {
-        c.sw(head.wrapping_add(LINK_PREV), node as u64);
+        set_mod_link_prev(c, head, item);
     }
-    c.sw(node.wrapping_add(LINK_PREV), list as u64);
-    let head_now = c.lw(list);
-    c.sw(node.wrapping_add(LINK_NEXT), head_now);
-    c.sw(list, node as u64);
+    set_mod_link_prev(c, item, list);
+    let head = mod_link_next(c, list);
+    set_mod_link_next(c, item, head);
+    set_mod_link_next(c, list, item);
 }
 
-/// `void RailModifier_ListPushBack(Link* link, Link* item)` (0x35b690): walk `link->next` to
-/// the tail and append `item`.
+/// `void RailModifier_ListPushBack(cRailLink* link, cRailLink* item)` (0x35b690): follow `next`
+/// from `link` to the tail and append `item` there.
 pub fn rail_modifier_list_push_back(c: &mut Cpu, link: u32, item: u32) {
-    let mut cur = link;
-    if c.lw(link.wrapping_add(LINK_NEXT)) != 0 {
-        cur = c.lw(link.wrapping_add(LINK_NEXT)) as u32;
-        loop {
-            if c.lw(cur.wrapping_add(LINK_NEXT)) != 0 {
-                cur = c.lw(cur.wrapping_add(LINK_NEXT)) as u32;
-                if event_due(c) {
-                    deliver_event_here(c, PUSH_BACK_LOOP_HEAD);
-                }
-                continue;
-            }
-            c.sw(item.wrapping_add(LINK_NEXT), 0);
+    let mut tail = link;
+    loop {
+        let next = mod_link_next(c, tail);
+        if next == 0 {
             break;
         }
-    } else {
-        c.sw(item.wrapping_add(LINK_NEXT), 0);
+        tail = next;
     }
-    c.sw(item.wrapping_add(LINK_PREV), cur as u64);
-    c.sw(cur.wrapping_add(LINK_NEXT), item as u64);
+    set_mod_link_next(c, item, 0);
+    set_mod_link_prev(c, item, tail);
+    set_mod_link_next(c, tail, item);
 }
 
-/// `void RailModifier_ListUnlink(Link* link)` (0x35b6d0): unlink `link` from its doubly linked
-/// list and clear both link words.
+/// `void RailModifier_ListUnlink(cRailLink* link)` (0x35b6d0): unlink `link` from its list and
+/// clear both its words. Each word is read again after the neighbour's store, as the old body
+/// does: a neighbour may be `link` itself.
 pub fn rail_modifier_list_unlink(c: &mut Cpu, link: u32) {
-    let next = c.lw(link.wrapping_add(LINK_NEXT));
-
-    let prev = if next == 0 {
-        c.lw(link.wrapping_add(LINK_PREV))
-    } else {
-        let p = c.lw(link.wrapping_add(LINK_PREV));
-        c.sw((next as u32).wrapping_add(LINK_PREV), p);
-        c.lw(link.wrapping_add(LINK_PREV))
-    };
-    if prev == 0 {
-        c.sw(link.wrapping_add(LINK_PREV), 0);
-    } else {
-        let next_now = c.lw(link.wrapping_add(LINK_NEXT));
-        c.sw(prev as u32, next_now);
-        c.sw(link.wrapping_add(LINK_PREV), 0);
+    let next = mod_link_next(c, link);
+    if next != 0 {
+        let prev = mod_link_prev(c, link);
+        set_mod_link_prev(c, next, prev);
     }
-    c.sw(link.wrapping_add(LINK_NEXT), 0);
+    let prev = mod_link_prev(c, link);
+    if prev != 0 {
+        let next = mod_link_next(c, link);
+        set_mod_link_next(c, prev, next);
+    }
+    with_mod_link(c, link, |l| {
+        l.prev = 0;
+        l.next = 0;
+    });
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -874,6 +869,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::obj_node::adopt_mod_link;
     use ssx3_game_intersect::object_call_helpers::make_follower_live;
 
     const MS_COUNT: u32 = 0x04;
@@ -1592,7 +1588,8 @@ mod tests {
 
     // --- RailModifier_ListPushFront. ----------------------------------------------------------
     // Branches: head == 0 (skip head->prev write) and head != 0; alias cases (node == list,
-    // head == node/head == list) preserve the reload of *list before node->next.
+    // head == node/head == list) preserve the reload of *list before node->next. Seeds 20..39
+    // and 60..63 adopt the three links (every node/head pair once).
 
     pair_void!(
         old_rail_modifier_list_push_front,
@@ -1626,6 +1623,11 @@ mod tests {
                     _ => LINK,
                 };
                 put32(c, LINK, head);
+                if (seed / 20) % 2 == 1 {
+                    for at in [LINK, HEAD_NODE, NEXT_NODE] {
+                        adopt_mod_link(c, at);
+                    }
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | LINK as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | node as u64;
                 c.g[A2][0] = full64(&mut r);
@@ -1638,7 +1640,8 @@ mod tests {
 
     // --- RailModifier_ListPushBack. -----------------------------------------------------------
     // Branches: first link has next == 0 (append at head) and chains of 1..4 nodes (walk to
-    // the tail); item next cleared, item prev = tail, tail next = item.
+    // the tail); item next cleared, item prev = tail, tail next = item. Odd `seed / 5` adopts the
+    // chain and the item (every length once).
 
     pair_void!(
         old_rail_modifier_list_push_back,
@@ -1670,6 +1673,12 @@ mod tests {
                     put32(c, at, next);
                     put32(c, at + LINK_PREV, r.next_u32());
                 }
+                if (seed / 5) % 2 == 1 {
+                    for k in 0..=len {
+                        adopt_mod_link(c, NODE_BASE + 0x20 * k);
+                    }
+                    adopt_mod_link(c, HEAD_NODE);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | NODE_BASE as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | HEAD_NODE as u64;
                 c.g[A2][0] = full64(&mut r);
@@ -1682,7 +1691,8 @@ mod tests {
 
     // --- RailModifier_ListUnlink. -------------------------------------------------------------
     // Branches: next null/non-null and prev null/non-null (all four combinations), including
-    // next == prev and next/prev pointing at the link itself.
+    // next == prev and next/prev pointing at the link itself. Odd `seed / 8` adopts the three
+    // links (every case once).
 
     pair_void!(
         old_rail_modifier_list_unlink,
@@ -1715,6 +1725,11 @@ mod tests {
                 };
                 put32(c, LINK + LINK_NEXT, next);
                 put32(c, LINK + LINK_PREV, prev);
+                if (seed / 8) % 2 == 1 {
+                    for at in [LINK, NEXT_NODE, PREV_NODE] {
+                        adopt_mod_link(c, at);
+                    }
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | LINK as u64;
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);

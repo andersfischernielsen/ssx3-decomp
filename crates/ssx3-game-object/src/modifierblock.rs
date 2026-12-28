@@ -2,11 +2,15 @@
 //! `list-n22-object-modifierblock-1`): the world camera/getters, the modifier block's
 //! constructors/destructors and child forwarding, the sky box and the bridge spring setup.
 //!
-//! The four modifier words of a modifier block are typed (`mod_state`). Its lists, the modifier
-//! objects, the sky box, the bridge spring and the renderer's draw-state stack stay in guest RAM
-//! at their real layout and are reached through the named offsets below. Calls into code that is still register-level stay `call_full` calls by address
-//! with whole 64-bit argument lanes (same-unit calls included), so the call logs match the
-//! generated bodies'.
+//! The four modifier words of a modifier block are typed (`mod_state`), and so are the links of
+//! its two list heads and of every effect and rail modifier on them (`obj_node::ModLink`, keyed
+//! at the link): `ModifierBlock_ctor` adopts the block and both heads. The sky box's bucket links
+//! are `obj_node::NodeLinks` (adopted later by `ProcessList_Add`), and the view manager is read
+//! through `view_man`'s helpers. The link and node vtables, the modifier objects' other words, the
+//! sky box, the bridge spring and the renderer's draw-state stack stay in guest RAM at their real
+//! layout and are reached through the named offsets below. Calls into code that is still
+//! register-level stay `call_full` calls by address with whole 64-bit argument lanes (same-unit
+//! calls included), so the call logs match the generated bodies'.
 //!
 //! Accepted Rule 4 bridges: `ModifierBlock_Save` builds its `0x34`-byte header in Rust and copies
 //! it into a `0x40`-byte scratch frame for its single `stream->Write` call (the old frame's space
@@ -18,20 +22,23 @@
 //! float bits. `SkyBox_Render` leaves `1.0f` (`0x3f80_0000`) in `f12` for `DrawModel`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the two scratch buffers above), event back-edge delivery timing (native code charges no
-//! cycles, so the 60 Hz boundary fixtures never make an event due), stale incoming argument
+//! the two scratch buffers above), event back-edge delivery in the list walks (dropped: native
+//! code charges no cycles), stale incoming argument
 //! registers for callees that ignore them, and incidental `v0` leftovers on void paths. Kernel
 //! services: none.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    BLOCK_EFFECTS, BLOCK_RAILS, adopt_mod_link, mod_link_next, with_links, with_mod_link,
+};
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_base::section_cache::instance_count;
+use ssx3_game_base::view_man::{current_view, view_camera};
 use ssx3_game_base::world::{Resource, section_resource, world_cache};
 use ssx3_game_intersect::mod_state::{
     ModifierBlock, boost_of, tex_flip_of, transform_of, uv_scroll_of,
@@ -67,8 +74,6 @@ const GP_SSX_APP: u32 = 0x848; // gp - 0x848
 const APP_GAME: u32 = 0x84;
 #[cfg(test)]
 const GAME_VIEW_MAN: u32 = 0x84;
-const VIEW_MAN_CURRENT_VIEW: u32 = 0x14;
-const VIEW_MAN_CAMERAS: u32 = 0x04;
 const CAMERA_POSE: u32 = 0x20;
 
 const GP_SKY_DISABLE: u32 = 0x143c;
@@ -76,11 +81,10 @@ const GP_RENDERER: u32 = 0x2a90;
 const GP_TORQUE_SCALE: u32 = 0x2a88; // gp - 0x2a88
 const VIEW_MATRIX: u32 = 0x004f_f1a0;
 
-// The two lists of a modifier block.
-const MB_EFFECT_LIST: u32 = 0x10;
-const MB_EFFECT_VTABLE: u32 = 0x18;
-const MB_RAIL_LIST: u32 = 0x1c;
-const MB_RAIL_VTABLE: u32 = 0x24;
+// The two list heads of a modifier block (`tModifierBlock::Effect`, `::Rail`): their links are
+// `ModLink`s at `BLOCK_EFFECTS`/`BLOCK_RAILS`, their vtables stay guest.
+const EFFECT_HEAD_VTABLE: u32 = BLOCK_EFFECTS + LINK_VTABLE;
+const RAIL_HEAD_VTABLE: u32 = BLOCK_RAILS + LINK_VTABLE;
 const EFFECT_LINK_VTABLE: u32 = 0x0049_1340;
 const RAIL_LINK_VTABLE: u32 = 0x0049_1200;
 
@@ -95,10 +99,15 @@ const HDR_EFFECT_TYPES_LEN: u32 = 32;
 const HDR_BYTES: u32 = 0x34;
 const HDR_SCRATCH: u32 = 0x40;
 
-// Linked-list node / vtable slot layout.
-const LINK_PREV: u32 = 0x04;
+// Modifier layouts and vtable slots. The link words (`+0x00`, `+0x04`) are `ModLink`s.
+/// `cEffectLink`/`cRailLink`'s vptr (stays guest).
 const LINK_VTABLE: u32 = 0x08;
-const NODE_RAIL_ID: u32 = 0x30;
+/// `cRailModifier::SplineId`.
+const RAIL_SPLINE_ID: u32 = 0x30;
+/// `cPhysicsModifier`'s vptr (after its only member, `Active`).
+const PHYSICS_VTABLE: u32 = 0x04;
+/// `cObjNode`'s vptr.
+const NODE_VTABLE: u32 = 0x0c;
 const SLOT_DTOR: u32 = 0x08;
 const SLOT_FADE: u32 = 0x18;
 const SLOT_GET_TYPE: u32 = 0x10;
@@ -117,9 +126,7 @@ const SLOT_GET_PARENT: u32 = 0xc8;
 const SLOT_APPLY_FORCE: u32 = 0x158;
 const SLOT_V02: u32 = 0xb0;
 
-// Sky box fields.
-const SB_NEXT: u32 = 0x04;
-const SB_PREV: u32 = 0x08;
+// Sky box fields (its links at `+0x04`/`+0x08` are `NodeLinks`).
 const SB_VTABLE: u32 = 0x0c;
 const SB_SECTION: u32 = 0x10;
 const SB_INSTANCE: u32 = 0x14;
@@ -218,50 +225,66 @@ fn vtable_slot(c: &mut Cpu, vt: u32, off: u32) -> (u32, u32) {
 // --- World camera getters (0x2d1c20, 0x2d1c58). ------------------------------------------------
 
 /// `Vec4* World_GetCameraEye(int view)` (0x2d1c20): `SSXApp->Game->ViewMan->PlayerCamera[view]->Pose.P`.
+/// A view past the two cameras reads the view manager's neighbouring word, as the raw load did.
 pub fn world_get_camera_eye(c: &mut Cpu, view: u32) -> u32 {
-    let gp = c.g[GP][0] as u32;
-    let world = rd32(c, gp.wrapping_sub(GP_SSX_APP));
-    let viewer = rd32(c, world.wrapping_add(APP_GAME));
-    let table = c.read_object::<GameModule, _>(viewer, |g| g.view_man);
-    let entry = table.wrapping_add(view.wrapping_shl(2));
-    let eye = rd32(c, entry.wrapping_add(VIEW_MAN_CAMERAS));
-    eye.wrapping_add(CAMERA_POSE)
+    let vm = view_man(c);
+    view_camera(c, vm, view).wrapping_add(CAMERA_POSE)
 }
 
 /// `int World_GetCurrentViewIndex(void)` (0x2d1c58):
 /// `SSXApp->Game->ViewMan->m_uiCurrentView`.
 pub fn world_get_current_view_index(c: &mut Cpu) -> u32 {
+    let vm = view_man(c);
+    current_view(c, vm)
+}
+
+/// `SSXApp->Game->ViewMan`.
+fn view_man(c: &mut Cpu) -> u32 {
     let gp = c.g[GP][0] as u32;
-    let world = rd32(c, gp.wrapping_sub(GP_SSX_APP));
-    let viewer = rd32(c, world.wrapping_add(APP_GAME));
-    let table = c.read_object::<GameModule, _>(viewer, |g| g.view_man);
-    rd32(c, table.wrapping_add(VIEW_MAN_CURRENT_VIEW))
+    let app = rd32(c, gp.wrapping_sub(GP_SSX_APP));
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    c.read_object::<GameModule, _>(game, |g| g.view_man)
 }
 
 // --- Constructors. -----------------------------------------------------------------------------
 
 /// `ModifierBlock* ModifierBlock_ctor(ModifierBlock* b)` (0x352aa8): install the two embedded
-/// link vtables and clear the block, returning the whole incoming pointer.
+/// link vtables, adopt the block (its four modifier words) and its two list heads, clear them and
+/// return the whole incoming pointer. A failed allocation (`b == 0`) adopts nothing: the words
+/// land at address zero as before.
 pub fn modifier_block_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let b = this_full as u32;
-    c.sw(b.wrapping_add(MB_EFFECT_VTABLE), EFFECT_LINK_VTABLE as u64);
-    c.sw(b.wrapping_add(MB_RAIL_VTABLE), RAIL_LINK_VTABLE as u64);
-    c.sw(b.wrapping_add(MB_EFFECT_LIST), 0);
-    c.sw(b.wrapping_add(MB_EFFECT_LIST + LINK_PREV), 0);
-    c.sw(b.wrapping_add(MB_RAIL_LIST), 0);
-    c.sw(b.wrapping_add(MB_RAIL_LIST + LINK_PREV), 0);
+    c.sw(
+        b.wrapping_add(EFFECT_HEAD_VTABLE),
+        EFFECT_LINK_VTABLE as u64,
+    );
+    c.sw(b.wrapping_add(RAIL_HEAD_VTABLE), RAIL_LINK_VTABLE as u64);
+    if b != 0 {
+        c.object::<ModifierBlock>(b);
+        adopt_mod_link(c, b.wrapping_add(BLOCK_EFFECTS));
+        adopt_mod_link(c, b.wrapping_add(BLOCK_RAILS));
+    }
+    for head in [BLOCK_EFFECTS, BLOCK_RAILS] {
+        with_mod_link(c, b.wrapping_add(head), |l| {
+            l.next = 0;
+            l.prev = 0;
+        });
+    }
     c.with_view(b, ModifierBlock::clear);
     this_full
 }
 
 /// `SkyBox* SkyBox_ctor(SkyBox* s)` (0x353ac0): install the `cSkyBox` vtable, set the section to
-/// -1 and clear links and sky instance, returning the whole incoming pointer.
+/// -1 and clear links and sky instance, returning the whole incoming pointer. The links are a
+/// view until `ProcessList_Add` adopts them.
 pub fn sky_box_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let s = this_full as u32;
     c.sw(s.wrapping_add(SB_SECTION), 0xffff_ffff);
     c.sw(s.wrapping_add(SB_VTABLE), SKY_BOX_VTABLE as u64);
-    c.sw(s.wrapping_add(SB_NEXT), 0);
-    c.sw(s.wrapping_add(SB_PREV), 0);
+    with_links(c, s, |l| {
+        l.next = 0;
+        l.prev = 0;
+    });
     c.sw(s.wrapping_add(SB_INSTANCE), 0);
     this_full
 }
@@ -339,7 +362,7 @@ pub fn modifier_block_forward_v43(c: &mut Cpu, this_full: u64, a1: u64, a2: u64)
     };
     if obj_full != 0 {
         let obj = obj_full as u32;
-        let vt = rd32(c, obj.wrapping_add(SB_VTABLE));
+        let vt = rd32(c, obj.wrapping_add(NODE_VTABLE));
         let (delta, target) = vtable_slot(c, vt, SLOT_APPLY_FORCE);
         let a0 = sx(obj.wrapping_add(delta));
         call_full(c, target, [a0, a1, a2, obj_full, 0, 0, 0, 0])?;
@@ -366,24 +389,14 @@ pub fn modifier_block_forward_v42(c: &mut Cpu, this_full: u64, arg_full: u64) ->
 /// link in the block's effect list (`+0x10`).
 pub fn modifier_block_reset_particles(c: &mut Cpu, this_full: u64) -> R<()> {
     let block = this_full as u32;
-    let mut node_full = c.lw(block.wrapping_add(MB_EFFECT_LIST));
-    if node_full != 0 {
-        let mut vt = rd32(c, node_full as u32 + LINK_VTABLE);
-        loop {
-            let node = node_full as u32;
-            let next_full = c.lw(node);
-            let (delta, target) = vtable_slot(c, vt, SLOT_FADE);
-            let a0 = sx(node.wrapping_add(delta));
-            call_full(c, target, [a0, node_full, 0, 0, 0, 0, 0, 0])?;
-            node_full = next_full;
-            if node_full == 0 {
-                break;
-            }
-            vt = rd32(c, node_full as u32 + LINK_VTABLE);
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_3248);
-            }
-        }
+    let mut node = mod_link_next(c, block.wrapping_add(BLOCK_EFFECTS));
+    while node != 0 {
+        let vt = rd32(c, node.wrapping_add(LINK_VTABLE));
+        let next = mod_link_next(c, node);
+        let (delta, target) = vtable_slot(c, vt, SLOT_FADE);
+        let a0 = sx(node.wrapping_add(delta));
+        call_full(c, target, [a0, sx(node), 0, 0, 0, 0, 0, 0])?;
+        node = next;
     }
     Ok(())
 }
@@ -392,34 +405,21 @@ pub fn modifier_block_reset_particles(c: &mut Cpu, this_full: u64) -> R<()> {
 /// list; for each link whose slot 2 answer is 3, call slot 1 with flags 3.
 pub fn modifier_block_remove_dead_particles(c: &mut Cpu, this_full: u64) -> R<()> {
     let block = this_full as u32;
-    let mut node_full = c.lw(block.wrapping_add(MB_EFFECT_LIST));
-    if node_full != 0 {
-        let mut vt = rd32(c, node_full as u32 + LINK_VTABLE);
-        loop {
-            let node = node_full as u32;
-            let next_full = c.lw(node);
-            let (delta, target) = vtable_slot(c, vt, SLOT_GET_TYPE);
+    let mut node = mod_link_next(c, block.wrapping_add(BLOCK_EFFECTS));
+    while node != 0 {
+        let vt = rd32(c, node.wrapping_add(LINK_VTABLE));
+        let next = mod_link_next(c, node);
+        let (delta, target) = vtable_slot(c, vt, SLOT_GET_TYPE);
+        let a0 = sx(node.wrapping_add(delta));
+        let state = call_full(c, target, [a0, 0, 0, 0, 0, 0, 0, 0])?;
+        if state == 3 {
+            // The type query may have changed the vtable: the delete reads it again.
+            let vt = rd32(c, node.wrapping_add(LINK_VTABLE));
+            let (delta, target) = vtable_slot(c, vt, SLOT_DTOR);
             let a0 = sx(node.wrapping_add(delta));
-            let state = call_full(c, target, [a0, 0, 0, 0, 0, 0, 0, 0])?;
-            if state != 3 {
-                node_full = next_full;
-            } else {
-                if node_full != 0 {
-                    let vt2 = rd32(c, node.wrapping_add(LINK_VTABLE));
-                    let (delta2, target2) = vtable_slot(c, vt2, SLOT_DTOR);
-                    let a0 = sx(node.wrapping_add(delta2));
-                    call_full(c, target2, [a0, 3, 0, 0, 0, 0, 0, 0])?;
-                }
-                node_full = next_full;
-            }
-            if node_full == 0 {
-                break;
-            }
-            vt = rd32(c, node_full as u32 + LINK_VTABLE);
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_32a0);
-            }
+            call_full(c, target, [a0, 3, 0, 0, 0, 0, 0, 0])?;
         }
+        node = next;
     }
     Ok(())
 }
@@ -428,24 +428,15 @@ pub fn modifier_block_remove_dead_particles(c: &mut Cpu, this_full: u64) -> R<()
 /// list (`+0x1c`) comparing each node's spline id (`+0x30`) as a whole 64-bit value.
 pub fn modifier_block_has_rail_modifier(c: &mut Cpu, this_full: u64, id_full: u64) -> u32 {
     let block = this_full as u32;
-    let mut node_full = c.lw(block.wrapping_add(MB_RAIL_LIST));
-    if node_full == 0 {
-        return 0;
-    }
-    let mut id = c.lw((node_full as u32).wrapping_add(NODE_RAIL_ID));
-    loop {
-        if id == id_full {
+    let mut node = mod_link_next(c, block.wrapping_add(BLOCK_RAILS));
+    while node != 0 {
+        // The id word sign-extended (`lw`), compared with the whole 64-bit argument.
+        if c.lw(node.wrapping_add(RAIL_SPLINE_ID)) == id_full {
             return 1;
         }
-        node_full = c.lw(node_full as u32);
-        if node_full == 0 {
-            return 0;
-        }
-        id = c.lw((node_full as u32).wrapping_add(NODE_RAIL_ID));
-        if event_due(c) {
-            deliver_event_here(c, 0x0035_3428);
-        }
+        node = mod_link_next(c, node);
     }
+    0
 }
 
 // --- Destructors / save. -----------------------------------------------------------------------
@@ -561,54 +552,36 @@ pub fn modifier_block_save(c: &mut Cpu, block_full: u64, stream_full: u64) -> R<
     if physics_full != 0 {
         h.flags |= 8;
         let physics = physics_full as u32;
-        let vt = rd32(c, physics.wrapping_add(LINK_PREV));
+        let vt = rd32(c, physics.wrapping_add(PHYSICS_VTABLE));
         let (delta, target) = vtable_slot(c, vt, SLOT_GET_PHYSICS_TYPE);
         let a0 = sx(physics.wrapping_add(delta));
         let answer = call_full(c, target, [a0, physics_full, 0, 0, 0, 0, 0, 0])?;
         h.physics_type = answer as u32;
     }
 
-    let mut node_full = c.lw(block.wrapping_add(MB_EFFECT_LIST));
-    if node_full != 0 {
-        let mut vt = rd32(c, node_full as u32 + LINK_VTABLE);
-        loop {
-            let node = node_full as u32;
-            let (delta, target) = vtable_slot(c, vt, SLOT_GET_TYPE);
-            let a0 = sx(node.wrapping_add(delta));
-            let answer = call_full(c, target, [a0, 0, 0, 0, 0, 0, 0, 0])?;
-            let count = h.effect_count as usize;
-            if count >= HDR_EFFECT_TYPES_LEN as usize {
-                (c.hooks.fatal)(c, 0x0035_3448, "more than 32 modifier effects");
-                return Ok(());
-            }
-            h.effect_types[count] = answer as u8;
-            h.effect_count = h.effect_count.wrapping_add(1);
-            node_full = c.lw(node);
-            if node_full == 0 {
-                break;
-            }
-            vt = rd32(c, node_full as u32 + LINK_VTABLE);
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_3538);
-            }
+    let mut node = mod_link_next(c, block.wrapping_add(BLOCK_EFFECTS));
+    while node != 0 {
+        let vt = rd32(c, node.wrapping_add(LINK_VTABLE));
+        let (delta, target) = vtable_slot(c, vt, SLOT_GET_TYPE);
+        let a0 = sx(node.wrapping_add(delta));
+        let answer = call_full(c, target, [a0, 0, 0, 0, 0, 0, 0, 0])?;
+        let count = h.effect_count as usize;
+        if count >= HDR_EFFECT_TYPES_LEN as usize {
+            (c.hooks.fatal)(c, 0x0035_3448, "more than 32 modifier effects");
+            return Ok(());
         }
+        h.effect_types[count] = answer as u8;
+        h.effect_count = h.effect_count.wrapping_add(1);
+        node = mod_link_next(c, node);
     }
     if (h.effect_count as i32) > 0 {
         h.flags |= 0x10;
     }
 
-    let mut rail_full = c.lw(block.wrapping_add(MB_RAIL_LIST));
-    if rail_full != 0 {
-        loop {
-            h.rail_count = h.rail_count.wrapping_add(1);
-            rail_full = c.lw(rail_full as u32);
-            if rail_full == 0 {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_3588);
-            }
-        }
+    let mut rail = mod_link_next(c, block.wrapping_add(BLOCK_RAILS));
+    while rail != 0 {
+        h.rail_count = h.rail_count.wrapping_add(1);
+        rail = mod_link_next(c, rail);
     }
     if (h.rail_count as i32) > 0 {
         h.flags |= 0x20;
@@ -644,51 +617,31 @@ pub fn modifier_block_save(c: &mut Cpu, block_full: u64, stream_full: u64) -> R<
     let physics_full = boost_of(c, block);
     if physics_full != 0 {
         let physics = physics_full as u32;
-        let vt = rd32(c, physics.wrapping_add(LINK_PREV));
+        let vt = rd32(c, physics.wrapping_add(PHYSICS_VTABLE));
         let (delta, target) = vtable_slot(c, vt, SLOT_SAVE_PHYSICS);
         let a0 = sx(physics.wrapping_add(delta));
         call_full(c, target, [a0, stream_full, physics_full, 0, 0, 0, 0, 0])?;
     }
 
     if (h.effect_count as i32) > 0 {
-        let mut node_full = c.lw(block.wrapping_add(MB_EFFECT_LIST));
-        if node_full != 0 {
-            let mut vt = rd32(c, node_full as u32 + LINK_VTABLE);
-            loop {
-                let node = node_full as u32;
-                let (delta, target) = vtable_slot(c, vt, SLOT_SAVE_EFFECT);
-                let a0 = sx(node.wrapping_add(delta));
-                call_full(c, target, [a0, stream_full, 0, 0, 0, 0, 0, 0])?;
-                node_full = c.lw(node);
-                if node_full == 0 {
-                    break;
-                }
-                vt = rd32(c, node_full as u32 + LINK_VTABLE);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0035_3658);
-                }
-            }
+        let mut node = mod_link_next(c, block.wrapping_add(BLOCK_EFFECTS));
+        while node != 0 {
+            let vt = rd32(c, node.wrapping_add(LINK_VTABLE));
+            let (delta, target) = vtable_slot(c, vt, SLOT_SAVE_EFFECT);
+            let a0 = sx(node.wrapping_add(delta));
+            call_full(c, target, [a0, stream_full, 0, 0, 0, 0, 0, 0])?;
+            node = mod_link_next(c, node);
         }
     }
 
     if (h.rail_count as i32) > 0 {
-        let mut node_full = c.lw(block.wrapping_add(MB_RAIL_LIST));
-        if node_full != 0 {
-            let mut vt = rd32(c, node_full as u32 + LINK_VTABLE);
-            loop {
-                let node = node_full as u32;
-                let (delta, target) = vtable_slot(c, vt, SLOT_GET_TYPE);
-                let a0 = sx(node.wrapping_add(delta));
-                call_full(c, target, [a0, stream_full, 0, 0, 0, 0, 0, 0])?;
-                node_full = c.lw(node);
-                if node_full == 0 {
-                    break;
-                }
-                vt = rd32(c, node_full as u32 + LINK_VTABLE);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0035_3698);
-                }
-            }
+        let mut node = mod_link_next(c, block.wrapping_add(BLOCK_RAILS));
+        while node != 0 {
+            let vt = rd32(c, node.wrapping_add(LINK_VTABLE));
+            let (delta, target) = vtable_slot(c, vt, SLOT_GET_TYPE);
+            let a0 = sx(node.wrapping_add(delta));
+            call_full(c, target, [a0, stream_full, 0, 0, 0, 0, 0, 0])?;
+            node = mod_link_next(c, node);
         }
     }
 
@@ -854,20 +807,20 @@ pub fn modifier_block_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()
         [this_full, u64::MAX, 0, 0, 0, 0, 0, 0],
     )?;
 
-    c.sw(this.wrapping_add(MB_RAIL_VTABLE), RAIL_LINK_VTABLE as u64);
+    c.sw(this.wrapping_add(RAIL_HEAD_VTABLE), RAIL_LINK_VTABLE as u64);
     call_full(
         c,
         RAIL_LIST_UNLINK,
-        [sx(this.wrapping_add(MB_RAIL_LIST)), 0, 0, 0, 0, 0, 0, 0],
+        [sx(this.wrapping_add(BLOCK_RAILS)), 0, 0, 0, 0, 0, 0, 0],
     )?;
     c.sw(
-        this.wrapping_add(MB_EFFECT_VTABLE),
+        this.wrapping_add(EFFECT_HEAD_VTABLE),
         EFFECT_LINK_VTABLE as u64,
     );
     call_full(
         c,
         MODIFIER_LIST_UNLINK,
-        [sx(this.wrapping_add(MB_EFFECT_LIST)), 0, 0, 0, 0, 0, 0, 0],
+        [sx(this.wrapping_add(BLOCK_EFFECTS)), 0, 0, 0, 0, 0, 0, 0],
     )?;
 
     if (flags_full & 1) != 0 {
@@ -914,27 +867,26 @@ pub fn modifier_block_clear_transform_finished(c: &mut Cpu, this_full: u64) -> R
 pub fn modifier_block_take_particle_list(c: &mut Cpu, this_full: u64, list_full: u64) -> R<()> {
     let block = this_full as u32;
     let list = list_full as u32;
-    let mut node_full = c.lw(list);
-    while node_full != 0 {
-        let node = node_full as u32;
-        let next_full = c.lw(node);
+    let mut node = mod_link_next(c, list);
+    while node != 0 {
+        // The next link is read before PushBack rewrites it.
+        let next = mod_link_next(c, node);
         let vt = rd32(c, node.wrapping_add(LINK_VTABLE));
         let (delta, target) = vtable_slot(c, vt, SLOT_FADE);
         let a0 = sx(node.wrapping_add(delta));
         call_full(c, target, [a0, 0, 0, 0, 0, 0, 0, 0])?;
-        let dest = sx(block.wrapping_add(MB_EFFECT_LIST));
+        let dest = sx(block.wrapping_add(BLOCK_EFFECTS));
         call_full(
             c,
             MODIFIER_LIST_PUSH_BACK,
-            [dest, node_full, 0, 0, 0, 0, 0, 0],
+            [dest, sx(node), 0, 0, 0, 0, 0, 0],
         )?;
-        node_full = next_full;
-        if node_full != 0 && event_due(c) {
-            deliver_event_here(c, 0x0035_33c8);
-        }
+        node = next;
     }
-    c.sw(list.wrapping_add(LINK_PREV), 0);
-    c.sw(list, 0);
+    with_mod_link(c, list, |l| {
+        l.prev = 0;
+        l.next = 0;
+    });
     Ok(())
 }
 
@@ -1265,10 +1217,12 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::maybe_stale;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::obj_node::{ModLink, NodeLinks};
+    use ssx3_game_base::view_man::{CAMERAS, CURRENT_VIEW, GameViewMan};
     use ssx3_game_base::world::World;
 
     const WORLD_SETS: u32 = 0x08;
@@ -1342,6 +1296,16 @@ mod tests {
     fn put_slot(c: &mut Cpu, vt: u32, off: u32, delta: u16, target: u32) {
         put16(c, vt + off, delta);
         put32(c, vt + off + 4, target);
+    }
+
+    /// About half the seeds adopt the links of a list (its heads and every node on it: all or
+    /// none), after every raw write, with their bytes inverted so a raw access goes wrong.
+    fn maybe_adopt_links(c: &mut Cpu, r: &mut Rng, links: &[u32]) {
+        if r.next_u32() % 2 == 0 {
+            for &link in links {
+                adopt_stale::<ModLink>(c, link);
+            }
+        }
     }
 
     // --- Gated fake callees. -------------------------------------------------------------------
@@ -1568,6 +1532,7 @@ mod tests {
                 fill(c, &mut r, table, 32);
                 let view = (seed % 8) as u64 | high_bits(&mut r, seed);
                 c.g[A0][0] = view;
+                maybe_stale::<GameViewMan>(c, &mut r, table);
             },
             fakes::kernel_map,
             &[],
@@ -1604,7 +1569,8 @@ mod tests {
                     1 => 0x8000_0001,
                     _ => r.next_u32(),
                 };
-                put32(c, viewman + VIEW_MAN_CURRENT_VIEW, v);
+                put32(c, viewman + CURRENT_VIEW, v);
+                maybe_stale::<GameViewMan>(c, &mut r, viewman);
             },
             fakes::kernel_map,
             &[],
@@ -1634,6 +1600,8 @@ mod tests {
                 fill(c, &mut r, obj, 0x40 / 4);
                 c.g[A0][0] = high_bits(&mut r, seed) | obj as u64;
                 maybe_stale::<ModifierBlock>(c, &mut r, obj);
+                maybe_stale::<ModLink>(c, &mut r, obj + BLOCK_EFFECTS);
+                maybe_stale::<ModLink>(c, &mut r, obj + BLOCK_RAILS);
             },
             fakes::kernel_map,
             &[],
@@ -1650,6 +1618,8 @@ mod tests {
         modifier_block_ctor(&mut c, 0);
         assert_eq!([0, 4, 8, 0xc].map(|at| c.bus.read32(at)), [0; 4]);
         assert!(c.live_object::<ModifierBlock>(0).is_none());
+        assert!(c.live_object::<ModLink>(BLOCK_EFFECTS).is_none());
+        assert!(c.live_object::<ModLink>(BLOCK_RAILS).is_none());
     }
 
     // --- ModifierBlock_GetTransformRadius. ----------------------------------------------------
@@ -1886,9 +1856,11 @@ mod tests {
             let nodes = DATA + 0x64000;
             let n = if seed % 5 == 0 { 0 } else { 1 + (seed / 5) % 3 };
             let mut head = 0u32;
+            let mut links = vec![block + BLOCK_EFFECTS];
             for i in (0..n).rev() {
                 let node = nodes + 0x100 * i;
                 let vt = DATA + 0x63000 + 0x100 * i;
+                links.push(node);
                 put32(c, node, head);
                 put32(c, node + LINK_VTABLE, vt);
                 put_slot(
@@ -1904,8 +1876,9 @@ mod tests {
                 );
                 head = node;
             }
-            put32(c, block + MB_EFFECT_LIST, head);
+            put32(c, block + BLOCK_EFFECTS, head);
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
+            maybe_adopt_links(c, &mut r, &links);
         });
     }
 
@@ -1941,9 +1914,11 @@ mod tests {
                 _ => (3, (seed >> 4) & 7),
             };
             let mut head = 0u32;
+            let mut links = vec![block + BLOCK_EFFECTS];
             for i in (0..n).rev() {
                 let node = nodes + 0x100 * i;
                 let vt = DATA + 0x63000 + 0x100 * i;
+                links.push(node);
                 put32(c, node, head);
                 put32(c, node + LINK_VTABLE, vt);
                 let dead = (dead_bits >> i) & 1 != 0;
@@ -1964,9 +1939,10 @@ mod tests {
                 put_slot(c, vt, SLOT_DTOR, delta_for(seed + 2 * i + 1, &mut r), FAKE);
                 head = node;
             }
-            put32(c, block + MB_EFFECT_LIST, head);
+            put32(c, block + BLOCK_EFFECTS, head);
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
             c.g[A1][0] = full64(&mut r);
+            maybe_adopt_links(c, &mut r, &links);
         });
     }
 
@@ -1993,18 +1969,20 @@ mod tests {
                 let nodes = DATA + 0x62100;
                 let n = if seed % 6 == 0 { 0 } else { 1 + (seed / 6) % 3 };
                 let mut head = 0u32;
+                let mut links = vec![block + BLOCK_RAILS];
                 for i in (0..n).rev() {
                     let node = nodes + 0x40 * i;
+                    links.push(node);
                     put32(c, node, head);
                     let id_word = match i {
                         0 => 0x21u32,
                         1 => 0x8000_0022,
                         _ => r.next_u32(),
                     };
-                    put32(c, node + NODE_RAIL_ID, id_word);
+                    put32(c, node + RAIL_SPLINE_ID, id_word);
                     head = node;
                 }
-                put32(c, block + MB_RAIL_LIST, head);
+                put32(c, block + BLOCK_RAILS, head);
                 let id_full = match seed % 7 {
                     0 => 0x21,
                     1 => 0x22,
@@ -2016,6 +1994,7 @@ mod tests {
                 };
                 c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
                 c.g[A1][0] = id_full;
+                maybe_adopt_links(c, &mut r, &links);
             },
             fakes::kernel_map,
             &[],
@@ -2043,6 +2022,7 @@ mod tests {
                 let obj = DATA + 0x62000;
                 fill(c, &mut r, obj, 0x40 / 4);
                 c.g[A0][0] = high_bits(&mut r, seed) | obj as u64;
+                maybe_stale::<NodeLinks>(c, &mut r, obj);
             },
             fakes::kernel_map,
             &[],
@@ -2308,11 +2288,13 @@ mod tests {
             let rail_ptr = if present(2) { rail } else { 0 };
             let secondary_ptr = if present(3) { secondary } else { 0 };
 
+            let mut links = vec![block + BLOCK_EFFECTS, block + BLOCK_RAILS];
             let n_id = (seed / 3) % 5;
             let mut id_head = 0u32;
             for i in (0..n_id).rev() {
                 let node = id_nodes + 0x20 * i;
                 let vt = DATA + 0x66000 + 0x100 * i;
+                links.push(node);
                 put32(c, node, id_head);
                 put32(c, node + LINK_VTABLE, vt);
                 let get_target = if seed % 31 == 0 && i == 0 {
@@ -2346,6 +2328,7 @@ mod tests {
             for i in (0..n_extra).rev() {
                 let node = extra_nodes + 0x20 * i;
                 let vt = DATA + 0x67000 + 0x100 * i;
+                links.push(node);
                 put32(c, node, extra_head);
                 put32(c, node + LINK_VTABLE, vt);
                 put_slot(c, vt, SLOT_GET_TYPE, delta_for(seed + i + 9, &mut r), FAKE);
@@ -2356,14 +2339,15 @@ mod tests {
             put32(c, block + MB_UV_SCROLL, uv_ptr);
             put32(c, block + MB_TEX_FLIP, rail_ptr);
             put32(c, block + MB_PHYSICS, secondary_ptr);
-            put32(c, block + MB_EFFECT_LIST, id_head);
-            put32(c, block + MB_RAIL_LIST, extra_head);
+            put32(c, block + BLOCK_EFFECTS, id_head);
+            put32(c, block + BLOCK_RAILS, extra_head);
 
             put64(c, CFG + CFG_RET, full64(&mut r));
             put32(c, CFG + CFG_UNWIND, (seed % 41 == 0) as u32);
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | stream as u64;
             maybe_stale::<ModifierBlock>(c, &mut r, block);
+            maybe_adopt_links(c, &mut r, &links);
         });
     }
 
@@ -2433,10 +2417,10 @@ mod tests {
             put32(c, APP + APP_GAME, GAME);
             put32(c, GAME + GAME_VIEW_MAN, VIEWMAN);
             fill(c, &mut r, VIEWMAN, 32);
-            put32(c, VIEWMAN + VIEW_MAN_CURRENT_VIEW, r.next_u32() % 4);
+            put32(c, VIEWMAN + CURRENT_VIEW, r.next_u32() % 4);
             for v in 0..4u32 {
                 let cam = CAMS + 0x100 * v;
-                put32(c, VIEWMAN + VIEW_MAN_CAMERAS + 4 * v, cam);
+                put32(c, VIEWMAN + CAMERAS + 4 * v, cam);
                 fill(c, &mut r, cam + CAMERA_POSE, 4);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SKY as u64;
@@ -2468,6 +2452,7 @@ mod tests {
             };
             c.g[A0][0] = high_bits(&mut r, seed) | obj as u64;
             c.g[A1][0] = flags;
+            maybe_adopt_links(c, &mut r, &[obj + BLOCK_EFFECTS, obj + BLOCK_RAILS]);
         });
     }
 
@@ -2533,19 +2518,22 @@ mod tests {
             let list = DATA + 0x62100;
             let src_nodes = DATA + 0x64000;
             fill(c, &mut r, block, 0x40 / 4);
+            let mut links = vec![block + BLOCK_EFFECTS, list];
             if seed % 3 == 0 {
-                put32(c, block + MB_EFFECT_LIST, 0);
+                put32(c, block + BLOCK_EFFECTS, 0);
             } else {
                 let existing = DATA + 0x64500;
+                links.push(existing);
                 put32(c, existing, 0);
                 put32(c, existing + 4, r.next_u32());
-                put32(c, block + MB_EFFECT_LIST, existing);
+                put32(c, block + BLOCK_EFFECTS, existing);
             }
             let n = if seed % 5 == 0 { 0 } else { 1 + (seed / 5) % 3 };
             let mut head = 0u32;
             for i in (0..n).rev() {
                 let node = src_nodes + 0x100 * i;
                 let vt = DATA + 0x65000 + 0x100 * i;
+                links.push(node);
                 put32(c, node, head);
                 put32(c, node + LINK_VTABLE, vt);
                 put_slot(
@@ -2565,6 +2553,7 @@ mod tests {
             put32(c, list + 4, r.next_u32());
             c.g[A0][0] = high_bits(&mut r, seed) | block as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | list as u64;
+            maybe_adopt_links(c, &mut r, &links);
         });
     }
 

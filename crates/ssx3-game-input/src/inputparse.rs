@@ -2,10 +2,11 @@
 //! `list-n6-input-inputparse-1`): the input script parser's lookups, the expression VM, the
 //! preprocessor's character plumbing and the pad queue.
 //!
-//! Everything stays in guest RAM where the register-level code still reads it: the parser
-//! (`InputParser`: the entry table at `+0x80e8`, 0x44 bytes each, its count at `+0x80e4`), the VM
-//! (`InputVM`: the argument word at `+4`, the 64 variable registers at `+8` and the builtins at
-//! `+0x108`), the preprocessor (`InputPreproc`: output length, capacity and buffer at
+//! The VM runs natively on a Rust `cInputExec` ([`crate::vmdata::InputExec`]) over a statement's
+//! words ([`vm_run`]); the compiled code is typed ([`crate::vmdata::OpCodes`]: the emitters write
+//! it through `op_word`/`set_op_word`/`set_op_half`). The rest stays in guest RAM: the parser
+//! (`InputParser`: the entry table at `+0x80e8`, 0x44 bytes each, its count at `+0x80e4`), the
+//! preprocessor (`InputPreproc`: output length, capacity and buffer at
 //! `+0/+4/+8`, the current character at `+0xc`), its input cursor (start, length and read
 //! pointer at `+0/+4/+8`, the line number at `+0xc`) and the pad queue (the ring words at
 //! `+0x2ee0/+0x2ee4`, the pad count at `+0x2ee8`, the pad pointers from `+0x2eec`), all through
@@ -16,9 +17,8 @@
 //! bodies'. Float arguments and results go through `f12` and `f0` as the game's ABI does.
 //!
 //! Floats: the VM does its arithmetic through [`FpuF32`] in the old operation order (the
-//! results reach guest memory). `f12` is written exactly where the old body wrote it (a register
-//! the register-level callees can see); the other FPU scratch registers and the FCC bit the old
-//! body left behind are not reproduced.
+//! results reach guest memory). `f12` carries the maths callees' argument; the FPU scratch
+//! registers and the FCC bit the old body left behind are not reproduced.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery on the loop back edges, stack
 //! frames (except the scratch buffers that register-level callees fill), the callee-saved
@@ -27,6 +27,7 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::vmdata::{InputExec, op_word, set_op_half, set_op_word, statement_words};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -47,10 +48,15 @@ const FIND_IDENTIFIER: u32 = 0x0032_1a40;
 const PARSER_ERROR: u32 = 0x0032_1500;
 /// `InputParser_EmitNode`: compiles an identifier's operand, returns the number of words.
 const EMIT_NODE: u32 = 0x0032_4678;
-/// `InputVM_ReadOperand`, `InputVM_GetRegPtr`, `InputVM_ReadBuiltin`, `InputVM_ReadPadChannel`.
+/// `InputVM_ReadOperand`, `InputVM_GetRegPtr`, `InputVM_ReadBuiltin`, `InputVM_ReadPadChannel`
+/// (the old VM bodies called them; the native VM does not: the tests drop them).
+#[cfg(test)]
 const VM_READ_OPERAND: u32 = 0x0032_5260;
+#[cfg(test)]
 const VM_GET_REG_PTR: u32 = 0x0032_52e8;
+#[cfg(test)]
 const VM_READ_BUILTIN: u32 = 0x0032_5430;
+#[cfg(test)]
 const VM_READ_PAD_CHANNEL: u32 = 0x0032_52f8;
 /// `Math_Atan`, `Math_Sin`, `Math_Cos`, `logf` and `expf` (float in `f12`, result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
@@ -98,12 +104,7 @@ const ERR_OUT_OF_SPACE: u32 = 0x0048_e228;
 /// The terminator word the compiled identifier ends with.
 const END_MARK: u32 = 0x20;
 
-// The VM (`InputVM`).
-/// The argument word the run stores (`+4`); the variable registers (`+8`, one float each); the
-/// builtins (`+0x108`).
-const VM_ARG: u32 = 0x4;
-const VM_REGS: u32 = 0x8;
-const VM_BUILTINS: u32 = 0x108;
+// The VM (`cInputExec`, `crate::vmdata::InputExec`).
 /// Operand ids: variables `< 0x40`, builtins `0x40..0x60`, pad channels `0x60..0x3fc`.
 const OPERAND_VARS: u32 = 0x40;
 const OPERAND_BUILTINS: u32 = 0x20;
@@ -281,29 +282,51 @@ pub fn compile_identifier(
         gcall(c, PARSER_ERROR, [parser, ERR_OUT_OF_SPACE])?;
         return Ok(u32::MAX);
     }
-    wr32(c, out, END_MARK);
+    set_op_word(c, out, END_MARK);
     Ok(words.wrapping_add(1))
 }
 
 // --- The expression VM. -----------------------------------------------------------------------------
+//
+// The VM runs natively on a Rust [`InputExec`] (`cInputExec`, never in guest RAM) over the words of
+// one statement ([`vm_run`]): operands read `temp`/`config` and the pad directly, the maths stay
+// calls by address. The six old VM addresses keep thin adapters over the old 0x188-byte layout
+// ([`InputExec::load`], the core, [`InputExec::store`] where the core changes the state).
 
-/// `InputVM* InputVM_Init(InputVM* vm)` (0x325250): clear the first word, return the object.
+/// The old `cInputExec` layout's `Temp` (`+0x8`) and `Config` (`+0x108`) offsets: the address
+/// `InputVM_GetRegPtr` answers, and the guest word `InputVM_ReadBuiltin` reads past `Config[31]`.
+const VM_REGS: u32 = 0x8;
+const VM_BUILTINS: u32 = 0x108;
+
+/// `InputVM* InputVM_Init(InputVM* vm)` (0x325250): clear `DefaultButtonModifier`, return the
+/// object.
 pub fn vm_init(c: &mut Cpu, vm: u32) -> u32 {
-    wr32(c, vm, 0);
+    let mut exec = InputExec::load(c, vm);
+    exec.default_modifier = 0;
+    exec.store(c, vm);
     vm
 }
 
-/// `float* InputVM_GetRegPtr(InputVM* vm, int index)` (0x3252e8): the register slot at
-/// `vm + index * 4 + 8`.
+/// `float* InputVM_GetRegPtr(InputVM* vm, int index)` (0x3252e8): the address of `Temp[index]`
+/// in the old layout, `vm + index * 4 + 8`.
 pub fn vm_get_reg_ptr(vm: u32, index: u32) -> u32 {
     vm.wrapping_add(index << 2).wrapping_add(VM_REGS)
 }
 
-/// `float InputVM_ReadBuiltin(InputVM* vm, int index)` (0x325430): 0.0 for index 0, else the
-/// builtin float at `vm + index * 4 + 0x108`.
-pub fn vm_read_builtin(c: &mut Cpu, vm: u32, index: u32) -> FpuF32 {
+/// `Config[index]`, 0.0 for index 0 (`index < 0x20`).
+fn builtin(exec: &InputExec, index: u32) -> FpuF32 {
     if index == 0 {
         return FpuF32::ZERO;
+    }
+    FpuF32(exec.config[index as usize])
+}
+
+/// `float InputVM_ReadBuiltin(InputVM* vm, int index)` (0x325430): 0.0 for index 0, else
+/// `Config[index]`. An index past `Config[31]` (no operand id reaches one) reads the guest word
+/// there, as the old body did.
+pub fn vm_read_builtin(c: &mut Cpu, vm: u32, index: u32) -> FpuF32 {
+    if index < OPERAND_BUILTINS {
+        return builtin(&InputExec::load(c, vm), index);
     }
     FpuF32(rd32(
         c,
@@ -311,108 +334,110 @@ pub fn vm_read_builtin(c: &mut Cpu, vm: u32, index: u32) -> FpuF32 {
     ))
 }
 
-/// `float InputVM_ReadOperand(InputVM* vm, int id)` (0x325260): a variable (`id < 0x40`), a
-/// builtin (`0x40..0x60`, through `InputVM_ReadBuiltin`), pad channel `(id - 0x60) / 6` reading
-/// `(id - 0x60) % 6` (`0x60..0x3fc`, through `InputVM_ReadPadChannel`), else 0.0.
-pub fn vm_read_operand(c: &mut Cpu, vm: u32, id: u32) -> R<FpuF32> {
+/// Operand `id`: a variable (`id < 0x40`), a builtin (`0x40..0x60`), pad channel `(id - 0x60) / 6`
+/// reading `(id - 0x60) % 6` (`0x60..0x3fc`), else 0.0.
+fn operand(c: &mut Cpu, exec: &InputExec, id: u32) -> R<FpuF32> {
     if id < OPERAND_VARS {
-        return Ok(FpuF32(rd32(
-            c,
-            vm.wrapping_add(id << 2).wrapping_add(VM_REGS),
-        )));
+        return Ok(FpuF32(exec.temp[id as usize]));
     }
-    let builtin = id.wrapping_sub(OPERAND_VARS);
-    if builtin < OPERAND_BUILTINS {
-        gcall(c, VM_READ_BUILTIN, [vm, builtin])?;
-        return Ok(FpuF32(c.f[0]));
+    let index = id.wrapping_sub(OPERAND_VARS);
+    if index < OPERAND_BUILTINS {
+        return Ok(builtin(exec, index));
     }
     let pad = id.wrapping_sub(OPERAND_PAD_BASE);
     if pad < OPERAND_PAD_SPAN {
-        gcall(c, VM_READ_PAD_CHANNEL, [vm, pad / 6, pad % 6])?;
-        return Ok(FpuF32(c.f[0]));
+        return pad_channel(c, exec, (pad / 6) as i32, pad % 6);
     }
     Ok(FpuF32::ZERO)
 }
 
-/// `f0 = InputVM_ReadOperand(vm, id)` through the call table (as the old body called it).
-fn operand(c: &mut Cpu, vm: u32, id: u32) -> R<FpuF32> {
-    gcall(c, VM_READ_OPERAND, [vm, id])?;
-    Ok(FpuF32(c.f[0]))
+/// `float InputVM_ReadOperand(InputVM* vm, int id)` (0x325260): operand `id` of the VM at `vm`.
+pub fn vm_read_operand(c: &mut Cpu, vm: u32, id: u32) -> R<FpuF32> {
+    let exec = InputExec::load(c, vm);
+    operand(c, &exec, id)
 }
 
-/// `InputVM_GetRegPtr(vm, index)` through the call table.
-fn reg_ptr(c: &mut Cpu, vm: u32, index: u32) -> R<u32> {
-    gcall(c, VM_GET_REG_PTR, [vm, index])
-}
-
-/// `float InputVM_Execute(InputVM* vm, void* arg, const u32* code)` (0x325450): store `arg` at
-/// `vm + 4`, run the opcode stream at `code` up to opcode 0x20, and return operand 0. An opcode
-/// above 0x20 does nothing. An instruction word holds the opcode (bits 0..5), the destination
-/// register (6..11) and two operand ids (12..21 and 22..31); a few opcodes read the first operand
-/// id from bits 6..15 or a skip count from bits 16..31, and opcode 0 is followed by a float word.
+/// `float InputVM_Execute(InputVM* vm, void* arg, const u32* code)` (0x325450): set `Pad` to
+/// `arg`, run the statement at `code` ([`vm_run`]) and return operand 0.
 pub fn vm_execute(c: &mut Cpu, vm: u32, arg: u32, code: u32) -> R<FpuF32> {
-    wr32(c, vm + VM_ARG, arg);
-    let mut idx: u32 = 0;
-    loop {
-        let ins = code.wrapping_add(idx << 2);
-        let w = rd32(c, ins);
-        idx = idx.wrapping_add(1);
+    let mut exec = InputExec::load(c, vm);
+    exec.pad = arg;
+    let words = statement_words(c, code);
+    let r = vm_run(c, &mut exec, &words);
+    exec.store(c, vm);
+    r
+}
+
+/// The VM (`cInputExec::execute`): run the statement `code` (its words through the END op 0x20,
+/// [`statement_words`]) on `exec` and return operand 0. An instruction word holds the opcode (bits
+/// 0..5), the destination register (6..11) and two operand ids (12..21 and 22..31); ops 2 and 3
+/// read the first operand id from bits 6..15 and a skip count from bits 16..31, op 0 is followed
+/// by a float word, an opcode above 0x20 does nothing. The words end the run like an END: the
+/// compiler always ends a statement with one (the old body read the guest words after it).
+pub fn vm_run(c: &mut Cpu, exec: &mut InputExec, code: &[u32]) -> R<FpuF32> {
+    let mut idx = 0usize;
+    while let Some(&w) = code.get(idx) {
+        idx += 1;
         let op = w & 0x3f;
         if op == OP_STOP {
             break;
         }
         if op < OP_STOP {
-            run_op(c, vm, code, ins, &mut idx, op, w)?;
+            run_op(c, exec, code, &mut idx, op, w)?;
         }
     }
-    operand(c, vm, 0)
+    operand(c, exec, 0)
+}
+
+/// The destination register of an instruction word.
+fn dest_reg(w: u32) -> usize {
+    ((w >> 6) & 0x3f) as usize
+}
+
+/// The two operand ids of an instruction word.
+fn operands(c: &mut Cpu, exec: &InputExec, w: u32) -> R<(FpuF32, FpuF32)> {
+    let a = operand(c, exec, (w >> 12) & 0x3ff)?;
+    let b = operand(c, exec, w >> 22)?;
+    Ok((a, b))
 }
 
 /// `dst = (op1 OP op2) ? 1.0 : 0.0` where `one_if` says which result of `cond` stores 1.0 (0x0b
 /// tests equality and stores 1.0 when it fails).
-fn compare(c: &mut Cpu, vm: u32, w: u32, one_if: bool, cond: fn(FpuF32, FpuF32) -> bool) -> R<()> {
-    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
-    let a = operand(c, vm, (w >> 12) & 0x3ff)?;
-    let b = operand(c, vm, w >> 22)?;
+fn compare(
+    c: &mut Cpu,
+    exec: &mut InputExec,
+    w: u32,
+    one_if: bool,
+    cond: fn(FpuF32, FpuF32) -> bool,
+) -> R<()> {
+    let (a, b) = operands(c, exec, w)?;
     let v = if cond(a, b) == one_if {
         FpuF32::ONE
     } else {
         FpuF32::ZERO
     };
-    wr32(c, dst, v.0);
+    exec.temp[dest_reg(w)] = v.0;
     Ok(())
 }
 
 /// `dst = op1 OP op2`.
-fn binary(c: &mut Cpu, vm: u32, w: u32, op: fn(FpuF32, FpuF32) -> FpuF32) -> R<()> {
-    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
-    let a = operand(c, vm, (w >> 12) & 0x3ff)?;
-    let b = operand(c, vm, w >> 22)?;
-    wr32(c, dst, op(a, b).0);
+fn binary(c: &mut Cpu, exec: &mut InputExec, w: u32, op: fn(FpuF32, FpuF32) -> FpuF32) -> R<()> {
+    let (a, b) = operands(c, exec, w)?;
+    exec.temp[dest_reg(w)] = op(a, b).0;
     Ok(())
 }
 
 /// `dst = f(a)` through one of the maths callees (`f12` carries the argument).
-fn unary(c: &mut Cpu, vm: u32, w: u32, target: u32) -> R<()> {
-    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
-    let a = operand(c, vm, (w >> 12) & 0x3ff)?;
-    let v = fcall(c, target, a)?;
-    wr32(c, dst, v.0);
+fn unary(c: &mut Cpu, exec: &mut InputExec, w: u32, target: u32) -> R<()> {
+    let a = operand(c, exec, (w >> 12) & 0x3ff)?;
+    exec.temp[dest_reg(w)] = fcall(c, target, a)?.0;
     Ok(())
 }
 
-/// `dst = max/min`: both operands are read, then the winner is read once more and stored.
-fn pick(c: &mut Cpu, vm: u32, w: u32, a_wins: fn(FpuF32, FpuF32) -> bool) -> R<()> {
-    let (a_idx, b_idx) = ((w >> 12) & 0x3ff, w >> 22);
-    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
-    let a = operand(c, vm, a_idx)?;
-    let b = operand(c, vm, b_idx)?;
-    let v = if a_wins(a, b) {
-        operand(c, vm, a_idx)?
-    } else {
-        operand(c, vm, b_idx)?
-    };
-    wr32(c, dst, v.0);
+/// `dst = max/min` (the old body read the winner once more: operand reads have no effect).
+fn pick(c: &mut Cpu, exec: &mut InputExec, w: u32, a_wins: fn(FpuF32, FpuF32) -> bool) -> R<()> {
+    let (a, b) = operands(c, exec, w)?;
+    exec.temp[dest_reg(w)] = if a_wins(a, b) { a.0 } else { b.0 };
     Ok(())
 }
 
@@ -421,140 +446,116 @@ fn trunc(a: FpuF32) -> FpuF32 {
     FpuF32::from_i32(a.to_i32())
 }
 
-/// One opcode; `w` is the instruction word at `ins`, `idx` the index of the word after it.
-fn run_op(c: &mut Cpu, vm: u32, code: u32, ins: u32, idx: &mut u32, op: u32, w: u32) -> R<()> {
-    let d_idx = (w >> 6) & 0x3f;
+/// One opcode; `w` is the instruction word, `idx` the index of the word after it.
+fn run_op(
+    c: &mut Cpu,
+    exec: &mut InputExec,
+    code: &[u32],
+    idx: &mut usize,
+    op: u32,
+    w: u32,
+) -> R<()> {
+    let d = dest_reg(w);
     let a_idx = (w >> 12) & 0x3ff;
-    let b_idx = w >> 22;
     match op {
-        // `dst = the float word following the instruction`.
+        // `dst = the float word following the instruction` (0 past the statement's words).
         0 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let at = code.wrapping_add(*idx << 2);
-            *idx = idx.wrapping_add(1);
-            let v = rd32(c, at);
-            wr32(c, dst, v);
+            exec.temp[d] = code.get(*idx).copied().unwrap_or(0);
+            *idx += 1;
         }
         // `dst = operand(a)`.
-        1 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let v = operand(c, vm, a_idx)?;
-            wr32(c, dst, v.0);
-        }
+        1 => exec.temp[d] = operand(c, exec, a_idx)?.0,
         // Skip `(word >> 16)` words when operand `(word >> 6) & 0x3ff` is zero.
         2 => {
-            let v = operand(c, vm, (w >> 6) & 0x3ff)?;
-            if v.eq_s(FpuF32::ZERO) {
-                *idx = idx.wrapping_add(c.lhu(ins.wrapping_add(2)) as u32);
+            if operand(c, exec, (w >> 6) & 0x3ff)?.eq_s(FpuF32::ZERO) {
+                *idx += (w >> 16) as usize;
             }
         }
         // Skip forward unconditionally.
-        3 => *idx = idx.wrapping_add(c.lhu(ins.wrapping_add(2)) as u32),
+        3 => *idx += (w >> 16) as usize,
         // `dst = (a != 0) || (b != 0)`, `dst = (a != 0) && (b != 0)`.
         4 | 5 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            let a_set = !a.eq_s(FpuF32::ZERO);
+            let a_set = !operand(c, exec, a_idx)?.eq_s(FpuF32::ZERO);
             let set = if op == 4 {
-                a_set || !operand(c, vm, b_idx)?.eq_s(FpuF32::ZERO)
+                a_set || !operand(c, exec, w >> 22)?.eq_s(FpuF32::ZERO)
             } else {
-                a_set && !operand(c, vm, b_idx)?.eq_s(FpuF32::ZERO)
+                a_set && !operand(c, exec, w >> 22)?.eq_s(FpuF32::ZERO)
             };
-            wr32(c, dst, FpuF32::from_i32(set as i32).0);
+            exec.temp[d] = FpuF32::from_i32(set as i32).0;
         }
         // `a > b`, `a >= b` (the compares are `b < a`, `b <= a`), `a < b`, `a <= b`, `a == b`,
         // `a != b`.
-        6 => compare(c, vm, w, true, |a, b| b.lt(a))?,
-        7 => compare(c, vm, w, true, |a, b| b.le(a))?,
-        8 => compare(c, vm, w, true, |a, b| a.lt(b))?,
-        9 => compare(c, vm, w, true, |a, b| a.le(b))?,
-        10 => compare(c, vm, w, true, |a, b| a.eq_s(b))?,
-        11 => compare(c, vm, w, false, |a, b| a.eq_s(b))?,
+        6 => compare(c, exec, w, true, |a, b| b.lt(a))?,
+        7 => compare(c, exec, w, true, |a, b| b.le(a))?,
+        8 => compare(c, exec, w, true, |a, b| a.lt(b))?,
+        9 => compare(c, exec, w, true, |a, b| a.le(b))?,
+        10 => compare(c, exec, w, true, |a, b| a.eq_s(b))?,
+        11 => compare(c, exec, w, false, |a, b| a.eq_s(b))?,
         // `a + b`, `a - b`, `a * b`, `a / b`.
-        12 => binary(c, vm, w, |a, b| a + b)?,
-        13 => binary(c, vm, w, |a, b| a - b)?,
-        14 => binary(c, vm, w, |a, b| a * b)?,
-        15 => binary(c, vm, w, |a, b| a.div(b))?,
+        12 => binary(c, exec, w, |a, b| a + b)?,
+        13 => binary(c, exec, w, |a, b| a - b)?,
+        14 => binary(c, exec, w, |a, b| a * b)?,
+        15 => binary(c, exec, w, |a, b| a.div(b))?,
         // `max(a, b)`, `min(a, b)`.
-        16 => pick(c, vm, w, |a, b| b.lt(a))?,
-        17 => pick(c, vm, w, |a, b| a.lt(b))?,
+        16 => pick(c, exec, w, |a, b| b.lt(a))?,
+        17 => pick(c, exec, w, |a, b| a.lt(b))?,
         // `pow(a, b)` = `exp(log(a) * b)`.
         18 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            let b = operand(c, vm, b_idx)?;
+            let (a, b) = operands(c, exec, w)?;
             let log = fcall(c, LOGF, a)?;
-            let v = fcall(c, EXPF, log * b)?;
-            wr32(c, dst, v.0);
+            exec.temp[d] = fcall(c, EXPF, log * b)?.0;
         }
         // `atan2(a, b)`: `atan(a / b)` corrected into the half plane, +-pi/2 for `b == 0`.
         19 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
             let zero = FpuF32::ZERO;
-            let a = operand(c, vm, a_idx)?;
-            let b = operand(c, vm, b_idx)?;
-            if !b.eq_s(zero) {
-                let mut t = fcall(c, MATH_ATAN, a.div(b))?;
-                c.f[12] = t.0;
-                if b.lt(zero) {
-                    if zero.lt(a) {
-                        t = t + gp_float(c, LIT_PI);
-                    } else {
-                        t = t - gp_float(c, LIT_PI_SUB);
-                    }
-                    c.f[12] = t.0;
+            let (a, b) = operands(c, exec, w)?;
+            let v = if !b.eq_s(zero) {
+                let t = fcall(c, MATH_ATAN, a.div(b))?;
+                if !b.lt(zero) {
+                    t
+                } else if zero.lt(a) {
+                    t + gp_float(c, LIT_PI)
+                } else {
+                    t - gp_float(c, LIT_PI_SUB)
                 }
-                wr32(c, dst, t.0);
             } else if a.eq_s(zero) {
-                wr32(c, dst, a.0);
+                a
             } else if !zero.le(a) {
-                let v = gp_float(c, LIT_HALF_PI_NEG);
-                wr32(c, dst, v.0);
+                gp_float(c, LIT_HALF_PI_NEG)
             } else {
-                let v = gp_float(c, LIT_HALF_PI);
-                wr32(c, dst, v.0);
-            }
+                gp_float(c, LIT_HALF_PI)
+            };
+            exec.temp[d] = v.0;
         }
         // `atan(a)`, `sin(a)`, `cos(a)`, `exp(a)`, `log(a)`.
-        20 => unary(c, vm, w, MATH_ATAN)?,
-        21 => unary(c, vm, w, MATH_SIN)?,
-        22 => unary(c, vm, w, MATH_COS)?,
-        23 => unary(c, vm, w, EXPF)?,
-        24 => unary(c, vm, w, LOGF)?,
+        20 => unary(c, exec, w, MATH_ATAN)?,
+        21 => unary(c, exec, w, MATH_SIN)?,
+        22 => unary(c, exec, w, MATH_COS)?,
+        23 => unary(c, exec, w, EXPF)?,
+        24 => unary(c, exec, w, LOGF)?,
         // `floor(a)`, `ceil(a)`.
         25 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
+            let a = operand(c, exec, a_idx)?;
             let mut n = trunc(a);
             if a.lt(n) {
                 n = n - FpuF32::ONE;
             }
-            wr32(c, dst, n.0);
+            exec.temp[d] = n.0;
         }
         26 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
+            let a = operand(c, exec, a_idx)?;
             let mut n = trunc(a);
             if n.lt(a) {
                 n = n + FpuF32::ONE;
             }
-            wr32(c, dst, n.0);
+            exec.temp[d] = n.0;
         }
         // `abs(a)`, `sqrt(a)`.
-        27 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            wr32(c, dst, a.abs().0);
-        }
-        28 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            wr32(c, dst, a.sqrt().0);
-        }
+        27 => exec.temp[d] = operand(c, exec, a_idx)?.abs().0,
+        28 => exec.temp[d] = operand(c, exec, a_idx)?.sqrt().0,
         // `a - floor(a / 2pi + 0.5) * 2pi` (wrap into [-pi, pi)).
         29 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
+            let a = operand(c, exec, a_idx)?;
             let half = FpuF32(0x3f00_0000);
             let inv = gp_float(c, LIT_INV_TWO_PI);
             let scaled = a * inv + half;
@@ -563,25 +564,18 @@ fn run_op(c: &mut Cpu, vm: u32, code: u32, ins: u32, idx: &mut u32, op: u32, w: 
                 n = n - FpuF32::ONE;
             }
             let two_pi = gp_float(c, LIT_TWO_PI);
-            let v = a - n * two_pi;
-            wr32(c, dst, v.0);
+            exec.temp[d] = (a - n * two_pi).0;
         }
         // `-a`.
-        30 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            wr32(c, dst, (-a).0);
-        }
+        30 => exec.temp[d] = (-operand(c, exec, a_idx)?).0,
         // `a == 0 ? 1.0 : 0.0` (logical not).
         31 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            let v = if a.eq_s(FpuF32::ZERO) {
+            let v = if operand(c, exec, a_idx)?.eq_s(FpuF32::ZERO) {
                 FpuF32::ONE
             } else {
                 FpuF32::ZERO
             };
-            wr32(c, dst, v.0);
+            exec.temp[d] = v.0;
         }
         _ => {}
     }
@@ -1016,9 +1010,11 @@ const LP_REQ_STATE: u32 = 0x71;
 const LP_DATA_LEN: u32 = 0x60;
 const LP_HALF: u32 = 0x80;
 
-// The `InputVM`: the default channel kind at `+0`, the pad it reads at `+4` (a `cInputPad`,
-// `crate::pad`).
+// The fixtures' old `cInputExec` layout: the default channel kind at `+0`, the pad it reads at
+// `+4` (a `cInputPad`, `crate::pad`).
+#[cfg(test)]
 const VM_DEF_KIND: u32 = 0x0;
+#[cfg(test)]
 const VM_LIST: u32 = 0x4;
 
 // The parser's expression-level fields.
@@ -1136,10 +1132,6 @@ fn rd8(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr8(c: &mut Cpu, a: u32, v: u32) {
     c.sb(a, v as u64);
-}
-
-fn wr16(c: &mut Cpu, a: u32, v: u32) {
-    c.sh(a, v as u64);
 }
 
 // --- Pads. ----------------------------------------------------------------------------------------
@@ -1599,42 +1591,42 @@ fn word_to_float(word: u32) -> FpuF32 {
     }
 }
 
-/// `float InputVM_ReadPadChannel(InputVM* vm, int idx, int kind)` (0x3252f8): button `idx` of the
-/// VM's pad (`crate::pad`). Kind 0 is its value, kinds 1..=4 its held, pressed, released or repeat
-/// word (as a float), kind 5 retries with the VM's default kind; a button past the count (or an
-/// unknown kind) gives 0.0.
-pub fn input_vm_read_pad_channel(c: &mut Cpu, vm: u32, idx: i32, kind: u32) -> R<FpuF32> {
+/// Button `idx` of the VM's pad (`crate::pad`): kind 0 is its value, kinds 1..=4 its held,
+/// pressed, released or repeat word (as a float), kind 5 retries with the VM's default kind; a
+/// button past the count (or an unknown kind) gives 0.0.
+fn pad_channel(c: &mut Cpu, exec: &InputExec, idx: i32, kind: u32) -> R<FpuF32> {
     let mut kind = kind;
-    let mut retried = false;
-    loop {
-        if kind >= 6 {
-            return Ok(FpuF32::ZERO);
-        }
+    if kind == 5 {
+        kind = exec.default_modifier;
         if kind == 5 {
-            if retried {
-                // The default kind is itself "default": the old loop never ends.
-                let pc = c.pc;
-                (c.hooks.fatal)(c, pc, "InputVM_ReadPadChannel: default kind is 5");
-                return Err(Unwound);
-            }
-            retried = true;
-            kind = rd32(c, vm + VM_DEF_KIND);
-            continue;
-        }
-        if idx < 0 {
-            // Channel operands are 0x60.. (`InputParser_PadChannelOperand`): the old body would
-            // read before the pad.
+            // The default kind is itself "default": the old loop never ends.
             let pc = c.pc;
-            (c.hooks.fatal)(c, pc, &format!("InputVM_ReadPadChannel: channel {idx}"));
+            (c.hooks.fatal)(c, pc, "InputVM_ReadPadChannel: default kind is 5");
             return Err(Unwound);
         }
-        let list = rd32(c, vm + VM_LIST);
-        return Ok(crate::pad::read(c, list, |p| match p.button(idx) {
-            None => FpuF32::ZERO,
-            Some(b) if kind == 0 => b.value,
-            Some(b) => word_to_float(b.word(kind)),
-        }));
     }
+    if kind >= 6 {
+        return Ok(FpuF32::ZERO);
+    }
+    if idx < 0 {
+        // Channel operands are 0x60.. (`InputParser_PadChannelOperand`): the old body would
+        // read before the pad.
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, &format!("InputVM_ReadPadChannel: channel {idx}"));
+        return Err(Unwound);
+    }
+    Ok(crate::pad::read(c, exec.pad, |p| match p.button(idx) {
+        None => FpuF32::ZERO,
+        Some(b) if kind == 0 => b.value,
+        Some(b) => word_to_float(b.word(kind)),
+    }))
+}
+
+/// `float InputVM_ReadPadChannel(InputVM* vm, int idx, int kind)` (0x3252f8): button `idx` of the
+/// VM's pad ([`pad_channel`] on the VM at `vm`).
+pub fn input_vm_read_pad_channel(c: &mut Cpu, vm: u32, idx: i32, kind: u32) -> R<FpuF32> {
+    let exec = InputExec::load(c, vm);
+    pad_channel(c, &exec, idx, kind)
 }
 
 // --- The lexer. -------------------------------------------------------------------------------------
@@ -2450,12 +2442,12 @@ fn emit_move(c: &mut Cpu, p: u32, dst: u32, code: u32, cap: i32, operand: u32) -
     if cap <= 0 {
         return emit_fail(c, p, ERR_OUT_OF_SPACE);
     }
-    let word = with_op(rd32(c, code), 1);
-    wr32(c, code, word);
-    let word = word & 0xffff_f03f;
+    // One read-modify-write of the code word (the old body stored the opcode first; `dst` is a
+    // result slot, never a code word).
+    let word = with_op(op_word(c, code), 1) & 0xffff_f03f;
     let dst_field = (rd32(c, dst) & 0x3f) << 6;
     let src_field = (operand & 0x3ff) << 12;
-    wr32(
+    set_op_word(
         c,
         code,
         (((word | dst_field) & 0xffc0_0fff) | src_field) & 0x003f_ffff,
@@ -2514,16 +2506,16 @@ pub fn input_parser_emit_node(
                 if cap <= 0 {
                     return emit_fail(c, p, ERR_OUT_OF_SPACE);
                 }
-                let word = with_op(rd32(c, code), 1);
-                wr32(c, code, word);
-                let word = word & 0xffff_f03f;
+                // The opcode and the destination before the by-address call, the operand after
+                // it (`dst` is a result slot, never a code word).
+                let word = with_op(op_word(c, code), 1) & 0xffff_f03f;
                 let dst_field = (rd32(c, dst) & 0x3f) << 6;
-                wr32(c, code, word | dst_field);
+                set_op_word(c, code, word | dst_field);
                 let index = rd32(c, node + PN_A);
                 let operand = gcall(c, PARSER_BUILTIN_OPERAND, [p, index])?;
-                let word = rd32(c, code);
+                let word = op_word(c, code);
                 let src_field = (operand & 0x3ff) << 12;
-                wr32(c, code, ((word & 0xffc0_0fff) | src_field) & 0x003f_ffff);
+                set_op_word(c, code, ((word & 0xffc0_0fff) | src_field) & 0x003f_ffff);
                 return Ok(1);
             }
             4 => return emit_constant(c, p, node, dst, code, cap),
@@ -2604,12 +2596,12 @@ fn emit_constant(c: &mut Cpu, p: u32, node: u32, dst: u32, code: u32, cap: i32) 
     if cap < 2 {
         return emit_fail(c, p, ERR_OUT_OF_SPACE);
     }
-    let word = rd32(c, code) & !0x3f;
-    wr32(c, code, word);
+    // `load dst` (the old body cleared the opcode, then stored the destination field alone: the
+    // word is that field; `dst` is a result slot, never a code word), then the value.
     let dst_field = (rd32(c, dst) & 0x3f) << 6;
-    wr32(c, code, dst_field);
+    set_op_word(c, code, dst_field);
     let value = rd32(c, node + PN_A);
-    wr32(c, code + 4, value);
+    set_op_word(c, code.wrapping_add(4), value);
     Ok(2)
 }
 
@@ -2644,9 +2636,12 @@ fn emit_conditional(
         // jz cond.
         let jz = code;
         let cond = rd32(c, cond_slot);
-        let word = rd32(c, jz);
-        let word = (with_op(word, 2) & 0xffff_003f) | ((cond & 0x3ff) << 6);
-        wr32(c, jz, word);
+        let word = op_word(c, jz);
+        set_op_word(
+            c,
+            jz,
+            (with_op(word, 2) & 0xffff_003f) | ((cond & 0x3ff) << 6),
+        );
         if cond < 0x40 {
             // Give the condition's temporary back to the pool.
             let pool = p.wrapping_add(EMIT_POOL);
@@ -2667,15 +2662,15 @@ fn emit_conditional(
         if skip > 0xffff {
             return emit_fail(c, p, MSG_EMIT_BRANCH);
         }
-        wr16(c, jz.wrapping_add(2), skip as u32);
+        set_op_half(c, jz.wrapping_add(2), skip as u16);
         let jmp = jz.wrapping_add((n2 as u32) << 2).wrapping_add(4);
         cap = cap.wrapping_sub(n2);
         if cap <= 0 {
             return emit_fail(c, p, ERR_OUT_OF_SPACE);
         }
         // jmp, then the `else` branch.
-        let word = rd32(c, jmp);
-        wr32(c, jmp, with_op(word, 3) & 0xffff_003f);
+        let word = op_word(c, jmp);
+        set_op_word(c, jmp, with_op(word, 3) & 0xffff_003f);
         let else_node = rd32(c, node + PN_C);
         c.g[T0][0] = sx(cap.wrapping_sub(1) as u32);
         c.g[T1][0] = sx(modifier);
@@ -2686,7 +2681,7 @@ fn emit_conditional(
         if n3 > 0xffff {
             return emit_fail(c, p, MSG_EMIT_BRANCH);
         }
-        wr16(c, jmp.wrapping_add(2), n3 as u32);
+        set_op_half(c, jmp.wrapping_add(2), n3 as u16);
         Ok(n1.wrapping_add(n2).wrapping_add(n3).wrapping_add(2))
     })
 }
@@ -3257,14 +3252,15 @@ pub fn input_parser_emit_binary_op(
             gcall(c, PARSER_ERROR, [p, ERR_OUT_OF_SPACE])?;
             return Ok(-1);
         }
-        let word = (rd32(c, code3) & !0x3f) | (op & 0x3f);
-        wr32(c, code3, word);
+        // One read-modify-write of the instruction word (the old body stored the opcode first;
+        // `dst` is a result slot, never a code word).
+        let word = (op_word(c, code3) & !0x3f) | (op & 0x3f);
         let word = word & 0xffff_f03f;
         let word = word | ((rd32(c, dst) & 0x3f) << 6);
         let word = word & 0xffc0_0fff;
         let word = word | ((lreg & 0x3ff) << 12);
         let word = word & 0x003f_ffff;
-        wr32(c, code3, word | (rreg << 22));
+        set_op_word(c, code3, word | (rreg << 22));
         Ok(n1.wrapping_add(n2).wrapping_add(1))
     })
 }
@@ -3305,13 +3301,13 @@ pub fn input_parser_emit_unary_op(
             gcall(c, PARSER_ERROR, [p, ERR_OUT_OF_SPACE])?;
             return Ok(-1);
         }
-        let word = (rd32(c, code2) & !0x3f) | (op & 0x3f);
-        wr32(c, code2, word);
+        // One read-modify-write of the instruction word (as the binary emitter).
+        let word = (op_word(c, code2) & !0x3f) | (op & 0x3f);
         let word = word & 0xffff_f03f;
         let word = word | ((rd32(c, dst) & 0x3f) << 6);
         let word = word & 0xffc0_0fff;
         let word = word | ((reg & 0x3ff) << 12);
-        wr32(c, code2, word & 0x003f_ffff);
+        set_op_word(c, code2, word & 0x003f_ffff);
         Ok(n.wrapping_add(1))
     })
 }
@@ -3885,6 +3881,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
+    use crate::vmdata::adopt_opcodes;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0` / `f0`.
@@ -3911,6 +3908,8 @@ mod tests {
     const BUF: u32 = DATA + 0x4000;
     const NEWMEM: u32 = DATA + 0x8000;
     const OUT: u32 = DATA + 0xc000;
+    /// A code buffer block of the compile test (its output pointer is `+0x40` in it).
+    const TEMP_CODE: u32 = DATA + 0x2_0000;
     const QUEUE: u32 = DATA + 0x10000;
     const VTABLE: u32 = DATA + 0x2000;
     const DEVICE: u32 = DATA + 0x2100;
@@ -4006,6 +4005,25 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         run_with(old, typed, entry, seeds, fakes::kernel_map, fix)
+    }
+
+    /// A code buffer at `start` (`len` bytes, a noted block so the code helpers find it), adopted
+    /// as typed `OpCodes` on even seeds. Called after every raw fixture write into it.
+    fn code_block(c: &mut Cpu, start: u32, len: u32, seed: u32) {
+        c.note_block(start, len);
+        if seed % 2 == 0 {
+            adopt_opcodes(c, start);
+        }
+    }
+
+    /// The old VM bodies call each other by address; the native VM reads its operands itself.
+    fn vm_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            VM_READ_OPERAND | VM_GET_REG_PTR | VM_READ_BUILTIN | VM_READ_PAD_CHANNEL => {
+                Map::Drop(0)
+            }
+            _ => fakes::kernel_map(c, r),
+        }
     }
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). ---------------------
@@ -4285,7 +4303,7 @@ mod tests {
     fn compile_identifier_boundary() {
         store_v0!(o, ssx3_ee::s10::f_003245a8__generated);
         store_v0!(t, a_compile_identifier);
-        run(o, t, 0x0032_45a8, 400, &|c, r, _| {
+        run(o, t, 0x0032_45a8, 400, &|c, r, seed| {
             elf_image(c);
             arm(c);
             let name = parser_fixture(c, r);
@@ -4295,7 +4313,8 @@ mod tests {
             }
             let room = pick_of(r, &[0, 1, 2, 3, 5, 8, 0xffff_ffff]);
             let ctx = r.next_u32();
-            args(c, &[PARSER, name, OUT, room, ctx]);
+            code_block(c, TEMP_CODE, 0x100, seed);
+            args(c, &[PARSER, name, TEMP_CODE + 0x40, room, ctx]);
         });
     }
 
@@ -4351,7 +4370,7 @@ mod tests {
     fn vm_read_operand_boundary() {
         store_f0!(o, ssx3_ee::s10::f_00325260__generated);
         store_f0!(t, a_vm_read_operand);
-        run(o, t, 0x0032_5260, 400, &|c, r, _| {
+        run_with(o, t, 0x0032_5260, 400, vm_map, &|c, r, _| {
             elf_image(c);
             vm_fixture(c, r);
             const IDS: [u32; 22] = [
@@ -4422,13 +4441,14 @@ mod tests {
         }
     }
 
-    /// Random programs with the real operand, register and maths callees on both sides; the result
-    /// is operand 0 (the stored float).
+    /// Random programs with the maths callees faked on both sides (the old body's operand and
+    /// register calls are dropped: the native VM reads its operands itself); the result is operand
+    /// 0 (the stored float). The code is an interior pointer of a code block, typed on even seeds.
     #[test]
     fn vm_execute_boundary() {
         store_f0!(o, ssx3_ee::s10::f_00325450__generated);
         store_f0!(t, a_vm_execute);
-        run(o, t, 0x0032_5450, 600, &|c, r, _| {
+        run_with(o, t, 0x0032_5450, 600, vm_map, &|c, r, seed| {
             elf_image(c);
             // Stack words the nested soft-float code reads but never writes: zero them, so the
             // two frame layouts read the same thing.
@@ -4438,6 +4458,7 @@ mod tests {
             arm_math(c);
             vm_fixture(c, r);
             program(c, r);
+            code_block(c, CODE - 0x20, 0x120, seed);
             let arg1 = r.next_u32();
             args(c, &[VM, arg1, CODE]);
         });
@@ -5964,7 +5985,7 @@ mod tests {
     fn input_parser_emit_node_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00324678__generated);
         store_v0!(t, a_emit_node);
-        run(o, t, 0x0032_4678, 1500, &|c, r, _| {
+        run(o, t, 0x0032_4678, 1500, &|c, r, seed| {
             elf_image(c);
             arm2(c);
             let kind = if r.next_u32() % 4 == 0 {
@@ -6018,6 +6039,7 @@ mod tests {
             fill_script(c, r, F2_EMIT_UNARY, &[0xffff_ffff, 0, 3, 5, 100]);
             let cap = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 5, 100]);
             let modifier = pick_of(r, &[0, 1, 2, 3, 4, 5, 6]);
+            code_block(c, CODEB - 0x20, 0x120, seed);
             args(c, &[PP2, node, DSTW, CODEB, cap, modifier]);
         });
     }
@@ -6588,8 +6610,9 @@ mod tests {
     fn input_parser_emit_binary_op_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00324ec8__generated);
         store_v0!(t, a_emit_binary_op);
-        run(o, t, 0x0032_4ec8, 2000, &|c, r, _| {
+        run(o, t, 0x0032_4ec8, 2000, &|c, r, seed| {
             emit3_fixture(c, r);
+            code_block(c, CODEB - 0x20, 0x120, seed);
             let cap = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 5, 100]);
             let (op, modifier) = (r.next_u32(), pick_of(r, &[0, 1, 5, 6]));
             args(c, &[PP2, NODES, DSTW, CODEB, cap, op, modifier]);
@@ -6601,8 +6624,9 @@ mod tests {
     fn input_parser_emit_unary_op_boundary() {
         store_v0!(o, ssx3_ee::s10::f_003250d8__generated);
         store_v0!(t, a_emit_unary_op);
-        run(o, t, 0x0032_50d8, 2000, &|c, r, _| {
+        run(o, t, 0x0032_50d8, 2000, &|c, r, seed| {
             emit3_fixture(c, r);
+            code_block(c, CODEB - 0x20, 0x120, seed);
             let cap = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 5, 100]);
             let (op, modifier) = (r.next_u32(), pick_of(r, &[0, 1, 5, 6]));
             args(c, &[PP2, NODES, DSTW, CODEB, cap, op, modifier]);

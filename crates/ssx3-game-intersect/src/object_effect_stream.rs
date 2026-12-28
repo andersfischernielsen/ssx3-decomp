@@ -18,10 +18,17 @@
 //! call's `v0` stored at `this + 0xc`, `s0` restored and the counter plus one stored back. The
 //! result is the whole 64-bit `this`.
 //!
-//! The typed body follows the order of the words: the three link stores first (a stream that
-//! lies inside the object reads its v-table word after them), then the v-table slot, the call,
-//! the counter read, the reference store, the counter store (an object whose reference word is
-//! the counter ends with the counter plus one, as before).
+//! The constructor creates the modifier's list link (`cEffectLink`): it adopts the typed
+//! `ModLink` at `this` (`obj_node`) after the v-table store (the v-table word at +8 stays guest)
+//! and clears its `next` and `prev` there. Then come the stream's v-table slot, the call, the
+//! counter read, the reference store and the counter store (an object whose reference word is
+//! the counter ends with the counter plus one, as before). The reference word (+0xc, the
+//! modifier's owner) stays guest.
+//!
+//! Not reproduced: a stream that lies inside the object, its v-table word being the link's
+//! `next` (the old body read the cleared word, a v-table at address 0). The game's streams are
+//! replay streams, never a modifier; the typed body reads the stream's word in guest RAM, where
+//! a live link is not.
 //!
 //! The real stream v-tables (WorldStateStream 0x481850, ReplayStream 0x481898) both have slot 2
 //! `Read` 0x26ea20, slot 3 `ReadObjectRef` 0x26eb48 and slot 4 `ReadNodeRef` 0x26ec08, all with
@@ -43,14 +50,14 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{adopt_mod_link, with_mod_link};
 
 type R<T> = Result<T, Unwound>;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
-/// The modifier's words: the list link (`next`, `prev`), the v-table and the stored reference.
-const LINK_NEXT: u32 = 0x0;
-const LINK_PREV: u32 = 0x4;
+/// The modifier's words after its list link (`ModLink`, typed): the v-table and the stored
+/// reference (`cEffectModifier::Instance`, guest).
 const VTABLE: u32 = 0x8;
 const REFERENCE: u32 = 0xc;
 /// The v-table the base constructor stores (the modifier base class).
@@ -79,15 +86,18 @@ fn gp(c: &Cpu) -> u32 {
 
 // --- The constructor. --------------------------------------------------------------------------
 
-/// `ParticleModifier_BaseCtor_2(this, stream)`: clear the list link, set the v-table; read the
-/// stored reference through the stream's v-table (slot 3, `this = stream + adjustment`), read the
-/// global modifier counter, store the reference (its low word) at `+0xc` and the counter plus one.
-/// The result is `this`, whole.
+/// `ParticleModifier_BaseCtor_2(this, stream)`: set the v-table, create the list link (adopted,
+/// cleared); read the stored reference through the stream's v-table (slot 3, `this = stream +
+/// adjustment`), read the global modifier counter, store the reference (its low word) at `+0xc`
+/// and the counter plus one. The result is `this`, whole.
 pub fn particle_modifier_base_ctor_2(c: &mut Cpu, this: u64, stream: u64) -> R<u64> {
     let this32 = this as u32;
-    wr32(c, at(this32, LINK_NEXT), 0);
     wr32(c, at(this32, VTABLE), MODIFIER_VTABLE);
-    wr32(c, at(this32, LINK_PREV), 0);
+    adopt_mod_link(c, this32);
+    with_mod_link(c, this32, |l| {
+        l.next = 0;
+        l.prev = 0;
+    });
     let stream32 = stream as u32;
     let vtable = rd32(c, stream32);
     let adjust = c.lh(at(vtable, STREAM_READ_OBJECT_REF)) as u32;
@@ -130,7 +140,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, store32};
     use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 300;
@@ -141,7 +151,8 @@ mod tests {
     const MAGIC: u32 = 0x5e0a_0044;
     // The call counter, the call index the fake unwinds at (none: all ones), the mutation word
     // (bit 0: the fake changes the modifier counter, bit 1: it writes junk over the object's
-    // four first words), the object's address (the fake reads its words), the scripted answers
+    // four first words, into the typed link where one lives), the object's address (the fake
+    // reads its words, the typed link's as they stand), the scripted answers
     // (8 whole registers), the word the wrappers store the outcome in (the whole `v0`, the pc,
     // `sp`, `ra` and the call count) and the journal: one 0x40-byte slot per call (the whole
     // `a0` at +0, the object's four first words at +8, the counter at +0x18).
@@ -244,7 +255,7 @@ mod tests {
         let slot = JOURNAL + 0x40 * (n % 4);
         put64(c, slot, a0);
         for i in 0..4 {
-            let w = get32(c, at(object, 4 * i));
+            let w = c.peek_span(at(object, 4 * i), 4, |c| get32(c, at(object, 4 * i)));
             put32(c, slot + 8 + 4 * i, w);
         }
         let count = get32(c, COUNTER_WORD);
@@ -255,7 +266,7 @@ mod tests {
         }
         if mutate & 2 != 0 {
             for i in 0..4 {
-                put32(c, at(object, 4 * i), JUNK + i);
+                store32(c, at(object, 4 * i), JUNK + i);
             }
         }
         c.g[V0][0] = c.bus.read64(SCRIPT + 8 * (n % 8));
@@ -381,38 +392,22 @@ mod tests {
     // half on one seed in four; the fake's junk over the object (the stores after the call must
     // not restore the links: the junk stays); one seed in seven unwinds in the call (nothing
     // after it runs). Seeds 5 mod 8: the object's reference word is the counter (the counter is
-    // read, then overwritten by the reference, then stored plus one). Seeds 7 mod 8: the stream is
-    // the object itself, its v-table word the first link word, which the constructor clears
-    // first: slot 3 is then read from the v-table at address 0 (the fixture builds it there with
-    // another adjustment than the one in the v-table the object held before).
+    // read, then overwritten by the reference, then stored plus one). The shape where the stream
+    // is the object itself (its v-table word the link's `next`) is gone with the typed link: the
+    // game never hands a modifier its own stream.
     fn synthetic(c: &mut Cpu, r: &mut Rng, seed: u32) {
         let i = r.next_u32() as usize % ADJUSTMENTS.len();
         let (delta, decoy) = (ADJUSTMENTS[i], ADJUSTMENTS[(i + 1) % ADJUSTMENTS.len()]);
         fill(c, r, THIS, 0x10);
         fill(c, r, STREAM, 0x10);
-        let (mut this, mut stream) = (THIS, STREAM);
-        let table = match seed % 8 {
-            7 => {
-                stream = THIS;
-                put32(c, THIS, STREAM_VT);
-                put_slot(
-                    c,
-                    r,
-                    STREAM_VT,
-                    STREAM_READ_OBJECT_REF,
-                    decoy,
-                    READ_OBJECT_REF,
-                );
-                0
-            }
-            k => {
-                if k == 5 {
-                    this = COUNTER_WORD - REFERENCE;
-                }
-                put32(c, STREAM, STREAM_VT);
-                STREAM_VT
-            }
+        let stream = STREAM;
+        let this = if seed % 8 == 5 {
+            COUNTER_WORD - REFERENCE
+        } else {
+            THIS
         };
+        put32(c, STREAM, STREAM_VT);
+        let table = STREAM_VT;
         put_slot(c, r, table, SLOT_READ, decoy, fakes::FAKE + 0x100);
         put_slot(c, r, table, STREAM_READ_OBJECT_REF, delta, READ_OBJECT_REF);
         put_slot(c, r, table, SLOT_NODE_REF, decoy, fakes::FAKE + 0x200);

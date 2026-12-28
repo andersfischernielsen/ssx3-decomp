@@ -31,7 +31,17 @@
 //! `LensFX_PrepareView` (0x002e3338) is native: the camera interface's `GetViewRect` slot
 //! (camera vtable `+0xe0`) writes its 16-byte view rect into a lent `with_stack` buffer (a real
 //! virtual boundary) that is copied into `fx+0x00..0x10`; the view-matrix slot's matrix
-//! pointer and the FOV slot's three out-pointers (`fx+0x50..0x58`) are used directly.
+//! pointer is used directly. The FOV slot (`+0xf0`) is the graphics manager's
+//! `PS2GraphicsMan_GetNearFarAspect` in the game: its value core
+//! (`ssx3_game_render::particle_3::near_far_aspect`) runs in its place and the three values are
+//! stored typed (`LensFx::fov`); another implementation still gets the three out-pointers
+//! (`fx+0x50..0x58`, lent).
+//!
+//! Typed state: the lens manager's vtable word (`+0x649c`) through
+//! `ssx3_game_base::lens::lens_vptr`; the spray part's `_vb$6cRider` word (`+0`) through
+//! `vbase`. `PrepareView` and `DrawFlares` have no event back-edges. The burst position and
+//! direction `QueueBurst` gets by pointer (its callers are register-level) are read through
+//! `peek_at` windows.
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -43,16 +53,23 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::lens::lens_vptr;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_board_wake_fx, with_dynamic_spray_fx,
 };
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::wake::with_wake_vertex;
+use ssx3_game_render::particle_3::near_far_aspect;
 
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
 const DYNAMIC_EMITTER_SPAWN_AT: u32 = 0x0037_17c0;
+/// `PS2GraphicsMan_GetNearFarAspect` (the graphics manager's FOV slot): its value core
+/// [`near_far_aspect`] runs in its place.
+const GET_NEAR_FAR_ASPECT: u32 = 0x0037_6c28;
 
 const LENS_FX_PREPARE_VIEW: u32 = 0x002e_3338;
 const LENS_FX_UPDATE_SUN_POSITION: u32 = 0x002f_4db8;
@@ -67,8 +84,6 @@ const WORLD_PAINTER_SUN_FLARE_INTENSITY: u32 = 0x002e_e268;
 /// `cBoardWakeFX` fields.
 const WAKE_OWNER: u32 = 0x00;
 const WAKE_RING_STRIDE: u32 = 0x30;
-/// (ground colour lane, ring entry offset) per colour channel.
-const WAKE_COLOUR_CHANNELS: [(usize, u32); 3] = [(1, 0x10), (2, 0x14), (3, 0x18)];
 const WAKE_OWNER_COLOUR_SOURCE: u32 = 0x6c0;
 const WAKE_SLOT_COLOUR_INDEX: u32 = 0x38;
 /// `gp - 0x3bdc`: the board-wake phase step.
@@ -76,9 +91,8 @@ const GP_WAKE_PHASE_STEP: u32 = 0x3bdc;
 /// `D_004fa398`: the colour table, `0xf0` bytes per record.
 const WAKE_COLOUR_TABLE: u32 = 0x004f_a398;
 const WAKE_COLOUR_STRIDE: u32 = 0xf0;
-const WAKE_LOOP_HEAD: u32 = 0x002d_e2c0;
 
-/// `cDynamicSprayFX` fields used by the emitter-9 update.
+/// `cDynamicSprayFX` fields used by the emitter-9 update: the part's `_vb$6cRider` word.
 const SPRAY_OBJ: u32 = 0x00;
 const SPRAY_SLOT_9: u32 = 0x1290;
 const SPRAY_RING_WRAP: i64 = 30;
@@ -108,19 +122,19 @@ const CAMERA_SLOT_FOV: u32 = 0xf0;
 const LENS_FOV_X: u32 = 0x50;
 const LENS_FOV_Y: u32 = 0x54;
 const LENS_FOV_Z: u32 = 0x58;
-const PREPARE_LOOP_HEAD: u32 = 0x002e_3438;
 
+/// The lens manager's vtable word (`LensViews::vptr`) and its push/pop render-state slots.
+#[cfg(test)]
 const LENS_VTABLE: u32 = 0x649c;
 const LENS_SLOT_PUSH: u32 = 0x10;
 const LENS_SLOT_POP: u32 = 0x18;
-const LENS_DRAW_LOOP_HEAD: u32 = 0x002e_3510;
 const GP_SUN_ENABLED: u32 = 0xa28;
 
 /// The size of a flare in a set.
 const FLARE_STRIDE: u32 = 0x1c;
 const FLARE_LOOP_HEAD: u32 = 0x002f_47b0;
 
-/// `cDynamicSprayFX_QueueBurst` fields.
+/// `cDynamicSprayFX_QueueBurst` fields: the part's `_vb$6cRider` word.
 const QUEUE_RIDER: u32 = 0x00;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -246,8 +260,8 @@ pub fn board_wake_fx_advance_ring(c: &mut Cpu, fx_full: u64) -> R<u64> {
     let (_, new_head) = crate::abi::div(c, n, cap as u32);
     with_board_wake_fx(c, fx, |w| w.current_wake_line = new_head as i32);
 
-    let owner = c.lw(fx.wrapping_add(WAKE_OWNER));
-    let source = (owner as u32).wrapping_add(WAKE_OWNER_COLOUR_SOURCE);
+    let owner = vbase(c, fx.wrapping_add(WAKE_OWNER));
+    let source = owner.wrapping_add(WAKE_OWNER_COLOUR_SOURCE);
     let vt = c.lw(source) as u32;
     let (delta, func) = read_slot(c, vt, WAKE_SLOT_COLOUR_INDEX);
     let this = sx(source.wrapping_add(delta));
@@ -275,78 +289,35 @@ pub fn board_wake_fx_advance_ring(c: &mut Cpu, fx_full: u64) -> R<u64> {
     }
     with_board_wake_fx(c, fx, |w| w.ground_colour = lanes.map(FpuF32::to_f32));
 
-    let (head, ring, frame_i) = read_board_wake_fx(c, fx, |w| {
-        (w.current_wake_line as u32, w.wake_verts[0], w.wake_length)
+    // The head vertex of ring 0: one read of the wake's table; nothing below changes it.
+    let (head, verts, frame_i) = read_board_wake_fx(c, fx, |w| {
+        (w.current_wake_line as u32, w.wake_verts, w.wake_length)
     });
-    let e = ring.wrapping_add(head.wrapping_mul(WAKE_RING_STRIDE));
+    let off = head.wrapping_mul(WAKE_RING_STRIDE);
+    let e = verts[0].wrapping_add(off);
     let half = FpuF32(0x3f00_0000);
     let pos0 = FpuF32::from_i32(frame_i) * half;
-    wr_f32(c, e, pos0);
-
-    let (head, ring) = read_board_wake_fx(c, fx, |w| (w.current_wake_line as u32, w.wake_verts[0]));
-    let e = ring.wrapping_add(head.wrapping_mul(WAKE_RING_STRIDE));
-    let pos = rd_f32(c, e);
+    // The frame/2 position folded into [-32, 32) per 64.
     let sixty_fourth = FpuF32(0x3c80_0000);
     let sixty_four = FpuF32(0x4280_0000);
     let thirty_two = FpuF32(0x4200_0000);
-    let scaled = pos * sixty_fourth;
+    let scaled = pos0 * sixty_fourth;
     let whole = scaled.to_i32();
     let fold = FpuF32::from_i32(whole) * sixty_four + thirty_two;
-    wr_f32(c, e, pos - fold);
-
     let one_two_eight = FpuF32(0x4300_0000);
-    for (lane, dst_off) in WAKE_COLOUR_CHANNELS {
-        let (head, chan, ring) = read_board_wake_fx(c, fx, |w| {
-            (
-                w.current_wake_line as u32,
-                FpuF32::from_f32(w.ground_colour[lane]),
-                w.wake_verts[0],
-            )
-        });
-        let e = ring.wrapping_add(head.wrapping_mul(WAKE_RING_STRIDE));
-        let v = (chan * one_two_eight).to_i32() as u32;
-        c.sw(e.wrapping_add(dst_off), v as u64);
-    }
+    let colour = lanes.map(|l| (l * one_two_eight).to_i32());
+    let head_vertex = with_wake_vertex(c, e, |v| {
+        v.u = (pos0 - fold).to_f32();
+        [v.r, v.g, v.b] = [colour[1], colour[2], colour[3]];
+        *v
+    });
 
-    let mut trail_idx: usize = 1;
-    let mut remaining: u32 = 3;
-    loop {
-        {
-            let (head, ring, trail) = read_board_wake_fx(c, fx, |w| {
-                (
-                    w.current_wake_line as u32,
-                    w.wake_verts[0],
-                    w.wake_verts[trail_idx],
-                )
-            });
-            let off = head.wrapping_mul(WAKE_RING_STRIDE);
-            let w = c.lw(ring.wrapping_add(off));
-            c.sw(trail.wrapping_add(off), w);
-        }
-        for field in [0x10u32, 0x14, 0x18] {
-            let (head, ring, trail) = read_board_wake_fx(c, fx, |w| {
-                (
-                    w.current_wake_line as u32,
-                    w.wake_verts[0],
-                    w.wake_verts[trail_idx],
-                )
-            });
-            let off = head.wrapping_mul(WAKE_RING_STRIDE);
-            if field == 0x18 {
-                trail_idx += 1;
-            }
-            let src = ring.wrapping_add(off);
-            let w = c.lw(src.wrapping_add(field));
-            let dst = trail.wrapping_add(off);
-            c.sw(dst.wrapping_add(field), w);
-        }
-        remaining = remaining.wrapping_sub(1);
-        if (sx(remaining) as i64) < 0 {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, WAKE_LOOP_HEAD);
-        }
+    // Mirror the head entry's `u` and colour channels into the four trail rings.
+    for trail in &verts[1..5] {
+        with_wake_vertex(c, trail.wrapping_add(off), |v| {
+            v.u = head_vertex.u;
+            [v.r, v.g, v.b] = [head_vertex.r, head_vertex.g, head_vertex.b];
+        });
     }
 
     let frame = read_board_wake_fx(c, fx, |w| w.wake_length);
@@ -392,7 +363,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
         });
         let col_quad = Vec4::from_f32s(colour).to_bits();
         let bone = c.lw(bones.wrapping_add(ring.wrapping_shl(2))) as u32;
-        let obj = c.lw(fx.wrapping_add(SPRAY_OBJ)) as u32;
+        let obj = vbase(c, fx.wrapping_add(SPRAY_OBJ));
         let (model, velocity) = read_rider(c, obj, |x| (x.anim_model, x.velocity));
         let pos_quad = bone_position(c, model, bone);
         let scale = rd_f32(c, curve.wrapping_add(0x900));
@@ -440,7 +411,7 @@ pub fn dynamic_spray_fx_update_emitter9(c: &mut Cpu, fx_full: u64) -> R<u64> {
         }
         Ok(2)
     } else {
-        let obj = c.lw(fx.wrapping_add(SPRAY_OBJ)) as u32;
+        let obj = vbase(c, fx.wrapping_add(SPRAY_OBJ));
         let (model, bone_index) = read_rider(c, obj, |x| (x.anim_model, x.bone_hips as u32));
         let pos_quad = bone_position(c, model, bone_index);
         let dt = rd_f32(c, gp_at(gp, GP_SPRAY_DT_IDLE));
@@ -499,25 +470,31 @@ pub fn lens_fx_prepare_view(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<()> 
     }
     c.object::<LensFx>(fx).matrix = std::array::from_fn(|i| (rows[i / 4] >> (32 * (i % 4))) as u32);
 
-    // The FOV values (the slot writes them through the three pointers).
+    // The FOV values. The graphics manager's slot (`PS2GraphicsMan_GetNearFarAspect`) is its
+    // value core, stored typed; any other implementation writes them through the three pointers.
     let vt = c.lw(cam.wrapping_add(CAMERA_VTABLE)) as u32;
     let (delta, func) = read_slot(c, vt, CAMERA_SLOT_FOV);
-    c.lend_span(fx.wrapping_add(LENS_FOV_X), 0xc, |c| {
-        call_full(
-            c,
-            func,
-            [
-                sx(cam.wrapping_add(delta)),
-                sx(fx.wrapping_add(LENS_FOV_X)),
-                sx(fx.wrapping_add(LENS_FOV_Y)),
-                sx(fx.wrapping_add(LENS_FOV_Z)),
-                0,
-                0,
-                0,
-                0,
-            ],
-        )
-    })?;
+    if func == GET_NEAR_FAR_ASPECT {
+        let fov = near_far_aspect(c, cam.wrapping_add(delta)).map(|v| v.0);
+        c.object::<LensFx>(fx).fov = fov;
+    } else {
+        c.lend_span(fx.wrapping_add(LENS_FOV_X), 0xc, |c| {
+            call_full(
+                c,
+                func,
+                [
+                    sx(cam.wrapping_add(delta)),
+                    sx(fx.wrapping_add(LENS_FOV_X)),
+                    sx(fx.wrapping_add(LENS_FOV_Y)),
+                    sx(fx.wrapping_add(LENS_FOV_Z)),
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        })?;
+    }
 
     // The sun of this view.
     let sun = set_addr(c, fx, view);
@@ -540,9 +517,6 @@ pub fn lens_fx_prepare_view(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<()> 
             done = done.wrapping_add(1);
             if done as i32 >= list_count(c, fx, view) {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, PREPARE_LOOP_HEAD);
             }
         }
     }
@@ -570,7 +544,7 @@ pub fn lens_fx_draw_flares(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<u64> 
         )?;
     }
 
-    let vt = c.lw(fx.wrapping_add(LENS_VTABLE)) as u32;
+    let vt = lens_vptr(c, fx);
     let (delta, func) = read_slot(c, vt, LENS_SLOT_PUSH);
     let this = sx(fx.wrapping_add(delta));
     let _ = call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])?;
@@ -591,13 +565,11 @@ pub fn lens_fx_draw_flares(c: &mut Cpu, fx_full: u64, view_full: u64) -> R<u64> 
             if idx as i32 >= list_count(c, fx, view) {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, LENS_DRAW_LOOP_HEAD);
-            }
         }
     }
 
-    let vt = c.lw(fx.wrapping_add(LENS_VTABLE)) as u32;
+    // Read again: a flare draw is guest code.
+    let vt = lens_vptr(c, fx);
     let (delta, func) = read_slot(c, vt, LENS_SLOT_POP);
     let this = sx(fx.wrapping_add(delta));
     call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])
@@ -790,7 +762,7 @@ pub fn dynamic_spray_queue_burst(
     }
     let mut queue = range.lt(distance);
     if !queue {
-        let rider = c.lw(this.wrapping_add(QUEUE_RIDER)) as u32;
+        let rider = vbase(c, this.wrapping_add(QUEUE_RIDER));
         let (in_nis, hidden_nis, show_board_fx, on_ground_nis) = read_rider(c, rider, |x| {
             (
                 x.is_in_nis,
@@ -983,6 +955,9 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::lens::LensViews;
+    use ssx3_game_base::vbase::VbPtr;
+    use ssx3_game_base::wake::WakeVerts;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
@@ -998,8 +973,8 @@ mod tests {
     const ADV_FX: u32 = F + 0x1000;
     const ADV_OWNER: u32 = F + 0x2000;
     const ADV_VT: u32 = F + 0x2100;
+    /// The wake's vertex block (`WakeVerts`, 0x1e00 bytes): ring 0, then the four trail rings.
     const ADV_RING: u32 = F + 0x3000;
-    const ADV_TRAIL: u32 = F + 0x4000;
     const S_FX: u32 = F + 0x6000;
     const S_OBJ: u32 = F + 0x7000;
     const S_EM: u32 = F + 0x8000;
@@ -1512,7 +1487,7 @@ mod tests {
                 put32(c, ADV_FX + WAKE_HEAD, head);
                 put32(c, ADV_FX + WAKE_RING, ADV_RING);
                 for i in 0..4u32 {
-                    put32(c, ADV_FX + WAKE_TRAILS + 4 * i, ADV_TRAIL + 0x200 * i);
+                    put32(c, ADV_FX + WAKE_TRAILS + 4 * i, ADV_RING + 0x600 * (i + 1));
                 }
                 let phase = match (seed / 7) % 7 {
                     0 => 0.0f32,
@@ -1534,8 +1509,8 @@ mod tests {
                 };
                 put32(c, ADV_FX + WAKE_FRAME, frame);
                 put32(c, ADV_FX + WAKE_CAP, cap);
-                fill(c, &mut r, ADV_RING, 0x200 / 4);
-                fill(c, &mut r, ADV_TRAIL, 0x800 / 4);
+                fill(c, &mut r, ADV_RING, 0x1e00 / 4);
+                c.note_block(ADV_RING, 0x1e00);
                 put32(c, ADV_OWNER + WAKE_OWNER_COLOUR_SOURCE, ADV_VT);
                 fill(c, &mut r, ADV_VT, 0x80 / 4);
                 let delta = ((r.next_u32() as i16 as i32 % 64) & !3) as u16;
@@ -1578,6 +1553,12 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();
+                // Half the seeds adopt the vertex block and the part's `_vb$6cRider` word, after
+                // the last raw write.
+                if seed % 2 == 1 {
+                    adopt_stale::<WakeVerts>(c, ADV_RING);
+                    adopt_stale::<VbPtr>(c, ADV_FX);
+                }
             },
             advance_map,
             &[],
@@ -1684,6 +1665,10 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();
+                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+                if (seed / 2) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, S_FX);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1799,6 +1784,11 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();
+                // Half the seeds adopt the manager's `LensViews` (the typed vtable word), after
+                // the last raw write.
+                if (seed / 20) % 2 == 1 {
+                    adopt_stale::<LensViews>(c, LensViews::at(FLARE_FX));
+                }
             },
             fakes::kernel_map,
             &[],
@@ -2060,6 +2050,10 @@ mod tests {
                 };
                 c.f[12] = speed;
                 c.f[13] = r.edge_f32();
+                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+                if (seed / 60) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, burst_fx);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -2108,8 +2102,28 @@ mod tests {
     // Branches: views 0 and 1 (whole fx/view lanes with garbage upper halves forwarded to the
     // sun update and the projections); the view rect filled through the lent buffer and copied
     // into fx+0; the matrix pointer at 16-byte and offset alignments; FOV written through the
-    // three fx pointers; flare counts zero, negative and 1-4 (projections journalled with the
-    // whole lanes); positive and negative vtable deltas; an unwind at one of the first calls.
+    // three fx pointers by another implementation (the fake), or by the graphics manager's own
+    // slot (`PS2GraphicsMan_GetNearFarAspect`, the real port on the old side, dropped from its
+    // log; its value core on the typed side) for both current views; flare counts zero,
+    // negative and 1-4 (projections journalled with the whole lanes); positive and negative
+    // vtable deltas; an unwind at one of the first calls.
+
+    /// The graphics manager the native FOV seeds point the slot at (`PV_CAM + 0x4000`), with its
+    /// current view (`+0x10dc`) and the view records (`+0x6d20`, `0x230` each).
+    const PV_GM_DELTA: u16 = 0x4000;
+    const PV_GM: u32 = PV_CAM + PV_GM_DELTA as u32;
+    const PV_GM_VIEW: u32 = 0x10dc;
+    const PV_GM_VIEWS: u32 = 0x6d20;
+    const PV_GM_VIEW_STRIDE: u32 = 0x230;
+
+    /// The old side's real `PS2GraphicsMan_GetNearFarAspect` is the typed side's value core.
+    fn prepare_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] == GET_NEAR_FAR_ASPECT as u64 {
+            Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
 
     fn old_prepare(c: &mut Cpu) {
         ssx3_ee::s09::f_002e3338__generated(c);
@@ -2123,7 +2137,8 @@ mod tests {
         prepare_view_boundary(new_prepare);
     }
 
-    // On a live manager the FOV slot still writes through its pointers.
+    // On a live manager: the graphics manager's FOV values land typed, another slot still writes
+    // through its (lent) pointers.
     #[test]
     fn lens_fx_prepare_view_live() {
         prepare_view_boundary(|c| {
@@ -2172,54 +2187,69 @@ mod tests {
 
     fn prepare_view_boundary(typed: fn(&mut Cpu)) {
         arm();
-        fakes::boundary(old_prepare, typed, 192, &|c, seed| {
-            let mut r = prepare(c, seed, ENTRY_PREPARE);
-            let view = seed % 2;
-            put32(c, GAME_GP + GP_CAMERA, PV_CAM);
-            put32(c, PV_CAM + CAMERA_VTABLE, PV_VT);
-            let delta = |r: &mut Rng| (r.next_u32() as i16) as u16;
-            put16(c, PV_VT + CAMERA_SLOT_VIEW_RECT, delta(&mut r));
-            put32(c, PV_VT + CAMERA_SLOT_VIEW_RECT + 4, PV_RECT_FN);
-            put16(c, PV_VT + CAMERA_SLOT_VIEW_MATRIX, delta(&mut r));
-            put32(c, PV_VT + CAMERA_SLOT_VIEW_MATRIX + 4, PV_MATRIX_FN);
-            put16(c, PV_VT + CAMERA_SLOT_FOV, delta(&mut r));
-            put32(c, PV_VT + CAMERA_SLOT_FOV + 4, PV_FOV_FN);
-            put_vec(
-                c,
-                PV_CFG + 0x10,
-                [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
-            );
-            put32(
-                c,
-                PV_CFG + 0x20,
-                PV_MATRIX + [0u32, 4, 8][(seed % 3) as usize],
-            );
-            for i in 0..3u32 {
-                put32(c, PV_CFG + 0x30 + 4 * i, r.next_u32());
-            }
-            put32(
-                c,
-                PV_CFG + 0x44,
-                if seed % 9 == 0 {
-                    (seed / 9) % 8
-                } else {
-                    u32::MAX
-                },
-            );
-            fill(c, &mut r, PV_MATRIX, 0x60 / 4);
-            fill(c, &mut r, PV_FX, 0x80 / 4);
-            let count = match seed % 4 {
-                0 => 0,
-                1 => (r.next_u32() % 5 + 1).wrapping_neg(),
-                _ => 1 + r.next_u32() % 4,
-            };
-            put32(c, LensFx::count_addr(PV_FX, view), count);
-            c.g[A0][0] = high_bits(&mut r, seed) | PV_FX as u64;
-            c.g[A1][0] = high_bits(&mut r, seed / 2) | view as u64;
-            c.g[A2][0] = full64(&mut r);
-            c.g[A3][0] = full64(&mut r);
-            c.f[12] = r.edge_f32();
-            c.f[13] = r.edge_f32();
-        });
+        fakes::boundary_mapped(
+            old_prepare,
+            typed,
+            192,
+            &|c, seed| {
+                let mut r = prepare(c, seed, ENTRY_PREPARE);
+                let view = seed % 2;
+                put32(c, GAME_GP + GP_CAMERA, PV_CAM);
+                put32(c, PV_CAM + CAMERA_VTABLE, PV_VT);
+                let delta = |r: &mut Rng| (r.next_u32() as i16) as u16;
+                put16(c, PV_VT + CAMERA_SLOT_VIEW_RECT, delta(&mut r));
+                put32(c, PV_VT + CAMERA_SLOT_VIEW_RECT + 4, PV_RECT_FN);
+                put16(c, PV_VT + CAMERA_SLOT_VIEW_MATRIX, delta(&mut r));
+                put32(c, PV_VT + CAMERA_SLOT_VIEW_MATRIX + 4, PV_MATRIX_FN);
+                put16(c, PV_VT + CAMERA_SLOT_FOV, delta(&mut r));
+                put32(c, PV_VT + CAMERA_SLOT_FOV + 4, PV_FOV_FN);
+                put_vec(
+                    c,
+                    PV_CFG + 0x10,
+                    [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()],
+                );
+                put32(
+                    c,
+                    PV_CFG + 0x20,
+                    PV_MATRIX + [0u32, 4, 8][(seed % 3) as usize],
+                );
+                for i in 0..3u32 {
+                    put32(c, PV_CFG + 0x30 + 4 * i, r.next_u32());
+                }
+                put32(
+                    c,
+                    PV_CFG + 0x44,
+                    if seed % 9 == 0 {
+                        (seed / 9) % 8
+                    } else {
+                        u32::MAX
+                    },
+                );
+                fill(c, &mut r, PV_MATRIX, 0x60 / 4);
+                fill(c, &mut r, PV_FX, 0x80 / 4);
+                let count = match seed % 4 {
+                    0 => 0,
+                    1 => (r.next_u32() % 5 + 1).wrapping_neg(),
+                    _ => 1 + r.next_u32() % 4,
+                };
+                put32(c, LensFx::count_addr(PV_FX, view), count);
+                // Half the seeds: the FOV slot is the graphics manager's own, with its current view
+                // (0 or 1) and both view records filled.
+                if (seed / 3) % 2 == 1 {
+                    put16(c, PV_VT + CAMERA_SLOT_FOV, PV_GM_DELTA);
+                    put32(c, PV_VT + CAMERA_SLOT_FOV + 4, GET_NEAR_FAR_ASPECT);
+                    put32(c, PV_GM + PV_GM_VIEW, (seed / 6) % 2);
+                    fill(c, &mut r, PV_GM + PV_GM_VIEWS, 2 * PV_GM_VIEW_STRIDE / 4);
+                }
+                c.g[A0][0] = high_bits(&mut r, seed) | PV_FX as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | view as u64;
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+                c.f[12] = r.edge_f32();
+                c.f[13] = r.edge_f32();
+            },
+            prepare_map,
+            &[],
+        );
     }
 }

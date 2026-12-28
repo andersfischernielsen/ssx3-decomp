@@ -36,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_STATIC, read_particle_emitter};
+use ssx3_game_base::obj_node::{BLOCK_EFFECTS, mod_link_next};
 use ssx3_game_intersect::mod_state::block_of;
 use ssx3_game_intersect::transform_modifiers::{
     AvaSplineModifier, MagnetModifier, ParentPart, PositionModifier,
@@ -87,7 +88,6 @@ const AVA_SPLINE_MODIFIER_VTABLE: u32 = 0x0048_f338;
 
 /// `ModObj` / `Particle` fields.
 const OBJ_VTABLE: u32 = 0x0c;
-const BLOCK_FIELD_10: u32 = 0x10;
 const OBJ_FIELD_5C: u32 = 0x5c;
 
 /// The matrix of a `PositionModifier` / `ParentModifier` and its translation row.
@@ -659,8 +659,8 @@ pub fn ava_spline_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -
 // --- Particle_Update (0x357950). ---------------------------------------------------------------
 
 /// `void Particle_Update(Particle* self)` (0x357950): run the base object update; unless the
-/// modifier block (`+0x1c`) is mid-transform (`+0x10` nonzero), tell the object's vtable slot 1
-/// (`+8`) it is done (`a1 = 3`).
+/// modifier block (`+0x1c`) still has effects (its effect list's first link is not null), tell
+/// the object's vtable slot 1 (`+8`) it is done (`a1 = 3`).
 pub fn particle_update(
     c: &mut Cpu,
     this_full: u64,
@@ -675,11 +675,8 @@ pub fn particle_update(
     )?;
     let this = this_full as u32;
     let block = block_of(c, this);
-    if block != 0 {
-        let field = c.lw((block as u32).wrapping_add(BLOCK_FIELD_10));
-        if field != 0 {
-            return Ok(());
-        }
+    if block != 0 && mod_link_next(c, (block as u32).wrapping_add(BLOCK_EFFECTS)) != 0 {
+        return Ok(());
     }
     if this_full != 0 {
         let vt = c.lw(this.wrapping_add(OBJ_VTABLE));
@@ -1320,6 +1317,7 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::obj_node::ModLink;
     use ssx3_game_base::race::rider::Rider;
     use ssx3_game_intersect::mod_state::ModPart;
 
@@ -2709,7 +2707,8 @@ mod tests {
 
     // --- Particle_Update (0x357950). -----------------------------------------------------------
     // Branches: null self; block null; block+0x10 zero (falls through to vtable slot 1 with 3);
-    // block+0x10 nonzero (early return).
+    // block+0x10 nonzero (early return). The effect head is typed (`ModLink`) on half of the
+    // seeds.
 
     pair_void!(
         old_particle_update,
@@ -2744,7 +2743,7 @@ mod tests {
                     _ => block,
                 },
             );
-            put32(c, block + BLOCK_FIELD_10, if kind == 3 { 1 } else { 0 });
+            put32(c, block + BLOCK_EFFECTS, if kind == 3 { 1 } else { 0 });
             put32(c, this + OBJ_VTABLE, vt);
             set_slot(c, vt, OBJ_DONE_SLOT, delta_i16(seed, &mut r), FAKE);
             c.g[A0][0] = self_full;
@@ -2752,6 +2751,7 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
             maybe_stale::<ModPart>(c, &mut r, this);
+            maybe_stale::<ModLink>(c, &mut r, block + BLOCK_EFFECTS);
         });
     }
 

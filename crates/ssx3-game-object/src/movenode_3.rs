@@ -38,7 +38,7 @@ use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::obj_node::{BLOCK_EFFECTS, node_instance};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, transform_of};
 use ssx3_game_intersect::transform_modifiers::PositionModifier;
 
@@ -117,7 +117,6 @@ const MODEL_PART_COUNT: u32 = 0x04;
 /// Modifier block layout.
 #[cfg(test)]
 const MODIFIER_BLOCK_IMPL: u32 = 0x00;
-const MODIFIER_BLOCK_PARTICLE_LIST: u32 = 0x10;
 
 /// Rail descriptor field.
 const RAIL_DESC_ID: u32 = 0x04;
@@ -642,7 +641,7 @@ pub fn mod_obj_link_particle_modifier(c: &mut Cpu, this: u64, item: u64) -> R<()
         c,
         MODIFIER_LIST_PUSH_FRONT,
         [
-            sx((block as u32).wrapping_add(MODIFIER_BLOCK_PARTICLE_LIST)),
+            sx((block as u32).wrapping_add(BLOCK_EFFECTS)),
             item,
             0,
             0,
@@ -956,7 +955,7 @@ pub fn mod_obj_take_particle_modifiers(c: &mut Cpu, this: u64, other: u64) -> R<
         MODIFIER_BLOCK_TAKE_PARTICLE_LIST,
         [
             self_block,
-            sx((other_block as u32).wrapping_add(MODIFIER_BLOCK_PARTICLE_LIST)),
+            sx((other_block as u32).wrapping_add(BLOCK_EFFECTS)),
             0,
             0,
             0,

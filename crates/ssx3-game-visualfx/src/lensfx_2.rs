@@ -9,21 +9,23 @@
 //! frame of the old body's size below `sp` (the accepted `with_stack` bridge); everything else is
 //! Rust values. The adapter is in the test-only `CANDIDATES` until the orchestrator installs it.
 //!
-//! The view tables (`D_004FA370`, `0xf0`-byte slots), the irradiance table/reference fields and
-//! the gp-relative literals stay in guest RAM at their real addresses and layouts, reached
-//! through the named offsets below. The sun and weather getters read the painted values from the
-//! typed query data (`ssx3_game_base::world_painter`: `WpSun`, `WpWeather`) instead of calling the
-//! data's virtual getter (which returned `this + offset`). Calls into code that is still register-level
-//! (`IrradianceRef_GetEntry`, `IrradianceRef_Resolve`, `Irradiance_GetEntry`, the irradiance
-//! name getters, `logf` and `expf`) stay `call_full`/
+//! The view tables (`D_004FA370`, `0xf0`-byte slots), the irradiance table and the gp-relative
+//! literals stay in guest RAM at their real addresses and layouts, reached through the named
+//! offsets below. The sun and weather getters follow the view's `cWorldPainterQuery` (a raw table
+//! word) to its typed `m_data` (`ssx3_game_base::world_painter::query_data`) and read the painted
+//! values from the typed query data (`WpSun`, `WpWeather`) instead of calling the data's virtual
+//! getter (which returned `this + offset`). `IrradianceRef_GetEntry` reads and writes its
+//! `tWPNameField` typed (`read_name_field`/`set_name_field`) and resolves a name with the value
+//! core `irradiance_find_index_named` instead of calling `IrradianceRef_Resolve`. Calls into code
+//! that is still register-level (`IrradianceRef_GetEntry` from the irradiance getters,
+//! `Irradiance_GetEntry`, the irradiance name getters, `logf` and `expf`) stay `call_full`/
 //! `gcall` calls by address with whole 64-bit argument lanes, so the call logs match the
-//! generated bodies' (same-unit calls included). The whole 64-bit `a0` of
-//! `IrradianceRef_GetEntry` is forwarded to `IrradianceRef_Resolve`, and the whole 64-bit `v0`
-//! of the tail-called lookups and name getters is returned. Floats go through [`FpuF32`] in the
-//! old operation order (the fade multiply, the colour-factor luminance/gamma curve and the PS2
-//! total-order clamps). Not reproduced on purpose: cycle charges, guest stack frames and saved
-//! registers, stale argument registers for callees that ignore them, and volatile FPU scratch
-//! leftovers. Kernel services: none.
+//! generated bodies' (same-unit calls included). The whole 64-bit `v0` of the tail-called
+//! lookups and name getters is returned. Floats go through [`FpuF32`] in the old operation order
+//! (the fade multiply, the colour-factor luminance/gamma curve and the PS2 total-order clamps).
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument registers for callees that ignore them, and volatile FPU scratch leftovers. Kernel
+//! services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr, gcall};
@@ -33,14 +35,16 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::{current_cache, patch_loaded};
-use ssx3_game_base::world_painter::{WpSun, WpWeather, read_kind};
+use ssx3_game_base::world_painter::{
+    WpSun, WpWeather, name_bytes, query_data, read_kind, read_name_field, set_name_field,
+};
+use ssx3_game_render::irradiance_samples::irradiance_find_index_named;
 
 type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
 const IRRADIANCE_REF_GET_ENTRY_ADDR: u32 = 0x002e_e010;
-const IRRADIANCE_REF_RESOLVE: u32 = 0x002e_dfd0;
 const IRRADIANCE_GET_ENTRY: u32 = 0x0038_abf8;
 const WORLD_PAINTER_GET_IRRADIANCE_NAME0: u32 = 0x002e_f0e8;
 const WORLD_PAINTER_GET_IRRADIANCE_NAME1: u32 = 0x002e_f140;
@@ -64,9 +68,12 @@ const GP_WEATHER_DISABLED: u32 = 0xa70;
 const GP_IRRADIANCE_OVERRIDE: u32 = 0x24c0;
 /// `gp + 0x12d4`: the default irradiance entry index.
 const GP_DEFAULT_IRRADIANCE: u32 = 0x12d4;
-/// `IrradianceRef` fields: resolved index (`+0`) and key (`+4`).
+/// `IrradianceRef` (`tWPNameField`) fields: resolved index (`+0`) and key (`+4`).
+#[cfg(test)]
 const REF_INDEX: u32 = 0x0;
+#[cfg(test)]
 const REF_KEY: u32 = 0x4;
+/// The key of a resolved reference (`{handle, 0x123400}`).
 const RESOLVED_KEY: u32 = 0x0012_3400;
 /// The global irradiance table (`D_005047F8`).
 const IRRADIANCE_TABLE: u32 = 0x0050_47f8;
@@ -102,11 +109,12 @@ fn read_f(c: &mut Cpu, addr: u32) -> FpuF32 {
     FpuF32(c.bus.read32(addr))
 }
 
-/// The query data of slot `view`'s `field` holder (`WP_FIELD_SUN`, `WP_FIELD_WEATHER`): the holder's
-/// first word.
+/// The query data of slot `view`'s `field` holder (`WP_FIELD_SUN`, `WP_FIELD_WEATHER`): the
+/// holder is the view's `cWorldPainterQuery` (a raw table word), its data the query's typed
+/// `m_data`.
 fn painter_data(c: &mut Cpu, slot: u32, field: u32) -> u32 {
-    let holder = c.lw(slot.wrapping_add(field)) as u32;
-    c.lw(holder) as u32
+    let query = c.lw(slot.wrapping_add(field)) as u32;
+    query_data(c, query)
 }
 
 /// The painter slot of `view`.
@@ -445,29 +453,27 @@ pub fn world_painter_compute_colour_factor(c: &mut Cpu, col: u32) -> R<FpuF32> {
 
 /// `Irradiance* IrradianceRef_GetEntry(IrradianceRef* ref)`: a reference with key `0x123400`
 /// uses its stored index; an unnamed reference (first byte zero) uses the default index from
-/// `gp + 0x12d4`; any other is resolved first (whole 64-bit `a0` forwarded) and its index
-/// re-read. Then `Irradiance_GetEntry(table, index)`.
+/// `gp + 0x12d4`; any other is resolved first and the resolved field `{index, 0x123400}` stored
+/// back. Then `Irradiance_GetEntry(table, index)` (still by address).
 ///
-/// The reference is often a name of a typed `WpLighting` (the irradiance-name getters answer
-/// its address), so its 8 bytes are lent to the raw reads and to the resolver, which stores the
-/// resolved name through the pointer.
+/// The reference (`tWPNameField`) is often a name of a typed `WpLighting` (the irradiance-name
+/// getters answer its address): it is read and written through
+/// [`read_name_field`]/[`set_name_field`]. The old `IrradianceRef_Resolve` call (and its
+/// `Irradiance_FindIndex`/`strcmp`) is the value core
+/// [`irradiance_find_index_named`] on the name's eight bytes; the index is the sign-extended word,
+/// as the old body re-read it with `lw`.
 pub fn irradiance_ref_get_entry(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    let index = c.lend_span(this, 8, |c| -> R<u64> {
-        let key = c.lw(this.wrapping_add(REF_KEY));
-        Ok(if key == RESOLVED_KEY as u64 {
-            c.lw(this.wrapping_add(REF_INDEX))
-        } else {
-            let first = c.lb(this);
-            let default = c.lw(gp_low(c).wrapping_add(GP_DEFAULT_IRRADIANCE));
-            if first == 0 {
-                default
-            } else {
-                call_full(c, IRRADIANCE_REF_RESOLVE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-                c.lw(this.wrapping_add(REF_INDEX))
-            }
-        })
-    })?;
+    let field = read_name_field(c, this);
+    let index = if field[1] == RESOLVED_KEY {
+        sx(field[0])
+    } else if field[0] & 0xff == 0 {
+        c.lw(gp_low(c).wrapping_add(GP_DEFAULT_IRRADIANCE))
+    } else {
+        let handle = irradiance_find_index_named(c, Addr(IRRADIANCE_TABLE), name_bytes(field));
+        set_name_field(c, this, [handle, RESOLVED_KEY]);
+        sx(handle)
+    };
     let table = sx(IRRADIANCE_TABLE);
     call_full(c, IRRADIANCE_GET_ENTRY, [table, index, 0, 0, 0, 0, 0, 0])
 }
@@ -847,6 +853,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::world_painter::{WpLighting, adopt_query};
 
     const SS_GP_TABLES: u32 = 0x16c8;
     const SS_MATERIAL_INDEX: u32 = 0x156;
@@ -875,8 +882,6 @@ mod tests {
     const CFG_NAME0_RET: u32 = 0x10;
     const CFG_NAME1_RET: u32 = 0x18;
     const CFG_NAME2_RET: u32 = 0x20;
-    const CFG_NEW_INDEX: u32 = 0x30;
-    const CFG_NEW_KEY: u32 = 0x34;
     const CFG_ENTRY_RET: u32 = 0x40;
     const CFG_LOG_XOR: u32 = 0x50;
     const CFG_EXP_XOR: u32 = 0x54;
@@ -992,25 +997,6 @@ mod tests {
         fake_name(c, CFG_NAME2_RET);
     }
 
-    fn fake_irradiance_ref_resolve(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_irradiance_ref_resolve),
-                ssx3_ee::s09::f_002edfd0__generated,
-            );
-        }
-        let a0 = c.g[A0][0];
-        journal(c, &[a0]);
-        let this = a0 as u32;
-        let new_index = c.bus.read32(CFG + CFG_NEW_INDEX);
-        let new_key = c.bus.read32(CFG + CFG_NEW_KEY);
-        c.bus.write32(this.wrapping_add(REF_INDEX), new_index);
-        c.bus.write32(this.wrapping_add(REF_KEY), new_key);
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    }
-
     fn fake_irradiance_get_entry(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -1065,11 +1051,6 @@ mod tests {
                 prev_cell(fake_world_painter_get_irradiance_name2),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002EDFD0),
-                fake_irradiance_ref_resolve,
-                prev_cell(fake_irradiance_ref_resolve),
-            );
-            hook(
                 addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038ABF8),
                 fake_irradiance_get_entry,
                 prev_cell(fake_irradiance_get_entry),
@@ -1110,9 +1091,11 @@ mod tests {
         Weather,
     }
 
-    /// The old body runs on the block: a live typed object is written back first.
+    /// The old body runs on the block: a live typed object (the data, the query) is written back
+    /// first.
     fn released(c: &mut Cpu, old: fn(&mut Cpu)) {
         c.release_object(OBJ);
+        c.release_object(HOLDER);
         old(c);
     }
 
@@ -1128,9 +1111,11 @@ mod tests {
         r
     }
 
-    /// A getter's fixture: the view's holder points at the data object, whose vtable slot `vt_off`
-    /// is the fixture's getter (no receiver adjustment). Half of the seeds adopt the object, then
-    /// write other words into its block: the typed side must read the object, not the block.
+    /// A getter's fixture: the view's holder (the query) points at the data object, whose vtable
+    /// slot `vt_off` is the fixture's getter (no receiver adjustment). Half of the seeds adopt the
+    /// object, then write other words into its block: the typed side must read the object, not the
+    /// block. Independently, half of the seeds adopt the query and write another `m_data` into its
+    /// block: the typed side must follow the query's typed `data`.
     fn setup_getter(c: &mut Cpu, seed: u32, entry: u32, data: Data, vt_off: u32) -> Rng {
         let mut r = prepare(c, seed, entry);
         let view = (seed % 8) as u32;
@@ -1162,6 +1147,10 @@ mod tests {
             for k in 2..size / 4 {
                 put32(c, OBJ + 4 * k, r.edge_f32());
             }
+        }
+        if (seed / 2) % 2 == 1 {
+            adopt_query(c, HOLDER);
+            put32(c, HOLDER, OBJ ^ 0x40);
         }
         c.g[A0][0] = high_bits(&mut r, seed) | view as u64;
         c.g[A1][0] = full64(&mut r);
@@ -1594,11 +1583,17 @@ mod tests {
     }
 
     // --- IrradianceRef_GetEntry. ---------------------------------------------------------------
-    // Branches: resolved key 0x123400 (stored index, no resolve call); unresolved with first
-    // byte zero (default index from gp + 0x12d4, with nonzero later name bytes); unresolved with
-    // nonzero first byte (1, 0x80, 0xff, random) calling Resolve with whole 64-bit a0 (journaled)
-    // and re-reading the index it wrote. Index/default/new-index words cover 0, +-1, sign-bit
-    // words and random values; the whole v0 marker from Irradiance_GetEntry is returned.
+    // Branches: resolved key 0x123400 (stored index, no resolve); unresolved with first byte zero
+    // (default index from gp + 0x12d4, with nonzero later name bytes); unresolved with nonzero
+    // first byte (1, 0x80, 0xff, 0x42): the old body calls the real `IrradianceRef_Resolve` port
+    // (its `Irradiance_FindIndex` and `strcmp` calls are dropped from the old side's log; the typed
+    // side runs the name core) and re-reads the index it stored. The irradiance database at
+    // 0x5047f8 holds 0, 1, 3, 4 or -1 names, NUL-terminated within their eight bytes (junk after
+    // the NUL on odd seeds), with the reference's name at each position or nowhere (index 0).
+    // Index/default words cover 0, +-1, sign-bit words and random values; the whole v0 marker
+    // from Irradiance_GetEntry is returned. A third of the seeds place the reference in a live
+    // `WpLighting` name field (each of the eight) and then write other words into its block: the
+    // typed side must read and write the typed field.
 
     pair_u64!(
         old_get_entry,
@@ -1607,43 +1602,99 @@ mod tests {
         a_irradiance_ref_get_entry
     );
 
+    /// The resolver the typed side folds into the name core.
+    const IRRADIANCE_REF_RESOLVE: u32 = 0x002e_dfd0;
+    const IRRADIANCE_FIND_INDEX: u32 = 0x0038_ac50;
+    const STRCMP: u32 = 0x0041_65a8;
+    /// The database's eight-byte names and the `WpLighting` block of the typed seeds.
+    const DB_NAMES: u32 = DATA + 0x174_7000;
+    const LIGHTING: u32 = DATA + 0x174_8000;
+
+    fn drop_resolve(_: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            IRRADIANCE_REF_RESOLVE | IRRADIANCE_FIND_INDEX | STRCMP => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
+        }
+    }
+
     #[test]
     fn irradiance_ref_get_entry_boundary() {
-        fakes::boundary(old_get_entry, new_get_entry, 120, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002e_e010);
-            let index = edge_word(seed, &mut r);
-            let default = index ^ 0x5a5a_0001;
-            let new_index = index ^ 0x00ff_ff00;
-            put32(c, GAME_GP.wrapping_add(GP_DEFAULT_IRRADIANCE), default);
-            put32(c, CFG + CFG_NEW_INDEX, new_index);
-            put32(c, CFG + CFG_NEW_KEY, RESOLVED_KEY);
-            put64(c, CFG + CFG_ENTRY_RET, full64(&mut r));
-            fill(c, &mut r, REF, 0x10 / 4);
-            match seed % 3 {
-                0 => {
-                    put32(c, REF + REF_KEY, RESOLVED_KEY);
-                    put32(c, REF + REF_INDEX, index);
+        fakes::boundary_mapped(
+            old_get_entry,
+            new_get_entry,
+            120,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002e_e010);
+                let typed = seed % 9 >= 6;
+                let refp = if typed {
+                    LIGHTING + 0x08 + 8 * (seed % 8)
+                } else {
+                    REF
+                };
+                let index = edge_word(seed, &mut r);
+                let default = index ^ 0x5a5a_0001;
+                put32(c, GAME_GP.wrapping_add(GP_DEFAULT_IRRADIANCE), default);
+                put64(c, CFG + CFG_ENTRY_RET, full64(&mut r));
+                fill(c, &mut r, refp, 0x10 / 4);
+                match seed % 3 {
+                    0 => {
+                        put32(c, refp + REF_KEY, RESOLVED_KEY);
+                        put32(c, refp + REF_INDEX, index);
+                    }
+                    1 => {
+                        put32(c, refp + REF_KEY, RESOLVED_KEY ^ 1);
+                        put32(c, refp + REF_INDEX, index);
+                        put8(c, refp, 0);
+                        put8(c, refp + 1, 0x7f);
+                    }
+                    _ => {
+                        // The key word's low byte is zero: the name ends within its eight bytes.
+                        put32(c, refp + REF_KEY, RESOLVED_KEY ^ 0x8000_0000);
+                        put32(c, refp + REF_INDEX, index);
+                        let first = [1u8, 0x80, 0xff, 0x42][((seed / 3) % 4) as usize];
+                        put8(c, refp, first);
+                    }
                 }
-                1 => {
-                    put32(c, REF + REF_KEY, RESOLVED_KEY ^ 1);
-                    put32(c, REF + REF_INDEX, index);
-                    put8(c, REF, 0);
-                    put8(c, REF + 1, 0x7f);
+                // The irradiance database the resolver searches.
+                let count = [0u32, 1, 3, 4, u32::MAX][((seed / 5) % 5) as usize];
+                put32(c, IRRADIANCE_TABLE + 4, count);
+                put32(c, IRRADIANCE_TABLE + 0xc, DB_NAMES);
+                let mut key = [0u8; 8];
+                key.copy_from_slice(&c.bus.read_bytes(refp, 8));
+                let hit = ((seed / 7) % 5) as usize;
+                for i in 0..4usize {
+                    let mut name = [0u8; 8];
+                    let len = 1 + (r.next_u32() % 6) as usize;
+                    for b in name[..len].iter_mut() {
+                        *b = b'a' + (r.next_u32() % 3) as u8;
+                    }
+                    if i == hit {
+                        name = key;
+                    }
+                    let end = name.iter().position(|&b| b == 0).unwrap_or(7);
+                    if seed % 2 == 1 {
+                        for b in name[end + 1..].iter_mut() {
+                            *b = b'z';
+                        }
+                    }
+                    c.bus.write_bytes(DB_NAMES + 8 * i as u32, &name);
                 }
-                _ => {
-                    put32(c, REF + REF_KEY, RESOLVED_KEY ^ 0x8000_0000);
-                    put32(c, REF + REF_INDEX, index);
-                    let first = [1u8, 0x80, 0xff, 0x42][((seed / 3) % 4) as usize];
-                    put8(c, REF, first);
+                if typed {
+                    c.note_block(LIGHTING, WpLighting::SIZE);
+                    c.object::<WpLighting>(LIGHTING);
+                    put32(c, refp, r.next_u32());
+                    put32(c, refp + 4, r.next_u32());
                 }
-            }
-            c.g[A0][0] = high_bits(&mut r, seed) | REF as u64;
-            c.g[A1][0] = full64(&mut r);
-            c.g[A2][0] = full64(&mut r);
-            c.g[A3][0] = full64(&mut r);
-            c.f[12] = r.edge_f32();
-            c.f[13] = r.edge_f32();
-        });
+                c.g[A0][0] = high_bits(&mut r, seed) | refp as u64;
+                c.g[A1][0] = full64(&mut r);
+                c.g[A2][0] = full64(&mut r);
+                c.g[A3][0] = full64(&mut r);
+                c.f[12] = r.edge_f32();
+                c.f[13] = r.edge_f32();
+            },
+            drop_resolve,
+            &[],
+        );
     }
 
     // --- WorldPainter_GetWeather08. ------------------------------------------------------------

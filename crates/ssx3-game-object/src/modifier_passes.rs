@@ -9,7 +9,9 @@ use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{node_flags, set_node_flags};
+use ssx3_game_base::obj_node::{
+    BLOCK_EFFECTS, BLOCK_RAILS, mod_link_next, node_flags, set_node_flags,
+};
 use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, boost_of, transform_of};
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
@@ -48,11 +50,8 @@ const UPDATE_UV_SCROLL: u32 = 0x0035_f7d0;
 const UPDATE_TEXTURE_FLIP: u32 = 0x0035_f410;
 const RUN_UPDATE_SCRIPT: u32 = 0x0034_fce0;
 
-/// The two lists of a modifier block.
-const LIST_10: u32 = 0x10;
-const LIST_1C: u32 = 0x1c;
-
-/// Method tables: a transform modifier starts with its own, the others hold it further in.
+/// Method tables: a transform modifier starts with its own, the others hold it further in. A
+/// list modifier's table follows its link (`ModLink`, typed); the table word stays guest.
 const BOOST_TABLE: u32 = 4;
 const NODE_TABLE: u32 = 8;
 const OBJECT_TABLE: u32 = 0xc;
@@ -109,16 +108,17 @@ fn update_block(c: &mut Cpu, block: u64) -> Flow {
     Ok(())
 }
 
-/// Call `slot` on every modifier of a list. The successor is read before the call, so a
-/// modifier may unlink itself.
+/// Call `slot` on every modifier of the list whose head link is at `first`. The successor is
+/// read before the call, so a modifier may unlink itself; links are sign-extended, as the
+/// original loads them.
 fn call_list(c: &mut Cpu, first: u32, slot: u32, head: u32) -> Flow {
-    let mut node = c.lw(first);
+    let mut node = sx(mod_link_next(c, first));
     if node == 0 {
         return Ok(());
     }
     let mut table = c.bus.read32((node as u32).wrapping_add(NODE_TABLE));
     loop {
-        let next = c.lw(node as u32);
+        let next = sx(mod_link_next(c, node as u32));
         method(c, node as u32, table, slot, Held::Table, &[node])?;
         if next == 0 {
             return Ok(());
@@ -139,13 +139,13 @@ fn call_transform(c: &mut Cpu, block: u32, slot: u32) -> Flow {
 }
 
 fn post_update_block(c: &mut Cpu, block: u32) -> Flow {
-    call_list(c, block.wrapping_add(LIST_10), 0x28, 0x0035_2d48)?;
-    call_list(c, block.wrapping_add(LIST_1C), 0x18, 0x0035_2d78)?;
+    call_list(c, block.wrapping_add(BLOCK_EFFECTS), 0x28, 0x0035_2d48)?;
+    call_list(c, block.wrapping_add(BLOCK_RAILS), 0x18, 0x0035_2d78)?;
     call_transform(c, block, 0x20)
 }
 
 fn render_block(c: &mut Cpu, block: u32) -> Flow {
-    call_list(c, block.wrapping_add(LIST_10), 0x30, 0x0035_2df8)?;
+    call_list(c, block.wrapping_add(BLOCK_EFFECTS), 0x30, 0x0035_2df8)?;
     call_transform(c, block, 0x58)
 }
 
@@ -272,6 +272,7 @@ mod tests {
     use crate::difftest::maybe_stale;
     use crate::difftest::{Rng, fresh};
     use crate::ssx3_ee::s11;
+    use ssx3_game_base::obj_node::ModLink;
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees, tick};
 
@@ -421,7 +422,8 @@ mod tests {
     }
 
     /// Up to three modifiers in the first list and two in the second. A call or an event
-    /// changes a link or a table that the original has read already, or has yet to read.
+    /// changes a link or a table that the original has read already, or has yet to read. On
+    /// half of the seeds the two heads and the five links are typed (`ModLink`).
     fn list_fixture(c: &mut Cpu, seed: u32, entry: u32, calls: u32) {
         let mut r = setup(c, seed, entry, calls);
         let (first, second) = if seed % 2 == 0 {
@@ -429,7 +431,7 @@ mod tests {
         } else {
             (3, 2)
         };
-        for (head, start, count) in [(LIST_10, 0, first), (LIST_1C, 3, second)] {
+        for (head, start, count) in [(BLOCK_EFFECTS, 0, first), (BLOCK_RAILS, 3, second)] {
             put(c, BLOCK + head, if count > 0 { part(start) } else { 0 });
             for i in 0..count {
                 let next = if i + 1 < count {
@@ -447,11 +449,19 @@ mod tests {
             1 => store_in_call(c, 0, part(1) + NODE_TABLE, table(6)),
             2 => store_in_event(c, 0, part(1) + NODE_TABLE, table(6)),
             3 => store_in_event(c, 0, part(1), 0),
-            4 => store_in_call(c, 1, BLOCK + LIST_1C, part(4)),
+            4 => store_in_call(c, 1, BLOCK + BLOCK_RAILS, part(4)),
             5 => store_in_call(c, 1, BLOCK, 0),
             _ => (),
         }
         maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+        if r.next_u32() % 2 == 0 {
+            for link in [BLOCK + BLOCK_EFFECTS, BLOCK + BLOCK_RAILS] {
+                crate::difftest::adopt_stale::<ModLink>(c, link);
+            }
+            for i in 0..5 {
+                crate::difftest::adopt_stale::<ModLink>(c, part(i));
+            }
+        }
         c.g[A0][0] = BLOCK as u64;
     }
 
