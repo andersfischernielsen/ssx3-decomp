@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{read_dyn_emitter, with_colour_emitter};
+use ssx3_game_base::emitter_rings::adopt_colour_ring;
 
 type R<T> = Result<T, Unwound>;
 
@@ -684,6 +685,7 @@ pub fn m_emitter_alloc_data(c: &mut Cpu, this_full: u64) -> R<u64> {
         OPERATOR_NEW_NAMED,
         [sx(size), EMITTER_DATA_TAG as u64, 0, 0, 0, 0, 0, 0],
     )?;
+    adopt_colour_ring(c, ret as u32);
     with_colour_emitter(c, this, |e| e.colours = ret as u32);
     Ok(ret)
 }

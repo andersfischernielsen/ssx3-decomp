@@ -31,7 +31,7 @@ use crate::boardwakefx_2::scatter_emit_position_value;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::fx_buffers::{WAKE_LINES, with_wake_lines};
 use crate::lensfx_state::FlareElement;
-use crate::ps2f::{FpuF32, VuF32, lanes};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -40,6 +40,8 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_dynamic_spray_fx,
 };
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::wake::with_wake_vertex;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -56,8 +58,6 @@ const WAKE_RIDER: u32 = 0x00;
 #[cfg(test)]
 const WAKE_RINGS: u32 = 0x10;
 const SEG_SIZE: u32 = 0x30;
-const SEG_POS: u32 = 0x20;
-const SEG_ALPHA: u32 = 0x1c;
 /// `D_004FF120_DD30`: the default first point copied into the head element.
 const DEFAULT_POINT: u32 = 0x004f_f120;
 /// `gp - 0x3be4`: the trail direction scale (0.85 in the image).
@@ -236,7 +236,7 @@ pub fn build_trail(c: &mut Cpu, wake: u32, pos: V4, width: FpuF32) -> R<()> {
     let neg_one = VuF32(K_NEG_ONE);
     let back = lanes(forward);
     let neg_back = vscale(back, neg_one);
-    let rider = c.lw(wake.wrapping_add(WAKE_RIDER)) as u32;
+    let rider = vbase(c, wake.wrapping_add(WAKE_RIDER));
     let vel = lanes(read_rider(c, rider, |x| x.velocity));
     let length = vu_length(c, vel);
     let neg_back_len = vscale(neg_back, VuF32(length.0));
@@ -285,24 +285,25 @@ pub fn build_trail(c: &mut Cpu, wake: u32, pos: V4, width: FpuF32) -> R<()> {
     // Ring 0's head segment: pos - 5 up, alpha * 128.
     let seg_off = (head as u32).wrapping_mul(SEG_SIZE);
     let seg = verts[0].wrapping_add(seg_off);
-    let rider = c.lw(wake.wrapping_add(WAKE_RIDER)) as u32;
+    let rider = vbase(c, wake.wrapping_add(WAKE_RIDER));
     let ground = lanes(read_rider(c, rider, |x| x.ground_normal));
     let up5 = vscale(ground, VuF32(K_FIVE));
     let seg_pos = vsub(pos, up5);
-    wrq(c, seg.wrapping_add(SEG_POS), seg_pos);
     let alpha_scaled = FpuF32::from_f32(alpha) * FpuF32(K_128);
-    let alpha_i = alpha_scaled.to_i32() as u32;
-    c.bus.write32(seg.wrapping_add(SEG_ALPHA), alpha_i);
+    let alpha_i = alpha_scaled.to_i32();
+    let seg_pos = floats(seg_pos);
+    with_wake_vertex(c, seg, |v| {
+        v.p = seg_pos;
+        v.a = alpha_i;
+    });
 
     // Copy it into the head slot of rings 1..n.
-    if n > 1 {
-        let src_pos = c.bus.read128(seg.wrapping_add(SEG_POS));
-        let alpha_word = c.bus.read32(seg.wrapping_add(SEG_ALPHA));
-        for ring_idx in 1..n as usize {
-            let dst_seg = verts[ring_idx].wrapping_add(seg_off);
-            c.bus.write128(dst_seg.wrapping_add(SEG_POS), src_pos);
-            c.bus.write32(dst_seg.wrapping_add(SEG_ALPHA), alpha_word);
-        }
+    for ring_idx in 1..n.max(0) as usize {
+        let dst_seg = verts[ring_idx].wrapping_add(seg_off);
+        with_wake_vertex(c, dst_seg, |v| {
+            v.p = seg_pos;
+            v.a = alpha_i;
+        });
     }
     Ok(())
 }
@@ -345,7 +346,7 @@ const E8_VEL_Z: u32 = 0x8;
 /// The rider's velocity getter (virtual slot `+0x10` of `rider+0x6c0`): the address of the
 /// velocity vector. The rider and slot are re-read every call.
 fn e8_rider_velocity(c: &mut Cpu, fx: u32) -> R<u32> {
-    let rider = c.bus.read32(fx.wrapping_add(E8_OBJ));
+    let rider = vbase(c, fx.wrapping_add(E8_OBJ));
     let base = rider.wrapping_add(E8_RIDER_VTABLE);
     let vt = c.bus.read32(base);
     let (delta, func) = read_slot(c, vt, E8_VT_VELOCITY);
@@ -711,6 +712,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+    use ssx3_game_base::wake::WakeVerts;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardwakefx_9`).
     const GATE: u32 = DATA + 0x3e10;
@@ -728,8 +731,9 @@ mod tests {
     const T_WAKE: u32 = F + 0x1000;
     const T_RIDER: u32 = F + 0x1400;
     const T_ELEMS: u32 = F + 0x2000;
+    /// The wake's vertex block (`WakeVerts`, 0x1e00 bytes): row `j` at `T_RINGS + 0x600 * j`.
     const T_RINGS: u32 = F + 0x3000;
-    const T_POS: u32 = F + 0x4000;
+    const T_POS: u32 = F + 0x5000;
 
     // Lens-flare fixture.
     const D_FX: u32 = F + 0x10000;
@@ -857,6 +861,8 @@ mod tests {
     fn board_wake_fx_build_trail_live() {
         build_trail_boundary(|c| {
             adopt_stale::<WakeLines>(c, T_ELEMS);
+            adopt_stale::<WakeVerts>(c, T_RINGS);
+            adopt_stale::<VbPtr>(c, T_WAKE);
             new_build_trail(c);
         });
     }
@@ -876,7 +882,8 @@ mod tests {
             fill(c, &mut r, T_WAKE, 0x100 / 4);
             fill(c, &mut r, T_RIDER, 0x380 / 4);
             fill(c, &mut r, T_ELEMS, 0x600 / 4);
-            fill(c, &mut r, T_RINGS, 0x600 / 4);
+            fill(c, &mut r, T_RINGS, 0x1e00 / 4);
+            c.note_block(T_RINGS, 0x1e00);
             fill(c, &mut r, T_POS, 0x40 / 4);
             let n = [-1i32, 0, 1, 2, 3, 5][(seed % 6) as usize];
             let head = (seed / 6) % 4;
@@ -884,7 +891,7 @@ mod tests {
             put32(c, T_WAKE + WAKE_HEAD, head);
             put32(c, T_WAKE + WAKE_ELEMS, T_ELEMS);
             for j in 0..6u32 {
-                put32(c, T_WAKE + WAKE_RINGS + 4 * j, T_RINGS + 0x100 * j);
+                put32(c, T_WAKE + WAKE_RINGS + 4 * j, T_RINGS + 0x600 * j);
             }
             put32(c, T_WAKE + WAKE_PHASE, r.f32(50.0));
             let v = |r: &mut Rng| -> [u32; 4] {
@@ -1287,6 +1294,10 @@ mod tests {
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
             arm_emitter8(c);
+            // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+            if seed % 2 == 1 {
+                adopt_stale::<VbPtr>(c, E_FX);
+            }
         });
     }
 }

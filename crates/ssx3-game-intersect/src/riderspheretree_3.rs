@@ -34,6 +34,7 @@
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
+use crate::riderspheretree::vu0_triangle_intersect_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -499,6 +500,41 @@ fn coll_segment_collide_triangle(c: &mut Cpu, this: u32, a: SegTri) -> R<u64> {
         [a.p, a.a2, a.a3, a.hit],
         [a.n, a.hit, a.out_n, a.out_t],
     )
+}
+
+/// [`coll_segment_collide_triangle`] with the vertices and the plane normal by value (a typed
+/// caller holds them as values): `tri` the three vertex quads and `normal` the plane normal
+/// quad, `hit`, `out_n` and `out_t` the output pointers. The same stores as the pointer form;
+/// the answer is the triangle test (`VU0_TriangleIntersect` on values, with the hit point as a
+/// value too). The segment's start and direction are read once. The old body read the inputs
+/// and the segment again after its stores and the triangle test read the hit point back: that
+/// differs only where an output overlaps an input, the segment or another output (a typed
+/// caller's outputs never do).
+pub(crate) fn coll_segment_collide_triangle_value(
+    c: &mut Cpu,
+    this: u32,
+    tri: [V4; 3],
+    normal: V4,
+    hit: u32,
+    out_n: u32,
+    out_t: u32,
+) -> bool {
+    let dir = rdq(c, this.wrapping_add(SEG_DIR));
+    let denom = FpuF32(vdot(dir, normal).0);
+    if denom.abs().lt(EPS) {
+        return false;
+    }
+    let p0 = rdq(c, this.wrapping_add(SEG_P0));
+    let num = vdot(vsub(tri[0], p0), normal);
+    let t = FpuF32(num.0).div(denom);
+    wrf(c, out_t, t);
+    if t.lt(FpuF32::ZERO) || FpuF32::ONE.lt(t) {
+        return false;
+    }
+    let point = vadd(p0, vscale(dir, VuF32(t.0)));
+    wrq(c, hit, point);
+    wrq(c, out_n, normal);
+    vu0_triangle_intersect_value(tri[0], tri[1], tri[2], point)
 }
 
 // --- CollSegment_CollideAABB. -------------------------------------------------------------------
@@ -1269,6 +1305,17 @@ mod tests {
     // A scrambled machine at `entry` (the game image for the `.sdata` floats, the gap table and
     // the box clip's tables), the fakes armed, the counters cleared, then `fix`.
     fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+        run_mapped(old, typed, entry, fakes::kernel_map, fix)
+    }
+
+    /// [`run`] with a map of the old body's calls.
+    fn run_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        map: fakes::MapFn,
+        fix: &dyn Fn(&mut Cpu, &mut Rng),
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -1286,7 +1333,7 @@ mod tests {
                 }
                 fix(c, &mut r);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -1704,66 +1751,124 @@ mod tests {
     // the intersection's journal holds the stored quadwords; upper halves of every register random.
     #[test]
     fn coll_segment_collide_triangle_boundary() {
-        run(old_seg_tri, new_seg_tri, 0x0032_e4d0, &|c, r| {
-            fill(c, r, SEG - 0x40, 0x80);
-            fill(c, r, TRI - 0x40, 0x40);
-            build_scripts(c, r, false);
-            let p0 = [rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), 1.0];
-            let mut dir = [
-                rnd(r, -4.0, 4.0),
-                rnd(r, -4.0, 4.0),
-                rnd(r, -4.0, 4.0),
-                rnd(r, -1.0, 1.0),
-            ];
-            let mut n = [
-                rnd(r, -1.0, 1.0),
-                rnd(r, -1.0, 1.0),
-                rnd(r, -1.0, 1.0),
-                rnd(r, -1.0, 1.0),
-            ];
-            if r.next_u32() % 12 == 0 {
-                dir = [0.0; 4];
-            }
-            if r.next_u32() % 12 == 0 {
-                n = [0.0; 4];
-            }
-            let t = pick(r, &[-0.5f32, 0.25, 0.5, 0.75, 1.5, 0.0, 1.0, 0.999]);
-            let p = [
-                p0[0] + dir[0] * t,
-                p0[1] + dir[1] * t,
-                p0[2] + dir[2] * t,
-                rnd(r, -1.0, 1.0),
-            ];
-            put_v(c, SEG + SEG_P0, p0);
-            put_v(c, SEG + SEG_DIR, dir);
-            put_v(c, TRI, n);
-            put_v(c, TRI + 0x10, p);
-            let (n_at, p_at) = (TRI, TRI + 0x10);
-            let (mut hit, mut out_n, mut out_t) = (TRI + 0x20, TRI + 0x30, TRI + 0x40);
-            let k = 4 * (r.next_u32() % 4);
-            if r.next_u32() % 3 == 0 {
-                out_t = pick(r, &[SEG + SEG_P0, SEG + SEG_DIR, n_at, p_at, hit, out_n]) + k;
-            }
-            let k = 4 * (r.next_u32() % 4);
-            if r.next_u32() % 3 == 0 {
-                hit = pick(r, &[SEG + SEG_P0, SEG + SEG_DIR, n_at, p_at]) + k;
-            }
-            let k = 4 * (r.next_u32() % 4);
-            if r.next_u32() % 3 == 0 {
-                out_n = pick(r, &[SEG + SEG_P0, SEG + SEG_DIR, n_at, p_at, hit]) + k;
-            }
-            let regs = [
-                SEG as u64 | high(r),
-                p_at as u64 | high(r),
-                ptr64(r),
-                ptr64(r),
-                n_at as u64 | high(r),
-                hit as u64 | high(r),
-                out_n as u64 | high(r),
-                out_t as u64 | high(r),
-            ];
-            call_args(c, regs);
-        });
+        run(old_seg_tri, new_seg_tri, 0x0032_e4d0, &seg_tri_fixture);
+    }
+
+    // The value core on the quads the pointers name, against the old body with the real triangle
+    // test (every fake answers with the real body): the same stores, the same answer. The
+    // fixture's alias seeds (an output over an input) and the upper halves of the registers are
+    // left out: the value form reads each input once, and its callers hand it values and the low
+    // words of the output pointers.
+    fn new_seg_tri_value(c: &mut Cpu) {
+        let (this, p) = (arg(c, 0), arg(c, 1));
+        let (n, hit, out_n, out_t) = (arg(c, 4), arg(c, 5), arg(c, 6), arg(c, 7));
+        let tri = [p, arg(c, 2), arg(c, 3)].map(|a| rdq(c, a));
+        let normal = rdq(c, n);
+        let v = coll_segment_collide_triangle_value(c, this, tri, normal, hit, out_n, out_t);
+        c.g[V0][0] = u64::from(v);
+        c.bus.write64(RESULT, u64::from(v));
+        ret(c);
+    }
+
+    /// The old body's triangle intersection by address (the value form tests on values): not
+    /// compared.
+    fn seg_tri_value_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == TRIANGLE_INTERSECT {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    #[test]
+    fn coll_segment_collide_triangle_value_boundary() {
+        run_mapped(
+            old_seg_tri,
+            new_seg_tri_value,
+            0x0032_e4d0,
+            seg_tri_value_map,
+            &|c, r| {
+                ssx3_ps2::platform::machine_of(&mut c.bus.plat)
+                    .hw
+                    .vu0
+                    .fallback = Some(ssx3_ps2::vu::vu0lib::run);
+                c.bus.write32(GATE, 0);
+                seg_tri_fixture(c, r);
+                // Plain pointers: no output over an input, no upper halves.
+                let (n, hit, out_n, out_t) = (TRI, TRI + 0x20, TRI + 0x30, TRI + 0x40);
+                let regs = [
+                    SEG,
+                    TRI + 0x10,
+                    TRI + 0x50,
+                    TRI + 0x60,
+                    n,
+                    hit,
+                    out_n,
+                    out_t,
+                ];
+                call_args(c, regs.map(sx));
+            },
+        );
+    }
+
+    fn seg_tri_fixture(c: &mut Cpu, r: &mut Rng) {
+        fill(c, r, SEG - 0x40, 0x80);
+        fill(c, r, TRI - 0x40, 0x40);
+        build_scripts(c, r, false);
+        let p0 = [rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), 1.0];
+        let mut dir = [
+            rnd(r, -4.0, 4.0),
+            rnd(r, -4.0, 4.0),
+            rnd(r, -4.0, 4.0),
+            rnd(r, -1.0, 1.0),
+        ];
+        let mut n = [
+            rnd(r, -1.0, 1.0),
+            rnd(r, -1.0, 1.0),
+            rnd(r, -1.0, 1.0),
+            rnd(r, -1.0, 1.0),
+        ];
+        if r.next_u32() % 12 == 0 {
+            dir = [0.0; 4];
+        }
+        if r.next_u32() % 12 == 0 {
+            n = [0.0; 4];
+        }
+        let t = pick(r, &[-0.5f32, 0.25, 0.5, 0.75, 1.5, 0.0, 1.0, 0.999]);
+        let p = [
+            p0[0] + dir[0] * t,
+            p0[1] + dir[1] * t,
+            p0[2] + dir[2] * t,
+            rnd(r, -1.0, 1.0),
+        ];
+        put_v(c, SEG + SEG_P0, p0);
+        put_v(c, SEG + SEG_DIR, dir);
+        put_v(c, TRI, n);
+        put_v(c, TRI + 0x10, p);
+        let (n_at, p_at) = (TRI, TRI + 0x10);
+        let (mut hit, mut out_n, mut out_t) = (TRI + 0x20, TRI + 0x30, TRI + 0x40);
+        let k = 4 * (r.next_u32() % 4);
+        if r.next_u32() % 3 == 0 {
+            out_t = pick(r, &[SEG + SEG_P0, SEG + SEG_DIR, n_at, p_at, hit, out_n]) + k;
+        }
+        let k = 4 * (r.next_u32() % 4);
+        if r.next_u32() % 3 == 0 {
+            hit = pick(r, &[SEG + SEG_P0, SEG + SEG_DIR, n_at, p_at]) + k;
+        }
+        let k = 4 * (r.next_u32() % 4);
+        if r.next_u32() % 3 == 0 {
+            out_n = pick(r, &[SEG + SEG_P0, SEG + SEG_DIR, n_at, p_at, hit]) + k;
+        }
+        let regs = [
+            SEG as u64 | high(r),
+            p_at as u64 | high(r),
+            ptr64(r),
+            ptr64(r),
+            n_at as u64 | high(r),
+            hit as u64 | high(r),
+            out_n as u64 | high(r),
+            out_t as u64 | high(r),
+        ];
+        call_args(c, regs);
     }
 
     // --- CollSegment_CollideAABB. ----------------------------------------------------------------

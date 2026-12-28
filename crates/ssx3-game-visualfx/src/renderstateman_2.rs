@@ -26,8 +26,8 @@ use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::fx_buffers::{AIR_STREAMER_SEGS, read_air_streamer_segs};
 use crate::ps2f::{FpuF32, VuF32};
-use crate::vfx_state::VfxMan;
-use crate::view_colours::query_data;
+use crate::renderstateman_3::view_query_data;
+use crate::vfx_state::{VfxMan, adopt_ai_vfx_man, with_ai_vfx_man};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -35,6 +35,7 @@ use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix}
 use ssx3_game_base::race::rider_handler::read_air_streamer_fx;
 use ssx3_game_base::race::{GameModule, read_rider};
 use ssx3_game_base::replay::replay_state;
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world_painter::{WpWeather, read_kind};
 
 type R<T> = Result<T, Unwound>;
@@ -346,11 +347,12 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
         let top = rd32(c, gfx.wrapping_add(GS_TOP));
         copy_bytes(c, GS_DEFAULT, top, GS_RECORD);
 
+        // The part's `_vb$6cRider`: the rider, read once.
+        let rider = vbase(c, this.wrapping_add(AIR_RIDER));
         let glow_flag = rd32(c, gp.wrapping_add(GP_GLOW_ENABLE)) != 0;
         let textured = if glow_flag {
             true
         } else {
-            let rider = rd32(c, this.wrapping_add(AIR_RIDER));
             let speed = FpuF32(read_rider(c, rider, |r| r.power_up_trick_timer.to_bits()));
             FpuF32::ZERO.lt(speed)
         };
@@ -397,7 +399,6 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
         let mut uvy = start;
 
         let gp = c.g[GP][0] as u32;
-        let rider = rd32(c, this.wrapping_add(AIR_RIDER));
         let len = read_air_streamer_fx(c, this, |x| x.max_streamer_segments) as u32;
         let (model, hips) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
         let bone_row = bone_matrix_row(c, model, MODEL_SKEL, hips, BONE_HIPS_ROW);
@@ -410,9 +411,8 @@ pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
         let dv = FpuF32::ONE.div(count_f);
 
         let mut color = [F32_ONE; 4];
-        let rider2 = rd32(c, this.wrapping_add(AIR_RIDER));
         let mut size = FpuF32(F32_15);
-        let (model2, board) = read_rider(c, rider2, |r| (r.anim_model, r.bone_board_child as u32));
+        let (model2, board) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_child as u32));
         let col = bone_matrix_row(c, model2, MODEL_SKEL_SCALED, board, BONE_BOARD_ROW);
         if textured_state != 0 {
             let k = rd32(c, gp.wrapping_add(GP_GLOW_K));
@@ -619,8 +619,10 @@ pub fn ps2_visual_effects_man_apply_world_painter(c: &mut Cpu, index: u64) -> R<
 /// whole 64-bit incoming `this`.
 pub fn ai_visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let this = this_full as u32;
-    wr32(c, this, 0);
-    wr32(c, this.wrapping_add(4), AI_VFX_MAN_VTABLE);
+    with_ai_vfx_man(c, this, |m| {
+        m.avalanche = 0;
+        m.vptr = AI_VFX_MAN_VTABLE;
+    });
     let gp = c.g[GP][0] as u32;
     c.sw(gp.wrapping_add(GP_AI_VFX_MAN), this_full);
     this_full
@@ -645,6 +647,10 @@ pub fn ps2_ai_visual_effects_man_create(c: &mut Cpu) -> R<u64> {
             0,
         ],
     )?;
+    // The manager is typed state from its allocation on (before the constructors clear it).
+    if alloc as u32 != 0 {
+        adopt_ai_vfx_man(c, alloc as u32);
+    }
     call_full(
         c,
         PS2_AI_VISUAL_EFFECTS_MAN_CTOR,
@@ -665,7 +671,7 @@ pub fn ps2_ai_visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
         AI_VISUAL_EFFECTS_MAN_CTOR,
         [this_full, 0, 0, 0, 0, 0, 0, 0],
     )?;
-    wr32(c, this.wrapping_add(4), PS2_AI_VFX_MAN_VTABLE);
+    with_ai_vfx_man(c, this, |m| m.vptr = PS2_AI_VFX_MAN_VTABLE);
     let obj = call_full(
         c,
         EA_MEM_ALLOC_NAMED,
@@ -682,7 +688,7 @@ pub fn ps2_ai_visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     )?;
     wr32(c, obj as u32, VFX_AVALANCHE_VTABLE);
     call_full(c, VFX_AVALANCHE_INIT, [obj, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this, obj);
+    with_ai_vfx_man(c, this, |m| m.avalanche = obj as u32);
     Ok(this_full)
 }
 
@@ -694,16 +700,18 @@ pub fn ps2_ai_visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
 /// `flags & 1` is set.
 pub fn ps2ai_visual_effects_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
-    wr32(c, this.wrapping_add(4), PS2_AI_VFX_MAN_VTABLE);
-    let obj = c.lw(this);
+    let obj = with_ai_vfx_man(c, this, |m| {
+        m.vptr = PS2_AI_VFX_MAN_VTABLE;
+        m.avalanche
+    });
     if obj != 0 {
-        let vt = c.lw(obj as u32);
+        let vt = c.lw(obj);
         let delta = c.lh((vt as u32).wrapping_add(8));
         let target = rd32(c, (vt as u32).wrapping_add(0xc));
-        let this_arg = sx((obj as u32).wrapping_add(delta as u32));
+        let this_arg = sx(obj.wrapping_add(delta as u32));
         let _ = call_full(c, target, [this_arg, 3, 0, 0, 0, 0, 0, 0])?;
     }
-    wr32(c, this.wrapping_add(4), AI_VFX_MAN_VTABLE);
+    with_ai_vfx_man(c, this, |m| m.vptr = AI_VFX_MAN_VTABLE);
     if (flags_full & 1) != 0 {
         let _ = call_full(c, BUILTIN_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     }
@@ -744,7 +752,7 @@ fn world_painter_weather_getter(
     view: u32,
     field: impl FnOnce(&WpWeather) -> FpuF32,
 ) -> FpuF32 {
-    let data = query_data(c, view, WP_WEATHER_HOLDER);
+    let data = view_query_data(c, view, WP_WEATHER_HOLDER);
     read_kind::<WpWeather, _>(c, data, field)
 }
 
@@ -924,6 +932,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::replay::adopt_replay;
+    use ssx3_game_base::vbase::adopt_vbase;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `renderstateman_2`).
@@ -1282,6 +1291,10 @@ mod tests {
             _ => r.edge_f32(),
         };
         wr32(c, GAME_GP.wrapping_add(GP_GLOW_K), k);
+        // Odd seeds: the part's `_vb$6cRider` word is a live typed word (after every raw write).
+        if seed % 2 == 1 {
+            adopt_vbase(c, SELF);
+        }
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | SELF as u64;
     }
 
@@ -1403,6 +1416,10 @@ mod tests {
                 let mut r = prepare(c, seed, 0x002f0368);
                 fill(c, &mut r, SELF, 0x10 / 4);
                 wr32(c, GAME_GP.wrapping_add(GP_AI_VFX_MAN), r.next_u32());
+                // Odd seeds: the manager is a live typed object (after every raw write).
+                if seed % 2 == 1 {
+                    adopt_ai_vfx_man(c, SELF);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             },
             fakes::kernel_map,
@@ -1451,6 +1468,10 @@ mod tests {
             let mut r = prepare(c, seed, 0x002f03c8);
             fill(c, &mut r, SELF, 0x10 / 4);
             fill(c, &mut r, OBJECT, 0x20 / 4);
+            // Odd seeds: the manager is a live typed object (after every raw write).
+            if seed % 2 == 1 {
+                adopt_ai_vfx_man(c, SELF);
+            }
             let alloc = high_bits(&mut r, seed / 2) | OBJECT as u64;
             c.bus.write64(CFG_ALLOC, alloc);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
@@ -1490,6 +1511,10 @@ mod tests {
                 wr32(c, SELF, 0);
             } else {
                 wr32(c, SELF, OBJECT);
+            }
+            // Odd seeds: the manager is a live typed object (after every raw write).
+            if seed % 2 == 1 {
+                adopt_ai_vfx_man(c, SELF);
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = match seed % 6 {

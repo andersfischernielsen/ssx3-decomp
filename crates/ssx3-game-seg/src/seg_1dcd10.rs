@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::fog::{FogSprite, read_fog_man};
+use ssx3_game_base::fog::{FogSprite, read_fog_keys, read_fog_man};
 use std::ops::Mul;
 
 type R<T> = Result<T, Unwound>;
@@ -322,9 +322,26 @@ pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
         write_packet_header(c, packet, n, qwc);
         let mut p = packet.wrapping_add(PACKET_HEADER_BYTES);
 
+        // The chunk's keys in one read (the packet writes below never touch them); an index past
+        // the 256 keys, which the game never reaches, still reads the guest word.
+        let key_idx: Vec<Option<i32>> = read_fog_keys(c, |k| {
+            (0..n)
+                .map(|j| {
+                    k.keys
+                        .get(start.wrapping_add(j) as u32 as usize)
+                        .map(|e| e.idx)
+                })
+                .collect()
+        });
         for j in 0..n {
-            let key = FOG_KEY_TABLE.wrapping_add((start.wrapping_add(j) as u32).wrapping_shl(3));
-            let idx = c.lw(key.wrapping_add(FOG_KEY_IDX)) as i32;
+            let idx = match key_idx[j as usize] {
+                Some(idx) => idx,
+                None => {
+                    let key =
+                        FOG_KEY_TABLE.wrapping_add((start.wrapping_add(j) as u32).wrapping_shl(3));
+                    c.lw(key.wrapping_add(FOG_KEY_IDX)) as i32
+                }
+            };
             let Some(sprite) = sprites.as_ref().and_then(|s| s.get(idx as u32 as usize)) else {
                 (c.hooks.fatal)(
                     c,
@@ -713,6 +730,7 @@ mod tests {
             0
         };
         maybe_stale::<FogParticleMan>(c, &mut r, OUT);
+        maybe_stale::<ssx3_game_base::fog::FogSortKeys>(c, &mut r, FOG_KEY_TABLE);
         c.g[A0][0] = hi | OUT as u64;
         c.g[A1][0] = r.next_u32() as u64;
         c.g[A2][0] = r.next_u32() as u64;

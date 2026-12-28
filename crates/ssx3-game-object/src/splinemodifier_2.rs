@@ -6,7 +6,7 @@
 //! The spatial-hash nodes/items and the stream vtables stay in guest
 //! RAM at their real layouts, reached through the named offsets below. Calls into code that is
 //! still register-level stay `call_full`/`call_at` calls by address with whole 64-bit argument
-//! lanes (same-unit recursive call included), so the call logs match the generated bodies'.
+//! lanes, so the call logs match the generated bodies'.
 //!
 //! Floats: `SplineModifier_UpdateTransform` uses [`FpuF32`] for its scalar FPU arithmetic in the
 //! old operation order (the object matrix, the angle quadrant fix-ups and the rotation matrix)
@@ -15,24 +15,25 @@
 //! from the boundary log); the `Math_Atan` calls stay `gcall` by address with `f12`. VU0
 //! register/FMAC leftovers are not reproduced (no consumer is known; the boundary oracle
 //! compares RAM and calls). `SplineModifier_Update` uses [`FpuF32`] for its scalar arithmetic.
-//! `SpatialHash_Remove` keeps the old resumable frame (`ra` at `+0x10`, `s0` at `+0x20`, the child
-//! key at `+0`) and accepts the old scan resume points (`0x328614`, `0x328620`) and the parent
-//! continuation (`0x3285b0`); its child key is typed-filled scratch lent to the single recursive
-//! call (accepted Rule 4 bridge). `MultiSplineModifier_Save` and `SplineModifier_Save` forward the
-//! whole incoming stream lane to `SplineModifier_SavePath`. Not reproduced on purpose: cycle
-//! charges, guest stack frames/register saves (apart from the resumable spatial-hash frame), the
-//! VU0/FPU register leftovers, stale argument registers for callees that ignore them, and event
-//! back-edge timing (native code charges no cycles; the 60 Hz boundary fixtures never make an
-//! event due). Kernel services: none. No function is held out of `TYPED`.
+//! `SpatialHash_Remove` is native: the key it walks from is a value (the register entry reads it
+//! once through a peek: a caller can hand a root of the typed hash by address), the descent is a
+//! Rust recursion (no guest frame, no resume points, no event back-edges) and the child it leaves
+//! empty is freed through `__builtin_delete` by address. `MultiSplineModifier_Save` and
+//! `SplineModifier_Save` forward the whole incoming stream lane to `SplineModifier_SavePath`. Not
+//! reproduced on purpose: cycle charges, guest stack frames/register saves, the VU0/FPU register
+//! leftovers, the `v0` of `SpatialHash_Remove` (void), stale argument registers for callees that
+//! ignore them, and event back-edge timing (native code charges no cycles; the 60 Hz boundary
+//! fixtures never make an event due). Kernel services: none. No function is held out of
+//! `TYPED`.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::nash::{read_cell, with_cell};
+use ssx3_game_base::nash::{NashCell, read_cell, with_cell};
 use ssx3_game_base::world_tables::table_word;
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
@@ -43,7 +44,6 @@ type R<T> = Result<T, Unwound>;
 
 const EVAL_PATH_AT_DISTANCE: u32 = 0x0034_5248;
 const MATH_ATAN: u32 = 0x0031_c228;
-const SPATIAL_HASH_REMOVE: u32 = 0x0032_84b8;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const WORLD_GET_SECONDS_PER_TICK: u32 = 0x002d_1c70;
 const SPLINE_SAVE_PATH: u32 = 0x0034_5538;
@@ -99,20 +99,13 @@ const SPLINE_PATH_OFFSET: u32 = 0xd8;
 
 // SpatialHash_Remove: node/item key and link layouts, and the old frame.
 const SH_NODE_ITEMS: u32 = 0x20;
-const SH_ITEM_SLOTS: i64 = 3;
 const SH_LINK_NEXT: u32 = 0x00;
 const SH_LINK_PREV: u32 = 0x04;
-const SH_KEY_LEVEL: u32 = 0x00;
+const SH_KEY_BYTES: u32 = 0x10;
 const SH_KEY_X: u32 = 0x04;
 const SH_KEY_Y: u32 = 0x08;
 const SH_KEY_Z: u32 = 0x0c;
-const SH_REMOVE_FRAME: u32 = 0x30;
-const SH_SAVED_RA: u32 = 0x10;
-const SH_SAVED_S0: u32 = 0x20;
 const SH_REMOVE_ENTRY: u32 = 0x0032_84b8;
-const SH_REMOVE_AFTER_CHILD: u32 = 0x0032_85b0;
-const SH_REMOVE_NOT_EMPTY: u32 = 0x0032_8614;
-const SH_REMOVE_SCAN_ITEMS: u32 = 0x0032_8620;
 const SH_REMOVE_END: u32 = 0x0032_8660;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -431,19 +424,6 @@ pub fn spline_modifier_update_transform(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- SpatialHash_Remove (0x003284b8). ---------------------------------------------------------
 
-fn spatial_hash_epilogue(c: &mut Cpu, frame: u32) {
-    c.lq(S0, frame.wrapping_add(SH_SAVED_S0));
-    let ra = c.ld(frame.wrapping_add(SH_SAVED_RA));
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(SH_REMOVE_FRAME));
-    c.pc = ra as u32;
-}
-
-fn spatial_hash_finish_no_delete(c: &mut Cpu, frame: u32) {
-    c.g[V0][0] = 0;
-    spatial_hash_epilogue(c, frame);
-}
-
 /// The index of the word at `slot` among a cell's child slots (`node + 0 .. 0x20`), when it is
 /// one.
 fn child_index(node: u32, slot: u32) -> Option<usize> {
@@ -466,138 +446,59 @@ fn write_child(c: &mut Cpu, node: u32, slot: u32, v: u32) {
     }
 }
 
-fn spatial_hash_delete(c: &mut Cpu, frame: u32, node: u32, child_slot: u32) -> R<()> {
-    let child = sx(read_child(c, node, child_slot));
-    call_at(c, BUILTIN_DELETE, JOB_RA, [child, 0, 0, 0, 0, 0, 0, 0])?;
-    write_child(c, node, child_slot, 0);
-    spatial_hash_epilogue(c, frame);
-    Ok(())
-}
-
-/// Scan the three item lists of `child` (the slot pointer is `child + 0x20 + 4 * seen`).
-fn spatial_hash_scan_loop(
-    c: &mut Cpu,
-    frame: u32,
-    node: u32,
-    child_slot: u32,
-    child: u32,
-    mut seen: u32,
-) -> R<()> {
-    loop {
-        let slot_ptr = child.wrapping_add(SH_NODE_ITEMS).wrapping_add(4 * seen);
-        c.g[S0][0] = sx(child_slot);
-        let v = read_cell(c, child, |n| n.lists.get(seen as usize).copied()).unwrap_or(0);
-        c.g[V0][0] = sx(v);
-        c.g[V1][0] = sx(slot_ptr);
-        seen = seen.wrapping_add(1);
-        c.g[A0][0] = sx(seen);
-        if v != 0 {
-            if back_edge_unwinds(c, SH_REMOVE_NOT_EMPTY) {
-                return Err(Unwound);
-            }
-            spatial_hash_finish_no_delete(c, frame);
-            return Ok(());
-        }
-        let more = (seen as i32 as i64) < SH_ITEM_SLOTS;
-        let next_slot_ptr = slot_ptr.wrapping_add(4);
-        c.g[V0][0] = more as u64;
-        c.g[V1][0] = sx(next_slot_ptr);
-        if more {
-            if back_edge_unwinds(c, SH_REMOVE_SCAN_ITEMS) {
-                return Err(Unwound);
-            }
-            continue;
-        }
-        c.g[V0][0] = 1;
-        spatial_hash_delete(c, frame, node, child_slot)?;
-        return Ok(());
-    }
-}
-
-fn spatial_hash_scan_child(c: &mut Cpu, frame: u32, node: u32, child_slot: u32) -> R<()> {
-    c.g[S0][0] = sx(child_slot);
+/// After the recursion into the child in `child_slot` of `node`: free the child when it ended up
+/// empty (no child, no item in its three lists).
+fn spatial_hash_scan_child(c: &mut Cpu, node: u32, child_slot: u32) -> R<()> {
     let child = read_child(c, node, child_slot);
-    c.g[V1][0] = sx(child);
-    let cell_children = read_cell(c, child, |n| n.children);
-    for v in cell_children {
-        c.g[V0][0] = sx(v);
-        if v != 0 {
-            spatial_hash_finish_no_delete(c, frame);
-            return Ok(());
-        }
+    if read_cell(c, child, NashCell::is_empty) {
+        call_full(c, BUILTIN_DELETE, [sx(child), 0, 0, 0, 0, 0, 0, 0])?;
+        write_child(c, node, child_slot, 0);
     }
-    let slot_ptr = child.wrapping_add(SH_NODE_ITEMS);
-    c.g[V1][0] = sx(slot_ptr);
-    c.g[A0][0] = 0;
-    spatial_hash_scan_loop(c, frame, node, child_slot, child, 0)
+    Ok(())
 }
 
 /// `void SpatialHash_Remove(Node* node, int slot, Link* link, Key* item, Key* at)`
 /// (0x3284b8): remove `link` from the node at `item`'s level (the unlink path), recursing down
-/// from the root while the current key is above the item's level, and on the way back delete any
-/// child that has no children and no items left.
+/// from the root while the current key `at` (by value: level, x, y, z) is above the item's level,
+/// and on the way back delete any child that has no children and no items left. The old body
+/// used the low words of its pointer and list registers (it handed them on whole only to its own
+/// recursion).
 pub fn spatial_hash_remove(
     c: &mut Cpu,
-    node_full: u64,
-    slot_full: u64,
-    link_full: u64,
-    item_full: u64,
-    at_full: u64,
+    node: u32,
+    list: u32,
+    link: u32,
+    item: u32,
+    at: [u32; 4],
 ) -> R<()> {
-    let frame = (c.g[SP][0] as u32).wrapping_sub(SH_REMOVE_FRAME);
-    c.g[SP][0] = sx(frame);
-    c.sq(S0, frame.wrapping_add(SH_SAVED_S0));
-    let ra = c.g[RA][0];
-    c.sd(frame.wrapping_add(SH_SAVED_RA), ra);
-
-    let node = node_full as u32;
-    let item = item_full as u32;
-    let at = at_full as u32;
-    let item_level = c.lw(item);
-    // The key may be one of the hash's roots (raw words the hash holds).
-    let level = c.peek_at(&[at], |c| c.lw(at));
+    let item_level = c.lw(item) as u32;
+    let level = at[0];
 
     if item_level != level {
-        let level_u = level as u32;
-        let item_level_u = item_level as u32;
-        let shift = level_u.wrapping_sub(item_level_u).wrapping_sub(1);
-        let sh = shift & 31;
-        let [at_x2, at_y2, at_z2] = c.peek_at(&[at], |c| {
-            [SH_KEY_X, SH_KEY_Y, SH_KEY_Z].map(|o| (c.lw(at.wrapping_add(o)) as u32) << 1)
-        });
+        let sh = level.wrapping_sub(item_level).wrapping_sub(1) & 31;
+        let [at_x2, at_y2, at_z2] = [at[1] << 1, at[2] << 1, at[3] << 1];
         let ix = ((c.lw(item.wrapping_add(SH_KEY_X)) as u32) as i32 >> sh) as u32;
         let iy = ((c.lw(item.wrapping_add(SH_KEY_Y)) as u32) as i32 >> sh) as u32;
         let iz = ((c.lw(item.wrapping_add(SH_KEY_Z)) as u32) as i32 >> sh) as u32;
         let bx = ix.wrapping_sub(at_x2);
         let by = iy.wrapping_sub(at_y2);
         let bz = iz.wrapping_sub(at_z2);
-        let cx = at_x2.wrapping_add(bx);
-        let cy = at_y2.wrapping_add(by);
-        let cz = at_z2.wrapping_add(bz);
-        let child_level = level_u.wrapping_sub(1);
+        // The child's key: one level down, at twice the parent's cell plus the octant.
+        let child_key = [
+            level.wrapping_sub(1),
+            at_x2.wrapping_add(bx),
+            at_y2.wrapping_add(by),
+            at_z2.wrapping_add(bz),
+        ];
         let child_slot = node
             .wrapping_add(bx.wrapping_shl(4))
             .wrapping_add(by.wrapping_shl(3))
             .wrapping_add(bz.wrapping_shl(2));
-
-        c.sw(frame.wrapping_add(SH_KEY_X), sx(cx));
-        c.sw(frame.wrapping_add(SH_KEY_Y), sx(cy));
-        c.sw(frame.wrapping_add(SH_KEY_Z), sx(cz));
-        c.g[S0][0] = sx(child_slot);
-        c.sw(frame.wrapping_add(SH_KEY_LEVEL), sx(child_level));
-
-        let child = sx(read_child(c, node, child_slot));
-        call_at(
-            c,
-            SPATIAL_HASH_REMOVE,
-            SH_REMOVE_AFTER_CHILD,
-            [child, slot_full, link_full, item_full, sx(frame), 0, 0, 0],
-        )?;
-        return spatial_hash_scan_child(c, frame, node, child_slot);
+        let child = read_child(c, node, child_slot);
+        spatial_hash_remove(c, child, list, link, item, child_key)?;
+        return spatial_hash_scan_child(c, node, child_slot);
     }
 
-    let link = link_full as u32;
-    let list = slot_full as u32;
     let next = c.lw(link.wrapping_add(SH_LINK_NEXT));
     if next != 0 {
         let prev = c.lw(link.wrapping_add(SH_LINK_PREV));
@@ -605,7 +506,6 @@ pub fn spatial_hash_remove(
     }
     let prev = c.lw(link.wrapping_add(SH_LINK_PREV));
     let next = c.lw(link.wrapping_add(SH_LINK_NEXT));
-    c.g[V0][0] = next;
     if prev != 0 {
         c.sw(prev as u32, next);
     } else if list < 3 {
@@ -617,7 +517,6 @@ pub fn spatial_hash_remove(
             .wrapping_add(SH_NODE_ITEMS);
         c.sw(head, next);
     }
-    spatial_hash_epilogue(c, frame);
     Ok(())
 }
 
@@ -899,40 +798,19 @@ fn a_spline_modifier_update_transform(c: &mut Cpu) {
 }
 
 fn a_spatial_hash_remove(c: &mut Cpu) {
-    let pc = c.pc;
-    match pc {
-        SH_REMOVE_ENTRY => {
-            let _ = spatial_hash_remove(
-                c,
-                arg64(c, 0),
-                arg64(c, 1),
-                arg64(c, 2),
-                arg64(c, 3),
-                arg64(c, 4),
-            );
-        }
-        SH_REMOVE_NOT_EMPTY => {
-            let frame = c.g[SP][0] as u32;
-            spatial_hash_finish_no_delete(c, frame);
-        }
-        SH_REMOVE_SCAN_ITEMS => {
-            let frame = c.g[SP][0] as u32;
-            let child_slot = c.g[S0][0] as u32;
-            let seen = c.g[A0][0] as u32;
-            let slot_ptr = c.g[V1][0] as u32;
-            // The cell the slot is in: its own block (a fixture's has none: the raw word).
-            let node = c.block_start(child_slot).unwrap_or(child_slot);
-            let child = slot_ptr.wrapping_sub(SH_NODE_ITEMS).wrapping_sub(4 * seen);
-            let _ = spatial_hash_scan_loop(c, frame, node, child_slot, child, seen);
-        }
-        SH_REMOVE_AFTER_CHILD => {
-            let frame = c.g[SP][0] as u32;
-            let child_slot = c.g[S0][0] as u32;
-            let node = c.block_start(child_slot).unwrap_or(child_slot);
-            let _ = spatial_hash_scan_child(c, frame, node, child_slot);
-        }
-        pc => c.jump_out(pc, SH_REMOVE_ENTRY, SH_REMOVE_END),
+    if c.pc != SH_REMOVE_ENTRY {
+        return c.jump_out(c.pc, SH_REMOVE_ENTRY, SH_REMOVE_END);
     }
+    // The `__builtin_delete` calls leave `ra` at the job sentinel: the caller's is kept here.
+    let ra = c.g[RA][0];
+    // `at` is a key a register-level caller hands by address (a root of the typed hash, or its
+    // own frame): read once, through a peek.
+    let at = arg(c, 4);
+    let key = c.peek_span(at, SH_KEY_BYTES, |c| {
+        std::array::from_fn(|i| c.lw(at.wrapping_add(4 * i as u32)) as u32)
+    });
+    let r = spatial_hash_remove(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3), key);
+    done_void(c, ra, r);
 }
 
 fn a_spline_modifier_update(c: &mut Cpu) {
@@ -1277,17 +1155,27 @@ mod tests {
     // node slot, and item scans starting at each of the 3 slots. Event back-edge delivery is not
     // reached in the 60 Hz fixtures.
 
-    pair!(
+    // `SpatialHash_Remove` is void: the `v0` the old body leaves is not compared.
+    pair_void!(
         old_spatial_hash_remove,
         new_spatial_hash_remove,
         ssx3_ee::s10::f_003284b8__generated,
         a_spatial_hash_remove
     );
 
+    /// The old body's recursion (its own entry, by address) is a Rust call of the typed one: not
+    /// compared. Its `__builtin_delete` calls are.
+    fn remove_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == 0x0032_84b8 {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
+    }
+
     #[test]
     fn spatial_hash_remove_boundary() {
         const ENTRY: u32 = 0x0032_84b8;
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_spatial_hash_remove,
             new_spatial_hash_remove,
             200,
@@ -1378,6 +1266,8 @@ mod tests {
                 c.g[A3][0] = high_bits(&mut r, seed / 4) | ITEM_KEY_SH as u64;
                 c.g[T0][0] = high_bits(&mut r, seed / 5) | AT_KEY_SH as u64;
             },
+            remove_map,
+            &[],
         );
     }
 

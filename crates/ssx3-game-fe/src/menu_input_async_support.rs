@@ -69,8 +69,8 @@ float_query!(feui_input_get_cam_rotate, get_rotate_adapter, 0x91);
 
 pub fn input_binding_eval_bool(c: &mut Cpu, binding: u32, state: u64) -> Result<u64, Unwound> {
     let (pad, map) = read_input(c, binding, |i| (sx(i.pad), sx(i.map)));
-    // Installed inputmap::eval_bool -> eval_float unconditionally calls
-    // gcall(VM_INIT, [vm]), killing a3 before any entry-lane read or error.
+    // The installed inputmap::eval_bool reads no a3 (its VM state is a Rust value), so the
+    // fourth lane is only a placeholder.
     legacy_call(c, INPUT_MAP_BOOL, &[map, pad, state, 0])
 }
 

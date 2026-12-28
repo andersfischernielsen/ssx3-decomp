@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{read_colour_emitter, with_colour_emitter};
 use ssx3_game_base::race::rider_handler::{read_anger_fx, with_anger_fx};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -273,11 +274,11 @@ pub fn memitter_free_data(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()>
 /// Point the embedded owner's three vtable fields at the static templates, re-reading the owner
 /// pointer before each store as the old body does.
 fn store_static_vtables(c: &mut Cpu, this: u32) {
-    let owner = c.lw(this.wrapping_add(ANGER_OWNER_PTR)) as u32;
+    let owner = vbase(c, this.wrapping_add(ANGER_OWNER_PTR));
     c.sw(owner.wrapping_add(OWNER_6E8), ANGER_VTABLE_A as u64);
-    let owner = c.lw(this.wrapping_add(ANGER_OWNER_PTR)) as u32;
+    let owner = vbase(c, this.wrapping_add(ANGER_OWNER_PTR));
     c.sw(owner.wrapping_add(OWNER_6D0), ANGER_VTABLE_MID as u64);
-    let owner = c.lw(this.wrapping_add(ANGER_OWNER_PTR)) as u32;
+    let owner = vbase(c, this.wrapping_add(ANGER_OWNER_PTR));
     c.sw(owner.wrapping_add(OWNER_6C0), ANGER_VTABLE_B as u64);
 }
 
@@ -286,7 +287,7 @@ fn store_static_vtables(c: &mut Cpu, this: u32) {
 /// `+0x6e8`/`+0x6c0` fields.
 fn install_stack_vtables(c: &mut Cpu, frame: u32, this: u32) {
     copy_dwords(c, ANGER_VTABLE_A, frame, ANGER_TABLE_A_HEAD);
-    let owner = c.lw(this.wrapping_add(ANGER_OWNER_PTR)) as u32;
+    let owner = vbase(c, this.wrapping_add(ANGER_OWNER_PTR));
     copy_dwords(
         c,
         ANGER_VTABLE_A.wrapping_add(ANGER_TABLE_A_HEAD),
@@ -294,7 +295,7 @@ fn install_stack_vtables(c: &mut Cpu, frame: u32, this: u32) {
         ANGER_TABLE_A_TAIL,
     );
     c.sw(owner.wrapping_add(OWNER_6E8), frame as u64);
-    let owner = c.lw(this.wrapping_add(ANGER_OWNER_PTR)) as u32;
+    let owner = vbase(c, this.wrapping_add(ANGER_OWNER_PTR));
     let vc = this.wrapping_sub(owner.wrapping_sub(ANGER_RIDER_OFFSET));
     let delta_a = c.lhu(ANGER_VTABLE_A.wrapping_add(8)) as u32;
     c.sh(
@@ -303,7 +304,7 @@ fn install_stack_vtables(c: &mut Cpu, frame: u32, this: u32) {
     );
     let second = frame.wrapping_add(ANGER_TABLE_B_AT);
     copy_dwords(c, ANGER_VTABLE_B, second, ANGER_TABLE_B_HEAD);
-    let owner = c.lw(this.wrapping_add(ANGER_OWNER_PTR)) as u32;
+    let owner = vbase(c, this.wrapping_add(ANGER_OWNER_PTR));
     let delta_b = c.lhu(ANGER_VTABLE_B.wrapping_add(8)) as u32;
     copy_dwords(
         c,
@@ -328,7 +329,7 @@ pub fn c_anger_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64> {
     with_frame(c, ANGER_CTOR_FRAME, |c, frame| -> R<u64> {
         if in_charge != 0 {
             let rider = sx(this.wrapping_add(ANGER_RIDER_OFFSET)) as u64;
-            c.sw(this.wrapping_add(ANGER_OWNER_PTR), rider);
+            set_vbase(c, this.wrapping_add(ANGER_OWNER_PTR), rider as u32);
             // The base constructor writes the object at `self + 0x10`.
             c.lend_at(&[this.wrapping_add(ANGER_RIDER_OFFSET)], |c| {
                 call_full(c, RIDER_CTOR, [rider, in_charge, 0, 0, 0, 0, 0, 0])
@@ -381,7 +382,7 @@ pub fn anger_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
             call_full(c, C_MEMMAN_FREE, [buffer, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if flags_full & 2 != 0 {
-            let owner = c.lw(this.wrapping_add(ANGER_OWNER_PTR));
+            let owner = sx(vbase(c, this.wrapping_add(ANGER_OWNER_PTR)));
             call_full(c, RIDER_DTOR, [owner, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if flags_full & 1 != 0 {

@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::lighting::with_player_lights;
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,9 +77,6 @@ const GLYPH_XOFF: u32 = 0x9;
 const GLYPH_STRIDE: u32 = 0xc;
 
 const FLOAT_HALF: u32 = 0x3f00_0000;
-
-/// `FXTrail` flag word at `+0xa4`.
-const TRAIL_FLAG_A4: u32 = 0xa4;
 
 /// `cVisualEffect` base v-table (`0x490000 - 0x7980`).
 const VFX_COMPONENT_VTABLE: u32 = 0x0048_8680;
@@ -530,9 +528,10 @@ pub fn font_draw_text_right_w(c: &mut Cpu, font: u64, text: u64, x: FpuF32, y: F
 
 // --- FXTrail_SetFlagA4 (0x00392de8). ----------------------------------------------------------
 
-/// `void FXTrail_SetFlagA4(FXTrail* self, u32 flag)` (0x392de8): store the flag word at `+0xa4`.
+/// `void FXTrail_SetFlagA4(FXTrail* self, u32 flag)` (0x392de8), `cPlayerLights::BoardIsAdditive`:
+/// store the flag word (`board_is_additive`, `+0xa4`).
 pub fn fx_trail_set_flag_a4(c: &mut Cpu, this: u32, flag: u32) {
-    c.sw(this.wrapping_add(TRAIL_FLAG_A4), flag as u64);
+    with_player_lights(c, this, |l| l.board_is_additive = flag as i32);
 }
 
 // --- VfxComponent_BaseDtor (0x00396160). ------------------------------------------------------
@@ -1448,6 +1447,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::lighting::PlayerLights;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `font_5`).
@@ -2053,6 +2053,10 @@ mod tests {
                 c.pc = 0x0039_2de8;
                 let mut r = prepare(c, seed, 0x0039_2de8);
                 fill(c, &mut r, OBJ + 0xa0, 4);
+                // The player lights are a live typed object on half the seeds.
+                if seed / 2 % 2 == 1 {
+                    c.object::<PlayerLights>(OBJ);
+                }
                 c.g[A0][0] = ptr_full(&mut r, seed, OBJ);
                 c.g[A1][0] = full64(&mut r);
             },

@@ -21,8 +21,9 @@
 //! only `this`, or `this`/buffer/size), FPU register leftovers (`f0`..`f8`, `f20`), and the
 //! incidental `v0`/`v1` scratch values at call sites. Kernel services: none.
 //!
-//! `tWPIGD_Lighting_PairDiffers` stays a leaf over two raw pointers (to a name pair of a record
-//! or of a key); its only caller, `IsEqual`, lends the record's pair to it.
+//! `tWPIGD_Lighting_PairDiffers` is the pure [`pair_differs`] over two name pairs (the adapter
+//! reads them with `read_name_field`); `IsEqual` reads the record's pairs typed and calls it
+//! directly.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
@@ -33,7 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world_painter::{
     WpKind, WpLightGlow, WpLighting, WpMix, WpMusicTrigger, WpScreenTint, WpSkyBox, WpSun,
-    WpSurface, read_kind, with_kind,
+    WpSurface, read_kind, read_name_field, with_kind,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -66,7 +67,6 @@ const LIGHTING_SRC_RIM: u32 = 0x28;
 /// `tWPIGD_Lighting_IsEqual` pair offsets (`a` field, `b` field) and scalar offsets.
 const LIGHTING_PAIR_OFFSETS: [(u32, u32); 4] =
     [(0x08, 0x04), (0x18, 0x0c), (0x28, 0x14), (0x38, 0x1c)];
-const LIGHTING_PAIR_DIFFERS: u32 = 0x002b_b100;
 #[cfg(test)]
 const LIGHTING_IS_EQUAL_A_FLOAT: u32 = 0x48;
 const LIGHTING_IS_EQUAL_B_FLOAT: u32 = 0x24;
@@ -372,15 +372,16 @@ pub fn twpigd_lighting_blend(c: &mut Cpu, this: u32, p: u32, t: FpuF32) -> R<()>
 // --- tWPIGD_Lighting_IsEqual (0x002bde30). ----------------------------------------------------
 
 /// `bool tWPIGD_Lighting::IsEqual(const tWPIGD_Lighting* a, const Lighting* b)` (0x002bde30):
-/// compare the four name pairs through `PairDiffers` (the record's pair lent to it as bytes),
-/// then the two floats with PS2 `c.eq.s`.
+/// compare the four name pairs ([`pair_differs`]; the record's pair typed, the key's raw), then
+/// the two floats with PS2 `c.eq.s`.
 pub fn twpigd_lighting_is_equal(c: &mut Cpu, a: u32, b: u32) -> R<u32> {
     for (oa, ob) in LIGHTING_PAIR_OFFSETS {
-        let pair = a.wrapping_add(oa);
-        let differs = c.peek_span(pair, 8, |c| {
-            gcall(c, LIGHTING_PAIR_DIFFERS, [pair, b.wrapping_add(ob)])
-        })?;
-        if differs != 0 {
+        let ours = read_name_field(c, a.wrapping_add(oa));
+        let theirs = [
+            rd32(c, b.wrapping_add(ob)),
+            rd32(c, b.wrapping_add(ob).wrapping_add(4)),
+        ];
+        if pair_differs(ours, theirs) {
             return Ok(0);
         }
     }
@@ -399,17 +400,17 @@ pub fn twpigd_lighting_is_equal(c: &mut Cpu, a: u32, b: u32) -> R<u32> {
 
 // --- tWPIGD_Lighting_PairDiffers (0x002bb100). ------------------------------------------------
 
-/// `bool tWPIGD_Lighting_PairDiffers(const int a[2], const int b[2])` (0x002bb100): whether
-/// either word of the pair differs; the second pair is only read when the first agrees. A leaf
-/// over two raw pointers: its caller lends the typed record's bytes.
+/// `tWPIGD_Lighting_PairDiffers` on two name pairs: whether either word differs.
+pub fn pair_differs(a: [u32; 2], b: [u32; 2]) -> bool {
+    a != b
+}
+
+/// `bool tWPIGD_Lighting_PairDiffers(const int a[2], const int b[2])` (0x002bb100): the adapter
+/// over two name pairs (a live record's typed field, or the guest words of a key).
 pub fn t_wpigd_lighting_pair_differs(c: &mut Cpu, a: u32, b: u32) -> u32 {
-    if rd32(c, a) != rd32(c, b) {
-        return 1;
-    }
-    if rd32(c, a.wrapping_add(4)) != rd32(c, b.wrapping_add(4)) {
-        return 1;
-    }
-    0
+    let x = read_name_field(c, a);
+    let y = read_name_field(c, b);
+    u32::from(pair_differs(x, y))
 }
 
 // --- tWPIGD_MusicTrigger_Blend (0x002bcc00). --------------------------------------------------
@@ -1076,85 +1077,104 @@ mod tests {
 
     #[test]
     fn twpigd_lighting_is_equal_boundary() {
-        fakes::boundary(old_is_equal, new_is_equal, 56, &|c, seed| {
-            let mut r = prepare(c, seed, 0x002b_de30);
-            let a = OBJ;
-            let b = SRC;
-            fill(c, &mut r, a, 0x80 / 4);
-            fill(c, &mut r, b, 0x40 / 4);
-            let mode = seed % 8;
-            for i in 0..4usize {
-                let (oa, ob) = LIGHTING_PAIR_OFFSETS[i];
-                let equal = !(1..=4).contains(&mode) || i != (mode - 1) as usize;
-                if equal {
-                    let w0 = r.next_u32();
-                    let w1 = r.next_u32();
-                    put32(c, a + oa, w0);
-                    put32(c, a + oa + 4, w1);
-                    put32(c, b + ob, w0);
-                    put32(c, b + ob + 4, w1);
-                } else {
-                    let w0 = r.next_u32();
-                    let w1 = r.next_u32();
-                    put32(c, a + oa, w0);
-                    put32(c, a + oa + 4, w1);
-                    if (seed / 8) % 2 == 0 {
-                        put32(c, b + ob, w0 ^ (r.next_u32() | 1));
+        fakes::boundary_mapped(
+            old_is_equal,
+            new_is_equal,
+            56,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x002b_de30);
+                let a = OBJ;
+                let b = SRC;
+                fill(c, &mut r, a, 0x80 / 4);
+                fill(c, &mut r, b, 0x40 / 4);
+                let mode = seed % 8;
+                for i in 0..4usize {
+                    let (oa, ob) = LIGHTING_PAIR_OFFSETS[i];
+                    let equal = !(1..=4).contains(&mode) || i != (mode - 1) as usize;
+                    if equal {
+                        let w0 = r.next_u32();
+                        let w1 = r.next_u32();
+                        put32(c, a + oa, w0);
+                        put32(c, a + oa + 4, w1);
+                        put32(c, b + ob, w0);
                         put32(c, b + ob + 4, w1);
                     } else {
-                        put32(c, b + ob, w0);
-                        put32(c, b + ob + 4, w1 ^ (r.next_u32() | 1));
+                        let w0 = r.next_u32();
+                        let w1 = r.next_u32();
+                        put32(c, a + oa, w0);
+                        put32(c, a + oa + 4, w1);
+                        if (seed / 8) % 2 == 0 {
+                            put32(c, b + ob, w0 ^ (r.next_u32() | 1));
+                            put32(c, b + ob + 4, w1);
+                        } else {
+                            put32(c, b + ob, w0);
+                            put32(c, b + ob + 4, w1 ^ (r.next_u32() | 1));
+                        }
                     }
                 }
-            }
-            let eq_variants = [
-                (0u32, 0u32),
-                (0, 0x8000_0000),
-                (1, 0),
-                (0x3f80_0000, 0x3f80_0000),
-            ];
-            match mode {
-                5 => {
-                    put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT, 0x3f80_0000);
-                    put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT, 0x4000_0000);
-                    put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT2, 0x3f80_0000);
-                    put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT2, 0x3f80_0000);
+                let eq_variants = [
+                    (0u32, 0u32),
+                    (0, 0x8000_0000),
+                    (1, 0),
+                    (0x3f80_0000, 0x3f80_0000),
+                ];
+                match mode {
+                    5 => {
+                        put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT, 0x3f80_0000);
+                        put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT, 0x4000_0000);
+                        put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT2, 0x3f80_0000);
+                        put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT2, 0x3f80_0000);
+                    }
+                    6 => {
+                        put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT, 0x3f80_0000);
+                        put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT, 0x3f80_0000);
+                        put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT2, 0x3f80_0000);
+                        put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT2, 0x4000_0000);
+                    }
+                    7 => {
+                        let (x, y) = eq_variants[(seed as usize / 8) % eq_variants.len()];
+                        put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT, x);
+                        put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT, y);
+                        let (u, v) = eq_variants[(seed as usize / 16) % eq_variants.len()];
+                        put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT2, u);
+                        put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT2, v);
+                    }
+                    _ => {
+                        let v = r.next_u32();
+                        put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT, v);
+                        put32(
+                            c,
+                            b + LIGHTING_IS_EQUAL_B_FLOAT,
+                            if mode == 0 { v } else { r.next_u32() },
+                        );
+                        let v2 = r.next_u32();
+                        put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT2, v2);
+                        put32(
+                            c,
+                            b + LIGHTING_IS_EQUAL_B_FLOAT2,
+                            if mode == 0 { v2 } else { r.next_u32() },
+                        );
+                    }
                 }
-                6 => {
-                    put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT, 0x3f80_0000);
-                    put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT, 0x3f80_0000);
-                    put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT2, 0x3f80_0000);
-                    put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT2, 0x4000_0000);
+                // The record is a heap block when live (as in the game), so its name fields resolve
+                // to the typed object.
+                if live(seed) {
+                    c.note_block(a, 0x58);
                 }
-                7 => {
-                    let (x, y) = eq_variants[(seed as usize / 8) % eq_variants.len()];
-                    put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT, x);
-                    put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT, y);
-                    let (u, v) = eq_variants[(seed as usize / 16) % eq_variants.len()];
-                    put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT2, u);
-                    put32(c, b + LIGHTING_IS_EQUAL_B_FLOAT2, v);
+                adopt_when_live::<WpLighting>(c, seed, a);
+                c.g[A0][0] = high_bits(&mut r, seed) | a as u64;
+                c.g[A1][0] = high_bits(&mut r, seed / 2) | b as u64;
+            },
+            // The typed side compares the pairs itself: the old side's PairDiffers calls go.
+            |_, r| {
+                if r[0] as u32 == 0x002b_b100 {
+                    fakes::Map::Drop(0)
+                } else {
+                    fakes::Map::Keep
                 }
-                _ => {
-                    let v = r.next_u32();
-                    put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT, v);
-                    put32(
-                        c,
-                        b + LIGHTING_IS_EQUAL_B_FLOAT,
-                        if mode == 0 { v } else { r.next_u32() },
-                    );
-                    let v2 = r.next_u32();
-                    put32(c, a + LIGHTING_IS_EQUAL_A_FLOAT2, v2);
-                    put32(
-                        c,
-                        b + LIGHTING_IS_EQUAL_B_FLOAT2,
-                        if mode == 0 { v2 } else { r.next_u32() },
-                    );
-                }
-            }
-            adopt_when_live::<WpLighting>(c, seed, a);
-            c.g[A0][0] = high_bits(&mut r, seed) | a as u64;
-            c.g[A1][0] = high_bits(&mut r, seed / 2) | b as u64;
-        });
+            },
+            &[],
+        );
     }
 
     // --- tWPIGD_Lighting_PairDiffers. ----------------------------------------------------------

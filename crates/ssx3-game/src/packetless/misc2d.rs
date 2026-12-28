@@ -9,7 +9,7 @@ use ssx3_render::direct::{Cmd, Step};
 
 use super::*;
 use crate::ps2f::FpuF32;
-use ssx3_game_base::fog::{FogSprite, read_fog_man};
+use ssx3_game_base::fog::{FogSprite, SORT_KEYS, read_fog_keys, read_fog_man};
 
 /// A word as a register holds it after `lw` / `mfc1` (sign-extended).
 fn sx64(v: u32) -> u64 {
@@ -30,9 +30,6 @@ fn xyz(x: i32, y: i32, z: i32) -> u64 {
 fn qw(lo: u64, hi: u64) -> u128 {
     lo as u128 | (hi as u128) << 64
 }
-
-/// The fog particles' order: 8-byte entries, the particle index first.
-const FOG_ORDER: u32 = 0x0053_7ac0;
 
 /// The 5 qwords of GIF data one fog particle makes (generated order: ST {0, 0} times w; colour;
 /// first corner with z * w; ST {1, 1} times w; second corner).
@@ -78,6 +75,9 @@ pub fn fog_particles(c: &mut Cpu) {
             (m.num_sphere > 0).then(|| Box::new(m.sprites)),
         )
     });
+    // The draw order: the particle index of every sort key (one typed read; a key past the
+    // table, which the game never reaches, reads the guest bytes).
+    let order = (left > 0 && per > 0).then(|| read_fog_keys(c, |ks| ks.keys.map(|k| k.idx as u32)));
     let mut first = 0i32;
     // (A batch size below 1 would never finish in the generated body
     // either; not drawn.)
@@ -87,7 +87,10 @@ pub fn fog_particles(c: &mut Cpu) {
         left -= n;
         let mut d: Vec<u64> = Vec::with_capacity(5 * n as usize + 1);
         for k in first..end {
-            let idx = r32(c, FOG_ORDER + 8 * k as u32);
+            let idx = match order.as_ref().and_then(|o| o.get(k as usize)) {
+                Some(&idx) => idx,
+                None => r32(c, SORT_KEYS + 8 * k as u32),
+            };
             let Some(s) = sprites.as_ref().and_then(|s| s.get(idx as usize)) else {
                 (c.hooks.fatal)(c, 0x002d_c7b0, "fog sort key index outside the sprites");
                 return;

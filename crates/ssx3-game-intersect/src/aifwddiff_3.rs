@@ -11,10 +11,11 @@
 //! octant every caller picks the root by). The sphere trees and their level blocks stay in guest
 //! RAM where the register-level code still reads them, through the named offsets below. Calls into
 //! code that is still register level (the allocators, `EA_MemSet`/`EA_MemCopy`, the cache entry
-//! constructor, the mask lookup, the node collision, `SpatialHash_InsertAtKey` and the draw
-//! method of the world object) are `gcall`s (`call_raw` for whole registers) by address, with the
-//! registers beyond `a0..a3` the callee reads (`t0..t2`, `f12`) set first, so the call logs match
-//! the old bodies'.
+//! constructor, the mask lookup, the node collision and the draw method of the world object) are
+//! `gcall`s (`call_raw` for whole registers) by address, with the registers beyond `a0..a3` the
+//! callee reads (`t0..t2`, `f12`) set first, so the call logs match the old bodies'.
+//! `SpatialHash_InsertAtKey` (typed, this crate) is called as a Rust function with the root's key
+//! as a value.
 //!
 //! The argument registers are 64-bit where the old body tests or hands them on whole (the walk's
 //! `level` and `end` signed compare, the zero tests of the header buffer and of the cache count,
@@ -50,7 +51,7 @@ use ssx3_game_base::nash::{NashCell, NashHash, read_hash, with_cell, with_hash};
 use ssx3_game_base::race::{FwdDiff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache};
 
 use crate::aifwddiff::{Key, root_holds};
-use crate::aifwddiff_2::push_item;
+use crate::aifwddiff_2::{push_item, spatial_hash_insert_at_key_key};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -72,7 +73,9 @@ const SPHERE_TREE_GET_MASKS: u32 = 0x0032_df28;
 /// `SphereTree_CollideSphereNode(tree, node, origin, 0)` with `t0 = 0`, `t1`, `t2` the caller's
 /// two words and `f12` the radius; non-zero when the node hits.
 const SPHERE_TREE_COLLIDE_NODE: u32 = 0x0032_cdb0;
-/// `SpatialHash_InsertAtKey(node, idx, item, cell)` with `t0 = root`.
+/// `SpatialHash_InsertAtKey(node, idx, item, cell)` with `t0` the start key: called as a Rust
+/// function.
+#[cfg(test)]
 const SPATIAL_HASH_INSERT_AT_KEY: u32 = 0x0032_8660;
 /// `SphereTree_WalkLevelsRecursive(tree, end, pos, level)` with `t0 = off`.
 const WALK_LEVELS_RECURSIVE: u32 = 0x0032_81d0;
@@ -152,8 +155,6 @@ const ROOT_LEVEL: u32 = 0x00;
 const ROOT_X: u32 = 0x04;
 #[cfg(test)]
 const ROOT_NODE: u32 = 0x10;
-/// A key (16 bytes, the old body copies it with two unaligned doublewords).
-const KEY_BYTES: u32 = 0x10;
 /// The bytes of a node's child pointers (the `EA_MemSet` of a new node).
 const NODE_CHILDREN_BYTES: u32 = 0x20;
 /// More root growths than any real level difference needs: halt.
@@ -302,18 +303,11 @@ fn grow_root(c: &mut Cpu, hash: u32, o: usize) -> R<()> {
 
 /// `SpatialHash_Insert(root, idx, item, cell)`: an empty hash takes the cell as its root and the
 /// item in list `idx` of a new top node; otherwise the root grows until it contains `cell`, then
-/// `SpatialHash_InsertAtKey` descends to the cell's node. `root`, `item` and `cell` are the
-/// registers whole: the old body addresses with their low words and hands them on unchanged
-/// (`t0 = root`, `a2 = item`, `a3 = cell`). The root is the one of the key's sign octant, so the
-/// hash is `root` less that root's offset.
-fn spatial_hash_insert(
-    c: &mut Cpu,
-    root_reg: u64,
-    idx: u32,
-    item_reg: u64,
-    cell_reg: u64,
-) -> R<()> {
-    let (root, item, cell) = (root_reg as u32, item_reg as u32, cell_reg as u32);
+/// `SpatialHash_InsertAtKey` descends to the cell's node. The old body addresses with the low
+/// words of `root`, `item` and `cell` and hands the whole registers on to `InsertAtKey`, whose
+/// port uses their low words too. The root is the one of the key's sign octant, so the hash is
+/// `root` less that root's offset.
+fn spatial_hash_insert(c: &mut Cpu, root: u32, idx: u32, item: u32, cell: u32) -> R<()> {
     let key = read_key(c, cell);
     let o = key.octant();
     let hash = root.wrapping_sub(NashHash::root_offset(o));
@@ -342,17 +336,10 @@ fn spatial_hash_insert(
         }
         grow_root(c, hash, o)?;
     }
-    c.g[T0][0] = root_reg;
-    let node = read_hash(c, hash, |h| h.roots[o].cell);
-    // `SpatialHash_InsertAtKey` reads the root's key (`t0`) through the pointer.
-    c.peek_span(root, KEY_BYTES, |c| {
-        call_raw(
-            c,
-            SPATIAL_HASH_INSERT_AT_KEY,
-            [sx(node), sx(idx), item_reg, cell_reg],
-        )
-    })?;
-    Ok(())
+    // `SpatialHash_InsertAtKey` (typed, this crate) from the root's key, by value; it uses the
+    // low words of the item and the cell.
+    let root = read_hash(c, hash, |h| h.roots[o]);
+    spatial_hash_insert_at_key_key(c, root.cell, idx, item, cell, Key::of_root(&root))
 }
 
 // --- cPS2ChunkResolve_ParseHeader. ----------------------------------------------------------
@@ -679,7 +666,7 @@ fn done_value(c: &mut Cpu, ra: u64, r: R<u32>) {
 
 fn a_spatial_hash_insert(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = spatial_hash_insert(c, arg64(c, 0), arg(c, 1), arg64(c, 2), arg64(c, 3));
+    let r = spatial_hash_insert(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
     done_void(c, ra, r);
 }
 
@@ -777,9 +764,6 @@ mod tests {
     const SCRIPT: u32 = DATA + 0x10100;
     /// Per collide call (`0x30`): `t0`, `t1`, `t2` (words), then `t1`, `t2`, `a0` whole at `+0x10`.
     const REC_COLLIDE: u32 = DATA + 0x10200;
-    /// The insert-at-key call: `t0`, then the four words of the root cell; `t0`, `a2`, `a3`,
-    /// `a0`, `a1` whole at `+0x20`.
-    const REC_KEY: u32 = DATA + 0x10400;
     /// Per memory copy call: `a1` whole.
     const REC_COPY: u32 = DATA + 0x10480;
     /// Per entry constructor call: `a0` whole.
@@ -940,18 +924,6 @@ mod tests {
         answer(c, MASKS + 0x10 * (n % 4))
     }
 
-    /// Records the registers the callee reads, whole.
-    fn do_insert_at_key(c: &mut Cpu) {
-        let (t0, a0, a1, a2, a3) = (c.g[T0][0], c.g[A0][0], c.g[A1][0], c.g[A2][0], c.g[A3][0]);
-        let root = t0 as u32;
-        put32(c, REC_KEY, root);
-        copy16(c, REC_KEY + 4, root);
-        for (k, v) in [t0, a2, a3, a0, a1].into_iter().enumerate() {
-            put64(c, REC_KEY + 0x20 + 8 * k as u32, v);
-        }
-        answer(c, 0)
-    }
-
     /// The node collision records the registers it reads (`a0..a3` and `f12` are in the call log;
     /// the body reads no `t3` and no `f13`..`f15`), then answers the next doubleword of the
     /// script.
@@ -1025,7 +997,6 @@ mod tests {
         fake_memcopy do_memcopy s14 OVERRIDE_003E6574 f_003e6574__generated;
         fake_ctor do_ctor s11 OVERRIDE_00340970 f_00340970__generated;
         fake_masks do_masks s11 OVERRIDE_0032DF28 f_0032df28__generated;
-        fake_insert_at_key do_insert_at_key s10 OVERRIDE_00328660 f_00328660__generated;
         fake_collide do_collide s10 OVERRIDE_0032CDB0 f_0032cdb0__generated;
         fake_walk do_walk s10 OVERRIDE_003281D0 f_003281d0__generated;
         fake_vmethod do_vmethod s00 OVERRIDE_0011D660 f_0011d660__generated;
@@ -1039,6 +1010,17 @@ mod tests {
         entry: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_mapped(old, typed, entry, fakes::kernel_map, fix)
+    }
+
+    /// [`run`] with a map of the old body's calls.
+    fn run_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        map: fakes::MapFn,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -1049,7 +1031,7 @@ mod tests {
                 arm(c);
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -1080,17 +1062,21 @@ mod tests {
     // cell at once (the level difference 0 and above 0, the coordinates equal after the shift),
     // or it grows one to five times (the cell's level above the root's, so the difference is
     // negative; or a mismatch of x, y or z after the shift) with the old top node placed at one
-    // of the eight child slots (the coordinates include negative ones), and then `InsertAtKey`
-    // is called with `t0` the root and the grown root cell in RAM. Each of the root, `idx`, the
-    // item and the cell is on a random half of the seeds a doubleword with a non-zero high word
-    // (the low word the address): the memory is addressed by the low words, and the record of the
-    // insert-at-key call (`t0`, `a2`, `a3` whole) shows the registers handed on unchanged.
+    // of the eight child slots (the coordinates include negative ones), and then the real
+    // `InsertAtKey` descends from the root's key to the cell (zero to five levels: through the
+    // old top node, which has no children, or fresh nodes from the allocator fake) and puts the
+    // item on list 0 to 2 of the node it reaches (the old top node's list empty or holding an
+    // item). The old body calls `InsertAtKey` by address, the typed one as a Rust function: that
+    // call is not compared, the calls it makes are. Each of the root, `idx`, the item and the
+    // cell is on a random half of the seeds a doubleword with a non-zero high word (the low word
+    // the address): the memory is addressed by the low words.
     #[test]
     fn spatial_hash_insert_boundary() {
-        run(
+        run_mapped(
             ssx3_ee::s10::f_00328c20__generated,
             a_spatial_hash_insert,
             0x0032_8c20,
+            insert_map,
             &|c, r, seed| {
                 fill(c, r, ITEMS, 0x40);
                 for k in 0..8 {
@@ -1133,6 +1119,14 @@ mod tests {
                     put32(c, root + ROOT_X + 4 * k as u32, rk[k] as u32);
                 }
                 put32(c, root + ROOT_NODE, OLD_NODE);
+                // The old top node: no children (the descent allocates below it), its lists
+                // empty or one holding an item.
+                for k in 0..11 {
+                    put32(c, OLD_NODE + 4 * k, 0);
+                }
+                if seed / 12 % 2 == 1 {
+                    put32(c, OLD_NODE + 0x20 + 4 * (seed / 24 % 3), ITEMS + 0x30);
+                }
                 put32(c, CELL, cell_level);
                 for k in 0..3 {
                     let low = r.next_u32() & ((1u32 << e) - 1);
@@ -1148,6 +1142,15 @@ mod tests {
                 args64(c, &regs);
             },
         );
+    }
+
+    /// The old body's call of `SpatialHash_InsertAtKey` (the typed side calls it as a Rust
+    /// function): not compared.
+    fn insert_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == SPATIAL_HASH_INSERT_AT_KEY {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
     }
 
     // --- cPS2ChunkResolve_ParseHeader. -----------------------------------------------------

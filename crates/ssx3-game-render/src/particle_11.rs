@@ -32,6 +32,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{
     PARTICLE_IN_DYNAMIC, read_dyn_emitter, read_particle_emitter, with_dyn_emitter,
 };
+use ssx3_game_base::emitter_rings::{adopt_quad_ring, write_quad};
 
 type R<T> = Result<T, Unwound>;
 
@@ -542,6 +543,7 @@ pub fn dynamic_emitter_alloc_data(c: &mut Cpu, this: u32) -> R<u64> {
             0,
         ],
     )?;
+    adopt_quad_ring(c, p as u32);
     let count2 = with_dyn_emitter(c, this, |d| {
         d.positions = p as u32;
         d.num_sub_emitters as u32
@@ -560,6 +562,7 @@ pub fn dynamic_emitter_alloc_data(c: &mut Cpu, this: u32) -> R<u64> {
             0,
         ],
     )?;
+    adopt_quad_ring(c, s as u32);
     with_dyn_emitter(c, this, |d| d.velocities = s as u32);
     Ok(s)
 }
@@ -591,6 +594,11 @@ pub fn dynamic_emitter_free_data(c: &mut Cpu, this: u32, reset: u64) -> R<u64> {
 
 // --- 0x00370d60 DynamicEmitter_ResetParticles. -------------------------------------------------
 
+/// The four words of the zero vector at `ZERO_BOUNDS`.
+fn read_zero_bounds(c: &mut Cpu) -> [u32; 4] {
+    std::array::from_fn(|k| c.bus.read32(ZERO_BOUNDS + 4 * k as u32))
+}
+
 /// `void DynamicEmitter_ResetParticles(DynamicEmitter* e)` (0x370d60): clear the live counter
 /// and layered flag, writing the zero vector to each position and velocity entry when the count
 /// (signed 32-bit) is positive.
@@ -602,11 +610,12 @@ pub fn dynamic_emitter_reset_particles(c: &mut Cpu, this: u32) -> u64 {
     if count <= 0 {
         return count as i64 as u64;
     }
-    let zero = c.bus.read128(ZERO_BOUNDS);
+    // The zero vector is rodata, re-read per round as the old body did (never hardcoded).
     for i in 0..count as u32 {
-        let off = i.wrapping_shl(4);
-        c.bus.write128(positions.wrapping_add(off), zero);
-        c.bus.write128(velocities.wrapping_add(off), zero);
+        let zero = read_zero_bounds(c);
+        write_quad(c, positions, i, zero);
+        let zero = read_zero_bounds(c);
+        write_quad(c, velocities, i, zero);
     }
     with_dyn_emitter(c, this, |d| {
         d.sub_emitter_id = 0;
@@ -1650,6 +1659,14 @@ mod tests {
                 for i in 0..0x40u32 {
                     put32(c, POS + 4 * i, r.next_u32());
                     put32(c, VEL + 4 * i, r.next_u32());
+                }
+                // Half the seeds: the rings are typed (adopted after every raw write). The
+                // count is at most 5 quadwords.
+                if seed % 2 == 1 {
+                    for ring in [POS, VEL] {
+                        c.note_block(ring, 0x100);
+                        adopt_quad_ring(c, ring);
+                    }
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             },

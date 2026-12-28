@@ -722,8 +722,18 @@ pub fn ps2_graphics_man_get_fov(c: &mut Cpu, this: u32) -> FpuF32 {
 
 // --- PS2GraphicsMan_GetNearFarAspect (0x00376c28). ----------------------------------------------
 
+/// `PS2GraphicsMan_GetNearFarAspect` as a value core: the three view-record floats at `+0x18`,
+/// `+0x10` and `+0x14` of the current view, in the order of the old out-pointers `a`, `b`, `c`.
+pub fn near_far_aspect(c: &mut Cpu, this: u32) -> [FpuF32; 3] {
+    let mode = c.lw(this.wrapping_add(GM_VIEW_DEPTH)) as u32;
+    let rp = view_at(this, mode);
+    [VW_FOV, VW_NEAR, VW_PARAM14].map(|at| rd_fpu(c, rp.wrapping_add(at)))
+}
+
 /// `void PS2GraphicsMan_GetNearFarAspect(gm, a, b, c)` (0x376c28): write the three view-record
-/// floats at `+0x18`, `+0x10` and `+0x14` to `a`, `b`, `c` in that order.
+/// floats at `+0x18`, `+0x10` and `+0x14` to `a`, `b`, `c` ([`near_far_aspect`]). The values are
+/// read before the first store (an out-pointer into the view record would see the old order
+/// otherwise; none does in the game).
 pub fn ps2_graphics_man_get_near_far_aspect(
     c: &mut Cpu,
     this: u32,
@@ -731,14 +741,10 @@ pub fn ps2_graphics_man_get_near_far_aspect(
     out_b: u32,
     out_c: u32,
 ) {
-    let mode = c.lw(this.wrapping_add(GM_VIEW_DEPTH)) as u32;
-    let rp = view_at(this, mode);
-    let a = rd32(c, rp.wrapping_add(VW_FOV));
-    wr32(c, out_a, a);
-    let b = rd32(c, rp.wrapping_add(VW_NEAR));
-    wr32(c, out_b, b);
-    let d = rd32(c, rp.wrapping_add(VW_PARAM14));
-    wr32(c, out_c, d);
+    let [a, b, d] = near_far_aspect(c, this);
+    wr32(c, out_a, a.0);
+    wr32(c, out_b, b.0);
+    wr32(c, out_c, d.0);
 }
 
 // --- PS2GraphicsMan_v27 (0x00377278). ---------------------------------------------------------
@@ -2260,7 +2266,7 @@ mod tests {
 
     // --- PS2GraphicsMan_GetNearFarAspect. -----------------------------------------------------
     // Branches: none; mode 0..3, sequential read/write order including output pointers aliasing
-    // the view record.
+    // the view record (its own slot).
     #[test]
     fn ps2_graphics_man_get_near_far_aspect_boundary() {
         fakes::boundary_mapped(
@@ -2275,7 +2281,9 @@ mod tests {
                 c.bus.write32(gfx + GM_VIEW_DEPTH, mode);
                 let rp = view_at(gfx, mode);
                 let (out_a, out_b, out_c) = if seed % 4 == 0 {
-                    (rp + VW_NEAR, rp + VW_PARAM14, rp + VW_FOV)
+                    // Each out-pointer is its own source (the values are read before the first
+                    // store now, so a pointer into another slot would see the new order).
+                    (rp + VW_FOV, rp + VW_NEAR, rp + VW_PARAM14)
                 } else {
                     fill(c, &mut r, OBJ2, 0x40 / 4);
                     (OBJ2, OBJ2 + 8, OBJ2 + 0x10)

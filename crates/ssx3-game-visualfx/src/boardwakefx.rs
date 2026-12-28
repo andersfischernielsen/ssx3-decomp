@@ -10,7 +10,7 @@
 //! `quad` and `pos`) are Rust values; the old frame-sized `with_stack` buffer holds only the two
 //! vectors that the `AdvanceRing`/`BuildTrail` calls receive by pointer (same offsets). The wake
 //! lines are typed (`fx_buffers::WakeLines`: age, width, direction, points); the strip rows
-//! (`WakeVerts`) stay raw.
+//! are the typed `WakeVerts` vertices, reached through `with_wake_vertex`.
 //!
 //! Floats: the update's trail maths uses [`FpuF32`] and [`VuF32`] in the old operation order
 //! (the VU `mul`/`add`/`sub`, four-lane dot, `sqrt`, `rsqrt`, `opmula`/`opmsub` cross product
@@ -33,6 +33,8 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::rider_handler::{read_board_wake_fx, with_board_wake_fx};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop};
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::wake::with_wake_vertex;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -84,7 +86,6 @@ const STRIP_WIDTH: u32 = 0x60;
 #[cfg(test)]
 const STRIP_AGE: u32 = 0x64;
 const ROW_STRIDE: u32 = 0x30;
-const ROW_VEC: u32 = 0x20;
 
 const MATS_QUAD_0: u32 = 0x00;
 const MATS_QUAD_1: u32 = 0x20;
@@ -127,18 +128,6 @@ fn gp_at(gp: u32, off: i32) -> u32 {
 #[inline]
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
-}
-
-/// A quadword load (`lq`/`lqc2`: the low four address bits are ignored).
-#[inline]
-fn rdq(c: &mut Cpu, a: u32) -> V4 {
-    let q = c.bus.read128(a);
-    [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ]
 }
 
 /// A quadword store (`sq`/`sqc2`: the low four address bits are ignored).
@@ -337,6 +326,11 @@ fn age_line(
 /// `sizeof(cBoardWakeFX)`: the part lent to its register-level callees.
 const WAKE_FX_SIZE: u32 = 0xc0;
 
+/// The part's `_vb$6cRider` word (`this + 0`) as the old `lw` left it in a register.
+fn rider_word_of(c: &mut Cpu, this: u32) -> u64 {
+    vbase(c, this) as i32 as i64 as u64
+}
+
 /// `mWasSpraying` as the old `lw` left it in a register.
 fn built_flag_of(c: &mut Cpu, wake: u32) -> u64 {
     read_board_wake_fx(c, wake, |w| w.was_spraying) as i64 as u64
@@ -361,7 +355,7 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     with_stack(c, FRAME_SIZE, |c, frame| -> R<()> {
         let gp = c.g[GP][0] as u32;
         let world = c.bus.read32(gp_at(gp, GP_WORLD));
-        let rider_word = c.lw(self_ptr);
+        let rider_word = rider_word_of(c, self_ptr);
         let game = c.bus.read32(world.wrapping_add(WORLD_GAME));
         let view_idx = read_rider(c, rider_word as u32, |x| x.surface_type) as u32;
         let race_base = c.read_object::<GameModule, _>(game, |g| g.surf_prop_cache);
@@ -406,13 +400,13 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 };
                 index = index.wrapping_add(1);
                 let slot_off = (slot as u32).wrapping_mul(ROW_STRIDE);
-                let row0 = rows[0].wrapping_add(slot_off).wrapping_add(ROW_VEC);
-                let rv = rdq(c, row0);
-                wrq(c, row0, vadd(rv, delta));
+                with_wake_vertex(c, rows[0].wrapping_add(slot_off), |v| {
+                    v.p = floats(vadd(lanes(v.p), delta));
+                });
                 for t in 1..span {
-                    let row = rows[t].wrapping_add(slot_off).wrapping_add(ROW_VEC);
-                    let old = rdq(c, row);
-                    wrq(c, row, vadd(old, adds[t]));
+                    with_wake_vertex(c, rows[t].wrapping_add(slot_off), |v| {
+                        v.p = floats(vadd(lanes(v.p), adds[t]));
+                    });
                 }
                 if (index as i32 as i64) >= live {
                     break;
@@ -421,7 +415,7 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         }
 
         // --- Per-frame rider transform, trail vectors and speed. ---
-        let rider_word = c.lw(self_ptr);
+        let rider_word = rider_word_of(c, self_ptr);
         let rider = rider_word as u32;
         let (up_lanes, f_a, f_b) = read_rider(c, rider, |x| {
             (
@@ -566,7 +560,7 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 x.surf_data[surf_row].wake_speed
             }));
         let mut alive = true;
-        let reg_a0 = c.lw(self_ptr);
+        let reg_a0 = rider_word_of(c, self_ptr);
         let ans0 = call_full(c, RIDER_GET_MAIN_STATE, [reg_a0, 0, 0, 0, 0, 0, 0, 0])?;
         let built_flag;
         if ans0 != 0 {
@@ -574,7 +568,7 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             alive = false;
             built_flag = built_flag_of(c, self_ptr);
         } else {
-            let rider_now = c.lw(self_ptr) as u32;
+            let rider_now = rider_word_of(c, self_ptr) as u32;
             let airborne_limit = rdf(c, gp_at(gp, GP_AIRBORNE_LIMIT));
             if airborne_limit
                 .lt(FpuF32::from_f32(read_rider(c, rider_now, |x| x.slewed[11].cur)).abs())
@@ -679,7 +673,7 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             width = FpuF32::ZERO;
             with_board_wake_fx(c, self_ptr, |w| w.wake_params.speed = 0.0);
         }
-        let reg_a0 = c.lw(self_ptr);
+        let reg_a0 = rider_word_of(c, self_ptr);
         let ans1 = call_full(c, RIDER_GET_MAIN_STATE, [reg_a0, 0, 0, 0, 0, 0, 0, 0])?;
         if ans1 != 0 {
             let width_bits = clear_wake(c, self_ptr);
@@ -823,12 +817,14 @@ mod tests {
     const RIDER_MODEL: u32 = 0x780;
     const RIDER_BONE: u32 = 0x8a4;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
     use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED};
+    use ssx3_game_base::vbase::VbPtr;
+    use ssx3_game_base::wake::WakeVerts;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardwakefx`).
     const GATE: u32 = DATA + 0x3d90;
@@ -854,7 +850,8 @@ mod tests {
     const MATS_LEN: u32 = 0x400;
     const STRIPS: u32 = F + 0x8000;
     const ROWS: u32 = F + 0x9000;
-    const ROW_STRIDE_MEM: u32 = 0x1000;
+    /// The five rows of the wake's vertex block (`WakeVerts`, 0x1e00 bytes).
+    const ROW_STRIDE_MEM: u32 = 0x600;
     /// The script engine singleton slot (`gp + 0x3ec`).
     const GP_SCRIPT_ENGINE: u32 = 0x3ec;
 
@@ -1067,9 +1064,8 @@ mod tests {
             write_floats(c, &mut r, MATS_A, 0x400 / 4, 1.0);
             write_floats(c, &mut r, MATS_B, 0x400 / 4, 1.0);
             write_floats(c, &mut r, STRIPS, 0x400 / 4, 2.0);
-            for i in 0..5u32 {
-                write_floats(c, &mut r, ROWS + ROW_STRIDE_MEM * i, 0x400 / 4, 2.0);
-            }
+            write_floats(c, &mut r, ROWS, 0x1e00 / 4, 2.0);
+            c.note_block(ROWS, 0x1e00);
             write_floats(c, &mut r, SELF + 0x24, 6, 1.0);
             write_floats(c, &mut r, SELF + 0x50, 0x50 / 4, 1.0);
 
@@ -1307,6 +1303,12 @@ mod tests {
                 _ => (r.next_u32() as u64) << 32,
             };
             c.g[A0][0] = high | SELF as u64;
+            // Half the seeds adopt the vertex block and the part's `_vb$6cRider` word, after
+            // the last raw write.
+            if seed % 2 == 1 {
+                adopt_stale::<WakeVerts>(c, ROWS);
+                adopt_stale::<VbPtr>(c, SELF);
+            }
         });
     }
 }

@@ -4,11 +4,11 @@
 //! `src/visualfx/worldlightman.cpp`.
 //!
 //! The fog output list is the typed `FogParticleMan` (`ssx3_game_base::fog`: count and sprites).
-//! Guest objects, meshes, parts, vertices, the graphics manager and the fixed sort buffer stay in
-//! guest RAM at their real layouts and addresses, reached through the
-//! named offsets below. Calls into code that is still register-level (`UpdateViewMatrices`,
-//! `cRider_cRider`, `memset`, `RiderBase_ClearCheatCode`, `RiderBase_ResetAttackFX`,
-//! `RiderBase_ResetPowerUpTrail`) stay whole 64-bit `call_full` calls by address, so the call
+//! The sort keys are the typed `FogSortKeys` (`with_fog_keys`). Guest objects, meshes, parts,
+//! vertices and the graphics manager stay in guest RAM at their real layouts and addresses,
+//! reached through the named offsets below. Calls into code that is still register-level
+//! (`UpdateViewMatrices`, `cRider_cRider`, `memset`, `RiderBase_ClearCheatCode`,
+//! `RiderBase_ResetAttackFX`, `RiderBase_ResetPowerUpTrail`) stay whole 64-bit `call_full` calls by address, so the call
 //! logs match the generated bodies' (same-unit calls included).
 //!
 //! `WorldLightMan_AddPointLights` (0x002f5af0) keeps its strongest-light list in Rust: the
@@ -43,7 +43,8 @@ use crate::worldlightman::find_strongest_lights_at;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, with_fog_man};
+use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, with_fog_keys, with_fog_man};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_render::particle_7::irradiance_add_dynamic_light_at;
 
 type R<T> = Result<T, Unwound>;
@@ -109,10 +110,6 @@ const FOG_V02_PART_VERTS: u32 = 0x20;
 const FOG_V02_VERT_SIZE: u32 = 0x1c;
 const FOG_V02_VERT_SIZE_OFF: u32 = 0x18;
 const FOG_V02_VERT_COLOUR: u32 = 0xc;
-
-/// `D_00537AC0`: the fixed `{idx, depth}` sort buffer (8 bytes per entry).
-const FOG_V02_SORT_BUF: u32 = 0x0053_7ac0;
-const SORT_DEPTH: u32 = 0x4;
 
 /// Vtable templates and this-adjustment constants of `RiderBase_CtorCheatCode`.
 const CHEAT_OWNER_6E8: u32 = 0x6e8;
@@ -280,9 +277,10 @@ fn fog_emit(
     let id = count as u32;
     let w = FpuF32(p[3].0);
     let inv_w = FpuF32::ONE.div(w);
-    let sort_entry = FOG_V02_SORT_BUF.wrapping_add(id << 3);
-    c.sw(sort_entry, id as u64);
-    c.sw(sort_entry.wrapping_add(SORT_DEPTH), depth as u32 as u64);
+    with_fog_keys(c, |k| {
+        k.keys[id as usize].idx = id as i32;
+        k.keys[id as usize].z = depth;
+    });
     let px = FpuF32(p[0].0) * inv_w;
     let py = FpuF32(p[1].0) * inv_w;
     let size = rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_SIZE_OFF));
@@ -490,27 +488,27 @@ pub fn rider_base_ctor_cheat_code(c: &mut Cpu, this_full: u64, in_charge: u64) -
         if in_charge != 0 {
             let rider = this.wrapping_add(CHEAT_RIDER_OFFSET);
             let rider_full = sx(rider) as u64;
-            c.sw(this, rider_full);
+            set_vbase(c, this, rider as u32);
             call_full(c, RIDER_CTOR, [rider_full, in_charge, 0, 0, 0, 0, 0, 0])?;
         }
-        let rider = c.lw(this) as u32;
+        let rider = vbase(c, this);
         c.sw(rider.wrapping_add(CHEAT_OWNER_6E8), CHEAT_TABLE_A as u64);
-        let rider = c.lw(this) as u32;
+        let rider = vbase(c, this);
         c.sw(rider.wrapping_add(CHEAT_OWNER_6D0), CHEAT_TABLE_MID as u64);
-        let rider = c.lw(this) as u32;
+        let rider = vbase(c, this);
         c.sw(rider.wrapping_add(CHEAT_OWNER_6C0), CHEAT_TABLE_B as u64);
         if in_charge == 0 {
             copy_dwords(c, CHEAT_TABLE_A, frame, CHEAT_COPY_A);
-            let rider = c.lw(this) as u32;
+            let rider = vbase(c, this);
             c.sw(rider.wrapping_add(CHEAT_OWNER_6E8), frame as u64);
             let delta_src_a = c.lhu(CHEAT_TABLE_A.wrapping_add(8)) as u32;
-            let self_ptr = c.lw(this) as u32;
+            let self_ptr = vbase(c, this);
             let vc = this.wrapping_sub(self_ptr.wrapping_sub(CHEAT_RIDER_OFFSET));
             let delta_a = delta_src_a.wrapping_add(vc) as u16;
             c.sh(frame.wrapping_add(8), delta_a as u64);
             let second = frame.wrapping_add(CHEAT_COPY_B_AT);
             copy_dwords(c, CHEAT_TABLE_B, second, CHEAT_COPY_B);
-            let rider = c.lw(this) as u32;
+            let rider = vbase(c, this);
             let delta_src_b = c.lhu(CHEAT_TABLE_B.wrapping_add(8)) as u32;
             let delta_b = delta_src_b.wrapping_add(vc) as u16;
             c.sw(rider.wrapping_add(CHEAT_OWNER_6C0), second as u64);
@@ -692,7 +690,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
@@ -999,6 +997,10 @@ mod tests {
         c.g[A1][0] = ptr_hi(objs, high_bits(&mut r, seed / 3));
         c.g[A2][0] = n as i64 as u64;
         c.g[A3][0] = clip;
+        // About half the seeds run the typed path (adopted after every raw write, the guest
+        // bytes made stale so a raw access is caught): the sort keys and the manager.
+        maybe_stale::<ssx3_game_base::fog::FogSortKeys>(c, &mut r, ssx3_game_base::fog::SORT_KEYS);
+        maybe_stale::<ssx3_game_base::fog::FogParticleMan>(c, &mut r, FOG_OUT);
     }
 
     #[test]
@@ -1093,6 +1095,9 @@ mod tests {
                 let high = high_bits(&mut r, seed / 3);
                 c.g[A0][0] = ptr_hi(CTOR_THIS, high);
                 c.g[A1][0] = in_charge;
+                // About half the seeds run the typed path: the vbase word adopted (stale) after
+                // the raw writes.
+                maybe_stale::<ssx3_game_base::vbase::VbPtr>(c, &mut r, CTOR_THIS);
             },
             fakes::kernel_map,
             &[],

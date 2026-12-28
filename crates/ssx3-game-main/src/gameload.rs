@@ -35,6 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_focus_man, with_rider};
 use ssx3_game_base::replay::read_replay;
 
@@ -555,7 +556,7 @@ fn pause_player_obj(c: &mut Cpu, p: u32) -> u64 {
 /// `int IsReady_1840(cInput* o)`: the input has a pad and the pad has buttons (a connected
 /// controller).
 fn pause_is_ready(c: &mut Cpu, o: u64) -> bool {
-    let pad = c.lw(o as u32) as u32;
+    let pad = read_input(c, o as u32, |i| i.pad);
     pad != 0 && ssx3_game_input::pad::read(c, pad, |p| p.count != 0)
 }
 
@@ -2131,6 +2132,15 @@ mod tests {
                     } else {
                         put32(c, o, v);
                         put32(c, v, 0);
+                    }
+                }
+                // Half the variants adopt the App's inputs (after every raw write), so the
+                // pad word is read from the typed object.
+                if (variant / 2) % 2 == 1 {
+                    for p in 0..4u32 {
+                        let o = FIX + 0x3100 + 0x20 * p;
+                        c.note_block(o, 8);
+                        c.object::<ssx3_game_base::input::Input>(o);
                     }
                 }
                 for (i, &p) in pads.iter().enumerate() {

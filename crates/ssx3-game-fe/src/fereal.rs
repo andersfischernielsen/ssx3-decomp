@@ -7,6 +7,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_database, with_database};
+use ssx3_game_base::input::read_input;
 
 mod module {
     pub const VTABLE: u32 = 0;
@@ -208,10 +209,10 @@ pub fn boot_movies_update(c: &mut Cpu, this: u64) -> Flow {
                 for index in 0..2 {
                     let app = c.lw(global(c, APP_GP));
                     let input = c.lw(at(app, APP_INPUTS + index * 4));
-                    let device = c.lw(input as u32);
+                    let device = read_input(c, input as u32, |i| i.pad);
                     // The pad is typed state: its block can still say no buttons.
                     if device != 0
-                        && ssx3_game_input::pad::read(c, device as u32, |pad| pad.count != 0)
+                        && ssx3_game_input::pad::read(c, device, |pad| pad.count != 0)
                         && (call(c, INPUT_PRESSED, &[input, 0x70])? != 0
                             || call(c, INPUT_PRESSED, &[input, 0x7a])? != 0)
                     {
@@ -1862,6 +1863,14 @@ mod tests {
         c.bus.write32(OTHER_INPUT, OTHER_DEVICE);
         c.bus.write32(DEVICE, 1);
         c.bus.write32(OTHER_DEVICE, (case != 23) as u32);
+        // A third of the cases adopt the App's inputs (after every raw write): the pad word
+        // is then read from the typed object.
+        if case % 3 == 0 {
+            for input in [INPUT, OTHER_INPUT] {
+                c.note_block(input, 8);
+                c.object::<ssx3_game_base::input::Input>(input);
+            }
+        }
         if no_movie {
             // These untouched high words are zero in fresh RAM; only the low
             // fields used by this branch need a private fixture.

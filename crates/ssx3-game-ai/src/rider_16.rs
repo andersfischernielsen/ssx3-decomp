@@ -34,6 +34,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::lighting::read_irradiance;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields, with_player_fields};
 use ssx3_game_base::race::{
     GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
@@ -704,14 +705,10 @@ pub fn rider_build_light_set(c: &mut Cpu, rider: u32) -> R<()> {
     gcall(c, IRRADIANCE_CLEAR, [lights])?;
     let index = ai_index(c, rider)?;
     let view = gcall(c, WORLD_PAINTER_GET_VIEW_IRRADIANCE, [index])?;
-    // Two quadwords a step, five steps.
-    for k in 0..5u32 {
-        let src = view.wrapping_add(0x20 * k);
-        let dst = lights.wrapping_add(0x20 * k);
-        let a = c.bus.read128(src & !15);
-        let b = c.bus.read128(src.wrapping_add(0x10) & !15);
-        c.bus.write128(dst & !15, a);
-        c.bus.write128(dst.wrapping_add(0x10) & !15, b);
+    // The view's set (typed once the view queries adopt it), copied quadword by quadword.
+    let set = read_irradiance(c, view & !15, |s| s.qwords());
+    for (k, q) in (0u32..).zip(set) {
+        c.bus.write128((lights & !15).wrapping_add(0x10 * k), q);
     }
 
     // `buf` + 0 is the hips quadword (filled by the callee), `buf` + 0x10 the vec3 temporary.

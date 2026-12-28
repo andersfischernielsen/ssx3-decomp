@@ -37,6 +37,7 @@ use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::cpu::{Cpu, reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lighting;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -542,11 +543,12 @@ pub fn irradiance_add_camera_relative_light(
     scale: FpuF32,
 ) -> R<()> {
     let term = irradiance_add_camera_relative_light_value(c, |c| read_quad(c, sun), scale)?;
-    for (i, lobe) in term.lobe.into_iter().enumerate() {
-        let at = irr.wrapping_add(0x10 * i as u32 + 0xc);
-        let sum = rd_float(c, at) + lobe * term.scale;
-        c.bus.write32(at, sum.0);
-    }
+    lighting::with_irradiance(c, irr, |set| {
+        for (lane, lobe) in set.vectors.iter_mut().zip(term.lobe) {
+            let sum = FpuF32(lane[3].to_bits()) + lobe * term.scale;
+            lane[3] = f32::from_bits(sum.0);
+        }
+    });
     Ok(())
 }
 
@@ -570,22 +572,17 @@ pub fn irradiance_add_scaled_value(
     }
 }
 
-/// Read an irradiance (ten vectors) from guest memory.
+/// Read an irradiance (ten vectors): the typed set when one lives at `at`, else the guest words.
 pub fn read_irradiance(c: &mut Cpu, at: u32) -> IrradianceValue {
-    std::array::from_fn(|i| {
-        let v = at.wrapping_add(0x10 * i as u32);
-        [0, 4, 8, 12].map(|o| rd_float(c, v.wrapping_add(o)))
-    })
+    let vectors = lighting::read_irradiance(c, at, |i| i.vectors);
+    vectors.map(|v| v.map(|lane| FpuF32(lane.to_bits())))
 }
 
-/// Write an irradiance (ten vectors) to guest memory.
+/// Write an irradiance (ten vectors): the typed set when one lives at `at`, else the guest words.
 pub fn write_irradiance(c: &mut Cpu, at: u32, value: &IrradianceValue) {
-    for (i, v) in value.iter().enumerate() {
-        for (l, lane) in v.iter().enumerate() {
-            c.bus
-                .write32(at.wrapping_add(0x10 * i as u32 + 4 * l as u32), lane.0);
-        }
-    }
+    lighting::with_irradiance(c, at, |i| {
+        i.vectors = value.map(|v| v.map(|lane| f32::from_bits(lane.0)));
+    });
 }
 
 // --- Bezier patch tessellation helpers. -------------------------------------------------------

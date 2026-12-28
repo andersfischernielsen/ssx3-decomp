@@ -10,6 +10,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, X};
+use ssx3_game_base::lighting::{read_irradiance, with_irradiance};
 
 const ADD_DIRECTIONAL_SCALED: u32 = 0x0038_9308;
 const AFTER_DIRECTIONAL: u32 = 0x0038_9548;
@@ -52,20 +53,17 @@ fn lanes(v: Vec4) -> [u32; 4] {
 /// One irradiance sample as an owned value: ten coefficient quadwords (`0xa0` bytes).
 pub type Sample = [Vec4; QUADS];
 
-/// Read the ten quadwords of the sample at `at`.
+/// Read the ten quadwords of the sample at `at` (the typed set when one lives there, else the
+/// guest words).
 pub fn read_sample(c: &mut Cpu, at: Addr) -> Sample {
-    let mut sample = [Vec4::default(); QUADS];
-    for (i, quad) in sample.iter_mut().enumerate() {
-        *quad = at.off(i as u32 * QUAD_SIZE).read_vec4(c);
-    }
-    sample
+    let q = read_irradiance(c, at.0, |i| i.qwords());
+    q.map(Vec4::from_bits)
 }
 
-/// Store a sample as ten quadwords at `at`.
+/// Store a sample as ten quadwords at `at` (typed set or guest words).
 pub fn write_sample(c: &mut Cpu, at: Addr, sample: &Sample) {
-    for (i, quad) in sample.iter().enumerate() {
-        at.off(i as u32 * QUAD_SIZE).write_vec4(c, *quad);
-    }
+    let q = sample.map(Vec4::to_bits);
+    with_irradiance(c, at.0, |i| i.set_qwords(&q));
 }
 
 /// `Irradiance_Add` as a value: the lane-wise sum `lhs + rhs` of two samples, computed through
@@ -189,6 +187,39 @@ fn find_index(c: &mut Cpu, database: Addr, name: u64) -> Result<u32, Unwound> {
         index += 1;
     }
     Ok(0)
+}
+
+/// `Irradiance_FindIndex` as a value core: the index of the database name equal to `name`
+/// (an inline `tWPNameField`, eight bytes), or 0. The database's names are eight-byte fields
+/// too, so the comparison is a `strcmp` bounded at eight bytes (it ends at the first NUL, equal
+/// when both end together or all eight match). No guest call: the old entry's `strcmp` cannot
+/// change the count or the name array.
+pub fn irradiance_find_index_named(c: &mut Cpu, database: Addr, name: [u8; 8]) -> u32 {
+    let count = database.off(DB_COUNT).read_u32(c) as i32;
+    let names = database.off(DB_NAMES).read_u32(c);
+    let mut index = 0u32;
+    while (index as i32) < count {
+        let at = names.wrapping_add(index.wrapping_mul(NAME_SIZE));
+        let candidate = c.bus.read_bytes(at, NAME_SIZE as usize);
+        if name_equal(&name, &candidate) {
+            return index;
+        }
+        index += 1;
+    }
+    0
+}
+
+/// `strcmp(a, b) == 0` over two eight-byte name fields.
+fn name_equal(a: &[u8; 8], b: &[u8]) -> bool {
+    for (x, y) in a.iter().zip(b) {
+        if x != y {
+            return false;
+        }
+        if *x == 0 {
+            return true;
+        }
+    }
+    true
 }
 
 fn a_find_index(c: &mut Cpu) {
@@ -591,6 +622,81 @@ mod tests {
                 c.g[A1][0] =
                     0x4567_89ab_0000_0000 | u64::from(if seed >= 20 { NAMES } else { KEY });
             },
+        );
+    }
+
+    /// The typed side of the named core: the name's eight bytes come from the old entry's key
+    /// pointer.
+    fn run_find_named(c: &mut Cpu) {
+        let database = Addr(abi::arg(c, 0));
+        let key = abi::arg(c, 1);
+        let mut name = [0u8; 8];
+        name.copy_from_slice(&c.bus.read_bytes(key, 8));
+        let index = irradiance_find_index_named(c, database, name);
+        abi::set_ret(c, index);
+        abi::ret(c);
+    }
+
+    fn drop_strcmp(_: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == STRCMP {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::Map::Keep
+        }
+    }
+
+    // The value core against the old entry running the real `strcmp` (its calls dropped from
+    // the old side's log): empty, negative and one-name databases, a match at each position,
+    // a miss (index 0), names that end early (bytes after the NUL differ), a prefix that must
+    // not match, and a key equal to name 0 (index 0 either way). Names are NUL-terminated within
+    // their eight bytes, as the game's are.
+    #[test]
+    fn irradiance_find_index_named_boundary() {
+        fakes::boundary_mapped(
+            s12::f_0038ac50__generated,
+            run_find_named,
+            48,
+            &|c, seed| {
+                let mut r = setup(c, 0x0038_ac50, seed);
+                let count = [0u32, u32::MAX, 1, 2, 3, 4][(seed % 6) as usize];
+                fill(c, &mut r, DB, 4);
+                c.bus.write32(DB + 4, count);
+                c.bus.write32(DB + 12, NAMES);
+                let mut names = [[0u8; 8]; 4];
+                for (i, name) in names.iter_mut().enumerate() {
+                    let len = 1 + (r.next_u32() % 6) as usize;
+                    for b in name.iter_mut() {
+                        *b = b'a' + (r.next_u32() % 3) as u8;
+                    }
+                    name[len] = 0;
+                    // Junk after the NUL on odd seeds.
+                    if seed % 2 == 1 {
+                        name[len + 1] = b'z';
+                    }
+                    c.bus.write_bytes(NAMES + 8 * i as u32, name);
+                }
+                let mut key = names[(seed / 6 % 4) as usize];
+                match seed / 24 {
+                    0 => {}
+                    // Same text, other junk after the NUL.
+                    _ => {
+                        let len = key.iter().position(|&b| b == 0).unwrap();
+                        for b in key[len + 1..].iter_mut() {
+                            *b = b'q';
+                        }
+                        // A longer key that only shares the prefix.
+                        if seed % 5 == 0 && len < 6 {
+                            key[len] = b'y';
+                            key[len + 1] = 0;
+                        }
+                    }
+                }
+                c.bus.write_bytes(KEY, &key);
+                c.g[A0][0] = 0x6789_abcd_0000_0000 | u64::from(DB);
+                c.g[A1][0] = 0x4567_89ab_0000_0000 | u64::from(KEY);
+            },
+            drop_strcmp,
+            &[],
         );
     }
 }

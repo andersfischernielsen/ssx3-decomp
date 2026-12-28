@@ -28,6 +28,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, read_speed_boost_fx,
 };
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -55,29 +56,21 @@ const PULSE_TABLE_A: u32 = 0x0048_89c8;
 const PULSE_TABLE_B: u32 = 0x0048_8a10;
 const PULSE_FRAME: u32 = 0x130;
 const PULSE_DELTA: u32 = 0x40;
-const PULSE_COPY_HEAD: u32 = 0x002e_3834;
-const PULSE_FILL_HEAD: u32 = 0x002e_3898;
 
 const SPEED_TABLE_A: u32 = 0x0048_8550;
 const SPEED_TABLE_B: u32 = 0x0048_8598;
 const SPEED_FRAME: u32 = 0x130;
 const SPEED_DELTA: u32 = 0x3b0;
-const SPEED_COPY_HEAD: u32 = 0x002e_6524;
-const SPEED_FILL_HEAD: u32 = 0x002e_6588;
 
 const BOARD_WAKE_TABLE_A: u32 = 0x0048_8da8;
 const BOARD_WAKE_TABLE_B: u32 = 0x0048_8df0;
 const BOARD_WAKE_FRAME: u32 = 0x130;
 const BOARD_WAKE_DELTA: u32 = 0xc0;
-const BOARD_WAKE_COPY_HEAD: u32 = 0x002d_ce04;
-const BOARD_WAKE_FILL_HEAD: u32 = 0x002d_ce68;
 
 const DYNAMIC_TABLE_A: u32 = 0x0048_8360;
 const DYNAMIC_TABLE_B: u32 = 0x0048_83a8;
 const DYNAMIC_FRAME: u32 = 0x150;
 const DYNAMIC_DELTA: u32 = 0x130;
-const DYNAMIC_COPY_HEAD: u32 = 0x002d_f234;
-const DYNAMIC_FILL_HEAD: u32 = 0x002d_f298;
 const DYNAMIC_ARRAY_CALL_HEAD: u32 = 0x002d_f318;
 
 /// `gp - 0x854`: the PS2 graphics manager passed to the brightness setter.
@@ -112,11 +105,6 @@ const GP_LIT_38C8: u32 = 0x38c8;
 const GP_LIT_38C4: u32 = 0x38c4;
 
 // --- Helpers. ----------------------------------------------------------------------------------
-
-#[inline]
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
 
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
@@ -155,14 +143,12 @@ fn destructor_head(
     table_a: u32,
     table_b: u32,
     delta: u32,
-    copy_head: u32,
-    fill_head: u32,
 ) {
-    let owner = rd32(c, this);
+    let owner = vbase(c, this);
     wr32(c, owner.wrapping_add(OWNER_HOOK_6E8), table_a);
-    let owner = rd32(c, this);
+    let owner = vbase(c, this);
     wr32(c, owner.wrapping_add(OWNER_HOOK_6D0), OWNER_HOOK_STATIC_6D0);
-    let owner = rd32(c, this);
+    let owner = vbase(c, this);
     wr32(c, owner.wrapping_add(OWNER_HOOK_6C0), table_b);
     if flags_full != 0 {
         return;
@@ -185,16 +171,13 @@ fn destructor_head(
         if src == end {
             break;
         }
-        if event_due(c) {
-            deliver_event_here(c, copy_head);
-        }
     }
     let tail = c.ld(src);
     c.sd(dst, tail);
 
-    let owner = rd32(c, this);
+    let owner = vbase(c, this);
     wr32(c, owner.wrapping_add(OWNER_HOOK_6E8), frame);
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     let offset = this.wrapping_sub(rider.wrapping_sub(delta));
     let patch1 = (c.lhu(table_a.wrapping_add(8)) as u32).wrapping_add(offset);
     c.sh(frame.wrapping_add(8), patch1 as u64);
@@ -216,16 +199,13 @@ fn destructor_head(
         if src == end {
             break;
         }
-        if event_due(c) {
-            deliver_event_here(c, fill_head);
-        }
     }
     for i in 0..2u32 {
         let w = c.ld(src.wrapping_add(8 * i));
         c.sd(dst.wrapping_add(8 * i), w);
     }
 
-    let owner = rd32(c, this);
+    let owner = vbase(c, this);
     wr32(
         c,
         owner.wrapping_add(OWNER_HOOK_6C0),
@@ -257,11 +237,9 @@ pub fn c_player_pulse_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
             PULSE_TABLE_A,
             PULSE_TABLE_B,
             PULSE_DELTA,
-            PULSE_COPY_HEAD,
-            PULSE_FILL_HEAD,
         );
         if (flags_full & 2) != 0 {
-            let rider = c.lw(this);
+            let rider = vbase(c, this) as i32 as i64 as u64;
             call_full(c, RIDER_DTOR, [rider, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if (flags_full & 1) != 0 {
@@ -297,8 +275,6 @@ pub fn c_speed_boost_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u
             SPEED_TABLE_A,
             SPEED_TABLE_B,
             SPEED_DELTA,
-            SPEED_COPY_HEAD,
-            SPEED_FILL_HEAD,
         );
         let streamer = sx(read_speed_boost_fx(c, this, |b| b.stream_buf));
         if streamer != 0 {
@@ -309,7 +285,7 @@ pub fn c_speed_boost_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u
         let man = c.lw(gp.wrapping_sub(GP_GRAPHICS_MAN));
         call_full(c, PS2_SET_BRIGHTNESS_ALPHA, [man, 0, 0, 0, 0, 0, 0, 0])?;
         if (flags_full & 2) != 0 {
-            let rider = c.lw(this);
+            let rider = vbase(c, this) as i32 as i64 as u64;
             call_full(c, RIDER_DTOR, [rider, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if (flags_full & 1) != 0 {
@@ -335,8 +311,6 @@ pub fn board_wake_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64
             BOARD_WAKE_TABLE_A,
             BOARD_WAKE_TABLE_B,
             BOARD_WAKE_DELTA,
-            BOARD_WAKE_COPY_HEAD,
-            BOARD_WAKE_FILL_HEAD,
         );
         let first = sx(read_board_wake_fx(c, this, |w| w.wake_lines));
         if first != 0 {
@@ -347,7 +321,7 @@ pub fn board_wake_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64
             call_full(c, EA_MEM_FREE, [second, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if (flags_full & 2) != 0 {
-            let rider = c.lw(this);
+            let rider = vbase(c, this) as i32 as i64 as u64;
             call_full(c, RIDER_DTOR, [rider, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if (flags_full & 1) != 0 {
@@ -374,8 +348,6 @@ pub fn cdynamic_spray_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
             DYNAMIC_TABLE_A,
             DYNAMIC_TABLE_B,
             DYNAMIC_DELTA,
-            DYNAMIC_COPY_HEAD,
-            DYNAMIC_FILL_HEAD,
         );
         let array = sx(read_dynamic_spray_fx(c, this, |d| d.emitters));
         if array != 0 {
@@ -415,7 +387,7 @@ pub fn cdynamic_spray_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
             call_full(c, EA_MEM_FREE, [buffer7c, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if (flags_full & 2) != 0 {
-            let rider = c.lw(this);
+            let rider = vbase(c, this) as i32 as i64 as u64;
             call_full(c, RIDER_DTOR, [rider, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if (flags_full & 1) != 0 {
@@ -957,7 +929,8 @@ mod tests {
     // --- cBoardWakeFX_dtor. --------------------------------------------------------------------
     // Branches: flags == 0 copy path and nonzero flags; +0xc / +0x10 zero/nonzero in all four
     // combinations (each reloaded after the previous free); rider destructor bit 1; delete bit 0.
-    // Not reached: event delivery at the copy-loop back edges (60 Hz fixtures have no due event).
+    // The typed side drops the copy loops' event back edges (60 Hz fixtures have no due event). The
+    // part's `_vb$6cRider` word is read through `vbase` (not adopted here: the part is held live).
 
     fn old_board_wake_dtor(c: &mut Cpu) {
         ssx3_ee::s09::f_002dcda0__generated(c);
