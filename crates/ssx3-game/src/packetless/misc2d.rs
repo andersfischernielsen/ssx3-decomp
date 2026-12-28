@@ -9,7 +9,7 @@ use ssx3_render::direct::{Cmd, Step};
 
 use super::*;
 use crate::ps2f::FpuF32;
-use ssx3_game_base::fog::{FogSprite, read_fog_man};
+use ssx3_game_base::fog::{FogSprite, keyed_sprites, read_fog_man};
 
 /// A word as a register holds it after `lw` / `mfc1` (sign-extended).
 fn sx64(v: u32) -> u64 {
@@ -30,9 +30,6 @@ fn xyz(x: i32, y: i32, z: i32) -> u64 {
 fn qw(lo: u64, hi: u64) -> u128 {
     lo as u128 | (hi as u128) << 64
 }
-
-/// The fog particles' order: 8-byte entries, the particle index first.
-const FOG_ORDER: u32 = 0x0053_7ac0;
 
 /// The 5 qwords of GIF data one fog particle makes (generated order: ST {0, 0} times w; colour;
 /// first corner with z * w; ST {1, 1} times w; second corner).
@@ -71,13 +68,13 @@ pub fn fog_particles(c: &mut Cpu) {
     let gm = r32(c, gp + 0x2a90);
     let size = ((r32(c, spr + 0x10) << 4) as i32) >> 4;
     let per = (size.wrapping_sub(4).wrapping_shl(1) / 5).wrapping_sub(1);
-    // One read of the manager: the count, and the sprites when there is something to draw.
-    let (mut left, sprites) = read_fog_man(c, this, |m| {
-        (
-            m.num_sphere,
-            (m.num_sphere > 0).then(|| Box::new(m.sprites)),
-        )
-    });
+    let mut left = read_fog_man(c, this, |m| m.num_sphere);
+    // The sprites the sort keys name, in draw order (none when nothing is drawn).
+    let sprites = if per > 0 {
+        keyed_sprites(c, this, left)
+    } else {
+        Vec::new()
+    };
     let mut first = 0i32;
     // (A batch size below 1 would never finish in the generated body
     // either; not drawn.)
@@ -86,14 +83,11 @@ pub fn fog_particles(c: &mut Cpu) {
         let end = first + n;
         left -= n;
         let mut d: Vec<u64> = Vec::with_capacity(5 * n as usize + 1);
-        for k in first..end {
-            let idx = r32(c, FOG_ORDER + 8 * k as u32);
-            let Some(s) = sprites.as_ref().and_then(|s| s.get(idx as usize)) else {
-                (c.hooks.fatal)(c, 0x002d_c7b0, "fog sort key index outside the sprites");
-                return;
-            };
-            d.extend(fog_sprite_words(s));
-        }
+        let Some(batch) = sprites.get(first as usize..end as usize) else {
+            (c.hooks.fatal)(c, 0x002d_c7b0, "fog sort key index outside the sprites");
+            return;
+        };
+        d.extend(batch.iter().flat_map(fog_sprite_words));
         if d.len() % 2 == 1 {
             d.push(0);
         }

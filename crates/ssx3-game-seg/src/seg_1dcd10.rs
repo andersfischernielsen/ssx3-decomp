@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::fog::{FogSprite, read_fog_man};
+use ssx3_game_base::fog::{FogSprite, keyed_sprites, read_fog_man};
 use std::ops::Mul;
 
 type R<T> = Result<T, Unwound>;
@@ -79,10 +79,10 @@ const SPRITE_B_Z: u32 = 0x18;
 const SPRITE_COL: u32 = 0x20;
 
 /// `sKey_C190` index table `D_00537AC0` (`sKey { int idx; int depth; }`).
+#[cfg(test)]
 const FOG_KEY_TABLE: u32 = 0x0053_7ac0;
 #[cfg(test)]
 const FOG_KEY_STRIDE: u32 = 8;
-const FOG_KEY_IDX: u32 = 0;
 
 /// `PS2GraphicsMan` fields read and written by the fog draw.
 const GFX_RENDER_STATE: u32 = 0x0e84;
@@ -285,14 +285,7 @@ pub fn desc_key4_sort_compare(c: &mut Cpu, lhs: u32, rhs: u32) -> i32 {
 pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
     let gp_word = gp(c);
     let spr = rd32(c, gp_word.wrapping_add(GP_SPR_STREAM));
-    // One read of the manager: the count, and the sprites when there is something to draw (the
-    // callees below never write them).
-    let (mut left, sprites) = read_fog_man(c, out, |m| {
-        (
-            m.num_sphere,
-            (m.num_sphere > 0).then(|| Box::new(m.sprites)),
-        )
-    });
+    let mut left = read_fog_man(c, out, |m| m.num_sphere);
     let size_word = rd32(c, spr.wrapping_add(SPR_STREAM_SIZE));
     let gfx = rd32(c, gp_word.wrapping_add(GP_GRAPHICS_MAN));
     let max = fog_max_from_size(size_word);
@@ -307,6 +300,8 @@ pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
         );
         return Ok(());
     }
+    // The sprites the sort keys name, in draw order (the callees below write neither).
+    let sprites = keyed_sprites(c, out, left);
 
     let mut start: i32 = 0;
     while left > 0 {
@@ -322,17 +317,15 @@ pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
         write_packet_header(c, packet, n, qwc);
         let mut p = packet.wrapping_add(PACKET_HEADER_BYTES);
 
-        for j in 0..n {
-            let key = FOG_KEY_TABLE.wrapping_add((start.wrapping_add(j) as u32).wrapping_shl(3));
-            let idx = c.lw(key.wrapping_add(FOG_KEY_IDX)) as i32;
-            let Some(sprite) = sprites.as_ref().and_then(|s| s.get(idx as u32 as usize)) else {
-                (c.hooks.fatal)(
-                    c,
-                    ENTRY_FOG_PARTICLE_MAN_DRAW_PARTICLES,
-                    "fog sort key index outside the sprites",
-                );
-                return Ok(());
-            };
+        let Some(batch) = sprites.get(start as usize..end as usize) else {
+            (c.hooks.fatal)(
+                c,
+                ENTRY_FOG_PARTICLE_MAN_DRAW_PARTICLES,
+                "fog sort key index outside the sprites",
+            );
+            return Ok(());
+        };
+        for sprite in batch {
             write_packet_sprite(c, p, sprite);
             p = p.wrapping_add(PACKET_SPRITE_BYTES);
         }

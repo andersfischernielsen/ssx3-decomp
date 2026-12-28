@@ -45,6 +45,20 @@ pub fn read_fog_man<R>(c: &mut Cpu, man: u32, f: impl FnOnce(&FogParticleMan) ->
     c.read_object(man, f)
 }
 
+/// The sprites the first `count` sort keys name, in key order, from one read of the manager at
+/// `man`: only those sprites are copied. Stops at the first key whose index is outside the
+/// sprites, so fewer than `count` means the key after the last one returned is bad.
+pub fn keyed_sprites(c: &mut Cpu, man: u32, count: i32) -> Vec<FogSprite> {
+    let keys: Vec<u32> = (0..count.max(0) as u32)
+        .map(|k| c.bus.read32(SORT_KEYS.wrapping_add(k << 3)))
+        .collect();
+    read_fog_man(c, man, |m| {
+        keys.iter()
+            .map_while(|&i| m.sprites.get(i as usize).copied())
+            .collect()
+    })
+}
+
 /// Change the manager at `man` (typed when live, else the guest words).
 pub fn with_fog_man<R>(c: &mut Cpu, man: u32, f: impl FnOnce(&mut FogParticleMan) -> R) -> R {
     c.with_view(man, f)
