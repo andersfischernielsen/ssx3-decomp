@@ -1,23 +1,20 @@
 //! `src/scripter/ssxscriptengine.cpp`, native (`docs/plans/single-loop.md`, cluster n6, list
-//! `list-n6-scripter-ssxscriptengine-3`): the script engine's bank slots (load, unload, cancel,
-//! the free-slot and by-id searches, the two async-load completions), its free-node list, the
-//! script mode exit, the dummy script object and the field readers of the script camera and
-//! view objects.
+//! `list-n6-scripter-ssxscriptengine-3`; typed state #407): the script engine's bank slots (load,
+//! unload, cancel, the free-slot and by-id searches, the two async-load completions), its
+//! free-node list, the script mode exit, the dummy script object and the field readers of the
+//! script camera and view objects.
 //!
-//! The engine stays in guest RAM where the register-level code still reads it, through named
-//! offsets:
+//! The engine's own fields are its typed [`ScriptEngine`] (the free setup-info list
+//! `setup_info_unused`, the filter file, buffer and table, the playing NIS list, the skip delay,
+//! the async load count and the attaching bank number); each bank slot is its own typed
+//! [`ScriptBankInfo`](ssx3_game_base::script_engine::ScriptBankInfo) at `engine + 0x628 + 0x10 i`
+//! (`CLEAR_SLOT` takes its address; its typed port reads the object there). The data manager
+//! (`engine + 0x51c`) is passed to its own methods. What stays guest: the setup-info nodes
+//! (three index words, flags `+0xc`, link `+0x10`), the loaded filter data, the dummy object
+//! (`cScriptObjGS`, not typed) and the channel vptrs the track calls read.
 //!
-//! - the free-node list head (`+0x548`; a node's link is at `+0x10`), the data manager
-//!   (`+0x51c`, an embedded object), the filter file (`+0x538`), buffer (`+0x53c`) and entry table
-//!   (`+0x540`), the active list (`+0x550`, 2 is "script mode off"), the skip delay (`+0x554`),
-//!   the pending async load count (`+0x620`), the ten bank slots (`+0x628`, 16 bytes each:
-//!   data handle `+0`, the offset or name key `+4`, async file `+8`, "plain load" flag `+0xc`) and
-//!   the bank load state word (`+0xa48`).
-//!
-//! Calls into code that is still register-level are `gcall`s by address. Every argument
-//! register the old body leaves set for a callee is passed on: the entry `a1..a3` of the typed
-//! functions are real parameters where the old body hands them on untouched (the call oracle's
-//! fakes do not clobber), and `a1` of a virtual call holds the method's address, as the
+//! Calls into code that is still register-level are `gcall`s by address with the callee's real
+//! arguments only (the C++ signatures); `a1` of a virtual call holds the method's address, as the
 //! compiled code issues it.
 //!
 //! Stack buffers handed to callees are as large as the old frames gave them (`scratch`): the
@@ -27,8 +24,9 @@
 //! Floats: none (the camera and view readers copy raw words, as `lwc1`/`swc1` do).
 //!
 //! Not reproduced on purpose: cycle charges, event delivery at the loop back edges, stack
-//! frames and saved registers, the scratch values the old bodies left in registers and `v0`
-//! of the void functions.
+//! frames and saved registers, the scratch values the old bodies left in registers (the stale
+//! argument lanes of their callees, `v0` of the void functions), and `LoadBankAsync`'s second
+//! test of the slot's async file after the count (nothing runs in between that could clear it).
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
@@ -36,18 +34,25 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::script_engine::{
+    BANK_SLOT_COUNT, ScriptEngine, bank_slot_at, read_bank_slot, read_script_engine,
+    with_bank_slot, with_script_engine,
+};
 
 type R<T> = Result<T, Unwound>;
 
+/// No argument registers (`gcall` clears them all).
+const NO_ARGS: [u32; 0] = [];
+
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `ASYNCFILE_loadat(path, into, a2, a3)`: start a load into a buffer; the async file.
+/// `ASYNCFILE_loadat(name, mem, mem_size)`: start a load into a buffer; the async file.
 const ASYNC_FILE_LOAD_INTO: u32 = 0x003d_f748;
-/// `ASYNCFILE_load(path, size, a2, a3)`: start a plain async load; the async file.
+/// `ASYNCFILE_load(name, flags, mem_size)`: start a plain async load; the async file.
 const ASYNC_FILE_LOAD: u32 = 0x003d_f690;
-/// `AsyncFile_Cancel(file, ...)`.
+/// `ASYNCFILE_cancel(file)`.
 const ASYNC_FILE_CANCEL: u32 = 0x003d_faf0;
-/// `AsyncFile_GetResult(file, &data, &size)`: takes the finished load's buffer and size.
+/// `ASYNCFILE_release(file, &data, &size)`: takes the finished load's buffer and size.
 const ASYNC_FILE_GET_RESULT: u32 = 0x003d_f9d8;
 /// `tSSXScriptBankInfo_Clear(slot)`.
 const CLEAR_SLOT: u32 = 0x0027_7f08;
@@ -77,32 +82,15 @@ const CHANNEL_GET_TRACK: u32 = 0x0027_42c8;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-// The engine.
-const E_FREE_NODES: u32 = 0x548;
-const E_DATA_MANAGER: u32 = 0x51c;
-const E_LOAD_FILE: u32 = 0x538;
-const E_LOAD_BUF: u32 = 0x53c;
-const E_LOAD_AUX: u32 = 0x540;
-const E_ACTIVE: u32 = 0x550;
-const E_SKIP_DELAY: u32 = 0x554;
-const E_BANK_COUNT: u32 = 0x620;
-const E_BANKS: u32 = 0x628;
-const E_BANK_STATE: u32 = 0xa48;
-/// "Script mode off".
-const ACTIVE_NONE: u32 = 2;
+/// `keNISList_Num`: "script mode off" in `playing_nis_list`.
+const NIS_LIST_NONE: i32 = 2;
 
-/// The bank slots: ten of 0x10 bytes (the shift), the first sound-bank slot is 2.
-const BANK_SLOTS: u32 = 10;
+/// The first bank slot handed out for async loads (0 and 1 never are).
 const FIRST_SOUND_SLOT: u32 = 2;
-const SLOT_SHIFT: u32 = 4;
-const SLOT_DATA: u32 = 0x0;
-const SLOT_KEY: u32 = 0x4;
-const SLOT_FILE: u32 = 0x8;
-const SLOT_PLAIN: u32 = 0xc;
-/// The bank load state word's value once the slot's data is attached.
-const BANK_STATE_DONE: u32 = 10;
+/// `mCurrAttachingBankNum` when no bank is attaching.
+const NO_ATTACHING_BANK: i32 = 10;
 
-/// A free node: three index words, the flags word (`+0xc`) and the link (`+0x10`).
+/// A setup-info node (guest): three index words, the flags word (`+0xc`) and the link (`+0x10`).
 const NODE_FLAGS: u32 = 0xc;
 const NODE_NEXT: u32 = 0x10;
 /// The loaded filter data: a count word, then entries of two words (the second is relocated by
@@ -111,7 +99,8 @@ const FILTER_HEADER: u32 = 4;
 const FILTER_ENTRY_SHIFT: u32 = 3;
 const FILTER_ENTRY_VALUE: u32 = 4;
 
-/// The format `sprintf` makes the data name of a loaded bank with (a literal of the game).
+/// The format `sprintf` makes the data name of a loaded bank with (`"async%08d"`, a literal of
+/// the game).
 const BANK_NAME_FORMAT: u32 = 0x0048_1eb0;
 /// The name buffer, the data pointer and the size words of `OnBankLoaded`'s frame.
 const BANK_SCRATCH: u32 = 0x90;
@@ -130,7 +119,8 @@ const DUMMY_OBJ_VTABLE_AT: u32 = 0x18;
 /// The command the dummy object accepts.
 const DUMMY_COMMAND: u32 = 6;
 
-// A track object (`*(obj + 4)` is its vtable) and its vtable slots (`{ i16 delta; i16; u32 fn }`).
+// A track object (`*(obj + 4)` is its vtable, the channel's raw vptr) and its vtable slots
+// (`{ i16 delta; i16; u32 fn }`).
 const TRACK_VTABLE: u32 = 0x4;
 const SLOT_VALUE: u32 = 0x20;
 const SLOT_END: u32 = 0x28;
@@ -145,15 +135,9 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// The bank slot `index` (the 32-bit shift wraps, as the `sll` does).
-fn slot_at(this: u32, index: u32) -> u32 {
-    this.wrapping_add(E_BANKS).wrapping_add(index << SLOT_SHIFT)
-}
-
 /// One async load less in flight.
 fn pending_down(c: &mut Cpu, this: u32) {
-    let n = rd32(c, this.wrapping_add(E_BANK_COUNT)).wrapping_sub(1);
-    wr32(c, this.wrapping_add(E_BANK_COUNT), n);
+    with_script_engine(c, this, |e| e.num_asyncs = e.num_asyncs.wrapping_sub(1));
 }
 
 /// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
@@ -168,26 +152,27 @@ fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> 
 
 /// A call of method `slot` (`{ i16 delta; i16; u32 fn }` at `vtable + slot`) of the object
 /// `obj` whose vtable pointer is at `obj + 4`: `this = obj + delta`, `a1` holds the method's
-/// address (the compiled code issues the call from that register), `a2`/`a3` as left.
-fn track_call(c: &mut Cpu, obj: u32, slot: u32, a2: u32, a3: u32) -> R<u32> {
+/// address (the compiled code issues the call from that register).
+fn track_call(c: &mut Cpu, obj: u32, slot: u32) -> R<u32> {
     let vt = rd32(c, obj.wrapping_add(TRACK_VTABLE));
     let at = vt.wrapping_add(slot);
     let delta = c.lh(at) as u32;
     let f = rd32(c, at.wrapping_add(4));
-    gcall(c, f, [obj.wrapping_add(delta), f, a2, a3])
+    gcall(c, f, [obj.wrapping_add(delta), f])
 }
 
-/// The track `index` of the sequencer channel `chan`.
-fn channel_track(c: &mut Cpu, chan: u32, index: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, CHANNEL_GET_TRACK, [chan, index, a2, a3])
+/// The word a track's value method points at: the typed channel's current key value as a rule,
+/// so it is read through a window.
+fn track_value(c: &mut Cpu, track: u32) -> R<u32> {
+    let src = track_call(c, track, SLOT_VALUE)?;
+    Ok(c.peek_at(&[src], |c| rd32(c, src)))
 }
 
-/// `out[i] = *track_i->value()` for the first `count` tracks of the channel `chan`.
-fn read_track_words(c: &mut Cpu, chan: u32, out: u32, count: u32, a2: u32, a3: u32) -> R<()> {
+/// `out[i] = *track_i->value()` for the first `count` tracks of the sequencer channel `chan`.
+fn read_track_words(c: &mut Cpu, chan: u32, out: u32, count: u32) -> R<()> {
     for i in 0..count {
-        let track = channel_track(c, chan, i, a2, a3)?;
-        let src = track_call(c, track, SLOT_VALUE, a2, a3)?;
-        let word = rd32(c, src);
+        let track = gcall(c, CHANNEL_GET_TRACK, [chan, i])?;
+        let word = track_value(c, track)?;
         wr32(c, out.wrapping_add(4 * i), word);
     }
     Ok(())
@@ -195,127 +180,113 @@ fn read_track_words(c: &mut Cpu, chan: u32, out: u32, count: u32, a2: u32, a3: u
 
 // --- Bank slots. -------------------------------------------------------------------------------
 
-/// `void ScriptEngine_LoadBankAsync(ScriptEngine* self, int bank, char* path, int size, int
-/// offset, void* into, int a6)` (0x27b370): store the offset in bank slot `bank`, start the load
-/// (into `into` when given, else a plain async load of `size` bytes), then account for it: a
-/// slot that got an async file counts as in flight, else it is cleared. `a6` is the register
-/// `t2` the callees get.
+/// `void ScriptEngine_LoadBankAsync(ScriptEngine* self, int bank, char* name, int flags, int key,
+/// void* mem, int mem_size)` (0x27b370, `AsyncLoadScriptBank`): store the key in bank slot
+/// `bank`, start the load (into `mem` when given, else a plain async load with `flags`), then
+/// account for it: a slot that got an async file counts as in flight, else it is cleared.
 #[allow(clippy::too_many_arguments)]
 pub fn script_engine_load_bank_async(
     c: &mut Cpu,
     this: u32,
     bank: u32,
-    path: u32,
-    size: u32,
-    offset: u32,
-    into: u32,
-    a6: u32,
+    name: u32,
+    flags: u32,
+    key: u32,
+    mem: u32,
+    mem_size: u32,
 ) -> R<()> {
-    let slot = slot_at(this, bank);
-    wr32(c, slot.wrapping_add(SLOT_KEY), offset);
-    // The second argument register a callee leaves behind for the clear below.
-
-    let a1 = if into != 0 {
-        let file = gcall(c, ASYNC_FILE_LOAD_INTO, [path, into, a6, size])?;
-        wr32(c, slot.wrapping_add(SLOT_FILE), file);
-        wr32(c, slot.wrapping_add(SLOT_PLAIN), 0);
-        into
+    let slot = bank_slot_at(this, bank);
+    with_bank_slot(c, slot, |s| s.data_identifier = key as i32);
+    let (file, dynamic) = if mem != 0 {
+        (gcall(c, ASYNC_FILE_LOAD_INTO, [name, mem, mem_size])?, 0)
     } else {
-        let file = gcall(c, ASYNC_FILE_LOAD, [path, size, a6, size])?;
-        wr32(c, slot.wrapping_add(SLOT_FILE), file);
-        wr32(c, slot.wrapping_add(SLOT_PLAIN), 1);
-        size
+        (gcall(c, ASYNC_FILE_LOAD, [name, flags, mem_size])?, 1)
     };
-    if rd32(c, slot.wrapping_add(SLOT_FILE)) == 0 {
-        gcall(c, CLEAR_SLOT, [slot, a1, a6, size])?;
+    with_bank_slot(c, slot, |s| {
+        s.async_handle = file;
+        s.dynamic_mem = dynamic;
+    });
+    if file == 0 {
+        gcall(c, CLEAR_SLOT, [slot])?;
     } else {
-        let n = rd32(c, this.wrapping_add(E_BANK_COUNT)).wrapping_add(1);
-        wr32(c, this.wrapping_add(E_BANK_COUNT), n);
-        if rd32(c, slot.wrapping_add(SLOT_FILE)) == 0 {
-            gcall(c, CLEAR_SLOT, [slot, a1, a6, size])?;
-        }
+        with_script_engine(c, this, |e| e.num_asyncs = e.num_asyncs.wrapping_add(1));
     }
     Ok(())
 }
 
-/// `void ScriptEngine_UnloadBank(ScriptEngine* self, int index)` (0x27b410): release what slot
-/// `index` holds (a data instance: detach it and free it when the slot was a plain load; else the
-/// async file: cancel it, fetch its result and count it out) and clear the slot. `a2`/`a3` are
-/// the caller's registers the callees see.
-pub fn script_engine_unload_bank(c: &mut Cpu, this: u32, index: u32, a2: u32, a3: u32) -> R<()> {
-    let slot = slot_at(this, index);
-    let handle = rd32(c, slot.wrapping_add(SLOT_DATA));
-    // The argument registers the clear sees.
-    let (mut clear_a1, mut clear_a2) = (handle, a2);
+/// `void ScriptEngine_UnloadBank(ScriptEngine* self, int index)` (0x27b410, `PurgeScriptBank`):
+/// release what slot `index` holds (a data instance: detach it and free it when the engine
+/// allocated it; else the async file: cancel it, release its result and count it out) and clear
+/// the slot.
+pub fn script_engine_unload_bank(c: &mut Cpu, this: u32, index: u32) -> R<()> {
+    let slot = bank_slot_at(this, index);
+    let (handle, file) = read_bank_slot(c, slot, |s| (s.attach_handle, s.async_handle));
     if handle != 0 {
-        let manager = this.wrapping_add(E_DATA_MANAGER);
-        let instance = gcall(c, DETACH_DATA, [manager, handle, a2, a3])?;
-        let plain = rd32(c, slot.wrapping_add(SLOT_PLAIN));
-        if plain != 0 && instance != 0 {
-            gcall(c, MEM_FREE, [instance, handle, a2, a3])?;
+        let manager = this.wrapping_add(ScriptEngine::DATA_MANAGER);
+        let instance = gcall(c, DETACH_DATA, [manager, handle])?;
+        let dynamic = read_bank_slot(c, slot, |s| s.dynamic_mem);
+        if dynamic != 0 && instance != 0 {
+            gcall(c, MEM_FREE, [instance])?;
         }
-    } else {
-        let file = rd32(c, slot.wrapping_add(SLOT_FILE));
-        if file != 0 {
-            gcall(c, ASYNC_FILE_CANCEL, [file, 0, a2, a3])?;
-            let file = rd32(c, slot.wrapping_add(SLOT_FILE));
-            gcall(c, ASYNC_FILE_GET_RESULT, [file, 0, 0, a3])?;
-            pending_down(c, this);
-            clear_a1 = 0;
-            clear_a2 = 0;
-        }
+    } else if file != 0 {
+        release_async(c, this, slot, file)?;
     }
-    gcall(c, CLEAR_SLOT, [slot, clear_a1, clear_a2, a3])?;
+    gcall(c, CLEAR_SLOT, [slot])?;
     Ok(())
 }
 
-/// `void ScriptEngine_CancelBankLoad(ScriptEngine* self, int index)` (0x27b4b8): cancel and
-/// release the async load in slot `index`, count it out and clear the slot; nothing when the
-/// slot has no async file. `a2`/`a3` are the caller's registers the callees see.
-pub fn script_engine_cancel_bank_load(
-    c: &mut Cpu,
-    this: u32,
-    index: u32,
-    a2: u32,
-    a3: u32,
-) -> R<()> {
-    let slot = slot_at(this, index);
-    let file = rd32(c, slot.wrapping_add(SLOT_FILE));
+/// Cancel the async load `file` of `slot`, release its result (read the slot again after the
+/// cancel, as the old bodies do) and count it out.
+fn release_async(c: &mut Cpu, this: u32, slot: u32, file: u32) -> R<()> {
+    gcall(c, ASYNC_FILE_CANCEL, [file])?;
+    let file = read_bank_slot(c, slot, |s| s.async_handle);
+    gcall(c, ASYNC_FILE_GET_RESULT, [file, 0, 0])?;
+    pending_down(c, this);
+    Ok(())
+}
+
+/// `void ScriptEngine_CancelBankLoad(ScriptEngine* self, int index)` (0x27b4b8,
+/// `CancelAsyncLoadScriptBank`): cancel and release the async load in slot `index`, count it out
+/// and clear the slot; nothing when the slot has no async file.
+pub fn script_engine_cancel_bank_load(c: &mut Cpu, this: u32, index: u32) -> R<()> {
+    let slot = bank_slot_at(this, index);
+    let file = read_bank_slot(c, slot, |s| s.async_handle);
     if file != 0 {
-        // `a1` still holds the slot's offset from `self`.
-        let a1 = (index << SLOT_SHIFT).wrapping_add(E_BANKS);
-        gcall(c, ASYNC_FILE_CANCEL, [file, a1, a2, a3])?;
-        let file = rd32(c, slot.wrapping_add(SLOT_FILE));
-        gcall(c, ASYNC_FILE_GET_RESULT, [file, 0, 0, a3])?;
-        pending_down(c, this);
-        gcall(c, CLEAR_SLOT, [slot, 0, 0, a3])?;
+        release_async(c, this, slot, file)?;
+        gcall(c, CLEAR_SLOT, [slot])?;
     }
     Ok(())
 }
 
-/// `int ScriptEngine_FindFreeBankSlot(ScriptEngine* self)` (0x27b528): the first free sound-bank
-/// slot (2 to 9; no data handle and no async file), else -1.
-pub fn script_engine_find_free_bank_slot(c: &mut Cpu, this: u32) -> u32 {
-    for index in FIRST_SOUND_SLOT..BANK_SLOTS {
-        let slot = slot_at(this, index);
-        let busy = rd32(c, slot.wrapping_add(SLOT_FILE)) != 0;
-        if !busy && rd32(c, slot.wrapping_add(SLOT_DATA)) == 0 {
-            return index;
-        }
-    }
-    u32::MAX
+/// Whether a bank slot holds nothing: no async file and no data handle.
+fn slot_free(c: &mut Cpu, this: u32, index: u32) -> bool {
+    read_bank_slot(c, bank_slot_at(this, index), |s| {
+        s.async_handle == 0 && s.attach_handle == 0
+    })
 }
 
-/// `int ScriptEngine_FindBankSlotById(ScriptEngine* self, int key, int start)` (0x27b578): the
-/// first slot from `start` that is in use (a data handle or an async file) and whose key word
-/// equals `key`, else -1.
+/// `int ScriptEngine_FindFreeBankSlot(ScriptEngine* self)` (0x27b528,
+/// `GetNextAvailableAsyncBankID`): the first free sound-bank slot (2 to 9; no data handle and no
+/// async file), else -1.
+pub fn script_engine_find_free_bank_slot(c: &mut Cpu, this: u32) -> u32 {
+    (FIRST_SOUND_SLOT..BANK_SLOT_COUNT)
+        .find(|&index| slot_free(c, this, index))
+        .unwrap_or(u32::MAX)
+}
+
+/// `int ScriptEngine_FindBankSlotById(ScriptEngine* self, int key, int start)` (0x27b578,
+/// `GetBankNumberByDataIdentifier`): the first slot from `start` that is in use (a data handle
+/// or an async file) and whose key equals `key`, else -1.
 pub fn script_engine_find_bank_slot_by_id(c: &mut Cpu, this: u32, key: u32, start: u32) -> u32 {
     let mut index = start;
-    while (index as i32) < BANK_SLOTS as i32 {
-        let slot = slot_at(this, index);
-        let free = rd32(c, slot.wrapping_add(SLOT_FILE)) == 0
-            && rd32(c, slot.wrapping_add(SLOT_DATA)) == 0;
-        if !free && rd32(c, slot.wrapping_add(SLOT_KEY)) == key {
+    while (index as i32) < BANK_SLOT_COUNT as i32 {
+        let (in_use, id) = read_bank_slot(c, bank_slot_at(this, index), |s| {
+            (
+                s.async_handle != 0 || s.attach_handle != 0,
+                s.data_identifier,
+            )
+        });
+        if in_use && id as u32 == key {
             return index;
         }
         index = index.wrapping_add(1);
@@ -323,84 +294,69 @@ pub fn script_engine_find_bank_slot_by_id(c: &mut Cpu, this: u32, key: u32, star
     u32::MAX
 }
 
-/// `void ScriptEngine_OnBankLoaded(ScriptEngine* self, int file)` (0x27b5d8): the slot whose async
-/// file is `file` (if any) has finished: take the result and count it out; with an empty result
-/// clear the slot, else name the data (`sprintf` of the slot's key), drop the file and attach
-/// the data to the data manager, keeping the handle in the slot (the bank load state word
-/// holds the slot index meanwhile and 10 after). `a3` is the caller's register the callees see.
-pub fn script_engine_on_bank_loaded(c: &mut Cpu, this: u32, file: u32, a3: u32) -> R<()> {
+/// `void ScriptEngine_OnBankLoaded(ScriptEngine* self, void* file)` (0x27b5d8,
+/// `ProcessAsyncLoadScriptBankComplete`): the slot whose async file is `file` (if any) has
+/// finished: take the result and count it out; with an empty result clear the slot, else name
+/// the data (`sprintf` of the slot's key), drop the file and attach the data to the data
+/// manager, keeping the handle in the slot (the attaching bank number holds the slot index
+/// meanwhile and 10 after).
+pub fn script_engine_on_bank_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> {
+    let Some(index) = (0..BANK_SLOT_COUNT)
+        .find(|&i| read_bank_slot(c, bank_slot_at(this, i), |s| s.async_handle) == file)
+    else {
+        return Ok(());
+    };
+    let slot = bank_slot_at(this, index);
     scratch(c, BANK_SCRATCH, |c, buf| {
         let out_data = buf.wrapping_add(BANK_OUT_DATA);
         let out_size = buf.wrapping_add(BANK_OUT_SIZE);
-        for index in 0..BANK_SLOTS {
-            let slot = slot_at(this, index);
-            if rd32(c, slot.wrapping_add(SLOT_FILE)) != file {
-                continue;
-            }
-            gcall(c, ASYNC_FILE_GET_RESULT, [file, out_data, out_size, a3])?;
-            pending_down(c, this);
-            if rd32(c, out_size) == 0 {
-                gcall(c, CLEAR_SLOT, [slot, out_data, out_size, a3])?;
-                return Ok(());
-            }
-            let key = rd32(c, slot.wrapping_add(SLOT_KEY));
-            gcall(c, SPRINTF, [buf, BANK_NAME_FORMAT, key, a3])?;
-            wr32(c, slot.wrapping_add(SLOT_FILE), 0);
-            wr32(c, this.wrapping_add(E_BANK_STATE), index);
-            let data = rd32(c, out_data);
-            let size = rd32(c, out_size);
-            let manager = this.wrapping_add(E_DATA_MANAGER);
-            let handle = gcall(c, ATTACH_DATA, [manager, buf, data, size])?;
-            wr32(c, slot.wrapping_add(SLOT_DATA), handle);
-            wr32(c, this.wrapping_add(E_BANK_STATE), BANK_STATE_DONE);
+        gcall(c, ASYNC_FILE_GET_RESULT, [file, out_data, out_size])?;
+        pending_down(c, this);
+        let size = rd32(c, out_size);
+        if size == 0 {
+            gcall(c, CLEAR_SLOT, [slot])?;
             return Ok(());
         }
+        let key = read_bank_slot(c, slot, |s| s.data_identifier) as u32;
+        gcall(c, SPRINTF, [buf, BANK_NAME_FORMAT, key])?;
+        with_bank_slot(c, slot, |s| s.async_handle = 0);
+        with_script_engine(c, this, |e| e.curr_attaching_bank_num = index as i32);
+        let data = rd32(c, out_data);
+        let manager = this.wrapping_add(ScriptEngine::DATA_MANAGER);
+        let handle = gcall(c, ATTACH_DATA, [manager, buf, data, size])?;
+        with_bank_slot(c, slot, |s| s.attach_handle = handle);
+        with_script_engine(c, this, |e| e.curr_attaching_bank_num = NO_ATTACHING_BANK);
         Ok(())
     })
 }
 
-/// `void ScriptEngine_OnFilterLoaded(ScriptEngine* self, int file)` (0x27b6b0): the filter file
-/// finished: forget the file handle, take the result and count it out; with data, keep it as the
-/// filter buffer (`+0x53c`) and its entry table (`+0x540`, behind the count word) and add the
-/// data's base to the second word of every entry whose first word is set. `a3` is the caller's
-/// register the callee sees.
-pub fn script_engine_on_filter_loaded(c: &mut Cpu, this: u32, file: u32, a3: u32) -> R<()> {
+/// `void ScriptEngine_OnFilterLoaded(ScriptEngine* self, void* file)` (0x27b6b0,
+/// `ProcessAsyncLoadTrackTableComplete`): the filter file finished: forget the file handle, take
+/// the result and count it out; with data, keep it as the filter header and its category table
+/// (behind the count word) and add the data's base to the second word of every entry whose first
+/// word is set.
+pub fn script_engine_on_filter_loaded(c: &mut Cpu, this: u32, file: u32) -> R<()> {
     scratch(c, OUT_WORDS, |c, buf| {
-        wr32(c, this.wrapping_add(E_LOAD_FILE), 0);
-        gcall(
-            c,
-            ASYNC_FILE_GET_RESULT,
-            [file, buf, buf.wrapping_add(4), a3],
-        )?;
+        with_script_engine(c, this, |e| e.filter_table_async_handle = 0);
+        gcall(c, ASYNC_FILE_GET_RESULT, [file, buf, buf.wrapping_add(4)])?;
         pending_down(c, this);
         if rd32(c, buf.wrapping_add(4)) == 0 {
             return Ok(());
         }
         let data = rd32(c, buf);
-        wr32(c, this.wrapping_add(E_LOAD_BUF), data);
-        wr32(
-            c,
-            this.wrapping_add(E_LOAD_AUX),
-            data.wrapping_add(FILTER_HEADER),
-        );
-        if (rd32(c, data) as i32) <= 0 {
-            return Ok(());
-        }
-        let mut i = 0u32;
-        loop {
-            let table = rd32(c, this.wrapping_add(E_LOAD_AUX));
+        let table = data.wrapping_add(FILTER_HEADER);
+        with_script_engine(c, this, |e| {
+            e.filter_table_header = data;
+            e.category_filter_table = table;
+        });
+        // The loaded data (guest): the count word, then the entries.
+        let count = rd32(c, data) as i32;
+        for i in 0..count.max(0) as u32 {
             let entry = table.wrapping_add(i << FILTER_ENTRY_SHIFT);
             if rd32(c, entry) != 0 {
-                let base = rd32(c, buf);
                 let at = entry.wrapping_add(FILTER_ENTRY_VALUE);
-                let v = rd32(c, at).wrapping_add(base);
+                let v = rd32(c, at).wrapping_add(data);
                 wr32(c, at, v);
-            }
-            i = i.wrapping_add(1);
-            let buffer = rd32(c, this.wrapping_add(E_LOAD_BUF));
-            let count = rd32(c, buffer);
-            if (i as i32) >= count as i32 {
-                break;
             }
         }
         Ok(())
@@ -410,56 +366,55 @@ pub fn script_engine_on_filter_loaded(c: &mut Cpu, this: u32, file: u32, a3: u32
 // --- The free-node list. -----------------------------------------------------------------------
 
 /// `ScriptNode* ScriptEngine_PopFreeNode(ScriptEngine* self)` (0x27bd78): pop the head of the
-/// free-node list, clearing its link.
+/// free setup-info list (`setup_info_unused`), clearing its link.
 pub fn script_engine_pop_free_node(c: &mut Cpu, this: u32) -> u32 {
-    let node = rd32(c, this.wrapping_add(E_FREE_NODES));
+    let node = read_script_engine(c, this, |e| e.setup_info_unused);
     let next = rd32(c, node.wrapping_add(NODE_NEXT));
-    wr32(c, this.wrapping_add(E_FREE_NODES), next);
+    with_script_engine(c, this, |e| e.setup_info_unused = next);
     wr32(c, node.wrapping_add(NODE_NEXT), 0);
     node
 }
 
 /// `void ScriptEngine_PushFreeNode(ScriptEngine* self, ScriptNode* node)` (0x27bd90): set the
-/// node's three index words and flags to -1 and push it onto the free-node list.
+/// node's three index words and flags to -1 and push it onto the free setup-info list.
 pub fn script_engine_push_free_node(c: &mut Cpu, this: u32, node: u32) {
-    let head = rd32(c, this.wrapping_add(E_FREE_NODES));
+    let head = read_script_engine(c, this, |e| e.setup_info_unused);
     wr32(c, node.wrapping_add(NODE_FLAGS), u32::MAX);
     wr32(c, node.wrapping_add(NODE_NEXT), head);
     wr32(c, node, u32::MAX);
     wr32(c, node.wrapping_add(4), u32::MAX);
     wr32(c, node.wrapping_add(8), u32::MAX);
-    wr32(c, this.wrapping_add(E_FREE_NODES), node);
+    with_script_engine(c, this, |e| e.setup_info_unused = node);
 }
 
 // --- Bank slot queries and the script mode. --------------------------------------------------
 
 /// `bool ScriptEngine_IsBankSlotLoaded(ScriptEngine* self, int slot)` (0x27bf50): pump the async
-/// loaders, then whether slot `slot` has an async file (word `+8` of the slot) set. `a2`/`a3` are
-/// the caller's registers the poll sees.
-pub fn script_engine_is_bank_slot_loaded(
-    c: &mut Cpu,
-    this: u32,
-    slot: u32,
-    a2: u32,
-    a3: u32,
-) -> R<u32> {
-    gcall(c, POLL_ASYNC_LOADS, [this, slot, a2, a3])?;
-    let file = rd32(c, slot_at(this, slot).wrapping_add(SLOT_FILE));
+/// loaders, then whether slot `slot` has an async file set.
+pub fn script_engine_is_bank_slot_loaded(c: &mut Cpu, this: u32, slot: u32) -> R<u32> {
+    gcall(c, POLL_ASYNC_LOADS, [this])?;
+    let file = read_bank_slot(c, bank_slot_at(this, slot), |s| s.async_handle);
     Ok((file != 0) as u32)
 }
 
 /// `void ScriptEngine_ExitScriptMode(ScriptEngine* self)` (0x27bf90): unless script mode is
-/// already off, turn it off (active list 2, skip delay 0), end the script music and clear the
-/// script surface mode. `a1..a3` are the caller's registers the callees see.
-pub fn script_engine_exit_script_mode(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(E_ACTIVE)) == ACTIVE_NONE {
+/// already off, turn it off (playing NIS list 2, skip delay 0), end the script music and clear
+/// the script surface mode.
+pub fn script_engine_exit_script_mode(c: &mut Cpu, this: u32) -> R<()> {
+    let was_off = with_script_engine(c, this, |e| {
+        let off = e.playing_nis_list == NIS_LIST_NONE;
+        if !off {
+            e.playing_nis_list = NIS_LIST_NONE;
+            e.num_frames_no_skip = 0;
+        }
+        off
+    });
+    if was_off {
         return Ok(());
     }
-    wr32(c, this.wrapping_add(E_ACTIVE), ACTIVE_NONE);
-    wr32(c, this.wrapping_add(E_SKIP_DELAY), 0);
-    let audio = gcall(c, AUDIO_GET_INSTANCE, [this, a1, a2, a3])?;
-    gcall(c, AUDIO_END_SCRIPT_MUSIC, [audio, a1, a2, a3])?;
-    gcall(c, SET_SCRIPT_SURFACE_MODE, [0, a1, a2, a3])?;
+    let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
+    gcall(c, AUDIO_END_SCRIPT_MUSIC, [audio])?;
+    gcall(c, SET_SCRIPT_SURFACE_MODE, [0])?;
     Ok(())
 }
 
@@ -467,13 +422,13 @@ pub fn script_engine_exit_script_mode(c: &mut Cpu, this: u32, a1: u32, a2: u32, 
 
 /// `ScriptDummyObj* ScriptDummyObj_ctor(ScriptDummyObj* self)` (0x27bfd0): construct the binding
 /// base and the four-slot script object at `+0xc`, then install the two vtables (`+0` and
-/// `+0x18`). Returns `self`. `a1..a3` are the caller's registers the constructors see.
-pub fn script_dummy_obj_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(c, SCRIPT_BINDING_CTOR, [this, a1, a2, a3])?;
+/// `+0x18`). Returns `self`. The object (the engine's `cScriptObjGS`) stays guest.
+pub fn script_dummy_obj_ctor(c: &mut Cpu, this: u32) -> R<u32> {
+    gcall(c, SCRIPT_BINDING_CTOR, [this])?;
     gcall(
         c,
         SCRIPT_OBJ_CTOR,
-        [this.wrapping_add(DUMMY_OBJ), DUMMY_OBJ_SLOTS, a2, a3],
+        [this.wrapping_add(DUMMY_OBJ), DUMMY_OBJ_SLOTS],
     )?;
     wr32(c, this.wrapping_add(DUMMY_OBJ_VTABLE_AT), DUMMY_OBJ_VTABLE);
     wr32(c, this, DUMMY_VTABLE);
@@ -481,13 +436,9 @@ pub fn script_dummy_obj_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) 
 }
 
 /// `void ScriptDummyObj_Deactivate(ScriptDummyObj* self)` (0x27c020): deactivate the script
-/// object at `+0xc`; its result. `a1..a3` are the caller's registers the callee sees.
-pub fn script_dummy_obj_deactivate(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
-    gcall(
-        c,
-        SCRIPT_OBJ_DEACTIVATE,
-        [this.wrapping_add(DUMMY_OBJ), a1, a2, a3],
-    )
+/// object at `+0xc`; its result.
+pub fn script_dummy_obj_deactivate(c: &mut Cpu, this: u32) -> R<u32> {
+    gcall(c, SCRIPT_OBJ_DEACTIVATE, [this.wrapping_add(DUMMY_OBJ)])
 }
 
 /// `bool ScriptDummyObj_AcceptCommand(void* self, int cmd, int which)` (0x27c040): the dummy
@@ -498,10 +449,10 @@ pub fn script_dummy_obj_accept_command(which: u32) -> u32 {
 
 /// `void ScriptDummyObj_Apply(ScriptDummyObj* self, void* args)` (0x27c050): read the scripted
 /// fields of `args` into a stack buffer (two words) through `ScriptDummyObj_ReadFields`; they
-/// are not used. `a2`/`a3` are the caller's registers the reader sees.
-pub fn script_dummy_obj_apply(c: &mut Cpu, args: u32, a2: u32, a3: u32) -> R<()> {
+/// are not used.
+pub fn script_dummy_obj_apply(c: &mut Cpu, args: u32) -> R<()> {
     scratch(c, OUT_WORDS, |c, buf| {
-        gcall(c, DUMMY_READ_FIELDS, [args, buf, a2, a3])?;
+        gcall(c, DUMMY_READ_FIELDS, [args, buf])?;
         Ok(())
     })
 }
@@ -509,45 +460,38 @@ pub fn script_dummy_obj_apply(c: &mut Cpu, args: u32, a2: u32, a3: u32) -> R<()>
 // --- Field readers. ----------------------------------------------------------------------------
 
 /// `void ScriptCam_ReadManualFields(ScriptCam* self, float* out)` (0x27c0f0): ten manual-camera
-/// values, `out[i] = *track_i->value()`. `a2`/`a3` are the caller's registers the calls see.
-pub fn script_cam_read_manual_fields(c: &mut Cpu, this: u32, out: u32, a2: u32, a3: u32) -> R<()> {
-    read_track_words(c, this, out, 10, a2, a3)
+/// values, `out[i] = *track_i->value()`.
+pub fn script_cam_read_manual_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
+    read_track_words(c, this, out, 10)
 }
 
 /// `void ScriptCam_ReadTargetFields(ScriptCam* self, float* out)` (0x27c300): ten
 /// target-camera values (the same reads as the manual camera's).
-pub fn script_cam_read_target_fields(c: &mut Cpu, this: u32, out: u32, a2: u32, a3: u32) -> R<()> {
-    read_track_words(c, this, out, 10, a2, a3)
+pub fn script_cam_read_target_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
+    read_track_words(c, this, out, 10)
 }
 
 /// `void ScriptCam_ReadSubjectFields(ScriptCam* self, float* out)` (0x27c510): the first nine
 /// subject values.
-pub fn script_cam_read_subject_fields(c: &mut Cpu, this: u32, out: u32, a2: u32, a3: u32) -> R<()> {
-    read_track_words(c, this, out, 9, a2, a3)
+pub fn script_cam_read_subject_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
+    read_track_words(c, this, out, 9)
 }
 
 /// `void ScriptCam_ReadAlgorithmicFields(ScriptCam* self, float* out)` (0x27c6f8): the first
 /// nine values of the algorithmic camera (the same reads as the subject camera's).
-pub fn script_cam_read_algorithmic_fields(
-    c: &mut Cpu,
-    this: u32,
-    out: u32,
-    a2: u32,
-    a3: u32,
-) -> R<()> {
-    read_track_words(c, this, out, 9, a2, a3)
+pub fn script_cam_read_algorithmic_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
+    read_track_words(c, this, out, 9)
 }
 
 /// `void ScriptView_ReadFields(ScriptView* self, int* out)` (0x27c8e0): `out[0]` is the word the
 /// first track's value method points at, `out[1]` what its end method returns (both tracks are
-/// `GetTrack(self, 0)`). `a2`/`a3` are the caller's registers the calls see.
-pub fn script_view_read_fields(c: &mut Cpu, this: u32, out: u32, a2: u32, a3: u32) -> R<()> {
-    let track = channel_track(c, this, 0, a2, a3)?;
-    let src = track_call(c, track, SLOT_VALUE, a2, a3)?;
-    let word = rd32(c, src);
+/// `GetTrack(self, 0)`).
+pub fn script_view_read_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
+    let track = gcall(c, CHANNEL_GET_TRACK, [this, 0])?;
+    let word = track_value(c, track)?;
     wr32(c, out, word);
-    let track = channel_track(c, this, 0, a2, a3)?;
-    let end = track_call(c, track, SLOT_END, a2, a3)?;
+    let track = gcall(c, CHANNEL_GET_TRACK, [this, 0])?;
+    let end = track_call(c, track, SLOT_END)?;
     wr32(c, out.wrapping_add(4), end);
     Ok(())
 }
@@ -589,13 +533,13 @@ fn a_load_bank_async(c: &mut Cpu) {
 
 fn a_unload_bank(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_engine_unload_bank(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_engine_unload_bank(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
 fn a_cancel_bank_load(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_engine_cancel_bank_load(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_engine_cancel_bank_load(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
@@ -613,13 +557,13 @@ fn a_find_bank_slot_by_id(c: &mut Cpu) {
 
 fn a_on_bank_loaded(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_engine_on_bank_loaded(c, arg(c, 0), arg(c, 1), arg(c, 3));
+    let r = script_engine_on_bank_loaded(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
 fn a_on_filter_loaded(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_engine_on_filter_loaded(c, arg(c, 0), arg(c, 1), arg(c, 3));
+    let r = script_engine_on_filter_loaded(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
@@ -638,25 +582,25 @@ fn a_push_free_node(c: &mut Cpu) {
 
 fn a_is_bank_slot_loaded(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_engine_is_bank_slot_loaded(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_engine_is_bank_slot_loaded(c, arg(c, 0), arg(c, 1));
     done(c, ra, r);
 }
 
 fn a_exit_script_mode(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_engine_exit_script_mode(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_engine_exit_script_mode(c, arg(c, 0));
     done_void(c, ra, r);
 }
 
 fn a_dummy_obj_ctor(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_dummy_obj_ctor(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_dummy_obj_ctor(c, arg(c, 0));
     done(c, ra, r);
 }
 
 fn a_dummy_obj_deactivate(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_dummy_obj_deactivate(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_dummy_obj_deactivate(c, arg(c, 0));
     done(c, ra, r);
 }
 
@@ -668,37 +612,37 @@ fn a_dummy_obj_accept_command(c: &mut Cpu) {
 
 fn a_dummy_obj_apply(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_dummy_obj_apply(c, arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_dummy_obj_apply(c, arg(c, 1));
     done_void(c, ra, r);
 }
 
 fn a_cam_read_manual_fields(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_cam_read_manual_fields(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_cam_read_manual_fields(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
 fn a_cam_read_target_fields(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_cam_read_target_fields(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_cam_read_target_fields(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
 fn a_cam_read_subject_fields(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_cam_read_subject_fields(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_cam_read_subject_fields(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
 fn a_cam_read_algorithmic_fields(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_cam_read_algorithmic_fields(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_cam_read_algorithmic_fields(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
 fn a_view_read_fields(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = script_view_read_fields(c, arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+    let r = script_view_read_fields(c, arg(c, 0), arg(c, 1));
     done_void(c, ra, r);
 }
 
@@ -778,7 +722,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
-    use crate::difftest::{DATA, Rng};
+    use crate::difftest::{DATA, Rng, adopt_stale};
+    use ssx3_game_base::inseq_state::ScriptChannelSpline;
+    use ssx3_game_base::script_engine::ScriptBankInfo;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -793,6 +739,8 @@ mod tests {
     const GATE: u32 = DATA + 0x5400;
     const COUNTER: u32 = GATE + 4;
     const VCOUNT: u32 = GATE + 8;
+    /// When set, every virtual call answers this word (the typed track's current key value).
+    const VANS: u32 = GATE + 0xc;
     const OUT0: u32 = GATE + 0x30;
     const OUT1: u32 = GATE + 0x34;
     const ANS_TABLE: u32 = GATE + 0x40;
@@ -811,6 +759,17 @@ mod tests {
     const FLOATS: u32 = DATA + 0x2900;
     const DUMMY: u32 = DATA + 0x2a00;
     const CHAN: u32 = DATA + 0x2b00;
+
+    /// The engine's fields the fixtures write (`setup_info_unused`, `playing_nis_list`) and a bank
+    /// slot's words (attach handle, data identifier, async handle, dynamic memory).
+    const E_FREE_NODES: u32 = 0x548;
+    const E_ACTIVE: u32 = 0x550;
+    const SLOT_DATA: u32 = 0x0;
+    const SLOT_KEY: u32 = 0x4;
+    const SLOT_FILE: u32 = 0x8;
+    const SLOT_PLAIN: u32 = 0xc;
+    /// `cScriptPlayerChannelSpline::mCurrKeyValue`: what the value method points at.
+    const SPLINE_VALUE: u32 = 0x1c;
 
     macro_rules! store_v0 {
         ($name:ident, $f:expr) => {
@@ -843,12 +802,18 @@ mod tests {
     }
 
     /// The virtual calls (a vtable slot at `FAKE`) answer a pointer into the float block, the
-    /// next word each time.
+    /// next word each time, or `VANS` when it is set.
     fn map(c: &mut Cpu, r: &[u64; 7]) -> Map {
         if r[0] as u32 == fakes::FAKE {
             let n = c.bus.read32(VCOUNT);
             c.bus.write32(VCOUNT, n + 1);
-            Map::AsWith(*r, (FLOATS + 4 * (n & 15)) as u64)
+            let fixed = c.bus.read32(VANS);
+            let v = if fixed != 0 {
+                fixed
+            } else {
+                FLOATS + 4 * (n & 15)
+            };
+            Map::AsWith(*r, v as u64)
         } else {
             Map::Keep
         }
@@ -943,6 +908,7 @@ mod tests {
                 c.bus.write32(GATE, MAGIC);
                 c.bus.write32(COUNTER, 0);
                 c.bus.write32(VCOUNT, 0);
+                c.bus.write32(VANS, 0);
                 c.bus.write32(OUT0, 0);
                 c.bus.write32(OUT1, 0);
                 for i in 0..FAKED.len() as u32 {
@@ -1000,7 +966,18 @@ mod tests {
     }
 
     fn slot_addr(index: u32) -> u32 {
-        slot_at(ENGINE, index)
+        bank_slot_at(ENGINE, index)
+    }
+
+    /// Half the time, the engine and its ten bank slots adopted (their typed words stale in the
+    /// block): after the fixture's last raw write.
+    fn stale_engine(c: &mut Cpu, r: &mut Rng) {
+        if r.next_u32() % 2 == 0 {
+            adopt_stale::<ScriptEngine>(c, ENGINE);
+            for i in 0..BANK_SLOT_COUNT {
+                adopt_stale::<ScriptBankInfo>(c, slot_addr(i));
+            }
+        }
     }
 
     /// A random block of `words` words.
@@ -1011,11 +988,13 @@ mod tests {
         }
     }
 
-    /// A channel whose track (the same object for every index) has a vtable with the two method
-    /// slots at `FAKE` (the delta 0, 8, 0x10 or -8); the float block and the output buffer
-    /// random.
+    /// A channel whose track (the same object for every index, a spline channel with random
+    /// words) has a vtable with the two method slots at `FAKE` (the delta 0, 8, 0x10 or -8); the
+    /// float block and the output buffer random. Half the time the virtual calls answer the
+    /// track's own current key value, with the track adopted stale (read through a window).
     fn track_fixture(c: &mut Cpu, r: &mut Rng) {
         engine(c, r);
+        random_block(c, r, TRACK, ScriptChannelSpline::SIZE / 4);
         put32(c, TRACK + TRACK_VTABLE, VT);
         for slot in [SLOT_VALUE, SLOT_END] {
             let delta = pick(r, &[0, 8, 0x10, 0xfff8]);
@@ -1025,6 +1004,10 @@ mod tests {
         ans(c, CHANNEL_GET_TRACK, TRACK);
         random_block(c, r, FLOATS, 32);
         random_block(c, r, OUT, 16);
+        if r.next_u32() % 2 == 0 {
+            put32(c, VANS, TRACK + SPLINE_VALUE);
+            adopt_stale::<ScriptChannelSpline>(c, TRACK);
+        }
     }
 
     // --- Tests. ---------------------------------------------------------------------------------
@@ -1049,6 +1032,7 @@ mod tests {
                 ans(c, ASYNC_FILE_LOAD_INTO, file_into);
                 let file = pick(r, &[0, HASHV]);
                 ans(c, ASYNC_FILE_LOAD, file);
+                stale_engine(c, r);
                 args8(c, r, &[ENGINE, bank, name, size, offset, into, a6]);
             },
         );
@@ -1075,6 +1059,7 @@ mod tests {
                 put32(c, s + SLOT_FILE, file);
                 let instance = pick(r, &[0, HASHV]);
                 ans(c, DETACH_DATA, instance);
+                stale_engine(c, r);
                 args8(c, r, &[ENGINE, index]);
             },
         );
@@ -1093,6 +1078,7 @@ mod tests {
                 let index = pick(r, &[0, 1, 2, 3, 9]);
                 let file = pick(r, &[0, 0x2222_0000]);
                 put32(c, slot_addr(index) + SLOT_FILE, file);
+                stale_engine(c, r);
                 args8(c, r, &[ENGINE, index]);
             },
         );
@@ -1107,7 +1093,7 @@ mod tests {
         run(o, t, 0x0027_b528, &|c, r| {
             engine(c, r);
             let first = pick(r, &[2, 3, 5, 9, 10]);
-            for i in 0..BANK_SLOTS {
+            for i in 0..BANK_SLOT_COUNT {
                 let s = slot_addr(i);
                 let (data, file) = if i < FIRST_SOUND_SLOT {
                     (pick(r, &[0, 1]), pick(r, &[0, 1]))
@@ -1126,6 +1112,7 @@ mod tests {
                 put32(c, s + SLOT_DATA, data);
                 put32(c, s + SLOT_FILE, file);
             }
+            stale_engine(c, r);
             args8(c, r, &[ENGINE]);
         });
     }
@@ -1138,7 +1125,7 @@ mod tests {
         store_v0!(t, a_find_bank_slot_by_id);
         run(o, t, 0x0027_b578, &|c, r| {
             engine(c, r);
-            for i in 0..BANK_SLOTS {
+            for i in 0..BANK_SLOT_COUNT {
                 let s = slot_addr(i);
                 let data = pick(r, &[0, 1]);
                 put32(c, s + SLOT_DATA, data);
@@ -1149,6 +1136,7 @@ mod tests {
             }
             let key = pick(r, &[1, 2, 3, 7]);
             let start = pick(r, &[0, 2, 5, 9, 10, 12]);
+            stale_engine(c, r);
             args8(c, r, &[ENGINE, key, start]);
         });
     }
@@ -1164,13 +1152,14 @@ mod tests {
             0x0027_b5d8,
             &|c, r| {
                 engine(c, r);
-                for i in 0..BANK_SLOTS {
+                for i in 0..BANK_SLOT_COUNT {
                     let f = pick(r, &[0, 0x7000_0001, 0x7000_0002, 0x7000_0003]);
                     put32(c, slot_addr(i) + SLOT_FILE, f);
                 }
                 let bank = 0x7000_0001 + pick(r, &[0, 1, 2, 0xfe]);
                 let size = pick(r, &[0, 0x40]);
                 result_words(c, DATA + 0x3400, size);
+                stale_engine(c, r);
                 args8(c, r, &[ENGINE, bank]);
             },
         );
@@ -1197,6 +1186,7 @@ mod tests {
                 let size = pick(r, &[0, 8]);
                 result_words(c, FILTER, size);
                 let file = r.next_u32();
+                stale_engine(c, r);
                 args8(c, r, &[ENGINE, file]);
             },
         );
@@ -1211,6 +1201,7 @@ mod tests {
             engine(c, r);
             put32(c, ENGINE + E_FREE_NODES, NODE_A);
             random_block(c, r, NODE_A, 8);
+            stale_engine(c, r);
             args8(c, r, &[ENGINE]);
         });
     }
@@ -1223,6 +1214,7 @@ mod tests {
         run(o, t, 0x0027_bd90, &|c, r| {
             engine(c, r);
             random_block(c, r, NODE_B, 8);
+            stale_engine(c, r);
             args8(c, r, &[ENGINE, NODE_B]);
         });
     }
@@ -1237,6 +1229,7 @@ mod tests {
             let slot = pick(r, &[0, 1, 5, 9]);
             let file = pick(r, &[0, 1, 0x8000_0000]);
             put32(c, slot_addr(slot) + SLOT_FILE, file);
+            stale_engine(c, r);
             args8(c, r, &[ENGINE, slot]);
         });
     }
@@ -1255,6 +1248,7 @@ mod tests {
                 put32(c, ENGINE + E_ACTIVE, active);
                 let instance = pick(r, &[0, HASHV]);
                 ans(c, AUDIO_GET_INSTANCE, instance);
+                stale_engine(c, r);
                 args8(c, r, &[ENGINE]);
             },
         );

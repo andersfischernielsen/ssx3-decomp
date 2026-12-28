@@ -5,13 +5,15 @@
 //! `ScriptObj`-derived objects, the character bit roles of the script subjects, the finish-line
 //! NIS list, and the trivial listener and database slots.
 //!
-//! State stays in guest RAM where register-level code still reads it, through named offsets: the
-//! view (`+0x8` in-use count, `+0xd0` two camera slots, `+0xd8` the transition object, `+0xdc` two
-//! attached-camera indices, `+0xe8` in transition, `+0xec` cut on beat, `+0xf0` beat occurred,
-//! `+0xf4` the last beat time left), the active camera node the view's frame lists (`+0x4` track,
-//! `+0x8` script start frame, `+0x10` overlap in frames, `+0x14` the custom data whose first byte
-//! is the transition kind), and the rider set (`+0x28` players, `+0x40`/`+0x48`/`+0x5c` the
-//! groups, counts at `+0x78`..`+0x84`).
+//! The view is a typed `ScriptObjCamMgr` (`ssx3_game_base::script_engine`, issue #407: the camera
+//! slots, the transition object, the attached-camera indices, the transition and beat state); its
+//! cScriptObject header (`+0x4` id, `+0x8` in-use count, the vtables) stays guest. A camera's
+//! entity is `ScriptObjCamera::camera_entity`; its object id is in the guest header. The
+//! destructors of the view and of a camera write their typed object back and drop it. Other state
+//! stays in guest RAM, through named offsets: the active camera node the view's frame lists
+//! (`+0x4` track, `+0x8` script start frame, `+0x10` overlap in frames, `+0x14` the custom data
+//! whose first byte is the transition kind), and the rider set (`+0x28` players,
+//! `+0x40`/`+0x48`/`+0x5c` the groups, counts at `+0x78`..`+0x84`).
 //!
 //! Calls into code that is still register-level are `gcall`s by address, so the call logs match
 //! the old bodies' (the arguments the old bodies hand on untouched are passed on: the base
@@ -35,6 +37,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::read_audio;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::script_engine::{read_cam_mgr, read_script_obj_camera, with_cam_mgr};
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -162,19 +165,10 @@ const SUBJECT_COMPUTER0: u32 = 5;
 const SUBJECT_ACTOR0: u32 = 10;
 const SUBJECT_RIDER0: u32 = 15;
 
-/// The view (`cScriptObjCameraManager`): the in-use count, the two camera slots, the transition
-/// object, the two attached-camera indices, and the flags.
+/// The view's guest header (`cScriptObject`): the in-use count.
 const V_IN_USE: u32 = 0x8;
-const V_CAMERAS: u32 = 0xd0;
-const V_TRANSITION: u32 = 0xd8;
-const V_ATTACHED: u32 = 0xdc;
-const V_IN_TRANSITION: u32 = 0xe8;
-const V_CUT_ON_BEAT: u32 = 0xec;
-const V_BEAT: u32 = 0xf0;
-const V_LAST_BEAT: u32 = 0xf4;
-/// A camera object: the object id (`+0x4`) and its bound entity (`+0x14`).
+/// A camera object's guest header: the object id.
 const CAM_OBJ_ID: u32 = 0x4;
-const CAM_ENTITY: u32 = 0x14;
 /// The transition object's in-use count.
 const TR_IN_USE: u32 = 0x8;
 /// The audio system: the song-playing word and the music timer (the beat clock).
@@ -220,27 +214,29 @@ const INIT_PRIORITY: u32 = 0xffff;
 /// reset and the slot emptied. Gives 1 when a camera was removed, else 0.
 pub fn script_view_obj_remove_cam(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
     let id = rd32(c, key.wrapping_add(CAM_OBJ_ID));
-    for i in 0..2u32 {
-        let slot = this.wrapping_add(V_CAMERAS + 4 * i);
-        let cam = rd32(c, slot);
+    // Nothing before the removal writes the view: one read of the slots.
+    let cameras = read_cam_mgr(c, this, |m| m.camera_objects);
+    for (i, cam) in (0u32..).zip(cameras) {
         if cam == 0 || rd32(c, cam.wrapping_add(CAM_OBJ_ID)) != id {
             continue;
         }
         let in_use = rd32(c, this.wrapping_add(V_IN_USE)) as i32;
-        if in_use > 0 && rd32(c, cam.wrapping_add(CAM_ENTITY)) != 0 {
+        if in_use > 0 && read_script_obj_camera(c, cam, |m| m.camera_entity) != 0 {
             gcall(c, CAM_SET_ENTITY, [cam, 0])?;
-            for j in 0..2u32 {
-                let attached = this.wrapping_add(V_ATTACHED + 4 * j);
-                if rd32(c, attached) == i {
-                    wr32(c, attached, u32::MAX);
-                    break;
+            with_cam_mgr(c, this, |m| {
+                if let Some(a) = m
+                    .attached_camera_object
+                    .iter_mut()
+                    .find(|a| **a as u32 == i)
+                {
+                    *a = -1;
                 }
-            }
+            });
         }
         // The slot is read again, as the old body did.
-        let cam = rd32(c, slot);
+        let cam = read_cam_mgr(c, this, |m| m.camera_objects[i as usize]);
         gcall(c, CAM_SET_MANAGER, [cam, 0])?;
-        wr32(c, slot, 0);
+        with_cam_mgr(c, this, |m| m.camera_objects[i as usize] = 0);
         return Ok(1);
     }
     Ok(0)
@@ -281,13 +277,19 @@ fn node_cameras(c: &mut Cpu, this: u32, node: u32) -> R<(u32, u32)> {
     Ok((cam, other))
 }
 
-/// Advance the view's transition object by `dt` (`dt` travels in `f12`).
+/// Advance the view's transition object by `dt` (`dt` travels in `f12`); the object's in-use
+/// count (its guest header).
 fn advance_transition(c: &mut Cpu, this: u32, dt: FpuF32) -> R<u32> {
-    let transition = rd32(c, this.wrapping_add(V_TRANSITION));
+    let transition = read_cam_mgr(c, this, |m| m.transition_object);
     c.f[12] = dt.0;
     gcall(c, TRANSITION_ADVANCE_TIMER, [transition])?;
-    let transition = rd32(c, this.wrapping_add(V_TRANSITION));
+    let transition = read_cam_mgr(c, this, |m| m.transition_object);
     Ok(rd32(c, transition.wrapping_add(TR_IN_USE)))
+}
+
+/// The view's transition is over.
+fn end_transition(c: &mut Cpu, this: u32) {
+    with_cam_mgr(c, this, |m| m.in_transition = 0);
 }
 
 /// `void ScriptViewObj_Tick(view, obj, type, currFrame, dt)` (0x2816a0, the C++
@@ -305,29 +307,40 @@ pub fn script_view_obj_tick(c: &mut Cpu, this: u32, obj: u32, cur: FpuF32, dt: F
         gcall(c, VIEW_READ_FIELDS, [obj, frame])?;
         let params = gcall(c, VIEW_GET_PARAMS, [obj])?;
         if c.lb(params) != 0 {
-            wr32(c, this.wrapping_add(V_BEAT), 0);
+            with_cam_mgr(c, this, |m| m.beat_occurred = 0);
             let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
             if read_audio(c, audio, |a| a.music_song_playing) != 0 {
                 gcall(c, TIME_TO_NEXT_BEAT, [audio.wrapping_add(AUDIO_TIMER)])?;
                 let now = FpuF32(c.f[0]);
-                let last = FpuF32(rd32(c, this.wrapping_add(V_LAST_BEAT)));
-                if last.lt(now) {
-                    wr32(c, this.wrapping_add(V_BEAT), 1);
-                    if rd32(c, this.wrapping_add(V_CUT_ON_BEAT)) != 0 {
-                        c.f[12] = cur.0;
-                        gcall(c, CUT_TO_SHOT, [this, frame])?;
-                        wr32(c, this.wrapping_add(V_CUT_ON_BEAT), 0);
-                    }
+                let (last, cut) = read_cam_mgr(c, this, |m| {
+                    (FpuF32(m.last_beat_time_left.to_bits()), m.cut_on_beat)
+                });
+                let beat = last.lt(now);
+                if beat && cut != 0 {
+                    // The cut sees the beat; the cut flag and the clock are written after it.
+                    with_cam_mgr(c, this, |m| m.beat_occurred = 1);
+                    c.f[12] = cur.0;
+                    gcall(c, CUT_TO_SHOT, [this, frame])?;
+                    with_cam_mgr(c, this, |m| {
+                        m.cut_on_beat = 0;
+                        m.last_beat_time_left = f32::from_bits(now.0);
+                    });
+                } else {
+                    with_cam_mgr(c, this, |m| {
+                        if beat {
+                            m.beat_occurred = 1;
+                        }
+                        m.last_beat_time_left = f32::from_bits(now.0);
+                    });
                 }
-                wr32(c, this.wrapping_add(V_LAST_BEAT), now.0);
             } else {
-                wr32(c, this.wrapping_add(V_BEAT), 1);
+                with_cam_mgr(c, this, |m| m.beat_occurred = 1);
             }
         }
         if rd32(c, frame.wrapping_add(FRAME_COUNT)) == 0 {
             return Ok(());
         }
-        if rd32(c, this.wrapping_add(V_IN_TRANSITION)) == 0 {
+        if read_cam_mgr(c, this, |m| m.in_transition) == 0 {
             return Ok(());
         }
         let node = rd32(c, frame.wrapping_add(FRAME_NODE));
@@ -341,7 +354,7 @@ pub fn script_view_obj_tick(c: &mut Cpu, this: u32, obj: u32, cur: FpuF32, dt: F
             T_CROSS_FADE => {
                 let in_use = advance_transition(c, this, dt)? as i32;
                 if in_use <= 0 {
-                    wr32(c, this.wrapping_add(V_IN_TRANSITION), 0);
+                    end_transition(c, this);
                 }
                 Ok(())
             }
@@ -357,16 +370,16 @@ pub fn script_view_obj_tick(c: &mut Cpu, this: u32, obj: u32, cur: FpuF32, dt: F
 fn tick_camera_blend(c: &mut Cpu, this: u32, node: u32, cur: FpuF32) -> R<()> {
     let end = transition_end(c, node);
     if end.lt(cur) {
-        wr32(c, this.wrapping_add(V_IN_TRANSITION), 0);
+        end_transition(c, this);
     }
     let (cam, other) = node_cameras(c, this, node)?;
     if other == 0 {
-        wr32(c, this.wrapping_add(V_IN_TRANSITION), 0);
+        end_transition(c, this);
         return Ok(());
     }
     let end = transition_end(c, node);
     let weight = if end.lt(cur) {
-        wr32(c, this.wrapping_add(V_IN_TRANSITION), 0);
+        end_transition(c, this);
         FpuF32::ONE
     } else {
         let start = rd32(c, node.wrapping_add(N_START_FRAME));
@@ -385,9 +398,9 @@ fn tick_fade(c: &mut Cpu, this: u32, node: u32, cur: FpuF32, dt: FpuF32) -> R<()
     let (cam, other) = node_cameras(c, this, node)?;
     let in_use = advance_transition(c, this, dt)? as i32;
     if in_use <= 0 {
-        wr32(c, this.wrapping_add(V_IN_TRANSITION), 0);
+        end_transition(c, this);
     }
-    if rd32(c, this.wrapping_add(V_IN_TRANSITION)) != 0 && other != 0 {
+    if read_cam_mgr(c, this, |m| m.in_transition) != 0 && other != 0 {
         let end = transition_end(c, node);
         if cur.lt(end) {
             set_weight(c, other, FpuF32::ONE)?;
@@ -499,11 +512,13 @@ pub fn script_engine_global_ctors(c: &mut Cpu) -> R<()> {
 
 // --- Destructors. ------------------------------------------------------------------------------
 
-/// `ScriptViewObj_dtor(this, flags)` (0x2848a0): the view's two vtables, then the base
-/// `ScriptObj` destructor (which gets `flags` as it stands and deletes the object).
+/// `ScriptViewObj_dtor(this, flags)` (0x2848a0): the view's two vtables (guest), the typed view
+/// written back and dropped, then the base `ScriptObj` destructor (which gets `flags` as it
+/// stands and deletes the object).
 pub fn script_view_obj_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(0x10), 0x0048_2360);
     wr32(c, this.wrapping_add(0xc), 0x0048_2398);
+    c.release_object(this);
     gcall(c, SCRIPT_OBJ_DTOR, [this, flags])?;
     Ok(())
 }
@@ -542,9 +557,11 @@ pub fn rider_script_obj_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     script_obj_derived_dtor(c, this, flags, 0x0048_2018, 0x0048_1fd8)
 }
 
-/// `ScriptObjCam_dtor(this, flags)` (0x284a28): forwards to the base `ScriptObj` destructor with
-/// the registers as they came.
+/// `ScriptObjCam_dtor(this, flags)` (0x284a28): the typed camera written back and dropped (the
+/// base destructor may free its block), then the base `ScriptObj` destructor with the registers
+/// as they came.
 pub fn script_obj_cam_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
+    c.release_object(this);
     gcall(c, SCRIPT_OBJ_DTOR, [this, flags])?;
     Ok(())
 }
@@ -869,8 +886,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
-    use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::script_engine::{ScriptObjCamMgr, ScriptObjCamera};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -887,13 +905,25 @@ mod tests {
     const ANS_BEAT: u32 = DATA + 0x5a18;
     const TRACE: u32 = DATA + 0x5a40;
 
-    /// The view (0x100 bytes), the key camera object, two camera objects, the active camera node,
-    /// its custom data, the transition object, the view parameters, the source of the frame the
-    /// field reader fills, the player object, the audio system (its song word at `+0x530`).
+    /// The view's fields the fixtures write raw (`ScriptObjCamMgr`: the camera slots, the
+    /// transition object, the attached indices, in transition, cut on beat, the last beat time
+    /// left) and a camera's entity (`ScriptObjCamera::camera_entity`).
+    const V_CAMERAS: u32 = 0xd0;
+    const V_TRANSITION: u32 = 0xd8;
+    const V_ATTACHED: u32 = 0xdc;
+    const V_IN_TRANSITION: u32 = 0xe8;
+    const V_CUT_ON_BEAT: u32 = 0xec;
+    const V_LAST_BEAT: u32 = 0xf4;
+    const CAM_ENTITY: u32 = 0x14;
+
+    /// The view (0x120 bytes), the key camera object, two camera objects (0x80 bytes each, clear
+    /// of each other: they may be live), the active camera node, its custom data, the transition
+    /// object, the view parameters, the source of the frame the field reader fills, the player
+    /// object, the audio system (its song word at `+0x530`).
     const VIEW: u32 = DATA + 0xf000;
-    const KEY: u32 = DATA + 0xf100;
-    const CAM_A: u32 = DATA + 0xf120;
-    const CAM_B: u32 = DATA + 0xf140;
+    const KEY: u32 = DATA + 0xe000;
+    const CAM_A: u32 = DATA + 0xe080;
+    const CAM_B: u32 = DATA + 0xe100;
     const NODE: u32 = DATA + 0xf200;
     const CUSTOM: u32 = DATA + 0xf240;
     const TRANS: u32 = DATA + 0xf260;
@@ -1151,6 +1181,10 @@ mod tests {
             let in_use = pick(r, &[0, 1, 5, 0xffff_ffff, 0x8000_0000]);
             put32(c, VIEW + V_IN_USE, in_use);
             args(c, &[VIEW, KEY]);
+            // Half the seeds each: the view and the cameras are live typed objects.
+            maybe_stale::<ScriptObjCamMgr>(c, r, VIEW);
+            maybe_stale::<ScriptObjCamera>(c, r, CAM_A);
+            maybe_stale::<ScriptObjCamera>(c, r, CAM_B);
         });
     }
 
@@ -1204,7 +1238,10 @@ mod tests {
             ssx3_ee::s07::f_002848a0__generated,
             a_view_dtor,
             0x0028_48a0,
-            &|c, r, _| dtor_fixture(c, r),
+            &|c, r, _| {
+                dtor_fixture(c, r);
+                maybe_stale::<ScriptObjCamMgr>(c, r, OBJ);
+            },
         );
     }
 
@@ -1234,7 +1271,10 @@ mod tests {
             ssx3_ee::s07::f_00284a28__generated,
             a_cam_dtor,
             0x0028_4a28,
-            &|c, r, _| dtor_fixture(c, r),
+            &|c, r, _| {
+                dtor_fixture(c, r);
+                maybe_stale::<ScriptObjCamera>(c, r, OBJ);
+            },
         );
     }
 
@@ -1393,6 +1433,7 @@ mod tests {
                 args(c, &[VIEW, OBJ]);
                 c.f[12] = pick(r, &FLOATS);
                 c.f[13] = pick(r, &FLOATS);
+                maybe_stale::<ScriptObjCamMgr>(c, r, VIEW);
             },
         );
     }
