@@ -47,6 +47,24 @@ into the old frame for a callee to read (a stack argument, a pre-filled buffer) 
 where the typed side lends it, or the typed side writes it itself. A test that drives a function
 which reads `sp` itself (a slot adapter reading its ninth argument at `sp + 0`) keeps that read.
 
+## Lessons from the first waves
+
+- **The inventory is incomplete.** `tools/guest_stack.py` misses functions that read `sp`
+  without moving it and helpers that move it through `abi::set_word(c, SP, ..)`. Before you
+  delete a helper, grep your files for every user and convert them all, listed or not.
+- **Harnesses that compare raw words.** Some crate-local harnesses or fixtures log `sp`, `v0` or
+  argument registers raw into compared RAM. Make them record a value inside the stack window as
+  one token (`difftest::vectors::value_or_stack(v, &STACK)` with the fixture's stack window, as
+  `fakes::boundary` does) and not compare `sp` after an unwind (`lend` puts it back, the old body
+  left its frame open). Do this only in files you own; name any other in your report.
+- **Loops that resume at a head.** A body that left a frame open so it could be resumed at a loop
+  head after an unwinding event becomes a plain Rust loop; the adapter accepts only the entry
+  `pc` and sends any other to `jump_out` or halts with a message.
+- **Stack copies of vtables** (gcc's ctor/dtor building an object on the stack whose address
+  stays in an object's vtable word) keep the old frame size and offsets inside one `lend`.
+- **Imports.** Move imports only the tests use (`sx`, `SP`) into the test module: an unused
+  import fails the build.
+
 ## Report
 
 Per file: the functions converted and which rule each got (1, 2 or 3), the helper copies
