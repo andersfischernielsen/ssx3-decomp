@@ -98,8 +98,8 @@ pub struct Sched {
     pub misses: std::collections::BTreeMap<u32, u64>,
     pub gs_crt: (u32, u32, u32),
     pub trace_calls: bool,
-    /// The time at the last early event check, and the work charged since time last moved
-    /// ([`drop_charges`]).
+    /// The time at the last early event check, and what the checks since have counted while it
+    /// stood still ([`drop_charges`]).
     pub stalled_at: Time,
     pub stalled: Time,
     /// Nesting of `service_events` calls on the frame driver's own stack (token 0).
@@ -111,21 +111,23 @@ pub struct Sched {
     pub driving: u32,
 }
 
-/// Work charged while time stands still before the machine halts: ten seconds of EE time. The
-/// longest stretch seen in the game is a loading step of 0.003 s.
+/// How long register-level code may run while time stands still before the machine halts: ten
+/// seconds of EE time. The longest stretch seen in the game is a loading step of 0.003 s.
 const STALL: Time = Time::from_secs(10);
 
 /// An event check before anything is due: only charges brought `cycles` this far, and they are not
 /// time. Drop them. A loop that keeps coming back waits for time to pass without letting it:
-/// halt, and panic if the loop goes on regardless (a structured loop ignores the unwind).
+/// halt, and panic if the loop goes on regardless (a structured loop ignores the unwind). What it
+/// charged is not read: each check counts as the time to the next event, the least the loop must
+/// have run to come back to it.
 fn drop_charges(c: &mut Cpu) -> bool {
-    let charged = Time::from_cycles(c.cycles).saturating_sub(c.now());
     let now = c.settle();
+    let ran = c.until_event().max(Time::CYCLE);
     let sched = &mut m!(c).sched;
     if sched.stalled_at != now {
         (sched.stalled_at, sched.stalled) = (now, Time::ZERO);
     }
-    sched.stalled += charged.max(Time::CYCLE);
+    sched.stalled += ran;
     if sched.stalled <= STALL {
         return false;
     }
@@ -480,36 +482,53 @@ mod tests {
 
     const SECOND: u64 = ssx3_ee_rt::time::HZ;
 
-    /// Charge until the machine halts; what it had charged by then.
-    fn spin(c: &mut Cpu) -> u64 {
+    /// Charge `charge` a check until the machine halts; how many checks that took.
+    fn spin(c: &mut Cpu, charge: u64) -> u64 {
         for n in 1.. {
-            if loop_check(c, SECOND) {
-                return n * SECOND;
+            if loop_check(c, charge) {
+                return n;
             }
         }
         unreachable!()
     }
 
+    /// Each early check counts as the time to the next event: ten seconds of them halt.
     #[test]
     fn a_loop_that_waits_on_charges_halts_with_its_address() {
         let mut c = machine(Some(0));
         for _ in 0..3 {
-            for _ in 0..10 {
+            // Up to the bound: no halt.
+            for _ in 0..STALL / c.until_event() {
                 assert!(!loop_check(&mut c, SECOND));
             }
             // Time passes: the count starts again.
             c.pass(Time::CYCLE);
         }
-        assert_eq!(spin(&mut c), STALL.cycles() + SECOND);
+        let ran = c.until_event();
+        assert_eq!(spin(&mut c, SECOND), STALL / ran + 1);
         let halted = m!(&mut c).kernel.halted.clone().unwrap();
         assert!(halted.ends_with("at 0x00100040"), "{halted}");
+    }
+
+    /// What the loop charges does not count: a check is worth the time to the next event (the
+    /// frame driver's repoll after the first service), however much was charged to reach it.
+    #[test]
+    fn the_stall_count_does_not_read_charges() {
+        fn checks(charge: fn(&Cpu) -> u64) -> u64 {
+            let mut c = machine(Some(0));
+            let charge = charge(&c);
+            spin(&mut c, charge)
+        }
+        let least = checks(|c| c.until_event().cycles());
+        assert_eq!(least, checks(|_| SECOND));
+        assert_eq!(least, STALL / JOB_REPOLL + 1);
     }
 
     #[test]
     #[should_panic(expected = "a loop waits for time that never passes")]
     fn a_loop_that_ignores_the_halt_panics() {
         let mut c = machine(Some(0));
-        spin(&mut c);
-        spin(&mut c);
+        spin(&mut c, SECOND);
+        spin(&mut c, SECOND);
     }
 }
