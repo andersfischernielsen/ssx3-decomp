@@ -779,3 +779,9 @@ kernel services the function no longer uses, and anything uncertain.
   overlap it (check each struct's full size against the neighbouring constants), and every fake
   that reads an adoptable word reads it through the typed helper (`vbase`, `read_*`) or
   `peek_span`, never `c.bus.read32`/`c.lw`.
+- A window (`peek_span`, `lend_span`, `peek_at`) opens structs, never typed arrays: they own no
+  guest bytes. Before a guest copy (`EA_MemCopy`, `memcpy`) reads a typed array's block, write the
+  array back with `c.sync_object(block)`; else the copy takes the stale guest bytes (the input map
+  copied its map file's text in place of its compiled code, and no input worked). A fixture for
+  such a copy writes the array's words through the typed setter after adopting it, and its copy
+  fake copies the guest bytes (a no-op fake hides the stale copy).
