@@ -12,16 +12,16 @@
 //! logs match the old bodies'.
 //!
 //! `MusicPlayer_dtor`'s not-in-charge path copies the two vtables from `.rodata`
-//! (`0x483928`/`0x483948`) onto its private `0xc0`-byte frame, patches their this-adjust
-//! halfwords and points the bases at the stack copies. That is the accepted stack-vtable bridge
-//! from Rule 4.
+//! (`0x483928`/`0x483948`) onto a lent block of its old `0xc0`-byte frame, patches their
+//! this-adjust halfwords and points the bases at the stack copies. That is the accepted
+//! stack-vtable bridge from Rule 4.
 //!
 //! Floats use `FpuF32` wherever the generated twin's FPU results are stored to RAM or converted
 //! (`SongInstance_GetPhraseMs`'s two `mul.s`, `SongInstance_GetBeatIndex`'s `div.s`/`cvt.w.s`,
 //! `MusicPlayer_FadeSongVolume`'s `div.s`, and `MusicPlayer_ScheduleLoop`'s `cvt.w.s`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and register saves (apart from
-//! the dtor's stack-vtable frame), caller-saved register leftovers
+//! the dtor's lent stack-vtable frame), caller-saved register leftovers
 //! for ignored argument lanes, void `v0` leftovers, and FPU scratch (`f1`/`f2`/`f20`/`f21`, the
 //! `f0` residue). Kernel services: none.
 
@@ -40,6 +40,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, BANK_MONITOR, MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::sndstrm::{StreamStatus, get_status_value};
 
@@ -205,19 +206,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 #[inline]
 fn gp(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
-}
-
-/// Open a guest scratch frame of `size` bytes below `sp` and restore `sp` when `f` returns
-/// `Ok` (the old bodies restore `sp` only on a normal return).
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call a guest function with all eight register arguments (`a0`..`a3`, `t0`..`t3`) whole; the
@@ -401,7 +389,9 @@ pub fn music_player_stop_stream(c: &mut Cpu) -> R<()> {
 /// destroy the song configurations through their vtables, free the MPF file and the song
 /// instance, clear `gMusicSys`, then destroy the virtual bases and/or delete `self` by `flags`.
 pub fn music_player_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_frame(c, 0xc0, |c, frame| -> R<()> {
+    // The old 0xc0-byte frame is lent whole: the two vtable copies in it stay in the bases'
+    // vptrs.
+    lend(c, 0xc0, |c, frame| -> R<()> {
         // Part A: the fixed vtable pointers.
         wr32(c, this.wrapping_add(MUSIC_LOOP_OBJ), VTABLE_MUSICSYS);
         let stream = vbase(c, this);
@@ -546,21 +536,19 @@ pub fn song_instance_pick_random_phrase_offset(c: &mut Cpu, this: u32) -> R<u32>
 /// `int SongInstance_GetPathStatusField(void)` (0x2b2550): the node that the song's track plays,
 /// -1 when it has ended.
 pub fn song_instance_get_path_status_field(c: &mut Cpu) -> R<i32> {
-    guest_call::with_stack(c, 0x40, |c| {
-        let status = path_track_status(c, 0x1100_0001)?;
-        // The game returns a stale stack word while PATH is off or busy. That is not the end of
-        // the song: 0 makes the only caller, `SSXAudioSystem_SongEndCallback`, ask again.
-        Ok(status.map_or(0, |status| status.node))
-    })
+    let status = path_track_status(c, 0x1100_0001)?;
+    // The game returns a stale stack word while PATH is off or busy. That is not the end of
+    // the song: 0 makes the only caller, `SSXAudioSystem_SongEndCallback`, ask again.
+    Ok(status.map_or(0, |status| status.node))
 }
 
 /// `int SongInstance_GetStreamStatus(SongInstance* self, void* out)` (0x2b2578): -1 when the
 /// song has no stream handle; else `SNDSTRM_GetStatus(handle, out)`.
 pub fn song_instance_get_stream_status(c: &mut Cpu, this: u64, out: u32) -> R<u32> {
-    guest_call::with_stack(c, 0x30, |c| match song_stream_handle(c, this)? {
+    match song_stream_handle(c, this)? {
         None => Ok(u32::MAX),
         Some(handle) => gcall_full(c, SNDSTRM_GET_STATUS, &[handle, sx(out), 0, 0, 0, 0, 0, 0]),
-    })
+    }
 }
 
 /// [`song_instance_get_stream_status`] for typed callers: `None` when the song has no stream.
@@ -583,14 +571,12 @@ fn song_stream_handle(c: &mut Cpu, this: u64) -> R<Option<u64>> {
 /// `float SongInstance_GetTimeRemaining(SongInstance* self)` (0x2b2640): how long the song's
 /// request still plays, or the length of a phrase if it does not play.
 pub fn song_instance_get_time_remaining(c: &mut Cpu, this: u64) -> R<FpuF32> {
-    guest_call::with_stack(c, 0x30, |c| {
-        let request = song_request_status(c, this)?;
-        if request.state == REQUEST_PLAYING {
-            return Ok(FpuF32::from_i32(request.remaining_ms as i32));
-        }
-        guest_call::call_words(c, SONG_INSTANCE_GET_PHRASE_MS, &[this])?;
-        Ok(FpuF32(c.f[0]))
-    })
+    let request = song_request_status(c, this)?;
+    if request.state == REQUEST_PLAYING {
+        return Ok(FpuF32::from_i32(request.remaining_ms as i32));
+    }
+    guest_call::call_words(c, SONG_INSTANCE_GET_PHRASE_MS, &[this])?;
+    Ok(FpuF32(c.f[0]))
 }
 
 /// `float SongInstance_GetPhraseMs(SongInstance* self)` (0x2b26b8): the beat length times the

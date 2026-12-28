@@ -40,6 +40,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -179,7 +180,7 @@ pub(crate) struct BeatPos {
 /// `int PATH_TrackGetBeatPos(PATHTrack* track, BeatPos* out)` (0x3d32b8): the beat `track` is in;
 /// the rest goes to `out` unless that is null.
 pub fn path_track_get_beat_pos(c: &mut Cpu, track: u32, out: u32) -> R<i32> {
-    let pos = guest_call::with_stack(c, 0x70, |c| beat_pos(c, track))?;
+    let pos = beat_pos(c, track)?;
     if out != 0 {
         let old = rd32(c, out);
         let grid = u32::from(pos.beats) | u32::from(pos.beat_unit) << 4;
@@ -280,8 +281,9 @@ const NODE_LEAD_MS: u32 = 10;
 /// there, after the master track has finished its node if there is a master. Returns the event it
 /// adds to the maps, or 0 if there is no such node or track.
 pub fn path_post_node_events(c: &mut Cpu, node: u64) -> R<u64> {
-    guest_call::with_stack(c, 0xa0, |c| {
-        let event = c.g[SP][0] as u32;
+    // The event and the queue header: `PATH_QueueAppend` and `PATHI_copyevent` get their
+    // addresses.
+    lend(c, 2 * EVENT_SIZE, |c, event| {
         let queue = event.wrapping_add(EVENT_SIZE);
         let map = rd32(c, PATH_CURRENT_MAP);
         let index_table = rd32(c, map.wrapping_add(MAP_INDEX_TABLE));
@@ -623,8 +625,7 @@ pub fn path_track_start_fade3(c: &mut Cpu, this: u32, target: u32, ramp: u32) ->
 /// the time to the track's next beat, and the beat's length to `out` unless that is null. A track
 /// that is in no beat (a negative [`beat_pos`]) has length 0 and -1 to go.
 pub fn path_track_get_beat(c: &mut Cpu, track: u32, out: u32) -> R<u32> {
-    // The old body's frame (0x40), so an unwinding callee leaves `sp` where the old body did.
-    let pos = guest_call::with_stack(c, 0x40, |c| beat_pos(c, track))?;
+    let pos = beat_pos(c, track)?;
     let (beat_ms, to_beat_ms) = if pos.beat < 0 {
         (0, u32::MAX)
     } else {
@@ -642,28 +643,25 @@ pub fn path_track_get_beat(c: &mut Cpu, track: u32, out: u32) -> R<u32> {
 /// id `(0x10000000 << k | 0x1000000 << group) + (1 << channel)` of the first track, for k = 1
 /// and 0, that has a stream and a status with a node played; 0 if none.
 pub fn path_find_playing_track_id(c: &mut Cpu, group: u32, channel: u32) -> R<u32> {
-    // The old body's frame (0x90), so an unwinding callee leaves `sp` where the old body did.
-    guest_call::with_stack(c, 0x90, |c| {
-        let mut k = 1u32;
-        loop {
-            let id = (0x1000_0000u32.wrapping_shl(k) | 0x0100_0000u32.wrapping_shl(group))
-                .wrapping_add(1u32.wrapping_shl(channel));
-            // By address, so the call log matches the old body's `PATH_GetTrackStream` calls.
-            if (gcall(c, PATH_GET_TRACK_STREAM, [id])? as i32) >= 0
-                && let Some(status) = path_track_status(c, sx(id))?
-                && status.played_node >= 0
-            {
-                return Ok(id);
-            }
-            if k == 0 {
-                return Ok(0);
-            }
-            k -= 1;
-            if event_due(c) {
-                deliver_event_here(c, 0x003d_53f0);
-            }
+    let mut k = 1u32;
+    loop {
+        let id = (0x1000_0000u32.wrapping_shl(k) | 0x0100_0000u32.wrapping_shl(group))
+            .wrapping_add(1u32.wrapping_shl(channel));
+        // By address, so the call log matches the old body's `PATH_GetTrackStream` calls.
+        if (gcall(c, PATH_GET_TRACK_STREAM, [id])? as i32) >= 0
+            && let Some(status) = path_track_status(c, sx(id))?
+            && status.played_node >= 0
+        {
+            return Ok(id);
         }
-    })
+        if k == 0 {
+            return Ok(0);
+        }
+        k -= 1;
+        if event_due(c) {
+            deliver_event_here(c, 0x003d_53f0);
+        }
+    }
 }
 
 // --- PATH_SkipRemainingActions. ----------------------------------------------------------------

@@ -20,14 +20,15 @@
 //! after each `PATH_SelectMap` call and reads each map/track slot at the old points.
 //!
 //! The two destructors build their 0x20-byte not-in-charge vtable copy from `.rodata`
-//! (`0x483b88`/`0x483bc0`) in a scratch frame of the old size (`0x70`/`0x90`) and store the
-//! frame pointer into the virtual base object's `+4`; this is the accepted stack-vtable bridge.
+//! (`0x483b88`/`0x483bc0`) in a block of the old frame size (`0x70`/`0x90`) lent with `lend`
+//! and store its address into the virtual base object's `+4`; this is the accepted
+//! stack-vtable bridge.
 //! `BankMonitor_FadeOutHandle` forwards all three incoming integer lanes to
 //! `BankMonitor_FindInstance` and passes the incoming `f12` bits on to the fade call (the old
 //! `f20` save/restore is bit-exact through `FpuF32`, no FPU arithmetic runs here).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the two vtable-copy scratch frames), the loops' event-due back-edge deliveries (native code
+//! the two lent vtable-copy frames), the loops' event-due back-edge deliveries (native code
 //! charges no cycles), stale argument registers for callees that ignore them, `v0` leftovers of
 //! void functions, and the dead stack read of `PATH_AddTrack` at `sp+8` (its value is masked to
 //! the constant `0xffff00ff` in the old body). Kernel services: none.
@@ -42,6 +43,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, read_audio_base};
 use ssx3_game_base::pathfinder::{PathTrack, read_player, read_request, read_track, with_track};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -152,19 +154,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn wr8(c: &mut Cpu, a: u32, v: u8) {
     c.sb(a, v as u64);
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restore `sp` when `f` succeeds (an
-/// unwound callee leaves the frame lowered, as the old body does).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(frame);
-    let result = f(c, frame);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// The not-in-charge stack vtable copy: copy four quadwords from `source` into the scratch
@@ -528,7 +517,9 @@ pub fn music_player_get_song_data_buffer(c: &mut Cpu, this: u32) -> u32 {
 /// `flags == 0`), destroy the instance array from the end down and free it, then run the base
 /// destructor, the sound-manager destructor for flags bit 1, and the delete for bit 0.
 pub fn bank_monitor_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_stack(c, 0x70, |c, frame| {
+    // The old 0x70-byte frame is lent whole: the vtable copy at its base stays in the virtual
+    // base's vptr.
+    lend(c, 0x70, |c, frame| -> R<()> {
         wr32(c, this.wrapping_add(MONITOR_VTABLE), VT_MONITOR_BASE);
         let vbase = rd32(c, this);
         wr32(c, vbase.wrapping_add(4), VT_BANK_MONITOR);
@@ -573,7 +564,9 @@ pub fn bank_monitor_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
 /// down, run the play-options destructor, then flags bit 1's sound-manager destructor and bit
 /// 0's delete.
 pub fn bank_monitor_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_stack(c, 0x90, |c, frame| {
+    // The old 0x90-byte frame is lent whole: the vtable copy at its base stays in the virtual
+    // base's vptr.
+    lend(c, 0x90, |c, frame| -> R<()> {
         wr32(c, this.wrapping_add(MONITOR_VTABLE), VT_MONITOR);
         let vbase = rd32(c, this);
         wr32(c, vbase.wrapping_add(4), VT_MONITOR_SOUND);

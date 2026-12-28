@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -136,19 +137,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Open a scratch frame of `bytes` below `sp`, run `f` with its base, and restore `sp` on
-/// success (an unwinding callee leaves it in place, as the old frame did).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Signed division remainder in HI as `Cpu::div` computes it (including divide by zero).
@@ -305,7 +293,9 @@ pub fn midi_banks_base_ctor(
     banks: u32,
     heap: u32,
 ) -> R<u32> {
-    with_stack(c, 0xb0, |c, frame| {
+    // The not-in-charge vtable copies live in this frame and their addresses stay in the
+    // objects' vtable words: the whole old frame is lent, at its old size and offsets.
+    scratch::lend(c, 0xb0, |c, frame| -> R<u32> {
         if in_charge != 0 {
             let sound_ref = this.wrapping_add(0x10);
             let bank_mgr = this.wrapping_add(0x18);

@@ -49,6 +49,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     GP_SSX_AUDIO, SOUND_SYS, STREAM_SYS, SsxAudio, read_audio_base, read_volume_at, with_audio_base,
 };
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::sndstrm::{
     RequestStatus, StreamStatus, get_request_status_value, get_status_value,
@@ -211,19 +212,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn wr8(c: &mut Cpu, a: u32, v: u32) {
     c.sb(a, v as u64);
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's output pointer needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// A guest call whose callee answers in `f0` as a float (the call is still a `gcall` by address).
@@ -462,9 +450,7 @@ pub fn stream_buffer_set_base_volume(c: &mut Cpu, buf: u32, volume: u32) {
 /// `int StreamBuffer_GetState(StreamBuffer *b)` (0x002aa428): how many requests the buffer's
 /// stream holds, 0 for an unknown stream.
 pub fn stream_buffer_get_state(c: &mut Cpu, this: u32) -> R<u32> {
-    guest_call::with_stack(c, 0x20, |c| {
-        Ok(stream_buffer_get_status_value(c, this)?.state)
-    })
+    Ok(stream_buffer_get_status_value(c, this)?.state)
 }
 
 // --- StreamArray slots. -------------------------------------------------------------------------
@@ -640,13 +626,11 @@ pub(crate) fn locked_request_status(c: &mut Cpu, request: u32) -> R<RequestStatu
 /// Ask the driver about the buffer's stream under the sound lock. The handle is read once the
 /// lock is held.
 fn with_stream<T>(c: &mut Cpu, this: u32, ask: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    guest_call::with_stack(c, 0x30, |c| {
-        gcall(c, SND_LOCK, [])?;
-        let handle = rd32(c, this.wrapping_add(SB_HANDLE));
-        let answer = ask(c, handle)?;
-        gcall(c, SND_UNLOCK, [])?;
-        Ok(answer)
-    })
+    gcall(c, SND_LOCK, [])?;
+    let handle = rd32(c, this.wrapping_add(SB_HANDLE));
+    let answer = ask(c, handle)?;
+    gcall(c, SND_UNLOCK, [])?;
+    Ok(answer)
 }
 
 /// [`stream_buffer_get_request_status`] for typed callers, who never pass a stream record: the
@@ -676,43 +660,37 @@ fn with_current_request<T>(
     stream: Option<u32>,
     ask: impl FnOnce(&mut Cpu, u32) -> R<T>,
 ) -> R<T> {
-    guest_call::with_stack(c, 0x40, |c| {
-        let request = match stream {
-            Some(record) => {
-                gcall(c, STREAM_BUFFER_GET_STATUS, [this, record])?;
-                gcall(c, SND_LOCK, [])?;
-                rd32(c, record.wrapping_add(STATUS_REQUEST))
-            }
-            None => {
-                let status = stream_buffer_get_status_value(c, this)?;
-                gcall(c, SND_LOCK, [])?;
-                status.request_handle
-            }
-        };
-        let answer = ask(c, request)?;
-        gcall(c, SND_UNLOCK, [])?;
-        Ok(answer)
-    })
+    let request = match stream {
+        Some(record) => {
+            gcall(c, STREAM_BUFFER_GET_STATUS, [this, record])?;
+            gcall(c, SND_LOCK, [])?;
+            rd32(c, record.wrapping_add(STATUS_REQUEST))
+        }
+        None => {
+            let status = stream_buffer_get_status_value(c, this)?;
+            gcall(c, SND_LOCK, [])?;
+            status.request_handle
+        }
+    };
+    let answer = ask(c, request)?;
+    gcall(c, SND_UNLOCK, [])?;
+    Ok(answer)
 }
 
 /// `bool StreamBuffer_IsPlaying(StreamBuffer *self)` (0x002aa1b8): whether the current request
 /// state is 2 (playing).
 pub fn stream_buffer_is_playing(c: &mut Cpu, this: u32) -> R<bool> {
-    guest_call::with_stack(c, 0x20, |c| {
-        Ok(stream_buffer_get_request_status_value(c, this)?.state == STATE_PLAYING)
-    })
+    Ok(stream_buffer_get_request_status_value(c, this)?.state == STATE_PLAYING)
 }
 
 /// `float StreamBuffer_GetTimeRemaining(StreamBuffer *self)` (0x002aa108): the current
 /// request's remaining milliseconds while it is playing, else 0.0.
 pub fn stream_buffer_get_time_remaining(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    guest_call::with_stack(c, 0x20, |c| {
-        let request = stream_buffer_get_request_status_value(c, this)?;
-        Ok(if request.state == STATE_PLAYING {
-            FpuF32::from_i32(request.remaining_ms as i32)
-        } else {
-            FpuF32::ZERO
-        })
+    let request = stream_buffer_get_request_status_value(c, this)?;
+    Ok(if request.state == STATE_PLAYING {
+        FpuF32::from_i32(request.remaining_ms as i32)
+    } else {
+        FpuF32::ZERO
     })
 }
 
@@ -902,7 +880,8 @@ pub fn bank_monitor_instance_update_distance(c: &mut Cpu, this: u32, listener: u
     let delta = c.lh(methods.wrapping_add(0x30)) as u32;
     let method = rd32(c, methods.wrapping_add(0x34));
     let receiver = listener.wrapping_add(delta);
-    with_stack(c, 0x40, |c, scratch| {
+    // The scratch the listener method is given the address of (the old frame's size).
+    scratch::lend(c, 0x40, |c, scratch| -> R<()> {
         gcall(c, method, [receiver, this, scratch, listener])?;
         let distance = FpuF32(c.f[0]).sqrt();
         c.f[0] = distance.0;

@@ -10,7 +10,7 @@
 //! global `gMonitor` at `gp+0x688`). Calls to every other function stay `gcall`s by address so
 //! the call logs match the generated bodies.
 //!
-//! The two constructors build a 0x20-byte vtable copy on a scratch frame of the old size
+//! The two constructors build a 0x20-byte vtable copy in lent stack of the old frame size
 //! (`0x70` / `0x90`) at the old offset (`frame+0..frame+0x20`) and store the frame pointer into
 //! the virtual base object's `+4`; the copied slot-1 delta is adjusted by the `this` offset
 //! against the virtual base. This is the accepted stack-vtable-copy bridge (the typed code reads
@@ -30,13 +30,14 @@ use crate::abi::{arg, arg64, divu, ret, set_ret};
 use crate::bankmonitor_17::{BeatPos, beat_pos, repeat_count};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::guest_call::{self, call_words};
+use crate::guest_call::{call_words, put_bytes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, with_audio_base};
 use ssx3_game_base::pathfinder::{read_track, with_track};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -93,19 +94,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restore `sp` when `f` succeeds (an
-/// unwound callee leaves the frame lowered, as the old body does).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(frame);
-    let result = f(c, frame);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 /// The not-in-charge stack vtable copy shared by both constructors: copy four quadwords from
 /// `source` into the scratch `frame`, point the object's vtable at it, and fix up the copied
 /// slot-1 delta (`lhu(source + 8)`) with the `this` offset from the virtual base.
@@ -138,7 +126,8 @@ fn copy_vtable_to_stack(c: &mut Cpu, this: u32, frame: u32, source: u32, vbase_o
 /// write the monitor vtable, initialise the 48 0x2c-byte timed callbacks and record `gMonitor`;
 /// returns `self`.
 pub fn bank_monitor_base_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u32> {
-    with_stack(c, 0x70, |c, frame| -> R<u32> {
+    // The old frame, for the vtable copy whose address the virtual base keeps.
+    lend(c, 0x70, |c, frame| -> R<u32> {
         if inchrg != 0 {
             let sound_sys = this.wrapping_add(BASE_VBASE);
             set_vbase(c, this, sound_sys);
@@ -177,7 +166,8 @@ pub fn bank_monitor_base_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) ->
 /// count header, construct all 64 0xc0-byte instances and store the array pointer (`+0x10` of
 /// the allocation) at `self + 0x8ec`; returns `self`.
 pub fn bank_monitor_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u32> {
-    with_stack(c, 0x90, |c, frame| -> R<u32> {
+    // The old frame, for the vtable copy whose address the virtual base keeps.
+    lend(c, 0x90, |c, frame| -> R<u32> {
         if inchrg != 0 {
             let sound_sys = this.wrapping_add(BANK_VBASE);
             set_vbase(c, this, sound_sys);
@@ -289,7 +279,7 @@ const RETRY_LEAD_MS: u32 = 5;
 /// the track's history. A track without a node stops. Returns the queued handle, negative on
 /// failure and [`BUSY`] when it is too early.
 pub fn path_track_submit_queue(c: &mut Cpu, track: u64) -> R<i32> {
-    guest_call::with_stack(c, 0xf0, |c| submit_queue(c, track))
+    submit_queue(c, track)
 }
 
 /// Bits 4 to 8 of a track's flags.
@@ -655,43 +645,46 @@ const SB_OWNS_DATA: u32 = 0x48;
 /// `SpeechBank* SpeechBank_Load(const char* name, int, void* data)` (0x2af960): a speech bank over
 /// `data`, or over the file `name` + ".hdr" if that is null. Null if the file does not exist.
 pub fn speech_bank_load(c: &mut Cpu, name: u64, data: u64) -> R<u64> {
-    guest_call::with_stack(c, 0xb0, |c| {
-        let path = c.g[SP][0];
-        let bytes = sprintf_guest_format(c, HDR_FORMAT, &[Arg::GuestStr(name as u32)]);
-        if bytes.len() >= HDR_NAME_SIZE {
-            let pc = c.pc;
-            (c.hooks.fatal)(c, pc, "SpeechBank_Load: the file name overruns its buffer");
-            return Err(Unwound);
-        }
-        for (at, byte) in (path as u32..).zip(bytes.into_iter().chain([0])) {
-            c.sb(at, byte.into());
-        }
-        let mut contents = data;
-        if data == 0 {
+    let bytes = sprintf_guest_format(c, HDR_FORMAT, &[Arg::GuestStr(name as u32)]);
+    if bytes.len() >= HDR_NAME_SIZE {
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, "SpeechBank_Load: the file name overruns its buffer");
+        return Err(Unwound);
+    }
+    let mut contents = data;
+    if data == 0 {
+        // The file name, which `PATH_Exists` and `LoadFileEx` read.
+        let loaded = lend(c, HDR_NAME_SIZE as u32, |c, path| -> R<Option<u64>> {
+            put_bytes(c, path, &bytes);
+            let path = sx(path);
             if call_words(c, PATH_EXISTS, &[path])? == 0 {
-                return Ok(0);
+                return Ok(None);
             }
-            contents = call_words(c, LOAD_FILE_EX, &[path, 0])?;
+            call_words(c, LOAD_FILE_EX, &[path, 0]).map(Some)
+        })?;
+        match loaded {
+            Some(loaded) => contents = loaded,
+            None => return Ok(0),
         }
-        let bank = [SPEECH_BANK_SIZE, STR_SPEECH_BANK.into(), 0, 0];
-        let bank = call_words(c, MEM_MAN_ALLOC, &bank)?;
-        let bank = call_words(c, SPEECH_BANK_CTOR, &[bank])?;
-        let at = |offset: u32| (bank as u32).wrapping_add(offset);
-        wr32(c, at(SB_OWNS_DATA), (data == 0).into());
-        wr32(c, at(SB_DATA), contents as u32);
-        let handle = call_words(c, SPCH_ADD_BANK, &[contents])?;
-        wr32(c, at(0), handle as u32);
-        let own_name = at(SB_NAME);
-        call_words(c, STRCPY, &[sx(own_name), name])?;
-        let slash = call_words(c, STRRCHR, &[sx(own_name), b'\\'.into()])?;
-        let base_name = if slash != 0 {
-            (slash as u32).wrapping_add(1)
-        } else {
-            own_name
-        };
-        wr32(c, at(SB_BASE_NAME), base_name);
-        Ok(bank)
-    })
+    }
+    let bank = [SPEECH_BANK_SIZE, STR_SPEECH_BANK.into(), 0, 0];
+    let bank = call_words(c, MEM_MAN_ALLOC, &bank)?;
+    let bank = call_words(c, SPEECH_BANK_CTOR, &[bank])?;
+    let at = |offset: u32| (bank as u32).wrapping_add(offset);
+    wr32(c, at(SB_OWNS_DATA), (data == 0).into());
+    wr32(c, at(SB_DATA), contents as u32);
+    let handle = call_words(c, SPCH_ADD_BANK, &[contents])?;
+    wr32(c, at(0), handle as u32);
+    let own_name = at(SB_NAME);
+    call_words(c, STRCPY, &[sx(own_name), name])?;
+    let slash = call_words(c, STRRCHR, &[sx(own_name), b'\\'.into()])?;
+    let base_name = if slash != 0 {
+        (slash as u32).wrapping_add(1)
+    } else {
+        own_name
+    };
+    wr32(c, at(SB_BASE_NAME), base_name);
+    Ok(bank)
 }
 
 // --- Register adapters. ------------------------------------------------------------------------

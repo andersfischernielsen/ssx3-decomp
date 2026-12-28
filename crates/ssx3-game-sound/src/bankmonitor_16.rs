@@ -11,15 +11,15 @@
 //!
 //! `PATH_TrackGetStatus` takes the track's position from [`beat_pos`] as a value.
 //!
-//! `PATH_BroadcastEvent` builds the 16-byte event and the 16-byte queue header on a scratch frame
-//! of the old size (`0xb0`) at the old offsets (`header = frame+0x10`, `item = frame`); the typed
-//! code clears and fills both and lends them to the legacy queue/copy helpers, as the accepted
+//! `PATH_BroadcastEvent` builds the 16-byte event and the 16-byte queue header in a lent 0x20-byte
+//! block at the old offsets (`header = +0x10`, `item = +0`); the typed code clears and fills both
+//! and lends them to the legacy queue/copy helpers, as the accepted
 //! bankmonitor_6 `PATH_TrackQueueNode` bridge does. `PATH_AddEventToMaps` and `PATH_BroadcastEvent`
 //! keep the old whole 64-bit mask registers (`gcall_full`) because the callees and the map-flag
 //! comparisons read the high word.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the broadcast event/header scratch), the dead variadic argument spill of `PATH_DebugPrintf` /
+//! the lent broadcast event/header), the dead variadic argument spill of `PATH_DebugPrintf` /
 //! `PATH_DebugStub` (it writes only into its own discarded stack frame), stale argument registers
 //! for callees that ignore them, and the `v0` leftovers of void functions (`PATH_SkipCondBlock`,
 //! `PATH_DebugPrintf`, `PATH_DebugStub`, `PATH_NopStub`, `PATH_SetEventMarkBit`,
@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::pathfinder::{read_player, read_request, read_track, with_player, with_track};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -144,18 +145,6 @@ fn gcall_full(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
     }
     call_ptr(c, f, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch frame of `bytes` bytes below `sp`; restore `sp` only on success.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // --- Music player / song leaves. ---------------------------------------------------------------
@@ -312,30 +301,28 @@ const STATUS_PLAYING: u32 = 7;
 /// keeps in the track: waiting for its start tick, due to start, idle, playing a node, or so near
 /// the node's end that the next one must be queued. A track whose position is not known plays.
 pub fn path_track_get_status(c: &mut Cpu, track: u32) -> R<i32> {
-    crate::guest_call::with_stack(c, 0x40, |c| {
-        if track == 0 {
-            return Ok(STATUS_NO_TRACK);
-        }
-        let set = |c: &mut Cpu, status: u32| with_track(c, track, |t| t.word100 = status);
-        let start = read_track(c, track, |t| t.stop_at);
-        set(c, STATUS_IDLE);
-        if start != 0 {
-            let waits = rd32(c, PATH_TICK) < start;
-            set(c, if waits { STATUS_WAITING } else { STATUS_DUE });
-        } else if read_track(c, track, |t| t.node) >= 0 {
-            set(c, STATUS_PLAYING);
-            let position = beat_pos(c, track)?;
-            if position.beat >= 0 {
-                let lead = read_track(c, track, |t| t.lead);
-                let map = rd32(c, PATH_SELECTED_MAP);
-                let lead = lead.wrapping_add(rd32(c, map.wrapping_add(MAP_LEAD_MS)));
-                if lead >= position.remaining_ms {
-                    set(c, STATUS_ENDING);
-                }
+    if track == 0 {
+        return Ok(STATUS_NO_TRACK);
+    }
+    let set = |c: &mut Cpu, status: u32| with_track(c, track, |t| t.word100 = status);
+    let start = read_track(c, track, |t| t.stop_at);
+    set(c, STATUS_IDLE);
+    if start != 0 {
+        let waits = rd32(c, PATH_TICK) < start;
+        set(c, if waits { STATUS_WAITING } else { STATUS_DUE });
+    } else if read_track(c, track, |t| t.node) >= 0 {
+        set(c, STATUS_PLAYING);
+        let position = beat_pos(c, track)?;
+        if position.beat >= 0 {
+            let lead = read_track(c, track, |t| t.lead);
+            let map = rd32(c, PATH_SELECTED_MAP);
+            let lead = lead.wrapping_add(rd32(c, map.wrapping_add(MAP_LEAD_MS)));
+            if lead >= position.remaining_ms {
+                set(c, STATUS_ENDING);
             }
         }
-        Ok(read_track(c, track, |t| t.word100) as i32)
-    })
+    }
+    Ok(read_track(c, track, |t| t.word100) as i32)
 }
 
 // --- PATH event broadcast and map lists. -------------------------------------------------------
@@ -355,7 +342,9 @@ pub fn path_broadcast_event(c: &mut Cpu, mask: u64, val: u64) -> R<i32> {
     if selected == 0 {
         return Ok(-18);
     }
-    with_stack(c, 0xb0, |c, frame| -> R<i32> {
+    // The event and the queue header are lent (item at `+0`, header at `+0x10`): the queue and
+    // copy helpers receive their addresses.
+    lend(c, 0x20, |c, frame| -> R<i32> {
         let header = frame.wrapping_add(0x10);
         gcall(c, MEMSET, [header, 0, 0x10])?;
         gcall(c, MEMSET, [frame, 0, 0x10])?;

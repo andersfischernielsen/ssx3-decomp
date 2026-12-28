@@ -45,6 +45,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, CROWD_SYS, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
 };
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -229,19 +230,6 @@ fn call_words(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// The stack frame the old bodies use for their scratch buffers: `sp -= size`, restored when the
-/// body finishes normally.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// One unaligned doubleword copy (`ldl`/`ldr` then `sdl`/`sdr`) used for the surface curves.
@@ -746,58 +734,58 @@ pub fn ssx_audio_system_calc_surface_loop_group1(
     surface_loop_group1(c, this, rider, &mut out)
 }
 
-/// The stack frame of the original, which it opens before anything else.
-const SURFACE_LOOP_FRAME: u32 = 0xb0;
+/// The two curves lent to `Audio_EvalCurve5`: the volume curve at `+0`, the pitch curve at
+/// `+0x30` (the old frame's offsets).
+const SURFACE_CURVES_BYTES: u32 = 0x60;
 
-/// The body of [`ssx_audio_system_calc_surface_loop_group1`] over either kind of output,
-/// in its own stack frame.
+/// The body of [`ssx_audio_system_calc_surface_loop_group1`] over either kind of output.
 pub(crate) fn surface_loop_group1(
     c: &mut Cpu,
     this: u32,
     rider: u32,
     out: &mut LoopOutput<'_>,
 ) -> R<()> {
-    with_stack(c, SURFACE_LOOP_FRAME, |c, frame| {
-        let gp = c.g[GP][0] as u32;
-        let threshold = FpuF32(c.bus.read32(gp.wrapping_sub(SURFACE_THRESHOLD_GP)));
-        let (edging, braking, f75c, speed) = read_rider(c, rider, |r| {
-            (
-                FpuF32(r.audio_edging.to_bits()),
-                FpuF32(r.audio_braking.to_bits()),
-                FpuF32(r.audio_speed.to_bits()),
-                FpuF32(r.audio_pressure.to_bits()),
-            )
-        });
-        let sum = edging + braking;
-        let boost = f75c.lt(threshold);
-        let factor = FpuF32::ONE - sum;
-        let mut level = speed * factor;
-        if boost {
-            level = (level * f75c) * F_TEN;
+    let gp = c.g[GP][0] as u32;
+    let threshold = FpuF32(c.bus.read32(gp.wrapping_sub(SURFACE_THRESHOLD_GP)));
+    let (edging, braking, f75c, speed) = read_rider(c, rider, |r| {
+        (
+            FpuF32(r.audio_edging.to_bits()),
+            FpuF32(r.audio_braking.to_bits()),
+            FpuF32(r.audio_speed.to_bits()),
+            FpuF32(r.audio_pressure.to_bits()),
+        )
+    });
+    let sum = edging + braking;
+    let boost = f75c.lt(threshold);
+    let factor = FpuF32::ONE - sum;
+    let mut level = speed * factor;
+    if boost {
+        level = (level * f75c) * F_TEN;
+    }
+    let base = rider.wrapping_add(RIDER_CONTROLLER);
+    let vt = rd32(c, base);
+    let (adj, func) = virtual_slot(c, vt, base, CONTROLLER_AI_INDEX_SLOT);
+    c.f[12] = f75c.0;
+    let [volume_out, pitch_out] = out.pointers();
+    let slot = call_words(
+        c,
+        func,
+        &[sx(adj), sx(base), volume_out, pitch_out, 0, 0, 0, 0],
+    )?;
+    let surface = slot as u32;
+    let prev = FpuF32(last_glide(c, this, surface));
+    let diff = prev - level;
+    let abs_diff = diff.abs();
+    if threshold.lt(abs_diff) {
+        if level.lt(prev) {
+            let q = diff * F_QUARTER;
+            level = prev - q;
+        } else if prev.lt(level) {
+            let q = (level - prev) * F_QUARTER;
+            level = prev + q;
         }
-        let base = rider.wrapping_add(RIDER_CONTROLLER);
-        let vt = rd32(c, base);
-        let (adj, func) = virtual_slot(c, vt, base, CONTROLLER_AI_INDEX_SLOT);
-        c.f[12] = f75c.0;
-        let [volume_out, pitch_out] = out.pointers();
-        let slot = call_words(
-            c,
-            func,
-            &[sx(adj), sx(base), volume_out, pitch_out, 0, 0, 0, 0],
-        )?;
-        let surface = slot as u32;
-        let prev = FpuF32(last_glide(c, this, surface));
-        let diff = prev - level;
-        let abs_diff = diff.abs();
-        if threshold.lt(abs_diff) {
-            if level.lt(prev) {
-                let q = diff * F_QUARTER;
-                level = prev - q;
-            } else if prev.lt(level) {
-                let q = (level - prev) * F_QUARTER;
-                level = prev + q;
-            }
-        }
+    }
+    scratch::lend(c, SURFACE_CURVES_BYTES, |c, frame| -> R<()> {
         for (i, reg) in [4usize, 6, 7, 4, 6].into_iter().enumerate() {
             let o = 8 * i as u32;
             copy_dword(

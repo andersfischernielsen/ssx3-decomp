@@ -36,6 +36,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -154,17 +155,6 @@ fn call_full(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch buffer of `size` bytes below `sp`; restore `sp` only on success.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
 /// A float of the crowd bend table (`gp + 0x608` points at the audio system, whose `crowd_data`
 /// the voice reads): peeked where it is read, as the table may be a typed object.
 fn crowd_bend(c: &mut Cpu, at: u32) -> FpuF32 {
@@ -299,63 +289,63 @@ pub fn ssx_audio_system_calc_edge_loop_group1(
     edge_loop_group1(c, this, rider, &mut out)
 }
 
-/// The stack frame of the original, which it opens before anything else.
-const EDGE_LOOP_FRAME: u32 = 0xc0;
+/// The two curves lent to `Audio_EvalCurve5`: the volume curve at `+0`, the pitch curve at
+/// `+0x30` (the old frame's offsets).
+const EDGE_CURVES_BYTES: u32 = 0x60;
 
-/// The body of [`ssx_audio_system_calc_edge_loop_group1`] over either kind of output,
-/// in its own stack frame.
+/// The body of [`ssx_audio_system_calc_edge_loop_group1`] over either kind of output.
 pub(crate) fn edge_loop_group1(
     c: &mut Cpu,
     this: u32,
     rider: u32,
     out: &mut LoopOutput<'_>,
 ) -> R<()> {
-    with_stack(c, EDGE_LOOP_FRAME, |c, base| -> R<()> {
-        let g = gp(c);
-        let threshold = rdf(c, g.wrapping_sub(GP_EDGE_THRESHOLD));
-        let (speed, level_b, level_a, pressure) = read_rider(c, rider, |x| {
-            (
-                FpuF32::from_f32(x.audio_speed),
-                FpuF32::from_f32(x.audio_edging),
-                FpuF32::from_f32(x.audio_braking),
-                FpuF32::from_f32(x.audio_pressure),
-            )
-        });
-        let quiet = speed.lt(threshold);
-        let mut level = level_b + level_a;
-        if quiet {
-            let scaled = level * speed;
-            level = scaled * FpuF32(0x4120_0000);
+    let g = gp(c);
+    let threshold = rdf(c, g.wrapping_sub(GP_EDGE_THRESHOLD));
+    let (speed, level_b, level_a, pressure) = read_rider(c, rider, |x| {
+        (
+            FpuF32::from_f32(x.audio_speed),
+            FpuF32::from_f32(x.audio_edging),
+            FpuF32::from_f32(x.audio_braking),
+            FpuF32::from_f32(x.audio_pressure),
+        )
+    });
+    let quiet = speed.lt(threshold);
+    let mut level = level_b + level_a;
+    if quiet {
+        let scaled = level * speed;
+        level = scaled * FpuF32(0x4120_0000);
+    }
+    let audio = rider.wrapping_add(RIDER_AUDIO);
+    let vt = rd32(c, audio);
+    let delta = c.lh(vt.wrapping_add(0x38)) as u32;
+    let func = rd32(c, vt.wrapping_add(0x3c));
+    let recv = audio.wrapping_add(delta);
+    c.f[12] = speed.0;
+    let [volume, pitch] = out.pointers();
+    let index = gcall(c, func, [recv, audio, volume as u32, pitch as u32])?;
+    let levels_at = this
+        .wrapping_add(EDGE_LEVELS)
+        .wrapping_add(index.wrapping_shl(2));
+    let prev = edge_level(c, this, index, levels_at);
+    let diff = prev - level;
+    let dist = diff.abs();
+    if threshold.lt(dist) {
+        if level.lt(prev) {
+            let step = (prev - level) * FpuF32(0x3f00_0000);
+            level = prev - step;
+        } else if prev.lt(level) {
+            let step = (level - prev) * FpuF32(0x3e00_0000);
+            level = prev + step;
         }
-        let audio = rider.wrapping_add(RIDER_AUDIO);
-        let vt = rd32(c, audio);
-        let delta = c.lh(vt.wrapping_add(0x38)) as u32;
-        let func = rd32(c, vt.wrapping_add(0x3c));
-        let recv = audio.wrapping_add(delta);
-        c.f[12] = speed.0;
-        let [volume, pitch] = out.pointers();
-        let index = gcall(c, func, [recv, audio, volume as u32, pitch as u32])?;
-        let levels_at = this
-            .wrapping_add(EDGE_LEVELS)
-            .wrapping_add(index.wrapping_shl(2));
-        let prev = edge_level(c, this, index, levels_at);
-        let diff = prev - level;
-        let dist = diff.abs();
-        if threshold.lt(dist) {
-            if level.lt(prev) {
-                let step = (prev - level) * FpuF32(0x3f00_0000);
-                level = prev - step;
-            } else if prev.lt(level) {
-                let step = (level - prev) * FpuF32(0x3e00_0000);
-                level = prev + step;
-            }
-        }
+    }
+    set_edge_level(c, this, index, levels_at, level);
+    scratch::lend(c, EDGE_CURVES_BYTES, |c, base| -> R<()> {
         for i in 0..5u32 {
             let off = 8 * i;
             let v = Addr(EDGE_VOLUME_CURVE.wrapping_add(off)).read_u64_unaligned(c);
             Addr(base.wrapping_add(off)).write_u64_unaligned(c, v);
         }
-        set_edge_level(c, this, index, levels_at, level);
         for i in 0..5u32 {
             let off = 8 * i;
             let v = Addr(EDGE_PITCH_CURVE.wrapping_add(off)).read_u64_unaligned(c);

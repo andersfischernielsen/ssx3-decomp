@@ -40,6 +40,10 @@ pub(crate) const VIRTUAL_B: u32 = fakes::FAKE + 0x10;
 /// functions that the typed side does in Rust go that deep.
 const DEEP_STACK: Range<u32> = crate::difftest::SP - 0x4000..crate::difftest::SP - 0x1000;
 
+/// The frames below the fixture's `sp`, which each side lays out as it likes: an argument that
+/// points into them counts as one token ([`vectors::value_or_stack`], as `fakes::boundary` does).
+const STACK: Range<u32> = crate::difftest::SP - 0x4000..crate::difftest::SP;
+
 const MAX_CALLS: u32 = 160;
 const UNWOUND_PC: u32 = 0xdead_0000;
 
@@ -275,7 +279,7 @@ fn answer(c: &mut Cpu, target: u32, lanes: usize, floats: usize) {
         floats: [0; 2],
     };
     for (word, r) in call.words.iter_mut().zip(A0..=T3).take(lanes) {
-        *word = c.g[r][0];
+        *word = vectors::value_or_stack(c.g[r][0], &STACK);
     }
     for (float, r) in call.floats.iter_mut().zip([12, 13]).take(floats) {
         *float = c.f[r];
@@ -396,8 +400,8 @@ fn produce(
     }
 }
 
-// These tests compare the stack on an injected unwind. The installed
-// parser and scanner omit the frames that the value parser models.
+// The installed parser and scanner omit the frames that the value parser
+// models; `hidden` tells an unwind inside a producer from one in the row.
 fn parser_frames() -> bool {
     is_folded(0x002a_77f8)
 }
@@ -846,7 +850,8 @@ fn compare(mode: Mode) {
 }
 
 /// On each seed, every call the run makes unwinds in turn. Both bodies must stop there: no later
-/// call, nothing stored after it, and the same calls, memory, `pc` and `sp` on both sides. `v0`
+/// call, nothing stored after it, and the same calls, memory and `pc` on both sides (not `sp`:
+/// the old body leaves its frame open, the typed side has none or gives back what it lent). `v0`
 /// is compared when the `SND_Unlock` after a status query unwinds, where the game has the code in
 /// it, and when the last call does, for a function that hands on what that call left. See also
 /// [`Script::compare_kept_v0`].
@@ -879,8 +884,9 @@ fn unwinds(keep_v0: bool) {
         for n in 0..total {
             let at = format!("seed {seed:#x}, call {n} of {total} unwinds");
             let typed = end(Some(n), body);
+            // Not `sp`: the old body left its frame open where the call unwound, the typed side
+            // has none or has given back what it lent.
             let mut d = vectors::Digest::default();
-            d.u64(typed.0.sp);
             d.u64(typed.0.v0);
             if n + 1 == total
                 && let Some(v0) = typed.0.kept_v0
@@ -906,11 +912,6 @@ fn unwinds(keep_v0: bool) {
             assert_same_calls(&old.0.calls, &typed.0.calls, &at);
             drop_stack_addresses(&mut old.3, &old.1);
             assert!(snapshot(&mut old.3) == typed.2, "{at}: memory differs");
-            let sp = |(outcome, script, ..): &(Outcome, Script, _, _)| {
-                let hidden = script.at_unwind.as_ref().map_or(0, |(_, hidden)| *hidden);
-                (outcome.sp as u32).wrapping_add_signed(hidden)
-            };
-            assert_eq!(sp(&old), sp(&typed), "{at}: sp");
             let target = old.0.calls.last().map_or(0, |k| k.target);
             // `SND_GetSoundInfo` unlocks too, further down the stack, with nothing of use in `v0`.
             let in_producer = old

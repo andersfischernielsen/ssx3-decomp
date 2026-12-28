@@ -25,9 +25,9 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SND_PLAY_OPTS, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -155,16 +155,9 @@ fn copy_bytes(c: &mut Cpu, src: u32, dst: u32, len: u32) {
     }
 }
 
-/// Open a scratch frame of `size` bytes below `sp` (the old frame size), run `f`, and restore
-/// `sp`. `buf` is the frame's base (`sp` after the decrement), as the old body saw it.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> T) -> T {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
+/// The old frame size of the constructor and the destructor, lent for the vtable copy whose
+/// address the virtual base keeps.
+const VTABLE_COPY_FRAME: u32 = 0x50;
 
 /// Point the sound system's vtable at `0x483be0`, or when not in charge (`flag == 0`) at the
 /// adjusted stack copy in `frame_base` (g++ 2.95's virtual-base vtable fix-up).
@@ -305,7 +298,7 @@ fn a_snd_play_params_set_radius_vanish(c: &mut Cpu) {
 /// with its defaults; call `SNDplaysetdef` on the level's descriptor, copy it into `mDefault` and
 /// pop the level back to -1.
 pub fn snd_play_params_ctor(c: &mut Cpu, this: u32, in_charge: u32, audio_mode: u32) -> R<()> {
-    framed(c, 0x50, |c, base| {
+    lend(c, VTABLE_COPY_FRAME, |c, base| {
         if in_charge != 0 {
             let vbase = this.wrapping_add(0x88);
             set_vbase(c, this.wrapping_add(SNDP_VBASE), vbase);
@@ -468,7 +461,7 @@ fn a_snd_play_params_ctor(c: &mut Cpu) {
 /// (stack copy when `flags == 0`), free each non-null per-level array in order, destroy the
 /// `cSoundSys` virtual base when `flags & 2` and delete the object when `flags & 1`.
 pub fn snd_play_params_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    framed(c, 0x50, |c, base| {
+    lend(c, VTABLE_COPY_FRAME, |c, base| {
         fix_vtable(c, this, flags, base);
 
         for index in 0..14 {
@@ -518,6 +511,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill, scramble};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 240;
 

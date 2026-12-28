@@ -343,31 +343,29 @@ pub fn ssxaudio_avalanche_update_stub(_c: &mut Cpu) {}
 /// rider it plays for is now, if that rider is still in the race.
 pub fn ssxaudio_avalanche_sound_callback(c: &mut Cpu, this: u64, inst: u32) -> R<()> {
     let audio = this as u32;
-    guest_call::with_stack(c, 0x70, |c| {
-        let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
-        let riders = i64::from(c.read_object::<Ai, _>(race, |a| a.riders_allocated));
-        let index = read_audio(c, audio, |a| a.avalanche_rider_index);
-        if i64::from(index) >= riders {
-            return Ok(());
-        }
-        let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
-        let index = read_audio(c, audio, |a| a.avalanche_rider_index) as u32;
-        // `race + 0x28 + 4 * index`: rider -1 and riders 6 and 7 are the words next to the table.
-        let off = RACE_RIDERS.wrapping_add(index << 2);
-        let Some(rider) = c.read_object::<Ai, _>(race, |a| a.table_word(off)) else {
-            (c.hooks.fatal)(
-                c,
-                0x0029_e4a0,
-                "SSXAudioSystem_AvalancheSoundCallback: rider index outside the race's tables",
-            );
-            return Ok(());
-        };
-        let position = call_listener(c, rider, LISTENER_VT_SLOT_28)?;
-        let data = update_avalanche_data(c, audio, position as u32);
-        let volume = guest_call::call_words(c, CALC_AVALANCHE_VOLUME, &[this, sx(data)])?;
-        c.with_view(inst, |i: &mut BankMonitorInstance| i.volume = volume as u32);
-        Ok(())
-    })
+    let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
+    let riders = i64::from(c.read_object::<Ai, _>(race, |a| a.riders_allocated));
+    let index = read_audio(c, audio, |a| a.avalanche_rider_index);
+    if i64::from(index) >= riders {
+        return Ok(());
+    }
+    let race = guest_call::call_words(c, GET_RACE_MAN, &[])? as u32;
+    let index = read_audio(c, audio, |a| a.avalanche_rider_index) as u32;
+    // `race + 0x28 + 4 * index`: rider -1 and riders 6 and 7 are the words next to the table.
+    let off = RACE_RIDERS.wrapping_add(index << 2);
+    let Some(rider) = c.read_object::<Ai, _>(race, |a| a.table_word(off)) else {
+        (c.hooks.fatal)(
+            c,
+            0x0029_e4a0,
+            "SSXAudioSystem_AvalancheSoundCallback: rider index outside the race's tables",
+        );
+        return Ok(());
+    };
+    let position = call_listener(c, rider, LISTENER_VT_SLOT_28)?;
+    let data = update_avalanche_data(c, audio, position as u32);
+    let volume = guest_call::call_words(c, CALC_AVALANCHE_VOLUME, &[this, sx(data)])?;
+    c.with_view(inst, |i: &mut BankMonitorInstance| i.volume = volume as u32);
+    Ok(())
 }
 
 // --- SSXAudioSystem_PlayWipeoutImpactSfx. ------------------------------------------------------

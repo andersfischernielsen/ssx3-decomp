@@ -15,13 +15,13 @@
 //! macro sequence on it and the riders' direction vectors; every other callee is still a `gcall`
 //! by address.
 //!
-//! Floats: the VU0 distance math of `IsCloserToSecondView` keeps the exact VU0 macro sequence and
-//! stack-vector scratch of the old body; the wipeout progress test uses `FpuF32` (`c.le.s` total
+//! Floats: the VU0 distance math of `IsCloserToSecondView` keeps the exact VU0 macro sequence of
+//! the old body, with its two difference vectors as Rust values; the wipeout progress test uses `FpuF32` (`c.le.s` total
 //! order) and the speech context compares through the explicit `f12`.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames and saved registers (apart from the
-//! scratch vectors of `IsCloserToSecondView`), the stale argument registers left for callees that
-//! ignore them, the `v0` leftovers of void functions and the stack-local key copy of
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers (also the stack
+//! copies of `IsCloserToSecondView`'s vectors and the 128-bit `v0`/`v1` loads between them), the
+//! stale argument registers left for callees that ignore them, the `v0` leftovers of void functions and the stack-local key copy of
 //! `StartAmbienceLoop` (the same unaligned 8-byte copy goes straight from `.data` to the queue
 //! slot). Kernel services: none (all calls are game functions).
 
@@ -158,18 +158,6 @@ fn gp(c: &Cpu) -> u32 {
     c.g[GP][0] as u32
 }
 
-/// Run `f` with a scratch buffer of `size` bytes below `sp`; restore `sp` when `f` succeeded.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- CrowdAudio_InstanceSetSourceParam (0x2a5cd8). ---------------------------------------------
 
 /// `void CrowdAudio_InstanceSetSourceParam(Instance* inst, int source, int value)` (0x2a5cd8):
@@ -222,49 +210,41 @@ pub fn ssx_audio_is_closer_to_second_view(c: &mut Cpu, this: u32, pos: u32) -> R
     if (c.g[V0][0] as i64) < 2 {
         return Ok(0);
     }
-    with_stack(c, 0x30, |c, base| -> R<u32> {
-        let _ = gcall(c, GET_VIEW_POS, [this, 0])?;
-        let p0 = c.g[V0][0] as u32;
-        let eye = c.read_object::<GameCamera, _>(p0.wrapping_sub(0x20), |g| g.eye);
-        c.vu0().set_vf(3, eye);
-        c.lqc2(4, pos);
-        c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, base.wrapping_add(0x10));
-        c.lq(2, base.wrapping_add(0x10));
-        c.sq(2, base);
-        let _ = gcall(c, GET_VIEW_POS, [this, 1])?;
-        let p1 = c.g[V0][0] as u32;
-        let eye = c.read_object::<GameCamera, _>(p1.wrapping_sub(0x20), |g| g.eye);
-        c.vu0().set_vf(3, eye);
-        c.lqc2(4, pos);
-        c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
-        c.sqc2(5, base.wrapping_add(0x20));
-        c.lq(3, base.wrapping_add(0x20));
-        c.sq(3, base.wrapping_add(0x10));
-        // dot0 (f1)
-        c.lqc2(3, base);
-        c.lqc2(5, base);
-        c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-        c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
-        c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-        c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-        c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-        c.qmfc2(A0, 4);
-        c.mtc1(A0, 1);
-        // dot1 (f0)
-        c.lqc2(3, base.wrapping_add(0x10));
-        c.lqc2(5, base.wrapping_add(0x10));
-        c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
-        c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
-        c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
-        c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
-        c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
-        c.qmfc2(V1, 4);
-        c.mtc1(V1, 0);
-        c.c_lt_s(1, 0);
-        let r = if !c.fcc() { 1 } else { 0 };
-        Ok(r)
-    })
+    let _ = gcall(c, GET_VIEW_POS, [this, 0])?;
+    let p0 = c.g[V0][0] as u32;
+    let to_first = eye_offset(c, p0, pos);
+    let _ = gcall(c, GET_VIEW_POS, [this, 1])?;
+    let p1 = c.g[V0][0] as u32;
+    let to_second = eye_offset(c, p1, pos);
+    // dot0 (f1), then dot1 (f0).
+    squared_length(c, to_first, A0, 1);
+    squared_length(c, to_second, V1, 0);
+    c.c_lt_s(1, 0);
+    Ok(if !c.fcc() { 1 } else { 0 })
+}
+
+/// The eye of the view whose position record is at `view` (its camera `0x20` before it), less
+/// the vector at `pos`, as VU0 makes it in `vf5`.
+fn eye_offset(c: &mut Cpu, view: u32, pos: u32) -> [u32; 4] {
+    let eye = c.read_object::<GameCamera, _>(view.wrapping_sub(0x20), |g| g.eye);
+    c.vu0().set_vf(3, eye);
+    c.lqc2(4, pos);
+    c.vu0().sub(0b1111, 5, 3, Src::Vec(4));
+    c.vu0().vf(5)
+}
+
+/// The dot product of `v` with itself (x, y and z, through `vf0.w`'s `add`), as VU0 makes it,
+/// moved through the integer register `gpr` into the float register `fpr`.
+fn squared_length(c: &mut Cpu, v: [u32; 4], gpr: usize, fpr: usize) {
+    c.vu0().set_vf(3, v);
+    c.vu0().set_vf(5, v);
+    c.vu0().add(0b1000, 6, 0, Src::Bc(0, W));
+    c.vu0().mul(0b1111, 4, 3, Src::Vec(5));
+    c.vu0().adda(0b1000, 4, Src::Bc(4, Y));
+    c.vu0().madda(0b1000, 6, Src::Bc(4, Z));
+    c.vu0().madd(0b1000, 4, 6, Src::Bc(4, W));
+    c.qmfc2(gpr, 4);
+    c.mtc1(gpr, fpr);
 }
 
 // --- SSXAudioSystem_StartAmbienceLoop (0x2910e0). ---------------------------------------------

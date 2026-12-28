@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -141,19 +142,6 @@ fn rd(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr(c: &mut Cpu, a: u32, v: u32) {
     c.bus.write32(a, v);
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` (old prologue size); `sp` is restored
-/// only on a normal return, as the generated body leaves it decremented when unwound.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let frame = sx((stack as u32).wrapping_sub(bytes));
-    c.g[SP][0] = frame;
-    let result = f(c, frame as u32);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// `mPosition[count] = value`, the array inline in the bank manager (`opts_position`).
@@ -475,7 +463,9 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
 /// `void SSXAudioSystem_PlayObjectSound(SSXAudioSystem* self, WorldObject* obj, int sound)`
 /// (0x2974a0): play a world object's one-shot sound at the object's position.
 pub fn ssx_audio_system_play_object_sound(c: &mut Cpu, sys: u32, obj: u32, sound: u64) -> R<()> {
-    with_stack(c, 0x90, |c, frame_sp| {
+    // The object's position, whose address the monitor's position table keeps and the callees
+    // read: the old frame, with the position at its offset 0.
+    lend(c, 0x90, |c, frame_sp| {
         play_object_sound_body(c, sys, obj, sound, frame_sp)
     })
 }

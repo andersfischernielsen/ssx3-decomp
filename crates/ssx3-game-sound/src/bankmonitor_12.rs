@@ -29,7 +29,7 @@ use crate::abi::{arg, set_ret};
 use crate::bankmonitor_17::beat_pos;
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
-use crate::guest_call::{call_words, with_stack};
+use crate::guest_call::call_words;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, T0};
 use ssx3_ee_rt::cpu::sx;
@@ -892,7 +892,7 @@ fn execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
 /// `PATH_ExecuteAction` (0x003cfc30): run one action item of a path event across the voices its
 /// mask names, dispatch by opcode, and return the item's skip bit.
 pub fn path_execute_action(c: &mut Cpu, event: u32, item: u32) -> R<u32> {
-    with_stack(c, 0x1e0, |c| execute_action(c, event, item))
+    execute_action(c, event, item)
 }
 
 // --- Register adapter (the override table). ----------------------------------------------------

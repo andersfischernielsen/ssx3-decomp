@@ -37,6 +37,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, audio_of, audio_vbase, read_audio, with_audio,
 };
 use ssx3_game_base::race::{Ai, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -201,18 +202,6 @@ fn call_full(c: &mut Cpu, f: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`; restore `sp` on success.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Call `cBankMonitor::BANKMONITOR_DestroyAll1(callback)` through the monitor vtable slot
 /// `+0x18` (`root+0xab0` table), re-reading every word at the call site like the old body.
 fn bank_monitor_destroy_all1(c: &mut Cpu, this: u32, key_addr: u32) -> R<()> {
@@ -325,7 +314,8 @@ fn a_ssx_audio_system_set_fade_mode(c: &mut Cpu) {
 /// arrays, clear the global bank-sys pointer, destroy the bank manager and sound manager
 /// reference for bit 2, and delete `this` for bit 1.
 pub fn midi_banks_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_stack(c, 0x90, |c, frame| {
+    // The old frame, for the vtable copies whose addresses the virtual bases keep.
+    lend(c, 0x90, |c, frame| {
         let owner = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
         wr32(c, this.wrapping_add(0x0c), VT_BANKSYS);
         let sub = vbase(c, owner.wrapping_add(BANK_MONITOR_OFFSET));

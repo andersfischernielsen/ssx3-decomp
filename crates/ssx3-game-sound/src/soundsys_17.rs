@@ -13,12 +13,12 @@
 //!
 //! Floats: the speed-to-volume multiply and truncation of the takeoff sound and the
 //! landing volume comparisons use `FpuF32` (PS2 total order and truncating conversion);
-//! the landing volume curve is copied from its `.rodata` address into a scratch frame
-//! passed to `Audio_EvalCurve5` and the volume byte goes through the old truncate/clamp
+//! the landing volume curve is copied from its `.rodata` address into a guest buffer
+//! lent (`scratch::lend`) to `Audio_EvalCurve5` and the volume byte goes through the old truncate/clamp
 //! sequence.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers (apart
-//! from the 0x30-byte curve scratch of `PlayLandingSound`), stale argument registers
+//! from the curve lent by `PlayLandingSound`), stale argument registers
 //! left for callees that ignore them, `v0` leftovers of void functions, and the
 //! callee-saved `f20` copy of the landing speed argument. Kernel services: none (all
 //! calls are game functions).
@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -117,18 +118,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp`; restore `sp` when `f` succeeded.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// The shared inlined level push of `PlayLandingSound` and `PlayTakeoffSound`: create a
@@ -318,27 +307,29 @@ pub fn ssx_audio_system_play_landing_sound(
     // Volume from the landing-speed curve, sample from the surface type.
     let landing_speed = FpuF32::from_f32(read_rider(c, rider, |x| x.last_land_speed));
     c.f[12] = landing_speed.0;
-    let (volume, sample) = with_stack(c, 0x30, |c, base| -> R<(u32, u32)> {
+    // The curve is copied to guest memory lent to `Audio_EvalCurve5`, which reads it.
+    scratch::lend(c, 0x30, |c, base| -> R<()> {
         for i in 0..5u32 {
             let src = LANDING_VOLUME_CURVE.wrapping_add(8 * i);
             let w = Addr(src).read_u64_unaligned(c);
             Addr(base.wrapping_add(8 * i)).write_u64_unaligned(c, w);
         }
         let _ = gcall(c, AUDIO_EVAL_CURVE5, [base])?;
-        let mut vol = FpuF32(c.f[0]).to_i32() as i64;
-        if vol >= 128 {
-            vol = 127;
-        }
-        if vol <= -1 {
-            vol = 0;
-        }
-        let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
-        let _ = gcall(c, GET_SURFACE_SOUND_TYPE, [sys, rider])?;
-        let surface = c.g[V0][0] as u32;
-        let add = if local { 1u32 } else { 5u32 };
-        let sample = surface.wrapping_shl(3).wrapping_add(add);
-        Ok((vol as u32, sample))
+        Ok(())
     })?;
+    let mut vol = FpuF32(c.f[0]).to_i32() as i64;
+    if vol >= 128 {
+        vol = 127;
+    }
+    if vol <= -1 {
+        vol = 0;
+    }
+    let local = read_rider(c, rider, |x| x.is_human != 0 && x.is_local != 0);
+    let _ = gcall(c, GET_SURFACE_SOUND_TYPE, [sys, rider])?;
+    let surface = c.g[V0][0] as u32;
+    let add = if local { 1u32 } else { 5u32 };
+    let sample = surface.wrapping_shl(3).wrapping_add(add);
+    let volume = vol as u32;
 
     // Fade out the previous landing sound unless its channel is gone.
     let _ = gcall(c, SND_LOCK, [])?;

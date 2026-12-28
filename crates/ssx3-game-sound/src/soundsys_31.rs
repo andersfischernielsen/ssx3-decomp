@@ -27,7 +27,7 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
-use crate::guest_call::{call_method, call_words, with_stack};
+use crate::guest_call::{call_method, call_words};
 use crate::ps2f::FpuF32;
 use crate::soundsys_10::{bm, bm_mut, set_callback, set_position};
 use crate::soundsys_37::{self, audio_push_params_bank_sound};
@@ -305,25 +305,23 @@ pub fn ssx_audio_system_play_handplant_sfx(c: &mut Cpu, this: u32, rider: u32) -
 /// an avalanche, which starts with its first user and stops with its last one.
 pub fn ssx_audio_system_set_avalanche_sound(c: &mut Cpu, this: u64, on: u64) -> R<()> {
     let audio = this as u32;
-    with_stack(c, 0xd0, |c| {
-        let users = read_audio(c, audio, |a| a.avalanche_instance_count) as u32;
-        if on != 0 {
-            with_audio(c, audio, |a| {
-                a.avalanche_instance_count = users.wrapping_add(1) as i32;
-            });
-            if users == 0 {
-                start_avalanche_sound(c, this)?;
-            }
-        } else {
-            with_audio(c, audio, |a| {
-                a.avalanche_instance_count = users.wrapping_sub(1) as i32;
-            });
-            if users == 1 {
-                stop_avalanche_sound(c, this as u32)?;
-            }
+    let users = read_audio(c, audio, |a| a.avalanche_instance_count) as u32;
+    if on != 0 {
+        with_audio(c, audio, |a| {
+            a.avalanche_instance_count = users.wrapping_add(1) as i32;
+        });
+        if users == 0 {
+            start_avalanche_sound(c, this)?;
         }
-        Ok(())
-    })
+    } else {
+        with_audio(c, audio, |a| {
+            a.avalanche_instance_count = users.wrapping_sub(1) as i32;
+        });
+        if users == 1 {
+            stop_avalanche_sound(c, this as u32)?;
+        }
+    }
+    Ok(())
 }
 
 /// The monitor that the audio system at `audio` plays its sounds on.

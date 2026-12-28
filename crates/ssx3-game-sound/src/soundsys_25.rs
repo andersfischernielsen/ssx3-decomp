@@ -14,8 +14,8 @@
 //!
 //! `SSXAudioSystem_LoadGruntBank` (0x0029f3f8) is native: the two bank paths (`"%s%s"` over
 //! `data/audio/` and a `GRNT_*.bnk` name picked by the grunt voice) are Rust byte strings; each
-//! `SndBankMan_LoadBank` (0x28bc58) call is lent its own `with_stack` buffer that typed code
-//! filled (the accepted bridge), so no legacy `sprintf` writes guest-stack scratch.
+//! `SndBankMan_LoadBank` (0x28bc58) call is lent its own guest buffer (`scratch::lend`) that typed
+//! code filled (the accepted bridge), so no legacy `sprintf` writes guest-stack scratch.
 //!
 //! Floats: `SSXAudioSystem_ArcadeSay2145`'s `0 <= value` test uses `FpuF32` total order; the
 //! explicit `f12 = 0` (from `mtc1 $0, $f12` or `mov.s $f12, $f20` with `f20 = 0`) is set at the
@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, read_rider};
+use ssx3_game_base::scratch;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -129,18 +130,6 @@ fn call_full8(c: &mut Cpu, f: u32, args: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`; restore `sp` only on success.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- SSXAudioSystem_LoadGruntBank. -------------------------------------------------------------
 
 const GET_RACE_MAN: u32 = 0x0028_b1d8;
@@ -179,8 +168,8 @@ fn grunt_bank_file(voice: u64) -> &'static [u8] {
 fn load_grunt_slot(c: &mut Cpu, sys: u32, slot: u32, file: &[u8]) -> R<()> {
     let mut path = GRUNT_DIR.to_vec();
     path.extend_from_slice(file);
-    let size = (path.len() as u32).wrapping_add(0x11).max(0x40);
-    with_stack(c, size, |c, buf| {
+    let size = (path.len() as u32).wrapping_add(1);
+    scratch::lend(c, size, |c, buf| -> R<()> {
         for (i, b) in path.iter().enumerate() {
             c.sb(buf.wrapping_add(i as u32), *b as u64);
         }
@@ -570,7 +559,9 @@ pub fn crowd_audio_ctor(
     let v0 = vbase(c, this);
     wr32(c, v0.wrapping_add(0x1d4), VT_BANK_SUB2);
     if inchrg == 0 {
-        with_stack(c, 0xb0, |c, sp| {
+        // The vtable copies stay in guest memory (their addresses go into the objects'
+        // vtable words), at the old frame's size and offsets.
+        scratch::lend(c, 0xb0, |c, sp| -> R<()> {
             let q0 = c.ld(VT_BANK_SUB);
             let q1 = c.ld(VT_BANK_SUB + 8);
             let q2 = c.ld(VT_BANK_SUB + 0x10);

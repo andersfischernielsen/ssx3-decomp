@@ -21,9 +21,9 @@ use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
 
@@ -97,18 +97,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 fn lit4_bits(c: &mut Cpu, off: i32) -> u32 {
     let at = gp(c).wrapping_add(off as u32);
     c.bus.read32(at)
-}
-
-/// Scratch frame below `sp` (restored when `f` succeeds, like the old frame's epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buffer = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(buffer);
-    let r = f(c, buffer);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -282,7 +270,9 @@ fn dtor_fixup_tables(c: &mut Cpu, this: u32, frame: u32) {
 /// array, run the controller destructor, destroy the virtual bases for `flags & 2`, and delete
 /// the object for `flags & 1`. `flags` is checked as the old whole 64-bit register.
 pub fn ssx_audio_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_stack(c, 0x100, |c, frame| -> R<()> {
+    // The `flags == 0` vtable copies live in this frame and their addresses stay in the
+    // object's vptrs: the whole old frame is lent, at its old size and offsets.
+    scratch::lend(c, 0x100, |c, frame| -> R<()> {
         wr32(c, this.wrapping_add(AUD_MUSIC_OBJ), VTABLE_MUSIC);
         wr32(c, this.wrapping_add(AUD_OBJECT_VPTR), VTABLE_OBJECT);
         wr32(c, this.wrapping_add(AUD_SPEECH_VPTR), VTABLE_SPEECH);

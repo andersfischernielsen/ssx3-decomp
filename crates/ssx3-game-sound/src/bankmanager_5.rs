@@ -19,8 +19,8 @@
 //!
 //! The not-in-charge construction vtable fix-up of the bank manager destructor writes a pointer
 //! into the object's `cSoundSys` vptr field while the object lives, so its 0x80-byte stack frame
-//! is reproduced: the stack copy of the vtable is written to the same offsets and the pointer
-//! stored in the object is the old frame's address.
+//! is lent whole: the stack copy of the vtable is written to the same offsets and the pointer
+//! stored in the object is the lent block's address.
 //!
 //! Not reproduced on purpose: cycle charges, the guest stack frames and register saves of the
 //! other functions, event delivery inside loops, the scratch registers and void `v0` leftovers,
@@ -37,6 +37,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
 };
 use ssx3_game_base::gamemode::read_game_mode_man;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -220,19 +221,6 @@ fn copy_table(c: &mut Cpu, src: u32, dst: u32, count: u32) {
     }
 }
 
-/// Runs `f` with `bytes` of scratch below the stack pointer; restores the stack pointer on
-/// success (an unwinding callee leaves the old frame's lowered `sp`, as the old body did).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
-}
-
 /// Call `f` with a fixed set of 32-bit arguments and return its full 64-bit `v0`.
 fn gcall_v0(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>) -> R<u64> {
     gcall(c, f, a)?;
@@ -305,13 +293,18 @@ pub fn snd_bank_man_unlink_bank(c: &mut Cpu, this: u32, i: u32) -> R<()> {
     Ok(())
 }
 
+/// `SndBankMan_dtor`'s old frame, whose base holds the stack copy of the vtable.
+const DTOR_FRAME: u32 = 0x80;
+
 /// `SndBankMan_dtor(self, flags)` (0x0028bb10, `cBankManager::~cBankManager`): fix up the
 /// subobject vtables, destroy the `mBank` array back to front and free it (count from the new[]
 /// cookie), destroy the monitor and async bases, the `cSoundSys` base when bit 1 is set, and
 /// delete `this` when bit 0 is set. With `flags == 0` the construction vtable is copied to the
 /// stack with its rebased slot delta and its pointer stored into `this->cSoundSys + 4`.
 pub fn snd_bank_man_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
-    with_stack(c, 0x80, |c, scratch| {
+    // The old 0x80-byte frame is lent whole: the vtable copy at its base stays in the
+    // `cSoundSys` vptr (g++ 2.95's not-in-charge stack copy).
+    lend(c, DTOR_FRAME, |c, scratch| -> R<()> {
         wr32(c, this.wrapping_add(BM_MONITOR_VPTR), 0x0048_3b48);
         let sound = rd(c, this.wrapping_add(BM_SOUND_SYS_PTR));
         wr32(c, this.wrapping_add(BM_ASYNC_VPTR), 0x0048_3ad8);

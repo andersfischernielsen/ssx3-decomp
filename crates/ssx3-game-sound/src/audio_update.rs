@@ -10,13 +10,13 @@
 //! the configured rate. The countdown beeps read their 1/60 s factors from the game's own
 //! constants. Nothing else here depends on the rate.
 //!
-//! Left out on purpose: cycle charges, the saved registers in the stack frames (the frames
-//! themselves are kept, so a callee sees the same `sp`), event delivery inside the rider search
-//! loops, and the scratch registers other than the result.
+//! Left out on purpose: cycle charges, the stack frames and their saved registers (no callee
+//! reads the caller's frame), event delivery inside the rider search loops, and the scratch
+//! registers other than the result.
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::guest_call::{call_words, with_stack};
+use crate::guest_call::call_words;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -261,32 +261,30 @@ fn below_race_count(c: &mut Cpu, index: u32, players: bool) -> R<bool> {
 /// `self` is handed on as a whole register. Returns what the last call leaves in `v0`.
 pub fn ssx_audio_system_update(c: &mut Cpu, this: u64, dt: FpuF32) -> R<u64> {
     let sys = this as u32;
-    with_stack(c, 0x30, |c| {
+    c.f[12] = dt.0;
+    let flash = call_words(c, POLL_FLASH_SOUND, &[])?;
+    c.f[12] = dt.0;
+    if flash != 0 {
+        let instance = call_words(c, GET_INSTANCE, &[])?;
+        c.f[12] = 0;
+        call_words(c, RESTART_HANDLE_SOUND, &[instance])?;
         c.f[12] = dt.0;
-        let flash = call_words(c, POLL_FLASH_SOUND, &[])?;
-        c.f[12] = dt.0;
-        if flash != 0 {
-            let instance = call_words(c, GET_INSTANCE, &[])?;
-            c.f[12] = 0;
-            call_words(c, RESTART_HANDLE_SOUND, &[instance])?;
-            c.f[12] = dt.0;
+    }
+    call_words(c, UPDATE_BANKS_AND_STREAMS, &[this])?;
+    update_duck_stream(c, this)?;
+    call_words(c, UPDATE_FADE, &[this])?;
+    call_words(c, UPDATE_MIX_RAMP, &[this])?;
+    let app = call_words(c, GET_APP, &[])? as u32;
+    if c.lw(app.wrapping_add(APP_GAME_MODULE)) != 0 {
+        call_words(c, UPDATE_MUSIC_INTENSITY, &[this])?;
+        // The speech ducking may leave `v0` alone, so from here on it holds what the game has
+        // in it before that call: this constant, or what the race part ends with.
+        c.g[V0][0] = UPDATE_STATE_RACE;
+        if sx(read_audio(c, sys, |a| a.audio_update_state) as u32) == UPDATE_STATE_RACE {
+            update_race(c, this)?;
         }
-        call_words(c, UPDATE_BANKS_AND_STREAMS, &[this])?;
-        update_duck_stream(c, this)?;
-        call_words(c, UPDATE_FADE, &[this])?;
-        call_words(c, UPDATE_MIX_RAMP, &[this])?;
-        let app = call_words(c, GET_APP, &[])? as u32;
-        if c.lw(app.wrapping_add(APP_GAME_MODULE)) != 0 {
-            call_words(c, UPDATE_MUSIC_INTENSITY, &[this])?;
-            // The speech ducking may leave `v0` alone, so from here on it holds what the game has
-            // in it before that call: this constant, or what the race part ends with.
-            c.g[V0][0] = UPDATE_STATE_RACE;
-            if sx(read_audio(c, sys, |a| a.audio_update_state) as u32) == UPDATE_STATE_RACE {
-                update_race(c, this)?;
-            }
-        }
-        call_words(c, UPDATE_SPEECH_DUCKING, &[this])
-    })
+    }
+    call_words(c, UPDATE_SPEECH_DUCKING, &[this])
 }
 
 /// The part of [`ssx_audio_system_update`] that watches the stream the mix is ducked for.
@@ -360,47 +358,45 @@ fn update_race(c: &mut Cpu, this: u64) -> R<()> {
 /// other value the rider with that id. When nobody fits it is rider 0. The race manager is asked
 /// for again at every step.
 pub fn ssx_audio_system_find_rider(c: &mut Cpu, which: u64) -> R<u64> {
-    with_stack(c, 0x50, |c| {
-        if call_words(c, IS_REPLAY_PLAYING, &[])? != 0 {
-            let race = call_words(c, GET_RACE_MAN, &[])? as u32;
-            let view = c.read_object::<Ai, _>(race, |a| a.players[0]);
-            if view == 0 {
-                return Ok(0);
-            }
-            return Ok(c.lw(view.wrapping_add(VIEW_RIDER)));
+    if call_words(c, IS_REPLAY_PLAYING, &[])? != 0 {
+        let race = call_words(c, GET_RACE_MAN, &[])? as u32;
+        let view = c.read_object::<Ai, _>(race, |a| a.players[0]);
+        if view == 0 {
+            return Ok(0);
         }
-        if which == LEADING_PLAYER {
-            let mut leader = 0;
-            let mut best = WORST_RANKING;
-            let mut i = 0;
-            while below_race_count(c, i, true)? {
-                let rider = race_rider(c, i)? as u32;
-                if is_local_player(c, rider) {
-                    let ranking = read_rider(c, rider, |r| r.race_ranking) as i64;
-                    if ranking < best {
-                        best = ranking;
-                        leader = i;
-                    }
-                }
-                i += 1;
-            }
-            return race_rider(c, leader);
-        }
+        return Ok(c.lw(view.wrapping_add(VIEW_RIDER)));
+    }
+    if which == LEADING_PLAYER {
+        let mut leader = 0;
+        let mut best = WORST_RANKING;
         let mut i = 0;
-        while below_race_count(c, i, false)? {
-            let rider = race_rider(c, i)?;
-            let found = if which == FIRST_PLAYER {
-                is_local_player(c, rider as u32)
-            } else {
-                read_rider(c, rider as u32, |r| r.view_index) as i64 as u64 == which
-            };
-            if found {
-                return Ok(rider);
+        while below_race_count(c, i, true)? {
+            let rider = race_rider(c, i)? as u32;
+            if is_local_player(c, rider) {
+                let ranking = read_rider(c, rider, |r| r.race_ranking) as i64;
+                if ranking < best {
+                    best = ranking;
+                    leader = i;
+                }
             }
             i += 1;
         }
-        race_rider(c, 0)
-    })
+        return race_rider(c, leader);
+    }
+    let mut i = 0;
+    while below_race_count(c, i, false)? {
+        let rider = race_rider(c, i)?;
+        let found = if which == FIRST_PLAYER {
+            is_local_player(c, rider as u32)
+        } else {
+            read_rider(c, rider as u32, |r| r.view_index) as i64 as u64 == which
+        };
+        if found {
+            return Ok(rider);
+        }
+        i += 1;
+    }
+    race_rider(c, 0)
 }
 
 /// `float* SSXAudioSystem_GetChannelGainPtr(SSXAudioSystem* self, int group, int index)`
@@ -423,18 +419,16 @@ pub fn ssx_audio_system_get_channel_gain_ptr(this: u32, group: u64, index: u64) 
 /// loaded, it has a replay, and the replay's state is neither 0 nor 10 or more (signed). `self` is
 /// not read. The game module is asked for twice, and the state is read through the second answer.
 pub fn ssx_audio_system_is_replay_playing(c: &mut Cpu) -> R<bool> {
-    with_stack(c, 0x10, |c| {
-        if call_words(c, IS_IN_GAME, &[])? == 0 {
-            return Ok(false);
-        }
-        let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
-        if c.read_object::<GameModule, _>(module, |g| g.replay) == 0 {
-            return Ok(false);
-        }
-        let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
-        let replay = c.read_object::<GameModule, _>(module, |g| g.replay);
-        Ok(is_playback(replay_state(c, replay)))
-    })
+    if call_words(c, IS_IN_GAME, &[])? == 0 {
+        return Ok(false);
+    }
+    let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
+    if c.read_object::<GameModule, _>(module, |g| g.replay) == 0 {
+        return Ok(false);
+    }
+    let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
+    let replay = c.read_object::<GameModule, _>(module, |g| g.replay);
+    Ok(is_playback(replay_state(c, replay)))
 }
 
 /// `GameModule* SSXAudioSystem_GetGameModule()` (0x28b1c8): the application's game module.
@@ -462,18 +456,16 @@ pub fn ssx_audio_system_get_race_man(c: &mut Cpu) -> u32 {
 /// is left in `v0`: the leading player's pointer, or the preset call's result (the method's
 /// answer, the address of the preset, when that call leaves `v0` alone).
 pub fn ssx_audio_system_apply_mix_paint(c: &mut Cpu, this: u64, rider: u64, paint: u64) -> R<u64> {
-    with_stack(c, 0x40, |c| {
-        let leader = call_words(c, FIND_RIDER, &[this, LEADING_PLAYER])?;
-        if rider != leader || paint == 0 {
-            return Ok(leader);
-        }
-        let paint = paint as u32;
-        let preset = sx(read_kind::<WpMix, _>(c, paint, |d| d.mix_preset) as u32);
-        // The method answered the address of the preset in `v0`, which a callee that sets no
-        // result leaves.
-        c.g[V0][0] = sx(paint.wrapping_add(PAINT_PRESET));
-        call_words(c, SET_MIX_PRESET, &[this, preset])
-    })
+    let leader = call_words(c, FIND_RIDER, &[this, LEADING_PLAYER])?;
+    if rider != leader || paint == 0 {
+        return Ok(leader);
+    }
+    let paint = paint as u32;
+    let preset = sx(read_kind::<WpMix, _>(c, paint, |d| d.mix_preset) as u32);
+    // The method answered the address of the preset in `v0`, which a callee that sets no
+    // result leaves.
+    c.g[V0][0] = sx(paint.wrapping_add(PAINT_PRESET));
+    call_words(c, SET_MIX_PRESET, &[this, preset])
 }
 
 /// `void SSXAudioSystem_UpdateMusicFadeIn(SSXAudioSystem* self)` (0x28f000): one step of the
@@ -491,36 +483,34 @@ pub fn ssx_audio_system_apply_mix_paint(c: &mut Cpu, this: u64, rider: u64, pain
 pub fn ssx_audio_system_update_music_fade_in(c: &mut Cpu, this: u64) -> R<u64> {
     let sys = this as u32;
     let music = sx(sys.wrapping_add(SYS_AUDIO));
-    with_stack(c, 0x30, |c| {
-        let tag = call_words(c, MUSIC_GET_SONG_TAG, &[music])? as u32;
-        if (1..=3).contains(&tag) {
-            // The command may leave `v0` alone; the game has the tag test's result in it.
-            c.g[V0][0] = 1;
-            return call_words(c, MUSIC_PLAYER_PATH_CMD_A, &[music, PATH_CONTROL_MAX]);
+    let tag = call_words(c, MUSIC_GET_SONG_TAG, &[music])? as u32;
+    if (1..=3).contains(&tag) {
+        // The command may leave `v0` alone; the game has the tag test's result in it.
+        c.g[V0][0] = 1;
+        return call_words(c, MUSIC_PLAYER_PATH_CMD_A, &[music, PATH_CONTROL_MAX]);
+    }
+    with_audio(c, sys, |a| {
+        if sx(a.music_ramp_state as u32) != MUSIC_FADING_IN {
+            a.music_ramp_state = MUSIC_FADING_IN as i32;
+            a.music_ramp_counter = 0;
         }
-        with_audio(c, sys, |a| {
-            if sx(a.music_ramp_state as u32) != MUSIC_FADING_IN {
-                a.music_ramp_state = MUSIC_FADING_IN as i32;
-                a.music_ramp_counter = 0;
-            }
-        });
-        let leader = call_words(c, FIND_RIDER, &[this, LEADING_PLAYER])?;
-        let frames = match call_words(c, GET_RIDER_RATING_TIER, &[this, leader])? {
-            1 => FADE_FRAMES[1],
-            2 => FADE_FRAMES[2],
-            _ => FADE_FRAMES[0],
-        };
-        let length = tick::ticks_from_frames60(c, frames) as i32;
-        let ticks = read_audio(c, sys, |a| a.music_ramp_counter);
-        let share = FpuF32::from_i32(ticks).div(FpuF32::from_i32(length));
-        let next = if ticks < length { ticks + 1 } else { length };
-        with_audio(c, sys, |a| a.music_ramp_counter = next);
-        let share = share.min(FpuF32::ONE).max(FpuF32::ZERO);
-        let control = (share * PATH_CONTROL_MAX_F).to_i32();
-        // As above; here it is the next count, also when the stored one stopped at the length.
-        c.g[V0][0] = sx((ticks as u32).wrapping_add(1));
-        call_words(c, MUSIC_PLAYER_PATH_CMD_A, &[music, sx(control as u32)])
-    })
+    });
+    let leader = call_words(c, FIND_RIDER, &[this, LEADING_PLAYER])?;
+    let frames = match call_words(c, GET_RIDER_RATING_TIER, &[this, leader])? {
+        1 => FADE_FRAMES[1],
+        2 => FADE_FRAMES[2],
+        _ => FADE_FRAMES[0],
+    };
+    let length = tick::ticks_from_frames60(c, frames) as i32;
+    let ticks = read_audio(c, sys, |a| a.music_ramp_counter);
+    let share = FpuF32::from_i32(ticks).div(FpuF32::from_i32(length));
+    let next = if ticks < length { ticks + 1 } else { length };
+    with_audio(c, sys, |a| a.music_ramp_counter = next);
+    let share = share.min(FpuF32::ONE).max(FpuF32::ZERO);
+    let control = (share * PATH_CONTROL_MAX_F).to_i32();
+    // As above; here it is the next count, also when the stored one stopped at the length.
+    c.g[V0][0] = sx((ticks as u32).wrapping_add(1));
+    call_words(c, MUSIC_PLAYER_PATH_CMD_A, &[music, sx(control as u32)])
 }
 
 // --- Boost, countdown and speech. ---------------------------------------------------------------
@@ -533,34 +523,32 @@ pub fn ssx_audio_system_update_music_fade_in(c: &mut Cpu, this: u64) -> R<u64> {
 /// Returns what is left in `v0`: the replay test's result, 0 for another rider, the new number of
 /// users (also when negative, before it is set to zero), or the stop call's result.
 pub fn ssx_audio_system_stop_boost_sound(c: &mut Cpu, sys: u32, rider: u32) -> R<u64> {
-    with_stack(c, 0x30, |c| {
-        let replay = call_words(c, IS_REPLAY_PLAYING, &[])?;
-        if replay != 0 {
-            return Ok(replay);
-        }
-        if !is_local_player(c, rider) {
-            return Ok(0);
-        }
-        let users = with_audio(c, sys, |a| {
-            a.turbo_ref = a.turbo_ref.wrapping_sub(1);
-            sx(a.turbo_ref as u32)
-        });
-        if users as i64 > 0 {
-            return Ok(users);
-        }
-        let mut left = users;
-        if users == 0 {
-            let audio = sx(vbase(c, sys.wrapping_add(SYS_AUDIO)));
-            let handle = sx(read_audio(c, sys, |a| a.turbo_handle) as u32);
-            let monitor = sx(vbase(c, audio as u32).wrapping_add(BANK_MONITOR));
-            c.f[12] = 0;
-            // The stop may leave `v0` alone; the game has the sound manager's pointer in it.
-            c.g[V0][0] = audio;
-            left = call_words(c, BANK_MONITOR_STOP_HANDLE, &[monitor, handle, 1])?;
-        }
-        with_audio(c, sys, |a| a.turbo_ref = 0);
-        Ok(left)
-    })
+    let replay = call_words(c, IS_REPLAY_PLAYING, &[])?;
+    if replay != 0 {
+        return Ok(replay);
+    }
+    if !is_local_player(c, rider) {
+        return Ok(0);
+    }
+    let users = with_audio(c, sys, |a| {
+        a.turbo_ref = a.turbo_ref.wrapping_sub(1);
+        sx(a.turbo_ref as u32)
+    });
+    if users as i64 > 0 {
+        return Ok(users);
+    }
+    let mut left = users;
+    if users == 0 {
+        let audio = sx(vbase(c, sys.wrapping_add(SYS_AUDIO)));
+        let handle = sx(read_audio(c, sys, |a| a.turbo_handle) as u32);
+        let monitor = sx(vbase(c, audio as u32).wrapping_add(BANK_MONITOR));
+        c.f[12] = 0;
+        // The stop may leave `v0` alone; the game has the sound manager's pointer in it.
+        c.g[V0][0] = audio;
+        left = call_words(c, BANK_MONITOR_STOP_HANDLE, &[monitor, handle, 1])?;
+    }
+    with_audio(c, sys, |a| a.turbo_ref = 0);
+    Ok(left)
 }
 
 /// `void SSXAudioSystem_UpdateCountdownBeeps(SSXAudioSystem* self)` (0x29cca8): beep through the
@@ -574,49 +562,47 @@ pub fn ssx_audio_system_stop_boost_sound(c: &mut Cpu, sys: u32, rider: u32) -> R
 /// Returns what is left in `v0`, which differs by the way out (the test names each).
 pub fn ssx_audio_system_update_countdown_beeps(c: &mut Cpu, this: u64) -> R<u64> {
     let sys = this as u32;
-    with_stack(c, 0x50, |c| {
-        let replay = call_words(c, IS_REPLAY_PLAYING, &[])?;
-        if replay != 0 {
-            return Ok(replay);
-        }
-        let app = c.lw(gp(c).wrapping_sub(GP_APP));
-        let mode = c.lw((app as u32).wrapping_add(APP_GAME_MODE_MAN)) as u32;
-        if mode == 0 {
-            return Ok(app);
-        }
-        if read_game_mode_man(c, mode, |m| m.is_timed_event) == 0 {
-            return Ok(0);
-        }
-        if (c.lw(OPTION_FLAGS) >> OPTION_NO_COUNTDOWN_BIT) & 1 != 0 {
-            return Ok(1);
-        }
+    let replay = call_words(c, IS_REPLAY_PLAYING, &[])?;
+    if replay != 0 {
+        return Ok(replay);
+    }
+    let app = c.lw(gp(c).wrapping_sub(GP_APP));
+    let mode = c.lw((app as u32).wrapping_add(APP_GAME_MODE_MAN)) as u32;
+    if mode == 0 {
+        return Ok(app);
+    }
+    if read_game_mode_man(c, mode, |m| m.is_timed_event) == 0 {
+        return Ok(0);
+    }
+    if (c.lw(OPTION_FLAGS) >> OPTION_NO_COUNTDOWN_BIT) & 1 != 0 {
+        return Ok(1);
+    }
 
-        let race = call_words(c, GET_RACE_MAN, &[])? as u32;
-        let raced = FpuF32::from_i32(c.read_object::<Ai, _>(race, |a| a.event_timer_tick));
-        let step = FpuF32(c.lw(gp(c).wrapping_sub(GP_RACE_TIME_STEP)) as u32);
-        let limit = unsigned_to_float(read_game_mode_man(c, mode, |m| m.time_limit));
-        let raced_seconds = (raced * step).to_i32();
-        let step = FpuF32(c.lw(gp(c).wrapping_sub(GP_TIME_LIMIT_STEP)) as u32);
-        c.f[12] = (limit * step).0;
-        let limit_seconds = call_words(c, FIXUNSSFSI, &[])? as i32;
-        let left = limit_seconds.wrapping_sub(raced_seconds);
-        let second = left % COUNTDOWN_WRAP_SECONDS;
-        if second <= 0 {
-            return Ok(sx(left as u32));
-        }
+    let race = call_words(c, GET_RACE_MAN, &[])? as u32;
+    let raced = FpuF32::from_i32(c.read_object::<Ai, _>(race, |a| a.event_timer_tick));
+    let step = FpuF32(c.lw(gp(c).wrapping_sub(GP_RACE_TIME_STEP)) as u32);
+    let limit = unsigned_to_float(read_game_mode_man(c, mode, |m| m.time_limit));
+    let raced_seconds = (raced * step).to_i32();
+    let step = FpuF32(c.lw(gp(c).wrapping_sub(GP_TIME_LIMIT_STEP)) as u32);
+    c.f[12] = (limit * step).0;
+    let limit_seconds = call_words(c, FIXUNSSFSI, &[])? as i32;
+    let left = limit_seconds.wrapping_sub(raced_seconds);
+    let second = left % COUNTDOWN_WRAP_SECONDS;
+    if second <= 0 {
+        return Ok(sx(left as u32));
+    }
 
-        let result = if second == read_audio(c, sys, |a| a.last_time) {
-            (second < 11) as u64
-        } else {
-            match second {
-                1..=4 | 6 | 8 | 10 => queue_beep(c, this)?,
-                5 | 7 | 9 => 0,
-                _ => 10,
-            }
-        };
-        with_audio(c, sys, |a| a.last_time = second);
-        Ok(result)
-    })
+    let result = if second == read_audio(c, sys, |a| a.last_time) {
+        (second < 11) as u64
+    } else {
+        match second {
+            1..=4 | 6 | 8 | 10 => queue_beep(c, this)?,
+            5 | 7 | 9 => 0,
+            _ => 10,
+        }
+    };
+    with_audio(c, sys, |a| a.last_time = second);
+    Ok(result)
 }
 
 /// An unsigned word as a float, the way the compiler converts it: a value with the top bit set is
@@ -664,29 +650,27 @@ fn queue_beep(c: &mut Cpu, this: u64) -> R<u64> {
 /// the stream is not ready, else the channel call's result.
 pub fn speech_instance_update(c: &mut Cpu, this: u64, channel: u64) -> R<u64> {
     let started_at = (this as u32).wrapping_add(SPEECH_STARTED);
-    with_stack(c, 0x30, |c| {
-        if call_words(c, SPEECH_IS_STREAM_READY, &[this, channel])? == 0 {
-            c.sw(started_at, 1);
-            return Ok(1);
-        }
-        if c.lw(started_at) == 0 {
-            let played = call_words(c, SPCH_SERVICE_CHANNEL, &[channel])?;
-            c.sw(started_at, 1);
-            return Ok(played);
-        }
-        let speech = c.lw(gp(c).wrapping_add(GP_SPEECH_SYSTEM));
-        let vt = c.lw((speech as u32).wrapping_add(SPEECH_VTABLE)) as u32;
-        let (object, before_next) = method(c, vt, SPEECH_SLOT_BEFORE_NEXT, speech as u32);
-        // `a1` still holds the speech system; the later argument registers stay as they are.
-        c.g[A0][0] = object;
-        c.g[A1][0] = speech;
-        call_ptr(c, before_next, JOB_RA)?;
-        let built = call_words(c, SPCH_DEQUEUE_CHANNEL, &[channel])?;
-        if built != 0 {
-            c.sw(started_at, 0);
-        }
-        Ok(built)
-    })
+    if call_words(c, SPEECH_IS_STREAM_READY, &[this, channel])? == 0 {
+        c.sw(started_at, 1);
+        return Ok(1);
+    }
+    if c.lw(started_at) == 0 {
+        let played = call_words(c, SPCH_SERVICE_CHANNEL, &[channel])?;
+        c.sw(started_at, 1);
+        return Ok(played);
+    }
+    let speech = c.lw(gp(c).wrapping_add(GP_SPEECH_SYSTEM));
+    let vt = c.lw((speech as u32).wrapping_add(SPEECH_VTABLE)) as u32;
+    let (object, before_next) = method(c, vt, SPEECH_SLOT_BEFORE_NEXT, speech as u32);
+    // `a1` still holds the speech system; the later argument registers stay as they are.
+    c.g[A0][0] = object;
+    c.g[A1][0] = speech;
+    call_ptr(c, before_next, JOB_RA)?;
+    let built = call_words(c, SPCH_DEQUEUE_CHANNEL, &[channel])?;
+    if built != 0 {
+        c.sw(started_at, 0);
+    }
+    Ok(built)
 }
 
 // --- Register adapters. -------------------------------------------------------------------------
@@ -849,7 +833,8 @@ mod tests {
     const ANSWER_COUNT: u32 = 8;
     /// Answers by call index (64 bits each), for the callees without one of their own.
     const ANSWERS: u32 = BASE + 0x200;
-    /// The call journal, by call index: the callee, `sp`, the integer lanes, the float lanes.
+    /// The call journal, by call index: the callee, a free word, the integer lanes, the float
+    /// lanes.
     const JOURNAL: u32 = BASE + 0xd000;
     const JOURNAL_ENTRY: u32 = 0x80;
     const CALLS: u32 = 64;
@@ -920,9 +905,9 @@ mod tests {
         (0..SPAN / 4).map(|i| c.bus.read32(BASE + 4 * i)).collect()
     }
 
-    /// A gated fake: journals the callee, `sp` and the argument lanes its real callee takes
-    /// (whole registers), makes the stores the fixture gave this callee, clobbers the
-    /// caller-saved registers, answers (by callee, else by call index) in all 64 bits of `v0`,
+    /// A gated fake: journals the callee and the argument lanes its real callee takes (whole
+    /// registers; not `sp`, the old bodies had frames and the typed ones have none), makes the
+    /// stores the fixture gave this callee, clobbers the caller-saved registers, answers (by callee, else by call index) in all 64 bits of `v0`,
     /// and returns, or unwinds at the chosen call. With the gate off it runs what the slot held.
     fn fake_common(c: &mut Cpu, generated: fn(&mut Cpu), prev: &'static AtomicUsize, lanes: u32) {
         if c.bus.read32(GATE) != MAGIC {
@@ -934,8 +919,6 @@ mod tests {
         assert!(n < CALLS, "too many calls");
         let entry = JOURNAL + JOURNAL_ENTRY * n;
         c.bus.write32(entry, callee);
-        let sp = c.g[SP][0];
-        c.bus.write64(entry + 8, sp);
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
             if lanes & 1 << i != 0 {
                 let v = c.g[reg][0];
@@ -1114,14 +1097,14 @@ mod tests {
             .collect()
     }
 
-    /// Whole `v0`, `pc`, `sp` and `ra` (after a return) into `RESULT`, where the RAM comparison
-    /// sees them.
+    /// Whole `v0`, `pc`, and `sp` and `ra` after a return, into `RESULT`, where the RAM
+    /// comparison sees them. Not `sp` after an unwind: the old body left its frame open there.
     fn keep_result(c: &mut Cpu, ra: u64) {
         let (v0, pc, sp) = (c.g[V0][0], c.pc, c.g[SP][0]);
         c.bus.write64(RESULT, v0);
         c.bus.write32(RESULT + 8, pc);
-        c.bus.write64(RESULT + 0x10, sp);
         if pc == ra as u32 {
+            c.bus.write64(RESULT + 0x10, sp);
             let ra = c.g[RA][0];
             c.bus.write64(RESULT + 0x18, ra);
         }
@@ -1240,9 +1223,9 @@ mod tests {
         }
     }
 
-    /// `v0`, `sp` and the fixture range of a run whose call `n` unwinds; `None` if it makes fewer
+    /// `v0` and the fixture range of a run whose call `n` unwinds; `None` if it makes fewer
     /// calls. The run must stop there: no later call, nothing stored after it, `pc` the unwind
-    /// address.
+    /// address. Not `sp`: the old body left its frame open where the call unwound.
     fn unwound(
         side: &str,
         f: fn(&mut Cpu),
@@ -1250,7 +1233,7 @@ mod tests {
         fix: &Fix,
         seed: u32,
         n: u32,
-    ) -> Option<(u64, u64, Vec<u32>)> {
+    ) -> Option<(u64, Vec<u32>)> {
         let mut c = crate::difftest::fresh();
         setup(&mut c, seed, entry, fix);
         put32(&mut c, UNWIND_AT, n);
@@ -1266,11 +1249,11 @@ mod tests {
         let then = AT_UNWIND.with(|a| a.take());
         let now = snapshot(&mut c);
         assert!(then == now, "{at}: stored after it");
-        Some((c.g[V0][0], c.g[SP][0], now))
+        Some((c.g[V0][0], now))
     }
 
     /// Forced unwinds at every call index below `indices`, over `seeds` fixtures: the same `v0`,
-    /// `sp`, journal and fixture range on both sides. Every index is reached on some seed.
+    /// journal and fixture range on both sides. Every index is reached on some seed.
     fn unwinds(p: Pair, seeds: u32, fix: &Fix, indices: u32) {
         let mut reached = vec![0u32; indices as usize];
         for seed in 0..seeds {
