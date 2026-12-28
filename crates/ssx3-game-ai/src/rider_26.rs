@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{GATE_CONTROL, with_gate_control};
 use ssx3_game_base::race::{GameCamera, GameModule, read_rider};
+use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -56,8 +57,9 @@ const EMITTER_FX_RESET: u32 = 0x002f_1a00;
 /// The world pointer (`gp - 0x848`); its `+0x84` is the stage.
 const GP_WORLD: u32 = 0x848;
 const WORLD_STAGE: u32 = 0x84;
-/// The stage is the `GameModule`; entry `i + 1` of its entry list (`view_man`) is at
-/// `+4 + 4 * i`.
+/// The stage is the `GameModule`; its view manager (`view_man`) holds `PlayerCamera[2]` at `+4`
+/// (`view_camera`).
+#[cfg(test)]
 const LIST_FIRST: u32 = 4;
 /// An entry is a `GameCamera`: its chase controller's vtable pointer (`+0x14`), whose slot 4
 /// (`{i16 delta; i16; u32 fn}` at `+0x20`) is called.
@@ -176,7 +178,7 @@ pub fn rider_place_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
         if index < 2 {
             let st = stage(c);
             let list = c.read_object::<GameModule, _>(st, |g| g.view_man);
-            let entry = rd32(c, list.wrapping_add(LIST_FIRST + index * 4));
+            let entry = view_camera(c, list, index);
             let base = c.read_object::<GameCamera, _>(entry, |g| g.chase_controller);
             gvcall(c, base, BASE_VTABLE, BASE_SLOT, &[base])?;
         }
@@ -429,6 +431,11 @@ mod tests {
                     k = [0x3f80_0000, 0, 0, 0];
                 }
                 put_words(c, CONST_VECTOR, &k);
+                // Half the seeds: the view manager is a live typed object with wrong bytes
+                // behind it.
+                if seed / 2 % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, LIST);
+                }
                 c.g[A0][0] = sx(RIDER);
                 c.g[A1][0] = sx(MATRIX);
             },

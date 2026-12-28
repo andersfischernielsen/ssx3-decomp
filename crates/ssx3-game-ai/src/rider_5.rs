@@ -37,6 +37,7 @@ use ssx3_game_base::anim::{with_anim, with_sequence};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
+use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -98,8 +99,9 @@ const GP_WORLD: u32 = 0x848;
 /// (`Rider_CreateFocusBox`).
 const WORLD_GAME: u32 = 0x84;
 /// `Rider_ResetMotion`'s chain from the game object: the view manager (`GameModule::view_man`)
-/// -> `+4` (the first view's `GameCamera`) -> its controller (`GameCamera::controller`) ->
+/// -> `PlayerCamera[0]` (`view_camera`) -> its controller (`GameCamera::controller`) ->
 /// `+0x14` (the receiver record: halfword `this` adjustment at `+0x18`, method at `+0x1c`).
+#[cfg(test)]
 const CHAIN_B: u32 = 0x4;
 const CHAIN_D: u32 = 0x14;
 const RECV_DELTA: u32 = 0x18;
@@ -555,7 +557,7 @@ pub fn rider_reset_motion(c: &mut Cpu, this: u32, notify: bool) -> R<()> {
         let delta = rd16s(c, ai.wrapping_add(AI_DELTA));
         let chain_a = c.read_object::<GameModule, _>(game, |g| g.view_man);
         let method = rd32(c, ai.wrapping_add(AI_METHOD));
-        let chain_b = rd32(c, chain_a.wrapping_add(CHAIN_B));
+        let chain_b = view_camera(c, chain_a, 0);
         let chain_c = c.read_object::<GameCamera, _>(chain_b, |cam| cam.controller);
         let receiver = rd32(c, chain_c.wrapping_add(CHAIN_D));
         let recv_delta = rd16s(c, receiver.wrapping_add(RECV_DELTA));
@@ -1139,6 +1141,10 @@ mod tests {
             put32(c, AI_OBJ + AI_METHOD, FN_A);
             put32(c, FX_SLOT_A, r.next_u32());
             put32(c, FX_SLOT_B, r.next_u32());
+            // Half the seeds: the view manager is a live typed object with wrong bytes behind it.
+            if seed / 2 % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, OBJ_2);
+            }
             c.g[A0][0] = sx(THIS);
             c.g[A1][0] = if seed % 3 == 0 {
                 0

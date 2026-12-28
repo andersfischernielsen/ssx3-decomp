@@ -5,8 +5,11 @@
 //! `Rider_OnItemCollected`, `AI_ResetRiderRelations_2`, `AI_CountRidersOnPath`, the five `RiderBase`
 //! main/sub-state dispatchers and `RiderBase_ResetFX`.
 //!
-//! The rider's fields go through the typed `Rider` (`read_rider` / `with_rider`); the AI manager
-//! and the `RiderBase` owner stay in guest RAM, through the named offsets below. Everything else the bodies call (the BE library, the audio system, the
+//! The rider's fields go through the typed `Rider` (`read_rider` / `with_rider`), the race-path
+//! event the rider hands over by address too when it is one of the rider's `path_events_cur`; the
+//! `RiderBase` owner's rider pointer (`+0x18`, the ground motion's `_vb$6cRider` word) through
+//! `ssx3_game_base::vbase`; the AI manager and the rest of the owner stay in guest RAM, through
+//! the named offsets below. Everything else the bodies call (the BE library, the audio system, the
 //! metrics, the state objects' methods) is still register-level and stays a `gcall` / `gvcall` by
 //! address, so the call logs match the old bodies' (the float arguments the old bodies set, `f12`
 //! and `f13`, are set where they set them and left alone elsewhere).
@@ -28,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{RIDER_HANDLER_STATE, read_rider_handler_state};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -101,8 +105,13 @@ const RULE_ALWAYS: u32 = 0x49;
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The rider object inside the AI actor (`RiderBase`'s owner, `+0x18`).
+/// The rider object inside the AI actor (`RiderBase`'s owner, `+0x18`: the ground motion's
+/// `_vb$6cRider` word, read through `vbase`).
 const RB_RIDER: u32 = 0x18;
+/// The rider's `path_events_cur` (`tPathEventNode[12]`, 0x10 bytes each: `Type`, `Arg`, ...).
+const R_PATH_EVENTS: u32 = 0x4dc;
+const PATH_EVENT_SIZE: u32 = 0x10;
+const PATH_EVENTS: u32 = 12;
 /// The motion object inside the rider (vtable pointer at its first word).
 const R_MOTION: u32 = 0x6c0;
 /// The motion object's virtual methods (slot = vtable byte offset / 8): the checkpoint index
@@ -234,8 +243,24 @@ fn race_event_allowed(c: &mut Cpu, rule: i8, mode: u32, race_state: u32) -> bool
 /// path distance is negative when the race rules allow it; event 11 forwards the index to the
 /// replay's checkpoint list together with the rider's checkpoint query answer.
 pub fn rider_handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
-    // The event is usually one of the rider's own `path_events_cur`.
-    c.lend_at(&[event], |c| handle_race_path_event(c, this, event))
+    handle_race_path_event(c, this, event)
+}
+
+/// Word `word` (0: `Type`, 1: `Arg`) of the event at `event`: the typed `path_events_cur` entry
+/// when it is one of the rider's own (where the event usually comes from), else the guest word
+/// through a window.
+fn event_word(c: &mut Cpu, this: u32, event: u32, word: u32) -> u32 {
+    let rel = event.wrapping_sub(this.wrapping_add(R_PATH_EVENTS));
+    if rel.is_multiple_of(PATH_EVENT_SIZE) && rel / PATH_EVENT_SIZE < PATH_EVENTS {
+        let k = (rel / PATH_EVENT_SIZE) as usize;
+        let v = read_rider(c, this, |x| {
+            let node = &x.path_events_cur[k];
+            if word == 0 { node.kind } else { node.arg }
+        });
+        return v as u32;
+    }
+    let at = event.wrapping_add(4 * word);
+    c.peek_at(&[at], |c| rd32(c, at))
 }
 
 fn handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
@@ -248,18 +273,18 @@ fn handle_race_path_event(c: &mut Cpu, this: u32, event: u32) -> R<()> {
     let rule = c.lb(RACE_RULES + RULE_KIND) as i8;
     let allowed = race_event_allowed(c, rule, mode, race_state);
 
-    if rd32(c, event) == 1 && allowed {
+    if event_word(c, this, event, 0) == 1 && allowed {
         let dist = FpuF32::from_f32(read_rider(c, this, |x| x.finish_time));
         if !FpuF32::ZERO.le(dist) {
             gcall(c, ON_FINISH_RACE, [this])?;
         }
     }
-    if rd32(c, event) == 11 {
+    if event_word(c, this, event, 0) == 11 {
         let mgr = rd32(c, AI_MANAGER_PTR);
         let holder = rd32(c, mgr + AIM_HOLDER);
         let replay = c.read_object::<GameModule, _>(holder, |g| g.replay);
         let checkpoint = gvcall(c, this + R_MOTION, 0, SLOT_CHECKPOINT, &[])?;
-        let index = rd32(c, event + 4);
+        let index = event_word(c, this, event, 1);
         gcall(c, REPLAY_ON_RIDER_CHECKPOINT, [replay, checkpoint, index])?;
     }
     Ok(())
@@ -528,7 +553,7 @@ pub fn rider_base_reset_fx(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, f, [this.wrapping_add(off)])?;
     }
     gcall(c, WORLD_PAINTER_RESET_ALL, NO_ARGS)?;
-    let rider = rd32(c, this + RB_RIDER);
+    let rider = vbase(c, this + RB_RIDER);
     let slot = read_rider(c, rider, |x| x.view_index);
     if slot < 0 {
         return Ok(());
@@ -1114,6 +1139,9 @@ mod tests {
         args(c, &[RIDER, EV]);
     }
 
+    /// Seeds 1 and 2 (mod 4) hand over one of the rider's own `path_events_cur` (a copy of the
+    /// event, at a random index) and odd seeds adopt the rider as a live typed object with wrong
+    /// bytes behind it (after every raw write): the typed event reads and the window.
     #[test]
     fn rider_handle_race_path_event_boundary() {
         run(
@@ -1121,7 +1149,21 @@ mod tests {
             a_rider_handle_race_path_event,
             0x0010_e5d8,
             3000,
-            &|c, r, _| race_fixture(c, r),
+            &|c, r, seed| {
+                race_fixture(c, r);
+                if matches!(seed % 4, 1 | 2) {
+                    let k = r.next_u32() % PATH_EVENTS;
+                    let node = RIDER + R_PATH_EVENTS + PATH_EVENT_SIZE * k;
+                    for w in 0..4 {
+                        let v = c.bus.read32(EV + 4 * w);
+                        put32(c, node + 4 * w, v);
+                    }
+                    args(c, &[RIDER, node]);
+                }
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::race::rider::Rider>(c, RIDER);
+                }
+            },
         );
     }
 
@@ -1462,7 +1504,7 @@ mod tests {
             a_rider_base_reset_fx,
             0x0011_1890,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
                 fill(c, r, RIDER, 0x400);
                 fill(c, r, MODEL, 0x400);
@@ -1476,6 +1518,15 @@ mod tests {
                 put32(c, SPLASH + SPLASH_VTABLE, VT2);
                 c.bus.write16(VT2 + 0x70, delta(r));
                 put32(c, VT2 + 0x74, FN_A);
+                // Odd seeds: the `_vb$6cRider` word and the rider it names are live typed
+                // objects with wrong bytes behind them (after every raw write).
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                        c,
+                        RIDER + RB_RIDER,
+                    );
+                    crate::difftest::adopt_stale::<ssx3_game_base::race::rider::Rider>(c, MODEL);
+                }
                 args(c, &[RIDER]);
             },
         );

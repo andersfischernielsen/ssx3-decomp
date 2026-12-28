@@ -2,10 +2,11 @@
 //! `list-n7-ai-wipeoutmotion-3`): one tick of the wiped-out rider tumbling along the ground
 //! (`RiderWipeoutState_UpdateGround`, the C++ `cWipeoutMotion::stepGroundMotion`).
 //!
-//! The wipeout state, the rider, the surface materials and the ground ray's hit record stay in
-//! guest RAM where the register-level code reads them, through the named offsets below (the
-//! helpers and the shared offsets are those of [`crate::wipeoutmotion`]). Calls into code that is
-//! still register-level (the animation category query, the axis alignment, the spray burst, the
+//! The state's rider pointer is its `_vb$6cRider` word (a typed `VbPtr`, read once with `vbase`);
+//! the rider's fields go through the typed `Rider`. The rest of the wipeout state, the surface
+//! materials and the ground ray's hit record stay in guest RAM where the register-level code
+//! reads them, through the named offsets below (the helpers and the shared offsets are those of
+//! [`crate::wipeoutmotion`]). Calls into code that is still register-level (the animation category query, the axis alignment, the spray burst, the
 //! air launch, the reset check, the world matrix, the hit object's virtual push and the ground
 //! ray) are `gcall`s by address. The records a callee reads or fills live in a frame of the old
 //! size at the old offsets: the direction handed to the alignment (`+0x60`), the impulse handed
@@ -34,6 +35,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{GameModule, Rider, read_rider, read_surf_prop, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, crate::call::Unwound>;
 
@@ -167,7 +169,7 @@ pub fn update_ground(c: &mut Cpu, state: u32) -> R<()> {
 fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let hit = buf + HIT;
     let gp = c.g[GP][0] as u32;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let one = FpuF32::ONE;
     let zero = FpuF32::ZERO;
 
@@ -861,6 +863,14 @@ mod tests {
                 c.pc = 0x0013_7d18;
                 world(c, &mut r);
                 c.g[A0][0] = sx(STATE);
+                // Odd seeds: the state's `_vb$6cRider` word is a live typed word with wrong
+                // bytes behind it (after every raw write), so a raw read of it fails the test.
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                        c,
+                        STATE + WS_RIDER,
+                    );
+                }
             },
             fakes::kernel_map,
             &[],

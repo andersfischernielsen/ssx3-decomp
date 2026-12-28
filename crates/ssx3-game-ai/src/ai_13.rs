@@ -39,6 +39,7 @@ use ssx3_game_base::race::rider_handler::{
     read_wipeout_motion, with_gate_control, with_natural_air_control, with_wipeout_control,
 };
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -101,7 +102,8 @@ const AUDIO_PLAY_WIPEOUT_IMPACT: u32 = 0x0029_6310;
 const RIDER_VTABLE: u32 = 0x6c0;
 /// The wipeout, gate and natural-air sub-states are the typed `WipeoutControl`, `GateControl` and
 /// `NaturalAirControl` parts; the wipeout's rider (`+0x80`), the gate's and the natural air's
-/// (`+0x14`) are virtual-base pointers and stay raw.
+/// (`+0x14`) are the parts' `_vb$6cRider` words (read once per call with `vbase`: typed once the
+/// handler adopts them).
 const WIPEOUT_RIDER: u32 = 0x80;
 const GATE_RIDER: u32 = 0x14;
 const NAT_RIDER: u32 = 0x14;
@@ -227,16 +229,13 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// 2: animation 1, otherwise animation 0 and the mode goes to 0), and the timer, charge, low
 /// and high words are cleared (the high word first when the animation plays).
 pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd32(c, this + GATE_RIDER);
+    let rider = vbase(c, this + GATE_RIDER);
     let twin = read_rider(c, rider, |r| r.is_goofy_stance);
     with_rider(c, rider, |r| r.is_riding_fakie = twin);
-    let rider = rd32(c, this + GATE_RIDER);
     let anim = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_RESET, [anim])?;
-    let rider = rd32(c, this + GATE_RIDER);
     let (anim, facing) = read_rider(c, rider, |r| (r.rider_anim, r.is_riding_fakie as u32));
     with_anim(c, anim, |a| a.is_flipped = facing as i32);
-    let rider = rd32(c, this + GATE_RIDER);
     let facing = read_rider(c, rider, |r| r.is_riding_fakie);
     let angle = if facing == 0 {
         -FpuF32::ZERO
@@ -259,7 +258,6 @@ pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let rot = [sin * ax, sin * ay, sin * az, cos].map(FpuF32::to_f32);
     with_anim(c, anim, |a| a.orientation_offset[1] = rot);
     let mode = read_gate_control(c, this, |g| g.gate_state);
-    let rider = rd32(c, this + GATE_RIDER);
     let anim = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = MINUS_ONE;
     if mode == 2 {
@@ -286,7 +284,7 @@ pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 /// nothing, then run the update of the current mode: 0 charge, 1 launch, 2 wait for the push,
 /// 3 push (another mode does nothing more).
 pub fn rider_gate_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
-    let rider = rd32(c, this + GATE_RIDER);
+    let rider = vbase(c, this + GATE_RIDER);
     gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, 0, 0])?;
     match read_gate_control(c, this, |g| g.gate_state) {
         0 => lent_call(c, this, GATE_UPDATE_CHARGE, [this, pad])?,
@@ -321,10 +319,9 @@ pub fn rider_gate_sub_update_charge(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         lit(c, LIT_CHARGE_MID)
     };
     let old = FpuF32::from_f32(read_gate_control(c, this, |g| g.gate_anticipate));
-    let rider = rd32(c, this + GATE_RIDER);
+    let rider = vbase(c, this + GATE_RIDER);
     gcall(c, RIDER_GATE_CHARGE_ANGLE, [rider])?;
     let angle = FpuF32(c.f[0]);
-    let rider = rd32(c, this + GATE_RIDER);
     with_rider(c, rider, |r| {
         let charge = &mut r.slewed[18];
         charge.cur = angle.to_f32();
@@ -332,63 +329,63 @@ pub fn rider_gate_sub_update_charge(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         charge.target = angle.to_f32();
     });
     let near = lit(c, LIT_CHARGE_NEAR);
-    let charge = FpuF32::from_f32(read_gate_control(c, this, |g| g.gate_anticipate));
-    let distance = (target - charge).abs();
-    let rate = if near.le(distance) {
-        distance * FOUR_AND_A_HALF
-    } else {
-        lit(c, LIT_CHARGE_SLOW)
-    };
+    let slow = lit(c, LIT_CHARGE_SLOW);
     let dt = lit(c, LIT_CHARGE_DT);
-    let step = rate * dt;
-    let charge = FpuF32::from_f32(read_gate_control(c, this, |g| g.gate_anticipate));
-    let new = if (target + step).lt(charge) {
-        charge - step
-    } else if charge.lt(target - step) {
-        charge + step
-    } else {
-        target
-    };
-    let timer = FpuF32::from_f32(read_gate_control(c, this, |g| g.held_at_extreme_sec));
     let time_dt = lit(c, LIT_CHARGE_TIME_DT);
+    // One pass over the part after the angle call: the charge approaches the target, the timer
+    // runs, and a change resets the timer and takes the extreme.
     with_gate_control(c, this, |g| {
+        let charge = FpuF32::from_f32(g.gate_anticipate);
+        let distance = (target - charge).abs();
+        let rate = if near.le(distance) {
+            distance * FOUR_AND_A_HALF
+        } else {
+            slow
+        };
+        let step = rate * dt;
+        let new = if (target + step).lt(charge) {
+            charge - step
+        } else if charge.lt(target - step) {
+            charge + step
+        } else {
+            target
+        };
+        let timer = FpuF32::from_f32(g.held_at_extreme_sec);
         g.gate_anticipate = new.to_f32();
         g.held_at_extreme_sec = (timer + time_dt).to_f32();
-    });
-    if !old.eq_s(new) {
-        with_gate_control(c, this, |g| {
+        if !old.eq_s(new) {
             g.held_at_extreme_sec = 0.0;
             if old.lt(new) {
                 g.cur_thrust_max = new.to_f32();
             } else {
                 g.cur_thrust_min = new.to_f32();
             }
-        });
-    }
+        }
+    });
     if lent_call(c, this, GATE_IS_START_TIME_REACHED, [this])? == 0 {
         return Ok(());
     }
     if lent_call(c, this, GATE_CAN_START, [this])? == 0 {
         return Ok(());
     }
-    let mut launch = FpuF32::ZERO;
-    if HALF.lt(target) {
-        let elapsed = FpuF32::from_f32(read_gate_control(c, this, |g| g.held_at_extreme_sec));
-        let window = lit(c, LIT_CHARGE_WINDOW);
-        if elapsed.lt(window) {
-            let low = FpuF32::from_f32(read_gate_control(c, this, |g| g.cur_thrust_min));
-            let high = FpuF32::from_f32(read_gate_control(c, this, |g| g.cur_thrust_max));
-            let k = lit(c, LIT_CHARGE_SCALE);
-            let charge = FpuF32::from_f32(read_gate_control(c, this, |g| g.gate_anticipate));
-            let span = (high - low) * k;
-            launch = (span * (FpuF32::ONE - charge)).div(elapsed + FpuF32::ONE);
-        }
-    }
+    let window = lit(c, LIT_CHARGE_WINDOW);
+    let k = lit(c, LIT_CHARGE_SCALE);
     let min = lit(c, LIT_CHARGE_MIN);
-    if launch.lt(min) {
-        launch = min;
-    }
     with_gate_control(c, this, |g| {
+        let mut launch = FpuF32::ZERO;
+        if HALF.lt(target) {
+            let elapsed = FpuF32::from_f32(g.held_at_extreme_sec);
+            if elapsed.lt(window) {
+                let low = FpuF32::from_f32(g.cur_thrust_min);
+                let high = FpuF32::from_f32(g.cur_thrust_max);
+                let charge = FpuF32::from_f32(g.gate_anticipate);
+                let span = (high - low) * k;
+                launch = (span * (FpuF32::ONE - charge)).div(elapsed + FpuF32::ONE);
+            }
+        }
+        if launch.lt(min) {
+            launch = min;
+        }
         g.cur_thrust_max = launch.to_f32();
         g.gate_state = 1;
     });
@@ -412,8 +409,8 @@ pub fn rider_gate_sub_update_charge(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
 /// done.
 pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
     lent_call(c, this, WIPEOUT_UPDATE_ANIM_SPEED, [this])?;
+    let rider = vbase(c, this + WIPEOUT_RIDER);
     if read_wipeout_control(c, this, |w| w.is_new_impact) != 0 {
-        let rider = rd32(c, this + WIPEOUT_RIDER);
         let owner = read_rider(c, rider, |r| r.rider_handler);
         if wipeout_motion_state(c, owner) == 0 {
             let up = lit(c, LIT_GETUP_UP);
@@ -429,7 +426,6 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
             }
             if gets_up {
                 lent_call(c, this, WIPEOUT_START_GET_UP, [this])?;
-                let rider = rd32(c, this + WIPEOUT_RIDER);
                 let (normal, velocity) =
                     read_rider(c, rider, |r| (lanes(r.ground_normal), lanes(r.velocity)));
                 let along = vdot(normal, velocity);
@@ -437,12 +433,10 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
                 with_rider(c, rider, |r| r.velocity = projected);
                 with_wipeout_control(c, this, |w| w.rider_state = 4);
             } else {
-                let rider = rd32(c, this + WIPEOUT_RIDER);
                 let anim = read_rider(c, rider, |r| r.rider_anim);
                 let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])?;
                 let mut looped = entry == ENTRY_LOOP_A;
                 if !looped {
-                    let rider = rd32(c, this + WIPEOUT_RIDER);
                     let anim = read_rider(c, rider, |r| r.rider_anim);
                     let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])?;
                     looped = entry == ENTRY_LOOP_B;
@@ -452,15 +446,12 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
                     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
                     lent_call(c, this, AUDIO_START_WIPEOUT_LOOP, [audio, this])?;
                 } else {
-                    let rider = rd32(c, this + WIPEOUT_RIDER);
                     let anim = read_rider(c, rider, |r| r.rider_anim);
                     gcall(c, ANIM_LAYER_PROGRESS, [anim, LAYER])?;
                     let progress = FpuF32(c.f[0]);
                     lent_call(c, this, WIPEOUT_SWITCH_ANIM_SET_A, [this])?;
-                    let rider = rd32(c, this + WIPEOUT_RIDER);
                     let anim = read_rider(c, rider, |r| r.rider_anim);
                     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER])?;
-                    let rider = rd32(c, this + WIPEOUT_RIDER);
                     let speed =
                         FpuF32::from_f32(read_sequence(c, seq, |s| s.sub_anims[0].total_time));
                     let anim = read_rider(c, rider, |r| r.rider_anim);
@@ -473,25 +464,20 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
                 with_wipeout_control(c, this, |w| w.rider_state = 2);
             }
             let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-            let rider = rd32(c, this + WIPEOUT_RIDER);
             gcall(c, AUDIO_PLAY_WIPEOUT_IMPACT, [audio, rider])?;
         }
         with_wipeout_control(c, this, |w| w.is_new_impact = 0);
-        let rider = rd32(c, this + WIPEOUT_RIDER);
         let impact = lanes(read_wipeout_control(c, this, |w| w.latest_impact));
         c.f[12] = vlength(impact).0;
         gvcall(c, rider, RIDER_VTABLE, RIDER_SLOT_IMPACT, &[rider])?;
         return Ok(());
     }
-    let rider = rd32(c, this + WIPEOUT_RIDER);
     let anim = read_rider(c, rider, |r| r.rider_anim);
     let mut go = gcall64(c, ANIM_LAYER_FINISHED, &[anim, LAYER])? != 0;
     if !go {
-        let rider = rd32(c, this + WIPEOUT_RIDER);
         let anim = read_rider(c, rider, |r| r.rider_anim);
         go = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_LOOP_A;
         if !go {
-            let rider = rd32(c, this + WIPEOUT_RIDER);
             let anim = read_rider(c, rider, |r| r.rider_anim);
             go = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_LOOP_B;
         }
@@ -500,7 +486,6 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let timer = FpuF32::from_f32(read_wipeout_control(c, this, |w| w.recover_percent));
-    let rider = rd32(c, this + WIPEOUT_RIDER);
     let mut recovers = FpuF32::ONE.le(timer);
     if !recovers {
         let progress = FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time));
@@ -509,7 +494,6 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
     if recovers {
         if read_rider(c, rider, |r| r.use_root_pose_override) == 1 {
             gcall(c, RIDER_CHECK_RESET_PATH, [rider, 0, 3])?;
-            let rider = rd32(c, this + WIPEOUT_RIDER);
             gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, 1])?;
         } else {
             gcall(c, RIDER_ADD_WIPEOUT_RECOVERY_BOOST, [rider, 1])?;
@@ -545,12 +529,11 @@ pub fn rider_wipeout_sub_update_phase1(c: &mut Cpu, this: u32) -> R<()> {
 /// animation is left alone while entry 9 plays).
 pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     let buttons = rd32(c, pad + PAD_BUTTONS);
-    let rider = rd32(c, this + NAT_RIDER);
+    let rider = vbase(c, this + NAT_RIDER);
     let pressed = (buttons as i32 >> 12) as u32 & 1;
     if gcall64(c, RIDER_CHECK_RESET_PATH, &[rider, pressed, 0])? != 0 {
         return Ok(());
     }
-    let rider = rd32(c, this + NAT_RIDER);
     if read_natural_air_control(c, this, |n| n.is_punch_held) != 0 {
         let buttons = rd32(c, pad + PAD_BUTTONS);
         let held = (buttons & 0xc000 != 0) as i32;
@@ -575,17 +558,14 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
     let mut y = FpuF32::from_i32(y_bits) * axis_scale;
     if buttons & 0x2000 != 0 {
         let flag = HALF.lt(y) as u32;
-        let rider = rd32(c, this + NAT_RIDER);
         if gcall64(c, RIDER_TRY_START_HANDPLANT, &[rider, flag])? != 0 {
             return Ok(());
         }
         y = FpuF32::ONE;
     }
-    let rider = rd32(c, this + NAT_RIDER);
     if gcall64(c, RIDER_TRY_START_RAILSLIDE, &[rider])? != 0 {
         return Ok(());
     }
-    let rider = rd32(c, this + NAT_RIDER);
     gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, 0, 0])?;
 
     // The held id.
@@ -658,7 +638,6 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
     }
 
     // The rider's slews.
-    let rider = rd32(c, this + NAT_RIDER);
     let rate = lit(c, LIT_NAT_RATE);
     with_rider(c, rider, |r| {
         r.slewed[0].target = x.to_f32();
@@ -673,10 +652,8 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
     });
 
     // The animation.
-    let rider = rd32(c, this + NAT_RIDER);
     let anim = read_rider(c, rider, |r| r.rider_anim);
     let current = gcall64(c, ANIM_LAYER_ID, &[anim, LAYER])?;
-    let rider = rd32(c, this + NAT_RIDER);
     let (v220, v214, lean) = read_rider(c, rider, |r| {
         (
             FpuF32::from_f32(r.slewed[4].cur),
@@ -693,13 +670,11 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
             let anim = read_rider(c, rider, |r| r.rider_anim);
             let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])?;
             if entry != ENTRY_AIR_A {
-                let rider = rd32(c, this + NAT_RIDER);
                 let anim = read_rider(c, rider, |r| r.rider_anim);
                 c.f[12] = MINUS_ONE;
                 gcall(c, ANIM_PLAY_ANIM, [anim, ID_AIR_IDLE as u32, 0])?;
             }
         }
-        let rider = rd32(c, this + NAT_RIDER);
         gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
         return Ok(());
     }
@@ -707,7 +682,6 @@ pub fn rider_natural_air_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R
     if gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER])? == ENTRY_AIR_A {
         return Ok(());
     }
-    let rider = rd32(c, this + NAT_RIDER);
     let (lean, v220) = read_rider(c, rider, |r| {
         (
             FpuF32::from_f32(r.slewed[0].cur).abs(),
@@ -831,7 +805,8 @@ mod tests {
     const RIDER_VALUE_220: u32 = 0x220;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
+    use ssx3_game_base::vbase::VbPtr;
 
     const SEEDS: u32 = 400;
     const SEEDS_BIG: u32 = 900;
@@ -1045,6 +1020,14 @@ mod tests {
         );
     }
 
+    /// Half the seeds: the sub-state's `_vb$6cRider` word at `at` is a live typed word with wrong
+    /// bytes behind it (after every raw write), so a raw read of it fails the test.
+    fn stale_vbase(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 1 {
+            adopt_stale::<VbPtr>(c, at);
+        }
+    }
+
     fn args(c: &mut Cpu, a: &[u32]) {
         for (i, v) in a.iter().enumerate() {
             c.g[[A0, A1, A2, A3][i]][0] = sx(*v);
@@ -1136,6 +1119,7 @@ mod tests {
                 fill(c, r, SELF, 8);
                 put32(c, SELF + GATE_RIDER, RIDER);
                 put32(c, SELF + GATE_MODE, pick(r, &[0, 1, 2, 2, 3]));
+                stale_vbase(c, r, SELF + GATE_RIDER);
                 args(c, &[SELF]);
             },
         );
@@ -1161,6 +1145,7 @@ mod tests {
                     SELF + GATE_MODE,
                     pick(r, &[0, 1, 2, 3, 0, 1, 2, 3, 4, 7, 0xffff_ffff]),
                 );
+                stale_vbase(c, r, SELF + GATE_RIDER);
                 args(c, &[SELF, PAD]);
             },
         );
@@ -1201,6 +1186,7 @@ mod tests {
                 put32(c, SELF + GATE_HIGH, v);
                 put32(c, SELF + GATE_MODE, pick(r, &[0, 0, 2]));
                 put32(c, PAD + PAD_BUTTONS, r.next_u32());
+                stale_vbase(c, r, SELF + GATE_RIDER);
                 args(c, &[SELF, PAD]);
             },
         );
@@ -1249,6 +1235,7 @@ mod tests {
             SEEDS_BIG,
             &|c, r, _| {
                 wipeout_fixture(c, r);
+                stale_vbase(c, r, SELF + WIPEOUT_RIDER);
                 args(c, &[SELF]);
             },
         );
@@ -1308,6 +1295,7 @@ mod tests {
                 put32(c, SELF + NAT_HOLD, pick(r, &[0, 1, 1]));
                 let id = [byte, byte, 0xffff_ffff, 0, 5][r.next_u32() as usize % 5];
                 put32(c, SELF + NAT_ID, id);
+                stale_vbase(c, r, SELF + NAT_RIDER);
                 args(c, &[SELF, PAD]);
             },
         );

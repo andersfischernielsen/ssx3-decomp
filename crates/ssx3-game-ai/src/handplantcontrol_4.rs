@@ -3,12 +3,13 @@
 //! ground state's `Enter`, `ComputeFrictionAccel`, `ComputeCarveAccel` and `ProbeGround`.
 //!
 //! The rider's named fields go through the typed `Rider` (`read_rider` / `with_rider`), the
-//! handler's railslide and ground motion parts through their typed accessors (the rider pointer
-//! in each stays raw); the other guest state stays in guest RAM at its address and layout (the register-level code still reads
-//! it), through the named offsets below. Calls into code that is still register-level (the
-//! rider state accessors, the wall collision, the collision segment and the overlap list, the
-//! back-end library ...) are `gcall`s by address, so the call logs match the old bodies'. The
-//! rider pointer is re-read from the state wherever the old body reloaded it.
+//! handler's railslide and ground motion parts through their typed accessors, the rider pointer
+//! of each (its `_vb$6cRider` word) through `vbase`; the other guest state stays in guest RAM at
+//! its address and layout (the register-level code still reads it), through the named offsets
+//! below. Calls into code that is still register-level (the rider state accessors, the wall
+//! collision, the collision segment and the overlap list, the back-end library ...) are `gcall`s
+//! by address, so the call logs match the old bodies'. The rider pointer is re-read from the state
+//! wherever the old body reloaded it.
 //!
 //! Floats: FPU arithmetic and compares go through [`FpuF32`] (the old operation order, the PS2
 //! compare order), the VU0 macro code (vector scale, add, subtract, the four-lane dot, `vsqrt`,
@@ -48,6 +49,7 @@ use ssx3_game_base::race::rider_handler::{
 };
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
 use ssx3_game_base::tick;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -114,9 +116,9 @@ const STANCE_MASKS: u32 = 0x0045_8230;
 const DEFAULT_UP: u32 = 0x004f_f160;
 const GRAVITY_STEP: u32 = 0x004f_f120;
 
-/// The railslide state's rider pointer (`+0x50`, the virtual base: no named field).
+/// The railslide state's rider pointer (`+0x50`, its `_vb$6cRider` word: a typed `VbPtr`).
 const RS_RIDER: u32 = 0x50;
-/// The ground state's rider pointer (`+0x18`, the virtual base: no named field).
+/// The ground state's rider pointer (`+0x18`, its `_vb$6cRider` word: a typed `VbPtr`).
 const GS_RIDER: u32 = 0x18;
 /// The friction parameter block: the first coefficient (`+0`) and the second (`+0x1c`).
 const P_COEFF_A: u32 = 0x0;
@@ -274,11 +276,11 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// collisions; when leaving and the rider is on the rail (main state 4) switch it to state 1 and
 /// play the take-off sound; finally clamp the velocity to the rider's top speed.
 pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     gcall(c, UPDATE_BOUNDS, [rider, 0])?;
     let leaving = read_railslide_motion(c, this, |m| m.force_natural_air) != 0;
     if leaving {
-        let rider = rd32(c, this + RS_RIDER);
+        let rider = vbase(c, this + RS_RIDER);
         let step = lit(c, LIT_SLEW_RETURN);
         with_rider(c, rider, |x| {
             x.slewed[5].target = 0.0;
@@ -295,9 +297,9 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
         rd32(c, STANCE_MASKS + 8),
         rd32(c, STANCE_MASKS + 12),
     ];
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     let sub = gcall(c, GET_SUB_STATE, [rider])?;
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     if sub == 12 {
         let handler = read_rider(c, rider, |x| x.rider_handler);
@@ -309,32 +311,32 @@ pub fn rider_railslide_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
         with_sphere_tree(c, hull, |x| x.sph_mask = 0x16);
     }
 
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     gcall(c, HANDLE_WALL_COLLISION, [rider, 0])?;
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, hull, |x| x.sph_mask = 3);
     gcall(c, RAIL_COLLIDE_WALLS, [this, 3])?;
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     let hull = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, hull, |x| x.sph_mask = 0xffff_ffff);
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     gcall(c, CHECK_RIDER_COLLISIONS, [rider])?;
 
     if read_railslide_motion(c, this, |m| m.force_natural_air) != 0 {
-        let rider = rd32(c, this + RS_RIDER);
+        let rider = vbase(c, this + RS_RIDER);
         let main = gcall(c, GET_MAIN_STATE, [rider])?;
         if main == 4 {
-            let rider = rd32(c, this + RS_RIDER);
+            let rider = vbase(c, this + RS_RIDER);
             gcall(c, SET_MAIN_STATE, [rider, 1])?;
             let audio = rd32(c, GP_BASE + GP_AUDIO);
-            let rider = rd32(c, this + RS_RIDER);
+            let rider = vbase(c, this + RS_RIDER);
             gcall(c, PLAY_TAKEOFF_SOUND, [audio, rider])?;
         }
     }
 
     // Clamp the velocity to the top speed.
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     let (vel, top) = read_rider(c, rider, |x| (lanes(x.velocity), x.terminal_velocity));
     let len = fp(VuF32::sqrt(vdot(vel, vel)));
     let top = FpuF32::from_f32(top);
@@ -391,7 +393,7 @@ fn landing_factor(c: &mut Cpu, ticks: i32) -> FpuF32 {
 pub fn rider_ground_state_enter(c: &mut Cpu, this: u32) -> R<()> {
     let game = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
     with_ground_motion(c, this, |g| g.chatter_time = 0.0);
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     let world = rd32(c, game + GAME_WORLD);
     let (index, origin) = read_rider(c, rider, |x| (x.surface_type as u32, x.anim_model));
     let table = c.read_object::<GameModule, _>(world, |g| g.surf_prop_cache);
@@ -422,7 +424,7 @@ pub fn rider_ground_state_enter(c: &mut Cpu, this: u32) -> R<()> {
     let ticks = now.wrapping_sub(before) as i32;
     let factor = landing_factor(c, ticks);
 
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     let vel = read_rider(c, rider, |x| lanes(x.velocity));
     let scaled = floats(vscale(vel, vu(factor)));
     with_rider(c, rider, |x| x.velocity = scaled);
@@ -480,7 +482,7 @@ pub fn rider_ground_state_compute_friction_accel(
         let remaining = FpuF32::ONE - ratio;
         p0 * remaining - p7 * b
     };
-    let rider = rd32(c, gs + GS_RIDER);
+    let rider = vbase(c, gs + GS_RIDER);
     let slip = (-slip_a).div(m8).max(zero);
     with_rider(c, rider, |x| x.audio_pressure = slip.to_f32());
     r
@@ -553,12 +555,12 @@ pub fn rider_ground_state_compute_carve_accel(
     // The back-end's attribute query (the answer is dropped).
     let be = gcall(c, BE_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_INTERFACE, [be, 3])?;
-    let rider = rd32(c, gs + GS_RIDER);
+    let rider = vbase(c, gs + GS_RIDER);
     let (attrib_a, attrib_b) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
     gcall(c, ATTRIB3_FACTOR, [iface, attrib_a, attrib_b])?;
 
     // The speed factor's damping.
-    let rider = rd32(c, gs + GS_RIDER);
+    let rider = vbase(c, gs + GS_RIDER);
     let factor = FpuF32::from_f32(read_rider(c, rider, |x| x.boost_strength));
     if zero.lt(factor) {
         let k = lit(c, LIT_STAT_SCALE);
@@ -675,7 +677,7 @@ fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, sp: u32) -> R<bool>
     let contacts = sp + PROBE_CONTACTS;
 
     // The segment: start = pos + side * (speed * 45 * k); a = start - 100 up; b = start + 200 up.
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     let (probe_speed, origin, side, pos, up) = with_rider(c, rider, |x| {
         x.last_ground_normal = x.ground_normal;
         (
@@ -698,7 +700,7 @@ fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, sp: u32) -> R<bool>
     c.f[12] = 0.5f32.to_bits();
     gcall(c, COLL_SEGMENT_CTOR, [seg, end_a, end_b, 2])?;
 
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     let (list, hint) = read_rider(c, rider, |x| (x.overlap_list, x.line_hint));
     let n = gcall(
         c,
@@ -706,7 +708,7 @@ fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, sp: u32) -> R<bool>
         [list, seg, contacts, PROBE_CONTACT_COUNT, hint],
     )? as i32;
 
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     if n == 0 {
         // No ground: the default up vector and gravity step, the frame rebuilt, no height.
         let up = floats(rdq(c, DEFAULT_UP));
@@ -729,7 +731,7 @@ fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, sp: u32) -> R<bool>
 
     // The ground id and blend from the surface, or no id.
     let surface = rd32(c, out + C_SURFACE);
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     if surface == 0 {
         with_rider(c, rider, |x| x.ground_poly_id = 0xffff_ffff);
     } else {
@@ -754,14 +756,14 @@ fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, sp: u32) -> R<bool>
     }
 
     // The material (-1: none).
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     let material = rd32(c, out + C_MATERIAL);
     let material = if material == 0xffff_ffff { 0 } else { material };
     with_rider(c, rider, |x| x.surface_type = material as i32);
 
     // Up = the contact's normal, the ground point and the velocity quad; the frame; the length
     // of the rider's offset from the contact in the ground plane.
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     let normal = floats(rdq(c, out + C_NORMAL));
     let point_q = floats(rdq(c, out + C_POINT));
     let vel_q = floats(rdq(c, out + C_VEL));
@@ -1138,6 +1140,15 @@ mod tests {
         for i in 0..8 {
             put32(c, LOGW + 4 * i, 0);
         }
+        stale_vbase(c, seed, THIS + RS_RIDER);
+    }
+
+    /// Odd seeds: the `_vb$6cRider` word at `at` is a live typed word with wrong bytes behind it
+    /// (after every raw write), so a raw read of it fails the test.
+    fn stale_vbase(c: &mut Cpu, seed: u32, at: u32) {
+        if seed % 2 == 1 {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+        }
     }
 
     /// `PostUpdate`: leaving and not leaving, the sub state 0xc with each of the four stances and
@@ -1258,6 +1269,8 @@ mod tests {
             THIS + GS_BEFORE,
             now.wrapping_sub(enter_ticks(seed) as u32),
         );
+        // `seed % 10` picks the air time: adopt on every other run of ten.
+        stale_vbase(c, seed / 10, THIS + GS_RIDER);
     }
 
     /// `Enter`: air times of a few ticks, exactly 40, 41, long (the factor reaching and capped
@@ -1351,6 +1364,7 @@ mod tests {
         let b = pick(&mut r, &[2.0f32, 0.0, -2.0, 0.5, -0.0]);
         c.f[12] = a.to_bits();
         c.f[13] = b.to_bits();
+        stale_vbase(c, seed, THIS + GS_RIDER);
     }
 
     /// `ComputeFrictionAccel`: `a` above zero with `b` positive and not, in `(-m4, 0]`, at `-m4`,
@@ -1419,6 +1433,7 @@ mod tests {
         c.f[12] = a.to_bits();
         c.f[13] = b.to_bits();
         c.f[14] = carve.to_bits();
+        stale_vbase(c, seed, THIS + GS_RIDER);
     }
 
     /// `ComputeCarveAccel`: `a` and `c` of equal and opposite signs and zero (returns +0), the
@@ -1585,6 +1600,7 @@ mod tests {
                 if s == 0 { 0 } else { SURFS + 0x200 * (s - 1) },
             );
         }
+        stale_vbase(c, seed, THIS + GS_RIDER);
     }
 
     /// `ProbeGround`: no contact (the defaults, the frame), one contact, several (the first

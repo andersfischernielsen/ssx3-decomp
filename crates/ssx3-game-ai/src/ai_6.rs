@@ -2,9 +2,12 @@
 //! `list-n7-ai-ai-6`): the spin sub-state's pose rotation (`RiderSpinSub_ApplyPoseRotation`,
 //! 0x134dd0) and the AI manager's render pass (`AI_Render`, 0x1291e0).
 //!
-//! The sub-state, the pose (a transform the caller hands in) and the body record stay in guest RAM
-//! where the register-level code still reads them, through the named offsets below; the rider is
-//! read and changed through the typed `Rider`. Calls into code that is still
+//! The sub-state and the body record stay in guest RAM where the register-level code still reads
+//! them, through the named offsets below; the rider is read and changed through the typed `Rider`,
+//! found through the sub-state's and the actors' `_vb$6cRider` words (`vbase`). The pose the caller
+//! hands in is the rider's own position and rotation (`RiderSpinSub_Exit`: typed fields, no window)
+//! or a transform in the caller's frame (`Rider_UpdateSkeleton`: guest words); it is read and
+//! written at the old body's points either way. Calls into code that is still
 //! register-level (`Math_SinCos`, `RiderSpinSub_GetSpinFactor`, the rider render methods, the FX
 //! renderers, the graphics object's vtable slot) are `gcall`/`gvcall`s by address, so the call
 //! logs match the old bodies'.
@@ -32,7 +35,7 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -40,6 +43,7 @@ use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{read_spin_control, with_spin_control};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -96,8 +100,10 @@ const LEAN_QUAT_OFF: u32 = 0x004f_f140;
 const LEAN_QUAT_ON: u32 = 0x004f_f150;
 const SPIN_AXIS: u32 = 0x004f_f160;
 
-/// The spin control's virtual-base pointer to the rider (`+0x58`, not a named field).
+/// The spin control's `_vb$6cRider` (`+0x58`, handler `+0x288`), read with `vbase`.
 const SPIN_RIDER: u32 = 0x58;
+/// The rider's own pose: `Rider::position` (`+0x110`), followed by `Rider::rotation`.
+const RIDER_POSE: u32 = 0x110;
 /// The body record: the frame table (`+0x24`, 16-byte entries) and the four scale factors
 /// (`+0x140`..`+0x14c`) applied to an entry's lanes.
 const BODY_FRAME_TABLE: u32 = 0x24;
@@ -107,7 +113,8 @@ const BODY_SCALE: u32 = 0x140;
 const POSE_POS: u32 = 0x0;
 const POSE_ROT: u32 = 0x10;
 
-/// An actor points at its rider at `+0x18` (the AI manager is `ssx3_game_base::race::Ai`).
+/// An actor (`cPlayer`/`cComputer`) finds its rider through its ground motion's `_vb$6cRider`
+/// (`+0x18`), read with `vbase` (the AI manager is `ssx3_game_base::race::Ai`).
 const ACTOR_RIDER: u32 = 0x18;
 /// The application object's game module (`app[0x84]`, a typed `GameModule`).
 const APP_GAME_MODULE: u32 = 0x84;
@@ -223,16 +230,63 @@ fn qmul(r: V4, q: V4) -> V4 {
     out
 }
 
+/// The pose the rotation works on: the rider's own position and rotation (typed fields), or a
+/// transform (position quad, rotation quad) in guest RAM.
+#[derive(Clone, Copy)]
+enum Pose {
+    Rider(u32),
+    Guest(u32),
+}
+
+impl Pose {
+    /// The pose at `pose`: the rider's own when it is `rider + 0x110`.
+    fn at(rider: u32, pose: u32) -> Pose {
+        if pose == rider.wrapping_add(RIDER_POSE) {
+            Pose::Rider(rider)
+        } else {
+            Pose::Guest(pose)
+        }
+    }
+
+    fn position(self, c: &mut Cpu) -> V4 {
+        match self {
+            Pose::Rider(r) => read_rider(c, r, |x| lanes(x.position)),
+            Pose::Guest(p) => rdq(c, p + POSE_POS),
+        }
+    }
+
+    fn set_position(self, c: &mut Cpu, v: V4) {
+        match self {
+            Pose::Rider(r) => with_rider(c, r, |x| x.position = floats(v)),
+            Pose::Guest(p) => wrq(c, p + POSE_POS, v),
+        }
+    }
+
+    fn rotation(self, c: &mut Cpu) -> V4 {
+        match self {
+            Pose::Rider(r) => read_rider(c, r, |x| lanes(x.rotation)),
+            Pose::Guest(p) => rdq(c, p + POSE_ROT),
+        }
+    }
+
+    fn set_rotation(self, c: &mut Cpu, v: V4) {
+        match self {
+            Pose::Rider(r) => with_rider(c, r, |x| x.rotation = floats(v)),
+            Pose::Guest(p) => wrq(c, p + POSE_ROT, v),
+        }
+    }
+}
+
 /// Add the rotated offset to the pose's position (`w` takes `+ 0`).
-fn add_to_position(c: &mut Cpu, pose: u32, off: [VuF32; 3]) {
-    let pos = rdq(c, pose + POSE_POS);
+fn add_to_position(c: &mut Cpu, pose: Pose, off: [VuF32; 3]) {
+    let pos = pose.position(c);
     let sum = [
         pos[0] + off[0],
         pos[1] + off[1],
         pos[2] + off[2],
         pos[3] + VuF32::ZERO,
     ];
-    wrq(c, pose + POSE_POS, sum);
+    pose.set_position(c, sum);
 }
 
 // --- Spin pose rotation. -----------------------------------------------------------------------
@@ -246,14 +300,11 @@ fn add_to_position(c: &mut Cpu, pose: u32, off: [VuF32; 3]) {
 /// and turned about by `(b + d) / 2`, and applied to the rotation; the offset (negated) is
 /// rotated by the final rotation and added to the position again.
 pub fn rider_spin_sub_apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
-    // The spin exit hands over the rider's own pose block (`+0x110`).
-    c.lend_at(&[pose], |c| apply_pose_rotation(c, this, pose))
-}
-
-fn apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
     framed(c, 0xe0, |c, buf| {
         // The frame offset and the two half angles.
-        let rider = rd32(c, this + SPIN_RIDER);
+        let rider = vbase(c, this + SPIN_RIDER);
+        // The spin exit hands over the rider's own pose (`+0x110`): its typed fields.
+        let pose = Pose::at(rider, pose);
         let (body, index) = read_rider(c, rider, |x| (x.anim_model, x.bone_hips as u32));
         let Some(entry) = local_pose_entry(c, body, BODY_FRAME_TABLE, index) else {
             (c.hooks.fatal)(
@@ -289,7 +340,7 @@ fn apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
         ];
 
         // The offset rotated into the pose.
-        let rot = rdq(c, pose + POSE_ROT);
+        let rot = pose.rotation(c);
         let moved = rotate(rot, offset);
         add_to_position(c, pose, moved);
 
@@ -305,12 +356,13 @@ fn apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
             VuF32((sin * FpuF32(axis[2].0)).0),
             cos,
         ];
-        let rot = rdq(c, pose + POSE_ROT);
+        let rot = pose.rotation(c);
         let turned = qmul(rot, spin);
-        wrq(c, pose + POSE_ROT, turned);
+        pose.set_rotation(c, turned);
 
-        // Ease the lean to the spin factor.
-        c.peek_at(&[this], |c| gcall(c, SPIN_GET_SPIN_FACTOR, [this]))?;
+        // Ease the lean to the spin factor (`GetSpinFactor` reads only the rider, through the
+        // `_vb$6cRider` word).
+        gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
         let target = FpuF32(c.f[0]);
         let current = read_spin_control(c, this, |s| FpuF32::from_f32(s.flip_axis_weight));
         let k = lit(c, LIT_LEAN_STEP);
@@ -349,9 +401,9 @@ fn apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
             VuF32((sin * FpuF32(n[2].0)).0),
             cos,
         ];
-        let rot = rdq(c, pose + POSE_ROT);
+        let rot = pose.rotation(c);
         let turned = qmul(rot, spin);
-        wrq(c, pose + POSE_ROT, turned);
+        pose.set_rotation(c, turned);
 
         // The negated offset, rotated by the final rotation.
         let neg = [
@@ -373,7 +425,7 @@ fn actor_rider(c: &mut Cpu, actor: u32) -> u32 {
     if actor == 0 {
         0
     } else {
-        rd32(c, actor + ACTOR_RIDER)
+        vbase(c, actor + ACTOR_RIDER)
     }
 }
 
@@ -586,7 +638,9 @@ mod tests {
     const SPIN_ANGLE_D: u32 = 0x2c;
     const SPIN_LEAN: u32 = 0x40;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, hold_live};
+    use ssx3_game_base::race::Rider;
+    use ssx3_game_base::vbase::VbPtr;
 
     // The rider's fields the fixtures fill.
     const RIDER_BODY: u32 = 0x780;
@@ -787,6 +841,16 @@ mod tests {
         );
     }
 
+    /// Half the seeds: the `_vb$6cRider` words at `words` are live typed words with wrong bytes
+    /// behind them (after every raw write), so a raw read of one fails the test.
+    fn stale_vbases(c: &mut Cpu, r: &mut Rng, words: &[u32]) {
+        if r.next_u32() % 2 == 1 {
+            for &w in words {
+                adopt_stale::<VbPtr>(c, w);
+            }
+        }
+    }
+
     fn arg_regs(c: &mut Cpu, a: &[u32]) {
         for (i, v) in a.iter().enumerate() {
             c.g[[A0, A1, A2, A3][i]][0] = sx(*v);
@@ -796,8 +860,10 @@ mod tests {
     // --- Pose rotation. ------------------------------------------------------------------------
 
     /// The fixture: the spin angles, the lean, the body record with its scale factors, the frame
-    /// table (four quads, the index picks one), the pose (position and rotation quads), the
-    /// constant quads, the lean step factor and the spin factor `GetSpinFactor` answers.
+    /// table (four quads, the index picks one), the pose (position and rotation quads: a third of
+    /// the seeds the rider's own, `+0x110`, as the spin exit hands it over, half of those with
+    /// the rider live), the constant quads, the lean step factor and the spin factor
+    /// `GetSpinFactor` answers.
     fn pose_fixture(c: &mut Cpu, r: &mut Rng) {
         fill(c, r, SELF, 0x60);
         fill(c, r, RIDER, 0x240);
@@ -819,9 +885,14 @@ mod tests {
             let w = rnd_float(r);
             put32(c, SELF + off, w);
         }
+        let pose = if r.next_u32() % 3 == 0 {
+            RIDER + RIDER_POSE
+        } else {
+            POSE
+        };
         for i in 0..8 {
             let w = rnd_float(r);
-            put32(c, POSE + 4 * i, w);
+            put32(c, pose + 4 * i, w);
         }
         for base in [POSE_ORIGIN, LEAN_QUAT_OFF, LEAN_QUAT_ON, SPIN_AXIS] {
             for i in 0..4 {
@@ -835,7 +906,11 @@ mod tests {
         put32(c, SPIN_FACTOR, factor);
         let step = fpick(r, &[0.0, 0.1, 0.5, 1.0, 2.0, 0.25]);
         put32(c, GAME_GP.wrapping_add(LIT_LEAN_STEP as u32), step);
-        arg_regs(c, &[SELF, POSE]);
+        if pose != POSE && r.next_u32() % 2 == 0 {
+            hold_live::<Rider>(c, RIDER);
+        }
+        stale_vbases(c, r, &[SELF + SPIN_RIDER]);
+        arg_regs(c, &[SELF, pose]);
     }
 
     // Branches: the frame offset and all VU lanes with random quads (edge cases: zeros,
@@ -930,6 +1005,8 @@ mod tests {
         c.bus.write16(VT + GFX_ALLOC_LIGHT_SLOT * 8, delta as u16);
         put32(c, VT + GFX_ALLOC_LIGHT_SLOT * 8 + 4, VMETH);
         put32(c, BATCH_SUM, 0);
+        let words: Vec<u32> = (0..15).map(|k| ACTORS + 0x40 * k + ACTOR_RIDER).collect();
+        stale_vbases(c, r, &words);
         arg_regs(c, &[MANAGER]);
     }
 

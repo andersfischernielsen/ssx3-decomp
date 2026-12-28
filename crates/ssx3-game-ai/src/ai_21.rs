@@ -2,8 +2,9 @@
 //! `list-n7-ai-ai-21`): the balance part of a board press (`RiderBoardPressSub_UpdateBalance`) and
 //! the stick handling of the rail slide (`RiderRailslideSub_HandleInput`).
 //!
-//! The sub-state objects and the pad words stay in guest RAM (the rider is the typed `Rider`) where the register-level
-//! code still reads them, through the named offsets below. Calls into code that is still register
+//! The sub-state objects and the pad words stay in guest RAM (the rider is the typed `Rider`, the
+//! sub-states' `_vb$6cRider` words go through `vbase`) where the register-level code still reads
+//! them, through the named offsets below. Calls into code that is still register
 //! level are `gcall`s by address, so the call logs match the old bodies'.
 //!
 //! The float work is the old bodies' own, on the FPU (`FpuF32`: the products and sums in the same
@@ -31,6 +32,7 @@ use ssx3_game_base::race::rider_handler::{
     RAILSLIDE_MOTION, read_board_press_control, read_railslide_motion, with_board_press_control,
 };
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -74,8 +76,8 @@ const GP_BASE: u32 = 0x004a_30f0;
 const UP_VECTOR: u32 = 0x004f_f160;
 
 /// The sub-state objects (`RiderBoardPressSub` = the board press control, `RiderRailslideSub` =
-/// the railslide control): the rider pointers (`+0x14` of the press control, `+0x08` of the rail
-/// slide's; virtual-base pointers, not named fields). The press control's balance clock and
+/// the railslide control): their `_vb$6cRider` words (`+0x14` of the press control, `+0x08` of
+/// the rail slide's), read once per call with `vbase` (typed once the handler adopts them). The press control's balance clock and
 /// off-balance clock are `balance_sec` and `off_balance_sec`.
 const PRESS_RIDER: u32 = 0x14;
 const RAIL_RIDER: u32 = 0x8;
@@ -259,7 +261,7 @@ fn curve_eval(c: &mut Cpu, curve: u32, x: FpuF32) -> FpuF32 {
 /// and answers 1; otherwise 0.
 pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) -> R<u32> {
     framed(c, 0xa0, |c, buf| {
-        let rider = rd32(c, this + PRESS_RIDER);
+        let rider = vbase(c, this + PRESS_RIDER);
         let tick = gp_f(c, GP_TICK);
         let speed = FpuF32::from_f32(read_rider(c, rider, |r| r.time_scale));
         let k = speed * tick;
@@ -275,7 +277,6 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
 
         // The wanted press.
         let pad = rd32(c, input + 4);
-        let rider = rd32(c, this + PRESS_RIDER);
         let scale_x = gp_f(c, GP_PRESS_SCALE_X);
         let mode = read_rider(c, rider, |r| r.press_mode) as u32;
         let mut press = FpuF32::from_i32(pad_field(pad, 26)) * scale_x;
@@ -313,21 +314,18 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
             let s2 = curve_eval(c, curve_b, lean);
             let mix_scale = gp_f(c, GP_MIX_SCALE);
             let mix = (clock * mix_scale).min(FpuF32::ONE);
-            let rider_now = rd32(c, this + PRESS_RIDER);
             let high = gp_f(c, GP_LEAN_HIGH);
-            let lean = rider_lean(c, rider_now);
+            let lean = rider_lean(c, rider);
             let from_a = s1 * (FpuF32::ONE - mix);
             let from_b = s2 * mix;
             if high.lt(lean) {
                 let singleton = gcall(c, SINGLETON_GET, [])?;
-                let rider_now = rd32(c, this + PRESS_RIDER);
-                gcall(c, SINGLETON_NOTIFY, [singleton, rider_now])?;
+                gcall(c, SINGLETON_NOTIFY, [singleton, rider])?;
             }
             from_a + from_b
         };
         let rate = rate_scale * k;
 
-        let rider = rd32(c, this + PRESS_RIDER);
         with_rider(c, rider, |r| {
             r.slewed[11].target = press.to_f32();
             r.slewed[11].rate = rate.to_f32();
@@ -338,7 +336,6 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
         }
 
         // The wipeout: the info buffer the effect reads (position, direction, up, speed).
-        let rider = rd32(c, this + PRESS_RIDER);
         let velocity = lanes(read_rider(c, rider, |r| r.velocity));
         let length = VuF32::sqrt(vdot(velocity, velocity));
         let position = lanes(read_rider(c, rider, |r| r.position));
@@ -352,9 +349,8 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
         wrq(c, buf + 0x20, down);
         wrq(c, buf + 0x40, down);
         if min_speed.lt(FpuF32(length.0)) {
-            let rider_now = rd32(c, this + PRESS_RIDER);
             let q = VuF32::div(VuF32::ONE, length);
-            let velocity = lanes(read_rider(c, rider_now, |r| r.velocity));
+            let velocity = lanes(read_rider(c, rider, |r| r.velocity));
             let dir = [
                 velocity[0] * q,
                 velocity[1] * q,
@@ -368,7 +364,6 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
             let raw = c.bus.read128(UP_VECTOR);
             c.bus.write128(buf + 0x10, raw);
         }
-        let rider = rd32(c, this + PRESS_RIDER);
         let mode = read_rider(c, rider, |r| r.press_mode) as u32;
         let tag = read_rider(c, rider, |r| r.surface_type) as u32;
         let effect = if mode == 2 {
@@ -394,7 +389,7 @@ pub fn rider_board_press_sub_update_balance(c: &mut Cpu, this: u32, input: u32) 
 pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
     framed(c, 0x40, |c, _buf| {
         let word = rd32(c, input);
-        let rider = rd32(c, this + RAIL_RIDER);
+        let rider = vbase(c, this + RAIL_RIDER);
         if gcall(c, RIDER_FN_116120, [rider, bit(word, 12), 0])? != 0 {
             return Ok(());
         }
@@ -402,7 +397,6 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
             return Ok(());
         }
         let word = rd32(c, input);
-        let rider = rd32(c, this + RAIL_RIDER);
         if gcall(c, RIDER_FN_1162C8, [rider, bit(word, 14), bit(word, 13)])? != 0 {
             return Ok(());
         }
@@ -412,35 +406,27 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
             return Ok(());
         }
         let word = rd32(c, input);
-        let rider = rd32(c, this + RAIL_RIDER);
         let scale = gp_f(c, GP_PAD_SCALE);
         gcall(c, RIDER_FN_114130, [rider, bit(word, 16), bit(word, 15)])?;
         let word = rd32(c, input);
-        let rider = rd32(c, this + RAIL_RIDER);
         c.f[12] = (FpuF32::from_i32(pad_field(word, 1)) * scale).0;
         gcall(c, RIDER_FN_113F38, [rider])?;
-        let rider = rd32(c, this + RAIL_RIDER);
         c.f[13] = 0;
         c.f[12] = 0;
         gcall(c, RIDER_FN_113F88, [rider])?;
-        let rider = rd32(c, this + RAIL_RIDER);
         gcall(c, RIDER_FN_115B58, [rider])?;
-        let rider = rd32(c, this + RAIL_RIDER);
         gcall(c, RIDER_FN_115D48, [rider])?;
-        let rider = rd32(c, this + RAIL_RIDER);
         let anim = read_rider(c, rider, |r| r.rider_anim);
         let state = gcall(c, ANIM_GET_STATE, [anim, 2])?;
         let zero = FpuF32::ZERO;
         if state == STATE_BALANCE {
             // The balance state: the step is done when the animation's flag says so.
-            let rider = rd32(c, this + RAIL_RIDER);
             let anim = read_rider(c, rider, |r| r.rider_anim);
             let object = gcall(c, ANIM_GET_OBJECT, [anim, 2])?;
             if gcall(c, FLAGS_TEST_BIT, [object.wrapping_add(0xb0), 0])? == 0 {
                 return Ok(());
             }
             let stick = rd32(c, input + 4);
-            let rider = rd32(c, this + RAIL_RIDER);
             c.f[12] = (FpuF32::from_i32(pad_field(stick, 20)) * scale).0;
             if gcall(c, RIDER_FN_1161D0, [rider])? != 0 {
                 return Ok(());
@@ -456,7 +442,6 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
 
         // Any other state: the stick, then the turn, the hold or the lean.
         let stick = rd32(c, input + 4);
-        let rider = rd32(c, this + RAIL_RIDER);
         c.f[12] = (FpuF32::from_i32(pad_field(stick, 20)) * scale).0;
         if gcall(c, RIDER_FN_1161D0, [rider])? != 0 {
             return Ok(());
@@ -468,7 +453,6 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         if !y.eq_s(zero) && x.eq_s(zero) {
             v = y;
         }
-        let rider = rd32(c, this + RAIL_RIDER);
         if !v.eq_s(zero) {
             let rate = gp_word(c, GP_RAIL_RATE_A);
             set_steer(c, rider, 0, rate);
@@ -477,12 +461,10 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         }
         let anim = read_rider(c, rider, |r| r.rider_anim);
         if gcall(c, ANIM_GET_STATE, [anim, 2])? == STATE_HOLD {
-            let rider = rd32(c, this + RAIL_RIDER);
             let rate = gp_word(c, GP_RAIL_RATE_B);
             set_steer(c, rider, 0, rate);
             return Ok(());
         }
-        let rider = rd32(c, this + RAIL_RIDER);
         let scale_lean = gp_f(c, GP_RAIL_LEAN_SCALE);
         let info = read_rider(c, rider, |r| r.rider_handler);
         let off_centre = read_railslide_motion(c, info + RAILSLIDE_MOTION, |m| {
@@ -495,10 +477,8 @@ pub fn rider_railslide_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R
         }
         let rate = gp_word(c, GP_RAIL_RATE_C);
         set_steer(c, rider, steer.0, rate);
-        let rider = rd32(c, this + RAIL_RIDER);
         let anim = read_rider(c, rider, |r| r.rider_anim);
         let current = gcall(c, ANIM_GET_CURRENT, [anim, 2])?;
-        let rider = rd32(c, this + RAIL_RIDER);
         let slide = read_rider(c, rider, |r| r.railslide_mode) as u32;
         let wanted = if slide == 4 {
             ANIM_SLIDE_4
@@ -580,8 +560,11 @@ mod tests {
     const RIDER_LEAN_INFO: u32 = 0x77c;
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, elf_image, fill, put_floats};
+    use crate::difftest::{
+        DATA, GAME_GP, Rng, SP as STACK_TOP, adopt_stale, elf_image, fill, put_floats,
+    };
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -614,6 +597,14 @@ mod tests {
     fn args(c: &mut Cpu, a: &[u32]) {
         for (i, v) in a.iter().enumerate() {
             c.g[[A0, A1, A2, A3, T0, T1, T2, T3][i]][0] = sx(*v);
+        }
+    }
+
+    /// Half the seeds: the sub-state's `_vb$6cRider` word at `at` is a live typed word with wrong
+    /// bytes behind it (after every raw write), so a raw read of it fails the test.
+    fn stale_vbase(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 1 {
+            adopt_stale::<VbPtr>(c, at);
         }
     }
 
@@ -896,6 +887,7 @@ mod tests {
                 curve(c, r, CURVE_B);
                 put32(c, GAME_GP.wrapping_sub(0x1fdc), CURVE_A);
                 put32(c, GAME_GP.wrapping_sub(0x1fd4), CURVE_B);
+                stale_vbase(c, r, SELF + PRESS_RIDER);
                 args(c, &[SELF, INPUT]);
             },
         );
@@ -947,6 +939,7 @@ mod tests {
                     _ => {}
                 }
                 put32(c, INPUT + 4, stick);
+                stale_vbase(c, r, SELF + RAIL_RIDER);
                 args(c, &[SELF, INPUT]);
             },
         );

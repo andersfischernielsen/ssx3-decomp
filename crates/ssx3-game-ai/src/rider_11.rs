@@ -39,7 +39,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lighting::{HANDLER_PLAYER_LIGHTS, read_player_lights};
+use ssx3_game_base::race::rider::PLAYER_IRRADIANCE;
 use ssx3_game_base::race::{Ai, GameModule, OcclusionMan, read_rider, with_rider};
+use ssx3_game_base::view_man::current_view;
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,11 +86,8 @@ const RETURN_ZERO: u32 = 0x0011_a0c0;
 /// rider) and the slot that answers the rider's position vector (`+0x28`).
 const R_BASE: u32 = 0x6c0;
 const BASE_SLOT_POSITION: u32 = 0x28 / 8;
-/// The model handler's render state (`+0xd30`) and its two flag words (`+0xa0`, `+0xa4`) the
-/// render reads, and the animation phase (`uber_level`) from which the board is in a trick.
-const MODEL_STATE: u32 = 0xd30;
-const MODEL_FLAG_A: u32 = 0xa0;
-const MODEL_FLAG_B: u32 = 0xa4;
+/// The animation phase (`uber_level`) from which the board is in a trick (the render's
+/// switches, with the handler's `cPlayerLights` additive flags).
 const PHASE_TRICK: i32 = 11;
 /// The model handler's boxes the second visibility test uses.
 const MODEL_BOX0: u32 = 0x80;
@@ -95,12 +95,12 @@ const MODEL_BOX1: u32 = 0x90;
 /// The rider's kind (`load_step`: 7 while drawn).
 const RENDER_KIND_DRAWN: i32 = 7;
 /// The rider's two boxes (`+0x400` min, `+0x410` max; the box test reads them through their
-/// addresses) and its world position (`+0x110`) and render matrix record (`+0x7c0`), which are
-/// passed to the draw setter and the render-state setter.
+/// addresses) and its world position (`+0x110`), passed to the draw setter (and what the base's
+/// position getter answers). The irradiance set (`PLAYER_IRRADIANCE`) goes to the render-state
+/// setter as a pointer: `SetLighting` reads it typed.
 const R_BOX_MIN: u32 = 0x400;
 const R_BOX_MAX: u32 = 0x410;
 const R_POS: u32 = 0x110;
-const R_RENDER_MATRIX: u32 = 0x7c0;
 
 /// The world drawer (`gp - 0x854`): its method table is behind `+0x10d8`, its packet cursor
 /// behind `+0xe84` (the cursor's word `+4` holds the draw flags).
@@ -119,11 +119,10 @@ const VT_SET_DRAW: u32 = 0xd8 / 8;
 /// it takes the result buffer first, then `this`) and the box test (`+0x2e8`).
 const OFF_BOX_BUILD: u32 = 0x158;
 const OFF_BOX_TEST: u32 = 0x2e8;
-/// The world singleton (`gp - 0x848`): its instance manager (`+0x84`), whose own manager
-/// (`+0x84`) has a "shadows on" flag (`+0x14`).
+/// The world singleton (`gp - 0x848`): its game module (`+0x84`), whose view manager's current
+/// view (`m_uiCurrentView`) gates the shadow flag.
 const GP_WORLD: u32 = 0x848;
 const WORLD_INSTANCES_MAN: u32 = 0x84;
-const SHADOW_MAN_FLAG: u32 = 0x14;
 /// An instance's five clip-plane quadwords (`+0x50..+0x9f`).
 const INST_CLIP: u32 = 0x50;
 
@@ -391,7 +390,14 @@ pub fn rider_compute_lod(c: &mut Cpu, r: u32) -> R<()> {
     let base = r.wrapping_add(R_BASE);
     let v = gvcall(c, base, 0, BASE_SLOT_POSITION, &[base])?;
     let rows = std::array::from_fn(|k| rdq(c, m.wrapping_add(0x10 * k as u32)));
-    let z = depth(&rows, c.peek_at(&[v], |c| rdq(c, v)));
+    // The getter answers the rider's own position (typed); any other vector is read through
+    // its pointer.
+    let point = if v == r.wrapping_add(R_POS) {
+        read_rider(c, r, |x| lanes(x.position))
+    } else {
+        c.peek_at(&[v], |c| rdq(c, v))
+    };
+    let z = depth(&rows, point);
 
     let d = drawer(c);
     let angle = gvcall_f0(c, d, DRAWER_VT, VT_VIEW_ANGLE, &[d])?;
@@ -526,19 +532,23 @@ fn a_rider_update_visibility(c: &mut Cpu) {
 /// draw flags (the packet cursor's flags with bits 2..6 cleared and 0x14 set), and renders the
 /// skeleton model at the level of detail, with the two switches (the model handler's two flag
 /// words, or "not in a trick" the animation phase `+0x2f4` >= 11), with `f12 = 0` at the draw
-/// setter calls. Then, for every rider, refreshes the shadow flag (`+0xb1c`): unless the
-/// world's shadow manager is on (`+0x14`) and the flag is off, it is set when the rider is off
-/// screen or at level of detail 2, else cleared.
+/// setter calls. Then, for every rider, refreshes the shadow flag (`+0xb1c`): unless the view
+/// manager's current view is not 0 and the flag is off, it is set when the rider is off screen
+/// or at level of detail 2, else cleared.
+///
+/// The two flag words are the handler's `cPlayerLights` (`mPlayerIsAdditive`,
+/// `mBoardIsAdditive`), typed; without a handler the old body read the words at `0xa0`/`0xa4`,
+/// read here as the same view at address 0.
 pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
     if read_rider(c, r, |x| x.is_on_screen) != 0 {
         let (m, phase) = read_rider(c, r, |x| (x.rider_handler, x.uber_level));
-        let state = if m == 0 {
+        let lights = if m == 0 {
             0
         } else {
-            m.wrapping_add(MODEL_STATE)
+            m.wrapping_add(HANDLER_PLAYER_LIGHTS)
         };
-        let flag_a = rd32(c, state.wrapping_add(MODEL_FLAG_A));
-        let flag_b = rd32(c, state.wrapping_add(MODEL_FLAG_B));
+        let (flag_a, flag_b) =
+            read_player_lights(c, lights, |l| (l.player_is_additive, l.board_is_additive));
         let in_trick = phase >= PHASE_TRICK;
         let switch_a = (flag_a != 0 || in_trick) as u32;
         let switch_b = (flag_b != 0 || in_trick) as u32;
@@ -550,7 +560,7 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
             d,
             DRAWER_VT,
             VT_SET_RENDER_STATE,
-            &[r.wrapping_add(R_RENDER_MATRIX), 1, d],
+            &[r.wrapping_add(PLAYER_IRRADIANCE), 1, d],
         )?;
         let d = drawer(c);
         let packet = rd32(c, d.wrapping_add(DRAWER_PACKET));
@@ -583,8 +593,8 @@ pub fn rider_render_model(c: &mut Cpu, r: u32) -> R<()> {
     // The shadow flag.
     let w = world(c);
     let man = rd32(c, w.wrapping_add(WORLD_INSTANCES_MAN));
-    let shadow_man = c.read_object::<GameModule, _>(man, |g| g.view_man);
-    let shadows_on = rd32(c, shadow_man.wrapping_add(SHADOW_MAN_FLAG)) != 0;
+    let view_man = c.read_object::<GameModule, _>(man, |g| g.view_man);
+    let shadows_on = current_view(c, view_man) != 0;
     if !shadows_on || read_rider(c, r, |x| x.update_min_anim_only) != 0 {
         with_rider(c, r, |x| {
             x.update_min_anim_only = (x.is_on_screen == 0 || x.lod == 2) as i32;
@@ -716,6 +726,12 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image, hold_live};
     use ssx3_game_base::difftest::Portable as _;
+    use ssx3_game_base::lighting::PlayerLights;
+    use ssx3_game_base::view_man::{CURRENT_VIEW, GameViewMan};
+
+    /// `cPlayerLights`' additive flags (`mPlayerIsAdditive`, `mBoardIsAdditive`).
+    const LIGHTS_PLAYER_ADDITIVE: u32 = 0xa0;
+    const LIGHTS_BOARD_ADDITIVE: u32 = 0xa4;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6400;
@@ -731,7 +747,9 @@ mod tests {
     const VEC: u32 = DATA + 0x25300;
     const WORLD_OBJ: u32 = DATA + 0x25400;
     const MAN: u32 = DATA + 0x25440;
-    const SHADOW_MAN: u32 = DATA + 0x25480;
+    /// The view manager (`m_uiCurrentView` gates the shadow flag): apart from the world object,
+    /// whose `+0x84` word would lie inside it at `0x25480`.
+    const SHADOW_MAN: u32 = DATA + 0x2a000;
     const LIST: u32 = DATA + 0x25500;
     const INSTANCES: u32 = DATA + 0x26000;
     const MODEL: u32 = DATA + 0x27000;
@@ -1072,7 +1090,9 @@ mod tests {
     /// By seed: the product's scale 1, 10, 100 or 1000 and the view angle zero, pi/2 (an exact
     /// zero cosine: the division by zero), a few fixed angles or random ones, so the scaled
     /// ratio falls below 6 (level 0), between 6 and 10 (level 1) and above (level 2), either
-    /// sign; an edge float in the vector now and then. Not reachable: none.
+    /// sign; an edge float in the vector now and then; the position getter answering another
+    /// vector or (1 in 3) the rider's own position, the rider typed in half of those. Not
+    /// reachable: none.
     #[test]
     fn rider_compute_lod_boundary() {
         fakes::boundary_mapped(
@@ -1096,8 +1116,10 @@ mod tests {
                 c.bus.write32(ANS_V + 8, MAT);
                 c.bus.write32(ANS_V + 12, MAT);
                 c.bus.write32(ANS_FLAGS + 8, 1);
-                c.bus.write32(ANS_V + 16, VEC);
-                c.bus.write32(ANS_V + 20, VEC);
+                let own = seed % 3 == 2;
+                let at = if own { RIDER + R_POS } else { VEC };
+                c.bus.write32(ANS_V + 16, at);
+                c.bus.write32(ANS_V + 20, at);
                 let angle = match r.next_u32() % 8 {
                     0 => 0,
                     1 => 0x3fc9_0fdb,
@@ -1119,9 +1141,12 @@ mod tests {
                 if seed % 7 == 0 {
                     v[(r.next_u32() % 4) as usize] = r.edge_f32();
                 }
-                put_vec(c, VEC, v);
+                put_vec(c, at, v);
                 c.bus.write32(RIDER + R_LOD, r.next_u32());
                 c.g[A0][0] = sx(RIDER);
+                if own && (seed / 3) % 2 == 1 {
+                    hold_live::<ssx3_game_base::race::Rider>(c, RIDER);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1140,9 +1165,10 @@ mod tests {
 
     /// By seed: off screen (1 in 3: only the shadow flag), on screen with the model record
     /// null (the words read at 0xa0/0xa4) or set, each flag word zero or not, the animation
-    /// phase below and above 11 (each switch both ways), the packet's flags random; the shadow
-    /// manager's flag 0/1, the old shadow flag 0/1, the level of detail 0..3 (2 in one in
-    /// four) (every branch of the shadow flag). Not reachable: none.
+    /// phase below and above 11 (each switch both ways), the packet's flags random; the view
+    /// manager's current view 0/1, the old shadow flag 0/1, the level of detail 0..3 (2 in one
+    /// in four) (every branch of the shadow flag); the handler's lights and the view manager
+    /// typed in half the seeds. Not reachable: none.
     #[test]
     fn rider_render_model_boundary() {
         fakes::boundary_mapped(
@@ -1163,8 +1189,7 @@ mod tests {
                 c.bus.write32(WTAB + 0xdc, fakes::FAKE + 0x20);
                 c.bus.write32(WORLD_OBJ + WORLD_INSTANCES_MAN, MAN);
                 c.bus.write32(MAN + 0x84, SHADOW_MAN);
-                c.bus
-                    .write32(SHADOW_MAN + SHADOW_MAN_FLAG, r.next_u32() % 2);
+                c.bus.write32(SHADOW_MAN + CURRENT_VIEW, r.next_u32() % 2);
                 let on_screen = if seed % 3 == 0 { 0 } else { r.next_u32() % 3 };
                 c.bus.write32(RIDER + R_ON_SCREEN, on_screen);
                 c.bus.write32(RIDER + R_SHADOW, r.next_u32() % 2);
@@ -1178,8 +1203,10 @@ mod tests {
                     }
                 };
                 let (fa, fb) = (flag(&mut r), flag(&mut r));
-                c.bus.write32(MODEL + MODEL_STATE + MODEL_FLAG_A, fa);
-                c.bus.write32(MODEL + MODEL_STATE + MODEL_FLAG_B, fb);
+                c.bus
+                    .write32(MODEL + HANDLER_PLAYER_LIGHTS + LIGHTS_PLAYER_ADDITIVE, fa);
+                c.bus
+                    .write32(MODEL + HANDLER_PLAYER_LIGHTS + LIGHTS_BOARD_ADDITIVE, fb);
                 let (la, lb) = (flag(&mut r), flag(&mut r));
                 c.bus.write32(0xa0, la);
                 c.bus.write32(0xa4, lb);
@@ -1193,6 +1220,11 @@ mod tests {
                 };
                 c.bus.write32(RIDER + R_LOD, lod);
                 c.g[A0][0] = sx(RIDER);
+                // Half the seeds: the handler's lights and the view manager typed.
+                if (seed / 2) % 2 == 1 {
+                    hold_live::<PlayerLights>(c, MODEL + HANDLER_PLAYER_LIGHTS);
+                    hold_live::<GameViewMan>(c, SHADOW_MAN);
+                }
             },
             fakes::kernel_map,
             &[],

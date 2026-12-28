@@ -4,7 +4,9 @@
 //! and the wipeout state's destructor.
 //!
 //! The riders are typed objects (`read_rider`/`with_rider`); the rider's vtable and destructor words
-//! (`+0x6c0..`) stay raw. The AI manager and the wipeout sub-states stay in guest RAM where the
+//! (`+0x6c0..`) stay raw. Every `_vb$6cRider` word (a list entry's `+0x18`, the parts' own) is read
+//! with `vbase` (typed once the handler adopts its 31 words), once per call: no callee moves one.
+//! The AI manager and the wipeout sub-states stay in guest RAM where the
 //! register-level code still reads them, through the named offsets below; the handplant and
 //! spin sub-states are the typed `HandplantControl` and `SpinControl`. Calls into code that is still
 //! register-level (the rider methods, the animation controller, the metrics, the load-state
@@ -42,6 +44,7 @@ use ssx3_game_base::race::rider_handler::{
     read_handplant_control, read_spin_control, with_handplant_control,
 };
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -134,7 +137,8 @@ const AI_COMPUTER_COUNT: u32 = 0x80;
 const AI_ACTOR_COUNT: u32 = 0x84;
 #[cfg(test)]
 const AI_MISSION_COUNT: u32 = 0x88;
-/// A controller list entry: its rider (`+0x18`).
+/// A list entry (a rider object, the rider handler): its ground motion's `_vb$6cRider`
+/// (`+0x18`), the virtual base `cRider`.
 const ENTRY_RIDER: u32 = 0x18;
 
 /// The rider is a typed object (`ssx3_game_base::race::Rider`); the offsets here are the position
@@ -151,7 +155,7 @@ const INTERFACE_VTABLE: u32 = 0xde8;
 /// flag word (`+0xb0`).
 const SEQ_FLAGS: u32 = 0xb0;
 
-/// The handplant sub-state's rider (`+0x14`, the virtual-base pointer: no named field).
+/// The handplant sub-state's `_vb$6cRider` (`+0x14`, handler `+0x384`: no field of the part).
 const HP_RIDER: u32 = 0x14;
 /// The handplant modes the update moves between: 1 landing, 2 boosted, 3 plain, 4..6 exit poses.
 const MODE_LANDING: u32 = 1;
@@ -163,9 +167,10 @@ const INPUT_HANDPLANT_BUTTON: u32 = 0x2000;
 const MAIN_STATE_GROUND: u32 = 5;
 const ANIM_LANDING: u32 = 0x3d;
 const ANIM_SPIN_OUT: u32 = 0x11f;
-/// The wipeout sub-state: the rider (`+0x80`).
+/// The wipeout sub-state (`cWipeoutControl`): its `_vb$6cRider` (`+0x80`, handler `+0x340`).
 const WIPEOUT_SUB_RIDER: u32 = 0x80;
-/// The wipeout state: the rider (`+0x40`) and the sphere tree (`+0x44`).
+/// The wipeout state (`cWipeoutMotion`): its `_vb$6cRider` (`+0x40`, handler `+0x70`) and the
+/// sphere tree (`+0x44`).
 const STATE_RIDER: u32 = 0x40;
 const STATE_SPHERE: u32 = 0x44;
 
@@ -227,11 +232,11 @@ pub fn ai_listed_riders_have_render_slots(c: &mut Cpu, ai: u32) -> R<u32> {
         let mut i = 0u32;
         loop {
             let entry = list_get(c, ai, RiderList::Computers, i);
-            let rider = rd32(c, entry + ENTRY_RIDER);
+            let rider = vbase(c, entry + ENTRY_RIDER);
             let safe = gcall(c, RIDER_HAS_RENDER_SLOT, [rider])?;
             if safe == 0 {
                 let entry = list_get(c, ai, RiderList::Computers, i);
-                let rider = rd32(c, entry + ENTRY_RIDER);
+                let rider = vbase(c, entry + ENTRY_RIDER);
                 let index = gvcall(c, rider + RIDER_AI_INDEX_OBJECT, 0, 7, &[])?;
                 let listed = gcall(c, AI_IS_RIDER_IN_SPECIAL_LIST, [ai, index])?;
                 if listed != 0 {
@@ -255,7 +260,7 @@ pub fn ai_mission_riders_have_render_slots(c: &mut Cpu, ai: u32) -> R<u32> {
         let mut i = 0u32;
         loop {
             let entry = list_get(c, ai, RiderList::Missions, i);
-            let rider = rd32(c, entry + ENTRY_RIDER);
+            let rider = vbase(c, entry + ENTRY_RIDER);
             let safe = gcall(c, RIDER_HAS_RENDER_SLOT, [rider])?;
             if safe == 0 {
                 ok = 0;
@@ -278,7 +283,7 @@ fn load_list(c: &mut Cpu, ai: u32, list: RiderList, frame: u32) -> R<()> {
     let mut i = 0u32;
     loop {
         let entry = list_get(c, ai, list, i);
-        let rider = rd32(c, entry + ENTRY_RIDER);
+        let rider = vbase(c, entry + ENTRY_RIDER);
         let iface = read_rider(c, rider, |x| x.rider_handler);
         gvcall(c, iface, INTERFACE_VTABLE, 3, &[frame])?;
         i += 1;
@@ -316,12 +321,11 @@ pub fn ai_load_state(c: &mut Cpu, ai: u32, frame: u32) -> R<()> {
 /// 399..=408; the jump table of the old body is the identity of that shift); when that changes
 /// the id, the controller plays it with blend -1.0 (`f12`) and flag 0.
 pub fn rider_wipeout_sub_play_end_anim_b(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd32(c, this + WIPEOUT_SUB_RIDER);
+    let rider = vbase(c, this + WIPEOUT_SUB_RIDER);
     let anim = read_rider(c, rider, |x| x.rider_anim);
     let id = gcall(c, ANIM_GET_LAYER_ANIM_ID, [anim, 2])?;
     let case = id.wrapping_sub(END_ANIM_FIRST);
     if case < END_ANIM_COUNT {
-        let rider = rd32(c, this + WIPEOUT_SUB_RIDER);
         c.f[12] = MINUS_ONE_BITS;
         let anim = read_rider(c, rider, |x| x.rider_anim);
         gcall(
@@ -341,11 +345,9 @@ pub fn rider_wipeout_sub_play_end_anim_b(c: &mut Cpu, this: u32) -> R<()> {
 /// sphere tree is destroyed (flags 3) if there is one, the rider's destructor runs for bit 1 of
 /// `flags` and the state itself is deleted for bit 0.
 pub fn rider_wipeout_state_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    let rider = rd32(c, this + STATE_RIDER);
+    let rider = vbase(c, this + STATE_RIDER);
     wr32(c, rider + RIDER_DTOR_TABLE, WIPEOUT_TABLE);
-    let rider = rd32(c, this + STATE_RIDER);
     wr32(c, rider + RIDER_DTOR_LINK, WIPEOUT_LINK);
-    let rider = rd32(c, this + STATE_RIDER);
     wr32(c, rider + RIDER_AI_INDEX_OBJECT, WIPEOUT_VTABLE);
     let sp_entry = c.g[SP][0];
     if flags == 0 {
@@ -354,9 +356,7 @@ pub fn rider_wipeout_state_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             let word = c.ld(WIPEOUT_TABLE + 8 * k);
             c.sd(frame + 8 * k, word);
         }
-        let rider = rd32(c, this + STATE_RIDER);
         wr32(c, rider + RIDER_DTOR_TABLE, frame);
-        let rider = rd32(c, this + STATE_RIDER);
         let shift = this.wrapping_sub(rider.wrapping_sub(0x70));
         let word8 = (c.lhu(WIPEOUT_TABLE + 8) as u32).wrapping_add(shift);
         c.sh(frame + 8, word8 as u64);
@@ -365,7 +365,6 @@ pub fn rider_wipeout_state_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             let word = c.ld(WIPEOUT_VTABLE + 8 * k);
             c.sd(copy + 8 * k, word);
         }
-        let rider = rd32(c, this + STATE_RIDER);
         wr32(c, rider + RIDER_AI_INDEX_OBJECT, copy);
         let word8 = (c.lhu(WIPEOUT_VTABLE + 8) as u32).wrapping_add(shift);
         c.sh(copy + 8, word8 as u64);
@@ -377,7 +376,6 @@ pub fn rider_wipeout_state_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         gcall(c, RIDER_SPHERE_TREE_DTOR, [sphere, 3])?;
     }
     if flags & 2 != 0 {
-        let rider = rd32(c, this + STATE_RIDER);
         gcall(c, RIDER_DTOR, [rider, 0])?;
     }
     if flags & 1 != 0 {
@@ -424,16 +422,15 @@ pub fn rider_spin_sub_get_flip_hud_blend(c: &mut Cpu, this: u32) -> FpuF32 {
 /// is back on the ground or the animation has finished.
 pub fn rider_handplant_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
     let flags = rd32(c, input);
-    let rider = rd32(c, this + HP_RIDER);
+    let rider = vbase(c, this + HP_RIDER);
     let reset_bit = ((flags as i32) >> 12) as u32 & 1;
     if gcall(c, RIDER_CHECK_RESET_PATH, [rider, reset_bit, 0])? != 0 {
         return Ok(());
     }
-    let rider = rd32(c, this + HP_RIDER);
     match read_rider(c, rider, |x| x.handplant_mode) as u32 {
         MODE_LANDING => handplant_landing(c, this, input, rider),
         MODE_BOOSTED => handplant_boosted(c, this, input, rider),
-        _ => handplant_other(c, this, rider),
+        _ => handplant_other(c, rider),
     }
 }
 
@@ -447,7 +444,6 @@ fn handplant_landing(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
         return Ok(());
     }
     let flags = rd32(c, input);
-    let rider = rd32(c, this + HP_RIDER);
     let boosted = flags & INPUT_HANDPLANT_BUTTON != 0
         && read_handplant_control(c, this, |h| h.is_missed_handplant) == 0;
     let (mode, kind) = if boosted {
@@ -456,16 +452,13 @@ fn handplant_landing(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
         (MODE_PLAIN, 2)
     };
     with_rider(c, rider, |x| x.handplant_mode = mode as i32);
-    let holder = rd32(c, this + HP_RIDER);
-    let metrix = read_rider(c, holder, |x| x.metrix);
+    let metrix = read_rider(c, rider, |x| x.metrix);
     gcall(c, RIDER_METRIX_START_HANDPLANT, [metrix, kind])?;
     let amount = c.f[0];
-    let rider = rd32(c, this + HP_RIDER);
     c.f[12] = amount;
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
-    let holder = rd32(c, this + HP_RIDER);
     let ty = hp_type(c, this);
-    let mode = read_rider(c, holder, |x| x.handplant_mode) as u32;
+    let mode = read_rider(c, rider, |x| x.handplant_mode) as u32;
     gcall(c, HANDPLANT_PLAY_ANIM, [this, mode, ty])?;
     with_handplant_control(c, this, |h| h.enter_sec = 0.0);
     Ok(())
@@ -487,7 +480,7 @@ fn handplant_boosted(c: &mut Cpu, this: u32, input: u32, rider: u32) -> R<()> {
             return Ok(());
         }
     }
-    handplant_exit_pose(c, this)
+    handplant_exit_pose(c, this, rider)
 }
 
 /// The steering of the boosted handplant: the stick (flags bits 14..19, signed) scaled, mirrored
@@ -564,9 +557,8 @@ fn handplant_steer(c: &mut Cpu, this: u32, rider: u32, flags: u32, step: FpuF32)
 /// 0.25), 4 when the lean is below the left threshold, else 5; the board lean and the world
 /// matrix are refreshed, the slewed values 0, 2 and 8 of the rider are zeroed and the
 /// sub-state's animation is played for the new mode.
-fn handplant_exit_pose(c: &mut Cpu, this: u32) -> R<()> {
+fn handplant_exit_pose(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     let rail = read_handplant_control(c, this, |h| h.is_rail_spline);
-    let rider = rd32(c, this + HP_RIDER);
     let mut mode = 0;
     if rail != 0 {
         let lean = rider_lean(c, rider).abs();
@@ -580,11 +572,8 @@ fn handplant_exit_pose(c: &mut Cpu, this: u32) -> R<()> {
         mode = if lean.lt(left) { 4 } else { 5 };
     }
     with_rider(c, rider, |x| x.handplant_mode = mode);
-    let rider = rd32(c, this + HP_RIDER);
     gcall(c, RIDER_UPDATE_BOARD_LEAN, [rider, rider + RIDER_POSITION])?;
-    let rider = rd32(c, this + HP_RIDER);
     gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
-    let rider = rd32(c, this + HP_RIDER);
     with_rider(c, rider, |x| {
         for k in [0, 2, 8] {
             let ch = &mut x.slewed[k];
@@ -593,7 +582,6 @@ fn handplant_exit_pose(c: &mut Cpu, this: u32) -> R<()> {
             ch.target = 0.0;
         }
     });
-    let rider = rd32(c, this + HP_RIDER);
     let ty = hp_type(c, this);
     let mode = read_rider(c, rider, |x| x.handplant_mode) as u32;
     gcall(c, HANDPLANT_PLAY_ANIM, [this, mode, ty])?;
@@ -606,57 +594,47 @@ fn handplant_exit_pose(c: &mut Cpu, this: u32) -> R<()> {
 /// handplant ends (animation 0x3d, sub-state 0) when the rider is in main state 0; if the test
 /// fails and the rider is in main state 1 the air predictor's landing rate is set; the update
 /// ends with the animation check.
-fn handplant_other(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
+fn handplant_other(c: &mut Cpu, rider: u32) -> R<()> {
     let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
     if state == MAIN_STATE_GROUND {
-        let holder = rd32(c, this + HP_RIDER);
-        let metrix = read_rider(c, holder, |x| x.metrix);
+        let metrix = read_rider(c, rider, |x| x.metrix);
         gcall(c, RIDER_METRIX_FINISH_HANDPLANT, [metrix])?;
         let amount = c.f[0];
-        let rider = rd32(c, this + HP_RIDER);
         c.f[12] = amount;
         gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
-        let rider = rd32(c, this + HP_RIDER);
         gcall(c, RIDER_SET_MAIN_STATE, [rider, 1])?;
     }
-    let holder = rd32(c, this + HP_RIDER);
-    let anim = read_rider(c, holder, |x| x.rider_anim);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let sequence = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim, 2])?;
     let flags = sequence.wrapping_add(SEQ_FLAGS);
     let flag = c.peek_at(&[flags], |c| gcall(c, FLAGS64_TEST, [flags, 1]))?;
     if flag != 0 {
-        let rider = rd32(c, this + HP_RIDER);
         if gcall(c, RIDER_TRY_START_RAILSLIDE, [rider])? != 0 {
             return Ok(());
         }
-        let rider = rd32(c, this + HP_RIDER);
         let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
-        let holder = rd32(c, this + HP_RIDER);
         if state == 0 {
-            return handplant_end(c, this, holder, ANIM_LANDING, 0);
+            return handplant_end(c, rider, ANIM_LANDING, 0);
         }
     } else {
-        let rider = rd32(c, this + HP_RIDER);
         let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
         if state == 1 {
-            handplant_set_landing_rate(c, this)?;
+            handplant_set_landing_rate(c, rider)?;
         }
     }
-    handplant_finish(c, this)
+    handplant_finish(c, rider)
 }
 
 /// The air predictor's landing rate: for the predictor kinds 1 and 3, when the descent
 /// (`+0x98 - +0xa0`) is positive, the layer-2 sequence's rate (`+0x90`) becomes
 /// `(end - start) / descent`, at least 0.5 and at most 2.0.
-fn handplant_set_landing_rate(c: &mut Cpu, this: u32) -> R<()> {
-    let holder = rd32(c, this + HP_RIDER);
-    let air = read_rider(c, holder, |x| x.air_predictor);
+fn handplant_set_landing_rate(c: &mut Cpu, rider: u32) -> R<()> {
+    let air = read_rider(c, rider, |x| x.air_predictor);
     let kind = read_air_predictor(c, air, |x| x.sim_state as u32);
     if kind != 1 && kind != 3 {
         return Ok(());
     }
-    let holder = rd32(c, this + HP_RIDER);
-    let air = read_rider(c, holder, |x| x.air_predictor);
+    let air = read_rider(c, rider, |x| x.air_predictor);
     let (bottom, top) = read_air_predictor(c, air, |x| {
         (
             FpuF32::from_f32(x.cur_air_time),
@@ -667,7 +645,7 @@ fn handplant_set_landing_rate(c: &mut Cpu, this: u32) -> R<()> {
     if !FpuF32::ZERO.lt(descent) {
         return Ok(());
     }
-    let anim = read_rider(c, holder, |x| x.rider_anim);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     let sequence = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim, 2])?;
     let (start, end) = read_sequence(c, sequence, |s| {
         (
@@ -686,13 +664,12 @@ fn handplant_set_landing_rate(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
-/// The end of a handplant: play `anim_id` (blend -1.0 in `f12`, flag 0) on the animation
-/// controller of `holder` and set the rider's sub-state.
-fn handplant_end(c: &mut Cpu, this: u32, holder: u32, anim_id: u32, sub_state: u32) -> R<()> {
+/// The end of a handplant: play `anim_id` (blend -1.0 in `f12`, flag 0) on the rider's
+/// animation controller and set the rider's sub-state.
+fn handplant_end(c: &mut Cpu, rider: u32, anim_id: u32, sub_state: u32) -> R<()> {
     c.f[12] = MINUS_ONE_BITS;
-    let anim = read_rider(c, holder, |x| x.rider_anim);
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     gcall(c, ANIM_PLAY_ANIM, [anim, anim_id, 0])?;
-    let rider = rd32(c, this + HP_RIDER);
     gcall(c, RIDER_SET_SUB_STATE, [rider, sub_state])?;
     Ok(())
 }
@@ -700,19 +677,16 @@ fn handplant_end(c: &mut Cpu, this: u32, holder: u32, anim_id: u32, sub_state: u
 /// The animation check that ends the plain handplant: once layer 2's animation has finished, the
 /// rider in main state 1 plays animation 0x11f and goes to sub-state 4, any other rider plays
 /// 0x3d and goes to sub-state 0.
-fn handplant_finish(c: &mut Cpu, this: u32) -> R<()> {
-    let holder = rd32(c, this + HP_RIDER);
-    let anim = read_rider(c, holder, |x| x.rider_anim);
+fn handplant_finish(c: &mut Cpu, rider: u32) -> R<()> {
+    let anim = read_rider(c, rider, |x| x.rider_anim);
     if gcall(c, ANIM_IS_LAYER_ANIM_FINISHED, [anim, 2])? == 0 {
         return Ok(());
     }
-    let rider = rd32(c, this + HP_RIDER);
     let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
-    let holder = rd32(c, this + HP_RIDER);
     if state == 1 {
-        handplant_end(c, this, holder, ANIM_SPIN_OUT, 4)
+        handplant_end(c, rider, ANIM_SPIN_OUT, 4)
     } else {
-        handplant_end(c, this, holder, ANIM_LANDING, 0)
+        handplant_end(c, rider, ANIM_LANDING, 0)
     }
 }
 
@@ -850,9 +824,26 @@ mod tests {
 
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
+    use ssx3_game_base::vbase::VbPtr;
 
     const SEEDS: u32 = 150;
+
+    /// Half the seeds: the `_vb$6cRider` words at `words` are live typed words with wrong bytes
+    /// behind them (after every raw write of the fixture), so a raw read of one fails the test.
+    fn stale_vbases(c: &mut Cpu, r: &mut Rng, words: &[u32]) {
+        if r.next_u32() % 2 == 1 {
+            for &w in words {
+                adopt_stale::<VbPtr>(c, w);
+            }
+        }
+    }
+
+    /// The list entries' words.
+    fn stale_entries(c: &mut Cpu, r: &mut Rng) {
+        let words: Vec<u32> = (0..6).map(|k| entry_of(k) + ENTRY_RIDER).collect();
+        stale_vbases(c, r, &words);
+    }
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
     const GATE: u32 = DATA + 0x6160;
     const MAGIC: u32 = 0x5e07_0016;
@@ -1256,6 +1247,7 @@ mod tests {
     fn ai_listed_riders_have_render_slots_boundary() {
         run(old_listed, new_listed, 0x0012_aa78, SEEDS, &|c, r| {
             world(c, r);
+            stale_entries(c, r);
             args(c, &[AI]);
         });
     }
@@ -1265,6 +1257,7 @@ mod tests {
     fn ai_mission_riders_have_render_slots_boundary() {
         run(old_mission, new_mission, 0x0012_adc0, SEEDS, &|c, r| {
             world(c, r);
+            stale_entries(c, r);
             args(c, &[AI]);
         });
     }
@@ -1278,6 +1271,7 @@ mod tests {
         a_ai_load_state,
         |c, r| {
             world(c, r);
+            stale_entries(c, r);
             args(c, &[AI, FRAME]);
         }
     );
@@ -1319,6 +1313,7 @@ mod tests {
                 ],
             );
             put32(c, SCRIPT, id);
+            stale_vbases(c, r, &[SUB + WIPEOUT_SUB_RIDER]);
             args(c, &[SUB]);
         }
     );
@@ -1334,6 +1329,7 @@ mod tests {
             world(c, r);
             fill(c, r, WIPEOUT_TABLE, 0x4a);
             let flags = pick(r, &[0, 0, 1, 2, 3, 0xffff_ffff, 0, 2]);
+            stale_vbases(c, r, &[SUB + STATE_RIDER]);
             args(c, &[SUB, flags]);
         }
     );
@@ -1423,6 +1419,7 @@ mod tests {
                 ],
             );
             put32(c, rider(k) + RIDER_LEAN, lean);
+            stale_vbases(c, r, &[SUB + HP_RIDER]);
             args(c, &[SUB, INPUT]);
         }
     );

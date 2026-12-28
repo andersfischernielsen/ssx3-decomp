@@ -82,8 +82,10 @@ const ATTACHED_OBJECT: u32 = 0xa30;
 const TRIGGER_SOURCE: u32 = 0xa60;
 
 const LIGHT_COUNT: u32 = 8;
-/// The trail of the trick power-up, inside the rider's owner.
-const OWNER_POWER_UP_TRAIL: u32 = 0xd30;
+/// Where `find_nearby_lights` lets the light search write its answers in its frame.
+const LIGHTS_SCRATCH: u32 = 0x10;
+/// The handler's `cPlayerLights` (`FX_TRAIL_RESET` is `cPlayerLights::Clear`, misnamed).
+const OWNER_POWER_UP_TRAIL: u32 = ssx3_game_base::lighting::HANDLER_PLAYER_LIGHTS;
 
 const OBJECT_TRIGGER: u32 = 0xc;
 const TRIGGER_VPTR: u32 = 0xc;
@@ -297,13 +299,16 @@ fn rider_update_surface_fx(c: &mut Cpu) {
 }
 
 /// Find the strongest world lights around the rider's hips. The callee reads
-/// the position from this frame.
+/// the position from this frame and writes the eight light pointers into a scratch in it
+/// (`sp + 0x10`, where the old frame had free words); they are then the rider's typed
+/// `active_lights`.
 fn find_nearby_lights(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
     let at = rider as u32;
     in_frame(c, 0x30, |c| {
         let hips = rider_hips_position(c, at);
         let position = c.g[SP][0];
         c.bus.write128(position as u32, hips.to_bits());
+        let found = (position as u32).wrapping_add(LIGHTS_SCRATCH);
         let app = c.lw(gp.wrapping_sub(APP_GP));
         let module = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
         let lights = sx(c.read_object::<GameModule, _>(module as u32, |g| g.world_light_man));
@@ -312,13 +317,17 @@ fn find_nearby_lights(c: &mut Cpu, gp: u32, rider: u64) -> R<u64> {
             (A0, lights),
             (A1, position),
             (A2, sx(overlap)),
-            (A3, sx(at.wrapping_add(LIGHTS))),
+            (A3, sx(found)),
             (T0, LIGHT_COUNT as u64),
             // The answer when no light reaches the rider: the search then sets no result.
             (V0, module),
             (V1, app),
         ];
-        call(c, FIND_STRONGEST_LIGHTS, &args)
+        let answer = call(c, FIND_STRONGEST_LIGHTS, &args)?;
+        let lights: [u32; LIGHT_COUNT as usize] =
+            std::array::from_fn(|i| c.bus.read32(found.wrapping_add(4 * i as u32)));
+        with_rider(c, at, |r| r.active_lights = lights);
+        Ok(answer)
     })
 }
 
@@ -497,7 +506,14 @@ pub(crate) mod scripted {
         let at = JOURNAL + JOURNAL_ENTRY * n as u32;
         c.bus.write32(at, target);
         for (i, r) in [SP, A0, A1, A2, A3].into_iter().enumerate() {
-            c.bus.write64(at + 8 + 8 * i as u32, c.g[r][0]);
+            // The light search's out buffer is compared by what lands in the rider's lights
+            // (the old body hands it the rider's `active_lights`, the typed one a scratch).
+            let v = if target == FIND_STRONGEST_LIGHTS && r == A3 {
+                0
+            } else {
+                c.g[r][0]
+            };
+            c.bus.write64(at + 8 + 8 * i as u32, v);
         }
         for i in 0..3 {
             c.bus.write32(at + 0x30 + 4 * i, c.f[12 + i as usize]);
@@ -749,7 +765,7 @@ mod tests {
     use super::scripted::{ANSWERS, Call, Entry, WORDS, entry_tests, pointer, put};
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
 
     const TIME_SCALE: u32 = 0x300;
     const GROUND_POLY_ID: u32 = 0x430;
@@ -970,6 +986,10 @@ mod tests {
         put(c, GAME_GP - APP_GP, APP);
         put(c, APP + APP_GAME_MODULE, MODULE);
         put(c, MODULE + MODULE_LIGHTS, word(7 - seed));
+        // Half the seeds: the rider typed, as in a race.
+        if (seed / 2) % 2 == 1 {
+            hold_live::<ssx3_game_base::race::Rider>(c, RIDER);
+        }
         // Without a light in reach the search has no result.
         vec![Call::new(FIND_STRONGEST_LIGHTS).quiet_if(seed >= 4)]
     }
@@ -1005,11 +1025,14 @@ mod tests {
     }
 
     /// The reference body fetches the hips position with a guest call that the
-    /// replacement does not make.
+    /// replacement does not make; the light search's out pointer (the rider's lights, a scratch
+    /// on the typed side) is compared by the words that land in the rider.
     fn without_hips_call(c: &mut Cpu, row: &[u64; 7]) -> Map {
         const GET_HIPS_POSITION: u64 = 0x0011_ff48;
         if row[0] == GET_HIPS_POSITION {
             Map::Drop(0)
+        } else if row[0] == FIND_STRONGEST_LIGHTS as u64 {
+            Map::As([row[0], row[1], row[2], row[3], 0x5757_0000, row[5], row[6]])
         } else {
             fakes::kernel_map(c, row)
         }

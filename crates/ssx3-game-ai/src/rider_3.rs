@@ -68,6 +68,8 @@ const PLAY_WALL_HIT_SOUND: u32 = 0x0029_6088;
 /// it (`+0x6b8`, bytes the typed rider does not name).
 const WALL_IDS_LEN: u32 = 64;
 const R_WALL_IDS_END: u32 = 0x6b8;
+/// The rider's `ground_normal`, which callers pass as the ground-normal argument.
+const R_GROUND_NORMAL: u32 = 0x370;
 /// The rider's saved wall contact (0x80 bytes) and saved impact record (0x40 bytes).
 const R_SAVED_CONTACT: u32 = 0x9e0;
 const R_SAVED_IMPACT: u32 = 0xa60;
@@ -534,10 +536,12 @@ fn wall_response(c: &mut Cpu, r: u32, ground: u32, buf: u32, depth: FpuF32) -> R
     // grinding.
     let on_ground = gcall(c, IS_ON_GROUND, [r])?;
     let normal = rdq(c, contact + CONTACT_NORMAL);
-    let g = if on_ground != 0 {
+    // A ground-normal argument that is the rider's own `ground_normal` is read typed.
+    let g = if on_ground != 0 || ground == r.wrapping_add(R_GROUND_NORMAL) {
         Some(read_rider(c, r, |x| lanes(x.ground_normal)))
     } else if ground != 0 {
-        Some(rdq(c, ground))
+        // Another object's vector: read through the pointer.
+        Some(c.peek_at(&[ground], |c| rdq(c, ground)))
     } else {
         None
     };
@@ -1054,8 +1058,10 @@ mod tests {
     /// ground normal (the flattened vector is zero: the ground normal is taken) or random, and a
     /// threshold of 0.001, zero or huge; the speed into the wall positive or not (velocity and
     /// surface velocity random); a material of the four (flags 0..7: bouncy, remembers the
-    /// contact), a surface flagged 0x2000 or not (no saved contact, no sound). Every `w` lane is
-    /// zero, one, small or an edge float. Not reachable: a callee unwinding.
+    /// contact), a surface flagged 0x2000 or not (no saved contact, no sound); the ground-normal
+    /// argument the rider's own `ground_normal` (1 in 3 of those given); the rider typed in half
+    /// the seeds. Every `w` lane is zero, one, small or an edge float. Not reachable: a callee
+    /// unwinding.
     #[test]
     fn rider_handle_wall_collision_boundary() {
         run(old_wall, new_wall, 0x105398, 900, &|c, r, seed| {
@@ -1134,7 +1140,14 @@ mod tests {
                 [0, 0x8000_0000, 0x3fc0_0000, 0xbf80_0000, 0x7fc0_0000][(seed / 4 % 5) as usize];
             put32(c, FX_DEPTH, if seed % 4 == 3 { 0x3fc0_0000 } else { depth });
             c.g[A0][0] = sx(RIDER);
-            c.g[A1][0] = if seed % 3 == 0 { 0 } else { sx(GROUND_ARG) };
+            c.g[A1][0] = match seed % 3 {
+                0 => 0,
+                1 if seed % 9 == 7 => sx(RIDER + R_UP),
+                _ => sx(GROUND_ARG),
+            };
+            if (seed / 9) % 2 == 1 {
+                crate::difftest::hold_live::<ssx3_game_base::race::Rider>(c, RIDER);
+            }
         });
     }
 }

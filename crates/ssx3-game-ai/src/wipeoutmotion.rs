@@ -8,8 +8,10 @@
 //! are some). The rider's fields go through the typed rider (`read_rider`, `with_rider`). Calls into code that is still register-level (the world queries,
 //! the air predictor, the rider's collision helpers, the virtual methods of the rider and of hit
 //! objects) are `gcall`s by address, so the call logs match the old bodies'; the float argument
-//! `f12` is set where the old body set it (`f13` for the sphere tree update, which the old body
-//! leaves at `90.0`) and left alone elsewhere. The records a register-level callee fills or reads
+//! `f12` is set where the old body set it and left alone elsewhere. The sphere tree update is
+//! `rider_sphere_tree_set_spheres_value` (the bone's position by value). The state's rider is
+//! its virtual-base pointer (`vbase`). `EnableRootPoseOverride` and `CastGroundRay` have value
+//! cores for typed callers (`enable_root_pose_override_value`, `cast_ground_ray_along`). The records a register-level callee fills or reads
 //! (the query objects, the two intersection records, the vectors handed on by pointer) live in a
 //! frame of the old size at the old offsets, as the callees read and write them.
 //!
@@ -30,12 +32,14 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::{expose_skel_bone, skel_bone};
+use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_CONTROL, read_wipeout_motion, with_wipeout_control, with_wipeout_motion,
 };
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_intersect::riderspheretree::rider_sphere_tree_set_spheres_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -47,8 +51,10 @@ pub type V4 = [VuF32; 4];
 /// `RiderWipeoutState_CastGroundRay(state, hit, dir)`: the ground ray (this file); the float
 /// result (`f0`) is the depth of the hit.
 pub const CAST_GROUND_RAY: u32 = 0x0013_8960;
-/// `cRiderSphereTree_Update(tree, count, points, radii, &bone->pos (t0), scale (f12))`.
-pub const SPHERE_TREE_UPDATE: u32 = 0x0032_9a90;
+/// `cRiderSphereTree_Update(tree, count, points, radii, &bone->pos (t0), scale (f12))`: called
+/// through its value core; the tests drop the old body's call.
+#[cfg(test)]
+const SPHERE_TREE_UPDATE: u32 = 0x0032_9a90;
 /// `CollSegment_ctor(segment, from, to, state)`, `f12` the radius.
 pub const SEGMENT_CTOR: u32 = 0x0032_e100;
 /// `CollHull_ctor(query, sphere tree, !isHuman)` and `CollHull_dtor(query, flags)`.
@@ -124,7 +130,6 @@ pub const R_HIT_FLOAT_B: u32 = 0xab0;
 pub const MODEL_BONES: u32 = ssx3_game_animation::animmodel::MODEL_BONES;
 #[cfg(test)]
 pub const MODEL_SCALE: u32 = 0x140;
-pub const BONE_SIZE_SHIFT: u32 = 5;
 pub const BONE_ROTATION: u32 = 0x10;
 
 /// The intersection record (`tIntersectInfo`): contact point, normal, velocity (quads), the
@@ -297,27 +302,95 @@ pub fn enable_root_pose_override(c: &mut Cpu, state: u32, pose: u32, offset: u32
     // `pose` is usually the rider's own velocity, and the callee sets the rider's override
     // fields itself: the whole rider is lent.
     c.lend_whole(&[pose, offset, root], |c| {
-        enable_override(c, state, pose, offset, root)
+        enable_override(c, state, Override::At { pose, offset, root })
     })
 }
 
-fn enable_override(c: &mut Cpu, state: u32, pose: u32, offset: u32, root: u32) {
-    let rider = rd32(c, state + WS_RIDER);
-    let pos = rdq(c, root);
+/// The value core of [`enable_root_pose_override`] for typed callers: the tumble velocity
+/// `vel`, the angular velocity `ang` and the root pose (`root_pos`, `root_rot`) by value (no
+/// lent words, no exposed bone).
+pub fn enable_root_pose_override_value(
+    c: &mut Cpu,
+    state: u32,
+    vel: V4,
+    ang: V4,
+    root_pos: V4,
+    root_rot: V4,
+) {
+    enable_override(
+        c,
+        state,
+        Override::Value {
+            vel,
+            ang,
+            root_pos,
+            root_rot,
+        },
+    )
+}
+
+/// Where the override's quads come from: the entry's pointers (read in the old order, `pose`
+/// twice), or values.
+#[derive(Clone, Copy)]
+enum Override {
+    At {
+        pose: u32,
+        offset: u32,
+        root: u32,
+    },
+    Value {
+        vel: V4,
+        ang: V4,
+        root_pos: V4,
+        root_rot: V4,
+    },
+}
+
+impl Override {
+    fn root_pos(self, c: &mut Cpu) -> V4 {
+        match self {
+            Self::At { root, .. } => rdq(c, root),
+            Self::Value { root_pos, .. } => root_pos,
+        }
+    }
+
+    fn root_rot(self, c: &mut Cpu) -> V4 {
+        match self {
+            Self::At { root, .. } => rdq(c, root + 0x10),
+            Self::Value { root_rot, .. } => root_rot,
+        }
+    }
+
+    fn ang(self, c: &mut Cpu) -> V4 {
+        match self {
+            Self::At { offset, .. } => rdq(c, offset),
+            Self::Value { ang, .. } => ang,
+        }
+    }
+
+    fn vel(self, c: &mut Cpu) -> V4 {
+        match self {
+            Self::At { pose, .. } => rdq(c, pose),
+            Self::Value { vel, .. } => vel,
+        }
+    }
+}
+
+fn enable_override(c: &mut Cpu, state: u32, src: Override) {
+    let rider = vbase(c, state + WS_RIDER);
+    let pos = src.root_pos(c);
     with_rider(c, rider, |r| r.root_pose_override_pos = floats(pos));
-    let quat = rdq(c, root + 0x10);
+    let quat = src.root_rot(c);
     with_rider(c, rider, |r| r.root_pose_override_rot = floats(quat));
-    let rider = rd32(c, state + WS_RIDER);
     with_rider(c, rider, |r| r.use_root_pose_override = 1);
     let ground = read_wipeout_motion(c, state, |m| m.wipeout_motion_state);
-    let ang = rdq(c, offset);
+    let ang = src.ang(c);
     set_tumble_ang(c, state, ang);
-    let vel = rdq(c, pose);
+    let vel = src.vel(c);
     set_tumble_vel(c, state, vel);
     if ground == 0 {
-        let rider = rd32(c, state + WS_RIDER);
         let normal = lanes(read_rider(c, rider, |r| r.ground_normal));
-        let pose_q = rdq(c, pose);
+        let pose_q = src.vel(c);
         let along = vdot(normal, pose_q);
         let normal = lanes(read_rider(c, rider, |r| r.ground_normal));
         let part = vscale(normal, along);
@@ -370,7 +443,7 @@ fn a_load_state(c: &mut Cpu) {
 /// quaternion gains its derivative from the angular velocity (`dq = (w * q.w + w x q, -w . q) *
 /// 1/2`, times `dt`) and is normalised with the VU's `rsqrt`.
 pub fn update_root_pose(c: &mut Cpu, state: u32) {
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     if read_rider(c, rider, |r| r.use_root_pose_override) == 0 {
         return;
     }
@@ -381,7 +454,7 @@ pub fn update_root_pose(c: &mut Cpu, state: u32) {
     let vel = tumble_vel(c, state);
     let step = vscale(vel, vu(dt));
     let max_speed = lit(c, LIT_MAX_SPEED);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let pos = lanes(read_rider(c, rider, |r| r.root_pose_override_pos));
     let moved = floats(vadd(pos, step));
     with_rider(c, rider, |r| r.root_pose_override_pos = moved);
@@ -412,7 +485,7 @@ pub fn update_root_pose(c: &mut Cpu, state: u32) {
     set_tumble_ang(c, state, vscale(ang, vu(decay)));
 
     // The quaternion derivative.
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let q = lanes(read_rider(c, rider, |r| r.root_pose_override_rot));
     let w = tumble_ang(c, state);
     let h = VuF32(0x3f00_0000);
@@ -425,7 +498,7 @@ pub fn update_root_pose(c: &mut Cpu, state: u32) {
     let dw = VuF32::madd(acc, minus_half, prod[2]);
     let lane = |i: usize| VuF32::madd(scaled[i] * h, cross[i], h);
     let dq = vscale([lane(0), lane(1), lane(2), dw], vu(dt));
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     with_rider(c, rider, |r| {
         for (i, d) in dq.iter().enumerate() {
             r.root_pose_override_rot[i] =
@@ -434,7 +507,7 @@ pub fn update_root_pose(c: &mut Cpu, state: u32) {
     });
 
     // Renormalise.
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let q = lanes(read_rider(c, rider, |r| r.root_pose_override_rot));
     let inv = VuF32::rsqrt(VuF32::ONE, vdot(q, q));
     let unit = floats(vscale(q, inv));
@@ -450,8 +523,8 @@ fn a_update_root_pose(c: &mut Cpu) {
 
 /// `void RiderWipeoutState_BuildBoardSpheres(state)` (0x137550): four collision spheres along
 /// the board bone's long axis (`+70`, `+30`, `-30`, `-70` times the model scale from the bone's
-/// position), handed to `cRiderSphereTree_Update` with the four radii (`D_00458220`), the bone's
-/// position (in `t0`) and the model scale times `90` (`f12`; `f13` is `90` too).
+/// position), handed to `SetSpheres`' value core with the four radii (`D_00458220`), the bone's
+/// position as the tree's centre (by value) and the model scale times `90` as its radius.
 ///
 /// The axis is the first column of the bone's rotation quaternion `(q0, q1, q2, q3)`: `(1 - 2
 /// (q1^2 + q2^2), 2 (q0 q1 + q3 q2), 2 (q0 q2 - q3 q1), 0)`, FPU arithmetic in the old order.
@@ -463,16 +536,14 @@ pub fn build_board_spheres(c: &mut Cpu, state: u32) -> R<()> {
 fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     const POINTS: u32 = 0;
     const RADII: u32 = 0x40;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     // The radii: two unaligned doubleword copies in the old body (the source is aligned).
     let lo = c.ld(RADII_SRC);
     let hi = c.ld(RADII_SRC + 8);
     c.sd(buf + RADII, lo);
     c.sd(buf + RADII + 8, hi);
     let (model, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_child as u32));
-    let (bones, model_scale) = read_model(c, model, |m| (m.bones, m.scale[0]));
-    let bone = bones.wrapping_add(index << BONE_SIZE_SHIFT);
-    let scale = FpuF32::from_f32(model_scale);
+    let scale = FpuF32::from_f32(read_model(c, model, |m| m.scale[0]));
 
     let Some(rec) = skel_bone(c, model, index) else {
         (c.hooks.fatal)(
@@ -519,18 +590,22 @@ fn board_spheres(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
         wrq(c, buf + POINTS + 0x10 * i as u32, p);
     }
 
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let model = read_rider(c, rider, |r| r.anim_model);
     let ninety = FpuF32(0x42b4_0000);
     let radius_scale = FpuF32::from_f32(read_model(c, model, |m| m.scale[0])) * ninety;
     let tree = rd32(c, state + WS_TREE);
-    c.f[12] = radius_scale.0;
-    c.f[13] = ninety.0;
-    c.g[T0][0] = sx(bone);
-    // `SetSpheres` reads the tree's centre from the bone through `t0`: expose it; the skeleton
-    // stays typed.
-    expose_skel_bone(c, model, index);
-    gcall(c, SPHERE_TREE_UPDATE, [tree, 4, buf + POINTS, buf + RADII])?;
+    // The tree's centre is the bone's position, by value (no exposed bone, no `t0`).
+    let center = [0, 1, 2, 3].map(|i| f32::from_bits(rec[i]));
+    rider_sphere_tree_set_spheres_value(
+        c,
+        tree,
+        4,
+        buf + POINTS,
+        buf + RADII,
+        center,
+        radius_scale,
+    );
     Ok(())
 }
 
@@ -554,24 +629,50 @@ fn a_build_board_spheres(c: &mut Cpu) {
 /// The segment object and its two end points live in a 0x140-byte frame at the old offsets
 /// (object at `+0`, from `+0xb0`, to `+0xd0`).
 pub fn cast_ground_ray(c: &mut Cpu, state: u32, hit: u32, dir: u32) -> R<FpuF32> {
-    framed(c, 0x140, |c, buf| ground_ray(c, state, hit, dir, buf))
+    framed(c, 0x140, |c, buf| {
+        ground_ray(c, state, hit, Dir::At(dir), buf)
+    })
 }
 
-fn ground_ray(c: &mut Cpu, state: u32, hit: u32, dir: u32, buf: u32) -> R<FpuF32> {
+/// The value core of [`cast_ground_ray`] for typed callers: the direction by value (the rider's
+/// ground normal read typed, no window into the rider).
+pub fn cast_ground_ray_along(c: &mut Cpu, state: u32, hit: u32, dir: V4) -> R<FpuF32> {
+    framed(c, 0x140, |c, buf| {
+        ground_ray(c, state, hit, Dir::Value(dir), buf)
+    })
+}
+
+/// The ray's direction: a caller's pointer (read twice, as the old body does), or a value.
+#[derive(Clone, Copy)]
+enum Dir {
+    At(u32),
+    Value(V4),
+}
+
+impl Dir {
+    fn read(self, c: &mut Cpu) -> V4 {
+        match self {
+            Self::At(dir) => c.peek_at(&[dir], |c| rdq(c, dir)),
+            Self::Value(v) => v,
+        }
+    }
+}
+
+fn ground_ray(c: &mut Cpu, state: u32, hit: u32, dir: Dir, buf: u32) -> R<FpuF32> {
     const FROM: u32 = 0xb0;
     const TO: u32 = 0xd0;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let reach = vu(FpuF32(0x4348_0000));
-    let d = c.peek_at(&[dir], |c| rdq(c, dir));
+    let d = dir.read(c);
     let pos = lanes(read_rider(c, rider, |r| r.position));
     wrq(c, buf + FROM, vsub(pos, vscale(d, reach)));
-    let d = c.peek_at(&[dir], |c| rdq(c, dir));
+    let d = dir.read(c);
     let pos = lanes(read_rider(c, rider, |r| r.position));
     wrq(c, buf + TO, vadd(pos, vscale(d, reach)));
     c.f[12] = lit(c, LIT_RAY_RADIUS).0;
     gcall(c, SEGMENT_CTOR, [buf, buf + FROM, buf + TO, 2])?;
 
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let (world, hint) = read_rider(c, rider, |r| (r.overlap_list, r.line_hint));
     gcall(c, TERRAIN_INTERSECT, [world, buf, hit, hint])?;
     let depth = FpuF32(c.f[0]);
@@ -579,23 +680,19 @@ fn ground_ray(c: &mut Cpu, state: u32, hit: u32, dir: u32, buf: u32) -> R<FpuF32
         return Ok(depth);
     }
 
+    // The hit's surface (the rider's writes cannot reach the hit or the state's rider word).
     let surface = rd32(c, hit + HIT_SURFACE);
     if surface != 0 {
         let id = rd32(c, surface + 0x150);
-        let rider = rd32(c, state + WS_RIDER);
         with_rider(c, rider, |r| r.ground_poly_id = id);
-        let rider = rd32(c, state + WS_RIDER);
         let v = rd32(c, hit + HIT_FLOAT_A);
         with_rider(c, rider, |r| r.patch_uv[0] = f32::from_bits(v));
-        let rider = rd32(c, state + WS_RIDER);
         let v = rd32(c, hit + HIT_FLOAT_B);
         with_rider(c, rider, |r| r.patch_uv[1] = f32::from_bits(v));
         let surface = rd32(c, hit + HIT_SURFACE);
-        let rider = rd32(c, state + WS_RIDER);
         let flags = c.lhu(surface + 0xa) as u16;
         with_rider(c, rider, |r| r.surface_flags = flags);
     } else {
-        let rider = rd32(c, state + WS_RIDER);
         with_rider(c, rider, |r| r.ground_poly_id = 0xffff_ffff);
     }
 
@@ -653,7 +750,7 @@ const PA_VEC_B: u32 = 0x430;
 fn air_resolve(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let wall = buf + PA_HIT_WALL;
     let query = buf + PA_QUERY;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     // `rider->isHuman()`: slot 0 of the probe's vtable at +0x40 (`{ delta; ; fn }`).
     let probe = rider + R_HUMAN_PROBE;
     let vt = rd32(c, probe);
@@ -663,7 +760,7 @@ fn air_resolve(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let tree = read_rider(c, rider, |r| r.sphere_tree);
     gcall(c, HULL_CTOR, [query, tree, human ^ 1])?;
 
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let (world, hint) = read_rider(c, rider, |r| (r.overlap_list, r.wall_hint));
     gcall(c, TERRAIN_INTERSECT, [world, query, wall, hint])?;
     let depth = FpuF32(c.f[0]);
@@ -671,11 +768,11 @@ fn air_resolve(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
         air_contact(c, state, buf, depth)?;
     }
 
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     gcall(c, UPDATE_BOUND_BOX, [rider, 0])?;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     gcall(c, CHECK_OBJECT_COLLISIONS, [rider, 0])?;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     gcall(c, CHECK_OPPONENT_COLLISIONS, [rider])?;
     gcall(c, HULL_DTOR, [query, 2])?;
     Ok(())
@@ -692,7 +789,7 @@ fn air_contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
     let mut vn = FpuF32::ZERO;
     let mut height = FpuF32::ZERO;
     if limit.le(found) {
-        let rider = rd32(c, state + WS_RIDER);
+        let rider = vbase(c, state + WS_RIDER);
         let vel = lanes(read_rider(c, rider, |r| r.velocity));
         let n = rdq(c, ground_normal);
         vn = fp(vdot(vel, n));
@@ -715,53 +812,53 @@ fn air_contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
 fn air_land(c: &mut Cpu, state: u32, buf: u32, vn: FpuF32) -> R<()> {
     let ground = buf + PA_HIT_GROUND;
     let ground_normal = ground + HIT_INORM;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let predictor = read_rider(c, rider, |r| r.air_predictor);
     gcall(
         c,
         AIR_LAND,
         [predictor, rider + R_POSITION, rider + R_VELOCITY],
     )?;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let stype = rd32(c, ground + HIT_STYPE);
     let handler = read_rider(c, rider, |r| r.rider_handler);
     c.f[12] = vn.0;
     gcall(c, SPRAY_BURST, [handler, ground, ground_normal, stype])?;
 
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let handler = read_rider(c, rider, |r| r.rider_handler);
     let vel = read_rider(c, rider, |r| r.velocity);
     with_wipeout_control(c, handler + WIPEOUT_CONTROL, |w| {
         w.is_new_impact = 1;
         w.latest_impact = vel;
     });
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let ivel = floats(rdq(c, ground + HIT_IVEL));
     with_rider(c, rider, |r| r.ground_velocity = ivel);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let normal = floats(rdq(c, ground_normal));
     with_rider(c, rider, |r| r.ground_normal = normal);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let stype = rd32(c, ground + HIT_STYPE);
     with_rider(c, rider, |r| r.surface_type = stype as i32);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let ipos = floats(rdq(c, ground + HIT_IPOS));
     with_rider(c, rider, |r| r.ground_contact_point = ipos);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let pos = lanes(read_rider(c, rider, |r| r.position));
     let at = rdq(c, ground + HIT_IPOS);
     let diff = vsub(pos, at);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let n = lanes(read_rider(c, rider, |r| r.ground_normal));
     let snow = fp(vdot(diff, n)).to_f32();
     with_rider(c, rider, |r| r.snow_offset = snow);
 
     // The impulse: the ground normal times `-vn`, added to the velocity.
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let n = lanes(read_rider(c, rider, |r| r.ground_normal));
     let impulse = vscale(n, vu(-vn));
     wrq(c, buf + PA_VEC_A, impulse);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let vel = lanes(read_rider(c, rider, |r| r.velocity));
     let sum = floats(vadd(vel, impulse));
     with_rider(c, rider, |r| r.velocity = sum);
@@ -789,7 +886,7 @@ fn air_land(c: &mut Cpu, state: u32, buf: u32, vn: FpuF32) -> R<()> {
     }
 
     // Any penetration is pushed out.
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let pos = lanes(read_rider(c, rider, |r| r.position));
     let at = rdq(c, ground + HIT_IPOS);
     let diff = vsub(pos, at);
@@ -799,7 +896,7 @@ fn air_land(c: &mut Cpu, state: u32, buf: u32, vn: FpuF32) -> R<()> {
         let n = rdq(c, ground_normal);
         let out = vscale(n, vu(-pen));
         wrq(c, buf + PA_VEC_B, out);
-        let rider = rd32(c, state + WS_RIDER);
+        let rider = vbase(c, state + WS_RIDER);
         gcall(c, MOVE_FROM_COLLISION, [rider, buf + PA_VEC_B])?;
     }
     with_wipeout_motion(c, state, |m| m.wipeout_motion_state = 0);
@@ -814,7 +911,7 @@ fn air_relaunch(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32, found: FpuF32)
     let n = rdq(c, wall_normal);
     let push = vscale(vscale(n, vu(k)), vu(depth));
     wrq(c, buf + PA_VEC_A, push);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     gcall(c, MOVE_FROM_COLLISION, [rider, buf + PA_VEC_A])?;
 
     // Lose the velocity into the wall unless the ground normal is almost the wall's.
@@ -828,20 +925,20 @@ fn air_relaunch(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32, found: FpuF32)
         fp(vdot(nb, na)).lt(limit)
     };
     if strip {
-        let rider = rd32(c, state + WS_RIDER);
+        let rider = vbase(c, state + WS_RIDER);
         let na = rdq(c, wall_normal);
         let vel = lanes(read_rider(c, rider, |r| r.velocity));
         let speed = fp(vdot(na, vel));
         if speed.lt(zero) {
             let part = vscale(na, vu(speed));
-            let rider = rd32(c, state + WS_RIDER);
+            let rider = vbase(c, state + WS_RIDER);
             let vel = lanes(read_rider(c, rider, |r| r.velocity));
             let rest = floats(vsub(vel, part));
             with_rider(c, rider, |r| r.velocity = rest);
         }
     }
 
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let predictor = read_rider(c, rider, |r| r.air_predictor);
     c.f[12] = lit(c, LIT_LAUNCH_GRAVITY).0;
     gcall(
@@ -1008,7 +1105,18 @@ mod tests {
         (r.next_u32() as i16 as i32 & !3) as u32
     }
 
-    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
+    /// The old body's `SetSpheres` runs the real port (the tree it fills is compared); the typed
+    /// body calls its value core, so the call itself is not compared.
+    fn map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == SPHERE_TREE_UPDATE {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`;
+    /// on odd seeds the state's `_vb$6cRider` word is a live typed word with wrong bytes behind
+    /// it (after every raw write).
     fn run(
         old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
@@ -1024,8 +1132,14 @@ mod tests {
                 let mut r = fakes::machine(c, seed, 0x5e07_0000 ^ entry as u64, 0);
                 c.pc = entry;
                 fix(c, &mut r, seed);
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                        c,
+                        STATE + WS_RIDER,
+                    );
+                }
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -1117,23 +1231,6 @@ mod tests {
         };
         fake_hull_ctor s11 OVERRIDE_0032F650 f_0032f650__generated |c| answer(c, 0);
         fake_hull_dtor s11 OVERRIDE_0032F708 f_0032f708__generated |c| answer(c, 0);
-        fake_spheres s10 OVERRIDE_00329A90 f_00329a90__generated |c| {
-            let (points, radii) = (reg(c, A2), reg(c, A3));
-            let mut w = Vec::new();
-            for i in 0..4u32 {
-                let q = quad(c, points + 0x10 * i);
-                w.extend_from_slice(&q);
-            }
-            let q = quad(c, radii);
-            w.extend_from_slice(&q);
-            w.push(c.f[12]);
-            w.push(reg(c, T0));
-            sink(c, &w);
-            let bone = reg(c, T0);
-            let center = quad(c, bone);
-            sink(c, &center);
-            answer(c, 0)
-        };
         fake_land s00 OVERRIDE_00113998 f_00113998__generated |c| answer(c, 0);
         fake_launch s00 OVERRIDE_001135B8 f_001135b8__generated |c| answer(c, 0);
         fake_spray s00 OVERRIDE_00111AA0 f_00111aa0__generated |c| answer(c, 0);
@@ -1308,6 +1405,18 @@ mod tests {
 
     // --- EnableRootPoseOverride. -------------------------------------------------------------
 
+    fn override_fixture(c: &mut Cpu, r: &mut Rng, _seed: u32) {
+        world(c, r);
+        rq(c, r, POSE);
+        rq(c, r, OFFSET);
+        rq(c, r, ROOT);
+        rq(c, r, ROOT + 0x10);
+        if r.next_u32() % 3 == 0 {
+            rq(c, r, RIDER + R_GROUND_NORMAL);
+        }
+        args(c, &[STATE, POSE, OFFSET, ROOT]);
+    }
+
     /// The state word zero (the ground normal is taken off the velocity) and not; random poses
     /// and ground normals (the lanes of the four-lane dot product).
     #[test]
@@ -1317,17 +1426,29 @@ mod tests {
             a_enable_root_pose_override,
             0x0013_6d40,
             SEEDS,
-            &|c, r, _| {
-                world(c, r);
-                rq(c, r, POSE);
-                rq(c, r, OFFSET);
-                rq(c, r, ROOT);
-                rq(c, r, ROOT + 0x10);
-                if r.next_u32() % 3 == 0 {
-                    rq(c, r, RIDER + R_GROUND_NORMAL);
-                }
-                args(c, &[STATE, POSE, OFFSET, ROOT]);
-            },
+            &override_fixture,
+        );
+    }
+
+    /// The typed side of the value core's boundary: the four quads read here (nothing the core
+    /// writes is one of them in the fixture) and handed to `enable_root_pose_override_value`.
+    fn override_value(c: &mut Cpu) {
+        let (state, pose, offset, root) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+        let (vel, ang) = (rdq(c, pose), rdq(c, offset));
+        let (pos, rot) = (rdq(c, root), rdq(c, root + 0x10));
+        enable_root_pose_override_value(c, state, vel, ang, pos, rot);
+        ret(c);
+    }
+
+    /// The value core against the entry it was cut from, on the entry's scenes.
+    #[test]
+    fn enable_root_pose_override_value_boundary() {
+        run(
+            ssx3_ee::s01::f_00136d40__generated,
+            override_value,
+            0x0013_6d40,
+            SEEDS,
+            &override_fixture,
         );
     }
 
@@ -1409,9 +1530,9 @@ mod tests {
         a_build_board_spheres(c);
     }
 
-    /// All eight bones, random rotations (and now and then edge values), scales; the fake
-    /// records the points, radii, `t0`, the bone's position behind it and `f12` the tree update
-    /// gets (`f13` is compared by the oracle).
+    /// All eight bones, random rotations (and now and then edge values), scales; the old body's
+    /// `SetSpheres` is the real port, so the tree it fills (the points, radii, the bone's
+    /// position as the centre and the radius) is compared.
     #[test]
     fn build_board_spheres_boundary() {
         run(
@@ -1433,26 +1554,46 @@ mod tests {
     /// whose vtable slot is called; random directions.
     #[test]
     fn cast_ground_ray_boundary() {
-        run(old_cast, typed_cast, 0x0013_8960, SEEDS, &|c, r, _| {
-            world(c, r);
-            fill(c, r, HIT, 0x20);
-            fill(c, r, SURFACE, 0x80);
-            fill(c, r, RAY_INST, 0x10);
-            fill(c, r, RAY_OWNER, 0x10);
-            fill(c, r, VT_RAY, 0x80);
-            let surface = pick(r, &[0, SURFACE, SURFACE]);
-            put32(c, HIT + HIT_SURFACE, surface);
-            let inst = pick(r, &[0, RAY_INST, RAY_INST, RAY_INST]);
-            put32(c, HIT + HIT_INST, inst);
-            let owner = pick(r, &[0, RAY_OWNER, RAY_OWNER]);
-            put32(c, RAY_INST + 0xc, owner);
-            put32(c, RAY_OWNER + 0xc, VT_RAY);
-            let d = delta(r);
-            c.bus.write16(VT_RAY + 0x150, d as u16);
-            put32(c, VT_RAY + 0x154, SLOT_RAY);
-            mq(c, r, DIR, 1.0);
-            args(c, &[STATE, HIT, DIR]);
-        });
+        run(old_cast, typed_cast, 0x0013_8960, SEEDS, &cast_fixture);
+    }
+
+    /// The typed side of the value core's boundary: the direction read here (a quadword, as the
+    /// entry reads it; nothing the ray writes is the direction in the fixture) and handed to
+    /// `cast_ground_ray_along` by value.
+    fn cast_along(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let dir = rdq(c, arg(c, 2));
+        let r = cast_ground_ray_along(c, arg(c, 0), arg(c, 1), dir);
+        done_float(c, ra, r);
+        let f = c.f[0];
+        c.bus.write32(RESULT, f);
+    }
+
+    /// The value core against the entry it was cut from, on the entry's scenes.
+    #[test]
+    fn cast_ground_ray_along_boundary() {
+        run(old_cast, cast_along, 0x0013_8960, SEEDS, &cast_fixture);
+    }
+
+    fn cast_fixture(c: &mut Cpu, r: &mut Rng, _seed: u32) {
+        world(c, r);
+        fill(c, r, HIT, 0x20);
+        fill(c, r, SURFACE, 0x80);
+        fill(c, r, RAY_INST, 0x10);
+        fill(c, r, RAY_OWNER, 0x10);
+        fill(c, r, VT_RAY, 0x80);
+        let surface = pick(r, &[0, SURFACE, SURFACE]);
+        put32(c, HIT + HIT_SURFACE, surface);
+        let inst = pick(r, &[0, RAY_INST, RAY_INST, RAY_INST]);
+        put32(c, HIT + HIT_INST, inst);
+        let owner = pick(r, &[0, RAY_OWNER, RAY_OWNER]);
+        put32(c, RAY_INST + 0xc, owner);
+        put32(c, RAY_OWNER + 0xc, VT_RAY);
+        let d = delta(r);
+        c.bus.write16(VT_RAY + 0x150, d as u16);
+        put32(c, VT_RAY + 0x154, SLOT_RAY);
+        mq(c, r, DIR, 1.0);
+        args(c, &[STATE, HIT, DIR]);
     }
 
     // --- PostUpdateAir. ----------------------------------------------------------------------

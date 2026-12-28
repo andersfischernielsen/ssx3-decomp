@@ -43,6 +43,7 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     SpinControl, read_spin_control, read_wipeout_control, with_wipeout_control,
 };
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -82,6 +83,9 @@ const PHASE_UPDATES: [u32; 5] = [
 /// The value of `gp` the game runs with (globals are addressed relative to it).
 const GP_BASE: u32 = 0x004a_30f0;
 
+/// The sub-states' `_vb$6cRider` words (the virtual base `cRider`; read once per call with
+/// `vbase`, typed once the handler adopts them).
+///
 /// The prewind sub-state's rider (`+0`).
 const PREWIND_RIDER: u32 = 0x0;
 /// The `.lit4` pool of the directional animation: the quarter turn up and down, the half turn
@@ -196,7 +200,7 @@ fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
 /// sectors to each side, the rider's column picks the entry); the animation is played on layer 2
 /// with flags 0 and blend -1.0 when it is not the one already playing there.
 pub fn rider_prewind_sub_play_directional_anim(c: &mut Cpu, sub: u32, table: u32) -> R<()> {
-    let rider = rd32(c, sub + PREWIND_RIDER);
+    let rider = vbase(c, sub + PREWIND_RIDER);
     let (x, y, switch) = read_rider(c, rider, |r| {
         (
             FpuF32::from_f32(r.slewed[15].cur),
@@ -235,7 +239,6 @@ pub fn rider_prewind_sub_play_directional_anim(c: &mut Cpu, sub: u32, table: u32
     };
 
     // The animation playing on layer 2.
-    let rider = rd32(c, sub + PREWIND_RIDER);
     let ctl = read_rider(c, rider, |r| r.rider_anim);
     let current = gcall(c, ANIM_GET_LAYER_ANIM_ID, [ctl, ANIM_LAYER])?;
 
@@ -251,7 +254,6 @@ pub fn rider_prewind_sub_play_directional_anim(c: &mut Cpu, sub: u32, table: u32
     } else {
         ROW_FORWARD
     };
-    let rider = rd32(c, sub + PREWIND_RIDER);
     let column = read_rider(c, rider, |r| r.railslide_mode as u32);
     let want = rd32(c, (column << 2).wrapping_add(table).wrapping_add(row));
     if want != current {
@@ -270,7 +272,7 @@ pub fn rider_prewind_sub_play_directional_anim(c: &mut Cpu, sub: u32, table: u32
 /// `Math_Atan(y / x)` with the quadrant fix (x == 0: the quarter turn up or down by the sign
 /// of y).
 pub fn rider_prewind_sub_get_hud_angle(c: &mut Cpu, sub: u32, centred: u32) -> R<FpuF32> {
-    let rider = rd32(c, sub + PREWIND_RIDER);
+    let rider = vbase(c, sub + PREWIND_RIDER);
     let dead = lit(c, L_HUD_DEAD_ZONE);
     let (stick_x, stick_y) = read_rider(c, rider, |r| {
         (
@@ -321,7 +323,7 @@ pub fn rider_prewind_sub_get_hud_angle(c: &mut Cpu, sub: u32, centred: u32) -> R
 /// (pi/4))`.
 pub fn rider_spin_sub_get_spin_factor(c: &mut Cpu, sub: u32) -> R<FpuF32> {
     let scale = lit(c, L_FACTOR_SCALE);
-    let rider = rd32(c, sub + SPIN_RIDER);
+    let rider = vbase(c, sub + SPIN_RIDER);
     let (x, y) = read_rider(c, rider, |r| {
         (FpuF32::from_f32(r.spin_rate), FpuF32::from_f32(r.flip_rate))
     });
@@ -395,7 +397,7 @@ fn progress(c: &mut Cpu, sub: u32, p: &Progress) -> R<(FpuF32, FpuF32)> {
     }
     let mut done = turned.div(rate);
     let mut full = turn.div(rate);
-    let rider = rd32(c, sub + SPIN_RIDER);
+    let rider = vbase(c, sub + SPIN_RIDER);
     let boost = read_rider(c, rider, |r| FpuF32::from_f32(r.power_up_trick_timer));
     if ZERO.lt(boost) {
         let slow = lit(c, p.boosted);
@@ -404,7 +406,6 @@ fn progress(c: &mut Cpu, sub: u32, p: &Progress) -> R<(FpuF32, FpuF32)> {
     }
 
     // The character's spin attribute.
-    let rider = rd32(c, sub + SPIN_RIDER);
     let attrib = attrib4(c, rider)?;
     let scale = lit(c, p.attrib_scale);
     let divisor = attrib * scale + FpuF32::ONE;
@@ -441,7 +442,7 @@ fn progress_to_guest_lent(c: &mut Cpu, sub: u32, done: u32, full: u32, p: &Progr
     let rate = read_spin_control(c, sub, |s| FpuF32::from_f32((p.rate)(s)));
     let per_turn = turn.div(rate);
     wr32(c, full, per_turn.0);
-    let rider = rd32(c, sub + SPIN_RIDER);
+    let rider = vbase(c, sub + SPIN_RIDER);
     let boost = read_rider(c, rider, |r| FpuF32::from_f32(r.power_up_trick_timer));
     if ZERO.lt(boost) {
         let slow = lit(c, p.boosted);
@@ -451,7 +452,6 @@ fn progress_to_guest_lent(c: &mut Cpu, sub: u32, done: u32, full: u32, p: &Progr
     }
 
     // The character's spin attribute.
-    let rider = rd32(c, sub + SPIN_RIDER);
     let attrib = attrib4(c, rider)?;
     let scale = lit(c, p.attrib_scale);
     let divisor = attrib * scale + FpuF32::ONE;
@@ -493,10 +493,9 @@ pub fn rider_spin_sub_get_spin_progress(c: &mut Cpu, sub: u32, done: u32, full: 
 /// kind's rate and plays the slide sound (once it reaches 1) or the impact sound; finally runs
 /// the current phase's update.
 pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> {
-    let rider = rd32(c, sub + WIPE_RIDER);
+    let rider = vbase(c, sub + WIPE_RIDER);
     gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, 0, 0])?;
     let word = rd32(c, pad);
-    let rider = rd32(c, sub + WIPE_RIDER);
     let reset = gcall(
         c,
         RIDER_CHECK_RESET_PATH,
@@ -519,7 +518,6 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
         with_wipeout_control(c, sub, |w| w.recover_percent = decayed.to_f32());
         if rd32(c, pad) & SLIDE_BUTTON != 0 {
             // The slide button pushes it up at the wipeout kind's rate.
-            let rider = rd32(c, sub + WIPE_RIDER);
             let kind = read_rider(c, rider, |r| r.wipeout_recovery_mode as u32);
             let rate = if kind == 0 {
                 lit(c, L_WIPE_RATE_KIND0)
@@ -534,11 +532,9 @@ pub fn rider_wipeout_sub_handle_input(c: &mut Cpu, sub: u32, pad: u32) -> R<()> 
             with_wipeout_control(c, sub, |w| w.recover_percent = pushed.to_f32());
             if FpuF32::ONE.le(pushed) {
                 let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
-                let rider = rd32(c, sub + WIPE_RIDER);
                 gcall(c, AUDIO_SLIDE_SFX, [audio, rider])?;
             } else {
                 let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
-                let rider = rd32(c, sub + WIPE_RIDER);
                 c.f[12] = read_wipeout_control(c, sub, |w| w.recover_percent.to_bits());
                 gcall(c, AUDIO_IMPACT_SFX, [audio, rider])?;
             }
@@ -664,8 +660,9 @@ mod tests {
     const R_BOOST_SCALE: u32 = 0x2ec;
     const R_WIPEOUT_KIND: u32 = 0xb20;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image, fill};
+    use crate::difftest::{DATA, Rng, adopt_stale, elf_image, fill};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     const SEEDS: u32 = 600;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -694,6 +691,14 @@ mod tests {
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
+    }
+
+    /// Half the seeds: the sub-state's `_vb$6cRider` word at `at` is a live typed word with wrong
+    /// bytes behind it (after every raw write), so a raw read of it fails the test.
+    fn stale_vbase(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 1 {
+            adopt_stale::<VbPtr>(c, at);
+        }
     }
 
     fn pick(r: &mut Rng, of: &[u32]) -> u32 {
@@ -900,6 +905,7 @@ mod tests {
             r.next_u32()
         };
         put32(c, ANS_ANIM_ID, current);
+        stale_vbase(c, r, SELF + PREWIND_RIDER);
         arg_regs(c, &[SELF, TABLE]);
     }
 
@@ -926,6 +932,7 @@ mod tests {
         put32(c, SELF, RIDER);
         put_stick(c, r);
         put32(c, CENTRED, 0xdead_beef);
+        stale_vbase(c, r, SELF + PREWIND_RIDER);
         arg_regs(c, &[SELF, CENTRED]);
     }
 
@@ -966,6 +973,7 @@ mod tests {
             }
             _ => {}
         }
+        stale_vbase(c, r, SELF + SPIN_RIDER);
         arg_regs(c, &[SELF]);
     }
 
@@ -1020,6 +1028,7 @@ mod tests {
         put32(c, FULL, 0x8765_4321);
         // Sometimes both results go to the same word.
         let full = if r.next_u32() % 8 == 0 { DONE } else { FULL };
+        stale_vbase(c, r, SELF + SPIN_RIDER);
         arg_regs(c, &[SELF, DONE, full]);
     }
 
@@ -1125,6 +1134,7 @@ mod tests {
             word |= SLIDE_BUTTON;
         }
         put32(c, PAD, word);
+        stale_vbase(c, r, SELF + WIPE_RIDER);
         arg_regs(c, &[SELF, PAD]);
     }
 

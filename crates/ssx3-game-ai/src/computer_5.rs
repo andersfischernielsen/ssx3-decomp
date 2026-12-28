@@ -7,7 +7,9 @@
 //!
 //! The AI manager and the replay stream stay in guest RAM where the register-level code reads
 //! them, through the named offsets below; the rider's named fields go through the typed
-//! [`Rider`] (`read_rider` / `with_rider`). Everything the bodies call (the rider
+//! [`Rider`] (`read_rider` / `with_rider`), the positions the riders' virtual `getPosition`
+//! answers by address too when they are the riders' own `position`; the rider handler's rider
+//! pointer (`+0x18`, `_vb$6cRider`) through `ssx3_game_base::vbase`. Everything the bodies call (the rider
 //! position getter, `Math_Atan`, the aggression interface, the shell sort, the audio system, the
 //! path data, the sub-state savers, the stream's `Write`) is still register-level and stays a
 //! `gcall` / `gvcall` by address, so the call logs match the old bodies' (the float arguments the
@@ -45,6 +47,7 @@ use ssx3_game_base::race::rider_handler::{
 use ssx3_game_base::race::{
     Ai, read_hint, read_metrix, read_rider, read_track_path, with_path_info, with_rider,
 };
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -147,8 +150,11 @@ const PATH_AHEAD: FpuF32 = FpuF32(0x4447_0000);
 /// `gvcall`.
 const R_POS_OBJ: u32 = 0x6c0;
 const SLOT_GET_POSITION: u32 = 5;
+/// The rider's `position` quad (what `Rider_GetPosition` answers the address of).
+const R_POSITION_QUAD: u32 = 0x110;
 
-/// `RiderBase`: the rider (`+0x18`) and its state words.
+/// `RiderBase`: the rider (`+0x18`, the ground motion's `_vb$6cRider` word, read through
+/// `vbase`) and its state words.
 const RB_RIDER: u32 = 0x18;
 const RB_MAIN_STATE: u32 = 0xde0;
 const RB_SUB_STATE: u32 = 0xde4;
@@ -242,6 +248,16 @@ fn ai_rider(c: &mut Cpu, ai: u32, index: u32) -> R<u32> {
     }
 }
 
+/// The quad `getPosition` answered for `rider` (`lq`): the typed `position` when it is that
+/// field (at a 16-byte aligned address, where `lq` reads exactly the field), else the guest quad
+/// through a window.
+fn rider_position_at(c: &mut Cpu, rider: u32, at: u32) -> V4 {
+    if at & 0xf == 0 && at == rider.wrapping_add(R_POSITION_QUAD) {
+        return lanes(read_rider(c, rider, |x| x.position));
+    }
+    c.peek_at(&[at], |c| rdq(c, at))
+}
+
 /// Change the relation record of `rider` towards the rider at table index `other`.
 fn set_pair(c: &mut Cpu, rider: u32, other: u32, f: impl FnOnce(&mut RiderPair)) {
     with_rider(c, rider, |r| {
@@ -279,7 +295,8 @@ fn relate_pair(c: &mut Cpu, ai: u32, i: u32, j: u32) -> R<()> {
         SLOT_GET_POSITION,
         &[],
     )?;
-    let (a, b) = c.peek_at(&[pos_i, pos_j], |c| (rdq(c, pos_i), rdq(c, pos_j)));
+    let a = rider_position_at(c, rider_i, pos_i);
+    let b = rider_position_at(c, rider_j, pos_j);
     let d = vsub(a, b);
     let (dx, dy) = (fp(d[0]), fp(d[1]));
     let zero = FpuF32::ZERO;
@@ -470,7 +487,7 @@ fn stream_write(c: &mut Cpu, stream: u32, buf: u32, len: u32) -> R<()> {
 
 /// The id word of an intersect hint: `-1`, or the id of the patch the hint names.
 fn target_id(c: &mut Cpu, this: u32, field: fn(&Rider) -> u32) -> u32 {
-    let rider = rd32(c, this + RB_RIDER);
+    let rider = vbase(c, this + RB_RIDER);
     let record = read_rider(c, rider, field);
     let target = read_hint(c, record, |h| h.patch);
     if target != 0 {
@@ -488,7 +505,7 @@ pub fn rider_base_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     // The old frame's buffers: the path indices at `sp` / `sp + 4`, the target ids at `sp + 0x10`
     // and `sp + 0x14` (its first register save is at `sp + 0x20`).
     framed(c, 0x20, |c, buf| {
-        let rider = rd32(c, this + RB_RIDER);
+        let rider = vbase(c, this + RB_RIDER);
         stream_write(c, stream, rider, 0x6c0)?;
 
         let parts: [(fn(&Rider) -> u32, u32); 4] = [
@@ -498,7 +515,7 @@ pub fn rider_base_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
             (|r| r.metrix, METRIX_SAVE_STATE),
         ];
         for (field, saver) in parts {
-            let rider = rd32(c, this + RB_RIDER);
+            let rider = vbase(c, this + RB_RIDER);
             let part = read_rider(c, rider, field);
             gcall(c, saver, [part, stream])?;
         }
@@ -510,7 +527,7 @@ pub fn rider_base_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
             let id = target_id(c, this, field);
             wr32(c, buf + slot, id);
             stream_write(c, stream, buf + slot, 4)?;
-            let rider = rd32(c, this + RB_RIDER);
+            let rider = vbase(c, this + RB_RIDER);
             let record = read_rider(c, rider, field);
             stream_write(c, stream, record, 0x10)?;
         }
@@ -526,17 +543,17 @@ pub fn rider_base_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 
         let blocks: [fn(&Rider) -> u32; 2] = [|r| r.ai_path_hint, |r| r.track_path_hint];
         for field in blocks {
-            let rider = rd32(c, this + RB_RIDER);
+            let rider = vbase(c, this + RB_RIDER);
             let block = read_rider(c, rider, field);
             stream_write(c, stream, block, 0x20)?;
         }
 
         // The path indices.
-        let rider = rd32(c, this + RB_RIDER);
+        let rider = vbase(c, this + RB_RIDER);
         let path = read_rider(c, rider, |r| r.track_path);
         let track = gcall(c, PATH_TRACK_INDEX, [PATH_DATA, path])?;
         wr32(c, buf, track);
-        let rider = rd32(c, this + RB_RIDER);
+        let rider = vbase(c, this + RB_RIDER);
         let path = read_rider(c, rider, |r| r.ai_path);
         let ai = gcall(c, PATH_AI_INDEX, [PATH_DATA, path])?;
         wr32(c, buf + 4, ai);
@@ -756,6 +773,9 @@ mod tests {
     const A_LOADED: u32 = ANS;
     const A_NEAR: u32 = ANS + 4;
     const A_LOOK: u32 = ANS + 8;
+    /// Nonzero: `getPosition` answers the rider's own `position` (`this` rounded down to its
+    /// 0x1000-aligned rider, plus 0x110) instead of a table quad.
+    const A_POS_OWN: u32 = ANS + 12;
     /// Float and quad tables indexed by a call counter (eight entries each).
     const T_POS: u32 = ANS + 0x100;
     const T_DIST: u32 = ANS + 0x200;
@@ -889,9 +909,14 @@ mod tests {
         c.bus.write128(to, q);
     }
 
-    /// `getPosition`: one of the table's quads by call index.
+    /// `getPosition`: one of the table's quads by call index, or the rider's own `position`
+    /// (`A_POS_OWN`).
     fn fake_get_position(c: &mut Cpu) {
         let n = next_call(c, C_POS);
+        if c.bus.read32(A_POS_OWN) != 0 {
+            let rider = a0(c) & !0xfff;
+            return answer(c, rider + R_POS);
+        }
         answer(c, T_POS + 16 * (n % 8));
     }
 
@@ -1082,6 +1107,7 @@ mod tests {
     /// The answer tables the fakes read, from the seed's random stream.
     fn tables(c: &mut Cpu, r: &mut Rng) {
         consts(c);
+        put32(c, A_POS_OWN, 0);
         for k in 0..8 {
             rq(c, r, T_POS + 16 * k);
             rq(c, r, T_POINT + 16 * k);
@@ -1135,6 +1161,21 @@ mod tests {
                 let delta = pick(r, &[0, 0, 4, 8]);
                 put32(c, VT + 0x28, delta);
                 put32(c, VT + 0x2c, FN_POS);
+                // Modes 1 and 2: `getPosition` answers each rider's own `position` (the read
+                // of the typed field); odd modes adopt the riders as live typed objects with
+                // wrong bytes behind them (after every raw write).
+                let mode = r.next_u32() % 4;
+                if matches!(mode, 1 | 2) {
+                    put32(c, A_POS_OWN, 1);
+                    for i in 0..8 {
+                        rq(c, r, RIDERS + RIDER_SIZE * i + R_POS);
+                    }
+                }
+                if mode % 2 == 1 {
+                    for i in 0..8 {
+                        crate::difftest::adopt_stale::<Rider>(c, RIDERS + RIDER_SIZE * i);
+                    }
+                }
                 args(c, &[AI]);
             },
         );
@@ -1223,6 +1264,15 @@ mod tests {
                 let delta = pick(r, &[0, 0, 4, 0x10]);
                 put32(c, STREAM_VT + 8, delta);
                 put32(c, STREAM_VT + 0xc, FN_WRITE);
+                // Half of the runs: the `_vb$6cRider` word and the rider it names are live typed
+                // objects with wrong bytes behind them (after every raw write).
+                if r.next_u32() % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                        c,
+                        BASE + RB_RIDER,
+                    );
+                    crate::difftest::adopt_stale::<Rider>(c, RIDER);
+                }
                 args(c, &[BASE, STREAM]);
             },
         );

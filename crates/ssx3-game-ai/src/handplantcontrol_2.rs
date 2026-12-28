@@ -4,7 +4,8 @@
 //! the overlap list and the hit object's handler), `PlayLandAnim`, the air state's `LoadState`
 //! forwarder and the railslide state's `Enter`.
 //!
-//! The rider's named fields go through the typed `Rider` (`read_rider`, `with_rider`); the other
+//! The rider's named fields go through the typed `Rider` (`read_rider`, `with_rider`), the rider
+//! itself is the state's `_vb$6cRider` word (a typed `VbPtr`, read with `vbase`); the other
 //! guest state stays in guest RAM at its address and layout (the register-level code still reads
 //! it), through the named offsets below. Calls into code that is still register-level (the
 //! wind force, the air predictor step, `Rider_UpdateOrientation`, the collision segment and the
@@ -46,6 +47,7 @@ use ssx3_game_base::race::{
     GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
 };
 use ssx3_game_base::tick;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -216,9 +218,9 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
-/// `rider = state->rider`.
+/// `rider = state->rider` (the state's `_vb$6cRider` word).
 fn rider_of(c: &mut Cpu, this: u32) -> u32 {
-    rd32(c, this.wrapping_add(STATE_RIDER))
+    vbase(c, this.wrapping_add(STATE_RIDER))
 }
 
 // --- RiderAirState_Update. -------------------------------------------------------------------
@@ -482,9 +484,9 @@ pub fn rider_air_state_load_state(c: &mut Cpu, this: u32, iface: u32) -> R<()> {
 /// matrix of the rider, then clear the rail accumulators of the rider and the state, seed the
 /// rail-value slew step and remember the rider's position.
 pub fn rider_railslide_state_enter(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     gcall(c, UPDATE_BOARD_LEAN, [rider, rider + R_POS])?;
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
 
     // The slew step is 0.05 per 60 Hz tick: scaled off 60 Hz.
@@ -493,7 +495,7 @@ pub fn rider_railslide_state_enter(c: &mut Cpu, this: u32) -> R<()> {
     if hz != 60 {
         slew = slew * FpuF32::from_f32(60.0f32 / hz as f32);
     }
-    let rider = rd32(c, this + RS_RIDER);
+    let rider = vbase(c, this + RS_RIDER);
     // The rail accumulators: slewed channels 0, 2 and 8 cleared, the landing spin, channel 9's
     // rate seeded and its target cleared.
     with_rider(c, rider, |r| {
@@ -861,6 +863,15 @@ mod tests {
             put32(c, SCRIPT + K_SUB * 0x40 + 4 + 4 * i, sub);
         }
         put32(c, REC + 0x40, 0);
+        stale_vbase(c, seed, THIS + STATE_RIDER);
+    }
+
+    /// Odd seeds: the `_vb$6cRider` word at `at` is a live typed word with wrong bytes behind it
+    /// (after every raw write), so a raw read of it fails the test.
+    fn stale_vbase(c: &mut Cpu, seed: u32, at: u32) {
+        if seed % 2 == 1 {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+        }
     }
 
     /// Whether the run uses every seed (the coverage checks need them).
@@ -1009,6 +1020,7 @@ mod tests {
         put32(c, OUT, 0);
         put32(c, REC + 0x10, 0);
         put32(c, REC + 0x20, 0);
+        stale_vbase(c, seed, THIS + STATE_RIDER);
     }
 
     /// `CastBoardRay`: the segment's start and end (recorded by the constructor fake: an axis
@@ -1068,6 +1080,7 @@ mod tests {
                     ],
                 );
                 c.f[12] = speed.to_bits();
+                stale_vbase(c, seed, THIS + STATE_RIDER);
             },
             fakes::kernel_map,
             &[],
@@ -1133,6 +1146,7 @@ mod tests {
         }
         let pos = [r.next_u32(), r.next_u32(), r.next_u32(), r.next_u32()];
         put_vec(c, RAIL_RIDER + R_POS, pos);
+        stale_vbase(c, seed, RAIL + RS_RIDER);
     }
 
     /// `Enter`: every store (the fixture fills the words with nonzero values first) and the

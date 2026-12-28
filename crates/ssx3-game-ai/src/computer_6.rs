@@ -5,8 +5,9 @@
 //! boost pad press, and the trick choice with its two pickers (the fitted and the uber trick).
 //!
 //! The AI's own fields (`ComputerFields`, `+0xdf0`) and the rider handler's state word go through
-//! the typed parts; the rider, the AI actor's virtual-base pointer and the paths stay in guest RAM
-//! where the register-level code still reads them, through the named offsets below. Everything the bodies call (the path queries, the
+//! the typed parts, the AI actor's virtual-base pointer (`+0x18`, `_vb$6cRider`) through
+//! `ssx3_game_base::vbase`; the rider fields handed out by address and the paths stay in guest
+//! RAM where the register-level code still reads them, through the named offsets below. Everything the bodies call (the path queries, the
 //! BE trick tables, the animation controller, the state objects' methods, the rider's virtual
 //! methods) is still register-level and stays a `gcall` / `gvcall` by address, so the call logs
 //! match the old bodies'. The boundary oracle compares `f12` and `f13` at every call, so the typed
@@ -39,6 +40,7 @@ use ssx3_game_base::race::rider_handler::{
 };
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_rider, with_path_info, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -120,7 +122,7 @@ const RB_SUB_STATE: u32 = 0xde4;
 const DYNAMIC_SPRAY_LEN: u32 = 0x130;
 const SLOT_STREAM_WRITE: u32 = 1;
 
-/// The AI actor (`ComputerActorRider`): its rider (a virtual-base pointer, not a named field) and
+/// The AI actor (`ComputerActorRider`): its rider (the `_vb$6cRider` word, read through `vbase`) and
 /// the size of the AI state block saved with the rider (`ComputerFields`, `+0xdf0`).
 const AI_RIDER: u32 = 0x18;
 const AI_STATE_SIZE: u32 = 0x150;
@@ -552,7 +554,7 @@ pub fn computer_actor_rider_save_state(c: &mut Cpu, this: u32, stream: u32) -> R
 /// the rider's speed is at least the `.lit4` 833.33). The speed is the VU0 length of the rider's
 /// velocity (Q, as the old body).
 pub fn computer_actor_rider_crouch_and_boost(c: &mut Cpu, this: u32, pad: u32) {
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let full_below = lit(c, LIT_CROUCH_FULL_BELOW);
     let velocity = read_rider(c, rider, |r| lanes(r.velocity));
     let speed = fp(vlength(velocity));
@@ -613,7 +615,7 @@ pub fn computer_actor_rider_choose_trick(c: &mut Cpu, this: u32, height: FpuF32)
 fn trick_tables(c: &mut Cpu, this: u32) -> R<(u32, FpuF32)> {
     let instance = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BE_GET_INTERFACE, [instance, BE_TRICK_INTERFACE])?;
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     gcall(c, GET_TRICK_SKILL_FACTOR, [rider])?;
     Ok((iface, FpuF32(c.f[0])))
 }
@@ -626,7 +628,7 @@ fn trick_kind(c: &mut Cpu, rider: u32) -> R<u32> {
 /// Whether the rider's trick level (`+0x2f4`) is 5 or more (the "uber" argument of the animation
 /// table).
 fn high_level(c: &mut Cpu, this: u32) -> u32 {
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     (read_rider(c, rider, |r| r.uber_level) >= 5) as u32
 }
 
@@ -641,18 +643,18 @@ fn trick_times(
     index: u32,
     anim: u32,
 ) -> R<(FpuF32, FpuF32, FpuF32)> {
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let kind = trick_kind(c, rider)?;
     let anim2 = gcall(c, BE_TRICK_FIELD0, [iface, kind, index])?;
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let ctl = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_TRIGGER_TIME, [ctl, anim2, 1])?;
     let a = FpuF32(c.f[0]).div(skill);
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let ctl = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_TRIGGER_TIME, [ctl, anim, 1])?;
     let b = FpuF32(c.f[0]).div(skill);
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let ctl = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_TRIGGER_TIME, [ctl, anim, 2])?;
     let end = FpuF32(c.f[0]).div(skill);
@@ -727,13 +729,13 @@ pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: Fp
     let mut best: i32 = COUNT_LIMIT;
     let (iface, skill) = trick_tables(c, this)?;
     for index in 1..TRICK_KINDS as u32 {
-        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let kind = trick_kind(c, rider)?;
         let anim = gcall(c, BE_TRICK_FIELD6, [iface, kind, index])?;
         if anim == NO_ANIM {
             continue;
         }
-        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let alt = if read_rider(c, rider, |r| r.uber_flags) & 1 != 0 {
             let kind = trick_kind(c, rider)?;
             let level = high_level(c, this);
@@ -741,7 +743,7 @@ pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: Fp
         } else {
             NO_ANIM
         };
-        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let skill_now = FpuF32::from_f32(read_rider(c, rider, |r| r.uber_timer));
         if FpuF32::ZERO.lt(skill_now) && alt != NO_ANIM {
             continue;
@@ -762,7 +764,7 @@ pub fn computer_actor_rider_pick_fitted_trick(c: &mut Cpu, this: u32, height: Fp
 /// slack), counts it in `+0xeb8` and answers its index, or -1.
 pub fn computer_actor_rider_pick_uber_trick(c: &mut Cpu, this: u32, height: FpuF32) -> R<u32> {
     with_computer_fields(c, this.wrapping_add(OWN_FIELDS), |f| f.is_tweak = 0);
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let skill_now = FpuF32::from_f32(read_rider(c, rider, |r| r.uber_timer));
     if skill_now.le(FpuF32::ZERO) {
         return Ok(u32::MAX);
@@ -774,7 +776,7 @@ pub fn computer_actor_rider_pick_uber_trick(c: &mut Cpu, this: u32, height: FpuF
     let mut best: i32 = COUNT_LIMIT;
     let (iface, skill) = trick_tables(c, this)?;
     for index in 0..TRICK_KINDS as u32 {
-        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let kind = trick_kind(c, rider)?;
         let level = high_level(c, this);
         let anim = gcall(c, BE_TRICK_ANIM, [iface, kind, index, level])?;
@@ -1040,8 +1042,18 @@ mod tests {
         };
     }
 
+    /// About half of the runs (a hash of the seed, so it does not follow the fixtures' cases):
+    /// when the actor names `RIDER`, its `_vb$6cRider` word is a live typed word with wrong bytes
+    /// behind it (after every raw write of the fixture).
+    fn maybe_adopt_vbase(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 && c.bus.read32(AI + AI_RIDER) == RIDER {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, AI + AI_RIDER);
+        }
+    }
+
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
-    /// window zeroed (words the old body reads but never writes), then `fix`.
+    /// window zeroed (words the old body reads but never writes), then `fix`, then
+    /// [`maybe_adopt_vbase`].
     fn run(
         old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
@@ -1062,6 +1074,7 @@ mod tests {
                 c.bus.write32(RESF, 0);
                 c.bus.write64(RES, 0);
                 fix(c, &mut r, seed);
+                maybe_adopt_vbase(c, seed);
             },
             fakes::kernel_map,
             &[],
@@ -1551,6 +1564,7 @@ mod tests {
                 );
                 let word = r.next_u32();
                 put32(c, PAD, word);
+                maybe_adopt_vbase(c, seed);
                 args(c, &[AI, PAD]);
             },
             fakes::kernel_map,

@@ -2,22 +2,25 @@
 
 use crate::abi;
 use crate::call::call_ptr;
-use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, SP};
+use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::vbase::vbase;
 
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 const AFTER_BUILD: u32 = 0x0013_6968;
 const FRAME: u32 = 0x10;
 
-/// The state's first word is the rider. Every other register passes through, and
-/// an unwinding callee leaves the frame in place.
+/// The state's first word is the rider (`cStaticMotion`'s `_vb$6cRider` word, read with
+/// `vbase`: typed once the handler adopts it; `a0` gets it sign-extended, as the old `lw`).
+/// Every other register passes through, and an unwinding callee leaves the frame in place.
 fn a_update(c: &mut Cpu) {
     let sp = abi::r32(c, SP);
     let ra = abi::reg(c, RA);
     abi::set_word(c, SP, sp.wrapping_sub(FRAME));
-    let rider = Addr(abi::arg(c, 0)).lw(c);
+    let state = abi::arg(c, 0);
+    let rider = sx(vbase(c, state));
     abi::set_reg(c, A0, rider);
     if call_ptr(c, BUILD_WORLD_MATRIX, AFTER_BUILD).is_ok() {
         abi::set_word(c, SP, sp);
@@ -31,9 +34,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0013_6958, a_update, "RiderStati
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{DATA, SP as STACK, fakes};
+    use crate::difftest::{DATA, SP as STACK, adopt_stale, fakes};
     use crate::ssx3_ee::{s00, s01};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T0, T1, T2, T3, V0, V1};
+    use ssx3_game_base::vbase::VbPtr;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6b_0000;
@@ -107,6 +111,11 @@ mod tests {
                 c.bus.write32(MODE, seed % 4);
                 c.bus.write32(STATE, seed / 4 << 31 | RIDER);
                 c.g[A0][0] = 0x1357_2468_0000_0000 | u64::from(STATE);
+                // Odd seeds: the `_vb$6cRider` word is a live typed word with wrong bytes
+                // behind it, so a raw read of it fails the test.
+                if seed % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, STATE);
+                }
             },
         );
     }

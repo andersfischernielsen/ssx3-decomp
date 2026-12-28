@@ -36,6 +36,7 @@ use ssx3_game_base::race::rider_handler::{
     HandplantMotion, read_handplant_motion, with_handplant_motion,
 };
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -102,8 +103,9 @@ const F_MINUS_1: u32 = 0xbf80_0000;
 const F_ONE: u32 = 0x3f80_0000;
 const F_HALF: u32 = 0x3f00_0000;
 
-/// The handplant motion (`cHandplantMotion`): the rider pointer (`+0xa0`, the virtual-base
-/// pointer) is not a named field; the rest is read through the typed part (`init_pos`,
+/// The handplant motion (`cHandplantMotion`): its `_vb$6cRider` (`+0xa0`, handler `+0x1b0`) is
+/// not a field of the part: it is read with `vbase` (typed once the handler adopts its 31
+/// words), once per call. The rest is read through the typed part (`init_pos`,
 /// `exit_vel`, `spline_dir`, `spline_pos`, `approach_dir`, `air_predictor_pos`,
 /// `air_predictor_vel`, `snap_rotation_axis`, `snap_rotation_rate`, `enter_sec`, `elapsed_sec`,
 /// `init_tangent_speed`, `is_rail_spline`).
@@ -145,7 +147,8 @@ const PROVIDER_GET_POSITION_SLOT: u32 = 5;
 /// The avalanche record's nearest distance.
 const AV_DISTANCE: u32 = 0x14;
 
-/// The `MissionRider` destructor: the rider link (`+0x18`), the object's vtable word (`+0xde8`),
+/// The `MissionRider` destructor: the object's `_vb$6cRider` (`+0x18`, the ground motion's,
+/// read once with `vbase`), the object's vtable word (`+0xde8`, a guest word),
 /// the class' vtables (`0x460000 - x`), the rider's vtable words and the halfwords of the rider
 /// vtable copy that are relocated.
 const MR_RIDER: u32 = 0x18;
@@ -315,7 +318,7 @@ pub fn rider_handplant_state_update_velocity(c: &mut Cpu, hp: u32) -> bool {
             return true;
         }
     }
-    let rider = rd32(c, hp + HP_RIDER);
+    let rider = vbase(c, hp + HP_RIDER);
     let kind = read_rider(c, rider, |x| x.handplant_mode) as u32;
     let flag = read_handplant_motion(c, hp, |m| m.is_rail_spline) != 0;
     match kind {
@@ -389,7 +392,8 @@ pub fn rider_handplant_state_update_velocity(c: &mut Cpu, hp: u32) -> bool {
 /// orientation is updated. The rider's world matrix is rebuilt at the end.
 pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
     framed(c, UPDATE_FRAME, |c, buf| {
-        let rider = rd32(c, hp + HP_RIDER);
+        // The `_vb$6cRider` word: one read (no callee moves it).
+        let rider = vbase(c, hp + HP_RIDER);
         let scale = FpuF32(read_rider(c, rider, |x| x.time_scale.to_bits()));
         let step = scale * lit(c, LIT_TICK);
         let dur = hp_f(c, hp, |m| m.enter_sec);
@@ -403,7 +407,6 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
             let t = u * (u - FpuF32(F_2_0));
             let pos = vadd(vscale(diff, vu(t)), start);
             with_rider(c, rider, |x| x.position = floats(pos));
-            let rider = rd32(c, hp + HP_RIDER);
             with_rider(c, rider, |x| x.position[3] = f32::from_bits(F_ONE));
             let spin = hp_f(c, hp, |m| m.snap_rotation_rate);
             let angle = (spin * step) * FpuF32(F_HALF);
@@ -416,14 +419,12 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                 [a[0], a[1], a[2]].map(FpuF32::from_f32)
             });
             let q = [vu(sin * ax), vu(sin * ay), vu(sin * az), vu(cos)];
-            let rider = rd32(c, hp + HP_RIDER);
             let r = lanes(read_rider(c, rider, |x| x.rotation));
             let res = quat_mul(q, r);
             with_rider(c, rider, |x| x.rotation = floats(res));
         } else {
             let target = hp_quad(c, hp, |m| m.spline_pos);
             with_rider(c, rider, |x| x.position = floats(target));
-            let rider = rd32(c, hp + HP_RIDER);
             let zero = rdq(c, ZERO_VEC);
             with_rider(c, rider, |x| x.velocity = floats(zero));
             let mut vel_zero = true;
@@ -449,14 +450,12 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                         m.air_predictor_pos = launch;
                         m.air_predictor_vel = m.exit_vel;
                     });
-                    let rider = rd32(c, hp + HP_RIDER);
                     let ap = read_rider(c, rider, |x| x.air_predictor);
                     c.lend_at(&[hp + HP_LPOS, hp + HP_LVEL], |c| {
                         gcall(c, AP_START_LAUNCH, [ap, hp + HP_LPOS, hp + HP_LVEL])
                     })?;
                     let mut i = 0u32;
                     loop {
-                        let rider = rd32(c, hp + HP_RIDER);
                         let ap = read_rider(c, rider, |x| x.air_predictor);
                         if i >= 8 && landed(c, ap) {
                             break;
@@ -469,7 +468,6 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                     }
                 }
             } else {
-                let rider = rd32(c, hp + HP_RIDER);
                 let ap = read_rider(c, rider, |x| x.air_predictor);
                 if !landed(c, ap) {
                     let ap = read_rider(c, rider, |x| x.air_predictor);
@@ -502,7 +500,6 @@ pub fn rider_handplant_state_update(c: &mut Cpu, hp: u32) -> R<()> {
                 }
             }
         }
-        let rider = rd32(c, hp + HP_RIDER);
         gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
         Ok(())
     })
@@ -616,24 +613,21 @@ pub fn mission_rider_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         let script_vt = VT_BASE.wrapping_sub(MR_SCRIPT_VT);
         let rider_vt = VT_BASE.wrapping_sub(MR_RIDER_VT);
         wr32(c, this + MR_VTABLE, VT_BASE.wrapping_sub(MR_OBJECT_VT));
-        let rider = rd32(c, this + MR_RIDER);
+        // The `_vb$6cRider` word: one read (neither the copies nor the destructors move it).
+        let rider = vbase(c, this + MR_RIDER);
         wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), script_vt);
-        let rider = rd32(c, this + MR_RIDER);
         wr32(
             c,
             rider.wrapping_add(R_SCRIPT_RIDER_VT),
             VT_BASE.wrapping_sub(SCRIPT_RIDER_VT),
         );
-        let rider = rd32(c, this + MR_RIDER);
         wr32(c, rider.wrapping_add(R_VT), rider_vt);
         if flags == 0 {
             for i in 0..SCRIPT_VT_SIZE / 4 {
                 let w = rd32(c, script_vt.wrapping_add(4 * i));
                 wr32(c, buf.wrapping_add(4 * i), w);
             }
-            let rider = rd32(c, this + MR_RIDER);
             wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), buf);
-            let rider = rd32(c, this + MR_RIDER);
             let delta = this.wrapping_sub(rider.wrapping_sub(MR_RIDER_AT));
             let d = c.lhu(script_vt.wrapping_add(VT_DELTA)) as u32;
             c.sh(buf.wrapping_add(VT_DELTA), d.wrapping_add(delta) as u64);
@@ -642,7 +636,6 @@ pub fn mission_rider_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
                 let w = rd32(c, rider_vt.wrapping_add(4 * i));
                 wr32(c, copy.wrapping_add(4 * i), w);
             }
-            let rider = rd32(c, this + MR_RIDER);
             wr32(c, rider.wrapping_add(R_VT), copy);
             for off in RIDER_VT_DELTAS {
                 let d = c.lhu(rider_vt.wrapping_add(off)) as u32;
@@ -651,7 +644,6 @@ pub fn mission_rider_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         }
         gcall(c, PLAYER_DTOR, [this, 0])?;
         if flags & 2 != 0 {
-            let rider = rd32(c, this + MR_RIDER);
             gcall(c, RIDER_DTOR, [rider, 0])?;
         }
         if flags & 1 != 0 {
@@ -833,7 +825,8 @@ mod tests {
     const AP_STATE: u32 = 0xac;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image};
+    use crate::difftest::{DATA, Rng, elf_image, maybe_stale};
+    use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (other modules of the crate hook the same slots); its
     /// fixture words are in `DATA+0x30000..`.
@@ -1145,6 +1138,9 @@ mod tests {
         c.bus.write32(HP_W + HP_FLAG, r.next_u32() % 2);
         c.bus.write32(HP_W + HP_RIDER, RIDER_W);
         c.bus.write32(RIDER_W + R_KIND, 3 + (seed / 5) % 5);
+        // Half the seeds: the `_vb$6cRider` word is a live typed word with wrong bytes behind
+        // it (after every raw write), so a raw read of it fails the test.
+        maybe_stale::<VbPtr>(c, &mut r, HP_W + HP_RIDER);
         c.g[A0][0] = sx(HP_W);
     }
 
@@ -1209,6 +1205,8 @@ mod tests {
         c.bus.write32(THRESH, (seed / 8) % 14);
         c.bus
             .write32(LANDED, if r.next_u32() % 2 == 0 { 1 } else { 3 });
+        // Half the seeds: the `_vb$6cRider` word is live and stale (after every raw write).
+        maybe_stale::<VbPtr>(c, &mut r, HP_W + HP_RIDER);
         c.g[A0][0] = sx(HP_W);
         c.g[A3][0] = 0;
     }
@@ -1313,6 +1311,8 @@ mod tests {
                 fill(c, &mut r, VT_BASE - MR_SCRIPT_VT, 0x100);
                 let rider = RIDER_W + 0x10 * (r.next_u32() % 16);
                 c.bus.write32(this + MR_RIDER, rider);
+                // Half the seeds: the `_vb$6cRider` word is live and stale.
+                maybe_stale::<VbPtr>(c, &mut r, this + MR_RIDER);
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = (seed % 8) as u64;
             },

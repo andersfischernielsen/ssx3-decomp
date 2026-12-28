@@ -42,6 +42,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{read_ground_motion, with_air_motion};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -117,9 +118,10 @@ const LIT_BOUNCE_SCALE: u32 = 0x6f98;
 const LIT_MIN_BOUNCE: u32 = 0x6f94;
 
 /// The air state (`AirMotion`): the "came from the air" flag (`+0`, `is_land_vel_align`) is a
-/// named field; the rider (`+4`) is the part's virtual-base pointer. The ground state
+/// named field; the rider (`+4`) is the part's `_vb$6cRider` word. The ground state
 /// (`GroundMotion`): the leaving flag (`+0xc`, `force_natural_air`) is named; the rider
-/// (`+0x18`) is the virtual-base pointer.
+/// (`+0x18`) is its `_vb$6cRider` word. Both are read with `vbase` (typed words once the handler
+/// adopts them), once per call.
 const AS_RIDER: u32 = 0x4;
 const GS_RIDER: u32 = 0x18;
 /// The material entry's word the reset-path check tests.
@@ -296,7 +298,7 @@ pub fn rider_ground_state_save_state(c: &mut Cpu, this: u32, iface: u32) -> R<()
 /// position and velocity (the launch speed constant in `f12`).
 pub fn rider_air_state_enter(c: &mut Cpu, this: u32, previous: u32) -> R<()> {
     with_air_motion(c, this, |a| a.is_land_vel_align = (previous == 5) as i32);
-    let rider = rd32(c, this + AS_RIDER);
+    let rider = vbase(c, this + AS_RIDER);
     let speed = lit(c, LIT_AIR_LAUNCH);
     let predictor = read_rider(c, rider, |x| x.air_predictor);
     c.f[12] = speed.0;
@@ -320,18 +322,16 @@ pub fn rider_air_state_enter(c: &mut Cpu, this: u32, previous: u32) -> R<()> {
 /// under the medium limit) and a plain one 0x3d. Each through
 /// `AnimController_PlayAnim(anim, id, 0, -1.0)`.
 pub fn rider_air_state_play_land_anim2(c: &mut Cpu, this: u32, vy: FpuF32) -> R<()> {
+    let rider = vbase(c, this + AS_RIDER);
     let hard = lit(c, LIT_HARD_LANDING);
     if vy.lt(hard) {
-        let rider = rd32(c, this + AS_RIDER);
         let anim = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = 0xbf80_0000;
         gcall(c, PLAY_ANIM, [anim, 0x3f, 0])?;
-        let rider = rd32(c, this + AS_RIDER);
         with_rider(c, rider, |x| x.spin_rate = 0.0);
         return Ok(());
     }
     let pi = lit(c, LIT_PI);
-    let rider = rd32(c, this + AS_RIDER);
     let (spin, anim) = read_rider(c, rider, |x| (ff(x.spin_rate), x.rider_anim));
     let id = if spin.lt(-pi) {
         0x42
@@ -371,7 +371,7 @@ fn reset_surface(c: &mut Cpu, table: u32, index: u32) -> bool {
 /// smoothed up vector, the speed clamp to the top speed and the published speed ratios.
 pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     let leaving = read_ground_motion(c, this, |g| g.force_natural_air) != 0;
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     if leaving {
         c.f[12] = 0xbf80_0000;
         gcall(c, LAUNCH_INTO_AIR, [rider])?;
@@ -408,29 +408,21 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
 
-    let rider = rd32(c, this + GS_RIDER);
     gcall(c, UPDATE_BOUNDS, [rider, 0])?;
-    let rider = rd32(c, this + GS_RIDER);
     let walls = read_rider(c, rider, |x| x.sphere_tree);
     let mask = rd32(c, GP_BASE.wrapping_sub(GP_WALL_MASK));
     with_sphere_tree(c, walls, |x| x.sph_mask = mask);
     c.peek_at(&[this], |c| gcall(c, GROUND_COLLIDE_WALLS, [this, rider]))?;
-    let rider = rd32(c, this + GS_RIDER);
     let walls = read_rider(c, rider, |x| x.sphere_tree);
     with_sphere_tree(c, walls, |x| x.sph_mask = 0xffff_ffff);
-    let rider = rd32(c, this + GS_RIDER);
     gcall(c, HANDLE_WALL_COLLISION, [rider, 0])?;
-    let rider = rd32(c, this + GS_RIDER);
     gcall(c, CHECK_RIDER_COLLISIONS, [rider])?;
 
     if read_ground_motion(c, this, |g| g.force_natural_air) != 0 {
-        let rider = rd32(c, this + GS_RIDER);
         let main = gcall(c, GET_MAIN_STATE, [rider])?;
         if main == 0 {
-            let rider = rd32(c, this + GS_RIDER);
             gcall(c, SET_MAIN_STATE, [rider, 1])?;
             let audio = rd32(c, GP_BASE.wrapping_add(GP_AUDIO));
-            let rider = rd32(c, this + GS_RIDER);
             gcall(c, PLAY_TAKEOFF_SOUND, [audio, rider])?;
         }
     }
@@ -438,7 +430,6 @@ pub fn rider_ground_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
     // The smoothed up vector: normalise(copy + up * 0.5); the velocity clamped to the top speed;
     // the speed ratio (0 below zero, 1 above the limit constant, else len / limit) and the two
     // published absolute speeds.
-    let rider = rd32(c, this + GS_RIDER);
     let limit = lit(c, LIT_SPEED_RATIO_TOP);
     with_rider(c, rider, |x| {
         let up = lanes(x.ground_normal);
@@ -500,16 +491,14 @@ fn destroy_hull(c: &mut Cpu, hull: u32) -> R<()> {
 /// least 27.78), deflected along the wall, its matrix rebuilt, the impact handled and the
 /// wall-hit sound played. The hull is destroyed on every path after its construction.
 pub fn rider_ground_state_collide_walls(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     let sub = gcall(c, GET_SUB_STATE, [rider])?;
     if sub == 9 {
         return Ok(());
     }
-    let rider = rd32(c, this + GS_RIDER);
     let in_contact = controller_in_contact(c, rider, true)? != 0;
     if !in_contact {
         // Not in contact: only when fast or off the ground.
-        let rider = rd32(c, this + GS_RIDER);
         let fifty = FpuF32(0x4248_0000);
         let (speed, y, ground) = read_rider(c, rider, |x| {
             (ff(x.path_dist_xy), ff(x.position[2]), ff(x.path_pos[2]))
@@ -518,17 +507,16 @@ pub fn rider_ground_state_collide_walls(c: &mut Cpu, this: u32) -> R<()> {
             return Ok(());
         }
     }
-    framed(c, WALL_FRAME, |c, buf| collide_walls_hit(c, this, buf))
+    framed(c, WALL_FRAME, |c, buf| collide_walls_hit(c, rider, buf))
 }
 
-/// The hull sweep and the response (`buf` is the old frame's `sp`).
-fn collide_walls_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
+/// The hull sweep and the response (`buf` is the old frame's `sp`) for the ground state's
+/// `rider`.
+fn collide_walls_hit(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
     let hull = buf.wrapping_add(F_HULL);
-    let rider = rd32(c, this + GS_RIDER);
     let contact = controller_in_contact(c, rider, false)?;
     let record = read_rider(c, rider, |x| x.sphere_tree);
     gcall(c, COLL_HULL_CTOR, [hull, record, contact ^ 1])?;
-    let rider = rd32(c, this + GS_RIDER);
     wr32(c, hull + HULL_FLAG, 1);
     let (up, hint, list) = read_rider(c, rider, |x| {
         (lanes(x.ground_normal), x.wall_hint, x.overlap_list)
@@ -551,7 +539,6 @@ fn collide_walls_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
             gcall(c, method, [owner.wrapping_add(delta), buf, owner])?;
         }
     }
-    let rider = rd32(c, this + GS_RIDER);
 
     // dot = sweep . normal; head-on: give up.
     let head_on = lit(c, LIT_HEAD_ON);
@@ -576,11 +563,9 @@ fn collide_walls_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let out = vscale(normal, vu(push_out));
     let out = vscale(out, vu(depth));
     wrq(c, buf + F_PUSH, out);
-    let rider = rd32(c, this + GS_RIDER);
     gcall(c, RIDER_TRANSLATE, [rider, buf + F_PUSH])?;
 
     // rel = rider->vel - contact.velocity; into = -normal . rel
-    let rider = rd32(c, this + GS_RIDER);
     let vel = lanes(read_rider(c, rider, |x| x.velocity));
     let hit_vel = rdq(c, buf + F_HIT_VELOCITY);
     let rel = vsub(vel, hit_vel);
@@ -604,20 +589,16 @@ fn collide_walls_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let total = into + push;
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let impulse = vscale(normal, vu(total));
-    let rider = rd32(c, this + GS_RIDER);
     with_rider(c, rider, |x| {
         x.velocity = floats(vadd(lanes(x.velocity), impulse));
     });
     // Rider_DeflectAlongWall(rider, &contact); Rider_BuildWorldMatrix(rider)
-    let rider = rd32(c, this + GS_RIDER);
     gcall(c, RIDER_DEFLECT_ALONG_WALL, [rider, buf])?;
-    let rider = rd32(c, this + GS_RIDER);
     gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
     // Rider_HandleImpact(rider, &{ contact.pos, dir, contact.normal, into }, contact.material)
     let impact = buf + F_IMPACT;
     let pos = rdq(c, buf + F_HIT);
     let normal = rdq(c, buf + F_HIT_NORMAL);
-    let rider = rd32(c, this + GS_RIDER);
     let material = rd32(c, buf + F_HIT_MATERIAL);
     wrq(c, impact, pos);
     wrq(c, impact + IMPACT_DIR, dir);
@@ -626,7 +607,6 @@ fn collide_walls_hit(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     gcall(c, RIDER_HANDLE_IMPACT, [rider, impact, material])?;
     // SSXAudioSystem_PlayGroundWallHitSound(GetInstance(), rider)
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-    let rider = rd32(c, this + GS_RIDER);
     gcall(c, AUDIO_PLAY_WALL_HIT, [audio, rider])?;
     destroy_hull(c, hull)
 }
@@ -879,7 +859,8 @@ mod tests {
     const R_ABS_SPEED_A: u32 = 0x754;
     const R_ABS_SPEED_B: u32 = 0x750;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, put_vec};
+    use ssx3_game_base::vbase::VbPtr;
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 
@@ -1078,6 +1059,14 @@ mod tests {
         put32(c, SCRIPT + kind * 0x40 + 4, v);
     }
 
+    /// Half the seeds: the state's `_vb$6cRider` word at `at` is a live typed word with wrong
+    /// bytes behind it (after every raw write), so a raw read of it fails the test.
+    fn stale_vbase(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 1 {
+            adopt_stale::<VbPtr>(c, at);
+        }
+    }
+
     /// Whether the run uses every seed (the coverage checks need them).
     fn full_run() -> bool {
         matches!(
@@ -1174,6 +1163,7 @@ mod tests {
         // The previous state: 5 (the air state itself) and the others.
         let prev = [5u32, 0, 1, 2, 3, 4, 6, 7, 8, 5][seed as usize % 10];
         c.g[A1][0] = sx(prev);
+        stale_vbase(c, &mut r, THIS + AS_RIDER);
     }
 
     /// `Enter`: previous states 0..8 (the flag set for 5 only), the launch constant in `f12`
@@ -1224,6 +1214,7 @@ mod tests {
         );
         c.f[12] = vy.to_bits();
         c.g[A0][0] = sx(THIS);
+        stale_vbase(c, &mut r, THIS + AS_RIDER);
     }
 
     /// `PlayLandAnim2`: a hard landing (the spin cleared), an under-rotated and an over-rotated
@@ -1331,6 +1322,7 @@ mod tests {
             pick(&mut r, &[10.0f32, 50.0, 1.0, 100.0]),
         );
         put_script(c, K_MAIN, pick(&mut r, &[0u32, 0, 4]));
+        stale_vbase(c, &mut r, THIS + GS_RIDER);
     }
 
     /// `PostUpdate`: leaving and not (the launch with `f12 = -1`), the wipeout material (the
@@ -1475,6 +1467,7 @@ mod tests {
         // The depth the fake overlap query reports: a miss, zero (and minus zero), and hits.
         let depth = pick(&mut r, &[-1.0f32, 0.0, -0.0, 0.5, 2.0, 0.25, 1.0, 0.5]);
         put_script(c, K_DEPTH, depth.to_bits());
+        stale_vbase(c, &mut r, THIS + GS_RIDER);
     }
 
     /// `CollideWalls`: sub state 9 (nothing), in contact or not, the slow-and-low exit (also at

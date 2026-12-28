@@ -7,8 +7,10 @@
 //! rider away from the rail.
 //!
 //! Guest state stays in guest RAM at its address and layout (the register-level rider code still
-//! reads it), through the named offsets below. Calls into code that is still register-level
-//! (the rail search and probe, the contact handlers, `Math_SinCos`, the rail frame, the attribute
+//! reads it), through the named offsets below; the part's rider is its virtual-base pointer
+//! (`vbase`). The rail search is its value core (`overlap_list_find_nearest_rail_at`: the board's
+//! pose point read typed and passed by value, no exposed bone). Calls into code that is still
+//! register-level (the probe, the contact handlers, `Math_SinCos`, the rail frame, the attribute
 //! lookup, `Rider_UpdateOrientation`, the world matrix) are `gcall`s by address, so the call logs
 //! match the old body's.
 //!
@@ -43,11 +45,12 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::{expose_skel_bone, skel_bone};
-use ssx3_game_base::anim_model::read_model;
+use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::rider_handler::{read_railslide_motion, with_railslide_motion};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::tick;
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_intersect::worldsphtree_8::overlap_list_find_nearest_rail_at;
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,7 +62,9 @@ type V4 = [VuF32; 4];
 /// `Rider_GetSubState(rider)`.
 const GET_SUB_STATE: u32 = 0x0011_fee8;
 /// `OverlapList_FindNearestRail(list, point, hit, 1)` (the radius in `f12`): the answer is
-/// non-zero when a rail was found (and `hit` filled).
+/// non-zero when a rail was found (and `hit` filled). Called through its value core (the pose
+/// point by value); the tests drop the old body's call.
+#[cfg(test)]
 const FIND_NEAREST_RAIL: u32 = 0x0033_4680;
 /// `Rider_ProbeRail(rider, &hit.pos, &hit.normal)`: non-zero when the rail is taken.
 const PROBE_RAIL: u32 = 0x0010_86b8;
@@ -110,7 +115,8 @@ const LIT_POSITION_EPSILON: u32 = 0x7124;
 const LIT_SPEED_EPSILON: u32 = 0x7120;
 const LIT_DETACH_IMPULSE: u32 = 0x711c;
 
-/// The state is the railslide motion part; the rider pointer (`+0x50`) is no named field.
+/// The state is the railslide motion part; its `_vb$6cRider` word (`+0x50`, a [`vbase`]) names
+/// the rider.
 const ST_RIDER: u32 = 0x50;
 
 /// The hit record (`sp+0`): position, rail normal, contact velocity, kind, object, material.
@@ -278,9 +284,9 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
-/// `rider = state->rider`.
+/// `rider = state->rider` (the part's virtual-base pointer).
 fn rider_of(c: &mut Cpu, this: u32) -> u32 {
-    rd32(c, this.wrapping_add(ST_RIDER))
+    vbase(c, this.wrapping_add(ST_RIDER))
 }
 
 /// The per-update share of the rail alignment that keeps the 60 Hz blend over equal game time.
@@ -322,7 +328,13 @@ struct Search {
 /// The position quad of the pose point of `search`; a pointer in no live block or a bone past
 /// the block halts.
 fn search_point(c: &mut Cpu, search: &Search) -> V4 {
-    match skel_bone(c, search.model, search.node) {
+    pose_point(c, search.model, search.node)
+}
+
+/// The position quad of bone `node` of the skeleton `model`; a pointer in no live block or a
+/// bone past the block halts.
+fn pose_point(c: &mut Cpu, model: u32, node: u32) -> V4 {
+    match skel_bone(c, model, node) {
         Some(r) => [VuF32(r[0]), VuF32(r[1]), VuF32(r[2]), VuF32(r[3])],
         None => {
             (c.hooks.fatal)(
@@ -365,17 +377,15 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     with_railslide_motion(c, this, |m| m.force_natural_air = 1);
     with_rider(c, rider, |r| r.riding_flex_rail = 0);
     let dt = timescale * step;
-    c.f[12] = fc(300.0).0;
     let rider = rider_of(c, this);
     let (pose, node, list) = read_rider(c, rider, |r| {
         (r.anim_model, r.bone_board_root as u32, r.overlap_list)
     });
-    let table = read_model(c, pose, |m| m.bones);
-    let point = table.wrapping_add(node << 5);
     let hit = sp;
-    // The search reads the pose point through a pointer: expose it; the skeleton stays typed.
-    expose_skel_bone(c, pose, node);
-    let found = gcall(c, FIND_NEAREST_RAIL, [list, point, hit, 1])?;
+    // The pose point by value (the core lends it to the rail searches); the core leaves the
+    // radius 300 in `f12` for the later calls.
+    let point = pose_point(c, pose, node);
+    let found = overlap_list_find_nearest_rail_at(c, sx(list), point, sx(hit), 1, fc(300.0))?;
     if found != 0 {
         let search = Search {
             dt,
@@ -884,6 +894,20 @@ mod tests {
     const INST: u32 = DATA + 0x1_5000;
     const IFACE: u32 = DATA + 0x1_5100;
     const LIST: u32 = DATA + 0x1_5200;
+    /// The overlap list's one rail modifier record (the list itself, `OverlapList`, is 0xa14
+    /// bytes at `LIST` plus up to 0xff0).
+    const RAIL_OBJ: u32 = DATA + 0x1_7000;
+    /// The overlap list's typed table (count and records), a record's type and data words.
+    const LIST_TYPED_COUNT: u32 = 0x210;
+    const LIST_TYPED: u32 = 0x214;
+    const OBJ_TYPE: u32 = 0x08;
+    const OBJ_DATA: u32 = 0x0c;
+    /// `RailModifier_FindClosestPoint(data, box, box, pos, mask, &count, &dist, out)`: what the
+    /// real rail search asks the fixture's record.
+    const RAIL_SEARCH: u32 = 0x0035_c698;
+    /// What the rail search's position lane is compared as: the old body hands on the bone's
+    /// address, the value core a copy in its frame; the fake records the four words.
+    const POS_MARK: u64 = 0x0b0e;
 
     /// The methods of the owner's vtable: real addresses whose slots the fakes hook.
     const METH_MOVING: u32 = 0x0012_5970;
@@ -957,16 +981,21 @@ mod tests {
             record(0x0011_fee8, v);
             answer(c, v)
         };
-        fake_find s11 OVERRIDE_00334680 f_00334680__generated |c| {
-            // The hit record: copied from the fixture.
-            let hit = c.g[A2][0] as u32;
+        fake_rail s11 OVERRIDE_0035C698 f_0035c698__generated |c| {
+            // The real rail search's one record: the hit record copied from the fixture, the
+            // scripted count, and the position it was handed recorded.
+            let (pos, count_at, hit) =
+                (c.g[A3][0] as u32, c.g[T1][0] as u32, c.g[T3][0] as u32);
+            let q = c.bus.read128(pos);
+            c.bus.write128(REC + 0x80, q);
             for i in 0..0x20 {
                 let w = c.bus.read32(HITSRC + 4 * i);
                 c.bus.write32(hit + 4 * i, w);
             }
             let v = next(c, K_FOUND);
-            record(0x0033_4680, v);
-            answer(c, v)
+            c.bus.write32(count_at, v);
+            record(RAIL_SEARCH, v);
+            answer(c, 0)
         };
         fake_probe s00 OVERRIDE_001086B8 f_001086b8__generated |c| {
             let v = next(c, K_PROBE);
@@ -1154,6 +1183,11 @@ mod tests {
         put32(c, RIDER + R_BOARD_NODE, node);
         let list = LIST + (r.next_u32() & 0xff0);
         put32(c, RIDER + R_OVERLAP, list);
+        // The list: one rail modifier record (the real rail search asks it).
+        put32(c, list + LIST_TYPED_COUNT, 1);
+        put32(c, list + LIST_TYPED, RAIL_OBJ);
+        put32(c, RAIL_OBJ + OBJ_TYPE, 2);
+        put32(c, RAIL_OBJ + OBJ_DATA, 0x0da7_a5e7);
         let character = r.next_u32() % 8;
         put32(c, RIDER + R_CHARACTER, character);
         let context = 0x6000 + (r.next_u32() & 0xff0);
@@ -1225,8 +1259,30 @@ mod tests {
         script(c, &mut r, K_ATTR, &attrs);
         let frame = [1.0f32, 0.0, -1.0, 0.5, 0.25].map(|x| x.to_bits());
         script(c, &mut r, K_FRAME, &frame);
-        for off in (0..0x80u32).step_by(4) {
+        for off in (0..0x90u32).step_by(4) {
             put32(c, REC + off, 0);
+        }
+        // Odd seeds: the part's `_vb$6cRider` word is a live typed word with wrong bytes behind
+        // it, and the skeleton is typed (after every raw write).
+        if seed % 2 == 1 {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, THIS + ST_RIDER);
+            c.array::<ssx3_game_animation::animmodel::SkelPoses>(TABLE)
+                .expect("the fixture's skeleton block");
+        }
+    }
+
+    /// The old body's `OverlapList_FindNearestRail` runs the real port and is not compared (the
+    /// typed body calls its value core); the rail search's position lane is compared through
+    /// the words the fake records.
+    fn map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            FIND_NEAREST_RAIL => fakes::Map::Drop(0),
+            RAIL_SEARCH => {
+                let mut m = *r;
+                m[4] = POS_MARK;
+                fakes::Map::As(m)
+            }
+            _ => fakes::kernel_map(c, r),
         }
     }
 
@@ -1257,7 +1313,7 @@ mod tests {
             a_rider_railslide_state_update,
             SEEDS,
             &setup,
-            fakes::kernel_map,
+            map,
             &[],
         );
         if !full_run() {
@@ -1268,8 +1324,8 @@ mod tests {
             for key in [
                 (0x0011_fee8u32, 0xc),
                 (0x0011_fee8, 5),
-                (0x0033_4680, 0),
-                (0x0033_4680, 1),
+                (RAIL_SEARCH, 0),
+                (RAIL_SEARCH, 1),
                 (METH_MOVING, 0),
                 (METH_MOVING, 1),
                 (0x0010_86b8, 0),
