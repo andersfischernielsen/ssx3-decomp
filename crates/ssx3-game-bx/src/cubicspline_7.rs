@@ -7,8 +7,8 @@
 //! jump table `DLHeap_Mallopt` dispatches through is embedded as its six real case labels. Calls
 //! into code that is still register-level stay `call_full` calls by address with whole 64-bit
 //! argument lanes (same-unit calls included), so the call logs match the generated bodies'.
-//! `DLHeap_IndependentCalloc`'s single size word in the old `0x20` stack frame is a typed-owned
-//! scratch word filled and lent to the one `DLHeap_IAlloc` call (an accepted Rule 4 bridge).
+//! `DLHeap_IndependentCalloc`'s single size word is lent to the one `DLHeap_IAlloc` call
+//! (`scratch::lend`).
 //! `DLHeap_Mallinfo` writes its ten-word result into the caller's out pointer (possibly
 //! unaligned, as the old `sdl`/`sdr` pairs allowed). The spline sampler does its PS2 FPU
 //! arithmetic (`sub.s`, `mul.s`, `add.s`) and `c.le.s` comparisons through [`FpuF32`].
@@ -25,6 +25,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -95,19 +96,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a guest stack frame of `bytes` below `sp`; restored only on normal return, as
-/// the generated prologue/epilogue does.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// `void* DLHeap_MemalignOffset(DLHeap* heap, unsigned align, unsigned bytes, unsigned offset)`
@@ -225,11 +213,11 @@ pub fn dlheap_free_wrapper(c: &mut Cpu, heap: u64, ptr: u64) -> R<u64> {
     call_full(c, DLHEAP_FREE, [heap, ptr, 0, 0, 0, 0, 0, 0])
 }
 
-/// `void* DLHeap_IndependentCalloc(heap, n, size, chunks)` (0x0031f810): park the one size word
-/// in the old `0x20` frame, pass its address as `sizes`, `a3 = 3` (same size + clear) and the
-/// caller's chunk array in `t0` to `DLHeap_IAlloc`.
+/// `void* DLHeap_IndependentCalloc(heap, n, size, chunks)` (0x0031f810): lend the one size word
+/// to `DLHeap_IAlloc` as `sizes`, with `a3 = 3` (same size + clear) and the caller's chunk array
+/// in `t0`.
 pub fn dlheap_independent_calloc(c: &mut Cpu, heap: u64, n: u64, size: u64, chunks: u64) -> R<u64> {
-    with_stack(c, 0x20, |c, frame| {
+    lend(c, 0x10, |c, frame| {
         wr32(c, frame, size as u32);
         call_full(
             c,

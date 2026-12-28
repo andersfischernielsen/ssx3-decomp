@@ -21,8 +21,8 @@
 //! the point once and ask `path_bounds_distance_value` directly (`_at` entries take the point by
 //! value for typed callers); `Path_QueryEvents` and `Path_GetPointAtDistance` have owned value
 //! cores (`path_query_events_value`, `path_get_point_at_distance_value`) and no event back-edges.
-//! The parser/loader's dead stack `header` word is a one-call scratch frame lent to
-//! `PathData_ReadInt` (`with_frame`, frame sizes from the old bodies).
+//! The parser/loader's dead stack `header` word is a word lent to `PathData_ReadInt` for that one
+//! call (`scratch::lend`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the
 //! `mult` LO/HI leftovers of `PathData_GetTrackPath`/`FindNearTrackPaths`, VU0/FPU register and
@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{read_ai_path, read_path, with_path};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -138,19 +139,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion, left
-/// lowered on an unwind (as the old epilogue-less early return does).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// Snapshot 16 bytes and store them (the old `ldl`/`ldr` + `sdl`/`sdr` copy; tolerates
@@ -445,42 +433,47 @@ pub fn path_has_event_in_range(c: &mut Cpu, list: u32, lo: FpuF32, hi: FpuF32) -
 
 /// `void PathData_Parse(PathData* self)` (0x26adf0): clear the three counts, then read the
 /// header int and the AI paths, track paths, float/int pairs and markers sections in turn,
-/// advancing the cursor by each section's returned size. The dead header word is a one-call
-/// scratch byte area lent to `PathData_ReadInt`.
+/// advancing the cursor by each section's returned size. The dead header word is lent to
+/// `PathData_ReadInt` for that one call.
 pub fn path_data_parse(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    with_frame(c, 0x40, |c, frame| -> R<()> {
-        let buffer = c.lw(this.wrapping_add(PATH_DATA_FILE_BUFFER));
-        wr32(c, this.wrapping_add(PATH_DATA_AI_COUNT), 0);
-        wr32(c, this.wrapping_add(PATH_DATA_TRACK_COUNT), 0);
-        wr32(c, this.wrapping_add(PATH_DATA_START_COUNT), 0);
-        let mut cursor = sx((buffer as u32).wrapping_add(4));
-        call_full(c, PATH_DATA_READ_INT, [sx(frame), buffer, 0, 0, 0, 0, 0, 0])?;
-        let ai = call_full(
-            c,
-            PATH_DATA_READ_AI_PATHS,
-            [this_full, cursor, 0, 0, 0, 0, 0, 0],
-        )?;
-        cursor = sx((cursor as u32).wrapping_add(ai as u32));
-        let track = call_full(
-            c,
-            PATH_DATA_READ_TRACK_PATHS,
-            [this_full, cursor, 0, 0, 0, 0, 0, 0],
-        )?;
-        cursor = sx((cursor as u32).wrapping_add(track as u32));
-        let pairs = call_full(
-            c,
-            PATH_DATA_READ_FLOAT_INT_PAIRS,
-            [this_full, cursor, 0, 0, 0, 0, 0, 0],
-        )?;
-        let markers_cursor = sx((cursor as u32).wrapping_add(pairs as u32));
+    let buffer = c.lw(this.wrapping_add(PATH_DATA_FILE_BUFFER));
+    wr32(c, this.wrapping_add(PATH_DATA_AI_COUNT), 0);
+    wr32(c, this.wrapping_add(PATH_DATA_TRACK_COUNT), 0);
+    wr32(c, this.wrapping_add(PATH_DATA_START_COUNT), 0);
+    let mut cursor = sx((buffer as u32).wrapping_add(4));
+    // The header int nobody reads, lent to `PathData_ReadInt`, which fills it.
+    lend(c, 0x10, |c, header| {
         call_full(
             c,
-            PATH_DATA_READ_MARKERS,
-            [this_full, markers_cursor, 0, 0, 0, 0, 0, 0],
-        )?;
-        Ok(())
-    })
+            PATH_DATA_READ_INT,
+            [sx(header), buffer, 0, 0, 0, 0, 0, 0],
+        )
+    })?;
+    let ai = call_full(
+        c,
+        PATH_DATA_READ_AI_PATHS,
+        [this_full, cursor, 0, 0, 0, 0, 0, 0],
+    )?;
+    cursor = sx((cursor as u32).wrapping_add(ai as u32));
+    let track = call_full(
+        c,
+        PATH_DATA_READ_TRACK_PATHS,
+        [this_full, cursor, 0, 0, 0, 0, 0, 0],
+    )?;
+    cursor = sx((cursor as u32).wrapping_add(track as u32));
+    let pairs = call_full(
+        c,
+        PATH_DATA_READ_FLOAT_INT_PAIRS,
+        [this_full, cursor, 0, 0, 0, 0, 0, 0],
+    )?;
+    let markers_cursor = sx((cursor as u32).wrapping_add(pairs as u32));
+    call_full(
+        c,
+        PATH_DATA_READ_MARKERS,
+        [this_full, markers_cursor, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
 }
 
 // --- PathData_Free (0x0026af00). ---------------------------------------------------------------
@@ -929,40 +922,45 @@ pub fn path_data_load_file(c: &mut Cpu, this_full: u64, name_full: u64) -> R<()>
 
 /// `void PathData_ReloadPaths(PathData* self, const char* file)` (0x26ae70): free the old
 /// buffer (or call `PathData_LoadFile` when there was none), clear `+0x48`, load the file again
-/// through the decompression thunk, store it at `+0x48`, read the dead header int into the
-/// scratch frame, then re-read the AI and track path sections with the advanced cursor.
+/// through the decompression thunk, store it at `+0x48`, read the dead header int into a lent
+/// word, then re-read the AI and track path sections with the advanced cursor.
 pub fn path_data_reload_paths(c: &mut Cpu, this_full: u64, file_full: u64) -> R<()> {
     let this = this_full as u32;
-    with_frame(c, 0x40, |c, frame| -> R<()> {
-        let old = c.lw(this.wrapping_add(PATH_DATA_FILE_BUFFER));
-        if old != 0 {
-            call_full(c, MEM_MAN_FREE, [old, file_full, 0, 0, 0, 0, 0, 0])?;
-            wr32(c, this.wrapping_add(PATH_DATA_FILE_BUFFER), 0);
-        } else {
-            call_full(
-                c,
-                PATH_DATA_LOAD_FILE,
-                [this_full, file_full, 0, 0, 0, 0, 0, 0],
-            )?;
-            wr32(c, this.wrapping_add(PATH_DATA_FILE_BUFFER), 0);
-        }
-        let loaded = call_full(c, EA_LOAD_DECOMP, [file_full, 0, 0, 0, 0, 0, 0, 0])?;
-        wr32(c, this.wrapping_add(PATH_DATA_FILE_BUFFER), loaded as u32);
-        let cursor = sx((loaded as u32).wrapping_add(4));
-        call_full(c, PATH_DATA_READ_INT, [sx(frame), loaded, 0, 0, 0, 0, 0, 0])?;
-        let ai = call_full(
-            c,
-            PATH_DATA_READ_AI_PATHS,
-            [this_full, cursor, 0, 0, 0, 0, 0, 0],
-        )?;
-        let next = sx((cursor as u32).wrapping_add(ai as u32));
+    let old = c.lw(this.wrapping_add(PATH_DATA_FILE_BUFFER));
+    if old != 0 {
+        call_full(c, MEM_MAN_FREE, [old, file_full, 0, 0, 0, 0, 0, 0])?;
+        wr32(c, this.wrapping_add(PATH_DATA_FILE_BUFFER), 0);
+    } else {
         call_full(
             c,
-            PATH_DATA_READ_TRACK_PATHS,
-            [this_full, next, 0, 0, 0, 0, 0, 0],
+            PATH_DATA_LOAD_FILE,
+            [this_full, file_full, 0, 0, 0, 0, 0, 0],
         )?;
-        Ok(())
-    })
+        wr32(c, this.wrapping_add(PATH_DATA_FILE_BUFFER), 0);
+    }
+    let loaded = call_full(c, EA_LOAD_DECOMP, [file_full, 0, 0, 0, 0, 0, 0, 0])?;
+    wr32(c, this.wrapping_add(PATH_DATA_FILE_BUFFER), loaded as u32);
+    let cursor = sx((loaded as u32).wrapping_add(4));
+    // The header int nobody reads, lent to `PathData_ReadInt`, which fills it.
+    lend(c, 0x10, |c, header| {
+        call_full(
+            c,
+            PATH_DATA_READ_INT,
+            [sx(header), loaded, 0, 0, 0, 0, 0, 0],
+        )
+    })?;
+    let ai = call_full(
+        c,
+        PATH_DATA_READ_AI_PATHS,
+        [this_full, cursor, 0, 0, 0, 0, 0, 0],
+    )?;
+    let next = sx((cursor as u32).wrapping_add(ai as u32));
+    call_full(
+        c,
+        PATH_DATA_READ_TRACK_PATHS,
+        [this_full, next, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
 }
 
 // --- NetEventFD_dtor (0x00269da0). -------------------------------------------------------------

@@ -6,11 +6,12 @@
 use crate::abi::{self, arg, arg64, farg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32 as Float;
-use crate::ps2main::{sin_cos, with_frame};
+use crate::ps2main::sin_cos;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
+use ssx3_game_base::scratch::lend;
 
 const DET2: u32 = 0x0031_b088;
 const DETERMINANT: u32 = 0x0031_b178;
@@ -20,9 +21,6 @@ const SIN_COS: u32 = 0x0031_be50;
 const SIN_COS_RETURN: u64 = 0x0031_bc30;
 const CROSS_LIMIT_GP: u32 = 0x2ed0;
 const PI_GP: u32 = 0x2ecc;
-const MINOR_FRAME: u32 = 0x60;
-const INVERSE_FRAME: u32 = 0x30;
-const VECTORS_FRAME: u32 = 0x80;
 const HALF: Float = Float(0x3f00_0000);
 const ROW: u32 = 16;
 const POSITION: u32 = 3 * ROW;
@@ -77,7 +75,7 @@ fn a_det3(c: &mut Cpu) {
     let last = Float(c.bus.read32(c.g[SP][0] as u32));
     let values = std::array::from_fn(|i| if i == 8 { last } else { farg(c, i) });
     let ra = c.g[RA][0];
-    if let Ok(value) = with_frame(c, MINOR_FRAME, |c, _| det3(c, values)) {
+    if let Ok(value) = det3(c, values) {
         c.g[RA][0] = ra;
         c.f[0] = value.0;
         abi::ret(c);
@@ -126,7 +124,7 @@ fn inverse(c: &mut Cpu, matrix: u32) -> ResultOf<Float> {
 fn a_inverse(c: &mut Cpu) {
     let matrix = arg(c, 0);
     let ra = c.g[RA][0];
-    if let Ok(reciprocal) = with_frame(c, INVERSE_FRAME, |c, _| inverse(c, matrix)) {
+    if let Ok(reciprocal) = inverse(c, matrix) {
         c.g[RA][0] = ra;
         abi::set_ret(c, reciprocal.0);
         abi::set_fret(c, reciprocal);
@@ -140,8 +138,7 @@ fn a_inverse(c: &mut Cpu) {
 /// before it returns (nothing of it outlives the call). Division by zero uses the EE saturated
 /// reciprocal, and the VU0 state the old body left behind is left the same way.
 pub fn mat4_inverse_value(c: &mut Cpu, rows: [Quad; 4]) -> ResultOf<[Quad; 4]> {
-    with_frame(c, MATRIX_BYTES + INVERSE_FRAME, |c, base| {
-        let matrix = base.wrapping_add(INVERSE_FRAME);
+    lend(c, MATRIX_BYTES, |c, matrix| {
         for (i, row) in rows.into_iter().enumerate() {
             c.bus
                 .write128(matrix.wrapping_add(ROW * i as u32), pack(row));
@@ -348,8 +345,8 @@ fn from_two_vectors(c: &mut Cpu, out: u32, from: Quad, to: Quad, gp: u32) -> Res
 /// `Quat_FromTwoVectors(q, from, to)` with the two directions given by value (a typed caller
 /// passes its rider's `ground_normal` instead of a pointer into the rider): rotates the
 /// quaternion at `out` from `from` to `to` in place and returns what the old body left in `v0`
-/// (the product, or the zero-length axis when nothing changed). The guest frame stays for the
-/// `asin` callee; `ra` is restored as the old epilogue did.
+/// (the product, or the zero-length axis when nothing changed). `ra` is restored as the old
+/// epilogue did.
 pub fn quat_from_two_vectors_at(
     c: &mut Cpu,
     out: u32,
@@ -358,9 +355,7 @@ pub fn quat_from_two_vectors_at(
 ) -> Result<Quad, Unwound> {
     let gp = c.g[GP][0] as u32;
     let ra = c.g[RA][0];
-    let value = with_frame(c, VECTORS_FRAME, |c, _| {
-        from_two_vectors(c, out, from, to, gp)
-    })?;
+    let value = from_two_vectors(c, out, from, to, gp)?;
     c.g[RA][0] = ra;
     Ok(value)
 }
@@ -406,17 +401,23 @@ mod tests {
     const OUT: u32 = MATRIX + 0x100;
     const RETURN: u32 = 0xdead_0320;
 
+    /// `sp` as the journals record it: anywhere in the stack window below the fixture's `sp`, or
+    /// at it, is one token (the old bodies open frames there; the typed ones keep nothing there).
+    fn stack_token(sp: u64) -> u64 {
+        if (difftest::SP - 0x4000..=difftest::SP).contains(&(sp as u32)) {
+            difftest::SP as u64
+        } else {
+            sp
+        }
+    }
+
     fn journal(c: &mut Cpu) {
         let stop = c.bus.read32(STOP);
         if stop != 0 {
             assert_eq!(c.bus.read32(COUNT), stop);
             assert_eq!(c.pc, RETURN);
-            let frame = match c.bus.read32(ENTRY) {
-                0x31b098 => 0x60,
-                0x31bb30 => 0x80,
-                _ => 0x30,
-            };
-            assert_eq!(c.g[SP][0], (difftest::SP - frame) as u64);
+            // The old bodies leave their frame open; the typed ones have none.
+            assert_eq!(stack_token(c.g[SP][0]), difftest::SP as u64);
         } else {
             assert_eq!(c.pc, difftest::RA);
             assert_eq!(c.g[SP][0], difftest::SP as u64);
@@ -454,7 +455,7 @@ mod tests {
         c.bus.write32(COUNT, n);
         let at = CALLS + n * 0x40;
         c.bus.write32(at, target);
-        c.bus.write64(at + 8, c.g[SP][0]);
+        c.bus.write64(at + 8, stack_token(c.g[SP][0]));
         for f in 12..20 {
             c.bus.write32(at + 16 + 4 * (f as u32 - 12), c.f[f]);
         }
