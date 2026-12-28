@@ -536,23 +536,19 @@ fn set_named_visible(c: &mut Cpu, this: u32, name: &str, visible: bool, back: u3
     set_visible(c, obj, visible, back)
 }
 
-/// Text from a string of ours: copied below the stack pointer for the call.
+/// Text from a string of ours: lent to `SetString` as guest memory for the call.
 fn set_ascii(c: &mut Cpu, obj: u32, text: &str, back: u32) -> Flow {
     if obj == 0 {
         return Ok(());
     }
-    let sp = (c.g[SP][0] as u32).wrapping_sub(0x40);
-    c.g[SP][0] = sx(sp);
-    for (i, b) in text.bytes().chain(std::iter::once(0)).enumerate() {
-        c.bus.write8(sp + 0x10 + i as u32, b);
-    }
-    c.g[A0][0] = sx(obj);
-    c.g[A1][0] = sx(sp + 0x10);
-    let r = call_ptr(c, SET_STRING, back);
-    if r.is_ok() {
-        c.g[SP][0] = sx(sp.wrapping_add(0x40));
-    }
-    r
+    ssx3_game_base::scratch::lend(c, text.len() as u32 + 1, |c, at| {
+        for (i, b) in text.bytes().chain(std::iter::once(0)).enumerate() {
+            c.bus.write8(at + i as u32, b);
+        }
+        c.g[A0][0] = sx(obj);
+        c.g[A1][0] = sx(at);
+        call_ptr(c, SET_STRING, back)
+    })
 }
 
 fn set_label(c: &mut Cpu, obj: u32, label: &Label, back: u32) -> Flow {

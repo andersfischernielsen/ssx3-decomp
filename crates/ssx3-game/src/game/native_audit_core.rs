@@ -572,16 +572,14 @@ fn wipeout_in_range(c: &mut Cpu, this: u32, rider: u32) -> R<bool> {
 /// the rider's volume in `f12`.
 fn curve_volume(c: &mut Cpu, rider: u32) -> R<u32> {
     c.f[12] = read_rider(c, rider, |r| r.last_land_speed).to_bits();
-    let sp = c.g[SP][0];
-    let buf = (sp as u32).wrapping_sub(0x30);
-    c.g[SP][0] = sx(buf);
-    for i in 0..10 {
-        let w = rd32(c, CURVE_TEMPLATE + 4 * i);
-        wr32(c, buf + 4 * i, w);
-    }
-    let r = gcall(c, EVAL_CURVE5, [buf]);
-    c.g[SP][0] = sp;
-    r?;
+    // The copy is lent: `EvalCurve5` reads the curve through its address.
+    ssx3_game_base::scratch::lend(c, 0x28, |c, buf| {
+        for i in 0..10 {
+            let w = rd32(c, CURVE_TEMPLATE + 4 * i);
+            wr32(c, buf + 4 * i, w);
+        }
+        gcall(c, EVAL_CURVE5, [buf])
+    })?;
     Ok(FpuF32(c.f[0]).to_i32().clamp(0, 127) as u32)
 }
 

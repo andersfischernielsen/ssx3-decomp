@@ -29,7 +29,6 @@ use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, read_sequence};
 use ssx3_game_base::lighting::{Irradiance, with_irradiance};
@@ -383,10 +382,10 @@ const TRACK_SIZE: u32 = 0x50;
 const MAX_TRACKS: u32 = 0x40;
 /// The scratch buffer `AnimController_EvaluatePose` collects the tracks in.
 const TRACKS_SIZE: u32 = MAX_TRACKS * TRACK_SIZE;
-/// The old body's frame: the tracks at its bottom, its saved registers (0x70 bytes) above them.
-/// The adapter lays the scratch out the same way, so the end of a full buffer (`tracks + 64 *
-/// 0x50`, passed on as the next list's destination) stays below the caller's `sp`.
-const POSE_FRAME: u32 = TRACKS_SIZE + 0x70;
+/// The guest memory the pose evaluation lends: the tracks at its bottom and 0x70 bytes above them
+/// (where the old body saved its registers), so the end of a full buffer (`tracks + 64 * 0x50`,
+/// passed on as the next list's destination) stays inside the lent memory.
+const POSE_LEND: u32 = TRACKS_SIZE + 0x70;
 
 /// `bool AnimController_IsLayerAnimFinished(AnimController* this, int layer)` (0x312ae8): the
 /// finished flag of the first sequence of the layer's list. (No null check: a layer without a
@@ -403,9 +402,16 @@ pub fn anim_controller_is_layer_anim_finished(c: &mut Cpu, this: u32, layer: u32
 
 /// `void AnimController_EvaluatePose(AnimController* this, Pose* out)` (0x312598): collects the
 /// tracks of the six layers' lists (each list gets the room the earlier ones left; the lists
-/// pointer is read again for every layer) into `tracks` (`TRACKS_SIZE` bytes, the caller's
-/// scratch) and blends them into `out` with the controller's model.
-pub fn anim_controller_evaluate_pose(c: &mut Cpu, this: u32, out: u32, tracks: u32) -> R<()> {
+/// pointer is read again for every layer) into a lent track buffer (`TRACKS_SIZE` bytes: the
+/// register-level callees fill and read it) and blends them into `out` with the controller's
+/// model.
+pub fn anim_controller_evaluate_pose(c: &mut Cpu, this: u32, out: u32) -> R<()> {
+    ssx3_game_base::scratch::lend(c, POSE_LEND, |c, tracks| {
+        evaluate_pose_into(c, this, out, tracks)
+    })
+}
+
+fn evaluate_pose_into(c: &mut Cpu, this: u32, out: u32, tracks: u32) -> R<()> {
     let mut n = 0u32;
     for layer in 0..LAYER_COUNT {
         let lists = read_anim(c, this, |a| a.sequencer);
@@ -542,17 +548,9 @@ fn a_anim_controller_is_layer_anim_finished(c: &mut Cpu) {
     done(c, ra, r);
 }
 
-/// The legacy buffer ABI lives here: the 64-track scratch buffer is the bottom of a `POSE_FRAME`
-/// frame below the caller's `sp` (where the old body kept it), and `sp` is lowered to it for the
-/// register-level callees' own frames. It lives for the whole call, the blend included, and `sp`
-/// is given back even if a callee unwinds.
 fn a_anim_controller_evaluate_pose(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let sp = c.g[SP][0];
-    let tracks = (sp as u32).wrapping_sub(POSE_FRAME);
-    c.g[SP][0] = sx(tracks);
-    let r = anim_controller_evaluate_pose(c, arg(c, 0), arg(c, 1), tracks);
-    c.g[SP][0] = sp;
+    let r = anim_controller_evaluate_pose(c, arg(c, 0), arg(c, 1));
     done(c, ra, r.map(|()| 0));
 }
 
@@ -583,6 +581,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;
     /// The controller's sequencer block pointer, and a sequence's end-event word.

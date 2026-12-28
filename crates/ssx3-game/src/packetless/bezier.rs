@@ -38,16 +38,14 @@ fn f(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(r32(c, a))
 }
 
-/// `Math_SinCos(angle, &a, &b)` (as the compiled code calls it: the
-/// results through the guest stack).
+/// `Math_SinCos(angle, &a, &b)`: the two results are lent to it and read
+/// back right after.
 fn sin_cos(c: &mut Cpu, angle: FpuF32, ret: u32) -> (FpuF32, FpuF32) {
-    let sp = c.g[SP][0] as u32;
-    let out = sp - 0x40;
-    c.g[SP][0] = (sp - 0x80) as i32 as i64 as u64;
     c.f[12] = angle.0;
-    guest_call(c, SIN_COS, &[out, out + 4], ret);
-    c.g[SP][0] = sp as i32 as i64 as u64;
-    (f(c, out), f(c, out + 4))
+    ssx3_game_base::scratch::lend(c, 8, |c, out| {
+        guest_call(c, SIN_COS, &[out, out + 4], ret);
+        (f(c, out), f(c, out + 4))
+    })
 }
 
 /// `(x - (float)(int)x)`: the fraction the angles take.
