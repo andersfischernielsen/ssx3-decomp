@@ -2,11 +2,10 @@
 //! list `list-n32-camera-scriptcontroller-1`): the script camera controller and the manual and
 //! target script camera algorithms (constructors, resets, update and view).
 //!
-//! The controller, its algorithm list and the script camera algorithms stay in guest RAM where
-//! register-level camera code still reads them, through named offsets. Calls into code that is
-//! still register-level stay `gcall`s by address, so the call logs match the old bodies'; the
-//! float arguments of those calls (`f12`, `f13`) are set where the old body set them and left
-//! alone where it did not (the boundary oracle compares `f12` and `f13` at every call).
+//! The controller's pair of script camera pointers is typed (`ScriptCameras`). The controller
+//! itself, its algorithm list and the script camera algorithms stay in guest RAM. The boundary
+//! oracle compares the float arguments (`f12`, `f13`) at every call, including calls that leave
+//! them unchanged.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order, the VU0 macro code
 //! (vector add / subtract / scale by a register, the matrix-vector product) through [`VuF32`]
@@ -323,6 +322,20 @@ fn atan2_ps2(
 
 // --- ScriptCamController. ----------------------------------------------------------------------
 
+const SCRIPT_CAMERAS: usize = 2;
+
+ssx3_ee_rt::guest_struct! {
+    /// The controller's `ScriptObjCamArray`, kept until both cameras are deleted.
+    struct ScriptCameras: 8 {
+        0 => slots: [u32; SCRIPT_CAMERAS],
+    }
+}
+
+fn script_camera(c: &mut Cpu, controller: u32, index: usize) -> u32 {
+    let array = rd32(c, controller + CTRL_SCRIPT_OBJECTS);
+    c.read_object::<ScriptCameras, _>(array, |pair| pair.slots[index])
+}
+
 /// `ScriptCamController* ScriptCamController_ctor(this, info, script)` (0x168fe8): construct the
 /// camera controller and allocate its two script object slots (`+0x1c`), each a script camera
 /// bound to the script handle.
@@ -330,18 +343,25 @@ pub fn script_cam_controller_ctor(c: &mut Cpu, this: u32, info: u32, script: u32
     gcall(c, CAMERA_CONTROLLER_CTOR, [this, script])?;
     wr32(c, this + CTRL_VTABLE, SCRIPT_CONTROLLER_VTABLE);
     wr32(c, this, 3);
-    let array = gcall(c, OPERATOR_NEW, [8, ARRAY_ALLOC_TAG, 0, 0])?;
+    let array = gcall(
+        c,
+        OPERATOR_NEW,
+        [ScriptCameras::SIZE, ARRAY_ALLOC_TAG, 0, 0],
+    )?;
     wr32(c, this + CTRL_SCRIPT_OBJECTS, array);
-    let mut array_base = rd32(c, this + CTRL_SCRIPT_OBJECTS);
-    for i in 0..2u32 {
-        let slot = array_base.wrapping_add(4 * i);
+    // On allocation failure the original still accesses the two words at zero.
+    // Use a temporary view there, never a live object.
+    if array != 0 {
+        c.object::<ScriptCameras>(array);
+    }
+    for i in 0..SCRIPT_CAMERAS {
+        // The original takes the slot's address before these calls.
+        let base = rd32(c, this + CTRL_SCRIPT_OBJECTS);
         let buf = gcall(c, MEM_ALLOC_NAMED, [0x80, SCRIPT_OBJECT_ALLOC_TAG, 0, 0])?;
         let obj = gcall(c, SCRIPT_OBJ_CTOR, [buf, info])?;
-        wr32(c, slot, obj);
-        let now = rd32(c, this + CTRL_SCRIPT_OBJECTS);
-        let elem = rd32(c, now.wrapping_add(4 * i));
+        c.with_view::<ScriptCameras, _>(base, |pair| pair.slots[i] = obj);
+        let elem = script_camera(c, this, i);
         gcall(c, SCRIPT_OBJ_REGISTER, [elem])?;
-        array_base = rd32(c, this + CTRL_SCRIPT_OBJECTS);
     }
     wr32(c, this + CTRL_ACTIVE, 0);
     Ok(this)
@@ -352,19 +372,17 @@ pub fn script_cam_controller_ctor(c: &mut Cpu, this: u32, info: u32, script: u32
 /// base destructor.
 pub fn script_cam_controller_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + CTRL_VTABLE, SCRIPT_CONTROLLER_VTABLE);
-    let mut array_base = rd32(c, this + CTRL_SCRIPT_OBJECTS);
-    for i in 0..2u32 {
-        let elem0 = rd32(c, array_base.wrapping_add(4 * i));
-        gcall(c, SCRIPT_OBJ_UNREGISTER, [elem0])?;
-        let now = rd32(c, this + CTRL_SCRIPT_OBJECTS);
-        let elem = rd32(c, now.wrapping_add(4 * i));
+    for i in 0..SCRIPT_CAMERAS {
+        let camera = script_camera(c, this, i);
+        gcall(c, SCRIPT_OBJ_UNREGISTER, [camera])?;
+        // Unregister calls into the script engine. Read the slot again for deletion.
+        let elem = script_camera(c, this, i);
         if elem != 0 {
             let vt = rd32(c, elem.wrapping_add(0xc));
             let delta = c.lh(vt.wrapping_add(0x8)) as u32;
             let func = rd32(c, vt.wrapping_add(0xc));
             gcall(c, func, [elem.wrapping_add(delta), 3])?;
         }
-        array_base = rd32(c, this + CTRL_SCRIPT_OBJECTS);
     }
     let array = rd32(c, this + CTRL_SCRIPT_OBJECTS);
     if array != 0 {
@@ -803,7 +821,7 @@ mod tests {
     const FIX: u32 = DATA + 0x174_0000;
     const CNT_A: u32 = FIX + 0x10;
     const CNT_B: u32 = FIX + 0x14;
-    const CNT_C: u32 = FIX + 0x18;
+    const FAIL_ARRAY_ALLOC: u32 = FIX + 0x18;
     const TABLE: u32 = FIX + 0x20;
     const OBJ: u32 = FIX + 0x1000;
     const VT: u32 = FIX + 0x2000;
@@ -929,7 +947,7 @@ mod tests {
             fn arm(c: &mut Cpu) {
                 $(hook(std::ptr::addr_of_mut!(ssx3_ee::$shard::$slot), $name, prev_cell($name));)*
                 c.bus.write32(GATE, MAGIC);
-                for at in [CNT_A, CNT_B, CNT_C] {
+                for at in [CNT_A, CNT_B, FAIL_ARRAY_ALLOC] {
                     c.bus.write32(at, 0);
                 }
             }
@@ -948,7 +966,8 @@ mod tests {
         fake_list_insert s01 OVERRIDE_0015C988 f_0015c988__generated |c| answer(c, 0);
         fake_wobble_init s01 OVERRIDE_0015FFF0 f_0015fff0__generated |c| answer(c, 0);
         fake_operator_new s10 OVERRIDE_00317E30 f_00317e30__generated |c| {
-            answer(c, NEWMEM)
+            let failed = c.bus.read32(FAIL_ARRAY_ALLOC) != 0;
+            answer(c, if failed { 0 } else { NEWMEM })
         };
         fake_mem_alloc s10 OVERRIDE_00317D70 f_00317d70__generated |c| {
             let n = next(c, CNT_A);
@@ -960,7 +979,12 @@ mod tests {
             answer(c, NEWMEM + 0x1000 + 0x100 * (n & 3))
         };
         fake_script_obj_register s07 OVERRIDE_00283298 f_00283298__generated |c| answer(c, 0);
-        fake_script_obj_unregister s07 OVERRIDE_002832D8 f_002832d8__generated |c| answer(c, 0);
+        fake_script_obj_unregister s07 OVERRIDE_002832D8 f_002832d8__generated |c| {
+            if c.g[A0][0] as u32 == CAM {
+                crate::difftest::store32(c, AUX, 0);
+            }
+            answer(c, 0)
+        };
         fake_script_cam_key s07 OVERRIDE_0027C098 f_0027c098__generated |c| answer(c, KEY);
         fake_script_cam_track s07 OVERRIDE_0027C0F0 f_0027c0f0__generated |c| answer(c, 0);
         fake_default_fov s02 OVERRIDE_00167E30 f_00167e30__generated |c| {
@@ -1005,6 +1029,56 @@ mod tests {
 
     // --- ScriptCamController. ----------------------------------------------------------------
 
+    #[test]
+    fn script_camera_slots_live_until_free() {
+        ScriptCameras::check_layout();
+        let mut c = crate::difftest::fresh();
+        arm(&mut c);
+        c.note_block(NEWMEM, 8);
+        let objects = [NEWMEM + 0x1000, NEWMEM + 0x1100];
+        assert!(script_cam_controller_ctor(&mut c, OBJ, AUX, SCRIPT).is_ok());
+        assert_eq!(
+            c.live_object::<ScriptCameras>(NEWMEM).unwrap().slots,
+            objects
+        );
+        assert_eq!(c.bus.ram_u32(NEWMEM), 0);
+        assert_eq!(c.bus.ram_u32(NEWMEM + 4), 0);
+        c.free_block(NEWMEM);
+        assert!(c.live_object::<ScriptCameras>(NEWMEM).is_none());
+        assert_eq!(c.bus.read32(NEWMEM), objects[0]);
+        assert_eq!(c.bus.read32(NEWMEM + 4), objects[1]);
+        c.note_block(NEWMEM, 8);
+        put32(&mut c, NEWMEM, AUX);
+        assert_eq!(script_camera(&mut c, OBJ, 0), AUX);
+        assert!(c.live_object::<ScriptCameras>(NEWMEM).is_none());
+    }
+
+    #[test]
+    fn failed_script_camera_allocation_does_not_adopt_zero() {
+        let mut c = crate::difftest::fresh();
+        arm(&mut c);
+        put32(&mut c, FAIL_ARRAY_ALLOC, 1);
+        assert!(script_cam_controller_ctor(&mut c, OBJ, AUX, SCRIPT).is_ok());
+        assert!(c.live_object::<ScriptCameras>(0).is_none());
+        assert_eq!(c.bus.read32(0), NEWMEM + 0x1000);
+        assert_eq!(c.bus.read32(4), NEWMEM + 0x1100);
+    }
+
+    #[test]
+    fn unregister_can_clear_the_camera_before_delete() {
+        let mut c = crate::difftest::fresh();
+        arm(&mut c);
+        put32(&mut c, OBJ + CTRL_SCRIPT_OBJECTS, AUX);
+        put32(&mut c, AUX, CAM);
+        crate::difftest::adopt_stale::<ScriptCameras>(&mut c, AUX);
+        // A virtual delete of the removed camera would call the counting allocation fake.
+        put32(&mut c, CAM + 0xc, VT);
+        put32(&mut c, VT + 0xc, MEM_ALLOC_NAMED);
+        assert!(script_cam_controller_dtor(&mut c, OBJ, 0).is_ok());
+        assert_eq!(script_camera(&mut c, OBJ, 0), 0);
+        assert_eq!(c.bus.read32(CNT_A), 0);
+    }
+
     /// Two allocated script object slots, an info pointer and a script handle (the controller
     /// constructor loops over both slots).
     #[test]
@@ -1022,8 +1096,12 @@ mod tests {
     /// object slots, a synthetic method table with a varied `this` adjustment and flags.
     #[test]
     fn script_cam_controller_dtor_boundary() {
+        fn old(c: &mut Cpu) {
+            c.release_object(AUX);
+            ssx3_ee::s02::f_001690d0__generated(c);
+        }
         run(
-            ssx3_ee::s02::f_001690d0__generated,
+            old,
             a_script_cam_controller_dtor,
             0x0016_90d0,
             SEEDS,
@@ -1047,6 +1125,7 @@ mod tests {
                         };
                         put32(c, array + 4 * i, elem);
                     }
+                    crate::difftest::adopt_stale::<ScriptCameras>(c, array);
                 }
                 let flags = pick(r, &[0, 1, 2, 3, 0x1_0001, 0xffff_ffff]);
                 args(c, &[OBJ, flags]);
