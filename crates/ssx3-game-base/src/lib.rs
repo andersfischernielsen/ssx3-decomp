@@ -52,6 +52,7 @@ pub mod pathfinder;
 pub mod ps2f;
 pub mod qsort;
 pub mod race;
+pub mod replay;
 pub mod section_cache;
 pub mod splash;
 pub mod tick;
