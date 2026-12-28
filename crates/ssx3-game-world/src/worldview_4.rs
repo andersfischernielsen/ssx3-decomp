@@ -14,8 +14,8 @@
 //! words, so no PS2 float arithmetic is involved.
 //!
 //! Not reproduced on purpose: cycle charges, event back-edge delivery in loops, guest stack
-//! frames and saved registers (except the one-word `ok` scratch `AreBoxHullsResident` lends to
-//! `StreamerCheckNodeBox`), stale argument registers a callee does not read, and the jump
+//! frames and saved registers (the one-word `ok` cell `AreBoxHullsResident` lends to
+//! `StreamerCheckNodeBox` is lent guest memory, `scratch::lend`), stale argument registers a callee does not read, and the jump
 //! table reads of the section load/unload requests (the native bodies `match` the states).
 //! Kernel services: none.
 
@@ -27,6 +27,7 @@ use crate::worldview::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::{FILE_SECTION_SIZE, Streamer};
 use ssx3_game_base::world_tables::ChunkResolve;
 
@@ -206,18 +207,8 @@ fn patch_instance_flagged(
     p
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return and
-/// left lowered when `f` unwinds.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
+/// The `ok` word `cWorldCache_StreamerAreBoxHullsResident` lends to the node-box test.
+const OK_WORD: u32 = 0x10;
 
 // --- 1. cPS2ChunkResolve_PatchDmaChain (0x3ac048). ---------------------------------------------
 
@@ -683,12 +674,10 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
     let (mut file, mut sections) = c.read_object::<Streamer, _>(this, |s| (s.file, s.sections));
     let count = c.lw(file.wrapping_add(INFO_SECTION_COUNT));
     if count == 0 {
-        return with_frame(c, 0x80, |c, frame| {
-            c.sw(frame, 1);
-            Ok(c.lw(frame) as u32)
-        });
+        return Ok(1);
     }
-    with_frame(c, 0x80, |c, frame| {
+    // The node test clears the `ok` word through its pointer: lent guest memory.
+    lend(c, OK_WORD, |c, frame| -> R<u32> {
         c.sw(frame, 1);
         let mut index: u64 = 0;
         let mut off: u32 = 0;

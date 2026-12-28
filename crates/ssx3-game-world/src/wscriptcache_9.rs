@@ -41,6 +41,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch;
 use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 use ssx3_game_sys::sndstrm::{
     RequestStatus, StreamStatus, get_request_status_value, get_status_value,
@@ -167,19 +168,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch frame of `bytes` bytes below `sp` (the held functions' old frames);
-/// `sp` is restored on success and left lowered on an unwind.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// The big-endian four-byte tag at `at`, sign-extended as the old byte assembly leaves it.
@@ -629,7 +617,7 @@ pub(crate) fn av_player_start_with(
             target,
             [ALLOC_TAG_AUDIO as u64, 0x1c, 0, 0, flags, 0, 0, 0],
         )?;
-        let decoder = with_frame(c, KEY_BYTES, |c, buffer| {
+        let decoder = scratch::lend(c, KEY_BYTES, |c, buffer| {
             for (i, word) in key.into_iter().enumerate() {
                 wr32(c, buffer.wrapping_add(4 * i as u32), word);
             }

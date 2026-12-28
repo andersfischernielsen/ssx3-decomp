@@ -12,15 +12,14 @@
 //! layouts, reached through the named offsets below. Calls into code that is still register-level
 //! stay `call_full` calls by address with whole 64-bit argument lanes (same-unit calls included),
 //! so the call logs match the generated bodies'. `AV_Player_AV_PLAYER1` passes its ninth
-//! (`noAudio`) argument on the caller's stack at `sp+0` in a scratch frame of the old body's size
-//! (`0x30`), so the legacy `RCMP_AV_PLAYER_Init` reads it at the same address.
+//! (`noAudio`) argument on the stack at the callee's `sp+0`, in lent guest memory
+//! (`scratch::lend`), where the legacy `RCMP_AV_PLAYER_Init` reads it.
 //!
 //! `RCMP_AV_AUDIO_AV_AUDIO` (0x003aed40) fills its play-options descriptor with the owned
-//! `ssx3_game_sys::snd_handles::init_play_params` core in a buffer that it lends to the one
-//! `SNDSTRM_OpenEx` call (the old `0x70`-byte frame's descriptor area is `0x20` bytes).
+//! `ssx3_game_sys::snd_handles::init_play_params` core in lent guest memory (`scratch::lend`, the
+//! `0x20`-byte descriptor area of the old frame) for the one `SNDSTRM_OpenEx` call.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (except the
-//! `0x30`-byte frame carrying the ninth constructor argument), stale argument registers for
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale argument registers for
 //! callees that ignore them, and event delivery inside the loops (native code charges no
 //! cycles, so the 60 Hz boundary fixtures never make an event due). `AV_StrICmp` and
 //! `AV_SkipWhitespace` read the ctype table as the old bodies do; `AV_FindSubtitleByFrame`
@@ -35,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::current_world;
 use ssx3_game_base::wscript_state::{
     CACHE_ARRAY_HEADER, CACHE_ENTRY_SIZE, adopt_cache_entry, read_cache_entry, with_cache_entry,
@@ -146,6 +146,8 @@ const AV_PLAYER_CURR_FRAME: u32 = 0x74;
 const AV_AUDIO_BUFFER: u32 = 0x04;
 const AV_AUDIO_STREAM: u32 = 0x0c;
 const AV_AUDIO_REQUEST: u32 = 0x10;
+/// The play-options descriptor `RCMP_AV_AUDIO_AV_AUDIO` lends to `SNDSTRM_OpenEx`.
+const PLAY_OPTIONS: u32 = 0x20;
 
 /// `RCMP_AV_SUBTITLE_ARRAY` fields and the `RCMP_AV_SUBTITLE` record.
 const SUBTITLE_ARRAY_BASE: u32 = 0x00;
@@ -193,16 +195,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch stack frame of `size` bytes below `sp` and restore `sp` afterwards.
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// An unaligned little-endian 64-bit load (`ldl(rt, addr+7); ldr(rt, addr)`).
@@ -602,7 +594,8 @@ pub fn av_player_ctor_2(
 ) -> R<u64> {
     let this = self_full as u32;
     c.sw(this.wrapping_add(AV_PLAYER_STREAMER), 0);
-    with_frame(c, 0x30, |c, buf| {
+    // The ninth argument goes on the stack, at the callee's `sp + 0`.
+    lend(c, 0x10, |c, buf| -> R<()> {
         c.sw(buf, no_audio);
         let _ = call_full(
             c,
@@ -764,7 +757,8 @@ pub fn av_audio_init(
     let flags = c.lw(RCMP_ALLOC_FLAGS);
     let buffer = call_full(c, alloc, [STR_AUDIO_BUFFER, size, 0, 0, flags, 0, 0, 0])?;
     c.sw(me.wrapping_add(AV_AUDIO_BUFFER), buffer);
-    let stream = with_frame(c, 0x20, |c, options| {
+    // `SNDSTRM_OpenEx` reads the play options through the pointer: lent guest memory.
+    let stream = lend(c, PLAY_OPTIONS, |c, options| {
         init_play_params(c, options);
         call_full(
             c,

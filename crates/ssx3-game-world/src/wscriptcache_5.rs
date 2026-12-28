@@ -13,7 +13,7 @@
 //!
 //! Calls into code that is still register-level stay `call_full` calls by address with whole
 //! 64-bit argument lanes (same-unit calls included), so the call logs match the generated
-//! bodies'. `SHP_NormalizeBpp` lends its one-byte format header on a `0x20`-byte scratch frame
+//! bodies'. `SHP_NormalizeBpp` lends its one-byte format header (`scratch::lend`, 0x10 bytes)
 //! to `SHP_GetBpp`. `SHP_CalcImageSize` is dispatcher-shaped: it accepts its entry and its two
 //! event-resume heads (`0x003b2600` next level, `0x003b2604` level test), keeps its loop state
 //! in a Rust value saved in `Cpu` state across an event unwind, and reproduces the old signed
@@ -31,6 +31,7 @@ use crate::events::{back_edge_unwinds, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -162,16 +163,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch stack frame of `size` bytes below `sp` and restore `sp` afterwards.
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Write one 32-bit table word at `addr`.
 fn write_word(c: &mut Cpu, addr: u32, value: u32) {
     c.sw(addr, value as u64);
@@ -233,11 +224,12 @@ pub fn world_global_ctors(c: &mut Cpu) -> R<u64> {
 
 /// `int SHP_NormalizeBpp(int bpp)` (0x3b2528): map a requested pixel depth to the depth its SHP
 /// format stores (0 means 32; 15/16 map to 15, which `SHP_CalcImageSize` treats as 16, unknown
-/// depths to 0) by writing the format byte onto a stack header and asking `SHP_GetBpp`.
+/// depths to 0) by writing the format byte into a lent header and asking `SHP_GetBpp`.
 pub fn shp_normalize_bpp(c: &mut Cpu, bpp_full: u64) -> R<u64> {
     let bpp = if bpp_full == 0 { 0x20 } else { bpp_full };
     let format = call_full(c, SHP_FORMAT_FROM_BPP, [bpp, 0, 0, 0, 0, 0, 0, 0])?;
-    with_frame(c, 0x20, |c, header| {
+    // `SHP_GetBpp` reads the format byte through the header pointer: lent guest memory.
+    lend(c, 0x10, |c, header| {
         c.sb(header, format);
         call_full(c, SHP_GET_BPP, [sx(header), 0, 0, 0, 0, 0, 0, 0])
     })

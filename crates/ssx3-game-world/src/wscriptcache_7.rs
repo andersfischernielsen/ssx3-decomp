@@ -12,9 +12,8 @@
 //! the local [`refpack_sizes`] (the same loop as `RefPack_GetSizes` 0x003b_4d00, answering the
 //! unpacked size and the packed size as values) instead of lending an out-word to that function.
 //!
-//! `SHP_Unpack` lends a typed-filled 16-byte header (inside a `0x20`-byte scratch frame, the size
-//! of the old body's local area up to its saved `ra`) to `SHP_GetBlockSize`; that callee only
-//! reads it (accepted Rule 4 bridge). `SHP_CalcPixelDataSize` lends a one-byte header on the
+//! `SHP_Unpack` lends a typed-filled 16-byte header (`scratch::lend`) to `SHP_GetBlockSize`;
+//! that callee only reads it (accepted Rule 4 bridge). `SHP_CalcPixelDataSize` lends a one-byte header on the
 //! stack to `SHP_GetBpp` the same way. Not reproduced on purpose: cycle charges, guest stack
 //! frames and saved registers, and event back-edge delivery timing in loops (native code charges
 //! no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
@@ -25,6 +24,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
 
@@ -101,16 +101,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch stack frame of `size` bytes below `sp` and restore `sp` afterwards.
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Copy a 16-byte SHAPE header to `dst` (the old body's unaligned `ldl/ldr` + `sdl/sdr` pair
 /// moves exactly these bytes).
 fn copy_header16(c: &mut Cpu, src: u32, dst: u32) {
@@ -143,7 +133,7 @@ pub fn shp_unpack(c: &mut Cpu, shape_full: u64) -> R<u64> {
     }
     let format = c.lbu(old) as u32;
     let compressed = (format & SHP_FORMAT_COMPRESSED) != 0;
-    with_frame(c, 0x20, |c, hdr| -> R<u64> {
+    scratch::lend(c, SHP_HEADER_SIZE, |c, hdr| -> R<u64> {
         let new_shape_full: u64;
         let mut new_size: u32 = 0;
         let mut tail = tail_size;
@@ -382,7 +372,7 @@ pub fn shp_calc_pixel_data_size(
     let format_low = format_full as u32;
     let width_low_initial = width_full as u32;
     let height_low = height_full as u32;
-    with_frame(c, 0x10, |c, hdr| -> R<u32> {
+    scratch::lend(c, 0x10, |c, hdr| -> R<u32> {
         c.sb(hdr, format_low as u64);
         let bpp_full = call_full(c, SHP_GET_BPP, [sx(hdr), 0, 0, 0, 0, 0, 0, 0])?;
         let bits = if bpp_full != 0xf { bpp_full } else { 0x10 };

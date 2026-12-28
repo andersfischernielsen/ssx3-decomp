@@ -9,20 +9,17 @@
 //! still register-level stay `call_full` calls by address with whole 64-bit argument lanes (the
 //! generated subtitles callees included), so the call logs match the generated bodies'.
 //!
-//! Accepted Rule 4 bridges (one typed-owned scratch word lent to one call and read back
-//! immediately):
-//! - `AV_ParseIntField` (0x003a_f560): its old `0x70`-byte frame holds `end` at `frame+0`,
-//!   passed as `strtol`'s `endptr` and read back immediately to shrink `*plen`.
-//! - `AV_FindToken` (0x003a_f670): its old `0x80`-byte frame holds `text` at `frame+0`, passed
-//!   as `AV_SkipWhitespace`'s in/out pointer and read back immediately to match against the word
-//!   table.
+//! Lent guest memory (`scratch::lend`, one word lent to one call and read back immediately):
+//! - `AV_ParseIntField` (0x003a_f560): `end`, passed as `strtol`'s `endptr` and read back to
+//!   shrink `*plen`.
+//! - `AV_FindToken` (0x003a_f670): `text`, passed as `AV_SkipWhitespace`'s in/out pointer and
+//!   read back to match against the word table.
 //!
 //! `AV_ParseJustify` and `AV_FindToken` are dispatcher-shaped: they accept their entry and their
 //! event-resume loop heads, keep their loop state in a Rust value saved in `Cpu` state across
 //! an event unwind, and forward unknown entries to `jump_out`.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the two typed-owned scratch words above), stale argument registers for callees that ignore
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale argument registers for callees that ignore
 //! them, and event back-edge delivery timing in the 60 Hz boundary fixtures (native code charges
 //! no cycles, so no event is due there). Kernel services: none. Held out of `TYPED`: none.
 
@@ -32,6 +29,7 @@ use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -84,7 +82,10 @@ const FIND_TOKEN_WORD_HEAD: u32 = 0x003a_f718;
 const FIND_TOKEN_BYTE_HEAD: u32 = 0x003a_f750;
 const FIND_TOKEN_MATCH_HEAD: u32 = 0x003a_f6bc;
 const FIND_TOKEN_END: u32 = 0x003a_f7ec;
-const FIND_TOKEN_FRAME: u32 = 0x80;
+/// The word `AV_FindToken` lends `AV_SkipWhitespace` (the text pointer, in and out) and the word
+/// `AV_ParseIntField` lends `strtol` (`endptr`).
+const TEXT_CELL: u32 = 0x10;
+const END_CELL: u32 = 0x10;
 const NO_TOKEN_INDEX: u64 = 0xffff_ffff_ffff_ffff;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -97,19 +98,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a guest stack frame of `bytes` below `sp`; restored only on normal return, as
-/// the generated prologue/epilogue does.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- AV_CreateSubtitles (0x003af0c8). ----------------------------------------------------------
@@ -326,72 +314,71 @@ pub fn av_parse_justify(c: &mut Cpu) -> R<Option<(u64, u64)>> {
 // --- AV_ParseIntField (0x003af560). ------------------------------------------------------------
 
 /// `int AV_ParseIntField(char** pp, int* plen, int* out)` (0x003af560): scan `*pp` for the first
-/// tab/LF within `*plen` bytes, NUL it, call `strtol(base 10)` with the old frame's `endptr`
-/// scratch word, shrink `*plen` by the bytes consumed, restore the delimiter unless its index
+/// tab/LF within `*plen` bytes, NUL it, call `strtol(base 10)` with a lent `endptr`
+/// word, shrink `*plen` by the bytes consumed, restore the delimiter unless its index
 /// equals the shortened length (the old quirk), and store the low word of the value unless the
 /// parse consumed nothing. Returns 1 when digits parsed, 0 otherwise.
 pub fn av_parse_int_field(c: &mut Cpu, pp_full: u64, plen_full: u64, out_full: u64) -> R<u32> {
     let pp = pp_full as u32;
     let plen = plen_full as u32;
     let out = out_full as u32;
-    with_stack(c, 0x70, |c, frame| -> R<u32> {
-        let mut i: u64 = 0;
-        let mut ch: u64 = 9;
-        if c.lw(plen) != 0 {
-            let text = c.lw(pp);
-            let first = c.lbu(text as u32);
-            let diff = sx((first as u32).wrapping_sub(9));
-            if diff < 2 {
-                ch = first;
-                c.sb(text as u32, 0);
-            } else {
-                let mut limit = c.lw(plen);
-                loop {
-                    i = sx((i as u32).wrapping_add(1));
-                    let more = i < limit;
-                    let addr = sx((text as u32).wrapping_add(i as u32));
-                    if !more {
-                        break;
-                    }
-                    let byte = c.lbu(addr as u32);
-                    let diff = sx((byte as u32).wrapping_sub(9));
-                    if diff < 2 {
-                        c.sb(addr as u32, 0);
-                        ch = byte;
-                        break;
-                    }
-                    limit = c.lw(plen);
-                    if event_due(c) {
-                        deliver_event_here(c, PARSE_INT_SCAN_HEAD);
-                    }
+    let mut i: u64 = 0;
+    let mut ch: u64 = 9;
+    if c.lw(plen) != 0 {
+        let text = c.lw(pp);
+        let first = c.lbu(text as u32);
+        let diff = sx((first as u32).wrapping_sub(9));
+        if diff < 2 {
+            ch = first;
+            c.sb(text as u32, 0);
+        } else {
+            let mut limit = c.lw(plen);
+            loop {
+                i = sx((i as u32).wrapping_add(1));
+                let more = i < limit;
+                let addr = sx((text as u32).wrapping_add(i as u32));
+                if !more {
+                    break;
+                }
+                let byte = c.lbu(addr as u32);
+                let diff = sx((byte as u32).wrapping_sub(9));
+                if diff < 2 {
+                    c.sb(addr as u32, 0);
+                    ch = byte;
+                    break;
+                }
+                limit = c.lw(plen);
+                if event_due(c) {
+                    deliver_event_here(c, PARSE_INT_SCAN_HEAD);
                 }
             }
         }
-        let pp_text = c.lw(pp);
-        let end_ptr = sx(frame);
-        let value_full = call_full(c, STRTOL, [pp_text, end_ptr, 10, 0, 0, 0, 0, 0])?;
-        let end_word = c.lw(frame);
-        let pp_now = c.lw(pp);
-        let len_now = c.lw(plen);
-        let consumed = sx((end_word as u32).wrapping_sub(pp_now as u32));
-        let new_len = sx((len_now as u32).wrapping_sub(consumed as u32));
-        let skip_restore = i == new_len;
-        c.sw(plen, new_len);
-        if !skip_restore {
-            let pp_reload = c.lw(pp);
-            let at = sx((pp_reload as u32).wrapping_add(i as u32));
-            c.sb(at as u32, ch);
-        }
-        let pp_final = c.lw(pp);
-        let end_final = c.lw(frame);
-        if end_final == pp_final {
-            Ok(0)
-        } else {
-            let value = sx(value_full as u32);
-            c.sw(out, value);
-            Ok(1)
-        }
-    })
+    }
+    let pp_text = c.lw(pp);
+    // `strtol` stores the end of the digits through `endptr`: a lent word, read back at once.
+    let (value_full, end_word) = lend(c, END_CELL, |c, end_ptr| -> R<(u64, u64)> {
+        let value = call_full(c, STRTOL, [pp_text, sx(end_ptr), 10, 0, 0, 0, 0, 0])?;
+        Ok((value, c.lw(end_ptr)))
+    })?;
+    let pp_now = c.lw(pp);
+    let len_now = c.lw(plen);
+    let consumed = sx((end_word as u32).wrapping_sub(pp_now as u32));
+    let new_len = sx((len_now as u32).wrapping_sub(consumed as u32));
+    let skip_restore = i == new_len;
+    c.sw(plen, new_len);
+    if !skip_restore {
+        let pp_reload = c.lw(pp);
+        let at = sx((pp_reload as u32).wrapping_add(i as u32));
+        c.sb(at as u32, ch);
+    }
+    let pp_final = c.lw(pp);
+    if end_word == pp_final {
+        Ok(0)
+    } else {
+        let value = sx(value_full as u32);
+        c.sw(out, value);
+        Ok(1)
+    }
 }
 
 // --- AV_FindToken (0x003af670). ----------------------------------------------------------------
@@ -411,7 +398,6 @@ enum FindTokenStage {
 struct FindTokenState {
     stage: FindTokenStage,
     ra: u64,
-    caller_sp: u64,
     ps: u64,
     plen: u64,
     words: u64,
@@ -435,7 +421,6 @@ pub fn av_find_token(c: &mut Cpu) -> R<Option<(u64, u64)>> {
     let mut st: FindTokenState;
     match head {
         FIND_TOKEN_ENTRY => {
-            let caller_sp = c.g[SP][0];
             let ra = c.g[RA][0];
             let ps = arg64(c, 0);
             let plen = arg64(c, 1);
@@ -443,13 +428,9 @@ pub fn av_find_token(c: &mut Cpu) -> R<Option<(u64, u64)>> {
             let lens = arg64(c, 3);
             let nwords = arg64(c, 4);
             let out = arg64(c, 5);
-            let base = sx((caller_sp as u32).wrapping_sub(FIND_TOKEN_FRAME));
-            c.g[SP][0] = base;
-            let base32 = base as u32;
             st = FindTokenState {
                 stage: FindTokenStage::Outer,
                 ra,
-                caller_sp,
                 ps,
                 plen,
                 words,
@@ -464,26 +445,28 @@ pub fn av_find_token(c: &mut Cpu) -> R<Option<(u64, u64)>> {
                 word_len: 0,
             };
             let first = c.lw(ps as u32);
-            let empty = first == 0;
-            c.sw(base32, first);
-            if empty {
+            if first == 0 {
                 c.sw(st.ps as u32, 0);
                 c.sw(st.plen as u32, 0);
                 c.sw(st.out as u32, NO_TOKEN_INDEX);
-                c.g[SP][0] = st.caller_sp;
                 return Ok(Some((NO_TOKEN_INDEX, st.ra)));
             }
-            let _ = call_full(c, AV_SKIP_WHITESPACE, [base, plen, 0, 0, 0, 0, 0, 0])?;
+            // `AV_SkipWhitespace` advances the text through its in/out pointer: a lent word, read
+            // back at once.
+            let text = lend(c, TEXT_CELL, |c, cell| -> R<u64> {
+                c.sw(cell, first);
+                let _ = call_full(c, AV_SKIP_WHITESPACE, [sx(cell), plen, 0, 0, 0, 0, 0, 0])?;
+                Ok(c.lw(cell))
+            })?;
             let len_after = c.lw(plen as u32);
             if len_after == 0 {
                 c.sw(st.ps as u32, 0);
                 c.sw(st.plen as u32, 0);
                 c.sw(st.out as u32, NO_TOKEN_INDEX);
-                c.g[SP][0] = st.caller_sp;
                 return Ok(Some((NO_TOKEN_INDEX, st.ra)));
             }
             st.plen_snapshot = len_after;
-            st.text = c.lw(base32);
+            st.text = text;
             st.i = 0;
             st.k = 0;
             st.j = 0;
@@ -609,7 +592,6 @@ pub fn av_find_token(c: &mut Cpu) -> R<Option<(u64, u64)>> {
                 let left = sx((plen_val as u32).wrapping_sub(consumed as u32));
                 c.sw(st.plen as u32, left);
                 c.sw(st.out as u32, st.k);
-                c.g[SP][0] = st.caller_sp;
                 return Ok(Some((start, st.ra)));
             }
             FindTokenStage::IncI => {
@@ -626,7 +608,6 @@ pub fn av_find_token(c: &mut Cpu) -> R<Option<(u64, u64)>> {
                     c.sw(st.ps as u32, 0);
                     c.sw(st.plen as u32, 0);
                     c.sw(st.out as u32, NO_TOKEN_INDEX);
-                    c.g[SP][0] = st.caller_sp;
                     return Ok(Some((NO_TOKEN_INDEX, st.ra)));
                 }
             }
@@ -740,6 +721,15 @@ mod tests {
         c.bus.write64(a, v);
     }
 
+    /// A pointer argument as journaled: one into the frames below the fixture's `sp` (each side
+    /// lays out its cells as it likes) is one token.
+    fn arg(v: u64) -> u64 {
+        crate::difftest::vectors::value_or_stack(
+            v,
+            &(crate::difftest::SP - 0x4000..crate::difftest::SP),
+        )
+    }
+
     fn full64(r: &mut Rng) -> u64 {
         ((r.next_u32() as u64) << 32) | r.next_u32() as u64
     }
@@ -816,9 +806,9 @@ mod tests {
         }
         let n = c.bus.read32(J_STRTOL);
         let at = J_STRTOL + 0x10 + n * 0x20;
-        put64(c, at, c.g[A0][0]);
-        put64(c, at + 8, c.g[A1][0]);
-        put64(c, at + 16, c.g[A2][0]);
+        put64(c, at, arg(c.g[A0][0]));
+        put64(c, at + 8, arg(c.g[A1][0]));
+        put64(c, at + 16, arg(c.g[A2][0]));
         let probe = c.ld(c.g[A0][0] as u32);
         put64(c, at + 24, probe);
         put32(c, J_STRTOL, n.wrapping_add(1));
@@ -842,8 +832,8 @@ mod tests {
         }
         let n = c.bus.read32(J_SKIP);
         let at = J_SKIP + 0x10 + n * 0x20;
-        put64(c, at, c.g[A0][0]);
-        put64(c, at + 8, c.g[A1][0]);
+        put64(c, at, arg(c.g[A0][0]));
+        put64(c, at + 8, arg(c.g[A1][0]));
         let pp = c.g[A0][0] as u32;
         let plen = c.g[A1][0] as u32;
         let text = c.lw(pp);

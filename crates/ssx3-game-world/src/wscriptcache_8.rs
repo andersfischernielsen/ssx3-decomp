@@ -6,8 +6,8 @@
 //! `0x00509430..0x00509438`, `0x00509648`) stay in guest RAM at their real layouts, reached
 //! through the named offsets below. Calls into code that is still register-level stay `call_full`
 //! calls by address with whole 64-bit argument lanes (same-unit calls included), so the call logs
-//! match the generated bodies'. The allocator/free hooks and `AV_Player_Init` take the stacked
-//! argument in a scratch frame of the old body's size (`0x30`).
+//! match the generated bodies'. `AV_Player_Init` takes its stacked ninth argument at `sp + 0` of a
+//! lent 16-byte block (`scratch::lend`).
 //!
 //! `SHP_CalcPixelOffset` follows the generated body on format `0x21` with the swizzle flag set
 //! (the old hand-written body fell through into the swizzle path there; the generated body and
@@ -23,6 +23,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,17 +124,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (for stacked arguments) and restore
-/// `sp` afterwards.
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Signed division by 16 truncated toward zero, as the compiler emits for `x / 16`.
@@ -537,7 +527,7 @@ pub fn ps2_sony_codec_internal_open(
 /// incoming `self`.
 pub fn av_player_ctor(c: &mut Cpu, self_full: u64, a1: u64, a2: u64, a3: u64, a4: u64) -> R<u64> {
     let this = self_full as u32;
-    with_frame(c, 0x30, |c, buf| {
+    scratch::lend(c, 0x10, |c, buf| -> R<()> {
         c.sw(buf, a4);
         c.sw(this.wrapping_add(AV_PLAYER_STREAMER), 0);
         call_full(c, AV_PLAYER_INIT, [self_full, a1, 0, a2, 0, 0, 0, a3])?;
@@ -561,7 +551,7 @@ pub fn av_player_ctor_3(
     stacked: u64,
 ) -> R<u64> {
     let this = self_full as u32;
-    with_frame(c, 0x30, |c, buf| {
+    scratch::lend(c, 0x10, |c, buf| -> R<()> {
         c.sw(this.wrapping_add(AV_PLAYER_STREAMER), 0);
         c.sw(buf, stacked);
         call_full(c, AV_PLAYER_INIT, [self_full, a1, a2, a3, t0, t1, t2, t3])?;
@@ -584,7 +574,7 @@ pub fn av_player_ctor_4(
     t3: u64,
 ) -> R<u64> {
     let this = self_full as u32;
-    with_frame(c, 0x30, |c, buf| {
+    scratch::lend(c, 0x10, |c, buf| -> R<()> {
         c.sw(buf, t3);
         c.sw(this.wrapping_add(AV_PLAYER_STREAMER), 0);
         call_full(c, AV_PLAYER_INIT, [self_full, a1, a2, a3, t0, t1, t2, 2])?;
