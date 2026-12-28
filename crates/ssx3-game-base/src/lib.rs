@@ -18,6 +18,7 @@ pub mod audio;
 pub mod bolt_file;
 pub mod call;
 #[cfg(feature = "difftest")]
+pub mod camera_target;
 pub mod difftest;
 
 /// Install the game's slot table (`ssx3_game::install`, `difftest::install_ports`) in this test
@@ -45,6 +46,7 @@ pub mod gamemode;
 pub mod guest;
 pub mod hud;
 pub mod input;
+pub mod inseq_state;
 pub mod lens;
 pub mod lighting;
 pub mod mmi;
