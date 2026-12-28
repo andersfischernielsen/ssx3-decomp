@@ -79,6 +79,22 @@ ssx3_ee_rt::guest_record! {
     }
 }
 
+impl ScriptEntityRecord {
+    /// A record from its five words (every byte of it is named).
+    pub fn new(
+        entity: u32,
+        obj_id: i32,
+        player_id: i32,
+        relation: i32,
+        reserved_player_id: i32,
+    ) -> Self {
+        let mut r = <Self as ssx3_ee_rt::guest_struct::GuestField>::from_le(&[0; 0x14]);
+        (r.entity, r.obj_id, r.player_id, r.relation) = (entity, obj_id, player_id, relation);
+        r.reserved_player_id = reserved_player_id;
+        r
+    }
+}
+
 ssx3_ee_rt::guest_struct! {
     /// `cSSXScriptEngine`: the fields the engine owns itself. The embedded objects, the vptrs and
     /// the padding stay out (module docs).

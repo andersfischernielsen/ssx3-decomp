@@ -3,13 +3,20 @@
 //! free list, BIG-archive attach, detach-all) and the NIS script list's constructor, destructor,
 //! queue accessors, per-frame update and sequence callbacks.
 //!
-//! State stays in guest RAM where the register-level code still reads it, through named
-//! offsets (the C++ names, `cDataManager` / `tNISList` in `devvydont-ssx3`):
+//! The script engine family is typed state (`ssx3_game_base::script_engine`, issue #407):
+//! `ScriptEngine_ctor` adopts the engine at its first statement, then its 16 requests and 10 bank
+//! slots; `DataInstanceMan_ctor` adopts the `DataManager` (engine + 0x51c). The engine's own
+//! fields, the data manager (count, record heap, free list head), the video engine (engine +
+//! 0x500, adopted by `ScriptMovie_ctor`), the bank slots and the sequence players
+//! (`ssx3_game_base::inseq_state`) are read and changed through their accessors; the vptrs stay
+//! guest words.
 //!
-//! - `cDataManager` (`DataInstanceMan`, 0x10 bytes): the record count at `+0`, the record heap
-//!   at `+4` (0x18-byte records), the free list head at `+8` and the vtable pointer at `+0xc`.
-//!   A record: the user words at `+0` and `+4`, the data at `+8`, its size at `+0xc`, the root
-//!   flag at `+0x10` and the next record at `+0x14` (free list and BIG-member chain).
+//! The rest stays in guest RAM, through named offsets (the C++ names, `cDataManager` /
+//! `tNISList` in `devvydont-ssx3`):
+//!
+//! - A `cDataManager` record (`tDataInstanceInfo`, 0x18 bytes): the user words at `+0` and
+//!   `+4`, the data at `+8`, its size at `+0xc`, the root flag at `+0x10` and the next record at
+//!   `+0x14` (free list and BIG-member chain).
 //! - `tNISList` (`ScriptList`, 0xcc bytes): the script engine at `+0`, the command queue at
 //!   `+0xc` (entries of 0x1c bytes behind `ScriptCmdQueue_*`), then the state at `+0xa4`
 //!   (1 loading, 2 ready, 3 playing), the paused-on-loading flag at `+0xa8`, the start
@@ -40,7 +47,13 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::inseq_state::read_script_player;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::script_engine::{
+    BANK_SLOT_COUNT, DataManager, adopt_data_manager, adopt_script_engine, adopt_slots,
+    bank_slot_at, read_data_manager, read_script_engine, read_vid_engine, with_bank_slot,
+    with_data_manager, with_script_engine, with_vid_engine,
+};
 use ssx3_game_base::tick;
 
 use crate::ps2f::FpuF32;
@@ -90,10 +103,7 @@ const BIG_SIZEOF_HEADER: u32 = 0x003e_2580;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-// `cDataManager`.
-const DM_COUNT: u32 = 0x0;
-const DM_HEAP: u32 = 0x4;
-const DM_FREE: u32 = 0x8;
+// `cDataManager`: its vptr (raw; the fields are `DataManager`'s).
 const DM_VTABLE: u32 = 0xc;
 /// `_vt$12cDataManager` (the base vtable both the constructor and the destructor install).
 const DM_VTABLE_VALUE: u32 = 0x0048_25a0;
@@ -148,8 +158,6 @@ const PROC_STATE: u32 = 0x20;
 const PROC_ENDING: u32 = 4;
 /// The movie player inside the script engine.
 const ENGINE_MOVIE: u32 = 0x500;
-/// A script object: the flag at `+0x1c`.
-const OBJ_FLAG: u32 = 0x1c;
 /// The script data record `ScriptData_GetInfo` returns: the name flag byte at `+0` and the
 /// step count halfword at `+0x12`.
 const INFO_NAMED: u32 = 0x0;
@@ -235,10 +243,9 @@ const VSLOT_HUD_EVENT: u32 = 24;
 /// `tNISList`: the view index at `+8`, the skip position at `+0xc0`.
 const NL_VIEW_INDEX: u32 = 0x8;
 const NL_SKIP_POS: u32 = 0xc0;
-/// The script engine: the vtable at `+0x2a8` (slot 6, `ForcePlayUpdate`), the movie flag `+0x504`.
+/// The script engine: the vtable at `+0x2a8` (slot 6, `ForcePlayUpdate`).
 const ENGINE_VTABLE: u32 = 0x2a8;
 const VSLOT_FORCE_PLAY: u32 = 6;
-const ENGINE_MOVIE_PLAYING: u32 = 0x504;
 /// A queue entry: the script index at `+4` and the category at `+0`; the AI rider words at `+0x10`..`+0x18`.
 const ENTRY_SCRIPT_INDEX: u32 = 0x4;
 const ENTRY_AI_MAIN: u32 = 0x10;
@@ -259,12 +266,7 @@ const INFO_TRANS_HOLD: u32 = 0xc;
 const INFO_TRANS_OUT: u32 = 0xe;
 /// The transition type that is a screen grab (cross fade).
 const TRANS_CROSS_FADE: u32 = 7;
-/// The movie player and the movie stack counters (`ScriptMovie_Stop`).
-const MOVIE_PLAYER: u32 = 0x0;
-const MOVIE_SOUND_ON: u32 = 0x4;
-const MOVIE_FLAG: u32 = 0xc;
-const MOVIE_ARG: u32 = 0x10;
-const MOVIE_FORCED: u32 = 0x14;
+/// The movie stack counters (`ScriptMovie_Stop`).
 const MOVIE_STACK_DEPTH: u32 = 0x004a_2a54;
 const MOVIE_STACK_SLOT: u32 = 0x004a_2a50;
 const AUDIO_OBJECT_PTR: u32 = 0x004a_289c;
@@ -272,12 +274,7 @@ const MOVIE_STACK_BASE: u32 = 0x0053_66e8;
 const MOVIE_SLOT_TABLE: u32 = 0x0044_28f0;
 const AUDIO_OBJ_VTABLE: u32 = 0x10d8;
 const VSLOT_AUDIO_OBJ: u32 = 40;
-/// The script engine (`SSXScriptEngine`).
-const SE_MASTER_HDR: u32 = 0x52c;
-const SE_MASTER_TABLE: u32 = 0x530;
-const SE_MASTER_DEBUG: u32 = 0x534;
-const SE_DEBUG_FILE_FLAG: u32 = 0x554;
-const SE_FILTER_WORD: u32 = 0x620;
+/// The script engine's embedded objects (`SSXScriptEngine`; its fields are `ScriptEngine`'s).
 const SE_VIEW0: u32 = 0x6d0;
 const SE_VIEW_SIZE: u32 = 0x120;
 const SE_DUMMY: u32 = 0x910;
@@ -334,20 +331,21 @@ fn countdown60(c: &mut Cpu, field: u32) -> Option<u32> {
 /// `DataInstanceMan_ctor`): the record heap (`count * 0x18` bytes, tag `tDataInstanceInfo`),
 /// every record put on the free list through `DataInstanceMan_FreeInfo`; `this`.
 pub fn data_instance_man_ctor(c: &mut Cpu, this: u32, mem_flags: u32, count: u32) -> R<u32> {
-    wr32(c, this + DM_COUNT, count);
+    adopt_data_manager(c, this).max_data_instances = count as i32;
     wr32(c, this + DM_VTABLE, DM_VTABLE_VALUE);
     let heap = gcall(
         c,
         OPERATOR_NEW_NAMED,
         [count.wrapping_mul(INFO_SIZE), INFO_TAG, mem_flags, 0],
     )?;
-    wr32(c, this + DM_HEAP, heap);
-    wr32(c, this + DM_FREE, 0);
+    with_data_manager(c, this, |m| {
+        m.data_instance_heap = heap;
+        m.empty_data_instance_list = 0;
+    });
     if (count as i32) > 0 {
         let mut left = count;
         let mut off = 0u32;
         loop {
-            let heap = rd32(c, this + DM_HEAP);
             left = left.wrapping_sub(1);
             // `a2` is still the memory flags here.
             gcall(
@@ -369,7 +367,7 @@ pub fn data_instance_man_ctor(c: &mut Cpu, this: u32, mem_flags: u32, count: u32
 /// `flags` is still in `a1` for both calls.
 pub fn data_instance_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this + DM_VTABLE, DM_VTABLE_VALUE);
-    let heap = rd32(c, this + DM_HEAP);
+    let heap = read_data_manager(c, this, |m| m.data_instance_heap);
     if heap != 0 {
         gcall(c, MEM_FREE, [heap, flags])?;
     }
@@ -380,22 +378,22 @@ pub fn data_instance_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 }
 
 /// `cDataManager::DetachAll()` (0x275b08, `DataInstanceMan_RemoveAll`): every record with its
-/// root flag set goes through `DataInstanceMan_RemoveData(this, record)`. The count is read
-/// again after each record, as the old body does.
+/// root flag set goes through `DataInstanceMan_RemoveData(this, record)`. The count and the heap
+/// are read again after each record, as the old body does.
 pub fn data_instance_man_remove_all(c: &mut Cpu, this: u32) -> R<()> {
-    let mut count = rd32(c, this + DM_COUNT) as i32;
+    let sizes = |m: &DataManager| (m.max_data_instances, m.data_instance_heap);
+    let (mut count, mut heap) = read_data_manager(c, this, sizes);
     if count <= 0 {
         return Ok(());
     }
     let mut i = 0i32;
     let mut off = 0u32;
     loop {
-        let heap = rd32(c, this + DM_HEAP);
         let info = off.wrapping_add(heap);
         if rd32(c, info + INFO_ROOT) != 0 {
             gcall(c, INSTANCE_REMOVE_DATA, [this, info])?;
         }
-        count = rd32(c, this + DM_COUNT) as i32;
+        (count, heap) = read_data_manager(c, this, sizes);
         i = i.wrapping_add(1);
         off = off.wrapping_add(INFO_SIZE);
         if i >= count {
@@ -460,17 +458,18 @@ pub fn data_instance_man_free_info(c: &mut Cpu, this: u32, info: u32) {
     wr32(c, info + INFO_ROOT, 0);
     wr32(c, info + INFO_USER1, 0);
     wr32(c, info + INFO_USER2, 0);
-    let head = rd32(c, this + DM_FREE);
+    let head = with_data_manager(c, this, |m| {
+        std::mem::replace(&mut m.empty_data_instance_list, info)
+    });
     wr32(c, info + INFO_NEXT, head);
-    wr32(c, this + DM_FREE, info);
 }
 
 /// `void* cDataManager::GetEmptyInstance()` (0x275cf8, `DataInstanceMan_AllocInfo`): the first
 /// record of the free list, taken off with its next word cleared (an empty list is not checked).
 pub fn data_instance_man_alloc_info(c: &mut Cpu, this: u32) -> u32 {
-    let head = rd32(c, this + DM_FREE);
+    let head = read_data_manager(c, this, |m| m.empty_data_instance_list);
     let next = rd32(c, head + INFO_NEXT);
-    wr32(c, this + DM_FREE, next);
+    with_data_manager(c, this, |m| m.empty_data_instance_list = next);
     wr32(c, head + INFO_NEXT, 0);
     head
 }
@@ -769,9 +768,9 @@ pub fn script_list_on_seq_start(c: &mut Cpu, this: u32, obj: u32) -> R<()> {
 }
 
 /// `void tNISList::OnScriptUpdate(int, cScriptPlayerMain* obj)` (0x277310,
-/// `ScriptList_OnSeqAdvance`): when `obj` is the playing script, the list has an engine word
-/// (`+4`, the cut-scene handler flag) and `obj` has no flag (`+0x1c`), its remaining steps
-/// (plus one) not above the step count of its data start the transition to the next entry.
+/// `ScriptList_OnSeqAdvance`): when `obj` is the playing script, the list is the cut-scene
+/// handler (`+4`) and `obj` does not loop (`mLoopScript`), its remaining steps (plus one) not
+/// above the step count of its data start the transition to the next entry.
 pub fn script_list_on_seq_advance(c: &mut Cpu, this: u32, obj: u32) -> R<()> {
     if gcall(c, LIST_IS_PLAYING_SCRIPT, [this, obj, obj])? == 0 {
         return Ok(());
@@ -779,7 +778,7 @@ pub fn script_list_on_seq_advance(c: &mut Cpu, this: u32, obj: u32) -> R<()> {
     if rd32(c, this + NL_IS_CUT_SCENE_HANDLER) == 0 {
         return Ok(());
     }
-    if rd32(c, obj + OBJ_FLAG) != 0 {
+    if read_script_player(c, obj, |p| p.loop_script) != 0 {
         return Ok(());
     }
     let info = gcall(c, SCRIPT_DATA_GET_INFO, [obj, obj, obj])?;
@@ -918,13 +917,15 @@ pub fn script_list_is_movie_entry(c: &mut Cpu, entry: u32) -> u32 {
     ((rd32(c, entry) as i32) >= 29) as u32
 }
 
-/// `tSSXScriptBankInfo_Clear(void* slot)` (0x277f08, `ScriptBankSlot_Clear`): the words at `+0`,
-/// `+8` and `+0xc` zeroed, the data identifier at `+4` set to -1.
+/// `tSSXScriptBankInfo_Clear(void* slot)` (0x277f08, `ScriptBankSlot_Clear`): the attach
+/// handle, the async handle and the dynamic-memory flag zeroed, the data identifier set to -1.
 pub fn script_bank_slot_clear(c: &mut Cpu, slot: u32) {
-    wr(c, slot, 0xc, 0);
-    wr(c, slot, 0x4, 0xffff_ffff);
-    wr(c, slot, 0x0, 0);
-    wr(c, slot, 0x8, 0);
+    with_bank_slot(c, slot, |s| {
+        s.dynamic_mem = 0;
+        s.data_identifier = -1;
+        s.attach_handle = 0;
+        s.async_handle = 0;
+    });
 }
 
 /// `int tNISList::GetPlayState()` (0x276bd8, `ScriptList_GetPlayStatus`): 0 unless playing; 3
@@ -1152,7 +1153,8 @@ pub fn script_list_prepare_entry(c: &mut Cpu, this: u32, start: u32, skip: u32, 
             let movie = gcall(c, LIST_IS_MOVIE_ENTRY, [this, entry, a2, a3])?;
             if movie != 0 {
                 let engine = rd(c, this, NL_ENGINE);
-                if rd(c, engine, ENGINE_MOVIE) != 0 {
+                let vid = engine.wrapping_add(ENGINE_MOVIE);
+                if read_vid_engine(c, vid, |v| v.player) != 0 {
                     return Ok(i as u32);
                 }
                 let info = gcall(c, LIST_GET_MOVIE_INFO, [this, entry, a2, a3])?;
@@ -1230,7 +1232,8 @@ pub fn script_list_pop_entries(c: &mut Cpu, this: u32, n: u32, a2: u32, a3: u32)
                 } else {
                     let mut a1 = buf;
                     let engine = rd(c, this, NL_ENGINE);
-                    if rd(c, engine, ENGINE_MOVIE_PLAYING) != 0 {
+                    let vid = engine.wrapping_add(ENGINE_MOVIE);
+                    if read_vid_engine(c, vid, |v| v.is_playing) != 0 {
                         let record = gcall(c, LIST_GET_MOVIE_INFO, [this, buf, a2, a3])?;
                         let engine = rd(c, this, NL_ENGINE);
                         let last = gcall(
@@ -1658,19 +1661,20 @@ pub fn data_instance_man_remove_data(c: &mut Cpu, this: u32, entry: u32) -> R<u3
     Ok(data)
 }
 
-/// `void ScriptMovie_Stop(ScriptMovie* this)` (0x283818): a movie with a player has it destroyed
-/// (`VidEnginePlayer_dtor(player, 3)`); with its sound flag (`+4`) the movie sound stack is
-/// popped (the depth at `gp - 0x69c` down by one, the slot at `gp - 0x6a0` loaded from the stack
-/// tables), the audio system resumed (`SSXAudioSystem_ResumeSfx`) and the audio object's slot 40
-/// called with the movie's argument (`+0x10`); a forced cut scene (`+0x14`) is cleared and
-/// `cCutSceneTransitionMan_ForceOn` called. The flag at `+0xc` is cleared and the player, sound
-/// flag and cut-scene words zeroed. `a2` / `a3` are passed on to every callee (`a2` is the audio
-/// object from the slot call on).
+/// `void cVidEngine::Stop()` (0x283818, `ScriptMovie_Stop`, `this` the `VidEngine`): a movie
+/// with a player has it destroyed (`VidEnginePlayer_dtor(player, 3)`); while playing
+/// (`is_playing`) the movie sound stack is popped (the depth at `gp - 0x69c` down by one, the
+/// slot at `gp - 0x6a0` loaded from the stack tables), the audio system resumed
+/// (`SSXAudioSystem_ResumeSfx`) and the audio object's slot 40 called with the saved display
+/// format; a cut-scene mode to restore is cleared and `cCutSceneTransitionMan_ForceOn` called.
+/// The pause count is cleared and the player, playing and frame-updated words zeroed. The
+/// fields are read where the old body reads them (after the calls before them). `a2` / `a3`
+/// are passed on to every callee (`a2` is the audio object from the slot call on).
 pub fn script_movie_stop(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
-    let player = rd(c, this, MOVIE_PLAYER);
+    let player = read_vid_engine(c, this, |v| v.player);
     if player != 0 {
         gcall(c, VID_PLAYER_DTOR, [player, 3, a2, a3])?;
-        if rd(c, this, MOVIE_SOUND_ON) != 0 {
+        if read_vid_engine(c, this, |v| v.is_playing) != 0 {
             let depth = rd32(c, MOVIE_STACK_DEPTH).wrapping_sub(1);
             wr32(c, MOVIE_STACK_DEPTH, depth);
             let index = rd(c, MOVIE_STACK_BASE, depth << 2);
@@ -1683,7 +1687,7 @@ pub fn script_movie_stop(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
             )?;
             gcall(c, AUDIO_RESUME_SFX, [audio, MOVIE_SLOT_TABLE, a2, a3])?;
             let object = rd32(c, AUDIO_OBJECT_PTR);
-            let arg = rd(c, this, MOVIE_ARG);
+            let arg = read_vid_engine(c, this, |v| v.saved_display_format) as u32;
             gvcall(
                 c,
                 object,
@@ -1691,18 +1695,22 @@ pub fn script_movie_stop(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
                 VSLOT_AUDIO_OBJ,
                 &[arg, object, a3],
             )?;
-            if rd(c, this, MOVIE_FORCED) != 0 {
-                wr(c, this, MOVIE_FORCED, 0);
+            let restore = with_vid_engine(c, this, |v| {
+                std::mem::take(&mut v.restore_cut_scene_mode) != 0
+            });
+            if restore {
                 let g = game(c);
                 let cut = c.read_object::<GameModule, _>(g, |m| m.cut_scene_transition_man);
                 gcall(c, CUTSCENE_FORCE_ON, [cut, arg, object, a3])?;
             }
         }
     }
-    wr(c, this, MOVIE_FLAG, 0);
-    wr(c, this, 0x0, 0);
-    wr(c, this, 0x4, 0);
-    wr(c, this, 0x8, 0);
+    with_vid_engine(c, this, |v| {
+        v.num_pause = 0;
+        v.player = 0;
+        v.is_playing = 0;
+        v.frame_updated = 0;
+    });
     Ok(())
 }
 
@@ -1714,7 +1722,12 @@ pub fn script_movie_stop(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
 /// and playing list (2) set, the ten bank slots cleared and the views numbered. `this`.
 /// `a1`..`a3` are passed on to the first two constructors; `a1` is `0x4821b8` (the last vtable
 /// word loaded) for the view, dummy and audio constructors.
+///
+/// The engine is adopted first, then its requests and bank slots; each member constructor
+/// adopts its own object.
 pub fn script_engine_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
+    adopt_script_engine(c, this);
+    adopt_slots(c, this);
     gcall(c, SCRIPT_DB_CTOR, [this, a1, a2, a3])?;
     gcall(c, MOVIE_CTOR, [this.wrapping_add(ENGINE_MOVIE), a1, a2, a3])?;
     gcall(
@@ -1750,25 +1763,26 @@ pub fn script_engine_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> 
         SOUND_BANK_CTOR,
         [this.wrapping_add(SE_SOUND_BANKS), 0, 0xa, 0x11],
     )?;
-    for off in [0x52c, 0x530, 0x534, 0x538, 0x53c, 0x540, 0x544, 0x548] {
-        wr(c, this, off, 0);
-    }
+    with_script_engine(c, this, |e| {
+        e.master_table_header = 0;
+        e.master_table = 0;
+        e.master_table_debug = 0;
+        e.filter_table_async_handle = 0;
+        e.filter_table_header = 0;
+        e.category_filter_table = 0;
+        e.setup_info_heap = 0;
+        e.setup_info_unused = 0;
+        e.curr_attaching_bank_num = 10;
+        e.playing_nis_list = 2;
+        e.nis_lists = 0;
+        e.num_frames_no_skip = 0;
+        e.num_asyncs = 0;
+        e.idle_lists = 0;
+        e.anchor_table_db = [0; 50];
+    });
     wr32(c, GAME_GP_ADDR + 0x3c0, this);
-    wr(c, this, 0xa48, 10);
-    wr(c, this, 0x550, 2);
-    wr(c, this, 0x54c, 0);
-    wr(c, this, 0x554, 0);
-    wr(c, this, 0x620, 0);
-    wr(c, this, 0x624, 0);
-    for word in 0..50u32 {
-        wr(c, this, 0x61c - 4 * word, 0);
-    }
-    for slot in 0..10u32 {
-        gcall(
-            c,
-            BANK_SLOT_CLEAR,
-            [this.wrapping_add(0x628 + 0x10 * slot), 0, 0xa, 0x11],
-        )?;
+    for slot in 0..BANK_SLOT_COUNT {
+        gcall(c, BANK_SLOT_CLEAR, [bank_slot_at(this, slot), 0, 0xa, 0x11])?;
     }
     for view in 0..2u32 {
         let at = this.wrapping_add(SE_VIEW0 + SE_VIEW_SIZE * view);
@@ -1778,21 +1792,23 @@ pub fn script_engine_ctor(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> 
 }
 
 /// `cSSXScriptEngine::InitOnce()` counterpart `ScriptEngine_LoadMaster` (0x278210): the master
-/// table file (`gp + 0x3a4`) is loaded into `+0x52c` (the entries, 0xc bytes each after the
-/// 4-byte count, at `+0x530`), then the debug file (`gp + 0x3a8`) into `+0x534`; every entry's
-/// name word (`+8`) is rebased on the debug file, or cleared without one. The debug flag and
-/// filter word are cleared and the script database created (`(this, count, 10, 0x4000)`).
-/// `a2` / `a3` are passed on to the file loads.
+/// table file (`gp + 0x3a4`) is loaded as the master table header (the entries, 0xc bytes each
+/// after the 4-byte count, are the master table), then the debug file (`gp + 0x3a8`) as the
+/// debug table; every entry's name word (`+8`) is rebased on the debug file, or cleared without
+/// one. The no-skip frame count and the async count are cleared and the script database created
+/// (`(this, count, 10, 0x4000)`). `a2` / `a3` are passed on to the file loads.
 pub fn script_engine_load_master(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
     let name = rd32(c, GAME_GP_ADDR + 0x3a4);
     let header = gcall(c, FILE_LOAD, [name, 0, a2, a3])?;
-    wr(c, this, SE_MASTER_HDR, header);
-    wr(c, this, SE_MASTER_TABLE, header.wrapping_add(4));
+    let table = header.wrapping_add(4);
+    with_script_engine(c, this, |e| {
+        e.master_table_header = header;
+        e.master_table = table;
+    });
     let debug_name = rd32(c, GAME_GP_ADDR + 0x3a8);
     let debug = gcall(c, FILE_LOAD, [debug_name, 0, a2, a3])?;
-    wr(c, this, SE_MASTER_DEBUG, debug);
+    with_script_engine(c, this, |e| e.master_table_debug = debug);
     let count = rd32(c, header) as i32;
-    let table = rd(c, this, SE_MASTER_TABLE);
     for i in 0..count {
         let at = table.wrapping_add(0xc * i as u32).wrapping_add(8);
         let name = if debug != 0 {
@@ -1802,28 +1818,33 @@ pub fn script_engine_load_master(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<
         };
         wr32(c, at, name);
     }
-    wr(c, this, SE_DEBUG_FILE_FLAG, 0);
-    wr(c, this, SE_FILTER_WORD, 0);
+    with_script_engine(c, this, |e| {
+        e.num_frames_no_skip = 0;
+        e.num_asyncs = 0;
+    });
     let count = rd32(c, header);
     gcall(c, CREATE_SCRIPT_DB, [this, count, 0xa, 0x4000])?;
     Ok(())
 }
 
-/// `ScriptEngine_UnloadMaster` (0x278308): the script database destroyed, the master table block
-/// (`+0x52c`) freed and the debug block (`+0x534`) when there is one, the debug flag and the
-/// three table words cleared. `a1`..`a3` are passed on to every callee.
+/// `ScriptEngine_UnloadMaster` (0x278308): the script database destroyed, the master table
+/// header block freed and the debug block when there is one, the no-skip frame count and the
+/// three table words cleared. `a1`..`a3` are passed on to every callee. The two blocks are read
+/// once after the database is gone (freeing file blocks does not touch the engine).
 pub fn script_engine_unload_master(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
     gcall(c, DESTROY_SCRIPT_DB, [this, a1, a2, a3])?;
-    let header = rd(c, this, SE_MASTER_HDR);
+    let (header, debug) =
+        read_script_engine(c, this, |e| (e.master_table_header, e.master_table_debug));
     gcall(c, MEMORY_FREE, [header, a1, a2, a3])?;
-    let debug = rd(c, this, SE_MASTER_DEBUG);
     if debug != 0 {
         gcall(c, MEMORY_FREE, [debug, a1, a2, a3])?;
     }
-    wr(c, this, SE_DEBUG_FILE_FLAG, 0);
-    wr(c, this, SE_MASTER_HDR, 0);
-    wr(c, this, SE_MASTER_TABLE, 0);
-    wr(c, this, SE_MASTER_DEBUG, 0);
+    with_script_engine(c, this, |e| {
+        e.num_frames_no_skip = 0;
+        e.master_table_header = 0;
+        e.master_table = 0;
+        e.master_table_debug = 0;
+    });
     Ok(())
 }
 
@@ -1835,7 +1856,7 @@ pub fn script_engine_unload_master(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3:
 /// script database base with `flags`. `a2` is `0x4821b8` and `a3` the master table block for
 /// every callee, as the old body leaves them (`a1` is `flags` for the unload).
 pub fn script_engine_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    let header = rd(c, this, SE_MASTER_HDR);
+    let header = read_script_engine(c, this, |e| e.master_table_header);
     wr(c, this, 0x2ac, 0x0048_2100);
     wr(c, this, 0x518, 0x0048_21a0);
     wr(c, this, 0x528, 0x0048_2168);
@@ -3068,11 +3089,27 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng};
+    use crate::difftest::{DATA, Rng, maybe_stale};
+    use ssx3_game_base::inseq_state::{NODE_PLAYER, ScriptMainNode};
+    use ssx3_game_base::script_engine::{DataManager, ScriptBankInfo, ScriptEngine, VidEngine};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SEEDS: u32 = 300;
+    /// The offsets the fixtures write raw (the typed side reads them through the accessors):
+    /// `cDataManager`'s count, heap and free list head; the player's `mLoopScript`; the engine's
+    /// master table header and debug block; the video engine's player, playing flag and
+    /// cut-scene mode to restore.
+    const DM_COUNT: u32 = 0x0;
+    const DM_HEAP: u32 = 0x4;
+    const DM_FREE: u32 = 0x8;
+    const OBJ_FLAG: u32 = 0x1c;
+    const SE_MASTER_HDR: u32 = 0x52c;
+    const SE_MASTER_DEBUG: u32 = 0x534;
+    const MOVIE_PLAYER: u32 = 0x0;
+    const MOVIE_SOUND_ON: u32 = 0x4;
+    const MOVIE_FORCED: u32 = 0x14;
+    const ENGINE_MOVIE_PLAYING: u32 = 0x504;
     /// Where the wrappers store `v0`.
     const RES: u32 = DATA + 0x6000;
     /// The gate of the fake callees (the real bodies run when it is off), their call counter,
@@ -3599,6 +3636,7 @@ mod tests {
                 put32(c, THIS + DM_HEAP, heap);
                 let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
                 args(c, &[THIS, flags]);
+                maybe_stale::<DataManager>(c, r, THIS);
             },
         );
     }
@@ -3621,6 +3659,7 @@ mod tests {
                     put32(c, HEAP + INFO_SIZE * i + INFO_ROOT, root);
                 }
                 args(c, &[THIS]);
+                maybe_stale::<DataManager>(c, r, THIS);
             },
         );
     }
@@ -3641,6 +3680,7 @@ mod tests {
             }
             put32(c, REAL_ABORT_FLAG, r.next_u32());
             args(c, &[THIS, BIG, PREV]);
+            maybe_stale::<DataManager>(c, r, THIS);
         });
     }
 
@@ -3655,6 +3695,7 @@ mod tests {
             &|c, r, _| {
                 manager(c, r);
                 args(c, &[THIS, HEAP + 0x30]);
+                maybe_stale::<DataManager>(c, r, THIS);
             },
         );
     }
@@ -3668,6 +3709,7 @@ mod tests {
             manager(c, r);
             put32(c, THIS + DM_FREE, HEAP + 0x30);
             args(c, &[THIS]);
+            maybe_stale::<DataManager>(c, r, THIS);
         });
     }
 
@@ -3944,6 +3986,7 @@ mod tests {
                 put32(c, OBJ + OBJ_FLAG, flag);
                 let a1 = r.next_u32();
                 args(c, &[THIS, a1, OBJ]);
+                maybe_stale::<ScriptMainNode>(c, r, OBJ - NODE_PLAYER);
             },
         );
     }
@@ -4053,6 +4096,7 @@ mod tests {
                     put32(c, THIS + 4 * w, v);
                 }
                 args(c, &[THIS]);
+                maybe_stale::<ScriptBankInfo>(c, r, THIS);
             },
         );
     }
@@ -4076,6 +4120,7 @@ mod tests {
                 }
                 let flags = pick(r, &[0, 1, 2, 3, 0x8000_0001]);
                 args(c, &[ENG, flags]);
+                maybe_stale::<ScriptEngine>(c, r, ENG);
             },
         );
     }
@@ -4096,6 +4141,7 @@ mod tests {
                 let debug = pick(r, &[0, DBG]);
                 put32(c, ENG + SE_MASTER_DEBUG, debug);
                 args_rand(c, r, ENG);
+                maybe_stale::<ScriptEngine>(c, r, ENG);
             },
         );
     }
@@ -4131,6 +4177,7 @@ mod tests {
                     put32(c, MOVIE_SLOT_TABLE + 4 * w, word);
                 }
                 args_rand(c, r, MOVIE);
+                maybe_stale::<VidEngine>(c, r, MOVIE);
             },
         );
     }
@@ -4204,6 +4251,7 @@ mod tests {
             let skip = pick(r, &[0, 1, 1]);
             let a3 = r.next_u32();
             args(c, &[THIS, start, skip, a3]);
+            maybe_stale::<VidEngine>(c, r, ENGINE + ENGINE_MOVIE);
         });
     }
 
@@ -4226,6 +4274,7 @@ mod tests {
                 let n = pick(r, &[0, 1, 2, 3, 5]);
                 let (a2, a3) = (r.next_u32(), r.next_u32());
                 args(c, &[THIS, n, a2, a3]);
+                maybe_stale::<VidEngine>(c, r, ENGINE + ENGINE_MOVIE);
             },
         );
     }
@@ -4245,6 +4294,7 @@ mod tests {
             put32(c, REAL_ABORT_FLAG, abort);
             let (name, data, size) = (r.next_u32() & !3, r.next_u32() & !3, r.next_u32());
             args(c, &[THIS, name, data, size]);
+            maybe_stale::<DataManager>(c, r, THIS);
         });
     }
 
@@ -4342,6 +4392,7 @@ mod tests {
                 put32(c, at + INFO_NEXT, next);
             }
             args(c, &[THIS, entry]);
+            maybe_stale::<DataManager>(c, r, THIS);
         });
     }
 
@@ -4437,6 +4488,7 @@ mod tests {
                 let count = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
                 put32(c, HDR, count);
                 args_rand(c, r, ENG);
+                maybe_stale::<ScriptEngine>(c, r, ENG);
             },
         );
     }
