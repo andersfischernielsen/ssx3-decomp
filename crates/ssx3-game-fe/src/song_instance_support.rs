@@ -42,6 +42,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::read_volume_at;
 
 const SONG_CONFIG: u32 = 0;
 const SONG_PLAY_OPTIONS: u32 = 4;
@@ -51,7 +52,10 @@ const SONG_STREAM_BUFFER: u32 = 0x24;
 const SONG_OVERLAY_BUFFER: u32 = 0x28;
 const SONG_REGISTERED: u32 = 0x2c;
 const SONG_PENDING_EVENT: u32 = 0x30;
+/// `mpVolumeControl`: `&mSoundVolume[control].appliedVolume` of the audio system (or null).
 const SONG_VOLUME_CONTROL: u32 = 0x3c;
+/// `appliedVolume` within its `tSoundVolume` record (0x10 bytes).
+const APPLIED_VOLUME: u32 = 0xc;
 const SONG_BASE_VOLUME: u32 = 0x40;
 const SONG_FADING_OUT: u32 = 0x48;
 const SONG_VOLUME_ENABLED: u32 = 0x54;
@@ -207,10 +211,12 @@ fn stream_level(c: &mut Cpu, song: u64, control: u64) -> FpuF32 {
     let control = if control == 0 {
         None
     } else {
-        // `control` is a volume word inside the audio system, kept by address.
-        Some(FpuF32(
-            c.peek_at(&[control as u32], |c| c.lw(control as u32)) as u32,
-        ))
+        // `control` names an `appliedVolume`: read through its record (the live audio
+        // system's typed record, else the guest bytes).
+        let record = (control as u32).wrapping_sub(APPLIED_VOLUME);
+        Some(FpuF32(read_volume_at(c, record, |v| {
+            v.applied_volume.to_bits()
+        })))
     };
     let path = FpuF32::from_i32(c.lw(field(config, CONFIG_PATH_LEVEL)) as i32);
     let level = base * scale * path;
@@ -308,6 +314,9 @@ mod tests {
     const EXPECTED_VOLUME: u32 = BASE + 0x40;
     const FORMAT_CALLS: u32 = BASE + 0x44;
     const TRACK_CALLS: u32 = BASE + 0x48;
+    /// The volume control the fixture hands out: [`CONTROL`], or the music record's
+    /// `appliedVolume` of the typed audio system at [`TYPED_AUDIO`].
+    const CONTROL_ADDR: u32 = BASE + 0x4c;
     const RETURN_LANES: u32 = BASE + 0x100;
     const JOURNAL: u32 = BASE + 0x1000;
     const SONG: u32 = BASE + 0x2000;
@@ -320,6 +329,9 @@ mod tests {
     const CONTROL: u32 = BASE + 0x9000;
     const TEXT_JOURNAL: u32 = BASE + 0xa000;
     const TEST_GP: u32 = BASE + 0x10000;
+    const TYPED_AUDIO: u32 = BASE + 0x20000;
+    /// `&TYPED_AUDIO->mSoundVolume[1].appliedVolume`.
+    const TYPED_CONTROL: u32 = TYPED_AUDIO + 0x62bc + 0x10 + APPLIED_VOLUME;
 
     fn wide(seed: u32, value: u32) -> u64 {
         u64::from(value)
@@ -562,9 +574,10 @@ mod tests {
         c.bus.write32(SONG + SONG_FADING_OUT, u32::from(case == 8));
         c.bus
             .write32(SONG + SONG_VOLUME_ENABLED, u32::from(case != 9));
+        let control = c.bus.read32(CONTROL_ADDR);
         c.bus.write32(
             SONG + SONG_VOLUME_CONTROL,
-            if case & 1 == 0 { 0 } else { CONTROL },
+            if case & 1 == 0 { 0 } else { control },
         );
         c.bus.write8(
             SONG + SONG_BASE_VOLUME,
@@ -610,7 +623,10 @@ mod tests {
             } as u32));
             let mut level = FpuF32::from_i32(base) * FpuF32(scale) * FpuF32::from_i32(path);
             if control != 0 {
-                level = level * FpuF32(c.bus.read32(control));
+                let applied = read_volume_at(c, control.wrapping_sub(APPLIED_VOLUME), |v| {
+                    v.applied_volume.to_bits()
+                });
+                level = level * FpuF32(applied);
             }
             let master = c.bus.read32(TEST_GP.wrapping_add(MASTER_VOLUME_GP as u32));
             let volume = (level * FpuF32(master))
@@ -624,6 +640,9 @@ mod tests {
                 c.bus.write8(SONG + SONG_BASE_VOLUME, 0);
                 c.bus.write32(config + CONFIG_PATH_LEVEL, 0);
                 c.bus.write32(CONTROL, 0);
+                if c.bus.read32(CONTROL_ADDR) == TYPED_CONTROL {
+                    difftest::store32(c, TYPED_CONTROL, 0);
+                }
                 c.bus.write32(TEST_GP + MASTER_VOLUME_GP as u32, 0);
             }
         }
@@ -825,6 +844,18 @@ mod tests {
                 if case == 14 { 2.0f32 } else { 0.75f32 }.to_bits(),
             );
             c.bus.write32(CONTROL, 0.5f32.to_bits());
+            // Alternate cases and phases: the control is the music record of a typed audio
+            // system (its block wrong), reached through `gSSXAudio`.
+            let typed = (seed / 16 + seed / 2) % 2 == 1;
+            c.bus
+                .write32(CONTROL_ADDR, if typed { TYPED_CONTROL } else { CONTROL });
+            if typed {
+                c.bus.write32(TYPED_CONTROL, 0.5f32.to_bits());
+                c.bus.write32(
+                    TEST_GP + ssx3_game_base::audio::GP_SSX_AUDIO as u32,
+                    TYPED_AUDIO,
+                );
+            }
             c.bus.write32(SONG + SONG_CONFIG, CONFIG_ONE);
             c.bus.write32(SONG + SONG_REGISTERED, u32::from(case >= 8));
             c.bus.write32(SONG + SONG_HANDLE, u32::MAX);
@@ -888,6 +919,9 @@ mod tests {
                     c.bus.write8(SONG + SONG_BASE_VOLUME, 1);
                     c.bus.write32(SONG + SONG_VOLUME_CONTROL, 0);
                 }
+            }
+            if typed {
+                difftest::adopt_stale::<ssx3_game_base::audio::SsxAudio>(c, TYPED_AUDIO);
             }
         });
     }

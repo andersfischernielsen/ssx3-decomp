@@ -25,6 +25,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::hud::{Hud1P, read_hud, with_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::ui::{read_texture_element, with_texture_element};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -118,6 +119,9 @@ const GP_WORLD: i32 = -0x848;
 
 // ---------------------------------------------------------------------------------------------
 // 0x001e9ad0 cOVStateHUD1P_Init (`cOVStateHUD1P_onCreateScreen`).
+
+/// A player object's rider: its ground motion's `_vb$6cRider` word (a typed `VbPtr`).
+const PLAYER_RIDER: u32 = 0x18;
 
 const TEXTURE_FIND: u32 = 0x0039_8380;
 const FONT_FIND: u32 = 0x0039_83f0;
@@ -424,12 +428,12 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
             loop {
                 let world = gpw(c, GP_WORLD);
                 let object = player_object(c, world, i)?;
-                let sub = rd(c, object, 0x18);
+                let sub = sx(vbase(c, at(object, PLAYER_RIDER)));
                 let local = read_rider(c, sub as u32, |x| x.is_local);
                 if local != 0 {
                     set_panel_word(c, this, k, 0x4c, i);
                     let object2 = player_object(c, world, i)?;
-                    let sub2 = rd(c, object2, 0x18);
+                    let sub2 = sx(vbase(c, at(object2, PLAYER_RIDER)));
                     let table = rd(c, sub2, 0x6c0);
                     let receiver_base = tp(sub2, 0x6c0);
                     let delta = c.lh(at(table, 0x38));
@@ -1606,6 +1610,15 @@ mod tests {
         }
         set_arg(c, 0, wide(HUD_THIS, seed, 3));
         layout_elements(c, seed);
+        // Odd seeds: the player objects' `_vb$6cRider` words typed, their blocks wrong.
+        if seed % 2 == 1 {
+            for i in 0..4u32 {
+                difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                    c,
+                    HUD_ROBJECTS + 0x100 * i + PLAYER_RIDER,
+                );
+            }
+        }
     }
 
     /// The layout elements the typed body reads for real (the getters are not faked): the two

@@ -39,7 +39,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
 use ssx3_game_base::hud::{Hud1P, HudRadar, read_hud, with_hud};
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -848,6 +848,9 @@ option_adapter!(
     index = 0
 );
 
+/// `cRider::mPosition`: where the position getter's answer points for a rider.
+const RIDER_POSITION: u32 = 0x110;
+
 /// `RaceProgress_ProjectRider(index, a2, a3)` (0x210820): asks the rider's sub-object (`+0x6c0`,
 /// slot `0x28`; `a1` carries the slot's delta, `a2`/`a3` are the inherited lanes) for its
 /// position, projects it on the segment the record names
@@ -864,11 +867,21 @@ pub fn race_progress_project_rider(c: &mut Cpu, index: u64, a2: u64, a3: u64) ->
     let delta = c.lh(table.wrapping_add(0x28));
     let target = c.lw(table.wrapping_add(0x2c)) as u32;
     let position = call(c, target, &[add32(sub, delta as u32), delta, a2, a3])?;
-    // `lq`: the aligned quadword holds the position.
+    // `lq`: the aligned quadword holds the position. The getter answers the rider's own
+    // `position` (read typed); any other pointer is read through a window.
     let quad = (position as u32) & !0xf;
-    let (x, y) = c.peek_at(&[quad], |c| {
-        (FpuF32(c.lwu(quad) as u32), FpuF32(c.lwu(quad + 4) as u32))
-    });
+    let (x, y) = if quad == (rider as u32).wrapping_add(RIDER_POSITION) {
+        read_rider(c, rider as u32, |r| {
+            (
+                FpuF32(r.position[0].to_bits()),
+                FpuF32(r.position[1].to_bits()),
+            )
+        })
+    } else {
+        c.peek_at(&[quad], |c| {
+            (FpuF32(c.lwu(quad) as u32), FpuF32(c.lwu(quad + 4) as u32))
+        })
+    };
     let record = record_address(index);
     let segment = c.lw(record + 4);
     let entry = sx(at(segments, 0).wrapping_add((segment as i32).wrapping_mul(0x14) as u32));
@@ -2647,7 +2660,10 @@ mod tests {
             }
             VIRT => {
                 if entry == 0x0021_0820 {
-                    answer = wide(POSITIONS + 16 * (seed % 4), seed);
+                    answer = match projected_rider(seed) {
+                        Some(rider) => wide(rider + 0x110, seed),
+                        None => wide(POSITIONS + 16 * (seed % 4), seed),
+                    };
                 }
             }
             _ => {}
@@ -2767,6 +2783,24 @@ mod tests {
         c.bus
             .write8(GAME_PATH, [0u8, 1, 2, 0xff][(seed / 7 % 4) as usize]);
         prep(c, seed, entry, &mut rng);
+        // `RaceProgress_ProjectRider`: on these seeds the getter answers the rider's own
+        // position, the rider typed (its block made wrong), as in a race.
+        if entry == 0x0021_0820
+            && let Some(rider) = projected_rider(seed)
+        {
+            for w in 0..4u32 {
+                c.bus.write32(rider + 0x110 + 4 * w, rng.next_u32());
+            }
+            difftest::adopt_stale::<ssx3_game_base::race::Rider>(c, rider);
+        }
+    }
+
+    /// The rider whose own position `RaceProgress_ProjectRider`'s getter answers on `seed` (the
+    /// fixture's `index` argument, `[0, 1, 2, 3, 5, 2, 1, 0][seed % 8]`), on every other group of
+    /// eight seeds; none for index 5 (a word past the four laid-out riders).
+    fn projected_rider(seed: u32) -> Option<u32> {
+        let index = [0u32, 1, 2, 3, 5, 2, 1, 0][(seed % 8) as usize];
+        ((seed / 8) % 2 == 1 && index < 4).then(|| RIDER_OBJS + 0x800 * index)
     }
 
     /// The per-entry fields and registers.

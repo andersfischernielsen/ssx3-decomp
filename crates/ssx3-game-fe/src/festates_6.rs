@@ -23,6 +23,11 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::bolt_file::{
+    self, BANKS, BoltSlot, SLOT_SIZE, SLOTS, adopt_bolt_manager, read_bolt_slot, read_bolt_totals,
+    with_bolt_slot, with_bolt_totals,
+};
+use ssx3_game_base::gamemode::{GameModeMan, RIDERS, read_game_mode_man};
 
 pub type R<T> = Result<T, Unwound>;
 
@@ -1175,34 +1180,47 @@ fn opt_game_row_text(c: &mut Cpu, this: u64, row: u32, table: u32, text: u32) ->
 
 // =============================================================================================
 // Part 2
-/// The BoltFile cache (`cFEBoltFileManager`): ten banks of 256 slots of 0x120 bytes each (a bank is
-/// 0x12000 bytes), then the totals: the bytes held (`+0xb4000`), the number of load threads
-/// (`+0xb4004`) and one next-stamp counter per bank (`+0xb4008 + 4 * bank`). The singleton's
-/// address is the gp-relative word `gp - 0x1784`, the file index manager's `gp - 0x1788`.
-pub const BOLT_SLOT: u32 = 0x120;
-pub const BOLT_SLOTS: u32 = 256;
-pub const BOLT_BANK: u32 = 0x12000;
-pub const BOLT_BANKS: u32 = 10;
+// The BoltFile cache (`cFEBoltFileManager`, `ssx3_game_base::bolt_file`): ten banks of 256
+// `tBoltFile` slots of 0x120 bytes (`BoltSlot`, one typed object per slot; the file name at `+4`
+// stays guest bytes that `strcmp`/`strcpy`/`strcasecmp` and the loader use by pointer), then the
+// totals (`BoltTotals` at `+0xb4000`: the bytes held, the number of load threads and one
+// next-stamp counter per bank). `BoltFile_CacheInit` adopts them; every access goes through the
+// address-keyed helpers (typed when live, else the guest words). The singleton's address is the
+// gp-relative word `gp - 0x1784`, the file index manager's `gp - 0x1788`.
+
+/// The totals' words the fixtures write: the bytes held, the load threads, the stamp counters.
+#[cfg(test)]
 pub const BOLT_USED: u32 = 0xb_4000;
+#[cfg(test)]
 pub const BOLT_THREADS: u32 = 0xb_4004;
+#[cfg(test)]
 pub const BOLT_STAMPS: u32 = 0xb_4008;
 /// The most bytes the cache holds before it evicts (`9999999`).
 pub const BOLT_LIMIT: i32 = 9_999_999;
-/// Slot fields: the state (0 idle, 1 loaded, 2 loading, 3 queued), the file name (`char[0x100]`),
-/// the data block, the async file handle, the async flag, the file type, the reference count, the
-/// block size and the LRU stamp.
+/// The slot words the fixtures write (`tBoltFile`): `flags`, `fileName`, `dataPtr`,
+/// `asyncFileHandle`, `async`, `fileType`, `refCount`, `fileSize`, `stamp`.
+#[cfg(test)]
 pub const BOLT_STATE: u32 = 0x000;
+#[cfg(test)]
 pub const BOLT_NAME: u32 = 0x004;
+#[cfg(test)]
 pub const BOLT_DATA: u32 = 0x104;
+#[cfg(test)]
 pub const BOLT_HANDLE: u32 = 0x108;
+#[cfg(test)]
 pub const BOLT_ASYNC: u32 = 0x10c;
+#[cfg(test)]
 pub const BOLT_TYPE: u32 = 0x110;
+#[cfg(test)]
 pub const BOLT_REFS: u32 = 0x114;
+#[cfg(test)]
 pub const BOLT_SIZE: u32 = 0x118;
+#[cfg(test)]
 pub const BOLT_STAMP: u32 = 0x11c;
-pub const BOLT_STATE_LOADED: u32 = 1;
-pub const BOLT_STATE_LOADING: u32 = 2;
-pub const BOLT_STATE_QUEUED: u32 = 3;
+/// Slot states (`flags`): 0 idle, 1 loaded, 2 loading, 3 queued.
+pub const BOLT_STATE_LOADED: i32 = 1;
+pub const BOLT_STATE_LOADING: i32 = 2;
+pub const BOLT_STATE_QUEUED: i32 = 3;
 /// File types the prioritising and the comparators look at.
 pub const BOLT_KIND_MODEL: u32 = 8;
 pub const BOLT_KIND_TEXTURE: u32 = 0xb;
@@ -1241,26 +1259,51 @@ pub const BOLT_QSORT: u32 = 0x0041_8ef8;
 
 /// The address of slot `index` of bank `bank` of the cache at `file`: the compiled code's
 /// 32-bit products (`mult`, low word) and sums, whatever the upper halves of the registers are.
-pub fn bolt_slot(file: u64, bank: u64, index: u64) -> u32 {
-    (file as u32)
-        .wrapping_add((bank as u32).wrapping_mul(BOLT_BANK))
-        .wrapping_add((index as u32).wrapping_mul(BOLT_SLOT))
+fn bolt_slot(file: u64, bank: u64, index: u64) -> u32 {
+    bolt_file::slot_addr(file as u32, bank as u32, index as u32)
 }
 
-/// The address of slot `index` of the bank that starts at `base`.
-pub fn bolt_nth(base: u32, index: u32) -> u32 {
-    base.wrapping_add(index.wrapping_mul(BOLT_SLOT))
+/// The totals of the cache at `file` (`file + 0xb4000`).
+fn bolt_totals(file: u64) -> u32 {
+    bolt_file::totals_addr(file as u32)
 }
 
-/// The address of `field` of the slot (or of the cache) at `base`.
-pub fn bolt_f(base: u32, field: u32) -> u32 {
-    base.wrapping_add(field)
+/// The file name of the slot at `slot`: guest bytes no object owns.
+fn bolt_name(slot: u32) -> u32 {
+    slot.wrapping_add(bolt_file::NAME)
 }
+
+/// Whether the eviction passes may free the slot: idle (state 0), unreferenced and holding data.
+fn bolt_evictable(s: &BoltSlot) -> bool {
+    s.data != 0 && s.ref_count == 0 && s.flags == 0
+}
+
+/// Takes the next stamp of `bank` (`mNextStamp[bank]`, then counted up), as the old body read
+/// and wrote the counter. A bank the game never passes (10 and up) keeps the old word access at
+/// `file + 0xb4008 + 4 * bank`, through a window (the word may land in a live slot).
+fn bolt_next_stamp(c: &mut Cpu, file: u64, bank: u64) -> u32 {
+    let totals = bolt_totals(file);
+    let bank = bank as u32;
+    if bank < BANKS {
+        return with_bolt_totals(c, totals, |t| {
+            let stamp = t.next_stamp[bank as usize];
+            t.next_stamp[bank as usize] = stamp.wrapping_add(1);
+            stamp
+        });
+    }
+    let counter = totals.wrapping_add(8).wrapping_add(bank << 2);
+    c.lend_span(counter, 4, |c| {
+        let stamp = c.lw(counter) as u32;
+        c.sw(counter, stamp.wrapping_add(1) as u64);
+        stamp
+    })
+}
+
 /// `bool BoltFile_IsLoaded(file, bank, index)` (0x19e238): whether the slot's state word is 1.
 /// A leaf; it leaves only `v0` (the compare result, `(state ^ 1) < 1`).
 pub fn bolt_is_loaded(c: &mut Cpu, file: u64, bank: u64, index: u64) -> u64 {
-    let state = c.lw(bolt_f(bolt_slot(file, bank, index), BOLT_STATE));
-    (state == BOLT_STATE_LOADED as u64) as u64
+    let state = read_bolt_slot(c, bolt_slot(file, bank, index), |s| s.flags);
+    (state == BOLT_STATE_LOADED) as u64
 }
 leaf_adapter!(
     bolt_is_loaded_a,
@@ -1272,11 +1315,11 @@ leaf_adapter!(
 /// `void *BoltFile_GetData(file, bank, index)` (0x19e2b0): the slot's data block while the slot
 /// is loaded (state 1), else 0. A leaf; `v0` is the loaded word, sign-extended.
 pub fn bolt_get_data(c: &mut Cpu, file: u64, bank: u64, index: u64) -> u64 {
-    let slot = bolt_slot(file, bank, index);
-    if c.lw(bolt_f(slot, BOLT_STATE)) != BOLT_STATE_LOADED as u64 {
+    let (state, data) = read_bolt_slot(c, bolt_slot(file, bank, index), |s| (s.flags, s.data));
+    if state != BOLT_STATE_LOADED {
         return 0;
     }
-    c.lw(bolt_f(slot, BOLT_DATA))
+    sx(data)
 }
 leaf_adapter!(
     bolt_get_data_a,
@@ -1287,19 +1330,18 @@ leaf_adapter!(
 );
 /// `void *BoltFile_DetachData(file, bank, index)` (0x19e330): hands the slot's data block over to
 /// the caller: the slot forgets the block and its size and the cache's byte total drops by it.
-/// A leaf; `v0` is the block (the loaded word, sign-extended). The stores keep the old order.
+/// A leaf; `v0` is the block (the loaded word, sign-extended).
 pub fn bolt_detach_data(c: &mut Cpu, file: u64, bank: u64, index: u64) -> u64 {
-    let slot = bolt_slot(file, bank, index);
-    let data = c.lw(bolt_f(slot, BOLT_DATA));
-    c.sw(bolt_f(slot, BOLT_DATA), 0);
-    let used = c.lw(bolt_f(file as u32, BOLT_USED));
-    let size = c.lw(bolt_f(slot, BOLT_SIZE));
-    c.sw(
-        bolt_f(file as u32, BOLT_USED),
-        (used as u32).wrapping_sub(size as u32) as u64,
-    );
-    c.sw(bolt_f(slot, BOLT_SIZE), 0);
-    data
+    let (data, size) = with_bolt_slot(c, bolt_slot(file, bank, index), |s| {
+        let taken = (s.data, s.file_size);
+        s.data = 0;
+        s.file_size = 0;
+        taken
+    });
+    with_bolt_totals(c, bolt_totals(file), |t| {
+        t.mem_used = t.mem_used.wrapping_sub(size)
+    });
+    sx(data)
 }
 leaf_adapter!(
     bolt_detach_data_a,
@@ -1312,17 +1354,16 @@ leaf_adapter!(
 /// that is idle (state 0) and holds no data; failing that the idle slot with the lowest stamp
 /// (compared as unsigned words); -1 (the whole register) when no slot is idle. A leaf.
 pub fn bolt_find_free_slot(c: &mut Cpu, file: u64, bank: u64) -> u64 {
-    let base = bolt_slot(file, bank, 0);
     let mut oldest: Option<(u32, u32)> = None;
-    for index in 0..BOLT_SLOTS {
-        let slot = bolt_nth(base, index);
-        if c.lw(bolt_f(slot, BOLT_STATE)) != 0 {
+    for index in 0..SLOTS {
+        let slot = bolt_slot(file, bank, index as u64);
+        let (state, data, stamp) = read_bolt_slot(c, slot, |s| (s.flags, s.data, s.stamp));
+        if state != 0 {
             continue;
         }
-        if c.lw(bolt_f(slot, BOLT_DATA)) == 0 {
+        if data == 0 {
             return index as u64;
         }
-        let stamp = c.lw(bolt_f(slot, BOLT_STAMP)) as u32;
         if oldest.is_none_or(|(_, best)| stamp < best) {
             oldest = Some((index, stamp));
         }
@@ -1339,9 +1380,8 @@ leaf_adapter!(
 /// bank whose file name (non-empty) `strcmp`s equal to `name`; -1 (the whole register) when none
 /// does. `strcmp(slot + 4, name)` gets the name pointer as the register held it.
 pub fn bolt_find_slot_by_name(c: &mut Cpu, file: u64, bank: u64, name: u64) -> R<u64> {
-    let base = bolt_slot(file, bank, 0);
-    for index in 0..BOLT_SLOTS {
-        let text = bolt_f(bolt_nth(base, index), BOLT_NAME);
+    for index in 0..SLOTS {
+        let text = bolt_name(bolt_slot(file, bank, index as u64));
         if c.lb(text) == 0 {
             continue;
         }
@@ -1384,36 +1424,46 @@ flow_adapter!(bolt_cache_dtor_a, bolt_cache_dtor, this = 0, flags = 1);
 /// zero a slot that is still loading is polled (not finished: left as it is), its async handle
 /// released, the loaded block unpacked into the cache and the load thread count dropped; then a
 /// slot with data goes idle (state 0) and one without is freed. `v0` is what the old body leaves:
-/// the decremented count, the poll's answer, the data word, or `FreeSlot`'s answer.
+/// the decremented count, the poll's answer, the data word, or `FreeSlot`'s answer. The poll and
+/// the unpack change the slot: the handle and the data word are read again after them.
 pub fn bolt_release(c: &mut Cpu, file: u64, bank: u64, index: u64) -> R<u64> {
     let slot = bolt_slot(file, bank, index);
-    let refs = (c.lw(bolt_f(slot, BOLT_REFS)) as u32).wrapping_sub(1);
-    c.sw(bolt_f(slot, BOLT_REFS), refs as u64);
-    if (refs as i32) > 0 {
-        return Ok(sx(refs));
+    let refs = with_bolt_slot(c, slot, |s| {
+        s.ref_count = s.ref_count.wrapping_sub(1);
+        s.ref_count
+    });
+    if refs > 0 {
+        return Ok(sx(refs as u32));
     }
-    if c.lw(bolt_f(slot, BOLT_STATE)) == BOLT_STATE_LOADING as u64 {
-        let handle = c.lw(bolt_f(slot, BOLT_HANDLE));
+    let (state, handle) = read_bolt_slot(c, slot, |s| (s.flags, s.async_handle));
+    if state == BOLT_STATE_LOADING {
         // a1/a2 are the incoming bank and index, a3 the bank's base: what the old body had live.
         let bank_base = sx(bolt_slot(file, bank, 0));
-        let done = call(c, BOLT_ASYNC_STATUS, &[handle, bank, index, bank_base])?;
+        let done = call(
+            c,
+            BOLT_ASYNC_STATUS,
+            &[sx(handle as u32), bank, index, bank_base],
+        )?;
         if done != 1 {
             return Ok(done);
         }
-        let handle = c.lw(bolt_f(slot, BOLT_HANDLE));
+        let handle = read_bolt_slot(c, slot, |s| s.async_handle);
         with_stack(c, 0x10, |c, status| {
-            call(c, BOLT_ASYNC_RELEASE, &[handle, 0, sx(status)])
+            call(c, BOLT_ASYNC_RELEASE, &[sx(handle as u32), 0, sx(status)])
         })?;
         call(c, BOLT_UNPACK_SLOT, &[file, bank, sx(slot)])?;
-        c.sw(bolt_f(slot, BOLT_ASYNC), 0);
-        c.sw(bolt_f(slot, BOLT_STATE), 0);
-        let threads = (c.lw(bolt_f(file as u32, BOLT_THREADS)) as u32).wrapping_sub(1);
-        c.sw(bolt_f(file as u32, BOLT_THREADS), threads as u64);
+        with_bolt_slot(c, slot, |s| {
+            s.is_async = 0;
+            s.flags = 0;
+        });
+        with_bolt_totals(c, bolt_totals(file), |t| {
+            t.num_load_threads = t.num_load_threads.wrapping_sub(1)
+        });
     }
-    let data = c.lw(bolt_f(slot, BOLT_DATA));
+    let data = read_bolt_slot(c, slot, |s| s.data);
     if data != 0 {
-        c.sw(bolt_f(slot, BOLT_STATE), 0);
-        return Ok(data);
+        with_bolt_slot(c, slot, |s| s.flags = 0);
+        return Ok(sx(data));
     }
     call(c, BOLT_FREE_SLOT, &[file, bank, index])
 }
@@ -1421,35 +1471,33 @@ value_adapter!(bolt_release_a, bolt_release, file = 0, bank = 1, index = 2);
 /// `void BoltFile_FreeSlot(file, bank, index)` (0x19d4b8): empties the slot. A slot that is
 /// still loading with an async flag set has its handle released first; the slot's size comes off
 /// the cache's byte total (read after that call), its data block is freed and the fields are
-/// reset (type -1). `v0` is the li -1 the old body ends with.
+/// reset (type -1, the name's first byte 0). `v0` is the li -1 the old body ends with.
 pub fn bolt_free_slot(c: &mut Cpu, file: u64, bank: u64, index: u64) -> R<u64> {
     let slot = bolt_slot(file, bank, index);
-    if c.lw(bolt_f(slot, BOLT_STATE)) == BOLT_STATE_LOADING as u64
-        && c.lw(bolt_f(slot, BOLT_ASYNC)) != 0
-    {
-        let handle = c.lw(bolt_f(slot, BOLT_HANDLE));
+    let (state, asynchronous, handle) =
+        read_bolt_slot(c, slot, |s| (s.flags, s.is_async, s.async_handle));
+    if state == BOLT_STATE_LOADING && asynchronous != 0 {
         with_stack(c, 0x10, |c, status| {
-            call(c, BOLT_ASYNC_RELEASE, &[handle, 0, sx(status)])
+            call(c, BOLT_ASYNC_RELEASE, &[sx(handle as u32), 0, sx(status)])
         })?;
     }
-    let size = c.lw(bolt_f(slot, BOLT_SIZE)) as u32;
-    let used = c.lw(bolt_f(file as u32, BOLT_USED)) as u32;
-    c.sw(
-        bolt_f(file as u32, BOLT_USED),
-        used.wrapping_sub(size) as u64,
-    );
-    let data = c.lw(bolt_f(slot, BOLT_DATA));
+    let (size, data) = read_bolt_slot(c, slot, |s| (s.file_size, s.data));
+    with_bolt_totals(c, bolt_totals(file), |t| {
+        t.mem_used = t.mem_used.wrapping_sub(size)
+    });
     if data != 0 {
-        call(c, BOLT_FREE, &[data])?;
+        call(c, BOLT_FREE, &[sx(data)])?;
     }
-    c.sw(bolt_f(slot, BOLT_DATA), 0);
-    c.sw(bolt_f(slot, BOLT_TYPE), u64::MAX);
-    c.sw(bolt_f(slot, BOLT_SIZE), 0);
-    c.sw(bolt_f(slot, BOLT_STATE), 0);
-    c.sb(bolt_f(slot, BOLT_NAME), 0);
-    c.sw(bolt_f(slot, BOLT_HANDLE), 0);
-    c.sw(bolt_f(slot, BOLT_ASYNC), 0);
-    c.sw(bolt_f(slot, BOLT_REFS), 0);
+    with_bolt_slot(c, slot, |s| {
+        s.data = 0;
+        s.file_type = -1;
+        s.file_size = 0;
+        s.flags = 0;
+        s.async_handle = 0;
+        s.is_async = 0;
+        s.ref_count = 0;
+    });
+    c.sb(bolt_name(slot), 0);
     Ok(u64::MAX)
 }
 value_adapter!(
@@ -1462,9 +1510,9 @@ value_adapter!(
 /// Whether the slot at `slot` is a deferred file of `kind`: queued (state 3), of that type and
 /// with stamp 0.
 pub fn bolt_deferred(c: &mut Cpu, slot: u32, kind: u32) -> bool {
-    c.lw(bolt_f(slot, BOLT_STATE)) == BOLT_STATE_QUEUED as u64
-        && c.lw(bolt_f(slot, BOLT_TYPE)) == kind as u64
-        && c.lw(bolt_f(slot, BOLT_STAMP)) == 0
+    read_bolt_slot(c, slot, |s| {
+        s.flags == BOLT_STATE_QUEUED && s.file_type == kind as i32 && s.stamp == 0
+    })
 }
 
 /// The comparator of the prioritising sorts (`qsort` of `(bank << 16) | index` words): `a` and
@@ -1473,13 +1521,12 @@ pub fn bolt_deferred(c: &mut Cpu, slot: u32, kind: u32) -> bool {
 /// (-1 / 1), two of them by name (`strcasecmp` with the registers the old body had live: a2 the
 /// type, a3 the queued state 3), anything else compares equal (0).
 pub fn bolt_compare_slots(c: &mut Cpu, a: u64, b: u64, kind: u32) -> R<u64> {
-    let word = c.lw(a as u32);
+    let word = c.lw(a as u32) as u32;
     let index_b = c.lhu(b as u32) as u32;
     let cache = gpw(c, BOLT_CACHE_GLOBAL) as u32;
-    let bank = (word as u32 as i32) >> 16;
-    let base = cache.wrapping_add((bank as u32).wrapping_mul(BOLT_BANK));
-    let slot_a = bolt_nth(base, word as u32 & 0xffff);
-    let slot_b = bolt_nth(base, index_b);
+    let bank = ((word as i32) >> 16) as u32;
+    let slot_a = bolt_file::slot_addr(cache, bank, word & 0xffff);
+    let slot_b = bolt_file::slot_addr(cache, bank, index_b);
     let deferred_a = bolt_deferred(c, slot_a, kind);
     let deferred_b = bolt_deferred(c, slot_b, kind);
     match (deferred_a, deferred_b) {
@@ -1487,8 +1534,8 @@ pub fn bolt_compare_slots(c: &mut Cpu, a: u64, b: u64, kind: u32) -> R<u64> {
             c,
             BOLT_STRCASECMP,
             &[
-                sx(bolt_f(slot_a, BOLT_NAME)),
-                sx(bolt_f(slot_b, BOLT_NAME)),
+                sx(bolt_name(slot_a)),
+                sx(bolt_name(slot_b)),
                 kind as u64,
                 BOLT_STATE_QUEUED as u64,
             ],
@@ -1519,30 +1566,36 @@ value_adapter!(
     a = 0,
     b = 1
 );
-/// `void BoltFile_CacheInit(this)` (0x19ce68): resets every slot of the ten banks (state, name,
-/// data, size, handle, refs to 0 and type to -1; the async flag and the stamp stay), sets each
-/// bank's next stamp to 1, zeroes the byte total and the load thread count, then builds the file
-/// index manager once (`gp - 0x1788`: `cMemMan_alloc(0x1f44, name)` and its constructor) or
-/// resets the existing one. `v0` is the constructor's / reset's answer.
+/// `void BoltFile_CacheInit(this)` (0x19ce68): adopts the cache's 2560 slots and its totals
+/// (their creator: the cache is embedded in `cRealFE`, whose constructor runs this through
+/// `BoltFile_CacheCtor`), resets every slot of the ten banks (state, name, data, size, handle,
+/// refs to 0 and type to -1; the async flag and the stamp stay), sets each bank's next stamp to 1,
+/// zeroes the byte total and the load thread count, then builds the file index manager once
+/// (`gp - 0x1788`: `cMemMan_alloc(0x1f44, name)` and its constructor) or resets the existing one.
+/// `v0` is the constructor's / reset's answer.
 pub fn bolt_cache_init(c: &mut Cpu, this: u64) -> R<()> {
     let cache = this as u32;
-    for bank in 0..BOLT_BANKS {
-        let base = bolt_f(cache, bank * BOLT_BANK);
-        for index in 0..BOLT_SLOTS {
-            let slot = bolt_nth(base, index);
-            c.sw(bolt_f(slot, BOLT_STATE), 0);
-            c.sb(bolt_f(slot, BOLT_NAME), 0);
-            c.sw(bolt_f(slot, BOLT_DATA), 0);
-            c.sw(bolt_f(slot, BOLT_SIZE), 0);
-            c.sw(bolt_f(slot, BOLT_HANDLE), 0);
-            c.sw(bolt_f(slot, BOLT_REFS), 0);
-            c.sw(bolt_f(slot, BOLT_TYPE), u64::MAX);
+    adopt_bolt_manager(c, cache);
+    for bank in 0..BANKS {
+        for index in 0..SLOTS {
+            let slot = bolt_file::slot_addr(cache, bank, index);
+            with_bolt_slot(c, slot, |s| {
+                s.flags = 0;
+                s.data = 0;
+                s.file_size = 0;
+                s.async_handle = 0;
+                s.ref_count = 0;
+                s.file_type = -1;
+            });
+            c.sb(bolt_name(slot), 0);
         }
-        c.sw(bolt_f(cache, BOLT_STAMPS + 4 * bank), 1);
     }
+    with_bolt_totals(c, bolt_file::totals_addr(cache), |t| {
+        t.next_stamp = [1; BANKS as usize];
+        t.mem_used = 0;
+        t.num_load_threads = 0;
+    });
     let manager = gpw(c, BOLT_INDEX_GLOBAL);
-    c.sw(bolt_f(cache, BOLT_USED), 0);
-    c.sw(bolt_f(cache, BOLT_THREADS), 0);
     if manager == 0 {
         let object = call(
             c,
@@ -1559,15 +1612,16 @@ pub fn bolt_cache_init(c: &mut Cpu, this: u64) -> R<()> {
 }
 flow_adapter!(bolt_cache_init_a, bolt_cache_init, this = 0);
 /// `void BoltFile_CacheShutdown(this)` (0x19cf40): frees all 256 slots of each of the ten banks
-/// (`FreeSlot(this, bank, index)`), sets the bank's next stamp to 1, then deletes the file index
-/// manager (`gp - 0x1788`) if there is one and clears the word. `v0` is the delete's answer, or
-/// 0 (the last loop compare) when there was no manager.
+/// (`FreeSlot(this, bank, index)`), sets the bank's next stamp to 1 after its last slot, then
+/// deletes the file index manager (`gp - 0x1788`) if there is one and clears the word. `v0` is
+/// the delete's answer, or 0 (the last loop compare) when there was no manager.
 pub fn bolt_cache_shutdown(c: &mut Cpu, this: u64) -> R<u64> {
-    for bank in 0..BOLT_BANKS {
-        for index in 0..BOLT_SLOTS {
+    let totals = bolt_totals(this);
+    for bank in 0..BANKS {
+        for index in 0..SLOTS {
             call(c, BOLT_FREE_SLOT, &[this, bank as u64, index as u64])?;
         }
-        c.sw(bolt_f(this as u32, BOLT_STAMPS + 4 * bank), 1);
+        with_bolt_totals(c, totals, |t| t.next_stamp[bank as usize] = 1);
     }
     let manager = gpw(c, BOLT_INDEX_GLOBAL);
     let mut result = 0;
@@ -1587,17 +1641,18 @@ pub const BOLT_ALLOC_ROUNDS: u32 = 1024;
 /// block into a fresh block: `unpacksizez` gives the size, the budget is made room for
 /// (`EnsureBudget`), the block allocated (evicting and retrying while that fails), the data
 /// unpacked, the packed block freed, the slot's data/size and the cache's byte total updated.
-/// `v0`: untouched on the early returns (null slot, no data), the size query's answer when it is
-/// not positive, `file + 0xb0000` at the end.
+/// `slot` is the slot's address (its key). `v0`: untouched on the early returns (null slot, no
+/// data), the size query's answer when it is not positive, `file + 0xb0000` at the end.
 pub fn bolt_unpack_slot(c: &mut Cpu, file: u64, bank: u64, slot: u64) -> R<()> {
     if slot == 0 {
         return Ok(());
     }
-    let packed = c.lw(bolt_f(slot as u32, BOLT_DATA));
+    let key = slot as u32;
+    let packed = read_bolt_slot(c, key, |s| s.data);
     if packed == 0 {
         return Ok(());
     }
-    let size = call(c, BOLT_UNPACK_SIZE, &[packed, bank, slot])?;
+    let size = call(c, BOLT_UNPACK_SIZE, &[sx(packed), bank, slot])?;
     if (size as i64) <= 0 {
         return Ok(());
     }
@@ -1622,18 +1677,21 @@ pub fn bolt_unpack_slot(c: &mut Cpu, file: u64, bank: u64, slot: u64) -> R<()> {
         call(c, BOLT_EVICT_BYTES, &[file, bank, size])?;
         block = call(c, BOLT_ALLOC, &[size, name, flags, 0])?;
     }
-    let packed = c.lw(bolt_f(slot as u32, BOLT_DATA));
-    call(c, BOLT_UNPACK, &[packed, block])?;
-    let old = c.lw(bolt_f(slot as u32, BOLT_DATA));
+    let packed = read_bolt_slot(c, key, |s| s.data);
+    call(c, BOLT_UNPACK, &[sx(packed), block])?;
+    let old = read_bolt_slot(c, key, |s| s.data);
     if old != 0 {
-        call(c, BOLT_FREE, &[old])?;
+        call(c, BOLT_FREE, &[sx(old)])?;
     }
-    c.sw(bolt_f(slot as u32, BOLT_DATA), block);
-    let held = c.lw(bolt_f(slot as u32, BOLT_SIZE)) as u32;
-    let used = c.lw(bolt_f(file as u32, BOLT_USED)) as u32;
-    let used = used.wrapping_add((size as u32).wrapping_sub(held));
-    c.sw(bolt_f(file as u32, BOLT_USED), used as u64);
-    c.sw(bolt_f(slot as u32, BOLT_SIZE), size);
+    let held = with_bolt_slot(c, key, |s| {
+        s.data = block as u32;
+        let held = s.file_size as u32;
+        s.file_size = size as u32 as i32;
+        held
+    });
+    with_bolt_totals(c, bolt_totals(file), |t| {
+        t.mem_used = (t.mem_used as u32).wrapping_add((size as u32).wrapping_sub(held)) as i32
+    });
     c.g[V0][0] = addi(file, 0xb_0000);
     Ok(())
 }
@@ -1644,17 +1702,18 @@ flow_adapter!(
     bank = 1,
     slot = 2
 );
-/// The queued slot (state 3) of the bank at `base` the old body picks: the last one that passes
-/// the stamp test (any slot while the best stamp so far is 0, otherwise one with a lower stamp,
-/// compared as unsigned words). `stamp` carries the best stamp from bank to bank.
+/// The queued slot (state 3) of the bank whose first slot is at `base` the old body picks: the
+/// last one that passes the stamp test (any slot while the best stamp so far is 0, otherwise one
+/// with a lower stamp, compared as unsigned words). `stamp` carries the best stamp from bank to
+/// bank. One slot lookup per slot.
 pub fn bolt_pick_queued(c: &mut Cpu, base: u32, stamp: &mut u32) -> Option<u32> {
     let mut found = None;
-    for index in 0..BOLT_SLOTS {
-        let slot = bolt_nth(base, index);
-        if c.lw(bolt_f(slot, BOLT_STATE)) != BOLT_STATE_QUEUED as u64 {
+    for index in 0..SLOTS {
+        let slot = base.wrapping_add(index.wrapping_mul(SLOT_SIZE));
+        let (state, here) = read_bolt_slot(c, slot, |s| (s.flags, s.stamp));
+        if state != BOLT_STATE_QUEUED {
             continue;
         }
-        let here = c.lw(bolt_f(slot, BOLT_STAMP)) as u32;
         if *stamp != 0 && here >= *stamp {
             continue;
         }
@@ -1675,11 +1734,11 @@ pub fn bolt_start_next_queued(c: &mut Cpu, file: u64, bank: u64) -> R<u64> {
         Some(index) => (bank, index),
         None => {
             let mut hit = None;
-            for other in 0..BOLT_BANKS {
+            for other in 0..BANKS {
                 if other as u64 == bank {
                     continue;
                 }
-                let base = bolt_f(file as u32, other * BOLT_BANK);
+                let base = bolt_file::slot_addr(file as u32, other, 0);
                 if let Some(index) = bolt_pick_queued(c, base, &mut stamp) {
                     hit = Some((other as u64, index));
                     break;
@@ -1700,9 +1759,9 @@ value_adapter!(
     bank = 1
 );
 /// Whether the cache holds more than `BOLT_LIMIT` bytes once `size` more are added: the signed
-/// 32-bit sum of the byte total (`file + 0xb4000`) and the low word of `size`.
+/// 32-bit sum of the byte total (`mMemUsed`) and the low word of `size`.
 pub fn bolt_over_budget(c: &mut Cpu, file: u64, size: u64) -> bool {
-    let used = c.lw(bolt_f(file as u32, BOLT_USED)) as u32;
+    let used = read_bolt_totals(c, bolt_totals(file), |t| t.mem_used) as u32;
     (used.wrapping_add(size as u32) as i32) > BOLT_LIMIT
 }
 
@@ -1715,17 +1774,13 @@ pub fn bolt_ensure_budget(c: &mut Cpu, file: u64, bank: u64, size: u64) -> R<u64
     if !bolt_over_budget(c, file, size) {
         return Ok(addi(file, 0xb_0000));
     }
-    for other in 0..BOLT_BANKS {
+    for other in 0..BANKS {
         if other as u64 == bank {
             continue;
         }
-        let base = bolt_f(file as u32, other * BOLT_BANK);
-        for index in 0..BOLT_SLOTS {
-            let slot = bolt_nth(base, index);
-            if c.lw(bolt_f(slot, BOLT_DATA)) == 0
-                || c.lw(bolt_f(slot, BOLT_REFS)) != 0
-                || c.lw(bolt_f(slot, BOLT_STATE)) != 0
-            {
+        for index in 0..SLOTS {
+            let slot = bolt_file::slot_addr(file as u32, other, index);
+            if !read_bolt_slot(c, slot, bolt_evictable) {
                 continue;
             }
             call(c, BOLT_FREE_SLOT, &[file, other as u64, index as u64])?;
@@ -1735,17 +1790,13 @@ pub fn bolt_ensure_budget(c: &mut Cpu, file: u64, bank: u64, size: u64) -> R<u64
         }
     }
     loop {
-        let base = bolt_slot(file, bank, 0);
         let mut oldest: Option<(u32, u32)> = None;
-        for index in 0..BOLT_SLOTS {
-            let slot = bolt_nth(base, index);
-            if c.lw(bolt_f(slot, BOLT_DATA)) == 0
-                || c.lw(bolt_f(slot, BOLT_STATE)) != 0
-                || c.lw(bolt_f(slot, BOLT_REFS)) != 0
-            {
+        for index in 0..SLOTS {
+            let slot = bolt_slot(file, bank, index as u64);
+            let (evictable, stamp) = read_bolt_slot(c, slot, |s| (bolt_evictable(s), s.stamp));
+            if !evictable {
                 continue;
             }
-            let stamp = c.lw(bolt_f(slot, BOLT_STAMP)) as u32;
             if oldest.is_none_or(|(_, best)| stamp < best) {
                 oldest = Some((index, stamp));
             }
@@ -1773,20 +1824,17 @@ value_adapter!(
 /// by the 'no slot' test) when the own bank ran out of candidates.
 pub fn bolt_evict_bytes(c: &mut Cpu, file: u64, bank: u64, size: u64) -> R<u64> {
     let mut remaining = size as u32;
-    for other in 0..BOLT_BANKS {
+    for other in 0..BANKS {
         if other as u64 == bank {
             continue;
         }
-        let base = bolt_f(file as u32, other * BOLT_BANK);
-        for index in 0..BOLT_SLOTS {
-            let slot = bolt_nth(base, index);
-            if c.lw(bolt_f(slot, BOLT_DATA)) == 0
-                || c.lw(bolt_f(slot, BOLT_REFS)) != 0
-                || c.lw(bolt_f(slot, BOLT_STATE)) != 0
-            {
+        for index in 0..SLOTS {
+            let slot = bolt_file::slot_addr(file as u32, other, index);
+            let (evictable, held) = read_bolt_slot(c, slot, |s| (bolt_evictable(s), s.file_size));
+            if !evictable {
                 continue;
             }
-            remaining = remaining.wrapping_sub(c.lw(bolt_f(slot, BOLT_SIZE)) as u32);
+            remaining = remaining.wrapping_sub(held as u32);
             let freed = call(c, BOLT_FREE_SLOT, &[file, other as u64, index as u64])?;
             if (remaining as i32) <= 0 {
                 return Ok(freed);
@@ -1794,26 +1842,22 @@ pub fn bolt_evict_bytes(c: &mut Cpu, file: u64, bank: u64, size: u64) -> R<u64> 
         }
     }
     loop {
-        let base = bolt_slot(file, bank, 0);
-        let mut oldest: Option<(u32, u32)> = None;
-        for index in 0..BOLT_SLOTS {
-            let slot = bolt_nth(base, index);
-            if c.lw(bolt_f(slot, BOLT_DATA)) == 0
-                || c.lw(bolt_f(slot, BOLT_STATE)) != 0
-                || c.lw(bolt_f(slot, BOLT_REFS)) != 0
-            {
+        let mut oldest: Option<(u32, u32, u32)> = None;
+        for index in 0..SLOTS {
+            let slot = bolt_slot(file, bank, index as u64);
+            let (evictable, stamp, held) =
+                read_bolt_slot(c, slot, |s| (bolt_evictable(s), s.stamp, s.file_size));
+            if !evictable {
                 continue;
             }
-            let stamp = c.lw(bolt_f(slot, BOLT_STAMP)) as u32;
-            if oldest.is_none_or(|(_, best)| stamp < best) {
-                oldest = Some((index, stamp));
+            if oldest.is_none_or(|(_, best, _)| stamp < best) {
+                oldest = Some((index, stamp, held as u32));
             }
         }
-        let Some((index, _)) = oldest else {
-            return Ok(sx(0u32.wrapping_sub(BOLT_SLOT)));
+        let Some((index, _, held)) = oldest else {
+            return Ok(sx(0u32.wrapping_sub(SLOT_SIZE)));
         };
-        let slot = bolt_nth(base, index);
-        remaining = remaining.wrapping_sub(c.lw(bolt_f(slot, BOLT_SIZE)) as u32);
+        remaining = remaining.wrapping_sub(held);
         let freed = call(c, BOLT_FREE_SLOT, &[file, bank, index as u64])?;
         if (remaining as i32) <= 0 {
             return Ok(freed);
@@ -1827,17 +1871,14 @@ value_adapter!(
     bank = 1,
     size = 2
 );
-/// Gives the slot the bank's next stamp (the counter at `file + 0xb4008 + 4 * bank` then counts
-/// up) or 0 for a deferred request; the counter is read and written back as the old body does.
+/// Gives the slot the bank's next stamp (the counter then counts up) or 0 for a deferred request.
 pub fn bolt_stamp_slot(c: &mut Cpu, file: u64, bank: u64, slot: u32, deferred: bool) {
-    if deferred {
-        c.sw(bolt_f(slot, BOLT_STAMP), 0);
-        return;
-    }
-    let counter = bolt_f(file as u32, BOLT_STAMPS).wrapping_add((bank as u32) << 2);
-    let stamp = c.lw(counter);
-    c.sw(bolt_f(slot, BOLT_STAMP), stamp);
-    c.sw(counter, (stamp as u32).wrapping_add(1) as u64);
+    let stamp = if deferred {
+        0
+    } else {
+        bolt_next_stamp(c, file, bank)
+    };
+    with_bolt_slot(c, slot, |s| s.stamp = stamp);
 }
 
 /// `int BoltFile_Acquire(file, bank, name, kind, async, deferred)` (0x19da10): a reference to
@@ -1846,7 +1887,8 @@ pub fn bolt_stamp_slot(c: &mut Cpu, file: u64, bank: u64, slot: u32, deferred: b
 /// handle is released first, a queued one is loaded now) and its count raised. Otherwise a slot
 /// is chosen (`FindFreeSlot`), freed, stamped, named, typed and counted, then loaded at once
 /// (unless deferred, or asynchronous while load threads exist) or queued (state 3). `async` and
-/// `deferred` are whole registers tested against zero.
+/// `deferred` are whole registers tested against zero; the slot's type and async flag take their
+/// low words. The release and the load change the slot: its count is read after them.
 pub fn bolt_acquire(
     c: &mut Cpu,
     file: u64,
@@ -1865,38 +1907,46 @@ pub fn bolt_acquire(
         let slot = bolt_slot(file, bank, found);
         bolt_stamp_slot(c, file, bank, slot, deferred != 0);
         if asynchronous == 0 {
-            let state = c.lw(bolt_f(slot, BOLT_STATE));
-            c.sw(bolt_f(slot, BOLT_ASYNC), 0);
-            if state == BOLT_STATE_LOADING as u64 {
-                let handle = c.lw(bolt_f(slot, BOLT_HANDLE));
+            let (state, handle) = with_bolt_slot(c, slot, |s| {
+                s.is_async = 0;
+                (s.flags, s.async_handle)
+            });
+            if state == BOLT_STATE_LOADING {
                 with_stack(c, 0x10, |c, status| {
-                    call(c, BOLT_ASYNC_RELEASE, &[handle, 0, sx(status)])
+                    call(c, BOLT_ASYNC_RELEASE, &[sx(handle as u32), 0, sx(status)])
                 })?;
-            } else if state == BOLT_STATE_QUEUED as u64 {
+            } else if state == BOLT_STATE_QUEUED {
                 call(c, BOLT_LOAD_SLOT, &[file, bank, found])?;
             }
-            c.sw(bolt_f(slot, BOLT_STATE), BOLT_STATE_LOADED as u64);
-            c.sw(bolt_f(slot, BOLT_HANDLE), u64::MAX);
-        } else if c.lw(bolt_f(slot, BOLT_STATE)) == 0 {
-            c.sw(bolt_f(slot, BOLT_STATE), BOLT_STATE_LOADED as u64);
+            with_bolt_slot(c, slot, |s| {
+                s.flags = BOLT_STATE_LOADED;
+                s.async_handle = -1;
+            });
+        } else {
+            with_bolt_slot(c, slot, |s| {
+                if s.flags == 0 {
+                    s.flags = BOLT_STATE_LOADED;
+                }
+            });
         }
-        let refs = (c.lw(bolt_f(slot, BOLT_REFS)) as u32).wrapping_add(1);
-        c.sw(bolt_f(slot, BOLT_REFS), refs as u64);
+        with_bolt_slot(c, slot, |s| s.ref_count = s.ref_count.wrapping_add(1));
         return Ok(found);
     }
     let index = call(c, BOLT_FIND_FREE_SLOT, &[file, bank])?;
     let slot = bolt_slot(file, bank, index);
     call(c, BOLT_FREE_SLOT, &[file, bank, index])?;
     bolt_stamp_slot(c, file, bank, slot, deferred != 0);
-    call(c, BOLT_STRCPY, &[sx(bolt_f(slot, BOLT_NAME)), name])?;
-    let refs = (c.lw(bolt_f(slot, BOLT_REFS)) as u32).wrapping_add(1);
-    c.sw(bolt_f(slot, BOLT_TYPE), kind);
-    c.sw(bolt_f(slot, BOLT_ASYNC), asynchronous);
-    c.sw(bolt_f(slot, BOLT_REFS), refs as u64);
+    call(c, BOLT_STRCPY, &[sx(bolt_name(slot)), name])?;
+    with_bolt_slot(c, slot, |s| {
+        s.ref_count = s.ref_count.wrapping_add(1);
+        s.file_type = kind as u32 as i32;
+        s.is_async = asynchronous as u32 as i32;
+    });
     let queue = deferred != 0
-        || (asynchronous != 0 && (c.lw(bolt_f(file as u32, BOLT_THREADS)) as i64) > 0);
+        || (asynchronous != 0
+            && read_bolt_totals(c, bolt_totals(file), |t| t.num_load_threads) > 0);
     if queue {
-        c.sw(bolt_f(slot, BOLT_STATE), BOLT_STATE_QUEUED as u64);
+        with_bolt_slot(c, slot, |s| s.flags = BOLT_STATE_QUEUED);
     } else {
         call(c, BOLT_LOAD_SLOT, &[file, bank, index])?;
     }
@@ -1922,33 +1972,33 @@ value_adapter!(
 /// pointers into it: a real boundary, so the buffer stays an ABI view for that one call.
 pub fn bolt_prioritize(c: &mut Cpu, file: u64, bank: u64, kind: u32, compare: u32) -> R<u64> {
     let order = with_stack(c, 0x400, |c, buffer| {
-        for index in 0..BOLT_SLOTS {
+        for index in 0..SLOTS {
             c.sw(buffer + 4 * index, (((bank as u32) << 16) | index) as u64);
         }
         call(c, BOLT_QSORT, &[sx(buffer), 0x100, 4, compare as u64])?;
-        let mut order = [0u16; BOLT_SLOTS as usize];
+        let mut order = [0u16; SLOTS as usize];
         for (position, slot) in order.iter_mut().enumerate() {
             *slot = c.lhu(buffer + 4 * position as u32) as u16;
         }
         Ok(order)
     })?;
-    let counter = bolt_f(file as u32, BOLT_STAMPS).wrapping_add((bank as u32) << 2);
-    let base = bolt_slot(file, bank, 0);
+    let totals = bolt_totals(file);
     for index in order {
-        let slot = bolt_nth(base, index as u32);
-        let stamp = c.lw(bolt_f(slot, BOLT_STAMP));
+        let slot = bolt_slot(file, bank, index as u64);
+        let (stamp, file_type) = read_bolt_slot(c, slot, |s| (s.stamp, s.file_type));
         if stamp != 0 {
-            return Ok(stamp);
+            return Ok(sx(stamp));
         }
-        let file_type = c.lw(bolt_f(slot, BOLT_TYPE));
-        if file_type != kind as u64 {
-            return Ok(file_type);
+        if file_type != kind as i32 {
+            return Ok(file_type as i64 as u64);
         }
-        let next = c.lw(counter);
-        c.sw(bolt_f(slot, BOLT_STAMP), next);
-        c.sw(counter, (next as u32).wrapping_add(1) as u64);
-        let threads = c.lw(bolt_f(file as u32, BOLT_THREADS));
-        if (threads as i64) <= 0 && c.lw(bolt_f(slot, BOLT_STATE)) == BOLT_STATE_QUEUED as u64 {
+        let next = bolt_next_stamp(c, file, bank);
+        let state = with_bolt_slot(c, slot, |s| {
+            s.stamp = next;
+            s.flags
+        });
+        let threads = read_bolt_totals(c, totals, |t| t.num_load_threads);
+        if threads <= 0 && state == BOLT_STATE_QUEUED {
             call(c, BOLT_LOAD_SLOT, &[file, bank, index as u64])?;
         }
     }
@@ -4700,7 +4750,8 @@ pub const FS_ANIM_OWNER: u32 = la(0x0047_0000, -0x1b18);
 /// with the incoming lanes, the back end's interface 0 asked for (result unused), then the
 /// screen's animations started through `PlayObjectAnim(this, name, owner)`: `0x4a2508`, then
 /// `0x46fdf8` when the first word of the game mode manager (`SSXApp + 0xc0`, the pointer read
-/// before the first call, the word after it) is 2 and `0x4a2510` otherwise, then (the byte at
+/// before the first call; its `heat_num` after it, through the address-keyed manager reader) is
+/// 2 and `0x4a2510` otherwise, then (the byte at
 /// `0x535c11` is 2, read after those) `0x4a2518` and `0x46fdd8`; finally the front-end sound 14
 /// is played and the pre-race announcement started, both through the audio system singleton.
 /// Returns the last call's `v0`.
@@ -4710,13 +4761,13 @@ pub fn fs_pre_on_activate(c: &mut Cpu, this: u64, a1: u64, a2: u64, a3: u64) -> 
     let library = call(c, BE_GET_INSTANCE, &[])?;
     call(c, BE_GET_INTERFACE, &[library, 0])?;
     let app = gpw(c, FS_GP_APP);
-    let manager = rd(c, app, FS_APP_MANAGER);
+    let manager = rd(c, app, FS_APP_MANAGER) as u32;
     call(
         c,
         FS_PLAY_OBJECT_ANIM,
         &[this, la(0x004a_0000, 0x2508) as u64, owner],
     )?;
-    let second = if rd(c, manager, 0) != 2 {
+    let second = if read_game_mode_man(c, manager, |m| m.heat_num) != 2 {
         la(0x004a_0000, 0x2510)
     } else {
         la(0x0047_0000, -0x208)
@@ -5007,6 +5058,27 @@ pub fn fs_row_widget(c: &mut Cpu, p: &FsPre, buffer: u64, format: u32, row: u64)
     find_named(c, p.this, buffer)
 }
 
+/// The character of rider `rider` and the cheat character it looks like (`iCharacters[rider]`,
+/// `iCheatCharacters[rider]` of the manager at `manager`), sign-extended. A rider index the game
+/// never has (10 and up) keeps the old word reads at `manager + 4 * rider + 0x18 / 0x40`, through
+/// a read window (they may land inside the manager).
+pub fn fs_rider_characters(c: &mut Cpu, manager: u32, rider: u32) -> (u64, u64) {
+    if (rider as usize) < RIDERS {
+        let (character, alt) = read_game_mode_man(c, manager, |m: &GameModeMan| {
+            (
+                m.characters[rider as usize],
+                m.cheat_characters[rider as usize],
+            )
+        });
+        return (character as i64 as u64, alt as i64 as u64);
+    }
+    let record = manager.wrapping_add(rider << 2);
+    let word = |c: &mut Cpu, at: u32| c.peek_span(at, 4, |c| c.lw(at));
+    let alt = word(c, record.wrapping_add(0x40));
+    let character = word(c, record.wrapping_add(0x18));
+    (character, alt)
+}
+
 /// The three rider rows (`row` 1 to 3, the rider ids from the table at `0x536708`, skipping the
 /// human rider's slot once): the name widget gets the rider's display name; the value widget the
 /// standings value (kind 2 with event kind 3, else 0) as a number; the total widget either the
@@ -5025,9 +5097,7 @@ pub fn fs_pre_rows(c: &mut Cpu, p: &FsPre) -> R<()> {
         }
         let widget = fs_row_widget(c, p, num, FS_STR_ROW_NAME, row)?;
         if widget != 0 {
-            let record = add32(p.manager, (rider as u32) << 2);
-            let alt = rd(c, record, 0x40);
-            let character = rd(c, record, 0x18);
+            let (character, alt) = fs_rider_characters(c, p.manager as u32, rider as u32);
             let name = call(c, FS_DISPLAY_NAME, &[p.names, character, alt])?;
             call(c, SET_STRING, &[widget, name])?;
         }
@@ -5109,7 +5179,8 @@ pub fn fs_pre_rider(c: &mut Cpu, p: &FsPre) -> R<()> {
 /// `OVScreenFreestylePre_Init(this)` (0x1fbd20): creates and starts the two screens (`0x46fc90`,
 /// kept at `+0x40`, and `0x46e378`), the overlay menu init, fetches the back-end interfaces 0
 /// (track), 1 (players), 2 (character names) and 8 (scores), the game mode manager
-/// (`SSXApp + 0xc0`) and its first word, then fills the screen: the track title, the two header
+/// (`SSXApp + 0xc0`) and its first word (`heat_num`, through the address-keyed manager reader),
+/// then fills the screen: the track title, the two header
 /// lines, the tier markers, the prize line, the three rider rows and the player's own lines.
 /// The scratch the formatting uses lives below `sp` in the old frame's layout. Returns the last
 /// call's `v0`.
@@ -5123,7 +5194,7 @@ pub fn fs_pre_init(c: &mut Cpu, this: u64) -> R<()> {
     let scores = sx(fs_interface(c, 8)? as u32);
     let app = gpw(c, FS_GP_APP);
     let manager = rd(c, app, FS_APP_MANAGER);
-    let state = rd(c, manager, 0);
+    let state = read_game_mode_man(c, manager as u32, |m| m.heat_num) as i64 as u64;
     with_stack(c, FS_BUF_SIZE, |c, base| {
         let p = FsPre {
             this,
@@ -8019,6 +8090,22 @@ mod tests {
         (rng.next_u32() as u64) << 32 | value as u64
     }
 
+    /// Half of the seeds (by the seed's digit 31, so the other draws stay as they were) run with
+    /// the fixtures' cache adopted, as `BoltFile_CacheInit` leaves it in the game: every slot and
+    /// the totals typed, their guest words inverted so a raw read of them shows. Called after the
+    /// fixture's last write; the answers change the cache through `difftest::store32`.
+    fn bolt_adopt(c: &mut Cpu, seed: u32) {
+        if digit(seed, 31, 2) != 0 {
+            return;
+        }
+        for bank in 0..BANKS {
+            for index in 0..SLOTS {
+                difftest::adopt_stale::<BoltSlot>(c, bolt_file::slot_addr(BOLT_CACHE, bank, index));
+            }
+        }
+        difftest::adopt_stale::<bolt_file::BoltTotals>(c, bolt_file::totals_addr(BOLT_CACHE));
+    }
+
     // ---- part 2 0019e238 ----
     //@fn 0019e238 bolt_fx_is_loaded
     /// One slot, its state a loaded 1 or another word (also ones that only differ in the top
@@ -8031,6 +8118,7 @@ mod tests {
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
         set_arg(c, 1, bolt_int(rng, bank));
         set_arg(c, 2, bolt_int(rng, index));
+        bolt_adopt(c, seed);
     }
     leaf_test!(
         bolt_is_loaded_boundary,
@@ -8060,6 +8148,7 @@ mod tests {
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
         set_arg(c, 1, bolt_int(rng, bank));
         set_arg(c, 2, bolt_int(rng, index));
+        bolt_adopt(c, seed);
     }
     leaf_test!(
         bolt_get_data_boundary,
@@ -8091,6 +8180,7 @@ mod tests {
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
         set_arg(c, 1, bolt_int(rng, bank));
         set_arg(c, 2, bolt_int(rng, index));
+        bolt_adopt(c, seed);
     }
     leaf_test!(
         bolt_detach_data_boundary,
@@ -8117,6 +8207,7 @@ mod tests {
         bolt_bank(c, bank, rng, mix);
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
         set_arg(c, 1, bolt_int(rng, bank));
+        bolt_adopt(c, seed);
     }
     leaf_test!(
         bolt_find_free_slot_boundary,
@@ -8158,6 +8249,7 @@ mod tests {
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
         set_arg(c, 1, bolt_int(rng, bank));
         set_arg(c, 2, wide(name, seed, 7));
+        bolt_adopt(c, seed);
     }
     /// `strcmp` answers from the strings' bytes.
     fn bolt_answer_find_slot_by_name(
@@ -8247,6 +8339,7 @@ mod tests {
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
         set_arg(c, 1, bolt_int(rng, bank));
         set_arg(c, 2, bolt_int(rng, index));
+        bolt_adopt(c, seed);
     }
     /// The status poll answers finished (1) or not, and may swap the handle; the unpack may
     /// change the data word.
@@ -8255,7 +8348,7 @@ mod tests {
         match target {
             BOLT_ASYNC_STATUS => {
                 if h & 0x100 != 0 {
-                    c.bus.write32(slot + BOLT_HANDLE, (h >> 8) as u32 | 1);
+                    difftest::store32(c, slot + BOLT_HANDLE, (h >> 8) as u32 | 1);
                 }
                 Some(pick(h, &[1, 1, 1, 0, 2, u64::MAX]))
             }
@@ -8265,7 +8358,7 @@ mod tests {
                 } else {
                     BOLT_BLOCKS + 0x40 * ((h >> 10) as u32 & 7)
                 };
-                c.bus.write32(slot + BOLT_DATA, data);
+                difftest::store32(c, slot + BOLT_DATA, data);
                 None
             }
             _ => None,
@@ -8306,13 +8399,13 @@ mod tests {
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
         set_arg(c, 1, bolt_int(rng, bank));
         set_arg(c, 2, bolt_int(rng, index));
+        bolt_adopt(c, seed);
     }
     /// The handle release rewrites the slot's size.
     fn bolt_answer_free_slot(c: &mut Cpu, target: u32, h: u64, _regs: [u64; 6]) -> Option<u64> {
         if target == BOLT_ASYNC_RELEASE {
             let slot = c.bus.read32(BOLT_FOCUS);
-            c.bus
-                .write32(slot + BOLT_SIZE, ((h >> 12) as u32 & 0xf) * 0x400);
+            difftest::store32(c, slot + BOLT_SIZE, ((h >> 12) as u32 & 0xf) * 0x400);
         }
         None
     }
@@ -8373,6 +8466,7 @@ mod tests {
             .write32(BOLT_ELEMENT_B, (rng.next_u32() & 0xffff_0000) | index_b);
         set_arg(c, 0, wide(BOLT_ELEMENT_A, seed, 11));
         set_arg(c, 1, wide(BOLT_ELEMENT_B, seed, 12));
+        bolt_adopt(c, seed);
     }
 
     /// `strcasecmp` answers a sign from the names' bytes (and 0 for equal ones).
@@ -8429,6 +8523,7 @@ mod tests {
         let manager = if digit(seed, 3, 2) == 0 { 0 } else { obj(seed) };
         c.bus.write32(global(BOLT_INDEX_GLOBAL), manager);
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
+        bolt_adopt(c, seed);
     }
     boundary_test!(bolt_cache_init_boundary, 0x0019_ce68, bolt_cache_init_a, 32);
 
@@ -8444,6 +8539,7 @@ mod tests {
         let manager = if digit(seed, 3, 2) == 0 { 0 } else { obj(seed) };
         c.bus.write32(global(BOLT_INDEX_GLOBAL), manager);
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
+        bolt_adopt(c, seed);
     }
     /// Freeing a slot replaces the file index manager, which is read after the last slot. In half
     /// of the seeds it also replaces the stamps of all banks: a bank's is set after its last slot.
@@ -8458,9 +8554,9 @@ mod tests {
             let manager = if h & 3 == 0 { 0 } else { obj((h >> 2) as u32) };
             c.bus.write32(global(BOLT_INDEX_GLOBAL), manager);
             if (c.bus.read32(SEED) / 4).is_multiple_of(2) {
-                for bank in 0..BOLT_BANKS {
+                for bank in 0..BANKS {
                     let stamp = (h >> 8) as u32 | 2;
-                    c.bus.write32(BOLT_CACHE + BOLT_STAMPS + 4 * bank, stamp);
+                    difftest::store32(c, BOLT_CACHE + BOLT_STAMPS + 4 * bank, stamp);
                 }
             }
         }
@@ -8502,6 +8598,7 @@ mod tests {
             wide(slot, seed, 9)
         };
         set_arg(c, 2, slot_arg);
+        bolt_adopt(c, seed);
     }
     /// The unpacked size, the allocation (every third request succeeds at the latest) and the
     /// unpack's change of the slot's data word.
@@ -8538,7 +8635,7 @@ mod tests {
                 } else {
                     BOLT_BLOCKS + 0x40 * ((h >> 10) as u32 & 7)
                 };
-                c.bus.write32(slot + BOLT_DATA, data);
+                difftest::store32(c, slot + BOLT_DATA, data);
                 None
             }
             _ => None,
@@ -8575,6 +8672,7 @@ mod tests {
             bolt_int(rng, bank)
         };
         set_arg(c, 1, bank_arg);
+        bolt_adopt(c, seed);
     }
     boundary_test!(
         bolt_start_next_queued_boundary,
@@ -8621,6 +8719,7 @@ mod tests {
         };
         set_arg(c, 1, bank_arg);
         set_arg(c, 2, bolt_int(rng, size));
+        bolt_adopt(c, seed);
     }
     boundary_test!(
         bolt_ensure_budget_boundary,
@@ -8664,6 +8763,7 @@ mod tests {
         };
         set_arg(c, 1, bank_arg);
         set_arg(c, 2, bolt_int(rng, size));
+        bolt_adopt(c, seed);
     }
     boundary_test!(
         bolt_evict_bytes_boundary,
@@ -8724,6 +8824,7 @@ mod tests {
         set_arg(c, 3, sel(seed, 15, &[8, 0xb, 3, 0x1_0000_0008, u64::MAX]));
         set_arg(c, 4, flag(16));
         set_arg(c, 5, flag(17));
+        bolt_adopt(c, seed);
     }
     /// `strcmp` answers from the bytes; the handle release and the load change the forced slot's
     /// reference count behind the typed body's back (it is read after those calls).
@@ -8732,7 +8833,7 @@ mod tests {
         match target {
             BOLT_STRCMP => Some(bolt_strcmp(c, regs[0] as u32, regs[1] as u32)),
             BOLT_ASYNC_RELEASE | BOLT_LOAD_SLOT => {
-                c.bus.write32(slot + BOLT_REFS, (h >> 12) as u32 % 4);
+                difftest::store32(c, slot + BOLT_REFS, (h >> 12) as u32 % 4);
                 None
             }
             _ => None,
@@ -8801,6 +8902,7 @@ mod tests {
         bolt_prioritize_bank(c, seed, rng, bank, BOLT_KIND_MODEL);
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
         set_arg(c, 1, bolt_int(rng, bank));
+        bolt_adopt(c, seed);
     }
     boundary_test!(
         bolt_prioritize_models_boundary,
@@ -8821,6 +8923,7 @@ mod tests {
         bolt_prioritize_bank(c, seed, rng, bank, BOLT_KIND_TEXTURE);
         set_arg(c, 0, wide(BOLT_CACHE, seed, 1));
         set_arg(c, 1, bolt_int(rng, bank));
+        bolt_adopt(c, seed);
     }
     boundary_test!(
         bolt_prioritize_textures_boundary,
@@ -11708,6 +11811,17 @@ mod tests {
     // a re-read after it would see another manager whose word differs); seeds with
     // `seed % 4 == 3` unwind one of the first twelve calls.
     const FS_FX_MANAGER2: u32 = PART + 0x500;
+    /// Half of the seeds (the seed's digit 31) run with the game mode managers adopted (typed,
+    /// their guest words inverted so a raw read shows), as `GameModeMan_GetInstance` will leave
+    /// them; called after the fixture's last write, the callees change them through
+    /// `difftest::store32`.
+    fn fs_fx_adopt_managers(c: &mut Cpu, seed: u32, managers: &[u32]) {
+        if digit(seed, 31, 2) == 0 {
+            for &manager in managers {
+                difftest::adopt_stale::<GameModeMan>(c, manager);
+            }
+        }
+    }
     fn fs_fx_pre_on_activate(c: &mut Cpu, seed: u32, _rng: &mut Rng) {
         c.bus.write32(global(FS_GP_APP), FS_FX_APP);
         c.bus.write32(FS_FX_APP + FS_APP_MANAGER, FS_FX_MANAGER);
@@ -11719,12 +11833,13 @@ mod tests {
             sel(seed, 4, &[2u8, 2, 2, 0, 1, 3, 0x82, 0xff]) as u8,
         );
         set_arg(c, 0, wide(THIS, seed, 1));
+        fs_fx_adopt_managers(c, seed, &[FS_FX_MANAGER, FS_FX_MANAGER2]);
     }
     fn fs_ans_pre_on_activate(c: &mut Cpu, target: u32, h: u64, _regs: [u64; 6]) -> Option<u64> {
         if target == FS_PLAY_OBJECT_ANIM {
             match (h >> 40) % 6 {
-                0 => c.bus.write32(FS_FX_MANAGER, 2),
-                1 => c.bus.write32(FS_FX_MANAGER, 5),
+                0 => difftest::store32(c, FS_FX_MANAGER, 2),
+                1 => difftest::store32(c, FS_FX_MANAGER, 5),
                 2 => c.bus.write8(FS_STATE_KIND, 2),
                 3 => c.bus.write8(FS_STATE_KIND, 0),
                 4 => c.bus.write32(FS_FX_APP + FS_APP_MANAGER, FS_FX_MANAGER2),
@@ -11802,6 +11917,7 @@ mod tests {
             c.bus.write32(UNWIND_AT, (seed / 4) % 130);
         }
         set_arg(c, 0, wide(THIS, seed, 1));
+        fs_fx_adopt_managers(c, seed, &[FS_FX_MANAGER]);
     }
     fn fs_ans_pre_init(c: &mut Cpu, target: u32, h: u64, regs: [u64; 6]) -> Option<u64> {
         let sp = difftest::SP;
@@ -11863,11 +11979,10 @@ mod tests {
                 (h >> 16) as u32 % 6,
             ),
             3 => c.bus.write32(FS_RIDER_TABLE + 8, (h >> 16) as u32 % 6),
-            4 => c
-                .bus
-                .write32(FS_FX_MANAGER, [0u32, 1, 2, 3, 9][(h >> 8) as usize % 5]),
+            4 => difftest::store32(c, FS_FX_MANAGER, [0u32, 1, 2, 3, 9][(h >> 8) as usize % 5]),
             5 => c.bus.write32(THIS + SCREEN, obj((h >> 8) as u32)),
-            6 => c.bus.write32(
+            6 => difftest::store32(
+                c,
                 FS_FX_MANAGER + 0x18 + 4 * ((h >> 8) as u32 % 8),
                 (h >> 16) as u32,
             ),

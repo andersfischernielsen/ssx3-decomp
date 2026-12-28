@@ -28,7 +28,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{MUSIC_SYS, read_audio_base, with_audio_base};
+use ssx3_game_base::audio::{MUSIC_SYS, SsxAudio, audio_vbase, read_audio_base, with_audio_base};
+use ssx3_game_base::vbase::vbase;
 
 #[cfg(test)]
 const PLAYER_SONG: u32 = 0x408;
@@ -128,7 +129,8 @@ pub fn stream_handle(c: &mut Cpu) -> Result<u64, Unwound> {
 
 fn legacy_monitor_update(c: &mut Cpu, root: u64, dt: FpuF32) -> Flow {
     c.f[12] = dt.0;
-    let sound = c.lw(root as u32);
+    // `cStreamSys::_vb$12cBankManager`.
+    let sound = sx(vbase(c, root as u32));
     let table = c.lw(field(sound, SOUND_MONITOR_VTABLE));
     let delta = c.lh(field(table, MONITOR_UPDATE_SLOT)) as u32;
     let target = c.lw(field(table, MONITOR_UPDATE_SLOT + 4));
@@ -138,18 +140,19 @@ fn legacy_monitor_update(c: &mut Cpu, root: u64, dt: FpuF32) -> Flow {
 }
 
 pub fn update_banks_and_streams(c: &mut Cpu, audio: u64, dt: FpuF32) -> Flow {
-    let root = c.lw(field(audio, AUDIO_ROOT));
-    let queue = c.lw(root as u32);
+    // `cMusicSys::_vb$10cStreamSys`, then the stream system's bank manager.
+    let root = sx(audio_vbase(c, audio as u32, SsxAudio::MUSIC_SYS_VBASE));
+    let queue = sx(vbase(c, root as u32));
     legacy_call(c, LOAD_QUEUE_UPDATE, &[queue])?;
     legacy_call(c, CROWD_UPDATE, &[audio])?;
 
     // Both links remain live across callbacks. The original dt is restored
     // only for the monitor; every other boundary retains preceding clobbers.
-    let current_root = c.lw(field(audio, AUDIO_ROOT));
+    let current_root = sx(audio_vbase(c, audio as u32, SsxAudio::MUSIC_SYS_VBASE));
     legacy_monitor_update(c, current_root, dt)?;
     legacy_call(c, MUSIC_UPDATE, &[sx(field(audio, AUDIO_ROOT))])?;
     legacy_call(c, SPEECH_UPDATE, &[sx(field(audio, AUDIO_SPEECH))])?;
-    let streams = c.lw(field(audio, AUDIO_ROOT));
+    let streams = sx(audio_vbase(c, audio as u32, SsxAudio::MUSIC_SYS_VBASE));
     legacy_call(c, STREAMS_UPDATE, &[streams])?;
     Ok(())
 }
@@ -379,8 +382,8 @@ mod tests {
             assert_eq!(index, 0);
             assert_eq!(arguments[0], sx(SOUND_ONE));
             if c.bus.read32(MUTATE) != 0 {
-                c.bus.write32(AUDIO + AUDIO_ROOT, ROOT_TWO);
-                c.bus.write32(ROOT_ONE, SOUND_TWO);
+                difftest::store32(c, AUDIO + AUDIO_ROOT, ROOT_TWO);
+                difftest::store32(c, ROOT_ONE, SOUND_TWO);
             }
         }
     );
@@ -394,7 +397,7 @@ mod tests {
             assert_eq!(index, 1);
             assert_eq!(arguments[0] as u32, AUDIO);
             if c.bus.read32(MUTATE) != 0 {
-                c.bus.write32(ROOT_TWO, SOUND_THREE);
+                difftest::store32(c, ROOT_TWO, SOUND_THREE);
                 c.bus.write32(SOUND_THREE + SOUND_MONITOR_VTABLE, TABLE_TWO);
             }
         }
@@ -409,8 +412,8 @@ mod tests {
             assert_eq!(index, 2);
             assert_eq!(arguments[1], sx(BANK_MONITOR_TICK));
             if c.bus.read32(MUTATE) != 0 {
-                c.bus.write32(AUDIO + AUDIO_ROOT, ROOT_THREE);
-                c.bus.write32(ROOT_THREE, SOUND_TWO);
+                difftest::store32(c, AUDIO + AUDIO_ROOT, ROOT_THREE);
+                difftest::store32(c, ROOT_THREE, SOUND_TWO);
                 c.bus.write32(SOUND_TWO + SOUND_MONITOR_VTABLE, 0);
                 c.bus.write16(TABLE_TWO + MONITOR_UPDATE_SLOT, 0x7ffc);
             }
@@ -426,8 +429,8 @@ mod tests {
             assert_eq!(index, 3);
             assert_eq!(arguments[0], sx(AUDIO + AUDIO_ROOT));
             if c.bus.read32(MUTATE) != 0 {
-                c.bus.write32(AUDIO + AUDIO_ROOT, ROOT_TWO);
-                c.bus.write32(ROOT_TWO, SOUND_ONE);
+                difftest::store32(c, AUDIO + AUDIO_ROOT, ROOT_TWO);
+                difftest::store32(c, ROOT_TWO, SOUND_ONE);
             }
         }
     );
@@ -441,8 +444,8 @@ mod tests {
             assert_eq!(index, 4);
             assert_eq!(arguments[0], sx(AUDIO + AUDIO_SPEECH));
             match c.bus.read32(MUTATE) {
-                1 => c.bus.write32(AUDIO + AUDIO_ROOT, ROOT_ONE),
-                2 => c.bus.write32(AUDIO + AUDIO_ROOT, 0),
+                1 => difftest::store32(c, AUDIO + AUDIO_ROOT, ROOT_ONE),
+                2 => difftest::store32(c, AUDIO + AUDIO_ROOT, 0),
                 _ => {}
             }
         }
@@ -461,7 +464,7 @@ mod tests {
                 sx(ROOT_ONE)
             };
             assert_eq!(arguments[0], root);
-            c.bus.write32(AUDIO + AUDIO_ROOT, ROOT_THREE);
+            difftest::store32(c, AUDIO + AUDIO_ROOT, ROOT_THREE);
         }
     );
 
@@ -733,6 +736,13 @@ mod tests {
                 }
                 if seed % 7 != 0 {
                     c.bus.write32(UNWIND_AT, seed % 7 - 1);
+                }
+                // Odd seeds: the virtual-base words typed, their blocks wrong (the fakes'
+                // root swaps store through them).
+                if seed % 2 == 1 {
+                    for at in [AUDIO + AUDIO_ROOT, ROOT_ONE, ROOT_TWO, ROOT_THREE] {
+                        difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+                    }
                 }
             },
         );
