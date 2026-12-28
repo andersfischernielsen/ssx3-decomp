@@ -32,8 +32,11 @@ use ssx3_ee_rt::cpu::{
     sx,
 };
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{BANK_MONITOR, SsxAudio, read_audio, read_audio_base, with_audio};
+use ssx3_game_base::audio::{
+    BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
+};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
 
@@ -51,14 +54,19 @@ const SSX_AUDIO_ARCADE_SAY_2133: u32 = 0x002a_3de0;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
-/// `SSXAudioSystem`: the push monitor, the push-bank/push-sample tables, the held sound-manager
-/// reference and the last trick-meter sound handle.
-const SELF_MGR: u32 = 0x0000;
+/// `SSXAudioSystem`: the push monitor (the bank manager's virtual-base word
+/// `cBankSys::_vb$12cBankManager`, `+0`), the push-bank/push-sample tables, the held
+/// sound-manager reference (the stream system's virtual-base word `cMusicSys::_vb$10cStreamSys`,
+/// `+0x118`, whose own first word names the bank manager) and the last trick-meter sound handle.
+/// The virtual-base words are read with `audio_vbase`/`vbase`.
+#[cfg(test)]
+const SELF_MGR: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const SELF_BANK_TABLE: u32 = 0x0004;
 #[cfg(test)]
 const SELF_SAMPLE_TABLE: u32 = 0x0008;
-const SELF_HOLDER: u32 = 0x0118;
+#[cfg(test)]
+const SELF_HOLDER: u32 = SsxAudio::MUSIC_SYS_VBASE;
 #[cfg(test)]
 const SELF_TRICK_METER_HANDLE: u32 = 0x5fdc;
 
@@ -110,11 +118,6 @@ const RIDER_SOURCE: u32 = 0x110;
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
-#[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
@@ -148,7 +151,7 @@ fn queue_store(
 /// system's push arrays. Each table store re-reads the current count and table pointer at its
 /// original point.
 fn push_voice_entry(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
-    let mgr = rd32(c, self_.wrapping_add(SELF_MGR));
+    let mgr = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let queue = mgr.wrapping_add(MGR_SUB);
 
     let cur_old = bm(c, mgr, |a| a.opts_inst as u32);
@@ -203,11 +206,11 @@ fn push_voice_entry(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
     queue_store(c, mgr, |a| a.opts_close_on_end, 2, 0, 1);
 
     // pushBank[count] = 0; pushSample[count] = sample (the monitor is re-read from self).
-    let mgr_b = rd32(c, self_.wrapping_add(SELF_MGR));
+    let mgr_b = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let bank_table = read_audio(c, self_, |a| a.bank_sys_bank);
     let cur = bm(c, mgr_b, |a| a.opts_inst as u32);
     wr32(c, bank_table.wrapping_add(cur.wrapping_shl(2)), 0);
-    let mgr_s = rd32(c, self_.wrapping_add(SELF_MGR));
+    let mgr_s = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let sample_table = read_audio(c, self_, |a| a.bank_sys_patch);
     let cur = bm(c, mgr_s, |a| a.opts_inst as u32);
     wr32(c, sample_table.wrapping_add(cur.wrapping_shl(2)), sample);
@@ -237,8 +240,8 @@ pub fn ssx_audio_system_start_trick_meter_sound(c: &mut Cpu, self_: u32, rider: 
 
     let previous = read_audio(c, self_, |a| a.uber_spin_handle) as u32;
     if previous != 0xffff_ffff {
-        let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
-        let root = rd32(c, holder);
+        let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
+        let root = vbase(c, holder);
         let queue = root.wrapping_add(MGR_SUB);
         c.f[12] = 0;
         let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [queue, previous, 1])?;
@@ -246,9 +249,9 @@ pub fn ssx_audio_system_start_trick_meter_sound(c: &mut Cpu, self_: u32, rider: 
 
     push_voice_entry(c, self_, 0x66)?;
 
-    let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
+    let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
     let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 9, 0])?;
-    let root = rd32(c, holder);
+    let root = vbase(c, holder);
     let cur = bm(c, root, |a| a.opts_inst as u32);
     let gain_table = bm(c, root, |a| a.opts_vol_control);
     wr32(c, gain_table.wrapping_add(cur.wrapping_shl(2)), gain);
@@ -287,9 +290,9 @@ pub fn ssx_audio_system_on_trick_landed(
 
     push_voice_entry(c, self_, 0x67)?;
 
-    let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
+    let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
     let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 9, 0])?;
-    let root = rd32(c, holder);
+    let root = vbase(c, holder);
     let cur = bm(c, root, |a| a.opts_inst as u32);
     let gain_table = bm(c, root, |a| a.opts_vol_control);
     wr32(c, gain_table.wrapping_add(cur.wrapping_shl(2)), gain);
@@ -323,8 +326,8 @@ pub fn ssx_audio_system_play_anim_event_sound51(c: &mut Cpu, self_: u32, rider: 
     push_voice_entry(c, self_, 0x50)?;
 
     // Root monitor: volume[count] = 127, then clamp the record's volume byte.
-    let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
-    let root = rd32(c, holder);
+    let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
+    let root = vbase(c, holder);
     let params = root.wrapping_add(MGR_SUB);
     let cur0 = bm(c, root, |a| a.opts_inst as u32);
     let table38 = bm(c, root, |a| a.opts_base_vol);
@@ -364,24 +367,24 @@ pub fn ssx_audio_system_play_anim_event_sound51(c: &mut Cpu, self_: u32, rider: 
     c.sb(record, vol as u64);
 
     // Gain pointer in the root's gain table (holder captured before the call).
-    let holder_gain = rd32(c, self_.wrapping_add(SELF_HOLDER));
+    let holder_gain = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
     let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
-    let root_gain = rd32(c, holder_gain);
+    let root_gain = vbase(c, holder_gain);
     let cur_gain = bm(c, root_gain, |a| a.opts_inst as u32);
     let gain_table = bm(c, root_gain, |a| a.opts_vol_control);
     wr32(c, gain_table.wrapping_add(cur_gain.wrapping_shl(2)), gain);
 
     // Source pointer `rider+0x110` in the root's inline target array.
     let source = rider.wrapping_add(RIDER_SOURCE);
-    let holder_src = rd32(c, self_.wrapping_add(SELF_HOLDER));
-    let root_src = rd32(c, holder_src);
+    let holder_src = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
+    let root_src = vbase(c, holder_src);
     let cur_src = bm(c, root_src, |a| a.opts_inst as u32);
     set_position(c, root_src, cur_src, source);
 
     // Listener index in the root's listener table.
-    let holder_lst = rd32(c, self_.wrapping_add(SELF_HOLDER));
+    let holder_lst = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
     let listener = gcall(c, SSX_AUDIO_GET_RIDER_LISTENER_INDEX, [self_, rider])?;
-    let root_lst = rd32(c, holder_lst);
+    let root_lst = vbase(c, holder_lst);
     let cur_lst = bm(c, root_lst, |a| a.opts_inst as u32);
     let listener_table = bm(c, root_lst, |a| a.opts_viewport);
     wr32(
@@ -452,6 +455,17 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the three virtual-base words (`SELF+0`, `SELF+0x118`, `HOLDER`; their blocks made
+    /// stale) on about half the seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in [SELF + SELF_MGR, SELF + SELF_HOLDER, HOLDER] {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
 
     // The offsets of typed fields, to fill the block.
     const RIDER_LOCAL: u32 = 0x87c;
@@ -654,6 +668,7 @@ mod tests {
                 put32(c, SELF + SELF_TRICK_METER_HANDLE, previous);
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(RIDER);
+                adopt_vbases(c, seed);
                 hold_live::<Rider>(c, RIDER);
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
@@ -719,6 +734,7 @@ mod tests {
                 put64(c, CFG + CFG_REPLAY, replay);
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(RIDER);
+                adopt_vbases(c, seed);
                 hold_live::<Rider>(c, RIDER);
                 c.g[A2][0] = sx(run);
                 c.g[A3][0] = ubers;
@@ -775,6 +791,7 @@ mod tests {
                 put32(c, RIDER + RIDER_LOCAL, local);
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(RIDER);
+                adopt_vbases(c, seed);
                 hold_live::<Rider>(c, RIDER);
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;

@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
 use ssx3_game_base::pathfinder::{PathPlayer, PathRequest, read_player, with_player};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,6 +77,10 @@ const GP_SPEECH_SYSTEM: u32 = 0x6c4;
 /// fields: `speech_instance`, `speech_bank_mem`, `speech_callback`, `speech_callback_instance`).
 const SPEECH_VTABLE: u32 = 0x1bc;
 const SPEECH_BIG_NAMES: u32 = 0x158;
+// The virtual-base words (typed, `vbase`/`set_vbase`): the speech system's own
+// `_vb$10cStreamSys` at `+0` (`audio + 0x5560`), the stream system's `_vb$12cBankManager` (its
+// first word; `+0xc98` when the speech system is in charge, else `audio + 0x7768`) and the bank
+// monitor's `cSndPlayOpts::_vb$9cSoundSys` (`bank + 0x1d8`; `+0x3a0` when in charge).
 const SPEECH_SOUNDSYS_BASE: u32 = 0x1c0;
 const SPEECH_BANKMANAGER_BASE: u32 = 0x1c8;
 const SPEECH_STREAMSYS_BASE: u32 = 0xc98;
@@ -356,36 +361,36 @@ pub fn speech_system_ctor(
             let vsound = this.wrapping_add(SPEECH_SOUNDSYS_BASE);
             let vstream = this.wrapping_add(SPEECH_STREAMSYS_BASE);
             let vbank = this.wrapping_add(SPEECH_BANKMANAGER_BASE);
-            wr32(c, this.wrapping_add(SPEECH_STREAMSYS_BASE), vbank);
-            wr32(c, this, vstream);
-            wr32(c, this.wrapping_add(SPEECH_SOUNDSYS_PTR), vsound);
+            set_vbase(c, this.wrapping_add(SPEECH_STREAMSYS_BASE), vbank);
+            set_vbase(c, this, vstream);
+            set_vbase(c, this.wrapping_add(SPEECH_SOUNDSYS_PTR), vsound);
             gcall(c, C_SOUNDSYS_CTOR, [vsound, heap, vstream, max_streams])?;
-            let bank = rd32(c, this.wrapping_add(SPEECH_STREAMSYS_BASE));
+            let bank = vbase(c, this.wrapping_add(SPEECH_STREAMSYS_BASE));
             gcall(c, C_BANKMANAGER_CTOR, [bank, 0, max_banks, heap])?;
-            let stream = rd32(c, this);
+            let stream = vbase(c, this);
             gcall(
                 c,
                 C_STREAMSYS_CTOR,
                 [stream, 0, max_banks, max_streams, heap],
             )?;
         }
-        let stream = rd32(c, this);
-        let bank = rd32(c, stream);
-        let sound = rd32(c, bank.wrapping_add(SOUNDSYS_SOUNDSYS_PTR));
+        let stream = vbase(c, this);
+        let bank = vbase(c, stream);
+        let sound = vbase(c, bank.wrapping_add(SOUNDSYS_SOUNDSYS_PTR));
         wr32(
             c,
             sound.wrapping_add(SOUNDSYS_VTABLE_SLOT),
             VT_SPEECH_SOUNDSYS,
         );
-        let stream = rd32(c, this);
-        let bank = rd32(c, stream);
+        let stream = vbase(c, this);
+        let bank = vbase(c, stream);
         wr32(
             c,
             bank.wrapping_add(BANKMANAGER_MONITOR_VTABLE),
             VT_SPEECH_BANKMONITOR,
         );
-        let stream = rd32(c, this);
-        let bank = rd32(c, stream);
+        let stream = vbase(c, this);
+        let bank = vbase(c, stream);
         wr32(
             c,
             bank.wrapping_add(BANKMANAGER_VTABLE),
@@ -395,15 +400,15 @@ pub fn speech_system_ctor(
             copy_qwords(c, VT_SPEECH_SOUNDSYS, local, 4);
             copy_qwords(c, VT_SPEECH_BANKMANAGER, local.wrapping_add(0x20), 7);
             let orig_sound = c.lhu(VT_SPEECH_SOUNDSYS.wrapping_add(8)) as u32;
-            let stream = rd32(c, this);
-            let bank = rd32(c, stream);
-            let sound = rd32(c, bank.wrapping_add(SOUNDSYS_SOUNDSYS_PTR));
+            let stream = vbase(c, this);
+            let bank = vbase(c, stream);
+            let sound = vbase(c, bank.wrapping_add(SOUNDSYS_SOUNDSYS_PTR));
             wr32(c, sound.wrapping_add(SOUNDSYS_VTABLE_SLOT), local);
             let delta = this.wrapping_sub(sound.wrapping_sub(SPEECH_SOUNDSYS_BASE));
             c.sh(local.wrapping_add(8), orig_sound.wrapping_add(delta) as u64);
             let orig_bank = c.lhu(VT_SPEECH_BANKMANAGER.wrapping_add(8)) as u32;
-            let stream = rd32(c, this);
-            let bank = rd32(c, stream);
+            let stream = vbase(c, this);
+            let bank = vbase(c, stream);
             wr32(
                 c,
                 bank.wrapping_add(BANKMANAGER_VTABLE),
@@ -425,20 +430,9 @@ pub fn speech_system_ctor(
         wr32(c, at, this);
         let array = gcall(c, OPERATOR_NEW, [8, SPEECH_INSTANCE_NAME, 0, 0])?;
         with_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance = array);
-        let mut i: u32 = 0;
-        loop {
+        for i in 0..2u32 {
             let array = read_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance);
-            let at = i.wrapping_shl(2).wrapping_add(array);
-            i = sx(i.wrapping_add(1)) as u32;
-            let more = (i as i64) < 2;
-            wr32(c, at, 0);
-            if more {
-                if event_due(c) {
-                    deliver_event_here(c, 0x002b_09b0);
-                }
-            } else {
-                break;
-            }
+            wr32(c, i.wrapping_shl(2).wrapping_add(array), 0);
         }
         gcall(c, C_SPEECHSYS_CLEAR_REQUESTS, [this, 2])?;
         copy_big_name(
@@ -942,6 +936,17 @@ mod tests {
                 let max_banks = (r.next_u32() % 8) as u32;
                 let max_streams = (r.next_u32() % 8) as u32;
                 let heap = (r.next_u32() % 3) as u32;
+                // About half the seeds: the vbase words the ctor reads are typed objects (the
+                // stream system's word is left a guest word: in this fixture it lies inside the
+                // extent of the speech system's audio view).
+                if seed / 6 % 2 == 1 {
+                    let words = if in_charge == 0 {
+                        [SPEECH_SYSTEM, SPEECH_BANKMGR + SOUNDSYS_SOUNDSYS_PTR]
+                    } else {
+                        [SPEECH_SYSTEM, SPEECH_SYSTEM + SPEECH_SOUNDSYS_PTR]
+                    };
+                    ssx3_game_base::vbase::adopt_vbases(c, 0, &words);
+                }
                 c.g[A0][0] = sx(SPEECH_SYSTEM);
                 c.g[A1][0] = in_charge;
                 c.g[A2][0] = sx(max_banks);

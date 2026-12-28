@@ -32,8 +32,9 @@ use crate::soundsys_20::{mgr_word, opts_word, set_mgr_dword, set_mgr_word};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{read_air_predictor, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,12 +60,14 @@ const MEMSET: u32 = 0x0041_6210;
 /// the push-bank array, `+8` the push-sample array).
 const GP_BANK_SYS: u32 = 0x574;
 
-/// The audio system object: the bank monitor pointer (`+0`), the push-bank and
-/// push-sample array pointers (`+4`, `+8`), and the sound-root object pointer (`+0x118`).
+/// The audio system object: the bank monitor pointer (`+0`, `cBankSys`'s virtual base), the
+/// push-bank and push-sample array pointers (`+4`, `+8`), and the sound-root object pointer
+/// (`+0x118`, `cMusicSys`'s virtual base); the virtual-base words are typed ([`audio_vbase`]).
 #[cfg(test)]
 const SYS_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const SYS_PUSH_SAMPLE: u32 = 0x8;
+#[cfg(test)]
 const SYS_SND_ROOT: u32 = 0x118;
 
 /// `BankMonitor` / `cSndPlayOpts` layout (the queue starts at `monitor + 0x1d8`).
@@ -374,16 +377,16 @@ pub fn audio_on_delayed_sound_pitched(c: &mut Cpu, req64: u64) -> R<u32> {
     let req = req64 as u32;
     let gp = gp32(c);
     let bank_sys = rd32(c, gp.wrapping_add(GP_BANK_SYS));
-    let monitor = rd32(c, bank_sys);
+    let monitor = audio_vbase(c, bank_sys, SsxAudio::BANK_SYS_VBASE);
     let req_bank = timer_word(c, req, REQ_BANK);
     let req_sample = timer_word(c, req, REQ_SAMPLE);
     push_common_entry(c, monitor)?;
     // pushBank[count] and pushSample[count] through the captured bank system.
-    let monitor_b = rd32(c, bank_sys);
+    let monitor_b = audio_vbase(c, bank_sys, SsxAudio::BANK_SYS_VBASE);
     let push_bank = read_audio(c, bank_sys, |a| a.bank_sys_bank);
     let count = mgr_word(c, monitor_b, MON_COUNT);
     wr32(c, push_bank.wrapping_add(count.wrapping_shl(2)), req_bank);
-    let monitor_s = rd32(c, bank_sys);
+    let monitor_s = audio_vbase(c, bank_sys, SsxAudio::BANK_SYS_VBASE);
     let push_sample = read_audio(c, bank_sys, |a| a.bank_sys_patch);
     let count = mgr_word(c, monitor_s, MON_COUNT);
     wr32(
@@ -395,7 +398,7 @@ pub fn audio_on_delayed_sound_pitched(c: &mut Cpu, req64: u64) -> R<u32> {
     let gp = gp32(c);
     let bank_sys_gain = rd32(c, gp.wrapping_add(GP_BANK_SYS));
     let gain_value = timer_word(c, req, REQ_PTR);
-    let monitor_g = rd32(c, bank_sys_gain);
+    let monitor_g = audio_vbase(c, bank_sys_gain, SsxAudio::BANK_SYS_VBASE);
     let count = mgr_word(c, monitor_g, MON_COUNT);
     let gains = mgr_word(c, monitor_g, MON_GAINS);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain_value);
@@ -403,7 +406,7 @@ pub fn audio_on_delayed_sound_pitched(c: &mut Cpu, req64: u64) -> R<u32> {
     let gp = gp32(c);
     let bank_sys_vol = rd32(c, gp.wrapping_add(GP_BANK_SYS));
     let req_vol = timer_word(c, req, REQ_VOLUME);
-    let monitor_v = rd32(c, bank_sys_vol);
+    let monitor_v = audio_vbase(c, bank_sys_vol, SsxAudio::BANK_SYS_VBASE);
     let count = mgr_word(c, monitor_v, MON_COUNT);
     let queue_v = monitor_v.wrapping_add(MON_QUEUE);
     let t38 = opts_word(c, queue_v, Q_TABLE_38);
@@ -416,7 +419,7 @@ pub fn audio_on_delayed_sound_pitched(c: &mut Cpu, req64: u64) -> R<u32> {
     let pitch = c.peek_at(&[req.wrapping_add(REQ_PITCH)], |c| {
         c.lhu(req.wrapping_add(REQ_PITCH))
     });
-    let monitor_p = rd32(c, bank_sys_play);
+    let monitor_p = audio_vbase(c, bank_sys_play, SsxAudio::BANK_SYS_VBASE);
     let count = mgr_word(c, monitor_p, MON_COUNT);
     let records_1f8 = mgr_word(c, monitor_p, MON_RECORDS_1F8);
     let pitch_at = records_1f8
@@ -496,21 +499,21 @@ pub fn ssx_audio_system_start_board_base_loop(c: &mut Cpu, this64: u64, rider64:
         replay_flag = (replay < 1) as u32;
     }
     let bank = call_words(c, SSX_AUDIO_SYSTEM_GET_BOARD_BANK, &[this64, 0])? as u32;
-    let monitor = rd32(c, this);
+    let monitor = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     push_common_entry(c, monitor)?;
     // pushBank[count] = bank; pushSample[count] = 0.
-    let monitor_b = rd32(c, this);
+    let monitor_b = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     let push_bank = read_audio(c, this, |a| a.bank_sys_bank);
     let count = mgr_word(c, monitor_b, MON_COUNT);
     wr32(c, push_bank.wrapping_add(count.wrapping_shl(2)), bank);
-    let monitor_s = rd32(c, this);
+    let monitor_s = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     let push_sample = read_audio(c, this, |a| a.bank_sys_patch);
     let count = mgr_word(c, monitor_s, MON_COUNT);
     wr32(c, push_sample.wrapping_add(count.wrapping_shl(2)), 0);
 
     // Root monitor: clear its volume table entry, then write the clamped byte into its record.
-    let root_obj = rd32(c, this.wrapping_add(SYS_SND_ROOT));
-    let root_mon = rd32(c, root_obj);
+    let root_obj = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon = vbase(c, root_obj);
     let root_count = mgr_word(c, root_mon, MON_COUNT);
     let root_queue = root_mon.wrapping_add(MON_QUEUE);
     let root_t38 = opts_word(c, root_queue, Q_TABLE_38);
@@ -519,9 +522,9 @@ pub fn ssx_audio_system_start_board_base_loop(c: &mut Cpu, this64: u64, rider64:
     c.sb(record, byte as u64);
 
     // Channel gain at channel 6, stored in the root monitor captured before the call.
-    let root_before_gain = rd32(c, this.wrapping_add(SYS_SND_ROOT));
+    let root_before_gain = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
     let gain = call_words(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, &[this64, 6, 0])?;
-    let mon_gain = rd32(c, root_before_gain);
+    let mon_gain = vbase(c, root_before_gain);
     let count_gain = mgr_word(c, mon_gain, MON_COUNT);
     let gains = mgr_word(c, mon_gain, MON_GAINS);
     wr32(
@@ -531,8 +534,8 @@ pub fn ssx_audio_system_start_board_base_loop(c: &mut Cpu, this64: u64, rider64:
     );
 
     // Source pointer = rider + 0x110.
-    let root_src = rd32(c, this.wrapping_add(SYS_SND_ROOT));
-    let mon_src = rd32(c, root_src);
+    let root_src = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let mon_src = vbase(c, root_src);
     let count_src = mgr_word(c, mon_src, MON_COUNT);
     set_mgr_word(
         c,
@@ -542,8 +545,8 @@ pub fn ssx_audio_system_start_board_base_loop(c: &mut Cpu, this64: u64, rider64:
     );
 
     // Callback key (8-byte unaligned copy from 0x4a3688) into root queue slot 0x40 + 8*count.
-    let root_key = rd32(c, this.wrapping_add(SYS_SND_ROOT));
-    let mon_key = rd32(c, root_key);
+    let root_key = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let mon_key = vbase(c, root_key);
     let key = Addr(CALLBACK_KEY).read_u64_unaligned(c);
     let count_key = mgr_word(c, mon_key, MON_COUNT);
     // The key lands in the play options' callback of the new slot.
@@ -557,21 +560,21 @@ pub fn ssx_audio_system_start_board_base_loop(c: &mut Cpu, this64: u64, rider64:
     );
 
     // Object pointer = rider.
-    let root_obj2 = rd32(c, this.wrapping_add(SYS_SND_ROOT));
-    let mon_obj = rd32(c, root_obj2);
+    let root_obj2 = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let mon_obj = vbase(c, root_obj2);
     let count_obj = mgr_word(c, mon_obj, MON_COUNT);
     let table_obj = mgr_word(c, mon_obj, MON_TABLE_238);
     wr32(c, table_obj.wrapping_add(count_obj.wrapping_shl(2)), rider);
 
     // Listener index, stored in the root monitor captured before the call; radius 100,
     // vanish -1 are in f12/f13 for the radius call.
-    let root_before_listener = rd32(c, this.wrapping_add(SYS_SND_ROOT));
+    let root_before_listener = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
     let listener = call_words(
         c,
         SSX_AUDIO_SYSTEM_GET_RIDER_LISTENER_INDEX,
         &[this64, rider64],
     )?;
-    let mon_listener = rd32(c, root_before_listener);
+    let mon_listener = vbase(c, root_before_listener);
     c.f[12] = 0x42c8_0000;
     let count_listener = mgr_word(c, mon_listener, MON_COUNT);
     let table_listener = mgr_word(c, mon_listener, MON_TABLE_23C);
@@ -580,26 +583,26 @@ pub fn ssx_audio_system_start_board_base_loop(c: &mut Cpu, this64: u64, rider64:
     wr32(c, listener_at, listener as u32);
 
     // SndPlayParams_SetRadiusVanish(&root_monitor->queue, 100.0f, -1.0f).
-    let root_radius = rd32(c, this.wrapping_add(SYS_SND_ROOT));
-    let mon_radius = rd32(c, root_radius);
+    let root_radius = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let mon_radius = vbase(c, root_radius);
     let queue_radius = mon_radius.wrapping_add(MON_QUEUE);
     call_words(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, &[sx(queue_radius)])?;
 
     // Table 0x254[count] = 0; when replaying, table 0x258[count] = 1 and 0x25c[count] = view.
-    let root_254 = rd32(c, this.wrapping_add(SYS_SND_ROOT));
-    let mon_254 = rd32(c, root_254);
+    let root_254 = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let mon_254 = vbase(c, root_254);
     let count_254 = mgr_word(c, mon_254, MON_COUNT);
     let table_254 = mgr_word(c, mon_254, MON_TABLE_254);
     wr32(c, table_254.wrapping_add(count_254.wrapping_shl(2)), 0);
     if replay_flag != 0 {
-        let root_flag = rd32(c, this.wrapping_add(SYS_SND_ROOT));
-        let mon_flag = rd32(c, root_flag);
+        let root_flag = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+        let mon_flag = vbase(c, root_flag);
         let count_flag = mgr_word(c, mon_flag, MON_COUNT);
         let table_flag = mgr_word(c, mon_flag, MON_TABLE_258);
         wr32(c, table_flag.wrapping_add(count_flag.wrapping_shl(2)), 1);
-        let root_view = rd32(c, this.wrapping_add(SYS_SND_ROOT));
+        let root_view = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
         let view = read_rider(c, rider, |x| x.view_index) as u32;
-        let mon_view = rd32(c, root_view);
+        let mon_view = vbase(c, root_view);
         let count_view = mgr_word(c, mon_view, MON_COUNT);
         let table_view = mgr_word(c, mon_view, MON_TABLE_25C);
         wr32(c, table_view.wrapping_add(count_view.wrapping_shl(2)), view);
@@ -919,15 +922,16 @@ mod tests {
     gated!(
         fake_00287968 s07 OVERRIDE_00287968 f_00287968__generated |c| {
             let this = c.g[A0][0] as u32;
-            let orig_root = c.bus.read32(this.wrapping_add(SYS_SND_ROOT));
+            // The two virtual-base words may be typed (odd seeds of the board-loop test).
+            let orig_root = vbase(c, this.wrapping_add(SYS_SND_ROOT));
             let mutate = c.bus.read32(CFG_BOARD_MUTATE);
             if mutate & 1 != 0 {
                 let alt = c.bus.read32(CFG_BOARD_ALT_ROOT);
-                c.bus.write32(this.wrapping_add(SYS_SND_ROOT), alt);
+                crate::difftest::store32(c, this.wrapping_add(SYS_SND_ROOT), alt);
             }
             if mutate & 2 != 0 {
                 let alt_mon = c.bus.read32(CFG_BOARD_ALT_MON);
-                c.bus.write32(orig_root, alt_mon);
+                crate::difftest::store32(c, orig_root, alt_mon);
             }
             let v = c.bus.read64(CFG_GAIN);
             answer(c, v)
@@ -1160,6 +1164,10 @@ mod tests {
             D_REQ + REQ_PITCH,
             (r.next_u32() & 0xffff) | ((seed as u32 & 7) << 13),
         );
+        // Odd seeds: the bank system's virtual-base word typed, its block wrong.
+        if seed % 2 == 1 {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, D_BANK_SYS);
+        }
         c.g[A0][0] = sx(D_REQ);
         let req64 = if seed % 3 == 0 {
             (0x1u64 << 32) | D_REQ as u64
@@ -1456,6 +1464,12 @@ mod tests {
             0 => (0x1u64 << 32) | B_RIDER as u64,
             _ => sx(B_RIDER),
         };
+        // Odd seeds: the virtual-base words typed (the gain fake's root swaps go through them).
+        if seed % 2 == 1 {
+            for at in [B_THIS, B_THIS + SYS_SND_ROOT, B_ROOT_PTR, B_ALT_ROOT_PTR] {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
         c.g[A0][0] = this64;
         c.g[A1][0] = rider64;
     }

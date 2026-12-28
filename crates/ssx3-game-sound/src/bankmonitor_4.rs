@@ -35,6 +35,7 @@ use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, read_audio_base};
 use ssx3_game_base::pathfinder::{
     read_player, read_request, read_track, with_player, with_request, with_track,
 };
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::printf::Arg;
 
 type R<T> = Result<T, Unwound>;
@@ -630,10 +631,11 @@ fn call_player<const N: usize>(c: &mut Cpu, slot: u32, args: [u64; N]) -> R<u64>
     call_method(c, methods.wrapping_add(slot), args)
 }
 
-/// The speech system's streams, as a whole register.
+/// The speech system's streams (the `cStreamSys` its `_vb$10cStreamSys` names, `audio +
+/// 0x5560`), as a whole (sign-extended) register.
 fn speech_streams(c: &mut Cpu) -> u64 {
     let system = speech_system(c);
-    c.lw(system)
+    sx(vbase(c, system))
 }
 
 /// Starts the speech from the file `path`; returns its handle.
@@ -665,9 +667,6 @@ fn speech_bank(c: &mut Cpu, this: u32, event: u32) -> R<i32> {
     let mut index = 0;
     while index < rd32(c, this.wrapping_add(SPEECH_BANK_COUNT)) as i32 {
         let bank = c.lw(banks.wrapping_add((index as u32).wrapping_shl(2)));
-        if index > 0 && event_due(c) {
-            deliver_event_here(c, 0x002b_0538);
-        }
         let id = c.lw(event);
         if call_words(c, SPEECH_BANK_HAS_ID, &[bank, id])? != 0 {
             found = index;
@@ -744,8 +743,9 @@ pub fn speech_instance_play_event(c: &mut Cpu, inst: u64, event: u32) -> R<u64> 
                 (IDLE_DELAY_MS, TIMER_IDLE)
             };
             let callback = Addr(callback).read_u64_unaligned(c);
+            // The stream system's `_vb$12cBankManager`, then its bank monitor.
             let streams = speech_streams(c) as u32;
-            let monitor = sx(rd32(c, streams).wrapping_add(SPEECH_MONITOR));
+            let monitor = sx(vbase(c, streams).wrapping_add(SPEECH_MONITOR));
             let delay = sx(delay as u32);
             let args = [monitor, delay, callback, inst, handle, volume, 0, 0];
             call_words(c, BANK_MONITOR_ADD_TIMER, &args)?;
@@ -2188,7 +2188,7 @@ mod value_tests {
     const EVENT: u32 = OTHER + 0x500;
     const BANKS: u32 = OTHER + 0x600;
 
-    fn play_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, _: u32) {
+    fn play_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
         audio_fakes::texts(c);
         fill(c, r, OBJECT, 0x900 / 4);
         fill(c, r, OTHER, 0x800 / 4);
@@ -2265,8 +2265,15 @@ mod value_tests {
             ],
         );
         s.store_at(r.next_u32() % 12, at, value);
+        // The callee's store reaches the typed vbase word when one is live.
+        s.on_store(|c, addr, value| crate::difftest::store32(c, addr, value));
         c.g[A0][0] = pointer(r, OBJECT);
         c.g[A1][0] = pointer(r, EVENT);
+        // About half the seeds: the speech systems' and the stream system's vbase words are
+        // typed objects.
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            ssx3_game_base::vbase::adopt_vbases(c, 0, &[SYSTEMS[0], SYSTEMS[1], STREAMS]);
+        }
     }
 
     #[test]

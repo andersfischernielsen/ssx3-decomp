@@ -23,7 +23,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{BANK_MONITOR, SsxAudio, read_audio, read_audio_base, with_audio};
+use ssx3_game_base::audio::{
+    BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
+};
+use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
 
@@ -47,16 +50,20 @@ const MEMSET: u32 = 0x0041_6210;
 const INI_CURSOR: u32 = 0x8;
 const INI_TOKEN: u32 = 0xc;
 
-/// `SSXAudioSystem` / global bank system (`gp+0x574`): the monitor (`+0`), push-bank array
-/// (`+4`), push-sample array (`+8`), the sound-root holder (`+0x118`) whose first word is the
-/// root monitor, and the restart handle (`+0x5fcc`).
+/// `SSXAudioSystem` / global bank system (`gp+0x574`): the bank manager's virtual-base word
+/// (`cBankSys::_vb$12cBankManager`, `+0`), push-bank array (`+4`), push-sample array (`+8`), the
+/// stream system's virtual-base word (`cMusicSys::_vb$10cStreamSys`, `+0x118`, whose own first
+/// word names the bank manager), and the restart handle (`+0x5fcc`). The virtual-base words are
+/// read with `audio_vbase`/`vbase`.
 const GP_BANK_SYS: u32 = 0x574;
-const SYS_MONITOR: u32 = 0x0;
+#[cfg(test)]
+const SYS_MONITOR: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const SYS_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const SYS_PUSH_SAMPLE: u32 = 0x8;
-const SYS_SND_ROOT: u32 = 0x118;
+#[cfg(test)]
+const SYS_SND_ROOT: u32 = SsxAudio::MUSIC_SYS_VBASE;
 #[cfg(test)]
 const SYS_HANDLE_SOUND: u32 = 0x5fcc;
 
@@ -298,16 +305,16 @@ pub fn audio_on_delayed_sound(c: &mut Cpu, req64: u64) -> R<u32> {
     let req = req64 as u32;
     let gp = gp32(c);
     let bank_sys = rd32(c, gp.wrapping_add(GP_BANK_SYS));
-    let monitor = rd32(c, bank_sys.wrapping_add(SYS_MONITOR));
+    let monitor = audio_vbase(c, bank_sys, SsxAudio::BANK_SYS_VBASE);
     let req_bank = req_word(c, req, REQ_BANK);
     let req_sample = req_word(c, req, REQ_SAMPLE);
     push_common_entry(c, monitor)?;
     // pushBank[count] and pushSample[count] through the captured bank system.
-    let monitor_b = rd32(c, bank_sys.wrapping_add(SYS_MONITOR));
+    let monitor_b = audio_vbase(c, bank_sys, SsxAudio::BANK_SYS_VBASE);
     let push_bank = read_audio(c, bank_sys, |a| a.bank_sys_bank);
     let count = bm(c, monitor_b, |a| a.opts_inst as u32);
     wr32(c, push_bank.wrapping_add(count.wrapping_shl(2)), req_bank);
-    let monitor_s = rd32(c, bank_sys.wrapping_add(SYS_MONITOR));
+    let monitor_s = audio_vbase(c, bank_sys, SsxAudio::BANK_SYS_VBASE);
     let push_sample = read_audio(c, bank_sys, |a| a.bank_sys_patch);
     let count = bm(c, monitor_s, |a| a.opts_inst as u32);
     wr32(
@@ -319,7 +326,7 @@ pub fn audio_on_delayed_sound(c: &mut Cpu, req64: u64) -> R<u32> {
     let gp = gp32(c);
     let bank_sys_gain = rd32(c, gp.wrapping_add(GP_BANK_SYS));
     let gain_value = req_word(c, req, REQ_GAIN);
-    let monitor_g = rd32(c, bank_sys_gain.wrapping_add(SYS_MONITOR));
+    let monitor_g = audio_vbase(c, bank_sys_gain, SsxAudio::BANK_SYS_VBASE);
     let count = bm(c, monitor_g, |a| a.opts_inst as u32);
     let gains = bm(c, monitor_g, |a| a.opts_vol_control);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain_value);
@@ -327,7 +334,7 @@ pub fn audio_on_delayed_sound(c: &mut Cpu, req64: u64) -> R<u32> {
     let gp = gp32(c);
     let bank_sys_vol = rd32(c, gp.wrapping_add(GP_BANK_SYS));
     let req_vol = req_word(c, req, REQ_VOLUME);
-    let monitor_v = rd32(c, bank_sys_vol.wrapping_add(SYS_MONITOR));
+    let monitor_v = audio_vbase(c, bank_sys_vol, SsxAudio::BANK_SYS_VBASE);
     let count = bm(c, monitor_v, |a| a.opts_inst as u32);
     let queue_v = monitor_v.wrapping_add(MON_QUEUE);
     let t38 = bm(c, monitor_v, |a| a.opts_base_vol);
@@ -356,28 +363,28 @@ pub fn ssx_audio_system_restart_handle_sound(c: &mut Cpu, this64: u64) -> R<u64>
     let _ = call_words(c, SND_UNLOCK, &[])?;
     if !done {
         // 0x291474: stop the old handle on the root monitor queue, clearing f12.
-        let holder = rd32(c, this.wrapping_add(SYS_SND_ROOT));
+        let holder = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
         let handle2 = read_audio(c, this, |a| a.thunder_handle) as i64 as u64;
-        let root_mon = rd32(c, holder);
+        let root_mon = vbase(c, holder);
         let queue = root_mon.wrapping_add(MON_QUEUE);
         c.f[12] = 0;
         let _ = call_words(c, BANK_MONITOR_STOP_HANDLE, &[sx(queue), handle2, 1])?;
     }
-    let monitor = rd32(c, this.wrapping_add(SYS_MONITOR));
+    let monitor = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     push_common_entry(c, monitor)?;
     // pushBank[count] = 8; pushSample[count] = 0x10.
-    let monitor_b = rd32(c, this.wrapping_add(SYS_MONITOR));
+    let monitor_b = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     let push_bank = read_audio(c, this, |a| a.bank_sys_bank);
     let count = bm(c, monitor_b, |a| a.opts_inst as u32);
     wr32(c, push_bank.wrapping_add(count.wrapping_shl(2)), 8);
-    let monitor_s = rd32(c, this.wrapping_add(SYS_MONITOR));
+    let monitor_s = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     let push_sample = read_audio(c, this, |a| a.bank_sys_patch);
     let count = bm(c, monitor_s, |a| a.opts_inst as u32);
     wr32(c, push_sample.wrapping_add(count.wrapping_shl(2)), 0x10);
     // The root holder is read before the gain call (the old delay-slot load).
-    let holder = rd32(c, this.wrapping_add(SYS_SND_ROOT));
+    let holder = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
     let gain = call_words(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, &[this64, 5, 0])?;
-    let root_mon = rd32(c, holder);
+    let root_mon = vbase(c, holder);
     let count = bm(c, root_mon, |a| a.opts_inst as u32);
     let gains = bm(c, root_mon, |a| a.opts_vol_control);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain as u32);
@@ -456,6 +463,17 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the virtual-base words at `words` (their blocks made stale) on about half the
+    /// seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for &at in words {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
 
     const GATE: u32 = DATA + 0x2480;
     const MAGIC: u32 = 0x5e20_0039;
@@ -539,7 +557,7 @@ mod tests {
             let this = c.g[A0][0] as u32;
             let mutate = c.bus.read32(CFG_GAIN_MUTATE);
             if mutate != 0 {
-                c.bus.write32(this.wrapping_add(SYS_SND_ROOT), mutate);
+                crate::difftest::store32(c, this.wrapping_add(SYS_SND_ROOT), mutate);
             }
             let v = c.bus.read32(CFG_GAIN);
             answer(c, v)
@@ -773,6 +791,7 @@ mod tests {
         };
         c.g[A1][0] = req64;
         c.bus.write64(RES, 0);
+        adopt_vbases(c, seed, &[D_BANK_SYS + SYS_MONITOR]);
     }
 
     v0_pair!(
@@ -871,6 +890,16 @@ mod tests {
             sx(R_THIS)
         };
         c.bus.write64(RES, 0);
+        adopt_vbases(
+            c,
+            seed,
+            &[
+                R_THIS + SYS_MONITOR,
+                R_THIS + SYS_SND_ROOT,
+                R_ROOT_HOLDER,
+                R_ALT_HOLDER,
+            ],
+        );
     }
 
     v0_pair!(

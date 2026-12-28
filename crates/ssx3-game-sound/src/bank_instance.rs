@@ -24,7 +24,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{BANK_MONITOR, read_audio_base};
+use ssx3_game_base::audio::{
+    BANK_MONITOR, GP_SSX_AUDIO, SsxAudio, read_audio_base, read_volume_at,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -141,6 +143,10 @@ const PITCH_ONE: FpuF32 = FpuF32(0x4580_0000); // 4096.0
 /// The method table of the listener, with the 3D pan at `SLOT_COMPUTE_3D_PAN`.
 const MONITOR_LISTENER: u32 = 0x8d8;
 const SLOT_COMPUTE_3D_PAN: u32 = 0x30;
+/// `cSSXAudio::mSoundVolume`: the first of its 11 records, and `appliedVolume`'s place in one.
+const SOUND_VOLUMES: u32 = 0x62bc;
+const SOUND_VOLUME_COUNT: u32 = 11;
+const APPLIED_VOLUME: u32 = 0xc;
 /// `mDopplerEnable` and `mPositionalEnable` of the monitor are `SsxAudio` fields; the tests'
 /// fixtures place them by offset.
 #[cfg(test)]
@@ -436,8 +442,7 @@ pub fn bank_monitor_instance_update_3d(c: &mut Cpu, this: u64, monitor: u64, dt:
         }
         let gain = sx(c.read_object::<BankMonitorInstance, _>(inst, |i| i.gain_ptr));
         let volume = if gain != 0 {
-            // A channel gain of the audio system, handed out by address.
-            let gain = c.peek_at(&[gain as u32], |c| rdf(c, gain as u32));
+            let gain = gain_at(c, gain as u32);
             let scaled = FpuF32::from_i32(volume as i32) * gain;
             sx(scaled.to_i32() as u32)
         } else {
@@ -447,6 +452,24 @@ pub fn bank_monitor_instance_update_3d(c: &mut Cpu, this: u64, monitor: u64, dt:
         c.g[V0][0] = gain;
         call_words(c, INSTANCE_SET_VOLUME, &[this, volume])
     })
+}
+
+/// The gain at `ptr`, an instance's `gain_ptr`: what `cSSXAudio::GetCurrAppliedVolumePtr` handed
+/// out. Usually a volume record's `appliedVolume` (`&mSoundVolume[i].appliedVolume`), read through
+/// [`read_volume_at`] (the typed record of the live audio system). A character's volume
+/// (`&mCharacterVolume[i]`), or any other word, is read through a window.
+fn gain_at(c: &mut Cpu, ptr: u32) -> FpuF32 {
+    let gp = c.g[GP][0] as u32;
+    let audio = rd32(c, gp.wrapping_add(GP_SSX_AUDIO as u32));
+    let first = audio.wrapping_add(SOUND_VOLUMES + APPLIED_VOLUME);
+    let rel = ptr.wrapping_sub(first);
+    if rel < SOUND_VOLUME_COUNT * SsxAudio::SOUND_VOLUME_SIZE
+        && rel.is_multiple_of(SsxAudio::SOUND_VOLUME_SIZE)
+    {
+        let record = ptr.wrapping_sub(APPLIED_VOLUME);
+        return FpuF32(read_volume_at(c, record, |v| v.applied_volume.to_bits()));
+    }
+    c.peek_at(&[ptr], |c| rdf(c, ptr))
 }
 
 /// Sends the pan and pitch of a sound that has a position, stores its distance, and returns its
@@ -1795,6 +1818,13 @@ mod update_3d_tests {
 
     const POSITION: u32 = OBJECT + 0x200;
     const GAIN: u32 = OBJECT + 0x210;
+    /// A live audio system, for the gains handed out by address (`SsxAudio`, 0x7780 bytes), and
+    /// its characters' volumes. Past the span the snapshot compares (the listener's flag is at
+    /// `OTHER + 0x62b0`, and nothing writes the audio system but the scripted stores, the same on
+    /// both sides).
+    const AUDIO: u32 = driver_fakes::BASE + 0x1_0000;
+    const AUDIO_SIZE: u32 = 0x7780;
+    const CHARACTER_VOLUMES: u32 = 0x636c;
     const MONITOR: u32 = OTHER;
     const VTABLE: u32 = OTHER + 0x1000;
     const APP: u32 = OTHER + 0x1100;
@@ -1901,9 +1931,20 @@ mod update_3d_tests {
         c.bus.write32(OBJECT + 0x84, r.next_u32() % 4);
         c.bus.write32(OBJECT + 0xa0, flag(r, 4));
         let has_gain = flag(r, 2);
-        c.bus.write32(OBJECT + INST_GAIN_PTR, has_gain * GAIN);
+        // About half of the seeds: the gain is in a live audio system, a volume record's
+        // `appliedVolume` or a character's volume (adopted at the end, after every raw write).
+        let typed_audio = seed.wrapping_mul(0x9e37_79b9) >> 31 == 1;
+        let gain_at = match (typed_audio, seed / 2 % 2) {
+            (false, _) => GAIN,
+            (true, 0) => AUDIO + SOUND_VOLUMES + 0x10 * (seed / 4 % 11) + APPLIED_VOLUME,
+            (true, _) => AUDIO + CHARACTER_VOLUMES + 4 * (seed / 4 % 10),
+        };
+        if typed_audio {
+            c.bus.write32(GAME_GP + GP_SSX_AUDIO as u32, AUDIO);
+        }
+        c.bus.write32(OBJECT + INST_GAIN_PTR, has_gain * gain_at);
         let gain = f32_in(r, &[0.0, 1.0, 0.5, -1.0, 1.0e30]);
-        c.bus.write32(GAIN, gain);
+        c.bus.write32(gain_at, gain);
         let fading = flag(r, 3) * random;
         c.bus.write32(OBJECT + INST_FADING, fading);
 
@@ -1935,6 +1976,11 @@ mod update_3d_tests {
 
         // A callee storing into the instance changes the typed instance when one is live.
         s.on_store(|c, addr, value| {
+            if (AUDIO..AUDIO + AUDIO_SIZE).contains(&addr) {
+                // A gain of the audio system: the typed system when one is live.
+                crate::difftest::store32(c, addr, value);
+                return;
+            }
             if (OBJECT..OBJECT + 0xc0).contains(&addr) {
                 if let Some(obj) = c.live_object::<BankMonitorInstance>(OBJECT) {
                     match addr - OBJECT {
@@ -1988,7 +2034,7 @@ mod update_3d_tests {
                     OBJECT + INST_FADING,
                     MONITOR + MONITOR_DOPPLER,
                     MONITOR + MONITOR_3D,
-                    GAIN,
+                    gain_at,
                 ],
             );
             s.store_at(r.next_u32() % 12, at, pick(r, &[0, 1, 0x7f, random]));
@@ -1996,13 +2042,23 @@ mod update_3d_tests {
         c.g[A0][0] = driver_fakes::pointer(r, OBJECT);
         c.g[A1][0] = driver_fakes::pointer(r, MONITOR);
         c.f[12] = f32_in(r, &[0.0, 0.016]);
+        if typed_audio {
+            crate::difftest::adopt_stale::<SsxAudio>(c, AUDIO);
+        }
+    }
+
+    /// The generated body, with the audio system written back first (the harness's unwinding
+    /// runs do not release it).
+    fn old_update_3d(c: &mut Cpu) {
+        c.release_object(AUDIO);
+        ssx3_ee::s08::f_002ac868__generated(c);
     }
 
     #[test]
     fn update_3d_boundary() {
         driver_fakes::check(Row {
             entry: 0x002a_c868,
-            old: ssx3_ee::s08::f_002ac868__generated,
+            old: old_update_3d,
             table: TYPED,
             returns: Returns::LastCall,
             seeds: 2400,
@@ -2066,7 +2122,7 @@ mod update_3d_tests {
     fn update_3d_reads_the_doppler_flag_after_the_listener() {
         let row = Row {
             entry: 0x002a_c868,
-            old: ssx3_ee::s08::f_002ac868__generated,
+            old: old_update_3d,
             table: TYPED,
             returns: Returns::LastCall,
             seeds: 2,

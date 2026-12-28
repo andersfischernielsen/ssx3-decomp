@@ -33,7 +33,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{BANK_MONITOR, CROWD_SYS, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::audio::{
+    BANK_MONITOR, CROWD_SYS, SsxAudio, audio_vbase, read_audio_base, with_audio_base,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -160,11 +162,12 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// `A0 = *(*(gp + 0x608)) + 0x1d8`: the bank-monitor sub-object argument.
+/// `A0 = *(*(gp + 0x608)) + 0x1d8`: the bank-monitor sub-object argument (the crowd system's
+/// first word is the audio system's `cBankSys::_vb$12cBankManager` virtual-base word).
 fn stop_handle_arg(c: &mut Cpu) -> u32 {
     let gp = c.g[GP][0] as u32;
     let manager = rd32(c, gp.wrapping_add(CROWD_STOP_HANDLE_GP));
-    let sound = rd32(c, manager);
+    let sound = audio_vbase(c, manager, SsxAudio::BANK_SYS_VBASE);
     sound.wrapping_add(CROWD_SOUND_MANAGER_REF)
 }
 
@@ -459,7 +462,9 @@ pub fn crowd_audio_stop_anticipate(c: &mut Cpu, this: u32, voice: u32) -> R<()> 
 /// `S1 = S0 + 0x1d8`; the embedded 8-byte option record at `S1 + 0x40 + count*8` is zeroed
 /// with `memset`.
 pub fn crowd_audio_push_play_params(c: &mut Cpu, holder: u32) -> R<()> {
-    let s0 = rd32(c, holder);
+    // `holder` is the crowd system (the audio system's base): its first word is the bank
+    // manager's virtual-base word.
+    let s0 = audio_vbase(c, holder, SsxAudio::BANK_SYS_VBASE);
     let s1 = s0.wrapping_add(PP_SUB);
     let (count, entries) = with_audio_base(c, s1, BANK_MONITOR, |a| {
         a.opts_inst = a.opts_inst.wrapping_add(1);
@@ -1302,6 +1307,15 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// The virtual-base word at `at`, adopted (stale block) on about half the seeds, after every
+    /// raw write of the fixture.
+    fn adopt_vbase(c: &mut Cpu, seed: u32, at: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            adopt_stale::<VbPtr>(c, at);
+        }
+    }
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_7`).
     const GATE: u32 = DATA + 0x2340;
@@ -1896,6 +1910,7 @@ mod tests {
             }
         }
         adopt_stale::<CrowdInstance>(c, this);
+        adopt_vbase(c, seed, SND_MGR);
     }
 
     fn old_instance_remove_source(c: &mut Cpu) {
@@ -2040,6 +2055,7 @@ mod tests {
         c.g[A1][0] = 0;
         c.g[A2][0] = 0;
         c.g[A3][0] = 0;
+        adopt_vbase(c, seed, SND_MGR);
     }
 
     /// `CrowdAudio_InstanceStopSound`: volume above the clamp (stores the clamp), equal, and
@@ -2354,6 +2370,7 @@ mod tests {
         c.g[A1][0] = 0;
         c.g[A2][0] = 0;
         c.g[A3][0] = 0;
+        adopt_vbase(c, seed, HOLDER);
     }
 
     /// `CrowdAudio_PushPlayParams`: counts 0/1/2 (new count 1/2/3), 24-byte parameter copy

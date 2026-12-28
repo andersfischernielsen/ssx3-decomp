@@ -19,7 +19,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, read_audio, read_volume_at, with_audio};
 use ssx3_game_base::race::{read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -133,6 +133,17 @@ fn audio_f(c: &mut Cpu, sys: u32, f: impl FnOnce(&SsxAudio) -> f32) -> FpuF32 {
 /// Set a float field of the audio system at `sys` (bit for bit).
 fn set_audio_f(c: &mut Cpu, sys: u32, v: FpuF32, f: impl FnOnce(&mut SsxAudio) -> &mut f32) {
     with_audio(c, sys, |a| *f(a) = f32::from_bits(v.0));
+}
+
+/// `appliedVolume` within its `mSoundVolume` record (`tSoundVolume`, 0x10).
+const APPLIED_VOLUME: u32 = 0xc;
+
+/// The gain a `GetChannelGainPtr` answer names: `&mSoundVolume[group].appliedVolume` for the
+/// groups this file asks for (1 and 5), read through its record (`read_volume_at`: the typed
+/// record of the live audio system, else the guest bytes).
+fn channel_gain(c: &mut Cpu, gain_ptr: u32) -> FpuF32 {
+    let record = gain_ptr.wrapping_sub(APPLIED_VOLUME);
+    FpuF32(read_volume_at(c, record, |v| v.applied_volume.to_bits()))
 }
 
 /// The low word of a sign-extended `lh` (a vtable `this` delta).
@@ -436,7 +447,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
     // Channel gain, the speed threshold and whether the monitor may be driven (play).
     let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 1, 0])?;
     let threshold = rdf(c, GP_THRESHOLD);
-    let gain = c.peek_at(&[gain_ptr], |c| rdf(c, gain_ptr));
+    let gain = channel_gain(c, gain_ptr);
     let in_air = rd32(c, GP_IN_AIR);
     let fast = threshold.lt(speed);
     set_audio_f(c, sys, gain, |a| &mut a.overlay_level);
@@ -515,7 +526,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
             let music_vol = sext8(v.to_i32() as u32);
             if play {
                 let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 1, 0])?;
-                let gain = c.peek_at(&[gain_ptr], |c| rdf(c, gain_ptr));
+                let gain = channel_gain(c, gain_ptr);
                 let n = 0x7fu32.wrapping_sub(music_vol.wrapping_sub(0x14));
                 let scaled_gain = gain * inv;
                 let g = FpuF32::from_i32(n as i32) * scaled_gain;
@@ -540,7 +551,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
                 let amb_vol = sext8(floor.to_i32() as u32);
                 gcall(c, MUSIC_PLAYER_SET_SONG_VOLUME, [monitor, amb_vol])?;
                 let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 1, 0])?;
-                let gain = c.peek_at(&[gain_ptr], |c| rdf(c, gain_ptr));
+                let gain = channel_gain(c, gain_ptr);
                 set_audio_f(c, sys, gain, |a| &mut a.overlay_level);
                 let pct = gain * FpuF32(0x42c8_0000);
                 let level = sext8(pct.to_i32() as u32);
@@ -550,7 +561,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
 
         // Ambience gain times the master ambience channel.
         let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 5, 0])?;
-        let master = c.peek_at(&[gain_ptr], |c| rdf(c, gain_ptr));
+        let master = channel_gain(c, gain_ptr);
         let amb_old = audio_f(c, sys, |a| a.wind_volume);
         let was_in_air = rd32(c, GP_WAS_IN_AIR);
         let amb = amb_old * master;

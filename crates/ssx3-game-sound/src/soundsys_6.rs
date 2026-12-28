@@ -5,7 +5,8 @@
 //! `cCrowdInstance` (the voice) and its ambient loop records (`tCrowdAmbientInfo`) stay in
 //! guest RAM at their game addresses and layout because other sound code still reads them;
 //! the named offsets below are the fields this function touches. The crowd system is reached
-//! through `gp + 0x608` (`gpCrowdSys`), whose first word is the cBankManager virtual base and
+//! through `gp + 0x608` (`gpCrowdSys`), whose first word is the cBankManager virtual base (read
+//! with `audio_vbase`: the typed word once the creator adopted it) and
 //! whose `+0xc` vptr has `GetTrickPowerLevel` in slot 2. The bank monitor's play-option arrays
 //! are the operator-new arrays at `cBankMonitor + 0x20..+0x84`.
 //!
@@ -23,18 +24,20 @@
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and register saves, the dead
 //! stack scratch (mean / per-loop position / distance / sum vectors are Rust locals), the empty
-//! three-iteration loop's register walks (its two event checks are kept), the stale argument
-//! lanes left for callees that do not read them, and the `v0` leftovers of this void function.
+//! three-iteration loop's register walks, the event checks at the old loops' back edges, the
+//! stale argument lanes left for callees that do not read them, and the `v0` leftovers of this
+//! void function.
 //! Kernel services: none.
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{BANK_MONITOR, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::audio::{
+    BANK_MONITOR, SsxAudio, audio_vbase, read_audio_base, with_audio_base,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,9 +57,11 @@ const BANK_MONITOR_INSTANCE_SET_PITCH: u32 = 0x002a_be78;
 /// `gp + 0x608`: the crowd sound system pointer (`gpCrowdSys`).
 const SND_SYSTEM_GP: u32 = 0x608;
 
-/// The cCrowdSys object: the virtual-base pointer to its cBankManager (`+0`), cBankSys's bank
+/// The cCrowdSys object (the audio system's base subobject): the virtual-base word of its
+/// cBankManager (`+0`, `cBankSys::_vb$12cBankManager`, read with `audio_vbase`), cBankSys's bank
 /// and patch arrays (`+4`, `+8`), its vptr (`+0xc`) and cMidiSys's bank/data table (`+0x10`).
-const SYS_BANK_MANAGER: u32 = 0x0;
+#[cfg(test)]
+const SYS_BANK_MANAGER: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const SYS_BANK: u32 = 0x4;
 #[cfg(test)]
@@ -326,7 +331,7 @@ fn begin_crowd_voice(
 ) -> R<()> {
     let bank = crowd_read(c, voice, |i| i.handle);
     let sys_saved = sys_ptr(c);
-    let mgr_saved = rd32(c, sys_saved.wrapping_add(SYS_BANK_MANAGER));
+    let mgr_saved = audio_vbase(c, sys_saved, SsxAudio::BANK_SYS_VBASE);
     let bm = mgr_saved.wrapping_add(BM_OFFSET);
     let sample = grp_word(c, voice, grp, 0);
     let inst = opts_inst(c, bm).wrapping_add(1);
@@ -349,7 +354,7 @@ fn begin_crowd_voice(
     c.lend_at(&[callback], |c| gcall(c, MEMSET, [callback, 0, 8]))?;
 
     let sys = sys_ptr(c);
-    let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
+    let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let bm = mgr.wrapping_add(BM_OFFSET);
     let ptr_arr = opts(c, bm, |a| a.opts_ptr);
     wr32(c, ptr_arr.wrapping_add(inst.wrapping_mul(4)), 0);
@@ -385,7 +390,7 @@ fn begin_crowd_voice(
     clamp_write_play_vol(c, bm);
 
     let sys = sys_ptr(c);
-    let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
+    let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let bm = mgr.wrapping_add(BM_OFFSET);
     let vol_ctrl_arr = opts(c, bm, |a| a.opts_vol_control);
     let voice_vol_ctrl = crowd_read(c, voice, |i| i.vol_control);
@@ -440,18 +445,6 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
     if crowd_read(c, voice, |i| i.source_count) == 0 {
         return Ok(());
     }
-    // The old three-iteration loop over the loop registers (two back-edge checks).
-    for _ in 0..2 {
-        if event_due(c) {
-            deliver_event_here(c, 0x002a_4ef0);
-        }
-    }
-    for _ in 0..2 {
-        if event_due(c) {
-            deliver_event_here(c, 0x002a_4f18);
-        }
-    }
-
     let mut chan_pos = [[0u32; 4]; 3];
     let mut chan_dist = [0i32; 3];
     let mut chan_sum = [0i32; 3];
@@ -470,9 +463,6 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             break;
         }
         slot = slot.wrapping_add(V_SLOT_SIZE);
-        if event_due(c) {
-            deliver_event_here(c, 0x002a_4f58);
-        }
     }
     let q = c.bus.read128(pos_ptr);
     let mut mean = [
@@ -503,9 +493,6 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                     break;
                 }
                 cur_slot = next;
-                if event_due(c) {
-                    deliver_event_here(c, 0x002a_4fe0);
-                }
             }
             let loud = source_at(c, voice, &sources, slot)[1] as i32;
             let pos = pos_ptr;
@@ -553,9 +540,6 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             if !((s5 as i64) < count_now) {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_4fd0);
-            }
         }
     }
 
@@ -568,7 +552,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             let pos = grp.wrapping_add(V_GROUP_POS);
             let sys = sys_ptr(c);
             grp_set_pos(c, grp, mean);
-            let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
+            let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
             let bm = mgr.wrapping_add(BM_OFFSET);
             gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 1])?;
             let inst_full = c.g[V0][0];
@@ -595,7 +579,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                     let sys = sys_ptr(c);
                     let pos = group.wrapping_add(V_GROUP_POS);
                     grp_set_pos(c, group, chan_pos[idx]);
-                    let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
+                    let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
                     let bm = mgr.wrapping_add(BM_OFFSET);
                     gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 1])?;
                     let res_full = c.g[V0][0];
@@ -612,9 +596,6 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
             }
             if !((s5 as i64) < 3) {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_55f0);
             }
         }
     }
@@ -661,7 +642,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                 let sample_arg = sample_full as u32;
                 gcall(c, MIDIBANKS_PUSH_PLAY_PARAMS, [sys, bank, sample_arg])?;
                 let sys = sys_ptr(c);
-                let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
+                let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
                 let bm = mgr.wrapping_add(BM_OFFSET);
                 let inst = opts_inst(c, bm);
                 set_position(c, bm, inst, voice.wrapping_add(V_CROWD_POS));
@@ -671,7 +652,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                 wr32(c, base_ptr.wrapping_add(inst.wrapping_mul(4)), base_vol);
                 clamp_write_play_vol(c, bm);
                 let sys = sys_ptr(c);
-                let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
+                let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
                 let bm = mgr.wrapping_add(BM_OFFSET);
                 let vol_ctrl_arr = opts(c, bm, |a| a.opts_vol_control);
                 let voice_vol_ctrl = crowd_read(c, voice, |i| i.vol_control);
@@ -702,7 +683,7 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
         return finish_update(c, voice, best, mean);
     }
     let sys = sys_ptr(c);
-    let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
+    let mgr = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let bm = mgr.wrapping_add(BM_OFFSET);
     gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 2])?;
     let inst_full = c.g[V0][0];
@@ -757,6 +738,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::{VbPtr, vbase};
 
     const GATE: u32 = DATA + 0x2330;
     const MAGIC: u32 = 0x5e20_0024;
@@ -867,7 +849,7 @@ mod tests {
             );
         }
         let sys = c.g[A0][0] as u32;
-        let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
+        let mgr = vbase(c, sys.wrapping_add(SYS_BANK_MANAGER));
         let inst = rd32(c, mgr.wrapping_add(MGR_INST)).wrapping_sub(1);
         wr32(c, mgr.wrapping_add(MGR_INST), inst);
         c.g[V0][0] = sx(0x1000u32.wrapping_add(inst));
@@ -933,7 +915,7 @@ mod tests {
         let sys = c.g[A0][0] as u32;
         let bank = c.g[A1][0] as u32;
         let sample = c.g[A2][0] as u32;
-        let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
+        let mgr = vbase(c, sys.wrapping_add(SYS_BANK_MANAGER));
         let bm = mgr.wrapping_add(BM_OFFSET);
         let inst = rd32(c, bm.wrapping_add(BM_INST)).wrapping_add(1);
         wr32(c, bm.wrapping_add(BM_INST), inst);
@@ -1000,7 +982,7 @@ mod tests {
             );
         }
         let sys = c.g[A0][0] as u32;
-        let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
+        let mgr = vbase(c, sys.wrapping_add(SYS_BANK_MANAGER));
         let inst = rd32(c, mgr.wrapping_add(MGR_INST)).wrapping_sub(1);
         wr32(c, mgr.wrapping_add(MGR_INST), inst);
         let v = next_script(c, PLAY_CTR, SCRIPT_PLAY);
@@ -1356,15 +1338,19 @@ mod tests {
             240,
             &|c, seed| {
                 setup(c, seed);
-                adopt_all(c);
+                adopt_all(c, seed);
             },
         );
     }
 
-    fn adopt_all(c: &mut Cpu) {
+    fn adopt_all(c: &mut Cpu, seed: u32) {
         adopt_stale::<CrowdInstance>(c, VOICE);
         for i in 0..4 {
             adopt_stale::<BankMonitorInstance>(c, INST + 0xc0 * i);
+        }
+        // The crowd system's virtual-base word on about half the seeds.
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            adopt_stale::<VbPtr>(c, SYS + SYS_BANK_MANAGER);
         }
     }
 
@@ -1384,7 +1370,7 @@ mod tests {
                 put32(c, VOICE + V_COUNT, used + 1);
                 put32(c, VOICE + V_COUNT + 4, 60 + seed);
                 put32(c, VOICE + V_COUNT + 8, VOICE + V_GROUPS);
-                adopt_all(c);
+                adopt_all(c, seed);
             },
         );
     }

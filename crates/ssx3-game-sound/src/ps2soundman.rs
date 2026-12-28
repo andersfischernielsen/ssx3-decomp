@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SND_PLAY_OPTS, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,10 +124,6 @@ const DTOR_MEMBERS: [u32; 14] = [
 
 // --- Guest memory helpers. --------------------------------------------------------------------
 
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.bus.read32(a)
-}
-
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.bus.write32(a, v);
 }
@@ -172,13 +169,13 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> T) -> T {
 /// Point the sound system's vtable at `0x483be0`, or when not in charge (`flag == 0`) at the
 /// adjusted stack copy in `frame_base` (g++ 2.95's virtual-base vtable fix-up).
 fn fix_vtable(c: &mut Cpu, this: u32, flag: u32, frame_base: u32) {
-    let vbase = rd32(c, this.wrapping_add(SNDP_VBASE));
-    wr32(c, vbase.wrapping_add(4), SNDP_SOUND_SYS_VTABLE);
+    let sys = vbase(c, this.wrapping_add(SNDP_VBASE));
+    wr32(c, sys.wrapping_add(4), SNDP_SOUND_SYS_VTABLE);
     if flag == 0 {
         copy_bytes(c, SNDP_SOUND_SYS_VTABLE, frame_base, 0x20);
-        wr32(c, vbase.wrapping_add(4), frame_base);
+        wr32(c, sys.wrapping_add(4), frame_base);
         let delta = rd16(c, SNDP_SOUND_SYS_VTABLE.wrapping_add(8));
-        let vbase_now = rd32(c, this.wrapping_add(SNDP_VBASE));
+        let vbase_now = vbase(c, this.wrapping_add(SNDP_VBASE));
         let adjust = this.wrapping_sub(vbase_now.wrapping_sub(0x88));
         wr16(
             c,
@@ -311,7 +308,7 @@ pub fn snd_play_params_ctor(c: &mut Cpu, this: u32, in_charge: u32, audio_mode: 
     framed(c, 0x50, |c, base| {
         if in_charge != 0 {
             let vbase = this.wrapping_add(0x88);
-            wr32(c, this.wrapping_add(SNDP_VBASE), vbase);
+            set_vbase(c, this.wrapping_add(SNDP_VBASE), vbase);
             // The `cSoundSys` constructor sets `pManager`, the word at `vbase`.
             c.lend_at(&[vbase], |c| {
                 gcall(c, SOUND_MANAGER_REF_CTOR, [vbase, audio_mode])
@@ -481,7 +478,7 @@ pub fn snd_play_params_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
             }
         }
         if flags & 2 != 0 {
-            let vbase = rd32(c, this.wrapping_add(SNDP_VBASE));
+            let vbase = vbase(c, this.wrapping_add(SNDP_VBASE));
             c.lend_at(&[vbase], |c| gcall(c, SOUND_MANAGER_REF_DTOR, [vbase, 0]))?;
         }
         if flags & 1 != 0 {
@@ -720,6 +717,15 @@ mod tests {
         c.g[A1][0] = (seed % 2) as u64;
         let mode = [0u32, 1, 2, 5, 0xffff_ffff][((seed / 2) % 5) as usize];
         c.g[A2][0] = sx(mode);
+        adopt_vbase_on_coin(c, seed);
+    }
+
+    /// About half of the seeds (a hash of the seed), after every raw write: `_vb$9cSoundSys` is a
+    /// live typed word with wrong bytes behind it.
+    fn adopt_vbase_on_coin(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, THIS + SNDP_VBASE);
+        }
     }
 
     /// `SndPlayParams_ctor` against its generated twin: both in-charge paths, all the allocations
@@ -769,6 +775,7 @@ mod tests {
         }
         c.g[A0][0] = sx(THIS);
         c.g[A1][0] = (seed % 8) as u64;
+        adopt_vbase_on_coin(c, seed);
     }
 
     /// `SndPlayParams_dtor` against its generated twin: both vtable paths, every member freed or

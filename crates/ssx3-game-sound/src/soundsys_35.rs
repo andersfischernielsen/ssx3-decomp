@@ -11,8 +11,11 @@
 //! (same-unit calls included).
 //!
 //! The two dispatcher-shaped old bodies (`MIDIBanks_Play` and
-//! `PS2SoundManager_AllocSpuBlock`) use structured loops with `deliver_event_here` at their
-//! back-edge heads; their adapters hand mid-function resumes back to `jump_out`.
+//! `PS2SoundManager_AllocSpuBlock`) use structured loops (`AllocSpuBlock` keeps its
+//! `deliver_event_here` back-edge; `MIDIBanks_Play` and `CrowdAudio_dtor` deliver no events in
+//! their loops); their adapters hand mid-function resumes back to `jump_out`. The crowd system
+//! (`gp + 0x608`), the MIDI banks and the crowd object are the audio system: their first word is
+//! the `cBankSys::_vb$12cBankManager` virtual-base word, read with `audio_vbase`.
 //! `CrowdAudio_dtor` builds its two stack vtable copies (`0x483818` 0x20 bytes and `0x483838`
 //! 0x38 bytes, patching entry 1's this-delta) in a 0xc0 scratch frame below `sp` when `flags == 0`,
 //! the accepted stack-vtable bridge. `PS2SoundManager_AllocSpuBlock` lends a 0x50-byte zeroed
@@ -38,9 +41,10 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MONITOR, Ps2SoundManager, SsxAudio, read_audio, read_audio_base, read_ps2_sound_manager,
-    with_ps2_sound_manager,
+    BANK_MONITOR, Ps2SoundManager, SsxAudio, audio_vbase, read_audio, read_audio_base,
+    read_ps2_sound_manager, with_ps2_sound_manager,
 };
+use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
 
@@ -151,8 +155,9 @@ const INST_BEND_TIME: u32 = 0x188;
 #[cfg(test)]
 const INST_OUT_18C: u32 = 0x18c;
 
-/// `CrowdAudio` destructor: the sound manager pointer is `*this`; its monitor reference is at
-/// `monitor + 0x1d8`; the vtable words are at `this + 0xc`, `monitor + 0xab0`, `monitor + 0x1d4`
+/// `CrowdAudio` destructor: the bank manager is `*this` (the audio system's
+/// `cBankSys::_vb$12cBankManager` word, read with `audio_vbase`); its `cSoundSys` reference is
+/// the `cSndPlayOpts::_vb$9cSoundSys` word at `manager + 0x1d8` (read with `vbase`); the vtable words are at `this + 0xc`, `monitor + 0xab0`, `monitor + 0x1d4`
 /// and `reference + 4`; the three 0x54-byte crowd entries span `+0x1c` through `+0x118`.
 const MON_AB0: u32 = 0xab0;
 const MON_1D4: u32 = 0x1d4;
@@ -191,11 +196,9 @@ const SPU_BLOCK_NEXT: u32 = 0x14;
 /// Entry/end addresses for the dispatch-shaped adapters.
 const MIDI_BANKS_PLAY_ENTRY: u32 = 0x002a_86b8;
 const MIDI_BANKS_PLAY_END: u32 = 0x002a_8b24;
-const MIDI_BANKS_PLAY_TIMER_HEAD: u32 = 0x002a_8a50;
 const ALLOC_SPU_ENTRY: u32 = 0x002a_8fd8;
 const ALLOC_SPU_END: u32 = 0x002a_9128;
 const ALLOC_SPU_LOOP_HEAD: u32 = 0x002a_9018;
-const CROWD_DTOR_LOOP_HEAD: u32 = 0x002a_6c88;
 
 const F127: FpuF32 = FpuF32(0x42fe_0000);
 
@@ -413,11 +416,11 @@ fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> 
     )?;
     // Queue the instance's active copy.
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
-    let monitor = rd32(c, bank);
+    let monitor = audio_vbase(c, bank, SsxAudio::BANK_SYS_VBASE);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     set_position(c, monitor, count, this.wrapping_add(INST_ACTIVE));
     // Store the level word at volumes[count].
-    let monitor = rd32(c, bank);
+    let monitor = audio_vbase(c, bank, SsxAudio::BANK_SYS_VBASE);
     let field = read_crowd(c, this, |i| i.loudness);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     let queue = monitor.wrapping_add(QUEUE);
@@ -436,21 +439,21 @@ fn crowd_audio_instance_play(c: &mut Cpu, this: u32, voice: u32, fall: bool) -> 
     wr8(c, target, clamp_level(word) as u8);
     // Store the level's fields into the per-count tables and remember `*this`.
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
-    let monitor = rd32(c, bank);
+    let monitor = audio_vbase(c, bank, SsxAudio::BANK_SYS_VBASE);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     let field17c = read_crowd(c, this, |i| i.vol_control);
     let table = bm(c, monitor, |a| a.opts_vol_control);
     let slot = table.wrapping_add(count << 2);
     wr32(c, slot, field17c);
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
-    let monitor = rd32(c, bank);
+    let monitor = audio_vbase(c, bank, SsxAudio::BANK_SYS_VBASE);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     let table = bm(c, monitor, |a| a.opts_external_vol);
     let slot = table.wrapping_add(count << 2);
     wr32(c, slot, 1);
     let bank = rd32(c, gp(c).wrapping_add(GP_MIDI_BANK));
     let self_word = read_crowd(c, this, |i| i.id_word);
-    let monitor = rd32(c, bank);
+    let monitor = audio_vbase(c, bank, SsxAudio::BANK_SYS_VBASE);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     let table = bm(c, monitor, |a| a.opts_viewport);
     let slot = table.wrapping_add(count << 2);
@@ -486,7 +489,7 @@ pub fn crowd_audio_instance_play_fall(c: &mut Cpu, this: u32, voice: u32) -> R<(
 /// one was created), queue the level's echo timers decaying by the gain percentage, and pop the
 /// level. Returns the play result (`-1` when the level was not played).
 pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
-    let monitor = rd32(c, self_);
+    let monitor = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let queue = monitor.wrapping_add(QUEUE);
     let idx = qd(c, queue, |a| a.opts_inst as u32);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
@@ -548,7 +551,7 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
         }
     }
     // 0x8904.
-    let monitor = rd32(c, self_);
+    let monitor = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     let entries = read_audio(c, self_, |a| a.midi_banks);
     let banks = bm(c, monitor, |a| a.bank_manager_bank);
@@ -562,7 +565,7 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
         u64::MAX
     };
     // 0x8944.
-    let monitor = rd32(c, self_);
+    let monitor = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let queue = monitor.wrapping_add(QUEUE);
     let idx = qd(c, queue, |a| a.opts_inst as u32);
     let radii = qd(c, queue, |a| a.opts_radius);
@@ -573,7 +576,7 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
         let entry_addr = (count << 3).wrapping_add(entries);
         let sample_word = rd32(c, entry_addr.wrapping_add(4));
         let _ = call4(c, SND_LOCK, [sx(radii), sx(banks), 0x60, sx(entries)])?;
-        let monitor = rd32(c, self_);
+        let monitor = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
         let count_now = bm(c, monitor, |a| a.opts_inst as u32);
         let params_base = bm(c, monitor, |a| a.opts_current);
         let play_params = params_base.wrapping_add(count_now.wrapping_mul(0x18));
@@ -587,7 +590,7 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
         let _ = call4(c, SND_UNLOCK, [0; 4])?;
     }
     // 0x89b8 / 0x89bc: add the bank-monitor instance and attach the sample if one was returned.
-    let monitor = rd32(c, self_);
+    let monitor = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let inst = call4(
         c,
         BANK_MONITOR_ADD_INSTANCE,
@@ -604,7 +607,7 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
         )?;
     }
     // 0x89f0: queue the echo timers.
-    let monitor = rd32(c, self_);
+    let monitor = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let count_now = bm(c, monitor, |a| a.opts_inst as u32);
     let timers = bm(c, monitor, |a| a.opts_delay);
     let slot = timers.wrapping_add(count_now << 4);
@@ -631,11 +634,8 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
             if vol == 0 {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, MIDI_BANKS_PLAY_TIMER_HEAD);
-            }
             let period = Addr(MIDI_ECHO_PERIOD).read_u64_unaligned(c);
-            let monitor = rd32(c, self_);
+            let monitor = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
             let queue = monitor.wrapping_add(QUEUE);
             let entries = read_audio(c, self_, |a| a.midi_banks);
             let idx = qd(c, queue, |a| a.opts_inst as u32);
@@ -672,7 +672,7 @@ pub fn midi_banks_play(c: &mut Cpu, self_: u32) -> R<u64> {
         }
     }
     // 0x8ae0: pop the level and return the play result.
-    let monitor = rd32(c, self_);
+    let monitor = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let top = bm(c, monitor, |a| a.opts_inst as u32);
     bm_mut(c, monitor, |a| a.opts_inst = top.wrapping_sub(1) as i32);
     Ok(fp)
@@ -780,12 +780,12 @@ fn alloc_spu_fresh(c: &mut Cpu, this: u32, size: u64) -> R<u64> {
 pub fn crowd_audio_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     with_stack(c, 0xc0, |c, base| -> R<()> {
         wr32(c, this.wrapping_add(CROWD_VTABLE_A), VT_CROWD_OWN);
-        let monitor = rd32(c, this);
-        let mgr_ref = rd32(c, monitor.wrapping_add(MON_MGR_REF));
+        let monitor = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
+        let mgr_ref = vbase(c, monitor.wrapping_add(MON_MGR_REF));
         wr32(c, mgr_ref.wrapping_add(4), VT_CROWD_SOUND_MREF);
-        let monitor = rd32(c, this);
+        let monitor = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
         wr32(c, monitor.wrapping_add(MON_AB0), VT_CROWD_BANK);
-        let monitor = rd32(c, this);
+        let monitor = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
         wr32(c, monitor.wrapping_add(MON_1D4), VT_CROWD_BANK_2);
         if flags == 0 {
             // Copy table A (0x20 bytes) to base and table B (0x38 bytes) to base+0x20, patching
@@ -798,15 +798,15 @@ pub fn crowd_audio_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             c.sd(base.wrapping_add(0x18), q3);
             c.sd(base.wrapping_add(0x10), q2);
             c.sd(base.wrapping_add(0x8), q1);
-            let self_ptr = rd32(c, this);
+            let self_ptr = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
             let delta_a = c.lhu(VT_CROWD_SOUND_MREF.wrapping_add(0x8)) as u32;
-            let mgr_ref = rd32(c, self_ptr.wrapping_add(MON_MGR_REF));
+            let mgr_ref = vbase(c, self_ptr.wrapping_add(MON_MGR_REF));
             let b0 = c.ld(VT_CROWD_BANK_2);
             c.sw(mgr_ref.wrapping_add(4), base as u64);
             let b5 = c.ld(VT_CROWD_BANK_2.wrapping_add(0x28));
-            let self_ptr2 = rd32(c, this);
+            let self_ptr2 = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
             let b1 = c.ld(VT_CROWD_BANK_2.wrapping_add(0x8));
-            let mgr_ref2 = rd32(c, self_ptr2.wrapping_add(MON_MGR_REF));
+            let mgr_ref2 = vbase(c, self_ptr2.wrapping_add(MON_MGR_REF));
             let b2 = c.ld(VT_CROWD_BANK_2.wrapping_add(0x10));
             let adj = this.wrapping_sub(mgr_ref2.wrapping_sub(0x118));
             let b3 = c.ld(VT_CROWD_BANK_2.wrapping_add(0x18));
@@ -826,7 +826,7 @@ pub fn crowd_audio_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                 base.wrapping_add(0x20) as u64,
             );
             let delta_b = c.lhu(VT_CROWD_BANK_2.wrapping_add(0x8)) as u32;
-            let self_ptr3 = rd32(c, this);
+            let self_ptr3 = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
             let adj_b = this.wrapping_sub(self_ptr3.wrapping_sub(0x120));
             let patched_b = delta_b.wrapping_add(adj_b);
             c.sh(base.wrapping_add(0x28), patched_b as u64);
@@ -854,9 +854,6 @@ pub fn crowd_audio_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                     }
                     if entries_start != entry {
                         entry = entry.wrapping_sub(CROWD_ENTRY_STRIDE);
-                        if event_due(c) {
-                            deliver_event_here(c, CROWD_DTOR_LOOP_HEAD);
-                        }
                         continue;
                     }
                     break;
@@ -866,10 +863,10 @@ pub fn crowd_audio_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         // The MIDI banks destructor, then the optional owners.
         call4(c, MIDI_BANKS_DTOR, [sx(this), 0, 0, 0])?;
         if do_owners != 0 {
-            let arr = rd32(c, this);
+            let arr = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
             call4(c, SOUND_ARRAY_RELEASE, [sx(arr), 0, 0, 0])?;
-            let self_ptr = rd32(c, this);
-            let ref_ptr = rd32(c, self_ptr.wrapping_add(MON_MGR_REF));
+            let self_ptr = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
+            let ref_ptr = vbase(c, self_ptr.wrapping_add(MON_MGR_REF));
             call4(c, SOUND_MANAGER_REF_DTOR, [sx(ref_ptr), 0, 0, 0])?;
         }
         if do_free != 0 {
@@ -1074,6 +1071,17 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the virtual-base words at `words` (their blocks made stale) on about half the
+    /// seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for &at in words {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv`).
     const GATE: u32 = DATA + 0x2500;
@@ -1356,6 +1364,7 @@ mod tests {
         } else {
             (seed as u64) << 32
         };
+        adopt_vbases(c, seed, &[SYS]);
         c.g[A0][0] = sx(INSTANCE);
         c.g[A1][0] = hi | voice as u64;
         c.g[A2][0] = sx(0xdead_0000 ^ seed);
@@ -1525,6 +1534,7 @@ mod tests {
         put64(c, CFG_SNDMIDI_V0, play_result);
         put32(c, MIDI_ECHO_PERIOD, 0xffff_0000);
         put32(c, MIDI_ECHO_PERIOD + 4, 0x002a_8b28);
+        adopt_vbases(c, seed, &[sys]);
         c.g[A0][0] = sx(sys);
         c.g[A1][0] = sx(0x1234_0000 ^ seed);
     }
@@ -1577,6 +1587,7 @@ mod tests {
             8 => 0x0000_0001_0000_0000,
             _ => 0xffff_ffff_ffff_ffff,
         };
+        adopt_vbases(c, seed, &[obj, mon + MON_MGR_REF]);
         c.g[A0][0] = sx(obj);
         c.g[A1][0] = flags;
     }

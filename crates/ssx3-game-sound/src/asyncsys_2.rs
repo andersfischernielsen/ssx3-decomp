@@ -30,7 +30,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{ASYNC_SYS, SOUND_SYS, read_audio_base, with_audio_base};
+use ssx3_game_base::audio::{
+    ASYNC_SYS, BANK_MANAGER, SOUND_SYS, SsxAudio, read_audio_base, with_audio_base,
+};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::eafile::{LoadedFile, ea_file_load_file_get_size_value};
 
 type R<T> = Result<T, Unwound>;
@@ -94,10 +97,11 @@ const STREAM_BANK_ALIGN: u32 = 0x100;
 const BANK_ADD_UPLOADED: u64 = 7;
 const BANK_ADD_KEPT: u64 = 8;
 
-/// `gp + 0x524`: the sound manager pointer; `+0x1d8` holds a pointer to the word holding the
-/// object with the vtable used by `SndBank_Load`.
+/// `gp + 0x524`: the sound manager pointer (the bank manager, `cSSXAudio + 0x6c98`); `+0x1d8` is
+/// `cSndPlayOpts::_vb$9cSoundSys` (`cSSXAudio + 0x6e70`, a virtual-base word): its `cSoundSys`,
+/// whose first word is the object with the vtable used by `SndBank_Load`.
 const GP_SOUND_MANAGER: u32 = 0x524;
-const MANAGER_OBJECT: u32 = 0x1d8;
+const MANAGER_OBJECT: u32 = SsxAudio::OPTS_VBASE - BANK_MANAGER;
 /// Vtable offsets of that object's methods: before a bank is added to stream memory, and after any
 /// bank was.
 const SLOT_BEFORE_STREAM_BANK: u32 = 0x30;
@@ -396,7 +400,7 @@ fn keep_header(c: &mut Cpu, bank: u32, file: u64, loaded: LoadedFile) -> R<()> {
 /// A virtual call on the sound manager's object; `args` gets the object and gives `a1..a3`.
 fn call_sound_manager(c: &mut Cpu, slot: u32, args: impl FnOnce(u64) -> [u64; 3]) -> R<u64> {
     let manager = rd32(c, (c.g[GP][0] as u32).wrapping_add(GP_SOUND_MANAGER));
-    let holder = rd32(c, manager.wrapping_add(MANAGER_OBJECT));
+    let holder = vbase(c, manager.wrapping_add(MANAGER_OBJECT));
     // `holder` is the `cSoundSys` base: its first word is `pManager`.
     let object = read_audio_base(c, holder, SOUND_SYS, |a| a.sound_sys_manager);
     let method = rd32(c, object).wrapping_add(slot);
@@ -873,6 +877,21 @@ mod tests {
         c.g[A0][0] = driver_fakes::pointer(r, OBJECT);
         c.g[A1][0] = driver_fakes::rand64(r);
         c.g[A2][0] = driver_fakes::rand64(r);
+        // About half of the seeds: the sound system's `_vb$` word is a live typed word with wrong
+        // bytes behind it (no call stores to it).
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, BANK_LOAD_VBASE);
+        }
+    }
+
+    /// The virtual-base word of the fixture's sound manager.
+    const BANK_LOAD_VBASE: u32 = OTHER + MANAGER_OBJECT;
+
+    /// The generated body, with the adopted word written back first (the harness's unwinding runs
+    /// do not release it).
+    fn old_bank_load(c: &mut Cpu) {
+        c.release_object(BANK_LOAD_VBASE);
+        ee::s07::f_0028b320__generated(c);
     }
 
     #[test]
@@ -880,7 +899,7 @@ mod tests {
         const LOAD: u32 = driver_fakes::CALL_WITH_PRIORITY;
         driver_fakes::check(Row {
             entry: 0x0028_b320,
-            old: ee::s07::f_0028b320__generated,
+            old: old_bank_load,
             table: TYPED,
             returns: Returns::LastCall,
             seeds: 960,
@@ -985,7 +1004,7 @@ mod tests {
     fn snd_bank_load_own_buffer() {
         driver_fakes::check(Row {
             entry: 0x0028_b320,
-            old: ee::s07::f_0028b320__generated,
+            old: old_bank_load,
             table: TYPED,
             returns: Returns::LastCall,
             seeds: 240,

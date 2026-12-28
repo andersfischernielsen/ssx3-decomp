@@ -36,9 +36,11 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, BANK_MONITOR, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+    BANK_MANAGER, BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
+    with_audio_base,
 };
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,12 +78,13 @@ const INI_PARSER_GET_CHAR: u32 = 0x002a_78e0;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
-/// `SSXAudioSystem` fields used by the speech collision and trick-points tick.
-const SYS_TRACK: u32 = 0x0;
+/// `SSXAudioSystem` fields used by the speech collision and trick-points tick (the virtual-base
+/// pointers `+0x0` and `+0x118` are typed words: [`audio_vbase`]).
 #[cfg(test)]
 const SYS_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const SYS_PUSH_SAMPLE: u32 = 0x8;
+#[cfg(test)]
 const SYS_SOUND_ROOT: u32 = 0x118;
 const SYS_SPEECH: u32 = 0x5560;
 #[cfg(test)]
@@ -712,8 +715,9 @@ pub fn ssx_audio_system_play_trick_points_tick(
         let done = call_words(c, SND_IS_HANDLE_DONE, &[handle])?;
         call_words(c, SND_UNLOCK, &[])?;
         if done == 0 {
-            let audio = c.lw(this.wrapping_add(SYS_SOUND_ROOT)) as u32;
-            let base = c.lw(audio) as u32;
+            // `cMusicSys::_vb$10cStreamSys`, then `cStreamSys::_vb$12cBankManager`.
+            let audio = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+            let base = vbase(c, audio);
             let handle2 = read_audio(c, this, |a| sx(a.points_event_handle as u32));
             c.f[12] = 0;
             call_words(
@@ -722,7 +726,8 @@ pub fn ssx_audio_system_play_trick_points_tick(
                 &[sx(base.wrapping_add(MON_QUEUE)), handle2, 1],
             )?;
         }
-        let track = c.lw(this.wrapping_add(SYS_TRACK)) as u32;
+        // `cBankSys::_vb$12cBankManager`.
+        let track = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
         let sub = track.wrapping_add(MON_QUEUE);
         let inst = mgr_word(c, track, MON_PUSH_COUNT).wrapping_add(1);
         set_mgr_word(c, track, MON_PUSH_COUNT, inst);
@@ -770,17 +775,17 @@ pub fn ssx_audio_system_play_trick_points_tick(
         push_table(c, track, sub, MON_TABLE84, 2, 0, 0);
         push_table(c, track, sub, MON_TABLE78, 2, 0, 0x7f);
         push_table(c, track, sub, MON_TABLE7C, 2, 0, 1);
-        let track_now = rd32(c, this.wrapping_add(SYS_TRACK));
+        let track_now = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
         let bank = read_audio(c, this, |a| a.bank_sys_bank);
         let idx = mgr_word(c, track_now, MON_PUSH_COUNT);
         wr32(c, bank.wrapping_add(idx.wrapping_shl(2)), 0);
-        let track_now = rd32(c, this.wrapping_add(SYS_TRACK));
+        let track_now = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
         let patch = read_audio(c, this, |a| a.bank_sys_patch);
         let idx = mgr_word(c, track_now, MON_PUSH_COUNT);
         wr32(c, patch.wrapping_add(idx.wrapping_shl(2)), 0x4d);
-        let sys = rd32(c, this.wrapping_add(SYS_SOUND_ROOT));
+        let sys = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
         let gain = call_words(c, GET_CHANNEL_GAIN_PTR, &[this64, 9, 0])?;
-        let track_end = rd32(c, sys);
+        let track_end = vbase(c, sys);
         let idx = mgr_word(c, track_end, MON_PUSH_COUNT);
         let volumes = mgr_word(c, track_end, MON_PUSH_COUNT + 0x20);
         wr32(c, volumes.wrapping_add(idx.wrapping_shl(2)), gain as u32);
@@ -1613,6 +1618,12 @@ mod tests {
                 } else {
                     sx(points)
                 };
+                // Odd seeds: the three virtual-base words typed, their blocks wrong.
+                if seed % 2 == 1 {
+                    for at in [TP_SND, TP_SND + SYS_SOUND_ROOT, TP_ROOT] {
+                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+                    }
+                }
                 c.g[A0][0] = self64;
                 c.g[A1][0] = rider64;
                 c.g[A2][0] = points64;

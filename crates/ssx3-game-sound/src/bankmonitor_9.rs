@@ -28,9 +28,11 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, MUSIC_SYS, SND_PLAY_OPTS, SPEECH_SYS, SsxAudio, read_audio_base, with_audio_base,
+    BANK_MANAGER, GP_SSX_AUDIO, MUSIC_SYS, SND_PLAY_OPTS, SPEECH_SYS, SsxAudio, read_audio_base,
+    read_volume_at, with_audio_base,
 };
 use ssx3_game_base::pathfinder::{read_track, with_track};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::printf::Arg;
 
 type R<T> = Result<T, Unwound>;
@@ -104,7 +106,8 @@ const SONG_TAG: u32 = 0x58;
 const SONG_HOLD_EVENTS: u32 = 0x5c;
 const SONG_PATH: u32 = 0x60;
 
-/// `cSndPlayOpts` stack and the `cBankMonitor` embedded in `cBankManager` (`+0x1d8`).
+/// `cSndPlayOpts` stack and the `cBankMonitor` embedded in `cBankManager` (`+0x1d8`; its first
+/// word is `cSndPlayOpts::_vb$9cSoundSys`, `audio + 0x6e70`, read through `vbase`).
 #[cfg(test)]
 const BANK_INST: u32 = 0x1f4;
 const BANK_MONITOR: u32 = 0x1d8;
@@ -281,6 +284,32 @@ fn category_count(c: &mut Cpu, this: u32, slot: u32) -> u32 {
     }
 }
 
+/// The `cStreamSys` the music system's `_vb$10cStreamSys` (its first word, `audio + 0x118`)
+/// names; that stream system's own first word is its `_vb$12cBankManager` (`vbase`).
+fn music_stream_sys(c: &mut Cpu, music: u32) -> u32 {
+    vbase(c, music)
+}
+
+/// `audio + 0x62bc`: the audio system's 11 `mSoundVolume` records (`tSoundVolume`, 0x10 each).
+const SOUND_VOLUMES: u32 = 0x62bc;
+/// `appliedVolume` within a `tSoundVolume` record: what a volume control points at.
+const APPLIED_VOLUME: u32 = 0xc;
+
+/// The value of a volume control handed out by address: a record's `appliedVolume` of the
+/// live audio system (`gSSXAudio`) through `read_volume_at`, any other float through a window.
+fn volume_control(c: &mut Cpu, ptr: u32) -> u32 {
+    let gp = c.g[GP][0] as u32;
+    let audio = c.bus.read32(gp.wrapping_add(GP_SSX_AUDIO as u32));
+    let record = ptr.wrapping_sub(APPLIED_VOLUME);
+    let rel = record.wrapping_sub(audio.wrapping_add(SOUND_VOLUMES));
+    let size = SsxAudio::SOUND_VOLUME_SIZE;
+    if audio != 0 && rel < 11 * size && rel.is_multiple_of(size) {
+        read_volume_at(c, record, |v| v.applied_volume.to_bits())
+    } else {
+        c.peek_at(&[ptr], |c| rd32(c, ptr))
+    }
+}
+
 // --- SPCH_Init (0x2b0ce0). ---------------------------------------------------------------------
 
 /// `void* SPCH_Init(SpeechSystem* self)` (0x2b0ce0): size the speech buffer, seed the driver from
@@ -293,9 +322,11 @@ pub fn spch_init(c: &mut Cpu, this: u32) -> R<u64> {
         SPCH_GET_BUFFER_SIZE,
         &[SPCH_RATE as u64, SPCH_BITS as u64, 1],
     )?;
-    let sys = rd32(c, this);
-    let inner = rd32(c, sys);
-    let rng = c.lw(inner.wrapping_add(0x1d8));
+    // The speech system's `_vb$10cStreamSys`, the stream system's `_vb$12cBankManager` and the
+    // bank monitor's `cSndPlayOpts::_vb$9cSoundSys` (the `cSoundSys` the random seed comes from).
+    let sys = vbase(c, this);
+    let inner = vbase(c, sys);
+    let rng = sx(vbase(c, inner.wrapping_add(BANK_MONITOR)));
     let seed = call_args(c, AUDIO_RAND, &[rng])?;
     call_args(c, AUDIO_DEBUG_PRINTF, &[SPCH_LOG_FORMAT as u64, seed])?;
     call_args(c, SPCH_INIT_DRIVER, &[SPCH_CALLBACK as u64, seed, buf])?;
@@ -494,8 +525,8 @@ pub fn music_player_play_song(
     sync_load: u64,
 ) -> R<()> {
     let t = this as u32;
-    let v0 = rd32(c, t);
-    let bank = rd32(c, v0);
+    let v0 = music_stream_sys(c, t);
+    let bank = vbase(c, v0);
     let mon = bank.wrapping_add(BANK_MONITOR);
 
     let inst = opts_inst(c, bank).wrapping_add(1);
@@ -599,8 +630,8 @@ pub fn music_player_play_song(
     store_slot(c, bank, MON_M_CLOSE_ON_END, 1);
 
     // Store the volume control in the bank manager's own table.
-    let v0 = rd32(c, t);
-    let bank = rd32(c, v0);
+    let v0 = music_stream_sys(c, t);
+    let bank = vbase(c, v0);
     let inst = opts_inst(c, bank);
     let table = opts_table(c, bank, MON_M_VOL_CONTROL);
     wr32(
@@ -616,8 +647,8 @@ pub fn music_player_play_song(
     )?;
 
     // Pop the play level (reload the bank manager after the call).
-    let v0 = rd32(c, t);
-    let bank = rd32(c, v0);
+    let v0 = music_stream_sys(c, t);
+    let bank = vbase(c, v0);
     let inst = opts_inst(c, bank).wrapping_sub(1);
     set_opts_inst(c, bank, inst);
     Ok(())
@@ -647,8 +678,8 @@ pub fn music_player_start_song(
     let t = this as u32;
     call_args(c, MUSIC_PLAYER_STOP_SONG, &[this])?;
 
-    let v0 = rd32(c, t);
-    let bank = rd32(c, v0);
+    let v0 = music_stream_sys(c, t);
+    let bank = vbase(c, v0);
     let inst = opts_inst(c, bank);
     let vc_slot = opts_table(c, bank, MON_M_VOL_CONTROL).wrapping_add(inst.wrapping_shl(2));
     let bv_slot = opts_table(c, bank, MON_M_BASE_VOL).wrapping_add(inst.wrapping_shl(2));
@@ -657,7 +688,7 @@ pub fn music_player_start_song(
     if vol_ctrl != 0 {
         let base_f = FpuF32::from_i32(base_vol as i32);
         // A volume control of the audio system, handed out by address.
-        let scale = FpuF32(c.peek_at(&[vol_ctrl as u32], |c| rd32(c, vol_ctrl as u32)));
+        let scale = FpuF32(volume_control(c, vol_ctrl as u32));
         let prod = (base_f * scale).min(FpuF32(0x42fe_0000)).max(FpuF32::ZERO);
         let truncated = prod.to_i32();
         let signed_byte = (truncated as i8) as i32;
@@ -689,15 +720,10 @@ pub fn music_player_start_song(
                 .wrapping_add(MP_SONG_NAMES)
                 .wrapping_add(idx.wrapping_mul(MP_NAME_STRIDE));
             let cmp = call_args(c, STRCMP, &[sx(name_ptr), song_name])?;
-            if cmp != 0 {
-                idx = idx.wrapping_sub(1);
-                if event_due(c) {
-                    deliver_event_here(c, 0x002b_3980);
-                }
-                continue;
-            } else {
+            if cmp == 0 {
                 break;
             }
+            idx = idx.wrapping_sub(1);
         }
         with_audio_base(c, t, MUSIC_SYS, |a| a.music_current_song_num = idx as i32);
         (song_name, idx)
@@ -709,8 +735,8 @@ pub fn music_player_start_song(
         (sx(name_ptr), idx)
     };
 
-    let v0 = rd32(c, t);
-    let bank = rd32(c, v0);
+    let v0 = music_stream_sys(c, t);
+    let bank = vbase(c, v0);
     let mon_arg = sx(bank.wrapping_add(BANK_MONITOR));
     let cfg_arg = sx(song_config(c, t, cfg_idx));
     let base_path = sx(t.wrapping_add(MP_BASE_PATH));
@@ -1367,6 +1393,10 @@ mod tests {
             set_ans(c, 0x003d_6c60, r.next_u32());
             let high = (r.next_u32() as u64) << 32;
             set_ans64(c, 0x003d_6768, high | cb as u64);
+            // About half the seeds: the three vbase words are typed objects.
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                ssx3_game_base::vbase::adopt_vbases(c, 0, &[this, p1, p2 + BANK_MONITOR]);
+            }
             c.g[A0][0] = sx(this);
         });
     }
@@ -1486,6 +1516,11 @@ mod tests {
                 let sync_load = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
                 set_ans(c, 0x0041_6210, r.next_u32());
                 set_ans(c, 0x002b_3838, r.next_u32());
+                // About half the seeds: the music system's and the stream system's vbase words
+                // are typed objects.
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                    ssx3_game_base::vbase::adopt_vbases(c, 0, &[this_low, vbase]);
+                }
                 c.g[A0][0] = this;
                 c.g[A1][0] = song;
                 c.g[A2][0] = bank_index;
@@ -1595,6 +1630,11 @@ mod tests {
                 c.bus.write64(J_CREATE_T1, 0);
                 c.bus.write64(J_CREATE_T2, 0);
                 c.bus.write64(J_CREATE_T3, 0);
+                // About half the seeds: the music system's and the stream system's vbase words
+                // are typed objects.
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                    ssx3_game_base::vbase::adopt_vbases(c, 0, &[this_low, vbase]);
+                }
                 c.g[A0][0] = this;
                 c.g[A1][0] = song_name;
                 c.g[A2][0] = bank_index;

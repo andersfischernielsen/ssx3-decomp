@@ -22,8 +22,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+    BANK_MANAGER, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio, with_audio_base,
 };
+use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_base::world_painter::{WpMusicTrigger, read_kind};
 
 type R<T> = Result<T, Unwound>;
@@ -62,7 +63,8 @@ const OPERATOR_NEW: u32 = 0x0031_7e30;
 
 /// `gp + 0x524`: the global bank manager.
 const GP_BANK_MANAGER: u32 = 0x524;
-/// `self + 0x118`: the music player sub-object (also `cMusicSys` base).
+/// `self + 0x118`: the music player sub-object (also `cMusicSys` base); its first word is
+/// `cMusicSys::_vb$10cStreamSys` ([`SsxAudio::MUSIC_SYS_VBASE`], read through [`vbase`]).
 const AUDIO_MUSIC: u32 = 0x118;
 /// `self + 0x5558`: the music player vtable pointer.
 const AUDIO_MUSIC_VT: u32 = 0x5558;
@@ -106,6 +108,8 @@ const BANK_STRIDE: u32 = 0x60;
 
 const MAN_VT_AB0: u32 = 0xab0;
 const MAN_VT_1D4: u32 = 0x1d4;
+/// `cSndPlayOpts::_vb$9cSoundSys` (`audio + 0x6e70`, [`SsxAudio::OPTS_VBASE`]): the shared
+/// `cSoundSys`, a typed word (`vbase`/`set_vbase`).
 const MAN_SOUND_SYS: u32 = 0x1d8;
 const SOUND_SYS_OFFSET: u32 = 0xad0;
 
@@ -244,8 +248,8 @@ fn bank_monitor_timer(
     t0: u64,
     t1: u64,
 ) -> R<()> {
-    let music = rd32(c, self_.wrapping_add(AUDIO_MUSIC));
-    let base = rd32(c, music);
+    let music = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
+    let base = vbase(c, music);
     let a0 = base.wrapping_add(0x1d8);
     let timer = c.bus.read64(timer_const_addr);
     call_full(
@@ -440,7 +444,7 @@ pub fn snd_bank_man_ctor(c: &mut Cpu, this_: u32, embedded: u32, count: u32, hea
     framed(c, 0x90, |c, base| -> R<u32> {
         if embedded != 0 {
             let sub = this_.wrapping_add(SOUND_SYS_OFFSET);
-            wr32(c, this_.wrapping_add(MAN_SOUND_SYS), sub);
+            set_vbase(c, this_.wrapping_add(MAN_SOUND_SYS), sub);
             c.lend_at(&[sub], |c| gcall(c, SOUND_MANAGER_REF_CTOR, [sub, heap]))?;
         }
         gcall(c, SND_LOAD_QUEUE_CTOR, [this_])?;
@@ -450,7 +454,7 @@ pub fn snd_bank_man_ctor(c: &mut Cpu, this_: u32, embedded: u32, count: u32, hea
             [this_.wrapping_add(MAN_SOUND_SYS), 0, heap],
         )?;
 
-        let obj = rd32(c, this_.wrapping_add(MAN_SOUND_SYS));
+        let obj = vbase(c, this_.wrapping_add(MAN_SOUND_SYS));
         wr32(c, obj.wrapping_add(4), VTABLE_SOUND_SYS);
         if embedded == 0 {
             // The not-in-charge vtable fix-up: copy the 0x20-byte table to the stack frame,
@@ -463,10 +467,10 @@ pub fn snd_bank_man_ctor(c: &mut Cpu, this_: u32, embedded: u32, count: u32, hea
             wr64(c, base.wrapping_add(0x10), w2);
             wr64(c, base, w0);
             wr64(c, base.wrapping_add(0x18), w3);
-            let obj_now = rd32(c, this_.wrapping_add(MAN_SOUND_SYS));
+            let obj_now = vbase(c, this_.wrapping_add(MAN_SOUND_SYS));
             wr32(c, obj_now.wrapping_add(4), base);
             let delta = rd16(c, VTABLE_SOUND_SYS.wrapping_add(8));
-            let obj_for_delta = rd32(c, this_.wrapping_add(MAN_SOUND_SYS));
+            let obj_for_delta = vbase(c, this_.wrapping_add(MAN_SOUND_SYS));
             let v0 = obj_for_delta.wrapping_sub(SOUND_SYS_OFFSET);
             let adjust = this_.wrapping_sub(v0);
             wr16(c, base.wrapping_add(8), delta.wrapping_add(adjust as u16));
@@ -1004,6 +1008,10 @@ mod tests {
             script(c, ID_BANK_MONITOR_CTOR, &[0]);
             script(c, ID_BANK_CTOR, &[0]);
             put64(c, RESULT, 0);
+            // Half the seeds: the vbase word is a typed object before the ctor runs.
+            if seed / 8 % 2 == 1 {
+                ssx3_game_base::vbase::adopt_vbase(c, this_ + MAN_SOUND_SYS);
+            }
             c.g[A0][0] = sx(this_);
             c.g[A1][0] = sx(embedded);
             c.g[A2][0] = sx(count);
@@ -1478,6 +1486,10 @@ mod tests {
                 script(c, ID_START_TRIGGER, &[0]);
                 script(c, ID_CONFIRM_TRIGGER, &[0]);
                 script(c, ID_IS_EVENT4, &[h.event4]);
+                // Half the reps: the two vbase words of the timer's chain are typed objects.
+                if (rep >> 1) & 1 == 1 {
+                    ssx3_game_base::vbase::adopt_vbases(c, 0, &[self_ + AUDIO_MUSIC, player1]);
+                }
                 c.g[A0][0] = sx(self_);
                 c.g[A1][0] = sx(rider);
                 c.g[A2][0] = if h.null_trigger { 0 } else { sx(trigger) };

@@ -23,7 +23,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{BANK_MANAGER, SOUND_SYS, read_audio, read_audio_base, with_audio};
+use ssx3_game_base::audio::{
+    BANK_MANAGER, SOUND_SYS, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
+};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,9 +79,10 @@ const BE_RACE_GET_TRACK_INFO: u32 = 0x0014_4bc0;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// `gp + 0x524`: the global sound manager.
+/// `gp + 0x524`: the global sound manager (the audio system's `cBankManager`, `audio + 0x6c98`).
 const SOUND_MAN_GLOBAL: u32 = 0x524;
-/// The stream/sound object at `sound_manager + 0x1d8`.
+/// `cSndPlayOpts::_vb$9cSoundSys` at `sound_manager + 0x1d8` (`audio + 0x6e70`,
+/// [`SsxAudio::OPTS_VBASE`]): the `cSoundSys` it names, a typed word read through [`vbase`].
 const SOUND_MAN_STREAM: u32 = 0x1d8;
 /// `gp + 0x530`: the global music-event restart flag (read by `OnMusicPostEvent`).
 const RESTART_FLAG_GLOBAL: u32 = 0x530;
@@ -96,8 +100,9 @@ const BANK_NEXT: u32 = 0x18;
 const BANK_PREV: u32 = 0x1c;
 const BANK_NAME: u32 = 0x20;
 
-/// `SSXAudioSystem` fields that stay guest bytes: the `cStreamSys` virtual-base pointer at the
-/// start of the music base (`AUDIO_PLAYER`, the music player's `this`) and the music base's vptr.
+/// The music base (`cMusicSys`, the music player's `this`); its first word is its
+/// `_vb$10cStreamSys` ([`SsxAudio::MUSIC_SYS_VBASE`], a typed word read through [`vbase`]).
+/// `AUDIO_MIXER_VT` is the music base's vptr (stays a guest word).
 const AUDIO_PLAYER: u32 = 0x118;
 const AUDIO_MIXER_VT: u32 = 0x5558;
 
@@ -147,6 +152,12 @@ fn bank_at(c: &mut Cpu, self_: u32, bank: u32) -> u32 {
     base.wrapping_add(bank.wrapping_mul(BANK_STRIDE))
 }
 
+/// The `cStreamSys` the music base's `_vb$10cStreamSys` names (`audio + 0x118`); that
+/// stream system's own first word is its `_vb$12cBankManager` (`vbase(c, stream)`).
+fn music_stream_sys(c: &mut Cpu, audio: u32) -> u32 {
+    audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE)
+}
+
 /// `cSoundSys::pManager` of the sound system at `sound_sys` (the monitor's virtual base).
 fn sound_manager(c: &mut Cpu, sound_sys: u32) -> u32 {
     read_audio_base(c, sound_sys, SOUND_SYS, |a| a.sound_sys_manager)
@@ -165,8 +176,8 @@ pub fn snd_bank_set_memory(c: &mut Cpu, this: u32, size: u32, extra: u32, tag: u
     wr(c, this.wrapping_add(BANK_KIND), 1);
     if extra != 0 {
         let man = gp_word(c, SOUND_MAN_GLOBAL);
-        let x = rd(c, man.wrapping_add(SOUND_MAN_STREAM));
-        let obj = rd(c, x);
+        let x = vbase(c, man.wrapping_add(SOUND_MAN_STREAM));
+        let obj = sound_manager(c, x);
         let vt = rd(c, obj);
         let delta = lh(c, vt.wrapping_add(0x20));
         let func = rd(c, vt.wrapping_add(0x24));
@@ -194,8 +205,8 @@ pub fn snd_bank_free_memory(c: &mut Cpu, bank: u32) -> R<()> {
     }
     if kind == 2 {
         let man = gp_word(c, SOUND_MAN_GLOBAL);
-        let x = rd(c, man.wrapping_add(SOUND_MAN_STREAM));
-        let obj = rd(c, x);
+        let x = vbase(c, man.wrapping_add(SOUND_MAN_STREAM));
+        let obj = sound_manager(c, x);
         let vt = rd(c, obj);
         let delta = lh(c, vt.wrapping_add(0x28));
         let func = rd(c, vt.wrapping_add(0x2c));
@@ -308,8 +319,8 @@ pub fn snd_bank_release(c: &mut Cpu, bank: u32) -> R<()> {
     wr(c, bank.wrapping_add(BANK_STATE), 2);
     if kind == 2 {
         let man = gp_word(c, SOUND_MAN_GLOBAL);
-        let x = rd(c, man.wrapping_add(SOUND_MAN_STREAM));
-        let obj = rd(c, x);
+        let x = vbase(c, man.wrapping_add(SOUND_MAN_STREAM));
+        let obj = sound_manager(c, x);
         let vt = rd(c, obj);
         let delta = lh(c, vt.wrapping_add(0x30));
         let func = rd(c, vt.wrapping_add(0x34));
@@ -330,7 +341,7 @@ pub fn snd_bank_man_init_load_request(
     name: u32,
 ) -> R<()> {
     let man = gp_word(c, SOUND_MAN_GLOBAL);
-    let x = rd(c, man.wrapping_add(SOUND_MAN_STREAM));
+    let x = vbase(c, man.wrapping_add(SOUND_MAN_STREAM));
     let obj = sound_manager(c, x);
     let vt = rd(c, obj);
     let delta = lh(c, vt.wrapping_add(0x38));
@@ -551,9 +562,9 @@ pub fn ssx_audio_system_restart_peak_music(c: &mut Cpu, self_: u32) -> R<()> {
     gcall(c, SSX_AUDIO_SYSTEM_RESET_MUSIC_STATE, [self_])?;
     with_audio(c, self_, |a| a.first_time_on_peak = 0);
     gcall(c, SSX_AUDIO_SYSTEM_SELECT_RANDOM_SONG, [self_])?;
-    let player = rd(c, self_.wrapping_add(AUDIO_PLAYER));
+    let player = music_stream_sys(c, self_);
     let timer = c.ld(TIMER_CONST);
-    let base = rd(c, player);
+    let base = vbase(c, player);
     let a0 = sx(base.wrapping_add(0x1d8));
     gcall_words(c, BANK_MONITOR_ADD_TIMER, [a0, 0xa, timer, 0, 2, 1, 0, 0])?;
     Ok(())
@@ -581,12 +592,12 @@ pub fn ssx_audio_system_on_replay_begin(c: &mut Cpu, self_: u32) -> R<()> {
     }
     let tag = gcall(c, MUSIC_PLAYER_GET_SONG_TAG, [player])?;
     let v = if tag != 0xc9 {
-        rd(c, self_.wrapping_add(AUDIO_PLAYER))
+        music_stream_sys(c, self_)
     } else {
         with_audio(c, self_, |a| a.music_current_song_num = a.saved_song_num);
-        rd(c, self_.wrapping_add(AUDIO_PLAYER))
+        music_stream_sys(c, self_)
     };
-    let base = rd(c, v);
+    let base = vbase(c, v);
     let timer = c.ld(TIMER_CONST);
     let a0 = sx(base.wrapping_add(0x1d8));
     gcall_words(c, BANK_MONITOR_ADD_TIMER, [a0, 0xa, timer, 0, 3, 1, 0, 0])?;
@@ -718,8 +729,8 @@ pub fn ssx_audio_system_on_event_select_exit(c: &mut Cpu, self_: u32, resume: u3
 pub fn ssx_audio_system_unload_loading_screen_bank(c: &mut Cpu, self_: u32) -> R<()> {
     c.f[12] = 0;
     gcall(c, SSX_AUDIO_SYSTEM_STOP_LOADING_SCREEN_LOOP, [self_])?;
-    let player = rd(c, self_.wrapping_add(AUDIO_PLAYER));
-    let bank_man = rd(c, player);
+    let player = music_stream_sys(c, self_);
+    let bank_man = vbase(c, player);
     gcall(c, SND_BANK_MAN_UNLOAD_BANK, [bank_man, 0])?;
     Ok(())
 }
@@ -1408,6 +1419,19 @@ mod tests {
         obj
     }
 
+    /// The `cSndPlayOpts::_vb$9cSoundSys` word of `sound_chain`'s manager.
+    const MAN_OPTS_VBASE: u32 = FIX + 0x1000 + SOUND_MAN_STREAM;
+
+    /// On about half the seeds the vbase words the function reads become typed objects, after
+    /// the fixture's raw writes (the harness releases them before the old body runs).
+    fn adopt_on(c: &mut Cpu, adopt: bool, words: &[u32]) {
+        if adopt {
+            for &w in words {
+                ssx3_game_base::vbase::adopt_vbase(c, w);
+            }
+        }
+    }
+
     /// Branches: early return (size=0, extra=0); extra=0 skips the vtable allocator; the
     /// allocator succeeding (two rets), failing at -3 (grows the size) and failing otherwise;
     /// and the second `MEM_AllocNamed128` answer stored at `+0x10`.
@@ -1453,6 +1477,7 @@ mod tests {
                 }
                 script(c, ID_MEM_ALLOC, &[FIX + 0x0c00]);
                 sound_chain(c, VT, 0x20, 0x24, (r.next_u32() % 16) * 4);
+                adopt_on(c, seed / 8 % 2 == 1, &[MAN_OPTS_VBASE]);
                 set_args(c, &[bank, size, extra, tag]);
             },
         );
@@ -1482,6 +1507,7 @@ mod tests {
                     _ => 3,
                 };
                 put32(c, bank + BANK_KIND, kind);
+                adopt_on(c, seed / 4 % 2 == 1, &[MAN_OPTS_VBASE]);
                 set_args(c, &[bank]);
             },
         );
@@ -1649,6 +1675,7 @@ mod tests {
                     bank + BANK_KIND,
                     if seed % 2 == 0 { 2 } else { seed as u32 % 3 },
                 );
+                adopt_on(c, seed / 2 % 2 == 1, &[MAN_OPTS_VBASE]);
                 set_args(c, &[bank]);
             },
         );
@@ -1675,6 +1702,7 @@ mod tests {
                 } else {
                     r.next_u32().max(1)
                 };
+                adopt_on(c, seed / 2 % 2 == 1, &[MAN_OPTS_VBASE]);
                 set_args(c, &[req, r.next_u32(), pending, FIX + 0x14_000]);
             },
         );
@@ -2054,6 +2082,7 @@ mod tests {
                 script(c, ID_RESET_MUSIC, &[0]);
                 script(c, ID_SELECT_SONG, &[0]);
                 script(c, ID_ADD_TIMER, &[0]);
+                adopt_on(c, seed % 2 == 1, &[SELF + AUDIO_PLAYER, FIX + 0xc300]);
                 set_args(c, &[SELF]);
             },
         );
@@ -2117,6 +2146,7 @@ mod tests {
                     }
                 }
                 put32(c, SELF + AUDIO_FLAG530, if has { 1 } else { 0 });
+                adopt_on(c, seed / 8 % 2 == 1, &[SELF + AUDIO_PLAYER, FIX + 0xc300]);
                 set_args(c, &[SELF]);
             },
         );
@@ -2289,6 +2319,7 @@ mod tests {
                 put32(c, FIX + 0xc300, FIX + 0xc400);
                 script(c, ID_STOP_LOADING, &[0]);
                 script(c, ID_UNLOAD_BANK, &[0]);
+                adopt_on(c, seed % 2 == 1, &[SELF + AUDIO_PLAYER, FIX + 0xc300]);
                 set_args(c, &[SELF]);
             },
         );

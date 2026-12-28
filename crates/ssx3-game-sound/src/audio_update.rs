@@ -22,10 +22,12 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::tick;
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world_painter::{WpMix, read_kind};
 
 type R<T> = Result<T, Unwound>;
@@ -74,9 +76,10 @@ const FIXUNSSFSI: u32 = 0x0041_39f8;
 
 // --- Guest state. -------------------------------------------------------------------------------
 
-/// `SSXAudioSystem`: the word pointing at the sound manager (the music player starts here too),
+/// `SSXAudioSystem`: the music player, whose first word is `cMusicSys::_vb$10cStreamSys` (the
+/// stream system, whose own first word is `cStreamSys::_vb$12cBankManager`, the sound manager);
 /// the boost sound's handle and its number of users.
-const SYS_AUDIO: u32 = 0x118;
+const SYS_AUDIO: u32 = SsxAudio::MUSIC_SYS_VBASE;
 #[cfg(test)]
 const SYS_BOOST_HANDLE: u32 = 0x59e0;
 #[cfg(test)]
@@ -133,8 +136,11 @@ const MODULE_REPLAY: u32 = 0x28;
 #[cfg(test)]
 const MODULE_STATE: u32 = 0x214;
 const MODULE_STATE_AIR_UPDATES: u64 = 4;
-/// The game mode manager: the time limit in ticks and whether it is in force.
+/// `cGameModeMan` (typed: `GameModeMan`), for the fixtures: `uiTimeLimit` in ticks and
+/// `bIsTimedEvent`.
+#[cfg(test)]
 const MODE_TIME_LIMIT: u32 = 0x78;
+#[cfg(test)]
 const MODE_TIME_LIMIT_ON: u32 = 0x88;
 /// The game's option flags; bit 9 silences the countdown.
 const OPTION_FLAGS: u32 = 0x0053_08d0;
@@ -292,7 +298,7 @@ fn update_duck_stream(c: &mut Cpu, this: u64) -> R<()> {
     if stream == NO_DUCK_STREAM {
         return Ok(());
     }
-    let streams = c.lw(sys.wrapping_add(SYS_AUDIO));
+    let streams = sx(vbase(c, sys.wrapping_add(SYS_AUDIO)));
     let playing = call_words(c, STREAM_ARRAY_IS_PLAYING, &[streams, stream])? != 0;
     if !started && playing {
         with_audio(c, sys, |a| a.ducked_stream_has_started = 1);
@@ -544,9 +550,9 @@ pub fn ssx_audio_system_stop_boost_sound(c: &mut Cpu, sys: u32, rider: u32) -> R
         }
         let mut left = users;
         if users == 0 {
-            let audio = c.lw(sys.wrapping_add(SYS_AUDIO));
+            let audio = sx(vbase(c, sys.wrapping_add(SYS_AUDIO)));
             let handle = sx(read_audio(c, sys, |a| a.turbo_handle) as u32);
-            let monitor = sx((c.lw(audio as u32) as u32).wrapping_add(BANK_MONITOR));
+            let monitor = sx(vbase(c, audio as u32).wrapping_add(BANK_MONITOR));
             c.f[12] = 0;
             // The stop may leave `v0` alone; the game has the sound manager's pointer in it.
             c.g[V0][0] = audio;
@@ -578,7 +584,7 @@ pub fn ssx_audio_system_update_countdown_beeps(c: &mut Cpu, this: u64) -> R<u64>
         if mode == 0 {
             return Ok(app);
         }
-        if c.lw(mode.wrapping_add(MODE_TIME_LIMIT_ON)) == 0 {
+        if read_game_mode_man(c, mode, |m| m.is_timed_event) == 0 {
             return Ok(0);
         }
         if (c.lw(OPTION_FLAGS) >> OPTION_NO_COUNTDOWN_BIT) & 1 != 0 {
@@ -588,7 +594,7 @@ pub fn ssx_audio_system_update_countdown_beeps(c: &mut Cpu, this: u64) -> R<u64>
         let race = call_words(c, GET_RACE_MAN, &[])? as u32;
         let raced = FpuF32::from_i32(c.read_object::<Ai, _>(race, |a| a.event_timer_tick));
         let step = FpuF32(c.lw(gp(c).wrapping_sub(GP_RACE_TIME_STEP)) as u32);
-        let limit = unsigned_to_float(c.lw(mode.wrapping_add(MODE_TIME_LIMIT)) as u32);
+        let limit = unsigned_to_float(read_game_mode_man(c, mode, |m| m.time_limit));
         let raced_seconds = (raced * step).to_i32();
         let step = FpuF32(c.lw(gp(c).wrapping_sub(GP_TIME_LIMIT_STEP)) as u32);
         c.f[12] = (limit * step).0;
@@ -626,8 +632,8 @@ fn unsigned_to_float(v: u32) -> FpuF32 {
 
 /// Queue the countdown's beep timer on the bank monitor.
 fn queue_beep(c: &mut Cpu, this: u64) -> R<u64> {
-    let audio = c.lw((this as u32).wrapping_add(SYS_AUDIO)) as u32;
-    let monitor = sx((c.lw(audio) as u32).wrapping_add(BANK_MONITOR));
+    let audio = vbase(c, (this as u32).wrapping_add(SYS_AUDIO));
+    let monitor = sx(vbase(c, audio).wrapping_add(BANK_MONITOR));
     let gain = call_words(c, GET_CHANNEL_GAIN_PTR, &[this, BEEP_GAIN_GROUP, 0])?;
     let beep = c.ld(BEEP_METHOD);
     call_words(
@@ -1169,10 +1175,50 @@ mod tests {
             p.old_kept,
             p.typed_kept,
             seeds,
-            &|c, seed| setup(c, seed, p.entry, fix),
+            &|c, seed| {
+                setup(c, seed, p.entry, fix);
+                maybe_adopt(c, seed, p.entry);
+            },
             map,
             &[],
         );
+    }
+
+    /// About half of the boundary runs (a hash of the seed), after every raw write of the
+    /// fixture: the words the typed bodies read as typed objects are live, with wrong bytes behind
+    /// them. The music system's `_vb$` word ([`SYS_AUDIO`]) for the update, the boost stop and
+    /// the countdown, the stream system's word behind it ([`AUDIO`]) for the last two, and the
+    /// countdown's game mode manager. Not a word a callee stores to: the fakes store raw (the
+    /// game never changes the `_vb$` words after its constructors).
+    fn maybe_adopt(c: &mut Cpu, seed: u32, entry: u32) {
+        const UPDATE: u32 = 0x0028_5bf8;
+        const STOP_BOOST: u32 = 0x0029_92d8;
+        const COUNTDOWN: u32 = 0x0029_cca8;
+        const MODE_SIZE: u32 = 0xa0;
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 0 {
+            return;
+        }
+        let stored = |c: &mut Cpu, at: u32, len: u32| {
+            (0..STORE_COUNT).any(|i| {
+                let slot = STORES + 0xc * i;
+                c.bus.read32(slot) != 0 && (at..at + len).contains(&c.bus.read32(slot + 4))
+            })
+        };
+        let mut words = Vec::new();
+        if [UPDATE, STOP_BOOST, COUNTDOWN].contains(&entry) {
+            words.push(SYS + SYS_AUDIO);
+        }
+        if [STOP_BOOST, COUNTDOWN].contains(&entry) && c.bus.read32(SYS + SYS_AUDIO) == AUDIO {
+            words.push(AUDIO);
+        }
+        for at in words {
+            if !stored(c, at, 4) {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
+        if entry == COUNTDOWN && !stored(c, MODE, MODE_SIZE) {
+            crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, MODE);
+        }
     }
 
     type Reached<'a> = (&'a str, &'a dyn Fn(&mut Cpu) -> bool);

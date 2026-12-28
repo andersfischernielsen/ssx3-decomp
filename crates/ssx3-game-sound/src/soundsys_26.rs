@@ -17,27 +17,25 @@
 //! bridge. `CrowdAudio_InstanceAddSource` copies its 24-byte play-parameter template with the
 //! old unaligned `ldl`/`ldr` + `sdl`/`sdr` pairing (`Addr::read_u64_unaligned` /
 //! `write_u64_unaligned`), and passes the old `t0` lanes (entries base to `memset`, the 64-bit
-//! key to `Audio_PlayPushedSound`). Its slot/record scans are structured loops with
-//! `deliver_event_here` at the old back-edge heads; the adapter sends non-entry resumes through
-//! `jump_out` (same convention as the other dispatcher-shaped sound functions).
+//! key to `Audio_PlayPushedSound`). Its slot/record scans are plain bounded loops (no event
+//! delivery); the adapter still sends a non-entry `pc` through `jump_out`.
 //!
 //! Floats: none of the implemented functions does FPU arithmetic (`CrowdAudio_StopAll` sets
 //! `f12` to zero bits before each source-removal call). Not reproduced on purpose: cycle
 //! charges, stack frames and register saves (apart from the constructor's vtable copies), event
-//! delivery in the loops beyond the structured back-edge heads (native code charges no cycles),
-//! stale argument registers for callees that ignore them, and `v0` leftovers of void functions.
+//! delivery in the loops (native code charges no cycles), stale argument registers for callees that ignore them, and `v0` leftovers of void functions.
 //! Kernel services: none.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::soundsys_20::{mgr_word, opts_word, set_mgr_dword, set_mgr_word};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -55,11 +53,10 @@ const LIBC_MEMSET: u32 = 0x0041_6210;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// `CrowdAudio` / its owner: the bank-monitor pointer at `+0` of the owner's field (the crowd
-/// voice-slot base `crowd_instances` and the voice count `crowd_num_instances` are typed audio
-/// fields), and the monitor at `+0x1d8` of the owner (`+0x1c` kind/count, `+0x64` table pointer,
-/// `+0xab0` monitor vtable).
-const CROWD_OWNER: u32 = 0x0;
+/// `CrowdAudio` / its owner: the bank-monitor pointer at `+0` (`cBankSys`'s virtual-base word,
+/// typed: `vbase`; the crowd voice-slot base `crowd_instances` and the voice count
+/// `crowd_num_instances` are typed audio fields), and the monitor at `+0x1d8` of the owner
+/// (`+0x1c` kind/count, `+0x64` table pointer, `+0xab0` monitor vtable).
 const CROWD_VOICE_SIZE: u32 = 0x190;
 const CROWD_OWNER_MONITOR: u32 = 0x1d8;
 const MONITOR_KIND: u32 = 0x1c;
@@ -76,7 +73,6 @@ const CI_SLOTS: u32 = 0x20;
 const CI_SLOT_SIZE: u32 = 0xc;
 const CI_RECORDS: u32 = 0xe0;
 const CI_RECORD_SIZE: u32 = 0x30;
-const CI_RECORD_COUNT: u32 = 0x8;
 const CI_RECORD_DATA: u32 = 0x10;
 
 /// The source descriptor passed to `CrowdAudio_InstanceAddSource`: kind at `+0x1c`, the
@@ -190,7 +186,7 @@ pub fn crowd_audio_add_source(c: &mut Cpu, this: u32, source: u64) -> R<u64> {
     if voice_base == 0 {
         return Ok(u64::MAX);
     }
-    let owner = rd32(c, this.wrapping_add(CROWD_OWNER));
+    let owner = vbase(c, this);
     let monitor = owner.wrapping_add(CROWD_OWNER_MONITOR);
     let kind = opts_word(c, monitor, MONITOR_KIND);
     let table = opts_word(c, monitor, MONITOR_TABLE_64);
@@ -215,7 +211,7 @@ pub fn crowd_audio_add_source(c: &mut Cpu, this: u32, source: u64) -> R<u64> {
     let final_v0 = if (handle as i64) < 0 {
         handle
     } else {
-        let owner = rd32(c, this.wrapping_add(CROWD_OWNER));
+        let owner = vbase(c, this);
         let monitor = owner.wrapping_add(CROWD_OWNER_MONITOR);
         let kind = opts_word(c, monitor, MONITOR_KIND);
         let table = opts_word(c, monitor, MONITOR_TABLE_64);
@@ -223,7 +219,7 @@ pub fn crowd_audio_add_source(c: &mut Cpu, this: u32, source: u64) -> R<u64> {
         let shifted = sx((handle as u32).wrapping_shl(8));
         shifted | word
     };
-    let owner = rd32(c, this.wrapping_add(CROWD_OWNER));
+    let owner = vbase(c, this);
     let count = mgr_word(c, owner, CROWD_PUSH_COUNT).wrapping_sub(1);
     set_mgr_word(c, owner, CROWD_PUSH_COUNT, count);
     Ok(final_v0)
@@ -252,16 +248,12 @@ pub fn crowd_audio_stop_all(c: &mut Cpu, this: u32) -> R<u64> {
             )?;
             let count = read_audio(c, this, |a| sx(a.crowd_num_instances as u32)) as i64;
             offset = offset.wrapping_add(CROWD_VOICE_SIZE);
-            if ((i as i32) as i64) < count {
-                if event_due(c) {
-                    deliver_event_here(c, 0x002a_7740);
-                }
-                continue;
+            if ((i as i32) as i64) >= count {
+                break;
             }
-            break;
         }
     }
-    let owner = rd32(c, this.wrapping_add(CROWD_OWNER));
+    let owner = vbase(c, this);
     let key = Addr(KEY_CALLBACK).read_u64_unaligned(c);
     let vt = rd32(c, owner.wrapping_add(CROWD_OWNER_VTABLE));
     let obj = sx(owner.wrapping_add(CROWD_OWNER_MONITOR));
@@ -287,20 +279,22 @@ pub fn midi_banks_ctor(c: &mut Cpu, s0: u64, s3: u64, s2: u64, s1: u64) -> R<u64
         if s3 != 0 {
             let v1 = sx(this.wrapping_add(0x14));
             let v0 = sx(this.wrapping_add(0x1c));
-            c.sw(this, v0);
-            c.sw(this.wrapping_add(0x1f4), v1);
+            // The virtual-base words: `cBankSys` -> its bank manager, the manager's play options
+            // -> the sound-manager reference.
+            set_vbase(c, this, v0 as u32);
+            set_vbase(c, this.wrapping_add(0x1f4), v1 as u32);
             call_full(c, SOUND_MANAGER_REF_CTOR, [v1, s1, s2, s1, 0, 0, 0, 0])?;
-            let a0 = c.lw(this);
+            let a0 = sx(vbase(c, this));
             call_full(c, SND_BANK_MAN_CTOR, [a0, 0, s2, s1, 0, 0, 0, 0])?;
         }
         call_full(c, MIDI_BANKS_BASE_CTOR, [s0, 0, s2, s1, 0, 0, 0, 0])?;
 
-        let owner = rd32(c, this);
-        let sub = rd32(c, owner.wrapping_add(CROWD_OWNER_MONITOR));
+        let owner = vbase(c, this);
+        let sub = vbase(c, owner.wrapping_add(CROWD_OWNER_MONITOR));
         wr32(c, sub.wrapping_add(4), VT_MIDI_SOUNDREF);
-        let owner = rd32(c, this);
+        let owner = vbase(c, this);
         wr32(c, owner.wrapping_add(CROWD_OWNER_VTABLE), VT_BANK_MONITOR);
-        let owner = rd32(c, this);
+        let owner = vbase(c, this);
         wr32(c, owner.wrapping_add(0x1d4), VT_MIDI_BANKMANAGER);
 
         let sndmidi_args = if s3 == 0 {
@@ -314,15 +308,15 @@ pub fn midi_banks_ctor(c: &mut Cpu, s0: u64, s3: u64, s2: u64, s1: u64) -> R<u64
             c.sd(frame.wrapping_add(0x10), v1);
             c.sd(frame.wrapping_add(0x8), v0);
 
-            let owner1 = rd32(c, this);
+            let owner1 = vbase(c, this);
             let lhu_a = c.lhu(VT_MIDI_SOUNDREF.wrapping_add(0x8)) as u32;
-            let sub1 = rd32(c, owner1.wrapping_add(CROWD_OWNER_MONITOR));
+            let sub1 = vbase(c, owner1.wrapping_add(CROWD_OWNER_MONITOR));
             let t3 = c.ld(VT_MIDI_BANKMANAGER);
             c.sw(sub1.wrapping_add(4), frame as u64);
             let v1 = c.ld(VT_MIDI_BANKMANAGER.wrapping_add(0x28));
-            let owner2 = rd32(c, this);
+            let owner2 = vbase(c, this);
             let a3 = c.ld(VT_MIDI_BANKMANAGER.wrapping_add(0x8));
-            let sub2 = rd32(c, owner2.wrapping_add(CROWD_OWNER_MONITOR));
+            let sub2 = vbase(c, owner2.wrapping_add(CROWD_OWNER_MONITOR));
             let t2 = c.ld(VT_MIDI_BANKMANAGER.wrapping_add(0x10));
             let delta1 = this.wrapping_sub(sub2.wrapping_sub(0x14));
             let t0 = c.ld(VT_MIDI_BANKMANAGER.wrapping_add(0x18));
@@ -339,7 +333,7 @@ pub fn midi_banks_ctor(c: &mut Cpu, s0: u64, s3: u64, s2: u64, s1: u64) -> R<u64
             c.sd(frame.wrapping_add(0x50), a1);
             c.sw(owner2.wrapping_add(0x1d4), t4 as u64);
             let lhu_b = c.lhu(VT_MIDI_BANKMANAGER.wrapping_add(0x8)) as u32;
-            let owner3 = rd32(c, this);
+            let owner3 = vbase(c, this);
             let delta2 = this.wrapping_sub(owner3.wrapping_sub(0x1c));
             let v1 = sx(lhu_b.wrapping_add(delta2));
             c.sh(frame.wrapping_add(0x28), v1 as u64);
@@ -463,7 +457,6 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     let mut s6: u32 = 0;
     let mut fp: i64 = -1;
     let mut slot_base = s5.wrapping_add(CI_SLOTS);
-    let mut a0_scan = slot_base;
     let mut a2: u32 = 0;
     loop {
         if s6 != 0 {
@@ -479,14 +472,9 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
             }
         }
         slot_base = slot_base.wrapping_add(CI_SLOT_SIZE);
-        a0_scan = a0_scan.wrapping_add(CI_SLOT_SIZE);
-        if ((a2 as i32) as i64) < 15 {
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_5dc8);
-            }
-            continue;
+        if (a2 as i32) >= 15 {
+            break;
         }
-        break;
     }
 
     let new_count = (a3_count as u32).wrapping_add(1);
@@ -508,9 +496,6 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
             sx(c.read_object::<Ci, _>(s5, |i| crate::sound_state::crowd_group_word(i, g, 0)));
         rec_idx = rec_idx.wrapping_add(1);
         if rec0 == s7 {
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_5d74);
-            }
             let inst = c.object::<Ci>(s5);
             let n = crate::sound_state::crowd_group_word(inst, g, 2).wrapping_add(1);
             crate::sound_state::crowd_group_set(inst, g, 2, n);
@@ -520,13 +505,9 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
         }
         let more = ((rec_idx as i32) as i64) < 3;
         rec_offset = rec_offset.wrapping_add(CI_RECORD_SIZE);
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_5e40);
-            }
-            continue;
+        if !more {
+            break;
         }
-        break;
     }
 
     let count_now = sx(c.read_object::<Ci, _>(s5, |i| i.source_count));
@@ -554,7 +535,6 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     }
 
     // No linked record: find a free per-id record among the three at self+0xe8.
-    let mut a0_scan = s5.wrapping_add(CI_RECORDS + CI_RECORD_COUNT);
     let mut v1_base = s5;
     let mut a1_off: u32 = 0;
     let scan_end = s5.wrapping_add(0x90);
@@ -564,9 +544,6 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
             c.read_object::<Ci, _>(s5, |i| crate::sound_state::crowd_group_word(i, free_g, 2));
         let rel = a1_off.wrapping_add(CI_RECORDS);
         if word == 0 {
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_5d90);
-            }
             let rec_addr = s5.wrapping_add(rel);
             set_slot(c, s5, fp, s6, 2, rec_addr);
             let inst = c.object::<Ci>(s5);
@@ -577,16 +554,11 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
             break;
         }
         v1_base = v1_base.wrapping_add(CI_RECORD_SIZE);
-        a0_scan = a0_scan.wrapping_add(CI_RECORD_SIZE);
         let more = ((v1_base as i32) as i64) < ((scan_end as i32) as i64);
         a1_off = a1_off.wrapping_add(CI_RECORD_SIZE);
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_5ec8);
-            }
-            continue;
+        if !more {
+            break;
         }
-        break;
     }
 
     // Append the play-parameter template to the shared crowd monitor.
@@ -597,7 +569,7 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     // The position goes through the source's record pointer (null when all three are taken).
     let position = record_ptr.wrapping_add(CI_RECORD_DATA);
     c.lend_at(&[position], |c| c.bus.write128(position, quad));
-    let s0 = rd32(c, s2_ptr);
+    let s0 = audio_vbase(c, s2_ptr, SsxAudio::BANK_SYS_VBASE);
     let s4 = c.read_object::<Ci, _>(s5, |i| i.handle);
     let s1 = s0.wrapping_add(MGR_DESC);
     let new_cursor = mgr_word(c, s0, MGR_CURSOR).wrapping_add(1);
@@ -705,12 +677,12 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     wr32(c, arr7c.wrapping_add(idx.wrapping_shl(2)), 1);
 
     // Per-play metadata in the shared state (old lines 342..470).
-    let s0_first = rd32(c, s2_ptr);
+    let s0_first = audio_vbase(c, s2_ptr, SsxAudio::BANK_SYS_VBASE);
     let table4 = read_audio(c, s2_ptr, |a| a.bank_sys_bank);
     let idx = mgr_word(c, s0_first, MGR_CURSOR);
     let at = table4.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, s4);
-    let s0_second = rd32(c, s2_ptr);
+    let s0_second = audio_vbase(c, s2_ptr, SsxAudio::BANK_SYS_VBASE);
     let table8 = read_audio(c, s2_ptr, |a| a.bank_sys_patch);
     let idx = mgr_word(c, s0_second, MGR_CURSOR);
     let at = table8.wrapping_add(idx.wrapping_shl(2));
@@ -718,7 +690,7 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
 
     let s2_reload = rd32(c, gp(c, GP_CROWD_MANAGER));
     let rec_ptr_now = get_slot(c, s5, fp, s6, 2);
-    let s0b = rd32(c, s2_reload);
+    let s0b = audio_vbase(c, s2_reload, SsxAudio::BANK_SYS_VBASE);
     let rec_data = rec_ptr_now.wrapping_add(CI_RECORD_DATA);
     let idx = mgr_word(c, s0b, MGR_CURSOR);
     set_mgr_word(
@@ -727,7 +699,7 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
         idx.wrapping_shl(2).wrapping_add(MGR_SAVE_1FC),
         rec_data,
     );
-    let a1 = rd32(c, s2_reload);
+    let a1 = audio_vbase(c, s2_reload, SsxAudio::BANK_SYS_VBASE);
     let slot_word = get_slot(c, s5, fp, s6, 1);
     let idx = mgr_word(c, a1, MGR_CURSOR);
     let s1b = a1.wrapping_add(MGR_DESC);
@@ -754,26 +726,26 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     // 0x2a61cc: fill the per-play arrays and call Audio_PlayPushedSound.
     let a0_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
     let a1_17c = c.read_object::<Ci, _>(s5, |i| i.vol_control);
-    let s0 = rd32(c, a0_gp);
+    let s0 = audio_vbase(c, a0_gp, SsxAudio::BANK_SYS_VBASE);
     let idx = mgr_word(c, s0, MGR_CURSOR);
     let arr214 = mgr_word(c, s0, 0x214);
     let at = arr214.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, a1_17c);
     let v1_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
-    let s0 = rd32(c, v1_gp);
+    let s0 = audio_vbase(c, v1_gp, SsxAudio::BANK_SYS_VBASE);
     let idx = mgr_word(c, s0, MGR_CURSOR);
     let arr24c = mgr_word(c, s0, 0x24c);
     let at = arr24c.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, 1);
     let a0_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
     let a1_this0 = sx(c.read_object::<Ci, _>(s5, |i| i.id_word));
-    let s0 = rd32(c, a0_gp);
+    let s0 = audio_vbase(c, a0_gp, SsxAudio::BANK_SYS_VBASE);
     let idx = mgr_word(c, s0, MGR_CURSOR);
     let arr23c = mgr_word(c, s0, 0x23c);
     let at = arr23c.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, a1_this0 as u32);
     let v1_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
-    let s0 = rd32(c, v1_gp);
+    let s0 = audio_vbase(c, v1_gp, SsxAudio::BANK_SYS_VBASE);
     let key = Addr(KEY_CALLBACK).read_u64_unaligned(c);
     let idx = mgr_word(c, s0, MGR_CURSOR);
     // The key lands in the play options' callback of the new slot.
@@ -786,13 +758,13 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
         key,
     );
     let a0_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
-    let s0 = rd32(c, a0_gp);
+    let s0 = audio_vbase(c, a0_gp, SsxAudio::BANK_SYS_VBASE);
     let idx = mgr_word(c, s0, MGR_CURSOR);
     let arr238 = mgr_word(c, s0, 0x238);
     let at = arr238.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, s5);
     let v1_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
-    let s0 = rd32(c, v1_gp);
+    let s0 = audio_vbase(c, v1_gp, SsxAudio::BANK_SYS_VBASE);
     let idx = mgr_word(c, s0, MGR_CURSOR);
     let arr254 = mgr_word(c, s0, 0x254);
     let at = arr254.wrapping_add(idx.wrapping_shl(2));
@@ -1124,6 +1096,10 @@ mod tests {
                     _ => (r.next_u32() as u64) | 0x1000,
                 };
                 put64(c, CFG + CFG_RET_5D08, handle);
+                // Odd seeds: the virtual-base word typed, its block wrong.
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, this);
+                }
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = ((seed as u64) << 32) | (0x1234_0000u64 + seed as u64);
             },
@@ -1176,6 +1152,10 @@ mod tests {
                 };
                 put64(c, KEY_CALLBACK, key);
                 put64(c, CFG + CFG_RET_D410, r.next_u32() as u64 | (1u64 << 40));
+                // Odd seeds: the virtual-base word typed, its block wrong.
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, this);
+                }
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = 0;
                 c.g[A2][0] = 0;
@@ -1232,6 +1212,12 @@ mod tests {
                 };
                 let arg2 = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
                 let arg3 = ((seed as u64) << 32) | (0x8000_0000u64 + seed as u64);
+                // Odd seeds: the virtual-base words typed, their blocks wrong.
+                if seed % 2 == 1 {
+                    for at in [this, owner + 0x1d8, this + 0x1f4] {
+                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+                    }
+                }
                 c.g[A0][0] = this_arg;
                 c.g[A1][0] = in_charge;
                 c.g[A2][0] = arg2;
@@ -1441,6 +1427,10 @@ mod tests {
                     0x0000_0001_0000_0000u64 | (seed as u64),
                 );
                 crate::sound_state::adopt_stale::<crate::sound_state::CrowdInstance>(c, this);
+                // Odd seeds: the virtual-base word typed, its block wrong.
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, s2);
+                }
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = sx(desc);
                 c.g[A2][0] = s7;

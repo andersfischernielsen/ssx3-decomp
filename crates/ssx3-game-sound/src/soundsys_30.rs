@@ -22,8 +22,11 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{BANK_MONITOR, SsxAudio, read_audio, read_audio_base, with_audio};
+use ssx3_game_base::audio::{
+    BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
+};
 use ssx3_game_base::race::{Ai, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 use crate::soundsys_10::{bm, bm_mut, set_position};
 
@@ -54,15 +57,19 @@ const C_BANK_SYS_SFX_END: u32 = 0x0029_06b8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
-/// `SSXAudioSystem`: the sound-manager pointer (`+0`), the push bank/sample tables (`+4`/`+8`),
-/// the holder whose first word is the manager (`+0x118`), the cMusicSys vptr (`+0x5558`) and
-/// the big-challenge / radio fields (`+0x5fd0`/`+0x5fd4`/`+0x5fd8`/`+0x608c`).
-const AUDIO_SYS_MONITOR: u32 = 0x0;
+/// `SSXAudioSystem`: the bank manager's virtual-base word (`cBankSys::_vb$12cBankManager`, `+0`),
+/// the push bank/sample tables (`+4`/`+8`), the stream system's virtual-base word
+/// (`cMusicSys::_vb$10cStreamSys`, `+0x118`, the `cMusicSys` base; its target's own first word
+/// names the bank manager), the cMusicSys vptr (`+0x5558`) and the big-challenge / radio fields
+/// (`+0x5fd0`/`+0x5fd4`/`+0x5fd8`/`+0x608c`). The virtual-base words are read with
+/// `audio_vbase`/`vbase`.
+#[cfg(test)]
+const AUDIO_SYS_MONITOR: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const AUDIO_SYS_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const AUDIO_SYS_PUSH_SAMPLE: u32 = 0x8;
-const AUDIO_SYS_ROOT_HOLDER: u32 = 0x118;
+const AUDIO_SYS_ROOT_HOLDER: u32 = SsxAudio::MUSIC_SYS_VBASE;
 #[cfg(test)]
 const AUDIO_SYS_CUR_BIG_CHALLENGE_TYPE: u32 = 0x5fd0;
 #[cfg(test)]
@@ -102,11 +109,6 @@ const CB_HANDLE_MUSIC_CHANGE_EVENT: u64 = 0x0028_e548_ffff_0000;
 const CB_RETRY_SWITCH_TO_NEXT_SONG: u64 = 0x0028_e068_ffff_0000;
 
 // --- Helpers. ----------------------------------------------------------------------------------
-
-#[inline]
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
 
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
@@ -185,17 +187,17 @@ fn push_anim_voice(c: &mut Cpu, sys: u32, monitor: u32, sample: u32) -> R<(u32, 
     push_table(c, monitor, |a| a.opts_map_to_max_vol, 2, 0, 0x7f);
     push_table(c, monitor, |a| a.opts_close_on_end, 2, 0, 1);
     // sys->pushBank[count] = 0; sys->pushSample[count] = sample.
-    let mon_bank = rd32(c, sys.wrapping_add(AUDIO_SYS_MONITOR));
+    let mon_bank = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let banks = read_audio(c, sys, |a| a.bank_sys_bank);
     let count = bm(c, mon_bank, |a| a.opts_inst as u32);
     wr32(c, banks.wrapping_add(count.wrapping_shl(2)), 0);
-    let mon_sample = rd32(c, sys.wrapping_add(AUDIO_SYS_MONITOR));
+    let mon_sample = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let samples = read_audio(c, sys, |a| a.bank_sys_patch);
     let count = bm(c, mon_sample, |a| a.opts_inst as u32);
     wr32(c, samples.wrapping_add(count.wrapping_shl(2)), sample);
     // Root monitor: volume[count] = 127, then clamp the record's volume byte.
-    let holder = rd32(c, sys.wrapping_add(AUDIO_SYS_ROOT_HOLDER));
-    let root = rd32(c, holder);
+    let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root = vbase(c, holder);
     let root_queue = root.wrapping_add(MON_QUEUE);
     let count = bm(c, root, |a| a.opts_inst as u32);
     let vol_table = bm(c, root, |a| a.opts_base_vol);
@@ -250,24 +252,24 @@ fn play_anim_event_voice(c: &mut Cpu, sys: u32, rider: u32, sample: u32) -> R<()
     if !local {
         return Ok(());
     }
-    let monitor = rd32(c, sys.wrapping_add(AUDIO_SYS_MONITOR));
+    let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let (record_ptr, volume_byte) = push_anim_voice(c, sys, monitor, sample)?;
     c.sb(record_ptr, volume_byte as u64);
-    let holder = rd32(c, sys.wrapping_add(AUDIO_SYS_ROOT_HOLDER));
+    let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let _ = gcall(c, SSX_AUDIO_GET_CURR_APPLIED_VOLUME_PTR, [sys, 5, 0])?;
     let gain = c.g[V0][0] as u32;
-    let root = rd32(c, holder);
+    let root = vbase(c, holder);
     let count = bm(c, root, |a| a.opts_inst as u32);
     let gains = bm(c, root, |a| a.opts_vol_control);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain);
-    let holder2 = rd32(c, sys.wrapping_add(AUDIO_SYS_ROOT_HOLDER));
-    let root2 = rd32(c, holder2);
+    let holder2 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root2 = vbase(c, holder2);
     let count2 = bm(c, root2, |a| a.opts_inst as u32);
     set_position(c, root2, count2, rider.wrapping_add(RIDER_SOURCE));
-    let holder3 = rd32(c, sys.wrapping_add(AUDIO_SYS_ROOT_HOLDER));
+    let holder3 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let _ = gcall(c, SSX_AUDIO_GET_CLOSEST_CAMERA, [sys, rider])?;
     let listener = c.g[V0][0] as u32;
-    let root3 = rd32(c, holder3);
+    let root3 = vbase(c, holder3);
     let count3 = bm(c, root3, |a| a.opts_inst as u32);
     let listeners = bm(c, root3, |a| a.opts_viewport);
     wr32(c, listeners.wrapping_add(count3.wrapping_shl(2)), listener);
@@ -344,8 +346,8 @@ pub fn ssx_audio_system_on_mission_end(c: &mut Cpu, sys: u32, mission: u64) -> R
             CB_HANDLE_MUSIC_CHANGE_EVENT,
             CB_RETRY_SWITCH_TO_NEXT_SONG,
         ] {
-            let holder = rd32(c, sys.wrapping_add(AUDIO_SYS_ROOT_HOLDER));
-            let root = rd32(c, holder);
+            let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+            let root = vbase(c, holder);
             let monitor = root.wrapping_add(MON_QUEUE);
             let _ = call_wide(c, C_MONITOR_MONITOR_DESTROY_ALL1, &[sx(monitor), cb])?;
         }
@@ -455,6 +457,17 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, V0};
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the virtual-base words at `words` (their blocks made stale) on about half the
+    /// seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for &at in words {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
 
     // The offsets of typed fields, to fill the block.
     const RIDER_HUMAN: u32 = 0x874;
@@ -702,6 +715,15 @@ mod tests {
         put32(c, CFG + CFG_PLAY, r.next_u32());
         c.g[A0][0] = sx(SYS);
         c.g[A1][0] = sx(RIDER);
+        adopt_vbases(
+            c,
+            seed,
+            &[
+                SYS + AUDIO_SYS_MONITOR,
+                SYS + AUDIO_SYS_ROOT_HOLDER,
+                HOLDER_B,
+            ],
+        );
         hold_live::<Rider>(c, RIDER);
     }
 
@@ -866,6 +888,7 @@ mod tests {
                 };
                 c.g[A0][0] = sx(sys);
                 c.g[A1][0] = mission;
+                adopt_vbases(c, seed, &[sys + AUDIO_SYS_ROOT_HOLDER, HOLDER]);
             },
         );
     }

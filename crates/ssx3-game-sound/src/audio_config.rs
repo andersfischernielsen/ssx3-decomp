@@ -22,7 +22,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{AudioMix, read_audio, with_audio};
+use ssx3_game_base::audio::{AudioMix, SsxAudio, read_audio, with_audio};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -62,9 +63,10 @@ const FRONT_END_MUSIC: u32 = 0x004a_3598;
 
 // --- `SSXAudioSystem` fields. ------------------------------------------------------------------
 
-/// The music player, whose first word leads to the bank manager.
-const MUSIC: u32 = 0x118;
-const MUSIC_METHODS: u32 = 0x5558;
+/// The music player, whose first word is `cMusicSys::_vb$10cStreamSys` (the stream system,
+/// whose own first word is `cStreamSys::_vb$12cBankManager`, the bank manager), and its vptr.
+const MUSIC: u32 = SsxAudio::MUSIC_SYS_VBASE;
+const MUSIC_METHODS: u32 = SsxAudio::MUSIC_SYS_VPTR;
 /// The entry in these methods that plays the front end's music.
 const METHOD_PLAY: u32 = 0x10;
 /// The name of the bank to swap in and where to find it (guest text buffers).
@@ -128,10 +130,11 @@ fn set_mix_word(mix: &mut AudioMix, offset: u32, bits: u32) {
     }
 }
 
-/// The audio system's bank manager.
+/// The audio system's bank manager, through both virtual-base words (a whole register, as the
+/// game loads it).
 fn bank_manager(c: &mut Cpu, audio: u32) -> u64 {
-    let music = rd32(c, audio.wrapping_add(MUSIC));
-    c.lw(music)
+    let streams = vbase(c, audio.wrapping_add(MUSIC));
+    sx(vbase(c, streams))
 }
 
 /// Load the bank `file` of the directory `base` into `slot`. Its path is lent in the `size` bytes
@@ -541,6 +544,12 @@ mod tests {
 
     /// An audio system that loads `texts`, and calls and events that change what it points to.
     fn audio(c: &mut Cpu, r: &mut Rng, s: &mut Script, texts: Vec<Vec<u8>>) {
+        audio_vbases_kept(c, r, s, texts);
+    }
+
+    /// [`audio`]; whether the calls and events leave the two virtual-base words alone (the music
+    /// system's and the stream system's behind it), which the fixture may then adopt.
+    fn audio_vbases_kept(c: &mut Cpu, r: &mut Rng, s: &mut Script, texts: Vec<Vec<u8>>) -> bool {
         config_fakes::game_data(c);
         fill(c, r, BASE + 0x1000, 0xf000 / 4);
         c.bus.write32(AUDIO + MUSIC, PLAYERS[0]);
@@ -579,6 +588,37 @@ mod tests {
             }
         });
         c.g[A0][0] = pointer(r, AUDIO);
+        !VBASES.contains(&at) && !VBASES.contains(&event_at)
+    }
+
+    /// The two virtual-base words the bank manager is found through.
+    const VBASES: [u32; 2] = [AUDIO + MUSIC, PLAYERS[0]];
+
+    /// About half of the boundary runs (a hash of the seed), when no call or event replaces them,
+    /// after every raw write: the two virtual-base words are live typed words with wrong bytes
+    /// behind them (the game never changes them after its constructors).
+    fn maybe_adopt_vbases(c: &mut Cpu, seed: u32, kept: bool) {
+        if kept && seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in VBASES {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
+    }
+
+    /// The generated bodies, with the adopted words written back first (the harness's unwinding
+    /// runs do not release them).
+    fn old_front_end(c: &mut Cpu) {
+        for at in VBASES {
+            c.release_object(at);
+        }
+        f_00285fb0__generated(c);
+    }
+
+    fn old_world(c: &mut Cpu) {
+        for at in VBASES {
+            c.release_object(at);
+        }
+        f_002862a8__generated(c);
     }
 
     /// Keys of a section: known ones with a path, and others.
@@ -638,14 +678,15 @@ mod tests {
             _ => banks(r, "FE", &["MAIN"], 0x40 - 6),
         };
         saw((!text.is_empty()).into());
-        audio(c, r, s, vec![text]);
+        let kept = audio_vbases_kept(c, r, s, vec![text]);
         let text = buffer(r, TEXTS[0]);
         s.always(NEW, text);
+        maybe_adopt_vbases(c, seed, kept);
     }
 
     const LOAD_FRONT_END: Row = Row {
         entry: 0x0028_5fb0,
-        old: f_00285fb0__generated,
+        old: old_front_end,
         table: TYPED,
         returns: Returns::Word,
         seeds: 400,
@@ -729,6 +770,11 @@ mod tests {
 
     /// Random answers of the calls before the crowd's, and its files.
     fn world(c: &mut Cpu, r: &mut Rng, s: &mut Script, texts: Vec<Vec<u8>>) {
+        world_vbases_kept(c, r, s, texts);
+    }
+
+    /// [`world`]; whether the virtual-base words are left alone ([`audio_vbases_kept`]).
+    fn world_vbases_kept(c: &mut Cpu, r: &mut Rng, s: &mut Script, texts: Vec<Vec<u8>>) -> bool {
         let crowds = sx(CROWDS);
         let mut news: Vec<u64> = Vec::new();
         if !texts[0].is_empty() {
@@ -736,11 +782,12 @@ mod tests {
         }
         news.push(crowds);
         news.push(buffer(r, TEXTS[1]));
-        audio(c, r, s, texts);
+        let kept = audio_vbases_kept(c, r, s, texts);
         s.answers(NEW, &news);
         let kind = pick(r, &[0, 1, 2, 2, 3, 0x82, 0xff]);
         c.bus.write8(RACE_KIND, kind);
         saw((kind == 2).into());
+        kept
     }
 
     fn world_fixture(c: &mut Cpu, r: &mut Rng, s: &mut Script, seed: u32) {
@@ -764,12 +811,13 @@ mod tests {
         t.section("WORLD");
         t.quoted("FALL2", 6);
         let crowd = t.text;
-        world(c, r, s, vec![text, crowd]);
+        let kept = world_vbases_kept(c, r, s, vec![text, crowd]);
+        maybe_adopt_vbases(c, seed, kept);
     }
 
     const LOAD_WORLD: Row = Row {
         entry: 0x0028_62a8,
-        old: f_002862a8__generated,
+        old: old_world,
         table: TYPED,
         returns: Returns::Word,
         seeds: 800,

@@ -8,9 +8,9 @@
 //! bank and patch tables, the boost reference, the song and music-gate words) are read through
 //! `read_audio`, and the play options' and bank manager's named words the push block reaches
 //! through the manager pointer by offset through `soundsys_20::mgr_word`/`opts_word`. The push
-//! queue's monitor pointer (`sys+0`), the held sound-manager reference (`sys+0x118`, `*(sys+0x118)`
-//! = the root monitor it points at), the vptrs, the queue records/parameter tables and the music
-//! object stay guest bytes (the rider's fields go through `read_rider`). Every guest call stays a
+//! queue's monitor pointer (`sys+0`) and the held sound-manager reference (`sys+0x118`,
+//! `*(sys+0x118)` = the root monitor it points at) are typed virtual-base words (`audio_vbase`,
+//! `vbase`); the vptrs, the queue records/parameter tables and the music object stay guest bytes (the rider's fields go through `read_rider`). Every guest call stays a
 //! `gcall` by address so the call logs match the generated bodies' (including the six-word
 //! `SSXAudioSystem_TrackSound` call and the five-word `SSXAudioSystem_PlayMusic` call).
 //!
@@ -35,8 +35,9 @@ use crate::soundsys_20::{mgr_word, opts_word, set_mgr_word};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::read_audio;
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -77,6 +78,7 @@ const MUSIC_PLAYER_PAUSE: u32 = 0x002b_3a70;
 /// (`+4` / `+8`), the held sound-manager reference (`+0x118`) and the countdown/music fields of
 /// `OnStartLight` (`+0x530`, `+0x59e4`, `+0x627c`), plus the trigger-bank slot (`+0x5838`) and
 /// path prefix (`+0x587c`).
+#[cfg(test)]
 const SELF_MGR: u32 = 0x0000;
 #[cfg(test)]
 const SELF_BANK_TABLE: u32 = 0x0004;
@@ -140,11 +142,6 @@ const FADE_TWO: u32 = 0x4000_0000;
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
-#[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
@@ -166,7 +163,7 @@ fn queue_store(c: &mut Cpu, mgr: u32, queue: u32, off: u32, shift: u32, field: u
 /// entry parameters and record bank 0 / `sample` in the system's push arrays. Each table store
 /// re-reads the current count and table pointer at its original point.
 fn push_voice_entry(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
-    let mgr = rd32(c, self_.wrapping_add(SELF_MGR));
+    let mgr = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let queue = mgr.wrapping_add(MGR_SUB);
 
     let cur_old = mgr_word(c, mgr, MGR_CUR);
@@ -222,11 +219,11 @@ fn push_voice_entry(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
     queue_store(c, mgr, queue, SUB_7C, 2, 0, 1);
 
     // pushBank[count] = 0; pushSample[count] = sample (the monitor is re-read from self).
-    let mgr_b = rd32(c, self_.wrapping_add(SELF_MGR));
+    let mgr_b = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let bank_table = read_audio(c, self_, |a| a.bank_sys_bank);
     let cur = mgr_word(c, mgr_b, MGR_CUR);
     wr32(c, bank_table.wrapping_add(cur.wrapping_shl(2)), 0);
-    let mgr_s = rd32(c, self_.wrapping_add(SELF_MGR));
+    let mgr_s = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let sample_table = read_audio(c, self_, |a| a.bank_sys_patch);
     let cur = mgr_word(c, mgr_s, MGR_CUR);
     wr32(c, sample_table.wrapping_add(cur.wrapping_shl(2)), sample);
@@ -237,7 +234,7 @@ fn push_voice_entry(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
 /// (`sys+0x118`) is captured before the call, the root monitor is read from it afterwards, then
 /// the current slot and gain table pointer are read from the root.
 fn store_gain(c: &mut Cpu, holder: u32, gain: u32) {
-    let root = rd32(c, holder);
+    let root = vbase(c, holder);
     let cur = mgr_word(c, root, MGR_CUR);
     let gain_table = mgr_word(c, root, MGR_GAIN);
     wr32(c, gain_table.wrapping_add(cur.wrapping_shl(2)), gain);
@@ -257,23 +254,23 @@ pub fn ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, self_: u32, ride
         if c.g[V0][0] == 0 {
             push_voice_entry(c, self_, 0x36)?;
 
-            let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
+            let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
             let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
             c.f[12] = RADIUS_100;
             c.f[13] = MINUS_ONE;
             store_gain(c, holder, gain);
 
-            let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
-            let root = rd32(c, holder);
+            let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
+            let root = vbase(c, holder);
             let _ = gcall(
                 c,
                 SND_PLAY_PARAMS_SET_RADIUS_VANISH,
                 [root.wrapping_add(MGR_SUB)],
             )?;
 
-            let holder_l = rd32(c, self_.wrapping_add(SELF_HOLDER));
+            let holder_l = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
             let listener = gcall(c, SSX_AUDIO_GET_RIDER_LISTENER_INDEX, [self_, rider])?;
-            let root_l = rd32(c, holder_l);
+            let root_l = vbase(c, holder_l);
             let cur_l = mgr_word(c, root_l, MGR_CUR);
             let listener_table = mgr_word(c, root_l, MGR_LISTENER);
             wr32(
@@ -282,8 +279,8 @@ pub fn ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, self_: u32, ride
                 listener,
             );
 
-            let holder_s = rd32(c, self_.wrapping_add(SELF_HOLDER));
-            let root_s = rd32(c, holder_s);
+            let holder_s = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
+            let root_s = vbase(c, holder_s);
             let cur_s = mgr_word(c, root_s, MGR_CUR);
             set_mgr_word(
                 c,
@@ -293,8 +290,8 @@ pub fn ssx_audio_system_play_ground_wall_hit_sound(c: &mut Cpu, self_: u32, ride
             );
 
             let handle = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
-            let holder_t = rd32(c, self_.wrapping_add(SELF_HOLDER));
-            let root_t = rd32(c, holder_t);
+            let holder_t = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
+            let root_t = vbase(c, holder_t);
             let duration = mgr_word(c, root_t, MGR_DURATION);
             let _ = gcall(
                 c,
@@ -321,7 +318,7 @@ pub fn ssx_audio_system_on_rider_reset(c: &mut Cpu, self_: u32, rider: u64) -> R
         if c.g[V0][0] == 0 {
             push_voice_entry(c, self_, 0x7b)?;
 
-            let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
+            let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
             let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
             store_gain(c, holder, gain);
             let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
@@ -381,9 +378,9 @@ pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
     let cmp = c.g[V0][0];
 
     if cmp != 0 {
-        let holder = rd32(c, sys.wrapping_add(SELF_HOLDER));
+        let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
         let rec_word = TRIGGER_BANK;
-        let root = rd32(c, holder);
+        let root = vbase(c, holder);
         let bank_table = mgr_word(c, root, MGR_BANK_TABLE);
         let entry = rec_word.wrapping_mul(0x60).wrapping_add(bank_table);
         let status = c.lw(entry) as i64;
@@ -391,7 +388,7 @@ pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
             if status < 2 {
                 let first = c.lbu(EMPTY_NAME) as u32;
                 c.sb(sys.wrapping_add(SELF_BANK_NAME), first as u64);
-                let root2 = rd32(c, holder);
+                let root2 = vbase(c, holder);
                 let rec2 = TRIGGER_BANK;
                 let _ = gcall(c, SND_BANK_UNLOAD, [root2, rec2])?;
             } else if status == 2 {
@@ -400,9 +397,9 @@ pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
         }
     }
 
-    let holder = rd32(c, sys.wrapping_add(SELF_HOLDER));
+    let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let rec_word = TRIGGER_BANK;
-    let root = rd32(c, holder);
+    let root = vbase(c, holder);
     let bank_table = mgr_word(c, root, MGR_BANK_TABLE);
     let entry = rec_word.wrapping_mul(0x60).wrapping_add(bank_table);
     let status = c.lw(entry) as i64;
@@ -430,8 +427,8 @@ pub fn load_trigger_bank_core(c: &mut Cpu, sys: u32, name: u32) -> R<u32> {
             c.sb(buf.wrapping_add(i as u32), *b as u64);
         }
         c.sb(buf.wrapping_add(path.len() as u32), 0);
-        let holder = rd32(c, sys.wrapping_add(SELF_HOLDER));
-        let root = rd32(c, holder);
+        let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+        let root = vbase(c, holder);
         let rec_word = TRIGGER_BANK;
         let _ = gcall(c, SND_BANK_LOAD_ASYNC, [root, rec_word, buf, 0x100])?;
         Ok(())
@@ -464,7 +461,7 @@ pub fn ssx_audio_on_start_light(c: &mut Cpu, self_: u32, mode: u64) -> R<()> {
 
     push_voice_entry(c, self_, 0x4e)?;
 
-    let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
+    let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
     let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
     store_gain(c, holder, gain);
     let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
@@ -859,6 +856,15 @@ mod tests {
         put32(c, CFG + CFG_HANDLE, r.next_u32());
     }
 
+    /// Odd seeds: the virtual-base words at `at` typed, their blocks wrong.
+    fn adopt_vbases(c: &mut Cpu, seed: u32, at: &[u32]) {
+        if seed % 2 == 1 {
+            for &a in at {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, a);
+            }
+        }
+    }
+
     // --- SSXAudioSystem_PlayGroundWallHitSound. -------------------------------------------------
 
     // Branches: human 0 (return); human 1, local 0 (return); local nonzero with 0x80000000;
@@ -895,6 +901,7 @@ mod tests {
                     _ => 0,
                 };
                 put64(c, CFG + CFG_TRACKED, tracked);
+                adopt_vbases(c, seed, &[SELF + SELF_MGR, SELF + SELF_HOLDER, HOLDER]);
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(RIDER);
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -959,6 +966,7 @@ mod tests {
                     _ => 0x8000_0000,
                 };
                 put32(c, SELF + SELF_BOOST_ACTIVE, boost);
+                adopt_vbases(c, seed, &[SELF + SELF_MGR, SELF + SELF_HOLDER, HOLDER]);
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = rider;
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
@@ -1048,6 +1056,7 @@ mod tests {
                     .collect();
                 put_str(c, NAME, &name);
                 c.bus.write64(LOG_LOAD, 0);
+                adopt_vbases(c, seed, &[SYS + SELF_HOLDER, SYS_HOLDER]);
                 c.g[A0][0] = sx(SYS);
                 c.g[A1][0] = sx(NAME);
                 c.g[A2][0] = sx(REC);
@@ -1142,6 +1151,7 @@ mod tests {
                     SELF + SELF_MUSIC_GATE,
                     if (seed / 7) % 2 == 0 { 0 } else { 1 },
                 );
+                adopt_vbases(c, seed, &[SELF + SELF_MGR, SELF + SELF_HOLDER, HOLDER]);
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = mode;
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);

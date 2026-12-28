@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -82,6 +83,8 @@ const PATH_EVENT_HEAP: u32 = 0x11c;
 const PATH_EVENT_COUNT: u32 = 0x91c;
 const PATH_EVENT_HDR_HI: u32 = 0xe;
 
+/// `gp + 0x6c4`: the speech system (`cSpeechSys`, `audio + 0x5560`); its first word is its
+/// `_vb$10cStreamSys` (`SsxAudio::SPEECH_SYS_VBASE`, read through `vbase`).
 const SPEECH_STREAM_GP: u32 = 0x6c4;
 const SPEECH_STREAM_TYPE: u32 = 0x20000;
 
@@ -520,25 +523,15 @@ pub fn speech_instance_ctor(
     c.sw(this.wrapping_add(0x8d0), 0);
     c.sw(this.wrapping_add(0x8f4), 0);
     c.sb(this.wrapping_add(0xc), 0);
-    let mut clear_at = this.wrapping_add(0xd0);
-    let mut remaining: i32 = 3;
-    loop {
-        c.sw(clear_at.wrapping_sub(4), 0);
-        remaining = sx(remaining.wrapping_sub(1) as u32) as i32;
-        c.sw(clear_at, 0);
-        let more = remaining >= 0;
-        clear_at = clear_at.wrapping_add(8);
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_fad0);
-            }
-            continue;
-        }
-        break;
+    for pair in 0..4u32 {
+        let at = this.wrapping_add(0xcc + 8 * pair);
+        c.sw(at, 0);
+        c.sw(at.wrapping_add(4), 0);
     }
+    // The speech system's `_vb$10cStreamSys` (`audio + 0x5560`) names the stream system.
     let gp = c.g[GP][0] as u32;
     let speech = rd32(c, gp.wrapping_add(SPEECH_STREAM_GP));
-    let sys = rd32(c, speech);
+    let sys = vbase(c, speech);
     let stream_arg = rd32(c, this.wrapping_add(4));
     gcall(
         c,
@@ -1358,6 +1351,10 @@ mod tests {
                     _ => 1 + (r.next_u32() & 0x7fff),
                 };
                 let t2 = r.next_u32();
+                // Half the seeds: the speech system's vbase word is a typed object.
+                if seed / 4 % 2 == 1 {
+                    ssx3_game_base::vbase::adopt_vbase(c, sys);
+                }
                 args(c, &[this, a1, a2, a3, t0, t1, t2]);
             },
         );

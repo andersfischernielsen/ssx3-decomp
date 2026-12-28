@@ -863,6 +863,12 @@ fn unwinds(keep_v0: bool) {
                 unwind_at,
             };
             setup(&mut c, seed, mode);
+            // As in `fakes::boundary_mapped`: the generated body sees the fixture's typed
+            // objects written back, never the stale blocks under them.
+            if std::ptr::fn_addr_eq(body, row.old) {
+                c.flush_objects();
+                c.forget_objects(0, u32::MAX);
+            }
             let (outcome, script) = run(&mut c, body);
             let memory = snapshot(&mut c);
             (outcome, script, memory, c)

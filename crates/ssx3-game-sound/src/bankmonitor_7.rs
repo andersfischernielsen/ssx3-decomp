@@ -4,7 +4,8 @@
 //! `PATH_TrackSubmitQueue` and `SpeechBank_Load`.
 //!
 //! The `BankMonitor`/`cMonitor` objects stay in guest RAM at their addresses and layouts, through
-//! the named offsets below (vbase pointer at `+0`, counters, the 48 0x2c-byte timed callbacks at
+//! the named offsets below (the vbase pointer at `+0`, `cSndPlayOpts::_vb$9cSoundSys`, a typed
+//! word read and written through `vbase`/`set_vbase`; counters, the 48 0x2c-byte timed callbacks at
 //! `+0x98`, the vtable word at `+0x8d8`, the 64 0xc0-byte instances pointer at `+0x8ec`, and the
 //! global `gMonitor` at `gp+0x688`). Calls to every other function stay `gcall`s by address so
 //! the call logs match the generated bodies.
@@ -36,6 +37,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, with_audio_base};
 use ssx3_game_base::pathfinder::{read_track, with_track};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -112,14 +114,14 @@ fn copy_vtable_to_stack(c: &mut Cpu, this: u32, frame: u32, source: u32, vbase_o
     let w1 = c.ld(source.wrapping_add(8));
     let w2 = c.ld(source.wrapping_add(0x10));
     let w3 = c.ld(source.wrapping_add(0x18));
-    let obj = rd32(c, this);
+    let obj = vbase(c, this);
     c.sd(frame.wrapping_add(8), w1);
     c.sd(frame.wrapping_add(0x10), w2);
     c.sd(frame, w0);
     c.sd(frame.wrapping_add(0x18), w3);
     wr32(c, obj.wrapping_add(4), frame);
     let delta_slot = c.lhu(source.wrapping_add(8)) as u32;
-    let obj = rd32(c, this);
+    let obj = vbase(c, this);
     let base = obj.wrapping_sub(vbase_offset);
     let adjustment = this.wrapping_sub(base);
     let adjusted = delta_slot.wrapping_add(adjustment);
@@ -138,12 +140,12 @@ fn copy_vtable_to_stack(c: &mut Cpu, this: u32, frame: u32, source: u32, vbase_o
 pub fn bank_monitor_base_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u32> {
     with_stack(c, 0x70, |c, frame| -> R<u32> {
         if inchrg != 0 {
-            let vbase = this.wrapping_add(BASE_VBASE);
-            wr32(c, this, vbase);
-            gcall(c, SOUND_MANAGER_CTOR, [vbase, heap, heap])?;
+            let sound_sys = this.wrapping_add(BASE_VBASE);
+            set_vbase(c, this, sound_sys);
+            gcall(c, SOUND_MANAGER_CTOR, [sound_sys, heap, heap])?;
         }
         gcall(c, SND_PLAY_PARAMS_CTOR, [this, 0, heap])?;
-        let obj = rd32(c, this);
+        let obj = vbase(c, this);
         wr32(c, obj.wrapping_add(4), VT_MONITOR_SOUND_SYS);
         if inchrg == 0 {
             copy_vtable_to_stack(c, this, frame, VT_MONITOR_SOUND_SYS, BASE_VBASE);
@@ -155,12 +157,9 @@ pub fn bank_monitor_base_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) ->
         wr32(c, this.wrapping_add(BASE_VTABLE), VT_MONITOR);
         with_audio_base(c, this, BANK_MONITOR, |a| a.monitor_re_entry_check = 0);
         let mut slot = this.wrapping_add(BASE_SLOTS);
-        for i in 0..BASE_SLOT_COUNT {
+        for _ in 0..BASE_SLOT_COUNT {
             gcall(c, BANK_MONITOR_TIMER_INIT, [slot])?;
             slot = slot.wrapping_add(BASE_SLOT_SIZE);
-            if i + 1 < BASE_SLOT_COUNT && event_due(c) {
-                deliver_event_here(c, 0x002a_da90);
-            }
         }
         let gp = c.g[GP][0] as u32;
         wr32(c, gp.wrapping_add(G_MONITOR_GP), this);
@@ -180,12 +179,12 @@ pub fn bank_monitor_base_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) ->
 pub fn bank_monitor_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u32> {
     with_stack(c, 0x90, |c, frame| -> R<u32> {
         if inchrg != 0 {
-            let vbase = this.wrapping_add(BANK_VBASE);
-            wr32(c, this, vbase);
-            gcall(c, SOUND_MANAGER_CTOR, [vbase, heap, heap])?;
+            let sound_sys = this.wrapping_add(BANK_VBASE);
+            set_vbase(c, this, sound_sys);
+            gcall(c, SOUND_MANAGER_CTOR, [sound_sys, heap, heap])?;
         }
         gcall(c, BANK_MONITOR_BASE_CTOR, [this, 0, heap])?;
-        let obj = rd32(c, this);
+        let obj = vbase(c, this);
         wr32(c, obj.wrapping_add(4), VT_BANK_MONITOR);
         if inchrg == 0 {
             copy_vtable_to_stack(c, this, frame, VT_BANK_MONITOR, BANK_VBASE);
@@ -204,12 +203,9 @@ pub fn bank_monitor_ctor(c: &mut Cpu, this: u32, inchrg: u64, heap: u32) -> R<u3
         wr32(c, alloc, BANK_INSTANCE_COUNT_HEADER);
         let base = alloc.wrapping_add(0x10);
         let mut slot = base;
-        for i in 0..BANK_INSTANCE_COUNT {
+        for _ in 0..BANK_INSTANCE_COUNT {
             gcall(c, BANK_MONITOR_INSTANCE_CTOR, [slot])?;
             slot = slot.wrapping_add(BANK_INSTANCE_SIZE);
-            if i + 1 < BANK_INSTANCE_COUNT && event_due(c) {
-                deliver_event_here(c, 0x002a_ce00);
-            }
         }
         with_audio_base(c, this, BANK_MONITOR, |a| a.bank_monitor_instance = base);
         Ok(this)
@@ -976,6 +972,10 @@ mod tests {
                 _ => 47,
             };
             c.bus.write32(CFG_UNWIND, unwind);
+            // About half the seeds: the vbase word is a typed object before the ctor runs.
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                ssx3_game_base::vbase::adopt_vbase(c, OBJ);
+            }
             c.g[A0][0] = sx(OBJ);
             c.g[A1][0] = inchrg;
             c.g[A2][0] = sx(heap);
@@ -1014,6 +1014,10 @@ mod tests {
                 _ => first_inst + 32,
             };
             c.bus.write32(CFG_UNWIND, unwind);
+            // About half the seeds: the vbase word is a typed object before the ctor runs.
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                ssx3_game_base::vbase::adopt_vbase(c, OBJ);
+            }
             c.g[A0][0] = sx(OBJ);
             c.g[A1][0] = inchrg;
             c.g[A2][0] = sx(heap);

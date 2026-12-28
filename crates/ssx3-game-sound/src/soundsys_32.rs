@@ -32,9 +32,10 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+    BANK_MANAGER, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio, with_audio_base,
 };
 use ssx3_game_base::race::{Ai, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -64,14 +65,19 @@ const RIDER_AUDIO: u32 = 0x6c0;
 /// The race's rider table (`race::Ai::riders`), for the index arithmetic of the old body.
 const RACE_RIDERS: u32 = 0x28;
 
-/// `SSXAudioSystem`: monitored queue owner (`+0`), bank/sample tables (`+4`/`+8`), sound root
-/// (`+0x118`), speech subobject (`+0x5560`), per-rider last-amount float table (`+0x6080`).
-const AUDIO_MONITOR: u32 = 0x0;
+/// `SSXAudioSystem`: the bank manager's virtual-base word (`cBankSys::_vb$12cBankManager`, `+0`,
+/// the monitored queue owner), bank/sample tables (`+4`/`+8`), the stream system's virtual-base
+/// word (`cMusicSys::_vb$10cStreamSys`, `+0x118`, whose own first word names the bank manager),
+/// speech subobject (`+0x5560`), per-rider last-amount float table (`+0x6080`). The
+/// virtual-base words are read with `audio_vbase`/`vbase`.
+#[cfg(test)]
+const AUDIO_MONITOR: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const AUDIO_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const AUDIO_PUSH_SAMPLE: u32 = 0x8;
-const AUDIO_SND_ROOT: u32 = 0x118;
+#[cfg(test)]
+const AUDIO_SND_ROOT: u32 = SsxAudio::MUSIC_SYS_VBASE;
 const AUDIO_SPEECH: u32 = 0x5560;
 const AUDIO_LAST_TABLE: u32 = 0x6080;
 
@@ -280,17 +286,17 @@ fn push_voice_entry(c: &mut Cpu, sys: u32, monitor: u32, sound: u32) -> R<u32> {
     store_indexed(c, monitor, |a| a.opts_map_to_max_vol, 2, 0, 0x7f);
     store_indexed(c, monitor, |a| a.opts_close_on_end, 2, 0, 1);
     // audio[1][count] = 0; audio[2][count] = sound
-    let mon = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let mon = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let bank = read_audio(c, sys, |a| a.bank_sys_bank);
     let count = push_count(c, mon);
     wr32(c, bank.wrapping_add(count.wrapping_shl(2)), 0);
-    let mon = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let mon = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let sample = read_audio(c, sys, |a| a.bank_sys_patch);
     let count = push_count(c, mon);
     wr32(c, sample.wrapping_add(count.wrapping_shl(2)), sound);
     // owner queue priority[count] = 0x7f
-    let root = rd32(c, sys.wrapping_add(AUDIO_SND_ROOT));
-    let owner = rd32(c, root);
+    let root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let owner = vbase(c, root);
     let count_owner = push_count(c, owner);
     let table38_owner = bm(c, owner, |a| a.opts_base_vol);
     wr32(
@@ -386,21 +392,21 @@ pub fn ssx_audio_system_play_wipeout_impact_sfx(
         return Ok(());
     }
     let view = read_rider(c, rider_lo, |x| x.view_index as u32);
-    let monitor = rd32(c, sys_lo.wrapping_add(AUDIO_MONITOR));
+    let monitor = audio_vbase(c, sys_lo, SsxAudio::BANK_SYS_VBASE);
     let count = push_count(c, monitor);
     let last = FpuF32(last_bits(c, sys_lo, view));
     set_push_count(c, monitor, count.wrapping_add(1));
     let scaled = amount.min(last) * FpuF32(0x40a0_0000);
     let pitch = 0x1000u32.wrapping_add((scaled.to_i32() as u32).wrapping_mul(0x50)) & 0xffff;
     let table38 = push_voice_entry(c, sys_lo, monitor, 0x5f)?;
-    let root = rd32(c, sys_lo.wrapping_add(AUDIO_SND_ROOT));
+    let root = audio_vbase(c, sys_lo, SsxAudio::MUSIC_SYS_VBASE);
     let gain = call_full(c, GET_CHANNEL_GAIN_PTR, &[sys, 9, 0, sx(table38)])?;
-    let owner = rd32(c, root);
+    let owner = vbase(c, root);
     let count = push_count(c, owner);
     let gains = bm(c, owner, |a| a.opts_vol_control);
     c.sw(gains.wrapping_add(count.wrapping_shl(2)), gain);
-    let root2 = rd32(c, sys_lo.wrapping_add(AUDIO_SND_ROOT));
-    let owner2 = rd32(c, root2);
+    let root2 = audio_vbase(c, sys_lo, SsxAudio::MUSIC_SYS_VBASE);
+    let owner2 = vbase(c, root2);
     let count2 = push_count(c, owner2);
     let records = bm(c, owner2, |a| a.opts_current);
     let rec = records.wrapping_add(count2.wrapping_mul(RECORD_SIZE));
@@ -434,13 +440,13 @@ pub fn ssx_audio_system_play_wipeout_slide_sfx(c: &mut Cpu, sys: u64, rider: u64
     if last.eq_s(FpuF32::ONE) {
         return Ok(());
     }
-    let monitor = rd32(c, sys_lo.wrapping_add(AUDIO_MONITOR));
+    let monitor = audio_vbase(c, sys_lo, SsxAudio::BANK_SYS_VBASE);
     let count = push_count(c, monitor);
     set_push_count(c, monitor, count.wrapping_add(1));
     let table38 = push_voice_entry(c, sys_lo, monitor, 0x60)?;
-    let root = rd32(c, sys_lo.wrapping_add(AUDIO_SND_ROOT));
+    let root = audio_vbase(c, sys_lo, SsxAudio::MUSIC_SYS_VBASE);
     let gain = call_full(c, GET_CHANNEL_GAIN_PTR, &[sys, 9, 0, sx(table38)])?;
-    let owner = rd32(c, root);
+    let owner = vbase(c, root);
     let count = push_count(c, owner);
     let gains = bm(c, owner, |a| a.opts_vol_control);
     c.sw(gains.wrapping_add(count.wrapping_shl(2)), gain);
@@ -643,6 +649,17 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the wipeout world's three virtual-base words (`AUDIO+0`, `AUDIO+0x118`, `ROOT`; their
+    /// blocks made stale) on about half the seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in [AUDIO + AUDIO_MONITOR, AUDIO + AUDIO_SND_ROOT, ROOT] {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_32`).
     const RIDER_VIEW: u32 = 0x870;
@@ -1065,6 +1082,7 @@ mod tests {
                 }
                 c.f[12] = amount;
                 c.bus.write32(last_at, last);
+                adopt_vbases(c, seed);
             },
         );
     }
@@ -1098,6 +1116,7 @@ mod tests {
                     _ => r.edge_f32(),
                 };
                 c.bus.write32(last_at, last);
+                adopt_vbases(c, seed);
             },
         );
     }

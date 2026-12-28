@@ -8,7 +8,10 @@
 //! `Rider`). Calls to every other
 //! function stay calls by address (`gcall` / `call_ptr`, with whole 64-bit registers prepared
 //! where a callee takes the 64-bit timer key or gain pointer), so the call logs match the old
-//! body's (the virtual BE interface calls included).
+//! body's (the virtual BE interface calls included). The monitor and sound root are
+//! virtual-base words (`cBankSys::_vb$12cBankManager` at `+0`, `cMusicSys::_vb$10cStreamSys` at
+//! `+0x118` and the stream system's own first word), read with `audio_vbase`/`vbase`: the typed
+//! words once the creator adopted them.
 //!
 //! Floats: the boost-level (`cur / max * 10`) and half-step (`step * 2`) floors,
 //! `cvt.w.s`/`cvt.s.w` round-trips and the sign comparison all use `FpuF32` in the old operation
@@ -17,13 +20,12 @@
 //!
 //! Not reproduced on purpose: cycle charges, the guest stack frame and register saves, the
 //! `mult` LO/HI leftovers, the `v0` leftovers of the void function, event delivery's cycle
-//! bookkeeping (native code charges no cycles; the old back-edge check is kept), and stale
+//! bookkeeping and the old back-edge event check of the slot loop, and stale
 //! argument lanes the old body leaves for callees that do not read them. No guest-stack scratch
 //! is used. Kernel services: none (the sound lock and audio work are guest calls).
 
 use crate::abi::{arg, set_fcc};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::soundsys_10::{bm, bm_mut, set_position, table_set};
@@ -31,8 +33,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, GameModule, read_hud_fx, read_metrix, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -52,16 +55,19 @@ const PLAY_PUSHED: u32 = 0x0029_06b8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
-/// `SSXAudioSystem`: the monitored object pointer (`+0`), the push bank/sample tables
-/// (`+4`/`+8`), the sound root (`+0x118`), and the per-slot boost-meter words: the last level
+/// `SSXAudioSystem`: the bank manager's virtual-base word (`+0`), the push bank/sample tables
+/// (`+4`/`+8`), the stream system's virtual-base word (`+0x118`, whose own first word names the
+/// owner monitor), and the per-slot boost-meter words: the last level
 /// (`+0x5fe0`, int[2]), the next timer pitch (`+0x5fe8`, u16[2]) and the last half step
 /// (`+0x5fec`, int[2]).
-const SYS_MONITOR: u32 = 0x0;
+#[cfg(test)]
+const SYS_MONITOR: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const SYS_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const SYS_PUSH_SAMPLE: u32 = 0x8;
-const SYS_SND_ROOT: u32 = 0x118;
+#[cfg(test)]
+const SYS_SND_ROOT: u32 = SsxAudio::MUSIC_SYS_VBASE;
 const SYS_LAST_LEVEL: u32 = 0x5fe0;
 const SYS_TICK_PITCH: u32 = 0x5fe8;
 const SYS_LAST_STEP: u32 = 0x5fec;
@@ -252,8 +258,8 @@ fn set_last_value(c: &mut Cpu, this: u32, slot_offset: u32, step: bool, v: u32) 
 /// The meter tick: `GetChannelGainPtr(self, 9, 0)` then `BankMonitor_AddTimer(queue, 0x96,
 /// key, gain, 0, 0x65, 0x7f, pitch[slot])`, and bump the rider's pitch by 0x100.
 fn boost_meter_tick(c: &mut Cpu, this: u32, rider: u32, pitch_base: u32) -> R<()> {
-    let root = rd32(c, this.wrapping_add(SYS_SND_ROOT));
-    let owner = rd32(c, root);
+    let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let owner = vbase(c, root);
     let queue = owner.wrapping_add(PUSH_QUEUE);
     let gain = call_ret(c, GET_CHANNEL_GAIN, &[sx(this), 9, 0])?;
     let slot = read_rider(c, rider, |x| x.view_index) as u32;
@@ -290,7 +296,7 @@ fn clamp_high(c: &mut Cpu, owner: u32, vals: u32) -> u32 {
 /// byte from the owner queue's table, store the low 32 bits of the channel gain for bank 9 and
 /// call `Audio_PlayPushedSound(self)`.
 fn boost_meter_push_and_play(c: &mut Cpu, this: u32) -> R<()> {
-    let monitor = rd32(c, this.wrapping_add(SYS_MONITOR));
+    let monitor = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     let queue = monitor.wrapping_add(PUSH_QUEUE);
     let count = bm(c, monitor, |a| a.opts_inst as u32).wrapping_add(1);
     bm_mut(c, monitor, |a| a.opts_inst = count as i32);
@@ -333,18 +339,18 @@ fn boost_meter_push_and_play(c: &mut Cpu, this: u32) -> R<()> {
     table_set(c, monitor, |a| a.opts_map_to_max_vol, 4, 0, 0x7f);
     table_set(c, monitor, |a| a.opts_close_on_end, 4, 0, 1);
     // self->pushBank[cursor] = 0; self->pushSample[cursor] = 0x68.
-    let mon = rd32(c, this.wrapping_add(SYS_MONITOR));
+    let mon = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     let bank_table = read_audio(c, this, |a| a.bank_sys_bank);
     let count = bm(c, mon, |a| a.opts_inst as u32);
     wr32(c, bank_table.wrapping_add(count.wrapping_shl(2)), 0);
-    let mon = rd32(c, this.wrapping_add(SYS_MONITOR));
+    let mon = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     let sample_table = read_audio(c, this, |a| a.bank_sys_patch);
     let count = bm(c, mon, |a| a.opts_inst as u32);
     wr32(c, sample_table.wrapping_add(count.wrapping_shl(2)), 0x68);
     // (*self->sndRoot)'s queue: table 0x38 [cursor] = 0x7f, then clamp the new record's first
     // byte from that table.
-    let root = rd32(c, this.wrapping_add(SYS_SND_ROOT));
-    let owner = rd32(c, root);
+    let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let owner = vbase(c, root);
     let count = bm(c, owner, |a| a.opts_inst as u32);
     let vals = bm(c, owner, |a| a.opts_base_vol);
     wr32(c, vals.wrapping_add(count.wrapping_shl(2)), 0x7f);
@@ -369,9 +375,9 @@ fn boost_meter_push_and_play(c: &mut Cpu, this: u32) -> R<()> {
     }
     c.sb(record, result as u64);
     // monitor->pushGain[cursor] = GetChannelGainPtr(self, 9, 0); play.
-    let root = rd32(c, this.wrapping_add(SYS_SND_ROOT));
+    let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
     let gain = call_ret(c, GET_CHANNEL_GAIN, &[sx(this), 9, 0])?;
-    let owner = rd32(c, root);
+    let owner = vbase(c, root);
     let count = bm(c, owner, |a| a.opts_inst as u32);
     let gains = bm(c, owner, |a| a.opts_vol_control);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain as u32);
@@ -498,9 +504,6 @@ pub fn ssx_audio_system_update_boost_meter_sounds(c: &mut Cpu, this: u32) -> R<(
         if !more {
             break;
         }
-        if event_due(c) {
-            deliver_event_here(c, 0x0029_abb8);
-        }
     }
     Ok(())
 }
@@ -534,6 +537,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_18`).
     const GATE: u32 = DATA + 0x23f0;
@@ -941,6 +945,12 @@ mod tests {
                 c.pc = 0x0029_ab40;
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
                 setup(c, &mut r, seed);
+                // The three virtual-base words, adopted (stale blocks) on about half the seeds.
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                    for at in [SYS + SYS_MONITOR, SYS + SYS_SND_ROOT, ROOT_OBJ] {
+                        crate::difftest::adopt_stale::<VbPtr>(c, at);
+                    }
+                }
             },
         );
     }

@@ -42,6 +42,7 @@ use ssx3_game_base::audio::{
     with_audio_base,
 };
 use ssx3_game_base::pathfinder::{read_player, read_request, with_player};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::printf::Arg;
 use ssx3_game_sys::speech::bank_type;
 
@@ -207,7 +208,8 @@ const PATH_SERVICE_ENTRY: u32 = 0x003d_1e80;
 const PATH_SERVICE_END: u32 = 0x003d_1f80;
 
 /// Speech system: the instance array at `+4`; a speech instance's stream slot at `+4`; the global
-/// speech-system pointer at `gp + 0x6c4`, whose first word is the stream array. A stream in state 1
+/// speech-system pointer at `gp + 0x6c4`, whose first word is its `_vb$10cStreamSys`
+/// (`SsxAudio::SPEECH_SYS_VBASE`, read through `vbase`): the stream array. A stream in state 1
 /// with less than 500 ms left is ready.
 #[cfg(test)]
 const SPEECH_INSTANCES: u32 = 0x4;
@@ -329,8 +331,9 @@ pub fn music_player_load_loop_bank(c: &mut Cpu, this: u32) -> R<()> {
         let path = c.g[SP][0];
         let parts = [song.wrapping_add(SONG_NAME), name];
         put_text(c, path as u32, LOOP_FORMAT, &parts.map(Arg::GuestStr));
-        let root = rd32(c, this);
-        let monitor = c.lw(root);
+        // `cMusicSys::_vb$10cStreamSys`, then the stream system's `_vb$12cBankManager`.
+        let root = vbase(c, this);
+        let monitor = sx(vbase(c, root));
         call_words(c, SND_BANK_LOAD_2, &[monitor, bank, path, LOAD_ID])?;
         let song = song_instance(c, this);
         wr32(c, song.wrapping_add(SONG_LOOP_LOADED), 1);
@@ -633,7 +636,7 @@ fn speech_instances(c: &mut Cpu, this: u32) -> u32 {
 /// idle (state 0); for state 1, 1 when playing with less than 500 ms left; 0 otherwise.
 pub fn speech_instance_is_stream_ready(c: &mut Cpu, this: u32) -> R<u32> {
     let speech = rd32(c, gp(c, SPEECH_GP));
-    let array = rd32(c, speech);
+    let array = vbase(c, speech);
     let slot = rd32(c, this.wrapping_add(SPEECH_STREAM_SLOT));
     gcall(c, STREAM_ARRAY_GET_STATE, [array, slot])?;
     let state = c.g[V0][0];
@@ -644,7 +647,7 @@ pub fn speech_instance_is_stream_ready(c: &mut Cpu, this: u32) -> R<u32> {
         return Ok(0);
     }
     let speech = rd32(c, gp(c, SPEECH_GP));
-    let array = rd32(c, speech);
+    let array = vbase(c, speech);
     let slot = rd32(c, this.wrapping_add(SPEECH_STREAM_SLOT));
     gcall(c, STREAM_ARRAY_IS_PLAYING, [array, slot])?;
     let playing = c.g[V0][0];
@@ -652,7 +655,7 @@ pub fn speech_instance_is_stream_ready(c: &mut Cpu, this: u32) -> R<u32> {
     if playing == 0 {
         return Ok(0);
     }
-    let array = rd32(c, speech);
+    let array = vbase(c, speech);
     let slot = rd32(c, this.wrapping_add(SPEECH_STREAM_SLOT));
     gcall(c, STREAM_ARRAY_GET_TIME_REMAINING, [array, slot])?;
     let remaining = FpuF32(c.f[0]).to_i32() as i64;
@@ -1837,6 +1840,10 @@ mod tests {
                 put32(c, CFG + CFG_STATE, state);
                 put32(c, CFG + CFG_PLAYING, playing);
                 put32(c, CFG + CFG_REMAIN, f.to_bits());
+                // Half the seeds: the speech system's vbase word is a typed object.
+                if seed / 35 % 2 == 1 {
+                    ssx3_game_base::vbase::adopt_vbase(c, speech);
+                }
                 c.g[A0][0] = sx(inst);
             },
         );
@@ -2232,7 +2239,13 @@ mod value_tests {
             ],
         );
         s.store_at(r.next_u32() % 3, at, value);
+        // The callee's store reaches the typed vbase word when one is live.
+        s.on_store(|c, addr, value| crate::difftest::store32(c, addr, value));
         c.g[A0][0] = pointer(r, OBJECT);
+        // About half the seeds: the two vbase words of the chain are typed objects.
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            ssx3_game_base::vbase::adopt_vbases(c, 0, &[OBJECT, ROOT]);
+        }
     }
 
     #[test]

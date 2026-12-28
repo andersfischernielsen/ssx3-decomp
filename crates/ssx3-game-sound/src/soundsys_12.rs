@@ -14,13 +14,15 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers, the dead stack
 //! copy of the entry position (`StartObjectLoop`) and the key temporary (`StartBoardEdgeLoop`),
 //! the stale argument registers left for callees that do not read them, and event delivery in
-//! the object-loop back edges is made with `deliver_event_here` (the old body's dispatcher
-//! unwind/resume at the loop heads is not reproduced). Kernel services: none (all calls are
-//! guest functions).
+//! the object-loop back edges (the old body's dispatcher unwind/resume at the loop heads).
+//! Kernel services: none (all calls are guest functions).
+//!
+//! The audio system's virtual-base words (`cBankSys::_vb$12cBankManager` at `+0`,
+//! `cMusicSys::_vb$10cStreamSys` at `+0x118` and the stream system's `_vb$12cBankManager`) are
+//! read with `audio_vbase`/`vbase`: the typed words once the creator adopted them.
 
 use crate::abi::{arg, arg64, set_fcc, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::soundsys_10::{bm, bm_mut, set_callback, set_position, table_set};
@@ -28,8 +30,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,15 +54,17 @@ const GET_CHANNEL_VOLUME: u32 = 0x0028_7920;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// `SSXAudioSystem`: the bank monitor (`+0`), the pushed bank/sample arrays (`+4`/`+8`), the
-/// sound root pointer (`+0x118`) and the object-loop gate (`+0x62a8`, starts loops while
-/// negative).
-const SYS_BANK_MONITOR: u32 = 0x0;
+/// `SSXAudioSystem`: the bank manager's virtual-base word (`+0`), the pushed bank/sample arrays
+/// (`+4`/`+8`), the stream system's virtual-base word (`+0x118`) and the object-loop gate
+/// (`+0x62a8`, starts loops while negative).
+#[cfg(test)]
+const SYS_BANK_MONITOR: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const SYS_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const SYS_PUSH_SAMPLE: u32 = 0x8;
-const SYS_SND_ROOT: u32 = 0x118;
+#[cfg(test)]
+const SYS_SND_ROOT: u32 = SsxAudio::MUSIC_SYS_VBASE;
 #[cfg(test)]
 const SYS_LOOP_GATE: u32 = 0x62a8;
 
@@ -202,11 +207,11 @@ fn push_new_entry(c: &mut Cpu, sys: u32, monitor: u32, bank: u32, sample: u32) -
     table_set(c, monitor, |a| a.opts_map_to_max_vol, 4, 0, 0x7f);
     table_set(c, monitor, |a| a.opts_close_on_end, 4, 0, 1);
     // sys->pushBank[count] = bank; sys->pushSample[count] = sample.
-    let mon_a = rd32(c, sys.wrapping_add(SYS_BANK_MONITOR));
+    let mon_a = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let push_bank = read_audio(c, sys, |a| a.bank_sys_bank);
     let n = bm(c, mon_a, |a| a.opts_inst as u32);
     wr32(c, push_bank.wrapping_add(n.wrapping_shl(2)), bank);
-    let mon_b = rd32(c, sys.wrapping_add(SYS_BANK_MONITOR));
+    let mon_b = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let push_sample = read_audio(c, sys, |a| a.bank_sys_patch);
     let n = bm(c, mon_b, |a| a.opts_inst as u32);
     wr32(c, push_sample.wrapping_add(n.wrapping_shl(2)), sample);
@@ -253,12 +258,12 @@ pub fn ssx_audio_system_start_board_edge_loop(
     }
     let bank = gcall(c, GET_SURFACE_BANK, [sys, surface])?;
     let sample = surface.wrapping_shl(3).wrapping_add(3);
-    let monitor = rd32(c, sys.wrapping_add(SYS_BANK_MONITOR));
+    let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     push_new_entry(c, sys, monitor, bank, sample)?;
 
     // The root monitor's volume clamp: store 0 into its 0x38 table[count], then read it back.
-    let root_ptr = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-    let root_mon = rd32(c, root_ptr);
+    let root_ptr = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon = vbase(c, root_ptr);
     let count = bm(c, root_mon, |a| a.opts_inst as u32);
     let table = bm(c, root_mon, |a| a.opts_base_vol);
     wr32(c, table.wrapping_add(count.wrapping_shl(2)), 0);
@@ -297,47 +302,47 @@ pub fn ssx_audio_system_start_board_edge_loop(
     c.sb(record, clamp as u64);
 
     // gains[count] = GetChannelGainPtr(sys, 6, 0).
-    let root_ptr0 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
+    let root_ptr0 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     gcall(c, GET_CHANNEL_GAIN_PTR, [sys, 6, 0])?;
     let gain = c.g[V0][0] as u32;
-    let root_mon0 = rd32(c, root_ptr0);
+    let root_mon0 = vbase(c, root_ptr0);
     let count_g = bm(c, root_mon0, |a| a.opts_inst as u32);
     let gains = bm(c, root_mon0, |a| a.opts_vol_control);
     wr32(c, gains.wrapping_add(count_g.wrapping_shl(2)), gain);
     // positions[count] = &rider->soundPos.
     let rider_pos = rider.wrapping_add(RIDER_SOUND_POS);
-    let root_ptr1 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-    let root_mon1 = rd32(c, root_ptr1);
+    let root_ptr1 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon1 = vbase(c, root_ptr1);
     let count_p = bm(c, root_mon1, |a| a.opts_inst as u32);
     set_position(c, root_mon1, count_p, rider_pos);
     // The 8-byte callback key into queue->slots[count] (queue + 0x40 + count * 8).
     let key = Addr(EDGE_CALLBACK_KEY).read_u64_unaligned(c);
-    let root_ptr2 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-    let root_mon2 = rd32(c, root_ptr2);
+    let root_ptr2 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon2 = vbase(c, root_ptr2);
     let count_k = bm(c, root_mon2, |a| a.opts_inst as u32);
     set_callback(c, root_mon2, count_k, key);
     // root table 0x254[count] = 0; root table 0x238[count] = rider.
-    let root_ptr3 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-    let root_mon3 = rd32(c, root_ptr3);
+    let root_ptr3 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon3 = vbase(c, root_ptr3);
     let count_t = bm(c, root_mon3, |a| a.opts_inst as u32);
     let table_254 = bm(c, root_mon3, |a| a.opts_close_on_end);
     wr32(c, table_254.wrapping_add(count_t.wrapping_shl(2)), 0);
-    let root_ptr4 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-    let root_mon4 = rd32(c, root_ptr4);
+    let root_ptr4 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon4 = vbase(c, root_ptr4);
     let count_r = bm(c, root_mon4, |a| a.opts_inst as u32);
     let table_238 = bm(c, root_mon4, |a| a.opts_ptr);
     wr32(c, table_238.wrapping_add(count_r.wrapping_shl(2)), rider);
     // root table 0x23c[count] = GetRiderListenerIndex(sys, rider).
-    let root_ptr_before_listener = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
+    let root_ptr_before_listener = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     gcall(c, GET_RIDER_LISTENER_INDEX, [sys, rider])?;
     let listener = c.g[V0][0] as u32;
-    let root_mon5 = rd32(c, root_ptr_before_listener);
+    let root_mon5 = vbase(c, root_ptr_before_listener);
     let count_l = bm(c, root_mon5, |a| a.opts_inst as u32);
     let table_23c = bm(c, root_mon5, |a| a.opts_viewport);
     wr32(c, table_23c.wrapping_add(count_l.wrapping_shl(2)), listener);
     // SndPlayParams_SetRadiusVanish(&root->queue, 100.0f, -1.0f).
-    let root_ptr5 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-    let root_mon6 = rd32(c, root_ptr5);
+    let root_ptr5 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon6 = vbase(c, root_ptr5);
     let queue_srv = root_mon6.wrapping_add(MON_QUEUE);
     c.f[12] = RADIUS_100;
     c.f[13] = MINUS_ONE_F32;
@@ -345,14 +350,14 @@ pub fn ssx_audio_system_start_board_edge_loop(
     if s7 != 0 {
         // Replay-listener marking: root tables 0x258[count] = 1 and 0x25c[count] =
         // rider->listener.
-        let root_ptr6 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-        let root_mon7 = rd32(c, root_ptr6);
+        let root_ptr6 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+        let root_mon7 = vbase(c, root_ptr6);
         let count_a = bm(c, root_mon7, |a| a.opts_inst as u32);
         let table_258 = bm(c, root_mon7, |a| a.opts_two_player_pan);
         wr32(c, table_258.wrapping_add(count_a.wrapping_shl(2)), 1);
-        let root_ptr7 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
+        let root_ptr7 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
         let rider_listener = read_rider(c, rider, |r| r.view_index) as u32;
-        let root_mon8 = rd32(c, root_ptr7);
+        let root_mon8 = vbase(c, root_ptr7);
         let count_b = bm(c, root_mon8, |a| a.opts_inst as u32);
         let table_25c = bm(c, root_mon8, |a| a.opts_two_player_side);
         wr32(
@@ -427,8 +432,8 @@ pub fn ssx_audio_system_start_object_loop(
             (slot.used, slot.inst, slot.patch, slot.handle)
         });
         if active == 1 && sx(slot_obj) == obj && sx(slot_sound as u32) == sound {
-            let root_ptr = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-            let root_mon = rd32(c, root_ptr);
+            let root_ptr = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+            let root_mon = vbase(c, root_ptr);
             c.f[12] = 0;
             gcall(
                 c,
@@ -436,17 +441,11 @@ pub fn ssx_audio_system_start_object_loop(
                 [root_mon.wrapping_add(MON_QUEUE), handle as u32, 1],
             )?;
             with_audio(c, sys, |a| a.attached_sounds[i].used = 0);
-            if event_due(c) {
-                deliver_event_here(c, 0x0029_7a1c);
-            }
             break 'search;
         }
         i += 1;
         if i >= SLOT_COUNT as usize {
             break 'search;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0029_79e8);
         }
     }
     let mut s4: u32 = 0;
@@ -461,9 +460,6 @@ pub fn ssx_audio_system_start_object_loop(
             let active = read_audio(c, sys, |a| a.attached_sounds[s4 as usize].used);
             if active != 0 {
                 s4 = s4.wrapping_add(1);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0029_7a5c);
-                }
             } else {
                 with_audio(c, sys, |a| a.attached_sounds[s4 as usize].used = 1);
                 break;
@@ -535,30 +531,30 @@ pub fn ssx_audio_system_start_object_loop(
             priority = PRIORITY_50;
         }
     }
-    let monitor = rd32(c, sys.wrapping_add(SYS_BANK_MONITOR));
+    let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     push_new_entry(c, sys, monitor, bank, sample)?;
 
     // Root gains/position, radius/vanish and priority.
-    let root_ptr = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
+    let root_ptr = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     gcall(c, GET_CHANNEL_GAIN_PTR, [sys, 5, 0])?;
     let gain = c.g[V0][0] as u32;
-    let root_mon = rd32(c, root_ptr);
+    let root_mon = vbase(c, root_ptr);
     let gains = bm(c, root_mon, |a| a.opts_vol_control);
     let count = bm(c, root_mon, |a| a.opts_inst as u32);
     let pos_ptr = s0.wrapping_add(SLOTS + SLOT_POSITION);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain);
-    let root_ptr2 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-    let root_mon2 = rd32(c, root_ptr2);
+    let root_ptr2 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon2 = vbase(c, root_ptr2);
     let count2 = bm(c, root_mon2, |a| a.opts_inst as u32);
     set_position(c, root_mon2, count2, pos_ptr);
-    let root_ptr3 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-    let root_mon3 = rd32(c, root_ptr3);
+    let root_ptr3 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon3 = vbase(c, root_ptr3);
     let queue_srv = root_mon3.wrapping_add(MON_QUEUE);
     c.f[12] = radius;
     c.f[13] = MINUS_ONE_F32;
     gcall(c, SET_RADIUS_VANISH, [queue_srv])?;
-    let root_ptr4 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-    let root_mon4 = rd32(c, root_ptr4);
+    let root_ptr4 = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon4 = vbase(c, root_ptr4);
     let count_p = bm(c, root_mon4, |a| a.opts_inst as u32);
     let priorities = bm(c, root_mon4, |a| a.opts_map_to_max_vol);
     wr32(
@@ -649,6 +645,7 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_12`).
     const GATE: u32 = DATA + 0x2390;
@@ -1048,6 +1045,16 @@ mod tests {
         zero_words(c, PUSH_SAMPLE, 0x100 / 4);
     }
 
+    /// Adopt the three virtual-base words of [`setup_common`] (their blocks made stale) on about
+    /// half the seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in [SYS + SYS_BANK_MONITOR, SYS + SYS_SND_ROOT, ROOT] {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
+
     fn set_slot(c: &mut Cpu, i: u32, active: u32, object: u32, sound: u32, handle: u32) {
         let at = SYS + SLOTS + i * SLOT_SIZE;
         put32(c, at + SLOT_ACTIVE, active);
@@ -1103,6 +1110,7 @@ mod tests {
                 c.g[A1][0] = sx(RIDER);
                 c.g[A2][0] = sx(surface);
                 c.g[A3][0] = 0;
+                adopt_vbases(c, seed);
             },
         );
     }
@@ -1239,6 +1247,7 @@ mod tests {
                 c.g[A1][0] = sx(OBJ);
                 c.g[A2][0] = sound;
                 c.g[A3][0] = bone;
+                adopt_vbases(c, seed);
             },
         );
     }
