@@ -305,8 +305,9 @@ pub fn init(c: &mut Cpu, this: u32, count: u32) -> R<()> {
 
 /// `void cInputMap::purgeMapFile()` (0x320f10, `InputMap_FinalizeOpcodes`): delete the parser,
 /// copy the `used` words of the code buffer into a buffer of exactly that size, free the old
-/// buffer and set the capacity to `used`. The copy reads the old buffer's guest bytes (written
-/// back from its typed array for the copy); the new buffer is adopted after it (`OpCodes`).
+/// buffer and set the capacity to `used`. The copy reads the old buffer's guest bytes, written
+/// back from its typed array first (a window opens no array); the new buffer is adopted after it
+/// (`OpCodes`).
 pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
     let parser = map(c, this).parser;
     if parser != 0 {
@@ -322,6 +323,7 @@ pub fn finalize_opcodes(c: &mut Cpu, this: u32) -> R<()> {
     )?;
     let m = *map(c, this);
     let bytes = m.used.wrapping_shl(2);
+    c.sync_object(m.code);
     c.peek_span(m.code, bytes, |c| {
         gcall(c, EA_MEM_COPY, [copy, m.code, bytes])
     })?;
@@ -410,8 +412,8 @@ pub fn eval_bool_args(
 /// grow the code buffer by 0x400 words when fewer than 0x100 are left (copy, free the old one),
 /// record the current `used` as `offsets[idx]`, compile the statement at the end of the buffer
 /// and add the words it produced to `used`. The grown buffer is adopted (`OpCodes`) after the
-/// copy (which reads the old buffer's guest bytes), or right away when there was none; the
-/// compiler writes the code through the typed array.
+/// copy (which reads the old buffer's guest bytes, written back from its typed array first), or
+/// right away when there was none; the compiler writes the code through the typed array.
 pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
     let m = *map(c, this);
     if (m.cap.wrapping_sub(m.used) as i32) < 0x100 {
@@ -424,6 +426,7 @@ pub fn compile_entry(c: &mut Cpu, this: u32, idx: u32, src: u32) -> R<()> {
         let m = *map(c, this);
         if m.code != 0 {
             let bytes = m.cap.wrapping_shl(2);
+            c.sync_object(m.code);
             c.peek_span(m.code, bytes, |c| {
                 gcall(c, EA_MEM_COPY, [buf, m.code, bytes])
             })?;
@@ -950,6 +953,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, store32};
+    use crate::vmdata::set_op_word;
 
     const SEEDS: u32 = 200;
     /// The map / the parser / the pad under test, the VM's pad, the statement table and code.
@@ -1077,7 +1081,19 @@ mod tests {
     gfake!(fake_alloc, ssx3_ee::s10::f_00317d70__generated, |c| c
         .bus
         .read32(ANS_ALLOC));
-    gfake!(fake_copy, ssx3_ee::s14::f_003e6574__generated, |_c| 0);
+    /// `EA_MemCopy(dst, src, n)`: copies the guest bytes, as the real one does (it reads no
+    /// typed object), for a count the fixtures can hold; nothing for a wild one.
+    fn fake_copy(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_copy), ssx3_ee::s14::f_003e6574__generated);
+        }
+        let (dst, src, n) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
+        if n <= 0x2000 {
+            let bytes = c.bus.read_bytes(src, n as usize);
+            c.bus.write_bytes(dst, &bytes);
+        }
+        answer(c, 0);
+    }
     /// `EA_MemSet(dst, byte, n)`: sets the bytes (the typed pad clears its new buttons itself).
     fn fake_ea_set(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
@@ -1299,6 +1315,10 @@ mod tests {
                     c.note_block(NEWMEM, 4 * (seed % 5));
                     c.note_block(DATA + 0x2000, 0x10);
                     adopt_opcodes(c, DATA + 0x2000);
+                    // Code the compiler wrote through the typed array: newer than the guest bytes.
+                    for i in 0..4 {
+                        set_op_word(c, DATA + 0x2000 + 4 * i, seed.rotate_left(i) ^ 0xa5a5_0000);
+                    }
                 }
             },
         );
@@ -1677,6 +1697,10 @@ mod tests {
                     c.note_block(NEWMEM, cap.wrapping_add(0x400).wrapping_shl(2));
                     adopt_map_offsets(c, DATA + 0x1800);
                     adopt_opcodes(c, DATA + 0x2000);
+                    // Code the compiler wrote through the typed array: newer than the guest bytes.
+                    for i in 0..8 {
+                        set_op_word(c, DATA + 0x2000 + 4 * i, seed.rotate_left(i) ^ 0xa5a5_0000);
+                    }
                 }
             },
         );
