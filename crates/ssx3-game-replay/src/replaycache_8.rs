@@ -3,9 +3,9 @@
 //! the rider-event and load entry points, the highlight search, the instrument-sequence
 //! instance/channel restart and run-to-end drivers, and the curve track's small accessors.
 //!
-//! State stays in guest RAM where register-level code still reads it, through named offsets
-//! (see `replaycache.rs` for the `Replay` layout; a sequence instance, a channel entity and a
-//! curve track are described at their constants below).
+//! The `Replay` is typed (`ssx3_game_base::replay`); the sequence players, entities and spline
+//! channels are typed too (`ssx3_game_base::inseq_state`, issue #407). The script data they point
+//! to (headers, channel records), the channel-pointer tables and the vtables stay guest bytes.
 //!
 //! Every callee (and every function of this file or of its neighbours that another function
 //! here calls, `Replay_StepFrame` into itself included) is a `gcall` by address, so the call
@@ -23,6 +23,10 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::inseq_state::{
+    read_channel_spline, read_script_player, read_script_player_entity, with_channel_spline,
+    with_script_player,
+};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, ai_table_word, read_rider};
 use ssx3_game_base::replay::{
     FRAME_LIST_AT, ReplayFrame, read_frame, read_frame_list, read_replay, with_replay,
@@ -111,23 +115,11 @@ const S_SAVED_A: u32 = 0x10;
 const S_RECORD_TICK: u32 = 0x14;
 const S_MODE: u32 = 0x18;
 const S_DATA: u32 = 0x28;
-// A sequence instance: its loop script, state, speed and preview comm interface.
-const IS_LOOP: u32 = 0x1c;
-const IS_STATE: u32 = 0x20;
-const IS_RATE: u32 = 0x24;
-const IS_PREVIEW: u32 = 0x44;
-/// 1.0f as bits.
-const ONE_BITS: u32 = 0x3f80_0000;
 // A sequence header: the channel count at `+1`, the first block at `+ u16 at +2`.
 const SEQ_COUNT: u32 = 0x1;
 const SEQ_FIRST: u32 = 0x2;
-// A sequence channel entity (`cScriptPlayerEntity`): the system header, the channel players,
-// the playing flag and the entity comm.
-const CH_HEADER: u32 = 0x1c;
-const CH_PLAYERS: u32 = 0x24;
-const CH_PLAYING: u32 = 0x28;
-const CH_COMM: u32 = 0x2c;
-/// The system header: the record offset (a halfword at `+0`), the channel count and an id.
+/// The entity's system header (script data): the record offset (a halfword at `+0`), the
+/// channel count and an id.
 const HDR_COUNT: u32 = 0x2;
 const HDR_ID: u32 = 0x3;
 /// A channel record: the payload size (a halfword) at `+2`, the payload after the 4 byte head.
@@ -142,12 +134,8 @@ const PLAYER_STOP_SLOT: u32 = 0x10;
 const COMM_VTABLE: u32 = 0x0;
 const COMM_KEY_EVENT_SLOT: u32 = 0x18;
 const COMM_UPDATE_SLOT: u32 = 0x20;
-// A curve track.
-const CT_STARTED: u32 = 0x8;
-const CT_CHANNEL: u32 = 0xc;
-const CT_CLEAR: [u32; 8] = [0x24, 0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20];
+/// A spline channel's `mCurrKeyValue` (`GetValue` answers its address).
 const CT_VALUE: u32 = 0x1c;
-const CT_FIELD20: u32 = 0x20;
 
 // --- Helpers. -----------------------------------------------------------------------------------
 
@@ -219,41 +207,45 @@ fn replay_idle(c: &mut Cpu, replay: u32) -> bool {
 
 // --- Functions. ---------------------------------------------------------------------------------
 
-/// `InSeq_InstanceRestart(instance)` (0x274810): `InSeq_InstanceStart(instance, instance->loop)`.
+/// `InSeq_InstanceRestart(player)` (0x274810): `InSeq_InstanceStart(player, mLoopScript)`.
 /// Answers what the start answered.
 pub fn in_seq_instance_restart(c: &mut Cpu, this: u32) -> R<u32> {
-    let script = rd32(c, this.wrapping_add(IS_LOOP));
+    let script = read_script_player(c, this, |p| p.loop_script) as u32;
     gcall(c, INSEQ_INSTANCE_START, [this, script])
 }
 
 /// `cScriptPlayerMain_Preview(this, flag)` (0x274868, `InSeq_InstanceRunToEnd`): stores `flag` as
-/// the preview comm interface (`+0x44`), starts the instance at speed 1.0 and updates it until
-/// its state (`+0x20`) is zero, then puts the saved speed (`+0x24`) and loop script (`+0x1c`)
-/// back and clears the interface. The speed is put to 1.0 again before every update.
+/// the preview comm interface, starts the player at speed 1.0 and updates it until its play
+/// state is stopped, then puts the saved speed and loop script back and clears the interface.
+/// The speed is put to 1.0 again before every update.
 pub fn in_seq_instance_run_to_end(c: &mut Cpu, this: u32, flag: u32) -> R<()> {
-    let saved_speed = rd32(c, this.wrapping_add(IS_RATE));
-    wr32(c, this.wrapping_add(IS_PREVIEW), flag);
-    wr32(c, this.wrapping_add(IS_RATE), ONE_BITS);
-    let saved_script = rd32(c, this.wrapping_add(IS_LOOP));
+    let (saved_speed, saved_script) = with_script_player(c, this, |p| {
+        let saved = (p.play_speed.to_bits(), p.loop_script);
+        p.preview_comm_interface = flag;
+        p.play_speed = 1.0;
+        saved
+    });
     gcall(c, INSEQ_INSTANCE_START, [this, 0])?;
-    while rd32(c, this.wrapping_add(IS_STATE)) != 0 {
-        wr32(c, this.wrapping_add(IS_RATE), ONE_BITS);
+    while read_script_player(c, this, |p| p.play_state) != 0 {
+        with_script_player(c, this, |p| p.play_speed = 1.0);
         gcall(c, INSEQ_INSTANCE_UPDATE, [this])?;
     }
-    wr32(c, this.wrapping_add(IS_RATE), saved_speed);
-    wr32(c, this.wrapping_add(IS_LOOP), saved_script);
-    wr32(c, this.wrapping_add(IS_PREVIEW), 0);
+    with_script_player(c, this, |p| {
+        p.play_speed = f32::from_bits(saved_speed);
+        p.loop_script = saved_script;
+        p.preview_comm_interface = 0;
+    });
     Ok(())
 }
 
-/// `InSeq_InstanceGetData(instance)` (0x274c58): the data pointer at `+4`.
+/// `InSeq_InstanceGetData(player)` (0x274c58): `mpData`.
 pub fn in_seq_instance_get_data(c: &mut Cpu, this: u32) -> u32 {
-    rd32(c, this.wrapping_add(0x4))
+    read_script_player(c, this, |p| p.data)
 }
 
-/// `InSeq_InstanceGetOwner(instance)` (0x274c60): the owner pointer at `+8`.
+/// `InSeq_InstanceGetOwner(player)` (0x274c60): `mpManager` (the `InSeq`).
 pub fn in_seq_instance_get_owner(c: &mut Cpu, this: u32) -> u32 {
-    rd32(c, this.wrapping_add(0x8))
+    read_script_player(c, this, |p| p.manager)
 }
 
 /// `InSeq_GetChannelCount(sequence)` (0x274c68): the byte at `+1` of a sequence header.
@@ -327,14 +319,14 @@ pub fn in_seq_run_to_end(c: &mut Cpu, this: u32, id: u32, flag: u32) -> R<()> {
 /// update with `0.0` in `f13` too). Returns whether any channel changed (0 when the entity is
 /// not playing). The header, the players table and the comm are read again after every call.
 pub fn in_seq_channel_restart(c: &mut Cpu, this: u32) -> R<u32> {
-    if rd32(c, this.wrapping_add(CH_PLAYING)) == 0 {
+    if read_script_player_entity(c, this, |e| e.is_playing) == 0 {
         return Ok(0);
     }
     framed(c, 0x10, |c, events| channel_restart_body(c, this, events))
 }
 
 fn channel_restart_body(c: &mut Cpu, this: u32, events: u32) -> R<u32> {
-    let header = rd32(c, this.wrapping_add(CH_HEADER));
+    let header = read_script_player_entity(c, this, |e| e.system_header);
     let first = c.lhu(header) as u32;
     let count = c.lbu(header.wrapping_add(HDR_COUNT)) as u32;
     let mut record = header.wrapping_add(first);
@@ -345,11 +337,11 @@ fn channel_restart_body(c: &mut Cpu, this: u32, events: u32) -> R<u32> {
         loop {
             let head = record;
             let data = record.wrapping_add(REC_HEAD);
-            let players = rd32(c, this.wrapping_add(CH_PLAYERS));
+            let players = read_script_player_entity(c, this, |e| e.channel_players);
             let player = rd32(c, players.wrapping_add(index << 2));
             vcall(c, player, PLAYER_VTABLE, PLAYER_STOP_SLOT, [0; 3])?;
             wr32(c, events, 0);
-            let players = rd32(c, this.wrapping_add(CH_PLAYERS));
+            let players = read_script_player_entity(c, this, |e| e.channel_players);
             let player = rd32(c, players.wrapping_add(index << 2));
             let played = vcall(
                 c,
@@ -359,7 +351,7 @@ fn channel_restart_body(c: &mut Cpu, this: u32, events: u32) -> R<u32> {
                 [data, this, events],
             )?;
             let now = (played != 0 || changed != 0) as u32;
-            let header = rd32(c, this.wrapping_add(CH_HEADER));
+            let header = read_script_player_entity(c, this, |e| e.system_header);
             let size = c.lhu(head.wrapping_add(REC_SIZE)) as u32;
             let channels = c.lbu(header.wrapping_add(HDR_COUNT)) as i32;
             let raised = rd32(c, events);
@@ -372,16 +364,16 @@ fn channel_restart_body(c: &mut Cpu, this: u32, events: u32) -> R<u32> {
             }
         }
     }
-    let comm = rd32(c, this.wrapping_add(CH_COMM));
+    let comm = read_script_player_entity(c, this, |e| e.entity_comm);
     if comm != 0 {
         if mask != 0 {
-            let header = rd32(c, this.wrapping_add(CH_HEADER));
+            let header = read_script_player_entity(c, this, |e| e.system_header);
             let id = c.lbu(header.wrapping_add(HDR_ID)) as u32;
             c.f[12] = 0;
             vcall(c, comm, COMM_VTABLE, COMM_KEY_EVENT_SLOT, [this, id, mask])?;
         }
-        let comm = rd32(c, this.wrapping_add(CH_COMM));
-        let header = rd32(c, this.wrapping_add(CH_HEADER));
+        let (comm, header) =
+            read_script_player_entity(c, this, |e| (e.entity_comm, e.system_header));
         let id = c.lbu(header.wrapping_add(HDR_ID)) as u32;
         c.f[12] = 0;
         c.f[13] = 0;
@@ -588,22 +580,30 @@ pub fn replay_load_saved(c: &mut Cpu, replay: u32, save: u32) -> R<u32> {
     })
 }
 
-/// `InSeq_CurveTrackStop(track)` (0x272680): clears the track's state words (`+0x24` and
-/// `+0x8..+0x20`).
+/// `InSeq_CurveTrackStop(track)` (0x272680, `cScriptPlayerChannelSpline::Stop`): clears every
+/// field of the spline channel (`mpData` .. `mpNextKey`).
 pub fn in_seq_curve_track_stop(c: &mut Cpu, this: u32) {
-    for off in CT_CLEAR {
-        wr32(c, this.wrapping_add(off), 0);
-    }
+    with_channel_spline(c, this, |t| {
+        t.next_key = 0;
+        t.data = 0;
+        t.owner = 0;
+        t.header = 0;
+        t.curr_key = 0;
+        t.curr_key_index = 0;
+        t.curr_key_value = 0.0;
+        t.curr_key_custom = 0;
+    });
 }
 
-/// `InSeq_CurveTrackGetValuePtr(track)` (0x2752f0): the address of the value at `+0x1c`.
+/// `InSeq_CurveTrackGetValuePtr(track)` (0x2752f0): the address of `mCurrKeyValue` (`+0x1c`,
+/// inside the typed channel: its readers take a window).
 pub fn in_seq_curve_track_get_value_ptr(this: u32) -> u32 {
     this.wrapping_add(CT_VALUE)
 }
 
-/// `InSeq_CurveTrack_v05(track)` (0x2752f8): the word at `+0x20`.
+/// `InSeq_CurveTrack_v05(track)` (0x2752f8, `GetCustom`): `mpCurrKeyCustom`.
 pub fn in_seq_curve_track_v05(c: &mut Cpu, this: u32) -> u32 {
-    rd32(c, this.wrapping_add(CT_FIELD20))
+    read_channel_spline(c, this, |t| t.curr_key_custom)
 }
 
 /// `InSeq_CurveTrackGetNextEventTime(track)` (0x275300): always `-1`.
@@ -616,15 +616,15 @@ pub fn in_seq_curve_track_get_type() -> u32 {
     0
 }
 
-/// `InSeq_CurveTrackGetChannel(track)` (0x275310): the word at `+0xc`.
+/// `InSeq_CurveTrackGetChannel(track)` (0x275310): `mpOwner` (the entity).
 pub fn in_seq_curve_track_get_channel(c: &mut Cpu, this: u32) -> u32 {
-    rd32(c, this.wrapping_add(CT_CHANNEL))
+    read_channel_spline(c, this, |t| t.owner)
 }
 
-/// `InSeq_CurveTrackIsStarted(track)` (0x275318): whether the word at `+8` is non-zero (the old
-/// body compared the sign-extended word with zero unsigned).
+/// `InSeq_CurveTrackIsStarted(track)` (0x275318): whether `mpData` is non-zero (the old body
+/// compared the sign-extended word with zero unsigned).
 pub fn in_seq_curve_track_is_started(c: &mut Cpu, this: u32) -> bool {
-    rd32(c, this.wrapping_add(CT_STARTED)) != 0
+    read_channel_spline(c, this, |t| t.data) != 0
 }
 
 // --- Register adapters. -------------------------------------------------------------------------
@@ -816,8 +816,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng, hold_live};
+    use crate::difftest::{DATA, Rng, hold_live, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::inseq_state::{
+        NODE_PLAYER, ScriptChannelSpline, ScriptMainNode, ScriptPlayerEntity,
+    };
     use ssx3_game_base::race::{Rider, with_rider};
     use ssx3_game_base::replay::{
         FREE_FRAME_LIST_AT, HIGHLIGHTS, Replay, ReplayFrame, ReplayFrameList, ReplayHighlight,
@@ -825,6 +828,15 @@ mod tests {
     };
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    // A `ScriptPlayerEntity`: the system header, the channel players, the playing flag and the
+    // entity comm.
+    const CH_HEADER: u32 = 0x1c;
+    const CH_PLAYERS: u32 = 0x24;
+    const CH_PLAYING: u32 = 0x28;
+    const CH_COMM: u32 = 0x2c;
+    /// A spline channel's `mpData` (the "started" word).
+    const CT_STARTED: u32 = 0x8;
 
     // A `Replay`.
     const R_STATE: u32 = 0x0;
@@ -1005,13 +1017,14 @@ mod tests {
             REPLAY_BEGIN_HIGHLIGHT => put32(c, PART_ARG, c.g[A2][0] as u32),
             INSEQ_INSTANCE_START => {
                 let state = ((h as u32) >> 8) % 4;
-                c.bus.write32(a0.wrapping_add(IS_STATE), state);
+                with_script_player(c, a0, |p| p.play_state = state as i32);
             }
             INSEQ_INSTANCE_UPDATE => {
-                let state = c.bus.read32(a0.wrapping_add(IS_STATE));
-                if state > 0 {
-                    c.bus.write32(a0.wrapping_add(IS_STATE), state - 1);
-                }
+                with_script_player(c, a0, |p| {
+                    if p.play_state as u32 > 0 {
+                        p.play_state = p.play_state.wrapping_sub(1);
+                    }
+                });
             }
             _ => {}
         }
@@ -1102,6 +1115,7 @@ mod tests {
         run(o, t, 0x0027_4810, SEEDS, &|c, r, _| {
             arm(c);
             fill(c, r, THIS, 0x20);
+            maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
             args(c, &[THIS]);
         });
     }
@@ -1119,6 +1133,7 @@ mod tests {
                 arm(c);
                 fill(c, r, THIS, 0x20);
                 let flag = r.next_u32();
+                maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
                 args(c, &[THIS, flag]);
             },
         );
@@ -1130,6 +1145,7 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_00274c58__generated);
         run(o, t, 0x0027_4c58, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
+            maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
             args(c, &[THIS]);
         });
     }
@@ -1140,6 +1156,7 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_00274c60__generated);
         run(o, t, 0x0027_4c60, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
+            maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
             args(c, &[THIS]);
         });
     }
@@ -1279,6 +1296,7 @@ mod tests {
                 c.bus.write16(COMM_VT + slot, delta as u16);
                 put32(c, COMM_VT + slot + 4, target);
             }
+            maybe_stale::<ScriptPlayerEntity>(c, r, THIS);
             args(c, &[THIS]);
         });
     }
@@ -1460,6 +1478,7 @@ mod tests {
             SEEDS,
             &|c, r, _| {
                 fill(c, r, THIS, 0x20);
+                maybe_stale::<ScriptChannelSpline>(c, r, THIS);
                 args(c, &[THIS]);
             },
         );
@@ -1482,6 +1501,7 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_002752f8__generated);
         run(o, t, 0x0027_52f8, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
+            maybe_stale::<ScriptChannelSpline>(c, r, THIS);
             args(c, &[THIS]);
         });
     }
@@ -1512,6 +1532,7 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_00275310__generated);
         run(o, t, 0x0027_5310, SEEDS, &|c, r, _| {
             fill(c, r, THIS, 0x20);
+            maybe_stale::<ScriptChannelSpline>(c, r, THIS);
             args(c, &[THIS]);
         });
     }
@@ -1525,6 +1546,7 @@ mod tests {
             fill(c, r, THIS, 0x20);
             let word = pick(r, &[0, 1, 0x8000_0000, 0xffff_ffff, 0x7fff_ffff]);
             put32(c, THIS + CT_STARTED, word);
+            maybe_stale::<ScriptChannelSpline>(c, r, THIS);
             args(c, &[THIS]);
         });
     }

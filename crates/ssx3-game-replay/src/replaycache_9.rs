@@ -3,9 +3,11 @@
 //! (span, event, ramp). Each kind has the same five leaves: the address of its value slot, a
 //! word it keeps, its type code, its channel and an "is started" flag.
 //!
-//! A track object keeps the channel at `+0xc` and the started word at `+0x8`; the value slot and
-//! the extra word (`v05`) sit at a different offset per kind (constants below). None of the
-//! functions calls anything, so there are no fakes.
+//! The channels are typed (`ssx3_game_base::inseq_state`, issue #407: span = block channel,
+//! event = event channel, ramp = object channel): the channel is `mpOwner` (`+0xc`) and "started"
+//! is `mpData` (`+0x8`) in every kind; the value slot (`GetValue`) and the extra word (`v05`,
+//! `GetCustom`) differ per kind. The value pointer is an address inside the typed channel: its
+//! readers take a window. None of the functions calls anything, so there are no fakes.
 //!
 //! Not reproduced on purpose: cycle charges and the register leftovers (the old bodies leave only
 //! `v0` and `ra`).
@@ -13,24 +15,20 @@
 use crate::abi::{arg, ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::inseq_state::{read_channel_block, read_channel_event, read_channel_object};
 
-/// Offset of the channel word (all kinds).
-const TRACK_CHANNEL: u32 = 0xc;
-/// Offset of the started word (all kinds).
-const TRACK_STARTED: u32 = 0x8;
-
+/// `mNumActiveBlocks` of a block channel.
 const SPAN_VALUE: u32 = 0x28;
-const SPAN_V05: u32 = 0x24;
 const SPAN_TYPE: u32 = 2;
 
-/// `InSeq_SpanTrackGetValuePtr(track)`: the address of the value slot.
+/// `InSeq_SpanTrackGetValuePtr(track)`: the address of `mNumActiveBlocks`.
 pub fn span_track_get_value_ptr(track: u32) -> u32 {
     track.wrapping_add(SPAN_VALUE)
 }
 
-/// `InSeq_SpanTrack_v05(track)`: the word at `+0x24`.
+/// `InSeq_SpanTrack_v05(track)`: `mpActiveBlockList`.
 pub fn span_track_v05(c: &mut Cpu, track: u32) -> u32 {
-    c.lw(track.wrapping_add(SPAN_V05)) as u32
+    read_channel_block(c, track, |t| t.active_block_list)
 }
 
 /// `InSeq_SpanTrackGetType()`: the track kind code.
@@ -38,28 +36,28 @@ pub fn span_track_get_type() -> u32 {
     SPAN_TYPE
 }
 
-/// `InSeq_SpanTrackGetChannel(track)`.
+/// `InSeq_SpanTrackGetChannel(track)`: `mpOwner`.
 pub fn span_track_get_channel(c: &mut Cpu, track: u32) -> u32 {
-    c.lw(track.wrapping_add(TRACK_CHANNEL)) as u32
+    read_channel_block(c, track, |t| t.owner)
 }
 
-/// `InSeq_SpanTrackIsStarted(track)`: the started word is non-zero.
+/// `InSeq_SpanTrackIsStarted(track)`: `mpData` is non-zero.
 pub fn span_track_is_started(c: &mut Cpu, track: u32) -> bool {
-    c.lw(track.wrapping_add(TRACK_STARTED)) as u32 != 0
+    read_channel_block(c, track, |t| t.data) != 0
 }
 
+/// `mNumActiveEvents` of an event channel.
 const EVENT_VALUE: u32 = 0x20;
-const EVENT_V05: u32 = 0x1c;
 const EVENT_TYPE: u32 = 3;
 
-/// `InSeq_EventTrackGetValuePtr(track)`: the address of the value slot.
+/// `InSeq_EventTrackGetValuePtr(track)`: the address of `mNumActiveEvents`.
 pub fn event_track_get_value_ptr(track: u32) -> u32 {
     track.wrapping_add(EVENT_VALUE)
 }
 
-/// `InSeq_EventTrack_v05(track)`: the word at `+0x1c`.
+/// `InSeq_EventTrack_v05(track)`: `mpEventArray`.
 pub fn event_track_v05(c: &mut Cpu, track: u32) -> u32 {
-    c.lw(track.wrapping_add(EVENT_V05)) as u32
+    read_channel_event(c, track, |t| t.event_array)
 }
 
 /// `InSeq_EventTrackGetType()`: the track kind code.
@@ -67,28 +65,28 @@ pub fn event_track_get_type() -> u32 {
     EVENT_TYPE
 }
 
-/// `InSeq_EventTrackGetChannel(track)`.
+/// `InSeq_EventTrackGetChannel(track)`: `mpOwner`.
 pub fn event_track_get_channel(c: &mut Cpu, track: u32) -> u32 {
-    c.lw(track.wrapping_add(TRACK_CHANNEL)) as u32
+    read_channel_event(c, track, |t| t.owner)
 }
 
-/// `InSeq_EventTrackIsStarted(track)`: the started word is non-zero.
+/// `InSeq_EventTrackIsStarted(track)`: `mpData` is non-zero.
 pub fn event_track_is_started(c: &mut Cpu, track: u32) -> bool {
-    c.lw(track.wrapping_add(TRACK_STARTED)) as u32 != 0
+    read_channel_event(c, track, |t| t.data) != 0
 }
 
+/// `mNumActiveObjects` of an object channel.
 const RAMP_VALUE: u32 = 0x24;
-const RAMP_V05: u32 = 0x20;
 const RAMP_TYPE: u32 = 1;
 
-/// `InSeq_RampTrackGetValuePtr(track)`: the address of the value slot.
+/// `InSeq_RampTrackGetValuePtr(track)`: the address of `mNumActiveObjects`.
 pub fn ramp_track_get_value_ptr(track: u32) -> u32 {
     track.wrapping_add(RAMP_VALUE)
 }
 
-/// `InSeq_RampTrack_v05(track)`: the word at `+0x20`.
+/// `InSeq_RampTrack_v05(track)`: `mpActiveObjectList`.
 pub fn ramp_track_v05(c: &mut Cpu, track: u32) -> u32 {
-    c.lw(track.wrapping_add(RAMP_V05)) as u32
+    read_channel_object(c, track, |t| t.active_object_list)
 }
 
 /// `InSeq_RampTrackGetType()`: the track kind code.
@@ -96,14 +94,14 @@ pub fn ramp_track_get_type() -> u32 {
     RAMP_TYPE
 }
 
-/// `InSeq_RampTrackGetChannel(track)`.
+/// `InSeq_RampTrackGetChannel(track)`: `mpOwner`.
 pub fn ramp_track_get_channel(c: &mut Cpu, track: u32) -> u32 {
-    c.lw(track.wrapping_add(TRACK_CHANNEL)) as u32
+    read_channel_object(c, track, |t| t.owner)
 }
 
-/// `InSeq_RampTrackIsStarted(track)`: the started word is non-zero.
+/// `InSeq_RampTrackIsStarted(track)`: `mpData` is non-zero.
 pub fn ramp_track_is_started(c: &mut Cpu, track: u32) -> bool {
-    c.lw(track.wrapping_add(TRACK_STARTED)) as u32 != 0
+    read_channel_object(c, track, |t| t.data) != 0
 }
 
 // --- Register adapters. -------------------------------------------------------------------------
@@ -203,20 +201,36 @@ mod tests {
 
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{DATA, Rng};
+    use crate::difftest::{DATA, Rng, adopt_stale};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::inseq_state::{
+        ScriptChannelBlock, ScriptChannelEvent, ScriptChannelObject,
+    };
 
     const SEEDS: u32 = 100;
     /// Fixture data lives in `DATA+0x78000..0x80000`.
     const OBJ: u32 = DATA + 0x78000;
 
-    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, with_obj: bool) {
+    /// Adopt the channel of each kind at `OBJ`, its block stale.
+    fn block(c: &mut Cpu, at: u32) {
+        adopt_stale::<ScriptChannelBlock>(c, at);
+    }
+    fn event(c: &mut Cpu, at: u32) {
+        adopt_stale::<ScriptChannelEvent>(c, at);
+    }
+    fn object(c: &mut Cpu, at: u32) {
+        adopt_stale::<ScriptChannelObject>(c, at);
+    }
+
+    /// With `obj`, the channel at `OBJ` (adopted by `obj` on half of the seeds); without it a
+    /// random argument.
+    fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, obj: Option<fn(&mut Cpu, u32)>) {
         boundary_leaf(old, typed, SEEDS, &|c, seed| {
             let mut r: Rng = fakes::machine(c, seed, 0x7c09_0000 ^ entry as u64, 0);
             c.pc = entry;
             c.g[A0][0] = sx(OBJ);
-            if with_obj {
+            if let Some(adopt) = obj {
                 for w in 0..16 {
                     // Words: random, with zero and sign-bit values mixed in so the started
                     // test sees zero, small, and negative words.
@@ -227,6 +241,9 @@ mod tests {
                         _ => r.next_u32(),
                     };
                     c.bus.write32(OBJ + 4 * w, v);
+                }
+                if r.next_u32() % 2 == 0 {
+                    adopt(c, OBJ);
                 }
             } else {
                 c.g[A0][0] = sx(r.next_u32());
@@ -241,7 +258,7 @@ mod tests {
             ssx3_ee::s07::f_00275328__generated,
             a_span_value_ptr,
             0x275328,
-            false,
+            None,
         );
     }
 
@@ -252,7 +269,7 @@ mod tests {
             ssx3_ee::s07::f_00275330__generated,
             a_span_v05,
             0x275330,
-            true,
+            Some(block),
         );
     }
 
@@ -263,7 +280,7 @@ mod tests {
             ssx3_ee::s07::f_00275338__generated,
             a_span_type,
             0x275338,
-            false,
+            None,
         );
     }
 
@@ -274,7 +291,7 @@ mod tests {
             ssx3_ee::s07::f_00275340__generated,
             a_span_channel,
             0x275340,
-            true,
+            Some(block),
         );
     }
 
@@ -285,7 +302,7 @@ mod tests {
             ssx3_ee::s07::f_00275348__generated,
             a_span_started,
             0x275348,
-            true,
+            Some(block),
         );
     }
 
@@ -296,7 +313,7 @@ mod tests {
             ssx3_ee::s07::f_00275358__generated,
             a_event_value_ptr,
             0x275358,
-            false,
+            None,
         );
     }
 
@@ -307,7 +324,7 @@ mod tests {
             ssx3_ee::s07::f_00275360__generated,
             a_event_v05,
             0x275360,
-            true,
+            Some(event),
         );
     }
 
@@ -318,7 +335,7 @@ mod tests {
             ssx3_ee::s07::f_00275368__generated,
             a_event_type,
             0x275368,
-            false,
+            None,
         );
     }
 
@@ -329,7 +346,7 @@ mod tests {
             ssx3_ee::s07::f_00275370__generated,
             a_event_channel,
             0x275370,
-            true,
+            Some(event),
         );
     }
 
@@ -340,7 +357,7 @@ mod tests {
             ssx3_ee::s07::f_00275378__generated,
             a_event_started,
             0x275378,
-            true,
+            Some(event),
         );
     }
 
@@ -351,7 +368,7 @@ mod tests {
             ssx3_ee::s07::f_00275388__generated,
             a_ramp_value_ptr,
             0x275388,
-            false,
+            None,
         );
     }
 
@@ -362,7 +379,7 @@ mod tests {
             ssx3_ee::s07::f_00275390__generated,
             a_ramp_v05,
             0x275390,
-            true,
+            Some(object),
         );
     }
 
@@ -373,7 +390,7 @@ mod tests {
             ssx3_ee::s07::f_00275398__generated,
             a_ramp_type,
             0x275398,
-            false,
+            None,
         );
     }
 
@@ -384,7 +401,7 @@ mod tests {
             ssx3_ee::s07::f_002753a0__generated,
             a_ramp_channel,
             0x2753a0,
-            true,
+            Some(object),
         );
     }
 
@@ -395,7 +412,7 @@ mod tests {
             ssx3_ee::s07::f_002753a8__generated,
             a_ramp_started,
             0x2753a8,
-            true,
+            Some(object),
         );
     }
 }

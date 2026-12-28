@@ -4,11 +4,13 @@
 //! and release, the pool constructor) and the replay save-out state machine's small steps
 //! (`Replay_WriteSaveBlock` and the snapshot and cache writers).
 //!
-//! State stays in guest RAM where the register-level code still reads it, through named
-//! offsets (see `replaycache.rs` for the replay layout; an instance is `{ id, data, owner,
-//! user data, header, ext, channels, loop, state, rate, ... }`, a channel is the 0x3c-byte
-//! record whose `+0x1c` is its header, `+0x24` its track object table, `+0x28` the ready flag,
-//! `+0x2c` the player, `+0x30` done, `+0x34` flags, `+0x38` started).
+//! The sequence player's objects are typed (`ssx3_game_base::inseq_state`, issue #407): the
+//! `InSeq` and its pool nodes (adopted in `InSeq_ctor`), the players ("instances", node `+0x8`),
+//! the entities ("channels", adopted after `InSeq_InstanceSetup`'s `new[]`), the channels
+//! ("tracks", adopted by the constructors `InSeq_ChannelStart` calls) and the object channel's
+//! entries (adopted after their `HeapAlloc` in `InSeq_RampTrackStart`). What stays raw: the
+//! heap word before a `HeapNew` object, the `new[]` cookies, the channel-pointer tables, the
+//! channel vptrs and the loaded script data (headers, keys).
 //!
 //! Every callee (and every function of this unit that another function here calls) is a `gcall`
 //! by address, so the call logs match the old bodies'. The tail-call wrappers
@@ -29,6 +31,13 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::inseq_state::{
+    ARRAY_COOKIE, ChannelKind, IN_SEQ_HEAP, NODE_PLAYER, ObjectEntry, ScriptMainNode,
+    ScriptPlayerEntity, adopt_in_seq, adopt_object_entry, adopt_script_main_node,
+    adopt_script_player_entity, read_channel_object, read_script_player, read_script_player_entity,
+    with_channel_object, with_in_seq, with_script_main_node, with_script_player,
+    with_script_player_entity,
+};
 use ssx3_game_base::replay::{Replay, read_frame, read_replay, with_replay};
 
 type R<T> = Result<T, Unwound>;
@@ -133,58 +142,12 @@ const SAVE_BLOCK_SIZE: i32 = 16384;
 const SAVE_STATE_DONE: u32 = 0xb;
 const SAVE_STATE_ADVANCE: u32 = 10;
 
-// An instance.
-const IS_ID: u32 = 0x0;
-const IS_DATA: u32 = 0x4;
-const IS_OWNER: u32 = 0x8;
-const IS_HEADER: u32 = 0x10;
-const IS_EXT: u32 = 0x14;
-const IS_CHANNELS: u32 = 0x18;
-const IS_LOOP: u32 = 0x1c;
-const IS_STATE: u32 = 0x20;
-const IS_RATE: u32 = 0x24;
-const IS_PAUSE: u32 = 0x28;
-const IS_STEP: u32 = 0x2c;
-const IS_JUMP: u32 = 0x30;
-const IS_LENGTH: u32 = 0x34;
-const IS_FRAME: u32 = 0x38;
-const IS_UPDATING: u32 = 0x3c;
-const IS_STOP_REQUEST: u32 = 0x40;
-/// A channel record of an instance.
-const CHANNEL_STRIDE: u32 = 0x3c;
-/// What the pool's items are: 0x58 bytes, the index at `+4`, the free-list links at `+0x50`
-/// (next) and `+0x54` (previous); the pool object has the heap at `+8`, tag `+0`, count `+4`,
-/// items `+0x14`, free list `+0x18`, used list `+0x1c`.
-const ITEM_SIZE: u32 = 0x58;
-const ITEM_INDEX: u32 = 0x4;
-const ITEM_NEXT: u32 = 0x50;
-const ITEM_PREV: u32 = 0x54;
-const POOL_TAG: u32 = 0x0;
-const POOL_COUNT: u32 = 0x4;
-const POOL_HEAP: u32 = 0x8;
-const POOL_ITEMS: u32 = 0x14;
-const POOL_FREE: u32 = 0x18;
-const POOL_USED: u32 = 0x1c;
-/// A channel of a sequence (its track objects).
-const CH_OWNER: u32 = 0x8;
-const CH_HEADER: u32 = 0x1c;
-const CH_TRACKS: u32 = 0x24;
-const CH_READY: u32 = 0x28;
-const CH_PLAYER: u32 = 0x2c;
-const CH_DONE: u32 = 0x30;
-const CH_FLAGS: u32 = 0x34;
-const CH_STARTED: u32 = 0x38;
-/// A ramp track.
-const RT_KEYS_ALIAS: u32 = 0x8;
-const RT_SEQ: u32 = 0xc;
-const RT_KEYS: u32 = 0x10;
-const RT_CURSOR: u32 = 0x14;
-const RT_INDEX: u32 = 0x18;
-const RT_RECORDS: u32 = 0x1c;
-/// A ramp key list: the key count at `+0`, the record count at `+2`, keys from `+4` (the key
-/// flags halfword is at `+4` of a key).
+/// The bytes of a pool node and of a script entity.
+const NODE_SIZE: u32 = ScriptMainNode::SIZE;
+const ENTITY_SIZE: u32 = ScriptPlayerEntity::SIZE;
+/// An object channel's key list (script data): the key count at `+0`, the entry count at `+2`,
+/// keys from `+4` (the key flags halfword is at `+4` of a key).
 const RAMP_KEYS_FIRST: u32 = 4;
-const RAMP_RECORD_SIZE: u32 = 0x24;
 
 // --- Helpers. -----------------------------------------------------------------------------------
 
@@ -218,13 +181,12 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 // --- Functions. ---------------------------------------------------------------------------------
 
 /// `void* InSeq_HeapNew(base, heap)` (0x272488): `InSeq_HeapAlloc(heap, base + header)` with the
-/// header size `gp[0x398]`; the heap pointer is stored at the block's first word and the object
-/// is the block advanced by the header size.
+/// header size `gp[0x398]`; the heap pointer is stored at the block's first word (raw: allocator
+/// metadata) and the object is the block advanced by the header size.
 pub fn in_seq_heap_new(c: &mut Cpu, base: u32, heap: u32) -> R<u32> {
     let header = rd32(c, GP_BASE.wrapping_add(GP_HEAP_HEADER));
     let block = gcall(c, IN_SEQ_HEAP_ALLOC, [heap, base.wrapping_add(header)])?;
     wr32(c, block, heap);
-    let header = rd32(c, GP_BASE.wrapping_add(GP_HEAP_HEADER));
     Ok(block.wrapping_add(header))
 }
 
@@ -249,19 +211,17 @@ pub fn in_seq_heap_delete_array(c: &mut Cpu, args: [u32; 4]) -> R<u32> {
     gcall(c, IN_SEQ_HEAP_DELETE, args)
 }
 
-/// `void* InSeq_ChannelGetHeaderField4(channel)` (0x274388): the word at `+4` of the header at
-/// `channel + 0x10`.
-pub fn in_seq_channel_get_header_field4(c: &mut Cpu, channel: u32) -> u32 {
-    let header = rd32(c, channel.wrapping_add(0x10));
+/// `int InSeq_ChannelGetHeaderField4(entity)` (0x274388, `cScriptPlayerEntity::GetNumVariations`):
+/// the word at `+4` of the entity's block header (`mpBlockHeader->numVariations`, script data).
+pub fn in_seq_channel_get_header_field4(c: &mut Cpu, entity: u32) -> u32 {
+    let header = read_script_player_entity(c, entity, |e| e.block_header);
     rd32(c, header.wrapping_add(4))
 }
 
-/// `void* InSeq_InstanceSetUserData(inst, data)` (0x274c10): swaps the user data word at
-/// `+0xc`, returning the old one.
-pub fn in_seq_instance_set_user_data(c: &mut Cpu, inst: u32, data: u32) -> u32 {
-    let old = rd32(c, inst.wrapping_add(0xc));
-    wr32(c, inst.wrapping_add(0xc), data);
-    old
+/// `void* InSeq_InstanceSetUserData(player, data)` (0x274c10): swaps the player's `mpUserData`,
+/// returning the old one.
+pub fn in_seq_instance_set_user_data(c: &mut Cpu, player: u32, data: u32) -> u32 {
+    with_script_player(c, player, |p| std::mem::replace(&mut p.user_data, data))
 }
 
 /// `void Replay_EndSave(replay)` (0x270ed8): `Replay_FreeSaveBuffers`, the argument registers
@@ -523,65 +483,95 @@ pub fn replay_write_save_block_value(c: &mut Cpu, this: u32) -> R<Option<(u32, u
     Ok(Some((buffer, used as u32)))
 }
 
-/// `bool RampTrack::Start(this, keys, seq, flags)` (0x273530): starts a ramp track. Stores
-/// `keys` (`+0x10`, also `+8`) and `seq` (`+0xc`), allocates `keys->records * 0x24` bytes of
-/// ramp records from the sequence heap (`seq->+8->+8 + 8`) into `+0x1c`, resets the key index
-/// (`+0x18`) and puts the cursor (`+0x14`) on the first key (`keys + 4`). While the first key
-/// has no flags it sets bit 0 of `*flags`, activates the key under the cursor and advances,
-/// until a key with flags or the end. Returns whether the key list is non-empty.
-pub fn in_seq_ramp_track_start(c: &mut Cpu, this: u32, keys: u32, seq: u32, flags: u32) -> R<u32> {
-    wr32(c, this.wrapping_add(RT_KEYS_ALIAS), keys);
-    wr32(c, this.wrapping_add(RT_SEQ), seq);
-    wr32(c, this.wrapping_add(RT_KEYS), keys);
+/// `bool InSeq_RampTrackStart(this, keys, entity, flags)` (0x273530,
+/// `cScriptPlayerChannelObject::Play`): starts an object channel. Stores `keys` (`mpData` and
+/// `mpHeader`) and the entity (`mpOwner`); with keys, allocates the key list's entry count of
+/// [`ObjectEntry`]s from the sequence heap (the entity's player's `InSeq`) into `mpObjectArray`
+/// (each entry adopted), resets the key index and puts `mpNextKey` on the first key. While that
+/// key has no flags it sets bit 0 of `*flags`, activates the next key and advances, until a key
+/// with flags or the end. Returns whether the key list is non-empty.
+pub fn in_seq_ramp_track_start(
+    c: &mut Cpu,
+    this: u32,
+    keys: u32,
+    entity: u32,
+    flags: u32,
+) -> R<u32> {
+    with_channel_object(c, this, |t| {
+        t.data = keys;
+        t.owner = entity;
+        t.header = keys;
+    });
     if rd16(c, keys) != 0 {
         let records = rd16(c, keys.wrapping_add(2));
-        let seq_heap = rd32(c, seq.wrapping_add(8));
-        let heap = rd32(c, seq_heap.wrapping_add(8)).wrapping_add(8);
+        let player = read_script_player_entity(c, entity, |e| e.owner);
+        let heap = read_script_player(c, player, |p| p.manager).wrapping_add(IN_SEQ_HEAP);
         let block = gcall(
             c,
             IN_SEQ_HEAP_ALLOC,
-            [heap, records.wrapping_mul(RAMP_RECORD_SIZE)],
+            [heap, records.wrapping_mul(ObjectEntry::SIZE)],
         )?;
-        wr32(c, this.wrapping_add(RT_RECORDS), block);
-        let keys = rd32(c, this.wrapping_add(RT_KEYS));
-        wr32(c, this.wrapping_add(RT_INDEX), 0);
-        let first = keys.wrapping_add(RAMP_KEYS_FIRST);
-        wr32(c, this.wrapping_add(RT_CURSOR), first);
+        if block != 0 {
+            for i in 0..records {
+                adopt_object_entry(c, block.wrapping_add(i * ObjectEntry::SIZE));
+            }
+        }
+        let (keys, first) = with_channel_object(c, this, |t| {
+            t.object_array = block;
+            t.next_key_index = 0;
+            t.next_key = t.header.wrapping_add(RAMP_KEYS_FIRST);
+            (t.header, t.next_key)
+        });
         if first != 0 && rd16(c, keys.wrapping_add(8)) == 0 {
             loop {
                 let word = rd32(c, flags);
                 wr32(c, flags, word | 1);
-                let cursor = rd32(c, this.wrapping_add(RT_CURSOR));
+                let cursor = read_channel_object(c, this, |t| t.next_key);
                 gcall(c, IN_SEQ_RAMP_TRACK_ACTIVATE_KEY, [this, cursor])?;
                 gcall(c, IN_SEQ_RAMP_TRACK_NEXT_KEY, [this])?;
-                let cursor = rd32(c, this.wrapping_add(RT_CURSOR));
+                let cursor = read_channel_object(c, this, |t| t.next_key);
                 if cursor == 0 || rd16(c, cursor.wrapping_add(4)) != 0 {
                     break;
                 }
             }
         }
     }
-    let keys = rd32(c, this.wrapping_add(RT_KEYS));
+    let keys = read_channel_object(c, this, |t| t.header);
     Ok((rd16(c, keys) != 0) as u32)
 }
 
-/// `bool InSeq_ChannelStart(channel)` (0x273aa8): builds the channel's track objects (kind 0
-/// curve, 1 ramp, 2 span, 3 event, from the header's per-track records, each allocated with
-/// `InSeq_HeapNew` and constructed; other kinds only start what is there) and starts each
-/// through its virtual at vtable `+4` slot `+8` (`done` and `flags` accumulate), then marks the
-/// channel ready, asks the owner's listener for a player (vtable `+0x30`) and starts it
-/// (vtable `+8`). Returns the ready flag.
+/// The channel kind of a channel record's type halfword, with its constructor.
+fn channel_kind(kind: u32) -> Option<(ChannelKind, u32)> {
+    match kind {
+        0 => Some((ChannelKind::Spline, IN_SEQ_CURVE_TRACK_CTOR)),
+        1 => Some((ChannelKind::Object, IN_SEQ_RAMP_TRACK_CTOR)),
+        2 => Some((ChannelKind::Block, IN_SEQ_SPAN_TRACK_CTOR)),
+        3 => Some((ChannelKind::Event, IN_SEQ_EVENT_TRACK_CTOR)),
+        _ => None,
+    }
+}
+
+/// `bool InSeq_ChannelStart(entity)` (0x273aa8, `cScriptPlayerEntity::SetupPlay`): builds the
+/// entity's channels (one per record of its system header: spline, object, block or event, each
+/// allocated with `InSeq_HeapNew` and built by its constructor, which adopts it; other kinds
+/// only start what the channel-pointer table holds) and starts each through its virtual `Play`
+/// (vtable at `+4`, slot `+8`; keys left and event bits accumulate), then sets `mIsPlaying`, asks
+/// the player's comm interface for the entity comm (vtable `+0x30`) and notifies it (vtable
+/// `+8`). Returns `mIsPlaying`.
 pub fn in_seq_channel_start(c: &mut Cpu, this: u32) -> R<u32> {
-    wr32(c, this.wrapping_add(CH_DONE), 0);
-    let header = rd32(c, this.wrapping_add(CH_HEADER));
-    wr32(c, this.wrapping_add(CH_FLAGS), 0);
+    let (header, owner) = with_script_player_entity(c, this, |e| {
+        e.setup_script_has_keys_left = 0;
+        e.setup_script_initial_event_bits = 0;
+        (e.system_header, e.owner)
+    });
     if rd8(c, header.wrapping_add(2)) != 0 {
-        let owner = rd32(c, this.wrapping_add(CH_OWNER));
-        let heap = rd32(c, owner.wrapping_add(8)).wrapping_add(8);
+        let heap = read_script_player(c, owner, |p| p.manager).wrapping_add(IN_SEQ_HEAP);
         let count = rd8(c, header.wrapping_add(2));
         let tracks = gcall(c, IN_SEQ_HEAP_ALLOC, [heap, count << 2])?;
-        wr32(c, this.wrapping_add(CH_TRACKS), tracks);
-        let header = rd32(c, this.wrapping_add(CH_HEADER));
+        let header = with_script_player_entity(c, this, |e| {
+            e.channel_players = tracks;
+            e.system_header
+        });
         let first = rd16(c, header);
         let mut record = header.wrapping_add(first);
         if rd8(c, header.wrapping_add(2)) != 0 {
@@ -590,22 +580,15 @@ pub fn in_seq_channel_start(c: &mut Cpu, this: u32) -> R<u32> {
                 let this_record = record;
                 let kind = rd16(c, this_record);
                 record = record.wrapping_add(4);
-                let table = rd32(c, this.wrapping_add(CH_TRACKS));
-                let ctor = match kind {
-                    0 => Some((IN_SEQ_CURVE_TRACK_CTOR, 0x28)),
-                    1 => Some((IN_SEQ_RAMP_TRACK_CTOR, 0x28)),
-                    2 => Some((IN_SEQ_SPAN_TRACK_CTOR, 0x2c)),
-                    3 => Some((IN_SEQ_EVENT_TRACK_CTOR, 0x28)),
-                    _ => None,
-                };
-                if let Some((ctor, size)) = ctor {
+                if let Some((kind, ctor)) = channel_kind(kind) {
+                    let table = read_script_player_entity(c, this, |e| e.channel_players);
                     let slot = table.wrapping_add(i << 2);
-                    let object = gcall(c, IN_SEQ_HEAP_NEW, [size, heap])?;
+                    let object = gcall(c, IN_SEQ_HEAP_NEW, [kind.size(), heap])?;
                     let made = gcall(c, ctor, [object])?;
                     wr32(c, slot, made);
                 }
-                // Start the track object: vtable slot at +4, delta at +8, function at +0xc.
-                let table = rd32(c, this.wrapping_add(CH_TRACKS));
+                // Start the channel: vtable at +4 (raw), delta at +8, function at +0xc.
+                let table = read_script_player_entity(c, this, |e| e.channel_players);
                 let object = rd32(c, table.wrapping_add(i << 2));
                 let vtable = rd32(c, object.wrapping_add(4));
                 let delta = c.lh(vtable.wrapping_add(8)) as u32;
@@ -615,16 +598,13 @@ pub fn in_seq_channel_start(c: &mut Cpu, this: u32) -> R<u32> {
                     let r = gcall(c, target, [object.wrapping_add(delta), record, this, buf])?;
                     Ok((r, rd32(c, buf)))
                 })?;
-                let started = if result != 0 || rd32(c, this.wrapping_add(CH_DONE)) != 0 {
-                    1
-                } else {
-                    0
-                };
-                wr32(c, this.wrapping_add(CH_DONE), started);
                 i += 1;
-                let word = rd32(c, this.wrapping_add(CH_FLAGS));
-                wr32(c, this.wrapping_add(CH_FLAGS), word | flags);
-                let header = rd32(c, this.wrapping_add(CH_HEADER));
+                let header = with_script_player_entity(c, this, |e| {
+                    let left = result != 0 || e.setup_script_has_keys_left != 0;
+                    e.setup_script_has_keys_left = left as i32;
+                    e.setup_script_initial_event_bits |= flags as i32;
+                    e.system_header
+                });
                 let size = rd16(c, this_record.wrapping_add(2));
                 let more = (i as i32) < rd8(c, header.wrapping_add(2)) as i32;
                 record = record.wrapping_add(size);
@@ -634,65 +614,76 @@ pub fn in_seq_channel_start(c: &mut Cpu, this: u32) -> R<u32> {
             }
         }
     }
-    // Mark ready, ask the owner's listener for a player and start it.
-    wr32(c, this.wrapping_add(CH_READY), 1);
-    let owner = rd32(c, this.wrapping_add(CH_OWNER));
+    // Playing: ask the player's comm interface for the entity comm and notify it.
+    let owner = with_script_player_entity(c, this, |e| {
+        e.is_playing = 1;
+        e.owner
+    });
     let listener = gcall(c, IN_SEQ_INSTANCE_GET_LISTENER, [owner])?;
     if listener != 0 {
         let vtable = rd32(c, listener);
-        let header = rd32(c, this.wrapping_add(CH_HEADER));
+        let header = read_script_player_entity(c, this, |e| e.system_header);
         let delta = c.lh(vtable.wrapping_add(0x30)) as u32;
         let target = rd32(c, vtable.wrapping_add(0x34));
         let id = rd8(c, header.wrapping_add(3));
-        let player = gcall(c, target, [listener.wrapping_add(delta), this, id, header])?;
-        wr32(c, this.wrapping_add(CH_PLAYER), player);
+        let comm = gcall(c, target, [listener.wrapping_add(delta), this, id, header])?;
+        with_script_player_entity(c, this, |e| e.entity_comm = comm);
     }
-    let player = rd32(c, this.wrapping_add(CH_PLAYER));
-    if player != 0 {
-        let vtable = rd32(c, player);
-        let header = rd32(c, this.wrapping_add(CH_HEADER));
+    let (comm, header) = read_script_player_entity(c, this, |e| (e.entity_comm, e.system_header));
+    if comm != 0 {
+        let vtable = rd32(c, comm);
         let delta = c.lh(vtable.wrapping_add(8)) as u32;
         let target = rd32(c, vtable.wrapping_add(0xc));
         let id = rd8(c, header.wrapping_add(3));
-        gcall(c, target, [player.wrapping_add(delta), this, id, target])?;
+        gcall(c, target, [comm.wrapping_add(delta), this, id, target])?;
     }
-    wr32(c, this.wrapping_add(CH_STARTED), 1);
-    Ok(rd32(c, this.wrapping_add(CH_READY)))
+    Ok(with_script_player_entity(c, this, |e| {
+        e.waiting_play_exec = 1;
+        e.is_playing as u32
+    }))
 }
 
-/// `void InSeq_InstanceStop(this)` (0x274918): nothing when the state (`+0x20`) is 0; while an
-/// update runs (`+0x3c`) only flags a deferred stop (`+0x40`); otherwise stops every channel
-/// (the header's byte `+1` records of 0x3c bytes at `+0x18`), clears the state, pause, step and
-/// frame words (`+0x20`, `+0x28`, `+0x2c`, `+0x38`; the jump and length words `+0x30`/`+0x34`
-/// to -1) and tells the listener (`GetListener`, vtable `+0x20`/`+0x24`).
+/// `void InSeq_InstanceStop(player)` (0x274918, `cScriptPlayerMain::Stop`): nothing when the
+/// play state is stopped; while an entity update runs only flags a deferred stop; otherwise
+/// stops every entity (the system header's byte `+1` of them), clears the play state, frame,
+/// pause and step counts (`mJumpFrame` and `mScriptLength` to -1) and tells the comm interface
+/// (`GetListener`, vtable `+0x20`/`+0x24`).
 pub fn in_seq_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(IS_STATE)) == 0 {
+    let go = with_script_player(c, this, |p| {
+        if p.play_state == 0 {
+            return false;
+        }
+        if p.entity_update_in_progress != 0 {
+            p.do_stop_in_entity_update = 1;
+            return false;
+        }
+        true
+    });
+    if !go {
         return Ok(());
     }
-    if rd32(c, this.wrapping_add(IS_UPDATING)) != 0 {
-        wr32(c, this.wrapping_add(IS_STOP_REQUEST), 1);
-        return Ok(());
-    }
-    let header = rd32(c, this.wrapping_add(IS_HEADER));
+    let header = read_script_player(c, this, |p| p.system_header);
     if rd8(c, header.wrapping_add(1)) != 0 {
         let (mut i, mut off) = (0u32, 0u32);
         loop {
-            let base = rd32(c, this.wrapping_add(IS_CHANNELS));
+            let base = read_script_player(c, this, |p| p.entity_players);
             gcall(c, IN_SEQ_CHANNEL_STOP, [base.wrapping_add(off)])?;
             i += 1;
-            off = off.wrapping_add(CHANNEL_STRIDE);
-            let header = rd32(c, this.wrapping_add(IS_HEADER));
+            off = off.wrapping_add(ENTITY_SIZE);
+            let header = read_script_player(c, this, |p| p.system_header);
             if (i as i32) >= rd8(c, header.wrapping_add(1)) as i32 {
                 break;
             }
         }
     }
-    wr32(c, this.wrapping_add(IS_STATE), 0);
-    wr32(c, this.wrapping_add(IS_PAUSE), 0);
-    wr32(c, this.wrapping_add(IS_STEP), 0);
-    wr32(c, this.wrapping_add(IS_FRAME), 0);
-    wr32(c, this.wrapping_add(IS_LENGTH), u32::MAX);
-    wr32(c, this.wrapping_add(IS_JUMP), u32::MAX);
+    with_script_player(c, this, |p| {
+        p.play_state = 0;
+        p.curr_frame = 0.0;
+        p.num_paused = 0;
+        p.num_steps = 0;
+        p.jump_frame = -1;
+        p.script_length = -1;
+    });
     let listener = gcall(c, IN_SEQ_INSTANCE_GET_LISTENER, [this])?;
     if listener != 0 {
         let vtable = rd32(c, listener);
@@ -703,13 +694,14 @@ pub fn in_seq_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
-/// `int InSeq_InstanceSetup(this, data, owner, player_id)` (0x2745c0): initialise an
-/// instance. Stores `player_id` / `owner` / `data` (twice: `+4`, `+0x10`) and the defaults
-/// (`+0x34 = -1`, `+0x38 = +0x1c = 0`), the extension block (`data + 0xc`) when the header is
-/// 13 bytes or more, and for the `data->+1` channels allocates the channel array
-/// (`InSeq_HeapNewArray(0x3c * n + 0x10, owner + 8)`, the count stored in front, a channel
-/// constructor for each) and sets each up from the data after the header (`ChannelSetup`
-/// returns the bytes it used). Returns `data->+8`.
+/// `int InSeq_InstanceSetup(player, data, owner, player_id)` (0x2745c0,
+/// `cScriptPlayerMain::Init`): binds a player to its script. Stores `player_id`, the `InSeq`
+/// `owner`, `data` (also the system header), the defaults (`mJumpFrame` -1, `mNumSteps` and
+/// `mLoopScript` 0) and the data header (`data + 0xc`) when the header is 13 bytes or more; for
+/// the header's byte `+1` entities allocates the entity array (`InSeq_HeapNewArray(0x3c n +
+/// 0x10, owner + 8)`, the count in the cookie), adopts and constructs each entity and sets each
+/// up from the data after the header (`ChannelSetup` returns the bytes it used). Returns the
+/// header's word `+8`.
 pub fn in_seq_instance_setup(
     c: &mut Cpu,
     this: u32,
@@ -717,40 +709,50 @@ pub fn in_seq_instance_setup(
     owner: u32,
     player_id: u32,
 ) -> R<u32> {
-    wr32(c, this.wrapping_add(IS_ID), player_id);
-    wr32(c, this.wrapping_add(IS_OWNER), owner);
-    wr32(c, this.wrapping_add(IS_DATA), data);
-    wr32(c, this.wrapping_add(IS_HEADER), data);
-    wr32(c, this.wrapping_add(IS_LENGTH), u32::MAX);
-    wr32(c, this.wrapping_add(IS_FRAME), 0);
-    wr32(c, this.wrapping_add(IS_LOOP), 0);
-    if rd16(c, data.wrapping_add(2)) >= 0xd {
-        wr32(c, this.wrapping_add(IS_EXT), data.wrapping_add(0xc));
-    }
-    let header = rd32(c, this.wrapping_add(IS_HEADER));
-    let header_size = rd16(c, header.wrapping_add(2));
-    let count = rd8(c, header.wrapping_add(1));
+    let has_data_header = rd16(c, data.wrapping_add(2)) >= 0xd;
+    with_script_player(c, this, |p| {
+        p.id = player_id as i32;
+        p.manager = owner;
+        p.data = data;
+        p.system_header = data;
+        p.jump_frame = -1;
+        p.num_steps = 0;
+        p.loop_script = 0;
+        if has_data_header {
+            p.data_header = data.wrapping_add(0xc);
+        }
+    });
+    let header_size = rd16(c, data.wrapping_add(2));
+    let count = rd8(c, data.wrapping_add(1));
     let mut entity = data.wrapping_add(header_size);
     if count != 0 {
-        let size = count.wrapping_mul(CHANNEL_STRIDE);
+        let size = count.wrapping_mul(ENTITY_SIZE);
         let array = gcall(
             c,
             IN_SEQ_HEAP_NEW_ARRAY,
-            [size.wrapping_add(0x10), owner.wrapping_add(8)],
+            [
+                size.wrapping_add(ARRAY_COOKIE),
+                owner.wrapping_add(IN_SEQ_HEAP),
+            ],
         )?;
-        let channels = array.wrapping_add(0x10);
+        let entities = array.wrapping_add(ARRAY_COOKIE);
         wr32(c, array, count);
-        let mut channel = channels;
+        let mut at = entities;
         for _ in 0..count {
-            gcall(c, IN_SEQ_CHANNEL_CTOR, [channel])?;
-            channel = channel.wrapping_add(CHANNEL_STRIDE);
+            if array != 0 {
+                adopt_script_player_entity(c, at);
+            }
+            gcall(c, IN_SEQ_CHANNEL_CTOR, [at])?;
+            at = at.wrapping_add(ENTITY_SIZE);
         }
-        wr32(c, this.wrapping_add(IS_CHANNELS), channels);
-        let header = rd32(c, this.wrapping_add(IS_HEADER));
+        let header = with_script_player(c, this, |p| {
+            p.entity_players = entities;
+            p.system_header
+        });
         if rd8(c, header.wrapping_add(1)) != 0 {
             let (mut i, mut off) = (0u32, 0u32);
             loop {
-                let base = rd32(c, this.wrapping_add(IS_CHANNELS));
+                let base = read_script_player(c, this, |p| p.entity_players);
                 let used = gcall(
                     c,
                     IN_SEQ_CHANNEL_SETUP,
@@ -758,144 +760,158 @@ pub fn in_seq_instance_setup(
                 )?;
                 entity = entity.wrapping_add(used);
                 i += 1;
-                off = off.wrapping_add(CHANNEL_STRIDE);
-                let header = rd32(c, this.wrapping_add(IS_HEADER));
+                off = off.wrapping_add(ENTITY_SIZE);
+                let header = read_script_player(c, this, |p| p.system_header);
                 if (i as i32) >= rd8(c, header.wrapping_add(1)) as i32 {
                     break;
                 }
             }
         }
     }
-    let header = rd32(c, this.wrapping_add(IS_HEADER));
+    let header = read_script_player(c, this, |p| p.system_header);
     Ok(rd32(c, header.wrapping_add(8)))
 }
 
-/// `void InSeq_InstanceRelease(this)` (0x2746f8): when the instance is live (`+4`), stops it,
-/// releases every channel (`+0x18`, 0x3c bytes each, the count in the byte `(+0x10)+1`),
-/// destroys the channel array backwards and deletes it, then resets the instance to idle
-/// (`-1` ids, `1.0f` rate, everything else 0).
+/// `void InSeq_InstanceRelease(player)` (0x2746f8, `cScriptPlayerMain::DeInit`): when the
+/// player has data, stops it, releases every entity, destroys the entity array backwards (the
+/// count from its cookie) and deletes it, then resets the player to idle (`-1` ids, `1.0f`
+/// speed, everything else 0).
 pub fn in_seq_instance_release(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(IS_DATA)) == 0 {
+    if read_script_player(c, this, |p| p.data) == 0 {
         return Ok(());
     }
     gcall(c, IN_SEQ_INSTANCE_STOP, [this])?;
-    let header = rd32(c, this.wrapping_add(IS_HEADER));
+    let header = read_script_player(c, this, |p| p.system_header);
     if rd8(c, header.wrapping_add(1)) != 0 {
         let (mut i, mut off) = (0u32, 0u32);
         loop {
-            let base = rd32(c, this.wrapping_add(IS_CHANNELS));
+            let base = read_script_player(c, this, |p| p.entity_players);
             gcall(c, IN_SEQ_CHANNEL_RELEASE, [base.wrapping_add(off)])?;
             i += 1;
-            off = off.wrapping_add(CHANNEL_STRIDE);
-            let header = rd32(c, this.wrapping_add(IS_HEADER));
+            off = off.wrapping_add(ENTITY_SIZE);
+            let header = read_script_player(c, this, |p| p.system_header);
             if (i as i32) >= rd8(c, header.wrapping_add(1)) as i32 {
                 break;
             }
         }
     }
-    let array = rd32(c, this.wrapping_add(IS_CHANNELS));
+    let array = read_script_player(c, this, |p| p.entity_players);
     if array != 0 {
-        let count = rd32(c, array.wrapping_sub(0x10));
-        let end = array.wrapping_add(count.wrapping_mul(CHANNEL_STRIDE));
+        let count = rd32(c, array.wrapping_sub(ARRAY_COOKIE));
+        let end = array.wrapping_add(count.wrapping_mul(ENTITY_SIZE));
         if array != end {
-            let mut channel = end.wrapping_sub(CHANNEL_STRIDE);
+            let mut entity = end.wrapping_sub(ENTITY_SIZE);
             loop {
-                gcall(c, IN_SEQ_CHANNEL_DTOR, [channel, 0])?;
-                let first = rd32(c, this.wrapping_add(IS_CHANNELS));
-                let more = first != channel;
-                channel = channel.wrapping_sub(CHANNEL_STRIDE);
+                gcall(c, IN_SEQ_CHANNEL_DTOR, [entity, 0])?;
+                let first = read_script_player(c, this, |p| p.entity_players);
+                let more = first != entity;
+                entity = entity.wrapping_sub(ENTITY_SIZE);
                 if !more {
                     break;
                 }
             }
         }
-        let array = rd32(c, this.wrapping_add(IS_CHANNELS));
-        gcall(c, IN_SEQ_HEAP_DELETE_ARRAY, [array.wrapping_sub(0x10)])?;
+        let array = read_script_player(c, this, |p| p.entity_players);
+        gcall(
+            c,
+            IN_SEQ_HEAP_DELETE_ARRAY,
+            [array.wrapping_sub(ARRAY_COOKIE)],
+        )?;
     }
-    wr32(c, this.wrapping_add(IS_LENGTH), u32::MAX);
-    wr32(c, this.wrapping_add(IS_RATE), 0x3f80_0000);
-    wr32(c, this.wrapping_add(IS_FRAME), 0);
-    wr32(c, this.wrapping_add(IS_ID), u32::MAX);
-    for off in [
-        IS_DATA,
-        IS_OWNER,
-        0xc,
-        IS_HEADER,
-        IS_EXT,
-        IS_CHANNELS,
-        IS_LOOP,
-        IS_STATE,
-        IS_PAUSE,
-        IS_STEP,
-    ] {
-        wr32(c, this.wrapping_add(off), 0);
-    }
-    wr32(c, this.wrapping_add(IS_JUMP), u32::MAX);
+    with_script_player(c, this, |p| {
+        p.jump_frame = -1;
+        p.play_speed = 1.0;
+        p.num_steps = 0;
+        p.id = -1;
+        p.data = 0;
+        p.manager = 0;
+        p.user_data = 0;
+        p.system_header = 0;
+        p.data_header = 0;
+        p.entity_players = 0;
+        p.loop_script = 0;
+        p.play_state = 0;
+        p.curr_frame = 0.0;
+        p.num_paused = 0;
+        p.script_length = -1;
+    });
     Ok(())
 }
 
-/// `InSeq* InSeq_ctor(this, heap_data, heap_size, count, tag)` (0x272788): sets up an instance
-/// pool. Initialises the heap (`this + 8`) over `heap_data`/`heap_size`, stores `tag` (`+0`)
-/// and `count` (`+4`), clears `+0x14`/`+0x18`, allocates `count * 0x58 + 0x10` bytes (the
-/// count in front, the items from `+0x10`), constructs every item (`InSeq_Instance_ctor(item
-/// + 8)`), stores the items at `+0x14` and links them into a free list (`item[i].index = i`,
-/// next `+0x50` and previous `+0x54` the neighbouring items, the first previous and the last
-/// next 0), clears the used list (`+0x1c`) and points the free list (`+0x18`) at the first
-/// item. Returns `this`.
+/// `InSeq* InSeq_ctor(this, heap_data, heap_size, max_scripts, comm)` (0x272788,
+/// `cInSeq::cInSeq`): initialises the heap (`this + 8`) over `heap_data`/`heap_size`, stores the
+/// comm interface and `max_scripts`, allocates the node pool (`max_scripts * 0x58 + 0x10`, the
+/// count in the cookie), adopts the `InSeq` and every node, constructs each node's player
+/// (`InSeq_Instance_ctor(node + 8)`) and links the nodes into the unused list (`index = i`,
+/// `pNext`/`pPrev` the neighbours, the first `pPrev` and the last `pNext` 0); the used list is
+/// empty. Returns `this`.
 pub fn in_seq_ctor(
     c: &mut Cpu,
     this: u32,
     heap_data: u32,
     heap_size: u32,
-    count: u32,
-    tag: u32,
+    max_scripts: u32,
+    comm: u32,
 ) -> R<u32> {
-    let heap = this.wrapping_add(POOL_HEAP);
+    let heap = this.wrapping_add(IN_SEQ_HEAP);
     gcall(c, IN_SEQ_HEAP_INIT, [heap, heap_data, heap_size])?;
-    wr32(c, this.wrapping_add(POOL_TAG), tag);
-    wr32(c, this.wrapping_add(POOL_COUNT), count);
-    wr32(c, this.wrapping_add(POOL_ITEMS), 0);
-    wr32(c, this.wrapping_add(POOL_FREE), 0);
+    with_in_seq(c, this, |s| {
+        s.comm_interface = comm;
+        s.max_scripts = max_scripts;
+        s.script_heap = 0;
+        s.script_unused = 0;
+    });
     let array = gcall(
         c,
         IN_SEQ_HEAP_NEW_ARRAY,
-        [count.wrapping_mul(ITEM_SIZE).wrapping_add(0x10), heap],
+        [
+            max_scripts
+                .wrapping_mul(NODE_SIZE)
+                .wrapping_add(ARRAY_COOKIE),
+            heap,
+        ],
     )?;
-    let items = array.wrapping_add(0x10);
-    wr32(c, array, count);
-    let mut item = items;
-    for _ in 0..count {
-        gcall(c, IN_SEQ_INSTANCE_CTOR, [item.wrapping_add(8)])?;
-        item = item.wrapping_add(ITEM_SIZE);
+    let nodes = array.wrapping_add(ARRAY_COOKIE);
+    wr32(c, array, max_scripts);
+    adopt_in_seq(c, this);
+    let mut node = nodes;
+    for _ in 0..max_scripts {
+        if array != 0 {
+            adopt_script_main_node(c, node);
+        }
+        gcall(c, IN_SEQ_INSTANCE_CTOR, [node.wrapping_add(NODE_PLAYER)])?;
+        node = node.wrapping_add(NODE_SIZE);
     }
-    // Link the items: index, next and previous.
-    wr32(c, this.wrapping_add(POOL_ITEMS), items);
-    let count = rd32(c, this.wrapping_add(POOL_COUNT));
+    let count = with_in_seq(c, this, |s| {
+        s.script_heap = nodes;
+        s.max_scripts
+    });
+    // Link the nodes: index, next and previous.
     if count != 0 {
         // The old loop compares the running index with the count as sign-extended 64-bit words.
         let mut i = 0u32;
         loop {
-            let base = rd32(c, this.wrapping_add(POOL_ITEMS));
-            let at = base.wrapping_add(i.wrapping_mul(ITEM_SIZE));
-            wr32(c, at.wrapping_add(ITEM_INDEX), i);
-            wr32(c, at.wrapping_add(ITEM_NEXT), at.wrapping_add(ITEM_SIZE));
-            wr32(c, at.wrapping_add(ITEM_PREV), at.wrapping_sub(ITEM_SIZE));
+            let at = nodes.wrapping_add(i.wrapping_mul(NODE_SIZE));
+            with_script_main_node(c, at, |n| {
+                n.index = i as i32;
+                n.next = at.wrapping_add(NODE_SIZE);
+                n.prev = at.wrapping_sub(NODE_SIZE);
+            });
             i = i.wrapping_add(1);
-            let count = rd32(c, this.wrapping_add(POOL_COUNT));
             if (i as i32 as i64 as u64) >= (count as i32 as i64 as u64) {
                 break;
             }
         }
     }
-    let first = rd32(c, this.wrapping_add(POOL_ITEMS));
-    wr32(c, first.wrapping_add(ITEM_PREV), 0);
-    let count = rd32(c, this.wrapping_add(POOL_COUNT));
-    let first = rd32(c, this.wrapping_add(POOL_ITEMS));
-    let end = first.wrapping_add(count.wrapping_mul(ITEM_SIZE));
-    wr32(c, end.wrapping_sub(8), 0);
-    wr32(c, this.wrapping_add(POOL_USED), 0);
-    let first = rd32(c, this.wrapping_add(POOL_ITEMS));
-    wr32(c, this.wrapping_add(POOL_FREE), first);
+    with_script_main_node(c, nodes, |n| n.prev = 0);
+    let last = nodes
+        .wrapping_add(count.wrapping_mul(NODE_SIZE))
+        .wrapping_sub(NODE_SIZE);
+    with_script_main_node(c, last, |n| n.next = 0);
+    with_in_seq(c, this, |s| {
+        s.script_used = 0;
+        s.script_unused = s.script_heap;
+    });
     Ok(this)
 }
 
@@ -1056,8 +1072,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, store32};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, maybe_stale, store32};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::inseq_state::{InSeq, ScriptChannelObject};
     use ssx3_game_base::replay::{
         FRAME_LIST_AT, FRAMES, FREE_FRAME_LIST_AT, HIGHLIGHTS, ReplayFrame, ReplayFrameList,
         ReplayHighlight, frame_addr, highlight_addr,
@@ -1067,6 +1084,19 @@ mod tests {
 
     const SEEDS: u32 = 200;
     const MAGIC: u32 = 0x6d00_c3a7;
+    /// The player words the fixtures set (`ScriptPlayerMain`: data, system header, entity
+    /// players, play state, entity update in progress).
+    const IS_DATA: u32 = 0x4;
+    const IS_HEADER: u32 = 0x10;
+    const IS_CHANNELS: u32 = 0x18;
+    const IS_STATE: u32 = 0x20;
+    const IS_UPDATING: u32 = 0x3c;
+    /// The entity words the fixtures set (`ScriptPlayerEntity`: owner, system header, entity
+    /// comm, keys left).
+    const CH_OWNER: u32 = 0x8;
+    const CH_HEADER: u32 = 0x1c;
+    const CH_PLAYER: u32 = 0x2c;
+    const CH_DONE: u32 = 0x30;
     /// Gate, call counter, the answer seed, the listener the `GetListener` fake answers, the
     /// bump pointer of the heap fakes, the end of the ramp key list, the save-out step effect
     /// sizes, and where the wrappers store `v0` (this file's own words).
@@ -1205,11 +1235,11 @@ mod tests {
             IN_SEQ_CHANNEL_SETUP => v0 = h as u32 & 0x1c,
             HUFFMAN_ENCODE => v0 = h as u32 & 0xff0,
             IN_SEQ_RAMP_TRACK_NEXT_KEY => {
-                let cursor = c.bus.read32(this + RT_CURSOR);
-                let next = cursor + 8;
                 let end = c.bus.read32(END6);
-                c.bus
-                    .write32(this + RT_CURSOR, if next == end { 0 } else { next });
+                with_channel_object(c, this, |t| {
+                    let next = t.next_key + 8;
+                    t.next_key = if next == end { 0 } else { next };
+                });
             }
             REPLAY_FLUSH_SAVE_OUTPUT => {
                 let w = c.bus.read32(FLUSH_W);
@@ -1246,7 +1276,7 @@ mod tests {
         if target == T_START {
             let (a2, a3) = (c.g[A2][0] as u32, c.g[A3][0] as u32);
             if h & 0x10 != 0 {
-                c.bus.write32(a2 + CH_DONE, 1);
+                store32(c, a2 + CH_DONE, 1);
             }
             c.bus.write32(a3, (h >> 20) as u32 & 0x6);
         }
@@ -1458,6 +1488,7 @@ mod tests {
             fill(c, r, THIS, 0x10);
             put32(c, THIS + 0x10, HDR);
             fill(c, r, HDR, 8);
+            maybe_stale::<ScriptPlayerEntity>(c, r, THIS);
             args(c, &[THIS]);
         });
     }
@@ -1469,6 +1500,7 @@ mod tests {
         run(o, t, 0x0027_4c10, 40, &|c, r, _| {
             fill(c, r, THIS, 0x10);
             let data = r.next_u32();
+            maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
             args(c, &[THIS, data]);
         });
     }
@@ -1690,6 +1722,9 @@ mod tests {
             put32(c, HEAPA + 8, r.next_u32());
             let flags = r.next_u32();
             put32(c, FLAGS, flags);
+            maybe_stale::<ScriptChannelObject>(c, r, THIS);
+            maybe_stale::<ScriptPlayerEntity>(c, r, SEQ);
+            maybe_stale::<ScriptMainNode>(c, r, HEAPA - NODE_PLAYER);
             args(c, &[THIS, KEYS, SEQ, FLAGS]);
         });
     }
@@ -1721,6 +1756,8 @@ mod tests {
                 c.bus.write16(at + 2, size as u16);
                 at += 4 + size;
             }
+            maybe_stale::<ScriptPlayerEntity>(c, r, THIS);
+            maybe_stale::<ScriptMainNode>(c, r, OWNER - NODE_PLAYER);
             args(c, &[THIS]);
         });
     }
@@ -1744,6 +1781,7 @@ mod tests {
                 let count = pick(r, &[0, 1, 2, 3]);
                 set_bytes(c, HDR, 0, count);
                 put32(c, THIS + IS_CHANNELS, ARR);
+                maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
                 args(c, &[THIS]);
             },
         );
@@ -1764,6 +1802,7 @@ mod tests {
             put32(c, HDR + 8, word);
             put32(c, OWNER + 8, HEAPA);
             let id = r.next_u32();
+            maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
             args(c, &[THIS, HDR, OWNER, id]);
         });
     }
@@ -1788,6 +1827,7 @@ mod tests {
                 put32(c, THIS + IS_CHANNELS, array);
                 let items = pick(r, &[0, 1, 2, 3]);
                 put32(c, ARR - 0x10, items);
+                maybe_stale::<ScriptMainNode>(c, r, THIS - NODE_PLAYER);
                 args(c, &[THIS]);
             },
         );
@@ -1802,6 +1842,7 @@ mod tests {
             fill(c, r, THIS, 0x20);
             let count = pick(r, &[0, 1, 2, 5]);
             let a = [THIS, r.next_u32(), r.next_u32(), count, r.next_u32()];
+            maybe_stale::<InSeq>(c, r, THIS);
             args(c, &a);
         });
     }

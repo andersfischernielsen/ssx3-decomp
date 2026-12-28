@@ -3,9 +3,10 @@
 //! (`InSeq`) channel-list walkers and accessors, and the sequence-instance destructor and speed
 //! setter.
 //!
-//! State stays in guest RAM where register-level code still reads it, through named offsets: an
-//! `InSeq` object has the head of its channel list at `+0x1c`; a list node has the sequence
-//! pointer at `+0x4` and the next node at `+0x50`.
+//! The list walkers read the typed `cInSeq` (its used list, `mpScriptUsed`) and its pool nodes
+//! (`tScriptMainNode`: `index`, `pNext`), and the speed setter writes the typed player
+//! (`cScriptPlayerMain::mPlaySpeed`), through `ssx3_game_base::inseq_state`. The block getters
+//! read the loaded script data (out of scope: raw).
 //!
 //! Every callee (and every function of this file or of its neighbours that another function
 //! here calls) is a `gcall` by address, so the call logs match the old bodies'.
@@ -23,6 +24,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::inseq_state::{read_in_seq, read_script_main_node, with_script_player};
 
 type R<T> = Result<T, Unwound>;
 
@@ -75,10 +77,6 @@ const PAIR_TABLE_HEAD: u32 = 0x2070;
 const PAIR_TABLE: u32 = 0x2078;
 const PAIR_ENTRIES: u32 = 14;
 const PAIR_STRIDE: u32 = 8;
-// An `InSeq` object and its channel list.
-const SEQ_CHANNELS: u32 = 0x1c;
-const NODE_SEQUENCE: u32 = 0x4;
-const NODE_NEXT: u32 = 0x50;
 // A sequence block table: the block table entry is `seq + 4 * index`, its word at `+8` is the
 // offset of the block header from `seq`; the header's 16-bit kind is at `+0` and the payload
 // at `+8`.
@@ -87,8 +85,6 @@ const BLOCK_PAYLOAD: u32 = 0x8;
 /// A header whose kind is below this has no payload.
 const BLOCK_MIN_PAYLOAD_KIND: u32 = 9;
 const BLOCK_FIELD4: u32 = 0x4;
-// A sequence instance.
-const INSTANCE_SPEED: u32 = 0x24;
 
 /// Static vector words copied from the constant pool: (destination, offset from `gp`).
 const POOL_COPIES: [(u32, i32); 72] = [
@@ -369,39 +365,48 @@ pub fn insseq_heap_delete_thunk(c: &mut Cpu, a: [u32; 4]) -> R<u32> {
     gcall(c, INSEQ_HEAP_DELETE, a)
 }
 
-/// `void InSeq_FreeAll(self)` (0x272a50): `InSeq_FreeSequence(self, sequence)` for every node of
-/// the channel list. The next pointer is read before the call.
+/// The head of the used list (`cInSeq::mpScriptUsed`).
+fn used_head(c: &mut Cpu, this: u32) -> u32 {
+    read_in_seq(c, this, |s| s.script_used)
+}
+
+/// A pool node's player id and next node.
+fn node_links(c: &mut Cpu, node: u32) -> (u32, u32) {
+    read_script_main_node(c, node, |n| (n.index as u32, n.next))
+}
+
+/// `void InSeq_FreeAll(self)` (0x272a50, `cInSeq::RecycleAll`): `InSeq_FreeSequence(self, id)`
+/// for every node of the used list. The next pointer is read before the call.
 pub fn insseq_free_all(c: &mut Cpu, this: u32) -> R<()> {
-    let mut node = rd32(c, this.wrapping_add(SEQ_CHANNELS));
+    let mut node = used_head(c, this);
     while node != 0 {
-        let sequence = rd32(c, node.wrapping_add(NODE_SEQUENCE));
-        let next = rd32(c, node.wrapping_add(NODE_NEXT));
+        let (sequence, next) = node_links(c, node);
         gcall(c, INSEQ_FREE_SEQUENCE, [this, sequence])?;
         node = next;
     }
     Ok(())
 }
 
-/// `void InSeq_PlayAll(self, arg)` (0x272b00): `InSeq_Play(self, sequence, arg)` for every node
-/// of the channel list (the next pointer is read after the call).
+/// `void InSeq_PlayAll(self, arg)` (0x272b00): `InSeq_Play(self, id, arg)` for every node of
+/// the used list (the next pointer is read after the call).
 pub fn insseq_play_all(c: &mut Cpu, this: u32, play_arg: u32) -> R<()> {
-    let mut node = rd32(c, this.wrapping_add(SEQ_CHANNELS));
+    let mut node = used_head(c, this);
     while node != 0 {
-        let sequence = rd32(c, node.wrapping_add(NODE_SEQUENCE));
+        let (sequence, _) = node_links(c, node);
         gcall(c, INSEQ_PLAY, [this, sequence, play_arg])?;
-        node = rd32(c, node.wrapping_add(NODE_NEXT));
+        node = node_links(c, node).1;
     }
     Ok(())
 }
 
-/// The loop of `InSeq_StopAll`, `InSeq_PauseAll` and `InSeq_ResumeAll`: `callee(self,
-/// sequence)` for every node (the next pointer is read after the call).
+/// The loop of `InSeq_StopAll`, `InSeq_PauseAll` and `InSeq_ResumeAll`: `callee(self, id)` for
+/// every node of the used list (the next pointer is read after the call).
 fn insseq_each_channel(c: &mut Cpu, this: u32, callee: u32) -> R<()> {
-    let mut node = rd32(c, this.wrapping_add(SEQ_CHANNELS));
+    let mut node = used_head(c, this);
     while node != 0 {
-        let sequence = rd32(c, node.wrapping_add(NODE_SEQUENCE));
+        let (sequence, _) = node_links(c, node);
         gcall(c, callee, [this, sequence])?;
-        node = rd32(c, node.wrapping_add(NODE_NEXT));
+        node = node_links(c, node).1;
     }
     Ok(())
 }
@@ -492,10 +497,10 @@ pub fn in_seq_instance_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     Ok(())
 }
 
-/// `InSeq_InstanceSetSpeed(this, speed)` (0x274808): stores the speed (the float in `f12`) at
-/// `+0x24`, bit for bit.
+/// `InSeq_InstanceSetSpeed(this, speed)` (0x274808, `cScriptPlayerMain::SetPlaySpeed`): the
+/// speed (the float in `f12`) into the player's `mPlaySpeed`, bit for bit.
 pub fn in_seq_instance_set_speed(c: &mut Cpu, this: u32, speed: f32) {
-    wr32(c, this.wrapping_add(INSTANCE_SPEED), speed.to_bits());
+    with_script_player(c, this, |p| p.play_speed = speed);
 }
 
 // --- Register adapters. -------------------------------------------------------------------------
@@ -670,8 +675,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng};
+    use crate::difftest::{DATA, Rng, adopt_stale};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::inseq_state::{InSeq, NODE_PLAYER, ScriptMainNode};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -684,6 +690,10 @@ mod tests {
 
     const THIS: u32 = DATA + 0x1000;
     const NODES: u32 = DATA + 0x2000;
+    // The `cInSeq` used list and the pool node layout.
+    const SEQ_CHANNELS: u32 = 0x1c;
+    const NODE_SEQUENCE: u32 = 0x4;
+    const NODE_NEXT: u32 = 0x50;
 
     macro_rules! store_v0 {
         ($name:ident, $f:expr) => {
@@ -793,9 +803,10 @@ mod tests {
         (fk_delete, PV_DELETE, OPERATOR_DELETE, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated),
     }
 
-    /// A channel list of `len` nodes (0 to 4) at `THIS + 0x1c`, each with a random sequence
-    /// pointer at `+4` and the next at `+0x50`.
-    fn channels(c: &mut Cpu, r: &mut Rng, len: u32) {
+    /// A used list of `len` nodes (0 to 4) at `THIS + 0x1c`, each with a random id at `+4` and
+    /// the next at `+0x50`; on odd `seed / 5` the `InSeq` and its nodes are typed (stale blocks).
+    fn channels(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let len = seed % 5;
         fill(c, r, THIS, 0x20);
         let mut next = 0;
         for i in (0..len).rev() {
@@ -806,6 +817,12 @@ mod tests {
             next = node;
         }
         put32(c, THIS + SEQ_CHANNELS, next);
+        if (seed / 5) % 2 == 1 {
+            adopt_stale::<InSeq>(c, THIS);
+            for i in 0..len {
+                adopt_stale::<ScriptMainNode>(c, NODES + 0x100 * i);
+            }
+        }
     }
 
     // --- Tests. ----------------------------------------------------------------------------------
@@ -880,7 +897,7 @@ mod tests {
             SEEDS,
             &|c, r, seed| {
                 arm(c);
-                channels(c, r, seed % 5);
+                channels(c, r, seed);
                 args(c, &[THIS]);
             },
         );
@@ -895,7 +912,7 @@ mod tests {
             SEEDS,
             &|c, r, seed| {
                 arm(c);
-                channels(c, r, seed % 5);
+                channels(c, r, seed);
                 let p = r.next_u32();
                 args(c, &[THIS, p]);
             },
@@ -911,7 +928,7 @@ mod tests {
             SEEDS,
             &|c, r, seed| {
                 arm(c);
-                channels(c, r, seed % 5);
+                channels(c, r, seed);
                 args(c, &[THIS]);
             },
         );
@@ -926,7 +943,7 @@ mod tests {
             SEEDS,
             &|c, r, seed| {
                 arm(c);
-                channels(c, r, seed % 5);
+                channels(c, r, seed);
                 args(c, &[THIS]);
             },
         );
@@ -941,7 +958,7 @@ mod tests {
             SEEDS,
             &|c, r, seed| {
                 arm(c);
-                channels(c, r, seed % 5);
+                channels(c, r, seed);
                 args(c, &[THIS]);
             },
         );
@@ -1062,7 +1079,7 @@ mod tests {
         );
     }
 
-    /// Random speed bit patterns, NaNs included.
+    /// Random speed bit patterns, NaNs included; the player's node typed (stale) on odd seeds.
     #[test]
     fn in_seq_instance_set_speed_boundary() {
         run(
@@ -1070,11 +1087,14 @@ mod tests {
             a_instance_set_speed,
             0x0027_4808,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 fill(c, r, THIS, 0x20);
                 let word = r.next_u32();
                 c.f[12] = pick(r, &[0, 0x3f80_0000, 0x7fc0_0001, 0xff80_0000, word]);
                 args(c, &[THIS]);
+                if seed % 2 == 1 {
+                    adopt_stale::<ScriptMainNode>(c, THIS - NODE_PLAYER);
+                }
             },
         );
     }
