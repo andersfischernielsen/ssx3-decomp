@@ -17,6 +17,7 @@ pub mod anim_model;
 pub mod audio;
 pub mod bolt_file;
 pub mod call;
+pub mod camera_target;
 #[cfg(feature = "difftest")]
 pub mod difftest;
 
@@ -45,6 +46,7 @@ pub mod gamemode;
 pub mod guest;
 pub mod hud;
 pub mod input;
+pub mod inseq_state;
 pub mod lens;
 pub mod lighting;
 pub mod mmi;
@@ -57,6 +59,7 @@ pub mod ps2f;
 pub mod qsort;
 pub mod race;
 pub mod replay;
+pub mod script_engine;
 pub mod section_cache;
 pub mod splash;
 pub mod tick;
@@ -69,3 +72,4 @@ pub mod wake;
 pub mod world;
 pub mod world_painter;
 pub mod world_tables;
+pub mod wscript_state;

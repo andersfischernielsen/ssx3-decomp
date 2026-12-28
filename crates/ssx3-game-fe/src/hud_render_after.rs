@@ -21,8 +21,7 @@
 //! Replace that one function when the core is reachable.
 
 use crate::festatesskip_2::{
-    FONT_DRAW_TEXT, HUD_DRAW_SPRITE, ONE, TWO, at, call, gp_float, gp_word, rd, rdf, sub,
-    with_stack,
+    FONT_DRAW_TEXT, HUD_DRAW_SPRITE, ONE, TWO, at, call, gp_float, gp_word, rdf, sub, with_stack,
 };
 use crate::hud_elements;
 use crate::hud_render::{
@@ -35,6 +34,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::font::read_font;
 use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::wscript_state::{GP_WSCRIPT_MAN, read_wscript_man};
 use ssx3_game_render::font_2::font_find_line_break_value;
 use ssx3_game_render::text_draw::measure_bytes_value;
 use ssx3_game_seg::seg_14b10::trick_build_name_value;
@@ -59,6 +59,10 @@ const MISSION_STATUS: u32 = 0x0021_fd38;
 const GET_HUD_TARGET_HEIGHT: u32 = 0x0030_9ba8;
 const HUD_ALIGN_X: u32 = 0x0021_e750;
 const HUD_ALIGN_Y: u32 = 0x0021_e7a8;
+
+/// `cWScriptMan::MissionTrick` (`tTrickNameDef`, 8 bytes), read in place by
+/// `trick_build_name_value`.
+const MISSION_TRICK: u32 = 0x38;
 
 /// `cOVStateHUD1P` fields.
 mod hud {
@@ -629,20 +633,24 @@ fn mission_texts(c: &mut Cpu, r: &HudRender) -> Res<()> {
     if flags & 0x0040_0000 != 0 {
         call(c, MISSION_STATUS, &[r.this, r.layout])?;
     }
-    let script = gp_word(c, 0xce8);
+    let script = gp_word(c, GP_WSCRIPT_MAN as i32);
+    let man = script as u32;
     let mut idx = 0x30u64;
     if flags & 0x400 != 0 {
-        let goal = rd(c, script, 0xc);
-        if (goal as i64) >= 0 {
-            let text = sprintf_text(c, 0x0046_ebe0, &[Arg::Int(goal)]);
+        let goal = read_wscript_man(c, man, |m| m.mission_points_goal);
+        if goal >= 0 {
+            let text = sprintf_text(c, 0x0046_ebe0, &[Arg::Int(goal as i64 as u64)]);
             hud_line(c, r, idx, &text)?;
             idx = 0x31;
         }
     }
     if flags & 0x800 != 0 {
-        let count = rd(c, script, 0x14);
-        let total = rd(c, script, 0x18);
-        let text = sprintf_text(c, 0x0046_ebf0, &[Arg::Int(count), Arg::Int(total)]);
+        let (count, total) = read_wscript_man(c, man, |m| (m.mission_count, m.mission_count_max));
+        let text = sprintf_text(
+            c,
+            0x0046_ebf0,
+            &[Arg::Int(count as i64 as u64), Arg::Int(total as i64 as u64)],
+        );
         hud_line(c, r, idx, &text)?;
         idx += 1;
     }
@@ -666,11 +674,15 @@ fn mission_texts(c: &mut Cpu, r: &HudRender) -> Res<()> {
     Ok(())
 }
 
-/// The trick name (`F & 0x2000`): the name of the trick id at `script + 0x38`, broken into lines
-/// of the element's width and drawn centred on the element, one font line apart.
+/// The trick name (`F & 0x2000`): the name of the manager's `MissionTrick` (a `tTrickNameDef`
+/// the owned core reads in place, through a window on the typed manager), broken into lines of
+/// the element's width and drawn centred on the element, one font line apart.
 fn trick_name(c: &mut Cpu, r: &HudRender, script: u64) -> Res<()> {
     let this = r.this;
-    let name = trick_build_name_value(c, at(script, 0x38)).bytes;
+    let trick = at(script, MISSION_TRICK);
+    let name = c
+        .peek_span(trick, 8, |c| trick_build_name_value(c, trick))
+        .bytes;
     let element = elem(r, ELEM_TRICK_NAME);
     let size = hud_elements::elem_size_value(c, element as u32, 0);
     let pos = hud_elements::elem_position_value(c, element as u32);

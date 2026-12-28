@@ -1,8 +1,10 @@
 //! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-20`): `Rider_ApplyScriptTrack`
 //! (`cRider::DoInSeqAnimUpdate`, 0x00124788).
 //!
-//! The rider goes through the typed `race::Rider`; the script frame, the animation model and the
-//! rider animation stay in guest RAM at their layout, through the named offsets below. Every local of the old body is a Rust value:
+//! The rider goes through the typed `race::Rider`, the frame's main animation record through the
+//! typed InSeq `ObjectEntry` (one read); the script frame (the caller's local), the animation
+//! model and the rider animation stay in guest RAM at their layout, through the named offsets
+//! below. Every local of the old body is a Rust value:
 //! the root-motion poses, the track delta, the scaled and rotated vectors. Only the buffers a
 //! register-level callee fills (the animation lookup's two answers, the sampled pose and its
 //! input, the root transform handed to the orientation offset, the Euler quaternion and the
@@ -31,6 +33,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{local_pose_entry, skel_bone};
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::inseq_state::read_object_entry;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -101,22 +104,17 @@ const R_SCRIPT_MATRIX: u32 = 0x700;
 const M_LOCAL_POS: u32 = 0x24;
 const M_LOCAL_ROT: u32 = 0x28;
 
-/// The script frame: the number of main animations, the first one, the track position (x, y, z)
-/// and the Euler angles (degrees).
+/// The script frame (`tSSXFrameActor`, the caller's local, filled by `GetSSXActorFrame`): the
+/// number of main animations, the first one (`pMainAnimList`: the object channel's active list,
+/// a typed [`ObjectEntry`](ssx3_game_base::inseq_state::ObjectEntry) in the InSeq heap), the
+/// track position (x, y, z) and the Euler angles (degrees).
 const F_NUM_MAIN: u32 = 0;
 const F_MAIN_ANIM: u32 = 4;
 const F_POS: u32 = 0x18;
 const F_ROT: u32 = 0x24;
 
-/// The main animation record: the object id, the script start frame (an int), the object frame
-/// (a float), the play rate (a float), the blend-in frames (an unsigned int) and the custom
-/// block (bytes: `+0` flipped, `+1` align body, `+2` apply start-gate offsets).
-const MA_OBJECT: u32 = 0;
-const MA_START_FRAME: u32 = 4;
-const MA_OBJECT_FRAME: u32 = 0x10;
-const MA_PLAY_RATE: u32 = 0x14;
-const MA_BLEND_IN: u32 = 0x18;
-const MA_CUSTOM: u32 = 0x1c;
+/// The main animation's custom block (`tTagCustomMainAnim`, loaded script data: bytes `+0`
+/// flipped, `+1` align body, `+2` apply start-gate offsets).
 const CU_FLIPPED: u32 = 0;
 const CU_ALIGN_BODY: u32 = 1;
 const CU_SG_OFFSETS: u32 = 2;
@@ -365,17 +363,41 @@ fn root_motion(c: &mut Cpu, fr: u32, rider: u32, s4: u32, t: FpuF32) -> R<()> {
     Ok(())
 }
 
+/// The fields of the frame's first main animation (`tMainAnim`, an
+/// [`ObjectEntry`](ssx3_game_base::inseq_state::ObjectEntry)) the update uses, as words.
+#[derive(Clone, Copy)]
+struct MainAnim {
+    object: u32,
+    start_frame: i32,
+    object_frame: FpuF32,
+    play_rate: u32,
+    blend_in: u32,
+    custom: u32,
+}
+
+/// One read of the main animation record at `info`.
+fn main_anim(c: &mut Cpu, info: u32) -> MainAnim {
+    read_object_entry(c, info, |e| MainAnim {
+        object: e.object_id as u32,
+        start_frame: e.script_start_frame,
+        object_frame: FpuF32(e.curr_object_frame.to_bits()),
+        play_rate: e.play_rate.to_bits(),
+        blend_in: e.blend_in_frames,
+        custom: e.custom,
+    })
+}
+
 /// The frame's new main animation (it starts on this frame): look it up, the root motion, the
 /// start-gate offsets, the heading flip, then play it at its speed from its start time, set the
 /// track time and update.
-fn new_animation(c: &mut Cpu, fr: u32, rider: u32, info: u32, custom: u32, curr: FpuF32) -> R<()> {
+fn new_animation(c: &mut Cpu, fr: u32, rider: u32, info: MainAnim, curr: FpuF32) -> R<()> {
+    let custom = info.custom;
     // The start time in seconds (f22 of the old body).
-    let object_frame = rdf(c, info.wrapping_add(MA_OBJECT_FRAME));
     let step = lit(c, LIT_RATE_STEP);
-    let start_time = object_frame * step;
+    let start_time = info.object_frame * step;
 
     c.f[12] = curr.0;
-    let object = rd32(c, info.wrapping_add(MA_OBJECT));
+    let object = info.object;
     gcall(
         c,
         GET_ANIM_INFO,
@@ -426,14 +448,14 @@ fn new_animation(c: &mut Cpu, fr: u32, rider: u32, info: u32, custom: u32, curr:
     }
 
     // The blend-in frames as an unsigned float.
-    let blend = rd32(c, info.wrapping_add(MA_BLEND_IN));
+    let blend = info.blend_in;
     let blend_f = if (blend as i32) >= 0 {
         FpuF32::from_i32(blend as i32)
     } else {
         let half = FpuF32::from_i32(((blend & 1) | (blend >> 1)) as i32);
         half + half
     };
-    let rate = rd32(c, info.wrapping_add(MA_PLAY_RATE));
+    let rate = info.play_rate;
 
     // Play it at its speed, set the track time, update.
     let anim = read_rider(c, rider, |r| r.rider_anim);
@@ -602,12 +624,12 @@ pub fn rider_apply_script_track(
                 return Ok(());
             }
             let info = rd32(c, frame.wrapping_add(F_MAIN_ANIM));
-            let start = FpuF32::from_i32(rd32(c, info.wrapping_add(MA_START_FRAME)) as i32);
-            let custom = rd32(c, info.wrapping_add(MA_CUSTOM));
+            let info = main_anim(c, info);
+            let start = FpuF32::from_i32(info.start_frame);
             if !start.eq_s(curr) {
                 return Ok(());
             }
-            new_animation(c, fr, rider, info, custom, curr)?;
+            new_animation(c, fr, rider, info, curr)?;
         } else if events & 2 != 0 && rd32(c, frame.wrapping_add(F_NUM_MAIN)) == 0 {
             c.f[12] = MINUS_ONE;
             let anim = read_rider(c, rider, |r| r.rider_anim);
@@ -671,6 +693,13 @@ mod tests {
     const R_TRACK_POS: u32 = 0xae0;
     const R_TRACK_ANG: u32 = 0xaf0;
     const R_BONE_VELOCITY: u32 = 0xafc;
+    // The main animation record's offsets (`ObjectEntry`).
+    const MA_OBJECT: u32 = 0;
+    const MA_START_FRAME: u32 = 4;
+    const MA_OBJECT_FRAME: u32 = 0x10;
+    const MA_PLAY_RATE: u32 = 0x14;
+    const MA_BLEND_IN: u32 = 0x18;
+    const MA_CUSTOM: u32 = 0x1c;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
 
@@ -994,6 +1023,10 @@ mod tests {
                 };
                 c.f[12] = (cur as f32).to_bits();
                 c.f[13] = [0.0f32, 1.0 / 60.0, 0.5, -1.0][(seed / 4 % 4) as usize].to_bits();
+                // The main animation record is a typed heap object on about half the seeds.
+                crate::difftest::maybe_stale::<ssx3_game_base::inseq_state::ObjectEntry>(
+                    c, &mut r, INFO,
+                );
             },
             map,
             &[],

@@ -12,6 +12,9 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::wscript_state::{
+    MissionMenuQueue, WScriptMan, read_menu_queue, read_wscript_man,
+};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{self, WArg};
 
@@ -37,8 +40,6 @@ const GAME_CUT_SCENE: u32 = 0x64;
 #[cfg(test)]
 const GAME_OVERLAY: u32 = 0x200;
 const OVERLAY_DONE: u32 = 8;
-const SCRIPT_QUEUE: u32 = 0x1c4;
-const SCRIPT_CHALLENGE: u32 = 0x2a0;
 const APP: i32 = -0x848;
 const SCRIPTS: i32 = 0xce8;
 const TOP_TIMES: i32 = -0x9f4;
@@ -148,16 +149,42 @@ pub fn bc_start_widget_created(c: &mut Cpu, widget: u64) -> Flow {
     challenge_widget_created(c, widget, &[0x004a_23e0, 0x004a_23e8])
 }
 
-pub fn bc_start_pop_event_arg(c: &mut Cpu, this: u64, globals: u32) -> Flow {
-    let scripts = c.lw(global(globals, SCRIPTS));
-    let event = call(c, POP_EVENT, &[sx(field(scripts, SCRIPT_QUEUE))])?;
-    let value = if event == 0 {
-        let scripts = c.lw(global(globals, SCRIPTS));
-        c.lw(field(scripts, SCRIPT_CHALLENGE))
+/// The size of a `tMissionMenuQueueEntry`.
+const MENU_ENTRY_SIZE: u32 = 0xc;
+
+/// The mission id of the entry `MissionMenuQueue_Pop` answered for the queue at `queue`: an entry
+/// of the typed ring by its index, any other address (the fixtures' answers) through a window.
+fn popped_mission_id(c: &mut Cpu, queue: u32, entry: u32) -> u32 {
+    let offset = entry.wrapping_sub(queue.wrapping_add(MissionMenuQueue::QUEUE));
+    if offset.is_multiple_of(MENU_ENTRY_SIZE)
+        && offset / MENU_ENTRY_SIZE < MissionMenuQueue::ENTRIES as u32
+    {
+        read_menu_queue(c, queue, |q| {
+            q.queue[(offset / MENU_ENTRY_SIZE) as usize].mission_id
+        })
     } else {
-        c.lw(event as u32)
+        c.peek_span(entry, 4, |c| c.lw(entry)) as u32
+    }
+}
+
+/// `MissionMenuQueue_Pop(&TheWScriptMan->MissionMenuQueue)`: the popped entry's address (0 for
+/// none) and the queue's address.
+fn pop_menu_queue(c: &mut Cpu, globals: u32) -> R<(u64, u32)> {
+    let scripts = c.lw(global(globals, SCRIPTS));
+    let queue = field(scripts, WScriptMan::MENU_QUEUE);
+    let event = call(c, POP_EVENT, &[sx(queue)])?;
+    Ok((event, queue))
+}
+
+pub fn bc_start_pop_event_arg(c: &mut Cpu, this: u64, globals: u32) -> Flow {
+    let (event, queue) = pop_menu_queue(c, globals)?;
+    let value = if event == 0 {
+        let scripts = c.lw(global(globals, SCRIPTS)) as u32;
+        read_wscript_man(c, scripts, |m| m.local_mission_id)
+    } else {
+        popped_mission_id(c, queue, event as u32)
     };
-    c.sw(field(this, CHALLENGE), value);
+    c.sw(field(this, CHALLENGE), u64::from(value));
     Ok(())
 }
 
@@ -174,11 +201,10 @@ pub fn bc_fail_init(c: &mut Cpu, this: u64) -> Flow {
 }
 
 pub fn bc_fail_pop_event_arg(c: &mut Cpu, this: u64, globals: u32) -> Flow {
-    let scripts = c.lw(global(globals, SCRIPTS));
-    let event = call(c, POP_EVENT, &[sx(field(scripts, SCRIPT_QUEUE))])?;
+    let (event, queue) = pop_menu_queue(c, globals)?;
     // Unlike the start screen, the original deliberately has no null fallback.
-    let value = c.lw(event as u32);
-    c.sw(field(this, CHALLENGE), value);
+    let value = popped_mission_id(c, queue, event as u32);
+    c.sw(field(this, CHALLENGE), u64::from(value));
     Ok(())
 }
 
@@ -919,6 +945,24 @@ mod tests {
     const TEXT: u32 = BASE + 0xe000;
     const JOURNAL: u32 = BASE + 0x10000;
     const RECORD_SIZE: u32 = 0x60;
+    /// `TheWScriptMan->LocalMissionId` (`+0x2a0`) and its menu queue (`+0x1c4`).
+    const SCRIPT_CHALLENGE: u32 = 0x2a0;
+    const SCRIPT_QUEUE: u32 = WScriptMan::MENU_QUEUE;
+
+    /// Entry `k` of the menu queue of the manager the fixture starts with.
+    fn queue_entry(k: u32) -> u32 {
+        SCRIPT_MANAGER + SCRIPT_QUEUE + MissionMenuQueue::QUEUE + MENU_ENTRY_SIZE * k
+    }
+
+    /// Seeds 8 to 15 (the second pass over the pop answers, all reaching the reads) pop from a
+    /// live typed menu queue and read live typed managers (stale guest bytes).
+    fn adopt_scripts(c: &mut Cpu, seed: u32) {
+        if seed / 8 % 2 == 1 {
+            difftest::adopt_stale::<WScriptMan>(c, SCRIPT_MANAGER);
+            difftest::adopt_stale::<MissionMenuQueue>(c, SCRIPT_MANAGER + SCRIPT_QUEUE);
+            difftest::adopt_stale::<WScriptMan>(c, OTHER_SCRIPTS);
+        }
+    }
     const HUD_TABLE: u32 = 0x0047_4160;
     const HUD_EVENT: u32 = 0x001e_c1f0;
     const TOP_NEXT: u32 = 0x001f_8118;
@@ -1079,12 +1123,15 @@ mod tests {
             POP_EVENT => {
                 let gp = globals(c);
                 c.bus.write32(global(gp, SCRIPTS), OTHER_SCRIPTS);
-                c.bus
-                    .write32(OTHER_SCRIPTS + SCRIPT_CHALLENGE, 0x89ab_0000 | seed);
-                match seed % 4 {
-                    0 => 0,
+                difftest::store32(c, OTHER_SCRIPTS + SCRIPT_CHALLENGE, 0x89ab_0000 | seed);
+                // An entry of the popped ring (in the manager the call was made for), another
+                // word, the state's own field, a nonzero answer with a zero low word.
+                match seed % 8 {
+                    0 | 4 => 0,
                     1 => wide(EVENT, seed),
                     2 => wide(STATE + CHALLENGE, seed),
+                    5 => wide(queue_entry(3), seed),
+                    6 => wide(queue_entry(15), seed),
                     _ => 0x9abc_0123_0000_0000,
                 }
             }
@@ -1492,7 +1539,8 @@ mod tests {
             bc_start_pop_event_arg_a,
             32,
             &|c, seed| {
-                setup(c, seed, 0x001f_7548, 4, 1);
+                setup(c, seed, 0x001f_7548, 8, 1);
+                adopt_scripts(c, seed);
             },
         );
     }
@@ -1534,7 +1582,8 @@ mod tests {
             bc_fail_pop_event_arg_a,
             32,
             &|c, seed| {
-                setup(c, seed, 0x001f_7738, 4, 1);
+                setup(c, seed, 0x001f_7738, 8, 1);
+                adopt_scripts(c, seed);
             },
         );
     }

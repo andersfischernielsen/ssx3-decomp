@@ -2,15 +2,16 @@
 //! `list-n31-seg-seg_1fbe38-9`): the world-script bind helpers for movie/slot/task/rider/event
 //! script functions, in list order.
 //!
-//! The script manager, world cache tag tables, app/game/AI/rider chain, the script result slot,
-//! the `gp`-relative once-init flags and kind tables, and the static default records (including
-//! the absolute records at `0x004fbbf0` and `0x004fbc40`) stay in guest RAM at their real
-//! addresses and layouts, reached through the named offsets below. Calls into code that is still
-//! register-level stay `call_full` calls by address with whole 64-bit argument lanes (same-unit
-//! calls included), so the call logs match the generated bodies'. The bind-block parameter loop
-//! has its default block in a Rust `[u32; 3]` value; `MEM_copy` is still called with a stack
-//! scratch destination for the call log, but the typed body reads the source words directly and
-//! does not read callee-written stack scratch.
+//! The world-script manager is typed (`wscript_state::read_wscript_man`: `being`, `inst`). The
+//! world cache tag tables, app/game/AI/rider chain, the script result slot, the `gp`-relative
+//! once-init flags and kind tables, and the static default records (including the absolute records
+//! at `0x004fbbf0` and `0x004fbc40`) stay in guest RAM at their real addresses and layouts, reached
+//! through the named offsets below. Calls into code that is still register-level stay `call_full`
+//! calls by address with whole 64-bit argument lanes (same-unit calls included), so the call logs
+//! match the generated bodies'. The bind-block parameter loop has its default block in a Rust
+//! `[u32; 3]` value; `MEM_copy` is still called with a stack scratch destination for the call log,
+//! but the typed body reads the source words directly and does not read callee-written stack
+//! scratch.
 //!
 //! Floats: the bind block's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`),
 //! matching the old bits. Not reproduced on purpose: cycle charges, guest stack frames and saved
@@ -28,6 +29,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,10 +72,6 @@ const WSCRIPT_FN_EVENT_MATCHES: u32 = 0x0030_3e60;
 /// `gp`-relative globals used by the world-script helpers.
 const GP_APP: u32 = 0x848;
 const GP_MANAGER: u32 = 0xce8;
-
-/// `cWScriptMan`: `Being` and the current instance record.
-const MANAGER_BEING: u32 = 0x00;
-const MANAGER_INSTANCE: u32 = 0x290;
 
 /// `SSXApp` -> game -> AI -> riders[Being].
 const APP_GAME: u32 = 0x84;
@@ -349,7 +347,7 @@ fn write_nil(c: &mut Cpu, sret: u32) {
 fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
     if id == 0xffff_ffff {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return read_wscript_man(c, manager, |m| m.inst);
     }
     find_instance(c, id)
 }
@@ -515,7 +513,7 @@ pub fn wscript_fn_has_rider_visited(
             let app = rd32(c, gp.wrapping_sub(GP_APP));
             let game = rd32(c, app.wrapping_add(APP_GAME));
             let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-            let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
+            let being = read_wscript_man(c, manager, |m| m.being) as u32;
             let ai = game_ai(c, game);
             let rider = ai_rider(c, ai, being);
             let vt = rd32(c, rider.wrapping_add(RIDER_BEING));
@@ -737,8 +735,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::hold_live;
+    use crate::difftest::{hold_live, maybe_stale};
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
+
+    /// `cWScriptMan`: `Being` and the current instance record.
+    const MANAGER_BEING: u32 = 0x00;
+    const MANAGER_INSTANCE: u32 = 0x290;
 
     const GP_TAG_ROOT: u32 = 0x16c8;
     const SECTIONS_LIST_OFFSET: u32 = 0x08;
@@ -1214,6 +1217,7 @@ mod tests {
                 put32(c, OBJECT_VT.wrapping_add(NODE_ANIM_DIR_FN), target);
                 let desired1 = r.next_u32();
                 seed_bind(c, &mut r, seed, &GET_OBJECT_SLOT31, id, desired1);
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
                 c.g[A0][0] = self_full;
             },
         );
@@ -1317,6 +1321,7 @@ mod tests {
                 );
                 let desired1 = r.next_u32();
                 seed_bind(c, &mut r, seed, &HAS_RIDER_VISITED, id, desired1);
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
                 c.g[A0][0] = self_full;
             },
         );

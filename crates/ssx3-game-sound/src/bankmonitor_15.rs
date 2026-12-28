@@ -5,8 +5,11 @@
 //!
 //! The music system, song instances, song configurations, bank manager/bank monitor/bank
 //! instance records and play-option arrays stay in guest RAM at their addresses and layouts,
-//! accessed through the named offsets below. Calls to every other function stay `gcall`s by
-//! address, including same-unit functions, so the call logs match the old bodies'.
+//! accessed through the named offsets below. The virtual-base chain (`cMusicSys::_vb$10cStreamSys`
+//! at `this + 0`, the stream system's `_vb$12cBankManager` and the bank manager's
+//! `cSndPlayOpts::_vb$9cSoundSys` at `+0x1d8`) is typed `VbPtr`s, read with `vbase`. Calls to
+//! every other function stay `gcall`s by address, including same-unit functions, so the call
+//! logs match the old bodies'.
 //!
 //! `MusicPlayer_dtor`'s not-in-charge path copies the two vtables from `.rodata`
 //! (`0x483928`/`0x483948`) onto its private `0xc0`-byte frame, patches their this-adjust
@@ -37,6 +40,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, BANK_MONITOR, MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::sndstrm::{StreamStatus, get_status_value};
 
 use crate::soundsys_10::set_position;
@@ -297,8 +301,8 @@ pub fn music_player_create_stream(
     size: u32,
 ) -> R<u32> {
     let music = rd32(c, gp(c, GP_MUSIC_SYS));
-    let stream = rd32(c, music);
-    let bm = rd32(c, stream);
+    let stream = vbase(c, music);
+    let bm = vbase(c, stream);
     let mon = bm.wrapping_add(BANK_MONITOR_OFFSET);
 
     // mInst++, copy mDefault (three unaligned qwords) into mCurrent[mInst].
@@ -354,8 +358,8 @@ pub fn music_player_create_stream(
 
     // Overwrite the new level with *entry (reload the music-system chain first).
     let music = rd32(c, gp(c, GP_MUSIC_SYS));
-    let stream = rd32(c, music);
-    let bm = rd32(c, stream);
+    let stream = vbase(c, music);
+    let bm = vbase(c, stream);
     let mon = bm.wrapping_add(BANK_MONITOR_OFFSET);
     let inst = mon_get(c, mon, |a| a.opts_inst as u32);
     let dest =
@@ -368,7 +372,7 @@ pub fn music_player_create_stream(
     Addr(dest.wrapping_add(16)).write_u64_unaligned(c, e2);
 
     let music = rd32(c, gp(c, GP_MUSIC_SYS));
-    let stream = rd32(c, music);
+    let stream = vbase(c, music);
     gcall(
         c,
         STREAM_ARRAY_CREATE_STREAM_EX,
@@ -376,8 +380,8 @@ pub fn music_player_create_stream(
     )?;
 
     let music = rd32(c, gp(c, GP_MUSIC_SYS));
-    let stream = rd32(c, music);
-    let bm = rd32(c, stream);
+    let stream = vbase(c, music);
+    let bm = vbase(c, stream);
     let mon = bm.wrapping_add(BANK_MONITOR_OFFSET);
     let inst = mon_get(c, mon, |a| a.opts_inst as u32).wrapping_sub(1);
     mon_set(c, mon, |a| a.opts_inst = inst as i32);
@@ -387,7 +391,7 @@ pub fn music_player_create_stream(
 /// `cMusicSys_PurgeStream(void)` (0x2b1a70): stop stream 2 of the music stream system.
 pub fn music_player_stop_stream(c: &mut Cpu) -> R<()> {
     let music = rd32(c, gp(c, GP_MUSIC_SYS));
-    let stream = rd32(c, music);
+    let stream = vbase(c, music);
     gcall(c, STREAM_ARRAY_STOP, [stream, 2])?;
     Ok(())
 }
@@ -400,15 +404,15 @@ pub fn music_player_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     with_frame(c, 0xc0, |c, frame| -> R<()> {
         // Part A: the fixed vtable pointers.
         wr32(c, this.wrapping_add(MUSIC_LOOP_OBJ), VTABLE_MUSICSYS);
-        let stream = rd32(c, this);
-        let bm = rd32(c, stream);
-        let sound = rd32(c, bm.wrapping_add(BANK_MONITOR_OFFSET));
+        let stream = vbase(c, this);
+        let bm = vbase(c, stream);
+        let sound = vbase(c, bm.wrapping_add(BANK_MONITOR_OFFSET));
         wr32(c, sound.wrapping_add(SOUND_VPTR), VTABLE_SOUNDSYS);
-        let stream = rd32(c, this);
-        let bm = rd32(c, stream);
+        let stream = vbase(c, this);
+        let bm = vbase(c, stream);
         wr32(c, bm.wrapping_add(BANK_MONITOR_VPTR), VTABLE_MONITOR);
-        let stream = rd32(c, this);
-        let bm = rd32(c, stream);
+        let stream = vbase(c, this);
+        let bm = vbase(c, stream);
         wr32(c, bm.wrapping_add(BANK_ASYNC_VPTR), VTABLE_BANKMANAGER);
 
         if flags == 0 {
@@ -422,9 +426,9 @@ pub fn music_player_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             c.sd(frame.wrapping_add(0x10), q_v1);
             c.sd(frame.wrapping_add(0x8), q_v0);
 
-            let stream = rd32(c, this);
-            let bm = rd32(c, stream);
-            let sound = rd32(c, bm.wrapping_add(BANK_MONITOR_OFFSET));
+            let stream = vbase(c, this);
+            let bm = vbase(c, stream);
+            let sound = vbase(c, bm.wrapping_add(BANK_MONITOR_OFFSET));
             let delta0 = c.lhu(VTABLE_SOUNDSYS.wrapping_add(0x8)) as u32;
             wr32(c, sound.wrapping_add(SOUND_VPTR), frame);
 
@@ -436,9 +440,9 @@ pub fn music_player_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             let a1q = c.ld(VTABLE_BANKMANAGER.wrapping_add(0x28));
             let v1q = c.ld(VTABLE_BANKMANAGER.wrapping_add(0x30));
 
-            let stream = rd32(c, this);
-            let bm = rd32(c, stream);
-            let sound = rd32(c, bm.wrapping_add(BANK_MONITOR_OFFSET));
+            let stream = vbase(c, this);
+            let bm = vbase(c, stream);
+            let sound = vbase(c, bm.wrapping_add(BANK_MONITOR_OFFSET));
             let sound_delta = this.wrapping_sub(sound.wrapping_sub(MUSIC_SOUNDSYS));
             let patched0 = delta0.wrapping_add(sound_delta);
             c.sd(frame.wrapping_add(0x50), v1q);
@@ -451,15 +455,15 @@ pub fn music_player_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             c.sd(frame.wrapping_add(0x48), a1q);
 
             let delta1 = c.lhu(VTABLE_BANKMANAGER.wrapping_add(0x8)) as u32;
-            let stream = rd32(c, this);
-            let bm = rd32(c, stream);
+            let stream = vbase(c, this);
+            let bm = vbase(c, stream);
             wr32(
                 c,
                 bm.wrapping_add(BANK_ASYNC_VPTR),
                 frame.wrapping_add(0x20),
             );
-            let stream = rd32(c, this);
-            let bm = rd32(c, stream);
+            let stream = vbase(c, this);
+            let bm = vbase(c, stream);
             let bank_delta = this.wrapping_sub(bm.wrapping_sub(MUSIC_BANKMANAGER));
             let patched1 = delta1.wrapping_add(bank_delta);
             c.sh(frame.wrapping_add(0x28), patched1 as u64);
@@ -502,14 +506,14 @@ pub fn music_player_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         // Part E: clear the singleton; flags bit 1 destroys the shared virtual bases.
         wr32(c, gp(c, GP_MUSIC_SYS), 0);
         if flags & 2 != 0 {
-            let stream = rd32(c, this);
+            let stream = vbase(c, this);
             gcall(c, STREAM_ARRAY_DTOR, [stream, 0])?;
-            let stream = rd32(c, this);
-            let bm = rd32(c, stream);
+            let stream = vbase(c, this);
+            let bm = vbase(c, stream);
             gcall(c, SND_BANK_MAN_DTOR, [bm, 0])?;
-            let stream = rd32(c, this);
-            let bm = rd32(c, stream);
-            let sound = rd32(c, bm.wrapping_add(BANK_MONITOR_OFFSET));
+            let stream = vbase(c, this);
+            let bm = vbase(c, stream);
+            let sound = vbase(c, bm.wrapping_add(BANK_MONITOR_OFFSET));
             gcall(c, SOUND_MANAGER_REF_DTOR, [sound, 0])?;
         }
         if flags & 1 != 0 {
@@ -690,11 +694,11 @@ pub fn music_player_fade_song_volume(
         a.music_fade_target = target_i;
         a.music_fade_volume = f32::from_bits(fade_volume.0);
     });
-    let stream = rd32(c, this);
+    let stream = vbase(c, this);
     let payload = c.ld(PAYLOAD_FADE);
     let step = FpuF32::from_i32(quotient as i32).div(duration);
     mu_mut(c, this, |a| a.music_fade_step = f32::from_bits(step.0));
-    let bm = rd32(c, stream);
+    let bm = vbase(c, stream);
     let monitor = bm.wrapping_add(BANK_MONITOR_OFFSET);
     gcall_full(
         c,
@@ -738,8 +742,8 @@ pub fn music_player_start_loops(c: &mut Cpu, this: u32) -> R<()> {
     }
     wr32(c, song.wrapping_add(SONG_OVERLAY_ARMED), 1);
     let payload = c.ld(PAYLOAD_LOOP_START);
-    let stream = rd32(c, this);
-    let bm = rd32(c, stream);
+    let stream = vbase(c, this);
+    let bm = vbase(c, stream);
     let monitor = bm.wrapping_add(BANK_MONITOR_OFFSET);
     gcall_full(
         c,
@@ -754,18 +758,18 @@ pub fn music_player_start_loops(c: &mut Cpu, this: u32) -> R<()> {
 pub fn music_player_stop_loops(c: &mut Cpu, this: u32) -> R<()> {
     let song = mu(c, this, |a| a.music_song_instance);
     if song != 0 {
-        let stream = rd32(c, this);
+        let stream = vbase(c, this);
         let payload = c.ld(PAYLOAD_LOOP_START);
-        let bm = rd32(c, stream);
+        let bm = vbase(c, stream);
         let monitor = bm.wrapping_add(BANK_MONITOR_OFFSET);
         gcall_full(
             c,
             BANK_MONITOR_KILL_TIMERS,
             &[sx(monitor), payload, 0, 0, 0, 0, 0, 0],
         )?;
-        let stream = rd32(c, this);
+        let stream = vbase(c, this);
         let payload = c.ld(PAYLOAD_LOOP_STOP);
-        let bm = rd32(c, stream);
+        let bm = vbase(c, stream);
         let monitor = bm.wrapping_add(BANK_MONITOR_OFFSET);
         gcall_full(
             c,
@@ -804,9 +808,9 @@ pub fn music_player_schedule_loop(c: &mut Cpu, this: u32, ent: u32) -> R<()> {
     let next_beat = beat_index.wrapping_add(1) as i32 as i64;
     let _ = gcall(c, SONG_INSTANCE_PICK_RANDOM_PHRASE, [ent])?;
     let phrase = reg(c, V0);
-    let stream = rd32(c, this);
+    let stream = vbase(c, this);
     let payload = c.ld(PAYLOAD_LOOP_STOP);
-    let bm = rd32(c, stream);
+    let bm = vbase(c, stream);
     let song = mu(c, this, |a| a.music_song_instance);
     let monitor = bm.wrapping_add(BANK_MONITOR_OFFSET);
     let delay = time_to_beat.to_i32() as i64 as u64;
@@ -842,8 +846,8 @@ pub fn music_player_attach_loop_bank(c: &mut Cpu, this: u32) -> R<u32> {
         return Ok((state == 2) as u32);
     }
     let index = rd32(c, song.wrapping_add(SONG_BANK_INDEX));
-    let stream = rd32(c, this);
-    let bm = rd32(c, stream);
+    let stream = vbase(c, this);
+    let bm = vbase(c, stream);
     let table = bk(c, bm, |a| a.bank_manager_bank);
     let entry = table.wrapping_add(index.wrapping_mul(BANK_INSTANCE_SIZE));
     let status = rd32(c, entry);
@@ -862,9 +866,9 @@ pub fn music_player_attach_loop_bank(c: &mut Cpu, this: u32) -> R<u32> {
 /// (empty, other) returns 1.
 pub fn music_player_loop_timer_callback(c: &mut Cpu, this: u32) -> R<u32> {
     let song = mu(c, this, |a| a.music_song_instance);
-    let stream = rd32(c, this);
+    let stream = vbase(c, this);
     let index = rd32(c, song.wrapping_add(SONG_BANK_INDEX));
-    let bm = rd32(c, stream);
+    let bm = vbase(c, stream);
     let table = bk(c, bm, |a| a.bank_manager_bank);
     let status = rd32(
         c,
@@ -1242,7 +1246,8 @@ mod tests {
         if c.bus.read32(CFG_MUTATE) & mask != 0 {
             let addr = c.bus.read32(CFG_MUT_ADDR);
             let value = c.bus.read32(CFG_MUT_VAL);
-            c.bus.write32(addr, value);
+            // The target may be a typed virtual-base word (`SELF`).
+            crate::difftest::store32(c, addr, value);
         }
     }
 
@@ -1488,6 +1493,25 @@ mod tests {
         });
     }
 
+    /// [`run_calls`], then adopt the virtual-base words at `words` as `VbPtr`s (their blocks made
+    /// stale) on about half the seeds, after every raw write of the fixture.
+    fn run_calls_vb(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        seeds: u32,
+        words: &[u32],
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        run_calls(old, typed, seeds, &|c, r, seed| {
+            fix(c, r, seed);
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                for &at in words {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+                }
+            }
+        });
+    }
+
     // --- MusicPlayer_CreateStream. ---------------------------------------------------------------
 
     wrapped!(old_create_stream, ssx3_ee::s08::f_002b1780__generated);
@@ -1499,65 +1523,71 @@ mod tests {
     // singleton to the alternate chain inside CreateStreamEx to check the reload before the pop.
     #[test]
     fn music_player_create_stream_boundary() {
-        run_calls(old_create_stream, new_create_stream, 80, &|c, r, seed| {
-            c.pc = 0x002b_1780;
-            let inst0 = seed % 3;
-            fill(c, r, BM, 0x300 / 4);
-            fill(c, r, CURRENT_ARR, 0x60 / 4);
-            fill(c, r, POS_STATIC_ARR, 4);
-            fill(c, r, BASE_VOL_ARR, 4);
-            fill(c, r, VOL_CONTROL_ARR, 4);
-            fill(c, r, PTR_ARR, 4);
-            fill(c, r, VIEWPORT_ARR, 4);
-            fill(c, r, VANISH_ARR, 4);
-            fill(c, r, RADIUS_ARR, 4);
-            fill(c, r, DELAY_ARR, 0x40 / 4);
-            fill(c, r, EXTERNAL_ARR, 4);
-            fill(c, r, MAP_ARR, 4);
-            fill(c, r, CLOSE_ARR, 4);
-            fill(c, r, PAN_ARR, 4);
-            fill(c, r, SIDE_ARR, 4);
-            fill(c, r, ENTRY_BUF, 0x18 / 4);
-            put32(c, MUSIC, STREAM);
-            put32(c, STREAM, BM);
-            let mon = BM.wrapping_add(BANK_MONITOR_OFFSET);
-            put32(c, mon.wrapping_add(OPT_INST), inst0);
-            put32(c, mon.wrapping_add(OPT_CURRENT), CURRENT_ARR);
-            put32(c, mon.wrapping_add(OPT_POS_STATIC), POS_STATIC_ARR);
-            put32(c, mon.wrapping_add(OPT_BASE_VOL), BASE_VOL_ARR);
-            put32(c, mon.wrapping_add(OPT_VOL_CONTROL), VOL_CONTROL_ARR);
-            put32(c, mon.wrapping_add(OPT_PTR), PTR_ARR);
-            put32(c, mon.wrapping_add(OPT_VIEWPORT), VIEWPORT_ARR);
-            put32(c, mon.wrapping_add(OPT_VANISH), VANISH_ARR);
-            put32(c, mon.wrapping_add(OPT_RADIUS), RADIUS_ARR);
-            put32(c, mon.wrapping_add(OPT_DELAY), DELAY_ARR);
-            put32(c, mon.wrapping_add(OPT_EXTERNAL_VOL), EXTERNAL_ARR);
-            put32(c, mon.wrapping_add(OPT_MAP_TO_MAX_VOL), MAP_ARR);
-            put32(c, mon.wrapping_add(OPT_CLOSE_ON_END), CLOSE_ARR);
-            put32(c, mon.wrapping_add(OPT_TWO_PLAYER_PAN), PAN_ARR);
-            put32(c, mon.wrapping_add(OPT_TWO_PLAYER_SIDE), SIDE_ARR);
-            put32(c, GAME_GP + GP_MUSIC_SYS, MUSIC);
+        run_calls_vb(
+            old_create_stream,
+            new_create_stream,
+            80,
+            &[MUSIC, STREAM, ALT_MUSIC, ALT_STREAM],
+            &|c, r, seed| {
+                c.pc = 0x002b_1780;
+                let inst0 = seed % 3;
+                fill(c, r, BM, 0x300 / 4);
+                fill(c, r, CURRENT_ARR, 0x60 / 4);
+                fill(c, r, POS_STATIC_ARR, 4);
+                fill(c, r, BASE_VOL_ARR, 4);
+                fill(c, r, VOL_CONTROL_ARR, 4);
+                fill(c, r, PTR_ARR, 4);
+                fill(c, r, VIEWPORT_ARR, 4);
+                fill(c, r, VANISH_ARR, 4);
+                fill(c, r, RADIUS_ARR, 4);
+                fill(c, r, DELAY_ARR, 0x40 / 4);
+                fill(c, r, EXTERNAL_ARR, 4);
+                fill(c, r, MAP_ARR, 4);
+                fill(c, r, CLOSE_ARR, 4);
+                fill(c, r, PAN_ARR, 4);
+                fill(c, r, SIDE_ARR, 4);
+                fill(c, r, ENTRY_BUF, 0x18 / 4);
+                put32(c, MUSIC, STREAM);
+                put32(c, STREAM, BM);
+                let mon = BM.wrapping_add(BANK_MONITOR_OFFSET);
+                put32(c, mon.wrapping_add(OPT_INST), inst0);
+                put32(c, mon.wrapping_add(OPT_CURRENT), CURRENT_ARR);
+                put32(c, mon.wrapping_add(OPT_POS_STATIC), POS_STATIC_ARR);
+                put32(c, mon.wrapping_add(OPT_BASE_VOL), BASE_VOL_ARR);
+                put32(c, mon.wrapping_add(OPT_VOL_CONTROL), VOL_CONTROL_ARR);
+                put32(c, mon.wrapping_add(OPT_PTR), PTR_ARR);
+                put32(c, mon.wrapping_add(OPT_VIEWPORT), VIEWPORT_ARR);
+                put32(c, mon.wrapping_add(OPT_VANISH), VANISH_ARR);
+                put32(c, mon.wrapping_add(OPT_RADIUS), RADIUS_ARR);
+                put32(c, mon.wrapping_add(OPT_DELAY), DELAY_ARR);
+                put32(c, mon.wrapping_add(OPT_EXTERNAL_VOL), EXTERNAL_ARR);
+                put32(c, mon.wrapping_add(OPT_MAP_TO_MAX_VOL), MAP_ARR);
+                put32(c, mon.wrapping_add(OPT_CLOSE_ON_END), CLOSE_ARR);
+                put32(c, mon.wrapping_add(OPT_TWO_PLAYER_PAN), PAN_ARR);
+                put32(c, mon.wrapping_add(OPT_TWO_PLAYER_SIDE), SIDE_ARR);
+                put32(c, GAME_GP + GP_MUSIC_SYS, MUSIC);
 
-            put32(c, ALT_MUSIC, ALT_STREAM);
-            put32(c, ALT_STREAM, ALT_BM);
-            let alt_mon = ALT_BM.wrapping_add(BANK_MONITOR_OFFSET);
-            put32(c, alt_mon.wrapping_add(OPT_INST), (inst0 + 1) % 3);
+                put32(c, ALT_MUSIC, ALT_STREAM);
+                put32(c, ALT_STREAM, ALT_BM);
+                let alt_mon = ALT_BM.wrapping_add(BANK_MONITOR_OFFSET);
+                put32(c, alt_mon.wrapping_add(OPT_INST), (inst0 + 1) % 3);
 
-            put32(
-                c,
-                CFG_MUTATE,
-                if seed % 2 == 1 { MUT_STREAM_CREATE } else { 0 },
-            );
-            put32(c, CFG_MUT_ADDR, GAME_GP + GP_MUSIC_SYS);
-            put32(c, CFG_MUT_VAL, ALT_MUSIC);
-            put32(c, CFG_ANS0, 0xffff_ff00u32.wrapping_add(seed));
+                put32(
+                    c,
+                    CFG_MUTATE,
+                    if seed % 2 == 1 { MUT_STREAM_CREATE } else { 0 },
+                );
+                put32(c, CFG_MUT_ADDR, GAME_GP + GP_MUSIC_SYS);
+                put32(c, CFG_MUT_VAL, ALT_MUSIC);
+                put32(c, CFG_ANS0, 0xffff_ff00u32.wrapping_add(seed));
 
-            c.g[A0][0] = sx(ENTRY_BUF);
-            c.g[A1][0] = sx(seed.wrapping_mul(37) & 0xffff);
-            c.g[A2][0] = sx(seed.wrapping_mul(13) & 0xff);
-            c.g[A3][0] = sx(FIX + 0x2_0000);
-            c.g[T0][0] = sx(0x1000 + seed * 16);
-        });
+                c.g[A0][0] = sx(ENTRY_BUF);
+                c.g[A1][0] = sx(seed.wrapping_mul(37) & 0xffff);
+                c.g[A2][0] = sx(seed.wrapping_mul(13) & 0xff);
+                c.g[A3][0] = sx(FIX + 0x2_0000);
+                c.g[T0][0] = sx(0x1000 + seed * 16);
+            },
+        );
     }
 
     // --- MusicPlayer_StopStream. ----------------------------------------------------------------
@@ -1565,10 +1595,11 @@ mod tests {
     // One branch: the wrapper stops stream 2 of *gMusicSys.
     #[test]
     fn music_player_stop_stream_boundary() {
-        run_calls(
+        run_calls_vb(
             ssx3_ee::s08::f_002b1a70__generated,
             a_music_player_stop_stream,
             40,
+            &[MUSIC, STREAM],
             &|c, _r, seed| {
                 c.pc = 0x002b_1a70;
                 put32(c, MUSIC, STREAM);
@@ -1884,10 +1915,11 @@ mod tests {
     // self+0x408 on some seeds; gMusicSys clearing.
     #[test]
     fn music_player_dtor_boundary() {
-        run_calls(
+        run_calls_vb(
             ssx3_ee::s08::f_002b3398__generated,
             a_music_player_dtor,
             180,
+            &[SELF, STREAM, BM + BANK_MONITOR_OFFSET],
             &|c, r, seed| {
                 c.pc = 0x002b_3398;
                 elf_image(c);
@@ -2028,10 +2060,11 @@ mod tests {
     // positive and non-multiple-of-25 differences.
     #[test]
     fn music_player_fade_song_volume_boundary() {
-        run_calls(
+        run_calls_vb(
             ssx3_ee::s08::f_002b3d80__generated,
             a_music_player_fade_song_volume,
             160,
+            &[SELF, STREAM],
             &|c, r, seed| {
                 c.pc = 0x002b_3d80;
                 elf_image(c);
@@ -2136,10 +2169,11 @@ mod tests {
     // the ELF image).
     #[test]
     fn music_player_start_loops_boundary() {
-        run_calls(
+        run_calls_vb(
             ssx3_ee::s08::f_002b4470__generated,
             a_music_player_start_loops,
             160,
+            &[SELF, STREAM],
             &|c, r, seed| {
                 c.pc = 0x002b_4470;
                 elf_image(c);
@@ -2172,10 +2206,11 @@ mod tests {
     // loop-stop callback (64-bit payloads from the ELF image) and clear the overlay flag.
     #[test]
     fn music_player_stop_loops_boundary() {
-        run_calls(
+        run_calls_vb(
             ssx3_ee::s08::f_002b44d8__generated,
             a_music_player_stop_loops,
             120,
+            &[SELF, STREAM],
             &|c, r, seed| {
                 c.pc = 0x002b_44d8;
                 elf_image(c);
@@ -2232,10 +2267,11 @@ mod tests {
     // self+0x408 on some seeds so the typed side must reload both after the callee.
     #[test]
     fn music_player_schedule_loop_boundary() {
-        run_calls(
+        run_calls_vb(
             ssx3_ee::s08::f_002b4568__generated,
             a_music_player_schedule_loop,
             160,
+            &[SELF, STREAM, ALT_STREAM],
             &|c, r, seed| {
                 c.pc = 0x002b_4568;
                 elf_image(c);
@@ -2314,52 +2350,58 @@ mod tests {
 
     #[test]
     fn music_player_attach_loop_bank_boundary() {
-        run_calls(old_attach_loop, new_attach_loop, 180, &|c, r, seed| {
-            c.pc = 0x002b_4620;
-            fill(c, r, SELF, 0x420 / 4);
-            fill(c, r, SONG, 0x100 / 4);
-            fill(c, r, ALT_SONG, 0x100 / 4);
-            fill(c, r, TABLE, 0x300 / 4);
-            put32(c, SELF, STREAM);
-            put32(c, STREAM, BM);
-            put32(c, BM.wrapping_add(BANK_TABLE), TABLE);
-            put32(c, ALT_SONG.wrapping_add(SONG_LOOP_STATE), 0x55);
-            put32(c, CFG_ANS0, 0);
-            if seed % 6 == 0 {
-                put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), 0);
-            } else if seed % 3 == 0 {
-                let state = pick(r, &[0, 2, 3, 0x8000_0000, 0xffff_ffff]);
-                put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
-                put32(c, SONG.wrapping_add(SONG_LOOP_STATE), state);
-                put32(c, SONG.wrapping_add(SONG_OVERLAY_ARMED), 0x77);
-            } else {
-                put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
-                put32(c, SONG.wrapping_add(SONG_LOOP_STATE), 1);
-                put32(c, SONG.wrapping_add(SONG_OVERLAY_ARMED), 0);
-                let idx = (seed % 5) + 1;
-                put32(c, SONG.wrapping_add(SONG_BANK_INDEX), idx);
-                let status = if (seed / 3) % 2 == 0 {
-                    1
+        run_calls_vb(
+            old_attach_loop,
+            new_attach_loop,
+            180,
+            &[SELF, STREAM],
+            &|c, r, seed| {
+                c.pc = 0x002b_4620;
+                fill(c, r, SELF, 0x420 / 4);
+                fill(c, r, SONG, 0x100 / 4);
+                fill(c, r, ALT_SONG, 0x100 / 4);
+                fill(c, r, TABLE, 0x300 / 4);
+                put32(c, SELF, STREAM);
+                put32(c, STREAM, BM);
+                put32(c, BM.wrapping_add(BANK_TABLE), TABLE);
+                put32(c, ALT_SONG.wrapping_add(SONG_LOOP_STATE), 0x55);
+                put32(c, CFG_ANS0, 0);
+                if seed % 6 == 0 {
+                    put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), 0);
+                } else if seed % 3 == 0 {
+                    let state = pick(r, &[0, 2, 3, 0x8000_0000, 0xffff_ffff]);
+                    put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
+                    put32(c, SONG.wrapping_add(SONG_LOOP_STATE), state);
+                    put32(c, SONG.wrapping_add(SONG_OVERLAY_ARMED), 0x77);
                 } else {
-                    pick(r, &[0, 2, 3, 0x8000_0000, 0xffff_ffff])
-                };
-                let entry = TABLE.wrapping_add(idx.wrapping_mul(BANK_INSTANCE_SIZE));
-                put32(c, entry, status);
-                put32(
-                    c,
-                    entry.wrapping_add(BANK_HANDLE),
-                    if seed % 7 == 0 { 0 } else { r.next_u32() | 1 },
-                );
-                if status == 1 && seed % 5 == 0 {
-                    put32(c, CFG_MUTATE, MUT_PATH_REQUEST);
-                    put32(c, CFG_MUT_ADDR, SELF.wrapping_add(MUSIC_SONG_INSTANCE));
-                    put32(c, CFG_MUT_VAL, ALT_SONG);
-                } else {
-                    put32(c, CFG_MUTATE, 0);
+                    put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
+                    put32(c, SONG.wrapping_add(SONG_LOOP_STATE), 1);
+                    put32(c, SONG.wrapping_add(SONG_OVERLAY_ARMED), 0);
+                    let idx = (seed % 5) + 1;
+                    put32(c, SONG.wrapping_add(SONG_BANK_INDEX), idx);
+                    let status = if (seed / 3) % 2 == 0 {
+                        1
+                    } else {
+                        pick(r, &[0, 2, 3, 0x8000_0000, 0xffff_ffff])
+                    };
+                    let entry = TABLE.wrapping_add(idx.wrapping_mul(BANK_INSTANCE_SIZE));
+                    put32(c, entry, status);
+                    put32(
+                        c,
+                        entry.wrapping_add(BANK_HANDLE),
+                        if seed % 7 == 0 { 0 } else { r.next_u32() | 1 },
+                    );
+                    if status == 1 && seed % 5 == 0 {
+                        put32(c, CFG_MUTATE, MUT_PATH_REQUEST);
+                        put32(c, CFG_MUT_ADDR, SELF.wrapping_add(MUSIC_SONG_INSTANCE));
+                        put32(c, CFG_MUT_VAL, ALT_SONG);
+                    } else {
+                        put32(c, CFG_MUTATE, 0);
+                    }
                 }
-            }
-            c.g[A0][0] = sx(SELF);
-        });
+                c.g[A0][0] = sx(SELF);
+            },
+        );
     }
 
     // --- MusicPlayer_LoopTimerCallback. ---------------------------------------------------------
@@ -2371,30 +2413,36 @@ mod tests {
 
     #[test]
     fn music_player_loop_timer_callback_boundary() {
-        run_calls(old_loop_timer, new_loop_timer, 160, &|c, r, seed| {
-            c.pc = 0x002b_4740;
-            fill(c, r, SELF, 0x420 / 4);
-            fill(c, r, SONG, 0x100 / 4);
-            fill(c, r, TABLE, 0x300 / 4);
-            put32(c, SELF, STREAM);
-            put32(c, STREAM, BM);
-            put32(c, BM.wrapping_add(BANK_TABLE), TABLE);
-            put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
-            let idx = seed % 4;
-            put32(c, SONG.wrapping_add(SONG_BANK_INDEX), idx);
-            let status = if seed % 2 == 0 {
-                1
-            } else {
-                pick(r, &[0, 2, 3, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff])
-            };
-            put32(
-                c,
-                TABLE.wrapping_add(idx.wrapping_mul(BANK_INSTANCE_SIZE)),
-                status,
-            );
-            put32(c, CFG_ANS0, r.next_u32());
-            c.g[A0][0] = sx(SELF);
-        });
+        run_calls_vb(
+            old_loop_timer,
+            new_loop_timer,
+            160,
+            &[SELF, STREAM],
+            &|c, r, seed| {
+                c.pc = 0x002b_4740;
+                fill(c, r, SELF, 0x420 / 4);
+                fill(c, r, SONG, 0x100 / 4);
+                fill(c, r, TABLE, 0x300 / 4);
+                put32(c, SELF, STREAM);
+                put32(c, STREAM, BM);
+                put32(c, BM.wrapping_add(BANK_TABLE), TABLE);
+                put32(c, SELF.wrapping_add(MUSIC_SONG_INSTANCE), SONG);
+                let idx = seed % 4;
+                put32(c, SONG.wrapping_add(SONG_BANK_INDEX), idx);
+                let status = if seed % 2 == 0 {
+                    1
+                } else {
+                    pick(r, &[0, 2, 3, 0x8000_0000, 0x7fff_ffff, 0xffff_ffff])
+                };
+                put32(
+                    c,
+                    TABLE.wrapping_add(idx.wrapping_mul(BANK_INSTANCE_SIZE)),
+                    status,
+                );
+                put32(c, CFG_ANS0, r.next_u32());
+                c.g[A0][0] = sx(SELF);
+            },
+        );
     }
 
     // --- SongInstance_GetPathStatusField and SongInstance_GetTimeRemaining. --------------------

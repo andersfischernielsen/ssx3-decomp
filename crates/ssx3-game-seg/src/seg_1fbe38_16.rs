@@ -3,9 +3,10 @@
 //! the collect-item script function (`WScriptFn_CollectItem`) and the start-event script function
 //! (`WScriptFn_StartEvent`), in list order.
 //!
-//! The static default records, their once-init flags, the `gp`-relative script type tables, the
-//! script manager, the world-cache tag tables, the `SSXApp` chain, the script engine viewer flag,
-//! the distance-threshold words, the per-loop rider/cBeing callbacks, the active nodes and their
+//! The world-script manager (`being`, `inst`) and the script engine's `playing_nis_list` are read
+//! typed (`read_wscript_man`, `read_script_engine`). The static default records, their once-init
+//! flags, the `gp`-relative script type tables, the world-cache tag tables, the `SSXApp` chain, the
+//! distance-threshold words, the per-loop rider/cBeing callbacks, the active nodes and their
 //! v-tables, the particle-data heap block and `luno_gLunoNil` stay in guest RAM at their real
 //! addresses and layouts, reached through the named offsets below. Calls into code that is still
 //! register-level stay `call_full` calls by address with whole 64-bit argument lanes (same-unit
@@ -31,8 +32,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::script_engine::read_script_engine;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,9 +57,8 @@ const LUNO_TYPE: u32 = 0x08;
 const LUNO_TYPE_INT: u32 = 1;
 const ALLOC_FLAGS: u64 = 0x2000_0000;
 
-/// `gp + 0xce8`: `cWScriptMan*`; `+0` = current being slot, `+0x290` = current instance record.
+/// `gp + 0xce8`: `cWScriptMan*` (typed: `being`, `inst`).
 const GP_MANAGER: u32 = 0xce8;
-const MANAGER_INSTANCE: u32 = 0x290;
 const INSTANCE_RID: u32 = 0x78;
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const INSTANCE_POSITION: u32 = 0x40;
@@ -64,9 +66,8 @@ const INSTANCE_POSITION: u32 = 0x40;
 /// `gp - 0x848`: `SSXApp*`; `+0x84` -> game; game `+0x0c` -> AI, `+0x78` -> SectionMan.
 const GP_APP_SUB: u32 = 0x848;
 const APP_GAME: u32 = 0x84;
-/// `gp - 0x84c`: script engine; `+0x550` = playing-NIS flag (2 selects the viewer loops).
+/// `gp - 0x84c`: script engine (typed: `playing_nis_list`, 2 selects the viewer loops).
 const GP_SCRIPT_ENGINE: u32 = 0x84c;
-const ENGINE_NIS_PLAYING: u32 = 0x550;
 
 /// A player record's rider pointer (its ground motion's `_vb$6cRider` word, a typed `VbPtr`);
 /// the rider's `position` (`+0x110`), its `cBeing` subobject at `+0x6c0` (the vtable pointer a
@@ -202,7 +203,7 @@ fn vec_len(v: [VuF32; 4]) -> VuF32 {
 fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
     if id == 0xffff_ffff {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return read_wscript_man(c, manager, |m| m.inst);
     }
     find_instance(c, id)
 }
@@ -325,7 +326,7 @@ fn call_being_entry(c: &mut Cpu, being: u32) -> R<u64> {
 /// threshold pair (`0x337c`/`0x3378`) or the static-instance pair (`0x3374`/`0x3370`).
 fn near_viewer(c: &mut Cpu, gp: u32, pos: [VuF32; 4], active: bool) -> R<bool> {
     let engine = rd32(c, gp.wrapping_sub(GP_SCRIPT_ENGINE));
-    if rd32(c, engine.wrapping_add(ENGINE_NIS_PLAYING)) != 2 {
+    if read_script_engine(c, engine, |e| e.playing_nis_list) != 2 {
         return Ok(true);
     }
     let app = rd32(c, gp.wrapping_sub(GP_APP_SUB));
@@ -582,7 +583,7 @@ pub fn wscript_fn_collect_item(c: &mut Cpu, out_full: u64, count: u64, params: u
     let gp = c.g[GP][0] as u32;
     with_frame(c, 0x80, |c, _frame| {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being_full = c.lw(manager);
+        let being_full = sx(read_wscript_man(c, manager, |m| m.being) as u32);
         let part_a = if being_full == u64::MAX {
             0u64
         } else {
@@ -615,7 +616,7 @@ pub fn wscript_fn_collect_item(c: &mut Cpu, out_full: u64, count: u64, params: u
                 rec[1]
             } else {
                 let manager_now = rd32(c, gp.wrapping_add(GP_MANAGER));
-                let inst = rd32(c, manager_now.wrapping_add(MANAGER_INSTANCE));
+                let inst = read_wscript_man(c, manager_now, |m| m.inst);
                 rd32(c, inst.wrapping_add(INSTANCE_RID))
             };
             let manager_full = c.lw(gp.wrapping_add(GP_MANAGER));
@@ -671,7 +672,7 @@ pub fn wscript_fn_start_event(c: &mut Cpu, out_full: u64, count: u64, params: u6
             START_EVENT_FILL_HEAD,
         );
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being_full = c.lw(manager);
+        let being_full = sx(read_wscript_man(c, manager, |m| m.being) as u32);
         let part_a = if being_full == u64::MAX {
             0u64
         } else {
@@ -764,12 +765,18 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{adopt_stale, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::script_engine::ScriptEngine;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
+
+    /// `cWScriptMan::Inst` and `cSSXScriptEngine::mPlayingNISList`.
+    const MANAGER_INSTANCE: u32 = 0x290;
+    const ENGINE_NIS_PLAYING: u32 = 0x550;
 
     const GP_WORLD_CACHE: u32 = 0x16c8;
     const SECTION_ENTRIES: u32 = 0x1c;
@@ -798,12 +805,13 @@ mod tests {
     // AddParticle fixture addresses (all inside FX..FX+0x40000).
     const AP_PARAMS: u32 = FX + 0x1000;
     const AP_OUT: u32 = FX + 0x2000;
-    const AP_ENGINE: u32 = FX + 0x3000;
+    /// The typed engine (0xa50) and manager (0x498) sit clear of the other blocks.
+    const AP_ENGINE: u32 = FX + 0x10000;
     const AP_APP: u32 = FX + 0x3100;
     const AP_GAME: u32 = FX + 0x3200;
     const AP_AI: u32 = FX + 0x3300;
     const AP_OBJ: u32 = FX + 0x3400;
-    const AP_MANAGER: u32 = FX + 0x3500;
+    const AP_MANAGER: u32 = FX + 0x11000;
     const AP_NODE: u32 = FX + 0x3600;
     const AP_VT: u32 = FX + 0x3700;
     const AP_WORLD: u32 = FX + 0x3800;
@@ -821,7 +829,7 @@ mod tests {
     // Shared collect/start-event fixture addresses.
     const CI_PARAMS: u32 = FX + 0x1000;
     const CI_OUT: u32 = FX + 0x1200;
-    const CI_MANAGER: u32 = FX + 0x1400;
+    const CI_MANAGER: u32 = FX + 0x4000;
     const CI_INST: u32 = FX + 0x1500;
     const CI_APP: u32 = FX + 0x1600;
     const CI_GAME: u32 = FX + 0x1700;
@@ -831,7 +839,7 @@ mod tests {
 
     const SE_PARAMS: u32 = FX + 0x1000;
     const SE_OUT: u32 = FX + 0x1200;
-    const SE_MANAGER: u32 = FX + 0x1400;
+    const SE_MANAGER: u32 = FX + 0x4000;
     const SE_APP: u32 = FX + 0x1600;
     const SE_GAME: u32 = FX + 0x1700;
     const SE_SECTION: u32 = FX + 0x1800;
@@ -1307,6 +1315,10 @@ mod tests {
                         crate::difftest::adopt_stale::<ssx3_game_base::race::Rider>(c, rider);
                     }
                 }
+                if fakes::mix(seed as u64 ^ 0x5c41) & 1 == 1 {
+                    adopt_stale::<WScriptMan>(c, AP_MANAGER);
+                    adopt_stale::<ScriptEngine>(c, AP_ENGINE);
+                }
                 let out_full = high_bits(&mut r, seed) | AP_OUT as u64;
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;
@@ -1410,6 +1422,9 @@ mod tests {
                 put16(c, CI_VBLOCK + BEING_VT_IS_COMPUTER, (-0x6c0i16) as u16);
                 put32(c, CI_VBLOCK + BEING_VT_IS_COMPUTER + 4, 0x0014_0bc8);
                 fill(c, &mut r, CI_OUT, 0x20 / 4);
+                if fakes::mix(seed as u64 ^ 0x5c41) & 1 == 1 {
+                    adopt_stale::<WScriptMan>(c, CI_MANAGER);
+                }
                 let out_full = high_bits(&mut r, seed) | CI_OUT as u64;
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;
@@ -1515,6 +1530,9 @@ mod tests {
                 put32(c, SE_VBLOCK + BEING_VT_IS_COMPUTER + 4, 0x0014_0bc8);
                 fill(c, &mut r, SE_OUT, 0x20 / 4);
                 seed_nil(c, &mut r);
+                if fakes::mix(seed as u64 ^ 0x5c41) & 1 == 1 {
+                    adopt_stale::<WScriptMan>(c, SE_MANAGER);
+                }
                 let out_full = high_bits(&mut r, seed) | SE_OUT as u64;
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;

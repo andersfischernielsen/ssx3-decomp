@@ -158,10 +158,11 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 }
 
 /// `(Audio_Rand(mgr->sub.rng) & 0x7fff) * 3 / 0x7fff` (unsigned divide); returns the quotient.
+/// The "rng" word is `cSndPlayOpts::_vb$9cSoundSys` (`audio + 0x6e70`), a typed `VbPtr`.
 fn pgr_rand_third(c: &mut Cpu, self_: u32) -> R<u32> {
     let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
     let mgr = vbase(c, holder);
-    let rng = rd32(c, mgr.wrapping_add(MGR_SUB).wrapping_add(SUB_RNG));
+    let rng = vbase(c, mgr.wrapping_add(MGR_SUB).wrapping_add(SUB_RNG));
     let _ = gcall(c, AUDIO_RAND, [rng])?;
     let r = (c.g[V0][0] & 0x7fff) as u32;
     let three = r.wrapping_shl(1).wrapping_add(r);
@@ -1319,9 +1320,9 @@ mod tests {
                 c.pc = 0x0029_f660;
                 let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0029_f660, 0);
                 pgr_fixture(c, &mut r, seed);
-                // The three virtual-base words, adopted (stale blocks) on about half the seeds.
+                // The four virtual-base words, adopted (stale blocks) on about half the seeds.
                 if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
-                    for at in [SELF, SELF + SELF_HOLDER, HOLDER] {
+                    for at in [SELF, SELF + SELF_HOLDER, HOLDER, MGR + MGR_SUB + SUB_RNG] {
                         crate::difftest::adopt_stale::<VbPtr>(c, at);
                     }
                 }

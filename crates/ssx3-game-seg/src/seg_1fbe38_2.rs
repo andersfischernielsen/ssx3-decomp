@@ -2,17 +2,17 @@
 //! `list-n31-seg-seg_1fbe38-2`): the script functions `AddSplineModifier`, `WorldObjFactory_Hide`,
 //! `MissionCommand`, `ObjectExists`, `GetProgressFlagBit` and `AddRailModifier`, in list order.
 //!
-//! The script manager, world-cache tag tables, `gp`-relative once-init flags and type tables, the
-//! static default records, the shared id buffer and the career-rule flags stay in guest RAM at
-//! their real addresses and layouts, reached through the named offsets below. Calls into code
-//! that is still register-level stay `call_full` calls by address with whole 64-bit argument
-//! lanes (same-unit calls included), so the call logs match the generated bodies'. The parameter
-//! record is a Rust `Vec<u32>` read directly from the static template; `MEM_copy` is still called
-//! with the old frame's `frame+0x10` scratch destination for the call log (and real guest side
-//! effect), but the typed body does not read the copied scratch back. A Rust-filled record is
-//! written into that same scratch only when a legacy callee receives its pointer (`cMoveNode_addSpline1`
-//! and `cMoveNode_addRail`); the virtual queries and the Hide allocator/constructor are called
-//! with arguments only.
+//! The script manager is read typed (`ssx3_game_base::wscript_state`). The world-cache tag tables,
+//! `gp`-relative once-init flags and type tables, the static default records, the shared id buffer
+//! and the career-rule flags stay in guest RAM at their real addresses and layouts, reached through
+//! the named offsets below. Calls into code that is still register-level stay `call_full` calls by
+//! address with whole 64-bit argument lanes (same-unit calls included), so the call logs match the
+//! generated bodies'. The parameter record is a Rust `Vec<u32>` read directly from the static
+//! template; `MEM_copy` is still called with the old frame's `frame+0x10` scratch destination for
+//! the call log (and real guest side effect), but the typed body does not read the copied scratch
+//! back. A Rust-filled record is written into that same scratch only when a legacy callee receives
+//! its pointer (`cMoveNode_addSpline1` and `cMoveNode_addRail`); the virtual queries and the Hide
+//! allocator/constructor are called with arguments only.
 //!
 //! Floats: the argument loop's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`),
 //! matching the old bits; static template constants are stored as their raw bit patterns. Not
@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::{the_wscript_man, wscript_inst};
 
 type R<T> = Result<T, Unwound>;
 
@@ -47,8 +48,11 @@ const MOVE_ADD_RAIL: u32 = 0x0035_5e38;
 // --- Guest data, constants and named offsets. --------------------------------------------------
 
 /// World-cache lookup: root at `gp+0x16c8`, sections list at `root+8`, section entries at
-/// `section+0x1c`; id `-1` is the script manager's current instance (`manager+0x290`).
+/// `section+0x1c`; id `-1` is the script manager's current instance (`manager+0x290`, read
+/// typed; the fixtures write these words).
+#[cfg(test)]
 const GP_MANAGER: u32 = 0x0ce8;
+#[cfg(test)]
 const MANAGER_INSTANCE: u32 = 0x290;
 
 /// `tInstanceRecord::m_pActiveNode` and `cInstanceNode` vtable (+0xc).
@@ -170,10 +174,9 @@ fn write_nil(c: &mut Cpu, sret: u32) {
 /// Resolve a world-script instance id: `-1` is the script manager's current instance, otherwise
 /// the low byte selects a cache section and the rest an entry whose packed handle (`memloc`) is
 /// decoded as `(value >> 8) << 2`; missing sections/entries/handles yield 0.
-fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
+fn lookup_instance(c: &mut Cpu, id: u32) -> u32 {
     if id == 0xffff_ffff {
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return wscript_inst(c);
     }
     find_instance(c, id)
 }
@@ -294,7 +297,7 @@ pub fn wscript_fn_add_spline_modifier(
         )?;
         fill_record(c, &mut rec, count, params, SPLINE_KINDS, SPLINE_FILL_HEAD);
 
-        let instance = lookup_instance(c, gp, rec[0]);
+        let instance = lookup_instance(c, rec[0]);
         if rec[1] != 0xffff_ffff {
             let node = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE_NODE));
             if node != 0 {
@@ -344,7 +347,7 @@ pub fn world_obj_factory_hide(c: &mut Cpu, out_full: u64, count: u64, params: u6
             HIDE_FILL_HEAD,
         );
 
-        let instance = lookup_instance(c, gp, rec[0]);
+        let instance = lookup_instance(c, rec[0]);
         if instance != 0 {
             let node = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE_NODE));
             let mut hide = true;
@@ -413,7 +416,7 @@ pub fn wscript_fn_mission_command(c: &mut Cpu, out_full: u64, count: u64, params
         );
 
         if rec[0] != 0xffff_ffff {
-            let manager = c.lw(gp.wrapping_add(GP_MANAGER));
+            let manager = sx(the_wscript_man(c));
             let result = call_full(
                 c,
                 WSCRIPT_MAN_MISSION_COMMAND,
@@ -458,7 +461,7 @@ pub fn wscript_fn_object_exists(c: &mut Cpu, out_full: u64, count: u64, params: 
             OBJECT_EXISTS_FILL_HEAD,
         );
 
-        let instance = lookup_instance(c, gp, rec[0]);
+        let instance = lookup_instance(c, rec[0]);
         let live = instance != 0 && rd32(c, instance.wrapping_add(INSTANCE_ACTIVE_NODE)) != 0;
         store_int_result(c, out_full, live as u32)?;
         Ok(out_full)
@@ -533,7 +536,7 @@ pub fn wscript_fn_add_rail_modifier(c: &mut Cpu, out_full: u64, count: u64, para
         gcall(c, MEM_COPY, &[buf_ptr, RAIL_TEMPLATE, RAIL_COPY_LEN][..])?;
         fill_record(c, &mut rec, count, params, RAIL_KINDS, RAIL_FILL_HEAD);
 
-        let instance = lookup_instance(c, gp, rec[0]);
+        let instance = lookup_instance(c, rec[0]);
         if rec[1] != 0xffff_ffff {
             let node = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE_NODE));
             if node != 0 {
@@ -636,11 +639,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
     const GP_WORLD_CACHE: u32 = 0x16c8;
     const SECTION_ENTRIES: u32 = 0x1c;
@@ -1191,6 +1195,7 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
             c.g[A1][0] = count;
             c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1275,6 +1280,7 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
             c.g[A1][0] = count;
             c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1411,6 +1417,7 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
             c.g[A1][0] = count;
             c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1557,6 +1564,7 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
             c.g[A1][0] = count;
             c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 }

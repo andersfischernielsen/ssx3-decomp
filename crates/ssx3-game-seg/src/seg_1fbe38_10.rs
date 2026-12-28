@@ -2,13 +2,14 @@
 //! `list-n31-seg-seg_1fbe38-10`): the world-script functions for ending missions/processes/tasks,
 //! querying the rider's speed, instance, task, rail, trick and metrics, and the static bind blocks.
 //!
-//! The script manager, process, instance, rider, speed object and `gp`-relative statics stay in
-//! guest RAM at their real addresses and layouts, reached through the named offsets below.
-//! Calls into code that is still register-level stay `call_full` calls by address with whole
-//! 64-bit argument lanes (same-unit calls included), so the call logs match the generated
-//! bodies'. The bind-block parameter loop has its 8-byte default block in a Rust `[u32; 4]`
-//! value; `MEM_copy` is still called with a stack scratch destination for the call log, but the
-//! typed body reads the source words directly and does not read callee-written stack scratch.
+//! The world-script manager is typed (`wscript_state::read_wscript_man`: `being`, `inst`,
+//! `current_process`). The process, instance, rider, speed object and `gp`-relative statics stay in
+//! guest RAM at their real addresses and layouts, reached through the named offsets below. Calls
+//! into code that is still register-level stay `call_full` calls by address with whole 64-bit
+//! argument lanes (same-unit calls included), so the call logs match the generated bodies'. The
+//! bind-block parameter loop has its 8-byte default block in a Rust `[u32; 4]` value; `MEM_copy` is
+//! still called with a stack scratch destination for the call log, but the typed body reads the
+//! source words directly and does not read callee-written stack scratch.
 //!
 //! Floats: the rider-speed functions use [`VuF32`] in the old VU0 order (`vaddw` -> `vmul` ->
 //! `vadday` -> `vmaddaz` -> `vmaddw` -> `vsqrt`) and [`FpuF32`] for the scaled `mul_s`; the bind
@@ -30,6 +31,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{RAILSLIDE_MOTION, read_railslide_motion};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,15 +73,12 @@ const LUNO_REGISTER_AS_INDEX: u32 = 0x0022_6620;
 
 /// `gp - 0x848`: `SSXApp*` (timer period at `+0x14`, `Game` at `+0x84`).
 const GP_APP: u32 = 0x848;
-/// `gp + 0xce8`: `cWScriptMan*` (`Being` at `+0`, instance at `+0x290`, process at `+0x2a4`).
+/// `gp + 0xce8`: `cWScriptMan*` (typed: `being`, `inst`, `current_process`).
 const GP_MANAGER: u32 = 0xce8;
 
 const APP_TIMER_PERIOD: u32 = 0x14;
 const APP_GAME: u32 = 0x84;
 
-const MANAGER_BEING: u32 = 0x00;
-const MANAGER_INSTANCE: u32 = 0x290;
-const MANAGER_CURRENT_PROCESS: u32 = 0x2a4;
 const INSTANCE_RID: u32 = 0x78;
 #[cfg(test)]
 const PROCESS_NUM_TASKS: u32 = 0x04;
@@ -450,7 +449,7 @@ fn rider_query(
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         let game = rd32(c, app.wrapping_add(APP_GAME));
         let ai = game_ai(c, game);
-        let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
+        let being = read_wscript_man(c, manager, |m| m.being) as u32;
         let rider = ai_rider(c, ai, being);
         let rider_core = if rider == 0 { 0 } else { rider };
         let vp0 = sx(block[0]);
@@ -532,7 +531,7 @@ fn rider_velocity_pointer(c: &mut Cpu) -> R<u32> {
     let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let ai = game_ai(c, game);
-    let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
+    let being = read_wscript_man(c, manager, |m| m.being) as u32;
     let rider = ai_rider(c, ai, being);
     let v0 = if rider == 0 {
         0
@@ -597,7 +596,7 @@ pub fn wscript_fn_get_rider_speed(c: &mut Cpu, self_full: u64) -> R<u64> {
 pub fn wscript_fn_get_self_handle(c: &mut Cpu, self_full: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-    let inst = rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+    let inst = read_wscript_man(c, manager, |m| m.inst);
     let id = if inst == 0 {
         0xffff_ffffu32
     } else {
@@ -618,7 +617,7 @@ pub fn wscript_fn_get_self_handle(c: &mut Cpu, self_full: u64) -> R<u64> {
 pub fn wscript_fn_get_current_task_id(c: &mut Cpu, self_full: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-    let process = rd32(c, manager.wrapping_add(MANAGER_CURRENT_PROCESS));
+    let process = read_wscript_man(c, manager, |m| m.current_process);
     let task_id = if process == 0 {
         u64::MAX
     } else {
@@ -647,7 +646,7 @@ pub fn wscript_fn_get_rider_state_info(c: &mut Cpu, self_full: u64) -> R<u64> {
     let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let ai = game_ai(c, game);
-    let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
+    let being = read_wscript_man(c, manager, |m| m.being) as u32;
     let rider = ai_rider(c, ai, being);
     let res = call_full(
         c,
@@ -678,7 +677,7 @@ pub fn wscript_fn_get_event_arg(c: &mut Cpu, self_full: u64, count: u64, params:
     with_frame(c, 0x70, |c, frame| {
         let block = prepare_bind_block(c, gp, &EVENT_ARG, count, params, frame)?;
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
+        let being = read_wscript_man(c, manager, |m| m.being) as u32;
         let res = call_full(
             c,
             WSCRIPT_MAN_GET_EVENT_ARG,
@@ -841,7 +840,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::hold_live;
+    use crate::difftest::{hold_live, maybe_stale};
+    use ssx3_game_base::wscript_state::WScriptMan;
+
+    const MANAGER_INSTANCE: u32 = 0x290;
+    const MANAGER_CURRENT_PROCESS: u32 = 0x2a4;
     use ssx3_game_base::race::{
         Rider,
         rider_handler::{RAILSLIDE_MOTION, RailslideMotion},
@@ -1116,6 +1119,7 @@ mod tests {
         c.g[A0][0] = self_full;
         c.g[A1][0] = count;
         c.g[A2][0] = params_full;
+        maybe_stale::<WScriptMan>(c, r, MANAGER);
         (self_full, count, params_full)
     }
 
@@ -1188,6 +1192,7 @@ mod tests {
         c.g[A0][0] = self_full;
         c.g[A1][0] = count;
         c.g[A2][0] = params_full;
+        maybe_stale::<WScriptMan>(c, r, MANAGER);
     }
 
     // --- Gated fake callees. -------------------------------------------------------------------
@@ -1430,6 +1435,7 @@ mod tests {
                 let timer = r.edge_f32();
                 put32(c, APP + APP_TIMER_PERIOD, timer);
                 let self_full = seed_self(c, &mut r, seed);
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
                 c.g[A0][0] = self_full;
             },
         );
@@ -1460,6 +1466,7 @@ mod tests {
             seed_world_chain(c, &mut r, seed, rider);
             seed_speed(c, &mut r, seed);
             let self_full = seed_self(c, &mut r, seed);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             c.g[A0][0] = self_full;
         });
     }
@@ -1486,6 +1493,7 @@ mod tests {
             let id = r.next_u32();
             put32(c, INST + INSTANCE_RID, id);
             let self_full = seed_self(c, &mut r, seed);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             c.g[A0][0] = self_full;
         });
     }
@@ -1527,6 +1535,7 @@ mod tests {
                 let process = if seed % 5 == 0 { 0 } else { PROC };
                 put32(c, MANAGER + MANAGER_CURRENT_PROCESS, process);
                 let self_full = seed_self(c, &mut r, seed);
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
                 c.g[A0][0] = self_full;
             },
         );
@@ -1562,6 +1571,7 @@ mod tests {
                 };
                 seed_world_chain(c, &mut r, seed, rider);
                 let self_full = seed_self(c, &mut r, seed);
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
                 c.g[A0][0] = self_full;
             },
         );

@@ -2,7 +2,6 @@
 
 use crate::abi;
 use crate::call::{Flow, VSlot, call_ptr, sp};
-use crate::camera::target_quad;
 use crate::camera_dispatch::with_frame;
 use crate::chase_view::{gp_float, length, per_tick_step, set_vec, vector};
 use crate::guest::Addr;
@@ -11,7 +10,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
-use ssx3_game_base::race::{read_chase, with_chase};
+use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::race::{read_chase, read_rider, with_chase};
 use ssx3_game_base::tick;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -36,8 +36,6 @@ const IS_AIR: u32 = 0x60;
 
 const FRAME_COUNTER: u32 = 0x0012_98c8;
 const PREVIOUS_NORMAL_SLOT: u32 = 0x48;
-const PREVIOUS_NORMAL: u32 = 0x380;
-const TARGET_RIDER: u32 = 4;
 const ZERO: FpuF32 = FpuF32::ZERO;
 const ONE: FpuF32 = FpuF32::ONE;
 
@@ -107,15 +105,15 @@ fn vertical_direction(c: &mut Cpu, velocity: Vec4) -> (FpuF32, FpuF32) {
     (FpuF32(vector(c, 5).z.0), magnitude)
 }
 
-/// Slot 9 is RiderCameraTarget_GetPreviousNormal. Return its value
-/// directly, leaving the receiver, rider and vector for the next call.
+/// Slot 9 is RiderCameraTarget_GetPreviousNormal (the rider's last ground normal, `+0x380`).
+/// Return its value directly, leaving the receiver, rider and vector for the next call.
 fn previous_normal(c: &mut Cpu, target: u64) -> Vec4 {
     let table = Addr(target as u32).lw(c);
     let receiver = VSlot::read(c, table, PREVIOUS_NORMAL_SLOT).this(target);
-    let rider = Addr(receiver as u32).off(TARGET_RIDER).lw(c);
-    let normal = target_quad(c, receiver as u32, PREVIOUS_NORMAL);
+    let rider = target_rider(c, receiver as u32);
+    let normal = Vec4::from_f32s(read_rider(c, rider, |r| r.last_ground_normal));
     abi::set_reg(c, A1, receiver);
-    abi::set_reg(c, A2, rider);
+    abi::set_reg(c, A2, rider as i32 as i64 as u64);
     abi::set_gpr128(c, V1, normal.to_bits());
     normal
 }
@@ -213,9 +211,12 @@ fn a_update_air_transitions(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{DATA, GAME_GP, RA as CALLER, elf_image, fakes, fill, fresh, put_vec};
+    use crate::difftest::{
+        DATA, GAME_GP, RA as CALLER, adopt_stale, elf_image, fakes, fill, fresh, put_vec,
+    };
     use crate::ssx3_ee::{s00, s01};
     use ssx3_ee_rt::cpu::reg::RA;
+    use ssx3_game_base::camera_target::RiderCameraTarget;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x74_0000;
@@ -553,6 +554,14 @@ mod tests {
             c.bus.write32(EARLY, u32::from(variant % 3 == 2));
         }
         c.bus.write32(PRESERVE, u32::from(variant % 3 == 1));
+        // Half the seeds: the target (and the adjusted receiver) are live typed objects with
+        // wrong bytes behind their rider words.
+        if (shape + seed % 8) % 2 == 1 {
+            adopt_stale::<RiderCameraTarget>(c, OBJECT);
+            if shape == 17 {
+                adopt_stale::<RiderCameraTarget>(c, OBJECT + 0x10);
+            }
+        }
     }
 
     #[test]

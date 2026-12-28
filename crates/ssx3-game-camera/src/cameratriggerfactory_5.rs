@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{Ai, GameModule, read_chase, with_chase};
 use ssx3_game_base::tick;
 
@@ -77,7 +78,8 @@ const ALGO_DIRECTION: u32 = 0x390;
 const ALGO_DIRECTION_B: u32 = 0x3a0;
 const ALGO_ORBIT_COUNTER: u32 = 0x3a0;
 
-// The camera target / rig.
+// The camera target / rig (the owner is `camera_target::RiderCameraTarget`'s rider).
+#[cfg(test)]
 const TARGET_OWNER: u32 = 0x4;
 const OWNER_RIDER: u32 = 0x6c0;
 const SLOT_RIDER_INDEX: u32 = 7;
@@ -242,7 +244,7 @@ fn raw_call3(c: &mut Cpu, target: u32, a0: u64, a1: u64, a2: u64) -> R<u64> {
 /// target's owner) is `id`, compared as the whole 64-bit value.
 fn rider_matches(c: &mut Cpu, this: u32, id: u64) -> R<bool> {
     let target = read_chase(c, this, |a| a.target);
-    let owner = rd32(c, target.wrapping_add(TARGET_OWNER));
+    let owner = target_rider(c, target);
     gvcall(
         c,
         owner.wrapping_add(OWNER_RIDER),
@@ -868,7 +870,8 @@ mod tests {
     const ALGO_RIG: u32 = 0x30;
     const ALGO_EYE: u32 = 0x40;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{DATA, GAME_GP, Rng, maybe_stale};
+    use ssx3_game_base::camera_target::RiderCameraTarget;
 
     const RACE_PLAYERS: u32 = 0x78;
 
@@ -1260,6 +1263,8 @@ mod tests {
                 };
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = id;
+                // Half the seeds: the target is a live typed object with a wrong rider word.
+                maybe_stale::<RiderCameraTarget>(c, r, TARGET);
             },
         );
     }
@@ -1453,6 +1458,8 @@ mod tests {
                 };
                 c.g[A0][0] = sx(OBJ);
                 c.g[A1][0] = id;
+                // Half the seeds: the target is a live typed object with a wrong rider word.
+                maybe_stale::<RiderCameraTarget>(c, r, TARGET);
             },
         );
     }

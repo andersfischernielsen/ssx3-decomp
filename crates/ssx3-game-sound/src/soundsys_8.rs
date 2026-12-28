@@ -78,7 +78,8 @@ const SM_FREE_HEAD: u32 = 0x310;
 const SM_BASE_SET: u32 = 0x31c;
 const SPU_BLOCK_SIZE: u32 = 0x18;
 
-/// `MIDIBanks_PushPlayParams`: `banks->track` (`+0`) and the per-record `(PlayParams*, channel)`
+/// `MIDIBanks_PushPlayParams`: `banks->track` (`+0`, `cBankSys::_vb$12cBankManager`, a typed
+/// `VbPtr` read with `vbase`) and the per-record `(PlayParams*, channel)`
 /// pair array (`+0x10`). The track's descriptor at `+0x1d8`: `+0x20` is the record base pointer,
 /// `+0x34`/`+0x38`/`+0x3c` are the parallel arrays, `+0x40` is the cleared 8-byte slot;
 /// `+0x60..+0x84` are the parameter arrays. `+0x1f4` is the write cursor and `+0x1dc..+0x1f4`
@@ -239,7 +240,7 @@ fn div_rem(n: i32, d: i32) -> i32 {
 /// `void MIDIBanks_PushPlayParams(Bank *banks, const PlayParams *p, int channel)` (0x2a8450):
 /// append one play-parameter record to the bank track's ring buffers.
 pub fn midi_banks_push_play_params(c: &mut Cpu, banks: u32, p: u32, channel: u32) -> R<()> {
-    let track = rd32(c, banks.wrapping_add(MIDI_TRACK));
+    let track = vbase(c, banks.wrapping_add(MIDI_TRACK));
     let desc = track.wrapping_add(MIDI_DESC);
 
     let cursor = with_audio_base(c, desc, BANK_MONITOR, |a| {
@@ -356,13 +357,13 @@ pub fn midi_banks_push_play_params(c: &mut Cpu, banks: u32, p: u32, channel: u32
     let v0 = opts(c, desc, |a| a.opts_close_on_end);
     wr32(c, v1.wrapping_shl(2).wrapping_add(v0), 1);
 
-    let track = rd32(c, banks.wrapping_add(MIDI_TRACK));
+    let track = vbase(c, banks.wrapping_add(MIDI_TRACK));
     let slots = read_audio_base(c, banks, MIDI_SYS, |a| a.midi_banks);
     let cur = opts_cursor(c, track.wrapping_add(MIDI_DESC));
     let at = cur.wrapping_shl(3).wrapping_add(slots);
     wr32(c, at, p);
 
-    let track = rd32(c, banks.wrapping_add(MIDI_TRACK));
+    let track = vbase(c, banks.wrapping_add(MIDI_TRACK));
     let slots = read_audio_base(c, banks, MIDI_SYS, |a| a.midi_banks);
     let cur = opts_cursor(c, track.wrapping_add(MIDI_DESC));
     let at = cur.wrapping_shl(3).wrapping_add(slots);
@@ -1326,6 +1327,7 @@ mod tests {
                 }
                 c.bus.write32(MIDI_BANKS + MIDI_TRACK, MIDI_TRACK_AT);
                 c.bus.write32(MIDI_BANKS + MIDI_TRACK_SLOTS, MIDI_SLOTS);
+                adopt_vbases(c, seed, &[MIDI_BANKS + MIDI_TRACK]);
                 set_args(c, &[MIDI_BANKS, MIDI_PARAM, seed % 16]);
             },
         );

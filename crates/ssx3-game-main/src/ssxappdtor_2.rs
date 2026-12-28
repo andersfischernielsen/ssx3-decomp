@@ -32,6 +32,7 @@ use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::world::world_cache;
+use ssx3_game_base::wscript_state::read_menu_queue;
 
 type R<T> = Result<T, Unwound>;
 
@@ -143,12 +144,12 @@ const ENTRY_RIDER: u32 = 0x6c0;
 const RIDER_DELTA: u32 = 0x98;
 const RIDER_RESET_SLOT: u32 = 0x9c;
 
-/// `ScriptMan` message queue layout.
-const SCRIPT_QUEUE_HEAD: u32 = 0x1c4;
-const SCRIPT_QUEUE_TAIL: u32 = 0x1c8;
-const MESSAGE_TYPE: u32 = 0x04;
-const MESSAGE_WORD0: u32 = 0x00;
-const MESSAGE_WORD8: u32 = 0x08;
+/// `cWScriptMan::MissionMenuQueue` (a typed `MissionMenuQueue`).
+const MENU_QUEUE: u32 = 0x1c4;
+/// The popped `tMissionMenuQueueEntry` (inside the typed queue): `MissionId`, `Cmd`, `Being`.
+const ENTRY_MISSION_ID: u32 = 0x00;
+const ENTRY_CMD: u32 = 0x04;
+const ENTRY_BEING: u32 = 0x08;
 const MESSAGE_HASH: u32 = 0x38;
 
 /// `UIEngine`'s node pointer and the node's vtable pointer.
@@ -689,6 +690,13 @@ fn update_ui_finish(c: &mut Cpu, low: u32, mask_loaded: u64) -> R<u64> {
     if current & 1 == 0 { Ok(0) } else { Ok(1) }
 }
 
+/// A word of the menu-queue entry the pop answered: the entry lies inside the typed queue (any
+/// other address reads the guest word).
+fn entry_word(c: &mut Cpu, entry: u32, field: u32) -> u64 {
+    let at = entry.wrapping_add(field);
+    c.peek_span(at, 4, |c| c.lw(at))
+}
+
 /// `bool GameModule_UpdatePauseAndUI(self)` (0x244b48): the per-frame UI update. Returns 1
 /// when the game should simulate this frame, 0 otherwise.
 pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
@@ -698,14 +706,13 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
     let active = call_full(c, GAME_UI_ACTIVE_CHECK, [fa4, 0, 0, 0, 0, 0, 0, 0])?;
     let mut pending_word = c.lw(gp_off(c, GP_PENDING_PAUSE));
     if active == 0 {
-        let script = sx(c.read_object::<GameModule, _>(low, |g| g.wscript_man));
-        let head = c.lw((script as u32).wrapping_add(SCRIPT_QUEUE_HEAD));
-        let tail = c.lw((script as u32).wrapping_add(SCRIPT_QUEUE_TAIL));
-        if head != tail {
-            let queue = sx((script as u32).wrapping_add(SCRIPT_QUEUE_HEAD));
-            let msg = call_full(c, SCRIPT_QUEUE_POP, [queue, 0, 0, 0, 0, 0, 0, 0])?;
+        let script = c.read_object::<GameModule, _>(low, |g| g.wscript_man);
+        let queue = script.wrapping_add(MENU_QUEUE);
+        let (current, next) = read_menu_queue(c, queue, |q| (q.current, q.next));
+        if current != next {
+            let msg = call_full(c, SCRIPT_QUEUE_POP, [sx(queue), 0, 0, 0, 0, 0, 0, 0])?;
             let msg_low = msg as u32;
-            let kind = c.lw(msg_low.wrapping_add(MESSAGE_TYPE));
+            let kind = entry_word(c, msg_low, ENTRY_CMD);
             if kind == 8 {
                 call_full(c, GAME_UI_OPEN_SCREEN, [0x1d, 0, 0, 0, 0, 0, 0, 0])?;
                 push_pause(c, PAUSE_ID_3);
@@ -716,9 +723,9 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
             }
             if kind == 9 {
                 let script_now = sx(c.read_object::<GameModule, _>(low, |g| g.wscript_man));
-                let word0 = c.lw(msg_low.wrapping_add(MESSAGE_WORD0));
-                let word8 = c.lw(msg_low.wrapping_add(MESSAGE_WORD8));
-                call_full(c, SCRIPT_CALL, [script_now, word0, 5, word8, 0, 0, 0, 0])?;
+                let mission = entry_word(c, msg_low, ENTRY_MISSION_ID);
+                let being = entry_word(c, msg_low, ENTRY_BEING);
+                call_full(c, SCRIPT_CALL, [script_now, mission, 5, being, 0, 0, 0, 0])?;
                 let ui = sx(c.read_object::<GameModule, _>(low, |g| g.ui_engine));
                 let stack = sx((ui as u32).wrapping_add(UI_ENGINE_STACK));
                 let hash = call_full(
@@ -729,7 +736,7 @@ pub fn game_module_update_pause_and_ui(c: &mut Cpu, this_full: u64) -> R<u64> {
                 let state = call_full(c, UI_STATE_FIND, [stack, hash, 0, 0, 0, 0, 0, 0])?;
                 if state != 0 {
                     let script_man = c.lw(gp_off(c, GP_SCRIPT_MAN));
-                    let queue = sx((script_man as u32).wrapping_add(SCRIPT_QUEUE_HEAD));
+                    let queue = sx((script_man as u32).wrapping_add(MENU_QUEUE));
                     call_full(c, SCRIPT_QUEUE_POP_ONE, [queue, 0, 0, 0, 0, 0, 0, 0])?;
                     return Ok(0);
                 }
@@ -1088,13 +1095,14 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use crate::ssxappdtor::hint_fixture;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, T2, T3, V0, V1};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::input::Input;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::MissionMenuQueue;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
     const GATE: u32 = DATA + 0x3640;
@@ -2345,10 +2353,10 @@ mod tests {
                 put32(c, GAME_GP.wrapping_sub(0x69c), (seed % 4) as u32);
                 put32(c, GAME_GP.wrapping_sub(0x6a0), 0);
                 put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                put32(c, SCRIPT + SCRIPT_QUEUE_HEAD, 0);
-                put32(c, SCRIPT + SCRIPT_QUEUE_TAIL, 0);
+                put32(c, SCRIPT + MENU_QUEUE, 0);
+                put32(c, SCRIPT + MENU_QUEUE + 4, 0);
                 put32(c, PLAYBACK + PLAYBACK_PAUSED, 0);
-                put32(c, MSG + MESSAGE_TYPE, 0);
+                put32(c, MSG + ENTRY_CMD, 0);
                 put32(c, REPLAY, 0);
                 put64(c, CFG + CFG_HASH, full64(&mut r));
                 put64(c, CFG + CFG_MSG, MSG as u64);
@@ -2407,39 +2415,39 @@ mod tests {
                     }
                     8 => {
                         put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
-                        put32(c, SCRIPT + SCRIPT_QUEUE_HEAD, 0);
-                        put32(c, SCRIPT + SCRIPT_QUEUE_TAIL, 0);
+                        put32(c, SCRIPT + MENU_QUEUE, 0);
+                        put32(c, SCRIPT + MENU_QUEUE + 4, 0);
                     }
                     9 => {
-                        put32(c, SCRIPT + SCRIPT_QUEUE_HEAD, 0);
-                        put32(c, SCRIPT + SCRIPT_QUEUE_TAIL, 1);
+                        put32(c, SCRIPT + MENU_QUEUE, 0);
+                        put32(c, SCRIPT + MENU_QUEUE + 4, 1);
                         put64(c, CFG + CFG_MSG, high_bits(&mut r, seed) | MSG as u64);
-                        put32(c, MSG + MESSAGE_TYPE, 8);
+                        put32(c, MSG + ENTRY_CMD, 8);
                         put64(c, CFG + CFG_AUDIO, whole_any(&mut r, v));
                     }
                     10 => {
-                        put32(c, SCRIPT + SCRIPT_QUEUE_HEAD, 0);
-                        put32(c, SCRIPT + SCRIPT_QUEUE_TAIL, 1);
+                        put32(c, SCRIPT + MENU_QUEUE, 0);
+                        put32(c, SCRIPT + MENU_QUEUE + 4, 1);
                         put64(c, CFG + CFG_MSG, high_bits(&mut r, seed) | MSG as u64);
-                        put32(c, MSG + MESSAGE_TYPE, 9);
+                        put32(c, MSG + ENTRY_CMD, 9);
                         put64(c, CFG + CFG_HASH, whole_any(&mut r, v));
                         put64(c, CFG + CFG_FIND_STATE, whole_nonzero(&mut r, v + 1));
                     }
                     11 => {
-                        put32(c, SCRIPT + SCRIPT_QUEUE_HEAD, 0);
-                        put32(c, SCRIPT + SCRIPT_QUEUE_TAIL, 1);
+                        put32(c, SCRIPT + MENU_QUEUE, 0);
+                        put32(c, SCRIPT + MENU_QUEUE + 4, 1);
                         put64(c, CFG + CFG_MSG, MSG as u64);
-                        put32(c, MSG + MESSAGE_TYPE, 9);
+                        put32(c, MSG + ENTRY_CMD, 9);
                         put64(c, CFG + CFG_HASH, whole_any(&mut r, v));
                         put64(c, CFG + CFG_FIND_STATE, 0);
                     }
                     12 => {
-                        put32(c, SCRIPT + SCRIPT_QUEUE_HEAD, 0);
-                        put32(c, SCRIPT + SCRIPT_QUEUE_TAIL, 1);
+                        put32(c, SCRIPT + MENU_QUEUE, 0);
+                        put32(c, SCRIPT + MENU_QUEUE + 4, 1);
                         put64(c, CFG + CFG_MSG, MSG as u64);
                         put32(
                             c,
-                            MSG + MESSAGE_TYPE,
+                            MSG + ENTRY_CMD,
                             [7u32, 0, 10, 0xffff_ffff][(v % 4) as usize],
                         );
                     }
@@ -2473,16 +2481,16 @@ mod tests {
                         );
                     }
                     17 => {
-                        put32(c, SCRIPT + SCRIPT_QUEUE_HEAD, 0);
-                        put32(c, SCRIPT + SCRIPT_QUEUE_TAIL, 1);
+                        put32(c, SCRIPT + MENU_QUEUE, 0);
+                        put32(c, SCRIPT + MENU_QUEUE + 4, 1);
                         put64(c, CFG + CFG_MSG, MSG as u64);
-                        put32(c, MSG + MESSAGE_TYPE, 7);
+                        put32(c, MSG + ENTRY_CMD, 7);
                         put32(c, GAME_GP.wrapping_sub(0x1024), 0);
                         put64(c, CFG + CFG_AUDIO, whole_any(&mut r, v));
                     }
                     18 => {
-                        put32(c, SCRIPT + SCRIPT_QUEUE_HEAD, 0);
-                        put32(c, SCRIPT + SCRIPT_QUEUE_TAIL, 0);
+                        put32(c, SCRIPT + MENU_QUEUE, 0);
+                        put32(c, SCRIPT + MENU_QUEUE + 4, 0);
                         put32(c, GAME_GP.wrapping_sub(0x1024), 0xffff_ffff);
                         set_active(c, 1, whole_nonzero(&mut r, v + 3));
                     }
@@ -2498,6 +2506,19 @@ mod tests {
                     _ => {
                         // k == 16 or 19..=23 are covered above; this is unreachable.
                     }
+                }
+                if v % 4 == 2 && c.bus.read64(CFG + CFG_MSG) as u32 == MSG {
+                    // The pop answers an entry inside the queue, as the typed ring does.
+                    let entry = SCRIPT + MENU_QUEUE + 8 + 0xc * (r.next_u32() % 16);
+                    for w in 0..3 {
+                        let word = c.bus.read32(MSG + 4 * w);
+                        put32(c, entry + 4 * w, word);
+                    }
+                    let high = c.bus.read64(CFG + CFG_MSG) & !0xffff_ffff;
+                    put64(c, CFG + CFG_MSG, high | entry as u64);
+                }
+                if v % 2 == 0 {
+                    adopt_stale::<MissionMenuQueue>(c, SCRIPT + MENU_QUEUE);
                 }
                 if seed % 2 == 0 {
                     ssx3_game_base::replay::adopt_replay(c, REPLAY);

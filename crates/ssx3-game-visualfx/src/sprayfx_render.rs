@@ -22,9 +22,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::guest_struct::GuestField;
 use ssx3_game_base::emitter::read_dyn_emitter;
 use ssx3_game_base::race::read_rider;
-use ssx3_game_base::race::rider_handler::{read_board_spark_fx, read_dynamic_spray_fx};
+use ssx3_game_base::race::rider_handler::{DrawState, read_board_spark_fx, read_dynamic_spray_fx};
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -114,10 +115,6 @@ pub fn spray_render(c: &mut Cpu, this: u32) -> R<()> {
 
 const SPARK_QUADS: u32 = 0x30;
 const SPARK_SIZES: u32 = 0x60;
-/// The word after each draw state's four bit-group words (`+0x10`: the slot ids, not a field of
-/// the typed `DrawState`, so a guest word).
-const SPARK_TRAIL_STATE_TAIL: u32 = 0x7c + 0x10;
-const SPARK_QUAD_STATE_TAIL: u32 = 0x90 + 0x10;
 const SPARK_QUAD_COUNT: u32 = 3;
 
 /// The one-time statics of the quad draw: the texture origin (`gp + 0x23e0`, flag `0x23e8`), the
@@ -129,15 +126,21 @@ const TINT_READY: i32 = 0x23f8;
 const SCALE_READY: i32 = 0x23fc;
 const SCALE: u32 = 0x004d_57a0;
 
-/// Push a copy of the top render state, then the draw state (its four bit-group words and the
-/// word after them) on top of it.
-fn push_state(c: &mut Cpu, groups: [u32; 4], tail: u32) {
+/// The five words of a draw state: its four bit-group words and the word after them (`+0x10`, the
+/// slot ids: no named field of `DrawState`, the record keeps it among its unnamed bytes).
+fn state_words(s: &DrawState) -> [u32; 5] {
+    let mut b = [0u8; 0x14];
+    s.to_le(&mut b);
+    core::array::from_fn(|i| u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().expect("word")))
+}
+
+/// Push a copy of the top render state, then the draw state (its five words) on top of it.
+fn push_state(c: &mut Cpu, words: [u32; 5]) {
     let gfx = gp_rd(c, GFX_STATE_OBJECT);
     let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP));
     copy_bytes::<0x14>(c, top, top.wrapping_add(STATE_SIZE));
     let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP)).wrapping_add(STATE_SIZE);
     wr32(c, gfx.wrapping_add(GFX_STACK_TOP), top);
-    let words = [groups[0], groups[1], groups[2], groups[3], tail];
     for (i, w) in words.into_iter().enumerate() {
         for (j, b) in w.to_le_bytes().into_iter().enumerate() {
             c.bus.write8(top.wrapping_add((4 * i + j) as u32), b);
@@ -187,18 +190,16 @@ pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, EMITTER_RENDER, [emitter, 7])?;
     }
     if read_board_spark_fx(c, this, |s| s.render_sparks) != 0 {
-        let groups = read_board_spark_fx(c, this, |s| s.spark_draw_state.m_bit_groups);
-        let tail = c.bus.read32(this.wrapping_add(SPARK_TRAIL_STATE_TAIL));
-        push_state(c, groups, tail);
+        let words = read_board_spark_fx(c, this, |s| state_words(&s.spark_draw_state));
+        push_state(c, words);
         let gfx = gp_rd(c, GFX_STATE_OBJECT);
         let strip = read_board_spark_fx(c, this, |s| s.spark_emitter);
         gvcall(c, gfx, GFX_SUB, GFX_DRAW_EMITTER, &[strip])?;
         pop_state(c);
     }
     if read_board_spark_fx(c, this, |s| s.render_spark_flash) != 0 {
-        let groups = read_board_spark_fx(c, this, |s| s.spark_flash_draw_state.m_bit_groups);
-        let tail = c.bus.read32(this.wrapping_add(SPARK_QUAD_STATE_TAIL));
-        push_state(c, groups, tail);
+        let words = read_board_spark_fx(c, this, |s| state_words(&s.spark_flash_draw_state));
+        push_state(c, words);
         init_sprite_statics(c);
         framed(c, 0x80, |c, buf| {
             for i in 0..SPARK_QUAD_COUNT {

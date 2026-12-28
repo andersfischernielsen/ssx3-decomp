@@ -2,16 +2,16 @@
 //! `list-n31-seg-seg_1fbe38-5`): three world-script bind functions (object slot 36, collect
 //! items, collect set) and three world-object factories (anim delta, anim combo, conveyor).
 //!
-//! The script manager, world-cache tag tables, `gp`-relative globals, static default records,
-//! type tables and the result slot stay in guest RAM at their real addresses and layouts,
-//! reached through the named offsets below. Calls into code that is still register-level stay
-//! `call_full` calls by address with whole 64-bit argument lanes (same-unit calls included), so
-//! the call logs match the generated bodies'. The parameter block is kept in a Rust array;
-//! `MEM_copy` is still called with the old frame's stack destination for the call log, but the
-//! typed body reads the default record directly and does not read callee-written stack scratch.
-//! Only the blocks that are passed on to a legacy callee (the collect-items manager's `args + 1`
-//! pointer and the factories' attach/allocate/constructor buffer) are written into a stack
-//! scratch buffer of the old frame's size for that one call.
+//! The script manager is read typed (`ssx3_game_base::wscript_state`). The world-cache tag tables,
+//! `gp`-relative globals, static default records, type tables and the result slot stay in guest RAM
+//! at their real addresses and layouts, reached through the named offsets below. Calls into code
+//! that is still register-level stay `call_full` calls by address with whole 64-bit argument lanes
+//! (same-unit calls included), so the call logs match the generated bodies'. The parameter block is
+//! kept in a Rust array; `MEM_copy` is still called with the old frame's stack destination for the
+//! call log, but the typed body reads the default record directly and does not read callee-written
+//! stack scratch. Only the blocks that are passed on to a legacy callee (the collect-items
+//! manager's `args + 1` pointer and the factories' attach/allocate/constructor buffer) are written
+//! into a stack scratch buffer of the old frame's size for that one call.
 //!
 //! Floats: the parameter fill's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`)
 //! and the factories' static initialisers write the exact float bit patterns the generated
@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::{the_wscript_man, wscript_inst};
 
 type R<T> = Result<T, Unwound>;
 
@@ -42,8 +43,11 @@ const WSCRIPT_MAN_DEFINE_COLLECT_SET: u32 = 0x0030_b928;
 
 // --- Guest data, constants and field offsets. --------------------------------------------------
 
-/// `gp + 0xce8`: `cWScriptMan*`; its current instance record is at `+0x290`.
+/// `gp + 0xce8`: `cWScriptMan*`; its current instance record is at `+0x290` (read typed; the
+/// fixtures write them).
+#[cfg(test)]
 const GP_MANAGER: u32 = 0xce8;
+#[cfg(test)]
 const MANAGER_INSTANCE: u32 = 0x290;
 /// Instance record active node (`+0xc`), its vtable (`+0xc`) and the signal slot at `+0x120`.
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
@@ -230,10 +234,9 @@ fn fill_block(
 
 /// Resolve a script instance id (`0xffffffff`: the manager's current instance) through the
 /// world-cache tag tables; the result is the instance record pointer or 0.
-fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
+fn lookup_instance(c: &mut Cpu, id: u32) -> u32 {
     if id == 0xffff_ffff {
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return wscript_inst(c);
     }
     find_instance(c, id)
 }
@@ -280,7 +283,7 @@ pub fn w_script_fn_object_slot36(c: &mut Cpu, out_full: u64, count: u64, params:
             SIGNAL_TYPES,
             SIGNAL_LOOP_HEAD,
         );
-        let object = lookup_instance(c, gp, block[0]);
+        let object = lookup_instance(c, block[0]);
         let active = rd32(c, object.wrapping_add(INSTANCE_ACTIVE_NODE));
         if active != 0 {
             let vt = rd32(c, active.wrapping_add(NODE_VTABLE));
@@ -336,7 +339,7 @@ pub fn w_script_fn_add_collect_items(
         );
         let id = block[0];
         if id != 0xffff_ffff {
-            let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+            let manager = the_wscript_man(c);
             let args = dst | 4;
             let _ = call_full(
                 c,
@@ -393,7 +396,7 @@ pub fn w_script_fn_define_collect_set(
         );
         let pool_id = block[0];
         if pool_id != 0xffff_ffff {
-            let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+            let manager = the_wscript_man(c);
             let _ = call_full(
                 c,
                 WSCRIPT_MAN_DEFINE_COLLECT_SET,
@@ -489,7 +492,7 @@ fn factory_body(
             site.table,
             site.loop_head,
         );
-        let object = lookup_instance(c, gp, block[0]);
+        let object = lookup_instance(c, block[0]);
         if object != 0 {
             let active = rd32(c, object.wrapping_add(INSTANCE_ACTIVE_NODE));
             let mut attached = false;
@@ -646,11 +649,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
     const GP_TAG_ROOT: u32 = 0x16c8;
     const SECTIONS_LIST_OFFSET: u32 = 0x08;
@@ -1117,6 +1121,7 @@ mod tests {
             c.g[A0][0] = out_full;
             c.g[A1][0] = count;
             c.g[A2][0] = params_full;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1225,6 +1230,7 @@ mod tests {
             c.g[A0][0] = out_full;
             c.g[A1][0] = count;
             c.g[A2][0] = params_full;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1250,6 +1256,7 @@ mod tests {
             c.g[A0][0] = out_full;
             c.g[A1][0] = count;
             c.g[A2][0] = params_full;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1275,6 +1282,7 @@ mod tests {
             c.g[A0][0] = out_full;
             c.g[A1][0] = count;
             c.g[A2][0] = params_full;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 }

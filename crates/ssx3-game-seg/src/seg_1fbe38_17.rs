@@ -2,15 +2,15 @@
 //! `list-n31-seg-seg_1fbe38-17`): the section-event script function, the rider in-tunnel
 //! function and the multi-particle spawn script function, in list order.
 //!
-//! The script manager, rider chain, world-cache/section-manager pointers, `gp`-relative init
-//! flags and the static templates stay in guest RAM at their real addresses and layouts, reached
-//! through the named offsets below. Calls into code that is still register-level stay
-//! `call_full` calls by address with whole 64-bit argument lanes (the same shard callees
-//! included), so the call logs match the generated bodies'. The script parameter records are
-//! kept in Rust arrays and the template copy (`MEM_copy`) is still called with the old stack
-//! scratch destination for its real side effect and call log; the multi-particle record is
-//! written back into that stack buffer only to lend it to the one `CreateSlot` call (accepted
-//! Rule 4 bridge).
+//! The world-script manager's `being` is read typed (`wscript_state::read_wscript_man`). The rider
+//! chain, world-cache/section-manager pointers, `gp`-relative init flags and the static templates
+//! stay in guest RAM at their real addresses and layouts, reached through the named offsets below.
+//! Calls into code that is still register-level stay `call_full` calls by address with whole 64-bit
+//! argument lanes (the same shard callees included), so the call logs match the generated bodies'.
+//! The script parameter records are kept in Rust arrays and the template copy (`MEM_copy`) is still
+//! called with the old stack scratch destination for its real side effect and call log; the
+//! multi-particle record is written back into that stack buffer only to lend it to the one
+//! `CreateSlot` call (accepted Rule 4 bridge).
 //!
 //! Floats: the parameter integer-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`), and
 //! the multi-particle defaults are written as their exact float bit words. Not reproduced on
@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, with_rider};
+use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,7 +77,7 @@ const MULTIPARTICLE_CREATE_SLOT: u32 = 0x0035_7a78;
 
 /// `gp - 0x848`: the `SSXApp` singleton pointer (its `Game` at `+0x84`).
 const GP_SSXAPP: u32 = 0x848;
-/// `gp + 0xce8`: the world-script manager (`WScriptMan`).
+/// `gp + 0xce8`: the world-script manager (`WScriptMan`, typed: `being`).
 const GP_MANAGER: u32 = 0x0ce8;
 /// `gp + 0x0f38`: `TheMultiParticleMan`.
 const GP_MULTIPARTICLE_MAN: u32 = 0x0f38;
@@ -356,7 +357,7 @@ pub fn w_script_fn_section_event_command(
             SECTION_FILL_HEAD,
         );
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being = c.lw(manager);
+        let being = sx(read_wscript_man(c, manager, |m| m.being) as u32);
         let app = rd32(c, gp.wrapping_sub(GP_SSXAPP));
         let mut ok = 0u64;
         if being != u64::MAX {
@@ -430,7 +431,7 @@ pub fn w_script_fn_section_event_command(
 pub fn rider_in_tunnel_func(c: &mut Cpu, out_full: u64) -> u64 {
     let gp = c.g[GP][0] as u32;
     let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-    let being = c.lw(manager);
+    let being = sx(read_wscript_man(c, manager, |m| m.being) as u32);
     if being != u64::MAX {
         let app = rd32(c, gp.wrapping_sub(GP_SSXAPP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
@@ -578,8 +579,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::hold_live;
+    use crate::difftest::{adopt_stale, hold_live};
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_AI: u32 = 0x0c;
@@ -1082,6 +1084,9 @@ mod tests {
             put32(c, rec + 8, 0x1357_9bdf);
             put32(c, rec + 0xc, *kind);
         }
+        if fakes::mix(seed as u64 ^ 0x5c41) & 1 == 1 {
+            adopt_stale::<WScriptMan>(c, MANAGER1);
+        }
         fill(c, &mut r, OUT1, 8);
         let out = OUT1 + 4 * (((seed / 13) % 2) as u32);
         let out_full = high_bits(&mut r, seed / 3 + 1) | out as u64;
@@ -1149,6 +1154,9 @@ mod tests {
             if rider != 0 {
                 hold_live::<Rider>(c, rider);
             }
+        }
+        if fakes::mix(seed as u64 ^ 0x5c41) & 1 == 1 {
+            adopt_stale::<WScriptMan>(c, MANAGER2);
         }
         fill(c, &mut r, LUNO_NIL, 3);
         fill(c, &mut r, OUT2, 4);

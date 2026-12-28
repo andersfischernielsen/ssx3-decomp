@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -136,11 +137,13 @@ fn first_free(c: &mut Cpu, ai: u32) -> u32 {
     list_count(c, ai, RiderList::Roster) as u32
 }
 
-/// A player (or actor) object: the rider (`+0x18`).
+/// A player (or actor) object: the rider (`+0x18`, the ground-motion part's virtual-base
+/// pointer, read through `vbase`).
 const PLAYER_RIDER: u32 = 0x18;
 /// The mission rider player object (`0x1950` bytes): the rider base lives at `+0xe10`; the
-/// object holds the virtual-base pointer to it at 31 places (gcc 2.9x), the first of which is
-/// the player's rider pointer (`+0x18`); then the word `+0xde8`.
+/// object holds the virtual-base pointer to it at 31 places (gcc 2.9x, the rider handler's
+/// `_vb$6cRider` words, `vbase::RIDER_HANDLER_VBASES`, typed once the constructor adopts them),
+/// the first of which is the player's rider pointer (`+0x18`); then the word `+0xde8`.
 const MISSION_SIZE: u32 = 0x1950;
 const MISSION_RIDER_AT: u32 = 0xe10;
 const MISSION_BASE_LINKS: [u32; 31] = [
@@ -271,11 +274,11 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
     )?;
     let base = mem.wrapping_add(MISSION_RIDER_AT);
     for off in MISSION_BASE_LINKS {
-        wr32(c, mem.wrapping_add(off), base);
+        set_vbase(c, mem.wrapping_add(off), base);
     }
     gcall(c, RIDER_CTOR, [base])?;
     gcall(c, PLAYER_CTOR, [mem, 0])?;
-    let rider = rd32(c, mem.wrapping_add(PLAYER_RIDER));
+    let rider = vbase(c, mem.wrapping_add(PLAYER_RIDER));
     wr32(c, rider.wrapping_add(RB_VT_6E8), VT_6E8);
     wr32(c, rider.wrapping_add(RB_VT_6D0), VT_6D0);
     wr32(c, rider.wrapping_add(RB_VT_6C0), VT_6C0);
@@ -296,7 +299,7 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
     let rider = if mem == 0 {
         0
     } else {
-        rd32(c, mem.wrapping_add(PLAYER_RIDER))
+        vbase(c, mem.wrapping_add(PLAYER_RIDER))
     };
     list_set(c, ai, RiderList::Roster, index, rider);
     with_rider(c, rider, |r| r.ai_index = index as i32);
@@ -304,9 +307,9 @@ pub fn ai_create_mission_rider(c: &mut Cpu, ai: u32) -> R<()> {
     with_rider(c, rider, |r| r.view_index = 0);
     // The rider's creation and load (register-level) look at the slot table in guest RAM.
     c.release_object(ai);
-    let rider = rd32(c, mem.wrapping_add(PLAYER_RIDER));
+    let rider = vbase(c, mem.wrapping_add(PLAYER_RIDER));
     gcall(c, RIDER_CREATE_FOCUS_BOX, [rider])?;
-    let rider = rd32(c, mem.wrapping_add(PLAYER_RIDER));
+    let rider = vbase(c, mem.wrapping_add(PLAYER_RIDER));
     gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
     let rider = list_get(c, ai, RiderList::Roster, index);
     gcall(c, RIDER_LOAD, [rider, 0])?;
@@ -347,7 +350,7 @@ pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
             let rider = if actor == 0 {
                 0
             } else {
-                rd32(c, actor.wrapping_add(PLAYER_RIDER))
+                vbase(c, actor.wrapping_add(PLAYER_RIDER))
             };
             list_set(c, ai, RiderList::Roster, slot, rider);
             with_rider(c, rider, |r| r.ai_index = idx as i32);
@@ -361,7 +364,7 @@ pub fn ai_create_actor_riders(c: &mut Cpu, ai: u32) -> R<()> {
             let rider = list_get(c, ai, RiderList::Roster, slot);
             slot = slot.wrapping_add(1);
             with_rider(c, rider, |r| r.view_index = -1);
-            let rider = rd32(c, actor.wrapping_add(PLAYER_RIDER));
+            let rider = vbase(c, actor.wrapping_add(PLAYER_RIDER));
             gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
             idx = idx.wrapping_add(1);
             let n = list_count(c, ai, RiderList::Actors) as u32;
@@ -582,10 +585,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, hold_live, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::race::rider_owner::PlayerFields;
+    use ssx3_game_base::vbase::VbPtr;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -900,6 +904,16 @@ mod tests {
                 hold_live::<PlayerFields>(c, player + OWN_FIELDS);
                 hold_live::<Rider>(c, player + MISSION_RIDER_AT);
             }
+            // Half the seeds: the 31 virtual-base words of every allocated player are live typed
+            // words (stale in the block), so the links go into them and the rider reads come out.
+            if r.next_u32() % 2 == 0 {
+                for k in 0..8 {
+                    let player = ALLOCS + ALLOC_STRIDE * k;
+                    for off in MISSION_BASE_LINKS {
+                        adopt_stale::<VbPtr>(c, player + off);
+                    }
+                }
+            }
             args(c, &[AI]);
         }
     );
@@ -936,6 +950,10 @@ mod tests {
             }
             for k in 0..3 {
                 hold_live::<Rider>(c, RIDERS + RIDER_STRIDE * k);
+            }
+            // Half the seeds per actor: its rider word is a live typed virtual-base pointer.
+            for k in 0..6 {
+                maybe_stale::<VbPtr>(c, r, ACTORS + ACTOR_STRIDE * k + PLAYER_RIDER);
             }
             fill(c, r, IFACE, 0x20);
             fill(c, r, VT_IFACE, 0x20);

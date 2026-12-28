@@ -41,6 +41,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::{
+    adopt_rider_camera_target, target_rider, with_rider_camera_target,
+};
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{
     Ai, ChaseAlgorithm, GameCamera, GameModule, IntHint, algorithm_base, camera_base,
@@ -144,7 +147,8 @@ const CAM_SNAP: u32 = 0x4a4;
 const CAM_VTABLE_DESTROYING: u32 = 0x0045_b888;
 const CAM_VTABLE_BASE: u32 = 0x0045_b8b0;
 
-// The rider camera target.
+// The rider camera target (`camera_target::RiderCameraTarget`): its rider.
+#[cfg(test)]
 const TARGET_RIDER: u32 = 0x4;
 
 // The roll jitterer (`CameraWobble`).
@@ -638,7 +642,7 @@ fn avoid_collision(c: &mut Cpu, cam: u32, fb: u32) -> R<()> {
 /// Read a target vector by value when the caller needs no guest buffer. `off` is the vector's
 /// offset in the rider (rotation, the matrix rows, the ground normals); another offset halts.
 pub(crate) fn target_quad(c: &mut Cpu, target: u32, off: u32) -> Vec4 {
-    let rider = rd32(c, target + TARGET_RIDER);
+    let rider = target_rider(c, target);
     let q = read_rider(c, rider, |r| match off {
         0x120 => r.rotation,
         0x1a0 => r.matrix[0],
@@ -690,7 +694,7 @@ pub fn rider_camera_target_get_prev_ground_normal(c: &mut Cpu, out: u32, target:
 
 /// The rider's surface state (the air predictor, `rider.air_predictor`).
 fn target_state(c: &mut Cpu, target: u32) -> u32 {
-    let rider = rd32(c, target + TARGET_RIDER);
+    let rider = target_rider(c, target);
     read_rider(c, rider, |r| r.air_predictor)
 }
 
@@ -1541,7 +1545,7 @@ pub fn relative_chase_camera_algorithm_ctor(c: &mut Cpu, this: u32, tuning: FpuF
 /// method 7 of the object at `+0x6c0` of the target's owner) is `id`.
 fn rider_matches(c: &mut Cpu, this: u32, id: u32) -> R<bool> {
     let target = chase_target(c, this);
-    let owner = rd32(c, target + 4);
+    let owner = target_rider(c, target);
     let rider = gvcall(c, owner + 0x6c0, 0, 7, &NO_ARGS)?;
     Ok(rider == id)
 }
@@ -1799,7 +1803,7 @@ pub fn chase_cam_controller_push_algorithm(
 pub fn chase_cam_controller_set_default_algorithm(c: &mut Cpu, this: u32, algorithm: u32) -> R<()> {
     wr32(c, this + CC_DEFAULT, algorithm);
     let object = rd32(c, this + CC_TARGET);
-    let owner = rd32(c, object + 4);
+    let owner = target_rider(c, object);
     let index = read_rider(c, owner, |r| r.view_index) as u32;
     wr32(c, GP_ALGORITHMS.wrapping_add(index << 2), algorithm);
     if rd32(c, this + CC_FLAGS) & 7 == 0 {
@@ -1875,7 +1879,7 @@ pub fn chase_cam_controller_enter_spoke_mode(c: &mut Cpu, this: u32) -> R<()> {
     wr32(c, this + CC_FLAGS, flags);
     if flags & 3 == 0 {
         let object = rd32(c, this + CC_TARGET);
-        let rider = rd32(c, object + 4);
+        let rider = target_rider(c, object);
         let state = gcall(c, RIDER_MAIN_STATE, [rider])?;
         let mut step = lit(c, 0x6b20);
         if state == 5 {
@@ -2687,7 +2691,7 @@ pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
 /// over the square root of the product of the squared lengths, clamped to [-1, 1]; 0 when
 /// either vector is zero or that root is below `gp - 0x6c50`.
 pub fn rider_camera_target_v23(c: &mut Cpu, this: u32) -> R<FpuF32> {
-    let rider = rd32(c, this + TARGET_RIDER);
+    let rider = target_rider(c, this);
     let state = read_rider(c, rider, |r| r.air_predictor);
     let (a, b) = read_air_predictor(c, state, |x| {
         (
@@ -2795,6 +2799,8 @@ pub fn game_camera_init(
     wr32(c, chase + 0xc, viewport);
     let target = gcall(c, MEM_ALLOC_NAMED, [8, 0x0045_b790, 0, 0])?;
     wr32(c, target, 0x0045_b7a8);
+    // The target is typed from here on (its rider; the vptr stays raw for the virtual calls).
+    adopt_rider_camera_target(c, target);
     let game = game_module(c);
     let [_, chase, _] = cam_controllers(c, this);
     let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
@@ -2819,7 +2825,7 @@ pub fn game_camera_init(
             return Err(Unwound);
         }
     };
-    wr32(c, target + 4, rider);
+    with_rider_camera_target(c, target, |t| t.rider = rider);
     gcall(c, CHASE_SET_TARGET_AT, [chase, target])?;
     c.f[12] = FpuF32::ONE.0;
     let [_, chase, _] = cam_controllers(c, this);
@@ -3289,7 +3295,7 @@ fn update_heading(c: &mut Cpu, this: u32, info: u32, buf: u32) -> R<V4> {
     let next = (idx.wrapping_add(1) as i32).wrapping_rem(5);
     set_pid(c, this, PID_INDEX, next as u32);
     let owner = chase_target(c, this);
-    let rider = rd32(c, owner + 4);
+    let rider = target_rider(c, owner);
     let state = read_rider(c, rider, |r| r.ground_material) as u32;
     let mut s = om + base;
     if state.wrapping_sub(0xb) < 3 {
@@ -4298,6 +4304,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
+    use ssx3_game_base::camera_target::RiderCameraTarget;
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::view_man::GameViewMan;
@@ -4651,6 +4658,12 @@ mod tests {
 
     // --- The rider camera target's getters. -------------------------------------------------------
 
+    /// Half the seeds: the rider camera target at `at` is a live typed object with wrong bytes
+    /// behind its rider word (after the fixture's last write to it).
+    fn live_target(c: &mut Cpu, r: &mut Rng, at: u32) {
+        crate::difftest::maybe_stale::<RiderCameraTarget>(c, r, at);
+    }
+
     macro_rules! quad_test {
         ($test:ident, $addr:expr, $gen:ident, $adapter:ident, $off:expr) => {
             #[test]
@@ -4662,6 +4675,7 @@ mod tests {
                     rq(c, r, RIDER + $off);
                     rq(c, r, OUT);
                     args(c, &[OUT, TARGET]);
+                    live_target(c, r, TARGET);
                 });
             }
         };
@@ -4721,6 +4735,7 @@ mod tests {
         let s = pick(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
         put32(c, STATE + STATE_SURFACE, s);
         args(c, &[TARGET]);
+        live_target(c, r, TARGET);
     }
 
     #[test]
@@ -5238,6 +5253,7 @@ mod tests {
         put32(c, ANS_LANDED, rider);
         let id = pick(r, &[rider, rider, rider.wrapping_add(1), 7]);
         args(c, &[P_THIS, id]);
+        live_target(c, r, P_CTL);
     }
 
     /// The rider matches (the reset runs) and does not (nothing).
@@ -5513,6 +5529,7 @@ mod tests {
                 let index = pick(r, &[0, 1, 2, 3]);
                 put32(c, rider + 0x870, index);
                 hold_live::<Rider>(c, rider);
+                live_target(c, r, P_TGT);
                 let flags = pick_rnd(r, &[0, 0, 1, 2, 4, 8, 0x10]);
                 put32(c, P_THIS + CC_FLAGS, flags);
                 let algorithm = r.next_u32();
@@ -5592,6 +5609,7 @@ mod tests {
                 put32(c, P_THIS + CC_FLAGS, flags);
                 put32(c, P_THIS + CC_TARGET, P_TGT);
                 put32(c, P_TGT + 4, P_OWN);
+                live_target(c, r, P_TGT);
                 let state = pick(r, &[5, 5, 4, 0]);
                 put32(c, ANS_STATE, state);
                 for off in [0x6b20, 0x6b1c, 0x6b18] {
@@ -6545,6 +6563,7 @@ mod tests {
             put32(c, GAME_GP - 0x6c4c, half_pi);
             c.f[13] = rf(r);
             args(c, &[TARGET]);
+            live_target(c, r, TARGET);
         });
     }
 
@@ -6709,6 +6728,7 @@ mod tests {
             put32(c, GAME_GP - off, v);
         }
         c.f[13] = rf(r);
+        live_target(c, r, K_RIG);
     }
 
     #[test]

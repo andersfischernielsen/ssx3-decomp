@@ -2,8 +2,9 @@
 //! `list-n31-seg-seg_1fbe38-15`): the career-check script function, the dead-fade and flex-bridge
 //! factories, and the roller and multi-spline modifier builders, in list order.
 //!
-//! The static parameter templates, their guarded init flags and `.lit4` words, the gp-relative kind
-//! tables, the world-cache tag tables, the script manager and instance records, the active nodes
+//! The world-script manager is typed (`wscript_state::read_wscript_man`: `inst`, `collide_info`,
+//! `intersect_info`). The static parameter templates, their guarded init flags and `.lit4` words,
+//! the gp-relative kind tables, the world-cache tag tables, the instance records, the active nodes
 //! and their v-tables, and `luno_gLunoNil` stay in guest RAM at their real addresses and layouts,
 //! reached through the named offsets below. Each factory copies its template into a stack scratch
 //! buffer of the old frame's size and fills the parameter block in place (the old argument loop
@@ -30,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,11 +53,9 @@ const LUNO_NIL: u32 = 0x004c_9098;
 const LUNO_TYPE_WORD: u32 = 0x08;
 const LUNO_TYPE_INT: u32 = 1;
 
+/// `gp + 0xce8`: `cWScriptMan*` (typed: `inst`, `collide_info`, `intersect_info`).
 const GP_MANAGER: u32 = 0xce8;
 
-const MANAGER_INSTANCE: u32 = 0x290;
-const MANAGER_COLLIDE: u32 = 0x294;
-const MANAGER_INTERSECT: u32 = 0x298;
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const NODE_VTABLE: u32 = 0x0c;
 const NODE_VT_IS_MOVE_NODE: u32 = 0x80;
@@ -155,7 +155,7 @@ fn write_luno_nil(c: &mut Cpu, out: u32) {
 fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
     if id == 0xffff_ffff {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return read_wscript_man(c, manager, |m| m.inst);
     }
     find_instance(c, id)
 }
@@ -491,8 +491,8 @@ pub fn wscript_fn_add_roller_modifier(
             let movable = move_node_query(c, node)?;
             if movable != 0 {
                 let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-                let collide = c.lw(manager.wrapping_add(MANAGER_COLLIDE));
-                let intersect = c.lw(manager.wrapping_add(MANAGER_INTERSECT));
+                let (collide, intersect) =
+                    read_wscript_man(c, manager, |m| (sx(m.collide_info), sx(m.intersect_info)));
                 call_full(
                     c,
                     ADD_ROLLER,
@@ -659,11 +659,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{adopt_stale, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
+
+    /// `cWScriptMan::Inst`, `CollideInfo` and `IntersectInfo`.
+    const MANAGER_INSTANCE: u32 = 0x290;
+    const MANAGER_COLLIDE: u32 = 0x294;
+    const MANAGER_INTERSECT: u32 = 0x298;
 
     const GP_TAG_ROOT: u32 = 0x16c8;
 
@@ -1326,6 +1332,9 @@ mod tests {
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;
             let id = seed_lookup(c, &mut r, cat);
+            if (seed / 3) % 2 == 1 {
+                adopt_stale::<WScriptMan>(c, MANAGER);
+            }
             let count = count_table()[((seed / 2) % 8) as usize];
             let initialized = seed % 2 == 1;
             put32(c, GAME_GP.wrapping_add(DEAD_FADE_FLAG), initialized as u32);
@@ -1380,6 +1389,9 @@ mod tests {
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;
             let id = seed_lookup(c, &mut r, cat);
+            if (seed / 3) % 2 == 1 {
+                adopt_stale::<WScriptMan>(c, MANAGER);
+            }
             let count = count_table()[((seed / 2) % 8) as usize];
             let initialized = seed % 2 == 1;
             put32(
@@ -1448,6 +1460,9 @@ mod tests {
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;
             let id = seed_lookup(c, &mut r, cat);
+            if (seed / 3) % 2 == 1 {
+                adopt_stale::<WScriptMan>(c, MANAGER);
+            }
             let count = count_table()[((seed / 2) % 8) as usize];
             let initialized = seed % 2 == 1;
             put32(c, GAME_GP.wrapping_add(ROLLER_FLAG), initialized as u32);
@@ -1496,6 +1511,9 @@ mod tests {
             seed_common(c, &mut r);
             let cat = (seed / 16) % 5;
             let id = seed_lookup(c, &mut r, cat);
+            if (seed / 3) % 2 == 1 {
+                adopt_stale::<WScriptMan>(c, MANAGER);
+            }
             let count = count_table()[((seed / 2) % 8) as usize];
             let initialized = seed % 2 == 1;
             put32(c, GAME_GP.wrapping_add(MULTI_FLAG), initialized as u32);

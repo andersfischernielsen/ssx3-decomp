@@ -3,7 +3,9 @@
 //! the trigger volume boundary-point search, the bounded-camera rider reset and the debug-menu
 //! item dispatch.
 //!
-//! Guest objects stay in RAM where the register-level code reads them, through named offsets.
+//! Guest objects stay in RAM where the register-level code reads them, through named offsets;
+//! the camera target's rider is typed state (`camera_target::target_rider`, adopted in
+//! `GameCamera_Init`).
 //! Calls into code that is still register-level (the trigger volume's virtual slots, the
 //! target's virtual slots, the rider's index query, `Math_Atan`, `Math_SinCos`, `logf`, the
 //! string/BigFile constructors and destructors, `World_SdbHasSections` and the BE queries) stay
@@ -32,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::target_rider;
 
 type R<T> = Result<T, Unwound>;
 /// Four VU lanes (x, y, z, w).
@@ -381,6 +384,8 @@ const SELF_IDEAL_DIST: u32 = 0x70;
 const SELF_LEAD_DIST: u32 = 0x74;
 const SELF_PITCH_LIMIT: u32 = 0x78;
 
+/// The camera target's rider (`RiderCameraTarget::rider`, `+0x4`); only fixtures write it raw.
+#[cfg(test)]
 const TARGET_OWNER: u32 = 0x4;
 const RIDER_OBJECT: u32 = 0x6c0;
 const RIDER_INDEX_SLOT: u32 = 0x38;
@@ -411,7 +416,7 @@ const LIT_WRAP_2PI: u32 = 0x63f8;
 pub fn bounded_camera_algorithm_base_reset_for_rider(c: &mut Cpu, this: u32, key: u64) -> R<()> {
     framed(c, 0xc0, |c, frame| {
         let target = rd32(c, this.wrapping_add(SELF_TARGET));
-        let owner = rd32(c, target.wrapping_add(TARGET_OWNER));
+        let owner = target_rider(c, target);
         let rider = owner.wrapping_add(RIDER_OBJECT);
         let rider_vt = rd32(c, rider);
         let rider_delta = c.lh(rider_vt.wrapping_add(RIDER_INDEX_SLOT)) as u32;
@@ -685,8 +690,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::camera_target::RiderCameraTarget;
 
     const GATE: u32 = DATA + 0x4840;
     const MAGIC: u32 = 0x5e32_0015;
@@ -1497,6 +1503,8 @@ mod tests {
         c.g[A1][0] = key;
         c.g[A2][0] = 0;
         c.g[A3][0] = 0;
+        // Half the seeds: the target is a live typed object with a wrong rider word behind it.
+        maybe_stale::<RiderCameraTarget>(c, &mut r, RST_TARGET);
     }
 
     fn old_reset_for_rider(c: &mut Cpu) {
@@ -1517,7 +1525,8 @@ mod tests {
     /// combinations of the forward vector for the two inlined `atan2`s (zero x, positive /
     /// non-positive y, negative x corrections), the zero horizontal length with z zero/positive/
     /// negative, the heading and pitch wrap floor corrections, both `Math_SinCos` calls, the eye
-    /// write at `+0x40` and the update slot call. Not reached: the pitch atan2's negative-length
+    /// write at `+0x40` and the update slot call; half the seeds read the target's rider from a
+    /// live typed object. Not reached: the pitch atan2's negative-length
     /// correction (the square root is non-negative) and callee unwind/event paths.
     #[test]
     fn bounded_camera_algorithm_base_reset_for_rider_boundary() {

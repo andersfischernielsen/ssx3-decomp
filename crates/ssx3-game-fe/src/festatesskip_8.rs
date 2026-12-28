@@ -37,8 +37,10 @@ use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::hud::{Hud1P, HudRiderInfo, read_hud, with_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_hud_fx, read_metrix, read_rider};
+use ssx3_game_base::script_engine::{read_script_engine, script_engine};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::view_count;
+use ssx3_game_base::wscript_state::{read_wscript_man, the_wscript_man};
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::softfp::fixunssfsi;
@@ -50,13 +52,11 @@ type R<T> = Result<T, Unwound>;
 
 /// Globals through `gp`.
 const WORLD: i32 = -0x848;
-const SCRIPT_ENGINE: i32 = -0x84c;
 const HUD_FLAGS: i32 = -0x6a0;
 const METER_ENABLED: i32 = -0x994;
 const INTRO_TEXT: i32 = -0xe74;
 const ICON_TEXTS: i32 = -0xf20;
 const ICON_POSITION: i32 = 0x1e60;
-const WSCRIPT: i32 = 0xce8;
 
 /// The BE settings block (`0x535bc8`): the mode byte at `+0x48`, the path byte at `+0x49`, the
 /// sub-mode byte at `+0x4a`; the element mask by sub-mode (`0x478078`).
@@ -478,14 +478,13 @@ fn set_blink(c: &mut Cpu, this: u32, value: FpuF32) {
 /// (`gp - 0x6a0` bit 3 clear, script engine not in state 2, `ScriptEngine_IsHUDAllowed`), else -1.
 fn blink_phase(c: &mut Cpu, this: u32) -> R<()> {
     let flags = gpw(c, HUD_FLAGS);
-    let engine_at = gp_at(c, SCRIPT_ENGINE);
-    let engine = c.lw(engine_at);
+    let engine = script_engine(c);
     let mut allowed = flags & 8 == 0;
     if allowed {
-        allowed = w(c, (engine as u32) + 0x550) != 2;
+        allowed = read_script_engine(c, engine, |e| e.playing_nis_list) != 2;
     }
     if allowed {
-        allowed = call(c, IS_HUD_ALLOWED, &[engine])? != 0;
+        allowed = call(c, IS_HUD_ALLOWED, &[sx(engine)])? != 0;
     }
     if !allowed {
         set_blink(c, this, MINUS_ONE);
@@ -766,12 +765,12 @@ fn trick_readout(c: &mut Cpu, this: u32, frame: Frame) -> R<()> {
     Ok(())
 }
 
-/// The mission timers (the script manager at `gp + 0xce8` with a mission, `+0x2a0 != -1`, of
-/// type 2): flags 0x400000 and up from the mission's fields; a `+0x1c` timer makes the clock
-/// kind 2. Returns the script manager.
+/// The mission timers (the typed script manager `TheWScriptMan` with a mission,
+/// `LocalMissionId != -1`, of type 2): flags 0x400000 and up from the mission enables; a ticks
+/// timer makes the clock kind 2. Returns the script manager.
 fn mission_timers(c: &mut Cpu, this: u32, clock: &mut u32) -> R<u32> {
-    let wscript = gpw(c, WSCRIPT);
-    let mission = w(c, wscript + 0x2a0);
+    let wscript = the_wscript_man(c);
+    let mission = read_wscript_man(c, wscript, |m| m.local_mission_id);
     if mission == u32::MAX {
         return Ok(wscript);
     }
@@ -784,19 +783,28 @@ fn mission_timers(c: &mut Cpu, this: u32, clock: &mut u32) -> R<u32> {
         h.render_flags = mask;
         mask
     });
-    if w(c, wscript + 0x4) != 0 {
+    let (points, count, height, trick, ticks) = read_wscript_man(c, wscript, |m| {
+        (
+            m.mission_points_enable,
+            m.mission_count_enable,
+            m.mission_height_enable,
+            m.mission_trick_enable,
+            m.mission_ticks_enable,
+        )
+    });
+    if points != 0 {
         set_mask(c, this, (mask | 0x400) & !0x302);
     }
-    if w(c, wscript + 0x10) != 0 {
+    if count != 0 {
         edit_mask(c, this, |m| m | 0x800);
     }
-    if w(c, wscript + 0x28) != 0 {
+    if height != 0 {
         edit_mask(c, this, |m| m | 0x1000);
     }
-    if w(c, wscript + 0x34) != 0 {
+    if trick != 0 {
         edit_mask(c, this, |m| m | 0x6000);
     }
-    if c.lw(wscript + 0x1c) != 0 {
+    if ticks != 0 {
         *clock = 2;
     }
     Ok(wscript)
@@ -871,9 +879,9 @@ fn run_clock(c: &mut Cpu, this: u32, frame: Frame, kind: u32, wscript: u32) -> R
         }
         (ticks, countdown)
     } else {
-        let ticks = wi(c, wscript + 0x20);
+        let (ticks, dir) = read_wscript_man(c, wscript, |m| (m.mission_ticks, m.mission_ticks_dir));
         set_mask(c, this, before | 0xc);
-        (ticks, w(c, wscript + 0x24) >> 31 != 0)
+        (ticks, dir < 0)
     };
     clock_display(c, this, countdown, ticks);
     Ok(())
@@ -1517,8 +1525,10 @@ mod update_tests {
     use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use ssx3_game_base::gamemode::GameModeMan;
+    use ssx3_game_base::script_engine::ScriptEngine;
     use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::view_man::GameViewMan;
+    use ssx3_game_base::wscript_state::WScriptMan;
     use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x01b4_0000;
@@ -1540,9 +1550,7 @@ mod update_tests {
     const VIEWS: u32 = DATA + 0x2dc0;
     const LIST: u32 = DATA + 0x2c00;
     const GMODE: u32 = DATA + 0x2d00;
-    const ENGINE: u32 = DATA + 0x2e00;
     const ENTRY: u32 = DATA + 0x2f00;
-    const WSC: u32 = DATA + 0x3000;
     const AUDIO: u32 = DATA + 0x3400;
     const INSTANCE: u32 = DATA + 0x3800;
     const STRINGS: u32 = DATA + 0x3a00;
@@ -1555,6 +1563,10 @@ mod update_tests {
     const RIDERS: u32 = DATA + 0x6000;
     const METRIX: u32 = DATA + 0x7800;
     const OBJECTS: u32 = DATA + 0x8400;
+    /// The script engine (0xa50) and the world-script manager (0x498), past the message
+    /// objects: adopted, their extents hold no other fixture data.
+    const ENGINE: u32 = DATA + 0xc000;
+    const WSC: u32 = DATA + 0xd000;
     const RIDER_COUNT: u32 = 3;
 
     const GET_AI_INDEX: u32 = 0x0014_06c0;
@@ -2032,6 +2044,11 @@ mod update_tests {
             difftest::adopt_stale::<GameViewMan>(c, VIEWS);
             difftest::adopt_stale::<GameModeMan>(c, GMODE);
             difftest::adopt_stale::<VbPtr>(c, ENTRY + PLAYER_RIDER_VBASE);
+        }
+        // Half of the seeds hold the script engine and the world-script manager typed.
+        if d(132, 2) == 0 {
+            difftest::adopt_stale::<ScriptEngine>(c, ENGINE);
+            difftest::adopt_stale::<WScriptMan>(c, WSC);
         }
         c.pc = 0x001e_a930;
     }

@@ -9,6 +9,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, S0, S1, S2, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{GameModule, read_algorithm_base};
 use ssx3_game_base::replay::{is_playback, read_replay, replay_state};
 
@@ -23,7 +24,6 @@ const FLAGS: u32 = 0x30;
 const CONTEXT: u32 = 0x34;
 const TIMER: u32 = 0x38;
 const SPOKE: u32 = 0x3c;
-const TARGET_RIDER: u32 = 4;
 const TARGET_VELOCITY: u32 = 0x18;
 const ALGORITHM_VTABLE: u32 = 0x10;
 const ALGORITHM_TICK: u32 = 0x48;
@@ -108,7 +108,7 @@ fn rider_speed(c: &mut Cpu, ctl: Addr) -> Result<FpuF32, crate::call::Unwound> {
     let target = ctl.off(TARGET).lw(c);
     let speed = FpuF32(length(c, velocity).0);
     let scale = pool(c, KMH_GP).read_fpu(c);
-    let rider = Addr(target as u32).off(TARGET_RIDER).lw(c);
+    let rider = target_rider(c, target as u32) as i32 as i64 as u64;
     abi::set_reg(c, V0, target);
     abi::set_word(c, V1, speed.0);
     c.f[1] = speed.0;
@@ -440,6 +440,7 @@ mod tests {
     };
     use crate::ssx3_ee::{s00, s01};
     use ssx3_ee_rt::cpu::reg::{A3, RA, T0, T1, T2, T3};
+    use ssx3_game_base::camera_target::RiderCameraTarget;
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::tick;
@@ -798,6 +799,16 @@ mod tests {
         }
         if typed {
             adopt_stale::<Rider>(c, rider);
+        }
+        // Half the seeds: the targets (the controller's, the adjusted receiver of the velocity
+        // getter and the one a callback swaps in) are live typed objects with wrong bytes behind
+        // their rider words.
+        if variant / 2 % 2 == 1 {
+            adopt_stale::<RiderCameraTarget>(c, OBJECT);
+            adopt_stale::<RiderCameraTarget>(c, OBJECT + 0x40);
+            if adjusted != OBJECT {
+                adopt_stale::<RiderCameraTarget>(c, adjusted);
+            }
         }
     }
 

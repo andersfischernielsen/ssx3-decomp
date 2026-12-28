@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::script_engine::read_script_engine;
 
 type R<T> = Result<T, Unwound>;
 
@@ -734,11 +735,11 @@ pub fn game_rand_next(c: &mut Cpu) -> R<u64> {
 // --- ScriptEngine_ListPrepare (0x278f38). -----------------------------------------------------
 
 /// `void ScriptEngine_ListPrepare(engine, i)` (0x278f38): prepare rider script list `i`
-/// (`engine->lists + i * 0xcc` via the `mult` low word). Answers the callee's `v0`.
+/// (`engine->mpNISLists + i * 0xcc` via the `mult` low word). Answers the callee's `v0`.
 pub fn script_engine_list_prepare(c: &mut Cpu, engine: u32, index: u32) -> R<u64> {
     let stride = abi::mult(c, index, 0xcc);
-    let base = c.lw(engine.wrapping_add(0x54c));
-    let a0 = sx((base as u32).wrapping_add(stride));
+    let base = read_script_engine(c, engine, |e| e.nis_lists);
+    let a0 = sx(base.wrapping_add(stride));
     call_full(c, SCRIPT_LIST_PREPARE, [a0, 0, 0, 0, 0, 0, 0, 0])
 }
 
@@ -1228,10 +1229,11 @@ mod tests {
     const GAME_RACE_0C: u32 = 0x0c;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::script_engine::ScriptEngine;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gamestate_2`).
     const GATE: u32 = DATA + 0x3520;
@@ -2726,6 +2728,9 @@ mod tests {
                 c.g[A3][0] = r.next_u32() as u64;
                 c.bus
                     .write32(CFG_UNWIND, if seed % 4 == 0 { 0 } else { u32::MAX });
+                if (seed / 4) % 2 == 1 {
+                    adopt_stale::<ScriptEngine>(c, ENGINE);
+                }
             },
             fakes::kernel_map,
             &[],

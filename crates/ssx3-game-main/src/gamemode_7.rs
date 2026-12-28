@@ -40,6 +40,7 @@ use ssx3_game_base::gamemode::{
     read_game_mode_man, read_race_handler, with_game_mode_man, with_race_handler,
 };
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -100,7 +101,8 @@ const GAME_RACE: u32 = 0x0c;
 const RACE_RIDERS: u32 = 0x28;
 #[cfg(test)]
 const RACE_PLAYER0: u32 = 0x40;
-/// A player object's rider pointer.
+/// A player object's rider pointer (the ground-motion part's virtual-base pointer, read through
+/// `vbase`).
 const PLAYER_RIDER: u32 = 0x18;
 /// The rider's embedded v-table object.
 const RIDER_OBJECT: u32 = 0x6c0;
@@ -697,7 +699,7 @@ pub fn gm_handler1_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let race_now = c.read_object::<GameModule, _>(game, |g| g.ai);
     let player0 = c.read_object::<Ai, _>(race_now, |a| a.players[0]);
-    let rider0 = rd32(c, player0.wrapping_add(PLAYER_RIDER));
+    let rider0 = vbase(c, player0.wrapping_add(PLAYER_RIDER));
     with_rider(c, rider0, |r| r.boost_power_bar = f32::from_bits(bits));
     Ok(())
 }
@@ -864,12 +866,13 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::gamemode::{GameModeMan, RaceHandler};
     use ssx3_game_base::race::{Rider, RiderMetrix};
+    use ssx3_game_base::vbase::VbPtr;
 
     // The offsets of typed fields, to fill the block.
     const RIDER_FINISH_TIMER: u32 = 0x470;
@@ -1593,6 +1596,8 @@ mod tests {
             hold_live::<GameModeMan>(c, GM);
             hold_live::<RaceHandler>(c, SELF);
         }
+        // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+        maybe_stale::<VbPtr>(c, &mut r, PLAYER0 + PLAYER_RIDER);
     }
 
     #[test]

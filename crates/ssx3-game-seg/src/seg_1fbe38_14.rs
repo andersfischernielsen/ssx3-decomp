@@ -3,13 +3,14 @@
 //! message builder, the four danger wrapper script functions and the rider-gate check script
 //! function, in list order.
 //!
-//! The script parameter records, the world-cache section/tag tables, the active instance records,
-//! the danger manager chain, the `gp`-relative init flags/type tables and the static template
-//! records stay in guest RAM at their real addresses and layouts, reached through the named
-//! offsets below. Each script function copies its template into a stack scratch block of the old
-//! frame's size and fills the parameter block in place; the buffer is handed to the danger/emitter
-//! calls. Calls into code that is still register-level stay `call_full` calls by address with
-//! whole 64-bit argument lanes, and the gate result and Luno identity are kept in all 64 bits.
+//! The world-script manager's `inst` is read typed (`wscript_state::read_wscript_man`). The script
+//! parameter records, the world-cache section/tag tables, the active instance records, the danger
+//! manager chain, the `gp`-relative init flags/type tables and the static template records stay in
+//! guest RAM at their real addresses and layouts, reached through the named offsets below. Each
+//! script function copies its template into a stack scratch block of the old frame's size and fills
+//! the parameter block in place; the buffer is handed to the danger/emitter calls. Calls into code
+//! that is still register-level stay `call_full` calls by address with whole 64-bit argument lanes,
+//! and the gate result and Luno identity are kept in all 64 bits.
 //!
 //! Floats: parameter integer-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`), matching
 //! the old bits; the static template constants are written as their old `.lit4` words and the
@@ -29,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -64,7 +66,6 @@ const GP_MANAGER: u32 = 0xce8;
 
 const SSXAPP_BE: u32 = 0x78;
 const SSXAPP_GAME: u32 = 0x84;
-const MANAGER_INSTANCE: u32 = 0x290;
 const INSTANCE_RID: u32 = 0x78;
 
 // The static script templates, flags and type tables.
@@ -222,11 +223,11 @@ fn fill_args(c: &mut Cpu, table: u32, buf: u32, count: u64, params: u64, head: u
 }
 
 /// The zone-tag lookup of the four danger wrappers: id -1 selects the manager's current
-/// instance (`*(gp+0xce8)+0x290`), any other id resolves through the world-cache tables.
+/// instance (`TheWScriptMan->Inst`), any other id resolves through the world-cache tables.
 fn zone_lookup(c: &mut Cpu, gp: u32, id: u64) -> u32 {
     if id == u64::MAX {
         let manager = c.lw(gp.wrapping_add(GP_MANAGER)) as u32;
-        return c.lw(manager.wrapping_add(MANAGER_INSTANCE)) as u32;
+        return read_wscript_man(c, manager, |m| m.inst);
     }
     find_instance(c, id as u32)
 }
@@ -740,6 +741,11 @@ mod tests {
     // Fixture-side guest offsets (the code under test uses the typed structs).
     const GAME_AI: u32 = 0x0c;
     const AI_DANGER_MAN: u32 = 0xa8;
+    /// `cWScriptMan::Inst`.
+    const MANAGER_INSTANCE: u32 = 0x290;
+
+    use crate::difftest::adopt_stale;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
@@ -778,7 +784,8 @@ mod tests {
     const SECTIONS: u32 = FX + 0x4000;
     const SECTION: u32 = FX + 0x4400;
     const ENTRIES: u32 = FX + 0x5000;
-    const MANAGER: u32 = FX + 0x5400;
+    /// Clear of the other fixture blocks: the typed manager spans 0x498 bytes.
+    const MANAGER: u32 = FX + 0x8000;
     const OBJECT: u32 = FX + 0x5800;
     const APP: u32 = FX + 0x6000;
     const GAME: u32 = FX + 0x6200;
@@ -1403,6 +1410,9 @@ mod tests {
             let initialized = seed % 2 == 0;
             let cat = (seed / 2) % 5;
             let id = seed_zone(c, seed, cat);
+            if (seed / 10) % 2 == 1 {
+                adopt_stale::<WScriptMan>(c, MANAGER);
+            }
             put32(
                 c,
                 GAME_GP.wrapping_add(DANGER_START_INIT_FLAG),
@@ -1472,6 +1482,9 @@ mod tests {
             let initialized = seed % 2 == 0;
             let cat = (seed / 2) % 5;
             let id = seed_zone(c, seed, cat);
+            if (seed / 10) % 2 == 1 {
+                adopt_stale::<WScriptMan>(c, MANAGER);
+            }
             let base = GAME_GP.wrapping_add(REMOVE_DANGER_DEFAULTS_OFFSET);
             put32(
                 c,
@@ -1541,6 +1554,9 @@ mod tests {
                 let initialized = seed % 2 == 0;
                 let cat = (seed / 2) % 5;
                 let id = seed_zone(c, seed, cat);
+                if (seed / 10) % 2 == 1 {
+                    adopt_stale::<WScriptMan>(c, MANAGER);
+                }
                 put32(
                     c,
                     GAME_GP.wrapping_add(ACQUIRE_DANGER_ZONE_INIT_FLAG),
@@ -1629,6 +1645,9 @@ mod tests {
                 let initialized = seed % 2 == 0;
                 let cat = (seed / 2) % 5;
                 let id = seed_zone(c, seed, cat);
+                if (seed / 10) % 2 == 1 {
+                    adopt_stale::<WScriptMan>(c, MANAGER);
+                }
                 let base = GAME_GP.wrapping_add(RELEASE_DANGER_ZONE_DEFAULTS_OFFSET);
                 put32(
                     c,

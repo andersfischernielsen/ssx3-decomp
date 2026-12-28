@@ -1304,6 +1304,7 @@ pub(crate) mod tests {
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::view_man::{GameViewMan, NUM_VIEW};
+    use ssx3_game_base::wscript_state::WScriptMan;
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
 
@@ -1340,7 +1341,9 @@ pub(crate) mod tests {
     pub(crate) const SCREENS: [u32; 2] = [AREA + 0x7000, AREA + 0x7400];
     const OTHERS: [u32; 2] = [AREA + 0x7800, AREA + 0x7a00];
     pub(crate) const ITEMS: [u32; 2] = [AREA + 0x8000, AREA + 0xa000];
-    const WSCRIPT: u32 = AREA + 0xd000;
+    /// The world-script manager (0x498 bytes; adopted on half of the seeds: its extent holds no
+    /// other fixture data).
+    const WSCRIPT: u32 = AREA + 0xc000;
     const NET: u32 = AREA + 0xd400;
     const NAME: u32 = AREA + 0xd900;
     const WIDE: u32 = AREA + 0xda00;
@@ -2387,6 +2390,10 @@ pub(crate) mod tests {
         for off in (0..0x100).step_by(4) {
             let word = rng.next_u32() & 0x0303_0303;
             c.bus.write32(WSCRIPT + off, word);
+        }
+        // Half of the seeds hold the manager as the game does: a live typed object.
+        if digit(seed, 57, 2) == 0 {
+            difftest::adopt_stale::<WScriptMan>(c, WSCRIPT);
         }
         fill_tame(c, NET, 0x400, rng);
         c.bus.write32(

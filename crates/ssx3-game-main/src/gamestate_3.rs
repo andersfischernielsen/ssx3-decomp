@@ -32,6 +32,7 @@ use ssx3_game_base::audio::with_audio;
 use ssx3_game_base::input::Input;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::section_cache::{VIEW_SIZE, set_view_in_use};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::read_view_man;
 use ssx3_game_base::world::world_cache;
 
@@ -105,6 +106,7 @@ const COUNTDOWN_HASH: u32 = 0x0047_c038;
 const APP_BE: u32 = 0x78;
 const APP_GAME: u32 = 0x84;
 const APP_MODE_MAN: u32 = 0xc0;
+/// The player's rider: the ground-motion part's virtual-base pointer (`vbase`).
 const PLAYER_RIDER: u32 = 0x18;
 const RIDER_VTABLE: u32 = 0x6c0;
 /// gcc 2.95 v-table slot 7 (`{i16 delta; i16; u32 fn}` at `vt + 7*8`).
@@ -312,7 +314,7 @@ pub fn game_state_reset_overlay_enter(c: &mut Cpu, this: u64) -> R<u64> {
     let game = lw32(c, gp_minus(c, GP_GAME));
     let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
     let players = c.read_object::<Ai, _>(ai, |a| a.players[0]);
-    let player = lw32(c, players.wrapping_add(PLAYER_RIDER));
+    let player = vbase(c, players.wrapping_add(PLAYER_RIDER));
     let sub = player.wrapping_add(RIDER_VTABLE);
     let vtable = lw32(c, sub);
     let delta = c.lh(vtable.wrapping_add(RIDER_SLOT7_DELTA));
@@ -738,10 +740,11 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
 
@@ -1373,6 +1376,8 @@ mod tests {
                     },
                 );
                 c.g[A0][0] = high_word(&mut r, seed) | SELF as u64;
+                // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+                maybe_stale::<VbPtr>(c, &mut r, PLAYER + PLAYER_RIDER);
             },
         );
     }

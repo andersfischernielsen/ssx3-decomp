@@ -2,12 +2,17 @@
 //! `list-n6-scripter-scsndmgr-1`): the script sound bank manager (`cScriptSoundBankManager`) and
 //! the constructor and destructor of the script movie object (`ScriptMovie`).
 //!
-//! The manager stays in guest RAM where the register-level code still reads it, through named
-//! offsets: the memory flags (`+0x0`), the entry count (`+0x4`), the entry array (`+0x8`) and the
-//! vtable (`+0xc`; slot 2, at `+0x10`, unlinks an entry). An entry (0xc bytes) is the user id
+//! The manager (engine + 0xa38) is a typed `ssx3_game_base::script_engine::BankManager`, adopted
+//! by the constructor: the memory flags, the entry count and the entry array. Its vtable (`+0xc`;
+//! slot 2, at `+0x10`, unlinks an entry) stays guest, and so does the entry array (its own
+//! allocation, handed out by entry address). An entry (0xc bytes) is the user id
 //! (`+0x0`, -1 free), the sound bank's number (`+0x4`) and the bank data (`+0x8`, null when the
 //! entry is free). The audio system (`SSXAudioSystem_GetInstance`) keeps its sound bank manager
 //! behind `+0x118` (a pointer to a pointer).
+//!
+//! The movie object is the engine's `cVidEngine` (engine + 0x500), a typed
+//! `ssx3_game_base::script_engine::VidEngine` adopted by `ScriptMovie_ctor`; its vtable (`+0x18`)
+//! stays guest.
 //!
 //! Calls into code that is still register-level (the allocator, the audio system, the movie's
 //! `Stop`) and the functions of this file that call each other are `gcall`s / `gvcall`s by
@@ -24,6 +29,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase};
+use ssx3_game_base::script_engine::{
+    adopt_bank_manager, adopt_vid_engine, read_bank_manager, with_bank_manager,
+};
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -86,10 +94,7 @@ const STR_BANK_INFO: u32 = 0x0048_1fb0;
 /// The movie's vtable (0x482228).
 const MOVIE_VTABLE: u32 = 0x0048_2228;
 
-// The manager.
-const M_FLAGS: u32 = 0x0;
-const M_COUNT: u32 = 0x4;
-const M_ENTRIES: u32 = 0x8;
+// The manager's vtable word (guest: virtual calls read it).
 const M_VTABLE: u32 = 0xc;
 /// The vtable slot that unlinks an entry (`slot * 8` = `+0x10`: `{ i16 delta; i16; u32 fn }`).
 const SLOT_UNLINK: u32 = 2;
@@ -106,13 +111,7 @@ const E_DATA: u32 = 0x8;
 #[cfg(test)]
 const AUDIO_BANKS: u32 = 0x118;
 
-// The movie.
-const MOVIE_PLAYER: u32 = 0x0;
-const MOVIE_PLAYING: u32 = 0x4;
-const MOVIE_FRAME_UPDATED: u32 = 0x8;
-const MOVIE_NUM_PAUSE: u32 = 0xc;
-const MOVIE_OPTIONS: u32 = 0x10;
-const MOVIE_CUT_SCENE_MODE: u32 = 0x14;
+// The movie's vtable word (guest).
 const MOVIE_VTABLE_FIELD: u32 = 0x18;
 
 // --- Entry scans. ------------------------------------------------------------------------------
@@ -120,8 +119,7 @@ const MOVIE_VTABLE_FIELD: u32 = 0x18;
 /// `Entry* ScriptSoundBankMan_FindFreeEntry(ScriptSoundBankMan* self)` (0x283760): the first
 /// entry whose data pointer is null, or 0.
 pub fn script_sound_bank_man_find_free_entry(c: &mut Cpu, this: u32) -> u32 {
-    let count = rd32(c, this.wrapping_add(M_COUNT)) as i32;
-    let mut entry = rd32(c, this.wrapping_add(M_ENTRIES));
+    let (count, mut entry) = read_bank_manager(c, this, |m| (m.max_banks, m.bank_info));
     for _ in 0..count.max(0) {
         if rd32(c, entry.wrapping_add(E_DATA)) == 0 {
             return entry;
@@ -134,8 +132,7 @@ pub fn script_sound_bank_man_find_free_entry(c: &mut Cpu, this: u32) -> u32 {
 /// `Entry* ScriptSoundBankMan_FindBank(ScriptSoundBankMan* self, int id)` (0x2836d8): the first
 /// entry with data whose user id is `id`, or 0.
 pub fn script_sound_bank_man_find_bank(c: &mut Cpu, this: u32, id: u32) -> u32 {
-    let count = rd32(c, this.wrapping_add(M_COUNT)) as i32;
-    let mut entry = rd32(c, this.wrapping_add(M_ENTRIES));
+    let (count, mut entry) = read_bank_manager(c, this, |m| (m.max_banks, m.bank_info));
     for _ in 0..count.max(0) {
         if rd32(c, entry.wrapping_add(E_DATA)) != 0 && rd32(c, entry.wrapping_add(E_ID)) == id {
             return entry;
@@ -148,8 +145,8 @@ pub fn script_sound_bank_man_find_bank(c: &mut Cpu, this: u32, id: u32) -> u32 {
 // --- The manager. ------------------------------------------------------------------------------
 
 /// `ScriptSoundBankMan* ScriptSoundBankMan_ctor(ScriptSoundBankMan* self, int flags, int count,
-/// int base)` (0x283450): the flags, the count and the vtable stored, `count` entries allocated
-/// and initialised (id -1, bank number `base + i`, no data). Gives `self`.
+/// int base)` (0x283450): the manager adopted, the flags, the count and the vtable stored, `count`
+/// entries allocated and initialised (id -1, bank number `base + i`, no data). Gives `self`.
 pub fn script_sound_bank_man_ctor(
     c: &mut Cpu,
     this: u32,
@@ -158,34 +155,17 @@ pub fn script_sound_bank_man_ctor(
     base: u32,
 ) -> R<u32> {
     let size = count.wrapping_mul(ENTRY_SIZE);
-    wr32(c, this.wrapping_add(M_FLAGS), flags);
+    let m = adopt_bank_manager(c, this);
+    m.mem_flags = flags as i32;
+    m.max_banks = count as i32;
     wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
-    wr32(c, this.wrapping_add(M_COUNT), count);
     let entries = gcall(c, OPERATOR_NEW_NAMED, [size, STR_BANK_INFO, flags, 0])?;
-    wr32(c, this.wrapping_add(M_ENTRIES), entries);
-    if (rd32(c, this.wrapping_add(M_COUNT)) as i32) > 0 {
-        let mut number = base;
-        let mut i: i32 = 0;
-        let mut offset: u32 = 0;
-        loop {
-            let at = |c: &mut Cpu, field: u32| {
-                rd32(c, this.wrapping_add(M_ENTRIES))
-                    .wrapping_add(offset)
-                    .wrapping_add(field)
-            };
-            let a = at(c, E_ID);
-            wr32(c, a, 0xffff_ffff);
-            let a = at(c, E_BANK_NUM);
-            wr32(c, a, number);
-            number = number.wrapping_add(1);
-            let a = at(c, E_DATA);
-            wr32(c, a, 0);
-            i = i.wrapping_add(1);
-            offset = offset.wrapping_add(ENTRY_SIZE);
-            if i >= rd32(c, this.wrapping_add(M_COUNT)) as i32 {
-                break;
-            }
-        }
+    with_bank_manager(c, this, |m| m.bank_info = entries);
+    for i in 0..(count as i32).max(0) as u32 {
+        let entry = entries.wrapping_add(i.wrapping_mul(ENTRY_SIZE));
+        wr32(c, entry.wrapping_add(E_ID), 0xffff_ffff);
+        wr32(c, entry.wrapping_add(E_BANK_NUM), base.wrapping_add(i));
+        wr32(c, entry.wrapping_add(E_DATA), 0);
     }
     Ok(this)
 }
@@ -196,7 +176,7 @@ pub fn script_sound_bank_man_ctor(
 pub fn script_sound_bank_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
     gcall(c, REMOVE_ALL, [this, flags])?;
-    let entries = rd32(c, this.wrapping_add(M_ENTRIES));
+    let entries = read_bank_manager(c, this, |m| m.bank_info);
     if entries != 0 {
         gcall(c, EA_MEM_FREE, [entries])?;
     }
@@ -248,20 +228,17 @@ pub fn script_sound_bank_man_remove_bank(c: &mut Cpu, this: u32, id: u32) -> R<(
 pub fn script_sound_bank_man_remove_all(c: &mut Cpu, this: u32) -> R<()> {
     let mut i: i32 = 0;
     let mut offset: u32 = 0;
-    if (rd32(c, this.wrapping_add(M_COUNT)) as i32) <= 0 {
-        return Ok(());
-    }
     loop {
-        let entries = rd32(c, this.wrapping_add(M_ENTRIES));
+        let (count, entries) = read_bank_manager(c, this, |m| (m.max_banks, m.bank_info));
+        if i >= count {
+            return Ok(());
+        }
         let entry = offset.wrapping_add(entries);
         if rd32(c, entry.wrapping_add(E_DATA)) != 0 {
             gvcall(c, this, M_VTABLE, SLOT_UNLINK, &[entry])?;
         }
         i = i.wrapping_add(1);
         offset = offset.wrapping_add(ENTRY_SIZE);
-        if i >= rd32(c, this.wrapping_add(M_COUNT)) as i32 {
-            return Ok(());
-        }
     }
 }
 
@@ -281,16 +258,17 @@ pub fn script_sound_bank_man_free_entry(c: &mut Cpu, this: u32, entry: u32) -> R
 
 // --- The movie. --------------------------------------------------------------------------------
 
-/// `ScriptMovie* ScriptMovie_ctor(ScriptMovie* self)` (0x283798): the vtable and every field
-/// cleared. Gives `self`.
+/// `ScriptMovie* ScriptMovie_ctor(ScriptMovie* self)` (0x283798, `cVidEngine::cVidEngine`): the
+/// video engine adopted, the vtable set and every field cleared. Gives `self`.
 pub fn script_movie_ctor(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this.wrapping_add(MOVIE_PLAYER), 0);
+    let v = adopt_vid_engine(c, this);
+    v.player = 0;
+    v.is_playing = 0;
+    v.frame_updated = 0;
+    v.num_pause = 0;
+    v.saved_display_format = 0;
+    v.restore_cut_scene_mode = 0;
     wr32(c, this.wrapping_add(MOVIE_VTABLE_FIELD), MOVIE_VTABLE);
-    wr32(c, this.wrapping_add(MOVIE_PLAYING), 0);
-    wr32(c, this.wrapping_add(MOVIE_FRAME_UPDATED), 0);
-    wr32(c, this.wrapping_add(MOVIE_NUM_PAUSE), 0);
-    wr32(c, this.wrapping_add(MOVIE_OPTIONS), 0);
-    wr32(c, this.wrapping_add(MOVIE_CUT_SCENE_MODE), 0);
     this
 }
 
@@ -389,10 +367,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
-    use crate::difftest::{DATA, Rng};
+    use crate::difftest::{DATA, Rng, adopt_stale};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::script_engine::{BankManager, VidEngine};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    /// The manager's entry count and entry array (the fixtures write the block raw).
+    const M_COUNT: u32 = 0x4;
+    const M_ENTRIES: u32 = 0x8;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.
@@ -568,14 +551,23 @@ mod tests {
         }
     }
 
+    /// Seeds with bit 1 set: the manager adopted after the fixture's last raw write, its block
+    /// wrong (independent of [`adopt_vbases`], which takes the odd seeds).
+    fn stale(c: &mut Cpu, seed: u32) {
+        if seed & 2 != 0 {
+            adopt_stale::<BankManager>(c, MAN);
+        }
+    }
+
     /// Counts 0 and below, and up to five entries; a miss, a first, a middle and a last hit.
     #[test]
     fn find_free_entry_boundary() {
         store_v0!(o, ssx3_ee::s07::f_00283760__generated);
         store_v0!(t, a_find_free_entry);
-        run(o, t, 0x0028_3760, SEEDS, &|c, r, _| {
+        run(o, t, 0x0028_3760, SEEDS, &|c, r, seed| {
             let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
             manager(c, r, count);
+            stale(c, seed);
             args(c, &[MAN]);
         });
     }
@@ -585,10 +577,11 @@ mod tests {
     fn find_bank_boundary() {
         store_v0!(o, ssx3_ee::s07::f_002836d8__generated);
         store_v0!(t, a_find_bank);
-        run(o, t, 0x0028_36d8, SEEDS, &|c, r, _| {
+        run(o, t, 0x0028_36d8, SEEDS, &|c, r, seed| {
             let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
             manager(c, r, count);
             let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
+            stale(c, seed);
             args(c, &[MAN, id]);
         });
     }
@@ -601,9 +594,10 @@ mod tests {
             a_remove_all,
             0x0028_3658,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
                 manager(c, r, count);
+                stale(c, seed);
                 args(c, &[MAN]);
             },
         );
@@ -617,10 +611,11 @@ mod tests {
             a_remove_bank,
             0x0028_3610,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 let count = pick(r, &[0, 1, 3, 5, 10]);
                 manager(c, r, count);
                 let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
+                stale(c, seed);
                 args(c, &[MAN, id]);
             },
         );
@@ -634,7 +629,7 @@ mod tests {
             a_dtor,
             0x0028_3518,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 let count = pick(r, &[0, 1, 3, 5]);
                 manager(c, r, count);
                 let entries = pick(r, &[0, ENTRIES, ENTRIES]);
@@ -643,6 +638,7 @@ mod tests {
                 c.bus.write16(VTABLE + 8 * SLOT_UNLINK, 0);
                 put32(c, VTABLE + 8 * SLOT_UNLINK + 4, fakes::FAKE);
                 let flags = pick(r, &[0, 1, 2, 3]);
+                stale(c, seed);
                 args(c, &[MAN, flags]);
             },
         );
@@ -659,6 +655,7 @@ mod tests {
             &|c, r, seed| {
                 manager(c, r, 4);
                 let k = r.next_u32() % 10;
+                stale(c, seed);
                 adopt_vbases(c, seed);
                 args(c, &[MAN, ENTRIES + ENTRY_SIZE * k]);
             },
@@ -679,6 +676,7 @@ mod tests {
             let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
             let data = r.next_u32() | 1;
             let a3 = r.next_u32();
+            stale(c, seed);
             adopt_vbases(c, seed);
             args(c, &[MAN, id, data, a3]);
         });
@@ -719,10 +717,14 @@ mod tests {
             a_movie_dtor,
             0x0028_37c8,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 manager(c, r, 0);
                 noise(c, r, MOVIE, 8);
                 let flags = pick(r, &[0, 1, 2, 3]);
+                // Odd seeds: the video engine adopted, its block wrong.
+                if seed % 2 == 1 {
+                    adopt_stale::<VidEngine>(c, MOVIE);
+                }
                 args(c, &[MOVIE, flags]);
             },
         );

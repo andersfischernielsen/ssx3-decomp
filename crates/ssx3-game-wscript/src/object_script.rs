@@ -2,10 +2,11 @@
 //! `list-n10-object-script`): `World_GetObjectScriptFunc` (the script function of an object for
 //! one class) and `WScriptMan_RunObjScript5` (the class-5 script run).
 //!
-//! The world's script cache and the script manager stay in guest RAM where the register-level
-//! code still reads them, through named offsets: the cache's script table (`cache + 4`), that
-//! table's record array (`+ 4`, 12-byte records indexed by the object's script id, the byte at
-//! `obj + 0x78`), and the manager's cache pointer (`+0x28c`) and running object id (`+0x290`).
+//! The world's script cache stays in guest RAM through named offsets: the cache's script table
+//! (`cache + 4`), that table's record array (`+ 4`, 12-byte records indexed by the object's
+//! script id, the byte at `obj + 0x78`). The manager is typed (`ssx3_game_base::wscript_state`,
+//! issue #407): the run reads its `world` and writes its `inst` (the running object) through
+//! `with_wscript_man`, one access before the lookup and one after the call.
 //!
 //! The lookup answers the handle of the function as a whole 64-bit register (the all-ones
 //! register is "no script"; the old body tests all 64 bits, so `0x0000_0000_ffff_ffff` is a
@@ -38,6 +39,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::world_script_cache;
+use ssx3_game_base::wscript_state::with_wscript_man;
 use ssx3_game_world::wscriptcache::read_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -54,10 +56,6 @@ const GET_OBJECT_SLOT: u32 = 0x003a_d120;
 
 // --- Guest layouts. --------------------------------------------------------------------------
 
-/// The manager's object-script cache.
-const WM_CACHE: u32 = 0x28c;
-/// The object the running script belongs to (zero when none runs).
-const WM_RUNNING_ID: u32 = 0x290;
 /// The size of a script record.
 const RECORD_SIZE: u32 = 12;
 /// The object's script id (a byte).
@@ -68,14 +66,6 @@ const CLASS_SCRIPT5: u32 = 5;
 const NO_SCRIPT: u64 = u64::MAX;
 
 // --- Helpers. --------------------------------------------------------------------------------
-
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
 
 /// Call the guest function at `f`; the whole 64-bit `v0` it left (the old bodies test and
 /// forward all of it).
@@ -108,20 +98,29 @@ pub fn world_get_object_script_func(c: &mut Cpu, world: u32, obj: u32, class: u3
     gcall64(c, GET_OBJECT_SLOT, [entry, obj, class, RECORD_SIZE])
 }
 
-/// `void WScriptMan_RunObjScript5(WScriptMan* man, WObj* obj)` (0x30a688): publish `obj` as the
-/// running id, look up its class-5 function and call it with a frame cell holding the handle
-/// when there is one, then clear the running id (a callee that unwound leaves it set).
+/// `void WScriptMan_RunObjScript5(WScriptMan* man, WObj* obj)` (0x30a688): [`run_obj_script`]
+/// of class 5.
 pub fn wscript_man_run_obj_script5(c: &mut Cpu, man: u32, obj: u32) -> R<()> {
-    wr32(c, man.wrapping_add(WM_RUNNING_ID), obj);
-    let cache = rd32(c, man.wrapping_add(WM_CACHE));
-    let func = gcall64(c, WORLD_GET_OBJECT_SCRIPT_FUNC, [cache, obj, CLASS_SCRIPT5])?;
+    run_obj_script(c, man, obj, CLASS_SCRIPT5)
+}
+
+/// The body of `WScriptMan_RunObjScript3` and `_RunObjScript5`: publish `obj` as the running
+/// object (`inst`), look up its function of `class` in the manager's `world` and call it with a
+/// frame cell holding the handle when there is one, then clear `inst` (a callee that unwound
+/// leaves it set).
+pub(crate) fn run_obj_script(c: &mut Cpu, man: u32, obj: u32, class: u32) -> R<()> {
+    let world = with_wscript_man(c, man, |m| {
+        m.inst = obj;
+        m.world
+    });
+    let func = gcall64(c, WORLD_GET_OBJECT_SCRIPT_FUNC, [world, obj, class])?;
     if func != NO_SCRIPT {
         framed(c, 0x10, |c, cell| {
-            wr32(c, cell, func as u32);
+            c.sw(cell, func as u32 as u64);
             gcall(c, MAN_CALL_FUNC, [man, cell]).map(|_| ())
         })?;
     }
-    wr32(c, man.wrapping_add(WM_RUNNING_ID), 0);
+    with_wscript_man(c, man, |m| m.inst = 0);
     Ok(())
 }
 
@@ -162,9 +161,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::hold_live;
     use crate::difftest::{DATA, Rng};
+    use crate::difftest::{hold_live, maybe_stale};
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::{WScriptMan, read_wscript_man};
+
+    /// The manager's `world` and `inst` (the fixture writes them raw).
+    const WM_CACHE: u32 = 0x28c;
 
     const SEEDS: u32 = 300;
 
@@ -241,13 +244,17 @@ mod tests {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
         let regs = [c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32];
-        let running = c.bus.read32(MAN + WM_RUNNING_ID);
+        // The running object, through the typed manager (only the run's callees read it).
         let words = match target {
             GET_OBJECT_SLOT => [regs[0], regs[1], regs[2], 0],
-            WORLD_GET_OBJECT_SCRIPT_FUNC => [regs[0], regs[1], regs[2], running],
+            WORLD_GET_OBJECT_SCRIPT_FUNC => {
+                let running = read_wscript_man(c, MAN, |m| m.inst);
+                [regs[0], regs[1], regs[2], running]
+            }
             // The handle cell is a frame word (its address differs between the two sides).
             _ => {
                 let handle = c.bus.read32(regs[1]);
+                let running = read_wscript_man(c, MAN, |m| m.inst);
                 [regs[0], handle, 0, running]
             }
         };
@@ -377,6 +384,7 @@ mod tests {
     /// cell), the all-ones low word of another register (a handle: the old body tests the whole
     /// register), junk above and below; the lookup or the call unwinds (the running id stays).
     /// The fakes journal the running id: it is set before the lookup and still set in the call.
+    /// Half of the seeds adopt the manager (stale guest bytes under it).
     #[test]
     fn wscript_man_run_obj_script5_boundary() {
         run(
@@ -394,6 +402,7 @@ mod tests {
                 let obj = pick(r, &[0, 0xffff_ffff, 0x8000_0000, 1, junk]);
                 c.g[A0][0] = reg(r, MAN);
                 c.g[A1][0] = reg(r, obj);
+                maybe_stale::<WScriptMan>(c, r, MAN);
             },
         );
     }

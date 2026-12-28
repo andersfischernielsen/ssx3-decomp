@@ -22,6 +22,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
 use ssx3_game_base::race::Ai;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -229,10 +230,11 @@ fn event_word(c: &mut Cpu, event: u32, offset: u32) -> u32 {
     c.peek_at(&[event], |c| rd(c, at))
 }
 
-/// `lw(lw(self + 0x118)) + 0x1d8`: the bank monitor / queue object for `self`.
+/// `lw(lw(self + 0x118)) + 0x1d8`: the bank monitor / queue object for `self` (both words are
+/// virtual-base pointers, typed `VbPtr`s read with `vbase`).
 fn monitor_of(c: &mut Cpu, self_: u32) -> u32 {
-    let p = rd(c, self_.wrapping_add(AUDIO_PLAYER));
-    rd(c, p).wrapping_add(0x1d8)
+    let p = vbase(c, self_.wrapping_add(AUDIO_PLAYER));
+    vbase(c, p).wrapping_add(0x1d8)
 }
 
 /// Call mixer slot 4 (`vt + 0x20` delta, `vt + 0x24` func) with `(player + delta, arg)`.
@@ -1444,6 +1446,13 @@ mod tests {
         put32(c, TRACK_REC, 0);
         for base in [J_CREATE, J_DESTROY, J_SLOT10, J_SLOT20] {
             put32(c, base, 0);
+        }
+        // The two virtual-base words (`SELF + 0x118`, `PLAYER_OBJ`) as `VbPtr`s, their blocks
+        // made stale, on about half the runs (no later fixture write touches them).
+        if r.next_u32() % 2 == 0 {
+            for at in [SELF + AUDIO_PLAYER, PLAYER_OBJ] {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
         }
     }
 

@@ -1,9 +1,10 @@
 //! `src/scripter/scanimmgr.cpp`, native (`docs/plans/single-loop.md`, cluster n6, list
 //! `list-n6-scripter-scanimmgr-1`): the script animation bank manager (`cScriptAnimBankManager`).
 //!
-//! The manager stays in guest RAM where the register-level code still reads it, through named
-//! offsets: the memory flags (`+0x0`), the entry count (`+0x4`), the entry array (`+0x8`) and the
-//! vtable (`+0xc`; slot 2, at `+0x10`, unlinks an entry). An entry (0x14 bytes) is the user id
+//! The manager (engine + 0xa28) is a typed `ssx3_game_base::script_engine::BankManager`, adopted
+//! by the constructor: the memory flags, the entry count and the entry array. Its vtable (`+0xc`;
+//! slot 2, at `+0x10`, unlinks an entry) stays guest, and so does the entry array (its own
+//! allocation, handed out by entry address). An entry (0x14 bytes) is the user id
 //! (`+0x0`, -1 free), the bank number (`+0x4`, its low byte indexes the animation database's bank
 //! table), the bank data (`+0x8`, null when the entry is free), the count of non-empty animations
 //! (`+0xc`) and the table of their indices (`+0x10`).
@@ -23,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_database, read_source, with_database};
+use ssx3_game_base::script_engine::{adopt_bank_manager, read_bank_manager, with_bank_manager};
 
 type R<T> = Result<T, Unwound>;
 
@@ -104,10 +106,7 @@ const STR_BANK_INFO: u32 = 0x0048_1a80;
 const STR_ADF_DATA_SOURCE: u32 = 0x0048_1a98;
 const STR_TABLE_ANIM_ID: u32 = 0x0048_1aa8;
 
-// The manager.
-const M_FLAGS: u32 = 0x0;
-const M_COUNT: u32 = 0x4;
-const M_ENTRIES: u32 = 0x8;
+// The manager's vtable word (guest: virtual calls read it).
 const M_VTABLE: u32 = 0xc;
 /// The vtable slot that unlinks an entry (`slot * 8` = `+0x10`: `{ i16 delta; i16; u32 fn }`).
 const SLOT_UNLINK: u32 = 2;
@@ -134,8 +133,7 @@ const ITEM_SIZE: u32 = 0x14;
 /// `ScriptAnimBank* ScriptAnimBankMan_FindFreeEntry(ScriptAnimBankMan* self)` (0x2757f0): the
 /// first entry whose data pointer is null, or 0.
 pub fn script_anim_bank_man_find_free_entry(c: &mut Cpu, this: u32) -> u32 {
-    let count = rd32(c, this.wrapping_add(M_COUNT)) as i32;
-    let mut entry = rd32(c, this.wrapping_add(M_ENTRIES));
+    let (count, mut entry) = read_bank_manager(c, this, |m| (m.max_banks, m.bank_info));
     for _ in 0..count.max(0) {
         if rd32(c, entry.wrapping_add(E_DATA)) == 0 {
             return entry;
@@ -148,8 +146,7 @@ pub fn script_anim_bank_man_find_free_entry(c: &mut Cpu, this: u32) -> u32 {
 /// `ScriptAnimBank* ScriptAnimBankMan_FindBank(ScriptAnimBankMan* self, int id)` (0x275718): the
 /// first entry with data whose user id is `id`, or 0.
 pub fn script_anim_bank_man_find_bank(c: &mut Cpu, this: u32, id: u32) -> u32 {
-    let count = rd32(c, this.wrapping_add(M_COUNT)) as i32;
-    let mut entry = rd32(c, this.wrapping_add(M_ENTRIES));
+    let (count, mut entry) = read_bank_manager(c, this, |m| (m.max_banks, m.bank_info));
     for _ in 0..count.max(0) {
         if rd32(c, entry.wrapping_add(E_DATA)) != 0 && rd32(c, entry.wrapping_add(E_ID)) == id {
             return entry;
@@ -177,20 +174,17 @@ pub fn script_anim_bank_man_remove_bank(c: &mut Cpu, this: u32, id: u32) -> R<()
 pub fn script_anim_bank_man_remove_all(c: &mut Cpu, this: u32) -> R<()> {
     let mut i: i32 = 0;
     let mut offset: u32 = 0;
-    if (rd32(c, this.wrapping_add(M_COUNT)) as i32) <= 0 {
-        return Ok(());
-    }
     loop {
-        let entries = rd32(c, this.wrapping_add(M_ENTRIES));
+        let (count, entries) = read_bank_manager(c, this, |m| (m.max_banks, m.bank_info));
+        if i >= count {
+            return Ok(());
+        }
         let entry = offset.wrapping_add(entries);
         if rd32(c, entry.wrapping_add(E_DATA)) != 0 {
             gvcall(c, this, M_VTABLE, SLOT_UNLINK, &[entry])?;
         }
         i = i.wrapping_add(1);
         offset = offset.wrapping_add(ENTRY_SIZE);
-        if i >= rd32(c, this.wrapping_add(M_COUNT)) as i32 {
-            return Ok(());
-        }
     }
 }
 
@@ -200,7 +194,7 @@ pub fn script_anim_bank_man_remove_all(c: &mut Cpu, this: u32) -> R<()> {
 pub fn script_anim_bank_man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
     gcall(c, REMOVE_ALL, [this, flags])?;
-    let entries = rd32(c, this.wrapping_add(M_ENTRIES));
+    let entries = read_bank_manager(c, this, |m| m.bank_info);
     if entries != 0 {
         gcall(c, EA_MEM_FREE, [entries])?;
     }
@@ -259,7 +253,7 @@ pub fn script_anim_bank_man_add_bank(c: &mut Cpu, this: u32, id: u32, data: u32)
     let entry = gcall(c, FIND_FREE_ENTRY, [this, id])?;
     wr32(c, entry.wrapping_add(E_ID), id);
     wr32(c, entry.wrapping_add(E_DATA), data);
-    let flags = rd32(c, this.wrapping_add(M_FLAGS));
+    let flags = read_bank_manager(c, this, |m| m.mem_flags) as u32;
     let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0x18, STR_ADF_DATA_SOURCE, flags, 0])?;
     let entry_data = rd32(c, entry.wrapping_add(E_DATA));
     let bank = gcall(c, ADF_CTOR, [mem, entry_data])?;
@@ -276,7 +270,7 @@ pub fn script_anim_bank_man_add_bank(c: &mut Cpu, this: u32, id: u32, data: u32)
     }
     let used = rd32(c, entry.wrapping_add(E_USED));
     if used != 0 {
-        let flags = rd32(c, this.wrapping_add(M_FLAGS));
+        let flags = read_bank_manager(c, this, |m| m.mem_flags) as u32;
         let map = gcall(
             c,
             OPERATOR_NEW_NAMED,
@@ -302,8 +296,8 @@ pub fn script_anim_bank_man_add_bank(c: &mut Cpu, this: u32, id: u32, data: u32)
 }
 
 /// `ScriptAnimBankMan* ScriptAnimBankMan_ctor(ScriptAnimBankMan* self, int flags, int count, int
-/// base)` (0x2753b8): the flags, the count and the vtable stored, `count` entries allocated and
-/// initialised (id -1, bank number `base + i`, the rest 0). Gives `self`.
+/// base)` (0x2753b8): the manager adopted, the flags, the count and the vtable stored, `count`
+/// entries allocated and initialised (id -1, bank number `base + i`, the rest 0). Gives `self`.
 pub fn script_anim_bank_man_ctor_2(
     c: &mut Cpu,
     this: u32,
@@ -312,35 +306,18 @@ pub fn script_anim_bank_man_ctor_2(
     base: u32,
 ) -> R<u32> {
     let size = count.wrapping_mul(ENTRY_SIZE);
-    wr32(c, this.wrapping_add(M_FLAGS), flags);
+    let m = adopt_bank_manager(c, this);
+    m.mem_flags = flags as i32;
+    m.max_banks = count as i32;
     wr32(c, this.wrapping_add(M_VTABLE), VTABLE);
-    wr32(c, this.wrapping_add(M_COUNT), count);
     let entries = gcall(c, OPERATOR_NEW_NAMED, [size, STR_BANK_INFO, flags, 0])?;
-    wr32(c, this.wrapping_add(M_ENTRIES), entries);
-    if (rd32(c, this.wrapping_add(M_COUNT)) as i32) > 0 {
-        let mut number = base;
-        let mut i: i32 = 0;
-        let mut offset: u32 = 0;
-        loop {
-            let at = |c: &mut Cpu, field: u32| {
-                rd32(c, this.wrapping_add(M_ENTRIES))
-                    .wrapping_add(offset)
-                    .wrapping_add(field)
-            };
-            let a = at(c, E_ID);
-            wr32(c, a, 0xffff_ffff);
-            let a = at(c, E_BANK_NUM);
-            wr32(c, a, number);
-            number = number.wrapping_add(1);
-            for field in [E_DATA, E_USED, E_MAP] {
-                let a = at(c, field);
-                wr32(c, a, 0);
-            }
-            i = i.wrapping_add(1);
-            offset = offset.wrapping_add(ENTRY_SIZE);
-            if i >= rd32(c, this.wrapping_add(M_COUNT)) as i32 {
-                break;
-            }
+    with_bank_manager(c, this, |m| m.bank_info = entries);
+    for i in 0..(count as i32).max(0) as u32 {
+        let entry = entries.wrapping_add(i.wrapping_mul(ENTRY_SIZE));
+        wr32(c, entry.wrapping_add(E_ID), 0xffff_ffff);
+        wr32(c, entry.wrapping_add(E_BANK_NUM), base.wrapping_add(i));
+        for field in [E_DATA, E_USED, E_MAP] {
+            wr32(c, entry.wrapping_add(field), 0);
         }
     }
     Ok(this)
@@ -416,10 +393,15 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
-    use crate::difftest::{DATA, Rng};
+    use crate::difftest::{DATA, Rng, adopt_stale};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::script_engine::BankManager;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    /// The manager's entry count and entry array (the fixtures write the block raw).
+    const M_COUNT: u32 = 0x4;
+    const M_ENTRIES: u32 = 0x8;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.
@@ -594,14 +576,22 @@ mod tests {
         put32(c, ANS_BANK, BANK);
     }
 
+    /// Odd seeds: the manager adopted after the fixture's last raw write, its block wrong.
+    fn stale(c: &mut Cpu, seed: u32) {
+        if seed % 2 == 1 {
+            adopt_stale::<BankManager>(c, MAN);
+        }
+    }
+
     /// Counts 0 and below, and up to five entries; a miss, a first, a middle and a last hit.
     #[test]
     fn find_free_entry_boundary() {
         store_v0!(o, ssx3_ee::s07::f_002757f0__generated);
         store_v0!(t, a_find_free_entry);
-        run(o, t, 0x0027_57f0, SEEDS, &|c, r, _| {
+        run(o, t, 0x0027_57f0, SEEDS, &|c, r, seed| {
             let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
             manager(c, r, count);
+            stale(c, seed);
             args(c, &[MAN]);
         });
     }
@@ -611,10 +601,11 @@ mod tests {
     fn find_bank_boundary() {
         store_v0!(o, ssx3_ee::s07::f_00275718__generated);
         store_v0!(t, a_find_bank);
-        run(o, t, 0x0027_5718, SEEDS, &|c, r, _| {
+        run(o, t, 0x0027_5718, SEEDS, &|c, r, seed| {
             let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
             manager(c, r, count);
             let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
+            stale(c, seed);
             args(c, &[MAN, id]);
         });
     }
@@ -627,10 +618,11 @@ mod tests {
             a_remove_bank,
             0x0027_5650,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 let count = pick(r, &[0, 1, 3, 5, 10]);
                 manager(c, r, count);
                 let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
+                stale(c, seed);
                 args(c, &[MAN, id]);
             },
         );
@@ -644,9 +636,10 @@ mod tests {
             a_remove_all,
             0x0027_5698,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 let count = pick(r, &[0, 1, 3, 5, 10, 0xffff_ffff]);
                 manager(c, r, count);
+                stale(c, seed);
                 args(c, &[MAN]);
             },
         );
@@ -660,7 +653,7 @@ mod tests {
             a_dtor,
             0x0027_5498,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 let count = pick(r, &[0, 1, 3, 5]);
                 manager(c, r, count);
                 let entries = pick(r, &[0, ENTRIES, ENTRIES]);
@@ -669,6 +662,7 @@ mod tests {
                 c.bus.write16(VTABLE + 8 * SLOT_UNLINK, 0);
                 put32(c, VTABLE + 8 * SLOT_UNLINK + 4, fakes::FAKE);
                 let flags = pick(r, &[0, 1, 2, 3]);
+                stale(c, seed);
                 args(c, &[MAN, flags]);
             },
         );
@@ -683,7 +677,7 @@ mod tests {
             a_free_entry,
             0x0027_5760,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 manager(c, r, 4);
                 let k = r.next_u32() % 10;
                 let entry = ENTRIES + ENTRY_SIZE * k;
@@ -692,6 +686,7 @@ mod tests {
                 if r.next_u32() % 3 == 0 {
                     put32(c, DB + 4 * low, 0);
                 }
+                stale(c, seed);
                 args(c, &[MAN, entry]);
             },
         );
@@ -704,7 +699,7 @@ mod tests {
     fn add_bank_boundary() {
         store_v0!(o, ssx3_ee::s07::f_00275500__generated);
         store_v0!(t, a_add_bank);
-        run(o, t, 0x0027_5500, SEEDS, &|c, r, _| {
+        run(o, t, 0x0027_5500, SEEDS, &|c, r, seed| {
             let count = pick(r, &[1, 3, 5, 10]);
             manager(c, r, count);
             // A free entry always exists (the last one), so the table is never full.
@@ -720,6 +715,7 @@ mod tests {
             }
             let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
             let data = r.next_u32() | 1;
+            stale(c, seed);
             args(c, &[MAN, id, data]);
         });
     }

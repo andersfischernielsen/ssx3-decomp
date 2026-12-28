@@ -38,6 +38,7 @@ use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, SurfPropCache, read_ride
 use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::waits::wait_round;
 use ssx3_game_base::world::{current_world, world_cache, world_script_cache};
+use ssx3_game_base::wscript_state::read_cache_entry;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_world::wscriptcache::read_cache;
 
@@ -177,7 +178,8 @@ const METRIX_STATS_END: u32 = 0x19c;
 const SCRIPT_CACHE_SECTION_ENTRIES: u32 = 4;
 #[cfg(test)]
 const SCRIPT_ENTRY_SIZE: u32 = 0x0c;
-/// An entry of the script cache: how many functions its script has.
+/// An entry of the script cache: its loaded script image (`mpScriptHeader`).
+#[cfg(test)]
 const SCRIPT_ENTRY_COUNT: u32 = 8;
 
 /// `SSXApp` fields.
@@ -418,19 +420,19 @@ fn renderer_call(c: &mut Cpu, slot: u32, extra: &[u32]) -> R<()> {
 // --- GameModule_CreateSectionScriptTable (0x00230430). -----------------------------------------
 
 /// `void GameModule_CreateSectionScriptTable(GameModule* self, int sectionId)` (0x230430; the
-/// section id is `a1`, `a0` is overwritten): when the section's 12-byte script-cache entry has
-/// kind >= 2 and a nonzero count, create the section's local script table. Returns the old
-/// body's live `v0` (1 for kind < 2, the count word when it is zero, or the callee's answer).
+/// section id is `a1`, `a0` is overwritten): when the section's script-cache entry
+/// (`cWScriptCacheEntry`, typed) is at least loaded (`mState >= 2`) and has its script image,
+/// create the section's local script table. Returns the old body's live `v0` (1 for a state
+/// below 2, the zero image word, or the callee's answer).
 pub fn game_module_create_section_script_table(c: &mut Cpu, section_id: u64) -> R<u64> {
     let world = current_world(c);
     let script_cache = world_script_cache(c, world);
     let entry = read_cache(c, script_cache).entry_addr(section_id as u32);
-    let kind = c.lh(entry);
-    if (kind as i64) < 2 {
+    let (state, header) = read_cache_entry(c, entry, |e| (e.state, e.script_header));
+    if state < 2 {
         return Ok(1);
     }
-    let count = c.lw(entry.wrapping_add(SCRIPT_ENTRY_COUNT));
-    if count == 0 {
+    if header == 0 {
         return Ok(0);
     }
     let wscript = c.lw(gp_at(c, GP_WSCRIPT));
@@ -973,13 +975,14 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{adopt_stale, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::funcs::{FnEntry, register_functions};
     use ssx3_game_base::race::{Rider, RiderMetrix};
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptCacheEntry;
     use std::ptr::addr_of_mut;
 
     const GP_WORLD: u32 = 0x16c8;
@@ -1098,6 +1101,10 @@ mod tests {
         let entry = CREATE_ENTRIES.wrapping_add(id.wrapping_mul(SCRIPT_ENTRY_SIZE));
         put16(c, entry, kind as u16);
         put32(c, entry.wrapping_add(SCRIPT_ENTRY_COUNT), count);
+        // Half of the seeds over a live typed cache entry.
+        if r.next_u32() % 2 == 0 {
+            adopt_stale::<WScriptCacheEntry>(c, entry);
+        }
 
         let high = match seed % 4 {
             0 => 0,

@@ -31,6 +31,7 @@ use ssx3_ee_rt::exec::Ctx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::{NashHash, with_hash};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -164,7 +165,8 @@ const COMM_SAMPLES: u32 = 0x120;
 /// `cAI` fields used here.
 const AI_VTABLE: u32 = 0xcc;
 const AI_VTABLE_INIT_SLOT: u32 = 0x10;
-/// `cPlayer::Rider` (the second player's rider pointer).
+/// `cPlayer::Rider` (the second player's rider pointer: the ground-motion part's virtual-base
+/// pointer, read through `vbase`).
 const PLAYER_RIDER: u32 = 0x18;
 
 /// `cGameViewMan::PlayerCamera` offset.
@@ -498,7 +500,7 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
         let ai = c.read_object::<GameModule, _>(this, |g| g.ai);
         let second = c.read_object::<Ai, _>(ai, |a| a.players[1]);
         let rider = if second != 0 {
-            lw(c, second.wrapping_add(PLAYER_RIDER))
+            vbase(c, second.wrapping_add(PLAYER_RIDER))
         } else {
             0
         };
@@ -694,7 +696,8 @@ mod tests {
     use super::*;
     use crate::abi;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, run_job};
+    use crate::difftest::{DATA, GAME_GP, Rng, maybe_stale, run_job};
+    use ssx3_game_base::vbase::VbPtr;
 
     /// The AI's guest offsets (the typed `Ai` fields).
     const AI_SECOND_PLAYER: u32 = 0x44;
@@ -1024,6 +1027,9 @@ mod tests {
         for (i, b) in name_bytes.into_iter().enumerate() {
             c.bus.write8(STR_DATA_UI_OV + i as u32, b);
         }
+
+        // Half the seeds: the second player's rider word is a live typed virtual-base pointer.
+        maybe_stale::<VbPtr>(c, &mut r, SECOND_PLAYER + PLAYER_RIDER);
     }
 
     fn old(c: &mut Cpu) {

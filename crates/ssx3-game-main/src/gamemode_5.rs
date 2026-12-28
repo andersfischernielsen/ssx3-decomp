@@ -37,6 +37,7 @@ use ssx3_game_base::gamemode::{
     read_big_air_handler, read_game_mode_man, with_big_air_handler, with_game_mode_man,
 };
 use ssx3_game_base::race::{Ai, GameModule, ai_table_word, read_metrix, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,7 +86,8 @@ const PLACE_TABLE: u32 = 0x0053_6730;
 
 /// The world -> game -> race chain offsets.
 const WORLD_GAME: u32 = 0x84;
-/// The player object's rider pointer (`players[0] + 0x18`).
+/// The player object's rider pointer (`players[0] + 0x18`, the ground-motion part's virtual-base
+/// pointer, read through `vbase`).
 const PLAYER_RIDER: u32 = 0x18;
 /// The Big Air handler's score table (`uiScore`, `self + 4`): three heats, row stride `0x28`.
 const SCORE: u32 = 0x04;
@@ -495,7 +497,7 @@ pub fn gm_handler0_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     let game = rd32(c, world.wrapping_add(WORLD_GAME));
     let race = c.read_object::<GameModule, _>(game, |g| g.ai);
     let player0 = c.read_object::<Ai, _>(race, |a| a.players[0]);
-    let factor_rider = rd32(c, player0.wrapping_add(PLAYER_RIDER));
+    let factor_rider = vbase(c, player0.wrapping_add(PLAYER_RIDER));
     with_rider(c, factor_rider, |r| {
         r.boost_power_bar = f32::from_bits(bits)
     });
@@ -786,12 +788,13 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::gamemode::{BigAirHandler, GameModeMan};
     use ssx3_game_base::race::{Rider, RiderMetrix};
+    use ssx3_game_base::vbase::VbPtr;
 
     // The offsets of typed fields, to fill the block.
     const RIDER_METRIX: u32 = 0x790;
@@ -1089,6 +1092,8 @@ mod tests {
                     hold_live::<GameModeMan>(c, GM);
                     hold_live::<BigAirHandler>(c, SELF);
                 }
+                // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+                maybe_stale::<VbPtr>(c, &mut r, PLAYER0 + PLAYER_RIDER);
             },
         );
     }

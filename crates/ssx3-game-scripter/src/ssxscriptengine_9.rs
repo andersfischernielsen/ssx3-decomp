@@ -4,13 +4,21 @@
 //! script audio object's key event (`ScriptAudioObj_Apply`, `cScriptObjEvent::OnInSeqKeyEvent`)
 //! and the two sound-bank getters.
 //!
-//! State stays in guest RAM where the register-level code still reads it, through named offsets.
-//! The script audio object (`this`) keeps its abort pair list (`+0x1c`, 20 pairs of `{ hash,
-//! owner }`, the count at `+0xec`), its four sound triggers (`+0xbc`, `0xc` bytes each: the
-//! handle (negative when free), the end flag and the sound it plays), the speech flags (`+0xf0`,
-//! `+0xf4`) and the sound bank entry pointer (`+0xf8`). The audio system (`snd`) is a guest
-//! object with two "push systems" (`+0x0`, `+0x118` via a pointer) whose arrays the key event
-//! writes entry by entry; their layout is named below.
+//! The script audio object (`this`, `cScriptObjEvent`) is typed
+//! (`ssx3_game_base::script_engine::ScriptObjEvent`): its abort pair list (20 pairs of `{ hash,
+//! section }` and their count), its four sound triggers (the handle, negative when free, the end
+//! flag and the sound it plays), the speech flags and the sound bank entry pointer. A pair count
+//! or a trigger slot outside its array (the game never makes one) keeps the old body's address
+//! arithmetic on the object's guest bytes, lent for it. The script entity the key event and the
+//! camera header getters get (`cScriptPlayerEntity`) and the script camera
+//! (`cScriptObjCamera`, the weight setter) are typed too, and so are the InSeq records the event
+//! frame points at: the world/music/speech event pairs (`EventEntry`) and the sound list's
+//! records (`ObjectEntry`), each read once per use. The event frame itself (a stack buffer the
+//! register-level `ScriptAudio_ReadFields` fills) and the custom tag bytes the records point at
+//! (loaded script data) stay guest. The audio system (`snd`) is a guest object with two "push
+//! systems" (`+0x0`, `+0x118` via a pointer) whose arrays the key event writes entry by entry;
+//! their layout is named below. The words that lead to them are `cSSXAudio`'s virtual-base
+//! pointers (`ssx3_game_base::vbase`), read through `vbase`.
 //!
 //! Calls into code that is still register-level are `gcall`s by address, so the call logs match
 //! the old bodies'. The key-block and track-block wrappers and the skip hand on the registers the
@@ -40,7 +48,13 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio_base};
+use ssx3_game_base::inseq_state::{read_event_entry, read_object_entry, read_script_player_entity};
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::script_engine::{
+    ScriptObjEvent, read_obj_event, script_engine, with_obj_event, with_script_obj_camera,
+};
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::wscript_state::the_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -139,12 +153,8 @@ const PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 const GP_BASE: u32 = 0x004a_30f0;
 /// `gp + 0x216c`: the hash of "NoScript".
 const GP_NO_SCRIPT: u32 = 0x216c;
-/// `gp + 0xce8`: the world-script manager.
-const GP_WSCRIPT_MAN: u32 = 0xce8;
 /// `gp - 0x848`: the world (`+0x84` the section manager, whose `+0x78` is the logical section).
 const GP_WORLD: u32 = 0x848;
-/// `gp - 0x84c`: the script engine (for the transport section).
-const GP_ENGINE: u32 = 0x84c;
 /// `gp + 0xa70`: the render state's indoor flag.
 const GP_INDOOR: u32 = 0xa70;
 const WORLD_SECTION_MAN: u32 = 0x84;
@@ -168,12 +178,9 @@ const POSE_SUB: u32 = 0x6c0;
 const POSE_ROW: u32 = 0x1b0;
 const POSE_SLOT_POSITION: u32 = 5;
 
-/// A script camera, view or rider object: the word at `+0x20` is its parameter block.
-const CAM_PARAMS: u32 = 0x20;
-/// `ScriptObjCam`: the blend weight.
-const CAM_WEIGHT: u32 = 0x18;
-
-/// The script audio object (`this`).
+/// The script audio object's (`cScriptObjEvent`) arrays, for an index past them (raw): the
+/// abort pairs (`{ hash, section }`), the count, and the sound triggers (`{ handle, end flag,
+/// sound }`).
 const A_PAIRS_A: u32 = 0x1c;
 const A_PAIRS_B: u32 = 0x20;
 const A_PAIR_COUNT: u32 = 0xec;
@@ -183,13 +190,8 @@ const A_TRIGGER_SIZE: u32 = 0xc;
 const T_HANDLE: u32 = 0x0;
 const T_END_FLAG: u32 = 0x4;
 const T_TARGET: u32 = 0x8;
-const A_SPEECH_FLAG: u32 = 0xf0;
-const A_SPEECH_STOP_FLAG: u32 = 0xf4;
-/// The script object's sound-bank entry pointers (`+0x20` for a rider object).
+/// The rider script object's (`cScriptObjRider`, not typed) sound-bank entry pointer.
 const RIDER_BANK_ENTRY: u32 = 0x20;
-const AUDIO_BANK_ENTRY: u32 = 0xf8;
-/// The script object's game-event source (its owner, `+0x8`).
-const OBJ_OWNER: u32 = 0x8;
 
 /// The game-event frame (`tSSXFrameGameEvent`): count and array pairs of the world-script, music
 /// and speech events, and the sound list head.
@@ -205,15 +207,20 @@ const INFO_SOUND_INDEX: u32 = 0x30;
 const INFO_SOUND_BANK: u32 = 0x34;
 /// The room the old frame gave the event frame and the two words.
 const INFO_SIZE: u32 = 0x50;
-/// A sound list entry (`sSfxEnt`): the sound, the start frame (an int), the trigger slot, the
-/// volume pointer and the next entry.
+/// A sound list entry (`tObjectEntry`), where the fixtures write it: the sound, the start frame
+/// (an int), the trigger slot, the volume pointer and the next entry.
+#[cfg(test)]
 const SE_ID: u32 = 0x0;
+#[cfg(test)]
 const SE_WHEN: u32 = 0x4;
+#[cfg(test)]
 const SE_SLOT: u32 = 0xc;
+#[cfg(test)]
 const SE_VOLUME: u32 = 0x1c;
+#[cfg(test)]
 const SE_NEXT: u32 = 0x20;
-/// The audio system: the push systems (`+0x0` and, through a pointer, `+0x118`), the bank and
-/// patch arrays.
+/// The audio system: the push systems (`+0x0` and, through a pointer, `+0x118`: virtual-base
+/// words), the bank and patch arrays.
 const SND_PUSH: u32 = 0x0;
 #[cfg(test)]
 const SND_BANK: u32 = 0x4;
@@ -412,29 +419,28 @@ pub fn script_get_track_block(
 }
 
 /// `void* ScriptCam_GetSubjectParams(self)` / `ScriptCam_GetAlgorithmicParams(self)` (0x27c4b8,
-/// 0x27c6a0): the word at `self + 0x20`.
+/// 0x27c6a0, `GetSSXCamera{Subject,Algorithmic}Header`): the script entity's `mpHeader`.
 pub fn script_cam_get_params(c: &mut Cpu, this: u32) -> u32 {
-    rd32(c, this.wrapping_add(CAM_PARAMS))
+    read_script_player_entity(c, this, |e| e.header)
 }
 
-/// `void ScriptObjCam_SetWeight(self, weight)` (0x27d788): the float argument goes to
-/// `self + 0x18` as it is.
+/// `void ScriptObjCam_SetWeight(self, weight)` (0x27d788): the float argument goes to the
+/// camera's `mWeight` as it is.
 pub fn script_obj_cam_set_weight(c: &mut Cpu, this: u32, weight: FpuF32) {
-    wr32(c, this.wrapping_add(CAM_WEIGHT), weight.0);
+    with_script_obj_camera(c, this, |o| o.weight = f32::from_bits(weight.0));
 }
 
-/// `void RiderScriptObj_GetSoundBankEntry(self, id, out_index, out_bank)` (0x280548) and
-/// `ScriptAudioObj_GetSoundBankEntry` (0x281000, the entry pointer at `+0xf8`): `*out_bank` gets
-/// the entry's second word, `*out_index` gets `id`, in that order.
+/// The body of `RiderScriptObj_GetSoundBankEntry(self, id, out_index, out_bank)` (0x280548) and
+/// `ScriptAudioObj_GetSoundBankEntry` (0x281000), given the object's sound-bank entry pointer
+/// `entry` (a `tScriptSoundBankInfo` record): `*out_bank` gets the entry's second word,
+/// `*out_index` gets `id`, in that order.
 pub fn script_get_sound_bank_entry(
     c: &mut Cpu,
-    this: u32,
-    entry_off: u32,
+    entry: u32,
     id: u32,
     out_index: u32,
     out_bank: u32,
 ) {
-    let entry = rd32(c, this.wrapping_add(entry_off));
     let bank = rd32(c, entry.wrapping_add(4));
     wr32(c, out_bank, bank);
     wr32(c, out_index, id);
@@ -442,10 +448,39 @@ pub fn script_get_sound_bank_entry(
 
 // --- ScriptAudioObj_Apply. -------------------------------------------------------------------
 
-/// Add the abort pair `(hash, owner)` to the list unless it is there (the 32-bit shifts and the
-/// repeated reads of the count are the old body's, so a list that overlaps what it stores behaves
-/// the same).
+/// Run raw code over the event object's guest bytes (lent): an index outside its arrays keeps the
+/// old body's address arithmetic.
+fn raw_event<T>(c: &mut Cpu, this: u32, f: impl FnOnce(&mut Cpu) -> T) -> T {
+    c.lend_span(this, ScriptObjEvent::SIZE, f)
+}
+
+/// Add the abort pair `(hash, owner)` to the list unless it is there. A count outside 0..20
+/// (never in the game) runs the old body's word arithmetic on the guest bytes.
 fn record_abort_pair(c: &mut Cpu, this: u32, hash: u32, owner: u32) {
+    let done = with_obj_event(c, this, |e| {
+        let n = e.num_abort_world_scripts;
+        let count = usize::try_from(n)
+            .ok()
+            .filter(|&k| k < e.abort_world_scripts.len())?;
+        let listed = e.abort_world_scripts[..count]
+            .iter()
+            .any(|p| p.hash_id == hash && p.world_section_id as u32 == owner);
+        if !listed {
+            let pair = &mut e.abort_world_scripts[count];
+            pair.hash_id = hash;
+            pair.world_section_id = owner as i32;
+            e.num_abort_world_scripts = n + 1;
+        }
+        Some(())
+    });
+    if done.is_none() {
+        raw_event(c, this, |c| record_abort_pair_raw(c, this, hash, owner));
+    }
+}
+
+/// [`record_abort_pair`] for a count outside the array: the old body's words (the 32-bit shifts
+/// and the repeated reads of the count, so a list that overlaps what it stores behaves the same).
+fn record_abort_pair_raw(c: &mut Cpu, this: u32, hash: u32, owner: u32) {
     let count = rd32(c, this.wrapping_add(A_PAIR_COUNT)) as i32;
     let mut j = 0i32;
     while j < count {
@@ -467,6 +502,58 @@ fn record_abort_pair(c: &mut Cpu, this: u32, hash: u32, owner: u32) {
     wr32(c, this.wrapping_add(A_PAIRS_B).wrapping_add(n << 3), owner);
     let n = rd32(c, this.wrapping_add(A_PAIR_COUNT));
     wr32(c, this.wrapping_add(A_PAIR_COUNT), n.wrapping_add(1));
+}
+
+/// The address of trigger `slot`'s word `field` (raw, for a slot outside the array).
+fn trigger_at(this: u32, slot: u32, field: u32) -> u32 {
+    this.wrapping_add(A_TRIGGERS)
+        .wrapping_add(slot.wrapping_mul(A_TRIGGER_SIZE))
+        .wrapping_add(field)
+}
+
+/// Trigger `slot`'s word `field` (`T_HANDLE`, `T_END_FLAG` or `T_TARGET`).
+fn trigger_word(c: &mut Cpu, this: u32, slot: u32, field: u32) -> u32 {
+    if slot < A_TRIGGER_COUNT {
+        read_obj_event(c, this, |e| {
+            let s = &e.sounds[slot as usize];
+            (match field {
+                T_HANDLE => s.sound_handle,
+                T_END_FLAG => s.end_sound,
+                _ => s.sound_id,
+            }) as u32
+        })
+    } else {
+        let at = trigger_at(this, slot, field);
+        c.peek_span(this, ScriptObjEvent::SIZE, |c| rd32(c, at))
+    }
+}
+
+/// Set trigger `slot`'s end flag.
+fn set_trigger_end(c: &mut Cpu, this: u32, slot: u32, flag: u32) {
+    if slot < A_TRIGGER_COUNT {
+        with_obj_event(c, this, |e| e.sounds[slot as usize].end_sound = flag as i32);
+    } else {
+        let at = trigger_at(this, slot, T_END_FLAG);
+        raw_event(c, this, |c| wr32(c, at, flag));
+    }
+}
+
+/// Give trigger `slot` a started sound: its handle, the sound and a clear end flag.
+fn start_trigger(c: &mut Cpu, this: u32, slot: u32, handle: u32, sound: u32) {
+    if slot < A_TRIGGER_COUNT {
+        with_obj_event(c, this, |e| {
+            let s = &mut e.sounds[slot as usize];
+            s.sound_handle = handle as i32;
+            s.sound_id = sound as i32;
+            s.end_sound = 0;
+        });
+    } else {
+        raw_event(c, this, |c| {
+            wr32(c, trigger_at(this, slot, T_HANDLE), handle);
+            wr32(c, trigger_at(this, slot, T_TARGET), sound);
+            wr32(c, trigger_at(this, slot, T_END_FLAG), 0);
+        });
+    }
 }
 
 /// The audio system around the bank manager at `man` (the push system's base).
@@ -500,27 +587,48 @@ fn store_indexed(
     wr32(c, base.wrapping_add(cur << shift).wrapping_add(add), value);
 }
 
-/// Whether the sound list entry starts before `when` (`(float)entry.when < when`).
-fn starts_before(c: &mut Cpu, entry: u32, when: FpuF32) -> bool {
-    let frame = rd32(c, entry.wrapping_add(SE_WHEN)) as i32;
+/// A sound list entry (`tSound`, an `ObjectEntry` of the InSeq heap): the script sound id
+/// (`objectID`), the frame it starts at, the trigger slot (`trackIndex`), the custom tag (loaded
+/// data, its first byte is the volume) and the next entry.
+#[derive(Clone, Copy)]
+struct SoundEntry {
+    id: u32,
+    when: i32,
+    slot: u32,
+    volume: u32,
+    next: u32,
+}
+
+/// One read of the sound list entry at `at`.
+fn sound_entry(c: &mut Cpu, at: u32) -> SoundEntry {
+    read_object_entry(c, at, |e| SoundEntry {
+        id: e.object_id as u32,
+        when: e.script_start_frame,
+        slot: e.track_index as u32,
+        volume: e.custom,
+        next: e.next,
+    })
+}
+
+/// Whether a sound list entry's start frame lies before `when` (`(float)entry.when < when`).
+fn starts_before(frame: i32, when: FpuF32) -> bool {
     FpuF32::from_i32(frame).lt(when)
 }
 
-/// Push the sound of the list entry `entry` (its game sound index `index` and bank `bank` came
-/// from the sound-bank getter) as a new entry of the audio system's push system and give the
-/// trigger `slot` its handle: the default entry copied to the next index, the per-index arrays
-/// reset, the bank and patch recorded, the volume (clamped to 0..127) and the volume setting of
-/// the volume push system, then `cBankSys::SFX_End`.
-fn push_sound(
-    c: &mut Cpu,
-    this: u32,
-    snd: u32,
-    entry: u32,
-    slot: u32,
-    bank: u32,
-    index: u32,
-) -> R<()> {
-    let p0 = rd32(c, snd.wrapping_add(SND_PUSH));
+/// The volume push system: `cMusicSys::_vb$10cStreamSys` (`snd + 0x118`), then that stream
+/// system's `_vb$12cBankManager`.
+fn volume_push(c: &mut Cpu, snd: u32) -> u32 {
+    let sys = vbase(c, snd.wrapping_add(SND_VOLUME_PUSH));
+    vbase(c, sys)
+}
+
+/// Push the sound of the list entry `s` (its game sound index `index` and bank `bank` came from
+/// the sound-bank getter) as a new entry of the audio system's push system and give the trigger
+/// `s.slot` its handle: the default entry copied to the next index, the per-index arrays reset,
+/// the bank and patch recorded, the volume (clamped to 0..127) and the volume setting of the
+/// volume push system, then `cBankSys::SFX_End`.
+fn push_sound(c: &mut Cpu, this: u32, snd: u32, s: SoundEntry, bank: u32, index: u32) -> R<()> {
+    let p0 = vbase(c, snd.wrapping_add(SND_PUSH));
     let sub = p0.wrapping_add(PS_SUB);
     let next = push_cursor(c, p0).wrapping_add(1);
     bm_mut(c, p0, |a| a.opts_inst = next as i32);
@@ -577,20 +685,18 @@ fn push_sound(
     store_indexed(c, p0, |a| a.opts_close_on_end, 2, 0, 1);
 
     // The bank and the patch of the current index.
-    let p0_now = rd32(c, snd.wrapping_add(SND_PUSH));
+    let p0_now = vbase(c, snd.wrapping_add(SND_PUSH));
     let banks = read_audio(c, snd, |a| a.bank_sys_bank);
     let cur = push_cursor(c, p0_now);
     wr32(c, banks.wrapping_add(cur << 2), bank);
-    let p0_now = rd32(c, snd.wrapping_add(SND_PUSH));
+    let p0_now = vbase(c, snd.wrapping_add(SND_PUSH));
     let patches = read_audio(c, snd, |a| a.bank_sys_patch);
     let cur = push_cursor(c, p0_now);
     wr32(c, patches.wrapping_add(cur << 2), index);
 
     // The volume push system: the sound's volume (a signed byte) and its clamp into the entry.
-    let vol_sys = rd32(c, snd.wrapping_add(SND_VOLUME_PUSH));
-    let volume_ptr = rd32(c, entry.wrapping_add(SE_VOLUME));
-    let p1 = rd32(c, vol_sys);
-    let volume = c.lb(volume_ptr) as u32;
+    let p1 = volume_push(c, snd);
+    let volume = c.lb(s.volume) as u32;
     let cur1 = push_cursor(c, p1);
     let base_vol = bm(c, p1, |a| a.opts_base_vol);
     wr32(c, base_vol.wrapping_add(cur1 << 2), volume);
@@ -612,26 +718,19 @@ fn push_sound(
     );
 
     // The volume setting.
-    let sys = rd32(c, snd.wrapping_add(SND_VOLUME_PUSH));
     let setting = gcall(c, CHANNEL_GAIN, [snd, 4, 0])?;
-    let p1 = rd32(c, sys);
+    let p1 = volume_push(c, snd);
     let cur = push_cursor(c, p1);
     let arr = bm(c, p1, |a| a.opts_vol_control);
     wr32(c, arr.wrapping_add(cur << 2), setting);
-    let sys = rd32(c, snd.wrapping_add(SND_VOLUME_PUSH));
-    let p1 = rd32(c, sys);
+    let p1 = volume_push(c, snd);
     let cur = push_cursor(c, p1);
     let arr = bm(c, p1, |a| a.opts_viewport);
     wr32(c, arr.wrapping_add(cur << 2), 0);
 
     // Start it: the handle, the sound and the end flag into the trigger.
     let handle = gcall(c, PLAY_PUSHED_SOUND, [snd])?;
-    let off = slot.wrapping_mul(A_TRIGGER_SIZE);
-    let trigger = this.wrapping_add(A_TRIGGERS).wrapping_add(off);
-    wr32(c, trigger.wrapping_add(T_HANDLE), handle);
-    let id = rd32(c, entry.wrapping_add(SE_ID));
-    wr32(c, trigger.wrapping_add(T_TARGET), id);
-    wr32(c, trigger.wrapping_add(T_END_FLAG), 0);
+    start_trigger(c, this, s.slot, handle, s.id);
     Ok(())
 }
 
@@ -664,12 +763,12 @@ pub fn script_audio_obj_apply(
         gcall(c, READ_FIELDS, [obj, info])?;
         let be = gcall(c, GET_BE, NO_ARGS)?;
         let iface = gcall(c, GET_INTERFACE, [be, 0])?;
-        let source = rd32(c, obj.wrapping_add(OBJ_OWNER));
+        let source = read_script_player_entity(c, obj, |e| e.owner);
         let header = gcall(c, SCRIPT_DATA_INFO, [source])?;
         let transport = c.lb(header) != 0;
         let world = rd32(c, GP_BASE.wrapping_sub(GP_WORLD));
         let owner = if transport {
-            let engine = rd32(c, GP_BASE.wrapping_sub(GP_ENGINE));
+            let engine = script_engine(c);
             gcall(c, ENGINE_WORLD_SECTION, [engine])?
         } else {
             let manager = rd32(c, world.wrapping_add(WORLD_SECTION_MAN));
@@ -687,10 +786,11 @@ pub fn script_audio_obj_apply(
             loop {
                 let events = rd32(c, info.wrapping_add(INFO_WORLD_EVENTS));
                 let event = events.wrapping_add((i as u32) << 3);
-                let man = rd32(c, GP_BASE.wrapping_add(GP_WSCRIPT_MAN));
-                let event_id = rd32(c, event);
+                let man = the_wscript_man(c);
+                let event_id = read_event_entry(c, event, |e| e.event_id as u32);
                 gcall(c, WSCRIPT_CALL, [man, owner, event_id])?;
-                let custom = rd32(c, event.wrapping_add(4));
+                // The script call may change the frame's records: read the tag after it.
+                let custom = read_event_entry(c, event, |e| e.custom);
                 let hash = rd32(c, custom);
                 if hash != no_script {
                     record_abort_pair(c, this, hash, owner);
@@ -716,7 +816,9 @@ pub fn script_audio_obj_apply(
             let mut i = 0i32;
             loop {
                 let events = rd32(c, info.wrapping_add(INFO_MUSIC_EVENTS));
-                let id = rd32(c, events.wrapping_add((i as u32) << 3));
+                let id = read_event_entry(c, events.wrapping_add((i as u32) << 3), |e| {
+                    e.event_id as u32
+                });
                 if id != 0xff {
                     gcall(c, MUSIC_EVENT, [snd, id, 0])?;
                 }
@@ -732,13 +834,15 @@ pub fn script_audio_obj_apply(
             let mut i = 0i32;
             loop {
                 let events = rd32(c, info.wrapping_add(INFO_SPEECH_EVENTS));
-                let id = rd32(c, events.wrapping_add((i as u32) << 3));
+                let id = read_event_entry(c, events.wrapping_add((i as u32) << 3), |e| {
+                    e.event_id as u32
+                });
                 if id != 17 {
                     if id == 16 {
-                        wr32(c, this.wrapping_add(A_SPEECH_STOP_FLAG), 1);
+                        with_obj_event(c, this, |e| e.check_for_stop_on_speech_end = 1);
                     } else {
                         gcall(c, SPEECH_EVENT, [snd, id])?;
-                        wr32(c, this.wrapping_add(A_SPEECH_FLAG), 1);
+                        with_obj_event(c, this, |e| e.has_triggered_speech_events = 1);
                     }
                 }
                 i += 1;
@@ -750,71 +854,55 @@ pub fn script_audio_obj_apply(
 
         // Flag 2: end flags.
         if flags & 2 != 0 {
-            for k in 0..A_TRIGGER_COUNT {
-                let trigger = this
-                    .wrapping_add(A_TRIGGERS)
-                    .wrapping_add(k * A_TRIGGER_SIZE);
-                if (rd32(c, trigger.wrapping_add(T_HANDLE)) as i32) >= 0 {
-                    wr32(c, trigger.wrapping_add(T_END_FLAG), 1);
+            with_obj_event(c, this, |e| {
+                for s in e.sounds.iter_mut().filter(|s| s.sound_handle >= 0) {
+                    s.end_sound = 1;
                 }
-            }
+            });
             let mut entry = rd32(c, info.wrapping_add(INFO_SOUND_LIST));
             while entry != 0 {
-                let slot = rd32(c, entry.wrapping_add(SE_SLOT));
-                let trigger = this
-                    .wrapping_add(A_TRIGGERS)
-                    .wrapping_add(slot.wrapping_mul(A_TRIGGER_SIZE));
-                wr32(c, trigger.wrapping_add(T_END_FLAG), 0);
-                entry = rd32(c, entry.wrapping_add(SE_NEXT));
+                let s = sound_entry(c, entry);
+                set_trigger_end(c, this, s.slot, 0);
+                entry = s.next;
             }
         }
 
-        // Flag 1: start the sounds.
+        // Flag 1: start the sounds, until the end of the list or one starting before `when`.
         if flags & 1 != 0 {
             let mut entry = rd32(c, info.wrapping_add(INFO_SOUND_LIST));
-            if entry != 0 && !starts_before(c, entry, when) {
-                loop {
-                    let slot = rd32(c, entry.wrapping_add(SE_SLOT));
-                    let off = slot.wrapping_mul(A_TRIGGER_SIZE);
-                    let trigger = this.wrapping_add(A_TRIGGERS).wrapping_add(off);
-                    let handle = rd32(c, trigger.wrapping_add(T_HANDLE));
-                    let play = if (handle as i32) < 0 {
-                        true
-                    } else {
-                        let sound = rd32(c, entry.wrapping_add(SE_ID));
-                        let target = rd32(c, trigger.wrapping_add(T_TARGET));
-                        if target == sound {
-                            false
-                        } else {
-                            // Another sound holds the trigger: stop it first.
-                            let sys = rd32(c, snd.wrapping_add(SND_VOLUME_PUSH));
-                            let monitor = rd32(c, sys).wrapping_add(PS_SUB);
-                            c.f[12] = 0;
-                            gcall(c, BANK_MONITOR_STOP, [monitor, handle, 1])?;
-                            true
-                        }
-                    };
-                    if play {
-                        let sound = rd32(c, entry.wrapping_add(SE_ID));
-                        gcall(
-                            c,
-                            SOUND_BANK_ENTRY,
-                            [
-                                this,
-                                sound,
-                                info.wrapping_add(INFO_SOUND_INDEX),
-                                info.wrapping_add(INFO_SOUND_BANK),
-                            ],
-                        )?;
-                        let bank = rd32(c, info.wrapping_add(INFO_SOUND_BANK));
-                        let index = rd32(c, info.wrapping_add(INFO_SOUND_INDEX));
-                        push_sound(c, this, snd, entry, slot, bank, index)?;
-                    }
-                    entry = rd32(c, entry.wrapping_add(SE_NEXT));
-                    if entry == 0 || starts_before(c, entry, when) {
-                        break;
-                    }
+            while entry != 0 {
+                let s = sound_entry(c, entry);
+                if starts_before(s.when, when) {
+                    break;
                 }
+                let handle = trigger_word(c, this, s.slot, T_HANDLE);
+                let play = if (handle as i32) < 0 {
+                    true
+                } else if trigger_word(c, this, s.slot, T_TARGET) == s.id {
+                    false
+                } else {
+                    // Another sound holds the trigger: stop it first.
+                    let monitor = volume_push(c, snd).wrapping_add(PS_SUB);
+                    c.f[12] = 0;
+                    gcall(c, BANK_MONITOR_STOP, [monitor, handle, 1])?;
+                    true
+                };
+                if play {
+                    gcall(
+                        c,
+                        SOUND_BANK_ENTRY,
+                        [
+                            this,
+                            s.id,
+                            info.wrapping_add(INFO_SOUND_INDEX),
+                            info.wrapping_add(INFO_SOUND_BANK),
+                        ],
+                    )?;
+                    let bank = rd32(c, info.wrapping_add(INFO_SOUND_BANK));
+                    let index = rd32(c, info.wrapping_add(INFO_SOUND_INDEX));
+                    push_sound(c, this, snd, s, bank, index)?;
+                }
+                entry = s.next;
             }
         }
         Ok(())
@@ -868,26 +956,14 @@ fn a_obj_cam_set_weight(c: &mut Cpu) {
 }
 
 fn a_rider_sound_bank_entry(c: &mut Cpu) {
-    script_get_sound_bank_entry(
-        c,
-        arg(c, 0),
-        RIDER_BANK_ENTRY,
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-    );
+    let entry = rd32(c, arg(c, 0).wrapping_add(RIDER_BANK_ENTRY));
+    script_get_sound_bank_entry(c, entry, arg(c, 1), arg(c, 2), arg(c, 3));
     ret(c);
 }
 
 fn a_audio_sound_bank_entry(c: &mut Cpu) {
-    script_get_sound_bank_entry(
-        c,
-        arg(c, 0),
-        AUDIO_BANK_ENTRY,
-        arg(c, 1),
-        arg(c, 2),
-        arg(c, 3),
-    );
+    let entry = read_obj_event(c, arg(c, 0), |e| e.sound_bank_info);
+    script_get_sound_bank_entry(c, entry, arg(c, 1), arg(c, 2), arg(c, 3));
     ret(c);
 }
 
@@ -962,11 +1038,19 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
-    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale};
+    use ssx3_game_base::inseq_state::{EventEntry, ObjectEntry, ScriptPlayerEntity};
+    use ssx3_game_base::script_engine::{GP_SCRIPT_ENGINE as GP_ENGINE, ScriptObjCamera};
+    use ssx3_game_base::vbase::VbPtr;
+    use ssx3_game_base::wscript_state::GP_WSCRIPT_MAN;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const SECTION_MAN_NAME: u32 = 0x78;
+    /// `cScriptObjEvent::mpSoundBankInfo`.
+    const AUDIO_BANK_ENTRY: u32 = 0xf8;
+    /// `cScriptPlayerEntity::mpOwner`.
+    const OBJ_OWNER: u32 = 0x8;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.
@@ -1369,7 +1453,8 @@ mod tests {
         }
     }
 
-    /// The two parameter getters: the word at `+0x20` (random).
+    /// The two parameter getters: the entity's header word at `+0x20` (random); the entity
+    /// typed (stale block) on odd seeds.
     #[test]
     fn cam_get_params_boundary() {
         let all: [(u32, fn(&mut Cpu)); 2] = [
@@ -1377,15 +1462,19 @@ mod tests {
             (0x0027_c6a0, ssx3_ee::s07::f_0027c6a0__generated),
         ];
         for (entry, old) in all {
-            getter(entry, old, a_cam_get_params, &|c, r, _| {
+            getter(entry, old, a_cam_get_params, &|c, r, seed| {
                 arm(c);
                 noise(c, r, WRAP_OBJ, 16);
                 args(c, &[WRAP_OBJ]);
+                if seed % 2 == 1 {
+                    adopt_stale::<ScriptPlayerEntity>(c, WRAP_OBJ);
+                }
             });
         }
     }
 
-    /// The weight (random float bits, edge values among them) stored at `+0x18`.
+    /// The weight (random float bits, edge values among them) stored at `+0x18`; the camera
+    /// typed (stale block) on odd seeds.
     #[test]
     fn obj_cam_set_weight_boundary() {
         run(
@@ -1393,17 +1482,20 @@ mod tests {
             a_obj_cam_set_weight,
             0x0027_d788,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
                 noise(c, r, WRAP_OBJ, 16);
                 c.f[12] = r.edge_f32();
                 args(c, &[WRAP_OBJ]);
+                if seed % 2 == 1 {
+                    adopt_stale::<ScriptObjCamera>(c, WRAP_OBJ);
+                }
             },
         );
     }
 
     /// Both sound-bank getters: the entry pointer at `+0x20` / `+0xf8`, its second word to
-    /// `*a3`, `a1` to `*a2`.
+    /// `*a3`, `a1` to `*a2`; the event object typed (stale block) on odd seeds.
     #[test]
     fn sound_bank_entry_boundary() {
         run(
@@ -1425,13 +1517,16 @@ mod tests {
             a_audio_sound_bank_entry,
             0x0028_1000,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
                 noise(c, r, WRAP_OBJ, 64);
                 put32(c, WRAP_OBJ + AUDIO_BANK_ENTRY, ENTRY);
                 noise(c, r, ENTRY, 4);
                 let id = r.next_u32();
                 args(c, &[WRAP_OBJ, id, OUT_A, OUT_B]);
+                if seed % 2 == 1 {
+                    adopt_stale::<ScriptObjEvent>(c, WRAP_OBJ);
+                }
             },
         );
     }
@@ -1568,6 +1663,9 @@ mod tests {
     /// entry starting before `when`, free triggers, the same sound on the trigger and another
     /// sound that is stopped first; the volume clamped from -128 to 127; both push systems'
     /// indices). Not reached: a pair list of 21 or more entries and an index past the arrays.
+    /// The event object and the script entity are typed (stale blocks) on odd seeds; the
+    /// negative count then runs the raw path over the lent object. The frame's records and the
+    /// audio system's virtual-base words are typed on every other pair of seeds.
     #[test]
     fn audio_obj_apply_boundary() {
         run(
@@ -1575,7 +1673,7 @@ mod tests {
             a_audio_apply,
             0x0028_08e8,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 apply_fixture(c, r);
                 let flags = r.next_u32() & 0xf;
                 c.f[12] = pick(
@@ -1590,7 +1688,30 @@ mod tests {
                 );
                 let ety = r.next_u32();
                 args(c, &[SELF, AOBJ, ety, flags]);
+                if seed % 2 == 1 {
+                    adopt_stale::<ScriptObjEvent>(c, SELF);
+                    adopt_stale::<ScriptPlayerEntity>(c, AOBJ);
+                }
+                if (seed / 2) % 2 == 1 {
+                    apply_records_stale(c);
+                }
             },
         );
+    }
+
+    /// The InSeq records of the event frame (the event pairs and the sound list entries) and the
+    /// audio system's three virtual-base words as typed objects (stale blocks).
+    fn apply_records_stale(c: &mut Cpu) {
+        for i in 0..3 {
+            adopt_stale::<EventEntry>(c, WARR + 8 * i);
+            adopt_stale::<EventEntry>(c, MARR + 8 * i);
+            adopt_stale::<ObjectEntry>(c, ENT + 0x30 * i);
+        }
+        for i in 0..4 {
+            adopt_stale::<EventEntry>(c, SARR + 8 * i);
+        }
+        adopt_stale::<VbPtr>(c, SND + SND_PUSH);
+        adopt_stale::<VbPtr>(c, SND + SND_VOLUME_PUSH);
+        adopt_stale::<VbPtr>(c, P1PTR);
     }
 }

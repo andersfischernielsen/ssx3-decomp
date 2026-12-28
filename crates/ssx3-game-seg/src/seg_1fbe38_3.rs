@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::wscript_inst;
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,7 +78,10 @@ const GP_FLAG_GUARD: u32 = 0x2500;
 const FLAG_PARAM_TYPES: u32 = 0x0044_5fc0;
 const FLAG_ATTACH_TYPE: u64 = 0xa;
 
+/// `gp + 0xce8`: `cWScriptMan*` and its `Inst` (`+0x290`), read typed; the fixtures write them.
+#[cfg(test)]
 const GP_DEFAULT_HOLDER: u32 = 0xce8;
+#[cfg(test)]
 const DEFAULT_OBJECT: u32 = 0x290;
 
 /// The `D_1680` shared 8-byte id buffer (`gp + 0x25e0`), its init flag (`gp + 0x25e8`) and
@@ -217,10 +221,9 @@ fn overlay_guest(c: &mut Cpu, record_addr: u32, types: u32, n_full: u64, params:
 
 /// Resolve a `tResourceID` through the world cache (or `-1` to the current instance): returns
 /// the whole sign-extended object pointer, or 0 when the section or entry is missing.
-fn resolve_object(c: &mut Cpu, gp: u32, id: u32) -> u64 {
+fn resolve_object(c: &mut Cpu, id: u32) -> u64 {
     if id == 0xffff_ffff {
-        let holder = c.lw(gp.wrapping_add(GP_DEFAULT_HOLDER)) as u32;
-        return c.lw(holder.wrapping_add(DEFAULT_OBJECT));
+        return sx(wscript_inst(c));
     }
     sx(find_instance(c, id))
 }
@@ -325,7 +328,7 @@ pub fn wscript_fn_add_halo_modifier(
         copy_bytes(c, buf, HALO_TEMPLATE, HALO_TEMPLATE_LEN);
         overlay_guest(c, buf, HALO_PARAM_TYPES, n_full, params_full as u32);
         let id = c.bus.read32(buf);
-        let obj = resolve_object(c, gp, id);
+        let obj = resolve_object(c, id);
         if obj != 0 {
             let obj_low = obj as u32;
             let active = c.lw(obj_low.wrapping_add(OBJ_ACTIVE_NODE)) as u32;
@@ -382,7 +385,7 @@ pub fn world_obj_factory_particle_node(
     copy_bytes(c, node, PARTICLE_TEMPLATE, PARTICLE_TEMPLATE_LEN);
     overlay_guest(c, node, PARTICLE_PARAM_TYPES, n_full, params_full as u32);
     let id = c.bus.read32(node.wrapping_add(PARTICLE_NODE_OBJECT));
-    let obj = resolve_object(c, gp, id);
+    let obj = resolve_object(c, id);
     if obj == 0 {
         call_full(c, BUILTIN_DELETE, [node_full, 0, 0, 0, 0, 0, 0, 0])?;
     } else {
@@ -462,7 +465,7 @@ pub fn wscript_fn_get_object_slot30(
         n_full,
         params_full as u32,
     );
-    let obj = resolve_object(c, gp, record[0]);
+    let obj = resolve_object(c, record[0]);
     let value_bits;
     if obj == 0 {
         value_bits = NEG_ONE_FLOAT_BITS;
@@ -511,7 +514,7 @@ pub fn w_script_fn_create_flag(
         copy_bytes(c, buf, FLAG_TEMPLATE, FLAG_TEMPLATE_LEN);
         overlay_guest(c, buf, FLAG_PARAM_TYPES, n_full, params_full as u32);
         let id = c.bus.read32(buf);
-        let obj = resolve_object(c, gp, id);
+        let obj = resolve_object(c, id);
         if obj != 0 {
             let obj_low = obj as u32;
             let active = c.lw(obj_low.wrapping_add(OBJ_ACTIVE_NODE)) as u32;
@@ -695,11 +698,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{DATA, GAME_GP, Rng, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
     const CACHE_SECTIONS: u32 = 0x08;
     const GP_OBJECT_TABLE: u32 = 0x16c8;
@@ -1086,6 +1090,7 @@ mod tests {
                 c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
                 c.g[A1][0] = sx(n as u32);
                 c.g[A2][0] = PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, DEFAULT_HOLDER);
             },
             memcpy_map,
             &[],
@@ -1181,6 +1186,7 @@ mod tests {
                 c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
                 c.g[A1][0] = sx(n as u32);
                 c.g[A2][0] = PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, DEFAULT_HOLDER);
             },
             memcpy_map,
             &[],
@@ -1266,6 +1272,7 @@ mod tests {
                 c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
                 c.g[A1][0] = sx(n as u32);
                 c.g[A2][0] = PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, DEFAULT_HOLDER);
             },
             memcpy_map,
             &[],
@@ -1352,6 +1359,7 @@ mod tests {
                 c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
                 c.g[A1][0] = sx(n as u32);
                 c.g[A2][0] = PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, DEFAULT_HOLDER);
             },
             memcpy_map,
             &[],

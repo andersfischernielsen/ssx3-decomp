@@ -4,7 +4,6 @@
 
 use crate::abi;
 use crate::call::{Flow, VSlot, call_ptr};
-use crate::camera::target_quad;
 use crate::camera_dispatch::{velocity_value, with_frame};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
@@ -13,12 +12,12 @@ use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{GameCamera, read_chase, read_rider, with_chase};
 use ssx3_game_base::tick;
 
 pub(crate) const WORLD_UP: Addr = Addr(0x004f_f160);
 pub(crate) const CHECK_DISTANCE: u32 = 0x0016_8150;
-const FORWARD: u32 = 0x1b0;
 const ASIN: u32 = 0x0031_c128;
 const ATAN: u32 = 0x0031_c228;
 const ZERO: FpuF32 = FpuF32::ZERO;
@@ -160,6 +159,14 @@ fn hips(c: &mut Cpu, rider: Addr) -> Vec4 {
     hip.read_vec4(c)
 }
 
+/// The target's rider and the rider's forward row (`matrix[1]`, `+0x1b0`), what the game
+/// reads through `RiderCameraTarget_GetForward`: one read of the target.
+fn rider_forward(c: &mut Cpu, target: u32) -> (u32, Vec4) {
+    let rider = target_rider(c, target);
+    let forward = Vec4::from_f32s(read_rider(c, rider, |r| r.matrix[1]));
+    (rider, forward)
+}
+
 fn vec4_of(lanes: [u32; 4]) -> Vec4 {
     let [x, y, z, w] = lanes.map(VuF32);
     Vec4 { x, y, z, w }
@@ -192,9 +199,8 @@ fn check_distance(c: &mut Cpu, algorithm: Addr) {
         }
     }
     let target = read_chase(c, algorithm.0, |a| a.target);
-    let forward = target_quad(c, target, FORWARD);
-    let rider = Addr(Addr(target).off(4).read_u32(c));
-    let position = hips(c, rider);
+    let (rider, forward) = rider_forward(c, target);
+    let position = hips(c, Addr(rider));
     let behind = scale(c, forward, FpuF32(200f32.to_bits()));
     let base = sub(c, position, behind);
     let up = WORLD_UP.read_vec4(c);
@@ -244,8 +250,8 @@ fn init_from_rider(c: &mut Cpu, algorithm: Addr, forward: Vec4, reach: FpuF32, d
 fn a_init_from_rider(c: &mut Cpu) {
     let algorithm = Addr(abi::arg(c, 0));
     let target = read_chase(c, algorithm.0, |a| a.target) as i32 as i64 as u64;
-    let rider = Addr(target as u32).off(4).lw(c);
-    let forward = target_quad(c, target as u32, FORWARD);
+    let (rider, forward) = rider_forward(c, target as u32);
+    let rider = rider as i32 as i64 as u64;
     let reach = FpuF32(c.f[12]);
     abi::set_reg(c, A1, target);
     abi::set_reg(c, A2, rider);
@@ -476,9 +482,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::{DATA, GAME_GP, RA as CALLER, elf_image, fakes, fill, fresh, put_vec};
+    use crate::difftest::{
+        DATA, GAME_GP, RA as CALLER, adopt_stale, elf_image, fakes, fill, fresh, put_vec,
+    };
     use crate::ssx3_ee::{s00, s01, s02, s10};
     use ssx3_ee_rt::cpu::reg::{A3, RA, T0, T1, T2, T3};
+    use ssx3_game_base::camera_target::RiderCameraTarget;
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
 
@@ -508,6 +517,8 @@ pub(crate) mod tests {
     const POSE: u32 = GATE + 0x6000;
     const BONES: u32 = GATE + 0x7000;
     const VELOCITY: u32 = GATE + 0x8000;
+    /// The rider's forward row (`matrix[1]`).
+    const FORWARD: u32 = 0x1b0;
 
     fn journal(c: &mut Cpu, at: u32) {
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3, V0, V1, AT, SP, RA]
@@ -719,6 +730,11 @@ pub(crate) mod tests {
                 }
                 c.bus.write32(PRESERVE, u32::from(variant % 3 == 1));
                 setup(c, shape);
+                // Half the seeds of this file's target readers: the target is a live typed
+                // object with a wrong rider word behind it.
+                if seed % 2 == 1 && matches!(entry, CHECK_DISTANCE | 0x166550 | 0x15e460) {
+                    adopt_stale::<RiderCameraTarget>(c, TARGET);
+                }
             },
             folded,
             &[],

@@ -785,3 +785,15 @@ kernel services the function no longer uses, and anything uncertain.
   copied its map file's text in place of its compiled code, and no input worked). A fixture for
   such a copy writes the array's words through the typed setter after adopting it, and its copy
   fake copies the guest bytes (a no-op fake hides the stale copy).
+- **A virtual-base pointer is typed state: read it with `vbase`.** The rider handler's 31 and the
+  audio system's five `_vb$` words are `VbPtr` objects (`ssx3_game_base::vbase`); `rd32(this +
+  HP_RIDER)` or `rd32(sys + 0)` on one is a raw read the guard reports. `vbase(c, at)` reads the
+  guest word when nothing is adopted, so a fixture that never adopts keeps its outcome.
+- **A sub-allocator's records move with its frees.** The InSeq heap frees a block with
+  `Cpu::release_range` (write back and drop the typed objects in it) and its allocation forgets
+  stale ones (`forget_objects`); records read through a pointer from a list (sound, event and block
+  entries) are read with their typed helper once per use, never word by word.
+- **Find a guard site's owner before fixing it.** A guard site names the access, not the typed
+  object that owns the word; the same heap address can hold several types over a run. Trace the
+  owners (`std::any::type_name` in `state.rs`'s `own`, temporarily) when the reader's struct is not
+  obvious.

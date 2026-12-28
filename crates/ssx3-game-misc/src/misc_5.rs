@@ -42,6 +42,7 @@ use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_c
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::wscript_inst;
 
 type R<T> = Result<T, Unwound>;
 
@@ -282,9 +283,6 @@ const SLOT32_GP_DEFAULTS_READY: u32 = 0x25fc;
 const SLOT32_DEFAULTS: u32 = 0x004f_bc00;
 const SLOT32_GP_ARG_TYPES: u32 = 0xba8;
 const SLOT32_TYPE_FLOAT: u32 = 2;
-/// `gp+0xce8`: the script manager (`+0x290`: its current instance, for id -1).
-const SLOT32_GP_WORLD: u32 = 0xce8;
-const SLOT32_WORLD_PLAYER: u32 = 0x290;
 /// `gp-0x3368`: 1/30 (frames to seconds); the controller's slot-32 virtual (`vtable + 0x100`).
 const SLOT32_GP_FRAME_TIME: u32 = 0x3368;
 const SLOT32_CONTROLLER_VSLOT: u32 = 0x100;
@@ -342,8 +340,8 @@ pub fn wscript_fn_get_object_slot32(c: &mut Cpu, ret_full: u64, n: u64, args: u3
 
     let id = slots[0];
     let obj = if id == u32::MAX {
-        let world = c.lw(gp.wrapping_add(SLOT32_GP_WORLD)) as u32;
-        c.lw(world.wrapping_add(SLOT32_WORLD_PLAYER)) as u32
+        // `TheWScriptMan->Inst`.
+        wscript_inst(c)
     } else {
         find_instance(c, id)
     };
@@ -1944,9 +1942,10 @@ mod slot32_expf_tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (cluster n47).
@@ -1963,7 +1962,8 @@ mod slot32_expf_tests {
     const OBJ_TABLES: u32 = F + 0x300;
     const OBJ_CLASS: u32 = F + 0x400;
     const OBJ_HANDLES: u32 = F + 0x800;
-    const WORLD: u32 = F + 0xc00;
+    /// The world-script manager (0x498 bytes: nothing else inside it).
+    const MAN: u32 = F + 0x4000;
     const OBJ: u32 = F + 0x1000;
     const CTRL: u32 = F + 0x1100;
     const VT: u32 = F + 0x1200;
@@ -2095,9 +2095,9 @@ mod slot32_expf_tests {
                 };
                 c.bus.write32(OBJ_HANDLES + 4 * k, word);
             }
-            c.bus.write32(gp(0xce8), WORLD);
+            c.bus.write32(gp(0xce8), MAN);
             c.bus
-                .write32(WORLD + 0x290, if seed % 7 == 0 { 0 } else { OBJ });
+                .write32(MAN + 0x290, if seed % 7 == 0 { 0 } else { OBJ });
             c.bus
                 .write32(OBJ + 0xc, if seed % 5 == 1 { 0 } else { CTRL });
             c.bus.write32(CTRL + 0xc, VT);
@@ -2135,6 +2135,7 @@ mod slot32_expf_tests {
             };
             c.g[A1][0] = sx(n);
             c.g[A2][0] = ARGS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MAN);
         });
     }
 

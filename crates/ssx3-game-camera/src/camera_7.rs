@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{read_chase, read_rider, with_chase};
 
 type R<T> = Result<T, Unwound>;
@@ -67,7 +68,8 @@ const G_CUR_SPLINE: u32 = GP_BASE + 0x1cf0;
 /// World up (`t4vect_ZAxis`).
 const WORLD_UP: u32 = 0x004f_f160;
 
-// The rider camera target: its rider (`+4`).
+// The rider camera target (`camera_target::RiderCameraTarget`): its rider (`+4`).
+#[cfg(test)]
 const TARGET_RIDER: u32 = 0x4;
 /// The landing normal and velocity are vectors inside the surface state.
 const STATE_LANDING_NORMAL: u32 = 0x20;
@@ -219,11 +221,6 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 }
 
 // --- The rider camera target's getters. -------------------------------------------------------
-
-/// The rider of a camera target (`*(target + 4)`).
-fn target_rider(c: &mut Cpu, target: u32) -> u32 {
-    rd32(c, target.wrapping_add(TARGET_RIDER))
-}
 
 /// `int RiderCameraTarget_GetSurfaceType(target)` (0x15f750): the rider's `+0x438`.
 pub fn rider_camera_target_get_surface_type(c: &mut Cpu, target: u32) -> u32 {
@@ -820,6 +817,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_game_base::camera_target::RiderCameraTarget;
 
     const RIDER_SURFACE_TYPE: u32 = 0x438;
     const RIDER_TAKEOFF_POP: u32 = 0x5a4;
@@ -1096,6 +1094,8 @@ mod tests {
             put32(c, RIDER + off, v);
         }
         args(c, &[TARGET]);
+        // Half the seeds: the target is a live typed object with a wrong rider word behind it.
+        crate::difftest::maybe_stale::<RiderCameraTarget>(c, r, TARGET);
     }
 
     macro_rules! float_getter_test {

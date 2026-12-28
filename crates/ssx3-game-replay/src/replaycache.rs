@@ -10,6 +10,15 @@
 //! fields. The world comes from `SSXApp->Game->World`: the rider count at `+0x7c`, the rider
 //! pointers from `+0x40`. The rider stats the callers pass (`data`) stay raw.
 //!
+//! The in-game sequence player's objects are typed too (`ssx3_game_base::inseq_state`, issue
+//! #407): the `InSeq` and its heap header, the pool nodes and their players ("instances"), the
+//! entities ("channels" here), the four channel kinds ("tracks": curve = spline, span = block,
+//! event, ramp = object) and their entry records. The track constructors adopt their channel,
+//! the span and event starts their entries; `InSeq_HeapAlloc` forgets the objects of the block it
+//! hands out, `InSeq_HeapFree` writes back and drops those of the block it takes back. Raw: the
+//! free-block headers, a channel's vptr, the channel-pointer tables, the listeners (guest objects)
+//! and the script data the pointers lead to (headers, keys, curve segments).
+//!
 //! Every callee (and every function of this file that another function here calls) is a `gcall`
 //! by address, so the call logs match the old bodies'.
 //!
@@ -24,6 +33,18 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
+use ssx3_game_base::inseq_state::{
+    BLOCK_VTABLE, BlockEntry, CHANNEL_VPTR, EVENT_VTABLE, EventEntry, FREE_BLOCK_HEADER,
+    IN_SEQ_HEAP, NODE_PLAYER, OBJECT_VTABLE, ObjectEntry, PLAY_ENDING, PLAY_EXECUTING,
+    PLAY_PENDING, PLAY_PLAYING, SPLINE_VTABLE, ScriptChannelBlock, ScriptChannelEvent,
+    ScriptChannelObject, ScriptMainNode, ScriptPlayerEntity, adopt_channel_block,
+    adopt_channel_event, adopt_channel_object, adopt_channel_spline, read_block_entry,
+    read_channel_block, read_channel_event, read_channel_object, read_channel_spline, read_in_seq,
+    read_object_entry, read_script_heap, read_script_main_node, read_script_player,
+    read_script_player_entity, with_block_entry, with_channel_block, with_channel_event,
+    with_channel_object, with_channel_spline, with_event_entry, with_in_seq, with_object_entry,
+    with_script_heap, with_script_main_node, with_script_player, with_script_player_entity,
+};
 use ssx3_game_base::race::metrix::RiderStats;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::replay::{
@@ -144,11 +165,12 @@ const N_KEEP_HALF: u32 = 0x1c;
 const N_KEEP_A: u32 = 0x1e;
 #[cfg(test)]
 const N_KEEP_B: u32 = 0x1f;
-// An instrument-sequence heap and channel.
-const HEAP_SIZE: u32 = 0x4;
-const HEAP_TAIL: u32 = 0x8;
+/// A free block's next pointer (`{ size, next }`, raw allocator metadata).
 const HEAP_BLOCK_NEXT: u32 = 0x4;
+// An entity (`cScriptPlayerEntity`): the variation header and the channel-pointer table.
+#[cfg(test)]
 const CH_TRACK: u32 = 0x1c;
+#[cfg(test)]
 const CH_TRACK_TABLE: u32 = 0x24;
 
 // --- Helpers. -----------------------------------------------------------------------------------
@@ -204,37 +226,41 @@ pub fn world_state_stream_reset(c: &mut Cpu, this: u32) -> u32 {
 /// `void Replay_EmptyRiderHook(Replay*, data)` (0x2705a8): an empty hook.
 pub fn replay_empty_rider_hook() {}
 
-/// `Heap* InSeq_HeapInit(heap, data, size)` (0x2722e0): the heap's head and tail at the block,
-/// its size, the block's next marker cleared and its first word set to the free size
-/// `size - 8` (stored through the tail as it is read back, so overlapping blocks behave as the
-/// compiled code did). Returns `heap`.
+/// `cScriptHeap* InSeq_HeapInit(heap, data, size)` (0x2722e0): the heap's buffer and first free
+/// block at `data`, its size; the block's header (raw allocator metadata) gets no next block and
+/// the free size `size - 8`, stored through the first free block as it is read back (a buffer
+/// over the heap itself behaves as the compiled code did). Returns `heap`.
 pub fn in_seq_heap_init(c: &mut Cpu, heap: u32, data: u32, size: u32) -> u32 {
-    wr32(c, heap.wrapping_add(HEAP_TAIL), data);
-    wr32(c, heap, data);
-    wr32(c, heap.wrapping_add(HEAP_SIZE), size);
+    with_script_heap(c, heap, |h| {
+        h.top_free_block = data;
+        h.heap = data;
+        h.heap_size = size as i32;
+    });
     wr32(c, data.wrapping_add(HEAP_BLOCK_NEXT), 0);
-    let tail = rd32(c, heap.wrapping_add(HEAP_TAIL));
-    wr32(c, tail, size.wrapping_sub(8));
+    let first = read_script_heap(c, heap, |h| h.top_free_block);
+    wr32(c, first, size.wrapping_sub(8));
     heap
 }
 
-/// `void* InSeq_ChannelGetTrack(channel, index)` (0x2742c8): the track pointer `index` in the
-/// table at `channel + 0x24`.
+/// `cScriptPlayerChannel* InSeq_ChannelGetTrack(entity, index)` (0x2742c8): entry `index` of the
+/// entity's channel-pointer table (`mpChannelPlayers`, raw words).
 pub fn in_seq_channel_get_track(c: &mut Cpu, channel: u32, index: u32) -> u32 {
-    let table = rd32(c, channel.wrapping_add(CH_TRACK_TABLE));
+    let table = read_script_player_entity(c, channel, |e| e.channel_players);
     rd32(c, table.wrapping_add(index << 2))
 }
 
-/// `int InSeq_ChannelGetLength(channel)` (0x274348): the length at `channel->track + 0x4`.
+/// `int InSeq_ChannelGetLength(entity)` (0x274348): the frame count at `+0x4` of the entity's
+/// variation header (script data).
 pub fn in_seq_channel_get_length(c: &mut Cpu, channel: u32) -> u32 {
-    let track = rd32(c, channel.wrapping_add(CH_TRACK));
-    rd32(c, track.wrapping_add(4))
+    let header = read_script_player_entity(c, channel, |e| e.system_header);
+    rd32(c, header.wrapping_add(4))
 }
 
-/// `int InSeq_ChannelGetId(channel)` (0x2743c8): the id byte at `channel->track + 0x3`.
+/// `int InSeq_ChannelGetId(entity)` (0x2743c8): the id byte at `+0x3` of the entity's variation
+/// header.
 pub fn in_seq_channel_get_id(c: &mut Cpu, channel: u32) -> u32 {
-    let track = rd32(c, channel.wrapping_add(CH_TRACK));
-    c.lbu(track.wrapping_add(3)) as u32
+    let header = read_script_player_entity(c, channel, |e| e.system_header);
+    c.lbu(header.wrapping_add(3)) as u32
 }
 
 /// `ReplayCache* Player_AllocReplayCache(player)` (0x270070): build a replay cache in the first
@@ -997,11 +1023,11 @@ pub fn world_state_stream_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
 // --- List `list-n6-replay-replaycache-3`: the instrument-sequence player and its tracks. -------
 //
 // Sources: the peak3project fork's C++ (`src/replay/replaycache.cpp`, byte-matching) and the
-// generated bodies. A sequence player (`InSeq`) has its free list of instances at `+0x18`, the
-// live list at `+0x1c` and the instance array at `+0x14` (0x58 bytes each: id at `+4`, the
-// instance proper at `+8`, links at `+0x50` / `+0x54`). A track (`CurveTrack`, `SpanTrack`,
-// `EventTrack`) has its vtable at `+4`, the key data at `+8` / `+0x10`, the owner at `+0xc`
-// and the cursor at `+0x14`.
+// generated bodies. The objects are the typed ones of `ssx3_game_base::inseq_state`: the `InSeq`
+// (free list of pool nodes `script_unused`, live list `script_used`, the pool `script_heap`), the
+// pool nodes (`ScriptMainNode`: the id, the player ("instance") at `+8`, the links) and the
+// channels ("tracks"; curve = `ScriptChannelSpline`, span = `ScriptChannelBlock`, event =
+// `ScriptChannelEvent`, ramp = `ScriptChannelObject`: their vptr at `+4` stays raw).
 //
 // Floats: the cubic and the curve track go through `FpuF32` (the values reach RAM). The stale
 // argument registers past a callee's declared arguments (zero in every fixture) are not passed
@@ -1038,42 +1064,56 @@ const IN_SEQ_SPAN_TRACK_ACTIVATE_KEY: u32 = 0x0027_30c0;
 /// `InSeq_SpanTrackNextKey(track)`.
 const IN_SEQ_SPAN_TRACK_NEXT_KEY: u32 = 0x0027_3140;
 
-/// The class vtables the track constructors install at `+4`.
-const CURVE_TRACK_VTABLE: u32 = 0x0048_1a10;
-const SPAN_TRACK_VTABLE: u32 = 0x0048_19b0;
-const EVENT_TRACK_VTABLE: u32 = 0x0048_1950;
-
+// The old field names the fixtures still write raw (the objects' guest layout).
 // An `InSeq` player.
+#[cfg(test)]
 const SEQ_INSTANCES: u32 = 0x14;
+#[cfg(test)]
 const SEQ_FREE: u32 = 0x18;
+#[cfg(test)]
 const SEQ_LIVE: u32 = 0x1c;
 // An instance slot (0x58 bytes).
-const SLOT_ID: u32 = 0x4;
-const SLOT_INSTANCE: u32 = 0x8;
+#[cfg(test)]
 const SLOT_NEXT: u32 = 0x50;
+#[cfg(test)]
 const SLOT_PREV: u32 = 0x54;
+#[cfg(test)]
 const SLOT_STRIDE: u32 = 0x58;
-// A track (the fields all three kinds share).
-const TRK_VTABLE: u32 = 0x4;
+// A track (the fields all kinds share).
+#[cfg(test)]
 const TRK_DATA: u32 = 0x8;
+#[cfg(test)]
 const TRK_OWNER: u32 = 0xc;
+#[cfg(test)]
 const TRK_KEYS: u32 = 0x10;
+#[cfg(test)]
 const TRK_CURSOR: u32 = 0x14;
+#[cfg(test)]
 const TRK_INDEX: u32 = 0x18;
 // A curve track.
-const CURVE_VALUE: u32 = 0x1c;
-const CURVE_EXTRA: u32 = 0x20;
+#[cfg(test)]
 const CURVE_NEXT: u32 = 0x24;
 // A span track.
+#[cfg(test)]
 const SPAN_RECORDS: u32 = 0x20;
+#[cfg(test)]
 const SPAN_ACTIVE: u32 = 0x24;
-const SPAN_COUNT: u32 = 0x28;
-const SPAN_RECORD_SIZE: u32 = 0x1c;
 // A heap's free list head.
+#[cfg(test)]
 const HEAP_FREE_LIST: u32 = 0x8;
 
 fn rd16(c: &mut Cpu, a: u32) -> u32 {
     c.lhu(a) as u32
+}
+
+/// The FPU value of a float field.
+fn fpu(x: f32) -> FpuF32 {
+    FpuF32(x.to_bits())
+}
+
+/// The float field holding an FPU value.
+fn field(x: FpuF32) -> f32 {
+    f32::from_bits(x.0)
 }
 
 /// Call a register-level function that takes a float in f12 and answers in f0.
@@ -1081,6 +1121,79 @@ fn gcall_f(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>, f12: FpuF32) -> R<FpuF32> 
     c.f[12] = f12.0;
     gcall(c, f, a)?;
     Ok(FpuF32(c.f[0]))
+}
+
+/// The heap of the `InSeq` an entity's channel allocates from: entity -> player -> manager,
+/// whose heap is its `+0x8`.
+fn owner_heap(c: &mut Cpu, entity: u32) -> u32 {
+    let player = read_script_player_entity(c, entity, |e| e.owner);
+    read_script_player(c, player, |p| p.manager).wrapping_add(IN_SEQ_HEAP)
+}
+
+/// A track's stop: free its entry array (when it has one) to the owner's heap.
+fn free_entries(c: &mut Cpu, owner: u32, array: u32) -> R<()> {
+    if array != 0 {
+        let heap = owner_heap(c, owner);
+        gcall(c, IN_SEQ_HEAP_FREE, [heap, array])?;
+    }
+    Ok(())
+}
+
+/// The `count` entry records (`size` bytes each) of an array the heap just handed a track: one
+/// typed object each, adopted here.
+fn adopt_entries<T: ssx3_ee_rt::GuestObject>(c: &mut Cpu, array: u32, count: u32, size: u32) {
+    // A failed allocation answers the bare header size: nothing to adopt.
+    if array == FREE_BLOCK_HEADER {
+        return;
+    }
+    for i in 0..count {
+        c.object::<T>(array.wrapping_add(i.wrapping_mul(size)));
+    }
+}
+
+/// The key walk the block, event and object channels share (`mpHeader`, `mpNextKey`,
+/// `mNextKeyIndex` at the same offsets).
+trait KeyWalk: ssx3_ee_rt::GuestObject {
+    /// The header, the next key and its index.
+    fn walk(&self) -> (u32, u32, u32);
+    /// The next key and its index.
+    fn step(&mut self, next_key: u32, index: u32);
+    /// No key left.
+    fn end(&mut self);
+}
+
+macro_rules! key_walk {
+    ($($ty:ty),*) => {$(
+        impl KeyWalk for $ty {
+            fn walk(&self) -> (u32, u32, u32) {
+                (self.header, self.next_key, self.next_key_index as u32)
+            }
+            fn step(&mut self, next_key: u32, index: u32) {
+                self.next_key = next_key;
+                self.next_key_index = index as i32;
+            }
+            fn end(&mut self) {
+                self.next_key = 0;
+            }
+        }
+    )*};
+}
+
+key_walk!(ScriptChannelBlock, ScriptChannelEvent, ScriptChannelObject);
+
+/// `NextKey` of a block, event or object channel: step the next key on by its size (the first
+/// halfword), or clear it after the last one (the header's key count).
+fn next_key<T: KeyWalk>(c: &mut Cpu, this: u32) {
+    let (keys, cursor, index) = c.read_object::<T, _>(this, |t| t.walk());
+    let last = rd16(c, keys).wrapping_sub(1);
+    if index != last {
+        let size = rd16(c, cursor);
+        c.with_view::<T, _>(this, |t| {
+            t.step(cursor.wrapping_add(size), index.wrapping_add(1))
+        });
+    } else {
+        c.with_view::<T, _>(this, |t| t.end());
+    }
 }
 
 /// `void Replay_HighlightSlotInit(slot)` (0x272288): the slot marked empty (`-1`), its tail
@@ -1095,34 +1208,37 @@ pub fn replay_highlight_slot_init(c: &mut Cpu, slot: u32) -> R<()> {
     Ok(())
 }
 
-/// `void InSeq_HeapFree(heap, p)` (0x2723a8): put the block `p - 8` back on the address-ordered
-/// free list at `heap + 8`, merging it with the free block just before and the one just after
-/// it. A block is `{ u32 size; Block* next; }` and spans `size + 8` bytes.
+/// `void InSeq_HeapFree(heap, p)` (0x2723a8): write back and drop the typed objects of the block
+/// `p - 8`, then put it back on the address-ordered free list (`top_free_block`), merging it
+/// with the free block just before and the one just after it. A block is `{ u32 size; Block*
+/// next; }` (raw allocator metadata) and spans `size + 8` bytes.
 pub fn in_seq_heap_free(c: &mut Cpu, heap: u32, p: u32) {
     if p == 0 {
         return;
     }
-    let list = heap.wrapping_add(HEAP_FREE_LIST);
-    let mut b = p.wrapping_sub(8);
-    let head = rd32(c, list);
+    let mut b = p.wrapping_sub(FREE_BLOCK_HEADER);
+    let size = rd32(c, b);
+    c.release_range(p, size);
+    let set_head = |c: &mut Cpu, v: u32| with_script_heap(c, heap, |h| h.top_free_block = v);
+    let head = read_script_heap(c, heap, |h| h.top_free_block);
     if head == 0 {
-        wr32(c, list, b);
+        set_head(c, b);
         return;
     }
     let mut prev = 0u32;
     let mut cur = head;
     // Put `b` after `prev` (or at the head) without merging.
-    fn insert(c: &mut Cpu, list: u32, prev: u32, b: u32) {
+    let insert = |c: &mut Cpu, prev: u32, b: u32| {
         if prev == 0 {
-            let head = rd32(c, list);
+            let head = read_script_heap(c, heap, |h| h.top_free_block);
             wr32(c, b.wrapping_add(4), head);
-            wr32(c, list, b);
+            set_head(c, b);
         } else {
             let next = rd32(c, prev.wrapping_add(4));
             wr32(c, b.wrapping_add(4), next);
             wr32(c, prev.wrapping_add(4), b);
         }
-    }
+    };
     loop {
         if b < cur {
             let size = rd32(c, b).wrapping_add(8);
@@ -1133,13 +1249,13 @@ pub fn in_seq_heap_free(c: &mut Cpu, heap: u32, p: u32) {
                 let cur_size = rd32(c, cur);
                 wr32(c, b, size.wrapping_add(cur_size));
                 if prev == 0 {
-                    wr32(c, list, b);
+                    set_head(c, b);
                 } else {
                     wr32(c, prev.wrapping_add(4), b);
                 }
                 return;
             }
-            insert(c, list, prev, b);
+            insert(c, prev, b);
             return;
         }
         let size = rd32(c, cur).wrapping_add(8);
@@ -1151,7 +1267,7 @@ pub fn in_seq_heap_free(c: &mut Cpu, heap: u32, p: u32) {
             cur = rd32(c, b.wrapping_add(4));
             wr32(c, b.wrapping_add(4), 0);
             if prev == 0 {
-                wr32(c, list, cur);
+                set_head(c, cur);
             } else {
                 wr32(c, prev.wrapping_add(4), cur);
             }
@@ -1163,7 +1279,7 @@ pub fn in_seq_heap_free(c: &mut Cpu, heap: u32, p: u32) {
             break;
         }
     }
-    insert(c, list, prev, b);
+    insert(c, prev, b);
 }
 
 /// `float Math_EvalCubic(coeffs, t)` (0x272570): `((c0 t + c1) t + c2) t + c3`, or `c3` when
@@ -1182,114 +1298,133 @@ pub fn math_eval_cubic(c: &mut Cpu, coeffs: u32, t: FpuF32) -> FpuF32 {
     f * t + c3
 }
 
-/// A track constructor: the class vtable at `+4`, the listed fields cleared. Returns `this`.
-fn track_ctor(c: &mut Cpu, this: u32, vtable: u32, cleared: &[u32]) -> u32 {
-    wr32(c, this.wrapping_add(TRK_DATA), 0);
-    wr32(c, this.wrapping_add(TRK_VTABLE), vtable);
-    for off in cleared {
-        wr32(c, this.wrapping_add(*off), 0);
-    }
+/// `cScriptPlayerChannelSpline* InSeq_CurveTrack_ctor(this)` (0x2725b8): the vptr, every field
+/// cleared; the channel is adopted here. Returns `this`.
+pub fn in_seq_curve_track_ctor(c: &mut Cpu, this: u32) -> u32 {
+    wr32(c, this.wrapping_add(CHANNEL_VPTR), SPLINE_VTABLE);
+    let t = adopt_channel_spline(c, this);
+    t.data = 0;
+    t.owner = 0;
+    t.header = 0;
+    t.curr_key = 0;
+    t.curr_key_index = 0;
+    t.curr_key_value = 0.0;
+    t.curr_key_custom = 0;
+    t.next_key = 0;
     this
 }
 
-/// `CurveTrack* InSeq_CurveTrack_ctor(this)` (0x2725b8).
-pub fn in_seq_curve_track_ctor(c: &mut Cpu, this: u32) -> u32 {
-    track_ctor(
-        c,
-        this,
-        CURVE_TRACK_VTABLE,
-        &[0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24],
-    )
-}
-
-/// `SpanTrack* InSeq_SpanTrack_ctor(this)` (0x272d68).
+/// `cScriptPlayerChannelBlock* InSeq_SpanTrack_ctor(this)` (0x272d68): the vptr, every field but
+/// `data_array` cleared; the channel is adopted here. Returns `this`.
 pub fn in_seq_span_track_ctor(c: &mut Cpu, this: u32) -> u32 {
-    track_ctor(
-        c,
-        this,
-        SPAN_TRACK_VTABLE,
-        &[0xc, 0x10, 0x14, 0x18, 0x20, 0x24, 0x28],
-    )
+    wr32(c, this.wrapping_add(CHANNEL_VPTR), BLOCK_VTABLE);
+    let t = adopt_channel_block(c, this);
+    t.data = 0;
+    t.owner = 0;
+    t.header = 0;
+    t.next_key = 0;
+    t.next_key_index = 0;
+    t.block_array = 0;
+    t.active_block_list = 0;
+    t.num_active_blocks = 0;
+    this
 }
 
-/// `EventTrack* InSeq_EventTrack_ctor(this)` (0x273180).
+/// `cScriptPlayerChannelEvent* InSeq_EventTrack_ctor(this)` (0x273180): the vptr, every field
+/// cleared; the channel is adopted here. Returns `this`.
 pub fn in_seq_event_track_ctor(c: &mut Cpu, this: u32) -> u32 {
-    track_ctor(
-        c,
-        this,
-        EVENT_TRACK_VTABLE,
-        &[0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24],
-    )
+    wr32(c, this.wrapping_add(CHANNEL_VPTR), EVENT_VTABLE);
+    let t = adopt_channel_event(c, this);
+    t.data = 0;
+    t.owner = 0;
+    t.header = 0;
+    t.next_key = 0;
+    t.next_key_index = 0;
+    t.event_array = 0;
+    t.num_active_events = 0;
+    t.event_frame = 0.0;
+    this
 }
 
 /// `bool InSeq_CurveTrackStart(this, data, key)` (0x2725f0): attach the curve data (a count
 /// word, then segments of `{ u16 len; u16 time; float coeffs[4]; ... }` at `data + 4`), evaluate
-/// the first segment at 0 and keep the value at `+0x1c`. True when there is a second segment.
+/// the first segment at 0 and keep the value. True when there is a second segment.
 pub fn in_seq_curve_track_start(c: &mut Cpu, this: u32, data: u32, key: u32) -> R<u32> {
     let body = data.wrapping_add(4);
-    wr32(c, this.wrapping_add(TRK_OWNER), key);
-    wr32(c, this.wrapping_add(TRK_DATA), data);
-    wr32(c, this.wrapping_add(TRK_KEYS), data);
-    wr32(c, this.wrapping_add(TRK_CURSOR), body);
-    wr32(c, this.wrapping_add(TRK_INDEX), 0);
-    if rd32(c, data) < 2 {
-        wr32(c, this.wrapping_add(CURVE_NEXT), 0);
+    let next = if rd32(c, data) < 2 {
+        0
     } else {
-        let len = rd16(c, data.wrapping_add(4));
-        wr32(c, this.wrapping_add(CURVE_NEXT), body.wrapping_add(len));
-    }
-    let seg = rd32(c, this.wrapping_add(TRK_CURSOR));
+        body.wrapping_add(rd16(c, body))
+    };
+    with_channel_spline(c, this, |t| {
+        t.owner = key;
+        t.data = data;
+        t.header = data;
+        t.curr_key = body;
+        t.curr_key_index = 0;
+        t.next_key = next;
+    });
     let value = gcall_f(
         c,
         MATH_EVAL_CUBIC,
-        [seg.wrapping_add(4), data, key],
+        [body.wrapping_add(4), data, key],
         FpuF32::ZERO,
     )?;
-    let seg = rd32(c, this.wrapping_add(TRK_CURSOR));
-    wr32(c, this.wrapping_add(CURVE_VALUE), value.0);
-    if rd16(c, seg) < 0x15 {
-        wr32(c, this.wrapping_add(CURVE_EXTRA), 0);
+    let custom = if rd16(c, body) < 0x15 {
+        0
     } else {
-        wr32(c, this.wrapping_add(CURVE_EXTRA), seg.wrapping_add(0x14));
-    }
-    Ok((rd32(c, this.wrapping_add(CURVE_NEXT)) != 0) as u32)
+        body.wrapping_add(0x14)
+    };
+    with_channel_spline(c, this, |t| {
+        t.curr_key_value = field(value);
+        t.curr_key_custom = custom;
+    });
+    Ok((next != 0) as u32)
 }
 
 /// `bool InSeq_CurveTrackUpdate(this, t)` (0x2726a8): move the playhead to `t` (in the
 /// current segment's time base): step to the next segment when its start time has been reached,
-/// evaluate the cubic at the local time and keep the value at `+0x1c`. False once the last
-/// segment has been reached (its value at 0 is kept) or when the track is not running.
+/// evaluate the cubic at the local time and keep the value. False once the last segment has been
+/// reached (its value at 0 is kept) or when the track is not running.
 pub fn in_seq_curve_track_update(c: &mut Cpu, this: u32, t: FpuF32) -> R<u32> {
-    let next = rd32(c, this.wrapping_add(CURVE_NEXT));
+    let (next, index, keys, mut seg) = read_channel_spline(c, this, |t| {
+        (t.next_key, t.curr_key_index, t.header, t.curr_key)
+    });
     if next == 0 {
         return Ok(0);
     }
     let start = FpuF32::from_i32(rd16(c, next.wrapping_add(2)) as i32);
     if start.le(t) {
-        let index = rd32(c, this.wrapping_add(TRK_INDEX)).wrapping_add(1);
-        wr32(c, this.wrapping_add(TRK_CURSOR), next);
-        wr32(c, this.wrapping_add(CURVE_EXTRA), 0);
-        wr32(c, this.wrapping_add(TRK_INDEX), index);
-        if rd16(c, next) >= 0x15 {
-            wr32(c, this.wrapping_add(CURVE_EXTRA), next.wrapping_add(0x14));
-        }
-        let keys = rd32(c, this.wrapping_add(TRK_KEYS));
+        let index = index.wrapping_add(1);
+        let custom = if rd16(c, next) >= 0x15 {
+            next.wrapping_add(0x14)
+        } else {
+            0
+        };
+        seg = next;
         if index == rd32(c, keys).wrapping_sub(1) {
-            let seg = rd32(c, this.wrapping_add(TRK_CURSOR));
-            wr32(c, this.wrapping_add(CURVE_NEXT), 0);
+            with_channel_spline(c, this, |t| {
+                t.curr_key = next;
+                t.curr_key_custom = custom;
+                t.curr_key_index = index;
+                t.next_key = 0;
+            });
             let value = gcall_f(c, MATH_EVAL_CUBIC, [seg.wrapping_add(4)], FpuF32::ZERO)?;
-            wr32(c, this.wrapping_add(CURVE_VALUE), value.0);
+            with_channel_spline(c, this, |t| t.curr_key_value = field(value));
             return Ok(0);
         }
-        let seg = rd32(c, this.wrapping_add(TRK_CURSOR));
         let len = rd16(c, seg);
-        wr32(c, this.wrapping_add(CURVE_NEXT), seg.wrapping_add(len));
+        with_channel_spline(c, this, |t| {
+            t.curr_key = next;
+            t.curr_key_custom = custom;
+            t.curr_key_index = index;
+            t.next_key = seg.wrapping_add(len);
+        });
     }
-    let seg = rd32(c, this.wrapping_add(TRK_CURSOR));
     let seg_start = FpuF32::from_i32(rd16(c, seg.wrapping_add(2)) as i32);
     let local = t - seg_start;
     let value = gcall_f(c, MATH_EVAL_CUBIC, [seg.wrapping_add(4)], local)?;
-    wr32(c, this.wrapping_add(CURVE_VALUE), value.0);
+    with_channel_spline(c, this, |t| t.curr_key_value = field(value));
     Ok(1)
 }
 
@@ -1303,84 +1438,78 @@ pub fn in_seq_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     Ok(())
 }
 
-/// `void InSeq_UpdateAll(this)` (0x2728f8): update every live instance (the list at `+0x1c`).
+/// `void InSeq_UpdateAll(this)` (0x2728f8): update every playing node's player (the
+/// `script_used` list).
 pub fn in_seq_update_all(c: &mut Cpu, this: u32) -> R<()> {
-    let mut slot = rd32(c, this.wrapping_add(SEQ_LIVE));
+    let mut slot = read_in_seq(c, this, |s| s.script_used);
     while slot != 0 {
-        gcall(
-            c,
-            IN_SEQ_INSTANCE_UPDATE,
-            [slot.wrapping_add(SLOT_INSTANCE)],
-        )?;
-        slot = rd32(c, slot.wrapping_add(SLOT_NEXT));
+        gcall(c, IN_SEQ_INSTANCE_UPDATE, [slot.wrapping_add(NODE_PLAYER)])?;
+        slot = read_script_main_node(c, slot, |n| n.next);
     }
     Ok(())
 }
 
-/// `int InSeq_StartSequence(this, src)` (0x272938): take the first slot off the free list, set
-/// its instance up from `src` and put it at the head of the live list. Returns the slot's id.
+/// `int InSeq_StartSequence(this, src)` (0x272938): take the first node off the free list, set
+/// its player up from `src` and put it at the head of the playing list. Returns the node's id.
 pub fn in_seq_start_sequence(c: &mut Cpu, this: u32, src: u32) -> R<u32> {
-    let slot = rd32(c, this.wrapping_add(SEQ_FREE));
-    let next = rd32(c, slot.wrapping_add(SLOT_NEXT));
-    wr32(c, this.wrapping_add(SEQ_FREE), next);
-    wr32(c, slot.wrapping_add(SLOT_NEXT), 0);
-    let head = rd32(c, this.wrapping_add(SEQ_FREE));
-    if head != 0 {
-        wr32(c, head.wrapping_add(SLOT_PREV), 0);
+    let slot = read_in_seq(c, this, |s| s.script_unused);
+    let (next, id) = with_script_main_node(c, slot, |n| {
+        let next = n.next;
+        n.next = 0;
+        (next, n.index)
+    });
+    with_in_seq(c, this, |s| s.script_unused = next);
+    if next != 0 {
+        with_script_main_node(c, next, |n| n.prev = 0);
     }
-    let id = rd32(c, slot.wrapping_add(SLOT_ID));
     gcall(
         c,
         IN_SEQ_INSTANCE_SETUP,
-        [slot.wrapping_add(SLOT_INSTANCE), src, this, id],
+        [slot.wrapping_add(NODE_PLAYER), src, this, id as u32],
     )?;
-    let live = rd32(c, this.wrapping_add(SEQ_LIVE));
-    wr32(c, slot.wrapping_add(SLOT_NEXT), live);
-    let live = rd32(c, this.wrapping_add(SEQ_LIVE));
+    let live = read_in_seq(c, this, |s| s.script_used);
+    with_script_main_node(c, slot, |n| n.next = live);
     if live != 0 {
-        wr32(c, live.wrapping_add(SLOT_PREV), slot);
+        with_script_main_node(c, live, |n| n.prev = slot);
     }
-    wr32(c, this.wrapping_add(SEQ_LIVE), slot);
-    Ok(rd32(c, slot.wrapping_add(SLOT_ID)))
+    with_in_seq(c, this, |s| s.script_used = slot);
+    Ok(read_script_main_node(c, slot, |n| n.index) as u32)
 }
 
-/// `void InSeq_FreeSequence(this, index)` (0x2729a8): stop the instance, release it, take its
-/// slot off the live list and put it at the head of the free list.
+/// `void InSeq_FreeSequence(this, index)` (0x2729a8): stop the player, release it, take its node
+/// off the playing list and put it at the head of the free list.
 pub fn in_seq_free_sequence(c: &mut Cpu, this: u32, index: u32) -> R<()> {
     gcall(c, IN_SEQ_STOP, [this, index])?;
-    let base = rd32(c, this.wrapping_add(SEQ_INSTANCES));
-    let slot = base.wrapping_add(index.wrapping_mul(SLOT_STRIDE));
+    let base = read_in_seq(c, this, |s| s.script_heap);
+    let slot = base.wrapping_add(index.wrapping_mul(ScriptMainNode::SIZE));
     gcall(
         c,
         IN_SEQ_INSTANCE_RELEASE,
-        [slot.wrapping_add(SLOT_INSTANCE), index],
+        [slot.wrapping_add(NODE_PLAYER), index],
     )?;
-    let prev = rd32(c, slot.wrapping_add(SLOT_PREV));
-    let next = rd32(c, slot.wrapping_add(SLOT_NEXT));
+    let (prev, next) = read_script_main_node(c, slot, |n| (n.prev, n.next));
     if prev == 0 {
-        wr32(c, this.wrapping_add(SEQ_LIVE), next);
-        wr32(c, slot.wrapping_add(SLOT_NEXT), 0);
-        let head = rd32(c, this.wrapping_add(SEQ_LIVE));
-        if head != 0 {
-            wr32(c, head.wrapping_add(SLOT_PREV), 0);
+        with_in_seq(c, this, |s| s.script_used = next);
+        with_script_main_node(c, slot, |n| n.next = 0);
+        if next != 0 {
+            with_script_main_node(c, next, |n| n.prev = 0);
         }
     } else {
-        wr32(c, prev.wrapping_add(SLOT_NEXT), next);
-        let after = rd32(c, slot.wrapping_add(SLOT_NEXT));
-        if after != 0 {
-            let before = rd32(c, slot.wrapping_add(SLOT_PREV));
-            wr32(c, after.wrapping_add(SLOT_PREV), before);
+        with_script_main_node(c, prev, |n| n.next = next);
+        if next != 0 {
+            with_script_main_node(c, next, |n| n.prev = prev);
         }
-        wr32(c, slot.wrapping_add(SLOT_NEXT), 0);
-        wr32(c, slot.wrapping_add(SLOT_PREV), 0);
+        with_script_main_node(c, slot, |n| {
+            n.next = 0;
+            n.prev = 0;
+        });
     }
-    let free = rd32(c, this.wrapping_add(SEQ_FREE));
-    wr32(c, slot.wrapping_add(SLOT_NEXT), free);
-    let free = rd32(c, this.wrapping_add(SEQ_FREE));
+    let free = read_in_seq(c, this, |s| s.script_unused);
+    with_script_main_node(c, slot, |n| n.next = free);
     if free != 0 {
-        wr32(c, free.wrapping_add(SLOT_PREV), slot);
+        with_script_main_node(c, free, |n| n.prev = slot);
     }
-    wr32(c, this.wrapping_add(SEQ_FREE), slot);
+    with_in_seq(c, this, |s| s.script_unused = slot);
     Ok(())
 }
 
@@ -1403,18 +1532,14 @@ pub fn in_seq_stop(c: &mut Cpu, this: u32, index: u32) -> R<()> {
 /// stopped, the object freed when bit 0 of `flags` is set (`a1` still holds `flags` for both
 /// callees).
 pub fn in_seq_span_track_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    wr32(c, this.wrapping_add(TRK_VTABLE), SPAN_TRACK_VTABLE);
-    gcall(c, IN_SEQ_SPAN_TRACK_STOP, [this, flags])?;
-    if flags & 1 != 0 {
-        gcall(c, IN_SEQ_HEAP_DELETE, [this, flags])?;
-    }
-    Ok(())
+    track_dtor(c, this, BLOCK_VTABLE, IN_SEQ_SPAN_TRACK_STOP, flags)
 }
 
 /// `bool InSeq_SpanTrackStart(this, data, owner, flags)` (0x272df0): attach the span data
 /// (`{ u16 count; u16 slots; records... }`, records `{ u16 size; u16 id; u16 time; ... }` from
-/// `data + 4`), allocate its record array from the owner's heap and activate every record that
-/// starts at time 0 (bit 2 of `*flags` set for each). True when there is data.
+/// `data + 4`), allocate its entry array from the owner's heap (the entries are adopted there)
+/// and activate every record that starts at time 0 (bit 2 of `*flags` set for each). True when
+/// there is data.
 pub fn in_seq_span_track_start(
     c: &mut Cpu,
     this: u32,
@@ -1422,94 +1547,83 @@ pub fn in_seq_span_track_start(
     owner: u32,
     flags: u32,
 ) -> R<u32> {
-    wr32(c, this.wrapping_add(TRK_DATA), data);
-    wr32(c, this.wrapping_add(TRK_OWNER), owner);
-    wr32(c, this.wrapping_add(TRK_KEYS), data);
+    with_channel_block(c, this, |t| {
+        t.data = data;
+        t.owner = owner;
+        t.header = data;
+    });
     if rd16(c, data) != 0 {
         let slots = rd16(c, data.wrapping_add(2));
-        let owner_part = rd32(c, owner.wrapping_add(8));
-        let heap = rd32(c, owner_part.wrapping_add(8));
+        let heap = owner_heap(c, owner);
         let memory = gcall(
             c,
             IN_SEQ_HEAP_ALLOC,
-            [
-                heap.wrapping_add(8),
-                slots.wrapping_mul(SPAN_RECORD_SIZE),
-                owner,
-                flags,
-            ],
+            [heap, slots.wrapping_mul(BlockEntry::SIZE), owner, flags],
         )?;
-        let base = rd32(c, this.wrapping_add(TRK_KEYS));
-        wr32(c, this.wrapping_add(SPAN_RECORDS), memory);
-        wr32(c, this.wrapping_add(TRK_INDEX), 0);
+        adopt_entries::<BlockEntry>(c, memory, slots, BlockEntry::SIZE);
+        let base = with_channel_block(c, this, |t| {
+            t.block_array = memory;
+            t.next_key_index = 0;
+            t.next_key = t.header.wrapping_add(4);
+            t.header
+        });
         let cursor = base.wrapping_add(4);
-        wr32(c, this.wrapping_add(TRK_CURSOR), cursor);
         if cursor != 0 && rd16(c, base.wrapping_add(8)) == 0 {
             loop {
                 let f = rd32(c, flags);
                 wr32(c, flags, f | 4);
-                let key = rd32(c, this.wrapping_add(TRK_CURSOR));
+                let key = read_channel_block(c, this, |t| t.next_key);
                 gcall(c, IN_SEQ_SPAN_TRACK_ACTIVATE_KEY, [this, key, owner, flags])?;
                 gcall(c, IN_SEQ_SPAN_TRACK_NEXT_KEY, [this, key, owner, flags])?;
-                let key = rd32(c, this.wrapping_add(TRK_CURSOR));
+                let key = read_channel_block(c, this, |t| t.next_key);
                 if key == 0 || rd16(c, key.wrapping_add(4)) != 0 {
                     break;
                 }
             }
         }
     }
-    let keys = rd32(c, this.wrapping_add(TRK_KEYS));
+    let keys = read_channel_block(c, this, |t| t.header);
     Ok((rd16(c, keys) != 0) as u32)
 }
 
-/// `void InSeq_SpanTrackStop(this)` (0x272ec0): when the track has an owner, free the record
-/// array to the owner's heap and clear the track.
+/// `void InSeq_SpanTrackStop(this)` (0x272ec0): when the track has an owner, free the entry
+/// array to the owner's heap and clear the track (all but `data_array`).
 pub fn in_seq_span_track_stop(c: &mut Cpu, this: u32) -> R<()> {
-    let owner = rd32(c, this.wrapping_add(TRK_OWNER));
+    let (owner, records) = read_channel_block(c, this, |t| (t.owner, t.block_array));
     if owner == 0 {
         return Ok(());
     }
-    let records = rd32(c, this.wrapping_add(SPAN_RECORDS));
-    if records != 0 {
-        let owner_part = rd32(c, owner.wrapping_add(8));
-        let heap = rd32(c, owner_part.wrapping_add(8));
-        gcall(c, IN_SEQ_HEAP_FREE, [heap.wrapping_add(8), records])?;
-    }
-    wr32(c, this.wrapping_add(SPAN_COUNT), 0);
-    for off in [
-        TRK_DATA,
-        TRK_OWNER,
-        TRK_KEYS,
-        TRK_CURSOR,
-        TRK_INDEX,
-        SPAN_RECORDS,
-        SPAN_ACTIVE,
-    ] {
-        wr32(c, this.wrapping_add(off), 0);
-    }
+    free_entries(c, owner, records)?;
+    with_channel_block(c, this, |t| {
+        t.num_active_blocks = 0;
+        t.data = 0;
+        t.owner = 0;
+        t.header = 0;
+        t.next_key = 0;
+        t.next_key_index = 0;
+        t.block_array = 0;
+        t.active_block_list = 0;
+    });
     Ok(())
 }
 
-/// `int InSeq_SpanTrackGetNextEventTime(this)` (0x273040): the smallest time among the active
-/// records (the list at `+0x24`, link at `+0x18`, time at `+0xc`) and the next record to start
-/// (`+0x14`, time at `+4`); -1 when the track has no data. Signed compares.
+/// `int InSeq_SpanTrackGetNextEventTime(this)` (0x273040): the smallest end frame among the
+/// active entries and the time of the next record to start (its halfword at `+4`); -1 when the
+/// track has no data. Signed compares.
 pub fn in_seq_span_track_get_next_event_time(c: &mut Cpu, this: u32) -> u32 {
-    if rd32(c, this.wrapping_add(TRK_DATA)) == 0 {
-        return u32::MAX;
-    }
-    let keys = rd32(c, this.wrapping_add(TRK_KEYS));
-    if rd16(c, keys) == 0 {
+    let (data, keys, mut active, cursor) = read_channel_block(c, this, |t| {
+        (t.data, t.header, t.active_block_list, t.next_key)
+    });
+    if data == 0 || rd16(c, keys) == 0 {
         return u32::MAX;
     }
     let mut best: i32 = -1;
-    let mut active = rd32(c, this.wrapping_add(SPAN_ACTIVE));
-    let cursor = rd32(c, this.wrapping_add(TRK_CURSOR));
     while active != 0 {
-        let time = rd32(c, active.wrapping_add(0xc)) as i32;
+        let (time, next) = read_block_entry(c, active, |e| (e.script_end_frame, e.next));
         if best < 0 || time < best {
             best = time;
         }
-        active = rd32(c, active.wrapping_add(0x18));
+        active = next;
     }
     if cursor != 0 {
         let time = rd16(c, cursor.wrapping_add(4)) as i32;
@@ -1520,56 +1634,48 @@ pub fn in_seq_span_track_get_next_event_time(c: &mut Cpu, this: u32) -> u32 {
     best as u32
 }
 
-/// `Record* InSeq_SpanTrackActivateKey(this, key)` (0x2730c0): copy the key into the record
-/// `id * 0x1c` of the track's array (`+0x20`) and link it at the head of the active list
-/// (`+0x24`, count at `+0x28`). Returns the record. The key fields are read in the order the
-/// compiled body reads them (the key may overlap the array).
+/// `tBlockEntry* InSeq_SpanTrackActivateKey(this, key)` (0x2730c0): copy the key into entry `id`
+/// of the track's array and link it at the head of the active list (one more active block).
+/// Returns the entry.
 pub fn in_seq_span_track_activate_key(c: &mut Cpu, this: u32, key: u32) -> u32 {
     let id = rd16(c, key.wrapping_add(2));
-    let base = rd32(c, this.wrapping_add(SPAN_RECORDS));
-    let rec = base.wrapping_add(id.wrapping_mul(SPAN_RECORD_SIZE));
-    let start = rd32(c, key.wrapping_add(8));
-    wr32(c, rec, start);
-    let id = rd16(c, key.wrapping_add(2));
-    wr32(c, rec.wrapping_add(4), id);
-    let end = rd32(c, key.wrapping_add(0xc));
-    wr32(c, rec.wrapping_add(0x10), end);
-    let flags = rd16(c, key.wrapping_add(4));
-    wr32(c, rec.wrapping_add(8), flags);
-    let kind = rd16(c, key.wrapping_add(6));
-    wr32(c, rec.wrapping_add(0x14), 0);
-    wr32(c, rec.wrapping_add(0xc), kind);
-    if rd16(c, key) >= 0x11 {
-        wr32(c, rec.wrapping_add(0x14), key.wrapping_add(0x10));
-    }
-    let head = rd32(c, this.wrapping_add(SPAN_ACTIVE));
-    wr32(c, rec.wrapping_add(0x18), head);
-    wr32(c, this.wrapping_add(SPAN_ACTIVE), rec);
-    let count = rd32(c, this.wrapping_add(SPAN_COUNT));
-    wr32(c, this.wrapping_add(SPAN_COUNT), count.wrapping_add(1));
+    let (base, head) = read_channel_block(c, this, |t| (t.block_array, t.active_block_list));
+    let rec = base.wrapping_add(id.wrapping_mul(BlockEntry::SIZE));
+    let value = rd32(c, key.wrapping_add(8));
+    let overlap = rd32(c, key.wrapping_add(0xc));
+    let start = rd16(c, key.wrapping_add(4));
+    let end = rd16(c, key.wrapping_add(6));
+    let custom = if rd16(c, key) >= 0x11 {
+        key.wrapping_add(0x10)
+    } else {
+        0
+    };
+    with_block_entry(c, rec, |e| {
+        e.value = value as i32;
+        e.track = id as i32;
+        e.overlap_in_frames = overlap;
+        e.script_start_frame = start as i32;
+        e.script_end_frame = end as i32;
+        e.custom = custom;
+        e.next = head;
+    });
+    with_channel_block(c, this, |t| {
+        t.active_block_list = rec;
+        t.num_active_blocks = t.num_active_blocks.wrapping_add(1);
+    });
     rec
 }
 
-/// `void InSeq_SpanTrackNextKey(this)` (0x273140): step the cursor (`+0x14`) to the next record
-/// (its size is the first halfword), or clear it after the last one (index at `+0x18`).
+/// `void InSeq_SpanTrackNextKey(this)` (0x273140): step the next key on by its size (the first
+/// halfword), or clear it after the last one.
 pub fn in_seq_span_track_next_key(c: &mut Cpu, this: u32) {
-    let keys = rd32(c, this.wrapping_add(TRK_KEYS));
-    let index = rd32(c, this.wrapping_add(TRK_INDEX));
-    let last = rd16(c, keys).wrapping_sub(1);
-    if index != last {
-        let cursor = rd32(c, this.wrapping_add(TRK_CURSOR));
-        let size = rd16(c, cursor);
-        wr32(c, this.wrapping_add(TRK_INDEX), index.wrapping_add(1));
-        wr32(c, this.wrapping_add(TRK_CURSOR), cursor.wrapping_add(size));
-    } else {
-        wr32(c, this.wrapping_add(TRK_CURSOR), 0);
-    }
+    next_key::<ScriptChannelBlock>(c, this)
 }
 
 // --- List `list-n6-replay-replaycache-4`: event and ramp tracks, channels, the instance ctor. --
 
 /// `InSeq_EventTrackStop` / `InSeq_RampTrackStop` / `InSeq_ChannelRelease`: the callees of the
-/// destructors and of the channel release, still register-level (called by address).
+/// destructors and of the channel release, called by address.
 const IN_SEQ_EVENT_TRACK_STOP: u32 = 0x0027_32c8;
 const IN_SEQ_RAMP_TRACK_STOP: u32 = 0x0027_3630;
 const IN_SEQ_CHANNEL_RELEASE: u32 = 0x0027_3a00;
@@ -1578,49 +1684,54 @@ const IN_SEQ_CHANNEL_STOP: u32 = 0x0027_3dc0;
 /// `InSeq_EventTrackFireKey` / `InSeq_EventTrackNextKey`, as `InSeq_EventTrackStart` calls them.
 const IN_SEQ_EVENT_TRACK_FIRE_KEY: u32 = 0x0027_3418;
 const IN_SEQ_EVENT_TRACK_NEXT_KEY: u32 = 0x0027_3468;
-/// The ramp track's class vtable.
-const RAMP_TRACK_VTABLE: u32 = 0x0048_18f0;
 
-/// Event track: the element array (`+0x1c`, 8 bytes each), its count (`+0x20`) and the word at
-/// `+0x24` the start clears after every key.
+/// Event track: the element array, its count and the remembered event frame (guest offsets, for
+/// the fixtures).
+#[cfg(test)]
 const EVENT_ELEMS: u32 = 0x1c;
+#[cfg(test)]
 const EVENT_COUNT: u32 = 0x20;
+#[cfg(test)]
 const EVENT_PENDING: u32 = 0x24;
-/// Ramp track: the record array (`+0x1c`, `0x24` bytes each), the active list head (`+0x20`) and
-/// the active count (`+0x24`).
+/// Ramp track: the entry array and the active list head.
+#[cfg(test)]
 const RAMP_RECORDS: u32 = 0x1c;
+#[cfg(test)]
 const RAMP_ACTIVE: u32 = 0x20;
-const RAMP_COUNT: u32 = 0x24;
-const RAMP_RECORD_SIZE: u32 = 0x24;
 
-/// Channel: the data block (`+4`), the listener bound at setup (`+8`), the saved data (`+0x10`),
-/// the block-offset table (`+0x14`), the selected block index (`+0x18`), the selected block
-/// (`+0x1c`) and its payload (`+0x20`), the two listeners and the event argument (`+0x2c`..).
+/// Entity ("channel"): the data block, the event argument and the entity comm object (guest
+/// offsets, for the fixtures).
+#[cfg(test)]
 const CH_DATA: u32 = 0x4;
+#[cfg(test)]
 const CH_LISTENER: u32 = 0x8;
-const CH_SAVED: u32 = 0x10;
+#[cfg(test)]
 const CH_TABLE: u32 = 0x14;
-const CH_BLOCK_INDEX: u32 = 0x18;
-const CH_PAYLOAD: u32 = 0x20;
+#[cfg(test)]
 const CH_LISTENER_A: u32 = 0x2c;
-const CH_FIELD_30: u32 = 0x30;
+#[cfg(test)]
 const CH_EVENT_ARG: u32 = 0x34;
-const CH_FIELD_38: u32 = 0x38;
 
-/// `InSeq_RampTrack* InSeq_RampTrack_ctor(this)` (0x2734a8).
+/// `cScriptPlayerChannelObject* InSeq_RampTrack_ctor(this)` (0x2734a8): the vptr, every field
+/// cleared; the channel is adopted here. Returns `this`.
 pub fn in_seq_ramp_track_ctor(c: &mut Cpu, this: u32) -> u32 {
-    track_ctor(
-        c,
-        this,
-        RAMP_TRACK_VTABLE,
-        &[0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x24],
-    )
+    wr32(c, this.wrapping_add(CHANNEL_VPTR), OBJECT_VTABLE);
+    let t = adopt_channel_object(c, this);
+    t.data = 0;
+    t.owner = 0;
+    t.header = 0;
+    t.next_key = 0;
+    t.next_key_index = 0;
+    t.object_array = 0;
+    t.active_object_list = 0;
+    t.num_active_objects = 0;
+    this
 }
 
-/// A track destructor: the class vtable back, the track stopped, the object freed when bit 0 of
-/// `flags` is set (`a1` still holds `flags` for both callees).
+/// A track destructor: the class vtable back (the raw vptr), the track stopped, the object freed
+/// when bit 0 of `flags` is set (`a1` still holds `flags` for both callees).
 fn track_dtor(c: &mut Cpu, this: u32, vtable: u32, stop: u32, flags: u32) -> R<()> {
-    wr32(c, this.wrapping_add(TRK_VTABLE), vtable);
+    wr32(c, this.wrapping_add(CHANNEL_VPTR), vtable);
     gcall(c, stop, [this, flags])?;
     if flags & 1 != 0 {
         gcall(c, IN_SEQ_HEAP_DELETE, [this, flags])?;
@@ -1630,60 +1741,63 @@ fn track_dtor(c: &mut Cpu, this: u32, vtable: u32, stop: u32, flags: u32) -> R<(
 
 /// `void InSeq_EventTrack_dtor(this, flags)` (0x2731b8).
 pub fn inseq_event_track_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    track_dtor(c, this, EVENT_TRACK_VTABLE, IN_SEQ_EVENT_TRACK_STOP, flags)
+    track_dtor(c, this, EVENT_VTABLE, IN_SEQ_EVENT_TRACK_STOP, flags)
 }
 
 /// `void InSeq_RampTrack_dtor(this, flags)` (0x2734e0).
 pub fn inseq_ramp_track_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    track_dtor(c, this, RAMP_TRACK_VTABLE, IN_SEQ_RAMP_TRACK_STOP, flags)
+    track_dtor(c, this, OBJECT_VTABLE, IN_SEQ_RAMP_TRACK_STOP, flags)
 }
 
-/// A track stop: when the track has an owner, free the array at `field` to the owner's heap,
-/// clear the word after it and the listed fields.
-fn track_stop(c: &mut Cpu, this: u32, field: u32, cleared: &[u32]) -> R<()> {
-    let owner = rd32(c, this.wrapping_add(TRK_OWNER));
+/// `void InSeq_EventTrackStop(this)` (0x2732c8): when the track has an owner, free the element
+/// array to the owner's heap and clear the track.
+pub fn in_seq_event_track_stop(c: &mut Cpu, this: u32) -> R<()> {
+    let (owner, array) = read_channel_event(c, this, |t| (t.owner, t.event_array));
     if owner == 0 {
         return Ok(());
     }
-    let array = rd32(c, this.wrapping_add(field));
-    if array != 0 {
-        let owner_part = rd32(c, owner.wrapping_add(8));
-        let heap = rd32(c, owner_part.wrapping_add(8));
-        gcall(c, IN_SEQ_HEAP_FREE, [heap.wrapping_add(8), array])?;
-    }
-    wr32(c, this.wrapping_add(field + 8), 0);
-    for off in cleared {
-        wr32(c, this.wrapping_add(*off), 0);
-    }
+    free_entries(c, owner, array)?;
+    with_channel_event(c, this, |t| {
+        t.event_frame = 0.0;
+        t.data = 0;
+        t.owner = 0;
+        t.header = 0;
+        t.next_key = 0;
+        t.next_key_index = 0;
+        t.event_array = 0;
+        t.num_active_events = 0;
+    });
     Ok(())
 }
 
-/// `void InSeq_EventTrackStop(this)` (0x2732c8).
-pub fn in_seq_event_track_stop(c: &mut Cpu, this: u32) -> R<()> {
-    track_stop(
-        c,
-        this,
-        EVENT_ELEMS,
-        &[0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20],
-    )
-}
-
-/// `void InSeq_RampTrackStop(this)` (0x273630).
+/// `void InSeq_RampTrackStop(this)` (0x273630): when the track has an owner, free the entry
+/// array to the owner's heap and clear the track.
 pub fn in_seq_ramp_track_stop(c: &mut Cpu, this: u32) -> R<()> {
-    track_stop(
-        c,
-        this,
-        RAMP_RECORDS,
-        &[0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20],
-    )
+    let (owner, array) = read_channel_object(c, this, |t| (t.owner, t.object_array));
+    if owner == 0 {
+        return Ok(());
+    }
+    free_entries(c, owner, array)?;
+    with_channel_object(c, this, |t| {
+        t.num_active_objects = 0;
+        t.data = 0;
+        t.owner = 0;
+        t.header = 0;
+        t.next_key = 0;
+        t.next_key_index = 0;
+        t.object_array = 0;
+        t.active_object_list = 0;
+    });
+    Ok(())
 }
 
 /// `bool InSeq_EventTrackStart(this, data, owner, flags)` (0x273208): attach the event data
 /// (`{ u16 count; u16 slots; records... }`, records `{ u16 size; u16 time; ... }` from
-/// `data + 4`), allocate the element array (8 bytes per slot) from the owner's heap and fire
-/// every record that starts at time 0 (bit 4 of `*flags` set for each). True when the track has
-/// a current record afterwards. The register leftovers the compiled body passes on are kept:
-/// `FireKey` leaves `a1 = key`, `a2 = this` for the `NextKey` call and the next `FireKey`.
+/// `data + 4`), allocate the element array (8 bytes per slot) from the owner's heap (the entries
+/// are adopted there) and fire every record that starts at time 0 (bit 4 of `*flags` set for
+/// each). True when the track has a next record afterwards. The register leftovers the compiled
+/// body passes on are kept: `FireKey` leaves `a1 = key`, `a2 = this` for the `NextKey` call and
+/// the next `FireKey`.
 pub fn in_seq_event_track_start(
     c: &mut Cpu,
     this: u32,
@@ -1691,105 +1805,104 @@ pub fn in_seq_event_track_start(
     owner: u32,
     flags: u32,
 ) -> R<u32> {
-    wr32(c, this.wrapping_add(TRK_DATA), data);
-    wr32(c, this.wrapping_add(TRK_OWNER), owner);
-    wr32(c, this.wrapping_add(TRK_KEYS), data);
+    with_channel_event(c, this, |t| {
+        t.data = data;
+        t.owner = owner;
+        t.header = data;
+    });
     if rd16(c, data) != 0 {
         let slots = rd16(c, data.wrapping_add(2));
-        let owner_part = rd32(c, owner.wrapping_add(8));
-        let heap = rd32(c, owner_part.wrapping_add(8));
+        let heap = owner_heap(c, owner);
         let memory = gcall(
             c,
             IN_SEQ_HEAP_ALLOC,
-            [heap.wrapping_add(8), slots << 3, owner, flags],
+            [heap, slots.wrapping_mul(EventEntry::SIZE), owner, flags],
         )?;
-        let base = rd32(c, this.wrapping_add(TRK_KEYS));
-        wr32(c, this.wrapping_add(EVENT_ELEMS), memory);
-        wr32(c, this.wrapping_add(TRK_INDEX), 0);
+        adopt_entries::<EventEntry>(c, memory, slots, EventEntry::SIZE);
+        let base = with_channel_event(c, this, |t| {
+            t.event_array = memory;
+            t.next_key_index = 0;
+            t.next_key = t.header.wrapping_add(4);
+            t.header
+        });
         let cursor = base.wrapping_add(4);
-        wr32(c, this.wrapping_add(TRK_CURSOR), cursor);
         if cursor != 0 && rd16(c, base.wrapping_add(6)) == 0 {
             let mut a2 = owner;
             loop {
                 let f = rd32(c, flags);
                 wr32(c, flags, f | 0x10);
-                let key = rd32(c, this.wrapping_add(TRK_CURSOR));
+                let key = read_channel_event(c, this, |t| t.next_key);
                 gcall(c, IN_SEQ_EVENT_TRACK_FIRE_KEY, [this, key, a2, flags])?;
                 a2 = this;
                 gcall(c, IN_SEQ_EVENT_TRACK_NEXT_KEY, [this, key, a2, flags])?;
-                let key = rd32(c, this.wrapping_add(TRK_CURSOR));
-                wr32(c, this.wrapping_add(EVENT_PENDING), 0);
+                let key = with_channel_event(c, this, |t| {
+                    t.event_frame = 0.0;
+                    t.next_key
+                });
                 if key == 0 || rd16(c, key.wrapping_add(2)) != 0 {
                     break;
                 }
             }
         }
     }
-    Ok((rd32(c, this.wrapping_add(TRK_CURSOR)) != 0) as u32)
+    Ok((read_channel_event(c, this, |t| t.next_key) != 0) as u32)
 }
 
-/// `int InSeq_EventTrackGetNextEventTime(this)` (0x2733e0): the current record's time (the
-/// halfword at `+2` of the cursor at `+0x14`), -1 with no data, no records or no cursor.
+/// `int InSeq_EventTrackGetNextEventTime(this)` (0x2733e0): the next record's time (its
+/// halfword at `+2`), -1 with no data, no records or no next record.
 pub fn in_seq_event_track_get_next_event_time(c: &mut Cpu, this: u32) -> u32 {
-    if rd32(c, this.wrapping_add(TRK_DATA)) == 0 {
-        return u32::MAX;
-    }
-    let keys = rd32(c, this.wrapping_add(TRK_KEYS));
-    if rd16(c, keys) == 0 {
-        return u32::MAX;
-    }
-    let cursor = rd32(c, this.wrapping_add(TRK_CURSOR));
-    if cursor == 0 {
+    let (data, keys, cursor) = read_channel_event(c, this, |t| (t.data, t.header, t.next_key));
+    if data == 0 || rd16(c, keys) == 0 || cursor == 0 {
         return u32::MAX;
     }
     rd16(c, cursor.wrapping_add(2))
 }
 
-/// `Element* InSeq_EventTrackFireKey(this, key)` (0x273418): store the key's value (word at
-/// `+4`) as element `count` of the array at `+0x1c` (8 bytes each: the value, then the payload
-/// pointer `key + 8` when the key's first halfword is 9 or more, else 0) and count it at
-/// `+0x20`. Returns the element.
+/// `tEventEntry* InSeq_EventTrackFireKey(this, key)` (0x273418): store the key's value (word at
+/// `+4`) as element `num_active_events` of the array (its payload pointer `key + 8` when the
+/// key's first halfword is 9 or more, else 0) and count it. Returns the element.
 pub fn in_seq_event_track_fire_key(c: &mut Cpu, this: u32, key: u32) -> u32 {
     let value = rd32(c, key.wrapping_add(4));
-    let index = rd32(c, this.wrapping_add(EVENT_COUNT));
-    let elems = rd32(c, this.wrapping_add(EVENT_ELEMS));
-    let slot = elems.wrapping_add(index << 3);
-    wr32(c, slot, value);
-    wr32(c, slot.wrapping_add(4), 0);
-    if rd16(c, key) >= 9 {
-        wr32(c, slot.wrapping_add(4), key.wrapping_add(8));
-    }
-    let count = rd32(c, this.wrapping_add(EVENT_COUNT));
-    wr32(c, this.wrapping_add(EVENT_COUNT), count.wrapping_add(1));
+    let (index, elems) = read_channel_event(c, this, |t| (t.num_active_events, t.event_array));
+    let slot = elems.wrapping_add((index as u32) << 3);
+    let custom = if rd16(c, key) >= 9 {
+        key.wrapping_add(8)
+    } else {
+        0
+    };
+    with_event_entry(c, slot, |e| {
+        e.event_id = value as i32;
+        e.custom = custom;
+    });
+    with_channel_event(c, this, |t| {
+        t.num_active_events = t.num_active_events.wrapping_add(1)
+    });
     slot
 }
 
-/// `void InSeq_EventTrackNextKey(this)` (0x273468): the cursor walk of the span track (the same
-/// fields), over the event records.
+/// `void InSeq_EventTrackNextKey(this)` (0x273468): the key walk of the span track, over the
+/// event records.
 pub fn in_seq_event_track_next_key(c: &mut Cpu, this: u32) {
-    in_seq_span_track_next_key(c, this)
+    next_key::<ScriptChannelEvent>(c, this)
 }
 
-/// `int InSeq_RampTrackGetNextEventTime(this)` (0x2737e0): the smallest time among the active
-/// ramps (the list at `+0x20`, link at `+0x20`, time at `+8`) and the next record to start
-/// (cursor `+0x14`, time at `+4`); -1 when the track has no data. Signed compares.
+/// `int InSeq_RampTrackGetNextEventTime(this)` (0x2737e0): the smallest end frame among the
+/// active entries and the time of the next record to start (its halfword at `+4`); -1 when the
+/// track has no data. Signed compares.
 pub fn in_seq_ramp_track_get_next_event_time(c: &mut Cpu, this: u32) -> u32 {
-    if rd32(c, this.wrapping_add(TRK_DATA)) == 0 {
-        return u32::MAX;
-    }
-    let keys = rd32(c, this.wrapping_add(TRK_KEYS));
-    if rd16(c, keys) == 0 {
+    let (data, keys, mut active, cursor) = read_channel_object(c, this, |t| {
+        (t.data, t.header, t.active_object_list, t.next_key)
+    });
+    if data == 0 || rd16(c, keys) == 0 {
         return u32::MAX;
     }
     let mut best: i32 = -1;
-    let mut active = rd32(c, this.wrapping_add(RAMP_ACTIVE));
-    let cursor = rd32(c, this.wrapping_add(TRK_CURSOR));
     while active != 0 {
-        let time = rd32(c, active.wrapping_add(8)) as i32;
+        let (time, next) = read_object_entry(c, active, |e| (e.script_end_frame, e.next));
         if best < 0 || time < best {
             best = time;
         }
-        active = rd32(c, active.wrapping_add(0x20));
+        active = next;
     }
     if cursor != 0 {
         let time = rd16(c, cursor.wrapping_add(4)) as i32;
@@ -1800,53 +1913,66 @@ pub fn in_seq_ramp_track_get_next_event_time(c: &mut Cpu, this: u32) -> u32 {
     best as u32
 }
 
-/// `Record* InSeq_RampTrackActivateKey(this, key)` (0x273860): copy the key into the record
-/// `id * 0x24` of the track's array (`+0x1c`) (the integer at key `+0xc` converted to a float
-/// at record `+0x10`, the rate at key `+0x10` copied to `+0x14`, the payload pointer
-/// `key + 0x18` at `+0x1c` when the key's first halfword is `0x19` or more) and link it at the
-/// head of the active list (`+0x20`, count at `+0x24`). Returns the record.
+/// `tObjectEntry* InSeq_RampTrackActivateKey(this, key)` (0x273860): copy the key into entry
+/// `id` of the track's array (the integer at key `+0xc` converted to the current object frame,
+/// the rate at key `+0x10`, the payload pointer `key + 0x18` when the key's first halfword is
+/// `0x19` or more) and link it at the head of the active list (one more active object). Returns
+/// the entry.
 pub fn in_seq_ramp_track_activate_key(c: &mut Cpu, this: u32, key: u32) -> u32 {
     let id = rd16(c, key.wrapping_add(2));
-    let base = rd32(c, this.wrapping_add(RAMP_RECORDS));
-    let rec = base.wrapping_add(id.wrapping_mul(RAMP_RECORD_SIZE));
-    let start = rd32(c, key.wrapping_add(8));
-    wr32(c, rec, start);
-    let end = rd32(c, key.wrapping_add(0x14));
-    wr32(c, rec.wrapping_add(0x18), end);
-    let target = FpuF32::from_i32(rd32(c, key.wrapping_add(0xc)) as i32);
-    wr32(c, rec.wrapping_add(0x10), target.0);
+    let (base, head) = read_channel_object(c, this, |t| (t.object_array, t.active_object_list));
+    let rec = base.wrapping_add(id.wrapping_mul(ObjectEntry::SIZE));
+    let object = rd32(c, key.wrapping_add(8));
+    let blend = rd32(c, key.wrapping_add(0x14));
+    let frame = FpuF32::from_i32(rd32(c, key.wrapping_add(0xc)) as i32);
     let rate = rd32(c, key.wrapping_add(0x10));
-    wr32(c, rec.wrapping_add(0x14), rate);
-    let id = rd16(c, key.wrapping_add(2));
-    wr32(c, rec.wrapping_add(0xc), id);
-    let flags = rd16(c, key.wrapping_add(4));
-    wr32(c, rec.wrapping_add(4), flags);
-    let kind = rd16(c, key.wrapping_add(6));
-    wr32(c, rec.wrapping_add(0x1c), 0);
-    wr32(c, rec.wrapping_add(8), kind);
-    if rd16(c, key) >= 0x19 {
-        wr32(c, rec.wrapping_add(0x1c), key.wrapping_add(0x18));
-    }
-    let head = rd32(c, this.wrapping_add(RAMP_ACTIVE));
-    wr32(c, rec.wrapping_add(0x20), head);
-    wr32(c, this.wrapping_add(RAMP_ACTIVE), rec);
-    let count = rd32(c, this.wrapping_add(RAMP_COUNT));
-    wr32(c, this.wrapping_add(RAMP_COUNT), count.wrapping_add(1));
+    let start = rd16(c, key.wrapping_add(4));
+    let end = rd16(c, key.wrapping_add(6));
+    let custom = if rd16(c, key) >= 0x19 {
+        key.wrapping_add(0x18)
+    } else {
+        0
+    };
+    with_object_entry(c, rec, |e| {
+        e.object_id = object as i32;
+        e.blend_in_frames = blend;
+        e.curr_object_frame = field(frame);
+        e.play_rate = f32::from_bits(rate);
+        e.track_index = id as i32;
+        e.script_start_frame = start as i32;
+        e.script_end_frame = end as i32;
+        e.custom = custom;
+        e.next = head;
+    });
+    with_channel_object(c, this, |t| {
+        t.active_object_list = rec;
+        t.num_active_objects = t.num_active_objects.wrapping_add(1);
+    });
     rec
 }
 
-/// `void InSeq_RampTrackNextKey(this)` (0x2738f8): the cursor walk of the span track (the same
-/// fields), over the ramp records.
+/// `void InSeq_RampTrackNextKey(this)` (0x2738f8): the key walk of the span track, over the ramp
+/// records.
 pub fn in_seq_ramp_track_next_key(c: &mut Cpu, this: u32) {
-    in_seq_span_track_next_key(c, this)
+    next_key::<ScriptChannelObject>(c, this)
 }
 
-/// `InSeq_Channel* InSeq_Channel_ctor(this)` (0x273938): the fields `+4..=+0x2c` cleared.
-/// Returns `this`.
+/// `cScriptPlayerEntity* InSeq_Channel_ctor(this)` (0x273938): the fields `+4..=+0x2c` cleared
+/// (an element of the entity array: adopted after the array's `new[]`). Returns `this`.
 pub fn in_seq_channel_ctor(c: &mut Cpu, this: u32) -> u32 {
-    for off in (4..=0x2c).step_by(4) {
-        wr32(c, this.wrapping_add(off), 0);
-    }
+    with_script_player_entity(c, this, |e| {
+        e.data = 0;
+        e.owner = 0;
+        e.user_data = 0;
+        e.block_header = 0;
+        e.variation_table = 0;
+        e.curr_variation = 0;
+        e.system_header = 0;
+        e.header = 0;
+        e.channel_players = 0;
+        e.is_playing = 0;
+        e.entity_comm = 0;
+    });
     this
 }
 
@@ -1860,80 +1986,80 @@ pub fn in_seq_channel_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
     Ok(())
 }
 
-/// `int InSeq_ChannelSetup(this, data, listener)` (0x2739b8): bind the data block (`+4`, saved
-/// at `+0x10`, its end `data + 8` at `+0x14`) and the listener (`+8`), start at block 0 (`+0x18`),
-/// take the first track `data + *(data + 8)` (`+0x1c`) and its payload (`+0x20`: 0 for a first
-/// halfword below 9, else `track + 8`). Returns the first word of the saved data.
-pub fn in_seq_channel_setup(c: &mut Cpu, this: u32, data: u32, listener: u32) -> u32 {
-    wr32(c, this.wrapping_add(CH_DATA), data);
-    wr32(c, this.wrapping_add(CH_SAVED), data);
-    wr32(c, this.wrapping_add(CH_LISTENER), listener);
-    wr32(c, this.wrapping_add(CH_TABLE), data.wrapping_add(8));
-    wr32(c, this.wrapping_add(CH_BLOCK_INDEX), 0);
+/// `int InSeq_ChannelSetup(this, data, owner)` (0x2739b8): bind the data block (also the block
+/// header, its variation table at `data + 8`) and the owner, start at variation 0: its header
+/// `data + *(data + 8)` and the custom header (0 for a first halfword below 9, else `header +
+/// 8`). Returns the first word of the data.
+pub fn in_seq_channel_setup(c: &mut Cpu, this: u32, data: u32, owner: u32) -> u32 {
     let delta = rd32(c, data.wrapping_add(8));
-    let track = data.wrapping_add(delta);
-    wr32(c, this.wrapping_add(CH_TRACK), track);
-    let payload = if rd16(c, track) < 9 {
+    let header = data.wrapping_add(delta);
+    let custom = if rd16(c, header) < 9 {
         0
     } else {
-        track.wrapping_add(8)
+        header.wrapping_add(8)
     };
-    wr32(c, this.wrapping_add(CH_PAYLOAD), payload);
-    let saved = rd32(c, this.wrapping_add(CH_SAVED));
-    rd32(c, saved)
+    with_script_player_entity(c, this, |e| {
+        e.data = data;
+        e.block_header = data;
+        e.owner = owner;
+        e.variation_table = data.wrapping_add(8);
+        e.curr_variation = 0;
+        e.system_header = header;
+        e.header = custom;
+    });
+    rd32(c, data)
 }
 
 /// `void InSeq_ChannelRelease(this)` (0x273a00): when data is bound, stop the channel and clear
 /// its fields (`+4`..`+0x20`, `+0x30`, `+0x34`, `+0x38`).
 pub fn in_seq_channel_release(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(CH_DATA)) != 0 {
+    if read_script_player_entity(c, this, |e| e.data) != 0 {
         gcall(c, IN_SEQ_CHANNEL_STOP, [this])?;
-        for off in [
-            CH_FIELD_38,
-            0x4,
-            0x8,
-            0xc,
-            0x10,
-            0x14,
-            0x18,
-            0x1c,
-            0x20,
-            0x30,
-            0x34,
-        ] {
-            wr32(c, this.wrapping_add(off), 0);
-        }
+        with_script_player_entity(c, this, |e| {
+            e.waiting_play_exec = 0;
+            e.data = 0;
+            e.owner = 0;
+            e.user_data = 0;
+            e.block_header = 0;
+            e.variation_table = 0;
+            e.curr_variation = 0;
+            e.system_header = 0;
+            e.header = 0;
+            e.setup_script_has_keys_left = 0;
+            e.setup_script_initial_event_bits = 0;
+        });
     }
     Ok(())
 }
 
-/// `void InSeq_ChannelSelectBlock(this, index)` (0x273a60): block `index` of the table at
-/// `+0x14` (offsets from the data at `+4`) becomes the selected one (`+0x18` the index, `+0x1c`
-/// the block, `+0x20` its payload: 0 for a first halfword below 9, else `block + 8`).
+/// `void InSeq_ChannelSelectBlock(this, index)` (0x273a60): variation `index` of the table
+/// (offsets from the data) becomes the current one: its header, and the custom header (0 for a
+/// first halfword below 9, else `header + 8`).
 pub fn in_seq_channel_select_block(c: &mut Cpu, this: u32, index: u32) {
-    let table = rd32(c, this.wrapping_add(CH_TABLE));
-    wr32(c, this.wrapping_add(CH_BLOCK_INDEX), index);
+    let (table, data) = read_script_player_entity(c, this, |e| (e.variation_table, e.data));
     let offset = rd32(c, table.wrapping_add(index << 2));
-    let data = rd32(c, this.wrapping_add(CH_DATA));
-    let block = data.wrapping_add(offset);
-    wr32(c, this.wrapping_add(CH_TRACK), block);
-    let payload = if rd16(c, block) < 9 {
+    let header = data.wrapping_add(offset);
+    let custom = if rd16(c, header) < 9 {
         0
     } else {
-        block.wrapping_add(8)
+        header.wrapping_add(8)
     };
-    wr32(c, this.wrapping_add(CH_PAYLOAD), payload);
+    with_script_player_entity(c, this, |e| {
+        e.curr_variation = index as i32;
+        e.system_header = header;
+        e.header = custom;
+    });
 }
 
 /// Call a listener's virtual method: the vtable at `*listener` holds `{ i16 delta @ off; fn @
-/// off + 4 }`; `this = listener + delta`, `a1 = channel`, `a2 = the id byte of the channel's
-/// block`, `a3` as given.
+/// off + 4 }`; `this = listener + delta`, `a1 = entity`, `a2 = the id byte of the entity's
+/// variation header`, `a3` as given.
 fn call_listener(c: &mut Cpu, listener: u32, off: u32, channel: u32, a3: Option<u32>) -> R<u32> {
     let vtable = rd32(c, listener);
-    let block = rd32(c, channel.wrapping_add(CH_TRACK));
+    let header = read_script_player_entity(c, channel, |e| e.system_header);
     let delta = c.lh(vtable.wrapping_add(off)) as u32;
     let target = rd32(c, vtable.wrapping_add(off + 4));
-    let id = c.lbu(block.wrapping_add(3)) as u32;
+    let id = c.lbu(header.wrapping_add(3)) as u32;
     gcall(
         c,
         target,
@@ -1946,59 +2072,77 @@ fn call_listener(c: &mut Cpu, listener: u32, off: u32, channel: u32, a3: Option<
     )
 }
 
-/// `int InSeq_ChannelFlushEvents(this)` (0x273d20): tell the listener at `+0x2c` to drop its
-/// events (twice: its slot at vtable `+0x18` when the event argument at `+0x34` is set, always
-/// its slot at `+0x20`, both with `f12 = 0`), then clear `+0x38`, `+0x30` and `+0x34`. Returns the
-/// old `+0x30`.
+/// `int InSeq_ChannelFlushEvents(this)` (0x273d20): tell the entity comm object to drop its
+/// events (twice: its slot at vtable `+0x18` when the initial event bits are set, always its
+/// slot at `+0x20`, both with `f12 = 0`), then clear the waiting flag, the keys-left flag and the
+/// event bits. Returns the old keys-left flag.
 pub fn in_seq_channel_flush_events(c: &mut Cpu, this: u32) -> R<u32> {
-    let listener = rd32(c, this.wrapping_add(CH_LISTENER_A));
-    let old = rd32(c, this.wrapping_add(CH_FIELD_30));
+    let (listener, old, arg) = read_script_player_entity(c, this, |e| {
+        (
+            e.entity_comm,
+            e.setup_script_has_keys_left,
+            e.setup_script_initial_event_bits,
+        )
+    });
     if listener != 0 {
-        let arg = rd32(c, this.wrapping_add(CH_EVENT_ARG));
         if arg != 0 {
             c.f[12] = 0;
-            call_listener(c, listener, 0x18, this, Some(arg))?;
+            call_listener(c, listener, 0x18, this, Some(arg as u32))?;
         }
-        let listener = rd32(c, this.wrapping_add(CH_LISTENER_A));
+        let (listener, arg) = read_script_player_entity(c, this, |e| {
+            (e.entity_comm, e.setup_script_initial_event_bits)
+        });
         c.f[12] = 0;
         c.f[13] = 0;
-        let arg = rd32(c, this.wrapping_add(CH_EVENT_ARG));
-        call_listener(c, listener, 0x20, this, Some(arg))?;
+        call_listener(c, listener, 0x20, this, Some(arg as u32))?;
     }
-    wr32(c, this.wrapping_add(CH_FIELD_38), 0);
-    wr32(c, this.wrapping_add(CH_FIELD_30), 0);
-    wr32(c, this.wrapping_add(CH_EVENT_ARG), 0);
-    Ok(old)
+    with_script_player_entity(c, this, |e| {
+        e.waiting_play_exec = 0;
+        e.setup_script_has_keys_left = 0;
+        e.setup_script_initial_event_bits = 0;
+    });
+    Ok(old as u32)
 }
 
-/// `Listener* InSeq_ChannelSetListener(this, listener)` (0x274240): the previous listener at
-/// `+0x2c` is told to let go (its vtable slot at `+0x10`, `a3` = the function), the new one is
-/// stored and told to attach (slot at `+8`, `a3` = the function). Returns the previous listener.
+/// `cInSeqCommEntity* InSeq_ChannelSetListener(this, listener)` (0x274240): the previous entity
+/// comm object is told to let go (its vtable slot at `+0x10`, `a3` = the function), the new one
+/// is stored and told to attach (slot at `+8`, `a3` = the function). Returns the previous one.
 pub fn in_seq_channel_set_listener(c: &mut Cpu, this: u32, listener: u32) -> R<u32> {
-    let old = rd32(c, this.wrapping_add(CH_LISTENER_A));
+    let old = read_script_player_entity(c, this, |e| e.entity_comm);
     if old != 0 {
         call_listener(c, old, 0x10, this, None)?;
     }
-    wr32(c, this.wrapping_add(CH_LISTENER_A), listener);
+    with_script_player_entity(c, this, |e| e.entity_comm = listener);
     if listener != 0 {
         call_listener(c, listener, 0x8, this, None)?;
     }
     Ok(old)
 }
 
-/// `InSeq_Instance* InSeq_Instance_ctor(this)` (0x274518): `-1` at `+0`, `+0x30` and `+0x34`,
-/// the gain `1.0` at `+0x24`, every other word up to `+0x44` zero. Returns `this`.
+/// `cScriptPlayerMain* InSeq_Instance_ctor(this)` (0x274518): id, script length and jump frame
+/// `-1`, the play speed `1.0`, every other field zero (a node's player: the node is adopted after
+/// the pool's `new[]`). Returns `this`.
 pub fn in_seq_instance_ctor(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this.wrapping_add(0x34), u32::MAX);
-    wr32(c, this.wrapping_add(0x24), 0x3f80_0000);
-    wr32(c, this, u32::MAX);
-    for off in [0x4, 0x8, 0xc, 0x10, 0x14, 0x18, 0x1c, 0x20, 0x28, 0x2c] {
-        wr32(c, this.wrapping_add(off), 0);
-    }
-    wr32(c, this.wrapping_add(0x30), u32::MAX);
-    for off in [0x38, 0x3c, 0x40, 0x44] {
-        wr32(c, this.wrapping_add(off), 0);
-    }
+    with_script_player(c, this, |p| {
+        p.id = -1;
+        p.data = 0;
+        p.manager = 0;
+        p.user_data = 0;
+        p.system_header = 0;
+        p.data_header = 0;
+        p.entity_players = 0;
+        p.loop_script = 0;
+        p.play_state = 0;
+        p.play_speed = 1.0;
+        p.curr_frame = 0.0;
+        p.num_paused = 0;
+        p.script_length = -1;
+        p.jump_frame = -1;
+        p.num_steps = 0;
+        p.entity_update_in_progress = 0;
+        p.do_stop_in_entity_update = 0;
+        p.preview_comm_interface = 0;
+    });
     this
 }
 
@@ -2388,17 +2532,18 @@ adapter!(a_channel_set_listener, |c| {
 
 // --- List `list-n6-replay-replaycache-5`: instances, channel updates, track updates. ----------
 //
-// `InSeq_Instance` (`cScriptPlayerMain`): header at `+0x10` (channel count in the byte at `+1`),
-// channel array at `+0x18` (`0x3c` bytes each), loop flag `+0x1c`, state `+0x20` (0 idle, 1
-// starting, 2 playing, 3 stopping, 4 finished), speed `+0x24`, position `+0x28`, pause count
-// `+0x2c`, cached length `+0x30`, seek target `+0x34`, pending steps `+0x38`, update guard
-// `+0x3c`, stop request `+0x40`, cached listener `+0x44`.
+// An instance is a node's `ScriptPlayerMain` (typed, at the node's `+8`): the system header
+// (entity count in its byte `+1`), the entity array (0x3c bytes each), the loop flag, the play
+// state (`PLAY_*`: 0 stopped, 1 pending, 2 executing, 3 playing, 4 ending), speed, current
+// frame, pause count, cached script length, jump frame, pending steps, the entity-update guard,
+// the stop request and the preview comm object.
 //
 // Same rules as the earlier lists: every callee is a `gcall` by address. The float argument
 // registers f12 and f13 are compared by the boundary oracle at every call, so the functions that
 // have floats keep the values the old bodies leave in f12/f13 (and f14 for the callees that read
 // it). The stale integer argument registers past a callee's declared arguments are not passed on.
-// The event delivery inside the loops and the cycle charges are not reproduced.
+// The event delivery inside the loops and the cycle charges are not reproduced. The typed
+// objects are read again only after a callee that can change them.
 
 use ssx3_game_base::tick;
 
@@ -2418,30 +2563,51 @@ const IN_SEQ_RAMP_TRACK_ACTIVATE_KEY: u32 = 0x0027_3860;
 const IN_SEQ_RAMP_TRACK_NEXT_KEY: u32 = 0x0027_38f8;
 const REPLAY_HIGHLIGHT_SLOT_BEGIN: u32 = 0x0026_e6e0;
 
+// The instance's guest offsets, for the fixtures.
+#[cfg(test)]
 const IS_LINK: u32 = 0x8;
+#[cfg(test)]
 const IS_HEADER: u32 = 0x10;
+#[cfg(test)]
 const IS_CHANNELS: u32 = 0x18;
+#[cfg(test)]
 const IS_LOOP: u32 = 0x1c;
+#[cfg(test)]
 const IS_STATE: u32 = 0x20;
+#[cfg(test)]
 const IS_SPEED: u32 = 0x24;
+#[cfg(test)]
 const IS_POS: u32 = 0x28;
+#[cfg(test)]
 const IS_PAUSES: u32 = 0x2c;
+#[cfg(test)]
 const IS_LENGTH: u32 = 0x30;
+#[cfg(test)]
 const IS_SEEK: u32 = 0x34;
+#[cfg(test)]
 const IS_STEPS: u32 = 0x38;
+#[cfg(test)]
 const IS_UPDATING: u32 = 0x3c;
+#[cfg(test)]
 const IS_STOP_REQUEST: u32 = 0x40;
+#[cfg(test)]
 const IS_LISTENER: u32 = 0x44;
-const CHANNEL_STRIDE: u32 = 0x3c;
-/// A channel's playing flag.
+/// An entity's playing flag.
+#[cfg(test)]
 const CH_PLAYING: u32 = 0x28;
-/// An active ramp record: end time (an integer), value, speed, next.
+/// An active ramp entry: end frame (an integer), current frame, rate, next.
+#[cfg(test)]
 const RN_END: u32 = 0x8;
+#[cfg(test)]
 const RN_VALUE: u32 = 0x10;
+#[cfg(test)]
 const RN_SPEED: u32 = 0x14;
+#[cfg(test)]
 const RN_NEXT: u32 = 0x20;
-/// An active span record: end time (an integer) and next.
+/// An active span entry: end frame (an integer) and next.
+#[cfg(test)]
 const SN_END: u32 = 0xc;
+#[cfg(test)]
 const SN_NEXT: u32 = 0x18;
 
 /// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
@@ -2471,59 +2637,71 @@ fn listener_call(c: &mut Cpu, listener: u32, off: u32, inst: u32, f12: u32, f13:
     gcall_ff(c, target, [listener.wrapping_add(delta), inst], f12, f13)
 }
 
-/// Call `f(channel)` for every channel of the instance, the count re-read after each call.
+/// The instance's system header and entity array (read again after each callee: a channel call
+/// can reach the script engine).
+fn header_and_entities(c: &mut Cpu, this: u32) -> (u32, u32) {
+    read_script_player(c, this, |p| (p.system_header, p.entity_players))
+}
+
+/// Call `f(entity)` for every entity of the instance, the count read again after each call.
 fn each_channel(c: &mut Cpu, this: u32, f: u32, f12: u32, f13: u32) -> R<()> {
-    let header = rd32(c, this.wrapping_add(IS_HEADER));
+    let (mut header, mut base) = header_and_entities(c, this);
     if c.lbu(header.wrapping_add(1)) == 0 {
         return Ok(());
     }
     let (mut i, mut off) = (0u32, 0u32);
     loop {
-        let base = rd32(c, this.wrapping_add(IS_CHANNELS));
         gcall_ff(c, f, [base.wrapping_add(off)], f12, f13)?;
         i += 1;
-        off = off.wrapping_add(CHANNEL_STRIDE);
-        let header = rd32(c, this.wrapping_add(IS_HEADER));
+        off = off.wrapping_add(ScriptPlayerEntity::SIZE);
+        (header, base) = header_and_entities(c, this);
         if i >= c.lbu(header.wrapping_add(1)) as u32 {
             return Ok(());
         }
     }
 }
 
-/// `void InSeq_InstanceStart(inst, data)` (0x274830): an idle instance takes the data word at
-/// `+0x1c` and becomes starting; a running one with a pending update clears the stop request.
+/// The entity-update guard (`mEntityUpdateInProgress`) around the channel calls.
+fn set_updating(c: &mut Cpu, this: u32, on: i32) {
+    with_script_player(c, this, |p| p.entity_update_in_progress = on);
+}
+
+/// `void InSeq_InstanceStart(inst, loop)` (0x274830): a stopped instance takes the loop flag and
+/// becomes pending; a running one inside an entity update drops its stop request.
 pub fn in_seq_instance_start(c: &mut Cpu, inst: u32, data: u32) {
-    if rd32(c, inst.wrapping_add(IS_STATE)) == 0 {
-        wr32(c, inst.wrapping_add(IS_LOOP), data);
-        wr32(c, inst.wrapping_add(IS_STATE), 1);
-    } else if rd32(c, inst.wrapping_add(IS_UPDATING)) != 0 {
-        wr32(c, inst.wrapping_add(IS_STOP_REQUEST), 0);
-    }
+    with_script_player(c, inst, |p| {
+        if p.play_state == 0 {
+            p.loop_script = data as i32;
+            p.play_state = PLAY_PENDING;
+        } else if p.entity_update_in_progress != 0 {
+            p.do_stop_in_entity_update = 0;
+        }
+    });
 }
 
 /// `void InSeq_InstancePause(inst)` (0x2749e8): while running, one more pause.
 pub fn in_seq_instance_pause(c: &mut Cpu, inst: u32) {
-    if rd32(c, inst.wrapping_add(IS_STATE)) != 0 {
-        let n = rd32(c, inst.wrapping_add(IS_PAUSES)).wrapping_add(1);
-        wr32(c, inst.wrapping_add(IS_PAUSES), n);
-    }
+    with_script_player(c, inst, |p| {
+        if p.play_state != 0 {
+            p.num_paused = p.num_paused.wrapping_add(1);
+        }
+    });
 }
 
 /// `void InSeq_InstanceResume(inst)` (0x274a08): while running, one pause less, never below zero.
 pub fn in_seq_instance_resume(c: &mut Cpu, inst: u32) {
-    if rd32(c, inst.wrapping_add(IS_STATE)) != 0 {
-        let n = rd32(c, inst.wrapping_add(IS_PAUSES)).wrapping_sub(1);
-        wr32(c, inst.wrapping_add(IS_PAUSES), n);
-        if (n as i32) < 0 {
-            wr32(c, inst.wrapping_add(IS_PAUSES), 0);
+    with_script_player(c, inst, |p| {
+        if p.play_state != 0 {
+            p.num_paused = p.num_paused.wrapping_sub(1).max(0);
         }
-    }
+    });
 }
 
-/// `InSeqChannel* InSeq_InstanceGetChannel(this, index)` (0x274c20): the channel record `index`
-/// of the array at `+0x18`.
+/// `cScriptPlayerEntity* InSeq_InstanceGetChannel(this, index)` (0x274c20): entity `index` of the
+/// instance's array.
 pub fn in_seq_instance_get_channel(c: &mut Cpu, this: u32, index: u32) -> u32 {
-    rd32(c, this.wrapping_add(IS_CHANNELS)).wrapping_add(index.wrapping_mul(CHANNEL_STRIDE))
+    let base = read_script_player(c, this, |p| p.entity_players);
+    base.wrapping_add(index.wrapping_mul(ScriptPlayerEntity::SIZE))
 }
 
 /// `void* InSeq_GetHeaderExtra(h)` (0x274c38): the extra header at `+0xc` for format versions
@@ -2536,54 +2714,51 @@ pub fn in_seq_get_header_extra(c: &mut Cpu, h: u32) -> u32 {
     }
 }
 
-/// `InSeqListener* InSeq_InstanceGetListener(this)` (0x274d70): the listener cached at `+0x44`,
-/// else the first word of the object at `+0x8`.
+/// `cInSeqComm* InSeq_InstanceGetListener(this)` (0x274d70): the preview comm object when set,
+/// else the manager's (`InSeq::comm_interface`).
 pub fn in_seq_instance_get_listener(c: &mut Cpu, this: u32) -> u32 {
-    let cached = rd32(c, this.wrapping_add(IS_LISTENER));
+    let (cached, manager) = read_script_player(c, this, |p| (p.preview_comm_interface, p.manager));
     if cached != 0 {
         return cached;
     }
-    let link = rd32(c, this.wrapping_add(IS_LINK));
-    rd32(c, link)
+    read_in_seq(c, manager, |s| s.comm_interface)
 }
 
-/// `int InSeq_InstanceGetLength(this)` (0x274c70): the longest channel length, cached at `+0x30`
-/// (while playing); a non-negative cache is returned as it is.
+/// `int InSeq_InstanceGetLength(this)` (0x274c70): the longest entity length, cached in
+/// `script_length` (while running); a non-negative cache is returned as it is.
 pub fn in_seq_instance_get_length(c: &mut Cpu, this: u32) -> R<u32> {
-    let cached = rd32(c, this.wrapping_add(IS_LENGTH));
-    if (cached as i32) >= 0 {
-        return Ok(cached);
+    let (cached, header, base, state) = read_script_player(c, this, |p| {
+        (
+            p.script_length,
+            p.system_header,
+            p.entity_players,
+            p.play_state,
+        )
+    });
+    if cached >= 0 {
+        return Ok(cached as u32);
     }
-    let header = rd32(c, this.wrapping_add(IS_HEADER));
     let mut best = 0u32;
-    if c.lbu(header.wrapping_add(1)) != 0 {
-        let (mut i, mut off) = (0u32, 0u32);
-        loop {
-            let base = rd32(c, this.wrapping_add(IS_CHANNELS));
-            let len = gcall(c, IN_SEQ_CHANNEL_GET_LENGTH, [base.wrapping_add(off)])?;
-            i += 1;
-            off = off.wrapping_add(CHANNEL_STRIDE);
-            if (best as i32) < (len as i32) {
-                best = len;
-            }
-            let header = rd32(c, this.wrapping_add(IS_HEADER));
-            if i >= c.lbu(header.wrapping_add(1)) as u32 {
-                break;
-            }
+    // `InSeq_ChannelGetLength` only reads: the header and the array stay as read.
+    let count = c.lbu(header.wrapping_add(1)) as u32;
+    for i in 0..count {
+        let entity = base.wrapping_add(i.wrapping_mul(ScriptPlayerEntity::SIZE));
+        let len = gcall(c, IN_SEQ_CHANNEL_GET_LENGTH, [entity])?;
+        if (best as i32) < (len as i32) {
+            best = len;
         }
     }
-    if rd32(c, this.wrapping_add(IS_STATE)) != 0 {
-        wr32(c, this.wrapping_add(IS_LENGTH), best);
+    if state != 0 {
+        with_script_player(c, this, |p| p.script_length = best as i32);
     }
     Ok(best)
 }
 
-/// `int InSeq_InstanceGetRemainingSteps(this)` (0x274d08): `(length - position) / speed`,
+/// `int InSeq_InstanceGetRemainingSteps(this)` (0x274d08): `(length - frame) / speed`,
 /// truncated and rounded up. PS2 FPU arithmetic.
 pub fn in_seq_instance_get_remaining_steps(c: &mut Cpu, this: u32) -> R<u32> {
     let len = gcall(c, IN_SEQ_INSTANCE_GET_LENGTH, [this])?;
-    let pos = FpuF32(rd32(c, this.wrapping_add(IS_POS)));
-    let speed = FpuF32(rd32(c, this.wrapping_add(IS_SPEED)));
+    let (pos, speed) = read_script_player(c, this, |p| (fpu(p.curr_frame), fpu(p.play_speed)));
     let x = (FpuF32::from_i32(len as i32) - pos).div(speed);
     let mut whole = FpuF32::from_i32(x.to_i32());
     if whole.lt(x) {
@@ -2605,23 +2780,22 @@ thread_local! {
 }
 
 /// Script time follows the tick rate: the per-tick advance of a sequence is authored in 60 Hz
-/// frames, so above 60 the tick runs with `speed * 60 / rate` in `+0x24`. Returns the instance's
-/// own speed and the one written, for [`script_speed_restore`]; `None` at 60, where nothing
-/// changes. The instance's own speed is also kept here: if the tick unwinds the next tick finds
-/// the written speed still in place and takes the kept one.
+/// frames, so above 60 the tick runs with `speed * 60 / rate` as the play speed. Returns the
+/// instance's own speed and the one written, for [`script_speed_restore`]; `None` at 60, where
+/// nothing changes. The instance's own speed is also kept here: if the tick unwinds the next
+/// tick finds the written speed still in place and takes the kept one.
 fn script_speed_for_rate(c: &mut Cpu, this: u32) -> Option<(u32, u32)> {
     let r = tick::rate(c);
     if r == 60 {
         return None;
     }
-    let at = this.wrapping_add(IS_SPEED);
-    let now = c.bus.read32(at);
+    let now = read_script_player(c, this, |p| p.play_speed.to_bits());
     let speed = SCRIPT_SPEEDS.with(|m| match m.borrow().get(&this) {
         Some(k) if k.tick_speed == now => k.speed,
         _ => now,
     });
     let tick_speed = (f32::from_bits(speed) * 60.0 / r as f32).to_bits();
-    c.bus.write32(at, tick_speed);
+    with_script_player(c, this, |p| p.play_speed = f32::from_bits(tick_speed));
     SCRIPT_SPEEDS.with(|m| {
         let mut m = m.borrow_mut();
         if m.len() > 1024 {
@@ -2635,93 +2809,110 @@ fn script_speed_for_rate(c: &mut Cpu, this: u32) -> Option<(u32, u32)> {
 /// After the tick: the instance's own speed back, unless the tick set a new one (a script
 /// command).
 fn script_speed_restore(c: &mut Cpu, this: u32, speed: u32, tick_speed: u32) {
-    let at = this.wrapping_add(IS_SPEED);
-    if c.bus.read32(at) == tick_speed {
-        c.bus.write32(at, speed);
-    }
+    with_script_player(c, this, |p| {
+        if p.play_speed.to_bits() == tick_speed {
+            p.play_speed = f32::from_bits(speed);
+        }
+    });
     SCRIPT_SPEEDS.with(|m| m.borrow_mut().remove(&this));
 }
 
-/// `void InSeq_InstanceUpdate(this)` (0x274a30): apply a pending seek (`+0x34`) or step count
-/// (`+0x38`), else advance exactly one script frame; the pause count (`+0x2c`) is kept across
-/// them and the instance paused when the steps leave it empty. Position `+0x28`, speed `+0x24`.
+/// `void InSeq_InstanceUpdate(this)` (0x274a30): apply a pending jump frame or step count, else
+/// advance exactly one script frame; the pause count is kept across them and the instance paused
+/// when the steps leave it empty.
 ///
 /// Tick rate: the final one-frame tick runs with the speed scaled to the rate (see
 /// [`script_speed_for_rate`]); nothing changes at 60.
 pub fn in_seq_instance_update(c: &mut Cpu, this: u32) -> R<()> {
     let mut need_tick = true;
-    let seek = rd32(c, this.wrapping_add(IS_SEEK));
-    if (seek as i32) >= 0 {
-        wr32(c, this.wrapping_add(IS_SEEK), u32::MAX);
+    let seek = with_script_player(c, this, |p| {
+        let seek = p.jump_frame;
+        if seek >= 0 {
+            p.jump_frame = -1;
+        }
+        seek
+    });
+    if seek >= 0 {
         let len = gcall(c, IN_SEQ_INSTANCE_GET_LENGTH, [this])?;
-        let saved = rd32(c, this.wrapping_add(IS_PAUSES));
-        let looping = rd32(c, this.wrapping_add(IS_LOOP));
-        wr32(c, this.wrapping_add(IS_PAUSES), 0);
-        let mut target = seek;
+        let (saved, looping, state) = with_script_player(c, this, |p| {
+            let r = (p.num_paused, p.loop_script, p.play_state);
+            p.num_paused = 0;
+            r
+        });
+        let mut target = seek as u32;
         if looping != 0 {
             target = crate::abi::div(c, target, len).1;
         }
         let target = FpuF32::from_i32(target as i32);
-        if rd32(c, this.wrapping_add(IS_STATE)) == 1 {
+        if state == PLAY_PENDING {
             gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
         }
-        let pos = FpuF32(rd32(c, this.wrapping_add(IS_POS)));
+        let pos = read_script_player(c, this, |p| fpu(p.curr_frame));
         if !target.eq_s(pos) {
             if target.lt(pos) {
                 gcall(c, IN_SEQ_INSTANCE_STOP, [this])?;
                 gcall(c, IN_SEQ_INSTANCE_RESTART, [this])?;
                 gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
             }
-            let pos = FpuF32(rd32(c, this.wrapping_add(IS_POS)));
+            let (pos, speed) =
+                read_script_player(c, this, |p| (fpu(p.curr_frame), fpu(p.play_speed)));
             let to_next = FpuF32::from_i32(pos.to_i32().wrapping_add(1)) - pos;
-            let speed = FpuF32(rd32(c, this.wrapping_add(IS_SPEED)));
             if to_next.lt(FpuF32::ONE) {
-                wr32(c, this.wrapping_add(IS_SPEED), to_next.0);
+                with_script_player(c, this, |p| p.play_speed = field(to_next));
                 gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
             }
-            wr32(c, this.wrapping_add(IS_SPEED), FpuF32::ONE.0);
+            with_script_player(c, this, |p| p.play_speed = field(FpuF32::ONE));
             loop {
-                let reached = rd32(c, this.wrapping_add(IS_STATE)) == 0
-                    || !FpuF32(rd32(c, this.wrapping_add(IS_POS))).lt(target);
-                if reached {
-                    wr32(c, this.wrapping_add(IS_SPEED), speed.0);
+                let (state, pos) =
+                    read_script_player(c, this, |p| (p.play_state, fpu(p.curr_frame)));
+                if state == 0 || !pos.lt(target) {
+                    with_script_player(c, this, |p| p.play_speed = field(speed));
                     break;
                 }
                 gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
             }
         }
-        if rd32(c, this.wrapping_add(IS_STATE)) != 0 {
-            wr32(c, this.wrapping_add(IS_PAUSES), saved);
-        }
+        with_script_player(c, this, |p| {
+            if p.play_state != 0 {
+                p.num_paused = saved;
+            }
+        });
         need_tick = false;
     }
-    let steps = rd32(c, this.wrapping_add(IS_STEPS));
+    let steps = read_script_player(c, this, |p| p.num_steps);
     if steps != 0 {
-        let saved = rd32(c, this.wrapping_add(IS_PAUSES));
-        let playing = rd32(c, this.wrapping_add(IS_STATE));
-        wr32(c, this.wrapping_add(IS_STEPS), 0);
-        wr32(c, this.wrapping_add(IS_PAUSES), 0);
+        let (saved, playing) = with_script_player(c, this, |p| {
+            let r = (p.num_paused, p.play_state);
+            p.num_steps = 0;
+            p.num_paused = 0;
+            r
+        });
         let budget;
         if playing != 0 {
-            let mut left = steps;
+            let mut left = steps as u32;
             loop {
                 left = left.wrapping_sub(1);
                 gcall(c, IN_SEQ_INSTANCE_TICK, [this])?;
-                if rd32(c, this.wrapping_add(IS_STATE)) == 0 {
-                    budget = rd32(c, this.wrapping_add(IS_PAUSES));
-                    break;
-                }
-                if left == 0 {
-                    wr32(c, this.wrapping_add(IS_PAUSES), saved);
-                    budget = rd32(c, this.wrapping_add(IS_PAUSES));
+                let done = with_script_player(c, this, |p| {
+                    if p.play_state == 0 {
+                        Some(p.num_paused)
+                    } else if left == 0 {
+                        p.num_paused = saved;
+                        Some(saved)
+                    } else {
+                        None
+                    }
+                });
+                if let Some(b) = done {
+                    budget = b;
                     break;
                 }
             }
         } else {
-            budget = rd32(c, this.wrapping_add(IS_PAUSES));
+            budget = read_script_player(c, this, |p| p.num_paused);
         }
         need_tick = false;
-        if (budget as i32) <= 0 {
+        if budget <= 0 {
             gcall(c, IN_SEQ_INSTANCE_PAUSE, [this])?;
         }
     }
@@ -2736,10 +2927,10 @@ pub fn in_seq_instance_update(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 /// `int InSeq_InstanceAdvance(this, f12 = time, f13 = prev, f14 = speed)` (0x2751a0): store the
-/// new time at `+0x28`, decide whether the play head jumped (speed above 1, or the integer part
-/// of the time moved), advance every channel (`InSeq_ChannelAdvance(channel, jump)` with
-/// `f12 = prev`, `f13 = time`, `f14 = speed`) and tell the listener (vtable `+0x10`: the time and
-/// the speed in f12/f13). Returns 1 when any channel changed.
+/// new current frame, decide whether the play head jumped (speed above 1, or the integer part of
+/// the time moved), advance every entity (`InSeq_ChannelAdvance(entity, jump)` with `f12 = prev`,
+/// `f13 = the current frame`, `f14 = speed`) and tell the listener (vtable `+0x10`: the frame and
+/// the speed in f12/f13). Returns 1 when any entity changed.
 pub fn in_seq_instance_advance(
     c: &mut Cpu,
     this: u32,
@@ -2747,7 +2938,11 @@ pub fn in_seq_instance_advance(
     prev: FpuF32,
     speed: FpuF32,
 ) -> R<u32> {
-    wr32(c, this.wrapping_add(IS_POS), time.0);
+    let (mut header, mut base) = with_script_player(c, this, |p| {
+        p.curr_frame = field(time);
+        (p.system_header, p.entity_players)
+    });
+    let mut pos = time.0;
     let jump = if FpuF32::ONE.lt(speed) {
         true
     } else {
@@ -2756,13 +2951,11 @@ pub fn in_seq_instance_advance(
     };
     let (mut f12, mut f13) = (time.0, prev.0);
     let mut changed = false;
-    let header = rd32(c, this.wrapping_add(IS_HEADER));
     if c.lbu(header.wrapping_add(1)) != 0 {
         let (mut i, mut off) = (0u32, 0u32);
         loop {
-            let base = rd32(c, this.wrapping_add(IS_CHANNELS));
             f12 = prev.0;
-            f13 = rd32(c, this.wrapping_add(IS_POS));
+            f13 = pos;
             c.f[14] = speed.0;
             let r = gcall_ff(
                 c,
@@ -2773,8 +2966,10 @@ pub fn in_seq_instance_advance(
             )?;
             changed = changed || r != 0;
             i += 1;
-            off = off.wrapping_add(CHANNEL_STRIDE);
-            let header = rd32(c, this.wrapping_add(IS_HEADER));
+            off = off.wrapping_add(ScriptPlayerEntity::SIZE);
+            (header, base, pos) = read_script_player(c, this, |p| {
+                (p.system_header, p.entity_players, p.curr_frame.to_bits())
+            });
             if i >= c.lbu(header.wrapping_add(1)) as u32 {
                 break;
             }
@@ -2782,63 +2977,64 @@ pub fn in_seq_instance_advance(
     }
     let listener = gcall_ff(c, IN_SEQ_INSTANCE_GET_LISTENER, [this], f12, f13)?;
     if listener != 0 {
-        let now = rd32(c, this.wrapping_add(IS_POS));
+        let now = read_script_player(c, this, |p| p.curr_frame.to_bits());
         listener_call(c, listener, 0x10, this, now, speed.0)?;
     }
     Ok(changed as u32)
 }
 
-/// `void InSeq_InstanceTick(this)` (0x274de0): one step of a playing instance. Tells the
-/// listener about the start (state 1 becomes 2), advances over the time left (states 3 and 4,
-/// clamped to the length), or starts and flushes the channels (the other states), then ends the
-/// sequence, loops it (restarting the channels and playing the overshoot) or reports the end to
-/// the listener. `+0x3c` is set while the channels are updated. The float registers f12/f13 are
-/// carried from call to call as the old body leaves them.
+/// `void InSeq_InstanceTick(this)` (0x274de0): one step of a running instance. Tells the
+/// listener about the start (pending becomes executing), advances over the time left (playing
+/// and ending, clamped to the length), or starts and flushes the entities (the other states),
+/// then ends the sequence, loops it (restarting the entities and playing the overshoot) or
+/// reports the end to the listener. The entity-update guard is set while the entities are
+/// updated. The float registers f12/f13 are carried from call to call as the old body leaves
+/// them.
 pub fn in_seq_instance_tick(c: &mut Cpu, this: u32) -> R<()> {
     enum Tail {
         Exit,
         Stop,
-        End,
+        End {
+            pos: FpuF32,
+            speed: FpuF32,
+            looping: i32,
+        },
     }
     let (mut f12, mut f13) = (c.f[12], c.f[13]);
-    if rd32(c, this.wrapping_add(IS_STATE)) == 0 {
-        return Ok(());
-    }
-    if (rd32(c, this.wrapping_add(IS_PAUSES)) as i32) > 0 {
+    let (state, pauses) = read_script_player(c, this, |p| (p.play_state, p.num_paused));
+    if state == 0 || pauses > 0 {
         return Ok(());
     }
     let listener = gcall_ff(c, IN_SEQ_INSTANCE_GET_LISTENER, [this], f12, f13)?;
-    let pauses = if rd32(c, this.wrapping_add(IS_STATE)) != 1 {
-        rd32(c, this.wrapping_add(IS_PAUSES))
-    } else {
-        wr32(c, this.wrapping_add(IS_STATE), 2);
+    let (mut state, mut pauses) = read_script_player(c, this, |p| (p.play_state, p.num_paused));
+    if state == PLAY_PENDING {
+        with_script_player(c, this, |p| p.play_state = PLAY_EXECUTING);
+        state = PLAY_EXECUTING;
         if listener != 0 {
             listener_call(c, listener, 8, this, f12, f13)?;
+            (state, pauses) = read_script_player(c, this, |p| (p.play_state, p.num_paused));
         }
-        rd32(c, this.wrapping_add(IS_PAUSES))
-    };
-    if (pauses as i32) > 0 {
-        return Ok(());
     }
-    if rd32(c, this.wrapping_add(IS_STATE)) == 0 {
+    if pauses > 0 || state == 0 {
         return Ok(());
     }
     let len = gcall_ff(c, IN_SEQ_INSTANCE_GET_LENGTH, [this], f12, f13)?;
     let script_len = FpuF32::from_i32(len as i32);
-    let state = rd32(c, this.wrapping_add(IS_STATE));
+    let (state, pos, speed) = read_script_player(c, this, |p| {
+        (p.play_state, fpu(p.curr_frame), fpu(p.play_speed))
+    });
     let mut rem = FpuF32::ZERO;
     let mut hit = false;
     let tail = 'tail: {
-        if state == 4 {
-            let pos = FpuF32(rd32(c, this.wrapping_add(IS_POS)));
-            if script_len.le(pos) {
-                break 'tail Tail::Stop;
-            }
+        if state == PLAY_ENDING && script_len.le(pos) {
+            break 'tail Tail::Stop;
         }
-        if state.wrapping_sub(3) < 2 {
-            let speed = FpuF32(rd32(c, this.wrapping_add(IS_SPEED)));
-            let pos = FpuF32(rd32(c, this.wrapping_add(IS_POS)));
-            let mut limit = if state == 4 { script_len } else { pos + speed };
+        if (state as u32).wrapping_sub(PLAY_PLAYING as u32) < 2 {
+            let mut limit = if state == PLAY_ENDING {
+                script_len
+            } else {
+                pos + speed
+            };
             let mut step = speed;
             if script_len.le(limit) {
                 step = limit - pos;
@@ -2848,35 +3044,47 @@ pub fn in_seq_instance_tick(c: &mut Cpu, this: u32) -> R<()> {
             }
             f12 = limit.0;
             f13 = pos.0;
-            wr32(c, this.wrapping_add(IS_UPDATING), 1);
+            set_updating(c, this, 1);
             c.f[14] = step.0;
             gcall_ff(c, IN_SEQ_INSTANCE_ADVANCE, [this], f12, f13)?;
-            wr32(c, this.wrapping_add(IS_UPDATING), 0);
+            set_updating(c, this, 0);
         } else {
             if script_len.eq_s(FpuF32::ZERO) {
                 hit = true;
             }
-            wr32(c, this.wrapping_add(IS_UPDATING), 1);
+            set_updating(c, this, 1);
             each_channel(c, this, IN_SEQ_CHANNEL_START, f12, f13)?;
             each_channel(c, this, IN_SEQ_CHANNEL_FLUSH_EVENTS, f12, f13)?;
-            wr32(c, this.wrapping_add(IS_UPDATING), 0);
-            wr32(c, this.wrapping_add(IS_STATE), 3);
+            with_script_player(c, this, |p| {
+                p.entity_update_in_progress = 0;
+                p.play_state = PLAY_PLAYING;
+            });
             if listener != 0 {
                 f12 = 0;
                 f13 = 0;
                 listener_call(c, listener, 0x10, this, f12, f13)?;
             }
         }
-        if rd32(c, this.wrapping_add(IS_STOP_REQUEST)) != 0 {
+        let (stop, state, looping, pos, speed) = read_script_player(c, this, |p| {
+            (
+                p.do_stop_in_entity_update,
+                p.play_state,
+                p.loop_script,
+                fpu(p.curr_frame),
+                fpu(p.play_speed),
+            )
+        });
+        if stop != 0 || state == PLAY_ENDING {
             break 'tail Tail::Stop;
         }
-        if rd32(c, this.wrapping_add(IS_STATE)) == 4 {
-            break 'tail Tail::Stop;
+        if !hit || looping == 0 {
+            break 'tail Tail::End {
+                pos,
+                speed,
+                looping,
+            };
         }
-        if !hit || rd32(c, this.wrapping_add(IS_LOOP)) == 0 {
-            break 'tail Tail::End;
-        }
-        // The end of a looping sequence: restart the channels and play the overshoot.
+        // The end of a looping sequence: restart the entities and play the overshoot.
         each_channel(c, this, IN_SEQ_CHANNEL_RESTART, f12, f13)?;
         if script_len.lt(rem) {
             rem = rem - script_len;
@@ -2884,17 +3092,17 @@ pub fn in_seq_instance_tick(c: &mut Cpu, this: u32) -> R<()> {
                 rem = rem - script_len;
             }
         }
-        wr32(c, this.wrapping_add(IS_POS), 0);
+        with_script_player(c, this, |p| p.curr_frame = 0.0);
         if !rem.eq_s(FpuF32::ZERO) {
-            let pos = FpuF32(rd32(c, this.wrapping_add(IS_POS)));
+            let pos = FpuF32::ZERO;
             f13 = pos.0;
             f12 = (pos + rem).0;
-            wr32(c, this.wrapping_add(IS_UPDATING), 1);
+            set_updating(c, this, 1);
             c.f[14] = rem.0;
             gcall_ff(c, IN_SEQ_INSTANCE_ADVANCE, [this], f12, f13)?;
-            wr32(c, this.wrapping_add(IS_UPDATING), 0);
+            set_updating(c, this, 0);
         }
-        if rd32(c, this.wrapping_add(IS_STOP_REQUEST)) == 0 {
+        if read_script_player(c, this, |p| p.do_stop_in_entity_update) == 0 {
             Tail::Exit
         } else {
             Tail::Stop
@@ -2905,24 +3113,25 @@ pub fn in_seq_instance_tick(c: &mut Cpu, this: u32) -> R<()> {
         Tail::Stop => {
             gcall_ff(c, IN_SEQ_INSTANCE_STOP, [this], f12, f13)?;
         }
-        Tail::End => {
-            let pos = FpuF32(rd32(c, this.wrapping_add(IS_POS)));
-            let speed = FpuF32(rd32(c, this.wrapping_add(IS_SPEED)));
+        Tail::End {
+            pos,
+            speed,
+            looping,
+        } => {
             if script_len.le(pos + speed) {
-                let looping = rd32(c, this.wrapping_add(IS_LOOP));
                 let mut ends = true;
                 if looping != 0 {
                     let keep = if listener != 0 {
                         listener_call(c, listener, 0x28, this, f12, f13)?
                     } else {
-                        looping
+                        looping as u32
                     };
-                    if rd32(c, this.wrapping_add(IS_STATE)) == 0 || keep != 0 {
+                    if read_script_player(c, this, |p| p.play_state) == 0 || keep != 0 {
                         ends = false;
                     }
                 }
                 if ends {
-                    wr32(c, this.wrapping_add(IS_STATE), 4);
+                    with_script_player(c, this, |p| p.play_state = PLAY_ENDING);
                     if listener != 0 {
                         listener_call(c, listener, 0x18, this, f12, f13)?;
                     }
@@ -2972,10 +3181,11 @@ pub fn replay_begin_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32) ->
     Ok(())
 }
 
-/// `bool InSeq_RampTrackUpdate(this, flags*, f12 = t, f13 = dt)` (0x273698): ramps whose end
-/// time (an integer at `+8`) has been reached are unlinked (flag 2); the others move by `speed *
-/// dt`. Then every key due by `t` (`t - time >= 0`, time the halfword at `+4`) starts its ramp
-/// (flag 1), advanced by the time since the key. True while ramps or keys remain.
+/// `bool InSeq_RampTrackUpdate(this, flags*, f12 = t, f13 = dt)` (0x273698): active entries
+/// whose end frame (an integer) has been reached are unlinked (flag 2); the others move their
+/// current frame by `rate * dt`. Then every key due by `t` (`t - time >= 0`, time the halfword at
+/// `+4`) activates its entry (flag 1), advanced by the time since the key. True while entries or
+/// keys remain.
 pub fn in_seq_ramp_track_update(
     c: &mut Cpu,
     this: u32,
@@ -2984,30 +3194,31 @@ pub fn in_seq_ramp_track_update(
     dt: FpuF32,
 ) -> R<u32> {
     let mut prev = 0u32;
-    let mut node = rd32(c, this.wrapping_add(RAMP_ACTIVE));
+    let (mut node, mut key) = read_channel_object(c, this, |t| (t.active_object_list, t.next_key));
     while node != 0 {
-        let end = FpuF32::from_i32(rd32(c, node.wrapping_add(RN_END)) as i32);
-        if !end.le(t) {
-            let speed = FpuF32(rd32(c, node.wrapping_add(RN_SPEED)));
-            let value = FpuF32(rd32(c, node.wrapping_add(RN_VALUE)));
-            wr32(c, node.wrapping_add(RN_VALUE), (value + speed * dt).0);
+        let (end, next) = read_object_entry(c, node, |e| (e.script_end_frame, e.next));
+        if !FpuF32::from_i32(end).le(t) {
+            with_object_entry(c, node, |e| {
+                e.curr_object_frame = field(fpu(e.curr_object_frame) + fpu(e.play_rate) * dt)
+            });
             prev = node;
-            node = rd32(c, node.wrapping_add(RN_NEXT));
         } else {
             let w = rd32(c, flags) | 2;
             wr32(c, flags, w);
-            let next = rd32(c, node.wrapping_add(RN_NEXT));
             if prev != 0 {
-                wr32(c, prev.wrapping_add(RN_NEXT), next);
+                with_object_entry(c, prev, |e| e.next = next);
+                with_channel_object(c, this, |t| {
+                    t.num_active_objects = t.num_active_objects.wrapping_sub(1)
+                });
             } else {
-                wr32(c, this.wrapping_add(RAMP_ACTIVE), next);
+                with_channel_object(c, this, |t| {
+                    t.active_object_list = next;
+                    t.num_active_objects = t.num_active_objects.wrapping_sub(1);
+                });
             }
-            let n = rd32(c, this.wrapping_add(RAMP_COUNT)).wrapping_sub(1);
-            wr32(c, this.wrapping_add(RAMP_COUNT), n);
-            node = next;
         }
+        node = next;
     }
-    let mut key = rd32(c, this.wrapping_add(TRK_CURSOR));
     while key != 0 {
         let start = FpuF32::from_i32(rd16(c, key.wrapping_add(4)) as i32);
         let since = t - start;
@@ -3016,25 +3227,25 @@ pub fn in_seq_ramp_track_update(
         }
         let w = rd32(c, flags) | 1;
         wr32(c, flags, w);
-        let k = rd32(c, this.wrapping_add(TRK_CURSOR));
-        let ramp = gcall_ff(c, IN_SEQ_RAMP_TRACK_ACTIVATE_KEY, [this, k], t.0, dt.0)?;
-        let speed = FpuF32(rd32(c, ramp.wrapping_add(RN_SPEED)));
-        let value = FpuF32(rd32(c, ramp.wrapping_add(RN_VALUE)));
-        wr32(c, ramp.wrapping_add(RN_VALUE), (value + since * speed).0);
+        let ramp = gcall_ff(c, IN_SEQ_RAMP_TRACK_ACTIVATE_KEY, [this, key], t.0, dt.0)?;
+        with_object_entry(c, ramp, |e| {
+            e.curr_object_frame = field(fpu(e.curr_object_frame) + since * fpu(e.play_rate))
+        });
         gcall_ff(c, IN_SEQ_RAMP_TRACK_NEXT_KEY, [this], t.0, dt.0)?;
-        key = rd32(c, this.wrapping_add(TRK_CURSOR));
+        key = read_channel_object(c, this, |t| t.next_key);
     }
-    let active = rd32(c, this.wrapping_add(RAMP_ACTIVE));
+    let active = read_channel_object(c, this, |t| t.active_object_list);
     Ok((active != 0 || key != 0) as u32)
 }
 
 /// `void* InSeq_HeapAlloc(heap, size)` (0x272308): first fit from the address-ordered free list
-/// at `+8` (the size rounded up to 4; a block is split when it leaves more than 16 bytes over).
-/// Returns the block's data, or 8 when nothing fits (the compiled code adds 8 to a null block).
+/// (`top_free_block`; the size rounded up to 4; a block is split when it leaves more than 16
+/// bytes over). The typed objects left in the block handed out are forgotten. Returns the block's
+/// data, or 8 when nothing fits (the compiled code adds 8 to a null block).
 pub fn in_seq_heap_alloc(c: &mut Cpu, heap: u32, size: u32) -> u32 {
     let size = size.wrapping_add(3) & !3;
     let mut prev = 0u32;
-    let mut node = rd32(c, heap.wrapping_add(HEAP_FREE_LIST));
+    let mut node = read_script_heap(c, heap, |h| h.top_free_block);
     while node != 0 {
         let have = rd32(c, node);
         if have < size {
@@ -3042,6 +3253,7 @@ pub fn in_seq_heap_alloc(c: &mut Cpu, heap: u32, size: u32) -> u32 {
             node = rd32(c, node.wrapping_add(HEAP_BLOCK_NEXT));
             continue;
         }
+        let mut len = have;
         if size.wrapping_add(0x10) < have {
             let rest = node.wrapping_add(size).wrapping_add(8);
             wr32(c, rest, have.wrapping_sub(size).wrapping_sub(8));
@@ -3049,46 +3261,50 @@ pub fn in_seq_heap_alloc(c: &mut Cpu, heap: u32, size: u32) -> u32 {
             wr32(c, rest.wrapping_add(HEAP_BLOCK_NEXT), next);
             wr32(c, node.wrapping_add(HEAP_BLOCK_NEXT), rest);
             wr32(c, node, size);
+            len = size;
         }
         let next = rd32(c, node.wrapping_add(HEAP_BLOCK_NEXT));
         if prev != 0 {
             wr32(c, prev.wrapping_add(HEAP_BLOCK_NEXT), next);
         } else {
-            wr32(c, heap.wrapping_add(HEAP_FREE_LIST), next);
+            with_script_heap(c, heap, |h| h.top_free_block = next);
         }
         wr32(c, node.wrapping_add(HEAP_BLOCK_NEXT), 0);
-        return node.wrapping_add(8);
+        let p = node.wrapping_add(FREE_BLOCK_HEADER);
+        c.forget_objects(p, len);
+        return p;
     }
-    8
+    FREE_BLOCK_HEADER
 }
 
-/// `bool InSeq_SpanTrackUpdate(this, flags*, f12 = time)` (0x272f28): retire the cached events
-/// whose end (an integer at `+0xc`) has been reached (unlink, flag 8, count at `+0x28` down),
-/// then activate and advance every key record whose time (the halfword at `+4`) has come (flag
-/// 4). True while events or a pending record remain.
+/// `bool InSeq_SpanTrackUpdate(this, flags*, f12 = time)` (0x272f28): retire the active entries
+/// whose end frame (an integer) has been reached (unlink, flag 8, one active block less), then
+/// activate and advance every key record whose time (the halfword at `+4`) has come (flag 4).
+/// True while entries or a next record remain.
 pub fn in_seq_span_track_update(c: &mut Cpu, this: u32, flags: u32, time: FpuF32) -> R<u32> {
     let mut prev = 0u32;
-    let mut node = rd32(c, this.wrapping_add(SPAN_ACTIVE));
+    let (mut node, mut key) = read_channel_block(c, this, |t| (t.active_block_list, t.next_key));
     while node != 0 {
-        let end = FpuF32::from_i32(rd32(c, node.wrapping_add(SN_END)) as i32);
-        if !end.le(time) {
+        let (end, next) = read_block_entry(c, node, |e| (e.script_end_frame, e.next));
+        if !FpuF32::from_i32(end).le(time) {
             prev = node;
-            node = rd32(c, node.wrapping_add(SN_NEXT));
         } else {
             let w = rd32(c, flags) | 8;
             wr32(c, flags, w);
-            let next = rd32(c, node.wrapping_add(SN_NEXT));
             if prev != 0 {
-                wr32(c, prev.wrapping_add(SN_NEXT), next);
+                with_block_entry(c, prev, |e| e.next = next);
+                with_channel_block(c, this, |t| {
+                    t.num_active_blocks = t.num_active_blocks.wrapping_sub(1)
+                });
             } else {
-                wr32(c, this.wrapping_add(SPAN_ACTIVE), next);
+                with_channel_block(c, this, |t| {
+                    t.active_block_list = next;
+                    t.num_active_blocks = t.num_active_blocks.wrapping_sub(1);
+                });
             }
-            let n = rd32(c, this.wrapping_add(SPAN_COUNT)).wrapping_sub(1);
-            wr32(c, this.wrapping_add(SPAN_COUNT), n);
-            node = next;
         }
+        node = next;
     }
-    let mut key = rd32(c, this.wrapping_add(TRK_CURSOR));
     while key != 0 {
         let start = FpuF32::from_i32(rd16(c, key.wrapping_add(4)) as i32);
         if !FpuF32::ZERO.le(time - start) {
@@ -3096,28 +3312,26 @@ pub fn in_seq_span_track_update(c: &mut Cpu, this: u32, flags: u32, time: FpuF32
         }
         let w = rd32(c, flags) | 4;
         wr32(c, flags, w);
-        let k = rd32(c, this.wrapping_add(TRK_CURSOR));
         c.f[12] = time.0;
-        gcall(c, IN_SEQ_SPAN_TRACK_ACTIVATE_KEY, [this, k])?;
+        gcall(c, IN_SEQ_SPAN_TRACK_ACTIVATE_KEY, [this, key])?;
         c.f[12] = time.0;
         gcall(c, IN_SEQ_SPAN_TRACK_NEXT_KEY, [this])?;
-        key = rd32(c, this.wrapping_add(TRK_CURSOR));
+        key = read_channel_block(c, this, |t| t.next_key);
     }
-    let active = rd32(c, this.wrapping_add(SPAN_ACTIVE));
+    let active = read_channel_block(c, this, |t| t.active_block_list);
     Ok((active != 0 || key != 0) as u32)
 }
 
-/// `bool InSeq_EventTrackUpdate(this, f12 = time, flags*)` (0x273330): fire every key (the
-/// cursor at `+0x14`, its time the halfword at `+2`) that `time` has reached: flag 0x10, fire
-/// it, remember its time at `+0x24` and move to the next key. The count at `+0x20` is cleared
-/// first unless the remembered time is `time`. True while keys remain.
+/// `bool InSeq_EventTrackUpdate(this, f12 = time, flags*)` (0x273330): fire every key (the next
+/// key, its time the halfword at `+2`) that `time` has reached: flag 0x10, fire it, remember its
+/// time as the event frame and move to the next key. The active count is cleared first unless
+/// the remembered frame is `time`. True while keys remain.
 pub fn in_seq_event_track_update(c: &mut Cpu, this: u32, time: FpuF32, flags: u32) -> R<u32> {
-    let pending = FpuF32(rd32(c, this.wrapping_add(EVENT_PENDING)));
+    let (pending, mut key) = read_channel_event(c, this, |t| (fpu(t.event_frame), t.next_key));
     if !pending.eq_s(time) {
-        wr32(c, this.wrapping_add(EVENT_COUNT), 0);
+        with_channel_event(c, this, |t| t.num_active_events = 0);
     }
     loop {
-        let key = rd32(c, this.wrapping_add(TRK_CURSOR));
         if key == 0 {
             return Ok(0);
         }
@@ -3127,55 +3341,57 @@ pub fn in_seq_event_track_update(c: &mut Cpu, this: u32, time: FpuF32, flags: u3
         }
         let w = rd32(c, flags) | 0x10;
         wr32(c, flags, w);
-        let k = rd32(c, this.wrapping_add(TRK_CURSOR));
         c.f[12] = time.0;
-        gcall(c, IN_SEQ_EVENT_TRACK_FIRE_KEY, [this, k])?;
-        wr32(c, this.wrapping_add(EVENT_PENDING), at.0);
+        gcall(c, IN_SEQ_EVENT_TRACK_FIRE_KEY, [this, key])?;
+        with_channel_event(c, this, |t| t.event_frame = field(at));
         c.f[12] = time.0;
         gcall(c, IN_SEQ_EVENT_TRACK_NEXT_KEY, [this])?;
+        key = read_channel_event(c, this, |t| t.next_key);
     }
 }
 
-/// `void InSeq_ChannelStop(this)` (0x273dc0): when playing (`+0x28`), tell the entity comm
-/// object (`+0x2c`, vtable `+0x10`, with the header's id byte) and clear it; then for each of
-/// the header's channels (byte 2 of `+0x1c`) stop the player (vtable `+0x10`) and dispose of it
-/// by its kind (vtable `+0x38`: 0 `InSeq_HeapDelete`, 1 to 3 the release slot `+0x50` with 3),
-/// free the player array from the owner's heap and clear the playing flag. With no channels only
+/// `void InSeq_ChannelStop(this)` (0x273dc0): when playing, tell the entity comm object (vtable
+/// `+0x10`, with the variation header's id byte) and clear it; then for each of the header's
+/// channels (its byte `+2`) stop the channel (vtable `+0x10`) and dispose of it by its kind
+/// (vtable `+0x38`: 0 `InSeq_HeapDelete`, 1 to 3 the release slot `+0x50` with 3), free the
+/// channel-pointer table to the owner's heap and clear the playing flag. With no channels only
 /// the playing flag is cleared.
 pub fn in_seq_channel_stop(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(CH_PLAYING)) == 0 {
+    let (playing, comm, header) =
+        read_script_player_entity(c, this, |e| (e.is_playing, e.entity_comm, e.system_header));
+    if playing == 0 {
         return Ok(());
     }
-    let comm = rd32(c, this.wrapping_add(CH_LISTENER_A));
     if comm != 0 {
         let vtable = rd32(c, comm);
-        let header = rd32(c, this.wrapping_add(CH_TRACK));
         let delta = c.lh(vtable.wrapping_add(0x10)) as u32;
         let target = rd32(c, vtable.wrapping_add(0x14));
         let id = c.lbu(header.wrapping_add(3)) as u32;
         gcall(c, target, [comm.wrapping_add(delta), this, id, target])?;
     }
-    wr32(c, this.wrapping_add(CH_LISTENER_A), 0);
-    let header = rd32(c, this.wrapping_add(CH_TRACK));
+    let header = with_script_player_entity(c, this, |e| {
+        e.entity_comm = 0;
+        e.system_header
+    });
     if c.lbu(header.wrapping_add(2)) == 0 {
-        wr32(c, this.wrapping_add(CH_PLAYING), 0);
+        with_script_player_entity(c, this, |e| e.is_playing = 0);
         return Ok(());
     }
     let mut i = 0u32;
     loop {
         let player_at = |c: &mut Cpu| {
-            let table = rd32(c, this.wrapping_add(CH_TRACK_TABLE));
+            let table = read_script_player_entity(c, this, |e| e.channel_players);
             rd32(c, table.wrapping_add(i << 2))
         };
         // Stop it.
         let player = player_at(c);
-        let vtable = rd32(c, player.wrapping_add(4));
+        let vtable = rd32(c, player.wrapping_add(CHANNEL_VPTR));
         let delta = c.lh(vtable.wrapping_add(0x10)) as u32;
         let target = rd32(c, vtable.wrapping_add(0x14));
         gcall(c, target, [player.wrapping_add(delta)])?;
         // Ask its kind.
         let player = player_at(c);
-        let vtable = rd32(c, player.wrapping_add(4));
+        let vtable = rd32(c, player.wrapping_add(CHANNEL_VPTR));
         let delta = c.lh(vtable.wrapping_add(0x38)) as u32;
         let target = rd32(c, vtable.wrapping_add(0x3c));
         let kind = gcall(c, target, [player.wrapping_add(delta)])?;
@@ -3187,7 +3403,7 @@ pub fn in_seq_channel_stop(c: &mut Cpu, this: u32) -> R<()> {
             1..=3 => {
                 let player = player_at(c);
                 if player != 0 {
-                    let vtable = rd32(c, player.wrapping_add(4));
+                    let vtable = rd32(c, player.wrapping_add(CHANNEL_VPTR));
                     let delta = c.lh(vtable.wrapping_add(0x50)) as u32;
                     let target = rd32(c, vtable.wrapping_add(0x54));
                     gcall(c, target, [player.wrapping_add(delta), 3])?;
@@ -3196,62 +3412,56 @@ pub fn in_seq_channel_stop(c: &mut Cpu, this: u32) -> R<()> {
             _ => {}
         }
         i += 1;
-        let header = rd32(c, this.wrapping_add(CH_TRACK));
+        let header = read_script_player_entity(c, this, |e| e.system_header);
         if i >= c.lbu(header.wrapping_add(2)) as u32 {
             break;
         }
     }
-    let owner = rd32(c, this.wrapping_add(CH_LISTENER));
-    let players = rd32(c, this.wrapping_add(CH_TRACK_TABLE));
-    let heap = rd32(c, owner.wrapping_add(8));
-    gcall(c, IN_SEQ_HEAP_FREE, [heap.wrapping_add(8), players])?;
-    wr32(c, this.wrapping_add(CH_TRACK_TABLE), 0);
-    wr32(c, this.wrapping_add(CH_PLAYING), 0);
+    let (owner, players) = read_script_player_entity(c, this, |e| (e.owner, e.channel_players));
+    let heap = read_script_player(c, owner, |p| p.manager).wrapping_add(IN_SEQ_HEAP);
+    gcall(c, IN_SEQ_HEAP_FREE, [heap, players])?;
+    with_script_player_entity(c, this, |e| {
+        e.channel_players = 0;
+        e.is_playing = 0;
+    });
     Ok(())
 }
 
-/// `bool InSeq_ChannelUpdateTracks(this, f12 = frame, f13 = dt)` (0x2743e8): update every track
-/// player of the channel (vtable `+0x18`: `(track + delta, &flags, track)` with f12/f13), OR the
-/// results and the flags together, and tell the entity comm object (`+0x2c`) about the flags
-/// (vtable `+0x18` when there are any) and the update (vtable `+0x20`, always). Returns whether
-/// any track reported progress.
+/// `bool InSeq_ChannelUpdateTracks(this, f12 = frame, f13 = dt)` (0x2743e8): update every channel
+/// of the entity (vtable `+0x18`: `(channel + delta, &flags, channel)` with f12/f13), OR the
+/// results and the flags together, and tell the entity comm object about the flags (vtable
+/// `+0x18` when there are any) and the update (vtable `+0x20`, always). Returns whether any
+/// channel reported progress. The channel updates do not touch the entity: it is read once
+/// before them, and again after the first comm call.
 pub fn in_seq_channel_update_tracks(c: &mut Cpu, this: u32, frame: FpuF32, dt: FpuF32) -> R<u32> {
     let mut changed = false;
     let mut flags_or = 0u32;
-    let header = rd32(c, this.wrapping_add(CH_TRACK));
-    if c.lbu(header.wrapping_add(2)) != 0 {
-        let mut i = 0u32;
-        loop {
-            let table = rd32(c, this.wrapping_add(CH_TRACK_TABLE));
-            let track = rd32(c, table.wrapping_add(i << 2));
-            let vtable = rd32(c, track.wrapping_add(4));
-            let delta = c.lh(vtable.wrapping_add(0x18)) as u32;
-            let target = rd32(c, vtable.wrapping_add(0x1c));
-            let (r, flags) = framed(c, 0x10, |c, buf| {
-                wr32(c, buf, 0);
-                let r = gcall_ff(
-                    c,
-                    target,
-                    [track.wrapping_add(delta), buf, track],
-                    frame.0,
-                    dt.0,
-                )?;
-                Ok((r, rd32(c, buf)))
-            })?;
-            changed |= r != 0;
-            flags_or |= flags;
-            i += 1;
-            let header = rd32(c, this.wrapping_add(CH_TRACK));
-            if i >= c.lbu(header.wrapping_add(2)) as u32 {
-                break;
-            }
-        }
+    let (mut header, table, mut comm) = read_script_player_entity(c, this, |e| {
+        (e.system_header, e.channel_players, e.entity_comm)
+    });
+    let count = c.lbu(header.wrapping_add(2)) as u32;
+    for i in 0..count {
+        let track = rd32(c, table.wrapping_add(i << 2));
+        let vtable = rd32(c, track.wrapping_add(CHANNEL_VPTR));
+        let delta = c.lh(vtable.wrapping_add(0x18)) as u32;
+        let target = rd32(c, vtable.wrapping_add(0x1c));
+        let (r, flags) = framed(c, 0x10, |c, buf| {
+            wr32(c, buf, 0);
+            let r = gcall_ff(
+                c,
+                target,
+                [track.wrapping_add(delta), buf, track],
+                frame.0,
+                dt.0,
+            )?;
+            Ok((r, rd32(c, buf)))
+        })?;
+        changed |= r != 0;
+        flags_or |= flags;
     }
-    let comm = rd32(c, this.wrapping_add(CH_LISTENER_A));
     if comm != 0 {
         if flags_or != 0 {
             let vtable = rd32(c, comm);
-            let header = rd32(c, this.wrapping_add(CH_TRACK));
             let delta = c.lh(vtable.wrapping_add(0x18)) as u32;
             let target = rd32(c, vtable.wrapping_add(0x1c));
             let id = c.lbu(header.wrapping_add(3)) as u32;
@@ -3262,10 +3472,10 @@ pub fn in_seq_channel_update_tracks(c: &mut Cpu, this: u32, frame: FpuF32, dt: F
                 frame.0,
                 dt.0,
             )?;
+            (comm, header) =
+                read_script_player_entity(c, this, |e| (e.entity_comm, e.system_header));
         }
-        let comm = rd32(c, this.wrapping_add(CH_LISTENER_A));
         let vtable = rd32(c, comm);
-        let header = rd32(c, this.wrapping_add(CH_TRACK));
         let id = c.lbu(header.wrapping_add(3)) as u32;
         let delta = c.lh(vtable.wrapping_add(0x20)) as u32;
         let target = rd32(c, vtable.wrapping_add(0x24));
@@ -3281,11 +3491,11 @@ pub fn in_seq_channel_update_tracks(c: &mut Cpu, this: u32, frame: FpuF32, dt: F
 }
 
 /// `int InSeq_ChannelAdvance(this, jump, f12 = prev, f13 = time, f14 = speed)` (0x274100):
-/// advance the channel to `time`. Not playing (`+0x28`): 1. Without `jump` a single
+/// advance the entity to `time`. Not playing: 1. Without `jump` a single
 /// `InSeq_ChannelUpdateTracks(this, time, speed)`. With `jump` it walks from `prev` to `time` in
-/// steps that stop at the nearest key time any track player (vtable `+0x30`, a frame count, `-1`
-/// for none) says lies ahead, stopping early when an update reports no progress. Returns the
-/// last update's result.
+/// steps that stop at the nearest key time any channel (vtable `+0x30`, a frame count, `-1` for
+/// none) says lies ahead, stopping early when an update reports no progress. Returns the last
+/// update's result.
 pub fn in_seq_channel_advance(
     c: &mut Cpu,
     this: u32,
@@ -3294,7 +3504,7 @@ pub fn in_seq_channel_advance(
     time: FpuF32,
     speed: FpuF32,
 ) -> R<u32> {
-    if rd32(c, this.wrapping_add(CH_PLAYING)) == 0 {
+    if read_script_player_entity(c, this, |e| e.is_playing) == 0 {
         return Ok(1);
     }
     if jump == 0 {
@@ -3303,25 +3513,19 @@ pub fn in_seq_channel_advance(
     let (mut prev, mut f12, mut f13) = (prev, prev.0, speed.0);
     loop {
         let mut next = time;
-        let header = rd32(c, this.wrapping_add(CH_TRACK));
-        if c.lbu(header.wrapping_add(2)) != 0 {
-            let mut i = 0u32;
-            loop {
-                let table = rd32(c, this.wrapping_add(CH_TRACK_TABLE));
-                let player = rd32(c, table.wrapping_add(i << 2));
-                let vtable = rd32(c, player.wrapping_add(4));
-                let delta = c.lh(vtable.wrapping_add(0x30)) as u32;
-                let target = rd32(c, vtable.wrapping_add(0x34));
-                let got = gcall_ff(c, target, [player.wrapping_add(delta)], f12, f13)?;
-                let at = FpuF32::from_i32(got as i32);
-                if FpuF32::ZERO.le(at) && at.lt(next) {
-                    next = at;
-                }
-                i += 1;
-                let header = rd32(c, this.wrapping_add(CH_TRACK));
-                if i >= c.lbu(header.wrapping_add(2)) as u32 {
-                    break;
-                }
+        // The next-key getters only read; an update can reach the script engine.
+        let (header, table) =
+            read_script_player_entity(c, this, |e| (e.system_header, e.channel_players));
+        let count = c.lbu(header.wrapping_add(2)) as u32;
+        for i in 0..count {
+            let player = rd32(c, table.wrapping_add(i << 2));
+            let vtable = rd32(c, player.wrapping_add(CHANNEL_VPTR));
+            let delta = c.lh(vtable.wrapping_add(0x30)) as u32;
+            let target = rd32(c, vtable.wrapping_add(0x34));
+            let got = gcall_ff(c, target, [player.wrapping_add(delta)], f12, f13)?;
+            let at = FpuF32::from_i32(got as i32);
+            if FpuF32::ZERO.le(at) && at.lt(next) {
+                next = at;
             }
         }
         if next.eq_s(time) {
@@ -3666,6 +3870,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, elf_image, hold_live, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::inseq_state::{InSeq, ScriptChannelSpline};
     use ssx3_game_base::race::{Rider, with_rider};
     use ssx3_game_base::replay::{Replay, ReplayFrame, ReplayFrameList, ReplayHighlight};
     use std::ptr::addr_of_mut;
@@ -3950,6 +4155,10 @@ mod tests {
             let data = pick(r, &[REPLAY + 0x40, REPLAY + 0x80, heap, REPLAY + 0x10]);
             let word = r.next_u32() & !3;
             let size = pick(r, &[0, 8, 0x100, 0xffff_fff0, word]);
+            // The `InSeq` around the heap typed, unless the buffer lies over it.
+            if data >= REPLAY + 0x40 {
+                maybe_stale::<InSeq>(c, r, heap - IN_SEQ_HEAP);
+            }
             args(c, &[heap, data, size]);
         });
     }
@@ -3962,6 +4171,7 @@ mod tests {
             fill(c, r, REPLAY, 0x40);
             put32(c, REPLAY + CH_TRACK_TABLE, REPLAY + 0x80);
             let index = pick(r, &[0, 1, 2, 5, 15, 0x4000_0001, 0xffff_ffff]);
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
             args(c, &[REPLAY, index]);
         });
     }
@@ -3973,6 +4183,7 @@ mod tests {
         run(o, t, 0x0027_4348, SEEDS, &|c, r, _| {
             fill(c, r, REPLAY, 0x40);
             put32(c, REPLAY + CH_TRACK, REPLAY + 0x80);
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -3984,6 +4195,7 @@ mod tests {
         run(o, t, 0x0027_43c8, SEEDS, &|c, r, _| {
             fill(c, r, REPLAY, 0x40);
             put32(c, REPLAY + CH_TRACK, REPLAY + 0x80);
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -4872,18 +5084,18 @@ mod tests {
         c.bus.write32(COUNTER3, n + 1);
         let h = fakes::mix(((n as u64) << 32) ^ addr as u64 ^ (c.g[A0][0] as u32 as u64));
         if addr == IN_SEQ_SPAN_TRACK_ACTIVATE_KEY || addr == IN_SEQ_SPAN_TRACK_NEXT_KEY {
-            // Do what the real body does to memory, but leave the registers as a call to an
-            // opaque callee would (only `v0` changes), so both sides' later calls match.
-            let saved = c.g;
+            // Do what the real body does (the typed port, over the typed track and entries), but
+            // leave the registers as a call to an opaque callee would (only `v0` changes), so
+            // both sides' later calls match.
             let ra = c.g[RA][0] as u32;
-            if addr == IN_SEQ_SPAN_TRACK_NEXT_KEY {
-                ssx3_ee::s07::f_00273140__generated(c);
+            let (this, key) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
+            let v0 = if addr == IN_SEQ_SPAN_TRACK_NEXT_KEY {
+                in_seq_span_track_next_key(c, this);
+                0
             } else {
-                ssx3_ee::s07::f_002730c0__generated(c);
-            }
-            let v0 = c.g[V0][0];
-            c.g = saved;
-            c.g[V0][0] = v0;
+                in_seq_span_track_activate_key(c, this, key)
+            };
+            c.g[V0][0] = sx(v0);
             c.pc = ra;
             return;
         }
@@ -5033,6 +5245,7 @@ mod tests {
                     put32(c, b, 0x20 * m - 8);
                     b + 8
                 };
+                maybe_stale::<InSeq>(c, r, HEAP - IN_SEQ_HEAP);
                 args(c, &[HEAP, p]);
             },
         );
@@ -5061,6 +5274,8 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_002725b8__generated);
         run(o, t, 0x0027_25b8, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
+            // A channel already typed there (the constructor adopts it either way).
+            maybe_stale::<ScriptChannelSpline>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -5071,6 +5286,8 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_00272d68__generated);
         run(o, t, 0x0027_2d68, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
+            // A channel already typed there (the constructor adopts it either way).
+            maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -5081,6 +5298,8 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_00273180__generated);
         run(o, t, 0x0027_3180, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
+            // A channel already typed there (the constructor adopts it either way).
+            maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -5100,6 +5319,7 @@ mod tests {
             let len = pick(r, &[0, 8, 0x14, 0x15, 0x30]);
             c.bus.write16(SPAN_DATA + 4, len as u16);
             let key = r.next_u32();
+            maybe_stale::<ScriptChannelSpline>(c, r, REPLAY);
             args(c, &[REPLAY, SPAN_DATA, key]);
         });
     }
@@ -5147,6 +5367,7 @@ mod tests {
                     0xc040_0000,
                 ],
             );
+            maybe_stale::<ScriptChannelSpline>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -5187,6 +5408,10 @@ mod tests {
                     put32(c, n + SLOT_NEXT, next);
                 }
                 put32(c, REPLAY + SEQ_LIVE, if len == 0 { 0 } else { NODES });
+                maybe_stale::<InSeq>(c, r, REPLAY);
+                for i in 0..len {
+                    maybe_stale::<ScriptMainNode>(c, r, NODES + 0x100 * i);
+                }
                 args(c, &[REPLAY]);
             },
         );
@@ -5213,6 +5438,11 @@ mod tests {
             fill(c, r, NODES + 0x400, 0x20);
             put32(c, REPLAY + SEQ_LIVE, used);
             let src = r.next_u32();
+            maybe_stale::<InSeq>(c, r, REPLAY);
+            for i in 0..len {
+                maybe_stale::<ScriptMainNode>(c, r, NODES + 0x100 * i);
+            }
+            maybe_stale::<ScriptMainNode>(c, r, NODES + 0x400);
             args(c, &[REPLAY, src]);
         });
     }
@@ -5242,6 +5472,10 @@ mod tests {
                 put32(c, REPLAY + SEQ_FREE, free);
                 let live = pick(r, &[0, other(3)]);
                 put32(c, REPLAY + SEQ_LIVE, live);
+                maybe_stale::<InSeq>(c, r, REPLAY);
+                for i in 0..6 {
+                    maybe_stale::<ScriptMainNode>(c, r, NODES + SLOT_STRIDE * i);
+                }
                 args(c, &[REPLAY, index]);
             },
         );
@@ -5298,8 +5532,8 @@ mod tests {
 
     /// No data (count 0), data with 0..=4 records whose start times are 0 (activated: the loop
     /// runs one to four times, to the end of the data or to a record starting later) or not
-    /// (the first record already later); the activate and next-key fakes run the real bodies on memory
-    /// and keep the registers.
+    /// (the first record already later); the activate and next-key fakes run the typed ports and
+    /// keep the registers.
     #[test]
     fn in_seq_span_track_start_boundary() {
         store_v0!(t, a_span_track_start);
@@ -5325,6 +5559,7 @@ mod tests {
                 c.bus.write16(pos + 6, kind as u16);
                 pos += size;
             }
+            maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
             args(c, &[REPLAY, SPAN_DATA, OWNER, FLAGS]);
         });
     }
@@ -5345,6 +5580,7 @@ mod tests {
                 put32(c, REPLAY + TRK_OWNER, owner);
                 let records = zero_or_word(r);
                 put32(c, REPLAY + SPAN_RECORDS, records);
+                maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -5379,6 +5615,10 @@ mod tests {
             put32(c, REPLAY + TRK_CURSOR, cursor);
             let time = pick(r, &[0, 7, 200, 40000]);
             c.bus.write16(REC_A + 4, time as u16);
+            maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
+            for i in 0..len {
+                maybe_stale::<BlockEntry>(c, r, NODES + 0x100 * i);
+            }
             args(c, &[REPLAY]);
         });
     }
@@ -5398,6 +5638,10 @@ mod tests {
             let id = r.next_u32() % 4;
             c.bus.write16(SPAN_DATA, size as u16);
             c.bus.write16(SPAN_DATA + 2, id as u16);
+            maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
+            for i in 0..4 {
+                maybe_stale::<BlockEntry>(c, r, ENTRIES + BlockEntry::SIZE * i);
+            }
             args(c, &[REPLAY, SPAN_DATA]);
         });
     }
@@ -5423,6 +5667,7 @@ mod tests {
                 put32(c, REPLAY + TRK_CURSOR, REC_A);
                 let size = pick(r, &[0x10, 0x20]);
                 c.bus.write16(REC_A, size as u16);
+                maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -5536,6 +5781,7 @@ mod tests {
                 c.bus.write16(pos + 2, time as u16);
                 pos += size;
             }
+            maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
             args(c, &[REPLAY, SPAN_DATA, OWNER, FLAGS]);
         });
     }
@@ -5556,6 +5802,7 @@ mod tests {
                 put32(c, REPLAY + TRK_OWNER, owner);
                 let elems = zero_or_word(r);
                 put32(c, REPLAY + EVENT_ELEMS, elems);
+                maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -5580,6 +5827,7 @@ mod tests {
             put32(c, REPLAY + TRK_CURSOR, cursor);
             let time = pick(r, &[0, 7, 200, 40000]);
             c.bus.write16(REC_A + 2, time as u16);
+            maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -5598,6 +5846,10 @@ mod tests {
             put32(c, REPLAY + EVENT_COUNT, count);
             let size = pick(r, &[4, 8, 9, 0x20]);
             c.bus.write16(SPAN_DATA, size as u16);
+            maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
+            for i in 0..4 {
+                maybe_stale::<EventEntry>(c, r, ENTRIES + EventEntry::SIZE * i);
+            }
             args(c, &[REPLAY, SPAN_DATA]);
         });
     }
@@ -5623,6 +5875,7 @@ mod tests {
                 put32(c, REPLAY + TRK_CURSOR, REC_A);
                 let size = pick(r, &[0x10, 0x20]);
                 c.bus.write16(REC_A, size as u16);
+                maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -5634,6 +5887,8 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_002734a8__generated);
         run(o, t, 0x0027_34a8, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
+            // A channel already typed there (the constructor adopts it either way).
+            maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -5672,6 +5927,7 @@ mod tests {
                 put32(c, REPLAY + TRK_OWNER, owner);
                 let records = zero_or_word(r);
                 put32(c, REPLAY + RAMP_RECORDS, records);
+                maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -5706,6 +5962,10 @@ mod tests {
             put32(c, REPLAY + TRK_CURSOR, cursor);
             let time = pick(r, &[0, 7, 200, 40000]);
             c.bus.write16(REC_A + 4, time as u16);
+            maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
+            for i in 0..len {
+                maybe_stale::<ObjectEntry>(c, r, NODES + 0x100 * i);
+            }
             args(c, &[REPLAY]);
         });
     }
@@ -5727,6 +5987,10 @@ mod tests {
             c.bus.write16(SPAN_DATA + 2, id as u16);
             let int = pick(r, &[0, 1, 0xffff_ffff, 0x7fff_ffff, 0x8000_0000, 123456789]);
             put32(c, SPAN_DATA + 0xc, int);
+            maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
+            for i in 0..4 {
+                maybe_stale::<ObjectEntry>(c, r, ENTRIES + ObjectEntry::SIZE * i);
+            }
             args(c, &[REPLAY, SPAN_DATA]);
         });
     }
@@ -5752,6 +6016,7 @@ mod tests {
                 put32(c, REPLAY + TRK_CURSOR, REC_A);
                 let size = pick(r, &[0x10, 0x20]);
                 c.bus.write16(REC_A, size as u16);
+                maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -5763,6 +6028,7 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_00273938__generated);
         run(o, t, 0x0027_3938, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x20);
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -5799,6 +6065,7 @@ mod tests {
             let kind = pick(r, &[0, 8, 9, 0x20]);
             c.bus.write16(SPAN_DATA + delta, kind as u16);
             let listener = r.next_u32();
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
             args(c, &[REPLAY, SPAN_DATA, listener]);
         });
     }
@@ -5816,6 +6083,7 @@ mod tests {
                 fill(c, r, REPLAY, 0x30);
                 let data = zero_or_word(r);
                 put32(c, REPLAY + CH_DATA, data);
+                maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -5841,6 +6109,7 @@ mod tests {
                 put32(c, REPLAY + CH_TABLE, TABLE);
                 put32(c, REPLAY + CH_DATA, SPAN_DATA);
                 let index = r.next_u32() % 6;
+                maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
                 args(c, &[REPLAY, index]);
             },
         );
@@ -5861,6 +6130,7 @@ mod tests {
             let arg = zero_or_word(r);
             put32(c, REPLAY + CH_EVENT_ARG, arg);
             put32(c, REPLAY + CH_TRACK, SPAN_DATA);
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -5879,6 +6149,7 @@ mod tests {
             put32(c, REPLAY + CH_LISTENER_A, old);
             put32(c, REPLAY + CH_TRACK, SPAN_DATA);
             let new = pick(r, &[0, LISTEN_B, LISTEN_B]);
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
             args(c, &[REPLAY, new]);
         });
     }
@@ -5889,6 +6160,7 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_00274518__generated);
         run(o, t, 0x0027_4518, 40, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
             args(c, &[REPLAY]);
         });
     }
@@ -5948,25 +6220,33 @@ mod tests {
             IN_SEQ_INSTANCE_GET_LENGTH => v0 = c.bus.read32(ANS5),
             IN_SEQ_INSTANCE_GET_LISTENER => v0 = c.bus.read32(ANS5 + 4),
             IN_SEQ_CHANNEL_GET_LENGTH => v0 = (h as u32 & 0xff).wrapping_sub(0x40),
-            IN_SEQ_INSTANCE_TICK => {
-                let pos = FpuF32(c.bus.read32(a0.wrapping_add(IS_POS))) + FpuF32::ONE;
-                c.bus.write32(a0.wrapping_add(IS_POS), pos.0);
+            IN_SEQ_INSTANCE_TICK => with_script_player(c, a0, |p| {
+                p.curr_frame = field(fpu(p.curr_frame) + FpuF32::ONE);
                 if n % 5 == 4 {
-                    c.bus.write32(a0.wrapping_add(IS_STATE), 0);
+                    p.play_state = 0;
                 }
-            }
+            }),
             IN_SEQ_CHANNEL_ADVANCE | IN_SEQ_CHANNEL_UPDATE_TRACKS => {
                 if (c.bus.read32(MASK5) >> (n & 31)) & 1 != 0 {
                     v0 = 0;
                 }
             }
             IN_SEQ_RAMP_TRACK_ACTIVATE_KEY => v0 = RAMP5,
-            IN_SEQ_RAMP_TRACK_NEXT_KEY
-            | IN_SEQ_SPAN_TRACK_NEXT_KEY
-            | IN_SEQ_EVENT_TRACK_NEXT_KEY => {
-                let cur = c.bus.read32(a0.wrapping_add(TRK_CURSOR));
+            // The cursor moves to the word at `cursor + 0x10` (the track typed or not).
+            IN_SEQ_RAMP_TRACK_NEXT_KEY => {
+                let cur = read_channel_object(c, a0, |t| t.next_key);
                 let next = c.bus.read32(cur.wrapping_add(0x10));
-                c.bus.write32(a0.wrapping_add(TRK_CURSOR), next);
+                with_channel_object(c, a0, |t| t.next_key = next);
+            }
+            IN_SEQ_SPAN_TRACK_NEXT_KEY => {
+                let cur = read_channel_block(c, a0, |t| t.next_key);
+                let next = c.bus.read32(cur.wrapping_add(0x10));
+                with_channel_block(c, a0, |t| t.next_key = next);
+            }
+            IN_SEQ_EVENT_TRACK_NEXT_KEY => {
+                let cur = read_channel_event(c, a0, |t| t.next_key);
+                let next = c.bus.read32(cur.wrapping_add(0x10));
+                with_channel_event(c, a0, |t| t.next_key = next);
             }
             _ => {}
         }
@@ -6164,6 +6444,7 @@ mod tests {
                 let updating = zero_or_word(r);
                 put32(c, REPLAY + IS_UPDATING, updating);
                 let data = r.next_u32();
+                maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
                 args(c, &[REPLAY, data]);
             },
         );
@@ -6183,6 +6464,7 @@ mod tests {
                 put32(c, REPLAY + IS_STATE, state);
                 let n = pick(r, &[0, 1, 5, 0xffff_ffff, 0x7fff_ffff]);
                 put32(c, REPLAY + IS_PAUSES, n);
+                maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
                 args(c, &[REPLAY]);
             },
         );
@@ -6202,6 +6484,7 @@ mod tests {
                 put32(c, REPLAY + IS_STATE, state);
                 let n = pick(r, &[0, 1, 5, 0xffff_ffff, 0x8000_0000]);
                 put32(c, REPLAY + IS_PAUSES, n);
+                maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
                 args(c, &[REPLAY]);
             },
         );
@@ -6214,6 +6497,7 @@ mod tests {
         run(o, t, 0x0027_4c20, 60, &|c, r, _| {
             fill(c, r, REPLAY, 0x30);
             let index = pick(r, &[0, 1, 2, 7, 0xffff_ffff, 0x1000_0000]);
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
             args(c, &[REPLAY, index]);
         });
     }
@@ -6242,6 +6526,7 @@ mod tests {
             put32(c, REPLAY + IS_LINK, HDR5);
             let cached = zero_or_word(r);
             put32(c, REPLAY + IS_LISTENER, cached);
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
             args(c, &[REPLAY]);
         });
     }
@@ -6261,6 +6546,7 @@ mod tests {
             put32(c, REPLAY + IS_LENGTH, cached);
             let state = pick(r, &[0, 1, 2]);
             put32(c, REPLAY + IS_STATE, state);
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
             args(c, &[REPLAY]);
         });
     }
@@ -6282,6 +6568,7 @@ mod tests {
                 &[F_ONE, F_HALF, F_TWO, 0, F_THREE, F_NEG_ONE, 0x8000_0000],
             );
             put32(c, REPLAY + IS_SPEED, speed);
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
             args(c, &[REPLAY]);
         });
     }
@@ -6316,6 +6603,7 @@ mod tests {
                 put32(c, REPLAY + IS_SPEED, speed);
                 let len = pick(r, &[0, 1, 3, 5, 20]);
                 put32(c, ANS5, len);
+                maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
                 args(c, &[REPLAY]);
             },
         );
@@ -6386,11 +6674,16 @@ mod tests {
             let len = r.next_u32() % 4;
             let head = nodes5(c, r, len, RN_END, RN_NEXT, &[0, 1, 3, 50, 0xffff_ffff]);
             put32(c, REPLAY + RAMP_ACTIVE, head);
+            for i in 0..len {
+                maybe_stale::<ObjectEntry>(c, r, NODES5 + 0x40 * i);
+            }
+            maybe_stale::<ObjectEntry>(c, r, RAMP5);
             let len = r.next_u32() % 4;
             let key = keys5(c, r, len, 4, &[0, 1, 3, 50]);
             put32(c, REPLAY + TRK_CURSOR, key);
             c.f[12] = pick(r, &[0, F_ONE, F_2_5, F_FIFTY, F_NEG_ONE]);
             c.f[13] = pick(r, &[F_HALF, F_ONE, 0, 0x3c88_8889, F_NEG_ONE]);
+            maybe_stale::<ScriptChannelObject>(c, r, REPLAY);
             args(c, &[REPLAY, FLAGS5]);
         });
     }
@@ -6415,6 +6708,7 @@ mod tests {
             let head = if len == 0 { 0 } else { ARENA5 };
             put32(c, HEAP5 + HEAP_FREE_LIST, head);
             let want = pick(r, &[0, 1, 4, 5, 0x10, 0x11, 0x20, 0x3d]);
+            maybe_stale::<InSeq>(c, r, HEAP5 - IN_SEQ_HEAP);
             args(c, &[HEAP5, want]);
         });
     }
@@ -6432,10 +6726,14 @@ mod tests {
             let len = r.next_u32() % 4;
             let head = nodes5(c, r, len, SN_END, SN_NEXT, &[0, 1, 3, 50, 0xffff_ffff]);
             put32(c, REPLAY + SPAN_ACTIVE, head);
+            for i in 0..len {
+                maybe_stale::<BlockEntry>(c, r, NODES5 + 0x40 * i);
+            }
             let len = r.next_u32() % 4;
             let key = keys5(c, r, len, 4, &[0, 1, 3, 50]);
             put32(c, REPLAY + TRK_CURSOR, key);
             c.f[12] = pick(r, &[0, F_ONE, F_2_5, F_FIFTY, F_NEG_ONE]);
+            maybe_stale::<ScriptChannelBlock>(c, r, REPLAY);
             args(c, &[REPLAY, FLAGS5]);
         });
     }
@@ -6456,6 +6754,7 @@ mod tests {
             c.f[12] = time;
             let pending = pick(r, &[time, time, 0, F_TWO]);
             put32(c, REPLAY + EVENT_PENDING, pending);
+            maybe_stale::<ScriptChannelEvent>(c, r, REPLAY);
             args(c, &[REPLAY, FLAGS5]);
         });
     }
@@ -6485,6 +6784,7 @@ mod tests {
                 put32(c, REPLAY + CH_TRACK, HDR5);
                 put32(c, REPLAY + CH_TRACK_TABLE, TABLE5);
                 put32(c, REPLAY + CH_LISTENER, OWNER);
+                maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -6517,6 +6817,7 @@ mod tests {
             put32(c, REPLAY + CH_TRACK_TABLE, TABLE5);
             c.f[12] = pick(r, &[0, F_ONE, F_2_5, F_NEG_ONE]);
             c.f[13] = pick(r, &[F_HALF, F_ONE, 0]);
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -6543,6 +6844,7 @@ mod tests {
             c.f[12] = pick(r, &[0, F_ONE, F_2_5]);
             c.f[13] = pick(r, &[F_ONE, F_THREE, F_FOUR, F_TWENTY]);
             c.f[14] = pick(r, &[F_HALF, F_ONE]);
+            maybe_stale::<ScriptPlayerEntity>(c, r, REPLAY);
             args(c, &[REPLAY, jump]);
         });
     }
@@ -6567,6 +6869,7 @@ mod tests {
             c.f[12] = pick(r, &[0, F_HALF, F_ONE, F_1_5, F_TWO, F_2_5]);
             c.f[13] = pick(r, &[0, F_HALF, F_ONE, F_1_5, F_TWO, F_2_5]);
             c.f[14] = pick(r, &[F_HALF, F_ONE, F_1_5, F_TWO]);
+            maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
             args(c, &[REPLAY]);
         });
     }
@@ -6613,6 +6916,7 @@ mod tests {
                 put32(c, ANS5 + 4, listener);
                 let keep = pick(r, &[0, 1]);
                 put32(c, ANS5 + 8, keep);
+                maybe_stale::<ScriptMainNode>(c, r, REPLAY - NODE_PLAYER);
                 args(c, &[REPLAY]);
             },
         );

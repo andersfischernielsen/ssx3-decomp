@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase};
 use ssx3_game_base::font::with_font;
+use ssx3_game_base::inseq_state::{EventEntry, read_event_entry, read_script_player_entity};
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, PlayerFields, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, read_rider, with_rider};
@@ -70,7 +71,9 @@ const TABLE_GET_COUNT: u32 = 0x0014_d988;
 const TABLE_GET_ENTRIES: u32 = 0x0014_d998;
 /// `void Bank_StopSound(Bank* bank, int id, int flag, float fade)` (`f12` = the fade time).
 const BANK_STOP_SOUND: u32 = 0x002a_d5f0;
-/// `void ScriptAnim_GetEvents(int handle, EventInfo* out)`.
+/// `void ScriptRider_ReadFields(cScriptPlayerEntity* entity, tSSXFrameActor* out)`
+/// (`GetSSXActorFrame`): the speech-event count at `out+0x10`, the event array (typed
+/// [`EventEntry`] records in the InSeq heap) at `out+0x14`.
 const GET_EVENTS: u32 = 0x0027_c9b0;
 /// `void Audio_PlayRiderSound(Audio*, int id, Rider*)` and `..._WithArg(Audio*, id, Rider*, v)`.
 const AUDIO_PLAY_SOUND: u32 = 0x002a_1b58;
@@ -331,10 +334,12 @@ fn a_rider_detach_from_script(c: &mut Cpu) {
 
 // --- Rider_OnScriptSoundEvent. ----------------------------------------------------------------
 
-/// `void Rider_OnScriptSoundEvent(Rider* r, int handle, ..., int flags)` (0x123e30): with bit 4
-/// of `flags` set, play every event of the script animation `handle`: ids below 100 (other than
-/// 0x66) as rider sounds, ids from 100 as rider sounds with the looked-up argument. The rider's
-/// sound-active flag is set after each.
+/// `void Rider_OnScriptSoundEvent(Rider* r, cScriptPlayerEntity* handle, ..., int flags)`
+/// (0x123e30, `cRider::OnInSeqKeyEvent`): with bit 4 of `flags` set, play every speech event of
+/// the entity's frame: ids below 100 (other than 0x66) as rider sounds, ids from 100 as rider
+/// sounds with the subject rider (`GetSubjectRider(engine, *custom, entity->mpOwner)`). The
+/// rider's sound-active flag is set after each. The events and the entity are typed InSeq heap
+/// objects (one read each).
 pub fn rider_on_script_sound_event(c: &mut Cpu, rider: u32, handle: u32, flags: u32) -> R<()> {
     if flags & 0x10 == 0 {
         return Ok(());
@@ -350,8 +355,8 @@ pub fn rider_on_script_sound_event(c: &mut Cpu, rider: u32, handle: u32, flags: 
         let mut i: u32 = 0;
         loop {
             let events = rd32(c, info.wrapping_add(0x14));
-            let at = events.wrapping_add(i << 3);
-            let ev = rd32(c, at);
+            let at = events.wrapping_add(i.wrapping_mul(EventEntry::SIZE));
+            let (ev, arg_ptr) = read_event_entry(c, at, |e| (e.event_id as u32, e.custom));
             if ev != 0x66 {
                 if (ev as i32) < 100 {
                     let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
@@ -359,11 +364,10 @@ pub fn rider_on_script_sound_event(c: &mut Cpu, rider: u32, handle: u32, flags: 
                 } else {
                     let ev = ev.wrapping_sub(100);
                     let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-                    let arg_ptr = rd32(c, at.wrapping_add(4));
                     let g = gp(c);
                     let table = rd32(c, g.wrapping_sub(GP_SOUND_TABLE));
                     let byte = c.lb(arg_ptr) as u32;
-                    let word8 = rd32(c, handle.wrapping_add(8));
+                    let word8 = read_script_player_entity(c, handle, |e| e.owner);
                     let v = gcall(c, SOUND_LOOKUP, [table, byte, word8])?;
                     gcall(c, AUDIO_PLAY_SOUND_ARG, [audio, ev, rider, v])?;
                 }
@@ -1270,6 +1274,16 @@ mod tests {
                 answer_all(c, 2, rnd_ptr(&mut r));
                 for k in 0..8 {
                     answer(c, 17, k, r.next_u32());
+                }
+                // The entity and the event records are typed InSeq heap objects on about half
+                // the seeds.
+                if r.next_u32() % 2 == 0 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::inseq_state::ScriptPlayerEntity>(
+                        c, HANDLE,
+                    );
+                    for i in 0..6 {
+                        crate::difftest::adopt_stale::<EventEntry>(c, events + 8 * i);
+                    }
                 }
             },
             fakes::kernel_map,

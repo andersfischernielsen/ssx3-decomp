@@ -2,36 +2,34 @@
 //! `list-n10-script-table-entry`): `tWScriptCache_GetTableEntry` (the script function a section's
 //! cache holds for an index).
 //!
-//! The cache record, its data header and the entry array stay in guest RAM where the
-//! register-level code still reads them, through named offsets: the record's state halfword
-//! (`+0`, ready is 3), its data header (`+8`) and the header's entry array (`+0x3c`).
+//! The cache record is typed state (`ssx3_game_base::wscript_state::WScriptCacheEntry`, issue
+//! #407): one `read_cache_entry` takes its state (ready is 3) and its script data. The script
+//! image (the data header) and its entry array (`+0x3c`) stay in guest RAM, through named
+//! offsets.
 //!
-//! Widths: both arguments are consumed as 32-bit words. `a0` only as the base of the `lh` and
-//! the `lw` at `+8` (`as u32`), `a1` only as `sll a1, 2` (bits 30 and 31 of the index drop out;
-//! the sum with the array pointer wraps at 32 bits). The answer is a `lw` result (sign-extended
-//! into the whole register) or `daddu v0, zero, zero`, so `set_ret` is exact for both.
+//! Widths: both arguments are consumed as 32-bit words. `a0` only as the entry's address (`as
+//! u32`), `a1` only as `sll a1, 2` (bits 30 and 31 of the index drop out; the sum with the array
+//! pointer wraps at 32 bits). The answer is a `lw` result (sign-extended into the whole register)
+//! or `daddu v0, zero, zero`, so `set_ret` is exact for both.
 //!
 //! The only caller is the `jal` in `World_GetSectionScriptFunc` (0x3a6d3c, the one `jal`/`j` to
 //! 0x3adc50 in the executable, and no data word holds the address): it restores `ra` and returns,
 //! reading nothing the lookup left behind besides `v0`.
 //!
 //! Not reproduced on purpose: cycle charges, and the scratch the old body left in `v1` (the
-//! halfword, or the entry's address) and `a0` (the array pointer). The `lw v0, 8(a0)` in the
-//! delay slot of the `beql` runs only when the state is ready, so a cache of another state
-//! reads nothing past its state halfword.
+//! halfword, or the entry's address) and `a0` (the array pointer). The old body read the data
+//! word (`lw v0, 8(a0)` in the delay slot of the `beql`) only when the state is ready; the typed
+//! read takes both fields at once, which nothing can observe.
 
 use crate::abi::{arg, ret, set_ret};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::wscript_state::read_cache_entry;
 
 // --- Guest layouts. --------------------------------------------------------------------------
 
-/// The cache record's state halfword (sign-extended by the `lh`).
-const CACHE_STATE: u32 = 0x0;
 /// The state of a cache whose data is loaded.
-const STATE_READY: u64 = 3;
-/// The cache record's data header.
-const CACHE_DATA: u32 = 0x8;
+const STATE_READY: i16 = 3;
 /// The data header's array of script functions.
 const DATA_ENTRIES: u32 = 0x3c;
 
@@ -41,10 +39,10 @@ const DATA_ENTRIES: u32 = 0x3c;
 /// `index` of the data header's array when the cache is ready; null otherwise. The data pointer
 /// is not checked for null.
 pub fn wscript_cache_get_table_entry(c: &mut Cpu, cache: u32, index: u32) -> u32 {
-    if c.lh(cache.wrapping_add(CACHE_STATE)) != STATE_READY {
+    let (state, data) = read_cache_entry(c, cache, |e| (e.state, e.script_header));
+    if state != STATE_READY {
         return 0;
     }
-    let data = c.lw(cache.wrapping_add(CACHE_DATA)) as u32;
     let entries = c.lw(data.wrapping_add(DATA_ENTRIES)) as u32;
     c.lw(entries.wrapping_add(index << 2)) as u32
 }
@@ -67,9 +65,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{DATA, Rng, fakes, fill};
+    use crate::difftest::{DATA, Rng, fakes, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::*;
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::wscript_state::WScriptCacheEntry;
 
     /// 32 combinations of table kind and index kind times the 12 cache states.
     const SEEDS: u32 = 384;
@@ -212,6 +211,10 @@ mod tests {
         c.bus.write32(target, word);
         c.g[A0][0] = reg(&mut r, cache);
         c.g[A1][0] = reg(&mut r, index);
+        // A live record, except through the uncached mirror (7: the object is keyed by `CACHE`).
+        if layout != 7 {
+            maybe_stale::<WScriptCacheEntry>(c, &mut r, CACHE);
+        }
     }
 
     #[test]
