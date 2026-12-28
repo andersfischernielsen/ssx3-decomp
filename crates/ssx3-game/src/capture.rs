@@ -10,6 +10,7 @@
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
+use ssx3_game_base::wake::{wake_qwords, wake_row};
 use ssx3_render::direct::{self, Cmd, PostKind, Recorded, STRIP_BATCH, Step};
 
 const DRAW_TRI_STRIP: u32 = 0x0037_9860;
@@ -599,21 +600,35 @@ impl RibbonInput {
         if !(0..=0x48).contains(&n) {
             return None;
         }
-        let qwords = 3 * n as u32;
+        let qwords = (0..3 * n as u32)
+            .map(|i| qword(c, src.wrapping_add(16 * i)))
+            .collect::<Vec<_>>();
+        self.push_qwords(at, &qwords)
+    }
+    /// [`Self::verts`] for the board wake's vertices: `n` vertices from `src`, read through
+    /// the typed wake rings ([`wake_qwords`]).
+    fn wake_verts(&mut self, c: &mut Cpu, at: u32, src: u32, n: i32) -> Option<()> {
+        if self.form == RibbonForm::Steps {
+            self.seg_cur.push((at as u16, Vec::new()));
+        }
+        if !(0..=0x48).contains(&n) {
+            return None;
+        }
+        let qwords = wake_qwords(c, src, n as usize);
+        self.push_qwords(at, &qwords)
+    }
+    /// The unpacked qwords of one vertex run at offset `at` (the current UNPACK).
+    fn push_qwords(&mut self, at: u32, qwords: &[u128]) -> Option<()> {
         match self.form {
             RibbonForm::Calls => {
-                self.cur.reserve(qwords as usize);
-                for i in 0..qwords {
-                    let q = qword(c, src.wrapping_add(16 * i));
-                    self.cur.push(((at + i) as u16, q));
+                self.cur.reserve(qwords.len());
+                for (i, &q) in qwords.iter().enumerate() {
+                    self.cur.push(((at + i as u32) as u16, q));
                 }
             }
             RibbonForm::Steps => {
                 let seg = &mut self.seg_cur.last_mut()?.1;
-                seg.reserve(qwords as usize);
-                for i in 0..qwords {
-                    seg.push(qword(c, src.wrapping_add(16 * i)));
-                }
+                seg.extend_from_slice(qwords);
             }
         }
         Some(())
@@ -723,8 +738,8 @@ pub(crate) fn board_wake_input(
 ) -> Option<(u32, RibbonInput)> {
     let mut alpha = alpha;
     let (rings, mut p5, p6, mut p7, ia, ib) = args;
-    let ring_a = c.bus.read32(rings.wrapping_add(4 * ia));
-    let ring_b = c.bus.read32(rings.wrapping_add(4 * ib));
+    let ring_a = wake_row(c, rings, ia);
+    let ring_b = wake_row(c, rings, ib);
     let mut r = RibbonInput::new(form);
     let mut first = true;
     while p7 != 0 {
@@ -744,15 +759,15 @@ pub(crate) fn board_wake_input(
         let mut at = 2u32;
         for ring in [ring_a, ring_b] {
             if i10 >= 0 {
-                r.verts(c, at, ring.wrapping_add(i10 as u32 * 0x30), 1)?;
+                r.wake_verts(c, at, ring.wrapping_add(i10 as u32 * 0x30), 1)?;
                 at += 3;
             }
             if l12 != 0 {
-                r.verts(c, at, ring.wrapping_add(i15 as u32 * 0x30), l12)?;
+                r.wake_verts(c, at, ring.wrapping_add(i15 as u32 * 0x30), l12)?;
                 at += 3 * l12 as u32;
             }
             if i13 != 0 {
-                r.verts(c, at, ring, i13)?;
+                r.wake_verts(c, at, ring, i13)?;
                 at += 3 * i13 as u32;
             }
         }

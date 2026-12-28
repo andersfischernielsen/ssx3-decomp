@@ -37,6 +37,8 @@ use ssx3_game_base::race::rider_handler::{
 use ssx3_game_base::race::{
     Ai, GameCamera, GameModule, IntHint, read_rider, with_hint, with_rider,
 };
+use ssx3_game_base::view_man::view_camera;
+use ssx3_game_intersect::overlap_gather::overlap_list_gather_all_box;
 
 type R<T> = Result<T, Unwound>;
 
@@ -92,12 +94,13 @@ const ANIM_PLAY: u32 = 0x0031_28e8;
 const ANIM_SETUP: u32 = 0x0031_2598;
 /// `void Rider_TickAnimation(Rider*, f12 = step)`, `Rider_UpdateSkeleton(Rider*)`,
 /// `RiderModel_BuildBoneMatrices(model)`, `Rider_UpdateBounds(Rider*, int)`,
-/// `OverlapList_GatherAll(list, bounds)`, `Rider_FindNearbyLights(Rider*)` and
-/// `RaceProgress_ResetRider(aiIndex)`.
+/// `OverlapList_GatherAll(list, bounds)` (called by value: the box core),
+/// `Rider_FindNearbyLights(Rider*)` and `RaceProgress_ResetRider(aiIndex)`.
 const TICK_ANIMATION: u32 = 0x0011_eb60;
 const UPDATE_SKELETON: u32 = 0x0011_eb98;
 const BUILD_BONE_MATRICES: u32 = 0x0031_03f0;
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
+#[cfg(test)]
 const OVERLAP_GATHER_ALL: u32 = 0x0033_2db8;
 const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 const RESET_RADAR_RIDER: u32 = 0x0021_05b0;
@@ -106,8 +109,6 @@ const RESET_RADAR_RIDER: u32 = 0x0021_05b0;
 
 /// The rider's vtable (`cBeing`, left in guest RAM; slot 16 resets the vibration).
 const R_VTABLE: u32 = 0x6c0;
-/// The rider's bounds, handed to the overlap list.
-const R_BOUNDS: u32 = 0x400;
 
 /// `cRider::kLoadStepDone`.
 const LOAD_STEP_DONE: u32 = 7;
@@ -748,12 +749,10 @@ pub fn rider_place(
     let model = read_rider(c, rider, |r| r.anim_model);
     gcall(c, BUILD_BONE_MATRICES, [model])?;
     gcall(c, UPDATE_BOUNDS, [rider, 0])?;
-    let overlap = read_rider(c, rider, |r| r.overlap_list);
-    gcall(
-        c,
-        OVERLAP_GATHER_ALL,
-        [overlap, rider.wrapping_add(R_BOUNDS)],
-    )?;
+    let (overlap, min, max) =
+        read_rider(c, rider, |r| (r.overlap_list, r.bounds_min, r.bounds_max));
+    let corner = |v: [f32; 4]| [v[0], v[1], v[2]].map(FpuF32::from_f32);
+    overlap_list_gather_all_box(c, overlap, corner(min), corner(max))?;
     gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
     let ai = read_rider(c, rider, |r| r.ai_index) as u32;
     gcall(c, RESET_RADAR_RIDER, [ai])?;
@@ -766,7 +765,7 @@ pub fn rider_place(
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
         let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
         if views != 0 {
-            let slot = rd32(c, views.wrapping_add(view * 4).wrapping_add(4));
+            let slot = view_camera(c, views, view);
             let object = c.read_object::<GameCamera, _>(slot, |cam| cam.chase_controller);
             gvcall(c, object, VIEW_VTABLE, VT_CAMERA_RESET, &[])?;
         }
@@ -869,6 +868,9 @@ mod tests {
     const VIEW_VT: [u32; 2] = [DATA + 0x16700, DATA + 0x16800];
     const HINT_A: u32 = DATA + 0x16a00;
     const HINT_B: u32 = DATA + 0x16a40;
+    /// The rider's overlap list and its spatial hash.
+    const OVERLAPS: u32 = DATA + 0x18000;
+    const NASH: u32 = DATA + 0x19000;
 
     /// Targets of the vtable slots (functions with override slots the fakes take over).
     const FN_VIBRATION: u32 = 0x0011_1860;
@@ -1194,10 +1196,6 @@ mod tests {
             let _ = scripted(c);
             0
         }
-        fake_overlap s11 OVERRIDE_00332DB8 f_00332db8__generated |c| {
-            let _ = scripted(c);
-            0
-        }
         fake_lights s00 OVERRIDE_00122088 f_00122088__generated |c| {
             let _ = scripted(c);
             0
@@ -1409,7 +1407,13 @@ mod tests {
     /// the register-level body leaves its last float intermediate there, which those callees
     /// do not read and the native body does not reproduce. The float callees keep `f12`
     /// compared exactly.
+    ///
+    /// The real `OverlapList_GatherAll` the old body calls by address is the typed side's box
+    /// core, a direct call: not compared (the list it fills is).
     fn place_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == OVERLAP_GATHER_ALL {
+            return fakes::Map::Drop(0);
+        }
         match fakes::kernel_map(c, r) {
             fakes::Map::Keep if !FLOAT_CALLEES.contains(&(r[0] as u32)) => {
                 let mut call = *r;
@@ -1469,7 +1473,15 @@ mod tests {
         put32(c, RIDER + R_WALL_HINT, HINT_B);
         put32(c, RIDER + R_ANIM, ANIM);
         put32(c, RIDER + R_MODEL, 0x0091_0000 | (r.next_u32() & 0xfff0));
-        put32(c, RIDER + R_OVERLAP, 0x0092_0000 | (r.next_u32() & 0xfff0));
+        // The overlap list, over a spatial hash of eight empty roots (the gather itself is
+        // tested with `Rider_RefreshOverlaps`).
+        put32(c, RIDER + R_OVERLAP, OVERLAPS);
+        crate::difftest::fill(c, r, OVERLAPS, ssx3_game_base::race::OverlapList::SIZE / 4);
+        put32(c, OVERLAPS, NASH);
+        crate::difftest::fill(c, r, NASH, 0x30);
+        for k in 0..8 {
+            crate::difftest::cells::put_root(c, NASH, k, 1, 0);
+        }
         let ai = r.next_u32() % 8;
         put32(c, RIDER + R_AI_INDEX, ai);
         let goofy = if r.next_u32() % 2 == 0 {
@@ -1507,6 +1519,10 @@ mod tests {
         c.g[A1][0] = sx(POS);
         c.g[A2][0] = sx(DIR);
         c.g[A3][0] = sx(anim_id);
+        // Half the seeds: the view manager typed.
+        if (seed / 2) % 2 == 1 {
+            crate::difftest::hold_live::<ssx3_game_base::view_man::GameViewMan>(c, VIEW_TABLE);
+        }
     }
 
     /// `Rider_Place`. By seed: the heading with `x` zero (both signs, a denormal) and `y` zero,

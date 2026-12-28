@@ -8,6 +8,7 @@ use crate::call::{Flow, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::exec::Ctx;
+use ssx3_game_base::input::Input;
 
 /// `0x480000`: the string and constant pool the code addresses as `HI_DATA - off`.
 const HI_DATA: u32 = 0x0048_0000;
@@ -219,6 +220,9 @@ async fn boot_load(cx: &mut Ctx, app: u32, load_net: bool) -> Flow {
     // Two cInputs (setPad, setMap), one per pad.
     for j in 0..2u32 {
         let input = gcall(c, MEM_ALLOC, [8, HI_STR2.wrapping_add(0x29d0), 0, 0])?;
+        if input != 0 {
+            c.object::<Input>(input);
+        }
         let pad = c.lw(app + APP_PADS + 4 * j) as u32;
         let map = c.lw(app + APP_INPUT_MAPS) as u32;
         gcall(c, 0x0024_4400, [input, pad, 0, 0])?; // cInput_setPad

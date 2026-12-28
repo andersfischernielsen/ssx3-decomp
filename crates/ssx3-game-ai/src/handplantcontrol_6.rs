@@ -36,6 +36,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{read_ground_motion, with_ground_motion};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
 use ssx3_game_base::tick;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -96,7 +97,8 @@ const LIT_DRAG_CLIMB: u32 = 0x707c;
 const LIT_DRAG_STANCE: u32 = 0x7078;
 const LIT_DRAG_STEEP: u32 = 0x7074;
 
-/// The ground state's rider (`+0x18`, the virtual-base pointer: no named field).
+/// The ground state's `_vb$6cRider` word (`+0x18`, the virtual base `cRider`): read with
+/// `vbase` (a typed word once the handler adopts it).
 const GS_RIDER: u32 = 0x18;
 
 /// The control mode word (`+0x70`): the pointer is not shown to be a rider, so it stays raw.
@@ -159,7 +161,7 @@ pub fn rider_ground_state_exit(c: &mut Cpu, this: u32) -> R<()> {
     let a = lit(c, LIT_EXIT_A);
     let b = lit(c, LIT_EXIT_B);
     // Slewed channels 17, 2 and 18: the rate cache set, the target cleared.
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     with_rider(c, rider, |x| {
         for (i, rate) in [(17, a), (2, a), (18, b)] {
             x.slewed[i].rate = rate.to_f32();
@@ -265,7 +267,7 @@ pub fn flags64_test_second(c: &mut Cpu, f: u32, bit: u32) -> bool {
 pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) -> R<FpuF32> {
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
-    let mut rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     let material = read_rider(c, rider, |x| x.ground_material);
     let high = material >= 17;
     let f26 = if high {
@@ -312,7 +314,6 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
         } else {
             f12 = lit(c, LIT_BOOST_ANGLE_NEG_HALF);
         }
-        rider = rd32(c, this + GS_RIDER);
         let fall = rider_f(c, rider, |x| x.path_heading);
         let scale = lit(c, LIT_BOOST_TURN_SCALE);
         f12 = f12 - fall;
@@ -367,10 +368,8 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
     if zero.lt(f20) {
         let be = gcall(c, BE_INSTANCE, [this, p])?;
         let iface = gcall(c, BE_INTERFACE, [be, 3])?;
-        rider = rd32(c, this + GS_RIDER);
         let (id, slot) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
         gcall(c, ATTRIB1_FACTOR, [iface, id, slot])?;
-        rider = rd32(c, this + GS_RIDER);
         let anim = read_rider(c, rider, |x| x.rider_anim);
         // `a2` still holds the slot word; the answer is compared as a 64-bit value.
         c.g[A0][0] = sx(anim);
@@ -383,7 +382,6 @@ pub fn rider_ground_state_compute_boost_accel(c: &mut Cpu, this: u32, p: u32) ->
         } else {
             lit(c, LIT_BOOST_POSE)
         };
-        rider = rd32(c, this + GS_RIDER);
         let m = read_rider(c, rider, |x| x.ground_material) as u32;
         if m.wrapping_sub(0xb) < 3 {
             f20 = f20 * rider_f(c, rider, |x| x.ground_normal[2]).abs();
@@ -445,20 +443,18 @@ fn drag_curve(c: &mut Cpu, cfg: u32, x: FpuF32) -> FpuF32 {
 pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF32) -> R<FpuF32> {
     let zero = FpuF32::ZERO;
     let one = FpuF32::ONE;
-    let rider = rd32(c, this + GS_RIDER);
+    let rider = vbase(c, this + GS_RIDER);
     let spd = rider_f(c, rider, |x| x.slewed[3].cur).abs();
 
     // Attribute 0 (unused answer).
     let be = gcall(c, BE_INSTANCE, [this, cfg])?;
     let iface = gcall(c, BE_INTERFACE, [be, 3])?;
-    let rider = rd32(c, this + GS_RIDER);
     let (id, slot) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
     gcall(c, ATTRIB0_FACTOR, [iface, id, slot])?;
 
     // Attribute 1: k1.
     let be = gcall(c, BE_INSTANCE, [iface, id, slot])?;
     let iface2 = gcall(c, BE_INTERFACE, [be, 3, slot])?;
-    let rider = rd32(c, this + GS_RIDER);
     let (id2, slot2) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
     gcall(c, ATTRIB1_FACTOR, [iface2, id2, slot2])?;
     let f0 = FpuF32(c.f[0]);
@@ -467,7 +463,6 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
     // Attribute 3: k2.
     let be = gcall(c, BE_INSTANCE, [iface2, id2, slot2])?;
     let iface3 = gcall(c, BE_INTERFACE, [be, 3, slot2])?;
-    let rider = rd32(c, this + GS_RIDER);
     let (id3, slot3) = read_rider(c, rider, |x| (x.ai_index as u32, x.stats_index as u32));
     gcall(c, ATTRIB3_FACTOR, [iface3, id3, slot3])?;
     let f0 = FpuF32(c.f[0]);
@@ -481,7 +476,6 @@ pub fn rider_ground_state_compute_drag(c: &mut Cpu, this: u32, cfg: u32, a: FpuF
     // The blend towards k1.
     let q = a.abs().div(lit(c, LIT_DRAG_MAX));
     let t = if zero.le(q) { q.min(one) } else { zero };
-    let rider = rd32(c, this + GS_RIDER);
     let blend = one * (k1 * (one - t) + one * t);
     let curve = curve * blend;
 
@@ -657,7 +651,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, put_vec};
+    use ssx3_game_base::vbase::VbPtr;
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 
@@ -836,6 +831,14 @@ mod tests {
         put32(c, SCRIPT + kind * 0x40 + 4, v);
     }
 
+    /// Half the seeds: the ground state's `_vb$6cRider` word is a live typed word with wrong
+    /// bytes behind it (after every raw write), so a raw read of it fails the test.
+    fn stale_vbase(c: &mut Cpu, r: &mut Rng) {
+        if r.next_u32() % 2 == 1 {
+            adopt_stale::<VbPtr>(c, THIS + GS_RIDER);
+        }
+    }
+
     /// Whether the run uses every seed (the coverage checks need them).
     fn full_run() -> bool {
         matches!(
@@ -873,6 +876,7 @@ mod tests {
         put32(c, THIS + GS_BEFORE, stamp);
         let now = pick(&mut r, &[2000u32, 3, 600, 0x4000_0000]);
         put_script(c, K_FRAME, now);
+        stale_vbase(c, &mut r);
     }
 
     /// `Exit`: the first exit (stamp -1: `now - 500`, also when `now` is below 500) and later
@@ -1360,6 +1364,7 @@ mod tests {
         );
         put_script(c, K_LAYER, r.next_u32());
         put_script(c, K_A1, pick(&mut r, &[0.0f32, 1.0, 2.5]).to_bits());
+        stale_vbase(c, &mut r);
     }
 
     /// `ComputeBoostAccel`: the early returns (`+0x214` non-zero, `+0x470` not negative), the
@@ -1501,6 +1506,7 @@ mod tests {
         // `a` (the float argument, also the register the callees see in f12), `f13`.
         c.f[12] = a.to_bits();
         c.f[13] = pick(&mut r, &[0.0f32, 2.5]).to_bits();
+        stale_vbase(c, &mut r);
     }
 
     /// `ComputeDrag`: `a` of both signs and zero through every band of the curve (before p0, the

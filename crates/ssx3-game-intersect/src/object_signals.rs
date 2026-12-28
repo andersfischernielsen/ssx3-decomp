@@ -9,14 +9,16 @@
 //! level bodies read no other argument register (`a2`, `a3`, `t0`..`t3`, `f14`, `f15`), and
 //! the typed caller passes zeros there.
 //!
-//! The UV scroller is a typed object ([`UvScrollModifier`]); the other two keep their guest layout,
-//! through the named offsets below. Nothing of the old frames, saved registers, cycle charges or
+//! The UV scroller ([`UvScrollModifier`]) and the spline modifier
+//! (`transform_modifiers::SplineModifier`: `velocity`, `complete`, `start`) are typed objects;
+//! the texture flipper keeps its guest layout, through the named offsets below. The spline
+//! modifier's speed is set by a direct call of `SplineModifier_SetSpeed`'s typed body. Nothing of the old frames, saved registers, cycle charges or
 //! the FCC latch is kept: the bodies are typed functions over the guest words, and a callee that
 //! unwinds ends them.
 //!
 //! | what | address | does |
 //! |---|---|---|
-//! | spline modifier signal | 0x359eb8 | 400 sets the speed (`SplineModifier_SetSpeed`) and starts, 401 starts, 402 reverses and starts |
+//! | spline modifier signal | 0x359eb8 | 400 sets the speed (`SplineModifier_SetSpeed`, a direct call) and starts, 401 starts, 402 reverses and starts |
 //! | texture flipper signal | 0x35f598 | 300 sets the speed, 301 picks a texture (`TexFlipModifier_SetFrame`), 302 steps to the next one |
 //! | UV scroller signal | 0x35fb30 | 200..205 store a range-checked value in one of the six scroll words |
 //! | transform, physics and effect defaults | 0x360b48, 0x360c60, 0x360d10 | `jr ra` |
@@ -38,7 +40,9 @@
 
 use crate::abi::{arg64, farg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::object_actions::spline_modifier_set_speed;
 use crate::ps2f::FpuF32;
+use crate::transform_modifiers::{SplineModifier, with_spline_modifier};
 use crate::uv_scroll::UvScrollModifier;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -50,16 +54,11 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `SplineModifier_SetSpeed(this; f12 = speed)` and `TexFlipModifier_SetFrame(this, index)`.
-const SPLINE_SET_SPEED: u32 = 0x0035_9688;
+/// `TexFlipModifier_SetFrame(this, index)`.
 const TEX_FLIP_SET_FRAME: u32 = 0x0035_f378;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
-/// The spline modifier's velocity, its `Complete` flag and its `Start` flag (words).
-const SPLINE_VELOCITY: u32 = 0x48;
-const SPLINE_COMPLETE: u32 = 0x50;
-const SPLINE_START: u32 = 0x54;
 /// The spline modifier's signals.
 const SPLINE_SIGNAL_SET_SPEED: u64 = 400;
 const SPLINE_SIGNAL_START: u64 = 401;
@@ -132,11 +131,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// A float word (`lwc1`) and its store (`swc1`).
-fn rd_float(c: &mut Cpu, a: u32) -> FpuF32 {
-    FpuF32(c.bus.read32(a))
-}
-
+/// A float word's store (`swc1`).
 fn wr_float(c: &mut Cpu, a: u32, v: FpuF32) {
     c.bus.write32(a, v.0);
 }
@@ -152,33 +147,29 @@ fn call64(c: &mut Cpu, f: u32, args: [u64; 4]) -> R<()> {
 // --- The signals. ------------------------------------------------------------------------------
 
 /// The spline modifier is told to run: `Complete` clear, `Start` set.
-fn spline_start(c: &mut Cpu, this: u32) {
-    wr32(c, at(this, SPLINE_COMPLETE), 0);
-    wr32(c, at(this, SPLINE_START), 1);
+fn spline_start(m: &mut SplineModifier) {
+    m.complete = 0;
+    m.start = 1;
 }
 
 /// `SplineModifier_v05(this, id; f12 = value)`, the spline modifier's `signal`: 400 sets the
-/// speed (`SplineModifier_SetSpeed` with `this` whole and `f12 = value`) and then starts the
-/// modifier, 401 starts it, 402 negates the velocity (a sign flip of the word) and starts it;
-/// another id (whole 64-bit) does nothing. A `SetSpeed` that unwinds ends the signal before the
-/// start.
-pub fn spline_modifier_signal(c: &mut Cpu, this: u64, id: u64, value: FpuF32) -> R<()> {
-    let this32 = this as u32;
+/// speed (`SplineModifier_SetSpeed(this, value)`) and then starts the modifier, 401 starts it,
+/// 402 negates the velocity (a sign flip of the word) and starts it; another id (whole 64-bit)
+/// does nothing.
+pub fn spline_modifier_signal(c: &mut Cpu, this: u32, id: u64, value: FpuF32) {
     match id {
         SPLINE_SIGNAL_SET_SPEED => {
-            c.f[12] = value.0;
-            call64(c, SPLINE_SET_SPEED, [this, 0, 0, 0])?;
-            spline_start(c, this32);
+            spline_modifier_set_speed(c, this, value);
+            with_spline_modifier(c, this, spline_start);
         }
-        SPLINE_SIGNAL_START => spline_start(c, this32),
-        SPLINE_SIGNAL_REVERSE => {
-            let velocity = rd_float(c, at(this32, SPLINE_VELOCITY));
-            spline_start(c, this32);
-            wr_float(c, at(this32, SPLINE_VELOCITY), -velocity);
-        }
+        SPLINE_SIGNAL_START => with_spline_modifier(c, this, spline_start),
+        SPLINE_SIGNAL_REVERSE => with_spline_modifier(c, this, |m| {
+            let velocity = -FpuF32::from_f32(m.velocity);
+            spline_start(m);
+            m.velocity = velocity.to_f32();
+        }),
         _ => {}
     }
-    Ok(())
 }
 
 /// `TexFlipModifier_SetFrame(this, index)`; the index is passed sign-extended, as the register
@@ -270,9 +261,8 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_spline_signal(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = spline_modifier_signal(c, arg64(c, 0), arg64(c, 1), farg(c, 0));
-    done_void(c, ra, r);
+    spline_modifier_signal(c, arg64(c, 0) as u32, arg64(c, 1), farg(c, 0));
+    ret(c);
 }
 
 fn a_tex_flip_signal(c: &mut Cpu) {
@@ -325,8 +315,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image, fill};
+    use crate::difftest::fakes::{self, Map, MapFn, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng, elf_image, fill, maybe_stale};
 
     const SEEDS: u32 = 700;
     // The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -340,6 +330,10 @@ mod tests {
     const UNWIND_AT: u32 = DATA + 0x10004;
     const RESULT: u32 = DATA + 0x10100;
     const JOURNAL: u32 = DATA + 0x10400;
+    /// The spline modifier's `velocity`, and `SplineModifier_SetSpeed`, which the old body calls
+    /// by address (the typed body directly).
+    const SPLINE_VELOCITY: u32 = 0x48;
+    const SPLINE_SET_SPEED: u32 = 0x0035_9688;
 
     // The fixtures (all 16-aligned): the three modifiers, and what the real `SetFrame` and
     // `ApplyFrame` read: the instance (its v-table-like word at +0x94 is the material table),
@@ -566,14 +560,6 @@ mod tests {
         };
     }
 
-    // `SetSpeed` writes the speed word: a mark of the call and of `f12`, so that a store of the
-    // caller before the call would not survive and the call's own word shows.
-    fn effect_set_speed(c: &mut Cpu, n: u32) {
-        let this = c.g[A0][0] as u32;
-        let f12 = c.f[12];
-        put32(c, at(this, SPLINE_VELOCITY), f12 ^ 0x5a5a_0000 ^ n);
-    }
-
     // `SetFrame` overwrites the index word with a mark of its argument: the caller's own store
     // of the index must come before the call (it would overwrite the mark after it).
     fn effect_set_frame(c: &mut Cpu, _: u32) {
@@ -605,10 +591,9 @@ mod tests {
         };
     }
 
-    // What the callees read: `SetSpeed` `a0` and `f12`; `SetFrame` `a0` and `a1` (nothing of
-    // `a2`, `a3`, `t0`..`t3`, `f14` or `f15`, nor of `f12` in `SetFrame`).
+    // What the callee reads: `SetFrame` `a0` and `a1` (nothing of `a2`, `a3`, `t0`..`t3`, `f14`
+    // or `f15`, nor of `f12`).
     gated_fakes! {
-        fake_set_speed s11 OVERRIDE_00359688 f_00359688__generated 1 [A0] [12] effect_set_speed;
         fake_set_frame s12 OVERRIDE_0035F378 f_0035f378__generated 2 [A0, A1] [] effect_set_frame;
     }
 
@@ -662,6 +647,17 @@ mod tests {
         entry: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_real_mapped(old, typed, entry, fix, fakes::kernel_map);
+    }
+
+    // [`run_real`] with the calls mapped by `map`.
+    fn run_real_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+        map: MapFn,
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -673,7 +669,7 @@ mod tests {
                 world(c, seed, 0);
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -705,37 +701,42 @@ mod tests {
     wrapped!(typed_spline, a_spline_signal);
 
     // The modifier: random words, and a velocity that is an edge-case float half of the time
-    // (the reverse negates its bits), `Complete` and `Start` anything but their stores.
+    // (the reverse negates its bits), `Complete` and `Start` anything but their stores; a live
+    // spline modifier on half of the seeds (adopted after the raw writes).
     fn spline_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, ids: &[u64]) {
-        fill(c, r, SPLINE, 0x20);
+        fill(c, r, SPLINE, 0x40);
         let velocity = float_word(r);
         put32(c, SPLINE + SPLINE_VELOCITY, velocity);
         let (id, value) = case(seed, ids);
         args64(c, &[junk(r, SPLINE), id]);
         c.f[12] = value;
+        maybe_stale::<SplineModifier>(c, r, SPLINE);
     }
 
-    // Branches: 400 (the `SetSpeed` call: `this` whole with a random upper half, `a1` not read,
-    // `f12` the value; its store of the speed word, then `Complete` zero and `Start` one; one
-    // seed in seven unwinds in the call: neither flag is stored), 401 (the flags only), 402 (the
-    // velocity word negated, flags stored), 399 and 403 and zero (nothing), and the wide ids: a
-    // matching low word with the upper half set, a zero low word, all ones, none of which
-    // matches (the compare is on the whole register); every value of the list reaches `f12` and
-    // the negated word (denormals, zeros of both signs, exponent 255).
+    // The old body calls `SetSpeed` by address (dropped from its log: the real one runs), the
+    // typed body directly.
+    fn spline_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            SPLINE_SET_SPEED => Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    // Branches: 400 (the speed: `f12` times the game's scale, stored as the velocity, then
+    // `Complete` zero and `Start` one), 401 (the flags only), 402 (the velocity word negated,
+    // flags stored), 399 and 403 and zero (nothing), and the wide ids: a matching low word with
+    // the upper half set, a zero low word, all ones, none of which matches (the compare is on
+    // the whole register); every value of the list reaches `f12` and the negated word
+    // (denormals, zeros of both signs, exponent 255); `this` has a random upper half.
     #[test]
     fn spline_modifier_signal_boundary() {
-        run(old_spline, typed_spline, 0x0035_9eb8, 1, &|c, r, seed| {
-            spline_fixture(c, r, seed, &SPLINE_IDS);
-        });
-    }
-
-    // The same with the real `SetSpeed` (`f12 * scale` into the speed word): the typed side
-    // passes what the callee reads.
-    #[test]
-    fn spline_modifier_signal_real_set_speed_boundary() {
-        run_real(old_spline, typed_spline, 0x0035_9eb8, &|c, r, seed| {
-            spline_fixture(c, r, seed, &SPLINE_IDS);
-        });
+        run_real_mapped(
+            old_spline,
+            typed_spline,
+            0x0035_9eb8,
+            &|c, r, seed| spline_fixture(c, r, seed, &SPLINE_IDS),
+            spline_map,
+        );
     }
 
     // --- TexFlipModifier_HandleEvent. ------------------------------------------------------------

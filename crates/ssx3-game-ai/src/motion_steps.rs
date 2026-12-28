@@ -1,8 +1,9 @@
 //! Entering and leaving rider states: what each one resets in the rider's
 //! eased parameters, and the velocity that starts a handplant.
 //!
-//! The states read their rider pointer again before each group of stores,
-//! so a store that reaches the pointer redirects the groups after it.
+//! The states read their rider pointer (the part's `_vb$6cRider` word, through `vbase`:
+//! typed once the handler adopts it) again before each group of stores, as the old bodies
+//! did, so a store that reaches the pointer's guest word redirects the groups after it.
 
 use crate::abi::{arg, ret, set_fret, set_ret};
 use crate::guest::Addr;
@@ -18,6 +19,7 @@ use ssx3_ee_rt::{
 use ssx3_game_base::race::rider_handler::{read_handplant_motion, with_railslide_control};
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
+use ssx3_game_base::vbase::vbase;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_fe98, exit_board_press, "RiderBoardPressSub_Exit"),
@@ -62,14 +64,14 @@ fn board_press_exit(c: &mut Cpu, state: u32, gp: u32) -> u32 {
     const RIDER: u32 = 0x14;
     const PIVOT_STEP_GP: u32 = 0x76d4;
     const AMOUNT_STEP_GP: u32 = 0x76d0;
-    let rider_pointer = Addr(state.wrapping_add(RIDER));
-    let pressing = Addr(rider_pointer.read_u32(c));
+    let rider_pointer = state.wrapping_add(RIDER);
+    let pressing = Addr(vbase(c, rider_pointer));
     let pivot_step = Addr(gp.wrapping_sub(PIVOT_STEP_GP)).read_fpu(c);
     with_rider(c, pressing.0, |r| r.press_mode = 0);
     let amount_step = two_per_second(c, gp.wrapping_sub(AMOUNT_STEP_GP));
-    let pivoting = Addr(rider_pointer.read_u32(c));
+    let pivoting = Addr(vbase(c, rider_pointer));
     ease_to(c, pivoting, PRESS_PIVOT, pivot_step, FpuF32::ZERO);
-    let last = Addr(rider_pointer.read_u32(c));
+    let last = Addr(vbase(c, rider_pointer));
     ease_to(c, last, PRESS_AMOUNT, amount_step, FpuF32::ZERO);
     pivoting.0
 }
@@ -87,11 +89,11 @@ fn railslide_sub_enter(c: &mut Cpu, state: u32, gp: u32) -> u32 {
     const RIDER: u32 = 8;
     const LEAN_STEP_GP: u32 = 0x75ac;
     let state = Addr(state);
-    let sliding = Addr(state.off(RIDER).read_u32(c));
+    let sliding = Addr(vbase(c, state.off(RIDER).0));
     with_railslide_control(c, state.0, |s| s.r_spin_angle = 0.0);
     with_rider(c, sliding.0, |r| r.jump_held_sec = 0.0);
     let step = Addr(gp.wrapping_sub(LEAN_STEP_GP)).read_fpu(c);
-    let leaning = Addr(state.off(RIDER).read_u32(c));
+    let leaning = Addr(vbase(c, state.off(RIDER).0));
     with_railslide_control(c, state.0, |s| s.prev_grind_held = -1);
     ease_to(c, leaning, BODY_LEAN, step, FpuF32::ZERO);
     leaning.0
@@ -122,7 +124,7 @@ struct Glide {
 fn handplant_enter(c: &mut Cpu, state: u32) -> Glide {
     const RIDER: u32 = 0xa0;
     let state = Addr(state);
-    let rider = Addr(state.off(RIDER).read_u32(c));
+    let rider = Addr(vbase(c, state.off(RIDER).0));
     let spot = Vec4::from_f32s(read_handplant_motion(c, state.0, |s| s.spline_pos));
     let position = Vec4::from_f32s(read_rider(c, rider.0, |r| r.position));
     let duration = VuF32::from_f32(read_handplant_motion(c, state.0, |s| s.enter_sec));
@@ -168,16 +170,16 @@ fn railslide_exit(c: &mut Cpu, state: u32, gp: u32) -> u32 {
     const RIDER: u32 = 0x50;
     const POSE_STEP_GP: u32 = 0x70f8;
     const POSE_START: FpuF32 = FpuF32(0xbe80_0000);
-    let rider_pointer = Addr(state.wrapping_add(RIDER));
-    let holding = Addr(rider_pointer.read_u32(c));
+    let rider_pointer = state.wrapping_add(RIDER);
+    let holding = Addr(vbase(c, rider_pointer));
     ease_to(c, holding, RAIL_POSE, FpuF32::ZERO, POSE_START);
     with_rider(c, holding.0, |r| {
         r.slewed[RAIL_POSE].cur = POSE_START.to_f32()
     });
-    let easing = Addr(rider_pointer.read_u32(c));
+    let easing = Addr(vbase(c, rider_pointer));
     let step = two_per_second(c, gp.wrapping_sub(POSE_STEP_GP));
     ease_to(c, easing, RAIL_POSE, step, FpuF32::ONE);
-    let last = Addr(rider_pointer.read_u32(c));
+    let last = Addr(vbase(c, rider_pointer));
     with_rider(c, last.0, |r| r.riding_flex_rail = 0);
     last.0
 }
@@ -281,8 +283,9 @@ pub(crate) mod vu0_controls {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill, fresh, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fakes, fill, fresh, put_vec};
     use ssx3_ee_rt::cpu::reg::SP;
+    use ssx3_game_base::vbase::VbPtr;
 
     const STATE: u32 = DATA + 0x1_0000;
     const RIDER: u32 = DATA + 0x2_0000;
@@ -360,6 +363,20 @@ mod tests {
         tick::set_for_test(c, 60);
     }
 
+    /// The seeds of a case table: one per case, then the first two cases again (the rider apart
+    /// from the state, the constants plain and changed) with the pointer a live typed
+    /// `_vb$6cRider` word with wrong bytes behind it, so a raw read of it fails the test. (The
+    /// cases that put a rider's fields over the pointer's guest word stay views.)
+    fn place_cases(c: &mut Cpu, seed: u32, entry: u32, cases: &[Case], pointer: u32) {
+        let n = cases.len() as u32;
+        if seed < n {
+            return place(c, seed, entry, cases[seed as usize], pointer);
+        }
+        let case = cases[(seed - n) as usize];
+        place(c, seed, entry, case, pointer);
+        adopt_stale::<VbPtr>(c, case.state + pointer);
+    }
+
     #[test]
     fn board_press_exit_boundary() {
         const POINTER: u32 = 0x14;
@@ -400,13 +417,12 @@ mod tests {
             on_constant(0x76d0, 0x330),
             on_constant(0x76d0, 0x278),
         ];
-        let setup =
-            |c: &mut Cpu, seed: u32| place(c, seed, 0x12_fe98, cases[seed as usize], POINTER);
+        let setup = |c: &mut Cpu, seed: u32| place_cases(c, seed, 0x12_fe98, &cases, POINTER);
         boundary!(
             s00::f_0012fe98__generated,
             exit_board_press,
             journal,
-            cases.len() as u32,
+            cases.len() as u32 + 2,
             &setup
         );
         let after = |seed| after(ssx3_ee::s00::f_0012fe98__generated, &setup, seed);
@@ -458,13 +474,12 @@ mod tests {
             // The lean step on the pointer, after its last read.
             rider_at(STATE + POINTER - 0x200),
         ];
-        let setup =
-            |c: &mut Cpu, seed: u32| place(c, seed, 0x13_1d08, cases[seed as usize], POINTER);
+        let setup = |c: &mut Cpu, seed: u32| place_cases(c, seed, 0x13_1d08, &cases, POINTER);
         boundary!(
             s00::f_00131d08__generated,
             enter_railslide_sub,
             journal,
-            cases.len() as u32,
+            cases.len() as u32 + 2,
             &setup
         );
         let after = |seed| after(ssx3_ee::s00::f_00131d08__generated, &setup, seed);
@@ -562,6 +577,11 @@ mod tests {
             c.bus.write32(state + 0xa0, rider);
             c.g[A0][0] = (c.g[A0][0] & !0xffff_ffff) | state as u64;
             vu0_controls::seed(c, &mut r);
+            // Shape 5 (the rider apart): the pointer is a live typed `_vb$6cRider` word with
+            // wrong bytes behind it, so a raw read of it fails the test.
+            if shape == 5 {
+                adopt_stale::<VbPtr>(c, state + 0xa0);
+            }
         };
         fn enter_without_flags(c: &mut Cpu) {
             let flags = vu0_controls::flags(c);
@@ -619,13 +639,12 @@ mod tests {
             on_constant(0x264),
             on_constant(0x25c),
         ];
-        let setup =
-            |c: &mut Cpu, seed: u32| place(c, seed, 0x13_c5a0, cases[seed as usize], POINTER);
+        let setup = |c: &mut Cpu, seed: u32| place_cases(c, seed, 0x13_c5a0, &cases, POINTER);
         boundary!(
             s01::f_0013c5a0__generated,
             exit_railslide,
             journal,
-            cases.len() as u32,
+            cases.len() as u32 + 2,
             &setup
         );
         let after = |seed| after(ssx3_ee::s01::f_0013c5a0__generated, &setup, seed);

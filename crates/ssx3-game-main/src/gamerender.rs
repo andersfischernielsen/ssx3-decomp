@@ -3,11 +3,12 @@
 //! stream-focus loops, the split-screen layout update, its constructor, and the game module
 //! constructor.
 //!
-//! The view manager and the game module stay in guest RAM at their original layouts because
-//! other areas are still register-level; fields are accessed through the named offsets below.
-//! Calls into code that is still register-level go through `call_full` by address with whole
-//! 64-bit argument lanes (same-unit calls included, so the call logs match the generated
-//! bodies').
+//! The view manager is the typed [`GameViewMan`] (`ssx3_game_base::view_man`): the constructor
+//! adopts it before its first store, every other method reads and writes it through the
+//! address-keyed helpers. The game module and the cameras are typed race objects; their vtable
+//! words stay guest words. Calls into code that is still register-level go through `call_full`
+//! by address with whole 64-bit argument lanes (same-unit calls included, so the call logs match
+//! the generated bodies').
 //!
 //! Floats: the display-size conversions and the half-width multiply follow the generated
 //! unsigned-to-float sequence (`(x >> 1) | (x & 1)`, `cvt.s.w`, double it when the low test is
@@ -18,13 +19,11 @@
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the old
 //! FPU/VU scratch leftovers, the stale argument registers left for callees that ignore them,
-//! and event delivery at the old loop back edges (the 60 Hz boundary fixtures never make an
-//! event due; the native loops keep the checks at the generated head addresses). Kernel
+//! and event delivery at the old loop back edges (the loops are plain Rust loops). Kernel
 //! services: none. No function is held out of `TYPED`.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -32,6 +31,9 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::set_view_in_use;
+use ssx3_game_base::view_man::{
+    adopt_view_man, read_view_man, view_camera, view_count, with_view_man,
+};
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -82,19 +84,6 @@ const APP_GAME: u32 = 0x84;
 const DISPLAY_VT: u32 = 0x10d8;
 const DISPLAY_WIDTH_SLOT: u32 = 0x50;
 const DISPLAY_HEIGHT_SLOT: u32 = 0x58;
-
-/// `cGameViewMan` fields.
-const GVM_COUNT: u32 = 0x00;
-const GVM_CAMS: u32 = 0x04;
-const GVM_MODE: u32 = 0x0c;
-const GVM_VIEWS: u32 = 0x10;
-const GVM_CURRENT_VIEW: u32 = 0x14;
-const GVM_RECT_0: u32 = 0x18;
-const GVM_RECT_1: u32 = 0x28;
-const RECT_X: u32 = 0x00;
-const RECT_Y: u32 = 0x04;
-const RECT_W: u32 = 0x08;
-const RECT_H: u32 = 0x0c;
 
 /// `GameCamera` fields.
 const CAM_VTABLE: u32 = 0x90;
@@ -202,17 +191,17 @@ fn screen_to_float(v0: u64) -> FpuF32 {
 
 // --- GameViewMan_dtor (0x0022e730). ------------------------------------------------------------
 
-/// `void GameViewMan_dtor(self, flags)` (0x22e730): destroy each non-null entry of the
-/// manager's list through its vtable slot `+8` with flags 3, clear `self+0x10`, and delete
-/// `self` when bit 0 of `flags` is set.
+/// `void GameViewMan_dtor(self, flags)` (0x22e730): destroy each non-null player camera
+/// (`PlayerCamera[i]` for `i < m_uiNumPlayers`, the count read again after each destructor)
+/// through its vtable slot `+8` with flags 3, clear `m_uiNumView`, and delete `self` when bit 0
+/// of `flags` is set. A count past the two cameras reads the neighbouring words, as the old body.
 pub fn game_view_man_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
     let this = this_full as u32;
-    let count = c.lw(this);
+    let count = read_view_man(c, this, |v| v.num_players);
     if count != 0 {
-        let mut slot = this.wrapping_add(4);
         let mut i: u32 = 0;
         loop {
-            let entry = c.lw(slot) as u32;
+            let entry = view_camera(c, this, i);
             if entry != 0 {
                 let vt = c.lw(entry.wrapping_add(CAM_VTABLE)) as u32;
                 let delta = c.lh(vt.wrapping_add(0x08)) as u32;
@@ -224,18 +213,13 @@ pub fn game_view_man_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
                 )?;
             }
             i = i.wrapping_add(1);
-            let count_now = c.lw(this);
-            let more = sx(i) < count_now;
-            slot = slot.wrapping_add(4);
-            if !more {
+            let count_now = read_view_man(c, this, |v| v.num_players);
+            if !(sx(i) < sx(count_now)) {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0022_e760);
             }
         }
     }
-    c.sw(this.wrapping_add(0x10), 0);
+    with_view_man(c, this, |v| v.num_view = 0);
     if flags & 1 != 0 {
         call_full(c, DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     }
@@ -247,28 +231,22 @@ pub fn game_view_man_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
 /// `void GameViewMan_ResetCameras(self)` (0x22e7c8): ask each active view camera's controller
 /// to snap (`controller->vt[4](controller + delta)`).
 pub fn game_view_man_reset_cameras(c: &mut Cpu, this: u32) -> R<()> {
-    let count = c.lw(this.wrapping_add(GVM_VIEWS));
-    if count != 0 {
-        let mut slot = this.wrapping_add(GVM_CAMS);
-        let mut cam = c.lw(slot) as u32;
-        let mut i: u32 = 0;
-        loop {
-            i = i.wrapping_add(1);
-            slot = slot.wrapping_add(4);
-            let controller = c.read_object::<GameCamera, _>(cam, |g| g.controller);
-            let vt = c.lw(controller.wrapping_add(CONTROLLER_VTABLE)) as u32;
-            call_virtual(c, vt, CONTROLLER_SNAP_SLOT, controller, &[])?;
-            let count_now = c.lw(this.wrapping_add(GVM_VIEWS));
-            if !(sx(i) < count_now) {
-                break;
-            }
-            cam = c.lw(slot) as u32;
-            if event_due(c) {
-                deliver_event_here(c, 0x0022_e7f8);
-            }
-        }
+    if view_count(c, this) == 0 {
+        return Ok(());
     }
-    Ok(())
+    let mut cam = view_camera(c, this, 0);
+    let mut i: u32 = 0;
+    loop {
+        i = i.wrapping_add(1);
+        let controller = c.read_object::<GameCamera, _>(cam, |g| g.controller);
+        let vt = c.lw(controller.wrapping_add(CONTROLLER_VTABLE)) as u32;
+        call_virtual(c, vt, CONTROLLER_SNAP_SLOT, controller, &[])?;
+        // The count is read again after each snap; the next camera after the test.
+        if !(sx(i) < sx(view_count(c, this))) {
+            return Ok(());
+        }
+        cam = view_camera(c, this, i);
+    }
 }
 
 // --- GameViewMan_PrefetchViews (0x0022e8b8). ---------------------------------------------------
@@ -276,26 +254,20 @@ pub fn game_view_man_reset_cameras(c: &mut Cpu, this: u32) -> R<()> {
 /// `void GameViewMan_PrefetchViews(self)` (0x22e8b8): tell the streamer where every active view
 /// camera looks (`GameCamera_UpdateStreamView` for views `0..count`).
 pub fn game_view_man_prefetch_views(c: &mut Cpu, this: u32) -> R<()> {
-    let count = c.lw(this.wrapping_add(GVM_VIEWS));
-    if count != 0 {
-        let mut slot = this.wrapping_add(GVM_CAMS);
-        let mut cam = c.lw(slot) as u32;
-        let mut i: u32 = 0;
-        loop {
-            i = i.wrapping_add(1);
-            slot = slot.wrapping_add(4);
-            call_full(c, UPDATE_STREAM_VIEW, [sx(cam), 0, 0, 0, 0, 0, 0, 0])?;
-            let count_now = c.lw(this.wrapping_add(GVM_VIEWS));
-            if !(sx(i) < count_now) {
-                break;
-            }
-            cam = c.lw(slot) as u32;
-            if event_due(c) {
-                deliver_event_here(c, 0x0022_e8e8);
-            }
-        }
+    if view_count(c, this) == 0 {
+        return Ok(());
     }
-    Ok(())
+    let mut cam = view_camera(c, this, 0);
+    let mut i: u32 = 0;
+    loop {
+        i = i.wrapping_add(1);
+        call_full(c, UPDATE_STREAM_VIEW, [sx(cam), 0, 0, 0, 0, 0, 0, 0])?;
+        // The count is read again after each call; the next camera after the test.
+        if !(sx(i) < sx(view_count(c, this))) {
+            return Ok(());
+        }
+        cam = view_camera(c, this, i);
+    }
 }
 
 // --- GameViewMan_UpdateSplitScreen (0x0022e550). ----------------------------------------------
@@ -307,8 +279,8 @@ pub fn game_view_man_prefetch_views(c: &mut Cpu, this: u32) -> R<()> {
 pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
     let app = read_gp32(c, GP_APP);
     let game = c.lw(app.wrapping_add(APP_GAME)) as u32;
-    let stored = c.lw(this.wrapping_add(GVM_MODE));
-    let mode = sx(c.read_object::<GameModule, _>(game, |g| g.current_state_id) as u32);
+    let stored = read_view_man(c, this, |v| v.gf_state);
+    let mode = c.read_object::<GameModule, _>(game, |g| g.current_state_id);
     if stored == mode {
         return Ok(());
     }
@@ -318,8 +290,11 @@ pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
     if busy {
         return Ok(());
     }
-    c.sw(this.wrapping_add(GVM_MODE), mode);
-    if c.lw(this.wrapping_add(GVM_COUNT)) == 1 {
+    let players = with_view_man(c, this, |v| {
+        v.gf_state = mode;
+        v.num_players
+    });
+    if players == 1 {
         return Ok(());
     }
 
@@ -332,39 +307,35 @@ pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
     let height_v0 = call_virtual(c, vt2, DISPLAY_HEIGHT_SLOT, display2, &[])?;
     let height = screen_to_float(height_v0);
 
-    let m = c.lw(this.wrapping_add(GVM_MODE)) as i64;
+    let m = i64::from(read_view_man(c, this, |v| v.gf_state));
     let below_six = m < 6;
     let below_three = m < 3;
+    let bits = f32::from_bits;
     if below_six && !below_three {
-        let cam0 = c.lw(this.wrapping_add(GVM_CAMS)) as u32;
+        let cam0 = view_camera(c, this, 0);
         let half = width * FpuF32(0x3f00_0000);
         let far = FpuF32(read_gp_bits(c, GP_FAR_TWO_VIEWS));
-        c.sw(this.wrapping_add(GVM_VIEWS), 2);
-        c.sw(this.wrapping_add(GVM_RECT_1 + RECT_H), height.0 as u64);
-        c.sw(this.wrapping_add(GVM_RECT_1 + RECT_W), half.0 as u64);
-        c.sw(this.wrapping_add(GVM_CURRENT_VIEW), 0);
-        c.sw(this.wrapping_add(GVM_RECT_0 + RECT_X), 0);
-        c.sw(this.wrapping_add(GVM_RECT_0 + RECT_Y), 0);
-        c.sw(this.wrapping_add(GVM_RECT_0 + RECT_W), half.0 as u64);
-        c.sw(this.wrapping_add(GVM_RECT_0 + RECT_H), height.0 as u64);
-        c.sw(this.wrapping_add(GVM_RECT_1 + RECT_X), half.0 as u64);
-        c.sw(this.wrapping_add(GVM_RECT_1 + RECT_Y), 0);
+        with_view_man(c, this, |v| {
+            v.num_view = 2;
+            v.current_view = 0;
+            v.view_rect[0] = [0.0, 0.0, bits(half.0), bits(height.0)];
+            v.view_rect[1] = [bits(half.0), 0.0, bits(half.0), bits(height.0)];
+        });
         c.object::<GameCamera>(cam0).max_far = far.0;
-        let cam1 = c.lw(this.wrapping_add(GVM_CAMS + 4)) as u32;
+        let cam1 = view_camera(c, this, 1);
         c.object::<GameCamera>(cam1).max_far = far.0;
     } else {
-        let cam0 = c.lw(this.wrapping_add(GVM_CAMS)) as u32;
+        let cam0 = view_camera(c, this, 0);
         let far = FpuF32(read_gp_bits(c, GP_FAR_ONE_VIEW));
-        c.sw(this.wrapping_add(GVM_VIEWS), 1);
-        c.sw(this.wrapping_add(GVM_RECT_0 + RECT_W), width.0 as u64);
-        c.sw(this.wrapping_add(GVM_RECT_0 + RECT_H), height.0 as u64);
-        c.sw(this.wrapping_add(GVM_CURRENT_VIEW), 0);
-        c.sw(this.wrapping_add(GVM_RECT_0 + RECT_X), 0);
-        c.sw(this.wrapping_add(GVM_RECT_0 + RECT_Y), 0);
+        with_view_man(c, this, |v| {
+            v.num_view = 1;
+            v.current_view = 0;
+            v.view_rect[0] = [0.0, 0.0, bits(width.0), bits(height.0)];
+        });
         c.object::<GameCamera>(cam0).max_far = far.0;
     }
 
-    let views = c.lw(this.wrapping_add(GVM_VIEWS));
+    let views = view_count(c, this);
     let app2 = read_gp32(c, GP_APP);
     if views != 1 {
         let game = c.lw(app2.wrapping_add(APP_GAME)) as u32;
@@ -373,7 +344,7 @@ pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
         set_view_in_use(c, cache, 0, false);
         set_view_in_use(c, cache, 1, false);
     } else {
-        let cam1 = c.lw(this.wrapping_add(GVM_CAMS + 4)) as u32;
+        let cam1 = view_camera(c, this, 1);
         let app3 = read_gp32(c, GP_APP);
         let index = c.read_object::<GameCamera, _>(cam1, |g| g.stream_focus_id) as u32;
         let game = c.lw(app3.wrapping_add(APP_GAME)) as u32;
@@ -391,28 +362,25 @@ pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
 /// store the screen width/height in the first view rectangle. Returns `self` whole 64-bit.
 pub fn game_view_man_ctor(c: &mut Cpu, this_full: u64, count: u64) -> R<u64> {
     let this = this_full as u32;
+    adopt_view_man(c, this);
     let far = if count < 2 {
-        let far = FpuF32(read_gp_bits(c, GP_FAR_DEFAULT));
-        c.sw(this.wrapping_add(GVM_COUNT), count);
-        far
+        FpuF32(read_gp_bits(c, GP_FAR_DEFAULT))
     } else {
-        c.sw(this.wrapping_add(GVM_COUNT), count);
         FpuF32(read_gp_bits(c, GP_FAR_TWO_PLAYERS))
     };
+    with_view_man(c, this, |v| v.num_players = count as u32);
 
-    let mut slot = this.wrapping_add(GVM_CAMS);
-    let mut i: u32 = 0;
-    loop {
-        let stored = c.lw(this.wrapping_add(GVM_COUNT));
+    for i in 0..2u32 {
+        let stored = read_view_man(c, this, |v| v.num_players);
         let index = sx(i);
-        if index < stored {
+        if index < sx(stored) {
             let alloc = call_full(
                 c,
                 OPERATOR_NEW,
                 [CAMERA_SIZE, CAMERA_NAME, CAMERA_FLAGS, 0, 0, 0, 0, 0],
             )?;
             let camera_full = call_full(c, CAMERA_CTOR, [alloc, index, 0, 0, 0, 0, 0, 0])?;
-            c.sw(slot, camera_full);
+            with_view_man(c, this, |v| v.cameras[i as usize] = camera_full as u32);
             let camera = camera_full as u32;
             let vt = c.lw(camera.wrapping_add(CAM_VTABLE)) as u32;
             let fov = read_gp_bits(c, GP_CAMERA_FOV);
@@ -420,28 +388,23 @@ pub fn game_view_man_ctor(c: &mut Cpu, this_full: u64, count: u64) -> R<u64> {
             c.f[13] = 0x41f0_0000;
             c.f[14] = far.0;
             call_virtual(c, vt, CAM_VSLOT_INIT, camera, &[index])?;
-            let camera_now = c.lw(slot) as u32;
+            // Read again after the init, as the old body did.
+            let camera_now = view_camera(c, this, i);
             call_full(
                 c,
                 CAMERA_SET_CONTROLLER,
                 [sx(camera_now), 2, 0, 0, 0, 0, 0, 0],
             )?;
         } else {
-            c.sw(slot, 0);
-        }
-        i = i.wrapping_add(1);
-        slot = slot.wrapping_add(4);
-        if !(sx(i) < 2) {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0022_e400);
+            with_view_man(c, this, |v| v.cameras[i as usize] = 0);
         }
     }
 
-    c.sw(this.wrapping_add(GVM_MODE), 0);
-    c.sw(this.wrapping_add(GVM_VIEWS), 1);
-    c.sw(this.wrapping_add(GVM_CURRENT_VIEW), 0);
+    with_view_man(c, this, |v| {
+        v.gf_state = 0;
+        v.num_view = 1;
+        v.current_view = 0;
+    });
 
     let display = read_gp32(c, GP_DISPLAY);
     let vt = c.lw(display.wrapping_add(DISPLAY_VT)) as u32;
@@ -452,10 +415,9 @@ pub fn game_view_man_ctor(c: &mut Cpu, this_full: u64, count: u64) -> R<u64> {
     let height_v0 = call_virtual(c, vt2, DISPLAY_HEIGHT_SLOT, display2, &[])?;
     let height = screen_to_float(height_v0);
 
-    c.sw(this.wrapping_add(GVM_RECT_0 + RECT_W), width.0 as u64);
-    c.sw(this.wrapping_add(GVM_RECT_0 + RECT_H), height.0 as u64);
-    c.sw(this.wrapping_add(GVM_RECT_0 + RECT_X), 0);
-    c.sw(this.wrapping_add(GVM_RECT_0 + RECT_Y), 0);
+    with_view_man(c, this, |v| {
+        v.view_rect[0] = [0.0, 0.0, f32::from_bits(width.0), f32::from_bits(height.0)];
+    });
     Ok(this_full)
 }
 
@@ -592,21 +554,10 @@ pub fn game_module_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
         m.pause_owner = -1;
         m.controller_unplugged = 0;
     }
-    let mut a1: u32 = 1;
-    let mut i: usize = 0;
-    loop {
-        c.object::<GameModule>(this).transition_man[i] = 0;
-        a1 = a1.wrapping_sub(1);
-        c.object::<GameModule>(this).splash_manager[i] = 0;
-        let more = (sx(a1) as i64) >= 0;
-        i += 1;
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, 0x0022_eb88);
-            }
-        } else {
-            break;
-        }
+    {
+        let m = c.object::<GameModule>(this);
+        m.transition_man = [0; 2];
+        m.splash_manager = [0; 2];
     }
     Ok(this_full)
 }
@@ -693,11 +644,16 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::view_man::{CAMERAS, GameViewMan, NUM_VIEW};
     use ssx3_game_base::world::World;
+
+    /// `cGameViewMan`'s `m_uiNumPlayers` and `m_GFState` (the fixtures write the raw words).
+    const NUM_PLAYERS: u32 = 0x00;
+    const GF_STATE: u32 = 0x0c;
 
     /// Guest offsets the fixtures write (the code reads them through the typed structs).
     const CAM_CONTROLLER: u32 = 0xa0;
@@ -1008,14 +964,14 @@ mod tests {
             let this_low = SELF;
             let this = ptr_hi(this_low, high_bits(&mut r, seed));
             let count = seed % 3;
-            put32(c, this_low + GVM_COUNT, count);
+            put32(c, this_low + NUM_PLAYERS, count);
             for i in 0..3u32 {
                 let entry = if (seed >> (i + 1)) & 1 == 0 {
                     0
                 } else {
                     F + 0x2000 + 0x100 * i
                 };
-                put32(c, this_low + GVM_CAMS + 4 * i, entry);
+                put32(c, this_low + CAMERAS + 4 * i, entry);
                 if entry != 0 {
                     let vt = F + 0x3000 + 0x40 * i;
                     let delta = (r.next_u32() % 0x40) as i16 - 0x20;
@@ -1028,6 +984,10 @@ mod tests {
             c.g[A0][0] = this;
             let flags = (high_bits(&mut r, seed ^ 1) & !1u64) | (seed % 2) as u64;
             c.g[A1][0] = flags;
+            // Half of the seeds run over a live typed manager (stale guest bytes).
+            if (seed / 6) % 2 == 1 {
+                adopt_stale::<GameViewMan>(c, this_low);
+            }
         });
     }
 
@@ -1050,19 +1010,22 @@ mod tests {
             let this_low = SELF;
             let this = ptr_hi(this_low, high_bits(&mut r, seed));
             let count = seed % 3;
-            put32(c, this_low + GVM_VIEWS, count);
+            put32(c, this_low + NUM_VIEW, count);
             for i in 0..3u32 {
                 let cam = F + 0x2000 + 0x100 * i;
                 let controller = F + 0x3000 + 0x100 * i;
                 let vt = F + 0x4000 + 0x40 * i;
                 let delta = (r.next_u32() % 0x40) as i16 - 0x20;
-                put32(c, this_low + GVM_CAMS + 4 * i, cam);
+                put32(c, this_low + CAMERAS + 4 * i, cam);
                 put32(c, cam + CAM_CONTROLLER, controller);
                 put32(c, controller + CONTROLLER_VTABLE, vt);
                 put16(c, vt + CONTROLLER_SNAP_SLOT, delta as u16);
                 put32(c, vt + CONTROLLER_SNAP_SLOT + 4, fakes::FAKE + 0x10 * i);
             }
             c.g[A0][0] = this;
+            if (seed / 6) % 2 == 1 {
+                adopt_stale::<GameViewMan>(c, this_low);
+            }
         });
     }
 
@@ -1085,13 +1048,16 @@ mod tests {
             let this_low = SELF;
             let this = ptr_hi(this_low, high_bits(&mut r, seed));
             let count = seed % 4;
-            put32(c, this_low + GVM_VIEWS, count);
+            put32(c, this_low + NUM_VIEW, count);
             for i in 0..3u32 {
                 let cam = F + 0x2000 + 0x100 * i;
-                put32(c, this_low + GVM_CAMS + 4 * i, cam);
+                put32(c, this_low + CAMERAS + 4 * i, cam);
                 put32(c, cam + 0x04, r.next_u32());
             }
             c.g[A0][0] = this;
+            if (seed / 8) % 2 == 1 {
+                adopt_stale::<GameViewMan>(c, this_low);
+            }
         });
     }
 
@@ -1143,7 +1109,7 @@ mod tests {
                 put32(c, GAME + GAME_STATE, mode);
                 put32(
                     c,
-                    SELF + GVM_MODE,
+                    SELF + GF_STATE,
                     if seed % 9 == 0 {
                         mode
                     } else {
@@ -1163,11 +1129,11 @@ mod tests {
                 let counts = [0u32, 2, 1];
                 put32(
                     c,
-                    SELF + GVM_COUNT,
+                    SELF + NUM_PLAYERS,
                     counts[(seed / 5) as usize % counts.len()],
                 );
-                put32(c, SELF + GVM_CAMS, CAM_BASE);
-                put32(c, SELF + GVM_CAMS + 4, CAM_BASE + 0x100);
+                put32(c, SELF + CAMERAS, CAM_BASE);
+                put32(c, SELF + CAMERAS + 4, CAM_BASE + 0x100);
                 let width_words = [0x500u32, 0xffff_ffff, 0x8000_0001, 0x280, 0x8000_0000, 0];
                 let height_words = [0x2d0u32, 0xffff_ffff, 0x8000_0001, 1, 0x7fff_ffff];
                 put32(
@@ -1215,6 +1181,9 @@ mod tests {
                 hold_live::<World>(c, SLOTS);
                 fill(c, &mut r, TABLE + 0x200, 0x80);
                 c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+                if (seed / 17) % 2 == 1 {
+                    adopt_stale::<GameViewMan>(c, SELF);
+                }
             },
         );
     }

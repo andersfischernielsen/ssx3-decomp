@@ -17,20 +17,23 @@
 //! (0x002e6008) computes the current rider's movement in VU0, pushes and patches the renderer
 //! state, copies the view matrix returned by the renderer's `+0x118` slot and replaces its
 //! translation row from `0x004ff130`, computes the rider-colour tint on [`FpuF32`], then wraps
-//! and renders every box owned by the current rider. Guest objects, globals, tables and
+//! and renders every box owned by the current rider.
+//!
+//! Typed state: the lens manager's view count, busy word and vtable word (`+0x6490..+0x64a0`)
+//! through `ssx3_game_base::lens` (`read_lens_views`, `lens_vptr`); the view manager's
+//! `m_uiNumView`, `m_uiCurrentView` and `PlayerCamera[]` through `ssx3_game_base::view_man`
+//! (`view_count`, `current_view`, `view_camera`). Other guest objects, globals, tables and
 //! renderer state stay in RAM at their real addresses and layouts through the named offsets
 //! below; calls into code that is still register-level (including the now-typed
 //! `SnowBox_WrapOffset`/`SnowBox_Render` and weather getters, reached through their override
 //! slots) go by address with whole 64-bit argument lanes so the call logs match the generated
-//! bodies'. Not reproduced on purpose: cycle charges, guest stack frames and saved registers,
-//! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary
-//! fixtures never make an event due), stale argument lanes for callees that ignore them, and
-//! the incidental `v0` of `SnowFall_Update` (the old body's last callee/loaded word).
-//! Kernel services: none.
+//! bodies'. The loops have no event back-edges (native code charges no cycles). Not reproduced
+//! on purpose: cycle charges, guest stack frames and saved registers, stale argument lanes for
+//! callees that ignore them, and the incidental `v0` of `SnowFall_Update` (the old body's last
+//! callee/loaded word). Kernel services: none.
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::lensfx_state::{FlareElement, FlareSet, LensFx, element_addr, list_count, set_addr};
 use crate::ps2f::{FpuF32, VuF32};
 use crate::snowstate::{SnowBox, SnowFall};
@@ -38,8 +41,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
-use ssx3_game_base::lens::read_lens_views;
+use ssx3_game_base::lens::{lens_vptr, read_lens_views};
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::view_man::{current_view, view_camera, view_count};
 
 type R<T> = Result<T, Unwound>;
 
@@ -91,9 +95,6 @@ const OVERRIDE_C1: u32 = 0x0050_59c8;
 const SNOW_FALL_FRAME: u32 = 0x120;
 const REC_SIZE: u32 = 0x40;
 
-const VIEW_LOOP_HEAD: u32 = 0x002e_5e08;
-const BOX_LOOP_HEAD: u32 = 0x002e_5fb0;
-
 /// `SnowFall_Render` globals and renderer/snow-box layout.
 const GP_RENDER_DISABLE: u32 = 0x1434;
 const GP_FOG_FLAG: u32 = 0x1670;
@@ -109,7 +110,6 @@ const VIEW_ORIGIN: u32 = 0x004f_f130;
 #[cfg(test)]
 const RIDER_COLOUR: u32 = 0x80;
 const SNOW_RENDER_FRAME: u32 = 0xf0;
-const BOX_LOOP_HEAD_RENDER: u32 = 0x002e_6248;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -395,6 +395,7 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
 const LENS_BUSY: u32 = 0x6494;
 #[cfg(test)]
 const LENS_SOURCE_COUNT: u32 = 0x6490;
+#[cfg(test)]
 const LENS_OCCLUSION: u32 = 0x649c;
 /// What a missed query stores, from the record it asked about: for a set the word there, for an
 /// element a word at the pointer there (the source of the element two lists on). The game's
@@ -403,15 +404,13 @@ const SET_FALLBACK: u32 = 0x624;
 const ELEMENT_FALLBACK: u32 = LensFx::LISTS * LensFx::LIST_SIZE + 0x20;
 /// `gp + 0xa28`: occlusion queries enabled.
 const GP_OCCLUSION_ON: u32 = 0xa28;
-const SOURCE_LOOP_HEAD: u32 = 0x002e_3190;
-const LIST_LOOP_HEAD: u32 = 0x002e_3228;
-const ELEMENT_LOOP_HEAD: u32 = 0x002e_3280;
 
-/// `occlusion->Query(lens, at, &out)` (the slot at `+0x20` of the vtable at `lens+0x649c`): the
-/// lent 4-byte `out` is zeroed first and read back by the caller. Returns the whole `v0`.
+/// `occlusion->Query(lens, at, &out)` (the slot at `+0x20` of the vtable at `lens+0x649c`, the
+/// typed `LensViews::vptr`): the lent 4-byte `out` is zeroed first and read back by the caller.
+/// Returns the whole `v0`.
 fn occlusion_query(c: &mut Cpu, lens: u32, at: u32, out: u32) -> R<u64> {
     wr32(c, out, 0);
-    let vt = c.lw(lens.wrapping_add(LENS_OCCLUSION)) as u32;
+    let vt = lens_vptr(c, lens);
     let (delta, func) = read_slot(c, vt, 0x20);
     // The query (`LensFX_v04`, or the native renderer's hook) reads the record through
     // `lens_query_record`: the typed element or set when one is live.
@@ -466,9 +465,6 @@ pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
                 if !more {
                     break;
                 }
-                if event_due(c) {
-                    deliver_event_here(c, SOURCE_LOOP_HEAD);
-                }
             }
             v0 = 0;
         }
@@ -502,9 +498,6 @@ pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
                         if k as i32 >= list_count(c, this, list) {
                             break;
                         }
-                        if event_due(c) {
-                            deliver_event_here(c, ELEMENT_LOOP_HEAD);
-                        }
                     }
                 }
                 let next = list.wrapping_add(1);
@@ -513,9 +506,6 @@ pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
                 list = next;
                 if !((sx(next) as i64) < (lists as i64)) {
                     break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, LIST_LOOP_HEAD);
                 }
             }
         }
@@ -535,8 +525,9 @@ pub fn snowfall_update(c: &mut Cpu, this: u32) -> R<()> {
         let gp = c.g[GP][0] as u32;
         let app = c.lw(gp.wrapping_sub(GP_APP)) as u32;
         let game = c.lw(app.wrapping_add(0x84)) as u32;
-        let weather = c.read_object::<GameModule, _>(game, |g| g.view_man);
-        let views = c.lw(weather.wrapping_add(0x10));
+        let view_man = c.read_object::<GameModule, _>(game, |g| g.view_man);
+        // `m_uiNumView`, sign-extended as the old `lw`.
+        let views = sx(view_count(c, view_man));
         let mut view: u32 = 0;
         let mut rec_ptr = base;
         if views != 0 {
@@ -584,15 +575,12 @@ pub fn snowfall_update(c: &mut Cpu, this: u32) -> R<()> {
                 let gp_now = c.g[GP][0] as u32;
                 let app_now = c.lw(gp_now.wrapping_sub(GP_APP)) as u32;
                 let game_now = c.lw(app_now.wrapping_add(0x84)) as u32;
-                let weather_now = c.read_object::<GameModule, _>(game_now, |g| g.view_man);
-                let count = c.lw(weather_now.wrapping_add(0x10));
+                let view_man_now = c.read_object::<GameModule, _>(game_now, |g| g.view_man);
+                let count = sx(view_count(c, view_man_now));
                 let override_next = c.lw(gp_now.wrapping_add(GP_WEATHER_OVERRIDE));
                 let more = (sx(view) as u64) < count;
                 if !more {
                     break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, VIEW_LOOP_HEAD);
                 }
                 override_flag = override_next;
             }
@@ -609,9 +597,6 @@ pub fn snowfall_update(c: &mut Cpu, this: u32) -> R<()> {
             }
             if i + 1 == boxes.len() {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, BOX_LOOP_HEAD);
             }
         }
         Ok(())
@@ -637,10 +622,10 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
         let world = c.lw(gp.wrapping_sub(GP_WORLD_APP)) as u32;
         let game = c.lw(world.wrapping_add(0x84)) as u32;
         let manager = c.read_object::<GameModule, _>(game, |g| g.view_man);
-        let k_full = c.lw(manager.wrapping_add(0x14));
+        // `m_uiCurrentView` (sign-extended as the old `lw`) and `PlayerCamera[k]`.
+        let k_full = sx(current_view(c, manager));
         let k = k_full as u32;
-        let rider_list = sx(manager.wrapping_add(k.wrapping_shl(2))) as u32;
-        let rider = c.lw(rider_list.wrapping_add(4)) as u32;
+        let rider = view_camera(c, manager, k);
         let t0 = base;
         let t10 = base.wrapping_add(0x10);
         let t20 = base.wrapping_add(0x20);
@@ -717,9 +702,8 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
         let world2 = c.lw(gp_now.wrapping_sub(GP_WORLD_APP)) as u32;
         let game2 = c.lw(world2.wrapping_add(0x84)) as u32;
         let manager2 = c.read_object::<GameModule, _>(game2, |g| g.view_man);
-        let k2 = c.lw(manager2.wrapping_add(0x14)) as u32;
-        let rider2_ptr = manager2.wrapping_add(k2.wrapping_shl(2));
-        let rider2 = c.lw(rider2_ptr.wrapping_add(4)) as u32;
+        let k2 = current_view(c, manager2);
+        let rider2 = view_camera(c, manager2, k2);
         // The view camera's direction (`GameCamera.direction`).
         let colour = c.read_object::<GameCamera, _>(rider2, |g| g.direction);
         let scale = FpuF32(c.lw(gp_now.wrapping_sub(GP_TINT_SCALE)) as u32);
@@ -762,9 +746,6 @@ pub fn snow_fall_render(c: &mut Cpu, this: u32) -> R<u64> {
             }
             if i + 1 == boxes.len() {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, BOX_LOOP_HEAD_RENDER);
             }
         }
 
@@ -843,6 +824,8 @@ mod tests {
     use crate::lensfx_state::{halt_message, live_lens};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
+    use ssx3_game_base::lens::LensViews;
+    use ssx3_game_base::view_man::GameViewMan;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
@@ -1277,6 +1260,11 @@ mod tests {
                 }
             }
             adopt_stale::<SnowFall>(c, SELF);
+            // Half the seeds adopt the view manager (0x38 bytes at WEATHER), after the last raw
+            // write.
+            if (seed / 6) % 2 == 1 {
+                adopt_stale::<GameViewMan>(c, WEATHER);
+            }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = 0;
             c.g[A2][0] = full64(&mut r);
@@ -1380,6 +1368,11 @@ mod tests {
             fill(c, &mut r, VIEW_ORIGIN, 4);
             let view_ptr = DATA + (fakes::mix(FAKE as u64) as u32 & 0x3fff0);
             fill(c, &mut r, view_ptr, 16);
+            // Half the seeds adopt the view manager (0x38 bytes at RENDER_MANAGER), after the
+            // last raw write.
+            if (seed / 32) % 2 == 1 {
+                adopt_stale::<GameViewMan>(c, RENDER_MANAGER);
+            }
             c.g[A0][0] = high_bits(&mut r, seed) | RENDER_SELF as u64;
             c.g[A1][0] = 0;
             c.g[A2][0] = full64(&mut r);
@@ -1620,6 +1613,12 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
+            // Half the seeds adopt the manager's `LensViews` (count, busy and the typed vtable
+            // word), after the last raw write; not with a third flare set, which lies over them
+            // (the game has at most two views).
+            if (seed / 4) % 2 == 1 && count < 3 {
+                adopt_stale::<LensViews>(c, LensViews::at(this));
+            }
         });
     }
 }

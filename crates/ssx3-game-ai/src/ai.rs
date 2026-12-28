@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_database, with_database};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_metrix, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -133,8 +134,10 @@ const AI_FOCUS_MAN: u32 = 0xa4;
 #[cfg(test)]
 const AI_DANGER_MAN: u32 = 0xa8;
 
-/// A rider controller record (`AIController`): its rider (`+0x18`). The roster (`+0x28`) holds
-/// riders directly; every other list (`+0x40`, `+0x48`, `+0x5c`, `+0x70`) holds controllers.
+/// A rider object (`cPlayer`/`cComputer`/`MissionRider`, the rider handler): its ground motion's
+/// `_vb$6cRider` (`+0x18`), the virtual base `cRider`, read with `vbase` (typed once the handler
+/// adopts its 31 words). The roster (`+0x28`) holds riders directly; every other list (`+0x40`,
+/// `+0x48`, `+0x5c`, `+0x70`) holds rider objects.
 const CTRL_RIDER: u32 = 0x18;
 
 /// A rider: the sub-object whose vtable pointer is at `+0x6c0` (destroy: slot 1, `{ delta; fn }`
@@ -432,7 +435,7 @@ pub fn ai_reset_riders(c: &mut Cpu, ai: u32, clear: u32) -> R<()> {
         let mut i = 0u32;
         loop {
             let controller = list_get(c, ai, RiderList::Missions, i);
-            let rider = rd32(c, controller + CTRL_RIDER);
+            let rider = vbase(c, controller + CTRL_RIDER);
             gcall(c, RIDER_RESET, [rider])?;
             i += 1;
             if (i as i32) >= list_count(c, ai, RiderList::Missions) {
@@ -503,7 +506,7 @@ fn reset_render_slots(c: &mut Cpu, ai: u32, list: RiderList) -> R<()> {
         let mut i = 0u32;
         loop {
             let controller = list_get(c, ai, list, i);
-            let rider = rd32(c, controller + CTRL_RIDER);
+            let rider = vbase(c, controller + CTRL_RIDER);
             if read_rider(c, rider, |r| r.render_flag) != 0 {
                 with_rider(c, rider, |r| {
                     r.safe_render_tick = -1;
@@ -512,7 +515,7 @@ fn reset_render_slots(c: &mut Cpu, ai: u32, list: RiderList) -> R<()> {
                 let manager = gp_word(c, G_GFX_MANAGER);
                 let controller = list_get(c, ai, list, i);
                 let id = gvcall(c, manager, GFX_SLOT_VTABLE, GFX_SLOT_FREE, &[manager])?;
-                let rider = rd32(c, controller + CTRL_RIDER);
+                let rider = vbase(c, controller + CTRL_RIDER);
                 with_rider(c, rider, |r| r.safe_render_tick = id.wrapping_add(4) as i32);
             }
             i += 1;
@@ -542,7 +545,7 @@ fn riders_have_render_slots(c: &mut Cpu, ai: u32, list: RiderList) -> R<u32> {
         let mut i = 0u32;
         loop {
             let controller = list_get(c, ai, list, i);
-            let rider = rd32(c, controller + CTRL_RIDER);
+            let rider = vbase(c, controller + CTRL_RIDER);
             if gcall(c, RIDER_HAS_RENDER_SLOT, [rider])? == 0 {
                 all = 0;
             }
@@ -569,7 +572,7 @@ pub fn ai_actor_riders_have_render_slots(c: &mut Cpu, ai: u32) -> R<u32> {
 
 /// Call the destroy method (vtable slot 1, flags 3) of the rider sub-object of a controller.
 fn destroy_rider_of(c: &mut Cpu, controller: u32) -> R<()> {
-    let rider = rd32(c, controller + CTRL_RIDER);
+    let rider = vbase(c, controller + CTRL_RIDER);
     gvcall(c, rider + RIDER_SUB, 0, SUB_SLOT_DESTROY, &[3])?;
     Ok(())
 }
@@ -907,8 +910,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     const SEEDS: u32 = 150;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -1141,6 +1145,13 @@ mod tests {
         put32(c, RECORD + 0x78, DATA + 0x27000);
         let flag = pick(r, &[0, 1, 0x80]);
         c.bus.write8(COMPUTER_PLAYERS_FLAG, flag as u8);
+        // Half the seeds: the rider objects' `_vb$6cRider` words are live typed words with wrong
+        // bytes behind them (after every raw write of the world), so a raw read of one fails.
+        if r.next_u32() % 2 == 1 {
+            for k in 0..6 {
+                adopt_stale::<VbPtr>(c, ctrl(k) + CTRL_RIDER);
+            }
+        }
     }
 
     macro_rules! wrapped_v0 {

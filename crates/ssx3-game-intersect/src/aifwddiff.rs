@@ -4,23 +4,26 @@
 //! (the keys of boxes and the update of an object's place in the hash).
 //!
 //! The cache and its entries are typed (`ssx3_game_base::race::FwdDiffCache`, `FwdDiff`); the rest
-//! stays in guest RAM where the register-level code still reads it, through named
-//! offsets: a cache `+4` the list head, a list node `+4` next and `+8` previous (circular, the
-//! head's previous is the tail); a hash `+8` the bucket array and `+0xc` the bucket count, a
-//! hash entry `+0` the key and `+0xc` the next entry of the bucket (ascending keys); a spatial key
-//! is four words `{level, x, y, z}`; a box is two quadwords, the minimum at `+0` and the maximum
-//! at `+0x10`. The spatial hash and its cells are typed (`ssx3_game_base::nash`: `NashHash`, eight
-//! roots by the sign octant of a key, each a key and the root cell; `NashCell`): the roots and the
-//! cells are read and written through `read_hash`/`with_hash` and `read_cell`. A root's key handed
-//! by address to a callee that reads it through the pointer (`SpatialHash_Remove`'s and
-//! `SpatialHash_Move`'s key of the node) is peeked for the call, and `SpatialKey_ClassifyAABB`
-//! reads its key (a root of the hash for most callers) through a peek.
+//! stays in guest RAM where the register-level code still reads it, through named offsets: a cache
+//! `+4` the list head, a list node `+4` next and `+8` previous (circular, the head's previous is
+//! the tail); a hash `+8` the bucket array and `+0xc` the bucket count, a hash entry `+0` the key
+//! and `+0xc` the next entry of the bucket (ascending keys); a spatial key is four words `{level,
+//! x, y, z}`; a box is a `tBoundBox` (two quadwords, the minimum at `+0` and the maximum at
+//! `+0x10`) keyed at its address and read with `read_box` (typed when one lives there, else the
+//! guest bytes: stack and instance boxes). The spatial hash and its cells are typed
+//! (`ssx3_game_base::nash`: `NashHash`, eight roots by the sign octant of a key, each a key and the
+//! root cell; `NashCell`): the roots and the cells are read and written through
+//! `read_hash`/`with_hash` and `read_cell`. A root's key handed by address to a callee that reads
+//! it through the pointer (`SpatialHash_Remove`'s key of the node: its port is in
+//! `ssx3-game-object`, which this crate cannot call) is peeked for the call, and
+//! `SpatialKey_ClassifyAABB` (the register entry) reads its key through a peek. `Update` calls
+//! `SpatialHash_Move`'s value entry (`spatial_hash_move_key`) directly, with the root's key as a
+//! value.
 //!
 //! Calls the old bodies make through the call table stay calls by address (`gcall`, or the whole
 //! registers with `gcall_wide`): `SphereTree_GetRadius`, `SphereTree_CollideTriangle`,
 //! `SpatialKey_FromAABB` (from `Update`, twice, the old key then the new one), `SpatialHash_Remove`,
-//! `SpatialHash_Move`, `SpatialHash_Insert`, `__builtin_delete`; the arguments past a3 are put in
-//! t0..t2 first. The buffers the old bodies built in their frames (the negated direction, the
+//! `SpatialHash_Insert`, `__builtin_delete`; the arguments past a3 are put in t0..t2 first. The buffers the old bodies built in their frames (the negated direction, the
 //! two keys of `Update`) are a scratch frame of the old size below `sp`, as the callees get
 //! pointers into it.
 //!
@@ -57,14 +60,17 @@
 //! lowest one.
 
 use crate::abi::{arg, ret, set_ret};
+use crate::aifwddiff_2::spatial_hash_move_key;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
+use crate::worldsphtree::box_corners;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::{NashCell, NashHash, NashRoot, read_cell, read_hash, with_hash};
+use ssx3_game_base::obj_node::read_box;
 use ssx3_game_base::race::{
     read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
 };
@@ -82,7 +88,8 @@ const SPHERE_TREE_COLLIDE_TRIANGLE: u32 = 0x0032_ca78;
 const SPATIAL_KEY_FROM_AABB: u32 = 0x0032_8f28;
 /// `SpatialHash_Remove(table, type, node, key, root)`.
 const SPATIAL_HASH_REMOVE: u32 = 0x0032_84b8;
-/// `SpatialHash_Move(table, type, node, old key, new key, root)`.
+/// `SpatialHash_Move(table, type, node, old key, new key, root key)`: called as a Rust function.
+#[cfg(test)]
 const SPATIAL_HASH_MOVE: u32 = 0x0032_8808;
 /// `SpatialHash_Insert(root, type, node, key)`.
 pub(crate) const SPATIAL_HASH_INSERT: u32 = 0x0032_8c20;
@@ -113,14 +120,17 @@ const TREE_CENTRE: u32 = 0x80;
 /// The size of the scratch frame of `SphereTree_CollideTriangle2Sided` and `SpatialHash_Update`.
 const FRAME_SIZE: u32 = 0xb0;
 
-/// A cell key `{level, x, y, z}` (`KEY_BYTES` bytes), and a box: the minimum and the maximum
-/// quadwords.
+/// A cell key `{level, x, y, z}` (`KEY_BYTES` bytes), and a box in the tests' fixtures: the
+/// minimum and the maximum quadwords (the game's boxes are `tBoundBox`es, read with `read_box`).
 const KEY_BYTES: u32 = 0x10;
 const KEY_X: u32 = 0x4;
 const KEY_Y: u32 = 0x8;
 const KEY_Z: u32 = 0xc;
+#[cfg(test)]
 const BOX_MAX: u32 = 0x10;
+#[cfg(test)]
 const BOX_MAX_Y: u32 = 0x14;
+#[cfg(test)]
 const BOX_MAX_Z: u32 = 0x18;
 
 /// Test fixtures: a root's table of objects (its cell, `+0x10`), 11 words that are all zero when
@@ -129,6 +139,9 @@ const BOX_MAX_Z: u32 = 0x18;
 const ROOT_TABLE: u32 = 0x10;
 #[cfg(test)]
 const TABLE_WORDS: u32 = 11;
+/// Test fixtures: the first eight of them are the child slots.
+#[cfg(test)]
+const TABLE_CHILDREN: u32 = 8;
 
 /// Floats at negative offsets from `gp`: the margin of the classification, the size factor of
 /// a key and its margin.
@@ -458,6 +471,32 @@ impl Key {
     pub fn octant(self) -> u32 {
         octant(self.signs())
     }
+
+    /// The key of a root of the typed hash.
+    pub fn of_root(root: &NashRoot) -> Self {
+        let [x, y, z] = root.xyz;
+        Self {
+            level: root.level,
+            x,
+            y,
+            z,
+        }
+    }
+
+    /// The key's four words `[level, x, y, z]`, as guest memory holds them.
+    pub fn words(self) -> [u32; 4] {
+        [self.level, self.x, self.y, self.z].map(|v| v as u32)
+    }
+
+    /// The key of the four words `[level, x, y, z]`.
+    pub fn from_words(w: [u32; 4]) -> Self {
+        Self {
+            level: w[0] as i32,
+            x: w[1] as i32,
+            y: w[2] as i32,
+            z: w[3] as i32,
+        }
+    }
 }
 
 /// The sign octant of sign bits `[x, y, z]`: `4 * x + 2 * y + z`.
@@ -477,18 +516,10 @@ pub(crate) fn cell_size(level: i32) -> FpuF32 {
     FpuF32((level.wrapping_add(0x7f) as u32) << 23)
 }
 
-/// `SpatialKey_ClassifyAABB(cell, box)`.
+/// `SpatialKey_ClassifyAABB(cell, box)`. The box is a `tBoundBox` keyed at its address
+/// ([`box_corners`]: typed when one lives there).
 fn spatial_key_classify_aabb(c: &mut Cpu, cell: u32, aabb: u32) -> u32 {
-    let min = [
-        rdf(c, aabb),
-        rdf(c, aabb.wrapping_add(4)),
-        rdf(c, aabb.wrapping_add(8)),
-    ];
-    let max = [
-        rdf(c, aabb.wrapping_add(BOX_MAX)),
-        rdf(c, aabb.wrapping_add(BOX_MAX_Y)),
-        rdf(c, aabb.wrapping_add(BOX_MAX_Z)),
-    ];
+    let (min, max) = box_corners(c, aabb);
     classify_box(c, cell, min, max)
 }
 
@@ -539,13 +570,15 @@ pub(crate) fn get_key(c: &mut Cpu, at: u32) -> Key {
 /// the size factor, at least `KEY_MIN_LEVEL`), the cell of its centre, grown one level at a time
 /// (the cell halved) until the cell grown by the margin holds the box.
 ///
-/// The memory is touched as the old body does: the box is read whole first, then the key words
-/// are stored one by one (level, x, y, z) and the box words are read again from memory for every
-/// test, so a key that overlaps its box sees its own stores in the box. A key that never holds
-/// (the old body then loops for ever, e.g. a margin of 0 around the origin) stops the machine.
+/// The box is a `tBoundBox` keyed at its address (`read_box`: typed when one lives there, else
+/// the guest bytes). It is read as the old body does: whole first (two `lqc2`, so at the address
+/// rounded down to 16 bytes), then the key words are stored one by one (level, x, y, z) and the
+/// box is read again for every test, so a key that overlaps a box in guest memory sees its own
+/// stores in the box. A key that never holds (the old body then loops for ever, e.g. a margin of
+/// 0 around the origin) stops the machine.
 fn spatial_key_from_aabb(c: &mut Cpu, key: u32, aabb: u32) -> R<()> {
-    let min = rdq(c, aabb);
-    let max = rdq(c, aabb.wrapping_add(BOX_MAX));
+    let quad = |v: &[f32; 4]| v.map(|x| VuF32(x.to_bits()));
+    let (min, max) = read_box(c, aabb & !0xf, |b| (quad(&b.min), quad(&b.max)));
     let ext = vsub(max, min);
     let centre = vadd(min, vscale(ext, HALF));
     let (ex, ey, ez) = (FpuF32(ext[0].0), FpuF32(ext[1].0), FpuF32(ext[2].0));
@@ -580,16 +613,7 @@ fn spatial_key_from_aabb(c: &mut Cpu, key: u32, aabb: u32) -> R<()> {
     let mut k = Key { level, x, y, z };
     let mut grown = 0;
     loop {
-        let lo = [
-            rdf(c, aabb),
-            rdf(c, aabb.wrapping_add(4)),
-            rdf(c, aabb.wrapping_add(8)),
-        ];
-        let hi = [
-            rdf(c, aabb.wrapping_add(BOX_MAX)),
-            rdf(c, aabb.wrapping_add(BOX_MAX_Y)),
-            rdf(c, aabb.wrapping_add(BOX_MAX_Z)),
-        ];
+        let (lo, hi) = box_corners(c, aabb);
         if key_holds(k, margin, lo, hi) {
             return Ok(());
         }
@@ -756,13 +780,17 @@ fn spatial_hash_update(
         }
         let root = read_hash(c, this, |h| h.roots[new_octant as usize]);
         if root_holds(&root, new) {
-            c.g[T0][0] = sx(new_at);
-            c.g[T1][0] = sx(new_root);
-            // `SpatialHash_Move` reads the root's key (`t1`, the key of its node) through the
-            // pointer.
-            c.peek_span(new_root, KEY_BYTES, |c| {
-                gcall_wide(c, SPATIAL_HASH_MOVE, [sx(root.cell), ty, node, sx(old_at)])
-            })?;
+            // `SpatialHash_Move` (typed, this crate) with the root's key by value; it uses the
+            // low words of the type and the node.
+            spatial_hash_move_key(
+                c,
+                root.cell,
+                ty as u32,
+                node as u32,
+                old_at,
+                new_at,
+                Key::of_root(&root),
+            )?;
         } else {
             remove_from_root(c, this, new_octant, ty, node, old_at)?;
             gcall_wide(c, SPATIAL_HASH_INSERT, [sx(new_root), ty, node, sx(new_at)])?;
@@ -863,7 +891,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, fill, fresh, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, fill, fresh, hold_live, put_vec};
+    use ssx3_game_base::obj_node::BoundBox;
     use std::collections::HashMap;
 
     const SEEDS: u32 = 300;
@@ -873,6 +902,10 @@ mod tests {
     const MAGIC: u32 = 0x5e0a_0001;
     const RES: u32 = DATA + 0x8018;
     const LOG: u32 = DATA + 0x3_0000;
+    /// The node pool the allocator fake hands out (0x40-byte blocks) and its cursor.
+    const POOL: u32 = DATA + 0x4_0000;
+    const POOL_NEXT: u32 = DATA + 0x8028;
+    const POOL_BLOCK: u32 = 0x40;
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
 
@@ -952,7 +985,8 @@ mod tests {
         answer64(c, v);
     }
 
-    /// `SpatialHash_Remove`: records the whole arguments and the key; the table stays as it is.
+    /// `SpatialHash_Remove`: records the whole arguments and both keys (the start key `t0` by
+    /// content too: `SpatialHash_Move` hands a copy in its frame); the table stays as it is.
     fn fake_remove(c: &mut Cpu) {
         if !gated(c) {
             return fall_back(
@@ -962,13 +996,15 @@ mod tests {
             );
         }
         let key = quad(c, A3);
+        let at = quad(c, T0);
         let mut rec = vec![0x3284b8];
         for r in [A0, A1, A2] {
             rec.extend(words(c, r));
         }
         rec.extend(stack_words(c, A3));
-        rec.extend(words(c, T0));
+        rec.extend(stack_words(c, T0));
         rec.extend(key);
+        rec.extend(at);
         log(c, &rec);
         answer(c, 0);
     }
@@ -993,24 +1029,22 @@ mod tests {
         answer(c, 0);
     }
 
-    /// `SpatialHash_Move`: records the whole arguments and both keys.
-    fn fake_move(c: &mut Cpu) {
+    /// `EA_MemAllocNamed` (the new nodes of `SpatialHash_Move`'s inserts): the next block of
+    /// the pool, zeroed.
+    fn fake_alloc(c: &mut Cpu) {
         if !gated(c) {
-            return fall_back(c, prev_cell(fake_move), ssx3_ee::s10::f_00328808__generated);
+            return fall_back(
+                c,
+                prev_cell(fake_alloc),
+                ssx3_ee::s10::f_00317d70__generated,
+            );
         }
-        let old_key = quad(c, A3);
-        let new_key = quad(c, T0);
-        let mut rec = vec![0x328808];
-        for r in [A0, A1, A2] {
-            rec.extend(words(c, r));
+        let p = c.bus.read32(POOL_NEXT);
+        c.bus.write32(POOL_NEXT, p + POOL_BLOCK);
+        for i in 0..POOL_BLOCK / 4 {
+            c.bus.write32(p + 4 * i, 0);
         }
-        rec.extend(stack_words(c, A3));
-        rec.extend(stack_words(c, T0));
-        rec.extend(words(c, T1));
-        rec.extend(old_key);
-        rec.extend(new_key);
-        log(c, &rec);
-        answer(c, 0);
+        answer(c, p);
     }
 
     /// `__builtin_delete`: records the pointer.
@@ -1044,9 +1078,9 @@ mod tests {
             prev_cell(fake_insert),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328808),
-            fake_move,
-            prev_cell(fake_move),
+            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317D70),
+            fake_alloc,
+            prev_cell(fake_alloc),
         );
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00317E50),
@@ -1449,6 +1483,10 @@ mod tests {
                 c.bus.write32(aabb + 0x1c, r.next_u32());
                 c.g[A0][0] = sx(cell);
                 c.g[A1][0] = sx(aabb);
+                // Half the seeds: the box is typed (`tBoundBox`).
+                if (seed / 6) % 2 == 1 {
+                    hold_live::<BoundBox>(c, aabb);
+                }
             },
         );
     }
@@ -1493,6 +1531,10 @@ mod tests {
                 if seed % 6 == 1 {
                     c.g[A0][0] = wide(key, r);
                     c.g[A1][0] = wide(aabb, r);
+                }
+                // Half the seeds: the box is typed (`tBoundBox`; the key is elsewhere).
+                if r.next_u32() % 2 == 0 {
+                    hold_live::<BoundBox>(c, aabb);
                 }
             },
         );
@@ -1555,6 +1597,7 @@ mod tests {
     /// for every test, so its own stores show in the box. The boxes are in the non-negative
     /// octant under a margin above 0, so the key still ends up holding the overwritten box (the
     /// words the key covers read as tiny floats, the cells shrink to 0 and the level grows).
+    /// The box stays in guest memory here: a typed box is never overlapped by a key.
     #[test]
     fn spatial_key_from_aabb_alias_boundary() {
         run(
@@ -1629,13 +1672,25 @@ mod tests {
         })
     }
 
+    /// The old body's call of `SpatialHash_Move` (the typed side calls it as a Rust function):
+    /// not compared.
+    fn update_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == SPATIAL_HASH_MOVE {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
+    }
+
     /// Modes (by seed): equal keys (nothing happens), keys in different roots (every mix of sign
     /// bits), and keys in the same root with the root's cell at a finer level (not held), at the
     /// same level or at coarser ones, matching on every axis (the object moves) or off by one on
     /// one axis (removed and inserted again). The tables of the roots are empty (freed) or not,
-    /// with the nonzero word anywhere in the 11. The real `SpatialKey_FromAABB` runs on both
-    /// sides (through the call table, its calls compared); the type, node and box registers get
-    /// stray upper halves on some seeds.
+    /// with the nonzero word anywhere in the 11 (a child slot holds an empty node, a list head an
+    /// unlinked item). The real `SpatialKey_FromAABB` and `SpatialHash_Move` run on both sides
+    /// (the old body reaches the move through the call table, the typed one calls it as a Rust
+    /// function: that call is not compared, the calls the move makes are; allocation, removal
+    /// and delete are the fakes); the type, node and box registers get stray upper halves on
+    /// some seeds (the move uses their low words).
     #[test]
     fn spatial_hash_update_boundary() {
         run(
@@ -1643,12 +1698,19 @@ mod tests {
             a_spatial_hash_update,
             0x0032_91e0,
             400,
-            fakes::kernel_map,
+            update_map,
             &|c, r, seed| {
                 let this = DATA + 0x1_0000;
                 let old_box = DATA + 0x1_0200;
                 let new_box = DATA + 0x1_0240;
                 let tables = DATA + 0x1_0400;
+                // What a nonzero table word points at: an empty node (a child slot) or an
+                // unlinked item (a list head).
+                let (empty_node, lone_item) = (DATA + 0x1_0c00, DATA + 0x1_0c40);
+                for i in 0..(POOL_BLOCK + 0x10) / 4 {
+                    c.bus.write32(empty_node + 4 * i, 0);
+                }
+                c.bus.write32(POOL_NEXT, POOL);
                 c.bus.write32(GAME_GP - GP_KEY_SCALE, 0x3f36_db6e);
                 c.bus.write32(GAME_GP - GP_KEY_MARGIN, 0x3e4c_cccd);
                 fill(c, r, this, 0x28);
@@ -1677,13 +1739,18 @@ mod tests {
                 for s in 0..8u32 {
                     let root = root_address(this, [s >> 2, (s >> 1) & 1, s & 1]);
                     let table = tables + 0x80 * s;
-                    fill(c, r, table, 0x20);
-                    for i in 0..TABLE_WORDS {
+                    // The words past the 11 too: the move's lists 3..7 are read there.
+                    for i in 0..0x20 {
                         c.bus.write32(table + 4 * i, 0);
                     }
                     if (seed / 16 + s) % 3 == 0 {
                         let word = (seed / 16 + s * 5) % TABLE_WORDS;
-                        c.bus.write32(table + 4 * word, r.next_u32() | 1);
+                        let v = if word < TABLE_CHILDREN {
+                            empty_node
+                        } else {
+                            lone_item
+                        };
+                        c.bus.write32(table + 4 * word, v);
                     }
                     c.bus.write32(root, r.next_u32() % 20);
                     c.bus.write32(root + KEY_X, r.next_u32() % 5);
@@ -1735,6 +1802,12 @@ mod tests {
                 }
                 if seed % 7 == 1 {
                     c.g[T0][0] = wide(old_box, r);
+                }
+                // Half the seeds: both boxes are typed (`tBoundBox`, as the modifiers'
+                // constructors adopt them).
+                if r.next_u32() % 2 == 0 {
+                    hold_live::<BoundBox>(c, old_box);
+                    hold_live::<BoundBox>(c, new_box);
                 }
             },
         );

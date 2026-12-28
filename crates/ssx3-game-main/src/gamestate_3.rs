@@ -32,6 +32,7 @@ use ssx3_game_base::audio::with_audio;
 use ssx3_game_base::input::Input;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::section_cache::{VIEW_SIZE, set_view_in_use};
+use ssx3_game_base::view_man::read_view_man;
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -110,7 +111,11 @@ const RIDER_VTABLE: u32 = 0x6c0;
 const RIDER_SLOT7_DELTA: u32 = 0x38;
 const RIDER_SLOT7_FN: u32 = 0x3c;
 const SECTION_EVENT_INDEX: u32 = 0x1bc;
+/// `GameViewMan::PlayerCamera[0]` and `m_uiNumView` (the code reads them through
+/// `read_view_man`).
+#[cfg(test)]
 const VIEWS_CAMERA0: u32 = 0x04;
+#[cfg(test)]
 const VIEWS_FIELD_10: u32 = 0x10;
 
 /// `GameStateReset` state-object fields written by the overlay entry and exit.
@@ -341,10 +346,10 @@ pub fn game_state_reset_overlay_enter(c: &mut Cpu, this: u64) -> R<u64> {
 /// global script manager (`f308f38`/`f308c60` on `gp+0xce8`), opens BE interface 0, resets the
 /// replay, clears `self+0x14`, and when the network byte is 0 opens BE interface 1, reads the
 /// track-info word and resets the player interface. Modes 5 and 6 run
-/// `GameModeMan_HandlerV06(app->modeMan, 0, 0)`. Finally, when the view manager's word `+0x10` is
-/// exactly 1, it clears cache slot `otherSide(cam0+0xb0)` (`0x50` stride, `+0x250` field) in the
-/// world cache table; `v0` is the word at `views+0x10` unless that is 1, then the selected slot
-/// offset (`0` or `0x50`).
+/// `GameModeMan_HandlerV06(app->modeMan, 0, 0)`. Finally, when the view manager's `m_uiNumView`
+/// is exactly 1, it clears cache slot `otherSide(PlayerCamera[0]+0xb0)` (`0x50` stride, `+0x250`
+/// field) in the world cache table; `v0` is the sign-extended `m_uiNumView` unless that is 1,
+/// then the selected slot offset (`0` or `0x50`).
 pub fn game_state_reset_exit(c: &mut Cpu, this: u64) -> R<u64> {
     let base = this as u32;
     let ctrl = lw32(c, gp_plus(c, GP_SCRIPT_MANAGER));
@@ -382,11 +387,11 @@ pub fn game_state_reset_exit(c: &mut Cpu, this: u64) -> R<u64> {
     let app = lw32(c, gp_minus(c, GP_APP));
     let game = lw32(c, app.wrapping_add(APP_GAME));
     let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
-    let loaded = c.lw(views.wrapping_add(VIEWS_FIELD_10));
+    let (num_view, camera) = read_view_man(c, views, |v| (v.num_view, v.cameras[0]));
+    let loaded = sx(num_view);
     if loaded != 1 {
         return Ok(loaded);
     }
-    let camera = lw32(c, views.wrapping_add(VIEWS_CAMERA0));
     let world = c.read_object::<GameModule, _>(game, |g| g.world);
     let player_index = sx(c.read_object::<GameCamera, _>(camera, |g| g.stream_focus_id) as u32);
     let cache = world_cache(c, world);
@@ -737,6 +742,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
 
     const WORLD_CACHE: u32 = 0x00;
@@ -1442,6 +1448,10 @@ mod tests {
                     u32::MAX
                 },
             );
+            // Half the seeds: the view manager is typed (its block stale).
+            if (seed / 36) % 2 == 1 {
+                hold_live::<GameViewMan>(c, VIEWS);
+            }
             c.g[A0][0] = high_word(&mut r, seed) | SELF as u64;
         });
     }

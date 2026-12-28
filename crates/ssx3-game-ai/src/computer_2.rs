@@ -3,8 +3,10 @@
 //! difficulty tables, the "should the path reset" check, the human-rider helpers, the attack target
 //! search and the timed event deadline.
 //!
-//! The AI actor stays in guest RAM through the named offsets below; the rider's named fields go
-//! through the typed `Rider` (`read_rider`/`with_rider`). Calls into code that is still register-level (the frame
+//! The AI actor stays in guest RAM through the named offsets below, but for its own fields
+//! (`ComputerFields`) and its rider pointer (`+0x18`, the `_vb$6cRider` word, through
+//! `ssx3_game_base::vbase`); the rider's named fields go through the typed `Rider`
+//! (`read_rider`/`with_rider`). Calls into code that is still register-level (the frame
 //! counter, the random generator, the arctangent, the rider state getters, the aggression
 //! interface, the rider's virtual `getAIIndex`) stay `gcall`/`gvcall`s by address, so the call logs
 //! match the old bodies'. The old bodies leave a float in `f12` for the calls after the angle
@@ -35,6 +37,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,7 +80,8 @@ fn own(ai: u32) -> u32 {
 
 // --- Field offsets (`docs/investigation/structs/rider.md`, the AI actor layout). -----------------
 
-/// The AI actor (`ComputerActorRider`): the rider object it drives.
+/// The AI actor (`ComputerActorRider`): the rider object it drives (the ground motion's
+/// `_vb$6cRider` word, read through `vbase`).
 const AI_RIDER: u32 = 0x18;
 /// The path direction (negative: the course runs the other way).
 #[cfg(test)]
@@ -203,7 +207,7 @@ fn velocity_xy(c: &mut Cpu, rider: u32) -> (FpuF32, FpuF32) {
 
 /// `rider->getAIIndex()`: virtual slot 7 of the motion object inside the rider.
 fn ai_index(c: &mut Cpu, ai: u32) -> R<i32> {
-    let rider = rd32(c, ai.wrapping_add(AI_RIDER));
+    let rider = vbase(c, ai.wrapping_add(AI_RIDER));
     Ok(gvcall(c, rider.wrapping_add(R_MOTION), 0, SLOT_AI_INDEX, &[])? as i32)
 }
 
@@ -330,7 +334,7 @@ pub fn computer_actor_rider_apply_difficulty(c: &mut Cpu, this: u32, level: u32,
     let in_range = i < 5;
     if in_range {
         let (a, b, behind, ahead, boost) = LEVELS_A[i as usize];
-        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let va = skill(c, a);
         let vb = skill(c, b);
         with_computer_fields(c, own(this), |o| {
@@ -352,7 +356,7 @@ pub fn computer_actor_rider_apply_difficulty(c: &mut Cpu, this: u32, level: u32,
     };
     if let (Some(t), true) = (table, in_range) {
         let (a, b, ahead) = t[i as usize];
-        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let va = skill(c, a);
         let vb = skill(c, b);
         with_computer_fields(c, own(this), |o| {
@@ -400,7 +404,7 @@ pub fn computer_actor_rider_reset_trick_counts(c: &mut Cpu, this: u32) {
 ///
 /// Tick rate: the two limits are `ticks_from_frames60` of 61 and 223 (exact at 60).
 pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> {
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let (x, y) = velocity_xy(c, rider);
     let angle = heading_angle(
         c,
@@ -434,25 +438,25 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
     let wrong_limit = tick::ticks_from_frames60(c, 61) as i64;
     let mut wrong = !((wrong_time as i32 as i64) < wrong_limit);
     let mut add_stuck = false;
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     if gcall(c, GET_MAIN_STATE, [rider])? == 2 {
         wrong = false;
         add_stuck = true;
     } else {
         // State 4 with wrong-way frames resets at once.
-        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let rider = vbase(c, this.wrapping_add(AI_RIDER));
         if gcall(c, GET_MAIN_STATE, [rider])? == 4
             && read_computer_fields(c, own(this), |o| o.bad_heading_time) > 0
         {
             return Ok(1);
         }
         // State 1 or a speed below 1000 clears the stuck counter.
-        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let mut check_predictor = true;
         if gcall(c, GET_MAIN_STATE, [rider])? == 1 {
             with_computer_fields(c, own(this), |o| o.wander_time = 0);
         } else {
-            let rider = rd32(c, this.wrapping_add(AI_RIDER));
+            let rider = vbase(c, this.wrapping_add(AI_RIDER));
             let speed = FpuF32::from_f32(read_rider(c, rider, |r| r.path_dist_xy));
             if speed.lt(fc(1000.0)) {
                 with_computer_fields(c, own(this), |o| o.wander_time = 0);
@@ -464,9 +468,9 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
         if check_predictor {
             // State 1 with the predictor more than 30 above resets.
             wrong = false;
-            let rider = rd32(c, this.wrapping_add(AI_RIDER));
+            let rider = vbase(c, this.wrapping_add(AI_RIDER));
             if gcall(c, GET_MAIN_STATE, [rider])? == 1 {
-                let rider = rd32(c, this.wrapping_add(AI_RIDER));
+                let rider = vbase(c, this.wrapping_add(AI_RIDER));
                 let pred = read_rider(c, rider, |r| r.air_predictor);
                 let height = FpuF32::from_f32(read_air_predictor(c, pred, |a| a.cur_air_time));
                 if fc(30.0).lt(height) {
@@ -486,7 +490,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
     let stuck_time = read_computer_fields(c, own(this), |o| o.wander_time) as i64;
     let stuck = wrong || !(stuck_time < stuck_limit);
     // Sub state 8 keeps the verdict; any other needs dir < 0 too.
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     if gcall(c, GET_SUB_STATE, [rider])? == 8 {
         return Ok(stuck as u32);
     }
@@ -504,7 +508,7 @@ pub fn computer_actor_rider_should_reset_path(c: &mut Cpu, this: u32) -> R<u32> 
 /// first of the rider's six relations (`+0x0`, stride 0x24) whose `valid` and `is_human` words are
 /// both set, or -1.
 pub fn computer_actor_rider_find_human_rider_index(c: &mut Cpu, this: u32) -> u32 {
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let found = read_rider(c, rider, |r| {
         r.relations
             .iter()
@@ -522,7 +526,7 @@ fn far_from_human(c: &mut Cpu, this: u32, behind: bool) -> R<u32> {
     }
     gcall(c, GET_DIST_TO_FINISH, [human])?;
     let human_dist = FpuF32(c.f[0]);
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let (own, threshold) = read_rider(c, rider, |r| {
         let threshold = if behind {
             r.rubber_band_behind
@@ -558,7 +562,7 @@ pub fn computer_actor_rider_is_far_ahead_of_human(c: &mut Cpu, this: u32) -> R<u
 /// `bool ComputerActorRider_IsRivalTarget(ComputerActor *self, uint id)` (0x10d9e8): false unless
 /// the actor's rider (`+0x18`) has an opponent record (`+0xf0`) whose id (`+0xf8`) equals `id`.
 pub fn computer_actor_rider_is_rival_target(c: &mut Cpu, this: u32, id: u32) -> u32 {
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     read_rider(c, rider, |r| {
         r.pissed_off != 0 && r.pissed_ai_index as u32 == id
     }) as u32
@@ -634,7 +638,7 @@ fn attack_candidate(
         return Ok(false);
     }
     // Closer than 200.
-    let rider = rd32(c, ai.wrapping_add(AI_RIDER));
+    let rider = vbase(c, ai.wrapping_add(AI_RIDER));
     let dist = read_rider(c, rider, |r| r.relations[i as usize].distance);
     if !FpuF32::from_f32(dist).lt(fc(200.0)) {
         return Ok(false);
@@ -653,7 +657,7 @@ fn attack_candidate(
             pi_sub: 0x7ce0,
         },
     )?;
-    let rider = rd32(c, ai.wrapping_add(AI_RIDER));
+    let rider = vbase(c, ai.wrapping_add(AI_RIDER));
     let other = FpuF32::from_f32(read_rider(c, rider, |r| r.relations[i as usize].angle));
     let err = angle - other;
     c.f[12] = err.0;
@@ -673,7 +677,7 @@ fn attack_candidate(
     }
 
     // The cooldown: last attack + 120 frames is before now.
-    let rider = rd32(c, ai.wrapping_add(AI_RIDER));
+    let rider = vbase(c, ai.wrapping_add(AI_RIDER));
     let last = read_rider(c, rider, |r| r.last_punch_tick) as u32;
     let cooldown = tick::ticks_from_frames60(c, 120);
     let deadline = last.wrapping_add(cooldown) as i32;
@@ -685,7 +689,7 @@ fn attack_candidate(
     // Attack: the side is d > 0; stamp the time.
     publish(c, FpuF32::ZERO.lt(d));
     let stamp = gcall(c, AI_GET_FRAME_COUNTER, NO_ARGS)?;
-    let rider = rd32(c, ai.wrapping_add(AI_RIDER));
+    let rider = vbase(c, ai.wrapping_add(AI_RIDER));
     with_rider(c, rider, |r| r.last_punch_tick = stamp as i32);
     Ok(true)
 }
@@ -959,7 +963,10 @@ mod tests {
     }
 
     /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), the stack
-    /// window zeroed (words the old body reads but never writes), then `fix`.
+    /// window zeroed (words the old body reads but never writes), then `fix`. In about half of
+    /// the runs whose actor names `RIDER`, its `_vb$6cRider` word is then a live typed word with
+    /// wrong bytes behind it (after every raw write; the choice is a hash of the seed, so it does
+    /// not follow the fixtures' `seed % n` cases).
     fn run(
         old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
@@ -980,6 +987,10 @@ mod tests {
                 c.bus.write64(RES, 0);
                 c.bus.write32(RESF, 0);
                 fix(c, &mut r, seed);
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 && c.bus.read32(AI + AI_RIDER) == RIDER
+                {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, AI + AI_RIDER);
+                }
             },
             fakes::kernel_map,
             &[],

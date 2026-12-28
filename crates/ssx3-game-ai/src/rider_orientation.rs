@@ -15,6 +15,8 @@ use ssx3_ee_rt::vu0::{Src, Vu0, W, X, Y, Z};
 use ssx3_game_base::race::{read_rider, with_rider};
 
 const WORLD_MATRIX: u32 = 0x1a0;
+/// The rider's `ground_normal`: the axis most callers pass.
+const GROUND_NORMAL: u32 = 0x370;
 
 const BUILD_WORLD_MATRIX: u32 = 0x0011_e098;
 const MATH_SIN_COS: u32 = 0x0031_be50;
@@ -176,14 +178,20 @@ fn rider_rotate_around_axis(c: &mut Cpu, rider: Addr, axis: Addr, angle: FpuF32)
     abi::set_word(c, SP, sp.wrapping_sub(ROTATE_FRAME));
     let (sin, cos) = sin_cos(c, half_angle);
 
-    // The axis is often the rider's own (`ground_normal`).
-    let (z, x, y) = c.peek_at(&[axis.0], |c| {
-        (
-            axis.off(8).read_fpu(c),
-            axis.read_fpu(c),
-            axis.off(4).read_fpu(c),
-        )
-    });
+    // The axis is often the rider's own `ground_normal` (typed); any other is read through
+    // its pointer, from whatever object holds it.
+    let [x, y, z] = if axis.0 == rider.0.wrapping_add(GROUND_NORMAL) {
+        let n = read_rider(c, rider.0, |r| r.ground_normal);
+        [n[0], n[1], n[2]].map(FpuF32::from_f32)
+    } else {
+        c.peek_at(&[axis.0], |c| {
+            [
+                axis.read_fpu(c),
+                axis.off(4).read_fpu(c),
+                axis.off(8).read_fpu(c),
+            ]
+        })
+    };
     let (dz, dx, dy) = (sin * z, sin * x, sin * y);
     let delta = vector([dx.0, dy.0, dz.0, cos.0]);
     let current = Vec4::from_f32s(read_rider(c, rider.0, |r| r.rotation));
@@ -358,7 +366,8 @@ mod tests {
 
     // Both signs and all four quadrants, then ±0, the reduction threshold and saturation.
     // Cross these with a separate axis or a pointer into the rotation, position or
-    // destination matrix, and both outcomes of the sole guest call.
+    // destination matrix, or the rider's ground normal (every third seed), and both outcomes
+    // of the sole guest call. (The rider stays untyped: the journals lie inside its block.)
     #[test]
     fn rider_rotate_around_axis_boundary() {
         fakes::hook(
@@ -378,8 +387,16 @@ mod tests {
                     _ => (seed % 2) * (1 + seed / 8 % 2),
                 };
                 c.bus.write32(FORCE, mode);
-                let axis =
-                    [AXIS, RIDER + 0x120, RIDER + 0x110, RIDER + 0x1b0][(seed / 2 % 4) as usize];
+                let rider = c.g[A0][0] as u32;
+                let axis = if seed % 3 == 2 {
+                    let mut r = difftest::Rng(0x3700_0000_0001 ^ (u64::from(seed) << 8));
+                    for i in 0..4 {
+                        c.bus.write32(RIDER + GROUND_NORMAL + 4 * i, r.f32(2.0));
+                    }
+                    rider.wrapping_add(GROUND_NORMAL)
+                } else {
+                    [AXIS, RIDER + 0x120, RIDER + 0x110, RIDER + 0x1b0][(seed / 2 % 4) as usize]
+                };
                 c.g[A1][0] = 0xabcd_5678_0000_0000 | u64::from(axis);
                 c.f[12] = [
                     0.875_f32,

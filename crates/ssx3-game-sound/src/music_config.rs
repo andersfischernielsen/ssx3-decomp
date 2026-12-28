@@ -19,6 +19,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -37,7 +38,7 @@ const OPERATOR_NEW_NAMED: u32 = 0x0031_7e30;
 const GP_MUSIC_PATH: u32 = 0x6f8;
 const GP_MUSIC_PLAYER: u32 = 0x6fc;
 
-/// `MusicPlayer`: the songs.
+/// `MusicPlayer` (`cMusicSys`): `_vb$10cStreamSys`, the virtual-base word of its stream system.
 const STREAMS: u32 = 0x0;
 /// `mSongConfig`: a song's settings, one word each.
 const SONG_SETTINGS: u32 = 0x4;
@@ -62,12 +63,15 @@ const SHOWN_TEXT_SIZE: usize = 100;
 const METHODS: u32 = 0x5440;
 const MAX_SONGS: u32 = 64;
 
-/// `MusicPlayer`: the objects it shares with others when it is part of a larger one.
+/// `MusicPlayer`: the objects it shares with others when it is part of a larger one, in a
+/// complete player: the sound system, the bank manager, the play options' `_vb$9cSoundSys` word
+/// (`BANKS + BANKS_SOUND`) and the stream system (whose first word is its `_vb$12cBankManager`).
 const SOUND: u32 = 0x5448;
 const BANKS: u32 = 0x5450;
 const SOUND_POINTER: u32 = 0x5628;
 const STREAM_ARRAY: u32 = 0x5f20;
-/// Pointers to the methods and to the shared object, in the shared objects.
+/// The vptrs of the shared objects, and the play options' `_vb$9cSoundSys` word after the bank
+/// manager.
 const SOUND_METHODS: u32 = 0x4;
 const BANKS_METHODS: u32 = 0x1d4;
 const BANKS_SOUND: u32 = 0x1d8;
@@ -120,16 +124,17 @@ impl Player {
         self.0.wrapping_add(offset)
     }
 
-    /// The sound bank object that this one shares.
+    /// The sound bank object that this one shares, through two virtual-base words (the stream
+    /// system's, then its bank manager's).
     fn banks(self, c: &mut Cpu) -> u32 {
-        let streams = c.lw(self.field(STREAMS)) as u32;
-        c.lw(streams) as u32
+        let streams = vbase(c, self.field(STREAMS));
+        vbase(c, streams)
     }
 
-    /// The sound object that this one shares.
+    /// The sound object that this one shares (the play options' virtual-base word).
     fn sound(self, c: &mut Cpu) -> u32 {
         let banks = self.banks(c);
-        c.lw(banks.wrapping_add(BANKS_SOUND)) as u32
+        vbase(c, banks.wrapping_add(BANKS_SOUND))
     }
 
     /// Read the music system around the player.
@@ -221,16 +226,17 @@ fn music_player_ctor(
     let this = Player(player as u32);
     with_stack(c, FRAME, |c| {
         if complete {
+            // The virtual-base words of a complete player (before any adoption).
             let shared = this.field(BANKS);
             let array = this.field(STREAM_ARRAY);
-            c.sw(array, shared.into());
-            c.sw(this.field(STREAMS), array.into());
-            let sound = sx(this.field(SOUND));
-            c.sw(this.field(SOUND_POINTER), sound);
-            call_words(c, SOUND_MANAGER_REF_CTOR, &[sound, heap])?;
-            let shared = c.lw(array);
+            set_vbase(c, array, shared);
+            set_vbase(c, this.field(STREAMS), array);
+            let sound = this.field(SOUND);
+            set_vbase(c, this.field(SOUND_POINTER), sound);
+            call_words(c, SOUND_MANAGER_REF_CTOR, &[sx(sound), heap])?;
+            let shared = sx(vbase(c, array));
             call_words(c, SND_BANK_MAN_CTOR, &[shared, 0, banks, heap])?;
-            let array = c.lw(this.field(STREAMS));
+            let array = sx(vbase(c, this.field(STREAMS)));
             call_words(c, STREAM_ARRAY_CTOR, &[array, 0, banks, streams, heap])?;
         }
         let sound = this.sound(c);
@@ -712,11 +718,36 @@ mod tests {
             let (count, enabled) = (r.next_u32() % 3, r.next_u32());
             s.on_event(move |c, n| change_songs(c, n, count, enabled));
         }
+        // About half of the seeds of a player that is part of a larger one (whose constructor
+        // only reads them, and no call stores to them): the three virtual-base words are live
+        // typed words with wrong bytes behind them, after every raw write.
+        if !complete && seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in VBASES {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
+    }
+
+    /// The virtual-base words a part player reads: its stream system's, that one's bank
+    /// manager's, and the play options' after it.
+    const VBASES: [u32; 3] = [
+        PLAYER + STREAMS,
+        OTHER_STREAMS[0],
+        OTHER_BANKS[0] + BANKS_SOUND,
+    ];
+
+    /// The generated body, with the adopted words written back first (the harness's unwinding
+    /// runs do not release them).
+    fn old_ctor(c: &mut Cpu) {
+        for at in VBASES {
+            c.release_object(at);
+        }
+        f_002b28c0__generated(c);
     }
 
     const CONSTRUCTOR: Row = Row {
         entry: 0x002b_28c0,
-        old: f_002b28c0__generated,
+        old: old_ctor,
         table: TYPED,
         returns: Returns::Word,
         seeds: 640,

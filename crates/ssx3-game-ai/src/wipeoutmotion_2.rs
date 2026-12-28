@@ -4,8 +4,9 @@
 //! (`resolveThrownBoard`) and the replay-frame writer (`writeToReplayFrame`).
 //!
 //! The wipeout state's named fields go through `WipeoutMotion` (`read_wipeout_motion`/
-//! `with_wipeout_motion`); its rider pointer, sphere tree and box words and the intersection
-//! records stay in guest RAM through the named offsets below; the rider is the typed `Rider`. Calls into code that is
+//! `with_wipeout_motion`); its rider pointer is its `_vb$6cRider` word (a typed `VbPtr`, read
+//! with `vbase`); its sphere tree and box words and the intersection records stay in guest RAM
+//! through the named offsets below; the rider is the typed `Rider`. Calls into code that is
 //! still register-level (the air predictor, the rider's orientation helpers, the world query, the
 //! hull, the random and sine helpers, the virtual methods of hit objects and of the replay
 //! interface) are `gcall`s by address, so the call logs match the old bodies'; the float
@@ -32,6 +33,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{GameModule, read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -75,7 +77,8 @@ pub const T4VECT_ZERO: u32 = 0x004f_f120;
 
 /// The wipeout state: the launched flag (`+0x0`), the pending flag (`+0x4`), the board's velocity
 /// (`+0x10`) and angular velocity (`+0x20`) quads, the spin of the rider (`+0x30`), the rider
-/// (`+0x40`), its sphere tree (`+0x44`), and the board's swept box (`+0x50`, `+0x60`).
+/// (`+0x40`, the `_vb$6cRider` word: `vbase`), its sphere tree (`+0x44`), and the board's swept
+/// box (`+0x50`, `+0x60`).
 pub const WS_RIDER: u32 = 0x40;
 pub const WS_TREE: u32 = 0x44;
 pub const WS_BOX_A: u32 = 0x50;
@@ -238,7 +241,7 @@ pub fn enter(c: &mut Cpu, state: u32, launched: u32) -> R<()> {
         let tree = gcall(c, TREE_CTOR, [memory])?;
         wr32(c, state + WS_TREE, tree);
     }
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let position = lanes(read_rider(c, rider, |r| r.position));
     wrq(c, state + WS_BOX_A, position);
     wrq(c, state + WS_BOX_B, position);
@@ -285,11 +288,11 @@ fn a_enter(c: &mut Cpu) {
 pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
     let spin = c.peek_at(&[ang], |c| rdq(c, ang));
     with_wipeout_motion(c, state, |s| s.rider_ang_velocity = floats(spin));
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let thrown = c.peek_at(&[vel], |c| rdq(c, vel));
     with_rider(c, rider, |r| r.velocity = floats(thrown));
     if read_wipeout_motion(c, state, |s| s.wipeout_motion_state) != 0 {
-        let rider = rd32(c, state + WS_RIDER);
+        let rider = vbase(c, state + WS_RIDER);
         c.f[12] = lit(c, LIT_THROW_SPEED).0;
         let predictor = read_rider(c, rider, |r| r.air_predictor);
         gcall(
@@ -299,7 +302,7 @@ pub fn set_velocity(c: &mut Cpu, state: u32, vel: u32, ang: u32) -> R<()> {
         )?;
         with_wipeout_motion(c, state, |s| s.force_natural_air = 0);
     } else {
-        let rider = rd32(c, state + WS_RIDER);
+        let rider = vbase(c, state + WS_RIDER);
         let up = lanes(read_rider(c, rider, |r| r.ground_normal));
         let thrown = c.peek_at(&[vel], |c| rdq(c, vel));
         let along = vdot(up, thrown);
@@ -329,7 +332,7 @@ fn a_set_velocity(c: &mut Cpu) {
 /// The spin (`+0x30`) decays by `1 - 1.5 dt` and the rider's world matrix is rebuilt.
 pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
     let tick = lit(c, LIT_TICK);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let (rate, predictor) = read_rider(c, rider, |r| {
         (FpuF32::from_f32(r.time_scale), r.air_predictor)
     });
@@ -341,11 +344,11 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
         [predictor, rider + R_POSITION, rider + R_VELOCITY],
     )?;
 
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let predictor = read_rider(c, rider, |r| r.air_predictor);
     let mode = read_air_predictor(c, predictor, |a| a.sim_state);
     if mode == 1 || mode == 3 {
-        let rider = rd32(c, state + WS_RIDER);
+        let rider = vbase(c, state + WS_RIDER);
         let one_tick = lit(c, LIT_ONE_TICK);
         let predictor = read_rider(c, rider, |r| r.air_predictor);
         let (start, clock) = read_air_predictor(c, predictor, |a| {
@@ -378,7 +381,7 @@ pub fn update_air(c: &mut Cpu, state: u32) -> R<()> {
     with_wipeout_motion(c, state, |s| {
         s.rider_ang_velocity = floats(vscale(lanes(s.rider_ang_velocity), vu(decay)));
     });
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
     Ok(())
 }
@@ -431,7 +434,7 @@ fn a_save_state(c: &mut Cpu) {
 /// vector (`+0x3c0`), the force vectors handed to the owner (`+0x3d0`, `+0x3e0`) and the sine and
 /// cosine words (`+0x410..+0x420`).
 pub fn post_update_root_pose(c: &mut Cpu, state: u32) -> R<()> {
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     if read_rider(c, rider, |r| r.use_root_pose_override) == 0 {
         return Ok(());
     }
@@ -469,7 +472,7 @@ fn thrown_board(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let normal = rdq(c, hit + HIT_INORM);
     let push = vscale(vscale(normal, vu(k)), vu(depth));
     wrq(c, buf + TB_PUSH, push);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     with_rider(c, rider, |r| {
         r.root_pose_override_pos = floats(vadd(lanes(r.root_pose_override_pos), push));
     });
@@ -742,6 +745,14 @@ mod tests {
                 let mut r = fakes::machine(c, seed, 0x5e07_0060 ^ entry as u64, 0);
                 c.pc = entry;
                 fix(c, &mut r, seed);
+                // Odd seeds: the state's `_vb$6cRider` word is a live typed word with wrong
+                // bytes behind it (after every raw write), so a raw read of it fails the test.
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                        c,
+                        STATE + WS_RIDER,
+                    );
+                }
             },
             fakes::kernel_map,
             &[],

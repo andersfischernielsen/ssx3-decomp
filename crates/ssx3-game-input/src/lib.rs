@@ -19,6 +19,7 @@ pub mod inputparse;
 pub mod pad;
 pub mod pad_queue;
 pub mod ssxapp;
+pub mod vmdata;
 
 ssx3_game_base::test_ports!();
 

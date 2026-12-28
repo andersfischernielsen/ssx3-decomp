@@ -17,10 +17,12 @@
 //! remaining virtual/item calls stay address calls. `Path_GetPointAtDistance` runs its VU0
 //! multiply/add on [`VuF32`] and its distance subtraction/compare on [`FpuF32`], in the old
 //! operation order; `Path_QueryEvents`/`Path_HasEventInRange` compare on [`FpuF32`]. The
-//! near-path searches keep their distance arrays in Rust `Vec`s instead of the guest stack;
-//! their `Path_BoundsDistance` calls are real in the fixtures. The parser/loader's dead stack
-//! `header` word is a one-call scratch frame lent to `PathData_ReadInt` (`with_frame`, frame
-//! sizes from the old bodies).
+//! near-path searches keep their distance arrays in Rust `Vec`s instead of the guest stack, read
+//! the point once and ask `path_bounds_distance_value` directly (`_at` entries take the point by
+//! value for typed callers); `Path_QueryEvents` and `Path_GetPointAtDistance` have owned value
+//! cores (`path_query_events_value`, `path_get_point_at_distance_value`) and no event back-edges.
+//! The parser/loader's dead stack `header` word is a one-call scratch frame lent to
+//! `PathData_ReadInt` (`with_frame`, frame sizes from the old bodies).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the
 //! `mult` LO/HI leftovers of `PathData_GetTrackPath`/`FindNearTrackPaths`, VU0/FPU register and
@@ -29,6 +31,7 @@
 //! them. Kernel services: none.
 
 use crate::abi::{arg64, farg, set_ret};
+use crate::bxstringctor_2::path_bounds_distance_value;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32};
@@ -52,6 +55,7 @@ const PATH_DATA_READ_INT: u32 = 0x0026_ba68;
 const PATH_DATA_READ_VEC3: u32 = 0x0026_ba48;
 const PATH_READ_SEGMENT: u32 = 0x0026_a338;
 const PATH_READ_EVENT: u32 = 0x0026_a378;
+#[cfg(test)]
 const PATH_BOUNDS_DISTANCE: u32 = 0x0026_a9b0;
 const PATH_DATA_READ_AI_PATHS: u32 = 0x0026_b410;
 const PATH_DATA_READ_TRACK_PATHS: u32 = 0x0026_b310;
@@ -169,6 +173,11 @@ pub(crate) fn load_raw_u32(c: &mut Cpu, addr: u32) -> u32 {
         v |= (c.bus.read8(addr.wrapping_add(i)) as u32) << (8 * i);
     }
     v
+}
+
+/// The three coordinates of the point at `p`.
+fn read_point(c: &mut Cpu, p: u32) -> [f32; 3] {
+    [0, 4, 8].map(|o| f32::from_bits(rd_raw(c, p.wrapping_add(o))))
 }
 
 /// The VU0 `vmul` by a broadcast scalar followed by `vadd` into `pos`.
@@ -296,9 +305,6 @@ fn query_events_with(
             break;
         }
         items = event_items(c, list);
-        if event_due(c) {
-            deliver_event_here(c, 0x0026_aaa8);
-        }
     }
     copied
 }
@@ -318,6 +324,35 @@ pub fn path_get_point_at_distance(
     in_range_full: u64,
     t: FpuF32,
 ) -> u64 {
+    let pos = point_at_distance_with(c, track, t, |c, v| {
+        if in_range_full != 0 {
+            wr32(c, in_range_full as u32, v);
+        }
+    });
+    let bits = (pos[0].0 as u128)
+        | (pos[1].0 as u128) << 32
+        | (pos[2].0 as u128) << 64
+        | (pos[3].0 as u128) << 96;
+    c.bus.write128(out_full as u32, bits);
+    out_full
+}
+
+/// The owned core of `Path_GetPointAtDistance`: the point at distance `t` along the track, and
+/// whether `t` lies on it (the old `*in_range`). Pure: it writes nothing.
+pub fn path_get_point_at_distance_value(c: &mut Cpu, track: u32, t: FpuF32) -> ([f32; 4], bool) {
+    let mut in_range = false;
+    let pos = point_at_distance_with(c, track, t, |_, v| in_range = v != 0);
+    (pos.map(|w| f32::from_bits(w.0)), in_range)
+}
+
+/// The walk of `Path_GetPointAtDistance`; `mark(c, v)` takes the in-range flag at the two
+/// points the old body stored it (1 before the walk, 0 when it runs past the last segment).
+fn point_at_distance_with(
+    c: &mut Cpu,
+    track: u32,
+    t: FpuF32,
+    mut mark: impl FnMut(&mut Cpu, u32),
+) -> [VuF32; 4] {
     let start = read_path(c, track, |p| p.start);
     let mut pos = [
         VuF32(start[0].to_bits()),
@@ -325,9 +360,7 @@ pub fn path_get_point_at_distance(
         VuF32(start[2].to_bits()),
         VuF32(0x3f80_0000),
     ];
-    if in_range_full != 0 {
-        wr32(c, in_range_full as u32, 1);
-    }
+    mark(c, 1);
     let mut index: u32 = 0;
     let mut segments = read_path(c, track, |p| p.nodes);
     let mut t = t;
@@ -337,9 +370,7 @@ pub fn path_get_point_at_distance(
         let past = sx(index) == count;
         let seg = segments.wrapping_add(offset);
         if past {
-            if in_range_full != 0 {
-                wr32(c, in_range_full as u32, 0);
-            }
+            mark(c, 0);
             break;
         }
         let len = FpuF32(rd_raw(c, seg.wrapping_add(SEG_LEN)));
@@ -363,16 +394,8 @@ pub fn path_get_point_at_distance(
         pos = vu_scale_add(pos, dir, VuF32(len.0));
         index = index.wrapping_add(1);
         segments = read_path(c, track, |p| p.nodes);
-        if event_due(c) {
-            deliver_event_here(c, 0x0026_ab60);
-        }
     }
-    let bits = (pos[0].0 as u128)
-        | (pos[1].0 as u128) << 32
-        | (pos[2].0 as u128) << 64
-        | (pos[3].0 as u128) << 96;
-    c.bus.write128(out_full as u32, bits);
-    out_full
+    pos
 }
 
 // --- Path_HasEventInRange (0x0026ac88). -------------------------------------------------------
@@ -523,6 +546,21 @@ pub fn path_data_find_near_ai_paths(
     max_full: u64,
     enabled_full: u64,
 ) -> R<u32> {
+    // The point is usually a rider's own position.
+    let p = c.peek_at(&[point], |c| read_point(c, point));
+    path_data_find_near_ai_paths_at(c, data, p, out_full, max_full, enabled_full)
+}
+
+/// `PathData_FindNearAIPaths` for a point given by value (a typed caller passes its rider's
+/// `position`): the same passes, each record's distance from [`path_bounds_distance_value`].
+pub fn path_data_find_near_ai_paths_at(
+    c: &mut Cpu,
+    data: u32,
+    p: [f32; 3],
+    out_full: u64,
+    max_full: u64,
+    enabled_full: u64,
+) -> R<u32> {
     let out = out_full as u32;
     let count_lw = c.lw(data.wrapping_add(PATH_DATA_AI_COUNT));
     let count_i = count_lw as i64;
@@ -535,21 +573,12 @@ pub fn path_data_find_near_ai_paths(
         let gp = c.g[GP][0] as u32;
         let far = FpuF32(rd_raw(c, gp.wrapping_sub(GP_AI_FAR)));
         dist = vec![FpuF32::ZERO; count_i as usize];
-        let point_arg = sx(point);
         let mut i: u32 = 0;
         let mut off: u32 = 0;
         loop {
             let paths = c.lw(data.wrapping_add(PATH_DATA_AI_PATHS)) as u32;
-            let record = sx(paths.wrapping_add(off));
-            // `Path_BoundsDistance` reads the path's bounds through the pointer.
-            c.peek_at(&[record as u32], |c| {
-                call_full(
-                    c,
-                    PATH_BOUNDS_DISTANCE,
-                    [record, point_arg, out_full, max_full, 0, 0, 0, 0],
-                )
-            })?;
-            let d = FpuF32(c.f[0]);
+            let record = paths.wrapping_add(off);
+            let d = path_bounds_distance_value(c, record, p);
             dist[i as usize] = d;
             if enabled_full != 0 {
                 let paths = c.lw(data.wrapping_add(PATH_DATA_AI_PATHS)) as u32;
@@ -577,9 +606,6 @@ pub fn path_data_find_near_ai_paths(
             if !more {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, 0x0026_b030);
-            }
         }
     }
     if (sx(found) as i64) < (limit as i64) {
@@ -604,9 +630,6 @@ pub fn path_data_find_near_ai_paths(
                     if !((sx(k) as i64) < count_i) {
                         break;
                     }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0026_b0e0);
-                    }
                 }
             }
             let paths = c.lw(data.wrapping_add(PATH_DATA_AI_PATHS)) as u32;
@@ -620,9 +643,6 @@ pub fn path_data_find_near_ai_paths(
             if !more {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, 0x0026_b0b8);
-            }
         }
     }
     Ok(found)
@@ -632,11 +652,27 @@ pub fn path_data_find_near_ai_paths(
 
 /// `int PathData_FindNearTrackPaths(PathData* self, const Vec3* pos, TrackPath** out, int max)`
 /// (0x26b178): the same two passes over 0x3c-byte track records with `gp-0x4a44`/`gp-0x4a40`
-/// taken values and the whole 64-bit `pos` forwarded to `Path_BoundsDistance`.
+/// taken values and the low word of `pos` as the point of each record's bounds distance.
 pub fn path_data_find_near_track_paths(
     c: &mut Cpu,
     data: u32,
     pos_full: u64,
+    out_full: u64,
+    max_full: u64,
+) -> R<u32> {
+    // The position is usually a rider's own.
+    let pos = pos_full as u32;
+    let p = c.peek_at(&[pos], |c| read_point(c, pos));
+    path_data_find_near_track_paths_at(c, data, p, out_full, max_full)
+}
+
+/// `PathData_FindNearTrackPaths` for a position given by value (a typed caller passes its
+/// rider's `position`): the same passes, each record's distance from
+/// [`path_bounds_distance_value`].
+pub fn path_data_find_near_track_paths_at(
+    c: &mut Cpu,
+    data: u32,
+    p: [f32; 3],
     out_full: u64,
     max_full: u64,
 ) -> R<u32> {
@@ -656,16 +692,8 @@ pub fn path_data_find_near_track_paths(
         let mut off: u32 = 0;
         loop {
             let items = c.lw(data.wrapping_add(PATH_DATA_TRACK_PATHS)) as u32;
-            let record = sx(items.wrapping_add(off));
-            // `Path_BoundsDistance` reads the path's bounds through the pointer.
-            c.peek_at(&[record as u32], |c| {
-                call_full(
-                    c,
-                    PATH_BOUNDS_DISTANCE,
-                    [record, pos_full, out_full, max_full, 0, 0, 0, 0],
-                )
-            })?;
-            let d = FpuF32(c.f[0]);
+            let record = items.wrapping_add(off);
+            let d = path_bounds_distance_value(c, record, p);
             dist[i as usize] = d;
             if d.eq_s(FpuF32::ZERO) {
                 let items = c.lw(data.wrapping_add(PATH_DATA_TRACK_PATHS)) as u32;
@@ -684,9 +712,6 @@ pub fn path_data_find_near_track_paths(
             let more = (sx(i) as i64) < (count_now as i64);
             if !more {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0026_b1e8);
             }
         }
     }
@@ -712,9 +737,6 @@ pub fn path_data_find_near_track_paths(
                     if !((sx(k) as i64) < count_i) {
                         break;
                     }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0026_b278);
-                    }
                 }
             }
             let items = c.lw(data.wrapping_add(PATH_DATA_TRACK_PATHS)) as u32;
@@ -727,9 +749,6 @@ pub fn path_data_find_near_track_paths(
             let more = (sx(found) as i64) < (limit as i64);
             if !more {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0026_b250);
             }
         }
     }
@@ -1848,7 +1867,7 @@ mod tests {
         set_ret(c, records.len() as u32);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
-        c.pc = crate::difftest::RA;
+        c.pc = c.g[RA][0] as u32;
     }
 
     #[test]
@@ -1907,61 +1926,94 @@ mod tests {
         a_path_get_point_at_distance
     );
 
+    /// The `Path_GetPointAtDistance` fixture; `alias`: `in_range` is the track's segment pointer
+    /// or address 0 on some seeds.
+    fn point_at_distance_setup(c: &mut Cpu, seed: u32, alias: bool) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_ab20, 0);
+        c.pc = 0x0026_ab20;
+        fill(c, &mut r, PT_TRACK, 0x40);
+        fill(c, &mut r, PT_SEGS, 0x40);
+        fill(c, &mut r, PT_OUT, 0x20);
+        fill(c, &mut r, PT_RANGE, 0x10);
+        let count = seed % 5;
+        put32(c, PT_TRACK + TRACK_COUNT, count);
+        put32(c, PT_TRACK + TRACK_START_X, r.edge_f32());
+        put32(c, PT_TRACK + TRACK_START_Y, r.edge_f32());
+        put32(c, PT_TRACK + TRACK_START_Z, r.edge_f32());
+        let segs = PT_SEGS + if seed % 3 == 0 { seed % 4 } else { 0 };
+        put32(c, PT_TRACK + TRACK_SEGMENTS, segs);
+        let lens = [2.0f32, 0.0, 5.0, -1.0];
+        for i in 0..4u32 {
+            let seg = segs.wrapping_add(16 * i);
+            put32(c, seg, r.edge_f32());
+            put32(c, seg + 4, r.edge_f32());
+            put32(c, seg + 8, r.edge_f32());
+            let len = lens[((seed as usize) / 5 + i as usize) % 4];
+            put32(c, seg + 12, len.to_bits());
+        }
+        let t = match seed % 4 {
+            0 => 1.0f32,
+            1 => 100.0,
+            2 => 0.0,
+            _ => f32::from_bits(r.edge_f32()),
+        };
+        let track = PT_TRACK;
+        let in_range = if seed % 5 == 0 {
+            0
+        } else if alias && seed % 17 == 0 {
+            0xdead_beef_0000_0000u64
+        } else if alias && seed % 19 == 0 {
+            (PT_TRACK + TRACK_SEGMENTS) as u64
+        } else {
+            PT_RANGE as u64
+        };
+        let out = if seed % 7 == 0 {
+            0xdead_beef_0000_0000u64 | (PT_OUT + (seed % 5) * 4) as u64
+        } else {
+            (PT_OUT + (seed % 5) * 4) as u64
+        };
+        c.g[A0][0] = out;
+        c.g[A1][0] = track as u64;
+        c.g[A2][0] = in_range;
+        c.f[12] = t.to_bits();
+    }
+
     #[test]
     fn path_get_point_at_distance_boundary() {
         fakes::boundary_mapped(
             old_path_get_point_at_distance,
             new_path_get_point_at_distance,
             120,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_ab20, 0);
-                c.pc = 0x0026_ab20;
-                fill(c, &mut r, PT_TRACK, 0x40);
-                fill(c, &mut r, PT_SEGS, 0x40);
-                fill(c, &mut r, PT_OUT, 0x20);
-                fill(c, &mut r, PT_RANGE, 0x10);
-                let count = seed % 5;
-                put32(c, PT_TRACK + TRACK_COUNT, count);
-                put32(c, PT_TRACK + TRACK_START_X, r.edge_f32());
-                put32(c, PT_TRACK + TRACK_START_Y, r.edge_f32());
-                put32(c, PT_TRACK + TRACK_START_Z, r.edge_f32());
-                let segs = PT_SEGS + if seed % 3 == 0 { seed % 4 } else { 0 };
-                put32(c, PT_TRACK + TRACK_SEGMENTS, segs);
-                let lens = [2.0f32, 0.0, 5.0, -1.0];
-                for i in 0..4u32 {
-                    let seg = segs.wrapping_add(16 * i);
-                    put32(c, seg, r.edge_f32());
-                    put32(c, seg + 4, r.edge_f32());
-                    put32(c, seg + 8, r.edge_f32());
-                    let len = lens[((seed as usize) / 5 + i as usize) % 4];
-                    put32(c, seg + 12, len.to_bits());
-                }
-                let t = match seed % 4 {
-                    0 => 1.0f32,
-                    1 => 100.0,
-                    2 => 0.0,
-                    _ => f32::from_bits(r.edge_f32()),
-                };
-                let track = PT_TRACK;
-                let in_range = if seed % 5 == 0 {
-                    0
-                } else if seed % 17 == 0 {
-                    0xdead_beef_0000_0000u64
-                } else if seed % 19 == 0 {
-                    (PT_TRACK + TRACK_SEGMENTS) as u64
-                } else {
-                    PT_RANGE as u64
-                };
-                let out = if seed % 7 == 0 {
-                    0xdead_beef_0000_0000u64 | (PT_OUT + (seed % 5) * 4) as u64
-                } else {
-                    (PT_OUT + (seed % 5) * 4) as u64
-                };
-                c.g[A0][0] = out;
-                c.g[A1][0] = track as u64;
-                c.g[A2][0] = in_range;
-                c.f[12] = t.to_bits();
-            },
+            &|c, seed| point_at_distance_setup(c, seed, true),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // The owned core: the typed side asks `path_get_point_at_distance_value` and stores the
+    // point and the final in-range flag (no aliasing `in_range`: the core writes nothing).
+    fn new_point_at_distance_value(c: &mut Cpu) {
+        let (out_full, track, in_range) = (arg64(c, 0), arg64(c, 1) as u32, arg64(c, 2));
+        let (pos, reached) = path_get_point_at_distance_value(c, track, farg(c, 0));
+        if in_range != 0 {
+            wr32(c, in_range as u32, reached as u32);
+        }
+        let q = pos.map(f32::to_bits);
+        let bits =
+            (q[0] as u128) | (q[1] as u128) << 32 | (q[2] as u128) << 64 | (q[3] as u128) << 96;
+        c.bus.write128(out_full as u32, bits);
+        c.g[V0][0] = out_full;
+        c.bus.write64(RESULT, out_full);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    #[test]
+    fn path_get_point_at_distance_value_boundary() {
+        fakes::boundary_mapped(
+            old_path_get_point_at_distance,
+            new_point_at_distance_value,
+            120,
+            &|c, seed| point_at_distance_setup(c, seed, false),
             fakes::kernel_map,
             &[],
         );
@@ -2186,7 +2238,8 @@ mod tests {
     // high-only; pass-1 bounds distance zero vs nonzero and disabled override far; pass-1 early
     // full exit; pass-2 short path with inner minimum search count 1 (skipped) and >1, equal
     // distances, used/far replacement; max negative/sign-extended and whole-64 high garbage;
-    // high bits in data/point/out; real Path_BoundsDistance.
+    // high bits in data/point/out; real Path_BoundsDistance on the old side (its calls not
+    // compared).
     pair!(
         old_path_data_find_near_ai_paths,
         new_path_data_find_near_ai_paths,
@@ -2194,9 +2247,19 @@ mod tests {
         a_path_data_find_near_ai_paths
     );
 
+    /// The typed find-near passes ask `path_bounds_distance_value` directly: the old body's
+    /// `Path_BoundsDistance` calls (real code) are not compared.
+    fn drop_bounds_distance(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == PATH_BOUNDS_DISTANCE {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
     #[test]
     fn path_data_find_near_ai_paths_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_path_data_find_near_ai_paths,
             new_path_data_find_near_ai_paths,
             156,
@@ -2263,6 +2326,8 @@ mod tests {
                 c.g[A3][0] = max_full;
                 c.g[T0][0] = enabled_full;
             },
+            drop_bounds_distance,
+            &[],
         );
     }
 
@@ -2270,7 +2335,7 @@ mod tests {
     // Branches: count 0..9; pass-1 zero distance taken and non-zero distances; early full exit;
     // pass-2 selection with count 1 (inner skipped) and >1, equal distances, taken replacement;
     // max 0..11, negative and whole-64 high garbage; whole-64 pos forwarded; high bits in
-    // data/out; real Path_BoundsDistance.
+    // data/out; real Path_BoundsDistance on the old side (its calls not compared).
     pair!(
         old_path_data_find_near_track_paths,
         new_path_data_find_near_track_paths,
@@ -2280,7 +2345,7 @@ mod tests {
 
     #[test]
     fn path_data_find_near_track_paths_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_path_data_find_near_track_paths,
             new_path_data_find_near_track_paths,
             120,
@@ -2339,6 +2404,8 @@ mod tests {
                 };
                 c.g[A3][0] = max_full;
             },
+            drop_bounds_distance,
+            &[],
         );
     }
 

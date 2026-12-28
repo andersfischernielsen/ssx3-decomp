@@ -26,6 +26,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::font::read_font;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
 use ssx3_game_render::text_draw::measure_bytes_value;
@@ -461,7 +462,7 @@ fn leaderboard(c: &mut Cpu, r: &HudRender) -> Res<()> {
 fn goal(c: &mut Cpu, r: &HudRender) -> Res<()> {
     let app = sk::gp_word(c, -0x848);
     let goals = sk::rd(c, app, 0xc0);
-    let target = sk::rd(c, goals, 0x7c) as i32;
+    let target = read_game_mode_man(c, goals as u32, |m| m.point_target) as i32;
     let text = format!("GOAL: {target}");
     let timer = meter_goal_pulse(c, r);
     let scale = if FpuF32::ZERO.lt(timer) {
@@ -499,13 +500,14 @@ fn opponent(c: &mut Cpu, r: &HudRender) -> Res<()> {
             None => return halt(c, 0x001e_d5fc, "score: the opponent slot is not 0 or 1"),
         }
     };
+    // The opponent's rider: the player's virtual base (`_vb$` word at `+0x18`).
     let rider = if other != 0 {
-        sk::rd(c, u64::from(other), 0x18)
+        ssx3_game_base::vbase::vbase(c, other.wrapping_add(0x18))
     } else {
         0
     };
     // The two riders' points (`totals.TotalPoints`, metrix `+0x198`).
-    let their_screen = read_rider(c, rider as u32, |x| x.metrix);
+    let their_screen = read_rider(c, rider, |x| x.metrix);
     let theirs = read_metrix(c, their_screen, |x| x.totals.total_points);
     let my_screen = read_rider(c, r.player as u32, |x| x.metrix);
     let mine = read_metrix(c, my_screen, |x| x.totals.total_points);

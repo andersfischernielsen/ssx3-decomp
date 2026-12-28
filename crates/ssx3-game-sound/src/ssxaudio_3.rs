@@ -7,8 +7,9 @@
 //! other function stay `gcall`-style guest calls by address (`call_args`, forwarding the full
 //! arguments the old bodies leave set) so the call logs match. The two view-range loops are
 //! dispatcher-shaped in the generated code (resume at a loop head after an unwind at the
-//! back-edge event check); the native bodies are structured loops with `deliver_event_here`
-//! (the frame driver does not unwind at frame boundaries).
+//! back-edge event check); the native bodies are plain structured loops with no event check.
+//! The audio system's virtual-base pointers are typed words (`ssx3_game_base::vbase`), and a
+//! position a holder keeps is the typed rider's own when it points there.
 //!
 //! Floats: the FPU arithmetic (mul/add/sub/div, total-order compares, float/int conversions) goes
 //! through [`FpuF32`] in the old instruction order; the 4D squared distance of the view queries is
@@ -16,12 +17,11 @@
 //! `madd`).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and their saves, stale
-//! registers/VU0 residue, and the back-edge event unwind (no thread switch in the single-loop
+//! registers/VU0 residue, and the back-edge event checks (no thread switch in the single-loop
 //! machine). Kernel services: none.
 
 use crate::abi::{arg, arg64, c_lt_s, farg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -29,9 +29,11 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, SND_PLAY_OPTS, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+    BANK_MANAGER, SND_PLAY_OPTS, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
+    with_audio_base,
 };
-use ssx3_game_base::race::{GameCamera, read_rider};
+use ssx3_game_base::race::{GameCamera, Rider, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,6 +63,12 @@ fn call_args(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
+}
+
+/// The music system's `cStreamSys` of the audio system at `sys` (`cMusicSys::_vb$10cStreamSys`,
+/// the typed word when it is live), as the old body's sign-extending `lw` left it.
+fn music_streams(c: &mut Cpu, sys: u32) -> u64 {
+    sx(audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE))
 }
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -117,6 +125,7 @@ const MEMSET: u32 = 0x0041_6210;
 
 // --- SSXAudioSystem fields (include/sound/ssxaudio.h). -----------------------------------------
 
+#[cfg(test)]
 const AUD_STREAM_BASE: u32 = 0x118;
 #[cfg(test)]
 const AUD_TICK: u32 = 0x6864;
@@ -159,14 +168,11 @@ const MIX_OUTPUTS: u32 = 10;
 const RIDER_CONTROLLER: u32 = 0x6c0;
 const RLI_POS_OBJECT: u32 = 0x6c0;
 
+/// `cRider::mPosition`, the position a rider's sounds keep a pointer to.
+const RIDER_POSITION: u32 = 0x110;
+
 const F_100: FpuF32 = FpuF32(0x42c8_0000);
 const F_NEG_ONE: u32 = 0xbf80_0000;
-const VIEW_RANGE_ENTRY: u32 = 0x0028_8b40;
-const VIEW_RANGE_HEAD: u32 = 0x0028_8b78;
-const VIEW_RANGE_END: u32 = 0x0028_8c04;
-const ANY_VIEW_ENTRY: u32 = 0x0028_8c08;
-const ANY_VIEW_HEAD: u32 = 0x0028_8c48;
-const ANY_VIEW_END: u32 = 0x0028_8ce8;
 
 // `cSndPlayOpts` / stream-system layout used by `PlayStream` (include/sound/bankmonitor.h).
 const SND_OPTS_M_DEFAULT: u32 = 0x04;
@@ -309,9 +315,6 @@ pub fn ssx_audio_system_update_mix_ramp(c: &mut Cpu, this: u32) {
     let zero = FpuF32::ZERO;
     for ch in 0..MIX_CHANNELS as usize {
         with_audio(c, this, |a| mix_channel(a, ch, zero));
-        if ch as u32 + 1 < MIX_CHANNELS && event_due(c) {
-            deliver_event_here(c, 0x0028_8820);
-        }
     }
     let g = gp(c);
     let mut coeff = [FpuF32::ZERO; MIX_OUTPUTS as usize];
@@ -439,6 +442,22 @@ fn a_ssx_audio_system_get_rider_listener_index(c: &mut Cpu) {
 
 // --- View-range queries: 4D squared distance through VuF32. ------------------------------------
 
+/// The quadword at `pos`, a position a holder keeps (the old `lqc2`): a typed rider's own position
+/// (`&rider.position`) when one lives there, else the guest bytes through a window.
+fn held_position(c: &mut Cpu, pos: u32) -> [u32; 4] {
+    let rider = pos.wrapping_sub(RIDER_POSITION);
+    if pos & 15 == 0 && c.live_object::<Rider>(rider).is_some() {
+        return read_rider(c, rider, |r| r.position).map(f32::to_bits);
+    }
+    let pq = c.peek_at(&[pos], |c| c.bus.read128(pos));
+    [
+        pq as u32,
+        (pq >> 32) as u32,
+        (pq >> 64) as u32,
+        (pq >> 96) as u32,
+    ]
+}
+
 /// One view `view` minus `pos` as the VU0 macro sequence computes it: four differences in
 /// VU0 lanes (`sub`), the squares (`mul`), and their running sum (`adda`, `madda`, `madd` with
 /// `vf6.x = vf0 + vf0.w = 1.0`): `((x² + y²) + z²) + w²`. Returns the x-lane bits of the
@@ -446,14 +465,7 @@ fn a_ssx_audio_system_get_rider_listener_index(c: &mut Cpu) {
 fn view_delta(c: &mut Cpu, view: u32, pos: u32) -> (VuF32, VuF32) {
     // `view` is `GetViewPos` = the camera's eye (`GameCamera + 0x20`).
     let v = c.read_object::<GameCamera, _>(view.wrapping_sub(0x20), |g| g.eye);
-    // `pos` is a position a holder keeps, often a rider's own.
-    let pq = c.peek_at(&[pos], |c| c.bus.read128(pos));
-    let p = [
-        pq as u32,
-        (pq >> 32) as u32,
-        (pq >> 64) as u32,
-        (pq >> 96) as u32,
-    ];
+    let p = held_position(c, pos);
     let d = [
         VuF32(v[0]) - VuF32(p[0]),
         VuF32(v[1]) - VuF32(p[1]),
@@ -479,9 +491,6 @@ pub fn ssx_audio_find_view_in_range(c: &mut Cpu, this: u64, pos: u32, radius: Fp
         if !((index as i64) < count) {
             return Ok(-1);
         }
-        if event_due(c) {
-            deliver_event_here(c, VIEW_RANGE_HEAD);
-        }
         let view = call_args(c, SSX_AUDIO_SYSTEM_GET_VIEW_POS, &[this, sx(index as u32)])? as u32;
         let (dist, _) = view_delta(c, view, pos);
         if c_lt_s(c, FpuF32(dist.0), radius_sq) {
@@ -492,11 +501,6 @@ pub fn ssx_audio_find_view_in_range(c: &mut Cpu, this: u64, pos: u32, radius: Fp
 }
 
 fn a_ssx_audio_find_view_in_range(c: &mut Cpu) {
-    if c.pc != VIEW_RANGE_ENTRY {
-        let pc = c.pc;
-        c.jump_out(pc, VIEW_RANGE_ENTRY, VIEW_RANGE_END);
-        return;
-    }
     let ra = c.g[RA][0];
     let (this, pos, radius) = (arg64(c, 0), arg(c, 1), farg(c, 0));
     let r = ssx_audio_find_view_in_range(c, this, pos, radius);
@@ -534,9 +538,6 @@ pub fn ssx_audio_system_is_any_view_in_range(
         if !((index as i64) < count) {
             return Ok(0);
         }
-        if event_due(c) {
-            deliver_event_here(c, ANY_VIEW_HEAD);
-        }
         let view = call_args(c, SSX_AUDIO_SYSTEM_GET_VIEW_POS, &[this, sx(index as u32)])? as u32;
         let (dist, dz) = view_delta(c, view, pos);
         if c_lt_s(c, FpuF32(dist.0), radius_sq) && c_lt_s(c, FpuF32::ZERO, FpuF32(dz.0)) {
@@ -547,11 +548,6 @@ pub fn ssx_audio_system_is_any_view_in_range(
 }
 
 fn a_ssx_audio_system_is_any_view_in_range(c: &mut Cpu) {
-    if c.pc != ANY_VIEW_ENTRY {
-        let pc = c.pc;
-        c.jump_out(pc, ANY_VIEW_ENTRY, ANY_VIEW_END);
-        return;
-    }
     let ra = c.g[RA][0];
     let (this, pos, radius) = (arg64(c, 0), arg(c, 1), farg(c, 0));
     let r = ssx_audio_system_is_any_view_in_range(c, this, pos, radius);
@@ -563,9 +559,9 @@ fn a_ssx_audio_system_is_any_view_in_range(c: &mut Cpu) {
 /// `void SSXAudioSystem_StopByCallback(self, Pair p)` (0x285f80): forward the 64-bit callback
 /// pair to the bank monitor `(**(self+0x118)) + 0x1d8`.
 pub fn ssx_audio_system_stop_by_callback(c: &mut Cpu, this: u32, pair: u64) -> R<()> {
-    let holder = rd32(c, this.wrapping_add(AUD_STREAM_BASE)) as u64;
-    let object = rd32(c, holder as u32) as u64;
-    let monitor = sx((object as u32).wrapping_add(0x1d8));
+    let holder = music_streams(c, this);
+    let object = vbase(c, holder as u32);
+    let monitor = sx(object.wrapping_add(0x1d8));
     call_args(c, BANK_MONITOR_STOP_BY_CALLBACK, &[monitor, pair])?;
     Ok(())
 }
@@ -654,7 +650,7 @@ pub fn ssx_audio_system_play_stream(
     a8: u64,
 ) -> R<u64> {
     let this_low = this as u32;
-    let vb = c.lw(this_low.wrapping_add(AUD_STREAM_BASE));
+    let vb = music_streams(c, this_low);
     let handle = call_args(c, STREAM_ARRAY_QUEUE, &[vb, id, a5, name, a3])?;
     if (handle as i64) < 0 {
         return Ok(handle);
@@ -662,8 +658,8 @@ pub fn ssx_audio_system_play_stream(
 
     // Push the play-params level: ++mInst, copy the default descriptor, clear/initialize the
     // per-level arrays.
-    let vb = rd32(c, this_low.wrapping_add(AUD_STREAM_BASE));
-    let bank = rd32(c, vb);
+    let vb = music_streams(c, this_low) as u32;
+    let bank = vbase(c, vb);
     let opts = bank.wrapping_add(SND_OPTS_OFFSET_IN_BANK);
     let new_top = opts_inst(c, bank).wrapping_add(1);
     set_opts_inst(c, bank, new_top);
@@ -723,15 +719,15 @@ pub fn ssx_audio_system_play_stream(
 
     // Vanish radius and radius: explicit radius, or 100 / gp default when radius <= 0.
     if !radius_le_zero {
-        let vb = rd32(c, this_low.wrapping_add(AUD_STREAM_BASE));
-        let arr = rd32(c, vb);
+        let vb = music_streams(c, this_low) as u32;
+        let arr = vbase(c, vb);
         let params = sx(arr.wrapping_add(SND_OPTS_OFFSET_IN_BANK));
         c.f[12] = radius.0;
         c.f[13] = F_NEG_ONE;
         call_args(c, SND_PLAY_PARAMS_SET_RADIUS_VANISH, &[params])?;
     } else {
-        let vb = rd32(c, this_low.wrapping_add(AUD_STREAM_BASE));
-        let arr = rd32(c, vb);
+        let vb = music_streams(c, this_low) as u32;
+        let arr = vbase(c, vb);
         let default_radius = if engine == 0 {
             F_100
         } else {
@@ -745,25 +741,25 @@ pub fn ssx_audio_system_play_stream(
     }
 
     // mPtr[top] = a6.
-    let vb = rd32(c, this_low.wrapping_add(AUD_STREAM_BASE));
-    let bank = rd32(c, vb);
+    let vb = music_streams(c, this_low) as u32;
+    let bank = vbase(c, vb);
     let opts = bank.wrapping_add(SND_OPTS_OFFSET_IN_BANK);
     let slot = play_slot(c, bank, opts, SND_OPTS_M_PTR, 2);
     wr32(c, slot, a6 as u32);
 
     if target != 0 {
-        let vb = rd32(c, this_low.wrapping_add(AUD_STREAM_BASE));
-        let bank = rd32(c, vb);
+        let vb = music_streams(c, this_low) as u32;
+        let bank = vbase(c, vb);
         let opts = bank.wrapping_add(SND_OPTS_OFFSET_IN_BANK);
         let top = opts_inst(c, bank);
         set_position(c, opts, top, target as u32);
-        let closer_vb = c.lw(this_low.wrapping_add(AUD_STREAM_BASE));
+        let closer_vb = music_streams(c, this_low);
         let closer = call_args(
             c,
             SSX_AUDIO_SYSTEM_IS_CLOSER_TO_SECOND_VIEW,
             &[this, target],
         )?;
-        let arr = rd32(c, closer_vb as u32);
+        let arr = vbase(c, closer_vb as u32);
         let opts = arr.wrapping_add(SND_OPTS_OFFSET_IN_BANK);
         let slot = play_slot(c, arr, opts, SND_OPTS_M_VIEWPORT, 2);
         wr32(c, slot, closer as u32);
@@ -773,45 +769,45 @@ pub fn ssx_audio_system_play_stream(
     let instance = call_args(c, BE_LIBRARY_GET_INSTANCE, &[])?;
     let iface = call_args(c, BE_LIBRARY_GET_INTERFACE, &[instance, 0])?;
     let vb_final = if iface == 0 {
-        c.lw(this_low.wrapping_add(AUD_STREAM_BASE))
+        music_streams(c, this_low)
     } else if c.lb(GP_TWO_PLAYER_FLAG) != 2 {
-        c.lw(this_low.wrapping_add(AUD_STREAM_BASE))
+        music_streams(c, this_low)
     } else if engine == 0 {
-        c.lw(this_low.wrapping_add(AUD_STREAM_BASE))
+        music_streams(c, this_low)
     } else {
         let replay = call_args(c, SSX_AUDIO_SYSTEM_IS_REPLAY_PLAYING, &[this])?;
         if replay != 0 {
-            c.lw(this_low.wrapping_add(AUD_STREAM_BASE))
+            music_streams(c, this_low)
         } else {
-            let vb = rd32(c, this_low.wrapping_add(AUD_STREAM_BASE));
-            let bank = rd32(c, vb);
+            let vb = music_streams(c, this_low) as u32;
+            let bank = vbase(c, vb);
             let opts = bank.wrapping_add(SND_OPTS_OFFSET_IN_BANK);
             let slot = play_slot(c, bank, opts, SND_OPTS_M_TWO_PLAYER_PAN, 2);
             wr32(c, slot, 1);
-            let vb = rd32(c, this_low.wrapping_add(AUD_STREAM_BASE));
-            let bank = rd32(c, vb);
+            let vb = music_streams(c, this_low) as u32;
+            let bank = vbase(c, vb);
             let opts = bank.wrapping_add(SND_OPTS_OFFSET_IN_BANK);
             let slot = play_slot(c, bank, opts, SND_OPTS_M_TWO_PLAYER_SIDE, 2);
             wr32(c, slot, a8 as u32);
-            c.lw(this_low.wrapping_add(AUD_STREAM_BASE))
+            music_streams(c, this_low)
         }
     };
 
     // BankMonitor_AddInstance(opts, handle, 0x7f, 3); attach the stream.
-    let bank = rd32(c, vb_final as u32);
+    let bank = vbase(c, vb_final as u32);
     let opts = sx(bank.wrapping_add(SND_OPTS_OFFSET_IN_BANK));
     let instance = call_args(c, BANK_MONITOR_ADD_INSTANCE, &[opts, handle, 0x7f, 3])?;
     let vb = if instance == 0 {
-        c.lw(this_low.wrapping_add(AUD_STREAM_BASE))
+        music_streams(c, this_low)
     } else {
-        let vb = c.lw(this_low.wrapping_add(AUD_STREAM_BASE));
+        let vb = music_streams(c, this_low);
         let stream = call_args(c, STREAM_ARRAY_GET_STREAM, &[vb, id])?;
         call_args(c, SOUND_REQUEST_SET_STREAM, &[instance, stream, name, a3])?;
-        c.lw(this_low.wrapping_add(AUD_STREAM_BASE))
+        music_streams(c, this_low)
     };
 
     // Pop the level; return the handle.
-    let bank = rd32(c, vb as u32);
+    let bank = vbase(c, vb as u32);
     let top = opts_inst(c, bank);
     let pop = sx(top.wrapping_sub(1));
     set_opts_inst(c, bank, pop as u32);
@@ -937,6 +933,8 @@ mod tests {
     // Fixture regions.
     const FIND_THIS: u32 = DATA + 0x30000;
     const FIND_POS: u32 = DATA + 0x32000;
+    /// A typed rider whose own position the view queries are handed (0xb40 bytes).
+    const FIND_RIDER: u32 = DATA + 0x36000;
     const FIND_VIEWS: u32 = DATA + 0x34000;
     const VIEW_POS_BASE: u32 = FIND_VIEWS;
 
@@ -950,6 +948,37 @@ mod tests {
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
+    }
+
+    /// Whether this seed takes the typed path (about half the seeds, a hash of the seed).
+    fn typed_seed(seed: u32) -> bool {
+        seed.wrapping_mul(0x9e37_79b9) >> 31 == 1
+    }
+
+    /// On [`typed_seed`]s: the virtual-base words the function reads are live typed words with
+    /// wrong bytes behind them, after every raw write of the fixture.
+    fn adopt_vbases_on(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if typed_seed(seed) {
+            for &w in words {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, w);
+            }
+        }
+    }
+
+    /// The position the view queries get: on [`typed_seed`]s a live rider's own position.
+    fn view_range_pos(seed: u32) -> u32 {
+        if typed_seed(seed) {
+            FIND_RIDER + RIDER_POSITION
+        } else {
+            FIND_POS
+        }
+    }
+
+    /// After every raw write: the rider of [`view_range_pos`] is live, with wrong bytes behind it.
+    fn adopt_view_range_rider(c: &mut Cpu, seed: u32) {
+        if typed_seed(seed) {
+            crate::difftest::adopt_stale::<Rider>(c, FIND_RIDER);
+        }
     }
 
     fn set_ans(c: &mut Cpu, idx: u32, v: u64) {
@@ -1539,6 +1568,7 @@ mod tests {
     }
 
     fn fill_view_range(c: &mut Cpu, r: &mut Rng, seed: u32) -> (u32, u64) {
+        let at = view_range_pos(seed);
         let random_case = seed % 4 == 0;
         let radius = if random_case {
             r.edge_f32()
@@ -1559,7 +1589,7 @@ mod tests {
         } else {
             [fb(100.0), fb(-50.0), fb(200.0), fb(1.0)]
         };
-        put_vec(c, FIND_POS, pos);
+        put_vec(c, at, pos);
         let count = match seed % 6 {
             0 => 0u32,
             1 => 1,
@@ -1636,7 +1666,7 @@ mod tests {
                 } else {
                     sx(FIND_THIS)
                 };
-                c.g[A1][0] = sx(FIND_POS);
+                c.g[A1][0] = sx(view_range_pos(seed));
                 let (radius, count_answer) = fill_view_range(c, &mut r, seed);
                 c.f[12] = radius;
                 set_ans(c, I_COUNT, count_answer);
@@ -1646,6 +1676,7 @@ mod tests {
                 if seed == 297 {
                     put32(c, UNWIND_BASE + 4 * U_VIEW_POS, 1);
                 }
+                adopt_view_range_rider(c, seed);
             },
             fakes::kernel_map,
             &[],
@@ -1667,7 +1698,7 @@ mod tests {
                 } else {
                     sx(FIND_THIS)
                 };
-                c.g[A1][0] = sx(FIND_POS);
+                c.g[A1][0] = sx(view_range_pos(seed));
                 let (radius, count_answer) = fill_view_range(c, &mut r, seed);
                 c.f[12] = radius;
                 set_ans(c, I_COUNT, count_answer);
@@ -1677,6 +1708,7 @@ mod tests {
                 if seed == 297 {
                     put32(c, UNWIND_BASE + 4 * U_VIEW_POS, 1);
                 }
+                adopt_view_range_rider(c, seed);
             },
             fakes::kernel_map,
             &[],
@@ -1750,6 +1782,7 @@ mod tests {
                 if seed == 97 {
                     put32(c, UNWIND_BASE + 4 * U_STOP, 1);
                 }
+                adopt_vbases_on(c, seed, &[this + AUD_STREAM_BASE, holder]);
             },
             fakes::kernel_map,
             &[],
@@ -1901,6 +1934,7 @@ mod tests {
                     set_ans(c, I_QUEUE, 5);
                     put32(c, UNWIND_BASE + 4 * U_MEMSET, 1);
                 }
+                adopt_vbases_on(c, seed, &[PS_SELF + AUD_STREAM_BASE, PS_VB]);
             },
             fakes::kernel_map,
             &[],

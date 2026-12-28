@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule, with_chase};
 use ssx3_game_base::replay::{is_playback, replay_state};
+use ssx3_game_base::view_man::{read_view_man, view_camera};
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,12 +91,13 @@ const CTOR_SPLINE: u32 = 0x0016_1060;
 const GAME_GP: u32 = 0x004a_30f0;
 const SSX_APP: u32 = GAME_GP - 0x848;
 const APP_GAME: u32 = 0x84;
-/// The camera manager `{ int count; Camera* slot0; Camera* slot1 }` (`Game + 0x84`).
+/// The view manager (`Game + 0x84`, `GameViewMan`): `num_players` and `cameras[2]`.
 #[cfg(test)]
 const GAME_CAMERA_MAN: u32 = 0x84;
+#[cfg(test)]
 const CM_COUNT: u32 = 0x0;
+#[cfg(test)]
 const CM_SLOT0: u32 = 0x4;
-const CM_SLOT1: u32 = 0x8;
 /// A camera: its controller word, and two words the reset clears and sets.
 #[cfg(test)]
 const CAM_CHASE: u32 = 0xa8;
@@ -171,7 +173,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
-/// `Game + 0x84`: the camera manager.
+/// `Game + 0x84`: the view manager (`GameViewMan`).
 fn camera_manager(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
@@ -199,7 +201,7 @@ fn snap_chase(c: &mut Cpu, chase: u32) -> R<()> {
 /// the collision flag word of the first camera to 1.
 pub fn game_camera_set_collision_flag4a4(c: &mut Cpu) {
     let man = camera_manager(c);
-    let cam = rd32(c, man + CM_SLOT0);
+    let cam = view_camera(c, man, 0);
     c.object::<GameCamera>(cam).safe_position_invalid = 1;
 }
 
@@ -211,27 +213,23 @@ pub fn game_camera_reset_all(c: &mut Cpu) -> R<()> {
     gcall(c, TRIGGER_RESET_ACTIVE, [TRIGGER_MAN])?;
     gcall(c, TRIGGER_UPDATE_MASK2, [TRIGGER_MAN])?;
     let man = camera_manager(c);
-    let count = rd32(c, man + CM_COUNT) as i32;
-    let cam = rd32(c, man + CM_SLOT0);
+    // The resets and snaps never touch the view manager: each slot is read once.
+    let (count, cameras) = read_view_man(c, man, |v| (v.num_players as i32, v.cameras));
+    let cam = cameras[0];
     let chase = camera_chase(c, cam);
     gcall(c, CHASE_RESET_TO_DEFAULT, [chase])?;
-    let cam = rd32(c, man + CM_SLOT0);
     let chase = camera_chase(c, cam);
     snap_chase(c, chase)?;
-    let cam = rd32(c, man + CM_SLOT0);
     c.object::<GameCamera>(cam).last_ground_move = 0;
-    let cam = rd32(c, man + CM_SLOT0);
     c.object::<GameCamera>(cam).safe_position_invalid = 1;
     if count < 2 {
         return Ok(());
     }
-    let cam = rd32(c, man + CM_SLOT1);
+    let cam = cameras[1];
     let chase = camera_chase(c, cam);
     gcall(c, CHASE_RESET_TO_DEFAULT, [chase])?;
-    let cam = rd32(c, man + CM_SLOT1);
     let chase = camera_chase(c, cam);
     snap_chase(c, chase)?;
-    let cam = rd32(c, man + CM_SLOT1);
     c.object::<GameCamera>(cam).last_ground_move = 0;
     Ok(())
 }
@@ -240,12 +238,11 @@ pub fn game_camera_reset_all(c: &mut Cpu) -> R<()> {
 /// snap the chase controller of slot 0, and of slot 1 when the manager counts two or more.
 pub fn game_camera_reset_all_chase_algorithms(c: &mut Cpu) -> R<()> {
     let man = camera_manager(c);
-    let cam = rd32(c, man + CM_SLOT0);
-    let count = rd32(c, man + CM_COUNT) as i32;
-    let chase = camera_chase(c, cam);
+    let (count, cameras) = read_view_man(c, man, |v| (v.num_players as i32, v.cameras));
+    let chase = camera_chase(c, cameras[0]);
     snap_chase(c, chase)?;
     if count >= 2 {
-        let cam = rd32(c, man + CM_SLOT1);
+        let cam = cameras[1];
         let chase = camera_chase(c, cam);
         snap_chase(c, chase)?;
     }
@@ -619,6 +616,10 @@ mod tests {
             put32(c, cam + CAM_FOLLOW_STATE, junk);
             let junk = r.next_u32();
             put32(c, cam + CAM_COLLISION_FLAG, junk);
+        }
+        // Half the seeds: the view manager is a live typed object with wrong bytes behind it.
+        if r.next_u32() % 2 == 1 {
+            crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, MAN);
         }
     }
 

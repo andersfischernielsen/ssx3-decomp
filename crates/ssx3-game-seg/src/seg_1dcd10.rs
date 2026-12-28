@@ -706,6 +706,7 @@ mod tests {
             0
         };
         maybe_stale::<FogParticleMan>(c, &mut r, OUT);
+        maybe_stale::<ssx3_game_base::fog::FogSortKeys>(c, &mut r, FOG_KEY_TABLE);
         c.g[A0][0] = hi | OUT as u64;
         c.g[A1][0] = r.next_u32() as u64;
         c.g[A2][0] = r.next_u32() as u64;
@@ -751,7 +752,7 @@ mod tests {
     fn fog_bad_key_stops_after_the_first_chunk() {
         let mut c = crate::difftest::fresh();
         fog_setup(&mut c, 4);
-        c.bus.write32(FOG_KEY_TABLE + FOG_KEY_STRIDE * 6, 999);
+        ssx3_game_base::fog::with_fog_keys(&mut c, |k| k.keys[6].idx = 999);
         c.hooks.fatal = |_, pc, _| FATAL_PC.with(|p| p.set(pc));
         FATAL_PC.with(|p| p.set(0));
         assert!(fog_particle_man_draw_particles(&mut c, OUT).is_ok());

@@ -9,7 +9,10 @@
 //! with whole 64-bit argument lanes, so the call logs match the generated twins' (same-unit calls
 //! included). `PS2GraphicsMan_LoadTexture` copies its four caller stack words into a scratch frame
 //! of the old body's size and lends it to the one legacy call (accepted Rule 4 bridge); the box
-//! clip asks `vu0lib` for the answer of the VU0 routine the game ran (0x570).
+//! clip asks `vu0lib` for the answer of the VU0 routine the game ran (0x570). Its corners are read
+//! typed when the pointers lead into a `tBoundBox` part (`obj_node::BoundBox`, the transform
+//! modifiers' and multi nodes' boxes), else as guest bytes, and the test itself is the value core
+//! [`clip_test_box`] for callers that hold the corners as values.
 //!
 //! Floats: the brightness clamps/scale run on [`FpuF32`] in the old `c.le.s`/`min.s`/`mul.s` order,
 //! the matrix products on [`VuF32`] in the old `mula`/`madda`/`madda`/`madd` order, and the
@@ -31,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::lighting::read_irradiance;
+use ssx3_game_base::obj_node::{BoundBox, read_box};
 use ssx3_vu::vu::vu0lib::box_outside;
 
 type R<T> = Result<T, Unwound>;
@@ -508,10 +512,35 @@ pub fn ps2_graphics_man_update_view_matrices(c: &mut Cpu, gfx: u32) -> R<()> {
 
 /// `int PS2GraphicsMan_ClipTestBox(void*, const float* lo, const float* hi, const Mat4* m)`
 /// (0x37de88): 1 when all corners of the box are outside one side of the clip volume of `m`, 2 for
-/// a straddling box, else 0.
+/// a straddling box, else 0. The corners are read where the pointers lead ([`box_corner`]: a
+/// typed `tBoundBox` or the guest bytes); [`clip_test_box`] does the test.
 pub fn ps2_graphics_man_clip_test_box(c: &mut Cpu, lo_at: u32, hi_at: u32, m_at: u32) -> u32 {
-    let lo = v4_to_u32(rd_v4(c, lo_at));
-    let hi = v4_to_u32(rd_v4(c, hi_at));
+    let lo = box_corner(c, lo_at);
+    let hi = box_corner(c, hi_at);
+    clip_test_box(c, lo, hi, m_at)
+}
+
+/// The quad the old `lqc2` at `at` loaded (the address aligned down to 16 bytes): the `min` or
+/// `max` corner of the typed box ([`BoundBox`], keyed at its own address) when `at` is one of
+/// them, else the guest bytes (stack boxes, instance records, a rider's bounds, emitter boxes).
+fn box_corner(c: &mut Cpu, at: u32) -> [f32; 4] {
+    let at = at & !0xf;
+    if c.live_object::<BoundBox>(at).is_some() {
+        return read_box(c, at, |b| b.min);
+    }
+    let base = at.wrapping_sub(0x10);
+    if c.live_object::<BoundBox>(base).is_some() {
+        return read_box(c, base, |b| b.max);
+    }
+    v4_to_u32(rd_v4(c, at)).map(f32::from_bits)
+}
+
+/// The box clip of `PS2GraphicsMan_ClipTestBox` on corner values: the box `lo`..`hi` (the bits
+/// the VU loads) against the clip volume of the matrix at `m_at` (guest RAM). 1 when every
+/// corner is outside one side, 2 when the box straddles a side, else 0.
+pub fn clip_test_box(c: &mut Cpu, lo: [f32; 4], hi: [f32; 4], m_at: u32) -> u32 {
+    let lo = lo.map(f32::to_bits);
+    let hi = hi.map(f32::to_bits);
     let outside = box_outside(&read_mat(c, m_at).map(v4_to_u32), lo, hi);
     if outside.all != 0 {
         1
@@ -1860,7 +1889,9 @@ mod tests {
 
     // --- PS2GraphicsMan_ClipTestBox. ----------------------------------------------------------
     // Leaf (VU microprogram 0x570). Branches: inside (0), all-outside (1), straddling (2), negative
-    // w and random edge floats, unaligned input pointers.
+    // w and random edge floats, unaligned input pointers. Seeds 6..11 of every 12 put the corners
+    // in one typed box (`hi = lo + 0x10`, adopted stale) so the entry reads both corners typed (the
+    // unaligned seeds among them too: the loads align down onto the box).
 
     pair!(
         old_clip_test_box,
@@ -1869,85 +1900,117 @@ mod tests {
         a_ps2_graphics_man_clip_test_box
     );
 
+    /// The value core on its own: the corners read as the guest bytes the old `lqc2` loads.
+    fn new_clip_test_box_core(c: &mut Cpu) {
+        let (lo_at, hi_at, m_at) = (arg(c, 1), arg(c, 2), arg(c, 3));
+        let lo = v4_to_u32(rd_v4(c, lo_at)).map(f32::from_bits);
+        let hi = v4_to_u32(rd_v4(c, hi_at)).map(f32::from_bits);
+        let v = clip_test_box(c, lo, hi, m_at);
+        set_ret(c, v);
+        c.pc = c.g[RA][0] as u32;
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn clip_test_box_fixture(c: &mut Cpu, seed: u32, typed: bool) {
+        let mut r = prepare(c, seed, 0x0037_de88);
+        // The old twin runs VU0 program 0x570 through vcallmsr; the fresh test machine has
+        // no uploaded code segment, so route its microprogram through the hand-written VU0
+        // routine (what the game's uploaded segment selects by hash).
+        ssx3_ps2::platform::machine_of(&mut c.bus.plat)
+            .hw
+            .vu0
+            .fallback = Some(ssx3_ps2::vu::vu0lib::run);
+        let lo = FIX + 0x1000;
+        let hi = FIX + 0x1100;
+        let m = FIX + 0x1200;
+        fill(c, &mut r, lo - 0x20, 0x100 / 4);
+        fill(c, &mut r, hi - 0x20, 0x100 / 4);
+        fill(c, &mut r, m - 0x20, 0x100 / 4);
+        let one = 0x3f80_0000u32;
+        let zero = 0u32;
+        let lo_v: [u32; 4];
+        let hi_v: [u32; 4];
+        let mut mat = [
+            [one, zero, zero, zero],
+            [zero, one, zero, zero],
+            [zero, zero, one, zero],
+            [zero, zero, zero, one],
+        ];
+        match seed % 6 {
+            0 => {
+                lo_v = [0xbf80_0000, 0xbf80_0000, 0xbf80_0000, 0];
+                hi_v = [one, one, one, 0];
+            }
+            1 => {
+                lo_v = [0xbf80_0000, 0xbf80_0000, 0xbf80_0000, 0];
+                hi_v = [one, one, one, 0];
+                mat[3] = [0x4120_0000, 0, 0, one];
+            }
+            2 => {
+                lo_v = [0xc000_0000, 0xbf80_0000, 0xbf80_0000, 0];
+                hi_v = [0x4000_0000, one, one, 0];
+            }
+            3 => {
+                lo_v = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
+                hi_v = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
+                for row in mat.iter_mut() {
+                    *row = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
+                }
+            }
+            4 => {
+                // Past the far side only.
+                lo_v = [0xbf80_0000, 0xbf80_0000, 0x4000_0000, 0];
+                hi_v = [one, one, 0x4040_0000, 0];
+            }
+            _ => {
+                lo_v = [0xc000_0000, 0xbf80_0000, 0xbf80_0000, 0];
+                hi_v = [0x4000_0000, one, one, 0];
+                mat[3] = [0x3f00_0000, 0, 0, one];
+            }
+        }
+        // A typed box holds both corners: its maximum sits right after its minimum.
+        let boxed = typed && (seed / 6) % 2 == 1;
+        let hi = if boxed { lo + 0x10 } else { hi };
+        put_v4(c, lo, lo_v);
+        put_v4(c, hi, hi_v);
+        for (i, row) in mat.into_iter().enumerate() {
+            put_v4(c, m + 0x10 * i as u32, row);
+        }
+        let unaligned = seed % 4 == 3;
+        let (la, ha, ma) = if unaligned {
+            (lo + 8, hi + 4, m + 12)
+        } else {
+            (lo, hi, m)
+        };
+        c.g[A0][0] = full64(&mut r);
+        c.g[A1][0] = la as u64;
+        c.g[A2][0] = ha as u64;
+        c.g[A3][0] = ma as u64;
+        if boxed {
+            crate::difftest::adopt_stale::<BoundBox>(c, lo);
+        }
+    }
+
     #[test]
     fn ps2_graphics_man_clip_test_box_boundary() {
         fakes::boundary_mapped(
             old_clip_test_box,
             new_clip_test_box,
             96,
-            &|c, seed| {
-                let mut r = prepare(c, seed, 0x0037_de88);
-                // The old twin runs VU0 program 0x570 through vcallmsr; the fresh test machine has
-                // no uploaded code segment, so route its microprogram through the hand-written VU0
-                // routine (what the game's uploaded segment selects by hash).
-                ssx3_ps2::platform::machine_of(&mut c.bus.plat)
-                    .hw
-                    .vu0
-                    .fallback = Some(ssx3_ps2::vu::vu0lib::run);
-                let lo = FIX + 0x1000;
-                let hi = FIX + 0x1100;
-                let m = FIX + 0x1200;
-                fill(c, &mut r, lo - 0x20, 0x100 / 4);
-                fill(c, &mut r, hi - 0x20, 0x100 / 4);
-                fill(c, &mut r, m - 0x20, 0x100 / 4);
-                let one = 0x3f80_0000u32;
-                let zero = 0u32;
-                let lo_v: [u32; 4];
-                let hi_v: [u32; 4];
-                let mut mat = [
-                    [one, zero, zero, zero],
-                    [zero, one, zero, zero],
-                    [zero, zero, one, zero],
-                    [zero, zero, zero, one],
-                ];
-                match seed % 6 {
-                    0 => {
-                        lo_v = [0xbf80_0000, 0xbf80_0000, 0xbf80_0000, 0];
-                        hi_v = [one, one, one, 0];
-                    }
-                    1 => {
-                        lo_v = [0xbf80_0000, 0xbf80_0000, 0xbf80_0000, 0];
-                        hi_v = [one, one, one, 0];
-                        mat[3] = [0x4120_0000, 0, 0, one];
-                    }
-                    2 => {
-                        lo_v = [0xc000_0000, 0xbf80_0000, 0xbf80_0000, 0];
-                        hi_v = [0x4000_0000, one, one, 0];
-                    }
-                    3 => {
-                        lo_v = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
-                        hi_v = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
-                        for row in mat.iter_mut() {
-                            *row = [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()];
-                        }
-                    }
-                    4 => {
-                        // Past the far side only.
-                        lo_v = [0xbf80_0000, 0xbf80_0000, 0x4000_0000, 0];
-                        hi_v = [one, one, 0x4040_0000, 0];
-                    }
-                    _ => {
-                        lo_v = [0xc000_0000, 0xbf80_0000, 0xbf80_0000, 0];
-                        hi_v = [0x4000_0000, one, one, 0];
-                        mat[3] = [0x3f00_0000, 0, 0, one];
-                    }
-                }
-                put_v4(c, lo, lo_v);
-                put_v4(c, hi, hi_v);
-                for (i, row) in mat.into_iter().enumerate() {
-                    put_v4(c, m + 0x10 * i as u32, row);
-                }
-                let unaligned = seed % 4 == 3;
-                let (la, ha, ma) = if unaligned {
-                    (lo + 8, hi + 4, m + 12)
-                } else {
-                    (lo, hi, m)
-                };
-                c.g[A0][0] = full64(&mut r);
-                c.g[A1][0] = la as u64;
-                c.g[A2][0] = ha as u64;
-                c.g[A3][0] = ma as u64;
-            },
+            &|c, seed| clip_test_box_fixture(c, seed, true),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// The value core against the entry it was cut from, on the same fixture (guest corners).
+    #[test]
+    fn clip_test_box_core_boundary() {
+        fakes::boundary_mapped(
+            old_clip_test_box,
+            new_clip_test_box_core,
+            96,
+            &|c, seed| clip_test_box_fixture(c, seed, false),
             fakes::kernel_map,
             &[],
         );

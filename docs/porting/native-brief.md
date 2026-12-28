@@ -760,3 +760,28 @@ kernel services the function no longer uses, and anything uncertain.
   typed port (typed reads, or `release_object` before a register-level callee that reads the block), with a test
   where the live object and its block disagree. After the merge, diff the old units against the branch head to
   catch resurrected bodies, and check that no address is installed twice.
+- An adapter whose body makes a guest call (`gcall`, `call_full`, `call_at`) leaves `ra` at the job
+  sentinel; when the frame that used to save `ra` goes, save `ra` at the top and restore it on the way
+  out (`done_void`), or the function returns to `0x100004` (seen as "the run ended at 00100004").
+- A typed object that helpers find through `block_start` (name fields, rings, arrays) is only found
+  when its block is noted: a fixture adopts it after `note_block`, as the game's allocator does.
+- A stale gated fake for a callee the typed side now runs natively hides the old side's real work
+  (a no-op qsort fake left the old keys unsorted): delete it and let both sides run the real port.
+- In `guest_struct!` a field's doc comment goes after `0xNN =>`, not before the offset.
+- A crate's test binary is a second copy of the crate: a type declared in the crate itself (not in
+  `ssx3-game-base`) has a different `TypeId` in the test than in the library build the slot table
+  runs. A test that adopts such a type and then reaches a port of the same crate by address sees
+  the library copy write guest RAM under the live object. Declare shared types in
+  `ssx3-game-base`, or hook a gated fake that runs the test crate's own adapter.
+- A stale argument register a callee never reads (`Math_Asin`/`Math_Sin` take only `f12`) differs
+  once the caller is a value core; blank those lanes on both sides with `Map::As`.
+- `adopt_stale` inverts the guest bytes under the adopted object: no other fixture object may
+  overlap it (check each struct's full size against the neighbouring constants), and every fake
+  that reads an adoptable word reads it through the typed helper (`vbase`, `read_*`) or
+  `peek_span`, never `c.bus.read32`/`c.lw`.
+- A window (`peek_span`, `lend_span`, `peek_at`) opens structs, never typed arrays: they own no
+  guest bytes. Before a guest copy (`EA_MemCopy`, `memcpy`) reads a typed array's block, write the
+  array back with `c.sync_object(block)`; else the copy takes the stale guest bytes (the input map
+  copied its map file's text in place of its compiled code, and no input worked). A fixture for
+  such a copy writes the array's words through the typed setter after adopting it, and its copy
+  fake copies the guest bytes (a no-op fake hides the stale copy).

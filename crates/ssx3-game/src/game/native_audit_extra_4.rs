@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_anim, read_sequence};
+use ssx3_game_base::lighting::{Irradiance, with_irradiance};
 
 type R<T> = Result<T, Unwound>;
 
@@ -443,8 +444,14 @@ const SKY_ENTRY_INDEX: u32 = GP + 0x12d4;
 const ONE: u32 = 0x3f80_0000;
 
 /// `void Irradiance_Clear(Irradiance* irr)` (0x389260): zero the ten records (0xa0 bytes), as
-/// word stores.
+/// word stores. A set that lives as a typed `cIrradiance` (the rider's at `rider + 0x7c0`, the
+/// world light manager's) is cleared typed; any other address keeps the old word stores (the
+/// store address is word-aligned, also through the aliases of RAM).
 pub fn irradiance_clear(c: &mut Cpu, irr: u32) {
+    if c.live_object::<Irradiance>(irr).is_some() {
+        with_irradiance(c, irr, |s| s.vectors = [[0.0; 4]; 10]);
+        return;
+    }
     if let Some(at) = ram_span(irr & !3, IRRADIANCE_SIZE) {
         c.bus.ram[at..at + IRRADIANCE_SIZE as usize].fill(0);
         mark_span(c, at, IRRADIANCE_SIZE as usize);
@@ -882,7 +889,15 @@ mod tests {
                 c.pc = 0x0038_9260;
                 fill(c, &mut r, IRR - 0x40, 0x80);
                 let at = IRR + pick(&mut r, &[0, 0, 0, 4, 1, 3, 16]);
-                args(c, &[at.wrapping_add(alias(&mut r))]);
+                let at = at.wrapping_add(alias(&mut r));
+                // About half the seeds: the set at `IRR` is a typed `cIrradiance` (the typed
+                // clear); the others keep the old word stores at every alignment and alias.
+                if seed % 2 == 0 {
+                    c.object::<Irradiance>(IRR);
+                    args(c, &[IRR]);
+                } else {
+                    args(c, &[at]);
+                }
             },
             fakes::kernel_map,
             &[],

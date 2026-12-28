@@ -16,11 +16,13 @@ use ssx3_ee_rt::cpu::reg::{A0, A2, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, BANK_MONITOR, SOUND_SYS, SPEECH_SYS, read_audio, read_audio_base, with_audio,
-    with_audio_base,
+    BANK_MANAGER, BANK_MONITOR, SOUND_SYS, SPEECH_SYS, SsxAudio, audio_vbase, read_audio,
+    read_audio_base, with_audio, with_audio_base,
 };
+use ssx3_game_base::vbase::vbase;
 
 const BANK_SIZE: u32 = 0x60;
+#[cfg(test)]
 const AUDIO_PLAYER: u32 = 0x118;
 #[cfg(test)]
 const BANKS: u32 = 0xacc;
@@ -92,12 +94,13 @@ pub fn unload_bank(c: &mut Cpu, manager: u64, bank: u32) -> Flow {
 
 pub fn pause_sfx(c: &mut Cpu, audio: u64) -> Flow {
     if read_audio(c, audio as u32, |a| a.sfx_paused) == 0 {
-        let player = c.lw(field(audio, AUDIO_PLAYER));
+        // `cMusicSys::_vb$10cStreamSys`, then `cStreamSys::_vb$12cBankManager`.
+        let player = audio_vbase(c, audio as u32, SsxAudio::MUSIC_SYS_VBASE);
         with_audio(c, audio as u32, |a| a.sfx_paused = 1);
-        let sound = c.lw(player as u32);
-        with_audio_base(c, sound as u32, BANK_MANAGER, |a| a.monitor_paused = 1);
-        let player = c.lw(field(audio, AUDIO_PLAYER));
-        let sound = c.lw(player as u32);
+        let sound = vbase(c, player);
+        with_audio_base(c, sound, BANK_MANAGER, |a| a.monitor_paused = 1);
+        let player = audio_vbase(c, audio as u32, SsxAudio::MUSIC_SYS_VBASE);
+        let sound = sx(vbase(c, player));
         legacy_call(
             c,
             MONITOR_PAUSE_ALL,
@@ -158,7 +161,8 @@ pub fn stop_stream(c: &mut Cpu, speech: u64, owner_slot: u32) -> Flow {
     let stream = sx(read_audio_base(c, speech as u32, SPEECH_SYS, |a| {
         a.speech_instance
     }));
-    let streams = c.lw(owner as u32);
+    // `cSpeechSys::_vb$10cStreamSys`.
+    let streams = sx(vbase(c, owner as u32));
     legacy_call(c, STREAM_STOP, &[streams, stream])?;
     Ok(())
 }
@@ -186,8 +190,9 @@ pub fn resume_song(c: &mut Cpu, song: u64) -> Flow {
 pub fn stop_song(c: &mut Cpu, player: u64) -> Flow {
     for callback in TIMER_CALLBACKS {
         let callback = c.ld(callback);
-        let root = c.lw(player as u32);
-        let sound = c.lw(root as u32);
+        // `cMusicSys::_vb$10cStreamSys`, then `cStreamSys::_vb$12cBankManager`.
+        let root = vbase(c, player as u32);
+        let sound = sx(vbase(c, root));
         legacy_call(
             c,
             KILL_TIMERS_BY_CALLBACK,
@@ -197,14 +202,14 @@ pub fn stop_song(c: &mut Cpu, player: u64) -> Flow {
 
     let song = player_song(c, player);
     if song != 0 {
-        let root = c.lw(player as u32);
+        let root = vbase(c, player as u32);
         let bank = c.lw(field(song, SONG_BANK));
-        let sound = c.lw(root as u32);
+        let sound = sx(vbase(c, root));
         legacy_call(c, CANCEL_BANK, &[sound, bank])?;
 
-        let root = c.lw(player as u32);
+        let root = vbase(c, player as u32);
         let song = player_song(c, player);
-        let sound = c.lw(root as u32);
+        let sound = sx(vbase(c, root));
         let bank = c.lw(field(song, SONG_BANK));
         legacy_call(c, MANAGER_UNLOAD_BANK, &[sound, bank])?;
     }
@@ -422,7 +427,7 @@ mod tests {
             BANK_UNLOAD => c.bus.write32(MANAGER + BANKS, BANK_ARRAY + BANK_SIZE),
             MONITOR_PAUSE_ALL => {
                 assert_ne!(c.bus.read32(AUDIO + AUDIO_SFX_PAUSED), 0);
-                c.bus.write32(AUDIO + AUDIO_PLAYER, ROOT_TWO);
+                difftest::store32(c, AUDIO + AUDIO_PLAYER, ROOT_TWO);
                 c.bus.write32(AUDIO + AUDIO_SFX_PAUSED, 0x77);
             }
             INSTANCE_RESUME => {
@@ -441,11 +446,11 @@ mod tests {
             }
             STREAM_STOP => {
                 c.bus.write32(SONG + SPEECH_STREAM, 0x7788);
-                c.bus.write32(STREAM_OWNER, STREAM_ARRAY + 0x40);
+                difftest::store32(c, STREAM_OWNER, STREAM_ARRAY + 0x40);
             }
             KILL_TIMERS_BY_CALLBACK => {
                 let root = [ROOT_TWO, ROOT_THREE, ROOT_ONE][index as usize];
-                c.bus.write32(PLAYER, root);
+                difftest::store32(c, PLAYER, root);
                 if index < 2 {
                     c.bus.write64(
                         TIMER_CALLBACKS[index as usize + 1],
@@ -454,7 +459,7 @@ mod tests {
                 }
             }
             CANCEL_BANK => {
-                c.bus.write32(PLAYER, ROOT_TWO);
+                difftest::store32(c, PLAYER, ROOT_TWO);
                 c.bus.write32(PLAYER + PLAYER_SONG, SONG_TWO);
                 c.bus.write32(SONG_TWO + SONG_BANK, 0x8000_0007);
             }
@@ -622,6 +627,13 @@ mod tests {
         true
     );
 
+    /// The virtual-base words at `at` typed, their blocks wrong.
+    fn adopt_vbases(c: &mut Cpu, at: &[u32]) {
+        for &a in at {
+            difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, a);
+        }
+    }
+
     fn setup(c: &mut Cpu, seed: u32, entry: u32, object: u32) {
         difftest::elf_image(c);
         fakes::machine(c, seed, u64::from(MAGIC ^ entry), 0);
@@ -782,6 +794,10 @@ mod tests {
             }
             let active = c.bus.read32(AUDIO + AUDIO_SFX_PAUSED) == 0;
             expect(c, u32::from(active));
+            // Seeds 8..15 of every 16: the virtual-base words typed, their blocks wrong.
+            if (seed / 8) % 2 == 1 {
+                adopt_vbases(c, &[AUDIO + AUDIO_PLAYER, ROOT_ONE, ROOT_TWO, ROOT_THREE]);
+            }
         });
     }
 
@@ -920,6 +936,10 @@ mod tests {
                 c.bus.write32(UNWIND_AT, 0);
             }
             expect(c, 1);
+            // The second twelve seeds: the speech system's virtual-base word typed.
+            if seed >= 12 {
+                adopt_vbases(c, &[STREAM_OWNER]);
+            }
         });
     }
 
@@ -1002,6 +1022,10 @@ mod tests {
             }
             let destroy = if mutate { after_resume } else { has_song };
             expect(c, 4 + 2 * u32::from(has_song) + u32::from(destroy));
+            // The second 64 seeds: the virtual-base words typed, their blocks wrong.
+            if seed >= 64 {
+                adopt_vbases(c, &[PLAYER, ROOT_ONE, ROOT_TWO, ROOT_THREE]);
+            }
         });
     }
 

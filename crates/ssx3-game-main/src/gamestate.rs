@@ -4,9 +4,11 @@
 //! and replay-frame helpers.
 //!
 //! The game-module pointer (`gp-0x488`), the app pointer (`gp-0x848`), the script engine
-//! (`gp-0x84c`), the WScript cache (`gp+0xce8`), the world/cache/view/section/game-mode
-//! objects and the game-state objects stay in guest RAM at their original layouts and are
-//! reached through the named offsets below. Calls into code that is still register-level go
+//! (`gp-0x84c`), the WScript cache (`gp+0xce8`), the world/cache/section objects and the
+//! game-state objects stay in guest RAM at their original layouts and are reached through the
+//! named offsets below. The view manager (`GameViewMan`) and the game-mode manager
+//! (`cGameModeMan`) are read through their address-keyed typed helpers
+//! (`ssx3_game_base::view_man`, `ssx3_game_base::gamemode`). Calls into code that is still register-level go
 //! through `call_full` by address with whole 64-bit argument lanes (same-unit calls included,
 //! so the call logs match the generated bodies').
 //!
@@ -37,9 +39,11 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::{RIDERS, read_game_mode_man};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::{set_view_in_use, streamer};
+use ssx3_game_base::view_man::view_camera;
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -119,7 +123,8 @@ const APP_MODE_MAN: u32 = 0xc0;
 
 // `GameModule` fields.
 
-/// `GameViewMan` fields (camera array +0x4; camera view count at +0xb0).
+/// `GameViewMan::PlayerCamera[0]` (the code reads it through `view_camera`).
+#[cfg(test)]
 const VIEWS_CAMERA0: u32 = 0x4;
 
 /// `cAI` race-manager fields used by the game states.
@@ -127,9 +132,12 @@ const AI_COUNTDOWN_FRAMES: u32 = 0x1c;
 /// `sRacePlayer` field: the rider pointer.
 const PLAYER_RIDER: u32 = 0x18;
 
-/// `cGameModeMan` fields.
+/// `cGameModeMan` fields (the code reads them through `read_game_mode_man`).
+#[cfg(test)]
 const GM_NUMBER_AI: u32 = 0x10;
+#[cfg(test)]
 const GM_SIM_AI: u32 = 0x14;
+/// `iCharacters[0]` and `iCheatCharacters[0]`.
 const GM_CHARACTERS: u32 = 0x18;
 const GM_CHEAT_CHARACTERS: u32 = 0x40;
 
@@ -452,6 +460,26 @@ fn overlay_step1(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
+/// `iCharacters[k]` (`table` = [`GM_CHARACTERS`]) or `iCheatCharacters[k]`
+/// ([`GM_CHEAT_CHARACTERS`]) of the game-mode manager at `gm`, as the sign-extended register the
+/// old `lw` gave. A rider index past the ten the tables hold (the game never reaches one) reads
+/// the guest word at `gm + table + 4 * k`, as the old raw access did.
+fn game_mode_character(c: &mut Cpu, gm: u32, table: u32, k: u32) -> u64 {
+    if (k as usize) < RIDERS {
+        let cheat = table == GM_CHEAT_CHARACTERS;
+        let v = read_game_mode_man(c, gm, |m| {
+            if cheat {
+                m.cheat_characters[k as usize]
+            } else {
+                m.characters[k as usize]
+            }
+        });
+        sx(v as u32)
+    } else {
+        c.lw(gm.wrapping_add(table).wrapping_add(k.wrapping_mul(4)))
+    }
+}
+
 fn overlay_step2(c: &mut Cpu, this: u32) -> R<()> {
     let module = c.lw(gp_at(c, GP_GAME));
     let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
@@ -484,8 +512,7 @@ fn overlay_step2(c: &mut Cpu, this: u32) -> R<()> {
     }
     let module = c.lw(gp_at(c, GP_GAME));
     let race = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ai));
-    let num_ai_raw = c.lw((gm as u32).wrapping_add(GM_NUMBER_AI));
-    let sim_ai = c.lw((gm as u32).wrapping_add(GM_SIM_AI));
+    let (num_ai_raw, sim_ai) = read_game_mode_man(c, gm as u32, |m| (m.number_ai, m.sim_ai));
     let num_ai = sx((num_ai_raw as u32).wrapping_sub(sim_ai as u32));
     let base = c.read_object::<Ai, _>(race as u32, |a| a.players_allocated as u32);
 
@@ -493,21 +520,17 @@ fn overlay_step2(c: &mut Cpu, this: u32) -> R<()> {
     iface_submit(c, new_race)?;
 
     if (num_ai as i64) > 0 {
-        let mut ptr = sx((gm as u32)
-            .wrapping_add(GM_CHEAT_CHARACTERS)
-            .wrapping_add(base.wrapping_mul(4)));
-        let mut idx = sx(base);
+        let gm = gm as u32;
         let mut i: u32 = 0;
         loop {
-            let ch = c.lw((ptr as u32).wrapping_sub(GM_CHEAT_CHARACTERS - GM_CHARACTERS));
+            let k = i.wrapping_add(base);
+            let idx = sx(k);
+            let ch = game_mode_character(c, gm, GM_CHARACTERS, k);
             call_full(c, PLAYER_SET_CHAR, [new_player, idx, ch, 0, 0, 0, 0, 0])?;
             i = i.wrapping_add(1);
-            let alt = c.lw(ptr as u32);
+            let alt = game_mode_character(c, gm, GM_CHEAT_CHARACTERS, k);
             call_full(c, PLAYER_SET_ALT, [new_player, idx, alt, 0, 0, 0, 0, 0])?;
-            ptr = sx((ptr as u32).wrapping_add(4));
-            let more = (i as i64) < (num_ai as i64);
-            idx = sx(i.wrapping_add(base));
-            if !more {
+            if (i as i64) >= (num_ai as i64) {
                 break;
             }
         }
@@ -705,8 +728,8 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
     let step = c.lw(this.wrapping_add(GS_STEP));
     let views = c.read_object::<GameModule, _>(game as u32, |g| sx(g.view_man));
     let world = c.read_object::<GameModule, _>(game as u32, |g| sx(g.world));
-    let cam0 = c.lw((views as u32).wrapping_add(VIEWS_CAMERA0));
-    let view_id = sx(c.read_object::<GameCamera, _>(cam0 as u32, |g| g.stream_focus_id) as u32);
+    let cam0 = view_camera(c, views as u32, 0);
+    let view_id = sx(c.read_object::<GameCamera, _>(cam0, |g| g.stream_focus_id) as u32);
     let view_idx = (view_id < 1) as u64;
 
     if step == 1 {
@@ -1005,6 +1028,8 @@ mod tests {
     use crate::difftest::{hold_live, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::gamemode::GameModeMan;
+    use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv`).
@@ -2386,6 +2411,10 @@ mod tests {
                         put32(c, RACE + AI_ACTORS_ALLOCATED, 0xffff_ffff);
                     }
                 }
+                // Half the seeds: the game-mode manager is typed (its block stale).
+                if (seed / 34) % 2 == 1 {
+                    hold_live::<GameModeMan>(c, GM);
+                }
                 c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
             },
         );
@@ -2739,6 +2768,10 @@ mod tests {
                 }
                 if cfg_at(c, CFG_TRANS_FLAG) != 0 {
                     put32(c, TRANS + 0x44, 1);
+                }
+                // Half the seeds: the view manager is typed (its block stale).
+                if (seed / 24) % 2 == 1 {
+                    hold_live::<GameViewMan>(c, VIEWS);
                 }
                 c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
             },

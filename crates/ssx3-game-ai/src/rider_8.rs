@@ -8,7 +8,8 @@
 //! pointer anywhere else is read raw). Everything the old bodies parked on their stacks (the scaled bone
 //! vectors, the intermediate quaternions and positions) is Rust values; the only buffers left in
 //! a scratch frame below `sp` are the ones a register-level callee fills (`Math_SinCos`'s two
-//! floats, `Quat_Slerp`'s result), sized as the old frames gave them. Callees that are still
+//! floats), sized as the old frames gave them; `Quat_Slerp` is its value core
+//! (`quat_slerp_value`, the foot's rotation read typed). Callees that are still
 //! register-level are `gcall`s by address with the argument registers the old bodies set; the
 //! floats they read (`f12`) are set where the old bodies set them.
 //!
@@ -31,12 +32,11 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::{
-    BoneRecord, expose_skel_bone, local_pose_entry, set_skel_bone, skel_bone,
-};
+use ssx3_game_animation::animmodel::{BoneRecord, local_pose_entry, set_skel_bone, skel_bone};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider::LegInfo;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_bx::ps2main::quat_slerp_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -45,7 +45,9 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Quat_Slerp(Quat* out, const Quat* from, const Quat* to)`, the blend in `f12`.
+/// `Quat_Slerp(Quat* out, const Quat* from, const Quat* to)`, the blend in `f12`: called through
+/// its value core; the tests drop the old body's call.
+#[cfg(test)]
 const QUAT_SLERP: u32 = 0x0031_bcb0;
 /// `Math_SinCos(float angle, float* sin, float* cos)`, the angle in `f12`.
 const MATH_SIN_COS: u32 = 0x0031_be50;
@@ -102,7 +104,7 @@ const IFACE_COLLISION: u32 = 3;
 
 /// The old frames' lowest register save: the scratch buffers below `sp` that the register-level
 /// callees fill (`Math_SinCos` writes at `+0x70..0x88` in the lean frame, at `+0x120..0x130` in
-/// the leg frame; `Quat_Slerp` at `+0`).
+/// the leg frame).
 const LEG_FRAME: u32 = 0x130;
 const LEAN_FRAME: u32 = 0x90;
 /// The sine and cosine words the leg solver gets from the two `Math_SinCos` calls.
@@ -421,7 +423,8 @@ fn done_float(c: &mut Cpu, ra: u64, r: R<FpuF32>) {
 
 /// `void Rider_SolveLegIK(Rider* r, const int bones[3], const Xform* target, float blend)`
 /// (0x11f3d8): `bones` = {hip, knee, foot}. The foot transform moves to the target (`blend ==
-/// 1`) or towards it (position lerp, `Quat_Slerp` for the orientation); the knee angle follows
+/// 1`) or towards it (position lerp, `Quat_Slerp`'s value core for the orientation); the knee
+/// angle follows
 /// from the two bone lengths (the x of the scaled bone offsets) and the hip-foot distance (the
 /// cosine, clamped to [-1, 1], through `Math_Asin`); the hip is swung about `knee x foot` so that
 /// the leg reaches the foot (when the axis is longer than the epsilon); the knee transform is
@@ -448,21 +451,12 @@ fn solve_leg_ik(c: &mut Cpu, r: u32, leg: u32, target: u32, blend: FpuF32, buf: 
         let step = vscale(delta, vu(blend));
         let moved = vadd(bone_pos(c, model, foot_index), step);
         set_bone_pos(c, model, foot_index, moved);
+        // foot.rot = slerp(foot.rot, target.rot, blend): the foot read typed, the target's four
+        // words (no quad alignment), by value; `f12` holds the blend as the old call left it.
         c.f[12] = blend.0;
-        // `Quat_Slerp` reads the foot's rotation through a pointer: expose that bone.
-        let array = read_model(c, model, |m| m.bones);
-        expose_skel_bone(c, model, foot_index);
-        let foot = array.wrapping_add(foot_index << 5);
-        gcall(
-            c,
-            QUAT_SLERP,
-            [
-                buf,
-                foot.wrapping_add(XF_QUAT),
-                target.wrapping_add(XF_QUAT),
-            ],
-        )?;
-        let slerped = rdq(c, buf);
+        let to = [0, 4, 8, 0xc].map(|o| VuF32(rd32(c, target.wrapping_add(XF_QUAT + o))));
+        let from = bone_quat(c, model, foot_index);
+        let slerped = quat_slerp_value(c, from, to, blend)?;
         set_bone_quat(c, model, foot_index, slerped);
     }
 
@@ -842,17 +836,6 @@ mod tests {
             c.f[0] = (a * FpuF32(0x3fc9_0fdb)).0;
             0
         }
-        // Quat_Slerp: out = from + to * blend, lane by lane.
-        fake_slerp s10 OVERRIDE_0031BCB0 f_0031bcb0__generated |c| {
-            let (out, from, to) = (reg32(c, A0), reg32(c, A1), reg32(c, A2));
-            let t = FpuF32(c.f[12]);
-            for i in 0..4 {
-                let f = FpuF32(c.bus.read32(from + 4 * i));
-                let o = FpuF32(c.bus.read32(to + 4 * i));
-                c.bus.write32(out + 4 * i, (f + o * t).0);
-            }
-            0
-        }
         // RiderBase_GetMainStateName: a string address from the object.
         fake_state_name s00 OVERRIDE_00111830 f_00111830__generated |c| {
             reg32(c, A0) ^ 0x1234_5670
@@ -908,9 +891,28 @@ mod tests {
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
+    }
+
+    /// `float Math_Sin(float)` (`f12` in, `f0` out), called by `Quat_Slerp`.
+    const MATH_SIN: u32 = 0x0031_bf60;
+
+    /// The old leg solver's `Quat_Slerp` runs the real port (its `Math_Asin`/`Math_Sin` calls
+    /// are compared); the typed body calls its value core, so the call itself is not compared.
+    /// `Math_Asin` and `Math_Sin` read only `f12`: their `a0`..`a3` are stale registers (inside
+    /// the old slerp they still hold its out-buffer and quaternion pointers), compared as zero.
+    fn map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            QUAT_SLERP => fakes::Map::Drop(0),
+            MATH_ASIN | MATH_SIN => {
+                let mut m = *r;
+                m[1..5].fill(0);
+                fakes::Map::As(m)
+            }
+            _ => fakes::kernel_map(c, r),
+        }
     }
 
     /// A random float in `[-range, range)` (bits).

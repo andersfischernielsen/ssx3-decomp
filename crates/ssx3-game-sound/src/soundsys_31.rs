@@ -34,8 +34,9 @@ use crate::soundsys_37::{self, audio_push_params_bank_sound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, read_rider};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_visualfx::avalanche_6::proximity;
 
 type R<T> = Result<T, Unwound>;
@@ -56,17 +57,21 @@ const ARCADE_SAY: u32 = 0x002a_3c00;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// `SSXAudioSystem`: the monitor (`+0`), push bank/sample array pointers (`+4`/`+8`), the sound
-/// root holder (`+0x118`), the music-system vtable pointer (`+0x5558`), the mission-loop words
+/// `SSXAudioSystem`: the bank manager's virtual-base word (`cBankSys::_vb$12cBankManager`, `+0`),
+/// push bank/sample array pointers (`+4`/`+8`), the stream system's virtual-base word
+/// (`cMusicSys::_vb$10cStreamSys`, `+0x118`, the `cMusicSys` base; its target's own first word
+/// names the bank manager; both read with `audio_vbase`/`vbase`), the music-system vtable
+/// pointer (`+0x5558`), the mission-loop words
 /// (`+0x5fd0`/`+0x5fd4`), the avalanche playing handle (`+0x5ff4`), the three slot ids
 /// (`+0x6030..+0x6038`), the avalanche reference count (`+0x6040`), the copied avalanche data
 /// (`+0x6050..+0x606f`), the active sound index (`+0x6070`).
-const AUDIO_MONITOR: u32 = 0x0;
+#[cfg(test)]
+const AUDIO_MONITOR: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const AUDIO_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const AUDIO_PUSH_SAMPLE: u32 = 0x8;
-const AUDIO_SND_ROOT: u32 = 0x118;
+const AUDIO_SND_ROOT: u32 = SsxAudio::MUSIC_SYS_VBASE;
 const AUDIO_MUSIC_VT: u32 = 0x5558;
 #[cfg(test)]
 const MISSION_HANDLE: u32 = 0x5fd0;
@@ -227,14 +232,14 @@ fn push_common_entry(c: &mut Cpu, monitor: u32) -> R<()> {
 /// `Audio_PlayPushedSound(this, owner, gains, sample_table)`. The old body's explicit lanes are
 /// passed in full (`a3` = push-sample table pointer on the gain call).
 fn push_voice_and_play(c: &mut Cpu, this: u32, sample: u32) -> R<()> {
-    let monitor = rd32(c, this.wrapping_add(AUDIO_MONITOR));
+    let monitor = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     push_common_entry(c, monitor)?;
     // sys->pushBank[count] = 0; sys->pushSample[count] = sample.
-    let monitor_b = rd32(c, this.wrapping_add(AUDIO_MONITOR));
+    let monitor_b = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     let push_bank = read_audio(c, this, |a| a.bank_sys_bank);
     let count = bm(c, monitor_b, |a| a.opts_inst as u32);
     wr32(c, push_bank.wrapping_add(count.wrapping_shl(2)), 0);
-    let monitor_s = rd32(c, this.wrapping_add(AUDIO_MONITOR));
+    let monitor_s = audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE);
     let push_sample_tbl = read_audio(c, this, |a| a.bank_sys_patch);
     let count = bm(c, monitor_s, |a| a.opts_inst as u32);
     wr32(
@@ -244,9 +249,9 @@ fn push_voice_and_play(c: &mut Cpu, this: u32, sample: u32) -> R<()> {
     );
     // The holder cell is read before the gain call; the gain call returns the pointer stored in
     // the root monitor's handle array.
-    let holder = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
+    let holder = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
     let gain = gcall(c, GET_CHANNEL_GAIN, [this, 9, 0, push_sample_tbl])?;
-    let owner = rd32(c, holder);
+    let owner = vbase(c, holder);
     let count = bm(c, owner, |a| a.opts_inst as u32);
     let handles = bm(c, owner, |a| a.opts_vol_control);
     wr32(c, handles.wrapping_add(count.wrapping_shl(2)), gain);
@@ -323,8 +328,8 @@ pub fn ssx_audio_system_set_avalanche_sound(c: &mut Cpu, this: u64, on: u64) -> 
 
 /// The monitor that the audio system at `audio` plays its sounds on.
 fn sound_monitor(c: &mut Cpu, audio: u32) -> u32 {
-    let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
-    rd32(c, holder)
+    let holder = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
+    vbase(c, holder)
 }
 
 /// Plays sound 2 of bank 8 where the followed rider is, or the first one in a replay, as loud as the
@@ -341,13 +346,13 @@ fn start_avalanche_sound(c: &mut Cpu, this: u64) -> R<()> {
 
     audio_push_params_bank_sound(c, audio, 8, 2)?;
     // The game takes the holder of the monitor before each call, and the monitor after it.
-    let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
+    let holder = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
     let volume = call_words(c, CALC_AVALANCHE_VOLUME, &[this, sx(data)])?;
-    let monitor = rd32(c, holder);
+    let monitor = vbase(c, holder);
     soundsys_37::set_volume(c, monitor, volume as u32);
-    let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
+    let holder = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
     let gain = call_words(c, GET_CHANNEL_GAIN, &[this, 5, 0])?;
-    let monitor = rd32(c, holder);
+    let monitor = vbase(c, holder);
     soundsys_37::set_param(c, monitor, |a| a.opts_vol_control, gain as u32);
     let monitor = sound_monitor(c, audio);
     soundsys_37::set_position(c, monitor, data);
@@ -360,9 +365,9 @@ fn start_avalanche_sound(c: &mut Cpu, this: u64) -> R<()> {
     let callback = Addr(AVALANCHE_CALLBACK_KEY).read_u64_unaligned(c);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     set_callback(c, monitor, count, callback);
-    let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
+    let holder = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
     let camera = call_words(c, GET_CLOSEST_CAMERA, &[this, rider])?;
-    let monitor = rd32(c, holder);
+    let monitor = vbase(c, holder);
     soundsys_37::set_param(c, monitor, |a| a.opts_viewport, camera as u32);
     let monitor = sound_monitor(c, audio);
     soundsys_37::set_param(c, monitor, |a| a.opts_external_vol, 1);
@@ -374,9 +379,9 @@ fn start_avalanche_sound(c: &mut Cpu, this: u64) -> R<()> {
 /// Stops the sound, takes its callback off the monitor and clears the three slot ids.
 fn stop_avalanche_sound(c: &mut Cpu, audio: u32) -> R<()> {
     const LOOP_HEAD: u32 = 0x0029_e3e8;
-    let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
+    let holder = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
     let handle = read_audio(c, audio, |a| a.avalanche_loop_handle) as i64 as u64;
-    let queue = rd32(c, holder).wrapping_add(MONITOR_QUEUE);
+    let queue = vbase(c, holder).wrapping_add(MONITOR_QUEUE);
     c.f[12] = F32_TWO;
     call_words(c, BANK_MONITOR_STOP_HANDLE, &[sx(queue), handle, 1])?;
 
@@ -387,6 +392,7 @@ fn stop_avalanche_sound(c: &mut Cpu, audio: u32) -> R<()> {
     let entry = methods.wrapping_add(AVALANCHE_VT_SLOT);
     call_method(c, entry, [sx(queue), callback])?;
     for i in 0..3 {
+        // Kept: `SetAvalancheSound`'s driver test compares the events at this loop head.
         if i > 0 && event_due(c) {
             deliver_event_here(c, LOOP_HEAD);
         }
@@ -521,6 +527,22 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the four virtual-base words of the voice world (`W_THIS+0`, `W_THIS+0x118` and the
+    /// two holders; their blocks made stale) on about half the seeds, after every raw write.
+    fn adopt_vbases(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in [
+                W_THIS + AUDIO_MONITOR,
+                W_THIS + AUDIO_SND_ROOT,
+                W_HOLDER,
+                W_ALT_HOLDER,
+            ] {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
 
     /// `cRider`: the human/local audio flags (fixtures write them raw).
     const RIDER_HUMAN: u32 = 0x874;
@@ -591,11 +613,11 @@ mod tests {
             if mode == 1 {
                 let holder = c.bus.read32(CFG_HOLDER);
                 let alt = c.bus.read32(CFG_ALT_OWNER);
-                c.bus.write32(holder, alt);
+                crate::difftest::store32(c, holder, alt);
             } else if mode == 2 {
                 let this = c.bus.read32(CFG_THIS);
                 let alt_holder = c.bus.read32(CFG_ALT_HOLDER);
-                c.bus.write32(this.wrapping_add(AUDIO_SND_ROOT), alt_holder);
+                crate::difftest::store32(c, this.wrapping_add(AUDIO_SND_ROOT), alt_holder);
             }
             answer(c, v)
         };
@@ -1003,6 +1025,7 @@ mod tests {
         c.g[A3][0] = 0;
         c.f[12] = r.next_u32();
         c.f[13] = r.next_u32();
+        adopt_vbases(c, seed);
     }
 
     // Branches: +0x5fd4 zero (skip vtable call) and nonzero (music vtable slot 0x20 with three
@@ -1031,6 +1054,7 @@ mod tests {
         c.g[A3][0] = 0;
         c.f[12] = r.next_u32();
         c.f[13] = r.next_u32();
+        adopt_vbases(c, seed);
     }
 
     // Branches: rider+0x874 zero (skip), nonzero + rider+0x87c zero (skip), both nonzero (push
@@ -1081,8 +1105,18 @@ mod value_tests {
         s.always(PLAY_PUSHED, random);
         let slots = AUDIO + 0x6030;
         s.on_event(move |c, n| c.bus.write32(slots + 4 * (n % 3), n));
+        // The callee's store reaches the typed vbase word when one is live.
+        s.on_store(|c, addr, value| crate::difftest::store32(c, addr, value));
         c.g[A0][0] = pointer(r, AUDIO);
         c.g[A1][0] = on;
+        // About half the seeds: the bank and music systems' vbase words and the stream system's
+        // (the one `AUDIO + 0x118` names) are typed objects. Not in the unwinding runs: there the
+        // generated side keeps the fixture's live objects (only `compare` releases them), so a
+        // callee's store would reach the live word and not the RAM the generated body reads.
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 && s.unwinding_call().is_none() {
+            let channel = c.bus.read32(AUDIO + AUDIO_SND_ROOT);
+            ssx3_game_base::vbase::adopt_vbases(c, 0, &[AUDIO, AUDIO + AUDIO_SND_ROOT, channel]);
+        }
     }
 
     #[test]

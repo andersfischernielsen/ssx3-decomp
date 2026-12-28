@@ -35,8 +35,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, read_rider};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -184,8 +185,8 @@ fn load_grunt_slot(c: &mut Cpu, sys: u32, slot: u32, file: &[u8]) -> R<()> {
             c.sb(buf.wrapping_add(i as u32), *b as u64);
         }
         c.sb(buf.wrapping_add(path.len() as u32), 0);
-        let holder = rd32(c, sys.wrapping_add(SYS_SOUND_ROOT));
-        let bank_man = rd32(c, holder);
+        let holder = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+        let bank_man = vbase(c, holder);
         let _ = gcall(c, SND_BANK_LOAD_BANK, [bank_man, slot, buf, 0])?;
         Ok(())
     })
@@ -304,7 +305,11 @@ pub fn ssx_audio_system_pa_say_race_intro(c: &mut Cpu, this: u32) -> R<()> {
     let gpv = gp(c);
     let world = rd32(c, gpv.wrapping_sub(GP_WORLD_OFF));
     let mode_ptr = rd32(c, world.wrapping_add(WORLD_MODE_PTR));
-    let mode = c.lw(mode_ptr) as i64;
+    let mode = i64::from(ssx3_game_base::gamemode::read_game_mode_man(
+        c,
+        mode_ptr,
+        |m| m.heat_num,
+    ));
     if mode >= 2 {
         return Ok(());
     }
@@ -409,8 +414,8 @@ pub fn ssx_audio_system_schedule_intro_music(c: &mut Cpu, this: u32) -> R<()> {
     if gcall(c, SSX_IS_TRACK_GROUP5, [this])? != 0 {
         let _ = gcall(c, SSX_SET_MUSIC_STATE, [this, 0xd])?;
         let timer = c.bus.read64(TIMER_KEY_ADDR);
-        let holder = rd32(c, this.wrapping_add(SYS_SOUND_ROOT));
-        let monitor = rd32(c, holder).wrapping_add(0x1d8);
+        let holder = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+        let monitor = vbase(c, holder).wrapping_add(0x1d8);
         call_full8(
             c,
             BANK_MONITOR_ADD_TIMER,
@@ -419,8 +424,8 @@ pub fn ssx_audio_system_schedule_intro_music(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let holder = this.wrapping_add(SYS_SOUND_ROOT);
-    let root = rd32(c, holder);
-    let monitor = rd32(c, root).wrapping_add(0x1d8);
+    let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let monitor = vbase(c, root).wrapping_add(0x1d8);
     let sed = call_full8(
         c,
         GET_SELECTED_SONG_SED_VALUE,
@@ -544,23 +549,25 @@ pub fn crowd_audio_ctor(
     if inchrg != 0 {
         let sub_this = sx(this.wrapping_add(0x118));
         let owner = sx(this.wrapping_add(0x120));
-        wr32(c, this, owner as u32);
-        wr32(c, this.wrapping_add(0x2f8), sub_this as u32);
+        // The virtual-base words: `cBankSys` -> its bank manager, the manager's play options
+        // -> the sound-manager reference.
+        set_vbase(c, this, owner as u32);
+        set_vbase(c, this.wrapping_add(0x2f8), sub_this as u32);
         call_full8(
             c,
             SOUND_MANAGER_REF_CTOR,
             [sub_this, heap, banks, count, 0, 0, 0, 0],
         )?;
-        let a0 = c.lw(this);
+        let a0 = sx(vbase(c, this));
         call_full8(c, SND_BANK_MAN_CTOR, [a0, 0, banks, heap, 0, 0, 0, 0])?;
     }
     call_full8(c, MIDI_BANKS_CTOR, [sx(this), 0, banks, heap, 0, 0, 0, 0])?;
-    let v1 = rd32(c, this);
-    let v0 = rd32(c, v1.wrapping_add(0x1d8));
+    let v1 = vbase(c, this);
+    let v0 = vbase(c, v1.wrapping_add(0x1d8));
     wr32(c, v0.wrapping_add(0x4), VT_BANK_SUB);
-    let v1 = rd32(c, this);
+    let v1 = vbase(c, this);
     wr32(c, v1.wrapping_add(0xab0), VT_BANK_AB0);
-    let v0 = rd32(c, this);
+    let v0 = vbase(c, this);
     wr32(c, v0.wrapping_add(0x1d4), VT_BANK_SUB2);
     if inchrg == 0 {
         with_stack(c, 0xb0, |c, sp| {
@@ -572,15 +579,15 @@ pub fn crowd_audio_ctor(
             c.sd(sp.wrapping_add(8), q1);
             c.sd(sp.wrapping_add(0x10), q2);
             c.sd(sp.wrapping_add(0x18), q3);
-            let v0 = rd32(c, this);
+            let v0 = vbase(c, this);
             let lhu_base = c.lhu(VT_BANK_SUB + 8) as u32;
-            let v1 = rd32(c, v0.wrapping_add(0x1d8));
+            let v1 = vbase(c, v0.wrapping_add(0x1d8));
             let t3 = c.ld(VT_BANK_SUB2);
             wr32(c, v1.wrapping_add(4), sp);
             let v1_q = c.ld(VT_BANK_SUB2 + 0x28);
-            let t1 = rd32(c, this);
+            let t1 = vbase(c, this);
             let a3_q = c.ld(VT_BANK_SUB2 + 0x8);
-            let v0 = rd32(c, t1.wrapping_add(0x1d8));
+            let v0 = vbase(c, t1.wrapping_add(0x1d8));
             let t2_q = c.ld(VT_BANK_SUB2 + 0x10);
             let v0 = v0.wrapping_sub(0x118);
             let t0_q = c.ld(VT_BANK_SUB2 + 0x18);
@@ -598,7 +605,7 @@ pub fn crowd_audio_ctor(
             c.sd(sp.wrapping_add(0x50), a1_q);
             wr32(c, t1.wrapping_add(0x1d4), sp.wrapping_add(0x20));
             let v1_lhu = c.lhu(VT_BANK_SUB2 + 8) as u32;
-            let v0 = rd32(c, this);
+            let v0 = vbase(c, this);
             let v0 = v0.wrapping_sub(0x120);
             let v0 = this.wrapping_sub(v0);
             let v1 = v1_lhu.wrapping_add(v0);
@@ -617,22 +624,14 @@ pub fn crowd_audio_ctor(
         wr32(c, this.wrapping_add(0x18), 0);
     }
     wr32(c, this.wrapping_add(0xc), VT_CROWD);
-    let mut list = this.wrapping_add(CROWD_ENTRY_BASE);
-    let mut count: i64 = 2;
-    loop {
-        count -= 1;
+    // The three crowd entries, three sample lists each.
+    for entry in 0..3u32 {
+        let list = this
+            .wrapping_add(CROWD_ENTRY_BASE)
+            .wrapping_add(entry.wrapping_mul(CROWD_ENTRY_STRIDE));
         let _ = gcall(c, CROWD_INIT_SAMPLE_LIST, [list])?;
         let _ = gcall(c, CROWD_INIT_SAMPLE_LIST, [list.wrapping_add(0x18)])?;
         let _ = gcall(c, CROWD_INIT_SAMPLE_LIST, [list.wrapping_add(0x30)])?;
-        let more = count != -1;
-        list = list.wrapping_add(CROWD_ENTRY_STRIDE);
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, 0x002a_6b08);
-            }
-        } else {
-            break;
-        }
     }
     wr32(c, gp(c).wrapping_add(GP_CROWD_AUDIO), this);
     Ok(this)
@@ -1062,7 +1061,7 @@ mod tests {
             if c.bus.read32(CFG + CFG_CTOR_MUTATE) != 0 {
                 let this = c.bus.read32(CFG + CFG_CTOR_THIS);
                 let new = c.bus.read32(CFG + CFG_CTOR_NEW);
-                c.bus.write32(this, new);
+                crate::difftest::store32(c, this, new);
             }
             answer(c, 0)
         };
@@ -1073,7 +1072,7 @@ mod tests {
             if c.bus.read32(CFG + CFG_MIDI_MUTATE) != 0 {
                 let this = c.g[A0][0] as u32;
                 let new = c.bus.read32(CFG + CFG_MIDI_NEW);
-                c.bus.write32(this, new);
+                crate::difftest::store32(c, this, new);
             }
             answer(c, 0)
         };
@@ -1443,6 +1442,12 @@ mod tests {
                     CFG + CFG_SED_HI,
                     if seed % 5 == 0 { 0xdead_beef } else { 0 },
                 );
+                // Every other pair of paths: the virtual-base words typed, their blocks wrong.
+                if (seed / 4) % 2 == 1 {
+                    for at in [SYS + SYS_SOUND_ROOT, HOLDER] {
+                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+                    }
+                }
                 c.g[A0][0] = sx(SYS);
             },
         );
@@ -1588,6 +1593,13 @@ mod tests {
                 if variant % 4 == 2 { 1 } else { 0 },
             );
             put32(c, CFG + CFG_MIDI_NEW, CTOR_BANK);
+            // Seeds 3..5 of every six (both in-charge forms, both mutations): the virtual-base
+            // words typed, their blocks wrong (the fakes' mutations store through them).
+            if (seed / 3) % 2 == 1 {
+                for at in [CTOR_OBJ, CTOR_BANK + 0x1d8, CTOR_OBJ + 0x2f8] {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+                }
+            }
             c.g[A0][0] = sx(CTOR_OBJ);
             c.g[A1][0] = inchrg;
             c.g[A2][0] = banks;
@@ -1633,6 +1645,12 @@ mod tests {
                 };
                 put32(c, CFG + CFG_GRUNT_VOICE_LO, voice as u32);
                 put32(c, CFG + CFG_GRUNT_VOICE_HI, (voice >> 32) as u32);
+                // Odd seeds: the virtual-base words typed, their blocks wrong.
+                if seed % 2 == 1 {
+                    for at in [SYS + SYS_SOUND_ROOT, HOLDER] {
+                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+                    }
+                }
                 c.g[A0][0] = sx(SYS);
                 c.g[A1][0] = r.next_u32() as u64;
                 c.g[RA][0] = sx(0x0040_0000 + 8 * seed);

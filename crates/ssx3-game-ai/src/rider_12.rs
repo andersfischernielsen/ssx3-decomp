@@ -33,6 +33,7 @@ use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::rider_handler::{
     GATE_CONTROL, RESET_CONTROL, with_gate_control, with_reset_control,
 };
@@ -88,11 +89,14 @@ const SLOT_AI_INDEX: u32 = 7;
 const SLOT_RACING: u32 = 8;
 
 /// The game object (`gp - 0x848`): `+0x84` the world, whose `+0xc` -> `+0xc` is the tick count,
-/// `+0x84` the race state record, `+0x214` the race phase; `+0xc0` the settings record.
+/// `+0x84` the race state record, `+0x214` the race phase; `+0xc0` the game mode manager
+/// (`GameModeMan`: `is_timed_event` and `time_limit`, the race deadline).
 const GP_GAME: u32 = 0x848;
 const G_WORLD: u32 = 0x84;
 const G_SETTINGS: u32 = 0xc0;
+#[cfg(test)]
 const S_DEADLINE_ON: u32 = 0x88;
+#[cfg(test)]
 const S_SECONDS: u32 = 0x78;
 const T_STATE: u32 = 0x78;
 
@@ -483,11 +487,11 @@ pub fn rider_check_race_finish(c: &mut Cpu, r: u32) -> R<bool> {
         }
         let g = game(c);
         let settings = rd32(c, g.wrapping_add(G_SETTINGS));
-        if rd32(c, settings.wrapping_add(S_DEADLINE_ON)) != 0 {
+        if read_game_mode_man(c, settings, |m| m.is_timed_event) != 0 {
             let flags = rd32(c, SETTINGS_FLAGS);
             if (flags as i32 >> 9) & 1 == 0 {
                 let world = rd32(c, g.wrapping_add(G_WORLD));
-                let secs = rd32(c, settings.wrapping_add(S_SECONDS));
+                let secs = read_game_mode_man(c, settings, |m| m.time_limit);
                 let limit = event_ticks(c, world);
                 // An unsigned-to-float conversion: a negative count is halved (keeping the low
                 // bit) and doubled.
@@ -1571,6 +1575,11 @@ mod tests {
             c.bus.write32(CLOCK1 + 0xc, limit);
             for slot in [SL_SPEECH, SL_FIND, SL_REPLAY, SL_CTX, SL_ID] {
                 put_ans(c, slot, &[1, 1, 1]);
+            }
+            // Half the seeds: the game mode manager is a live typed object with wrong bytes
+            // behind it.
+            if seed / 2 % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, SETTINGS);
             }
             c.g[A0][0] = sx(RIDER);
         });

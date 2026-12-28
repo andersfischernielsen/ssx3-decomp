@@ -24,7 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::{Resource, world_resource};
-use ssx3_game_intersect::object_call_helpers::PathFollower;
+use ssx3_game_intersect::transform_modifiers::{SplineCursor, read_cursor, with_cursor};
 
 type R<T> = Result<T, Unwound>;
 
@@ -110,7 +110,6 @@ const SAVE_BYTES: u64 = 4;
 const TRACK_NODE_VALUE: u32 = 0x24;
 
 // Loop back-edge heads (event delivery points).
-const DEBUG_DRAW_LOOP_HEAD: u32 = 0x0034_5490;
 const UPDATE_LOOP_HEAD: u32 = 0x0034_40f8;
 const RENDER_LOOP_HEAD: u32 = 0x0034_4168;
 const SAVE_STATE_LOOP_HEAD: u32 = 0x0034_41e0;
@@ -175,18 +174,20 @@ fn group_key_matches(c: &mut Cpu, block: u32, self_low: u32, i: u32) -> bool {
 
 // --- MultiSplineModifier_DebugDrawPath (0x345430). --------------------------------------------
 
-/// `void MultiSplineModifier_DebugDrawPath(void* self, void* arg)` (0x345430): put the wake
-/// world's controller into mode 1 (clear bits 2..6 of the mode word, set bit 2) and clear its
-/// mode half at `+0x10` to -1; then draw every visible node of `self->+8->+0x68`'s list (count at
-/// `+0x20`, first node at `+0x24`, next at `+0x64`) through the renderer slot `+0x258` with
-/// `(node + 0x10, arg, 10)`.
+/// `void MultiSplineModifier_DebugDrawPath(cSpline* self, void* colour)` (0x345430,
+/// `cSpline::debugDraw`): put the wake world's controller into mode 1 (clear bits 2..6 of the mode
+/// word, set bit 2) and clear its mode half at `+0x10` to -1; then draw every visible node of the
+/// cursor's segment's list (`self->seg->+0x68`: count at `+0x20`, first node at `+0x24`, next at
+/// `+0x64`) through the renderer slot `+0x258` with `(node + 0x10, colour, 10)`. The colour is
+/// the multi-spline modifier's, passed on by address (it stays in guest RAM: the line drawer
+/// reads it there).
 pub fn multi_spline_modifier_debug_draw_path(c: &mut Cpu, this_full: u64, arg_full: u64) -> R<()> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let world_full = c.lw(gp.wrapping_add(GP_WAKE_WORLD));
     let world = world_full as u32;
-    let key = c.read_object(this, |f: &PathFollower| f.key);
-    let list = rd32(c, key.wrapping_add(MOD_NODE_LIST));
+    let seg = read_cursor(c, this, |k: &SplineCursor| k.seg);
+    let list = rd32(c, seg.wrapping_add(MOD_NODE_LIST));
     let count_full = c.lw(list.wrapping_add(LIST_COUNT));
     let first_node_full = c.lw(list.wrapping_add(LIST_FIRST));
 
@@ -217,9 +218,6 @@ pub fn multi_spline_modifier_debug_draw_path(c: &mut Cpu, this_full: u64, arg_fu
             node_full = c.lw(node.wrapping_add(NODE_NEXT));
             if remaining == 0 {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, DEBUG_DRAW_LOOP_HEAD);
             }
         }
     }
@@ -422,22 +420,24 @@ pub fn debounce_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<()> {
 
 // --- SplineModifier_InitPath (0x3451c0). ------------------------------------------------------
 
-/// `void SplineModifier_InitPath(PathFollower* self, u32 id)` (0x3451c0): put the follower on the
-/// first key of path `id`, found through the world instance's model sets (`sets[id & 0xff]`, then
-/// `refs[id >> 8]`, then the word at node `+0x24`), and keep the length
-/// `SplineModifier_GetPathLength(self)` answers.
+/// `void SplineModifier_InitPath(cSpline* self, u32 id)` (0x3451c0, `cSpline::init`): put the
+/// cursor on the first segment of spline `id`, found through the world instance's model sets
+/// (`sets[id & 0xff]`, then `refs[id >> 8]`, then the word at node `+0x24`), and keep the length
+/// `SplineModifier_GetPathLength(self)` answers. The cursor is written through `with_cursor`
+/// (typed when live, else its guest words: a null cursor of a failed allocation is never
+/// adopted).
 pub fn spline_modifier_init_path(c: &mut Cpu, this_full: u64, id_full: u64) -> R<()> {
     let this = this_full as u32;
     let id = id_full as u32;
     let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
     let block = world_resource(c, world, Resource::Spline, id);
-    let key = rd32(c, block.wrapping_add(TRACK_NODE_VALUE));
-    c.with_view(this, |f: &mut PathFollower| {
-        (f.id, f.index, f.key) = (id, 0, key);
+    let seg = rd32(c, block.wrapping_add(TRACK_NODE_VALUE));
+    with_cursor(c, this, |k| {
+        (k.spline_id, k.seg_index, k.seg) = (id, 0, seg);
     });
     call_full(c, SPLINE_GET_PATH_LENGTH, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     let length = f32::from_bits(c.f[0]);
-    c.with_view(this, |f: &mut PathFollower| f.length = length);
+    with_cursor(c, this, |k| k.length = length);
     Ok(())
 }
 
@@ -742,7 +742,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
-    use ssx3_game_intersect::object_call_helpers::make_follower_live;
+    use ssx3_game_intersect::object_call_helpers::make_cursor_live;
 
     const WORLD_SETS: u32 = 0x8;
     const TRACK_SET_REFS: u32 = 0x44;
@@ -901,7 +901,7 @@ mod tests {
     });
 
     // The typed callee on both sides, as in the game: the generated one would read the block of a
-    // live follower.
+    // live cursor.
     gated_fake!(typed_get_path_length, s11, f_003454e8__generated, |c| {
         let this = c.g[A0][0] as u32;
         c.f[0] = spline_modifier_get_path_length(c, this).0;
@@ -978,10 +978,10 @@ mod tests {
         };
     }
 
-    // --- The path follower as a live object. --------------------------------------------------
+    // --- The path cursor as a live object. ----------------------------------------------------
 
-    /// The old bodies work on the block: they get the live follower's words.
-    fn follower_released(c: &mut Cpu, body: GuestFn) {
+    /// The old bodies work on the block: they get the live cursor's words.
+    fn cursor_released(c: &mut Cpu, body: GuestFn) {
         c.release_object(c.g[A0][0] as u32);
         body(c);
     }
@@ -993,7 +993,7 @@ mod tests {
     pair_void!(
         old_debug_draw_path,
         new_debug_draw_path,
-        |c: &mut Cpu| follower_released(c, ssx3_ee::s11::f_00345430__generated),
+        |c: &mut Cpu| cursor_released(c, ssx3_ee::s11::f_00345430__generated),
         a_multi_spline_modifier_debug_draw_path
     );
 
@@ -1020,7 +1020,7 @@ mod tests {
             put32(c, world + WORLD_RENDERER, vt);
             put32(c, this + 0x8, holder);
             if r.next_u32() % 2 == 0 {
-                make_follower_live(c, this);
+                make_cursor_live(c, this);
             }
             put32(c, holder + MOD_NODE_LIST, list);
             let count: i32 = match seed % 5 {
@@ -1358,7 +1358,7 @@ mod tests {
     pair_void!(
         old_spline_init_path,
         new_spline_init_path,
-        |c: &mut Cpu| follower_released(c, ssx3_ee::s11::f_003451c0__generated),
+        |c: &mut Cpu| cursor_released(c, ssx3_ee::s11::f_003451c0__generated),
         a_spline_modifier_init_path
     );
 
@@ -1426,7 +1426,7 @@ mod tests {
                         put32(c, seg + 0x84, r.edge_f32());
                     }
                     if live {
-                        make_follower_live(c, this);
+                        make_cursor_live(c, this);
                     }
                     c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                     c.g[A1][0] = high_bits(&mut r, seed / 2) | id as u64;
@@ -1440,11 +1440,11 @@ mod tests {
     // An allocation that failed (the game goes on with a null modifier): the words land where the
     // old body put them, and no object is made there.
     #[test]
-    fn a_null_follower_is_not_adopted() {
+    fn a_null_cursor_is_not_adopted() {
         let mut c = crate::difftest::fresh();
         prepare(&mut c, 0, 0x0034_51c0);
         assert!(spline_modifier_init_path(&mut c, 0, 0x102).is_ok());
-        assert!(c.live_object::<PathFollower>(0).is_none());
+        assert!(c.live_object::<SplineCursor>(0).is_none());
         assert_eq!(c.bus.read32(0), 0x102);
     }
 

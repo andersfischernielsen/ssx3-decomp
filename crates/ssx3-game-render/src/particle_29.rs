@@ -40,6 +40,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{
     PARTICLE_IN_DYNAMIC, read_colour_emitter, read_dyn_emitter, read_particle_emitter,
 };
+use ssx3_game_base::emitter_rings::{read_colour, ring_quads};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -120,12 +121,6 @@ const TRAIL_PEND_OFFSET: u32 = 0xe0;
 
 /// Loop back-edge heads (event delivery points in the generated bodies).
 const ME_QP_COPY_HEAD: u32 = 0x0038_0e88;
-const ME_A_FIRST_HEAD: u32 = 0x0038_0fc0;
-const ME_A_OVER_HEAD: u32 = 0x0038_0ff8;
-const ME_A_LAST_HEAD: u32 = 0x0038_1028;
-const ME_B_FIRST_HEAD: u32 = 0x0038_1068;
-const ME_B_OVER_HEAD: u32 = 0x0038_10a0;
-const ME_B_LAST_HEAD: u32 = 0x0038_10d0;
 const ME_COLS_HEAD: u32 = 0x0038_1190;
 const ME_LOOP_HEAD: u32 = 0x0038_0dd8;
 const TRAIL_MATRIX_HEAD: u32 = 0x0038_14d8;
@@ -183,10 +178,20 @@ fn write_quads(c: &mut Cpu, mut dst: u32, src: &[u128], head: u32) {
     }
 }
 
-/// Copy `dst.len()` guest bytes from `src` to `dst` (the native form of `EA_MemCopy`).
-fn read_bytes(c: &mut Cpu, src: u32, dst: &mut [u8]) {
-    for (i, b) in dst.iter_mut().enumerate() {
-        *b = c.bus.read8(src.wrapping_add(i as u32));
+/// Copy `n` quadwords of the particle ring at `ring` (from index `from`) to the packet at `dst`
+/// (`CopyQuads` from a ring): one [`ring_quads`] lookup per run (in chunks, so a runaway count
+/// stays bounded in memory); quadwords past a typed ring's end read the guest words, as the old
+/// raw loop did. The old loop's event back edge is not kept (native code charges no cycles).
+fn copy_ring(c: &mut Cpu, mut dst: u32, ring: u32, mut from: u32, n: i32) {
+    let mut left = n.max(0) as u32;
+    while left > 0 {
+        let k = left.min(256);
+        for q in ring_quads(c, ring, from, k) {
+            c.bus.write128(dst, q);
+            dst = dst.wrapping_add(0x10);
+        }
+        from = from.wrapping_add(k);
+        left -= k;
     }
 }
 
@@ -399,48 +404,32 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
             };
             let (_, last_idx) = ps2_div(last.wrapping_add(wrap) as i32, m_u32 as i32);
 
-            // 'b_380fdc: address and length setup.
+            // 'b_380fdc: lengths and offsets (ring indices are s, 0 and last_idx).
             let e_u = last_idx as u32;
-            let e4 = e_u.wrapping_shl(2);
-            let e16 = e_u.wrapping_shl(4);
-            let last_c_addr = cols_ptr.wrapping_add(e4);
-            let last_b_addr = pos_b_ptr.wrapping_add(e16);
-            let last_a_addr = pos_a_ptr.wrapping_add(e16);
-            let s16 = (s as u32).wrapping_shl(4);
             let first16 = (first as u32).wrapping_shl(4);
-            let src_a = pos_a_ptr.wrapping_add(s16);
             let pad16 = (pad as u32).wrapping_shl(4);
-            let s4 = (s as u32).wrapping_shl(2);
             let cols_end_idx = (first as u32).wrapping_add(over as u32);
             let first4 = (first as u32).wrapping_shl(2);
 
             // posA: first quads, wrapped over quads, then the last quad.
-            if first != 0 {
-                copy_quads(c, cursor, src_a, first, ME_A_FIRST_HEAD);
-                cursor = cursor.wrapping_add(first16);
-            } else {
-                cursor = cursor.wrapping_add(first16);
-            }
+            copy_ring(c, cursor, pos_a_ptr, s as u32, first);
+            cursor = cursor.wrapping_add(first16);
             if over > 0 {
-                copy_quads(c, cursor, pos_a_ptr, over, ME_A_OVER_HEAD);
+                copy_ring(c, cursor, pos_a_ptr, 0, over);
                 cursor = cursor.wrapping_add((over as u32).wrapping_shl(4));
             }
-            copy_quads(c, cursor, last_a_addr, 1, ME_A_LAST_HEAD);
+            copy_ring(c, cursor, pos_a_ptr, e_u, 1);
             cursor = cursor.wrapping_add(0x10);
 
             // posB: pad to the fixed 44-quad slot, then first/over/last.
-            let src_b = pos_b_ptr.wrapping_add(s16);
             cursor = cursor.wrapping_add(pad16);
-            let dst_b = cursor;
-            if first != 0 {
-                copy_quads(c, dst_b, src_b, first, ME_B_FIRST_HEAD);
-            }
-            cursor = dst_b.wrapping_add(first16);
+            copy_ring(c, cursor, pos_b_ptr, s as u32, first);
+            cursor = cursor.wrapping_add(first16);
             if over > 0 {
-                copy_quads(c, cursor, pos_b_ptr, over, ME_B_OVER_HEAD);
+                copy_ring(c, cursor, pos_b_ptr, 0, over);
                 cursor = cursor.wrapping_add((over as u32).wrapping_shl(4));
             }
-            copy_quads(c, cursor, last_b_addr, 1, ME_B_LAST_HEAD);
+            copy_ring(c, cursor, pos_b_ptr, e_u, 1);
             cursor = cursor.wrapping_add(0x10);
 
             // Second pad to the fixed 44-quad slot, then the colour header.
@@ -449,28 +438,26 @@ pub fn ps2gm_draw_m_emitter(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<u64
             c.sd(cursor.wrapping_add(8), 0x6e2c_c06e_u64 << 32);
             cursor = cursor.wrapping_add(0x10);
 
-            // Folded EA_MemCopy calls into the old stack colour buffer.
-            let cols_src = cols_ptr;
-            let first_bytes = first4 as usize;
+            // Folded EA_MemCopy calls into the old stack colour buffer: colour words of the
+            // colour ring (indices s.., 0.., last_idx).
             if first > 0 {
-                read_bytes(c, cols_src.wrapping_add(s4), &mut cols[..first_bytes]);
+                for k in 0..first as u32 {
+                    let w = read_colour(c, cols_ptr, (s as u32).wrapping_add(k));
+                    let at = 4 * k as usize;
+                    cols[at..at + 4].copy_from_slice(&w.to_le_bytes());
+                }
             }
             if over > 0 {
-                let cols_src2 = cols_ptr;
-                let over_bytes = (over as u32).wrapping_shl(2) as usize;
                 let dst_off = first4 as usize;
-                read_bytes(
-                    c,
-                    cols_src2,
-                    &mut cols[dst_off..dst_off.wrapping_add(over_bytes)],
-                );
+                for k in 0..over as u32 {
+                    let w = read_colour(c, cols_ptr, k);
+                    let at = dst_off + 4 * k as usize;
+                    cols[at..at + 4].copy_from_slice(&w.to_le_bytes());
+                }
             }
             let last_off = (cols_end_idx as usize).wrapping_mul(4);
-            read_bytes(
-                c,
-                last_c_addr,
-                &mut cols[last_off..last_off.wrapping_add(4)],
-            );
+            let w = read_colour(c, cols_ptr, e_u);
+            cols[last_off..last_off + 4].copy_from_slice(&w.to_le_bytes());
 
             write_local_quads(c, cursor, &cols, ME_COLS_HEAD);
             cursor = cursor.wrapping_add(COLS_BYTES as u32);
@@ -705,6 +692,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::emitter_rings::{adopt_colour_ring, adopt_quad_ring};
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`DATA+0x3a60` / `0x5e25_0037`).
@@ -906,6 +894,15 @@ mod tests {
         }
         for i in 0..count {
             c.bus.write32(COLS + 4 * i, r.next_u32());
+        }
+        // Odd seeds hold the three rings as typed arrays (after every raw write to them).
+        if seed % 2 == 1 {
+            for ring in [POS_A, POS_B] {
+                c.note_block(ring, count * 16);
+                adopt_quad_ring(c, ring);
+            }
+            c.note_block(COLS, count * 4);
+            adopt_colour_ring(c, COLS);
         }
         c.g[A0][0] = match seed % 13 {
             0 => 0xdead_beef_0000_0000u64 | SELF as u64,

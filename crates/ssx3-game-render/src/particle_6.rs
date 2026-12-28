@@ -17,12 +17,14 @@
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::events::{deliver_event_here, event_due};
-use crate::irradiance_samples::Sample;
+use crate::guest::Addr;
+use crate::irradiance_samples::{Sample, read_sample, write_sample};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lighting::{read_irradiance, with_irradiance};
 
 // --- Guest layouts and constants. --------------------------------------------------------------
 
@@ -31,7 +33,6 @@ const VEC_X: u32 = 0x00;
 const VEC_Y: u32 = 0x04;
 const VEC_Z: u32 = 0x08;
 const VEC_W: u32 = 0x0c;
-const VEC4_STRIDE: u32 = 0x10;
 const VEC_COUNT: u32 = 10;
 
 /// The light record fields read by the spot and point light helpers.
@@ -54,10 +55,6 @@ const PSM_PSMT8: u32 = 0x0a;
 const PSM_PSMT4: u32 = 0x0c;
 
 /// Event back-edge heads of the old loops.
-const ADD_SCALED_LOOP: u32 = 0x0038_95b8;
-const ADD_SCALED_W_LOOP: u32 = 0x0038_9630;
-const SCALE_FIRST_LOOP: u32 = 0x0038_97b0;
-const SCALE_SECOND_LOOP: u32 = 0x0038_97e8;
 const V58_SPIN_LOOP: u32 = 0x0038_8cb0;
 const V58_TEXELS_LOOP: u32 = 0x0038_8cd8;
 
@@ -110,57 +107,42 @@ pub fn vec3_add_to(c: &mut Cpu, dst: u32, src: u32) {
 
 /// `void Irradiance_AddScaled(Vec4* dst, const Vec4* src, const Vec4* weights, float s)`
 /// (0x00389590): `dst[i] += src[i] * (s * weights)` with the components rotated (x by
-/// `s*w.y`, y by `s*w.z`, z by `s*w.w`, w by `s*w.x`) for ten vectors. The four scaled weights
-/// are loaded before the loop, and each vector's destination lanes are loaded before its first
-/// store, as the old body does.
+/// `s*w.y`, y by `s*w.z`, z by `s*w.w`, w by `s*w.x`) for ten vectors. `dst` and `src` are
+/// irradiance sets (typed when one lives at the address). The weights are read first and the
+/// whole source before the first store (overlapping sets in the old body only ever read words it
+/// had not stored yet).
 pub fn irradiance_add_scaled(c: &mut Cpu, dst: u32, src: u32, weights: u32, scale: FpuF32) {
     let kw = scale * rd_f(c, weights.wrapping_add(VEC_W));
     let kx = scale * rd_f(c, weights.wrapping_add(VEC_X));
     let ky = scale * rd_f(c, weights.wrapping_add(VEC_Y));
     let kz = scale * rd_f(c, weights.wrapping_add(VEC_Z));
-    for i in 0..VEC_COUNT {
-        let base = i.wrapping_mul(VEC4_STRIDE);
-        let d = dst.wrapping_add(base);
-        let s = src.wrapping_add(base);
-        let sx = rd_f(c, s);
-        let dx = rd_f(c, d);
-        let px = sx * ky;
-        let dy = rd_f(c, d.wrapping_add(VEC_Y));
-        let dz = rd_f(c, d.wrapping_add(VEC_Z));
-        let dw = rd_f(c, d.wrapping_add(VEC_W));
-        let dx = dx + px;
-        wr_f(c, d, dx);
-        let sy = rd_f(c, s.wrapping_add(VEC_Y));
-        let dy = dy + sy * kz;
-        wr_f(c, d.wrapping_add(VEC_Y), dy);
-        let sz = rd_f(c, s.wrapping_add(VEC_Z));
-        let dz = dz + sz * kw;
-        wr_f(c, d.wrapping_add(VEC_Z), dz);
-        let sw = rd_f(c, s.wrapping_add(VEC_W));
-        let dw = dw + sw * kx;
-        wr_f(c, d.wrapping_add(VEC_W), dw);
-        if i + 1 < VEC_COUNT && event_due(c) {
-            deliver_event_here(c, ADD_SCALED_LOOP);
+    let src = read_irradiance(c, src, |i| i.vectors);
+    with_irradiance(c, dst, |d| {
+        for (d, s) in d.vectors.iter_mut().zip(src) {
+            let lane = |v: f32| FpuF32(v.to_bits());
+            let out = [
+                lane(d[0]) + lane(s[0]) * ky,
+                lane(d[1]) + lane(s[1]) * kz,
+                lane(d[2]) + lane(s[2]) * kw,
+                lane(d[3]) + lane(s[3]) * kx,
+            ];
+            *d = out.map(|v| f32::from_bits(v.0));
         }
-    }
+    });
 }
 
 // --- Irradiance_AddScaledW (0x00389620). -------------------------------------------------------
 
 /// `void Irradiance_AddScaledW(Vec4* dst, const Vec4* src, float dt)` (0x00389620):
-/// `dst[i].w += src[i].w * dt` for ten vectors.
+/// `dst[i].w += src[i].w * dt` for ten vectors of two irradiance sets.
 pub fn irradiance_add_scaled_w(c: &mut Cpu, dst: u32, src: u32, dt: FpuF32) {
-    for i in 0..VEC_COUNT {
-        let base = i.wrapping_mul(VEC4_STRIDE);
-        let sw = rd_f(c, src.wrapping_add(base).wrapping_add(VEC_W));
-        let dw = rd_f(c, dst.wrapping_add(base).wrapping_add(VEC_W));
-        let prod = sw * dt;
-        let sum = dw + prod;
-        wr_f(c, dst.wrapping_add(base).wrapping_add(VEC_W), sum);
-        if i + 1 < VEC_COUNT && event_due(c) {
-            deliver_event_here(c, ADD_SCALED_W_LOOP);
+    let src = read_irradiance(c, src, |i| i.vectors);
+    with_irradiance(c, dst, |d| {
+        for (d, s) in d.vectors.iter_mut().zip(src) {
+            let sum = FpuF32(d[3].to_bits()) + FpuF32(s[3].to_bits()) * dt;
+            d[3] = f32::from_bits(sum.0);
         }
-    }
+    });
 }
 
 // --- Irradiance_Scale (0x003897a0). ------------------------------------------------------------
@@ -185,36 +167,9 @@ pub fn irradiance_scale_value(src: &Sample, scale: FpuF32) -> Sample {
 /// scale ten vectors by `scale` through the old stack buffer and copy them to `out`. All ten
 /// source vectors are read before `out` is written (the old body fills the buffer first).
 pub fn irradiance_scale(c: &mut Cpu, out: u32, src: u32, scale: FpuF32) {
-    let mut sample = [Vec4::default(); VEC_COUNT as usize];
-    for i in 0..VEC_COUNT {
-        let a = src.wrapping_add(i.wrapping_mul(VEC4_STRIDE));
-        sample[i as usize] = Vec4 {
-            x: VuF32(c.bus.read32(a)),
-            y: VuF32(c.bus.read32(a.wrapping_add(VEC_Y))),
-            z: VuF32(c.bus.read32(a.wrapping_add(VEC_Z))),
-            w: VuF32(c.bus.read32(a.wrapping_add(VEC_W))),
-        };
-        if i + 1 < VEC_COUNT && event_due(c) {
-            deliver_event_here(c, SCALE_FIRST_LOOP);
-        }
-    }
+    let sample = read_sample(c, Addr(src));
     let scaled = irradiance_scale_value(&sample, scale);
-    for i in 0..VEC_COUNT / 2 {
-        let base = i.wrapping_mul(2 * VEC4_STRIDE);
-        for k in 0..2u32 {
-            let v = scaled[(2 * i + k) as usize];
-            let d = out
-                .wrapping_add(base)
-                .wrapping_add(k.wrapping_mul(VEC4_STRIDE));
-            c.bus.write32(d, v.x.0);
-            c.bus.write32(d.wrapping_add(VEC_Y), v.y.0);
-            c.bus.write32(d.wrapping_add(VEC_Z), v.z.0);
-            c.bus.write32(d.wrapping_add(VEC_W), v.w.0);
-        }
-        if i + 1 < VEC_COUNT / 2 && event_due(c) {
-            deliver_event_here(c, SCALE_SECOND_LOOP);
-        }
-    }
+    write_sample(c, Addr(out), &scaled);
 }
 
 // --- Irradiance_SpotLightVector (0x0038a530). --------------------------------------------------
@@ -720,6 +675,7 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::lighting::Irradiance;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_6`).
     const GATE: u32 = DATA + 0x38f0;
@@ -929,6 +885,11 @@ mod tests {
                     _ => f32::from_bits(r.f32(2.0)),
                 };
                 c.f[12] = scale.to_bits();
+                // Live typed sets on half the seeds (not the overlapping shapes).
+                if seed / 4 % 2 == 1 && seed % 4 < 2 {
+                    c.object::<Irradiance>(dst);
+                    c.object::<Irradiance>(src);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | dst as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 3) | src as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 5) | weights as u64;
@@ -962,6 +923,11 @@ mod tests {
                     _ => f32::from_bits(r.f32(1.5)),
                 };
                 c.f[12] = dt.to_bits();
+                // Live typed sets on half the seeds (not the overlapping shape).
+                if seed / 3 % 2 == 1 && seed % 3 < 2 {
+                    c.object::<Irradiance>(dst);
+                    c.object::<Irradiance>(src);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | dst as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 3) | src as u64;
             },
@@ -1001,6 +967,11 @@ mod tests {
                     _ => f32::from_bits(r.f32(3.0)),
                 };
                 c.f[12] = scale.to_bits();
+                // Live typed sets on half the seeds (not the overlapping shape).
+                if seed / 3 % 2 == 1 && seed % 3 < 2 {
+                    c.object::<Irradiance>(out);
+                    c.object::<Irradiance>(src);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 3) | src as u64;
             },

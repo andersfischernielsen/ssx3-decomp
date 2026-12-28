@@ -13,17 +13,19 @@
 //! memory or comparisons have the PS2 results; the old `per_tick_turn_cos` rate conversion is
 //! kept (exact at 60 Hz). The old constructors' table copies and the rectangle frame are written
 //! into a `with_stack` buffer the size of the old frame and lent to the one callee that reads it.
-//! The rider handler's `cBoardTrailFX` part goes through the typed accessors in `rider_handler`, not raw offsets.
+//! The rider handler's `cBoardTrailFX` part goes through the typed accessors in `rider_handler`, not raw offsets;
+//! its `_vb$6cRider` word (`+0x0`, also the power-up trail's) through `vbase`/`set_vbase`. The batch
+//! renderer hands the renderer copies of each trail's six `BufVerts` words (a frame below the strips
+//! buffer) instead of pointers into the typed parts.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery timing at loop back edges (native
-//! code charges no cycles, so the 60 Hz boundary fixtures never make an event due), guest saved
+//! Not reproduced on purpose: cycle charges, event delivery at loop back edges and the empty
+//! delay loops (dropped: native code charges no cycles), guest saved
 //! registers, incidental FPU/VU/LH scratch registers (apart from the call arguments and the stack
 //! data the callees read), and stale argument lanes for callees that ignore them. Kernel
 //! services: none.
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::{Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -31,6 +33,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_board_trail_fx, with_board_trail_fx};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -64,7 +67,7 @@ const BOARD_STRIP_STRIDE: u32 = 0xa20;
 const BOARD_VBASE_OFF: u32 = 0xf0;
 const POWER_VBASE_OFF: u32 = 0x110;
 
-/// `cBoardTrailFX` fields.
+/// `cBoardTrailFX` fields: `BT_OWNER` is the part's `_vb$6cRider` word (`vbase`).
 const BT_OWNER: u32 = 0x00;
 const ID_COUNT: u32 = 48;
 
@@ -76,7 +79,6 @@ const GP_TRAIL_TEX_DIV: u32 = 0x14d8;
 const PT_RS_TOP: u32 = 0xe84;
 const PT_VTABLE: u32 = 0x10d8;
 const RS_SIZE: u32 = 0x14;
-const TRAIL_POINTS: u32 = 0x10;
 const TRAIL_RING: i32 = 0x36;
 const RC_VT_DRAW_TRAILS: u32 = 0x2c8;
 const MAX_STRIPS: i64 = 16;
@@ -168,7 +170,7 @@ pub fn c_board_trail_fx_should_emit(c: &mut Cpu, fx: u32, turn: FpuF32) -> u32 {
         });
         return 0;
     }
-    let rider = c.lw(fx.wrapping_add(BT_OWNER)) as u32;
+    let rider = vbase(c, fx.wrapping_add(BT_OWNER));
     let rider_pos = read_rider(c, rider, |r| r.ground_contact_point);
     let last_pos = read_board_trail_fx(c, fx, |t| t.last_cen).map(f32::to_bits);
     let mut diff = [0u32; 4];
@@ -221,20 +223,23 @@ pub fn c_board_trail_fx_should_emit(c: &mut Cpu, fx: u32, turn: FpuF32) -> u32 {
     1
 }
 
-/// Run `f` with the typed `cBoardTrailFX` parts at `trails` written back for raw readers.
-fn peek_trails<T>(c: &mut Cpu, trails: &[u32], f: impl FnOnce(&mut Cpu) -> T) -> T {
-    match trails.split_first() {
-        None => f(c),
-        Some((&t, rest)) => c.peek_span(t, 0xf0, |c| peek_trails(c, rest, f)),
-    }
-}
-
 // --- cBoardTrailFX_RenderBatch (0x2ea538). -----------------------------------------------------
+
+/// The copies of the used trails' six `BufVerts` words (`0x18` bytes each, up to 16), in a frame
+/// below the strips buffer: the strips point at them instead of into the typed trail parts.
+const VERTS_COPY: u32 = 6 * 4;
+const VERTS_FRAME: u32 = MAX_STRIPS as u32 * VERTS_COPY;
 
 /// `void cBoardTrailFX_RenderBatch(Trail** trails, int n)` (0x2ea538): push the render state,
 /// collect up to 16 strips (points, start, count, 0, scale) for the trails with at least two
 /// visible points, draw them through the renderer's `vt[0x2c8](ctx, strips, count)`, pop the
 /// state and leave the popped top in `v0`.
+///
+/// A strip's points word is the address of six vertex-buffer pointers. The old body pointed it
+/// at the trail's own `BufVerts` (`trail + 0x10`); the typed part's words are read here (typed)
+/// and copied into a frame below the strips buffer, and the strip points at the copy. The
+/// renderer only reads through it. The strips buffer handed to the draw call stays at the old
+/// `sp` (the `0x150` frame).
 pub fn cboard_trail_fx_render_batch(c: &mut Cpu, trails: u32, n: u64) -> R<u32> {
     with_stack(c, 0x150, |c, buffer| {
         let ctx = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_RENDER_CTX)) as u32;
@@ -249,67 +254,70 @@ pub fn cboard_trail_fx_render_batch(c: &mut Cpu, trails: u32, n: u64) -> R<u32> 
         c.sw(ctx.wrapping_add(PT_RS_TOP), sx(new_top));
         c.f[1] = FpuF32::ONE.0;
 
-        let div = c.lw((c.g[GP][0] as u32).wrapping_add(GP_TRAIL_TEX_DIV)) as i32;
-        let mut count: i64 = 0;
-        let mut used: Vec<u32> = Vec::new();
-        let mut cursor = buffer;
-        let mut at = trails;
-        let mut remaining = n;
-        if (remaining as i64) > 0 {
-            loop {
-                let trail = c.lw(at) as u32;
-                let len = read_board_trail_fx(c, trail, |t| t.buf_len);
-                if (len as i64) >= 2 {
-                    let head = read_board_trail_fx(c, trail, |t| t.buf_head) as u32;
-                    let v0 = (len as u32).wrapping_sub(0x39);
-                    let over = (len as u32).wrapping_sub(0x32) as i32;
-                    let mut cnt = (len as u32).wrapping_sub(2) as i32;
-                    let mut start = head.wrapping_sub(v0);
-                    if (over as i64) > 0 {
-                        start = start.wrapping_add(over as u32);
-                        cnt = cnt.wrapping_sub(over);
-                    }
-                    if (cnt as i64) >= 2 {
-                        let st = (start as i32) % TRAIL_RING;
-                        let room = count < MAX_STRIPS;
-                        let scale = FpuF32::ONE.div(FpuF32::from_i32(div));
-                        c.f[0] = scale.0;
-                        let pts = trail.wrapping_add(TRAIL_POINTS);
-                        if room {
-                            c.bus.write32(cursor.wrapping_add(4), st as u32);
-                            c.bus.write32(cursor, pts);
-                            used.push(trail);
-                            count += 1;
-                            c.bus.write32(cursor.wrapping_add(8), cnt as u32);
-                            c.bus.write32(cursor.wrapping_add(0x10), scale.0);
-                            c.bus.write32(cursor.wrapping_add(0xc), 0);
-                            cursor = cursor.wrapping_add(STRIP_SIZE);
+        // The copies' frame sits below the strips buffer; the renderer's frame goes below it.
+        with_stack(c, VERTS_FRAME, |c, copies| {
+            let div = c.lw((c.g[GP][0] as u32).wrapping_add(GP_TRAIL_TEX_DIV)) as i32;
+            let mut count: i64 = 0;
+            let mut cursor = buffer;
+            let mut at = trails;
+            let mut remaining = n;
+            if (remaining as i64) > 0 {
+                loop {
+                    let trail = c.lw(at) as u32;
+                    let (len, head, verts) = read_board_trail_fx(c, trail, |t| {
+                        (t.buf_len, t.buf_head as u32, t.buf_verts)
+                    });
+                    if (len as i64) >= 2 {
+                        let v0 = (len as u32).wrapping_sub(0x39);
+                        let over = (len as u32).wrapping_sub(0x32) as i32;
+                        let mut cnt = (len as u32).wrapping_sub(2) as i32;
+                        let mut start = head.wrapping_sub(v0);
+                        if (over as i64) > 0 {
+                            start = start.wrapping_add(over as u32);
+                            cnt = cnt.wrapping_sub(over);
+                        }
+                        if (cnt as i64) >= 2 {
+                            let st = (start as i32) % TRAIL_RING;
+                            let room = count < MAX_STRIPS;
+                            let scale = FpuF32::ONE.div(FpuF32::from_i32(div));
+                            c.f[0] = scale.0;
+                            if room {
+                                let pts = copies.wrapping_add(count as u32 * VERTS_COPY);
+                                for (k, v) in verts.into_iter().enumerate() {
+                                    c.bus.write32(pts.wrapping_add(4 * k as u32), v);
+                                }
+                                c.bus.write32(cursor.wrapping_add(4), st as u32);
+                                c.bus.write32(cursor, pts);
+                                count += 1;
+                                c.bus.write32(cursor.wrapping_add(8), cnt as u32);
+                                c.bus.write32(cursor.wrapping_add(0x10), scale.0);
+                                c.bus.write32(cursor.wrapping_add(0xc), 0);
+                                cursor = cursor.wrapping_add(STRIP_SIZE);
+                            }
                         }
                     }
-                }
-                remaining = sx((remaining as u32).wrapping_sub(1));
-                at = at.wrapping_add(4);
-                if (remaining as i64) <= 0 {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x002e_a5a0);
+                    remaining = sx((remaining as u32).wrapping_sub(1));
+                    at = at.wrapping_add(4);
+                    if (remaining as i64) <= 0 {
+                        break;
+                    }
                 }
             }
-        }
 
-        let ctx = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_RENDER_CTX)) as u32;
-        let vt = c.lw(ctx.wrapping_add(PT_VTABLE)) as u32;
-        let delta = c.lh(vt.wrapping_add(RC_VT_DRAW_TRAILS)) as u32;
-        let draw = c.lw(vt.wrapping_add(RC_VT_DRAW_TRAILS + 4)) as u32;
-        let sp = c.g[SP][0];
-        // The renderer reads the trails' point rings through the strips.
-        let _ = peek_trails(c, &used, |c| {
+            let ctx = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_RENDER_CTX)) as u32;
+            let vt = c.lw(ctx.wrapping_add(PT_VTABLE)) as u32;
+            let delta = c.lh(vt.wrapping_add(RC_VT_DRAW_TRAILS)) as u32;
+            let draw = c.lw(vt.wrapping_add(RC_VT_DRAW_TRAILS + 4)) as u32;
             call4(
                 c,
                 draw,
                 0x002e_a650,
-                [sx(ctx.wrapping_add(delta)), sp, sx(count as u32), sx(ctx)],
+                [
+                    sx(ctx.wrapping_add(delta)),
+                    sx(buffer),
+                    sx(count as u32),
+                    sx(ctx),
+                ],
             )
         })?;
 
@@ -519,18 +527,15 @@ pub fn transition_effect_draw_rect(
 
 // --- cBoardTrailFX_ctor (0x2e81e8). ------------------------------------------------------------
 
-/// Copy a table image with the old two-or-five `0x20`-byte loop chunks, its extra tail and its
-/// halfword delta patch, into the stack frame at `dst`.
-fn copy_table_frame(c: &mut Cpu, src: u32, dst: u32, chunks: u32, tail: u32, event_pc: u32) {
+/// Copy a table image with the old two-or-five `0x20`-byte loop chunks and its extra tail into
+/// the stack frame at `dst`.
+fn copy_table_frame(c: &mut Cpu, src: u32, dst: u32, chunks: u32, tail: u32) {
     for k in 0..chunks {
         let s = src.wrapping_add(0x20 * k);
         let d = dst.wrapping_add(0x20 * k);
         for j in 0..4u32 {
             let v = c.bus.read64(s.wrapping_add(8 * j));
             c.bus.write64(d.wrapping_add(8 * j), v);
-        }
-        if k + 1 < chunks && event_due(c) {
-            deliver_event_here(c, event_pc);
         }
     }
     if tail == 8 {
@@ -546,6 +551,36 @@ fn copy_table_frame(c: &mut Cpu, src: u32, dst: u32, chunks: u32, tail: u32, eve
     }
 }
 
+/// A part's two table images and the rider's offset in the full object.
+type Tables = (u32, u32, u32);
+
+fn copy_table_frame_patch(c: &mut Cpu, src: u32, dst: u32, delta: u32) {
+    let patched = (c.bus.read16(src.wrapping_add(8)) as u32).wrapping_add(delta) as u16;
+    c.bus.write16(dst.wrapping_add(8), patched);
+}
+
+/// The rider's three table words (`+0x6e8`, `+0x6d0`, `+0x6c0`: the cBeing vptr and the script
+/// object stay guest words): the two static images and the shared base table; with `copy` (a
+/// base constructor or a flags-zero destructor) the images are copied into `frame` with their
+/// entry deltas adjusted for `this` (`base_off` is the rider's offset in the full object), and
+/// the copies are published instead. `tables`: the two images and `base_off`.
+fn install_tables(c: &mut Cpu, this: u32, rider: u32, frame: u32, copy: bool, tables: Tables) {
+    let (table1, table2, base_off) = tables;
+    c.sw(rider.wrapping_add(0x6e8), table1 as u64);
+    c.sw(rider.wrapping_add(0x6d0), TABLE_B_OTHER as u64);
+    c.sw(rider.wrapping_add(0x6c0), table2 as u64);
+    if copy {
+        let delta = this.wrapping_sub(rider.wrapping_sub(base_off));
+        copy_table_frame(c, table1, frame, 2, 8);
+        c.sw(rider.wrapping_add(0x6e8), frame as u64);
+        copy_table_frame_patch(c, table1, frame, delta);
+        let dst2 = frame.wrapping_add(0x50);
+        copy_table_frame(c, table2, dst2, 5, 16);
+        c.sw(rider.wrapping_add(0x6c0), dst2 as u64);
+        copy_table_frame_patch(c, table2, dst2, delta);
+    }
+}
+
 /// `cBoardTrailFX* cBoardTrailFX_ctor(cBoardTrailFX* this, int fromDerived)` (0x2e81e8):
 /// construct the base rider at `this + 0xf0` unless derived, install the three table words
 /// (copying the table images to the stack and adjusting their entry deltas when not derived),
@@ -556,75 +591,37 @@ pub fn cboard_trail_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R
     let this = this_full as u32;
     with_stack(c, 0x140, |c, frame| {
         if from_derived != 0 {
-            let vbase = sx(this.wrapping_add(BOARD_VBASE_OFF));
-            c.sw(this, vbase);
-            let _ = call4(c, RIDER_CTOR, 0x002e_8218, [vbase, 0, 0, 0])?;
+            let base = this.wrapping_add(BOARD_VBASE_OFF);
+            set_vbase(c, this.wrapping_add(BT_OWNER), base);
+            let _ = call4(c, RIDER_CTOR, 0x002e_8218, [sx(base), 0, 0, 0])?;
         }
-        let vbase = c.lw(this) as u32;
-        c.sw(vbase.wrapping_add(0x6e8), BOARD_TABLE_1 as u64);
-        c.sw(vbase.wrapping_add(0x6d0), TABLE_B_OTHER as u64);
-        c.sw(vbase.wrapping_add(0x6c0), BOARD_TABLE_2 as u64);
-        if from_derived == 0 {
-            copy_table_frame(c, BOARD_TABLE_1, frame, 2, 8, 0x002e_826c);
-            let delta = this.wrapping_sub(vbase.wrapping_sub(BOARD_VBASE_OFF));
-            c.sw(vbase.wrapping_add(0x6e8), frame as u64);
-            copy_table_frame_patch(c, BOARD_TABLE_1, frame, delta);
-            let dst2 = frame.wrapping_add(0x50);
-            copy_table_frame(c, BOARD_TABLE_2, dst2, 5, 16, 0x002e_82d0);
-            c.sw(vbase.wrapping_add(0x6c0), dst2 as u64);
-            copy_table_frame_patch(c, BOARD_TABLE_2, dst2, delta);
-        }
-        with_board_trail_fx(c, this, |t| t.cur_slice_cap = 0);
-        let mut left = ID_COUNT as i32 - 1;
-        loop {
-            let id = left as usize;
-            with_board_trail_fx(c, this, |t| t.slice_caps[id] = -1);
-            left -= 1;
-            let more = left >= 0;
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002e_8338);
-            }
-        }
+        let rider = vbase(c, this.wrapping_add(BT_OWNER));
+        install_tables(
+            c,
+            this,
+            rider,
+            frame,
+            from_derived == 0,
+            (BOARD_TABLE_1, BOARD_TABLE_2, BOARD_VBASE_OFF),
+        );
+        with_board_trail_fx(c, this, |t| {
+            t.cur_slice_cap = 0;
+            t.slice_caps = [-1; ID_COUNT as usize];
+        });
         let alloc = call4(
             c,
             OPERATOR_NEW_NAMED,
             0x002e_8368,
             [BOARD_ALLOC_SIZE as u64, BOARD_ALLOC_TAG as u64, 0, 0],
         )?;
-        let mut v1 = 0x143i32;
-        loop {
-            v1 -= 1;
-            let more = v1 != -1;
-            if !more {
-                break;
+        // The six strips share the buffer, `0xa20` bytes apart.
+        let strip0 = alloc as u32;
+        with_board_trail_fx(c, this, |t| {
+            for (k, v) in t.buf_verts.iter_mut().enumerate() {
+                *v = strip0.wrapping_add(k as u32 * BOARD_STRIP_STRIDE);
             }
-            if event_due(c) {
-                deliver_event_here(c, 0x002e_8370);
-            }
-        }
-        with_board_trail_fx(c, this, |t| t.buf_verts[0] = alloc as u32);
-        let mut slot = 1usize;
-        let mut idx = 4i32;
-        let mut offset = BOARD_STRIP_STRIDE;
-        loop {
-            let base = read_board_trail_fx(c, this, |t| t.buf_verts[0]);
-            idx -= 1;
-            with_board_trail_fx(c, this, |t| t.buf_verts[slot] = base.wrapping_add(offset));
-            offset = offset.wrapping_add(BOARD_STRIP_STRIDE);
-            let more = idx >= 0;
-            slot += 1;
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002e_8398);
-            }
-        }
-        let strip0 = read_board_trail_fx(c, this, |t| t.buf_verts[0]);
-        with_board_trail_fx(c, this, |t| t.buf_id = 0);
+            t.buf_id = 0;
+        });
         let _ = call4(
             c,
             EA_MEMSET,
@@ -636,11 +633,6 @@ pub fn cboard_trail_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R
     })
 }
 
-fn copy_table_frame_patch(c: &mut Cpu, src: u32, dst: u32, delta: u32) {
-    let patched = (c.bus.read16(src.wrapping_add(8)) as u32).wrapping_add(delta) as u16;
-    c.bus.write16(dst.wrapping_add(8), patched);
-}
-
 // --- RiderBase_CtorPowerUpTrail (0x2eaae0). ----------------------------------------------------
 
 /// `RiderBase* RiderBase_CtorPowerUpTrail(RiderBase* self, int is_derived)` (0x2eaae0):
@@ -650,36 +642,19 @@ pub fn rider_base_ctor_power_up_trail(c: &mut Cpu, this_full: u64, from_derived:
     let this = this_full as u32;
     with_stack(c, 0x130, |c, frame| {
         if from_derived != 0 {
-            let vbase = sx(this.wrapping_add(POWER_VBASE_OFF));
-            c.sw(this, vbase);
-            let _ = call4(c, RIDER_CTOR, 0x002e_ab0c, [vbase, 0, 0, 0])?;
+            let base = this.wrapping_add(POWER_VBASE_OFF);
+            set_vbase(c, this.wrapping_add(BT_OWNER), base);
+            let _ = call4(c, RIDER_CTOR, 0x002e_ab0c, [sx(base), 0, 0, 0])?;
         }
-        let vbase = c.lw(this) as u32;
-        c.sw(vbase.wrapping_add(0x6e8), POWER_TABLE_1 as u64);
-        c.sw(vbase.wrapping_add(0x6d0), TABLE_B_OTHER as u64);
-        c.sw(vbase.wrapping_add(0x6c0), POWER_TABLE_2 as u64);
-        if from_derived == 0 {
-            copy_table_frame(c, POWER_TABLE_1, frame, 2, 8, 0x002e_ab58);
-            let delta = this.wrapping_sub(vbase.wrapping_sub(POWER_VBASE_OFF));
-            c.sw(vbase.wrapping_add(0x6e8), frame as u64);
-            copy_table_frame_patch(c, POWER_TABLE_1, frame, delta);
-            let dst2 = frame.wrapping_add(0x50);
-            copy_table_frame(c, POWER_TABLE_2, dst2, 5, 16, 0x002e_abbc);
-            c.sw(vbase.wrapping_add(0x6c0), dst2 as u64);
-            copy_table_frame_patch(c, POWER_TABLE_2, dst2, delta);
-        }
-        let mut v1 = 1i32;
-        loop {
-            let v0 = v1;
-            let more = v0 != -1;
-            v1 = v0 - 1;
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002e_ac20);
-            }
-        }
+        let rider = vbase(c, this.wrapping_add(BT_OWNER));
+        install_tables(
+            c,
+            this,
+            rider,
+            frame,
+            from_derived == 0,
+            (POWER_TABLE_1, POWER_TABLE_2, POWER_VBASE_OFF),
+        );
         let _ = call4(
             c,
             RIDER_POWER_TRAIL_RESET,
@@ -700,26 +675,21 @@ pub fn rider_base_ctor_power_up_trail(c: &mut Cpu, this_full: u64, from_derived:
 pub fn c_board_trail_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
     with_stack(c, 0x130, |c, frame| {
-        let vbase = c.lw(this) as u32;
-        c.sw(vbase.wrapping_add(0x6e8), BOARD_TABLE_1 as u64);
-        c.sw(vbase.wrapping_add(0x6d0), TABLE_B_OTHER as u64);
-        c.sw(vbase.wrapping_add(0x6c0), BOARD_TABLE_2 as u64);
-        if flags_full == 0 {
-            let delta = this.wrapping_sub(vbase.wrapping_sub(BOARD_VBASE_OFF));
-            copy_table_frame(c, BOARD_TABLE_1, frame, 2, 8, 0x002e_8454);
-            c.sw(vbase.wrapping_add(0x6e8), frame as u64);
-            copy_table_frame_patch(c, BOARD_TABLE_1, frame, delta);
-            let dst2 = frame.wrapping_add(0x50);
-            copy_table_frame(c, BOARD_TABLE_2, dst2, 5, 16, 0x002e_84b8);
-            c.sw(vbase.wrapping_add(0x6c0), dst2 as u64);
-            copy_table_frame_patch(c, BOARD_TABLE_2, dst2, delta);
-        }
+        let rider = vbase(c, this.wrapping_add(BT_OWNER));
+        install_tables(
+            c,
+            this,
+            rider,
+            frame,
+            flags_full == 0,
+            (BOARD_TABLE_1, BOARD_TABLE_2, BOARD_VBASE_OFF),
+        );
         let strip0 = read_board_trail_fx(c, this, |t| t.buf_verts[0]);
         if strip0 != 0 {
             let _ = call4(c, EA_MEM_FREE, 0x002e_8520, [sx(strip0), 0, 0, 0])?;
         }
         if flags_full & 2 != 0 {
-            let _ = call4(c, RIDER_DTOR, 0x002e_8538, [sx(vbase), 0, 0, 0])?;
+            let _ = call4(c, RIDER_DTOR, 0x002e_8538, [sx(rider), 0, 0, 0])?;
         }
         if flags_full & 1 != 0 {
             let _ = call4(c, BUILTIN_DELETE, 0x002e_854c, [this_full, 0, 0, 0])?;
@@ -861,6 +831,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::rider_handler::BoardTrailFx;
+    use ssx3_game_base::vbase::adopt_vbase;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardtrailfx_5`).
@@ -1092,8 +1064,24 @@ mod tests {
                 ssx3_ee::s09::f_002e4f10__generated,
             );
         }
+        // Per strip: the six vertex-buffer pointers its points word leads to (the trail's own
+        // `BufVerts` on the old side, the batch's copy on the typed side), then its start,
+        // count, zero and scale words.
+        let strips = c.g[A1][0] as u32;
         let count = (c.g[A2][0] as u32).min(16);
-        journal_bytes(c, c.g[A1][0] as u32, count * 0x14);
+        for k in 0..count {
+            let rec = strips.wrapping_add(k * 0x14);
+            let at = JOURNAL + k * 0x28;
+            let pts = c.bus.read32(rec);
+            for j in 0..6u32 {
+                let v = c.bus.read32(pts.wrapping_add(4 * j));
+                c.bus.write32(at + 4 * j, v);
+            }
+            for j in 1..5u32 {
+                let v = c.bus.read32(rec.wrapping_add(4 * j));
+                c.bus.write32(at + 0x14 + 4 * j, v);
+            }
+        }
         let ret = c.bus.read64(CFG_RET0);
         finish(c, ret, UNWIND_RENDER_DRAW);
     }
@@ -1208,7 +1196,8 @@ mod tests {
     // Branches: cooldown positive (count down return 0), zero and negative/0x8000_0000 (long
     // path); mode 1 (set cooldown and copy) and other modes; grounded, grinding and rail
     // combinations (30/110 thresholds); far/near distance with equal and differing w lanes;
-    // turn cosine below/equal/above the gp-0x39d0 threshold; noncanonical upper bits of `self`.
+    // turn cosine below/equal/above the gp-0x39d0 threshold; noncanonical upper bits of `self`;
+    // half the seeds with a typed `_vb$6cRider` word.
 
     pair_u32!(
         old_should_emit,
@@ -1280,6 +1269,10 @@ mod tests {
                 c.f[12] = turn;
                 c.f[13] = r.next_u32();
                 c.g[A0][0] = high_bits(&mut r, seed) | fx as u64;
+                // Half the seeds: the part's `_vb$6cRider` word is a live typed word.
+                if (seed / 3) % 2 == 1 {
+                    adopt_vbase(c, fx + BT_OWNER);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1290,8 +1283,9 @@ mod tests {
     // Branches: n <= 0 (zero, negative, sign-bit), positive small and a high-word-positive n
     // whose first decrement sign-extends the low word; trail len < 2, len 2/3 (cnt < 2), len 4..50
     // and len > 50 (over clipped, including start overflow/negative signed remainder); more than
-    // 16 valid trails (room false); divider zero, negative and large; strip buffer contents and
-    // draw call arguments journalled; unwinds at the draw virtual call.
+    // 16 valid trails (room false); divider zero, negative and large; the strip records (the six
+    // vertex-buffer pointers behind each points word, then start/count/zero/scale) and the draw
+    // call arguments journalled; unwinds at the draw virtual call; odd seeds with typed trails.
 
     pair_u32!(
         old_render_batch,
@@ -1382,6 +1376,12 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.next_u32();
             c.f[13] = r.next_u32();
+            // Odd seeds: the trails are live typed parts (after every raw write).
+            if seed % 2 == 1 {
+                for i in 0..20u32 {
+                    c.object::<BoardTrailFx>(TRAILS + i * 0x100);
+                }
+            }
         });
     }
 
@@ -1589,7 +1589,8 @@ mod tests {
     // pointer; three vbase table stores; stack table copies with extra tails and halfword delta
     // patches, and the `this+0` vbase pointer when derived is zero; 48 id halfwords; the
     // operator_new_named allocation (whole 64-bit result truncated to low32); strip pointer fill;
-    // EA_MemSet and Reset calls with their arguments; unwind at each of the four callees.
+    // EA_MemSet and Reset calls with their arguments; unwind at each of the four callees; half
+    // the seeds with a typed `_vb$6cRider` word.
 
     pair_u32!(
         old_ctor,
@@ -1641,13 +1642,18 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.next_u32();
             c.f[13] = r.next_u32();
+            // Half the seeds: the `_vb$6cRider` word is a live typed word (after every raw write).
+            if (seed / 4) % 2 == 1 {
+                adopt_vbase(c, THIS + BT_OWNER);
+            }
         });
     }
 
     // --- RiderBase_CtorPowerUpTrail. -----------------------------------------------------------
     // Branches: is_derived whole 64-bit zero/nonzero; base rider at this+0x110; power-up table
-    // stores and stack copies with delta patches; three-step no-op loop; Reset call with the
-    // whole incoming self; unwind at the base constructor and at Reset.
+    // stores and stack copies with delta patches; Reset call with the
+    // whole incoming self; unwind at the base constructor and at Reset; half the seeds with a
+    // typed `_vb$6cRider` word.
 
     pair_u32!(
         old_rider_ctor,
@@ -1691,6 +1697,10 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.next_u32();
             c.f[13] = r.next_u32();
+            // Half the seeds: the `_vb$6cRider` word is a live typed word (after every raw write).
+            if (seed / 4) % 2 == 1 {
+                adopt_vbase(c, THIS + BT_OWNER);
+            }
         });
     }
 
@@ -1699,7 +1709,7 @@ mod tests {
     // table stores only, including high-word-only flags); strip-0 pointer zero/nonzero with
     // sign-extended low word; flags bit 1 (base rider destroy) and bit 0 (operator delete); vbase
     // pointer varied so the delta patches are nonzero/negative; unwind at each of the three
-    // callees.
+    // callees; half the seeds with a typed `_vb$6cRider` word.
 
     pair_void!(
         old_dtor,
@@ -1759,6 +1769,10 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.next_u32();
             c.f[13] = r.next_u32();
+            // Half the seeds: the `_vb$6cRider` word is a live typed word (after every raw write).
+            if (seed / 8) % 2 == 1 {
+                adopt_vbase(c, THIS + BT_OWNER);
+            }
         });
     }
 }

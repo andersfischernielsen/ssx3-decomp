@@ -29,6 +29,8 @@ use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use crate::sound_state::{WorldSoundList, WorldTriggerInstance};
 use ssx3_ee_rt::Cpu;
+use ssx3_game_base::audio::{SsxAudio, audio_vbase};
+use ssx3_game_base::vbase::vbase;
 
 type Wtm = crate::sound_state::WorldTriggerManager;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -538,9 +540,10 @@ pub fn world_trigger_manager_trigger_to_patch(
             AUDIO_SYSTEM_GET_INSTANCE,
             [sx(entry) as u64, 0, 0, 0, 0, 0, 0, 0],
         )?;
-        let v1 = c.lw((app as u32).wrapping_add(0x118));
-        let v0 = c.lw(v1 as u32);
-        let rand_obj = c.lw((v0 as u32).wrapping_add(0x1d8));
+        // The music system's bank manager's options (`_vb$` words: typed while live).
+        let v1 = audio_vbase(c, app as u32, SsxAudio::MUSIC_SYS_VBASE);
+        let v0 = vbase(c, v1);
+        let rand_obj = sx(vbase(c, v0.wrapping_add(0x1d8)));
         let rnd = call_words64(c, AUDIO_RAND, [rand_obj, 0, 0, 0, 0, 0, 0, 0])?;
         let table3 = sx(c.read_object::<Wtm, _>(this, |m| m.trigger_table));
         let entry3 = s2.wrapping_add(table3 as u32);
@@ -677,9 +680,10 @@ pub fn trigger_to_patch_value(
             AUDIO_SYSTEM_GET_INSTANCE,
             [sx(entry) as u64, 0, 0, 0, 0, 0, 0, 0],
         )?;
-        let v1 = c.lw((app as u32).wrapping_add(0x118));
-        let v0 = c.lw(v1 as u32);
-        let rand_obj = c.lw((v0 as u32).wrapping_add(0x1d8));
+        // The music system's bank manager's options (`_vb$` words: typed while live).
+        let v1 = audio_vbase(c, app as u32, SsxAudio::MUSIC_SYS_VBASE);
+        let v0 = vbase(c, v1);
+        let rand_obj = sx(vbase(c, v0.wrapping_add(0x1d8)));
         let rnd = call_words64(c, AUDIO_RAND, [rand_obj, 0, 0, 0, 0, 0, 0, 0])?;
         let table3 = sx(c.read_object::<Wtm, _>(mgr, |m| m.trigger_table));
         let entry3 = s2.wrapping_add(table3 as u32);

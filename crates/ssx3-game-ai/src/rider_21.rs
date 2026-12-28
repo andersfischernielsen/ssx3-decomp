@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio_base};
+use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::{read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -494,8 +495,9 @@ fn a_rider_update_script_sounds(c: &mut Cpu) {
 // --- Rider_GetEquippedBolts. -------------------------------------------------------------------
 
 /// The profile's map from a bolt's item index (`+4` of the bolt entry, a halfword) to a slot
-/// index (halfwords, `+0x288`), and the 4-byte slots from `+0x290` whose flags halfword (`+2`) has
-/// bit `0x10` when the item is equipped.
+/// index (the pointer at `+0x288` to the "Profile Bolts Map", typed state read through
+/// `ssx3_game_base::profile_bolts::bolt_slot`), and the 4-byte slots from `+0x290` whose flags
+/// halfword (`+2`) has bit `0x10` when the item is equipped.
 const PROFILE_MAP: u32 = 0x288;
 const PROFILE_SLOTS: u32 = 0x290;
 const BOLT_ITEM: u32 = 0x4;
@@ -545,7 +547,7 @@ pub fn rider_get_equipped_bolts(c: &mut Cpu, rider: u32, list: u32) -> R<u32> {
         let entry = first.wrapping_add(BOLT_SIZE * i);
         let item = c.lh(entry.wrapping_add(BOLT_ITEM)) as u32;
         let map = rd32(c, profile.wrapping_add(PROFILE_MAP));
-        let slot = c.lh(map.wrapping_add(item << 1)) as i32;
+        let slot = bolt_slot(c, map, item);
         let slot_at = if slot < 0 {
             0
         } else {
@@ -632,6 +634,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x64b0;
@@ -885,6 +888,15 @@ mod tests {
                     .write16(BOLTS + 0x100 * k + BOLT_SIZE * i + BOLT_ITEM, item as u16);
             }
         }
+        // Half of the seeds read the eight profiles' maps from live typed maps (32 slots each;
+        // item -1 reads the last halfword of the previous profile's map, or the guest halfword
+        // before the first).
+        if (seed / 3) % 2 == 1 {
+            for p in 0..8u32 {
+                c.note_block(KEYS + 0x40 * p, 0x40);
+                adopt_profile_bolts_map(c, KEYS + 0x40 * p);
+            }
+        }
     }
 
     /// `Rider_GetEquippedBolts`, the answer stored in RAM. By seed: the cheat character (a third
@@ -893,8 +905,9 @@ mod tests {
     /// slot of the profile or to -1, which reads the flags at address 2, the flags having bit
     /// 0x10 in half the slots or random bits); the AI index, character, cheat and count answers
     /// by index, so an argument swapped between the character and the cheat id, or a stale
-    /// register, changes the data; the list pre-filled with random words. Not reachable: none (a
-    /// callee unwinding is covered by the machine's unwind index).
+    /// register, changes the data; the list pre-filled with random words; the profiles' maps
+    /// typed (half of the seeds) or guest halfwords. Not reachable: none (a callee unwinding is
+    /// covered by the machine's unwind index).
     #[test]
     fn rider_get_equipped_bolts_boundary() {
         fakes::boundary_mapped(old_geb, new_geb, 700, &setup_geb, fakes::kernel_map, &[]);

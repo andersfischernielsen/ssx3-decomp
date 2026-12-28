@@ -31,7 +31,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::ParticleEmitter;
+use ssx3_game_base::fog::with_fog_man;
 use ssx3_game_base::race::rider_handler::{read_cheat_fx, with_cheat_fx};
+use ssx3_game_base::vfx_man::{with_ai_vfx_man, with_vfx_man};
 
 type R<T> = Result<T, Unwound>;
 
@@ -440,6 +442,25 @@ pub fn ps2_visual_effects_man_is_handle_null(c: &mut Cpu, handle: u32) -> u32 {
 fn deleting_dtor(c: &mut Cpu, this_full: u64, flags_full: u64, off: u32, vtable: u32) -> R<u64> {
     let this = this_full as u32;
     c.sw(this.wrapping_add(off), vtable as u64);
+    delete_tail(c, this_full, flags_full, vtable)
+}
+
+/// The deleting destructors of the managers with a typed v-table field: `set_vptr` republishes
+/// `vtable` through the typed manager, then the shared tail runs.
+fn typed_deleting_dtor(
+    c: &mut Cpu,
+    this_full: u64,
+    flags_full: u64,
+    vtable: u32,
+    set_vptr: impl FnOnce(&mut Cpu, u32),
+) -> R<u64> {
+    set_vptr(c, this_full as u32);
+    delete_tail(c, this_full, flags_full, vtable)
+}
+
+/// The tail of a deleting destructor: `operator delete` when bit 0 of the flags is set; else the
+/// live `v0` is the v-table word.
+fn delete_tail(c: &mut Cpu, this_full: u64, flags_full: u64, vtable: u32) -> R<u64> {
     let tail = flags_full & 1;
     if tail != 0 {
         return call_full(c, OPERATOR_DELETE, [this_full, tail, 0, 0, 0, 0, 0, 0]);
@@ -463,6 +484,13 @@ fn free_effect_data_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64>
     Ok(TRANSITION_EFFECT_VTABLE as u64)
 }
 
+/// The fog manager's destructors: the typed v-table field, then the shared tail.
+fn fog_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
+    typed_deleting_dtor(c, this_full, flags_full, FOG_PARTICLE_VTABLE, |c, this| {
+        with_fog_man(c, this, |m| m.vptr = FOG_PARTICLE_VTABLE)
+    })
+}
+
 /// `VfxComponent_dtor` (0x2f7bf0): v-table at `+0`.
 pub fn vfx_component_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     deleting_dtor(c, this_full, flags_full, 0, VFX_VTABLE)
@@ -475,12 +503,12 @@ pub fn vfx_power_up_fx_toggles_dtor(c: &mut Cpu, this_full: u64, flags_full: u64
 
 /// `cPS2FogParticleMan_BaseDtor` (0x2f7f30): v-table at `+4`.
 pub fn c_ps2_fog_particle_man_base_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
-    deleting_dtor(c, this_full, flags_full, 4, FOG_PARTICLE_VTABLE)
+    fog_man_dtor(c, this_full, flags_full)
 }
 
 /// `cPS2FogParticleMan_dtor` (0x2f7f60): v-table at `+4`.
 pub fn c_ps2_fog_particle_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
-    deleting_dtor(c, this_full, flags_full, 4, FOG_PARTICLE_VTABLE)
+    fog_man_dtor(c, this_full, flags_full)
 }
 
 /// `VfxSplashToggles_dtor` (0x2f7f90): v-table at `+0`.
@@ -550,12 +578,24 @@ pub fn vfx_flags_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
 
 /// `VisualEffectsMan_dtor` (0x2f8310): v-table at `+0x44`.
 pub fn visual_effects_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
-    deleting_dtor(c, this_full, flags_full, 0x44, VISUAL_EFFECTS_MAN_VTABLE)
+    typed_deleting_dtor(
+        c,
+        this_full,
+        flags_full,
+        VISUAL_EFFECTS_MAN_VTABLE,
+        |c, this| with_vfx_man(c, this, |m| m.vptr = VISUAL_EFFECTS_MAN_VTABLE),
+    )
 }
 
 /// `AIVisualEffectsMan_dtor` (0x2f8340): v-table at `+4`.
 pub fn aivisual_effects_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
-    deleting_dtor(c, this_full, flags_full, 4, AI_VISUAL_EFFECTS_MAN_VTABLE)
+    typed_deleting_dtor(
+        c,
+        this_full,
+        flags_full,
+        AI_VISUAL_EFFECTS_MAN_VTABLE,
+        |c, this| with_ai_vfx_man(c, this, |m| m.vptr = AI_VISUAL_EFFECTS_MAN_VTABLE),
+    )
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -1535,6 +1575,21 @@ mod tests {
         };
         c.g[A2][0] = 0;
         c.g[A3][0] = 0;
+        // The managers with a typed v-table word run the typed path on about half the seeds
+        // (adopted stale after the raw writes): the fog manager's two destructors, the visual
+        // effects manager's and the AI manager's.
+        match entry {
+            0x002f_7f30 | 0x002f_7f60 => {
+                crate::difftest::maybe_stale::<ssx3_game_base::fog::FogParticleMan>(c, &mut r, this)
+            }
+            0x002f_8310 => {
+                crate::difftest::maybe_stale::<ssx3_game_base::vfx_man::VfxMan>(c, &mut r, this)
+            }
+            0x002f_8340 => {
+                crate::difftest::maybe_stale::<ssx3_game_base::vfx_man::AiVfxMan>(c, &mut r, this)
+            }
+            _ => {}
+        }
     }
 
     fn check_dtor(entry: u32, old: fn(&mut Cpu), new: fn(&mut Cpu)) {

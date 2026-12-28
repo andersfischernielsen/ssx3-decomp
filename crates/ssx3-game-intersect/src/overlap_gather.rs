@@ -5,12 +5,19 @@
 //!
 //! The hash and its cells are typed (`ssx3_game_base::nash`: the count of removals through
 //! `read_hash`, a cell through `read_cell`); the records are streamed data in guest RAM.
+//!
+//! Boxes: the box an object hands out (`getBoundBox`) is a `tBoundBox` keyed at its address
+//! ([`box_corners`]: typed when one lives there). The query box comes by value to the cores
+//! ([`overlap_list_gather_all_box`], [`overlap_list_gather_type2_box`]); the register entries read
+//! it through a window, as it is a typed field of another object (a rider's `bounds_min/max`, a
+//! light region's box). The instance's own box (`+0x60`/`+0x6c`) and the patch's (`+0x158`/
+//! `+0x164`) are three-float records of the world data and stay guest.
 
 use crate::abi::arg;
 use crate::call::Unwound;
 use crate::cell_walk::touched_cells;
 use crate::ps2f::FpuF32;
-use crate::worldsphtree::node_object_box;
+use crate::worldsphtree::{box_corners, node_object_box};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -30,6 +37,7 @@ const FLAG_OBJECT_BOX: u32 = 0x40;
 const PATCH_MIN: u32 = 0x158;
 const PATCH_MAX: u32 = 0x164;
 /// From the minimum of a box of two vectors to its maximum.
+#[cfg(test)]
 const BOX_MAX: u32 = 0x10;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -58,12 +66,8 @@ struct Gather {
 }
 
 impl Gather {
-    /// Walk the tree `nash` with the box at `aabb`.
-    fn run(c: &mut Cpu, nash: u32, aabb: u32, take: Take) -> R<Gather> {
-        // The box is usually a rider's own bounds (`bounds_min`, `bounds_max`).
-        let (min, max) = c.peek_at(&[aabb], |c| {
-            (rd_vec3(c, aabb), rd_vec3(c, aabb.wrapping_add(BOX_MAX)))
-        });
+    /// Walk the tree `nash` with the box `min`..`max`.
+    fn run(c: &mut Cpu, nash: u32, min: [FpuF32; 3], max: [FpuF32; 3], take: Take) -> R<Gather> {
         let mut found = Gather {
             min,
             max,
@@ -126,7 +130,8 @@ impl Gather {
             let Some(at) = node_object_box(c, instance)? else {
                 return Ok(false);
             };
-            (at, at.wrapping_add(BOX_MAX))
+            let (min, max) = box_corners(c, at);
+            return Ok(self.meets(min, max));
         } else {
             return Ok(false);
         };
@@ -135,13 +140,32 @@ impl Gather {
     }
 }
 
+/// The query box at `aabb`, read through a window: it is a typed field of another object (a
+/// rider's `bounds_min`/`bounds_max`, a light region's box), or a `tBoundBox` (typed when one
+/// lives there).
+fn query_box(c: &mut Cpu, aabb: u32) -> ([FpuF32; 3], [FpuF32; 3]) {
+    c.peek_at(&[aabb], |c| box_corners(c, aabb))
+}
+
 /// `void OverlapList_GatherAll(OverlapList* list, const float* box)` (0x332db8): fill the three
 /// tables with what the box at `aabb` meets.
 fn overlap_list_gather_all(c: &mut Cpu, list: u32, aabb: u32) -> R<()> {
+    let (min, max) = query_box(c, aabb);
+    overlap_list_gather_all_box(c, list, min, max)
+}
+
+/// `OverlapList_GatherAll` with the box by value (`min`, `max`: x, y and z of the corners): the
+/// value core typed callers use with a box they hold (a rider's bounds).
+pub fn overlap_list_gather_all_box(
+    c: &mut Cpu,
+    list: u32,
+    min: [FpuF32; 3],
+    max: [FpuF32; 3],
+) -> R<()> {
     const NAME: &str = "OverlapList_GatherAll";
     let nash = c.object::<OverlapList>(list).nash;
     let deletions = read_hash(c, nash, |h| h.removals);
-    let found = Gather::run(c, nash, aabb, Take::All)?;
+    let found = Gather::run(c, nash, min, max, Take::All)?;
     c.object::<OverlapList>(list).deletions = deletions;
     set_overlaps(c, list, OverlapKind::Instances, &found.instances, NAME)?;
     set_overlaps(c, list, OverlapKind::Patches, &found.patches, NAME)?;
@@ -151,9 +175,20 @@ fn overlap_list_gather_all(c: &mut Cpu, list: u32, aabb: u32) -> R<()> {
 /// `void OverlapList_GatherType2(OverlapList* list, const float* box)` (0x331450): fill the typed
 /// table only.
 fn overlap_list_gather_type2(c: &mut Cpu, list: u32, aabb: u32) -> R<()> {
+    let (min, max) = query_box(c, aabb);
+    overlap_list_gather_type2_box(c, list, min, max)
+}
+
+/// `OverlapList_GatherType2` with the box by value (the light region's box).
+pub fn overlap_list_gather_type2_box(
+    c: &mut Cpu,
+    list: u32,
+    min: [FpuF32; 3],
+    max: [FpuF32; 3],
+) -> R<()> {
     let nash = c.object::<OverlapList>(list).nash;
     let deletions = read_hash(c, nash, |h| h.removals);
-    let found = Gather::run(c, nash, aabb, Take::TypedOnly)?;
+    let found = Gather::run(c, nash, min, max, Take::TypedOnly)?;
     let l = c.object::<OverlapList>(list);
     l.deletions = deletions;
     l.instance_count = NOT_GATHERED;
@@ -204,6 +239,7 @@ mod tests {
     use crate::difftest::{DATA, Rng, elf_image, fill, hold_live, seed_count};
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::obj_node::BoundBox;
 
     const SEEDS: u32 = 300;
     const GATHER_ALL: u32 = 0x0033_2db8;
@@ -429,6 +465,13 @@ mod tests {
         fill(c, &mut r, LIST, OverlapList::SIZE / 4);
         c.bus.write32(LIST, NASH);
         hold_live::<OverlapList>(c, LIST);
+        // Half the seeds: the objects' boxes are typed (`tBoundBox` at the address `getBoundBox`
+        // answers), as the modifiers' constructors adopt them.
+        if seed % 2 == 1 {
+            for i in 0..tree.objects.min(0x80) {
+                hold_live::<BoundBox>(c, OBJECTS + 0x100 * i + OBJECT_BOX);
+            }
+        }
         c.g[A0][0] = sx(LIST);
         c.g[A1][0] = sx(BOX);
     }
@@ -460,6 +503,52 @@ mod tests {
         fakes::boundary_mapped(
             ssx3_ee::s11::f_00331450__generated,
             a_overlap_list_gather_type2,
+            SEEDS,
+            &|c, seed| {
+                setup(c, seed);
+                c.pc = GATHER_TYPE2;
+            },
+            objects_only,
+            &[],
+        );
+    }
+
+    /// The query box (the fixture's, in guest RAM) read here and handed to the value core.
+    fn a_gather_all_box(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let (list, aabb) = (arg(c, 0), arg(c, 1));
+        let (min, max) = (rd_vec3(c, aabb), rd_vec3(c, aabb + BOX_MAX));
+        let r = overlap_list_gather_all_box(c, list, min, max);
+        done(c, ra, r);
+    }
+
+    /// The same for `OverlapList_GatherType2`'s value core.
+    fn a_gather_type2_box(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let (list, aabb) = (arg(c, 0), arg(c, 1));
+        let (min, max) = (rd_vec3(c, aabb), rd_vec3(c, aabb + BOX_MAX));
+        let r = overlap_list_gather_type2_box(c, list, min, max);
+        done(c, ra, r);
+    }
+
+    /// The value cores against the entries they were cut from: the same walks and tables.
+    #[test]
+    fn overlap_list_gather_all_box_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s11::f_00332db8__generated,
+            a_gather_all_box,
+            SEEDS,
+            &setup,
+            objects_only,
+            &[],
+        );
+    }
+
+    #[test]
+    fn overlap_list_gather_type2_box_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s11::f_00331450__generated,
+            a_gather_type2_box,
             SEEDS,
             &|c, seed| {
                 setup(c, seed);

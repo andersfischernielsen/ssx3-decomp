@@ -35,8 +35,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_util::math_sincos::sin_cos;
 
 type R<T> = Result<T, Unwound>;
@@ -78,15 +79,19 @@ const CROWD_SOURCE_ACTIVE: u32 = 0x20;
 #[cfg(test)]
 const VOICE_OWNER: u32 = 0x80;
 
-/// `SSXAudioSystem` fields: the monitor (`+0`), push bank/sample arrays (`+4`, `+8`), the sound
-/// root whose first word is the monitor (`+0x118`), the speech system subobject (`+0x5560`), the
-/// ambience loop gain (`+0x5830`) and started flag (`+0x5834`).
-const AUDIO_MONITOR: u32 = 0x0;
+/// `SSXAudioSystem` fields: the bank manager's virtual-base word (`cBankSys::_vb$12cBankManager`,
+/// `+0`), push bank/sample arrays (`+4`, `+8`), the stream system's virtual-base word
+/// (`cMusicSys::_vb$10cStreamSys`, `+0x118`, whose own first word names the bank manager), the
+/// speech system subobject (`+0x5560`), the ambience loop gain (`+0x5830`) and started flag
+/// (`+0x5834`). The virtual-base words are read with `audio_vbase`/`vbase`.
+#[cfg(test)]
+const AUDIO_MONITOR: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const AUDIO_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const AUDIO_PUSH_SAMPLE: u32 = 0x8;
-const AUDIO_SND_ROOT: u32 = 0x118;
+#[cfg(test)]
+const AUDIO_SND_ROOT: u32 = SsxAudio::MUSIC_SYS_VBASE;
 const AUDIO_SPEECH_SYS: u32 = 0x5560;
 const AMBIENCE_LOOP_GAIN: u32 = 0x5830;
 #[cfg(test)]
@@ -271,7 +276,7 @@ pub fn ssx_audio_system_start_ambience_loop(c: &mut Cpu, sys: u32) -> R<()> {
     if read_audio(c, sys, |a| a.wind_playing) != 0 {
         return Ok(());
     }
-    let mon = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let mon = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     // New queue entry: count += 1, then copy the 24-byte template into the record.
     let count = bm(c, mon, |a| a.opts_inst as u32);
     bm_mut(c, mon, |a| a.opts_inst = count.wrapping_add(1) as i32);
@@ -321,18 +326,18 @@ pub fn ssx_audio_system_start_ambience_loop(c: &mut Cpu, sys: u32) -> R<()> {
     table_set(c, mon, |a| a.opts_map_to_max_vol, 4, 0, 0x7f);
     table_set(c, mon, |a| a.opts_close_on_end, 4, 0, 1);
     // pushBank[count] = 0; pushSample[count] = 0x20.
-    let mon_now = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let mon_now = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let bank_base = read_audio(c, sys, |a| a.bank_sys_bank);
     let count = bm(c, mon_now, |a| a.opts_inst as u32);
     wr32(c, bank_base.wrapping_add(count.wrapping_shl(2)), 0);
-    let mon_now = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let mon_now = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let sample_base = read_audio(c, sys, |a| a.bank_sys_patch);
     let count = bm(c, mon_now, |a| a.opts_inst as u32);
     wr32(c, sample_base.wrapping_add(count.wrapping_shl(2)), 0x20);
     // Through (*sys->sndRoot): gains[count] = &sys->ambienceGain (the typed `wind_volume`; the
     // bank monitor reads the gain through this pointer and resolves it where it uses it).
-    let root = rd32(c, sys.wrapping_add(AUDIO_SND_ROOT));
-    let root_mon = rd32(c, root);
+    let root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon = vbase(c, root);
     let count = bm(c, root_mon, |a| a.opts_inst as u32);
     let gains = bm(c, root_mon, |a| a.opts_vol_control);
     wr32(
@@ -341,15 +346,15 @@ pub fn ssx_audio_system_start_ambience_loop(c: &mut Cpu, sys: u32) -> R<()> {
         sys.wrapping_add(AMBIENCE_LOOP_GAIN),
     );
     // Table 0x7c[count] = 0.
-    let root = rd32(c, sys.wrapping_add(AUDIO_SND_ROOT));
-    let root_mon = rd32(c, root);
+    let root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon = vbase(c, root);
     let count = bm(c, root_mon, |a| a.opts_inst as u32);
     let table = bm(c, root_mon, |a| a.opts_close_on_end);
     wr32(c, table.wrapping_add(count.wrapping_shl(2)), 0);
     // Slots[count] = the 8-byte ambience key (the old body copied it from .data through a
     // stack-local pair of ldl/ldr and sdl/sdr).
-    let root = rd32(c, sys.wrapping_add(AUDIO_SND_ROOT));
-    let root_mon = rd32(c, root);
+    let root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let root_mon = vbase(c, root);
     let key = Addr(AMBIENCE_LOOP_KEY).read_u64_unaligned(c);
     let count = bm(c, root_mon, |a| a.opts_inst as u32);
     set_callback(c, root_mon, count, key);
@@ -790,6 +795,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_13`).
     const GATE: u32 = DATA + 0x23a0;
@@ -1497,6 +1503,12 @@ mod tests {
                 let key = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
                 c.bus.write64(AMBIENCE_LOOP_KEY, key);
                 c.g[A0][0] = sx(SYS);
+                // The three virtual-base words, adopted (stale blocks) on about half the seeds.
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                    for at in [SYS + AUDIO_MONITOR, SYS + AUDIO_SND_ROOT, ROOT] {
+                        crate::difftest::adopt_stale::<VbPtr>(c, at);
+                    }
+                }
             },
         );
     }

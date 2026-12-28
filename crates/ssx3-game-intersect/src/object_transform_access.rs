@@ -24,6 +24,8 @@
 //! matrix `index * 0x40` further (the cache pointer read after the call). The leaf
 //! `AnimObject_GetNodeIntersectMatrix` (0x34e320) answers the frame table's (+0x48) entry
 //! `index * 0xd0 + 0x90`, the engine's identity matrix (0x4ff1a0) without a table.
+//! Typed callers take the matrix's rows by value from the core `node_intersect_matrix` (the
+//! typed `FrameMatrix` when one lives there) instead of the pointer.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers; the stale
 //! `a1`..`a3` / `t0`..`t3` the old bodies leave for callees that do not read them (every callee
@@ -39,7 +41,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{node_flags, read_anim_node};
+use ssx3_game_base::obj_node::{node_flags, read_anim_node, read_frame_matrix};
 
 type R<T> = Result<T, Unwound>;
 
@@ -191,13 +193,40 @@ pub fn floating_get_anim_mat(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
 /// frame `node` (the frame table at +0x48, 0xd0 bytes a frame, the matrix at +0x90 of it, the
 /// product wrapped to 32 bits like the machine's `mult`), the identity matrix without a table.
 pub fn anim_object_get_node_intersect_matrix(c: &mut Cpu, this: u32, node: u32) -> u32 {
+    match frame_of(c, this, node) {
+        Some(frame) => frame.wrapping_add(FRAME_MATRIX),
+        None => IDENTITY_MATRIX,
+    }
+}
+
+/// The mesh frame `node` of the frame table of `this` (the product wrapped to 32 bits), `None`
+/// without a table.
+fn frame_of(c: &mut Cpu, this: u32, node: u32) -> Option<u32> {
     let frames = read_anim_node(c, this, |a| a.anim_frames);
     if frames == 0 {
-        return IDENTITY_MATRIX;
+        return None;
     }
-    frames
-        .wrapping_add(node.wrapping_mul(FRAME_SIZE))
-        .wrapping_add(FRAME_MATRIX)
+    Some(frames.wrapping_add(node.wrapping_mul(FRAME_SIZE)))
+}
+
+/// The value core of [`anim_object_get_node_intersect_matrix`] for typed callers: the four rows
+/// (float bits) of the matrix it points at. The frame's [`FrameMatrix`] is read typed when one
+/// lives there, else its guest words; without a frame table the engine's identity matrix in
+/// rodata (guest words).
+///
+/// [`FrameMatrix`]: ssx3_game_base::obj_node::FrameMatrix
+pub fn node_intersect_matrix(c: &mut Cpu, this: u32, node: u32) -> [[u32; 4]; 4] {
+    let words: [u32; 16] = match frame_of(c, this, node) {
+        Some(frame) => read_frame_matrix(c, frame, |f| f.matrix.map(f32::to_bits)),
+        None => {
+            let mut words = [0; 16];
+            for (i, w) in words.iter_mut().enumerate() {
+                *w = c.bus.read32(IDENTITY_MATRIX + 4 * i as u32);
+            }
+            words
+        }
+    };
+    std::array::from_fn(|r| std::array::from_fn(|k| words[4 * r + k]))
 }
 
 // --- The one-line modifier methods. ------------------------------------------------------------
@@ -856,6 +885,64 @@ mod tests {
                     ],
                 ),
             };
+        });
+    }
+
+    // --- The value core `node_intersect_matrix`. -------------------------------------------------
+
+    /// Four mesh frames (0xd0 each) for the core's fixture: their matrices at +0x90.
+    const FRAMES: u32 = DATA + 0x1_8000;
+    /// Where both sides store the matrix rows (the generated getter's answer followed through).
+    const ROWS: u32 = RESULT + 0x20;
+
+    // The old side follows the generated getter's pointer and stores the 0x40 bytes it points
+    // at; the typed side stores the core's rows. The core answers no pointer: `v0` is zeroed on
+    // both sides.
+    fn old_node_rows(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        ssx3_ee::s11::f_0034e320__generated(c);
+        if c.pc == ra as u32 {
+            let at = c.g[V0][0] as u32;
+            for i in 0..16 {
+                let w = c.bus.read32(at.wrapping_add(4 * i));
+                put32(c, ROWS + 4 * i, w);
+            }
+            c.g[V0][0] = 0;
+        }
+    }
+
+    fn typed_node_rows(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let rows = node_intersect_matrix(c, arg(c, 0), arg(c, 1));
+        for (i, w) in rows.as_flattened().iter().enumerate() {
+            put32(c, ROWS + 4 * i as u32, *w);
+        }
+        c.g[V0][0] = 0;
+        c.pc = ra as u32;
+    }
+
+    // Branches: no frame table (the identity rows from rodata, written by the fixture) and a
+    // table of four frames (index 0..3 with a random upper half that must not count), each
+    // frame matrix a guest one or, on half the seeds, a live `FrameMatrix` (its block stale).
+    #[test]
+    fn node_intersect_matrix_boundary() {
+        run(0x0034_e320, old_node_rows, typed_node_rows, &|c, r| {
+            fill(c, r, ANIM, 0x40);
+            fill(c, r, IDENTITY_MATRIX, 16);
+            fill(c, r, FRAMES, 4 * FRAME_SIZE / 4);
+            let table = if r.next_u32() % 3 == 0 { 0 } else { FRAMES };
+            put32(c, ANIM + ANIM_FRAMES, table);
+            c.g[A0][0] = junk(r, ANIM);
+            let index = r.next_u32() % 4;
+            c.g[A1][0] = junk(r, index);
+            if r.next_u32() % 2 == 0 {
+                for k in 0..4 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::obj_node::FrameMatrix>(
+                        c,
+                        FRAMES + k * FRAME_SIZE,
+                    );
+                }
+            }
         });
     }
 

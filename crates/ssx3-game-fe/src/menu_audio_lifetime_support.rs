@@ -12,6 +12,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MONITOR, STREAM_SYS, read_audio_base, with_audio_base};
+use ssx3_game_base::vbase::vbase;
 
 const BANK_LOADED: u32 = 0;
 const BANK_HANDLE: u32 = 4;
@@ -170,9 +171,10 @@ pub fn kill_timers_by_callback(c: &mut Cpu, monitor: u64, callback: u64) -> Flow
 
 pub fn destroy_song(c: &mut Cpu, song: u64, flags: u64, manager_slot: u32) -> Flow {
     let owner = c.lw(manager_slot);
-    let manager = c.lw(owner as u32);
+    // The music system's `_vb$10cStreamSys`, then the stream system's `_vb$12cBankManager`.
+    let manager = vbase(c, owner as u32);
     let bank = c.lw(field(song, SONG_BANK));
-    let queue = c.lw(manager as u32);
+    let queue = sx(vbase(c, manager));
     legacy_call(c, CANCEL_BANK, &[queue, bank])?;
     legacy_call(c, PATH_STOP_TRACKS, &[0x1100_0001])?;
     let config = c.lw(field(song, SONG_CONFIG));
@@ -967,6 +969,13 @@ mod tests {
                 2 + u32::from(extra) + u32::from(first) + u32::from(second) + u32::from(delete)
             };
             expect(c, total);
+            // Every mode with alternate unwind sites: the virtual-base words typed, their
+            // blocks wrong.
+            if (seed + unwind) % 2 == 1 {
+                for at in [OWNER, MANAGER] {
+                    difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+                }
+            }
         });
     }
 

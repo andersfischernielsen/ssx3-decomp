@@ -3,7 +3,9 @@
 //!
 //! The rider is read through the typed `Rider`. The trail, the six vertex strips, the render-state colour table at `0x4fa398` and
 //! the gp-relative constants stay in guest RAM at their original addresses and layouts, reached
-//! through the named offsets below. Calls into code that is still register-level go by address
+//! through the named offsets below. The rider is found through the part's typed `_vb$6cRider`
+//! word (`vbase`, read once). `cBoardTrailFX_IsActive` and `cBoardTrailFX_ShouldEmit` are typed
+//! ports of this crate, called directly (no window over the part). Calls into code that is still register-level go by address
 //! with whole 64-bit argument lanes (`call_full`), so the call logs match the generated bodies'.
 //!
 //! Floats: the VU vector arithmetic runs on [`VuF32`] in the old VU0 operation order (componentwise
@@ -17,12 +19,13 @@
 //! argument registers for callees that ignore them, volatile FPU/VU register leftovers, the dead
 //! `x < 0` arm of `btAtan2` (its argument is `AbsF(st)` so the comparison is never true), the
 //! dead `0x36 == 0` and count checks left from removed division-by-zero guards, event delivery at
-//! loop back edges (native code charges no cycles, so the 60 Hz boundary fixtures never make an
-//! event due), and the void function's incidental final `v0`. Kernel services: none.
+//! loop back edges (dropped: native code charges no cycles), the `f12` left for the old
+//! `ShouldEmit` call (its turn is passed as a value), and the void function's incidental final `v0`. Kernel services: none.
 
-use crate::abi::arg64;
+use crate::abi::arg;
+use crate::boardtrailfx::c_board_trail_fx_is_active;
+use crate::boardtrailfx_5::c_board_trail_fx_should_emit;
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -30,14 +33,13 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::rider_handler::{read_board_trail_fx, with_board_trail_fx};
 use ssx3_game_base::race::{Rider, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-const IS_ACTIVE: u32 = 0x002e_87e8;
-const SHOULD_EMIT: u32 = 0x002e_86f0;
 const RIDER_MAIN_STATE: u32 = 0x0011_fe98;
 const ANIM_STATE: u32 = 0x0031_2aa0;
 const ATAN_BLEND: u32 = 0x0031_c228;
@@ -53,10 +55,8 @@ const VERTEX_R: u32 = 0x10;
 const VERTEX_G: u32 = 0x14;
 const VERTEX_B: u32 = 0x18;
 
-/// `cBoardTrailFX`/`sBTrail_8938` fields.
+/// `cBoardTrailFX`/`sBTrail_8938` fields: `S_RIDER` is the part's `_vb$6cRider` word (`vbase`).
 const S_RIDER: u32 = 0x00;
-/// The size of the `cBoardTrailFX` part, lent to the register-level callees.
-const TRAIL_LEN: u32 = 0xf0;
 #[cfg(test)]
 const S_W1: u32 = 0x04;
 #[cfg(test)]
@@ -114,13 +114,6 @@ const GP_ATAN_PI_SUB: i32 = -0x39bc;
 const GP_ATAN_HALF_POS: i32 = -0x39c4;
 const GP_ATAN_HALF_NEG: i32 = -0x39c8;
 const GP_SPEED_SCALE: i32 = -0x39ac;
-
-/// Return addresses of the old loop back edges (event delivery points).
-const LOOP_COPY: u32 = 0x002e_8a70;
-const LOOP_COLOR: u32 = 0x002e_9d50;
-const LOOP_POS_W: u32 = 0x002e_9e80;
-const LOOP_RESTART: u32 = 0x002e_a168;
-const LOOP_HEAD_ADVANCE: u32 = 0x002e_a388;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -301,14 +294,12 @@ fn project_ground(pt: V4, ct: V4, normal: V4, ground_offset: FpuF32) -> V4 {
 /// vertex from the rider's board frame or limbs and ground contact, blend its colour/width,
 /// write the previous and head vertices of all six strips, and advance the ring head when
 /// `cBoardTrailFX_ShouldEmit` says to sample.
-pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
-    let this = this_full as u32;
+pub fn c_board_trail_fx_update(c: &mut Cpu, this: u32) -> R<()> {
     let head0 = read_board_trail_fx(c, this, |x| x.buf_head as u32);
     let mut prev = rem54(head0.wrapping_add(0x35));
 
-    let active = c.lend_span(this, TRAIL_LEN, |c| {
-        call_full(c, IS_ACTIVE, [this_full, 0, 0, 0, 0, 0, 0, 0])
-    })?;
+    // `cBoardTrailFX_IsActive` and `cBoardTrailFX_ShouldEmit` are typed: called directly.
+    let active = c_board_trail_fx_is_active(c, this)?;
     if active == 0 {
         let state = read_board_trail_fx(c, this, |x| x.state as u32);
         if state == 0 {
@@ -357,9 +348,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
                 wr32(c, dst.wrapping_add(VERTEX_G), v);
                 let v = rd32(c, src.wrapping_add(VERTEX_B));
                 wr32(c, dst.wrapping_add(VERTEX_B), v);
-                if i < 5 && event_due(c) {
-                    deliver_event_here(c, LOOP_COPY);
-                }
             }
         }
         with_board_trail_fx(c, this, |x| x.state = 0);
@@ -381,7 +369,8 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     with_board_trail_fx(c, this, |x| x.cur_height = lift.to_f32());
 
     // Pose from the rider's board frame (or limbs, below).
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
+    // The part's `_vb$6cRider` word: no callee rewrites it, so it is read once.
+    let rider = vbase(c, this.wrapping_add(S_RIDER));
     let pos = bone_row(c, rider, |r| r.bone_board_child, BONE_ROW3);
     let side_bone = bone_row(c, rider, |r| r.bone_board_child, BONE_ROW2);
     let fwd = bone_row(c, rider, |r| r.bone_board_child, BONE_ROW0);
@@ -458,7 +447,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     }
 
     // Travel direction.
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
     let velocity = rider_vec(c, rider, |r| r.velocity);
     let speed = vlen(velocity);
     let eps = rdf_gp(c, GP_SPEED_EPS);
@@ -469,7 +457,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         vscale(velocity, q)
     };
 
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
     let normal = rider_vec(c, rider, |r| r.ground_normal);
     let dot = vdot(dir, normal);
     let projected = vsub(dir, vscale(normal, dot));
@@ -482,7 +469,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     }
 
     // Contact vectors and side distances, then the top/bottom edges.
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
     let contact = rider_vec(c, rider, |r| r.ground_contact_point);
     let ct1 = vsub(pts[1], contact);
     let ct0 = vsub(pts[0], contact);
@@ -514,7 +500,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         project_ground(pts[2], ct2, normal, ground_offset)
     };
 
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
     let contact = rider_vec(c, rider, |r| r.ground_contact_point);
     let et = vsub(top, contact);
     let eb = vsub(bot, contact);
@@ -523,10 +508,8 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let st = FpuF32(vdot(et, across).0);
     let sb = FpuF32(vdot(eb, across).0);
 
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
     let second_state = call_full(c, RIDER_MAIN_STATE, [sx(rider) as u64, 0, 0, 0, 0, 0, 0, 0])?;
     if second_state == 2 {
-        let rider = rd32(c, this.wrapping_add(S_RIDER));
         let normal = rider_vec(c, rider, |r| r.ground_normal);
         let contact = rider_vec(c, rider, |r| r.ground_contact_point);
         let ground_offset = rdf_gp(c, GP_GROUND_OFFSET);
@@ -599,7 +582,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     }
 
     // Mid point, top/bottom edges, normal and widths.
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
     let normal = rider_vec(c, rider, |r| r.ground_normal);
     let contact = rider_vec(c, rider, |r| r.ground_contact_point);
     let ground_offset = rdf_gp(c, GP_GROUND_OFFSET);
@@ -613,16 +595,13 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let inner = vscale(n, VuF32(inner_scale.0));
     let outer_scale = rdf_gp(c, GP_OUTER_WIDTH_SCALE);
     let n_outer = vscale(n, VuF32(outer_scale.0));
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
     let snow = FpuF32::from_f32(read_rider(c, rider, |r| r.snow_offset));
     let min_snow = snow.min(zero);
     let outer_factor = min_snow.abs() + FpuF32(0x4120_0000);
     let outer = vscale(n_outer, VuF32(outer_factor.0));
     let lift_now = FpuF32::from_f32(read_board_trail_fx(c, this, |x| x.cur_height));
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
     let normal = rider_vec(c, rider, |r| r.ground_normal);
     let w = vscale(normal, VuF32(lift_now.0));
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
     let snow2 = FpuF32::from_f32(read_rider(c, rider, |r| r.snow_offset));
     let min_snow2 = snow2.min(zero);
     let h = vscale(normal, VuF32(min_snow2.0));
@@ -645,7 +624,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     write_pos(c, this, 5, prev_head, t);
 
     // Colour table lookup through the rider's virtual AI-index getter.
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
     let sub = rider.wrapping_add(R_SUB);
     let vt = rd32(c, sub);
     let delta = c.lh(vt.wrapping_add(SUB_VSLOT_DELTA)) as u32;
@@ -699,9 +677,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let head_addr = sp.wrapping_add(vertex_off(head));
         wr32(c, prev_addr.wrapping_add(VERTEX_B), b);
         wr32(c, head_addr.wrapping_add(VERTEX_B), b);
-        if i < 5 && event_due(c) {
-            deliver_event_here(c, LOOP_COLOR);
-        }
     }
 
     // Position w = 1.0 on every head vertex.
@@ -710,9 +685,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let sp = read_board_trail_fx(c, this, |x| x.buf_verts[i as usize]);
         let addr = sp.wrapping_add(vertex_off(head)).wrapping_add(VERTEX_W);
         wr32(c, addr, 0x3f80_0000);
-        if i < 5 && event_due(c) {
-            deliver_event_here(c, LOOP_POS_W);
-        }
     }
 
     // Backwards steps of strips 0 and 1.
@@ -825,9 +797,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             wr32(c, dst.wrapping_add(VERTEX_B), v);
             wr32(c, sp.wrapping_add(poff).wrapping_add(VERTEX_A), 0);
             wr32(c, dst.wrapping_add(VERTEX_A), 0);
-            if i < 5 && event_due(c) {
-                deliver_event_here(c, LOOP_RESTART);
-            }
         }
         let p0 = read_board_trail_fx(c, this, |x| x.buf_verts[0]);
         let p3 = read_board_trail_fx(c, this, |x| x.buf_verts[3]);
@@ -869,10 +838,7 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
     // ShouldEmit sample check with the previous direction.
     let last_dir = lanes(read_board_trail_fx(c, this, |x| x.last_vel));
     let dir_dot = FpuF32(vdot(dir, last_dir).0);
-    c.f[12] = dir_dot.0;
-    let emit = c.lend_span(this, TRAIL_LEN, |c| {
-        call_full(c, SHOULD_EMIT, [this_full, 0, 0, 0, 0, 0, 0, 0])
-    })?;
+    let emit = c_board_trail_fx_should_emit(c, this, dir_dot);
     if emit != 0 {
         let seed = gp_rd(c, GP_RAND_SEED);
         let old_head = read_board_trail_fx(c, this, |x| x.buf_head as u32);
@@ -919,9 +885,6 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             wr32(c, dst.wrapping_add(VERTEX_G), v);
             let v = rd32(c, src.wrapping_add(VERTEX_B));
             wr32(c, dst.wrapping_add(VERTEX_B), v);
-            if i < 5 && event_due(c) {
-                deliver_event_here(c, LOOP_HEAD_ADVANCE);
-            }
         }
         with_board_trail_fx(c, this, |x| x.state = 2);
     }
@@ -937,7 +900,7 @@ pub fn c_board_trail_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
 
 fn a_c_board_trail_fx_update(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = c_board_trail_fx_update(c, arg64(c, 0));
+    let r = c_board_trail_fx_update(c, arg(c, 0));
     if r.is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
@@ -959,6 +922,13 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
+    use ssx3_game_base::vbase::adopt_vbase;
+
+    /// `cBoardTrailFX_IsActive` and `cBoardTrailFX_ShouldEmit`: typed ports the typed body calls
+    /// directly. The old body reaches them through the slot table (their real ports run on the
+    /// old side; their calls are compared) and its calls to them are dropped from its log.
+    const IS_ACTIVE: u32 = 0x002e_87e8;
+    const SHOULD_EMIT: u32 = 0x002e_86f0;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardtrailfx_2`).
@@ -995,18 +965,29 @@ mod tests {
     const ANIM_TABLE: u32 = FIX + 0x9000;
     const ANIM_OBJ: u32 = FIX + 0xa000;
     const VT: u32 = FIX + 0xb000;
+    /// The rider handler `cBoardTrailFX_IsActive` reads the wipeout motion state of (`+0x30`).
+    const HANDLER: u32 = FIX + 0xc000;
+    /// The animation sequence `cRiderAnimBase_getCurrentAnimSequence` answers.
+    const SEQ: u32 = FIX + 0xd000;
+    const R_HANDLER: u32 = 0x77c;
+    const R_SURFACE: u32 = 0x438;
+    const H_WIPEOUT_STATE: u32 = 0x30;
     const STRIP_SIZE: u32 = (RING * VERTEX_STRIDE) as u32;
 
-    const CFG_ACTIVE: u32 = 0x00;
-    const CFG_FADE: u32 = 0x04;
     const CFG_SUB1: u32 = 0x08;
     const CFG_SUB2: u32 = 0x0c;
     const CFG_SUB_COUNT: u32 = 0x10;
     const CFG_ANIM: u32 = 0x14;
     const CFG_BLEND: u32 = 0x18;
     const CFG_INDEX: u32 = 0x1c;
-    const CFG_SHOULD_EMIT: u32 = 0x20;
     const CFG_UNWIND: u32 = 0x24;
+    // `cBoardTrailFX` fields `cBoardTrailFX_ShouldEmit` reads.
+    const S_LAST_CEN: u32 = 0xb0;
+    const S_DELAY_SAMPLING: u32 = 0xe0;
+    /// `cBoardTrailFX_IsActive`'s main-state answers (one or two calls) and their count; the
+    /// update's own two calls answer `CFG_SUB1`, then `CFG_SUB2`.
+    const CFG_IS_ACTIVE_MAIN: u32 = 0x28;
+    const CFG_IS_ACTIVE_CALLS: u32 = 0x30;
 
     const INDEX_TARGET: u32 = 0x0031_c040;
 
@@ -1051,21 +1032,6 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    fn fake_is_active(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_is_active),
-                ssx3_ee::s09::f_002e87e8__generated,
-            );
-        }
-        let this = c.g[A0][0] as u32;
-        let fade = c.bus.read32(CFG + CFG_FADE);
-        c.bus.write32(this.wrapping_add(S_FADE), fade);
-        c.g[V0][0] = c.bus.read32(CFG + CFG_ACTIVE) as u64;
-        maybe_unwind(c, 1 << 0);
-    }
-
     fn fake_main_state(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -1076,7 +1042,10 @@ mod tests {
         }
         let n = c.bus.read32(CFG + CFG_SUB_COUNT);
         c.bus.write32(CFG + CFG_SUB_COUNT, n + 1);
-        let v = if n == 0 {
+        let k = c.bus.read32(CFG + CFG_IS_ACTIVE_CALLS);
+        let v = if n < k {
+            c.bus.read32(CFG + CFG_IS_ACTIVE_MAIN + 4 * n)
+        } else if n == k {
             c.bus.read32(CFG + CFG_SUB1)
         } else {
             c.bus.read32(CFG + CFG_SUB2)
@@ -1121,27 +1090,36 @@ mod tests {
         maybe_unwind(c, 1 << 4);
     }
 
-    fn fake_should_emit(c: &mut Cpu) {
+    /// `cRiderAnimBase_getCurrentAnimSequence(anim, layer)` (`cBoardTrailFX_IsActive`).
+    fn fake_sequence(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
                 c,
-                prev_cell(fake_should_emit),
-                ssx3_ee::s09::f_002e86f0__generated,
+                prev_cell(fake_sequence),
+                ssx3_ee::s10::f_00311b20__generated,
             );
         }
-        c.g[V0][0] = c.bus.read32(CFG + CFG_SHOULD_EMIT) as u64;
-        maybe_unwind(c, 1 << 5);
+        c.g[V0][0] = SEQ as u64;
+        abi_ret(c);
+    }
+
+    /// `tEventFlags_isSet1(flags, bit)` (`cBoardTrailFX_IsActive`): never set.
+    fn fake_event_flags(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_event_flags),
+                ssx3_ee::s01::f_001446a0__generated,
+            );
+        }
+        c.g[V0][0] = 0;
+        abi_ret(c);
     }
 
     fn arm() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
             use std::ptr::addr_of_mut;
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E87E8),
-                fake_is_active,
-                prev_cell(fake_is_active),
-            );
             hook(
                 addr_of_mut!(ssx3_ee::s00::OVERRIDE_0011FE98),
                 fake_main_state,
@@ -1163,9 +1141,14 @@ mod tests {
                 prev_cell(fake_index),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002E86F0),
-                fake_should_emit,
-                prev_cell(fake_should_emit),
+                addr_of_mut!(ssx3_ee::s10::OVERRIDE_00311B20),
+                fake_sequence,
+                prev_cell(fake_sequence),
+            );
+            hook(
+                addr_of_mut!(ssx3_ee::s01::OVERRIDE_001446A0),
+                fake_event_flags,
+                prev_cell(fake_event_flags),
             );
         });
     }
@@ -1228,7 +1211,6 @@ mod tests {
 
         // Fixture objects.
         let active_path = seed % 8 >= 4;
-        let active = u32::from(active_path);
         let fade = match (seed / 5) % 6 {
             0 => 0,
             1 => 0x3f80_0000,
@@ -1346,9 +1328,34 @@ mod tests {
         put16(c, VT + SUB_VSLOT_DELTA, delta);
         put32(c, VT + SUB_VSLOT_FN, INDEX_TARGET);
 
+        // `cBoardTrailFX_IsActive` runs for real: its main-state answers, the handler's wipeout
+        // state, the surface and the four gp depth words (all `fade`) decide `active` and the
+        // depth it stores. Active: a first state of 2 with the wipeout state clear (one call),
+        // or 0/5 then 0 (two calls); an active surface. Inactive: a first state of 2 with the
+        // wipeout state set, or an inactive surface.
+        let variant = (seed / 8) % 3;
+        let (main0, wipeout) = match (active_path, variant) {
+            (_, 0) => (2u32, u32::from(!active_path)),
+            (_, 1) => (0, 0),
+            _ => (5, 0),
+        };
+        let calls = if main0 == 2 { 1u32 } else { 2 };
+        put32(c, CFG + CFG_IS_ACTIVE_MAIN, main0);
+        put32(c, CFG + CFG_IS_ACTIVE_MAIN + 4, 0);
+        put32(c, CFG + CFG_IS_ACTIVE_CALLS, calls);
+        put32(c, RIDER + R_HANDLER, HANDLER);
+        put32(c, HANDLER + H_WIPEOUT_STATE, wipeout);
+        let surface = if active_path {
+            [0u32, 1, 2, 3, 5, 6, 12, 13][((seed / 3) % 8) as usize]
+        } else {
+            [4u32, 7, 8, 9, 10, 11, 14, 0xffff_ffff][((seed / 3) % 8) as usize]
+        };
+        put32(c, RIDER + R_SURFACE, surface);
+        for off in [0x14a0u32, 0x14a4, 0x14a8, 0x14ac] {
+            put32(c, GAME_GP.wrapping_add(off), fade);
+        }
+
         // Fake answers.
-        put32(c, CFG + CFG_ACTIVE, active);
-        put32(c, CFG + CFG_FADE, fade);
         put32(
             c,
             CFG + CFG_SUB1,
@@ -1372,7 +1379,6 @@ mod tests {
             [0.0f32, 0.1, 0.5, 0.7853982448577881, 1.0, 1.5, 2.0, -0.5][((seed / 3) % 8) as usize];
         put32(c, CFG + CFG_BLEND, blend.to_bits());
         put32(c, CFG + CFG_INDEX, (seed / 2) % 8);
-        put32(c, CFG + CFG_SHOULD_EMIT, u32::from((seed / 5) % 2 == 1));
         let unwind = if seed % 17 == 16 {
             1u32 << ((seed / 17) % 6)
         } else {
@@ -1406,8 +1412,27 @@ mod tests {
             }
         }
 
+        // `cBoardTrailFX_ShouldEmit` runs for real: a running cooldown (no emit), a far last
+        // point (emit), the last point at the contact (the turn test), or a negative cooldown
+        // with a far last point. The update itself sets mode 1 (emit, cooldown) on a fresh trail.
+        let contact: [u32; 4] =
+            std::array::from_fn(|i| c.bus.read32(RIDER + R_GROUND_CONTACT + 4 * i as u32));
+        let (cooldown, last) = match (seed / 5) % 4 {
+            0 => (3u32, [0x4700_0000u32; 4]),
+            1 => (0, [0x4700_0000; 4]),
+            2 => (0, contact),
+            _ => (0x8000_0000, [0xc700_0000; 4]),
+        };
+        put32(c, THIS + S_DELAY_SAMPLING, cooldown);
+        put_vec(c, THIS + S_LAST_CEN, last);
+
         c.f[12] = r.edge_f32();
         c.f[13] = r.edge_f32();
+        // A third of the seeds: the part's `_vb$6cRider` word is a live typed word (after every
+        // raw write).
+        if (seed / 3) % 2 == 1 {
+            adopt_vbase(c, THIS + S_RIDER);
+        }
         c.g[A0][0] = high_bits(&mut r, seed) | THIS as u64;
         c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
         c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
@@ -1429,12 +1454,32 @@ mod tests {
     // selections; wipeout state 2 vs other; atan |st| zero/nonzero and |ft| zero/other; blend
     // results on both sides of pi/4 and all clamp arms; ft<fb vs >=; colour-table clamps below
     // zero/in range/above 255; head advance emit path; count grow branches; unwind at each
-    // hooked call. Not reached: event-delivery back edges (native code charges no cycles, so the
-    // fixtures never make an event due), the dead `x < 0` arm of btAtan2, and the dead 0x36==0
-    // guards.
+    // hooked call (the main-state, anim-state, blend and index fakes). The real
+    // `cBoardTrailFX_IsActive` (first state 2 with the wipeout state set or clear, 0 and 5 then
+    // 0; active and inactive surfaces; anim 0x16 through the sequence and event-flag fakes) and
+    // `cBoardTrailFX_ShouldEmit` (running and negative cooldown, far last point, the turn test,
+    // mode 1) on both sides; half the seeds with a typed `_vb$6cRider` word. Not
+    // reached: the dead `x < 0` arm of btAtan2 and the dead 0x36==0 guards; unwinds inside the
+    // two typed ports' own fakes (unwind bits 0 and 5 no longer have a fake).
 
     #[test]
     fn c_board_trail_fx_update_boundary() {
-        fakes::boundary(old_update, new_update, 96, &|c, seed| setup(c, seed));
+        fakes::boundary_mapped(
+            old_update,
+            new_update,
+            96,
+            &|c, seed| setup(c, seed),
+            drop_typed_calls,
+            &[],
+        );
+    }
+
+    /// The typed body calls `cBoardTrailFX_IsActive` and `cBoardTrailFX_ShouldEmit` directly;
+    /// the old body's calls to them (through the slot table, their real ports) are dropped.
+    fn drop_typed_calls(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            IS_ACTIVE | SHOULD_EMIT => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
     }
 }

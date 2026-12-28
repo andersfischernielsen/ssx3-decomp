@@ -11,10 +11,11 @@
 //!
 //! The world trigger instance, the trigger manager (`gp+0x21e4`) and the audio system/queue
 //! structures stay in guest RAM at their addresses and layout because other areas are still
-//! register-level; fields are accessed through named offsets. Every other callee stays a `gcall`
-//! by address so the call log matches the twin (including the `.lit4` fade word `gp-0x4548`
-//! copied into `f12` before `BankMonitor_StopHandle`). The volume scaling `(int)(volume * 127)`
-//! uses `FpuF32` in the exact PS2 FPU operation order.
+//! register-level; fields are accessed through named offsets. The audio system's virtual-base
+//! words (`+0` and `+0x118`) are typed words of `ssx3_game_base::vbase`. Every other callee
+//! stays a `gcall` by address so the call log matches the twin (including the `.lit4` fade word
+//! `gp-0x4548` copied into `f12` before `BankMonitor_StopHandle`). The volume scaling
+//! `(int)(volume * 127)` uses `FpuF32` in the exact PS2 FPU operation order.
 //!
 //! Not reproduced on purpose: cycle charges, the old stack frame and saved registers, the `v0`
 //! leftover of a void function, stale argument registers for callees that do not read them, and
@@ -35,6 +36,7 @@ use ssx3_game_base::audio::{
     SND_PLAY_OPTS, SsxAudio, read_audio, read_audio_base, with_audio_base,
 };
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -97,6 +99,10 @@ const EMPTY_NAME: u32 = 0x004a_35a8;
 const GP_MANAGER: u32 = 0x21e4;
 const GP_FADE: u32 = 0x4548;
 const FADE_127: u32 = 0x42fe_0000;
+
+/// `cMusicSys::_vb$10cStreamSys` of the audio system (its word at `+0` is
+/// `_vb$12cBankManager`): virtual-base words, typed through `ssx3_game_base::vbase`.
+const AUDIO_STREAMS_VBASE: u32 = SsxAudio::MUSIC_SYS_VBASE;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -188,7 +194,7 @@ fn queue_sound(c: &mut Cpu, this: u32, info: Option<(u32, u32)>) -> R<u32> {
         Some((bank, _)) => bank,
         None => c.read_object::<WorldTriggerInstance, _>(this, |i| i.bank_ref),
     };
-    let mgr = rd32(c, audio);
+    let mgr = vbase(c, audio);
     let sample = match info {
         Some((_, sample)) => sample,
         None => c.read_object::<WorldTriggerInstance, _>(this, |i| i.patch_ref),
@@ -233,13 +239,13 @@ fn queue_sound(c: &mut Cpu, this: u32, info: Option<(u32, u32)>) -> R<u32> {
     queue_store(c, q, |a| a.opts_map_to_max_vol, 2, 0, 0x7f);
     queue_store(c, q, |a| a.opts_close_on_end, 2, 0, 1);
     let banks = read_audio(c, audio, |a| a.bank_sys_bank);
-    let a0 = rd32(c, audio);
+    let a0 = vbase(c, audio);
     let v0 = opts_inst(c, a0.wrapping_add(OPTS))
         .wrapping_shl(2)
         .wrapping_add(banks);
     wr32(c, v0, bank);
     let patches = read_audio(c, audio, |a| a.bank_sys_patch);
-    let v1 = rd32(c, audio);
+    let v1 = vbase(c, audio);
     let v0 = opts_inst(c, v1.wrapping_add(OPTS))
         .wrapping_shl(2)
         .wrapping_add(patches);
@@ -250,10 +256,10 @@ fn queue_sound(c: &mut Cpu, this: u32, info: Option<(u32, u32)>) -> R<u32> {
 /// The queued sound's volume: writes `values[cur] = (int)(volume * 127)` and returns
 /// `(&entries[cur], clamped value 0..127)`.
 fn volume_and_entry(c: &mut Cpu, audio: u32, this: u32) -> (u32, u32) {
-    let p = rd32(c, audio.wrapping_add(0x118));
+    let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
     let volume = c.read_object::<WorldTriggerInstance, _>(this, |i| i.volume);
     let scaled = (FpuF32(volume) * FpuF32(FADE_127)).to_i32();
-    let mgr = rd32(c, p);
+    let mgr = vbase(c, p);
     let q = mgr.wrapping_add(OPTS);
     let cur = opts_inst(c, q);
     let values = opts(c, q, |a| a.opts_base_vol);
@@ -281,41 +287,41 @@ fn volume_and_entry(c: &mut Cpu, audio: u32, this: u32) -> (u32, u32) {
 fn voice_tail(c: &mut Cpu, this: u32, entry: u32, clamped: u32) -> R<u32> {
     c.sb(entry, clamped as u64);
     let audio = gcall(c, GET_AUDIO, [])?;
-    let p = rd32(c, audio.wrapping_add(0x118));
+    let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
     let audio = gcall(c, GET_AUDIO, [])?;
     let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [audio, 5, 0])?;
-    let mgr = rd32(c, p);
+    let mgr = vbase(c, p);
     let q = mgr.wrapping_add(OPTS);
     let cur = opts_inst(c, q);
     let gains = opts(c, q, |a| a.opts_vol_control);
     c.sw(cur.wrapping_shl(2).wrapping_add(gains), gain as u64);
     if c.read_object::<WorldTriggerInstance, _>(this, |i| i.positional) != 0 {
         let audio = gcall(c, GET_AUDIO, [])?;
-        let p = rd32(c, audio.wrapping_add(0x118));
+        let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
         let target = this.wrapping_add(WTI_TARGET);
-        let mgr = rd32(c, p);
+        let mgr = vbase(c, p);
         let q = mgr.wrapping_add(OPTS);
         let cur = opts_inst(c, q);
         set_position(c, q, cur, target);
         let audio = gcall(c, GET_AUDIO, [])?;
-        let p = rd32(c, audio.wrapping_add(0x118));
-        let mgr = rd32(c, p);
+        let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
+        let mgr = vbase(c, p);
         let q = mgr.wrapping_add(OPTS);
         let cur = opts_inst(c, q);
         let tracked = opts(c, q, |a| a.opts_external_vol);
         c.sw(cur.wrapping_shl(2).wrapping_add(tracked), 1);
         let audio = gcall(c, GET_AUDIO, [])?;
-        let p = rd32(c, audio.wrapping_add(0x118));
-        let mgr = rd32(c, p);
+        let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
+        let mgr = vbase(c, p);
         let q = mgr.wrapping_add(OPTS);
         let cur = opts_inst(c, q);
         let table = opts(c, q, |a| a.opts_close_on_end);
         c.sw(cur.wrapping_shl(2).wrapping_add(table), 0);
     }
     let audio = gcall(c, GET_AUDIO, [])?;
-    let p = rd32(c, audio.wrapping_add(0x118));
+    let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
     let owner = c.read_object::<WorldTriggerInstance, _>(this, |i| i.viewport);
-    let mgr = rd32(c, p);
+    let mgr = vbase(c, p);
     let q = mgr.wrapping_add(OPTS);
     let cur = opts_inst(c, q);
     let owners = opts(c, q, |a| a.opts_viewport);
@@ -338,8 +344,8 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
         let handle = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_handle) as i32;
         if handle != HANDLE_NONE {
             let audio = gcall(c, GET_AUDIO, [])?;
-            let p = rd32(c, audio.wrapping_add(0x118));
-            let mgr = rd32(c, p);
+            let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
+            let mgr = vbase(c, p);
             let a0 = mgr.wrapping_add(OPTS);
             c.f[12] = fade_word(c);
             gcall(c, STOP_HANDLE, [a0, handle as u32, 1])?;
@@ -363,8 +369,8 @@ fn running(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, SET_SOURCE_PARAM, [audio, handle, scaled as u32])?;
     } else {
         let audio = gcall(c, GET_AUDIO, [])?;
-        let p = rd32(c, audio.wrapping_add(0x118));
-        let mgr = rd32(c, p);
+        let p = vbase(c, audio.wrapping_add(AUDIO_STREAMS_VBASE));
+        let mgr = vbase(c, p);
         let handle_word = c.read_object::<WorldTriggerInstance, _>(this, |i| i.audio_handle);
         let instance = gcall(c, FIND_INSTANCE, [mgr.wrapping_add(OPTS), handle_word, 1])?;
         if instance != 0 {
@@ -1079,6 +1085,12 @@ mod tests {
                 put32(c, CFG + CFG_NAME_WRITE, r.next_u32() | 1);
                 adopt_stale::<WorldTriggerInstance>(c, SELF);
                 adopt_stale::<BankMonitorInstance>(c, INSTANCE);
+                // About half the seeds: the stream system's bank-manager word is typed (`AUDIO`
+                // and `AUDIO + 0x118` stay guest words: the queue's audio-system view covers
+                // them, in `audio_mixes`).
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                    adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, AUDIO_P);
+                }
                 c.g[A0][0] = sx(SELF);
             },
             update_map,

@@ -4,7 +4,9 @@
 //! the two wipeout sub-state animation switches.
 //!
 //! The AI manager, the player and rider objects stay in guest RAM where the register-level code
-//! still reads them, through the named offsets below. Calls into code that is still register
+//! still reads them, through the named offsets below; the parts' `_vb$6cRider` words (a player's
+//! `+0x18`, the wipeout sub-state's `+0x80`, the wipeout state's link `+0x40`) go through
+//! `vbase`/`set_vbase` (typed once the handler adopts them), each read once per object. Calls into code that is still register
 //! level (the best-effort interface getters, the constructors, the input sync, the animation
 //! controller, the rider methods, the allocator, the EA file layer) are `gcall`/`gvcall`s by
 //! address, so the call logs match the old bodies'.
@@ -34,6 +36,7 @@ use ssx3_game_base::anim::with_database;
 use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, FocusMan, GameModule, read_rider, with_metrix, with_rider};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -151,13 +154,15 @@ const AI_VT_WORDS: [(u32, u32); 8] = [
     (0xc8, 0x0045_84d8),
 ];
 
-/// A player object (and a computer actor): the rider (`+0x18`).
+/// A player object (and a computer actor): its rider handler's `_vb$6cRider` word at `+0x18`
+/// (the ground motion's, `OBJ_VBASE`), read once per object with `vbase`.
 const PLAYER_RIDER: u32 = 0x18;
 
-/// A wipeout sub-state: the rider (`+0x80`).
+/// A wipeout sub-state: its `_vb$6cRider` word (`+0x80`), read once per call with `vbase`.
 const WIPEOUT_RIDER: u32 = 0x80;
 
-/// The wipeout state: the rider base link (`+0x40`), the cleared word (`+0x44`) and the rider
+/// The wipeout state: the rider base link (`+0x40`, the wipeout motion's `_vb$6cRider` word:
+/// `set_vbase`/`vbase`), the cleared word (`+0x44`) and the rider
 /// base sub-object (`+0x70`); the rider base's three vtable words (`+0x6e8`, `+0x6d0`,
 /// `+0x6c0`) and the class' own vtables (the script object's 0x48 bytes, the rider's 0xb0).
 const WS_RIDER_LINK: u32 = 0x40;
@@ -299,11 +304,10 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
             let ch = gcall(c, BE_PLAYER_GET_PAD_INDEX, [iface, i])?;
             let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0x1950, 0x004a_1108, 0x8000_0000, 0])?;
             let player = gcall(c, PLAYER_CTOR, [mem, 1])?;
-            let rider = if player == 0 {
-                0
-            } else {
-                rd32(c, player.wrapping_add(PLAYER_RIDER))
-            };
+            // The player's rider; a null player reads the word at `0 + 0x18` later, as the old
+            // body does.
+            let player_rider = vbase(c, player.wrapping_add(PLAYER_RIDER));
+            let rider = if player == 0 { 0 } else { player_rider };
             list_set(c, ai, RiderList::Roster, i, rider);
             with_rider(c, rider, |x| x.ai_index = i as i32);
             let rider = list_get(c, ai, RiderList::Roster, i);
@@ -335,8 +339,7 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                     let pad = rd32(c, devices.wrapping_add(ch << 2).wrapping_add(DEVICE_TABLE));
                     set_input(c, player, sink, pad);
                 } else {
-                    let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
-                    with_rider(c, rider, |x| x.is_local = 0);
+                    with_rider(c, player_rider, |x| x.is_local = 0);
                     let module = gp_word(c, G_GAME);
                     let map = rd32(
                         c,
@@ -368,13 +371,10 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
                 let rider = list_get(c, ai, RiderList::Roster, i);
                 with_rider(c, rider, |x| x.view_index = i as i32);
             }
-            let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
-            gcall(c, RIDER_CREATE_FOCUS_BOX, [rider])?;
-            let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
-            gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
+            gcall(c, RIDER_CREATE_FOCUS_BOX, [player_rider])?;
+            gcall(c, RIDER_CREATE_RIDER_METRIX, [player_rider])?;
             gcall(c, AI_APPLY_PLAYER_RIDER_SETTINGS, [ai, player, i])?;
-            let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
-            with_rider(c, rider, |x| x.boost_power_bar = 0.0);
+            with_rider(c, player_rider, |x| x.boost_power_bar = 0.0);
             let rider = list_get(c, ai, RiderList::Roster, i);
             gcall(c, RIDER_LOAD, [rider, 0])?;
             gcall(c, BE_RACE_SET_RIDER_SLOT, [rm, i, i])?;
@@ -394,10 +394,10 @@ pub fn ai_create_players(c: &mut Cpu, ai: u32) -> R<()> {
             (-2, 0)
         };
         let player = list_get(c, ai, RiderList::Players, 0);
-        let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
+        let rider = vbase(c, player.wrapping_add(PLAYER_RIDER));
         with_rider(c, rider, |x| x.view_index = first);
         let player = list_get(c, ai, RiderList::Players, 1);
-        let rider = rd32(c, player.wrapping_add(PLAYER_RIDER));
+        let rider = vbase(c, player.wrapping_add(PLAYER_RIDER));
         with_rider(c, rider, |x| x.view_index = second);
     }
     gvcall(c, rm, 0xc, 1, &[rm])?;
@@ -429,11 +429,10 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
             let character = gcall(c, BE_PLAYER_GET_CHARACTER, [iface, idx])?;
             let mem = gcall(c, EA_MEM_ALLOC_NAMED, [0x1a90, 0x0045_7f30, 0x8000_0000, 0])?;
             let actor = gcall(c, COMPUTER_ACTOR_RIDER_CTOR, [mem, 1, 0])?;
-            let rider = if actor == 0 {
-                0
-            } else {
-                rd32(c, actor.wrapping_add(PLAYER_RIDER))
-            };
+            // The actor's rider; a null actor reads the word at `0 + 0x18` later, as the old
+            // body does.
+            let actor_rider = vbase(c, actor.wrapping_add(PLAYER_RIDER));
+            let rider = if actor == 0 { 0 } else { actor_rider };
             list_set(c, ai, RiderList::Roster, slot, rider);
             with_rider(c, rider, |x| x.ai_index = idx as i32);
             left -= 1;
@@ -443,8 +442,7 @@ pub fn ai_create_computer_riders(c: &mut Cpu, ai: u32) -> R<()> {
             let rider = list_get(c, ai, RiderList::Roster, slot);
             slot = slot.wrapping_add(1);
             with_rider(c, rider, |x| x.view_index = -1);
-            let rider = rd32(c, actor.wrapping_add(PLAYER_RIDER));
-            gcall(c, RIDER_CREATE_RIDER_METRIX, [rider])?;
+            gcall(c, RIDER_CREATE_RIDER_METRIX, [actor_rider])?;
             gcall(c, COMPUTER_SET_ATTRIBS_FOR_PEAK, [actor])?;
             gcall(c, COMPUTER_INIT_DIFFICULTY, [actor])?;
             gcall(c, AI_APPLY_COMPUTER_RIDER_SETTINGS, [ai, actor])?;
@@ -484,44 +482,35 @@ pub fn ai_apply_player_rider_settings(c: &mut Cpu, _ai: u32, obj: u32, i: u32) -
     } else if (rd32(c, entry) >> 5) & 1 != 0 {
         setting = 2;
     }
-    let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
+    let rider = vbase(c, obj.wrapping_add(PLAYER_RIDER));
     with_rider(c, rider, |x| x.boost_mode = setting as i32);
     gcall(c, RIDER_RESET_BOOST_METER, [rider, setting])?;
     if (rd32(c, entry) >> 3) & 1 != 0 {
-        let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
         with_rider(c, rider, |x| x.boost_meter_start = 1.0);
     }
     if (rd32(c, OPTIONS + OPT_GLOBAL_BITS) as i32 >> 4) & 1 != 0 {
-        let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
         with_rider(c, rider, |x| x.boost_source_mask = 2);
     }
     if (rd32(c, entry) >> 4) & 1 != 0 {
-        let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
         gcall(c, RIDER_SET_BOOST_ENABLED, [rider, 0])?;
     } else if (rd32(c, OPTIONS + OPT_GLOBAL_BITS) as i32 >> 1) & 1 != 0 {
-        let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
         gcall(c, RIDER_SET_BOOST_ENABLED, [rider, 1])?;
     }
     if rd32(c, entry) & 1 != 0 {
-        let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
         with_rider(c, rider, |x| x.wipeout_recovery_mode = 2);
     }
     let handicap = gcall(c, BE_OPTION_GET_PLAYER_HANDICAP, [i])?;
-    let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
     with_rider(c, rider, |x| x.start_handicap = handicap as i32);
     let module = gp_word(c, G_GAME);
     let owner = rd32(c, module.wrapping_add(MODULE_OWNER));
     gcall(c, BE_GET_INTERFACE, [owner, 7])?;
     if rd32(c, SPLIT) != 0 {
         if rd32(c, SPLIT + SPLIT_SECOND) != 0 {
-            let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
             with_rider(c, rider, |x| x.stats_index = 8);
         }
     } else if (rd32(c, entry) >> 1) & 1 != 0 {
-        let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
         with_rider(c, rider, |x| x.stats_index = 1);
     }
-    let rider = rd32(c, obj.wrapping_add(PLAYER_RIDER));
     let metrix = read_rider(c, rider, |x| x.metrix);
     if (rd32(c, entry) >> 2) & 1 != 0 {
         with_metrix(c, metrix, |m| {
@@ -546,22 +535,18 @@ pub fn rider_wipeout_state_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32> 
         let link = this.wrapping_add(WS_RIDER_LINK);
         if in_chrg != 0 {
             let base = this.wrapping_add(WS_RIDER_AT);
-            wr32(c, link, base);
+            set_vbase(c, link, base);
             gcall(c, RIDER_CTOR, [base, in_chrg])?;
         }
-        let rider = rd32(c, link);
+        let rider = vbase(c, link);
         wr32(c, rider.wrapping_add(RB_VT_SCRIPT), VT_SCRIPT);
-        let rider = rd32(c, link);
         wr32(c, rider.wrapping_add(RB_VT_SCRIPT_RIDER), VT_SCRIPT_RIDER);
-        let rider = rd32(c, link);
         wr32(c, rider.wrapping_add(RB_VT_RIDER), VT_RIDER);
         if in_chrg == 0 {
             // The script object's vtable to the frame; the rider base points at it.
             copy_words(c, frame, VT_SCRIPT, VT_SCRIPT_BYTES);
-            let rider = rd32(c, link);
             wr32(c, rider.wrapping_add(RB_VT_SCRIPT), frame);
             // The sub-object delta: this - (rider base - 0x70).
-            let rider = rd32(c, link);
             let delta = this.wrapping_sub(rider.wrapping_sub(WS_RIDER_AT));
             let half = c.lhu(VT_SCRIPT.wrapping_add(VT_DELTA)) as u32;
             c.sh(
@@ -573,7 +558,6 @@ pub fn rider_wipeout_state_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32> 
             copy_words(c, copy, VT_RIDER, VT_RIDER_BYTES);
             let half = c.lhu(VT_RIDER.wrapping_add(VT_DELTA)) as u32;
             c.sh(copy.wrapping_add(VT_DELTA), half.wrapping_add(delta) as u64);
-            let rider = rd32(c, link);
             wr32(c, rider.wrapping_add(RB_VT_RIDER), copy);
         }
         wr32(c, this.wrapping_add(WS_CLEARED), 0);
@@ -586,10 +570,9 @@ pub fn rider_wipeout_state_ctor(c: &mut Cpu, this: u32, in_chrg: u32) -> R<u32> 
 /// 0x17b..=0x17e, the rest of the 26 stay; a rider with the wipeout flag (`+0x150`) equal to 1
 /// always gets 0x17f. A changed animation is played with blend -1.0 and the speed is updated.
 pub fn rider_wipeout_sub_switch_to_anim_set_b(c: &mut Cpu, sub: u32) -> R<()> {
-    let rider = rd32(c, sub.wrapping_add(WIPEOUT_RIDER));
+    let rider = vbase(c, sub.wrapping_add(WIPEOUT_RIDER));
     let ctrl = read_rider(c, rider, |x| x.rider_anim);
     let current = gcall(c, ANIM_GET_LAYER_ANIM_ID, [ctrl, 2])?;
-    let rider = rd32(c, sub.wrapping_add(WIPEOUT_RIDER));
     let target = if read_rider(c, rider, |x| x.use_root_pose_override) == 1 {
         0x17f
     } else {
@@ -601,7 +584,6 @@ pub fn rider_wipeout_sub_switch_to_anim_set_b(c: &mut Cpu, sub: u32) -> R<()> {
         }
     };
     if target != current {
-        let rider = rd32(c, sub.wrapping_add(WIPEOUT_RIDER));
         let ctrl = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = BLEND_MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [ctrl, target, 0])?;
@@ -614,12 +596,11 @@ pub fn rider_wipeout_sub_switch_to_anim_set_b(c: &mut Cpu, sub: u32) -> R<()> {
 /// it is one of 0x17b..=0x17f, is replaced by the matching final one (0x180..=0x184), played with
 /// blend -1.0.
 pub fn rider_wipeout_sub_play_final_anim(c: &mut Cpu, sub: u32) -> R<()> {
-    let rider = rd32(c, sub.wrapping_add(WIPEOUT_RIDER));
+    let rider = vbase(c, sub.wrapping_add(WIPEOUT_RIDER));
     let ctrl = read_rider(c, rider, |x| x.rider_anim);
     let current = gcall(c, ANIM_GET_LAYER_ANIM_ID, [ctrl, 2])?;
     let idx = current.wrapping_sub(0x17b);
     if idx < 5 {
-        let rider = rd32(c, sub.wrapping_add(WIPEOUT_RIDER));
         let ctrl = read_rider(c, rider, |x| x.rider_anim);
         c.f[12] = BLEND_MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [ctrl, 0x180 + idx, 0])?;
@@ -741,9 +722,10 @@ mod tests {
 
     const RIDER_METRIX: u32 = 0x790;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, hold_live};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill, hold_live};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::rider_owner::PlayerFields;
+    use ssx3_game_base::vbase::VbPtr;
 
     const SEEDS: u32 = 150;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -805,6 +787,14 @@ mod tests {
 
     fn rider(k: u32) -> u32 {
         RIDERS + RIDER_STRIDE * (k % 6)
+    }
+
+    /// Half the seeds: the `_vb$6cRider` word at `at` is a live typed word with wrong bytes
+    /// behind it (after every raw write), so a raw read of it fails the test.
+    fn stale_vbase(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 1 {
+            adopt_stale::<VbPtr>(c, at);
+        }
     }
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). --------------------
@@ -1027,6 +1017,13 @@ mod tests {
         put32(c, RACE_HUMAN_COUNT, humans);
         let v = pick(r, &[0, 1, 2, 3, 4, 4]);
         put32(c, RACE_RIDER_COUNT, v);
+        // The players' and actors' `_vb$6cRider` words, after every raw write.
+        for k in 0..4 {
+            stale_vbase(c, r, PLAYERS + PLAYER_STRIDE * k + PLAYER_RIDER);
+        }
+        for k in 0..6 {
+            stale_vbase(c, r, COMPS + COMP_STRIDE * k + PLAYER_RIDER);
+        }
     }
 
     macro_rules! wrapped_v0 {
@@ -1415,7 +1412,7 @@ mod tests {
             if raw && c.pc == 0x0012_99d4 && c.g[V0][0] != 0 {
                 let player = c.g[V0][0] as u32;
                 c.release_object(player + OWN_FIELDS);
-                let rider = c.bus.read32(player + 0x18);
+                let rider = ssx3_game_base::vbase::vbase(c, player + PLAYER_RIDER);
                 c.release_object(rider);
             }
         }
@@ -1490,6 +1487,7 @@ mod tests {
                 let link = RBASE + 0x100 * (r.next_u32() % 4) + 0x70;
                 put32(c, STATE + WS_RIDER_LINK, link);
                 let in_chrg = pick(r, &[0, 1, 1, 0]);
+                stale_vbase(c, r, STATE + WS_RIDER_LINK);
                 args(c, &[STATE, in_chrg]);
             },
         );
@@ -1515,6 +1513,7 @@ mod tests {
             pool[r.next_u32() as usize % pool.len()]
         };
         put32(c, SCRIPT, id);
+        stale_vbase(c, r, SUB + WIPEOUT_RIDER);
         args(c, &[SUB]);
     }
 

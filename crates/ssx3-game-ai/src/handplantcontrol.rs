@@ -7,8 +7,9 @@
 //! guest state stays in guest RAM at its address and layout, through the named offsets below. Calls into
 //! code that is still register-level (the rider state accessors, the animation controller, the
 //! collision queries, `RiderAirState_CastBoardRay`/`CollideWalls`/`PlayLandAnim*` ...) are
-//! `gcall`s by address, so the call logs match the old body's. The rider pointer is re-read from
-//! the state (`state + 4`) wherever the old body reloaded it.
+//! `gcall`s by address, so the call logs match the old body's. The rider is the state's
+//! `_vb$6cRider` word (`state + 4`, a typed [`VbPtr`](ssx3_game_base::vbase::VbPtr) read with
+//! `vbase`), re-read wherever the old body reloaded it.
 //!
 //! Floats: FPU arithmetic and compares go through [`FpuF32`] (the old operation order, the PS2
 //! compare order), the VU0 macro code (vector subtract/add/scale, the four-lane dot, the length,
@@ -39,6 +40,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::surf_prop::SurfData;
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -118,7 +120,7 @@ const LIT_LEAN_DOWN: u32 = 0x71b0;
 const LIT_FLAT: u32 = 0x71ac;
 const LIT_HARD_LANDING: u32 = 0x71a8;
 
-/// The air state: the rider pointer (`+4`).
+/// The air state: its `_vb$6cRider` word (`+4`), the rider.
 const STATE_RIDER: u32 = 0x4;
 
 /// The rider's position and velocity, whose addresses the air predictor takes (`Rider::position`
@@ -287,9 +289,9 @@ fn rider_vel(c: &mut Cpu, rider: u32) -> V4 {
     lanes(read_rider(c, rider, |r| r.velocity))
 }
 
-/// `rider = state->rider`.
+/// `rider = state->rider` (the state's `_vb$6cRider` word).
 fn rider_of(c: &mut Cpu, this: u32) -> u32 {
-    rd32(c, this.wrapping_add(STATE_RIDER))
+    vbase(c, this.wrapping_add(STATE_RIDER))
 }
 
 // --- RiderAirState_PostUpdate. -------------------------------------------------------------------
@@ -1185,6 +1187,12 @@ mod tests {
             put32(c, SCRIPT + K_ATTR * 0x40 + 4 + 4 * i, attr.to_bits());
             put32(c, SCRIPT + K_TURN * 0x40 + 4 + 4 * i, turn);
             put32(c, SCRIPT + K_COLLIDE * 0x40 + 4 + 4 * i, collide);
+        }
+        // Every other block of 48 seeds (every mode, axis and sign both ways): the state's
+        // `_vb$6cRider` word is a live typed word with wrong bytes behind it (after every raw
+        // write), so a raw read of it fails the test.
+        if (seed / 48) % 2 == 1 {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, THIS + STATE_RIDER);
         }
     }
 

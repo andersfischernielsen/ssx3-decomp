@@ -32,6 +32,7 @@ use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::{
     GameModule, IntHint, OverlapList, PathIntersectInfo, read_rider, with_rider,
 };
@@ -151,8 +152,9 @@ const FR_SIN_COS: u32 = 0x60;
 
 /// Bolt definition records (0x38 bytes): the model-part id (a signed byte at `+0x10`), the
 /// item index (`short` at `+4`) and the flags (`+0x34`, bit 0x40: hides the part while in an
-/// NIS). The rider's profile (`db`) maps the item through a `short` map (`+0x288`) onto 4-byte
-/// item records (`+0x290`; flags at `+2`, bit 0x10: owned).
+/// NIS). The rider's profile (`db`) maps the item through its "Profile Bolts Map" (`+0x288`,
+/// typed state read through `ssx3_game_base::profile_bolts`) onto 4-byte item records (`+0x290`;
+/// flags at `+2`, bit 0x10: owned).
 const BOLT_DEF_SIZE: u32 = 0x38;
 const BD_ITEM: u32 = 4;
 const BD_PART: u32 = 0x10;
@@ -745,7 +747,7 @@ fn attach(c: &mut Cpu, rider: u32, player: u32, buf: u32) -> R<()> {
             if (part as i64) >= 0 && rd32(c, def.wrapping_add(BD_FLAGS)) & BD_FLAG_HIDE != 0 {
                 let item = c.lh(def.wrapping_add(BD_ITEM)) as u32;
                 let map = rd32(c, db.wrapping_add(DB_MAP));
-                let slot = c.lh(map.wrapping_add(item << 1)) as i16;
+                let slot = bolt_slot(c, map, item);
                 let rec = if slot < 0 {
                     0
                 } else {
@@ -1420,8 +1422,8 @@ mod tests {
     /// random base matrix, base angles, `.lit4` constants, Euler quaternion and axis; the
     /// bolt-on block (hide flag set): 0..4 bolt definitions, negative and non-negative part ids,
     /// the hide flag set or clear, item indices through a map with negative (null record, read
-    /// at address 2) and valid slots, owned flag set or clear, character count negative or
-    /// zero. The rider region is random, so every written field must be overwritten. Not
+    /// at address 2) and valid slots, the map typed (half of the seeds) or guest halfwords,
+    /// owned flag set or clear, character count negative or zero. The rider region is random, so every written field must be overwritten. Not
     /// reachable: none.
     #[test]
     fn rider_attach_to_script_boundary() {
@@ -1490,6 +1492,11 @@ mod tests {
                         (r.next_u32() % 4) as i16
                     };
                     c.bus.write16(MAP + 2 * k, slot as u16);
+                }
+                // Half of the seeds read the map from a live typed "Profile Bolts Map".
+                if (seed / 3) % 2 == 1 {
+                    c.note_block(MAP, 0x10);
+                    ssx3_game_base::profile_bolts::adopt_profile_bolts_map(c, MAP);
                 }
                 for k in 0..4u32 {
                     let owned = if r.next_u32() % 2 == 0 {

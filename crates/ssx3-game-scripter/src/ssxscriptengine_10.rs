@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::read_audio;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -147,6 +148,7 @@ const SET_NUM_A: u32 = 0x7c;
 const SET_NUM_B: u32 = 0x80;
 #[cfg(test)]
 const SET_NUM_C: u32 = 0x84;
+/// A player object's rider: its ground motion's `_vb$6cRider` word (a typed `VbPtr`).
 const OBJ_RIDER: u32 = 0x18;
 /// `kCharacterMappingTable` (`.rodata`): the character bit of an identity.
 const CHARACTER_TABLE: u32 = 0x0048_1bb0;
@@ -641,7 +643,7 @@ pub fn script_engine_eval_choice_params(
                     continue;
                 }
                 let object = ai_run_word(c, set, (group - SET_PLAYERS) / 4 + k)?;
-                rd32(c, object.wrapping_add(OBJ_RIDER))
+                vbase(c, object.wrapping_add(OBJ_RIDER))
             }
             _ => {
                 let num_players = c.read_object::<Ai, _>(set, |a| a.riders_allocated);
@@ -1269,7 +1271,7 @@ mod tests {
             ssx3_ee::s07::f_0027bdb8__generated,
             a_eval_choice_params,
             0x0027_bdb8,
-            &|c, r, _| {
+            &|c, r, seed| {
                 elf_image(c);
                 clear_stack(c);
                 arm(c);
@@ -1299,6 +1301,15 @@ mod tests {
                 let support0 = pick(r, &ai);
                 let support1 = pick(r, &ai);
                 args(c, &[0x1234, FLAGS, main, support0, support1]);
+                // Odd seeds: the player objects' `_vb$6cRider` words typed, their blocks wrong.
+                if seed % 2 == 1 {
+                    for k in 0..12 {
+                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                            c,
+                            GROUPS + 0x20 * k + OBJ_RIDER,
+                        );
+                    }
+                }
             },
         );
     }

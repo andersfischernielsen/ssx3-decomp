@@ -44,6 +44,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_handler::{SpinControl, read_spin_control, with_spin_control};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -142,6 +143,8 @@ const S_FLIP_HELD: SetF = |s, v| s.des_flip_input_sec = v;
 const S_STICK_ANGLE: SetF = |s, v| s.flip_spin_input_ang = v;
 const G_RELEASED: GetF = |s| s.null_flip_spin_input_sec;
 const S_RELEASED: SetF = |s, v| s.null_flip_spin_input_sec = v;
+/// The part's `_vb$6cRider` (handler `+0x288`): read once per call with `vbase` (typed once the
+/// handler adopts it) and handed to the helpers.
 const RIDER: u32 = 0x58;
 
 /// The `.lit4` pool entries the body loads, as offsets from `gp`.
@@ -367,10 +370,9 @@ fn stick(word: u32, shl: u32, shr: u32, k: FpuF32) -> FpuF32 {
 }
 
 /// `BECharInt_GetAttrib4Factor` of the rider's character (through the behaviour engine).
-fn attrib4(c: &mut Cpu, this: u32) -> R<FpuF32> {
+fn attrib4(c: &mut Cpu, rider: u32) -> R<FpuF32> {
     let lib = gcall(c, BE_LIBRARY_GET_INSTANCE, [0u32; 0])?;
     let iface = gcall(c, BE_LIBRARY_GET_INTERFACE, [lib, 3])?;
-    let rider = rd32(c, this + RIDER);
     let character = character_of(c, rider);
     let player = player_of(c, rider);
     gcall(
@@ -683,7 +685,7 @@ fn phase1(c: &mut Cpu, this: u32, spin: FpuF32, flip: FpuF32, busy: u32) {
 /// Phase 2 (settling): the hold mode ends and the sticks read as released; at the targets the
 /// spin is over (phase 3), otherwise a reversal may start, or the flip lean follows the angle.
 /// Answers the flip lean.
-fn phase2(c: &mut Cpu, this: u32, busy: u32, mut flip_adj: FpuF32) -> R<FpuF32> {
+fn phase2(c: &mut Cpu, this: u32, rider: u32, busy: u32, mut flip_adj: FpuF32) -> R<FpuF32> {
     seti(c, this, S_MODE, 0);
     let cur_spin = getf(c, this, G_SPIN);
     let des_spin = getf(c, this, G_SPIN_TARGET);
@@ -703,12 +705,9 @@ fn phase2(c: &mut Cpu, this: u32, busy: u32, mut flip_adj: FpuF32) -> R<FpuF32> 
         return Ok(flip_adj);
     }
     let mut lean = true;
-    if busy == 0 {
-        let rider = rd32(c, this + RIDER);
-        if layer_anim_id(c, rider)? != 0x120 {
-            on_spin_sub(c, this, |c| gcall(c, TRY_REVERSE, [this]))?;
-            lean = false;
-        }
+    if busy == 0 && layer_anim_id(c, rider)? != 0x120 {
+        on_spin_sub(c, this, |c| gcall(c, TRY_REVERSE, [this]))?;
+        lean = false;
     }
     if lean {
         let des_flip = getf(c, this, G_FLIP_TARGET);
@@ -768,16 +767,17 @@ const FLIP_AXIS: RateAxis = RateAxis {
     boost: -0x7468,
 };
 
+#[allow(clippy::too_many_arguments)]
 fn update_speed(
     c: &mut Cpu,
     this: u32,
+    rider: u32,
     a: &RateAxis,
     own: FpuF32,
     other: FpuF32,
     k1: FpuF32,
     k2: FpuF32,
 ) {
-    let rider = rd32(c, this + RIDER);
     let des = getf(c, this, a.target);
     let cur = getf(c, this, a.cur);
     if des.eq_s(cur) {
@@ -826,16 +826,22 @@ fn update_speed(
 /// `0x120`): the lean poses while the velocities are out, the spin poses of the stick direction,
 /// the standing pose, the turn poses, the landing blends and the grind poses. Answers the
 /// animation to play and sets the model's playback speed where the pick does.
-fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: FpuF32) -> R<u32> {
+fn pick_anim(
+    c: &mut Cpu,
+    this: u32,
+    rider: u32,
+    cur: u32,
+    state0: u32,
+    spin: FpuF32,
+    flip: FpuF32,
+) -> R<u32> {
     let mut anim = cur;
     let spin_vel = getf(c, this, G_SPIN_VEL);
     let moving = !spin_vel.eq_s(ZERO) || !getf(c, this, G_FLIP_VEL).eq_s(ZERO);
     let phase = geti(c, this, G_PHASE);
     if moving {
-        let rider = rd32(c, this + RIDER);
         let model = anim_model(c, rider);
         if gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [model, 2])? != 9 {
-            let rider = rd32(c, this + RIDER);
             let mut x = chan_cur(c, rider, 14);
             if stance(c, rider) != 0 {
                 x = -x;
@@ -850,7 +856,6 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
             );
         }
     } else if state0 == 3 && phase < 2 {
-        let rider = rd32(c, this + RIDER);
         let x = if stance(c, rider) != 0 { -spin } else { spin };
         let ang = atan2(c, flip, x, &ATAN_SPIN_POSE, true)?;
         anim = dir8(
@@ -859,8 +864,7 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
             &DIR_SPIN_POSE,
             [0x10e, 0x112, 0x110, 0x111, 0x114, 0x10f, 0x113, 0x10d],
         );
-        let factor = attrib4(c, this)?;
-        let rider = rd32(c, this + RIDER);
+        let factor = attrib4(c, rider)?;
         let k = lit(c, L_POSE_ATTR_K);
         let flip_speed = rot_speed(c, rider, false);
         let spin_speed = rot_speed(c, rider, true);
@@ -875,13 +879,11 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
         anim = 0x11f;
     } else if phase == 1 {
         if geti(c, this, G_TURNED) != 0 {
-            let rider = rd32(c, this + RIDER);
             let model = anim_model(c, rider);
             if gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [model, 2])? == 2 {
                 let at_spin = getf(c, this, G_SPIN).eq_s(getf(c, this, G_SPIN_TARGET));
                 let at_target = at_spin && getf(c, this, G_FLIP).eq_s(getf(c, this, G_FLIP_TARGET));
                 if !at_target {
-                    let rider = rd32(c, this + RIDER);
                     let model = anim_model(c, rider);
                     let finished = gcall(c, ANIM_IS_LAYER_ANIM_FINISHED, [model, 2])?;
                     if finished != 0 || anim == 0x11f {
@@ -891,7 +893,6 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
                         let des_spin = getf(c, this, G_SPIN_TARGET);
                         let cur_spin = getf(c, this, G_SPIN);
                         let x = sign(des_spin, cur_spin);
-                        let rider = rd32(c, this + RIDER);
                         let x = if stance(c, rider) != 0 { -x } else { x };
                         let ang = atan2(c, y, x, &ATAN_FLIP_POSE, true)?;
                         anim = dir8(
@@ -912,7 +913,6 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
             0x11f
         };
         if anim != cur {
-            let rider = rd32(c, this + RIDER);
             let model = anim_model(c, rider);
             gcall(c, ANIM_GET_CURRENT_ANIM_LENGTH, [model, anim])?;
             let len = FpuF32(c.f[0]);
@@ -930,15 +930,13 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
             if time.lt(flip_time) {
                 time = flip_time;
             }
-            let rider = rd32(c, this + RIDER);
             if ZERO.lt(boost_scale(c, rider)) {
                 time = time * lit(c, L_LAND_BOOST_K);
             }
-            let factor = attrib4(c, this)?;
+            let factor = attrib4(c, rider)?;
             let k = lit(c, L_LAND_ATTR_K);
             let min_time = lit(c, L_LAND_MIN_TIME);
             time = time * ONE.div(factor * k + ONE);
-            let rider = rd32(c, this + RIDER);
             let rate = if min_time.lt(time) {
                 len.div(time)
             } else {
@@ -948,7 +946,6 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
             set_frame_rate(c, model, rate.min(TWO));
         }
     } else {
-        let rider = rd32(c, this + RIDER);
         let state = air_predictor(c, rider);
         let (kind, end, pos) = read_air_predictor(c, state, |a| {
             (
@@ -965,7 +962,6 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
             if anim == 0x11f {
                 if remaining.le(len) {
                     let min_time = lit(c, L_GRIND_MIN_TIME);
-                    let rider = rd32(c, this + RIDER);
                     let r = if min_time.lt(remaining) {
                         len.div(remaining)
                     } else {
@@ -1005,7 +1001,7 @@ fn pick_anim(c: &mut Cpu, this: u32, cur: u32, state0: u32, spin: FpuF32, flip: 
 pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     // Reset, handplant and rail jump take over.
     let buttons = rd32(c, pad + PAD_BUTTONS);
-    let rider = rd32(c, this + RIDER);
+    let rider = vbase(c, this + RIDER);
     let force = ((buttons as i32) >> 12) as u32 & 1;
     if gcall(c, RIDER_CHECK_RESET_PATH, [rider, force, 0])? != 0 {
         return Ok(());
@@ -1014,12 +1010,10 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         let sticks = rd32(c, pad + PAD_STICKS);
         let k = lit(c, L_PAD_SCALE_HANDPLANT);
         let lean = stick(sticks, 20, 26, k);
-        let rider = rd32(c, this + RIDER);
         if gcall(c, RIDER_TRY_START_HANDPLANT, [rider, HALF.lt(lean) as u32])? != 0 {
             return Ok(());
         }
     }
-    let rider = rd32(c, this + RIDER);
     if gcall(c, RIDER_TRY_START_RAILSLIDE, [rider])? != 0 {
         return Ok(());
     }
@@ -1075,7 +1069,6 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     }
 
     // The lean direction from the stick, and the lean cap.
-    let rider = rd32(c, this + RIDER);
     set_lean_dir(c, rider, 0);
     let dir = bits(rd32(c, pad + PAD_STICKS), 12, 30);
     let mut max_flip = lit(c, D_FLIP_CAP);
@@ -1095,10 +1088,8 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         } else {
             1
         };
-        let rider = rd32(c, this + RIDER);
         set_lean_dir(c, rider, lean);
     }
-    let rider = rd32(c, this + RIDER);
     gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, 0, 0])?;
 
     // A running trick parks the hold mode; an idle spin starts on a stick push.
@@ -1109,48 +1100,41 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         if geti(c, this, G_MODE) == 0 {
             seti(c, this, S_MODE, 3);
         }
-    } else if state0 == 3 {
-        let rider = rd32(c, this + RIDER);
-        if layer_anim_id(c, rider)? != 0x120
-            && on_spin_sub(c, this, |c| gcall(c, TRY_REVERSE, [this]))? == 0
-            && (!spin.eq_s(ZERO) || !flip.eq_s(ZERO))
-        {
-            let rider = rd32(c, this + RIDER);
-            c.f[12] = lit(c, L_QUANTIZE_ANGLE).0;
-            c.f[13] = ZERO.0;
-            (flip, spin) = framed(c, 0x10, |c, buf| {
-                wrf(c, buf, flip);
-                wrf(c, buf + 4, spin);
-                gcall(c, INPUT_QUANTIZE_STICK_DIRECTION, [rider, buf, buf + 4])?;
-                Ok((rdf(c, buf), rdf(c, buf + 4)))
-            })?;
-            c.f[12] = flip.0;
-            c.f[13] = spin.0;
-            on_spin_sub(c, this, |c| gcall(c, SET_SPIN_DIRECTION, [this]))?;
-            let start_spin = lit(c, L_START_SPIN_RATE);
-            let rider = rd32(c, this + RIDER);
-            setf(c, this, S_FLIP_AMOUNT, ZERO);
-            setf(c, this, S_SPIN_AMOUNT, ZERO);
-            setf(c, this, S_SPIN_RATE, start_spin);
-            set_speed(c, rider, true, start_spin);
-            let start_flip = lit(c, L_START_FLIP_RATE);
-            let rider = rd32(c, this + RIDER);
-            setf(c, this, S_FLIP_RATE, start_flip);
-            set_speed(c, rider, false, start_flip);
-            seti(c, this, S_PHASE, 0);
-            let rider = rd32(c, this + RIDER);
-            let stance = stance(c, rider);
-            let takeoff = stance_takeoff(c, rider);
-            let metrix = metrix_of(c, rider);
-            gcall(
-                c,
-                METRIX_START_SPIN_TRICK,
-                [metrix, (stance != takeoff) as u32],
-            )?;
-            let rider = rd32(c, this + RIDER);
-            c.f[12] = c.f[0];
-            gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
-        }
+    } else if state0 == 3
+        && layer_anim_id(c, rider)? != 0x120
+        && on_spin_sub(c, this, |c| gcall(c, TRY_REVERSE, [this]))? == 0
+        && (!spin.eq_s(ZERO) || !flip.eq_s(ZERO))
+    {
+        c.f[12] = lit(c, L_QUANTIZE_ANGLE).0;
+        c.f[13] = ZERO.0;
+        (flip, spin) = framed(c, 0x10, |c, buf| {
+            wrf(c, buf, flip);
+            wrf(c, buf + 4, spin);
+            gcall(c, INPUT_QUANTIZE_STICK_DIRECTION, [rider, buf, buf + 4])?;
+            Ok((rdf(c, buf), rdf(c, buf + 4)))
+        })?;
+        c.f[12] = flip.0;
+        c.f[13] = spin.0;
+        on_spin_sub(c, this, |c| gcall(c, SET_SPIN_DIRECTION, [this]))?;
+        let start_spin = lit(c, L_START_SPIN_RATE);
+        setf(c, this, S_FLIP_AMOUNT, ZERO);
+        setf(c, this, S_SPIN_AMOUNT, ZERO);
+        setf(c, this, S_SPIN_RATE, start_spin);
+        set_speed(c, rider, true, start_spin);
+        let start_flip = lit(c, L_START_FLIP_RATE);
+        setf(c, this, S_FLIP_RATE, start_flip);
+        set_speed(c, rider, false, start_flip);
+        seti(c, this, S_PHASE, 0);
+        let stance = stance(c, rider);
+        let takeoff = stance_takeoff(c, rider);
+        let metrix = metrix_of(c, rider);
+        gcall(
+            c,
+            METRIX_START_SPIN_TRICK,
+            [metrix, (stance != takeoff) as u32],
+        )?;
+        c.f[12] = c.f[0];
+        gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
     }
 
     // The phases.
@@ -1159,15 +1143,15 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         1 => phase1(c, this, spin, flip, busy),
         2 => {
             (spin, flip) = (ZERO, ZERO);
-            flip_adj = phase2(c, this, busy, flip_adj)?;
+            flip_adj = phase2(c, this, rider, busy, flip_adj)?;
         }
         _ => {}
     }
 
     // The character factor, the stick angle and the rotation speeds.
-    let factor = attrib4(c, this)?;
+    let factor = attrib4(c, rider)?;
     let k1 = ONE.div(factor * lit(c, L_ATTR_K1) + ONE);
-    let factor = attrib4(c, this)?;
+    let factor = attrib4(c, rider)?;
     let k2 = factor * lit(c, L_ATTR_K2) + ONE;
     let angle = if flip.eq_s(ZERO) && spin.eq_s(ZERO) {
         lit(c, L_NO_ANGLE)
@@ -1175,8 +1159,8 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
         atan2(c, flip, spin, &ATAN_STICK, false)?
     };
     setf(c, this, S_STICK_ANGLE, angle);
-    update_speed(c, this, &SPIN_AXIS, spin, flip, k1, k2);
-    update_speed(c, this, &FLIP_AXIS, flip, spin, k1, k2);
+    update_speed(c, this, rider, &SPIN_AXIS, spin, flip, k1, k2);
+    update_speed(c, this, rider, &FLIP_AXIS, flip, spin, k1, k2);
 
     // The lean adjusts: a dead zone, then the smoothed velocities and the rotation steps.
     let dead = lit(c, L_DEAD_ZONE);
@@ -1188,7 +1172,6 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     }
     let spin0 = getf(c, this, G_SPIN);
     let flip0 = getf(c, this, G_FLIP);
-    let rider = rd32(c, this + RIDER);
 
     let spin_cap = lit(c, D_SPIN_CAP);
     let vel = getf(c, this, G_SPIN_VEL);
@@ -1261,7 +1244,6 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     setf(c, this, S_FLIP_AMOUNT, flip_amount + (next - flip0));
 
     // The amounts go to the metrix, which answers boost.
-    let rider = rd32(c, this + RIDER);
     let mut amount = getf(c, this, G_SPIN_AMOUNT);
     if stance_takeoff(c, rider) != 0 {
         amount = -amount;
@@ -1269,24 +1251,19 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     let metrix = metrix_of(c, rider);
     c.f[12] = amount.0;
     gcall(c, METRIX_SET_SPIN_AMOUNT, [metrix])?;
-    let rider = rd32(c, this + RIDER);
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
-    let rider = rd32(c, this + RIDER);
     c.f[12] = getf(c, this, G_FLIP_AMOUNT).0;
     let metrix = metrix_of(c, rider);
     gcall(c, METRIX_SET_FLIP_AMOUNT, [metrix])?;
-    let rider = rd32(c, this + RIDER);
     c.f[12] = c.f[0];
     gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
 
     // The animation channels follow the velocities, then the trick layer picks its animation.
-    let rider = rd32(c, this + RIDER);
     let cur = layer_anim_id(c, rider)?;
     let inv_spin = ONE.div(lit(c, D_SPIN_CAP));
     let inv_flip = ONE.div(lit(c, D_FLIP_CAP));
     let blend = lit(c, L_CHANNEL_RATE);
-    let rider = rd32(c, this + RIDER);
     let spin_vel = getf(c, this, G_SPIN_VEL);
     set_chan_rate(c, rider, 14, blend);
     set_chan_target(c, rider, 14, spin_vel * inv_spin);
@@ -1296,14 +1273,12 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
 
     let mut anim = cur;
     if busy == 0 && cur != 0x120 {
-        anim = pick_anim(c, this, cur, state0, spin, flip)?;
+        anim = pick_anim(c, this, rider, cur, state0, spin, flip)?;
     }
     if anim != cur {
-        let rider = rd32(c, this + RIDER);
         let model = anim_model(c, rider);
         c.f[12] = MINUS_ONE.0;
         gcall(c, ANIM_PLAY_ANIM, [model, anim, 0])?;
-        let rider = rd32(c, this + RIDER);
         let model = anim_model(c, rider);
         set_frame_rate(c, model, ONE);
     }
@@ -2187,6 +2162,11 @@ mod tests {
                 c.pc = 0x0013_3308;
                 arm(c);
                 fixture(c, &mut r, seed);
+                // Odd seeds: the part's `_vb$6cRider` word is a live typed word with wrong bytes
+                // behind it (after every raw write).
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, SELF + RIDER);
+                }
                 c.g[A0][0] = sx(SELF);
                 c.g[A1][0] = sx(PAD);
             },

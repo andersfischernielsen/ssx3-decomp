@@ -25,13 +25,13 @@ use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::fx_buffers::AirStreamerSegs;
 use crate::ps2f::FpuF32;
-use crate::vfx_state::{EFFECTS, with_vfx_man};
-use crate::view_colours::query_data;
+use crate::vfx_state::{EFFECTS, read_ai_vfx_man, with_vfx_man};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{read_air_streamer_fx, with_air_streamer_fx};
-use ssx3_game_base::world_painter::{WpLightGlow, WpSurface, read_kind};
+use ssx3_game_base::vbase::{set_vbase, vbase};
+use ssx3_game_base::world_painter::{WpLightGlow, WpSurface, query_data, read_kind};
 
 type R<T> = Result<T, Unwound>;
 
@@ -87,7 +87,6 @@ const RSM_CLEARS: [u32; 30] = [
 /// `VisualEffectsMan` v-table (`D_00487DA0`), and the PS2 manager's v-table (`D_00487D28`).
 const VISUAL_EFFECTS_MAN_VTABLE: u32 = 0x0048_7da0;
 const PS2_VISUAL_EFFECTS_MAN_VTABLE: u32 = 0x0048_7d28;
-const VFX_MAN_VPTR: u32 = 0x44;
 
 /// The 17 owned-object names allocated through `EA_MemAllocNamed` (in call order), the v-table
 /// written into each previous object, and its field on the manager.
@@ -190,13 +189,25 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     r
 }
 
+/// The painted data (`m_data`) of the query that view `view`'s render-state entry keeps at
+/// `holder`: the entry's query pointer (a raw table word), then the query's typed `data`.
+pub(crate) fn view_query_data(c: &mut Cpu, view: u32, holder: u32) -> u32 {
+    let query = rd32(
+        c,
+        WP_TABLE
+            .wrapping_add(view.wrapping_mul(WP_STRIDE))
+            .wrapping_add(holder),
+    );
+    query_data(c, query)
+}
+
 /// A float getter of the view's light-glow data.
 fn painter_view_float(
     c: &mut Cpu,
     view: u32,
     field: impl FnOnce(&WpLightGlow) -> FpuF32,
 ) -> FpuF32 {
-    let data = query_data(c, view, WP_LIGHT_GLOW);
+    let data = view_query_data(c, view, WP_LIGHT_GLOW);
     read_kind::<WpLightGlow, _>(c, data, field)
 }
 
@@ -227,9 +238,9 @@ fn copy_air_streamer_tables(c: &mut Cpu, frame: u32, this: u32, copy_head: u32, 
     let tail = c.ld(src);
     c.sd(dst, tail);
 
-    let body1 = rd32(c, this);
+    let body1 = vbase(c, this);
     wr32(c, body1.wrapping_add(AIR_FX_HOOK_6E8), frame);
-    let body2 = rd32(c, this);
+    let body2 = vbase(c, this);
     let delta = this.wrapping_sub(body2.wrapping_sub(AIR_FX_OWNER_OFFSET));
     let patch1 = (c.lhu(AIR_FX_TABLE1.wrapping_add(8)) as u32).wrapping_add(delta);
     c.sh(frame.wrapping_add(8), patch1 as u64);
@@ -259,7 +270,7 @@ fn copy_air_streamer_tables(c: &mut Cpu, frame: u32, this: u32, copy_head: u32, 
     c.sd(dst, w0);
     c.sd(dst.wrapping_add(8), w1);
 
-    let body3 = rd32(c, this);
+    let body3 = vbase(c, this);
     wr32(
         c,
         body3.wrapping_add(AIR_FX_HOOK_6C0),
@@ -307,7 +318,7 @@ pub fn world_painter_get_light_glow38(c: &mut Cpu, view: u32) -> FpuF32 {
 /// `1.0 - views[i].blend` in PS2 FPU arithmetic.
 pub fn world_painter_get_surface08(c: &mut Cpu, view: u32) -> FpuF32 {
     let entry = WP_TABLE.wrapping_add(view.wrapping_mul(WP_STRIDE));
-    let data = query_data(c, view, WP_SURFACE_HOLDER);
+    let data = view_query_data(c, view, WP_SURFACE_HOLDER);
     let blend = FpuF32(rd32(c, entry.wrapping_add(WP_SURFACE_BLEND)));
     let value = read_kind::<WpSurface, _>(c, data, |k| k.snow_sparkle_density);
     value * (FpuF32::ONE - blend)
@@ -319,7 +330,7 @@ pub fn world_painter_get_surface08(c: &mut Cpu, view: u32) -> FpuF32 {
 /// frame update to `(*self)`'s virtual method in slot `2` (`vt + 0x10`). Returns the callee's
 /// whole `v0`.
 pub fn ps2_ai_visual_effects_man_update(c: &mut Cpu, self_full: u64) -> R<u64> {
-    let imp = rd32(c, self_full as u32);
+    let imp = read_ai_vfx_man(c, self_full as u32, |m| m.avalanche);
     let vt = rd32(c, imp);
     let slot = VSlot::read(c, vt as u64, 0x10);
     let this = sx(imp.wrapping_add(slot.delta as u32));
@@ -331,7 +342,7 @@ pub fn ps2_ai_visual_effects_man_update(c: &mut Cpu, self_full: u64) -> R<u64> {
 /// `void PS2AIVisualEffectsMan_Render(PS2AIVisualEffectsMan* self)` (0x2f04e0): forward rendering
 /// to `(*self)`'s virtual method in slot `3` (`vt + 0x18`). Returns the callee's whole `v0`.
 pub fn ps2_ai_visual_effects_man_render(c: &mut Cpu, self_full: u64) -> R<u64> {
-    let imp = rd32(c, self_full as u32);
+    let imp = read_ai_vfx_man(c, self_full as u32, |m| m.avalanche);
     let vt = rd32(c, imp);
     let slot = VSlot::read(c, vt as u64, 0x18);
     let this = sx(imp.wrapping_add(slot.delta as u32));
@@ -350,14 +361,14 @@ pub fn c_air_streamer_fx_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u6
     with_frame(c, AIR_FX_CTOR_FRAME, |c, frame| {
         if a1_full != 0 {
             let sub = this.wrapping_add(AIR_FX_OWNER_OFFSET);
-            wr32(c, this, sub);
+            set_vbase(c, this, sub);
             call_full(c, RIDER_CTOR, [sx(sub), 0, 0, 0, 0, 0, 0, 0])?;
         }
-        let body1 = rd32(c, this);
+        let body1 = vbase(c, this);
         wr32(c, body1.wrapping_add(AIR_FX_HOOK_6E8), AIR_FX_TABLE1);
-        let body2 = rd32(c, this);
+        let body2 = vbase(c, this);
         wr32(c, body2.wrapping_add(AIR_FX_HOOK_6D0), AIR_FX_STATIC_6D0);
-        let body3 = rd32(c, this);
+        let body3 = vbase(c, this);
         wr32(c, body3.wrapping_add(AIR_FX_HOOK_6C0), AIR_FX_TABLE2);
         if a1_full == 0 {
             copy_air_streamer_tables(c, frame, this, AIR_FX_CTOR_COPY_HEAD, AIR_FX_CTOR_FILL_HEAD);
@@ -396,12 +407,10 @@ pub fn visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let rs = rd32(c, gp.wrapping_add(GP_RENDER_STATE_TABLE));
-    with_vfx_man(c, this, |m| m.effects = [0; EFFECTS]);
-    wr32(
-        c,
-        this.wrapping_add(VFX_MAN_VPTR),
-        VISUAL_EFFECTS_MAN_VTABLE,
-    );
+    with_vfx_man(c, this, |m| {
+        m.effects = [0; EFFECTS];
+        m.vptr = VISUAL_EFFECTS_MAN_VTABLE;
+    });
     wr32(c, gp.wrapping_add(GP_GLOW_FLAGS), 0x37);
     wr32(c, gp.wrapping_add(GP_GLOW_BLEND), 0x30);
     wr32(c, gp.wrapping_add(GP_VISUAL_EFFECTS_MAN), this);
@@ -426,7 +435,7 @@ pub fn world_painter_get_irradiance_name3(c: &mut Cpu, view: u32) -> u64 {
     if rd32(c, gp.wrapping_add(GP_PAINTER_READY)) != 0 {
         return sx(gp.wrapping_add(GP_PAINTER_NAME));
     }
-    let data = query_data(c, view, WP_IRRADIANCE_HOLDER);
+    let data = view_query_data(c, view, WP_IRRADIANCE_HOLDER);
     sx(data.wrapping_add(OBJECT_NAME))
 }
 
@@ -440,11 +449,11 @@ pub fn world_painter_get_irradiance_name3(c: &mut Cpu, view: u32) -> u64 {
 pub fn c_air_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     let this = this_full as u32;
     with_frame(c, AIR_FX_DTOR_FRAME, |c, frame| {
-        let body1 = rd32(c, this);
+        let body1 = vbase(c, this);
         wr32(c, body1.wrapping_add(AIR_FX_HOOK_6E8), AIR_FX_TABLE1);
-        let body2 = rd32(c, this);
+        let body2 = vbase(c, this);
         wr32(c, body2.wrapping_add(AIR_FX_HOOK_6D0), AIR_FX_STATIC_6D0);
-        let body3 = rd32(c, this);
+        let body3 = vbase(c, this);
         wr32(c, body3.wrapping_add(AIR_FX_HOOK_6C0), AIR_FX_TABLE2);
         if flags_full == 0 {
             copy_air_streamer_tables(c, frame, this, AIR_FX_DTOR_COPY_HEAD, AIR_FX_DTOR_FILL_HEAD);
@@ -454,7 +463,7 @@ pub fn c_air_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
             call_full(c, EA_MEM_FREE, [saved, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if (flags_full & 0x2) != 0 {
-            let owner = c.lw(this);
+            let owner = sx(vbase(c, this));
             call_full(c, RIDER_DTOR, [owner, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if (flags_full & 0x1) != 0 {
@@ -478,11 +487,7 @@ fn set_effect(c: &mut Cpu, this: u32, field: u32, obj: u32) {
 pub fn ps2_visual_effects_man_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
     call_full(c, VISUAL_EFFECTS_MAN_CTOR, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-    wr32(
-        c,
-        this.wrapping_add(VFX_MAN_VPTR),
-        PS2_VISUAL_EFFECTS_MAN_VTABLE,
-    );
+    with_vfx_man(c, this, |m| m.vptr = PS2_VISUAL_EFFECTS_MAN_VTABLE);
     let mut obj = call_full(
         c,
         EA_MEM_ALLOC_NAMED,
@@ -681,6 +686,8 @@ mod tests {
     use crate::ssx3_ee;
     use crate::view_colours::wp_fixture::{entry_of, getter_boundary};
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
+    use ssx3_game_base::vbase::adopt_vbase;
+    use ssx3_game_base::vfx_man::{VfxMan, adopt_ai_vfx_man};
     use ssx3_game_base::world_painter::WpLighting;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `renderstateman_3`).
@@ -1016,6 +1023,10 @@ mod tests {
         c.bus.write32(AI_IMP, AI_VT);
         c.bus.write16(AI_VT + slot, (r.next_u32() as i16) as u16);
         c.bus.write32(AI_VT + slot + 4, FAKE);
+        // Odd seeds: the manager is a live typed object (after every raw write).
+        if seed % 2 == 1 {
+            adopt_ai_vfx_man(c, AI_SELF);
+        }
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | AI_SELF as u64;
     }
 
@@ -1077,6 +1088,10 @@ mod tests {
         c.bus.write32(AIR_SELF, AIR_BODY);
         fill(c, &mut r, AIR_FX_TABLE1, AIR_FX_TABLE1_LEN / 4);
         fill(c, &mut r, AIR_FX_TABLE2, AIR_FX_TABLE2_LEN / 4);
+        // Half of the seeds: the part's `_vb$` word is a live typed word (after every raw write).
+        if (seed / 2) % 2 == 1 {
+            adopt_vbase(c, AIR_SELF);
+        }
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | AIR_SELF as u64;
         c.g[A1][0] = if seed % 2 == 0 {
             0
@@ -1124,6 +1139,10 @@ mod tests {
         c.bus.write32(GAME_GP + GP_GLOW_FLAGS, r.next_u32());
         c.bus.write32(GAME_GP + GP_GLOW_BLEND, r.next_u32());
         c.bus.write32(GAME_GP + GP_VISUAL_EFFECTS_MAN, r.next_u32());
+        // Odd seeds: the manager is a live typed object (after every raw write).
+        if seed % 2 == 1 {
+            c.object::<VfxMan>(VEF_SELF);
+        }
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | VEF_SELF as u64;
     }
 
@@ -1205,6 +1224,10 @@ mod tests {
             10 => 0x0000_0001_0000_0003,
             _ => 0x0000_0001_0000_0002,
         };
+        // A third of the seeds: the `_vb$` word is a live typed word (after every raw write).
+        if seed % 3 == 1 {
+            adopt_vbase(c, DTOR_SELF);
+        }
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | DTOR_SELF as u64;
         c.g[A1][0] = flags;
     }
@@ -1236,6 +1259,10 @@ mod tests {
         arm(c);
         fill(c, &mut r, PS2_SELF, 0x80 / 4);
         fill(c, &mut r, ALLOC_BASE, 0x200 / 4);
+        // Odd seeds: the manager is a live typed object (after every raw write).
+        if seed % 2 == 1 {
+            c.object::<VfxMan>(PS2_SELF);
+        }
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | PS2_SELF as u64;
     }
 

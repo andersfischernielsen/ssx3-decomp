@@ -1,13 +1,20 @@
 //! Passes over the process lists: merge the new processes in, then update and draw each priority.
 //!
-//! A process list has one bucket per priority, holding an active and a pending list. Links and
-//! buckets stay in guest RAM because the processes' own methods change them during a pass.
+//! A process list has one bucket per priority, holding an active and a pending list. The links,
+//! the bucket array and the buckets are typed (`obj_node::NodeLinks`, `Bucket`, `BucketMan`,
+//! adopted by `ProcessList_Init` and `_Add`), keyed by the addresses the guest holds; the
+//! processes' method tables stay guest. The processes' own methods change the links during a
+//! pass, so every link is read again where the original reads it again.
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Flow, Unwound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    BUCKET_ADD_HEAD, BUCKET_ADD_TAIL, BUCKET_HEAD, BUCKET_SIZE, BUCKET_TAIL, bucket_addr,
+    node_next, node_prev, read_bucket_man, set_node_next, set_node_prev,
+};
 use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -26,19 +33,7 @@ const PREV_PROCESS: u32 = 0x0035_4f20;
 const PENDING_FIRST: u32 = 0x0035_4f48;
 const PENDING_NEXT: u32 = 0x0035_4f70;
 
-/// The list's bucket array.
-const BUCKETS: u32 = 4;
-const BUCKET_SIZE: u32 = 0x44;
-/// End markers of a bucket's two lists, laid out as the links of a process.
-const ACTIVE_HEAD: u32 = 0x04;
-const ACTIVE_TAIL: u32 = 0x14;
-const PENDING_HEAD: u32 = 0x24;
-const PENDING_TAIL: u32 = 0x34;
-
-/// Links of a process, named for the direction `ProcessList_Next` and `_Prev` walk
-/// (`bucketman.rs` has the two names the other way round).
-const NEXT: u32 = 4;
-const PREV: u32 = 8;
+/// A process's method table (`cObjNode`'s vtable word, guest).
 const TABLE: u32 = 0xc;
 
 /// Method table offsets.
@@ -49,27 +44,25 @@ const RENDER: u32 = 0x20;
 const SORTS_AFTER: u32 = 0x30;
 const SAME_ID: u32 = 0x38;
 
+/// The bucket of `priority` (`gBucketMan.Buckets[priority]`), read afresh.
 fn bucket(c: &mut Cpu, list: u32, priority: u32) -> u32 {
-    c.bus
-        .read32(list.wrapping_add(BUCKETS))
-        .wrapping_add(priority.wrapping_mul(BUCKET_SIZE))
+    let buckets = read_bucket_man(c, list, |m| m.buckets);
+    bucket_addr(buckets, priority)
 }
 
 /// The process after `process` in the active list, or null at the end.
 fn next_process(c: &mut Cpu, list: u32, process: u32, priority: u32) -> u32 {
-    let tail = bucket(c, list, priority).wrapping_add(ACTIVE_TAIL);
-    let next = c.bus.read32(process.wrapping_add(NEXT));
+    let tail = bucket(c, list, priority).wrapping_add(BUCKET_TAIL);
+    let next = node_next(c, process);
     if next == tail { 0 } else { next }
 }
 
-/// The first process waiting to join a priority, or null. Leaves the original's difference of
-/// the link and the end marker in `a1`.
-fn pending_first(c: &mut Cpu, list: u32, priority: u32) -> u32 {
+/// The first link of a priority's pending list (`AddHead.Next`) and the list's end marker
+/// (`AddTail`).
+fn pending_link(c: &mut Cpu, list: u32, priority: u32) -> (u32, u32) {
     let bucket = bucket(c, list, priority);
-    let first = c.bus.read32(bucket.wrapping_add(PENDING_HEAD + NEXT));
-    let tail = bucket.wrapping_add(PENDING_TAIL);
-    c.g[A1][0] = sx(first ^ tail);
-    if first == tail { 0 } else { first }
+    let first = node_next(c, bucket.wrapping_add(BUCKET_ADD_HEAD));
+    (first, bucket.wrapping_add(BUCKET_ADD_TAIL))
 }
 
 /// Update every process of a priority. The successor is read first, so a process may delete
@@ -108,53 +101,53 @@ fn call_each(c: &mut Cpu, list: u64, priority: u64, slot: u32, head: u32) -> Flo
     }
 }
 
-/// Take a process out of its list and answer its old previous link. That link is read again
-/// after the first store, which can overwrite it.
-fn unlink(c: &mut Cpu, process: u32) -> u64 {
-    let old = c.lw(process.wrapping_add(PREV));
-    let next = c.lw(process.wrapping_add(NEXT));
-    c.sw((old as u32).wrapping_add(NEXT), next);
-    let next = c.lw(process.wrapping_add(NEXT));
-    let prev = c.lw(process.wrapping_add(PREV));
-    c.sw((next as u32).wrapping_add(PREV), prev);
+/// Take a process out of its list and answer its old `Prev` link. The process's links are read
+/// again after the first store, which can overwrite them.
+fn unlink(c: &mut Cpu, process: u32) -> u32 {
+    let old = node_prev(c, process);
+    let next = node_next(c, process);
+    set_node_next(c, old, next);
+    let next = node_next(c, process);
+    let prev = node_prev(c, process);
+    set_node_prev(c, next, prev);
     old
 }
 
 fn insert_after(c: &mut Cpu, process: u32, place: u32) {
-    let next = c.lw(place.wrapping_add(NEXT));
-    c.sw(process.wrapping_add(NEXT), next);
-    let next = c.bus.read32(place.wrapping_add(NEXT));
-    c.sw(next.wrapping_add(PREV), process as u64);
-    c.sw(process.wrapping_add(PREV), place as u64);
-    c.sw(place.wrapping_add(NEXT), process as u64);
+    let next = node_next(c, place);
+    set_node_next(c, process, next);
+    let next = node_next(c, place);
+    set_node_prev(c, next, process);
+    set_node_prev(c, process, place);
+    set_node_next(c, place, process);
 }
 
 fn take_place_of(c: &mut Cpu, process: u32, old: u32) {
-    let next = c.lw(old.wrapping_add(NEXT));
-    c.sw(process.wrapping_add(NEXT), next);
-    let next = c.bus.read32(old.wrapping_add(NEXT));
-    c.sw(next.wrapping_add(PREV), process as u64);
-    let prev = c.lw(old.wrapping_add(PREV));
-    c.sw(process.wrapping_add(PREV), prev);
-    let prev = c.bus.read32(old.wrapping_add(PREV));
-    c.sw(prev.wrapping_add(NEXT), process as u64);
-    c.sw(old.wrapping_add(NEXT), 0);
-    c.sw(old.wrapping_add(PREV), 0);
+    let next = node_next(c, old);
+    set_node_next(c, process, next);
+    let next = node_next(c, old);
+    set_node_prev(c, next, process);
+    let prev = node_prev(c, old);
+    set_node_prev(c, process, prev);
+    let prev = node_prev(c, old);
+    set_node_next(c, prev, process);
+    set_node_next(c, old, 0);
+    set_node_prev(c, old, 0);
 }
 
 /// The bucket pointer is read again for each store, which can move it.
 fn insert_first(c: &mut Cpu, list: u32, priority: u32, process: u32) {
-    let head = |c: &mut Cpu| bucket(c, list, priority).wrapping_add(ACTIVE_HEAD);
-    let link = head(c).wrapping_add(NEXT);
-    let first = c.lw(link);
-    c.sw(process.wrapping_add(NEXT), first);
-    let link = head(c).wrapping_add(NEXT);
-    let first = c.bus.read32(link);
-    c.sw(first.wrapping_add(PREV), process as u64);
+    let head = |c: &mut Cpu| bucket(c, list, priority).wrapping_add(BUCKET_HEAD);
     let marker = head(c);
-    c.sw(process.wrapping_add(PREV), marker as u64);
-    let link = head(c).wrapping_add(NEXT);
-    c.sw(link, process as u64);
+    let first = node_next(c, marker);
+    set_node_next(c, process, first);
+    let marker = head(c);
+    let first = node_next(c, marker);
+    set_node_prev(c, first, process);
+    let marker = head(c);
+    set_node_prev(c, process, marker);
+    let marker = head(c);
+    set_node_next(c, marker, process);
 }
 
 /// Walk the active list from its end to the process that `process` sorts after, and join there.
@@ -192,8 +185,8 @@ fn merge_pending(c: &mut Cpu, list: u64, priority: u64) -> Flow {
     while process != 0 {
         let next = call(c, PENDING_NEXT, &[list, process, priority])?;
         let joining = process as u32;
-        // The original still has the old link in `a2` when the ID methods run.
-        c.g[A2][0] = unlink(c, joining);
+        // The original still has the old link (sign-extended) in `a2` when the ID methods run.
+        c.g[A2][0] = sx(unlink(c, joining));
         if !join_sorted(c, list, priority, joining)? {
             insert_first(c, list as u32, priority as u32, joining);
         }
@@ -215,9 +208,12 @@ fn a_next(c: &mut Cpu) {
     ret(c);
 }
 
+/// The first process waiting to join a priority, or null. Leaves the original's difference of
+/// the link and the end marker in `a1`.
 fn a_pending_first(c: &mut Cpu) {
-    let first = pending_first(c, arg(c, 0), arg(c, 1));
-    set_ret(c, first);
+    let (first, tail) = pending_link(c, arg(c, 0), arg(c, 1));
+    set_ret(c, if first == tail { 0 } else { first });
+    c.g[A1][0] = sx(first ^ tail);
     ret(c);
 }
 
@@ -250,7 +246,8 @@ fn a_merge_pending(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::fresh;
+    use crate::difftest::{adopt_stale, fresh};
+    use ssx3_game_base::obj_node::{BUCKET_SENTINELS, Bucket, BucketMan, NodeLinks};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::{journaled, scripted_callees};
 
@@ -261,6 +258,11 @@ mod tests {
         real first_pending = s11::OVERRIDE_00354F48, f_00354f48__generated;
         real pending_next = s11::OVERRIDE_00354F70, f_00354f70__generated;
     }
+
+    /// The fixture's raw offsets: `BucketMan::buckets`, `NodeLinks::next` and `::prev`.
+    const BUCKETS: u32 = 0x04;
+    const NEXT: u32 = 0x04;
+    const PREV: u32 = 0x08;
 
     const LIST: u32 = BASE + 0x1000;
     const ARRAY: u32 = BASE + 0x1100;
@@ -343,11 +345,30 @@ mod tests {
             };
             let active: Vec<u32> = (0..a).map(node).collect();
             let pending: Vec<u32> = (0..w).map(|i| node(4 + i)).collect();
-            chain(c, b + ACTIVE_HEAD, b + ACTIVE_TAIL, &active);
-            chain(c, b + PENDING_HEAD, b + PENDING_TAIL, &pending);
+            chain(c, b + BUCKET_HEAD, b + BUCKET_TAIL, &active);
+            chain(c, b + BUCKET_ADD_HEAD, b + BUCKET_ADD_TAIL, &pending);
         }
         c.g[A0][0] = LIST as u64;
         c.g[A1][0] = priority as u64;
+    }
+
+    /// The typed side: the list's bucket pointer, eight buckets of each array (flags and
+    /// sentinels) and the eight processes' links live, over stale guest words. After every raw
+    /// write of the fixture; stores during the run go through `store32`.
+    fn adopt_lists(c: &mut Cpu) {
+        adopt_stale::<BucketMan>(c, LIST);
+        for array in [ARRAY, OTHER_ARRAY] {
+            for p in 0..8 {
+                let b = array + BUCKET_SIZE * p;
+                adopt_stale::<Bucket>(c, b);
+                for s in BUCKET_SENTINELS {
+                    adopt_stale::<NodeLinks>(c, b + s);
+                }
+            }
+        }
+        for i in 0..8 {
+            adopt_stale::<NodeLinks>(c, node(i));
+        }
     }
 
     /// The two getters also leave something in `a1` or `a2`.
@@ -408,11 +429,12 @@ mod tests {
         Nothing
     );
 
-    /// Inner and last process, and links with the top bit set.
+    /// Inner and last process, and links with the top bit set; the second half typed.
     #[test]
     fn process_list_next_boundary() {
-        compare(old_next, new_next, 36, (0, 0), &[], &|c, seed| {
+        compare(old_next, new_next, 72, (0, 0), &[], &|c, seed| {
             machine(c, GATE, seed, 0x0035_4ef8, 0);
+            let (typed, seed) = (seed >= 36, seed % 36);
             let priority = seed / 6;
             lists(c, priority, 3, 0);
             let process = node(seed % 3);
@@ -421,31 +443,39 @@ mod tests {
             }
             c.g[A1][0] = process as u64;
             c.g[A2][0] = priority as u64 | (seed as u64) << 32;
+            if typed {
+                adopt_lists(c);
+            }
         });
     }
 
+    /// None, one or two waiting, and a link with the top bit set; the second half typed.
     #[test]
     fn process_list_pending_first_boundary() {
         compare(
             old_pending_first,
             new_pending_first,
-            18,
+            36,
             (0, 0),
             &[],
             &|c, seed| {
                 machine(c, GATE, seed, 0x0035_4f48, 0);
+                let (typed, seed) = (seed >= 18, seed % 18);
                 let priority = seed / 3;
                 lists(c, priority, 1, seed % 3);
                 if seed % 3 == 2 {
-                    let first = ARRAY + BUCKET_SIZE * priority + PENDING_HEAD + NEXT;
+                    let first = ARRAY + BUCKET_SIZE * priority + BUCKET_ADD_HEAD + NEXT;
                     put(c, first, 0x8000_0010);
+                }
+                if typed {
+                    adopt_lists(c);
                 }
             },
         );
     }
 
     /// Zero to three processes. A method can remove its successor, change the successor's table
-    /// or the bucket array, and so can an event between two methods.
+    /// or the bucket array, and so can an event between two methods. Half the seeds typed.
     fn pass_fixture(c: &mut Cpu, seed: u32, entry: u32) {
         let mut r = machine(c, GATE, seed, entry, 3);
         let shape = seed / 8;
@@ -463,21 +493,24 @@ mod tests {
         }
         for p in 0..6 {
             let b = OTHER_ARRAY + BUCKET_SIZE * p;
-            chain(c, b + ACTIVE_HEAD, b + ACTIVE_TAIL, &[]);
+            chain(c, b + BUCKET_HEAD, b + BUCKET_TAIL, &[]);
             // The end of the other array is the middle of this chain.
             put(
                 c,
                 node(2) + NEXT,
-                ARRAY + BUCKET_SIZE * (seed % 6) + ACTIVE_TAIL,
+                ARRAY + BUCKET_SIZE * (seed % 6) + BUCKET_TAIL,
             );
         }
         put(c, node(7) + NEXT, 0);
         // A walk that misses its end marker stops at a null link.
         for i in 0..8 {
-            put(c, ARRAY + BUCKET_SIZE * i + ACTIVE_TAIL + NEXT, 0);
+            put(c, ARRAY + BUCKET_SIZE * i + BUCKET_TAIL + NEXT, 0);
         }
         for i in 0..6 {
-            put(c, ARRAY + BUCKET_SIZE * i + ACTIVE_TAIL + TABLE, table(7));
+            put(c, ARRAY + BUCKET_SIZE * i + BUCKET_TAIL + TABLE, table(7));
+        }
+        if r.next_u32() % 2 == 0 {
+            adopt_lists(c);
         }
     }
 
@@ -570,11 +603,13 @@ mod tests {
 
     /// One or two joining processes against zero to three active ones. The answers walk past
     /// 0, 1 or all of them, with low-word-zero answers that only a whole-register test sees.
-    /// The last shapes alias a link with the list, a neighbour or the process itself.
+    /// The last shapes alias a link with the list, a neighbour or the process itself. Half the
+    /// seeds of the shapes without an alias between two structs (a typed link and a guest one at
+    /// overlapping words, which the game never has) are typed.
     #[test]
     fn process_list_merge_pending_boundary() {
         let setup = |c: &mut Cpu, seed: u32| {
-            machine(c, GATE, seed, 0x0035_4c98, 5);
+            let mut r = machine(c, GATE, seed, 0x0035_4c98, 5);
             let shape = seed / 8;
             let priority = 1 + seed % 5;
             // One, two or, now and then, none waiting.
@@ -593,25 +628,26 @@ mod tests {
                 answer(c, steps + 1, yes);
             }
             let bucket = ARRAY + BUCKET_SIZE * priority;
+            let alias = matches!(shape / 64 % 8, 4..=6);
             match shape / 64 % 8 {
                 1 => store_in_call(c, 0, node(4) + TABLE, table(6)),
                 2 => store_in_event(c, 0, node(4) + TABLE, table(6)),
                 3 => store_in_call(c, steps + 1, node(1) + TABLE, table(6)),
                 4 => {
                     // The first active process ends in the list's bucket pointer.
-                    put(c, bucket + ACTIVE_HEAD + NEXT, LIST + BUCKETS - PREV);
-                    put(c, bucket + ACTIVE_TAIL + PREV, bucket + ACTIVE_HEAD);
+                    put(c, bucket + BUCKET_HEAD + NEXT, LIST + BUCKETS - PREV);
+                    put(c, bucket + BUCKET_TAIL + PREV, bucket + BUCKET_HEAD);
                 }
                 5 => {
                     // The joining process is the list, so its next link is the bucket pointer.
-                    chain(c, bucket + ACTIVE_HEAD, bucket + ACTIVE_TAIL, &[]);
-                    put(c, bucket + ACTIVE_HEAD + NEXT, OTHER_ARRAY);
+                    chain(c, bucket + BUCKET_HEAD, bucket + BUCKET_TAIL, &[]);
+                    put(c, bucket + BUCKET_HEAD + NEXT, OTHER_ARRAY);
                     put(
                         c,
-                        OTHER_ARRAY + BUCKET_SIZE * priority + ACTIVE_HEAD + NEXT,
+                        OTHER_ARRAY + BUCKET_SIZE * priority + BUCKET_HEAD + NEXT,
                         node(3),
                     );
-                    put(c, bucket + PENDING_HEAD + NEXT, LIST);
+                    put(c, bucket + BUCKET_ADD_HEAD + NEXT, LIST);
                     put(c, LIST + PREV, node(6));
                     put(c, ARRAY + NEXT, 0);
                 }
@@ -622,10 +658,13 @@ mod tests {
                 7 => {
                     // The place is its own neighbour.
                     let place = node(0);
-                    chain(c, bucket + ACTIVE_HEAD, bucket + ACTIVE_TAIL, &[place]);
+                    chain(c, bucket + BUCKET_HEAD, bucket + BUCKET_TAIL, &[place]);
                     put(c, place + NEXT, place);
                 }
                 _ => (),
+            }
+            if !alias && r.next_u32() % 2 == 0 {
+                adopt_lists(c);
             }
         };
         compare(

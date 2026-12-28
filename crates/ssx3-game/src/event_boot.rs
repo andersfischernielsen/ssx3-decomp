@@ -24,7 +24,7 @@
 //! Off (and never installed) unless `SSX3_EVENT` is set.
 
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -35,9 +35,9 @@ use crate::call::Flow;
 use crate::call::call_ptr;
 
 const INIT_LOAD_SCREEN_UPDATE: u32 = 0x0023_2588;
-/// The race states that end the boot (no more presses): the countdown, and
-/// free ride (events without one).
-const RACE_STARTED: [u32; 2] = [0x0011_3d48, 0x0011_3cf0];
+/// The race states that end the boot (no more presses): the countdown's and free ride's
+/// updates, and the race state's entry (backcountry events go there without a countdown).
+const RACE_STARTED: [u32; 3] = [0x0011_3d48, 0x0011_3cf0, 0x0011_3d88];
 
 const FE_SET_ONLINE_MODE: u32 = 0x001a_86e8;
 const BE_LIBRARY_GET_INSTANCE: u32 = 0x0014_dc80;
@@ -108,7 +108,9 @@ pub fn pad_buttons() -> u16 {
 
 /// Install the boot hook when `SSX3_EVENT` is set. Call after
 /// [`crate::install`] (it wraps the hand-written boot load update).
+/// Install the race-start mark (every run) and, with `SSX3_EVENT`, the event boot.
 pub fn install() {
+    wrap_race_states();
     let Some(want) = ssx3_core::config::var("SSX3_EVENT") else {
         return;
     };
@@ -123,6 +125,15 @@ pub fn install() {
     });
     let _ = CONFIG.set(Config { want, rider });
     install_world_swap();
+    assert!(ssx3_ee::set_override(
+        INIT_LOAD_SCREEN_UPDATE,
+        init_load_screen_update
+    ));
+    PHASE.store(BOOT, Ordering::Relaxed);
+}
+
+/// Wrap the race states' updates (the boot's end, and the race-start mark of every run).
+fn wrap_race_states() {
     let installed = crate::overrides();
     let inner = std::iter::once(INIT_LOAD_SCREEN_UPDATE)
         .chain(RACE_STARTED)
@@ -136,13 +147,9 @@ pub fn install() {
         })
         .collect();
     let _ = INNER.set(inner);
-    assert!(ssx3_ee::set_override(
-        INIT_LOAD_SCREEN_UPDATE,
-        init_load_screen_update
-    ));
     assert!(ssx3_ee::set_override(RACE_STARTED[0], countdown_update));
     assert!(ssx3_ee::set_override(RACE_STARTED[1], freeride_update));
-    PHASE.store(BOOT, Ordering::Relaxed);
+    assert!(ssx3_ee::set_override(RACE_STARTED[2], race_enter));
 }
 
 fn inner(addr: u32) -> GuestFn {
@@ -164,8 +171,21 @@ fn freeride_update(c: &mut Cpu) {
     inner(RACE_STARTED[1])(c);
 }
 
+fn race_enter(c: &mut Cpu) {
+    race_started();
+    inner(RACE_STARTED[2])(c);
+}
+
+/// Whether a race state has run (the countdown or free ride).
+static RACE_SEEN: AtomicBool = AtomicBool::new(false);
+
+/// A race state runs: the boot is over, and the first one is logged (`tools/native_runs.py`
+/// checks that the gate replay and the race scenarios reach it).
 fn race_started() {
     let _ = PHASE.compare_exchange(LOADING, RACING, Ordering::Relaxed, Ordering::Relaxed);
+    if !RACE_SEEN.swap(true, Ordering::Relaxed) {
+        eprintln!("[race] started");
+    }
 }
 
 /// The world of the plugin event being played, swapped in for the template

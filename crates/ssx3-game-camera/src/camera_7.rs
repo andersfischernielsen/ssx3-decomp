@@ -83,6 +83,8 @@ const INFO_TVEL: u32 = 0x20;
 /// predictor done".
 const SLOT_TOTAL_AIR_TIME: u32 = 12;
 const SLOT_HALF_PIPE_NORMAL: u32 = 16;
+/// `cRider::HalfPipeNormal`: where `RiderCameraTarget_GetJumpDir` (slot 16) points.
+const RIDER_HALF_PIPE_NORMAL: u32 = 0x3c0;
 const SLOT_AIR_DONE: u32 = 19;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -293,6 +295,18 @@ pub fn debug_printf_stub(fmt: u64) -> u64 {
 
 // --- The half-pipe air swing. -------------------------------------------------------------------
 
+/// The half-pipe normal the rig's getter answers: `&rider.half_pipe_normal` in the game (the
+/// typed field), any other answer read through a window (a quadword load ignores the low four
+/// address bits).
+fn half_pipe_normal_at(c: &mut Cpu, rig: u32, at: u32) -> V4 {
+    let rider = target_rider(c, rig);
+    if at == rider.wrapping_add(RIDER_HALF_PIPE_NORMAL) && at & 15 == 0 {
+        read_rider(c, rider, |r| r.half_pipe_normal).map(|f| VuF32(f.to_bits()))
+    } else {
+        c.peek_at(&[at], |c| rdq(c, at))
+    }
+}
+
 /// The half-pipe set-up, once the target's air predictor is done (`HalfPipeCamInitialized` is
 /// still 0): the inbound look, the time to land, the exit look (the inbound look mirrored about
 /// the half-pipe normal, bent toward the wall's side), its component along the normal, the
@@ -326,7 +340,7 @@ fn half_pipe_setup(c: &mut Cpu, this: u32, info: u32, blend_out: FpuF32) -> R<()
     let rig = read_chase(c, this, |a| a.target);
     gvcall(c, rig, 0, SLOT_HALF_PIPE_NORMAL, &NO_ARGS)?;
     let up_at = c.g[V0][0] as u32;
-    let up = c.peek_at(&[up_at], |c| rdq(c, up_at));
+    let up = half_pipe_normal_at(c, rig, up_at);
     let zaxis = rdq(c, WORLD_UP);
     let mut side = vnormalize(vcross(zaxis, up));
     let tvel = rdq(c, info + INFO_TVEL);
@@ -853,6 +867,10 @@ mod tests {
     const TOT_N: u32 = DATA + 0xec60;
     const DONE_VAL: u32 = DATA + 0xec64;
     const TOT_TAB: u32 = DATA + 0xec70;
+    /// Nonzero: the half-pipe normal getter answers the rig's rider's typed normal.
+    const NORMAL_TYPED: u32 = DATA + 0xec68;
+    /// The rig's rider in the game's shape (0xb40 bytes, adopted in half of those seeds).
+    const AIR_RIDER: u32 = DATA + 0x1_0000;
     /// The rig's methods the fixtures point the vtable slots at (small getters, faked).
     const DONE_FN: u32 = 0x0015_f770;
     const TOTAL_FN: u32 = 0x0015_f908;
@@ -1035,7 +1053,13 @@ mod tests {
             let v = c.bus.read32(TOT_TAB + 4 * (n % 4));
             answer_f(c, v)
         };
-        fake_normal s01 OVERRIDE_0015F918 f_0015f918__generated |c| answer(c, UPV);
+        fake_normal s01 OVERRIDE_0015F918 f_0015f918__generated |c| {
+            if c.bus.read32(NORMAL_TYPED) != 0 {
+                answer(c, AIR_RIDER + RIDER_HALF_PIPE_NORMAL)
+            } else {
+                answer(c, UPV)
+            }
+        };
         fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
             let x = FpuF32(c.f[12]);
             let (sp, cp) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
@@ -1427,6 +1451,14 @@ mod tests {
             _ => qv(r, mode),
         };
         put_vec(c, UPV, up);
+        // A third of the seeds take the game's shape: the getter answers the rig's rider's
+        // half-pipe normal, adopted with wrong bytes behind it in half of them.
+        let typed = r.next_u32() % 3;
+        put32(c, NORMAL_TYPED, u32::from(typed != 0));
+        if typed != 0 {
+            put32(c, RIG + 4, AIR_RIDER);
+            put_vec(c, AIR_RIDER + RIDER_HALF_PIPE_NORMAL, up);
+        }
         // The chase setup: target position and velocity.
         let tpos = qv(r, mode);
         put_vec(c, INFO + INFO_TPOS, tpos);
@@ -1441,6 +1473,9 @@ mod tests {
         c.f[12] = blend_out;
         c.f[13] = rf(r);
         args(c, &[OBJ, INFO]);
+        if typed == 2 {
+            crate::difftest::adopt_stale::<ssx3_game_base::race::Rider>(c, AIR_RIDER);
+        }
     }
 
     #[test]

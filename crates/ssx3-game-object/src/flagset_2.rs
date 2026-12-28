@@ -17,12 +17,11 @@
 //! on [`FpuF32`] (including the `w * 1.0f` lane) and multiplies the matrices with the VU0
 //! `mula`/`madda`/`madda`/`madd` order on [`VuF32`]. Not reproduced on purpose: cycle charges,
 //! guest stack frames and saved registers, the old VU0/FPU register leftovers, stale argument
-//! lanes for callees that ignore them, and event back-edge delivery timing (native code charges
-//! no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
+//! lanes for callees that ignore them, and the old loop's event back-edge (native code charges no
+//! cycles). Kernel services: none.
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::flagset::{copy_render_state, with_stack};
 use crate::ps2f::{FpuF32, VuF32, combine_rows};
 use ssx3_ee_rt::Cpu;
@@ -30,6 +29,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::world::{current_cache, instance_loaded};
+use ssx3_game_intersect::object_transform_access::node_intersect_matrix;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -38,7 +38,9 @@ type V4 = [VuF32; 4];
 
 /// `WorldObj_Save(self, stream)` (0x34fe90).
 const WORLD_OBJ_SAVE: u32 = 0x0034_fe90;
-/// `AnimObject_GetNodeIntersectMatrix(self, index)` (0x34e320).
+/// `AnimObject_GetNodeIntersectMatrix(self, index)` (0x34e320): its value core
+/// `node_intersect_matrix` is called directly; the tests drop the old body's call.
+#[cfg(test)]
 const ANIM_OBJECT_GET_NODE_INTERSECT_MATRIX: u32 = 0x0034_e320;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
@@ -91,9 +93,6 @@ const HANDLER_DRAW_SLOT: u32 = 0x38;
 const RENDER_STATE_SIZE: u32 = 0x14;
 /// The old `Fence_Render` frame.
 const FENCE_RENDER_FRAME: u32 = 0xd0;
-
-/// Loop back-edge of `AnimObject_BuildMatrices` (event resume point).
-const BUILD_MATRICES_BACK_EDGE: u32 = 0x0034_dda8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -186,10 +185,11 @@ pub fn fence_save(c: &mut Cpu, self_full: u64, stream_full: u64) -> R<()> {
 
 /// `void AnimObject_BuildMatrices(AnimObject* self, const sFsMtx* root, sFsMtx* out)`
 /// (0x34dd18): one matrix per skeleton bone, `out[i]`, from the bone's parent (`out[parent]`, or
-/// `root` when it has none) and its animation matrix (from `AnimObject_GetNodeIntersectMatrix`
-/// for animated bones, the bone's own matrix otherwise), with the model scale applied to the
-/// translation row. Returns the live `v0` the old body leaves (the negative count when the
-/// skeleton is empty, otherwise zero).
+/// `root` when it has none) and its animation matrix (for animated bones the rows of the frame's
+/// intersect matrix by value from `node_intersect_matrix`, the core of
+/// `AnimObject_GetNodeIntersectMatrix`; the bone's own matrix otherwise), with the model scale
+/// applied to the translation row. Returns the live `v0` the old body leaves (the negative count
+/// when the skeleton is empty, otherwise zero).
 pub fn anim_object_build_matrices(
     c: &mut Cpu,
     self_full: u64,
@@ -209,7 +209,6 @@ pub fn anim_object_build_matrices(
         return Ok(count);
     }
 
-    let self_arg = sx(this);
     let mut counter: u32 = 0;
     let mut index: u32 = 0;
     loop {
@@ -221,15 +220,10 @@ pub fn anim_object_build_matrices(
             let matrix_ptr = c.lw(bone.wrapping_add(BONE_MATRIX)) as u32;
             rows_at(c, matrix_ptr)
         } else {
-            let a1 = sx(counter);
+            // The frame's intersect matrix by value (the typed `FrameMatrix`, or the identity).
+            let rows = node_intersect_matrix(c, this, counter);
             counter = counter.wrapping_add(1);
-            let matrix_ptr = call_full(
-                c,
-                ANIM_OBJECT_GET_NODE_INTERSECT_MATRIX,
-                [self_arg, a1, 0, 0, 0, 0, 0, 0],
-            )? as u32;
-            // `&frame.matrix` of a typed mesh frame: its 0x40 bytes are read through a peek.
-            c.peek_span(matrix_ptr, MATRIX_BYTES, |c| rows_at(c, matrix_ptr))
+            rows.map(|row| row.map(VuF32))
         };
         let local = [part[0], part[1], part[2], scale_translation(part[3], scale)];
         let base = if parent == NO_PARENT {
@@ -247,9 +241,6 @@ pub fn anim_object_build_matrices(
         bone = bone.wrapping_add(BONE_STRIDE);
         if !more {
             break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, BUILD_MATRICES_BACK_EDGE);
         }
     }
     Ok(0)
@@ -431,6 +422,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::obj_node::FrameMatrix;
     use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row `flagset_2`).
@@ -445,9 +437,6 @@ mod tests {
     // `CFG` words for the fake callees.
     const CFG_SAVE_MUT_VT: u32 = 0x00;
     const CFG_SAVE_RET: u32 = 0x08;
-    const CFG_ANIM_MAT_BASE: u32 = 0x10;
-    const CFG_ANIM_MUT_ADDR: u32 = 0x18;
-    const CFG_ANIM_MUT_VAL: u32 = 0x1c;
 
     fn put16(c: &mut Cpu, a: u32, v: u16) {
         c.bus.write16(a, v);
@@ -523,26 +512,6 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    fn fake_get_node_intersect_matrix(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_get_node_intersect_matrix),
-                ssx3_ee::s11::f_0034e320__generated,
-            );
-        }
-        let k = c.g[A1][0] as u32;
-        let base = c.bus.read32(CFG + CFG_ANIM_MAT_BASE);
-        let ptr = base.wrapping_add((k % 4) * MATRIX_BYTES);
-        let target = c.bus.read32(CFG + CFG_ANIM_MUT_ADDR);
-        if target != 0 {
-            let value = c.bus.read32(CFG + CFG_ANIM_MUT_VAL);
-            c.bus.write32(target, value);
-        }
-        c.g[V0][0] = sx(ptr);
-        c.pc = c.g[RA][0] as u32;
-    }
-
     fn arm(c: &mut Cpu) {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -551,11 +520,6 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034FE90),
                 fake_world_obj_save,
                 prev_cell(fake_world_obj_save),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s11::OVERRIDE_0034E320),
-                fake_get_node_intersect_matrix,
-                prev_cell(fake_get_node_intersect_matrix),
             );
         });
         c.bus.write32(GATE, MAGIC);
@@ -624,16 +588,37 @@ mod tests {
     // --- AnimObject_BuildMatrices. ------------------------------------------------------------
     // Branches: empty skeleton count (`0`, `-1`, `-2`, leaving the count word in `v0`) and
     // positive counts; still vs animated bones, each with a root parent (`-1`) and a parent
-    // index; multiple iterations; all four combinations in the loop; the fake's whole 64-bit
-    // `a0`/`a1` arguments and per-call counter; still-bone part matrices aliasing the output
-    // array; the skeleton count re-read every iteration (the fake shrinks it from 4 to 1 or
-    // grows it from 2 to 4 on dedicated seeds); FPU scale edge/random/normal patterns. Event
-    // delivery at the loop back-edge is not reached by the 60 Hz fixtures.
+    // index; multiple iterations; all four combinations in the loop; still-bone part matrices
+    // aliasing the output array; FPU scale edge/random/normal patterns. Animated bones take the
+    // frame's intersect matrix by value from `node_intersect_matrix`: the old side runs the real
+    // `AnimObject_GetNodeIntersectMatrix` (its call dropped by the map), over a frame table at
+    // `self + 0x48` (or none: the identity in rodata, written by the fixture) whose frames are
+    // live `FrameMatrix` objects on half the seeds. The skeleton count is re-read every
+    // iteration, but nothing in the loop changes it any more (the old fake that shrank or grew
+    // it stood in for the getter call the typed side no longer makes).
+
+    /// The typed side reads the frame matrices by value: the old body's call of the getter is
+    /// not compared.
+    fn drop_node_matrix(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == ANIM_OBJECT_GET_NODE_INTERSECT_MATRIX {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
+    /// The `cAnimNode` frame table word the getter reads at `self` and the engine's identity
+    /// matrix (`t4mat_Identity`, the answer without a table).
+    const ANIM_FRAMES: u32 = 0x48;
+    const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
+    /// A mesh frame (`cMeshAnimFrame`) and its intersect matrix.
+    const FRAME_SIZE: u32 = 0xd0;
+    const FRAME_MATRIX: u32 = 0x90;
 
     #[test]
     fn anim_object_build_matrices_boundary() {
         const ENTRY: u32 = 0x0034_dd18;
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_anim_object_build_matrices,
             new_anim_object_build_matrices,
             64,
@@ -646,6 +631,7 @@ mod tests {
                 let out = FIX + 0x5000;
                 let root = FIX + 0x6000;
                 let parts = FIX + 0x7000;
+                let frames = FIX + 0x9000;
 
                 fill(c, &mut r, this, 0x80 / 4);
                 fill(c, &mut r, model, 0x100 / 4);
@@ -654,6 +640,14 @@ mod tests {
                 fill_floats(c, &mut r, parts, 0x300 / 4, (seed / 3) % 3);
                 fill_floats(c, &mut r, out, 0x200 / 4, (seed / 3) % 3);
                 fill_floats(c, &mut r, root, 0x40 / 4, (seed / 3) % 3);
+                fill(c, &mut r, frames, 8 * FRAME_SIZE / 4);
+                for k in 0..8 {
+                    let at = frames + k * FRAME_SIZE + FRAME_MATRIX;
+                    fill_floats(c, &mut r, at, MATRIX_BYTES / 4, (seed / 3 + k) % 3);
+                }
+                fill_floats(c, &mut r, IDENTITY_MATRIX, MATRIX_BYTES / 4, 2);
+                let table = if seed % 7 == 4 { 0 } else { frames };
+                put32(c, this + ANIM_FRAMES, table);
 
                 let scale = match seed % 3 {
                     0 => r.edge_f32(),
@@ -664,11 +658,7 @@ mod tests {
                 put32(c, model + MODEL_SCALE, scale);
                 put32(c, this + ANIM_OBJECT_MODEL, model);
 
-                let mutation = match seed % 8 {
-                    5 => Some(4u32),
-                    6 => Some(1u32),
-                    _ => None,
-                };
+                let first_animated = matches!(seed % 8, 5 | 6);
                 let count = if seed % 8 < 3 {
                     [0u32, 0xffff_ffff, 0xffff_fffe][(seed % 8) as usize]
                 } else if seed % 8 == 5 {
@@ -682,7 +672,7 @@ mod tests {
                 put32(c, skel + SKELETON_BONES, bones);
 
                 for i in 0..8u32 {
-                    let pattern = if mutation.is_some() && i == 0 {
+                    let pattern = if first_animated && i == 0 {
                         2
                     } else {
                         (seed / 3 + i) % 4
@@ -703,20 +693,18 @@ mod tests {
                     put32(c, b + BONE_MATRIX, matrix_ptr);
                 }
 
-                put32(c, CFG + CFG_ANIM_MAT_BASE, parts + 0x200);
-                if let Some(new_count) = mutation {
-                    put32(c, CFG + CFG_ANIM_MUT_ADDR, skel + SKELETON_BONE_COUNT);
-                    put32(c, CFG + CFG_ANIM_MUT_VAL, new_count);
-                } else {
-                    put32(c, CFG + CFG_ANIM_MUT_ADDR, 0);
-                    put32(c, CFG + CFG_ANIM_MUT_VAL, 0);
-                }
-
                 c.g[A0][0] = high_bits(&mut r, seed) | this as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | root as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | out as u64;
                 c.g[A3][0] = full64(&mut r);
+                if r.next_u32() % 2 == 0 {
+                    for k in 0..8 {
+                        crate::difftest::adopt_stale::<FrameMatrix>(c, frames + k * FRAME_SIZE);
+                    }
+                }
             },
+            drop_node_matrix,
+            &[],
         );
     }
 

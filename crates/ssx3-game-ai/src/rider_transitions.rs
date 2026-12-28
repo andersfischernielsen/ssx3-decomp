@@ -19,6 +19,7 @@ use ssx3_game_base::race::rider_handler::{
 };
 use ssx3_game_base::race::{read_rider, with_rider};
 use ssx3_game_base::tick;
+use ssx3_game_base::vbase::vbase;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -105,7 +106,7 @@ const OWNER_MAIN_STATE: u32 = 0xde0;
 #[cfg(test)]
 const SPIN_ANGLE: u32 = 0x50;
 
-/// The handplant part's pointer to its rider (a virtual-base pointer, not a named field).
+/// The handplant part's `_vb$6cRider` word (read with `vbase`: typed once the handler adopts it).
 const HANDPLANT_RIDER: u32 = 0xa0;
 
 // Constants below gp.
@@ -234,15 +235,16 @@ fn rider_is_on_ground(c: &mut Cpu) {
 }
 
 /// Leave the cruise for the natural air sub state once the rider is in the
-/// air; whether it did. The sub state's first word is its rider.
+/// air; whether it did. The sub state's first word is its `_vb$6cRider` word
+/// (`vbase`), read again after the state call as the old body does.
 fn check_airborne(c: &mut Cpu, sub: u64) -> R<u64> {
     let sub = sub as u32;
     in_frame(c, 0x20, |c| {
-        let rider = c.lw(sub);
+        let rider = sx(vbase(c, sub));
         if call(c, GET_MAIN_STATE, &[(A0, rider)])? != MAIN_AIR {
             return Ok(0);
         }
-        let rider = c.lw(sub);
+        let rider = sx(vbase(c, sub));
         let args = [(A0, rider), (A1, SUB_NATURAL_AIR), (V0, 0), (V1, MAIN_AIR)];
         call(c, SET_SUB_STATE, &args)?;
         Ok(1)
@@ -310,7 +312,7 @@ fn rider_wipeout_state_post_update(c: &mut Cpu) {
 /// Update the bounds of the rider doing a handplant.
 fn handplant_post_update(c: &mut Cpu, state: u64) -> R<u64> {
     in_frame(c, 0x10, |c| {
-        let rider = c.lw((state as u32).wrapping_add(HANDPLANT_RIDER));
+        let rider = sx(vbase(c, (state as u32).wrapping_add(HANDPLANT_RIDER)));
         call(c, UPDATE_BOUNDS, &[(A0, rider), (A1, 0)])
     })
 }
@@ -368,9 +370,10 @@ mod rate_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{DATA, GAME_GP, Rng, fakes, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fakes, fill};
     use crate::rider_frame::scripted::{ANSWERS, Call, Entry, WORDS, entry_tests, pointer, put};
     use ssx3_ee_rt::cpu::reg::A2;
+    use ssx3_game_base::vbase::VbPtr;
 
     /// The rider, its owner or the state object under test.
     const OBJECT: u32 = DATA + 0x1_0000;
@@ -487,17 +490,24 @@ mod tests {
         calls
     }
 
-    /// The state call replaces the rider that the sub state change gets.
+    /// The state call replaces the rider that the sub state change gets. About
+    /// half the seeds make the `_vb$6cRider` word a live typed word with wrong
+    /// bytes behind it instead; the call then leaves it alone (the scripted
+    /// write is raw, and the game never changes the word after the handler
+    /// adopts it).
     fn airborne(c: &mut Cpu, r: &mut Rng, seed: u32) -> Vec<Call> {
         const STATES: [u64; 5] = [MAIN_AIR, 0, 2, 0x1_0000_0001, u64::MAX];
         object(c, r);
         put(c, OBJECT, word(seed));
         let state = STATES[seed as usize % 5];
-        let mut calls = vec![
-            Call::new(GET_MAIN_STATE)
-                .answers(state)
-                .writes(OBJECT, 0x9000_0010),
-        ];
+        let stale = r.next_u32() % 2 == 1;
+        let mut first = Call::new(GET_MAIN_STATE).answers(state);
+        if stale {
+            adopt_stale::<VbPtr>(c, OBJECT);
+        } else {
+            first = first.writes(OBJECT, 0x9000_0010);
+        }
+        let mut calls = vec![first];
         if state == MAIN_AIR {
             calls.push(Call::new(SET_SUB_STATE));
         }
@@ -516,9 +526,14 @@ mod tests {
         ]
     }
 
+    /// About half the seeds make the `_vb$6cRider` word a live typed word with
+    /// wrong bytes behind it.
     fn handplant(c: &mut Cpu, r: &mut Rng, seed: u32) -> Vec<Call> {
         object(c, r);
         put(c, OBJECT + HANDPLANT_RIDER, word(seed));
+        if r.next_u32() % 2 == 1 {
+            adopt_stale::<VbPtr>(c, OBJECT + HANDPLANT_RIDER);
+        }
         vec![Call::new(UPDATE_BOUNDS).quiet_if(seed >= 4)]
     }
 

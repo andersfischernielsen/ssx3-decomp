@@ -24,11 +24,12 @@
 //! loops (none here). Kernel services: none.
 
 use crate::abi::{arg, arg64};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::call::{JOB_RA, Unwound, call_ptr, typed_vcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::vfx_man::{read_ai_vfx_man, read_vfx_man};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
 
 type R<T> = Result<T, Unwound>;
@@ -81,19 +82,27 @@ const GP_PAUSE_STACK_BASE: u32 = 0x6a0;
 const PAUSE_FLAGS_TABLE: u32 = 0x0044_28f0;
 const PAUSE_STACK_RECORDS: u32 = 0x0053_66e8;
 
-/// The process's owned object (`+0x10`); the VFX process's virtual table pointer sits at
-/// `obj+0x44`, the AI VFX process's at `obj+0x4`.
+/// The process's owned object (`+0x10`): a `cPS2VisualEffectsMan` (VFX process, typed `VfxMan`,
+/// vtable word at `+0x44`) or a `PS2AIVisualEffectsMan` (AI VFX process, typed `AiVfxMan`,
+/// vtable word at `+0x4`).
 const PROCESS_OWNED: u32 = 0x10;
+#[cfg(test)]
 const VFX_OBJECT_VTABLE: u32 = 0x44;
+#[cfg(test)]
 const AIVFX_OBJECT_VTABLE: u32 = 0x04;
 
-/// gcc 2.9x vtable slots: the destructor slot at `+8`, update at `+0x10`, render at `+0x18`,
-/// and the function word four bytes after the signed delta.
+/// gcc 2.9x vtable slots of the owned object (`{i16 delta; i16; u32 fn}`, 8 bytes each): the
+/// destructor is slot 1, update slot 2, render slot 3.
+const SLOT_DTOR: u32 = 1;
+const SLOT_UPDATE: u32 = 2;
+const SLOT_RENDER: u32 = 3;
+#[cfg(test)]
 const SLOT_DTOR_DELTA: u32 = 0x08;
+#[cfg(test)]
 const SLOT_UPDATE_DELTA: u32 = 0x10;
+#[cfg(test)]
 const SLOT_RENDER_DELTA: u32 = 0x18;
-const SLOT_FN: u32 = 4;
-const DTOR_SLOT_ARG: u64 = 3;
+const DTOR_SLOT_ARG: u32 = 3;
 
 /// `gp+0x2a74`: the app manager pointer; its float timer is at `+0x38`.
 const GP_APP_MAN: u32 = 0x2a74;
@@ -143,24 +152,34 @@ fn deleting_dtor(c: &mut Cpu, this: u64, flags: u64, vtable: u32, field: u32) ->
     Ok(())
 }
 
+/// The two owners of a process: which typed manager its owned object (`+0x10`) is.
+#[derive(Clone, Copy)]
+enum Owned {
+    /// `cPS2VisualEffectsMan` (`VfxMan::vptr`).
+    Vfx,
+    /// `PS2AIVisualEffectsMan` (`AiVfxMan::vptr`).
+    Ai,
+}
+
+impl Owned {
+    /// The owned object's typed vtable word.
+    fn vptr(self, c: &mut Cpu, obj: u32) -> u32 {
+        match self {
+            Owned::Vfx => read_vfx_man(c, obj, |m| m.vptr),
+            Owned::Ai => read_ai_vfx_man(c, obj, |m| m.vptr),
+        }
+    }
+}
+
 /// The shared VFX/AIVFX process destructor body: store the class vtable, destroy the owned
 /// effect object through its slot-1 virtual when present, then call the base process dtor.
-fn process_dtor(
-    c: &mut Cpu,
-    this: u64,
-    flags: u64,
-    vtable: u32,
-    object_vtable_field: u32,
-) -> R<()> {
+fn process_dtor(c: &mut Cpu, this: u64, flags: u64, vtable: u32, owned: Owned) -> R<()> {
     let low = this as u32;
     wr32(c, low.wrapping_add(PROCESS_VTABLE), vtable);
-    let obj = c.lw(low.wrapping_add(PROCESS_OWNED));
+    let obj = c.lw(low.wrapping_add(PROCESS_OWNED)) as u32;
     if obj != 0 {
-        let vt = c.lw((obj as u32).wrapping_add(object_vtable_field));
-        let delta = c.lh((vt as u32).wrapping_add(SLOT_DTOR_DELTA));
-        let func = c.lw((vt as u32).wrapping_add(SLOT_DTOR_DELTA + SLOT_FN)) as u32;
-        let adjusted = sx((obj as u32).wrapping_add(delta as u32));
-        call_full(c, func, [adjusted, DTOR_SLOT_ARG, 0, 0, 0, 0, 0, 0])?;
+        let vt = owned.vptr(c, obj);
+        typed_vcall(c, obj, vt, SLOT_DTOR, &[DTOR_SLOT_ARG, 0, 0, 0, 0, 0, 0])?;
     }
     call_full(c, GAME_PROCESS_DTOR, [this, flags, 0, 0, 0, 0, 0, 0])?;
     Ok(())
@@ -168,13 +187,10 @@ fn process_dtor(
 
 /// The shared VFX/AIVFX update/render hook: call the owned object's virtual slot with the
 /// delta-adjusted object pointer.
-fn process_vcall(c: &mut Cpu, this: u32, object_vtable_field: u32, slot: u32) -> R<()> {
-    let obj = c.lw(this.wrapping_add(PROCESS_OWNED));
-    let vt = c.lw((obj as u32).wrapping_add(object_vtable_field));
-    let delta = c.lh((vt as u32).wrapping_add(slot));
-    let func = c.lw((vt as u32).wrapping_add(slot + SLOT_FN)) as u32;
-    let adjusted = sx((obj as u32).wrapping_add(delta as u32));
-    call_full(c, func, [adjusted, 0, 0, 0, 0, 0, 0, 0])?;
+fn process_vcall(c: &mut Cpu, this: u32, owned: Owned, slot: u32) -> R<()> {
+    let obj = c.lw(this.wrapping_add(PROCESS_OWNED)) as u32;
+    let vt = owned.vptr(c, obj);
+    typed_vcall(c, obj, vt, slot, &[0, 0, 0, 0, 0, 0, 0])?;
     Ok(())
 }
 
@@ -337,19 +353,19 @@ pub fn generic_stream_pause_v02(value: u64) -> u64 {
 
 /// `void VfxProcess_dtor(VfxProcess* self, int flags)` (0x244410).
 pub fn vfx_process_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
-    process_dtor(c, this, flags, VFX_PROCESS_VTABLE, VFX_OBJECT_VTABLE)
+    process_dtor(c, this, flags, VFX_PROCESS_VTABLE, Owned::Vfx)
 }
 
 /// `void VfxProcess_Update(VfxProcess* self)` (0x244478): slot `+0x10` of the owned object's
 /// vtable.
 pub fn vfx_process_update(c: &mut Cpu, this: u32) -> R<()> {
-    process_vcall(c, this, VFX_OBJECT_VTABLE, SLOT_UPDATE_DELTA)
+    process_vcall(c, this, Owned::Vfx, SLOT_UPDATE)
 }
 
 /// `void VfxProcess_Render(VfxProcess* self)` (0x2444a8): slot `+0x18` of the owned object's
 /// vtable.
 pub fn vfx_process_render(c: &mut Cpu, this: u32) -> R<()> {
-    process_vcall(c, this, VFX_OBJECT_VTABLE, SLOT_RENDER_DELTA)
+    process_vcall(c, this, Owned::Vfx, SLOT_RENDER)
 }
 
 // --- GM handler destructors. -------------------------------------------------------------------
@@ -402,19 +418,19 @@ pub fn gm_handler_unused_v01(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
 
 /// `void AIVfxProcess_dtor(AIVfxProcess* self, int flags)` (0x2448e0).
 pub fn aivfx_process_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
-    process_dtor(c, this, flags, AIVFX_PROCESS_VTABLE, AIVFX_OBJECT_VTABLE)
+    process_dtor(c, this, flags, AIVFX_PROCESS_VTABLE, Owned::Ai)
 }
 
 /// `void AIVfxProcess_Update(AIVfxProcess* self)` (0x244948): slot `+0x10` of the owned
 /// object's vtable.
 pub fn aivfx_process_update(c: &mut Cpu, this: u32) -> R<()> {
-    process_vcall(c, this, AIVFX_OBJECT_VTABLE, SLOT_UPDATE_DELTA)
+    process_vcall(c, this, Owned::Ai, SLOT_UPDATE)
 }
 
 /// `void AIVfxProcess_Render(AIVfxProcess* self)` (0x244978): slot `+0x18` of the owned
 /// object's vtable.
 pub fn aivfx_process_render(c: &mut Cpu, this: u32) -> R<()> {
-    process_vcall(c, this, AIVFX_OBJECT_VTABLE, SLOT_RENDER_DELTA)
+    process_vcall(c, this, Owned::Ai, SLOT_RENDER)
 }
 
 // --- Stats process. ----------------------------------------------------------------------------
@@ -1028,6 +1044,21 @@ mod tests {
         }
     }
 
+    /// About half the seeds adopt the owned manager (after every raw write), so the typed
+    /// vtable word is read from the live object on those; the rest read the guest words.
+    fn adopt_manager(c: &mut Cpu, seed: u32, vfx: bool) {
+        if seed % 4 < 2 {
+            return;
+        }
+        if vfx {
+            c.note_block(OBJ2, 0x48);
+            c.object::<ssx3_game_base::vfx_man::VfxMan>(OBJ2);
+        } else {
+            c.note_block(OBJ2, 8);
+            c.object::<ssx3_game_base::vfx_man::AiVfxMan>(OBJ2);
+        }
+    }
+
     fn set_slot(c: &mut Cpu, vt: u32, off: u32, delta: i16, target: u32) {
         put16(c, vt + off, delta as u16);
         put32(c, vt + off + 4, target);
@@ -1467,6 +1498,7 @@ mod tests {
                 let obj = if seed % 2 == 0 { 0 } else { OBJ2 };
                 put32(c, OBJ + PROCESS_OWNED, obj);
                 put32(c, OBJ2 + VFX_OBJECT_VTABLE, VT);
+                adopt_manager(c, seed, true);
                 set_slot(c, VT, SLOT_DTOR_DELTA, delta_for(seed, &mut r), fakes::FAKE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -1498,6 +1530,7 @@ mod tests {
                 fill(c, &mut r, VT, 0x40 / 4);
                 put32(c, OBJ + PROCESS_OWNED, OBJ2);
                 put32(c, OBJ2 + VFX_OBJECT_VTABLE, VT);
+                adopt_manager(c, seed, true);
                 set_slot(
                     c,
                     VT,
@@ -1530,6 +1563,7 @@ mod tests {
                 fill(c, &mut r, VT, 0x40 / 4);
                 put32(c, OBJ + PROCESS_OWNED, OBJ2);
                 put32(c, OBJ2 + VFX_OBJECT_VTABLE, VT);
+                adopt_manager(c, seed, true);
                 set_slot(
                     c,
                     VT,
@@ -1639,6 +1673,7 @@ mod tests {
                 let obj = if seed % 2 == 0 { 0 } else { OBJ2 };
                 put32(c, OBJ + PROCESS_OWNED, obj);
                 put32(c, OBJ2 + AIVFX_OBJECT_VTABLE, VT);
+                adopt_manager(c, seed, false);
                 set_slot(c, VT, SLOT_DTOR_DELTA, delta_for(seed, &mut r), fakes::FAKE);
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = full64(&mut r);
@@ -1670,6 +1705,7 @@ mod tests {
                 fill(c, &mut r, VT, 0x40 / 4);
                 put32(c, OBJ + PROCESS_OWNED, OBJ2);
                 put32(c, OBJ2 + AIVFX_OBJECT_VTABLE, VT);
+                adopt_manager(c, seed, false);
                 set_slot(
                     c,
                     VT,
@@ -1702,6 +1738,7 @@ mod tests {
                 fill(c, &mut r, VT, 0x40 / 4);
                 put32(c, OBJ + PROCESS_OWNED, OBJ2);
                 put32(c, OBJ2 + AIVFX_OBJECT_VTABLE, VT);
+                adopt_manager(c, seed, false);
                 set_slot(
                     c,
                     VT,

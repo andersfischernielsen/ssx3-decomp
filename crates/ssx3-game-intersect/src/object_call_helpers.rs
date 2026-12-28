@@ -1,69 +1,55 @@
 //! `object_call_helpers`: native follow-ups of two functions the intersection and object boundaries
 //! studied for ABI proofs (`docs/plans/single-loop.md`, cluster n10, list
-//! `list-n10-call-helpers`): `SplineModifier_EvalPathAtDistance` (0x345248, the path follower's
-//! `getPos(t, pos, vel, acc)`) and `WorldObj_GetMatrices` (0x360998, slot 27 of the plain
-//! instance node).
+//! `list-n10-call-helpers`; typed state: area `ob`, list O3-4): `SplineModifier_EvalPathAtDistance`
+//! (0x345248, the path cursor's `getPos(t, pos, vel, acc)`) and `WorldObj_GetMatrices` (0x360998,
+//! slot 27 of the plain instance node).
 //!
 //! `SplineModifier_EvalPathAtDistance` wraps `t` into the path (`t - floor(t / length) * length`:
 //! `cvt.w.s` truncates, one is taken off when the quotient was negative and not whole), walks the
-//! follower's key chain backwards while `t < key.t0` and the key has a predecessor, then forwards
-//! while the next key starts at or before `t`, and evaluates the key's cubic segment
-//! (`SplineModifier_EvalSegment`, 0x345048) with the wrapped `t` in `f12`.
-//! The follower is a typed object ([`PathFollower`]); the key records (`+0x60` previous, `+0x64`
-//! next, `+0x84` start) are level data in guest RAM. The float arithmetic goes through `FpuF32`
-//! (truncating, no NaN, denormals flushed): the wrapped `t` reaches the callee and its guest
-//! memory. The three output pointers are handed on as the whole registers the caller left in
-//! `a1`..`a3`.
+//! cursor's key chain backwards while `t < key.t0` and the key has a predecessor, then forwards
+//! while the next key starts at or before `t` ([`walk_path`]), and evaluates the key's cubic
+//! segment at the wrapped `t` with the segment entry (`object_spline_segment`, a direct call: it
+//! writes the three out pointers, typed parts through the parts). The typed callers use the value
+//! form instead (`object_spline_segment::spline_eval_segment`), which shares the walk.
 //!
-//! The callee `SplineModifier_EvalSegment` (generated body read once, for the ABI proof only)
-//! consumes exactly `a0` (the key), `a1`, `a2`, `a3` (whole, low words used) and `f12`: every other
-//! FPR it reads it loads first, it reads no `t` register and no `f13`..`f15`, and it leaves its
-//! own VU0 state (it is the only code that touches VF/ACC here, so the two sides agree through it).
+//! The cursor is the typed [`SplineCursor`] (`cSpline`, at a spline modifier's `+0xd8` and a
+//! multi-spline modifier's `+0x48`; the modifiers' constructors adopt it). The walk reads and
+//! writes it through `read_cursor`/`with_cursor`: typed when it is live, its guest words
+//! otherwise; it never adopts. The key records (`+0x60` previous, `+0x64` next, `+0x84` start)
+//! are level data in guest RAM. The float arithmetic goes through `FpuF32` (truncating, no NaN,
+//! denormals flushed): the wrapped `t` reaches the segment and guest memory.
+//!
 //! `WorldObj_GetMatrices` is a leaf answering null: a plain world object has no animation matrices.
 //!
 //! Not reproduced on purpose: cycle charges, the 0x10 frame the old body spills `ra` into, the
 //! dispatcher's two re-entry heads (0x345298, 0x3452d8) and the event check at the walk loops'
-//! back edges (native code has no time to deliver an event in), the stale leftovers (`v0`, `v1`,
-//! `at`, `t0` = `this`, `f0`..`f2`, the FPU condition bit) the old body leaves behind a void
-//! function. Added: a walk of more than `MAX_KEY_STEPS` keys (a corrupt, cyclic chain: the old
-//! body would spin in it forever) halts with a message instead of hanging the machine.
+//! back edges (native code has no time to deliver an event in), the cursor's index and key stored
+//! at every step (the typed walk stores them once, when they changed), the call of the segment
+//! through the function table (a direct call), the stale leftovers (`v0`, `v1`, `at`, `t0` =
+//! `this`, `f0`..`f2`, `f12`, the FPU condition bit) the old body leaves behind a void function.
+//! Added: a walk of more than `MAX_KEY_STEPS` keys (a corrupt, cyclic chain: the old body would
+//! spin in it forever) halts with a message instead of hanging the machine.
 
-use crate::abi::{arg, arg64, farg, ret, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::abi::{arg, farg, ret, set_ret};
+use crate::call::Unwound;
+use crate::object_spline_segment::spline_modifier_eval_segment;
 use crate::ps2f::FpuF32;
+pub use crate::transform_modifiers::SplineCursor;
+use crate::transform_modifiers::{read_cursor, with_cursor};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 
 type R<T> = Result<T, Unwound>;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
-ssx3_ee_rt::guest_struct! {
-    /// A place on a level path (`cSpline`), inside `cSplineModifier` (`+0xd8`) and
-    /// `cMultiSplineModifier` (`+0x48`) and typed at its own address. A stream moves the first
-    /// 8 bytes; the other two words are looked up again from them.
-    pub struct PathFollower: 0x10 {
-        0x0 =>
-            /// The path: its level section in the low byte, its number there above it (-1: none).
-            pub id: u32,
-        0x4 =>
-            /// The current key: how many keys it is from the path's first one, and its address.
-            pub index: u32,
-        0x8 => pub key: u32,
-        0xc =>
-            /// The path's length.
-            pub length: f32,
-    }
-}
-
-impl PathFollower {
+impl SplineCursor {
     /// No path yet.
     pub fn reset(&mut self) {
-        self.id = u32::MAX;
-        self.index = 0;
-        self.key = 0;
+        self.spline_id = u32::MAX;
+        self.seg_index = 0;
+        self.seg = 0;
         self.length = 0.0;
     }
 
@@ -73,11 +59,11 @@ impl PathFollower {
     }
 }
 
-/// Tests: a live follower at `addr` with the words the block holds now; the block then holds the
+/// Tests: a live cursor at `addr` with the words the block holds now; the block then holds the
 /// inverse of each, so a reader of the block instead of the object sees four wrong words.
-pub fn make_follower_live(c: &mut Cpu, addr: u32) {
-    c.object::<PathFollower>(addr);
-    for at in (addr..addr + PathFollower::SIZE).step_by(4) {
+pub fn make_cursor_live(c: &mut Cpu, addr: u32) {
+    c.object::<SplineCursor>(addr);
+    for at in (addr..addr + SplineCursor::SIZE).step_by(4) {
         let word = c.bus.read32(at);
         c.bus.write32(at, !word);
     }
@@ -89,14 +75,12 @@ const KEY_PREV: u32 = 0x60;
 const KEY_NEXT: u32 = 0x64;
 const KEY_T0: u32 = 0x84;
 
-/// `SplineModifier_EvalSegment(key, t, pos, vel, acc)`: `a0`..`a3` and `f12`.
-const EVAL_SEGMENT: u32 = 0x0034_5048;
-
 /// More keys than any path has: a walk this long is a cyclic chain.
 const MAX_KEY_STEPS: u32 = 1 << 20;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
+/// A pointer word of the level data (`lw`, the low word).
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
@@ -125,34 +109,16 @@ fn count_step(c: &mut Cpu, steps: &mut u32) -> R<()> {
     Ok(())
 }
 
-/// Call the guest function at `f` with the whole registers `a` (`a0`..`a3`; the registers `a`
-/// does not reach are zeroed, so nothing stale gets through); its whole `v0`.
-fn call_regs(c: &mut Cpu, f: u32, a: &[u64]) -> R<u64> {
-    for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
-        c.g[reg][0] = a.get(i).copied().unwrap_or(0);
-    }
-    call_ptr(c, f, JOB_RA)?;
-    Ok(c.g[V0][0])
-}
+// --- The walk. ---------------------------------------------------------------------------------
 
-// --- SplineModifier_EvalPathAtDistance. --------------------------------------------------------
-
-/// `void SplineModifier_EvalPathAtDistance(Follower* this, float t, sDebVec4* pos, sDebVec4* vel,
-/// sDebVec4* acc)` (0x345248): `t` wrapped into the path length (the quotient truncated toward
-/// zero, one less when that rounded up), the key chain walked from the follower's current key
-/// (back while `t < key.t0` and a previous key exists, then forward while the next key's start is
-/// at or below `t`), and the key's segment evaluated with the wrapped `t` (`f12`) and `pos`,
-/// `vel`, `acc` (whole registers). Returns `Unwound` when the callee unwound or the chain never
-/// ends (halt).
-pub fn spline_modifier_eval_path_at_distance(
-    c: &mut Cpu,
-    this: u32,
-    t: FpuF32,
-    pos: u64,
-    vel: u64,
-    acc: u64,
-) -> R<()> {
-    let (length, start) = c.read_object(this, |f: &PathFollower| (f.length(), (f.index, f.key)));
+/// `cSpline::getPos`'s walk: `t` wrapped into the path length (the quotient truncated toward
+/// zero, one less when that rounded up), the key chain walked from the cursor's current key
+/// (back while `t < key.t0` and a previous key exists, then forward while the next key's start
+/// is at or below `t`), the cursor's index and key written when they changed. Answers the
+/// wrapped `t` and the key; `Unwound` when the chain never ends (halt).
+pub(crate) fn walk_path(c: &mut Cpu, cursor: u32, t: FpuF32) -> R<(FpuF32, u32)> {
+    let (length, index, key) = read_cursor(c, cursor, |k| (k.length(), k.seg_index, k.seg));
+    let start = (index, key);
     let quotient = t.div(length);
     let mut whole = FpuF32::from_i32(quotient.to_i32());
     if quotient.lt(whole) {
@@ -180,12 +146,31 @@ pub fn spline_modifier_eval_path_at_distance(
         (index, key) = (index.wrapping_add(1), next);
     }
     if (index, key) != start {
-        let follower = c.object::<PathFollower>(this);
-        (follower.index, follower.key) = (index, key);
+        with_cursor(c, cursor, |k| (k.seg_index, k.seg) = (index, key));
     }
+    Ok((t, key))
+}
 
-    c.f[12] = t.0;
-    call_regs(c, EVAL_SEGMENT, &[sx(key), pos, vel, acc])?;
+// --- SplineModifier_EvalPathAtDistance. --------------------------------------------------------
+
+/// `void SplineModifier_EvalPathAtDistance(cSpline* this, float t, sDebVec4* pos, sDebVec4* vel,
+/// sDebVec4* acc)` (0x345248): the cursor's walk to the key that holds `t` ([`walk_path`]) and
+/// that key's segment at the wrapped `t` stored through `pos`, `vel` and `acc` (the segment entry:
+/// a pointer into a live part's path vectors is stored through the part). Returns `Unwound` when
+/// the chain never ends (halt; nothing is stored).
+pub fn spline_modifier_eval_path_at_distance(
+    c: &mut Cpu,
+    this: u32,
+    t: FpuF32,
+    pos: u32,
+    vel: u32,
+    acc: u32,
+) -> R<()> {
+    // VF3's upper lanes in the segment: `a0`'s upper doubleword, which the old call left as the
+    // caller had it.
+    let a0_hi = c.g[A0][1];
+    let (t, key) = walk_path(c, this, t)?;
+    spline_modifier_eval_segment(c, key, t, pos, vel, acc, a0_hi);
     Ok(())
 }
 
@@ -200,12 +185,10 @@ pub fn world_obj_get_matrices() -> u32 {
 // --- Adapters. ---------------------------------------------------------------------------------
 
 fn a_spline_modifier_eval_path_at_distance(c: &mut Cpu) {
-    let ra = c.g[RA][0];
     let this = arg(c, 0);
     let t = farg(c, 0);
-    let (pos, vel, acc) = (arg64(c, 1), arg64(c, 2), arg64(c, 3));
+    let (pos, vel, acc) = (arg(c, 1), arg(c, 2), arg(c, 3));
     if spline_modifier_eval_path_at_distance(c, this, t, pos, vel, acc).is_ok() {
-        c.g[RA][0] = ra;
         ret(c);
     }
 }
@@ -234,25 +217,26 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fresh};
+    use crate::difftest::fakes::{self, Map};
+    use crate::difftest::{DATA, Rng, adopt_stale, fill, fresh};
+    use crate::transform_modifiers::{MultiNodePath, SplineModifier};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 300;
-    /// This list's gate word (the real callee runs when it is off) and magic.
-    const GATE: u32 = 0x0070_83e0;
+    /// This list's magic (it salts the fixtures; nothing is faked).
     const MAGIC: u32 = 0x5e0a_003e;
+    /// `SplineModifier_EvalSegment(key, t, pos, vel, acc)`, the segment entry the old body calls
+    /// by address (the typed body calls it directly).
+    const EVAL_SEGMENT: u32 = 0x0034_5048;
 
-    // Fake bookkeeping and scratch (all inside `DATA + 0x10000..0x40000`): the journal count, the
-    // call index at which the fake unwinds, whether the fake answers (otherwise the real callee
-    // runs), the outcome the wrappers store, the journal (64 records of 0x40 bytes), the follower,
-    // the output buffers of the real callee and the key chain.
-    const CNT: u32 = DATA + 0x1_0000;
-    const UNWIND_AT: u32 = DATA + 0x1_0004;
-    const ENABLED: u32 = DATA + 0x1_0008;
+    // Scratch (all inside `DATA + 0x10000..0x40000`): the outcome the wrappers store, the
+    // cursor, the output buffers, a spline modifier (0xf0 block) and a multi node whose path
+    // vectors are the outputs of some seeds, and the key chain.
     const RESULT: u32 = DATA + 0x1_0100;
-    const JOURNAL: u32 = DATA + 0x3_0000;
     const TRACK: u32 = DATA + 0x1_4000;
     const OUT: u32 = DATA + 0x1_8000;
+    const SMOD: u32 = DATA + 0x1_9000;
+    const NODE: u32 = DATA + 0x1_9200;
     const KEYS: u32 = DATA + 0x2_0000;
     const KEY_COUNT: u32 = 6;
 
@@ -267,16 +251,12 @@ mod tests {
         c.bus.write32(at, v);
     }
 
-    fn word64(r: &mut Rng) -> u64 {
-        ((r.next_u32() as u64) << 32) | r.next_u32() as u64
-    }
-
     fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {
         of[r.next_u32() as usize % of.len()]
     }
 
     /// A pointer register for the low word `v`: sign-extended, one time in three with a random
-    /// upper half (the callees use the low word only, the hand-over must keep the whole register).
+    /// upper half (the body uses the low word only).
     fn junk(r: &mut Rng, v: u32) -> u64 {
         match r.next_u32() % 3 {
             0 => ((r.next_u32() as u64) << 32) | v as u64,
@@ -284,89 +264,61 @@ mod tests {
         }
     }
 
-    // The fake of `SplineModifier_EvalSegment` (gated by `GATE`: the real body runs when it is
-    // off, and when the fixture leaves `ENABLED` clear). One journal record (0x40 bytes) of the
-    // registers the real callee reads: `a0`..`a3` whole and `f12` (the other argument registers
-    // are never read by it, so a stale one may differ). Unwinds at the chosen call index.
-    fn fake_eval_segment(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC || c.bus.read32(ENABLED) == 0 {
-            return fall_back(
-                c,
-                prev_cell(fake_eval_segment),
-                ssx3_ee::s11::f_00345048__generated,
-            );
-        }
-        let n = c.bus.read32(CNT);
-        c.bus.write32(CNT, n.wrapping_add(1));
-        let at = JOURNAL + 0x40 * (n % 64);
-        for (i, reg) in [A0, A1, A2, A3].into_iter().enumerate() {
-            let v = c.g[reg][0];
-            c.bus.write64(at + 8 * i as u32, v);
-        }
-        let f12 = c.f[12];
-        c.bus.write32(at + 0x20, f12);
-        c.pc = if n == c.bus.read32(UNWIND_AT) {
-            0xdead_0000
+    // The segment entry runs for real on the old side (its stores are compared in RAM); the
+    // typed side calls it directly, so its record is dropped.
+    fn map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] as u32 == EVAL_SEGMENT {
+            Map::Drop(0)
         } else {
-            c.g[RA][0] as u32
-        };
-    }
-
-    // Hook the fake into the override slot (once per process) and open the gate for this machine.
-    fn arm(c: &mut Cpu, fake: bool, unwind_at: u32) {
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s11::OVERRIDE_00345048),
-            fake_eval_segment,
-            prev_cell(fake_eval_segment),
-        );
-        put32(c, GATE, MAGIC);
-        put32(c, CNT, 0);
-        put32(c, ENABLED, fake as u32);
-        put32(c, UNWIND_AT, unwind_at);
+            fakes::kernel_map(c, r)
+        }
     }
 
     /// What a fixture decided (read by the coverage test).
     struct Scene {
         mode: u32,
-        fake: bool,
-        unwind: bool,
+        place: u32,
     }
 
-    // A follower lives inside its modifier: the block that is freed takes it along with its words
+    // A cursor lives inside its modifier: the block that is freed takes it along with its words
     // written back, the block that comes next at the address finds none, and the modifier's words
-    // around it stay. Both modifiers: the size of the block and the follower's place in it.
+    // around it stay. Both modifiers: the size of the block and the cursor's place in it.
     #[test]
-    fn a_follower_goes_with_its_modifier() {
+    fn a_cursor_goes_with_its_modifier() {
         for (size, at) in [(0xf0, 0xd8), (0x58, 0x48)] {
             let mut c = fresh();
-            let (block, follower) = (TRACK, TRACK + at);
+            let (block, cursor) = (TRACK, TRACK + at);
             c.note_block(block, size);
             for off in (0..size).step_by(4) {
                 put32(&mut c, block + off, 0x5e00_0000 | off);
             }
-            c.object::<PathFollower>(follower).index = 7;
+            c.object::<SplineCursor>(cursor).seg_index = 7;
             c.free_block(block);
-            assert!(c.live_object::<PathFollower>(follower).is_none());
+            assert!(c.live_object::<SplineCursor>(cursor).is_none());
             for off in (0..size).step_by(4) {
                 let want = if off == at + 4 { 7 } else { 0x5e00_0000 | off };
                 assert_eq!(c.bus.read32(block + off), want, "{size:#x}: word {off:#x}");
             }
 
             c.note_block(block, size);
-            c.object::<PathFollower>(follower).index = 8;
+            c.object::<SplineCursor>(cursor).seg_index = 8;
             c.note_block(block, size);
-            assert!(c.live_object::<PathFollower>(follower).is_none());
-            assert_eq!(c.bus.read32(follower + 4), 7, "{size:#x}: a stale word");
+            assert!(c.live_object::<SplineCursor>(cursor).is_none());
+            assert_eq!(c.bus.read32(cursor + 4), 7, "{size:#x}: a stale word");
         }
     }
 
-    // Reading a place on the path does not take the follower's block over; a step does.
+    // The walk never adopts the cursor (only the modifiers' constructors do): a step writes its
+    // guest words when it is not live, the live object when it is.
     #[test]
-    fn only_a_step_adopts_the_follower() {
-        for (t, steps) in [(0.5f32, false), (1.5, true)] {
+    fn the_walk_never_adopts_the_cursor() {
+        for (t, steps, live) in [
+            (0.5f32, false, false),
+            (1.5, true, false),
+            (1.5, true, true),
+        ] {
             let mut c = fresh();
             fakes::machine(&mut c, 0, MAGIC as u64, 0);
-            arm(&mut c, true, u32::MAX);
             let (first, second) = (key_at(0), key_at(1));
             put32(&mut c, first + KEY_PREV, 0);
             put32(&mut c, first + KEY_NEXT, second);
@@ -376,15 +328,24 @@ mod tests {
             put32(&mut c, TRACK + 0x4, 0);
             put32(&mut c, TRACK + 0x8, first);
             put32(&mut c, TRACK + 0xc, 10.0f32.to_bits());
+            if live {
+                make_cursor_live(&mut c, TRACK);
+            }
             let t = FpuF32::from_f32(t);
-            assert!(spline_modifier_eval_path_at_distance(&mut c, TRACK, t, 0, 0, 0).is_ok());
-            assert_eq!(c.live_object::<PathFollower>(TRACK).is_some(), steps);
+            let (_, key) = walk_path(&mut c, TRACK, t).expect("a chain that ends");
+            assert_eq!(key, if steps { second } else { first });
+            assert_eq!(c.live_object::<SplineCursor>(TRACK).is_some(), live);
+            let (index, seg) = read_cursor(&mut c, TRACK, |k| (k.seg_index, k.seg));
+            assert_eq!((index, seg), (steps as i32, key));
+            if !live {
+                assert_eq!(c.bus.read32(TRACK + 0x8), key);
+            }
         }
     }
 
     #[test]
-    fn path_follower_layout() {
-        PathFollower::check_layout();
+    fn spline_cursor_layout() {
+        SplineCursor::check_layout();
     }
 
     // A scrambled machine at 0x345248. `seed % 7` picks the scene:
@@ -398,14 +359,16 @@ mod tests {
     //               largest exponent), a random length and a random `t`;
     //   6           `t` exactly the start of one key (the back test `t < t0` fails, the forward
     //               test `t0 <= t` holds: the walk steps over equal starts);
-    // The follower starts at a random key with a random index (wrapping values among them); half of
-    // the time it is a live object whose block then holds other words. Half of the seeds fake the
-    // callee (then `pos`, `vel` and `acc` are random whole registers, and one in four unwinds), the
-    // others run the real callee on valid output buffers.
+    // The cursor starts at a random key with a random index (wrapping values among them); half of
+    // the time it is a live object whose block then holds other words. `(seed / 7) % 3` picks
+    // the outputs: three buffers, the path vectors of a live spline modifier (`+0xa0`, `+0xb0`,
+    // `+0xc0`), or those of a live multi node (`+0x00`, `+0x10`, `+0x20`); the live parts are
+    // adopted after every raw write, their block bytes inverted.
     fn setup(c: &mut Cpu, seed: u32) -> Scene {
         let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0034_5248, 0);
         c.pc = 0x0034_5248;
         let mode = seed % 7;
+        let place = (seed / 7) % 3;
         let l = pick(&mut r, &LENGTHS);
         for i in 0..KEY_COUNT {
             let key = key_at(i);
@@ -441,9 +404,10 @@ mod tests {
         put32(c, TRACK + 0x4, index);
         put32(c, TRACK + 0x8, key_at(start));
         put32(c, TRACK + 0xc, length);
-        if r.next_u32() % 2 == 0 {
-            make_follower_live(c, TRACK);
-        }
+        fill(c, &mut r, OUT, 0x30 / 4);
+        fill(c, &mut r, SMOD, 0xf0 / 4);
+        fill(c, &mut r, NODE, 0x60 / 4);
+        let live_cursor = r.next_u32() % 2 == 0;
         let t = match mode {
             5 => r.edge_f32(),
             6 => c.bus.read32(key_at(r.next_u32() % KEY_COUNT) + KEY_T0),
@@ -453,29 +417,29 @@ mod tests {
                 (l * u).to_bits()
             }
         };
-        let fake = r.next_u32() % 2 == 0;
-        let unwind = fake && r.next_u32() % 4 == 0;
-        arm(c, fake, if unwind { 0 } else { u32::MAX });
-        let regs = if fake {
-            [word64(&mut r), word64(&mut r), word64(&mut r)]
-        } else {
-            [
-                junk(&mut r, OUT),
-                junk(&mut r, OUT + 0x40),
-                junk(&mut r, OUT + 0x80),
-            ]
+        let outs = match place {
+            1 => [SMOD + 0xa0, SMOD + 0xb0, SMOD + 0xc0],
+            2 => [NODE, NODE + 0x10, NODE + 0x20],
+            _ => [OUT, OUT + 0x10, OUT + 0x20],
         };
         c.g[A0][0] = junk(&mut r, TRACK);
-        c.g[A1][0] = regs[0];
-        c.g[A2][0] = regs[1];
-        c.g[A3][0] = regs[2];
+        c.g[A1][0] = junk(&mut r, outs[0]);
+        c.g[A2][0] = junk(&mut r, outs[1]);
+        c.g[A3][0] = junk(&mut r, outs[2]);
         c.f[12] = t;
-        Scene { mode, fake, unwind }
+        if live_cursor {
+            make_cursor_live(c, TRACK);
+        }
+        match place {
+            1 => adopt_stale::<SplineModifier>(c, SMOD),
+            2 => adopt_stale::<MultiNodePath>(c, NODE),
+            _ => {}
+        }
+        Scene { mode, place }
     }
 
     // The wrappers store the outcome the oracle compares (it compares RAM, not registers): where
-    // the function went, and the stack and return registers once it returned (an unwound body
-    // leaves them in its own state).
+    // the function went, and the stack and return registers once it returned.
     fn outcome(c: &mut Cpu, ra: u64) {
         let (pc, sp, ra_now) = (c.pc, c.g[SP][0], c.g[RA][0]);
         c.bus.write64(RESULT, pc as u64);
@@ -487,8 +451,6 @@ mod tests {
 
     fn old_eval_path(c: &mut Cpu) {
         let ra = c.g[RA][0];
-        // The old body works on the block: it gets the live follower's words.
-        c.release_object(TRACK);
         ssx3_ee::s11::f_00345248__generated(c);
         outcome(c, ra);
     }
@@ -504,11 +466,10 @@ mod tests {
     // trunc(q)`), with a negative length and with a zero, denormal or huge one (mode 5); the back
     // walk not taken (`t >= t0`), one step, several, and stopped by the first key having no
     // predecessor; the forward walk not taken (the next start above `t`, or no next key), several
-    // steps, stopped by a start above `t` and by the last key; equal starts; the index and key
-    // words after the walk (wrapping indexes); the callee handed the key the follower holds after
-    // the walk, `f12` the wrapped `t` and `a1`..`a3` the whole caller registers (journaled by the
-    // fake; real callee on the other half, its output buffers compared); on one fake seed in four
-    // the callee unwinds (outcome and the follower words compared).
+    // steps, stopped by a start above `t` and by the last key; equal starts; the cursor's index
+    // and key after the walk (wrapping indexes; a live cursor or its guest words); the segment of
+    // the key after the walk at the wrapped `t`, stored into buffers or into a live part's path
+    // vectors (the old side runs the real segment entry, compared in RAM).
     #[test]
     fn spline_modifier_eval_path_at_distance_boundary() {
         fakes::boundary_mapped(
@@ -518,13 +479,13 @@ mod tests {
             &|c, seed| {
                 setup(c, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
 
-    // The fixtures take every branch the boundary test claims (the follower's final key says
-    // which walks happened; the wrapped `t` the fake journaled says why they stopped).
+    // The fixtures take every branch the boundary test claims (the cursor's final key says
+    // which walks happened; the wrapped `t` says why they stopped).
     #[test]
     fn spline_modifier_eval_path_at_distance_fixture_reaches_the_branches() {
         #[derive(Default)]
@@ -538,22 +499,19 @@ mod tests {
             last_end: bool,
             forward_compare: bool,
             negative_fraction: bool,
-            faked: bool,
-            real: bool,
-            unwound: bool,
+            places: [bool; 3],
         }
         let position = |key: u32| (key - KEYS) / 0x100;
         let mut seen = Seen::default();
         for seed in 0..SEEDS {
             let mut c = fresh();
             let scene = setup(&mut c, seed);
-            let (key, length) = c.read_object(TRACK, |f: &PathFollower| (f.key, f.length));
+            let (key, length) = read_cursor(&mut c, TRACK, |k| (k.seg, k.length));
             let before = position(key);
             let t = f32::from_bits(c.f[12]);
             let first_t0 = f32::from_bits(c.bus.read32(key_at(0) + KEY_T0));
-            a_spline_modifier_eval_path_at_distance(&mut c);
-            assert_eq!(c.pc == 0xdead_0000, scene.unwind, "seed {seed}");
-            let after = position(c.read_object(TRACK, |f: &PathFollower| f.key));
+            let (wrapped, after) = walk_path(&mut c, TRACK, FpuF32(t.to_bits())).expect("ends");
+            let after = position(after);
             let regular = scene.mode != 5;
             seen.back |= after < before;
             seen.back_far |= after + 2 <= before;
@@ -564,13 +522,8 @@ mod tests {
             seen.forward_compare |= after > before && after < KEY_COUNT - 1;
             seen.negative_fraction |=
                 regular && t != 0.0 && (t < 0.0) != (length < 0.0) && (t / length).fract() != 0.0;
-            if scene.fake {
-                let wrapped = f32::from_bits(c.bus.read32(JOURNAL + 0x20));
-                seen.first_end |= regular && after == 0 && wrapped < first_t0;
-            }
-            seen.faked |= scene.fake;
-            seen.real |= !scene.fake;
-            seen.unwound |= scene.unwind;
+            seen.first_end |= regular && after == 0 && wrapped.to_f32() < first_t0;
+            seen.places[scene.place as usize] = true;
         }
         assert!(seen.back, "no back walk");
         assert!(seen.back_far, "no back walk of several keys");
@@ -584,26 +537,24 @@ mod tests {
             seen.negative_fraction,
             "no wrap with the quotient rounded up"
         );
-        assert!(seen.faked, "no faked callee");
-        assert!(seen.real, "no real callee");
-        assert!(seen.unwound, "no unwinding callee");
+        assert_eq!(seen.places, [true; 3], "output placements");
     }
 
     // A cyclic key chain (a key that is its own predecessor, or its own successor) would keep the
     // old body in its walk forever, so there is nothing to compare it with: the typed body halts
-    // before the callee. Typed only: the fatal hook marks the machine (the standard idiom). The
-    // test checks the halt alone: the steps walked before it are not stored in the follower (the
-    // old body stored each one).
+    // before the segment. Typed only: the fatal hook marks the machine (the standard idiom). The
+    // test checks the halt and that nothing was stored: the steps walked before it are not
+    // stored in the cursor (the old body stored each one).
     #[test]
     fn spline_modifier_eval_path_at_distance_cyclic_chain_halts() {
         const MARK: u32 = 0xdead_0b1d;
+        const UNTOUCHED: u32 = 0x5e5e_5e5e;
         // (the key's start, `t`): `t` below the start walks back, above it walks forward.
         for (forward, t0, t) in [(false, 1.0f32, 0.5f32), (true, 0.25, 0.5)] {
             let mut c = fresh();
             fakes::machine(&mut c, forward as u32, MAGIC as u64 ^ 0x0034_5249, 0);
             c.hooks.fatal = |c, _, _| c.cop0[0] = MARK;
             c.cop0[0] = 0;
-            arm(&mut c, true, u32::MAX);
             let key = key_at(0);
             put32(&mut c, key + KEY_PREV, key);
             put32(&mut c, key + KEY_NEXT, key);
@@ -611,11 +562,27 @@ mod tests {
             put32(&mut c, TRACK + 0x4, 7);
             put32(&mut c, TRACK + 0x8, key);
             put32(&mut c, TRACK + 0xc, 10.0f32.to_bits());
-            let result =
-                spline_modifier_eval_path_at_distance(&mut c, TRACK, FpuF32::from_f32(t), 0, 0, 0);
+            for w in 0..12 {
+                put32(&mut c, OUT + 4 * w, UNTOUCHED);
+            }
+            let result = spline_modifier_eval_path_at_distance(
+                &mut c,
+                TRACK,
+                FpuF32::from_f32(t),
+                OUT,
+                OUT + 0x10,
+                OUT + 0x20,
+            );
             assert!(result.is_err(), "forward {forward}: the walk must halt");
             assert_eq!(c.cop0[0], MARK, "forward {forward}: the fatal hook ran");
-            assert_eq!(c.bus.read32(CNT), 0, "forward {forward}: the callee ran");
+            for w in 0..12 {
+                assert_eq!(
+                    c.bus.read32(OUT + 4 * w),
+                    UNTOUCHED,
+                    "forward {forward}: a store"
+                );
+            }
+            assert_eq!(c.bus.read32(TRACK + 0x4), 7, "forward {forward}: the index");
         }
     }
 

@@ -15,6 +15,9 @@
 //! the objects flush their views; direct `bus.ram` slices elsewhere are not. Without the feature
 //! every hook is an empty inline function.
 
+/// Whether this build checks raw accesses (feature `guard`).
+pub const ENABLED: bool = cfg!(feature = "guard");
+
 /// The owned bytes of one bus, one bit per RAM byte: for reads and for writes, since a peek opens
 /// an object to raw reads only.
 #[derive(Default)]

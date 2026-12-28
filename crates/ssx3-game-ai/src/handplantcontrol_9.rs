@@ -44,6 +44,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::rider_handler::{read_handplant_motion, with_handplant_motion};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -69,7 +70,8 @@ const MATH_SIN: u32 = 0x0031_bf60;
 // --- Constructors. -----------------------------------------------------------------------------
 
 /// What differs between the constructors: where the `cRider` lives in the object, where the
-/// pointer to it is kept, and the class' own vtables (`0x460000 - script_vt`, `- rider_vt`).
+/// pointer to it is kept (the part's `_vb$6cRider` word: `set_vbase`/`vbase`), and the class'
+/// own vtables (`0x460000 - script_vt`, `- rider_vt`).
 struct CtorLayout {
     rider_at: u32,
     rider_ptr: u32,
@@ -112,10 +114,10 @@ fn rider_ctor(c: &mut Cpu, this: u32, in_chrg: u32, l: &CtorLayout) -> R<u32> {
     framed(c, CTOR_FRAME, |c, buf| {
         if in_chrg != 0 {
             let rider = this.wrapping_add(l.rider_at);
-            wr32(c, this.wrapping_add(l.rider_ptr), rider);
+            set_vbase(c, this.wrapping_add(l.rider_ptr), rider);
             gcall(c, RIDER_CTOR, [rider, in_chrg])?;
         }
-        let rider = rd32(c, this.wrapping_add(l.rider_ptr));
+        let rider = vbase(c, this.wrapping_add(l.rider_ptr));
         let script_vt = VT_BASE.wrapping_sub(l.script_vt);
         let rider_vt = VT_BASE.wrapping_sub(l.rider_vt);
         wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), script_vt);
@@ -172,8 +174,8 @@ pub fn rider_anim_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
 
 // --- RiderHandplantState_Exit. -----------------------------------------------------------------
 
-/// `RiderHandplantState` (`HandplantMotion`): the rider (`+0xa0`) is the part's virtual-base
-/// pointer, no named field.
+/// `RiderHandplantState` (`HandplantMotion`): the rider (`+0xa0`) is the part's `_vb$6cRider`
+/// word, read with `vbase` (typed once the handler adopts it).
 const S_RIDER: u32 = 0xa0;
 
 /// `void RiderHandplantState_Exit(RiderHandplantState* self)` (0x139178): runs
@@ -182,7 +184,7 @@ const S_RIDER: u32 = 0xa0;
 pub fn rider_handplant_state_exit(c: &mut Cpu, this: u32) -> R<()> {
     c.lend_whole(&[this], |c| gcall(c, UPDATE_VELOCITY, [this]))?;
     let q = lanes(read_handplant_motion(c, this, |m| m.exit_vel));
-    let rider = rd32(c, this.wrapping_add(S_RIDER));
+    let rider = vbase(c, this.wrapping_add(S_RIDER));
     with_rider(c, rider, |x| x.velocity = floats(q));
     Ok(())
 }
@@ -250,7 +252,7 @@ fn snap_step(c: &mut Cpu, raw: V4, len: FpuF32, ideal: V4, sin_cos_at: u32) -> R
 pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: FpuF32) -> R<()> {
     framed(c, SETUP_FRAME, |c, buf| {
         // The spline's copies.
-        let rider = rd32(c, this.wrapping_add(S_RIDER));
+        let rider = vbase(c, this.wrapping_add(S_RIDER));
         let init_pos = read_rider(c, rider, |x| x.position);
         let exit_vel = rdq(c, EXIT_VEL_CONST);
         let spline_dir = rdq(c, hit.wrapping_add(HIT_NORMAL));
@@ -337,8 +339,7 @@ pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: F
             ];
         }
         // The rider's flag flips the toeside side.
-        let rider_now = rd32(c, this.wrapping_add(S_RIDER));
-        if read_rider(c, rider_now, |x| x.is_riding_fakie) != 0 {
+        if read_rider(c, rider, |x| x.is_riding_fakie) != 0 {
             with_handplant_motion(c, this, |m| m.is_toeside ^= 1);
         }
 
@@ -351,8 +352,7 @@ pub fn rider_handplant_state_setup(c: &mut Cpu, this: u32, hit: u32, duration: F
         }
 
         // Snap rotation: delta = ideal * Conj(rider orientation); its angle from w.
-        let rider_now = rd32(c, this.wrapping_add(S_RIDER));
-        let o = lanes(read_rider(c, rider_now, |x| x.rotation));
+        let o = lanes(read_rider(c, rider, |x| x.rotation));
         let conj: V4 = [vu(-fp(o[0])), vu(-fp(o[1])), vu(-fp(o[2])), o[3]];
         let delta = qmul(ideal, conj);
         let w = fp(delta[3]);
@@ -582,8 +582,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image, put_vec};
+    use crate::difftest::{DATA, Rng, adopt_stale, elf_image, put_vec};
     use ssx3_game_base::difftest::Portable as _;
+    use ssx3_game_base::vbase::VbPtr;
     use std::cell::RefCell;
     use std::collections::BTreeSet;
 
@@ -612,6 +613,14 @@ mod tests {
     const FX_ASIN: u32 = DATA + 0x2_8100;
 
     const SEEDS: u32 = 400;
+
+    /// Half the seeds: the part's `_vb$6cRider` word at `at` is a live typed word with wrong
+    /// bytes behind it (after every raw write), so a raw access of it fails the test.
+    fn stale_vbase(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 1 {
+            adopt_stale::<VbPtr>(c, at);
+        }
+    }
 
     /// The rider offsets the fixtures write raw.
     const RD_INIT_POS: u32 = 0x110;
@@ -741,6 +750,7 @@ mod tests {
         } else {
             0
         };
+        stale_vbase(c, &mut r, this + l.rider_ptr);
     }
 
     fn store_result(c: &mut Cpu) {
@@ -858,6 +868,7 @@ mod tests {
                 fill(c, &mut r, RIDER, 0x300);
                 c.bus.write32(THIS + S_RIDER, RIDER);
                 c.g[A0][0] = sx(THIS);
+                stale_vbase(c, &mut r, THIS + S_RIDER);
             },
             fakes::kernel_map,
             &[],
@@ -954,6 +965,7 @@ mod tests {
         let obj = if seed % 3 == 0 { 0 } else { OBJ };
         c.bus.write32(HIT + HIT_OBJ, obj);
         c.bus.write32(OBJ + OBJ_FLAGS, r.next_u32());
+        stale_vbase(c, &mut r, THIS + S_RIDER);
     }
 
     fn old_setup(c: &mut Cpu) {

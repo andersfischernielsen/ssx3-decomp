@@ -20,6 +20,13 @@
 //! `Path_ReadEvent` (0x0026a378) (n47) reads its 4-byte event key straight from the source (the
 //! old body had `PathData_ReadInt` copy it into a stack word and read that back); the key is a
 //! Rust value from there to the 21-entry table lookup.
+//!
+//! The rider's fields these helpers take by pointer (its `position`, `path_pos`, `path_dist_xy`,
+//! path params) have value entries for typed callers: `path_get_closest_point_value`,
+//! `path_get_closest_point_from_value` (both returning a [`ClosestPoint`]),
+//! `path_bounds_distance_value` and `path_find_marker_boundary_value`. The register adapters keep
+//! their pointer windows for register-level and by-address callers. The closest-point searches
+//! and the marker scan have no event back-edges.
 
 use crate::abi::{arg, arg64, farg};
 use crate::bxstringctor_3::load_raw_u32;
@@ -91,9 +98,6 @@ const GP_PATH_FAR_FROM: u32 = 0x4a54;
 const GP_PATH_WINDOW: u32 = 0x4a50;
 
 /// Loop back-edge heads.
-const MARKER_LOOP_HEAD: u32 = 0x0026_9f60;
-const CLOSEST_POINT_LOOP_HEAD: u32 = 0x0026_a478;
-const CLOSEST_FROM_LOOP_HEAD: u32 = 0x0026_a6c8;
 const DIR_LOOP_HEAD: u32 = 0x0026_a8c0;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -398,15 +402,36 @@ pub fn path_find_marker_boundary(
     dist_ptr: u32,
 ) -> R<u64> {
     // The distance and the output are usually a rider's own path fields.
-    c.lend_at(&[dist_ptr, out_full as u32], |c| {
-        find_marker_boundary(c, out_full, path_full, dist_ptr)
+    c.lend_at(&[dist_ptr, out_full as u32], |c| -> R<u64> {
+        let path = path_full as u32;
+        let dist = rdf(c, dist_ptr);
+        let chosen = marker_distance(c, path, dist);
+        wrf(c, dist_ptr, chosen);
+        c.f[12] = chosen.0;
+        // The callee reads the path.
+        c.peek_at(&[path], |c| {
+            call_full(
+                c,
+                PATH_GET_POINT_AT_DISTANCE,
+                [out_full, path_full, 0, 0, 0, 0, 0, 0],
+            )
+        })?;
+        Ok(out_full)
     })
 }
 
-fn find_marker_boundary(c: &mut Cpu, out_full: u64, path_full: u64, dist_ptr: u32) -> R<u64> {
-    let path = path_full as u32;
+/// The owned core of `Path_FindMarkerBoundary` for a distance given by value (a typed caller
+/// passes its rider's field): the chosen distance (what the old body wrote back) and the path's
+/// point at it (what `Path_GetPointAtDistance` wrote to `out`). Pure: it writes nothing.
+pub fn path_find_marker_boundary_value(c: &mut Cpu, path: u32, dist: f32) -> (f32, [f32; 4]) {
+    let chosen = marker_distance(c, path, FpuF32(dist.to_bits()));
+    let (point, _) = crate::bxstringctor_3::path_get_point_at_distance_value(c, path, chosen);
+    (f32::from_bits(chosen.0), point)
+}
+
+/// The scan of `Path_FindMarkerBoundary`: the distance it settles on from `t_in`.
+fn marker_distance(c: &mut Cpu, path: u32, t_in: FpuF32) -> FpuF32 {
     let fifty = FpuF32(0x4248_0000);
-    let t_in = rdf(c, dist_ptr);
     let (count, events) = read_path(c, path, |p| (sx(p.num_events as u32), p.events));
     let mut upper = t_in + fifty;
     let mut lower = upper;
@@ -433,24 +458,10 @@ fn find_marker_boundary(c: &mut Cpu, out_full: u64, path_full: u64, dist_ptr: u3
             if remaining == 0 {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, MARKER_LOOP_HEAD);
-            }
         }
     }
-    let now = rdf(c, dist_ptr);
-    let chosen = if lower.eq_s(now) { upper } else { lower };
-    wrf(c, dist_ptr, chosen);
-    c.f[12] = chosen.0;
-    // The callee reads the path.
-    c.peek_at(&[path], |c| {
-        call_full(
-            c,
-            PATH_GET_POINT_AT_DISTANCE,
-            [out_full, path_full, 0, 0, 0, 0, 0, 0],
-        )
-    })?;
-    Ok(out_full)
+    // The old body read `*dist` again here; nothing between wrote it.
+    if lower.eq_s(t_in) { upper } else { lower }
 }
 
 // --- Path_ReadTrackField (0x26a070). ----------------------------------------------------------
@@ -568,7 +579,20 @@ pub fn path_read_segment(c: &mut Cpu, src_full: u64, dst_full: u64) -> R<u64> {
     )
 }
 
-// --- Path_GetClosestPoint (0x26a428). ---------------------------------------------------------
+// --- Path_GetClosestPoint (0x26a428) and Path_GetClosestPointFrom (0x26a638). ---------------
+
+/// The nearest point of a path to a point given by value: what the closest-point searches return
+/// and store.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClosestPoint {
+    /// The distance along the path of the nearest point (`f0`).
+    pub along: FpuF32,
+    /// The distance from the point to it (`*dist`, and `f1`): in the xy plane, also when the
+    /// search compares in four lanes.
+    pub dist: FpuF32,
+    /// The nearest point (`*out`), when one was nearer than the search's far limit.
+    pub point: Option<[f32; 4]>,
+}
 
 /// `float Path_GetClosestPoint(Path* path, Vec4* point, Vec4* out, float* dist, int flat)`
 /// (0x26a428): walk the path segments, projecting the point onto each (xy when the whole 64-bit
@@ -584,20 +608,99 @@ pub fn path_get_closest_point(
     flat_full: u64,
 ) -> FpuF32 {
     // The point and the outputs are usually a rider's own fields (`position`, `path_pos`,
-    // `path_dist_xy`).
+    // `path_dist_xy`). The point is read again per segment: `out` may be it.
     c.lend_at(&[point, out, dist_ptr], |c| {
-        closest_point(c, path, point, out, dist_ptr, flat_full)
+        let (along, dist) = closest_point_with(
+            c,
+            path,
+            flat_full != 0,
+            |c| rdq(c, point),
+            |c, q| wrq(c, out, q),
+        );
+        c.f[1] = dist.0;
+        wrf(c, dist_ptr, dist);
+        along
     })
 }
 
-fn closest_point(
+/// The owned core of `Path_GetClosestPoint` for a point given by value (a typed caller passes
+/// its rider's `position`). Pure: it writes nothing.
+pub fn path_get_closest_point_value(
     c: &mut Cpu,
     path: u32,
-    point: u32,
-    out: u32,
-    dist_ptr: u32,
-    flat_full: u64,
-) -> FpuF32 {
+    point: [f32; 4],
+    flat: bool,
+) -> ClosestPoint {
+    let p = point.map(|x| VuF32(x.to_bits()));
+    let mut best = None;
+    let (along, dist) = closest_point_with(c, path, flat, |_| p, |_, q| best = Some(q));
+    ClosestPoint {
+        along,
+        dist,
+        point: best.map(|q: [VuF32; 4]| q.map(|w| f32::from_bits(w.0))),
+    }
+}
+
+/// One segment's projection: the clamped distance along it, the raw projection, the candidate
+/// point and its squared distance from `p` (xy, or the four lanes).
+fn project_segment(
+    p: [VuF32; 4],
+    pos: [VuF32; 4],
+    dir: [VuF32; 4],
+    len: FpuF32,
+    flat: bool,
+) -> (FpuF32, FpuF32, [VuF32; 4], FpuF32) {
+    let zero = FpuF32::ZERO;
+    let delta = vsub(p, pos);
+    let proj = if flat {
+        let a = FpuF32(delta[0].0) * FpuF32(dir[0].0);
+        let b = FpuF32(delta[1].0) * FpuF32(dir[1].0);
+        a + b
+    } else {
+        FpuF32(vdot4(delta, dir).0)
+    };
+    let t = if zero.le(proj) { proj.min(len) } else { zero };
+    let candidate = vadd(pos, vscale(dir, VuF32(t.0)));
+    let delta2 = vsub(p, candidate);
+    let dist2 = if flat {
+        xy_square(delta2)
+    } else {
+        FpuF32(vdot4(delta2, delta2).0)
+    };
+    (t, proj, candidate, dist2)
+}
+
+/// The squared xy length of `d` (FPU `mul.s`/`add.s` order).
+fn xy_square(d: [VuF32; 4]) -> FpuF32 {
+    let rx = FpuF32(d[0].0);
+    let ry = FpuF32(d[1].0);
+    let rx2 = rx * rx;
+    let ry2 = ry * ry;
+    rx2 + ry2
+}
+
+/// A segment's direction (`w = 0`) and length.
+fn segment(c: &mut Cpu, segments: u32, index: u64) -> ([VuF32; 4], FpuF32) {
+    let seg = segments.wrapping_add((index as u32).wrapping_shl(4));
+    let dir = [
+        VuF32(rd32(c, seg)),
+        VuF32(rd32(c, seg.wrapping_add(4))),
+        VuF32(rd32(c, seg.wrapping_add(8))),
+        VuF32::ZERO,
+    ];
+    (dir, rdf(c, seg.wrapping_add(0x0c)))
+}
+
+/// The search of `Path_GetClosestPoint`: `point(c)` reads the point where the old body loaded
+/// it (once per segment), `improve(c, q)` takes each nearer point where the old body stored it.
+/// Returns the distance along the path and the xy distance.
+fn closest_point_with(
+    c: &mut Cpu,
+    path: u32,
+    flat: bool,
+    mut point: impl FnMut(&mut Cpu) -> [VuF32; 4],
+    mut improve: impl FnMut(&mut Cpu, [VuF32; 4]),
+) -> (FpuF32, FpuF32) {
     let mut pos = path_start(c, path);
     let (count0, nodes0) = path_nodes(c, path);
     let far = rdf(c, (c.g[GP][0] as u32).wrapping_sub(GP_PATH_FAR));
@@ -606,80 +709,34 @@ fn closest_point(
     let mut best_out = FpuF32::ZERO;
     let mut best_t = FpuF32::ZERO;
     let mut along = FpuF32::ZERO;
-    let zero = FpuF32::ZERO;
     if (count0 as i64) > 0 {
         let mut segments = nodes0;
         loop {
-            let seg = segments.wrapping_add((index as u32).wrapping_shl(4));
-            let dir = [
-                VuF32(rd32(c, seg)),
-                VuF32(rd32(c, seg.wrapping_add(4))),
-                VuF32(rd32(c, seg.wrapping_add(8))),
-                VuF32::ZERO,
-            ];
-            let len = rdf(c, seg.wrapping_add(0x0c));
-            let p = rdq(c, point);
-            let delta = vsub(p, pos);
-            let proj = if flat_full != 0 {
-                let ex = FpuF32(delta[0].0);
-                let gx = FpuF32(dir[0].0);
-                let ey = FpuF32(delta[1].0);
-                let gy = FpuF32(dir[1].0);
-                let a = ex * gx;
-                let b = ey * gy;
-                a + b
-            } else {
-                FpuF32(vdot4(delta, dir).0)
-            };
-            let t = if zero.le(proj) { proj.min(len) } else { zero };
-            let scaled = vscale(dir, VuF32(t.0));
-            let candidate = vadd(pos, scaled);
-            let delta2 = vsub(p, candidate);
-            let dist2 = if flat_full != 0 {
-                let rx = FpuF32(delta2[0].0);
-                let ry = FpuF32(delta2[1].0);
-                let rx2 = rx * rx;
-                let ry2 = ry * ry;
-                rx2 + ry2
-            } else {
-                FpuF32(vdot4(delta2, delta2).0)
-            };
+            let (dir, len) = segment(c, segments, index);
+            let p = point(c);
+            let (t, _, candidate, dist2) = project_segment(p, pos, dir, len, flat);
             if dist2.lt(best_search) {
                 best_search = dist2;
-                if flat_full != 0 {
-                    best_out = dist2;
+                best_out = if flat {
+                    dist2
                 } else {
-                    let rx = FpuF32(delta2[0].0);
-                    let ry = FpuF32(delta2[1].0);
-                    let rx2 = rx * rx;
-                    let ry2 = ry * ry;
-                    best_out = rx2 + ry2;
-                }
+                    xy_square(vsub(p, candidate))
+                };
                 best_t = along + t;
-                wrq(c, out, candidate);
+                improve(c, candidate);
             }
-            let scaled_len = vscale(dir, VuF32(len.0));
             index = sx((index as u32).wrapping_add(1));
             along = along + len;
-            pos = vadd(pos, scaled_len);
+            pos = vadd(pos, vscale(dir, VuF32(len.0)));
             let (count_now, nodes_now) = path_nodes(c, path);
-            let more = (index as i64) < (count_now as i64);
-            if !more {
+            if (index as i64) >= (count_now as i64) {
                 break;
             }
             segments = nodes_now;
-            if event_due(c) {
-                deliver_event_here(c, CLOSEST_POINT_LOOP_HEAD);
-            }
         }
     }
-    let dist = best_out.sqrt();
-    c.f[1] = dist.0;
-    wrf(c, dist_ptr, dist);
-    best_t
+    (best_t, best_out.sqrt())
 }
-
-// --- Path_GetClosestPointFrom (0x26a638). -----------------------------------------------------
 
 /// `float Path_GetClosestPointFrom(Path* path, Vec4* point, Vec4* out, float* dist,
 /// PathCursor* cursor, int flat)` (0x26a638): the cursor-aware closest-point search. A cursor
@@ -699,26 +756,57 @@ pub fn path_get_closest_point_from(
     // As in `path_get_closest_point`; the cursor is a `PathIntersectInfo`, the rider's typed
     // object or a caller's bytes.
     c.lend_at(&[point, out, dist_ptr], |c| {
-        closest_point_from(c, path, point, out, dist_ptr, cursor, flat_full)
+        let (along, dist) = closest_point_from_with(
+            c,
+            path,
+            cursor,
+            flat_full != 0,
+            |c| rdq(c, point),
+            |c, q| wrq(c, out, q),
+        );
+        c.f[1] = dist.0;
+        wrf(c, dist_ptr, dist);
+        along
     })
 }
 
-fn closest_point_from(
+/// The owned core of `Path_GetClosestPointFrom` for a point given by value (a typed caller
+/// passes its rider's `position`). It writes only the cursor (a `PathIntersectInfo`, typed
+/// through its helpers), as the old body did on each improvement.
+pub fn path_get_closest_point_from_value(
     c: &mut Cpu,
     path: u32,
-    point: u32,
-    out: u32,
-    dist_ptr: u32,
+    point: [f32; 4],
     cursor: u32,
-    flat_full: u64,
-) -> FpuF32 {
+    flat: bool,
+) -> ClosestPoint {
+    let p = point.map(|x| VuF32(x.to_bits()));
+    let mut best = None;
+    let (along, dist) =
+        closest_point_from_with(c, path, cursor, flat, |_| p, |_, q| best = Some(q));
+    ClosestPoint {
+        along,
+        dist,
+        point: best.map(|q: [VuF32; 4]| q.map(|w| f32::from_bits(w.0))),
+    }
+}
+
+/// The search of `Path_GetClosestPointFrom`, with `point` and `improve` as in
+/// [`closest_point_with`] (`improve` runs before the cursor is written, as the old stores did).
+fn closest_point_from_with(
+    c: &mut Cpu,
+    path: u32,
+    cursor: u32,
+    flat: bool,
+    mut point: impl FnMut(&mut Cpu) -> [VuF32; 4],
+    mut improve: impl FnMut(&mut Cpu, [VuF32; 4]),
+) -> (FpuF32, FpuF32) {
     let seg_in = read_path_info(c, cursor, |p| p.node_id) as i64 as u64;
     let far = rdf(c, (c.g[GP][0] as u32).wrapping_sub(GP_PATH_FAR_FROM));
     let cached = ((seg_in as u32) as i32) >= 0;
     let mut best_t = FpuF32::ZERO;
     let mut best_out = FpuF32::ZERO;
     let mut best_search = far;
-    let zero = FpuF32::ZERO;
     let mut along: FpuF32;
     let limit: FpuF32;
     let mut seg: u64;
@@ -740,53 +828,18 @@ fn closest_point_from(
     if (seg as i64) < (count0 as i64) {
         let mut segments = nodes0;
         loop {
-            let seg_addr = segments.wrapping_add((seg as u32).wrapping_shl(4));
-            let dir = [
-                VuF32(rd32(c, seg_addr)),
-                VuF32(rd32(c, seg_addr.wrapping_add(4))),
-                VuF32(rd32(c, seg_addr.wrapping_add(8))),
-                VuF32::ZERO,
-            ];
-            let len = rdf(c, seg_addr.wrapping_add(0x0c));
-            let p = rdq(c, point);
-            let delta = vsub(p, pos);
-            let proj = if flat_full != 0 {
-                let ex = FpuF32(delta[0].0);
-                let gx = FpuF32(dir[0].0);
-                let ey = FpuF32(delta[1].0);
-                let gy = FpuF32(dir[1].0);
-                let a = ex * gx;
-                let b = ey * gy;
-                a + b
-            } else {
-                FpuF32(vdot4(delta, dir).0)
-            };
-            let t = if zero.le(proj) { proj.min(len) } else { zero };
-            let scaled = vscale(dir, VuF32(t.0));
-            let candidate = vadd(pos, scaled);
-            let delta2 = vsub(p, candidate);
-            let dist2 = if flat_full != 0 {
-                let rx = FpuF32(delta2[0].0);
-                let ry = FpuF32(delta2[1].0);
-                let rx2 = rx * rx;
-                let ry2 = ry * ry;
-                rx2 + ry2
-            } else {
-                FpuF32(vdot4(delta2, delta2).0)
-            };
+            let (dir, len) = segment(c, segments, seg);
+            let p = point(c);
+            let (t, proj, candidate, dist2) = project_segment(p, pos, dir, len, flat);
             if dist2.lt(best_search) {
                 best_search = dist2;
-                if flat_full != 0 {
-                    best_out = dist2;
+                best_out = if flat {
+                    dist2
                 } else {
-                    let rx = FpuF32(delta2[0].0);
-                    let ry = FpuF32(delta2[1].0);
-                    let rx2 = rx * rx;
-                    let ry2 = ry * ry;
-                    best_out = rx2 + ry2;
-                }
+                    xy_square(vsub(p, candidate))
+                };
                 best_t = along + t;
-                wrq(c, out, candidate);
+                improve(c, candidate);
                 with_path_info(c, cursor, |p| {
                     p.pos = pos.map(|w| w.0);
                     p.param = along.0;
@@ -799,25 +852,17 @@ fn closest_point_from(
             if limit.lt(along) {
                 break;
             }
-            let scaled_len = vscale(dir, VuF32(len.0));
             seg = sx((seg as u32).wrapping_add(1));
             along = along + len;
-            pos = vadd(pos, scaled_len);
+            pos = vadd(pos, vscale(dir, VuF32(len.0)));
             let (count_now, nodes_now) = path_nodes(c, path);
-            let more = (seg as i64) < (count_now as i64);
-            if !more {
+            if (seg as i64) >= (count_now as i64) {
                 break;
             }
             segments = nodes_now;
-            if event_due(c) {
-                deliver_event_here(c, CLOSEST_FROM_LOOP_HEAD);
-            }
         }
     }
-    let dist = best_out.sqrt();
-    c.f[1] = dist.0;
-    wrf(c, dist_ptr, dist);
-    best_t
+    (best_t, best_out.sqrt())
 }
 
 // --- Path_GetDirAtDistance (0x26a8b8). --------------------------------------------------------
@@ -870,50 +915,35 @@ pub fn path_get_dir_at_distance(c: &mut Cpu, out_full: u64, path: u32, t: FpuF32
 /// `f1`).
 pub fn path_bounds_distance(c: &mut Cpu, box_full: u64, p_full: u64) -> FpuF32 {
     // The point is usually a rider's own position.
-    c.peek_at(&[p_full as u32], |c| bounds_distance(c, box_full, p_full))
+    let at = p_full as u32;
+    let p = c.peek_at(&[at], |c| {
+        [0, 4, 8].map(|o| f32::from_bits(rd32(c, at.wrapping_add(o))))
+    });
+    c.f[1] = p[2].to_bits();
+    path_bounds_distance_value(c, box_full as u32, p)
 }
 
-fn bounds_distance(c: &mut Cpu, box_full: u64, p_full: u64) -> FpuF32 {
-    let (min, max) = read_path(c, box_full as u32, |p| {
+/// The owned core of `Path_BoundsDistance` for a point given by value (a typed caller passes its
+/// rider's `position`; the find-near passes call it per record).
+pub fn path_bounds_distance_value(c: &mut Cpu, path: u32, p: [f32; 3]) -> FpuF32 {
+    let (min, max) = read_path(c, path, |r| {
         (
-            p.min_bound.map(FpuF32::from_f32),
-            p.max_bound.map(FpuF32::from_f32),
+            r.min_bound.map(FpuF32::from_f32),
+            r.max_bound.map(FpuF32::from_f32),
         )
     });
-    let p = p_full as u32;
-    let mut f3 = FpuF32::ZERO;
-    let mut f4 = FpuF32::ZERO;
-    let mut f0 = FpuF32::ZERO;
-    let mut f1 = rdf(c, p);
-    let mut f2 = min[0];
-    if f1.lt(f2) {
-        f3 = f2 - f1;
-    } else {
-        f2 = max[0];
-        if f2.lt(f1) {
-            f3 = f1 - f2;
+    // One axis: below the minimum, above the maximum, or inside (0).
+    let axis = |k: usize| {
+        let v = FpuF32(p[k].to_bits());
+        if v.lt(min[k]) {
+            min[k] - v
+        } else if max[k].lt(v) {
+            v - max[k]
+        } else {
+            FpuF32::ZERO
         }
-    }
-    f1 = rdf(c, p.wrapping_add(0x04));
-    f2 = min[1];
-    if f1.lt(f2) {
-        f4 = f2 - f1;
-    } else {
-        f2 = max[1];
-        if f2.lt(f1) {
-            f4 = f1 - f2;
-        }
-    }
-    f1 = rdf(c, p.wrapping_add(0x08));
-    f2 = min[2];
-    if f1.lt(f2) {
-        f0 = f2 - f1;
-    } else {
-        f2 = max[2];
-        if f2.lt(f1) {
-            f0 = f1 - f2;
-        }
-    }
+    };
+    let (f3, f4, mut f0) = (axis(0), axis(1), axis(2));
     if f4.lt(f3) {
         if !f3.lt(f0) {
             f0 = f3;
@@ -921,7 +951,6 @@ fn bounds_distance(c: &mut Cpu, box_full: u64, p_full: u64) -> FpuF32 {
     } else if !f4.lt(f0) {
         f0 = f4;
     }
-    c.f[1] = f1.0;
     f0
 }
 
@@ -1493,48 +1522,102 @@ mod tests {
         a_path_find_marker_boundary
     );
 
+    /// The `Path_FindMarkerBoundary` fixture; `value`: the real `Path_GetPointAtDistance` (a
+    /// path with 0..3 segments) in place of the fake.
+    fn marker_setup(c: &mut Cpu, seed: u32, value: bool) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_9f18, 0);
+        c.pc = 0x0026_9f18;
+        // With `value`, the gate stays off: the real `Path_GetPointAtDistance` walks the path.
+        if !value {
+            arm(c);
+        }
+        fill(c, &mut r, PATH, 0x20);
+        fill(c, &mut r, ENTRIES, 0x40 / 4);
+        fill(c, &mut r, OUT, 0x10 / 4);
+        fill(c, &mut r, DIST, 0x08 / 4);
+        let t = 10.0f32.to_bits();
+        c.bus.write32(DIST, t);
+        let count: i32 = [-1, 0, 1, 2, 3, 4][(seed % 6) as usize];
+        c.bus.write32(PATH + RANGE_COUNT, count as u32);
+        c.bus.write32(PATH + RANGE_ENTRIES, ENTRIES);
+        // (type, lo, hi) bit patterns around t=10 and t+50=60.
+        let f = |x: f32| x.to_bits();
+        let patterns: [(u32, u32, u32); 8] = [
+            (PE_JUMP, f(0.0), f(80.0)),
+            (PE_RESET_ZONE_START, f(5.0), f(20.0)),
+            (PE_RESET_ZONE_END, f(0.0), f(70.0)),
+            (0x01, f(0.0), f(20.0)),
+            (PE_JUMP, f(20.0), f(80.0)),
+            (PE_RESET_ZONE_START, f(0.0), f(5.0)),
+            (PE_RESET_ZONE_START, f(10.0), f(20.0)),
+            (PE_JUMP, f(0.0), f(10.0)),
+        ];
+        for i in 0..(count.max(0) as u32) {
+            let p = patterns[((seed / 6) as usize + i as usize) % 8];
+            let at = ENTRIES.wrapping_add(i * RANGE_STRIDE);
+            c.bus.write32(at + RANGE_TYPE, p.0);
+            c.bus.write32(at + RANGE_LO, p.1);
+            c.bus.write32(at + RANGE_HI, p.2);
+        }
+        if value {
+            c.bus.write32(PATH + PATH_COUNT, seed % 4);
+            c.bus.write32(PATH + PATH_SEGMENTS, SEGS);
+            for i in 0..4u32 {
+                let seg = SEGS.wrapping_add(i * 16);
+                c.bus.write32(seg, r.edge_f32());
+                c.bus.write32(seg + 4, r.edge_f32());
+                c.bus.write32(seg + 8, r.edge_f32());
+                c.bus.write32(seg + 12, (20.0 + 10.0 * i as f32).to_bits());
+            }
+        }
+        c.bus.write64(RET_CELL, full64(&mut r));
+        c.g[A0][0] = high_bits(&mut r) | OUT as u64;
+        c.g[A1][0] = high_bits(&mut r) | PATH as u64;
+        c.g[A2][0] = high_bits(&mut r) | DIST as u64;
+        c.g[A3][0] = 0;
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+    }
+
     #[test]
     fn path_find_marker_boundary_boundary() {
         fakes::boundary(old_marker, new_marker, 72, &|c, seed| {
-            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_9f18, 0);
-            c.pc = 0x0026_9f18;
-            arm(c);
-            fill(c, &mut r, PATH, 0x20);
-            fill(c, &mut r, ENTRIES, 0x40 / 4);
-            fill(c, &mut r, OUT, 0x10 / 4);
-            fill(c, &mut r, DIST, 0x08 / 4);
-            let t = 10.0f32.to_bits();
-            c.bus.write32(DIST, t);
-            let count: i32 = [-1, 0, 1, 2, 3, 4][(seed % 6) as usize];
-            c.bus.write32(PATH + RANGE_COUNT, count as u32);
-            c.bus.write32(PATH + RANGE_ENTRIES, ENTRIES);
-            // (type, lo, hi) bit patterns around t=10 and t+50=60.
-            let f = |x: f32| x.to_bits();
-            let patterns: [(u32, u32, u32); 8] = [
-                (PE_JUMP, f(0.0), f(80.0)),
-                (PE_RESET_ZONE_START, f(5.0), f(20.0)),
-                (PE_RESET_ZONE_END, f(0.0), f(70.0)),
-                (0x01, f(0.0), f(20.0)),
-                (PE_JUMP, f(20.0), f(80.0)),
-                (PE_RESET_ZONE_START, f(0.0), f(5.0)),
-                (PE_RESET_ZONE_START, f(10.0), f(20.0)),
-                (PE_JUMP, f(0.0), f(10.0)),
-            ];
-            for i in 0..(count.max(0) as u32) {
-                let p = patterns[((seed / 6) as usize + i as usize) % 8];
-                let at = ENTRIES.wrapping_add(i * RANGE_STRIDE);
-                c.bus.write32(at + RANGE_TYPE, p.0);
-                c.bus.write32(at + RANGE_LO, p.1);
-                c.bus.write32(at + RANGE_HI, p.2);
-            }
-            c.bus.write64(RET_CELL, full64(&mut r));
-            c.g[A0][0] = high_bits(&mut r) | OUT as u64;
-            c.g[A1][0] = high_bits(&mut r) | PATH as u64;
-            c.g[A2][0] = high_bits(&mut r) | DIST as u64;
-            c.g[A3][0] = 0;
-            c.f[12] = r.next_u32();
-            c.f[13] = r.next_u32();
+            marker_setup(c, seed, false)
         });
+    }
+
+    // The owned core: the typed side reads `*dist`, asks `path_find_marker_boundary_value` and
+    // stores the chosen distance and the point (as the old body and its real
+    // `Path_GetPointAtDistance` did). The old body's call record is not compared.
+    fn new_marker_value(c: &mut Cpu) {
+        let (out_full, path, dist) = (arg64(c, 0), arg(c, 1), arg(c, 2));
+        let t = f32::from_bits(rd32(c, dist));
+        let (chosen, point) = path_find_marker_boundary_value(c, path, t);
+        wr32(c, dist, chosen.to_bits());
+        wrq(c, out_full as u32, point.map(|x| VuF32(x.to_bits())));
+        c.g[V0][0] = out_full;
+        c.bus.write64(RESULT, out_full);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    fn drop_point_at_distance(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] as u32 == PATH_GET_POINT_AT_DISTANCE {
+            Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
+    #[test]
+    fn path_find_marker_boundary_value_boundary() {
+        fakes::boundary_mapped(
+            old_marker,
+            new_marker_value,
+            72,
+            &|c, seed| marker_setup(c, seed, true),
+            drop_point_at_distance,
+            &[],
+        );
     }
 
     // --- Path_ReadTrackField (0x26a070). -------------------------------------------------------
@@ -1620,7 +1703,7 @@ mod tests {
         c.g[V0][0] = sx(records.len() as u32);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
-        c.pc = crate::difftest::RA;
+        c.pc = c.g[RA][0] as u32;
     }
 
     fn drop_query_events(_: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
@@ -1757,62 +1840,95 @@ mod tests {
         a_path_get_closest_point
     );
 
+    /// The `Path_GetClosestPoint` fixture; `alias`: `out` is the point on some seeds.
+    fn closest_setup(c: &mut Cpu, seed: u32, alias: bool) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a428, 0);
+        c.pc = 0x0026_a428;
+        fill(c, &mut r, PATH, 0x40 / 4);
+        fill(c, &mut r, SEGS, 0x80 / 4);
+        fill(c, &mut r, POINT, 0x10 / 4);
+        fill(c, &mut r, OUT, 0x10 / 4);
+        fill(c, &mut r, DIST, 0x08 / 4);
+        c.bus
+            .write32(GAME_GP.wrapping_sub(GP_PATH_FAR), 1.0e37f32.to_bits());
+        let count = [0i32, -1, 1, 2, 3, 4][(seed % 6) as usize];
+        c.bus.write32(PATH + PATH_COUNT, count as u32);
+        c.bus.write32(PATH + PATH_START_X, 0.0f32.to_bits());
+        c.bus.write32(PATH + PATH_START_Y, 0.0f32.to_bits());
+        c.bus.write32(PATH + PATH_START_Z, 0.0f32.to_bits());
+        c.bus.write32(PATH + PATH_SEGMENTS, SEGS);
+        for i in 0..6u32 {
+            let seg = SEGS.wrapping_add(i * 16);
+            c.bus.write32(seg, 1.0f32.to_bits());
+            c.bus.write32(seg + 4, 0);
+            c.bus.write32(seg + 8, 0);
+            c.bus.write32(seg + 12, 1.0f32.to_bits());
+        }
+        let mode = (seed / 6) % 5;
+        let px = match mode {
+            0 => -1.0f32,
+            1 => 0.5,
+            2 => 2.5,
+            3 => 10.0,
+            _ => 2.5,
+        };
+        c.bus.write32(POINT, px.to_bits());
+        c.bus.write32(POINT + 4, 1.0f32.to_bits());
+        c.bus.write32(POINT + 8, 2.0f32.to_bits());
+        c.bus.write32(POINT + 12, 3.0f32.to_bits());
+        let out_ptr = if alias && seed % 7 == 0 { POINT } else { OUT };
+        let flat = match seed % 3 {
+            0 => 0u64,
+            1 => 1,
+            _ => 0x8000_0000_0000_0000,
+        };
+        c.g[A0][0] = high_bits(&mut r) | PATH as u64;
+        c.g[A1][0] = high_bits(&mut r) | POINT as u64;
+        c.g[A2][0] = high_bits(&mut r) | out_ptr as u64;
+        c.g[A3][0] = high_bits(&mut r) | DIST as u64;
+        c.g[T0][0] = flat;
+        c.g[T1][0] = full64(&mut r);
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+    }
+
     #[test]
     fn path_get_closest_point_boundary() {
         fakes::boundary_mapped(
             old_closest,
             new_closest,
             120,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a428, 0);
-                c.pc = 0x0026_a428;
-                fill(c, &mut r, PATH, 0x40 / 4);
-                fill(c, &mut r, SEGS, 0x80 / 4);
-                fill(c, &mut r, POINT, 0x10 / 4);
-                fill(c, &mut r, OUT, 0x10 / 4);
-                fill(c, &mut r, DIST, 0x08 / 4);
-                c.bus
-                    .write32(GAME_GP.wrapping_sub(GP_PATH_FAR), 1.0e37f32.to_bits());
-                let count = [0i32, -1, 1, 2, 3, 4][(seed % 6) as usize];
-                c.bus.write32(PATH + PATH_COUNT, count as u32);
-                c.bus.write32(PATH + PATH_START_X, 0.0f32.to_bits());
-                c.bus.write32(PATH + PATH_START_Y, 0.0f32.to_bits());
-                c.bus.write32(PATH + PATH_START_Z, 0.0f32.to_bits());
-                c.bus.write32(PATH + PATH_SEGMENTS, SEGS);
-                for i in 0..6u32 {
-                    let seg = SEGS.wrapping_add(i * 16);
-                    c.bus.write32(seg, 1.0f32.to_bits());
-                    c.bus.write32(seg + 4, 0);
-                    c.bus.write32(seg + 8, 0);
-                    c.bus.write32(seg + 12, 1.0f32.to_bits());
-                }
-                let mode = (seed / 6) % 5;
-                let px = match mode {
-                    0 => -1.0f32,
-                    1 => 0.5,
-                    2 => 2.5,
-                    3 => 10.0,
-                    _ => 2.5,
-                };
-                c.bus.write32(POINT, px.to_bits());
-                c.bus.write32(POINT + 4, 1.0f32.to_bits());
-                c.bus.write32(POINT + 8, 2.0f32.to_bits());
-                c.bus.write32(POINT + 12, 3.0f32.to_bits());
-                let out_ptr = if seed % 7 == 0 { POINT } else { OUT };
-                let flat = match seed % 3 {
-                    0 => 0u64,
-                    1 => 1,
-                    _ => 0x8000_0000_0000_0000,
-                };
-                c.g[A0][0] = high_bits(&mut r) | PATH as u64;
-                c.g[A1][0] = high_bits(&mut r) | POINT as u64;
-                c.g[A2][0] = high_bits(&mut r) | out_ptr as u64;
-                c.g[A3][0] = high_bits(&mut r) | DIST as u64;
-                c.g[T0][0] = flat;
-                c.g[T1][0] = full64(&mut r);
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
+            &|c, seed| closest_setup(c, seed, true),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // The owned core: the typed side reads the point, asks `path_get_closest_point_value` and
+    // stores what the old body stored (`out` when a point was nearer, `*dist`, `f0`/`f1`). Same
+    // fixture without the aliasing `out` (the core takes the point by value).
+    fn new_closest_value(c: &mut Cpu) {
+        let (path, point, out, dist) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+        let p = rdq(c, point).map(|w| f32::from_bits(w.0));
+        let r = path_get_closest_point_value(c, path, p, arg64(c, 4) != 0);
+        if let Some(q) = r.point {
+            wrq(c, out, q.map(|x| VuF32(x.to_bits())));
+        }
+        wrf(c, dist, r.dist);
+        c.f[0] = r.along.0;
+        c.f[1] = r.dist.0;
+        c.bus.write32(RESULT, c.f[0]);
+        c.bus.write32(RESULT + 4, c.f[1]);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    #[test]
+    fn path_get_closest_point_value_boundary() {
+        fakes::boundary_mapped(
+            old_closest,
+            new_closest_value,
+            120,
+            &|c, seed| closest_setup(c, seed, false),
             fakes::kernel_map,
             &[],
         );
@@ -1832,95 +1948,127 @@ mod tests {
         a_path_get_closest_point_from
     );
 
+    /// The `Path_GetClosestPointFrom` fixture; `alias`: `out` is the cursor or the point on some
+    /// seeds.
+    fn closest_from_setup(c: &mut Cpu, seed: u32, alias: bool) {
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a638, 0);
+        c.pc = 0x0026_a638;
+        fill(c, &mut r, PATH, 0x40 / 4);
+        fill(c, &mut r, SEGS, 0x80 / 4);
+        fill(c, &mut r, POINT, 0x10 / 4);
+        fill(c, &mut r, OUT, 0x10 / 4);
+        fill(c, &mut r, DIST, 0x08 / 4);
+        fill(c, &mut r, CURSOR, 0x20 / 4);
+        c.bus
+            .write32(GAME_GP.wrapping_sub(GP_PATH_FAR_FROM), 1.0e37f32.to_bits());
+        let windows = [0.5f32, 2.0, 3000.0, 0.0];
+        c.bus.write32(
+            GAME_GP.wrapping_sub(GP_PATH_WINDOW),
+            windows[((seed / 7) % 4) as usize].to_bits(),
+        );
+        let count = [0i32, -1, 1, 2, 3, 4][((seed / 13) % 6) as usize];
+        c.bus.write32(PATH + PATH_COUNT, count as u32);
+        c.bus.write32(PATH + PATH_START_X, 0.0f32.to_bits());
+        c.bus.write32(PATH + PATH_START_Y, 0.0f32.to_bits());
+        c.bus.write32(PATH + PATH_START_Z, 0.0f32.to_bits());
+        c.bus.write32(PATH + PATH_SEGMENTS, SEGS);
+        for i in 0..6u32 {
+            let seg = SEGS.wrapping_add(i * 16);
+            c.bus.write32(seg, 1.0f32.to_bits());
+            c.bus.write32(seg + 4, 0);
+            c.bus.write32(seg + 8, 0);
+            c.bus.write32(seg + 12, 1.0f32.to_bits());
+        }
+        let mode = (seed / 11) % 4;
+        let px = match mode {
+            0 => 0.5f32,
+            1 => 2.5,
+            2 => -1.0,
+            _ => 10.0,
+        };
+        c.bus.write32(POINT, px.to_bits());
+        c.bus.write32(POINT + 4, 1.0f32.to_bits());
+        c.bus.write32(POINT + 8, 2.0f32.to_bits());
+        c.bus.write32(POINT + 12, 3.0f32.to_bits());
+        let cached = seed % 3 != 0;
+        if cached {
+            c.bus.write32(CURSOR, 0);
+            c.bus.write32(CURSOR + 4, 0);
+            c.bus.write32(CURSOR + 8, 0);
+            c.bus.write32(CURSOR + 12, 1.0f32.to_bits());
+            let params = [0.0f32, 0.5, 2.0, -1.0];
+            c.bus.write32(
+                CURSOR + CURSOR_PARAM,
+                params[((seed / 5) % 4) as usize].to_bits(),
+            );
+            c.bus.write32(CURSOR + CURSOR_NODE, ((seed / 3) % 3) as u32);
+        } else {
+            let node = if seed % 11 == 0 {
+                0x8000_0000u32
+            } else {
+                0xffff_ffff
+            };
+            c.bus.write32(CURSOR + CURSOR_PARAM, r.edge_f32());
+            c.bus.write32(CURSOR + CURSOR_NODE, node);
+        }
+        let out_ptr = if alias && seed % 9 == 0 {
+            CURSOR
+        } else if alias && seed % 13 == 0 {
+            POINT
+        } else {
+            OUT
+        };
+        let flat = match seed % 4 {
+            0 => 0u64,
+            1 => 1,
+            2 => 0x8000_0000_0000_0000,
+            _ => 0xdead_beef_0000_0000,
+        };
+        c.g[A0][0] = high_bits(&mut r) | PATH as u64;
+        c.g[A1][0] = high_bits(&mut r) | POINT as u64;
+        c.g[A2][0] = high_bits(&mut r) | out_ptr as u64;
+        c.g[A3][0] = high_bits(&mut r) | DIST as u64;
+        c.g[T0][0] = high_bits(&mut r) | CURSOR as u64;
+        c.g[T1][0] = flat;
+        c.f[12] = r.next_u32();
+        c.f[13] = r.next_u32();
+    }
+
     #[test]
     fn path_get_closest_point_from_boundary() {
         fakes::boundary_mapped(
             old_closest_from,
             new_closest_from,
             120,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ 0x0026_a638, 0);
-                c.pc = 0x0026_a638;
-                fill(c, &mut r, PATH, 0x40 / 4);
-                fill(c, &mut r, SEGS, 0x80 / 4);
-                fill(c, &mut r, POINT, 0x10 / 4);
-                fill(c, &mut r, OUT, 0x10 / 4);
-                fill(c, &mut r, DIST, 0x08 / 4);
-                fill(c, &mut r, CURSOR, 0x20 / 4);
-                c.bus
-                    .write32(GAME_GP.wrapping_sub(GP_PATH_FAR_FROM), 1.0e37f32.to_bits());
-                let windows = [0.5f32, 2.0, 3000.0, 0.0];
-                c.bus.write32(
-                    GAME_GP.wrapping_sub(GP_PATH_WINDOW),
-                    windows[((seed / 7) % 4) as usize].to_bits(),
-                );
-                let count = [0i32, -1, 1, 2, 3, 4][((seed / 13) % 6) as usize];
-                c.bus.write32(PATH + PATH_COUNT, count as u32);
-                c.bus.write32(PATH + PATH_START_X, 0.0f32.to_bits());
-                c.bus.write32(PATH + PATH_START_Y, 0.0f32.to_bits());
-                c.bus.write32(PATH + PATH_START_Z, 0.0f32.to_bits());
-                c.bus.write32(PATH + PATH_SEGMENTS, SEGS);
-                for i in 0..6u32 {
-                    let seg = SEGS.wrapping_add(i * 16);
-                    c.bus.write32(seg, 1.0f32.to_bits());
-                    c.bus.write32(seg + 4, 0);
-                    c.bus.write32(seg + 8, 0);
-                    c.bus.write32(seg + 12, 1.0f32.to_bits());
-                }
-                let mode = (seed / 11) % 4;
-                let px = match mode {
-                    0 => 0.5f32,
-                    1 => 2.5,
-                    2 => -1.0,
-                    _ => 10.0,
-                };
-                c.bus.write32(POINT, px.to_bits());
-                c.bus.write32(POINT + 4, 1.0f32.to_bits());
-                c.bus.write32(POINT + 8, 2.0f32.to_bits());
-                c.bus.write32(POINT + 12, 3.0f32.to_bits());
-                let cached = seed % 3 != 0;
-                if cached {
-                    c.bus.write32(CURSOR, 0);
-                    c.bus.write32(CURSOR + 4, 0);
-                    c.bus.write32(CURSOR + 8, 0);
-                    c.bus.write32(CURSOR + 12, 1.0f32.to_bits());
-                    let params = [0.0f32, 0.5, 2.0, -1.0];
-                    c.bus.write32(
-                        CURSOR + CURSOR_PARAM,
-                        params[((seed / 5) % 4) as usize].to_bits(),
-                    );
-                    c.bus.write32(CURSOR + CURSOR_NODE, ((seed / 3) % 3) as u32);
-                } else {
-                    let node = if seed % 11 == 0 {
-                        0x8000_0000u32
-                    } else {
-                        0xffff_ffff
-                    };
-                    c.bus.write32(CURSOR + CURSOR_PARAM, r.edge_f32());
-                    c.bus.write32(CURSOR + CURSOR_NODE, node);
-                }
-                let out_ptr = if seed % 9 == 0 {
-                    CURSOR
-                } else if seed % 13 == 0 {
-                    POINT
-                } else {
-                    OUT
-                };
-                let flat = match seed % 4 {
-                    0 => 0u64,
-                    1 => 1,
-                    2 => 0x8000_0000_0000_0000,
-                    _ => 0xdead_beef_0000_0000,
-                };
-                c.g[A0][0] = high_bits(&mut r) | PATH as u64;
-                c.g[A1][0] = high_bits(&mut r) | POINT as u64;
-                c.g[A2][0] = high_bits(&mut r) | out_ptr as u64;
-                c.g[A3][0] = high_bits(&mut r) | DIST as u64;
-                c.g[T0][0] = high_bits(&mut r) | CURSOR as u64;
-                c.g[T1][0] = flat;
-                c.f[12] = r.next_u32();
-                c.f[13] = r.next_u32();
-            },
+            &|c, seed| closest_from_setup(c, seed, true),
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    // The owned core, as for `Path_GetClosestPoint` (the core writes the cursor itself).
+    fn new_closest_from_value(c: &mut Cpu) {
+        let (path, point, out, dist) = (arg(c, 0), arg(c, 1), arg(c, 2), arg(c, 3));
+        let p = rdq(c, point).map(|w| f32::from_bits(w.0));
+        let r = path_get_closest_point_from_value(c, path, p, arg(c, 4), arg64(c, 5) != 0);
+        if let Some(q) = r.point {
+            wrq(c, out, q.map(|x| VuF32(x.to_bits())));
+        }
+        wrf(c, dist, r.dist);
+        c.f[0] = r.along.0;
+        c.f[1] = r.dist.0;
+        c.bus.write32(RESULT, c.f[0]);
+        c.bus.write32(RESULT + 4, c.f[1]);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    #[test]
+    fn path_get_closest_point_from_value_boundary() {
+        fakes::boundary_mapped(
+            old_closest_from,
+            new_closest_from_value,
+            120,
+            &|c, seed| closest_from_setup(c, seed, false),
             fakes::kernel_map,
             &[],
         );

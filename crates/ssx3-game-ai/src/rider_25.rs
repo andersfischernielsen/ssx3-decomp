@@ -4,7 +4,8 @@
 //! `Rider_GetControlInput`, `Rider_UpdateFX`, `Rider_ApplyDefaultIrradiance`, `Rider_RenderFX` and
 //! `Rider_DrawScreenOverlay`.
 //!
-//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`); the player,
+//! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`), the
+//! player's `_vb$` words (`P_BASE_PTRS`) through `vbase`/`set_vbase`; the rest of the player,
 //! the graphics manager and the rider's vtable/script-object words (`+0x6c0..0x6e8`) stay in guest
 //! RAM at their layout, through the named offsets below. Locals are Rust values. Buffers a register-level callee fills or reads
 //! (`ScriptAnim_GetEvents`' info record, `Irradiance_BuildSH`'s coefficients) live in a scratch
@@ -31,9 +32,12 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SsxAudio, audio_vbase};
 use ssx3_game_base::font::with_font;
+use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, PlayerFields, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, read_rider, with_rider};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -127,7 +131,7 @@ const RIDER_LOADED: u32 = 7;
 const P_RIDER: u32 = 0x18;
 const P_RIDER_BASE: u32 = 0xe10;
 const P_VTBL: u32 = 0xde8;
-/// Every field of the player that points at its virtual base (set in program order).
+/// Every field of the player that points at its virtual base, a `VbPtr` (set in program order).
 const P_BASE_PTRS: [u32; 31] = [
     0xd20, 0xc70, 0xb40, 0xb00, 0xaf0, 0xad0, 0x9c0, 0x610, 0x520, 0x470, 0x3b0, 0x3a0, 0x398,
     0x384, 0x364, 0x358, 0x340, 0x2b8, 0x2a4, 0x288, 0x224, 0x200, 0x1f0, 0x1e4, 0x1c0, 0x1b0,
@@ -277,14 +281,15 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
                 let id = c.lb(entry.wrapping_add(0x10)) as i8;
                 if id >= 0 && rd32(c, entry.wrapping_add(0x34)) & 0x40 != 0 {
                     // The item's record in the database (`null` when its index is negative:
-                    // the flags are then read at address 2, as the old body did).
+                    // the flags are then read at address 2, as the old body did). The index map
+                    // is the profile's "Profile Bolts Map" (typed state).
                     let index = c.lh(entry.wrapping_add(4)) as u32;
                     let table_ptr = rd32(c, db.wrapping_add(0x288));
-                    let slot = c.lh(table_ptr.wrapping_add(index << 1)) as u32;
-                    let item = if (slot as i32) < 0 {
+                    let slot = bolt_slot(c, table_ptr, index);
+                    let item = if slot < 0 {
                         0
                     } else {
-                        db.wrapping_add(slot << 2).wrapping_add(0x290)
+                        db.wrapping_add((slot as u32) << 2).wrapping_add(0x290)
                     };
                     if c.lhu(item.wrapping_add(2)) & 0x10 != 0 {
                         for on in 0..4 {
@@ -306,8 +311,9 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
         let sound = read_rider(c, rider, |x| x.sound_handles[slot]);
         if sound >= 0 {
             let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-            let v1 = rd32(c, audio.wrapping_add(0x118));
-            let bank = rd32(c, v1).wrapping_add(0x1d8);
+            // `cMusicSys`'s `_vb$` word, then the virtual base's own (typed once adopted).
+            let v1 = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
+            let bank = vbase(c, v1).wrapping_add(0x1d8);
             let id = read_rider(c, rider, |x| x.sound_handles[slot]) as u32;
             c.f[12] = 0;
             gcall(c, BANK_STOP_SOUND, [bank, id, 1])?;
@@ -419,29 +425,29 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
     if in_charge != 0 {
         let rider = this.wrapping_add(P_RIDER_BASE);
         for off in P_BASE_PTRS {
-            wr32(c, this.wrapping_add(off), rider);
+            set_vbase(c, this.wrapping_add(off), rider);
         }
         gcall(c, RIDER_CTOR, [rider])?;
     }
     gcall(c, RIDER_BASE_CTOR, [this, 0])?;
     // The player's own fields after the handler are a typed object from here on.
     c.object::<PlayerFields>(this.wrapping_add(OWN_FIELDS));
-    let rider = rd32(c, this.wrapping_add(P_RIDER));
+    let rider = vbase(c, this.wrapping_add(P_RIDER));
     wr32(c, rider.wrapping_add(R_VTBL_6E8), VT_RIDER_458360);
     wr32(c, rider.wrapping_add(R_SCRIPT_OBJ), VT_RIDER_459B90);
     wr32(c, rider.wrapping_add(R_VTBL_6C0), VT_RIDER_4583A8);
     framed(c, FRAME_PLAYER_CTOR, |c, frame| {
         if in_charge == 0 {
             copy_dwords(c, VT_RIDER_458360, frame, COPY_A);
-            let rider = rd32(c, this.wrapping_add(P_RIDER));
+            let rider = vbase(c, this.wrapping_add(P_RIDER));
             wr32(c, rider.wrapping_add(R_VTBL_6E8), frame);
-            let base = rd32(c, this.wrapping_add(P_RIDER)).wrapping_sub(P_RIDER_BASE);
+            let base = vbase(c, this.wrapping_add(P_RIDER)).wrapping_sub(P_RIDER_BASE);
             let delta = this.wrapping_sub(base);
             let fix = c.lhu(VT_RIDER_458360.wrapping_add(8)) as u32;
             c.sh(frame.wrapping_add(8), fix.wrapping_add(delta) as u64);
             let second = frame.wrapping_add(COPY_B_AT);
             copy_dwords(c, VT_RIDER_4583A8, second, COPY_B);
-            let rider = rd32(c, this.wrapping_add(P_RIDER));
+            let rider = vbase(c, this.wrapping_add(P_RIDER));
             wr32(c, rider.wrapping_add(R_VTBL_6C0), second);
             for (from, to) in FIXUPS_B {
                 let half = c.lhu(VT_RIDER_4583A8.wrapping_add(from)) as u32;
@@ -455,7 +461,7 @@ pub fn player_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
             p.vibration_bump = 0.0;
             p.vibration_rumble = 0.0;
         });
-        let rider = rd32(c, this.wrapping_add(P_RIDER));
+        let rider = vbase(c, this.wrapping_add(P_RIDER));
         with_rider(c, rider, |x| x.is_human = 1);
         let g = gp(c);
         let game = rd32(c, g.wrapping_sub(GP_GAME));
@@ -1107,8 +1113,10 @@ mod tests {
     /// item count -3, 0, 1 and 2..5 (the `<= 0` skip, one and several entries), each entry's id
     /// negative or not, its flag bit 0x40 set or clear, its database index negative (the null
     /// record: the flags are read at address 2) or into the table, with the record's bit 0x10
-    /// set or clear (the four channel switches); the four sound ids -1, 0, positive, 0x80000000
-    /// (the `< 0` skip) or random. Not reachable: none.
+    /// set or clear (the four channel switches), the index map typed (half of the seeds) or guest
+    /// halfwords; the four sound ids -1, 0, positive, 0x80000000 (the `< 0` skip) or random; the
+    /// audio's two virtual-base words typed and stale (about half of the seeds) or guest words.
+    /// Not reachable: none.
     #[test]
     fn rider_detach_from_script_boundary() {
         fakes::boundary_mapped(
@@ -1178,6 +1186,18 @@ mod tests {
                     c.bus.write32(e + 0x34, flags);
                     let index = [0xffffu16, 0, 1, 2, 3, 4, 5, 6, 7][r.next_u32() as usize % 9];
                     c.bus.write16(e + 4, index);
+                }
+                // After every raw write: half of the seeds read the index map from a live typed
+                // "Profile Bolts Map", about half adopt the audio's `_vb$` word and the word it
+                // names as stale typed words.
+                if (seed / 2) % 2 == 1 {
+                    c.note_block(shorts, 0x10);
+                    ssx3_game_base::profile_bolts::adopt_profile_bolts_map(c, shorts);
+                }
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                    for at in [aud + 0x118, DATA + 0x33100] {
+                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+                    }
                 }
             },
             fakes::kernel_map,
@@ -1305,8 +1325,9 @@ mod tests {
     /// `Player_ctor`. By seed: `in_charge` zero (the rider is a virtual base: the two vtable
     /// copies on the stack frame, the halfword fix-ups with the distance between the player and
     /// the rider's base, which varies with the rider address) or nonzero (every virtual-base
-    /// field is set and `Rider_ctor` runs); random old contents in the cleared words. The
-    /// returned `this` and the stored stack pointers are compared. Not reachable: none.
+    /// field is set and `Rider_ctor` runs); random old contents in the cleared words; the rider
+    /// word typed in half the seeds. The returned `this` and the stored stack pointers are
+    /// compared. Not reachable: none.
     #[test]
     fn player_ctor_boundary() {
         fakes::boundary_mapped(
@@ -1331,6 +1352,11 @@ mod tests {
                 c.bus.write32(game + 0x84, DATA + 0x36100);
                 c.bus.write32(DATA + 0x36100 + 0x28, r.next_u32());
                 answer_all(c, 24, rnd_ptr(&mut r));
+                // Half the seeds: the rider word typed (as `RiderBase_ctor` leaves it), the
+                // other vbptr words in the block.
+                if (seed / 2) % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, THIS + P_RIDER);
+                }
             },
             fakes::kernel_map,
             &[],

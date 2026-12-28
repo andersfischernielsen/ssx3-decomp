@@ -1,8 +1,10 @@
 //! `game_3` (main): the section manager's sky/event/location flow and the frame's UI pass.
 //!
-//! The `SectionMan`, `GameModule`, graphics manager, view manager, camera, sky box, font, render
-//! state and race-interface objects stay in guest RAM at their original layouts and are reached
-//! through the named offsets below. The section tables (`cSectionMan_mSectionMap` at
+//! The `SectionMan`, graphics manager, sky box, render state and race-interface objects stay in
+//! guest RAM at their original layouts and are reached through the named offsets below; the game
+//! module, the cameras, the font and the view manager are typed (`GameModule_RenderUI`'s view
+//! loop is a plain loop over the typed view manager; the view rect still goes to the viewport
+//! setter by pointer). The section tables (`cSectionMan_mSectionMap` at
 //! `0x0044216c`, the location/group table at `0x00442488` and the location-mode table at
 //! `0x00442820`) and the gp-relative game singletons are read at their real addresses.
 //!
@@ -33,6 +35,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::view_man::{RECT_STRIDE, VIEW_RECT, current_camera, view_count, with_view_man};
 
 type R<T> = Result<T, Unwound>;
 
@@ -135,12 +138,6 @@ const AI_EVENT_TIMER_TICK: u32 = 0x0c;
 const APP_GAME: u32 = 0x84;
 const APP_GAME_MODE_MAN: u32 = 0xc0;
 
-/// `GameViewMan` fields (`+4` cameras, `+0x10` count, `+0x14` current view, `+0x18` view rects).
-const VIEWMAN_CAMS: u32 = 0x04;
-const VIEWMAN_COUNT: u32 = 0x10;
-const VIEWMAN_CUR: u32 = 0x14;
-const VIEWMAN_VIEW_OFF: u32 = 0x18;
-const VIEWMAN_VIEW_STRIDE: u32 = 0x10;
 #[cfg(test)]
 const CAMERA_VIEW: u32 = 0x00;
 #[cfg(test)]
@@ -193,8 +190,6 @@ const BENEWRACE_FLAGS: u32 = 0x0053_5c10;
 const BENEWRACE_GAME_PATH: u32 = 0x0053_5c11;
 const BENEWRACE_GAME_EVENT: u32 = 0x0053_5c12;
 
-/// `GameModule_RenderUI` loop head (event back edge).
-const RENDER_UI_LOOP_HEAD: u32 = 0x0022_c8a8;
 const RENDER_UI_FRAME_BYTES: u32 = 0xe0;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -341,50 +336,47 @@ pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
     let me = this_full as u32;
     with_frame(c, RENDER_UI_FRAME_BYTES, |c, frame| -> R<()> {
         let gp = c.g[GP][0] as u32;
-        let viewman0 = sx(c.read_object::<GameModule, _>(me, |g| g.view_man));
-        let count = c.lw((viewman0 as u32).wrapping_add(VIEWMAN_COUNT));
-        if count != 0 {
+        let viewman0 = c.read_object::<GameModule, _>(me, |g| g.view_man);
+        if view_count(c, viewman0) != 0 {
             let mut viewman_for_cur = viewman0;
             let mut i: u32 = 0;
-            let mut view_off = VIEWMAN_VIEW_OFF;
             loop {
                 let gr_loop = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-                let vm_for_cur = viewman_for_cur as u32;
-                c.sw(vm_for_cur.wrapping_add(VIEWMAN_CUR), sx(i));
+                with_view_man(c, viewman_for_cur, |v| v.current_view = i);
+                let view = i;
                 i = i.wrapping_add(1);
-                let vm = sx(c.read_object::<GameModule, _>(me, |g| g.view_man));
+                let vm = c.read_object::<GameModule, _>(me, |g| g.view_man);
                 let vt = c.lw((gr_loop as u32).wrapping_add(GFX_VTABLE));
-                let cur = c.lw((vm as u32).wrapping_add(VIEWMAN_CUR));
-                let view_ptr = sx((vm as u32).wrapping_add(view_off));
+                let cam = current_camera(c, vm);
+                // The view's rect goes to the viewport setter by pointer (escape 1: the setter
+                // reads it with `view_rect_at`).
+                let view_ptr = sx(vm
+                    .wrapping_add(VIEW_RECT)
+                    .wrapping_add(view.wrapping_mul(RECT_STRIDE)));
                 let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_VIEWPORT_RECT));
-                view_off = view_off.wrapping_add(VIEWMAN_VIEW_STRIDE);
-                let cur_off = sx((cur as u32) << 2);
                 let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_VIEWPORT_RECT + 4));
-                let cam_slot = sx((vm as u32).wrapping_add(cur_off as u32));
                 let this_vp = sx((gr_loop as u32).wrapping_add(delta as u32));
-                let cam = c.lw((cam_slot as u32).wrapping_add(VIEWMAN_CAMS));
                 call_full(c, fnptr as u32, [this_vp, view_ptr, 1, 0, 0, 0, 0, 0])?;
 
                 let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-                let cam_addr = cam as u32;
-                c.f[12] = c.read_object::<GameCamera, _>(cam_addr, |k| k.fov);
+                c.f[12] = c.read_object::<GameCamera, _>(cam, |k| k.fov);
                 let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
-                c.f[13] = c.read_object::<GameCamera, _>(cam_addr, |k| k.near);
+                c.f[13] = c.read_object::<GameCamera, _>(cam, |k| k.near);
                 let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_PERSPECTIVE));
                 let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_PERSPECTIVE + 4));
-                c.f[14] = c.read_object::<GameCamera, _>(cam_addr, |k| k.far);
+                c.f[14] = c.read_object::<GameCamera, _>(cam, |k| k.far);
                 let this_persp = sx((gr as u32).wrapping_add(delta as u32));
                 call_full(c, fnptr as u32, [this_persp, 0, 0, 0, 0, 0, 0, 0])?;
 
                 let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-                let cam_mat = sx((cam as u32).wrapping_add(CAMERA_MATRIX));
+                let cam_mat = sx(cam.wrapping_add(CAMERA_MATRIX));
                 let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
                 let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX));
                 let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX + 4));
                 let this_mat = sx((gr as u32).wrapping_add(delta as u32));
                 if fnptr as u32 == LOAD_MATRIX {
                     // The typed loader takes the camera's view matrix by value.
-                    let rows = c.read_object::<GameCamera, _>(cam as u32, |k| {
+                    let rows = c.read_object::<GameCamera, _>(cam, |k| {
                         std::array::from_fn(|r| {
                             std::array::from_fn(|i| VuF32(k.view_matrix[r * 4 + i]))
                         })
@@ -392,7 +384,7 @@ pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
                     ssx3_game_render::font::load_matrix_rows(c, this_mat as u32, rows);
                 } else {
                     // Any other loader reads the view matrix from guest RAM.
-                    c.release_object(cam as u32);
+                    c.release_object(cam);
                     call_full(c, fnptr as u32, [this_mat, cam_mat, 0, 0, 0, 0, 0, 0])?;
                 }
 
@@ -432,13 +424,9 @@ pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
 
                 call_full(c, BUCKET_MAN_RENDER, [bucket, 3, 0, 0, 0, 0, 0, 0])?;
 
-                let vm2 = sx(c.read_object::<GameModule, _>(me, |g| g.view_man));
-                let count = c.lw((vm2 as u32).wrapping_add(VIEWMAN_COUNT));
-                if sx(i) < count {
-                    viewman_for_cur = sx(c.read_object::<GameModule, _>(me, |g| g.view_man));
-                    if event_due(c) {
-                        deliver_event_here(c, RENDER_UI_LOOP_HEAD);
-                    }
+                let vm2 = c.read_object::<GameModule, _>(me, |g| g.view_man);
+                if sx(i) < sx(view_count(c, vm2)) {
+                    viewman_for_cur = c.read_object::<GameModule, _>(me, |g| g.view_man);
                     continue;
                 }
                 break;
@@ -945,9 +933,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_words};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, RA, T0, T1, T2, T3, V0, V1};
+    use ssx3_game_base::view_man::{CAMERAS, CURRENT_VIEW, GameViewMan, NUM_VIEW};
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `game_3`).
     const GATE: u32 = DATA + 0x3420;
@@ -1426,17 +1415,16 @@ mod tests {
 
                 let count = seed % 4;
                 c.bus.write32(me + GM_VIEW_MAN, viewman);
-                c.bus.write32(viewman + VIEWMAN_COUNT, count);
-                c.bus.write32(viewman + VIEWMAN_CUR, r.next_u32() % 4);
+                c.bus.write32(viewman + NUM_VIEW, count);
+                c.bus.write32(viewman + CURRENT_VIEW, r.next_u32() % 4);
                 for i in 0..3u32 {
-                    c.bus
-                        .write32(viewman + VIEWMAN_CAMS + 4 * i, cams[i as usize]);
+                    c.bus.write32(viewman + CAMERAS + 4 * i, cams[i as usize]);
                     let cam = cams[i as usize];
                     c.bus.write32(cam + CAMERA_VIEW, r.next_u32());
                     c.bus.write32(cam + CAMERA_NEAR, r.next_u32());
                     c.bus.write32(cam + CAMERA_FAR, r.next_u32());
                     fill(c, &mut r, cam + CAMERA_MATRIX, 16);
-                    let view = viewman + VIEWMAN_VIEW_OFF + VIEWMAN_VIEW_STRIDE * i;
+                    let view = viewman + VIEW_RECT + RECT_STRIDE * i;
                     for k in 0..4u32 {
                         c.bus.write32(view + 4 * k, r.next_u32());
                     }
@@ -1482,6 +1470,10 @@ mod tests {
                 if seed % 13 == 12 {
                     c.bus
                         .write32(CFG + CFG_UNWIND_AT, ((seed / 13) % 10) as u32);
+                }
+                // Half of the seeds over a live typed view manager.
+                if r.next_u32() % 2 == 0 {
+                    adopt_stale::<GameViewMan>(c, viewman);
                 }
             },
             render_ui_map,

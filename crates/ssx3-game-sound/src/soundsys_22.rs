@@ -28,8 +28,9 @@ use crate::soundsys_20::{mgr_word, opts_word, set_mgr_word};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -89,12 +90,13 @@ const OBJ_LOOPS_COUNT: u32 = 0x1d;
 const RIDER_SOURCE: u32 = 0x110;
 
 /// `SSXAudioSystem`: bank monitor (`+0`), push bank/sample tables (`+4`, `+8`) and the
-/// sound-root holder (`+0x118`, whose first word is the root bank monitor).
-const SYS_MONITOR: u32 = 0x0;
+/// sound-root holder (`+0x118`, whose first word is the root bank monitor). The two holders are
+/// virtual-base words, typed ([`audio_vbase`]).
 #[cfg(test)]
 const SYS_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const SYS_PUSH_SAMPLE: u32 = 0x8;
+#[cfg(test)]
 const SYS_ROOT_HOLDER: u32 = 0x118;
 
 /// `BankMonitor` / its push queue (queue at monitor `+0x1d8`): push count (`+0x1f4`),
@@ -307,10 +309,12 @@ pub fn midi_banks_base_ctor(
         if in_charge != 0 {
             let sound_ref = this.wrapping_add(0x10);
             let bank_mgr = this.wrapping_add(0x18);
-            wr32(c, this, bank_mgr);
-            wr32(c, this.wrapping_add(0x1f0), sound_ref);
+            // The virtual-base words: `cBankSys` -> its bank manager, the manager's play options
+            // -> the sound-manager reference.
+            set_vbase(c, this, bank_mgr);
+            set_vbase(c, this.wrapping_add(0x1f0), sound_ref);
             gcall(c, SOUND_MANAGER_REF_CTOR, [sound_ref, heap, banks, heap])?;
-            let bank_mgr = rd32(c, this);
+            let bank_mgr = vbase(c, this);
             gcall(c, SND_BANK_MAN_CTOR, [bank_mgr, 0, banks, heap])?;
         }
 
@@ -318,12 +322,12 @@ pub fn midi_banks_base_ctor(
         let vt_bank = VT_BANK_MANAGER;
         let vt_ab0 = VT_BANK_MANAGER_AB0;
         let vt_system = VT_BANK_SYSTEM;
-        let v1 = rd32(c, this);
-        let v0 = rd32(c, v1.wrapping_add(0x1d8));
+        let v1 = vbase(c, this);
+        let v0 = vbase(c, v1.wrapping_add(0x1d8));
         wr32(c, v0.wrapping_add(4), vt_sound);
-        let v0 = rd32(c, this);
+        let v0 = vbase(c, this);
         wr32(c, v0.wrapping_add(0xab0), vt_ab0);
-        let v1 = rd32(c, this);
+        let v1 = vbase(c, this);
         wr32(c, v1.wrapping_add(0x1d4), vt_bank);
 
         if in_charge == 0 {
@@ -337,15 +341,15 @@ pub fn midi_banks_base_ctor(
             c.sd(frame.wrapping_add(0x10), q_v1);
             c.sd(frame.wrapping_add(0x8), q_v0);
 
-            let v0 = rd32(c, this);
+            let v0 = vbase(c, this);
             let half = c.lhu(vt_sound.wrapping_add(8)) as u32;
-            let sub = rd32(c, v0.wrapping_add(0x1d8));
+            let sub = vbase(c, v0.wrapping_add(0x1d8));
             let t3 = c.ld(vt_bank);
             wr32(c, sub.wrapping_add(4), frame);
             let q_v1 = c.ld(vt_bank.wrapping_add(0x28));
-            let bank_mgr = rd32(c, this);
+            let bank_mgr = vbase(c, this);
             let q_a3 = c.ld(vt_bank.wrapping_add(0x8));
-            let sub2 = rd32(c, bank_mgr.wrapping_add(0x1d8));
+            let sub2 = vbase(c, bank_mgr.wrapping_add(0x1d8));
             let q_t2 = c.ld(vt_bank.wrapping_add(0x10));
             let delta = this.wrapping_sub(sub2.wrapping_sub(0x10));
             let q_t0 = c.ld(vt_bank.wrapping_add(0x18));
@@ -362,7 +366,7 @@ pub fn midi_banks_base_ctor(
             c.sd(frame.wrapping_add(0x50), q_a1b);
             wr32(c, bank_mgr.wrapping_add(0x1d4), t4);
             let half2 = c.lhu(vt_bank.wrapping_add(8)) as u32;
-            let fresh = rd32(c, this);
+            let fresh = vbase(c, this);
             let delta2 = this.wrapping_sub(fresh.wrapping_sub(0x18));
             let v1 = half2.wrapping_add(delta2);
             c.sh(frame.wrapping_add(0x28), v1 as u64);
@@ -608,7 +612,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
         return Ok(());
     }
 
-    let player = rd32(c, snd.wrapping_add(SYS_MONITOR));
+    let player = audio_vbase(c, snd, SsxAudio::BANK_SYS_VBASE);
     let queue = player.wrapping_add(MON_QUEUE);
     let new_count = mgr_word(c, player, MON_PUSH_COUNT).wrapping_add(1);
     set_mgr_word(c, player, MON_PUSH_COUNT, new_count);
@@ -705,28 +709,28 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     let ptr = opts_word(c, queue, Q_TABLE7C);
     wr32(c, ptr.wrapping_add(count.wrapping_shl(2)), 1);
 
-    let player_bank = rd32(c, snd.wrapping_add(SYS_MONITOR));
+    let player_bank = audio_vbase(c, snd, SsxAudio::BANK_SYS_VBASE);
     let push_bank = read_audio(c, snd, |a| a.bank_sys_bank);
     let count = mgr_word(c, player_bank, MON_PUSH_COUNT);
     wr32(c, push_bank.wrapping_add(count.wrapping_shl(2)), 0);
 
-    let player_sample = rd32(c, snd.wrapping_add(SYS_MONITOR));
+    let player_sample = audio_vbase(c, snd, SsxAudio::BANK_SYS_VBASE);
     let push_sample = read_audio(c, snd, |a| a.bank_sys_patch);
     let count = mgr_word(c, player_sample, MON_PUSH_COUNT);
     wr32(c, push_sample.wrapping_add(count.wrapping_shl(2)), 0x5a);
 
-    let holder = rd32(c, snd.wrapping_add(SYS_ROOT_HOLDER));
+    let holder = audio_vbase(c, snd, SsxAudio::MUSIC_SYS_VBASE);
     gcall(c, GET_CHANNEL_GAIN_PTR, [snd, 5, 0, push_sample])?;
     let gain = c.g[V0][0] as u32;
 
-    let player_gain = rd32(c, holder);
+    let player_gain = vbase(c, holder);
     let rider_source = rider_a.wrapping_add(RIDER_SOURCE);
     let count = mgr_word(c, player_gain, MON_PUSH_COUNT);
     let gains = mgr_word(c, player_gain, MON_GAINS);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain);
 
-    let holder2 = rd32(c, snd.wrapping_add(SYS_ROOT_HOLDER));
-    let player_src = rd32(c, holder2);
+    let holder2 = audio_vbase(c, snd, SsxAudio::MUSIC_SYS_VBASE);
+    let player_src = vbase(c, holder2);
     let count = mgr_word(c, player_src, MON_PUSH_COUNT);
     set_mgr_word(
         c,
@@ -735,7 +739,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
         rider_source,
     );
 
-    let holder3 = rd32(c, snd.wrapping_add(SYS_ROOT_HOLDER));
+    let holder3 = audio_vbase(c, snd, SsxAudio::MUSIC_SYS_VBASE);
     gcall(
         c,
         GET_RIDER_LISTENER_INDEX,
@@ -743,7 +747,7 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     )?;
     let listener = c.g[V0][0] as u32;
 
-    let player_list = rd32(c, holder3);
+    let player_list = vbase(c, holder3);
     let count = mgr_word(c, player_list, MON_PUSH_COUNT);
     let listeners = mgr_word(c, player_list, MON_LISTENERS);
     wr32(c, listeners.wrapping_add(count.wrapping_shl(2)), listener);
@@ -755,8 +759,8 @@ pub fn ssx_audio_system_play_rider_bump_sound(
     )?;
     let pushed = c.g[V0][0] as u32;
 
-    let holder4 = rd32(c, snd.wrapping_add(SYS_ROOT_HOLDER));
-    let player_track = rd32(c, holder4);
+    let holder4 = audio_vbase(c, snd, SsxAudio::MUSIC_SYS_VBASE);
+    let player_track = vbase(c, holder4);
     let clock = mgr_word(c, player_track, MON_CLOCK);
     let time = clock.wrapping_add(0x32);
     gcall(c, TRACK_SOUND, [snd, 5, pushed, time, 0, 0])?;
@@ -1181,6 +1185,12 @@ mod tests {
         c.bus.write32(MIDI_THIS + 0x18 + 0x1d8, MIDI_SUB_A);
         c.bus.write32(CTRL_ALLOC_BASE, MIDI_ALLOC);
         c.bus.write32(CTRL_ALLOC_NEXT, 0);
+        // Odd seeds: the three virtual-base words typed, their blocks wrong.
+        if seed % 2 == 1 {
+            for at in [MIDI_THIS, MIDI_BANK_MGR + 0x1d8, MIDI_THIS + 0x1f0] {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
         c.g[A0][0] = sx(MIDI_THIS);
         c.g[A1][0] = match seed % 3 {
             0 => 0,
@@ -1381,6 +1391,12 @@ mod tests {
             );
         }
         c.bus.write32(player + MON_CLOCK, r.next_u32() & 0xffff);
+        // Odd seeds: the three virtual-base words typed, their blocks wrong.
+        if seed % 2 == 1 {
+            for at in [snd, snd + SYS_ROOT_HOLDER, holder] {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
         c.g[A0][0] = sx(snd);
         c.g[A1][0] = sx(rider_a);
         c.g[A2][0] = sx(rider_b);

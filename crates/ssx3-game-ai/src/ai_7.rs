@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -105,9 +106,10 @@ const ANIM_TABLE_STEER: u32 = 0x0043_d788;
 const ANIM_IDENTITY: u32 = 0x004f_f130;
 const YAW_AXIS: u32 = 0x004f_f160;
 
-/// The sub-state object: its rider. The pad record: the buttons (bit 12 reset, 13 prewind or
-/// handplant held, 14 and 17 boost, 15 and 18 and 16 and 19 trick and tweak bits, 15..20 and
-/// 21..26 the trick stick's 6-bit axes, 20..25 and 26..31 the cruise stick's, 0x8000 the cruise
+/// The sub-state object: its `_vb$6cRider` (`+0`, read once per call with `vbase`; the cruise and
+/// prewind controls have no data of their own). The pad record: the buttons (bit 12 reset, 13
+/// prewind or handplant held, 14 and 17 boost, 15 and 18 and 16 and 19 trick and tweak bits, 15..20
+/// and 21..26 the trick stick's 6-bit axes, 20..25 and 26..31 the cruise stick's, 0x8000 the cruise
 /// press) and the sticks (6-bit axes at bits 0 and 6).
 const SUB_RIDER: u32 = 0x0;
 const PAD_BUTTONS: u32 = 0x0;
@@ -223,8 +225,7 @@ fn clamp_half(v: FpuF32) -> FpuF32 {
 /// axis scaled by the sine of -0 with the cosine in `w`); the release animation plays; the
 /// direction is cleared; unless already airborne (main state 1) the rider launches (speed at
 /// `+0x220`, main state 1, the take-off sound); the slews are zeroed and sub-state 5 entered.
-fn prewind_release(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
-    let rider = rd32(c, this + SUB_RIDER);
+fn prewind_release(c: &mut Cpu, this: u32, rider: u32, buf: u32) -> R<()> {
     c.f[12] = lit(c, -0x7790).0;
     c.f[13] = lit(c, -0x778c).0;
     gcall(
@@ -232,7 +233,6 @@ fn prewind_release(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
         QUANTIZE_STICK_DIRECTION,
         [rider, rider + R_SLEW5_VALUE, rider + R_SLEW0_VALUE],
     )?;
-    let rider = rd32(c, this + SUB_RIDER);
     let dir = prewind_dir(c, rider);
     if dir.wrapping_sub(3) < 2 {
         let anim = anim_ctrl(c, rider);
@@ -251,29 +251,20 @@ fn prewind_release(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
         with_anim(c, anim, |a| a.orientation_offset[1] = yaw);
     }
     gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, ANIM_TABLE_RELEASE])?;
-    let rider = rd32(c, this + SUB_RIDER);
     with_rider(c, rider, |x| x.railslide_mode = 0);
-    let rider = rd32(c, this + SUB_RIDER);
     gcall(c, RIDER_EMPTY_STANCE_HOOK, [rider])?;
-    let rider = rd32(c, this + SUB_RIDER);
     if gcall(c, RIDER_GET_MAIN_STATE, [rider])? != 1 {
-        let rider = rd32(c, this + SUB_RIDER);
         c.f[12] = read_rider(c, rider, |x| x.slewed[SLEW_C].cur.to_bits());
         gcall(c, RIDER_LAUNCH_INTO_AIR, [rider])?;
-        let rider = rd32(c, this + SUB_RIDER);
         gcall(c, RIDER_SET_MAIN_STATE, [rider, 1])?;
         let audio = rd32(c, GP_BASE + GP_AUDIO);
-        let rider = rd32(c, this + SUB_RIDER);
         gcall(c, PLAY_TAKEOFF_SOUND, [audio, rider])?;
     }
-    let rider = rd32(c, this + SUB_RIDER);
     c.f[12] = 0;
     gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
     c.f[12] = 0;
-    let rider = rd32(c, this + SUB_RIDER);
     c.f[13] = c.f[12];
     gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
-    let rider = rd32(c, this + SUB_RIDER);
     gcall(c, RIDER_SET_SUB_STATE, [rider, 5])?;
     Ok(())
 }
@@ -283,11 +274,9 @@ fn prewind_release(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
 /// parks the slews (rate `.lit4`, targets 0 or the stick value); a centred rider turning around
 /// plays anim 0x15 (blend -1); otherwise the trick stick's axes (+-0.2 dead zone, to -1/0/1) set
 /// the slew targets with rates by the distance, and the steering animation plays.
-fn prewind_held(c: &mut Cpu, this: u32, input: u32, buttons: u32) -> R<()> {
+fn prewind_held(c: &mut Cpu, this: u32, rider: u32, input: u32, buttons: u32) -> R<()> {
     let zero = FpuF32::ZERO;
-    let rider = rd32(c, this + SUB_RIDER);
     gcall(c, RIDER_HANDLE_BOOST_INPUT, [rider, bit(buttons, 14), 0])?;
-    let rider = rd32(c, this + SUB_RIDER);
     c.f[12] = 0x3f80_0000;
     c.f[13] = zero.0;
     gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
@@ -297,53 +286,42 @@ fn prewind_held(c: &mut Cpu, this: u32, input: u32, buttons: u32) -> R<()> {
     let lean = clamp_half(stick(field6(sticks, 26), scale));
     let pitch = clamp_half(stick(field6(sticks, 20), scale));
     // A kind-10 layer-2 animation: park the slews at the stick values.
-    let rider = rd32(c, this + SUB_RIDER);
     let anim = anim_ctrl(c, rider);
     if gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim, 2])? == 0xa {
-        let a0 = rd32(c, this + SUB_RIDER);
-        if prewind_dir(c, a0) != 0 {
+        if prewind_dir(c, rider) != 0 {
             c.f[12] = pitch.0;
-            gcall(c, RIDER_SET_SLEW5_TARGET, [a0])?;
+            gcall(c, RIDER_SET_SLEW5_TARGET, [rider])?;
         } else {
             c.f[12] = lean.0;
-            gcall(c, RIDER_SET_SLEW0_TARGET, [a0])?;
+            gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
         }
         let rate = lit(c, -0x7784);
-        let r1 = rd32(c, this + SUB_RIDER);
-        set_slew(c, r1, SLEW_LEAN, rate.0, 0);
-        let r2 = rd32(c, this + SUB_RIDER);
-        set_slew(c, r2, SLEW_PITCH, rate.0, 0);
+        set_slew(c, rider, SLEW_LEAN, rate.0, 0);
+        set_slew(c, rider, SLEW_PITCH, rate.0, 0);
         return Ok(());
     }
     // Anim id 0x15: park the slews at zero.
-    let rider = rd32(c, this + SUB_RIDER);
     let anim = anim_ctrl(c, rider);
     if gcall(c, ANIM_GET_LAYER_ANIM_ID, [anim, 2])? == 0x15 {
-        let a0 = rd32(c, this + SUB_RIDER);
         c.f[12] = zero.0;
-        gcall(c, RIDER_SET_SLEW0_TARGET, [a0])?;
+        gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
         let rate = lit(c, -0x7780);
-        let r1 = rd32(c, this + SUB_RIDER);
-        set_slew(c, r1, SLEW_LEAN, rate.0, zero.0);
-        let r2 = rd32(c, this + SUB_RIDER);
-        set_slew(c, r2, SLEW_PITCH, rate.0, zero.0);
+        set_slew(c, rider, SLEW_LEAN, rate.0, zero.0);
+        set_slew(c, rider, SLEW_PITCH, rate.0, zero.0);
         return Ok(());
     }
     // A centred rider (lean selected, no turn input) turning around plays anim 0x15.
-    let a0 = rd32(c, this + SUB_RIDER);
-    if prewind_dir(c, a0) == 0
-        && FpuF32::from_f32(read_rider(c, a0, |x| x.spin_rate)).eq_s(zero)
-        && gcall(c, RIDER_TURN_AROUND_IF_BACKWARD, [a0])? != 0
+    if prewind_dir(c, rider) == 0
+        && FpuF32::from_f32(read_rider(c, rider, |x| x.spin_rate)).eq_s(zero)
+        && gcall(c, RIDER_TURN_AROUND_IF_BACKWARD, [rider])? != 0
     {
-        let rider = rd32(c, this + SUB_RIDER);
         let anim = anim_ctrl(c, rider);
         c.f[12] = MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [anim, 0x15, 0])?;
         return Ok(());
     }
     // The trick stick's axes to -1/0/1, the slew targets and the rates by the distance.
-    let v1 = rd32(c, this + SUB_RIDER);
-    let rate = if prewind_dir(c, v1) != 0 {
+    let rate = if prewind_dir(c, rider) != 0 {
         lit(c, -0x777c)
     } else {
         lit(c, -0x7778)
@@ -367,31 +345,29 @@ fn prewind_held(c: &mut Cpu, this: u32, input: u32, buttons: u32) -> R<()> {
     } else {
         zero
     };
-    let value0 = slew_cur(c, v1, SLEW_LEAN);
+    let value0 = slew_cur(c, rider, SLEW_LEAN);
     let k2 = lit(c, -0x7760);
     set_slew(
         c,
-        v1,
+        rider,
         SLEW_LEAN,
         ((rate * (tx - value0).abs()) * k2).0,
         tx.0,
     );
-    let r2 = rd32(c, this + SUB_RIDER);
-    let value5 = slew_cur(c, r2, SLEW_PITCH);
+    let value5 = slew_cur(c, rider, SLEW_PITCH);
     set_slew(
         c,
-        r2,
+        rider,
         SLEW_PITCH,
         ((rate * (ty - value5).abs()) * k2).0,
         ty.0,
     );
-    let a0 = rd32(c, this + SUB_RIDER);
-    if prewind_dir(c, a0) != 0 {
+    if prewind_dir(c, rider) != 0 {
         c.f[12] = pitch.0;
-        gcall(c, RIDER_SET_SLEW5_TARGET, [a0])?;
+        gcall(c, RIDER_SET_SLEW5_TARGET, [rider])?;
     } else {
         c.f[12] = lean.0;
-        gcall(c, RIDER_SET_SLEW0_TARGET, [a0])?;
+        gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
     }
     gcall(c, PREWIND_PLAY_DIRECTIONAL_ANIM, [this, ANIM_TABLE_STEER])?;
     Ok(())
@@ -402,24 +378,22 @@ fn prewind_held(c: &mut Cpu, this: u32, input: u32, buttons: u32) -> R<()> {
 /// rider over; then the released path (bit 13 of the buttons clear) or the held path.
 pub fn rider_prewind_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()> {
     framed(c, PREWIND_FRAME, |c, buf| {
-        let rider = rd32(c, this + SUB_RIDER);
+        let rider = vbase(c, this + SUB_RIDER);
         if gcall(c, TRY_ENTER_FINISH_LINE, [rider])? != 0 {
             return Ok(());
         }
         let buttons = rd32(c, input + PAD_BUTTONS);
-        let rider = rd32(c, this + SUB_RIDER);
         if gcall(c, CHECK_RESET_PATH, [rider, bit(buttons, 12), 0])? != 0 {
             return Ok(());
         }
-        let rider = rd32(c, this + SUB_RIDER);
         if gcall(c, TRY_START_RAILSLIDE, [rider])? != 0 {
             return Ok(());
         }
         let buttons = rd32(c, input + PAD_BUTTONS);
         if buttons & 0x2000 == 0 {
-            prewind_release(c, this, buf)
+            prewind_release(c, this, rider, buf)
         } else {
-            prewind_held(c, this, input, buttons)
+            prewind_held(c, this, rider, input, buttons)
         }
     })
 }
@@ -449,7 +423,7 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
     let scale = lit(c, -0x75f4);
     let buttons = rd32(c, input + PAD_BUTTONS);
     let sticks = rd32(c, input + PAD_STICKS);
-    let rider = rd32(c, this + SUB_RIDER);
+    let rider = vbase(c, this + SUB_RIDER);
     let mut x = stick(field6(buttons, 6), scale);
     let mut y = stick(buttons as i32 >> 26, scale);
     let mut cc = stick(field6(sticks, 26), scale);
@@ -462,7 +436,6 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
         return Ok(());
     }
     let buttons = rd32(c, input + PAD_BUTTONS);
-    let rider = rd32(c, this + SUB_RIDER);
     if gcall(c, CHECK_RESET_PATH, [rider, bit(buttons, 12), 0])? != 0 {
         return Ok(());
     }
@@ -471,7 +444,6 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
     }
     if rd32(c, input + PAD_BUTTONS) & 0x2000 != 0 {
         // The handplant, then the clamped lean with the pitch pinned.
-        let rider = rd32(c, this + SUB_RIDER);
         let high = HALF.lt(y) as u32;
         if gcall(c, RIDER_TRY_START_HANDPLANT, [rider, high])? != 0 {
             return Ok(());
@@ -480,14 +452,12 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
         y = FpuF32::ONE;
         cc = zero;
     } else {
-        let rider = rd32(c, this + SUB_RIDER);
         if gcall(c, TRY_START_RAILSLIDE, [rider])? != 0 {
             return Ok(());
         }
     }
 
     let buttons = rd32(c, input + PAD_BUTTONS);
-    let rider = rd32(c, this + SUB_RIDER);
     if gcall(
         c,
         RIDER_TRY_ENTER_PREWIND,
@@ -503,13 +473,11 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
         cc = zero;
     }
     let press_scale = lit(c, -0x75f0);
-    let rider = rd32(c, this + SUB_RIDER);
     c.f[12] = stick(field6(sticks, 20), press_scale).0;
     if gcall(c, RIDER_TRY_ENTER_BOARD_PRESS, [rider])? != 0 {
         return Ok(());
     }
     let buttons = rd32(c, input + PAD_BUTTONS);
-    let rider = rd32(c, this + SUB_RIDER);
     if gcall(
         c,
         RIDER_UPDATE_TWEAK_LAYER_ANIM,
@@ -520,79 +488,59 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
     }
 
     let buttons = rd32(c, input + PAD_BUTTONS);
-    let rider = rd32(c, this + SUB_RIDER);
     gcall(
         c,
         RIDER_HANDLE_BOOST_INPUT,
         [rider, bit(buttons, 17), bit(buttons, 16)],
     )?;
-    let rider = rd32(c, this + SUB_RIDER);
     c.f[12] = x.0;
     gcall(c, RIDER_SET_SLEW0_TARGET, [rider])?;
-    let rider = rd32(c, this + SUB_RIDER);
     c.f[13] = cc.0;
     c.f[12] = y.0;
     gcall(c, RIDER_SET_SLEW3_AND4_TARGETS, [rider])?;
-    let rider = rd32(c, this + SUB_RIDER);
     gcall(c, RIDER_UPDATE_TIMED_EVENT_ANIM, [rider])?;
-    let rider = rd32(c, this + SUB_RIDER);
     gcall(c, RIDER_UPDATE_IDLE_LOOK_ANIM, [rider])?;
 
     // The animation of the layer-2 id.
-    let rider = rd32(c, this + SUB_RIDER);
     let ctrl = anim_ctrl(c, rider);
     let cur = gcall(c, ANIM_GET_LAYER_ANIM_ID, [ctrl, 2])?;
     let mut target = cur;
     if cur == 0x16 {
         let rate = lit(c, -0x75ec).0;
-        let r1 = rd32(c, this + SUB_RIDER);
-        set_slew(c, r1, SLEW_A, rate, 0);
-        let r2 = rd32(c, this + SUB_RIDER);
-        set_slew(c, r2, SLEW_B, rate, 0);
-        let r3 = rd32(c, this + SUB_RIDER);
-        set_slew(c, r3, SLEW_C, rate, 0);
+        set_slew(c, rider, SLEW_A, rate, 0);
+        set_slew(c, rider, SLEW_B, rate, 0);
+        set_slew(c, rider, SLEW_C, rate, 0);
     } else {
         let mut turn = cur == 0x15;
-        if !turn {
-            let a0 = rd32(c, this + SUB_RIDER);
-            if FpuF32::from_f32(read_rider(c, a0, |x| x.spin_rate)).eq_s(zero) {
-                turn = gcall(c, RIDER_TURN_AROUND_IF_BACKWARD, [a0])? != 0;
-            }
+        if !turn && FpuF32::from_f32(read_rider(c, rider, |x| x.spin_rate)).eq_s(zero) {
+            turn = gcall(c, RIDER_TURN_AROUND_IF_BACKWARD, [rider])? != 0;
         }
         if turn {
             target = 0x15;
             let rate = lit(c, -0x75e8).0;
-            let r1 = rd32(c, this + SUB_RIDER);
-            set_slew(c, r1, SLEW_A, rate, 0);
-            let r2 = rd32(c, this + SUB_RIDER);
-            set_slew(c, r2, SLEW_B, rate, 0);
+            set_slew(c, rider, SLEW_A, rate, 0);
+            set_slew(c, rider, SLEW_B, rate, 0);
         } else {
-            let rider = rd32(c, this + SUB_RIDER);
             let ctrl = anim_ctrl(c, rider);
             let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [ctrl, 2])?;
             if kind == 0xa {
                 let rate = lit(c, -0x75e4).0;
-                let r1 = rd32(c, this + SUB_RIDER);
-                set_slew(c, r1, SLEW_A, rate, 0);
+                set_slew(c, rider, SLEW_A, rate, 0);
             } else {
-                let rider = rd32(c, this + SUB_RIDER);
                 let ctrl = anim_ctrl(c, rider);
                 let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [ctrl, 2])?;
                 if kind == 5 {
                     let rate = lit(c, -0x75e0).0;
-                    let r1 = rd32(c, this + SUB_RIDER);
-                    let steer = slew_cur(c, r1, 0).0;
-                    set_slew(c, r1, SLEW_A, rate, steer);
-                    let r2 = rd32(c, this + SUB_RIDER);
-                    set_slew(c, r2, SLEW_B, rate, 0);
+                    let steer = slew_cur(c, rider, 0).0;
+                    set_slew(c, rider, SLEW_A, rate, steer);
+                    set_slew(c, rider, SLEW_B, rate, 0);
                 } else {
-                    target = cruise_pick(c, this, cur, x, y)?;
+                    target = cruise_pick(c, rider, cur, x, y)?;
                 }
             }
         }
     }
     if target != cur {
-        let rider = rd32(c, this + SUB_RIDER);
         let ctrl = anim_ctrl(c, rider);
         c.f[12] = MINUS_ONE;
         gcall(c, ANIM_PLAY_ANIM, [ctrl, target, 0])?;
@@ -604,16 +552,15 @@ pub fn rider_cruise_sub_handle_input(c: &mut Cpu, this: u32, input: u32) -> R<()
 /// speed (the velocity's length through `SQRT`), the second slew's value (0: steering on the
 /// ground; else sliding, 0xb..0xd) and the mode. Updates the first slew's rate and target (the
 /// steering value on the ground, zero while sliding).
-fn cruise_pick(c: &mut Cpu, this: u32, cur: u32, x: FpuF32, y: FpuF32) -> R<u32> {
+fn cruise_pick(c: &mut Cpu, rider: u32, cur: u32, x: FpuF32, y: FpuF32) -> R<u32> {
     let zero = FpuF32::ZERO;
-    let r = rd32(c, this + SUB_RIDER);
-    let velocity = read_rider(c, r, |x| lanes(x.velocity));
+    let velocity = read_rider(c, rider, |x| lanes(x.velocity));
     let spd = FpuF32(VuF32::sqrt(dot4(velocity, velocity)).0);
-    let slide = slew_cur(c, r, SLEW_B);
+    let slide = slew_cur(c, rider, SLEW_B);
     if !slide.eq_s(zero) {
         // Sliding: the first slew's target is zero.
         let rate = lit(c, -0x75c0).0;
-        set_slew(c, r, SLEW_A, rate, 0);
+        set_slew(c, rider, SLEW_A, rate, 0);
         let limit = if cur.wrapping_sub(0xc) < 2 {
             lit(c, -0x75b8)
         } else {
@@ -622,30 +569,28 @@ fn cruise_pick(c: &mut Cpu, this: u32, cur: u32, x: FpuF32, y: FpuF32) -> R<u32>
         if limit.lt(spd) {
             return Ok(0xb);
         }
-        let r2 = rd32(c, this + SUB_RIDER);
-        let t = slew_cur(c, r2, SLEW_B);
+        let t = slew_cur(c, rider, SLEW_B);
         if t.abs().lt(lit(c, -0x75b4)) {
             return Ok(0xb);
         }
-        let flag = read_rider(c, r2, |x| x.is_riding_fakie) != 0;
+        let flag = read_rider(c, rider, |x| x.is_riding_fakie) != 0;
         return Ok(if zero.lt(t) == flag { 0xc } else { 0xd });
     }
     // On the ground: the first slew follows the steering value.
-    let steer = slew_cur(c, r, 0).0;
+    let steer = slew_cur(c, rider, 0).0;
     let rate = lit(c, -0x75d8).0;
-    set_slew(c, r, SLEW_A, rate, steer);
+    set_slew(c, rider, SLEW_A, rate, steer);
     if spd.lt(lit(c, -0x75dc)) && (zero.lt(y) || lit(c, -0x75d4).lt(x.abs())) {
         return Ok(0x16);
     }
-    let r2 = rd32(c, this + SUB_RIDER);
-    if read_rider(c, r2, |x| x.surface_type) == 4 {
-        let a = slew_cur(c, r2, 0).abs();
+    if read_rider(c, rider, |x| x.surface_type) == 4 {
+        let a = slew_cur(c, rider, 0).abs();
         let bound = (FpuF32::ONE - a) * HALF;
-        let value = slew_cur(c, r2, SLEW_C);
+        let value = slew_cur(c, rider, SLEW_C);
         if value.le(bound) {
             return Ok(0xe);
         }
-        if zero.lt(FpuF32::from_f32(read_rider(c, r2, |x| x.boost_strength)))
+        if zero.lt(FpuF32::from_f32(read_rider(c, rider, |x| x.boost_strength)))
             && a.lt(lit(c, -0x75d0))
         {
             return Ok(8);
@@ -654,33 +599,31 @@ fn cruise_pick(c: &mut Cpu, this: u32, cur: u32, x: FpuF32, y: FpuF32) -> R<u32>
     }
     // A hard lean at a high trick value, half the time (the random bit clear): the lean's
     // direction (flipped by the flag) picks 0x10 or 0x11.
-    let lean = slew_cur(c, r2, SLEW_A).abs();
+    let lean = slew_cur(c, rider, SLEW_A).abs();
     if lit(c, -0x75cc).lt(lean) {
-        let trick = FpuF32::from_f32(read_rider(c, r2, |x| x.ground_side[2])).abs();
+        let trick = FpuF32::from_f32(read_rider(c, rider, |x| x.ground_side[2])).abs();
         if lit(c, -0x75c8).lt(trick) && gcall(c, AI_RAND, [0u32; 0])? & 1 == 0 {
-            let r3 = rd32(c, this + SUB_RIDER);
-            let flag = read_rider(c, r3, |x| x.is_riding_fakie) != 0;
-            let mut v = slew_cur(c, r3, SLEW_A);
+            let flag = read_rider(c, rider, |x| x.is_riding_fakie) != 0;
+            let mut v = slew_cur(c, rider, SLEW_A);
             if flag {
                 v = -v;
             }
             return Ok(if v.lt(zero) { 0x10 } else { 0x11 });
         }
     }
-    let r3 = rd32(c, this + SUB_RIDER);
-    let a = slew_cur(c, r3, 0).abs();
+    let a = slew_cur(c, rider, 0).abs();
     let bound = (FpuF32::ONE - a) * HALF;
-    let value = slew_cur(c, r3, SLEW_C);
+    let value = slew_cur(c, rider, SLEW_C);
     if value.le(bound) {
         return Ok(5);
     }
-    if zero.lt(FpuF32::from_f32(read_rider(c, r3, |x| x.boost_strength))) {
+    if zero.lt(FpuF32::from_f32(read_rider(c, rider, |x| x.boost_strength))) {
         return Ok(8);
     }
     if spd.lt(lit(c, -0x75c4)) {
         return Ok(7);
     }
-    let mode = read_rider(c, r3, |x| x.surface_type) as u32;
+    let mode = read_rider(c, rider, |x| x.surface_type) as u32;
     Ok(if mode.wrapping_sub(2) < 2 { 7 } else { 6 })
 }
 
@@ -727,7 +670,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_floats};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_floats};
+    use ssx3_game_base::vbase::VbPtr;
 
     // The rider's fields the fixtures fill.
     const R_VELOCITY: u32 = 0x1e0;
@@ -935,6 +879,14 @@ mod tests {
         );
     }
 
+    /// Half the seeds: the sub-state's `_vb$6cRider` word at `at` is a live typed word with wrong
+    /// bytes behind it (after every raw write), so a raw read of it fails the test.
+    fn stale_vbase(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 1 {
+            adopt_stale::<VbPtr>(c, at);
+        }
+    }
+
     fn arg_regs(c: &mut Cpu, a: &[u32]) {
         for (i, v) in a.iter().enumerate() {
             c.g[[A0, A1, A2, A3][i]][0] = sx(*v);
@@ -1000,6 +952,7 @@ mod tests {
                 (-0x7760, 0.016_666_668),
             ],
         );
+        stale_vbase(c, r, PW_SELF + SUB_RIDER);
         arg_regs(c, &[PW_SELF, PW_INPUT]);
     }
 
@@ -1093,6 +1046,7 @@ mod tests {
         put32(c, CR_RIDER + R_MODE, v);
         fill(c, r, CR_ANIM, 0x40);
         lits(c, &CRUISE_LITERALS);
+        stale_vbase(c, r, CR_SELF + SUB_RIDER);
         arg_regs(c, &[CR_SELF, CR_INPUT]);
     }
 

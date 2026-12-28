@@ -5,8 +5,11 @@
 //! (`visualfx/{angerfx,boardwakefx,boardtrailfx,worldlightman,renderstateman}.rs`,
 //! `world_painter.rs`); the generated twins are the oracle of the tests.
 //!
-//! The riders' named fields go through the typed rider (`read_rider` / `with_rider`). The effect
-//! objects, the `WorldPainter` records at `0x4fa370` (six of 0xf0 bytes)
+//! The riders' named fields go through the typed rider (`read_rider` / `with_rider`), the effect
+//! parts' `_vb$6cRider` words (`+0`) through `vbase`, the view manager through the `view_man`
+//! helpers and the queries' `m_data` through `query_data`. The rider's velocity is the typed field
+//! when its getter answers `&rider.velocity` (a window otherwise). The rider's `cBeing` vtable word
+//! (`+0x6c0`), the `WorldPainter` records at `0x4fa370` (six of 0xf0 bytes)
 //! and the render state stack of the graphics object stay in guest RAM where register-level code
 //! still reads them, through named offsets. Calls into code that is still register-level (the
 //! emitters, the cheat code helpers, the animation and rider state queries, the graphics object's
@@ -37,7 +40,9 @@ use ssx3_game_base::race::rider_handler::{
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::tick;
-use ssx3_game_base::world_painter::{WpLighting, WpWeather, read_kind};
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::view_man::{current_view, view_camera, view_count};
+use ssx3_game_base::world_painter::{WpLighting, WpWeather, query_data, read_kind};
 
 use crate::fx_buffers::{ANGER_SLOTS, AngerSlot, read_anger_slots, with_anger_slots};
 
@@ -199,8 +204,8 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// query, whose first word is the data.
 fn view_data(c: &mut Cpu, index: u32, field: u32) -> u32 {
     let rec = VIEW_RECORDS.wrapping_add(index.wrapping_mul(VIEW_STRIDE));
-    let p = rd32(c, rec.wrapping_add(field));
-    rd32(c, p)
+    let query = rd32(c, rec.wrapping_add(field));
+    query_data(c, query)
 }
 
 /// `float WorldPainter_GetWeather20(int view)` (0x2ee570): the weather's wind rotation, and the
@@ -233,11 +238,11 @@ fn view_state_pass(c: &mut Cpu, arg: u32, slot: u32) -> R<()> {
     let mut rec = VIEW_RECORDS;
     let mut p = rd32(c, rec.wrapping_add(VIEW_OBJECT));
     loop {
-        let obj = rd32(c, p);
+        let obj = query_data(c, p);
         gvcall(c, obj, VIEW_VTABLE, slot, &[arg])?;
         let p2 = rd32(c, rec.wrapping_add(VIEW_OBJECT));
         rec = rec.wrapping_add(VIEW_STRIDE);
-        let obj = rd32(c, p2);
+        let obj = query_data(c, p2);
         gvcall(c, obj, VIEW_VTABLE, slot, &[arg])?;
         if (rec as i32) >= (end as i32) {
             return Ok(());
@@ -306,6 +311,8 @@ pub fn transition_stop(c: &mut Cpu, this: u32) -> R<()> {
 /// The rider's effect sub-object (`rider + 0x6c0`): slot 7 the AI index, 8 and 9 the flags the
 /// effects test.
 const RIDER_SUB: u32 = 0x6c0;
+/// `cRider::velocity` (`Rider::velocity`): what the rider's velocity getter answers.
+const RIDER_VELOCITY: u32 = 0x1e0;
 
 /// The graphics object (`gp - 0x854`) and its render state stack: the top of the stack is the
 /// pointer at `+0xe84`, an entry is 0x14 bytes.
@@ -322,7 +329,7 @@ pub fn board_trail_render(c: &mut Cpu, fx: u32) -> R<()> {
     let segments = if gp_rd(c, 0x142c) == 0 {
         read_board_trail_fx(c, fx, |x| x.buf_len)
     } else {
-        let rider = rd32(c, fx);
+        let rider = vbase(c, fx);
         if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 9)? {
             return Ok(());
         }
@@ -354,7 +361,7 @@ pub fn board_trail_render(c: &mut Cpu, fx: u32) -> R<()> {
 /// by the step literals, wrapped to one period, and blend the two colours (`+8..0x18` and
 /// `+0x18..0x28`) by `sin(phase) * 0.5 + 0.5` into the output colour at `+0x28`.
 pub fn pulse_update(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     if !vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
         return Ok(());
     }
@@ -388,7 +395,7 @@ pub fn pulse_update(c: &mut Cpu, this: u32) -> R<()> {
 /// speed is pulled towards the cheat's max speed (`+0x30c`, blended by `+0x314`) and its heading
 /// towards the cheat's direction (`+0x3a0`) by `+0x310`, both per 60 Hz frame.
 pub fn rider_base_update_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 9)? {
         return Ok(());
     }
@@ -404,7 +411,7 @@ pub fn rider_base_update_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
     if rd32(c, 0x0053_0000 + 0x4b30) != 0 {
         with_cheat_fx(c, this, |x| x.m_cheat_state.m_state = 0);
     }
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     if read_cheat_fx(c, this, |x| x.m_cheat_state.m_state) as u8 != 1 {
         let active = with_rider(c, rider, |r| {
             r.allow_natural_air = 1;
@@ -547,7 +554,7 @@ fn game_view_man(c: &mut Cpu, game: u32) -> u32 {
 /// index. `true` when the update ends (the slot was cleared because the player is out or the
 /// game is split).
 fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> {
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     let buf = read_anger_fx(c, this, |x| x.slots);
     let Some(index) = slot_index(c, i, UPDATE_ENTRY, "cAngerFX_Update") else {
         return Ok(true);
@@ -662,20 +669,20 @@ pub fn anger_reset(c: &mut Cpu, this: u32) -> R<()> {
 /// `void cAngerFX_Update(cAngerFX* this)` (0x2d4c08): one anger slot per view whose rider is
 /// present.
 pub fn anger_update(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
         return Ok(());
     }
     let game = world_game(c);
     let viewman = game_view_man(c, game);
-    if rd32(c, viewman.wrapping_add(0x10)) == 0 {
+    if view_count(c, viewman) == 0 {
         return Ok(());
     }
     let mut i = 0u32;
     loop {
         let game = world_game(c);
         let viewman = game_view_man(c, game);
-        let view = rd32(c, viewman.wrapping_add(4).wrapping_add(i << 2));
+        let view = view_camera(c, viewman, i);
         let a = c.read_object::<GameCamera, _>(view, |v| v.chase_controller);
         let b = rd32(c, a.wrapping_add(0x20));
         let other = rd32(c, b.wrapping_add(4));
@@ -685,7 +692,7 @@ pub fn anger_update(c: &mut Cpu, this: u32) -> R<()> {
         i = i.wrapping_add(1);
         let game = world_game(c);
         let viewman = game_view_man(c, game);
-        if i >= rd32(c, viewman.wrapping_add(0x10)) {
+        if i >= view_count(c, viewman) {
             return Ok(());
         }
     }
@@ -792,13 +799,13 @@ fn pop_effect_state(c: &mut Cpu, gfx: u32) {
 /// head bone while the anger level of the current view is not zero, faded between 1000 and 2000
 /// units from the camera.
 pub fn anger_render(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
         return Ok(());
     }
     let game = world_game(c);
     let viewman = game_view_man(c, game);
-    let cur = rd32(c, viewman.wrapping_add(0x14));
+    let cur = current_view(c, viewman);
     let buf = read_anger_fx(c, this, |x| x.slots);
     let Some(view) = slot_index(c, cur, RENDER_ENTRY, "cAngerFX_Render") else {
         return Ok(());
@@ -809,7 +816,7 @@ pub fn anger_render(c: &mut Cpu, this: u32) -> R<()> {
     }
     let gfx = gp_rd(c, -0x854);
     let m = gvcall(c, gfx, GFX_SUB, GFX_MATRIX, &[])?;
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     let (model, bone) = read_rider(c, rider, |r| (r.anim_model, r.bone_head as u32));
     let matrix = skel_bone_matrix(c, model, bone, 0x002d_5048, "cAngerFX_Render");
     let head = matrix_row(&matrix, 3);
@@ -887,25 +894,25 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
     let session = c.read_object::<GameModule, _>(game, |g| g.ai);
     let mut show = false;
     if c.read_object::<Ai, _>(session, |a| a.players_allocated) >= 2 {
-        let rider = rd32(c, this);
+        let rider = vbase(c, this);
         if vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
             let game = world_game(c);
             let viewman = game_view_man(c, game);
-            if rd32(c, viewman.wrapping_add(0x10)) >= 2 {
-                let rider = rd32(c, this);
+            if view_count(c, viewman) >= 2 {
+                let rider = vbase(c, this);
                 let view_index = read_rider(c, rider, |r| r.view_index) as u32;
-                show = rd32(c, viewman.wrapping_add(0x14)) != view_index;
+                show = current_view(c, viewman) != view_index;
             }
         }
         let world = gp_rd(c, -0x848);
         let be = rd32(c, world.wrapping_add(0x78));
         gcall(c, BE_CALL, [be, 7])?;
         if rd32(c, 0x0053_0000 + 0x4b30) != 0 {
-            let rider = rd32(c, this);
+            let rider = vbase(c, this);
             show = read_rider(c, rider, |r| r.is_local) == 0;
         }
     } else {
-        let rider = rd32(c, this);
+        let rider = vbase(c, this);
         if !vcall_nz(c, rider.wrapping_add(RIDER_SUB), 0, 8)? {
             let be = gcall(c, BE_GET, [])?;
             gcall(c, BE_CALL, [be, 0])?;
@@ -917,7 +924,7 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
             }
         }
     }
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     if read_rider(c, rider, |r| r.is_in_nis) != 0 || !show {
         return Ok(());
     }
@@ -934,7 +941,7 @@ pub fn pulse_render(c: &mut Cpu, this: u32) -> R<()> {
     };
     let right = column(c, 0);
     let up = column(c, 4);
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     let (model, bone) = read_rider(c, rider, |r| (r.anim_model, r.bone_head as u32));
     let matrix = skel_bone_matrix(c, model, bone, 0x002e_3af8, "cPlayerPulseFX_Render");
     let head = matrix_row(&matrix, 3);
@@ -1023,7 +1030,7 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     }
     with_dynamic_spray_fx(c, this, |x| x.lean_side = 0.0);
 
-    let rider = rd32(c, this);
+    let rider = vbase(c, this);
     let flipped = |c: &mut Cpu| read_rider(c, rider, |r| r.is_riding_fakie) != 0;
     let (press_mode, rider_anim) = read_rider(c, rider, |r| (r.press_mode, r.rider_anim));
     if press_mode != 0 {
@@ -1044,8 +1051,14 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     let edge_lean = if flip { -lean } else { lean };
     with_dynamic_spray_fx(c, this, |x| x.edge_lean = edge_lean.to_f32());
 
+    // The rider's velocity getter answers `&rider.velocity` in the game: the typed field. Any
+    // other answer is read through a window.
     let velocity = gvcall(c, rider.wrapping_add(RIDER_SUB), 0, 2, &[])?;
-    let speed = vlen(c.peek_at(&[velocity], |c| vec_at(c, velocity)));
+    let speed = if velocity == rider.wrapping_add(RIDER_VELOCITY) {
+        vlen(Vec4::from_f32s(read_rider(c, rider, |r| r.velocity)))
+    } else {
+        vlen(c.peek_at(&[velocity], |c| vec_at(c, velocity)))
+    };
     let heading = Vec4::from_f32s(read_rider(c, rider, |r| r.velocity));
     let direction = if FpuF32::ZERO.lt(speed) {
         let len = vlen(heading);
@@ -1232,10 +1245,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::replay::adopt_replay;
+    use ssx3_game_base::vbase::VbPtr;
+    use ssx3_game_base::view_man::GameViewMan;
+    use ssx3_game_base::world_painter::WorldPainterQuery;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes: they answer only while it holds the magic.
@@ -1458,6 +1474,31 @@ mod tests {
         );
     }
 
+    /// Half of the seeds adopt the effect part's `_vb$6cRider` word at `OBJ` (after the last raw
+    /// write).
+    fn stale_vbase(c: &mut Cpu, seed: u32) {
+        if (seed / 2) % 2 == 1 {
+            adopt_stale::<VbPtr>(c, OBJ);
+        }
+    }
+
+    /// Half of the seeds adopt the view manager at `VIEWMAN` (after the last raw write).
+    fn stale_view_man(c: &mut Cpu, seed: u32) {
+        if (seed / 4) % 2 == 1 {
+            adopt_stale::<GameViewMan>(c, VIEWMAN);
+        }
+    }
+
+    /// Half of the seeds adopt the six views' queries (`VIEWS + 0x100 * i`, after the last raw
+    /// write).
+    fn stale_queries(c: &mut Cpu, seed: u32) {
+        if (seed / 2) % 2 == 1 {
+            for i in 0..VIEW_COUNT {
+                adopt_stale::<WorldPainterQuery>(c, VIEWS + 0x100 * i);
+            }
+        }
+    }
+
     /// Finite float values (the PS2 float has no NaN or infinity).
     const POOL: [f32; 10] = [0.0, 1.0, -1.0, 0.5, 2.5, -7.25, 100.0, 1500.0, 1e-3, 3.0];
     const TINT: [f32; 7] = [0.0, 0.25, 0.5, 1.0, 2.0, -1.0, 100.0];
@@ -1632,6 +1673,7 @@ mod tests {
                 }
             }
             args(c, &[seed % VIEW_COUNT]);
+            stale_queries(c, seed);
         }
     }
 
@@ -1702,9 +1744,10 @@ mod tests {
             ssx3_ee::s09::f_002ef248__generated,
             a_save_view_state,
             0x002e_f248,
-            &|c, r, _| {
+            &|c, r, seed| {
                 views(c, r, VIEW_OBJECT, 0x200, V_ITER);
                 args(c, &[STATE + (r.next_u32() & 0xff0)]);
+                stale_queries(c, seed);
             },
         );
     }
@@ -1716,9 +1759,10 @@ mod tests {
             ssx3_ee::s09::f_002ef2d8__generated,
             a_load_view_state,
             0x002e_f2d8,
-            &|c, r, _| {
+            &|c, r, seed| {
                 views(c, r, VIEW_OBJECT, 0x208, V_ITER);
                 args(c, &[STATE + (r.next_u32() & 0xff0)]);
+                stale_queries(c, seed);
             },
         );
     }
@@ -1790,6 +1834,7 @@ mod tests {
                 put32(c, GFX + GFX_STACK_TOP, TOP);
                 fill(c, r, TOP, 0x20);
                 args(c, &[OBJ]);
+                stale_vbase(c, seed);
             },
         );
     }
@@ -1825,6 +1870,7 @@ mod tests {
                 let period = pickf(r, &[6.2831855, 1.0, 0.5]);
                 put32(c, GAME_GP.wrapping_sub(0x3a28), period);
                 args(c, &[OBJ]);
+                stale_vbase(c, seed);
             },
         );
     }
@@ -1879,6 +1925,7 @@ mod tests {
                 let thr_vel = pickf(r, &[0.0, 0.1, 100.0]);
                 put32(c, GAME_GP.wrapping_sub(0x3894), thr_vel);
                 args(c, &[OBJ]);
+                stale_vbase(c, seed);
             },
         );
     }
@@ -2003,6 +2050,8 @@ mod tests {
                     adopt_replay(c, SPLIT);
                 }
                 args(c, &[OBJ]);
+                stale_vbase(c, seed);
+                stale_view_man(c, seed);
             },
         );
     }
@@ -2169,6 +2218,8 @@ mod tests {
                 literal(c, r, 0x3d1c, &[1000.0, 0.0, 300.0]);
                 literal(c, r, 0x3d18, &[0.001, 1.0]);
                 args(c, &[OBJ]);
+                stale_vbase(c, seed);
+                stale_view_man(c, seed);
             },
         );
     }
@@ -2214,6 +2265,8 @@ mod tests {
                 literal(c, r, 0x3a24, &[1.0, 20.0, -5.0, 0.0]);
                 literal(c, r, 0x3a20, &[1.0, 40.0, -5.0, 0.0]);
                 args(c, &[OBJ]);
+                stale_vbase(c, seed);
+                stale_view_man(c, seed);
             },
         );
     }
@@ -2265,7 +2318,14 @@ mod tests {
                 let (d0, d1) = (delta(r), delta(r));
                 vt_slot(c, VT, 0x10, d0, V_PTR);
                 vt_slot(c, VT, 0x38, d1, V_SELF);
-                put32(c, ANS + 4 * V_PTR, VELOCITY);
+                // A third of the seeds answer the rider's own velocity (the game's getter), the
+                // rest a separate vector.
+                let velocity = if seed % 3 == 1 {
+                    RIDER + 0x1e0
+                } else {
+                    VELOCITY
+                };
+                put32(c, ANS + 4 * V_PTR, velocity);
                 let lanes: &[f32] = if seed % 9 == 0 {
                     &[0.0]
                 } else {
@@ -2286,6 +2346,7 @@ mod tests {
                 literal(c, r, 0x3b84, &[2.0, 20.0, 100.0]);
                 literal(c, r, 0x3b80, &[1.0, 5.0, 27.7, 1000.0]);
                 args(c, &[OBJ]);
+                stale_vbase(c, seed);
             },
         );
     }

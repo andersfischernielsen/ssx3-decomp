@@ -7,12 +7,14 @@
 //! sub-state's `Enter` and `Exit`.
 //!
 //! The sub-states are the rider handler's typed parts (`SpinControl`, `NaturalAirControl`,
-//! `WipeoutControl`); only their virtual-base rider pointers stay raw (named offsets below). The
+//! `WipeoutControl`); their `_vb$6cRider` words go through `vbase` (named offsets below), read
+//! once per call. The
 //! animation controller and the pose arrays stay in guest RAM where the register-level code still
 //! reads them; the rider's own fields go through the typed `Rider` (`read_rider` / `with_rider`). Everything
 //! the old bodies call (the animation controller, the audio system, the replay objects, the
 //! rider helpers, the BE library, the stream objects) is still register-level: `gcall`/`gvcall`
-//! by address, so the call logs match the old bodies'.
+//! by address, so the call logs match the old bodies'. The one exception is the wipeout `Enter`'s
+//! root pose override, which calls the typed value core directly.
 //!
 //! The FPU parts go through `FpuF32` in the old operation order (compares by the PS2 total
 //! order, `max.s`, `abs.s` and `neg.s` as bit operations); the one VU0 macro (the wipeout
@@ -35,16 +37,18 @@
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, VSlot, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
+use crate::wipeoutmotion::{enable_root_pose_override_value, rdq};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::anim::with_sequence;
 use ssx3_game_base::race::rider_handler::{
-    WIPEOUT_MOTION, read_spin_control, with_natural_air_control, with_spin_control,
-    with_wipeout_control,
+    WIPEOUT_MOTION, read_spin_control, read_wipeout_control, with_natural_air_control,
+    with_spin_control, with_wipeout_control,
 };
 use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -65,7 +69,10 @@ const RIDER_SET_TIMED_EVENT: u32 = 0x0010_e028;
 const AUDIO_GET_INSTANCE: u32 = 0x0028_b180;
 const AUDIO_SPEECH_WIPEOUT_RECOVER: u32 = 0x002a_02d8;
 const AUDIO_RESET_WIPEOUT_SFX: u32 = 0x0029_e578;
-/// `RiderWipeoutState_EnableRootPoseOverride(state, vel, angvel, pose)`.
+/// `RiderWipeoutState_EnableRootPoseOverride(state, vel, angvel, pose)`: the wipeout enter calls
+/// its value core (`wipeoutmotion::enable_root_pose_override_value`); the test drops the old
+/// body's call.
+#[cfg(test)]
 const WIPEOUT_STATE_ROOT_OVERRIDE: u32 = 0x0013_6d40;
 /// `Replay_OnRiderWipeout(replay, a, b, rider)` and `WScriptMan_PostWipeoutEvent(event)`.
 const REPLAY_ON_RIDER_WIPEOUT: u32 = 0x0027_08f0;
@@ -92,11 +99,9 @@ const MATH_ATAN: u32 = 0x0031_c228;
 /// The rider's own fields go through `read_rider` / `with_rider`. Left raw: the vtable
 /// (`+0x6c0`, the `cBeing` base, read through `VSlot`).
 const RIDER_VTABLE: u32 = 0x6c0;
-/// The rider's vtable slot 0x40 (called with `this = rider + 0x6c0 + delta`), the replay
-/// object's wipeout state (`+0x30`), the root-override velocity vector (`rider + 0x1e0`) and the
-/// angular velocity constant it is called with.
+/// The rider's vtable slot 0x40 (called with `this = rider + 0x6c0 + delta`) and the angular
+/// velocity constant quad the root pose override gets.
 const RIDER_SLOT_WIPEOUT_EXIT: u32 = 0x40;
-const RIDER_VELOCITY: u32 = 0x1e0;
 const ANGVEL_CONST: u32 = 0x004f_f120;
 /// The model's pose array pointer; a pose is 0x20 bytes: the position quad, the rotation quad.
 #[cfg(test)]
@@ -107,16 +112,13 @@ const LAYER_CRUISE: u32 = 1;
 const LAYER_WIPEOUT: u32 = 2;
 const ENTRY_CRUISE: [u64; 2] = [3, 0xd];
 const ENTRY_ROOT_OVERRIDE: u64 = 0x16;
-/// The cruise sub-state's rider (`+0`) and the natural-air sub-state's (`+0x14`): virtual-base
-/// pointers, not named fields.
+/// The sub-states' `_vb$6cRider` words (the virtual base `cRider`, read with `vbase`: typed once
+/// the handler adopts them), relative to each part: the cruise sub-state's (`+0`) and the
+/// natural-air sub-state's (`+0x14`).
 const CRUISE_RIDER: u32 = 0x0;
 const NAIR_RIDER: u32 = 0x14;
-/// The wipeout part's pointer to its rider (a virtual-base pointer, not a named field), and the
-/// recorded board pose the root pose override takes by pointer (`board_prev_pose`).
+/// The wipeout part's `_vb$6cRider` word (`+0x80`).
 const WIPEOUT_RIDER: u32 = 0x80;
-const WIPEOUT_STATE: u32 = 0x30;
-/// The size of the spin control part (what a callee may reach through `this`).
-const SPIN_CONTROL_LEN: u32 = 0x60;
 /// The spin sub-state: the rider (`+0x58`).
 const SPIN_RIDER: u32 = 0x58;
 /// The prewind sub-state's rider (`+0`) and the animation argument the directional animation
@@ -262,11 +264,11 @@ pub fn rider_uber_grind_sub_save_state(c: &mut Cpu, this: u32, stream: u32) -> R
 /// The shared tail of both exits: when layer 1 of the rider's animation controller plays a
 /// cruise animation (entry 3 or 0xd; the second is asked only when the first differs), fade layer
 /// 0 out (blend from `blend` in `f12`) and set layer 1's sequence scale to 1.0. The rider is
-/// read from `this + rider_at` before every call.
+/// the sub-state's `_vb$6cRider` word at `this + rider_at` (read once).
 fn exit_fade(c: &mut Cpu, this: u32, rider_at: u32, blend: u32) -> R<()> {
+    let rider = vbase(c, this + rider_at);
     let mut hit = false;
     for want in ENTRY_CRUISE {
-        let rider = rd(c, this, rider_at);
         let anim = rider_anim(c, rider);
         if gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER_CRUISE])? == want {
             hit = true;
@@ -276,12 +278,10 @@ fn exit_fade(c: &mut Cpu, this: u32, rider_at: u32, blend: u32) -> R<()> {
     if !hit {
         return Ok(());
     }
-    let rider = rd(c, this, rider_at);
     let blend = lit(c, blend);
     c.f[12] = blend.0;
     let anim = rider_anim(c, rider);
     gcall(c, ANIM_FADE_OUT_LAYER, [anim, 0])?;
-    let rider = rd(c, this, rider_at);
     let anim = rider_anim(c, rider);
     let seq = gcall(c, ANIM_LAYER_SEQUENCE, [anim, LAYER_CRUISE])?;
     set_seq_scale(c, seq, FpuF32::ONE);
@@ -314,7 +314,7 @@ pub fn rider_natural_air_sub_exit(c: &mut Cpu, this: u32, next: u32) -> R<()> {
 /// -pi/2 by the sign of `vz`), set the flags `+8`, `+0xc` to 1 and `+0x10` to -1, and write the
 /// tilt constant into the rider's `+0x2a8` / `+0x2b4` with `+0x2ac` / `+0x2b8` cleared.
 pub fn rider_natural_air_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd(c, this, NAIR_RIDER);
+    let rider = vbase(c, this + NAIR_RIDER);
     let (z, x) = read_rider(c, rider, |r| (fl(r.slewed[4].cur), fl(r.slewed[0].cur)));
     let ax = x.abs();
     let speed = if ax.lt(z) { z } else { ax };
@@ -323,7 +323,7 @@ pub fn rider_natural_air_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let heading = if !x.eq_s(zero) {
         let ratio = z.div(x);
         c.f[12] = ratio.0;
-        c.peek_at(&[this], |c| gcall(c, MATH_ATAN, [this]))?;
+        gcall(c, MATH_ATAN, [this])?;
         let atan = FpuF32(c.f[0]);
         if !x.lt(zero) {
             atan
@@ -348,7 +348,6 @@ pub fn rider_natural_air_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         n.is_grab_held = 1;
         n.is_punch_held = 1;
     });
-    let rider = rd(c, this, NAIR_RIDER);
     with_rider(c, rider, |r| {
         r.slewed[15].rate = tilt.to_f32();
         r.slewed[15].target = 0.0;
@@ -363,7 +362,7 @@ pub fn rider_natural_air_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 /// `void RiderPrewindSub_Enter(RiderPrewindSub* self)` (0x12e980): set the rider's slew-1 rate
 /// from the constant and its target to 0, then play the directional animation.
 pub fn rider_prewind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
-    let rider = rd(c, this, PREWIND_RIDER);
+    let rider = vbase(c, this + PREWIND_RIDER);
     let rate = lit(c, LIT_PREWIND_RATE);
     with_rider(c, rider, |r| {
         r.slewed[1].rate = rate.to_f32();
@@ -424,7 +423,7 @@ pub fn rider_spin_sub_set_spin_direction(c: &mut Cpu, this: u32, a: FpuF32, b: F
 /// `(attrib * k4 + 1) * max(scales) * k5`; the state goes to mode 1.
 pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     let min = lit(c, LIT_SPIN_MIN);
-    let rider = rd(c, this, SPIN_RIDER);
+    let rider = vbase(c, this + SPIN_RIDER);
     with_spin_control(c, this, |s| {
         s.current_grab = -1;
         s.grab_state = 0;
@@ -445,13 +444,11 @@ pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     });
     with_rider(c, rider, |r| r.spin_rate = 0.0);
     let init = lit(c, LIT_SPIN_INIT);
-    let rider = rd(c, this, SPIN_RIDER);
     with_rider(c, rider, |r| r.flip_rate = 0.0);
     with_spin_control(c, this, |s| {
         s.des_spin_input_sec = 0.0;
         s.flip_spin_input_ang = init.to_f32();
     });
-    let rider = rd(c, this, SPIN_RIDER);
     with_spin_control(c, this, |s| {
         s.des_flip_input_sec = 0.0;
         s.null_flip_spin_input_sec = 0.0;
@@ -479,7 +476,6 @@ pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         with_spin_control(c, this, |s| s.max_spin_ang_vel = v.to_f32());
         with_rider(c, rider, |r| r.spin_rate = v.to_f32());
     }
-    let rider = rd(c, this, SPIN_RIDER);
     let b = fl(read_rider(c, rider, |r| r.slewed[16].cur));
     if !b.eq_s(zero) {
         let k2 = lit(c, LIT_SPIN_K2);
@@ -488,26 +484,19 @@ pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         with_spin_control(c, this, |s| s.max_flip_ang_vel = v.to_f32());
         with_rider(c, rider, |r| r.flip_rate = v.to_f32());
     }
-    c.lend_span(this, SPIN_CONTROL_LEN, |c| {
-        gcall(c, SPIN_GET_SPIN_FACTOR, [this])
-    })?;
+    gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
     let factor = c.f[0];
     with_spin_control(c, this, |s| s.flip_axis_weight = f32::from_bits(factor));
-    let rider = rd(c, this, SPIN_RIDER);
     let (axis_a, axis_b) = read_rider(c, rider, |r| (fl(r.slewed[15].cur), fl(r.slewed[16].cur)));
     c.f[13] = axis_a.0;
     c.f[12] = axis_b.0;
-    c.lend_span(this, SPIN_CONTROL_LEN, |c| {
-        gcall(c, SPIN_SET_SPIN_DIRECTION, [this])
-    })?;
+    gcall(c, SPIN_SET_SPIN_DIRECTION, [this])?;
     let lib = gcall(c, BELIBRARY_GET_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, BELIBRARY_GET_INTERFACE, [lib, 3])?;
-    let rider = rd(c, this, SPIN_RIDER);
     let (p1, p2) = read_rider(c, rider, |r| (r.ai_index as u32, r.stats_index as u32));
     gcall(c, BECHARINT_GET_ATTRIB4_FACTOR, [iface, p1, p2])?;
     let attrib = FpuF32(c.f[0]);
     let k4 = lit(c, LIT_SPIN_K4);
-    let rider = rd(c, this, SPIN_RIDER);
     let (scale_b, scale_a) = read_rider(c, rider, |r| (fl(r.flip_rate), fl(r.spin_rate)));
     let k5 = lit(c, LIT_SPIN_K5);
     let s = (attrib * k4 + FpuF32::ONE) * scale_b.max(scale_a) * k5;
@@ -528,10 +517,9 @@ pub fn rider_spin_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
 pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     let fade = lit(c, LIT_EXIT_FADE);
     c.f[12] = fade.0;
-    let rider = rd(c, this, SPIN_RIDER);
+    let rider = vbase(c, this + SPIN_RIDER);
     let anim = rider_anim(c, rider);
     gcall(c, ANIM_FADE_OUT_LAYER, [anim, 1])?;
-    let rider = rd(c, this, SPIN_RIDER);
     let init = lit(c, LIT_EXIT_INIT).to_f32();
     with_rider(c, rider, |r| {
         for i in [15, 16] {
@@ -544,14 +532,14 @@ pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
         r.slewed[14].rate = init;
         r.slewed[14].target = 0.0;
     });
-    // The pose rotation takes the rider's matrix block (`+0x110`) by pointer (and lends it).
-    let matrix = rd(c, this, SPIN_RIDER).wrapping_add(0x110);
-    c.lend_span(this, SPIN_CONTROL_LEN, |c| {
-        gcall(c, SPIN_APPLY_POSE_ROTATION, [this, matrix])
-    })?;
-    let rider = rd(c, this, SPIN_RIDER);
+    // The pose rotation takes the rider's pose (`+0x110`) by pointer; its typed port reads the
+    // rider's position and rotation and the spin control through the helpers.
+    gcall(
+        c,
+        SPIN_APPLY_POSE_ROTATION,
+        [this, rider.wrapping_add(0x110)],
+    )?;
     gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
-    let rider = rd(c, this, SPIN_RIDER);
     let decay = lit(c, LIT_EXIT_DECAY);
     let hi = lit(c, LIT_EXIT_HI);
     let x = fl(read_rider(c, rider, |r| r.spin_rate)) * decay;
@@ -582,8 +570,7 @@ pub fn rider_spin_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
 /// override and clear `+0x318`. Then tell the replay (`Replay_OnRiderWipeout`) and post the
 /// wipeout event.
 pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
-    let state = this.wrapping_add(WIPEOUT_STATE);
-    let rider = rd(c, this, WIPEOUT_RIDER);
+    let rider = vbase(c, this + WIPEOUT_RIDER);
     with_rider(c, rider, |r| {
         r.power_up_trick_timer = 0.0;
         r.power_up_boost_timer = 0.0;
@@ -593,9 +580,7 @@ pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         w.recover_percent = 0.0;
     });
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-    let rider = rd(c, this, WIPEOUT_RIDER);
     gcall(c, AUDIO_RESET_WIPEOUT_SFX, [audio, rider])?;
-    let rider = rd(c, this, WIPEOUT_RIDER);
     let (model, node1, node2) = read_rider(c, rider, |r| {
         (r.anim_model, r.bone_hips as u32, r.bone_board_child as u32)
     });
@@ -621,7 +606,6 @@ pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     }
     // The offset vector moves both recorded positions (VU0 `vadd`).
     for n in 0..2 {
-        let rider = rd(c, this, WIPEOUT_RIDER);
         let off = lanes(read_rider(c, rider, |r| r.model_offset));
         with_wipeout_control(c, this, |w| {
             let poses = if n == 0 {
@@ -633,27 +617,22 @@ pub fn rider_wipeout_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
         });
     }
     with_wipeout_control(c, this, |w| w.rider_state = 0);
-    let rider = rd(c, this, WIPEOUT_RIDER);
     let anim = rider_anim(c, rider);
     let entry = gcall64(c, ANIM_LAYER_ENTRY, &[anim, LAYER_WIPEOUT])?;
     if entry == ENTRY_ROOT_OVERRIDE {
-        let rider = rd(c, this, WIPEOUT_RIDER);
+        // `EnableRootPoseOverride(motion, &rider->velocity, &angvel, &board_prev_pose)`: its
+        // value core with the rider's velocity, the constant quad and the recorded board pose
+        // read typed.
         let replay = read_rider(c, rider, |r| r.rider_handler);
         let motion = replay.wrapping_add(WIPEOUT_MOTION);
-        let velocity = rider.wrapping_add(RIDER_VELOCITY);
-        c.lend_at(&[motion, velocity, state], |c| {
-            gcall(
-                c,
-                WIPEOUT_STATE_ROOT_OVERRIDE,
-                [motion, velocity, ANGVEL_CONST, state],
-            )
-        })?;
-        let rider = rd(c, this, WIPEOUT_RIDER);
+        let [root_pos, root_rot] = read_wipeout_control(c, this, |w| w.board_prev_pose.map(lanes));
+        let ang = rdq(c, ANGVEL_CONST);
+        let vel = lanes(read_rider(c, rider, |r| r.velocity));
+        enable_root_pose_override_value(c, motion, vel, ang, root_pos, root_rot);
         with_rider(c, rider, |r| r.leg_ik = 0.0);
     }
     let gp = c.g[GP][0] as u32;
     let global = rd(c, gp.wrapping_sub(GP_REPLAY_GLOBAL), 0);
-    let rider = rd(c, this, WIPEOUT_RIDER);
     let block = rd(c, global, GLOBAL_REPLAY_BLOCK);
     let (metrix, replay_arg) = read_rider(c, rider, |r| (r.metrix, r.ai_index as u32));
     let metrix = metrix.wrapping_add(0xfc);
@@ -677,7 +656,7 @@ pub fn rider_wipeout_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     if frame & 1 != 0 {
         return Ok(());
     }
-    let rider = rd(c, this, WIPEOUT_RIDER);
+    let rider = vbase(c, this + WIPEOUT_RIDER);
     let sub = rider.wrapping_add(RIDER_VTABLE);
     let vt = rd(c, sub, 0);
     let slot = VSlot::read(c, vt as u64, RIDER_SLOT_WIPEOUT_EXIT);
@@ -685,12 +664,10 @@ pub fn rider_wipeout_sub_exit(c: &mut Cpu, this: u32) -> R<()> {
     let adjusted = slot.this(sub as u64) as u32;
     let answer = gcall64(c, target, &[adjusted, slot.delta as u32])?;
     if answer != 0 {
-        let rider = rd(c, this, WIPEOUT_RIDER);
         c.f[12] = 0;
         gcall(c, RIDER_SET_TIMED_EVENT, [rider, 4])?;
     }
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-    let rider = rd(c, this, WIPEOUT_RIDER);
     gcall(c, AUDIO_SPEECH_WIPEOUT_RECOVER, [audio, rider])?;
     Ok(())
 }
@@ -898,8 +875,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     /// The rider's fields the fixtures write raw.
     const RIDER_VEL_X: u32 = 0x1f0;
@@ -1036,7 +1014,6 @@ mod tests {
         fake_audio_instance s07 OVERRIDE_0028B180 f_0028b180__generated scripted;
         fake_speech s08 OVERRIDE_002A02D8 f_002a02d8__generated scripted;
         fake_reset_sfx s08 OVERRIDE_0029E578 f_0029e578__generated scripted;
-        fake_root_override s01 OVERRIDE_00136D40 f_00136d40__generated scripted;
         fake_on_wipeout s07 OVERRIDE_002708F0 f_002708f0__generated scripted;
         fake_post_event s10 OVERRIDE_00309990 f_00309990__generated scripted;
         fake_prewind_anim s00 OVERRIDE_0012EE30 f_0012ee30__generated scripted;
@@ -1071,6 +1048,18 @@ mod tests {
         seeds: u32,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_mapped(old, typed, entry, seeds, fix, fakes::kernel_map);
+    }
+
+    /// [`run`] with a call map.
+    fn run_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+        map: fakes::MapFn,
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -1094,7 +1083,7 @@ mod tests {
                 }
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -1152,6 +1141,14 @@ mod tests {
             (LIT_NAIR_PI_SUB, 0x4049_0fd0),
         ] {
             put32(c, GAME_GP.wrapping_sub(off), bits);
+        }
+    }
+
+    /// Half the seeds: the sub-state's `_vb$6cRider` word at `at` is a live typed word with wrong
+    /// bytes behind it (after every raw write), so a raw read of it fails the test.
+    fn stale_vbase(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 1 {
+            adopt_stale::<VbPtr>(c, at);
         }
     }
 
@@ -1325,6 +1322,7 @@ mod tests {
                 put32(c, SELF + CRUISE_RIDER, RIDER);
                 let next = pick(r, &[4, 0, 1, 2, 4, 7]);
                 args(c, &[SELF, next]);
+                stale_vbase(c, r, SELF + CRUISE_RIDER);
             },
         );
     }
@@ -1342,6 +1340,7 @@ mod tests {
                 put32(c, SELF + NAIR_RIDER, RIDER);
                 let next = pick(r, &[0, 4, 1, 2, 0, 7]);
                 args(c, &[SELF, next]);
+                stale_vbase(c, r, SELF + NAIR_RIDER);
             },
         );
     }
@@ -1369,6 +1368,7 @@ mod tests {
                 let z = fpick(r, &vals);
                 put32(c, RIDER + RIDER_VEL_Z, z);
                 args(c, &[SELF]);
+                stale_vbase(c, r, SELF + NAIR_RIDER);
             },
         );
     }
@@ -1388,6 +1388,7 @@ mod tests {
                 fill(c, r, SELF, 0x10);
                 put32(c, SELF + PREWIND_RIDER, RIDER);
                 args(c, &[SELF]);
+                stale_vbase(c, r, SELF + PREWIND_RIDER);
             },
         );
     }
@@ -1446,6 +1447,7 @@ mod tests {
                 let s = fpick(r, &[0.0, 0.5, 1.0, -1.0, 3.0]);
                 put32(c, RIDER + 0x2e0, s);
                 args(c, &[SELF]);
+                stale_vbase(c, r, SELF + SPIN_RIDER);
             },
         );
     }
@@ -1473,6 +1475,7 @@ mod tests {
                 let v = fpick(r, &[-0.5, 0.0, 0.5, 1.0]);
                 put32(c, SELF + 0x1c, v);
                 args(c, &[SELF]);
+                stale_vbase(c, r, SELF + SPIN_RIDER);
             },
         );
     }
@@ -1484,7 +1487,7 @@ mod tests {
     // positions (RAM); the replay and event calls with the globals' words.
     #[test]
     fn rider_wipeout_sub_enter_boundary() {
-        run(
+        run_mapped(
             ssx3_ee::s00::f_0012ca30__generated,
             a_rider_wipeout_sub_enter,
             0x0012_ca30,
@@ -1493,9 +1496,29 @@ mod tests {
                 rider_fixture(c, r);
                 fill(c, r, SELF, 0x30);
                 put32(c, SELF + WIPEOUT_RIDER, RIDER);
+                // The replay object's wipeout state (what the root override writes): its rider
+                // word, its ground state (0: the velocity loses its part along the normal) and
+                // the angular velocity constant.
+                let motion = REPLAYS + WIPEOUT_MOTION;
+                fill(c, r, motion, 0x1c);
+                put32(c, motion, pick(r, &[0, 0, 1, 2]));
+                put32(c, motion + crate::wipeoutmotion::WS_RIDER, RIDER);
+                vector(c, r, ANGVEL_CONST);
                 args(c, &[SELF]);
+                stale_vbase(c, r, SELF + WIPEOUT_RIDER);
             },
+            root_override_map,
         );
+    }
+
+    /// The old wipeout `Enter`'s `EnableRootPoseOverride` runs the real port (what it writes to
+    /// the state and the rider is compared); the typed body calls its value core, so the call
+    /// itself is not compared.
+    fn root_override_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == WIPEOUT_STATE_ROOT_OVERRIDE {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
     }
 
     // --- RiderWipeoutSub_Exit. ------------------------------------------------------------------
@@ -1515,6 +1538,7 @@ mod tests {
                 fill(c, r, SELF, 0x30);
                 put32(c, SELF + WIPEOUT_RIDER, RIDER);
                 args(c, &[SELF]);
+                stale_vbase(c, r, SELF + WIPEOUT_RIDER);
             },
         );
     }

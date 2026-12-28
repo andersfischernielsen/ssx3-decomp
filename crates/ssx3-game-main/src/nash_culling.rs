@@ -14,7 +14,7 @@ use crate::ps2f::FpuF32;
 use crate::ssxapp::NASH_INSTANCE_SPHERE;
 use crate::ssxapp_2::{NASH_SECTION_HOLDER, PAIR_CLIP, PAIR_NODE, PAIR_SIZE};
 use ssx3_ee_rt::{Cpu, cpu::reg::GP, float::value, funcs::GuestFn};
-use ssx3_game_base::nash::read_cell;
+use ssx3_game_base::nash::{NashRoot, read_cell};
 use ssx3_game_base::race::OcclusionMan;
 use ssx3_game_base::world::{instance_loaded, world_cache};
 use ssx3_vu::vu::fast;
@@ -51,13 +51,22 @@ fn vectors<const N: usize>(c: &mut Cpu, addr: u32) -> [Vector; N] {
     std::array::from_fn(|k| vector(c, addr.wrapping_add(16 * k as u32)))
 }
 
+/// A cell of the Nash tree: its level and coordinates.
 #[derive(Clone, Copy)]
-struct Cell {
+pub(crate) struct Cell {
     level: u32,
     xyz: [u32; 3],
 }
 
 impl Cell {
+    /// The cell of a root of the typed hash.
+    pub(crate) fn of_root(root: &NashRoot) -> Self {
+        Self {
+            level: root.level as u32,
+            xyz: root.xyz.map(|v| v as u32),
+        }
+    }
+
     fn load(c: &mut Cpu, ptr: u32) -> Self {
         Self {
             level: c.bus.read32(ptr),
@@ -293,6 +302,8 @@ impl Children<'_> {
 
 /// The root context and cell may alias a list. Descendants use owned
 /// copies, just as each parent supplies a private context to its children.
+/// `root` is where the register entry read the root's context and cell
+/// (`(context, cell)` pointers): they are read again after the pair stores.
 fn visit<'a>(
     c: &mut Cpu,
     vu: &mut CullPass,
@@ -340,21 +351,63 @@ fn visit<'a>(
     })
 }
 
+/// The cull context `Nash_CullNode` starts from: the visible set whose lists
+/// the walk fills, the occlusion manager, the occluder mask and whether the
+/// node is already known to be inside the view.
+#[derive(Clone, Copy)]
+pub(crate) struct CullContext {
+    pub(crate) world: u32,
+    pub(crate) occlusion: u32,
+    pub(crate) mask: u32,
+    pub(crate) inside: bool,
+}
+
+impl CullContext {
+    /// The context `{world, occlusion, mask, inside}` at `at`.
+    fn load(c: &mut Cpu, at: u32) -> Self {
+        Self {
+            world: c.bus.read32(at),
+            occlusion: c.bus.read32(at.wrapping_add(4)),
+            mask: c.bus.read32(at.wrapping_add(8)),
+            inside: c.bus.read32(at.wrapping_add(12)) != 0,
+        }
+    }
+}
+
+/// `Nash_CullNode(context, node, cell)`, the register entry: the context and
+/// the root's cell are read through their pointers, and again after the root's
+/// pair stores (either may alias a list).
+fn nash_cull_node(c: &mut Cpu, context: u32, node: u32, coords: u32, gp: u32) {
+    let cx = CullContext::load(c, context);
+    let cell = Cell::load(c, coords);
+    cull_walk(c, cx, node, cell, gp, Some((context, coords)));
+}
+
+/// `Nash_CullNode` with the context and the root's cell by value (a typed
+/// caller holds both: nothing the walk stores can alias them).
+pub(crate) fn nash_cull_node_cell(c: &mut Cpu, cx: CullContext, node: u32, cell: Cell, gp: u32) {
+    cull_walk(c, cx, node, cell, gp, None);
+}
+
 /// Depth-first traversal, reading each sibling only after the preceding
 /// subtree has finished writing its lists.
-fn nash_cull_node(c: &mut Cpu, context: u32, node: u32, coords: u32, gp: u32) {
-    let occlusion_man = c.bus.read32(context.wrapping_add(4));
-    let mask = c.bus.read32(context.wrapping_add(8));
-    let occluders = Occluder::load(c, occlusion_man, mask);
+fn cull_walk(
+    c: &mut Cpu,
+    cx: CullContext,
+    node: u32,
+    cell: Cell,
+    gp: u32,
+    root: Option<(u32, u32)>,
+) {
+    let occluders = Occluder::load(c, cx.occlusion, cx.mask);
     let ctx = Context {
-        world: c.bus.read32(context),
+        world: cx.world,
         occluders: &occluders,
-        mask,
-        inside: c.bus.read32(context.wrapping_add(12)) != 0,
+        mask: cx.mask,
+        inside: cx.inside,
     };
-    let cell = Cell::load(c, coords);
     let mut vu = CullPass::load(c);
-    let root = visit(c, &mut vu, ctx, node, cell, gp, Some((context, coords)));
+    let root = visit(c, &mut vu, ctx, node, cell, gp, root);
     let mut walk: Vec<_> = root.into_iter().collect();
     while let Some(parent) = walk.last_mut() {
         if let Some((child, cell)) = parent.next_child(c) {

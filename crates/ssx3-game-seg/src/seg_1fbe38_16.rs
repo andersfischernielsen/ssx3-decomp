@@ -30,7 +30,8 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -67,9 +68,11 @@ const APP_GAME: u32 = 0x84;
 const GP_SCRIPT_ENGINE: u32 = 0x84c;
 const ENGINE_NIS_PLAYING: u32 = 0x550;
 
-/// A player record's rider pointer; the rider's `cBeing` subobject at `+0x6c0` and its v-table
-/// slots `isComputer` (`+0x48`) and `getPosition` (`+0x28`).
+/// A player record's rider pointer (its ground motion's `_vb$6cRider` word, a typed `VbPtr`);
+/// the rider's `position` (`+0x110`), its `cBeing` subobject at `+0x6c0` (the vtable pointer a
+/// guest word) and the v-table slots `isComputer` (`+0x48`) and `getPosition` (`+0x28`).
 const PLAYER_RIDER: u32 = 0x18;
+const RIDER_POSITION: u32 = 0x110;
 const RIDER_BEING: u32 = 0x6c0;
 const BEING_VT_GET_POSITION: u32 = 0x28;
 const BEING_VT_IS_COMPUTER: u32 = 0x48;
@@ -394,18 +397,23 @@ fn near_viewer(c: &mut Cpu, gp: u32, pos: [VuF32; 4], active: bool) -> R<bool> {
     Ok(false)
 }
 
-/// One `nearViewer` list entry: player record `+0x18` -> rider -> `cBeing` v-table slot 5
-/// `getPosition` (+0x28 delta, +0x2c method) -> position quad, then the VU0 length of the
-/// four-lane difference against `limit`.
+/// One `nearViewer` list entry: player record `+0x18` (its `_vb$6cRider` word) -> rider ->
+/// `cBeing` v-table slot 5 `getPosition` (+0x28 delta, +0x2c method) -> position quad, then the
+/// VU0 length of the four-lane difference against `limit`. The getter answers the rider's own
+/// `position` (read typed); any other pointer is read through a window.
 fn near_entry(c: &mut Cpu, entry: u32, pos: [VuF32; 4], limit: FpuF32) -> R<bool> {
-    let rider = rd32(c, entry.wrapping_add(PLAYER_RIDER));
+    let rider = vbase(c, entry.wrapping_add(PLAYER_RIDER));
     let base = rider.wrapping_add(RIDER_BEING);
     let block = rd32(c, base);
     let delta = c.lh(block.wrapping_add(BEING_VT_GET_POSITION)) as u32;
     let func = rd32(c, block.wrapping_add(BEING_VT_GET_POSITION + 4));
     let this = sx(base.wrapping_add(delta));
-    let answer = call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])?;
-    let other = c.peek_at(&[answer as u32], |c| rdq(c, answer as u32));
+    let answer = call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])? as u32;
+    let other = if answer & 0xf == 0 && answer == rider.wrapping_add(RIDER_POSITION) {
+        read_rider(c, rider, |r| r.position.map(|x| VuF32(x.to_bits())))
+    } else {
+        c.peek_at(&[answer], |c| rdq(c, answer))
+    };
     let diff = [
         pos[0] - other[0],
         pos[1] - other[1],
@@ -1282,6 +1290,23 @@ mod tests {
                 fill(c, &mut r, AP_ALLOC_BUF, 0x40);
                 c.bus.write64(CTRL, high_bits(&mut r, seed));
                 seed_nil(c, &mut r);
+                // On about half the seeds the players' `_vb$6cRider` words and the riders the
+                // loops reach (players 0, 1 and the mission rider) are typed, as in a race, their
+                // blocks made wrong: the getter's answer is then read from the typed rider.
+                // Rider 1 overlaps rider 0's block (0x900 apart) and stays a block.
+                if fakes::mix(seed as u64 ^ 0x7e57) & 1 == 1 {
+                    for i in 0..4u32 {
+                        for obj in [AP_PLAYER_OBJS, AP_MISSION_OBJS] {
+                            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                                c,
+                                obj + 0x100 * i + PLAYER_RIDER,
+                            );
+                        }
+                    }
+                    for rider in [AP_RIDERS, AP_RIDERS + 0x900 * 4] {
+                        crate::difftest::adopt_stale::<ssx3_game_base::race::Rider>(c, rider);
+                    }
+                }
                 let out_full = high_bits(&mut r, seed) | AP_OUT as u64;
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;

@@ -40,8 +40,10 @@ use crate::soundsys_20::{mgr_word, opts_word, set_mgr_word};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -82,6 +84,7 @@ const SPCH_CREATE_INSTANCE: u32 = 0x002b_0e60;
 /// (`+0x572c`), the track-group event flag (`+0x5774`), the selected song sed value (`+0x5778`),
 /// the saved game mode (`+0x5824`), the game-module value (`+0x582c`), the music-started flag
 /// (`+0x627c`) and the replay flag (`+0x6298`).
+#[cfg(test)]
 const S_MGR: u32 = 0x0;
 #[cfg(test)]
 const S_BANK_TABLE: u32 = 0x4;
@@ -135,13 +138,14 @@ const SUB_80: u32 = 0x80;
 const SUB_84: u32 = 0x84;
 const RECORD_SIZE: u32 = 0x18;
 
-/// World/game globals: the game module manager chain (`gp-0x848` -> `+0xc0` -> `+0x98` gate
-/// flag and `+0` mode word), the game mode byte (`0x535c11`), the option block word
+/// World/game globals: the game mode manager chain (`gp-0x848` -> `+0xc0`, a typed
+/// `GameModeMan`: `bIsLastHeat` and `iHeatNum`), the game mode byte (`0x535c11`), the option block word
 /// (`0x535610`) and the language file paths.
 const GAME_MODE_BYTE: u32 = 0x0053_5c11;
 const OPTION_BLOCK: u32 = 0x0053_5610;
 const GP_WORLD: i32 = -0x848;
 const WORLD_GAME_MODE: u32 = 0xc0;
+#[cfg(test)]
 const MODE_MANAGER_GATE: u32 = 0x98;
 const PATH_MASK_2: u32 = 0x0048_2df8;
 const PATH_MASK_4: u32 = 0x0048_2e10;
@@ -178,7 +182,7 @@ fn gp_word(c: &mut Cpu, off: i32) -> u32 {
 /// pan, rear and priority constants, and record `0` in the audio system's bank table and
 /// `sample` in its sample table for the new slot.
 fn push_voice_sample(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
-    let mgr = rd32(c, self_.wrapping_add(S_MGR));
+    let mgr = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let sub = mgr.wrapping_add(MGR_SUB);
     let next = mgr_word(c, mgr, MGR_CUR).wrapping_add(1);
     set_mgr_word(c, mgr, MGR_CUR, next);
@@ -247,11 +251,11 @@ fn push_voice_sample(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
     let p = opts_word(c, sub, SUB_7C);
     wr32(c, p.wrapping_add(slot.wrapping_shl(2)), 1);
 
-    let mgr = rd32(c, self_.wrapping_add(S_MGR));
+    let mgr = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let bank_table = read_audio(c, self_, |a| a.bank_sys_bank);
     let slot = mgr_word(c, mgr, MGR_CUR);
     wr32(c, bank_table.wrapping_add(slot.wrapping_shl(2)), 0);
-    let mgr = rd32(c, self_.wrapping_add(S_MGR));
+    let mgr = audio_vbase(c, self_, SsxAudio::BANK_SYS_VBASE);
     let voice_table = read_audio(c, self_, |a| a.bank_sys_patch);
     let slot = mgr_word(c, mgr, MGR_CUR);
     wr32(c, voice_table.wrapping_add(slot.wrapping_shl(2)), sample);
@@ -362,9 +366,9 @@ pub fn ssx_audio_system_play_multiplier_sfx(
         _ => 0x74,
     };
     push_voice_sample(c, self_, sample)?;
-    let holder = rd32(c, self_.wrapping_add(S_MUSIC_HOLDER));
+    let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
     let gain = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [self_, 9, 0])?;
-    let parent = rd32(c, holder);
+    let parent = vbase(c, holder);
     let slot = mgr_word(c, parent, MGR_CUR);
     let gain_table = mgr_word(c, parent, MGR_GAIN_TABLE);
     wr32(c, gain_table.wrapping_add(slot.wrapping_shl(2)), gain);
@@ -419,8 +423,8 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
         read_audio(c, self_, |a| a.race_music_on as u32)
     } else {
         push_voice_sample(c, self_, 0x5e)?;
-        let stream = rd32(c, self_.wrapping_add(S_MUSIC_HOLDER));
-        let parent = rd32(c, stream);
+        let stream = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
+        let parent = vbase(c, stream);
         let sub = parent.wrapping_add(MGR_SUB);
         let slot = mgr_word(c, parent, MGR_CUR);
         let values = opts_word(c, sub, SUB_38);
@@ -440,9 +444,9 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
             c.lbu(at) as u32
         };
         c.sb(record, clamped as u64);
-        let holder = rd32(c, self_.wrapping_add(S_MUSIC_HOLDER));
+        let holder = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
         let gain = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [self_, 9, 0])?;
-        let parent = rd32(c, holder);
+        let parent = vbase(c, holder);
         let slot = mgr_word(c, parent, MGR_CUR);
         let gain_table = mgr_word(c, parent, MGR_GAIN_TABLE);
         wr32(c, gain_table.wrapping_add(slot.wrapping_shl(2)), gain);
@@ -470,7 +474,7 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
         }
         let world = gp_word(c, GP_WORLD);
         let manager = rd32(c, world.wrapping_add(WORLD_GAME_MODE));
-        let run_groups = if rd32(c, manager.wrapping_add(MODE_MANAGER_GATE)) != 0 {
+        let run_groups = if read_game_mode_man(c, manager, |m| m.is_last_heat) != 0 {
             let _ = gcall(c, SSX_AUDIO_SYSTEM_PA_SAY_20C3, [self_])?;
             let _ = gcall(
                 c,
@@ -479,7 +483,7 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
             )?;
             true
         } else {
-            let mode_word = rd32(c, manager);
+            let mode_word = read_game_mode_man(c, manager, |m| m.heat_num) as u32;
             if mode_word == 1 {
                 with_audio(c, self_, |a| a.song_announce_pending = 1);
                 false
@@ -528,8 +532,8 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
             let _ = gcall(c, func, [base.wrapping_add(delta), 0x25, base])?;
         }
     }
-    let stream = rd32(c, self_.wrapping_add(S_MUSIC_HOLDER));
-    let parent = rd32(c, stream);
+    let stream = audio_vbase(c, self_, SsxAudio::MUSIC_SYS_VBASE);
+    let parent = vbase(c, stream);
     let expiry = mgr_word(c, parent, MGR_DURATION).wrapping_add(0x32);
     let _ = gcall(
         c,
@@ -538,8 +542,8 @@ pub fn ssx_audio_system_on_start_gate_open(c: &mut Cpu, self_: u32) -> R<()> {
     )?;
     let world = gp_word(c, GP_WORLD);
     let manager = rd32(c, world.wrapping_add(WORLD_GAME_MODE));
-    let mode_word = rd32(c, manager);
-    with_audio(c, self_, |a| a.gate_drop_heat = mode_word as i32);
+    let heat = read_game_mode_man(c, manager, |m| m.heat_num);
+    with_audio(c, self_, |a| a.gate_drop_heat = heat);
     Ok(())
 }
 
@@ -1187,6 +1191,12 @@ mod tests {
             put32(c, PM_OBJ + 0x874, human);
             put32(c, PM_OBJ + 0x87c, local);
         }
+        // Odd seeds: the virtual-base words typed, their blocks wrong.
+        if seed % 2 == 1 {
+            for at in [PM_SELF, PM_SELF + S_MUSIC_HOLDER, PM_STREAM] {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
         c.g[A0][0] = sx(PM_SELF);
         c.g[A1][0] = kind;
         c.g[A2][0] = if obj == 0 { 0 } else { sx(obj) };
@@ -1389,6 +1399,13 @@ mod tests {
         put32(c, CFG + CFG_G0, g0);
         put32(c, CFG + CFG_G1, g1);
         put32(c, CFG + CFG_UNWIND, unwind);
+        // Odd seeds: the virtual-base words and the game mode manager typed, their blocks wrong.
+        if seed % 2 == 1 {
+            for at in [GA_SELF + S_MGR, GA_SELF + S_MUSIC_HOLDER, GA_STREAM] {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+            crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, GA_MANAGER);
+        }
         c.g[A0][0] = sx(GA_SELF);
         c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
     }

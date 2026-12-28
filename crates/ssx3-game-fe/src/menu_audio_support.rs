@@ -13,8 +13,10 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, MUSIC_SYS, SPEECH_SYS, read_audio, read_audio_base, with_audio, with_audio_base,
+    BANK_MANAGER, MUSIC_SYS, SPEECH_SYS, SsxAudio, audio_vbase, read_audio, read_audio_base,
+    with_audio, with_audio_base,
 };
+use ssx3_game_base::vbase::vbase;
 
 const AUDIO_PLAYER: u32 = 0x118;
 #[cfg(test)]
@@ -65,9 +67,10 @@ fn legacy_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Flow {
     call_ptr(c, target, JOB_RA)
 }
 
+/// The bank manager: `cMusicSys::_vb$10cStreamSys`, then `cStreamSys::_vb$12cBankManager`.
 fn sound_system(c: &mut Cpu, audio: u64) -> u64 {
-    let player = c.lw(field(audio, AUDIO_PLAYER));
-    c.lw(player as u32)
+    let player = audio_vbase(c, audio as u32, SsxAudio::MUSIC_SYS_VBASE);
+    sx(vbase(c, player))
 }
 
 pub fn unload_front_end_audio(c: &mut Cpu, audio: u64) -> Flow {
@@ -107,9 +110,9 @@ pub fn pause_game_audio(c: &mut Cpu, audio: u64) -> Flow {
 pub fn resume_sfx(c: &mut Cpu, audio: u64, trigger_manager_slot: u32) -> Flow {
     if read_audio(c, audio as u32, |a| a.sfx_paused) != 0 {
         // The player is sampled before clearing the flag, its pointee after.
-        let player = c.lw(field(audio, AUDIO_PLAYER));
+        let player = audio_vbase(c, audio as u32, SsxAudio::MUSIC_SYS_VBASE);
         with_audio(c, audio as u32, |a| a.sfx_paused = 0);
-        let sound = c.lw(player as u32);
+        let sound = sx(vbase(c, player));
         legacy_call(c, MONITOR_RESUME, &[sx(field(sound, SOUND_MONITOR))])?;
         let sound = sound_system(c, audio);
         with_audio_base(c, sound as u32, BANK_MANAGER, |a| a.monitor_paused = 0);
@@ -363,33 +366,33 @@ mod tests {
         }
         match target {
             MUSIC_STOP | MUSIC_FADE_OUT => {
-                c.bus.write32(AUDIO + AUDIO_PLAYER, ROOT_TWO);
+                difftest::store32(c, AUDIO + AUDIO_PLAYER, ROOT_TWO);
                 c.bus.write32(AUDIO + AUDIO_MODE, 7);
                 c.bus.write32(AUDIO + AUDIO_NEXT_MODE, 2);
             }
             AUDIO_SET_MODE => {
-                c.bus.write32(AUDIO + AUDIO_PLAYER, ROOT_THREE);
+                difftest::store32(c, AUDIO + AUDIO_PLAYER, ROOT_THREE);
             }
             MONITOR_KILL_TIMERS => {
-                c.bus.write32(AUDIO + AUDIO_PLAYER, ROOT_ONE);
+                difftest::store32(c, AUDIO + AUDIO_PLAYER, ROOT_ONE);
                 c.bus
                     .write32(SOUND_ONE + SOUND_MONITOR_VTABLE, MONITOR_TABLE_TWO);
             }
             MONITOR_RESET => {
-                c.bus.write32(AUDIO + AUDIO_PLAYER, ROOT_TWO);
+                difftest::store32(c, AUDIO + AUDIO_PLAYER, ROOT_TWO);
                 c.bus
                     .write16(MONITOR_TABLE_TWO + MONITOR_STOP_ALL_SLOT, 0x7ffc);
             }
             AUDIO_PAUSE_SFX => {
                 c.bus.write32(AUDIO + AUDIO_GAME_PAUSED, 0x77);
-                c.bus.write32(AUDIO + AUDIO_PLAYER, ROOT_TWO);
+                difftest::store32(c, AUDIO + AUDIO_PLAYER, ROOT_TWO);
             }
             MUSIC_PAUSE => {
                 c.bus.write32(AUDIO + AUDIO_GAME_PAUSED, 0x88);
             }
             MONITOR_RESUME => {
                 assert_eq!(c.bus.read32(AUDIO + AUDIO_SFX_PAUSED), 0);
-                c.bus.write32(AUDIO + AUDIO_PLAYER, ROOT_TWO);
+                difftest::store32(c, AUDIO + AUDIO_PLAYER, ROOT_TWO);
             }
             MONITOR_RESET_DISTANCES => {
                 assert_eq!(c.bus.read32(SOUND_TWO + SOUND_PAUSED), 0);
@@ -634,6 +637,14 @@ mod tests {
         hook!(s08, OVERRIDE_002B3B88, old_player_event, PREV_PLAYER_EVENT);
     }
 
+    /// The audio system's music-system word and the three roots' words typed, their blocks
+    /// wrong (the fakes' root swaps store through them).
+    fn adopt_vbases(c: &mut Cpu) {
+        for at in [AUDIO + AUDIO_PLAYER, ROOT_ONE, ROOT_TWO, ROOT_THREE] {
+            difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+        }
+    }
+
     fn expect_calls(c: &mut Cpu, total: u32) {
         let unwind = c.bus.read32(UNWIND_AT);
         let expected = if unwind < total { unwind + 1 } else { total };
@@ -687,6 +698,10 @@ mod tests {
                 c.bus.write32(UNWIND_AT, seed % 7 - 1);
             }
             expect_calls(c, 5);
+            // The second 21 seeds of every 42: the virtual-base words typed, their blocks wrong.
+            if (seed / 21) % 2 == 1 {
+                adopt_vbases(c);
+            }
         });
     }
 
@@ -737,6 +752,10 @@ mod tests {
                 c.bus.write32(UNWIND_AT, (seed / 3) % 4);
             }
             expect_calls(c, if seed % 3 == 0 { 0 } else { 3 });
+            // The second 12 seeds of every 24: the virtual-base words typed, their blocks wrong.
+            if (seed / 12) % 2 == 1 {
+                adopt_vbases(c);
+            }
         });
     }
 

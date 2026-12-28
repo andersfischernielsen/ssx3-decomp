@@ -35,6 +35,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_focus_man, with_rider};
 use ssx3_game_base::replay::read_replay;
 
@@ -555,7 +556,7 @@ fn pause_player_obj(c: &mut Cpu, p: u32) -> u64 {
 /// `int IsReady_1840(cInput* o)`: the input has a pad and the pad has buttons (a connected
 /// controller).
 fn pause_is_ready(c: &mut Cpu, o: u64) -> bool {
-    let pad = c.lw(o as u32) as u32;
+    let pad = read_input(c, o as u32, |i| i.pad);
     pad != 0 && ssx3_game_input::pad::read(c, pad, |p| p.count != 0)
 }
 
@@ -600,8 +601,8 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
             loop {
                 let race_ptr = module_ai(c, this);
                 let rider = ai_rider_entry(c, race_ptr, RiderTable::Players, i as u32);
-                let player = c.lw(rider.wrapping_add(RIDER_PLAYER_DATA));
-                let active = read_rider(c, player as u32, |x| x.is_local) != 0;
+                let player = ssx3_game_base::vbase::vbase(c, rider.wrapping_add(RIDER_PLAYER_DATA));
+                let active = read_rider(c, player, |x| x.is_local) != 0;
                 if active {
                     let p_full = call_full(
                         c,
@@ -650,8 +651,9 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
                 loop {
                     let race_ptr = module_ai(c, this);
                     let rider = ai_rider_entry(c, race_ptr, RiderTable::Players, i as u32);
-                    let player = c.lw(rider.wrapping_add(RIDER_PLAYER_DATA));
-                    let active = read_rider(c, player as u32, |x| x.is_local) != 0;
+                    let player =
+                        ssx3_game_base::vbase::vbase(c, rider.wrapping_add(RIDER_PLAYER_DATA));
+                    let active = read_rider(c, player, |x| x.is_local) != 0;
                     if active {
                         let p_full = call_full(
                             c,
@@ -753,7 +755,8 @@ pub fn pre_start_screen_ctor(c: &mut Cpu, this_full: u64) -> u64 {
 /// `void GameModeMan_ResetMode(GameModeMan* gm)` (0x2382d8): call the current mode object's
 /// virtual slot 2 (`vt+0x10` delta, `vt+0x14` function) and clear the six mode-history words.
 pub fn game_mode_man_reset_mode(c: &mut Cpu, this: u32) -> R<()> {
-    let mode = c.lw(this.wrapping_add(0x4)) as u32;
+    let mode =
+        ssx3_game_base::gamemode::read_game_mode_man(c, this, |m| m.curr_mode_handler) as u32;
     let table = GAME_MODE_TABLE.wrapping_add(mode << 2);
     let obj = c.lw(table);
     let vt = c.lw(obj as u32);
@@ -2131,6 +2134,15 @@ mod tests {
                     } else {
                         put32(c, o, v);
                         put32(c, v, 0);
+                    }
+                }
+                // Half the variants adopt the App's inputs (after every raw write), so the
+                // pad word is read from the typed object.
+                if (variant / 2) % 2 == 1 {
+                    for p in 0..4u32 {
+                        let o = FIX + 0x3100 + 0x20 * p;
+                        c.note_block(o, 8);
+                        c.object::<ssx3_game_base::input::Input>(o);
                     }
                 }
                 for (i, &p) in pads.iter().enumerate() {

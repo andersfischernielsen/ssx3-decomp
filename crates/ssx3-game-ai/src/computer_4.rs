@@ -40,6 +40,7 @@ use ssx3_game_base::race::{
     with_rider,
 };
 use ssx3_game_base::tick;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -119,7 +120,8 @@ const SLOT_MARKERS: u32 = 1;
 /// (`race::Ai`: the frame counter `tick`, the `riders` table and `riders_allocated`).
 const AIM_HOLDER: u32 = 0x84;
 
-/// The AI actor's rider (the virtual-base pointer in the ground motion part: not a named field).
+/// The AI actor's rider (the virtual-base pointer in the ground motion part, `_vb$6cRider`: read
+/// through `vbase`).
 /// The attack-back timer and decision are `block_timer` / `should_i_block` and the jump marker's
 /// take-off and landing points `start_jump_pos` / `end_jump_pos` of the computer's own fields.
 const AI_RIDER: u32 = 0x18;
@@ -755,7 +757,7 @@ fn find_jump_marker(
     buf: u32,
 ) -> R<u32> {
     let point = buf.wrapping_add(0xc0);
-    let rider = rd32(c, this.wrapping_add(AI_RIDER));
+    let rider = vbase(c, this.wrapping_add(AI_RIDER));
     let (track, dist, x) = read_rider(c, rider, |x| (x.ai_path, x.path_param, x.prev_path_param));
     let (dist, x) = (FpuF32::from_f32(dist), FpuF32::from_f32(x));
     c.f[12] = x.0;
@@ -774,8 +776,14 @@ fn find_jump_marker(
         let start = rdf(c, record.wrapping_add(8));
         c.f[12] = start.0;
         let speed = FpuF32::from_i32(flags >> 4) * unit;
-        // The speed word is the actor's own `desired_speed`, given by address.
-        c.lend_at(&[speed_out], |c| wrf(c, speed_out, speed));
+        // The speed word is the actor's own `desired_speed` (every caller hands it over by
+        // address): the typed field, else the guest word through a window.
+        let own = this.wrapping_add(OWN_FIELDS);
+        if speed_out == own {
+            with_computer_fields(c, own, |f| f.desired_speed = speed.to_f32());
+        } else {
+            c.lend_at(&[speed_out], |c| wrf(c, speed_out, speed));
+        }
         outs.set_flags(
             c,
             [
@@ -785,7 +793,7 @@ fn find_jump_marker(
                 flags as u32 & 1,
             ],
         );
-        let rider = rd32(c, this.wrapping_add(AI_RIDER));
+        let rider = vbase(c, this.wrapping_add(AI_RIDER));
         let now = FpuF32::from_f32(read_rider(c, rider, |x| x.path_param));
         outs.set_below(c, start.le(now) as u32);
         gcall(c, PATH_GET_POINT_AT_DISTANCE, [point, track, 0])?;
@@ -839,7 +847,7 @@ pub fn computer_actor_rider_should_attack_back(c: &mut Cpu, this: u32) -> R<u32>
     let mut i: u32 = 0;
     loop {
         // The index of the rider this AI rides (slot 7 of its interface).
-        let mine = rd32(c, this.wrapping_add(AI_RIDER));
+        let mine = vbase(c, this.wrapping_add(AI_RIDER));
         let index = gvcall(c, mine.wrapping_add(R_IFACE), 0, SLOT_AI_INDEX, &[])?;
         if i != index {
             // Is rider i attacking (slot 8 of its interface)?
@@ -847,7 +855,7 @@ pub fn computer_actor_rider_should_attack_back(c: &mut Cpu, this: u32) -> R<u32>
             let attacking = gvcall(c, other.wrapping_add(R_IFACE), 0, SLOT_ATTACKING, &[])?;
             if attacking != 0 {
                 // Distance to rider i from my rider's table.
-                let table = rd32(c, this.wrapping_add(AI_RIDER));
+                let table = vbase(c, this.wrapping_add(AI_RIDER));
                 let dist = relation_distance(c, table, i);
                 if dist.lt(fc(200.0)) {
                     let other = ai_rider(c, ai, i)?;
@@ -1630,7 +1638,7 @@ mod tests {
     fn find_jump_marker_boundary() {
         store_v0!(o, ssx3_ee::s00::f_0010b980__generated);
         store_v0!(t, a_computer_actor_rider_find_jump_marker);
-        run(o, t, 0x0010_b980, 1500, &|c, r, _| {
+        run(o, t, 0x0010_b980, 1500, &|c, r, seed| {
             arm(c);
             fill(c, r, AI, 0x400);
             fill(c, r, RIDER2, 0x400);
@@ -1662,11 +1670,23 @@ mod tests {
                 put32(c, T_POINT + 4 * i, w);
             }
             put_lit(c, 0x7e08, pickf(r, &[27.77778, 1.0, 0.5]));
+            // Seeds 1 and 2 (mod 4): the speed goes to the actor's own `desired_speed`, as the
+            // game's callers hand it over; odd seeds adopt the `_vb$6cRider` word and the
+            // actor's own fields as live typed objects with wrong bytes behind them (after every
+            // raw write).
+            let speed_out = if matches!(seed % 4, 1 | 2) {
+                AI + OWN_FIELDS
+            } else {
+                OUTS
+            };
+            if seed % 2 == 1 {
+                adopt_actor(c);
+            }
             args(
                 c,
                 &[
                     AI,
-                    OUTS,
+                    speed_out,
                     OUTS + 0x10,
                     OUTS + 0x20,
                     OUTS + 0x30,
@@ -1675,6 +1695,16 @@ mod tests {
                 ],
             );
         });
+    }
+
+    /// The actor's `_vb$6cRider` word and its own fields (`ComputerFields`) as live typed objects
+    /// with wrong bytes behind them: after every raw write of the fixture.
+    fn adopt_actor(c: &mut Cpu) {
+        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, AI + AI_RIDER);
+        crate::difftest::adopt_stale::<ssx3_game_base::race::rider_owner::ComputerFields>(
+            c,
+            AI + OWN_FIELDS,
+        );
     }
 
     // --- ComputerActorRider_ShouldAttackBack. ------------------------------------------------------
@@ -1686,7 +1716,7 @@ mod tests {
     fn should_attack_back_boundary() {
         store_v0!(o, ssx3_ee::s00::f_0010da10__generated);
         store_v0!(t, a_computer_actor_rider_should_attack_back);
-        run(o, t, 0x0010_da10, 2500, &|c, r, _| {
+        run(o, t, 0x0010_da10, 2500, &|c, r, seed| {
             arm(c);
             fill(c, r, AI, 0x400);
             fill(c, r, RIDER2, 0x400);
@@ -1727,6 +1757,11 @@ mod tests {
                 put32(c, AIOBJ + AI_RIDERS + 4 * i, o);
             }
             put_vt(c, r, VT_OTHER, &[(8, ATTACK_FN)]);
+            // Odd seeds: the `_vb$6cRider` word and the actor's own fields are live typed objects
+            // with wrong bytes behind them (after every raw write).
+            if seed % 2 == 1 {
+                adopt_actor(c);
+            }
             args(c, &[AI]);
         });
     }

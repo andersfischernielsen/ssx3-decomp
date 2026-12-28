@@ -45,6 +45,7 @@ use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{AirPredictor, Rider, RiderSphereTree, read_rider, with_rider};
+use ssx3_game_intersect::overlap_gather::overlap_list_gather_all_box;
 
 type R<T> = Result<T, Unwound>;
 
@@ -113,9 +114,10 @@ const SET_COLOR_SCALE: u32 = 0x0030_dba0;
 const SHADOW_SET_PARAMS: u32 = 0x0037_4ce0;
 /// `Math_SinCos(&sin, &cos)` (`f12` = angle).
 const SIN_COS: u32 = 0x0031_be50;
-/// The bounds update `(rider, 0)`, `OverlapList_GatherAll(list, bounds)`,
-/// `Rider_FindNearbyLights(rider)`.
+/// The bounds update `(rider, 0)`, `OverlapList_GatherAll(list, bounds)` (called by value:
+/// the box core), `Rider_FindNearbyLights(rider)`.
 const UPDATE_BOUNDS: u32 = 0x0011_e150;
+#[cfg(test)]
 const GATHER_ALL: u32 = 0x0033_2db8;
 const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 /// The physics object: its constructor and `RiderSphereTree_Init(obj, bones, n, indices, weights,
@@ -127,8 +129,6 @@ const RIDER_RESET: u32 = 0x0011_d390;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// The rider's bounds (`bounds_min`), a pointer handed to `OverlapList_GatherAll`.
-const R_BOUNDS: u32 = 0x400;
 /// Rider words the typed rider does not name: the node indices (`+0x8ac`, `+0x8b4`, `+0x8bc`), the
 /// conjugate quaternions and the part flags.
 const R_NODE_8AC: u32 = 0x8ac;
@@ -812,8 +812,10 @@ fn load_build(c: &mut Cpu, rider: u32) -> R<()> {
 
         // Bounds, the overlap list, the nearby lights.
         gcall(c, UPDATE_BOUNDS, [rider, 0])?;
-        let overlaps = read_rider(c, rider, |x| x.overlap_list);
-        gcall(c, GATHER_ALL, [overlaps, rider.wrapping_add(R_BOUNDS)])?;
+        let (overlaps, min, max) =
+            read_rider(c, rider, |x| (x.overlap_list, x.bounds_min, x.bounds_max));
+        let corner = |v: [f32; 4]| [v[0], v[1], v[2]].map(FpuF32::from_f32);
+        overlap_list_gather_all_box(c, overlaps, corner(min), corner(max))?;
         gcall(c, FIND_NEARBY_LIGHTS, [rider])?;
 
         // The physics object's nodes and weights.
@@ -1095,7 +1097,6 @@ mod tests {
         fk_shadow_params s12 OVERRIDE_00374CE0 f_00374ce0__generated 0x0037_4ce0;
         fk_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated 0x0031_be50;
         fk_bounds s00 OVERRIDE_0011E150 f_0011e150__generated 0x0011_e150;
-        fk_gather s11 OVERRIDE_00332DB8 f_00332db8__generated 0x0033_2db8;
         fk_lights s00 OVERRIDE_00122088 f_00122088__generated 0x0012_2088;
         fk_phys_ctor s10 OVERRIDE_00329910 f_00329910__generated 0x0032_9910;
         fk_phys_init s10 OVERRIDE_003299C8 f_003299c8__generated 0x0032_99c8;
@@ -1169,9 +1170,34 @@ mod tests {
                 c.g[A0][0] = sx(RIDER);
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            without_gather,
             &[],
         );
+    }
+
+    /// The real `OverlapList_GatherAll` the old body calls by address is the typed side's box
+    /// core, a direct call: not compared (the list it fills is).
+    fn without_gather(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] as u32 == GATHER_ALL {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, call)
+        }
+    }
+
+    /// The overlap list state 6 gathers into, over a spatial hash of eight empty roots (the
+    /// gather itself is tested with the rider's `Rider_RefreshOverlaps`).
+    const OVERLAPS: u32 = DATA + 0x30000;
+    const NASH: u32 = DATA + 0x31000;
+
+    fn put_overlaps(c: &mut Cpu, r: &mut Rng) {
+        put32(c, RIDER + R_OVERLAPS, OVERLAPS);
+        crate::difftest::fill(c, r, OVERLAPS, ssx3_game_base::race::OverlapList::SIZE / 4);
+        put32(c, OVERLAPS, NASH);
+        crate::difftest::fill(c, r, NASH, 0x30);
+        for k in 0..8 {
+            crate::difftest::cells::put_root(c, NASH, k, 1, 0);
+        }
     }
 
     /// The load list: `a` entries in the first group, `b` in the second. `kind` 0: poll fixture
@@ -1238,7 +1264,7 @@ mod tests {
             }
         });
         // State 6.
-        run(300, &|_| 6, &|_, _, _| {});
+        run(300, &|_| 6, &|c, r, _| put_overlaps(c, r));
         // Nothing to do.
         run(
             8,

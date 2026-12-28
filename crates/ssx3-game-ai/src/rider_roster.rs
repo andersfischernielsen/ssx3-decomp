@@ -7,6 +7,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0012_98c8, frame_counter, "AI_GetFrameCounter"),
@@ -20,6 +21,7 @@ const RIDER_IS_LOADED: u32 = 0x0011_d640;
 const APP_GP: u32 = 0x848;
 const APP_GAME_MODULE: u32 = 0x84;
 
+/// A player's rider handler `_vb$6cRider` word (the ground motion's, `OBJ_VBASE`): `vbase`.
 const PLAYER_RIDER: u32 = 0x18;
 
 fn ai_get_frame_counter(c: &mut Cpu, gp: u32) -> u64 {
@@ -69,7 +71,7 @@ fn ai_all_players_finished(c: &mut Cpu, ai: u32) -> bool {
             );
             return false;
         };
-        let rider = c.lw(player.wrapping_add(PLAYER_RIDER)) as u32;
+        let rider = vbase(c, player.wrapping_add(PLAYER_RIDER));
         // Negative until the rider crosses the line.
         let time = FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time));
         if !FpuF32::ZERO.le(time) {
@@ -98,7 +100,8 @@ fn all_players_finished(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, RA as CALLER};
+    use crate::difftest::{DATA, GAME_GP, RA as CALLER, adopt_stale};
+    use ssx3_game_base::vbase::VbPtr;
 
     /// The fake runs while this word holds `MAGIC`; the real body runs otherwise.
     const GATE: u32 = DATA + 0x100;
@@ -308,6 +311,13 @@ mod tests {
                     c.bus.write32(PLAYER + 0x100 * i + 0x18, RIDER + 0x1000 * i);
                     let time = if i == player { time } else { 0 };
                     c.bus.write32(RIDER + 0x1000 * i + 0x470, time);
+                }
+                // About half the seeds: the players' `_vb$6cRider` words are live typed words with
+                // wrong bytes behind them (after every raw write).
+                for i in 0..2 {
+                    if (seed ^ (seed >> 3) ^ i) & 1 == 1 {
+                        adopt_stale::<VbPtr>(c, PLAYER + 0x100 * i + 0x18);
+                    }
                 }
             },
         );

@@ -34,6 +34,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_bx::matrix_math::quat_from_two_vectors_at;
 
 type R<T> = Result<T, Unwound>;
 
@@ -46,8 +47,12 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ------------------------------------------------
 
-/// `Quat_FromTwoVectors(Quat* quat, const Vec3* from, const Vec3* to)`: `*quat = rotation * *quat`.
+/// `Quat_FromTwoVectors(Quat* quat, const Vec3* from, const Vec3* to)`: `*quat = rotation * *quat`
+/// (called by value: `quat_from_two_vectors_at`).
+#[cfg(test)]
 const QUAT_FROM_TWO_VECTORS: u32 = 0x0031_bb30;
+/// The rider's `ground_normal`: the `up` most callers pass.
+const R_GROUND_NORMAL: u32 = 0x370;
 /// `float Math_Atan(float)`, `Math_Asin`, `Math_Sin` (`f12` in, `f0` out).
 const MATH_ATAN: u32 = 0x0031_c228;
 const MATH_ASIN: u32 = 0x0031_c128;
@@ -113,7 +118,6 @@ const MINUS_ONE: FpuF32 = FpuF32(0xbf80_0000);
 /// The old frame of `Rider_UpdateOrientation` held its buffers up to `sp+0x70`.
 const ORIENT_FRAME: u32 = 0x70;
 const FR_QUAT: u32 = 0x00;
-const FR_AXIS: u32 = 0x10;
 const FR_SIN: u32 = 0x60;
 const FR_COS: u32 = 0x64;
 const FR_STEP_SIN: u32 = 0x68;
@@ -253,8 +257,8 @@ pub fn rider_update_orientation(
     max_turn: FpuF32,
 ) -> R<()> {
     framed(c, ORIENT_FRAME, |c, buf| {
-        // The rider's local Z axis in world space (w = 0), next to the quaternion the callee
-        // rotates in place.
+        // The rider's local Z axis in world space (w = 0), and the quaternion the callee
+        // rotates in place (in the frame).
         let rotation = rider_rotation(c, rider);
         let [x, y, z, w] = rotation.map(fpu);
         let xx = x * x;
@@ -278,20 +282,26 @@ pub fn rider_update_orientation(
             w: qw,
         };
         c.bus.write128(buf.wrapping_add(FR_QUAT), current.to_bits());
-        wr32(c, buf.wrapping_add(FR_AXIS), ax.0);
-        wr32(c, buf.wrapping_add(FR_AXIS + 4), ay.0);
-        wr32(c, buf.wrapping_add(FR_AXIS + 8), az.0);
-        wr32(c, buf.wrapping_add(FR_AXIS + 12), 0);
         c.f[12] = rate.0;
         c.f[13] = max_turn.0;
-        // `up` is usually the rider's own `ground_normal`.
-        c.peek_at(&[up], |c| {
-            gcall(
-                c,
-                QUAT_FROM_TWO_VECTORS,
-                [buf.wrapping_add(FR_QUAT), buf.wrapping_add(FR_AXIS), up],
-            )
-        })?;
+        // `Quat_FromTwoVectors` with both directions by value: the axis, and `up`, usually the
+        // rider's own `ground_normal` (typed), else read through its pointer.
+        let from = [ax.0, ay.0, az.0, 0];
+        let to = if up == rider.wrapping_add(R_GROUND_NORMAL) {
+            read_rider(c, rider, |r| r.ground_normal.map(f32::to_bits))
+        } else {
+            c.peek_at(&[up], |c| {
+                let q = c.bus.read128(up);
+                std::array::from_fn(|i| (q >> (32 * i)) as u32)
+            })
+        };
+        let value = quat_from_two_vectors_at(c, buf.wrapping_add(FR_QUAT), from, to)?;
+        // What the old callee left in `v0`.
+        let q = value
+            .iter()
+            .rev()
+            .fold(0u128, |q, &w| (q << 32) | u128::from(w));
+        c.g[V0] = [q as u64, (q >> 64) as u64];
         let mut target = rdq(c, buf.wrapping_add(FR_QUAT));
 
         // Is `heading` the zero vector? (It may lie inside the air predictor: guess_land_velocity.)
@@ -351,13 +361,13 @@ pub fn rider_update_orientation(
                 MATH_SIN_COS,
                 [buf.wrapping_add(FR_SIN), buf.wrapping_add(FR_COS)],
             )?;
-            let (ux, uy, uz) = c.peek_at(&[up], |c| {
-                (
-                    rdf(c, up),
-                    rdf(c, up.wrapping_add(4)),
-                    rdf(c, up.wrapping_add(8)),
-                )
-            });
+            let [ux, uy, uz] = if up == rider.wrapping_add(R_GROUND_NORMAL) {
+                read_rider(c, rider, |r| {
+                    [0, 1, 2].map(|i| FpuF32::from_f32(r.ground_normal[i]))
+                })
+            } else {
+                c.peek_at(&[up], |c| [0, 4, 8].map(|k| rdf(c, up.wrapping_add(k))))
+            };
             let sin = rdf(c, buf.wrapping_add(FR_SIN));
             let cos = rdf(c, buf.wrapping_add(FR_COS));
             let yaw_quat: V4 = [vu(sin * ux), vu(sin * uy), vu(sin * uz), vu(cos)];
@@ -678,9 +688,10 @@ mod tests {
     const R_SHADOW: u32 = 0xaa8;
     const UP: u32 = DATA + 0x31000;
     const HEADING: u32 = DATA + 0x31100;
-    /// Fake answers: the rotation mode of `Quat_FromTwoVectors` (0: the real rotation, 1: none,
-    /// 2: none and negated) and the main state.
-    const FX_MODE: u32 = DATA + 0x31200;
+    /// Fake answers: whether the spin's sine and cosine negate the rider's orientation (the
+    /// delta `w` = -1 case) and the main state.
+    const FX_NEGATE: u32 = DATA + 0x31200;
+    const R_GROUND_NORMAL_AT: u32 = 0x370;
     const FX_STATE: u32 = DATA + 0x31204;
     const GM: u32 = DATA + 0x32000;
     const RSTACK: u32 = DATA + 0x33200;
@@ -740,64 +751,10 @@ mod tests {
         };
     }
 
-    /// `rotation * quat` for the rotation taking `from` onto `to` (identity when they are
-    /// parallel), Hamilton product on (x, y, z, w).
-    fn rotate_quat(q: [f64; 4], from: [f64; 3], to: [f64; 3]) -> [f64; 4] {
-        let cr = [
-            from[1] * to[2] - from[2] * to[1],
-            from[2] * to[0] - from[0] * to[2],
-            from[0] * to[1] - from[1] * to[0],
-        ];
-        let d = from[0] * to[0] + from[1] * to[1] + from[2] * to[2];
-        let mut r = [cr[0], cr[1], cr[2], 1.0 + d];
-        let n = r.iter().map(|x| x * x).sum::<f64>().sqrt();
-        r = if n < 1e-6 {
-            [0.0, 0.0, 0.0, 1.0]
-        } else {
-            r.map(|x| x / n)
-        };
-        let (a, b) = (r, q);
-        [
-            a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
-            a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
-            a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
-            a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
-        ]
-    }
-
     // Each fake records only the registers its callee reads, plus `f12`/`f13` (the values the old
     // body leaves in them are part of what is compared) and what the callee reads through its
     // pointers; the fakes' float answers depend on their arguments.
     gated_fakes! {
-        fake_quat s10 OVERRIDE_0031BB30 f_0031bb30__generated |c| {
-            let (a0, a1, a2) = (reg32(c, A0), reg32(c, A1), reg32(c, A2));
-            let q = words(c, a0, 4);
-            let from = words(c, a1, 3);
-            let to = words(c, a2, 3);
-            let mut rec = vec![1];
-            rec.extend(&q);
-            rec.extend(&from);
-            rec.extend(&to);
-            rec.push(c.f[12]);
-            rec.push(c.f[13]);
-            rec_words(c, &rec);
-            let mode = c.bus.read32(FX_MODE);
-            let qd = [fb(q[0]), fb(q[1]), fb(q[2]), fb(q[3])];
-            let out = rotate_quat(
-                qd,
-                [fb(from[0]), fb(from[1]), fb(from[2])],
-                [fb(to[0]), fb(to[1]), fb(to[2])],
-            );
-            for i in 0..4usize {
-                let bits = match mode {
-                    0 => bf(out[i]),
-                    1 => q[i],
-                    _ => q[i] ^ 0x8000_0000,
-                };
-                c.bus.write32(a0 + 4 * i as u32, bits);
-            }
-            0
-        }
         fake_atan s10 OVERRIDE_0031C228 f_0031c228__generated |c| {
             let f12 = c.f[12];
             rec_words(c, &[2, f12]);
@@ -809,6 +766,13 @@ mod tests {
             rec_words(c, &[3, f12]);
             c.bus.write32(a0, bf(fb(f12).psin()));
             c.bus.write32(a1, bf(fb(f12).pcos()));
+            if c.bus.read32(FX_NEGATE) != 0 {
+                c.bus.write32(FX_NEGATE, 0);
+                for i in 0..4 {
+                    let w = c.bus.read32(RIDER + R_QUAT + 4 * i);
+                    c.bus.write32(RIDER + R_QUAT + 4 * i, w ^ 0x8000_0000);
+                }
+            }
             0
         }
         fake_asin s10 OVERRIDE_0031C128 f_0031c128__generated |c| {
@@ -915,13 +879,16 @@ mod tests {
     /// `Rider_UpdateOrientation`. By seed: random unit orientations, up vectors and headings
     /// (the heading zero in each lane combination: all four, a prefix of one, two or three lanes,
     /// so every compare of the zero-vector test is reached); "aligned" seeds (identity
-    /// orientation, the callee leaving it alone, heading on the X axis both signs, along z only
-    /// (`hx = hy = 0`), a lone `w` lane, a lone `x` lane, or zero) that reach the exact-zero
-    /// heading paths (`hy == 0` with `hx` positive, negative and zero) and the tiny-rotation
-    /// reference axis with a positive delta `w`; seeds where the callee negates the orientation
-    /// (delta `w` = -1: the negative half and its tiny-rotation axis); the angle limit both ways
-    /// (random `maxTurn` below and above `angle * rate`); the heading's `y` both signs with `x`
-    /// both signs (the half turn added and subtracted). Not reachable: none.
+    /// orientation, `up` the rider's own local Z axis so the real `Quat_FromTwoVectors` leaves
+    /// it alone, heading on the X axis both signs, along z only (`hx = hy = 0`), a lone `w`
+    /// lane, a lone `x` lane, or zero) that reach the exact-zero heading paths (`hy == 0` with
+    /// `hx` positive, negative and zero) and the tiny-rotation reference axis with a positive
+    /// delta `w`; seeds where the spin's sine and cosine negate the orientation (a lone `w`
+    /// heading: delta `w` = -1, the negative half and its tiny-rotation axis); the angle limit
+    /// both ways (random `maxTurn` below and above `angle * rate`); the heading's `y` both signs
+    /// with `x` both signs (the half turn added and subtracted); `up` the rider's own
+    /// `ground_normal` (1 in 3 random seeds, the rider typed in half of those). The old side
+    /// runs the real `Quat_FromTwoVectors` (the typed side's direct call). Not reachable: none.
     #[test]
     fn rider_update_orientation_boundary() {
         fakes::boundary_mapped(
@@ -942,6 +909,7 @@ mod tests {
                 put_q(c, REF_AXIS, unit(&mut r, 3));
                 let variant = seed % 10;
                 let mut heading;
+                let mut own_up = false;
                 if variant == 0 || variant == 5 {
                     let q = if variant == 0 {
                         [0, 0, 0, 0x3f80_0000]
@@ -949,8 +917,8 @@ mod tests {
                         unit(&mut r, 4)
                     };
                     put_q(c, RIDER + R_QUAT, q);
-                    put_q(c, UP, unit(&mut r, 3));
-                    c.bus.write32(FX_MODE, if variant == 0 { 1 } else { 2 });
+                    put_q(c, UP, local_z(q));
+                    c.bus.write32(FX_NEGATE, (variant == 5) as u32);
                     let one = 0x3f80_0000u32;
                     let half = 0x3f00_0000u32;
                     heading = match (seed / 10) % 6 {
@@ -962,13 +930,18 @@ mod tests {
                         _ => [half, 0, 0, 0],
                     };
                     if variant == 5 {
-                        heading = [0; 4];
+                        heading = [0, 0, 0, half];
                     }
                 } else {
                     let q = unit(&mut r, 4);
                     put_q(c, RIDER + R_QUAT, q);
-                    put_q(c, UP, unit(&mut r, 3));
-                    c.bus.write32(FX_MODE, 0);
+                    let up = unit(&mut r, 3);
+                    put_q(c, UP, up);
+                    c.bus.write32(FX_NEGATE, 0);
+                    if seed % 3 == 1 {
+                        own_up = true;
+                        put_q(c, RIDER + R_GROUND_NORMAL_AT, up);
+                    }
                     heading = unit(&mut r, 4);
                     match seed % 7 {
                         0 => heading = [0; 4],
@@ -980,14 +953,42 @@ mod tests {
                 }
                 put_q(c, HEADING, heading);
                 c.g[A0][0] = sx(RIDER);
-                c.g[A1][0] = sx(UP);
+                c.g[A1][0] = sx(if own_up {
+                    RIDER + R_GROUND_NORMAL_AT
+                } else {
+                    UP
+                });
                 c.g[A2][0] = sx(HEADING);
                 c.f[12] = r.f32(20.0) & 0x7fff_ffff;
                 c.f[13] = r.f32(10.0) & 0x7fff_ffff;
+                if own_up && (seed / 3) % 2 == 1 {
+                    crate::difftest::hold_live::<ssx3_game_base::race::Rider>(c, RIDER);
+                }
             },
-            fakes::kernel_map,
+            without_quat,
             &[],
         );
+    }
+
+    /// The real `Quat_FromTwoVectors` the old body calls by address is the typed side's direct
+    /// call (`quat_from_two_vectors_at`): not compared (what it writes and calls is).
+    fn without_quat(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] as u32 == QUAT_FROM_TWO_VECTORS {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, call)
+        }
+    }
+
+    /// The rider's local Z axis for the orientation `q`, with the old body's FPU operations:
+    /// as `up`, `Quat_FromTwoVectors` finds no rotation (the cross product is exactly zero).
+    fn local_z(q: [u32; 4]) -> [u32; 4] {
+        let [x, y, z, w] = q.map(FpuF32);
+        let sq2 = x * x + y * y;
+        let sq2 = sq2 + sq2;
+        let ay = z * y - w * x;
+        let ax = z * x + w * y;
+        [(ax + ax).0, (ay + ay).0, (FpuF32::ONE - sq2).0, 0]
     }
 
     fn old_shadow(c: &mut Cpu) {

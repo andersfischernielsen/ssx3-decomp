@@ -52,6 +52,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::read_hud;
 use ssx3_game_base::pathfinder::{read_track, with_track};
+use ssx3_game_base::race::read_rider;
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_colour_value, elem_position_value, elem_scale_value,
 };
@@ -640,6 +641,8 @@ const SPD_UNITS_FLAG: u32 = 0x8_0000;
 /// `GetVelocity` slot (`0x10` bytes: slot 2).
 const SPD_RIDER_VELOCITY: u32 = 0x6c0;
 const SPD_SLOT_GET_VELOCITY: u32 = 2;
+/// `cRider::mVelocity`: where the getter's answer points in the game.
+const SPD_RIDER_VELOCITY_FIELD: u32 = 0x1e0;
 /// The speedometer's HUD element in the HUD elements array and its alignment bytes.
 const SPD_ELEM: u32 = 0x384;
 const SPD_ELEM_ALIGN_X: u32 = 0x3a4;
@@ -676,16 +679,10 @@ fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     FpuF32(rd32(c, gp.wrapping_sub(off)))
 }
 
-/// The length of the quadword at `a` as the old body computes it on VU0: `lqc2`, the product,
+/// The length of a quadword as the old body computes it on VU0: `lqc2`, the product,
 /// `adda.x`/`madda.x`/`madd.x` with `vf6.x = 1` (x + y, then + z, then + w), `vsqrt`, `cfc2 Q`.
-fn quad_length(c: &mut Cpu, a: u32) -> FpuF32 {
-    let q = c.bus.read128(a);
-    let v = [
-        VuF32(q as u32),
-        VuF32((q >> 32) as u32),
-        VuF32((q >> 64) as u32),
-        VuF32((q >> 96) as u32),
-    ];
+fn quad_length(q: [u32; 4]) -> FpuF32 {
+    let v = q.map(VuF32);
     let p = [v[0] * v[0], v[1] * v[1], v[2] * v[2], v[3] * v[3]];
     let acc = p[0] + p[1];
     let acc = VuF32::madd(acc, VuF32::ONE, p[2]);
@@ -720,7 +717,18 @@ pub fn hud_draw_speedometer(c: &mut Cpu, hud: u32, elems: u32, rider: u32, x: u3
         SPD_SLOT_GET_VELOCITY,
         &[],
     )?;
-    let length = c.peek_at(&[velocity as u32], |c| quad_length(c, velocity));
+    // The game's getter answers `&rider.velocity`: the typed field. Any other answer is read
+    // through a window (`lqc2` ignores the low four address bits).
+    let velocity = velocity as u32;
+    let q = if velocity == rider.wrapping_add(SPD_RIDER_VELOCITY_FIELD) && velocity & 15 == 0 {
+        read_rider(c, rider, |r| r.velocity).map(f32::to_bits)
+    } else {
+        c.peek_at(&[velocity], |c| {
+            let q = c.bus.read128(velocity);
+            [0, 32, 64, 96].map(|bit| (q >> bit) as u32)
+        })
+    };
+    let length = quad_length(q);
     let speed_scale = lit(c, SPD_GP_SPEED_SCALE);
     let mut speed = length * speed_scale;
     let mut label = SPD_LABEL_A;
@@ -1376,6 +1384,8 @@ mod tests {
     const SPD_RIDER: u32 = F + 0x1_4000;
     const SPD_VT: u32 = F + 0x1_5000;
     const SPD_VEC: u32 = F + 0x1_5100;
+    /// What the velocity method answers: `SPD_VEC`, or (the game's shape) the rider's velocity.
+    const SPD_ANSWER: u32 = SPD_GATE + 8;
 
     macro_rules! speedo_fakes {
         ($($name:ident $shard:ident $slot:ident $gen:ident |$c:ident| $body:expr;)*) => {
@@ -1497,15 +1507,24 @@ mod tests {
         c.bus
             .write8(SPD_ELEMS + SPD_ELEM_ALIGN_Y, (r.next_u32() % 3) as u8);
         // The rider's velocity provider: a vtable slot with a small delta to the fake method,
-        // answering `SPD_VEC` (the test map), a vector of one to four digits of speed.
+        // answering `SPD_ANSWER` (the test map), a vector of one to four digits of speed.
         c.bus.write32(SPD_RIDER + SPD_RIDER_VELOCITY, SPD_VT);
         let delta = (r.next_u32() % 0x20) as i32 * 4 - 0x40;
         c.bus.write16(SPD_VT + 0x10, delta as i16 as u16);
         c.bus.write32(SPD_VT + 0x14, fakes::FAKE);
         let magnitude = [0.0, 20.0, 400.0, 1500.0, 3500.0][seed as usize % 5];
+        // A third of the seeds take the game's shape: the method answers the rider's velocity,
+        // adopted with wrong bytes behind it in half of them.
+        let typed = (seed / 10) % 3;
+        let vec = if typed != 0 {
+            SPD_RIDER + SPD_RIDER_VELOCITY_FIELD
+        } else {
+            SPD_VEC
+        };
+        c.bus.write32(SPD_ANSWER, vec);
         for k in 0..4 {
             let v = r.f32(magnitude);
-            c.bus.write32(SPD_VEC + 4 * k, v);
+            c.bus.write32(vec + 4 * k, v);
         }
         // Settings word 0: the units flag both ways.
         let w0 = c.bus.read32(SPD_SETTINGS) & !SPD_UNITS_FLAG;
@@ -1519,15 +1538,18 @@ mod tests {
         c.g[A1][0] = sx(SPD_ELEMS);
         c.g[A2][0] = sx(SPD_RIDER);
         c.g[A3][0] = sx(r.next_u32());
+        if typed == 2 {
+            crate::difftest::adopt_stale::<ssx3_game_base::race::Rider>(c, SPD_RIDER);
+        }
     }
 
-    fn speedo_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+    fn speedo_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
         match r[0] as u32 {
             // The old body's `HUD_AlignElemPos` runs for real: its own entry is not compared, the
             // alignment helpers it calls are.
             0x001f_10f8 => fakes::Map::Drop(0),
             // The velocity method of the fixture's provider answers the vector.
-            t if t == fakes::FAKE => fakes::Map::AsWith(*r, SPD_VEC as u64),
+            t if t == fakes::FAKE => fakes::Map::AsWith(*r, u64::from(c.bus.read32(SPD_ANSWER))),
             _ => fakes::Map::Keep,
         }
     }

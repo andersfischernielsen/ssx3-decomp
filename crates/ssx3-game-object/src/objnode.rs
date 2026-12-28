@@ -28,7 +28,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{node_type, with_node};
+use ssx3_game_base::obj_node::{node_type, with_bucket_man, with_node};
 
 type R<T> = Result<T, Unwound>;
 
@@ -233,12 +233,13 @@ pub fn sync_process_ctor(c: &mut Cpu, self_full: u64, a1: u64, type_full: u64, a
 
 // --- ProcessList_ctor. -------------------------------------------------------------------------
 
-/// `void ProcessList_ctor(ProcessList* self)` (0x3549d0): clear both head words (next, then the
-/// list head) and return the whole incoming `self` in `v0`.
+/// `cBucketMan::cBucketMan` (`ProcessList_ctor`, 0x3549d0): clear `Buckets`, then `NumBuckets`
+/// (a view: `ProcessList_Init` adopts the manager), and return the whole incoming `self` in `v0`.
 pub fn process_list_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
-    let head = this_full as u32;
-    c.sw(head.wrapping_add(4), 0);
-    c.sw(head, 0);
+    with_bucket_man(c, this_full as u32, |m| {
+        m.buckets = 0;
+        m.num_buckets = 0;
+    });
     Ok(this_full)
 }
 
@@ -714,7 +715,8 @@ mod tests {
 
     // --- ProcessList_ctor. --------------------------------------------------------------------
     // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges): clears both
-    // head words and returns the whole 64-bit incoming `self` (high bits included).
+    // manager words and returns the whole 64-bit incoming `self` (high bits included). The
+    // manager is live (stale block) on about half the seeds.
 
     pair!(
         old_process_list_ctor,
@@ -738,6 +740,9 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                crate::difftest::maybe_stale::<ssx3_game_base::obj_node::BucketMan>(
+                    c, &mut r, list,
+                );
             },
             fakes::kernel_map,
             &[],

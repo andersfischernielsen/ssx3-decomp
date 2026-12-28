@@ -17,8 +17,12 @@
 //! A node's word at an offset past the cell (an octant other than 0 or 1 per axis, a list past
 //! the third: only states a fixture builds) is the guest word there, in a window (`cell_word`).
 //! The fresh node's `memset` of its child words runs in a lent window of the cell. The keys are
-//! raw guest words read through their pointers; a caller that hands a root of the typed hash as
-//! `my` or `at` peeks it for the call (`SpatialHash_Update`, `SpatialHash_Insert`).
+//! raw guest words read through their pointers by the register entries; the value entries
+//! (`spatial_hash_move_key`, `spatial_hash_insert_at_key_key`) take the start key as a [`Key`],
+//! which the typed callers (`SpatialHash_Update`, `SpatialHash_Insert`) read from the typed hash.
+//! `SpatialHash_Remove` gets its key in a frame copy: its port is in `ssx3-game-object`, which
+//! this crate cannot call. `AIFwdDiffCache_BuildEntry` takes the VU0 output by value
+//! (`vu0_copy_output_value`) and writes it into the typed entry.
 //!
 //! The key words the old spatial-hash bodies re-read after calls (`my`, `new` and `target`
 //! keys) are read once: nothing a callee does writes them. Keys and cells are plain `u32`
@@ -42,6 +46,7 @@
 //! as in the old body.
 
 use crate::abi::{arg, farg, ret, set_ret};
+use crate::aifwddiff::Key;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -49,8 +54,9 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::{NashCell, read_cell, with_cell};
 use ssx3_game_base::race::{
-    FwdDiff, FwdInfo, read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
+    FwdInfo, read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
 };
+use ssx3_game_util::vu_cache::vu0_copy_output_value;
 
 type R<T> = Result<T, Unwound>;
 
@@ -78,8 +84,6 @@ pub const FD_SRC_KEY: u32 = 0x150;
 /// A cache entry: the VU0 output block, then 0x51 rows and 9 rows of 0x40 bytes whose first
 /// three quadwords' x lanes are reset to the fill values `.lit4` holds at `gp - 0x2e04` and
 /// `gp - 0x2e00`.
-/// The vertex grid the VU0 output copy writes: 100 quadwords.
-pub const FD_VERTEX_BYTES: u32 = 0x640;
 #[cfg(test)]
 pub const FD_ROWS_A: u32 = 0x650;
 #[cfg(test)]
@@ -128,15 +132,19 @@ const FDC_RESET_ENTRIES: u32 = 0x0032_7c68;
 /// `SpatialHash_InsertAtKey(node, list, item, target; t0 = at)`,
 /// `SpatialHash_Move(node, list, item, old, new; t0..t1 = new, my)`.
 const SHM_REMOVE: u32 = 0x0032_84b8;
+#[cfg(test)]
 const SHM_INSERT_AT_KEY: u32 = 0x0032_8660;
+#[cfg(test)]
 const SHM_MOVE: u32 = 0x0032_8808;
 /// `EA_MemAllocNamed(size, name, flags, 0)`, `__builtin_delete(ptr)`, `memset(p, 0, n)`.
 const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const MEMSET: u32 = 0x003e_6448;
-/// `Vu0_LoadRegsAndCall(regs, coeffs)`, `Vu0_ReadVI1(regs)`, `Vu0_CopyOutputMem(regs, out)`.
+/// `Vu0_LoadRegsAndCall(regs, coeffs)`, `Vu0_ReadVI1(regs)` (`Vu0_CopyOutputMem(regs, out)` is
+/// read by value: `vu0_copy_output_value`).
 const VU0_LOAD_REGS_AND_CALL: u32 = 0x0039_1418;
 const VU0_READ_VI1: u32 = 0x0039_14f8;
+#[cfg(test)]
 const VU0_COPY_OUTPUT_MEM: u32 = 0x0039_1480;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -441,11 +449,9 @@ pub fn collide_sphere_vs_box_edges(
 // --- SpatialHash_Move. -------------------------------------------------------------------------
 
 /// `void SpatialHash_Move(node, list, item, old, new, my)` (0x328808; `old`, `new` and `my` are
-/// keys, `my` the key of `node`'s cell): move `item` from the cell `old` to the cell `new`
-/// below `node`. A new cell at this node's level only changes lists here; an old cell at this
-/// node's level is unlinked and re-inserted; otherwise the item leaves the old child (freed
-/// when it ends up empty) and enters the new one (allocated when absent), or, when both lie in
-/// the same child, the move recurses into it.
+/// keys, `my` the key of `node`'s cell): the register entry. It reads `my` through the pointer
+/// (a root of the typed hash is peeked by a register-level caller) and runs
+/// [`spatial_hash_move_key`].
 pub fn spatial_hash_move(
     c: &mut Cpu,
     node: u32,
@@ -455,70 +461,91 @@ pub fn spatial_hash_move(
     new: u32,
     my: u32,
 ) -> R<()> {
-    let my_level = rd32(c, my.wrapping_add(KEY_LEVEL));
-    let new_level = rd32(c, new.wrapping_add(KEY_LEVEL));
-    if new_level == my_level {
-        gcall_t(c, SHM_REMOVE, [node, list, item, old], [my, 0, 0, 0])?;
-        push_item(c, node, list, item);
-        return Ok(());
-    }
-    let old_level = rd32(c, old.wrapping_add(KEY_LEVEL));
-    if old_level == my_level {
-        unlink_item(c, node, list, item);
-        gcall_t(c, SHM_INSERT_AT_KEY, [node, list, item, new], [my, 0, 0, 0])?;
-        return Ok(());
-    }
-    let old_sh = my_level.wrapping_sub(old_level).wrapping_sub(1) & 31;
-    let new_sh = my_level.wrapping_sub(new_level).wrapping_sub(1) & 31;
-    let m2: [u32; 3] = std::array::from_fn(|a| rd32(c, my.wrapping_add(KEY_X + 4 * a as u32)) << 1);
-    let old_o = octant(c, old, old_sh, m2);
-    let new_o = octant(c, new, new_sh, m2);
-    if old_o == new_o {
-        let child = cell_word(c, node, child_offset(new_o));
-        return framed(c, 0x10, |c, buf| {
-            put_key(c, buf, child_key(my_level, m2, new_o));
-            gcall_t(c, SHM_MOVE, [child, list, item, old], [new, buf, 0, 0])?;
-            Ok(())
-        });
-    }
-    framed(c, 0x20, |c, buf| {
-        let (old_key, new_key) = (buf, buf.wrapping_add(0x10));
-        put_key(c, old_key, child_key(my_level, m2, old_o));
+    let my = std::array::from_fn(|i| rd32(c, my.wrapping_add(4 * i as u32)));
+    spatial_hash_move_key(c, node, list, item, old, new, Key::from_words(my))
+}
+
+/// [`spatial_hash_move`] with the key of `node`'s cell by value (the typed hash's root key is
+/// passed straight from the hash): move `item` from the cell `old` to the cell
+/// `new` below `node`. A new cell at this node's level only changes lists here; an old cell at
+/// this node's level is unlinked and re-inserted; otherwise the item leaves the old child (freed
+/// when it ends up empty) and enters the new one (allocated when absent), or, when both lie in
+/// the same child, the move continues in it (a loop here: the old body recursed by address).
+///
+/// `my` is read once: the old body read its words again after the removal and the delete of the
+/// old child, which only differs when `my` lives inside that freed child (no caller's key does:
+/// the root keys sit in the hash and the child keys in the caller's frame). `Remove` reads its
+/// key by address (its port is in `ssx3-game-object`, out of this crate's reach): it gets a frame
+/// copy.
+pub(crate) fn spatial_hash_move_key(
+    c: &mut Cpu,
+    mut node: u32,
+    list: u32,
+    item: u32,
+    old: u32,
+    new: u32,
+    my: Key,
+) -> R<()> {
+    let mut my = my.words();
+    loop {
+        let my_level = my[0];
+        let new_level = rd32(c, new.wrapping_add(KEY_LEVEL));
+        if new_level == my_level {
+            framed(c, 0x10, |c, buf| {
+                put_key(c, buf, my);
+                gcall_t(c, SHM_REMOVE, [node, list, item, old], [buf, 0, 0, 0])
+            })?;
+            push_item(c, node, list, item);
+            return Ok(());
+        }
+        let old_level = rd32(c, old.wrapping_add(KEY_LEVEL));
+        if old_level == my_level {
+            unlink_item(c, node, list, item);
+            return spatial_hash_insert_at_key_key(c, node, list, item, new, Key::from_words(my));
+        }
+        let old_sh = my_level.wrapping_sub(old_level).wrapping_sub(1) & 31;
+        let new_sh = my_level.wrapping_sub(new_level).wrapping_sub(1) & 31;
+        let m2: [u32; 3] = [my[1] << 1, my[2] << 1, my[3] << 1];
+        let old_o = octant(c, old, old_sh, m2);
+        let new_o = octant(c, new, new_sh, m2);
+        if old_o == new_o {
+            node = cell_word(c, node, child_offset(new_o));
+            my = child_key(my_level, m2, new_o);
+            continue;
+        }
         let old_slot = child_offset(old_o);
         let child = cell_word(c, node, old_slot);
-        gcall_t(c, SHM_REMOVE, [child, list, item, old], [old_key, 0, 0, 0])?;
+        framed(c, 0x10, |c, buf| {
+            put_key(c, buf, child_key(my_level, m2, old_o));
+            gcall_t(c, SHM_REMOVE, [child, list, item, old], [buf, 0, 0, 0])
+        })?;
         let child = cell_word(c, node, old_slot);
         if node_is_empty(c, child) {
             gcall(c, BUILTIN_DELETE, [child])?;
             set_cell_word(c, node, old_slot, 0);
         }
         let new_slot = child_offset(new_o);
-        // The new child's key is built from `my`'s words read again, after the stores of the
-        // removal, the delete and the cleared slot (`my` may live in the freed child).
-        let level_now = rd32(c, my.wrapping_add(KEY_LEVEL));
-        let m2_now: [u32; 3] =
-            std::array::from_fn(|a| rd32(c, my.wrapping_add(KEY_X + 4 * a as u32)) << 1);
-        put_key(c, new_key, child_key(level_now, m2_now, new_o));
         if cell_word(c, node, new_slot) == 0 {
             let fresh = new_node(c)?;
             set_cell_word(c, node, new_slot, fresh);
         }
         let target = cell_word(c, node, new_slot);
-        gcall_t(
+        return spatial_hash_insert_at_key_key(
             c,
-            SHM_INSERT_AT_KEY,
-            [target, list, item, new],
-            [new_key, 0, 0, 0],
-        )?;
-        Ok(())
-    })
+            target,
+            list,
+            item,
+            new,
+            Key::from_words(child_key(my_level, m2, new_o)),
+        );
+    }
 }
 
 // --- SpatialHash_InsertAtKey. ------------------------------------------------------------------
 
-/// `void SpatialHash_InsertAtKey(node, list, item, target, at)` (0x328660): walk from the cell
-/// at `at` (any byte alignment) down to the cell `target`, allocating the nodes on the way that
-/// are absent, and put `item` on list `list` of the node reached.
+/// `void SpatialHash_InsertAtKey(node, list, item, target, at)` (0x328660): the register entry.
+/// The key at `at` (any byte alignment) is read through the pointer and handed to
+/// [`spatial_hash_insert_at_key_key`].
 pub fn spatial_hash_insert_at_key(
     c: &mut Cpu,
     node: u32,
@@ -527,8 +554,23 @@ pub fn spatial_hash_insert_at_key(
     target: u32,
     at: u32,
 ) -> R<()> {
-    let mut cell: [u32; 4] =
-        std::array::from_fn(|i| rd_unaligned(c, at.wrapping_add(4 * i as u32)));
+    let k: [u32; 4] = std::array::from_fn(|i| rd_unaligned(c, at.wrapping_add(4 * i as u32)));
+    spatial_hash_insert_at_key_key(c, node, list, item, target, Key::from_words(k))
+}
+
+/// `SpatialHash_InsertAtKey` with the start key by value (the typed hash's root key goes in
+/// straight from the hash): walk from the cell `at` down to the cell `target` (a pointer to its
+/// key), allocating the nodes on the way that are absent, and put `item` on list `list` of the
+/// node reached.
+pub(crate) fn spatial_hash_insert_at_key_key(
+    c: &mut Cpu,
+    node: u32,
+    list: u32,
+    item: u32,
+    target: u32,
+    at: Key,
+) -> R<()> {
+    let mut cell = at.words();
     let mut node = node;
     // The target key is read again on every pass (and for the test): a fresh node the pool
     // hands out over the target's own words clears them, and the old body sees that.
@@ -567,14 +609,13 @@ pub fn ai_fwd_diff_cache_build_entry(c: &mut Cpu, this: u32, src: u32, entry: u3
     )?;
     gcall(c, FDC_RESET_ENTRIES, [this, entry])?;
     gcall(c, VU0_READ_VI1, [regs])?;
-    // The microprogram's output copy writes the entry's vertex grid through the pointer.
-    c.lend_span(entry.wrapping_add(FwdDiff::VERTEX), FD_VERTEX_BYTES, |c| {
-        gcall(
-            c,
-            VU0_COPY_OUTPUT_MEM,
-            [regs, entry.wrapping_add(FwdDiff::VERTEX)],
-        )
-    })?;
+    // The microprogram's output (`Vu0_CopyOutputMem`) goes into the entry's vertex grid by value.
+    let grid = vu0_copy_output_value(c);
+    with_fwd_diff(c, entry, |e| {
+        for (v, q) in e.vertex.iter_mut().zip(grid) {
+            *v = [q.x.0, q.y.0, q.z.0, q.w.0].map(f32::from_bits);
+        }
+    });
     Ok(())
 }
 
@@ -783,6 +824,14 @@ mod tests {
         put32(c, POOL_NEXT, POOL);
         let pattern = r.next_u32();
         put32(c, VU_PATTERN, pattern);
+        // The VU0 output the typed side reads by value is what the old side's fake copy writes.
+        for i in 0..0x190u32 {
+            put32(
+                c,
+                ssx3_game_util::vu_cache::VU0_OUTPUT_MEM + 4 * i,
+                pattern ^ i,
+            );
+        }
         fill(c, &mut r, POOL, 0x400);
         r
     }
@@ -1218,6 +1267,15 @@ mod tests {
         c.g[T1][0] = sx(MV_CELL);
     }
 
+    /// The old body's recursion and its `InsertAtKey` calls are internal to the typed one (a loop
+    /// and a direct call): not compared. Their callees' calls are.
+    fn move_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            SHM_MOVE | SHM_INSERT_AT_KEY => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
     #[test]
     fn spatial_hash_move_boundary() {
         fakes::boundary_mapped(
@@ -1225,7 +1283,7 @@ mod tests {
             a_spatial_hash_move,
             SEEDS,
             &move_fixture,
-            fakes::kernel_map,
+            move_map,
             &[],
         );
     }
@@ -1262,6 +1320,14 @@ mod tests {
         c.g[A2][0] = sx(BE_ENTRY);
     }
 
+    /// The output copy is by value on the typed side: the old side's call is not compared.
+    fn build_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            VU0_COPY_OUTPUT_MEM => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
     #[test]
     fn ai_fwd_diff_cache_build_entry_boundary() {
         fakes::boundary_mapped(
@@ -1269,7 +1335,7 @@ mod tests {
             a_ai_fwd_diff_cache_build_entry,
             SEEDS,
             &build_fixture,
-            fakes::kernel_map,
+            build_map,
             &[],
         );
     }

@@ -3,22 +3,21 @@
 //! `list-n20-sound-ssxaudio-1`).
 //!
 //! The audio system is a typed object (`ssx3_game_base::audio::SsxAudio`): its named fields are
-//! read and written through `read_audio`/`with_audio`; the vptrs and virtual-base pointers stay
-//! guest bytes. Calls into functions not typed here (and calls to the
-//! sibling typed functions in this file, so the call logs match) are `gcall`s by address.
+//! read and written through `read_audio`/`with_audio`; its five virtual-base pointers are typed
+//! words (`ssx3_game_base::vbase`, read through [`sound_object`]); the vptrs stay guest bytes.
+//! Calls into functions not typed here (and calls to the sibling typed functions in this file,
+//! so the call logs match) are `gcall`s by address.
 //!
 //! Floats: the FPU arithmetic goes through [`FpuF32`] in the old instruction order; the VU0
 //! macro-mode transform of [`ssx_audio_system_compute_3d_pan`] is reproduced lane by lane with
 //! [`VuF32`]. `.lit4` constants are read through `gp` as the old bodies do.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames and their saves, event timing inside
-//! the fixed 0..17 bank loop except the old `event_due` back-edge check, VU0/FPR residue and the
-//! stale argument registers the old bodies left for callees that do not read them. Kernel
-//! services: none.
+//! Not reproduced on purpose: cycle charges, stack frames and their saves, the event back-edge of
+//! the fixed 0..17 bank loop, VU0/FPR residue and the stale argument registers the old bodies left
+//! for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
 use crate::sound_state::{BankMonitorInstance, instance_source};
@@ -26,8 +25,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
-use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::race::{Ai, GameCamera, GameModule, Rider, read_rider};
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -89,6 +90,18 @@ fn fpu(v: f32) -> FpuF32 {
 /// A [`FpuF32`] as the typed audio system's float field.
 fn field_f32(v: FpuF32) -> f32 {
     f32::from_bits(v.0)
+}
+
+/// The music system's `cStreamSys` of the audio system at `sys` (`cMusicSys::_vb$10cStreamSys`).
+fn music_streams(c: &mut Cpu, sys: u32) -> u32 {
+    audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE)
+}
+
+/// The sound object of the audio system at `sys` (its `cBankManager`), through both virtual-base
+/// words: the music system's `cStreamSys`, then that one's `_vb$12cBankManager`.
+fn sound_object(c: &mut Cpu, sys: u32) -> u32 {
+    let streams = music_streams(c, sys);
+    vbase(c, streams)
 }
 
 /// A `.lit4` float at `gp + off`.
@@ -170,8 +183,7 @@ pub fn ssx_audio_system_create(c: &mut Cpu) -> R<()> {
         c.sw(singleton, built as u64);
     }
     let sound = rd32(c, singleton);
-    let root = rd32(c, sound.wrapping_add(0x118));
-    let monitor = rd32(c, root);
+    let monitor = sound_object(c, sound);
     gcall(
         c,
         BANK_MONITOR_INSTALL_TICK_CALLBACK,
@@ -193,8 +205,7 @@ pub fn ssx_audio_system_destroy(c: &mut Cpu) -> R<()> {
     let singleton = gp(c).wrapping_add(0x410);
     let sound = rd32(c, singleton);
     if sound != 0 {
-        let root = rd32(c, sound.wrapping_add(0x118));
-        let object = rd32(c, root);
+        let object = sound_object(c, sound);
         let vtable = rd32(c, object.wrapping_add(0x1d4));
         let delta = c.lh(vtable.wrapping_add(8)) as u32;
         let func = rd32(c, vtable.wrapping_add(0xc));
@@ -214,9 +225,9 @@ fn a_ssx_audio_system_destroy(c: &mut Cpu) {
 /// manager's stop-all with `*[ *[sys + 0x118] + 0x1d8 ]` and the mode; when its whole result is
 /// 2 remember the mode at `sys + 0x62b0`. Returns the callee's whole `v0`.
 pub fn ssx_audio_system_set_output_mode(c: &mut Cpu, sys: u32, mode: u32) -> R<u64> {
-    let root = rd32(c, sys.wrapping_add(0x118));
-    let vtable = rd32(c, root);
-    let target = rd32(c, vtable.wrapping_add(0x1d8));
+    let bank = sound_object(c, sys);
+    // `cSndPlayOpts::_vb$9cSoundSys`, the first word of the bank manager's bank monitor.
+    let target = vbase(c, bank.wrapping_add(0x1d8));
     c.g[A0][0] = sx(target);
     c.g[A1][0] = sx(mode);
     call_ptr(c, SOUND_MANAGER_REF_STOPALL, JOB_RA)?;
@@ -361,6 +372,21 @@ pub fn ssx_audio_system_compute_3d_pan_value(c: &mut Cpu, this: u32, emitter: u3
     })
 }
 
+/// `cRider::mPosition`, the source a rider's sounds keep a pointer to.
+const RIDER_POSITION: u32 = 0x110;
+
+/// The emitter's source position (x, y, z bits) through its `position` pointer `pos`: a rider's
+/// own position (`&rider.position`, the typed field when a typed rider lives there), else the
+/// instance's own copy or the caller's position read through a window.
+fn emitter_source(c: &mut Cpu, emitter: u32, pos: u32) -> [u32; 3] {
+    let rider = pos.wrapping_sub(RIDER_POSITION);
+    if pos & 15 == 0 && c.live_object::<Rider>(rider).is_some() {
+        let p = read_rider(c, rider, |r| r.position);
+        return [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
+    }
+    instance_source(c, emitter, pos)
+}
+
 fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) -> R<FpuF32> {
     let app = call_v0(c, SSX_AUDIO_SYSTEM_GET_APP, [this])? as u32;
     if rd32(c, app.wrapping_add(0x84)) == 0 {
@@ -368,13 +394,11 @@ fn place_emitter(c: &mut Cpu, this: u32, emitter: u32, out: &mut PanOutput<'_>) 
     }
     let module = call_v0(c, GET_GAME_MODULE, [this])? as u32;
     let player = c.read_object::<BankMonitorInstance, _>(emitter, |i| i.player);
-    let players = c.read_object::<GameModule, _>(module, |g| g.view_man);
+    let views = c.read_object::<GameModule, _>(module, |g| g.view_man);
     let pos_ptr = c.read_object::<BankMonitorInstance, _>(emitter, |i| i.position);
-    let slot = players.wrapping_add(player.wrapping_shl(2));
-    // The emitter keeps a pointer to its source's position: its own copy, or the caller's,
-    // often a rider's own.
-    let [x, y, z] = instance_source(c, emitter, pos_ptr).map(FpuF32);
-    let listener = rd32(c, slot.wrapping_add(4));
+    let [x, y, z] = emitter_source(c, emitter, pos_ptr).map(FpuF32);
+    // `PlayerCamera[player]` of the view manager.
+    let listener = view_camera(c, views, player);
     let m = c.read_object::<GameCamera, _>(listener, |g| g.view_matrix);
     let row = |i: usize| {
         [
@@ -442,8 +466,7 @@ fn a_ssx_audio_system_compute_3d_pan(c: &mut Cpu) {
 /// sources, then the bank monitor at `(*[self + 0x118]) + 0x1d8`.
 pub fn audio_stop_all_sounds(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, CROWD_AUDIO_STOP_ALL, [this])?;
-    let root = rd32(c, this.wrapping_add(0x118));
-    let monitor = rd32(c, root);
+    let monitor = sound_object(c, this);
     gcall(c, BANK_MONITOR_STOP_ALL, [monitor.wrapping_add(0x1d8)])?;
     Ok(())
 }
@@ -459,34 +482,21 @@ fn a_audio_stop_all_sounds(c: &mut Cpu) {
 /// load queue and unload the grunt banks.
 pub fn ssx_audio_system_unload_world_banks(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, CROWD_AUDIO_UNLOAD, [this])?;
-    let root = rd32(c, this.wrapping_add(0x118));
-    let queue = rd32(c, root);
+    let queue = sound_object(c, this);
     gcall(c, SND_LOAD_QUEUE_FINISH_CURRENT, [queue, 1])?;
-    let mut i = 0u32;
-    loop {
-        if i != 13 {
-            let root = rd32(c, this.wrapping_add(0x118));
-            let queue = rd32(c, root);
-            gcall(c, SND_BANK_MAN_UNLOAD_BANK, [queue, i])?;
-        }
-        i = i.wrapping_add(1);
-        if (i as i64) >= 17 {
-            let root = rd32(c, this.wrapping_add(0x118));
-            let queue = rd32(c, root);
-            gcall(c, SND_BANK_MAN_FREE_BANK_MEMORY, [queue, 3])?;
-            let root = rd32(c, this.wrapping_add(0x118));
-            let queue = rd32(c, root);
-            gcall(c, SND_BANK_MAN_FREE_BANK_MEMORY, [queue, 0xc])?;
-            let root = rd32(c, this.wrapping_add(0x118));
-            let queue = rd32(c, root);
-            gcall(c, SND_LOAD_QUEUE_FLUSH, [queue])?;
-            gcall(c, SSX_AUDIO_UNLOAD_GRUNT_BANKS, [this])?;
-            return Ok(());
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0028_6c38);
-        }
+    // The chain is read again before every call, as the old body did.
+    for i in (0..17u32).filter(|&i| i != 13) {
+        let queue = sound_object(c, this);
+        gcall(c, SND_BANK_MAN_UNLOAD_BANK, [queue, i])?;
     }
+    let queue = sound_object(c, this);
+    gcall(c, SND_BANK_MAN_FREE_BANK_MEMORY, [queue, 3])?;
+    let queue = sound_object(c, this);
+    gcall(c, SND_BANK_MAN_FREE_BANK_MEMORY, [queue, 0xc])?;
+    let queue = sound_object(c, this);
+    gcall(c, SND_LOAD_QUEUE_FLUSH, [queue])?;
+    gcall(c, SSX_AUDIO_UNLOAD_GRUNT_BANKS, [this])?;
+    Ok(())
 }
 
 fn a_ssx_audio_system_unload_world_banks(c: &mut Cpu) {
@@ -501,8 +511,7 @@ fn a_ssx_audio_system_unload_world_banks(c: &mut Cpu) {
 pub fn ssx_audio_system_load_memory_bank(c: &mut Cpu, this: u32, id: u32, data: u64) -> R<()> {
     let bank = id >> 8;
     if data != 0 {
-        let root = rd32(c, this.wrapping_add(0x118));
-        let queue = rd32(c, root);
+        let queue = sound_object(c, this);
         gcall(
             c,
             SND_BANK_MAN_LOAD_BANK_FROM_MEMORY,
@@ -1040,6 +1049,8 @@ mod tests {
     const GPOBJ: u32 = DATA + 0x2f000;
     const INST: u32 = DATA + 0x30000;
     const IFACE: u32 = DATA + 0x30100;
+    /// A typed rider whose position an emitter points at (0xb40 bytes).
+    const RIDER: u32 = DATA + 0x32000;
 
     const I_EA_MEMALLOC: u32 = 0;
     const I_CTOR: u32 = 1;
@@ -1074,6 +1085,21 @@ mod tests {
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
+    }
+
+    /// Whether this seed takes the typed path (about half the seeds, a hash of the seed).
+    fn typed_seed(seed: u32) -> bool {
+        seed.wrapping_mul(0x9e37_79b9) >> 31 == 1
+    }
+
+    /// On [`typed_seed`]s: the virtual-base words the function reads are live typed words with
+    /// wrong bytes behind them, after every raw write of the fixture.
+    fn adopt_vbases_on(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if typed_seed(seed) {
+            for &w in words {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, w);
+            }
+        }
     }
 
     fn gpw(c: &mut Cpu, off: i32, bits: u32) {
@@ -1440,6 +1466,10 @@ mod tests {
                 set_ans(c, I_EA_MEMALLOC, sx(alloc) as u64, 0);
                 set_ans(c, I_CTOR, sx(SELF) as u64, 0);
                 set_args(c, &[SELF.wrapping_add(0x10 * (seed % 4))]);
+                // Not when the typed side adopts a new audio system over the holder.
+                if exists {
+                    adopt_vbases_on(c, seed, &[SELF + 0x118, POBJ]);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1469,6 +1499,7 @@ mod tests {
                     c.bus.write16(VTABLE + 8, delta as u16);
                     put32(c, VTABLE + 0xc, 0x0000_4000);
                 }
+                adopt_vbases_on(c, seed, &[SELF + 0x118, POBJ]);
             },
             fakes::kernel_map,
             &[],
@@ -1503,6 +1534,7 @@ mod tests {
                 };
                 set_ans(c, I_SOUNDMAN_STOPALL, result, 0);
                 set_args(c, &[SELF, mode]);
+                adopt_vbases_on(c, seed, &[SELF + 0x118, POBJ, QOBJ + 0x1d8]);
             },
             fakes::kernel_map,
             &[],
@@ -1619,8 +1651,14 @@ mod tests {
             put32(c, PLAYERS + 4 * i + 4, LISTENER);
         }
         let player = r.next_u32() % 4;
+        // On typed seeds the view manager is live, and on half of those the emitter follows a
+        // live rider's own position (players 2 and 3 read past `cameras`, into the manager's
+        // next fields).
+        let typed = typed_seed(seed);
+        let on_rider = typed && (seed / 2) % 2 == 0;
+        let pos = if on_rider { RIDER + 0x110 } else { POS };
         put32(c, EMIT + 0x84, player);
-        put32(c, EMIT + 0x68, POS);
+        put32(c, EMIT + 0x68, pos);
         put32(c, EMIT + 0xa0, fixed);
         put32(c, EMIT + 0xa4, right);
         put32(c, SELF + 0x62b0, enabled as u32);
@@ -1657,7 +1695,7 @@ mod tests {
             );
             put_words(
                 c,
-                POS,
+                pos,
                 &[px.to_bits(), py.to_bits(), pz.to_bits(), r.next_u32()],
             );
         } else {
@@ -1665,11 +1703,17 @@ mod tests {
                 put32(c, LISTENER + 0x40 + 4 * k, r.edge_f32());
             }
             for k in 0..3u32 {
-                put32(c, POS + 4 * k, r.edge_f32());
+                put32(c, pos + 4 * k, r.edge_f32());
             }
-            put32(c, POS + 12, r.next_u32());
+            put32(c, pos + 12, r.next_u32());
         }
         set_args(c, &[SELF, EMIT, OUT]);
+        if typed {
+            crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, PLAYERS);
+        }
+        if on_rider {
+            crate::difftest::adopt_stale::<Rider>(c, RIDER);
+        }
     }
 
     /// The value form against the pointer form, whose record starts out random: the same calls,
@@ -1712,6 +1756,7 @@ mod tests {
                 put32(c, SELF + 0x118, POBJ);
                 put32(c, POBJ, QOBJ);
                 set_args(c, &[SELF]);
+                adopt_vbases_on(c, seed, &[SELF + 0x118, POBJ]);
             },
             fakes::kernel_map,
             &[],
@@ -1732,6 +1777,7 @@ mod tests {
                 put32(c, SELF + 0x118, POBJ);
                 put32(c, POBJ, QOBJ);
                 set_args(c, &[SELF]);
+                adopt_vbases_on(c, seed, &[SELF + 0x118, POBJ]);
             },
             fakes::kernel_map,
             &[],
@@ -1762,6 +1808,7 @@ mod tests {
                 };
                 set_args(c, &[SELF, id, data as u32]);
                 c.g[A2][0] = data;
+                adopt_vbases_on(c, seed, &[SELF + 0x118, POBJ]);
             },
             fakes::kernel_map,
             &[],

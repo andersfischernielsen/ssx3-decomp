@@ -31,6 +31,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
 
@@ -209,15 +210,15 @@ fn copy_bolt_record(c: &mut Cpu, src: u32, dst: u32) {
     store64_unaligned(c, dst.wrapping_add(0x30), s2);
 }
 
-/// The inlined `getEntry(prof, def->slot)->flags`: the key table at `prof+0x288` indexes the
-/// flag entries at `prof+0x290`, whose flags are the halfword at `+2`. A negative key index
-/// reads the halfword at guest address `2`, as the old body does.
+/// The inlined `getEntry(prof, def->slot)->flags`: the key table at `prof+0x288` (the "Profile
+/// Bolts Map", read through `ssx3_game_base::profile_bolts`) indexes the flag entries at
+/// `prof+0x290`, whose flags are the halfword at `+2`. A negative key index reads the halfword
+/// at guest address `2`, as the old body does.
 fn collect_entry_flags(c: &mut Cpu, def: u32, prof: u32) -> u32 {
     let slot = c.lh(def.wrapping_add(BOLT_SLOT));
     let keytab = c.lw(prof.wrapping_add(PROFILE_KEY_TABLE)) as u32;
-    let at = (slot as u32).wrapping_shl(1).wrapping_add(keytab);
-    let idx = c.lh(at);
-    let entry_at = if (idx as i64) < 0 {
+    let idx = bolt_slot(c, keytab, slot as u32);
+    let entry_at = if idx < 0 {
         0
     } else {
         (idx as u32)
@@ -1095,6 +1096,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `belibrary_5`).
     const GATE: u32 = DATA + 0x3250;
@@ -1735,6 +1737,12 @@ mod tests {
             put32(c, e + BOLT_NAME_2C, id);
         }
         fill(c, r, COLLECT_OUT, 0x1000 / 4);
+        // Seeds 42..83 (every count) read the key table from a live typed "Profile Bolts Map",
+        // adopted after its last raw write; a slot of -1 reads below it, raw.
+        if (seed / 42) % 2 == 1 {
+            c.note_block(KEYTAB, 0x10);
+            adopt_profile_bolts_map(c, KEYTAB);
+        }
     }
 
     fn collector_count(seed: u32) -> u32 {

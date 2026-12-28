@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_sys::printf::{Arg as PrintfArg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{
     WArg, ustr_sprintf_ascii_checked, ustr_sprintf_checked, ustr_sprintf_guest_args,
@@ -2121,12 +2122,13 @@ pub(crate) fn bolts_collect_items(
 }
 
 /// The profile entry of bolt `id` (a sign-extended halfword): `profile + 0x290 + 4 * index`, the
-/// index being the halfword at `lw(profile + 0x288) + 2 * id`. A negative index gives 0, through
-/// which the old bodies went on to read the flags halfword at address 2.
+/// index being slot `id` of the profile's "Profile Bolts Map" (`lw(profile + 0x288)`, read
+/// through `ssx3_game_base::profile_bolts`). A negative index gives 0, through which the old
+/// bodies went on to read the flags halfword at address 2.
 fn profile_entry(c: &mut Cpu, profile: u64, id: u64) -> u32 {
     let table = c.lw(at(profile, 0x288)) as u32;
-    let index = c.lh(table.wrapping_add((id as u32).wrapping_shl(1)));
-    if (index as i64) < 0 {
+    let index = bolt_slot(c, table, id as u32);
+    if index < 0 {
         0
     } else {
         (profile as u32)
@@ -2466,8 +2468,9 @@ const STR_NO_ITEMS: u32 = la(0x0046_0000, 0x9a0);
 
 /// `cFEStateCharEquip_EquipSelectedItem` (0x19bee8): equips the highlighted row's item (when it
 /// is equippable, flag 4): the shop's flag-set call takes the item id and whether the item's
-/// entry lacks flag 4 (the entry table is read from the profile list the shop returns), and
-/// on success the visible flags are stored. Returns 1 when equipped, else 0.
+/// entry lacks flag 4 (the entry index is the item's slot in the "Profile Bolts Map" of the
+/// profile `BE_GetCharProfileData` returns), and on success the visible flags are stored.
+/// Returns 1 when equipped, else 0.
 pub fn char_equip_equip_selected_item(c: &mut Cpu, this: u64) -> R<u64> {
     let count = rd(c, this, ci::COUNT);
     if (count as i64) <= 0 {
@@ -2484,9 +2487,9 @@ pub fn char_equip_equip_selected_item(c: &mut Cpu, this: u64) -> R<u64> {
     let char_id = rd(c, this, ce::CHAR_ID);
     let list = call(c, GET_BOLT_TEXTURES, &[shop, user, char_id])?;
     let id = c.lh(at(item, ci::ITEM_ID));
-    let table = rd(c, list, 0x288);
-    let index = c.lh(add32(sx((id as u32) << 1), table as u32) as u32);
-    let entry = if (index as i64) < 0 {
+    let table = rd(c, list, 0x288) as u32;
+    let index = bolt_slot(c, table, id as u32);
+    let entry = if index < 0 {
         0
     } else {
         let offset = sx(((index as u32) << 2).wrapping_add(0x290));
@@ -5060,6 +5063,7 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1};
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 5).
@@ -7485,6 +7489,29 @@ mod tests {
                     [0xffffu16, 0, 3, 1][(seed + i) as usize % 4],
                 );
             }
+            // Half of the seeds answer `BE_GetCharProfileData` with the bolt fixture's profile
+            // (`FOLD`: no callee of this body is folded), its map indices negative and valid and
+            // its entry flags with and without bit 4; half of those read the map typed.
+            if (seed / 3) % 2 == 1 {
+                c.bus.write32(FOLD, 1);
+                c.bus.write32(BOLT_PROFILE + 0x288, BOLT_TABLE);
+                for id in 0..32u32 {
+                    c.bus.write16(
+                        BOLT_TABLE + 2 * id,
+                        [0xffffu16, 0, 3, 1][(seed + id) as usize % 4],
+                    );
+                }
+                for index in 0..4u32 {
+                    c.bus.write16(
+                        BOLT_PROFILE + 0x290 + 4 * index + 2,
+                        [0u16, 4, 6, 2][(seed / 2 + index) as usize % 4],
+                    );
+                }
+                if (seed / 6) % 2 == 1 {
+                    c.note_block(BOLT_TABLE, 0x40);
+                    adopt_profile_bolts_map(c, BOLT_TABLE);
+                }
+            }
         }
     );
     boundary_test!(
@@ -7593,6 +7620,15 @@ mod tests {
                 BOLT_PROFILE + 0x290 + 4 * index + 2,
                 [0u16, 2, 4, 6][((seed + index) / 3) as usize % 4],
             );
+        }
+        // Half of the seeds read the profile's map from a live typed "Profile Bolts Map" (32
+        // slots), adopted after its last raw write; id -1 reads below it, raw. (SetEquipRow's
+        // copy of the profile's 0x834-byte entry table reaches into BOLT_TABLE, a fixture
+        // overlap the game never has: nothing writes the map there, so the block stays as the
+        // typed map holds it.)
+        if (seed / 7) % 2 == 1 {
+            c.note_block(BOLT_TABLE, 0x40);
+            adopt_profile_bolts_map(c, BOLT_TABLE);
         }
         c.g[A1][0] = BOLT_DB as u64;
         c.g[A2][0] = BOLT_PROFILE as u64;

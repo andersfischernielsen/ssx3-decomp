@@ -4,12 +4,14 @@
 //! initializer, the bolt-state address getter and the available-bolt counter.
 //!
 //! The bolt profile records (`0x4a6ca8`, profile stride `0x9b50`, character stride `0xf88`),
-//! their lookup table at `+0x288` and 4-byte flag entries at `+0x290` (flags halfword at `+2`),
+//! their lookup pointer at `+0x288` and 4-byte flag entries at `+0x290` (flags halfword at `+2`),
 //! the save destination blocks (`0x5305b0`, `0x535b20`, `0x4b07f8`, `0x4ba348`, `0x5308b8`) and
 //! the bolt DB header at `0x4a6750` stay in guest RAM at their real layouts through the named
 //! offsets below. Calls into code that is still register-level stay `call_full` calls by
 //! address with whole 64-bit argument lanes (same-unit calls included, so the call logs match
-//! the generated bodies'). The deserializer keeps the old `ld`/`sd` and
+//! the generated bodies'). The lookup itself (`mpBoltsMap`, "Profile Bolts Map") is typed state,
+//! read through `ssx3_game_base::profile_bolts`; `Bolts_PrepareForGame`'s loops have no event
+//! back-edges. The deserializer keeps the old `ld`/`sd` and
 //! `ldl`/`ldr`/`sdl`/`sdr`/`lwl`/`lwr` copy grouping, including preserving bytes outside an
 //! unaligned range in both touched aligned words.
 //!
@@ -35,6 +37,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::{bolt_slot, bolt_slot_at};
 
 type R<T> = Result<T, Unwound>;
 
@@ -303,9 +306,6 @@ pub fn bolts_prepare_for_game(c: &mut Cpu, this: u64) -> R<()> {
                     if remaining == 0 {
                         break;
                     }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0014_d0f0);
-                    }
                 }
             }
 
@@ -315,8 +315,8 @@ pub fn bolts_prepare_for_game(c: &mut Cpu, this: u64) -> R<()> {
                 loop {
                     let lookup = c.lw(record.wrapping_add(RECORD_LOOKUP)) as u32;
                     let a = c.lh(row.wrapping_add(4)) as u32;
-                    let a_index = c.lh(lookup.wrapping_add(a.wrapping_mul(2)));
-                    let a_entry = if (a_index as i64) < 0 {
+                    let a_index = bolt_slot(c, lookup, a);
+                    let a_entry = if a_index < 0 {
                         0
                     } else {
                         record
@@ -328,9 +328,8 @@ pub fn bolts_prepare_for_game(c: &mut Cpu, this: u64) -> R<()> {
                         let b_full = c.lh(row.wrapping_add(6));
                         if (b_full as i64) >= 0 {
                             let lookup = c.lw(record.wrapping_add(RECORD_LOOKUP)) as u32;
-                            let b = b_full as u32;
-                            let b_index = c.lh(lookup.wrapping_add(b.wrapping_mul(2)));
-                            let b_entry = if (b_index as i64) < 0 {
+                            let b_index = bolt_slot(c, lookup, b_full as u32);
+                            let b_entry = if b_index < 0 {
                                 0
                             } else {
                                 record
@@ -349,15 +348,12 @@ pub fn bolts_prepare_for_game(c: &mut Cpu, this: u64) -> R<()> {
                     if rows_remaining == 0 {
                         break;
                     }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0014_d120);
-                    }
                 }
             }
 
             let lookup = c.lw(record.wrapping_add(RECORD_LOOKUP)) as u32;
-            let index = c.lh(lookup.wrapping_add(FORCED_SLOT_LOOKUP_OFF));
-            let forced = if (index as i64) < 0 {
+            let index = bolt_slot_at(c, lookup.wrapping_add(FORCED_SLOT_LOOKUP_OFF));
+            let forced = if index < 0 {
                 0
             } else {
                 record
@@ -369,13 +365,6 @@ pub fn bolts_prepare_for_game(c: &mut Cpu, this: u64) -> R<()> {
                 forced.wrapping_add(ENTRY_FLAGS),
                 (flags | FLAG_EQUIPPED) as u64,
             );
-
-            if character + 1 < 10 && event_due(c) {
-                deliver_event_here(c, 0x0014_d0a8);
-            }
-        }
-        if profile + 1 < 3 && event_due(c) {
-            deliver_event_here(c, 0x0014_d0a0);
         }
     }
     let _ = call_full(c, BOLTS_BUILD_GAME_BOLTS, [this, 0, 0, 0, 0, 0, 0, 0])?;
@@ -670,8 +659,8 @@ pub fn bolt_int_set_bolt_equipped(
             break 'applied false;
         }
         let lookup = c.lw(record.wrapping_add(RECORD_LOOKUP)) as u32;
-        let index = c.lh((slot as u32).wrapping_shl(1).wrapping_add(lookup));
-        let entry = if (index as i64) < 0 {
+        let index = bolt_slot(c, lookup, slot as u32);
+        let entry = if index < 0 {
             0
         } else {
             record
@@ -924,6 +913,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `belibrary_4`).
@@ -1305,8 +1295,8 @@ mod tests {
     // negative (entry 0 -> address 2 flags), row `a` flags unlocked clear and set, row `b`
     // negative, row `b` lookup negative and valid, forced slot 4 lookup negative (address 2) and
     // valid, all 3 profiles x 10 characters, the five final rebuild calls, and an unwind at every
-    // one of the 65 call positions. Not reached: event back-edge delivery (the 60 Hz fixture
-    // never makes an event due).
+    // one of the 65 call positions; the lookups typed (half of the seeds) or guest halfwords. Not
+    // reached: none.
 
     #[test]
     fn bolts_prepare_for_game_boundary() {
@@ -1371,6 +1361,14 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                // Half of the seeds read the thirty lookups from live typed maps (16 slots each).
+                if (seed / 4) % 2 == 1 {
+                    for idx in 0..30u32 {
+                        let lookup = LOOKUP_ARRAYS + idx * 0x20;
+                        c.note_block(lookup, 0x20);
+                        adopt_profile_bolts_map(c, lookup);
+                    }
+                }
             },
         );
     }
@@ -1721,7 +1719,8 @@ mod tests {
     // --- BEBoltInt_CharRecordCall52368. -------------------------------------------------------
     // Branches: the flag test with every bit of the whole mask set / clear in the record item's
     // flags (mask 0, one bit, bits absent), lookup index random shorts; rider calls unwound at 0
-    // and 1. `BE_TestCharProfileBoltFlags` runs for real on the old side (entry dropped).
+    // and 1; the lookup typed (half of the seeds) or guest halfwords. `BE_TestCharProfileBoltFlags`
+    // runs for real on the old side (entry dropped).
 
     #[test]
     fn bolt_int_char_record_call_52368_boundary() {
@@ -1769,6 +1768,11 @@ mod tests {
                     3 => 1u64 << 40,
                     _ => full64(&mut r),
                 };
+                // Half of the seeds read the lookup from a live typed map (8 slots).
+                if (seed / 18) % 2 == 1 {
+                    c.note_block(SB_FLAGS_LOOKUP, 0x10);
+                    adopt_profile_bolts_map(c, SB_FLAGS_LOOKUP);
+                }
             },
             map_drop_folded,
             &[],
@@ -1779,7 +1783,8 @@ mod tests {
     // Branches: `BE_SetCharProfileBoltEquipped` answer zero (refuse, table restored) / nonzero;
     // lookup index valid / -1 (flags at address 2); `on` zero (clear) / nonzero / high-only
     // (set); first ensure zero / nonzero; the exclusive validation result zero / nonzero and its
-    // `changed` word zero / one (second ensure zero / nonzero); every fake call unwound. The
+    // `changed` word zero / one (second ensure zero / nonzero); every fake call unwound; the
+    // lookup typed (half of the seeds) or guest halfwords. The
     // old body's `memcpy` calls and the real `BE_ValidateExclusiveBolts` entry are not
     // compared (its GetDB/count/bolts/apply calls are).
 
@@ -1871,6 +1876,11 @@ mod tests {
                     2 => 1u64 << 32,
                     _ => full64(&mut r) | 1,
                 };
+                // Half of the seeds read the lookup from a live typed map (8 slots).
+                if (seed / 37) % 2 == 1 {
+                    c.note_block(SB_LOOKUP, 0x10);
+                    adopt_profile_bolts_map(c, SB_LOOKUP);
+                }
             },
             map_drop_folded,
             &[],

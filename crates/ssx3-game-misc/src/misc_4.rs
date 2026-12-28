@@ -36,10 +36,13 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, with_fog_man};
+use ssx3_game_base::call::typed_vcall;
+use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, sort_fog_keys, with_fog_keys, with_fog_man};
 use ssx3_game_base::race::rider_handler::SPIN_CONTROL;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{GameModule, read_path, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::view_man::view_count;
 use ssx3_game_visualfx::vfx_state::{EFFECTS, read_vfx_man};
 
 type R<T> = Result<T, Unwound>;
@@ -49,10 +52,6 @@ type V4 = [VuF32; 4];
 
 // --- Guest functions still called by address. --------------------------------------------------
 
-/// `qsort(base, count, 8, compare)`.
-const QSORT: u32 = 0x0041_8ef8;
-/// The fog-particle sort comparator (`cPS2FogParticleMan_CompareDesc`).
-const FOG_COMPARE: u32 = 0x002d_c168;
 /// `PS2VisualEffectsMan_ApplyWorldPainter(cache, int index)`.
 const VFX_APPLY_WORLD_PAINTER: u32 = 0x002f_00a0;
 /// `Rider_BuildWorldMatrix(rider)`.
@@ -109,12 +108,14 @@ const RS_W1_ATST_GREATER: u64 = 0x0000_0000_0030_0000;
 const RS_W1_AREF_MASK: u64 = 0xffff_ffff_fff0_0fff;
 const RS_W0_CLAMP_BOTH: u64 = 0x0000_0000_0000_000c;
 
-/// `cPS2FogParticleMan`: queued count at +0, vtable at +4 (draw slot 0x18).
+/// `cPS2FogParticleMan` draw slot (vtable offset 0x18).
+const VT_FOG_DRAW: u32 = 0x18;
 #[cfg(test)]
 const FOG_COUNT: u32 = 0x00;
+#[cfg(test)]
 const FOG_VT: u32 = 0x04;
-const VT_FOG_DRAW: u32 = 0x18;
 /// The sort buffer (8-byte `{particle, depth}` pairs).
+#[cfg(test)]
 const FOG_SORT_BUF: u32 = 0x0053_7ac0;
 
 /// `PS2VisualEffectsMan`: the seventeen owned components at +0.
@@ -130,6 +131,7 @@ const GP_WORLD: u32 = 0x848;
 const WORLD_GAME: u32 = 0x84;
 #[cfg(test)]
 const GAME_PLAYERS: u32 = 0x84;
+#[cfg(test)]
 const PLAYERS_VIEW_COUNT: u32 = 0x10;
 const GP_VIEW_PAINTER_INDEX: u32 = 0xab8;
 
@@ -393,7 +395,7 @@ pub fn ps2_fog_particle_man_render(c: &mut Cpu, man: u32) -> R<()> {
         );
         return Ok(());
     }
-    gcall(c, QSORT, [FOG_SORT_BUF, count as u32, 8, FOG_COMPARE])?;
+    with_fog_keys(c, |k| sort_fog_keys(&mut k.keys[..count as usize]));
     let gp = c.g[GP][0] as u32;
 
     // Push the 2D render state: copy the top 0x14-byte entry up one entry.
@@ -435,10 +437,8 @@ pub fn ps2_fog_particle_man_render(c: &mut Cpu, man: u32) -> R<()> {
     r2d_bits(c, ctx_d, RS_W1, RS_W1_AREF_MASK, None);
 
     // m->Draw(): virtual slot 0x18 of the vtable at man+4, this adjusted by its delta.
-    let vt = c.lw(man.wrapping_add(FOG_VT)) as u32;
-    let slot = VSlot::read(c, vt as u64, VT_FOG_DRAW);
-    let this = slot.this(man as u64);
-    gcall(c, slot.func as u32, [this as u32])?;
+    let vt = read_fog_man(c, man, |m| m.vptr);
+    typed_vcall(c, man, vt, VT_FOG_DRAW / 8, &[])?;
 
     // Pop the state and empty the queue.
     let ctx_pop = r2d_ctx(c, gp);
@@ -459,7 +459,7 @@ fn vfx_view_count(c: &mut Cpu, gp: u32) -> u64 {
     let world = c.lw(gp.wrapping_sub(GP_WORLD)) as u32;
     let game = c.lw(world.wrapping_add(WORLD_GAME)) as u32;
     let players = c.read_object::<GameModule, _>(game, |g| g.view_man);
-    c.lw(players.wrapping_add(PLAYERS_VIEW_COUNT))
+    view_count(c, players) as i32 as i64 as u64
 }
 
 /// Call virtual slot `slot_off` (no arguments) on each effect, in order.
@@ -694,7 +694,7 @@ const SPIN_CONTROL_SIZE: u32 = 0x60;
 
 /// The spin sub-state of the AI's rider (`ai->rider->state + 0x230`).
 fn ai_spin_sub(c: &mut Cpu, ai: u32) -> u32 {
-    let rider = c.lw(ai.wrapping_add(AI_RIDER)) as u32;
+    let rider = vbase(c, ai.wrapping_add(AI_RIDER));
     let state = read_rider(c, rider, |r| r.rider_handler);
     state.wrapping_add(SPIN_CONTROL)
 }
@@ -860,7 +860,7 @@ pub fn computer_actor_rider_find_speed_marker(
     reached_ptr: u32,
 ) -> R<bool> {
     let actor = actor_full as u32;
-    let rider = c.lw(actor.wrapping_add(ACTOR_RIDER)) as u32;
+    let rider = vbase(c, actor.wrapping_add(ACTOR_RIDER));
     let records = track_marker_records(c, rider, SPEED_QUERY_EXTENT)?;
     if records.is_empty() {
         return Ok(false);
@@ -875,7 +875,7 @@ pub fn computer_actor_rider_find_speed_marker(
             c.sw(speed_ptr, speed.0 as u64);
             // The old body reloads actor->rider after storing the speed (the store may alias
             // the rider's distance).
-            let rider2 = c.lw(actor.wrapping_add(ACTOR_RIDER)) as u32;
+            let rider2 = vbase(c, actor.wrapping_add(ACTOR_RIDER));
             let rider_dist = FpuF32::from_f32(read_rider(c, rider2, |r| r.path_param));
             let reached = limit.le(rider_dist);
             c.sw(reached_ptr, if reached { 1 } else { 0 });
@@ -912,7 +912,7 @@ mod tests {
     const RIDER_PRESS_STATE: u32 = 0x328;
     const RIDER_ANIM_CTL: u32 = 0x784;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1162,18 +1162,6 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    fn fake_qsort(c: &mut Cpu) {
-        if !gated(c) {
-            return fall_back(
-                c,
-                prev_cell(fake_qsort),
-                ssx3_ee::s15::f_00418ef8__generated,
-            );
-        }
-        c.g[V0][0] = 0;
-        c.pc = c.g[RA][0] as u32;
-    }
-
     fn fake_update_fade(c: &mut Cpu) {
         if !gated(c) {
             return fall_back(
@@ -1275,11 +1263,6 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F00A0),
                 fake_apply_painter,
                 prev_cell(fake_apply_painter),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s15::OVERRIDE_00418EF8),
-                fake_qsort,
-                prev_cell(fake_qsort),
             );
             hook(
                 addr_of_mut!(ssx3_ee::s13::OVERRIDE_003B8DE8),
@@ -1439,6 +1422,9 @@ mod tests {
                 );
                 let high = ((r.next_u32() as u64) << 32) & 0xffff_ffff_0000_0000;
                 c.g[A0][0] = high | SPIN_AI as u64;
+                // About half the seeds run the typed path: the vbase word adopted after the
+                // raw writes.
+                maybe_stale::<ssx3_game_base::vbase::VbPtr>(c, &mut r, SPIN_AI + 0x18);
             },
             fakes::kernel_map,
             &[],
@@ -1559,6 +1545,7 @@ mod tests {
                 put32(c, SPEED_REACHED, 0x2222_2222);
                 let high = ((r.next_u32() as u64) << 32) & 0xffff_ffff_0000_0000;
                 c.g[A0][0] = high | SPEED_ACTOR as u64;
+                maybe_stale::<ssx3_game_base::vbase::VbPtr>(c, &mut r, SPEED_ACTOR + 0x18);
                 c.g[A1][0] = speed_ptr as u64;
                 c.g[A2][0] = SPEED_REACHED as u64;
             },
@@ -1700,12 +1687,14 @@ mod tests {
     }
 
     // --- cPS2FogParticleMan_Render. ------------------------------------------------------------
-    // Branches reached: empty queue (count 0, no calls or writes) and 1..6 particles (qsort
-    // call with its four arguments, render-state push/copy at three stack offsets, all fog
-    // state masks with random initial state, virtual draw slot with signed deltas, pop and
-    // queue clear). The qsort target is a recording fake so the sorted global buffer and
-    // comparator calls are not exercised; both sides leave it unchanged. Not reached: none
-    // (no loop event check in this function).
+    // Branches reached: empty queue (count 0, no calls or writes) and 1..6 particles (the sort
+    // of the key buffer, render-state push/copy at three stack offsets, all fog state masks
+    // with random initial state, virtual draw slot with signed deltas, pop and queue clear).
+    // The old side runs the real `qsort` port and comparator (no fake of them in this module;
+    // keys with ties, so the order is checked in RAM); the typed side sorts natively, so the two
+    // calls are dropped from the old side's log. About half the seeds adopt the manager and the
+    // keys.
+    // Not reached: none (no loop event check in this function).
 
     pair_void!(
         old_fog_render,
@@ -1714,27 +1703,56 @@ mod tests {
         a_ps2_fog_particle_man_render
     );
 
+    fn fog_render_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x0041_8ef8 | 0x002d_c168 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
     #[test]
     fn ps2_fog_particle_man_render_boundary() {
-        fakes::boundary(old_fog_render, new_fog_render, 112, &|c, seed| {
-            let mut r = prepare(c, seed, 0x2dbf98, 0x002d_bf98);
-            let man = F + 0x1000;
-            let vt = F + 0x5100;
-            let ctx = F + 0x5200;
-            let stack = F + 0x6004;
-            let n = seed % 7;
-            put32(c, man + FOG_COUNT, n);
-            put32(c, man + FOG_VT, vt);
-            let delta = [0i16, 4, -4, 0x10, i16::MIN][(seed as usize) % 5];
-            put16(c, vt + VT_FOG_DRAW, delta as u16);
-            put32(c, vt + VT_FOG_DRAW + 4, FAKE);
-            fill(c, &mut r, FOG_SORT_BUF, 12);
-            put32(c, GAME_GP - 0x854, ctx);
-            put32(c, ctx + GFX_CUR_STATE, stack + 0x14 * (seed % 3));
-            put32(c, ctx + GFX_FOG_COLOUR, r.next_u32());
-            fill(c, &mut r, F + 0x6000, 0x20);
-            c.g[A0][0] = ((r.next_u32() as u64) << 32) | man as u64;
-        });
+        fakes::boundary_mapped(
+            old_fog_render,
+            new_fog_render,
+            112,
+            &|c, seed| {
+                let mut r = prepare(c, seed, 0x2dbf98, 0x002d_bf98);
+                let man = F + 0x1000;
+                let vt = F + 0x5100;
+                let ctx = F + 0x5200;
+                let stack = F + 0x6004;
+                let n = seed % 7;
+                put32(c, man + FOG_COUNT, n);
+                put32(c, man + FOG_VT, vt);
+                let delta = [0i16, 4, -4, 0x10, i16::MIN][(seed as usize) % 5];
+                put16(c, vt + VT_FOG_DRAW, delta as u16);
+                put32(c, vt + VT_FOG_DRAW + 4, FAKE);
+                // Finite keys with many ties: the idx word is the entry, the z word a small
+                // signed depth.
+                for k in 0..8u32 {
+                    put32(c, FOG_SORT_BUF + 8 * k, k);
+                    put32(
+                        c,
+                        FOG_SORT_BUF + 8 * k + 4,
+                        ((r.next_u32() % 5) as i32 - 2) as u32,
+                    );
+                }
+                put32(c, GAME_GP - 0x854, ctx);
+                put32(c, ctx + GFX_CUR_STATE, stack + 0x14 * (seed % 3));
+                put32(c, ctx + GFX_FOG_COLOUR, r.next_u32());
+                fill(c, &mut r, F + 0x6000, 0x20);
+                c.g[A0][0] = ((r.next_u32() as u64) << 32) | man as u64;
+                maybe_stale::<ssx3_game_base::fog::FogSortKeys>(
+                    c,
+                    &mut r,
+                    ssx3_game_base::fog::SORT_KEYS,
+                );
+                maybe_stale::<ssx3_game_base::fog::FogParticleMan>(c, &mut r, man);
+            },
+            fog_render_map,
+            &[],
+        );
     }
 
     // --- PS2VisualEffectsMan_Update. -----------------------------------------------------------
@@ -1791,6 +1809,9 @@ mod tests {
                 );
             }
             c.g[A0][0] = ((r.next_u32() as u64) << 32) | this as u64;
+            // About half the seeds run the typed path: the view manager adopted after the
+            // raw writes.
+            maybe_stale::<ssx3_game_base::view_man::GameViewMan>(c, &mut r, players);
         });
     }
 

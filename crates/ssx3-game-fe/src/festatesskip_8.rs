@@ -34,8 +34,11 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::hud::{Hud1P, HudRiderInfo, read_hud, with_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_hud_fx, read_metrix, read_rider};
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::view_man::view_count;
 use ssx3_game_render::text_draw::measure_text_value;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::softfp::fixunssfsi;
@@ -110,6 +113,9 @@ const LINE_LIMIT: FpuF32 = bits(0x4396_0000);
 
 // ---------------------------------------------------------------------------------------------
 // Helpers.
+
+/// The player handler's `_vb$6cRider` (`+0x18`): its rider.
+const PLAYER_RIDER_VBASE: u32 = 0x18;
 
 /// The game module behind the application object (`world + 0x84`).
 fn game_module(c: &mut Cpu, world: u32) -> u32 {
@@ -355,7 +361,7 @@ fn wrapped(mut value: FpuF32, period: FpuF32) -> FpuF32 {
 /// What the old body keeps in its frame for the whole call.
 #[derive(Clone, Copy)]
 struct Frame {
-    /// The game mode object (`world + 0xc0`).
+    /// The game-mode manager (`world + 0xc0`, a `GameModeMan`).
     game_mode: u32,
     /// The BE mode byte.
     be_mode: i32,
@@ -395,8 +401,8 @@ pub fn hud1p_update(c: &mut Cpu, this: u64) -> R<()> {
 }
 
 /// `this + 0x3cc` keeps its 0x70000 bits and takes the mask of the BE sub-mode (`0x535c12`);
-/// the game mode (`world + 0xc0`), the BE mode (`0x535c10`) and the score-attack flag (game mode
-/// type 2 with BE mode 1 to 3) are read; game mode `+0x8c` adds 0x22 and removes 0x100.
+/// the game-mode manager (`world + 0xc0`), the BE mode (`0x535c10`) and the score-attack flag
+/// (heat 2 with BE mode 1 to 3) are read; `bHasPointTarget` adds 0x22 and removes 0x100.
 fn element_mask(c: &mut Cpu, this: u32) -> R<Frame> {
     let instance = call(c, BE_GET_INSTANCE, &[])?;
     call(c, BE_GET_INTERFACE, &[instance, 0])?;
@@ -408,11 +414,13 @@ fn element_mask(c: &mut Cpu, this: u32) -> R<Frame> {
     set_mask(c, this, mask);
     let game_mode = w(c, world + 0xc0);
     let be_mode = c.lb(BE_MODE) as i32;
+    let (heat, point_target) =
+        read_game_mode_man(c, game_mode, |m| (m.heat_num, m.has_point_target));
     let mut score_attack = false;
-    if w(c, game_mode) == 2 {
+    if heat == 2 {
         score_attack = !(2 < sx(be_mode.wrapping_sub(1) as u32));
     }
-    if w(c, game_mode + 0x8c) != 0 {
+    if point_target != 0 {
         mask = (mask | 0x22) & !0x100;
         set_mask(c, this, mask);
     }
@@ -704,7 +712,7 @@ fn trick_readout(c: &mut Cpu, this: u32, frame: Frame) -> R<()> {
     }
     let world = gpw(c, WORLD);
     let entry = ai_read(c, world, |a| a.players[0]);
-    let rider = w(c, entry + 0x18);
+    let rider = vbase(c, entry.wrapping_add(PLAYER_RIDER_VBASE));
     let metrix = read_rider(c, rider, |x| x.metrix);
     let mut score = read_metrix(c, metrix, |x| x.totals.total_points);
     if frame.score_attack {
@@ -730,7 +738,7 @@ fn trick_readout(c: &mut Cpu, this: u32, frame: Frame) -> R<()> {
             table = table.wrapping_add(4);
             shown = threshold;
         } else {
-            let current = w(c, entry + 0x18);
+            let current = vbase(c, entry.wrapping_add(PLAYER_RIDER_VBASE));
             let slot = rider_slot(c, current)?;
             ai_index = slot as i32;
             shown = score;
@@ -844,13 +852,13 @@ fn run_clock(c: &mut Cpu, this: u32, frame: Frame, kind: u32, wscript: u32) -> R
         let world = gpw(c, WORLD);
         let mut ticks = ai_read(c, world, |a| a.event_timer_tick);
         let mut countdown = false;
-        if w(c, frame.game_mode + 0x88) != 0 {
+        if read_game_mode_man(c, frame.game_mode, |m| m.is_timed_event) != 0 {
             countdown = (wi(c, SHOW_FLAGS) >> 9) & 1 == 0;
         }
         if countdown {
-            // The limit (an unsigned word) in ticks, rounded down to whole 60-tick units.
+            // The limit (`uiTimeLimit`, unsigned) in ticks, rounded down to whole 60-tick units.
             let mode = w(c, world + 0xc0);
-            let limit = w(c, mode + 0x78);
+            let limit = read_game_mode_man(c, mode, |m| m.time_limit);
             let float = if (limit as i32) < 0 {
                 let half = FpuF32::from_i32(((limit & 1) | (limit >> 1)) as i32);
                 half + half
@@ -982,12 +990,13 @@ fn meter_pulse(c: &mut Cpu, this: u32) {
     });
 }
 
-/// With more than one viewport (`race manager + 0x84 -> +0x10`) the 0x1000000 bit goes.
+/// With more than one view (the view manager's `m_uiNumView`) the 0x1000000 bit goes.
 fn viewport_mask(c: &mut Cpu, this: u32) {
     let world = gpw(c, WORLD);
     let race = game_module(c, world);
     let views = c.read_object::<GameModule, _>(race, |g| g.view_man);
-    let count = c.lw(views + 0x10);
+    // `lw` and an unsigned compare of the sign-extended count.
+    let count = sx(view_count(c, views));
     if count >= 2 {
         edit_mask(c, this, |m| m & !0x100_0000);
     }
@@ -1420,7 +1429,7 @@ fn wide_fade(c: &mut Cpu, this: u32, slot: usize, metrix: u64) {
 fn score_fade(c: &mut Cpu, this: u32, frame: Frame, slot: usize, rider: u32) {
     if get_mask(c, this) & 0x20 == 0 {
         let hold = rider_r(c, this, slot, |r| r.beat_point_challenge);
-        if hold == 0 || c.lw(frame.game_mode + 0x8c) != 0 {
+        if hold == 0 || read_game_mode_man(c, frame.game_mode, |m| m.has_point_target) != 0 {
             return;
         }
         rider_w(c, this, slot, |r| {
@@ -1437,7 +1446,7 @@ fn score_fade(c: &mut Cpu, this: u32, frame: Frame, slot: usize, rider: u32) {
     });
     let metrix = read_rider(c, rider, |x| x.metrix);
     let score = read_metrix(c, metrix, |x| x.totals.total_points);
-    let target = wi(c, frame.game_mode + 0x7c);
+    let target = read_game_mode_man(c, frame.game_mode, |m| m.point_target) as i32;
     if FpuF32::ZERO.le(fade) {
         let step = gpf(c, -0x5708);
         let (value, _) = fade_up(fade, step);
@@ -1507,6 +1516,9 @@ mod update_tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
+    use ssx3_game_base::gamemode::GameModeMan;
+    use ssx3_game_base::vbase::VbPtr;
+    use ssx3_game_base::view_man::GameViewMan;
     use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x01b4_0000;
@@ -1523,7 +1535,9 @@ mod update_tests {
     const GLYPHS: u32 = DATA + 0x2200;
     const WORLD_OBJ: u32 = DATA + 0x2a00;
     const RACE: u32 = DATA + 0x2b00;
-    const VIEWS: u32 = DATA + 0x2b80;
+    /// The view manager, past the game module's block (`RACE..RACE + 0x22c`): adopted, its stale
+    /// guest bytes must not cover the module's `view_man` word (`RACE + 0x84`).
+    const VIEWS: u32 = DATA + 0x2dc0;
     const LIST: u32 = DATA + 0x2c00;
     const GMODE: u32 = DATA + 0x2d00;
     const ENGINE: u32 = DATA + 0x2e00;
@@ -1862,7 +1876,7 @@ mod update_tests {
         for i in 0..RIDER_COUNT {
             c.bus.write32(LIST + 0x28 + 4 * i, RIDERS + 0x800 * i);
         }
-        c.bus.write32(ENTRY + 0x18, RIDERS);
+        c.bus.write32(ENTRY + PLAYER_RIDER_VBASE, RIDERS);
         c.bus.write32(GMODE, [2, 2, 3][d(15, 3)]);
         c.bus.write32(
             GMODE + 0x78,
@@ -2012,6 +2026,13 @@ mod update_tests {
         } else {
             sx(HUD)
         };
+        // Half of the seeds hold the view manager, the game-mode manager and the player's rider
+        // vbase as the game does: live typed objects (their guest bytes stale).
+        if d(131, 2) == 0 {
+            difftest::adopt_stale::<GameViewMan>(c, VIEWS);
+            difftest::adopt_stale::<GameModeMan>(c, GMODE);
+            difftest::adopt_stale::<VbPtr>(c, ENTRY + PLAYER_RIDER_VBASE);
+        }
         c.pc = 0x001e_a930;
     }
 

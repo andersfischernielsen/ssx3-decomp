@@ -43,6 +43,7 @@ use ssx3_game_base::anim::with_sequence;
 use ssx3_game_base::race::rider_handler::{read_spin_control, with_spin_control};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -115,6 +116,7 @@ const AI_COUNTDOWN: u32 = 0x18;
 const AI_RIDERS: u32 = 0x40;
 #[cfg(test)]
 const AI_RIDER_COUNT: u32 = 0x7c;
+/// An actor's ground motion `_vb$6cRider` (`+0x18`), read with `vbase`.
 const ACTOR_RIDER: u32 = 0x18;
 /// The last tick at which a first finisher starts a countdown, the hard time limit, the longest
 /// countdown (2 minutes) and the sync-check period.
@@ -123,7 +125,7 @@ const TIME_LIMIT: u32 = 0xd3a4;
 const MAX_COUNTDOWN: i32 = 0x1c20;
 const SYNC_PERIOD: i32 = 60;
 
-/// The spin sub-state's rider (`+0x58`, the virtual base pointer: unnamed, raw). Its trick state
+/// The spin sub-state's `_vb$6cRider` (`+0x58`, read once per call with `vbase`). Its trick state
 /// (`+4`, `grab_state`) and requested trick (`+8`, `current_grab`, -1: none) are `SpinControl`
 /// fields.
 const SPIN_RIDER: u32 = 0x58;
@@ -177,12 +179,10 @@ fn force_finish_all(c: &mut Cpu, this: u32) -> R<()> {
     let mut i = 0i32;
     loop {
         let actor = list_get(c, this, RiderList::Players, i as u32);
-        let rider = rd32(c, actor + ACTOR_RIDER);
+        let rider = vbase(c, actor + ACTOR_RIDER);
         let time = FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time));
         if !FpuF32(0).le(time) {
             with_rider(c, rider, |r| r.did_not_finish = 1);
-            let actor = list_get(c, this, RiderList::Players, i as u32);
-            let rider = rd32(c, actor + ACTOR_RIDER);
             gcall(c, RIDER_ON_FINISH_RACE, [rider])?;
         }
         let count = list_count(c, this, RiderList::Players);
@@ -202,7 +202,7 @@ fn start_countdown(c: &mut Cpu, this: u32, count: i32) {
     let mut i = 0u32;
     loop {
         let actor = list_get(c, this, RiderList::Players, i);
-        let rider = rd32(c, actor + ACTOR_RIDER);
+        let rider = vbase(c, actor + ACTOR_RIDER);
         let finished = FpuF32(0).le(FpuF32::from_f32(read_rider(c, rider, |r| r.finish_time)));
         left = left.wrapping_sub(1);
         if finished && rd32(c, comm + 0x8c) == 0 && rd32(c, comm + 0x48) == 0 {
@@ -336,10 +336,12 @@ pub fn ai_update_race_time_limit(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- RiderSpinSub_UpdateTrick. -----------------------------------------------------------------
 
-/// The trick machine's registers: the sub-state, the BAGT interface (`s2`), the trick skill
-/// factor (`f21`), the uber flag (`s5`) and the `f12` the old body leaves for its callees.
+/// The trick machine's registers: the sub-state, its rider (the `_vb$6cRider` word, constant
+/// after construction: read once), the BAGT interface (`s2`), the trick skill factor (`f21`), the
+/// uber flag (`s5`) and the `f12` the old body leaves for its callees.
 struct Trk {
     this: u32,
+    rider: u32,
     iface: u32,
     skill: u32,
     hi: u32,
@@ -351,10 +353,6 @@ impl Trk {
     fn call(&self, c: &mut Cpu, f: u32, a: &[u32]) -> R<u64> {
         c.f[12] = self.f12;
         gcall64(c, f, a)
-    }
-
-    fn rider(&self, c: &mut Cpu) -> u32 {
-        rd32(c, self.this + SPIN_RIDER)
     }
 
     fn cur(&self, c: &mut Cpu) -> u32 {
@@ -432,8 +430,7 @@ impl Trk {
         let metrix = read_rider(c, rider, |r| r.metrix);
         self.call(c, f, &[metrix, value as u32])?;
         self.f12 = c.f[0];
-        let r = self.rider(c);
-        self.call(c, RIDER_ADD_BOOST, &[r, 1])?;
+        self.call(c, RIDER_ADD_BOOST, &[self.rider, 1])?;
         Ok(())
     }
 
@@ -473,21 +470,21 @@ impl Trk {
 /// Returns whether layer 2 plays a trick animation (kind 0x12..0x14).
 pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: bool) -> R<bool> {
     let gp = c.g[GP][0] as u32;
+    let rider = vbase(c, this + SPIN_RIDER);
     let mut u = Trk {
         this,
+        rider,
         iface: 0,
         skill: 0,
         hi: 0,
         f12: c.f[12],
     };
-    let rider0 = u.rider(c);
-    u.call(c, RIDER_GET_TRICK_SKILL_FACTOR, &[rider0])?;
+    u.call(c, RIDER_GET_TRICK_SKILL_FACTOR, &[rider])?;
     u.skill = c.f[0];
     let library = u.call(c, BE_GET_INSTANCE, &[])? as u32;
     u.iface = u.call(c, BE_GET_INTERFACE, &[library, 6])? as u32;
-    let rider0 = u.rider(c);
     let mut state = read_spin_control(c, this, |s| s.grab_state) as u32;
-    let level = read_rider(c, rider0, |r| r.uber_level);
+    let level = read_rider(c, rider, |r| r.uber_level);
     u.hi = (level >= 5) as u32;
 
     // State 0.
@@ -495,26 +492,23 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
         let cur = u.cur(c) as i32;
         if trick != -1 {
             if cur == trick {
-                let seq = u.seq(c, rider0, 2)?;
+                let seq = u.seq(c, rider, 2)?;
                 let flags = seq + SEQ_FLAGS;
                 if c.peek_at(&[flags], |c| u.call(c, FLAGS64_TEST, &[flags, 0]))? != 0 {
                     u.set_state(c, 1);
                 }
             } else {
                 with_spin_control(c, this, |s| s.current_grab = trick);
-                let entry = u.entry(c, rider0)?;
-                let s0 = u.rider(c);
-                let anim = u.field(c, TRICK_FIELD0, s0)?;
-                u.play(c, s0, anim, (entry == 0x12) as u32)?;
-                let r = u.rider(c);
-                u.set_skill(c, r, 2)?;
+                let entry = u.entry(c, rider)?;
+                let anim = u.field(c, TRICK_FIELD0, rider)?;
+                u.play(c, rider, anim, (entry == 0x12) as u32)?;
+                u.set_skill(c, rider, 2)?;
             }
         } else if cur != -1 {
-            let seq = u.seq(c, rider0, 2)?;
+            let seq = u.seq(c, rider, 2)?;
             u.f12 = MINUS_ONE;
             set_speed(c, seq, MINUS_ONE);
-            let r = u.rider(c);
-            u.play(c, r, 0x11f, 0)?;
+            u.play(c, rider, 0x11f, 0)?;
             with_spin_control(c, this, |s| s.current_grab = trick);
         }
         state = read_spin_control(c, this, |s| s.grab_state) as u32;
@@ -522,21 +516,15 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
 
     // State 1: the hold point scores the trick and starts the "held" animation.
     if state == 1 {
-        let r = u.rider(c);
-        if u.flag(c, r, 1)? {
-            let s0 = u.rider(c);
-            let value = u.field(c, TRICK_FIELD4, s0)?;
-            u.score(c, METRIX_ADD_TRICK, s0, value)?;
-            let r = u.rider(c);
-            let seq = u.seq(c, r, 2)?;
+        if u.flag(c, rider, 1)? {
+            let value = u.field(c, TRICK_FIELD4, rider)?;
+            u.score(c, METRIX_ADD_TRICK, rider, value)?;
+            let seq = u.seq(c, rider, 2)?;
             set_speed(c, seq, 0);
-            let r = u.rider(c);
-            if u.field(c, TRICK_FIELD2, r)? != NO_ANIM {
-                let s0 = u.rider(c);
-                let anim = u.field(c, TRICK_FIELD2, s0)?;
-                u.play(c, s0, anim, 0)?;
-                let r = u.rider(c);
-                u.set_skill(c, r, 1)?;
+            if u.field(c, TRICK_FIELD2, rider)? != NO_ANIM {
+                let anim = u.field(c, TRICK_FIELD2, rider)?;
+                u.play(c, rider, anim, 0)?;
+                u.set_skill(c, rider, 1)?;
             }
             u.set_state(c, 2);
         }
@@ -548,42 +536,33 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
         let a2 = u.cur(c);
         if trick == a2 as i32 {
             if held {
-                let r = u.rider(c);
                 let fade = rd32(c, gp.wrapping_sub(LIT_FADE_HELD));
-                u.fade(c, r, 1, fade)?;
-                let r = u.rider(c);
-                u.fade(c, r, 2, fade)?;
-                let v1 = u.rider(c);
+                u.fade(c, rider, 1, fade)?;
+                u.fade(c, rider, 2, fade)?;
                 let (scale, hold_flags) =
-                    read_rider(c, v1, |r| (FpuF32::from_f32(r.uber_timer), r.uber_flags));
+                    read_rider(c, rider, |r| (FpuF32::from_f32(r.uber_timer), r.uber_flags));
                 let mut uber_anim = false;
                 if !scale.eq_s(FpuF32(0)) && hold_flags & 1 != 0 {
-                    let anim = u.field_hi(c, TRICK_ANIM, v1)?;
+                    let anim = u.field_hi(c, TRICK_ANIM, rider)?;
                     uber_anim = anim != NO_ANIM;
                 }
-                let s0 = u.rider(c);
                 if uber_anim {
-                    u.play_hold(c, s0, TRICK_ANIM)?;
+                    u.play_hold(c, rider, TRICK_ANIM)?;
                 } else {
-                    u.play_hold(c, s0, TRICK_FIELD6)?;
+                    u.play_hold(c, rider, TRICK_FIELD6)?;
                 }
                 let audio = u.call(c, AUDIO_GET_INSTANCE, &[])? as u32;
-                let r = u.rider(c);
-                u.call(c, AUDIO_PLAY_GRAB_TRICK_SOUND, &[audio, r])?;
-                let r = u.rider(c);
-                u.set_skill(c, r, 2)?;
+                u.call(c, AUDIO_PLAY_GRAB_TRICK_SOUND, &[audio, rider])?;
+                u.set_skill(c, rider, 2)?;
                 u.set_state(c, 3);
             }
         } else {
-            let s0 = u.rider(c);
-            let index = read_rider(c, s0, |r| r.ai_index) as u32;
+            let index = read_rider(c, rider, |r| r.ai_index) as u32;
             let value = u.call(c, TRICK_FIELD4, &[u.iface, index, a2])?;
-            u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
-            let r = u.rider(c);
+            u.score(c, METRIX_COMPLETE_TRICK, rider, value)?;
             let fade = rd32(c, gp.wrapping_sub(LIT_FADE_DONE));
-            u.fade(c, r, 1, fade)?;
-            let r = u.rider(c);
-            u.set_skill(c, r, 2)?;
+            u.fade(c, rider, 1, fade)?;
+            u.set_skill(c, rider, 2)?;
             u.set_state(c, 5);
         }
         state = read_spin_control(c, this, |s| s.grab_state) as u32;
@@ -596,67 +575,50 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
         let at_hold = if trick != cur || !held {
             false
         } else {
-            let r = u.rider(c);
-            u.flag(c, r, 1)?
+            u.flag(c, rider, 1)?
         };
         if at_hold {
-            let r = u.rider(c);
-            let seq = u.seq(c, r, 2)?;
+            let seq = u.seq(c, rider, 2)?;
             set_speed(c, seq, 0);
-            let r = u.rider(c);
-            let entry = u.entry(c, r)?;
-            let s0 = u.rider(c);
+            let entry = u.entry(c, rider)?;
             if entry == 0x13 {
-                let value = u.field(c, TRICK_FIELD_A, s0)?;
-                u.score(c, METRIX_ADD_TRICK, s0, value)?;
-                let r = u.rider(c);
-                if u.field(c, TRICK_FIELD8, r)? != NO_ANIM {
-                    let s0 = u.rider(c);
-                    let anim = u.field(c, TRICK_FIELD8, s0)?;
-                    u.play(c, s0, anim, 0)?;
-                    let r = u.rider(c);
-                    u.set_skill(c, r, 1)?;
+                let value = u.field(c, TRICK_FIELD_A, rider)?;
+                u.score(c, METRIX_ADD_TRICK, rider, value)?;
+                if u.field(c, TRICK_FIELD8, rider)? != NO_ANIM {
+                    let anim = u.field(c, TRICK_FIELD8, rider)?;
+                    u.play(c, rider, anim, 0)?;
+                    u.set_skill(c, rider, 1)?;
                 }
             } else {
-                let value = u.field_hi(c, TRICK_VALUE, s0)?;
-                u.score(c, METRIX_ADD_TRICK, s0, value)?;
-                let r = u.rider(c);
-                if u.field_hi(c, TRICK_ANIM2, r)? != NO_ANIM {
-                    let s0 = u.rider(c);
-                    let anim = u.field_hi(c, TRICK_ANIM2, s0)?;
-                    u.play(c, s0, anim, 0)?;
-                    let r = u.rider(c);
-                    u.set_skill(c, r, 1)?;
+                let value = u.field_hi(c, TRICK_VALUE, rider)?;
+                u.score(c, METRIX_ADD_TRICK, rider, value)?;
+                if u.field_hi(c, TRICK_ANIM2, rider)? != NO_ANIM {
+                    let anim = u.field_hi(c, TRICK_ANIM2, rider)?;
+                    u.play(c, rider, anim, 0)?;
+                    u.set_skill(c, rider, 1)?;
                 }
             }
             u.set_state(c, 4);
         } else {
-            let r = u.rider(c);
-            let mut done = u.flag(c, r, 1)?;
+            let mut done = u.flag(c, rider, 1)?;
             if !done {
-                let r = u.rider(c);
-                done = u.flag(c, r, 3)?;
+                done = u.flag(c, rider, 3)?;
             }
             if !done {
-                let r = u.rider(c);
-                done = u.flag(c, r, 2)?;
+                done = u.flag(c, rider, 2)?;
             }
             if done {
-                let r = u.rider(c);
-                let entry = u.entry(c, r)?;
-                let s0 = u.rider(c);
+                let entry = u.entry(c, rider)?;
                 if entry == 0x13 {
-                    let value = u.field(c, TRICK_FIELD_A, s0)?;
-                    u.score(c, METRIX_ADD_TRICK, s0, value)?;
-                    let s0 = u.rider(c);
-                    let value = u.field(c, TRICK_FIELD_A, s0)?;
-                    u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
+                    let value = u.field(c, TRICK_FIELD_A, rider)?;
+                    u.score(c, METRIX_ADD_TRICK, rider, value)?;
+                    let value = u.field(c, TRICK_FIELD_A, rider)?;
+                    u.score(c, METRIX_COMPLETE_TRICK, rider, value)?;
                 } else {
-                    let value = u.field_hi(c, TRICK_VALUE, s0)?;
-                    u.score(c, METRIX_ADD_TRICK, s0, value)?;
-                    let s0 = u.rider(c);
-                    let value = u.field_hi(c, TRICK_VALUE, s0)?;
-                    u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
+                    let value = u.field_hi(c, TRICK_VALUE, rider)?;
+                    u.score(c, METRIX_ADD_TRICK, rider, value)?;
+                    let value = u.field_hi(c, TRICK_VALUE, rider)?;
+                    u.score(c, METRIX_COMPLETE_TRICK, rider, value)?;
                 }
                 u.set_state(c, 5);
             }
@@ -668,50 +630,40 @@ pub fn rider_spin_sub_update_trick(c: &mut Cpu, this: u32, trick: i32, held: boo
     if state == 4 {
         let cur = u.cur(c) as i32;
         if trick != cur || !held {
-            let r = u.rider(c);
-            let entry = u.entry(c, r)?;
-            let s0 = u.rider(c);
+            let entry = u.entry(c, rider)?;
             if entry == 0x13 {
-                let value = u.field(c, TRICK_FIELD_A, s0)?;
-                u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
+                let value = u.field(c, TRICK_FIELD_A, rider)?;
+                u.score(c, METRIX_COMPLETE_TRICK, rider, value)?;
             } else {
-                let value = u.field_hi(c, TRICK_VALUE, s0)?;
-                u.score(c, METRIX_COMPLETE_TRICK, s0, value)?;
+                let value = u.field_hi(c, TRICK_VALUE, rider)?;
+                u.score(c, METRIX_COMPLETE_TRICK, rider, value)?;
             }
-            let r = u.rider(c);
             let fade = rd32(c, gp.wrapping_sub(LIT_FADE_RELEASED));
-            u.fade(c, r, 1, fade)?;
-            let r = u.rider(c);
-            u.set_skill(c, r, 2)?;
+            u.fade(c, rider, 1, fade)?;
+            u.set_skill(c, rider, 2)?;
             u.set_state(c, 5);
         }
     }
 
     // State 5: when layer 2 ends, a held new trick on a kind-0x14 layer chains, else reset.
-    let r = u.rider(c);
-    let entry = u.entry(c, r)?;
+    let entry = u.entry(c, rider)?;
     if read_spin_control(c, this, |s| s.grab_state) as u32 == 5 {
         let mut ended = entry == 2;
         if !ended {
-            let r = u.rider(c);
-            ended = u.flag(c, r, 3)?;
+            ended = u.flag(c, rider, 3)?;
         }
         if ended {
             let mut chained = false;
             if entry == 0x14 && held && trick != -1 {
-                let r = u.rider(c);
-                chained = u.field_for(c, TRICK_ANIM, r, trick as u32)? != NO_ANIM;
+                chained = u.field_for(c, TRICK_ANIM, rider, trick as u32)? != NO_ANIM;
             }
             if chained {
-                let r = u.rider(c);
                 with_spin_control(c, this, |s| s.current_grab = trick);
                 let fade = rd32(c, gp.wrapping_sub(LIT_FADE_CHAIN));
-                u.fade(c, r, 1, fade)?;
-                let s0 = u.rider(c);
-                let anim = u.field_hi(c, TRICK_ANIM, s0)?;
-                u.play(c, s0, anim, 1)?;
-                let r = u.rider(c);
-                u.set_skill(c, r, 2)?;
+                u.fade(c, rider, 1, fade)?;
+                let anim = u.field_hi(c, TRICK_ANIM, rider)?;
+                u.play(c, rider, anim, 1)?;
+                u.set_skill(c, rider, 2)?;
                 u.set_state(c, 3);
             } else {
                 u.set_state(c, 0);
@@ -773,9 +725,10 @@ mod tests {
     const SPIN_STATE: u32 = 0x4;
     const SPIN_TRICK: u32 = 0x8;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::replay::adopt_replay;
+    use ssx3_game_base::vbase::VbPtr;
 
     const RIDER_FINISH_TIME: u32 = 0x470;
     const RIDER_UBER_LEVEL: u32 = 0x2f4;
@@ -987,6 +940,16 @@ mod tests {
         );
     }
 
+    /// Half the seeds: the `_vb$6cRider` words at `words` are live typed words with wrong bytes
+    /// behind them (after every raw write), so a raw read of one fails the test.
+    fn stale_vbases(c: &mut Cpu, r: &mut Rng, words: &[u32]) {
+        if r.next_u32() % 2 == 1 {
+            for &w in words {
+                adopt_stale::<VbPtr>(c, w);
+            }
+        }
+    }
+
     fn arg_regs(c: &mut Cpu, a: &[u32]) {
         for (i, v) in a.iter().enumerate() {
             c.g[[A0, A1, A2, A3][i]][0] = sx(*v);
@@ -1054,6 +1017,7 @@ mod tests {
         if seed % 2 == 1 {
             adopt_replay(c, REPLAY);
         }
+        stale_vbases(c, r, &[ACTORS + ACTOR_RIDER, ACTORS + 0x40 + ACTOR_RIDER]);
         arg_regs(c, &[MANAGER]);
     }
 
@@ -1106,6 +1070,7 @@ mod tests {
         }
         let trick = pick(r, &[u32::MAX, 0, 1, 5, 7]);
         let held = pick(r, &[0, 1, 1, 2]);
+        stale_vbases(c, r, &[SELF + SPIN_RIDER]);
         arg_regs(c, &[SELF, trick, held]);
     }
 

@@ -32,6 +32,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::wake::{wake_qwords, wake_row};
 
 type R<T> = Result<T, Unwound>;
 
@@ -174,15 +175,14 @@ fn copy_render_state(c: &mut Cpu, dst: u32, src: u32) {
     c.sw(dst.wrapping_add(RS_TEX), w);
 }
 
-/// Copy one 0x30-byte vertex record with the old interleaved `lq`/`sq` sequence (16-byte-aligned
-/// accesses, reads and writes alternating).
+/// Copy one 0x30-byte vertex record (three quadwords, read at 16-byte-aligned addresses like the
+/// old `lq`/`sq` sequence) from `src` to the packet at `dst`: the typed wake vertex when a live
+/// wake block holds `src` at a vertex boundary, else the guest bytes (a trail vertex). The source
+/// is the ring, the destination the packet, so reading all three first changes nothing.
 fn copy_vertex(c: &mut Cpu, dst: u32, src: u32) {
-    let q = c.bus.read128(src);
-    c.bus.write128(dst, q);
-    let q = c.bus.read128(src.wrapping_add(0x10));
-    c.bus.write128(dst.wrapping_add(0x10), q);
-    let q = c.bus.read128(src.wrapping_add(0x20));
-    c.bus.write128(dst.wrapping_add(0x20), q);
+    for (k, q) in wake_qwords(c, src & !0xf, 1).into_iter().enumerate() {
+        c.bus.write128(dst.wrapping_add(0x10 * k as u32), q);
+    }
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -198,10 +198,10 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 // --- PS2GraphicsMan_EmitShadowStrips (0x00387ec0). --------------------------------------------
 
 /// One word of the ring-pointer table the strip emitters walk. The table is the rider's typed
-/// part (`BoardWakeFx.wake_verts`, `BoardTrailFx.buf_verts`) passed by pointer, so the read opens
+/// part (`BoardWakeFx.wake_verts`, `BoardTrailFx.buf_verts`) passed by pointer: `wake_row` opens
 /// it to raw code first.
 fn peek_slot(c: &mut Cpu, at: u32) -> u32 {
-    c.peek_at(&[at], |c| rd32(c, at))
+    wake_row(c, at, 0)
 }
 
 /// `void cPS2GraphicsMan_sendTrailRibbon(self, tbl, start, n, ia, ib, flag, fa, fb)`
@@ -906,6 +906,7 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
+    use ssx3_game_base::wake::adopt_wake_verts;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_34`).
@@ -1184,6 +1185,16 @@ mod tests {
                     _ => r.next_u32() | 1,
                 };
                 seed_emit_scene(c, &mut r, GP_WAKE_RIBBON_FIRST, flag);
+                // Odd seeds hold the vertex block as a typed `WakeVerts` at `VERT`, with the ring
+                // table pointing at its 0x30-byte vertex boundaries (after every raw write).
+                if seed % 2 == 1 {
+                    for k in 0..16u32 {
+                        c.bus
+                            .write32(TABLE + 4 * k, VERT + 0x30 * ((seed / 2 + 5 * k) % 16));
+                    }
+                    c.note_block(VERT, 0x1e00);
+                    adopt_wake_verts(c, VERT);
+                }
                 let count =
                     [0u32, 1, 2, 3, 35, 36, 37, 38, 54, 72, 73, 100][((seed / 8) % 12) as usize];
                 let start_low = [0u32, 1, 2, 5, 10, 20, 50, 53][(seed % 8) as usize];

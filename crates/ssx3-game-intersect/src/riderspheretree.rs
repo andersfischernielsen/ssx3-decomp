@@ -55,7 +55,7 @@ use ssx3_game_base::race::{read_sphere_tree, with_sphere_tree};
 type R<T> = Result<T, Unwound>;
 
 /// Four VU lanes (x, y, z, w) and the three the triangle test uses.
-type V4 = [VuF32; 4];
+pub(crate) type V4 = [VuF32; 4];
 type V3 = [VuF32; 3];
 
 // --- Guest functions still called by address. ------------------------------------------------
@@ -299,7 +299,8 @@ fn rider_sphere_tree_init(
 /// As `Init`, `count` is the whole register, and the loop is a do-while. The count word is read
 /// back after every sphere: the position store is a quadword (the low four address bits are
 /// ignored), so a tree that is not 16-byte aligned has the first sphere's position over its own
-/// count.
+/// count. The centre is read through its pointer after the loop (the pointer is a bone's word
+/// for a register-level caller); [`rider_sphere_tree_set_spheres_value`] takes it by value.
 fn rider_sphere_tree_set_spheres(
     c: &mut Cpu,
     this: u32,
@@ -308,6 +309,34 @@ fn rider_sphere_tree_set_spheres(
     radii: u32,
     center: u32,
     radius: FpuF32,
+) {
+    set_spheres(c, this, count, pos, radii, radius, |c| peekq(c, center));
+}
+
+/// [`rider_sphere_tree_set_spheres`] with the tree's centre by value (a typed caller holds the
+/// centre as a value and no longer lends the guest word it came from). The centre is the
+/// quadword the old body read at the end, `[x, y, z, w]`; `count` is the C `int` (the register a
+/// compiled caller passes is its sign extension).
+pub fn rider_sphere_tree_set_spheres_value(
+    c: &mut Cpu,
+    this: u32,
+    count: i32,
+    pos: u32,
+    radii: u32,
+    center: [f32; 4],
+    radius: FpuF32,
+) {
+    set_spheres(c, this, count.into(), pos, radii, radius, |_| lanes(center));
+}
+
+fn set_spheres(
+    c: &mut Cpu,
+    this: u32,
+    count: i64,
+    pos: u32,
+    radii: u32,
+    radius: FpuF32,
+    center: impl FnOnce(&mut Cpu) -> V4,
 ) {
     with_sphere_tree(c, this, |t| t.list_len = count as i32);
     if count > 0 {
@@ -324,7 +353,7 @@ fn rider_sphere_tree_set_spheres(
             }
         }
     }
-    let q = peekq(c, center);
+    let q = center(c);
     with_sphere_tree(c, this, |t| {
         t.bound_rad = f32::from_bits(radius.0);
         t.bound_cen = floats(q);
@@ -513,6 +542,13 @@ fn triangle_hit(a: V3, b: V3, tc: V3, p: V3) -> bool {
     let uv = VuF32::madd(u1, v, VuF32::ONE);
     let negative = |x: VuF32| x.0 & float::SIGN != 0;
     !negative(u) && !negative(v) && negative(u1) && negative(uv)
+}
+
+/// `VU0_TriangleIntersect` on values: the triangle's vertices and the segment's end as the four
+/// vectors the pointers name (only x, y and z are used).
+pub(crate) fn vu0_triangle_intersect_value(a: V4, b: V4, tc: V4, p: V4) -> bool {
+    let v3 = |q: V4| [q[0], q[1], q[2]];
+    triangle_hit(v3(a), v3(b), v3(tc), v3(p))
 }
 
 /// `VU0_TriangleIntersect(a, b, c, p)`: four pointers to vectors (the triangle's vertices and
@@ -978,33 +1014,89 @@ mod tests {
             a_rider_sphere_tree_set_spheres,
             0x0032_9a90,
             SEEDS,
+            &set_spheres_fixture,
+        );
+    }
+
+    /// The twin of the adapter on a value centre: the quadword read through `t0` first, then the
+    /// value core (the fixture's centre never overlaps what the loop writes).
+    fn a_set_spheres_value(c: &mut Cpu) {
+        let center = peekq(c, arg(c, 4));
+        rider_sphere_tree_set_spheres_value(
+            c,
+            arg(c, 0),
+            arg(c, 1) as i32,
+            arg(c, 2),
+            arg(c, 3),
+            floats(center),
+            farg(c, 0),
+        );
+        ret(c);
+    }
+
+    /// `SetSpheres` with the centre by value against the old body: the adapter's fixtures, the
+    /// count register the sign extension of its low word (what a typed caller's `int` is).
+    #[test]
+    fn set_spheres_value_matches_old() {
+        run(
+            ssx3_ee::s10::f_00329a90__generated,
+            a_set_spheres_value,
+            0x0032_9a90,
+            SEEDS,
             &|c, r, seed| {
-                let skew = |r: &mut Rng| if seed % 4 == 3 { r.next_u32() & 0xc } else { 0 };
-                let (mut this, mut pos, mut radii) = (TREE_A, POS + skew(r), RADII);
-                let count = if seed % 5 == 4 {
-                    WIDE_COUNTS[(seed / 5 % 8) as usize]
-                } else {
-                    sx(COUNTS[(seed % 12) as usize] as u32)
-                };
-                match r.next_u32() % 6 {
-                    1 | 2 => {
-                        // The typed tree sits on a quadword (was 4, 8 or 12 bytes past one).
-                        this = TREE_A + 0x10 * (1 + r.next_u32() % 3);
-                        pos = POS;
-                    }
-                    3 => pos = TREE_A + CHILDREN,
-                    4 => radii = TREE_A + CHILDREN,
-                    5 => radii = TREE_A + CHILDREN + CHILD_RADIUS - 12,
-                    _ => {}
-                }
-                c.g[A0][0] = sx(this);
-                c.g[A1][0] = count;
-                c.g[A2][0] = sx(pos);
-                c.g[A3][0] = sx(radii);
-                c.g[T0][0] = sx(CENTER_IN + skew(r));
-                c.f[12] = r.edge_f32();
+                set_spheres_fixture(c, r, seed);
+                c.g[A1][0] = sx(c.g[A1][0] as u32);
             },
         );
+    }
+
+    /// `VU0_TriangleIntersect` on values against the pointer form (the same quads in memory).
+    #[test]
+    fn triangle_value_matches_pointers() {
+        let mut c = crate::difftest::fresh();
+        let mut r = Rng(0x5e0a_0004_7771);
+        let mut seen = [0u32; 2];
+        for seed in 0..SEEDS {
+            let t = triangle(&mut r, seed);
+            let at: [u32; 4] = std::array::from_fn(|k| TRI + 0x10 * k as u32);
+            for (k, q) in t.iter().enumerate() {
+                put_vec(&mut c, at[k], *q);
+            }
+            let by_pointer = vu0_triangle_intersect(&mut c, at[0], at[1], at[2], at[3]);
+            let quad = |q: [u32; 4]| q.map(VuF32);
+            let by_value =
+                vu0_triangle_intersect_value(quad(t[0]), quad(t[1]), quad(t[2]), quad(t[3]));
+            assert_eq!(by_pointer, by_value, "triangle {t:x?}");
+            seen[by_value as usize] += 1;
+        }
+        assert!(seen.iter().all(|&n| n > 0), "answers {seen:?}");
+    }
+
+    fn set_spheres_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+        let skew = |r: &mut Rng| if seed % 4 == 3 { r.next_u32() & 0xc } else { 0 };
+        let (mut this, mut pos, mut radii) = (TREE_A, POS + skew(r), RADII);
+        let count = if seed % 5 == 4 {
+            WIDE_COUNTS[(seed / 5 % 8) as usize]
+        } else {
+            sx(COUNTS[(seed % 12) as usize] as u32)
+        };
+        match r.next_u32() % 6 {
+            1 | 2 => {
+                // The typed tree sits on a quadword (was 4, 8 or 12 bytes past one).
+                this = TREE_A + 0x10 * (1 + r.next_u32() % 3);
+                pos = POS;
+            }
+            3 => pos = TREE_A + CHILDREN,
+            4 => radii = TREE_A + CHILDREN,
+            5 => radii = TREE_A + CHILDREN + CHILD_RADIUS - 12,
+            _ => {}
+        }
+        c.g[A0][0] = sx(this);
+        c.g[A1][0] = count;
+        c.g[A2][0] = sx(pos);
+        c.g[A3][0] = sx(radii);
+        c.g[T0][0] = sx(CENTER_IN + skew(r));
+        c.f[12] = r.edge_f32();
     }
 
     /// Four words at `a` (not the quadword store: a tree at 4, 8 or 12 bytes past a quadword

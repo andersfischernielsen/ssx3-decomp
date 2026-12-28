@@ -21,8 +21,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, BANK_MONITOR, MemberFn, read_audio_base, with_audio_base,
+    BANK_MANAGER, BANK_MONITOR, MemberFn, SsxAudio, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -39,8 +40,9 @@ const BANK_MONITOR_TICK: u32 = 0x002a_dc10;
 
 // --- Guest state. ------------------------------------------------------------------------------
 
-/// `SSXAudioSystem`: pointer to the pointer to the sound object.
-const SYS_SOUND: u32 = 0x118;
+/// `SSXAudioSystem`: `cMusicSys::_vb$10cStreamSys` (its `cStreamSys`), whose own first word is
+/// `cStreamSys::_vb$12cBankManager` (the sound object).
+const SYS_SOUND: u32 = SsxAudio::MUSIC_SYS_VBASE;
 
 /// The sound object: its bank monitor, the monitor's stop flag and timers, the pause flag and
 /// the instance array.
@@ -101,10 +103,11 @@ fn finish(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-/// The sound object of `sys`, read through both pointers.
+/// The sound object of `sys` (its `cBankManager`), through both virtual-base words: the music
+/// system's `cStreamSys`, then that one's bank manager.
 fn sound_object(c: &mut Cpu, sys: u32) -> u32 {
-    let holder = rd32(c, sys.wrapping_add(SYS_SOUND));
-    rd32(c, holder)
+    let streams = vbase(c, sys.wrapping_add(SYS_SOUND));
+    vbase(c, streams)
 }
 
 /// A pointer to a member function as the game stores it: the `this` delta, the index half and
@@ -858,10 +861,36 @@ mod tests {
             old,
             typed,
             seeds,
-            &|c, seed| setup(c, seed, entry, fix),
+            &|c, seed| {
+                setup(c, seed, entry, fix);
+                maybe_adopt_vbases(c, seed, entry);
+            },
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The three functions that find the sound object through the two virtual-base words.
+    const READS_SOUND_OBJECT: [u32; 3] = [0x002a_b6b0, 0x002a_b7a0, 0x002a_b8e8];
+
+    /// About half of the boundary runs of [`READS_SOUND_OBJECT`] (a hash of the seed): the
+    /// virtual-base words ([`SYS_SOUND`] and both holders) are live typed words with wrong bytes
+    /// behind them, after every raw write of the fixture. Not when a callee replaces one of them:
+    /// the fakes store raw, and the game never changes them after its constructors.
+    fn maybe_adopt_vbases(c: &mut Cpu, seed: u32, entry: u32) {
+        let words = [SYS + SYS_SOUND, HOLDER_A, HOLDER_B];
+        let changed = (0..4).any(|i| {
+            let s = STORES + 0x10 * i;
+            c.bus.read32(s) != u32::MAX && words.contains(&c.bus.read32(s + 4))
+        });
+        if READS_SOUND_OBJECT.contains(&entry)
+            && !changed
+            && seed.wrapping_mul(0x9e37_79b9) >> 31 == 1
+        {
+            for at in words {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
     }
 
     /// The branches the old body takes over the seeds, as `labels` reads them off the machine

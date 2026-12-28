@@ -5,18 +5,21 @@
 //! The economy records (`D_004A6CA8`, `profile * 0x9b50`, `character * 0xf88`, money at `+0xac4`,
 //! total earned at `+0xac8`, peak bits at `+0x278`), the attribute cost table (`0x440554`), the
 //! rivalry colour tables (`0x4406fc` / `0x440700` and `0x4a1218`), the character profile fields
-//! (`lookup` at `+0x288`, `count` at `+0x28c`, items at `+0x290` flags at `+2`, kind byte at
-//! `+0xbc0`), the bolt database (`D_004A6750`, definitions at `+4`), and the rider profile /
-//! character lookup tables (`0x5305b0`, `0x535b20`) stay in guest RAM at their real layouts and
-//! are reached through the named offsets below.
+//! (`lookup` pointer at `+0x288`, `count` at `+0x28c`, items at `+0x290` flags at `+2`, kind
+//! byte at `+0xbc0`), the bolt database (`D_004A6750`, definitions at `+4`), and the rider
+//! profile / character lookup tables (`0x5305b0`, `0x535b20`) stay in guest RAM at their real
+//! layouts and are reached through the named offsets below. The lookup itself (`mpBoltsMap`,
+//! "Profile Bolts Map") is typed state: its slots are read through
+//! `ssx3_game_base::profile_bolts::bolt_slot`.
 //!
 //! Calls into code that is still register-level stay `call_full` calls by address with whole
 //! 64-bit argument lanes (`a0`..`a3`, `t0`..`t3`), so the call logs match the generated bodies'
 //! (same-unit calls included: `BEEconInt_AddMoney` and `BE_SetCharProfileBoltEquipped`).
 //! Whole incoming argument lanes that the old bodies compare (`rider` against 2, `player`,
 //! `peak`, `unlocked`, `on`) or forward unchanged are passed on whole; 32-bit fields and
-//! addresses use the low word. Event back-edge checks are kept in the loops; native code charges
-//! no cycles, so the 60 Hz boundary fixtures never make an event due.
+//! addresses use the low word. Event back-edge checks are kept in the restore and rivalry loops;
+//! the bolt equip and default-bolt loops have none (native code charges no cycles, and the 60 Hz
+//! boundary fixtures never make an event due).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, LO/HI leftovers of `mult`, and the private
@@ -29,6 +32,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
 
@@ -115,13 +119,6 @@ const BOLT_KIND: u32 = 0xbc0;
 /// Loop back-edge heads.
 const RESTORE_FLAGS_LOOP_HEAD: u32 = 0x0015_15d0;
 const RIVALRIES_LOOP_HEAD: u32 = 0x0015_1a30;
-const BOLT_EQUIP_LOOP_HEAD: u32 = 0x0015_1da0;
-const BOLT_EQUIP_FAIL_HEAD: u32 = 0x0015_1e0c;
-const BOLT_UNEQUIP_LOOP_HEAD: u32 = 0x0015_1e60;
-const APPLY_DEFAULTS_GROUP_HEAD: u32 = 0x0015_1408;
-const APPLY_DEFAULTS_ITEMS_HEAD: u32 = 0x0015_1438;
-const APPLY_DEFAULTS_DEFS_HEAD: u32 = 0x0015_1490;
-const APPLY_DEFAULTS_FINAL_HEAD: u32 = 0x0015_1568;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -142,11 +139,12 @@ fn econ_address(profile: u32, character: u32) -> u32 {
         .wrapping_add(character.wrapping_mul(ECON_CHAR_STRIDE))
 }
 
-/// The profile's item pointer for `id`, or 0 when the lookup entry is negative.
+/// The profile's item pointer for `id`, or 0 when the lookup entry is negative. The lookup is
+/// the profile's "Profile Bolts Map" (`ssx3_game_base::profile_bolts`).
 #[inline]
 fn profile_item(c: &mut Cpu, profile: u32, id: u32) -> u32 {
     let lookup = c.lw(profile.wrapping_add(PROFILE_LOOKUP)) as u32;
-    let index = c.lh(lookup.wrapping_add(id << 1)) as i64;
+    let index = bolt_slot(c, lookup, id);
     if index < 0 {
         0
     } else {
@@ -539,7 +537,7 @@ pub fn be_set_char_profile_bolt_equipped(
                 let mut recurse = false;
                 if child_id != id_full {
                     let lookup = c.lw(prof.wrapping_add(PROFILE_LOOKUP)) as u32;
-                    let child_index = c.lh(lookup.wrapping_add((child_id as u32) << 1)) as i64;
+                    let child_index = bolt_slot(c, lookup, child_id as u32);
                     if child_index >= 0 {
                         let item_at = prof
                             .wrapping_add((child_index as u32).wrapping_shl(2))
@@ -571,9 +569,6 @@ pub fn be_set_char_profile_bolt_equipped(
                     break;
                 }
                 rel = sx((rel as u32).wrapping_add(BOLT_CHILD_STRIDE));
-                if event_due(c) {
-                    deliver_event_here(c, BOLT_EQUIP_LOOP_HEAD);
-                }
             }
         }
         return bolt_equip_apply_deps(c, prof_full, id_full, on_full);
@@ -601,9 +596,6 @@ pub fn be_set_char_profile_bolt_equipped(
             )?;
             i = sx((i as u32).wrapping_add(1));
             if answer == 0 {
-                if event_due(c) {
-                    deliver_event_here(c, BOLT_EQUIP_FAIL_HEAD);
-                }
                 return Ok(0);
             }
             let more = (i as i64) < (count as i64);
@@ -611,9 +603,6 @@ pub fn be_set_char_profile_bolt_equipped(
                 break;
             }
             rel = sx((rel as u32).wrapping_add(BOLT_CHILD_STRIDE));
-            if event_due(c) {
-                deliver_event_here(c, BOLT_UNEQUIP_LOOP_HEAD);
-            }
         }
     }
     if !was_on {
@@ -651,9 +640,6 @@ pub fn be_apply_default_char_profile_bolts(c: &mut Cpu, self_full: u64) -> R<()>
             if !more {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, APPLY_DEFAULTS_GROUP_HEAD);
-            }
         }
     }
 
@@ -672,9 +658,6 @@ pub fn be_apply_default_char_profile_bolts(c: &mut Cpu, self_full: u64) -> R<()>
             at = at.wrapping_add(4);
             if !more {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, APPLY_DEFAULTS_ITEMS_HEAD);
             }
         }
     }
@@ -727,9 +710,6 @@ pub fn be_apply_default_char_profile_bolts(c: &mut Cpu, self_full: u64) -> R<()>
             if !more {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, APPLY_DEFAULTS_DEFS_HEAD);
-            }
         }
     }
 
@@ -752,9 +732,6 @@ pub fn be_apply_default_char_profile_bolts(c: &mut Cpu, self_full: u64) -> R<()>
                 at = at.wrapping_add(4);
                 if !more {
                     break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, APPLY_DEFAULTS_FINAL_HEAD);
                 }
             }
         }
@@ -996,6 +973,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `beintecon`).
@@ -1848,7 +1826,7 @@ mod tests {
     // Leaf. Branches: lookup indices negative (-1 -> address 2 fallback), 0..7 (items at
     // +0x290+4*idx), 0x7fff (far item); on whole 64-bit zero vs nonzero (including upper-word-
     // only); flags bit 1 set/clear with bit 15 set to check zero-extended return; high bits of
-    // profile/id ignored.
+    // profile/id ignored; the lookup typed (seeds 80..159) or guest halfwords.
 
     pair!(
         old_bolt_owned,
@@ -1891,6 +1869,11 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | id as u64;
                 c.g[A2][0] = on[((seed / 16) % 5) as usize];
                 c.g[A3][0] = full64(&mut r);
+                // Half of the seeds read the lookup from a live typed map (16 slots).
+                if (seed / 80) % 2 == 1 {
+                    c.note_block(lookup, 0x20);
+                    adopt_profile_bolts_map(c, lookup);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1903,7 +1886,8 @@ mod tests {
     // item (null fallbacks); exclusive loop skipping self, missing item, unequipped and not
     // forced, unequipping owned or forced children (call self with on=0), nested failure return
     // 0, loop counts 0/1/2/3 (including -1), apply-deps success/failure for both on states; whole
-    // prof/id/on lanes forwarded; nested call returns to the caller.
+    // prof/id/on lanes forwarded; nested call returns to the caller; the lookup typed (half of
+    // the seeds) or guest halfwords.
 
     pair!(
         old_bolt_equipped,
@@ -2019,6 +2003,11 @@ mod tests {
             c.g[A1][0] = id_full;
             c.g[A2][0] = on_full;
             c.g[A3][0] = full64(&mut r);
+            // Half of the seeds read the lookup from a live typed map (16 slots).
+            if (seed / 37) % 2 == 1 {
+                c.note_block(BOLT_LOOKUP, 0x20);
+                adopt_profile_bolts_map(c, BOLT_LOOKUP);
+            }
         });
     }
 
@@ -2028,7 +2017,8 @@ mod tests {
     // unequipped untouched; bolt definition counts 0..3 with price 0, -1, positive (skipped), and
     // negative other (skipped); item lookup hit and missing (address 2 fallback); changed false
     // skips the final normalisation, changed true sets `|6` on owned items and clears bit 2 on
-    // the rest; whole self forwarded to the bolt calls.
+    // the rest; whole self forwarded to the bolt calls; the lookup typed (half of the seeds) or
+    // guest halfwords.
 
     pair_void!(
         old_apply_defaults,
@@ -2108,6 +2098,11 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            // Half of the seeds read the lookup from a live typed map (16 slots).
+            if (seed / 37) % 2 == 1 {
+                c.note_block(BOLT_LOOKUP, 0x20);
+                adopt_profile_bolts_map(c, BOLT_LOOKUP);
+            }
         });
     }
 }

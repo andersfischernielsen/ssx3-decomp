@@ -21,7 +21,10 @@
 //! the second quad's inputs are read). `WorldPainter_FreeViewQueries` preserves the old body's
 //! two `mult`s: the setup one overwrites `V0` with `0 * 0xf0 = 0`, giving row 0 base
 //! `0x004f_a370`; the outer back-edge one sets `V0 = next_index * 0xf0`, so rows 1..7 start at
-//! `0x004f_a370 + view*0xf0` (the view table). Not
+//! `0x004f_a370 + view*0xf0` (the view table). `IrradianceRef_Resolve` stores the resolved
+//! `tWPNameField` through `ssx3_game_base::world_painter::set_name_field` (typed when the field is
+//! a name of a live `WpLighting`), its `Irradiance_FindIndex` call inside a read-only window over
+//! the field. Not
 //! reproduced on purpose: cycle charges, guest stack frames and saved registers, `mult` LO/HI
 //! leftovers, stale argument registers for callees that ignore them, volatile FPU leftovers, and
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary
@@ -38,13 +41,17 @@
 //! that are only read) are read into `[Vec4; 10]` samples and chained through
 //! `ssx3_game_render::irradiance_samples::{add_value, scale_in_place_value}` and
 //! `ssx3_game_render::particle_6::irradiance_scale_value`; only the final sample is stored at
-//! `view+0x50` (the old in-place scalings of that record were overwritten by the copy-back).
+//! `view+0x50` (the old in-place scalings of that record were overwritten by the copy-back). The
+//! view's set at `view+0x50` is a typed `Irradiance` (adopted with the view queries by
+//! `lensfx_3::world_painter_create_view_queries`), read and written through `read_sample` /
+//! `write_sample`. The nine painters are the view's `cWorldPainterQuery`s; the update reads only
+//! their vptr (a guest word) for the virtual call.
 //! Callees still register-level (`Rider_GetMainState`, `SectionMan_GetEventWorldSection`,
 //! `WorldPainter_ComputeColourFactor`/`GetLighting28`, `Lerp`/`BlendViewColours`, the painters'
 //! virtual 0x10 slot) stay `gcall`/`gvcall` by address. Not reproduced on purpose: cycle charges,
 //! the guest frame and saved registers, `c.le.s`/`c.lt.s` condition flag leftovers, stale
-//! argument registers of callees that ignore them, event delivery inside the old copy loops (the
-//! loops are Rust copies now; the painter loop keeps its event check), the VU0 `vf3` z/w lanes
+//! argument registers of callees that ignore them, event delivery inside the old loops (the
+//! copy loops are Rust copies, the painter loop has no event back-edge), the VU0 `vf3` z/w lanes
 //! the old `ScaleInPlace` took from the previous `v0`, and the stale stack bytes the old body
 //! would pass to `BlendViewColours` if the sampler wrote nothing (unreachable: the sampler runs
 //! exactly when the tile is painted).
@@ -65,6 +72,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
 use ssx3_game_base::section_cache::section_active;
 use ssx3_game_base::world::{current_cache, find_patch, patch_loaded, world_cache};
+use ssx3_game_base::world_painter::set_name_field;
 use ssx3_game_render::irradiance_samples::{
     Sample, add_value, read_sample, scale_in_place_value, write_sample,
 };
@@ -132,10 +140,9 @@ const PURGE_INNER_HEAD: u32 = 0x002e_cfe8;
 const VIEW_IRRADIANCE_TABLE: u32 = 0x004f_a3c0;
 const VIEW_SIZE: u32 = 0xf0;
 
-/// `IrradianceRef` fields and the manager block passed to `Irradiance_FindIndex`.
+/// The manager block passed to `Irradiance_FindIndex`.
 const IRRADIANCE_MANAGER: u32 = 0x0050_47f8;
-const IRRADIANCE_REF_HANDLE: u32 = 0x00;
-const IRRADIANCE_REF_TAG: u32 = 0x04;
+/// The key of a resolved `tWPNameField` (`{handle, 0x123400}`).
 const IRRADIANCE_TAG_VALUE: u32 = 0x0012_3400;
 
 /// `WorldPainter_LerpViewColours` colour quad offsets.
@@ -492,20 +499,21 @@ pub fn world_painter_get_view_irradiance(view: u32) -> u32 {
 // --- IrradianceRef_Resolve (0x002edfd0). -------------------------------------------------------
 
 /// `void IrradianceRef_Resolve(IrradianceRef* r)` (0x2edfd0): store the manager's handle from
-/// `Irradiance_FindIndex(0x005047f8, r)` in `r->handle` (+0, low word) and the type tag
-/// `0x123400` in `r->tag` (+4). Returns the callee's whole `v0` (the old body leaves it live).
+/// `Irradiance_FindIndex(0x005047f8, r)` and the type tag `0x123400` in the `tWPNameField` at `r`
+/// (`{handle, 0x123400}`, through [`set_name_field`]: typed when `r` is a name of a live
+/// `WpLighting`). `Irradiance_FindIndex` stays a call by address and compares the name through the
+/// pointer, so it runs inside a read-only window over the field's eight bytes. Returns the
+/// callee's whole `v0` (the old body leaves it live).
 pub fn irradiance_ref_resolve(c: &mut Cpu, r_full: u64) -> R<u64> {
-    let handle = call_full(
-        c,
-        IRRADIANCE_FIND_INDEX,
-        [sx(IRRADIANCE_MANAGER), r_full, 0, 0, 0, 0, 0, 0],
-    )?;
     let this = r_full as u32;
-    c.sw(this.wrapping_add(IRRADIANCE_REF_HANDLE), handle);
-    c.sw(
-        this.wrapping_add(IRRADIANCE_REF_TAG),
-        IRRADIANCE_TAG_VALUE as u64,
-    );
+    let handle = c.peek_span(this, 8, |c| {
+        call_full(
+            c,
+            IRRADIANCE_FIND_INDEX,
+            [sx(IRRADIANCE_MANAGER), r_full, 0, 0, 0, 0, 0, 0],
+        )
+    })?;
+    set_name_field(c, this, [handle as u32, IRRADIANCE_TAG_VALUE]);
     Ok(handle)
 }
 
@@ -518,8 +526,6 @@ const LERP_VIEW_COLOURS: u32 = 0x002e_d338;
 const COMPUTE_COLOUR_FACTOR: u32 = 0x002e_df00;
 const GET_LIGHTING28: u32 = 0x002e_eff0;
 
-/// The painter loop's event check head.
-const UV_NOTIFY_LOOP: u32 = 0x002e_d4e8;
 /// The nine painters of a view (pointers at `view+0`..`view+0x20`) and the position update's
 /// vtable slot (`vt+0x10`, slot 2 of 8-byte entries; vtable pointer at `obj+4`).
 const UV_PAINTERS: u32 = 9;
@@ -789,21 +795,14 @@ fn follow_event_section(c: &mut Cpu) -> R<()> {
 pub fn world_painter_update_view(c: &mut Cpu, view: u64, x: FpuF32, y: FpuF32, z: FpuF32) -> R<()> {
     let index = view as u32;
     let record = VIEW_QUERY_TABLE.wrapping_add(index.wrapping_mul(VIEW_SIZE));
-    let mut at = record;
-    let mut painter = c.lw(at) as u32;
     for i in 0..UV_PAINTERS {
+        // The painter is the view's `cWorldPainterQuery` (a raw table word); the virtual call
+        // reads its vptr, which stays a guest word.
+        let painter = c.lw(record.wrapping_add(4 * i)) as u32;
         c.f[12] = x.0;
         c.f[13] = y.0;
         c.f[14] = z.0;
         gvcall(c, painter, UV_VTABLE, UV_UPDATE_SLOT, &[])?;
-        at = at.wrapping_add(4);
-        if i + 1 == UV_PAINTERS {
-            break;
-        }
-        painter = c.lw(at) as u32;
-        if event_due(c) {
-            deliver_event_here(c, UV_NOTIFY_LOOP);
-        }
     }
     if view >= UV_PLAYER_VIEWS {
         return Ok(());
@@ -1015,7 +1014,9 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::lighting::adopt_view_irradiance;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::world_painter::WpLighting;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `lensfx`).
     const GATE: u32 = DATA + 0x3ec0;
@@ -1719,6 +1720,9 @@ mod tests {
         a_irradiance_ref_resolve
     );
 
+    // Branches: none. Half of the seeds place the field in a live `WpLighting` (each of its eight
+    // name fields, the block at `F + 0x2000`): the typed side stores the resolved field typed (the
+    // harness writes it back before comparing RAM).
     #[test]
     fn irradiance_ref_resolve_boundary() {
         fakes::boundary(
@@ -1729,8 +1733,18 @@ mod tests {
                 c.pc = 0x002e_dfd0;
                 let mut r = prepare(c, seed, 0x002edfd0);
                 arm_find_index(c);
-                let refp = F + 0x2000;
+                let lighting = F + 0x2000;
+                let typed = seed % 2 == 1;
+                let refp = if typed {
+                    lighting + 0x08 + 8 * ((seed / 2) % 8)
+                } else {
+                    lighting
+                };
                 fill(c, &mut r, refp - 0x20, 0x80 / 4);
+                if typed {
+                    c.note_block(lighting, WpLighting::SIZE);
+                    c.object::<WpLighting>(lighting);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | refp as u64;
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
@@ -2094,6 +2108,11 @@ mod tests {
         }
         for k in 0..8 {
             put32(c, 0x004f_ab20 + 4 * k, r.f32(2.0));
+        }
+        // Half of the seeds adopt the eight view irradiance sets (as the view-query creator does),
+        // after every raw write: the mix reads and writes the typed set.
+        if (seed / 8) % 2 == 1 {
+            adopt_view_irradiance(c);
         }
     }
 

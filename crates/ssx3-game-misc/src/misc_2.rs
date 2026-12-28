@@ -22,7 +22,7 @@
 
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
+use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -32,6 +32,8 @@ use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::rider_handler::read_punch_fx;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_intersect::worldsphtree_8::overlap_list_find_nearest_rail_at;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -42,7 +44,9 @@ type V4 = [VuF32; 4];
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 /// `Rider_ProbeRail` (`0x0010_86b8`).
 const RIDER_PROBE_RAIL: u32 = 0x0010_86b8;
-/// `OverlapList_FindNearestRail` (`0x0033_4680`).
+/// `OverlapList_FindNearestRail` (`0x0033_4680`): the old body's by-address call (the typed body
+/// calls the value core).
+#[cfg(test)]
 const OVERLAP_LIST_FIND_NEAREST_RAIL: u32 = 0x0033_4680;
 /// `AnimController_GetLayerAnimEntry` (`0x0031_1ae8`).
 const ANIM_GET_LAYER_ANIM_ENTRY: u32 = 0x0031_1ae8;
@@ -83,19 +87,18 @@ const GP_GFX: u32 = 0x854;
 
 /// `Rider` probe constants.
 const OUT_VEC_STRIDE: u32 = 0x10;
-const RAIL_MASK: u32 = 1;
+const RAIL_MASK: u64 = 1;
 const RAIL_RADIUS: u32 = 0x4396_0000; // 300.0
 const ANIM_LAYER: u32 = 2;
 const ANIM_KIND_GRAB: u32 = 0x12;
 const ANIM_KIND_13: u32 = 0x13;
 const ANIM_KIND_14: u32 = 0x14;
 const SEQUENCE_FLAGS: u32 = 0xb0;
-const RAIL_BACK_EDGE: u32 = 0x0010_8bb4;
 
-/// `ComputerActorRider` fields (the actor; its view is a `Rider`).
-const ACTOR_VIEW: u32 = 0x18;
+/// The computer's handler: the ground motion's `_vb$6cRider` word (`handler + 0x18`), the
+/// handler's `cRider`.
+const VB_RIDER: u32 = 0x18;
 const ENTRY_COUNT: u32 = 6;
-const TARGET_LOOP_HEAD: u32 = 0x0010_be08;
 const FINISH_KEEP_DIST: u32 = 0x4416_0000; // 600.0
 const FINISH_START_DIST: u32 = 0x4407_0000; // 540.0
 const ENTRY_RANGE: u32 = 0x442f_0000; // 700.0
@@ -165,12 +168,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
-}
-
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q =
-        (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
-    c.bus.write128(a, q);
 }
 
 /// The four-lane dot product the old bodies build in `vf4.x`: `vmul`, then `adda.x` (lane x plus
@@ -250,6 +247,10 @@ fn rival_entry(c: &mut Cpu, rider: u32, index: u32) -> (u32, FpuF32, FpuF32) {
 /// the rider (dot with the velocity below `speed * -0.2`) and, when the animation on layer 2 is
 /// a grab (kind 0x12) or a trick (0x13/0x14), a rail the sequence's flags rule out; otherwise
 /// returns `Rider_ProbeRail(self, out, out + 1)`. Returns 0 when there is none.
+///
+/// The bone is read typed and the probe point goes to the rail search's value core
+/// (`overlap_list_find_nearest_rail_at`) by value: no scratch frame. The old body's event
+/// back-edge in the trick branches is not reproduced (native code charges no cycles).
 pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
     let state = gcall(c, RIDER_GET_MAIN_STATE, [rider])?;
     if state != 0 {
@@ -258,125 +259,117 @@ pub fn rider_find_rail(c: &mut Cpu, rider: u32, out: u32) -> R<u32> {
             return Ok(0);
         }
     }
-    framed(c, 0x60, |c, buf| {
-        let (model, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_root as u32));
-        // The model's skeleton bone (its position, words 0..4).
-        let Some(bone) = skel_bone(c, model, index) else {
-            c.fatal(
-                0x0010_8a48,
-                "Rider_FindRail: skeleton array missing or bone past its block",
-            );
-            return Ok(0);
-        };
-        let node: V4 = [
-            VuF32(bone[0]),
-            VuF32(bone[1]),
-            VuF32(bone[2]),
-            VuF32(bone[3]),
-        ];
-        let probe = lanes(read_rider(c, rider, |r| r.model_offset));
-        let p: V4 = [
-            node[0] + probe[0],
-            node[1] + probe[1],
-            node[2] + probe[2],
-            node[3] + probe[3],
-        ];
-        wrq(c, buf, p);
-        c.f[12] = FpuF32(RAIL_RADIUS).0;
-        let overlap = read_rider(c, rider, |r| r.overlap_list);
-        let found = gcall(
-            c,
-            OVERLAP_LIST_FIND_NEAREST_RAIL,
-            [overlap, buf, out, RAIL_MASK],
-        )?;
-        if found == 0 {
-            return Ok(0);
-        }
+    let (model, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_root as u32));
+    // The model's skeleton bone (its position, words 0..4).
+    let Some(bone) = skel_bone(c, model, index) else {
+        c.fatal(
+            0x0010_8a48,
+            "Rider_FindRail: skeleton array missing or bone past its block",
+        );
+        return Ok(0);
+    };
+    let node: V4 = [
+        VuF32(bone[0]),
+        VuF32(bone[1]),
+        VuF32(bone[2]),
+        VuF32(bone[3]),
+    ];
+    let probe = lanes(read_rider(c, rider, |r| r.model_offset));
+    let p: V4 = [
+        node[0] + probe[0],
+        node[1] + probe[1],
+        node[2] + probe[2],
+        node[3] + probe[3],
+    ];
+    // The nearest rail around the probe point, the point by value.
+    let overlap = read_rider(c, rider, |r| r.overlap_list);
+    let found = overlap_list_find_nearest_rail_at(
+        c,
+        sx(overlap),
+        p,
+        sx(out),
+        RAIL_MASK,
+        FpuF32(RAIL_RADIUS),
+    )?;
+    if found as u32 == 0 {
+        return Ok(0);
+    }
 
-        let threshold = gp_f(c, GP_RAIL_MIN_SPEED);
+    let threshold = gp_f(c, GP_RAIL_MIN_SPEED);
+    let velocity = rider_velocity(c, rider);
+    let speed = vlength(velocity);
+    if threshold.lt(FpuF32(speed.0)) {
+        let out_v = rdq(c, out);
+        let d: V4 = [
+            out_v[0] - p[0],
+            out_v[1] - p[1],
+            out_v[2] - p[2],
+            out_v[3] - p[3],
+        ];
+        let factor = gp_f(c, GP_RAIL_BACK_FACTOR);
+        let limit = FpuF32(speed.0) * factor;
         let velocity = rider_velocity(c, rider);
-        let speed = vlength(velocity);
-        if threshold.lt(FpuF32(speed.0)) {
-            let p_mem = rdq(c, buf);
-            let out_v = rdq(c, out);
-            let d: V4 = [
-                out_v[0] - p_mem[0],
-                out_v[1] - p_mem[1],
-                out_v[2] - p_mem[2],
-                out_v[3] - p_mem[3],
-            ];
-            let factor = gp_f(c, GP_RAIL_BACK_FACTOR);
-            let limit = FpuF32(speed.0) * factor;
-            let velocity = rider_velocity(c, rider);
-            let dot = vdot(d, velocity);
-            if FpuF32(dot.0).lt(limit) {
-                return Ok(0);
-            }
+        let dot = vdot(d, velocity);
+        if FpuF32(dot.0).lt(limit) {
+            return Ok(0);
         }
+    }
 
-        let anim = rider_anim(c, rider);
-        let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim, ANIM_LAYER])?;
-        let anim_after = rider_anim(c, rider);
-        let probe_ok;
-        if kind == ANIM_KIND_GRAB {
-            let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_after, ANIM_LAYER])?;
+    let anim = rider_anim(c, rider);
+    let kind = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim, ANIM_LAYER])?;
+    let anim_after = rider_anim(c, rider);
+    let probe_ok;
+    if kind == ANIM_KIND_GRAB {
+        let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_after, ANIM_LAYER])?;
+        let flag2 = gcall(
+            c,
+            FLAGS64_TEST,
+            [seq.wrapping_add(SEQUENCE_FLAGS), ANIM_LAYER],
+        )?;
+        if flag2 != 0 {
+            probe_ok = true;
+        } else {
+            let anim_again = rider_anim(c, rider);
+            let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_again, ANIM_LAYER])?;
+            let flag0 = gcall(c, FLAGS64_TEST, [seq.wrapping_add(SEQUENCE_FLAGS), 0])?;
+            probe_ok = flag0 == 0;
+        }
+    } else {
+        let kind2 = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim_after, ANIM_LAYER])?;
+        let anim_after2 = rider_anim(c, rider);
+        if kind2 == ANIM_KIND_13 {
+            let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_after2, ANIM_LAYER])?;
             let flag2 = gcall(
                 c,
                 FLAGS64_TEST,
                 [seq.wrapping_add(SEQUENCE_FLAGS), ANIM_LAYER],
             )?;
-            if flag2 != 0 {
-                probe_ok = true;
-            } else {
+            probe_ok = flag2 != 0;
+        } else {
+            let kind3 = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim_after2, ANIM_LAYER])?;
+            if kind3 == ANIM_KIND_14 {
                 let anim_again = rider_anim(c, rider);
                 let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_again, ANIM_LAYER])?;
-                let flag0 = gcall(c, FLAGS64_TEST, [seq.wrapping_add(SEQUENCE_FLAGS), 0])?;
-                probe_ok = flag0 == 0;
-            }
-        } else {
-            let kind2 = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim_after, ANIM_LAYER])?;
-            let anim_after2 = rider_anim(c, rider);
-            if kind2 == ANIM_KIND_13 {
-                let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_after2, ANIM_LAYER])?;
                 let flag2 = gcall(
                     c,
                     FLAGS64_TEST,
                     [seq.wrapping_add(SEQUENCE_FLAGS), ANIM_LAYER],
                 )?;
                 probe_ok = flag2 != 0;
-                if !probe_ok && back_edge_unwinds(c, RAIL_BACK_EDGE) {
-                    return Err(Unwound);
-                }
             } else {
-                let kind3 = gcall(c, ANIM_GET_LAYER_ANIM_ENTRY, [anim_after2, ANIM_LAYER])?;
-                if kind3 == ANIM_KIND_14 {
-                    let anim_again = rider_anim(c, rider);
-                    let seq = gcall(c, ANIM_GET_LAYER_SEQUENCE, [anim_again, ANIM_LAYER])?;
-                    let flag2 = gcall(
-                        c,
-                        FLAGS64_TEST,
-                        [seq.wrapping_add(SEQUENCE_FLAGS), ANIM_LAYER],
-                    )?;
-                    probe_ok = flag2 != 0;
-                    if !probe_ok && back_edge_unwinds(c, RAIL_BACK_EDGE) {
-                        return Err(Unwound);
-                    }
-                } else {
-                    probe_ok = true;
-                }
+                probe_ok = true;
             }
         }
-        if probe_ok {
-            let result = gcall(
-                c,
-                RIDER_PROBE_RAIL,
-                [rider, out, out.wrapping_add(OUT_VEC_STRIDE)],
-            )?;
-            Ok(result)
-        } else {
-            Ok(0)
-        }
-    })
+    }
+    if probe_ok {
+        gcall(
+            c,
+            RIDER_PROBE_RAIL,
+            [rider, out, out.wrapping_add(OUT_VEC_STRIDE)],
+        )
+    } else {
+        Ok(0)
+    }
 }
 
 // --- HUD_AlignX (0x0021e750). -----------------------------------------------------------------
@@ -471,7 +464,7 @@ fn rider_finish_dist(c: &mut Cpu, rider: u32) -> FpuF32 {
 fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
     let current = target_of(c, actor);
     if current >= 0 {
-        let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
+        let view = vbase(c, actor.wrapping_add(VB_RIDER));
         let max_dist = gp_f(c, GP_TARGET_RANGE);
         let (_, dist, _) = rival_entry(c, view, current as u32);
         let mut drop = max_dist.lt(dist);
@@ -486,7 +479,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
         set_target(c, actor, -1);
     }
 
-    let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
+    let view = vbase(c, actor.wrapping_add(VB_RIDER));
     let finish = rider_finish_dist(c, view);
     if !finish.lt(FpuF32(FINISH_START_DIST)) {
         let target = target_of(c, actor);
@@ -503,13 +496,13 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
     let one = FpuF32::ONE;
     let mut index: u32 = 0;
     loop {
-        let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
+        let view = vbase(c, actor.wrapping_add(VB_RIDER));
         let (rider, dist, _) = rival_entry(c, view, index);
         if rider != 0 {
             let max_dist = FpuF32(ENTRY_RANGE);
             if !max_dist.lt(dist) {
                 let rival = gcall(c, IS_RIVAL_TARGET, [actor, index])?;
-                let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
+                let view = vbase(c, actor.wrapping_add(VB_RIDER));
                 let velocity = lanes(read_rider(c, view, |r| r.matrix[1]));
                 let vy = FpuF32(velocity[1].0);
                 let vx = FpuF32(velocity[0].0);
@@ -536,7 +529,7 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
                     if up { gp_f(c, GP_HALF_PI) } else { neg }
                 };
 
-                let view = rd32(c, actor.wrapping_add(ACTOR_VIEW));
+                let view = vbase(c, actor.wrapping_add(VB_RIDER));
                 let (_, _, entry_heading) = rival_entry(c, view, index);
                 let diff = entry_heading - heading;
                 let inv_two_pi = gp_f(c, GP_INV_TWO_PI);
@@ -568,9 +561,6 @@ fn select_target_rider(c: &mut Cpu, actor: u32, out: &mut RivalOut) -> R<u32> {
         index = index.wrapping_add(1);
         if !((index as i64) < ENTRY_COUNT as i64) {
             break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, TARGET_LOOP_HEAD);
         }
     }
     let target = target_of(c, actor);
@@ -906,6 +896,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_animation::animmodel::SkelPoses;
+    use ssx3_game_base::vbase::adopt_vbase;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_2`).
     const GATE: u32 = DATA + 0x4920;
@@ -980,6 +972,8 @@ mod tests {
     const FR_OUT: u32 = FIX + 0x2000;
     const FR_ANIM: u32 = FIX + 0x2100;
     const FR_LIST: u32 = FIX + 0x2200;
+    /// The overlap list's one rail object (a rail modifier, type 2).
+    const FR_RAIL_OBJ: u32 = FIX + 0x3000;
     const FR_ENTRY_8A48: u32 = 0x0010_8a48;
 
     // WPData_FindCellIndex fixture words.
@@ -1025,14 +1019,20 @@ mod tests {
             let v = if n == 0 { c.bus.read32(FR_MAIN0) } else { c.bus.read32(FR_MAIN1) };
             answer(c, v);
         };
-        fake_overlap_find_rail s11 OVERRIDE_00334680 f_00334680__generated |c| {
-            let p = c.g[A1][0] as u32;
+        // `RailModifier_FindClosestPoint` (reads `a0`..`a3`, `t0`..`t3`: the position `a3`, the
+        // count cell `t1`, `out` `t3`), reached through the real `OverlapList_FindNearestRail`
+        // on the old side and its value core on the typed side: journals the probe point it is
+        // lent and writes the scripted contact count.
+        fake_rail_modifier_closest s11 OVERRIDE_0035C698 f_0035c698__generated |c| {
+            let p = c.g[A3][0] as u32;
             let lo = c.bus.read64(p);
             let hi = c.bus.read64(p.wrapping_add(8));
             c.bus.write64(FR_PJ, lo);
             c.bus.write64(FR_PJ + 8, hi);
+            let count_at = c.g[T1][0] as u32;
             let v = c.bus.read32(FR_FOUND);
-            c.g[V0][0] = sx(v);
+            c.bus.write32(count_at, v);
+            c.g[V0][0] = 0;
             if c.bus.read32(FR_UNWIND) != 0 {
                 c.pc = 0xdead_0000;
             } else {
@@ -1134,7 +1134,10 @@ mod tests {
     // (OverlapList returns 0), a rail with speed below the threshold, moving with the rail ahead
     // and behind (dot against speed * factor); layer-2 kind grab 0x12 with flag 2 set / clear and
     // flag 0 set / clear, kind 0x13 and 0x14 with flag 2 set / clear, and another kind; probe
-    // result 1 / 0; an unwinding OverlapList call. The probe point is journalled by the fake.
+    // result 1 / 0; an unwinding rail search. The probe point is journalled by the fake.
+    // The old body's `OverlapList_FindNearestRail` runs real (its call is dropped from the log:
+    // the typed body calls the value core); the list holds one rail modifier, whose search is
+    // the fake that answers the count.
 
     fn old_find_rail(c: &mut Cpu) {
         ssx3_ee::s00::f_00108a48__generated(c);
@@ -1148,121 +1151,145 @@ mod tests {
         c.bus.write64(RESULT, v);
     }
 
+    /// The old body's `OverlapList_FindNearestRail` call: the typed body calls its value core.
+    fn find_rail_map(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] as u32 == OVERLAP_LIST_FIND_NEAREST_RAIL {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, call)
+    }
+
     #[test]
     fn rider_find_rail_boundary() {
-        fakes::boundary(old_find_rail, new_find_rail, 200, &|c, seed| {
-            let mut r = fakes::machine(c, seed, MAGIC as u64 ^ FR_ENTRY_8A48 as u64, 0);
-            c.pc = FR_ENTRY_8A48;
-            c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
-            c.bus.write64(RESULT, 0);
-            arm(c);
-            put_words(
-                c,
-                GAME_GP - GP_RAIL_MIN_SPEED,
-                &[0.001f32.to_bits(), (-0.2f32).to_bits()],
-            );
-            c.bus.write32(FR_MAIN_COUNT, 0);
-            c.bus.write32(FR_KIND_COUNT, 0);
-            c.bus.write32(FR_UNWIND, 0);
-            let force_anim = seed < 80;
-            let state_case = if force_anim { 0 } else { seed % 10 };
-            let (s0, s1) = match state_case {
-                0 => (0, 0),
-                1 | 2 => (1, 1),
-                3 => (2, 0),
-                4 => (2, 2),
-                5 => (1, 0),
-                6 => (0, 0),
-                7 => (1, 1),
-                8 => (2, 1),
-                _ => (1, 1),
-            };
-            c.bus.write32(FR_MAIN0, s0);
-            c.bus.write32(FR_MAIN1, s1);
-            c.bus.write32(FR_FOUND, (seed % 7 != 0) as u32);
-            if seed % 53 == 0 {
-                c.bus.write32(FR_UNWIND, 1);
-            }
-            c.bus.write32(FR_SEQ_PTR_WORD, FR_SEQ);
-            c.bus.write32(FR_PROBE_RESULT, ((seed / 3) % 2) as u32);
-            let kinds: [u32; 3] = match seed % 8 {
-                0 => [0x12, 0, 0],
-                1 => [0x13, 0, 0],
-                2 => [0x14, 0, 0],
-                3 => [5, 0x13, 0],
-                4 => [5, 5, 0x14],
-                5 => [0x12, 0x13, 0x14],
-                6 => [7, 7, 7],
-                _ => [0x12, 5, 0x14],
-            };
-            for (i, k) in kinds.into_iter().enumerate() {
-                c.bus.write32(FR_KINDS + 4 * i as u32, k);
-            }
-            let flags = match (seed / 8) % 5 {
-                0 => 0u64,
-                1 => 1 << 2,
-                2 => 1,
-                3 => (1 << 2) | 1,
-                _ => (r.next_u32() as u64) << 32,
-            };
-            c.bus.write64(FR_FLAGS, flags);
-            // Rider, path and probe point.
-            c.bus.write32(FR_ME + RIDER_PATH, FR_PATH);
-            c.bus.write32(FR_PATH + 0x2c, FR_NODES);
-            c.note_block(FR_NODES, 4 * 0x20);
-            c.bus.write32(FR_ME + RIDER_NODE, r.next_u32() % 4);
-            for i in 0..4u32 {
-                for k in 0..4u32 {
-                    c.bus.write32(FR_NODES + 0x20 * i + 4 * k, rf(&mut r));
+        fakes::boundary_mapped(
+            old_find_rail,
+            new_find_rail,
+            200,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, MAGIC as u64 ^ FR_ENTRY_8A48 as u64, 0);
+                c.pc = FR_ENTRY_8A48;
+                c.g[RA][0] = sx(0x0040_0000u32.wrapping_add(8 * seed));
+                c.bus.write64(RESULT, 0);
+                arm(c);
+                put_words(
+                    c,
+                    GAME_GP - GP_RAIL_MIN_SPEED,
+                    &[0.001f32.to_bits(), (-0.2f32).to_bits()],
+                );
+                c.bus.write32(FR_MAIN_COUNT, 0);
+                c.bus.write32(FR_KIND_COUNT, 0);
+                c.bus.write32(FR_UNWIND, 0);
+                let force_anim = seed < 80;
+                let state_case = if force_anim { 0 } else { seed % 10 };
+                let (s0, s1) = match state_case {
+                    0 => (0, 0),
+                    1 | 2 => (1, 1),
+                    3 => (2, 0),
+                    4 => (2, 2),
+                    5 => (1, 0),
+                    6 => (0, 0),
+                    7 => (1, 1),
+                    8 => (2, 1),
+                    _ => (1, 1),
+                };
+                c.bus.write32(FR_MAIN0, s0);
+                c.bus.write32(FR_MAIN1, s1);
+                c.bus.write32(FR_FOUND, (seed % 7 != 0) as u32);
+                if seed % 53 == 0 {
+                    c.bus.write32(FR_UNWIND, 1);
                 }
-            }
-            for k in 0..4u32 {
-                c.bus
-                    .write32(FR_ME + RIDER_PROBE_OFFSET + 4 * k, rf(&mut r));
-            }
-            let slow = force_anim || seed % 3 == 0;
-            if slow {
-                for k in 0..4u32 {
-                    c.bus.write32(FR_ME + RIDER_VELOCITY + 4 * k, 0);
+                c.bus.write32(FR_SEQ_PTR_WORD, FR_SEQ);
+                c.bus.write32(FR_PROBE_RESULT, ((seed / 3) % 2) as u32);
+                let kinds: [u32; 3] = match seed % 8 {
+                    0 => [0x12, 0, 0],
+                    1 => [0x13, 0, 0],
+                    2 => [0x14, 0, 0],
+                    3 => [5, 0x13, 0],
+                    4 => [5, 5, 0x14],
+                    5 => [0x12, 0x13, 0x14],
+                    6 => [7, 7, 7],
+                    _ => [0x12, 5, 0x14],
+                };
+                for (i, k) in kinds.into_iter().enumerate() {
+                    c.bus.write32(FR_KINDS + 4 * i as u32, k);
                 }
-            } else {
-                let vel = [r.f32(50.0), r.f32(50.0), r.f32(50.0), r.f32(1.0)];
-                for k in 0..4u32 {
-                    c.bus
-                        .write32(FR_ME + RIDER_VELOCITY + 4 * k, vel[k as usize]);
-                }
-            }
-            for k in 0..4u32 {
-                c.bus.write32(FR_OUT + 4 * k, rf(&mut r));
-            }
-            // Deterministic ahead/behind probes: zero node and offset, velocity along +x.
-            if !force_anim && (seed % 6 == 1 || seed % 6 == 2) {
+                let flags = match (seed / 8) % 5 {
+                    0 => 0u64,
+                    1 => 1 << 2,
+                    2 => 1,
+                    3 => (1 << 2) | 1,
+                    _ => (r.next_u32() as u64) << 32,
+                };
+                c.bus.write64(FR_FLAGS, flags);
+                // Rider, path and probe point.
+                c.bus.write32(FR_ME + RIDER_PATH, FR_PATH);
+                c.bus.write32(FR_PATH + 0x2c, FR_NODES);
+                c.note_block(FR_NODES, 4 * 0x20);
+                c.bus.write32(FR_ME + RIDER_NODE, r.next_u32() % 4);
                 for i in 0..4u32 {
                     for k in 0..4u32 {
-                        c.bus.write32(FR_NODES + 0x20 * i + 4 * k, 0);
+                        c.bus.write32(FR_NODES + 0x20 * i + 4 * k, rf(&mut r));
                     }
                 }
                 for k in 0..4u32 {
-                    c.bus.write32(FR_ME + RIDER_PROBE_OFFSET + 4 * k, 0);
+                    c.bus
+                        .write32(FR_ME + RIDER_PROBE_OFFSET + 4 * k, rf(&mut r));
+                }
+                let slow = force_anim || seed % 3 == 0;
+                if slow {
+                    for k in 0..4u32 {
+                        c.bus.write32(FR_ME + RIDER_VELOCITY + 4 * k, 0);
+                    }
+                } else {
+                    let vel = [r.f32(50.0), r.f32(50.0), r.f32(50.0), r.f32(1.0)];
+                    for k in 0..4u32 {
+                        c.bus
+                            .write32(FR_ME + RIDER_VELOCITY + 4 * k, vel[k as usize]);
+                    }
                 }
                 for k in 0..4u32 {
-                    let v = if k == 0 { 10.0f32 } else { 0.0f32 };
-                    c.bus.write32(FR_ME + RIDER_VELOCITY + 4 * k, v.to_bits());
+                    c.bus.write32(FR_OUT + 4 * k, rf(&mut r));
                 }
-                for k in 0..4u32 {
-                    let x = if k == 0 {
-                        if seed % 6 == 1 { 1.0f32 } else { -1.0f32 }
-                    } else {
-                        0.0f32
-                    };
-                    c.bus.write32(FR_OUT + 4 * k, x.to_bits());
+                // Deterministic ahead/behind probes: zero node and offset, velocity along +x.
+                if !force_anim && (seed % 6 == 1 || seed % 6 == 2) {
+                    for i in 0..4u32 {
+                        for k in 0..4u32 {
+                            c.bus.write32(FR_NODES + 0x20 * i + 4 * k, 0);
+                        }
+                    }
+                    for k in 0..4u32 {
+                        c.bus.write32(FR_ME + RIDER_PROBE_OFFSET + 4 * k, 0);
+                    }
+                    for k in 0..4u32 {
+                        let v = if k == 0 { 10.0f32 } else { 0.0f32 };
+                        c.bus.write32(FR_ME + RIDER_VELOCITY + 4 * k, v.to_bits());
+                    }
+                    for k in 0..4u32 {
+                        let x = if k == 0 {
+                            if seed % 6 == 1 { 1.0f32 } else { -1.0f32 }
+                        } else {
+                            0.0f32
+                        };
+                        c.bus.write32(FR_OUT + 4 * k, x.to_bits());
+                    }
                 }
-            }
-            c.bus.write32(FR_ME + RIDER_OVERLAP, FR_LIST);
-            c.bus.write32(FR_ME + RIDER_ANIM, FR_ANIM);
-            c.g[A0][0] = sx(FR_ME);
-            c.g[A1][0] = sx(FR_OUT);
-        });
+                c.bus.write32(FR_ME + RIDER_OVERLAP, FR_LIST);
+                // One typed entry: a rail modifier (its data word is passed on in `a0`).
+                c.bus.write32(FR_LIST + 0x210, 1);
+                c.bus.write32(FR_LIST + 0x214, FR_RAIL_OBJ);
+                c.bus.write32(FR_RAIL_OBJ + 0x08, 2);
+                c.bus.write32(FR_RAIL_OBJ + 0x0c, r.next_u32());
+                c.bus.write32(FR_ME + RIDER_ANIM, FR_ANIM);
+                // Half of the seeds: the skeleton is a live typed array (after every raw write).
+                if (seed / 2) % 2 == 1 {
+                    c.array::<SkelPoses>(FR_NODES);
+                }
+                c.g[A0][0] = sx(FR_ME);
+                c.g[A1][0] = sx(FR_OUT);
+            },
+            find_rail_map,
+            &[],
+        );
     }
 
     // --- HUD_AlignX / HUD_AlignY. -------------------------------------------------------------
@@ -1435,7 +1462,7 @@ mod tests {
             }
             let actor = ST_ACTOR;
             let view = ST_VIEW;
-            put32(c, actor + ACTOR_VIEW, view);
+            put32(c, actor + VB_RIDER, view);
             let current = if force_score || force_edges {
                 u32::MAX
             } else {
@@ -1521,6 +1548,11 @@ mod tests {
             put_f32(c, view + VIEW_VELOCITY + 4, vy);
             put_f32(c, view + VIEW_VELOCITY + 8, f32::from_bits(r.f32(2.0)));
             put_f32(c, view + VIEW_VELOCITY + 12, 0.0);
+            // Half of the seeds: the `_vb$6cRider` word is a live typed word (after every raw
+            // write).
+            if (seed / 2) % 2 == 1 {
+                adopt_vbase(c, actor + VB_RIDER);
+            }
             c.g[A0][0] = sx(actor);
             c.g[A1][0] = sx(ST_RIVAL_OUT);
         });

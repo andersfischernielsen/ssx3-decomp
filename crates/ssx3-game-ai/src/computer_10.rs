@@ -38,8 +38,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Rider, path_vcall, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -136,9 +138,10 @@ const NEG_HUNDRED: FpuF32 = FpuF32(0xc2c8_0000);
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The AI actor (`ComputerActorRider`): the rider it drives (the virtual base, `+0x18`, no named
-/// field) and the think handler (`+0xf44`, eight bytes of `cruiseLogic`, of unknown type). The
-/// own fields after the handler (`+0xdf0`) are the typed `ComputerFields`.
+/// The AI actor (`ComputerActorRider`): the rider it drives (the ground motion's `_vb$6cRider`
+/// word, `+0x18`, a typed `VbPtr` read with `vbase`) and the think handler (`+0xf44`, eight bytes
+/// of `cruiseLogic`, a member pointer `ComputerFields` skips on purpose: it stays a guest word).
+/// The own fields after the handler (`+0xdf0`) are the typed `ComputerFields`.
 const AI_RIDER: u32 = 0x18;
 const AI_THINK: u32 = 0xf44;
 /// The own fields' size (`ComputerFields`), for the spans lent to register-level callees.
@@ -154,7 +157,7 @@ const SLOT_INDEX: u32 = 7;
 /// The stream's `Read` slot, the path's query slot.
 const SLOT_READ: u32 = 2;
 const SLOT_QUERY: u32 = 1;
-/// The AI manager's world-mode holder (`+0xc0`: a pointer to the mode word).
+/// The AI manager's game-mode manager (`+0xc0`: a `cGameModeMan *`; its `heat_num` is the mode).
 const AIM_MODE: u32 = 0xc0;
 /// The path event type `HasPathEvent0F` looks for.
 const PATH_EVENT_0F: u32 = 0xf;
@@ -288,7 +291,7 @@ pub fn computer_actor_rider_think_board_press(c: &mut Cpu, this: u32, pad: u32) 
         }
         let word = pack(rd32(c, at(pad, PAD_LEAN)), 0, lean);
         wr32(c, at(pad, PAD_LEAN), word);
-        let rider = rd32(c, at(this, AI_RIDER));
+        let rider = vbase(c, at(this, AI_RIDER));
         let balance = up_balance(c, rider);
         let dead_zone = lit(c, LIT_PRESS_DEAD_ZONE);
         if dead_zone.lt(balance.abs()) {
@@ -342,7 +345,7 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
         }
 
         // Balance.
-        let rider = rd32(c, at(this, AI_RIDER));
+        let rider = vbase(c, at(this, AI_RIDER));
         let balance = up_balance(c, rider);
         let dead_zone = lit(c, LIT_RAIL_DEAD_ZONE);
         if dead_zone.lt(balance.abs()) {
@@ -351,7 +354,7 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
         }
 
         // Lean, unless the rider is in state 3 or 4 or its layer-2 animation is 0xe.
-        let rider = rd32(c, at(this, AI_RIDER));
+        let rider = vbase(c, at(this, AI_RIDER));
         let (state, ctl) = read_rider(c, rider, |x| (x.railslide_mode as u32, x.rider_anim));
         if state.wrapping_sub(3) >= 2 {
             let layer = gcall(c, GET_LAYER_ANIM, [ctl, 2])?;
@@ -371,7 +374,7 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
         let found = c.lend_span(own(this), AI_OWN_SIZE, |c| {
             gcall(c, FIND_SPEED_MARKER, [this, marker, at(buf, 0x24)])
         })?;
-        let rider = rd32(c, at(this, AI_RIDER));
+        let rider = vbase(c, at(this, AI_RIDER));
         let speed = length(lanes(read_rider(c, rider, |x| x.velocity)));
         let out = rd32(c, at(buf, 0x24));
         if found != 0 {
@@ -398,7 +401,7 @@ pub fn computer_actor_rider_think_railslide(c: &mut Cpu, this: u32, pad: u32) ->
 /// and answer whether one of the returned ones has type 0xf.
 pub fn computer_actor_rider_has_path_event_0f(c: &mut Cpu, this: u32) -> R<bool> {
     framed(c, 0xd0, |c, buf| {
-        let rider = rd32(c, at(this, AI_RIDER));
+        let rider = vbase(c, at(this, AI_RIDER));
         let (track, side, dist) = read_rider(c, rider, |x| {
             (
                 x.ai_path,
@@ -444,7 +447,8 @@ pub fn computer_actor_rider_get_aggression_mode(level: u32, mode: u32) -> u32 {
 
 /// `void ComputerActorRider_InitDifficulty(cComputer *self)` (0x10c758,
 /// `cComputer_updateRiderDifficulty`): read the rider's difficulty level (its motion object's
-/// rider-index virtual; -1 meaning level 1) and the world mode (`**(manager + 0xc0)`), set the
+/// rider-index virtual; -1 meaning level 1) and the mode (the heat number of the game-mode
+/// manager at `manager + 0xc0`), set the
 /// aggression mode (`GetAggressionMode`), the top-level flag (level 1 in mode 3) and the race flag
 /// (race kinds 1, 5 and 6), apply the individual difficulty from the player interface, then the
 /// overrides: aggression 0 or 2 for the settings' override 4 or 5, and the max-AI cheat (skills
@@ -454,9 +458,10 @@ pub fn computer_actor_rider_get_aggression_mode(level: u32, mode: u32) -> u32 {
 pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let manager = rd32(c, gp.wrapping_sub(AI_MANAGER_PTR));
-    let rider = rd32(c, at(this, AI_RIDER));
-    let holder = rd32(c, at(manager, AIM_MODE));
-    let mode = rd32(c, holder);
+    let rider = vbase(c, at(this, AI_RIDER));
+    // The AI manager's game-mode manager (`cGameModeMan`): its heat number is the mode.
+    let gmm = rd32(c, at(manager, AIM_MODE));
+    let mode = read_game_mode_man(c, gmm, |m| m.heat_num) as u32;
     let got = gvcall(c, at(rider, R_IFACE), 0, SLOT_INDEX, &[])? as i32;
     let level = if got > -1 { got as u32 } else { 1 };
     let aggression = gcall(c, GET_AGGRESSION_MODE, [this, level, mode])?;
@@ -491,16 +496,16 @@ pub fn computer_actor_rider_init_difficulty(c: &mut Cpu, this: u32) -> R<()> {
 
     if (rd32(c, CHEATS) >> 2) & 1 != 0 {
         // The max-AI cheat.
-        let rider = rd32(c, at(this, AI_RIDER));
+        let rider = vbase(c, at(this, AI_RIDER));
         with_computer_fields(c, own(this), |f| {
             f.trick_difficulty = FpuF32::ONE.to_f32();
             f.rider_difficulty = HUNDRED.to_f32();
             f.should_take_shortcuts = 1;
         });
         with_rider(c, rider, |x| x.rubber_band_behind = NEG_HUNDRED.to_f32());
-        let rider = rd32(c, at(this, AI_RIDER));
+        let rider = vbase(c, at(this, AI_RIDER));
         with_rider(c, rider, |x| x.rubber_band_ahead = HUNDRED.to_f32());
-        let rider = rd32(c, at(this, AI_RIDER));
+        let rider = vbase(c, at(this, AI_RIDER));
         with_rider(c, rider, |x| x.glue_strength_level = 2);
         let weak = level.wrapping_sub(1) < 2;
         with_computer_fields(c, own(this), |f| {
@@ -551,7 +556,7 @@ pub fn computer_actor_rider_set_attribs_for_peak(c: &mut Cpu, this: u32) -> R<()
     } else {
         1
     };
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     let index = gvcall(c, at(rider, R_IFACE), 0, SLOT_INDEX, &[])?;
     gcall(c, SET_ALL_ATTRIBS, [attribs, index, level])?;
     Ok(())
@@ -887,7 +892,8 @@ mod tests {
     const STREAM_VT: u32 = F + 0x3340;
     const PAD: u32 = F + 0x3400;
     const MANAGER: u32 = F + 0x3440;
-    const MODE_HOLDER: u32 = F + 0x3540;
+    /// The game-mode manager (`cGameModeMan`, 0xa0 bytes: nothing else in its extent).
+    const MODE_HOLDER: u32 = F + 0x3800;
     const AUDIO: u32 = F + 0x3580;
     const AGGR: u32 = F + 0x35c0;
     const METRIX: u32 = F + 0x3600;
@@ -1005,10 +1011,27 @@ mod tests {
                     c.bus.write32(a, 0);
                 }
                 fix(c, &mut r);
+                maybe_adopt(c, seed);
             },
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// About half of the runs (a hash of the seed, so it does not follow the fixtures' cases),
+    /// after every raw write of the fixture: the actor's `_vb$6cRider` word (when it names
+    /// `RIDER`) and the game-mode manager (when the AI manager names it) are live typed objects
+    /// with wrong bytes behind them.
+    fn maybe_adopt(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 0 {
+            return;
+        }
+        if c.bus.read32(THIS + AI_RIDER) == RIDER {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, THIS + AI_RIDER);
+        }
+        if c.bus.read32(MANAGER + AIM_MODE) == MODE_HOLDER {
+            crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, MODE_HOLDER);
+        }
     }
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). ---------------------

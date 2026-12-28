@@ -2,10 +2,14 @@
 //! `list-n6-input-inputparse-1`): the input script parser's lookups, the expression VM, the
 //! preprocessor's character plumbing and the pad queue.
 //!
-//! Everything stays in guest RAM where the register-level code still reads it: the parser
-//! (`InputParser`: the entry table at `+0x80e8`, 0x44 bytes each, its count at `+0x80e4`), the VM
-//! (`InputVM`: the argument word at `+4`, the 64 variable registers at `+8` and the builtins at
-//! `+0x108`), the preprocessor (`InputPreproc`: output length, capacity and buffer at
+//! The VM runs natively on a Rust `cInputExec` ([`crate::vmdata::InputExec`]) over a statement's
+//! words ([`vm_run`]); the compiled code is typed ([`crate::vmdata::OpCodes`]: the emitters write
+//! it through `op_word`/`set_op_word`/`set_op_half`). The parser is typed too (`InputParser`,
+//! `ParseNodes`, `Identifiers`, adopted by `InputMap_CreateParser`): the lookups, the lexer, the
+//! statement parser, every expression level and the emitters use its helpers (the emitters' result
+//! slots stay guest stack words the by-address node emitter writes through), and the old
+//! `strcasecmp`/`strncasecmp`/`strcpy` on its text are native. The rest stays in guest RAM: the map file's text the lexer reads, the
+//! preprocessor (`InputPreproc`: output length, capacity and buffer at
 //! `+0/+4/+8`, the current character at `+0xc`), its input cursor (start, length and read
 //! pointer at `+0/+4/+8`, the line number at `+0xc`) and the pad queue (the ring words at
 //! `+0x2ee0/+0x2ee4`, the pad count at `+0x2ee8`, the pad pointers from `+0x2eec`), all through
@@ -16,9 +20,8 @@
 //! bodies'. Float arguments and results go through `f12` and `f0` as the game's ABI does.
 //!
 //! Floats: the VM does its arithmetic through [`FpuF32`] in the old operation order (the
-//! results reach guest memory). `f12` is written exactly where the old body wrote it (a register
-//! the register-level callees can see); the other FPU scratch registers and the FCC bit the old
-//! body left behind are not reproduced.
+//! results reach guest memory). `f12` carries the maths callees' argument; the FPU scratch
+//! registers and the FCC bit the old body left behind are not reproduced.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery on the loop back edges, stack
 //! frames (except the scratch buffers that register-level callees fill), the callee-saved
@@ -27,6 +30,11 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
+use crate::vmdata::{
+    IDENTIFIER_BYTES, IDENTIFIER_COUNT, InputExec, cstr, eq_ignore_case_c, eq_ignore_case_n,
+    guest_cstr, identifier_addr, node, op_word, read_identifiers, read_parser, set_op_half,
+    set_op_word, statement_words, with_identifiers, with_node, with_parser,
+};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -39,7 +47,8 @@ const NO_ARGS: [u32; 0] = [];
 
 // --- Guest functions still called by address. ---------------------------------------------------
 
-/// `strcasecmp`.
+/// `strcasecmp` (the lookups compare natively now; the tests drop the old bodies' calls).
+#[cfg(test)]
 const STRCASECMP: u32 = 0x0041_aa88;
 /// `InputParser_FindIdentifier`.
 const FIND_IDENTIFIER: u32 = 0x0032_1a40;
@@ -47,10 +56,15 @@ const FIND_IDENTIFIER: u32 = 0x0032_1a40;
 const PARSER_ERROR: u32 = 0x0032_1500;
 /// `InputParser_EmitNode`: compiles an identifier's operand, returns the number of words.
 const EMIT_NODE: u32 = 0x0032_4678;
-/// `InputVM_ReadOperand`, `InputVM_GetRegPtr`, `InputVM_ReadBuiltin`, `InputVM_ReadPadChannel`.
+/// `InputVM_ReadOperand`, `InputVM_GetRegPtr`, `InputVM_ReadBuiltin`, `InputVM_ReadPadChannel`
+/// (the old VM bodies called them; the native VM does not: the tests drop them).
+#[cfg(test)]
 const VM_READ_OPERAND: u32 = 0x0032_5260;
+#[cfg(test)]
 const VM_GET_REG_PTR: u32 = 0x0032_52e8;
+#[cfg(test)]
 const VM_READ_BUILTIN: u32 = 0x0032_5430;
+#[cfg(test)]
 const VM_READ_PAD_CHANNEL: u32 = 0x0032_52f8;
 /// `Math_Atan`, `Math_Sin`, `Math_Cos`, `logf` and `expf` (float in `f12`, result in `f0`).
 const MATH_ATAN: u32 = 0x0031_c228;
@@ -74,13 +88,18 @@ const PS2_PAD_CREATE: u32 = 0x0032_6d60;
 
 // --- Guest data. ----------------------------------------------------------------------------------
 
-// The parser (`InputParser`).
-/// The entry count lives in the block `0x8000` bytes in, at `+0xe4`.
+// The parser (`InputParser`, typed: `crate::vmdata`). The fixtures' raw offsets of its
+// identifiers: the count at `+0x80e4` (`0x8000 + 0xe4`), the 0x44-byte entries from `+0x80e8`, the
+// name first and the expression at `+0x40`.
+#[cfg(test)]
 const PARSER_BLOCK: u32 = 0x8000;
+#[cfg(test)]
 const PARSER_COUNT: u32 = 0xe4;
-/// The entry table (`+0x80e8`), 0x44-byte entries: the name first, the entry's value at `+0x40`.
+#[cfg(test)]
 const PARSER_ENTRIES: u32 = 0x80e8;
+#[cfg(test)]
 const ENTRY_SIZE: u32 = 0x44;
+#[cfg(test)]
 const ENTRY_VALUE: u32 = 0x40;
 /// The built-in operand block (`InputParser_BuiltinOperand`).
 const BUILTIN_BLOCK: u32 = 0x40;
@@ -98,12 +117,7 @@ const ERR_OUT_OF_SPACE: u32 = 0x0048_e228;
 /// The terminator word the compiled identifier ends with.
 const END_MARK: u32 = 0x20;
 
-// The VM (`InputVM`).
-/// The argument word the run stores (`+4`); the variable registers (`+8`, one float each); the
-/// builtins (`+0x108`).
-const VM_ARG: u32 = 0x4;
-const VM_REGS: u32 = 0x8;
-const VM_BUILTINS: u32 = 0x108;
+// The VM (`cInputExec`, `crate::vmdata::InputExec`).
 /// Operand ids: variables `< 0x40`, builtins `0x40..0x60`, pad channels `0x60..0x3fc`.
 const OPERAND_VARS: u32 = 0x40;
 const OPERAND_BUILTINS: u32 = 0x20;
@@ -200,12 +214,72 @@ fn fcall(c: &mut Cpu, target: u32, f12: FpuF32) -> R<FpuF32> {
 
 // --- Parser lookups. ----------------------------------------------------------------------------
 
+/// The most of a name the lookups read: only a guard against a missing NUL (the token text of a
+/// too-long token runs on past `TokenText`, and the old string calls followed it).
+const TEXT_MAX: u32 = 0x1_0000;
+
+/// The C string at `addr` (up to its NUL, at most `max` bytes, without the NUL), read through
+/// windows on the typed parts that hold it: the parser's token text, an identifier's name.
+/// Rodata and other untyped bytes read as they are.
+fn text_at(c: &mut Cpu, addr: u32, max: u32) -> Vec<u8> {
+    const CHUNK: u32 = 0x40;
+    let mut out: Vec<u8> = Vec::new();
+    while (out.len() as u32) < max {
+        let at = addr.wrapping_add(out.len() as u32);
+        let n = CHUNK.min(max - out.len() as u32);
+        let chunk = c.peek_span(at, n, |c| c.bus.read_bytes(at, n as usize));
+        if let Some(z) = chunk.iter().position(|&b| b == 0) {
+            out.extend_from_slice(&chunk[..z]);
+            return out;
+        }
+        out.extend(chunk);
+    }
+    out
+}
+
+/// The index of `entry` among the 0x200 identifiers of the parser at `p` (`None` for an address
+/// that is none of them: the old raw access, kept as a view).
+fn identifier_index(p: u32, entry: u32) -> Option<usize> {
+    let off = entry.wrapping_sub(identifier_addr(p, 0));
+    (off.is_multiple_of(IDENTIFIER_BYTES) && off / IDENTIFIER_BYTES < IDENTIFIER_COUNT)
+        .then_some((off / IDENTIFIER_BYTES) as usize)
+}
+
+/// The expression of the identifier at `entry` (an entry of the parser at `p`): `tIdentifier::
+/// Expression`, the typed entry's, else the guest word at `entry + 0x40`.
+fn identifier_expression(c: &mut Cpu, p: u32, entry: u32) -> u32 {
+    match identifier_index(p, entry) {
+        Some(i) => read_identifiers(c, p, |ids| ids.entries[i].expression),
+        None => {
+            let at = entry.wrapping_add(IDENTIFIER_EXPRESSION);
+            c.peek_span(at, 4, |c| rd32(c, at))
+        }
+    }
+}
+
+/// Set the expression of the identifier at `entry`, as [`identifier_expression`] finds it.
+fn set_identifier_expression(c: &mut Cpu, p: u32, entry: u32, expr: u32) {
+    match identifier_index(p, entry) {
+        Some(i) => with_identifiers(c, p, |ids| ids.entries[i].expression = expr),
+        None => {
+            let at = entry.wrapping_add(IDENTIFIER_EXPRESSION);
+            c.lend_span(at, 4, |c| wr32(c, at, expr));
+        }
+    }
+}
+
+/// `tIdentifier::Expression`'s offset in an entry (for an entry outside the typed array).
+const IDENTIFIER_EXPRESSION: u32 = 0x40;
+
 /// `int InputParser_LookupModifier(void* parser, const char* name)` (0x3217d0): the index of the
 /// modifier name (the first four names give 0..3), 4 for the fifth, 6 for none. Only `name`
-/// (`a1`) is read.
+/// (`a1`) is read. The old `strcasecmp` calls are native (newlib's equality: ASCII letters in
+/// either case); the names are read from the executable.
 pub fn lookup_modifier(c: &mut Cpu, name: u32) -> R<u32> {
-    for (i, text) in MODIFIER_NAMES.iter().enumerate() {
-        if gcall(c, STRCASECMP, [name, *text])? == 0 {
+    let text = text_at(c, name, TEXT_MAX);
+    for (i, lit) in MODIFIER_NAMES.iter().enumerate() {
+        let lit = guest_cstr(c, *lit, TEXT_MAX);
+        if eq_ignore_case_c(&text, &lit) {
             return Ok(if i < 4 { i as u32 } else { 4 });
         }
     }
@@ -213,25 +287,31 @@ pub fn lookup_modifier(c: &mut Cpu, name: u32) -> R<u32> {
 }
 
 /// `InputEntry* InputParser_FindIdentifier(InputParser* self, char* name)` (0x321a40): the first
-/// entry of the parser's table whose name matches `name` (case-insensitively), else null. The
-/// count is read again after every comparison.
+/// of the parser's `NumIdentifiers` identifiers whose name matches `name` (case-insensitively,
+/// newlib's `strcasecmp == 0`, now native), else null. Nothing changes the count during the
+/// search, so it is read once. An index past the 0x200 typed entries (a count the game never
+/// reaches) reads the guest bytes there, as the old raw loop did.
 pub fn find_identifier(c: &mut Cpu, parser: u32, name: u32) -> R<u32> {
-    let block = parser.wrapping_add(PARSER_BLOCK);
-    if (rd32(c, block + PARSER_COUNT) as i32) <= 0 {
-        return Ok(0);
+    let text = text_at(c, name, TEXT_MAX);
+    let (count, hit) = read_identifiers(c, parser, |ids| {
+        let n = (ids.count as i32).clamp(0, IDENTIFIER_COUNT as i32) as usize;
+        let hit = ids.entries[..n]
+            .iter()
+            .position(|e| eq_ignore_case_c(&text, &e.name));
+        (ids.count as i32, hit)
+    });
+    if let Some(i) = hit {
+        return Ok(identifier_addr(parser, i as u32));
     }
-    let mut entry = parser.wrapping_add(PARSER_ENTRIES);
-    let mut i: i32 = 0;
-    loop {
-        if gcall(c, STRCASECMP, [name, entry])? == 0 {
+    let mut i = IDENTIFIER_COUNT as i32;
+    while i < count {
+        let entry = identifier_addr(parser, i as u32);
+        if eq_ignore_case_c(&text, &text_at(c, entry, TEXT_MAX)) {
             return Ok(entry);
         }
-        i = i.wrapping_add(1);
-        entry = entry.wrapping_add(ENTRY_SIZE);
-        if i >= rd32(c, block + PARSER_COUNT) as i32 {
-            return Ok(0);
-        }
+        i += 1;
     }
+    Ok(0)
 }
 
 /// `char* InputParser_BuiltinOperand(InputParser* p, int index)` (0x321ad0): `index + 0x40`
@@ -253,6 +333,10 @@ pub fn pad_channel_operand(channel: u32, base: u32) -> u32 {
 /// int ctx)` (0x3245a8): look the identifier up, let the node emitter write its words at `out`
 /// (it returns how many), and end them with the terminator word. Raises a parser error and
 /// returns -1 when the name is unknown or the words fill the room; else the word count + 1.
+///
+/// The identifier's expression is read typed (`identifier_expression`); the emitter's
+/// destination slot stays a stack word (`EMIT_NODE` writes through it), and `t0..t3` are its
+/// real argument lanes.
 pub fn compile_identifier(
     c: &mut Cpu,
     parser: u32,
@@ -266,7 +350,7 @@ pub fn compile_identifier(
         gcall(c, PARSER_ERROR, [parser, ERR_UNKNOWN_IDENTIFIER, name])?;
         return Ok(u32::MAX);
     }
-    let value = rd32(c, entry + ENTRY_VALUE);
+    let value = identifier_expression(c, parser, entry);
     let words = framed(c, 0x10, |c, local| {
         wr32(c, local, 0);
         c.g[T0][0] = sx(room);
@@ -281,29 +365,51 @@ pub fn compile_identifier(
         gcall(c, PARSER_ERROR, [parser, ERR_OUT_OF_SPACE])?;
         return Ok(u32::MAX);
     }
-    wr32(c, out, END_MARK);
+    set_op_word(c, out, END_MARK);
     Ok(words.wrapping_add(1))
 }
 
 // --- The expression VM. -----------------------------------------------------------------------------
+//
+// The VM runs natively on a Rust [`InputExec`] (`cInputExec`, never in guest RAM) over the words of
+// one statement ([`vm_run`]): operands read `temp`/`config` and the pad directly, the maths stay
+// calls by address. The six old VM addresses keep thin adapters over the old 0x188-byte layout
+// ([`InputExec::load`], the core, [`InputExec::store`] where the core changes the state).
 
-/// `InputVM* InputVM_Init(InputVM* vm)` (0x325250): clear the first word, return the object.
+/// The old `cInputExec` layout's `Temp` (`+0x8`) and `Config` (`+0x108`) offsets: the address
+/// `InputVM_GetRegPtr` answers, and the guest word `InputVM_ReadBuiltin` reads past `Config[31]`.
+const VM_REGS: u32 = 0x8;
+const VM_BUILTINS: u32 = 0x108;
+
+/// `InputVM* InputVM_Init(InputVM* vm)` (0x325250): clear `DefaultButtonModifier`, return the
+/// object.
 pub fn vm_init(c: &mut Cpu, vm: u32) -> u32 {
-    wr32(c, vm, 0);
+    let mut exec = InputExec::load(c, vm);
+    exec.default_modifier = 0;
+    exec.store(c, vm);
     vm
 }
 
-/// `float* InputVM_GetRegPtr(InputVM* vm, int index)` (0x3252e8): the register slot at
-/// `vm + index * 4 + 8`.
+/// `float* InputVM_GetRegPtr(InputVM* vm, int index)` (0x3252e8): the address of `Temp[index]`
+/// in the old layout, `vm + index * 4 + 8`.
 pub fn vm_get_reg_ptr(vm: u32, index: u32) -> u32 {
     vm.wrapping_add(index << 2).wrapping_add(VM_REGS)
 }
 
-/// `float InputVM_ReadBuiltin(InputVM* vm, int index)` (0x325430): 0.0 for index 0, else the
-/// builtin float at `vm + index * 4 + 0x108`.
-pub fn vm_read_builtin(c: &mut Cpu, vm: u32, index: u32) -> FpuF32 {
+/// `Config[index]`, 0.0 for index 0 (`index < 0x20`).
+fn builtin(exec: &InputExec, index: u32) -> FpuF32 {
     if index == 0 {
         return FpuF32::ZERO;
+    }
+    FpuF32(exec.config[index as usize])
+}
+
+/// `float InputVM_ReadBuiltin(InputVM* vm, int index)` (0x325430): 0.0 for index 0, else
+/// `Config[index]`. An index past `Config[31]` (no operand id reaches one) reads the guest word
+/// there, as the old body did.
+pub fn vm_read_builtin(c: &mut Cpu, vm: u32, index: u32) -> FpuF32 {
+    if index < OPERAND_BUILTINS {
+        return builtin(&InputExec::load(c, vm), index);
     }
     FpuF32(rd32(
         c,
@@ -311,108 +417,110 @@ pub fn vm_read_builtin(c: &mut Cpu, vm: u32, index: u32) -> FpuF32 {
     ))
 }
 
-/// `float InputVM_ReadOperand(InputVM* vm, int id)` (0x325260): a variable (`id < 0x40`), a
-/// builtin (`0x40..0x60`, through `InputVM_ReadBuiltin`), pad channel `(id - 0x60) / 6` reading
-/// `(id - 0x60) % 6` (`0x60..0x3fc`, through `InputVM_ReadPadChannel`), else 0.0.
-pub fn vm_read_operand(c: &mut Cpu, vm: u32, id: u32) -> R<FpuF32> {
+/// Operand `id`: a variable (`id < 0x40`), a builtin (`0x40..0x60`), pad channel `(id - 0x60) / 6`
+/// reading `(id - 0x60) % 6` (`0x60..0x3fc`), else 0.0.
+fn operand(c: &mut Cpu, exec: &InputExec, id: u32) -> R<FpuF32> {
     if id < OPERAND_VARS {
-        return Ok(FpuF32(rd32(
-            c,
-            vm.wrapping_add(id << 2).wrapping_add(VM_REGS),
-        )));
+        return Ok(FpuF32(exec.temp[id as usize]));
     }
-    let builtin = id.wrapping_sub(OPERAND_VARS);
-    if builtin < OPERAND_BUILTINS {
-        gcall(c, VM_READ_BUILTIN, [vm, builtin])?;
-        return Ok(FpuF32(c.f[0]));
+    let index = id.wrapping_sub(OPERAND_VARS);
+    if index < OPERAND_BUILTINS {
+        return Ok(builtin(exec, index));
     }
     let pad = id.wrapping_sub(OPERAND_PAD_BASE);
     if pad < OPERAND_PAD_SPAN {
-        gcall(c, VM_READ_PAD_CHANNEL, [vm, pad / 6, pad % 6])?;
-        return Ok(FpuF32(c.f[0]));
+        return pad_channel(c, exec, (pad / 6) as i32, pad % 6);
     }
     Ok(FpuF32::ZERO)
 }
 
-/// `f0 = InputVM_ReadOperand(vm, id)` through the call table (as the old body called it).
-fn operand(c: &mut Cpu, vm: u32, id: u32) -> R<FpuF32> {
-    gcall(c, VM_READ_OPERAND, [vm, id])?;
-    Ok(FpuF32(c.f[0]))
+/// `float InputVM_ReadOperand(InputVM* vm, int id)` (0x325260): operand `id` of the VM at `vm`.
+pub fn vm_read_operand(c: &mut Cpu, vm: u32, id: u32) -> R<FpuF32> {
+    let exec = InputExec::load(c, vm);
+    operand(c, &exec, id)
 }
 
-/// `InputVM_GetRegPtr(vm, index)` through the call table.
-fn reg_ptr(c: &mut Cpu, vm: u32, index: u32) -> R<u32> {
-    gcall(c, VM_GET_REG_PTR, [vm, index])
-}
-
-/// `float InputVM_Execute(InputVM* vm, void* arg, const u32* code)` (0x325450): store `arg` at
-/// `vm + 4`, run the opcode stream at `code` up to opcode 0x20, and return operand 0. An opcode
-/// above 0x20 does nothing. An instruction word holds the opcode (bits 0..5), the destination
-/// register (6..11) and two operand ids (12..21 and 22..31); a few opcodes read the first operand
-/// id from bits 6..15 or a skip count from bits 16..31, and opcode 0 is followed by a float word.
+/// `float InputVM_Execute(InputVM* vm, void* arg, const u32* code)` (0x325450): set `Pad` to
+/// `arg`, run the statement at `code` ([`vm_run`]) and return operand 0.
 pub fn vm_execute(c: &mut Cpu, vm: u32, arg: u32, code: u32) -> R<FpuF32> {
-    wr32(c, vm + VM_ARG, arg);
-    let mut idx: u32 = 0;
-    loop {
-        let ins = code.wrapping_add(idx << 2);
-        let w = rd32(c, ins);
-        idx = idx.wrapping_add(1);
+    let mut exec = InputExec::load(c, vm);
+    exec.pad = arg;
+    let words = statement_words(c, code);
+    let r = vm_run(c, &mut exec, &words);
+    exec.store(c, vm);
+    r
+}
+
+/// The VM (`cInputExec::execute`): run the statement `code` (its words through the END op 0x20,
+/// [`statement_words`]) on `exec` and return operand 0. An instruction word holds the opcode (bits
+/// 0..5), the destination register (6..11) and two operand ids (12..21 and 22..31); ops 2 and 3
+/// read the first operand id from bits 6..15 and a skip count from bits 16..31, op 0 is followed
+/// by a float word, an opcode above 0x20 does nothing. The words end the run like an END: the
+/// compiler always ends a statement with one (the old body read the guest words after it).
+pub fn vm_run(c: &mut Cpu, exec: &mut InputExec, code: &[u32]) -> R<FpuF32> {
+    let mut idx = 0usize;
+    while let Some(&w) = code.get(idx) {
+        idx += 1;
         let op = w & 0x3f;
         if op == OP_STOP {
             break;
         }
         if op < OP_STOP {
-            run_op(c, vm, code, ins, &mut idx, op, w)?;
+            run_op(c, exec, code, &mut idx, op, w)?;
         }
     }
-    operand(c, vm, 0)
+    operand(c, exec, 0)
+}
+
+/// The destination register of an instruction word.
+fn dest_reg(w: u32) -> usize {
+    ((w >> 6) & 0x3f) as usize
+}
+
+/// The two operand ids of an instruction word.
+fn operands(c: &mut Cpu, exec: &InputExec, w: u32) -> R<(FpuF32, FpuF32)> {
+    let a = operand(c, exec, (w >> 12) & 0x3ff)?;
+    let b = operand(c, exec, w >> 22)?;
+    Ok((a, b))
 }
 
 /// `dst = (op1 OP op2) ? 1.0 : 0.0` where `one_if` says which result of `cond` stores 1.0 (0x0b
 /// tests equality and stores 1.0 when it fails).
-fn compare(c: &mut Cpu, vm: u32, w: u32, one_if: bool, cond: fn(FpuF32, FpuF32) -> bool) -> R<()> {
-    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
-    let a = operand(c, vm, (w >> 12) & 0x3ff)?;
-    let b = operand(c, vm, w >> 22)?;
+fn compare(
+    c: &mut Cpu,
+    exec: &mut InputExec,
+    w: u32,
+    one_if: bool,
+    cond: fn(FpuF32, FpuF32) -> bool,
+) -> R<()> {
+    let (a, b) = operands(c, exec, w)?;
     let v = if cond(a, b) == one_if {
         FpuF32::ONE
     } else {
         FpuF32::ZERO
     };
-    wr32(c, dst, v.0);
+    exec.temp[dest_reg(w)] = v.0;
     Ok(())
 }
 
 /// `dst = op1 OP op2`.
-fn binary(c: &mut Cpu, vm: u32, w: u32, op: fn(FpuF32, FpuF32) -> FpuF32) -> R<()> {
-    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
-    let a = operand(c, vm, (w >> 12) & 0x3ff)?;
-    let b = operand(c, vm, w >> 22)?;
-    wr32(c, dst, op(a, b).0);
+fn binary(c: &mut Cpu, exec: &mut InputExec, w: u32, op: fn(FpuF32, FpuF32) -> FpuF32) -> R<()> {
+    let (a, b) = operands(c, exec, w)?;
+    exec.temp[dest_reg(w)] = op(a, b).0;
     Ok(())
 }
 
 /// `dst = f(a)` through one of the maths callees (`f12` carries the argument).
-fn unary(c: &mut Cpu, vm: u32, w: u32, target: u32) -> R<()> {
-    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
-    let a = operand(c, vm, (w >> 12) & 0x3ff)?;
-    let v = fcall(c, target, a)?;
-    wr32(c, dst, v.0);
+fn unary(c: &mut Cpu, exec: &mut InputExec, w: u32, target: u32) -> R<()> {
+    let a = operand(c, exec, (w >> 12) & 0x3ff)?;
+    exec.temp[dest_reg(w)] = fcall(c, target, a)?.0;
     Ok(())
 }
 
-/// `dst = max/min`: both operands are read, then the winner is read once more and stored.
-fn pick(c: &mut Cpu, vm: u32, w: u32, a_wins: fn(FpuF32, FpuF32) -> bool) -> R<()> {
-    let (a_idx, b_idx) = ((w >> 12) & 0x3ff, w >> 22);
-    let dst = reg_ptr(c, vm, (w >> 6) & 0x3f)?;
-    let a = operand(c, vm, a_idx)?;
-    let b = operand(c, vm, b_idx)?;
-    let v = if a_wins(a, b) {
-        operand(c, vm, a_idx)?
-    } else {
-        operand(c, vm, b_idx)?
-    };
-    wr32(c, dst, v.0);
+/// `dst = max/min` (the old body read the winner once more: operand reads have no effect).
+fn pick(c: &mut Cpu, exec: &mut InputExec, w: u32, a_wins: fn(FpuF32, FpuF32) -> bool) -> R<()> {
+    let (a, b) = operands(c, exec, w)?;
+    exec.temp[dest_reg(w)] = if a_wins(a, b) { a.0 } else { b.0 };
     Ok(())
 }
 
@@ -421,140 +529,116 @@ fn trunc(a: FpuF32) -> FpuF32 {
     FpuF32::from_i32(a.to_i32())
 }
 
-/// One opcode; `w` is the instruction word at `ins`, `idx` the index of the word after it.
-fn run_op(c: &mut Cpu, vm: u32, code: u32, ins: u32, idx: &mut u32, op: u32, w: u32) -> R<()> {
-    let d_idx = (w >> 6) & 0x3f;
+/// One opcode; `w` is the instruction word, `idx` the index of the word after it.
+fn run_op(
+    c: &mut Cpu,
+    exec: &mut InputExec,
+    code: &[u32],
+    idx: &mut usize,
+    op: u32,
+    w: u32,
+) -> R<()> {
+    let d = dest_reg(w);
     let a_idx = (w >> 12) & 0x3ff;
-    let b_idx = w >> 22;
     match op {
-        // `dst = the float word following the instruction`.
+        // `dst = the float word following the instruction` (0 past the statement's words).
         0 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let at = code.wrapping_add(*idx << 2);
-            *idx = idx.wrapping_add(1);
-            let v = rd32(c, at);
-            wr32(c, dst, v);
+            exec.temp[d] = code.get(*idx).copied().unwrap_or(0);
+            *idx += 1;
         }
         // `dst = operand(a)`.
-        1 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let v = operand(c, vm, a_idx)?;
-            wr32(c, dst, v.0);
-        }
+        1 => exec.temp[d] = operand(c, exec, a_idx)?.0,
         // Skip `(word >> 16)` words when operand `(word >> 6) & 0x3ff` is zero.
         2 => {
-            let v = operand(c, vm, (w >> 6) & 0x3ff)?;
-            if v.eq_s(FpuF32::ZERO) {
-                *idx = idx.wrapping_add(c.lhu(ins.wrapping_add(2)) as u32);
+            if operand(c, exec, (w >> 6) & 0x3ff)?.eq_s(FpuF32::ZERO) {
+                *idx += (w >> 16) as usize;
             }
         }
         // Skip forward unconditionally.
-        3 => *idx = idx.wrapping_add(c.lhu(ins.wrapping_add(2)) as u32),
+        3 => *idx += (w >> 16) as usize,
         // `dst = (a != 0) || (b != 0)`, `dst = (a != 0) && (b != 0)`.
         4 | 5 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            let a_set = !a.eq_s(FpuF32::ZERO);
+            let a_set = !operand(c, exec, a_idx)?.eq_s(FpuF32::ZERO);
             let set = if op == 4 {
-                a_set || !operand(c, vm, b_idx)?.eq_s(FpuF32::ZERO)
+                a_set || !operand(c, exec, w >> 22)?.eq_s(FpuF32::ZERO)
             } else {
-                a_set && !operand(c, vm, b_idx)?.eq_s(FpuF32::ZERO)
+                a_set && !operand(c, exec, w >> 22)?.eq_s(FpuF32::ZERO)
             };
-            wr32(c, dst, FpuF32::from_i32(set as i32).0);
+            exec.temp[d] = FpuF32::from_i32(set as i32).0;
         }
         // `a > b`, `a >= b` (the compares are `b < a`, `b <= a`), `a < b`, `a <= b`, `a == b`,
         // `a != b`.
-        6 => compare(c, vm, w, true, |a, b| b.lt(a))?,
-        7 => compare(c, vm, w, true, |a, b| b.le(a))?,
-        8 => compare(c, vm, w, true, |a, b| a.lt(b))?,
-        9 => compare(c, vm, w, true, |a, b| a.le(b))?,
-        10 => compare(c, vm, w, true, |a, b| a.eq_s(b))?,
-        11 => compare(c, vm, w, false, |a, b| a.eq_s(b))?,
+        6 => compare(c, exec, w, true, |a, b| b.lt(a))?,
+        7 => compare(c, exec, w, true, |a, b| b.le(a))?,
+        8 => compare(c, exec, w, true, |a, b| a.lt(b))?,
+        9 => compare(c, exec, w, true, |a, b| a.le(b))?,
+        10 => compare(c, exec, w, true, |a, b| a.eq_s(b))?,
+        11 => compare(c, exec, w, false, |a, b| a.eq_s(b))?,
         // `a + b`, `a - b`, `a * b`, `a / b`.
-        12 => binary(c, vm, w, |a, b| a + b)?,
-        13 => binary(c, vm, w, |a, b| a - b)?,
-        14 => binary(c, vm, w, |a, b| a * b)?,
-        15 => binary(c, vm, w, |a, b| a.div(b))?,
+        12 => binary(c, exec, w, |a, b| a + b)?,
+        13 => binary(c, exec, w, |a, b| a - b)?,
+        14 => binary(c, exec, w, |a, b| a * b)?,
+        15 => binary(c, exec, w, |a, b| a.div(b))?,
         // `max(a, b)`, `min(a, b)`.
-        16 => pick(c, vm, w, |a, b| b.lt(a))?,
-        17 => pick(c, vm, w, |a, b| a.lt(b))?,
+        16 => pick(c, exec, w, |a, b| b.lt(a))?,
+        17 => pick(c, exec, w, |a, b| a.lt(b))?,
         // `pow(a, b)` = `exp(log(a) * b)`.
         18 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            let b = operand(c, vm, b_idx)?;
+            let (a, b) = operands(c, exec, w)?;
             let log = fcall(c, LOGF, a)?;
-            let v = fcall(c, EXPF, log * b)?;
-            wr32(c, dst, v.0);
+            exec.temp[d] = fcall(c, EXPF, log * b)?.0;
         }
         // `atan2(a, b)`: `atan(a / b)` corrected into the half plane, +-pi/2 for `b == 0`.
         19 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
             let zero = FpuF32::ZERO;
-            let a = operand(c, vm, a_idx)?;
-            let b = operand(c, vm, b_idx)?;
-            if !b.eq_s(zero) {
-                let mut t = fcall(c, MATH_ATAN, a.div(b))?;
-                c.f[12] = t.0;
-                if b.lt(zero) {
-                    if zero.lt(a) {
-                        t = t + gp_float(c, LIT_PI);
-                    } else {
-                        t = t - gp_float(c, LIT_PI_SUB);
-                    }
-                    c.f[12] = t.0;
+            let (a, b) = operands(c, exec, w)?;
+            let v = if !b.eq_s(zero) {
+                let t = fcall(c, MATH_ATAN, a.div(b))?;
+                if !b.lt(zero) {
+                    t
+                } else if zero.lt(a) {
+                    t + gp_float(c, LIT_PI)
+                } else {
+                    t - gp_float(c, LIT_PI_SUB)
                 }
-                wr32(c, dst, t.0);
             } else if a.eq_s(zero) {
-                wr32(c, dst, a.0);
+                a
             } else if !zero.le(a) {
-                let v = gp_float(c, LIT_HALF_PI_NEG);
-                wr32(c, dst, v.0);
+                gp_float(c, LIT_HALF_PI_NEG)
             } else {
-                let v = gp_float(c, LIT_HALF_PI);
-                wr32(c, dst, v.0);
-            }
+                gp_float(c, LIT_HALF_PI)
+            };
+            exec.temp[d] = v.0;
         }
         // `atan(a)`, `sin(a)`, `cos(a)`, `exp(a)`, `log(a)`.
-        20 => unary(c, vm, w, MATH_ATAN)?,
-        21 => unary(c, vm, w, MATH_SIN)?,
-        22 => unary(c, vm, w, MATH_COS)?,
-        23 => unary(c, vm, w, EXPF)?,
-        24 => unary(c, vm, w, LOGF)?,
+        20 => unary(c, exec, w, MATH_ATAN)?,
+        21 => unary(c, exec, w, MATH_SIN)?,
+        22 => unary(c, exec, w, MATH_COS)?,
+        23 => unary(c, exec, w, EXPF)?,
+        24 => unary(c, exec, w, LOGF)?,
         // `floor(a)`, `ceil(a)`.
         25 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
+            let a = operand(c, exec, a_idx)?;
             let mut n = trunc(a);
             if a.lt(n) {
                 n = n - FpuF32::ONE;
             }
-            wr32(c, dst, n.0);
+            exec.temp[d] = n.0;
         }
         26 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
+            let a = operand(c, exec, a_idx)?;
             let mut n = trunc(a);
             if n.lt(a) {
                 n = n + FpuF32::ONE;
             }
-            wr32(c, dst, n.0);
+            exec.temp[d] = n.0;
         }
         // `abs(a)`, `sqrt(a)`.
-        27 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            wr32(c, dst, a.abs().0);
-        }
-        28 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            wr32(c, dst, a.sqrt().0);
-        }
+        27 => exec.temp[d] = operand(c, exec, a_idx)?.abs().0,
+        28 => exec.temp[d] = operand(c, exec, a_idx)?.sqrt().0,
         // `a - floor(a / 2pi + 0.5) * 2pi` (wrap into [-pi, pi)).
         29 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
+            let a = operand(c, exec, a_idx)?;
             let half = FpuF32(0x3f00_0000);
             let inv = gp_float(c, LIT_INV_TWO_PI);
             let scaled = a * inv + half;
@@ -563,25 +647,18 @@ fn run_op(c: &mut Cpu, vm: u32, code: u32, ins: u32, idx: &mut u32, op: u32, w: 
                 n = n - FpuF32::ONE;
             }
             let two_pi = gp_float(c, LIT_TWO_PI);
-            let v = a - n * two_pi;
-            wr32(c, dst, v.0);
+            exec.temp[d] = (a - n * two_pi).0;
         }
         // `-a`.
-        30 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            wr32(c, dst, (-a).0);
-        }
+        30 => exec.temp[d] = (-operand(c, exec, a_idx)?).0,
         // `a == 0 ? 1.0 : 0.0` (logical not).
         31 => {
-            let dst = reg_ptr(c, vm, d_idx)?;
-            let a = operand(c, vm, a_idx)?;
-            let v = if a.eq_s(FpuF32::ZERO) {
+            let v = if operand(c, exec, a_idx)?.eq_s(FpuF32::ZERO) {
                 FpuF32::ONE
             } else {
                 FpuF32::ZERO
             };
-            wr32(c, dst, v.0);
+            exec.temp[d] = v.0;
         }
         _ => {}
     }
@@ -933,6 +1010,7 @@ fn a_pad_device_stop_actuators(c: &mut Cpu) {
 const MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const DELETE: u32 = 0x0031_7e50;
 const MEMSET: u32 = 0x0041_6210;
+#[cfg(test)]
 const STRNCASECMP: u32 = 0x0041_ab78;
 const STRCPY: u32 = 0x0041_66f4;
 const SSCANF: u32 = 0x0041_78b0;
@@ -1016,24 +1094,37 @@ const LP_REQ_STATE: u32 = 0x71;
 const LP_DATA_LEN: u32 = 0x60;
 const LP_HALF: u32 = 0x80;
 
-// The `InputVM`: the default channel kind at `+0`, the pad it reads at `+4` (a `cInputPad`,
-// `crate::pad`).
+// The fixtures' old `cInputExec` layout: the default channel kind at `+0`, the pad it reads at
+// `+4` (a `cInputPad`, `crate::pad`).
+#[cfg(test)]
 const VM_DEF_KIND: u32 = 0x0;
+#[cfg(test)]
 const VM_LIST: u32 = 0x4;
 
-// The parser's expression-level fields.
+// The parser's fields (typed: `crate::vmdata::InputParser`): `TokenText` and `TokenValue`, whose
+// addresses go to by-address callees; the fixtures write `CurrentToken`, `CurrentIdentifier` and
+// an identifier's `Expression` raw before they adopt.
+#[cfg(test)]
 const P_TOKEN: u32 = 0x98;
 const P_TEXT: u32 = 0x9c;
 const P_VALUE: u32 = 0xdc;
+#[cfg(test)]
 const P_CUR_IDENT: u32 = 0x1_08e8;
+#[cfg(test)]
 const P_ENTRY_EXPR: u32 = 0x40;
-/// The lexer's fields (the tokenizer is the parser's head).
+/// The lexer's fields (the tokenizer is the parser's head; typed, the fixtures write them raw):
+/// `File`, `FileLength`, `FilePointer`, `LineNumber`, `IsLineStart`.
+#[cfg(test)]
 const TK_BASE: u32 = 0x0;
+#[cfg(test)]
 const TK_LEN: u32 = 0x4;
+#[cfg(test)]
 const TK_POS: u32 = 0x8;
-const TK_FNAME: u32 = 0xc;
+#[cfg(test)]
 const TK_LINE: u32 = 0x8c;
+#[cfg(test)]
 const TK_LINE_START: u32 = 0x90;
+/// The token text's characters before the "too long" error, and the file name's.
 const TK_TEXT_MAX: u32 = 0x3f;
 const TK_FNAME_MAX: u32 = 0x7f;
 
@@ -1092,16 +1183,13 @@ const MSG_MALFORMED_FLOAT: u32 = 0x0048_de80;
 const MSG_UNEXPECTED_CHAR: u32 = 0x0048_dea8;
 const FMT_FLOAT: u32 = 0x004a_3f98;
 
-// Parse node kinds and fields (`{ int type; a; b; c }`).
+// Parse node kinds (`tParseNode::Type`; the nodes are typed: `crate::vmdata::ParseNode`).
 const PN_IDENT: u32 = 1;
 const PN_BUTTON: u32 = 2;
 const PN_CONFIG: u32 = 3;
 const PN_CONST: u32 = 4;
 const PN_NEG: u32 = 0x12;
 const PN_NOT: u32 = 0x13;
-const PN_A: u32 = 0x4;
-const PN_B: u32 = 0x8;
-const PN_C: u32 = 0xc;
 /// "No modifier", and `LookupModifier`'s "unknown modifier".
 const MOD_NONE: u32 = 5;
 const MOD_BAD: u32 = 6;
@@ -1119,11 +1207,15 @@ const MSG_STMT_CONFIG_NAME: u32 = 0x0048_df20;
 const MSG_STMT_DUPLICATE: u32 = 0x0048_df48;
 const MSG_STMT_EXPECTED_ASSIGN: u32 = 0x0048_df68;
 const MSG_STMT_EXPECTED_SEMICOLON: u32 = 0x0048_df88;
-/// `EmitNode`'s messages; the temporary-register pool at `parser + 0x10000`.
+/// `EmitNode`'s messages; the fixtures' raw offsets of the temporary-register pool (typed:
+/// `FreeRegisters`, `NumFreeRegisters`) from `parser + 0x10000`.
 const MSG_EMIT_NO_REGISTER: u32 = 0x0048_e240;
 const MSG_EMIT_BRANCH: u32 = 0x0048_e268;
+#[cfg(test)]
 const EMIT_POOL: u32 = 0x1_0000;
+#[cfg(test)]
 const EMIT_POOL_REGS: u32 = 0x8ec;
+#[cfg(test)]
 const EMIT_POOL_COUNT: u32 = 0x9e8;
 /// The `lookup_builtin_name` strings: `padtype`, `arg`, `config`.
 const BUILTIN_PADTYPE: u32 = 0x004a_3f18;
@@ -1136,10 +1228,6 @@ fn rd8(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr8(c: &mut Cpu, a: u32, v: u32) {
     c.sb(a, v as u64);
-}
-
-fn wr16(c: &mut Cpu, a: u32, v: u32) {
-    c.sh(a, v as u64);
 }
 
 // --- Pads. ----------------------------------------------------------------------------------------
@@ -1599,77 +1687,315 @@ fn word_to_float(word: u32) -> FpuF32 {
     }
 }
 
-/// `float InputVM_ReadPadChannel(InputVM* vm, int idx, int kind)` (0x3252f8): button `idx` of the
-/// VM's pad (`crate::pad`). Kind 0 is its value, kinds 1..=4 its held, pressed, released or repeat
-/// word (as a float), kind 5 retries with the VM's default kind; a button past the count (or an
-/// unknown kind) gives 0.0.
-pub fn input_vm_read_pad_channel(c: &mut Cpu, vm: u32, idx: i32, kind: u32) -> R<FpuF32> {
+/// Button `idx` of the VM's pad (`crate::pad`): kind 0 is its value, kinds 1..=4 its held,
+/// pressed, released or repeat word (as a float), kind 5 retries with the VM's default kind; a
+/// button past the count (or an unknown kind) gives 0.0.
+fn pad_channel(c: &mut Cpu, exec: &InputExec, idx: i32, kind: u32) -> R<FpuF32> {
     let mut kind = kind;
-    let mut retried = false;
-    loop {
-        if kind >= 6 {
-            return Ok(FpuF32::ZERO);
-        }
+    if kind == 5 {
+        kind = exec.default_modifier;
         if kind == 5 {
-            if retried {
-                // The default kind is itself "default": the old loop never ends.
-                let pc = c.pc;
-                (c.hooks.fatal)(c, pc, "InputVM_ReadPadChannel: default kind is 5");
-                return Err(Unwound);
-            }
-            retried = true;
-            kind = rd32(c, vm + VM_DEF_KIND);
-            continue;
-        }
-        if idx < 0 {
-            // Channel operands are 0x60.. (`InputParser_PadChannelOperand`): the old body would
-            // read before the pad.
+            // The default kind is itself "default": the old loop never ends.
             let pc = c.pc;
-            (c.hooks.fatal)(c, pc, &format!("InputVM_ReadPadChannel: channel {idx}"));
+            (c.hooks.fatal)(c, pc, "InputVM_ReadPadChannel: default kind is 5");
             return Err(Unwound);
         }
-        let list = rd32(c, vm + VM_LIST);
-        return Ok(crate::pad::read(c, list, |p| match p.button(idx) {
-            None => FpuF32::ZERO,
-            Some(b) if kind == 0 => b.value,
-            Some(b) => word_to_float(b.word(kind)),
-        }));
     }
+    if kind >= 6 {
+        return Ok(FpuF32::ZERO);
+    }
+    if idx < 0 {
+        // Channel operands are 0x60.. (`InputParser_PadChannelOperand`): the old body would
+        // read before the pad.
+        let pc = c.pc;
+        (c.hooks.fatal)(c, pc, &format!("InputVM_ReadPadChannel: channel {idx}"));
+        return Err(Unwound);
+    }
+    Ok(crate::pad::read(c, exec.pad, |p| match p.button(idx) {
+        None => FpuF32::ZERO,
+        Some(b) if kind == 0 => b.value,
+        Some(b) => word_to_float(b.word(kind)),
+    }))
+}
+
+/// `float InputVM_ReadPadChannel(InputVM* vm, int idx, int kind)` (0x3252f8): button `idx` of the
+/// VM's pad ([`pad_channel`] on the VM at `vm`).
+pub fn input_vm_read_pad_channel(c: &mut Cpu, vm: u32, idx: i32, kind: u32) -> R<FpuF32> {
+    let exec = InputExec::load(c, vm);
+    pad_channel(c, &exec, idx, kind)
 }
 
 // --- The lexer. -------------------------------------------------------------------------------------
 
-/// The character at the read position, or -1 at the end of the input.
-fn tk_peek(c: &mut Cpu, s: u32) -> i32 {
-    let base = rd32(c, s + TK_BASE);
-    let len = rd32(c, s + TK_LEN);
-    let pos = rd32(c, s + TK_POS);
-    if pos < base.wrapping_add(len) {
-        rd8(c, pos) as i32
-    } else {
-        -1
-    }
+/// The bytes from `TokenText` (`+0x9c`) through `FreeParseNodes` (`+0xe0`): a token longer than 63
+/// characters runs on over `TokenValue` and `FreeParseNodes`, as the old body wrote it.
+const LEX_HEADER_TEXT: usize = 0x48;
+
+/// What `readToken` reads and writes of the parser header, loaded once per token and written
+/// back once ([`Lexer::flush`]), and around every guest call (whose callee may read them: the
+/// error reporter prints the file name and the line).
+struct Lexer {
+    /// The parser.
+    p: u32,
+    /// `File + FileLength`: where the text ends.
+    end: u32,
+    /// `FilePointer`.
+    pos: u32,
+    /// `LineNumber`.
+    line: u32,
+    /// `IsLineStart`.
+    line_start: u32,
+    /// `FileName[128]`.
+    file_name: [u8; 0x80],
+    /// `CurrentToken`.
+    token: u32,
+    /// The bytes from `TokenText` on: the 0x48 header bytes through `FreeParseNodes`, then what a
+    /// token longer than that wrote into the parse nodes after them (the old raw writes).
+    text: Vec<u8>,
 }
 
-/// The character after the read position (or -1).
-fn tk_peek1(c: &mut Cpu, s: u32) -> i32 {
-    let base = rd32(c, s + TK_BASE);
-    let len = rd32(c, s + TK_LEN);
-    let pos = rd32(c, s + TK_POS);
-    if pos.wrapping_add(1) < base.wrapping_add(len) {
-        rd8(c, pos.wrapping_add(1)) as i32
-    } else {
-        -1
+impl Lexer {
+    fn load(c: &mut Cpu, p: u32) -> Self {
+        let mut l = Lexer {
+            p,
+            end: 0,
+            pos: 0,
+            line: 0,
+            line_start: 0,
+            file_name: [0; 0x80],
+            token: 0,
+            text: vec![0; LEX_HEADER_TEXT],
+        };
+        l.reload(c);
+        l
     }
-}
 
-/// Step past the current character (not past the end).
-fn tk_adv(c: &mut Cpu, s: u32) {
-    let base = rd32(c, s + TK_BASE);
-    let len = rd32(c, s + TK_LEN);
-    let pos = rd32(c, s + TK_POS);
-    if pos < base.wrapping_add(len) {
-        wr32(c, s + TK_POS, pos.wrapping_add(1));
+    /// Read the header fields again (after a guest call); the bytes past the header stay.
+    fn reload(&mut self, c: &mut Cpu) {
+        let (end, pos, line, line_start, token, file_name, head) = read_parser(c, self.p, |h| {
+            let mut head = [0u8; LEX_HEADER_TEXT];
+            head[..0x40].copy_from_slice(&h.token_text);
+            head[0x40..0x44].copy_from_slice(&h.token_value.to_le_bytes());
+            head[0x44..0x48].copy_from_slice(&h.free_parse_nodes.to_le_bytes());
+            (
+                h.file.wrapping_add(h.file_length),
+                h.file_pointer,
+                h.line_number,
+                h.is_line_start,
+                h.current_token,
+                h.file_name,
+                head,
+            )
+        });
+        (self.end, self.pos, self.line, self.line_start, self.token) =
+            (end, pos, line, line_start, token);
+        self.file_name = file_name;
+        self.text[..LEX_HEADER_TEXT].copy_from_slice(&head);
+    }
+
+    /// Write the fields back; the bytes past the header go where the old body wrote them.
+    fn flush(&self, c: &mut Cpu) {
+        let word = |i: usize| u32::from_le_bytes(self.text[i..i + 4].try_into().expect("word"));
+        with_parser(c, self.p, |h| {
+            h.file_pointer = self.pos;
+            h.line_number = self.line;
+            h.is_line_start = self.line_start;
+            h.file_name = self.file_name;
+            h.current_token = self.token;
+            h.token_text.copy_from_slice(&self.text[..0x40]);
+            h.token_value = word(0x40);
+            h.free_parse_nodes = word(0x44);
+        });
+        if self.text.len() > LEX_HEADER_TEXT {
+            let at = self.text_addr().wrapping_add(LEX_HEADER_TEXT as u32);
+            let rest = &self.text[LEX_HEADER_TEXT..];
+            c.lend_span(at, rest.len() as u32, |c| c.bus.write_bytes(at, rest));
+        }
+    }
+
+    /// `TokenText`'s address.
+    fn text_addr(&self) -> u32 {
+        self.p.wrapping_add(P_TEXT)
+    }
+
+    /// `InputParser_Error(p, msg[, arg])` with the fields written back before it and read again
+    /// after it.
+    fn error(&mut self, c: &mut Cpu, args: &[u32]) -> R<()> {
+        self.flush(c);
+        let mut a = vec![self.p];
+        a.extend_from_slice(args);
+        gcall(c, PARSER_ERROR, a)?;
+        self.reload(c);
+        Ok(())
+    }
+
+    /// The character at the read position, or -1 at the end of the input.
+    fn peek(&self, c: &mut Cpu) -> i32 {
+        if self.pos < self.end {
+            rd8(c, self.pos) as i32
+        } else {
+            -1
+        }
+    }
+
+    /// The character after the read position (or -1).
+    fn peek1(&self, c: &mut Cpu) -> i32 {
+        if self.pos.wrapping_add(1) < self.end {
+            rd8(c, self.pos.wrapping_add(1)) as i32
+        } else {
+            -1
+        }
+    }
+
+    /// Step past the current character (not past the end).
+    fn adv(&mut self) {
+        if self.pos < self.end {
+            self.pos = self.pos.wrapping_add(1);
+        }
+    }
+
+    /// Skip blanks (not newlines, not the end).
+    fn blanks(&mut self, c: &mut Cpu) {
+        loop {
+            let ch = self.peek(c);
+            if !(tk_ws(ch) && ch != -1 && ch != 0xa) {
+                return;
+            }
+            self.adv();
+        }
+    }
+
+    /// Skip to the end of the line (the newline itself stays).
+    fn skip_to_eol(&mut self, c: &mut Cpu) {
+        loop {
+            let ch = self.peek(c);
+            if ch == 0xa || ch == -1 {
+                return;
+            }
+            self.adv();
+        }
+    }
+
+    /// Write `b` at byte `i` of the token text (past the header: into the parse nodes after it).
+    fn set(&mut self, c: &mut Cpu, i: u32, b: u8) {
+        let i = i as usize;
+        // Writes run on one byte at a time, so `i` is at most one past what is held; a gap (none
+        // happens) would be read from the guest first.
+        while self.text.len() < i {
+            let at = self.text_addr().wrapping_add(self.text.len() as u32);
+            let v = c.peek_span(at, 1, |c| c.bus.read8(at));
+            self.text.push(v);
+        }
+        if i < self.text.len() {
+            self.text[i] = b;
+        } else {
+            self.text.push(b);
+        }
+    }
+
+    /// Append `ch` to the token text at `*i` (63 characters, then an error and on regardless)
+    /// and step past it.
+    fn push(&mut self, c: &mut Cpu, i: &mut u32, ch: i32, msg: u32) -> R<()> {
+        if *i as i32 >= TK_TEXT_MAX as i32 {
+            self.set(c, *i, 0);
+            self.error(c, &[msg])?;
+            self.token = TOK_ERROR;
+        }
+        self.set(c, *i, ch as u8);
+        *i = i.wrapping_add(1);
+        self.adv();
+        Ok(())
+    }
+
+    /// Finish a token: its text is what `i` covers plus the NUL, its kind `tok`.
+    fn end_token(&mut self, c: &mut Cpu, i: u32, tok: u32) {
+        self.set(c, i, 0);
+        self.token = tok;
+    }
+
+    /// A `# <line> "<file>"` directive (the `#` is the current character): set the line number and
+    /// file name, or report a malformed directive. Returns the character to carry on with.
+    fn directive(&mut self, c: &mut Cpu, ch: i32) -> R<i32> {
+        self.adv();
+        self.blanks(c);
+        if !tk_digit(self.peek(c)) {
+            self.error(c, &[MSG_PREPROC])?;
+            self.skip_to_eol(c);
+            return Ok(ch);
+        }
+        self.line = 0;
+        while tk_digit(self.peek(c)) {
+            let d = self.peek(c) as u32;
+            self.line = self
+                .line
+                .wrapping_mul(10)
+                .wrapping_add(d.wrapping_sub(0x30));
+            self.adv();
+        }
+        self.blanks(c);
+        if self.peek(c) != 0x22 {
+            self.error(c, &[MSG_PREPROC])?;
+            self.skip_to_eol(c);
+            return Ok(0x20);
+        }
+        self.adv();
+        let mut n: usize = 0;
+        loop {
+            let pk = self.peek(c);
+            if pk == 0xa || pk == -1 {
+                self.error(c, &[MSG_PREPROC])?;
+                self.adv();
+                break;
+            }
+            if pk == 0x22 {
+                self.adv();
+                break;
+            }
+            if n < TK_FNAME_MAX as usize {
+                self.file_name[n] = pk as u8;
+                n += 1;
+            }
+            self.adv();
+        }
+        self.file_name[n] = 0;
+        self.blanks(c);
+        if self.peek(c) != 0xa {
+            self.error(c, &[MSG_PREPROC])?;
+            self.blanks(c);
+        } else {
+            self.adv();
+        }
+        Ok(self.peek(c))
+    }
+
+    /// A one- or two-character operator: `follow` is the character that extends it.
+    fn two(&mut self, c: &mut Cpu, i: &mut u32, follow: i32, single: u32, double: u32) {
+        self.adv();
+        let next = self.peek(c);
+        if next == follow {
+            self.set(c, *i, next as u8);
+            *i = i.wrapping_add(1);
+            self.adv();
+            self.end_token(c, *i, double);
+        } else {
+            self.end_token(c, *i, single);
+        }
+    }
+
+    /// A one-character operator.
+    fn one(&mut self, c: &mut Cpu, i: u32, tok: u32) {
+        self.adv();
+        self.end_token(c, i, tok);
+    }
+
+    /// `&&` or `||` (the first character is the current one, the second the same).
+    fn double(&mut self, c: &mut Cpu, i: &mut u32, tok: u32) {
+        self.adv();
+        let second = self.peek(c);
+        self.set(c, *i, second as u8);
+        *i = i.wrapping_add(1);
+        self.adv();
+        self.end_token(c, *i, tok);
     }
 }
 
@@ -1685,242 +2011,111 @@ fn tk_alpha(ch: i32) -> bool {
     (ch as u32).wrapping_sub(0x61) < 26 || (ch as u32).wrapping_sub(0x41) < 26
 }
 
-/// Skip blanks (not newlines, not the end).
-fn tk_blanks(c: &mut Cpu, s: u32) {
-    loop {
-        let ch = tk_peek(c, s);
-        if !(tk_ws(ch) && ch != -1 && ch != 0xa) {
-            return;
-        }
-        tk_adv(c, s);
-    }
-}
-
-/// Skip to the end of the line (the newline itself stays).
-fn tk_to_eol(c: &mut Cpu, s: u32) {
-    loop {
-        let ch = tk_peek(c, s);
-        if ch == 0xa || ch == -1 {
-            return;
-        }
-        tk_adv(c, s);
-    }
-}
-
-fn tk_error(c: &mut Cpu, s: u32, msg: u32) -> R<()> {
-    gcall(c, PARSER_ERROR, [s, msg])?;
-    Ok(())
-}
-
-/// Append `ch` to the token text at `*p` (63 characters, then an error and on regardless) and step
-/// past it.
-fn tk_push(c: &mut Cpu, s: u32, p: &mut u32, ch: i32, msg: u32) -> R<()> {
-    if p.wrapping_sub(s + P_TEXT) as i32 >= TK_TEXT_MAX as i32 {
-        wr8(c, *p, 0);
-        tk_error(c, s, msg)?;
-        wr32(c, s + P_TOKEN, TOK_ERROR);
-    }
-    wr8(c, *p, ch as u32);
-    *p = p.wrapping_add(1);
-    tk_adv(c, s);
-    Ok(())
-}
-
-/// A `# <line> "<file>"` directive (the `#` is the current character): set the line number and file
-/// name, or report a malformed directive. Returns the character to carry on with.
-fn tk_directive(c: &mut Cpu, s: u32, ch: i32) -> R<i32> {
-    tk_adv(c, s);
-    tk_blanks(c, s);
-    if !tk_digit(tk_peek(c, s)) {
-        tk_error(c, s, MSG_PREPROC)?;
-        tk_to_eol(c, s);
-        return Ok(ch);
-    }
-    wr32(c, s + TK_LINE, 0);
-    while tk_digit(tk_peek(c, s)) {
-        let line = rd32(c, s + TK_LINE);
-        let d = tk_peek(c, s) as u32;
-        wr32(
-            c,
-            s + TK_LINE,
-            line.wrapping_mul(10).wrapping_add(d.wrapping_sub(0x30)),
-        );
-        tk_adv(c, s);
-    }
-    tk_blanks(c, s);
-    if tk_peek(c, s) != 0x22 {
-        tk_error(c, s, MSG_PREPROC)?;
-        tk_to_eol(c, s);
-        return Ok(0x20);
-    }
-    tk_adv(c, s);
-    let mut name = s + TK_FNAME;
-    let mut n: u32 = 0;
-    loop {
-        let pk = tk_peek(c, s);
-        if pk == 0xa || pk == -1 {
-            tk_error(c, s, MSG_PREPROC)?;
-            tk_adv(c, s);
-            break;
-        }
-        if pk == 0x22 {
-            tk_adv(c, s);
-            break;
-        }
-        if n < TK_FNAME_MAX {
-            wr8(c, name, pk as u32);
-            name = name.wrapping_add(1);
-            n += 1;
-        }
-        tk_adv(c, s);
-    }
-    wr8(c, name, 0);
-    tk_blanks(c, s);
-    if tk_peek(c, s) != 0xa {
-        tk_error(c, s, MSG_PREPROC)?;
-        tk_blanks(c, s);
-    } else {
-        tk_adv(c, s);
-    }
-    Ok(tk_peek(c, s))
-}
-
-/// Finish an operator token: its text is `p`'s so far plus the NUL, its kind `tok`.
-fn tk_end(c: &mut Cpu, s: u32, p: u32, tok: u32) {
-    wr8(c, p, 0);
-    wr32(c, s + P_TOKEN, tok);
-}
-
 /// `void InputParser_NextToken(InputParser* s)` (0x321af0, `cInputMapParser::readToken`): read the
-/// next token of an input-map script into the kind (`+0x98`), the text (`+0x9c`) and, for a number,
-/// the value (`+0xdc`, through `sscanf("%f")`). Whitespace, `//` comments and `# <line> "<file>"`
+/// next token of an input-map script into `CurrentToken`, `TokenText` and, for a number,
+/// `TokenValue` (through `sscanf("%f")`). Whitespace, `//` comments and `# <line> "<file>"`
 /// directives (which set the line and file for error messages) are skipped first.
+///
+/// The header fields are read once into a `Lexer` and written back once at the end (and around
+/// each guest call: the error reporter and `sscanf`). The keyword check (`strcasecmp` against the
+/// 14 function names in the executable) is native; `sscanf` stays the guest call (newlib's exact
+/// float parse), with the token text lent to it.
 pub fn input_parser_next_token(c: &mut Cpu, s: u32) -> R<()> {
+    let mut lx = Lexer::load(c, s);
     let mut ch;
     loop {
-        ch = tk_peek(c, s);
+        ch = lx.peek(c);
         if ch == 0xa {
-            tk_adv(c, s);
-            wr32(c, s + TK_LINE_START, 1);
-            let line = rd32(c, s + TK_LINE);
-            wr32(c, s + TK_LINE, line.wrapping_add(1));
-        } else if ch == 0x23 && rd32(c, s + TK_LINE_START) != 0 {
-            ch = tk_directive(c, s, ch)?;
-        } else if ch == 0x2f && tk_peek1(c, s) == ch {
-            tk_adv(c, s);
-            tk_adv(c, s);
-            tk_to_eol(c, s);
-            wr32(c, s + TK_LINE_START, 0);
+            lx.adv();
+            lx.line_start = 1;
+            lx.line = lx.line.wrapping_add(1);
+        } else if ch == 0x23 && lx.line_start != 0 {
+            ch = lx.directive(c, ch)?;
+        } else if ch == 0x2f && lx.peek1(c) == ch {
+            lx.adv();
+            lx.adv();
+            lx.skip_to_eol(c);
+            lx.line_start = 0;
             ch = 0x20;
         } else if tk_ws(ch) {
-            tk_adv(c, s);
+            lx.adv();
         }
         if !tk_ws(ch) {
             break;
         }
     }
-    let text = s + P_TEXT;
-    let mut p = text;
-    wr32(c, s + TK_LINE_START, 0);
-    ch = tk_peek(c, s);
-    wr8(c, p, ch as u32);
-    p = p.wrapping_add(1);
+    let mut i: u32 = 0;
+    lx.line_start = 0;
+    ch = lx.peek(c);
+    lx.set(c, i, ch as u8);
+    i += 1;
     if ch == -1 {
-        tk_adv(c, s);
-        tk_end(c, s, p, TOK_EOF);
+        lx.adv();
+        lx.end_token(c, i, TOK_EOF);
+        lx.flush(c);
         return Ok(());
     }
-    // One- and two-character operators: `follow` is the character that extends it.
-    let two = |c: &mut Cpu, p: &mut u32, follow: i32, single: u32, double: u32| {
-        tk_adv(c, s);
-        let next = tk_peek(c, s);
-        if next == follow {
-            wr8(c, *p, next as u32);
-            *p = p.wrapping_add(1);
-            tk_adv(c, s);
-            tk_end(c, s, *p, double);
-        } else {
-            tk_end(c, s, *p, single);
-        }
-    };
-    let one = |c: &mut Cpu, p: u32, tok: u32| {
-        tk_adv(c, s);
-        tk_end(c, s, p, tok);
-    };
     match ch as u8 as char {
-        '!' => two(c, &mut p, 0x3d, TOK_NOT, TOK_NE),
+        '!' => lx.two(c, &mut i, 0x3d, TOK_NOT, TOK_NE),
         '+' | '-' => {
             let single = if ch == 0x2b { TOK_PLUS } else { TOK_MINUS };
-            tk_adv(c, s);
-            let next = tk_peek(c, s);
+            lx.adv();
+            let next = lx.peek(c);
             if next == 0x2b {
-                wr8(c, p, next as u32);
-                p = p.wrapping_add(1);
-                tk_adv(c, s);
-                wr8(c, p, 0);
-                tk_error(c, s, MSG_PLUS_PLUS)?;
-                wr32(c, s + P_TOKEN, TOK_ERROR);
+                lx.set(c, i, next as u8);
+                i += 1;
+                lx.adv();
+                lx.set(c, i, 0);
+                lx.error(c, &[MSG_PLUS_PLUS])?;
+                lx.token = TOK_ERROR;
             } else {
-                tk_end(c, s, p, single);
+                lx.end_token(c, i, single);
             }
         }
-        '.' => one(c, p, TOK_PERIOD),
-        '*' => one(c, p, TOK_MUL),
-        '/' => one(c, p, TOK_DIV),
-        '=' => two(c, &mut p, 0x3d, TOK_ASSIGN, TOK_EQ),
-        '<' => two(c, &mut p, 0x3d, TOK_LS, TOK_LE),
-        '>' => two(c, &mut p, 0x3d, TOK_GR, TOK_GE),
-        '&' if tk_peek1(c, s) == ch => {
-            tk_adv(c, s);
-            let second = tk_peek(c, s);
-            wr8(c, p, second as u32);
-            p = p.wrapping_add(1);
-            tk_adv(c, s);
-            tk_end(c, s, p, TOK_AND);
-        }
-        '|' if tk_peek1(c, s) == ch => {
-            tk_adv(c, s);
-            let second = tk_peek(c, s);
-            wr8(c, p, second as u32);
-            p = p.wrapping_add(1);
-            tk_adv(c, s);
-            tk_end(c, s, p, TOK_OR);
-        }
-        '(' => one(c, p, TOK_OPEN),
-        ')' => one(c, p, TOK_CLOSE),
-        ',' => one(c, p, TOK_COMMA),
-        '?' => one(c, p, TOK_QUESTION),
-        ';' => one(c, p, TOK_SEMICOLON),
-        ':' => one(c, p, TOK_COLON),
+        '.' => lx.one(c, i, TOK_PERIOD),
+        '*' => lx.one(c, i, TOK_MUL),
+        '/' => lx.one(c, i, TOK_DIV),
+        '=' => lx.two(c, &mut i, 0x3d, TOK_ASSIGN, TOK_EQ),
+        '<' => lx.two(c, &mut i, 0x3d, TOK_LS, TOK_LE),
+        '>' => lx.two(c, &mut i, 0x3d, TOK_GR, TOK_GE),
+        '&' if lx.peek1(c) == ch => lx.double(c, &mut i, TOK_AND),
+        '|' if lx.peek1(c) == ch => lx.double(c, &mut i, TOK_OR),
+        '(' => lx.one(c, i, TOK_OPEN),
+        ')' => lx.one(c, i, TOK_CLOSE),
+        ',' => lx.one(c, i, TOK_COMMA),
+        '?' => lx.one(c, i, TOK_QUESTION),
+        ';' => lx.one(c, i, TOK_SEMICOLON),
+        ':' => lx.one(c, i, TOK_COLON),
         _ if tk_alpha(ch) => {
             // An identifier, or one of the keywords.
-            tk_adv(c, s);
+            lx.adv();
             loop {
-                let next = tk_peek(c, s);
+                let next = lx.peek(c);
                 if tk_alpha(next) || tk_digit(next) || next == 0x5f {
-                    tk_push(c, s, &mut p, next, MSG_IDENT_LONG)?;
+                    lx.push(c, &mut i, next, MSG_IDENT_LONG)?;
                 } else {
                     break;
                 }
             }
-            wr8(c, p, 0);
+            lx.set(c, i, 0);
             let mut tok = TOK_IDENT;
-            for (i, kw) in KEYWORDS.iter().enumerate() {
-                if gcall(c, STRCASECMP, [text, *kw])? == 0 {
-                    tok = TOK_FIRST_FUNCTION + i as u32;
+            for (k, kw) in KEYWORDS.iter().enumerate() {
+                let kw = guest_cstr(c, *kw, TEXT_MAX);
+                if eq_ignore_case_c(cstr(&lx.text), &kw) {
+                    tok = TOK_FIRST_FUNCTION + k as u32;
                     break;
                 }
             }
-            wr32(c, s + P_TOKEN, tok);
+            lx.token = tok;
         }
         _ if tk_digit(ch) => {
             // A number: digits, an optional fraction and exponent, an optional `f`.
-            tk_adv(c, s);
+            lx.adv();
             let mut cur;
             loop {
-                cur = tk_peek(c, s);
+                cur = lx.peek(c);
                 if tk_digit(cur) {
-                    tk_push(c, s, &mut p, cur, MSG_CONSTANT_LONG)?;
+                    lx.push(c, &mut i, cur, MSG_CONSTANT_LONG)?;
                 } else {
                     break;
                 }
@@ -1928,28 +2123,28 @@ pub fn input_parser_next_token(c: &mut Cpu, s: u32) -> R<()> {
             if cur == 0x2e || cur == 0x45 || cur == 0x65 {
                 if cur == 0x2e {
                     loop {
-                        tk_push(c, s, &mut p, cur, MSG_CONSTANT_LONG)?;
-                        cur = tk_peek(c, s);
+                        lx.push(c, &mut i, cur, MSG_CONSTANT_LONG)?;
+                        cur = lx.peek(c);
                         if !tk_digit(cur) {
                             break;
                         }
                     }
                 }
                 if cur == 0x45 || cur == 0x65 {
-                    tk_push(c, s, &mut p, cur, MSG_CONSTANT_LONG)?;
-                    cur = tk_peek(c, s);
+                    lx.push(c, &mut i, cur, MSG_CONSTANT_LONG)?;
+                    cur = lx.peek(c);
                     if cur == 0x2d || cur == 0x2b {
-                        tk_push(c, s, &mut p, cur, MSG_CONSTANT_LONG)?;
-                        cur = tk_peek(c, s);
+                        lx.push(c, &mut i, cur, MSG_CONSTANT_LONG)?;
+                        cur = lx.peek(c);
                     }
                     if !tk_digit(cur) {
-                        wr8(c, p, 0);
-                        tk_error(c, s, MSG_MALFORMED_FLOAT)?;
-                        wr32(c, s + P_TOKEN, TOK_ERROR);
+                        lx.set(c, i, 0);
+                        lx.error(c, &[MSG_MALFORMED_FLOAT])?;
+                        lx.token = TOK_ERROR;
                     }
                     loop {
-                        tk_push(c, s, &mut p, cur, MSG_CONSTANT_LONG)?;
-                        cur = tk_peek(c, s);
+                        lx.push(c, &mut i, cur, MSG_CONSTANT_LONG)?;
+                        cur = lx.peek(c);
                         if !tk_digit(cur) {
                             break;
                         }
@@ -1957,41 +2152,55 @@ pub fn input_parser_next_token(c: &mut Cpu, s: u32) -> R<()> {
                 }
             }
             if cur == 0x66 {
-                tk_adv(c, s);
-                let _ = tk_peek(c, s);
+                lx.adv();
+                let _ = lx.peek(c);
             }
-            wr8(c, p, 0);
-            gcall(c, SSCANF, [text, FMT_FLOAT, s + P_VALUE])?;
-            wr32(c, s + P_TOKEN, TOK_CONSTANT);
+            lx.set(c, i, 0);
+            // `sscanf(TokenText, "%f", &TokenValue)` reads the text and writes the value: lend it
+            // the bytes from the text on (a long number runs past `TokenText`).
+            lx.flush(c);
+            let text = lx.text_addr();
+            let span = (lx.text.len() as u32).max(0x44);
+            c.lend_span(text, span, |c| {
+                gcall(c, SSCANF, [text, FMT_FLOAT, s.wrapping_add(P_VALUE)])
+            })?;
+            lx.reload(c);
+            lx.token = TOK_CONSTANT;
         }
         _ => {
-            gcall(c, PARSER_ERROR, [s, MSG_UNEXPECTED_CHAR, ch as u32])?;
-            wr8(c, p, 0);
-            tk_adv(c, s);
-            wr32(c, s + P_TOKEN, TOK_ERROR);
+            lx.error(c, &[MSG_UNEXPECTED_CHAR, ch as u32])?;
+            lx.set(c, i, 0);
+            lx.adv();
+            lx.token = TOK_ERROR;
         }
     }
+    lx.flush(c);
     Ok(())
 }
 
 // --- The parser's lookups and statement. ---------------------------------------------------------
 
-/// The decimal number at `at`, if it is one digit or more, not followed by a letter or `_` (the
-/// number wraps like the 32-bit original's).
-fn builtin_number(c: &mut Cpu, at: u32) -> Option<i32> {
-    let first = rd8(c, at);
+/// The byte `i` of a name (0, its NUL, past its end).
+fn name_byte(name: &[u8], i: usize) -> u32 {
+    name.get(i).copied().unwrap_or(0) as u32
+}
+
+/// The decimal number at byte `at` of `name`, if it is one digit or more, not followed by a letter
+/// or `_` (the number wraps like the 32-bit original's).
+fn builtin_number(name: &[u8], at: usize) -> Option<i32> {
+    let first = name_byte(name, at);
     if first.wrapping_sub(0x30) >= 10 {
         return None;
     }
     let mut n = first.wrapping_sub(0x30) as i32;
-    let mut p = at.wrapping_add(1);
-    while rd8(c, p).wrapping_sub(0x30) < 10 {
+    let mut p = at + 1;
+    while name_byte(name, p).wrapping_sub(0x30) < 10 {
         n = n
             .wrapping_mul(10)
-            .wrapping_add(rd8(c, p).wrapping_sub(0x30) as i32);
-        p = p.wrapping_add(1);
+            .wrapping_add(name_byte(name, p).wrapping_sub(0x30) as i32);
+        p += 1;
     }
-    let next = rd8(c, p);
+    let next = name_byte(name, p);
     if tk_alpha(next as i32) || next == 0x5f {
         return None;
     }
@@ -2001,39 +2210,67 @@ fn builtin_number(c: &mut Cpu, at: u32) -> Option<i32> {
 /// `int InputParser_LookupBuiltinName(InputParser* self, const char* name)` (0x321880): the config
 /// names of an input map: `padtype` -> 0, `arg<N>` (N < 8) -> N + 1, `config<N>` (N < 23) -> N + 9,
 /// else -1 (case-insensitive prefixes; the number may not run into a letter or `_`).
+///
+/// The name (the parser's token text or an identifier's name) is read once through windows on
+/// the typed parser; the old `strcasecmp`/`strncasecmp` calls are native (newlib's equality), the
+/// three names are read from the executable.
 pub fn input_parser_lookup_builtin_name(c: &mut Cpu, name: u32) -> R<i32> {
-    if gcall(c, STRCASECMP, [name, BUILTIN_PADTYPE])? == 0 {
+    let text = text_at(c, name, TEXT_MAX);
+    let padtype = guest_cstr(c, BUILTIN_PADTYPE, TEXT_MAX);
+    if eq_ignore_case_c(&text, &padtype) {
         return Ok(0);
     }
-    if gcall(c, STRNCASECMP, [name, BUILTIN_ARG, 3])? == 0
-        && let Some(n) = builtin_number(c, name.wrapping_add(3))
+    let arg = guest_cstr(c, BUILTIN_ARG, TEXT_MAX);
+    if eq_ignore_case_n(&text, &arg, 3)
+        && let Some(n) = builtin_number(&text, 3)
         && n < 8
     {
         return Ok(n.wrapping_add(1));
     }
-    if gcall(c, STRNCASECMP, [name, BUILTIN_CONFIG, 6])? != 0 {
+    let config = guest_cstr(c, BUILTIN_CONFIG, TEXT_MAX);
+    if !eq_ignore_case_n(&text, &config, 6) {
         return Ok(-1);
     }
-    match builtin_number(c, name.wrapping_add(6)) {
+    match builtin_number(&text, 6) {
         Some(n) if n < 23 => Ok(n.wrapping_add(9)),
         _ => Ok(-1),
     }
 }
 
+/// `strcpy(entry, text)` into the identifier at `entry` of the parser at `p`: the typed entry's
+/// name when the text and its NUL fit, else the bytes at `entry` (a longer name runs on over the
+/// expression and the next entries, as the old copy wrote).
+fn copy_identifier_name(c: &mut Cpu, p: u32, entry: u32, text: &[u8]) {
+    let mut bytes = text.to_vec();
+    bytes.push(0);
+    match identifier_index(p, entry) {
+        Some(i) if bytes.len() <= 0x40 => with_identifiers(c, p, |ids| {
+            ids.entries[i].name[..bytes.len()].copy_from_slice(&bytes)
+        }),
+        _ => c.lend_span(entry, bytes.len() as u32, |c| {
+            c.bus.write_bytes(entry, &bytes)
+        }),
+    }
+}
+
 /// `void InputParser_ParseStatement(InputParser* p)` (0x3230e0): one `name = expression;`
 /// statement: the name must be an identifier that is no button, config value or defined name; it is
-/// recorded as the next entry (`+0x80e8`, 0x44 bytes each; the count at `+0x80e4`) and its
-/// expression stored at `+0x40`. Every error is reported and the rest of the statement skipped.
+/// recorded as the next identifier (`NumIdentifiers`, `CurrentIdentifier`) with its expression.
+/// Every error is reported and the rest of the statement skipped.
+///
+/// The parser's fields are typed; the old `strcpy` of the token text into the entry is a typed
+/// copy. The lookups still get the token text's address (their ports read it through windows).
 pub fn input_parser_parse_statement(c: &mut Cpu, p: u32) -> R<()> {
     let skip = |c: &mut Cpu| -> R<()> {
         gcall(c, PARSER_SKIP_STATEMENT, [p])?;
         Ok(())
     };
-    if rd32(c, p + P_TOKEN) != TOK_IDENT {
+    let token = |c: &mut Cpu| read_parser(c, p, |h| h.current_token);
+    if token(c) != TOK_IDENT {
         gcall(c, PARSER_ERROR, [p, MSG_STMT_EXPECTED_IDENT])?;
         return skip(c);
     }
-    let name = p + P_TEXT;
+    let name = p.wrapping_add(P_TEXT);
     if (gcall(c, PARSER_LOOKUP_BUTTON, [p, name])? as i32) >= 0 {
         gcall(c, PARSER_ERROR, [p, MSG_STMT_BUTTON_NAME, name])?;
         return skip(c);
@@ -2046,31 +2283,28 @@ pub fn input_parser_parse_statement(c: &mut Cpu, p: u32) -> R<()> {
         gcall(c, PARSER_ERROR, [p, MSG_STMT_DUPLICATE, name])?;
         return skip(c);
     }
-    let block = p.wrapping_add(PARSER_BLOCK);
-    let count = rd32(c, block + PARSER_COUNT);
-    let entry = p
-        .wrapping_add(count.wrapping_mul(ENTRY_SIZE))
-        .wrapping_add(PARSER_ENTRIES);
-    wr32(c, p + P_CUR_IDENT, entry);
-    gcall(c, STRCPY, [entry, name])?;
+    let count = read_identifiers(c, p, |ids| ids.count);
+    let entry = identifier_addr(p, count);
+    with_parser(c, p, |h| h.current_identifier = entry);
+    let text = text_at(c, name, TEXT_MAX);
+    copy_identifier_name(c, p, entry, &text);
     gcall(c, PARSER_NEXT_TOKEN, [p])?;
-    if rd32(c, p + P_TOKEN) != TOK_ASSIGN {
+    if token(c) != TOK_ASSIGN {
         gcall(c, PARSER_ERROR, [p, MSG_STMT_EXPECTED_ASSIGN])?;
         return skip(c);
     }
     gcall(c, PARSER_NEXT_TOKEN, [p])?;
     let expr = gcall(c, PARSER_PARSE_CONDITIONAL, [p])?;
-    wr32(c, entry + P_ENTRY_EXPR, expr);
+    set_identifier_expression(c, p, entry, expr);
     if expr == 0 {
         return skip(c);
     }
-    if rd32(c, p + P_TOKEN) != TOK_SEMICOLON {
+    if token(c) != TOK_SEMICOLON {
         gcall(c, PARSER_ERROR, [p, MSG_STMT_EXPECTED_SEMICOLON])?;
         return skip(c);
     }
     gcall(c, PARSER_NEXT_TOKEN, [p])?;
-    let count = rd32(c, block + PARSER_COUNT);
-    wr32(c, block + PARSER_COUNT, count.wrapping_add(1));
+    with_identifiers(c, p, |ids| ids.count = ids.count.wrapping_add(1));
     Ok(())
 }
 
@@ -2091,14 +2325,19 @@ struct Level {
 
 /// `operand (op operand)*` over `level.next`, folding constants (left to right; a constant on the
 /// right of a non-constant left is folded into the last constant seen). 0 when an operand fails.
+/// Nodes are typed ([`crate::vmdata::ParseNodes`]); a node pointer outside them is a view.
 fn binary_level(c: &mut Cpu, p: u32, level: &Level) -> R<u32> {
     let mut left = gcall(c, level.next, [p])?;
     if left == 0 {
         return Ok(0);
     }
-    let mut konst = if rd32(c, left) == PN_CONST { left } else { 0 };
+    let mut konst = if node(c, left).kind == PN_CONST {
+        left
+    } else {
+        0
+    };
     loop {
-        let token = rd32(c, p + P_TOKEN);
+        let token = read_parser(c, p, |h| h.current_token);
         let second = if token == level.tokens[0] {
             false
         } else if token == level.tokens[1] {
@@ -2113,33 +2352,32 @@ fn binary_level(c: &mut Cpu, p: u32, level: &Level) -> R<u32> {
             gcall(c, PARSER_FREE_NODE, [p, left])?;
             return Ok(0);
         }
-        let right_const = rd32(c, right) == PN_CONST;
+        let right_const = node(c, right).kind == PN_CONST;
         if right_const && konst != 0 {
-            let a = FpuF32(rd32(c, konst + PN_A));
-            let b = FpuF32(rd32(c, right + PN_A));
+            let a = FpuF32(node(c, konst).a);
+            let b = FpuF32(node(c, right).a);
             let v = (level.fold)(second, a, b);
-            wr32(c, konst + PN_A, v.0);
+            with_node(c, konst, |n| n.a = v.0);
             gcall(c, PARSER_FREE_NODE, [p, right])?;
             continue;
         }
-        let node = if right_const {
+        let kind = if right_const {
             konst = right;
             if second {
-                let v = (level.invert)(FpuF32(rd32(c, right + PN_A)));
-                wr32(c, right + PN_A, v.0);
+                let v = (level.invert)(FpuF32(node(c, right).a));
+                with_node(c, right, |n| n.a = v.0);
             }
-            let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-            wr32(c, node + PN_A, left);
-            wr32(c, node, level.merged_kind);
-            node
+            level.merged_kind
         } else {
-            let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-            wr32(c, node + PN_A, left);
-            wr32(c, node, kind);
-            node
+            kind
         };
-        left = node;
-        wr32(c, node + PN_B, right);
+        let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        with_node(c, new, |n| {
+            n.a = left;
+            n.kind = kind;
+            n.b = right;
+        });
+        left = new;
     }
 }
 
@@ -2210,7 +2448,7 @@ pub fn input_parser_parse_comparison(c: &mut Cpu, p: u32) -> R<u32> {
         return Ok(0);
     }
     loop {
-        let token = rd32(c, p + P_TOKEN);
+        let token = read_parser(c, p, |h| h.current_token);
         if token.wrapping_sub(TOK_GR) >= 6 {
             return Ok(left);
         }
@@ -2221,21 +2459,32 @@ pub fn input_parser_parse_comparison(c: &mut Cpu, p: u32) -> R<u32> {
             gcall(c, PARSER_FREE_NODE, [p, left])?;
             return Ok(0);
         }
-        if rd32(c, left) == PN_CONST && rd32(c, right) == PN_CONST {
-            let l = FpuF32(rd32(c, left + PN_A));
-            let r = FpuF32(rd32(c, right + PN_A));
-            if let Some(v) = fold_compare(kind, l, r) {
-                wr32(c, left + PN_A, v.0);
+        let (l, r) = (node(c, left), node(c, right));
+        if l.kind == PN_CONST && r.kind == PN_CONST {
+            if let Some(v) = fold_compare(kind, FpuF32(l.a), FpuF32(r.a)) {
+                with_node(c, left, |n| n.a = v.0);
             }
             gcall(c, PARSER_FREE_NODE, [p, right])?;
             continue;
         }
-        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-        wr32(c, node + PN_A, left);
-        wr32(c, node, kind);
-        left = node;
-        wr32(c, node + PN_B, right);
+        let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        with_node(c, new, |n| {
+            n.a = left;
+            n.kind = kind;
+            n.b = right;
+        });
+        left = new;
     }
+}
+
+/// `CurrentToken` of the parser at `p`.
+fn current_token(c: &mut Cpu, p: u32) -> u32 {
+    read_parser(c, p, |h| h.current_token)
+}
+
+/// Is the node at `at` a constant (`Type == 4`)?
+fn is_const(c: &mut Cpu, at: u32) -> bool {
+    node(c, at).kind == PN_CONST
 }
 
 /// Report a parse error (`Error(p, msg[, arg])`) and fail with 0.
@@ -2247,7 +2496,7 @@ fn unary_fail(c: &mut Cpu, p: u32, msg: u32, arg: u32) -> R<u32> {
 /// A modifier after a `.` (the token after the dot is the current one): its name, looked up; the
 /// "bad" message is raised for an unknown one. `Ok(Err(()))` after an error (the result is 0).
 fn unary_modifier(c: &mut Cpu, p: u32, text: u32, bad_msg: u32) -> R<Result<u32, ()>> {
-    if rd32(c, p + P_TOKEN) != TOK_IDENT {
+    if current_token(c, p) != TOK_IDENT {
         gcall(c, PARSER_ERROR, [p, MSG_UNARY_EXPECTED_MODIFIER])?;
         return Ok(Err(()));
     }
@@ -2262,63 +2511,71 @@ fn unary_modifier(c: &mut Cpu, p: u32, text: u32, bad_msg: u32) -> R<Result<u32,
 
 /// A defined identifier's reference node (`entry` its table entry, `modifier` the modifier): a
 /// constant definition is copied (`{4, value}`), anything else becomes `{1, entry, modifier}`.
+/// The definition is read again after the new node's type is written (the old order).
 fn unary_reference(c: &mut Cpu, p: u32, entry: u32, modifier: u32) -> R<u32> {
-    let expr = rd32(c, entry + P_ENTRY_EXPR);
-    let kind = rd32(c, expr);
+    let expr = identifier_expression(c, p, entry);
+    let kind = node(c, expr).kind;
     if kind == PN_CONST {
-        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-        wr32(c, node, kind);
-        let expr = rd32(c, entry + P_ENTRY_EXPR);
-        let value = rd32(c, expr + PN_A);
-        wr32(c, node + PN_A, value);
-        return Ok(node);
+        let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        with_node(c, new, |n| n.kind = kind);
+        let expr = identifier_expression(c, p, entry);
+        let value = node(c, expr).a;
+        with_node(c, new, |n| n.a = value);
+        return Ok(new);
     }
-    let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-    wr32(c, node + PN_A, entry);
-    wr32(c, node, PN_IDENT);
-    wr32(c, node + PN_B, modifier);
-    Ok(node)
+    let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+    with_node(c, new, |n| {
+        n.a = entry;
+        n.kind = PN_IDENT;
+        n.b = modifier;
+    });
+    Ok(new)
 }
 
 /// An identifier token: a button (`buttonN` with an optional `.modifier`), a config value, or a
-/// defined identifier; anything else is an error.
+/// defined identifier; anything else is an error. The lookups get the token text's address
+/// (their ports read it through windows on the typed parser).
 fn unary_name(c: &mut Cpu, p: u32) -> R<u32> {
-    let text = p + P_TEXT;
+    let text = p.wrapping_add(P_TEXT);
     let button = gcall(c, PARSER_LOOKUP_BUTTON, [p, text])?;
     if (button as i32) >= 0 {
         let mut modifier = MOD_NONE;
         gcall(c, PARSER_NEXT_TOKEN, [p])?;
-        if rd32(c, p + P_TOKEN) == TOK_PERIOD {
+        if current_token(c, p) == TOK_PERIOD {
             gcall(c, PARSER_NEXT_TOKEN, [p])?;
             match unary_modifier(c, p, text, MSG_UNARY_BAD_BUTTON_MODIFIER)? {
                 Ok(m) => modifier = m,
                 Err(()) => return Ok(0),
             }
         }
-        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-        wr32(c, node + PN_A, button);
-        wr32(c, node, PN_BUTTON);
-        wr32(c, node + PN_B, modifier);
-        return Ok(node);
+        let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        with_node(c, new, |n| {
+            n.a = button;
+            n.kind = PN_BUTTON;
+            n.b = modifier;
+        });
+        return Ok(new);
     }
     let config = gcall(c, PARSER_LOOKUP_BUILTIN_NAME, [p, text])?;
     if (config as i32) >= 0 {
         gcall(c, PARSER_NEXT_TOKEN, [p])?;
-        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-        wr32(c, node + PN_A, config);
-        wr32(c, node, PN_CONFIG);
-        return Ok(node);
+        let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        with_node(c, new, |n| {
+            n.a = config;
+            n.kind = PN_CONFIG;
+        });
+        return Ok(new);
     }
     let entry = gcall(c, FIND_IDENTIFIER, [p, text])?;
     if entry == 0 {
         return unary_fail(c, p, MSG_UNARY_UNEXPECTED_IDENT, text);
     }
     gcall(c, PARSER_NEXT_TOKEN, [p])?;
-    if entry == rd32(c, p + P_CUR_IDENT) {
+    if entry == read_parser(c, p, |h| h.current_identifier) {
         return unary_fail(c, p, MSG_UNARY_RECURSIVE, 0);
     }
     let mut modifier = MOD_NONE;
-    if rd32(c, p + P_TOKEN) == TOK_PERIOD {
+    if current_token(c, p) == TOK_PERIOD {
         gcall(c, PARSER_NEXT_TOKEN, [p])?;
         match unary_modifier(c, p, text, MSG_UNARY_BAD_REF_MODIFIER)? {
             Ok(m) => modifier = m,
@@ -2336,8 +2593,9 @@ fn unary_prefix(c: &mut Cpu, p: u32, not: bool) -> R<u32> {
     if operand == 0 {
         return Ok(0);
     }
-    if rd32(c, operand) == PN_CONST {
-        let v = FpuF32(rd32(c, operand + PN_A));
+    let n = node(c, operand);
+    if n.kind == PN_CONST {
+        let v = FpuF32(n.a);
         let folded = if not {
             if v.eq_s(FpuF32::ZERO) {
                 FpuF32::ONE
@@ -2347,13 +2605,15 @@ fn unary_prefix(c: &mut Cpu, p: u32, not: bool) -> R<u32> {
         } else {
             -v
         };
-        wr32(c, operand + PN_A, folded.0);
+        with_node(c, operand, |n| n.a = folded.0);
         return Ok(operand);
     }
-    let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-    wr32(c, node + PN_A, operand);
-    wr32(c, node, if not { PN_NOT } else { PN_NEG });
-    Ok(node)
+    let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+    with_node(c, new, |n| {
+        n.a = operand;
+        n.kind = if not { PN_NOT } else { PN_NEG };
+    });
+    Ok(new)
 }
 
 /// `ParseNode* InputParser_ParseUnary(InputParser* p)` (0x323bd8, `cInputMapParser::parseTerm`): one
@@ -2361,29 +2621,33 @@ fn unary_prefix(c: &mut Cpu, p: u32, not: bool) -> R<u32> {
 /// (constants are copied), a number, unary `+`/`-`/`!` (constants folded), a parenthesised
 /// expression or a built-in function call (`max(a, b)`, `sin(x)`). Returns the node, or 0 after
 /// reporting a syntax error.
+///
+/// The parser's header and nodes are typed ([`crate::vmdata`]): `CurrentToken`, `TokenValue`,
+/// `CurrentIdentifier` and the identifiers' expressions are fields; a node pointer outside the
+/// parse nodes (none in the game) is a view.
 pub fn input_parser_parse_unary(c: &mut Cpu, p: u32) -> R<u32> {
-    let mut token = rd32(c, p + P_TOKEN);
+    let mut token = current_token(c, p);
     loop {
         match token {
             TOK_IDENT => return unary_name(c, p),
             TOK_CONSTANT => {
-                let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-                wr32(c, node, PN_CONST);
-                let value = rd32(c, p + P_VALUE);
-                wr32(c, node + PN_A, value);
+                let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+                with_node(c, new, |n| n.kind = PN_CONST);
+                let value = read_parser(c, p, |h| h.token_value);
+                with_node(c, new, |n| n.a = value);
                 gcall(c, PARSER_NEXT_TOKEN, [p])?;
-                return Ok(node);
+                return Ok(new);
             }
             TOK_PLUS => {
                 gcall(c, PARSER_NEXT_TOKEN, [p])?;
-                token = rd32(c, p + P_TOKEN);
+                token = current_token(c, p);
             }
             TOK_MINUS => return unary_prefix(c, p, false),
             TOK_NOT => return unary_prefix(c, p, true),
             TOK_OPEN => {
                 gcall(c, PARSER_NEXT_TOKEN, [p])?;
                 let inner = gcall(c, PARSER_PARSE_CONDITIONAL, [p])?;
-                if rd32(c, p + P_TOKEN) == TOK_CLOSE {
+                if current_token(c, p) == TOK_CLOSE {
                     gcall(c, PARSER_NEXT_TOKEN, [p])?;
                     return Ok(inner);
                 }
@@ -2421,13 +2685,14 @@ fn emit_fail(c: &mut Cpu, p: u32, msg: u32) -> R<i32> {
     Ok(-1)
 }
 
-/// `EmitBinaryOp` / `EmitUnaryOp(self, node, dst, code, cap, op, defaultModifier)`.
+/// `EmitBinaryOp` / `EmitUnaryOp(self, node, dst, code, cap, op, defaultModifier)`: `t0..t2`
+/// are the emitter's real argument lanes.
 #[allow(clippy::too_many_arguments)]
 fn emit_op(
     c: &mut Cpu,
     emitter: u32,
     p: u32,
-    node: u32,
+    at: u32,
     dst: u32,
     code: u32,
     cap: i32,
@@ -2437,11 +2702,12 @@ fn emit_op(
     c.g[T0][0] = sx(cap as u32);
     c.g[T1][0] = sx(op);
     c.g[T2][0] = sx(modifier);
-    Ok(gcall(c, emitter, [p, node, dst, code])? as i32)
+    Ok(gcall(c, emitter, [p, at, dst, code])? as i32)
 }
 
 /// A pad channel node (kind 2) or a built-in value node (kind 3): with `*dst == -1` the operand id
-/// becomes the result, else emit `move dst, id` (1 word). `operand` makes the id.
+/// becomes the result, else emit `move dst, id` (1 word). `operand` makes the id. `dst` is a
+/// result slot (a guest word the by-address emitters write through), never a parser word.
 fn emit_move(c: &mut Cpu, p: u32, dst: u32, code: u32, cap: i32, operand: u32) -> R<i32> {
     if rd32(c, dst) == u32::MAX {
         wr32(c, dst, operand);
@@ -2450,12 +2716,12 @@ fn emit_move(c: &mut Cpu, p: u32, dst: u32, code: u32, cap: i32, operand: u32) -
     if cap <= 0 {
         return emit_fail(c, p, ERR_OUT_OF_SPACE);
     }
-    let word = with_op(rd32(c, code), 1);
-    wr32(c, code, word);
-    let word = word & 0xffff_f03f;
+    // One read-modify-write of the code word (the old body stored the opcode first; `dst` is a
+    // result slot, never a code word).
+    let word = with_op(op_word(c, code), 1) & 0xffff_f03f;
     let dst_field = (rd32(c, dst) & 0x3f) << 6;
     let src_field = (operand & 0x3ff) << 12;
-    wr32(
+    set_op_word(
         c,
         code,
         (((word | dst_field) & 0xffc0_0fff) | src_field) & 0x003f_ffff,
@@ -2470,19 +2736,23 @@ fn emit_move(c: &mut Cpu, p: u32, dst: u32, code: u32, cap: i32, operand: u32) -
 /// operand id). Returns the number of words written, or -1 after reporting an error. Variables
 /// (kind 1) loop on their expression, conditionals (5) emit `cond; jz; then; jmp; else`, kinds
 /// 6..=33 go to the binary and unary emitters.
+///
+/// The nodes, the identifiers' expressions and the register pool are typed ([`crate::vmdata`]);
+/// `dst` stays a guest result slot (the by-address emitters write through it).
 pub fn input_parser_emit_node(
     c: &mut Cpu,
     p: u32,
-    node: u32,
+    at: u32,
     dst: u32,
     code: u32,
     cap: i32,
     modifier: u32,
 ) -> R<i32> {
-    let mut node = node;
+    let mut at = at;
     let mut modifier = modifier;
     loop {
-        let kind = rd32(c, node);
+        let n = node(c, at);
+        let kind = n.kind;
         if kind.wrapping_sub(1) >= 0x21 {
             return Ok(-1);
         }
@@ -2490,50 +2760,45 @@ pub fn input_parser_emit_node(
             1 => {
                 // A variable: compile its expression with the variable's modifier unless that
                 // says "default".
-                let m = rd32(c, node + PN_B);
-                let var = rd32(c, node + PN_A);
-                if m != MOD_NONE {
-                    modifier = m;
+                if n.b != MOD_NONE {
+                    modifier = n.b;
                 }
-                node = rd32(c, var + P_ENTRY_EXPR);
+                at = identifier_expression(c, p, n.a);
             }
             2 => {
-                let m = rd32(c, node + PN_B);
-                let channel = rd32(c, node + PN_A);
-                let m = if m == MOD_NONE { modifier } else { m };
-                let operand = gcall(c, PARSER_PAD_CHANNEL_OPERAND, [p, channel, m])?;
+                let m = if n.b == MOD_NONE { modifier } else { n.b };
+                let operand = gcall(c, PARSER_PAD_CHANNEL_OPERAND, [p, n.a, m])?;
                 return emit_move(c, p, dst, code, cap, operand);
             }
             3 => {
-                let index = rd32(c, node + PN_A);
                 if rd32(c, dst) == u32::MAX {
-                    let operand = gcall(c, PARSER_BUILTIN_OPERAND, [p, index])?;
+                    let operand = gcall(c, PARSER_BUILTIN_OPERAND, [p, n.a])?;
                     wr32(c, dst, operand);
                     return Ok(0);
                 }
                 if cap <= 0 {
                     return emit_fail(c, p, ERR_OUT_OF_SPACE);
                 }
-                let word = with_op(rd32(c, code), 1);
-                wr32(c, code, word);
-                let word = word & 0xffff_f03f;
+                // The opcode and the destination before the by-address call, the operand after
+                // it (`dst` is a result slot, never a code word); the index is read again.
+                let word = with_op(op_word(c, code), 1) & 0xffff_f03f;
                 let dst_field = (rd32(c, dst) & 0x3f) << 6;
-                wr32(c, code, word | dst_field);
-                let index = rd32(c, node + PN_A);
+                set_op_word(c, code, word | dst_field);
+                let index = node(c, at).a;
                 let operand = gcall(c, PARSER_BUILTIN_OPERAND, [p, index])?;
-                let word = rd32(c, code);
+                let word = op_word(c, code);
                 let src_field = (operand & 0x3ff) << 12;
-                wr32(c, code, ((word & 0xffc0_0fff) | src_field) & 0x003f_ffff);
+                set_op_word(c, code, ((word & 0xffc0_0fff) | src_field) & 0x003f_ffff);
                 return Ok(1);
             }
-            4 => return emit_constant(c, p, node, dst, code, cap),
-            5 => return emit_conditional(c, p, node, dst, code, cap, modifier),
+            4 => return emit_constant(c, p, at, dst, code, cap),
+            5 => return emit_conditional(c, p, at, dst, code, cap, modifier),
             6..=17 => {
                 return emit_op(
                     c,
                     PARSER_EMIT_BINARY_OP,
                     p,
-                    node,
+                    at,
                     dst,
                     code,
                     cap,
@@ -2546,7 +2811,7 @@ pub fn input_parser_emit_node(
                     c,
                     PARSER_EMIT_BINARY_OP,
                     p,
-                    node,
+                    at,
                     dst,
                     code,
                     cap,
@@ -2559,7 +2824,7 @@ pub fn input_parser_emit_node(
                     c,
                     PARSER_EMIT_UNARY_OP,
                     p,
-                    node,
+                    at,
                     dst,
                     code,
                     cap,
@@ -2573,7 +2838,7 @@ pub fn input_parser_emit_node(
                     c,
                     PARSER_EMIT_UNARY_OP,
                     p,
-                    node,
+                    at,
                     dst,
                     code,
                     cap,
@@ -2585,18 +2850,65 @@ pub fn input_parser_emit_node(
     }
 }
 
+/// `FreeRegisters`' offset in the parser (for an index past its 63 entries).
+const FREE_REGISTERS: u32 = 0x1_08ec;
+/// How many entries `FreeRegisters` has.
+const FREE_REGISTER_COUNT: u32 = 63;
+
+/// `NumFreeRegisters` of the parser at `p`.
+fn pool_count(c: &mut Cpu, p: u32) -> u32 {
+    read_parser(c, p, |h| h.num_free_registers)
+}
+
+/// Set `NumFreeRegisters` of the parser at `p`.
+fn set_pool_count(c: &mut Cpu, p: u32, count: u32) {
+    with_parser(c, p, |h| h.num_free_registers = count);
+}
+
+/// The address of the register pool's word `i` (an index past the 63 entries lands on
+/// `NumFreeRegisters` and after it, as the old raw access).
+fn pool_register_addr(p: u32, i: u32) -> u32 {
+    p.wrapping_add(FREE_REGISTERS)
+        .wrapping_add(i.wrapping_shl(2))
+}
+
+/// `FreeRegisters[i]` of the parser at `p` (an index the game never reaches reads the bytes
+/// there).
+fn pool_register(c: &mut Cpu, p: u32, i: u32) -> u32 {
+    if i < FREE_REGISTER_COUNT {
+        return read_parser(c, p, |h| h.free_registers[i as usize]);
+    }
+    let at = pool_register_addr(p, i);
+    c.peek_span(at, 4, |c| c.bus.read32(at))
+}
+
+/// Set `FreeRegisters[i]` of the parser at `p`, as [`pool_register`] finds it.
+fn set_pool_register(c: &mut Cpu, p: u32, i: u32, reg: u32) {
+    if i < FREE_REGISTER_COUNT {
+        with_parser(c, p, |h| h.free_registers[i as usize] = reg);
+        return;
+    }
+    let at = pool_register_addr(p, i);
+    c.lend_span(at, 4, |c| c.bus.write32(at, reg));
+}
+
+/// Take a register from the pool into the result slot `dst` when one is left (`count > 0`:
+/// `*dst = FreeRegisters[--NumFreeRegisters]`, the count written first as the old body did).
+fn pool_take(c: &mut Cpu, p: u32, dst: u32) {
+    let count = pool_count(c, p) as i32;
+    if count > 0 {
+        let left = (count as u32).wrapping_sub(1);
+        set_pool_count(c, p, left);
+        let reg = pool_register(c, p, left);
+        wr32(c, dst, reg);
+    }
+}
+
 /// Kind 4, a constant: take `*dst` from the pool when it is negative, then emit `load dst` and the
 /// float value (2 words).
-fn emit_constant(c: &mut Cpu, p: u32, node: u32, dst: u32, code: u32, cap: i32) -> R<i32> {
+fn emit_constant(c: &mut Cpu, p: u32, at: u32, dst: u32, code: u32, cap: i32) -> R<i32> {
     if (rd32(c, dst) as i32) < 0 {
-        let pool = p.wrapping_add(EMIT_POOL);
-        let count = rd32(c, pool + EMIT_POOL_COUNT) as i32;
-        if count > 0 {
-            let left = (count as u32).wrapping_sub(1);
-            wr32(c, pool + EMIT_POOL_COUNT, left);
-            let reg = rd32(c, pool.wrapping_add(left << 2) + EMIT_POOL_REGS);
-            wr32(c, dst, reg);
-        }
+        pool_take(c, p, dst);
         if (rd32(c, dst) as i32) < 0 {
             return emit_fail(c, p, MSG_EMIT_NO_REGISTER);
         }
@@ -2604,22 +2916,26 @@ fn emit_constant(c: &mut Cpu, p: u32, node: u32, dst: u32, code: u32, cap: i32) 
     if cap < 2 {
         return emit_fail(c, p, ERR_OUT_OF_SPACE);
     }
-    let word = rd32(c, code) & !0x3f;
-    wr32(c, code, word);
+    // `load dst` (the old body cleared the opcode, then stored the destination field alone: the
+    // word is that field; `dst` is a result slot, never a code word), then the value.
     let dst_field = (rd32(c, dst) & 0x3f) << 6;
-    wr32(c, code, dst_field);
-    let value = rd32(c, node + PN_A);
-    wr32(c, code + 4, value);
+    set_op_word(c, code, dst_field);
+    let value = node(c, at).a;
+    set_op_word(c, code.wrapping_add(4), value);
     Ok(2)
 }
 
 /// Kind 5, a conditional: compile the condition into a temporary (a scratch word), emit `jz cond,
 /// +n` (op 2) and give the temporary back, the `then` branch, `jmp +m` (op 3), the `else` branch;
 /// patch both offsets (16 bits, at `+2` of the jump).
+///
+/// The condition's slot stays a guest stack word: the node emitter, still called by address,
+/// writes the condition's register through it. The branches' nodes are read where the old body
+/// read them (after the emitter calls before them).
 fn emit_conditional(
     c: &mut Cpu,
     p: u32,
-    node: u32,
+    at: u32,
     dst: u32,
     code: u32,
     cap: i32,
@@ -2629,7 +2945,7 @@ fn emit_conditional(
         let mut code = code;
         let mut cap = cap;
         wr32(c, cond_slot, u32::MAX);
-        let cond_node = rd32(c, node + PN_A);
+        let cond_node = node(c, at).a;
         c.g[T0][0] = sx(cap as u32);
         c.g[T1][0] = sx(modifier);
         let n1 = gcall(c, EMIT_NODE, [p, cond_node, cond_slot, code])? as i32;
@@ -2644,19 +2960,19 @@ fn emit_conditional(
         // jz cond.
         let jz = code;
         let cond = rd32(c, cond_slot);
-        let word = rd32(c, jz);
-        let word = (with_op(word, 2) & 0xffff_003f) | ((cond & 0x3ff) << 6);
-        wr32(c, jz, word);
+        let word = op_word(c, jz);
+        set_op_word(
+            c,
+            jz,
+            (with_op(word, 2) & 0xffff_003f) | ((cond & 0x3ff) << 6),
+        );
         if cond < 0x40 {
             // Give the condition's temporary back to the pool.
-            let pool = p.wrapping_add(EMIT_POOL);
-            let count = rd32(c, pool + EMIT_POOL_COUNT);
-            wr32(c, pool.wrapping_add(count << 2) + EMIT_POOL_REGS, cond);
-            wr32(c, pool + EMIT_POOL_COUNT, count.wrapping_add(1));
+            emit_return_register(c, p, cond);
         }
         // The `then` branch after the jz.
         cap = cap.wrapping_sub(1);
-        let then_node = rd32(c, node + PN_B);
+        let then_node = node(c, at).b;
         c.g[T0][0] = sx(cap as u32);
         c.g[T1][0] = sx(modifier);
         let n2 = gcall(c, EMIT_NODE, [p, then_node, dst, jz.wrapping_add(4)])? as i32;
@@ -2667,16 +2983,16 @@ fn emit_conditional(
         if skip > 0xffff {
             return emit_fail(c, p, MSG_EMIT_BRANCH);
         }
-        wr16(c, jz.wrapping_add(2), skip as u32);
+        set_op_half(c, jz.wrapping_add(2), skip as u16);
         let jmp = jz.wrapping_add((n2 as u32) << 2).wrapping_add(4);
         cap = cap.wrapping_sub(n2);
         if cap <= 0 {
             return emit_fail(c, p, ERR_OUT_OF_SPACE);
         }
         // jmp, then the `else` branch.
-        let word = rd32(c, jmp);
-        wr32(c, jmp, with_op(word, 3) & 0xffff_003f);
-        let else_node = rd32(c, node + PN_C);
+        let word = op_word(c, jmp);
+        set_op_word(c, jmp, with_op(word, 3) & 0xffff_003f);
+        let else_node = node(c, at).c;
         c.g[T0][0] = sx(cap.wrapping_sub(1) as u32);
         c.g[T1][0] = sx(modifier);
         let n3 = gcall(c, EMIT_NODE, [p, else_node, dst, jmp.wrapping_add(4)])? as i32;
@@ -2686,7 +3002,7 @@ fn emit_conditional(
         if n3 > 0xffff {
             return emit_fail(c, p, MSG_EMIT_BRANCH);
         }
-        wr16(c, jmp.wrapping_add(2), n3 as u32);
+        set_op_half(c, jmp.wrapping_add(2), n3 as u16);
         Ok(n1.wrapping_add(n2).wrapping_add(n3).wrapping_add(2))
     })
 }
@@ -2881,21 +3197,22 @@ const LIT2_HALF_PI: i32 = -0x2e38;
 const LIT1_INV_TWO_PI: i32 = -0x2e2c;
 const LIT1_TWO_PI: i32 = -0x2e28;
 
-/// Is the constant node `node` (value at `+4`) equal to 0.0 on the FPU compare the parser uses?
-fn const_is_zero(c: &mut Cpu, node: u32) -> bool {
-    FpuF32(rd32(c, node + PN_A)).eq_s(FpuF32::ZERO)
+/// Is the constant node at `at` (its value `Operand1`) equal to 0.0 on the FPU compare the parser
+/// uses?
+fn const_is_zero(c: &mut Cpu, at: u32) -> bool {
+    FpuF32(node(c, at).a).eq_s(FpuF32::ZERO)
 }
 
 /// `ParseNode* InputParser_ParseConditional(InputParser* p)` (0x323268): `cond ? a : b` over
 /// `ParseLogicalOr` (token 6 `?`, token 7 `:`); a constant condition picks its branch and frees the
 /// other, else a select node (kind 5: `+4` condition, `+8` then, `+0xc` else). 0 after a failure
-/// (the operands parsed so far are freed).
+/// (the operands parsed so far are freed). The token and the nodes are typed.
 pub fn input_parser_parse_conditional(c: &mut Cpu, p: u32) -> R<u32> {
     let cond = gcall(c, PARSER_PARSE_LOGICAL_OR, [p])?;
     if cond == 0 {
         return Ok(0);
     }
-    if rd32(c, p + P_TOKEN) != TOK_QUESTION {
+    if current_token(c, p) != TOK_QUESTION {
         return Ok(cond);
     }
     gcall(c, PARSER_NEXT_TOKEN, [p])?;
@@ -2904,7 +3221,7 @@ pub fn input_parser_parse_conditional(c: &mut Cpu, p: u32) -> R<u32> {
         gcall(c, PARSER_FREE_NODE, [p, cond])?;
         return Ok(0);
     }
-    if rd32(c, p + P_TOKEN) != TOK_COLON {
+    if current_token(c, p) != TOK_COLON {
         gcall(c, PARSER_ERROR, [p, MSG_COND_EXPECTED_COLON])?;
         gcall(c, PARSER_FREE_NODE, [p, cond])?;
         gcall(c, PARSER_FREE_NODE, [p, then])?;
@@ -2917,7 +3234,7 @@ pub fn input_parser_parse_conditional(c: &mut Cpu, p: u32) -> R<u32> {
         gcall(c, PARSER_FREE_NODE, [p, then])?;
         return Ok(0);
     }
-    if rd32(c, cond) == PN_CONST {
+    if is_const(c, cond) {
         if !const_is_zero(c, cond) {
             gcall(c, PARSER_FREE_NODE, [p, other])?;
             return Ok(then);
@@ -2925,25 +3242,27 @@ pub fn input_parser_parse_conditional(c: &mut Cpu, p: u32) -> R<u32> {
         gcall(c, PARSER_FREE_NODE, [p, then])?;
         return Ok(other);
     }
-    let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-    wr32(c, node + PN_A, cond);
-    wr32(c, node, PN_SELECT);
-    wr32(c, node + PN_B, then);
-    wr32(c, node + PN_C, other);
-    Ok(node)
+    let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+    with_node(c, new, |n| {
+        n.a = cond;
+        n.kind = PN_SELECT;
+        n.b = then;
+        n.c = other;
+    });
+    Ok(new)
 }
 
 /// `ParseNode* InputParser_ParseLogicalOr(InputParser* p)` (0x3233b8): `a || b ...` over
 /// `ParseLogicalAnd` (token 0xc, node kind 6). Once the chain is a non-zero constant it stays the
 /// constant 1.0 and later operands are freed; a zero constant operand disappears; a non-zero
-/// constant operand becomes the chain's 1.0.
+/// constant operand becomes the chain's 1.0. The token and the nodes are typed.
 pub fn input_parser_parse_logical_or(c: &mut Cpu, p: u32) -> R<u32> {
     let mut left = gcall(c, PARSER_PARSE_LOGICAL_AND, [p])?;
     if left == 0 {
         return Ok(0);
     }
-    let mut truth = rd32(c, left) == PN_CONST && !const_is_zero(c, left);
-    while rd32(c, p + P_TOKEN) == TOK_OR {
+    let mut truth = is_const(c, left) && !const_is_zero(c, left);
+    while current_token(c, p) == TOK_OR {
         gcall(c, PARSER_NEXT_TOKEN, [p])?;
         let right = gcall(c, PARSER_PARSE_LOGICAL_AND, [p])?;
         if right == 0 {
@@ -2951,21 +3270,23 @@ pub fn input_parser_parse_logical_or(c: &mut Cpu, p: u32) -> R<u32> {
             return Ok(0);
         }
         if truth {
-            wr32(c, left + PN_A, FpuF32::ONE.0);
+            with_node(c, left, |n| n.a = FpuF32::ONE.0);
             gcall(c, PARSER_FREE_NODE, [p, right])?;
-        } else if rd32(c, right) != PN_CONST {
-            if rd32(c, left) == PN_CONST {
+        } else if !is_const(c, right) {
+            if is_const(c, left) {
                 gcall(c, PARSER_FREE_NODE, [p, left])?;
                 left = right;
             } else {
-                let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-                wr32(c, node + PN_A, left);
-                wr32(c, node + PN_B, right);
-                left = node;
-                wr32(c, node, PN_OR);
+                let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+                with_node(c, new, |n| {
+                    n.a = left;
+                    n.b = right;
+                    n.kind = PN_OR;
+                });
+                left = new;
             }
         } else if !const_is_zero(c, right) {
-            wr32(c, right + PN_A, FpuF32::ONE.0);
+            with_node(c, right, |n| n.a = FpuF32::ONE.0);
             gcall(c, PARSER_FREE_NODE, [p, left])?;
             left = right;
             truth = true;
@@ -2979,14 +3300,14 @@ pub fn input_parser_parse_logical_or(c: &mut Cpu, p: u32) -> R<u32> {
 /// `ParseNode* InputParser_ParseLogicalAnd(InputParser* p)` (0x323540): `a && b ...` over
 /// `ParseComparison` (token 0xd, node kind 7). Once the chain is the constant 0 later operands are
 /// freed; a zero constant operand makes the chain that constant; a non-zero constant operand
-/// disappears (a constant left becomes 1.0).
+/// disappears (a constant left becomes 1.0). The token and the nodes are typed.
 pub fn input_parser_parse_logical_and(c: &mut Cpu, p: u32) -> R<u32> {
     let mut left = gcall(c, PARSER_PARSE_COMPARISON, [p])?;
     if left == 0 {
         return Ok(0);
     }
-    let mut falsy = rd32(c, left) == PN_CONST && const_is_zero(c, left);
-    while rd32(c, p + P_TOKEN) == TOK_AND {
+    let mut falsy = is_const(c, left) && const_is_zero(c, left);
+    while current_token(c, p) == TOK_AND {
         gcall(c, PARSER_NEXT_TOKEN, [p])?;
         let right = gcall(c, PARSER_PARSE_COMPARISON, [p])?;
         if right == 0 {
@@ -2995,16 +3316,18 @@ pub fn input_parser_parse_logical_and(c: &mut Cpu, p: u32) -> R<u32> {
         }
         if falsy {
             gcall(c, PARSER_FREE_NODE, [p, right])?;
-        } else if rd32(c, right) != PN_CONST {
-            if rd32(c, left) == PN_CONST {
+        } else if !is_const(c, right) {
+            if is_const(c, left) {
                 gcall(c, PARSER_FREE_NODE, [p, left])?;
                 left = right;
             } else {
-                let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-                wr32(c, node + PN_A, left);
-                wr32(c, node + PN_B, right);
-                left = node;
-                wr32(c, node, PN_AND);
+                let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+                with_node(c, new, |n| {
+                    n.a = left;
+                    n.b = right;
+                    n.kind = PN_AND;
+                });
+                left = new;
             }
         } else if const_is_zero(c, right) {
             gcall(c, PARSER_FREE_NODE, [p, left])?;
@@ -3012,8 +3335,8 @@ pub fn input_parser_parse_logical_and(c: &mut Cpu, p: u32) -> R<u32> {
             falsy = true;
         } else {
             gcall(c, PARSER_FREE_NODE, [p, right])?;
-            if rd32(c, left) == PN_CONST {
-                wr32(c, left + PN_A, FpuF32::ONE.0);
+            if is_const(c, left) {
+                with_node(c, left, |n| n.a = FpuF32::ONE.0);
             }
         }
     }
@@ -3024,9 +3347,10 @@ pub fn input_parser_parse_logical_and(c: &mut Cpu, p: u32) -> R<u32> {
 /// a two-argument function; two constants fold for ops 0x15 min, 0x14 max, 0x16 pow
 /// (`exp(log(a) * b)`) and 0x17 atan2 (into `a`, `b` freed; any other op leaves `a` as it is),
 /// else a binary node `{op, a, b}`. An error is reported and frees the operands parsed so far
-/// (the second operand failing frees nothing, as the original). 0 after a failure.
+/// (the second operand failing frees nothing, as the original). 0 after a failure. The token
+/// and the nodes are typed.
 pub fn input_parser_parse_function_2(c: &mut Cpu, p: u32, op: u32) -> R<u32> {
-    if rd32(c, p + P_TOKEN) != TOK_OPEN {
+    if current_token(c, p) != TOK_OPEN {
         gcall(c, PARSER_ERROR, [p, MSG_FUNC_EXPECTED_LPAREN])?;
         return Ok(0);
     }
@@ -3035,7 +3359,7 @@ pub fn input_parser_parse_function_2(c: &mut Cpu, p: u32, op: u32) -> R<u32> {
     if a == 0 {
         return Ok(0);
     }
-    if rd32(c, p + P_TOKEN) != TOK_COMMA {
+    if current_token(c, p) != TOK_COMMA {
         gcall(c, PARSER_ERROR, [p, MSG_FUNC_EXPECTED_COMMA])?;
         gcall(c, PARSER_FREE_NODE, [p, a])?;
         return Ok(0);
@@ -3045,22 +3369,24 @@ pub fn input_parser_parse_function_2(c: &mut Cpu, p: u32, op: u32) -> R<u32> {
     if b == 0 {
         return Ok(0);
     }
-    if rd32(c, p + P_TOKEN) != TOK_CLOSE {
+    if current_token(c, p) != TOK_CLOSE {
         gcall(c, PARSER_ERROR, [p, MSG_FUNC_EXPECTED_RPAREN])?;
         gcall(c, PARSER_FREE_NODE, [p, a])?;
         gcall(c, PARSER_FREE_NODE, [p, b])?;
         return Ok(0);
     }
     gcall(c, PARSER_NEXT_TOKEN, [p])?;
-    if rd32(c, a) != PN_CONST || rd32(c, b) != PN_CONST {
-        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-        wr32(c, node, op);
-        wr32(c, node + PN_A, a);
-        wr32(c, node + PN_B, b);
-        return Ok(node);
+    if !is_const(c, a) || !is_const(c, b) {
+        let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        with_node(c, new, |n| {
+            n.kind = op;
+            n.a = a;
+            n.b = b;
+        });
+        return Ok(new);
     }
-    let av = FpuF32(rd32(c, a + PN_A));
-    let bv = FpuF32(rd32(c, b + PN_A));
+    let av = FpuF32(node(c, a).a);
+    let bv = FpuF32(node(c, b).a);
     let folded = match op {
         // `min.s`/`max.s` of (b, a).
         0x15 => Some(bv.min(av)),
@@ -3073,29 +3399,28 @@ pub fn input_parser_parse_function_2(c: &mut Cpu, p: u32, op: u32) -> R<u32> {
         _ => None,
     };
     if let Some(v) = folded {
-        wr32(c, a + PN_A, v.0);
+        with_node(c, a, |n| n.a = v.0);
     }
     gcall(c, PARSER_FREE_NODE, [p, b])?;
     Ok(a)
 }
 
 /// `atan2(a, b)` as `ParseFunction2` folds it: `atan(a / b)` moved into the half plane of `b`
-/// (+pi when `b < 0` and `a > 0`, else -pi), +-pi/2 for `b == 0` (0 for `a == 0` too). `f12`
-/// is left as the original left it.
+/// (+pi when `b < 0` and `a > 0`, else -pi), +-pi/2 for `b == 0` (0 for `a == 0` too). The FPU
+/// register the old body computed in (`f12`, seen by the next callee, which takes no float) is
+/// not reproduced.
 fn atan2_fold(c: &mut Cpu, a: FpuF32, b: FpuF32) -> R<FpuF32> {
     let zero = FpuF32::ZERO;
     if !b.eq_s(zero) {
-        let mut t = fcall(c, MATH_ATAN, a.div(b))?;
-        c.f[12] = t.0;
-        if b.lt(zero) {
-            if zero.lt(a) {
-                t = t + gp_float(c, LIT2_PI);
-            } else {
-                t = t - gp_float(c, LIT2_PI_SUB);
-            }
-            c.f[12] = t.0;
+        let t = fcall(c, MATH_ATAN, a.div(b))?;
+        if !b.lt(zero) {
+            return Ok(t);
         }
-        Ok(t)
+        if zero.lt(a) {
+            Ok(t + gp_float(c, LIT2_PI))
+        } else {
+            Ok(t - gp_float(c, LIT2_PI_SUB))
+        }
     } else if a.eq_s(zero) {
         Ok(a)
     } else if !zero.le(a) {
@@ -3109,9 +3434,9 @@ fn atan2_fold(c: &mut Cpu, a: FpuF32, b: FpuF32) -> R<FpuF32> {
 /// one-argument function; a constant operand is folded in place for ops 0x18 atan, 0x19 sin,
 /// 0x1a cos, 0x1b exp, 0x1c log, 0x1d floor, 0x1e ceil, 0x1f abs, 0x20 sqrt and 0x21 (wrap into
 /// one period; any other op leaves the value), else a unary node `{op, a}`. 0 after a failure
-/// (a missing `)` frees the operand).
+/// (a missing `)` frees the operand). The token and the nodes are typed.
 pub fn input_parser_parse_function_1(c: &mut Cpu, p: u32, op: u32) -> R<u32> {
-    if rd32(c, p + P_TOKEN) != TOK_OPEN {
+    if current_token(c, p) != TOK_OPEN {
         gcall(c, PARSER_ERROR, [p, MSG_FUNC_EXPECTED_LPAREN])?;
         return Ok(0);
     }
@@ -3120,19 +3445,22 @@ pub fn input_parser_parse_function_1(c: &mut Cpu, p: u32, op: u32) -> R<u32> {
     if a == 0 {
         return Ok(0);
     }
-    if rd32(c, p + P_TOKEN) != TOK_CLOSE {
+    if current_token(c, p) != TOK_CLOSE {
         gcall(c, PARSER_ERROR, [p, MSG_FUNC_EXPECTED_RPAREN])?;
         gcall(c, PARSER_FREE_NODE, [p, a])?;
         return Ok(0);
     }
     gcall(c, PARSER_NEXT_TOKEN, [p])?;
-    if rd32(c, a) != PN_CONST {
-        let node = gcall(c, PARSER_ALLOC_NODE, [p])?;
-        wr32(c, node, op);
-        wr32(c, node + PN_A, a);
-        return Ok(node);
+    let n = node(c, a);
+    if n.kind != PN_CONST {
+        let new = gcall(c, PARSER_ALLOC_NODE, [p])?;
+        with_node(c, new, |n| {
+            n.kind = op;
+            n.a = a;
+        });
+        return Ok(new);
     }
-    let v = FpuF32(rd32(c, a + PN_A));
+    let v = FpuF32(n.a);
     let folded = match op {
         0x18 => Some(fcall(c, MATH_ATAN, v)?),
         0x19 => Some(fcall(c, MATH_SIN, v)?),
@@ -3170,17 +3498,17 @@ pub fn input_parser_parse_function_1(c: &mut Cpu, p: u32, op: u32) -> R<u32> {
         _ => None,
     };
     if let Some(r) = folded {
-        wr32(c, a + PN_A, r.0);
+        with_node(c, a, |n| n.a = r.0);
     }
     Ok(a)
 }
 
-/// Give the temporary register `reg` back to the parser's pool (`list[count++] = reg`).
+/// Give the temporary register `reg` back to the parser's pool (`FreeRegisters[count++] = reg`;
+/// the register is written before the count, as the old body did).
 fn emit_return_register(c: &mut Cpu, p: u32, reg: u32) {
-    let pool = p.wrapping_add(EMIT_POOL);
-    let count = rd32(c, pool + EMIT_POOL_COUNT);
-    wr32(c, pool.wrapping_add(count << 2) + EMIT_POOL_REGS, reg);
-    wr32(c, pool + EMIT_POOL_COUNT, count.wrapping_add(1));
+    let count = pool_count(c, p);
+    set_pool_register(c, p, count, reg);
+    set_pool_count(c, p, count.wrapping_add(1));
 }
 
 /// Take the destination register from the pool when `*dst` is negative; fail (error reported) when
@@ -3189,14 +3517,7 @@ fn emit_take_destination(c: &mut Cpu, p: u32, dst: u32) -> R<bool> {
     if (rd32(c, dst) as i32) >= 0 {
         return Ok(true);
     }
-    let pool = p.wrapping_add(EMIT_POOL);
-    let count = rd32(c, pool + EMIT_POOL_COUNT) as i32;
-    if count > 0 {
-        let left = (count as u32).wrapping_sub(1);
-        wr32(c, pool + EMIT_POOL_COUNT, left);
-        let reg = rd32(c, pool.wrapping_add(left << 2) + EMIT_POOL_REGS);
-        wr32(c, dst, reg);
-    }
+    pool_take(c, p, dst);
     if (rd32(c, dst) as i32) < 0 {
         gcall(c, PARSER_ERROR, [p, MSG_EMIT_NO_REGISTER])?;
         return Ok(false);
@@ -3210,11 +3531,14 @@ fn emit_take_destination(c: &mut Cpu, p: u32, dst: u32) -> R<bool> {
 /// the pool (the right one first), pick the destination register (`*dst`, from the pool when
 /// negative) and emit the word `op | dst << 6 | left << 12 | right << 22`. Returns the words
 /// written (the operands' and one more), -1 after an error or when no word is left.
+///
+/// The node and the register pool are typed; the two result slots stay guest stack words (the
+/// node emitter, still called by address, writes through them).
 #[allow(clippy::too_many_arguments)]
 pub fn input_parser_emit_binary_op(
     c: &mut Cpu,
     p: u32,
-    node: u32,
+    at: u32,
     dst: u32,
     code: u32,
     cap: i32,
@@ -3224,7 +3548,7 @@ pub fn input_parser_emit_binary_op(
     framed(c, 0x10, |c, slots| {
         let (left, right) = (slots, slots.wrapping_add(4));
         wr32(c, left, u32::MAX);
-        let lnode = rd32(c, node + PN_A);
+        let lnode = node(c, at).a;
         c.g[T0][0] = sx(cap as u32);
         c.g[T1][0] = sx(modifier);
         let n1 = gcall(c, EMIT_NODE, [p, lnode, left, code])? as i32;
@@ -3234,7 +3558,7 @@ pub fn input_parser_emit_binary_op(
         let code2 = code.wrapping_add((n1 as u32) << 2);
         let cap2 = cap.wrapping_sub(n1);
         wr32(c, right, u32::MAX);
-        let rnode = rd32(c, node + PN_B);
+        let rnode = node(c, at).b;
         c.g[T0][0] = sx(cap2 as u32);
         c.g[T1][0] = sx(modifier);
         let n2 = gcall(c, EMIT_NODE, [p, rnode, right, code2])? as i32;
@@ -3257,14 +3581,15 @@ pub fn input_parser_emit_binary_op(
             gcall(c, PARSER_ERROR, [p, ERR_OUT_OF_SPACE])?;
             return Ok(-1);
         }
-        let word = (rd32(c, code3) & !0x3f) | (op & 0x3f);
-        wr32(c, code3, word);
+        // One read-modify-write of the instruction word (the old body stored the opcode first;
+        // `dst` is a result slot, never a code word).
+        let word = (op_word(c, code3) & !0x3f) | (op & 0x3f);
         let word = word & 0xffff_f03f;
         let word = word | ((rd32(c, dst) & 0x3f) << 6);
         let word = word & 0xffc0_0fff;
         let word = word | ((lreg & 0x3ff) << 12);
         let word = word & 0x003f_ffff;
-        wr32(c, code3, word | (rreg << 22));
+        set_op_word(c, code3, word | (rreg << 22));
         Ok(n1.wrapping_add(n2).wrapping_add(1))
     })
 }
@@ -3272,11 +3597,12 @@ pub fn input_parser_emit_binary_op(
 /// `int InputParser_EmitUnaryOp(InputParser* p, ParseNode* node, int* dst, InputOp* code, int
 /// cap, int op, int modifier)` (0x3250d8): as the binary emitter for the one operand (`node+4`):
 /// the word is `op | dst << 6 | operand << 12`. Returns the words written, -1 after an error.
+/// The node and the register pool are typed; the operand's result slot stays a guest stack word.
 #[allow(clippy::too_many_arguments)]
 pub fn input_parser_emit_unary_op(
     c: &mut Cpu,
     p: u32,
-    node: u32,
+    at: u32,
     dst: u32,
     code: u32,
     cap: i32,
@@ -3285,7 +3611,7 @@ pub fn input_parser_emit_unary_op(
 ) -> R<i32> {
     framed(c, 0x10, |c, slot| {
         wr32(c, slot, u32::MAX);
-        let operand = rd32(c, node + PN_A);
+        let operand = node(c, at).a;
         c.g[T0][0] = sx(cap as u32);
         c.g[T1][0] = sx(modifier);
         let n = gcall(c, EMIT_NODE, [p, operand, slot, code])? as i32;
@@ -3305,22 +3631,22 @@ pub fn input_parser_emit_unary_op(
             gcall(c, PARSER_ERROR, [p, ERR_OUT_OF_SPACE])?;
             return Ok(-1);
         }
-        let word = (rd32(c, code2) & !0x3f) | (op & 0x3f);
-        wr32(c, code2, word);
+        // One read-modify-write of the instruction word (as the binary emitter).
+        let word = (op_word(c, code2) & !0x3f) | (op & 0x3f);
         let word = word & 0xffff_f03f;
         let word = word | ((rd32(c, dst) & 0x3f) << 6);
         let word = word & 0xffc0_0fff;
         let word = word | ((reg & 0x3ff) << 12);
-        wr32(c, code2, word & 0x003f_ffff);
+        set_op_word(c, code2, word & 0x003f_ffff);
         Ok(n.wrapping_add(1))
     })
 }
 
 /// `void InputParser_ParseAll(InputParser* p)` (0x323098): the first token, then statements until
-/// the token kind (`+0x98`) is 0 (the end of the input).
+/// `CurrentToken` is 0 (the end of the input).
 pub fn input_parser_parse_all(c: &mut Cpu, p: u32) -> R<()> {
     gcall(c, PARSER_NEXT_TOKEN, [p])?;
-    while rd32(c, p + P_TOKEN) != 0 {
+    while read_parser(c, p, |h| h.current_token) != 0 {
         gcall(c, PARSER_PARSE_STATEMENT, [p])?;
     }
     Ok(())
@@ -3884,7 +4210,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image};
+    use crate::difftest::{DATA, Rng, elf_image, store32};
+    use crate::vmdata::{InputParser, adopt_opcodes, adopt_parser};
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0` / `f0`.
@@ -3901,8 +4228,9 @@ mod tests {
     const SPRINTF_TEXT: u32 = GATE + 0x100;
     /// The stop-actuators count (answered by the map).
     const ACT_COUNT: u32 = GATE + 0x10;
-    /// The fixtures' objects.
-    const PARSER: u32 = DATA + 0x1000;
+    /// The fixtures' objects. The lookups' parser is a block of its own (`InputParser::SIZE`
+    /// bytes), clear of the other fixtures' data.
+    const PARSER: u32 = DATA + 0x2_1000;
     const VM: u32 = DATA + 0x100;
     const CODE: u32 = DATA + 0x400;
     const PP: u32 = DATA + 0x200;
@@ -3911,6 +4239,8 @@ mod tests {
     const BUF: u32 = DATA + 0x4000;
     const NEWMEM: u32 = DATA + 0x8000;
     const OUT: u32 = DATA + 0xc000;
+    /// A code buffer block of the compile test (its output pointer is `+0x40` in it).
+    const TEMP_CODE: u32 = DATA + 0x2_0000;
     const QUEUE: u32 = DATA + 0x10000;
     const VTABLE: u32 = DATA + 0x2000;
     const DEVICE: u32 = DATA + 0x2100;
@@ -4006,6 +4336,46 @@ mod tests {
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         run_with(old, typed, entry, seeds, fakes::kernel_map, fix)
+    }
+
+    /// A code buffer at `start` (`len` bytes, a noted block so the code helpers find it), adopted
+    /// as typed `OpCodes` on even seeds. Called after every raw fixture write into it.
+    fn code_block(c: &mut Cpu, start: u32, len: u32, seed: u32) {
+        c.note_block(start, len);
+        if seed % 2 == 0 {
+            adopt_opcodes(c, start);
+        }
+    }
+
+    /// A parser at `p` (a noted block, so the typed parts find it), adopted as typed
+    /// (`adopt_parser`) when `adopt`. Called after every raw fixture write into it.
+    fn parser_block(c: &mut Cpu, p: u32, adopt: bool) {
+        c.note_block(p, InputParser::SIZE);
+        if adopt {
+            adopt_parser(c, p);
+        }
+    }
+
+    /// `tolower` (the old `strcasecmp`/`strncasecmp` bodies call it).
+    const TOLOWER: u32 = 0x0041_ea18;
+
+    /// The string calls the typed side makes natively (`strcasecmp`, `strncasecmp` and the
+    /// `tolower` they call, `strcpy`): not compared (their effects stay in the RAM diff).
+    fn str_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            STRCASECMP | STRNCASECMP | TOLOWER | STRCPY => Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    /// The old VM bodies call each other by address; the native VM reads its operands itself.
+    fn vm_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            VM_READ_OPERAND | VM_GET_REG_PTR | VM_READ_BUILTIN | VM_READ_PAD_CHANNEL => {
+                Map::Drop(0)
+            }
+            _ => fakes::kernel_map(c, r),
+        }
     }
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). ---------------------
@@ -4200,7 +4570,7 @@ mod tests {
     fn lookup_modifier_boundary() {
         store_v0!(o, ssx3_ee::s10::f_003217d0__generated);
         store_v0!(t, a_lookup_modifier);
-        run(o, t, 0x0032_17d0, SEEDS, &|c, r, _| {
+        run_with(o, t, 0x0032_17d0, SEEDS, str_map, &|c, r, _| {
             elf_image(c);
             let name = match r.next_u32() % 4 {
                 0 | 1 => MODIFIER_NAMES[r.next_u32() as usize % 5],
@@ -4228,7 +4598,9 @@ mod tests {
         });
     }
 
-    fn parser_fixture(c: &mut Cpu, r: &mut Rng) -> u32 {
+    /// The parser's identifiers (four names, a count) and the name looked up: in a string of its
+    /// own or in the parser's token text. The parser is adopted on half the seeds (`adopt`).
+    fn parser_fixture(c: &mut Cpu, r: &mut Rng, adopt: bool) -> u32 {
         const NAMES: [&str; 4] = ["jump", "Grind", "spin", "tuck"];
         let count = pick_of(r, &[0, 1, 2, 3, 4, 0xffff_ffff]);
         put32(c, PARSER + PARSER_BLOCK + PARSER_COUNT, count);
@@ -4239,18 +4611,25 @@ mod tests {
             put32(c, e + ENTRY_VALUE, v);
         }
         let name = ["JUMP", "grind", "SPIN", "tuck", "nope"][r.next_u32() as usize % 5];
-        put_str(c, NAME, name);
-        NAME
+        let at = if r.next_u32() % 2 == 0 {
+            NAME
+        } else {
+            PARSER + P_TEXT
+        };
+        put_str(c, at, name);
+        parser_block(c, PARSER, adopt);
+        at
     }
 
-    /// No, negative and positive counts; a hit at each entry (in other letter case), no hit.
+    /// No, negative and positive counts; a hit at each entry (in other letter case), no hit; the
+    /// name in a string of its own or in the token text; typed and raw parsers.
     #[test]
     fn find_identifier_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00321a40__generated);
         store_v0!(t, a_find_identifier);
-        run(o, t, 0x0032_1a40, SEEDS, &|c, r, _| {
+        run_with(o, t, 0x0032_1a40, SEEDS, str_map, &|c, r, seed| {
             elf_image(c);
-            let name = parser_fixture(c, r);
+            let name = parser_fixture(c, r, seed % 2 == 0);
             args(c, &[PARSER, name]);
         });
     }
@@ -4285,17 +4664,18 @@ mod tests {
     fn compile_identifier_boundary() {
         store_v0!(o, ssx3_ee::s10::f_003245a8__generated);
         store_v0!(t, a_compile_identifier);
-        run(o, t, 0x0032_45a8, 400, &|c, r, _| {
+        run_with(o, t, 0x0032_45a8, 400, str_map, &|c, r, seed| {
             elf_image(c);
             arm(c);
-            let name = parser_fixture(c, r);
+            let name = parser_fixture(c, r, (seed >> 1) % 2 == 0);
             for i in 0..4 {
                 let v = pick_of(r, &[0, 1, 2, 3, 4]);
                 put32(c, COMPILE_SCRIPT + 4 * i, v);
             }
             let room = pick_of(r, &[0, 1, 2, 3, 5, 8, 0xffff_ffff]);
             let ctx = r.next_u32();
-            args(c, &[PARSER, name, OUT, room, ctx]);
+            code_block(c, TEMP_CODE, 0x100, seed);
+            args(c, &[PARSER, name, TEMP_CODE + 0x40, room, ctx]);
         });
     }
 
@@ -4351,7 +4731,7 @@ mod tests {
     fn vm_read_operand_boundary() {
         store_f0!(o, ssx3_ee::s10::f_00325260__generated);
         store_f0!(t, a_vm_read_operand);
-        run(o, t, 0x0032_5260, 400, &|c, r, _| {
+        run_with(o, t, 0x0032_5260, 400, vm_map, &|c, r, _| {
             elf_image(c);
             vm_fixture(c, r);
             const IDS: [u32; 22] = [
@@ -4422,13 +4802,14 @@ mod tests {
         }
     }
 
-    /// Random programs with the real operand, register and maths callees on both sides; the result
-    /// is operand 0 (the stored float).
+    /// Random programs with the maths callees faked on both sides (the old body's operand and
+    /// register calls are dropped: the native VM reads its operands itself); the result is operand
+    /// 0 (the stored float). The code is an interior pointer of a code block, typed on even seeds.
     #[test]
     fn vm_execute_boundary() {
         store_f0!(o, ssx3_ee::s10::f_00325450__generated);
         store_f0!(t, a_vm_execute);
-        run(o, t, 0x0032_5450, 600, &|c, r, _| {
+        run_with(o, t, 0x0032_5450, 600, vm_map, &|c, r, seed| {
             elf_image(c);
             // Stack words the nested soft-float code reads but never writes: zero them, so the
             // two frame layouts read the same thing.
@@ -4438,6 +4819,7 @@ mod tests {
             arm_math(c);
             vm_fixture(c, r);
             program(c, r);
+            code_block(c, CODE - 0x20, 0x120, seed);
             let arg1 = r.next_u32();
             args(c, &[VM, arg1, CODE]);
         });
@@ -4720,12 +5102,14 @@ mod tests {
     /// The pad packet the `scePadRead` fake writes (0x20 bytes).
     const G2_PACKET: u32 = GATE2 + 0x1080;
 
-    /// The fixtures of this list: a parser (the tokenizer is its head), the fake `AllocNode` pool,
-    /// the nodes, the identifier entries, the lexer's text, a pad, libpad's DMA buffer.
+    /// The fixtures of this list: a parser (the tokenizer is its head), the fake `AllocNode` pool
+    /// (outside the parser: its nodes are views), the nodes and the identifier entries (the
+    /// parser's own parse nodes from index 0x80 and identifiers 16 and 17: typed when the parser
+    /// is adopted), the lexer's text, a pad, libpad's DMA buffer.
     const PP2: u32 = DATA + 0x5_0000;
     const NODE_POOL: u32 = DATA + 0x7_0000;
-    const NODES: u32 = DATA + 0x7_1000;
-    const ENTRIES: u32 = DATA + 0x7_2000;
+    const NODES: u32 = PP2 + 0xe4 + 0x80 * 16;
+    const ENTRIES: u32 = PP2 + PARSER_ENTRIES + 16 * ENTRY_SIZE;
     const SRC: u32 = DATA + 0x7_3000;
     const PADO: u32 = DATA + 0x7_4000;
     const DMA: u32 = DATA + 0x7_5000;
@@ -4761,7 +5145,7 @@ mod tests {
         let k = c.bus.read32(G2_TOK_IDX);
         c.bus.write32(G2_TOK_IDX, k + 1);
         let t = c.bus.read32(G2_TOK + 4 * k.min(15));
-        c.bus.write32(p + P_TOKEN, t);
+        store32(c, p + P_TOKEN, t);
         answer(c, 0);
     }
 
@@ -4788,6 +5172,22 @@ mod tests {
             c.bus.write32(dst, w);
         }
         answer(c, v);
+    }
+
+    /// `strcpy(dst, src)`, as the C library does it (the typed side copies natively; the call is
+    /// not counted).
+    fn fake_strcpy_body(c: &mut Cpu) {
+        let (d, s) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
+        let mut i = 0;
+        loop {
+            let b = c.bus.read8(s + i);
+            c.bus.write8(d + i, b);
+            if b == 0 {
+                break;
+            }
+            i += 1;
+        }
+        answer(c, d);
     }
 
     fn fake_sscanf_body(c: &mut Cpu) {
@@ -4846,8 +5246,13 @@ mod tests {
 
     /// Eight nodes at `NODES`: constants (kind 4, a random float) and other kinds.
     fn node_fixture(c: &mut Cpu, r: &mut Rng) {
+        nodes_at(c, r, NODES);
+    }
+
+    /// Eight nodes from `base` (16 bytes each), as [`node_fixture`].
+    fn nodes_at(c: &mut Cpu, r: &mut Rng, base: u32) {
         for i in 0..8 {
-            let at = NODES + 16 * i;
+            let at = base + 16 * i;
             if i % 2 == 0 {
                 let v = rf(r);
                 mk_node(c, at, 4, v, 0, 0);
@@ -4859,7 +5264,11 @@ mod tests {
     }
 
     fn node_ptrs(of: &[u32]) -> Vec<u32> {
-        of.iter().map(|i| NODES + 16 * i).collect()
+        node_ptrs_at(NODES, of)
+    }
+
+    fn node_ptrs_at(base: u32, of: &[u32]) -> Vec<u32> {
+        of.iter().map(|i| base + 16 * i).collect()
     }
 
     // ===== List n6-input-inputparse-2: gated fakes (gate word `GATE2`). =====
@@ -4885,7 +5294,6 @@ mod tests {
     const F2_FREE_NODE: u32 = 18;
     const F2_EMIT_NODE: u32 = 21;
     const F2_PORT_CLOSE: u32 = 22;
-    const F2_STRCPY: u32 = 23;
     const F2_DINTR: u32 = 25;
     const F2_EINTR: u32 = 26;
     const F2_DMA_BUFFER: u32 = 27;
@@ -5019,7 +5427,7 @@ mod tests {
     fake2!(
         f2_strcpy,
         ssx3_ee::s15::f_004166f4__generated,
-        |c: &mut Cpu| scripted(c, F2_STRCPY)
+        |c: &mut Cpu| fake_strcpy_body(c)
     );
     fake2!(
         f2_sscanf,
@@ -5616,12 +6024,13 @@ mod tests {
     /// (also malformed ones, a long file name), stray characters and the end of the input.
     #[test]
     fn input_parser_next_token_boundary() {
-        run(
+        run_with(
             ssx3_ee::s10::f_00321af0__generated,
             a_next_token,
             0x0032_1af0,
             800,
-            &|c, r, _| {
+            str_map,
+            &|c, r, seed| {
                 elf_image(c);
                 arm2(c);
                 const PIECES: &[&str] = &[
@@ -5716,6 +6125,7 @@ mod tests {
                 let start = pick_of(r, &[0, 0, 0, 1, 2]);
                 lexer_fixture(c, r, &text, start);
                 fill_script(c, r, F2_ERROR, &[0]);
+                parser_block(c, PP2, seed % 2 == 0);
                 args(c, &[PP2]);
             },
         );
@@ -5734,12 +6144,13 @@ mod tests {
     /// expression after the name; a good statement (the count grows).
     #[test]
     fn input_parser_parse_statement_boundary() {
-        run(
+        run_with(
             ssx3_ee::s10::f_003230e0__generated,
             a_parse_statement,
             0x0032_30e0,
             SEEDS,
-            &|c, r, _| {
+            str_map,
+            &|c, r, seed| {
                 arm2(c);
                 parser_text(c, r);
                 let first = pick_of(r, &[2, 2, 2, 2, 0, 1, 5]);
@@ -5776,17 +6187,22 @@ mod tests {
                     );
                 }
                 put32(c, G2_TOK + 4 * 15, 0);
+                parser_block(c, PP2, seed % 2 == 0);
                 args(c, &[PP2]);
             },
         );
     }
 
+    /// The binary levels' operand nodes: eight of the parser's own parse nodes (typed when the
+    /// parser is adopted; the nodes `AllocNode` answers are outside it, views).
+    const LEVEL_NODES: u32 = PP2 + 0xe4 + 0x40 * 16;
+
     /// Binary level fixtures: eight nodes, the operand parser answering node pointers (or 0), the
-    /// token script (operators, then the end).
+    /// token script (operators, then the end). The test adopts the parser after its last write.
     fn level_fixture(c: &mut Cpu, r: &mut Rng, next: u32, tokens: &[u32]) {
         arm2(c);
-        node_fixture(c, r);
-        let ptrs = node_ptrs(&[0, 1, 2, 3, 4, 5, 6, 7]);
+        nodes_at(c, r, LEVEL_NODES);
+        let ptrs = node_ptrs_at(LEVEL_NODES, &[0, 1, 2, 3, 4, 5, 6, 7]);
         let mut of = ptrs.clone();
         of.push(0);
         fill_script(c, r, next, &of);
@@ -5797,13 +6213,15 @@ mod tests {
     }
 
     /// Constants folded left to right (add, subtract), a constant on the right of a non-constant
-    /// left (moved, negated for a subtraction), non-constants, a failing operand.
+    /// left (moved, negated for a subtraction), non-constants, a failing operand; typed and raw
+    /// parsers.
     #[test]
     fn input_parser_parse_additive_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00323900__generated);
         store_v0!(t, a_parse_additive);
-        run(o, t, 0x0032_3900, 800, &|c, r, _| {
+        run(o, t, 0x0032_3900, 800, &|c, r, seed| {
             level_fixture(c, r, F2_PARSE_MULT, &[0x14, 0x15, 0x14, 0x15, 0x16, 0]);
+            parser_block(c, PP2, seed % 2 == 0);
         });
     }
 
@@ -5813,8 +6231,9 @@ mod tests {
     fn input_parser_parse_multiplicative_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00323a68__generated);
         store_v0!(t, a_parse_multiplicative);
-        run(o, t, 0x0032_3a68, 800, &|c, r, _| {
+        run(o, t, 0x0032_3a68, 800, &|c, r, seed| {
             level_fixture(c, r, F2_PARSE_UNARY, &[0x16, 0x17, 0x16, 0x17, 0x14, 0]);
+            parser_block(c, PP2, seed % 2 == 0);
         });
     }
 
@@ -5824,7 +6243,7 @@ mod tests {
     fn input_parser_parse_comparison_boundary() {
         store_v0!(o, ssx3_ee::s10::f_003236d8__generated);
         store_v0!(t, a_parse_comparison);
-        run(o, t, 0x0032_36d8, 800, &|c, r, _| {
+        run(o, t, 0x0032_36d8, 800, &|c, r, seed| {
             elf_image(c);
             level_fixture(
                 c,
@@ -5835,20 +6254,22 @@ mod tests {
             // Equal constants now and then.
             if r.next_u32() % 3 == 0 {
                 let v = rf(r);
-                put32(c, NODES + 4, v);
-                put32(c, NODES + 16 * 2 + 4, v);
+                put32(c, LEVEL_NODES + 4, v);
+                put32(c, LEVEL_NODES + 16 * 2 + 4, v);
             }
+            parser_block(c, PP2, seed % 2 == 0);
         });
     }
 
     /// The term parser: names (buttons with and without modifiers, config values, defined
     /// identifiers: constants copied, recursive, with modifiers), numbers, unary plus, minus and
-    /// not (constants folded), parentheses, the 14 function keywords, and unexpected tokens.
+    /// not (constants folded), parentheses, the 14 function keywords, and unexpected tokens;
+    /// typed and raw parsers (the nodes and entries are the parser's own).
     #[test]
     fn input_parser_parse_unary_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00323bd8__generated);
         store_v0!(t, a_parse_unary);
-        run(o, t, 0x0032_3bd8, 800, &|c, r, _| {
+        run(o, t, 0x0032_3bd8, 800, &|c, r, seed| {
             elf_image(c);
             arm2(c);
             node_fixture(c, r);
@@ -5898,6 +6319,7 @@ mod tests {
             fill_script(c, r, F2_PARSE_CONDITIONAL, &of);
             fill_script(c, r, F2_PARSE_FUNC2, &of);
             fill_script(c, r, F2_PARSE_FUNC1, &of);
+            parser_block(c, PP2, seed % 2 == 0);
             args(c, &[PP2]);
         });
     }
@@ -5910,7 +6332,7 @@ mod tests {
     fn input_parser_lookup_builtin_name_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00321880__generated);
         store_v0!(t, a_lookup_builtin_name);
-        run(o, t, 0x0032_1880, 500, &|c, r, _| {
+        run_with(o, t, 0x0032_1880, 500, str_map, &|c, r, _| {
             elf_image(c);
             const NAMES: &[&str] = &[
                 "padtype",
@@ -5959,12 +6381,13 @@ mod tests {
     /// A node of any kind (0..=35: the variable chain, pad channel, built-in, constant,
     /// conditional, the binary and unary operators, kinds that fail), the destination word (-1,
     /// registers, temporaries), the room (none to plenty), the modifier, the temporary pool; the
-    /// recursion and the operator emitters answer from scripts.
+    /// recursion and the operator emitters answer from scripts; typed and raw code buffers and
+    /// parsers (the node, the entry and the pool are the parser's own).
     #[test]
     fn input_parser_emit_node_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00324678__generated);
         store_v0!(t, a_emit_node);
-        run(o, t, 0x0032_4678, 1500, &|c, r, _| {
+        run(o, t, 0x0032_4678, 1500, &|c, r, seed| {
             elf_image(c);
             arm2(c);
             let kind = if r.next_u32() % 4 == 0 {
@@ -6018,6 +6441,8 @@ mod tests {
             fill_script(c, r, F2_EMIT_UNARY, &[0xffff_ffff, 0, 3, 5, 100]);
             let cap = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 5, 100]);
             let modifier = pick_of(r, &[0, 1, 2, 3, 4, 5, 6]);
+            code_block(c, CODEB - 0x20, 0x120, seed);
+            parser_block(c, PP2, (seed >> 1) % 2 == 0);
             args(c, &[PP2, node, DSTW, CODEB, cap, modifier]);
         });
     }
@@ -6454,7 +6879,7 @@ mod tests {
     fn input_parser_parse_conditional_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00323268__generated);
         store_v0!(t, a_parse_conditional);
-        run(o, t, 0x0032_3268, 800, &|c, r, _| {
+        run(o, t, 0x0032_3268, 800, &|c, r, seed| {
             parse3_fixture(c, r);
             let of = node_answers(&[0, 1, 2, 3, 4, 5, 6, 7]);
             fill3(c, r, F3_OR, &of);
@@ -6462,6 +6887,7 @@ mod tests {
             let first = pick_of(r, &[6, 6, 6, 6, 0, 2]);
             put32(c, PP2 + P_TOKEN, first);
             fill_tokens(c, r, &[7, 7, 7, 6, 0, 2]);
+            parser_block(c, PP2, seed % 2 == 0);
             args(c, &[PP2]);
         });
     }
@@ -6473,13 +6899,14 @@ mod tests {
     fn input_parser_parse_logical_or_boundary() {
         store_v0!(o, ssx3_ee::s10::f_003233b8__generated);
         store_v0!(t, a_parse_logical_or);
-        run(o, t, 0x0032_33b8, 1000, &|c, r, _| {
+        run(o, t, 0x0032_33b8, 1000, &|c, r, seed| {
             parse3_fixture(c, r);
             let of = node_answers(&[0, 1, 2, 3, 4, 5, 6, 7]);
             fill3(c, r, F3_AND, &of);
             let first = pick_of(r, &[0xc, 0xc, 0xc, 0, 2]);
             put32(c, PP2 + P_TOKEN, first);
             fill_tokens(c, r, &[0xc, 0xc, 0xc, 0xd, 0]);
+            parser_block(c, PP2, seed % 2 == 0);
             args(c, &[PP2]);
         });
     }
@@ -6490,25 +6917,35 @@ mod tests {
     fn input_parser_parse_logical_and_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00323540__generated);
         store_v0!(t, a_parse_logical_and);
-        run(o, t, 0x0032_3540, 1000, &|c, r, _| {
+        run(o, t, 0x0032_3540, 1000, &|c, r, seed| {
             parse3_fixture(c, r);
             let of = node_answers(&[0, 1, 2, 3, 4, 5, 6, 7]);
             fill3(c, r, F3_CMP, &of);
             let first = pick_of(r, &[0xd, 0xd, 0xd, 0, 2]);
             put32(c, PP2 + P_TOKEN, first);
             fill_tokens(c, r, &[0xd, 0xd, 0xd, 0xc, 0]);
+            parser_block(c, PP2, seed % 2 == 0);
             args(c, &[PP2]);
         });
     }
 
+    /// `FreeNode(p, node)` takes no float: the FPU register the old `atan2` fold computed in
+    /// (`f12`, not reproduced) is not compared.
+    fn free_node_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            PARSER_FREE_NODE => Map::As([r[0], r[1], r[2], r[3], r[4], 0, 0]),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
     /// Both operands constants (min, max, pow, atan2 with `b` zero, negative and positive and `a`
     /// of each sign, an op that is none of them), non-constants (the binary node), each of the
-    /// three errors and the failing operands.
+    /// three errors and the failing operands; typed and raw parsers.
     #[test]
     fn input_parser_parse_function_2_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00324138__generated);
         store_v0!(t, a_parse_function_2);
-        run(o, t, 0x0032_4138, 2000, &|c, r, _| {
+        run_with(o, t, 0x0032_4138, 2000, free_node_map, &|c, r, seed| {
             parse3_fixture(c, r);
             let of = node_answers(&[0, 2, 4, 6, 0, 2, 4, 6, 1, 3]);
             fill_script(c, r, F2_PARSE_CONDITIONAL, &of);
@@ -6526,6 +6963,7 @@ mod tests {
                     0x14, 0x15, 0x16, 0x17, 0x14, 0x15, 0x16, 0x17, 0x13, 0x18, 2,
                 ],
             );
+            parser_block(c, PP2, seed % 2 == 0);
             args(c, &[PP2, op]);
         });
     }
@@ -6536,7 +6974,7 @@ mod tests {
     fn input_parser_parse_function_1_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00324398__generated);
         store_v0!(t, a_parse_function_1);
-        run(o, t, 0x0032_4398, 2500, &|c, r, _| {
+        run(o, t, 0x0032_4398, 2500, &|c, r, seed| {
             parse3_fixture(c, r);
             let of = node_answers(&[0, 2, 4, 6, 0, 2, 4, 6, 1, 3]);
             fill_script(c, r, F2_PARSE_CONDITIONAL, &of);
@@ -6549,6 +6987,7 @@ mod tests {
             } else {
                 0x18 + r.next_u32() % 10
             };
+            parser_block(c, PP2, seed % 2 == 0);
             args(c, &[PP2, op]);
         });
     }
@@ -6588,8 +7027,10 @@ mod tests {
     fn input_parser_emit_binary_op_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00324ec8__generated);
         store_v0!(t, a_emit_binary_op);
-        run(o, t, 0x0032_4ec8, 2000, &|c, r, _| {
+        run(o, t, 0x0032_4ec8, 2000, &|c, r, seed| {
             emit3_fixture(c, r);
+            code_block(c, CODEB - 0x20, 0x120, seed);
+            parser_block(c, PP2, (seed >> 1) % 2 == 0);
             let cap = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 5, 100]);
             let (op, modifier) = (r.next_u32(), pick_of(r, &[0, 1, 5, 6]));
             args(c, &[PP2, NODES, DSTW, CODEB, cap, op, modifier]);
@@ -6601,8 +7042,10 @@ mod tests {
     fn input_parser_emit_unary_op_boundary() {
         store_v0!(o, ssx3_ee::s10::f_003250d8__generated);
         store_v0!(t, a_emit_unary_op);
-        run(o, t, 0x0032_50d8, 2000, &|c, r, _| {
+        run(o, t, 0x0032_50d8, 2000, &|c, r, seed| {
             emit3_fixture(c, r);
+            code_block(c, CODEB - 0x20, 0x120, seed);
+            parser_block(c, PP2, (seed >> 1) % 2 == 0);
             let cap = pick_of(r, &[0xffff_ffff, 0, 1, 2, 3, 5, 100]);
             let (op, modifier) = (r.next_u32(), pick_of(r, &[0, 1, 5, 6]));
             args(c, &[PP2, NODES, DSTW, CODEB, cap, op, modifier]);
@@ -6618,10 +7061,11 @@ mod tests {
             a_parse_all,
             0x0032_3098,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm2(c);
                 arm3(c);
                 fill_tokens(c, r, &[2, 2, 5, 0, 3, 9]);
+                parser_block(c, PP2, seed % 2 == 0);
                 args(c, &[PP2]);
             },
         );

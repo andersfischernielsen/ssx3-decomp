@@ -547,9 +547,8 @@ pub fn draw_shadow_volume(c: &mut Cpu, self_full: u64, strips_full: u64, n_full:
             direct_end(c, pkt);
             let _ = dma_end(c, pkt, self_lo);
         }
-        let _ = call_over_strips(
+        let _ = call_full(
             c,
-            strips_full as u32,
             DRAW_SHADOW_EDGE_PASS,
             [self_full, strips_full, n_lane, 0, 1, 1, 0, 0],
         )?;

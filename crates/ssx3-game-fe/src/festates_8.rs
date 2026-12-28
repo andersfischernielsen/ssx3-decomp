@@ -25,7 +25,9 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, read_audio};
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::view_man::{view_camera, view_count};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_checked, ustr_sprintf_guest_format};
 use ssx3_game_util::locale::host_text;
 
@@ -1216,23 +1218,22 @@ fn be_options_add_entries(c: &mut Cpu, list: u64, entries: &[(u32, u64)]) -> R<(
     Ok(())
 }
 
-/// The game's view manager (`App->game->view_man`).
-fn be_options_view_manager(c: &mut Cpu) -> u64 {
+/// The game's view manager (`App->game->view_man`, a `GameViewMan`).
+fn be_options_view_manager(c: &mut Cpu) -> u32 {
     let app = gp_word(c, GP_APP);
     let game = rd(c, app, APP_GAME_MODULE);
-    module_word(c, game, |g| g.view_man)
+    module_word(c, game, |g| g.view_man) as u32
 }
 
-/// The chase camera's controller of the camera at `view_man + slot` (`+4`: player 1, `+8`:
-/// player 2).
-fn be_options_camera_controller(c: &mut Cpu, view_man: u64, slot: u32) -> u64 {
-    let camera = rd(c, view_man, slot);
-    sx(c.read_object::<GameCamera, _>(camera as u32, |g| g.chase_controller))
+/// The chase camera's controller of player `player`'s camera (`PlayerCamera[player]`, 0 or 1).
+fn be_options_camera_controller(c: &mut Cpu, view_man: u32, player: u32) -> u64 {
+    let camera = view_camera(c, view_man, player);
+    sx(c.read_object::<GameCamera, _>(camera, |g| g.chase_controller))
 }
 
 /// The camera algorithm a camera's chase controller is set to (`controller + 0x18`).
-fn be_options_camera_algorithm(c: &mut Cpu, view_man: u64, slot: u32) -> u64 {
-    let controller = be_options_camera_controller(c, view_man, slot);
+fn be_options_camera_algorithm(c: &mut Cpu, view_man: u32, player: u32) -> u64 {
+    let controller = be_options_camera_controller(c, view_man, player);
     rd(c, controller, 0x18)
 }
 
@@ -1324,7 +1325,7 @@ pub fn be_options_init(c: &mut Cpu, this: u64) -> R<()> {
     if list != 0 {
         be_options_add_entries(c, list, &camera_entries)?;
         let views = be_options_view_manager(c);
-        let algorithm = be_options_camera_algorithm(c, views, 4);
+        let algorithm = be_options_camera_algorithm(c, views, 0);
         options_sound_select(c, list, algorithm);
         be_options_camera_label(c, this, BEO_CAMERA_1_LABEL, 1)?;
     }
@@ -1332,8 +1333,8 @@ pub fn be_options_init(c: &mut Cpu, this: u64) -> R<()> {
     if list != 0 {
         be_options_add_entries(c, list, &camera_entries)?;
         let views = be_options_view_manager(c);
-        if (rd(c, views, 0x10) as u32) >= 2 {
-            let algorithm = be_options_camera_algorithm(c, views, 8);
+        if view_count(c, views) >= 2 {
+            let algorithm = be_options_camera_algorithm(c, views, 1);
             options_sound_select(c, list, algorithm);
         }
         be_options_camera_label(c, this, BEO_CAMERA_2_LABEL, 2)?;
@@ -1423,11 +1424,11 @@ fn be_options_is_widget(c: &mut Cpu, widget: u64, name: u32) -> R<bool> {
     Ok(tag == hash)
 }
 
-/// The chase controller of one player's camera gets the list box's selected value.
-fn be_options_set_camera_algorithm(c: &mut Cpu, widget: u64, slot: u32) -> R<()> {
+/// The chase controller of one player's camera (0 or 1) gets the list box's selected value.
+fn be_options_set_camera_algorithm(c: &mut Cpu, widget: u64, player: u32) -> R<()> {
     let selected = call(c, UI_LISTBOX_GET_SELECTED_VALUE, &[widget])?;
     let views = be_options_view_manager(c);
-    let controller = be_options_camera_controller(c, views, slot);
+    let controller = be_options_camera_controller(c, views, player);
     call(c, CAMERA_SET_ALGORITHM, &[controller, selected]).map(|_| ())
 }
 
@@ -1518,9 +1519,9 @@ fn be_options_widget_changed(c: &mut Cpu, widget: u64) -> R<()> {
         let selected = c.lbu(at(widget, crate::festates_4::list_box::SELECTED)) as u32;
         be_options_store_bits(c, 0xc000_0000, selected << 30);
     } else if be_options_is_widget(c, widget, BEO_CAMERA_1_LIST)? {
-        be_options_set_camera_algorithm(c, widget, 4)?;
+        be_options_set_camera_algorithm(c, widget, 0)?;
     } else if be_options_is_widget(c, widget, BEO_CAMERA_2_LIST)? {
-        be_options_set_camera_algorithm(c, widget, 8)?;
+        be_options_set_camera_algorithm(c, widget, 1)?;
     } else if be_options_is_widget(c, widget, BEO_MUSIC_SLIDER)? {
         let volume = (c.lbu(at(widget, SLIDER_VALUE)) as u32) & 0xf;
         be_options_store_bits(c, 0xf, volume);
@@ -2194,7 +2195,8 @@ pub fn rival_pre_transition_in(c: &mut Cpu, this: u64, msg: u64) -> R<u64> {
     }
     let [iface1, iface0, iface2, iface13] = interfaces;
     let app = gp_word(c, GP_APP);
-    let stats = rd(c, app, 0xc0);
+    // The game-mode manager (`App + 0xc0`).
+    let stats = rd(c, app, 0xc0) as u32;
     let mode = c.lb(OPTIONS_BYTES + 0x4a);
     let signed = mode as i64;
 
@@ -2263,10 +2265,10 @@ pub fn rival_pre_transition_in(c: &mut Cpu, this: u64, msg: u64) -> R<u64> {
         }
         6..=8 => {
             let header = find_widget(c, this, RP_NAME_HEADER)?;
-            // The time to beat in seconds: the unsigned `stats + 0x78` converted as the old
+            // The time to beat in seconds: the unsigned `uiTimeLimit` converted as the old
             // code did (`cvt.s.w`, halved with the sticky bit when it has the top bit), scaled by
             // the per-tick step, and turned into a count by `fptoui`.
-            let ticks = rd(c, stats, 0x78);
+            let ticks = sx(read_game_mode_man(c, stats, |m| m.time_limit));
             if (ticks as i64) < 0 {
                 let low = ticks as u32;
                 c.f[0] = (low >> 1) | (low & 1);
@@ -2299,15 +2301,11 @@ pub fn rival_pre_transition_in(c: &mut Cpu, this: u64, msg: u64) -> R<u64> {
             set_text_id(c, status_b, 0x0047_0000 + key)?;
         }
         9..=11 => {
-            let score = rd(c, stats, 0x7c);
+            let score = read_game_mode_man(c, stats, |m| m.point_target);
             let key = lookup_string(c, RP_KEY_SCORE_TO_BEAT)?;
             let key = guest_wide(c, key);
             let format = wide_from_ascii(c, RP_FORMAT_SCORE);
-            let text = wide_format(
-                c,
-                &format,
-                &[WArg::Wide(key.as_deref()), WArg::Int(score as u32)],
-            );
+            let text = wide_format(c, &format, &[WArg::Wide(key.as_deref()), WArg::Int(score)]);
             let header = find_widget(c, this, RP_NAME_HEADER)?;
             lend_wide(c, &text, |c, buffer| {
                 call(c, UI_TEXT_SET_WIDE_WRAP, &[header, sx(buffer)])
@@ -4362,6 +4360,8 @@ mod tests {
     use super::*;
     use crate::difftest::{self, GAME_GP, Rng, fakes};
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_game_base::gamemode::GameModeMan;
+    use ssx3_game_base::view_man::GameViewMan;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = 0x015c_f000;
@@ -6799,6 +6799,10 @@ mod tests {
         }
         set_arg(c, 0, wide(THIS, seed, 1));
         set_arg(c, 1, sel(seed, 155, &[1u64, 5, 0x1_0000_0000, 1, 1, 1, 0]));
+        // Half of the seeds read a live typed game-mode manager (stale guest bytes).
+        if digit(seed, 156, 2) == 0 {
+            difftest::adopt_stale::<GameModeMan>(c, STATS_OBJ);
+        }
     }
 
     boundary_test!(
@@ -7231,9 +7235,18 @@ mod tests {
         }
     }
 
+    /// Half of the seeds read the pause world's view manager as a live typed object (stale
+    /// guest bytes).
+    fn stale_views(c: &mut Cpu, seed: u32) {
+        if digit(seed, 210, 2) == 0 {
+            difftest::adopt_stale::<GameViewMan>(c, EXTRA + 0x800);
+        }
+    }
+
     fn be_options_init_setup(c: &mut Cpu, seed: u32, entry: u32) {
         refresh_setup(c, seed, entry);
         pause_world(c, seed, entry);
+        stale_views(c, seed);
     }
 
     fn be_options_action_setup(c: &mut Cpu, seed: u32, entry: u32) {
@@ -7302,6 +7315,7 @@ mod tests {
                 &[5, 5, 5, 6, 9, 9, 9, 9, 9, 9, 9, 0, 7, 0x1_0000_0009],
             ),
         );
+        stale_views(c, seed);
     }
 
     fn save_replay_v26_setup(c: &mut Cpu, seed: u32, entry: u32) {

@@ -25,8 +25,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::read_audio;
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
 use ssx3_game_base::race::{Ai, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,8 +72,11 @@ const GET_SPEECH_CONTEXT_MASK: u32 = 0x002a_1bd8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
-/// `SSXAudioSystem`: the music player pointer, the race-intro playing flag and the speech system.
-const AUDIO_MUSIC_PLAYER: u32 = 0x118;
+/// `SSXAudioSystem`: the stream system's virtual-base word (`cMusicSys::_vb$10cStreamSys`,
+/// `+0x118`, read with `audio_vbase`; its target's own `_vb$12cBankManager` with `vbase`), the
+/// race-intro playing flag and the speech system.
+#[cfg(test)]
+const AUDIO_MUSIC_PLAYER: u32 = SsxAudio::MUSIC_SYS_VBASE;
 #[cfg(test)]
 const AUDIO_RACE_FLAG: u32 = 0x530;
 const AUDIO_SPEECH: u32 = 0x5560;
@@ -87,7 +91,7 @@ const VT_IS_COMPUTER: u32 = 0x48;
 /// `BankMonitor_AddTimer`'s first bank-monitor word offset from the music player base.
 const BANK_MONITOR_ROOT_OFFSET: u32 = 0x1d8;
 
-/// The music-player base pointer used by the race-intro timer (`this + 0x118` -> [0]).
+/// The speech post-hook pointer and the listener radius, relative to `gp`.
 const GP_SPEECH_POST: u32 = 0x173c;
 const GP_RADIUS: u32 = 0x5e8;
 
@@ -366,9 +370,9 @@ pub fn ssx_audio_system_trigger_speech_event(c: &mut Cpu, this: u64, event: u64)
             return Ok(1);
         }
         call_r(c, SELECT_NEXT_SONG, [this, 0, 0, 0, 0, 0, 0, 0])?;
-        let player = c.lw((this as u32).wrapping_add(AUDIO_MUSIC_PLAYER));
-        let root = c.lw(player as u32);
-        let a0 = sx((root as u32).wrapping_add(BANK_MONITOR_ROOT_OFFSET));
+        let player = audio_vbase(c, this as u32, SsxAudio::MUSIC_SYS_VBASE);
+        let root = vbase(c, player);
+        let a0 = sx(root.wrapping_add(BANK_MONITOR_ROOT_OFFSET));
         let timer = c.ld(TIMER_CONST);
         call_r(c, BANK_MONITOR_ADD_TIMER, [a0, 0xa, timer, 0, 3, 1, 0, 0])?;
         return Ok(1);
@@ -707,6 +711,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::vbase::VbPtr;
 
     // The offsets of typed fields, to fill the block.
     const RIDER_LOCAL_FLAG: u32 = 0x87c;
@@ -1323,6 +1328,13 @@ mod tests {
                 c.g[A1][0] = events[seed as usize % events.len()];
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
+                // The two virtual-base words (`SELF+0x118`, `MP`), adopted (stale blocks) on
+                // about half the seeds.
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                    for at in [SELF + AUDIO_MUSIC_PLAYER, MP] {
+                        crate::difftest::adopt_stale::<VbPtr>(c, at);
+                    }
+                }
             },
         );
     }

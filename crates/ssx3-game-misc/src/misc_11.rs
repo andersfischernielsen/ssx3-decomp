@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
@@ -605,8 +606,8 @@ pub fn libm_log(c: &mut Cpu, x: u64) -> R<u64> {
 
 /// `Rand_NextGame` (0x0031_7810).
 const RAND_NEXT_GAME: u32 = 0x0031_7810;
-/// Computer actor offsets: the rider pointer, the trick chance float. (The rider's ability flags,
-/// bit 0 = uber tricks, are `Rider::uber_flags`.)
+/// The computer actor's `_vb$6cRider` (the ground motion's, at `+0x18`): its rider, read with
+/// `vbase`. (The rider's ability flags, bit 0 = uber tricks, are `Rider::uber_flags`.)
 const CAR_RIDER: u32 = 0x18;
 /// The computer's trick chance (`mTrickDifficulty`, its own field).
 fn trick_difficulty(c: &mut Cpu, me: u32) -> f32 {
@@ -656,7 +657,7 @@ pub fn computer_actor_rider_roll_skip_tricks(c: &mut Cpu, me_full: u64) -> R<u64
 /// otherwise roll `Rand_NextGame() % 100 < chance * 100`.
 pub fn computer_actor_rider_roll_uber_trick(c: &mut Cpu, me_full: u64) -> R<u64> {
     let me = me_full as u32;
-    let rider = c.lw(me.wrapping_add(CAR_RIDER)) as u32;
+    let rider = vbase(c, me.wrapping_add(CAR_RIDER));
     let flags = read_rider(c, rider, |x| x.uber_flags) as u32;
     if flags & 1 == 0 {
         return Ok(0);
@@ -1896,6 +1897,11 @@ mod tests {
                 _ => 0xeu64 | full64(&mut r) & 0xffff_ffff_0000_0000,
             };
             put64(c, CFG_TRACK_RET, track);
+            // Half the seeds: the `_vb$6cRider` word is a live typed word with wrong bytes
+            // behind it.
+            if seed / 7 % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, me + CAR_RIDER);
+            }
         });
     }
 

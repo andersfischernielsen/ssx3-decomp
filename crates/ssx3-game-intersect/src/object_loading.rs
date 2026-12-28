@@ -86,7 +86,8 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{
-    AnimFrame, FrameMatrix, node_instance, read_anim_node, with_anim_node,
+    AnimFrame, BLOCK_EFFECTS, BLOCK_RAILS, FrameMatrix, node_instance, read_anim_node,
+    with_anim_node,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -147,9 +148,6 @@ const REFS_NAME: u64 = 0x0048_e870;
 /// The flags word of every allocation.
 const ALLOC_FLAGS: u64 = 0x2000_0000;
 
-/// The heads of the block's effect list and rail list.
-const BLOCK_EFFECTS: u32 = 0x10;
-const BLOCK_RAILS: u32 = 0x1c;
 /// The header the stream gives (0x34 bytes): the flags (a bit for each of the four single
 /// modifiers), the root modifier's type, the kind (of the word at +0xc), the effect and the rail
 /// counts, and the effect type bytes.
@@ -489,6 +487,11 @@ fn construct(c: &mut Cpu, modifier: Modifier, stream: u64) -> R<u64> {
 /// then construct from the stream the modifiers it announces: the root transform (by type), the
 /// modifiers of the words at +4, +8 and +0xc, each effect (into the effect list) and each rail
 /// (into the rail list). The constructors read their own data from the stream.
+///
+/// Load builds no block: `ModObj_CreateModifierBlock` made it just before (its constructor
+/// adopts the block and the two list heads), and a block whose allocation failed is not adopted
+/// here. The heads are only handed to the list pushes by address (their keys); their words are
+/// the pushes' to change.
 pub fn modifier_block_load(c: &mut Cpu, block: u32, stream: u64) -> R<()> {
     c.with_view(block, ModifierBlock::clear);
     let h = read_header(c, stream)?;

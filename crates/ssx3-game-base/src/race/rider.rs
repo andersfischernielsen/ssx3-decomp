@@ -8,10 +8,12 @@
 //!
 //! - `0x6c0..0x750`: the `cBeing` vtable and the `cScriptObjRider` base (the script engine's
 //!   object, with its own vtables and matrix);
-//! - `PlayerIrradiance` (`0x7c0`, a `tIrradianceInfo` the lighting functions fill through a
-//!   pointer: the lighting family), `CollideIntersectInfo` (`0x9e0`) and `CollideInfo`
-//!   (`0xa60`, filled by the intersect calls through pointers); the four intersect caches the
-//!   rider points to are typed objects of their own (`hints`);
+//! - `PlayerIrradiance` (`0x7c0..0x860`, a `tIrradianceInfo`): the existing
+//!   [`Irradiance`](crate::lighting::Irradiance) keyed at `rider + 0x7c0`, a typed object of its
+//!   own ([`adopt_rider_irradiance`], read and changed with `read_irradiance`/`with_irradiance`);
+//!   `CollideIntersectInfo` (`0x9e0`) and `CollideInfo` (`0xa60`, filled by the intersect calls
+//!   through pointers); the four intersect caches the rider points to are typed objects of their
+//!   own (`hints`);
 //! - the bytes the reference does not name (`unk_*`).
 //!
 //! Accessors go through [`read_rider`] and [`with_rider`]: the typed rider when one lives at the
@@ -19,6 +21,8 @@
 //! they agree with code that still reads the block raw.
 
 use ssx3_ee_rt::Cpu;
+
+use crate::lighting::Irradiance;
 
 ssx3_ee_rt::guest_record! {
     /// `sRiderPair`.
@@ -632,6 +636,20 @@ pub fn lend_rider<R>(c: &mut Cpu, rider: u32, f: impl FnOnce(&mut Cpu) -> R) -> 
     c.lend_object::<Rider, R>(rider, f)
 }
 
+/// `cRider::PlayerIrradiance` (a `tIrradianceInfo`, 0xa0 bytes): where the rider's irradiance
+/// set sits in the rider.
+pub const PLAYER_IRRADIANCE: u32 = 0x7c0;
+
+/// Adopt the irradiance set of the rider at `rider` as a typed object (the rider is built).
+pub fn adopt_rider_irradiance(c: &mut Cpu, rider: u32) {
+    c.object::<Irradiance>(rider.wrapping_add(PLAYER_IRRADIANCE));
+}
+
+/// Release the irradiance set of the rider at `rider` (the guest block holds its values).
+pub fn release_rider_irradiance(c: &mut Cpu, rider: u32) {
+    c.release_object(rider.wrapping_add(PLAYER_IRRADIANCE));
+}
+
 impl Rider {
     /// Where the rider sits in a `Player`.
     pub const IN_PLAYER: u32 = 0xe10;
@@ -641,9 +659,51 @@ impl Rider {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use crate::lighting::{read_irradiance, with_irradiance};
+
     #[test]
     fn layout() {
         super::Rider::check_layout();
         assert_eq!(super::Rider::SIZE, 0xb40);
+    }
+
+    /// No field of the rider covers the irradiance set.
+    #[test]
+    fn no_field_covers_the_irradiance() {
+        let (lo, hi) = (
+            PLAYER_IRRADIANCE as usize,
+            (PLAYER_IRRADIANCE + Irradiance::SIZE) as usize,
+        );
+        for f in Rider::FIELDS {
+            assert!(
+                !(f.1 < hi && lo < f.1 + f.2),
+                "{} [{:#x},{:#x}) covers the irradiance",
+                f.0,
+                f.1,
+                f.1 + f.2
+            );
+        }
+        assert!(hi <= Rider::SIZE as usize);
+    }
+
+    #[test]
+    fn the_irradiance_adopts_and_releases_at_the_rider() {
+        const R: u32 = 0x0010_0000;
+        let mut c = Cpu::detached();
+        c.bus.write32(R + PLAYER_IRRADIANCE + 4, 0x3f80_0000);
+        adopt_rider_irradiance(&mut c, R);
+        assert!(c.live_object::<Irradiance>(R + PLAYER_IRRADIANCE).is_some());
+        with_irradiance(&mut c, R + PLAYER_IRRADIANCE, |i| i.vectors[9][3] = 2.0);
+        let (a, b) = read_irradiance(&mut c, R + PLAYER_IRRADIANCE, |i| {
+            (i.vectors[0][1], i.vectors[9][3])
+        });
+        assert_eq!((a, b), (1.0, 2.0));
+        release_rider_irradiance(&mut c, R);
+        assert!(c.live_object::<Irradiance>(R + PLAYER_IRRADIANCE).is_none());
+        assert_eq!(
+            c.bus.read32(R + PLAYER_IRRADIANCE + 0x90 + 12),
+            2.0f32.to_bits()
+        );
     }
 }

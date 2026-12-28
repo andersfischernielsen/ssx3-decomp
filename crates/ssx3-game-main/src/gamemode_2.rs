@@ -2,9 +2,14 @@
 //! list `list-n24-main-gamemode-2`): the race/time handler finish/init callbacks, the handler 8
 //! save/load forwarders, the time handler checkpoint callback and the handler 4/6/7 resets.
 //!
-//! The game-mode manager (`gp-0x480`), the world -> game -> race chain (`gp-0x848`), the
-//! standings/out/medal tables (`0x536640`/`0x5366a8`/`0x536730`) and the handler objects stay in
-//! guest RAM at their original layouts and are reached through the named offsets below. Calls
+//! The game-mode manager (`cGameModeMan`, the pointer at `gp-0x480`) and the time, point and
+//! multiplayer race handlers are typed state (`ssx3_game_base::gamemode`), reached through
+//! `read_*`/`with_*` keyed by address (`GameModeMan_GetInstance` adopts them). The handler vptrs,
+//! the world -> game -> race chain (`gp-0x848`) and the standings/out/medal tables
+//! (`0x536640`/`0x5366a8`/`0x536730`, executable statics) stay in guest RAM. A `memset` into the
+//! manager runs inside a `lend_span`; the handler 8 save/load forwarders open a window on its
+//! 0x2c bytes for the stream (`peek_span` to save, `lend_span` to load). A slot or rider index
+//! past a typed table (never in the game) keeps its raw word access. Calls
 //! into code that is still register-level go through `call_full` by address with whole 64-bit
 //! argument lanes (same-unit calls included, so the call logs match the generated bodies').
 //! V-table methods use the slot's signed halfword `this` adjustment (`call_virtual`).
@@ -26,10 +31,15 @@
 use crate::abi::{arg64, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::gamemode::{man_count, set_man_word};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::{
+    read_game_mode_man, read_mp_race_handler, read_point_handler, read_time_handler,
+    with_game_mode_man, with_mp_race_handler, with_point_handler, with_time_handler,
+};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
 use std::ops::Mul;
 
@@ -102,31 +112,32 @@ const RACE_RIDERS: u32 = 0x28;
 const RIDER_VTABLE: u32 = 0x6c0;
 const RIDER_VT_FINISHED: u32 = 0x48;
 
-/// `cGameModeMan` field offsets.
-const GM_HEAT: u32 = 0x00;
+/// `cGameModeMan` fields by byte offset: the rider arrays (`characters`, `cheat_characters`) the
+/// code indexes by slot (`crate::gamemode::man_word`); the rest only for the fixtures.
+#[cfg(test)]
 const GM_TYPE: u32 = 0x08;
+#[cfg(test)]
 const GM_COUNT: u32 = 0x10;
-const GM_F14: u32 = 0x14;
 const GM_CHARS: u32 = 0x18;
 const GM_NAMES: u32 = 0x40;
-const GM_F68: u32 = 0x68;
-const GM_F6C: u32 = 0x6c;
+#[cfg(test)]
 const GM_ROUND: u32 = 0x70;
-const GM_F74: u32 = 0x74;
+#[cfg(test)]
 const GM_DEADLINE: u32 = 0x78;
+#[cfg(test)]
 const GM_F7C: u32 = 0x7c;
-const GM_F80: u32 = 0x80;
+#[cfg(test)]
 const GM_F84: u32 = 0x84;
-const GM_F88: u32 = 0x88;
-const GM_F8C: u32 = 0x8c;
-const GM_F90: u32 = 0x90;
-const GM_F94: u32 = 0x94;
-const GM_F98: u32 = 0x98;
+#[cfg(test)]
 const GM_F9C: u32 = 0x9c;
 
-/// Handler object fields.
+/// Time/point handler fields by byte offset (`time_to_beat`/`score_to_beat`, `track_progress`,
+/// `current_difficulty`), for the fixtures.
+#[cfg(test)]
 const HANDLER_TIME_LIMIT: u32 = 0x04;
+#[cfg(test)]
 const HANDLER_COUNTER: u32 = 0x08;
+#[cfg(test)]
 const HANDLER_MEDAL: u32 = 0x0a;
 
 /// Handler v-table slots: slot 4 (`+0x20`) and slot 5 (`+0x28`).
@@ -180,6 +191,35 @@ fn race_rider(c: &mut Cpu, race: u32, idx_off: u32) -> u32 {
     }
 }
 
+/// The multiplayer race handler's word at byte offset `off`: a rider's time for an offset inside
+/// its table (`time[rider]` at `+4`), else the guest word (an index the game never reaches).
+fn mp_race_word(c: &mut Cpu, h: u32, off: u32) -> u32 {
+    let i = off.wrapping_sub(4);
+    if i.is_multiple_of(4) && i < 0x28 {
+        read_mp_race_handler(c, h, |m| m.time[(i / 4) as usize])
+    } else {
+        c.lw(h.wrapping_add(off)) as u32
+    }
+}
+
+/// Set the multiplayer race handler's word at byte offset `off` ([`mp_race_word`]).
+fn set_mp_race_word(c: &mut Cpu, h: u32, off: u32, v: u32) {
+    let i = off.wrapping_sub(4);
+    if i.is_multiple_of(4) && i < 0x28 {
+        with_mp_race_handler(c, h, |m| m.time[(i / 4) as usize] = v);
+    } else {
+        c.sw(h.wrapping_add(off), v as u64);
+    }
+}
+
+/// `memset(at, value, len)` over bytes of a typed object: they are lent to the guest call.
+fn memset_lent(c: &mut Cpu, at: u32, value: u64, len: u32) -> R<()> {
+    c.lend_span(at, len, |c| {
+        call_full(c, MEMSET, [sx(at), value, len as u64, 0, 0, 0, 0, 0])
+    })?;
+    Ok(())
+}
+
 /// The configured game rate in updates per second (the old `li v1, 60`).
 #[inline]
 fn updates_per_second(c: &mut Cpu) -> u32 {
@@ -215,25 +255,19 @@ fn call_virtual(c: &mut Cpu, vtable: u32, slot: u32, object: u32, extra: &[u64])
 /// lookup), then store the character at `manager->a18[slot]`.
 fn seat_player(c: &mut Cpu, player_full: u64) -> R<()> {
     let gm = gm_ptr(c) as u32;
-    call_full(
-        c,
-        MEMSET,
-        [sx(gm.wrapping_add(GM_CHARS)), u64::MAX, 0x28, 0, 0, 0, 0, 0],
-    )?;
+    memset_lent(c, gm.wrapping_add(GM_CHARS), u64::MAX, 0x28)?;
     let p = call_full(c, PLAYER_SLOT, [player_full, 0, 0, 0, 0, 0, 0, 0])?;
     let second = call_full(c, PLAYER_SLOT, [player_full, 0, 0, 0, 0, 0, 0, 0])?;
     let char_id = call_full(c, PLAYER_CHAR_ID, [player_full, second, 0, 0, 0, 0, 0, 0])?;
     let gm = gm_ptr(c) as u32;
-    let slot = sx((p as u32) << 2);
-    c.sw(
-        gm.wrapping_add(slot as u32).wrapping_add(GM_CHARS),
-        (char_id as u32) as u64,
-    );
+    let slot = (p as u32) << 2;
+    set_man_word(c, gm, slot.wrapping_add(GM_CHARS), char_id as u32);
     Ok(())
 }
 
 /// The common handler 8 save/load forwarder: call the stream's virtual method at `slot` with
-/// `(stream + delta, self, 0x2c)`; `self` is forwarded whole.
+/// `(stream + delta, self, 0x2c)`; `self` is forwarded whole. The window over the handler's
+/// bytes is the caller's.
 fn gm_handler8_forward(c: &mut Cpu, self_full: u64, stream_full: u64, slot: u32) -> R<()> {
     let stream = stream_full as u32;
     let vt = rd32(c, stream);
@@ -268,17 +302,14 @@ pub fn gm_handler8_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
         let rider = race_rider(c, race2, idx_off);
         let dnf = read_rider(c, rider, |r| r.did_not_finish);
         if dnf != 0 {
-            let time = u64::from(crate::gamemode::out_time(c));
-            c.sw(this.wrapping_add(idx_off).wrapping_add(4), time);
-            c.sw(STANDINGS.wrapping_add(idx_off), time);
+            let time = crate::gamemode::out_time(c);
+            set_mp_race_word(c, this, idx_off.wrapping_add(4), time);
+            c.sw(STANDINGS.wrapping_add(idx_off), u64::from(time));
             c.sw(OUT_FLAGS.wrapping_add(idx_off), 1);
         } else {
             let finish_rider = race_rider(c, race as u32, idx_off);
             let finish = read_rider(c, finish_rider, |r| r.finish_tick);
-            c.sw(
-                this.wrapping_add(idx_off).wrapping_add(4),
-                (finish as u32) as u64,
-            );
+            set_mp_race_word(c, this, idx_off.wrapping_add(4), finish as u32);
             c.sw(STANDINGS.wrapping_add(idx_off), (finish as u32) as u64);
             c.sw(OUT_FLAGS.wrapping_add(idx_off), 0);
         }
@@ -288,10 +319,11 @@ pub fn gm_handler8_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
         return Ok(0);
     }
     let gm = gm_ptr(c) as u32;
-    let bound = sx(rd32(c, gm.wrapping_add(GM_COUNT)).wrapping_add(2)) as i32 as i64;
+    let bound = sx(man_count(c, gm).wrapping_add(2)) as i32 as i64;
     if bound > 0 {
         let mut i: i64 = 0;
-        let mut times_ptr = this.wrapping_add(4);
+        // `time[i]`, by byte offset in the handler.
+        let mut times_off = 4u32;
         let mut standings_ptr = STANDINGS;
         loop {
             let rider = sx(race_rider(c, race as u32, (i as u32) << 2));
@@ -299,15 +331,15 @@ pub fn gm_handler8_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
             let finished = FpuF32::ZERO.le(timer);
             if !finished && (i as u64) != idx_full {
                 let estimate = call_full(c, RIDER_ESTIMATE, [rider, 0, 0, 0, 0, 0, 0, 0])?;
-                c.sw(times_ptr, (estimate as u32) as u64);
+                set_mp_race_word(c, this, times_off, estimate as u32);
             }
-            let current = c.lw(times_ptr);
-            c.sw(standings_ptr, (current as u32) as u64);
+            let current = mp_race_word(c, this, times_off);
+            c.sw(standings_ptr, current as u64);
             i = sx((i as u32).wrapping_add(1)) as i32 as i64;
-            times_ptr = times_ptr.wrapping_add(4);
+            times_off = times_off.wrapping_add(4);
             standings_ptr = standings_ptr.wrapping_add(4);
             let gm_now = gm_ptr(c) as u32;
-            let limit = sx(rd32(c, gm_now.wrapping_add(GM_COUNT)).wrapping_add(2)) as i32 as i64;
+            let limit = sx(man_count(c, gm_now).wrapping_add(2)) as i32 as i64;
             if !(i < limit) {
                 break;
             }
@@ -325,21 +357,26 @@ pub fn gm_handler8_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
         with_rider(c, rider, |r| r.should_celebrate_at_finish = 0);
     }
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_F9C), 1);
+    with_game_mode_man(c, gm, |m| m.are_results_locked = 1);
     Ok(1)
 }
 
 // --- GMHandler8_SaveState / LoadState (0x0023b038 / 0x0023b070). -------------------------------
 
-/// `void GMHandler8_SaveState(self, stream)` (0x23b038): stream slot `+8` (`v01`), 0x2c bytes.
+/// `void GMHandler8_SaveState(self, stream)` (0x23b038): stream slot `+8` (`v01`), 0x2c bytes;
+/// the stream reads the handler's bytes, written back from the typed object first.
 pub fn gm_handler8_save_state(c: &mut Cpu, self_full: u64, stream_full: u64) -> R<()> {
-    gm_handler8_forward(c, self_full, stream_full, 0x08)
+    c.peek_span(self_full as u32, 0x2c, |c| {
+        gm_handler8_forward(c, self_full, stream_full, 0x08)
+    })
 }
 
 /// `void GMHandler8_LoadState(self, stream)` (0x23b070): stream slot `+0x10` (`v02`), 0x2c
-/// bytes.
+/// bytes; the handler's bytes are lent to the stream, which writes them.
 pub fn gm_handler8_load_state(c: &mut Cpu, self_full: u64, stream_full: u64) -> R<()> {
-    gm_handler8_forward(c, self_full, stream_full, 0x10)
+    c.lend_span(self_full as u32, 0x2c, |c| {
+        gm_handler8_forward(c, self_full, stream_full, 0x10)
+    })
 }
 
 // --- GMHandler4_Reset (0x0023b268). ------------------------------------------------------------
@@ -356,52 +393,44 @@ pub fn gm_handler4_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     let player = call_full(c, BE_IFACE, [be2, 1, 0, 0, 0, 0, 0, 0])?;
     let be3 = call_full(c, BE_GET, [0; 8])?;
     let score = call_full(c, BE_IFACE, [be3, 8, 0, 0, 0, 0, 0, 0])?;
-    let gm = gm_ptr(c);
-    let g = gm as u32;
-    let mode = c.lb(EVENT_MODE);
-    c.sw(g.wrapping_add(GM_HEAT), 1);
-    c.sw(g.wrapping_add(GM_COUNT), 0);
-    c.sw(g.wrapping_add(GM_TYPE), (mode as u32) as u64);
-    c.sw(g.wrapping_add(GM_F14), 0);
-    c.sw(g.wrapping_add(GM_F8C), 0);
-    match mode {
-        6 => {
-            c.sw(g.wrapping_add(GM_F6C), 0);
-            c.sw(g.wrapping_add(GM_F68), 14);
-        }
-        7 => {
-            c.sw(g.wrapping_add(GM_F6C), 3);
-            c.sw(g.wrapping_add(GM_F68), 15);
-        }
-        8 => {
-            c.sw(g.wrapping_add(GM_F6C), 4);
-            c.sw(g.wrapping_add(GM_F68), 16);
-        }
-        _ => {}
-    }
     let gm = gm_ptr(c) as u32;
-    let level_arg = c.lw(gm.wrapping_add(GM_F68));
-    let type_arg = c.lw(gm.wrapping_add(GM_TYPE));
+    let mode = c.lb(EVENT_MODE);
+    with_game_mode_man(c, gm, |m| {
+        m.heat_num = 1;
+        m.number_ai = 0;
+        m.current_game_event = mode as u32 as i32;
+        m.sim_ai = 0;
+        m.has_point_target = 0;
+        let (next, location) = match mode {
+            6 => (0, 14),
+            7 => (3, 15),
+            8 => (4, 16),
+            _ => return,
+        };
+        m.next_location = next;
+        m.location = location;
+    });
+    let gm = gm_ptr(c) as u32;
+    let (level_arg, type_arg) = read_game_mode_man(c, gm, |m| {
+        (sx(m.location as u32), sx(m.current_game_event as u32))
+    });
     let r = call_full(
         c,
         SCORE_BEST_MEDAL,
         [score, 0, level_arg, type_arg, 0, 0, 0, 0],
     )?;
-    c.sh(this.wrapping_add(HANDLER_MEDAL), 0);
     let level2 = (r as u32).wrapping_sub(1) < 2;
     let level = if level2 {
-        2u32
+        2
     } else if r == 3 {
         1
     } else {
         0
     };
-    if level != 0 {
-        c.sh(this.wrapping_add(HANDLER_MEDAL), level as u64);
-    }
+    with_time_handler(c, this, |h| h.current_difficulty = level);
     let gm = gm_ptr(c) as u32;
-    let mode_arg = c.lw(gm.wrapping_add(GM_TYPE));
-    let medal_arg = c.lh(this.wrapping_add(HANDLER_MEDAL));
+    let mode_arg = read_game_mode_man(c, gm, |m| sx(m.current_game_event as u32));
+    let medal_arg = read_time_handler(c, this, |h| h.current_difficulty as i64 as u64);
     let seconds = call_full(
         c,
         RACE_MEDAL_SECONDS,
@@ -410,22 +439,27 @@ pub fn gm_handler4_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     let rate = updates_per_second(c);
     let limit = (seconds as u32).wrapping_mul(rate);
     let gm = gm_ptr(c) as u32;
-    c.sw(this.wrapping_add(HANDLER_TIME_LIMIT), limit as u64);
-    c.sw(gm.wrapping_add(GM_F88), 1);
-    let stored = c.lw(this.wrapping_add(HANDLER_TIME_LIMIT));
-    c.sw(gm.wrapping_add(GM_DEADLINE), (stored as u32) as u64);
-    let stored2 = c.lw(this.wrapping_add(HANDLER_TIME_LIMIT));
-    c.sw(gm.wrapping_add(GM_F74), 2);
-    c.sw(gm.wrapping_add(GM_ROUND), 2);
-    c.sw(gm.wrapping_add(GM_F7C), (stored2 as u32) as u64);
+    with_time_handler(c, this, |h| h.time_to_beat = limit);
+    with_game_mode_man(c, gm, |m| {
+        m.is_timed_event = 1;
+        m.time_limit = limit;
+        m.restore_heat = 2;
+        m.next_heat = 2;
+        m.point_target = limit;
+    });
     let vt = rd32(c, this);
     call_virtual(c, vt, VT_SLOT_5, this, &[])?;
     seat_player(c, player)?;
     let gm = gm_ptr(c) as u32;
-    for off in [GM_F9C, GM_F80, GM_F84, GM_F90, GM_F94, GM_F98] {
-        c.sw(gm.wrapping_add(off), 0);
-    }
-    c.sh(this.wrapping_add(HANDLER_COUNTER), 0);
+    with_game_mode_man(c, gm, |m| {
+        m.are_results_locked = 0;
+        m.unk_80 = 0;
+        m.is_event_done = 0;
+        m.unk_90 = 0;
+        m.unk_94 = 0;
+        m.is_last_heat = 0;
+    });
+    with_time_handler(c, this, |h| h.track_progress = 0);
     Ok(())
 }
 
@@ -447,7 +481,7 @@ pub fn gm_handler4_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     let rider = race_rider(c, race, idx_off);
     let finish = read_rider(c, rider, |r| r.finish_tick);
     c.sw(STANDINGS.wrapping_add(idx_off), (finish as u32) as u64);
-    c.sw(g.wrapping_add(GM_F9C), 1);
+    with_game_mode_man(c, g, |m| m.are_results_locked = 1);
     let race2 = race_ptr(c) as u32;
     let rider2 = race_rider(c, race2, idx_off);
     let dnf = read_rider(c, rider2, |r| r.did_not_finish);
@@ -457,21 +491,24 @@ pub fn gm_handler4_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
         let race3 = race_ptr(c) as u32;
         let rider3 = race_rider(c, race3, idx_off);
         with_rider(c, rider3, |r| r.should_celebrate_at_finish = 0);
-        c.sw(g.wrapping_add(GM_ROUND), 1);
+        with_game_mode_man(c, g, |m| m.next_heat = 1);
         c.sw(OUT_FLAGS.wrapping_add(idx_off), 1);
         return Ok(sx(race2.wrapping_add(idx_off)) as u32);
     }
-    let limit = c.lw(this.wrapping_add(HANDLER_TIME_LIMIT));
+    // Both words sign-extended, compared as unsigned 64-bit values (`sltu` of two `lw`s).
+    let limit = read_time_handler(c, this, |h| sx(h.time_to_beat));
     let finish_now = c.lw(STANDINGS.wrapping_add(idx_off));
     if limit < finish_now {
         with_rider(c, rider2, |r| r.should_celebrate_at_finish = 0);
-        c.sw(g.wrapping_add(GM_ROUND), 1);
+        with_game_mode_man(c, g, |m| m.next_heat = 1);
         c.sw(OUT_FLAGS.wrapping_add(idx_off), 0);
         return Ok(sx(OUT_FLAGS.wrapping_add(idx_off)) as u32);
     }
     with_rider(c, rider2, |r| r.should_celebrate_at_finish = 1);
-    c.sw(g.wrapping_add(GM_F84), 1);
-    let type_arg = c.lw(g.wrapping_add(GM_TYPE));
+    let type_arg = with_game_mode_man(c, g, |m| {
+        m.is_event_done = 1;
+        sx(m.current_game_event as u32)
+    });
     let rate = updates_per_second(c);
     let gold_secs = call_full(
         c,
@@ -480,7 +517,7 @@ pub fn gm_handler4_on_rider_finished(c: &mut Cpu, self_full: u64, idx_full: u64)
     )?;
     let gm2 = gm_ptr(c) as u32;
     let gold = sx((gold_secs as u32).wrapping_mul(rate));
-    let type_arg2 = c.lw(gm2.wrapping_add(GM_TYPE));
+    let type_arg2 = read_game_mode_man(c, gm2, |m| sx(m.current_game_event as u32));
     let silver_secs = call_full(
         c,
         RACE_MEDAL_SECONDS,
@@ -515,8 +552,9 @@ pub fn gm_handler4_v06(c: &mut Cpu, self_full: u64) -> R<u32> {
     let ok = !((state as i64) < 17) && (state as i64) < 22;
     if ok {
         let event_mode = c.lb(EVENT_MODE);
-        let medal = c.lh(this.wrapping_add(HANDLER_MEDAL));
-        let counter = c.lhu(this.wrapping_add(HANDLER_COUNTER));
+        let (medal, counter) = read_time_handler(c, this, |h| {
+            (h.current_difficulty as i64 as u64, h.track_progress as u64)
+        });
         let d = call_full(
             c,
             RACE_CHECKPOINT,
@@ -534,11 +572,9 @@ pub fn gm_handler4_v06(c: &mut Cpu, self_full: u64) -> R<u32> {
             let metrix = sx(read_rider(c, rider0 as u32, |r| r.metrix));
             let _ = call_full(c, METRIX_SET, [metrix, delta as u64, 0, 0, 0, 0, 0, 0])?;
         }
-        let counter_now = c.lhu(this.wrapping_add(HANDLER_COUNTER));
-        c.sh(
-            this.wrapping_add(HANDLER_COUNTER),
-            sx(counter_now.wrapping_add(1) as u32) as u64,
-        );
+        with_time_handler(c, this, |h| {
+            h.track_progress = h.track_progress.wrapping_add(1)
+        });
     }
     Ok(1)
 }
@@ -557,91 +593,73 @@ pub fn gm_handler6_reset(c: &mut Cpu, self_full: u64) -> R<u64> {
     let be2 = call_full(c, BE_GET, [0; 8])?;
     let race = call_full(c, BE_IFACE, [be2, 0, 0, 0, 0, 0, 0, 0])?;
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_F6C), u64::MAX);
-    c.sw(gm.wrapping_add(GM_F68), u64::MAX);
-    c.sw(gm.wrapping_add(GM_F74), 1);
-    c.sw(gm.wrapping_add(GM_HEAT), 1);
-    c.sw(gm.wrapping_add(GM_COUNT), 1);
-    c.sw(gm.wrapping_add(GM_F14), 0);
-    c.sw(gm.wrapping_add(GM_ROUND), 1);
+    with_game_mode_man(c, gm, |m| {
+        m.next_location = -1;
+        m.location = -1;
+        m.restore_heat = 1;
+        m.heat_num = 1;
+        m.number_ai = 1;
+        m.sim_ai = 0;
+        m.next_heat = 1;
+    });
     let seconds = call_full(c, RACE_MODE_SECONDS, [race, 1, 0, 0, 0, 0, 0, 0])?;
     let rate = updates_per_second(c);
     let deadline = (seconds as u32).wrapping_mul(rate);
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_F98), 1);
-    c.sw(gm.wrapping_add(GM_F9C), 0);
-    c.sw(gm.wrapping_add(GM_F7C), 0);
-    c.sw(gm.wrapping_add(GM_DEADLINE), deadline as u64);
-    c.sw(gm.wrapping_add(GM_F80), 0);
-    c.sw(gm.wrapping_add(GM_F84), 0);
-    c.sw(gm.wrapping_add(GM_F88), 1);
-    c.sw(gm.wrapping_add(GM_F8C), 0);
-    c.sw(gm.wrapping_add(GM_F90), 0);
-    c.sw(gm.wrapping_add(GM_F94), 0);
+    with_game_mode_man(c, gm, |m| {
+        m.is_last_heat = 1;
+        m.are_results_locked = 0;
+        m.point_target = 0;
+        m.time_limit = deadline;
+        m.unk_80 = 0;
+        m.is_event_done = 0;
+        m.is_timed_event = 1;
+        m.has_point_target = 0;
+        m.unk_90 = 0;
+        m.unk_94 = 0;
+    });
     let vt = rd32(c, this);
     call_virtual(c, vt, VT_SLOT_4, this, &[])?;
     let quick = c.lb(QUICK_RACE);
     if quick == 2 {
         let gm = gm_ptr(c) as u32;
-        c.sw(gm.wrapping_add(GM_COUNT), 0);
+        with_game_mode_man(c, gm, |m| m.number_ai = 0);
         let p0 = call_full(c, PLAYER_SLOT, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let p1 = call_full(c, PLAYER_SLOT, [player, 1, 0, 0, 0, 0, 0, 0])?;
-        let off0 = sx((p0 as u32) << 2);
-        let off1 = sx((p1 as u32) << 2);
+        let off0 = (p0 as u32) << 2;
+        let off1 = (p1 as u32) << 2;
         let char0 = call_full(c, PLAYER_CHAR_ID, [player, p0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        c.sw(
-            gm.wrapping_add(off0 as u32).wrapping_add(GM_CHARS),
-            (char0 as u32) as u64,
-        );
+        set_man_word(c, gm, off0.wrapping_add(GM_CHARS), char0 as u32);
         let name0 = call_full(c, PLAYER_NAME, [player, p0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        c.sw(
-            gm.wrapping_add(off0 as u32).wrapping_add(GM_NAMES),
-            (name0 as u32) as u64,
-        );
+        set_man_word(c, gm, off0.wrapping_add(GM_NAMES), name0 as u32);
         let char1 = call_full(c, PLAYER_CHAR_ID, [player, p1, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        c.sw(
-            gm.wrapping_add(off1 as u32).wrapping_add(GM_CHARS),
-            (char1 as u32) as u64,
-        );
+        set_man_word(c, gm, off1.wrapping_add(GM_CHARS), char1 as u32);
         let name1 = call_full(c, PLAYER_NAME, [player, p1, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        c.sw(
-            gm.wrapping_add(off1 as u32).wrapping_add(GM_NAMES),
-            (name1 as u32) as u64,
-        );
+        set_man_word(c, gm, off1.wrapping_add(GM_NAMES), name1 as u32);
         Ok(name1)
     } else {
         let gm = gm_ptr(c) as u32;
-        call_full(
-            c,
-            MEMSET,
-            [sx(gm.wrapping_add(GM_CHARS)), u64::MAX, 0x28, 0, 0, 0, 0, 0],
-        )?;
+        memset_lent(c, gm.wrapping_add(GM_CHARS), u64::MAX, 0x28)?;
         let p0 = call_full(c, PLAYER_SLOT, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let second = call_full(c, PLAYER_SLOT, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let char_id = call_full(c, PLAYER_CHAR_ID, [player, second, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        let off0 = sx((p0 as u32) << 2);
-        c.sw(
-            gm.wrapping_add(off0 as u32).wrapping_add(GM_CHARS),
-            (char_id as u32) as u64,
-        );
+        let off0 = (p0 as u32) << 2;
+        set_man_word(c, gm, off0.wrapping_add(GM_CHARS), char_id as u32);
         let p2 = call_full(c, PLAYER_SLOT, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let opponent = call_full(c, RACE_OPPONENT, [race, 0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        let opp_off = sx((p2 as u32).wrapping_add(1).wrapping_shl(2));
-        c.sw(
-            gm.wrapping_add(opp_off as u32).wrapping_add(GM_CHARS),
-            (opponent as u32) as u64,
-        );
+        let opp_off = (p2 as u32).wrapping_add(1).wrapping_shl(2);
+        set_man_word(c, gm, opp_off.wrapping_add(GM_CHARS), opponent as u32);
         let p4 = call_full(c, PLAYER_SLOT, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        let final_v0 = sx((p4 as u32).wrapping_add(1).wrapping_shl(2));
-        c.sw(gm.wrapping_add(final_v0 as u32).wrapping_add(GM_NAMES), 0);
-        Ok(sx(final_v0 as u32))
+        let final_v0 = (p4 as u32).wrapping_add(1).wrapping_shl(2);
+        set_man_word(c, gm, final_v0.wrapping_add(GM_NAMES), 0);
+        Ok(sx(final_v0))
     }
 }
 
@@ -662,47 +680,40 @@ pub fn gm_handler7_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     let score = call_full(c, BE_IFACE, [be3, 8, 0, 0, 0, 0, 0, 0])?;
     let gm = gm_ptr(c) as u32;
     let mode = c.lb(EVENT_MODE);
-    c.sw(gm.wrapping_add(GM_HEAT), 1);
-    c.sw(gm.wrapping_add(GM_COUNT), 0);
-    c.sw(gm.wrapping_add(GM_TYPE), (mode as u32) as u64);
-    c.sw(gm.wrapping_add(GM_F14), 0);
-    match mode {
-        9 => {
-            c.sw(gm.wrapping_add(GM_F6C), 5);
-            c.sw(gm.wrapping_add(GM_F68), 14);
-        }
-        10 => {
-            c.sw(gm.wrapping_add(GM_F6C), 6);
-            c.sw(gm.wrapping_add(GM_F68), 15);
-        }
-        11 => {
-            c.sw(gm.wrapping_add(GM_F6C), 4);
-            c.sw(gm.wrapping_add(GM_F68), 16);
-        }
-        _ => {}
-    }
+    with_game_mode_man(c, gm, |m| {
+        m.heat_num = 1;
+        m.number_ai = 0;
+        m.current_game_event = mode as u32 as i32;
+        m.sim_ai = 0;
+        let (next, location) = match mode {
+            9 => (5, 14),
+            10 => (6, 15),
+            11 => (4, 16),
+            _ => return,
+        };
+        m.next_location = next;
+        m.location = location;
+    });
     let gm = gm_ptr(c) as u32;
-    let level_arg = c.lw(gm.wrapping_add(GM_F68));
-    let type_arg = c.lw(gm.wrapping_add(GM_TYPE));
+    let (level_arg, type_arg) = read_game_mode_man(c, gm, |m| {
+        (sx(m.location as u32), sx(m.current_game_event as u32))
+    });
     let r = call_full(
         c,
         SCORE_BEST_MEDAL,
         [score, 0, level_arg, type_arg, 0, 0, 0, 0],
     )?;
-    c.sh(this.wrapping_add(HANDLER_MEDAL), 0);
     let level = if r < 3 {
-        2u32
+        2
     } else if r == 3 {
         1
     } else {
         0
     };
-    if level != 0 {
-        c.sh(this.wrapping_add(HANDLER_MEDAL), level as u64);
-    }
+    with_point_handler(c, this, |h| h.current_difficulty = level);
     let gm = gm_ptr(c) as u32;
-    let mode_arg = c.lw(gm.wrapping_add(GM_TYPE));
-    let medal_arg = c.lh(this.wrapping_add(HANDLER_MEDAL));
+    let mode_arg = read_game_mode_man(c, gm, |m| sx(m.current_game_event as u32));
+    let medal_arg = read_point_handler(c, this, |h| h.current_difficulty as i64 as u64);
     let seconds = call_full(
         c,
         RACE_MEDAL_SECONDS,
@@ -710,10 +721,12 @@ pub fn gm_handler7_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     )?;
     let gm = gm_ptr(c) as u32;
     let target = (seconds as u32).wrapping_mul(100);
-    c.sw(this.wrapping_add(HANDLER_TIME_LIMIT), target as u64);
-    c.sw(gm.wrapping_add(GM_F7C), target as u64);
-    let type_arg2 = c.lw(gm.wrapping_add(GM_TYPE));
-    let medal_arg2 = c.lh(this.wrapping_add(HANDLER_MEDAL));
+    with_point_handler(c, this, |h| h.score_to_beat = target as i32);
+    let type_arg2 = with_game_mode_man(c, gm, |m| {
+        m.point_target = target;
+        sx(m.current_game_event as u32)
+    });
+    let medal_arg2 = read_point_handler(c, this, |h| h.current_difficulty as i64 as u64);
     let limit_secs = call_full(
         c,
         RACE_LIMIT_SECONDS,
@@ -722,22 +735,26 @@ pub fn gm_handler7_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     let rate = updates_per_second(c);
     let deadline = (limit_secs as u32).wrapping_mul(rate);
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_F74), 2);
-    c.sw(gm.wrapping_add(GM_ROUND), 2);
-    c.sw(gm.wrapping_add(GM_DEADLINE), deadline as u64);
+    with_game_mode_man(c, gm, |m| {
+        m.restore_heat = 2;
+        m.next_heat = 2;
+        m.time_limit = deadline;
+    });
     let vt = rd32(c, this);
     call_virtual(c, vt, VT_SLOT_4, this, &[])?;
     seat_player(c, player)?;
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_F8C), 1);
-    c.sw(gm.wrapping_add(GM_F9C), 0);
-    c.sw(gm.wrapping_add(GM_F80), 0);
-    c.sw(gm.wrapping_add(GM_F84), 0);
-    c.sw(gm.wrapping_add(GM_F88), 1);
-    c.sw(gm.wrapping_add(GM_F90), 0);
-    c.sw(gm.wrapping_add(GM_F94), 0);
-    c.sw(gm.wrapping_add(GM_F98), 0);
-    c.sh(this.wrapping_add(HANDLER_COUNTER), 0);
+    with_game_mode_man(c, gm, |m| {
+        m.has_point_target = 1;
+        m.are_results_locked = 0;
+        m.unk_80 = 0;
+        m.is_event_done = 0;
+        m.is_timed_event = 1;
+        m.unk_90 = 0;
+        m.unk_94 = 0;
+        m.is_last_heat = 0;
+    });
+    with_point_handler(c, this, |h| h.track_progress = 0);
     Ok(())
 }
 
@@ -848,11 +865,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::difftest::{hold_live, hold_live_at};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::gamemode::{GameModeMan, MpRaceHandler, PointHandler, TimeHandler};
     use ssx3_game_base::race::Rider;
 
     // The offsets of typed fields, to fill the block.
@@ -1180,6 +1198,13 @@ mod tests {
         };
     }
 
+    /// Write every typed object back and drop it: the typed-only rate tests then read and write
+    /// the fixture's blocks raw.
+    fn released(c: &mut Cpu) {
+        c.flush_objects();
+        c.forget_objects(0, u32::MAX);
+    }
+
     fn world_chain(c: &mut Cpu) {
         put32(c, GAME_GP.wrapping_sub(0x848), WORLD);
         put32(c, WORLD + WORLD_GAME, GAME);
@@ -1302,6 +1327,8 @@ mod tests {
         }
         c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
         c.g[A1][0] = idx_full;
+        maybe_stale::<GameModeMan>(c, &mut r, GM);
+        maybe_stale::<MpRaceHandler>(c, &mut r, SELF);
     }
 
     // Branches: first active check 0 vs nonzero (including high-word-only nonzero); the rider
@@ -1353,6 +1380,7 @@ mod tests {
         put32(c, STREAM_VT + slot + 4, fakes::FAKE);
         c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
         c.g[A1][0] = high_bits(&mut r, seed + 1) | STREAM as u64;
+        maybe_stale::<MpRaceHandler>(c, &mut r, SELF);
     }
 
     // Branches: straight line. One virtual call through slot +8 (`v01`) on the stream object
@@ -1418,6 +1446,8 @@ mod tests {
             put32(c, CFG + CFG_UNWIND_AT, ((seed / 5) % 12) as u32);
         }
         c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        maybe_stale::<GameModeMan>(c, &mut r, GM);
+        maybe_stale::<TimeHandler>(c, &mut r, SELF);
     }
 
     // Branches: three BE_GET/BE_IFACE pairs (kinds 0, 1, 8 with whole lanes); event modes
@@ -1523,6 +1553,8 @@ mod tests {
         }
         c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
         c.g[A1][0] = high_bits(&mut r, seed + 1) | idx as u64;
+        maybe_stale::<GameModeMan>(c, &mut r, GM);
+        maybe_stale::<TimeHandler>(c, &mut r, SELF);
     }
 
     // Branches: DNF (360000 + out flag 1), over the handler's time limit (out flag 0), gold
@@ -1596,6 +1628,7 @@ mod tests {
             put32(c, CFG + CFG_UNWIND_AT, ((seed / 7) % 5) as u32);
         }
         c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        maybe_stale::<TimeHandler>(c, &mut r, SELF);
     }
 
     // Branches: race state below 17, inside 17..21, at/above 22 and noncanonical high-word
@@ -1648,6 +1681,7 @@ mod tests {
             put32(c, CFG + CFG_UNWIND_AT, ((seed / 7) % 11) as u32);
         }
         c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        maybe_stale::<GameModeMan>(c, &mut r, GM);
     }
 
     // Branches: QUICK_RACE == 2 (two-player: two slot queries, characters and names at both
@@ -1706,6 +1740,8 @@ mod tests {
             put32(c, CFG + CFG_UNWIND_AT, ((seed / 7) % 12) as u32);
         }
         c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+        maybe_stale::<GameModeMan>(c, &mut r, GM);
+        maybe_stale::<PointHandler>(c, &mut r, SELF);
     }
 
     // Branches: event modes 9/10/11 (level+medal entries) and 12/8/0/255 (no entries); score
@@ -1731,9 +1767,11 @@ mod tests {
         let run = |hz: u32| {
             let mut c = crate::difftest::fresh();
             gm4_reset_fixture(&mut c, 0);
+            released(&mut c);
             put32(&mut c, CFG + CFG_UNWIND_AT, u32::MAX);
             ssx3_game_base::tick::set_for_test(&mut c, hz);
             gm_handler4_reset(&mut c, SELF as u64).unwrap();
+            c.flush_objects();
             (c.bus.read32(SELF + 4), c.bus.read32(GM + GM_DEADLINE))
         };
         let (limit60, deadline60) = run(60);
@@ -1759,6 +1797,7 @@ mod tests {
                 for (out, time) in [(1, 6000 * hz), (0, 360_000)] {
                     let mut c = crate::difftest::fresh();
                     fixture(&mut c, 0);
+                    released(&mut c);
                     put32(&mut c, CFG + CFG_UNWIND_AT, u32::MAX);
                     ssx3_game_base::tick::set_for_test(&mut c, hz);
                     with_rider(&mut c, RIDERS, |r| {
@@ -1778,6 +1817,7 @@ mod tests {
         let run = |seed: u32, hz: u32| {
             let mut c = crate::difftest::fresh();
             gm4_finished_fixture(&mut c, seed);
+            released(&mut c);
             put32(&mut c, CFG + CFG_UNWIND_AT, u32::MAX);
             let idx = (seed / 5) % 6;
             let k = hz / 60;
@@ -1803,9 +1843,11 @@ mod tests {
         let run = |seed: u32, hz: u32| {
             let mut c = crate::difftest::fresh();
             gm6_reset_fixture(&mut c, seed);
+            released(&mut c);
             put32(&mut c, CFG + CFG_UNWIND_AT, u32::MAX);
             ssx3_game_base::tick::set_for_test(&mut c, hz);
             gm_handler6_reset(&mut c, SELF as u64).unwrap();
+            c.flush_objects();
             c.bus.read32(GM + GM_DEADLINE)
         };
         for seed in [0u32, 1] {
@@ -1821,9 +1863,11 @@ mod tests {
         let run = |seed: u32, hz: u32| {
             let mut c = crate::difftest::fresh();
             gm7_reset_fixture(&mut c, seed);
+            released(&mut c);
             put32(&mut c, CFG + CFG_UNWIND_AT, u32::MAX);
             ssx3_game_base::tick::set_for_test(&mut c, hz);
             gm_handler7_reset(&mut c, SELF as u64).unwrap();
+            c.flush_objects();
             (
                 c.bus.read32(GM + GM_DEADLINE),
                 c.bus.read32(SELF + 4),

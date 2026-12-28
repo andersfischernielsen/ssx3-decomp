@@ -6,7 +6,13 @@ use crate::waits::{At, SCANLINE_CYCLES, pass_to_event};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::bolt_file::{
+    BANKS, SLOTS, read_bolt_slot, read_bolt_totals, slot_addr, totals_addr, with_bolt_slot,
+    with_bolt_totals,
+};
 
+/// The cache's words as the fixtures address them (`tBoltFile` and the totals).
+#[cfg(test)]
 mod bolt {
     pub const TABLE_COUNT: u32 = 10;
     pub const SLOTS_PER_TABLE: u32 = 256;
@@ -17,6 +23,7 @@ mod bolt {
     pub const PENDING: u32 = 0x10c;
     pub const TIMER: u32 = 0x114;
     pub const PENDING_COUNT: u32 = 0xb4004;
+    pub const TOTALS: u32 = 0xb4000;
 }
 
 const ASYNC_IS_DONE: u32 = 0x003d_f980;
@@ -65,33 +72,41 @@ fn discard_async_result(c: &mut Cpu, handle: u64) -> Flow {
     result.map(|_| ())
 }
 
+/// `BoltFile_CacheUpdate(cache)` (0x19d250): one pass over the cache's ten banks of 256 slots
+/// (`ssx3_game_base::bolt_file`, one slot lookup per slot). A slot that is loading with its async
+/// flag set is polled: when the load is done (exactly 1) its handle is released (read again after
+/// the poll), the block unpacked into the cache, the slot made idle-loaded (`flags` 1 while it is
+/// referenced, else 0) and synchronous, and the load thread count dropped; when no load thread is
+/// left the next queued slot of the bank is started. Any other slot that is queued is loaded while
+/// no load thread runs (the count read before the slot's state, as the old body did).
 pub fn bolt_file_cache_update(c: &mut Cpu, cache: u64) -> Flow {
     let base = cache as u32;
-    let pending_count = base.wrapping_add(bolt::PENDING_COUNT);
-    for table in 0..bolt::TABLE_COUNT {
-        let bank = base.wrapping_add(table * bolt::TABLE_BYTES);
-        for index in 0..bolt::SLOTS_PER_TABLE {
-            let slot = bank.wrapping_add(index * bolt::SLOT_BYTES);
-            if c.lw(slot.wrapping_add(bolt::PENDING)) != 0
-                && c.lw(slot.wrapping_add(bolt::STATE)) == 2
-            {
-                let handle = c.lw(slot.wrapping_add(bolt::HANDLE));
-                if call(c, ASYNC_IS_DONE, &[handle])? != 1 {
+    let totals = totals_addr(base);
+    for bank in 0..BANKS {
+        for index in 0..SLOTS {
+            let slot = slot_addr(base, bank, index);
+            let (is_async, flags, handle) =
+                read_bolt_slot(c, slot, |s| (s.is_async, s.flags, s.async_handle));
+            if is_async != 0 && flags == 2 {
+                if call(c, ASYNC_IS_DONE, &[sx(handle as u32)])? != 1 {
                     continue;
                 }
-                let handle = c.lw(slot.wrapping_add(bolt::HANDLE));
-                discard_async_result(c, handle)?;
-                call(c, BOLT_UNPACK, &[cache, table as u64, sx(slot)])?;
-                let keep = c.lw(slot.wrapping_add(bolt::TIMER)) != 0;
-                c.sw(slot.wrapping_add(bolt::STATE), u64::from(keep));
-                c.sw(slot.wrapping_add(bolt::PENDING), 0);
-                let count = (c.lw(pending_count) as u32).wrapping_sub(1);
-                c.sw(pending_count, count as u64);
-                if count as i32 <= 0 {
-                    call(c, BOLT_START_NEXT, &[cache, table as u64])?;
+                let handle = read_bolt_slot(c, slot, |s| s.async_handle);
+                discard_async_result(c, sx(handle as u32))?;
+                call(c, BOLT_UNPACK, &[cache, bank as u64, sx(slot)])?;
+                with_bolt_slot(c, slot, |s| {
+                    s.flags = (s.ref_count != 0) as i32;
+                    s.is_async = 0;
+                });
+                let threads = with_bolt_totals(c, totals, |t| {
+                    t.num_load_threads = t.num_load_threads.wrapping_sub(1);
+                    t.num_load_threads
+                });
+                if threads <= 0 {
+                    call(c, BOLT_START_NEXT, &[cache, bank as u64])?;
                 }
-            } else if c.lw(pending_count) as i64 <= 0 && c.lw(slot.wrapping_add(bolt::STATE)) == 3 {
-                call(c, BOLT_LOAD, &[cache, table as u64, index as u64])?;
+            } else if read_bolt_totals(c, totals, |t| t.num_load_threads) <= 0 && flags == 3 {
+                call(c, BOLT_LOAD, &[cache, bank as u64, index as u64])?;
             }
         }
     }
@@ -241,6 +256,7 @@ mod tests {
     use super::*;
     use crate::difftest::{self, DATA, fakes, fill};
     use fakes::{fall_back, hook, prev_cell};
+    use ssx3_game_base::bolt_file::{BoltSlot, BoltTotals};
 
     const GATE: u32 = DATA + 0x3f1b0;
     const MAGIC: u32 = 0x6e13_000c;
@@ -359,11 +375,16 @@ mod tests {
         CACHE_OWNER + table * bolt::TABLE_BYTES + index * bolt::SLOT_BYTES
     }
 
+    /// A cache word as the guest sees it (through a live slot or the totals when adopted).
+    fn peek32(c: &mut Cpu, at: u32) -> u32 {
+        c.peek_span(at, 4, |c| c.bus.read32(at))
+    }
+
     fn load_fixture_slot(c: &mut Cpu, slot: u32) {
-        c.bus.write32(slot + bolt::STATE, 2);
-        c.bus.write32(slot + bolt::HANDLE, slot ^ CACHE_HANDLE_KEY);
-        c.bus.write32(slot + bolt::PENDING, 0x8000_0000);
-        c.bus.write32(slot + bolt::TIMER, 0x7654_3210);
+        difftest::store32(c, slot + bolt::STATE, 2);
+        difftest::store32(c, slot + bolt::HANDLE, slot ^ CACHE_HANDLE_KEY);
+        difftest::store32(c, slot + bolt::PENDING, 0x8000_0000);
+        difftest::store32(c, slot + bolt::TIMER, 0x7654_3210);
     }
 
     fn record_cache_slot(c: &mut Cpu, at: u32, slot: u32) {
@@ -371,10 +392,10 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            let value = c.bus.read32(slot + offset);
+            let value = peek32(c, slot + offset);
             c.bus.write32(at + 0x60 + index as u32 * 4, value);
         }
-        let count = c.bus.read32(CACHE_OWNER + bolt::PENDING_COUNT);
+        let count = peek32(c, CACHE_OWNER + bolt::PENDING_COUNT);
         c.bus.write32(at + 0x70, count);
         c.bus.write32(at + 0x74, slot);
     }
@@ -407,15 +428,16 @@ mod tests {
                 // The handle must be reloaded after this callback. A result
                 // other than exactly 1 must skip the slot even if it is now
                 // queued and the outstanding count is nonpositive.
-                c.bus.write32(
+                difftest::store32(
+                    c,
                     slot + bolt::HANDLE,
                     handle as u32 ^ CACHE_RELEASED_HANDLE_BIT,
                 );
-                c.bus
-                    .write32(slot + bolt::STATE, if answer == 1 { 4 } else { 3 });
-                c.bus.write32(slot + bolt::TIMER, 0x1122_3344);
+                difftest::store32(c, slot + bolt::STATE, if answer == 1 { 4 } else { 3 });
+                difftest::store32(c, slot + bolt::TIMER, 0x1122_3344);
                 if slot == cache_slot(0, 0) {
-                    c.bus.write32(
+                    difftest::store32(
+                        c,
                         pending_count,
                         [0, 1, u32::MAX, 0x8000_0000][variant as usize % 4],
                     );
@@ -424,7 +446,8 @@ mod tests {
             }
             ASYNC_GET_RESULT => {
                 let slot = c.bus.read32(CACHE_CURRENT_SLOT);
-                assert_eq!(c.g[A0][0], sx(c.bus.read32(slot + bolt::HANDLE)));
+                let handle = sx(peek32(c, slot + bolt::HANDLE));
+                assert_eq!(c.g[A0][0], handle);
                 assert_eq!(c.g[A1][0], 0);
                 record_cache_slot(c, at, slot);
                 let status = c.g[A2][0] as u32;
@@ -433,8 +456,8 @@ mod tests {
                     c.bus.write32(status + index * 4, value);
                     c.bus.write32(at + 0x80 + index * 4, value);
                 }
-                c.bus.write32(slot + bolt::TIMER, 0);
-                c.bus.write32(pending_count, 0x1234_5678 ^ variant);
+                difftest::store32(c, slot + bolt::TIMER, 0);
+                difftest::store32(c, pending_count, 0x1234_5678 ^ variant);
                 0xabcd_0000_8765_4321
             }
             BOLT_UNPACK => {
@@ -448,10 +471,11 @@ mod tests {
                 record_cache_slot(c, at, slot);
                 let linear_index = (slot - CACHE_OWNER) / bolt::SLOT_BYTES;
                 let timer = [0, 0x8000_0000, 7, u32::MAX][(linear_index + variant) as usize % 4];
-                c.bus.write32(slot + bolt::TIMER, timer);
-                c.bus.write32(slot + bolt::STATE, 0x7123_4567);
-                c.bus.write32(slot + bolt::PENDING, 0xffff_ffff);
-                c.bus.write32(
+                difftest::store32(c, slot + bolt::TIMER, timer);
+                difftest::store32(c, slot + bolt::STATE, 0x7123_4567);
+                difftest::store32(c, slot + bolt::PENDING, 0xffff_ffff);
+                difftest::store32(
+                    c,
                     pending_count,
                     [1, 2, 0, u32::MAX, 0x8000_0000, 0x8000_0001, 0x7fff_ffff, 3]
                         [variant as usize % 8],
@@ -466,14 +490,17 @@ mod tests {
                     ((slot - CACHE_OWNER) / bolt::TABLE_BYTES) as u64
                 );
                 record_cache_slot(c, at, slot);
-                assert_eq!(c.bus.read32(slot + bolt::PENDING), 0);
-                let keep = c.bus.read32(slot + bolt::TIMER) != 0;
-                assert_eq!(c.bus.read32(slot + bolt::STATE), u32::from(keep));
-                assert!(c.bus.read32(pending_count) as i32 <= 0);
-                c.bus
-                    .write32(pending_count, [0, 1, 0x8000_0000, 2][variant as usize % 4]);
-                c.bus.write32(cache_slot(4, 0) + bolt::STATE, 3);
-                c.bus.write32(cache_slot(4, 0) + bolt::PENDING, 0);
+                assert_eq!(peek32(c, slot + bolt::PENDING), 0);
+                let keep = peek32(c, slot + bolt::TIMER) != 0;
+                assert_eq!(peek32(c, slot + bolt::STATE), u32::from(keep));
+                assert!(peek32(c, pending_count) as i32 <= 0);
+                difftest::store32(
+                    c,
+                    pending_count,
+                    [0, 1, 0x8000_0000, 2][variant as usize % 4],
+                );
+                difftest::store32(c, cache_slot(4, 0) + bolt::STATE, 3);
+                difftest::store32(c, cache_slot(4, 0) + bolt::PENDING, 0);
                 0xcdef_0000_a987_6543
             }
             BOLT_LOAD => {
@@ -484,15 +511,15 @@ mod tests {
                 assert!(index < bolt::SLOTS_PER_TABLE as u64);
                 let slot = cache_slot(table as u32, index as u32);
                 record_cache_slot(c, at, slot);
-                assert_eq!(c.bus.read32(slot + bolt::STATE), 3);
-                let count = c.bus.read32(pending_count);
+                assert_eq!(peek32(c, slot + bolt::STATE), 3);
+                let count = peek32(c, pending_count);
                 assert!(count as i32 <= 0);
                 load_fixture_slot(c, slot);
-                c.bus.write32(pending_count, count.wrapping_add(1));
+                difftest::store32(c, pending_count, count.wrapping_add(1));
                 if slot == cache_slot(0, 1) {
                     load_fixture_slot(c, cache_slot(0, 2));
                 } else if slot == cache_slot(4, 0) {
-                    c.bus.write32(cache_slot(9, 254) + bolt::STATE, 3);
+                    difftest::store32(c, cache_slot(9, 254) + bolt::STATE, 3);
                 }
                 0xdef0_0000_ba98_7654
             }
@@ -755,6 +782,17 @@ mod tests {
             CACHE_OWNER + bolt::PENDING_COUNT,
             [0, 1, 2, 3, u32::MAX, 0x8000_0000, 0x7fff_ffff, 0x8000_0001][variant as usize],
         );
+        // Half of the seeds run with the cache adopted (`BoltFile_CacheInit` adopts it in the
+        // game; the guest words inverted so a raw read shows); the fakes go through `peek32` and
+        // `difftest::store32`.
+        if fakes::mix(0x19d2_5000_0000_0000 ^ seed as u64) & 1 == 0 {
+            for table in 0..bolt::TABLE_COUNT {
+                for index in 0..bolt::SLOTS_PER_TABLE {
+                    difftest::adopt_stale::<BoltSlot>(c, cache_slot(table, index));
+                }
+            }
+            difftest::adopt_stale::<BoltTotals>(c, CACHE_OWNER + bolt::TOTALS);
+        }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(COUNT, 0);
         c.bus.write32(UNWIND, u32::MAX);

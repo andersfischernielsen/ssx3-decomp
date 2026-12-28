@@ -11,6 +11,8 @@
 //! `inCharge == 0` path; the frame address is published into the owner's `+0x6e8`/`+0x6c0`
 //! hook fields, so the scratch frame stays live across the later calls.
 //! The rider handler's `cSpeedBoostFX` stream buffer field goes through the typed accessors in `rider_handler`, not raw offsets.
+//! The two rider-wrapper parts' `_vb$6cRider` word (`*this`) goes through `vbase`/`set_vbase`;
+//! the rider's hook words (`+0x6c0`/`+0x6d0`/`+0x6e8`) stay raw.
 //!
 //! Floats are only copied as exact bit patterns here (no arithmetic): `SnowFall_ctor` loads its
 //! three gp-relative box parameters and passes them with its fixed constants in `f12..f15` to
@@ -33,6 +35,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::with_speed_boost_fx;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -175,13 +178,13 @@ fn copy_chunk(c: &mut Cpu, src: u32, dst: u32) {
 /// Write the three owner hooks and, when `zero` (`inCharge == 0`), copy and patch the two static
 /// vtable tables into `base`, repointing `+0x6e8`/`+0x6c0` at the copies.
 fn install_rider_tables(c: &mut Cpu, this: u32, zero: bool, tables: &RiderTables, base: u32) {
-    let owner = c.bus.read32(this);
+    let owner = vbase(c, this);
     c.bus
         .write32(owner.wrapping_add(OWNER_HOOK_6E8), tables.table_a);
-    let owner = c.bus.read32(this);
+    let owner = vbase(c, this);
     c.bus
         .write32(owner.wrapping_add(OWNER_HOOK_6D0), OWNER_HOOK_STATIC_6D0);
-    let owner = c.bus.read32(this);
+    let owner = vbase(c, this);
     c.bus
         .write32(owner.wrapping_add(OWNER_HOOK_6C0), tables.table_b);
     if !zero {
@@ -197,12 +200,12 @@ fn install_rider_tables(c: &mut Cpu, this: u32, zero: bool, tables: &RiderTables
         src = src.wrapping_add(TABLE_CHUNK);
         dst = dst.wrapping_add(TABLE_CHUNK);
     }
-    let owner = c.bus.read32(this);
+    let owner = vbase(c, this);
     let tail = c.bus.read64(src);
     c.bus.write64(dst, tail);
     c.bus.write32(owner.wrapping_add(OWNER_HOOK_6E8), base);
 
-    let rider = c.bus.read32(this);
+    let rider = vbase(c, this);
     let offset = this.wrapping_sub(rider.wrapping_sub(tables.rider_offset));
     let patch_a = (c
         .bus
@@ -220,7 +223,7 @@ fn install_rider_tables(c: &mut Cpu, this: u32, zero: bool, tables: &RiderTables
         src = src.wrapping_add(TABLE_CHUNK);
         dst = dst.wrapping_add(TABLE_CHUNK);
     }
-    let owner = c.bus.read32(this);
+    let owner = vbase(c, this);
     let patch_base = c
         .bus
         .read16(tables.table_b.wrapping_add(TABLE_DELTA_OFFSET)) as u32;
@@ -247,7 +250,7 @@ pub fn player_pulse_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) ->
     let this = this_full as u32;
     if in_charge_full != 0 {
         let rider = this.wrapping_add(PULSE_RIDER_OFFSET);
-        c.bus.write32(this, rider);
+        set_vbase(c, this, rider);
         let _ = gcall(c, RIDER_CTOR, [rider])?;
     }
 
@@ -549,7 +552,7 @@ pub fn c_speed_boost_streamer_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_ful
     let this = this_full as u32;
     if in_charge_full != 0 {
         let rider = this.wrapping_add(SPEED_RIDER_OFFSET);
-        c.bus.write32(this, rider);
+        set_vbase(c, this, rider);
         let _ = gcall(c, RIDER_CTOR, [rider])?;
     }
 
@@ -644,6 +647,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, T1, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardwakefx_15`).
@@ -888,6 +892,10 @@ mod tests {
                 c.f[13] = r.edge_f32();
                 c.f[14] = r.edge_f32();
                 c.f[15] = r.edge_f32();
+                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+                if (seed / 8) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, this);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1151,6 +1159,10 @@ mod tests {
                 c.f[13] = r.edge_f32();
                 c.f[14] = r.edge_f32();
                 c.f[15] = r.edge_f32();
+                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+                if (seed / 8) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, this);
+                }
             },
             fakes::kernel_map,
             &[],

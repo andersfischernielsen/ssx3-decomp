@@ -39,6 +39,7 @@ use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{GameModule, read_metrix, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -134,10 +135,10 @@ const ORIGIN_SCALE: u32 = 0x004f_f160;
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The rider (`cRider`) fields these handlers touch raw: the parameter pointer of the computer
-/// rider (`+0x18`, the rider the AI steers), the interface (`+0x6c0`, a vtable whose address is
-/// handed on) and the position (`+0x110`, handed to `Rider_UpdateBoardLean`). The other fields go
-/// through the typed `Rider`.
+/// The words these handlers do not read through the typed `Rider`: the computer rider's
+/// `_vb$6cRider` word (`+0x18` of the AI actor, the rider the AI steers: a typed `VbPtr` read with
+/// `vbase`), the rider's interface (`+0x6c0`, a vtable whose address is handed on: it stays a guest
+/// word) and the position (`+0x110`, handed to `Rider_UpdateBoardLean`).
 const R_PARAMS: u32 = 0x18;
 const R_IFACE: u32 = 0x6c0;
 const R_POSITION: u32 = 0x110;
@@ -453,7 +454,7 @@ pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<Fpu
     if human == 0 {
         return Ok(one);
     }
-    let params = rd32(c, this + R_PARAMS);
+    let params = vbase(c, this + R_PARAMS);
     if read_rider(c, params, |r| r.glue_strength_level) == 0 {
         return Ok(one);
     }
@@ -469,7 +470,7 @@ pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<Fpu
     // d = the human's distance to the finish minus ours.
     gcall(c, GET_DIST_TO_FINISH, [human])?;
     let human_dist = FpuF32(c.f[0]);
-    let params = rd32(c, this + R_PARAMS);
+    let params = vbase(c, this + R_PARAMS);
     let (own, catch_up) = read_rider(c, params, |r| (r.dist_to_finish, r.rubber_band_behind));
     let (own, catch_up) = (FpuF32::from_f32(own), FpuF32::from_f32(catch_up));
     let d = human_dist - own;
@@ -480,7 +481,7 @@ pub fn computer_actor_rider_compute_rubber_band(c: &mut Cpu, this: u32) -> R<Fpu
             return Ok(((d - catch_up).div(catch_up) + one) * gain);
         }
     }
-    let params = rd32(c, this + R_PARAMS);
+    let params = vbase(c, this + R_PARAMS);
     let hold_back = FpuF32::from_f32(read_rider(c, params, |r| r.rubber_band_ahead));
     if hold_back.lt(d) {
         let mode = read_rider(c, params, |r| r.glue_strength_level) as u32;
@@ -1269,6 +1270,13 @@ mod tests {
                 let gain2 = pick(r, &[0x3f68_ba2e, 0x3f68_ba2e, 0x3f00_0000, alt]);
                 put_lit(c, 0x7cbc, gain2);
                 args(c, &[RIDER_A]);
+                // Half of the runs, after every raw write: the actor's `_vb$6cRider` word is a
+                // live typed word with wrong bytes behind it.
+                crate::difftest::maybe_stale::<ssx3_game_base::vbase::VbPtr>(
+                    c,
+                    r,
+                    RIDER_A + R_PARAMS,
+                );
             },
         );
     }

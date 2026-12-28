@@ -4,8 +4,9 @@
 //! `TexFlipModifier_ApplyFrame`), the animation object's end script
 //! (`AnimObject_FireEndScript`) and the move node's matrix at an index (`ModObj_GetMatrixAt`).
 //!
-//! The objects stay in guest RAM where the register-level code still reads them, through the
-//! named offsets below. Every field the old bodies read is read where they read it: the flip
+//! The spline modifier is typed (`transform_modifiers::SplineModifier`: the speed is its
+//! `velocity`); the other objects stay in guest RAM where the register-level code still reads
+//! them, through the named offsets below. Every field the old bodies read is read where they read it: the flip
 //! modifier's loop reads the count, the owner, its list, the item, the item's table and the frame
 //! again in every round (a store of the previous round can land on any of them), the end script's
 //! list is read before the call and again after it, the matrix table after the (optional) call.
@@ -44,6 +45,7 @@
 use crate::abi::{arg, arg64, farg, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use crate::transform_modifiers::with_spline_modifier;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -61,9 +63,8 @@ const WSCRIPT_RUN_OBJ_SCRIPT5_HOOK: u32 = 0x002d_1ac8;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
-/// The speed's scale (`gp - 0x2a60`) and the spline modifier's speed.
+/// The speed's scale (`gp - 0x2a60`).
 const GP_SPEED_SCALE: u32 = 0x2a60;
-const SPLINE_SPEED: u32 = 0x48;
 /// The flip modifier: the current frame, its owner, the number of flipped items, the number of
 /// frames, and the halfword outputs (`FLIP_OUT`, `FLIP_OUT_STRIDE` apart).
 const FLIP_FRAME: u32 = 0x14;
@@ -119,11 +120,13 @@ fn call64(c: &mut Cpu, f: u32, args: [u64; 4]) -> R<u64> {
 
 // --- Spline modifier. --------------------------------------------------------------------------
 
-/// `SplineModifier_SetSpeed(this; f12 = speed)`: the speed times the scale, stored at +0x48.
+/// `SplineModifier_SetSpeed(this; f12 = speed)`: the speed times the scale (the `.sdata` word at
+/// `gp - 0x2a60`), stored as the modifier's `velocity` (+0x48).
 pub fn spline_modifier_set_speed(c: &mut Cpu, this: u32, speed: FpuF32) {
     let gp = c.g[GP][0] as u32;
     let scale = FpuF32(rd32(c, gp.wrapping_sub(GP_SPEED_SCALE)));
-    wr32(c, at(this, SPLINE_SPEED), (speed * scale).0);
+    let velocity = (speed * scale).to_f32();
+    with_spline_modifier(c, this, |m| m.velocity = velocity);
 }
 
 // --- Texture flip modifier. --------------------------------------------------------------------
@@ -280,7 +283,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
+    use crate::transform_modifiers::SplineModifier;
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic.
@@ -539,8 +543,8 @@ mod tests {
 
     // Branches: the speed in `f12` (common and edge floats) times the word at `gp - 0x2a60` (the
     // real scale, the scale at other rates: half and double, 1.0, and edge floats), the product
-    // stored at +0x48 of `this`, whose upper half is random on one seed in four; nothing else of
-    // the object changes. The scale is read at every call, so a patched word is honoured (the
+    // stored at +0x48 of `this` (`velocity`: a live spline modifier on half of the seeds), whose
+    // upper half is random on one seed in four; nothing else of the object changes. The scale is read at every call, so a patched word is honoured (the
     // function has no rate conversion of its own, so no rate test).
     #[test]
     fn spline_modifier_set_speed_boundary() {
@@ -562,6 +566,7 @@ mod tests {
                 put32(c, GAME_GP - GP_SPEED_SCALE, scale);
                 args64(c, &[junk(r, THIS)]);
                 c.f[12] = fpick(r);
+                maybe_stale::<SplineModifier>(c, r, THIS);
             },
         );
     }

@@ -9,7 +9,9 @@
 //! the carve position, direction and velocity, the trail/point/edge velocity helpers at
 //! 0x2e0a10/0x2e0af4/0x2e0c88) is a Rust value; the position and the velocity are lent, in a
 //! one-call `with_stack` frame, to each `DynamicEmitter_SpawnAt` (0x003717c0, still reached by
-//! address). The rider is read through the typed `Rider`; the race objects (spray, config, curve table, trail record) stay in guest RAM
+//! address). The rider is read through the typed `Rider` and the part's `_vb$6cRider` word
+//! (`+0`) through `vbase`; the trail point the getter answers is the typed `Rider::velocity` when
+//! it is `&rider.velocity` (a window otherwise). The race objects (spray, config, curve table, trail record) stay in guest RAM
 //! at their real layouts, read through the named offsets below, and the old reload points are
 //! kept (everything is re-read after a virtual call the old body re-read after).
 //!
@@ -35,6 +37,7 @@ use ssx3_game_base::race::rider_handler::{
     BOARD_WAKE_FX, DynamicSprayFx, read_board_wake_fx, read_dynamic_spray_fx,
 };
 use ssx3_game_base::race::{Rider, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -46,7 +49,7 @@ const EMITTER_INDICES: u32 = 0x004a_3b10;
 /// `D_004FF120`: the zero vector the idle spawns pass as their velocity.
 const ZERO_VEC: u32 = 0x004f_f120;
 
-/// `cDynamicSprayFX` fields.
+/// `cDynamicSprayFX` fields: the part's `_vb$6cRider` word (`vbase`).
 const FX_OBJ: u32 = 0x00;
 const FX_COLOUR: u32 = 0x90;
 const FX_POS: u32 = 0xa0;
@@ -57,6 +60,8 @@ const SURF_ROW: u32 = 0xb0;
 const RIDER_VTABLE: u32 = 0x6c0;
 /// Slot `+0x10` of the `rider+0x6c0` sub-object: the trail point getter (`{i16 delta; u32 fn}`).
 const VT_TRAIL_POINT: u32 = 0x10;
+/// `cRider::mVelocity` (`Rider::velocity`): what the trail-point getter answers in the game.
+const RIDER_VELOCITY: u32 = 0x1e0;
 
 /// Spray configuration fields.
 const CFG_FULL: u32 = 0x64;
@@ -207,16 +212,22 @@ fn lcg(s: u32) -> u32 {
     (s.wrapping_mul(0x0001_8fcd).wrapping_add(0x00e9_507c) & 0x007f_ffff) | 0x3f80_0000
 }
 
-/// The rider's trail-point getter (virtual slot `+0x10` of `rider+0x6c0`): the address of the
-/// trail vector. The rider and slot are re-read every call.
-fn rider_trail_point(c: &mut Cpu, fx: u32) -> R<u32> {
-    let rider = lw32(c, fx.wrapping_add(FX_OBJ));
+/// The rider's trail-point getter (virtual slot `+0x10` of `rider+0x6c0`), read once after the
+/// call: the rider's typed velocity when the getter answers `&rider.velocity` (the game's
+/// `Rider_GetVelocity`), else the vector at the answer through a window. The rider and slot are
+/// re-read every call.
+fn rider_trail_point(c: &mut Cpu, fx: u32) -> R<V4> {
+    let rider = vbase(c, fx.wrapping_add(FX_OBJ));
     let base = rider.wrapping_add(RIDER_VTABLE);
     let vt = lw32(c, base);
     let delta = c.bus.read16(vt.wrapping_add(VT_TRAIL_POINT)) as i16 as i32 as u32;
     let func = lw32(c, vt.wrapping_add(VT_TRAIL_POINT + 4));
-    let v0 = call_full(c, func, [sx(base.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
-    Ok(v0 as u32)
+    let vptr = call_full(c, func, [sx(base.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])? as u32;
+    Ok(if vptr == rider.wrapping_add(RIDER_VELOCITY) {
+        rider_vec(c, rider, |r| r.velocity)
+    } else {
+        c.peek_at(&[vptr], |c| rdq(c, vptr))
+    })
 }
 
 // --- cDynamicSprayFX_UpdateEmitter1 (0x002e02b8). ----------------------------------------------
@@ -341,7 +352,7 @@ fn burst(c: &mut Cpu, gp: u32, fx: u32, base: u32, indices: [u32; 2]) -> R<()> {
             VuF32::ONE,
         ];
         let scaled = vscale_f(vadd(dir, spread), f3);
-        let owner = lw32(c, fx.wrapping_add(FX_OBJ));
+        let owner = vbase(c, fx.wrapping_add(FX_OBJ));
         let owner_vel = vscale(rider_vec(c, owner, |r| r.velocity), VuF32(0x3f40_0000));
         let vel = vadd(scaled, owner_vel);
 
@@ -381,7 +392,7 @@ fn carve(c: &mut Cpu, gp: u32, fx: u32, base: u32, indices: [u32; 2], chances: [
     let state_at = gp.wrapping_add(GP_RANDOM_STATE);
 
     // f5 = min(|axis . forward| * 1.5, 1).
-    let rider = lw32(c, fx.wrapping_add(FX_OBJ));
+    let rider = vbase(c, fx.wrapping_add(FX_OBJ));
     let axis = rider_vec(c, rider, |r| r.ground_side);
     let forward = fx_q(c, fx, |d| d.velocity_dir);
     let aligned = vu_dot(axis, forward).abs() * FpuF32(0x3fc0_0000);
@@ -446,7 +457,7 @@ fn carve(c: &mut Cpu, gp: u32, fx: u32, base: u32, indices: [u32; 2], chances: [
         let vel = if turn {
             let cfg = fx_u(c, fx, |d| d.mp_surf_data);
             let has_trail = lw32(c, cfg.wrapping_add(CFG_TRAIL)) != 0;
-            let rider = lw32(c, fx.wrapping_add(FX_OBJ));
+            let rider = vbase(c, fx.wrapping_add(FX_OBJ));
             let mut trail = None;
             if has_trail {
                 let owner = read_rider(c, rider, |r| r.rider_handler);
@@ -539,7 +550,7 @@ fn trail_velocity(c: &mut Cpu, gp: u32, fx: u32, dirv: V4, r1: u32, cfg: u32, re
     c.bus.write32(state_at, r4);
     let side_scale = ((FpuF32(r4) - one) * f5 + f29) * len;
     let side = vscale_f(fx_q(c, fx, |d| d.board_forward), side_scale);
-    let rider = lw32(c, fx.wrapping_add(FX_OBJ));
+    let rider = vbase(c, fx.wrapping_add(FX_OBJ));
     let up = vscale_f(rider_vec(c, rider, |r| r.ground_normal), len * f6);
     vadd(vel0, vadd(side, up))
 }
@@ -549,12 +560,12 @@ fn trail_velocity(c: &mut Cpu, gp: u32, fx: u32, dirv: V4, r1: u32, cfg: u32, re
 /// (`curves + index * 0xe8`: `+0xd8`, `+0xdc`, `+0xe0` (also by `fx+0xbc`)), plus the spray
 /// direction scaled by `|lean|`, the record's `+0xe4` and `fx+0xbc`.
 fn point_velocity(c: &mut Cpu, fx: u32, dirv: V4, index: u32) -> R<V4> {
-    let vptr = rider_trail_point(c, fx)?;
+    let point = rider_trail_point(c, fx)?;
     let curves = fx_u(c, fx, |d| d.spray_data);
     let rec = curves.wrapping_add(index.wrapping_mul(CURVE_STRIDE));
     let d8 = VuF32(lw32(c, rec.wrapping_add(CURVE_D8)));
-    let trail = vscale(c.peek_at(&[vptr], |c| rdq(c, vptr)), d8);
-    let rider = lw32(c, fx.wrapping_add(FX_OBJ));
+    let trail = vscale(point, d8);
+    let rider = vbase(c, fx.wrapping_add(FX_OBJ));
     let up = rider_vec(c, rider, |r| r.ground_normal);
     let dc = VuF32(lw32(c, rec.wrapping_add(CURVE_DC)));
     let sum1 = vadd(trail, vscale(up, dc));
@@ -596,9 +607,9 @@ fn edge_velocity(c: &mut Cpu, gp: u32, fx: u32, r1: u32) -> R<V4> {
     ];
     let ramp = if ratio.le(one) { ratio } else { one };
 
-    let vptr = rider_trail_point(c, fx)?;
-    let trail = vscale_f(c.peek_at(&[vptr], |c| rdq(c, vptr)), f24);
-    let rider = lw32(c, fx.wrapping_add(FX_OBJ));
+    let point = rider_trail_point(c, fx)?;
+    let trail = vscale_f(point, f24);
+    let rider = vbase(c, fx.wrapping_add(FX_OBJ));
     let up = vscale_f(
         vscale_f(rider_vec(c, rider, |r| r.ground_normal), f25),
         ramp,
@@ -654,9 +665,10 @@ mod tests {
     const TRAIL_BASE: u32 = 0xc;
     const TRAIL_HEAD: u32 = 0xb4;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
+    use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardwakefx_13`).
     const GATE: u32 = DATA + 0x3e50;
@@ -690,6 +702,9 @@ mod tests {
     const CTL_VEL_UNWIND_AT: u32 = 0x0c;
     const CTL_SPAWNS: u32 = 0x10;
     const CTL_VELS: u32 = 0x14;
+    /// Nonzero: the trail getter answers the calling rider's own velocity (`rider + 0x1e0`, the
+    /// typed field) instead of `TRAILV`.
+    const CTL_OWN_VEL: u32 = 0x18;
     const GET_VELOCITY: u32 = 0x0014_0910;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
@@ -749,8 +764,9 @@ mod tests {
         }
     }
 
-    /// The rider's trail getter: answers `TRAILV` and rewrites the curve pointer, the rider and the
-    /// velocity scale, which the typed body must re-read after the call.
+    /// The rider's trail getter: answers `TRAILV` (or, with `CTL_OWN_VEL`, the calling rider's
+    /// velocity) and rewrites the curve pointer, the rider and the velocity scale, which the typed
+    /// body must re-read after the call.
     fn fake_get_velocity(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -767,9 +783,19 @@ mod tests {
             FX + FX_CURVES,
             if n % 2 == 0 { NEW_CURVE } else { CURVE },
         );
-        put32(c, FX + FX_OBJ, if n % 2 == 0 { NEW_OBJ } else { OBJ });
+        // The `_vb$6cRider` word may be adopted.
+        store32(c, FX + FX_OBJ, if n % 2 == 0 { NEW_OBJ } else { OBJ });
         put32(c, FX + FX_VEL_SCALE, (0x3f00_0000u32 + 0x1_0000 * n) ^ 4);
-        c.g[V0][0] = sx(TRAILV);
+        // The calling rider, from `this = rider + 0x6c0 + delta`.
+        let delta = c.bus.read16(VT + VT_TRAIL_POINT) as i16 as i32 as u32;
+        let rider = (c.g[A0][0] as u32)
+            .wrapping_sub(delta)
+            .wrapping_sub(RIDER_VTABLE);
+        c.g[V0][0] = sx(if c.bus.read32(CTL + CTL_OWN_VEL) != 0 {
+            rider + RIDER_VEL
+        } else {
+            TRAILV
+        });
         if c.bus.read32(CTL + CTL_VEL_UNWIND_AT) == n + 1 {
             c.pc = 0xdead_0000;
         } else {
@@ -857,6 +883,8 @@ mod tests {
                     0
                 },
             );
+            // A third of the seeds: the getter answers the rider's own (typed) velocity.
+            put32(c, CTL + CTL_OWN_VEL, ((seed / 3) % 3 == 1) as u32);
             fill(c, &mut r, FX, 0x200 / 4);
             fill(c, &mut r, OBJ, 0x900 / 4);
             fill(c, &mut r, NEW_OBJ, 0x900 / 4);
@@ -1009,6 +1037,10 @@ mod tests {
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
             arm(c);
+            // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+            if (seed / 2) % 2 == 1 {
+                adopt_stale::<VbPtr>(c, FX + FX_OBJ);
+            }
         });
     }
 }

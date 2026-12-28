@@ -24,7 +24,13 @@
 //! leftovers of void functions, the LO/HI scratch of `mult`, the VU0 register/ACC/Q leftovers of
 //! the wall-hit length calculation, and the callee-saved `f20` save/restore of
 //! `SSXAudioSystem_UpdateRiderAirState` (the air time is a Rust value). Kernel services: none
-//! (the sound lock calls are guest calls).
+//! (the sound lock calls are guest calls), and the event check at the back edge of
+//! `SSXAudioSystem_IsTrackedSoundPlaying`'s ring walk.
+//!
+//! The stream system's virtual-base word (`+0x118`) and its own first word are read with
+//! `audio_vbase`/`vbase`: the typed words once the creator adopted them. The wall-hit sound reads
+//! the rider controller's velocity through a pointer a virtual call returns (`peek_at` window; no
+//! value core for it yet).
 
 use crate::abi::{arg, arg64};
 use crate::board_loops::LoopOutput;
@@ -36,9 +42,10 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, CROWD_SYS, SsxAudio, read_audio, read_audio_base, with_audio,
+    BANK_MANAGER, CROWD_SYS, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
 };
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -129,8 +136,11 @@ const SPEECH_RIDER_20B9: u32 = 0x5744;
 #[cfg(test)]
 const SPEECH_RIDER_20B9_INDEX: u32 = 0x5748;
 
-/// `SSXAudioSystem` fields used by these functions.
-const SYS_AUDIO: u32 = 0x118;
+/// `SSXAudioSystem` fields used by these functions. `+0x118` is the stream system's
+/// virtual-base word (`cMusicSys::_vb$10cStreamSys`), read with `audio_vbase`; the stream
+/// system's own first word (the bank manager) is read with `vbase`.
+#[cfg(test)]
+const SYS_AUDIO: u32 = SsxAudio::MUSIC_SYS_VBASE;
 #[cfg(test)]
 const SYS_UBER_RIDER_ID: u32 = 0x5820;
 #[cfg(test)]
@@ -611,8 +621,8 @@ pub fn ssx_audio_system_play_wall_hit_sound(
     if (trigger as i64) < 0 {
         return Ok(());
     }
-    let player = c.lw(this.wrapping_add(SYS_AUDIO)) as u32;
-    let clock_obj = c.lw(player) as u32;
+    let player = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let clock_obj = vbase(c, player);
     let clock = read_audio_base(c, clock_obj, BANK_MANAGER, |a| a.monitor_counter as u32);
     let until = sx(clock.wrapping_add(WALLHIT_TRACK_MS));
     call_words(
@@ -858,8 +868,8 @@ pub fn ssx_audio_system_is_tracked_sound_playing(
                 if handle == 0 {
                     return Ok(1);
                 }
-                let audio = rd32(c, this.wrapping_add(SYS_AUDIO));
-                let sys = rd32(c, audio);
+                let audio = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+                let sys = vbase(c, audio);
                 let monitor = sys.wrapping_add(BANK_MONITOR_OFFSET);
                 let got = call_words(c, BANK_MONITOR_FIND_INSTANCE, &[sx(monitor), handle, 1])?;
                 index = index.wrapping_add(5);
@@ -871,9 +881,6 @@ pub fn ssx_audio_system_is_tracked_sound_playing(
                 break;
             }
             write_snap = read_audio(c, this, |a| a.play_history.head as u32);
-            if event_due(c) {
-                deliver_event_here(c, 0x0029_5088);
-            }
         }
     }
     Ok(0)
@@ -1046,6 +1053,17 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the virtual-base words at `words` (their blocks made stale) on about half the
+    /// seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for &at in words {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_9`).
     const GATE: u32 = DATA + 0x2360;
@@ -1992,6 +2010,7 @@ mod tests {
                     _ => (0x1u64 << 32) | 7,
                 };
                 put64(c, CFG_TRIGGER, trigger);
+                adopt_vbases(c, seed, &[W_THIS + SYS_AUDIO, W_PLAYER]);
             },
         );
     }
@@ -2443,6 +2462,7 @@ mod tests {
             }
             c.g[A1][0] = key64;
             c.g[A2][0] = sub64;
+            adopt_vbases(c, seed, &[this + SYS_AUDIO, T_AUDIO]);
         });
     }
 }

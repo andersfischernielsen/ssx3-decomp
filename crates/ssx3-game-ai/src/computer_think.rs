@@ -11,6 +11,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_computer_fields};
+use ssx3_game_base::vbase::vbase;
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (
@@ -31,10 +32,12 @@ const SHOULD_RESET_PATH: u32 = 0x0010_d1a0;
 /// `ComputerActorRider_ShouldAttackBack(ai)`.
 const SHOULD_ATTACK_BACK: u32 = 0x0010_da10;
 
-/// The computer rider (the virtual-base pointer in the ground motion part, not a named field).
+/// The computer rider (the ground motion's `_vb$6cRider` word, a typed `VbPtr` read with `vbase`).
 const AI_RIDER: u32 = 0x18;
 /// The current behaviour, a pointer to a member function: `this` delta, vtable index (negative
 /// when the function is not virtual), and the function or the offset of the vtable pointer.
+/// `ComputerFields` skips these words on purpose (they end at `input`, `+0xf40`): they stay guest
+/// words, read raw.
 const AI_BEHAVIOUR_DELTA: u32 = 0xf44;
 const AI_BEHAVIOUR_INDEX: u32 = 0xf46;
 const AI_BEHAVIOUR_FUNCTION: u32 = 0xf48;
@@ -61,7 +64,7 @@ fn lanes(a: Vec4, b: Vec4, op: fn(VuF32, VuF32) -> VuF32) -> Vec4 {
 /// value. `vf3` to `vf5` keep the vectors, as the old body left them. Typed callers (the cruise
 /// and air steps) hand the target straight to `compute_steer_value` instead of a guest vector.
 pub fn steer_target_value(c: &mut Cpu, ai: u32, gp: u32) -> (Vec4, VuF32) {
-    let rider = c.bus.read32(ai.wrapping_add(AI_RIDER));
+    let rider = vbase(c, ai.wrapping_add(AI_RIDER));
     let (nearest, position, ahead) =
         read_rider(c, rider, |x| (x.path_pos, x.position, x.aim_target_pos));
     let to_path = lanes(
@@ -496,6 +499,14 @@ mod tests {
                     let answer = ATTACK_BACKS[seed as usize / 4 % 4];
                     c.bus.write64(ATTACK_BACK, answer);
                     c.bus.write32(AI + AI_NO_LATE_TRICK, 1);
+                    // Half of the runs, after every raw write: the `_vb$6cRider` word is a live
+                    // typed word with wrong bytes behind it.
+                    if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                            c,
+                            AI + AI_RIDER,
+                        );
+                    }
                 },
                 without_search_entry,
                 &[],
@@ -592,6 +603,14 @@ mod tests {
                 c.g[A0][0] = NOISE | OUTPUTS[seed as usize % 7] as u64;
                 c.g[A1][0] = NOISE | AI as u64;
                 vu0_controls::seed(c, &mut r);
+                // Half of the runs, after every raw write: the `_vb$6cRider` word is a live typed
+                // word with wrong bytes behind it (not where the output covers it: the game never
+                // writes a steer target over the actor's own word).
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1
+                    && OUTPUTS[seed as usize % 7] != AI + 0x10
+                {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, AI + AI_RIDER);
+                }
             },
             fakes::kernel_map,
             &[],

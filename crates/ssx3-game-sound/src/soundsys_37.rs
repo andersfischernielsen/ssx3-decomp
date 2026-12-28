@@ -29,7 +29,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{SsxAudio, read_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
 
 use crate::soundsys_10::{bm, bm_mut, set_position as set_slot_position};
 
@@ -42,8 +42,11 @@ const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
-/// The audio handle: pointed-at monitor and the bank/sound id arrays.
-const HANDLE_MONITOR: u32 = 0x0;
+/// The audio handle (the audio system): the monitor (bank manager) through the
+/// `cBankSys::_vb$12cBankManager` word at `+0` (read with `audio_vbase`) and the bank/sound id
+/// arrays.
+#[cfg(test)]
+const HANDLE_MONITOR: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const HANDLE_BANKS: u32 = 0x4;
 #[cfg(test)]
@@ -185,7 +188,7 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
 /// `handle->arrays[field][monitor->pushCount] = value`, re-reading the monitor pointer, the
 /// array pointer (`field` reads it from the audio system) and the count at the old points.
 fn store_id_array(c: &mut Cpu, handle: u32, field: fn(&SsxAudio) -> u32, value: u32) {
-    let monitor = rd32(c, handle.wrapping_add(HANDLE_MONITOR));
+    let monitor = audio_vbase(c, handle, SsxAudio::BANK_SYS_VBASE);
     let arr = read_audio(c, handle, field);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     wr32(c, arr.wrapping_add(count.wrapping_shl(2)), value);
@@ -225,7 +228,7 @@ pub(crate) fn set_position(c: &mut Cpu, monitor: u32, position: u32) {
 /// default record on `*(handle)`'s embedded bank and store `bank`/`sound` into the handle's
 /// bank-id and sound-id arrays at the new slot.
 pub fn audio_push_params_bank_sound(c: &mut Cpu, handle: u32, bank: u32, sound: u32) -> R<()> {
-    let monitor = rd32(c, handle);
+    let monitor = audio_vbase(c, handle, SsxAudio::BANK_SYS_VBASE);
     push_play_record(c, monitor)?;
     store_id_array(c, handle, |a| a.bank_sys_bank, bank);
     store_id_array(c, handle, |a| a.bank_sys_patch, sound);
@@ -238,7 +241,7 @@ pub fn audio_push_params_bank_sound(c: &mut Cpu, handle: u32, bank: u32, sound: 
 /// `Audio_PushParamsBankSound`, then play the new pushed sound
 /// (`Audio_PlayPushedSound(handle)`).
 pub fn audio_play_sound(c: &mut Cpu, handle: u32, bank: u32, sound: u32) -> R<()> {
-    let monitor = rd32(c, handle);
+    let monitor = audio_vbase(c, handle, SsxAudio::BANK_SYS_VBASE);
     push_play_record(c, monitor)?;
     store_id_array(c, handle, |a| a.bank_sys_bank, bank);
     store_id_array(c, handle, |a| a.bank_sys_patch, sound);
@@ -258,12 +261,12 @@ pub fn audio_play_sound_volume(
     sound: u32,
     volume: u32,
 ) -> R<()> {
-    let monitor = rd32(c, handle);
+    let monitor = audio_vbase(c, handle, SsxAudio::BANK_SYS_VBASE);
     push_play_record(c, monitor)?;
     store_id_array(c, handle, |a| a.bank_sys_bank, bank);
     store_id_array(c, handle, |a| a.bank_sys_patch, sound);
 
-    let monitor = rd32(c, handle);
+    let monitor = audio_vbase(c, handle, SsxAudio::BANK_SYS_VBASE);
     set_volume(c, monitor, volume);
 
     let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [handle])?;
@@ -322,6 +325,15 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the handle's virtual-base word (its block made stale) on about half the seeds,
+    /// after every raw write of the fixture.
+    fn adopt_vbase(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            crate::difftest::adopt_stale::<VbPtr>(c, HANDLE + HANDLE_MONITOR);
+        }
+    }
 
     const GATE: u32 = DATA + 0x2520;
     const MAGIC: u32 = 0x5e20_0043;
@@ -454,6 +466,7 @@ mod tests {
                 let mut r = base(c, seed, 0x002b_a448, 0x002b_a448);
                 let count = [0xffff_ffffu32, 0, 1, 2][(seed % 4) as usize];
                 setup_monitor(c, &mut r, count);
+                adopt_vbase(c, seed);
                 c.g[A0][0] = sx(HANDLE);
                 c.g[A1][0] = sx(r.next_u32());
                 c.g[A2][0] = sx(r.next_u32());
@@ -476,6 +489,7 @@ mod tests {
                 let mut r = base(c, seed, 0x002b_a6b0, 0x002b_a6b0);
                 let count = [0xffff_ffffu32, 0, 1, 2][(seed % 4) as usize];
                 setup_monitor(c, &mut r, count);
+                adopt_vbase(c, seed);
                 c.g[A0][0] = sx(HANDLE);
                 c.g[A1][0] = sx(r.next_u32());
                 c.g[A2][0] = sx(r.next_u32());
@@ -520,6 +534,7 @@ mod tests {
                     c.bus
                         .write32(HANDLE + HANDLE_SOUNDS, count_addr.wrapping_sub(slot << 2));
                 }
+                adopt_vbase(c, seed);
 
                 c.g[A0][0] = sx(HANDLE);
                 c.g[A1][0] = sx(bank);

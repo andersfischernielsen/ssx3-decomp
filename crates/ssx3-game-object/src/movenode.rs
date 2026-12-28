@@ -15,6 +15,9 @@
 //! float argument bits around its allocation call. `ModObj_v50` computes the two box corners
 //! with VU `vsub`/`vadd` lane order on [`Vec4`] and publishes the final VF3/VF4/VF5 values.
 //!
+//! Typed state (area `ob`, list O4-4): `ModObj_v50` reads the old box `GetTransformBounds`
+//! answers through `read_box` (the transform modifiers' `tBoundBox` parts, `obj_node::BoundBox`).
+//!
 //! Accepted Rule 4 bridge: `ModObj_v50` builds its `0x40`-byte box/old-box scratch at the old
 //! frame's window in a Rust scratch frame and lends it to the `ModifierBlock_SetTransformBounds`
 //! and `SpatialHash_Update` calls (typed-owned, read-only for both callees). The minimum box is
@@ -40,7 +43,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::obj_node::{BLOCK_RAILS, node_instance, read_box};
 use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, tex_flip_of, transform_of};
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
@@ -109,7 +112,6 @@ const MODEL_EXTRA: u32 = 0x94;
 /// `0x4ff1a0`: the identity matrix handed to the draw when the object has its own matrix.
 const IDENTITY_MATRIX: u64 = 0x004f_f1a0;
 const FLOAT_ONE: u32 = 0x3f80_0000;
-const BLOCK_RAIL_LIST: u32 = 0x1c;
 const POSITION_CORNER: u32 = 0x30;
 
 const SLOT_V14_DELTA: u32 = 0x40;
@@ -269,7 +271,7 @@ pub fn mod_obj_set_rail_modifier(c: &mut Cpu, this_full: u64, item_full: u64) ->
         )?;
     }
     let block = block_of(c, self_lo);
-    let list = sx((block as u32).wrapping_add(BLOCK_RAIL_LIST));
+    let list = sx((block as u32).wrapping_add(BLOCK_RAILS));
     call_full(
         c,
         RAIL_MODIFIER_LIST_PUSH_FRONT,
@@ -547,8 +549,9 @@ fn corner_by_radius(c: &mut Cpu, pos_lo: u32, radius: Vec4, add: bool) -> Vec4 {
     corner
 }
 
-/// `void cMoveNode::updateOverlapSystem()` (0x0035_68b0): rebuild the modifier block's bounds
-/// around the object's position with the block radius, move the object in the spatial hash from
+/// `void cMoveNode::updateOverlapSystem()` (0x0035_68b0): keep the modifier block's old bounds
+/// (`GetTransformBounds`, read typed through `read_box`), rebuild them around the object's
+/// position with the block radius, move the object in the spatial hash from
 /// the old bounds to the new ones, then notify the block implementation (slot 0xc0).
 pub fn mod_obj_v50(c: &mut Cpu, this_full: u64) -> R<()> {
     let self_lo = this_full as u32;
@@ -566,9 +569,14 @@ pub fn mod_obj_v50(c: &mut Cpu, this_full: u64) -> R<()> {
             MODIFIER_BLOCK_GET_TRANSFORM_BOUNDS,
             [block, 0, 0, 0, 0, 0, 0, 0],
         )?;
-        let bounds_lo = bounds as u32;
-        let old_min = c.bus.read128(bounds_lo);
-        let old_max = c.bus.read128(bounds_lo.wrapping_add(0x10));
+        // The old box: the transform modifier's typed `tBoundBox` (guest bytes when no typed box
+        // lives there); `lq` ignores the low four address bits.
+        let (old_min, old_max) = read_box(c, bounds as u32 & !0xf, |b| {
+            (
+                Vec4::from_f32s(b.min).to_bits(),
+                Vec4::from_f32s(b.max).to_bits(),
+            )
+        });
         c.bus.write128(base.wrapping_add(BOX_OLD_OFF), old_min);
         c.bus
             .write128(base.wrapping_add(BOX_OLD_OFF + 0x10), old_max);
@@ -2585,6 +2593,10 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             maybe_stale::<ModPart>(c, &mut r, SELF);
             maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
+            // The old box as a transform modifier's typed box: adopted on half the seeds.
+            if seed % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::obj_node::BoundBox>(c, OLD_BOX);
+            }
         });
     }
 

@@ -17,23 +17,27 @@
 //! The getters (`PositionModifier_GetMatrix`, `MagnetModifier_v18`, `SplineModifier_v18`,
 //! `MultiSplineModifier_v18`) call slot 3 `updateTransform()` of the modifier when its dirty word
 //! is set, `this` only: no body behind the slot reads `a1`. `MultiSplineModifier_v03` (the slot-3
-//! method) is a tail call of `MultiSplineModifier_UpdateNodes`, made through the function table
-//! (so the call is seen and replaceable like any other). `ParentModifier_UpdateTransform` asks
-//! its parent object's `hasAnimMats()` (slot 26): with animation matrices the parent's matrix at
+//! method) is `MultiSplineModifier_UpdateNodes` (a tail call in the old body; a direct call).
+//! The spline modifier's dirty word is its typed `RootTransformDirty`.
+//! `ParentModifier_UpdateTransform` asks its parent object's `hasAnimMats()` (slot 26): with animation matrices the parent's matrix at
 //! `index` (slot 29, a pointer; the four rows are copied to the matrix at +0x50), else
 //! `Instance_GetNodeMatrix` fills it; then the translation row grows by the offset at +0x30
 //! rotated by the matrix (`vel + M * offset`, VU lane order) and the dirty word is cleared.
 //!
 //! `MultiSplineModifier_UpdateNodes` spreads the nodes evenly over the path (`start + i *
-//! length / count`, wrapped into `[0, length)`), evaluates the path at each, derives the yaw
+//! length / count`, wrapped into `[0, length)`), evaluates the path at each (the value core
+//! `spline_eval_segment` on the cursor at +0x48; the point is stored into the node's typed path
+//! vectors, `MultiNodePath`), derives the yaw
 //! (modes 2 and 3) and the pitch (modes 1 and 3) from the direction (`-atan(dy / dx)` and
 //! `atan(dz / |dxy|)`, put into the right quadrant by `pi` or `+-pi/2`), writes the node object's
 //! matrix (the rotation rows from the sines and cosines, the position) and, with a spin angle,
 //! multiplies it by the rotation about the world up axis. The distance table is a Rust array
-//! (the old frame held 256 words); the node states, the node objects, the path and the matrices
-//! stay in RAM. Guest reads and stores keep the old order (the node's object may alias the
-//! node's state, which the matrix stores overwrite before the position is copied): the node
-//! object array and the mode are read again after every path call, the state array pointer once.
+//! (the old frame held 256 words); the node objects, their matrices (#403: the renderer reads
+//! them) and the key records stay in RAM. Guest reads and stores keep the old order (the node's
+//! object may alias the node's state, which the matrix stores overwrite before the position is
+//! copied: the matrix is lent, and the position read through the node's path part): the node
+//! object array and the mode are read again after every path evaluation, the state array pointer
+//! once.
 //!
 //! Whole registers: the pointers handed to callees and the answers of the slots are whole
 //! registers (a pointer field is a sign-extended `lw`, `this + offset` arithmetic wraps on the
@@ -44,9 +48,9 @@
 //! for callees that do not read them (none is an argument of the interface; the typed side passes
 //! zeros); the FPU leftovers and the VU0 status flags; a node count above 256, the node loop
 //! outgrowing the distance table and a spin angle that turns non-zero while the nodes are updated
-//! (the old frame holds garbage there: the machine stops with a message).
-//! The old body's `f13` after the spin matrix is `sin(spin) * up.z`; the path and angle calls log
-//! it, so the typed side leaves exactly that value there.
+//! (the old frame holds garbage there: the machine stops with a message); the `f13` the old body
+//! leaves for the sine, cosine and arc tangent calls (`sin(spin) * up.z` after the spin matrix),
+//! which take `f12` only.
 //!
 //! VU0 state: the two bodies that do VU work, `ParentModifier_UpdateTransform` and
 //! `MultiSplineModifier_UpdateNodes`, leave the VF registers and the accumulator they wrote (all
@@ -54,15 +58,17 @@
 //! 3 might still depend on them (no such reader is proven absent). The typed math keeps its
 //! values in Rust; `leave_vf` / `leave_acc` publish the final values where the old body wrote
 //! them: `updateTransform` after its last call, `UpdateNodes` after each node's product (the
-//! next node's callees clobber them as they did). The other ten bodies run no VU code.
+//! next node's callees clobber them as they did); the path evaluation publishes the segment's
+//! (`object_spline_segment`). The other ten bodies run no VU code.
 
 use crate::abi::{addu, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::mod_state::{block_of, transform_of};
-use crate::object_call_helpers::PathFollower;
+use crate::object_spline_segment::spline_eval_segment;
 use crate::ps2f::{FpuF32, Vec4, VuF32, lanes, vu0_scratch};
 use crate::transform_modifiers::{
-    MagnetModifier, MultiSplineModifier, NodeSquares, ParentPart, PositionModifier,
+    MULTI_CURSOR_AT, MagnetModifier, MultiNodePath, MultiSplineModifier, NodeSquares, ParentPart,
+    PositionModifier, read_node_path, read_spline_modifier, with_node_path,
 };
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -82,12 +88,8 @@ type V4 = [VuF32; 4];
 const SIN_COS: u32 = 0x0031_be50;
 /// `Math_Atan(; f12 = x)`: the angle in `f0`.
 const ATAN: u32 = 0x0031_c228;
-/// `SplineModifier_EvalPathAtDistance(path, pos*, dir*, third*; f12 = distance)`.
-const EVAL_PATH_AT_DISTANCE: u32 = 0x0034_5248;
 /// `Instance_GetNodeMatrix(instance, index, matrix*)`.
 const INSTANCE_GET_NODE_MATRIX: u32 = 0x0034_fed8;
-/// `MultiSplineModifier_UpdateNodes(this)`.
-const UPDATE_NODES: u32 = 0x0035_ac20;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
@@ -129,10 +131,9 @@ const FLAG_STALE: u64 = 0x0001;
 const NODE_INSTANCE: u32 = 0x18;
 const INST_MATRIX: u32 = 0x10;
 
-/// The transform modifiers: the matrix the getter answers, and the spline's dirty word.
+/// The transform modifiers: the matrix the getter answers (it stays guest: #403).
 const POSITION_MATRIX: u32 = 0x50;
 const MAGNET_MATRIX: u32 = 0x60;
-const SPLINE_DIRTY: u32 = 0x58;
 const SPLINE_MATRIX: u32 = 0x60;
 
 /// `ParentModifier`: the matrix (rows at +0x50, the translation row at +0x80), and in the parent's
@@ -143,12 +144,7 @@ const HOLDER_PARENT: u32 = 0x0c;
 /// The parent object's v-table pointer.
 const PARENT_OBJECT_VTABLE: u32 = 0x0c;
 
-/// The path follower embedded after the multi-spline modifier’s fields.
-const MSM_PATH: u32 = 0x48;
-/// The node state (0x60 bytes): the position, the direction, the third output of the path
-/// evaluation.
-const NS_DIR: u32 = 0x10;
-const NS_THIRD: u32 = 0x20;
+/// The node state (`tMultiNode`, 0x60 bytes: the path vectors, the box, the squares).
 const NS_STRIDE: u32 = 0x60;
 /// A node object's matrix.
 const NODE_MATRIX: u32 = 0x10;
@@ -428,10 +424,10 @@ pub fn magnet_modifier_get_root_transform(c: &mut Cpu, this: u64) -> R<u64> {
     Ok(sx((this as u32).wrapping_add(MAGNET_MATRIX)))
 }
 
-/// `Matrix* SplineModifier::getRootTransform()` (0x361b90): the matrix at +0x60 (dirty word at
-/// +0x58).
+/// `Matrix* SplineModifier::getRootTransform()` (0x361b90): the matrix at +0x60, brought up to
+/// date first (slot 3) when `RootTransformDirty` (+0x58) is set.
 pub fn spline_modifier_get_root_transform(c: &mut Cpu, this: u64) -> R<u64> {
-    let dirty = rd32(c, (this as u32).wrapping_add(SPLINE_DIRTY)) != 0;
+    let dirty = read_spline_modifier(c, this as u32, |m| m.root_transform_dirty) != 0;
     update_transform_if(c, this, dirty)?;
     Ok(sx((this as u32).wrapping_add(SPLINE_MATRIX)))
 }
@@ -513,11 +509,10 @@ pub fn parent_modifier_update_transform(c: &mut Cpu, this: u64) -> R<()> {
 
 // --- MultiSplineModifier. ----------------------------------------------------------------------
 
-/// `void MultiSplineModifier::updateTransform()` (0x35a5d8, slot 3): `UpdateNodes(this)`, called
-/// through the function table with `f12` and `f13` left as they are.
+/// `void MultiSplineModifier::updateTransform()` (0x35a5d8, slot 3): `UpdateNodes(this)` (the
+/// old body's tail call through the function table; a direct call).
 pub fn multi_spline_modifier_update_transform(c: &mut Cpu, this: u64) -> R<()> {
-    call_regs(c, UPDATE_NODES, &[this])?;
-    Ok(())
+    multi_spline_modifier_update_nodes(c, this)
 }
 
 /// The sine and cosine of `angle` (the guest routine, results in a scratch frame).
@@ -530,7 +525,7 @@ fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
 }
 
 /// The rotation by `spin` about the world up axis (Rodrigues' form, the rows of a matrix with
-/// the bottom row 0, 0, 0, 1). `f13` is left as the old body's last product, `sin * up.z`.
+/// the bottom row 0, 0, 0, 1).
 fn spin_matrix(c: &mut Cpu, spin: FpuF32) -> R<[V4; 4]> {
     let (sin, cos) = sin_cos(c, spin)?;
     let one = FpuF32::ONE;
@@ -542,7 +537,6 @@ fn spin_matrix(c: &mut Cpu, spin: FpuF32) -> R<[V4; 4]> {
     let (s_ax, s_ay, s_az) = (sin * ax, sin * ay, sin * az);
     let lane = |x: FpuF32| VuF32(x.0);
     let zero = VuF32(0);
-    c.f[13] = s_az.0;
     Ok([
         [
             lane((tx * ax) + cos),
@@ -592,8 +586,9 @@ fn node_angle(c: &mut Cpu, den: FpuF32, num: FpuF32, neg: u32, pos: u32, pi: Fpu
 }
 
 /// The node object's matrix (at `obj + 0x10`) from the sines and cosines of roll, pitch and yaw,
-/// the position of the node state `st` in the translation row (read from guest RAM after the
-/// rotation rows are stored: the state may overlap the matrix), w = 1.
+/// the position of the node state `st` in the translation row (read through the node's path
+/// part after the rotation rows are stored, each lane before the store of the one before it:
+/// the state may overlap the matrix, which the caller lends), w = 1.
 fn write_node_matrix(
     c: &mut Cpu,
     obj: u32,
@@ -619,18 +614,20 @@ fn write_node_matrix(
     wrf(c, m(0x24), ((c_r * s_y) * s_p) + (s_r * c_y));
     wrf(c, m(0x28), c_r * c_p);
     wr32(c, m(0x2c), 0);
-    let x = rdf(c, st);
+    let lane = |c: &mut Cpu, i: usize| read_node_path(c, st, |p| FpuF32(p.pos[i].to_bits()));
+    let x = lane(c, 0);
     wrf(c, m(0x30), x);
-    let y = rdf(c, st.wrapping_add(4));
+    let y = lane(c, 1);
     wrf(c, m(0x34), y);
-    let z = rdf(c, st.wrapping_add(8));
+    let z = lane(c, 2);
     wrf(c, m(0x3c), FpuF32::ONE);
     wrf(c, m(0x38), z);
 }
 
-/// One node of `UpdateNodes`: the path evaluated at `dist` into the state `st`, the squared
-/// direction, the yaw and the pitch from the direction, the node object's matrix and, with a spin
-/// angle, the product with the spin matrix.
+/// One node of `UpdateNodes`: the path evaluated at `dist` (the value core on the cursor) and
+/// stored into the node's path vectors at `st`, the squared direction, the yaw and the pitch
+/// from the direction, the node object's matrix and, with a spin angle, the product with the
+/// spin matrix.
 fn update_node(
     c: &mut Cpu,
     this: u32,
@@ -640,21 +637,12 @@ fn update_node(
     pi: FpuF32,
     spin_rows: &Option<[V4; 4]>,
 ) -> R<()> {
-    let at = |o: u32| this.wrapping_add(o);
     let zero = FpuF32::ZERO;
-    c.f[12] = dist.0;
-    call_regs(
-        c,
-        EVAL_PATH_AT_DISTANCE,
-        &[
-            sx(at(MSM_PATH)),
-            sx(st),
-            sx(st.wrapping_add(NS_DIR)),
-            sx(st.wrapping_add(NS_THIRD)),
-        ],
-    )?;
-    let dir_x = rdf(c, st.wrapping_add(NS_DIR));
-    let dir_y = rdf(c, st.wrapping_add(NS_DIR + 4));
+    let point = spline_eval_segment(c, this.wrapping_add(MULTI_CURSOR_AT), dist.to_f32());
+    with_node_path(c, st, |p: &mut MultiNodePath| {
+        (p.pos, p.dir, p.ddir) = (point.pos, point.dir, point.ddir);
+    });
+    let [dir_x, dir_y, dir_z, _] = point.dir.map(|x| FpuF32(x.to_bits()));
     let squares = c.object::<NodeSquares>(NodeSquares::of(st));
     squares.x = f32::from_bits((dir_x * dir_x).0);
     squares.y = f32::from_bits((dir_y * dir_y).0);
@@ -670,7 +658,6 @@ fn update_node(
         let (sq_x, sq_y) = c.read_object(NodeSquares::of(st), |q: &NodeSquares| {
             (FpuF32(q.x.to_bits()), FpuF32(q.y.to_bits()))
         });
-        let dir_z = rdf(c, st.wrapping_add(NS_DIR + 8));
         let flat = (sq_x + sq_y).sqrt();
         zero + node_angle(c, flat, dir_z, GP_PITCH_NEG, GP_PITCH_POS, pi)?
     } else {
@@ -740,7 +727,7 @@ pub fn multi_spline_modifier_update_nodes(c: &mut Cpu, this: u64) -> R<()> {
         ));
     }
     let nodes = count.max(0) as usize;
-    let length = c.read_object(at(MSM_PATH), PathFollower::length);
+    let length = crate::transform_modifiers::read_cursor(c, at(MULTI_CURSOR_AT), |k| k.length());
     let step = length.div(FpuF32::from_i32(count));
     let mut dist = [zero; MAX_NODES];
     dist[0] = start;
@@ -912,11 +899,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image, fill, fresh};
+    use crate::difftest::fakes::{self, Map, MapFn, fall_back, hook, prev_cell};
+    use crate::difftest::{DATA, Rng, adopt_stale, elf_image, fill, fresh};
     use crate::difftest::{maybe_stale, store32};
     use crate::mod_state::{ModPart, ModifierBlock};
-    use crate::object_call_helpers::make_follower_live;
+    use crate::object_call_helpers::make_cursor_live;
+    use crate::transform_modifiers::SplineModifier;
     use std::sync::atomic::{AtomicU32, Ordering};
 
     /// The typed words as the guest lays them out.
@@ -927,6 +915,8 @@ mod tests {
     const MSM_DIRTY: u32 = 0x30;
     const MSM_STATES: u32 = 0x3c;
     const MSM_NODES: u32 = 0x44;
+    /// `cSplineModifier::RootTransformDirty`.
+    const SPLINE_DIRTY: u32 = 0x58;
     const NODE_MODIFIER_BLOCK: u32 = 0x1c;
     const POSITION_DIRTY: u32 = 0x44;
     const MAGNET_DIRTY: u32 = 0x50;
@@ -959,7 +949,7 @@ mod tests {
 
     // The fakes: slot 51 and 52 (`void(this)`), slot 3, slot 18, slot 24, slot 33 of the
     // floating node and of the animation object, slot 26 (the two real leaves, 0 and 1), slot 29,
-    // `Instance_GetNodeMatrix`, `EvalPathAtDistance` and `UpdateNodes`.
+    // `Instance_GetNodeMatrix` and `Math_SinCos` (only the typed-only halt test answers it).
     const ID_UPDATE: u32 = 1;
     const ID_TRANSFORM: u32 = 2;
     const ID_ROOT: u32 = 3;
@@ -970,8 +960,13 @@ mod tests {
     const ID_HAS_1: u32 = 8;
     const ID_GET_AT: u32 = 9;
     const ID_NODE_MATRIX: u32 = 10;
-    const ID_EVAL: u32 = 11;
-    const ID_NODES: u32 = 12;
+    const ID_SIN_COS: u32 = 11;
+
+    // Called by address by the old bodies only: the path evaluation and its segment (the typed
+    // body runs the value core), `UpdateNodes` (`updateTransform` calls it directly).
+    const EVAL_PATH_AT_DISTANCE: u32 = 0x0034_5248;
+    const EVAL_SEGMENT: u32 = 0x0034_5048;
+    const UPDATE_NODES: u32 = 0x0035_ac20;
 
     // The virtual method targets (their override slots are hooked to the fakes): real
     // implementations of each interface, the registers each body consumes noted.
@@ -994,9 +989,9 @@ mod tests {
     // The scene (all inside the scratch window): the entity (the object of the cache refreshes
     // and the getters), its two v-tables, the parent objects' two v-tables, the two holders and
     // parent objects of the parent modifier, two pointer words, the move node with its block and
-    // modifier object, the matrix sources, the path evaluation records, the node objects, the two
-    // node object arrays, the multi-spline modifier and the two node state arrays (with room
-    // below for the aliasing node objects).
+    // modifier object, the matrix sources, the path's key chain (four keys, 0x100 apart), the
+    // node objects, the two node object arrays, the multi-spline modifier and the two node state
+    // arrays (with room below for the aliasing node objects).
     const OBJ: u32 = DATA + 0x1_4000;
     const VT: [u32; 2] = [DATA + 0x1_4800, DATA + 0x1_4a00];
     const OVT: [u32; 2] = [DATA + 0x1_4c00, DATA + 0x1_4e00];
@@ -1008,7 +1003,8 @@ mod tests {
     const ROOT_OBJ: u32 = DATA + 0x1_5440;
     const MATSRC: u32 = DATA + 0x1_5500;
     const MATS: u32 = DATA + 0x1_5600;
-    const EVALDATA: u32 = DATA + 0x1_5800;
+    const KEYS: u32 = DATA + 0x1_5800;
+    const KEY_COUNT: u32 = 4;
     const NODEOBJ: u32 = DATA + 0x1_5c00;
     const OBJS: [u32; 2] = [DATA + 0x1_6000, DATA + 0x1_6400];
     const MSM: u32 = DATA + 0x1_6800;
@@ -1101,6 +1097,11 @@ mod tests {
             let v = if i < a { c.g[A0 + i][0] } else { 0 };
             c.bus.write64(at + 8 + 8 * i as u32, v);
         }
+        if id == ID_SIN_COS {
+            let (sin, cos) = sin_cos_args(c.g[A0][0], c.g[A1][0]);
+            c.bus.write64(at + 8, sin);
+            c.bus.write64(at + 0x10, cos);
+        }
         let f = if f12 { c.f[12] as u64 } else { 0 };
         c.bus.write64(at + 0x48, f);
         n
@@ -1138,16 +1139,25 @@ mod tests {
         }
     }
 
+    // `Math_SinCos`' two output pointers are scratch in the caller's frame: their absolute
+    // addresses depend on the frames above it (`updateTransform`'s old body calls `UpdateNodes`
+    // inside a frame of its own, the typed one does not), so the journal and the call log keep
+    // only the cosine pointer's distance from the sine pointer; what the callee stores there is
+    // compared through the matrices built from it.
+    fn sin_cos_args(sin: u64, cos: u64) -> (u64, u64) {
+        (0, cos.wrapping_sub(sin))
+    }
+
     // A fake call: journal the registers the real callee consumes, take the next scripted whole
-    // answer, do the fake's own work (the matrix `Instance_GetNodeMatrix` fills, the path
-    // evaluation's position, direction and third output), make the write the fixture asked for (a
+    // answer, do the fake's own work (the matrix `Instance_GetNodeMatrix` fills, the sine (the
+    // angle) and cosine (one) `Math_SinCos` stores), make the write the fixture asked for (a
     // callee that changes a field, a v-table pointer or a v-table entry), return (or unwind at the
     // chosen call index).
     fn behave(c: &mut Cpu, id: u32) {
         let (a, f12) = match id {
             ID_SET_FLOATING | ID_SET_ANIM | ID_NODE_MATRIX => (3, false),
             ID_GET_AT => (2, false),
-            ID_EVAL => (4, true),
+            ID_SIN_COS => (2, true),
             _ => (1, false),
         };
         let cnt = journal(c, id, a, f12);
@@ -1162,13 +1172,11 @@ mod tests {
                     c.bus.write128(out.wrapping_add(0x10 * row), q);
                 }
             }
-            ID_EVAL => {
-                let record = EVALDATA + 0x30 * (n % 16);
-                for (k, reg) in [A1, A2, A3].into_iter().enumerate() {
-                    let q = c.bus.read128(record + 0x10 * k as u32);
-                    let to = c.g[reg][0] as u32;
-                    c.bus.write128(to, q);
-                }
+            ID_SIN_COS => {
+                let (sin, cos) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
+                let angle = c.f[12];
+                c.bus.write32(sin, angle);
+                c.bus.write32(cos, FpuF32::ONE.0);
             }
             _ => {}
         }
@@ -1217,8 +1225,7 @@ mod tests {
         fake_has_1 s12 OVERRIDE_00361090 f_00361090__generated ID_HAS_1;
         fake_get_at s12 OVERRIDE_003610E0 f_003610e0__generated ID_GET_AT;
         fake_node_matrix s11 OVERRIDE_0034FED8 f_0034fed8__generated ID_NODE_MATRIX;
-        fake_eval s11 OVERRIDE_00345248 f_00345248__generated ID_EVAL;
-        fake_nodes s11 OVERRIDE_0035AC20 f_0035ac20__generated ID_NODES;
+        fake_sin_cos s10 OVERRIDE_0031BE50 f_0031be50__generated ID_SIN_COS;
     }
 
     // --- The fixtures. ---------------------------------------------------------------------------
@@ -1468,6 +1475,17 @@ mod tests {
         typed: fn(&mut Cpu),
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
+        run_mapped(entry, old, typed, fix, fakes::kernel_map);
+    }
+
+    // [`run`] with the calls mapped by `map`.
+    fn run_mapped(
+        entry: u32,
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+        map: MapFn,
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -1478,7 +1496,7 @@ mod tests {
                 put32(c, UNWIND_AT, u32::MAX);
                 fix(c, &mut r, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -1799,25 +1817,24 @@ mod tests {
 
     // --- MultiSplineModifier_v03. ----------------------------------------------------------------
 
-    wrapped_void!(old_msm_transform, ssx3_ee::s11::f_0035a5d8__generated);
-    wrapped_void!(
+    wrapped_void_vu!(old_msm_transform, ssx3_ee::s11::f_0035a5d8__generated, None);
+    wrapped_void_vu!(
         typed_msm_transform,
-        a_multi_spline_modifier_update_transform
+        a_multi_spline_modifier_update_transform,
+        None
     );
 
-    // The one path: `UpdateNodes(this)` through the function table (the fake journals `a0`; the
-    // call and its `f12` / `f13` are in the call log, so a direct Rust call would show); on one
-    // seed in four the call unwinds. `a0` has a random upper half on one seed in four.
+    // The one path: `UpdateNodes(this)`, a tail call through the function table in the old body
+    // (dropped from its log: it runs the real `UpdateNodes`), a direct call in the typed one; the
+    // scenes of `UpdateNodes`' boundary. `a0` has a random upper half on one seed in four.
     #[test]
     fn multi_spline_modifier_update_transform_boundary() {
-        run(
+        run_mapped(
             0x0035_a5d8,
             old_msm_transform,
             typed_msm_transform,
-            &|c, r, _| {
-                arm_random(c, r, &[], &[ID_NODES]);
-                args(c, r, MSM);
-            },
+            &nodes_fixture,
+            nodes_map,
         );
     }
 
@@ -1874,11 +1891,13 @@ mod tests {
         });
     }
 
-    // As `PositionModifier_GetMatrix`, for the dirty word at +0x58 and the matrix at +0x60.
+    // As `PositionModifier_GetMatrix`, for the dirty word at +0x58 (`RootTransformDirty`, a live
+    // spline modifier on half of the seeds) and the matrix at +0x60.
     #[test]
     fn spline_modifier_get_root_transform_boundary() {
         run(0x0036_1b90, old_spline_get, typed_spline_get, &|c, r, _| {
-            getter_fixture(c, r, SPLINE_DIRTY);
+            let this = getter_fixture(c, r, SPLINE_DIRTY);
+            maybe_stale::<SplineModifier>(c, r, this);
         });
     }
 
@@ -1906,10 +1925,7 @@ mod tests {
 
     wrapped_void_vu!(
         old_update_nodes,
-        |c: &mut Cpu| {
-            c.release_object(MSM + MSM_PATH);
-            ssx3_ee::s11::f_0035ac20__generated(c);
-        },
+        ssx3_ee::s11::f_0035ac20__generated,
         Some(&NODES_VU)
     );
     wrapped_void_vu!(
@@ -1918,12 +1934,73 @@ mod tests {
         None
     );
 
-    // The modifier with `count` nodes: mode, spin, start and length, the states (random words),
-    // the node objects (own objects, or objects that overlap the node's state, so the matrix
-    // stores overwrite what the position is read from), a second object array and the path
-    // records the fake evaluation writes (positions, directions with zero and negative
-    // components, third outputs). The game image is loaded: the real sine, cosine and arc tangent
-    // run.
+    // The old bodies evaluate the path by address (`EvalPathAtDistance`, which calls the segment
+    // entry by address): dropped from the log, the old side runs the real ones (their stores are
+    // compared in RAM, their VU0 state by the wrapper) and the typed side the value core;
+    // `UpdateNodes` itself (from `updateTransform`) the same way. The sine, cosine and arc tangent
+    // take `f12` only: the `f13` the old body leaves for them is not compared, nor the absolute
+    // addresses of the sine and cosine scratch ([`sin_cos_args`]).
+    fn nodes_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        match r[0] as u32 {
+            EVAL_PATH_AT_DISTANCE | EVAL_SEGMENT | UPDATE_NODES => Map::Drop(0),
+            SIN_COS => {
+                let mut call = *r;
+                (call[1], call[2]) = sin_cos_args(r[1], r[2]);
+                call[6] = 0;
+                Map::As(call)
+            }
+            ATAN => {
+                let mut call = *r;
+                call[6] = 0;
+                Map::As(call)
+            }
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    fn key_at(i: u32) -> u32 {
+        KEYS + 0x100 * i
+    }
+
+    // The path's key chain (the real evaluation walks it): four keys starting at `length * (i +
+    // 1) / 5` (PS2 arithmetic), their basis rows from the direction pool, with one lane zero in
+    // every row now and then (a zero direction component: the angles' zero denominators and
+    // numerators), small coefficients; the cursor on a random key with a random index.
+    fn key_chain(c: &mut Cpu, r: &mut Rng, length: u32) {
+        for i in 0..KEY_COUNT {
+            let key = key_at(i);
+            fill(c, r, key, 0x40);
+            for lane in 0..4 {
+                let zero = r.next_u32() % 4 == 0;
+                for row in 0..4 {
+                    let v = if zero { 0 } else { dir_f(r) };
+                    put32(c, key + 0x10 + 0x10 * row + 4 * lane, v);
+                }
+            }
+            for k in 0..4 {
+                let v = small_f(r);
+                put32(c, key + 0x50 + 4 * k, v);
+            }
+            let prev = if i == 0 { 0 } else { key_at(i - 1) };
+            let next = if i + 1 == KEY_COUNT { 0 } else { key_at(i + 1) };
+            put32(c, key + 0x60, prev);
+            put32(c, key + 0x64, next);
+            let share = FpuF32::from_f32((i + 1) as f32 / (KEY_COUNT + 1) as f32);
+            put32(c, key + 0x84, (FpuF32(length) * share).0);
+        }
+        let cursor = MSM + MULTI_CURSOR_AT;
+        let index = r.next_u32();
+        put32(c, cursor + 4, index);
+        let start = key_at(r.next_u32() % KEY_COUNT);
+        put32(c, cursor + 8, start);
+    }
+
+    // The modifier with `count` nodes: mode, spin, start and length, the path's key chain, the
+    // states (random words), the node objects (own objects, or objects that overlap the node's
+    // state, so the matrix stores overwrite what the position is read from) and a second object
+    // array. The game image is loaded: the real sine, cosine and arc tangent run. Last, on half
+    // of the seeds each, the cursor and the nodes' path vectors are live (adopted after every raw
+    // write, their block bytes inverted).
     fn nodes_scene(c: &mut Cpu, r: &mut Rng, count: i32, mode: u32, spin: u32) {
         elf_image(c);
         fill(c, r, MSM, 0x20);
@@ -1937,10 +2014,8 @@ mod tests {
         } else {
             pick(r, &[1.0f32, 2.0, 0.5, 4.0, 10.0, 0.0, -1.0]).to_bits()
         };
-        put32(c, MSM + MSM_PATH + 0xc, length);
-        if r.next_u32() % 2 == 0 {
-            make_follower_live(c, MSM + MSM_PATH);
-        }
+        put32(c, MSM + MULTI_CURSOR_AT + 0xc, length);
+        key_chain(c, r, length);
         put32(c, MSM + MSM_STATES, ST[0]);
         put32(c, MSM + MSM_NODES, OBJS[0]);
         for st in ST {
@@ -1968,72 +2043,77 @@ mod tests {
             put32(c, OBJS[0] + 4 * k, first);
             put32(c, OBJS[1] + 4 * k, NODEOBJ + 0x80 * ((k + 3) % 8));
         }
-        for rec in 0..16 {
-            for lane in 0..4 {
-                let (p, d, t) = (small_f(r), dir_f(r), small_f(r));
-                put32(c, EVALDATA + 0x30 * rec + 4 * lane, p);
-                put32(c, EVALDATA + 0x30 * rec + 0x10 + 4 * lane, d);
-                put32(c, EVALDATA + 0x30 * rec + 0x20 + 4 * lane, t);
+        if r.next_u32() % 2 == 0 {
+            make_cursor_live(c, MSM + MULTI_CURSOR_AT);
+        }
+        if r.next_u32() % 2 == 0 {
+            for k in 0..MAX_NODES as u32 {
+                adopt_stale::<MultiNodePath>(c, ST[0] + NS_STRIDE * k);
             }
         }
+    }
+
+    // The fixture of the two `UpdateNodes` boundaries: a random count, mode and spin angle, the
+    // scene, the modifier's typed part live, the VU0 side. On one seed in four the sine fake
+    // answers (the angle and one) and switches one field after its first call: the node objects
+    // array, the state array (ignored), the mode, the count (shrinking) or the spin angle (to zero
+    // or another value when it was not zero); its call 0..3 unwinds on one of those seeds in four.
+    fn nodes_fixture(c: &mut Cpu, r: &mut Rng, _: u32) {
+        let count = pick(r, &COUNTS);
+        let mode = pick(r, &MODES);
+        let spin = if r.next_u32() % 3 == 0 {
+            pick(r, &[0, 0x8000_0000])
+        } else if r.next_u32() % 5 == 0 {
+            r.edge_f32()
+        } else {
+            pick(r, &[0.5f32, 1.0, -0.7, 3.0, 0.001, 100.0]).to_bits()
+        };
+        nodes_scene(c, r, count, mode, spin);
+        adopt_stale::<MultiSplineModifier>(c, MSM);
+        arm_random(c, r, &[], &[]);
+        if r.next_u32() % 4 == 0 {
+            let nonzero = !FpuF32(spin).eq_s(FpuF32::ZERO);
+            let another = pick(r, &[2.0f32, -1.5, 0.25]).to_bits();
+            match r.next_u32() % 6 {
+                0 if count > 1 => {
+                    let shrunk = 1 + r.next_u32() % (count as u32 - 1);
+                    mutate(c, ID_SIN_COS, MSM + MSM_COUNT, shrunk);
+                }
+                1 => mutate(c, ID_SIN_COS, MSM + MSM_MODE, pick(r, &MODES)),
+                2 => mutate(c, ID_SIN_COS, MSM + MSM_NODES, OBJS[1]),
+                3 => mutate(c, ID_SIN_COS, MSM + MSM_STATES, ST[1]),
+                4 if nonzero => mutate(c, ID_SIN_COS, MSM + MSM_SPIN, pick(r, &[0, another])),
+                _ => put32(c, ENABLED, 1 << ID_SIN_COS),
+            }
+        }
+        vu_fixture(c, r);
+        args(c, r, MSM);
     }
 
     // Branches: the count (none, one, a few, negative, the table's size) with the distances
     // `start + i * length / count` (the step of a zero count is a division by zero) wrapped into
     // `[0, length)` (below zero: plus the length, at or above the length: minus it; a negative
     // or zero length); the spin matrix with a non-zero angle (zero of both signs: none) and the
-    // node matrix times it; the path evaluated for each node through the function table (`a0` =
-    // the path address, `a1`..`a3` the state and its direction and third output, `f12` the
-    // distance, `f13` the spin matrix's `sin * up.z`, all in the call log); the squared direction
-    // stored; the mode read after each call (2 and 3: the yaw, 1 and 3: the pitch, with zero, both
-    // signs and zero denominators); the object array read after it (the node object may overlap
-    // its state), the state pointer once and the count at the end of every node (one seed in
-    // four the fake switches one of them after the first path call: the node objects array, the
-    // state array (ignored), the mode, the count (shrinking) or the spin angle (to zero or
-    // another value when it was not zero)); the guest sine, cosine and arc tangent called in the
-    // old order; the dirty word cleared. On one armed seed in four the path call unwinds. The
-    // wrapper stores the whole VU0 state after the call (as for `ParentModifier_UpdateTransform`):
-    // with a spin angle every node leaves VF1..VF15 and ACC, so what is left is the last node's,
-    // and when the next path call clobbers part of them (half of the seeds) and unwinds, or the
-    // spin angle turns zero, the earlier node's published registers show through where the
-    // clobber did not reach.
+    // node matrix times it; the path evaluated for each node (the cursor's walk over the key
+    // chain, back, forward or neither; the cursor live or its guest words) and stored into the
+    // node's path vectors (live or guest words); the squared direction stored; the mode read
+    // after each evaluation (2 and 3: the yaw, 1 and 3: the pitch, with zero, both signs and zero
+    // denominators); the object array read after it (the node object may overlap its state: the
+    // position is read after the rotation rows are stored), the state pointer once and the count
+    // at the end of every node (switched by the sine fake on some seeds); the guest sine, cosine
+    // and arc tangent called in the old order; the dirty word cleared. The wrapper stores the
+    // whole VU0 state after the call: with a spin angle every node leaves VF1..VF15 and ACC,
+    // without one the last evaluation's VF3..VF8, VF12 and ACC show; when the sine fake clobbers
+    // part of them and unwinds, or the spin angle turns zero, the earlier published registers
+    // show through where the clobber did not reach.
     #[test]
     fn multi_spline_modifier_update_nodes_boundary() {
-        run(
+        run_mapped(
             0x0035_ac20,
             old_update_nodes,
             typed_update_nodes,
-            &|c, r, _| {
-                let count = pick(r, &COUNTS);
-                let mode = pick(r, &MODES);
-                let spin = if r.next_u32() % 3 == 0 {
-                    pick(r, &[0, 0x8000_0000])
-                } else if r.next_u32() % 5 == 0 {
-                    r.edge_f32()
-                } else {
-                    pick(r, &[0.5f32, 1.0, -0.7, 3.0, 0.001, 100.0]).to_bits()
-                };
-                nodes_scene(c, r, count, mode, spin);
-                crate::difftest::adopt_stale::<MultiSplineModifier>(c, MSM);
-                arm_random(c, r, &[], &[ID_EVAL]);
-                if r.next_u32() % 4 == 0 {
-                    let nonzero = !FpuF32(spin).eq_s(FpuF32::ZERO);
-                    let another = pick(r, &[2.0f32, -1.5, 0.25]).to_bits();
-                    match r.next_u32() % 6 {
-                        0 if count > 1 => {
-                            let shrunk = 1 + r.next_u32() % (count as u32 - 1);
-                            mutate(c, ID_EVAL, MSM + MSM_COUNT, shrunk);
-                        }
-                        1 => mutate(c, ID_EVAL, MSM + MSM_MODE, pick(r, &MODES)),
-                        2 => mutate(c, ID_EVAL, MSM + MSM_NODES, OBJS[1]),
-                        3 => mutate(c, ID_EVAL, MSM + MSM_STATES, ST[1]),
-                        4 if nonzero => mutate(c, ID_EVAL, MSM + MSM_SPIN, pick(r, &[0, another])),
-                        _ => {}
-                    }
-                }
-                vu_fixture(c, r);
-                args(c, r, MSM);
-            },
+            &nodes_fixture,
+            nodes_map,
         );
         // VF1..VF15 and ACC (the nodes with a spin angle), nothing else, Q and I never.
         let written = NODES_VU.load(Ordering::Relaxed);
@@ -2044,11 +2124,13 @@ mod tests {
     // distances computed (the old loop reads the stack beyond them), or a spin angle that turns
     // non-zero after the spin matrix was skipped (the old body multiplies by the frame's garbage)
     // has nothing to compare it with: the typed body halts. Typed only: the fatal hook marks the
-    // machine, the call fails, and the dirty word is not cleared.
+    // machine, the call fails, and the dirty word is not cleared. Only a callee can change the
+    // count or the spin angle during the update: the sine fake does here (every node calls it
+    // three times, before the spin angle is read again).
     #[test]
     fn multi_spline_modifier_update_nodes_malformed_halts() {
         const MARK: u32 = 0xdead_0b1d;
-        // (count, spin angle, the path fake's write, path calls that ran before the halt)
+        // (count, spin angle, the sine fake's write, nodes updated before the halt)
         let cases: [(i32, u32, Option<(u32, u32)>, u32); 5] = [
             (257, 0, None, 0),
             (0x7fff_ffff, 0, None, 0),
@@ -2056,39 +2138,37 @@ mod tests {
             (2, 0, Some((MSM + MSM_COUNT, 0x100)), 2),
             (3, 0, Some((MSM + MSM_SPIN, 0x3f80_0000)), 1),
         ];
-        for (seed, (count, spin, write, calls)) in cases.into_iter().enumerate() {
+        for (seed, (count, spin, write, nodes)) in cases.into_iter().enumerate() {
             let mut c = fresh();
             let mut r = fakes::machine(&mut c, seed as u32, MAGIC as u64 ^ 0x0035_ac20, 0);
             c.hooks.fatal = |c, _, _| c.cop0[0] = MARK;
             c.cop0[0] = 0;
             nodes_scene(&mut c, &mut r, count, 3, spin);
-            // Keep the matrices off the squares we check after the halt. Give each scripted
-            // direction two distinct magnitudes so swapping the cached axes is observable.
-            for i in 0..calls {
+            // Keep the matrices off the nodes we check after the halt.
+            for i in 0..nodes {
                 put32(&mut c, OBJS[0] + 4 * i, NODEOBJ + 0x80 * i);
-                let dir = EVALDATA + 0x30 * i + 0x10;
-                put32(&mut c, dir, (-2.0 - i as f32).to_bits());
-                put32(&mut c, dir + 4, (4.0 + i as f32).to_bits());
             }
             put32(&mut c, MSM + MSM_DIRTY, 0x1234_5678);
             arm(&mut c);
             c.bus.write32(CNT, 0);
-            put32(&mut c, ENABLED, 1 << ID_EVAL);
+            put32(&mut c, ENABLED, 0);
             put32(&mut c, UNWIND_AT, u32::MAX);
             if let Some((to, with)) = write {
-                mutate(&mut c, ID_EVAL, to, with);
+                mutate(&mut c, ID_SIN_COS, to, with);
             }
-            crate::difftest::adopt_stale::<MultiSplineModifier>(&mut c, MSM);
+            adopt_stale::<MultiSplineModifier>(&mut c, MSM);
             let result = multi_spline_modifier_update_nodes(&mut c, MSM as u64);
             assert!(result.is_err(), "case {seed}: the call must halt");
             assert_eq!(c.cop0[0], MARK, "case {seed}: the fatal hook ran");
-            let ran = c.bus.read32(COUNTERS + 4 * ID_EVAL);
-            assert_eq!(ran, calls, "case {seed}: path calls before the halt");
-            for i in 0..calls {
+            let ran = c.bus.read32(COUNTERS + 4 * ID_SIN_COS);
+            assert_eq!(ran, 3 * nodes, "case {seed}: sine calls before the halt");
+            for i in 0..nodes {
                 let node = ST[0] + i * NS_STRIDE;
+                let dir = read_node_path(&mut c, node, |p| p.dir);
+                let [x, y] = [dir[0], dir[1]].map(|v| FpuF32(v.to_bits()));
                 let q = c.live_object::<NodeSquares>(node + 0x50).unwrap();
-                let expected = [(4.0, 16.0), (9.0, 25.0)][i as usize];
-                assert_eq!((q.x, q.y), expected, "case {seed}, node {i}");
+                let squares = (q.x.to_bits(), q.y.to_bits());
+                assert_eq!(squares, ((x * x).0, (y * y).0), "case {seed}, node {i}");
             }
             let dirty = c.live_object::<MultiSplineModifier>(MSM).unwrap().dirty;
             assert_eq!(dirty, 0x1234_5678, "case {seed}: dirty word kept");

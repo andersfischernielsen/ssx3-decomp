@@ -16,11 +16,12 @@
 //! its VU0 macro arithmetic on [`VuF32`] (cross product, reciprocal length, quaternion product)
 //! and mirrors the pure `Math_SinCos` core from `ssx3_game_util::math_sincos` (this crate does
 //! not depend on `ssx3-game-util`); its old `Math_SinCos` call (0x0031_be50) is folded away and
-//! dropped in the boundary map. `Quat_Slerp` keeps its `Math_Asin`/`Math_Sin` calls by address
-//! (with the `.data`/`.lit4` constants loaded by `elf_image` in the fixture) and does all FPU
-//! arithmetic on [`FpuF32`] in the compiled order. `ssx_SystemInit`/`ssx_main`/
-//! `ssx_LoadExecPS2` are integer/pointer code only; their immediate float/doubleword constants
-//! are embedded from `.data`/`.lit4`.
+//! dropped in the boundary map. `Quat_Slerp` is the value core `quat_slerp_value` (both
+//! quaternions by value, for typed callers) behind the pointer entry; the core keeps its
+//! `Math_Asin`/`Math_Sin` calls by address (with the `.data`/`.lit4` constants loaded by
+//! `elf_image` in the fixture) and does all FPU arithmetic on [`FpuF32`] in the compiled order.
+//! `ssx_SystemInit`/`ssx_main`/`ssx_LoadExecPS2` are integer/pointer code only; their immediate
+//! float/doubleword constants are embedded from `.data`/`.lit4`.
 //!
 //! Accepted Rule 4 bridges (scratch frames below `sp`):
 //! - `Mat4_Adjoint`/`Mat4_Determinant`: a 0x10-byte frame only carries `Math_Det3x3`'s ninth
@@ -587,19 +588,33 @@ pub fn quat_rotate_towards(c: &mut Cpu, dst: u32, from: u32, to: u32) -> R<()> {
 
 // --- Quat_Slerp (0x0031bcb0). ------------------------------------------------------------------
 
-/// `Quat_Slerp(dst, a, b, t)` (0x31bcb0): normalised quaternion slerp. Negates `b` when the dot
-/// product is negative, blends with the half-angle sine weights from `Math_Asin`/`Math_Sin` and
-/// falls back to a straight lerp when the quaternions are nearly parallel. Returns the whole
-/// incoming `dst` pointer, as the old body does.
+/// `Quat_Slerp(dst, a, b, t)` (0x31bcb0): normalised quaternion slerp of the quaternions at `a`
+/// and `b` into `dst`, through [`quat_slerp_value`]. Returns the whole incoming `dst` pointer, as
+/// the old body does.
+///
+/// The old body reads `a` twice, before and after its `Math_Asin`/`Math_Sin` calls; those are
+/// pure float functions that write no guest memory, so one read is the same value.
 pub fn quat_slerp(c: &mut Cpu, dst_full: u64, a: u32, b: u32, t: FpuF32) -> R<u64> {
-    let b0 = FpuF32(rd32(c, b));
-    let b1 = FpuF32(rd32(c, b.wrapping_add(4)));
-    let b2 = FpuF32(rd32(c, b.wrapping_add(8)));
-    let b3 = FpuF32(rd32(c, b.wrapping_add(0x0c)));
-    let a0 = FpuF32(rd32(c, a));
-    let a1 = FpuF32(rd32(c, a.wrapping_add(4)));
-    let a2 = FpuF32(rd32(c, a.wrapping_add(8)));
-    let a3 = FpuF32(rd32(c, a.wrapping_add(0x0c)));
+    let qb = rd_quat(c, b);
+    let qa = rd_quat(c, a);
+    let q = quat_slerp_value(c, qa, qb, t)?;
+    wrq(c, dst_full as u32, q);
+    Ok(dst_full)
+}
+
+/// The four words of the quaternion at `at`, one word load each (the old body's `lwc1`s: no
+/// quad alignment).
+fn rd_quat(c: &mut Cpu, at: u32) -> V4 {
+    [0, 4, 8, 0x0c].map(|off| VuF32(rd32(c, at.wrapping_add(off))))
+}
+
+/// The value core of `Quat_Slerp`: the slerp of `a` towards `b` at `t`, with every FPU operation
+/// in the compiled order on [`FpuF32`]. Negates `b` when the dot product is negative, blends
+/// with the half-angle sine weights from `Math_Asin`/`Math_Sin` (still called by address: `f12`
+/// in, `f0` out) and falls back to a straight lerp when the quaternions are nearly parallel.
+pub fn quat_slerp_value(c: &mut Cpu, a: V4, b: V4, t: FpuF32) -> R<V4> {
+    let [a0, a1, a2, a3] = a.map(|v| FpuF32(v.0));
+    let [b0, b1, b2, b3] = b.map(|v| FpuF32(v.0));
     let p0 = a0 * b0;
     let p1 = a1 * b1;
     let p2 = a2 * b2;
@@ -626,17 +641,11 @@ pub fn quat_slerp(c: &mut Cpu, dst_full: u64, a: u32, b: u32, t: FpuF32) -> R<u6
     } else {
         (one - t, t)
     };
-    let fa0 = FpuF32(rd32(c, a));
-    let fa1 = FpuF32(rd32(c, a.wrapping_add(4)));
-    let fa2 = FpuF32(rd32(c, a.wrapping_add(8)));
-    let fa3 = FpuF32(rd32(c, a.wrapping_add(0x0c)));
-    let r0 = from_w * fa0 + to_w * to[0];
-    let r1 = from_w * fa1 + to_w * to[1];
-    let r2 = from_w * fa2 + to_w * to[2];
-    let r3 = from_w * fa3 + to_w * to[3];
-    let q = (r0.0 as u128) | (r1.0 as u128) << 32 | (r2.0 as u128) << 64 | (r3.0 as u128) << 96;
-    c.bus.write128(dst_full as u32, q);
-    Ok(dst_full)
+    let r0 = from_w * a0 + to_w * to[0];
+    let r1 = from_w * a1 + to_w * to[1];
+    let r2 = from_w * a2 + to_w * to[2];
+    let r3 = from_w * a3 + to_w * to[3];
+    Ok([VuF32(r0.0), VuF32(r1.0), VuF32(r2.0), VuF32(r3.0)])
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -1229,55 +1238,81 @@ mod tests {
         put64(c, RESULT, v);
     }
 
+    /// The typed side of the value core's boundary: the quaternions read here, the core called
+    /// with them by value, the result stored at `dst` and the whole `dst` answered, as callers
+    /// that hold the quaternions typed do.
+    fn core_quat_slerp(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let dst = c.g[A0][0];
+        let (a, b) = (c.g[A1][0] as u32, c.g[A2][0] as u32);
+        let t = FpuF32(c.f[12]);
+        let read = |c: &mut Cpu, at: u32| [0u32, 4, 8, 12].map(|o| VuF32(c.bus.read32(at + o)));
+        let (qa, qb) = (read(c, a), read(c, b));
+        if let Ok(q) = quat_slerp_value(c, qa, qb, t) {
+            put_v4(c, dst as u32, q.map(|v| v.0));
+            c.g[V0][0] = dst;
+            put64(c, RESULT, dst);
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    }
+
     #[test]
     fn quat_slerp_boundary() {
-        fakes::boundary(old_quat_slerp, new_quat_slerp, 96, &|c, seed| {
-            c.pc = 0x0031_bcb0;
-            let mut r = fakes::machine(c, seed, 0x0031_bcb0, 0);
-            elf_image(c);
-            crate::difftest::put_words(c, 0x004a_0228, &[SLERP_THRESHOLD.0, HALF_PI.0]);
-            let one = 0x3f80_0000u32;
-            let cos60 = 0.5f32.to_bits();
-            let sin60 = 0.866_025_4f32.to_bits();
-            let near_cos = 0.999_9f32.to_bits();
-            let near_sin = 0.01f32.to_bits();
-            let (qa, qb) = match seed % 8 {
-                0 => ([one, 0, 0, 0], [one, 0, 0, 0]),
-                1 => ([one, 0, 0, 0], [0xbf80_0000, 0, 0, 0]),
-                2 => ([one, 0, 0, 0], [cos60, sin60, 0, 0]),
-                3 => ([one, 0, 0, 0], [cos60 ^ 0x8000_0000, sin60, 0, 0]),
-                4 => ([one, 0, 0, 0], [near_cos, near_sin, 0, 0]),
-                5 => ([one, 0, 0, 0], [near_cos ^ 0x8000_0000, near_sin, 0, 0]),
-                _ => (
-                    [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()],
-                    [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()],
-                ),
-            };
-            put_v4(c, VEC_FROM, qa);
-            put_v4(c, VEC_B, qb);
-            let dst = match seed % 9 {
-                0 => VEC_FROM,
-                1 => VEC_B,
-                _ => SLERP_DST,
-            };
-            if dst == SLERP_DST {
-                put_v4(
-                    c,
-                    SLERP_DST,
-                    [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()],
-                );
-            }
-            c.g[A0][0] = high_bits(&mut r, seed) | dst as u64;
-            c.g[A1][0] = high_bits(&mut r, seed / 2) | VEC_FROM as u64;
-            c.g[A2][0] = high_bits(&mut r, seed / 3) | VEC_B as u64;
-            c.f[12] = match seed % 5 {
-                0 => 0,
-                1 => one,
-                2 => 0x3f00_0000,
-                3 => 0xbf00_0000,
-                _ => r.f32(2.0),
-            };
-            c.f[13] = r.edge_f32();
-        });
+        fakes::boundary(old_quat_slerp, new_quat_slerp, 96, &slerp_fixture);
+    }
+
+    #[test]
+    fn quat_slerp_value_boundary() {
+        fakes::boundary(old_quat_slerp, core_quat_slerp, 96, &slerp_fixture);
+    }
+
+    fn slerp_fixture(c: &mut Cpu, seed: u32) {
+        c.pc = 0x0031_bcb0;
+        let mut r = fakes::machine(c, seed, 0x0031_bcb0, 0);
+        elf_image(c);
+        crate::difftest::put_words(c, 0x004a_0228, &[SLERP_THRESHOLD.0, HALF_PI.0]);
+        let one = 0x3f80_0000u32;
+        let cos60 = 0.5f32.to_bits();
+        let sin60 = 0.866_025_4f32.to_bits();
+        let near_cos = 0.999_9f32.to_bits();
+        let near_sin = 0.01f32.to_bits();
+        let (qa, qb) = match seed % 8 {
+            0 => ([one, 0, 0, 0], [one, 0, 0, 0]),
+            1 => ([one, 0, 0, 0], [0xbf80_0000, 0, 0, 0]),
+            2 => ([one, 0, 0, 0], [cos60, sin60, 0, 0]),
+            3 => ([one, 0, 0, 0], [cos60 ^ 0x8000_0000, sin60, 0, 0]),
+            4 => ([one, 0, 0, 0], [near_cos, near_sin, 0, 0]),
+            5 => ([one, 0, 0, 0], [near_cos ^ 0x8000_0000, near_sin, 0, 0]),
+            _ => (
+                [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()],
+                [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()],
+            ),
+        };
+        put_v4(c, VEC_FROM, qa);
+        put_v4(c, VEC_B, qb);
+        let dst = match seed % 9 {
+            0 => VEC_FROM,
+            1 => VEC_B,
+            _ => SLERP_DST,
+        };
+        if dst == SLERP_DST {
+            put_v4(
+                c,
+                SLERP_DST,
+                [r.edge_f32(), r.edge_f32(), r.edge_f32(), r.edge_f32()],
+            );
+        }
+        c.g[A0][0] = high_bits(&mut r, seed) | dst as u64;
+        c.g[A1][0] = high_bits(&mut r, seed / 2) | VEC_FROM as u64;
+        c.g[A2][0] = high_bits(&mut r, seed / 3) | VEC_B as u64;
+        c.f[12] = match seed % 5 {
+            0 => 0,
+            1 => one,
+            2 => 0x3f00_0000,
+            3 => 0xbf00_0000,
+            _ => r.f32(2.0),
+        };
+        c.f[13] = r.edge_f32();
     }
 }

@@ -12,7 +12,7 @@
 //! dispatcher). Floats: the finish-time compare of the arcade wrappers uses `FpuF32` (the
 //! PS2 total order); the context float is the `f12 = 0` the old bodies put in via
 //! `mtc1`/`mov.s`. Not reproduced on purpose: cycle charges, stack frames and saved
-//! registers, event delivery in loops beyond the old `event_due` back-edge checks (native
+//! registers, event delivery in the loops of `PlayDJChatter`/`PlayDJResultChatter` (native
 //! code charges no cycles), stale argument lanes for callees that do not read them, and the
 //! out-of-range `0x580c` index in `PlayDJResultChatter` (real values are -1 or 0..2; anything
 //! else read the old stack frame beyond the three candidate flags). Kernel services: none
@@ -20,15 +20,15 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::streamsys::{STATE_UNKNOWN, locked_request_status};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{ai_table_word, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,9 +80,15 @@ const IS_TRACK_ID_GROUP5: u32 = 0x002a_3fd8;
 
 // --- Guest state and offsets. ------------------------------------------------------------------
 
-/// `SSXAudioSystem`: speech system at `+0x5560`, music/stream base at `+0x118`.
+/// `SSXAudioSystem`: speech system at `+0x5560`, the stream system's virtual-base word
+/// (`cMusicSys::_vb$10cStreamSys`, `+0x118`, read with `audio_vbase`; its target's own
+/// `_vb$12cBankManager` with `vbase`).
 const SYS_SPEECH: u32 = 0x5560;
-const SYS_MUSIC_BASE: u32 = 0x118;
+#[cfg(test)]
+const SYS_MUSIC_BASE: u32 = SsxAudio::MUSIC_SYS_VBASE;
+/// `cSndPlayOpts::_vb$9cSoundSys` at `bank_manager + 0x1d8` (`audio + 0x6e70`,
+/// [`SsxAudio::OPTS_VBASE`]): the `cSoundSys` handed to `Audio_Rand`, read with `vbase`.
+const MANAGER_OPTS_VBASE: u32 = 0x1d8;
 /// Speech post hook function pointer (`SPCH_QueueEvent`).
 const GP_SPEECH_POST: u32 = 0x173c;
 
@@ -205,9 +211,6 @@ fn dj_chatter_pick(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
             let more = (idx as i32 as i64) < limit;
             unused = unused.wrapping_add(bit as u32);
             if more {
-                if event_due(c) {
-                    deliver_event_here(c, 0x002a_2f18);
-                }
                 continue;
             }
             break;
@@ -256,9 +259,9 @@ fn dj_chatter_pick(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
             with_audio(c, this, |a| a.used_between_events_picks = m as i32);
         }
     }
-    let sys = rd32(c, this.wrapping_add(SYS_MUSIC_BASE));
-    let mgr = rd32(c, sys);
-    let rng = rd32(c, mgr.wrapping_add(0x1d8));
+    let sys = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let mgr = vbase(c, sys);
+    let rng = vbase(c, mgr.wrapping_add(MANAGER_OPTS_VBASE));
     let _ = gcall(c, AUDIO_RAND, [rng])?;
     let rand = (c.g[V0][0] as u32) & 0x7fff;
     let product = (rand as i32).wrapping_mul(s3 as i32) as u32;
@@ -275,9 +278,6 @@ fn dj_chatter_pick(c: &mut Cpu, this: u32, a1: u64) -> R<()> {
             let more = (count as i32 as i64) < (target as i32 as i64);
             if more {
                 idx = idx.wrapping_add(1);
-                if event_due(c) {
-                    deliver_event_here(c, 0x002a_3068);
-                }
                 continue;
             }
             break;
@@ -395,9 +395,9 @@ pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32>
             }
         }
     }
-    let sys = rd32(c, this.wrapping_add(SYS_MUSIC_BASE));
-    let mgr = rd32(c, sys);
-    let rng = rd32(c, mgr.wrapping_add(0x1d8));
+    let sys = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let mgr = vbase(c, sys);
+    let rng = vbase(c, mgr.wrapping_add(MANAGER_OPTS_VBASE));
     let _ = gcall(c, AUDIO_RAND, [rng])?;
     let rand = (c.g[V0][0] as u32) & 0x7fff;
     let product = (rand as i32).wrapping_mul(selected as i32) as u32;
@@ -415,9 +415,6 @@ pub fn ssx_audio_system_play_dj_result_chatter(c: &mut Cpu, this: u32) -> R<u32>
             s1 = s1.wrapping_add(1);
             if more {
                 i += 1;
-                if event_due(c) {
-                    deliver_event_here(c, 0x002a_4940);
-                }
                 continue;
             }
             break;
@@ -779,6 +776,17 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the three virtual-base words of the `Audio_Rand` chain (`THIS+0x118`, `SYS`,
+    /// `MGR+0x1d8`; their blocks made stale) on about half the seeds, after every raw write.
+    fn adopt_vbases(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in [THIS + SYS_MUSIC_BASE, SYS, MGR + MANAGER_OPTS_VBASE] {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
 
     const RACE_MAN_RIDERS: u32 = 0x28;
 
@@ -1410,8 +1418,9 @@ mod tests {
             );
             put32(c, THIS + SYS_MUSIC_BASE, SYS);
             put32(c, SYS, MGR);
-            put32(c, MGR + 0x1d8, r.next_u32());
+            put32(c, MGR + MANAGER_OPTS_VBASE, r.next_u32());
             c.g[A0][0] = sx(THIS);
+            adopt_vbases(c, seed);
         });
     }
 
@@ -1531,11 +1540,12 @@ mod tests {
                         cfg(c, CFG_QUEUE, r.next_u32());
                         put32(c, THIS + SYS_MUSIC_BASE, SYS);
                         put32(c, SYS, MGR);
-                        put32(c, MGR + 0x1d8, r.next_u32());
+                        put32(c, MGR + MANAGER_OPTS_VBASE, r.next_u32());
                     }
                 }
                 c.g[A0][0] = sx(THIS);
                 c.g[A1][0] = a1;
+                adopt_vbases(c, seed);
             },
         );
     }

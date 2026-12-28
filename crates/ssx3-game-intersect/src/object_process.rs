@@ -14,12 +14,12 @@
 //!
 //! The objects and the process list stay in guest RAM where register-level code still reads
 //! them, through the named offsets below: the v-table at `+0xc`, the process type (a halfword
-//! the replay stream writes, or the constructor's argument) at `+0x10`, the list links at `+4`
-//! (previous) and `+8` (next) written by `ProcessList_Add`, the flags halfword at `+0x12`, the
-//! world object's node reference at `+0x18`, and the per-type object counts at 0x44aff0. The
-//! list is `gp + 0x2898`: a word at `+4` points at an array of 0x44-byte buckets; a bucket has a
-//! flags word (bit 0 picks the queue) and two circular queues, a sentinel node at `+4` (previous
-//! at `+8`, next at `+0xc`) and one at `+0x24` (`+0x28`, `+0x2c`).
+//! the replay stream writes, or the constructor's argument) at `+0x10`, the flags halfword at
+//! `+0x12`, the world object's node reference at `+0x18`, and the per-type object counts at
+//! 0x44aff0. The list links (`+4` `Next`, `+8` `Prev`) are typed (`obj_node::NodeLinks`, adopted
+//! by `ProcessList_Add`), and so is the list (`gp + 0x2898`, a `BucketMan`: its bucket array at
+//! `+4`) with its 0x44-byte buckets (`Bucket`: bit 0 of the flags picks the queue; each queue a
+//! sentinel, `Head` at `+4` and `AddHead` at `+0x24`, whose `Next` word holds the queue's tail).
 //!
 //! `this`, `a1` (the list index) and the stream are whole 64-bit registers handed on to the
 //! callees and returned as they came (the bodies use their low words as pointers); the node
@@ -32,9 +32,7 @@
 //! type at `+0x10` after the vtable store and the type is read after it; the node reference of
 //! `WorldObj_ctor` and its vtable are stored after the process constructor and before the
 //! instance link, and the node's flags are read after `WorldObj_LinkInstance`. `ProcessList_Add`
-//! re-reads the bucket array pointer (`list + 4`) at every step, as the old body does (the
-//! entry's own links can overlap the list's words), and reads the queue's tail once, from the
-//! first bucket address.
+//! re-reads the bucket array pointer (`list + 4`) and the queue's tail where the old body does.
 //!
 //! The callees by address and what each reads (ELF and `tools/argreads.py`; `?` entries are
 //! registers the linear scan could not follow past an indirect call, settled by hand below):
@@ -77,7 +75,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{adopt_node, node_flags, node_type, set_node_flags, with_node};
+use ssx3_game_base::obj_node::{
+    BUCKET_ADD_HEAD, BUCKET_HEAD, adopt_links, adopt_node, bucket_addr, bucket_flags, node_flags,
+    node_next, node_type, read_bucket_man, set_node_flags, set_node_next, set_node_prev, with_node,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -113,22 +114,10 @@ const STREAM_SPAN: u32 = 0x10;
 /// The node's flags word; bit 8 keeps the node from becoming a focus object.
 const NODE_FLAGS: u32 = 8;
 const NODE_NO_FOCUS: u32 = 0x100;
-/// The process list at `gp + 0x2898` and the per-type object counts (a word per type).
+/// The process list at `gp + 0x2898` (`gBucketMan`) and the per-type object counts (a word per
+/// type).
 const GP_PROCESS_LIST: u32 = 0x2898;
 const TYPE_COUNTS: u32 = 0x0044_aff0;
-/// The list's pointer to its bucket array; a bucket is 0x44 bytes: the flags word, then two
-/// queues, each a sentinel node (previous at `+4`, next at `+8` of it) at `HEAD` of which the
-/// queue's tail is `TAIL`, the sentinel's previous word.
-const LIST_BUCKETS: u32 = 4;
-const BUCKET_BYTES: u32 = 0x44;
-const BUCKET_FLAGS: u32 = 0;
-const HEAD0: u32 = 0x4;
-const TAIL0: u32 = 0x8;
-const HEAD1: u32 = 0x24;
-const TAIL1: u32 = 0x28;
-/// A list node's previous and next links (the entry's own `+4` and `+8`).
-const NODE_PREV: u32 = 4;
-const NODE_NEXT: u32 = 8;
 /// The replay stream's `Read(this, dst, size)`: its slot in the stream's v-table.
 const STREAM_READ: u32 = 0x10;
 
@@ -165,27 +154,29 @@ fn vcall(c: &mut Cpu, obj: u32, vtable_at: u32, slot: u32, rest: [u64; 3]) -> R<
 // --- Process list. ---------------------------------------------------------------------------
 
 /// `ProcessList_Add(list, entry, index)`: append `entry` to the end of the queue of bucket
-/// `index` (the queue bit 0 of the bucket's flags picks): its previous link is the queue's tail,
-/// the old tail's next link and its next link (the queue's sentinel) are set, and the entry
-/// becomes the tail. The bucket array is read again at every step, after the stores before it.
+/// `index` (bit 0 of the bucket's flags picks it: `Head`, or `AddHead` for a sorting bucket). The
+/// queue's sentinel keeps the queue's tail in its `Next` word: the entry's `Next` becomes the old
+/// tail, the old tail's `Prev` the entry, the entry's `Prev` the sentinel, and the sentinel's
+/// `Next` the entry. Adopts the entry's links (`NodeLinks`) first: every node joins a bucket here.
+/// The bucket array pointer is read again at every step, after the stores before it.
 pub fn process_list_add(c: &mut Cpu, list: u32, entry: u32, index: u32) {
-    let offset = index.wrapping_mul(BUCKET_BYTES);
-    let buckets = rd32(c, at(list, LIST_BUCKETS));
-    let bucket = at(buckets, offset);
-    let (head, tail) = if rd32(c, at(bucket, BUCKET_FLAGS)) & 1 == 0 {
-        (HEAD0, TAIL0)
+    adopt_links(c, entry);
+    let bucket = |c: &mut Cpu| bucket_addr(read_bucket_man(c, list, |m| m.buckets), index);
+    let first = bucket(c);
+    let head = if bucket_flags(c, first) & 1 == 0 {
+        BUCKET_HEAD
     } else {
-        (HEAD1, TAIL1)
+        BUCKET_ADD_HEAD
     };
-    let last = rd32(c, at(bucket, tail));
-    wr32(c, at(entry, NODE_PREV), last);
-    let bucket = at(rd32(c, at(list, LIST_BUCKETS)), offset);
-    let last = rd32(c, at(bucket, tail));
-    wr32(c, at(last, NODE_NEXT), entry);
-    let bucket = at(rd32(c, at(list, LIST_BUCKETS)), offset);
-    wr32(c, at(entry, NODE_NEXT), at(bucket, head));
-    let bucket = at(rd32(c, at(list, LIST_BUCKETS)), offset);
-    wr32(c, at(bucket, tail), entry);
+    let last = node_next(c, at(first, head));
+    set_node_next(c, entry, last);
+    let sentinel = at(bucket(c), head);
+    let last = node_next(c, sentinel);
+    set_node_prev(c, last, entry);
+    let sentinel = at(bucket(c), head);
+    set_node_prev(c, entry, sentinel);
+    let sentinel = at(bucket(c), head);
+    set_node_next(c, sentinel, entry);
 }
 
 // --- Process constructors. -------------------------------------------------------------------
@@ -310,7 +301,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
+    use ssx3_game_base::obj_node::{BUCKET_SENTINELS, BUCKET_SIZE, Bucket, BucketMan, NodeLinks};
     use std::cell::Cell;
 
     const SEEDS: u32 = 300;
@@ -336,23 +328,20 @@ mod tests {
     const JOURNAL: u32 = DATA + 0x6_2400;
     // Fixture data (all 16-aligned): the stream's v-table and the stream, the process under
     // test, the node, a process list, its eight buckets (the list's bucket pointer is the third,
-    // so the indexes -2..=5 are valid) and four list nodes, and a pool of pointers into itself
-    // for the aliasing fixtures (every word of it is a pointer into its middle third, a third of
-    // them with bit 0 set).
+    // so the indexes -2..=5 are valid) and four list nodes.
     const STREAM_VT: u32 = DATA + 0x6_3000;
     const STREAM: u32 = DATA + 0x6_3100;
     const THIS: u32 = DATA + 0x6_3400;
     const NODE: u32 = DATA + 0x6_3600;
     const LIST: u32 = DATA + 0x6_3800;
     const BUCKETS: u32 = DATA + 0x6_4000;
-    const BASE: u32 = BUCKETS + 2 * BUCKET_BYTES;
+    const BASE: u32 = BUCKETS + 2 * BUCKET_SIZE;
     const NODES: [u32; 4] = [
         DATA + 0x6_4400,
         DATA + 0x6_4410,
         DATA + 0x6_4420,
         DATA + 0x6_4430,
     ];
-    const POOL: u32 = DATA + 0x6_5000;
     // The real replay `Read` the fixture's v-table points at (the module doc has its registers).
     const REPLAY_READ: u32 = 0x0026_ea20;
     // The fakes that can run their real body: `GameProcess_ctor_2` (tag 1) and `ProcessList_Add`
@@ -727,34 +716,46 @@ mod tests {
 
     // --- The list fixtures. ----------------------------------------------------------------------
 
+    // The raw offsets the fixtures write: `BucketMan::buckets`, and the word of each queue
+    // sentinel (`Head`, `AddHead`) that holds the queue's tail (its `NodeLinks::next`).
+    const MAN_BUCKETS: u32 = 4;
+    const QUEUES: [u32; 2] = [BUCKET_HEAD, BUCKET_ADD_HEAD];
+    const SENTINEL_NEXT: u32 = 4;
+
     // A process list at `list` and its eight buckets: random words, the bucket pointer at the
     // third bucket, each queue's tail the queue's sentinel or one of four list nodes.
     fn list_state(c: &mut Cpu, r: &mut Rng, list: u32) {
         fill(c, r, list, 4);
-        put32(c, at(list, LIST_BUCKETS), BASE);
-        fill(c, r, BUCKETS, 8 * BUCKET_BYTES / 4);
+        put32(c, at(list, MAN_BUCKETS), BASE);
+        fill(c, r, BUCKETS, 8 * BUCKET_SIZE / 4);
         fill(c, r, NODES[0], 0x10);
         for k in 0..8 {
-            let bucket = BUCKETS + BUCKET_BYTES * k;
-            for (head, tail) in [(HEAD0, TAIL0), (HEAD1, TAIL1)] {
+            let bucket = BUCKETS + BUCKET_SIZE * k;
+            for head in QUEUES {
                 let sentinel = bucket + head;
                 let last = pick(
                     r,
                     &[sentinel, sentinel, NODES[0], NODES[1], NODES[2], NODES[3]],
                 );
-                put32(c, bucket + tail, last);
+                put32(c, sentinel + SENTINEL_NEXT, last);
             }
         }
     }
 
-    // The pool: 0x600 bytes of pointers into `POOL + 0x100..POOL + 0x300`, a third of them odd
-    // (the flags words read from it then pick the second queue; every word read from the pool is
-    // again a pointer into it, whatever the entry or the list overlaps).
-    fn pool_state(c: &mut Cpu, r: &mut Rng) {
-        for k in 0..0x180 {
-            let p = POOL + 0x100 + 4 * (r.next_u32() % 0x80);
-            let word = if r.next_u32() % 3 == 0 { p | 1 } else { p };
-            put32(c, POOL + 4 * k, word);
+    // The typed list: the list (`BucketMan`), the eight buckets (flags and the four sentinels)
+    // and the four list nodes' links live over stale guest words. After every raw write of the
+    // fixture. The entry is adopted by `ProcessList_Add` itself.
+    fn adopt_list(c: &mut Cpu, list: u32) {
+        adopt_stale::<BucketMan>(c, list);
+        for k in 0..8 {
+            let bucket = BUCKETS + BUCKET_SIZE * k;
+            adopt_stale::<Bucket>(c, bucket);
+            for s in BUCKET_SENTINELS {
+                adopt_stale::<NodeLinks>(c, bucket + s);
+            }
+        }
+        for node in NODES {
+            adopt_stale::<NodeLinks>(c, node);
         }
     }
 
@@ -765,17 +766,15 @@ mod tests {
 
     const FLAG0: u32 = 1;
     const FLAG1: u32 = 2;
-    const ALIAS: u32 = 4;
 
     // Branches: the bucket's flag bit 0 clear (the first queue: sentinel `+4`, tail `+8`) and set
     // (the second: `+0x24`, `+0x28`); the ten indexes (buckets 0..=3, -1, -2, and the products
     // that wrap the 32 bits), passed with a random upper half one seed in four; the tail the
-    // queue's sentinel or a list node; a list state with clean words (even seeds: the entry is
-    // the object or one of the four nodes, which can be the tail itself) and one where list,
-    // buckets and entry are all pointers into the pool (odd seeds: the entry is the list or the
-    // word before it on one seed in five, so its link stores overwrite the list's bucket pointer
-    // and the next step must read the new value: the stores' order and the re-reads are the
-    // old body's); the list read at `+4` four times.
+    // queue's sentinel or a list node; the entry the object or one of the four nodes, which can
+    // be the tail itself; the list read at `+4` four times. Odd seeds run over the typed list
+    // (the entry's links are adopted by the function on every seed). The old shapes where the
+    // entry overlapped the list's own words are gone: a typed link and a guest word cannot
+    // overlap, and the game never links a node over its list.
     #[test]
     fn process_list_add_boundary() {
         REACHED.with(|r| r.set(0));
@@ -788,28 +787,21 @@ mod tests {
             &|c, r, seed| {
                 let index = INDEXES[(seed / 2) as usize % INDEXES.len()];
                 fill(c, r, THIS, 0x10);
-                let (list, entry) = if seed % 2 == 0 {
-                    list_state(c, r, LIST);
-                    let nodes = [THIS + 0x20, NODES[0], NODES[1], NODES[2], NODES[3]];
-                    (LIST, pick(r, &nodes))
-                } else {
-                    pool_state(c, r);
-                    let list = POOL + 0x100 + 4 * (r.next_u32() % 0x70);
-                    let entry = list.wrapping_add(4 * (r.next_u32() % 10)).wrapping_sub(12);
-                    (list, entry)
-                };
-                let buckets = c.bus.read32(at(list, LIST_BUCKETS));
-                let flags = c.bus.read32(at(buckets, index.wrapping_mul(BUCKET_BYTES)));
+                list_state(c, r, LIST);
+                let nodes = [THIS + 0x20, NODES[0], NODES[1], NODES[2], NODES[3]];
+                let entry = pick(r, &nodes);
+                let buckets = c.bus.read32(at(LIST, MAN_BUCKETS));
+                let flags = c.bus.read32(at(buckets, index.wrapping_mul(BUCKET_SIZE)));
                 reached(if flags & 1 == 0 { FLAG0 } else { FLAG1 });
-                if entry == list || entry == list.wrapping_sub(4) {
-                    reached(ALIAS);
+                args64(c, &[junk(r, LIST), junk(r, entry), junk(r, index)]);
+                if seed % 2 == 1 {
+                    adopt_list(c, LIST);
                 }
-                args64(c, &[junk(r, list), junk(r, entry), junk(r, index)]);
             },
         );
         assert_eq!(
             reached_all(),
-            FLAG0 | FLAG1 | ALIAS,
+            FLAG0 | FLAG1,
             "fixtures reached {:#x}",
             reached_all()
         );
@@ -846,7 +838,8 @@ mod tests {
     }
 
     // The same with the real `ProcessList_Add` and a real list at `gp + 0x2898`: the links of
-    // `this` and of the old tail, the new tail, the buckets of every index.
+    // `this` and of the old tail, the new tail, the buckets of every index; half the seeds over
+    // the typed list.
     #[test]
     fn game_process_ctor_2_real_list_boundary() {
         run(
@@ -861,6 +854,9 @@ mod tests {
                 let index = INDEXES[seed as usize % INDEXES.len()];
                 let (this, a1) = (junk(r, THIS), junk(r, index));
                 args64(c, &[this, a1]);
+                if r.next_u32() % 2 == 0 {
+                    adopt_list(c, GAME_GP + GP_PROCESS_LIST);
+                }
             },
         );
     }
@@ -910,7 +906,8 @@ mod tests {
     }
 
     // The same with the real `GameProcess_ctor_2` and `ProcessList_Add` over a real list: the
-    // links of `this` and the neighbours, the v-table words of both constructors.
+    // links of `this` and the neighbours, the v-table words of both constructors; half the seeds
+    // over the typed list.
     #[test]
     fn typed_process_ctor_2_real_chain_boundary() {
         run(
@@ -926,6 +923,9 @@ mod tests {
                 let index = INDEXES[seed as usize % INDEXES.len()];
                 let (this, a1, stream) = (junk(r, THIS), junk(r, index), junk(r, STREAM));
                 args64(c, &[this, a1, stream]);
+                if r.next_u32() % 2 == 0 {
+                    adopt_list(c, GAME_GP + GP_PROCESS_LIST);
+                }
             },
         );
     }

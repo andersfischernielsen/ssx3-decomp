@@ -3,9 +3,14 @@
 //! weather-driven wake emitter, and emitter 5, the main trail/off spray), the lens flare size
 //! lookup, the lens-FX base destructor and the render-state push/pop helpers.
 //!
-//! The `cDynamicSprayFX` part goes through the typed `rider_handler` accessors. The rider table at `+0x6c0`, the spray configuration, the gp-relative float
-//! literals and the random-state word stay in guest RAM at their real addresses and layouts,
-//! reached through the named offsets below. Calls into code that is still register-level stay
+//! The `cDynamicSprayFX` part goes through the typed `rider_handler` accessors, its
+//! `_vb$6cRider` word (`+0`) through `vbase`, and the lens manager's vtable word (`+0x649c`)
+//! through `ssx3_game_base::lens::set_lens_vptr`. The rider's `cBeing` vtable word at `+0x6c0`,
+//! the spray configuration, the gp-relative float literals and the random-state word stay in guest
+//! RAM at their real addresses and layouts, reached through the named offsets below. The vectors
+//! the rider's virtual getters return (trail point, velocity) are read through `peek_at` windows,
+//! and the spray part's own position fields handed by pointer to `DynamicEmitter_SpawnAt` and
+//! `SplashManager_AddAllViews` (register-level callees) stay inside `peek_at` windows. Calls into code that is still register-level stay
 //! whole-64-bit `call_full` calls by address (same-unit calls included), so the call logs match
 //! the generated bodies'. `cDynamicSprayFX_UpdateEmitter4` and
 //! `cDynamicSprayFX_UpdateEmitter5` fill their spawn quads in a `with_stack` buffer the size of
@@ -30,8 +35,10 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::lens::set_lens_vptr;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_dynamic_spray_fx, with_dynamic_spray_fx};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -82,8 +89,8 @@ const GP_RENDERER: u32 = 0x854;
 const CONTEXT_VTABLE: u32 = 0x10d8;
 const CONTEXT_STATE_TOP: u32 = 0xe84;
 const VSLOT_REMOVE_DRAW: u32 = 0x3a8;
+/// `cLensFxMan`'s vtable (`LensViews::vptr`, the word at `+0x649c`).
 const LENS_VTABLE: u32 = 0x0048_86b0;
-const LENS_VTABLE_FIELD: u32 = 0x649c;
 const RENDER_STATE_SIZE: u32 = 0x14;
 
 /// `gp -` float literals used by emitter 4.
@@ -276,7 +283,7 @@ fn emitter4_spawn_late(c: &mut Cpu, fx: u32, emitter_at: u64, frame: u32, gp: u3
 pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     with_stack(c, EMITTER4_FRAME, |c, frame| -> R<u64> {
-        let owner = c.lw(fx) as u32;
+        let owner = vbase(c, fx);
         let emitter_field = read_dynamic_spray_fx(c, fx, |s| s.emitters);
         let emitter_at = sx(emitter_field.wrapping_add(EMITTER4_BASE_840));
         let (ctrl, view_index) = read_rider(c, owner, |r| (r.anim_model, r.bone_head as u32));
@@ -324,7 +331,7 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
         }
 
         // Layer-2 animation state: 0x1e keeps the scale at 1.0.
-        let owner_now = c.lw(fx) as u32;
+        let owner_now = vbase(c, fx);
         let anim_model = sx(read_rider(c, owner_now, |r| r.rider_anim));
         let anim_ret = call_full(c, GET_LAYER_ANIM_ENTRY, [anim_model, 2, 0, 0, 0, 0, 0, 0])?;
         let anim_target = if anim_ret == 0x1e {
@@ -370,7 +377,7 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
         }
 
         // Weather-driven scale.
-        let owner_w = rd32(c, fx);
+        let owner_w = vbase(c, fx);
         let table_base = owner_w.wrapping_add(RIDER_TABLE_6C0);
         let table = rd32(c, table_base);
         let delta = c.bus.read16(table.wrapping_add(0x38)) as i16 as i32 as u32;
@@ -430,7 +437,7 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
         }
 
         let leftover = interval - FpuF32::ONE;
-        let owner2 = rd32(c, fx);
+        let owner2 = vbase(c, fx);
         with_dynamic_spray_fx(c, fx, |s| s.head_puff_accum = leftover.to_f32());
         copy_quad(c, SPAWN_DEFAULT_QUAD, frame.wrapping_add(0x30));
         let base2 = owner2.wrapping_add(RIDER_TABLE_6C0);
@@ -454,7 +461,7 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
         copy_quad(c, frame.wrapping_add(0x90), frame.wrapping_add(0x80));
         let curves2 = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
         let curve_scale2 = rd_f32(c, curves2.wrapping_add(0x47c));
-        let owner3 = rd32(c, fx);
+        let owner3 = vbase(c, fx);
         set_vf3_scalar(c, curve_scale2.0);
         load_rider_up(c, 4, owner3);
         c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
@@ -467,7 +474,7 @@ pub fn dynamic_spray_update_emitter4(c: &mut Cpu, fx: u32) -> R<u64> {
         copy_quad(c, frame.wrapping_add(0xa0), frame.wrapping_add(0x70));
         let curves3 = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
         let curve_scale3 = rd_f32(c, curves3.wrapping_add(0x480));
-        let owner4 = rd32(c, fx);
+        let owner4 = vbase(c, fx);
         set_vf3_scalar(c, curve_scale3.0);
         load_rider_up(c, 4, owner4);
         c.vu0().mul(0b1111, 5, 4, Src::Bc(3, X));
@@ -612,7 +619,7 @@ fn update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
         let frame_pos_addr = sx(fx.wrapping_add(FX_FRAME_POS));
         let frame_pos_u32 = fx.wrapping_add(FX_FRAME_POS);
         if slot_a == 5 {
-            let owner = rd32(c, fx);
+            let owner = vbase(c, fx);
             let carve = read_rider(c, owner, |r| r.is_in_nis) as u32;
             if carve == 0 {
                 let speed_bits =
@@ -740,20 +747,20 @@ fn update_emitter5(c: &mut Cpu, fx: u32) -> R<u64> {
         c.sqc2(5, frame);
 
         // The trail point twice through the rider's vtable table at rider+0x6c0.
-        let owner1 = rd32(c, fx);
+        let owner1 = vbase(c, fx);
         let base1 = owner1.wrapping_add(RIDER_TABLE_6C0);
         let table1 = rd32(c, base1);
         let d1 = c.bus.read16(table1.wrapping_add(0x10)) as i16 as i32 as u32;
         let f1 = rd32(c, table1.wrapping_add(0x14));
         let trail1 = call_full(c, f1, [sx(base1.wrapping_add(d1)), 0, 0, 0, 0, 0, 0, 0])?;
-        let owner2 = rd32(c, fx);
+        let owner2 = vbase(c, fx);
         let base2 = owner2.wrapping_add(RIDER_TABLE_6C0);
         let table2 = rd32(c, base2);
         let d2 = c.bus.read16(table2.wrapping_add(0x10)) as i16 as i32 as u32;
         let f2 = rd32(c, table2.wrapping_add(0x14));
         let trail2 = call_full(c, f2, [sx(base2.wrapping_add(d2)), 0, 0, 0, 0, 0, 0, 0])?;
 
-        let owner3 = rd32(c, fx);
+        let owner3 = vbase(c, fx);
         let f1_075 = FpuF32(0x3f40_0000);
         c.peek_at(&[trail2 as u32], |c| c.lqc2(3, trail2 as u32));
         load_rider_up(c, 5, owner3);
@@ -907,7 +914,7 @@ pub fn lens_fx_base_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64>
     let gp = c.g[GP][0] as u32;
     let ctx = c.lw(gp_plus(gp, GP_EFFECT_CONTEXT));
     let ctx_lo = ctx as u32;
-    wr32(c, this.wrapping_add(LENS_VTABLE_FIELD), LENS_VTABLE);
+    set_lens_vptr(c, this, LENS_VTABLE);
     let table = c.lw(ctx_lo.wrapping_add(CONTEXT_VTABLE));
     let table_lo = table as u32;
     let delta = c.bus.read16(table_lo.wrapping_add(VSLOT_REMOVE_DRAW)) as i16 as i32 as u32;
@@ -1096,10 +1103,12 @@ mod tests {
     const RIDER_VIEW_INDEX: u32 = 0x8a8;
     const RIDER_CARVE: u32 = 0xac4;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::lens::LensViews;
+    use ssx3_game_base::vbase::VbPtr;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
@@ -1457,6 +1466,10 @@ mod tests {
                 c.g[A3][0] = 0;
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();
+                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+                if (seed / 24) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, E4_FX);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1567,6 +1580,10 @@ mod tests {
                 c.g[A3][0] = 0;
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();
+                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+                if (seed / 48) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, E5_FX);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1643,6 +1660,9 @@ mod tests {
                 let mut r = prepare(c, seed, ENTRY_DTOR);
                 zero_cfg(c);
                 fill(c, &mut r, DTOR_THIS, 0x20 / 4);
+                // The manager's `LensViews` words (`+0x6490..+0x64a0`, the vtable word at
+                // `+0x649c`).
+                fill(c, &mut r, LensViews::at(DTOR_THIS), 0x10 / 4);
                 fill(c, &mut r, DTOR_CTX, 0x40 / 4);
                 fill(c, &mut r, DTOR_VT, 0x400 / 4);
                 put32(c, GAME_GP.wrapping_add(GP_EFFECT_CONTEXT), DTOR_CTX);
@@ -1673,6 +1693,11 @@ mod tests {
                 c.g[A3][0] = 0;
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();
+                // Half the seeds adopt the manager's `LensViews` (typed vtable word), after the
+                // last raw write.
+                if (seed / 16) % 2 == 1 {
+                    adopt_stale::<LensViews>(c, LensViews::at(DTOR_THIS));
+                }
             },
             fakes::kernel_map,
             &[],

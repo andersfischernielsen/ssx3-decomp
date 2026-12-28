@@ -23,10 +23,10 @@
 //! `Nash_GatherVisible` (0x0022add8, cluster n45 list E) fills the `sWorld` visible set that the
 //! typed `GameModule_Render` lends it. The camera matrix it used to receive through a hidden
 //! out-pointer into its frame (graphics vtable slot 43) is now an owned value
-//! (`world_to_clip_matrix`, over `ssx3_game_render::model_view::world_to_clip_matrix_value`);
-//! the only stack buffer left is the cull context it fills and lends, read-only, to
-//! `Nash_CullNode`. Its callees (the occlusion builder, the matrix upload, the cull, collect and
-//! classify passes) stay calls by address.
+//! (`world_to_clip_matrix`, over `ssx3_game_render::model_view::world_to_clip_matrix_value`).
+//! The cull is a direct call (`nash_cull_node_cell`) with the cull context and each root's key as
+//! values; the other callees (the occlusion builder, the matrix upload, the collect and classify
+//! passes) stay calls by address.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
@@ -39,7 +39,8 @@ use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::guest::Addr;
 use crate::nash_culling::{
-    CullPass, EMITTER_LISTS, INSTANCE_LISTS, PATCH_LISTS, file_waiting, set_cache,
+    Cell, CullContext, CullPass, EMITTER_LISTS, INSTANCE_LISTS, PATCH_LISTS, file_waiting,
+    nash_cull_node_cell, set_cache,
 };
 use crate::ssxapp::CrowdMan2d;
 use crate::ssxapp::{nash_classify_instance, nash_classify_patch};
@@ -61,6 +62,8 @@ const CROWD_MAN2D_CLEAR_SLOT: u32 = 0x0022_9b90;
 const OCCLUSION_MAN_BUILD_VISIBLE: u32 = 0x0024_25c0;
 const VU0_UPLOAD_MATRIX_PAIR: u32 = 0x0022_9f30;
 const NASH_EMPTY_HOOK: u32 = 0x0022_9f80;
+/// `Nash_CullNode`: called as a Rust function.
+#[cfg(test)]
 const NASH_CULL_NODE: u32 = 0x0022_a830;
 const NASH_COLLECT_PATCHES: u32 = 0x0022_a698;
 const NASH_COLLECT_INSTANCES: u32 = 0x0022_a5a0;
@@ -101,17 +104,12 @@ const NASH_CLEARED: [u32; 13] = [
     0x7ab8,
 ];
 /// The eight octant roots (`NashHash::roots`), `0x14` bytes apart; the cull gets a root's key by
-/// address.
+/// value.
 #[cfg(test)]
 const ROOT_NODE: u32 = 0x10;
+#[cfg(test)]
 const ROOT_SIZE: u32 = 0x14;
 const ROOT_COUNT: u32 = 8;
-/// The cull context lent to `Nash_CullNode`: `{world, occlusion, mask, inside}`.
-const CULL_CONTEXT_BYTES: u32 = 0x10;
-const CULL_WORLD: u32 = 0x0;
-const CULL_OCCLUSION: u32 = 0x4;
-const CULL_MASK: u32 = 0x8;
-const CULL_INSIDE: u32 = 0xc;
 
 /// The GS state template copied into each crowd sprite packet.
 const STATE_TEMPLATE: u32 = 0x0050_1420;
@@ -752,18 +750,18 @@ fn read_rows(c: &mut Cpu, at: u32) -> [Row; 4] {
 /// +0x10) with the context `{this, occ, occ->mask, inside = 0}`, then collect from the fully
 /// visible node list and classify the partial one. The caller gets `this` back in `v0`.
 ///
-/// The cull context is filled here and lent to the cull calls, which only read it (an accepted
-/// bridge). `this` is passed on whole (64 bits) where the old body passed its saved `a0`.
+/// The cull context and each root's key go to the cull by value (the old body built the context
+/// in its frame and lent it, and lent each root's key by address). `this` is passed on whole (64
+/// bits) where the old body passed its saved `a0`.
 pub fn nash_gather_visible(
     c: &mut Cpu,
     this64: u64,
-    roots64: u64,
+    roots: u32,
     occ: u64,
     hook_arg: u64,
     tables: u64,
 ) -> R<()> {
     let this = this64 as u32;
-    let roots = roots64 as u32;
     let gp = c.g[GP][0] as u32;
     let gfx = c.lw(gp.wrapping_sub(GP_GRAPHICS)) as u32;
     c.sw(this.wrapping_add(NASH_OCCLUSION), occ);
@@ -802,35 +800,21 @@ pub fn nash_gather_visible(
     let hook = c.lw(this.wrapping_add(NASH_HOOK_ARG));
     call_full(c, NASH_EMPTY_HOOK, [hook, 0, 0, 0, 0, 0, 0, 0])?;
 
-    let occ = c.lw(this.wrapping_add(NASH_OCCLUSION));
-    let first_node = sx(read_hash(c, roots, |h| h.roots[0].cell));
-    let mask = c.read_object::<OcclusionMan, _>(occ as u32, |man| man.mask);
-    with_stack(c, CULL_CONTEXT_BYTES, |c, ctx| {
-        c.sw(ctx.wrapping_add(CULL_OCCLUSION), occ);
-        c.bus.write32(ctx.wrapping_add(CULL_MASK), mask);
-        c.sw(ctx.wrapping_add(CULL_WORLD), this64);
-        c.sw(ctx.wrapping_add(CULL_INSIDE), 0);
-        if first_node != 0 {
-            // The key of the root is read by address.
-            c.peek_at(&[roots], |c| {
-                call_full(
-                    c,
-                    NASH_CULL_NODE,
-                    [sx(ctx), first_node, roots64, 0, 0, 0, 0, 0],
-                )
-            })?;
+    let occlusion = c.lw(this.wrapping_add(NASH_OCCLUSION)) as u32;
+    let mask = c.read_object::<OcclusionMan, _>(occlusion, |man| man.mask);
+    let cx = CullContext {
+        world: this,
+        occlusion,
+        mask,
+        inside: false,
+    };
+    // Each root is read from the hash when its turn comes (a cull can change the next one).
+    for k in 0..ROOT_COUNT {
+        let root = read_hash(c, roots, |h| h.roots[k as usize]);
+        if root.cell != 0 {
+            nash_cull_node_cell(c, cx, root.cell, Cell::of_root(&root), gp);
         }
-        for k in 1..ROOT_COUNT {
-            let root = roots.wrapping_add(ROOT_SIZE * k);
-            let node = sx(read_hash(c, roots, |h| h.roots[k as usize].cell));
-            if node != 0 {
-                c.peek_at(&[root], |c| {
-                    call_full(c, NASH_CULL_NODE, [sx(ctx), node, sx(root), 0, 0, 0, 0, 0])
-                })?;
-            }
-        }
-        Ok(())
-    })?;
+    }
 
     let visible = sx(this.wrapping_add(NASH_VISIBLE));
     for collect in [
@@ -873,7 +857,7 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
 fn a_nash_gather_visible(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let this = arg64(c, 0);
-    let r = nash_gather_visible(c, this, arg64(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
+    let r = nash_gather_visible(c, this, arg(c, 1), arg64(c, 2), arg64(c, 3), arg64(c, 4));
     done_u64(c, ra, r.map(|()| this));
 }
 
@@ -2183,13 +2167,16 @@ mod tests {
 mod gather_tests {
     //! `Nash_GatherVisible` against the old body. Branches: the slot-43 receiver delta (0,
     //! positive, negative), the refreshed matrix read after the ensure call (its fake rewrites a
-    //! matrix word), each octant root present or absent (root 0 with the caller's whole `a1`,
-    //! roots 1..7 rebuilt; a cull may clear the next root's node, which must be read afterwards),
-    //! the counts re-read before every collect/classify call (each fake bumps them), the hook
-    //! argument re-read after the matrix upload, the occluder mask read after the occlusion
-    //! build, and `this`/`roots` with high garbage. The cull fake journals the context it was
-    //! lent. Not reached: a slot-43 target other than `PS2GraphicsMan_GetWorldToClipMatrix`
-    //! (the typed side halts there), unwinding callees (DET fakes never unwind).
+    //! matrix word), each octant root present or absent, the counts re-read before every
+    //! collect/classify call (each fake bumps them), the hook argument re-read after the matrix
+    //! upload, the occluder mask read after the occlusion build, and `this`/`roots` with high
+    //! garbage. The real cull runs on both sides (the old body reaches it by address, the typed
+    //! one calls it as a Rust function; the roots' nodes have no children and no curtain hides
+    //! anything). Not reached: a slot-43 target other than
+    //! `PS2GraphicsMan_GetWorldToClipMatrix` (the typed side halts there), unwinding callees (DET
+    //! fakes never unwind), a cull that changes a later root (the typed side reads each root
+    //! when its turn comes, as the old body did; with the real cull that needs the roots laid
+    //! inside the visible set's lists, which this fixture does not build).
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live, put_vec};
@@ -2206,8 +2193,6 @@ mod gather_tests {
     const ROOTS: u32 = F + 0x1000;
     const OCC: u32 = F + 0x2000;
     const VT: u32 = F + 0x3000;
-    const JOURNAL_COUNT: u32 = F + 0x3ff0;
-    const JOURNAL: u32 = F + 0x4000;
     const WORLD: u32 = F + 0x10000;
     const GFX: u32 = F + 0x20000;
 
@@ -2280,30 +2265,6 @@ mod gather_tests {
         );
     }
 
-    fn fake_cull(c: &mut Cpu) {
-        let ctx = c.g[A0][0] as u32;
-        let cell = c.g[A2][0] as u32;
-        if gated(
-            c,
-            fake_cull,
-            ssx3_ee::s05::f_0022a830__generated,
-            NASH_CULL_NODE,
-        ) {
-            let n = c.bus.read32(JOURNAL_COUNT);
-            for k in 0..4 {
-                let w = c.bus.read32(ctx + 4 * k);
-                c.bus.write32(JOURNAL + 0x10 * n + 4 * k, w);
-            }
-            c.bus.write32(JOURNAL_COUNT, n + 1);
-            // Clear the next root's node on some seeds (the old body reads it afterwards).
-            let world = c.bus.read32(ctx);
-            if c.bus.read32(world.wrapping_add(NASH_HOOK_ARG)) & 1 != 0 {
-                c.bus.write32(cell.wrapping_add(ROOT_SIZE + ROOT_NODE), 0);
-            }
-            bump(c, world.wrapping_add(NASH_VISIBLE_COUNT));
-        }
-    }
-
     macro_rules! list_fake {
         ($name:ident, $target:expr, $gen:ident) => {
             fn $name(c: &mut Cpu) {
@@ -2372,11 +2333,6 @@ mod gather_tests {
                 prev_cell(fake_empty_hook),
             );
             hook(
-                addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A830),
-                fake_cull,
-                prev_cell(fake_cull),
-            );
-            hook(
                 addr_of_mut!(ssx3_ee::s05::OVERRIDE_0022A698),
                 fake_collect_patches,
                 prev_cell(fake_collect_patches),
@@ -2409,10 +2365,12 @@ mod gather_tests {
         });
     }
 
-    /// The old body's call of the slot-43 method itself (the typed side calls its owned core):
-    /// not compared. Its ensure call is compared.
+    /// The old body's call of the slot-43 method itself (the typed side calls its owned core) and
+    /// of the cull (the typed side calls it as a Rust function): not compared. Its ensure call is
+    /// compared.
     fn map(c: &mut Cpu, r: &[u64; 7]) -> Map {
-        if r[0] as u32 == GET_WORLD_TO_CLIP_MATRIX {
+        // The typed side calls the cull as a Rust function (the root cell by value).
+        if r[0] as u32 == GET_WORLD_TO_CLIP_MATRIX || r[0] as u32 == NASH_CULL_NODE {
             return Map::Drop(0);
         }
         fakes::kernel_map(c, r)
@@ -2464,7 +2422,9 @@ mod gather_tests {
             let node = if present { F + 0x8000 + 0x40 * k } else { 0 };
             put32(c, ROOTS + ROOT_SIZE * k + ROOT_NODE, node);
         }
-        put32(c, JOURNAL_COUNT, 0);
+        // The real cull runs on both sides: no curtain hides anything (a random count would
+        // read planes at random curtains).
+        put32(c, OCC + 0x10c, 0);
 
         let high = |r: &mut Rng, v: u32, on: bool| {
             if on {

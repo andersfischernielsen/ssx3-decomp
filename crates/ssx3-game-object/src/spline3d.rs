@@ -1,10 +1,14 @@
 //! `spline3d` (object system), native (`docs/plans/single-loop.md`, cluster n22, list
-//! `list-n22-object-spline3d-1`): the spline modifier's path loader, path saver and cached path
-//! length.
+//! `list-n22-object-spline3d-1`; typed state: area `ob`, list O3-3): the path cursor's loader,
+//! saver and path length, and the path node visibility test.
 //!
-//! The spline modifier stays in guest RAM at its layout: the track reference at `+0`, the node
-//! walk count at `+4`, the current node at `+8` and the cached path length at `+0xc`. The
-//! world-instance model-set lookup (sets array at `+8`, model-set reference array at `+0x44`,
+//! The cursor (`cSpline`, at a spline modifier's `+0xd8` and a multi-spline modifier's `+0x48`)
+//! is the typed [`SplineCursor`] (the spline id at `+0`, the segment index at `+4`, the current
+//! segment at `+8` and the cached path length at `+0xc`), adopted by the modifiers'
+//! constructors and reached through `read_cursor`/`with_cursor` (typed when live, the guest words
+//! otherwise). The stream calls see its first eight bytes through a window (`lend_span` for the
+//! load, `peek_span` for the save): the cursor stays typed and the streamed bytes do not change.
+//! The world-instance model-set lookup (sets array at `+8`, model-set reference array at `+0x44`,
 //! entry node at `+0x24`) and the node/segment chains (next at `+0x64`, spline at `+0x68`, spline
 //! segment count at `+0x20`, first segment at `+0x24`, segment length at `+0xc`, segment start
 //! distance at `+0x84`) are read through named offsets below. Calls into code that is still
@@ -21,19 +25,18 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them (the world getter and path-length call), the
 //! old scratch `v0` of the float-returning `SplineModifier_GetPathLength` (dead at every caller),
-//! and event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary
-//! fixtures never make an event due). Kernel services: none.
+//! and the event back-edges of the two walks (native code charges no cycles). Kernel services:
+//! none.
 
 use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::deadfadenode::{GP_GRAPHICS, RENDER_FRAME, view_cull, with_stack, write_boxes};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world::{Resource, world_resource};
-use ssx3_game_intersect::object_call_helpers::PathFollower;
+use ssx3_game_intersect::transform_modifiers::{SplineCursor, read_cursor, with_cursor};
 
 type R<T> = Result<T, Unwound>;
 
@@ -50,13 +53,9 @@ const NODE_BOUNDS: u32 = 0x6c;
 /// Stream virtual slots: `{ short delta; short; u32 fn }` at `+8` (`WriteBytes`) and `+0x10`
 /// (`v02`).
 const STREAM_WRITE_BYTES_SLOT: u32 = 0x08;
-/// What a stream moves of a [`PathFollower`]: the id and the index.
-const FOLLOWER_STREAM_BYTES: u64 = 8;
+/// What a stream moves of a [`SplineCursor`]: the spline id and the segment index.
+const CURSOR_STREAM_BYTES: u64 = 8;
 const STREAM_V02_SLOT: u32 = 0x10;
-
-/// Loop back-edge heads of the two node walks (`event` resumes at the loop head).
-const LOAD_PATH_LOOP_HEAD: u32 = 0x0034_5600;
-const PATH_LENGTH_LOOP_HEAD: u32 = 0x0034_5508;
 
 // The world instance's model-set lookup.
 const TRACK_ENTRY_NODE: u32 = 0x24;
@@ -89,41 +88,37 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 // --- SplineModifier_LoadPath (0x345570). -------------------------------------------------------
 
-/// `void SplineModifier_LoadPath(PathFollower* self, Stream* stream)` (0x345570): let the
-/// stream's `v02(self, 8)` slot reload the follower's id and key index (it writes the block: the
-/// object is released first), resolve the first track node through the world instance's model-set
-/// tables (`sets[ref & 0xff]`, then `refs[ref >> 8] >> 8 << 2`, then `+0x24`), walk `index` nodes
-/// through `+0x64`, and keep the path length `SplineModifier_GetPathLength` answers. Leaves the
-/// last callee's whole `v0`.
+/// `void SplineModifier_LoadPath(cSpline* self, Stream* stream)` (0x345570): let the stream's
+/// `v02(self, 8)` slot reload the cursor's spline id and segment index (it writes the block: a
+/// window over those eight bytes), resolve the first segment through the world instance's
+/// model-set tables (`sets[ref & 0xff]`, then `refs[ref >> 8] >> 8 << 2`, then `+0x24`), walk
+/// `index` segments through `+0x64`, and keep the path length `SplineModifier_GetPathLength`
+/// answers. Leaves the last callee's whole `v0`.
 pub fn spline_modifier_load_path(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let this_lo = this as u32;
     let stream_lo = stream as u32;
-    c.release_object(this_lo);
 
     // stream->v02(self, 8)
     let vt = rd32(c, stream_lo);
     let delta = c.lh(vt.wrapping_add(STREAM_V02_SLOT)) as u32;
     let target = rd32(c, vt.wrapping_add(STREAM_V02_SLOT + 4));
     let receiver = sx(stream_lo.wrapping_add(delta));
-    call_full(
-        c,
-        target,
-        [receiver, this, FOLLOWER_STREAM_BYTES, stream, 0, 0, 0, 0],
-    )?;
+    c.lend_span(this_lo, CURSOR_STREAM_BYTES as u32, |c| {
+        call_full(
+            c,
+            target,
+            [receiver, this, CURSOR_STREAM_BYTES, stream, 0, 0, 0, 0],
+        )
+    })?;
 
     let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
-    let (id, count) = c.read_object(this_lo, |f: &PathFollower| (f.id, f.index as i32));
+    let (id, count) = read_cursor(c, this_lo, |k: &SplineCursor| (k.spline_id, k.seg_index));
     let entry = world_resource(c, world, Resource::Spline, id);
-    let mut key = rd32(c, entry.wrapping_add(TRACK_ENTRY_NODE));
-    let mut remaining = count;
-    while remaining > 0 {
-        key = rd32(c, key.wrapping_add(NODE_NEXT));
-        remaining -= 1;
-        if remaining > 0 && event_due(c) {
-            deliver_event_here(c, LOAD_PATH_LOOP_HEAD);
-        }
+    let mut seg = rd32(c, entry.wrapping_add(TRACK_ENTRY_NODE));
+    for _ in 0..count.max(0) {
+        seg = rd32(c, seg.wrapping_add(NODE_NEXT));
     }
-    c.with_view(this_lo, |f: &mut PathFollower| f.key = key);
+    with_cursor(c, this_lo, |k| k.seg = seg);
 
     let _ = call_full(
         c,
@@ -131,55 +126,45 @@ pub fn spline_modifier_load_path(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
         [this, 0, 0, 0, 0, 0, 0, 0],
     )?;
     let length = f32::from_bits(c.f[0]);
-    c.with_view(this_lo, |f: &mut PathFollower| f.length = length);
+    with_cursor(c, this_lo, |k| k.length = length);
     Ok(())
 }
 
 // --- SplineModifier_SavePath (0x345538). -------------------------------------------------------
 
-/// `void SplineModifier_SavePath(PathFollower* self, cStream* stream)` (0x345538): write the
-/// follower's first 8 bytes through the stream's `WriteBytes` slot (`stream + delta` as `a0`,
-/// `self` as `a1`, length `8`, `a3` still holding the whole stream), which copies them out of the
-/// block: the object is released first. Leaves the callee's whole `v0`.
+/// `void SplineModifier_SavePath(cSpline* self, cStream* stream)` (0x345538): write the cursor's
+/// first 8 bytes (spline id, segment index) through the stream's `WriteBytes` slot
+/// (`stream + delta` as `a0`, `self` as `a1`, length `8`, `a3` still holding the whole stream),
+/// which copies them out of the block: a window over those bytes. Leaves the callee's whole `v0`.
 pub fn spline_modifier_save_path(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
-    c.release_object(this as u32);
     let stream_lo = stream as u32;
     let vt = rd32(c, stream_lo);
     let delta = c.lh(vt.wrapping_add(STREAM_WRITE_BYTES_SLOT)) as u32;
     let target = rd32(c, vt.wrapping_add(STREAM_WRITE_BYTES_SLOT + 4));
     let receiver = sx(stream_lo.wrapping_add(delta));
-    let _ = call_full(
-        c,
-        target,
-        [receiver, this, FOLLOWER_STREAM_BYTES, stream, 0, 0, 0, 0],
-    )?;
+    c.peek_span(this as u32, CURSOR_STREAM_BYTES as u32, |c| {
+        call_full(
+            c,
+            target,
+            [receiver, this, CURSOR_STREAM_BYTES, stream, 0, 0, 0, 0],
+        )
+    })?;
     Ok(())
 }
 
 // --- SplineModifier_GetPathLength (0x3454e8). --------------------------------------------------
 
-/// `float SplineModifier_GetPathLength(PathFollower* self)` (0x3454e8): the spline at
-/// `self->node(+8)->spline(+0x68)` has a segment count at `+0x20` and first segment at `+0x24`;
-/// walk to the last segment through `+0x64` (when the signed count is greater than 1) and
-/// return its start distance (`+0x84`) plus its length (`+0xc`) with PS2 `add.s`.
+/// `float SplineModifier_GetPathLength(cSpline* self)` (0x3454e8, `cSpline::calcLength`): the
+/// spline at `self->seg(+8)->spline(+0x68)` has a segment count at `+0x20` and first segment at
+/// `+0x24`; walk to the last segment through `+0x64` (when the signed count is greater than 1)
+/// and return its start distance (`+0x84`) plus its length (`+0xc`) with PS2 `add.s`.
 pub fn spline_modifier_get_path_length(c: &mut Cpu, this: u32) -> FpuF32 {
-    let node = c.read_object(this, |f: &PathFollower| f.key);
+    let node = read_cursor(c, this, |k| k.seg);
     let spline = rd32(c, node.wrapping_add(NODE_SPLINE));
     let count = c.lw(spline.wrapping_add(SPLINE_SEGMENT_COUNT)) as i64;
     let mut segment = rd32(c, spline.wrapping_add(SPLINE_FIRST_SEGMENT));
-    if 1 < count {
-        let mut remaining = (count as u32).wrapping_sub(1);
-        loop {
-            remaining = remaining.wrapping_sub(1);
-            let more = remaining != 0;
-            segment = rd32(c, segment.wrapping_add(SEGMENT_NEXT));
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, PATH_LENGTH_LOOP_HEAD);
-            }
-        }
+    for _ in 1..count.max(1) {
+        segment = rd32(c, segment.wrapping_add(SEGMENT_NEXT));
     }
     FpuF32(rd32(c, segment.wrapping_add(SEGMENT_START)))
         + FpuF32(rd32(c, segment.wrapping_add(SEGMENT_LENGTH)))
@@ -274,7 +259,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
-    use ssx3_game_intersect::object_call_helpers::make_follower_live;
+    use ssx3_game_intersect::object_call_helpers::make_cursor_live;
 
     const WORLD_SETS: u32 = 0x08;
     const MODEL_SET_REFS: u32 = 0x44;
@@ -338,7 +323,7 @@ mod tests {
     }
 
     /// `LoadPath`'s callee, the typed one on both sides as in the game: the generated one would
-    /// read the block of a live follower.
+    /// read the block of a live cursor.
     fn typed_get_path_length(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             let prev = prev_cell(typed_get_path_length);
@@ -378,21 +363,25 @@ mod tests {
         };
     }
 
-    // --- The follower as a live object. -------------------------------------------------------
+    // --- The cursor as a live object. ---------------------------------------------------------
 
-    /// The old bodies work on the block: they get the live follower's words.
+    /// The old bodies work on the block: they get the live cursor's words.
     fn released(c: &mut Cpu, body: GuestFn) {
         c.release_object(SELF);
         body(c);
     }
 
+    /// While the stream runs, the block shows the cursor's id and index (the window).
+    fn assert_window(c: &mut Cpu, at: u32) {
+        let held = c.read_object(at, |k: &SplineCursor| (k.spline_id, k.seg_index as u32));
+        let block = (c.bus.read32(at), c.bus.read32(at + 4));
+        assert_eq!(block, held, "the stream sees the cursor's words");
+    }
+
     /// The stream of `LoadPath`: it writes `a2` bytes to `a1`.
     fn miss_stream_fills(c: &mut Cpu, target: u32) {
         let (to, len) = (c.g[A1][0] as u32, c.g[A2][0] as usize);
-        assert!(
-            c.live_object::<PathFollower>(to).is_none(),
-            "the block belongs to the stream now"
-        );
+        assert_window(c, to);
         let bytes = c.bus.read_bytes(STREAM + 0x40, len);
         c.bus.write_bytes(to, &bytes);
         fakes::fake_call(c, target);
@@ -401,10 +390,7 @@ mod tests {
     /// The stream of `SavePath`: it copies `a2` bytes out of `a1`.
     fn miss_stream_copies(c: &mut Cpu, target: u32) {
         let (from, len) = (c.g[A1][0] as u32, c.g[A2][0] as usize);
-        assert!(
-            c.live_object::<PathFollower>(from).is_none(),
-            "the block belongs to the stream now"
-        );
+        assert_window(c, from);
         let bytes = c.bus.read_bytes(from, len);
         c.bus.write_bytes(STREAM + 0x40, &bytes);
         fakes::fake_call(c, target);
@@ -490,11 +476,11 @@ mod tests {
                     3 => 0,
                     _ => 1 + ((seed / 5) % 4) as i32,
                 };
-                // The follower holds another path until the stream writes this id and count.
+                // The cursor holds another path until the stream writes this id and count.
                 put32(c, SELF, id ^ 0x101);
                 put32(c, SELF + 0x4, (count + 1) as u32);
                 if live {
-                    make_follower_live(c, SELF);
+                    make_cursor_live(c, SELF);
                 }
                 c.hooks.miss = miss_stream_fills;
                 put32(c, STREAM + 0x40, id);
@@ -508,10 +494,10 @@ mod tests {
         }
     }
 
-    // The words one follower holds after each of three loads: a path that is there, one that is
+    // The words one cursor holds after each of three loads: a path that is there, one that is
     // not (the null block's path), and an index below zero (the first key).
     #[test]
-    fn a_follower_loads_one_path_after_another() {
+    fn a_cursor_loads_one_path_after_another() {
         let mut c = crate::difftest::fresh();
         prepare(&mut c, 0, 0x0034_5570);
         put32(&mut c, STREAM, VT);
@@ -533,18 +519,21 @@ mod tests {
             put32(&mut c, seg + SEGMENT_LENGTH, len.to_bits());
         }
         c.hooks.miss = miss_stream_fills;
-        for (id, index, key, length) in [
+        make_cursor_live(&mut c, SELF);
+        for (id, index, seg, length) in [
             (0x0001_0602, 3, NODES + 0x300, 30.0),
             (0x0001_0601, 1, LOST_NODES + 0x100, 42.0),
-            (0x0001_0602, -1i32 as u32, NODES, 30.0),
+            (0x0001_0602, -1, NODES, 30.0),
         ] {
-            make_follower_live(&mut c, SELF);
             put32(&mut c, STREAM + 0x40, id);
-            put32(&mut c, STREAM + 0x44, index);
+            put32(&mut c, STREAM + 0x44, index as u32);
             assert!(spline_modifier_load_path(&mut c, SELF as u64, STREAM as u64).is_ok());
-            let held = c.read_object(SELF, |f: &PathFollower| (f.id, f.index, f.key, f.length));
-            assert_eq!(held, (id, index, key, length));
-            assert!(c.live_object::<PathFollower>(SELF).is_none());
+            let held = c.read_object(SELF, |k: &SplineCursor| {
+                (k.spline_id, k.seg_index, k.seg, k.length)
+            });
+            assert_eq!(held, (id, index, seg, length));
+            // The cursor stays typed: the stream wrote it through the window.
+            assert!(c.live_object::<SplineCursor>(SELF).is_some());
         }
     }
 
@@ -572,7 +561,7 @@ mod tests {
                     put32(c, SELF + 4 * i as u32, word);
                 }
                 if live {
-                    make_follower_live(c, SELF);
+                    make_cursor_live(c, SELF);
                 }
                 c.hooks.miss = miss_stream_copies;
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
@@ -611,7 +600,7 @@ mod tests {
 
                 put32(c, SELF + 0x8, NODES);
                 if r.next_u32() % 2 == 0 {
-                    make_follower_live(c, SELF);
+                    make_cursor_live(c, SELF);
                 }
                 put32(c, NODES + NODE_SPLINE, SPLINE);
                 let count = match seed % 7 {

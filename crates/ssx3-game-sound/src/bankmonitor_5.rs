@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SPEECH_SYS, read_audio_base, with_audio_base};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,6 +80,9 @@ const STREAM_MSG_SLOT: u32 = 0x20;
 const STREAM_ENTRY_SLOT: u32 = 0x0;
 const STREAM_ENTRY_STREAM: u32 = 0x4;
 const STREAM_ENTRY_USER: u32 = 0x8d0;
+/// `gp + 0x6c4`: the speech system (`audio + 0x5560`). Its first word is its
+/// `_vb$10cStreamSys` (the stream array), whose own first word is the stream system's
+/// `_vb$12cBankManager` (`audio + 0x7768`): typed words read through `vbase`.
 const STREAM_GP_SND: u32 = 0x6c4;
 const STREAM_GP_SPCH_BLOCKED: u32 = 0x6cc;
 const STREAM_MONITOR_OFFSET: u32 = 0x1d8;
@@ -374,33 +378,33 @@ fn msg_word(c: &mut Cpu, msg: u32, offset: u32) -> u32 {
 /// returns 0.
 pub fn speech_system_stream_wait_callback(c: &mut Cpu, self_: u32, msg: u32) -> R<u32> {
     let entry = msg_word(c, msg, STREAM_MSG_ENTRY);
-    let array = rd32(c, self_);
+    let array = vbase(c, self_);
     let index = rd32(c, entry.wrapping_add(STREAM_ENTRY_STREAM));
     let state = gcall(c, STREAM_ARRAY_GET_STATE, [array, index])?;
     if (state.wrapping_sub(1) as i32) <= 0 {
         return gcall(c, STREAM_START_CALLBACK, [self_, msg]);
     }
-    let array = rd32(c, self_);
+    let array = vbase(c, self_);
     let index = rd32(c, entry.wrapping_add(STREAM_ENTRY_STREAM));
     let playing = gcall(c, STREAM_ARRAY_IS_PLAYING, [array, index])?;
     if playing == 0 {
         let slot = rd32(c, entry.wrapping_add(STREAM_ENTRY_SLOT));
         let speech = rd32(c, (c.g[GP][0] as u32).wrapping_add(STREAM_GP_SND));
         let instance = gcall(c, STREAM_GET_INSTANCE_SLOT, [speech, slot])?;
-        let array = rd32(c, self_);
+        let array = vbase(c, self_);
         let current = gcall(c, STREAM_ARRAY_CURRENT, [array, instance])?;
         if current != msg_word(c, msg, STREAM_MSG_REQUEST) {
             return Ok(0);
         }
         return gcall(c, STREAM_START_CALLBACK, [self_, msg]);
     }
-    let array = rd32(c, self_);
+    let array = vbase(c, self_);
     let index = rd32(c, entry.wrapping_add(STREAM_ENTRY_STREAM));
     let _ = gcall(c, STREAM_ARRAY_TIME_LEFT, [array, index])?;
     let time = FpuF32(c.f[0]).to_i32() as u32;
     let speech = rd32(c, (c.g[GP][0] as u32).wrapping_add(STREAM_GP_SND));
-    let stream_sys = rd32(c, speech);
-    let base = rd32(c, stream_sys);
+    let stream_sys = vbase(c, speech);
+    let base = vbase(c, stream_sys);
     let monitor = base.wrapping_add(STREAM_MONITOR_OFFSET);
     let desc = load_u64_at(c, STREAM_DESC_WAIT);
     let request = msg_word(c, msg, STREAM_MSG_REQUEST);
@@ -580,7 +584,7 @@ pub fn speech_system_spch_event_callback(c: &mut Cpu, ev: u32) -> R<u32> {
 /// `void SpeechSystem_ClearPrebuffer(SpeechSystem* self, void* stream)` (0x2b1248): run the
 /// clear-prebuffer callback with `a0 = *self` and the caller's `a1` (the stream) passed on.
 pub fn speech_system_clear_prebuffer(c: &mut Cpu, self_: u32, stream: u32) -> R<()> {
-    let system = rd32(c, self_);
+    let system = vbase(c, self_);
     gcall(c, STREAM_CLEAR_CALLBACK, [system, stream])?;
     Ok(())
 }
@@ -597,14 +601,14 @@ pub fn speech_system_stream_start_callback(c: &mut Cpu, self_: u32, msg: u32) ->
     let speech = rd32(c, (c.g[GP][0] as u32).wrapping_add(STREAM_GP_SND));
     let stream_slot = rd32(c, entry.wrapping_add(STREAM_ENTRY_SLOT));
     let instance = gcall(c, STREAM_GET_INSTANCE_SLOT, [speech, stream_slot])?;
-    let array = rd32(c, self_);
+    let array = vbase(c, self_);
     let current = gcall(c, STREAM_ARRAY_CURRENT, [array, instance])?;
     let request = msg_word(c, msg, STREAM_MSG_REQUEST);
     let slot = msg_word(c, msg, STREAM_MSG_SLOT);
     if current != request {
         let speech = rd32(c, (c.g[GP][0] as u32).wrapping_add(STREAM_GP_SND));
-        let stream_sys = rd32(c, speech);
-        let base = rd32(c, stream_sys);
+        let stream_sys = vbase(c, speech);
+        let base = vbase(c, stream_sys);
         let monitor = base.wrapping_add(STREAM_MONITOR_OFFSET);
         let desc = load_u64_at(c, STREAM_DESC_START);
         let entry = msg_word(c, msg, STREAM_MSG_ENTRY);
@@ -635,7 +639,7 @@ pub fn speech_system_stream_start_callback(c: &mut Cpu, self_: u32, msg: u32) ->
         let this_ = self_.wrapping_add(delta);
         let scale = gcall(c, func, [this_, a1, slot, a3])?;
         if scale != 0 {
-            let array = rd32(c, self_);
+            let array = vbase(c, self_);
             let stream = rd32(c, entry.wrapping_add(STREAM_ENTRY_STREAM));
             gcall(c, STREAM_SET_VOLUME_SCALE, [array, stream, scale])?;
         }
@@ -1221,6 +1225,10 @@ mod tests {
                 _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
             };
             store_u64_at(c, STREAM_DESC_WAIT, desc);
+            // About half the seeds: the three vbase words of the chain are typed objects.
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                ssx3_game_base::vbase::adopt_vbases(c, 0, &[SELF_A, P_CHAIN, Q_CHAIN]);
+            }
             c.g[A0][0] = sx(self_);
             c.g[A1][0] = sx(msg);
         });
@@ -1359,6 +1367,10 @@ mod tests {
                 _ => ((r.next_u32() as u64) << 32) | r.next_u32() as u64,
             };
             store_u64_at(c, STREAM_DESC_START, desc);
+            // About half the seeds: the three vbase words of the chain are typed objects.
+            if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                ssx3_game_base::vbase::adopt_vbases(c, 0, &[SELF_A, P_CHAIN, Q_CHAIN]);
+            }
             c.g[A0][0] = sx(self_);
             c.g[A1][0] = sx(msg);
         });
@@ -1504,6 +1516,10 @@ mod tests {
                 c.bus.write32(outer, inner);
                 c.bus.write32(stream + 0x1c, r.next_u32());
                 c.bus.write32(ANS_CLEAR_CB, r.next_u32());
+                // Half the seeds: the speech system's vbase word is a typed object.
+                if seed / 4 % 2 == 1 {
+                    ssx3_game_base::vbase::adopt_vbase(c, outer);
+                }
                 c.g[A0][0] = sx(outer);
                 c.g[A1][0] = sx(stream);
             },

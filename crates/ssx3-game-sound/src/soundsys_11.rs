@@ -5,9 +5,11 @@
 //! The audio system, its bank monitor and the push queue stay in guest RAM at their addresses
 //! and layouts (other areas are still register-level), through the named offsets below:
 //!
-//! - `SSXAudioSystem`: `+0` the bank monitor, `+4`/`+8` the push-bank/push-sample pointer
-//!   arrays, `+0x118` the sound root (`*root` is the bank monitor), `+0x62a8` the object-sound
-//!   suppression word (negative: object sounds enabled).
+//! - `SSXAudioSystem`: `+0` the bank manager's virtual-base word, `+4`/`+8` the
+//!   push-bank/push-sample pointer arrays, `+0x118` the stream system's virtual-base word (whose
+//!   own first word names the bank manager), `+0x62a8` the object-sound suppression word
+//!   (negative: object sounds enabled). The virtual-base words are read with
+//!   `audio_vbase`/`vbase` (typed once adopted).
 //! - `BankMonitor`: its push queue starts at `+0x1d8`; the inline 24-byte play-record template
 //!   is at `+0x1dc`, the queue count at `+0x1f4` (also the queue's `+0x1c`), the position
 //!   pointer array at `+0x1fc`, the record base pointer at queue `+0x20`, the per-entry table
@@ -35,8 +37,9 @@ use crate::soundsys_10::{bm, bm_mut};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{SsxAudio, read_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,14 +64,18 @@ const MEMSET: u32 = 0x0041_6210;
 
 // --- Guest state offsets. ----------------------------------------------------------------------
 
-/// `SSXAudioSystem`: bank monitor (`+0`), push-bank/sample array pointers (`+4`, `+8`), sound
-/// root (`*root` is the monitor, `+0x118`) and the object-sound suppression word (`+0x62a8`).
-const AUDIO_MONITOR: u32 = 0x0;
+/// `SSXAudioSystem`: the bank manager (`cBankSys::_vb$12cBankManager`, `+0`), push-bank/sample
+/// array pointers (`+4`, `+8`), the stream system (`cMusicSys::_vb$10cStreamSys`, `+0x118`,
+/// whose `_vb$12cBankManager` is the manager again) and the object-sound suppression word
+/// (`+0x62a8`). The two virtual-base words are read with `audio_vbase`/`vbase`.
+#[cfg(test)]
+const AUDIO_MONITOR: u32 = SsxAudio::BANK_SYS_VBASE;
 #[cfg(test)]
 const AUDIO_PUSH_BANK: u32 = 0x4;
 #[cfg(test)]
 const AUDIO_PUSH_SAMPLE: u32 = 0x8;
-const AUDIO_SND_ROOT: u32 = 0x118;
+#[cfg(test)]
+const AUDIO_SND_ROOT: u32 = SsxAudio::MUSIC_SYS_VBASE;
 #[cfg(test)]
 const AUDIO_POS_SUPPRESS: u32 = 0x62a8;
 
@@ -241,11 +248,11 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
 /// The inlined `sys->pushBank[count] = bank; sys->pushSample[count] = sample` pair; returns
 /// the push-sample array pointer the old body leaves in `a3`.
 fn push_bank_sample(c: &mut Cpu, sys: u32, bank: u32, sample: u32) -> u32 {
-    let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
+    let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let bank_arr = read_audio(c, sys, |a| a.bank_sys_bank);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     wr(c, bank_arr.wrapping_add(count.wrapping_mul(4)), bank);
-    let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
+    let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let sample_arr = read_audio(c, sys, |a| a.bank_sys_patch);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     wr(c, sample_arr.wrapping_add(count.wrapping_mul(4)), sample);
@@ -256,7 +263,7 @@ fn push_bank_sample(c: &mut Cpu, sys: u32, bank: u32, sample: u32) -> u32 {
 /// return the monitor pointer and the table pointer the old body has in `a1`/`a2` for the
 /// following call.
 fn store_gain(c: &mut Cpu, snd_root: u32, gain: u32) -> (u32, u32) {
-    let monitor = rd(c, snd_root);
+    let monitor = vbase(c, snd_root);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     let table = bm(c, monitor, |a| a.opts_vol_control);
     wr(c, table.wrapping_add(count.wrapping_mul(4)), gain);
@@ -314,15 +321,15 @@ pub fn ssx_audio_system_on_race_position_change(
         && gcall(c, IS_TRACKED_PLAYING, [sys, 1, 0])? == 0
         && gcall(c, IS_REPLAY_PLAYING, [sys])? == 0
     {
-        let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
+        let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
         push_play_record(c, monitor)?;
         let sample_arr = push_bank_sample(c, sys, 0, 0x6d);
-        let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
+        let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
         let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 9, 0, sample_arr])?;
         let (monitor, gain_table) = store_gain(c, snd_root, gain);
         let handle = gcall(c, PLAY_PUSHED, [sys, monitor, gain_table, sample_arr])?;
-        let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
-        let monitor = rd(c, snd_root);
+        let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+        let monitor = vbase(c, snd_root);
         let time = bm(c, monitor, |a| a.monitor_counter as u32);
         let deadline = time.wrapping_add(0xc8);
         gcall(c, TRACK_SOUND, [sys, 1, handle, deadline, 0, 0])?;
@@ -371,7 +378,7 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
         (4u32, (sound as u32).wrapping_sub(200))
     };
 
-    let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
+    let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     let object_pos = c.bus.read128(obj.wrapping_add(0x40));
     c.bus.write128(frame_sp, object_pos);
     push_play_record(c, monitor)?;
@@ -379,8 +386,8 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
 
     // The object path overwrites the template-byte entry with 0x7f and clamps it to 0..=127
     // before storing it back into the record's first byte.
-    let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
-    let mon = rd(c, snd_root);
+    let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let mon = vbase(c, snd_root);
     let count = bm(c, mon, |a| a.opts_inst as u32);
     let t38 = bm(c, mon, |a| a.opts_base_vol);
     wr(c, t38.wrapping_add(count.wrapping_mul(4)), 0x7f);
@@ -402,28 +409,28 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
     };
     c.bus.write8(record, byte_val as u8);
 
-    let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
+    let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 5, 0, t38_base])?;
-    let mon = rd(c, snd_root);
+    let mon = vbase(c, snd_root);
     c.f[12] = RADIUS_300_BITS;
     let count = bm(c, mon, |a| a.opts_inst as u32);
     let gain_table = bm(c, mon, |a| a.opts_vol_control);
     c.f[13] = VANISH_MINUS_ONE_BITS;
     wr(c, gain_table.wrapping_add(count.wrapping_mul(4)), gain);
 
-    let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
-    let mon = rd(c, snd_root);
+    let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let mon = vbase(c, snd_root);
     let count = bm(c, mon, |a| a.opts_inst as u32);
     set_position(c, mon, count, frame_sp);
 
-    let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
-    let mon = rd(c, snd_root);
+    let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let mon = vbase(c, snd_root);
     let count = bm(c, mon, |a| a.opts_inst as u32);
     let table = bm(c, mon, |a| a.opts_pos_static);
     wr(c, table.wrapping_add(count.wrapping_mul(4)), 1);
 
-    let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
-    let mon = rd(c, snd_root);
+    let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let mon = vbase(c, snd_root);
     gcall(
         c,
         SET_RADIUS_VANISH,
@@ -435,9 +442,9 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
         ],
     )?;
 
-    let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
+    let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let closer = gcall(c, IS_CLOSER_SECOND_VIEW, [sys, frame_sp, 1, t38_base])?;
-    let mon = rd(c, snd_root);
+    let mon = vbase(c, snd_root);
     let count = bm(c, mon, |a| a.opts_inst as u32);
     let listener_table = bm(c, mon, |a| a.opts_viewport);
     wr(
@@ -446,8 +453,8 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
         closer,
     );
 
-    let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
-    let mon = rd(c, snd_root);
+    let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let mon = vbase(c, snd_root);
     let count = bm(c, mon, |a| a.opts_inst as u32);
     let priority_table = bm(c, mon, |a| a.opts_map_to_max_vol);
     wr(c, priority_table.wrapping_add(count.wrapping_mul(4)), 0x50);
@@ -457,8 +464,8 @@ fn play_object_sound_body(c: &mut Cpu, sys: u32, obj: u32, sound: u64, frame_sp:
         [sys, priority_table, listener_table, t38_base],
     )?;
 
-    let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
-    let mon = rd(c, snd_root);
+    let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
+    let mon = vbase(c, snd_root);
     let time = bm(c, mon, |a| a.monitor_counter as u32);
     let deadline = time.wrapping_add(0x32);
     gcall(c, TRACK_SOUND, [sys, obj, handle, deadline, 0, 0])?;
@@ -483,10 +490,10 @@ pub fn ssx_audio_system_play_grab_trick_sound(c: &mut Cpu, sys: u32, rider: u32)
     if human == 0 || local == 0 {
         return Ok(());
     }
-    let monitor = rd(c, sys.wrapping_add(AUDIO_MONITOR));
+    let monitor = audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE);
     push_play_record(c, monitor)?;
     let sample_arr = push_bank_sample(c, sys, 0, 0x77);
-    let snd_root = rd(c, sys.wrapping_add(AUDIO_SND_ROOT));
+    let snd_root = audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE);
     let gain = gcall(c, GET_CHANNEL_GAIN, [sys, 9, 0, sample_arr])?;
     let (monitor, gain_table) = store_gain(c, snd_root, gain);
     gcall(c, PLAY_PUSHED, [sys, monitor, gain_table, sample_arr])?;
@@ -556,6 +563,7 @@ mod tests {
     const RIDER_PENDING_COUNT: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
+    use ssx3_game_base::vbase::VbPtr;
 
     const GATE: u32 = DATA + 0x2380;
     const MAGIC: u32 = 0x5e20_0029;
@@ -690,6 +698,16 @@ mod tests {
         });
     }
 
+    /// Adopt the three virtual-base words the functions read (their blocks made stale) on about
+    /// half the seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in [SYS + AUDIO_MONITOR, SYS + AUDIO_SND_ROOT, SND_ROOT] {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
+
     /// The common audio system, bank monitor, queue table and template fixture.
     fn setup_world(c: &mut Cpu, r: &mut Rng, count: u32) {
         fill(c, r, MONITOR, 0x300 / 4);
@@ -792,6 +810,7 @@ mod tests {
                 c.g[A3][0] = passer;
                 c.g[T0][0] = limit;
                 c.g[T1][0] = position;
+                adopt_vbases(c, seed);
             },
         );
     }
@@ -848,6 +867,7 @@ mod tests {
                 c.g[A0][0] = sx(SYS);
                 c.g[A1][0] = sx(OBJ);
                 c.g[A2][0] = sound;
+                adopt_vbases(c, seed);
             },
         );
     }
@@ -878,6 +898,7 @@ mod tests {
                 wr(c, CFG + C_HANDLE, 0x2000 + (seed % 11));
                 c.g[A0][0] = sx(SYS);
                 c.g[A1][0] = sx(RIDER);
+                adopt_vbases(c, seed);
             },
         );
     }

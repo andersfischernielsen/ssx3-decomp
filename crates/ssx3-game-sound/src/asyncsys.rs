@@ -24,6 +24,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{ASYNC_SYS, CircBuffer, SsxAudio, read_audio_base, with_audio_base};
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::view_man::{view_camera, view_count};
 use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 
 type R<T> = Result<T, Unwound>;
@@ -34,17 +35,16 @@ type R<T> = Result<T, Unwound>;
 const AUDIO_INSTANCE_GP: i32 = 0x410;
 const AUDIO_APP_GP: i32 = -0x848;
 
-/// The audio app / view layout: world `+0x84` is the audio system, its `+0x84` the app, the
-/// app's `+0x10` the listener/view count, the app's `+0x84` the player-camera array (padded by
-/// one word, entries at `+4`).
+/// The app's `+0x84` is the game module, whose `+0x84` is the view manager (`cGameViewMan`:
+/// `m_uiNumView` at `+0x10`, `PlayerCamera[i]` at `+4 + 4 * i`, read through the typed helpers).
 const WORLD_AUDIO: u32 = 0x84;
 #[cfg(test)]
 const APP_WORLD: u32 = 0x84;
 const APP_BE: u32 = 0x78;
+#[cfg(test)]
 const APP_VIEW_COUNT: u32 = 0x10;
 #[cfg(test)]
 const APP_VIEWS: u32 = 0x84;
-const VIEW_PAD: u32 = 0x4;
 
 /// `SndBank` (`cBankInstance`) fields: status, bank handle, allocation location, sound memory
 /// handle, main-memory data and size, next/prev share links, filename bytes.
@@ -255,22 +255,23 @@ pub fn ssx_audio_system_get_be_library(c: &mut Cpu) -> u32 {
     rd32(c, world.wrapping_add(APP_BE))
 }
 
-/// `int SSXAudioSystem_GetViewCount()` (0x0028b1f8): `world->audio->app->count`.
+/// `int SSXAudioSystem_GetViewCount()` (0x0028b1f8): the view manager's `m_uiNumView`
+/// (`app->game->view_man`).
 pub fn ssx_audio_system_get_view_count(c: &mut Cpu) -> u32 {
     let world = rd32(c, gp(c, AUDIO_APP_GP));
-    let audio = rd32(c, world.wrapping_add(WORLD_AUDIO));
-    let app = c.read_object::<GameModule, _>(audio, |g| g.view_man);
-    rd32(c, app.wrapping_add(APP_VIEW_COUNT))
+    let game = rd32(c, world.wrapping_add(WORLD_AUDIO));
+    let view_man = c.read_object::<GameModule, _>(game, |g| g.view_man);
+    view_count(c, view_man)
 }
 
-/// `void *SSXAudioSystem_GetView(int i)` (0x0028b210): rider view `i` from the camera table
-/// (`world -> +0x84 -> +0x84`, entries at `+4`; the index is shifted 32 bits).
+/// `void *SSXAudioSystem_GetView(int i)` (0x0028b210): the view manager's `PlayerCamera[i]`
+/// (`app->game->view_man`; an index past the two cameras reads the word there, as the old raw
+/// access did).
 pub fn ssx_audio_system_get_view(c: &mut Cpu, i: u32) -> u32 {
     let world = rd32(c, gp(c, AUDIO_APP_GP));
-    let audio = rd32(c, world.wrapping_add(WORLD_AUDIO));
-    let views = c.read_object::<GameModule, _>(audio, |g| g.view_man);
-    let at = views.wrapping_add(i.wrapping_shl(2));
-    rd32(c, at.wrapping_add(VIEW_PAD))
+    let game = rd32(c, world.wrapping_add(WORLD_AUDIO));
+    let view_man = c.read_object::<GameModule, _>(game, |g| g.view_man);
+    view_camera(c, view_man, i)
 }
 
 /// `int Audio_GetFrameRate(void)` (0x0028b240): the fixed 60 Hz rate.
@@ -869,6 +870,10 @@ mod tests {
                 _ => r.next_u32(),
             };
             c.bus.write32(app.wrapping_add(APP_VIEW_COUNT), v);
+            // Half the seeds: the view manager is typed (its block stale).
+            if (seed / 5) % 2 == 1 {
+                crate::difftest::hold_live::<ssx3_game_base::view_man::GameViewMan>(c, app);
+            }
         });
     }
 
@@ -890,6 +895,10 @@ mod tests {
                 _ => ((r.next_u32() as u64) << 32) | i as u64,
             };
             c.g[A0][0] = a0;
+            // Half the seeds: the view manager is typed (its block stale).
+            if (seed / 7) % 2 == 1 {
+                crate::difftest::hold_live::<ssx3_game_base::view_man::GameViewMan>(c, views);
+            }
         });
     }
 

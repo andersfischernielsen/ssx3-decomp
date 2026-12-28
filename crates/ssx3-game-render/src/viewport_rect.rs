@@ -8,6 +8,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, V0, V1};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::view_man::view_rect_at;
 
 const MANAGER_VTABLE: u32 = 0x10d8;
 const SCREEN_WIDTH: u32 = 0x50;
@@ -107,13 +108,14 @@ fn a_set_scissor(c: &mut Cpu) {
     with_frame(c, 0x50, |c| set_scissor(c, manager, rect));
 }
 
-/// Pass a stored rectangle to the manager's viewport method.
+/// Pass a stored rectangle to the manager's viewport method. The rect is usually one of the
+/// view manager's `m_ViewRect[i]`, handed here by pointer: [`view_rect_at`] reads the typed rect
+/// when the pointer lies inside a live `cGameViewMan`, else the four guest words.
 fn set_viewport(c: &mut Cpu, manager: u64, rect: u64, extra: u64) -> Flow {
     let table = Addr(manager as u32).off(MANAGER_VTABLE).lw(c);
     let method = VSlot::read(c, table, SET_VIEWPORT);
-    for i in 0..4 {
-        let value = Addr(rect as u32).off(4 * i as u32).read_fpu(c);
-        abi::set_fpr(c, 12 + i, value);
+    for (i, bits) in view_rect_at(c, rect as u32).into_iter().enumerate() {
+        abi::set_fpr(c, 12 + i, FpuF32(bits));
     }
     abi::set_reg(c, V0, rect);
     abi::set_reg(c, V1, table);
@@ -169,6 +171,8 @@ mod tests {
     const SECOND_TABLE: u32 = GATE + 0x80;
     const LOG: u32 = GATE + 0x200;
     const RESULT: u32 = GATE + 0x800;
+    /// A view manager whose `m_ViewRect[i]` some seeds hand over (typed, its block stale).
+    const VIEW_MAN: u32 = GATE + 0x600;
     const MANAGER: u32 = GATE + 0x1000;
     const TABLE: u32 = 0x0049_3260;
 
@@ -363,10 +367,24 @@ mod tests {
             &|c, seed| {
                 let shape = setup(c, 0x0039_5370, seed, 1);
                 slot(c, SET_VIEWPORT, VIEWPORT, shape);
+                // Odd seeds: a plain rect. Even seeds: `m_ViewRect[0]` or `[1]` of a live view
+                // manager (its block stale), so the rect must come from the typed manager.
+                let rect = if seed % 2 == 1 {
+                    RECT
+                } else {
+                    VIEW_MAN
+                        + ssx3_game_base::view_man::VIEW_RECT
+                        + ssx3_game_base::view_man::RECT_STRIDE * ((seed / 2) % 2)
+                };
                 for i in 0..4 {
-                    c.bus.write32(RECT + 4 * i, 0x4100_0001 + 0x10_0000 * i);
+                    c.bus.write32(rect + 4 * i, 0x4100_0001 + 0x10_0000 * i);
                 }
-                c.g[A1][0] = 0x9753_1864_0000_0000 | u64::from(RECT);
+                if rect != RECT {
+                    crate::difftest::hold_live::<ssx3_game_base::view_man::GameViewMan>(
+                        c, VIEW_MAN,
+                    );
+                }
+                c.g[A1][0] = 0x9753_1864_0000_0000 | u64::from(rect);
                 c.g[A2][0] = 0xfedc_ba98_7654_3210;
             },
             fakes::kernel_map,

@@ -2,12 +2,17 @@
 //! list `list-n24-main-gamemode-6`): the rival time handler's reset and finish callback, the
 //! rival point handler's finish callback and the handler 8 reset.
 //!
-//! The game-mode manager (`gp-0x480`), the world -> game -> race chain (`gp-0x848`), the
-//! standings/time/out tables (`0x536640`/`0x536730`/`0x5366a8`), the handler object and the rider
-//! objects stay in guest RAM at their original layouts and are reached through the named offsets
-//! below. Calls into code that is still register-level go through `call_full` by address with
-//! whole 64-bit argument lanes (same-unit calls included, so the call logs match the generated
-//! bodies'). V-table methods use the slot's signed halfword `this` adjustment (`call_virtual`).
+//! The game-mode manager (`gp-0x480`) and the multiplayer race handler are typed objects
+//! (`ssx3_game_base::gamemode`, `docs/plans/typed-state.md`), read and changed through their
+//! address-keyed helpers; a rider slot past the manager's ten (a state the game never reaches) is
+//! the old raw access (`gamemode_4::set_gm_rider_word`). The two table clears stay the guest
+//! `memset`, run with the typed table lent to it. The world -> game -> race chain (`gp-0x848`),
+//! the standings/time/out tables (`0x536640`/`0x536730`/`0x5366a8`), the handlers' vtables and
+//! the rider objects stay in guest RAM at their original layouts and are reached through the named
+//! offsets below. Calls into code that is still register-level go through `call_full` by address
+//! with whole 64-bit argument lanes (same-unit calls included, so the call logs match the
+//! generated bodies'). V-table methods use the slot's signed halfword `this` adjustment
+//! (`call_virtual`).
 //!
 //! Floats: the rider finish-time test (`mFinishTime >= 0.0f`) is a PS2 float compare (total-order
 //! key, denormals read as zero), so it goes through [`FpuF32`]. Loop back edges keep the old
@@ -24,10 +29,12 @@
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
+use crate::gamemode_4::{RiderTable, set_gm_rider_word};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::{read_game_mode_man, with_game_mode_man};
 use ssx3_game_base::race::{GameModule, ai_table_word, read_metrix, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -94,27 +101,23 @@ const RIDER_VT_FINISHED: u32 = 0x48;
 /// The handler reset slot (`vt + 0x28`).
 const HANDLER_VT_RESET: u32 = 0x28;
 
-/// `cGameModeMan` fields.
-const GM_MODE: u32 = 0x00;
-const GM_TYPE: u32 = 0x08;
-const GM_NET: u32 = 0x0c;
-const GM_COUNT: u32 = 0x10;
-const GM_F14: u32 = 0x14;
+/// `cGameModeMan::iCharacters` (`+0x18`, ten words): the table the rival time reset clears with
+/// the guest `memset`; and the multiplayer race handler's time table (`uiTime`, `self + 4`, ten
+/// words) its reset clears the same way.
 const GM_CHARS: u32 = 0x18;
-const GM_NAMES: u32 = 0x40;
-const GM_F68: u32 = 0x68;
-const GM_F6C: u32 = 0x6c;
+const GM_CHARS_BYTES: u64 = 0x28;
+const MP_TIME: u32 = 0x04;
+const MP_TIME_BYTES: u64 = 0x28;
+/// `cGameModeMan` field offsets the fixtures write.
+#[cfg(test)]
+const GM_COUNT: u32 = 0x10;
+#[cfg(test)]
 const GM_ROUND: u32 = 0x70;
+#[cfg(test)]
 const GM_F74: u32 = 0x74;
-const GM_DEADLINE: u32 = 0x78;
-const GM_F7C: u32 = 0x7c;
-const GM_F80: u32 = 0x80;
+#[cfg(test)]
 const GM_F84: u32 = 0x84;
-const GM_F88: u32 = 0x88;
-const GM_F8C: u32 = 0x8c;
-const GM_F90: u32 = 0x90;
-const GM_F94: u32 = 0x94;
-const GM_F98: u32 = 0x98;
+#[cfg(test)]
 const GM_F9C: u32 = 0x9c;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -210,13 +213,20 @@ fn finish_time_nonnegative(bits: u32) -> bool {
     FpuF32::ZERO.key() <= FpuF32(bits).key()
 }
 
+/// `number_ai + 1` of the manager at `gm`, as the sign-extended register the old `lw; addiu`
+/// gave.
+fn rider_rows(c: &mut Cpu, gm: u32) -> u64 {
+    let n = read_game_mode_man(c, gm, |m| m.number_ai) as u32;
+    sx(n.wrapping_add(1))
+}
+
 /// The two finish-time estimate loops (points/time handlers): for `i` in `0..=manager->count`,
 /// write `estimator(rider_i)` into the 32-bit table entry when rider `i`'s finish time is not
 /// yet non-negative; the manager and world chain are re-read each pass, and the old event check
 /// stays at the loop's head.
 fn estimate_times(c: &mut Cpu, table: u32, estimator: u32, head: u32) -> R<()> {
     let gm = gm_ptr(c) as u32;
-    let bound = sx(rd32(c, gm.wrapping_add(GM_COUNT)).wrapping_add(1));
+    let bound = rider_rows(c, gm);
     if (bound as i64) <= 0 {
         return Ok(());
     }
@@ -232,7 +242,7 @@ fn estimate_times(c: &mut Cpu, table: u32, estimator: u32, head: u32) -> R<()> {
         }
         let gm = gm_ptr(c) as u32;
         i = i.wrapping_add(1);
-        let limit = sx(rd32(c, gm.wrapping_add(GM_COUNT)).wrapping_add(1));
+        let limit = rider_rows(c, gm);
         let more = (sx(i) as i64) < (limit as i64);
         entry = entry.wrapping_add(4);
         if !more {
@@ -246,30 +256,33 @@ fn estimate_times(c: &mut Cpu, table: u32, estimator: u32, head: u32) -> R<()> {
 
 // --- GMHandler8_Reset (0x0023ac88). ------------------------------------------------------------
 
-/// `void GMHandler8_Reset(self)` (0x23ac88): initialise the race-mode manager fields, copy the
-/// profile count when the profile word is set, clear the handler block (`self + 4`, 9 bytes
-/// repeated over 0x28 bytes), dispatch the handler reset slot (`vt + 0x28`), copy the two
-/// character and alt-character ids of the player interface into the manager and pick opponents
-/// when the mode is 1, then clear the manager's mode field.
+/// `void GMHandler8_Reset(self)` (0x23ac88, `cGMMPRaceHandler::init`): initialise the
+/// race-mode manager fields, copy the profile count when the profile word is set, clear the
+/// handler's time table (`memset(self + 4, 9, 0x28)`, the table lent to the guest call),
+/// dispatch the handler reset slot (`vt + 0x28`), copy the two character and alt-character ids
+/// of the player interface into the manager and pick opponents when the event is done, then
+/// clear the manager's event-done flag.
 pub fn gm_handler8_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     let self_low = self_full as u32;
     let be = call_full(c, BE_GET, [0; 8])?;
     let player = call_full(c, BE_IFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
 
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_COUNT), 4);
+    with_game_mode_man(c, gm, |m| m.number_ai = 4);
     let world = world_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_NET), 2);
-    c.sw(gm.wrapping_add(GM_F74), 3);
-    c.sw(gm.wrapping_add(GM_F6C), u64::MAX);
-    c.sw(gm.wrapping_add(GM_F94), 0);
-    c.sw(gm.wrapping_add(GM_F90), 0);
-    c.sw(gm.wrapping_add(GM_F9C), 0);
-    c.sw(gm.wrapping_add(GM_F98), 1);
-    c.sw(gm.wrapping_add(GM_F88), 0);
-    c.sw(gm.wrapping_add(GM_TYPE), 0);
-    c.sw(gm.wrapping_add(GM_MODE), 3);
-    c.sw(gm.wrapping_add(GM_ROUND), 3);
+    with_game_mode_man(c, gm, |m| {
+        m.current_game_path = 2;
+        m.restore_heat = 3;
+        m.next_location = -1;
+        m.unk_94 = 0;
+        m.unk_90 = 0;
+        m.are_results_locked = 0;
+        m.is_last_heat = 1;
+        m.is_timed_event = 0;
+        m.current_game_event = 0;
+        m.heat_num = 3;
+        m.next_heat = 3;
+    });
 
     let world_iface = rd32(c, world.wrapping_add(0x78));
     call_full(c, BE_IFACE, [sx(world_iface), 7, 0, 0, 0, 0, 0, 0])?;
@@ -279,48 +292,57 @@ pub fn gm_handler8_reset(c: &mut Cpu, self_full: u64) -> R<()> {
         let be2 = call_full(c, BE_GET, [0; 8])?;
         let _ = call_full(c, BE_IFACE, [be2, 0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        let count = rd32(c, PROFILE_COUNT);
-        c.sw(gm.wrapping_add(GM_COUNT), count as u64);
+        let count = rd32(c, PROFILE_COUNT) as i32;
+        with_game_mode_man(c, gm, |m| m.number_ai = count);
     }
 
-    let clear = self_low.wrapping_add(4);
+    let clear = self_low.wrapping_add(MP_TIME);
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_F8C), 0);
-    c.sw(gm.wrapping_add(GM_F14), 0);
-    c.sw(gm.wrapping_add(GM_F80), 0);
-    c.sw(gm.wrapping_add(GM_DEADLINE), 0);
-    c.sw(gm.wrapping_add(GM_F7C), 0);
-    call_full(c, MEMSET, [sx(clear), 9, 0x28, 0, 0, 0, 0, 0])?;
+    with_game_mode_man(c, gm, |m| {
+        m.has_point_target = 0;
+        m.sim_ai = 0;
+        m.unk_80 = 0;
+        m.time_limit = 0;
+        m.point_target = 0;
+    });
+    c.lend_span(clear, MP_TIME_BYTES as u32, |c| {
+        call_full(c, MEMSET, [sx(clear), 9, MP_TIME_BYTES, 0, 0, 0, 0, 0])
+    })?;
 
     let vt = rd32(c, self_low);
     call_virtual(c, vt, HANDLER_VT_RESET, self_low, &[])?;
 
+    let word = |v: u64| v as u32 as i32;
     let char0 = call_full(c, GET_CHARACTER_BY_SLOT, [player, 0, 0, 0, 0, 0, 0, 0])?;
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_CHARS), char0);
+    with_game_mode_man(c, gm, |m| m.characters[0] = word(char0));
     let char1 = call_full(c, GET_CHARACTER_BY_SLOT, [player, 1, 0, 0, 0, 0, 0, 0])?;
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_CHARS + 4), char1);
+    with_game_mode_man(c, gm, |m| m.characters[1] = word(char1));
     let alt0 = call_full(c, GET_ALT_CHARACTER_BY_SLOT, [player, 0, 0, 0, 0, 0, 0, 0])?;
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_NAMES), alt0);
+    with_game_mode_man(c, gm, |m| m.cheat_characters[0] = word(alt0));
     let alt1 = call_full(c, GET_ALT_CHARACTER_BY_SLOT, [player, 1, 0, 0, 0, 0, 0, 0])?;
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_NAMES + 4), alt1);
-    if rd32(c, gm.wrapping_add(GM_F84)) == 1 {
+    let done = with_game_mode_man(c, gm, |m| {
+        m.cheat_characters[1] = word(alt1);
+        m.is_event_done
+    });
+    if done == 1 {
         call_full(c, PICK_OPPONENTS, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
     }
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_F84), 0);
+    with_game_mode_man(c, gm, |m| m.is_event_done = 0);
     Ok(())
 }
 
 // --- GMHandler5_Reset (0x0023b6c0). ------------------------------------------------------------
 
-/// `void GMHandler5_Reset(self)` (0x23b6c0): the rival time handler's reset. Clear the manager's
-/// race fields, dispatch the handler reset slot (`vt + 0x28`) and fill the time and character
-/// tables: when the quick-race flag is 2, from the two human riders' slots and characters;
-/// otherwise clear the out table and fill the player's and the race opponent's slots.
+/// `void GMHandler5_Reset(self)` (0x23b6c0, `cGMRivalTimeHandler::init`): the rival time
+/// handler's reset. Clear the manager's race fields, dispatch the handler reset slot
+/// (`vt + 0x28`) and fill the character tables: when the quick-race flag is 2, from the two human
+/// riders' slots and characters; otherwise clear the characters to -1 (the guest `memset`, with
+/// the table lent to it) and fill the player's and the race opponent's slots.
 pub fn gm_handler5_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     let self_low = self_full as u32;
     let be = call_full(c, BE_GET, [0; 8])?;
@@ -329,34 +351,33 @@ pub fn gm_handler5_reset(c: &mut Cpu, self_full: u64) -> R<()> {
     let race = call_full(c, BE_IFACE, [be2, 0, 0, 0, 0, 0, 0, 0])?;
 
     let gm = gm_ptr(c) as u32;
-    c.sw(gm.wrapping_add(GM_F6C), u64::MAX);
-    c.sw(gm.wrapping_add(GM_F98), 1);
-    c.sw(gm.wrapping_add(GM_F9C), 0);
-    c.sw(gm.wrapping_add(GM_MODE), 1);
-    c.sw(gm.wrapping_add(GM_COUNT), 1);
-    c.sw(gm.wrapping_add(GM_F14), 0);
-    c.sw(gm.wrapping_add(GM_F68), u64::MAX);
-    c.sw(gm.wrapping_add(GM_ROUND), 1);
-    c.sw(gm.wrapping_add(GM_F74), 1);
-    for off in [
-        GM_DEADLINE,
-        GM_F7C,
-        GM_F80,
-        GM_F84,
-        GM_F88,
-        GM_F8C,
-        GM_F90,
-        GM_F94,
-    ] {
-        c.sw(gm.wrapping_add(off), 0);
-    }
+    with_game_mode_man(c, gm, |m| {
+        m.next_location = -1;
+        m.is_last_heat = 1;
+        m.are_results_locked = 0;
+        m.heat_num = 1;
+        m.number_ai = 1;
+        m.sim_ai = 0;
+        m.location = -1;
+        m.next_heat = 1;
+        m.restore_heat = 1;
+        m.time_limit = 0;
+        m.point_target = 0;
+        m.unk_80 = 0;
+        m.is_event_done = 0;
+        m.is_timed_event = 0;
+        m.has_point_target = 0;
+        m.unk_90 = 0;
+        m.unk_94 = 0;
+    });
 
     let vt = rd32(c, self_low);
     call_virtual(c, vt, HANDLER_VT_RESET, self_low, &[])?;
 
+    use RiderTable::{Characters, CheatCharacters};
     if c.lb(QUICK_RACE) == 2 {
         let gm = gm_ptr(c) as u32;
-        c.sw(gm.wrapping_add(GM_COUNT), 0);
+        with_game_mode_man(c, gm, |m| m.number_ai = 0);
         let p0 = call_full(c, GET_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let p1 = call_full(c, GET_HUMAN_RIDER, [player, 1, 0, 0, 0, 0, 0, 0])?;
         let off0 = (p0 as u32).wrapping_shl(2);
@@ -364,48 +385,52 @@ pub fn gm_handler5_reset(c: &mut Cpu, self_full: u64) -> R<()> {
 
         let char0 = call_full(c, GET_CHARACTER, [player, p0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        c.sw(gm.wrapping_add(off0).wrapping_add(GM_CHARS), char0);
+        set_gm_rider_word(c, gm, Characters, off0, char0);
         let alt0 = call_full(c, GET_ALT_CHARACTER, [player, p0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        c.sw(gm.wrapping_add(off0).wrapping_add(GM_NAMES), alt0);
+        set_gm_rider_word(c, gm, CheatCharacters, off0, alt0);
 
         let char1 = call_full(c, GET_CHARACTER, [player, p1, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        c.sw(gm.wrapping_add(off1).wrapping_add(GM_CHARS), char1);
+        set_gm_rider_word(c, gm, Characters, off1, char1);
         let alt1 = call_full(c, GET_ALT_CHARACTER, [player, p1, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        c.sw(gm.wrapping_add(off1).wrapping_add(GM_NAMES), alt1);
+        set_gm_rider_word(c, gm, CheatCharacters, off1, alt1);
     } else {
         let gm = gm_ptr(c) as u32;
-        call_full(
-            c,
-            MEMSET,
-            [sx(gm.wrapping_add(GM_CHARS)), u64::MAX, 0x28, 0, 0, 0, 0, 0],
-        )?;
+        let chars = gm.wrapping_add(GM_CHARS);
+        c.lend_span(chars, GM_CHARS_BYTES as u32, |c| {
+            call_full(
+                c,
+                MEMSET,
+                [sx(chars), u64::MAX, GM_CHARS_BYTES, 0, 0, 0, 0, 0],
+            )
+        })?;
         let p = call_full(c, GET_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let second = call_full(c, GET_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let character = call_full(c, GET_CHARACTER, [player, second, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
         let off = (p as u32).wrapping_shl(2);
-        c.sw(gm.wrapping_add(off).wrapping_add(GM_CHARS), character);
+        set_gm_rider_word(c, gm, Characters, off, character);
 
         let p2 = call_full(c, GET_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let opponent = call_full(c, GET_PEAK_RIVAL_CHARACTER, [race, 0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
         let opp_off = (p2 as u32).wrapping_add(1).wrapping_shl(2);
-        c.sw(gm.wrapping_add(opp_off).wrapping_add(GM_CHARS), opponent);
+        set_gm_rider_word(c, gm, Characters, opp_off, opponent);
 
         let p3 = call_full(c, GET_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
         let alt_off = (p3 as u32).wrapping_add(1).wrapping_shl(2);
-        c.sw(gm.wrapping_add(alt_off).wrapping_add(GM_NAMES), 0);
+        set_gm_rider_word(c, gm, CheatCharacters, alt_off, 0);
     }
     Ok(())
 }
 
 // --- GMHandler5_OnRiderFinished (0x0023b8c8). --------------------------------------------------
 
-/// `void GMHandler5_OnRiderFinished(self, int idx)` (0x23b8c8): the rival time handler's finish
+/// `void GMHandler5_OnRiderFinished(self, int idx)` (0x23b8c8, `cGMRivalTimeHandler::
+/// raceFinish`): the rival time handler's finish
 /// step. Record the rider's finish tick (or the DNF tick/flag) in the time and out tables unless
 /// the race is finished and the rider's state reports finished; once the race has finished and
 /// the rider is active, sort by time and either clear the rider's marker or, when the player has
@@ -457,7 +482,7 @@ pub fn gm_handler5_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
         let gm = gm_ptr(c);
         let _ = call_full(c, SORT_BY_TIME, [gm, 10, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        c.sw(gm.wrapping_add(GM_F9C), 1);
+        with_game_mode_man(c, gm, |m| m.are_results_locked = 1);
         let t0 = c.lw(STANDINGS);
         let t1 = c.lw(STANDINGS + 4);
         let mut winner: u64 = 1;
@@ -477,7 +502,7 @@ pub fn gm_handler5_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
         let player = call_full(c, BE_IFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
         let human = call_full(c, GET_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c);
-        c.sw((gm as u32).wrapping_add(GM_F9C), 1);
+        with_game_mode_man(c, gm as u32, |m| m.are_results_locked = 1);
         let _ = call_full(c, SORT_BY_TIME, [gm, 10, 0, 0, 0, 0, 0, 0])?;
         let slot_off = (human as u32).wrapping_shl(2);
         let slot_taken = rd32(c, SORTED.wrapping_add(slot_off)) != 0;
@@ -497,17 +522,19 @@ pub fn gm_handler5_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
         }
         with_rider(c, rider, |r| r.should_celebrate_at_finish = 1);
         let gm = gm_ptr(c) as u32;
-        let previous = rd32(c, gm.wrapping_add(GM_ROUND));
-        c.sw(gm.wrapping_add(GM_F84), 1);
-        c.sw(gm.wrapping_add(GM_F74), previous as u64);
-        c.sw(gm.wrapping_add(GM_ROUND), 0);
+        with_game_mode_man(c, gm, |m| {
+            m.is_event_done = 1;
+            m.restore_heat = m.next_heat;
+            m.next_heat = 0;
+        });
     }
     Ok(())
 }
 
 // --- GMHandler6_OnRiderFinished (0x0023bdb8). --------------------------------------------------
 
-/// `void GMHandler6_OnRiderFinished(self, int idx)` (0x23bdb8): the rival point handler's finish
+/// `void GMHandler6_OnRiderFinished(self, int idx)` (0x23bdb8, `cGMRivalPointHandler::
+/// raceFinish`): the rival point handler's finish
 /// step. Record the rider's score (or DNF flag) in the standings/out tables; once the race has
 /// finished, sort by score and either clear the rider's marker or, when the player has not taken
 /// the free slot, mark the rider and advance the round.
@@ -543,7 +570,7 @@ pub fn gm_handler6_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
         let gm = gm_ptr(c);
         let _ = call_full(c, SORT_BY_SCORE, [gm, 2, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c) as u32;
-        c.sw(gm.wrapping_add(GM_F9C), 1);
+        with_game_mode_man(c, gm, |m| m.are_results_locked = 1);
         let t0 = c.lw(STANDINGS);
         let t1 = c.lw(STANDINGS + 4);
         let winner: u64 = if t1 < t0 { 0 } else { 1 };
@@ -560,7 +587,7 @@ pub fn gm_handler6_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
         let player = call_full(c, BE_IFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
         let human = call_full(c, GET_HUMAN_RIDER, [player, 0, 0, 0, 0, 0, 0, 0])?;
         let gm = gm_ptr(c);
-        c.sw((gm as u32).wrapping_add(GM_F9C), 1);
+        with_game_mode_man(c, gm as u32, |m| m.are_results_locked = 1);
         let _ = call_full(c, SORT_BY_SCORE, [gm, 2, 0, 0, 0, 0, 0, 0])?;
         let slot_off = (human as u32).wrapping_shl(2);
         let slot_taken = rd32(c, SORTED.wrapping_add(slot_off)) != 0;
@@ -580,10 +607,11 @@ pub fn gm_handler6_on_rider_finished(c: &mut Cpu, idx_full: u64) -> R<()> {
         }
         with_rider(c, rider, |r| r.should_celebrate_at_finish = 1);
         let gm = gm_ptr(c) as u32;
-        let previous = rd32(c, gm.wrapping_add(GM_ROUND));
-        c.sw(gm.wrapping_add(GM_F84), 1);
-        c.sw(gm.wrapping_add(GM_F74), previous as u64);
-        c.sw(gm.wrapping_add(GM_ROUND), 0);
+        with_game_mode_man(c, gm, |m| {
+            m.is_event_done = 1;
+            m.restore_heat = m.next_heat;
+            m.next_heat = 0;
+        });
     }
     Ok(())
 }
@@ -648,6 +676,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::gamemode::{GameModeMan, MpRaceHandler};
     use ssx3_game_base::race::{Rider, RiderMetrix};
 
     // The offsets of typed fields, to fill the block.
@@ -985,6 +1014,12 @@ mod tests {
         put32(c, GAME + GAME_RACE, RACE);
     }
 
+    /// Half the seeds, spread over the scenarios and the unwind runs: the fixture ends with the
+    /// manager (and the handler, where it is typed) adopted, their blocks stale.
+    fn typed_seed(seed: u32) -> bool {
+        (seed + seed / 4) % 2 == 1
+    }
+
     fn base_fixture(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let mut r = prepare(c, seed, entry);
         world_chain(c);
@@ -1065,6 +1100,10 @@ mod tests {
         c.g[A1][0] = full64(&mut r);
         c.g[A2][0] = full64(&mut r);
         c.g[A3][0] = full64(&mut r);
+        if typed_seed(seed) {
+            hold_live::<GameModeMan>(c, GM);
+            hold_live::<MpRaceHandler>(c, SELF);
+        }
     }
 
     #[test]
@@ -1111,6 +1150,9 @@ mod tests {
         c.g[A1][0] = full64(&mut r);
         c.g[A2][0] = full64(&mut r);
         c.g[A3][0] = full64(&mut r);
+        if typed_seed(seed) {
+            hold_live::<GameModeMan>(c, GM);
+        }
     }
 
     #[test]
@@ -1355,6 +1397,9 @@ mod tests {
         c.g[A1][0] = hb | idx_low as u64;
         c.g[A2][0] = full64(&mut r);
         c.g[A3][0] = full64(&mut r);
+        if typed_seed(seed) {
+            hold_live::<GameModeMan>(c, GM);
+        }
     }
 
     #[test]
@@ -1623,6 +1668,9 @@ mod tests {
         c.g[A1][0] = hb | idx_low as u64;
         c.g[A2][0] = full64(&mut r);
         c.g[A3][0] = full64(&mut r);
+        if typed_seed(seed) {
+            hold_live::<GameModeMan>(c, GM);
+        }
     }
 
     #[test]

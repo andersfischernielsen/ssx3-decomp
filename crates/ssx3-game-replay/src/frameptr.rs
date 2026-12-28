@@ -37,6 +37,7 @@ use ssx3_game_base::replay::{
     with_highlight, with_replay,
 };
 use ssx3_game_base::tick;
+use ssx3_game_base::view_man::{read_view_man, view_camera};
 use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -77,7 +78,11 @@ const APP_GAME: u32 = 0x84;
 const GAME_RIDERS: u32 = 0x84;
 #[cfg(test)]
 const GAME_INSTANCES: u32 = 0x88;
+/// `cGameViewMan::m_uiNumPlayers` and `PlayerCamera[0]` (the code reads them through
+/// `read_view_man`/`view_camera`).
+#[cfg(test)]
 const RIDERS_COUNT: u32 = 0x0;
+#[cfg(test)]
 const RIDERS_ARRAY: u32 = 0x4;
 /// The camera trigger manager (`0x4c5830`).
 const CAMERA_TRIGGER_MAN: u32 = 0x004c_5830;
@@ -151,7 +156,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 }
 
 /// The view manager (`SSXApp->Game->view_man`).
-fn riders(c: &mut Cpu) -> u32 {
+fn view_man(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
     c.read_object::<GameModule, _>(game, |g| g.view_man)
@@ -311,19 +316,19 @@ pub fn replay_next_camera(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
-/// `void Replay_ApplyCamera(this)` (0x26edd8): give every rider the replay camera of the current
-/// index.
+/// `void Replay_ApplyCamera(this)` (0x26edd8): give every player camera of the view manager
+/// (`m_uiNumPlayers` of them) the replay camera of the current index.
 pub fn replay_apply_camera(c: &mut Cpu, this: u32) -> R<()> {
-    let list = riders(c);
-    let count = rd32(c, list + RIDERS_COUNT) as i32;
+    let vm = view_man(c);
+    let count = read_view_man(c, vm, |v| v.num_players) as i32;
     if count <= 0 {
         return Ok(());
     }
     for i in 0..count as u32 {
-        let rider = rd32(c, list + RIDERS_ARRAY + 4 * i);
+        let player_camera = view_camera(c, vm, i);
         let index = read_replay(c, this, |r| r.current_replay_cam_index) as u32;
         let camera = rd32(c, REPLAY_CAMERAS.wrapping_add(index << 2));
-        let owner = c.read_object::<GameCamera, _>(rider, |g| g.chase_controller);
+        let owner = c.read_object::<GameCamera, _>(player_camera, |g| g.chase_controller);
         gcall(c, CAMERA_BEGIN_SCRIPT, [owner, camera])?;
     }
     Ok(())
@@ -345,14 +350,14 @@ pub fn replay_restore_game_cameras(c: &mut Cpu, this: u32) -> R<()> {
         CAMERA_TRIGGER_MAN_SET_IN_GAME_TRIGGERS,
         [CAMERA_TRIGGER_MAN],
     )?;
-    let list = riders(c);
-    let count = rd32(c, list + RIDERS_COUNT) as i32;
+    let vm = view_man(c);
+    let count = read_view_man(c, vm, |v| v.num_players) as i32;
     if count > 0 {
         for i in 0..count as u32 {
-            let rider = rd32(c, list + RIDERS_ARRAY + 4 * i);
-            let camera = c.read_object::<GameCamera, _>(rider, |g| g.chase_controller);
-            gcall(c, RIDER_SET_INPUT_ENABLED, [rider, 2])?;
-            gcall(c, CAMERA_SET_OWNER, [camera])?;
+            let player_camera = view_camera(c, vm, i);
+            let controller = c.read_object::<GameCamera, _>(player_camera, |g| g.chase_controller);
+            gcall(c, RIDER_SET_INPUT_ENABLED, [player_camera, 2])?;
+            gcall(c, CAMERA_SET_OWNER, [controller])?;
         }
     }
     with_replay(c, this, |r| r.current_replay_cam_index = 0);
@@ -378,8 +383,8 @@ pub fn replay_restore_instant_replay_cameras(c: &mut Cpu) -> R<()> {
         CAMERA_TRIGGER_MAN_SET_IN_GAME_TRIGGERS,
         [CAMERA_TRIGGER_MAN],
     )?;
-    let list = riders(c);
-    let first = rd32(c, list + RIDERS_ARRAY);
+    let vm = view_man(c);
+    let first = view_camera(c, vm, 0);
     gcall(c, RIDER_SET_INPUT_ENABLED, [first, 2])?;
     Ok(())
 }
@@ -1097,8 +1102,8 @@ pub fn replay_process_command(c: &mut Cpu, this: u32) -> R<()> {
     }
     with_replay(c, this, |r| r.cmd = 0);
     if redraw {
-        let views = riders(c);
-        let first = rd32(c, views.wrapping_add(RIDERS_ARRAY));
+        let views = view_man(c);
+        let first = view_camera(c, views, 0);
         let controller = c.read_object::<GameCamera, _>(first, |g| g.chase_controller);
         gcall(c, CHASE_CLEAR_OVERRIDE, [controller])?;
         gvcall(c, controller, CHASE_VTABLE, VT_SNAP_CURRENT, &[])?;
@@ -1117,7 +1122,7 @@ pub fn replay_update_camera_input(c: &mut Cpu, this: u32) -> R<()> {
     }
     let input = pad_input(c, this);
     if eval_bool(c, input, 0x6c)? {
-        let views = riders(c);
+        let views = view_man(c);
         gcall(c, GAME_VIEWS_UPDATE, [views])?;
     }
     let camera = read_replay(c, this, |r| r.current_replay_cam_index) as u32;
@@ -1127,7 +1132,7 @@ pub fn replay_update_camera_input(c: &mut Cpu, this: u32) -> R<()> {
     for axis in [0x31, 0x30, 0x32, 0x33] {
         gcall(c, INPUT_EVAL_FLOAT, [input, axis])?;
         if !FpuF32(c.f[0]).eq_s(FpuF32::ZERO) {
-            let views = riders(c);
+            let views = view_man(c);
             gcall(c, GAME_VIEWS_UPDATE, [views])?;
             break;
         }
@@ -1617,6 +1622,14 @@ mod tests {
         }
     }
 
+    /// Half of the seeds: the view manager at `LIST` is a live typed object (its block stale).
+    /// Called after the fixture's last raw write.
+    fn maybe_adopt_views(c: &mut Cpu, r: &mut Rng) {
+        if r.next_u32() % 2 == 0 {
+            adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, LIST);
+        }
+    }
+
     fn pick(r: &mut Rng, of: &[u32]) -> u32 {
         let i = r.next_u32() as usize % of.len();
         of[i]
@@ -1975,6 +1988,7 @@ mod tests {
             let i = r.next_u32() % 9;
             put32(c, SELF + R_CAMERA, i);
             maybe_adopt_replay(c, r, SELF);
+            maybe_adopt_views(c, r);
             args(c, &[SELF]);
         });
     }
@@ -2006,6 +2020,7 @@ mod tests {
                 world(c, r, n);
                 put32(c, SELF + R_CAMERA, r.next_u32());
                 maybe_adopt_replay(c, r, SELF);
+                maybe_adopt_views(c, r);
                 args(c, &[SELF]);
             },
         );
@@ -2038,6 +2053,7 @@ mod tests {
             &|c, r, _| {
                 arm(c);
                 world(c, r, 2);
+                maybe_adopt_views(c, r);
                 args(c, &[]);
             },
         );
@@ -2555,6 +2571,7 @@ mod tests {
                     maybe_adopt_frame(c, r, at);
                 }
                 maybe_adopt_replay(c, r, SELF);
+                maybe_adopt_views(c, r);
                 args(c, &[SELF]);
             },
         );

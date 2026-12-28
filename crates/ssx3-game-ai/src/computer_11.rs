@@ -36,6 +36,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_ai_path, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,7 +84,8 @@ const CONTROLLER_FIRST_SLOT: u32 = 12;
 const BOOST_KIND: u32 = 8;
 const RESET_REASON: u32 = 4;
 
-/// The computer's rider (`+0x18`, the virtual base pointer; the solo-path permission and the
+/// The computer's rider (`+0x18`, the ground motion's `_vb$6cRider` word, a typed `VbPtr` read
+/// with `vbase`; the solo-path permission and the
 /// random-bonus switch are `ComputerFields::should_take_shortcuts` / `should_be_random`).
 const AI_RIDER: u32 = 0x18;
 
@@ -257,7 +259,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     }
 
     // Speed = |velocity| * k against the class limit of the level 0 / 3 paths.
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     let velocity = lanes(read_rider(c, rider, |x| x.velocity));
     let scale = lit(c, LIT_SPEED_SCALE);
     let speed = vlength(velocity) * scale;
@@ -272,10 +274,10 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let length = vlength(velocity);
     gcall(c, LOOK_AHEAD, [rider, 1])?;
     let look_ahead = FpuF32(c.f[0]);
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     let velocity = lanes(read_rider(c, rider, |x| x.velocity));
     let step = vscale(velocity, VuF32(look_ahead.div(length).0));
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     let position = lanes(read_rider(c, rider, |x| x.position));
     let ahead = vadd(position, step);
     let distance = framed(c, PROBE_FRAME, |c, buf| {
@@ -310,7 +312,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     sc[0] = closeness * weight_close;
 
     // Chasing a rider that is on this path: 100.
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     let (chasing, target) = read_rider(c, rider, |x| (x.pissed_off, x.pissed_ai_index as u32));
     if chasing != 0 {
         let Some(other) = c.read_object::<Ai, _>(ai, |a| a.riders.get(target as usize).copied())
@@ -332,7 +334,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let level_weight = lit(c, LIT_LEVEL_WEIGHT);
     sc[2] = FpuF32::from_i32(level as i32) * (unit * level_weight);
     let on_path = gcall(c, COUNT_RIDERS, [ai, path])?;
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     let mine = (read_rider(c, rider, |x| x.ai_path) == path) as u32;
     let others = on_path.wrapping_sub(mine) as i32;
     let crowding = if others <= 0 {
@@ -521,10 +523,20 @@ mod tests {
                     c.bus.write32(a, 0);
                 }
                 fix(c, &mut r);
+                maybe_adopt_vbase(c, seed);
             },
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// About half of the runs (a hash of the seed, so it does not follow the fixtures' cases),
+    /// after every raw write of the fixture: when the actor names `RIDER`, its `_vb$6cRider` word
+    /// is a live typed word with wrong bytes behind it.
+    fn maybe_adopt_vbase(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 && c.bus.read32(THIS + AI_RIDER) == RIDER {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, THIS + AI_RIDER);
+        }
     }
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). ---------------------

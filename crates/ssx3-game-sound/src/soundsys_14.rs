@@ -34,8 +34,9 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -95,10 +96,13 @@ const VOICE_HANDLE: u32 = 4;
 const RIDER_AUDIO: u32 = 0x6c0;
 const CAPSULE_CHANNEL_PITCH: u32 = 0x5fe8;
 
-/// `SSXAudioSystem`: the sound-root pointer (`+0x118`), the speech subobject (`+0x5560`), the
-/// category gain table (`+0x5730`) and current speech category (`+0x5738`), plus the edge-loop
-/// levels (`+0x5990`) and the two remote/surface level tables.
-const AUDIO_SOUND_ROOT: u32 = 0x118;
+/// `SSXAudioSystem`: the stream system's virtual-base word (`cMusicSys::_vb$10cStreamSys`,
+/// `+0x118`, read with `audio_vbase`; the stream system's own `_vb$12cBankManager` with `vbase`),
+/// the speech subobject (`+0x5560`), the category gain table (`+0x5730`) and current speech
+/// category (`+0x5738`), plus the edge-loop levels (`+0x5990`) and the two remote/surface level
+/// tables.
+#[cfg(test)]
+const AUDIO_SOUND_ROOT: u32 = SsxAudio::MUSIC_SYS_VBASE;
 const AUDIO_SPEECH: u32 = 0x5560;
 const AUDIO_CATEGORY_GAIN: u32 = 0x5730;
 #[cfg(test)]
@@ -525,15 +529,15 @@ pub fn ssx_audio_system_get_grunt_voice(c: &mut Cpu, rider: u32) -> R<u64> {
 pub fn ssx_audio_system_stop_character_speech(c: &mut Cpu, this: u32, id: u64) -> R<u64> {
     let speech = this.wrapping_add(AUDIO_SPEECH);
     let slot = gcall(c, SPEECH_GET_STREAM_SLOT, [speech, 0])?;
-    let root = rd32(c, this.wrapping_add(AUDIO_SOUND_ROOT));
+    let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
     gcall(c, STREAM_ARRAY_GET_REQUEST, [root, slot])?;
     let request_full = c.g[V0][0];
     if (request_full as i64) < 0 {
         return Ok(1);
     }
     let request = request_full as u32;
-    let root = rd32(c, this.wrapping_add(AUDIO_SOUND_ROOT));
-    let sound = rd32(c, root);
+    let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let sound = vbase(c, root);
     let bm = sound.wrapping_add(BANK_MONITOR_OFFSET);
     let instance = gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, request, 3])?;
     if instance != 0 {
@@ -554,15 +558,15 @@ pub fn ssx_audio_system_stop_character_speech(c: &mut Cpu, this: u32, id: u64) -
 pub fn ssx_audio_system_is_character_speaking(c: &mut Cpu, this: u32, id: u64) -> R<u64> {
     let speech = this.wrapping_add(AUDIO_SPEECH);
     let slot = gcall(c, SPEECH_GET_STREAM_SLOT, [speech, 0])?;
-    let root = rd32(c, this.wrapping_add(AUDIO_SOUND_ROOT));
+    let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
     gcall(c, STREAM_ARRAY_GET_REQUEST, [root, slot])?;
     let request_full = c.g[V0][0];
     if (request_full as i64) < 0 {
         return Ok(0);
     }
     let request = request_full as u32;
-    let root = rd32(c, this.wrapping_add(AUDIO_SOUND_ROOT));
-    let sound = rd32(c, root);
+    let root = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let sound = vbase(c, root);
     let bm = sound.wrapping_add(BANK_MONITOR_OFFSET);
     let instance = gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, request, 3])?;
     if instance == 0 {
@@ -598,9 +602,9 @@ fn stop_wipeout_loop(c: &mut Cpu, rider: u32, second: bool) -> R<()> {
         return Ok(());
     }
     let instance = gcall(c, GET_APP, [0, rider])?;
-    let root = rd32(c, instance.wrapping_add(AUDIO_SOUND_ROOT));
+    let root = audio_vbase(c, instance, SsxAudio::MUSIC_SYS_VBASE);
     let handle = read_rider(c, rider, handle_of) as u32;
-    let sound = rd32(c, root);
+    let sound = vbase(c, root);
     c.f[12] = 0x3f40_0000;
     let bm = sound.wrapping_add(BANK_MONITOR_OFFSET);
     gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle, 1])?;
@@ -999,6 +1003,17 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the virtual-base words at `words` (their blocks made stale) on about half the
+    /// seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for &at in words {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_14`).
     const GATE: u32 = DATA + 0x23b0;
@@ -1638,6 +1653,7 @@ mod tests {
             } else {
                 sx(id as u32)
             };
+            adopt_vbases(c, seed, &[THIS + AUDIO_SOUND_ROOT, ROOT]);
         });
     }
 
@@ -1694,6 +1710,7 @@ mod tests {
             } else {
                 sx(id)
             };
+            adopt_vbases(c, seed, &[THIS + AUDIO_SOUND_ROOT, ROOT]);
         });
     }
 
@@ -1754,6 +1771,7 @@ mod tests {
         c.bus.write32(GAME_GP + 0x410, INST);
         c.bus.write32(CFG_APP, INST);
         set_args(c, &[0, RIDER, 0, 0]);
+        adopt_vbases(c, seed, &[INST + AUDIO_SOUND_ROOT, ROOT]);
     }
 
     #[test]

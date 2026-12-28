@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::replay_state;
 
@@ -1013,6 +1014,12 @@ const SCORE_HIGH_INDEX_0: u32 = 0x18;
 const SCORE_HIGH_INDEX_1: u32 = 0x1c;
 const REWARD_LAST_CASH: u32 = 0x10;
 
+/// The game-mode manager's `heat_num` (the typed manager at `app + 0xc0`), as the sign-extended
+/// word the old `lw` gave.
+fn heat_num(c: &mut Cpu, manager: u32) -> u64 {
+    sx(read_game_mode_man(c, manager, |m| m.heat_num) as u32)
+}
+
 /// `GameUI_OpenScreenForState` (0x20a8f8): opens the overlay screen of a game flow state. A
 /// replay running below mode 10 does nothing (`v0` stays the application word). The pre-event
 /// state (2) picks the replay screen, a heat/multiplayer/challenge/freestyle pre-event screen or
@@ -1031,9 +1038,9 @@ pub fn game_ui_open_screen_for_state(c: &mut Cpu, mode: u64) -> R<u64> {
     let backend = call(c, BE_GET_INSTANCE, &[])?;
     call(c, BE_GET_INTERFACE, &[backend, 0])?;
     let app = gpw(c, GP_APP);
-    let holder = rd(c, app, APP_MODE_HOLDER);
+    let manager = rd(c, app, APP_MODE_HOLDER) as u32;
     let event = c.lb(NEW_RACE + NEW_RACE_EVENT);
-    let game_type = rd(c, holder, 0);
+    let game_type = heat_num(c, manager);
     let race_mode = c.lb(NEW_RACE + NEW_RACE_MODE);
     let path = c.lb(NEW_RACE + NEW_RACE_PATH);
     let mut screen = 0u64;
@@ -1345,10 +1352,10 @@ pub fn game_ui_handle_menu_result(c: &mut Cpu) -> R<u64> {
     call(c, BE_GET_INTERFACE, &[backend, 0])?;
     let app = gpw(c, GP_APP);
     let id = rd(c, state, STATE_ID_FIELD);
-    let holder = rd(c, app, APP_MODE_HOLDER);
+    let manager = rd(c, app, APP_MODE_HOLDER) as u32;
     let index = sx((id as u32).wrapping_sub(8));
     let kind = c.lb(RESULTS_KIND);
-    let game_type = rd(c, holder, 0);
+    let game_type = heat_num(c, manager);
     if index >= 0x1c {
         return Ok(0);
     }
@@ -2014,6 +2021,7 @@ mod tests {
     use crate::ui_boundaries::str_hash;
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::replay::adopt_replay;
     use std::ptr::addr_of_mut;
 
@@ -4050,6 +4058,10 @@ mod tests {
             if seed % 2 == 0 {
                 adopt_replay(c, REPLAY_OBJ);
             }
+            // Half of the seeds, across the replay's halves: the manager is typed (block stale).
+            if (seed / 2) % 2 == 1 {
+                difftest::hold_live::<GameModeMan>(c, HOLDER_OBJ);
+            }
         }
     );
 
@@ -4276,6 +4288,10 @@ mod tests {
             c.bus
                 .write8(RESULTS_KIND, [0u8, 1, 6, 0x80][seed as usize % 4]);
             c.bus.write32(HOLDER_OBJ, word(rng));
+            // Half of the seeds: the manager is typed (its block stale).
+            if seed % 2 == 1 {
+                difftest::hold_live::<GameModeMan>(c, HOLDER_OBJ);
+            }
         }
     );
 

@@ -239,7 +239,21 @@ macro_rules! guest_struct {
         impl $crate::GuestObject for $name {
             $( const SNAPSHOT: bool = $snap; )?
             fn load(bus: &mut $crate::Bus, addr: u32) -> Self {
-                let raw = bus.read_bytes(addr, $size as usize);
+                let raw = if Self::PARTIAL && $crate::guard::ENABLED {
+                    // A partial struct never writes its unnamed bytes back, and they may hold
+                    // another typed object (a `_vb$` word at the end of a part): only the named
+                    // fields are checked as raw reads.
+                    let raw = {
+                        let _quiet = bus.guard.quiet();
+                        bus.read_bytes(addr, $size as usize)
+                    };
+                    for &(_, o, n) in Self::FIELDS {
+                        let _ = bus.read_bytes(addr.wrapping_add(o as u32), n);
+                    }
+                    raw
+                } else {
+                    bus.read_bytes(addr, $size as usize)
+                };
                 Self {
                     $( $field: <$ty as $crate::guest_struct::GuestField>::from_le(&raw[$off..]), )*
                     raw: raw.into_boxed_slice(),
@@ -523,5 +537,27 @@ mod tests {
         assert_eq!(c.bus.read32(base), 0xdead_beef);
         assert_eq!(c.bus.read32(base + 0x10), 0x1111_1111);
         assert_eq!(c.bus.read32(base + 0x18), 0x1b1a_1918);
+    }
+
+    /// A partial struct's unnamed bytes may hold another typed object (a `_vb$` word): loading
+    /// the struct reads only its named fields as raw accesses.
+    #[cfg(feature = "guard")]
+    #[test]
+    fn a_partial_load_checks_only_its_fields() {
+        let mut c = Cpu::detached();
+        let base = 0x0010_0000;
+        c.bus.write32(base + 0xc, 0x1234_5678);
+        c.bus.guard.own(base + 0xc, 4, true);
+        let p = Part::load(&mut c.bus, base);
+        assert_eq!(p.a, c.bus.read32(base + 4));
+        c.bus.guard.own(base + 0xc, 4, false);
+        c.bus.guard.own(base + 0x8, 4, true);
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            Part::load(&mut c.bus, base)
+        }));
+        assert!(
+            caught.is_err(),
+            "a named field owned elsewhere is a raw read"
+        );
     }
 }

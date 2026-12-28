@@ -1,8 +1,9 @@
 //! `src/ai/rider.cpp`, native (cluster n7, list `list-n7-ai-rider-15`): `Player_GetControlInput`
 //! (`cPlayer::getControlCmd`).
 //!
-//! The player, its input binding and the 8-byte input record stay in guest RAM at their layout,
-//! through the named offsets below. The jump table over the rider's substate becomes a `match`;
+//! The player's rider comes from its typed `_vb$6cRider` word (`vbase`); the input binding and
+//! the 8-byte input record stay in guest RAM at their layout, through the named offsets below.
+//! The jump table over the rider's substate becomes a `match`;
 //! every bit-field store of the old body (a load, a mask, an or and a store of the word) is
 //! [`put_field`], in the old order, so the two words of the record go through the same
 //! intermediate values.
@@ -23,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -45,7 +47,8 @@ const REPLAY_CACHE_UPDATE: u32 = 0x0026_d178;
 
 // --- Guest struct offsets. ----------------------------------------------------------------------
 
-/// The player's rider (`Rider_GetSubState`'s argument; a virtual-base pointer, raw).
+/// The ground motion's `_vb$6cRider` word (handler + 0x18, a `VbPtr`): the player's rider,
+/// `Rider_GetSubState`'s argument.
 const P_RIDER: u32 = 0x18;
 
 /// Stick values are scaled to `0..=63` by this factor before the mask (`li at, 31.0`).
@@ -130,7 +133,7 @@ fn dead_zone(v: FpuF32) -> u32 {
 /// (`player+0xdf8`), if any, then records or plays back the record.
 pub fn player_get_control_input(c: &mut Cpu, player: u32, input: u32) -> R<()> {
     gcall(c, MEMSET, [input, 0, 8])?;
-    let rider = rd32(c, player.wrapping_add(P_RIDER));
+    let rider = vbase(c, player.wrapping_add(P_RIDER));
     let substate = gcall(c, GET_SUB_STATE, [rider])?;
     let second = input.wrapping_add(4);
     match substate {
@@ -271,8 +274,9 @@ mod tests {
     const P_BINDING: u32 = 0xdf0;
     const P_REPLAY: u32 = 0xdf8;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, elf_image};
+    use crate::difftest::{DATA, adopt_stale, elf_image};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6440;
@@ -446,6 +450,10 @@ mod tests {
                     _ => r.next_u32() % 4,
                 };
                 c.bus.write32(FX_UBER, uber);
+                // Half the seeds: the vbptr word typed, as the rider handler's ctor leaves it.
+                if (seed / 3) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, PLAYER + P_RIDER);
+                }
             },
             fakes::kernel_map,
             &[],

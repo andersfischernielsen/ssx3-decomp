@@ -1,5 +1,6 @@
 //! Rider skeleton transforms (cAnimModel) and animation sequence list operations.
-//! Transforms stay in their guest arrays. The quaternion and position math runs on
+//! The skeleton, the two bone matrix arrays and the local pose are typed arrays (`skel_bone`,
+//! `skel_matrix`, `local_pose_entry` and their setters). The quaternion and position math runs on
 //! values, with VU arithmetic in the original order. `RiderModel_ApplyPose` leaves the last
 //! bone's vectors and ACC in VU0. Only its last addition updates the flags: the sticky status
 //! bits from before the call stay, those the operations before it would set are not raised.
@@ -578,6 +579,7 @@ fn a_get_at(c: &mut Cpu) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::animmodel::{BonePose, SkelMatrices, SkelPoses};
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, put_vec};
     use ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
@@ -716,6 +718,19 @@ mod tests {
         }
     }
 
+    /// Half of the seeds: the skeleton, the two matrix arrays and the local pose are live typed
+    /// arrays, as the game's are (called after every raw write to them). Not for the bone
+    /// matrices' test: its fake writes into the skeleton through a pointer.
+    fn adopt_arrays(c: &mut Cpu, seed: u32) {
+        if (seed / 2) % 2 == 1 {
+            c.array::<SkelPoses>(POSE);
+            c.array::<SkelMatrices>(MAT);
+            c.array::<SkelMatrices>(SCALED);
+            c.array::<BonePose>(TRANS);
+            c.array::<BonePose>(QUAT);
+        }
+    }
+
     /// The original's operations for one bone: the rotation, the displacement and
     /// the position.
     fn pose_on_vu0(vu: &mut dyn Vu0, [q, local, scaled, origin, parent]: [Vec4; 5]) -> [Vec4; 3] {
@@ -825,6 +840,7 @@ mod tests {
                     put_vec(c, ROOTS + 0x20, [0; 4]);
                     c.bus.write16(DEF + 0x62, u16::MAX);
                 }
+                adopt_arrays(c, seed);
             },
             fakes::kernel_map,
             &[],
@@ -855,6 +871,7 @@ mod tests {
                 if let 4 | 5 | 7 = seed % 12 {
                     c.g[A1][0] = (TRANS + 0x30) as u64;
                 }
+                adopt_arrays(c, seed);
             },
             fakes::kernel_map,
             &[],

@@ -2,10 +2,17 @@
 //! (`cRider::probeGround`).
 //!
 //! The rider and the ground state it fills (poly id, normal, contact point, surface type, the
-//! forward/side frame, the audio levels) go through the typed `race::Rider`. The ray and the hit record (both filled by register-level callees) live in one
-//! scratch frame of the old frame's size (`0x210`, at the same place below `sp`); every other
-//! temporary of the old body (it round-tripped each vector through its stack frame) is a Rust
-//! value.
+//! forward/side frame, the audio levels) go through the typed `race::Rider`. The ray's two ends
+//! (lent to the ray constructor), the ray and the hit record (both filled by register-level
+//! callees and read back) live in one scratch frame of the old frame's size (`0x210`, at the same
+//! place below `sp`); every other temporary of the old body (it round-tripped each vector, the
+//! ray's centre included, through its stack frame) is a Rust value.
+//!
+//! The probed position comes by value through [`rider_probe_ground_at`] (typed callers: the
+//! rider's position, a skeleton bone read typed); the entry [`rider_probe_ground`] keeps the
+//! pointer ABI for register-level callers and reads it where the old body did. The velocity the
+//! physics base's virtual `GetVelocity` answers is a pointer into whatever object the slot's
+//! target keeps it in: it is read through a window.
 //!
 //! Floats: the VU0 macro code (the scaled and summed ray vectors, the four-lane dot product,
 //! `sqrt`/`rsqrt` into Q, the cross product) goes through [`VuF32`] lane by lane in the old
@@ -64,12 +71,12 @@ const BASE_SLOT_VELOCITY: u32 = 0x10 / 8;
 const OBJ_POLY: u32 = 0x150;
 const OBJ_FLAGS: u32 = 0xa;
 
-/// The scratch frame: the ray's centre (`+0x00`), low end (`+0x10`) and high end (`+0x20`), the
-/// hit record (`+0x50`: contact point, normal at `+0x60`, ground velocity at `+0x70`, surface
-/// type at `+0x9c`, hit object at `+0xa4`, two floats at `+0xbc` and `+0xc0`) and the ray itself
-/// (`+0xd0`). The old body's frame is `0x210` bytes; the ray constructor writes into it.
+/// The scratch frame: the ray's low end (`+0x10`) and high end (`+0x20`) (the old body also kept
+/// the centre at `+0x00`; it is a Rust value now), the hit record (`+0x50`: contact point, normal
+/// at `+0x60`, ground velocity at `+0x70`, surface type at `+0x9c`, hit object at `+0xa4`, two
+/// floats at `+0xbc` and `+0xc0`) and the ray itself (`+0xd0`). The old body's frame is `0x210`
+/// bytes; the ray constructor writes into it.
 const FRAME: u32 = 0x210;
-const F_CENTER: u32 = 0x00;
 const F_LOW: u32 = 0x10;
 const F_HIGH: u32 = 0x20;
 const F_HIT: u32 = 0x50;
@@ -197,7 +204,28 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// forward/side frame, the height above ground and the audio braking/speed levels (and fires the
 /// landing spray once); a miss resets the ground to the default up frame and silences the board
 /// audio. Keeps the speed for the next frame (`+0xb04`).
+///
+/// The entry for register-level callers: `pos` is read through a pointer (a window), after the
+/// velocity call, where the old body reads it.
 pub fn rider_probe_ground(c: &mut Cpu, r: u32, pos: u32) -> R<()> {
+    probe_ground(c, r, Pos::At(pos))
+}
+
+/// The value core of `Rider_ProbeGround` for typed callers: the probed position `pos` by value
+/// (the rider's position, or the board root bone read typed with `skel_bone`; no expose, no
+/// window).
+pub fn rider_probe_ground_at(c: &mut Cpu, r: u32, pos: V4) -> R<()> {
+    probe_ground(c, r, Pos::Value(pos))
+}
+
+/// Where the probed position comes from: a caller's pointer, or a value.
+#[derive(Clone, Copy)]
+enum Pos {
+    At(u32),
+    Value(V4),
+}
+
+fn probe_ground(c: &mut Cpu, r: u32, pos: Pos) -> R<()> {
     framed(c, FRAME, |c, buf| {
         // speed = |GetVelocity()| (vtable slot of the rider's physics base; `a1` is the base).
         let base = r.wrapping_add(R_BASE);
@@ -219,9 +247,11 @@ pub fn rider_probe_ground(c: &mut Cpu, r: u32, pos: u32) -> R<()> {
         let half_width = FpuF32::from_f32(read_model(c, model, |m| m.scale[0]));
         let shift = VuF32((half_width * reach).0);
         c.f[12] = RAY_RADIUS;
-        let at = c.peek_at(&[pos], |c| rdq(c, pos));
+        let at = match pos {
+            Pos::At(p) => c.peek_at(&[p], |c| rdq(c, p)),
+            Pos::Value(v) => v,
+        };
         let centre = vadd(at, vscale(side, shift));
-        wrq(c, buf + F_CENTER, centre);
         let low = vadd(centre, vscale(normal, BELOW));
         wrq(c, buf + F_LOW, low);
         let high = vadd(centre, vscale(normal, ABOVE));
@@ -313,7 +343,6 @@ pub fn rider_probe_ground(c: &mut Cpu, r: u32, pos: u32) -> R<()> {
             });
             ground_frame(c, r, up, hit_normal);
             // Height above ground: (centre - contact) . normal.
-            let centre = rdq(c, buf + F_CENTER);
             let contact = rdq(c, buf + F_HIT);
             let diff = vsub(centre, contact);
             let (n, prev) = read_rider(c, r, |x| {
@@ -514,105 +543,133 @@ mod tests {
             old_probe,
             new_probe,
             600,
-            &|c, seed| {
-                let mut r = fakes::machine(c, seed, 0x5e07_0048_0000 ^ 0x12_42b0, 4);
-                elf_image(c);
-                arm(c);
-                c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
-                c.pc = 0x0012_42b0;
-                // The `a2`/`a3` the velocity call carries on (the old body never sets them).
-                c.g[A2][0] = 0;
-                c.g[A3][0] = 0;
-                // Nothing stale on the stack window the old frame reads before it writes.
-                for a in (STACK - 0x400..STACK).step_by(4) {
-                    c.bus.write32(a, 0);
-                }
-                let degenerate = seed % 9 == 0;
-                let dist = [3.0f32, -2.0, 0.0, 0.5, -0.25, 40.0][(seed % 6) as usize];
-                c.bus.write32(FX_DIST, dist.to_bits());
-                // The rider and its velocity slot.
-                c.bus.write32(RIDER + R_BASE, VTABLE);
-                c.bus
-                    .write16(VTABLE + 0x10, if seed / 6 % 2 == 0 { 0 } else { 0x10 });
-                c.bus.write32(VTABLE + 0x14, GET_VELOCITY);
-                c.bus.write32(FX_VEL_PTR, VELOCITY);
-                let speed = [10.0f32, 500.0, 2000.0][(seed / 12 % 3) as usize];
-                put_words(c, VELOCITY, &[speed.to_bits(), r.f32(50.0), r.f32(50.0), 0]);
-                c.bus.write32(RIDER + R_EDGE_SLEW, r.f32(1.0));
-                c.bus.write32(RIDER + R_MODEL, MODEL);
-                c.bus.write32(MODEL + M_HALF_WIDTH, r.f32(2.0));
-                let up_vec = [0, 0x3f80_0000, 0, 0];
-                for off in [R_GROUND_SIDE, R_GROUND_NORMAL, R_UP] {
-                    let v = [r.f32(1.0), r.f32(1.0), r.f32(1.0), 0x3f80_0000];
-                    put_words(c, RIDER + off, &v);
-                }
-                if degenerate {
-                    put_words(c, RIDER + R_UP, &up_vec);
-                    put_words(c, RIDER + R_GROUND_NORMAL, &up_vec);
-                }
-                let stale = r.next_u32();
-                put_words(c, RIDER + R_GROUND_NORMAL_PREV, &[stale; 4]);
-                c.bus.write32(RIDER + R_OVERLAP_LIST, r.next_u32());
-                c.bus.write32(RIDER + R_SPRAY_OBJ, r.next_u32());
-                c.bus
-                    .write32(RIDER + R_SPRAY_ENABLE, (seed / 36 % 2) as u32);
-                c.bus.write32(RIDER + R_GROUNDED, (seed / 72 % 2) as u32);
-                let prev = [speed + 400.0, speed - 10.0, speed - 500.0][(seed / 144 % 3) as usize];
-                c.bus.write32(RIDER + R_PREV_SPEED, prev.to_bits());
-                for off in [
-                    R_GROUND_POLY,
-                    R_SURFACE,
-                    R_HEIGHT,
-                    R_AUDIO_BRAKE,
-                    R_AUDIO_754,
-                    R_AUDIO_BOARD,
-                    R_AUDIO_SPEED,
-                    R_HIT_U,
-                    R_HIT_V,
-                    R_POLY_FLAGS,
-                ] {
-                    c.bus.write32(RIDER + off, r.next_u32());
-                }
-                for off in [R_CONTACT, R_GROUND_VELOCITY] {
-                    let w = r.next_u32();
-                    put_words(c, RIDER + off, &[w; 4]);
-                }
-                put_words(
-                    c,
-                    POS,
-                    &[r.f32(100.0), r.f32(100.0), r.f32(100.0), 0x3f80_0000],
-                );
-                // The `.lit4` constants and the default ground vectors.
-                c.bus
-                    .write32(GAME_GP - LIT_BRAKE_SCALE, 0.0036f32.to_bits());
-                c.bus
-                    .write32(GAME_GP - LIT_SPEED_SCALE, 0.00072f32.to_bits());
-                c.bus.write32(GAME_GP - LIT_BOARD_LEVEL, 0.3f32.to_bits());
-                put_words(c, DEFAULT_NORMAL, &up_vec);
-                put_words(c, DEFAULT_GROUND_VELOCITY, &[0, 0, 0x3f80_0000, 0]);
-                // The hit record the query fills (in the caller's frame).
-                let frame = STACK - FRAME;
-                for i in 0..0x20 {
-                    c.bus.write32(frame + F_HIT + 4 * i, r.f32(5.0));
-                }
-                if degenerate {
-                    put_words(c, frame + F_HIT_NORMAL, &up_vec);
-                }
-                c.bus.write32(HIT_OBJ + OBJ_POLY, r.next_u32());
-                c.bus.write16(HIT_OBJ + OBJ_FLAGS, r.next_u32() as u16);
-                let obj = if seed / 3 % 4 == 0 { 0 } else { HIT_OBJ };
-                c.bus.write32(frame + F_HIT_OBJ, obj);
-                let surface = match seed / 5 % 3 {
-                    0 => u32::MAX,
-                    1 => 0,
-                    _ => r.next_u32() % 8,
-                };
-                c.bus.write32(frame + F_HIT_SURFACE, surface);
-                c.g[A0][0] = sx(RIDER);
-                c.g[A1][0] = sx(POS);
-            },
+            &probe_setup,
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The typed side of the value core's boundary: the position read here (a quadword, as the
+    /// entry reads it; nothing the fakes do writes it) and handed to `rider_probe_ground_at` by
+    /// value.
+    fn core_probe(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let pos = rdq(c, arg(c, 1));
+        let r = rider_probe_ground_at(c, arg(c, 0), pos);
+        if r.is_ok() {
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+    }
+
+    /// The value core against the entry it was cut from, on the entry's scenes.
+    #[test]
+    fn rider_probe_ground_at_boundary() {
+        fakes::boundary_mapped(
+            old_probe,
+            core_probe,
+            600,
+            &probe_setup,
+            fakes::kernel_map,
+            &[],
+        );
+    }
+
+    fn probe_setup(c: &mut Cpu, seed: u32) {
+        let mut r = fakes::machine(c, seed, 0x5e07_0048_0000 ^ 0x12_42b0, 4);
+        elf_image(c);
+        arm(c);
+        c.g[RA][0] = sx(0x0040_0000 + 8 * seed);
+        c.pc = 0x0012_42b0;
+        // The `a2`/`a3` the velocity call carries on (the old body never sets them).
+        c.g[A2][0] = 0;
+        c.g[A3][0] = 0;
+        // Nothing stale on the stack window the old frame reads before it writes.
+        for a in (STACK - 0x400..STACK).step_by(4) {
+            c.bus.write32(a, 0);
+        }
+        let degenerate = seed % 9 == 0;
+        let dist = [3.0f32, -2.0, 0.0, 0.5, -0.25, 40.0][(seed % 6) as usize];
+        c.bus.write32(FX_DIST, dist.to_bits());
+        // The rider and its velocity slot.
+        c.bus.write32(RIDER + R_BASE, VTABLE);
+        c.bus
+            .write16(VTABLE + 0x10, if seed / 6 % 2 == 0 { 0 } else { 0x10 });
+        c.bus.write32(VTABLE + 0x14, GET_VELOCITY);
+        c.bus.write32(FX_VEL_PTR, VELOCITY);
+        let speed = [10.0f32, 500.0, 2000.0][(seed / 12 % 3) as usize];
+        put_words(c, VELOCITY, &[speed.to_bits(), r.f32(50.0), r.f32(50.0), 0]);
+        c.bus.write32(RIDER + R_EDGE_SLEW, r.f32(1.0));
+        c.bus.write32(RIDER + R_MODEL, MODEL);
+        c.bus.write32(MODEL + M_HALF_WIDTH, r.f32(2.0));
+        let up_vec = [0, 0x3f80_0000, 0, 0];
+        for off in [R_GROUND_SIDE, R_GROUND_NORMAL, R_UP] {
+            let v = [r.f32(1.0), r.f32(1.0), r.f32(1.0), 0x3f80_0000];
+            put_words(c, RIDER + off, &v);
+        }
+        if degenerate {
+            put_words(c, RIDER + R_UP, &up_vec);
+            put_words(c, RIDER + R_GROUND_NORMAL, &up_vec);
+        }
+        let stale = r.next_u32();
+        put_words(c, RIDER + R_GROUND_NORMAL_PREV, &[stale; 4]);
+        c.bus.write32(RIDER + R_OVERLAP_LIST, r.next_u32());
+        c.bus.write32(RIDER + R_SPRAY_OBJ, r.next_u32());
+        c.bus
+            .write32(RIDER + R_SPRAY_ENABLE, (seed / 36 % 2) as u32);
+        c.bus.write32(RIDER + R_GROUNDED, (seed / 72 % 2) as u32);
+        let prev = [speed + 400.0, speed - 10.0, speed - 500.0][(seed / 144 % 3) as usize];
+        c.bus.write32(RIDER + R_PREV_SPEED, prev.to_bits());
+        for off in [
+            R_GROUND_POLY,
+            R_SURFACE,
+            R_HEIGHT,
+            R_AUDIO_BRAKE,
+            R_AUDIO_754,
+            R_AUDIO_BOARD,
+            R_AUDIO_SPEED,
+            R_HIT_U,
+            R_HIT_V,
+            R_POLY_FLAGS,
+        ] {
+            c.bus.write32(RIDER + off, r.next_u32());
+        }
+        for off in [R_CONTACT, R_GROUND_VELOCITY] {
+            let w = r.next_u32();
+            put_words(c, RIDER + off, &[w; 4]);
+        }
+        put_words(
+            c,
+            POS,
+            &[r.f32(100.0), r.f32(100.0), r.f32(100.0), 0x3f80_0000],
+        );
+        // The `.lit4` constants and the default ground vectors.
+        c.bus
+            .write32(GAME_GP - LIT_BRAKE_SCALE, 0.0036f32.to_bits());
+        c.bus
+            .write32(GAME_GP - LIT_SPEED_SCALE, 0.00072f32.to_bits());
+        c.bus.write32(GAME_GP - LIT_BOARD_LEVEL, 0.3f32.to_bits());
+        put_words(c, DEFAULT_NORMAL, &up_vec);
+        put_words(c, DEFAULT_GROUND_VELOCITY, &[0, 0, 0x3f80_0000, 0]);
+        // The hit record the query fills (in the caller's frame).
+        let frame = STACK - FRAME;
+        for i in 0..0x20 {
+            c.bus.write32(frame + F_HIT + 4 * i, r.f32(5.0));
+        }
+        if degenerate {
+            put_words(c, frame + F_HIT_NORMAL, &up_vec);
+        }
+        c.bus.write32(HIT_OBJ + OBJ_POLY, r.next_u32());
+        c.bus.write16(HIT_OBJ + OBJ_FLAGS, r.next_u32() as u16);
+        let obj = if seed / 3 % 4 == 0 { 0 } else { HIT_OBJ };
+        c.bus.write32(frame + F_HIT_OBJ, obj);
+        let surface = match seed / 5 % 3 {
+            0 => u32::MAX,
+            1 => 0,
+            _ => r.next_u32() % 8,
+        };
+        c.bus.write32(frame + F_HIT_SURFACE, surface);
+        c.g[A0][0] = sx(RIDER);
+        c.g[A1][0] = sx(POS);
     }
 }

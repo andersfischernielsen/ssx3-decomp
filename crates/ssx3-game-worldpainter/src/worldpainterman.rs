@@ -2,22 +2,28 @@
 //! list `list-n26-worldpainter-worldpainterman-1`): constructor, destructor, the paint-map debug
 //! overlay, the file-array helpers and the debug-printf stub.
 //!
-//! `cWorldPainterMan` keeps its guest layout (`+0` count, `+4` `WPFile` array with a count word and
-//! `0x10`-byte header before it, `0xc`-byte entries). The debug overlay walks `this+4` (the
-//! current course's section, stride `0xc`), the section's header pointer at `+8`, the header's
-//! layer count `+4` and inline layer array `+8`, the selected layer's quadtree at `+0` and the
-//! tree's scale/origin/root/nodes at `+0`, `+4`, `+8`, `+0x14`, `+0x20`. It pushes/pops the
-//! graphics manager's `0x14`-byte render state at `gp+0x2a90` (+0xe84 top pointer, template
-//! `0x501420`). All fields are reached through the named offsets below. Calls into code that is
-//! still register-level stay `call_full` calls by address (whole 64-bit argument lanes, whole
-//! `v0`); same-unit calls remain guest calls so the boundary call logs match the generated twins.
+//! `cWorldPainterMan` (`WpMan`: `m_uiNumSections`, `m_pCache`) and its sections (`WpSection`,
+//! 0xc each) are typed state (`ssx3_game_base::world_painter`): the constructor adopts the
+//! manager, `WPFile_ctor` each section, and every field is read and written through
+//! `read_wp_man`/`with_wp_man` and `read_wp_section` (typed when live, the guest bytes
+//! otherwise). The `new[]` cookie before the sections (the count word at `cache - 0x10`) is no
+//! object's and stays a guest word. The debug overlay walks the current course's section
+//! (`m_pCache[gp+0x770]`, never range-checked: an address-keyed view), its header (`tWPHeader`,
+//! a file image that stays guest: layer count `+4`, inline layer array `+8`), the selected
+//! layer's quadtree at `+0` and the tree's scale/origin/root/nodes at `+0`, `+4`, `+8`, `+0x14`,
+//! `+0x20`. It pushes/pops the graphics manager's `0x14`-byte render state at `gp+0x2a90`
+//! (+0xe84 top pointer, template `0x501420`). Calls into code that is still register-level stay
+//! `call_full` calls by address (whole 64-bit argument lanes, whole `v0`); same-unit calls remain
+//! guest calls so the boundary call logs match the generated twins.
 //!
 //! Floats: the debug overlay's bounds use `FpuF32` (`div.s`, `add.s`, `cvt.w.s`, `cvt.s.w`, the
 //! same truncating order as the generated body). Not reproduced on purpose: cycle charges, guest
 //! stack frames and saved registers, the old `ldl`/`ldr` scratch registers of the render-state
 //! copy (the same 0x14 bytes are read before being written, bytewise), the debug-printf varargs
 //! save area (no caller can observe it), stale argument lanes for callees that ignore them, and
-//! the event back-edge hooks in the file loops (a native loop charges no cycles). Kernel
+//! the event back-edge hooks in the file loops (a native loop charges no cycles). The overlay's
+//! scratch frame stays: it holds the five vertex records and the two corner vectors that
+//! `WorldPainter_DebugDrawNode` (register level) reads through `a3`, `t0` and `t1`. Kernel
 //! services: none. No function is held out of `TYPED`.
 
 use crate::abi::arg64;
@@ -28,6 +34,9 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::world::world_painter_man;
+use ssx3_game_base::world_painter::{
+    WpSection, adopt_wp_man, read_wp_man, read_wp_section, section_addr, with_wp_man,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -56,13 +65,12 @@ const DEBUG_DRAW_CURRENT: u32 = 0x002b_b6e0;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
 
-/// `cWorldPainterMan`: file count and file array pointer.
-const MAN_COUNT: u32 = 0x00;
-const MAN_FILES: u32 = 0x04;
-/// WPFile/section entry stride and the array header size before the first entry.
+/// The section stride (`sizeof(cWorldPainterSection)`), for the fixtures.
+#[cfg(test)]
 const FILE_STRIDE: u32 = 0x0c;
+/// The `new[]` cookie before the first section (`0x10` bytes, the count word at its start).
 const FILE_HEADER: u32 = 0x10;
-/// The count word before a file array is at `array - 0x10`.
+/// The cookie's count word is at `cache - 0x10` (a guest word: no object owns it).
 const FILE_COUNT_BACK: u32 = 0x10;
 /// Named allocation tag and flags for the file array.
 const FILE_ALLOC_TAG: u64 = 0x0048_3c68;
@@ -74,7 +82,10 @@ const GP_COURSE: u32 = 0x770;
 const GP_LAYER_WANT: u32 = 0x13c8;
 const GP_GRAPHICS_MAN: u32 = 0x2a90;
 
+/// `cWorldPainterSection::m_pWPHeader`, for the fixtures.
+#[cfg(test)]
 const SECTION_HEADER: u32 = 0x08;
+/// `tWPHeader` (the region file, guest): layer count and inline layer array.
 const HEADER_LAYER_COUNT: u32 = 0x04;
 const HEADER_LAYERS: u32 = 0x08;
 const LAYER_TREE: u32 = 0x00;
@@ -153,29 +164,35 @@ fn copy_render_state(c: &mut Cpu, src: u32, dst: u32) {
     }
 }
 
-/// Destroy the file array at `this+4`: walk the entries from the last down to the first through
-/// `WPFile_dtor`, reloading the array pointer each round (the destructor can rebind it), then
-/// free the block below the `0x10`-byte header.
+/// The manager's `m_pCache` (typed when live, else the guest word).
+fn cache_of(c: &mut Cpu, this: u32) -> u32 {
+    read_wp_man(c, this, |m| m.cache)
+}
+
+/// Destroy the section array `m_pCache`: walk the sections from the last down to the first
+/// through `WPFile_dtor`, reading `m_pCache` again each round (the destructor can rebind it),
+/// then free the `new[]` block (the cookie `0x10` bytes below the first section). The section
+/// count comes from the cookie, which stays a guest word.
 fn destroy_files(c: &mut Cpu, this: u32) -> R<()> {
-    let arr = rd32(c, this.wrapping_add(MAN_FILES));
+    let arr = cache_of(c, this);
     if arr == 0 {
         return Ok(());
     }
     let count = rd32(c, arr.wrapping_sub(FILE_COUNT_BACK));
-    let end = sx(arr.wrapping_add(count.wrapping_mul(FILE_STRIDE))) as u32;
+    let end = section_addr(arr, count);
     if arr != end {
-        let mut p = end.wrapping_sub(FILE_STRIDE);
+        let mut i = count.wrapping_sub(1);
         loop {
+            let p = section_addr(arr, i);
             call_full(c, WP_FILE_DTOR, [sx(p) as u64, 0, 0, 0, 0, 0, 0, 0])?;
-            let cur = rd32(c, this.wrapping_add(MAN_FILES));
-            let more = cur != p;
-            p = p.wrapping_sub(FILE_STRIDE);
+            let more = cache_of(c, this) != p;
+            i = i.wrapping_sub(1);
             if !more {
                 break;
             }
         }
     }
-    let cur = rd32(c, this.wrapping_add(MAN_FILES));
+    let cur = cache_of(c, this);
     call_full(
         c,
         EA_MEM_FREE,
@@ -195,11 +212,13 @@ fn destroy_files(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- cWorldPainterMan_ctor (0x2bb130). ---------------------------------------------------------
 
-/// `cWorldPainterMan* cWorldPainterMan_ctor(cWorldPainterMan* self)` (0x2bb130): clear the file
-/// pointer at `+4` and return the whole incoming `self` lane.
+/// `cWorldPainterMan* cWorldPainterMan_ctor(cWorldPainterMan* self)` (0x2bb130): adopt the
+/// manager (its creator: the 8-byte block `cWorld::cWorld` allocates), clear `m_pCache` and
+/// return the whole incoming `self` lane. `m_uiNumSections` keeps what the block held.
 pub fn world_painter_man_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(MAN_FILES), 0);
+    adopt_wp_man(c, this);
+    with_wp_man(c, this, |m| m.cache = 0);
     this_full
 }
 
@@ -219,12 +238,12 @@ pub fn world_painter_man_debug_draw_current(c: &mut Cpu, this_full: u64) -> R<()
     }
     let this = this_full as u32;
     let course = rd32(c, gp.wrapping_add(GP_COURSE));
-    let sets = rd32(c, this.wrapping_add(MAN_FILES));
-    let section = sx(sets.wrapping_add(course.wrapping_mul(FILE_STRIDE))) as u32;
+    let sets = cache_of(c, this);
+    let section = section_addr(sets, course);
     if section == 0 {
         return Ok(());
     }
-    let header = rd32(c, section.wrapping_add(SECTION_HEADER));
+    let header = read_wp_section(c, section, |s| s.header);
     let layers = header.wrapping_add(HEADER_LAYERS);
     if layers == 0 {
         return Ok(());
@@ -351,15 +370,15 @@ pub fn world_painter_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R
 // --- cWorldPainterMan_AllocFiles (0x2bb1d0). ---------------------------------------------------
 
 /// `void cWorldPainterMan_AllocFiles(cWorldPainterMan* self, int n)` (0x2bb1d0): destroy the old
-/// file array, store `n`, allocate `n * 0xc + 0x10` bytes with the count word in front, construct
-/// `n` files (the loop tests the whole incoming `n` for zero and walks the low word down to -1),
-/// and publish the new array at `self+4`.
+/// section array, store `n` in `m_uiNumSections`, allocate `n * 0xc + 0x10` bytes with the
+/// `new[]` count word in front, construct `n` sections (the loop tests the whole incoming `n` for
+/// zero and walks the low word down to -1), and publish the new array in `m_pCache`.
 pub fn world_painter_man_alloc_files(c: &mut Cpu, this_full: u64, n_full: u64) -> R<()> {
     let this = this_full as u32;
     destroy_files(c, this)?;
-    c.sw(this.wrapping_add(MAN_COUNT), n_full);
     let n = n_full as u32;
-    let size = sx(n.wrapping_mul(FILE_STRIDE).wrapping_add(FILE_HEADER));
+    with_wp_man(c, this, |m| m.num_sections = n);
+    let size = sx(n.wrapping_mul(WpSection::SIZE).wrapping_add(FILE_HEADER));
     let alloc = call_full(
         c,
         OPERATOR_NEW_NAMED,
@@ -367,52 +386,52 @@ pub fn world_painter_man_alloc_files(c: &mut Cpu, this_full: u64, n_full: u64) -
     )?;
     let block = alloc as u32;
     let array = block.wrapping_add(FILE_HEADER);
-    let array_full = sx(array) as u64;
+    // The `new[]` cookie: a guest word before the sections.
     c.sw(block, n_full);
     if n_full != 0 {
-        let mut i = sx(n.wrapping_sub(1)) as u64;
-        let mut q = array_full;
+        let mut left = n.wrapping_sub(1);
+        let mut k = 0u32;
         loop {
-            let a0 = q;
-            i = sx((i as u32).wrapping_sub(1)) as u64;
-            call_full(c, WP_FILE_CTOR, [a0, 0, 0, 0, 0, 0, 0, 0])?;
-            let more = i != u64::MAX;
-            q = sx((q as u32).wrapping_add(FILE_STRIDE)) as u64;
+            let entry = sx(section_addr(array, k));
+            call_full(c, WP_FILE_CTOR, [entry, 0, 0, 0, 0, 0, 0, 0])?;
+            let more = left != 0;
+            left = left.wrapping_sub(1);
+            k = k.wrapping_add(1);
             if !more {
                 break;
             }
         }
     }
-    c.sw(this.wrapping_add(MAN_FILES), array_full);
+    with_wp_man(c, this, |m| m.cache = array);
     Ok(())
 }
 
 // --- cWorldPainterMan_Update (0x2bb2b8). -------------------------------------------------------
 
-/// `void cWorldPainterMan_Update(cWorldPainterMan* self)` (0x2bb2b8): reload the count at `self`
-/// and the array at `self+4` every round and call `WPFile_PollLoad(entry)` for each entry
-/// (`i` sign-extended from 32 bits and compared unsigned against the sign-extended count).
+/// `void cWorldPainterMan_Update(cWorldPainterMan* self)` (0x2bb2b8): call
+/// `WPFile_PollLoad(section)` for each section, reading `m_uiNumSections` and `m_pCache` again
+/// after every call (`i` sign-extended from 32 bits and compared unsigned against the
+/// sign-extended count). One manager read per round: the old body read the cache at the top of
+/// the next round, with nothing in between.
 pub fn world_painter_man_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    if c.lw(this.wrapping_add(MAN_COUNT)) == 0 {
+    let (count, mut cache) = read_wp_man(c, this, |m| (m.num_sections, m.cache));
+    if count == 0 {
         return Ok(());
     }
     let mut i: u64 = 0;
-    let mut off: u32 = 0;
+    let mut k: u32 = 0;
     loop {
-        let arr = rd32(c, this.wrapping_add(MAN_FILES));
         i = sx((i as u32).wrapping_add(1)) as u64;
-        call_full(
-            c,
-            WP_FILE_POLL_LOAD,
-            [sx(arr.wrapping_add(off)) as u64, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let count = c.lw(this.wrapping_add(MAN_COUNT));
-        let more = i < count;
-        off = off.wrapping_add(FILE_STRIDE);
+        let entry = sx(section_addr(cache, k));
+        call_full(c, WP_FILE_POLL_LOAD, [entry, 0, 0, 0, 0, 0, 0, 0])?;
+        let (count, next) = read_wp_man(c, this, |m| (m.num_sections, m.cache));
+        let more = i < sx(count);
+        k = k.wrapping_add(1);
         if !more {
             break;
         }
+        cache = next;
     }
     Ok(())
 }
@@ -429,9 +448,7 @@ pub fn world_painter_man_load_file(
     arg_full: u64,
 ) -> R<()> {
     let this = this_full as u32;
-    let off = (index_full as u32).wrapping_mul(FILE_STRIDE);
-    let arr = rd32(c, this.wrapping_add(MAN_FILES));
-    let entry = sx(arr.wrapping_add(off));
+    let entry = sx(section_addr(cache_of(c, this), index_full as u32));
     call_full(
         c,
         WP_FILE_BEGIN_LOAD,
@@ -452,9 +469,7 @@ pub fn world_painter_man_set_file_data(
     arg_full: u64,
 ) -> R<()> {
     let this = this_full as u32;
-    let off = (index_full as u32).wrapping_mul(FILE_STRIDE);
-    let arr = rd32(c, this.wrapping_add(MAN_FILES));
-    let entry = sx(arr.wrapping_add(off));
+    let entry = sx(section_addr(cache_of(c, this), index_full as u32));
     call_full(
         c,
         WP_FILE_SET_DATA,
@@ -595,11 +610,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx as sx_test;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::world_painter::WpMan;
 
     const PAINTER_NODES: u32 = 0x08;
 
@@ -716,7 +732,8 @@ mod tests {
         }
     }
 
-    /// `WPFile_PollLoad(entry)`: optionally rewrites the owning manager's count after the call.
+    /// `WPFile_PollLoad(entry)`: optionally rewrites the owning manager's count after the call
+    /// (into the live manager when it is typed).
     fn fake_wp_file_poll(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -729,8 +746,8 @@ mod tests {
         let new_count = c.bus.read32(MAIL_POLL_COUNT);
         fakes::fake_call(c, 0x002b_b3f0);
         if new_count != 0 {
-            let this = c.bus.read32(MAIL_POLL_THIS) as u32;
-            c.bus.write32(this, new_count);
+            let this = c.bus.read32(MAIL_POLL_THIS);
+            store32(c, this, new_count);
         }
         if unwind {
             c.pc = 0xdead_0000;
@@ -993,6 +1010,11 @@ mod tests {
                     if seed % 11 == 0 { UNWIND_DRAW_NODE } else { 0 },
                 );
                 c.g[A0][0] = ptr_hi(this, full64(&mut r));
+                // The manager and the course's section are typed in the game.
+                maybe_stale::<WpMan>(c, &mut r, this);
+                if base == sets {
+                    maybe_stale::<WpSection>(c, &mut r, sets + course * FILE_STRIDE);
+                }
             },
         );
     }
@@ -1075,6 +1097,7 @@ mod tests {
             );
             c.g[A0][0] = ptr_hi(this, full64(&mut r));
             c.g[A1][0] = flags;
+            maybe_stale::<WpMan>(c, &mut r, this);
         });
     }
 
@@ -1131,6 +1154,7 @@ mod tests {
             );
             c.g[A0][0] = ptr_hi(this, full64(&mut r));
             c.g[A1][0] = n_full;
+            maybe_stale::<WpMan>(c, &mut r, this);
         });
     }
 
@@ -1168,6 +1192,7 @@ mod tests {
             c.bus
                 .write32(CFG_UNWIND, if seed % 9 == 0 { UNWIND_POLL } else { 0 });
             c.g[A0][0] = ptr_hi(this, full64(&mut r));
+            maybe_stale::<WpMan>(c, &mut r, this);
         });
     }
 
@@ -1204,6 +1229,7 @@ mod tests {
             c.g[A1][0] = index_full;
             c.g[A2][0] = arg_full;
             c.g[A3][0] = 0;
+            maybe_stale::<WpMan>(c, &mut r, this);
         });
     }
 
@@ -1240,6 +1266,7 @@ mod tests {
             c.g[A1][0] = index_full;
             c.g[A2][0] = arg_full;
             c.g[A3][0] = 0;
+            maybe_stale::<WpMan>(c, &mut r, this);
         });
     }
 

@@ -22,11 +22,12 @@
 //! do, except where a result is written explicitly). Kernel services: none.
 
 use crate::abi::{arg, arg64, set_ret};
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall, typed_vcall};
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::fog::read_fog_man;
 use ssx3_game_base::lens::with_lens_views;
 use ssx3_game_base::race::GameModule;
 
@@ -89,6 +90,7 @@ const SM_PENDING_OBJECT: u32 = 0x1cc;
 /// `GameModule` fields.
 #[cfg(test)]
 const GM_FOG_MAN: u32 = 0x18;
+#[cfg(test)]
 const FOG_MAN_VTABLE: u32 = 0x4;
 const FOG_SLOT_RENDER: u32 = 0x10 / 8;
 #[cfg(test)]
@@ -679,10 +681,11 @@ pub fn game_module_render_fog_particles(c: &mut Cpu, this: u32, world: u32) -> R
         if count != 0 {
             let list = sx(world.wrapping_add(list_off));
             let manager = c.read_object::<GameModule, _>(this, |g| g.fog_man);
-            gvcall(
+            let vtable = read_fog_man(c, manager, |m| m.vptr);
+            typed_vcall(
                 c,
                 manager,
-                FOG_MAN_VTABLE,
+                vtable,
                 FOG_SLOT_RENDER,
                 &[list as u32, count as u32, kind],
             )?;
@@ -2096,6 +2099,11 @@ mod tests {
                 c.g[A2][0] = r.next_u32() as u64;
                 c.g[A3][0] = r.next_u32() as u64;
                 c.bus.write32(CFG_UNWIND, (seed / 2) % 4);
+                // About half the seeds adopt the fog manager (after every raw write).
+                if seed & 0x10 != 0 {
+                    c.note_block(FOGMAN, 0x3010);
+                    c.object::<ssx3_game_base::fog::FogParticleMan>(FOGMAN);
+                }
             },
             fakes::kernel_map,
             &[],

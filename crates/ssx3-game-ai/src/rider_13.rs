@@ -24,10 +24,11 @@
 use crate::abi::{arg, arg64, farg, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
+use crate::rider_19::rider_probe_ground_at;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_animation::animmodel::expose_skel_bone;
+use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::anim::{read_sequence, with_anim, with_sequence};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::nash::read_hash;
@@ -44,6 +45,9 @@ const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 const IS_CONTROL_MODE3: u32 = 0x0014_48a8;
 const OVERLAP_LIST_GATHER_ALL: u32 = 0x0033_2db8;
 const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
+/// `Rider_ProbeGround(r, &pos)`: called through its value core (the position by value); the
+/// tests drop the old body's call.
+#[cfg(test)]
 const PROBE_GROUND: u32 = 0x0012_42b0;
 const UPDATE_TARGET_SPEED: u32 = 0x0011_b3f8;
 const CHECK_RESET_PATH: u32 = 0x0011_6120;
@@ -78,11 +82,10 @@ const STATE_BOTH: u32 = 3;
 const STATE_ONE: u32 = 0xd;
 const MINUS_ONE: u32 = 0xbf80_0000;
 
-// BeginFrame / UpdateImpacts. `BOUNDS` and `POSITION` are handed to callees as pointers; `0xa30`
-// is in the collide-info block, which the rider struct leaves in guest RAM.
+// BeginFrame / UpdateImpacts. `BOUNDS` is handed to the overlap gather as a pointer; `0xa30` is
+// in the collide-info block, which the rider struct leaves in guest RAM.
 const BOUNDS: u32 = 0x400;
 const COUNTER_A30: u32 = 0xa30;
-const POSITION: u32 = 0x110;
 const APP_MODULE: u32 = 0x84;
 #[cfg(test)]
 const TREE_STAMP: u32 = 0xa0;
@@ -624,17 +627,16 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
         gcall(c, OVERLAP_LIST_GATHER_ALL, [list, r + BOUNDS])?;
         gcall(c, FIND_NEARBY_LIGHTS, [r])?;
     }
-    // A scripted scene: probe the ground.
+    // A scripted scene: probe the ground, from the rider's position or the board root bone (by
+    // value: the probe's core reads no pointer).
     if read_rider(c, r, |x| x.is_in_nis) != 0 {
-        let mut at = r + POSITION;
-        if read_rider(c, r, |x| x.nis_show_board_visual_fx) != 0 {
+        let at = if read_rider(c, r, |x| x.nis_show_board_visual_fx) != 0 {
             let (model, bone) = read_rider(c, r, |x| (x.anim_model, x.bone_board_root as u32));
-            let bones = read_model(c, model, |m| m.bones);
-            at = bones.wrapping_add(bone << 5);
-            // The probe reads the bone through a pointer: expose it; the skeleton stays typed.
-            expose_skel_bone(c, model, bone);
-        }
-        gcall(c, PROBE_GROUND, [r, at])?;
+            board_bone_pos(c, model, bone)
+        } else {
+            lanes(read_rider(c, r, |x| x.position))
+        };
+        rider_probe_ground_at(c, r, at)?;
     }
     // Resets, then the target speed.
     let q = c.bus.read128(DEFAULT_MODEL_OFFSET);
@@ -658,6 +660,19 @@ pub fn rider_begin_frame(c: &mut Cpu, r: u32) -> R<()> {
         with_rider(c, r, |x| x.finish_time = (t + step).to_f32());
     }
     Ok(())
+}
+
+/// Bone `bone`'s position quad of the model's skeleton: the typed record, or (a pointer in no
+/// live block, a bone past it) the words at `bones + bone * 32`, as the old raw read.
+fn board_bone_pos(c: &mut Cpu, model: u32, bone: u32) -> V4 {
+    let rec = match skel_bone(c, model, bone) {
+        Some(rec) => [rec[0], rec[1], rec[2], rec[3]],
+        None => {
+            let at = read_model(c, model, |m| m.bones).wrapping_add(bone << 5);
+            [0, 4, 8, 12].map(|o| rd32(c, at.wrapping_add(o)))
+        }
+    };
+    rec.map(VuF32)
 }
 
 fn a_rider_begin_frame(c: &mut Cpu) {
@@ -805,7 +820,17 @@ mod tests {
     const OWNER: u32 = DATA + 0x33500;
     const AIRP: u32 = DATA + 0x33600;
     const MODEL: u32 = DATA + 0x33700;
-    const BONES: u32 = DATA + 0x33800;
+    /// The skeleton (four bones), and what the ground probe's velocity slot answers: its
+    /// method table and the velocity it points at.
+    const BONES: u32 = DATA + 0x36000;
+    const PROBE_VTABLE: u32 = DATA + 0x36800;
+    const PROBE_VELOCITY: u32 = DATA + 0x36900;
+    /// The ground probe's raw rider and model offsets: the physics base's method table, the
+    /// model's half width.
+    const R_BASE_VTABLE: u32 = 0x6c0;
+    const M_HALF_WIDTH: u32 = 0x140;
+    /// The function the rider's velocity slot points at (faked, to answer the velocity).
+    const GET_VELOCITY: u32 = 0x0011_fee8;
     /// Scripts of the answering fakes: 0x100 bytes each (words 0..0x30 answers, `+0xf8` the
     /// call counter).
     const FX: u32 = DATA + 0x34000;
@@ -818,6 +843,7 @@ mod tests {
     const K_ID: u32 = 4;
     const K_TEST: u32 = 5;
     const K_TEST2: u32 = 6;
+    const K_DIST: u32 = 7;
 
     fn answer(c: &mut Cpu, k: u32) -> u32 {
         let base = FX + 0x100 * k;
@@ -866,7 +892,14 @@ mod tests {
         fake_mode3 s01 OVERRIDE_001448A8 f_001448a8__generated |c| { answer(c, K_MODE3) }
         fake_gather s11 OVERRIDE_00332DB8 f_00332db8__generated |c| { let _ = c; 0 }
         fake_lights s00 OVERRIDE_00122088 f_00122088__generated |c| { let _ = c; 0 }
-        fake_probe s00 OVERRIDE_001242B0 f_001242b0__generated |c| { let _ = c; 0 }
+        // The ground probe runs its real port on both sides; its callees answer here.
+        fake_velocity s00 OVERRIDE_0011FEE8 f_0011fee8__generated |c| { let _ = c; PROBE_VELOCITY }
+        fake_segment s11 OVERRIDE_0032E100 f_0032e100__generated |c| { c.g[A0][0] as u32 }
+        fake_closest s11 OVERRIDE_003342D0 f_003342d0__generated |c| {
+            c.f[0] = answer(c, K_DIST);
+            0
+        }
+        fake_spray s00 OVERRIDE_00111AA0 f_00111aa0__generated |c| { let _ = c; 0 }
         fake_target s00 OVERRIDE_0011B3F8 f_0011b3f8__generated |c| { let _ = c; 0 }
         fake_reset s00 OVERRIDE_00116120 f_00116120__generated |c| { let _ = c; 0 }
         fake_main s00 OVERRIDE_0011FE98 f_0011fe98__generated |c| { answer(c, K_MAIN) }
@@ -1165,11 +1198,21 @@ mod tests {
         a_rider_begin_frame(c);
     }
 
+    /// The old body's `Rider_ProbeGround` call runs the real port (its callees are compared);
+    /// the typed body calls its value core, so the call itself is not compared.
+    fn begin_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == PROBE_GROUND {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
+    }
+
     /// `Rider_BeginFrame`. By seed: the frame counter (negative too) against the AI index modulo
     /// 3 (the rider's turn or not), the list stamp equal to the tree's or not, the camera
     /// control in mode 3, 1 or another (gather or not), the scripted scene on or off with the
-    /// probe at the position or at the board root bone, the finish time negative, zero or
-    /// positive (the clock). Not reachable: none.
+    /// probe at the position or at the board root bone (the probe hitting ground or not), the
+    /// finish time negative, zero or positive (the clock); odd seeds with a typed skeleton. Not
+    /// reachable: none.
     #[test]
     fn rider_begin_frame_boundary() {
         fakes::boundary_mapped(
@@ -1207,18 +1250,51 @@ mod tests {
                 c.bus.write32(RIDER + IN_NIS, nis);
                 c.bus.write32(RIDER + R_MODEL, MODEL);
                 c.bus.write32(MODEL + MODEL_BONES, BONES);
+                c.note_block(BONES, 32 * 4);
+                for off in (0..32 * 4).step_by(4) {
+                    let w = r.f32(50.0);
+                    c.bus.write32(BONES + off, w);
+                }
                 c.bus.write32(RIDER + BOARD_ROOT_BONE, r.next_u32() % 4);
+                // The ground probe: the velocity slot (delta 0), its velocity, the half width
+                // and where the ray lands (ahead, missed, or exactly 0).
+                c.bus.write32(RIDER + R_BASE_VTABLE, PROBE_VTABLE);
+                c.bus.write16(PROBE_VTABLE + 0x10, 0);
+                c.bus.write32(PROBE_VTABLE + 0x14, GET_VELOCITY);
+                for k in 0..3 {
+                    let v = r.f32(100.0);
+                    c.bus.write32(PROBE_VELOCITY + 4 * k, v);
+                }
+                c.bus.write32(PROBE_VELOCITY + 0xc, 0);
+                let half = r.f32(2.0);
+                c.bus.write32(MODEL + M_HALF_WIDTH, half);
+                // Nothing stale on the stack window the probe's hit record is read from (the
+                // fake leaves it as it is; the two sides' frames lie at different depths).
+                for a in (crate::difftest::SP - 0x800..crate::difftest::SP).step_by(4) {
+                    c.bus.write32(a, 0);
+                }
+                script(
+                    c,
+                    K_DIST,
+                    &mut r,
+                    &[3.0f32.to_bits(), (-2.0f32).to_bits(), 0, 0.5f32.to_bits()],
+                );
                 let ft = [0u32, 0x8000_0000, 0x3f80_0000, 0xbf80_0000, r.f32(10.0)]
                     [(r.next_u32() % 5) as usize];
                 c.bus.write32(RIDER + FINISH_TIME, ft);
                 let at_bone = r.next_u32() % 2;
                 c.bus.write32(RIDER + PROBE_AT_BONE, at_bone);
-                // The seeds past 1600 unwind at one of the six calls.
+                // The seeds past 1600 unwind at one of the first six calls.
                 if seed >= 1600 {
                     c.bus.write32(fakes::LOG_UNWIND_AT, seed % 6);
                 }
+                // Odd seeds: the skeleton is typed (after every raw write).
+                if seed % 2 == 1 {
+                    c.array::<ssx3_game_animation::animmodel::SkelPoses>(BONES)
+                        .expect("the fixture's skeleton block");
+                }
             },
-            fakes::kernel_map,
+            begin_map,
             &[],
         );
     }

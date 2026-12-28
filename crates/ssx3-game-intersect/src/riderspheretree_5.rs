@@ -11,10 +11,15 @@
 //! lands on an input is seen by the next read), and the outputs are stored in the old order
 //! (push vector, then contact point).
 //!
-//! `VU0_TriangleIntersect` (0x32b6a8) is still called by address: `a0`..`a2` are the three
-//! vertex pointers as the whole 64-bit registers the old body got, `a3` a quad below `sp` holding
-//! the contact point, `f12` the tolerance literal; the callee reads nothing else. Its answer is
-//! the whole `v0` (non-zero is a hit), as the old body tests it.
+//! `VU0_TriangleIntersect` (0x32b6a8) is still called by address from the register entry: `a0`..`a2`
+//! are the three vertex pointers as the whole 64-bit registers the old body got, `a3` a quad below
+//! `sp` holding the contact point, `f12` the tolerance literal; the callee reads nothing else. Its
+//! answer is the whole `v0` (non-zero is a hit), as the old body tests it.
+//!
+//! [`rider_sphere_tree_collide_triangle_value`] takes the vertices and the normal as values (for
+//! the forward-difference cache's cell scan, which holds them typed) and tests the triangle on
+//! values. The register entry and the value form share one body; the triangle's vertices and
+//! normal are a pointer (read where the old body read them) or a value (`Verts`, `Norm`).
 //!
 //! The VU0 macro code (the plane scaling and subtraction, the four-lane dot product, `sqrt` through
 //! `Q`) goes through `VuF32` lane by lane in the old instruction order; the FPU arithmetic and
@@ -28,6 +33,7 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
+use crate::riderspheretree::vu0_triangle_intersect_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -186,29 +192,28 @@ fn edge_touches(d: V4, d2: FpuF32, e: V4, r2: FpuF32) -> bool {
 /// The sphere against the vertex `p[0]` and the edges (a-b, a-c, b-c), after
 /// the triangle test said the plane contact point is outside. Each vector is read from RAM where
 /// the old body read it.
-fn sphere_touches_triangle(c: &mut Cpu, sphere: Sphere, p: [u64; 3], radius: FpuF32) -> bool {
-    let (a, b, cc) = (p[0] as u32, p[1] as u32, p[2] as u32);
+fn sphere_touches_triangle(c: &mut Cpu, sphere: Sphere, p: &Verts, radius: FpuF32) -> bool {
     let r2 = radius * radius;
     let centre = sphere.centre(c);
-    let first = rdq(c, a);
+    let first = p.q(c, 0);
     let d = vsub(centre, first);
     let d2 = fp(vdot(d, d));
     if d2.lt(r2) {
         return true;
     }
-    let e = vsub(rdq(c, b), rdq(c, a));
+    let e = vsub(p.q(c, 1), p.q(c, 0));
     if edge_touches(d, d2, e, r2) {
         return true;
     }
-    let e = vsub(rdq(c, cc), rdq(c, a));
+    let e = vsub(p.q(c, 2), p.q(c, 0));
     if edge_touches(d, d2, e, r2) {
         return true;
     }
     let centre = sphere.centre(c);
-    let second = rdq(c, b);
+    let second = p.q(c, 1);
     let d = vsub(centre, second);
     let d2 = fp(vdot(d, d));
-    let e = vsub(rdq(c, cc), rdq(c, b));
+    let e = vsub(p.q(c, 2), p.q(c, 1));
     edge_touches(d, d2, e, r2)
 }
 
@@ -218,24 +223,27 @@ fn sphere_touches_triangle(c: &mut Cpu, sphere: Sphere, p: [u64; 3], radius: Fpu
 fn touches_triangle(
     c: &mut Cpu,
     sphere: Sphere,
-    normal: u32,
+    normal: Norm,
     dist: FpuF32,
     radius: FpuF32,
     tolerance: u32,
-    p: [u64; 3],
+    p: &Verts,
 ) -> R<Option<V4>> {
-    let offset = vscale(rdq(c, normal), vu(dist));
-    c.f[12] = lit(c, tolerance).0;
+    let offset = vscale(normal.q(c), vu(dist));
     let contact = vsub(sphere.centre(c), offset);
-    let on_triangle = framed(c, 0x10, |c, scratch| {
-        wrq(c, scratch, contact);
-        c.g[A0][0] = p[0];
-        c.g[A1][0] = p[1];
-        c.g[A2][0] = p[2];
-        c.g[A3][0] = sx(scratch);
-        call_ptr(c, TRIANGLE_INTERSECT, JOB_RA)?;
-        Ok(c.g[V0][0] != 0)
-    })?;
+    let on_triangle = match p {
+        Verts::At(at) => framed(c, 0x10, |c, scratch| {
+            c.f[12] = lit(c, tolerance).0;
+            wrq(c, scratch, contact);
+            c.g[A0][0] = at[0];
+            c.g[A1][0] = at[1];
+            c.g[A2][0] = at[2];
+            c.g[A3][0] = sx(scratch);
+            call_ptr(c, TRIANGLE_INTERSECT, JOB_RA)?;
+            Ok(c.g[V0][0] != 0)
+        })?,
+        Verts::Val(v) => vu0_triangle_intersect_value(v[0], v[1], v[2], contact),
+    };
     let touches = on_triangle || sphere_touches_triangle(c, sphere, p, radius);
     Ok(touches.then_some(contact))
 }
@@ -265,14 +273,84 @@ pub fn rider_sphere_tree_collide_triangle(
     out_push: u32,
     out_point: u32,
 ) -> R<bool> {
-    let p = [a, b, cc];
-    let first_at = a as u32;
+    collide_triangle(
+        c,
+        tree,
+        &Verts::At([a, b, cc]),
+        Norm::At(normal),
+        out_push,
+        out_point,
+    )
+}
+
+/// [`rider_sphere_tree_collide_triangle`] with the triangle's vertices and the plane normal by
+/// value (a typed caller holds them as values and lends no guest words). The triangle test is
+/// the value form of `VU0_TriangleIntersect`. The values are those the old body read from its
+/// pointers; they differ only if an output pointer aliased an input (a typed caller's outputs
+/// never do).
+pub(crate) fn rider_sphere_tree_collide_triangle_value(
+    c: &mut Cpu,
+    tree: u32,
+    tri: [V4; 3],
+    normal: V4,
+    out_push: u32,
+    out_point: u32,
+) -> R<bool> {
+    collide_triangle(
+        c,
+        tree,
+        &Verts::Val(tri),
+        Norm::Val(normal),
+        out_push,
+        out_point,
+    )
+}
+
+/// The triangle's vertices: as pointers (read where the old body read them) or by value.
+enum Verts {
+    At([u64; 3]),
+    Val([V4; 3]),
+}
+
+impl Verts {
+    fn q(&self, c: &mut Cpu, i: usize) -> V4 {
+        match self {
+            Verts::At(at) => rdq(c, at[i] as u32),
+            Verts::Val(v) => v[i],
+        }
+    }
+}
+
+/// The plane normal: a pointer or a value.
+#[derive(Clone, Copy)]
+enum Norm {
+    At(u32),
+    Val(V4),
+}
+
+impl Norm {
+    fn q(self, c: &mut Cpu) -> V4 {
+        match self {
+            Norm::At(at) => rdq(c, at),
+            Norm::Val(v) => v,
+        }
+    }
+}
+
+fn collide_triangle(
+    c: &mut Cpu,
+    tree: u32,
+    p: &Verts,
+    normal: Norm,
+    out_push: u32,
+    out_point: u32,
+) -> R<bool> {
     let root = Sphere(tree, None);
     let centre = root.centre(c);
-    let first = rdq(c, first_at);
+    let first = p.q(c, 0);
     let d = vsub(centre, first);
     let radius = root.radius(c);
-    let n = rdq(c, normal);
+    let n = normal.q(c);
     let dist = fp(vdot(n, d));
     if radius.lt(dist.abs()) {
         return Ok(false);
@@ -282,7 +360,7 @@ pub fn rider_sphere_tree_collide_triangle(
         return Ok(false);
     };
     if read_sphere_tree(c, tree, |t| t.sph_mask) == 0 {
-        let n = rdq(c, normal);
+        let n = normal.q(c);
         let push = vscale(n, vu(radius - dist));
         wrq(c, out_push, push);
         wrq(c, out_point, contact);
@@ -297,10 +375,10 @@ pub fn rider_sphere_tree_collide_triangle(
             if mask & (1u32 << (i & 31)) != 0 {
                 let kid = Sphere(tree, Some(i));
                 let centre = kid.centre(c);
-                let first = rdq(c, first_at);
+                let first = p.q(c, 0);
                 let d = vsub(centre, first);
                 let kid_radius = kid.radius(c);
-                let n = rdq(c, normal);
+                let n = normal.q(c);
                 let kid_dist = fp(vdot(n, d));
                 if kid_dist.abs().lt(kid_radius) && kid_dist.lt(best) {
                     let hit = touches_triangle(
@@ -313,7 +391,7 @@ pub fn rider_sphere_tree_collide_triangle(
                         p,
                     )?;
                     if let Some(contact) = hit {
-                        let push = vscale(rdq(c, normal), vu(kid_radius - kid_dist));
+                        let push = vscale(normal.q(c), vu(kid_radius - kid_dist));
                         best = kid_dist;
                         wrq(c, out_push, push);
                         wrq(c, out_point, contact);
@@ -720,6 +798,62 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The adapter of the value form: reads the quads the old body would read, then the core.
+    fn typed_collide_value(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let tri = [1, 2, 3].map(|i| rdq(c, arg(c, i)));
+        let normal = rdq(c, arg(c, 4));
+        let r = rider_sphere_tree_collide_triangle_value(
+            c,
+            arg(c, 0),
+            tri,
+            normal,
+            arg(c, 5),
+            arg(c, 6),
+        );
+        done(c, ra, r.map(u32::from));
+        store_result(c);
+    }
+
+    /// The value core against the old body with the real triangle test (the machine's VU0
+    /// executor is the hand-written routine): leaf and children roots, the answers, push vectors
+    /// and contact points the same. The old body's reads after an output store (alias scenes)
+    /// are not part of the value form, so the scenes have no aliasing.
+    #[test]
+    fn rider_sphere_tree_collide_triangle_value_boundary() {
+        fakes::boundary_mapped(
+            old_collide,
+            typed_collide_value,
+            SEEDS,
+            &|c, seed| {
+                let mut r = fakes::machine(c, seed, 0x5e0a_000c, 0);
+                c.pc = 0x0032_a1c0;
+                ssx3_ps2::platform::machine_of(&mut c.bus.plat)
+                    .hw
+                    .vu0
+                    .fallback = Some(ssx3_ps2::vu::vu0lib::run);
+                c.bus.write32(GATE, 0);
+                c.bus.write32(COUNTER, 0);
+                scene(c, &mut r, seed, seed % 3 == 0, false);
+                // Whole-register pointers: the value form reads the low words only.
+                for reg in [A1, A2, A3, T0, T1, T2] {
+                    c.g[reg][0] = sx(c.g[reg][0] as u32);
+                }
+            },
+            collide_value_map,
+            &[],
+        );
+    }
+
+    /// The old body's triangle intersection by address (the value form tests on values): not
+    /// compared.
+    fn collide_value_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == TRIANGLE_INTERSECT {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
     }
 
     // Leaf root (child mask 0). Reaches: the root early out (|dist| beyond the radius, planar

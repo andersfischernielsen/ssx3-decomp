@@ -30,15 +30,15 @@
 
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+    BANK_MANAGER, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio, with_audio_base,
 };
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,12 +90,12 @@ const UI_STATE_STACK_FIND_STATE: u32 = 0x0039_f9d8;
 
 // The audio system (`cSSXAudio`) and its embedded systems.
 /// The embedded music system (`cMusicSys`) at `+0x118`; its first word is the stream-system
-/// virtual-base pointer and `*(self + 0x5558)` is the music vtable pointer.
+/// virtual-base pointer (`_vb$10cStreamSys`, [`SsxAudio::MUSIC_SYS_VBASE`], read through
+/// [`stream_sys`]) and `*(self + 0x5558)` is the music vtable pointer (a guest word).
 const AUDIO_MUSIC_SYS: u32 = 0x118;
 const AUDIO_MUSIC_VT: u32 = 0x5558;
-/// `cBankSys` virtual-base pointer to the bank manager (`+0x0`), its `mBank`/`mPatch` arrays
-/// (`+0x4`, `+0x8`).
-const AUDIO_BANK_VBASE: u32 = 0x0;
+/// `cBankSys`'s `mBank`/`mPatch` arrays (`+0x4`, `+0x8`); its virtual-base pointer to the bank
+/// manager is at `+0x0` ([`SsxAudio::BANK_SYS_VBASE`], read through [`bank_sys_manager`]).
 #[cfg(test)]
 const AUDIO_BANK_ARRAY: u32 = 0x4;
 #[cfg(test)]
@@ -269,11 +269,27 @@ fn set_music_state(c: &mut Cpu, sys: u32, state: u32) -> R<()> {
     Ok(())
 }
 
-/// The `cSoundSys` pointer reached from the audio system's music-system virtual base chain.
+/// The `cStreamSys` the music system's `_vb$10cStreamSys` names (`sys + 0x118`).
+fn stream_sys(c: &mut Cpu, sys: u32) -> u32 {
+    audio_vbase(c, sys, SsxAudio::MUSIC_SYS_VBASE)
+}
+
+/// The `cBankManager` a `cStreamSys`'s `_vb$12cBankManager` (its first word) names.
+fn stream_bank_manager(c: &mut Cpu, stream: u32) -> u32 {
+    vbase(c, stream)
+}
+
+/// The `cBankManager` `cBankSys::_vb$12cBankManager` names (`sys + 0x0`).
+fn bank_sys_manager(c: &mut Cpu, sys: u32) -> u32 {
+    audio_vbase(c, sys, SsxAudio::BANK_SYS_VBASE)
+}
+
+/// The `cSoundSys` pointer reached from the audio system's music-system virtual base chain
+/// (the bank monitor's `cSndPlayOpts::_vb$9cSoundSys` at the end).
 fn sound_sys_ptr(c: &mut Cpu, sys: u32) -> u32 {
-    let stream = rd32(c, sys.wrapping_add(AUDIO_MUSIC_SYS));
-    let bank = rd32(c, stream);
-    rd32(c, bank.wrapping_add(BM_MONITOR + BM_SOUND_SYS_VBASE))
+    let stream = stream_sys(c, sys);
+    let bank = stream_bank_manager(c, stream);
+    vbase(c, bank.wrapping_add(BM_MONITOR + BM_SOUND_SYS_VBASE))
 }
 
 // --- The audio functions. ---------------------------------------------------------------------
@@ -453,8 +469,8 @@ pub fn ssx_audio_system_on_event_select_enter(c: &mut Cpu, sys: u32) -> R<()> {
 pub fn ssx_audio_system_load_loading_screen_bank(c: &mut Cpu, sys: u32) -> R<()> {
     let gp = c.g[ssx3_ee_rt::cpu::reg::GP][0] as u32;
     let name = rd32(c, gp.wrapping_add(GP_LOADING_SCREEN_BANK_NAME));
-    let stream = rd32(c, sys.wrapping_add(AUDIO_MUSIC_SYS));
-    let bank_manager = rd32(c, stream);
+    let stream = stream_sys(c, sys);
+    let bank_manager = stream_bank_manager(c, stream);
     gcall(c, BANK_MANAGER_LOAD_BANK, [bank_manager, 13, name, 0])?;
     Ok(())
 }
@@ -464,7 +480,7 @@ pub fn ssx_audio_system_load_loading_screen_bank(c: &mut Cpu, sys: u32) -> R<()>
 /// sets its base volume to 127 and its clamped current volume, records music volume control 1
 /// as its volume control, plays the pushed sound and stores its handle at `+0x62a8`.
 pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()> {
-    let bank = rd32(c, sys.wrapping_add(AUDIO_BANK_VBASE));
+    let bank = bank_sys_manager(c, sys);
     let new_inst = bm_word(c, bank, |a| a.opts_inst as u32).wrapping_add(1);
     bm_mut(c, bank, |a| a.opts_inst = new_inst as i32);
     let inst = bm_word(c, bank, |a| a.opts_inst as u32);
@@ -553,7 +569,7 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
     wr32(c, close_on_end.wrapping_add(inst.wrapping_mul(4)), 1);
 
     // `audio->mBank[mInst] = 13`, `audio->mPatch[mInst] = 0`.
-    let sys_bank = rd32(c, sys.wrapping_add(AUDIO_BANK_VBASE));
+    let sys_bank = bank_sys_manager(c, sys);
     let bank_array = read_audio(c, sys, |a| a.bank_sys_bank);
     let inst = bm_word(c, sys_bank, |a| a.opts_inst as u32);
     wr32(
@@ -561,7 +577,7 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
         bank_array.wrapping_add(inst.wrapping_mul(4)),
         PUSHED_BANK,
     );
-    let sys_bank = rd32(c, sys.wrapping_add(AUDIO_BANK_VBASE));
+    let sys_bank = bank_sys_manager(c, sys);
     let patch_array = read_audio(c, sys, |a| a.bank_sys_patch);
     let inst = bm_word(c, sys_bank, |a| a.opts_inst as u32);
     wr32(
@@ -571,8 +587,8 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
     );
 
     // The stream system's virtual base pointer reaches the bank manager.
-    let stream = rd32(c, sys.wrapping_add(AUDIO_MUSIC_SYS));
-    let stream_bank = rd32(c, stream);
+    let stream = stream_sys(c, sys);
+    let stream_bank = stream_bank_manager(c, stream);
     let inst = bm_word(c, stream_bank, |a| a.opts_inst as u32);
     let stream_base_vol = bm_word(c, stream_bank, |a| a.opts_base_vol);
     wr32(
@@ -605,9 +621,9 @@ pub fn ssx_audio_system_play_loading_screen_loop(c: &mut Cpu, sys: u32) -> R<()>
     c.sb(cur_entry.wrapping_add(SNDPLAYOPTS_VOL), clamped as u64);
 
     // Music volume control 1 on the pushed level, then play it and record its handle.
-    let stream_again = rd32(c, sys.wrapping_add(AUDIO_MUSIC_SYS));
+    let stream_again = stream_sys(c, sys);
     let gain = gcall(c, AUDIO_GET_CURR_APPLIED_VOLUME_PTR, [sys, 1, 0])?;
-    let bank2 = rd32(c, stream_again);
+    let bank2 = stream_bank_manager(c, stream_again);
     let inst = bm_word(c, bank2, |a| a.opts_inst as u32);
     let vol_control = bm_word(c, bank2, |a| a.opts_vol_control);
     wr32(c, vol_control.wrapping_add(inst.wrapping_mul(4)), gain);
@@ -633,14 +649,9 @@ pub fn ssx_audio_system_select_random_song(c: &mut Cpu, sys: u32) -> R<()> {
     let product = (r2 as i32).wrapping_mul(10) as u32;
     let steps = (product / 0x7fff).wrapping_add(1);
     let monitor = sys.wrapping_add(AUDIO_MUSIC_SYS);
-    if steps != 0 {
-        for i in 0..steps {
-            let category = gcall(c, AUDIO_GET_TRACK_MUSIC_GROUP_ENTRY, [sys])?;
-            gcall(c, MUSIC_NEXT_ACTIVE_SONG, [monitor, 1, category])?;
-            if i + 1 < steps && event_due(c) {
-                deliver_event_here(c, 0x0028_d520);
-            }
-        }
+    for _ in 0..steps {
+        let category = gcall(c, AUDIO_GET_TRACK_MUSIC_GROUP_ENTRY, [sys])?;
+        gcall(c, MUSIC_NEXT_ACTIVE_SONG, [monitor, 1, category])?;
     }
     let current = rd_audio(c, sys, |a| a.music_current_song_num);
     if previous == current {
@@ -1531,6 +1542,16 @@ mod tests {
         put32(c, VTABLE + 0x24, VMETH_STATE);
     }
 
+    /// About half the seeds (independent of the branch selectors): the vbase words the function
+    /// reads become typed objects, after the fixture's raw writes.
+    fn adopt_vbases_on(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for &w in words {
+                ssx3_game_base::vbase::adopt_vbase(c, w);
+            }
+        }
+    }
+
     /// The shared audio scene: the system and its music vtable, the BE chain and the default
     /// fixture values.
     fn base_scene(c: &mut Cpu, r: &mut Rng) {
@@ -1815,6 +1836,7 @@ mod tests {
                     _ => r.next_u32(),
                 };
                 put32(c, GAME_GP + GP_LOADING_SCREEN_BANK_NAME, name);
+                adopt_vbases_on(c, seed, &[SYS + AUDIO_MUSIC_SYS, stream]);
                 args(c, &[SYS]);
             },
         );
@@ -1922,6 +1944,7 @@ mod tests {
                     put32(c, BANK2 + BM_MONITOR, 0x0000_2222);
                 }
                 put32(c, SYS + LOADING_LOOP_HANDLE, r.next_u32());
+                adopt_vbases_on(c, seed, &[SYS, SYS + AUDIO_MUSIC_SYS, P_STREAM]);
                 args(c, &[SYS]);
             },
         );
@@ -2221,6 +2244,11 @@ mod tests {
             put32(c, NEXT_SEQ + 4 * (steps % 8), previous.wrapping_add(1));
         }
         put32(c, A_CATEGORY, r.next_u32() % 5);
+        adopt_vbases_on(
+            c,
+            seed,
+            &[SYS + AUDIO_MUSIC_SYS, P_STREAM, BANK1 + BM_MONITOR],
+        );
         args(c, &[SYS]);
     }
 

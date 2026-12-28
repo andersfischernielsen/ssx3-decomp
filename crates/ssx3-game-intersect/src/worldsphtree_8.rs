@@ -2,6 +2,8 @@
 //! `list-n10-intersect-worldsphtree-8`): the closest contact of an overlap list
 //! (`OverlapList_FindClosestContact`), the nearest rail (`OverlapList_FindNearestRail`) and the
 //! collision of a query volume with one world object (`Collide_VolumeObject`).
+//! `overlap_list_find_nearest_rail_at` is the nearest rail search's value core (the position by
+//! value, for typed callers that hold it typed: the rider's bones).
 //!
 //! The world node, its part table and collision record, the query volume and the contacts stay in
 //! guest RAM where the register-level code still reads them, through the named offsets below. The
@@ -374,8 +376,35 @@ pub fn overlap_list_find_nearest_rail(
     mask: u64,
     r: FpuF32,
 ) -> R<u64> {
-    nearest_rail(c, list, pos, out, mask, r)
+    nearest_rail(c, list, Point::At(pos), out, mask, r)
 }
+
+/// The value core of `OverlapList_FindNearestRail` for typed callers (the rider's bones): the
+/// position `pos` by value. The rail searches are still register-level and read the position
+/// through a pointer: it is lent to them in this function's query frame (at `+0x40`, past the
+/// box, the extents and the cells they are handed), the accepted bridge of a buffer the typed
+/// code fills and only register-level callees read. Answers the contact count.
+pub fn overlap_list_find_nearest_rail_at(
+    c: &mut Cpu,
+    list: u64,
+    pos: V4,
+    out: u64,
+    mask: u64,
+    r: FpuF32,
+) -> R<u64> {
+    nearest_rail(c, list, Point::Value(pos), out, mask, r)
+}
+
+/// Where the rail searches find the position: the caller's pointer (handed on whole), or a value
+/// lent to them in the query frame.
+#[derive(Clone, Copy)]
+enum Point {
+    At(u64),
+    Value(V4),
+}
+
+/// The lent position in the query frame (value core only).
+const Q_POINT: u32 = 0x40;
 
 /// The size of the rail hit record the rail point searches fill (`out`).
 const RAIL_HIT_SIZE: u32 = 0x80;
@@ -396,13 +425,13 @@ pub fn overlap_list_find_nearest_rail_hit(
         for off in (0..RAIL_HIT_SIZE).step_by(4) {
             wr32(c, hit.wrapping_add(off), 0);
         }
-        let count = nearest_rail(c, list, pos, sx(hit), mask, r)?;
+        let count = nearest_rail(c, list, Point::At(pos), sx(hit), mask, r)?;
         let point = rdq(c, hit);
         Ok((count, point))
     })
 }
 
-fn nearest_rail(c: &mut Cpu, list: u64, pos: u64, out: u64, mask: u64, r: FpuF32) -> R<u64> {
+fn nearest_rail(c: &mut Cpu, list: u64, pos: Point, out: u64, mask: u64, r: FpuF32) -> R<u64> {
     let records = overlaps(
         c,
         list as u32,
@@ -419,7 +448,14 @@ fn nearest_rail(c: &mut Cpu, list: u64, pos: u64, out: u64, mask: u64, r: FpuF32
             frame.wrapping_add(Q_EXT),
         );
         let (count_at, dist_at) = (frame.wrapping_add(Q_COUNT), frame.wrapping_add(Q_DIST));
-        let p = rdq(c, pos as u32);
+        let (p, pos) = match pos {
+            Point::At(at) => (rdq(c, at as u32), at),
+            Point::Value(v) => {
+                let at = frame.wrapping_add(Q_POINT);
+                wrq(c, at, v);
+                (v, sx(at))
+            }
+        };
         wrq(c, min, p);
         wrq(c, max, p);
         for off in [0, 4, 8] {
@@ -854,6 +890,10 @@ mod tests {
     // of each fake id, the scripts (16 u64 answers per id; the rail fakes' distance floats at
     // `id + 16`), the scene and the journal (256 records of 0x100 bytes).
     const CNT: u32 = DATA + 0x1_0000;
+    /// [`BY_VALUE`] here: the rail fakes journal the 16 bytes behind the position pointer instead
+    /// of the pointer (the value core lends the position in its own frame).
+    const POS_MODE: u32 = DATA + 0x1_0008;
+    const BY_VALUE: u32 = 0x5e0a_b1e5;
     const COUNTERS: u32 = DATA + 0x1_0010;
     const RESULT: u32 = DATA + 0x1_0100;
     const ANS: u32 = DATA + 0x1_1000;
@@ -1188,9 +1228,16 @@ mod tests {
     }
 
     // A rail closest-point search: logs the box, the extent and the count and distance cells
-    // as the callee finds them, then writes a scripted count, distance and word (`out`).
-    fn rail_body(c: &mut Cpu, id: u32, t: usize, regs: [usize; 3]) {
+    // as the callee finds them, then writes a scripted count, distance and word (`out`). In the
+    // value core's test the position (`pos_reg`) is journalled as the 16 bytes it points at.
+    fn rail_body(c: &mut Cpu, id: u32, t: usize, pos_reg: usize, regs: [usize; 3]) {
         let (at, v, n) = serve(c, id, 4, t, false);
+        if c.bus.read32(POS_MODE) == BY_VALUE {
+            let pos = c.g[pos_reg][0] as u32;
+            let (lo, hi) = (c.bus.read64(pos), c.bus.read64(pos.wrapping_add(8)));
+            c.bus.write64(at + 8 + 8 * (pos_reg - A0) as u32, lo);
+            c.bus.write64(at + 0x90, hi);
+        }
         let frame = c.g[A1][0] as u32;
         for (k, off) in [0u32, 0x10, 0x20].into_iter().enumerate() {
             let q = c.bus.read128(frame + off);
@@ -1209,16 +1256,17 @@ mod tests {
     // The rail modifier and flex rail searches read `a0`..`a3`, `t0`..`t3` (count `t1`,
     // distance `t2`, out `t3`); the plain rail's reads `a0`..`a3`, `t0`, `t1` (count `a3`,
     // distance `t0`, out `t1`).
+    // The position is `a3` for the first two, `a2` for the plain rail.
     fn body_modifier(c: &mut Cpu) {
-        rail_body(c, ID_MODIFIER, 4, [T1, T2, T3])
+        rail_body(c, ID_MODIFIER, 4, A3, [T1, T2, T3])
     }
 
     fn body_flex(c: &mut Cpu) {
-        rail_body(c, ID_FLEX, 4, [T1, T2, T3])
+        rail_body(c, ID_FLEX, 4, A3, [T1, T2, T3])
     }
 
     fn body_rail(c: &mut Cpu) {
-        rail_body(c, ID_RAIL, 2, [A3, T0, T1])
+        rail_body(c, ID_RAIL, 2, A2, [A3, T0, T1])
     }
 
     // The world table lookups (read `a0`, `a1`): scripted 64-bit answers.
@@ -1337,6 +1385,7 @@ mod tests {
     wrapped_f0!(new_closest, a_overlap_list_find_closest_contact);
     wrapped_v0!(old_rail, ssx3_ee::s11::f_00334680__generated);
     wrapped_v0!(new_rail, a_overlap_list_find_nearest_rail);
+    wrapped_v0!(core_rail, a_rail_at);
     wrapped_v0!(old_object, ssx3_ee::s11::f_00334888__generated);
     wrapped_v0!(new_object, a_collide_volume_object);
 
@@ -1401,53 +1450,89 @@ mod tests {
     #[test]
     fn overlap_list_find_nearest_rail_boundary() {
         run(old_rail, new_rail, 0x0033_4680, &[], &|c, r| {
-            fill(c, r, LIST, 0x2c0);
-            let n = r.next_u32() % 9;
-            c.object::<OverlapList>(LIST).typed_count = n;
-            for k in 0..8 {
-                let item = OBJS + 0x100 * (r.next_u32() % 8);
-                c.object::<OverlapList>(LIST).typed[k] = item;
-            }
-            for k in 0..8u32 {
-                let o = OBJS + 0x100 * k;
-                let ty = pick(r, &[1u32, 1, 2, 2, 3, 3, 0, 4, 0x8000_0002]);
-                c.bus.write32(o + OBJ_TYPE, ty);
-                let data = r.next_u32();
-                c.bus.write32(o + OBJ_DATA, data);
-                let inst = INSTS + 0x40 * (r.next_u32() % 8);
-                c.bus.write32(o + OBJ_INSTANCE, inst);
-                let word = r.next_u32();
-                let flags = pick(r, &[0u32, 1, 0x8000_0000, 0xffff_ffff, 0x1_0000, word]);
-                c.bus.write32(INSTS + 0x40 * k + INSTANCE_FLAGS, flags);
-            }
-            for id in [ID_MODIFIER, ID_FLEX, ID_RAIL] {
-                for n in 0..16 {
-                    let count = (r.next_u32() % 6) as u64;
-                    let word = r.next_u32() as u64;
-                    put_ans(c, id, n, count | word << 16);
-                    let dist = small_f(r);
-                    put_ans(c, id + 16, n, dist as u64);
-                }
-            }
-            put_floats(c, r, POSQ, 4);
-            c.f[12] = small_f(r);
-            let word = word64(r);
-            let mask = pick(
-                r,
-                &[0u64, 1, 0xffff_ffff, u64::MAX, 1 << 40, 0x8000_0000, word],
-            );
-            let regs = [
-                LIST as u64 | high(r),
-                POSQ as u64 | high(r),
-                OUT as u64 | high(r),
-                mask,
-                0,
-                0,
-                0,
-                0,
-            ];
-            call_args(c, regs);
+            rail_fixture(c, r, POSQ, 0)
         });
+    }
+
+    /// The typed side of the value core's boundary: the position read here (a quadword, as the
+    /// entry reads it) and handed to `overlap_list_find_nearest_rail_at` by value.
+    fn a_rail_at(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let pos = rdq(c, c.g[A1][0] as u32);
+        let r = overlap_list_find_nearest_rail_at(
+            c,
+            arg64(c, 0),
+            pos,
+            arg64(c, 2),
+            arg64(c, 3),
+            farg(c, 0),
+        );
+        done(c, ra, r);
+    }
+
+    /// The position for the value core's boundary: in the stack window (below both sides'
+    /// frames), so the pointer the old body hands on and the one the core lends count as equal;
+    /// the fakes journal what they point at.
+    const POS_STACK: u32 = STACK - 0x3000;
+
+    // The same scenes as the entry's, the old body against the value core.
+    #[test]
+    fn overlap_list_find_nearest_rail_at_boundary() {
+        run(old_rail, core_rail, 0x0033_4680, &[], &|c, r| {
+            rail_fixture(c, r, POS_STACK, BY_VALUE)
+        });
+    }
+
+    fn rail_fixture(c: &mut Cpu, r: &mut Rng, pos: u32, mode: u32) {
+        fill(c, r, LIST, 0x2c0);
+        let n = r.next_u32() % 9;
+        c.object::<OverlapList>(LIST).typed_count = n;
+        for k in 0..8 {
+            let item = OBJS + 0x100 * (r.next_u32() % 8);
+            c.object::<OverlapList>(LIST).typed[k] = item;
+        }
+        for k in 0..8u32 {
+            let o = OBJS + 0x100 * k;
+            let ty = pick(r, &[1u32, 1, 2, 2, 3, 3, 0, 4, 0x8000_0002]);
+            c.bus.write32(o + OBJ_TYPE, ty);
+            let data = r.next_u32();
+            c.bus.write32(o + OBJ_DATA, data);
+            let inst = INSTS + 0x40 * (r.next_u32() % 8);
+            c.bus.write32(o + OBJ_INSTANCE, inst);
+            let word = r.next_u32();
+            let flags = pick(r, &[0u32, 1, 0x8000_0000, 0xffff_ffff, 0x1_0000, word]);
+            c.bus.write32(INSTS + 0x40 * k + INSTANCE_FLAGS, flags);
+        }
+        for id in [ID_MODIFIER, ID_FLEX, ID_RAIL] {
+            for n in 0..16 {
+                let count = (r.next_u32() % 6) as u64;
+                let word = r.next_u32() as u64;
+                put_ans(c, id, n, count | word << 16);
+                let dist = small_f(r);
+                put_ans(c, id + 16, n, dist as u64);
+            }
+        }
+        put_floats(c, r, pos, 4);
+        if mode == BY_VALUE {
+            c.bus.write32(POS_MODE, mode);
+        }
+        c.f[12] = small_f(r);
+        let word = word64(r);
+        let mask = pick(
+            r,
+            &[0u64, 1, 0xffff_ffff, u64::MAX, 1 << 40, 0x8000_0000, word],
+        );
+        let regs = [
+            LIST as u64 | high(r),
+            pos as u64 | high(r),
+            OUT as u64 | high(r),
+            mask,
+            0,
+            0,
+            0,
+            0,
+        ];
+        call_args(c, regs);
     }
 
     // --- Collide_VolumeObject. -----------------------------------------------------------------------

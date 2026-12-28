@@ -46,7 +46,10 @@ use crate::sound_state::BankMonitorInstance;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{SOUND_SYS, STREAM_SYS, read_audio_base, with_audio_base};
+use ssx3_game_base::audio::{
+    GP_SSX_AUDIO, SOUND_SYS, STREAM_SYS, SsxAudio, read_audio_base, read_volume_at, with_audio_base,
+};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_sys::sndstrm::{
     RequestStatus, StreamStatus, get_request_status_value, get_status_value,
 };
@@ -158,8 +161,8 @@ const SB_HEAP: u32 = 0x7c;
 const SB_STARVED: u32 = 0x80;
 
 /// `StreamArray` is the audio system's `cStreamSys`: `+0` the parent (the g++ virtual-base
-/// pointer to `cBankManager`, a guest word), `+4` `mNumStreams` and `+8` `mStreamInstance`
-/// (typed, through the audio system).
+/// pointer to `cBankManager`, a typed word of `ssx3_game_base::vbase`), `+4` `mNumStreams` and
+/// `+8` `mStreamInstance` (typed, through the audio system).
 const SA_PARENT: u32 = 0x0;
 #[cfg(test)]
 const SA_COUNT: u32 = 0x4;
@@ -532,7 +535,7 @@ pub fn stream_array_create_stream(
 ) -> R<u32> {
     let slot = stream_array_slot(c, array, idx);
     let object = gcall(c, EA_MEM_ALLOC_NAMED, [0x84, 0x0048_3228, heap, 0])?;
-    let parent = rd32(c, array.wrapping_add(SA_PARENT));
+    let parent = vbase(c, array.wrapping_add(SA_PARENT));
     let stream = gcall(
         c,
         STREAM_BUFFER_CTOR,
@@ -730,8 +733,7 @@ pub fn stream_buffer_update_volume(c: &mut Cpu, sb: u32) -> R<()> {
         return Ok(());
     }
     let volume = c.lb(sb.wrapping_add(SB_VOLUME)) as i32;
-    // A volume control of the audio system, handed out by address.
-    let scale = FpuF32(c.peek_at(&[scale_ptr], |c| rd32(c, scale_ptr)));
+    let scale = FpuF32(applied_gain_bits(c, scale_ptr));
     let product = FpuF32::from_i32(volume) * scale;
     let mut clamped: i64 = product.to_i32() as i64;
     if !(clamped < 128) {
@@ -746,6 +748,31 @@ pub fn stream_buffer_update_volume(c: &mut Cpu, sb: u32) -> R<()> {
     gcall(c, SNDSTRM_SET_VOLUME, [handle, clamped])?;
     gcall(c, SND_UNLOCK, [])?;
     Ok(())
+}
+
+/// `audio + 0x62bc`: the audio system's 11 `mSoundVolume` records (0x10 bytes each).
+const SOUND_VOLUMES: u32 = 0x62bc;
+const SOUND_VOLUME_COUNT: u32 = 11;
+/// `SoundVolume::appliedVolume`, the gain `GetCurrAppliedVolumePtr` hands out.
+const APPLIED_VOLUME: u32 = 0xc;
+
+/// The gain word at `ptr`, a volume control handed out by address: `&mSoundVolume[i]
+/// .appliedVolume` of the live audio system (the typed record), else (another word, or an audio
+/// system not typed yet) a window on the word, as the old `lw`.
+pub(crate) fn applied_gain_bits(c: &mut Cpu, ptr: u32) -> u32 {
+    let record = ptr.wrapping_sub(APPLIED_VOLUME);
+    let gp = c.g[GP][0] as u32;
+    let audio = c.bus.read32(gp.wrapping_add(GP_SSX_AUDIO as u32));
+    let rel = record.wrapping_sub(audio.wrapping_add(SOUND_VOLUMES));
+    let size = SsxAudio::SOUND_VOLUME_SIZE;
+    if audio != 0
+        && rel < SOUND_VOLUME_COUNT * size
+        && rel.is_multiple_of(size)
+        && c.live_object::<SsxAudio>(audio).is_some()
+    {
+        return read_volume_at(c, record, |v| v.applied_volume.to_bits());
+    }
+    c.peek_at(&[ptr], |c| rd32(c, ptr))
 }
 
 // --- BankMonitorInstance. -----------------------------------------------------------------------
@@ -1340,6 +1367,13 @@ mod tests {
     const OUT: u32 = DATA + 0x15000;
     const NAME: u32 = DATA + 0x15200;
     const ALLOC_AREA: u32 = DATA + 0x30000;
+    /// A typed audio system whose volume records a stream may point at (0x7780 bytes).
+    const AUDIO: u32 = DATA + 0x40000;
+
+    /// Whether this seed takes the typed path (about half the seeds, a hash of the seed).
+    fn typed_seed(seed: u32) -> bool {
+        seed.wrapping_mul(0x9e37_79b9) >> 31 == 1
+    }
 
     // --- Default fakes: deterministic hashed answer, one call record per invocation. -----------
 
@@ -1951,6 +1985,12 @@ mod tests {
                 c.g[A1][0] = (r.next_u32() as u64) << 32 | (seed % 16) as u64;
                 c.g[A2][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
                 c.g[A3][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+                if typed_seed(seed) {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                        c,
+                        ARRAY + SA_PARENT,
+                    );
+                }
             },
         );
     }
@@ -2356,19 +2396,30 @@ mod tests {
                     _ => (r.next_u32() & 0xff) as u8,
                 };
                 c.bus.write8(OBJ + SB_VOLUME, volume);
+                // On typed seeds the scale is an applied volume of the live audio system.
+                let typed = typed_seed(seed);
+                let scale_at = if typed {
+                    AUDIO + SOUND_VOLUMES + 0x10 * (seed / 2 % SOUND_VOLUME_COUNT) + APPLIED_VOLUME
+                } else {
+                    SCALE
+                };
                 if stop || seed % 3 == 0 {
                     c.bus.write32(OBJ + SB_SCALE_PTR, 0);
                 } else {
-                    c.bus.write32(OBJ + SB_SCALE_PTR, SCALE);
+                    c.bus.write32(OBJ + SB_SCALE_PTR, scale_at);
                     let scale = match seed % 4 {
                         0 => 2.0f32,
                         1 => 0.5f32,
                         2 => -1.0f32,
                         _ => f32::from_bits(r.edge_f32()),
                     };
-                    c.bus.write32(SCALE, scale.to_bits());
+                    c.bus.write32(scale_at, scale.to_bits());
                 }
                 c.g[A0][0] = sx(OBJ);
+                if typed {
+                    c.bus.write32(GAME_GP + GP_SSX_AUDIO as u32, AUDIO);
+                    crate::difftest::adopt_stale::<SsxAudio>(c, AUDIO);
+                }
             },
         );
     }

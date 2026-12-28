@@ -840,12 +840,6 @@ fn write_entry_word(c: &mut Cpu, this: u64, slot: u64, word: EntryWord, value: u
     }
 }
 
-fn release_entry(c: &mut Cpu, this: u64, slot: u64) {
-    if valid_slot(slot) {
-        c.release_object(entry_at(this, slot));
-    }
-}
-
 /// The texture id of a request, preserving the old raw access for an invalid slot.
 pub(crate) fn fe_async_manager_texture_id(c: &mut Cpu, this: u64, slot: u64) -> u64 {
     sx(read_entry_word(c, this, slot, EntryWord::TextureId))
@@ -866,31 +860,58 @@ const LOAD_TAG: u32 = 0x004a_1a18;
 const LOAD_BUFFER_NAME: u32 = 0x0046_1430;
 const LOAD_BUFFER_SIZE: u32 = 0x109a0;
 
-const SPRINTF: u32 = 0x0041_7828;
 const FREE: u32 = 0x0031_7e98;
 const NEW_BUFFER: u32 = 0x0031_7e30;
 const GET_BE: u32 = 0x0014_dc80;
 const BE_INTERFACE: u32 = 0x0014_dd58;
 const SESSION_NAME: u32 = 0x0015_4760;
 
-/// `cFEAsyncManager_RequestTexture(this, slot, param)`: name the entry, store the parameter and
-/// mark it requested. `sprintf` writes the name in guest RAM, so the entry is released to it
-/// first and adopted again with what it wrote.
-pub fn fe_async_manager_request_texture(c: &mut Cpu, this: u64, slot: u64, param: u64) -> Flow {
+/// Stores `text` and its NUL as the name of the request at `slot` (what `sprintf(entry, ...)`
+/// wrote): into the typed `FeAsyncEntry::name` of one of the five entries when it fits, the bytes
+/// after the NUL left as they were. An invalid slot, or a name of 0x100 bytes or more (it runs
+/// into the entry's words, as the old `sprintf` let it), keeps the old raw bytes, written through
+/// a window over whatever objects they cover.
+fn store_entry_name(c: &mut Cpu, this: u64, slot: u64, text: &[u8]) {
     let entry = entry_at(this, slot);
-    let value = c.lw(global(c, -0x1700));
-    release_entry(c, this, slot);
-    call(
-        c,
-        SPRINTF,
-        &[sx(entry), NAME_FORMAT as u64, value, NAME_SUFFIX as u64],
-    )?;
+    if valid_slot(slot) && text.len() < NAME_LEN as usize {
+        let name = &mut c.object::<FeAsyncEntry>(entry).name;
+        name[..text.len()].copy_from_slice(text);
+        name[text.len()] = 0;
+        return;
+    }
+    let len = text.len() as u32 + 1;
+    c.lend_span(entry, len, |c| {
+        for (i, &byte) in text.iter().chain(&[0]).enumerate() {
+            c.bus.write8(entry.wrapping_add(i as u32), byte);
+        }
+    });
+}
+
+/// The common tail of the three requests: the parameter stored and the request marked queued.
+fn queue_request(c: &mut Cpu, this: u64, slot: u64, param: u64) {
     write_entry_word(c, this, slot, EntryWord::Param, param as u32);
     fe_async_manager_set_state(c, this, slot, 1);
+}
+
+/// `cFEAsyncManager_RequestTexture(this, slot, param)` (0x1a36e8): the entry's name is
+/// `"%s%s"` of the texture folder (the string at the gp word `gp - 0x1700`) and `".ssh"`,
+/// formatted in Rust (`sprintf_guest_format`, the old `sprintf` call folded), then the parameter
+/// is stored and the request queued.
+pub fn fe_async_manager_request_texture(c: &mut Cpu, this: u64, slot: u64, param: u64) -> Flow {
+    let folder = c.lw(global(c, -0x1700)) as u32;
+    let text = sprintf_guest_format(
+        c,
+        NAME_FORMAT,
+        &[Arg::GuestStr(folder), Arg::GuestStr(NAME_SUFFIX)],
+    );
+    store_entry_name(c, this, slot, &text);
+    queue_request(c, this, slot, param);
     Ok(())
 }
 
-/// `cFEAsyncManager_RequestPeakMap(this, peak, slot, param)`.
+/// `cFEAsyncManager_RequestPeakMap(this, peak, slot, param)` (0x1a3768): the entry's name is
+/// `"%s%s"` of the peak's map name (the word `peak` of the table at `0x441258`, read as the old
+/// body read it, wrapping) and `".ssh"`; then the parameter and the queued state.
 pub fn fe_async_manager_request_peak_map(
     c: &mut Cpu,
     this: u64,
@@ -898,22 +919,21 @@ pub fn fe_async_manager_request_peak_map(
     slot: u64,
     param: u64,
 ) -> Flow {
-    let entry = entry_at(this, slot);
-    let table = sx(((peak as u32) << 2).wrapping_add(PEAK_TABLE));
-    let name = c.lw(table as u32);
-    release_entry(c, this, slot);
-    call(
+    let name = c.lw(((peak as u32) << 2).wrapping_add(PEAK_TABLE)) as u32;
+    let text = sprintf_guest_format(
         c,
-        SPRINTF,
-        &[sx(entry), NAME_FORMAT as u64, name, NAME_SUFFIX as u64],
-    )?;
-    write_entry_word(c, this, slot, EntryWord::Param, param as u32);
-    fe_async_manager_set_state(c, this, slot, 1);
+        NAME_FORMAT,
+        &[Arg::GuestStr(name), Arg::GuestStr(NAME_SUFFIX)],
+    );
+    store_entry_name(c, this, slot, &text);
+    queue_request(c, this, slot, param);
     Ok(())
 }
 
-/// `cFEAsyncManager_RequestSessionTexture(this, session, slot, param)`: nothing for a negative
-/// session index.
+/// `cFEAsyncManager_RequestSessionTexture(this, session, slot, param)` (0x1a37f8): nothing for a
+/// negative session index. Otherwise the session's name from the back end's interface 0xa, and
+/// the entry's name `"%s%s%s"` of `"|"`, that name and `".ssh"`; then the parameter and the
+/// queued state.
 pub fn fe_async_manager_request_session_texture(
     c: &mut Cpu,
     this: u64,
@@ -928,21 +948,17 @@ pub fn fe_async_manager_request_session_texture(
     let be = call(c, GET_BE, &[this, session, slot, param])?;
     let interface = call(c, BE_INTERFACE, &[be, 0xa])?;
     let name = call(c, SESSION_NAME, &[interface, session])?;
-    let entry = entry_at(this, slot);
-    release_entry(c, this, slot);
-    call(
+    let text = sprintf_guest_format(
         c,
-        SPRINTF,
+        SESSION_FORMAT,
         &[
-            sx(entry),
-            SESSION_FORMAT as u64,
-            SESSION_PREFIX as u64,
-            name,
-            NAME_SUFFIX as u64,
+            Arg::GuestStr(SESSION_PREFIX),
+            Arg::GuestStr(name as u32),
+            Arg::GuestStr(NAME_SUFFIX),
         ],
-    )?;
-    write_entry_word(c, this, slot, EntryWord::Param, param as u32);
-    fe_async_manager_set_state(c, this, slot, 1);
+    );
+    store_entry_name(c, this, slot, &text);
+    queue_request(c, this, slot, param);
     Ok(())
 }
 
@@ -4105,7 +4121,12 @@ mod tests {
     const ACCOUNT: u32 = BASE + 0x2_b000;
     const SESSION: u32 = BASE + 0x2_b400;
     const POOL: u32 = BASE + 0x3_0000;
+    /// The names the three requests format (see `request_strings`).
+    const NAMES: u32 = BASE + 0x2_c000;
     const MAX_CALLS: u32 = 240;
+    const SPRINTF: u32 = 0x0041_7828;
+    /// The requests whose `sprintf` the typed side folds into Rust.
+    const REQUESTS: [u32; 3] = [0x001a_36e8, 0x001a_3768, 0x001a_37f8];
 
     const KINDS: [u64; 14] = [
         0xf,
@@ -5046,6 +5067,11 @@ mod tests {
     // callees the typed side prepares them for), answer from the scripted table, clobber the
     // caller-saved registers, and optionally unwind.
     fn fake(c: &mut Cpu, target: u32) {
+        if target == SPRINTF && REQUESTS.contains(&c.bus.read32(ENTRY_WORD)) {
+            // The typed requests format the name in Rust: the old body's `sprintf` runs for real
+            // and leaves the comparison (its RAM effect, the name, stays in the diff).
+            return fakes::fold(c, real_sprintf);
+        }
         let n = c.bus.read32(CALL_COUNT);
         assert!(n < MAX_CALLS, "unbounded front-end fixture");
         c.bus.write32(CALL_COUNT, n + 1);
@@ -5057,7 +5083,6 @@ mod tests {
         let t_count = match target {
             0x003d_d648 | 0x001b_6ab8 | 0x001b_6ed0 => 2,
             0x001a_9150 => 3,
-            0x0041_7828 if entry == 0x001a_37f8 => 1,
             _ if entry == 0x001a_39f0 && a2 as u32 == 0x004a_1a18 => 2,
             _ => 0,
         };
@@ -5242,21 +5267,66 @@ mod tests {
         }
     }
 
+    /// `sprintf` (newlib's, the generated body) with the gate open, so the callees inside run
+    /// their real code too.
+    fn real_sprintf(c: &mut Cpu) {
+        c.bus.write32(GATE, 0);
+        ssx3_ee::s15::f_00417828__generated(c);
+        c.bus.write32(GATE, MAGIC);
+    }
+
+    /// The strings the requests format: the two formats, the prefix and the suffix at their
+    /// addresses in the executable (the synthetic image has none), the peak table, and the names
+    /// the `%s` arguments point at (a short one, an empty one, one of 0x100 bytes that runs into
+    /// the entry's words with the suffix, a null pointer printing `(null)`). Returns the name the
+    /// seed picks.
+    fn request_strings(c: &mut Cpu, seed: u32) -> u32 {
+        let put = |c: &mut Cpu, at: u32, text: &[u8]| {
+            for (i, &byte) in text.iter().chain(&[0]).enumerate() {
+                c.bus.write8(at + i as u32, byte);
+            }
+        };
+        put(c, NAME_FORMAT, b"%s%s");
+        put(c, NAME_SUFFIX, b".ssh");
+        put(c, SESSION_FORMAT, b"%s%s%s");
+        put(c, SESSION_PREFIX, b"|");
+        put(c, NAMES, b"textures/fe_tex");
+        put(c, NAMES + 0x40, b"");
+        put(c, NAMES + 0x80, b"pk2_map");
+        put(c, NAMES + 0x100, &[b'n'; 0x100]);
+        // The peak table: three names and, as in the game, a null fourth entry.
+        for (k, name) in [NAMES + 0x80, NAMES + 0x100, NAMES + 0x40, 0]
+            .into_iter()
+            .enumerate()
+        {
+            c.bus.write32(PEAK_TABLE + 4 * k as u32, name);
+        }
+        let names = [NAMES, NAMES + 0x80, NAMES + 0x40, NAMES + 0x100, 0];
+        names[fakes::mix(u64::from(seed) ^ 0x1a36_e800) as usize % names.len()]
+    }
+
     fn fixture(c: &mut Cpu, seed: u32, entry: u32) {
         match entry {
             0x001a_36e8 => {
                 c.g[A1][0] = seed as u64 % 6;
                 c.g[A2][0] = wide(7, seed);
+                let name = request_strings(c, seed);
+                let gp = c.g[GP][0] as u32;
+                c.bus.write32(gp - 0x1700, name);
             }
             0x001a_3768 => {
                 c.g[A1][0] = seed as u64 % 4;
                 c.g[A2][0] = seed as u64 % 6;
                 c.g[A3][0] = wide(7, seed);
+                request_strings(c, seed);
             }
             0x001a_37f8 => {
                 c.g[A1][0] = [u64::MAX, 0, 3, 0x1_0000_0000, 0xffff_ffff][seed as usize % 5];
                 c.g[A2][0] = seed as u64 % 6;
                 c.g[A3][0] = wide(7, seed);
+                // The session name: the third call's answer (`GetBE`, the interface, the name).
+                let name = request_strings(c, seed);
+                c.bus.write64(ANSWERS + 16, wide(name, seed / 3));
             }
             0x001a_38c0 => {
                 c.g[A1][0] = seed as u64 % 5;

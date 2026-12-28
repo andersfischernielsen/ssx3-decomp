@@ -28,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -58,7 +59,9 @@ const MEMBER_DTORS: [(u32, u32); 11] = [
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The handler: the virtual base pointer (`+0x18`) and its vtable word (`+0xde8`).
+/// The handler: its `_vb$6cRider` word (`+0x18`, the ground motion's) and its vtable word
+/// (`+0xde8`, stays a guest word). Every `_vb$` word (this one and each stage's) is read with
+/// `vbase` (typed once the handler adopts them); the destructor writes none.
 const AI_VBASE: u32 = 0x18;
 const AI_VTABLE: u32 = 0xde8;
 /// The three words of the virtual base the destructor rewires.
@@ -135,10 +138,6 @@ const WIPEOUT_MEMBER: u32 = 0x30;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
 /// `len` bytes from `src` to `dst`, doubleword by doubleword (the old loops).
 fn copy(c: &mut Cpu, src: u32, dst: u32, len: u32) {
     for i in (0..len).step_by(8) {
@@ -147,26 +146,12 @@ fn copy(c: &mut Cpu, src: u32, dst: u32, len: u32) {
     }
 }
 
-/// The stage's virtual base: the word at `at` read now.
-fn vbase(c: &mut Cpu, at: u32) -> u32 {
-    rd32(c, at)
-}
-
-/// The three vtable words of the virtual base at `at`: the static vtables of the class about to
-/// be destroyed.
-fn set_header(c: &mut Cpu, at: u32, va: u32, vb: u32) {
-    let o = vbase(c, at);
+/// The three vtable words of the virtual base `o` (the stage's `cRider`): the static vtables
+/// of the class about to be destroyed.
+fn set_header(c: &mut Cpu, o: u32, va: u32, vb: u32) {
     c.sw(o.wrapping_add(VB_VPTR_A), sx(va));
-    let o = vbase(c, at);
     c.sw(o.wrapping_add(VB_THUNK), sx(VB_THUNK_VALUE));
-    let o = vbase(c, at);
     c.sw(o.wrapping_add(VB_VPTR_B), sx(vb));
-}
-
-/// `this_adjust = member - (vb - k)`, with the virtual base read from `at`.
-fn adjust(c: &mut Cpu, member: u32, at: u32, k: u32) -> u32 {
-    let o = vbase(c, at);
-    member.wrapping_sub(o.wrapping_sub(k))
 }
 
 /// A halfword of the static vtable `src` plus `delta`, stored at `dst`.
@@ -175,13 +160,14 @@ fn put_shifted(c: &mut Cpu, dst: u32, src: u32, delta: u32) {
     c.sh(dst, h.wrapping_add(delta) as u64);
 }
 
-/// The frame copies of one stage (after [`set_header`]): the vtable copies at `da`/`db`, the
-/// virtual base's vptrs pointed at them, and the adjust halfwords. Returns the adjust.
+/// The frame copies of one stage (after [`set_header`]) for the virtual base `o`: the vtable
+/// copies at `da`/`db`, the virtual base's vptrs pointed at them, and the adjust halfwords
+/// (`member - (o - k)`). Returns the adjust.
 #[allow(clippy::too_many_arguments)]
 fn build_copies(
     c: &mut Cpu,
     member: u32,
-    at: u32,
+    o: u32,
     k: u32,
     va: u32,
     vb: u32,
@@ -189,12 +175,10 @@ fn build_copies(
     db: u32,
 ) -> u32 {
     copy(c, va, da, VA_SIZE);
-    let o = vbase(c, at);
     c.sw(o.wrapping_add(VB_VPTR_A), sx(da));
-    let delta = adjust(c, member, at, k);
+    let delta = member.wrapping_sub(o.wrapping_sub(k));
     put_shifted(c, da + SLOT_DELTA, va + SLOT_DELTA, delta);
     copy(c, vb, db, VB_SIZE);
-    let o = vbase(c, at);
     c.sw(o.wrapping_add(VB_VPTR_B), sx(db));
     put_shifted(c, db + SLOT_DELTA, vb + SLOT_DELTA, delta);
     delta
@@ -218,15 +202,17 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// destroy the virtual base (`in_chrg & 2`) and delete the object (`in_chrg & 1`).
 pub fn rider_base_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> {
     framed(c, FRAME, |c, fp| {
-        let vb_at = this.wrapping_add(AI_VBASE);
+        // The handler's own `_vb$6cRider` word (the ground motion's): one read; the part
+        // destructors do not move it.
+        let vb = vbase(c, this.wrapping_add(AI_VBASE));
 
         c.sw(this.wrapping_add(AI_VTABLE), sx(AI_VTABLE_1));
-        set_header(c, vb_at, VA_1, VB_1);
+        set_header(c, vb, VA_1, VB_1);
         if in_chrg == 0 {
             build_copies(
                 c,
                 this,
-                vb_at,
+                vb,
                 K_1,
                 VA_1,
                 VB_1,
@@ -239,13 +225,14 @@ pub fn rider_base_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> {
         }
 
         // Stages (copies at the bottom of the frame): each stage's header is written right
-        // after the previous stage's copies.
+        // after the previous stage's copies. Each stage's `_vb$6cRider` word is read once.
         let (da, db) = (fp, fp + F_VB_COPY);
-        let at_of = |s: &Stage| this.wrapping_add(s.base).wrapping_add(s.off);
-        set_header(c, at_of(&STAGES[0]), STAGES[0].va, STAGES[0].vb);
+        let base_of = |c: &mut Cpu, s: &Stage| vbase(c, this.wrapping_add(s.base + s.off));
+        let mut o = base_of(c, &STAGES[0]);
+        set_header(c, o, STAGES[0].va, STAGES[0].vb);
         for (i, s) in STAGES.iter().enumerate() {
             let member = this.wrapping_add(s.base);
-            build_copies(c, member, at_of(s), s.k, s.va, s.vb, da, db);
+            build_copies(c, member, o, s.k, s.va, s.vb, da, db);
             if i == WIPEOUT_AFTER {
                 gcall(
                     c,
@@ -254,12 +241,12 @@ pub fn rider_base_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> {
                 )?;
             }
             if let Some(n) = STAGES.get(i + 1) {
-                set_header(c, at_of(n), n.va, n.vb);
+                o = base_of(c, n);
+                set_header(c, o, n.va, n.vb);
             }
         }
 
         if in_chrg & 2 != 0 {
-            let vb = rd32(c, vb_at);
             gcall(c, RIDER_DTOR, [vb, 0])?;
         }
         if in_chrg & 1 != 0 {
@@ -285,7 +272,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(0x0014_2a50, a_rider_base_dtor, "R
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, SP as TEST_SP, elf_image};
+    use crate::difftest::{DATA, GAME_GP, SP as TEST_SP, adopt_stale, elf_image};
+    use ssx3_game_base::vbase::VbPtr;
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x6340;
@@ -437,6 +425,13 @@ mod tests {
                 ][(seed % 10) as usize];
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = in_chrg;
+                // Half the seeds: the `_vb$6cRider` words are live typed words with wrong bytes
+                // behind them, so a raw read of one fails the test.
+                if r.next_u32() % 2 == 1 {
+                    for w in &words {
+                        adopt_stale::<VbPtr>(c, this + w);
+                    }
+                }
             },
             fakes::kernel_map,
             &[],

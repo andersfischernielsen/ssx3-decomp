@@ -67,6 +67,7 @@ use ssx3_game_base::pathfinder::with_track;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::ui::{TextureElement, read_texture_element};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_fe::hud_elements::{
     align_elem_position_value, elem_position_value, elem_scale_value, elem_size_value,
 };
@@ -1054,9 +1055,10 @@ pub fn stream_file_consume_bytes(c: &mut Cpu, st: u32, n: u32) -> R<u64> {
 const CAJ_CRUISE_FOLLOW_PATH: u32 = 0x0010_0680;
 const CAJ_PLAN_AIR_TRICKS: u32 = 0x0010_bfa8;
 const CAJ_CROUCH_AND_BOOST: u32 = 0x0010_c140;
-/// The AI actor: its rider (+0x18, raw: the virtual-base pointer), the cruise speed word
-/// (`desired_speed`, which `FindJumpMarker` fills), the think state (`cruise_logic_id`) and the
-/// think handler (+0xf44, an 8-byte member pointer, raw: no declared field).
+/// The AI actor: its rider (+0x18, the ground motion's `_vb$6cRider` word, through `vbase`), the
+/// cruise speed word (`desired_speed`, which `FindJumpMarker` fills), the think state
+/// (`cruise_logic_id`) and the think handler (+0xf44, an 8-byte member pointer, raw: no declared
+/// field).
 const CAJ_AI_RIDER: u32 = 0x18;
 const CAJ_THINK_FN: u32 = 0xf44;
 /// The think-handler table; entry 1 (cruise) at +8.
@@ -1135,7 +1137,7 @@ pub fn computer_actor_rider_cruise_approach_jump(c: &mut Cpu, me: u32, pad: u32)
     let bits = (steer * FpuF32(0x41f8_0000)).to_i32() as u32 & 0x3f;
     caj_wr(c, pad, word & 0xfc0f_ffff | bits << 20);
 
-    let rider = caj_rd(c, me.wrapping_add(CAJ_AI_RIDER));
+    let rider = vbase(c, me.wrapping_add(CAJ_AI_RIDER));
     let len = caj_length(lanes(read_rider(c, rider, |r| r.velocity)));
     // Marker below, rider low enough and a small steer: air tricks.
     let mut tricks = false;
@@ -3209,6 +3211,11 @@ mod approach_jump_tests {
                 // The `.lit4` speed unit `FindJumpMarker` scales the marker speed with.
                 c.bus.write32(GAME_GP - 0x7e08, 1.0f32.to_bits());
                 arm(c);
+                // Half of the seeds: the `_vb$6cRider` word is a live typed word (after every raw
+                // write).
+                if (seed / 2) % 2 == 1 {
+                    ssx3_game_base::vbase::adopt_vbase(c, ME + CAJ_AI_RIDER);
+                }
             },
             keep,
             &[],
@@ -3349,6 +3356,10 @@ mod probe_rail_tests {
                     .map(|k| (base[k] + f32::from_bits(r.f32(50.0))).to_bits())
                     .collect();
                 put_vec(c, rail + 0x10 + 0x10 * i, [v[0], v[1], v[2], w]);
+            }
+            // Half of the seeds: the skeleton is a live typed array (after every raw write).
+            if (seed / 2) % 2 == 1 {
+                c.array::<ssx3_game_animation::animmodel::SkelPoses>(nodes);
             }
             c.g[A0][0] = sx(me);
             c.g[A1][0] = sx(target);

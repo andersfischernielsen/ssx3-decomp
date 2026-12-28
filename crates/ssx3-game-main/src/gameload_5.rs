@@ -28,12 +28,12 @@
 //! services: none.
 
 use crate::abi::arg;
-use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::call::{JOB_RA, Unwound, call_ptr, gcall, typed_vcall};
 use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::fog::FogParticleMan;
+use ssx3_game_base::fog::{FogParticleMan, adopt_fog_sort_keys, read_fog_man};
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, SurfPropCache, read_rider};
 use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::waits::wait_round;
@@ -585,11 +585,13 @@ pub fn game_module_unload(c: &mut Cpu, this: u32) -> R<u64> {
     }
     let fog = c.read_object::<GameModule, _>(this, |g| g.fog_man);
     if fog != 0 {
-        vdelete(c, fog, 0x04)?;
+        let vt = read_fog_man(c, fog, |m| m.vptr);
+        typed_vcall(c, fog, vt, 1, &[3])?;
     }
     let lens = c.read_object::<GameModule, _>(this, |g| g.lens_fx_man);
     if lens != 0 {
-        vdelete(c, lens, 0x649c)?;
+        let vt = ssx3_game_base::lens::lens_vptr(c, lens);
+        typed_vcall(c, lens, vt, 1, &[3])?;
     }
 
     gcall(c, PATH_DATA_FREE, [PATH_DATA])?;
@@ -885,8 +887,9 @@ pub fn game_module_load_world(c: &mut Cpu, this: u32) -> R<()> {
     // The fog particle manager, lens effects and view queries.
     let fog = alloc(c, 0x3010, TAG_FOG)?;
     c.object::<FogParticleMan>(fog);
+    adopt_fog_sort_keys(c);
     gcall(c, FOG_PARTICLE_MAN_CTOR, [fog])?;
-    wr32(c, fog.wrapping_add(4), FOG_VTABLE);
+    c.object::<FogParticleMan>(fog).vptr = FOG_VTABLE;
     c.object::<GameModule>(this).fog_man = fog;
     let lens = gcall(c, LENS_FX_MAN_CONSTRUCT, [])?;
     c.object::<GameModule>(this).lens_fx_man = lens;
@@ -1250,7 +1253,7 @@ mod tests {
     const U_METRIX1: u32 = F + 0xb204;
 
     const U_SKY: u32 = F + 0x4000;
-    const U_FOG: u32 = F + 0x4100;
+    const U_FOG: u32 = F + 0x34000;
     const U_WS: u32 = F + 0x4200;
     const U_CROWD2D: u32 = F + 0x4300;
     const U_CROWD3D: u32 = F + 0x4400;
@@ -1499,6 +1502,17 @@ mod tests {
             fakes::FAKE + 0x90,
         );
         put32(c, U_IFACE + 0x0c, U_IFACE_VT);
+        // About half the seeds adopt the fog manager (after every raw write): its vtable word
+        // is then read from the typed object.
+        if seed & 0x10 != 0 {
+            c.note_block(U_FOG, 0x3010);
+            c.object::<FogParticleMan>(U_FOG);
+        }
+        // And about half adopt the lens manager's views, whose last word is its vtable pointer.
+        if seed & 0x20 != 0 {
+            use ssx3_game_base::lens::LensViews;
+            c.object::<LensViews>(LensViews::at(U_LENS));
+        }
         c.g[A0][0] = sx(U_SELF);
         c.next_event = if seed & 8 != 0 { 0 } else { c.next_event };
     }

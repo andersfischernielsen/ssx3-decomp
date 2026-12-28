@@ -34,7 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{AnimFrame, FrameMatrix};
 use ssx3_game_base::world::{Resource, current_cache, instance_loaded, world_resource};
-use ssx3_game_intersect::object_call_helpers::PathFollower;
+use ssx3_game_intersect::transform_modifiers::{SplineCursor, read_cursor};
 
 type R<T> = Result<T, Unwound>;
 
@@ -476,13 +476,13 @@ pub fn crowd_man3d_group_free_meshes(c: &mut Cpu, this_full: u64) -> R<()> {
 
 // --- SplineModifier_IsPathVisible (0x345320). --------------------------------------------------
 
-/// `bool SplineModifier_IsPathVisible(PathFollower* self)` (0x345320, `cSpline_isVisible`):
-/// `self->get()` resolves the follower's path id (`sets[ref & 0xff]`, then
+/// `bool SplineModifier_IsPathVisible(cSpline* self)` (0x345320, `cSpline_isVisible`):
+/// `self->get()` resolves the cursor's spline id (`sets[ref & 0xff]`, then
 /// `refs[ref >> 8] >> 8 << 2`, or 0 when either is missing) to a record whose floats at `+4..+0x18`
 /// are the path's box; the graphics manager's box test must not cull it.
 pub fn spline_modifier_is_path_visible(c: &mut Cpu, this: u32) -> R<bool> {
     let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
-    let key = c.read_object(this, |f: &PathFollower| f.id);
+    let key = read_cursor(c, this, |k: &SplineCursor| k.spline_id);
     let record = world_resource(c, world, Resource::Spline, key);
     let gp = c.g[GP][0] as u32;
     let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS));
@@ -786,7 +786,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
-    use ssx3_game_intersect::object_call_helpers::make_follower_live;
+    use ssx3_game_intersect::object_call_helpers::make_cursor_live;
 
     const GP_WORLD: u32 = 0x16c8;
 
@@ -1104,7 +1104,7 @@ mod tests {
                 let key = (seed % 3) | (seed / 3 % 3) << 8;
                 put32(c, PV_SELF, key);
                 if r.next_u32() % 2 == 0 {
-                    make_follower_live(c, PV_SELF);
+                    make_cursor_live(c, PV_SELF);
                 }
                 let set = if seed / 9 % 4 == 0 { 0 } else { PV_SET };
                 put32(c, PV_SETS + 4 * (key & 0xff), set);

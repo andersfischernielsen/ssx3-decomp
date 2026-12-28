@@ -4,7 +4,8 @@
 //! count and the three rail-list link helpers.
 //!
 //! The multi-spline modifier keeps its state in `MultiSplineModifier`. Its follower is
-//! separate, and the node boxes, instance matrices and debug colour cross calls by pointer.
+//! separate, and the node boxes (typed `tBoundBox` parts), instance matrices and debug colour
+//! cross calls by pointer.
 //!
 //! `MultiSplineModifier_v11` (0x0035b418) is native since n47: its `0x40`-byte matrix buffer
 //! (the old frame's `frame+0`, written by the virtual slot-43 method on the world
@@ -22,22 +23,36 @@
 //! `SplineModifier_ctor_2` reads the `D_004FF120` quad from guest memory and the two gp-relative
 //! `.lit4` constants are read from guest memory as the old bodies do.
 //!
+//! Typed state (area `ob`, list O3-2): `SplineModifier_ctor_2` adopts the modifier's own words
+//! ([`SplineModifier`]) and its cursor ([`SplineCursor`] at `+0xd8`) once the stream and the
+//! path loader have written them; `SplineModifier_v22` reads them typed. The multi-spline
+//! modifier's cursor (`+0x48`) is read through [`read_cursor`]. List O4-2: `SplineModifier_ctor_2`
+//! adopts the box (`+0x10`, `obj_node::BoundBox`) with the modifier, and `MultiSplineModifier_v24`
+//! writes and reads the node boxes (`node + 0x30`, adopted by `MultiSplineModifier_AllocArrays`)
+//! typed. The transform matrix (`+0x60`, read by the native renderer), the debug colour and the
+//! node instances stay guest.
+//!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers (apart from
-//! the `v24` scratch frame); the old VU0/FPU register leftovers; stale argument registers for
-//! callees that ignore them; event back-edge delivery timing (native code charges no cycles;
-//! the 60 Hz boundary fixtures never make an event due). Kernel services: none. No other
+//! the `v24` scratch frame and the `v11` matrix cell); the old VU0/FPU register leftovers; stale
+//! argument registers for callees that ignore them; the event back-edges of the loops (native
+//! code charges no cycles, so no event becomes due inside them). Kernel services: none. No other
 //! function is held out of `TYPED`.
 
 use crate::abi::{arg, arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
-use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    MODIFIER_BOX_AT, NODE_BOX_AT, adopt_box, mod_link_next, mod_link_prev, read_box,
+    set_mod_link_next, set_mod_link_prev, with_box, with_mod_link,
+};
 use ssx3_game_base::world_tables::{adopt_words, set_table_word, table_word};
-use ssx3_game_intersect::object_call_helpers::PathFollower;
-use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
+use ssx3_game_intersect::transform_modifiers::{
+    MULTI_CURSOR_AT, MultiSplineModifier, SPLINE_CURSOR_AT, SplineCursor, SplineModifier,
+    adopt_spline_modifier, read_cursor, read_spline_modifier, with_cursor, with_spline_modifier,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -68,22 +83,26 @@ const GP_SMALL_DIR: u32 = 0x2a30;
 /// `gp - 0x2a28`: the speed conversion scale loaded by `MultiSplineModifier_SetSpeed`.
 const GP_SPEED_SCALE: u32 = 0x2a28;
 
-// `SplineModifier` fields used by ctor_2 / v22.
-const SM_SPEED: u32 = 0x48;
-const SM_STOPPED: u32 = 0x50;
-const SM_ACTIVE: u32 = 0x54;
-const SM_FIELD_58: u32 = 0x58;
-const SM_MATRIX: u32 = 0x60;
-const SM_ORIGIN: u32 = 0xa0;
+/// `cSplineModifier::Transform` (`+0x60`): the root matrix, read by the native renderer in guest
+/// RAM.
+const SM_TRANSFORM: u32 = 0x60;
+/// `cSplineModifier` words the fixtures write (the typed [`SplineModifier`] fields).
+#[cfg(test)]
+const SM_VELOCITY: u32 = 0x48;
+#[cfg(test)]
+const SM_COMPLETE: u32 = 0x50;
+#[cfg(test)]
+const SM_START: u32 = 0x54;
+#[cfg(test)]
+const SM_POS: u32 = 0xa0;
+#[cfg(test)]
 const SM_DIR: u32 = 0xb0;
-const SM_C0: u32 = 0xc0;
-const SM_C4: u32 = 0xc4;
-const SM_C8: u32 = 0xc8;
-const SM_D0: u32 = 0xd0;
-const SM_D4: u32 = 0xd4;
-const SM_FOLLOW: u32 = 0xd8;
-const SM_QUAD_B0: u32 = 0xb0;
-const SM_QUAD_C0: u32 = 0xc0;
+#[cfg(test)]
+const SM_DDIR: u32 = 0xc0;
+#[cfg(test)]
+const SM_X2: u32 = 0xd0;
+#[cfg(test)]
+const SM_Y2: u32 = 0xd4;
 
 // The intersect body (`{ pos, f10, vel, rot }`).
 const BODY_POS: u32 = 0x00;
@@ -93,7 +112,7 @@ const BODY_ROT: u32 = 0x30;
 // `MultiSplineModifier` fields.
 const MS_VTABLE: u32 = 0x00;
 const MS_ELEM_SIZE: u32 = 0x60;
-const MS_ELEM_BOX_MIN: u32 = 0x30;
+/// The node's box maximum (`NODE_BOX_AT + 0x10`), handed to the hit test by address.
 const MS_ELEM_BOX_MAX: u32 = 0x40;
 const MS_INST_POS: u32 = 0x40;
 const MS_INST_BOX_MIN: u32 = 0x60;
@@ -104,9 +123,8 @@ const MULTI_SPLINE_VTABLE: u32 = 0x0048_f168;
 /// `D_004913F8`: the vtable installed by the destructor before the delete.
 const MULTI_SPLINE_VTABLE_DELETED: u32 = 0x0049_13f8;
 
-/// Debug colour and follower passed by address to the path draw.
-const MS_QUAD: u32 = 0x20;
-const MS_FOLLOW: u32 = 0x48;
+/// `cMultiSplineModifier::Colour` (`+0x20`), passed by address to the path draw beside the cursor.
+const MS_COLOUR: u32 = 0x20;
 /// `gp + 0x2a90`: the world object; its vtable at `+0x10d8` (slot 43 returns the view matrix
 /// through a hidden pointer, slot 93 is the box hit test).
 const GP_WORLD: u32 = 0x2a90;
@@ -127,15 +145,11 @@ const FLAGS_MISS: u32 = 0x400;
 /// Vtable slot 3 (callback invoked while dirty) and its `{delta, fn}` entry.
 const VTABLE_DIRTY_SLOT: u32 = 0x18;
 
-/// Rail-link fields: `{ next @ +0, prev @ +4 }`.
+/// `cRailLink` fields (`ModLink`: `next` `+0x00`, `prev` `+0x04`), for the fixtures.
+#[cfg(test)]
 const LINK_NEXT: u32 = 0x00;
+#[cfg(test)]
 const LINK_PREV: u32 = 0x04;
-
-/// Loop back-edge resume points (`event` resumes at the loop head).
-const DTOR_LOOP_HEAD: u32 = 0x0035_a2b0;
-const ALLOC_INSTANCES_LOOP_HEAD: u32 = 0x0035_a410;
-const V24_LOOP_HEAD: u32 = 0x0035_a970;
-const PUSH_BACK_LOOP_HEAD: u32 = 0x0035_b6a0;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -197,16 +211,19 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 
 // --- SplineModifier_ctor_2 (0x003595d8). -------------------------------------------------------
 
-/// `SplineModifier* SplineModifier_ctor_2(SplineModifier* self, Stream* stream)` (0x3595d8):
-/// install the vtable, initialise the follow state, let the stream's `v02` write the 0x50-byte
-/// modifier header, load the spline path from the replay frame, copy the initial quad into
-/// `qB0`/`qC0`, set the `+0x58` flag and clear `+0xd0`/`+0xd4`; returns the whole incoming
-/// `self`.
+/// `SplineModifier* SplineModifier_ctor_2(SplineModifier* self, Stream* stream)` (0x3595d8,
+/// `cSplineModifier(cBxReplayFrame*)`): install the vtable, reset the cursor (`Spline`, `+0xd8`),
+/// let the stream's `v02` write the 0x50-byte replay state (`+0x10`: the box and the modifier's
+/// words), load the cursor from the replay frame, then adopt the modifier, its box (`+0x10`, a
+/// `BoundBox`) and its cursor and
+/// set `Dir` and `DDir` to the initial quad (`D_004FF120`), `RootTransformDirty` to 1 and
+/// `X2`/`Y2` to 0; returns the whole incoming `self`.
 pub fn spline_modifier_ctor_2(c: &mut Cpu, this: u64, stream: u64) -> R<u64> {
     let this_lo = this as u32;
     let stream_lo = stream as u32;
+    let cursor = this_lo.wrapping_add(SPLINE_CURSOR_AT);
     c.sw(this_lo, SPLINE_MODIFIER_VTABLE as u64);
-    c.with_view(this_lo.wrapping_add(SM_FOLLOW), PathFollower::reset);
+    with_cursor(c, cursor, SplineCursor::reset);
     // stream->v02(self + 0x10, 0x50)
     let vt = rd32(c, stream_lo);
     let delta = c.lh(vt.wrapping_add(STREAM_V02_SLOT)) as u32;
@@ -217,54 +234,56 @@ pub fn spline_modifier_ctor_2(c: &mut Cpu, this: u64, stream: u64) -> R<u64> {
         target,
         [recv, sx(this_lo.wrapping_add(0x10)), 0x50, 0, 0, 0, 0, 0],
     )?;
-    // readFromReplayFrame(&self->follow, stream)
+    // Spline.readFromReplayFrame(stream)
     call_full(
         c,
         CSPLINE_READ_FROM_REPLAY_FRAME,
-        [
-            sx(this_lo.wrapping_add(SM_FOLLOW)),
-            stream,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        ],
+        [sx(cursor), stream, 0, 0, 0, 0, 0, 0],
     )?;
-    // qB0 = D_004FF120; qC0 = D_004FF120 (two 16-byte copies with the +0x58 store between)
-    let q = rdq(c, SPLINE_MODIFIER_QUAD_INIT);
-    wrq(c, this_lo.wrapping_add(SM_QUAD_B0), q);
-    let q = rdq(c, SPLINE_MODIFIER_QUAD_INIT);
-    c.sw(this_lo.wrapping_add(SM_FIELD_58), 1);
-    wrq(c, this_lo.wrapping_add(SM_QUAD_C0), q);
-    c.sw(this_lo.wrapping_add(SM_D0), 0);
-    c.sw(this_lo.wrapping_add(SM_D4), 0);
+    // Every raw writer of the modifier's words, its box and its cursor has run: typed from here on.
+    adopt_spline_modifier(c, this_lo);
+    adopt_box(c, this_lo.wrapping_add(MODIFIER_BOX_AT));
+    // The quad is read-only data (the old body copies it twice, around the flag store).
+    let quad = rdq(c, SPLINE_MODIFIER_QUAD_INIT).map(|l| f32::from_bits(l.0));
+    with_spline_modifier(c, this_lo, |m| {
+        m.dir = quad;
+        m.root_transform_dirty = 1;
+        m.ddir = quad;
+        m.x2 = 0.0;
+        m.y2 = 0.0;
+    });
     Ok(this)
 }
 
 // --- SplineModifier_v22 (0x00359cf8). ----------------------------------------------------------
 
-/// `void SplineModifier_v22(SplineModifier* self, Body* body)` (0x359cf8): turn the spline
-/// point's tangent/curvature terms into velocity and angular velocity and add them into the
-/// body's `vel` (`+0x20`) and `rot` (`+0x30`). Early-out when inactive or stopped.
+/// `void SplineModifier_v22(SplineModifier* self, Body* body)` (0x359cf8,
+/// `updateIntersectInfo`): turn the spline point's tangent/curvature terms into velocity and
+/// angular velocity and add them into the body's `vel` (`+0x20`) and `rot` (`+0x30`). Early-out
+/// when not started or complete. The modifier's words are read typed (one read: the body's
+/// stores come last); the transform matrix (`+0x60`) is read in guest RAM.
 pub fn spline_modifier_v22(c: &mut Cpu, this: u32, body: u32) {
-    if rd32(c, this.wrapping_add(SM_ACTIVE)) == 0 {
+    let (start, complete, pos, dir, ddir, x2, y2, velocity) =
+        read_spline_modifier(c, this, |m: &SplineModifier| {
+            (
+                m.start, m.complete, m.pos, m.dir, m.ddir, m.x2, m.y2, m.velocity,
+            )
+        });
+    if start == 0 || complete != 0 {
         return;
     }
-    if rd32(c, this.wrapping_add(SM_STOPPED)) != 0 {
-        return;
-    }
+    let fpu = |x: f32| FpuF32(x.to_bits());
+    let vu = |v: [f32; 4]| v.map(|x| VuF32(x.to_bits()));
     let eps_addr = gp_minus(c, GP_SMALL_DIR);
     let eps = rdf(c, eps_addr);
-    let dir_x = rdf(c, this.wrapping_add(SM_DIR));
+    let dir_x = fpu(dir[0]);
     let (a, b) = if eps.lt(dir_x.abs()) {
-        let c4 = rdf(c, this.wrapping_add(SM_C4));
-        let c0 = rdf(c, this.wrapping_add(SM_C0));
-        let d0 = rdf(c, this.wrapping_add(SM_D0));
-        let d4 = rdf(c, this.wrapping_add(SM_D4));
-        let dir_y = rdf(c, this.wrapping_add(SM_DIR + 4));
-        let dir_z = rdf(c, this.wrapping_add(SM_DIR + 8));
+        let c4 = fpu(ddir[1]);
+        let c0 = fpu(ddir[0]);
+        let d0 = fpu(x2);
+        let d4 = fpu(y2);
+        let dir_y = fpu(dir[1]);
+        let dir_z = fpu(dir[2]);
         let f7 = c4.div(dir_x);
         let sum = d0 + d4;
         let f4 = dir_y * c0;
@@ -273,7 +292,7 @@ pub fn spline_modifier_v22(c: &mut Cpu, this: u32, body: u32) {
         let f2 = f2.div(sum);
         let f8 = (-d0).div(sum);
         let f5 = FpuF32::ONE.div(sum.sqrt());
-        let c8 = rdf(c, this.wrapping_add(SM_C8));
+        let c8 = fpu(ddir[2]);
         let f7 = f7 - f4;
         let f1 = c8 - f2;
         (f5 * f1, f8 * f7)
@@ -283,7 +302,7 @@ pub fn spline_modifier_v22(c: &mut Cpu, this: u32, body: u32) {
 
     // VU0 normalize(dir): squares, ACC.x = x^2 + y^2 + z^2 + w^2, Q = 1/sqrt(x^2+y^2+z^2+w^2),
     // result = dir * Q in all four lanes. VF0.w is 1.0 in the VU.
-    let dir = rdq(c, this.wrapping_add(SM_DIR));
+    let dir = vu(dir);
     let vf4 = [
         dir[0] * dir[0],
         dir[1] * dir[1],
@@ -296,7 +315,7 @@ pub fn spline_modifier_v22(c: &mut Cpu, this: u32, body: u32) {
     let dot = VuF32::madd(acc_x, one, vf4[3]);
     let q = VuF32::rsqrt(one, dot);
     let norm = [dir[0] * q, dir[1] * q, dir[2] * q, dir[3] * q];
-    let speed_vu = VuF32(rd32(c, this.wrapping_add(SM_SPEED)));
+    let speed_vu = VuF32(velocity.to_bits());
     let vel = [
         norm[0] * speed_vu,
         norm[1] * speed_vu,
@@ -305,15 +324,15 @@ pub fn spline_modifier_v22(c: &mut Cpu, this: u32, body: u32) {
     ];
 
     // w = (0, a * speed, b * speed, 0) with FPU multiplies, then w = mat * w in VU order.
-    let speed_fpu = rdf(c, this.wrapping_add(SM_SPEED));
+    let speed_fpu = fpu(velocity);
     let wy = a * speed_fpu;
     let wz = b * speed_fpu;
     let w = [VuF32::ZERO, VuF32(wy.0), VuF32(wz.0), VuF32::ZERO];
     let mat = [
-        rdq(c, this.wrapping_add(SM_MATRIX)),
-        rdq(c, this.wrapping_add(SM_MATRIX + 0x10)),
-        rdq(c, this.wrapping_add(SM_MATRIX + 0x20)),
-        rdq(c, this.wrapping_add(SM_MATRIX + 0x30)),
+        rdq(c, this.wrapping_add(SM_TRANSFORM)),
+        rdq(c, this.wrapping_add(SM_TRANSFORM + 0x10)),
+        rdq(c, this.wrapping_add(SM_TRANSFORM + 0x20)),
+        rdq(c, this.wrapping_add(SM_TRANSFORM + 0x30)),
     ];
     let mut acc = [VuF32::ZERO; 4];
     for l in 0..4 {
@@ -327,9 +346,9 @@ pub fn spline_modifier_v22(c: &mut Cpu, this: u32, body: u32) {
     }
     let w_res: [VuF32; 4] = std::array::from_fn(|l| VuF32::madd(acc[l], mat[3][l], w[3]));
 
-    // d = body->pos - self->origin; v = vel + (d x w); body->vel += v; body->rot += w.
+    // d = body->pos - self->pos; v = vel + (d x w); body->vel += v; body->rot += w.
     let body_pos = rdq(c, body.wrapping_add(BODY_POS));
-    let origin = rdq(c, this.wrapping_add(SM_ORIGIN));
+    let origin = vu(pos);
     let d: [VuF32; 4] = std::array::from_fn(|l| body_pos[l] - origin[l]);
     let acc_x = d[1] * w_res[2];
     let acc_y = d[2] * w_res[0];
@@ -387,9 +406,6 @@ pub fn multisplinemodifier_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> 
             if !more {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, DTOR_LOOP_HEAD);
-            }
         }
     }
     let insts_full = sx(c.read_object(this, |m: &MultiSplineModifier| m.node_instances));
@@ -424,9 +440,6 @@ pub fn multi_spline_modifier_alloc_node_instances(c: &mut Cpu, this: u32) -> R<(
             if !more {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, ALLOC_INSTANCES_LOOP_HEAD);
-            }
         }
     }
     // The loop was the last raw writer of the array: the typed copy owns it from here.
@@ -451,12 +464,12 @@ pub fn multi_spline_modifier_set_speed(c: &mut Cpu, this: u32, speed: FpuF32) {
 // --- MultiSplineModifier_Update (0x0035a560). ---------------------------------------------------
 
 /// `void MultiSplineModifier_Update(MultiSplineModifier* self)` (0x35a560): advance `+0x10` by
-/// `+0x14 * World_GetSecondsPerTick()`, wrapping into `[0, +0x54)`, then set the dirty word
-/// `+0x30` to 1. Returns the old body's `v0` (always 1).
+/// `+0x14 * World_GetSecondsPerTick()`, wrapping into `[0, length)` (the cursor's path length,
+/// `+0x54`), then set the dirty word `+0x30` to 1. Returns the old body's `v0` (always 1).
 pub fn multi_spline_modifier_update(c: &mut Cpu, this: u32) -> R<u64> {
     let _ = call_full(c, WORLD_GET_SECONDS_PER_TICK, [0; 8])?;
     let dt = FpuF32(c.f[0]);
-    let len = c.read_object(this.wrapping_add(MS_FOLLOW), PathFollower::length);
+    let len = read_cursor(c, this.wrapping_add(MULTI_CURSOR_AT), SplineCursor::length);
     let m = c.object::<MultiSplineModifier>(this);
     let t = FpuF32(m.distance.to_bits()) + FpuF32(m.speed.to_bits()) * dt;
     let distance = if t.lt(FpuF32::ZERO) {
@@ -475,9 +488,10 @@ pub fn multi_spline_modifier_update(c: &mut Cpu, this: u32) -> R<u64> {
 
 /// `void MultiSplineModifier_v24(MultiSplineModifier* self)` (0x35a918): invoke the dirty
 /// callback (vtable slot 3) when `+0x30` is set, then for every element `1..count` rebuild its
-/// world-space box from the instance position (`+0x40`) and radius (`+0x18`), notify
-/// `SpatialHash_Update` with the new box and the old box copy, and copy the new min/max into
-/// the instance (`+0x60`/`+0x6c`).
+/// world-space box (the node's typed `tBoundBox` at `+0x30`) from the instance position
+/// (`+0x40`) and radius (`+0x18`), notify `SpatialHash_Update` with the new box and the old box
+/// copy, and copy the new min/max into the instance (`+0x60`/`+0x6c`, guest: #403). It reads no
+/// path vectors.
 pub fn multi_spline_modifier_v24(c: &mut Cpu, this: u32) -> R<()> {
     if c.read_object(this, |m: &MultiSplineModifier| m.dirty) != 0 {
         let vt = rd32(c, this.wrapping_add(MS_VTABLE));
@@ -498,61 +512,54 @@ pub fn multi_spline_modifier_v24(c: &mut Cpu, this: u32) -> R<()> {
                 (m.nodes, VuF32(m.radius.to_bits()), m.node_instances)
             });
             i = i.wrapping_add(1);
-            let box_ptr = boxes.wrapping_add(offset);
+            // The node's box: a `tBoundBox` keyed at `node + 0x30` (adopted by `AllocArrays`).
+            let bx = boxes.wrapping_add(offset).wrapping_add(NODE_BOX_AT);
             let inst_slot = insts.wrapping_add(s2);
             // Save the old box for the spatial-hash update.
-            let old_min = rdq(c, box_ptr.wrapping_add(MS_ELEM_BOX_MIN));
-            let old_max = rdq(c, box_ptr.wrapping_add(MS_ELEM_BOX_MAX));
+            let (old_min, old_max) = read_box(c, bx, |b| (lanes(b.min), lanes(b.max)));
             wrq(c, frame, old_min);
             wrq(c, frame.wrapping_add(0x10), old_max);
             let ext = [radius, radius, radius, VuF32::ZERO];
             // box.min = instPos(i) - ext
             let inst1 = table_word(c, inst_slot);
             let pos1 = rdq(c, inst1.wrapping_add(MS_INST_POS));
-            let min = std::array::from_fn(|l| pos1[l] - ext[l]);
-            wrq(c, box_ptr.wrapping_add(MS_ELEM_BOX_MIN), min);
+            let min: [VuF32; 4] = std::array::from_fn(|l| pos1[l] - ext[l]);
+            with_box(c, bx, |b| b.min = floats(min));
             // Read the instance and its position again after the store.
             let inst2 = table_word(c, inst_slot);
             let pos2 = rdq(c, inst2.wrapping_add(MS_INST_POS));
-            let max = std::array::from_fn(|l| pos2[l] + ext[l]);
-            wrq(c, box_ptr.wrapping_add(MS_ELEM_BOX_MAX), max);
+            let max: [VuF32; 4] = std::array::from_fn(|l| pos2[l] + ext[l]);
+            with_box(c, bx, |b| b.max = floats(max));
             // Instance pointer for the update, then World_GetNash().
             let inst_full = sx(table_word(c, inst_slot));
             let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
             let boxes3 = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
-            let new_box_ptr = boxes3.wrapping_add(offset).wrapping_add(MS_ELEM_BOX_MIN);
+            let new_box = boxes3.wrapping_add(offset).wrapping_add(NODE_BOX_AT);
             call_full(
                 c,
                 SPATIAL_HASH_UPDATE,
-                [nash, 0, inst_full, sx(new_box_ptr), sx(frame), 0, 0, 0],
+                [nash, 0, inst_full, sx(new_box), sx(frame), 0, 0, 0],
             )?;
             // Copy the box min into instance +0x60/+0x64/+0x68.
             let (boxes4, insts4) =
                 c.read_object(this, |m: &MultiSplineModifier| (m.nodes, m.node_instances));
-            let min_ptr = boxes4.wrapping_add(offset).wrapping_add(MS_ELEM_BOX_MIN);
-            let v = rd32(c, min_ptr);
+            let bx4 = boxes4.wrapping_add(offset).wrapping_add(NODE_BOX_AT);
+            let min = read_box(c, bx4, |b| b.min.map(f32::to_bits));
             let inst4 = table_word(c, insts4.wrapping_add(s2));
-            c.sw(inst4.wrapping_add(MS_INST_BOX_MIN), v as u64);
-            let v = rd32(c, min_ptr.wrapping_add(4));
-            c.sw(inst4.wrapping_add(MS_INST_BOX_MIN + 4), v as u64);
-            let v = rd32(c, min_ptr.wrapping_add(8));
-            c.sw(inst4.wrapping_add(MS_INST_BOX_MIN + 8), v as u64);
-            // Copy the box max into instance +0x6c/+0x70/+0x74.
-            let max_ptr = boxes4.wrapping_add(offset).wrapping_add(MS_ELEM_BOX_MAX);
-            let v = rd32(c, max_ptr);
+            for (k, v) in min.into_iter().take(3).enumerate() {
+                c.sw(inst4.wrapping_add(MS_INST_BOX_MIN + 4 * k as u32), v as u64);
+            }
+            // Copy the box max into instance +0x6c/+0x70/+0x74 (the box read again after the
+            // instance stores).
+            let max = read_box(c, bx4, |b| b.max.map(f32::to_bits));
             let inst5 = table_word(c, insts4.wrapping_add(s2));
-            c.sw(inst5.wrapping_add(MS_INST_BOX_MAX), v as u64);
-            let v = rd32(c, max_ptr.wrapping_add(4));
-            c.sw(inst5.wrapping_add(MS_INST_BOX_MAX + 4), v as u64);
-            let v = rd32(c, max_ptr.wrapping_add(8));
-            c.sw(inst5.wrapping_add(MS_INST_BOX_MAX + 8), v as u64);
+            for (k, v) in max.into_iter().take(3).enumerate() {
+                c.sw(inst5.wrapping_add(MS_INST_BOX_MAX + 4 * k as u32), v as u64);
+            }
             let count_now = c.read_object(this, |m: &MultiSplineModifier| m.count) as i64;
             let more = (i as i64) < count_now;
             if !more {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, V24_LOOP_HEAD);
             }
         }
         Ok(())
@@ -606,7 +613,7 @@ pub fn multi_spline_modifier_v11(c: &mut Cpu, this: u32) -> R<()> {
                     hit_fn,
                     [
                         sx(world.wrapping_add(hit_delta)),
-                        sx(elem.wrapping_add(MS_ELEM_BOX_MIN)),
+                        sx(elem.wrapping_add(NODE_BOX_AT)),
                         sx(elem.wrapping_add(MS_ELEM_BOX_MAX)),
                         sx(matrix),
                         0,
@@ -642,7 +649,10 @@ pub fn multi_spline_modifier_v11(c: &mut Cpu, this: u32) -> R<()> {
         gcall(
             c,
             MULTI_SPLINE_DEBUG_DRAW_PATH,
-            [this.wrapping_add(MS_FOLLOW), this.wrapping_add(MS_QUAD)],
+            [
+                this.wrapping_add(MULTI_CURSOR_AT),
+                this.wrapping_add(MS_COLOUR),
+            ],
         )?;
     }
     Ok(())
@@ -661,63 +671,54 @@ pub fn multi_spline_modifier_release(c: &mut Cpu, this: u32) -> u64 {
 
 // --- Rail modifier list helpers. ---------------------------------------------------------------
 
-/// `void RailModifier_ListPushFront(Link** list, Link* item)` (0x35b670): insert `item` at the
-/// head of the list whose head word sits at `*list`.
-pub fn rail_modifier_list_push_front(c: &mut Cpu, list: u32, node: u32) {
-    let head = rd32(c, list);
+/// `void RailModifier_ListPushFront(cRailLink* list, cRailLink* item)` (0x35b670): insert `item`
+/// at the head of `list` (the head is `list->next`). `list->next` is read again after the stores,
+/// as the old body does: `item` may be the list or its head.
+pub fn rail_modifier_list_push_front(c: &mut Cpu, list: u32, item: u32) {
+    let head = mod_link_next(c, list);
     if head != 0 {
-        c.sw(head.wrapping_add(LINK_PREV), node as u64);
+        set_mod_link_prev(c, head, item);
     }
-    c.sw(node.wrapping_add(LINK_PREV), list as u64);
-    let head_now = c.lw(list);
-    c.sw(node.wrapping_add(LINK_NEXT), head_now);
-    c.sw(list, node as u64);
+    set_mod_link_prev(c, item, list);
+    let head = mod_link_next(c, list);
+    set_mod_link_next(c, item, head);
+    set_mod_link_next(c, list, item);
 }
 
-/// `void RailModifier_ListPushBack(Link* link, Link* item)` (0x35b690): walk `link->next` to
-/// the tail and append `item`.
+/// `void RailModifier_ListPushBack(cRailLink* link, cRailLink* item)` (0x35b690): follow `next`
+/// from `link` to the tail and append `item` there.
 pub fn rail_modifier_list_push_back(c: &mut Cpu, link: u32, item: u32) {
-    let mut cur = link;
-    if c.lw(link.wrapping_add(LINK_NEXT)) != 0 {
-        cur = c.lw(link.wrapping_add(LINK_NEXT)) as u32;
-        loop {
-            if c.lw(cur.wrapping_add(LINK_NEXT)) != 0 {
-                cur = c.lw(cur.wrapping_add(LINK_NEXT)) as u32;
-                if event_due(c) {
-                    deliver_event_here(c, PUSH_BACK_LOOP_HEAD);
-                }
-                continue;
-            }
-            c.sw(item.wrapping_add(LINK_NEXT), 0);
+    let mut tail = link;
+    loop {
+        let next = mod_link_next(c, tail);
+        if next == 0 {
             break;
         }
-    } else {
-        c.sw(item.wrapping_add(LINK_NEXT), 0);
+        tail = next;
     }
-    c.sw(item.wrapping_add(LINK_PREV), cur as u64);
-    c.sw(cur.wrapping_add(LINK_NEXT), item as u64);
+    set_mod_link_next(c, item, 0);
+    set_mod_link_prev(c, item, tail);
+    set_mod_link_next(c, tail, item);
 }
 
-/// `void RailModifier_ListUnlink(Link* link)` (0x35b6d0): unlink `link` from its doubly linked
-/// list and clear both link words.
+/// `void RailModifier_ListUnlink(cRailLink* link)` (0x35b6d0): unlink `link` from its list and
+/// clear both its words. Each word is read again after the neighbour's store, as the old body
+/// does: a neighbour may be `link` itself.
 pub fn rail_modifier_list_unlink(c: &mut Cpu, link: u32) {
-    let next = c.lw(link.wrapping_add(LINK_NEXT));
-
-    let prev = if next == 0 {
-        c.lw(link.wrapping_add(LINK_PREV))
-    } else {
-        let p = c.lw(link.wrapping_add(LINK_PREV));
-        c.sw((next as u32).wrapping_add(LINK_PREV), p);
-        c.lw(link.wrapping_add(LINK_PREV))
-    };
-    if prev == 0 {
-        c.sw(link.wrapping_add(LINK_PREV), 0);
-    } else {
-        let next_now = c.lw(link.wrapping_add(LINK_NEXT));
-        c.sw(prev as u32, next_now);
-        c.sw(link.wrapping_add(LINK_PREV), 0);
+    let next = mod_link_next(c, link);
+    if next != 0 {
+        let prev = mod_link_prev(c, link);
+        set_mod_link_prev(c, next, prev);
     }
-    c.sw(link.wrapping_add(LINK_NEXT), 0);
+    let prev = mod_link_prev(c, link);
+    if prev != 0 {
+        let next = mod_link_next(c, link);
+        set_mod_link_next(c, prev, next);
+    }
+    with_mod_link(c, link, |l| {
+        l.prev = 0;
+        l.next = 0;
+    });
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -874,7 +875,8 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_game_intersect::object_call_helpers::make_follower_live;
+    use ssx3_game_base::obj_node::adopt_mod_link;
+    use ssx3_game_intersect::object_call_helpers::make_cursor_live;
 
     const MS_COUNT: u32 = 0x04;
     const MS_POS: u32 = 0x10;
@@ -1041,11 +1043,14 @@ mod tests {
         fake_spatial_hash_update s10 OVERRIDE_003291E0 f_003291e0__generated |c| {
             let old = c.g[T0][0] as u32;
             let new = c.g[A3][0] as u32;
+            // The new box is a node's `tBoundBox` (typed on the typed side's adopted seeds).
+            let new_words: [u32; 8] = ssx3_game_base::obj_node::read_box(c, new, |b| {
+                std::array::from_fn(|k| [b.min, b.max][k / 4][k % 4].to_bits())
+            });
             for i in 0..8u32 {
                 let v = c.bus.read32(old.wrapping_add(4 * i));
                 c.bus.write32(CFG + CFG_J_OLD_BOX + 4 * i, v);
-                let v = c.bus.read32(new.wrapping_add(4 * i));
-                c.bus.write32(CFG + CFG_J_NEW_BOX + 4 * i, v);
+                c.bus.write32(CFG + CFG_J_NEW_BOX + 4 * i, new_words[i as usize]);
             }
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
@@ -1087,7 +1092,7 @@ mod tests {
         old_spline_modifier_ctor_2,
         new_spline_modifier_ctor_2,
         |c: &mut Cpu| {
-            c.release_object(SELF + SM_FOLLOW);
+            c.release_object(SELF + SPLINE_CURSOR_AT);
             ssx3_ee::s11::f_003595d8__generated(c);
         },
         a_spline_modifier_ctor_2
@@ -1104,7 +1109,7 @@ mod tests {
                 let mut r = prepare(c, seed, ENTRY);
                 fill(c, &mut r, SELF, 0x100 / 4);
                 if r.next_u32() % 2 == 0 {
-                    make_follower_live(c, SELF + SM_FOLLOW);
+                    make_cursor_live(c, SELF + SPLINE_CURSOR_AT);
                 }
                 fill(c, &mut r, STREAM, 0x40 / 4);
                 fill(c, &mut r, VT, 0x20 / 4);
@@ -1162,10 +1167,10 @@ mod tests {
                     2 => 0x8000_0000,
                     _ => r.next_u32() | 1,
                 };
-                put32(c, SELF + SM_ACTIVE, active);
+                put32(c, SELF + SM_START, active);
                 put32(
                     c,
-                    SELF + SM_STOPPED,
+                    SELF + SM_COMPLETE,
                     if seed % 3 == 0 { r.next_u32() | 1 } else { 0 },
                 );
                 let dir_x = match seed % 8 {
@@ -1183,34 +1188,38 @@ mod tests {
                     SM_DIR + 4,
                     SM_DIR + 8,
                     SM_DIR + 0xc,
-                    SM_C0,
-                    SM_C4,
-                    SM_C8,
-                    SM_D0,
-                    SM_D4,
-                    SM_ORIGIN,
-                    SM_ORIGIN + 4,
-                    SM_ORIGIN + 8,
-                    SM_ORIGIN + 0xc,
-                    SM_SPEED,
-                    SM_MATRIX,
-                    SM_MATRIX + 0x14,
-                    SM_MATRIX + 0x28,
-                    SM_MATRIX + 0x3c,
+                    SM_DDIR,
+                    SM_DDIR + 4,
+                    SM_DDIR + 8,
+                    SM_X2,
+                    SM_Y2,
+                    SM_POS,
+                    SM_POS + 4,
+                    SM_POS + 8,
+                    SM_POS + 0xc,
+                    SM_VELOCITY,
+                    SM_TRANSFORM,
+                    SM_TRANSFORM + 0x14,
+                    SM_TRANSFORM + 0x28,
+                    SM_TRANSFORM + 0x3c,
                 ] {
                     put32(c, SELF + off, r.edge_f32());
                 }
                 // Keep the sum and the divisor away from exact zero on the math path often.
                 if seed % 4 != 0 {
-                    put32(c, SELF + SM_D0, 1.5f32.to_bits());
-                    put32(c, SELF + SM_D4, 2.25f32.to_bits());
-                    put32(c, SELF + SM_C0, r.edge_f32());
-                    put32(c, SELF + SM_C4, r.edge_f32());
+                    put32(c, SELF + SM_X2, 1.5f32.to_bits());
+                    put32(c, SELF + SM_Y2, 2.25f32.to_bits());
+                    put32(c, SELF + SM_DDIR, r.edge_f32());
+                    put32(c, SELF + SM_DDIR + 4, r.edge_f32());
                 }
                 put32(c, BODY + BODY_POS, r.edge_f32());
                 put32(c, BODY + BODY_POS + 4, r.edge_f32());
                 put32(c, BODY + BODY_POS + 8, r.edge_f32());
                 put32(c, BODY + BODY_POS + 0xc, r.edge_f32());
+                // The typed path: every other run of eight seeds adopts the modifier.
+                if (seed / 8) % 2 == 1 {
+                    crate::difftest::adopt_stale::<SplineModifier>(c, SELF);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | BODY as u64;
                 c.g[A2][0] = full64(&mut r);
@@ -1398,13 +1407,16 @@ mod tests {
         put32(&mut c, SELF + MS_POS, 9.0f32.to_bits());
         put32(&mut c, SELF + MS_RATE, 1.0f32.to_bits());
         put32(&mut c, CFG + CFG_TICK_VALS, 2.0f32.to_bits());
-        c.object::<PathFollower>(SELF + MS_FOLLOW).length = 10.0;
+        c.object::<SplineCursor>(SELF + MULTI_CURSOR_AT).length = 10.0;
         multi_spline_modifier_update(&mut c, SELF).unwrap();
         let m = c.live_object::<MultiSplineModifier>(SELF).unwrap();
         assert_eq!((m.distance, m.dirty), (1.0, 1));
         c.release_object(SELF);
         assert_eq!(c.bus.read32(SELF + 0x10), 1.0f32.to_bits());
-        assert!(c.live_object::<PathFollower>(SELF + MS_FOLLOW).is_some());
+        assert!(
+            c.live_object::<SplineCursor>(SELF + MULTI_CURSOR_AT)
+                .is_some()
+        );
     }
 
     // --- MultiSplineModifier_Update. ----------------------------------------------------------
@@ -1416,7 +1428,7 @@ mod tests {
         old_multi_spline_modifier_update,
         new_multi_spline_modifier_update,
         |c: &mut Cpu| {
-            c.release_object(SELF + MS_FOLLOW);
+            c.release_object(SELF + MULTI_CURSOR_AT);
             ssx3_ee::s11::f_0035a560__generated(c);
         },
         a_multi_spline_modifier_update
@@ -1449,9 +1461,9 @@ mod tests {
                 };
                 put32(c, SELF + MS_POS, pos.to_bits());
                 put32(c, SELF + MS_RATE, rate.to_bits());
-                put32(c, SELF + MS_FOLLOW + 0xc, len.to_bits());
+                put32(c, SELF + MULTI_CURSOR_AT + 0xc, len.to_bits());
                 if r.next_u32() % 2 == 0 {
-                    make_follower_live(c, SELF + MS_FOLLOW);
+                    make_cursor_live(c, SELF + MULTI_CURSOR_AT);
                 }
                 put32(c, SELF + MS_DIRTY, r.next_u32());
                 put32(c, CFG + CFG_TICK_VALS, dt.to_bits());
@@ -1531,6 +1543,15 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            // The node boxes (as `AllocArrays` adopts them): typed on half the seeds.
+            if seed % 2 == 1 {
+                for n in 0..4 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::obj_node::BoundBox>(
+                        c,
+                        BOXES + n * MS_ELEM_SIZE + NODE_BOX_AT,
+                    );
+                }
+            }
         };
         fakes::boundary(
             old_multi_spline_modifier_v24,
@@ -1592,7 +1613,8 @@ mod tests {
 
     // --- RailModifier_ListPushFront. ----------------------------------------------------------
     // Branches: head == 0 (skip head->prev write) and head != 0; alias cases (node == list,
-    // head == node/head == list) preserve the reload of *list before node->next.
+    // head == node/head == list) preserve the reload of *list before node->next. Seeds 20..39
+    // and 60..63 adopt the three links (every node/head pair once).
 
     pair_void!(
         old_rail_modifier_list_push_front,
@@ -1626,6 +1648,11 @@ mod tests {
                     _ => LINK,
                 };
                 put32(c, LINK, head);
+                if (seed / 20) % 2 == 1 {
+                    for at in [LINK, HEAD_NODE, NEXT_NODE] {
+                        adopt_mod_link(c, at);
+                    }
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | LINK as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | node as u64;
                 c.g[A2][0] = full64(&mut r);
@@ -1638,7 +1665,8 @@ mod tests {
 
     // --- RailModifier_ListPushBack. -----------------------------------------------------------
     // Branches: first link has next == 0 (append at head) and chains of 1..4 nodes (walk to
-    // the tail); item next cleared, item prev = tail, tail next = item.
+    // the tail); item next cleared, item prev = tail, tail next = item. Odd `seed / 5` adopts the
+    // chain and the item (every length once).
 
     pair_void!(
         old_rail_modifier_list_push_back,
@@ -1670,6 +1698,12 @@ mod tests {
                     put32(c, at, next);
                     put32(c, at + LINK_PREV, r.next_u32());
                 }
+                if (seed / 5) % 2 == 1 {
+                    for k in 0..=len {
+                        adopt_mod_link(c, NODE_BASE + 0x20 * k);
+                    }
+                    adopt_mod_link(c, HEAD_NODE);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | NODE_BASE as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | HEAD_NODE as u64;
                 c.g[A2][0] = full64(&mut r);
@@ -1682,7 +1716,8 @@ mod tests {
 
     // --- RailModifier_ListUnlink. -------------------------------------------------------------
     // Branches: next null/non-null and prev null/non-null (all four combinations), including
-    // next == prev and next/prev pointing at the link itself.
+    // next == prev and next/prev pointing at the link itself. Odd `seed / 8` adopts the three
+    // links (every case once).
 
     pair_void!(
         old_rail_modifier_list_unlink,
@@ -1715,6 +1750,11 @@ mod tests {
                 };
                 put32(c, LINK + LINK_NEXT, next);
                 put32(c, LINK + LINK_PREV, prev);
+                if (seed / 8) % 2 == 1 {
+                    for at in [LINK, NEXT_NODE, PREV_NODE] {
+                        adopt_mod_link(c, at);
+                    }
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | LINK as u64;
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);

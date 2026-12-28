@@ -19,6 +19,8 @@
 //! | each effect of the list | block + 0x10, link + 0 = next | v-table at link + 8, slot +0x38 |
 //!
 //! The next link and the v-table of a link are read before its call and after the previous one.
+//! The links and the list head are typed (`ModLink`, through the `obj_node` helpers); a link's
+//! v-table word stays guest.
 //! The methods take only `(this, id; f12)`: the register-level body also left the unadjusted
 //! node in `a2` and the caller's `a3` there, and the typed body passes zeros, because no
 //! implementation reads them. The proof (v-table words dumped from `SLUS_207.72`, the class lists
@@ -42,7 +44,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::obj_node::{BLOCK_EFFECTS, mod_link_next, node_instance};
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,15 +73,14 @@ const DESTRUCT_AND_FREE: u64 = 3;
 /// halves are mixed.
 const KEEP_FLAGS: u32 = 0xffff_0300;
 const KILLED_FLAG: u32 = 0x2;
-/// The head of the modifier block's effect list.
-const BLOCK_EFFECTS: u32 = 0x10;
 /// Where each kind of node keeps its v-table pointer (the physics modifier's first word is its
 /// `Active` base's) and the slot of `signal`.
 const ROOT_VTABLE_AT: u32 = 0x0;
 const ROOT_SIGNAL_SLOT: u32 = 0x28;
 const PHYSICS_VTABLE_AT: u32 = 0x4;
 const PHYSICS_SIGNAL_SLOT: u32 = 0x18;
-/// An effect link: the next link, the effect's v-table pointer and the slot of `signal`.
+/// An effect link: the next link (typed), the effect's v-table pointer and the slot of `signal`.
+#[cfg(test)]
 const LINK_NEXT: u32 = 0x0;
 const LINK_VTABLE_AT: u32 = 0x8;
 const EFFECT_SIGNAL_SLOT: u32 = 0x38;
@@ -200,9 +201,9 @@ pub fn modifier_block_handle_event(c: &mut Cpu, block: u64, id: u64, value: FpuF
             value,
         )?;
     }
-    let mut link = rd32(c, at(block, BLOCK_EFFECTS));
+    let mut link = mod_link_next(c, at(block, BLOCK_EFFECTS));
     while link != 0 {
-        let next = rd32(c, at(link, LINK_NEXT));
+        let next = mod_link_next(c, link);
         signal_virtual(c, link, LINK_VTABLE_AT, EFFECT_SIGNAL_SLOT, id, value)?;
         link = next;
     }
@@ -265,8 +266,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};
-    use crate::difftest::{maybe_stale, store32};
+    use crate::difftest::{adopt_stale, maybe_stale, store32};
     use crate::mod_state::ModifierBlock;
+    use ssx3_game_base::obj_node::ModLink;
 
     /// The typed words as the guest lays them out.
     const BLOCK_ROOT: u32 = 0x0;
@@ -457,10 +459,10 @@ mod tests {
             0 => store32(c, BLOCK + BLOCK_UV, UV[1]),
             1 => store32(c, BLOCK + BLOCK_TEXFLIP, TEX[1]),
             2 => store32(c, BLOCK + BLOCK_PHYSICS, PHYS[1]),
-            3 => put32(c, BLOCK + BLOCK_EFFECTS, ALT_LINKS[0]),
+            3 => store32(c, BLOCK + BLOCK_EFFECTS, ALT_LINKS[0]),
             4 => {
                 for link in LINKS {
-                    put32(c, link + LINK_NEXT, 0);
+                    store32(c, link + LINK_NEXT, 0);
                 }
             }
             5 => {
@@ -734,6 +736,13 @@ mod tests {
                 args64(c, &[junk(r, BLOCK), id]);
                 c.f[12] = fpick(r);
                 maybe_stale::<ModifierBlock>(c, r, BLOCK);
+                // The list head and every link typed on half of the seeds.
+                if r.next_u32() % 2 == 0 {
+                    adopt_stale::<ModLink>(c, BLOCK + BLOCK_EFFECTS);
+                    for link in LINKS.into_iter().chain(ALT_LINKS) {
+                        adopt_stale::<ModLink>(c, link);
+                    }
+                }
             },
         );
     }

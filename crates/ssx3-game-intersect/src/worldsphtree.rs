@@ -33,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::read_hash;
+use ssx3_game_base::obj_node::read_box;
 use ssx3_game_base::race::{OverlapKind, OverlapList, overlaps};
 
 type R<T> = Result<T, Unwound>;
@@ -82,8 +83,11 @@ const TREE_BOX: u32 = 0x80;
 const HIT_DIR: u32 = 0x10;
 const HIT_LEN: u32 = 0x40;
 
-/// A box: its minimum (`+0x00`, three floats) and maximum (`+0x10`).
+/// A box in the tests' fixtures: its minimum (`+0x00`, three floats) and maximum (`+0x10`).
+/// The game's (`tBoundBox`) are read with [`box_corners`].
+#[cfg(test)]
 const BOX_MIN: u32 = 0x00;
+#[cfg(test)]
 const BOX_MAX: u32 = 0x10;
 
 const NODE_FLAGS: u32 = 0x08;
@@ -263,6 +267,38 @@ fn boxes_meet(
         }
     }
     true
+}
+
+/// Whether a box held as values (`a`: the corners) meets the box at `b` (`(min, max)` base
+/// addresses), in [`boxes_meet`]'s order of compares and of the loads of `b`.
+fn corners_meet(
+    c: &mut Cpu,
+    a: ([FpuF32; 3], [FpuF32; 3]),
+    b: (u32, u32),
+    cmp: impl Fn(FpuF32, FpuF32) -> bool,
+) -> bool {
+    for axis in 0..3usize {
+        let k = 4 * axis as u32;
+        let b_max = rdf(c, b.1.wrapping_add(k));
+        if !cmp(a.0[axis], b_max) {
+            return false;
+        }
+        let b_min = rdf(c, b.0.wrapping_add(k));
+        if !cmp(b_min, a.1[axis]) {
+            return false;
+        }
+    }
+    true
+}
+
+/// The corners (x, y and z) of the box at `at`: a `tBoundBox` keyed at its address (what
+/// `getBoundBox` answers: typed when one lives there, else the guest bytes, as for instance, cell
+/// and stack boxes).
+pub(crate) fn box_corners(c: &mut Cpu, at: u32) -> ([FpuF32; 3], [FpuF32; 3]) {
+    read_box(c, at, |b| {
+        let xyz = |v: &[f32; 4]| [0, 1, 2].map(|i| FpuF32(v[i].to_bits()));
+        (xyz(&b.min), xyz(&b.max))
+    })
 }
 
 /// The query volume's box (`Q_MIN`, `Q_MAX`) as `boxes_meet` takes it: its second corner first.
@@ -484,12 +520,8 @@ fn node_object_meets_query(c: &mut Cpu, node: u32, q: u32) -> R<bool> {
     }
     let obj = rd32(c, node.wrapping_add(NODE_OBJ));
     let held = call_virtual(c, obj, VSLOT_BOX)? as u32;
-    Ok(boxes_meet(
-        c,
-        (held.wrapping_add(BOX_MIN), held.wrapping_add(BOX_MAX)),
-        query_box(q),
-        FpuF32::lt,
-    ))
+    let corners = box_corners(c, held);
+    Ok(corners_meet(c, corners, query_box(q), FpuF32::lt))
 }
 
 /// `int OverlapList_CollideVolume(this, q, hits, max, mode)`: first the list's objects (flags
@@ -739,7 +771,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image, fill};
+    use crate::difftest::{DATA, Rng, elf_image, fill, hold_live};
+    use ssx3_game_base::obj_node::BoundBox;
 
     const SEEDS: u32 = 250;
     /// This list's gate word (the real bodies run when it is off) and magic.
@@ -1644,6 +1677,12 @@ mod tests {
                     0,
                 ],
             );
+            // Half the seeds: the boxes the getters answer are typed (`tBoundBox`, as the
+            // modifiers' constructors adopt them).
+            if r.next_u32() % 2 == 0 {
+                hold_live::<BoundBox>(c, RBOX_A);
+                hold_live::<BoundBox>(c, RBOX_B);
+            }
         });
     }
 }

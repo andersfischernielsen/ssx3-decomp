@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::read_font;
+use ssx3_game_base::lighting::{read_irradiance, read_player_lights, with_player_lights};
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,14 +80,11 @@ const GRID_MESH_BASE_VTABLE: u32 = 0x0049_3938;
 const GRID_MESH_BASE_VTABLE_OFF: u32 = 0x04;
 
 /// `FXTrail` / `sFontState` layout (`sFontVec3` cursor, count, vecs, quads, flags).
-const TRAIL_CURSOR: u32 = 0x00;
 const TRAIL_COUNT: u32 = 0x0c;
 const TRAIL_VECS: u32 = 0x10;
 const TRAIL_VEC_STRIDE: u32 = 0x0c;
 const TRAIL_QUADS: u32 = 0x50;
 const TRAIL_QUAD_STRIDE: u32 = 0x10;
-const TRAIL_START: u32 = 0xa0;
-const TRAIL_END: u32 = 0xa4;
 
 /// `sGlyphTable` / `sGlyph` layout.
 const GLYPH_CODE: u32 = 0x00;
@@ -113,8 +111,6 @@ const GM_FONT_ENTRY_STRIDE: u32 = 0xa4;
 const GM_FONT_ENTRY_WIDTH: u32 = 0x88;
 const GM_FONT_ENTRY_HEIGHT: u32 = 0x8c;
 const GM_LIGHTING: u32 = 0x6bb0;
-const GM_LIGHTING_BYTES: u32 = 0xa0;
-const GM_LIGHTING_LOOP: u32 = 0x0039_54d8;
 const GM_MATRIX_TOP: u32 = 0x13e4;
 const GM_MATRIX_DEPTH: u32 = 0x13e0;
 const GM_MATRIX_CACHE_VALID: u32 = 0x6b90;
@@ -495,40 +491,51 @@ pub fn font_get_char_width_w(c: &mut Cpu, font_full: u64, ch_full: u64) -> FpuF3
 
 // --- FXTrail_Reset (0x00392d18). ---------------------------------------------------------------
 
-/// `void FXTrail_Reset(FXTrail* trail)` (0x00392d18): clear the cursor, count and the two
-/// endpoint flags.
+/// `void FXTrail_Reset(FXTrail* trail)` (0x00392d18), `cPlayerLights::Clear`: no ambient, no
+/// directional lights, and neither additive flag.
 pub fn fx_trail_reset(c: &mut Cpu, trail_full: u64) {
-    let trail = trail_full as u32;
-    c.sw(trail.wrapping_add(TRAIL_COUNT), 0);
-    Addr(trail.wrapping_add(TRAIL_CURSOR)).write_u64_unaligned(c, 0);
-    c.sw(trail.wrapping_add(TRAIL_CURSOR + 8), 0);
-    c.sw(trail.wrapping_add(TRAIL_END), 0);
-    c.sw(trail.wrapping_add(TRAIL_START), 0);
+    with_player_lights(c, trail_full as u32, |l| {
+        l.num_directional_lights = 0;
+        l.extra_ambient_light = [0.0; 3];
+        l.player_is_additive = 0;
+        l.board_is_additive = 0;
+    });
 }
 
 // --- FXTrail_AddPoint (0x00392d90). ------------------------------------------------------------
 
 /// `void FXTrail_AddPoint(FXTrail* t, const sFontQuad* quad, const sFontVec3* vec)`
-/// (0x00392d90): append the 12-byte vector and 16-byte quad at `count`, then increment the
-/// count.
+/// (0x00392d90), `cPlayerLights::AddDirectional(colour, direction)`: append the 12-byte colour
+/// and 16-byte direction at `count`, then increment the count. A count outside the five slots
+/// (the game never reaches one) writes the words past the object, as the old body did.
 pub fn fxtrail_add_point(c: &mut Cpu, state_full: u64, quad_full: u64, vec_full: u64) {
     let state = state_full as u32;
     let quad = quad_full as u32;
     let vec = vec_full as u32;
-    let count = c.lw(state.wrapping_add(TRAIL_COUNT)) as u32;
-    let vec_slot = state.wrapping_add(count.wrapping_mul(TRAIL_VEC_STRIDE));
     let lo = Addr(vec).read_u64_unaligned(c);
-    let word = c.lw(vec.wrapping_add(8));
+    let word = c.lw(vec.wrapping_add(8)) as u32;
+    let direction = c.bus.read128(quad);
+    let count = read_player_lights(c, state, |l| l.num_directional_lights) as u32;
+    if count < 5 {
+        let colour = [lo as u32, (lo >> 32) as u32, word].map(f32::from_bits);
+        let direction = [0, 32, 64, 96].map(|s| f32::from_bits((direction >> s) as u32));
+        with_player_lights(c, state, |l| {
+            l.directional_light_colours[count as usize] = colour;
+            l.directional_light_directions[count as usize] = direction;
+            l.num_directional_lights = count as i32 + 1;
+        });
+        return;
+    }
+    let vec_slot = state.wrapping_add(count.wrapping_mul(TRAIL_VEC_STRIDE));
     Addr(vec_slot.wrapping_add(TRAIL_VECS)).write_u64_unaligned(c, lo);
-    c.sw(vec_slot.wrapping_add(TRAIL_VECS + 8), word);
-
-    let count2 = c.lw(state.wrapping_add(TRAIL_COUNT)) as u32;
-    let q = c.bus.read128(quad);
-    let quad_slot = state.wrapping_add(count2.wrapping_mul(TRAIL_QUAD_STRIDE));
-    c.bus.write128(quad_slot.wrapping_add(TRAIL_QUADS), q);
-
-    let next = (c.lw(state.wrapping_add(TRAIL_COUNT)) as u32).wrapping_add(1);
-    c.sw(state.wrapping_add(TRAIL_COUNT), next as u64);
+    c.sw(vec_slot.wrapping_add(TRAIL_VECS + 8), word as u64);
+    let quad_slot = state.wrapping_add(count.wrapping_mul(TRAIL_QUAD_STRIDE));
+    c.bus
+        .write128(quad_slot.wrapping_add(TRAIL_QUADS), direction);
+    c.sw(
+        state.wrapping_add(TRAIL_COUNT),
+        count.wrapping_add(1) as u64,
+    );
 }
 
 // --- Renderer_BuildSineTable (0x00392df0). -----------------------------------------------------
@@ -860,25 +867,14 @@ pub fn ps2_graphics_man_get_screen_height(c: &mut Cpu, this_full: u64) -> i32 {
     c.lw(entry.wrapping_add(GM_FONT_ENTRY_HEIGHT)) as u32 as i32
 }
 
-/// `void PS2GraphicsMan_SetLighting(self, src)` (0x003955d0): copy the `0xa0`-byte lighting block
-/// to `self + 0x6bb0` in 0x20-byte quadword pairs.
+/// `void PS2GraphicsMan_SetLighting(self, src)` (0x003955d0): copy the `0xa0`-byte lighting set
+/// (`src` a typed `cIrradiance` when one lives there) to the manager's own copy at
+/// `self + 0x6bb0` (guest words: render data).
 pub fn ps2_graphics_man_set_lighting(c: &mut Cpu, this_full: u64, src_full: u64) {
-    let mut dst = (this_full as u32).wrapping_add(GM_LIGHTING);
-    let mut src = src_full as u32;
-    let end = src.wrapping_add(GM_LIGHTING_BYTES);
-    loop {
-        let lo = c.bus.read128(src);
-        let hi = c.bus.read128(src.wrapping_add(0x10));
-        c.bus.write128(dst, lo);
-        c.bus.write128(dst.wrapping_add(0x10), hi);
-        src = src.wrapping_add(0x20);
-        dst = dst.wrapping_add(0x20);
-        if src == end {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, GM_LIGHTING_LOOP);
-        }
+    let dst = (this_full as u32).wrapping_add(GM_LIGHTING);
+    let set = read_irradiance(c, src_full as u32, |i| i.qwords());
+    for (k, q) in set.into_iter().enumerate() {
+        c.bus.write128(dst.wrapping_add(16 * k as u32), q);
     }
 }
 
@@ -1335,6 +1331,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, SP, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::lighting::{Irradiance, PlayerLights};
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x3750;
@@ -1930,6 +1927,10 @@ mod tests {
                 let mut r = prepare(c, seed, 0x0039_2d18);
                 let trail = OBJ + 4 * (seed % 2);
                 fill(c, &mut r, trail, 0x108 / 4);
+                // The player lights are a live typed object on half the seeds.
+                if seed / 2 % 2 == 1 {
+                    c.object::<PlayerLights>(trail);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | trail as u64;
             },
             fakes::kernel_map,
@@ -1958,9 +1959,16 @@ mod tests {
                 let vec = OBJ + 0x1000 + 4 * (seed % 2);
                 let quad = OBJ + 0x2000 + 16 * (seed % 2);
                 fill(c, &mut r, state, 0x100 / 4);
-                put32(c, state + TRAIL_COUNT, seed % 5);
+                // Counts 0..4 fill a slot; 5..7 (seeds 6 mod 7, never reached in the game) take
+                // the raw path past the object and are never adopted.
+                let out_of_range = seed % 7 == 6;
+                let count = if out_of_range { 5 + seed % 3 } else { seed % 5 };
+                put32(c, state + TRAIL_COUNT, count);
                 fill(c, &mut r, OBJ + 0x1000, 0x40 / 4);
                 fill(c, &mut r, OBJ + 0x2000, 0x40 / 4);
+                if !out_of_range && seed / 5 % 2 == 1 {
+                    c.object::<PlayerLights>(state);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | state as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | quad as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | vec as u64;
@@ -2612,6 +2620,10 @@ mod tests {
                 let src = OBJ + 0x8000;
                 fill(c, &mut r, OBJ, 0x6c60 / 4);
                 fill(c, &mut r, src, 0xa0 / 4);
+                // The source is a live typed irradiance set on half the seeds.
+                if seed / 2 % 2 == 1 {
+                    c.object::<Irradiance>(src);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | OBJ as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | src as u64;
             },

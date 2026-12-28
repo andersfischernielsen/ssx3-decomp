@@ -17,7 +17,8 @@
 //! `Nash_GatherVisible` and its cull/collect callees (which write it through the pointer) and
 //! read by the four render passes, whose fog and flare passes hand list pointers inside it to
 //! register-level managers. The pass signatures are unchanged (guest world pointer). The
-//! graphics, view, camera, renderer and packet objects stay in guest RAM at their real
+//! view manager is typed (`ssx3_game_base::view_man`; each view's rect goes to the viewport
+//! setter by pointer). The graphics, renderer and packet objects stay in guest RAM at their real
 //! layouts (named offsets below); every callee is called by address (`call_full`, whole 64-bit
 //! lanes), virtual calls through `VSlot`.
 //!
@@ -46,6 +47,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::lens::with_lens_views;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::view_man::{RECT_STRIDE, VIEW_RECT, current_camera, view_count, with_view_man};
 use ssx3_game_bx::matrix_math::mat4_inverse_value;
 
 type R<T> = Result<T, Unwound>;
@@ -104,13 +106,8 @@ const LOADER_STEP: u32 = 0x10;
 const RENDERER_VTABLE: u32 = 0x0c;
 const BEGIN_PASS_SLOT: u32 = 0x20;
 
-// --- The view manager and cameras. -------------------------------------------------------------
+// --- The cameras. -------------------------------------------------------------------------------
 
-const VIEWS_CAMERAS: u32 = 0x04;
-const VIEWS_COUNT: u32 = 0x10;
-const VIEWS_CURRENT: u32 = 0x14;
-/// Per-view viewport records, 16 bytes each.
-const VIEWS_VIEWPORTS: u32 = 0x18;
 const CAMERA_TRANSFORM: u32 = 0x40;
 
 // --- The graphics manager. ---------------------------------------------------------------------
@@ -332,16 +329,13 @@ fn render_view(c: &mut Cpu, this64: u64, i: u32, frame: u32) -> R<()> {
     gfx_call(c, V_BEGIN_VIEW, &[])?;
 
     let views = module(c, this, |g| g.view_man);
-    c.sw(views.wrapping_add(VIEWS_CURRENT), sx(i));
+    with_view_man(c, views, |v| v.current_view = i);
     let views = module(c, this, |g| g.view_man);
-    let current = lw(c, views.wrapping_add(VIEWS_CURRENT));
-    let camera = lw(
-        c,
-        views
-            .wrapping_add(current.wrapping_shl(2))
-            .wrapping_add(VIEWS_CAMERAS),
-    );
-    let viewport = views.wrapping_add(i.wrapping_shl(4).wrapping_add(VIEWS_VIEWPORTS));
+    let camera = current_camera(c, views);
+    // The view's rect goes to the viewport setter by pointer (it reads it with `view_rect_at`).
+    let viewport = views
+        .wrapping_add(VIEW_RECT)
+        .wrapping_add(i.wrapping_mul(RECT_STRIDE));
     gfx_call(c, V_SET_VIEWPORT, &[sx(viewport), 1])?;
     // `gfx->LoadMatrix(&camera->view)`: the typed loader takes the matrix by value; any other
     // implementation reads it from the camera's guest bytes.
@@ -560,22 +554,23 @@ pub fn game_module_render(c: &mut Cpu, this64: u64) -> R<u64> {
     c.sw(gfx.wrapping_add(GFX_DRAW_TEXTURE), t);
     let t = c.lw(textures.wrapping_add(display.wrapping_shl(2)));
     c.sw(gfx.wrapping_add(GFX_DISPLAY_TEXTURE), t);
-    let view_count = |c: &mut Cpu| {
+    // `m_uiNumView`, as the sign-extended word the old code loaded.
+    let num_view = |c: &mut Cpu| {
         let views = module(c, this, |g| g.view_man);
-        c.lw(views.wrapping_add(VIEWS_COUNT))
+        sx(view_count(c, views))
     };
     let model_state = module(c, this, |g| g.lens_fx_man);
-    let n = view_count(c);
+    let n = num_view(c);
     with_lens_views(c, model_state, |v| v.view_count = n as i32);
-    let n = view_count(c);
+    let n = num_view(c);
     c.sw(gfx.wrapping_add(GFX_VIEW_COUNT), n);
-    if view_count(c) != 0 {
+    if num_view(c) != 0 {
         with_stack(c, LOOP_FRAME, |c, frame| {
             let mut i = 0u32;
             loop {
                 render_view(c, this64, i, frame)?;
                 i = i.wrapping_add(1);
-                if sx(i) >= view_count(c) {
+                if sx(i) >= num_view(c) {
                     return Ok(());
                 }
             }
@@ -629,9 +624,13 @@ mod tests {
 
     use super::*;
     use crate::difftest::fakes::{self, FAKE, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, adopt_stale, fill, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
+    use ssx3_game_base::view_man::{
+        CAMERAS as VIEWS_CAMERAS, CURRENT_VIEW as VIEWS_CURRENT, GameViewMan,
+        NUM_VIEW as VIEWS_COUNT,
+    };
 
     /// This module's gate word and magic.
     const GATE: u32 = DATA + 0x3710;
@@ -1133,6 +1132,10 @@ mod tests {
         } else {
             THIS as u64
         };
+        // Half of the seeds over a live typed view manager.
+        if r.next_u32() % 2 == 0 {
+            adopt_stale::<GameViewMan>(c, VIEWS);
+        }
     }
 
     #[test]

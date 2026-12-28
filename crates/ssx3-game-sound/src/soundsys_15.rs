@@ -9,9 +9,11 @@
 //! bodies'.
 //!
 //! `Audio_PlayPushedSound` is the dispatcher-shaped old loop with an event back edge in its echo
-//! timer loop (`0x0029_0a78`); the typed body uses a structured echo loop and
-//! `deliver_event_here` at the back edge, and the adapter hands mid-function resumes back to the
-//! old code.
+//! timer loop (`0x0029_0a78`); the typed body uses a structured echo loop without the back edge,
+//! and the adapter hands mid-function resumes back to the old code. The audio system's
+//! `cBankSys::_vb$12cBankManager` word (`p[0]`) is read with `audio_vbase` (typed once adopted);
+//! the level's gain pointer names a `tSoundVolume` record's `appliedVolume`, read with
+//! `read_volume_at` (an indexed gain, which is no record, through a window on the word).
 //!
 //! Floats: the pushed-sound scale/clamp uses `FpuF32` (`from_i32`, `mul`, `lt`, `le`, `to_i32`)
 //! so every conversion and comparison follows the PS2 FPU. The remaining functions have no
@@ -21,7 +23,6 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::soundsys_10::{bm, bm_mut};
@@ -29,7 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::read_audio;
+use ssx3_game_base::audio::{GP_SSX_AUDIO, SsxAudio, audio_vbase, read_audio, read_volume_at};
 use ssx3_game_base::race::{Ai, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -112,12 +113,17 @@ const PUSHED_ECHO_COUNT: u32 = 0x4;
 const PUSHED_ECHO_GAIN: u32 = 0x8;
 const PUSHED_ECHO_VOLUME: u32 = 0xc;
 const PUSHED_BANK_STATE_ON: u32 = 1;
-/// The entry/end/head addresses of the old dispatcher (for the adapter's resume fallback).
+/// The entry/end addresses of the old dispatcher (for the adapter's resume fallback).
 const PUSHED_ENTRY: u32 = 0x0029_06b8;
 const PUSHED_END: u32 = 0x0029_0b54;
-const PUSHED_ECHO_HEAD: u32 = 0x0029_0a78;
 
 const F127_BITS: u32 = 0x42fe_0000;
+
+/// `mSoundVolume` (`tSoundVolume[11]`, 0x10 each) in the audio system, and `appliedVolume`
+/// within a record: what `GetChannelGainPtr` hands out for a group.
+const SOUND_VOLUMES: u32 = 0x62bc;
+const SOUND_VOLUME_COUNT: u32 = 11;
+const APPLIED_VOLUME: u32 = 0xc;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -203,6 +209,22 @@ fn mute_flag(c: &mut Cpu, sys: u32, depth: u32) -> u32 {
     }
 }
 
+/// The gain word a `GetChannelGainPtr` answer names: `&mSoundVolume[group].appliedVolume` of the
+/// live audio system (read through its record, `read_volume_at`), else (an indexed gain of group
+/// 4 at `+0x636c`, or a fixture's word) a window on the word, as the old `lw`.
+fn channel_gain(c: &mut Cpu, gain_ptr: u32) -> u32 {
+    let record = gain_ptr.wrapping_sub(APPLIED_VOLUME);
+    let gp = c.g[GP][0] as u32;
+    let audio = c.bus.read32(gp.wrapping_add(GP_SSX_AUDIO as u32));
+    let rel = record.wrapping_sub(audio.wrapping_add(SOUND_VOLUMES));
+    let size = SsxAudio::SOUND_VOLUME_SIZE;
+    if audio != 0 && rel < SOUND_VOLUME_COUNT * size && rel.is_multiple_of(size) {
+        read_volume_at(c, record, |v| v.applied_volume.to_bits())
+    } else {
+        c.peek_at(&[gain_ptr], |c| rd32(c, gain_ptr))
+    }
+}
+
 /// The echo timers of `Audio_PlayPushedSound` (states 0x290a1c .. 0x290b10): for every echo
 /// below the computed volume, call `BankMonitor_AddTimer` with the accumulated delay, decaying
 /// the volume by the gain percentage and ending when the count or volume reaches zero.
@@ -219,7 +241,7 @@ fn pushed_echoes(
     let echo = echo_base.wrapping_add(depth.wrapping_mul(PUSHED_ECHO_STRIDE));
     let count_word = rd32(c, echo.wrapping_add(PUSHED_ECHO_COUNT));
     if (count_word as i32) <= 0 {
-        let sys_pop = rd32(c, p);
+        let sys_pop = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
         return Ok(pop_pushed_level(c, sys_pop, handle));
     }
     // 0x290a44: first echo volume from the entry volume, the volume percentage and the gain.
@@ -245,14 +267,11 @@ fn pushed_echoes(
             q
         };
         if vol == 0 {
-            let sys_pop = rd32(c, p);
+            let sys_pop = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
             return Ok(pop_pushed_level(c, sys_pop, handle));
         }
-        if event_due(c) {
-            deliver_event_here(c, PUSHED_ECHO_HEAD);
-        }
         // 0x290a78: one timer.
-        let sys_l = rd32(c, p);
+        let sys_l = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
         let depth_now = bm(c, sys_l, |a| a.opts_inst as u32);
         let banks_arr = read_audio(c, p, |a| a.bank_sys_bank);
         let samples_arr = read_audio(c, p, |a| a.bank_sys_patch);
@@ -280,7 +299,7 @@ fn pushed_echoes(
         let left = left_word as i32;
         let next_count = left_word.wrapping_sub(1);
         if left <= 0 {
-            let sys_pop = rd32(c, p);
+            let sys_pop = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
             return Ok(pop_pushed_level(c, sys_pop, handle));
         }
         // 0x290ad0 .. 0x290ae8: next volume and delay.
@@ -399,7 +418,7 @@ pub fn crowd_audio_start_anticipate(c: &mut Cpu, this: u32, index: u32) -> R<()>
 /// the bank monitor with its bank/sample, queue the echo timers, then pop the level. Returns the
 /// sound handle.
 pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
-    let sys = rd32(c, p);
+    let sys = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
     let depth = bm(c, sys, |a| a.opts_inst as u32);
     let depth4 = depth.wrapping_shl(2);
     let vol_base = bm(c, sys, |a| a.opts_base_vol);
@@ -419,8 +438,7 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
         let scale_table = bm(c, sys, |a| a.opts_vol_control);
         let scale_ptr = rd32(c, scale_table.wrapping_add(depth4));
         if scale_ptr != 0 {
-            // The scale is a volume control inside the audio system: peeked where it is read.
-            let scale = FpuF32(c.peek_at(&[scale_ptr], |c| rd32(c, scale_ptr)));
+            let scale = FpuF32(channel_gain(c, scale_ptr));
             let limit = FpuF32(F127_BITS);
             let scaled = |c: &mut Cpu| FpuF32::from_i32(rd32(c, vol_at) as i32) * scale;
             let v = scaled(c);
@@ -457,13 +475,13 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
         }
     }
     // 0x290904: play under the sound lock.
-    let sys_lock = rd32(c, p);
+    let sys_lock = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
     let depth_before = bm(c, sys_lock, |a| a.opts_inst as u32);
     let _ = gcall(c, SND_LOCK, [])?;
     // pushed_bank_of: bank[depth_before] entry's value when its state word is 1, else -1.
     let banks_ptr = read_audio(c, p, |a| a.bank_sys_bank);
     let bank_index = rd32(c, banks_ptr.wrapping_add(depth_before.wrapping_shl(2)));
-    let sys_bank = rd32(c, p);
+    let sys_bank = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
     let banks_base = bm(c, sys_bank, |a| a.bank_manager_bank);
     let bank_entry = banks_base.wrapping_add(bank_index.wrapping_mul(PUSHED_BANK_STRIDE));
     let bank = if rd32(c, bank_entry) == PUSHED_BANK_STATE_ON {
@@ -472,7 +490,7 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
         0xffff_ffff
     };
     // 0x290948: SND_Play(bank, sample[depth_before], &params[depth_after]).
-    let sys_play = rd32(c, p);
+    let sys_play = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
     let samples_ptr = read_audio(c, p, |a| a.bank_sys_patch);
     let depth4_before = depth_before.wrapping_shl(2);
     let depth_after = bm(c, sys_play, |a| a.opts_inst as u32);
@@ -483,7 +501,7 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
     let handle = c.g[V0][0];
     let _ = gcall(c, SND_UNLOCK, [])?;
     // 0x2909b0: register the instance with the bank monitor.
-    let sys_after_unlock = rd32(c, p);
+    let sys_after_unlock = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
     let inst;
     if (handle as i64) >= 0 {
         let mon_a = sys_after_unlock.wrapping_add(PUSHED_MONITOR);
@@ -494,7 +512,7 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
         )?;
         inst = c.g[V0][0];
         if inst == 0 {
-            let sys_e = rd32(c, p);
+            let sys_e = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
             return pushed_echoes(c, p, sys_e, entry_volume, depth4_before, handle);
         }
     } else {
@@ -502,7 +520,7 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
         let depth_now = bm(c, sys_after_unlock, |a| a.opts_inst as u32);
         let keep_base = bm(c, sys_after_unlock, |a| a.opts_close_on_end);
         let keep = rd32(c, keep_base.wrapping_add(depth_now.wrapping_shl(2)));
-        let sys_b = rd32(c, p);
+        let sys_b = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
         if keep != 0 {
             return Ok(pop_pushed_level(c, sys_b, handle));
         }
@@ -514,12 +532,12 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
         )?;
         inst = c.g[V0][0];
         if inst == 0 {
-            let sys_e = rd32(c, p);
+            let sys_e = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
             return pushed_echoes(c, p, sys_e, entry_volume, depth4_before, handle);
         }
     }
     // 0x2909d0: set the bank and sample on the instance.
-    let sys_s = rd32(c, p);
+    let sys_s = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
     let banks_ptr = read_audio(c, p, |a| a.bank_sys_bank);
     let bank_index = rd32(c, banks_ptr.wrapping_add(depth4_before));
     let banks_base = bm(c, sys_s, |a| a.bank_manager_bank);
@@ -536,7 +554,7 @@ pub fn audio_play_pushed_sound(c: &mut Cpu, p: u32) -> R<u64> {
         SOUND_REQUEST_SET_BANK_SAMPLE,
         [inst as u32, bank, sample, inst as u32],
     )?;
-    let sys_e = rd32(c, p);
+    let sys_e = audio_vbase(c, p, SsxAudio::BANK_SYS_VBASE);
     pushed_echoes(c, p, sys_e, entry_volume, depth4_before, handle)
 }
 
@@ -648,8 +666,9 @@ mod tests {
     const GRR_HUMAN: u32 = 0x874;
     const GRR_LOCAL: u32 = 0x87c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_game_base::vbase::VbPtr;
 
     const GATE: u32 = DATA + 0x23c0;
     const MAGIC: u32 = 0x5e20_002d;
@@ -709,6 +728,8 @@ mod tests {
     const BANKS: u32 = DATA + 0x27600;
     const PBANKS: u32 = DATA + 0x27900;
     const PSAMPLES: u32 = DATA + 0x27a00;
+    /// A live audio system (`gSSXAudio`) whose volume record holds the scale on the typed seeds.
+    const AUDIO: u32 = DATA + 0x40000;
 
     const RIDER_AI_INDEX: u32 = 0x0014_0b80;
     const GRR_AI_INDEX: u32 = 0x86c;
@@ -1144,8 +1165,16 @@ mod tests {
                 0x7f7f_ffff,
             ];
             let s = scales[((seed / 5) % scales.len() as u32) as usize];
-            put32(c, SCALE_WORDS, s);
-            put32(c, SCALES + depth * 4, SCALE_WORDS);
+            // On the typed seeds the scale is `appliedVolume` of one of the live audio
+            // system's volume records (adopted at the end).
+            let word = if typed_audio(seed) {
+                c.bus.write32(GAME_GP + GP_SSX_AUDIO as u32, AUDIO);
+                AUDIO + SOUND_VOLUMES + 0x10 * (seed / 2 % SOUND_VOLUME_COUNT) + APPLIED_VOLUME
+            } else {
+                SCALE_WORDS
+            };
+            put32(c, word, s);
+            put32(c, SCALES + depth * 4, word);
         }
         // Echo entry for the (possibly mutated) depths: fill both so either depth is valid.
         let counts = [0i32, -1, 1, 2, 3, 4];
@@ -1223,6 +1252,16 @@ mod tests {
             put32(c, JOURNAL_CTR + i * 4, 0);
         }
         c.g[A0][0] = sx(P);
+        // About half of the seeds: `p[0]` is the adopted virtual-base word and the audio system
+        // is live (both blocks made stale).
+        if typed_audio(seed) {
+            crate::difftest::adopt_stale::<VbPtr>(c, P + PUSHED_SOUND_ROOT);
+            crate::difftest::adopt_stale::<SsxAudio>(c, AUDIO);
+        }
+    }
+
+    fn typed_audio(seed: u32) -> bool {
+        seed.wrapping_mul(0x9e37_79b9) >> 31 == 1
     }
 
     wrapped!(old_play_pushed, ssx3_ee::s07::f_002906b8__generated);

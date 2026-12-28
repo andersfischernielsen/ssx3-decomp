@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -118,7 +119,7 @@ const GP_WORLD: i32 = -0x848;
 const GP_ENGINE: i32 = -0x84c;
 const GP_VIEW_RESET_FLOAT: i32 = -0x4788;
 const GP_SCRIPT_DB: i32 = 0x3f8;
-/// World to race, race to the rider array (`+0x84` both).
+/// World to race, race to the view manager (`GameModule::view_man`, `+0x84` both).
 const WORLD_RACE: u32 = 0x84;
 #[cfg(test)]
 const RACE_RIDERS: u32 = 0x84;
@@ -253,11 +254,11 @@ fn copy_matrix(c: &mut Cpu, dst: u32) {
     }
 }
 
-/// The rider that `owner` indexes: the word after `riders[owner]` of the race.
+/// The camera that `owner` indexes: `PlayerCamera[owner]` of the race's view manager (an index
+/// past the two cameras reads the neighbouring word, as the raw word did).
 fn rider_of(c: &mut Cpu, race: u32, owner: u32) -> u32 {
-    let riders = c.read_object::<GameModule, _>(race, |g| g.view_man);
-    let at = riders.wrapping_add(owner << 2).wrapping_add(4);
-    rd32(c, at)
+    let views = c.read_object::<GameModule, _>(race, |g| g.view_man);
+    view_camera(c, views, owner)
 }
 
 // --- The scripted camera object. ---------------------------------------------------------------
@@ -1030,6 +1031,10 @@ mod tests {
         noise(c, r, OBJ2, 8);
         put32(c, OBJ2 + RIDER_OBJ_VTABLE, VT2);
         fake_slots(c, r, VT2, &[RIDER_OBJ_SLOT]);
+        // Half the seeds: the view manager is a live typed object with wrong bytes behind it.
+        if r.next_u32() % 2 == 1 {
+            crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, ARRAY);
+        }
     }
 
     // --- Tests. ---------------------------------------------------------------------------------

@@ -27,6 +27,7 @@ use ssx3_game_base::emitter::{
 };
 
 use crate::call::{call_ptr, guest};
+use ssx3_game_base::emitter_rings::{read_colour, ring_quads};
 
 mod bezier;
 mod fog;
@@ -473,19 +474,19 @@ fn ring_batches(size: i32, head: i32, per: i32, batches: i32) -> Vec<RingBatch> 
 /// A ring's entries for a batch (`stride` bytes each): from `i1`, the
 /// wrapped part from the start, the entry at `end`.
 fn ring_part(c: &mut Cpu, ring: u32, b: &RingBatch) -> Vec<u128> {
-    let mut v = qwords(c, ring + 16 * b.i1 as u32, b.first.max(0) as u32);
-    extend_qwords(&mut v, c, ring, b.wrap.max(0) as u32);
-    v.push(q(c, ring + 16 * b.end as u32));
+    let mut v = ring_quads(c, ring, b.i1 as u32, b.first.max(0) as u32);
+    v.extend(ring_quads(c, ring, 0, b.wrap.max(0) as u32));
+    v.extend(ring_quads(c, ring, b.end as u32, 1));
     v
 }
 
 /// A colour ring's words for a batch, one lane per byte (V4-8).
 fn colour_part(c: &mut Cpu, ring: u32, b: &RingBatch) -> Vec<u128> {
     let mut cols: Vec<u32> = (0..b.first.max(0) as u32)
-        .map(|i| r32(c, ring + 4 * (b.i1 as u32 + i)))
+        .map(|i| read_colour(c, ring, (b.i1 as u32).wrapping_add(i)))
         .collect();
-    cols.extend((0..b.wrap.max(0) as u32).map(|i| r32(c, ring + 4 * i)));
-    cols.push(r32(c, ring + 4 * b.end as u32));
+    cols.extend((0..b.wrap.max(0) as u32).map(|i| read_colour(c, ring, i)));
+    cols.push(read_colour(c, ring, b.end as u32));
     cols.iter()
         .map(|&w| q4(std::array::from_fn(|l| (w >> (8 * l)) & 0xff)))
         .collect()
@@ -1438,6 +1439,35 @@ mod emitter_tests {
                     .collect();
                 assert_eq!(b.colours, cols);
                 done += count;
+            }
+        }
+    }
+
+    /// Adopted rings (typed arrays the raw guest words no longer reflect) give the same
+    /// batches as the guest words they were adopted from.
+    #[test]
+    fn adopted_rings_give_the_same_batches() {
+        use ssx3_game_base::emitter_rings::{adopt_colour_ring, adopt_quad_ring};
+        let mut r = Rng(0x7a11_ed0f_5eed_0001);
+        for (size, head, av) in [(5, 2, 0), (64, 10, 1), (100, 99, 0), (130, 7, 1)] {
+            let mut c = Cpu::detached();
+            emitter(&mut c, &mut r, size, head, av);
+            let raw_d = ring_emitter_batches(&mut c, E, 64, |s| (s >> 6) + 1, false).expect("ring");
+            let raw_m = ring_emitter_batches(&mut c, E, 43, |s| s / 43 + 1, true).expect("ring");
+            for (ring, len) in [(RA, 16 * 400), (RB, 16 * 400), (RC, 4 * 400)] {
+                c.note_block(ring, len);
+            }
+            adopt_quad_ring(&mut c, RA);
+            adopt_quad_ring(&mut c, RB);
+            adopt_colour_ring(&mut c, RC);
+            let typed_d =
+                ring_emitter_batches(&mut c, E, 64, |s| (s >> 6) + 1, false).expect("ring");
+            let typed_m = ring_emitter_batches(&mut c, E, 43, |s| s / 43 + 1, true).expect("ring");
+            for (raw, typed) in [(raw_d.1, typed_d.1), (raw_m.1, typed_m.1)] {
+                assert_eq!(raw.len(), typed.len());
+                for (p, q) in raw.iter().zip(typed.iter()) {
+                    assert_eq!((&p.a, &p.b, &p.colours), (&q.a, &q.b, &q.colours));
+                }
             }
         }
     }

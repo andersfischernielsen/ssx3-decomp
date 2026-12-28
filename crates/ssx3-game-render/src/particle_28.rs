@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_dyn_emitter, read_particle_emitter};
+use ssx3_game_base::emitter_rings::ring_quads;
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,12 +110,6 @@ const BLOCK_TAIL_TAG: u64 = 0x8800_u64 << 45;
 const EMITTER_COPY_HEAD: u32 = 0x0038_0650;
 const DYNAMIC_LOOP_HEAD: u32 = 0x0038_0890;
 const DYNAMIC_DESCRIPTOR_HEAD: u32 = 0x0038_0930;
-const DYNAMIC_POSITIONS_HEAD: u32 = 0x0038_0a60;
-const DYNAMIC_POSITIONS_WRAP_HEAD: u32 = 0x0038_0a98;
-const DYNAMIC_POSITIONS_LAST_HEAD: u32 = 0x0038_0ac8;
-const DYNAMIC_VELOCITIES_HEAD: u32 = 0x0038_0b08;
-const DYNAMIC_VELOCITIES_WRAP_HEAD: u32 = 0x0038_0b40;
-const DYNAMIC_VELOCITIES_LAST_HEAD: u32 = 0x0038_0b70;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -150,24 +145,20 @@ fn sdiv(n: i32, d: i32) -> (i32, i32) {
     }
 }
 
-/// A `CopyQuads` loop: read a quad, write it, advance both pointers by 16 until `dst == end`;
-/// check the event at each back edge under `head`.
-fn copy_quads(c: &mut Cpu, src: &mut u32, dst: &mut u32, end: u32, head: u32) {
-    if *dst == end {
-        return;
-    }
-    loop {
-        let q = c.bus.read128(*src);
-        c.bus.write128(*dst, q);
-        *dst = dst.wrapping_add(QUAD_BYTES);
-        let more = *dst != end;
-        *src = src.wrapping_add(QUAD_BYTES);
-        if !more {
-            break;
+/// A `CopyQuads` loop over a particle ring: write the ring's quadwords `from..` into the packet
+/// at `*dst` until it reaches `end` (a do-while like the old loop, 16 bytes per quad). The ring is
+/// read through [`ring_quads`] (one lookup per run, in chunks so a runaway count stays bounded in
+/// memory); quadwords past a typed ring's end read the guest words, as the old raw loop did. The
+/// old loop's event back edge is not kept (native code charges no cycles).
+fn copy_ring(c: &mut Cpu, ring: u32, from: u32, dst: &mut u32, end: u32) {
+    let mut from = from;
+    while *dst != end {
+        let n = (end.wrapping_sub(*dst) / QUAD_BYTES).clamp(1, 256);
+        for q in ring_quads(c, ring, from, n) {
+            c.bus.write128(*dst, q);
+            *dst = dst.wrapping_add(QUAD_BYTES);
         }
-        if event_due(c) {
-            deliver_event_here(c, head);
-        }
+        from = from.wrapping_add(n);
     }
 }
 
@@ -427,88 +418,64 @@ pub fn ps2_graphics_man_draw_dynamic_emitter(c: &mut Cpu, gm: u32, emitter: u32)
             };
             let pad = BATCH_QUADS.wrapping_sub(over).wrapping_sub(first);
 
-            // The two ring indices: start rem1 from the old `done`, end rem2 from the new `done`
-            // (the old body uses `done - 1` in the final-batch branch).
-            let (pos_base, last_vel_src, last_pos_src) = if not_last {
+            // The last quad's ring index rem2 comes from the new `done` (the old body uses
+            // `done - 1` in the final-batch branch).
+            let rem2 = if not_last {
                 let div2_n = done_after.wrapping_add(cursor_plus1);
-                let (_q2, r2) = sdiv(div2_n as i32, size as i32);
-                let rem2_off = (r2 as u32).wrapping_shl(4);
-                let (pos, vel) = (positions, velocities);
-                (pos, vel.wrapping_add(rem2_off), pos.wrapping_add(rem2_off))
+                sdiv(div2_n as i32, size as i32).1 as u32
             } else {
                 let div2_n = done_after.wrapping_sub(1).wrapping_add(cursor_plus1);
-                let vel = velocities;
-                let (_q2, r2) = sdiv(div2_n as i32, size as i32);
-                let pos = positions;
-                let rem2_off = (r2 as u32).wrapping_shl(4);
-                (pos, vel.wrapping_add(rem2_off), pos.wrapping_add(rem2_off))
+                sdiv(div2_n as i32, size as i32).1 as u32
             };
 
-            let start_off = rem1.wrapping_shl(4);
             let first_bytes = first.wrapping_shl(4);
             let pad_bytes = pad.wrapping_shl(4);
 
             // positions[rem1 .. rem1 + first]
-            let mut src = pos_base.wrapping_add(start_off);
             let mut dst = p;
-            let end = p.wrapping_add(first_bytes);
-            copy_quads(c, &mut src, &mut dst, end, DYNAMIC_POSITIONS_HEAD);
+            copy_ring(c, positions, rem1, &mut dst, p.wrapping_add(first_bytes));
             p = dst;
 
             // positions[0 .. over]
             if (over as i32) > 0 {
-                let wrap_base = positions;
-                let wrap_end = p.wrapping_add(over.wrapping_shl(4));
-                let mut src = wrap_base;
                 let mut dst = p;
-                copy_quads(c, &mut src, &mut dst, wrap_end, DYNAMIC_POSITIONS_WRAP_HEAD);
-                p = dst;
-            }
-
-            // last position quad from positions + rem2*16
-            let last_end = p.wrapping_add(QUAD_BYTES);
-            let mut src = last_pos_src;
-            let mut dst = p;
-            copy_quads(c, &mut src, &mut dst, last_end, DYNAMIC_POSITIONS_LAST_HEAD);
-            p = dst;
-
-            // velocities[rem1 .. rem1 + first], after the padding
-            let vel_base = velocities;
-            let vel_start = vel_base.wrapping_add(start_off);
-            let vel_dest = p.wrapping_add(pad_bytes);
-            let vel_end = vel_dest.wrapping_add(first_bytes);
-            let mut src = vel_start;
-            let mut dst = vel_dest;
-            copy_quads(c, &mut src, &mut dst, vel_end, DYNAMIC_VELOCITIES_HEAD);
-            p = dst;
-
-            // velocities[0 .. over]
-            if (over as i32) > 0 {
-                let wrap_base = velocities;
-                let wrap_end = p.wrapping_add(over.wrapping_shl(4));
-                let mut src = wrap_base;
-                let mut dst = p;
-                copy_quads(
+                copy_ring(
                     c,
-                    &mut src,
+                    positions,
+                    0,
                     &mut dst,
-                    wrap_end,
-                    DYNAMIC_VELOCITIES_WRAP_HEAD,
+                    p.wrapping_add(over.wrapping_shl(4)),
                 );
                 p = dst;
             }
 
-            // last velocity quad from velocities + rem2*16
-            let last_vel_end = p.wrapping_add(QUAD_BYTES);
-            let mut src = last_vel_src;
+            // last position quad: positions[rem2]
             let mut dst = p;
-            copy_quads(
-                c,
-                &mut src,
-                &mut dst,
-                last_vel_end,
-                DYNAMIC_VELOCITIES_LAST_HEAD,
-            );
+            copy_ring(c, positions, rem2, &mut dst, p.wrapping_add(QUAD_BYTES));
+            p = dst;
+
+            // velocities[rem1 .. rem1 + first], after the padding
+            let mut dst = p.wrapping_add(pad_bytes);
+            let vel_end = dst.wrapping_add(first_bytes);
+            copy_ring(c, velocities, rem1, &mut dst, vel_end);
+            p = dst;
+
+            // velocities[0 .. over]
+            if (over as i32) > 0 {
+                let mut dst = p;
+                copy_ring(
+                    c,
+                    velocities,
+                    0,
+                    &mut dst,
+                    p.wrapping_add(over.wrapping_shl(4)),
+                );
+                p = dst;
+            }
+
+            // last velocity quad: velocities[rem2]
+            let mut dst = p;
+            copy_ring(c, velocities, rem2, &mut dst, p.wrapping_add(QUAD_BYTES));
             p = dst;
 
             // Tail packet (after the padding), close the block and advance the cursor.
@@ -599,6 +566,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::emitter_rings::adopt_quad_ring;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle_28`).
@@ -814,7 +782,7 @@ mod tests {
     const SIZES: [i32; 12] = [1, 5, 63, 64, 65, 127, 128, 129, 200, -100, 70, 33];
 
     /// Branches reached over the 320 seeds: disabled flag nonzero and zero; matrices-valid flag
-    /// zero (calls `UpdateViewMatrices`) and nonzero; ring capacities 1, 5, 33, 63, 64, 65, 70,
+    /// zero (calls `UpdateViewMatrices`) and nonzero; odd seeds adopt both rings; ring capacities 1, 5, 33, 63, 64, 65, 70,
     /// 127, 128, 129, 200 (one to four batches, multi-batch and final-batch arms) and -100 (no
     /// batches); ring count below 2600 (appends) and 2600..2602 (skips); ring-cursor modes
     /// producing both the `first = count1` and `first = capacity - rem1` clamp arms, overflow
@@ -869,6 +837,13 @@ mod tests {
             c.bus.write32(EMITTER + EMITTER_CURSOR, ring_cursor);
             c.bus.write32(EMITTER + EMITTER_POSITIONS, POS);
             c.bus.write32(EMITTER + EMITTER_VELOCITIES, VEL);
+            // Half the seeds hold both rings as typed arrays (after every raw write to them).
+            if seed % 2 == 1 {
+                for ring in [POS, VEL] {
+                    c.note_block(ring, 0x1000);
+                    adopt_quad_ring(c, ring);
+                }
+            }
 
             if seed % 37 == 5 {
                 c.bus.write32(CTRL_UNWIND_UPDATE, 1);

@@ -46,6 +46,7 @@ use ssx3_game_base::race::rider_handler::{WIPEOUT_MOTION, read_wipeout_motion};
 use ssx3_game_base::race::{
     Ai, GameCamera, GameModule, RiderMetrix, read_metrix, read_rider, with_rider,
 };
+use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -119,8 +120,9 @@ const WORLD_MODE_MAN: u32 = 0xc0;
 const GP_GAME_COMM: u32 = 0x204;
 const COMM_LOCAL_FINISHED: u32 = 0xa0;
 const COMM_REMOTE_FINISHED: u32 = 0xa4;
-/// The stage is the `GameModule`; entry `i + 1` of its entry list (`view_man`) is at
-/// `+4 + 4 * i`.
+/// The stage is the `GameModule`; its view manager (`view_man`) holds `PlayerCamera[2]` at `+4`
+/// (`view_camera`).
+#[cfg(test)]
 const LIST_FIRST: u32 = 4;
 /// The section manager's location id.
 const SECTION_LOCATION: u32 = 0x1bc;
@@ -364,7 +366,7 @@ pub fn rider_on_finish_race(c: &mut Cpu, r: u32) -> R<()> {
     if view < 2 {
         let stage = rd32(c, world.wrapping_add(WORLD_STAGE));
         let list = c.read_object::<GameModule, _>(stage, |g| g.view_man);
-        let entry = rd32(c, list.wrapping_add(view << 2).wrapping_add(LIST_FIRST));
+        let entry = view_camera(c, list, view);
         let base = c.read_object::<GameCamera, _>(entry, |g| g.chase_controller);
         gcall(c, CHASE_CAMERA_END_RACE, [base])?;
     }
@@ -528,7 +530,7 @@ pub fn rider_reset_at_matrix(c: &mut Cpu, r: u32, m: u32) -> R<()> {
         let delta = c.lh(vt.wrapping_add(INDEX_SLOT * 8)) as u32;
         let list = c.read_object::<GameModule, _>(stage, |g| g.view_man);
         let getter = rd32(c, vt.wrapping_add(INDEX_SLOT * 8 + 4));
-        let entry = rd32(c, list.wrapping_add(LIST_FIRST));
+        let entry = view_camera(c, list, 0);
         let controller = c.read_object::<GameCamera, _>(entry, |g| g.controller);
         let cvt = rd32(c, controller.wrapping_add(OBJ_VTABLE));
         let cdelta = c.lh(cvt.wrapping_add(CONTROLLER_SLOT * 8)) as u32;
@@ -693,6 +695,7 @@ mod tests {
     use crate::difftest::hold_live;
     use ssx3_game_base::race::rider_handler::WipeoutMotion;
     use ssx3_game_base::race::{Rider, with_metrix};
+    use ssx3_game_base::view_man::GameViewMan;
 
     const R_POS: u32 = 0x110;
     const R_FRONT: u32 = 0x1b0;
@@ -1148,6 +1151,11 @@ mod tests {
                 crate::difftest::fill(c, &mut r, METRIX, RiderMetrix::SIZE / 4);
                 hold_live::<Rider>(c, RIDER);
                 hold_live::<RiderMetrix>(c, METRIX);
+                // Half the seeds: the view manager is a live typed object with wrong bytes
+                // behind it.
+                if seed / 2 % 2 == 1 {
+                    crate::difftest::adopt_stale::<GameViewMan>(c, LIST);
+                }
                 c.g[A0][0] = sx(RIDER);
                 c.f[12] = r.next_u32();
                 c.f[13] = r.next_u32();
@@ -1309,6 +1317,11 @@ mod tests {
                 c.bus.write16(VT_CAM + CONTROLLER_SLOT * 8, d1);
                 let idx = r.next_u32();
                 c.bus.write32(FX_INDEX, idx);
+                // Half the seeds: the view manager is a live typed object with wrong bytes
+                // behind it.
+                if seed / 2 % 2 == 1 {
+                    crate::difftest::adopt_stale::<GameViewMan>(c, LIST);
+                }
                 c.g[A0][0] = sx(RIDER);
                 c.g[A1][0] = sx(MATRIX);
                 c.f[12] = 0x3f00_1234 ^ r.next_u32();

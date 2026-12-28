@@ -379,8 +379,10 @@ pub fn c_board_spark_fx_reset(c: &mut Cpu, this: u32) {
 /// word, install the fog-particle v-table at `+4` and return the whole incoming `this`.
 pub fn c_ps2_fog_particle_man_base_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let this = this_full as u32;
-    with_fog_man(c, this, |m| m.num_sphere = 0);
-    c.sw(this.wrapping_add(4), FOG_PARTICLE_VTABLE as u64);
+    with_fog_man(c, this, |m| {
+        m.num_sphere = 0;
+        m.vptr = FOG_PARTICLE_VTABLE;
+    });
     this_full
 }
 
@@ -1074,6 +1076,10 @@ mod tests {
                 fill(c, &mut r, this, 4);
                 let high = high_bits(&mut r, seed);
                 c.g[A0][0] = ptr_hi(this, high);
+                // About half the seeds run the typed path (adopted stale after the raw writes).
+                crate::difftest::maybe_stale::<ssx3_game_base::fog::FogParticleMan>(
+                    c, &mut r, this,
+                );
             },
             fakes::kernel_map,
             &[],

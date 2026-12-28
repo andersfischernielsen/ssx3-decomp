@@ -36,6 +36,7 @@ use ssx3_game_base::splash::{
     MAX_ELEMENTS, SplashCrystal, SplashDrop, SplashManager, read_crystal, read_drop, read_splash,
     with_crystal, with_drop, with_splash,
 };
+use ssx3_game_base::view_man::{view_camera, view_count};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1957,7 +1958,6 @@ const SPLASH_ADD_FROM_POINT: u32 = 0x002f_4260;
 /// The engine's game-module word (`gp - 0x848`) and the `+0x84` chain to the view manager.
 const GP_APP: i32 = -0x848;
 const APP_MODULE: u32 = 0x84;
-const VIEWS_COUNT: u32 = 0x10;
 
 /// Eight bytes at `address` as `ldl`/`ldr` (an unaligned doubleword) read them.
 fn load64(c: &mut Cpu, address: u32) -> u64 {
@@ -2192,19 +2192,22 @@ fn module_views(c: &mut Cpu, module: u64) -> u64 {
     sx(c.read_object::<GameModule, _>(module as u32, |g| g.view_man))
 }
 
-/// The word chain `gp - 0x848` -> `+0x84` -> `+0x84`: the number of views the game module holds.
-fn view_count(c: &mut Cpu, app: u64) -> (u64, u64) {
+/// The chain `gp - 0x848` -> `+0x84` (the game module, returned) -> its view manager's
+/// `m_uiNumView` (sign-extended, as the `lw` it replaces).
+fn module_view_count(c: &mut Cpu, app: u64) -> (u64, u64) {
     let module = rd(c, app, APP_MODULE);
     let views = module_views(c, module);
-    (module, rd(c, views, VIEWS_COUNT))
+    (module, sx(view_count(c, views as u32)))
 }
 
-/// `cSplashManager_ResetForCamera` (0x2f41a8): for every view whose owner word (`+4` of its entry)
-/// is `this`, resets the view's splash manager through its slot `0x70` (the view is looked up
-/// twice, as the old body did). Always answers `0` (or the module word when there are no views).
+/// `cSplashManager_ResetForCamera` (0x2f41a8): for every view whose camera
+/// (`PlayerCamera[index]`) is `this`, resets the view's splash manager through its slot `0x70`
+/// (the view is looked up twice, as the old body did). Always answers `0` (or the module word
+/// when there are no views). A view past the two cameras reads the neighbouring word of the
+/// manager, as the old body.
 pub fn splash_reset_for_camera(c: &mut Cpu, this: u64) -> R<u64> {
     let app = gp_word(c, GP_APP);
-    let (module, count) = view_count(c, app);
+    let (module, count) = module_view_count(c, app);
     if count == 0 {
         return Ok(module);
     }
@@ -2213,8 +2216,7 @@ pub fn splash_reset_for_camera(c: &mut Cpu, this: u64) -> R<u64> {
     loop {
         let manager = rd(c, app, APP_MODULE);
         let table = module_views(c, manager);
-        let entry = sx((table as u32).wrapping_add((index as u32) << 2));
-        let owner = rd(c, entry, 4);
+        let owner = sx(view_camera(c, table as u32, index as u32));
         app = gp_word(c, GP_APP);
         if this == owner {
             let view = call(c, SPLASH_GET_VIEW, &[manager, index])?;
@@ -2227,7 +2229,7 @@ pub fn splash_reset_for_camera(c: &mut Cpu, this: u64) -> R<u64> {
             app = gp_word(c, GP_APP);
         }
         index = addi(index, 1);
-        let (_, count) = view_count(c, app);
+        let (_, count) = module_view_count(c, app);
         app = gp_word(c, GP_APP);
         if (index as i64) >= (count as i64) {
             return Ok(0);
@@ -2241,7 +2243,7 @@ value_adapter!(splash_reset_for_camera_a, splash_reset_for_camera, this = 0);
 /// game-module word the old body left in `v0`.
 pub fn splash_add_all_views(c: &mut Cpu, point: u64, amount: FpuF32) -> R<u64> {
     let app = gp_word(c, GP_APP);
-    let (module, count) = view_count(c, app);
+    let (module, count) = module_view_count(c, app);
     if count == 0 {
         return Ok(module);
     }
@@ -2255,7 +2257,7 @@ pub fn splash_add_all_views(c: &mut Cpu, point: u64, amount: FpuF32) -> R<u64> {
         c.f[12] = amount.0;
         call(c, SPLASH_ADD_FROM_POINT, &[view, point])?;
         let app_now = gp_word(c, GP_APP);
-        let (_, count) = view_count(c, app_now);
+        let (_, count) = module_view_count(c, app_now);
         app = gp_word(c, GP_APP);
         if (index as i64) >= (count as i64) {
             return Ok(app);
@@ -3418,6 +3420,7 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2};
+    use ssx3_game_base::view_man::GameViewMan;
     use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 2).
@@ -5349,6 +5352,10 @@ mod tests {
                     },
                 );
             }
+            // Half of the seeds read a live typed view manager (stale guest bytes).
+            if (seed / 6) % 2 == 1 {
+                difftest::adopt_stale::<GameViewMan>(c, VIEWS_OBJ);
+            }
         }
     );
     boundary_test!(
@@ -5361,6 +5368,9 @@ mod tests {
             c.g[A0][0] = wide(POS_BUF, seed);
             c.f[12] = pool_float(seed, 30);
             put(c, VIEWS_OBJ, 0x10, [0, 1, 2, 3, 2, 1][(seed % 6) as usize]);
+            if (seed / 6) % 2 == 1 {
+                difftest::adopt_stale::<GameViewMan>(c, VIEWS_OBJ);
+            }
         }
     );
     boundary_test!(

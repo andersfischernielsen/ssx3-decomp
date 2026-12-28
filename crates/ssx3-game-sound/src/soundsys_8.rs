@@ -24,23 +24,23 @@
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers (including the
 //! dead `sp+0` copy of the object-loop position in the old frame), event delivery at the loop
-//! back edges beyond the old `event_due` checks (native code charges no cycles), the stale
+//! back edges (`UpdateTrackedSounds` and `UpdateObjectLoops` no longer check), the stale
 //! argument registers the old bodies leave behind for callees that do not read them, and the
 //! `v0` leftovers of void functions. Kernel services: none (the sound-lock/SPU calls are guest
 //! calls).
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, gcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, BANK_MONITOR, MIDI_SYS, Ps2SoundManager, SsxAudio, read_audio, read_audio_base,
-    read_ps2_sound_manager, with_audio, with_audio_base, with_ps2_sound_manager,
+    BANK_MANAGER, BANK_MONITOR, MIDI_SYS, Ps2SoundManager, SsxAudio, audio_vbase, read_audio,
+    read_audio_base, read_ps2_sound_manager, with_audio, with_audio_base, with_ps2_sound_manager,
 };
 use ssx3_game_base::race::{Ai, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -123,11 +123,13 @@ const MIDI_DESC_84: u32 = 0x84;
 const MIDI_CLEAR_SIZE: u32 = 8;
 const MIDI_RECORD_SIZE: u32 = 0x18;
 
-/// The audio system: the SIM tracked-sound ring (`+0x597c`), the engine/channel table pointer
-/// (`+0x118`), the loop id last seen (`+0x5fc0`) and the 30 object-loop slots (`+0x5a00`, 0x30
+/// The audio system: the SIM tracked-sound ring (`+0x597c`), the stream system's virtual-base
+/// word (`+0x118`, `cMusicSys::_vb$10cStreamSys`, read with `audio_vbase`; the stream system's
+/// own first word, the bank manager, with `vbase`), the loop id last seen (`+0x5fc0`) and the 30 object-loop slots (`+0x5a00`, 0x30
 /// bytes each). The engine's audio object (`*engine`) has its tick at `+0x260`, its bank monitor
 /// at `+0x1d8`, its event table at `+0xacc` and the race-man state pointer at `+0x28`.
-const AUDIO_ENGINE: u32 = 0x118;
+#[cfg(test)]
+const AUDIO_ENGINE: u32 = SsxAudio::MUSIC_SYS_VBASE;
 #[cfg(test)]
 const AUDIO_LOOP_SEEN: u32 = 0x5fc0;
 #[cfg(test)]
@@ -639,8 +641,8 @@ pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
         if handle >= 0 {
             let mut alive = true;
             if handle != 0 {
-                let audio = rd32(c, this.wrapping_add(AUDIO_ENGINE));
-                let sys = rd32(c, audio);
+                let audio = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+                let sys = vbase(c, audio);
                 let bm = sys.wrapping_add(AUDIO_BANK_MONITOR);
                 let _ = gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle as u32, 1])?;
                 if c.g[V0][0] == 0 {
@@ -648,8 +650,8 @@ pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
                 }
             }
             if alive {
-                let audio = rd32(c, this.wrapping_add(AUDIO_ENGINE));
-                let sys = rd32(c, audio);
+                let audio = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+                let sys = vbase(c, audio);
                 let tick = read_audio_base(c, sys, BANK_MANAGER, |a| a.monitor_counter) as i64;
                 let bm = sys.wrapping_add(AUDIO_BANK_MONITOR);
                 let keep = tick < expire || expire == -1;
@@ -669,9 +671,6 @@ pub fn ssx_audio_system_update_tracked_sounds(c: &mut Cpu, this: u32) -> R<()> {
         if remaining == 0 {
             break;
         }
-        if event_due(c) {
-            deliver_event_here(c, 0x0029_5278);
-        }
     }
     Ok(())
 }
@@ -690,8 +689,8 @@ pub fn ssx_audio_system_update_object_loops(c: &mut Cpu, this: u32) -> R<()> {
         if used == 1 {
             let node = rd32(c, obj.wrapping_add(OBJ_NODE));
             if node == 0 {
-                let chans = rd32(c, this.wrapping_add(AUDIO_ENGINE));
-                let bm = rd32(c, chans).wrapping_add(AUDIO_BANK_MONITOR);
+                let chans = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+                let bm = vbase(c, chans).wrapping_add(AUDIO_BANK_MONITOR);
                 let handle = read_audio(c, this, |a| a.attached_sounds[i].handle as u32);
                 c.f[12] = 0;
                 let _ = gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle, 1])?;
@@ -734,9 +733,6 @@ pub fn ssx_audio_system_update_object_loops(c: &mut Cpu, this: u32) -> R<()> {
                 }
             }
         }
-        if i + 1 < 30 && event_due(c) {
-            deliver_event_here(c, 0x0029_7fc0);
-        }
     }
     Ok(())
 }
@@ -753,8 +749,8 @@ fn set_loop_position(c: &mut Cpu, this: u32, i: usize, q: u128) {
 // --- SSXAudioSystem_UpdateRaceLoopSfx. ---------------------------------------------------------
 
 fn stop_event_bank(c: &mut Cpu, this: u32, on: u32, fade_gp: u32) -> R<()> {
-    let engine = rd32(c, this.wrapping_add(AUDIO_ENGINE));
-    let obj = rd32(c, engine);
+    let engine = audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE);
+    let obj = vbase(c, engine);
     let events = read_audio_base(c, obj, BANK_MANAGER, |a| a.bank_manager_bank);
     let bank = if rd32(c, events.wrapping_add(on)) == 1 {
         rd32(c, events.wrapping_add(on.wrapping_add(4)))
@@ -955,6 +951,17 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
+
+    /// Adopt the virtual-base words at `words` (their blocks made stale) on about half the
+    /// seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for &at in words {
+                crate::difftest::adopt_stale::<VbPtr>(c, at);
+            }
+        }
+    }
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_8`).
     const GATE: u32 = DATA + 0x2350;
@@ -1596,6 +1603,7 @@ mod tests {
                 c.g[A1][0] = 0;
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
+                adopt_vbases(c, seed, &[this + AUDIO_ENGINE, audio]);
             },
         );
     }
@@ -1680,6 +1688,7 @@ mod tests {
                 c.g[A1][0] = 0;
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
+                adopt_vbases(c, seed, &[this + AUDIO_ENGINE, CHANS]);
             },
         );
     }
@@ -1752,6 +1761,7 @@ mod tests {
                 c.g[A1][0] = 0;
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
+                adopt_vbases(c, seed, &[this + AUDIO_ENGINE, RACE_ENGINE]);
             },
         );
     }

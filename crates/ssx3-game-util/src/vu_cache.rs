@@ -159,6 +159,13 @@ pub fn vu0_copy_output_mem(c: &mut Cpu, dst: Addr) {
     }
 }
 
+/// `Vu0_CopyOutputMem` by value: the 100 quads at [`VU0_OUTPUT_MEM`], in order. A typed caller
+/// that owns the destination (the cache entry's vertex grid) writes them itself, with no guest
+/// pointer lent to [`vu0_copy_output_mem`].
+pub fn vu0_copy_output_value(c: &mut Cpu) -> [Vec4; GRID_QUADS] {
+    std::array::from_fn(|i| Addr(VU0_OUTPUT_MEM + 16 * i as u32).read_vec4(c))
+}
+
 /// `Vu0_ReadVI1()`: VU0's integer register 1 (a 16-bit value, zero-extended).
 pub fn vu0_read_vi1(c: &mut Cpu) -> u32 {
     c.bus.plat.read_ctrl(1)

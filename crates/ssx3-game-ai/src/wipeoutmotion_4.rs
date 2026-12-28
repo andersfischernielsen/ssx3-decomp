@@ -3,8 +3,9 @@
 //! (`RiderWipeoutState_PostUpdateGround`).
 //!
 //! The wipeout state and the hit record stay in guest RAM where the register-level code still
-//! reads them, through the named offsets below; the rider is the typed `Rider`. The callees that are still
-//! register-level (the hull, the contact search, the bounds, the wall and rider collisions, the
+//! reads them, through the named offsets below; the state's rider pointer is its `_vb$6cRider`
+//! word (a typed `VbPtr`, read with `vbase`) and the rider is the typed `Rider`. The callees that
+//! are still register-level (the hull, the contact search, the bounds, the wall and rider collisions, the
 //! rider translation and the hit owner's virtual method) are `gcall`s by address. The sphere and
 //! the hit record, which the contact search fills and the owner's method reads, live in a frame
 //! of the old size (0x430) at the old offsets.
@@ -27,6 +28,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -52,7 +54,8 @@ const RIDER_COLLISIONS: u32 = 0x0010_7888;
 /// The zero vector (`t4vect_Zero`).
 const T4VECT_ZERO: u32 = 0x004f_f120;
 
-/// The wipeout state's rider pointer (the virtual base; its named fields are `WipeoutMotion`).
+/// The wipeout state's rider pointer (its `_vb$6cRider` word, a typed `VbPtr`; the state's named
+/// fields are `WipeoutMotion`).
 const WS_RIDER: u32 = 0x40;
 
 /// The frame: the hit record (normal `+0x10`, contact velocity `+0x20`, hit object `+0x50`), the
@@ -173,12 +176,12 @@ pub fn post_update_ground(c: &mut Cpu, state: u32) -> R<()> {
 fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     let hit = buf + HIT;
     let sphere = buf + SPHERE;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let tree = read_rider(c, rider, |r| r.sphere_tree);
     gcall(c, HULL_CTOR, [sphere, tree, 1])?;
 
     // The sphere sweeps along the ground normal.
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     wr32(c, sphere + SPHERE_FLAG, 1);
     let (ground, hint, overlap) =
         read_rider(c, rider, |r| (r.ground_normal, r.wall_hint, r.overlap_list));
@@ -189,11 +192,11 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
         contact(c, state, buf, depth)?;
     }
 
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     gcall(c, UPDATE_BOUNDS, [rider, 0])?;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     gcall(c, WALL_COLLISION, [rider, 0])?;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     gcall(c, RIDER_COLLISIONS, [rider])?;
     if read_wipeout_motion(c, state, |s| s.force_natural_air) != 0 {
         with_wipeout_motion(c, state, |s| {
@@ -203,7 +206,7 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
     }
 
     // Stop below 50.
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let vel = lanes(read_rider(c, rider, |r| r.velocity));
     let speed = fp(VuF32::sqrt(vdot(vel, vel)));
     if speed.lt(FpuF32(0x4248_0000)) {
@@ -217,7 +220,7 @@ fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
 /// The contact (`depth >= 0`).
 fn contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
     let hit = buf + HIT;
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let lean = lit(c, LIT_LEAN);
     let ground = lanes(read_rider(c, rider, |r| r.ground_normal));
     let normal = rdq(c, hit + HIT_NORMAL);
@@ -251,11 +254,11 @@ fn contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
     let normal = rdq(c, hit + HIT_NORMAL);
     let push = vscale(vscale(normal, vu(k)), vu(depth));
     wrq(c, buf + OFFSET, push);
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     gcall(c, TRANSLATE, [rider, buf + OFFSET])?;
 
     // `v = -n . (vel - contact vel)`: moving into the contact bounces.
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let vel = lanes(read_rider(c, rider, |r| r.velocity));
     let contact_vel = rdq(c, hit + HIT_VEL);
     let relative = vsub(vel, contact_vel);
@@ -276,7 +279,7 @@ fn contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
     let along = v + k;
     let normal = rdq(c, hit + HIT_NORMAL);
     let impulse = vscale(normal, vu(along));
-    let rider = rd32(c, state + WS_RIDER);
+    let rider = vbase(c, state + WS_RIDER);
     let vel = lanes(read_rider(c, rider, |r| r.velocity));
     let moved = floats(vadd(vel, impulse));
     with_rider(c, rider, |r| r.velocity = moved);
@@ -593,6 +596,14 @@ mod tests {
                     c.g[reg][0] = 0;
                 }
                 c.g[A0][0] = sx(STATE);
+                // Odd seeds: the state's `_vb$6cRider` word is a live typed word with wrong
+                // bytes behind it (after every raw write), so a raw read of it fails the test.
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                        c,
+                        STATE + WS_RIDER,
+                    );
+                }
             },
             fakes::kernel_map,
             &[],

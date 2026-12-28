@@ -35,6 +35,7 @@ use ssx3_game_base::anim::with_sequence;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::with_rider;
 use ssx3_game_base::tick;
+use ssx3_game_intersect::overlap_gather::overlap_list_gather_all_box;
 
 type R<T> = Result<T, Unwound>;
 
@@ -56,16 +57,13 @@ const UPDATE_SPEED_ANIMS_ENTRY: u32 = 0x0012_0378;
 const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 /// `int Rider_GetSubState(Rider*)`.
 const GET_SUB_STATE: u32 = 0x0011_fee8;
-/// `void OverlapList_GatherAll(OverlapList*, Bounds*)`.
+/// `void OverlapList_GatherAll(OverlapList*, Bounds*)` (called by value: the box core).
+#[cfg(test)]
 const OVERLAP_LIST_GATHER_ALL: u32 = 0x0033_2db8;
 /// `void Rider_FindNearbyLights(Rider*)`.
 const FIND_NEARBY_LIGHTS: u32 = 0x0012_2088;
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
-
-/// The bounds the overlap list is queried with (`+0x400`, `bounds_min`): the callee reads them
-/// through this pointer.
-const R_BOUNDS_MIN: u32 = 0x400;
 
 /// The sub-state (control state) in which the velocity gets 1000 added along z and the rider is
 /// never "still" (hand plant).
@@ -502,14 +500,12 @@ fn a_rider_update_leg_ik_blend(c: &mut Cpu) {
 // --- Rider_RefreshOverlaps. --------------------------------------------------------------------
 
 /// `void Rider_RefreshOverlaps(Rider* r)` (0x120e50): query the rider's overlap list (`+0x860`)
-/// with the bounds at `+0x400`, then pick the rider's nearby lights.
+/// with its bounds (`bounds_min`/`bounds_max`, handed to `OverlapList_GatherAll`'s box core by
+/// value), then pick the rider's nearby lights.
 pub fn rider_refresh_overlaps(c: &mut Cpu, r: u32) -> R<()> {
-    let list = read_rider(c, r, |x| x.overlap_list);
-    gcall(
-        c,
-        OVERLAP_LIST_GATHER_ALL,
-        [list, r.wrapping_add(R_BOUNDS_MIN)],
-    )?;
+    let (list, min, max) = read_rider(c, r, |x| (x.overlap_list, x.bounds_min, x.bounds_max));
+    let corner = |v: [f32; 4]| [v[0], v[1], v[2]].map(FpuF32::from_f32);
+    overlap_list_gather_all_box(c, list, corner(min), corner(max))?;
     gcall(c, FIND_NEARBY_LIGHTS, [r])?;
     Ok(())
 }
@@ -545,9 +541,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::cells::put_root;
+    use crate::difftest::cells::{INSTANCES, OTHERS, PATCHES, pick, pick_box, put_margins};
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image};
+    use crate::difftest::{DATA, Rng, elf_image, fill, hold_live};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::race::{OverlapList, Rider};
 
     /// The gate word of this module's fakes and its magic.
     const GATE: u32 = DATA + 0x63f0;
@@ -655,11 +654,6 @@ mod tests {
             let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
             rec_words(c, &[6, a0, a1, f12]);
             c.bus.read32(FX_ENTRY)
-        }
-        fake_gather s11 OVERRIDE_00332DB8 f_00332db8__generated |c| {
-            let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
-            rec_words(c, &[7, a0, a1, f12]);
-            0
         }
         fake_lights s00 OVERRIDE_00122088 f_00122088__generated |c| {
             let (a0, f12) = (reg32(c, A0), c.f[12]);
@@ -970,8 +964,52 @@ mod tests {
         a_rider_refresh_overlaps(c);
     }
 
-    /// `Rider_RefreshOverlaps`: the overlap list pointer and the rider's words are random; the
-    /// gather gets `(list, rider + 0x400)` and the lights `(rider)`. Not reachable: none.
+    /// The overlap list, its spatial hash and the hash's cells and records.
+    const LIST: u32 = DATA + 0x35000;
+    const NASH: u32 = DATA + 0x36000;
+    const NODES: u32 = DATA + 0x36100;
+    const RECORDS: u32 = DATA + 0x20000;
+    const R_BOUNDS_MIN: u32 = 0x400;
+    const R_BOUNDS_MAX: u32 = 0x410;
+    const R_OVERLAP_LIST: u32 = 0x860;
+    /// A patch record's box.
+    const PATCH_MIN: u32 = 0x158;
+    const PATCH_MAX: u32 = 0x164;
+
+    /// A box that meets `min..max`, often only just, or misses it along one axis.
+    fn put_patch_box(c: &mut Cpu, r: &mut Rng, at: u32, min: [f32; 3], max: [f32; 3]) {
+        let mut lo: [f32; 3] = std::array::from_fn(|i| max[i] - pick(r, &[0.0, 1.0, 5000.0]));
+        let mut hi: [f32; 3] = std::array::from_fn(|i| min[i] + pick(r, &[0.0, 1.0, 5000.0]));
+        let axis = r.next_u32() as usize % 3;
+        match r.next_u32() % 4 {
+            0 => lo[axis] = max[axis] + 1.0,
+            1 => hi[axis] = min[axis] - 1.0,
+            _ => {}
+        }
+        for i in 0..3 {
+            c.bus
+                .write32(at + PATCH_MIN + 4 * i, lo[i as usize].to_bits());
+            c.bus
+                .write32(at + PATCH_MAX + 4 * i, hi[i as usize].to_bits());
+        }
+    }
+
+    /// The real `OverlapList_GatherAll` the old body calls by address is the typed side's box
+    /// core, a direct call: not compared (the list it fills is).
+    fn without_gather(c: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        if call[0] as u32 == OVERLAP_LIST_GATHER_ALL {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, call)
+        }
+    }
+
+    /// `Rider_RefreshOverlaps`: the rider's overlap list over a spatial hash of eight roots (a
+    /// fifth empty), each a cell with up to three patches (boxes that meet the rider's bounds,
+    /// just, or miss them along one axis) and up to three typed records; the bounds of the
+    /// shared test boxes (`pick_box`: covering, inside, on a child's edge); the real gather on the
+    /// old side, the box core on the typed one; the lights get `(rider)`. The rider and the list
+    /// are typed in half the seeds. Not reachable: none.
     #[test]
     fn rider_refresh_overlaps_boundary() {
         fakes::boundary_mapped(
@@ -980,9 +1018,55 @@ mod tests {
             80,
             &|c, seed| {
                 c.pc = 0x0012_0e50;
-                let _ = setup_rider(c, seed, 0x5e07_003f_0000 ^ 0x120e50);
+                let mut r = setup_rider(c, seed, 0x5e07_003f_0000 ^ 0x120e50);
+                put_margins(c);
+                let levels = 1 + (seed % 2) as i32;
+                let (min, max) = pick_box(&mut r, seed, levels);
+                for i in 0..3 {
+                    c.bus
+                        .write32(RIDER + R_BOUNDS_MIN + 4 * i, min[i as usize].to_bits());
+                    c.bus
+                        .write32(RIDER + R_BOUNDS_MAX + 4 * i, max[i as usize].to_bits());
+                }
+                c.bus.write32(RIDER + R_OVERLAP_LIST, LIST);
+                fill(c, &mut r, LIST, OverlapList::SIZE / 4);
+                c.bus.write32(LIST, NASH);
+                fill(c, &mut r, NASH, 0x30);
+                let mut records = 0;
+                for k in 0..8 {
+                    let node = if r.next_u32() % 5 == 0 {
+                        0
+                    } else {
+                        let at = NODES + 0x40 * k;
+                        fill(c, &mut r, at, 0x10);
+                        for child in 0..8 {
+                            c.bus.write32(at + 4 * child, 0);
+                        }
+                        for (list, patches) in [(PATCHES, true), (OTHERS, false)] {
+                            let mut head = 0;
+                            for _ in 0..pick(&mut r, &[0, 1, 2, 3]) {
+                                let rec = RECORDS + 0x180 * records;
+                                records += 1;
+                                fill(c, &mut r, rec, 0x60);
+                                c.bus.write32(rec, head);
+                                if patches {
+                                    put_patch_box(c, &mut r, rec, min, max);
+                                }
+                                head = rec;
+                            }
+                            c.bus.write32(at + list, head);
+                        }
+                        c.bus.write32(at + INSTANCES, 0);
+                        at
+                    };
+                    put_root(c, NASH, k, levels, node);
+                }
+                if (seed / 2) % 2 == 1 {
+                    hold_live::<Rider>(c, RIDER);
+                    hold_live::<OverlapList>(c, LIST);
+                }
             },
-            fakes::kernel_map,
+            without_gather,
             &[],
         );
     }

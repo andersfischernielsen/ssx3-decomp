@@ -40,6 +40,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{
     Ai, Rider, read_rider, read_track_path, with_hint, with_path_info, with_rider,
 };
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_patch;
 
 type R<T> = Result<T, Unwound>;
@@ -166,8 +167,9 @@ const LIT_SCORE_START: u32 = 0x7c78;
 
 /// The rider's relation table has six entries.
 const RELATIONS: u32 = 6;
-/// Rider offsets that stay raw: the base part (`+0x18`, in the base), the current position
-/// (`+0x110`, a pointer handed to the path queries) and the controller sub-object (`+0x6c0`).
+/// The handler's ground-motion `_vb$6cRider` word (`+0x18`, a typed `VbPtr` read with `vbase`),
+/// and the rider offsets that stay raw: the current position (`+0x110`, a pointer handed to the
+/// path queries) and the controller sub-object (`+0x6c0`, the vptr).
 const R_PART: u32 = 0x18;
 const R_POS: u32 = 0x110;
 const R_CONTROLLER: u32 = 0x6c0;
@@ -309,7 +311,7 @@ pub fn rider_reset_mission_metrix(c: &mut Cpu, this: u32) -> R<u32> {
 fn fx_pass(c: &mut Cpu, this: u32, calls: &[(u32, u32)]) -> R<()> {
     let gp = c.g[GP][0] as u32;
     if rd32(c, at(gp, GP_FX_SWITCH)) != 0 {
-        let rider = rd32(c, at(this, R_PART));
+        let rider = vbase(c, at(this, R_PART));
         gvcall(c, at(rider, R_CONTROLLER), 0, SLOT_FX_SKIP, &[])?;
         if c.g[V0][0] != 0 {
             return Ok(());
@@ -571,10 +573,10 @@ pub fn rider_snap_to_nearest_ai_path(c: &mut Cpu, this: u32) -> R<()> {
                         POINT_AT_DISTANCE,
                         [at(fp, SNAP_AHEAD), path, at(fp, SNAP_PARAM)],
                     )?;
-                    let pos = c.peek_at(&[here], |c| rdq(c, here));
+                    // The rider's position (typed; the old body loaded `self + 0x110` twice).
+                    let pos = lanes(read_rider(c, this, |r| r.position));
                     let ahead = rdq(c, at(fp, SNAP_AHEAD));
                     let to_ahead = vsub(pos, ahead);
-                    let pos = c.peek_at(&[here], |c| rdq(c, here));
                     let closest = rdq(c, at(fp, SNAP_CLOSEST));
                     let to_closest = vsub(pos, closest);
                     let score =
@@ -672,13 +674,13 @@ fn read_resource(
 ) -> R<()> {
     wr32(c, at(fp, id_at), u32::MAX);
     stream_read(c, stream, at(fp, id_at), 4)?;
-    let part = rd32(c, at(this, R_PART));
+    let part = vbase(c, at(this, R_PART));
     let record = read_rider(c, part, slot);
     stream_read(c, stream, record, RESOURCE_RECORD_SIZE)?;
     let id = rd32(c, at(fp, id_at));
     if id != u32::MAX {
         let resource = find_patch(c, id);
-        let part = rd32(c, at(this, R_PART));
+        let part = vbase(c, at(this, R_PART));
         let record = read_rider(c, part, slot);
         with_hint(c, record, |h| h.patch = resource);
     }
@@ -695,7 +697,7 @@ fn read_resource(
 /// and the sphere tree.
 pub fn rider_base_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     framed(c, LOAD_FRAME, |c, fp| {
-        let part = rd32(c, at(this, R_PART));
+        let part = vbase(c, at(this, R_PART));
         stream_read(c, stream, part, P_BLOCK_SIZE)?;
         let objects: [(fn(&Rider) -> u32, u32); 4] = [
             (|r| r.rider_anim, ANIM_LOAD_STATE),
@@ -704,7 +706,7 @@ pub fn rider_base_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
             (|r| r.metrix, METRIX_LOAD_STATE),
         ];
         for (field, target) in objects {
-            let part = rd32(c, at(this, R_PART));
+            let part = vbase(c, at(this, R_PART));
             let object = read_rider(c, part, field);
             gcall(c, target, [object, stream])?;
         }
@@ -731,35 +733,35 @@ pub fn rider_base_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
         c.lend_at(&[cheat], |c| gcall(c, LOAD_CHEAT_CODE, [cheat, stream]))?;
 
         // The two path cursor records, then the two path ids and their path objects.
-        let part = rd32(c, at(this, R_PART));
+        let part = vbase(c, at(this, R_PART));
         let record = read_rider(c, part, |r| r.ai_path_hint);
         stream_read(c, stream, record, STATE_RECORD_SIZE)?;
-        let part = rd32(c, at(this, R_PART));
+        let part = vbase(c, at(this, R_PART));
         let record = read_rider(c, part, |r| r.track_path_hint);
         stream_read(c, stream, record, STATE_RECORD_SIZE)?;
         stream_read(c, stream, at(fp, LS_STRINGS), 8)?;
         let id = rd32(c, at(fp, LS_STRINGS));
         let path = gcall(c, GET_TRACK_PATH, [PATHS, id])?;
-        let part = rd32(c, at(this, R_PART));
+        let part = vbase(c, at(this, R_PART));
         with_rider(c, part, |r| r.track_path = path);
         let id = rd32(c, at(fp, LS_STRINGS + 4));
         let path = gcall(c, GET_AI_PATH, [PATHS, id])?;
-        let part = rd32(c, at(this, R_PART));
+        let part = vbase(c, at(this, R_PART));
         with_rider(c, part, |r| r.ai_path = path);
 
         // The focus box follows the part's position.
-        let mut part = rd32(c, at(this, R_PART));
+        let mut part = vbase(c, at(this, R_PART));
         let (focus, position) = read_rider(c, part, |r| (r.focus_box, r.position));
         if focus != 0 {
             wrq(c, focus, lanes(position));
-            part = rd32(c, at(this, R_PART));
+            part = vbase(c, at(this, R_PART));
         }
         let anim = read_rider(c, part, |r| r.rider_anim);
         gcall(c, EVALUATE_POSE, [anim, 0])?;
-        let part = rd32(c, at(this, R_PART));
+        let part = vbase(c, at(this, R_PART));
         let model = read_rider(c, part, |r| r.anim_model);
         gcall(c, BUILD_BONE_MATRICES, [model])?;
-        let part = rd32(c, at(this, R_PART));
+        let part = vbase(c, at(this, R_PART));
         gcall(c, UPDATE_SPHERE_TREE, [part])?;
         Ok(())
     })
@@ -1241,6 +1243,15 @@ mod tests {
                     }
                 }
                 fix(c, &mut r);
+                // About half of the runs (a hash of the seed, so it does not follow the
+                // fixtures' cases), after every raw write: when the handler names one of the
+                // fixture's riders, its `_vb$6cRider` word is a live typed word with wrong bytes
+                // behind it.
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1
+                    && matches!(c.bus.read32(THIS + R_PART), RIDER | PART)
+                {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, THIS + R_PART);
+                }
             },
             fakes::kernel_map,
             &[],

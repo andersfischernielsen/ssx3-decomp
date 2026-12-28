@@ -4,9 +4,12 @@
 //!
 //! The rider's named fields go through the typed `Rider` (`read_rider`/`with_rider`), the AI
 //! actor's own fields (`+0xdf0`) through `ComputerFields` (`read_computer_fields`/
-//! `with_computer_fields`). The rest of the AI actor (the rider pointer at `+0x18`, the cruise
-//! logic at `+0xf44`) stays raw, through the named offsets below (every offset is relative to
-//! the object named in its comment). Calls into code that is still
+//! `with_computer_fields`), the rider pointer at `+0x18` (the ground motion's `_vb$6cRider`)
+//! through `ssx3_game_base::vbase`. The position and velocity quads the motion object's virtual
+//! getters answer by address are read from the typed `Rider` when they are its fields. The
+//! cruise logic's jump descriptor at `+0xf44` (a member pointer, past `ComputerFields`) stays raw,
+//! through the named offsets below (every offset is relative to the object named in its
+//! comment). Calls into code that is still
 //! register-level (the marker finders, the crouch handlers, the sub-state think steps, the maths
 //! library, the motion object's virtual methods) stay `gcall`s by address, so the call logs match
 //! the old bodies'; the float arguments the old bodies set (`f12`) are set where they set them and
@@ -37,6 +40,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::tick;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -112,10 +116,14 @@ const JUMP_DESC_SELECTED: u32 = 0x18;
 // --- Field offsets (`docs/investigation/structs/rider.md`, the AI actor layout). -----------------
 
 /// The AI actor (`ComputerActorRider`, the `rider`/`ai` argument of the functions here): the rider
-/// object it drives, at `+0x18` (the steering code calls it the model; its own fields are the `M_*`
-/// offsets below and the `RIDER_*` offsets of the spin step).
+/// object it drives, at `+0x18` (the ground motion's `_vb$6cRider` word, read through `vbase`;
+/// the steering code calls it the model).
 const AI_RIDER: u32 = 0x18;
 const R_MODEL: u32 = AI_RIDER;
+/// The rider's `position` and `velocity` quads (`Rider_GetPosition` / `Rider_GetVelocity`
+/// answer their addresses).
+const R_POSITION: u32 = 0x110;
+const R_VELOCITY: u32 = 0x1e0;
 /// The control block `ControlInput` the AI fills: `input + 0` holds the packed steering at bits
 /// 20..25 (cruise) / 24..29 (spin) and flag bits, `input + 4` the steering byte at bits 6..11
 /// (written as `(int)(angle * 31) << 6`) and the crouch bits below it.
@@ -190,6 +198,22 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
         VuF32((q >> 64) as u32),
         VuF32((q >> 96) as u32),
     ]
+}
+
+/// A quad a caller or one of the rider's virtual getters handed over by address (`lq`): the
+/// typed `position` or `velocity` of the rider at `rider` when it is one of them (at a 16-byte
+/// aligned address, where `lq` reads exactly the field), else the guest quad through a window
+/// (a caller's stack vector, or a typed object the getter answered into).
+fn rider_quad_at(c: &mut Cpu, rider: u32, at: u32) -> V4 {
+    if at & 0xf == 0 {
+        if at == rider.wrapping_add(R_POSITION) {
+            return lanes(read_rider(c, rider, |x| x.position));
+        }
+        if at == rider.wrapping_add(R_VELOCITY) {
+            return lanes(read_rider(c, rider, |x| x.velocity));
+        }
+    }
+    c.peek_at(&[at], |c| rdq(c, at))
 }
 
 /// `vsub.xyzw`.
@@ -284,27 +308,27 @@ enum Velocity {
 
 fn compute_steer(c: &mut Cpu, rider: u32, velocity: Velocity) -> R<FpuF32> {
     // The up axis: the rider object's, or the world's when its z is not positive.
-    let model = rd32(c, rider + R_MODEL);
+    let model = vbase(c, rider + R_MODEL);
     let mut up = lanes(read_rider(c, model, |x| x.matrix[2]));
     if FpuF32(up[2].0).le(FpuF32::ZERO) {
         up = rdq(c, WORLD_UP_2);
     }
 
     // Forward vector and the side axis (forward x up, w cleared).
-    let model = rd32(c, rider + R_MODEL);
+    let model = vbase(c, rider + R_MODEL);
     let forward_ptr = gvcall(c, model.wrapping_add(M_MOTION), 0, SLOT_FORWARD, &[])?;
-    let forward = c.peek_at(&[forward_ptr], |c| rdq(c, forward_ptr));
+    let forward = rider_quad_at(c, model, forward_ptr);
     let side = vcross(forward, up);
 
     // The motion basis; the velocity relative to it, flattened (z = 0), normalised.
-    let model = rd32(c, rider + R_MODEL);
+    let model = vbase(c, rider + R_MODEL);
     let basis_ptr = gvcall(c, model.wrapping_add(M_MOTION), 0, SLOT_BASIS, &[])?;
     let guest = matches!(velocity, Velocity::Guest(_));
     let v = match velocity {
-        Velocity::Guest(at) => c.peek_at(&[at], |c| rdq(c, at)),
+        Velocity::Guest(at) => rider_quad_at(c, model, at),
         Velocity::Value(v) => v,
     };
-    let basis = c.peek_at(&[basis_ptr], |c| rdq(c, basis_ptr));
+    let basis = rider_quad_at(c, model, basis_ptr);
     let mut rel = vsub(v, basis);
     rel[2] = VuF32::ZERO;
     let rel = vnormalize(rel);
@@ -378,10 +402,10 @@ pub fn computer_actor_rider_get_control_input(c: &mut Cpu, rider: u32, input: u3
     gcall(c, EA_MEM_SET, [input, 0, 8])?;
     gcall(c, COMPUTE_RUBBER_BAND, [rider])?;
     let scale = c.f[0];
-    let model = rd32(c, rider + AI_RIDER);
+    let model = vbase(c, rider + AI_RIDER);
     c.f[12] = scale;
     gcall(c, SET_ANIM_TIME_SCALE, [model])?;
-    let model = rd32(c, rider + AI_RIDER);
+    let model = vbase(c, rider + AI_RIDER);
     let state = gcall(c, GET_SUB_STATE, [model])?;
     let think = match state {
         0 => Some(THINK_CRUISE),
@@ -459,7 +483,7 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
         // Near the marker: crouch when it is close, crouch/boost when it is far ahead.
         let dist = FpuF32::from_f32(read_computer_fields(c, fields, |f| f.desired_speed));
         let k = lit(c, 0x7fcc);
-        let model = rd32(c, rider + R_MODEL);
+        let model = vbase(c, rider + R_MODEL);
         let length = fp(vlength(lanes(read_rider(c, model, |x| x.velocity))));
         let target = rd32(c, out_marker);
         if (dist + k).lt(length) {
@@ -499,7 +523,7 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
             // No board press: drop the counter and crouch when the marker distance is outside the
             // model's two thresholds.
             with_computer_fields(c, fields, |f| f.board_press_timer = 0);
-            let model = rd32(c, rider + R_MODEL);
+            let model = vbase(c, rider + R_MODEL);
             let min_near = lit(c, 0x7fc8);
             let near = FpuF32::from_f32(read_rider(c, model, |x| x.boost_power_bar));
             if min_near.le(near) {
@@ -579,7 +603,7 @@ fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {
 /// random trick rolls) is tried once per 60 Hz frame of the AI (`tick::frame60_due` keyed by its
 /// `+0xe0c`) until a trick is picked.
 pub fn computer_actor_rider_think_spin(c: &mut Cpu, ai: u32, input: u32) -> R<()> {
-    let rider = rd32(c, ai + AI_RIDER);
+    let rider = vbase(c, ai + AI_RIDER);
     let air = read_rider(c, rider, |x| x.air_predictor);
     let (state, total, ground) =
         read_air_predictor(c, air, |a| (a.sim_state, a.total_air_time, a.cur_air_time));
@@ -640,7 +664,7 @@ fn spin_plan(c: &mut Cpu, ai: u32, height: FpuF32) -> R<()> {
                 f.grab_end_time
             })))
         {
-            let rider = rd32(c, ai + AI_RIDER);
+            let rider = vbase(c, ai + AI_RIDER);
             let anims = read_rider(c, rider, |x| x.rider_anim);
             let kind = gcall(c, ANIM_ENTRY_TYPE, [anims, 2])?;
             if kind != 0x14 {
@@ -1136,7 +1160,12 @@ mod tests {
     /// the x/y plane at picked multiples, so f20 / f21 are zero, positive or negative, the
     /// arctangent fake lands in the dead zone or past the clamp and the up vector points up, level
     /// or down); edge-case lanes.
-    fn steer_fixture(c: &mut Cpu, r: &mut Rng) {
+    ///
+    /// Seeds 1 and 3 (mod 4) answer the getters with the rider's own `position` / `velocity`
+    /// (the method answers, or the velocity argument, copied there) and adopt the rider and the
+    /// `_vb$6cRider` word as live typed objects with wrong bytes behind them (after every raw
+    /// write): the typed field reads.
+    fn steer_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         arm(c);
         fill(c, r, RIDER, 0x400);
         fill(c, r, MODEL, 0x200);
@@ -1195,14 +1224,48 @@ mod tests {
             let v = if wild { rf(r) } else { bits };
             put_lit(c, off, v);
         }
-        args(c, &[RIDER, VEL]);
+        let mut velocity = VEL;
+        match seed % 4 {
+            1 => {
+                copy_quad(c, QUADS, MODEL + 0x110);
+                copy_quad(c, QUADS + 0x10, MODEL + 0x1e0);
+                put32(c, T_QUADP, MODEL + 0x110);
+                put32(c, T_QUADP + 4, MODEL + 0x1e0);
+            }
+            3 => {
+                copy_quad(c, QUADS, MODEL + 0x110);
+                copy_quad(c, VEL, MODEL + 0x1e0);
+                put32(c, T_QUADP, MODEL + 0x110);
+                velocity = MODEL + 0x1e0;
+            }
+            _ => {}
+        }
+        if seed % 2 == 1 {
+            adopt_typed(c);
+        }
+        args(c, &[RIDER, velocity]);
+    }
+
+    /// Copy a quad (fixture data, before any adoption).
+    fn copy_quad(c: &mut Cpu, from: u32, to: u32) {
+        let q = c.bus.read128(from);
+        c.bus.write128(to, q);
+    }
+
+    /// The actor's `_vb$6cRider` word and the rider it names (`MODEL`) as live typed objects with
+    /// wrong bytes behind them: after every raw write of the fixture.
+    fn adopt_typed(c: &mut Cpu) {
+        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, RIDER + AI_RIDER);
+        crate::difftest::adopt_stale::<ssx3_game_base::race::rider::Rider>(c, MODEL);
     }
 
     #[test]
     fn compute_steer_boundary() {
         store_f0!(o, ssx3_ee::s00::f_00100348__generated);
         store_f0!(t, a_computer_actor_rider_compute_steer);
-        run(o, t, 0x0010_0348, SEEDS, &|c, r, _| steer_fixture(c, r));
+        run(o, t, 0x0010_0348, SEEDS, &|c, r, seed| {
+            steer_fixture(c, r, seed)
+        });
     }
 
     // --- Cruise. -----------------------------------------------------------------------------------
@@ -1212,8 +1275,9 @@ mod tests {
     /// marker (first or second sign, countdown idle / running / expiring / negative), no marker with
     /// the model's thresholds passing or not and the second distance above 50 or not, then the jump
     /// marker found, or the selected rider (with a target / the rival's path answering on or off),
-    /// or none. All the marker finders are fakes answering from the fixture.
-    fn cruise_fixture(c: &mut Cpu, r: &mut Rng) {
+    /// or none. All the marker finders are fakes answering from the fixture. Odd seeds adopt the
+    /// `_vb$6cRider` word and the rider (`adopt_typed`).
+    fn cruise_fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
         arm(c);
         fill(c, r, RIDER, 0x400);
         fill(c, r, MODEL, 0x200);
@@ -1270,6 +1334,9 @@ mod tests {
             let v = pickf(r, &[0.0, 0.05, -0.05, 0.12, -0.12, 0.5, 1.0, -1.0, 40.0]);
             put32(c, T_STEER + 4 * i, v);
         }
+        if seed % 2 == 1 {
+            adopt_typed(c);
+        }
         args(c, &[RIDER, INPUT]);
     }
 
@@ -1280,7 +1347,7 @@ mod tests {
             a_computer_actor_rider_cruise_follow_path,
             0x0010_0680,
             1500,
-            &|c, r, _| cruise_fixture(c, r),
+            &|c, r, seed| cruise_fixture(c, r, seed),
         );
     }
 
@@ -1332,6 +1399,14 @@ mod tests {
                 put32(c, A_SUBSTATE, state);
                 let f = rf(r);
                 put32(c, A_RUBBER, f);
+                // Every other run of the 20 states: the `_vb$6cRider` word is a live typed word
+                // with wrong bytes behind it (after every raw write).
+                if (seed / 20) % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                        c,
+                        RIDER + AI_RIDER,
+                    );
+                }
                 args(c, &[RIDER, INPUT]);
             },
         );
@@ -1406,7 +1481,18 @@ mod tests {
             a_computer_actor_rider_think_spin,
             0x0010_b250,
             2000,
-            &|c, r, _| spin_fixture(c, r),
+            &|c, r, seed| {
+                spin_fixture(c, r);
+                // Odd seeds: the `_vb$6cRider` word and the rider are live typed objects with
+                // wrong bytes behind them (after every raw write).
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, AI + AI_RIDER);
+                    crate::difftest::adopt_stale::<ssx3_game_base::race::rider::Rider>(
+                        c,
+                        AI_RIDER_OBJ,
+                    );
+                }
+            },
         );
     }
 

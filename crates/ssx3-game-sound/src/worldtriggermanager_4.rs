@@ -38,6 +38,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     SND_PLAY_OPTS, SsxAudio, read_audio, read_audio_base, with_audio_base,
 };
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -135,7 +136,8 @@ const Q_TABLE_84: u32 = 0x84;
 /// `mPosition[]` inline in the play options.
 const POSITION_OFFSET: u32 = 0x24;
 /// The queue template (`+0x1dc`) and the audio system's monitor / push-bank / push-sample /
-/// channel-table fields.
+/// channel-table fields (the monitor and channel table are its virtual-base words
+/// `_vb$12cBankManager` and `_vb$10cStreamSys`, typed through `ssx3_game_base::vbase`).
 const BM_TEMPLATE_OFFSET: u32 = 0x1dc;
 const AUDIO_MONITOR: u32 = 0x0;
 #[cfg(test)]
@@ -332,7 +334,7 @@ pub fn world_trigger_manager_play_trigger_sound(
     // `check` is clear, so every path of the lookup wrote both words.
     let bank = info.bank.unwrap_or(0);
     let sample = info.patch.unwrap_or(0);
-    let monitor = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let monitor = vbase(c, sys.wrapping_add(AUDIO_MONITOR));
     let queue = monitor.wrapping_add(BM_QUEUE);
 
     let count_old = opts_inst(c, queue);
@@ -434,11 +436,11 @@ pub fn world_trigger_manager_play_trigger_sound(
     wr32(c, t7c.wrapping_add(c7c.wrapping_mul(4)), 0x1);
 
     // sys->pushBank[count] = bank; sys->pushSample[count] = sample.
-    let m_bank = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let m_bank = vbase(c, sys.wrapping_add(AUDIO_MONITOR));
     let bank_count = opts_inst(c, m_bank.wrapping_add(BM_QUEUE));
     let push_bank = read_audio(c, sys, |a| a.bank_sys_bank);
     wr32(c, push_bank.wrapping_add(bank_count.wrapping_mul(4)), bank);
-    let m_sample = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
+    let m_sample = vbase(c, sys.wrapping_add(AUDIO_MONITOR));
     let sample_count = opts_inst(c, m_sample.wrapping_add(BM_QUEUE));
     let push_sample = read_audio(c, sys, |a| a.bank_sys_patch);
     wr32(
@@ -449,8 +451,8 @@ pub fn world_trigger_manager_play_trigger_sound(
 
     // queue.volume[count] = volume; record.volume = clamp(volume, 0, 127).
     let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-    let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
-    let monitor2 = rd32(c, root);
+    let root = vbase(c, audio.wrapping_add(AUDIO_CHANNELS));
+    let monitor2 = vbase(c, root);
     let queue2 = monitor2.wrapping_add(BM_QUEUE);
     let v_count = opts_inst(c, queue2);
     let v_table = opts(c, queue2, |a| a.opts_base_vol);
@@ -496,10 +498,10 @@ pub fn world_trigger_manager_play_trigger_sound(
 
     // queue.gain[count] = SSXAudioSystem_GetChannelGainPtr(sys, 7, 0).
     let audio1 = gcall(c, AUDIO_GET_INSTANCE, [])?;
-    let root1 = rd32(c, audio1.wrapping_add(AUDIO_CHANNELS));
+    let root1 = vbase(c, audio1.wrapping_add(AUDIO_CHANNELS));
     let audio2 = gcall(c, AUDIO_GET_INSTANCE, [])?;
     let gain = gcall(c, AUDIO_GET_CHANNEL_GAIN_PTR, [audio2, 7, 0])?;
-    let gain_monitor = rd32(c, root1);
+    let gain_monitor = vbase(c, root1);
     let gain_count = opts_inst(c, gain_monitor.wrapping_add(BM_QUEUE));
     let gain_table = opts(c, gain_monitor.wrapping_add(BM_QUEUE), |a| {
         a.opts_vol_control
@@ -510,17 +512,17 @@ pub fn world_trigger_manager_play_trigger_sound(
         // A rider: the position source (rider + 0x110), its listener, and the
         // "positional" flag.
         let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-        let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
-        let monitor = rd32(c, root);
+        let root = vbase(c, audio.wrapping_add(AUDIO_CHANNELS));
+        let monitor = vbase(c, root);
         let count = opts_inst(c, monitor.wrapping_add(BM_QUEUE));
         let source = rider.wrapping_add(RIDER_POS_SOURCE);
         set_position(c, monitor.wrapping_add(BM_QUEUE), count, source);
 
         let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-        let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
+        let root = vbase(c, audio.wrapping_add(AUDIO_CHANNELS));
         let audio2 = gcall(c, AUDIO_GET_INSTANCE, [])?;
         let listener = gcall(c, AUDIO_GET_RIDER_LISTENER_INDEX, [audio2, rider])?;
-        let monitor = rd32(c, root);
+        let monitor = vbase(c, root);
         let count = opts_inst(c, monitor.wrapping_add(BM_QUEUE));
         let listener_table = opts(c, monitor.wrapping_add(BM_QUEUE), |a| a.opts_viewport);
         wr32(
@@ -530,8 +532,8 @@ pub fn world_trigger_manager_play_trigger_sound(
         );
 
         let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-        let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
-        let monitor = rd32(c, root);
+        let root = vbase(c, audio.wrapping_add(AUDIO_CHANNELS));
+        let monitor = vbase(c, root);
         let count = opts_inst(c, monitor.wrapping_add(BM_QUEUE));
         let flag_table = opts(c, monitor.wrapping_add(BM_QUEUE), |a| a.opts_pos_static);
         wr32(c, flag_table.wrapping_add(count.wrapping_mul(4)), 0x1);
@@ -628,8 +630,8 @@ pub fn world_trigger_instance_stop(c: &mut Cpu, this: u32) -> R<()> {
         let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
         if handle != WTI_NO_HANDLE {
             let audio = gcall(c, AUDIO_GET_INSTANCE, [this])?;
-            let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
-            let monitor = rd32(c, root);
+            let root = vbase(c, audio.wrapping_add(AUDIO_CHANNELS));
+            let monitor = vbase(c, root);
             let handle = c.read_object::<Wti, _>(this, |i| i.audio_handle);
             c.f[12] = FADE_QUARTER;
             gcall(
@@ -1139,6 +1141,17 @@ mod tests {
         };
         c.bus.write8(ACTIVE_BYTE_GLOBAL, active);
         set_args(c, &[self_, r.next_u32(), r.next_u32(), r.next_u32()]);
+        adopt_vbases_on(c, seed, &[audio + AUDIO_CHANNELS, streams]);
+    }
+
+    /// On about half the seeds (a hash of the seed): the virtual-base words at `words` are live
+    /// typed words with wrong bytes behind them, after every raw write of the fixture.
+    fn adopt_vbases_on(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for &w in words {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, w);
+            }
+        }
     }
 
     #[test]
@@ -1274,6 +1287,8 @@ mod tests {
         };
         let rider_ptr = if seed % 3 != 0 { rider } else { 0 };
         set_args(c, &[mgr, event_ptr, id, rider_ptr, volume]);
+        // `root` stays a guest word: the queue's audio-system view covers it (`attached_sounds`).
+        adopt_vbases_on(c, seed, &[audio + AUDIO_MONITOR, audio + AUDIO_CHANNELS]);
     }
 
     #[test]

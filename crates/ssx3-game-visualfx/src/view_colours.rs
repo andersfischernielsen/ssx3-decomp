@@ -8,7 +8,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::world_painter::{
-    WpCamera, WpFog, WpLightGlow, WpSkyBox, WpSun, WpWeather, read_kind,
+    WpCamera, WpFog, WpLightGlow, WpSkyBox, WpSun, WpWeather, query_data, read_kind,
 };
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -83,19 +83,20 @@ fn a_blend_view_colours(c: &mut Cpu) {
 }
 
 /// The painted data (`m_data`) of the query that view `view`'s render-state entry keeps at
-/// `holder`: entry, query, then the query's first word. The kind it holds is the one the
-/// painter's field is for, read with [`read_kind`].
-pub(crate) fn query_data(c: &mut Cpu, view: u32, holder: u32) -> u32 {
+/// `holder`: the entry's query pointer (a raw table word), then the query's typed `data`
+/// ([`query_data`]: the live `WorldPainterQuery` when one lives there, else the guest word). The
+/// kind it holds is the one the painter's field is for, read with [`read_kind`].
+pub(crate) fn view_query_data(c: &mut Cpu, view: u32, holder: u32) -> u32 {
     let query = PAINTERS
         .off(view.wrapping_mul(PAINTER_STRIDE))
         .off(holder)
         .lw(c) as u32;
-    Addr(query).lw(c) as u32
+    query_data(c, query)
 }
 
 /// The texture identifier is signed (`WpSun::sun_type`).
 fn world_painter_get_sun_texture(c: &mut Cpu, view: u32) -> i32 {
-    let data = query_data(c, view, SUN);
+    let data = view_query_data(c, view, SUN);
     read_kind::<WpSun, _>(c, data, |k| k.sun_type)
 }
 
@@ -110,7 +111,7 @@ macro_rules! float_getters {
     ($($(#[$doc:meta])* $adapter:ident, $name:ident: $holder:expr, $kind:ty, $field:ident;)*) => {$(
         $(#[$doc])*
         fn $name(c: &mut Cpu, view: u32) -> FpuF32 {
-            let data = query_data(c, view, $holder);
+            let data = view_query_data(c, view, $holder);
             read_kind::<$kind, _>(c, data, |k| k.$field)
         }
 
@@ -327,7 +328,7 @@ pub(crate) mod wp_fixture {
     use crate::difftest::{DATA, Rng, adopt_stale, fill};
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, V0};
-    use ssx3_game_base::world_painter::WpKind;
+    use ssx3_game_base::world_painter::{WorldPainterQuery, WpKind};
 
     /// Where a test records its result.
     pub const RESULT: u32 = DATA + 0x67_2000;
@@ -376,7 +377,7 @@ pub(crate) mod wp_fixture {
     /// query `holder` points at a query whose `m_data` is the block; the vtable slot `slot` holds
     /// the real getter, `getter`, with no receiver adjustment (the C++ getters `return &m_X`).
     /// Odd seeds adopt the block as a live `K` first (and invert its block bytes), so a raw read
-    /// of the block would give another result.
+    /// of the block would give another result; seeds 2 and 3 (mod 4) adopt the query the same way.
     pub fn view<K: WpKind>(
         c: &mut Cpu,
         seed: u32,
@@ -412,6 +413,11 @@ pub(crate) mod wp_fixture {
         c.bus.write32(VTABLE + slot + 4, getter);
         if seed % 2 == 1 {
             adopt_stale::<K>(c, BLOCK);
+        }
+        // Seeds 2, 3 (mod 4): the query is a live typed `WorldPainterQuery` too (its block bytes
+        // inverted), so a raw read of `m_data` would give another block.
+        if (seed / 2) % 2 == 1 {
+            adopt_stale::<WorldPainterQuery>(c, QUERY);
         }
         r
     }

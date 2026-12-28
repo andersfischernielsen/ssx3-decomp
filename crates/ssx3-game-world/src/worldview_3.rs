@@ -30,6 +30,7 @@ mod native {
     use ssx3_ee_rt::cpu::{reg::*, sx};
     use ssx3_game_base::race::GameModule;
     use ssx3_game_base::world::{current_world, world_painter_man};
+    use ssx3_game_base::world_painter::{read_wp_man, section_addr};
     use ssx3_game_base::world_tables::read_resolver;
     use ssx3_game_intersect::nash::{self, List};
 
@@ -242,10 +243,10 @@ mod native {
                     if world == 0 {
                         return Ok(data_full);
                     }
-                    let slot = (byte as u32).wrapping_mul(0xc);
+                    // `m_pCache[byte]` of the world painter's manager (typed `WpMan`).
                     let painter = world_painter_man(c, world);
-                    let base = c.lw(painter.wrapping_add(4));
-                    let entry = sx((base as u32).wrapping_add(slot));
+                    let cache = read_wp_man(c, painter, |m| m.cache);
+                    let entry = sx(section_addr(cache, byte as u32));
                     let _ = call_full(c, UNLOAD_WP_FILE, [entry, 0, 0, 0, 0, 0, 0, 0])?;
                     Ok(data_full)
                 }
@@ -308,13 +309,14 @@ mod tests {
     use super::native::a_cps2_chunk_resolve_release;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, put_words};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill, put_words};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::GameModule;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::world_painter::WpMan;
 
     /// This module's gate word and magic (`target/gate/native/n30/gates.tsv` row `worldview_3`).
     const GATE: u32 = DATA + 0x4330;
@@ -811,6 +813,10 @@ mod tests {
             c.bus.write32(WPF + 8, WPF_TABLE);
             hold_live::<World>(c, WPF);
             c.bus.write32(WPF_TABLE + 4, WPF_ENTRIES);
+            // The world painter's manager is typed in the game (half the variants here).
+            if variant % 2 == 0 {
+                adopt_stale::<WpMan>(c, WPF_TABLE);
+            }
         }
 
         // message 18 locator table owner, message 14 world -> wrap -> handle.

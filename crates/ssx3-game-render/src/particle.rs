@@ -36,6 +36,7 @@ use ssx3_game_base::emitter::{
     ColourEmitter, PARTICLE_IN_DYNAMIC, read_colour_emitter, read_dyn_emitter, with_colour_emitter,
     with_dyn_emitter, with_particle_emitter,
 };
+use ssx3_game_base::emitter_rings::{read_quad, write_colour, write_quad};
 
 type R<T> = Result<T, Unwound>;
 
@@ -312,6 +313,11 @@ fn quad_bits(q: [f32; 4]) -> u128 {
         .fold(0u128, |a, (i, f)| a | ((f.to_bits() as u128) << (32 * i)))
 }
 
+/// The four words of a guest quadword.
+fn quad_words(q: u128) -> [u32; 4] {
+    std::array::from_fn(|i| (q >> (32 * i)) as u32)
+}
+
 /// The four floats of a guest quadword.
 fn bits_quad(q: u128) -> [f32; 4] {
     std::array::from_fn(|i| f32::from_bits((q >> (32 * i)) as u32))
@@ -355,8 +361,7 @@ pub fn dynamic_emitter_spawn(
     }
 
     // Was the slot's previous particle alive (velocity w > 0)?
-    let vel_addr = cursor.wrapping_shl(4).wrapping_add(velocities);
-    let age = FpuF32(c.bus.read32(vel_addr.wrapping_add(0xc)));
+    let age = FpuF32(read_quad(c, velocities, cursor)[3]);
     let alive = FpuF32::ZERO.lt(age);
 
     // Live count: a reused live slot without jitter -1, a dead slot with jitter +1.
@@ -389,10 +394,10 @@ pub fn dynamic_emitter_spawn(
     };
 
     // positions[cursor] = pos, w = 0; velocities[cursor] = vel.
-    let pos_slot = cursor.wrapping_shl(4).wrapping_add(positions);
-    c.bus.write128(pos_slot, pos_q);
-    c.bus.write32(pos_slot.wrapping_add(0xc), 0);
-    c.bus.write128(vel_addr, vel_q);
+    let mut pos_w = quad_words(pos_q);
+    pos_w[3] = 0;
+    write_quad(c, positions, cursor, pos_w);
+    write_quad(c, velocities, cursor, quad_words(vel_q));
 
     let slot_age = if jitter_lane != 0 {
         // The old `lq 4, vel` leaves the velocity quad's low word in a0; a1 still holds pos.
@@ -407,7 +412,9 @@ pub fn dynamic_emitter_spawn(
     } else {
         0
     };
-    c.bus.write32(vel_addr.wrapping_add(0xc), slot_age);
+    let mut slot = read_quad(c, velocities, cursor);
+    slot[3] = slot_age;
+    write_quad(c, velocities, cursor, slot);
 
     // cursor-- (wrap to capacity - 1); time += rate * dt, back to 0 once (int)time reaches the
     // period.
@@ -491,7 +498,11 @@ pub fn memitter_reset_particles(c: &mut Cpu, this_full: u64) -> R<()> {
     }
     let v = read_u32_unaligned(c, gp_addr(c, SCRATCH_COLOUR_GP));
     for i in 0..count as u32 {
-        write_u32_unaligned(c, i.wrapping_shl(2).wrapping_add(colours), v);
+        if colours & 3 == 0 {
+            write_colour(c, colours, i, v);
+        } else {
+            write_u32_unaligned(c, i.wrapping_shl(2).wrapping_add(colours), v);
+        }
     }
     Ok(())
 }
@@ -605,9 +616,14 @@ pub fn dynamic_emitter_spawn_at(
     let slot = cursor.wrapping_shl(2).wrapping_add(colours);
 
     // Alpha, red, green, blue -> slot bytes 3, 0, 1, 2.
-    for (byte, channel) in [(3, 3), (0, 0), (1, 1), (2, 2)] {
-        let v = clamp_colour_channel(colour[channel]);
-        c.sb(slot.wrapping_add(byte), v as u64);
+    if slot & 3 == 0 {
+        let [r, g, b, a] = [0, 1, 2, 3].map(|ch| clamp_colour_channel(colour[ch]) & 0xff);
+        write_colour(c, colours, cursor, r | g << 8 | b << 16 | a << 24);
+    } else {
+        for (byte, channel) in [(3, 3), (0, 0), (1, 1), (2, 2)] {
+            let v = clamp_colour_channel(colour[channel]);
+            c.sb(slot.wrapping_add(byte), v as u64);
+        }
     }
     c.f[12] = dt.0;
     call_full(
@@ -940,6 +956,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::emitter_rings::{adopt_colour_ring, adopt_quad_ring};
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n25/gates.tsv` row `particle`).
@@ -1201,6 +1218,13 @@ mod tests {
             c.g[A3][0] = jitter_lane;
             c.f[12] = uf(&mut r, 0.0, 3.0);
             c.bus.write64(RESULT, 0);
+            // Half the seeds: the rings are typed (adopted after every raw write).
+            if seed % 2 == 1 {
+                for ring in [F + 0x2000, F + 0x3000] {
+                    c.note_block(ring, 0x40);
+                    adopt_quad_ring(c, ring);
+                }
+            }
         });
     }
 
@@ -1306,6 +1330,10 @@ mod tests {
                 GAME_GP.wrapping_add(SCRATCH_COLOUR_READY_GP),
                 if seed % 3 == 0 { 0 } else { 1 },
             );
+            if seed % 2 == 1 {
+                c.note_block(colours, 0x20);
+                adopt_colour_ring(c, colours);
+            }
             let e_full = match seed % 5 {
                 0 => (0xabcd_0000u64 << 32) | e as u64,
                 _ => sx(e),
@@ -1424,6 +1452,10 @@ mod tests {
             };
             c.bus.write32(e + EMITTER_CURSOR, r.next_u32() % 4);
             c.bus.write32(e + EMITTER_COLOURS, colours);
+            if seed % 2 == 1 {
+                c.note_block(colours, 0x20);
+                adopt_colour_ring(c, colours);
+            }
             let mode = (seed / 3) % 4;
             let comps: [(u32, u32, u32, u32); 4] = [
                 (fbits(-1.0), fbits(-0.5), fbits(-100.0), fbits(-0.001)),

@@ -5,13 +5,15 @@
 //!
 //! The cached hint is an `IntHint`, changed through `with_hint` (the owner's typed object, or the
 //! guest bytes of a hint no one adopted). The cache entry (`FwdDiff`: the cells and the vertices)
-//! is read and changed through `read_fwd_diff` / `with_fwd_diff`, one lookup per cell step; the
-//! volume's test gets pointers into it (`peek_at`). The trees, the leaves and the query volume
-//! keep their guest layout where the register-level code still reads them, through the named
-//! offsets below; the
-//! volume's virtual triangle test and UV refine, the leaf offset computation, the tree node walk
-//! and the reset are `gcall`s by address with the registers the old bodies set (`t0`..`t3` for
-//! the vtable calls, `f12` for the sphere query), so the call logs match the old bodies'.
+//! is read and changed through `read_fwd_diff` / `with_fwd_diff`, one lookup per cell step. The
+//! volume's virtual triangle test is a direct call of the target's value core with the vertices
+//! and the normal as values when the slot holds one of the two known tests
+//! (`CollSegment_CollideTriangle`, `RiderSphereTree_CollideTriangle`); any other target gets
+//! pointers into the entry (`peek_at`). The trees, the leaves and the query volume keep their
+//! guest layout where the register-level code still reads them, through the named offsets below;
+//! the volume's other triangle tests and UV refine, the leaf offset computation, the tree node
+//! walk and the reset are `gcall`s by address with the registers the old bodies set (`t0`..`t3`
+//! for the vtable calls, `f12` for the sphere query), so the call logs match the old bodies'.
 //!
 //! Register widths follow the old bodies: pointers used as addresses are their low words (`lw`
 //! and `addu` do that), but the values the old bodies pass on or compare as whole registers keep
@@ -35,6 +37,8 @@
 use crate::abi::{arg, arg64, farg, ret, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
+use crate::riderspheretree_3::coll_segment_collide_triangle_value;
+use crate::riderspheretree_5::rider_sphere_tree_collide_triangle_value;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -46,6 +50,10 @@ use ssx3_game_base::race::{
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
+
+/// The volume test targets whose value cores `Collide::test` calls directly.
+const COLL_SEGMENT_COLLIDE_TRIANGLE: u32 = 0x0032_e4d0;
+const RIDER_TREE_COLLIDE_TRIANGLE: u32 = 0x0032_a1c0;
 
 // --- Guest functions still called by address. ----------------------------------------------------
 
@@ -481,16 +489,37 @@ impl Collide {
     }
 
     /// The volume's triangle test: `(this, a1..a3 = the vertices, t0 = the cell normal, t1..t3 =
-    /// the extended arguments)`; the whole `v0` nonzero is a hit. The callee reads the vertices
-    /// and the normal inside the entry.
-    fn test(&self, c: &mut Cpu, tri: [u32; 3], normal: u32) -> R<bool> {
+    /// the extended arguments)`; the whole `v0` nonzero is a hit. When the slot holds one of the
+    /// two known volume tests (`CollSegment_CollideTriangle`, `RiderSphereTree_CollideTriangle`)
+    /// the vertices and the normal go by value to its value core (read once, typed; the cores use
+    /// the low words of the extended arguments, the output pointers); any other target is called
+    /// by address and reads them inside the entry, whose words are visible for the call.
+    fn test(&self, c: &mut Cpu, tri: [usize; 3], cell: usize, second: bool) -> R<bool> {
         let (this, f) = self.slot(c, VT_TEST);
-        c.peek_at(&[tri[0], tri[1], tri[2], normal], |c| -> R<bool> {
+        if f == COLL_SEGMENT_COLLIDE_TRIANGLE || f == RIDER_TREE_COLLIDE_TRIANGLE {
+            let g = &self.grid;
+            let (v, n) = read_fwd_diff(c, self.a.patch, |e| {
+                let i = &g.infos(e)[cell];
+                let n = if second { i.norm1 } else { i.norm0 };
+                (tri.map(|t| lanes(e.vertex[t])), lanes(n))
+            });
+            let ext = self.a.ext.map(|w| w as u32);
+            return if f == COLL_SEGMENT_COLLIDE_TRIANGLE {
+                Ok(coll_segment_collide_triangle_value(
+                    c, this, v, n, ext[0], ext[1], ext[2],
+                ))
+            } else {
+                rider_sphere_tree_collide_triangle_value(c, this, v, n, ext[0], ext[1])
+            };
+        }
+        let at = tri.map(|t| self.vertex_at(t));
+        let normal = self.normal_at(cell, second);
+        c.peek_at(&[at[0], at[1], at[2], normal], |c| -> R<bool> {
             c.g[T0][0] = sx(normal);
             c.g[T1][0] = self.a.ext[0];
             c.g[T2][0] = self.a.ext[1];
             c.g[T3][0] = self.a.ext[2];
-            gcall(c, f, [this, tri[0], tri[1], tri[2]])?;
+            gcall(c, f, [this, at[0], at[1], at[2]])?;
             Ok(c.g[V0][0] != 0)
         })
     }
@@ -501,8 +530,7 @@ impl Collide {
         if FpuF32(n[0].0).eq_s(DEGENERATE) || !self.facing(c, n) {
             return Ok(false);
         }
-        let at = tri.map(|t| self.vertex_at(t));
-        self.test(c, at, self.normal_at(cell, second))
+        self.test(c, tri, cell, second)
     }
 
     /// The volume's UV refine: `(this, obj, &s, &t, t0..t2 = the extended arguments)`.
@@ -1028,6 +1056,17 @@ mod tests {
     // A scrambled machine at `entry` (the game image for the `.sdata` floats), the fakes armed,
     // the counters cleared, then `fix`.
     fn run(old: fn(&mut Cpu), typed: fn(&mut Cpu), entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng)) {
+        run_mapped(old, typed, entry, fakes::kernel_map, fix)
+    }
+
+    /// [`run`] with a map of the old body's calls.
+    fn run_mapped(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        map: fakes::MapFn,
+        fix: &dyn Fn(&mut Cpu, &mut Rng),
+    ) {
         fakes::boundary_mapped(
             old,
             typed,
@@ -1070,7 +1109,7 @@ mod tests {
                 }
                 fix(c, &mut r);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
     }
@@ -1394,6 +1433,50 @@ mod tests {
         run(old_entry, new_entry, 0x0032_b6e0, &|c, r| {
             let alias = 1 + r.next_u32() % 4;
             entry_fixture(c, r, alias)
+        });
+    }
+
+    /// The segment test's outputs in the direct-call fixture: the hit point (`a3` of the triangle
+    /// intersection the port calls), then the normal and the time.
+    const SEG_HIT: u32 = OPAQUE + 0x100;
+    /// `VU0_TriangleIntersect` (the same address as the stand-in UV refine target, `UV_FN`).
+    const VU0_TRIANGLE_INTERSECT: u32 = 0x0032_b6a8;
+
+    /// The old body's virtual call of `CollSegment_CollideTriangle` (the typed side calls its
+    /// value core as a Rust function) and the triangle intersection that port makes by address
+    /// (told from the UV refine by its `a3`, the hit output): not compared.
+    fn direct_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        let target = r[0] as u32;
+        if target == COLL_SEGMENT_COLLIDE_TRIANGLE
+            || (target == VU0_TRIANGLE_INTERSECT && r[4] as u32 == SEG_HIT)
+        {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    // The direct call of `CollSegment_CollideTriangle`'s value core (the vtable's test slot holds
+    // 0x32e4d0, `this` = the volume, the outputs in the opaque area) against the old body, which
+    // calls the real port through the slot table (the real triangle test; every fake answers
+    // with the real body): the same stores and answers. The tree test (0x32a1c0) has no entry
+    // fixture here: its value core is tested against the old body in `riderspheretree_5`.
+    #[test]
+    fn collide_entry_direct_segment_test_boundary() {
+        run_mapped(old_entry, new_entry, 0x0032_b6e0, direct_map, &|c, r| {
+            ssx3_ps2::platform::machine_of(&mut c.bus.plat)
+                .hw
+                .vu0
+                .fallback = Some(ssx3_ps2::vu::vu0lib::run);
+            c.bus.write32(GATE, 0);
+            entry_fixture(c, r, 0);
+            for vt in [VT_A, VT_B] {
+                c.bus.write16(vt + VT_TEST, 0);
+                c.bus
+                    .write32(vt + VT_TEST + 4, COLL_SEGMENT_COLLIDE_TRIANGLE);
+            }
+            c.g[A3][0] = sx(SEG_HIT);
+            c.g[T0][0] = sx(SEG_HIT + 0x10);
+            c.g[T1][0] = sx(SEG_HIT + 0x20);
         });
     }
 
