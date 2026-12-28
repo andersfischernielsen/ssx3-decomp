@@ -49,6 +49,17 @@ pub fn frame_time() -> Time {
     }
 }
 
+/// How long VBlank lasts in a field of length `field`: 22 of its 263 lines.
+fn vblank_in(field: Time) -> Time {
+    use ssx3_ee_rt::time::video::{LINES, VBLANK_LINES};
+    field.divided(LINES).times(VBLANK_LINES)
+}
+
+/// How long VBlank lasts at the VSync rate (60: [`VBLANK`]).
+pub fn vblank_time() -> Time {
+    vblank_in(frame_time())
+}
+
 /// Real-time mode (the window, not replays): the front end keeps game time on
 /// the wall clock (`ssx3_game::tick::CatchUp`) and the native mixer keeps the
 /// audio device fed even when the guest runs slower than real time.
@@ -239,7 +250,7 @@ fn service_events_inner(c: &mut Cpu) -> bool {
     // VBlank start/end.
     if now >= m!(c).sched.next_vblank {
         m!(c).sched.next_vblank += frame_time();
-        m!(c).sched.next_vblank_end = now + VBLANK;
+        m!(c).sched.next_vblank_end = now + vblank_time();
         m!(c).sched.in_vblank = true;
         m!(c).sched.frames += 1;
         m!(c).sched.field ^= 1;
@@ -409,7 +420,19 @@ pub fn jump_out(c: &mut Cpu, pc: u32, start: u32, end: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use crate::kernel::register_native_handler;
+
+    #[test]
+    fn vblank_is_22_lines_of_the_field_at_every_rate() {
+        use ssx3_ee_rt::time::video::vsync_at;
+        assert_eq!(vblank_in(VSYNC), VBLANK);
+        assert_eq!(
+            vblank_in(vsync_at(120)),
+            vsync_at(120).divided(263).times(22)
+        );
+        assert!(vblank_in(vsync_at(120)) < VBLANK && vblank_in(vsync_at(30)) > VBLANK);
+    }
 
     const LOOP: u32 = 0x0010_0040;
     const HANDLER: u32 = 0x0000_7200;
