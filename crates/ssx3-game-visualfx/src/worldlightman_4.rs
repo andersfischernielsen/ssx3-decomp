@@ -12,9 +12,10 @@
 //! logs match the generated bodies' (same-unit calls included).
 //!
 //! `WorldLightMan_AddPointLights` (0x002f5af0) keeps its strongest-light list in Rust: the
-//! owned core [`find_strongest_lights_value`] (in `worldlightman`) replaces the old body's
+//! owned core [`find_strongest_lights_at`] (in `worldlightman`) replaces the old body's
 //! `0xd0`-byte frame buffer that legacy `WorldLightMan_FindStrongestLights` filled through `a3`.
-//! Its per-light apply step (`func_0038A6A8`) stays a call by address.
+//! The point is read once and goes by value through the cores (`light_contribution_at`,
+//! `irradiance_add_dynamic_light_at`): no guest call remains.
 //!
 //! Floats: the fog batcher's FPU work (box-centre sums/halves, fade, depth conversion, near
 //! ramp, projection divide and colour scaling) runs on [`FpuF32`] in the old operation order;
@@ -38,11 +39,12 @@
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
-use crate::worldlightman::find_strongest_lights_value;
+use crate::worldlightman::find_strongest_lights_at;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, with_fog_man};
+use ssx3_game_render::particle_7::irradiance_add_dynamic_light_at;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -62,8 +64,6 @@ const MEMSET: u32 = 0x0041_6210;
 const RESET_ATTACK_FX: u32 = 0x002f_1148;
 /// `void RiderBase_ResetPowerUpTrail(Rider* rider)`.
 const RESET_POWER_UP_TRAIL: u32 = 0x002e_adc0;
-/// The per-light apply step `func_0038A6A8(lighting, pos, light)`.
-const LIGHT_APPLY: u32 = 0x0038_a6a8;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
@@ -539,24 +539,44 @@ pub fn rider_base_clear_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- WorldLightMan_AddPointLights (0x2f5af0). ----------------------------------------------------
 
-/// `void WorldLightMan_AddPointLights(self, pos, cell, lighting, count)` (0x2f5af0): collect the
-/// `count` strongest point lights of `cell` for the point `pos` (the list stays a Rust value, see
-/// [`find_strongest_lights_value`]), then add each non-null one to `lighting` through
-/// `func_0038A6A8(lighting, pos, light)`. A count of zero or less does nothing. (The old body's
-/// buffer held 32 lights; a larger count read past it, which this does not reproduce.)
+/// `void WorldLightMan_AddPointLights(self, pos, cell, lighting, count)` (0x2f5af0): the pointer
+/// adapter. `self` is unused by the old body's callees; `pos` is read once and the work is the
+/// value core [`add_point_lights_at`].
 pub fn world_light_man_add_point_lights(
     c: &mut Cpu,
-    this: u64,
+    _this: u64,
     pos: u64,
     cell: u64,
     lighting: u64,
     count: i64,
 ) -> R<()> {
-    let lights = find_strongest_lights_value(c, this, pos, cell as u32, count)?;
+    let pos = pos as u32;
+    let point = c.peek_span(pos, 12, |c| {
+        [
+            FpuF32(c.bus.read32(pos)),
+            FpuF32(c.bus.read32(pos.wrapping_add(4))),
+            FpuF32(c.bus.read32(pos.wrapping_add(8))),
+        ]
+    });
+    add_point_lights_at(c, point, cell as u32, lighting as u32, count)
+}
+
+/// The value core of [`world_light_man_add_point_lights`]: collect the `count` strongest point
+/// lights of `mgr` (the overlap cell) for `pos` ([`find_strongest_lights_at`]: the list stays a
+/// Rust value), then add each non-null one to the set `lighting` through
+/// [`irradiance_add_dynamic_light_at`]. A count of zero or less does nothing. (The old body's
+/// buffer held 32 lights; a larger count read past it, which this does not reproduce.)
+pub fn add_point_lights_at(
+    c: &mut Cpu,
+    pos: [FpuF32; 3],
+    mgr: u32,
+    lighting: u32,
+    count: i64,
+) -> R<()> {
+    let lights = find_strongest_lights_at(c, pos, mgr, count)?;
     for light in lights {
-        let light = sx(light);
         if light != 0 {
-            call_full(c, LIGHT_APPLY, [lighting, pos, light, 0, 0, 0, 0, 0])?;
+            irradiance_add_dynamic_light_at(c, lighting as u64, pos, light)?;
         }
     }
     Ok(())
@@ -722,9 +742,8 @@ mod tests {
     const AP_LIGHTING: u32 = F + 0x38200;
     const AP_MGR: u32 = F + 0x38800;
     const AP_OBJS: u32 = F + 0x39000;
-    const AP_SCORES: u32 = F + 0x3a000;
-    const AP_CTRL: u32 = F + 0x3a100;
-    const LIGHT_CONTRIBUTION: u32 = 0x002f_5d30;
+    /// One light record: `sLight` through +0x66.
+    const AP_LIGHT_SIZE: u32 = 0x80;
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
@@ -792,35 +811,6 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    /// `WorldLightMan_LightContribution` fake: answers the fixture's score table.
-    fn fake_light_contribution(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_light_contribution),
-                ssx3_ee::s09::f_002f5d30__generated,
-            );
-        }
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, LIGHT_CONTRIBUTION, ra);
-        let n = c.bus.read32(AP_CTRL);
-        c.bus.write32(AP_CTRL, n.wrapping_add(1));
-        c.f[0] = c.bus.read32(AP_SCORES.wrapping_add(4 * (n % 8)));
-    }
-
-    /// The per-light apply step fake: a logged call that returns.
-    fn fake_light_apply(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_light_apply),
-                ssx3_ee::s12::f_0038a6a8__generated,
-            );
-        }
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, LIGHT_APPLY, ra);
-    }
-
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -838,16 +828,6 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F64F0),
                 fake_clear_cheat_code,
                 prev_cell(fake_clear_cheat_code),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F5D30),
-                fake_light_contribution,
-                prev_cell(fake_light_contribution),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038A6A8),
-                fake_light_apply,
-                prev_cell(fake_light_apply),
             );
         });
     }
@@ -1162,19 +1142,21 @@ mod tests {
 
     // --- WorldLightMan_AddPointLights (0x2f5af0). ----------------------------------------------
     // Branches reached: count 0 and -1 (no calls), 1..5 lights wanted; a manager with no lights
-    // (the list stays empty: no apply call), non-type-6 lights skipped, fewer lights than
-    // slots (null slots: no apply call), score tables with rising, falling, mixed, zero/negative
-    // and equal scores (insertion at the front, middle and end, full-list eviction), every
-    // selected light applied with `(lighting, pos, light)`; whole-64-bit `self`, `pos` and
-    // `lighting`. The callee-unwind exits are not reached by the deterministic oracle. The old
-    // body's 32-light buffer limit is not reproduced (counts stay below it).
+    // (the list stays empty: no apply), non-type-6 lights skipped, fewer lights than slots (null
+    // slots: no apply), lights of type 0 (ambient), 1 (cone), 2 (plain) and other (zero score)
+    // with real fields, so the real `LightContribution` scores order the selection (insertion at
+    // the front, middle and end, full-list eviction) and the real `AddDynamicLight` adds spot and
+    // point lights into the set (finite words); whole-64-bit `self`, `pos` and `lighting`. The
+    // typed side calls the cores directly: the old side runs the real ports and the calls that
+    // reach them (the selector, `LightContribution`, `AddDynamicLight` and the callees of the
+    // ports) are dropped from the log. The old body's 32-light buffer limit is not reproduced
+    // (counts stay below it).
 
     fn add_point_lights_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
-        // The strongest-light selector is an internal owned core of the typed side.
-        if r[0] as u32 == 0x002f_5b68 {
-            fakes::Map::Drop(0)
-        } else {
-            fakes::Map::Keep
+        match r[0] as u32 {
+            0x002f_5b68 | 0x002f_5d30 | 0x002f_6168 | 0x0038_a6a8 | 0x0038_a530 | 0x0038_a618
+            | 0x0038_9520 | 0x0038_9308 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
         }
     }
 
@@ -1187,8 +1169,17 @@ mod tests {
             128,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_ADD_LIGHTS);
+                crate::difftest::elf_image(c);
+                let f = |v: f32| v.to_bits();
+                // The attenuation thresholds of the contribution (`gp - 0x389c..0x38b0`) and of
+                // the dynamic light (`gp - 0x26d0..0x26e4`).
+                for (i, v) in [0.5f32, 1.0, 0.1, 0.5, 1.0, 0.1].into_iter().enumerate() {
+                    let off = [0x38b0u32, 0x38ac, 0x38a8, 0x38a4, 0x38a0, 0x389c][i];
+                    c.bus.write32(GAME_GP - off, f(v));
+                    let off = [0x26e4u32, 0x26e0, 0x26dc, 0x26d8, 0x26d4, 0x26d0][i];
+                    c.bus.write32(GAME_GP - off, f(v));
+                }
                 let block = seed / 16;
-                let class = (seed / 3) % 5;
                 let max: i64 = match seed % 16 {
                     0 => 0,
                     1 => -1,
@@ -1202,8 +1193,8 @@ mod tests {
                 fill(c, &mut r, AP_MGR, 0x300 / 4);
                 c.bus.write32(AP_MGR + 0x210, count);
                 for j in 0..count {
-                    let light = AP_OBJS + 0x40 * j;
-                    fill(c, &mut r, light, 0x40 / 4);
+                    let light = AP_OBJS + AP_LIGHT_SIZE * j;
+                    fill(c, &mut r, light, AP_LIGHT_SIZE / 4);
                     let is6 = if block % 3 == 2 {
                         (j + seed / 7) % 3 != 2
                     } else {
@@ -1211,19 +1202,56 @@ mod tests {
                     };
                     let kind = if is6 { 6 } else { (seed + j) % 6 };
                     c.bus.write32(light + 8, kind);
+                    let ty = [2i32, 1, 2, 0, 1, 2, 3, -1][((seed / 3 + j * 3) % 8) as usize];
+                    c.bus.write32(light + 0x10, ty as u32);
+                    let pick = seed / 5 + j;
+                    // Intensity, scale, radius, colour, direction and position.
+                    c.bus.write32(
+                        light + 0x14,
+                        f([0.0f32, 1.0, 2.5, -1.0][(pick % 4) as usize]),
+                    );
+                    c.bus.write32(
+                        light + 0x18,
+                        f([0.25f32, 2.0, 5.0, 0.5][((pick / 2) % 4) as usize]),
+                    );
+                    c.bus.write32(
+                        light + 0x1c,
+                        f([1.0f32, 4.0, 10.0, 0.1, 20.0][(pick % 5) as usize]),
+                    );
+                    for k in 0..3u32 {
+                        c.bus.write32(light + 0x20 + 4 * k, f(0.25 + k as f32));
+                        let d = r.f32(1.0);
+                        c.bus.write32(light + 0x2c + 4 * k, d);
+                        let p = r.f32(3.0);
+                        c.bus.write32(light + 0x38 + 4 * k, p);
+                    }
+                    c.bus.write32(
+                        light + 0x5c,
+                        f([0.0f32, 0.3, 0.9, 1.0, -0.5][((pick / 3) % 5) as usize]),
+                    );
+                    c.bus.write32(
+                        light + 0x60,
+                        f([0.0f32, 0.1, 0.5, -1.0][((pick / 4) % 4) as usize]),
+                    );
+                    c.bus.write8(
+                        light + 0x64,
+                        [0xffu8, 0, 1, 2, 3, 4, 0x7f][((pick / 7) % 7) as usize],
+                    );
+                    c.bus.write8(
+                        light + 0x65,
+                        [0u8, 1, 2, 3, 4, 5, 0xfd, 0x80, 7, 0x7f][((pick / 11) % 10) as usize],
+                    );
                     c.bus.write32(AP_MGR + 0x214 + 4 * j, light);
                 }
-                let table: [f32; 8] = match class {
-                    0 => [3.0, 1.0, 2.0, 4.0, 0.5, 1.5, 2.5, 0.25],
-                    1 => [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0],
-                    2 => [0.0, -1.0, 2.0, 0.0, 3.0, 1.0, 0.5, 4.0],
-                    3 => [3.0, 2.0, 1.0, 0.5, 4.0, 1.0, 2.0, 3.0],
-                    _ => [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-                };
-                for (i, v) in table.iter().enumerate() {
-                    c.bus.write32(AP_SCORES + 4 * i as u32, v.to_bits());
+                // The point and the set the lights are added into: finite values.
+                for k in 0..3u32 {
+                    let v = r.f32(3.0);
+                    c.bus.write32(AP_POS + 4 * k, v);
                 }
-                c.bus.write32(AP_CTRL, 0);
+                for k in 0..40u32 {
+                    let v = r.f32(2.0);
+                    c.bus.write32(AP_LIGHTING + 4 * k, v);
+                }
                 let high_a = high_bits(&mut r, seed);
                 let high_b = high_bits(&mut r, seed / 3);
                 let high_c = high_bits(&mut r, seed / 5);
