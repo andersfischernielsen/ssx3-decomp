@@ -30,6 +30,7 @@ use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::view_man::{view_camera, view_count};
 use ssx3_game_base::world::world_cache;
+use ssx3_game_base::wscript_state::{MissionMenuQueue, WScriptMan, read_menu_queue};
 
 type R<T> = Result<T, Unwound>;
 
@@ -373,12 +374,36 @@ fn gmu_event_overlay(c: &mut Cpu) -> R<()> {
     Ok(())
 }
 
-fn gmu_mission_event(c: &mut Cpu, m_full: u64, event: u32) -> R<()> {
+/// `sizeof(tMissionMenuQueueEntry)`.
+const MENU_QUEUE_ENTRY_SIZE: u32 = 0xc;
+
+/// The menu-queue entry `event` that `WScriptMan_EventQueuePeek` answered for the queue at
+/// `queue`: `(MissionId, Cmd, Being)`. An entry of the ring is read from the typed queue; any
+/// other address (a position outside the ring) from its guest words, as the old body read it.
+fn menu_queue_entry(c: &mut Cpu, queue: u32, event: u32) -> (u32, u32, u32) {
+    let rel = event.wrapping_sub(queue.wrapping_add(MissionMenuQueue::QUEUE));
+    let size = MENU_QUEUE_ENTRY_SIZE;
+    if rel.is_multiple_of(size) && rel / size < MissionMenuQueue::ENTRIES as u32 {
+        let k = (rel / size) as usize;
+        read_menu_queue(c, queue, |q| {
+            let e = &q.queue[k];
+            (e.mission_id, e.cmd as u32, e.being as u32)
+        })
+    } else {
+        (
+            rd32(c, event),
+            rd32(c, event.wrapping_add(4)),
+            rd32(c, event.wrapping_add(8)),
+        )
+    }
+}
+
+/// Event 9: post the entry's mission command (`MissionId`, `Being`) to the manager, then pop the
+/// entry if the mission state screen is up, else open the mission overlay.
+fn gmu_mission_event(c: &mut Cpu, m_full: u64, mission_id: u32, being: u32) -> R<()> {
     let m = m_full as u32;
     let wscript = c.read_object::<GameModule, _>(m, |g| g.wscript_man);
-    let ev0 = rd32(c, event);
-    let ev8 = rd32(c, event.wrapping_add(8));
-    gcall(c, 0x0030_a868, [wscript, ev0, 5, ev8])?;
+    gcall(c, 0x0030_a868, [wscript, mission_id, 5, being])?;
     let ui = c
         .read_object::<GameModule, _>(m, |g| g.ui_engine)
         .wrapping_add(0x18);
@@ -386,7 +411,11 @@ fn gmu_mission_event(c: &mut Cpu, m_full: u64, event: u32) -> R<()> {
     let found = gcall(c, 0x0039_f9d8, [ui, name])? != 0;
     let wscript_global = rd32(c, gp_off(c, GP_WSCRIPT));
     if found {
-        gcall(c, 0x0030_c820, [wscript_global.wrapping_add(0x1c4)])?;
+        gcall(
+            c,
+            0x0030_c820,
+            [wscript_global.wrapping_add(WScriptMan::MENU_QUEUE)],
+        )?;
     } else {
         gcall(c, 0x0020_ab50, [0x1e])?;
         let depth = rd32(c, gp_off(c, GP_STATE_DEPTH)).wrapping_add(1);
@@ -442,20 +471,19 @@ fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
     let mut pending_overlay = rd32(c, gp_off(c, GP_PENDING_OVERLAY));
     if !menu {
         let wscript = c.read_object::<GameModule, _>(m, |g| g.wscript_man);
-        let head = rd32(c, wscript.wrapping_add(0x1c4));
-        let tail = rd32(c, wscript.wrapping_add(0x1c8));
+        let queue = wscript.wrapping_add(WScriptMan::MENU_QUEUE);
+        let (head, tail) = read_menu_queue(c, queue, |q| (q.current, q.next));
         if head == tail {
             pending_overlay = rd32(c, gp_off(c, GP_PENDING_OVERLAY));
         } else {
-            let queue_head = wscript.wrapping_add(0x1c4);
-            let event = gcall(c, 0x0030_c870, [queue_head])?;
-            let kind = rd32(c, event.wrapping_add(4));
+            let event = gcall(c, 0x0030_c870, [queue])?;
+            let (mission_id, kind, being) = menu_queue_entry(c, queue, event);
             if kind == 8 {
                 gmu_event_overlay(c)?;
                 return Ok(false);
             }
             if kind == 9 {
-                gmu_mission_event(c, m_full, event)?;
+                gmu_mission_event(c, m_full, mission_id, being)?;
                 return Ok(false);
             }
             pending_overlay = rd32(c, gp_off(c, GP_PENDING_OVERLAY));
@@ -1247,7 +1275,14 @@ mod tests {
                     _ => GMU_ONE,
                 };
                 gmu_code(c, GMU_I_MENU, menu);
-                gmu_code(c, GMU_I_PEEK, GMU_EVENT);
+                // Two seeds in five peek an entry of the ring (read from the typed queue),
+                // the others an event outside it.
+                let event = if seed % 5 < 2 {
+                    GMU_WSCRIPT + 0x1c4 + 8 + 0xc * (seed / 5 % 16)
+                } else {
+                    GMU_EVENT
+                };
+                gmu_code(c, GMU_I_PEEK, event);
                 gmu_code(c, GMU_I_FIND_STATE, gmu_bool(&mut r));
                 gmu_code(c, GMU_I_CHECK_PAUSE, gmu_bool(&mut r));
                 gmu_code(c, GMU_I_CAN_PAUSE, gmu_bool(&mut r));
@@ -1324,9 +1359,9 @@ mod tests {
                     r.next_u32() % 8
                 };
                 let kind = if kind == 8 { 7 } else { kind };
-                gmu_w(c, GMU_EVENT, r.next_u32());
-                gmu_w(c, GMU_EVENT + 4, kind);
-                gmu_w(c, GMU_EVENT + 8, r.next_u32());
+                gmu_w(c, event, r.next_u32());
+                gmu_w(c, event + 4, kind);
+                gmu_w(c, event + 8, r.next_u32());
                 let playing = if r.next_u32() % 2 == 0 {
                     1
                 } else {
@@ -1399,6 +1434,10 @@ mod tests {
                 // Half of the seeds over a live typed view manager.
                 if r.next_u32() % 2 == 0 {
                     adopt_stale::<GameViewMan>(c, GMU_VIEW_MAN);
+                }
+                // Half of the seeds over a live typed menu queue.
+                if r.next_u32() % 2 == 0 {
+                    adopt_stale::<MissionMenuQueue>(c, GMU_WSCRIPT + WScriptMan::MENU_QUEUE);
                 }
 
                 c.g[A0][0] = sx(GMU_MODULE);

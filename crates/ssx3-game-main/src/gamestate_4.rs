@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::{Input, read_input};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::script_engine::read_script_engine;
 
 type R<T> = Result<T, Unwound>;
 
@@ -146,7 +147,6 @@ const MODE_MAN_CHARS: u32 = 0x18;
 const MODE_MAN_ALT_CHARS: u32 = 0x40;
 const MODE_MAN_CHARS_FROM_ALT: u32 = MODE_MAN_ALT_CHARS - MODE_MAN_CHARS;
 const MODE_MAN_F98: u32 = 0x98;
-const SCRIPT_F550: u32 = 0x550;
 const VTABLE_FIELD: u32 = 0x0c;
 const VSLOT_DELTA: u32 = 0x08;
 const VSLOT_FN: u32 = 0x0c;
@@ -674,13 +674,14 @@ pub fn game_state_reset_enter(c: &mut Cpu, this: u32) -> R<()> {
     } else {
         wr32(c, this.wrapping_add(GS_WORD_0), 1);
         wr32(c, this.wrapping_add(GS_WORD_4), 0);
+        // `mPlayingNISList == 2`: no NIS list is playing.
         let script_now = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
-        let is_mode2 = c.lw((script_now as u32).wrapping_add(SCRIPT_F550));
-        if (is_mode2 ^ 2) == 0 {
+        let playing = read_script_engine(c, script_now as u32, |e| e.playing_nis_list);
+        if playing == 2 {
             call_full(c, SCRIPT_FLAG, [script_now, 1, 0, 1, 0, 0, 0, 0])?;
             let script_again = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
-            let is_mode2_again = c.lw((script_again as u32).wrapping_add(SCRIPT_F550));
-            if (is_mode2_again ^ 2) == 0 {
+            let playing_again = read_script_engine(c, script_again as u32, |e| e.playing_nis_list);
+            if playing_again == 2 {
                 call_full(c, SCRIPT_FLAG, [script_again, 0, 0, 1, 0, 0, 0, 0])?;
             }
         }
@@ -895,10 +896,14 @@ mod tests {
     const RACE_NUM_PLAYERS: u32 = 0x7c;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, GP, RA, V0};
+    use ssx3_game_base::script_engine::ScriptEngine;
     use std::ptr::addr_of_mut;
+
+    /// `cSSXScriptEngine::mPlayingNISList`.
+    const SCRIPT_F550: u32 = 0x550;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gamestate_4`).
     const GATE: u32 = DATA + 0x3540;
@@ -1158,7 +1163,7 @@ mod tests {
             let mutate = c.bus.read32(CTRL_MUTATE_550);
             if mutate != 0 {
                 let script = c.bus.read32(CTRL_SCRIPT_OBJ);
-                c.bus.write32(script.wrapping_add(SCRIPT_F550), mutate);
+                store32(c, script.wrapping_add(SCRIPT_F550), mutate);
             }
         }
     }
@@ -1701,6 +1706,9 @@ mod tests {
                 put32(c, vt + VSLOT_FN, fakes::FAKE);
                 c.g[A0][0] = ptr_hi(this, high_bits(&mut r, seed));
                 c.next_event = u64::MAX;
+                if (seed / 2) % 2 == 1 {
+                    adopt_stale::<ScriptEngine>(c, script);
+                }
             },
         );
     }

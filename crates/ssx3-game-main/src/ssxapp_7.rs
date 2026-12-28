@@ -47,6 +47,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::lens::with_lens_views;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::script_engine::{ScriptEngine, read_vid_engine};
 use ssx3_game_base::view_man::{RECT_STRIDE, VIEW_RECT, current_camera, view_count, with_view_man};
 use ssx3_game_bx::matrix_math::mat4_inverse_value;
 
@@ -80,9 +81,8 @@ const WORLD_TRIGGER_MAN_UPDATE: u32 = 0x002b_5d78;
 
 // --- gp-relative globals. ----------------------------------------------------------------------
 
-/// `gp - 0x84c`: the application (`+0x504` non-zero while the UI owns the frame).
-const GP_APP: u32 = 0x84c;
-const APP_UI_ACTIVE: u32 = 0x504;
+/// `gp - 0x84c`: the script engine (its `cVidEngine` part plays the movies).
+const GP_SCRIPT_ENGINE: u32 = 0x84c;
 /// `gp - 0x51e4`: the HUD scale factor (`0.8f`), also the HUD colour's green and blue.
 const GP_HUD_FACTOR: u32 = 0x51e4;
 /// `gp - 0x51e0`: seconds per audio tick.
@@ -485,8 +485,8 @@ fn render_overlay(c: &mut Cpu, this: u32) -> R<()> {
         let scripts = sx(module(c, this, |g| g.wscript_man));
         call_full(c, WSCRIPT_MAN_RENDER, args(&[scripts]))?;
     }
-    let app = c.lw(gp.wrapping_sub(GP_APP));
-    call_full(c, TOGGLE_MOVIE_PAUSE, args(&[app]))?;
+    let engine = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
+    call_full(c, TOGGLE_MOVIE_PAUSE, args(&[engine]))?;
     let indicator = sx(module(c, this, |g| g.load_indicator));
     call_full(c, LOAD_INDICATOR_RENDER, args(&[indicator]))?;
     gfx_call(c, V_END_FRAME, &[])?;
@@ -539,8 +539,10 @@ pub fn game_module_render(c: &mut Cpu, this64: u64) -> R<u64> {
     if call_full(c, APP_MODULE_RENDER_FADE, args(&[this64]))? != 0 {
         return Ok(1);
     }
-    let app = lw(c, gp.wrapping_sub(GP_APP));
-    if c.lw(app.wrapping_add(APP_UI_ACTIVE)) != 0 {
+    // A movie playing (`cVidEngine::mIsPlaying`) owns the frame: only the UI draws.
+    let engine = lw(c, gp.wrapping_sub(GP_SCRIPT_ENGINE));
+    let vid = engine.wrapping_add(ScriptEngine::VID_ENGINE);
+    if read_vid_engine(c, vid, |v| v.is_playing) != 0 {
         call_full(c, GAME_MODULE_RENDER_UI, args(&[this64]))?;
         return Ok(1);
     }
@@ -627,6 +629,7 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, adopt_stale, fill, put_vec};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
+    use ssx3_game_base::script_engine::VidEngine;
     use ssx3_game_base::view_man::{
         CAMERAS as VIEWS_CAMERAS, CURRENT_VIEW as VIEWS_CURRENT, GameViewMan,
         NUM_VIEW as VIEWS_COUNT,
@@ -1045,8 +1048,8 @@ mod tests {
 
         // gp globals.
         put32(c, GAME_GP.wrapping_sub(GP_GRAPHICS), GFX);
-        put32(c, GAME_GP.wrapping_sub(GP_APP), APP);
-        put32(c, APP + APP_UI_ACTIVE, (path == 3) as u32);
+        put32(c, GAME_GP.wrapping_sub(GP_SCRIPT_ENGINE), APP);
+        put32(c, APP + ScriptEngine::VID_ENGINE + 4, (path == 3) as u32);
         put32(c, GAME_GP.wrapping_sub(GP_HUD_FACTOR), r.edge_f32());
         put32(c, GAME_GP.wrapping_sub(GP_AUDIO_STEP), r.edge_f32());
         put32(c, GAME_GP + GP_AUDIO, r.next_u32());
@@ -1135,6 +1138,10 @@ mod tests {
         // Half of the seeds over a live typed view manager.
         if r.next_u32() % 2 == 0 {
             adopt_stale::<GameViewMan>(c, VIEWS);
+        }
+        // Half of the seeds over a live typed movie engine.
+        if r.next_u32() % 2 == 0 {
+            adopt_stale::<VidEngine>(c, APP + ScriptEngine::VID_ENGINE);
         }
     }
 
