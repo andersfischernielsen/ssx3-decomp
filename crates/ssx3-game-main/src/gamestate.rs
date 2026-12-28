@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::{set_view_in_use, streamer};
 use ssx3_game_base::world::world_cache;
 
@@ -343,7 +344,7 @@ pub fn game_state_race_enter(c: &mut Cpu) -> R<()> {
     call_full(c, BE_SET_STATE, [1, 0, 0, 0, 0, 0, 0, 0])?;
     let module = c.lw(gp_at(c, GP_GAME));
     let replay = c.read_object::<GameModule, _>(module as u32, |g| sx(g.replay));
-    let n = c.lw(replay as u32) as i64;
+    let n = replay_state(c, replay as u32) as i32 as i64;
     let ok = n != 0 && n < 10;
     if !ok {
         let ui = c.read_object::<GameModule, _>(module as u32, |g| sx(g.ui_engine));
@@ -1062,7 +1063,7 @@ mod tests {
     const PLAYER0: u32 = F + 0x6500;
     const RIDER: u32 = F + 0x6600;
     const UI: u32 = F + 0x6700;
-    const REPLAY: u32 = F + 0x6800;
+    const REPLAY: u32 = F + 0xa000;
     const SECTION: u32 = F + 0x8000;
     const ENGINE: u32 = F + 0x6a00;
     const ENGINE2: u32 = F + 0x6b00;
@@ -2089,6 +2090,9 @@ mod tests {
                 _ => 0xffff_ffff,
             };
             put32(c, REPLAY, n);
+            if seed % 2 == 0 {
+                ssx3_game_base::replay::adopt_replay(c, REPLAY);
+            }
         });
     }
 

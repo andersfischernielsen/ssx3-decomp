@@ -36,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_focus_man, with_rider};
+use ssx3_game_base::replay::read_replay;
 
 type R<T> = Result<T, Unwound>;
 
@@ -149,7 +150,9 @@ const RIDER_PLAYER_DATA: u32 = 0x18;
 const APP_PLAYER_OBJECTS: u32 = 0xb0;
 
 /// `Replay` fields read by the pause request (`+0x28` object).
+#[cfg(test)]
 const REPLAY_SINGLE: u32 = 0x608;
+#[cfg(test)]
 const REPLAY_LOCAL_PLAYER: u32 = 0x28;
 
 /// `GenericStreamPause` / renderer fields.
@@ -574,11 +577,11 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
     let be = call_full(c, BE_GET_INSTANCE, [0; 8])?;
     let bi = call_full(c, BE_GET_INTERFACE, [be, 1, 0, 0, 0, 0, 0, 0])?;
     let game_cfg = c.read_object::<GameModule, _>(this, |g| g.replay);
-    let single = c.lw(game_cfg.wrapping_add(REPLAY_SINGLE)) != 0;
+    let single = read_replay(c, game_cfg, |r| r.loaded) != 0;
     let mut sel: u64 = u64::MAX;
 
     if single {
-        let p_full = c.lw(game_cfg.wrapping_add(REPLAY_LOCAL_PLAYER));
+        let p_full = read_replay(c, game_cfg, |r| r.pad_num as i32 as i64 as u64);
         let p = p_full as u32;
         let o = pause_player_obj(c, p);
         if !pause_is_ready(c, o) {
@@ -1894,7 +1897,7 @@ mod tests {
                 let mut r = prepare(c, seed, ENTRY_CHECK_PAUSE);
                 let gp = GAME_GP;
                 let self_ = FIX + 0x1000;
-                let game_cfg = FIX + 0x2000;
+                let game_cfg = FIX + 0xc000;
                 let race = FIX + 0x2100;
                 let app = FIX + 0x3000;
                 fill(c, &mut r, self_, 0x240 / 4);
@@ -2099,6 +2102,9 @@ mod tests {
 
                 put32(c, game_cfg + REPLAY_SINGLE, single as u32);
                 put32(c, game_cfg + REPLAY_LOCAL_PLAYER, p0);
+                if seed % 2 == 0 {
+                    ssx3_game_base::replay::adopt_replay(c, game_cfg);
+                }
                 put32(c, race + AI_RIDER_COUNT, race_count as u32);
                 for i in 0..4u32 {
                     let rider = FIX + 0x2200 + 0x40 * i;

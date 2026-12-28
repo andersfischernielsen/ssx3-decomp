@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::set_reader_throttled;
 use ssx3_game_base::world::world_cache;
 
@@ -477,7 +478,7 @@ fn gmu_update_state(c: &mut Cpu, m_full: u64) -> R<bool> {
     let mut flags = rd32(c, gp_off(c, GP_STATE_FLAGS));
     if requested {
         let race = c.read_object::<GameModule, _>(m, |g| g.replay);
-        let race_id = c.lw(race) as i64;
+        let race_id = replay_state(c, race) as i32 as i64;
         let in_race = race_id != 0 && race_id < 10;
         flags = rd32(c, gp_off(c, GP_STATE_FLAGS));
         if !in_race {
@@ -589,7 +590,7 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     gmu_process_list(c, 0x0035_4f98, 4)?;
 
     let race = c.read_object::<GameModule, _>(m, |g| g.replay);
-    let race_id = c.lw(race) as i64;
+    let race_id = replay_state(c, race) as i32 as i64;
     let in_race = race_id != 0 && race_id < 10;
     let cameras = !in_race || (race_id ^ 3) != 0;
     if cameras {
@@ -1311,6 +1312,9 @@ mod tests {
                     _ => r.next_u32() | 0x8000_0000,
                 };
                 gmu_w(c, GMU_RACE, race);
+                if seed % 2 == 0 {
+                    ssx3_game_base::replay::adopt_replay(c, GMU_RACE);
+                }
                 let head = r.next_u32() & !3;
                 gmu_w(c, GMU_WSCRIPT + 0x1c4, head);
                 let queued = seed % 3 != 0;

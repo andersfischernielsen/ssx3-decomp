@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::set_view_in_use;
 use ssx3_game_base::world::world_cache;
 
@@ -312,8 +313,8 @@ pub fn game_view_man_update_split_screen(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let replay_ptr = c.read_object::<GameModule, _>(game, |g| g.replay);
-    let replay = c.lw(replay_ptr);
-    let busy = replay != 0 && (replay as i64) < 10;
+    let replay = replay_state(c, replay_ptr) as i32 as i64;
+    let busy = replay != 0 && replay < 10;
     if busy {
         return Ok(());
     }
@@ -1156,6 +1157,9 @@ mod tests {
                     REPLAY,
                     replay_words[(seed / 3) as usize % replay_words.len()],
                 );
+                if seed % 2 == 0 {
+                    ssx3_game_base::replay::adopt_replay(c, REPLAY);
+                }
                 let counts = [0u32, 2, 1];
                 put32(
                     c,
