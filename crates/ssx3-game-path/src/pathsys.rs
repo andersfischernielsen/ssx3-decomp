@@ -10,8 +10,8 @@
 //! Calls into code that is still register-level stay `gcall`s by address (the readers
 //! `PathData_ReadInt` / `ReadFloat` / `ReadVec3`, `Path_Read`, `operator new`, the BE library),
 //! and so does the call of `PathData_StaticInit` by the global constructor stub, so the call
-//! logs match the old bodies'. The int buffers the readers fill live in a small frame below
-//! `sp` for the duration of the calls.
+//! logs match the old bodies'. Each int `PathData_ReadInt` fills for the loaders is lent guest
+//! memory for that call (`scratch::lend`) and read back into a Rust value right after it.
 //!
 //! Floats: the nearest-marker distance goes through [`FpuF32`] in the old operation order
 //! (`(dx*dx + dy*dy) + dz*dz`, `sqrt.s`, `c.lt.s`, which also latches the FCC bit as the old body
@@ -28,9 +28,9 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{AiPath, GameModule, TrackPath};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -116,15 +116,12 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// `PathData_ReadInt(&value, at)` by address into a lent word, and the value it read.
+fn read_int(c: &mut Cpu, at: u32) -> R<u32> {
+    lend(c, 4, |c, buf| {
+        gcall(c, READ_INT, [buf, at])?;
+        Ok(rd32(c, buf))
+    })
 }
 
 // --- Lookups. ----------------------------------------------------------------------------------
@@ -250,28 +247,26 @@ pub fn find_nearest_marker(c: &mut Cpu, this: u32, pos: u32) -> R<u32> {
 /// time bonus, `+0`). Returns the bytes consumed. The count is not limited to the list's six
 /// slots (as in the game).
 pub fn read_float_int_pairs(c: &mut Cpu, this: u32, data: u32) -> R<u32> {
-    framed(c, 16, |c, buf| {
-        gcall(c, READ_INT, [buf, data])?;
-        let mut at = data.wrapping_add(4);
-        if (rd32(c, buf) as i32) > 0 {
-            let mut bonus = this + PS_CHECKPOINTS;
-            let mut dist = this + PS_CHECKPOINTS + 4;
-            let mut i: i32 = 0;
-            loop {
-                gcall(c, READ_FLOAT, [dist, at])?;
-                at = at.wrapping_add(4);
-                gcall(c, READ_INT, [bonus, at])?;
-                i += 1;
-                at = at.wrapping_add(4);
-                dist = dist.wrapping_add(8);
-                bonus = bonus.wrapping_add(8);
-                if i >= rd32(c, buf) as i32 {
-                    break;
-                }
+    let count = read_int(c, data)?;
+    let mut at = data.wrapping_add(4);
+    if (count as i32) > 0 {
+        let mut bonus = this + PS_CHECKPOINTS;
+        let mut dist = this + PS_CHECKPOINTS + 4;
+        let mut i: i32 = 0;
+        loop {
+            gcall(c, READ_FLOAT, [dist, at])?;
+            at = at.wrapping_add(4);
+            gcall(c, READ_INT, [bonus, at])?;
+            i += 1;
+            at = at.wrapping_add(4);
+            dist = dist.wrapping_add(8);
+            bonus = bonus.wrapping_add(8);
+            if i >= count as i32 {
+                break;
             }
         }
-        Ok(at.wrapping_sub(data))
-    })
+    }
+    Ok(at.wrapping_sub(data))
 }
 
 /// `int cPathSys::loadStartpoints(char* cursor)` (0x26b880, `PathData_ReadMarkers`): reads the
@@ -281,62 +276,56 @@ pub fn read_float_int_pairs(c: &mut Cpu, this: u32, data: u32) -> R<u32> {
 /// (default 0), the indices become pointers into the AI and track path arrays (`+0x24`, `+0x20`).
 /// Returns the bytes consumed.
 pub fn read_markers(c: &mut Cpu, this: u32, data: u32) -> R<u32> {
-    framed(c, 16, |c, buf| {
-        gcall(c, READ_INT, [buf, data])?;
-        let mut at = data.wrapping_add(4);
-        let count = rd32(c, buf);
-        wr32(c, this + PS_STARTPOINTS, at);
-        wr32(c, this + PS_NUM_STARTPOINTS, count);
-        if (count as i32) > 0 {
-            let mut i: i32 = 0;
-            let mut off: u32 = 0;
-            loop {
-                let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
-                gcall(c, READ_INT, [entry + SP_ARG, at])?;
-                at = at.wrapping_add(4);
-                gcall(c, READ_INT, [buf, at])?;
-                at = at.wrapping_add(4);
-                let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
-                gcall(c, READ_VEC3, [entry + SP_POS, at])?;
-                at = at.wrapping_add(0xc);
-                let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
-                gcall(c, READ_VEC3, [entry + SP_DIR, at])?;
-                at = at.wrapping_add(0xc);
-                gcall(c, READ_INT, [buf + 4, at])?;
-                at = at.wrapping_add(4);
-                gcall(c, READ_INT, [buf + 8, at])?;
-                at = at.wrapping_add(4);
-                // The type: the index of the file's code in the table, else 0.
-                let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
-                wr32(c, entry + SP_TYPE, 0);
-                let code = rd32(c, buf);
-                if rd32(c, START_TO_UID) != code {
-                    for j in 1..3u32 {
-                        if rd32(c, START_TO_UID + 4 * j) == code {
-                            let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
-                            wr32(c, entry + SP_TYPE, j);
-                            break;
-                        }
+    let count = read_int(c, data)?;
+    let mut at = data.wrapping_add(4);
+    wr32(c, this + PS_STARTPOINTS, at);
+    wr32(c, this + PS_NUM_STARTPOINTS, count);
+    if (count as i32) > 0 {
+        let mut i: i32 = 0;
+        let mut off: u32 = 0;
+        loop {
+            let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
+            gcall(c, READ_INT, [entry + SP_ARG, at])?;
+            at = at.wrapping_add(4);
+            let code = read_int(c, at)?;
+            at = at.wrapping_add(4);
+            let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
+            gcall(c, READ_VEC3, [entry + SP_POS, at])?;
+            at = at.wrapping_add(0xc);
+            let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
+            gcall(c, READ_VEC3, [entry + SP_DIR, at])?;
+            at = at.wrapping_add(0xc);
+            let ai_index = read_int(c, at)?;
+            at = at.wrapping_add(4);
+            let track_index = read_int(c, at)?;
+            at = at.wrapping_add(4);
+            // The type: the index of the file's code in the table, else 0.
+            let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
+            wr32(c, entry + SP_TYPE, 0);
+            if rd32(c, START_TO_UID) != code {
+                for j in 1..3u32 {
+                    if rd32(c, START_TO_UID + 4 * j) == code {
+                        let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
+                        wr32(c, entry + SP_TYPE, j);
+                        break;
                     }
                 }
-                // The path pointers.
-                let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
-                let ai_index = rd32(c, buf + 4);
-                let ai = rd32(c, this + PS_AI).wrapping_add(ai_index << 6);
-                wr32(c, entry + SP_AI_PATH, ai);
-                let track_index = rd32(c, buf + 8);
-                let track = rd32(c, this + PS_TRACK)
-                    .wrapping_add(track_index.wrapping_mul(TRACK_PATH_SIZE));
-                wr32(c, entry + SP_TRACK_PATH, track);
-                i += 1;
-                off = off.wrapping_add(SP_SIZE);
-                if i >= rd32(c, this + PS_NUM_STARTPOINTS) as i32 {
-                    break;
-                }
+            }
+            // The path pointers.
+            let entry = rd32(c, this + PS_STARTPOINTS).wrapping_add(off);
+            let ai = rd32(c, this + PS_AI).wrapping_add(ai_index << 6);
+            wr32(c, entry + SP_AI_PATH, ai);
+            let track =
+                rd32(c, this + PS_TRACK).wrapping_add(track_index.wrapping_mul(TRACK_PATH_SIZE));
+            wr32(c, entry + SP_TRACK_PATH, track);
+            i += 1;
+            off = off.wrapping_add(SP_SIZE);
+            if i >= rd32(c, this + PS_NUM_STARTPOINTS) as i32 {
+                break;
             }
         }
-        Ok(at.wrapping_sub(data))
-    })
+    }
+    Ok(at.wrapping_sub(data))
 }
 
 /// The layout of a path table: where the count and the array pointer live in the path system,
@@ -389,35 +378,32 @@ fn read_path_table(c: &mut Cpu, this: u32, data: u32, t: &PathTable) -> R<u32> {
         vtable,
         construct,
     } = *t;
-    framed(c, 16, |c, buf| {
-        gcall(c, READ_INT, [buf, data])?;
-        let mut at = data.wrapping_add(4);
-        let count = rd32(c, buf);
-        wr32(c, this + count_off, count);
-        let array = gcall(c, OPERATOR_NEW_NAMED, [count.wrapping_mul(size), tag])?;
-        // The constructors: every record becomes a typed path with its vtable.
-        let mut record = array;
-        for _ in 0..count {
-            construct(c, record, vtable);
-            record = record.wrapping_add(size);
-        }
-        wr32(c, this + array_off, array);
-        if (rd32(c, this + count_off) as i32) > 0 {
-            let mut i: i32 = 0;
-            let mut off: u32 = 0;
-            loop {
-                let record = rd32(c, this + array_off).wrapping_add(off);
-                i += 1;
-                let used = gcall(c, PATH_READ, [record, at])?;
-                off = off.wrapping_add(size);
-                at = at.wrapping_add(used);
-                if i >= rd32(c, this + count_off) as i32 {
-                    break;
-                }
+    let count = read_int(c, data)?;
+    let mut at = data.wrapping_add(4);
+    wr32(c, this + count_off, count);
+    let array = gcall(c, OPERATOR_NEW_NAMED, [count.wrapping_mul(size), tag])?;
+    // The constructors: every record becomes a typed path with its vtable.
+    let mut record = array;
+    for _ in 0..count {
+        construct(c, record, vtable);
+        record = record.wrapping_add(size);
+    }
+    wr32(c, this + array_off, array);
+    if (rd32(c, this + count_off) as i32) > 0 {
+        let mut i: i32 = 0;
+        let mut off: u32 = 0;
+        loop {
+            let record = rd32(c, this + array_off).wrapping_add(off);
+            i += 1;
+            let used = gcall(c, PATH_READ, [record, at])?;
+            off = off.wrapping_add(size);
+            at = at.wrapping_add(used);
+            if i >= rd32(c, this + count_off) as i32 {
+                break;
             }
         }
-        Ok(at.wrapping_sub(data))
-    })
+    }
+    Ok(at.wrapping_sub(data))
 }
 
 /// `int cPathSys::loadTrackPaths(char* data)` (0x26b310, `PathData_ReadTrackPaths`): the track
@@ -661,6 +647,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image, put_words};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.
