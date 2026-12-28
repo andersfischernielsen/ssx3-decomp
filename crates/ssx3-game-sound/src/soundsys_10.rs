@@ -27,6 +27,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
 };
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,15 +52,17 @@ const TS_RING_DATA: u32 = 0x4;
 const TS_RING_HEAD: u32 = 0x8;
 #[cfg(test)]
 const TS_RING_TAIL: u32 = 0xc;
-/// The stream-array pointer whose first word holds the bank monitor (`+0x118`, a virtual-base
-/// pointer, so it stays guest bytes).
+/// The stream-array pointer whose first word holds the bank monitor (`+0x118`,
+/// `_vb$10cStreamSys`; it and the word it names, `_vb$12cBankManager`, are typed `VbPtr`s read
+/// with `vbase`).
 const TS_MGR: u32 = 0x118;
 /// The push queue inside the object whose first word `sys` points at (`+0x1d8`).
 const TS_BANK_MONITOR: u32 = 0x1d8;
 
 /// `SSXAudioSystem`: the monitored push object (`+0`, a virtual-base pointer), the bank/sample
 /// tables (`+4`/`+8`, `bank_sys_bank`/`bank_sys_patch`), the sound-root pointer (`+0x118`, a
-/// virtual-base pointer), the boost start handle (`+0x59e0`) and start count (`+0x59e4`).
+/// virtual-base pointer), the boost start handle (`+0x59e0`) and start count (`+0x59e4`). The
+/// virtual-base words are typed `VbPtr`s, read with `vbase`.
 const AUDIO_SYS_MONITOR: u32 = 0x0;
 #[cfg(test)]
 const AUDIO_SYS_PUSH_BANK: u32 = 0x4;
@@ -116,11 +119,6 @@ const QUEUE_TABLE_84: u32 = 0x84;
 const PLAY_RECORD_SIZE: u32 = 24;
 
 // --- Helpers. ----------------------------------------------------------------------------------
-
-#[inline]
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
 
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
@@ -267,10 +265,10 @@ pub fn ssx_audio_system_track_sound(
                 a.play_history.tail = if next >= cap { 0 } else { next };
             });
         }
-        let mgr = c.lw(this.wrapping_add(TS_MGR));
-        let bank_owner = c.lw(mgr as u32);
+        let mgr = vbase(c, this.wrapping_add(TS_MGR));
+        let bank_owner = vbase(c, mgr);
         let (head2, tail2) = read_audio(c, this, |a| (a.play_history.head, a.play_history.tail));
-        let monitor = (bank_owner as u32).wrapping_add(TS_BANK_MONITOR);
+        let monitor = bank_owner.wrapping_add(TS_BANK_MONITOR);
         let handle = if head2 != tail2 {
             let tail3 = tail2;
             let next2 = tail3.wrapping_add(1);
@@ -323,7 +321,7 @@ fn boost_store(
 /// count, copy the 24-byte template into the queue record, fill the tables, zero the slot,
 /// look up the channel gain and play the pushed sound (`sys` in `a0`, returning the play handle).
 fn boost_push_and_play(c: &mut Cpu, sys: u32, sound: u32) -> R<u32> {
-    let monitor = rd32(c, sys.wrapping_add(AUDIO_SYS_MONITOR));
+    let monitor = vbase(c, sys.wrapping_add(AUDIO_SYS_MONITOR));
     let queue = monitor.wrapping_add(MONITOR_PUSH_QUEUE);
     let count = bm(c, monitor, |a| a.opts_inst as u32);
     bm_mut(c, monitor, |a| a.opts_inst = count.wrapping_add(1) as i32);
@@ -374,17 +372,17 @@ fn boost_push_and_play(c: &mut Cpu, sys: u32, sound: u32) -> R<u32> {
     boost_store(c, monitor, |a| a.opts_two_player_side, 2, 0, 0);
     boost_store(c, monitor, |a| a.opts_map_to_max_vol, 2, 0, 0x7f);
     boost_store(c, monitor, |a| a.opts_close_on_end, 2, 0, 1);
-    let mon = rd32(c, sys.wrapping_add(AUDIO_SYS_MONITOR));
+    let mon = vbase(c, sys.wrapping_add(AUDIO_SYS_MONITOR));
     let bank_table = read_audio(c, sys, |a| a.bank_sys_bank);
     let count = bm(c, mon, |a| a.opts_inst as u32);
     wr32(c, bank_table.wrapping_add(count.wrapping_shl(2)), 0);
-    let mon = rd32(c, sys.wrapping_add(AUDIO_SYS_MONITOR));
+    let mon = vbase(c, sys.wrapping_add(AUDIO_SYS_MONITOR));
     let sample_table = read_audio(c, sys, |a| a.bank_sys_patch);
     let count = bm(c, mon, |a| a.opts_inst as u32);
     wr32(c, sample_table.wrapping_add(count.wrapping_shl(2)), sound);
-    let root = rd32(c, sys.wrapping_add(AUDIO_SYS_SND_ROOT));
+    let root = vbase(c, sys.wrapping_add(AUDIO_SYS_SND_ROOT));
     let gain = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 9, 0])?;
-    let owner = rd32(c, root);
+    let owner = vbase(c, root);
     let count = bm(c, owner, |a| a.opts_inst as u32);
     let gains = bm(c, owner, |a| a.opts_vol_control);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain);
@@ -413,9 +411,9 @@ pub fn ssx_audio_system_start_boost_sound(
     if human == 0 || local == 0 {
         return Ok(());
     }
-    let mgr = rd32(c, sys.wrapping_add(AUDIO_SYS_SND_ROOT));
+    let mgr = vbase(c, sys.wrapping_add(AUDIO_SYS_SND_ROOT));
     let key = Addr(BOOST_TIMER_KEY).read_u64_unaligned(c);
-    let owner = rd32(c, mgr);
+    let owner = vbase(c, mgr);
     let monitor = owner.wrapping_add(MONITOR_PUSH_QUEUE);
     call_wide(c, BANK_MONITOR_KILL_TIMERS_BY_CALLBACK, &[sx(monitor), key])?;
     let count = read_audio(c, sys, |a| a.turbo_ref as u32);
@@ -442,9 +440,9 @@ pub fn ssx_audio_system_play_boost_empty_sound(c: &mut Cpu, sys: u32, rider: u32
     if human == 0 || local == 0 {
         return Ok(());
     }
-    let mgr = rd32(c, sys.wrapping_add(AUDIO_SYS_SND_ROOT));
+    let mgr = vbase(c, sys.wrapping_add(AUDIO_SYS_SND_ROOT));
     let key = Addr(BOOST_TIMER_KEY).read_u64_unaligned(c);
-    let owner = rd32(c, mgr);
+    let owner = vbase(c, mgr);
     let monitor = owner.wrapping_add(MONITOR_PUSH_QUEUE);
     call_wide(c, BANK_MONITOR_KILL_TIMERS_BY_CALLBACK, &[sx(monitor), key])?;
     boost_push_and_play(c, sys, 0x6c)?;
@@ -537,15 +535,29 @@ mod tests {
     const ROOT: u32 = DATA + 0x1b000;
     const TABLES: u32 = DATA + 0x1c000;
 
-    // Tracked-sound objects: DATA + 0x20000 .. 0x27200.
+    // Tracked-sound objects: DATA + 0x20000 .. 0x27a00 (the virtual-base words `TRACK_MGR` and
+    // `TRACK_OWNER` past the audio system's extent, as they may be typed objects).
     const TRACK_THIS: u32 = DATA + 0x20000;
-    const TRACK_MGR: u32 = DATA + 0x26000;
-    const TRACK_OWNER: u32 = DATA + 0x26100;
+    const TRACK_MGR: u32 = DATA + 0x27800;
+    const TRACK_OWNER: u32 = DATA + 0x27900;
     const TRACK_DATA: u32 = DATA + 0x27004;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
     }
+
+    /// Adopt the virtual-base words at `words` (`VbPtr`s, their blocks made stale) on about half
+    /// the seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for &at in words {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
+    }
+
+    /// The boost world's three virtual-base words: `SYS + 0`, `SYS + 0x118` and `ROOT`.
+    const BOOST_VBASES: [u32; 3] = [SYS + AUDIO_SYS_MONITOR, SYS + AUDIO_SYS_SND_ROOT, ROOT];
 
     // --- Gated fakes. --------------------------------------------------------------------------
 
@@ -714,6 +726,7 @@ mod tests {
         c.g[A3][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
         c.g[T0][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
         c.g[T1][0] = r.next_u32() as u64 | ((r.next_u32() as u64) << 32);
+        adopt_vbases(c, seed, &[TRACK_THIS + TS_MGR, TRACK_MGR]);
     }
 
     // Common boost world: sys/monitor/root/owner and the queue tables, monitor push count 0 or
@@ -789,6 +802,7 @@ mod tests {
         c.g[A0][0] = sx(SYS);
         c.g[A1][0] = sx(RIDER);
         c.g[A2][0] = voice;
+        adopt_vbases(c, seed, &BOOST_VBASES);
     }
 
     // `SSXAudioSystem_PlayBoostEmptySound`: replay early out (and high-word-only nonzero),
@@ -813,6 +827,7 @@ mod tests {
         put32(c, RIDER + RIDER_AUDIO_LOCAL, amount);
         c.g[A0][0] = sx(SYS);
         c.g[A1][0] = sx(RIDER);
+        adopt_vbases(c, seed, &BOOST_VBASES);
     }
 
     // --- Tests. --------------------------------------------------------------------------------

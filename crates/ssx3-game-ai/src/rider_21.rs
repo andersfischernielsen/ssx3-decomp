@@ -39,6 +39,7 @@ use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, read_audio, read_audio_base,
 use ssx3_game_base::inseq_state::read_object_entry;
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -111,7 +112,8 @@ const EV_SOUNDS: u32 = 0xc;
 
 /// The audio system: the bank manager (`+0`), the arrays of the sound type (`+4`) and of the game
 /// sound index (`+8`) per play slot, and `+0x118`, the cell that points at the bank manager the
-/// monitor code goes through.
+/// monitor code goes through. `+0`, `+0x118` and the cell's own word are virtual-base pointers
+/// (typed `VbPtr`s, read with `vbase`).
 const SND_BANK_MAN: u32 = 0x0;
 #[cfg(test)]
 const SND_TYPES: u32 = 0x4;
@@ -286,8 +288,8 @@ fn put_delay(c: &mut Cpu, bm: u32, field: u32, value: u32) {
 
 /// The bank monitor of the audio system `snd` (`**(snd + 0x118) + 0x1d8`).
 fn monitor(c: &mut Cpu, snd: u32) -> u32 {
-    let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
-    rd32(c, cell).wrapping_add(BM_MONITOR)
+    let cell = vbase(c, snd.wrapping_add(SND_MONITOR_REF));
+    vbase(c, cell).wrapping_add(BM_MONITOR)
 }
 
 /// Push a fresh play slot on the bank manager `bm` (the inlined `OPTS_Open`): the slot index goes up
@@ -409,26 +411,26 @@ pub fn rider_update_script_sounds(
                         type_out,
                     ],
                 )?;
-                let bm = rd32(c, snd.wrapping_add(SND_BANK_MAN));
+                let bm = vbase(c, snd.wrapping_add(SND_BANK_MAN));
                 let sound_type = rd32(c, type_out);
                 let game_index = rd32(c, index_out);
                 push_play_slot(c, bm)?;
 
                 // The slot's sound type and game sound index.
-                let bm = rd32(c, snd.wrapping_add(SND_BANK_MAN));
+                let bm = vbase(c, snd.wrapping_add(SND_BANK_MAN));
                 let types = read_audio(c, snd, |a| a.bank_sys_bank);
                 let slot = slot_of(c, bm);
                 wr32(c, (slot << 2).wrapping_add(types), sound_type);
-                let bm = rd32(c, snd.wrapping_add(SND_BANK_MAN));
+                let bm = vbase(c, snd.wrapping_add(SND_BANK_MAN));
                 let indices = read_audio(c, snd, |a| a.bank_sys_patch);
                 let slot = slot_of(c, bm);
                 wr32(c, (slot << 2).wrapping_add(indices), game_index);
 
                 // The volume: the node's byte is the base volume, the option record gets it
                 // clamped to 0..127.
-                let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
+                let cell = vbase(c, snd.wrapping_add(SND_MONITOR_REF));
                 let custom = s.custom;
-                let bm = rd32(c, cell);
+                let bm = vbase(c, cell);
                 let volume = c.lb(custom) as u32;
                 let slot = slot_of(c, bm);
                 let base = bm_read(c, bm, |a| a.opts_base_vol);
@@ -449,19 +451,19 @@ pub fn rider_update_script_sounds(
                 c.sb(record, clamped as u64);
 
                 // The master gain, the rider's position and its listener.
-                let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
+                let cell = vbase(c, snd.wrapping_add(SND_MONITOR_REF));
                 let gain = gcall(c, GET_GAIN_PTR, [snd, VOLUME_CLASS, 0])?;
-                let bm = rd32(c, cell);
+                let bm = vbase(c, cell);
                 let slot = slot_of(c, bm);
                 let controls = bm_read(c, bm, |a| a.opts_vol_control);
                 wr32(c, (slot << 2).wrapping_add(controls), gain);
-                let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
-                let bm = rd32(c, cell);
+                let cell = vbase(c, snd.wrapping_add(SND_MONITOR_REF));
+                let bm = vbase(c, cell);
                 let slot = slot_of(c, bm);
                 set_position(c, bm, slot, position);
-                let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
+                let cell = vbase(c, snd.wrapping_add(SND_MONITOR_REF));
                 let listener = gcall(c, GET_LISTENER_INDEX, [snd, rider])?;
-                let bm = rd32(c, cell);
+                let bm = vbase(c, cell);
                 let slot = slot_of(c, bm);
                 let viewports = bm_read(c, bm, |a| a.opts_viewport);
                 wr32(c, (slot << 2).wrapping_add(viewports), listener);
@@ -1098,6 +1100,13 @@ mod tests {
                     c,
                     NODES + 0x40 * k,
                 );
+            }
+        }
+        // The audio system's virtual-base words (`*snd`, `snd + 0x118` and the cell) are typed
+        // `VbPtr`s on about half the seeds.
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in [SND + SND_BANK_MAN, SND + SND_MONITOR_REF, CELL] {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
             }
         }
         c.g[A0][0] = sx(SRIDER);

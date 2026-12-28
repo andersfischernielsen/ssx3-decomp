@@ -31,6 +31,7 @@ use ssx3_game_base::audio::{
     with_audio_base,
 };
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 const NO_ARGS: [u32; 0] = [];
@@ -182,7 +183,7 @@ const RECORD_HEAT_RESULT: u32 = 0x002a_45c0;
 // --- Guest data. -------------------------------------------------------------------------------
 
 /// The audio system: the virtual-base pointer cell (`+0x118`, doubled to reach cBankManager and
-/// its cBankMonitor at `+0x1d8`), the cMusicSys subobject base (also `+0x118`) and its vptr
+/// its cBankMonitor at `+0x1d8`; both words are typed `VbPtr`s read with `vbase`), the cMusicSys subobject base (also `+0x118`) and its vptr
 /// (`+0x5558`, slot 4 at `+0x20`/`+0x24`), the cSpeechSys base (`+0x5560`), the bank manager's
 /// cBankMonitor vptr (`+0xab0`), the bank table (`+0xacc`), the music/boot flags, and the
 /// teardown/race fields.
@@ -296,12 +297,12 @@ pub fn ssx_audio_system_exit_game(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, STOP_ALL_OBJECT_LOOPS, [this])?;
     gcall(c, MIX_VOLUME, [this, 0])?;
 
-    let vbase = rd32(c, this.wrapping_add(MUSIC_SYS));
-    let mgr = rd32(c, vbase);
+    let holder = vbase(c, this.wrapping_add(MUSIC_SYS));
+    let mgr = vbase(c, holder);
     gcall(c, MONITOR_DESTROY_ALL, [mgr.wrapping_add(BANK_MANAGER)])?;
     // The cBankMonitor's vptr slot 2 (BANKMONITOR_DestroyAll), re-reading the base after the call.
-    let vbase = rd32(c, this.wrapping_add(MUSIC_SYS));
-    let mgr = rd32(c, vbase);
+    let holder = vbase(c, this.wrapping_add(MUSIC_SYS));
+    let mgr = vbase(c, holder);
     let vt = rd32(c, mgr.wrapping_add(BANK_MONITOR_DESTROYALL_VT));
     let delta = c.lh(vt.wrapping_add(0x10)) as u32;
     let target = rd32(c, vt.wrapping_add(0x14));
@@ -368,8 +369,8 @@ fn set_bank_object(c: &mut Cpu, this: u32, bank: u32, value: u32) {
 /// bank status at `cfg[off]` is 1 when idle (then `a1 = cfg[off_next]`), else busy (`a1 = -1`);
 /// `a0 = mgr + 0x1d8` (the cBankMonitor).
 fn unload_probe(c: &mut Cpu, this: u32, off: u32, off_next: u32) -> (u32, u32) {
-    let vbase = rd32(c, this.wrapping_add(MUSIC_SYS));
-    let mgr = rd32(c, vbase);
+    let holder = vbase(c, this.wrapping_add(MUSIC_SYS));
+    let mgr = vbase(c, holder);
     let cfg = read_audio_base(c, mgr, ASYNC_SYS, |a| a.bank_manager_bank);
     let busy = (rd32(c, cfg.wrapping_add(off)) ^ 1) != 0;
     let a0 = mgr.wrapping_add(BANK_MANAGER);
@@ -410,8 +411,8 @@ pub fn ssx_audio_system_unload_memory_bank(c: &mut Cpu, this: u32, handle: u32) 
     if obj == 0 {
         return Ok(());
     }
-    let vbase = rd32(c, this.wrapping_add(MUSIC_SYS));
-    let mgr = rd32(c, vbase);
+    let holder = vbase(c, this.wrapping_add(MUSIC_SYS));
+    let mgr = vbase(c, holder);
     gcall(c, BANK_UNATTACH, [mgr, bank.wrapping_add(8)])?;
     set_bank_object(c, this, bank, 0);
     set_bank_section(c, this, bank, 0xffff_ffff);
@@ -531,8 +532,8 @@ pub fn ssx_audio_system_next_debug_mode(c: &mut Cpu, this: u32) -> R<()> {
 /// monitor callback on the cBankMonitor `**(self+0x118) + 0x1d8` with the 64-bit member-function
 /// pointer read from the image at 0x4a3600 and no user data.
 pub fn ssx_audio_system_schedule_trigger_timer(c: &mut Cpu, this: u32) -> R<()> {
-    let vbase = rd32(c, this.wrapping_add(MUSIC_SYS));
-    let mgr = rd32(c, vbase);
+    let holder = vbase(c, this.wrapping_add(MUSIC_SYS));
+    let mgr = vbase(c, holder);
     let callback = c.bus.read64(TRIGGER_CALLBACK);
     c.g[A0][0] = sx(mgr.wrapping_add(BANK_MANAGER));
     c.g[A1][0] = sx(0xfa);
@@ -1541,6 +1542,16 @@ mod tests {
 
     // --- Fixtures. ------------------------------------------------------------------------------
 
+    /// Adopt the two virtual-base words (`SELF + 0x118` and the self-linked `MGR`) as `VbPtr`s
+    /// (their blocks made stale) on about half the seeds, after every raw write of the fixture.
+    fn adopt_vbases(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in [SELF + MUSIC_SYS, MGR] {
+                adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
+    }
+
     fn exit_game_setup(c: &mut Cpu, seed: u32) {
         c.pc = 0x0028_6a80;
         let mut r = base(c, seed, 0x2590_6a80);
@@ -1569,6 +1580,7 @@ mod tests {
             }
         }
         c.g[A0][0] = sx(this);
+        adopt_vbases(c, seed);
     }
 
     fn unload_setup(c: &mut Cpu, seed: u32) {
@@ -1590,6 +1602,7 @@ mod tests {
         put32(c, this + BANK_OBJECTS + 4 * bank, obj);
         c.g[A0][0] = sx(this);
         c.g[A1][0] = sx((bank << 8) | id);
+        adopt_vbases(c, seed);
     }
 
     fn quick_restart_setup(c: &mut Cpu, seed: u32) {
@@ -1681,6 +1694,7 @@ mod tests {
         put32(c, this + MUSIC_SYS, MGR);
         put32(c, MGR, MGR);
         c.g[A0][0] = sx(this);
+        adopt_vbases(c, seed);
     }
 
     fn trigger_callback_setup(c: &mut Cpu, seed: u32) {

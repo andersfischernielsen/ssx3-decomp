@@ -26,6 +26,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{Ai, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -68,7 +69,9 @@ const SPCH_MAKE_ID: u32 = 0x003d_8008;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
-/// `SSXAudioSystem`: the music player subobject/stream handle at `+0x118`, the speech system at
+/// `SSXAudioSystem`: the music player subobject/stream handle at `+0x118` (`_vb$10cStreamSys`;
+/// it and the stream system's own first word are typed `VbPtr`s read with `vbase`), the speech
+/// system at
 /// `+0x5560`, the pending-speech words cleared by `ClearPendingSpeech`, the race-result state
 /// (`+0x57f8`..`+0x5818`) and the DJ intro words (`+0x5774`/`+0x5778`).
 const SYS_STREAM: u32 = 0x118;
@@ -250,9 +253,9 @@ pub fn ssx_audio_system_pa_say20c5(c: &mut Cpu, this: u64, rider: u64) -> R<()> 
         let base = low_rider.wrapping_add(RIDER_SPEECH_OBJ);
         let a1 = sx(base);
         let obj = rd32(c, base);
-        let stream = rd32(c, low_this.wrapping_add(SYS_STREAM));
+        let stream = vbase(c, low_this.wrapping_add(SYS_STREAM));
         let delta = c.lh(obj.wrapping_add(VT_DELTA));
-        let inner = rd32(c, stream);
+        let inner = vbase(c, stream);
         let target = rd32(c, obj.wrapping_add(VT_FN));
         let a0 = sx((a1 as u32).wrapping_add(delta as u32));
         let mon = sx(inner.wrapping_add(0x1d8));
@@ -577,9 +580,9 @@ pub fn ssx_audio_system_has_track_changed(c: &mut Cpu, this: u32) -> R<u32> {
 /// active and arm the bank monitor's 30 s timer.
 pub fn ssx_audio_system_start_section_speech_timer(c: &mut Cpu, this: u32) -> R<()> {
     with_audio(c, this, |a| a.scripted_dj_line = 1);
-    let stream = rd32(c, this.wrapping_add(SYS_STREAM));
+    let stream = vbase(c, this.wrapping_add(SYS_STREAM));
     let timer_arg = c.ld(TIMER_CONST_SECTION);
-    let inner = rd32(c, stream);
+    let inner = vbase(c, stream);
     let mon = sx(inner.wrapping_add(0x1d8));
     call8(
         c,
@@ -987,6 +990,17 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 
     const RACE_MAN_RIDER: u32 = 0x28;
+
+    /// Adopt the stream system's two virtual-base words (`SYS + 0x118` and the word it names,
+    /// `PTR_STORE`) as `VbPtr`s (their blocks made stale) on about half the seeds, after every
+    /// raw write of the fixture.
+    fn adopt_stream_vbases(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for at in [SYS + SYS_STREAM, PTR_STORE] {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
+    }
 
     /// This module's gate word and magic (`target/gate/native/n20/gates.tsv` row `soundsys_4`).
     const GATE: u32 = DATA + 0x2310;
@@ -1455,6 +1469,7 @@ mod tests {
         let high = if seed % 3 == 0 { 0x1_0000_0000u64 } else { 0 };
         c.g[A0][0] = (SYS as u64) | high;
         c.g[A1][0] = (OBJ as u64) | (if seed % 4 == 0 { 0x2_0000_0000u64 } else { 0 });
+        adopt_stream_vbases(c, seed);
     }
 
     // Branches: PA speech off; replay playing; rider check; race types 4/5 (vtable delta
@@ -1993,13 +2008,14 @@ mod tests {
             a_ssx_audio_system_start_section_speech_timer,
             0x002a_49e8,
             80,
-            &|c, r, _seed| {
+            &|c, r, seed| {
                 put32(c, SYS + SYS_SECTION_SPEECH_ACTIVE, r.next_u32());
                 put32(c, SYS + SYS_STREAM, PTR_STORE);
                 put32(c, PTR_STORE, MON_BASE);
                 put64(c, TIMER_CONST_SECTION, rand64(r) | (1 << 32));
                 set64(c, CFG_ADD_TIMER, rand64(r));
                 c.g[A0][0] = sx(SYS);
+                adopt_stream_vbases(c, seed);
             },
         );
     }
