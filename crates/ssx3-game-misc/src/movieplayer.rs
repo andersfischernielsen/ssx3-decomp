@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
 
 type R<T> = Result<T, Unwound>;
@@ -109,17 +110,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn call(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
@@ -632,7 +622,7 @@ fn s07_body(c: &mut Cpu, this: u32) -> R<S07End> {
         if exists != 0 {
             // A real boundary: the card's vtable slot 0x70 writes the slot's name (up to 32 units
             // and the terminator) into the buffer lent to it, which is then read back in place.
-            let same = with_stack(c, 0x50, |c, name| {
+            let same = lend(c, 0x50, |c, name| -> R<bool> {
                 let _ = card_call(c, this, VT_SLOT_NAME, &[s0, name])?;
                 Ok(wide_eq(c, this.wrapping_add(CURRENT_NAME), name))
             })?;

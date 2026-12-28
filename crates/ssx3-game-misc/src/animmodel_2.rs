@@ -14,8 +14,8 @@
 //! two vtable slots are read as gcc 2.9x `{ short delta; short; u32 fn }` entries and the adjusted
 //! `this` is passed). The stack scratch the old frame handed to callees (the name word at
 //! `sp+0`, the `0x3000`-byte blended-matrix buffer at `sp+0x10`, and the count word at
-//! `sp+0x30f0`) is a scratch frame below `sp` of the old `0x31c0` bytes; other matrices and
-//! counters are Rust values.
+//! `sp+0x30f0`) is lent (`scratch::lend`) at the old `0x31c0` bytes and offsets; other matrices
+//! and counters (the bone total, the matrix array size) are Rust values.
 //!
 //! Floats: the VU0 macro code (quaternion -> matrix, local * parent, the inverse-affine
 //! normalisation) goes through [`VuF32`] in the old instruction order (including the broadcast
@@ -41,6 +41,7 @@ use ssx3_game_animation::animmodel::{
 use ssx3_game_base::anim_model::{
     LodRef, ModelPart, read_model, read_record, set_part_slot, with_model, with_record,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -142,6 +143,9 @@ const PART_STRIDE: u32 = 0x58;
 const NODE_PARENT: u32 = 0x12;
 const NODE_FLAGS: u32 = 0x14;
 const NODE_OFFSET: u32 = 0x20;
+/// The old frame: the callees' name word at `+0`, blended-matrix slots at `+0x10`, count word at
+/// `+0x30f0`.
+const FRAME_SIZE: u32 = 0x31c0;
 const NODE_QUAT: u32 = 0x30;
 const NODE_STRIDE: u32 = 0x50;
 
@@ -149,19 +153,6 @@ const NODE_STRIDE: u32 = 0x50;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, leaving it lowered on unwind like
-/// the old prologue/epilogue.
-fn framed<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn read_vec(c: &mut Cpu, addr: u32) -> V4 {
@@ -327,7 +318,9 @@ fn skeleton_missing(c: &mut Cpu) -> R<()> {
 /// model after its parts were loaded. See the module comment for the exact native mapping.
 pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<()> {
     let this = this_full as u32;
-    framed(c, 0x31c0, |c, frame| {
+    // The callees' buffers keep the old frame's size and offsets: the blended-matrix copy reads
+    // slot bytes the compile callee never wrote, at their old addresses.
+    lend(c, FRAME_SIZE, |c, frame| {
         with_model(c, this, |m| m.allow_variance = allow_variance as i32);
         let out_count = frame.wrapping_add(0x30f0);
         let slots = frame.wrapping_add(0x10);
@@ -391,7 +384,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         }
 
         // --- Sort parts, size the index tables, assign bone/morph ranges. ---------------------
-        c.sw(frame.wrapping_add(0x30f4), 0);
+        let mut total_bits: u32 = 0;
         let mut morph_sum: u64 = 0;
         let (qsort_parts, qsort_count) = read_model(c, this, |m| (m.parts, m.num_parts));
         // The sort moves whole records through the pointer.
@@ -444,31 +437,34 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             let mut morph_index: u32 = 0;
             loop {
                 let parts = read_model(c, this, |m| m.parts);
-                let bit_off = c.lw(frame.wrapping_add(0x30f4));
-                let t4 = c.lw(frame.wrapping_add(0x30f4));
+                let bit_off = total_bits;
+                let t4 = total_bits;
                 let (part_id, num_bones, nm) = part!(c, parts, sorted_index, |p| (
                     p.id,
                     p.num_bones,
                     p.num_morph_targs
                 ));
-                let v1 =
-                    sx(((0x40u32).wrapping_sub(bit_off as u32)).wrapping_sub(num_bones as u32));
+                let v1 = sx((0x40u32)
+                    .wrapping_sub(bit_off)
+                    .wrapping_sub(num_bones as u32));
                 let v0 = sx((0x40u32).wrapping_sub(num_bones as u32));
                 let mut mask = u64::MAX << ((v1 as u32) & 63);
                 mask >>= (v0 as u32) & 63;
-                mask <<= (t4 as u32) & 63;
+                mask <<= t4 & 63;
                 let morph_offset = morph_sum as u32 as i32;
                 let new_morph_index = if nm <= 0 { -1 } else { morph_index as i32 };
                 part_mut!(c, parts, sorted_index, |p| {
                     p.mask = mask;
-                    p.first_bone = t4 as u32 as i32;
+                    p.first_bone = t4 as i32;
                     p.morph_offset = morph_offset;
                     p.morph_index = new_morph_index;
                 });
-                let off_now = c.lw(frame.wrapping_add(0x30f4));
-                c.sw(tbl.wrapping_add((part_id as u32).wrapping_shl(2)), off_now);
-                let next_off = sx((off_now as u32).wrapping_add(num_bones as u32));
-                c.sw(frame.wrapping_add(0x30f4), next_off as u64);
+                let off_now = total_bits;
+                c.sw(
+                    tbl.wrapping_add((part_id as u32).wrapping_shl(2)),
+                    off_now as u64,
+                );
+                total_bits = off_now.wrapping_add(num_bones as u32);
                 if !set_part_slot(c, part_index, part_id as u32, sorted_index as i32) {
                     return halt(c, "RiderModel_Setup: part number past the part index");
                 }
@@ -488,20 +484,16 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
 
         // --- Total mask at +0x150 (and the morphology bit in each part mask). ----------------
         with_model(c, this, |m| m.mask = 0);
-        let total_bits_lw = c.lw(frame.wrapping_add(0x30f4));
-        let shifted6 = sx((total_bits_lw as u32).wrapping_shl(6));
-        let minus1 = sx((total_bits_lw as u32).wrapping_sub(1));
-        c.sw(frame.wrapping_add(0x3118), shifted6 as u64);
-        c.sw(frame.wrapping_add(0x310c), minus1 as u64);
-        let s2 = (total_bits_lw as u32).wrapping_shl(5);
-        let s3 = (total_bits_lw as u32).wrapping_shl(4);
-        let s4 = (total_bits_lw as u32).wrapping_shl(2);
+        let size_matrices = total_bits.wrapping_shl(6);
+        let s2 = total_bits.wrapping_shl(5);
+        let s3 = total_bits.wrapping_shl(4);
+        let s4 = total_bits.wrapping_shl(2);
         let mask_count = read_model(c, this, |m| m.num_parts);
         if mask_count > 0 {
             let mut a3: u32 = 0;
             loop {
                 let parts = read_model(c, this, |m| m.parts);
-                let total = c.lw(frame.wrapping_add(0x30f4)) as u32;
+                let total = total_bits;
                 let part_mask = part_mut!(c, parts, a3, |p| {
                     if p.num_morph_targs != 0 {
                         let shift = total.wrapping_add(p.morph_index as u32) & 63;
@@ -523,26 +515,25 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         }
 
         // --- Allocate and initialise the matrix/bone arrays. ---------------------------------
-        let size_matrices = c.lw(frame.wrapping_add(0x3118));
         with_model(c, this, |m| {
             m.anim_min_parts_mask = 0;
-            m.num_bones = total_bits_lw as u32 as i32;
+            m.num_bones = total_bits as i32;
         });
         let skel = gcall(
             c,
             OPERATOR_NEW_NAMED,
-            [size_matrices as u32, TAG_SKEL_MATRICES, 0, 0],
+            [size_matrices, TAG_SKEL_MATRICES, 0, 0],
         )?;
         with_model(c, this, |m| m.skel_matrices = skel);
         let skel_scaled = gcall(
             c,
             OPERATOR_NEW_NAMED,
-            [size_matrices as u32, TAG_SKEL_MATRICES, 0, 0],
+            [size_matrices, TAG_SKEL_MATRICES, 0, 0],
         )?;
         with_model(c, this, |m| m.skel_matrices_scaled = skel_scaled);
         let bones = gcall(c, OPERATOR_NEW_NAMED, [s2, TAG_SKEL_POSES, 0, 0])?;
         with_model(c, this, |m| m.bones = bones);
-        let total_bits_loop = c.lw(frame.wrapping_add(0x30f4)) as i64;
+        let total_bits_loop = total_bits as i32 as i64;
         if total_bits_loop > 0 {
             let mut i: u32 = 0;
             loop {
@@ -564,7 +555,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
                     return skeleton_missing(c);
                 }
                 i = i.wrapping_add(1);
-                let tb = c.lw(frame.wrapping_add(0x30f4)) as i64;
+                let tb = total_bits as i32 as i64;
                 if (sx(i) as i64) < tb {
                     continue;
                 } else {
@@ -697,7 +688,6 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
             }
         }
         c.sw(out_count, 0);
-        c.sw(frame.wrapping_add(0x30fc), 0);
 
         // --- Compile every part mesh for the four LOD channels. ------------------------------
         let mut lod: u32 = 0;
@@ -833,7 +823,7 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         if tbl != 0 {
             gcall(c, MEM_FREE, [tbl])?;
         }
-        let inv_size = rd32(c, frame.wrapping_add(0x3118));
+        let inv_size = size_matrices;
         let inv_default = gcall(
             c,
             OPERATOR_NEW_NAMED,
@@ -906,14 +896,14 @@ pub fn rider_model_setup(c: &mut Cpu, this_full: u64, allow_variance: u32) -> R<
         }
 
         // --- Normalise the part matrices (transpose rotation, inverse translation). ----------
-        let norm_count = c.lw(frame.wrapping_add(0x30f4)) as i64;
+        let norm_count = total_bits as i32 as i64;
         if norm_count > 0 {
             let mut i: u32 = 0;
             loop {
                 let inv_ptr = read_model(c, this, |m| m.inv_default_matrices);
                 normalize_inv_matrix(c, inv_ptr.wrapping_add(i.wrapping_shl(6)));
                 i = i.wrapping_add(1);
-                let tb = c.lw(frame.wrapping_add(0x30f4)) as i64;
+                let tb = total_bits as i32 as i64;
                 if (sx(i) as i64) < tb {
                     continue;
                 } else {

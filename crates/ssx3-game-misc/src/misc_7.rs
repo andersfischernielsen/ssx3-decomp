@@ -12,11 +12,11 @@
 //! order; the `.lit4` constants the old `Math_SinCos` leaf reads are fixture data in the tests.
 //!
 //! The script commands' parameter blocks are owned by Rust values. The old `EA_MemCopy`
-//! (0x003e_6574) call is kept for the call log, into a scratch frame of the old size, but its
+//! (0x003e_6574) call is kept for the call log, into a lent buffer of the block's size, but its
 //! destination is never read back: the block words come from the defaults source in guest RAM
 //! and the script arguments, and the block passed to `WorldObjFactory_AttachModifier` /
-//! `ModObj_AddUVScrollModifier` is filled by the typed code itself (a `with_stack` buffer lent to
-//! that one call).
+//! `ModObj_AddUVScrollModifier` is filled by the typed code itself (a buffer lent to that one
+//! call through `scratch::lend`).
 //!
 //! `ComputerActorRider_ThinkNaturalAir` (0x0010_b590) is typed (test-only `CANDIDATES`, not yet in
 //! `TYPED`): the steering target is an owned value (`ssx3_game_ai::computer_think::
@@ -41,6 +41,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::wscript_inst;
@@ -178,19 +179,6 @@ fn fold_sin_cos(x: FpuF32) -> (FpuF32, FpuF32) {
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-/// Run `f` with a guest stack frame of `bytes` below `sp`; restored only on normal return, as
-/// the generated prologue/epilogue does.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Apply a script argument list to `block` (old `for (x = params; n; n--, x++)`:
 /// `slot = x->index`, declared kind `kinds[slot]`, int-to-float conversion when the argument
 /// kind differs and the declared kind is float; whole signed 64-bit `count_full` gating).
@@ -271,10 +259,9 @@ pub fn wscript_fn_crowd2d_control(
         c.sw(d.wrapping_add(8), 0);
         c.sw(d.wrapping_add(0xc), 0);
     }
-    // The old EA_MemCopy call is kept, into the old frame offset; its destination is not read
-    // back (the block words come from the defaults source).
-    with_stack(c, 0x80, |c, frame| -> R<()> {
-        let buf = frame.wrapping_add(0x10);
+    // The old EA_MemCopy call is kept, into a lent buffer; its destination is not read back
+    // (the block words come from the defaults source).
+    lend(c, 0x14, |c, buf| -> R<()> {
         c.sw(buf, 0xffff_ffff);
         gcall(c, MEM_COPY, [buf, CROWD_DEFAULTS, 0x14])?;
         Ok(())
@@ -362,13 +349,16 @@ fn rgo_store_heading(c: &mut Cpu, rider: u32, sin: FpuF32, cos: FpuF32) {
     with_anim(c, anim, |a| a.orientation_offset[1] = heading);
 }
 
-fn rgo_turn_sideways(c: &mut Cpu, rider: u32, frame: u32, lit_gp: u32) -> R<(FpuF32, FpuF32)> {
+/// The rider's axis quadword is lent to `Rider_RotateAroundAxis`, which reads it.
+fn rgo_turn_sideways(c: &mut Cpu, rider: u32, lit_gp: u32) -> R<(FpuF32, FpuF32)> {
     let axis = read_rider(c, rider, |r| r.matrix[2]);
-    Addr(frame).write_vec4(c, Vec4::from_f32s(axis));
     let gp = c.g[GP][0] as u32;
     let angle = FpuF32(c.lw(gp.wrapping_sub(lit_gp)) as u32);
-    c.f[12] = angle.0;
-    gcall(c, RGO_ROTATE_AROUND_AXIS, [rider, frame])?;
+    lend(c, 0x10, |c, at| -> R<u32> {
+        Addr(at).write_vec4(c, Vec4::from_f32s(axis));
+        c.f[12] = angle.0;
+        gcall(c, RGO_ROTATE_AROUND_AXIS, [rider, at])
+    })?;
     let anim = read_rider(c, rider, |r| r.rider_anim);
     c.f[12] = angle.0;
     gcall(c, RGO_ROTATE_ROOTS, [anim])?;
@@ -385,46 +375,44 @@ pub fn rider_reset_grind_orientation(c: &mut Cpu, rider: u32) -> R<u64> {
     if read_rider(c, rider, |r| r.railslide_mode) == 0 {
         return Ok(0);
     }
-    with_stack(c, 0x90, |c, frame| -> R<u64> {
-        let main_state = gcall(c, RGO_GET_MAIN_STATE, [rider])?;
-        if main_state == 1 {
+    let main_state = gcall(c, RGO_GET_MAIN_STATE, [rider])?;
+    if main_state == 1 {
+        let side = read_rider(c, rider, |r| r.railslide_mode) as u32;
+        if side.wrapping_sub(3) < 2 {
+            let (sin, cos) = rgo_reset_root(c, rider);
+            rgo_store_heading(c, rider, sin, cos);
+        }
+        let side = read_rider(c, rider, |r| r.railslide_mode) as u32;
+        let anim = read_rider(c, rider, |r| r.rider_anim);
+        let id = if side == 3 {
+            0x11a
+        } else if side == 4 {
+            0x115
+        } else {
+            0x10c
+        };
+        c.f[12] = RGO_PLAY_BLEND;
+        gcall(c, RGO_PLAY, [anim, id, 0])?;
+        with_rider(c, rider, |r| r.railslide_mode = 0);
+    } else {
+        let state2 = gcall(c, RGO_GET_MAIN_STATE, [rider])?;
+        if state2 == 0 {
             let side = read_rider(c, rider, |r| r.railslide_mode) as u32;
-            if side.wrapping_sub(3) < 2 {
-                let (sin, cos) = rgo_reset_root(c, rider);
+            if side == 3 {
+                let (sin, cos) = rgo_turn_sideways(c, rider, RGO_QUARTER_TURN_GP)?;
+                rgo_store_heading(c, rider, sin, cos);
+            } else if side == 4 {
+                let (sin, cos) = rgo_turn_sideways(c, rider, RGO_NEG_QUARTER_TURN_GP)?;
                 rgo_store_heading(c, rider, sin, cos);
             }
-            let side = read_rider(c, rider, |r| r.railslide_mode) as u32;
             let anim = read_rider(c, rider, |r| r.rider_anim);
-            let id = if side == 3 {
-                0x11a
-            } else if side == 4 {
-                0x115
-            } else {
-                0x10c
-            };
             c.f[12] = RGO_PLAY_BLEND;
-            gcall(c, RGO_PLAY, [anim, id, 0])?;
-            with_rider(c, rider, |r| r.railslide_mode = 0);
-        } else {
-            let state2 = gcall(c, RGO_GET_MAIN_STATE, [rider])?;
-            if state2 == 0 {
-                let side = read_rider(c, rider, |r| r.railslide_mode) as u32;
-                if side == 3 {
-                    let (sin, cos) = rgo_turn_sideways(c, rider, frame, RGO_QUARTER_TURN_GP)?;
-                    rgo_store_heading(c, rider, sin, cos);
-                } else if side == 4 {
-                    let (sin, cos) = rgo_turn_sideways(c, rider, frame, RGO_NEG_QUARTER_TURN_GP)?;
-                    rgo_store_heading(c, rider, sin, cos);
-                }
-                let anim = read_rider(c, rider, |r| r.rider_anim);
-                c.f[12] = RGO_PLAY_BLEND;
-                gcall(c, RGO_PLAY, [anim, 5, 0])?;
-            }
-            with_rider(c, rider, |r| r.railslide_mode = 0);
+            gcall(c, RGO_PLAY, [anim, 5, 0])?;
         }
-        gcall(c, RGO_EMPTY_STANCE_HOOK, [rider])?;
-        Ok(c.g[V0][0])
-    })
+        with_rider(c, rider, |r| r.railslide_mode = 0);
+    }
+    gcall(c, RGO_EMPTY_STANCE_HOOK, [rider])?;
+    Ok(c.g[V0][0])
 }
 
 // --- WorldObjFactory_Object (0x002fc0d0). ------------------------------------------------------
@@ -451,8 +439,7 @@ pub fn world_obj_factory_object(
         c.sw(d.wrapping_add(4), 0);
         c.sw(d.wrapping_add(8), 0);
     }
-    with_stack(c, 0x80, |c, frame| -> R<()> {
-        let block = frame.wrapping_add(0x10);
+    lend(c, 0x10, |c, block| -> R<()> {
         c.sw(block, 0xffff_ffff);
         gcall(c, MEM_COPY, [block, WOF_DEFAULTS, 0x10])?;
         Ok(())
@@ -479,8 +466,7 @@ pub fn world_obj_factory_object(
     if obj != 0 {
         let node = c.lw(obj.wrapping_add(WOF_OBJECT_NODE)) as u32;
         let create = if node != 0 {
-            let res = with_stack(c, 0x80, |c, frame| -> R<u32> {
-                let buf = frame.wrapping_add(0x10);
+            let res = lend(c, 0x10, |c, buf| -> R<u32> {
                 for (i, w) in block.iter().enumerate() {
                     c.sw(buf.wrapping_add(4 * i as u32), *w as u64);
                 }
@@ -534,8 +520,7 @@ pub fn wscript_fn_add_uv_scroll_modifier(
         c.sw(d.wrapping_add(0x20), 0);
         c.sw(d.wrapping_add(0x24), 0);
     }
-    with_stack(c, 0xa0, |c, frame| -> R<()> {
-        let block = frame.wrapping_add(0x10);
+    lend(c, 0x34, |c, block| -> R<()> {
         c.sw(block, 0xffff_ffff);
         gcall(c, MEM_COPY, [block, WSUV_DEFAULTS, 0x34])?;
         Ok(())
@@ -566,8 +551,7 @@ pub fn wscript_fn_add_uv_scroll_modifier(
         let method = c.lw(vt.wrapping_add(0x84)) as u32;
         let this = inst.wrapping_add(delta);
         if gcall(c, method, [this])? != 0 {
-            with_stack(c, 0xa0, |c, frame| -> R<()> {
-                let buf = frame.wrapping_add(0x10);
+            lend(c, 0x34, |c, buf| -> R<()> {
                 for (i, w) in block.iter().enumerate() {
                     c.sw(buf.wrapping_add(4 * i as u32), *w as u64);
                 }

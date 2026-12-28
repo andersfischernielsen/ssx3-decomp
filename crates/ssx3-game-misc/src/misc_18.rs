@@ -5,8 +5,8 @@
 //! and location word stay in guest RAM at their real layouts, reached through the named offsets
 //! below. The decode/malloc/free/abort callees stay calls by address with the real arguments (the
 //! old body's stale a1..a3 on malloc/abort and a2/a3 on decode_uleb128 are not arguments and are
-//! not copied). The old body's 0x50-byte scratch frame is kept only because `decode_uleb128` writes
-//! its decoded words through `sp+0`, `sp+4` and `sp+8`. The odd primary-opcode test (`& 0x40` first,
+//! not copied). `decode_uleb128` writes its decoded words through a pointer: three words of lent guest
+//! memory (`scratch::lend`). The odd primary-opcode test (`& 0x40` first,
 //! so 0xc0..0xff take the advance_loc path) and every width/sign-extension quirk of the compiled
 //! body are preserved.
 //!
@@ -18,7 +18,7 @@
 //! `(hi32 << 32) | lo32` (the incoming `s3` is masked out), matching the old tails.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from the
-//! `execute_cfa_insn` scratch frame), event back-edge delivery timing (native code charges no
+//! `execute_cfa_insn` decode words), event back-edge delivery timing (native code charges no
 //! cycles, so the 60 Hz boundary fixtures never make an event due), LO/HI leftovers beyond the
 //! two multiplication sites (kept through `abi::mult`), and stale argument registers for callees
 //! that ignore them. Kernel services: none. No function is held out of `TYPED`. `execute_cfa_insn`
@@ -30,6 +30,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -46,19 +47,6 @@ const ADDDF3: u32 = 0x0041_1f18;
 const CMPDF2: u32 = 0x0041_2500;
 
 // --- Helpers. ----------------------------------------------------------------------------------
-
-/// Open a scratch frame of `bytes` bytes below `sp`; restored on normal return and left lowered
-/// when the body unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its whole
 /// 64-bit `v0`.
@@ -84,8 +72,8 @@ const FS_LOOP_END: u32 = 0x2e0;
 /// `cie_info` fields.
 const CIE_CODE_ALIGN: u32 = 0x08;
 const CIE_DATA_ALIGN: u32 = 0x0c;
-/// The old scratch frame (`s0-s2`, `ra` saves and the uleb output words).
-const CFA_FRAME: u32 = 0x50;
+/// The uleb output words lent to `decode_uleb128` (`+0`, `+4`, `+8`).
+const CFA_ULEB_WORDS: u32 = 12;
 
 /// A little-endian unaligned 32-bit read as the `lwl(addr+3); lwr(addr)` pair performs it: the
 /// aligned word at `(addr + 3) & !3` is read first, then the aligned word at `addr & !3`.
@@ -113,8 +101,9 @@ pub fn execute_cfa_insn(c: &mut Cpu, stream: u64, state: u64, info: u64, pc_ptr:
     let state = state as u32;
     let info = info as u32;
     let loc = pc_ptr as u32;
-    with_frame(c, CFA_FRAME, |c, frame| {
-        let frame_full = sx(frame);
+    // `decode_uleb128` writes its decoded words through the lent `+0`, `+4` and `+8`.
+    lend(c, CFA_ULEB_WORDS, |c, uleb| {
+        let uleb_full = sx(uleb);
         let opcode = c.lbu(stream as u32) as u32;
         let mut insn = sx((stream as u32).wrapping_add(1));
 
@@ -134,8 +123,8 @@ pub fn execute_cfa_insn(c: &mut Cpu, stream: u64, state: u64, info: u64, pc_ptr:
         // sign_extend(offset * data_align).
         if opcode & 0x80 != 0 {
             let reg = opcode & 0x3f;
-            insn = call_full(c, DECODE_ULEB128, [insn, frame_full, 0, 0, 0, 0, 0, 0])?;
-            let offset = c.lw(frame) as u32;
+            insn = call_full(c, DECODE_ULEB128, [insn, uleb_full, 0, 0, 0, 0, 0, 0])?;
+            let offset = c.lw(uleb) as u32;
             let data_align = c.lw(info.wrapping_add(CIE_DATA_ALIGN)) as u32;
             let scaled = sx(mult(c, offset, data_align));
             c.sb(state.wrapping_add(FS_SAVED).wrapping_add(reg), 1);
@@ -188,12 +177,12 @@ pub fn execute_cfa_insn(c: &mut Cpu, stream: u64, state: u64, info: u64, pc_ptr:
                 c.sw(loc, current.wrapping_add(delta) as u64);
                 Ok(insn)
             }
-            // DW_CFA_offset_extended (0x05): uleb reg at frame+4, uleb offset at frame.
+            // DW_CFA_offset_extended (0x05): uleb reg at uleb+4, uleb offset at uleb.
             0x05 => {
-                insn = call_full(c, DECODE_ULEB128, [insn, frame_full | 4, 0, 0, 0, 0, 0, 0])?;
-                insn = call_full(c, DECODE_ULEB128, [insn, frame_full, 0, 0, 0, 0, 0, 0])?;
-                let reg = c.lw(frame.wrapping_add(4)) as u32;
-                let offset = c.lw(frame) as u32;
+                insn = call_full(c, DECODE_ULEB128, [insn, uleb_full | 4, 0, 0, 0, 0, 0, 0])?;
+                insn = call_full(c, DECODE_ULEB128, [insn, uleb_full, 0, 0, 0, 0, 0, 0])?;
+                let reg = c.lw(uleb.wrapping_add(4)) as u32;
+                let offset = c.lw(uleb) as u32;
                 let data_align = c.lw(info.wrapping_add(CIE_DATA_ALIGN)) as u32;
                 let scaled = sx(mult(c, offset, data_align));
                 c.sb(state.wrapping_add(FS_SAVED).wrapping_add(reg), 1);
@@ -207,18 +196,18 @@ pub fn execute_cfa_insn(c: &mut Cpu, stream: u64, state: u64, info: u64, pc_ptr:
             }
             // DW_CFA_restore_extended (0x06).
             0x06 => {
-                insn = call_full(c, DECODE_ULEB128, [insn, frame_full | 4, 0, 0, 0, 0, 0, 0])?;
-                let reg = c.lw(frame.wrapping_add(4)) as u32;
+                insn = call_full(c, DECODE_ULEB128, [insn, uleb_full | 4, 0, 0, 0, 0, 0, 0])?;
+                let reg = c.lw(uleb.wrapping_add(4)) as u32;
                 c.sb(state.wrapping_add(FS_SAVED).wrapping_add(reg), 0);
                 Ok(insn)
             }
-            // DW_CFA_register (0x09): two ulebs (reg at frame+4, reg2 at frame+8); the
+            // DW_CFA_register (0x09): two ulebs (reg at uleb+4, reg2 at uleb+8); the
             // offset word stores reg2 zero-extended.
             0x09 => {
-                insn = call_full(c, DECODE_ULEB128, [insn, frame_full | 4, 0, 0, 0, 0, 0, 0])?;
-                insn = call_full(c, DECODE_ULEB128, [insn, frame_full | 8, 0, 0, 0, 0, 0, 0])?;
-                let reg = c.lw(frame.wrapping_add(4)) as u32;
-                let reg2 = c.lw(frame.wrapping_add(8));
+                insn = call_full(c, DECODE_ULEB128, [insn, uleb_full | 4, 0, 0, 0, 0, 0, 0])?;
+                insn = call_full(c, DECODE_ULEB128, [insn, uleb_full | 8, 0, 0, 0, 0, 0, 0])?;
+                let reg = c.lw(uleb.wrapping_add(4)) as u32;
+                let reg2 = c.lw(uleb.wrapping_add(8));
                 c.sb(state.wrapping_add(FS_SAVED).wrapping_add(reg), 2);
                 c.sd(
                     state
@@ -288,25 +277,25 @@ pub fn execute_cfa_insn(c: &mut Cpu, stream: u64, state: u64, info: u64, pc_ptr:
             }
             // DW_CFA_def_cfa (0x0c).
             0x0c => {
-                insn = call_full(c, DECODE_ULEB128, [insn, frame_full | 4, 0, 0, 0, 0, 0, 0])?;
-                insn = call_full(c, DECODE_ULEB128, [insn, frame_full, 0, 0, 0, 0, 0, 0])?;
-                let reg = c.lhu(frame.wrapping_add(4));
-                let offset = c.lw(frame);
+                insn = call_full(c, DECODE_ULEB128, [insn, uleb_full | 4, 0, 0, 0, 0, 0, 0])?;
+                insn = call_full(c, DECODE_ULEB128, [insn, uleb_full, 0, 0, 0, 0, 0, 0])?;
+                let reg = c.lhu(uleb.wrapping_add(4));
+                let offset = c.lw(uleb);
                 c.sh(state.wrapping_add(FS_CFA_REG), reg);
                 c.sd(state.wrapping_add(FS_CFA_OFFSET), offset);
                 Ok(insn)
             }
             // DW_CFA_def_cfa_register (0x0d).
             0x0d => {
-                insn = call_full(c, DECODE_ULEB128, [insn, frame_full | 4, 0, 0, 0, 0, 0, 0])?;
-                let reg = c.lhu(frame.wrapping_add(4));
+                insn = call_full(c, DECODE_ULEB128, [insn, uleb_full | 4, 0, 0, 0, 0, 0, 0])?;
+                let reg = c.lhu(uleb.wrapping_add(4));
                 c.sh(state.wrapping_add(FS_CFA_REG), reg);
                 Ok(insn)
             }
             // DW_CFA_def_cfa_offset (0x0e).
             0x0e => {
-                insn = call_full(c, DECODE_ULEB128, [insn, frame_full, 0, 0, 0, 0, 0, 0])?;
-                let offset = c.lw(frame);
+                insn = call_full(c, DECODE_ULEB128, [insn, uleb_full, 0, 0, 0, 0, 0, 0])?;
+                let offset = c.lw(uleb);
                 c.sd(state.wrapping_add(FS_CFA_OFFSET), offset);
                 Ok(insn)
             }
@@ -326,8 +315,8 @@ pub fn execute_cfa_insn(c: &mut Cpu, stream: u64, state: u64, info: u64, pc_ptr:
             }
             // DW_CFA_GNU_args_size (0x2e).
             0x2e => {
-                insn = call_full(c, DECODE_ULEB128, [insn, frame_full, 0, 0, 0, 0, 0, 0])?;
-                let size = c.lw(frame);
+                insn = call_full(c, DECODE_ULEB128, [insn, uleb_full, 0, 0, 0, 0, 0, 0])?;
+                let size = c.lw(uleb);
                 c.sd(state.wrapping_add(FS_ARGS_SIZE), size);
                 Ok(insn)
             }

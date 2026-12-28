@@ -20,6 +20,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_util::math_sincos::sin_cos;
 use ssx3_game_visualfx::lensfx_state::{FlareSet, LensFx};
 
@@ -149,7 +150,7 @@ pub fn lens_fx_update_sun_position(c: &mut Cpu, fx: u32, cam: u32, alt: u64) -> 
 
     // The sun's position and the projected point live in one buffer lent to the camera
     // interface's slots (virtual calls: a real boundary), `sun` at +0 and the point at +0x10.
-    let screen = with_buffer(c, 0x20, |c, sun_at| {
+    let screen = lend(c, 0x20, |c, sun_at| -> R<Option<[u32; 4]>> {
         let point_at = sun_at.wrapping_add(0x10);
         for (k, v) in sun.iter().enumerate() {
             wrf(c, sun_at.wrapping_add(4 * k as u32), *v);
@@ -204,18 +205,6 @@ pub fn lens_fx_update_sun_position(c: &mut Cpu, fx: u32, cam: u32, alt: u64) -> 
         s.depth = s.sun[2];
     }
     Ok(())
-}
-
-/// A scratch buffer of `bytes` below `sp` for one call, restored on normal completion.
-fn with_buffer<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 fn a_lens_fx_update_sun_position(c: &mut Cpu) {

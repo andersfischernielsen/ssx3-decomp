@@ -3,32 +3,30 @@
 //!
 //! The rider is the typed `Rider` (`read_rider`/`with_rider`); the collision object, wall hit,
 //! surface table, handler and interface stay in guest RAM at their real layouts, reached through
-//! the named offsets below. Calls into code that is
-//! still register-level stay `gcall`s by address, and the rider's virtual methods are called by
-//! the slot's `{ i16 delta; i32 fn }` entry with `this = object + delta`; the old body's stack
-//! frame is a lowered scratch frame of the same size (`0xb0`) so `Rider_Translate` sees the same
-//! vector pointer. Floats: the VU0 vector arithmetic (subtracts, broadcast scales, adds, the
-//! four-lane dot products and `sqrt` lengths) goes through [`VuF32`] lane by lane in the old
-//! instruction order; FPU arithmetic (surface grip, soft rebound, launch scaling, impact
-//! accumulation) goes through [`FpuF32`] in the old operation order. The `.lit4` constants are
-//! read through `gp` as the old body does.
+//! the named offsets below. Calls into code that is still register-level stay `gcall`s by address,
+//! and the rider's virtual methods are called by the slot's `{ i16 delta; i32 fn }` entry with
+//! `this = object + delta`; the offset vector `Rider_Translate` reads is lent to it
+//! (`scratch::lend`), everything else is Rust. Floats: the VU0 vector arithmetic (subtracts,
+//! broadcast scales, adds, the four-lane dot products and `sqrt` lengths) goes through [`VuF32`]
+//! lane by lane in the old instruction order; FPU arithmetic (surface grip, soft rebound, launch
+//! scaling, impact accumulation) goes through [`FpuF32`] in the old operation order. The `.lit4`
+//! constants are read through `gp` as the old body does.
 //!
 //! Tick rate (`ssx3_game_base::tick`): the slow-hit gain to `rider + 0x3f4` is a per-60-Hz-tick
 //! amount, scaled by `60 / rate` off 60 (unchanged at 60). Not reproduced on purpose: cycle
-//! charges, guest stack frames and saved registers (apart from keeping the lowered scratch frame
-//! on an unwind), VU0 register/accumulator/Q leftovers, FPU scratch leftovers and stale argument
-//! registers of callees that ignore them. Kernel services: none. No function is held out of
-//! `TYPED`.
+//! charges, guest stack frames and saved registers, VU0 register/accumulator/Q leftovers, FPU
+//! scratch leftovers and stale argument registers of callees that ignore them. Kernel services:
+//! none. No function is held out of `TYPED`.
 
 use crate::abi::{arg, farg};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{GP, RA, SP};
-use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{WIPEOUT_MOTION, read_wipeout_motion};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -122,9 +120,6 @@ const SUB_STATE_5: u32 = 5;
 const PLAY_BUMP_FLAG: u32 = 1;
 const PLAY_LAYER: u32 = 1;
 
-/// Old frame size (`addiu sp, sp, -0xb0`).
-const FRAME_SIZE: u32 = 0xb0;
-
 /// Float constants the old body keeps in registers.
 const HALF: u32 = 0x3f00_0000; // 0.5
 const TWO_AND_HALF: u32 = 0x4020_0000; // 2.5
@@ -189,19 +184,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
 /// `sqrt(dot(a, a))` through the VU's `sqrt` (Q).
 fn vlength(a: V4) -> VuF32 {
     VuF32::sqrt(vdot(a, a))
-}
-
-/// Run `f` in the old body's `0xb0`-byte frame; restored on normal completion and left lowered
-/// when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(FRAME_SIZE);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn rider_velocity(c: &mut Cpu, rider: u32) -> V4 {
@@ -320,143 +302,142 @@ pub fn rider_bounce_off_wall(
     hit: u32,
     depth: FpuF32,
 ) -> R<()> {
-    with_frame(c, |c, frame| {
-        let sub_state = gcall(c, GET_SUB_STATE, [rider])?;
-        if sub_state == SUB_STATE_NO_BOUNCE {
-            return Ok(());
-        }
-        let surf = rd32(c, hit.wrapping_add(HIT_SURFACE));
-        let surfaces = rd32(c, obj.wrapping_add(OBJ_SURFACES));
-        let entry = surfaces
-            .wrapping_add(surf.wrapping_mul(SURFACE_STRIDE))
-            .wrapping_add(SURFACE_BASE);
-        c.f[12] = 0;
-        let raw = rdf(c, entry.wrapping_add(SURFACE_GRIP));
-        let grip = if FpuF32::ZERO.le(raw) {
-            raw.min(FpuF32::ONE)
-        } else {
-            FpuF32::ZERO
-        };
-        let bounce0 = rdf(c, entry);
-        if bounce0.eq_s(FpuF32::ZERO) {
-            gcall(c, PLAY_BUMP_ANIM, [rider, info, PLAY_BUMP_FLAG])?;
-            return Ok(());
-        }
+    let sub_state = gcall(c, GET_SUB_STATE, [rider])?;
+    if sub_state == SUB_STATE_NO_BOUNCE {
+        return Ok(());
+    }
+    let surf = rd32(c, hit.wrapping_add(HIT_SURFACE));
+    let surfaces = rd32(c, obj.wrapping_add(OBJ_SURFACES));
+    let entry = surfaces
+        .wrapping_add(surf.wrapping_mul(SURFACE_STRIDE))
+        .wrapping_add(SURFACE_BASE);
+    c.f[12] = 0;
+    let raw = rdf(c, entry.wrapping_add(SURFACE_GRIP));
+    let grip = if FpuF32::ZERO.le(raw) {
+        raw.min(FpuF32::ONE)
+    } else {
+        FpuF32::ZERO
+    };
+    let bounce0 = rdf(c, entry);
+    if bounce0.eq_s(FpuF32::ZERO) {
+        gcall(c, PLAY_BUMP_ANIM, [rider, info, PLAY_BUMP_FLAG])?;
+        return Ok(());
+    }
 
-        let dot = closing_speed(c, rider, hit);
-        let mut vn = if FpuF32::ZERO.le(dot) {
-            dot
-        } else {
-            FpuF32::ZERO
-        };
-        let handle = rd32(c, obj.wrapping_add(OBJ_HANDLE));
-        let solid = if handle == 0 {
-            true
-        } else {
-            let vt = rd32(c, handle.wrapping_add(HANDLE_VTABLE));
-            vcall(c, handle, vt, HANDLE_PUSH_SLOT)? != 0
-        };
-        let bounce;
-        if solid {
-            let scale = gp_f(c, GP_PUSH_SCALE);
-            let push = depth * scale;
-            let normal = rdq(c, hit.wrapping_add(HIT_NORMAL));
-            wrq(c, frame, vscale(normal, push));
-            gcall(c, TRANSLATE, [rider, frame])?;
-            if vn.lt(FpuF32::ZERO) {
-                vn = FpuF32::ZERO;
-            }
-            let rebound = grip * vn;
-            let lo = gp_f(c, GP_REBOUND_MIN);
-            let hi = gp_f(c, GP_REBOUND_MAX);
-            let clamped = if lo.le(rebound) { rebound.min(hi) } else { lo };
-            bounce = vn + clamped;
-            let state = gcall(c, GET_MAIN_STATE, [rider])?;
-            if state == MAIN_STATE_GROUND {
-                gcall(c, DEFLECT_ALONG_WALL, [rider, hit])?;
-            }
-            gcall(c, BUILD_WORLD_MATRIX, [rider])?;
-        } else {
-            let hundred = FpuF32(SOFT_HUNDRED);
-            let one = FpuF32::ONE;
-            let q = hundred.div(bounce0);
-            let slip = one - grip;
-            let q = q + one;
-            let k = one.div(q);
-            let b = vn * k;
-            let cterm = slip * k;
-            let d = (b * b - cterm).max(FpuF32::ZERO).sqrt();
-            bounce = d - b;
+    let dot = closing_speed(c, rider, hit);
+    let mut vn = if FpuF32::ZERO.le(dot) {
+        dot
+    } else {
+        FpuF32::ZERO
+    };
+    let handle = rd32(c, obj.wrapping_add(OBJ_HANDLE));
+    let solid = if handle == 0 {
+        true
+    } else {
+        let vt = rd32(c, handle.wrapping_add(HANDLE_VTABLE));
+        vcall(c, handle, vt, HANDLE_PUSH_SLOT)? != 0
+    };
+    let bounce;
+    if solid {
+        let scale = gp_f(c, GP_PUSH_SCALE);
+        let push = depth * scale;
+        let normal = rdq(c, hit.wrapping_add(HIT_NORMAL));
+        let offset = vscale(normal, push);
+        lend(c, 0x10, |c, at| {
+            wrq(c, at, offset);
+            gcall(c, TRANSLATE, [rider, at])
+        })?;
+        if vn.lt(FpuF32::ZERO) {
+            vn = FpuF32::ZERO;
         }
-
-        let facing = FpuF32(
-            vdot(
-                read_rider(c, rider, |r| lanes(r.rider_root[2])),
-                rdq(c, hit.wrapping_add(HIT_NORMAL)),
-            )
-            .0,
-        );
+        let rebound = grip * vn;
+        let lo = gp_f(c, GP_REBOUND_MIN);
+        let hi = gp_f(c, GP_REBOUND_MAX);
+        let clamped = if lo.le(rebound) { rebound.min(hi) } else { lo };
+        bounce = vn + clamped;
         let state = gcall(c, GET_MAIN_STATE, [rider])?;
-        let slow_hit_state = if state == MAIN_STATE_RIDING {
-            true
-        } else {
-            let state2 = gcall(c, GET_MAIN_STATE, [rider])?;
-            if state2 != MAIN_STATE_AIR {
-                false
-            } else {
-                let handler = read_rider(c, rider, |r| r.rider_handler);
-                read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
-                    m.wipeout_motion_state
-                }) == 1
-            }
-        };
-        if slow_hit_state {
-            let limit = gp_f(c, GP_SLOW_SPEED);
-            let speed = FpuF32(vlength(rider_velocity(c, rider)).0);
-            if speed.lt(limit) {
-                let nz = rdf(c, hit.wrapping_add(HIT_NORMAL_Z));
-                let floor = gp_f(c, GP_MIN_NORMAL_Z);
-                let steep = floor.le(nz);
-                let old = FpuF32::from_f32(read_rider(c, rider, |r| r.impact_accum2));
-                let weight = FpuF32(TWO_AND_HALF) - facing;
-                let add = if steep { weight * nz } else { weight * floor };
-                let add = if tick::rate(c) != 60 {
-                    rate_step_60(c, add)
-                } else {
-                    add
-                };
-                with_rider(c, rider, |r| r.impact_accum2 = (old + add).to_f32());
-            }
+        if state == MAIN_STATE_GROUND {
+            gcall(c, DEFLECT_ALONG_WALL, [rider, hit])?;
         }
+        gcall(c, BUILD_WORLD_MATRIX, [rider])?;
+    } else {
+        let hundred = FpuF32(SOFT_HUNDRED);
+        let one = FpuF32::ONE;
+        let q = hundred.div(bounce0);
+        let slip = one - grip;
+        let q = q + one;
+        let k = one.div(q);
+        let b = vn * k;
+        let cterm = slip * k;
+        let d = (b * b - cterm).max(FpuF32::ZERO).sqrt();
+        bounce = d - b;
+    }
 
-        let anim_id = read_rider(c, rider, |r| r.rider_anim);
-        let anim = gcall(c, ANIM_CURRENT, [anim_id, ANIM_LAYER])?;
-        let launch_state = gcall(c, GET_MAIN_STATE, [rider])?;
-        let launch = if launch_state == MAIN_STATE_RIDING {
-            let cruising = anim == ANIM_ID_9
-                || anim == ANIM_ID_2
-                || anim == ANIM_ID_0B
-                || anim == launch_state;
-            if cruising {
-                let threshold = gp_f(c, GP_LAUNCH_FACING);
-                threshold.lt(facing)
+    let facing = FpuF32(
+        vdot(
+            read_rider(c, rider, |r| lanes(r.rider_root[2])),
+            rdq(c, hit.wrapping_add(HIT_NORMAL)),
+        )
+        .0,
+    );
+    let state = gcall(c, GET_MAIN_STATE, [rider])?;
+    let slow_hit_state = if state == MAIN_STATE_RIDING {
+        true
+    } else {
+        let state2 = gcall(c, GET_MAIN_STATE, [rider])?;
+        if state2 != MAIN_STATE_AIR {
+            false
+        } else {
+            let handler = read_rider(c, rider, |r| r.rider_handler);
+            read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
+                m.wipeout_motion_state
+            }) == 1
+        }
+    };
+    if slow_hit_state {
+        let limit = gp_f(c, GP_SLOW_SPEED);
+        let speed = FpuF32(vlength(rider_velocity(c, rider)).0);
+        if speed.lt(limit) {
+            let nz = rdf(c, hit.wrapping_add(HIT_NORMAL_Z));
+            let floor = gp_f(c, GP_MIN_NORMAL_Z);
+            let steep = floor.le(nz);
+            let old = FpuF32::from_f32(read_rider(c, rider, |r| r.impact_accum2));
+            let weight = FpuF32(TWO_AND_HALF) - facing;
+            let add = if steep { weight * nz } else { weight * floor };
+            let add = if tick::rate(c) != 60 {
+                rate_step_60(c, add)
             } else {
-                false
-            }
+                add
+            };
+            with_rider(c, rider, |r| r.impact_accum2 = (old + add).to_f32());
+        }
+    }
+
+    let anim_id = read_rider(c, rider, |r| r.rider_anim);
+    let anim = gcall(c, ANIM_CURRENT, [anim_id, ANIM_LAYER])?;
+    let launch_state = gcall(c, GET_MAIN_STATE, [rider])?;
+    let launch = if launch_state == MAIN_STATE_RIDING {
+        let cruising =
+            anim == ANIM_ID_9 || anim == ANIM_ID_2 || anim == ANIM_ID_0B || anim == launch_state;
+        if cruising {
+            let threshold = gp_f(c, GP_LAUNCH_FACING);
+            threshold.lt(facing)
         } else {
             false
-        };
-        if launch {
-            launch_off_wall(c, rider, hit, bounce, vn)?;
-        } else {
-            let normal = rdq(c, hit.wrapping_add(HIT_NORMAL));
-            let vel = vadd(rider_velocity(c, rider), vscale(normal, bounce));
-            with_rider(c, rider, |r| r.velocity = floats(vel));
-            let material = rd32(c, hit.wrapping_add(HIT_MATERIAL));
-            gcall(c, HANDLE_IMPACT, [rider, info, material])?;
         }
-        Ok(())
-    })
+    } else {
+        false
+    };
+    if launch {
+        launch_off_wall(c, rider, hit, bounce, vn)?;
+    } else {
+        let normal = rdq(c, hit.wrapping_add(HIT_NORMAL));
+        let vel = vadd(rider_velocity(c, rider), vscale(normal, bounce));
+        with_rider(c, rider, |r| r.velocity = floats(vel));
+        let material = rd32(c, hit.wrapping_add(HIT_MATERIAL));
+        gcall(c, HANDLE_IMPACT, [rider, info, material])?;
+    }
+    Ok(())
 }
 
 // --- Register adapter. -------------------------------------------------------------------------

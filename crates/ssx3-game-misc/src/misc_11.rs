@@ -12,8 +12,8 @@
 //! Floats: the particle factory's int-to-float conversion and life clamp use [`FpuF32`]
 //! (`cvt.s.w`, `c.lt.s`); the trick rolls use [`FpuF32`] multiply/add/compare in the old
 //! operation order (`mul_s`, `add_s`, `c.le.s`/`c.lt.s`); `log` is newlib's soft-float wrapper
-//! (all double arithmetic is in the called soft-float routines; the exception record is a
-//! typed-owned scratch frame lent read-only to `matherr`, whose generated body only reads
+//! (all double arithmetic is in the called soft-float routines; the exception record is
+//! guest memory lent (`scratch::lend`) read-only to `matherr`, whose generated body only reads
 //! `arg1`, while `retval` and the zero `err` are carried in Rust).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::{the_wscript_man, with_wscript_man, wscript_inst};
@@ -66,19 +67,6 @@ const NODE_VT_IS_MOVE_NODE: u32 = 0x80;
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -236,69 +224,69 @@ pub fn world_obj_factory_add_dynamic_particle_data(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x90, |c, frame| {
-        if rd32(c, gp.wrapping_add(DPD_GUARD_GP)) == 0 {
-            init_particle_defaults(c);
-            c.sw(gp.wrapping_add(DPD_GUARD_GP), 1);
-        }
-        let mem_full = call_full(
-            c,
-            MEM_ALLOC_NAMED,
-            [DPD_SIZE, sx(DPD_ALLOC_NAME), ALLOC_FLAGS, 0, 0, 0, 0, 0],
-        )?;
-        let rec = mem_full as u32;
-        c.sw(rec.wrapping_add(DPD_HANDLE), 0xffff_ffff);
-        call_full(
-            c,
-            MEM_COPY,
-            [mem_full, sx(DPD_TEMPLATE), DPD_BYTES, 0, 0, 0, 0, 0],
-        )?;
-        fill_particle_args(c, rec, count, entries);
-        let life = FpuF32(c.bus.read32(rec.wrapping_add(DPD_LIFE)));
-        let life_r = FpuF32(c.bus.read32(rec.wrapping_add(DPD_LIFE_R)));
-        if life.lt(life_r) {
-            c.sw(rec.wrapping_add(DPD_LIFE_R), life.0 as u64);
-        }
-        let handle = c.lw(rec.wrapping_add(DPD_HANDLE));
-        let obj_full = if handle == u64::MAX {
-            // `TheWScriptMan->Inst`, sign-extended as the old `lw`.
-            sx(wscript_inst(c))
-        } else {
-            sx(find_instance(c, handle as u32))
-        };
-        let obj = obj_full as u32;
-        let active = c.lw(obj.wrapping_add(OBJECT_ACTIVE_NODE)) as u32;
-        let mut handed_over = false;
-        if active != 0 {
-            let vt = c.lw(active.wrapping_add(NODE_VTABLE)) as u32;
-            let delta = c.lh(vt.wrapping_add(NODE_VT_IS_MOVE_NODE)) as u32;
-            let func = c.lw(vt.wrapping_add(NODE_VT_IS_MOVE_NODE + 4)) as u32;
-            let this = sx(active.wrapping_add(delta));
-            let accepted = call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])?;
-            if accepted != 0 {
-                let vec = frame.wrapping_add(0x10);
-                let x = c.bus.read32(rec.wrapping_add(DPD_VEC));
-                let y = c.bus.read32(rec.wrapping_add(DPD_VEC + 4));
-                let z = c.bus.read32(rec.wrapping_add(DPD_VEC + 8));
+    if rd32(c, gp.wrapping_add(DPD_GUARD_GP)) == 0 {
+        init_particle_defaults(c);
+        c.sw(gp.wrapping_add(DPD_GUARD_GP), 1);
+    }
+    let mem_full = call_full(
+        c,
+        MEM_ALLOC_NAMED,
+        [DPD_SIZE, sx(DPD_ALLOC_NAME), ALLOC_FLAGS, 0, 0, 0, 0, 0],
+    )?;
+    let rec = mem_full as u32;
+    c.sw(rec.wrapping_add(DPD_HANDLE), 0xffff_ffff);
+    call_full(
+        c,
+        MEM_COPY,
+        [mem_full, sx(DPD_TEMPLATE), DPD_BYTES, 0, 0, 0, 0, 0],
+    )?;
+    fill_particle_args(c, rec, count, entries);
+    let life = FpuF32(c.bus.read32(rec.wrapping_add(DPD_LIFE)));
+    let life_r = FpuF32(c.bus.read32(rec.wrapping_add(DPD_LIFE_R)));
+    if life.lt(life_r) {
+        c.sw(rec.wrapping_add(DPD_LIFE_R), life.0 as u64);
+    }
+    let handle = c.lw(rec.wrapping_add(DPD_HANDLE));
+    let obj_full = if handle == u64::MAX {
+        // `TheWScriptMan->Inst`, sign-extended as the old `lw`.
+        sx(wscript_inst(c))
+    } else {
+        sx(find_instance(c, handle as u32))
+    };
+    let obj = obj_full as u32;
+    let active = c.lw(obj.wrapping_add(OBJECT_ACTIVE_NODE)) as u32;
+    let mut handed_over = false;
+    if active != 0 {
+        let vt = c.lw(active.wrapping_add(NODE_VTABLE)) as u32;
+        let delta = c.lh(vt.wrapping_add(NODE_VT_IS_MOVE_NODE)) as u32;
+        let func = c.lw(vt.wrapping_add(NODE_VT_IS_MOVE_NODE + 4)) as u32;
+        let this = sx(active.wrapping_add(delta));
+        let accepted = call_full(c, func, [this, 0, 0, 0, 0, 0, 0, 0])?;
+        if accepted != 0 {
+            let x = c.bus.read32(rec.wrapping_add(DPD_VEC));
+            let y = c.bus.read32(rec.wrapping_add(DPD_VEC + 4));
+            let z = c.bus.read32(rec.wrapping_add(DPD_VEC + 8));
+            let slot = c.lw(rec.wrapping_add(DPD_SLOT));
+            // The modifier reads the offset vector through its address.
+            lend(c, 0x10, |c, vec| {
                 c.sw(vec, x as u64);
                 c.sw(vec.wrapping_add(4), y as u64);
                 c.sw(vec.wrapping_add(8), z as u64);
                 c.sw(vec.wrapping_add(0x0c), 0x3f80_0000);
-                let slot = c.lw(rec.wrapping_add(DPD_SLOT));
                 call_full(
                     c,
                     DPD_ADD_MODIFIER,
                     [sx(active), mem_full, slot, sx(vec), 0, 0, 0, 0],
-                )?;
-                handed_over = true;
-            }
+                )
+            })?;
+            handed_over = true;
         }
-        if !handed_over {
-            call_full(c, BUILTIN_DELETE, [mem_full, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    if !handed_over {
+        call_full(c, BUILTIN_DELETE, [mem_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_PlayObjectSound (0x2fff00). ----------------------------------------------------
@@ -324,46 +312,44 @@ const POS_FILL_HEAD: u32 = 0x002f_ff90;
 pub fn wscript_fn_play_object_sound(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, _frame| {
-        if rd32(c, gp.wrapping_add(POS_DEFAULTS_READY_GP)) == 0 {
-            let tag = c.lbu(POS_DEFAULTS.wrapping_add(8));
-            c.sw(POS_DEFAULTS, 0xffff_ffff);
-            c.sb(POS_DEFAULTS.wrapping_add(8), tag);
-            c.sw(POS_DEFAULTS.wrapping_add(4), 0xffff_ffff);
-            c.sw(gp.wrapping_add(POS_DEFAULTS_READY_GP), 1);
-        }
-        let mut block = [
-            rd32(c, POS_DEFAULTS),
-            rd32(c, POS_DEFAULTS.wrapping_add(4)),
-            rd32(c, POS_DEFAULTS.wrapping_add(8)),
-        ];
-        fill_word_block(
+    if rd32(c, gp.wrapping_add(POS_DEFAULTS_READY_GP)) == 0 {
+        let tag = c.lbu(POS_DEFAULTS.wrapping_add(8));
+        c.sw(POS_DEFAULTS, 0xffff_ffff);
+        c.sb(POS_DEFAULTS.wrapping_add(8), tag);
+        c.sw(POS_DEFAULTS.wrapping_add(4), 0xffff_ffff);
+        c.sw(gp.wrapping_add(POS_DEFAULTS_READY_GP), 1);
+    }
+    let mut block = [
+        rd32(c, POS_DEFAULTS),
+        rd32(c, POS_DEFAULTS.wrapping_add(4)),
+        rd32(c, POS_DEFAULTS.wrapping_add(8)),
+    ];
+    fill_word_block(
+        c,
+        &mut block,
+        gp.wrapping_add(POS_PARAM_KINDS_GP),
+        count,
+        params,
+        POS_FILL_HEAD,
+    );
+    let id = block[0];
+    let obj_full = if id == 0xffff_ffff {
+        // `TheWScriptMan->Inst`, sign-extended as the old `lw`.
+        sx(wscript_inst(c))
+    } else {
+        sx(find_instance(c, id))
+    };
+    if obj_full != 0 {
+        let sound = sx(block[1]);
+        let audio = call_full(c, AUDIO_GET_INSTANCE, [0, 0, 0, 0, 0, 0, 0, 0])?;
+        call_full(
             c,
-            &mut block,
-            gp.wrapping_add(POS_PARAM_KINDS_GP),
-            count,
-            params,
-            POS_FILL_HEAD,
-        );
-        let id = block[0];
-        let obj_full = if id == 0xffff_ffff {
-            // `TheWScriptMan->Inst`, sign-extended as the old `lw`.
-            sx(wscript_inst(c))
-        } else {
-            sx(find_instance(c, id))
-        };
-        if obj_full != 0 {
-            let sound = sx(block[1]);
-            let audio = call_full(c, AUDIO_GET_INSTANCE, [0, 0, 0, 0, 0, 0, 0, 0])?;
-            call_full(
-                c,
-                AUDIO_PLAY_OBJECT_SOUND,
-                [audio, obj_full, sound, 0, 0, 0, 0, 0],
-            )?;
-        }
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+            AUDIO_PLAY_OBJECT_SOUND,
+            [audio, obj_full, sound, 0, 0, 0, 0, 0],
+        )?;
+    }
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_SetSelfObject (0x302968). ------------------------------------------------------
@@ -491,7 +477,8 @@ const LOG_LIB_VERSION: u32 = 0x0049_9688;
 const LOG_NAME: u32 = 0x0049_9070;
 const LOG_MINUS_HUGE: u32 = 0x0049_9078;
 const LOG_HUGE_VAL: u32 = 0x0049_9680;
-/// `struct exception` on the scratch frame.
+/// `struct exception`, lent to `matherr`.
+const LOG_EXC_SIZE: u32 = 0x28;
 const LOG_EXC_TYPE: u32 = 0x00;
 const LOG_EXC_NAME: u32 = 0x04;
 const LOG_EXC_ARG1: u32 = 0x08;
@@ -511,88 +498,90 @@ const LOG_MATHERR: u32 = 0x0040_f878;
 /// SVID mode, else `0 - HUGE_VAL`), set errno (ERANGE/EDOM) directly in POSIX mode, otherwise
 /// ask `matherr` and set EDOM if it declines; a non-zero `exc.err` goes to errno too. Returns
 /// the exception's value. `matherr` (0x40f878) reads only `arg1` and writes nothing, so
-/// `retval` is carried in Rust and `err` is the local zero; the record is still filled on the
-/// scratch frame for `matherr`'s layout.
+/// `retval` is carried in Rust and `err` is the local zero; the record is still filled, in lent
+/// guest memory, for `matherr`'s layout.
 pub fn libm_log(c: &mut Cpu, x: u64) -> R<u64> {
-    with_frame(c, 0x90, |c, frame| {
-        let z = call_full(c, LOG_IEEE754_LOG, [x, 0, 0, 0, 0, 0, 0, 0])?;
-        let version = c.lw(LOG_LIB_VERSION);
-        if version == u64::MAX {
-            return Ok(z);
-        }
-        let nan = call_full(c, LOG_ISNAN, [x, 0, 0, 0, 0, 0, 0, 0])?;
-        if nan != 0 {
-            return Ok(z);
-        }
-        let cmp = call_full(c, LOG_CMPDF2, [x, 0, 0, 0, 0, 0, 0, 0])?;
-        if (cmp as i64) > 0 {
-            return Ok(z);
-        }
-        c.sw(frame.wrapping_add(LOG_EXC_ERR), 0);
-        c.sd(frame.wrapping_add(LOG_EXC_ARG1), x);
-        c.sw(frame.wrapping_add(LOG_EXC_NAME), LOG_NAME as u64);
-        c.sd(frame.wrapping_add(LOG_EXC_ARG2), x);
-        let retval = if version == 0 {
-            c.ld(LOG_MINUS_HUGE)
+    let z = call_full(c, LOG_IEEE754_LOG, [x, 0, 0, 0, 0, 0, 0, 0])?;
+    let version = c.lw(LOG_LIB_VERSION);
+    if version == u64::MAX {
+        return Ok(z);
+    }
+    let nan = call_full(c, LOG_ISNAN, [x, 0, 0, 0, 0, 0, 0, 0])?;
+    if nan != 0 {
+        return Ok(z);
+    }
+    let cmp = call_full(c, LOG_CMPDF2, [x, 0, 0, 0, 0, 0, 0, 0])?;
+    if (cmp as i64) > 0 {
+        return Ok(z);
+    }
+    let retval = if version == 0 {
+        c.ld(LOG_MINUS_HUGE)
+    } else {
+        let huge = c.ld(LOG_HUGE_VAL);
+        call_full(c, LOG_SUBDF3, [0, huge, 0, 0, 0, 0, 0, 0])?
+    };
+    let zero = call_full(c, LOG_CMPDF2, [x, 0, 0, 0, 0, 0, 0, 0])? == 0;
+    let mut ask_matherr = false;
+    let mut errno_value = 0u64;
+    let mut reent: Option<u32> = None;
+    // SING for 0, DOMAIN for negatives.
+    let exc_type: u64 = if zero { 2 } else { 1 };
+    if zero {
+        let ver = c.lw(LOG_LIB_VERSION);
+        if ver == 2 {
+            let p = call_full(c, LOG_GETREENT, [0, 0, 0, 0, 0, 0, 0, 0])?;
+            reent = Some(p as u32);
+            errno_value = 0x22;
         } else {
-            let huge = c.ld(LOG_HUGE_VAL);
-            call_full(c, LOG_SUBDF3, [0, huge, 0, 0, 0, 0, 0, 0])?
+            ask_matherr = true;
+        }
+    } else {
+        let ver = c.lw(LOG_LIB_VERSION);
+        if ver == 2 {
+            errno_value = 0x21;
+        } else {
+            ask_matherr = true;
+        }
+    }
+    let mut store_errno = if zero && !ask_matherr {
+        true
+    } else {
+        !ask_matherr
+    };
+    if ask_matherr {
+        // `matherr` takes the `struct exception` by address.
+        let handled = lend(c, LOG_EXC_SIZE, |c, exc| {
+            c.sw(exc.wrapping_add(LOG_EXC_ERR), 0);
+            c.sd(exc.wrapping_add(LOG_EXC_ARG1), x);
+            c.sw(exc.wrapping_add(LOG_EXC_NAME), LOG_NAME as u64);
+            c.sd(exc.wrapping_add(LOG_EXC_ARG2), x);
+            c.sd(exc.wrapping_add(LOG_EXC_RETVAL), retval);
+            c.sw(exc.wrapping_add(LOG_EXC_TYPE), exc_type);
+            call_full(c, LOG_MATHERR, [sx(exc), 0, 0, 0, 0, 0, 0, 0])
+        })? != 0;
+        if handled {
+            store_errno = false;
+        } else {
+            errno_value = 0x21;
+            store_errno = true;
+            reent = None;
+        }
+    }
+    if store_errno {
+        let p = if let Some(p) = reent {
+            p
+        } else {
+            call_full(c, LOG_GETREENT, [0, 0, 0, 0, 0, 0, 0, 0])? as u32
         };
-        c.sd(frame.wrapping_add(LOG_EXC_RETVAL), retval);
-        let zero = call_full(c, LOG_CMPDF2, [x, 0, 0, 0, 0, 0, 0, 0])? == 0;
-        let mut ask_matherr = false;
-        let mut errno_value = 0u64;
-        let mut reent: Option<u32> = None;
-        if zero {
-            c.sw(frame.wrapping_add(LOG_EXC_TYPE), 2);
-            let ver = c.lw(LOG_LIB_VERSION);
-            if ver == 2 {
-                let p = call_full(c, LOG_GETREENT, [0, 0, 0, 0, 0, 0, 0, 0])?;
-                reent = Some(p as u32);
-                errno_value = 0x22;
-            } else {
-                ask_matherr = true;
-            }
-        } else {
-            c.sw(frame.wrapping_add(LOG_EXC_TYPE), 1);
-            let ver = c.lw(LOG_LIB_VERSION);
-            if ver == 2 {
-                errno_value = 0x21;
-            } else {
-                ask_matherr = true;
-            }
-        }
-        let mut store_errno = if zero && !ask_matherr {
-            true
-        } else {
-            !ask_matherr
-        };
-        if ask_matherr {
-            let handled = call_full(c, LOG_MATHERR, [sx(frame), 0, 0, 0, 0, 0, 0, 0])? != 0;
-            if handled {
-                store_errno = false;
-            } else {
-                errno_value = 0x21;
-                store_errno = true;
-                reent = None;
-            }
-        }
-        if store_errno {
-            let p = if let Some(p) = reent {
-                p
-            } else {
-                call_full(c, LOG_GETREENT, [0, 0, 0, 0, 0, 0, 0, 0])? as u32
-            };
-            c.sw(p, errno_value);
-        }
-        // `matherr` (0x40f878) writes neither `EXC_ERR` nor `EXC_RETVAL`.
-        let err: u32 = 0;
-        if err != 0 {
-            let p = call_full(c, LOG_GETREENT, [0, 0, 0, 0, 0, 0, 0, 0])? as u32;
-            c.sw(p, err as u64);
-        }
-        Ok(retval)
-    })
+        c.sw(p, errno_value);
+    }
+    // `matherr` (0x40f878) writes neither `EXC_ERR` nor `EXC_RETVAL`.
+    let err: u32 = 0;
+    if err != 0 {
+        let p = call_full(c, LOG_GETREENT, [0, 0, 0, 0, 0, 0, 0, 0])? as u32;
+        c.sw(p, err as u64);
+    }
+    Ok(retval)
 }
 
 // --- ComputerActorRider_RollSkipTricks (0x10c1d0). --------------------------------------------
