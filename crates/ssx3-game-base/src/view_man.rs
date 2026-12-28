@@ -74,7 +74,7 @@ impl GameViewMan {
 
     /// The word at byte offset `off` (word aligned, inside the block), `None` outside it.
     pub fn word(&self, off: u32) -> Option<u32> {
-        if off % 4 != 0 || off + 4 > VIEW_MAN_SIZE {
+        if off % 4 != 0 || off >= VIEW_MAN_SIZE {
             return None;
         }
         let b = self.to_bytes();
@@ -87,7 +87,7 @@ impl GameViewMan {
 
     /// Set the word at byte offset `off`; false (nothing changes) outside the block.
     pub fn set_word(&mut self, off: u32, bits: u32) -> bool {
-        if off % 4 != 0 || off + 4 > VIEW_MAN_SIZE {
+        if off % 4 != 0 || off >= VIEW_MAN_SIZE {
             return false;
         }
         let mut b = self.to_bytes();
