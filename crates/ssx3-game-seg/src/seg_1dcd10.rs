@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::fog::{FogSprite, keyed_sprites, read_fog_man};
+use ssx3_game_base::fog::{FogSprite, keyed_sprites};
 use std::ops::Mul;
 
 type R<T> = Result<T, Unwound>;
@@ -285,7 +285,9 @@ pub fn desc_key4_sort_compare(c: &mut Cpu, lhs: u32, rhs: u32) -> i32 {
 pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
     let gp_word = gp(c);
     let spr = rd32(c, gp_word.wrapping_add(GP_SPR_STREAM));
-    let mut left = read_fog_man(c, out, |m| m.num_sphere);
+    // The count and the sprites the sort keys name, in draw order (the callees below write
+    // neither).
+    let (mut left, sprites) = keyed_sprites(c, out);
     let size_word = rd32(c, spr.wrapping_add(SPR_STREAM_SIZE));
     let gfx = rd32(c, gp_word.wrapping_add(GP_GRAPHICS_MAN));
     let max = fog_max_from_size(size_word);
@@ -300,8 +302,6 @@ pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
         );
         return Ok(());
     }
-    // The sprites the sort keys name, in draw order (the callees below write neither).
-    let sprites = keyed_sprites(c, out, left);
 
     let mut start: i32 = 0;
     while left > 0 {
@@ -738,5 +738,25 @@ mod tests {
             120,
             &|c, seed| fog_setup(c, seed),
         );
+    }
+
+    thread_local! {
+        static FATAL_PC: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// A sort key outside the sprites in the second chunk (13 spheres in chunks of 6) stops the
+    /// draw with the fatal message once the first chunk is finished: the second chunk is begun
+    /// but never ended.
+    #[test]
+    fn fog_bad_key_stops_after_the_first_chunk() {
+        let mut c = crate::difftest::fresh();
+        fog_setup(&mut c, 4);
+        c.bus.write32(FOG_KEY_TABLE + FOG_KEY_STRIDE * 6, 999);
+        c.hooks.fatal = |_, pc, _| FATAL_PC.with(|p| p.set(pc));
+        FATAL_PC.with(|p| p.set(0));
+        assert!(fog_particle_man_draw_particles(&mut c, OUT).is_ok());
+        assert_eq!(FATAL_PC.with(|p| p.get()), ENTRY_FOG);
+        assert_eq!(c.bus.read32(BEGIN_COUNT), 2);
+        assert_eq!(c.bus.read32(END_COUNT), 1);
     }
 }
