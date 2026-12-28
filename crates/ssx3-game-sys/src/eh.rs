@@ -40,6 +40,7 @@ use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
 
 use crate::abi;
 use crate::call::{Unwound, gcall};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -442,15 +443,13 @@ fn copy_state(c: &mut Cpu, dst: u32, src: u32) {
 /// the frames in between are copied into `my_udata` (`copy_reg`) and `*udata_p` is the frame
 /// state of the handler's frame, else `my_udata`. Returns the handler.
 ///
-/// The frame states of the walk live in guest memory (the callees fill them): two in this
-/// function's frame, as before, and the one the caller passed in `*udata_p`.
+/// The frame states of the walk live in guest memory (the callees fill them, and `*udata_p` may
+/// end up pointing at the saved one): two in a lent block with the old frame's size and
+/// offsets, and the one the caller passed in `*udata_p`.
 pub fn throw_helper(c: &mut Cpu, eh: u32, pc: u32, my_udata: u32, udata_p: u32) -> R<u32> {
-    let old_sp = c.g[SP][0];
-    let frame = (old_sp as u32).wrapping_sub(THROW_FRAME);
-    c.g[SP][0] = sx(frame);
-    let r = throw_scan(c, frame, eh, pc, my_udata, udata_p);
-    c.g[SP][0] = old_sp;
-    r
+    lend(c, THROW_FRAME, |c, frame| {
+        throw_scan(c, frame, eh, pc, my_udata, udata_p)
+    })
 }
 
 fn throw_scan(
@@ -875,12 +874,7 @@ pub fn frame_init(c: &mut Cpu, ob: u32) -> R<()> {
     }
     wr(c, ob.wrapping_add(OB_COUNT), count);
     // The accumulator is guest memory the register-level `add_fdes` writes through.
-    let old_sp = c.g[SP][0];
-    let acc = (old_sp as u32).wrapping_sub(ACC_SIZE);
-    c.g[SP][0] = sx(acc);
-    let r = frame_init_build(c, ob, acc, count);
-    c.g[SP][0] = old_sp;
-    r
+    lend(c, ACC_SIZE, |c, acc| frame_init_build(c, ob, acc, count))
 }
 
 fn frame_init_build(c: &mut Cpu, ob: u32, acc: u32, count: u32) -> R<()> {
@@ -1128,33 +1122,39 @@ fn sj_cleanups(c: &mut Cpu, head: u32, link: u32, saved: u32) -> R<()> {
 /// longjmps to it: `fp`, `sp` from the node, a jump to its label, or a restart of this
 /// function when the label is its own entry. Does not return.
 ///
+/// The node this function links in front is guest memory (the chain head points at it while
+/// the cleanups run, and a landing at its label restores `sp` from it): a lent block of the old
+/// frame's size, the node at its start. The longjmp itself (`fp`, `sp` from the popped node)
+/// happens after it.
+///
 /// Not reproduced: the callee-saved register saves in the frame (nothing reads them: the
 /// frame is abandoned by the longjmp).
 pub fn sjthrow(c: &mut Cpu) -> R<()> {
     loop {
-        let fp = (c.g[SP][0] as u32).wrapping_sub(SJ_FRAME);
-        c.g[SP][0] = sx(fp);
-        c.g[FP][0] = sx(fp);
-        let getter = rd(c, EH_CONTEXT_GETTER);
-        let ctx = gcall(c, getter, NO_ARGS)?;
-        let head = ctx.wrapping_add(4);
-        let chain = rd(c, head);
-        let link = chain.wrapping_add(4);
-        if rd(c, link) != 0 {
-            sj_node(c, fp, chain, SJTHROW_LABEL);
-            wr(c, head, fp);
-            sj_cleanups(c, head, link, chain)?;
-        }
-        let mut node = 0;
-        let mut found = false;
-        if rd(c, ctx.wrapping_add(8)) != 0 {
-            node = rd(c, head);
-            found = rd(c, node.wrapping_add(JN_NEXT)) != 0;
-        }
-        if !found {
-            gcall(c, TERMINATE, NO_ARGS)?;
-            node = rd(c, head);
-        }
+        let (node, head) = lend(c, SJ_FRAME, |c, fp| -> R<(u32, u32)> {
+            c.g[FP][0] = sx(fp);
+            let getter = rd(c, EH_CONTEXT_GETTER);
+            let ctx = gcall(c, getter, NO_ARGS)?;
+            let head = ctx.wrapping_add(4);
+            let chain = rd(c, head);
+            let link = chain.wrapping_add(4);
+            if rd(c, link) != 0 {
+                sj_node(c, fp, chain, SJTHROW_LABEL);
+                wr(c, head, fp);
+                sj_cleanups(c, head, link, chain)?;
+            }
+            let mut node = 0;
+            let mut found = false;
+            if rd(c, ctx.wrapping_add(8)) != 0 {
+                node = rd(c, head);
+                found = rd(c, node.wrapping_add(JN_NEXT)) != 0;
+            }
+            if !found {
+                gcall(c, TERMINATE, NO_ARGS)?;
+                node = rd(c, head);
+            }
+            Ok((node, head))
+        })?;
         let next = rd(c, node.wrapping_add(JN_NEXT));
         wr(c, head, next);
         let new_fp = rd(c, node.wrapping_add(JN_FP));
@@ -1180,19 +1180,24 @@ pub fn sjthrow(c: &mut Cpu) -> R<()> {
 /// `SJPOPNTHROW_LABEL`, the chain head is dropped to the next node afterwards and the work is
 /// done by `__sjthrow` (a call); the old body then fell through into `__eh_rtime_match`
 /// (the compiler's no-epilogue shape after a noreturn call), which halts here.
+///
+/// The node is lent only while the cleanups run (the chain head points at it then); it is
+/// unlinked again before the call to `__sjthrow`, which is made from the caller's `sp`: a lent
+/// block would put `sp` back over the one the longjmp left.
 pub fn sjpopnthrow(c: &mut Cpu) -> R<()> {
-    let sp = (c.g[SP][0] as u32).wrapping_sub(SJ_FRAME);
-    c.g[SP][0] = sx(sp);
-    let getter = rd(c, EH_CONTEXT_GETTER);
-    let ctx = gcall(c, getter, NO_ARGS)?;
-    let head = ctx.wrapping_add(4);
-    let chain = rd(c, head);
-    let link = chain.wrapping_add(4);
-    if rd(c, link) != 0 {
-        sj_node(c, sp, chain, SJPOPNTHROW_LABEL);
-        wr(c, head, sp);
-        sj_cleanups(c, head, link, chain)?;
-    }
+    let head = lend(c, SJ_FRAME, |c, sp| -> R<u32> {
+        let getter = rd(c, EH_CONTEXT_GETTER);
+        let ctx = gcall(c, getter, NO_ARGS)?;
+        let head = ctx.wrapping_add(4);
+        let chain = rd(c, head);
+        let link = chain.wrapping_add(4);
+        if rd(c, link) != 0 {
+            sj_node(c, sp, chain, SJPOPNTHROW_LABEL);
+            wr(c, head, sp);
+            sj_cleanups(c, head, link, chain)?;
+        }
+        Ok(head)
+    })?;
     let node = rd(c, head);
     let next = rd(c, node.wrapping_add(JN_NEXT));
     wr(c, head, next);
@@ -1228,7 +1233,12 @@ const EXTRACT_CIE_INFO: u32 = 0x0041_4230;
 const EXECUTE_CFA_INSN: u32 = 0x0041_4338;
 const DECODE_ULEB128: u32 = 0x0041_3b38;
 
-/// Open a frame of `size` bytes (`sp -= size`); returns the new `sp`.
+/// Open a frame of `size` bytes (`sp -= size`) that is never closed; returns the new `sp`.
+///
+/// Only for the two functions that throw out of their own frame (`__throw_bad_*` and
+/// `__check_eh_spec`): the landing pads run in that frame (the unwinder restores `sp` into it
+/// and `__throw`'s stub adds the cfa difference to the `sp` it left), so the frame must stay
+/// open across the unwinding call. `scratch::lend` would put `sp` back over it.
 fn open_frame(c: &mut Cpu, size: u32) -> u32 {
     let sp = (c.g[SP][0] as u32).wrapping_sub(size);
     c.g[SP][0] = sx(sp);
@@ -1372,7 +1382,19 @@ const TF_SAVE_F20: u32 = 0x690;
 /// registers restored from the (possibly rewritten) frame, `ra`/`pc` the stub. Does not return.
 fn throw_core(c: &mut Cpu, shape: &ThrowShape, eh_arg: Option<u32>) -> R<()> {
     let entry_sp = c.g[SP][0] as u32;
-    let frame = open_frame(c, shape.size);
+    lend(c, shape.size, |c, frame| {
+        throw_frame(c, shape, eh_arg, entry_sp, frame)
+    })
+}
+
+/// The body of [`throw_core`] in its frame (`entry_sp - size`, the layout the unwinder reads).
+fn throw_frame(
+    c: &mut Cpu,
+    shape: &ThrowShape,
+    eh_arg: Option<u32>,
+    entry_sp: u32,
+    frame: u32,
+) -> R<()> {
     let b = shape.bias;
     for k in 0..8u32 {
         let v = c.g[S0 + k as usize][0];
@@ -1425,7 +1447,7 @@ fn throw_core(c: &mut Cpu, shape: &ThrowShape, eh_arg: Option<u32>) -> R<()> {
     for n in 20..32u32 {
         c.lwc1(n as usize, frame + TF_SAVE_F20 + b + 8 * (n - 20));
     }
-    c.g[SP][0] = sx(frame.wrapping_add(shape.size));
+    // `sp` goes back to the entry `sp` (`frame + size`) when the lent frame ends.
     c.g[A0][0] = sx(handler);
     c.g[V0][0] = sx(ctx);
     c.g[V1][0] = sx(adjust);
@@ -1807,11 +1829,7 @@ const CIE_RETADDR_COL: u32 = 0x10;
 /// state, run the CIE's instructions, then the FDE's up to `pc`, copy the state to `udata` and
 /// return it. 0 when there is no FDE or CIE information.
 pub fn frame_state_for(c: &mut Cpu, pc: u32, udata: u32) -> R<u32> {
-    let old_sp = c.g[SP][0];
-    let sp = open_frame(c, FSF_FRAME);
-    let r = frame_state_scan(c, sp, pc, udata);
-    c.g[SP][0] = old_sp;
-    r
+    lend(c, FSF_FRAME, |c, sp| frame_state_scan(c, sp, pc, udata))
 }
 
 fn frame_state_scan(c: &mut Cpu, sp: u32, pc: u32, udata: u32) -> R<u32> {
@@ -2033,13 +2051,12 @@ fn sjpopnthrow_a(c: &mut Cpu) {
 }
 
 /// `unexpected()` and `__cp_exception_info` share one body, and the old body ended the way the
-/// compiled one does: a second frame opened and never closed (`sp` 0x10 lower) and a return to
-/// the entry of the second function (0x412860, the `ra` the handler call left).
+/// compiled one does: a return to the entry of the second function (0x412860, the `ra` the
+/// handler call left). Its second frame (`sp` 0x10 lower, never closed) held nothing anyone
+/// reads and is not reproduced.
 fn cp_exception_info_a(c: &mut Cpu) {
-    let sp = c.g[SP][0] as u32;
     if let Ok(v) = cp_exception_info(c) {
         abi::set_ret(c, v);
-        c.g[SP][0] = sx(sp.wrapping_sub(0x10));
         c.g[RA][0] = sx(CP_EXCEPTION_INFO_NEXT);
         c.pc = CP_EXCEPTION_INFO_NEXT;
     }

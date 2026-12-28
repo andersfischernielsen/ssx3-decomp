@@ -37,9 +37,10 @@ use crate::ps2f::FpuF32;
 use crate::snd_state::{ENCODER_HOOKS, EncoderHooks};
 use crate::waits::{At, pass_scanline};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -708,17 +709,14 @@ pub fn sndenc_pack_header_mode2(c: &mut Cpu, inputs: u32) -> R<()> {
             }
         }
     }
-    // The LFE channel: `vals` (8 signed codes) at `sp`, its scale index at `sp + 0x10`.
-    let old_sp = c.g[SP][0];
-    let sp = (old_sp as u32).wrapping_sub(0x40);
-    c.g[SP][0] = sx(sp);
-    let r = pack_lfe(c, inputs, sp);
-    c.g[SP][0] = old_sp;
-    r
+    // The LFE channel: `vals` (8 signed codes) at `+0`, its scale index at `+0x10`, in guest
+    // memory lent to `SNDENC_EncodeLfe`.
+    lend(c, 0x20, |c, buf| pack_lfe(c, inputs, buf))
 }
 
 /// The LFE half of `SNDENC_PackHeaderMode2`: `SNDENC_EncodeLfe` fills the eight codes at `sp`
-/// and the scale index at `sp + 0x10`; they go three bits per byte to `out + 0x112`.
+/// and the scale index at `sp + 0x10` (`sp` is the lent buffer); they go three bits per byte to
+/// `out + 0x112`.
 fn pack_lfe(c: &mut Cpu, inputs: u32, sp: u32) -> R<()> {
     let st = state(c);
     let out = c.lw(st + ST_OUT) as u32;
@@ -1682,18 +1680,13 @@ pub fn sndenc_put_bits(c: &mut Cpu, value: u32, n: i32) {
 }
 
 /// `void SNDENC_EncodeLfe(int lfeInput, u8* idx, s8 out[8])` (0x3bd078): decimate the LFE input
-/// into eight floats (on the frame, as the old body had them; the filter state is the six
+/// into eight floats (in guest memory lent to `SNDENC_LfeDecimate`; the filter state is the six
 /// floats at `state + 0x6c`), find the largest magnitude (the negated minimum joins the
 /// maximum), store its scale index at `*idx` (the table lookup of [`scale_index`]) and the
 /// eight samples times `28.57 / table[index]` truncated to bytes at `out`. The float compares,
 /// the divide and the conversions are the FPU's (`FpuF32`).
 pub fn sndenc_encode_lfe(c: &mut Cpu, input: u32, idx: u32, out: u32) -> R<()> {
-    let old_sp = c.g[SP][0];
-    let buf = (old_sp as u32).wrapping_sub(0x60);
-    c.g[SP][0] = sx(buf);
-    let r = encode_lfe(c, input, idx, out, buf);
-    c.g[SP][0] = old_sp;
-    r
+    lend(c, 0x20, |c, buf| encode_lfe(c, input, idx, out, buf))
 }
 
 fn encode_lfe(c: &mut Cpu, input: u32, idx: u32, out: u32, buf: u32) -> R<()> {
@@ -1846,6 +1839,7 @@ mod tests {
     use crate::difftest::fakes;
     use crate::difftest::{DATA, Rng, elf_image, fill};
     use ssx3_ee::s13;
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 40;
     /// Where the wrappers store what they read back (the DMA registers, `v0`), and the copy of

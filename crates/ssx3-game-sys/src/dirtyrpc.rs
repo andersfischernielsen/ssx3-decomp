@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -134,12 +135,10 @@ pub fn process_replies(c: &mut Cpu) -> R<u32> {
                     c.g[T0 + i][0] = sx(v);
                 }
                 // The ninth argument (the waiter's result word) at the callee's sp+0.
-                let sp = c.g[SP][0];
-                c.g[SP][0] = sp.wrapping_sub(0x10);
-                wr(c, sp.wrapping_sub(0x10) as u32, result);
-                let r = gcall(c, kind, words);
-                c.g[SP][0] = sp;
-                r?;
+                lend(c, 0x10, |c, at| {
+                    wr(c, at, result);
+                    gcall(c, kind, words)
+                })?;
             }
         }
         // The callback may have moved the ring: take the indexes again.

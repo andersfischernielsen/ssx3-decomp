@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -156,17 +157,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-/// Run `f` with a scratch block of `size` bytes just below `sp` (`sp` moved down over it while
-/// `f` runs, so guest callees keep their frames below it); `f` gets the block's address.
-fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let sp0 = c.g[SP][0];
-    let base = (sp0 as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(base);
-    let r = f(c, base);
-    c.g[SP][0] = sp0;
-    r
-}
-
 // --- SPU memory. -----------------------------------------------------------------------------------
 
 /// `void SND_SpuMemClampBlock(uint* addr, uint* size)` (0x3c4af8): clamp the requested SPU memory
@@ -280,11 +270,11 @@ pub fn spu_mem_free(c: &mut Cpu, play_loc: u32, address: u32) -> R<u32> {
 // --- Sound events. ---------------------------------------------------------------------------------
 
 /// `void SND_FireEvents(Source* s, int arg)` (0x3b5f98): pops the source's queued events from the
-/// back; for each one builds the message `{arg, a[n], b[n]}` (12 bytes, on the stack: the
+/// back; for each one builds the message `{arg, a[n], b[n]}` (12 bytes, lent guest memory: the
 /// handlers read it through their `a0`) and hands it to every registered handler of the sound
 /// event table, in order. The handler count is re-read after every call.
 pub fn fire_events(c: &mut Cpu, source: u32, arg: u32) -> R<()> {
-    scratch(c, 0x10, |c, msg| {
+    lend(c, 0x10, |c, msg| {
         while (c.lb(source.wrapping_add(SOURCE_PENDING)) as i64) > 0 {
             let n = (c.lbu(source.wrapping_add(SOURCE_PENDING)) as u32).wrapping_sub(1);
             sw(c, msg, arg);
@@ -1156,7 +1146,7 @@ pub fn spu_mem_alloc(c: &mut Cpu, kind: u32, size: u32) -> R<u32> {
         return Ok(0);
     }
     let units = (size.wrapping_add(0x3f) as i32) >> 6;
-    scratch(c, 8, |c, blk| {
+    lend(c, 8, |c, blk| {
         let sz = blk.wrapping_add(4);
         // Clamp the candidate block `[start, start + length)` and say whether `units` fit.
         let fits = |c: &mut Cpu, start: u32, end: u32| -> R<bool> {
@@ -1231,12 +1221,15 @@ pub fn spu_mem_alloc(c: &mut Cpu, kind: u32, size: u32) -> R<u32> {
     })
 }
 
+/// What is lent for a `SND_GetConfig` copy (`SndOptions`, 0xd4 bytes).
+const OPTIONS_BYTES: u32 = 0xd4;
+
 /// `int SND_RoundSampleRate(int mode, int rate, int* out)` (0x3c5660): reads the settings
-/// (`SND_GetConfig` into a scratch block, whose contents are not used), then for mode 0 or 1
+/// (`SND_GetConfig` into lent guest memory, whose contents are not used), then for mode 0 or 1
 /// stores the rate rounded to 24000 (below 24001), 36000 (up to 36000) or 48000 to `*out` and
 /// returns 0; any other mode returns -5 and stores nothing.
 pub fn round_sample_rate(c: &mut Cpu, mode: u32, rate: u32, out: u32) -> R<u32> {
-    scratch(c, 0x100, |c, buf| gcall(c, SND_GET_CONFIG, [buf]))?;
+    lend(c, OPTIONS_BYTES, |c, buf| gcall(c, SND_GET_CONFIG, [buf]))?;
     if mode > 1 {
         return Ok((-5i32) as u32);
     }
@@ -1660,7 +1653,7 @@ pub fn stretch_calc_input(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
         return Ok(0);
     }
     let mut want = n.wrapping_sub(ready);
-    scratch(c, 8, |c, sim| {
+    lend(c, 8, |c, sim| {
         let sideband = lw(c, at(TS_SIDEBAND));
         sw(c, sim, sideband);
         let err = lw(c, at(TS_ERROR));
@@ -1713,10 +1706,10 @@ pub fn stretch_calc_input(c: &mut Cpu, this: u32, n: u32) -> R<u32> {
 /// the action is chosen (only with two windows left), applied (`Splice`) and handed out. A
 /// positive last shift keeps one window back as the pending input (`+0x40`, `inputsamples`);
 /// what is still wanted is copied straight from the input. Returns the frames produced. `cnt`,
-/// `dst` and `buf` live in a small frame the callees update through pointers.
+/// `dst` and `buf` are lent guest memory the callees update through pointers.
 pub fn stretch_run(c: &mut Cpu, this: u32, cnt: u32, buf: u32, dst: u32) -> R<u32> {
     let at = |off: u32| this.wrapping_add(off);
-    scratch(c, 0x10, |c, f| {
+    lend(c, 0x10, |c, f| {
         let (cnt_p, dst_p, buf_p) = (f, f.wrapping_add(4), f.wrapping_add(8));
         sw(c, buf_p, buf);
         sw(c, cnt_p, cnt);

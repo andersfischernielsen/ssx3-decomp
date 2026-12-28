@@ -18,8 +18,9 @@
 //! halves of `v0`/`v1`) reach no one. The helpers that are not native (the stream pops, ...)
 //! stay `gcall`s by address, in the order and with the arguments of the old bodies. Buffers the
 //! old bodies kept in their stack frames and that a callee reads or writes (the excitation
-//! scratch, the `{0, 0, 1}` decoder state, the output cursor) live in a scratch block below `sp`
-//! for the length of the call.
+//! scratch, the `{0, 0, 1}` decoder state, the output cursor) are lent below `sp`
+//! (`scratch::lend`) for the length of the call; the frame decoder's coefficient deltas are a
+//! Rust array.
 //!
 //! Float arithmetic is the PS2 FPU's (`FpuF32`: truncating, no NaN/inf, flushed denormals): the
 //! samples reach guest memory. The old `SND_UtkLpcFilter` could switch to host `f32` with
@@ -37,8 +38,8 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -229,17 +230,6 @@ fn idiv(n: i32, d: i32) -> i32 {
     }
 }
 
-/// Run `f` with a scratch block of `size` bytes just below `sp` (`sp` moved down over it while
-/// `f` runs, so guest callees keep their frames below it); `f` gets the block's address.
-fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let sp0 = c.g[SP][0];
-    let base = (sp0 as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    c.g[SP][0] = sp0;
-    r
-}
-
 // --- Small accessors. ----------------------------------------------------------------------
 
 /// `void SND_UtkSetState(Utk *self, UtkState *s)` (0x3ce0b8): restore the resumable state
@@ -400,10 +390,10 @@ pub fn utk_set_input(c: &mut Cpu, st: u32, data: u32, size: u32, count: u32) -> 
 
 // --- UTK: the frame decoder. ---------------------------------------------------------------
 
-/// `float exc[118]` (the excitation of one subframe, `exc[5..113]`) then `float delta[12]`.
+/// `float exc[118]` (the excitation of one subframe, `exc[5..113]`): lent guest memory, the
+/// excitation decoder and the interpolation write it.
 const FRAME_EXC: u32 = 0x0;
-const FRAME_DELTA: u32 = 0x1e0;
-const FRAME_SCRATCH: u32 = 0x210;
+const EXC_BYTES: u32 = 118 * 4;
 
 /// `void SND_UtkLpcFilter(int blocks, float a[12], float hist[12], float *x)` (0x3ce410,
 /// `lpcSynthesisFilter`): the 12-tap all-pole synthesis filter, in place over `blocks` (at least
@@ -555,11 +545,11 @@ pub fn utk_rc_to_lpc(c: &mut Cpu, rc: u32, lpc: u32) {
 }
 
 /// `void SND_UtkSynthesize(Utk *u, int index, int blocks)` (0x3cd690, `filter`): the frame's
-/// reflection coefficients to LPC taps (in a 12-float block below `sp`, where the old body kept
+/// reflection coefficients to LPC taps (in a lent 12-float block, where the old body kept
 /// them in its frame), then the synthesis filter over `blocks` blocks of `data[index..]` with the
 /// filter history.
 pub fn utk_synthesize(c: &mut Cpu, u: u32, index: u32, blocks: u32) -> R<()> {
-    scratch(c, 4 * LPC_ORDER as u32, |c, lpc| {
+    lend(c, 4 * LPC_ORDER as u32, |c, lpc| {
         gcall(c, UTK_RC_TO_LPC, [u.wrapping_add(utk::COEFF), lpc])?;
         let x = u.wrapping_add(index << 2).wrapping_add(utk::DATA);
         gcall(
@@ -585,7 +575,7 @@ pub fn dec_utk_decode_mem(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
     if rw(c, d.wrapping_add(DM_POS)) >= rw(c, d.wrapping_add(DM_END)) {
         return Ok(u32::MAX);
     }
-    scratch(c, 0x10, |c, cursor| {
+    lend(c, 0x10, |c, cursor| {
         ww(c, cursor, out);
         let decoder = rw(c, d.wrapping_add(DM_DECODER));
         let k = gcall(c, UTK_DECODE, [decoder, cursor, n])?;
@@ -720,7 +710,7 @@ pub fn utk_decode_excitation(
 pub fn utk_decode_frame(c: &mut Cpu, u: u32) -> R<()> {
     // The callees clobber the callee-saved f20/f21 the old body saved and restored.
     let (f20, f21) = (c.f[20], c.f[21]);
-    scratch(c, FRAME_SCRATCH, |c, s| decode_frame_body(c, u, s))?;
+    lend(c, EXC_BYTES, |c, s| decode_frame_body(c, u, s))?;
     c.f[20] = f20;
     c.f[21] = f21;
     Ok(())
@@ -729,27 +719,27 @@ pub fn utk_decode_frame(c: &mut Cpu, u: u32) -> R<()> {
 fn decode_frame_body(c: &mut Cpu, u: u32, s: u32) -> R<()> {
     let quarter = FpuF32(0x3e80_0000);
     let rc = u.wrapping_add(utk::COEFF);
-    let delta = s.wrapping_add(FRAME_DELTA);
+    let mut delta = [FpuF32::ZERO; 12];
     let target = |idx: u32| RC_TABLE.wrapping_add(idx << 2);
 
     // The 12 deltas: 4 6-bit indices, then 8 5-bit ones (the table's second half).
     let first = gcall(c, UTK_READ_BITS, [u, 6])?;
     let t0 = rf(c, target(first));
     let r0 = rf(c, rc);
-    wf(c, delta, (t0 - r0) * quarter);
+    delta[0] = (t0 - r0) * quarter;
     let threshold = rw(c, u.wrapping_add(utk::VOICING_THRESHOLD));
     let voiced = (first as i32) < (threshold as i32);
     for j in 1..4u32 {
         let idx = gcall(c, UTK_READ_BITS, [u, 6])?;
         let t = rf(c, target(idx));
         let r = rf(c, rc.wrapping_add(4 * j));
-        wf(c, delta.wrapping_add(4 * j), (t - r) * quarter);
+        delta[j as usize] = (t - r) * quarter;
     }
     for j in 4..12u32 {
         let idx = gcall(c, UTK_READ_BITS, [u, 5])?;
         let t = rf(c, target(idx.wrapping_add(16)));
         let r = rf(c, rc.wrapping_add(4 * j));
-        wf(c, delta.wrapping_add(4 * j), (t - r) * quarter);
+        delta[j as usize] = (t - r) * quarter;
     }
 
     // The four subframes.
@@ -802,9 +792,8 @@ fn decode_frame_body(c: &mut Cpu, u: u32, s: u32) -> R<()> {
 
     // Four steps: rc += delta, then synthesize from sample `index`.
     for (index, blocks) in [(0u32, 1u32), (12, 1), (24, 1), (36, 33)] {
-        for j in 0..12u32 {
+        for (j, d) in (0..12u32).zip(delta) {
             let r = rf(c, rc.wrapping_add(4 * j));
-            let d = rf(c, delta.wrapping_add(4 * j));
             wf(c, rc.wrapping_add(4 * j), r + d);
         }
         gcall(c, UTK_SYNTHESIZE, [u, index, blocks])?;
@@ -922,7 +911,7 @@ const DU_DATA: u32 = 0x2c;
 /// decoder state is reset (`SND_UtkSetState({0, 0, 1})`) and the loop's `end - start + 1`
 /// samples are fed again. Returns 1.
 pub fn dec_utk_decode_loop(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
-    scratch(c, 0x20, |c, s| {
+    lend(c, 0x20, |c, s| {
         // `{0, 0, 1}` for SetState at s, the output cursor at s + 0x10.
         let cursor = s.wrapping_add(0x10);
         ww(c, cursor, out);
@@ -979,7 +968,7 @@ pub fn dec_utk_init_mem(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
     let memory = gcall(c, UTK_ALLOC, [0xd68, 0x003c_9358, count])?;
     let state = gcall(c, UTK_RESET, [memory])?;
     ww(c, this.wrapping_add(0x28), state);
-    scratch(c, 0x20, |c, s| {
+    lend(c, 0x20, |c, s| -> R<()> {
         // GetState writes `{shiftreg, bufframes, doWholeInit}` at s + 0x10; SetState reads the
         // same two words and a whole-init flag of 1 at s.
         gcall(c, UTK_GET_STATE, [s.wrapping_add(0x10), state])?;
@@ -1160,7 +1149,7 @@ const DX_CHANNEL: u32 = 0x38;
 /// release). Returns the number of samples decoded.
 pub fn dec_eaxa_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
     let at = |o: u32| d.wrapping_add(o);
-    scratch(c, 0x20, |c, s| {
+    lend(c, 0x20, |c, s| {
         // Two history floats at s, the output cursor at s + 0x10, the pop's extra word at
         // s + 0x14.
         let cursor = s.wrapping_add(0x10);
@@ -1392,7 +1381,7 @@ pub fn dec_utk_init_loop(c: &mut Cpu, this: u32, cfg: u32) -> R<()> {
     let memory = gcall(c, UTK_ALLOC, [0xd68])?;
     let state = gcall(c, UTK_RESET, [memory])?;
     ww(c, at(DU_DECODER), state);
-    scratch(c, 0x20, |c, s| {
+    lend(c, 0x20, |c, s| -> R<()> {
         // GetState writes `{shiftreg, bufframes, doWholeInit}` at s + 0x10; SetState reads the
         // same two words and a whole-init flag of 1 at s.
         gcall(c, UTK_GET_STATE, [s.wrapping_add(0x10), state])?;
@@ -1564,7 +1553,7 @@ pub fn dec_utk_decode_stream(c: &mut Cpu, d: u32, n: u32, out: u32) -> R<u32> {
     let at = |o: u32| d.wrapping_add(o);
     // The new state at s, the current at s + 0x10, the output cursor at s + 0x20, the pop's
     // "last block" word at s + 0x24.
-    scratch(c, 0x30, |c, s| {
+    lend(c, 0x30, |c, s| {
         let cursor = s.wrapping_add(0x20);
         let last = s.wrapping_add(0x24);
         ww(c, cursor, out);
@@ -2215,7 +2204,7 @@ pub fn dec_pcm16_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
 /// if something was handed out since the last release). Returns the frames handed out.
 pub fn dec_pcm16_decode_stream(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
     let at = |o: u32| d.wrapping_add(o);
-    scratch(c, 0x10, |c, s| {
+    lend(c, 0x10, |c, s| {
         // The pop's frame count is at s, its extra word at s + 4.
         let handed = rw(c, at(PS_HANDED));
         if handed != 0 {
@@ -2282,7 +2271,7 @@ pub fn dec_pcm16_decode_stream(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> 
 /// is already at the end.
 pub fn dec_eaxa_decode_mem(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
     let at = |o: u32| d.wrapping_add(o);
-    scratch(c, 0x10, |c, s| {
+    lend(c, 0x10, |c, s| {
         let pos = rw(c, at(EM_POS)) as i32;
         let total = rw(c, at(EM_TOTAL)) as i32;
         ww(c, s, buf);
@@ -2351,7 +2340,7 @@ pub fn dec_eaxa_init_mem(c: &mut Cpu, d: u32, cfg: u32) -> R<u32> {
 /// decoded.
 pub fn dec_eaxa_decode_loop(c: &mut Cpu, d: u32, n: u32, buf: u32) -> R<u32> {
     let at = |o: u32| d.wrapping_add(o);
-    scratch(c, 0x120, |c, s| {
+    lend(c, 0x120, |c, s| {
         // The output cursor at s + 0xa0, the scratch cursor at s + 0xa4, the scratch samples at
         // s + 0x18 and the history pair for `SND_EaxaSetHistory` at s.
         let cursor = s.wrapping_add(0xa0);
@@ -2691,6 +2680,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, elf_image};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 100;
     /// Seeds for the tests whose real callees decode whole frames.

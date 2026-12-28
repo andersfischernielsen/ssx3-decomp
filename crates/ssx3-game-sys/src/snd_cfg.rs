@@ -3,7 +3,7 @@
 //!
 //! Every function is a typed Rust function; the `a_*` functions are the thin register adapters of
 //! [`TYPED`]. Each works on a copy of the sound options record (`SndOptions`, 0xd4 bytes): it is
-//! read with `SND_GetConfig` into a scratch frame below `sp`, a field is read or changed, and the
+//! read with `SND_GetConfig` into guest memory lent below `sp`, a field is read or changed, and the
 //! record is applied again with `SND_SetConfig`. Both stay register-level (the state block at
 //! `0x50a8e8` is read by the rest of the sound code) and are called by address, as is
 //! `SND_IsOutputModeSupported` (called by `SND_SetOutputMode`) and `SND_Init`.
@@ -23,8 +23,8 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -48,9 +48,8 @@ const HEAP_PTR: u32 = 0x0044_e1c0;
 /// The sound heap size (`0x510000 + 0x57b0`).
 const HEAP_SIZE: u32 = 0x0051_57b0;
 
-/// A `SND_GetConfig` copy (0xd4 bytes) lives in a frame of this size (or the next size up).
-const FRAME_SMALL: u32 = 0x100;
-const FRAME_LARGE: u32 = 0x110;
+/// A `SND_GetConfig` copy (`SndOptions`, 0xd4 bytes): what is lent for it.
+const OPTIONS_BYTES: u32 = 0xd4;
 
 // `SndOptions` fields.
 const O_FLAGS_24: u32 = 0x24;
@@ -113,28 +112,17 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
-/// A copy of the options record in a frame of `size` bytes: `SND_GetConfig(&copy)`, then `f`.
-fn with_config<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    framed(c, size, |c, rec| {
+/// A copy of the options record in lent guest memory: `SND_GetConfig(&copy)`, then `f`.
+fn with_config<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
+    lend(c, OPTIONS_BYTES, |c, rec| {
         gcall(c, GET_CONFIG, [rec])?;
         f(c, rec)
     })
 }
 
 /// The one-field setters: read the record, `change` it, apply it with `SND_SetConfig`; returns 0.
-fn modify_config(c: &mut Cpu, size: u32, change: impl FnOnce(&mut Cpu, u32)) -> R<u32> {
-    with_config(c, size, |c, rec| {
+fn modify_config(c: &mut Cpu, change: impl FnOnce(&mut Cpu, u32)) -> R<u32> {
+    with_config(c, |c, rec| {
         change(c, rec);
         gcall(c, SET_CONFIG, [rec])?;
         Ok(0)
@@ -150,28 +138,28 @@ fn percent_to_int(percent: FpuF32) -> u32 {
 
 /// `void SND_SetConfig3C(u8 v)` (0x3c53a0): the byte at +0x3c.
 pub fn set_config_3c(c: &mut Cpu, v: u32) -> R<u32> {
-    modify_config(c, FRAME_SMALL, |c, rec| wr8(c, rec + O_BYTE_3C, v))
+    modify_config(c, |c, rec| wr8(c, rec + O_BYTE_3C, v))
 }
 
 /// `void SND_SetConfig24(u32 v)` (0x3c53d8): the word at +0x24.
 pub fn set_config_24(c: &mut Cpu, v: u32) -> R<u32> {
-    modify_config(c, FRAME_SMALL, |c, rec| wr32(c, rec + O_FLAGS_24, v))
+    modify_config(c, |c, rec| wr32(c, rec + O_FLAGS_24, v))
 }
 
 /// `int SND_SetConfig3F(u8 value)` (0x3c5ac0): the byte at +0x3f.
 pub fn set_config_3f(c: &mut Cpu, v: u32) -> R<u32> {
-    modify_config(c, FRAME_SMALL, |c, rec| wr8(c, rec + O_BYTE_3F, v))
+    modify_config(c, |c, rec| wr8(c, rec + O_BYTE_3F, v))
 }
 
 /// `int SND_SetConfig6C(int value)` (0x3c5af8): the word at +0x6c.
 pub fn set_config_6c(c: &mut Cpu, v: u32) -> R<u32> {
-    modify_config(c, FRAME_SMALL, |c, rec| wr32(c, rec + O_WORD_6C, v))
+    modify_config(c, |c, rec| wr32(c, rec + O_WORD_6C, v))
 }
 
 /// `void SND_SetConfigPercent4A(float percent)` (0x3c5b30): `(int)(percent * 100)` as the byte at
 /// +0x4a (`System_SetDtsQuality`).
 pub fn set_config_percent_4a(c: &mut Cpu, percent: FpuF32) -> R<u32> {
-    modify_config(c, FRAME_SMALL, |c, rec| {
+    modify_config(c, |c, rec| {
         wr8(c, rec + O_DTS_QUALITY, percent_to_int(percent))
     })
 }
@@ -179,21 +167,17 @@ pub fn set_config_percent_4a(c: &mut Cpu, percent: FpuF32) -> R<u32> {
 /// `void SND_SetConfig42(int value)` (0x3c5b80): the low byte at +0x42
 /// (`System_SetRouteMainFxToIop`).
 pub fn set_config_42(c: &mut Cpu, v: u32) -> R<u32> {
-    modify_config(c, FRAME_SMALL, |c, rec| {
-        wr8(c, rec + O_ROUTE_MAIN_FX_TO_IOP, v)
-    })
+    modify_config(c, |c, rec| wr8(c, rec + O_ROUTE_MAIN_FX_TO_IOP, v))
 }
 
 /// `int SND_SetConfig43(u8 value)` (0x3c5bb8): the byte at +0x43 (`routespufxtoiopcpu`).
 pub fn set_config_43(c: &mut Cpu, v: u32) -> R<u32> {
-    modify_config(c, FRAME_SMALL, |c, rec| {
-        wr8(c, rec + O_ROUTE_SPU_FX_TO_IOP, v)
-    })
+    modify_config(c, |c, rec| wr8(c, rec + O_ROUTE_SPU_FX_TO_IOP, v))
 }
 
 /// `int SND_SetConfigC8(u32 value)` (0x3c5bf8): the word at +0xc8 (`abortmsg`).
 pub fn set_config_c8(c: &mut Cpu, v: u32) -> R<u32> {
-    modify_config(c, FRAME_SMALL, |c, rec| wr32(c, rec + O_ABORT_MSG, v))
+    modify_config(c, |c, rec| wr32(c, rec + O_ABORT_MSG, v))
 }
 
 // --- Service rate. --------------------------------------------------------------------------------
@@ -201,7 +185,7 @@ pub fn set_config_c8(c: &mut Cpu, v: u32) -> R<u32> {
 /// `void SND_SetServiceRate(float hz)` (0x3c5410): the service period in ms is `1000 / hz` for a
 /// rate that is not negative (`0 <= hz`), else the rate itself; stored at +0x34 and applied.
 pub fn set_service_rate(c: &mut Cpu, hz: FpuF32) -> R<u32> {
-    modify_config(c, FRAME_SMALL, |c, rec| {
+    modify_config(c, |c, rec| {
         let value = if FpuF32::ZERO.le(hz) {
             THOUSAND.div(hz)
         } else {
@@ -214,7 +198,7 @@ pub fn set_service_rate(c: &mut Cpu, hz: FpuF32) -> R<u32> {
 /// `float SND_GetServiceRate(float* out)` (0x3c5468): `*out` gets the stored rate (+0x34), and
 /// when it is not negative `1000 / rate` (the period). Returns 0.
 pub fn get_service_rate(c: &mut Cpu, out: u32) -> R<u32> {
-    with_config(c, FRAME_SMALL, |c, rec| {
+    with_config(c, |c, rec| {
         let rate = FpuF32(rd32(c, rec + O_SERVICE));
         wr32(c, out, rate.0);
         if FpuF32::ZERO.le(rate) {
@@ -232,7 +216,7 @@ pub fn get_service_rate(c: &mut Cpu, out: u32) -> R<u32> {
 /// above) is not. `*out` is 1 when supported. Returns 0.
 pub fn is_output_mode_supported(c: &mut Cpu, mode: u32, out: u32) -> R<u32> {
     wr32(c, out, 0);
-    with_config(c, FRAME_LARGE, |c, rec| {
+    with_config(c, |c, rec| {
         let supported = match mode {
             0 | 4 | 5 | 8 => true,
             1 => rd8(c, rec + 5) >= 2,
@@ -248,7 +232,7 @@ pub fn is_output_mode_supported(c: &mut Cpu, mode: u32, out: u32) -> R<u32> {
 /// `int SND_SetOutputMode(int mode)` (0x3c5600): the mode must be supported; it is then stored at
 /// 0x44e1c4. Returns 0, or -5 when it is not.
 pub fn set_output_mode(c: &mut Cpu, mode: u32) -> R<u32> {
-    framed(c, 0x30, |c, flag| {
+    lend(c, 4, |c, flag| {
         gcall(c, IS_OUTPUT_MODE_SUPPORTED, [mode, flag])?;
         if rd32(c, flag) == 0 {
             return Ok(E_PARAM);
@@ -265,7 +249,7 @@ pub fn set_output_mode(c: &mut Cpu, mode: u32) -> R<u32> {
 /// the record, and calls `SND_Init(heap, size, this)` with the heap words. Returns 0. Only the
 /// first argument (`this`) is used.
 pub fn init_with_output_mode(c: &mut Cpu, this: u32) -> R<u32> {
-    framed(c, FRAME_SMALL, |c, rec| {
+    lend(c, OPTIONS_BYTES, |c, rec| {
         gcall(c, GET_CONFIG, [rec])?;
         let mode = rd32(c, OUTPUT_MODE);
         let dolby = mode == 8;
@@ -324,7 +308,7 @@ pub fn init_with_output_mode(c: &mut Cpu, this: u32) -> R<u32> {
 /// goes to the halfword at +0x2a (mode 0) or +0x2c (mode 1) and is applied. Returns 0; other
 /// modes return -5 and apply nothing.
 pub fn set_sample_rate(c: &mut Cpu, mode: u32, rate: u32) -> R<u32> {
-    with_config(c, FRAME_LARGE, |c, rec| {
+    with_config(c, |c, rec| {
         let rate = if (rate as i32) > 0xffff { 0xffff } else { rate };
         // The old body stores the low byte at +0x2a first (it stays there for mode 1).
         wr16(c, rec + O_EE_RATE, rate & 0xff);
@@ -342,7 +326,7 @@ pub fn set_sample_rate(c: &mut Cpu, mode: u32, rate: u32) -> R<u32> {
 /// (index 0) or IOP (index 1) output rate. Other indices return -5; success returns 0.
 pub fn get_sample_rate(c: &mut Cpu, index: u32, out: u32) -> R<u32> {
     wr32(c, out, 0);
-    with_config(c, FRAME_LARGE, |c, rec| {
+    with_config(c, |c, rec| {
         let at = match index {
             0 => O_EE_RATE,
             1 => O_IOP_RATE,
@@ -360,7 +344,7 @@ pub fn get_sample_rate(c: &mut Cpu, index: u32, out: u32) -> R<u32> {
 /// byte at +6, +7 or +8 for index 0, 1 or 2. Other indices return -5; success returns 0.
 pub fn get_config_core_byte(c: &mut Cpu, index: u32, out: u32) -> R<u32> {
     wr32(c, out, 0);
-    with_config(c, FRAME_LARGE, |c, rec| {
+    with_config(c, |c, rec| {
         if index > 2 {
             return Ok(E_PARAM);
         }
@@ -373,7 +357,7 @@ pub fn get_config_core_byte(c: &mut Cpu, index: u32, out: u32) -> R<u32> {
 /// `int SND_SetConfigCoreParam(int index, u8 value)` (0x3c5880): the byte at +0x2e, +0x2f or
 /// +0x30 for index 0, 1 or 2, applied. Other indices return -5 without applying.
 pub fn set_config_core_param(c: &mut Cpu, index: u32, value: u32) -> R<u32> {
-    with_config(c, FRAME_LARGE, |c, rec| {
+    with_config(c, |c, rec| {
         if index > 2 {
             return Ok(E_PARAM);
         }
@@ -386,7 +370,7 @@ pub fn set_config_core_param(c: &mut Cpu, index: u32, value: u32) -> R<u32> {
 /// `int SND_GetConfigCoreParam(int index, u8* out)` (0x3c5908): `*out` gets the byte at +0x2e,
 /// +0x2f or +0x30 for index 0, 1 or 2 (left alone otherwise). Other indices return -5.
 pub fn get_config_core_param(c: &mut Cpu, index: u32, out: u32) -> R<u32> {
-    with_config(c, FRAME_LARGE, |c, rec| {
+    with_config(c, |c, rec| {
         if index > 2 {
             return Ok(E_PARAM);
         }
@@ -402,7 +386,7 @@ pub fn get_config_core_param(c: &mut Cpu, index: u32, out: u32) -> R<u32> {
 /// the byte at +0x40 (index 0) or +0x41 (index 1), applied. Other indices return -5 without
 /// applying.
 pub fn set_config_percent_pair(c: &mut Cpu, index: u32, percent: FpuF32) -> R<u32> {
-    with_config(c, FRAME_LARGE, |c, rec| {
+    with_config(c, |c, rec| {
         if index > 1 {
             return Ok(E_PARAM);
         }
@@ -415,7 +399,7 @@ pub fn set_config_percent_pair(c: &mut Cpu, index: u32, percent: FpuF32) -> R<u3
 /// `float SND_GetConfigPercentPair(int index, float* out)` (0x3c5a28): `*out` gets the byte at
 /// +0x40 (index 0) or +0x41 (index 1) times 0.01 (left alone otherwise). Other indices return -5.
 pub fn get_config_percent_pair(c: &mut Cpu, index: u32, out: u32) -> R<u32> {
-    with_config(c, FRAME_LARGE, |c, rec| {
+    with_config(c, |c, rec| {
         if index > 1 {
             return Ok(E_PARAM);
         }
@@ -549,6 +533,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 300;
     /// The options record's size.

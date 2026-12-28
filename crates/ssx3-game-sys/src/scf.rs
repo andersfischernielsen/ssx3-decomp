@@ -10,7 +10,7 @@
 //! - The ROMVER cache stays in guest RAM (`ROMVER_CACHED` / `ROMVER_KIND`): other register-level
 //!   code reads it and the T10K fallback bytes (`T10K_*`).
 //! - `GetOsdConfigParam` / `GetOsdConfigParam2` write into a buffer in guest memory: the getters
-//!   take a 0x20-byte stack buffer for it (`with_buffer`), which is the callee's output
+//!   lend a 0x20-byte stack buffer for it (`scratch::lend`), which is the callee's output
 //!   parameter and not a local of the typed body.
 //! - Calls into the other `libscf` functions, `sceOpen` / `sceRead` / `sceClose` and the OSD
 //!   syscall wrappers stay `gcall`s by address (their call logs are compared by the tests).
@@ -23,8 +23,9 @@
 use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,16 +110,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     }
 }
 
-/// Run `f` with a [`OSD_BUFFER`]-byte stack buffer for a callee's output (`sp` is restored).
-fn with_buffer<T>(c: &mut Cpu, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    c.g[SP][0] = sx((saved as u32).wrapping_sub(OSD_BUFFER));
-    let buf = c.g[SP][0] as u32;
-    let r = f(c, buf);
-    c.g[SP][0] = saved;
-    r
-}
-
 /// `GetOsdConfigParam(buf)`, then the config word it stored.
 fn osd_word(c: &mut Cpu, buf: u32) -> R<u32> {
     gcall(c, GET_OSD_PARAM, [buf])?;
@@ -178,7 +169,7 @@ pub fn is_t10k(c: &mut Cpu) -> R<bool> {
 /// `int sceScfGetLanguage(void)` (0x40b9e8): the UI language: the T10K byte, else the OSD
 /// language field (bits 16-20) when the config has a region, else the legacy bit 4.
 pub fn get_language(c: &mut Cpu) -> R<u32> {
-    with_buffer(c, |c, buf| {
+    lend(c, OSD_BUFFER, |c, buf| -> R<u32> {
         // The first query's result is unused (the old body made the call too).
         gcall(c, GET_OSD_PARAM, [buf])?;
         if t10k(c)? {
@@ -195,7 +186,7 @@ pub fn get_language(c: &mut Cpu) -> R<u32> {
 
 /// `int sceScfGetAspect(void)` (0x40ba68): the T10K byte, else bits 1-2 of the OSD config word.
 pub fn get_aspect(c: &mut Cpu) -> R<u32> {
-    with_buffer(c, |c, buf| {
+    lend(c, OSD_BUFFER, |c, buf| -> R<u32> {
         if t10k(c)? {
             return Ok(c.lbu(T10K_ASPECT) as u32);
         }
@@ -206,7 +197,7 @@ pub fn get_aspect(c: &mut Cpu) -> R<u32> {
 /// `int sceScfGetSpdif(void)` (0x40baa8): whether S/PDIF is enabled: the T10K byte, else bit 0
 /// of the OSD config word.
 pub fn get_spdif(c: &mut Cpu) -> R<u32> {
-    with_buffer(c, |c, buf| {
+    lend(c, OSD_BUFFER, |c, buf| -> R<u32> {
         if t10k(c)? {
             return Ok(c.lbu(T10K_SPDIF) as u32);
         }
@@ -217,7 +208,7 @@ pub fn get_spdif(c: &mut Cpu) -> R<u32> {
 /// `int sceScfGetTimeZone(void)` (0x40bae8): the timezone offset in minutes: the T10K halfword,
 /// else the OSD word's high 11 bits (sign-extended), or 540 when the config has no region.
 pub fn get_time_zone(c: &mut Cpu) -> R<i32> {
-    with_buffer(c, |c, buf| {
+    lend(c, OSD_BUFFER, |c, buf| -> R<i32> {
         if t10k(c)? {
             return Ok(c.lh(T10K_TIME_ZONE) as i32);
         }
@@ -233,7 +224,7 @@ pub fn get_time_zone(c: &mut Cpu) -> R<i32> {
 /// The shared shape of the date-format, summer-time and notation getters: the T10K byte, else 0
 /// when the config has no region, else the OSD extra byte through `decode`.
 fn extra_getter(c: &mut Cpu, t10k_byte: u32, decode: fn(u32) -> u32) -> R<u32> {
-    with_buffer(c, |c, buf| {
+    lend(c, OSD_BUFFER, |c, buf| -> R<u32> {
         if t10k(c)? {
             return Ok(c.lbu(t10k_byte) as u32);
         }
@@ -434,17 +425,9 @@ pub fn get_gmt_from_rtc(c: &mut Cpu, clock: u32) -> R<()> {
 /// `void sceScfGetLocalTimefromRTC(clock)` (0x40bfe0): the clock plus the timezone and daylight
 /// saving offsets (`tz + 60 * dst - 540` minutes).
 pub fn get_local_time_from_rtc(c: &mut Cpu, clock: u32) -> R<()> {
-    // The old body held a 0x30-byte frame, so the callees' OSD buffers lay 0x30 lower than
-    // with a bare call; keep that layout (readers of that stack area see the same words).
-    let saved = c.g[SP][0];
-    c.g[SP][0] = sx((saved as u32).wrapping_sub(0x30));
-    let r: R<i32> = (|| {
-        let tz = gcall(c, GET_TIME_ZONE, NO_ARGS)? as i32;
-        let dst = gcall(c, GET_SUMMER_TIME, NO_ARGS)? as i32;
-        Ok(tz.wrapping_add(dst.wrapping_mul(60).wrapping_sub(540)))
-    })();
-    c.g[SP][0] = saved;
-    let minutes: i32 = r?;
+    let tz = gcall(c, GET_TIME_ZONE, NO_ARGS)? as i32;
+    let dst = gcall(c, GET_SUMMER_TIME, NO_ARGS)? as i32;
+    let minutes = tz.wrapping_add(dst.wrapping_mul(60).wrapping_sub(540));
     gcall(c, CLOCK_ADD_MINUTES, [clock, minutes as u32])?;
     Ok(())
 }
@@ -591,6 +574,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP, put_words};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 200;
     /// Where the wrappers store the low word of `v0`.

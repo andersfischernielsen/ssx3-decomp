@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -146,13 +147,11 @@ fn call_rpc(c: &mut Cpu) -> R<bool> {
     for (reg, v) in regs.into_iter().zip(vals) {
         c.g[reg][0] = sx(v);
     }
-    let sp = c.g[SP][0] as u32;
-    let frame = sp.wrapping_sub(0x10);
-    c.g[SP][0] = sx(frame);
-    c.sw(frame, 0);
-    call_ptr(c, CALL_RPC, JOB_RA)?;
-    c.g[SP][0] = sx(sp);
-    Ok((c.g[V0][0] as i64) >= 0)
+    lend(c, 0x10, |c, frame| -> R<bool> {
+        c.sw(frame, 0);
+        call_ptr(c, CALL_RPC, JOB_RA)?;
+        Ok((c.g[V0][0] as i64) >= 0)
+    })
 }
 
 /// A reply word that is 1 sets the request state BUSY (`scePadSetReqState(port, slot, 2)`); the

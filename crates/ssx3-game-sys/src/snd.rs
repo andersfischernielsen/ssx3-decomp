@@ -15,7 +15,7 @@
 //! helpers, `SND_ChannelRelease`, the pan lookups, `SND_EeVoiceSet*`, `__muldi3`, the tick
 //! callbacks, and the functions of this unit that call each other), so the call logs match the
 //! old bodies'. Buffers a register-level callee fills (the cursor of `SND_NextHandleChannel`, the
-//! pan gain pair) live in a small frame below `sp` for the duration of the call.
+//! pan gain pair) are lent below `sp` (`scratch::lend`) for the duration of the call.
 //!
 //! Audio arithmetic: floats go through [`FpuF32`] (PS2 rounding) wherever the result reaches
 //! guest memory, integers exactly as the old bodies did (including the signed/unsigned byte
@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::{SifRpc, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -248,17 +249,6 @@ fn div_i32(n: i32, d: i32) -> i32 {
     } else {
         n / d
     }
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- Callback tables. --------------------------------------------------------------------------
@@ -663,7 +653,7 @@ pub fn set_volume(c: &mut Cpu, handle: u32, volume: u32) -> R<u32> {
     if (first as i32) < 0 {
         return Ok(first);
     }
-    framed(c, 0x10, |c, cursor| {
+    lend(c, 0x10, |c, cursor| {
         wr32(c, cursor, u32::MAX);
         if gcall(c, NEXT_HANDLE_CHANNEL, [first, cursor])? == 0 {
             return Ok(first);
@@ -722,7 +712,7 @@ fn pan_one_voice(c: &mut Cpu, ch: u32, gains: u32) -> R<()> {
         // SPU voices on 5 speakers: the opposite angle's front/rear gains go to the centre and
         // rear slots.
         let opposite = rd16(c, ch + CH_ANGLE).wrapping_sub(0x8000) & 0xffff;
-        framed(c, 0x20, |c, buf| {
+        lend(c, 0x20, |c, buf| -> R<()> {
             gcall(c, GET_PAN_GAINS, [opposite, buf])?;
             let front = rd32(c, buf + 8);
             let rear = rd32(c, buf + 0xc);
@@ -777,7 +767,7 @@ fn pan_voice(c: &mut Cpu, ch: u32, i: u32, layout: u32) -> R<()> {
         if count >= 5 && i == 1 && output_channels(c) == 5 && rd16(c, ch + CH_FLAGS) & F_SPU != 0 {
             // SPU voices on 5 speakers: the second voice's centre and rear slots get the
             // opposite angle's gains.
-            framed(c, 0x20, |c, buf| {
+            lend(c, 0x20, |c, buf| -> R<()> {
                 gcall(c, GET_PAN_GAINS, [0x8000, buf])?;
                 let front = rd32(c, buf + 8);
                 let rear = rd32(c, buf + 0xc);
@@ -1555,7 +1545,7 @@ pub fn parse_next_tag(c: &mut Cpu, s: u32) -> R<u32> {
 /// to `SND_ParsePtHeader` and sets `*isGstr`. After the tags every channel gets its output
 /// offset from the layout table, and its data offset made absolute (`base +`) or relative to the
 /// reference offset, by the output flags. The tag record and the six per-channel base values
-/// live on the stack (`SND_ParseNextTag` fills the record).
+/// are lent guest memory (`SND_ParseNextTag` fills the record).
 pub fn parse_stream_header(
     c: &mut Cpu,
     base: u32,
@@ -1565,7 +1555,7 @@ pub fn parse_stream_header(
     extra: u32,
     is_gstr: u32,
 ) -> R<()> {
-    framed(c, 0x40, |c, rec| {
+    lend(c, 0x40, |c, rec| {
         let vals = rec + 0x20;
         gcall(c, MEMSET, [vals, 0, 0x18])?;
         gcall(c, MEMSET, [hdr, 0, 4])?;
@@ -1924,7 +1914,7 @@ pub fn fade_volume(c: &mut Cpu, handle: u32, frames: i32, volume: u32) -> R<u32>
     }
     let frames = frames.max(1);
     let target = volume << 16;
-    framed(c, 0x10, |c, cursor| {
+    lend(c, 0x10, |c, cursor| {
         wr32(c, cursor, u32::MAX);
         while gcall(c, NEXT_HANDLE_CHANNEL, [first, cursor])? != 0 {
             let index = rd32(c, cursor);
@@ -2271,7 +2261,7 @@ pub fn channel_start_voices(
     // EE voices: start each one.
     let mut n = rd8(c, ch + CH_VOICE_COUNT);
     if n != 0 {
-        framed(c, 0x30, |c, s| {
+        lend(c, 0x30, |c, s| -> R<()> {
             let mut i = 0u32;
             loop {
                 let priority = rds8(c, desc + D_PRIORITY) as u32;
@@ -2946,7 +2936,7 @@ pub fn channel_start_stream_voices(
     }
     let mut n = rd8(c, ch + CH_VOICE_COUNT);
     if n != 0 {
-        framed(c, 0x30, |c, s| {
+        lend(c, 0x30, |c, s| -> R<()> {
             let mut i = 0u32;
             let mut priority = rd8(c, desc.wrapping_add(7));
             loop {
@@ -3216,9 +3206,9 @@ fn take_voices(c: &mut Cpu, sel: i32, tag: i32, out: u32) -> R<i32> {
 /// tables go into the header fields, each channel's azimuth is the layout table's for the
 /// channel count plus the patch's offset (none in output mode 2 for stereo patches), and `*src`
 /// advances past the tags. The value and payload tables are Rust arrays; the tag record and
-/// the six azimuth offsets live in a small stack frame (a register-level callee fills them).
+/// the six azimuth offsets are lent guest memory (a register-level callee fills them).
 pub fn parse_patch(c: &mut Cpu, src: u32, patch: u32) -> R<u32> {
-    framed(c, 0x40, |c, rec| {
+    lend(c, 0x40, |c, rec| {
         let offsets = rec + 0x20;
         gcall(c, MEMSET, [offsets, 0, 0x18])?;
         let start = rd32(c, src);
@@ -3430,7 +3420,7 @@ pub fn play_patch_voices(
     let h = |off: u32| hdr.wrapping_add(off);
     let n = |off: u32| note.wrapping_add(off);
     // Scratch words: `+0` lowest voice, `+4` highest, `+8` the handle, `+0xc` the group cursor.
-    framed(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         wr32(c, buf + 8, -9i32 as u32);
         wr32(c, buf + 0xc, 0);
         loop {
@@ -3644,7 +3634,7 @@ pub fn play_patch(
     let key = rds8(c, note.wrapping_add(k::N_KEY));
     let velocity = rds8(c, note.wrapping_add(k::N_VELOCITY));
     // The header record (`0xd0` bytes) and the read cursor (`+0xd0`).
-    framed(c, 0x100, |c, rec| {
+    lend(c, 0x100, |c, rec| {
         let cursor = rec + 0xd0;
         wr32(c, cursor, patch.wrapping_add(4));
         let serial = gcall(c, k::NEXT_HANDLE_SERIAL, NO_ARGS)?;
@@ -4001,7 +3991,7 @@ fn bank_upload(
 
 /// Resolve every patch of the bank against the uploaded memory of `kind`.
 fn bank_relocate(c: &mut Cpu, hdr: u32, ent: u32, kind: u32, mem_at: u32) -> R<()> {
-    framed(c, 0x10, |c, first_offset| {
+    lend(c, 0x10, |c, first_offset| {
         wr32(c, first_offset, 0);
         let patches = rd16(c, hdr + k::B_NUM_PATCHES);
         for i in 0..patches {
@@ -4353,7 +4343,7 @@ pub fn bank_remove(c: &mut Cpu, handle: i32) -> R<i32> {
         }
     }
     if rd16(c, obj + k::B_NUM_PATCHES) != 0 {
-        framed(c, 0xe0, |c, buf| {
+        lend(c, 0xe0, |c, buf| -> R<()> {
             let cursor = buf + 0xd0;
             let mut i = 0u32;
             loop {
@@ -4423,7 +4413,7 @@ pub fn bank_relocate_patches(
     sample: u32,
     first_offset: u32,
 ) -> R<u32> {
-    framed(c, 0xe0, |c, buf| {
+    lend(c, 0xe0, |c, buf| {
         let cursor = buf + 0xd0;
         wr32(c, cursor, tagged.wrapping_add(4));
         loop {
@@ -4517,7 +4507,7 @@ pub fn init_pan_tables(c: &mut Cpu) -> R<()> {
             base = base.wrapping_add(0x100);
         }
     }
-    framed(c, 0x10, |c, out| {
+    lend(c, 0x10, |c, out| {
         for step in 0..256u32 {
             let pos = step << 8;
             if output_channels(c) == 1 {
@@ -4934,7 +4924,7 @@ pub fn sif_set_dma(c: &mut Cpu, src: u32, dst: u32, size: u32, nonblocking: u32)
         wr32(c, k4::SIF_LAST_ID, id);
         return Ok(());
     }
-    framed(c, 0x10, |c, t| {
+    lend(c, 0x10, |c, t| {
         wr32(c, t, src);
         wr32(c, t + 8, size);
         wr32(c, t + 4, dst);

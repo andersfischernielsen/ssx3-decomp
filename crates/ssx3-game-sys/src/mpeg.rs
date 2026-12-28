@@ -22,6 +22,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,16 +86,6 @@ pub struct IpuXfer {
     pub addr: u32,
 }
 
-/// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
-}
-
 /// Wait for the IPU to stop being busy (`IPU_CTRL` bit 31); halts if it never does.
 fn wait_idle(c: &mut Cpu) -> R<()> {
     for _ in 0..SPINS {
@@ -139,9 +130,9 @@ fn csc(c: &mut Cpu, dec: u32, n: i32) -> R<()> {
 /// `remove_handler` (channel 4, entry [`IPU_TO_DMA_HANDLER`], argument 0; the transfer state is
 /// [`IpuXfer`]); `EnableDmac`/`DisableDmac` stay the (already typed) guest wrappers, `DIntr`/
 /// `EIntr` stay guest calls. Not reproduced: the stack frame (only the 0x30-byte event record
-/// `DispatchCallback` reads, event number at +0), cycle charges, register garbage.
+/// `DispatchCallback` reads, event number at +0, is lent), cycle charges, register garbage.
 pub fn convert_picture_csc(c: &mut Cpu, dec: u32, pic: u32) -> R<()> {
-    with_stack(c, 0x30, |c, ev| {
+    lend(c, 0x30, |c, ev| -> R<()> {
         let rows = c.lw(pic.wrapping_add(PIC_ROWS)) as i32;
         let cols = c.lw(pic.wrapping_add(PIC_COLS)) as i32;
         let n = rows.wrapping_mul(cols);
