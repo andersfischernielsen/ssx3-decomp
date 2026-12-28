@@ -7,7 +7,9 @@
 //! Calls into code that is still register-level go through `call_full` (whole
 //! 64-bit register lanes, `call_ptr` by address) so the call logs match the
 //! generated bodies' including the pointer lanes the old body forwards.
-//! The rider handler's `cSpeedBoostFX` part goes through the typed accessors in `rider_handler`, not raw offsets.
+//! The rider handler's `cSpeedBoostFX` part goes through the typed accessors in `rider_handler`, not raw offsets,
+//! and its `_vb$6cRider` word (`+0`) through `vbase`. The streamer update's spread loop has no
+//! event back-edge.
 //!
 //! Floats: the snow-box wrap (`SnowBox_WrapOffset`), the cell info math
 //! (`SnowBox_Render`), the reset comparisons and the streamer update/scroll
@@ -36,6 +38,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_speed_boost_fx, with_speed_boost_fx};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,7 +79,7 @@ const INFO_MAT: u32 = 0x50;
 const SNOW_FALL_VTABLE: u32 = 0x0048_7fd8;
 const SNOW_FALL_VTABLE_OFF: u32 = 0x0c;
 
-/// `cSpeedBoostStreamerFX` fields.
+/// `cSpeedBoostStreamerFX` fields: the part's `_vb$6cRider` word (`vbase`).
 const BOOST_RIDER: u32 = 0x00;
 
 const UPDATE_ENTRY: u32 = 0x002e_66b8;
@@ -518,7 +521,7 @@ pub fn snow_fall_reset_boxes(c: &mut Cpu, this: u32) -> R<u64> {
 /// (0x2e6640): clear the streamer state and seed the unit vector at `+0x40`;
 /// returns the old live `v0` (1 when the rider field at `+0x870` is negative).
 pub fn c_speed_boost_streamer_fx_reset(c: &mut Cpu, this: u32) -> u64 {
-    let rider = c.bus.read32(this.wrapping_add(BOOST_RIDER));
+    let rider = vbase(c, this.wrapping_add(BOOST_RIDER));
     let v = read_rider(c, rider, |r| r.view_index) as u32;
     let negative = ((v as i32) < 0) as u64;
     let max_count = if negative == 0 { 0x14 } else { 0x12 };
@@ -551,12 +554,12 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     let fx = this_full as u32;
     let gp = c.g[GP][0] as u32;
 
-    let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
+    let rider = vbase(c, fx.wrapping_add(BOOST_RIDER));
     let main_state = call_full(c, RIDER_GET_MAIN_STATE, [sx(rider), 0, 0, 0, 0, 0, 0, 0])?;
     let in_air = main_state == 1;
     let mut on = false;
     if !in_air {
-        let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
+        let rider = vbase(c, fx.wrapping_add(BOOST_RIDER));
         let zero = FpuF32::ZERO;
         let (timer1, timer2) = rider_boost_timers(c, rider);
         if zero.lt(timer1) || zero.lt(timer2) {
@@ -573,7 +576,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     with_speed_boost_fx(c, fx, |s| s.was_in_air = in_air as i32);
 
     // Texture id (v0) and scroll rate (rate_scale).
-    let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
+    let rider = vbase(c, fx.wrapping_add(BOOST_RIDER));
     let (ty, timer2) = read_rider(c, rider, |r| {
         (
             r.uber_level as i64,
@@ -605,7 +608,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     with_speed_boost_fx(c, fx, |s| s.current_texture = texture);
 
     // speed = |rider velocity| in the VU0 FMAC/sqrt order.
-    let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
+    let rider = vbase(c, fx.wrapping_add(BOOST_RIDER));
     let vel = ps2f::lanes(read_rider(c, rider, |r| r.velocity));
     let mut sq = [VuF32::ZERO; 4];
     for l in 0..4 {
@@ -617,7 +620,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     let speed = FpuF32(VuF32::sqrt(len_sq).0);
 
     if on {
-        let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
+        let rider = vbase(c, fx.wrapping_add(BOOST_RIDER));
         let (timer1, timer2) = rider_boost_timers(c, rider);
         let zero = FpuF32::ZERO;
         let one = FpuF32::ONE;
@@ -654,7 +657,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     }
 
     if c.bus.read32(gp_at(gp, GP_STREAMERS_ENABLED as i32)) != 0 {
-        let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
+        let rider = vbase(c, fx.wrapping_add(BOOST_RIDER));
         let direction = ps2f::lanes(read_rider(c, rider, |r| r.matrix[0]));
         let due = ssx3_game_base::tick::frame60_due(c, fx, 0);
 
@@ -700,9 +703,6 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
                     b2[l] = b[l] + spread[l];
                 }
                 store_q(c, base.wrapping_add(0x10), b2);
-                if idx + 1 < POINT_COUNT && event_due(c) {
-                    deliver_event_here(c, 0x002e_6950);
-                }
             }
             read_speed_boost_fx(c, fx, |s| s.stream_buf_len) as i64
         } else {
@@ -719,7 +719,7 @@ pub fn c_speed_boost_streamer_fx_update(c: &mut Cpu, this_full: u64) -> R<u64> {
         };
 
         if count_after > 0 {
-            let rider = c.bus.read32(fx.wrapping_add(BOOST_RIDER));
+            let rider = vbase(c, fx.wrapping_add(BOOST_RIDER));
             let (model, idx_a, idx_b, idx_c) = read_rider(c, rider, |r| {
                 (
                     r.anim_model,
@@ -890,6 +890,7 @@ mod tests {
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
+    use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv`
     /// row `boardwakefx_5`).
@@ -1366,6 +1367,10 @@ mod tests {
                 c.g[A1][0] = rand64(&mut r);
                 c.g[A2][0] = rand64(&mut r);
                 c.g[A3][0] = rand64(&mut r);
+                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+                if (seed / 6) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, THIS + BOOST_RIDER);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1540,6 +1545,11 @@ mod tests {
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
             c.f[14] = r.edge_f32();
+            // Half the seeds of each scenario adopt the part's `_vb$6cRider` word, after the
+            // last raw write.
+            if (seed / 20 + seed) % 2 == 1 {
+                adopt_stale::<VbPtr>(c, THIS + BOOST_RIDER);
+            }
         });
     }
 }

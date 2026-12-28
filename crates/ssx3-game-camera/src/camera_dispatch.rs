@@ -8,7 +8,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{GameCamera, read_chase};
+use ssx3_game_base::race::{GameCamera, read_chase, read_rider};
 
 const COMPUTE_VIEW: u32 = 0x0015_e668;
 const GET_HIPS_POSITION: u32 = 0x0011_ff48;
@@ -32,6 +32,8 @@ const TARGET_RIDER: u32 = 4;
 const RIDER_INTERFACE: u64 = 0x6c0;
 const RIDER_VELOCITY: u32 = 0x10;
 const RIDER_INDEX: u32 = 0x38;
+/// `cRider::mVelocity`: where the velocity getter's answer points in the game.
+const VELOCITY_FIELD: u32 = 0x1e0;
 
 /// A loaded word as the register the game holds (sign-extended).
 fn word(v: u32) -> u64 {
@@ -173,9 +175,14 @@ pub(crate) fn velocity_value(
     abi::set_reg(c, A1, table);
     call_ptr(c, method.func as u32, 0x0015_f5dc)?;
 
-    // The getter answers a pointer to the rider's own velocity.
+    // The game's getter answers `&rider.velocity`: the typed field. Any other answer is read
+    // through a window (a quadword load ignores the low four address bits).
     let at = Addr(abi::r32(c, V0));
-    let velocity = c.peek_at(&[at.0], |c| at.read_vec4(c));
+    let velocity = if at.0 == (rider as u32).wrapping_add(VELOCITY_FIELD) && at.0 & 15 == 0 {
+        crate::ps2f::Vec4::from_f32s(read_rider(c, rider as u32, |r| r.velocity))
+    } else {
+        c.peek_at(&[at.0], |c| at.read_vec4(c))
+    };
     abi::set_gpr128(c, V1, velocity.to_bits());
     Ok(velocity)
 }
@@ -280,10 +287,13 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::difftest::{DATA, RA as CALLER, Rng, elf_image, fakes, fill, put_vec};
+    use crate::difftest::{
+        DATA, RA as CALLER, Rng, adopt_stale, elf_image, fakes, fill, put_vec, store32,
+    };
     use crate::ssx3_ee::{s00, s01, s02};
     use ssx3_ee_rt::cpu::reg::{A3, T0, T1, T2, T3};
     use ssx3_ee_rt::vu0::Src;
+    use ssx3_game_base::race::Rider;
     use std::ptr::addr_of_mut;
 
     /// Fixture words, clear of everything the entries write.
@@ -457,9 +467,17 @@ pub(crate) mod tests {
         c.bus.write32(TABLE + 0x1c, 0x0016_06d8);
     }
 
-    /// The result points at a quadword the method just wrote.
+    /// The result points at a quadword the method just wrote (the rider's own velocity, which
+    /// may be typed, in the game's shape).
     fn write_velocity(c: &mut Cpu, call: u32) {
-        put_vec(c, VELOCITY, [0x3f80_0001, 0xc120_0002, 0x7f80_0003, call]);
+        let words = [0x3f80_0001, 0xc120_0002, 0x7f80_0003, call];
+        if c.bus.read32(VELOCITY + 0x40) == RIDER + VELOCITY_FIELD {
+            for (i, w) in words.into_iter().enumerate() {
+                store32(c, RIDER + VELOCITY_FIELD + 4 * i as u32, w);
+            }
+        } else {
+            put_vec(c, VELOCITY, words);
+        }
     }
 
     /// Write through the output pointer, as the game's function does.
@@ -635,8 +653,9 @@ pub(crate) mod tests {
         );
     }
 
-    // The velocity is read after the call, through an unaligned pointer too. A
-    // method that sets no result leaves its own address in v0.
+    // The velocity is read after the call, through an unaligned pointer too, or (the game's
+    // shape) as the rider's typed velocity, adopted with wrong bytes behind it in one of two
+    // such shapes. A method that sets no result leaves its own address in v0.
     #[test]
     fn rider_camera_target_get_velocity_boundary() {
         hook_fakes();
@@ -650,12 +669,16 @@ pub(crate) mod tests {
                 image(c, shape);
                 fill(c, &mut r, OUT, 8);
                 fill(c, &mut r, 0x0014_0910, 4);
-                c.bus.write32(VELOCITY + 0x40, VELOCITY + 4 * (shape % 2));
+                let answer = [VELOCITY, VELOCITY + 4, RIDER + VELOCITY_FIELD][(shape % 3) as usize];
+                c.bus.write32(VELOCITY + 0x40, answer);
                 c.bus.write32(TARGET + 4, RIDER);
                 c.bus.write32(RIDER + 0x6c0, 0x0045_83a8);
                 slot(c, 0x0045_83a8, 0x10, -0x6c0, 0x0014_0910, shape);
                 c.g[A0][0] = wide(&mut r, OUT);
                 c.g[A1][0] = wide(&mut r, TARGET);
+                if shape % 3 == 2 && shape > 2 {
+                    adopt_stale::<Rider>(c, RIDER);
+                }
             },
             fakes::kernel_map,
             &[],

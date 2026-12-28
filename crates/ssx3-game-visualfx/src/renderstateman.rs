@@ -4,12 +4,14 @@
 //! the air-streamer wake ribbon reset/update.
 //!
 //! The render-state table (`0x004f_a370`, `0xf0`-byte entries), the gp-relative globals
-//! and the air-streamer/model/ring layouts stay in guest RAM at their real
-//! addresses and layouts, reached through the named offsets below. Calls into code that
-//! is still register-level go through [`call_full`] by address with whole 64-bit result
-//! capture. The world-painter getters read the query data's typed kind (`WpFog`, `WpScreenTint`,
-//! `WpLighting`) instead of calling the data's virtual getter. The getters, scripts and
-//! streamer use no kernel services.
+//! and the model layouts stay in guest RAM at their real addresses and layouts, reached through
+//! the named offsets below. The queries' `m_data` is read typed
+//! (`ssx3_game_base::world_painter::query_data`), the air streamer's rider through its
+//! `_vb$6cRider` (`ssx3_game_base::vbase::vbase`) and its fields through `AirStreamerFx`.
+//! Calls into code that is still register-level go through [`call_full`] by address with whole
+//! 64-bit result capture. The world-painter getters read the query data's typed kind (`WpFog`,
+//! `WpScreenTint`, `WpLighting`) instead of calling the data's virtual getter. The getters,
+//! scripts and streamer use no kernel services.
 //!
 //! Floats: the air-streamer update computes the ribbon points and the velocity length as
 //! [`VuF32`] values (the VU0 macro operations' rounding, no register file) and the scalar
@@ -28,13 +30,14 @@ use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::fx_buffers::{AIR_STREAMER_SEGS, with_air_streamer_segs};
 use crate::ps2f::{FpuF32, VuF32, add4, mul4, sub4};
-use crate::view_colours::query_data;
+use crate::view_colours::view_query_data;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_air_streamer_fx, with_air_streamer_fx};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world_painter::{WpFog, WpLighting, WpScreenTint, read_kind};
 
 type R<T> = Result<T, Unwound>;
@@ -71,6 +74,9 @@ const GP_PLANTS_ENABLE: u32 = 0x1354;
 /// air-streamer scroll factor (1/6000).
 const GP_VECTOR_SCALE: u32 = 0x3940;
 const GP_SCROLL_SCALE: u32 = 0x393c;
+
+/// `cAirStreamerFX`'s `_vb$6cRider` (handler `+0xad0`, at the part's `+0`): the owning rider.
+const STREAMER_VBASE: u32 = 0x00;
 
 /// `cAirStreamerFX_Reset` ring length written to `+0x14`.
 const STREAMER_LEN_CPU: u32 = 0x12;
@@ -150,7 +156,7 @@ fn world_painter_guarded_getter(
     if c.lw(gp.wrapping_add(GP_SCREEN_OVERRIDES)) != 0 {
         return overridden;
     }
-    let data = query_data(c, index, WP_HOLDER_SCREEN);
+    let data = view_query_data(c, index, WP_HOLDER_SCREEN);
     read_kind::<WpScreenTint, _>(c, data, field)
 }
 
@@ -160,7 +166,7 @@ fn world_painter_fog_getter(
     index: u32,
     field: impl FnOnce(&WpFog) -> FpuF32,
 ) -> FpuF32 {
-    let data = query_data(c, index, WP_HOLDER_FOG);
+    let data = view_query_data(c, index, WP_HOLDER_FOG);
     read_kind::<WpFog, _>(c, data, field)
 }
 
@@ -222,7 +228,7 @@ pub fn world_painter_get_screen_fill_blue(c: &mut Cpu, index: u32) -> FpuF32 {
 
 /// `float WorldPainter_GetLighting28(int index)` (0x2eeff0): the lighting's ambient offset.
 pub fn world_painter_get_lighting28(c: &mut Cpu, index: u32) -> FpuF32 {
-    let data = query_data(c, index, WP_HOLDER_IRRADIANCE);
+    let data = view_query_data(c, index, WP_HOLDER_IRRADIANCE);
     read_kind::<WpLighting, _>(c, data, |k| k.ambient_offset)
 }
 
@@ -236,7 +242,7 @@ fn world_painter_irradiance_name(c: &mut Cpu, index: u32, name: u32) -> u64 {
     if c.lw(gp.wrapping_add(GP_CUSTOM_IRRADIANCE_ACTIVE)) != 0 {
         return sx(gp.wrapping_add(GP_CUSTOM_IRRADIANCE_TEXT));
     }
-    let data = query_data(c, index, WP_HOLDER_IRRADIANCE);
+    let data = view_query_data(c, index, WP_HOLDER_IRRADIANCE);
     sx(data.wrapping_add(name))
 }
 
@@ -292,7 +298,7 @@ pub fn world_painter_set_irradiance_override(c: &mut Cpu, name_full: u64) -> R<(
 /// (`+0x870`: negative means the 0x12 CPU length, otherwise 0x19). Returns whether the
 /// view index was negative (the old body's `v0` compare result).
 pub fn c_air_streamer_fx_reset(c: &mut Cpu, this: u32) -> bool {
-    let rider = c.lw(this) as u32;
+    let rider = vbase(c, this.wrapping_add(STREAMER_VBASE));
     let negative = read_rider(c, rider, |x| x.view_index) < 0;
     let len = if negative {
         STREAMER_LEN_CPU
@@ -335,11 +341,11 @@ fn air_ring_due(c: &mut Cpu, ai_frame: u32) -> bool {
 /// The length/start-scroll tail of `cAirStreamerFX_Update` (`0x2ef8bc`): dot-product length
 /// of the rider's velocity vector on VU0, scale by the gp-relative scroll factor (and the
 /// tick-rate conversion), subtract from the texture start and wrap to [0, 1].
-fn air_streamer_length(c: &mut Cpu, this: u32, rider_lw: u64) {
+fn air_streamer_length(c: &mut Cpu, this: u32, rider: u32) {
     let gp = c.g[GP][0] as u32;
     let scroll_word = c.bus.read32(gp.wrapping_sub(GP_SCROLL_SCALE));
     let scroll = rate_step_60(c, FpuF32(scroll_word));
-    let v = read_rider(c, rider_lw as u32, |x| x.velocity).map(VuF32::from_f32);
+    let v = read_rider(c, rider, |x| x.velocity).map(VuF32::from_f32);
     // x*x + y*y + z*z + w*w, summed in the VU0 order (ADDA, MADDA, MADD), then SQRT.
     let sq = mul4(v, v);
     let sum = VuF32::madd(
@@ -367,10 +373,12 @@ fn air_streamer_length(c: &mut Cpu, this: u32, rider_lw: u64) {
 /// rider is not in the wake state; then advance the texture start by the scaled velocity
 /// length and wrap it to [0, 1].
 pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
-    let rider_arg = c.lw(this);
+    // The part's `_vb$6cRider` (the rider): read once; nothing the update calls writes it (the
+    // old body loaded it again after each call).
+    let rider = vbase(c, this.wrapping_add(STREAMER_VBASE));
+    let rider_arg = sx(rider);
     let main_state = call_full(c, RIDER_GET_MAIN_STATE, [rider_arg, 0, 0, 0, 0, 0, 0, 0])?;
     if main_state == 1 {
-        let rider = c.lw(this) as u32;
         let scale_bits = c
             .bus
             .read32((c.g[GP][0] as u32).wrapping_sub(GP_VECTOR_SCALE));
@@ -430,9 +438,8 @@ pub fn c_air_streamer_fx_update(c: &mut Cpu, this: u32) -> R<u64> {
             with_air_streamer_fx(c, this, |s| s.stream_buf_len = next as i32);
         }
     }
-    let rider_lw = c.lw(this);
-    air_streamer_length(c, this, rider_lw);
-    Ok(rider_lw)
+    air_streamer_length(c, this, rider);
+    Ok(rider_arg)
 }
 
 // --- Adapters (thin register layer). -----------------------------------------------------------
@@ -644,11 +651,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use crate::view_colours::wp_fixture::getter_boundary;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     const RIDER_VIEW_INDEX: u32 = 0x870;
     const RIDER_MODEL: u32 = 0x780;
@@ -1005,8 +1013,8 @@ mod tests {
     // --- cAirStreamerFX_Reset. ------------------------------------------------------------------
     // Leaf (no calls; boundary_mapped with kernel_map and no skipped ranges). Branches: rider
     // view index negative (sign bit, -1) -> mode 0x12 and v0=1, and nonnegative (0, max,
-    // random) -> mode 0x19 and v0=0; all four field stores (start/head/count/len). No
-    // unreached branches.
+    // random) -> mode 0x19 and v0=0; all four field stores (start/head/count/len); the part's
+    // `_vb$` word raw or a live typed word. No unreached branches.
 
     pair_u64!(
         old_reset,
@@ -1034,6 +1042,11 @@ mod tests {
                     _ => r.next_u32(),
                 };
                 c.bus.write32(RIDER.wrapping_add(RIDER_VIEW_INDEX), view);
+                // Half of the seeds: the part's `_vb$6cRider` is a live typed word (after every
+                // raw write; its block bytes inverted).
+                if (seed / 6) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, SELF);
+                }
                 c.g[A0][0] = ((r.next_u32() as u64) << 32) | SELF as u64;
             },
             fakes::kernel_map,
@@ -1049,7 +1062,8 @@ mod tests {
     // in -2..2, <=-3); frame counter odd/fixed-skip and even/advance (head wrap mod 25 from
     // 0..24 incl. 24 -> 0; heads 25 and 49 halt now), count<len room true/false, old-slot copy to
     // new slot); texture start
-    // below 0 (add 1), in range, above 1 (subtract 1); rate-60 branch and the tick conversion
+    // below 0 (add 1), in range, above 1 (subtract 1); the part's `_vb$` word raw or a live
+    // typed word; rate-60 branch and the tick conversion
     // branch is typed-only below. No unreached branches.
 
     fn fake_rider_main_state(c: &mut Cpu) {
@@ -1205,6 +1219,11 @@ mod tests {
             };
             c.bus.write32(GAME_GP.wrapping_sub(GP_VECTOR_SCALE), scale);
             c.bus.write32(GAME_GP.wrapping_sub(GP_SCROLL_SCALE), scroll);
+            // Half of the seeds: the part's `_vb$6cRider` is a live typed word (after every raw
+            // write; its block bytes inverted).
+            if (seed / 7) % 2 == 1 {
+                adopt_stale::<VbPtr>(c, SELF);
+            }
             c.g[A0][0] = ((r.next_u32() as u64) << 32) | SELF as u64;
         });
     }

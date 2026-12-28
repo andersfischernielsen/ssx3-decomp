@@ -2,7 +2,8 @@
 //! `list-n27-visualfx-boardwakefx-7`): `cSpeedBoostStreamerFX_Render` and its inlined boost
 //! draw / boost flame helpers from `src/visualfx/boardwakefx.cpp`.
 //!
-//! The rider's fields go through the typed rider (`read_rider`). The streamer object, model/bone tables, point pairs, flame ring, GS state stack and
+//! The rider's fields go through the typed rider (`read_rider`), the part's `_vb$6cRider` word
+//! (`+0`) through `vbase`; the streamer and flame loops have no event back-edges. The streamer object, model/bone tables, point pairs, flame ring, GS state stack and
 //! graphics manager stay in guest RAM at their real layouts through the named offsets below. The
 //! old `0x1090`-byte frame is a `with_stack` bridge: it holds the two 0x7e0-byte streamer vertex
 //! arrays handed to the renderer's `Draw` slot (0x238) and the `0x20`-byte flame colour/position
@@ -13,13 +14,11 @@
 //! sequences are [`VuF32`] lane operations.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
-//! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
-//! make an event due), stale argument registers for callees that ignore them, and the incidental
+//! back-edge delivery, stale argument registers for callees that ignore them, and the incidental
 //! `v0`/FPU/VU register leftovers of the void body. Kernel services: none.
 
 use crate::abi::{arg, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -27,6 +26,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{SpeedBoostFx, read_speed_boost_fx};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -58,7 +58,7 @@ const GS_DEFAULT: u32 = 0x0050_1420;
 /// The renderer's virtual `Draw(gfx, count, verts, flags)` slot.
 const DRAW_SLOT: u32 = 0x238;
 
-/// `cSpeedBoostStreamerFX` fields.
+/// `cSpeedBoostStreamerFX` fields: the part's `_vb$6cRider` word (`vbase`).
 const BOOST_RIDER: u32 = 0x00;
 const BOOST_FLAME_RING: u32 = 0x50;
 
@@ -70,8 +70,6 @@ const STREAMER_HALF: u32 = 0x7e0;
 const VERTEX_STRIDE: u32 = 0x30;
 const FLAME_RING_STRIDE: u32 = 0x1c;
 const FLAME_RING_COUNT: u32 = 0x1e;
-const STREAMER_LOOP_HEAD: u32 = 0x002e_7d18;
-const FLAME_LOOP_HEAD: u32 = 0x002e_8040;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -322,7 +320,7 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
 
     // The streamer setup: offset along the rider's bone, reciprocals, half width.
     let count = sb_i(c, fx, |s| s.stream_buf_len);
-    let rider = rd32(c, fx.wrapping_add(BOOST_RIDER));
+    let rider = vbase(c, fx.wrapping_add(BOOST_RIDER));
     let (model, bone_idx) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips));
     let width_scale = FpuF32(rd32(c, gp.wrapping_sub(GP_WIDTH_SCALE)));
     // Row 3 (the position) of the bone's matrix.
@@ -349,7 +347,7 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
 
     let width = sb_f(c, fx, |s| s.width);
     let half_width = width * FpuF32(0x3f00_0000);
-    let rider2 = rd32(c, fx.wrapping_add(BOOST_RIDER));
+    let rider2 = vbase(c, fx.wrapping_add(BOOST_RIDER));
     // The rider's side row (matrix row 0).
     let dir = lanes(read_rider(c, rider2, |r| r.matrix[0]));
     let mut f4 = sb_f(c, fx, |s| s.v_offset);
@@ -413,9 +411,6 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
             let n = sb_i(c, fx, |s| s.stream_buf_len) as i64;
             if (segments as i64) >= n {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, STREAMER_LOOP_HEAD);
             }
         }
     }
@@ -527,9 +522,6 @@ fn boost_draw(c: &mut Cpu, fx: u32, base: u32) -> R<()> {
                 let n = sb_i(c, fx, |s| s.speed_boost_trail_num_segs) as i64;
                 if (i as i64) < n {
                     f0 = trail_length(c, fx, i);
-                    if event_due(c) {
-                        deliver_event_here(c, FLAME_LOOP_HEAD);
-                    }
                 } else {
                     break;
                 }
@@ -584,10 +576,11 @@ mod tests {
     const BOOST_COUNT: u32 = 0x3a0;
     const BOOST_POINTS: u32 = 0x3ac;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP};
+    use crate::difftest::{DATA, GAME_GP, adopt_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardwakefx_7`).
     const GATE: u32 = DATA + 0x3df0;
@@ -886,6 +879,10 @@ mod tests {
             c.g[A0][0] = high | FX as u64;
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
+            // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+            if (seed / 2) % 2 == 1 {
+                adopt_stale::<VbPtr>(c, FX + BOOST_RIDER);
+            }
         });
     }
 }

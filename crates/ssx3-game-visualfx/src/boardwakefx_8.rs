@@ -2,9 +2,11 @@
 //! `list-n27-visualfx-boardwakefx-8`): the snow-box update and the carve-spray emitter-7 update
 //! from `src/visualfx/boardwakefx.cpp`.
 //!
-//! The snow box, weather record, carve-spray effect, rider sub-object, configuration, curve
-//! table and globals stay in guest RAM at their real addresses and layouts, reached through the
-//! named offsets below. Calls into code that is still register-level go through `call_full`
+//! The carve-spray effect is the typed `cDynamicSprayFX` part, its `_vb$6cRider` word (`+0`)
+//! through `vbase`, the rider the typed rider; the velocity the getter answers is the typed
+//! `Rider::velocity` when it is `&rider.velocity` (a window otherwise). The snow box, weather
+//! record, the rider's `cBeing` vtable word (`+0x6c0`), configuration, curve table and globals stay
+//! in guest RAM at their real addresses and layouts, reached through the named offsets below. Calls into code that is still register-level go through `call_full`
 //! (`call_ptr`) by address with whole 64-bit argument lanes: the rider velocity getter is the
 //! real `Rider_GetVelocity` v-table slot at `rider+0x6c0` slot `+0x10` (`{i16 delta; i16; u32 fn}`
 //! at `vt+0x10..vt+0x17`, signed delta applied to `rider+0x6c0`), and the emitter update is
@@ -32,6 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{DynamicSprayFx, read_dynamic_spray_fx};
 use ssx3_game_base::race::{Rider, read_rider};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -71,7 +74,7 @@ const ONE_BITS: u32 = 0x3f80_0000;
 const SB_HEADING_K1_OFF: u32 = 0x3a18;
 const SB_HEADING_K2_OFF: u32 = 0x3a14;
 
-/// `cDynamicSprayFX` fields used by emitter 7.
+/// `cDynamicSprayFX` fields used by emitter 7: the part's `_vb$6cRider` word (`vbase`).
 const FX_OBJ: u32 = 0x00;
 const FX_COLOR: u32 = 0x90;
 const FX_POS: u32 = 0xa0;
@@ -84,6 +87,8 @@ const EMITTER7_OFFSET: u32 = 0xe70;
 const RIDER_VTABLE_6C0: u32 = 0x6c0;
 /// Slot 2 (`GetVelocity`) of the rider v-table at `rider+0x6c0`.
 const RIDER_VT_SLOT_VELOCITY: u32 = 0x10;
+/// `cRider::mVelocity` (`Rider::velocity`): what the velocity getter answers in the game.
+const RIDER_VELOCITY: u32 = 0x1e0;
 
 /// Spray configuration fields.
 const CFG_ENABLED: u32 = 0x50;
@@ -479,7 +484,7 @@ pub fn dynamic_spray_fx_update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
 fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
     with_stack(c, EMITTER7_FRAME, |c, base| -> R<()> {
         let gp = c.g[GP][0] as u32;
-        let obj_entry = c.bus.read32(fx.wrapping_add(FX_OBJ));
+        let obj_entry = vbase(c, fx.wrapping_add(FX_OBJ));
         let side_axis = rider_q(c, obj_entry, |r| r.ground_side);
         let dir = fx_q(c, fx, |d| d.velocity_dir);
         let dot = vu_dot(side_axis, dir);
@@ -541,14 +546,14 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
         let u_throw = u * throw_scale;
         let up_entry = rider_q(c, obj_entry, |r| r.ground_normal);
         let up_offset = vscale_fpu(up_entry, u_throw);
-        let obj2 = c.bus.read32(fx.wrapping_add(FX_OBJ));
+        let obj2 = vbase(c, fx.wrapping_add(FX_OBJ));
         let vel_obj = rider_q(c, obj2, |r| r.velocity);
         let vel_scaled = vscale_fpu(vscale_fpu(vscale_fpu(vel_obj, three), dt_pos), u);
         let delta_pos = vsub(up_offset, vel_scaled);
         let pos1 = vadd(pos0, delta_pos);
         wrq(c, base.wrapping_add(FRAME_POS), pos1);
 
-        let obj3 = c.bus.read32(fx.wrapping_add(FX_OBJ));
+        let obj3 = vbase(c, fx.wrapping_add(FX_OBJ));
         let normal = fx_q(c, fx, |d| d.board_forward);
         let up3 = rider_q(c, obj3, |r| r.ground_normal);
         let side0 = vu_cross(normal, up3);
@@ -558,7 +563,7 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
         } else {
             side0
         };
-        let obj4 = c.bus.read32(fx.wrapping_add(FX_OBJ));
+        let obj4 = vbase(c, fx.wrapping_add(FX_OBJ));
         let flag320 = read_rider(c, obj4, |r| r.is_riding_fakie);
         let normal4 = fx_q(c, fx, |d| d.board_forward);
         let nvec = if flag320 == 0 {
@@ -571,13 +576,13 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
         let w_scale = rd_f32(c, gp.wrapping_sub(GP_W_SCALE));
         let speed_w = fx_f(c, fx, |d| d.speed);
         let neg_n_speed = vscale_fpu(neg_n, speed_w);
-        let obj5 = c.bus.read32(fx.wrapping_add(FX_OBJ));
+        let obj5 = vbase(c, fx.wrapping_add(FX_OBJ));
         let vel5 = rider_q(c, obj5, |r| r.velocity);
         let neg_vel = vscale(vel5, VuF32(0xbf80_0000));
         let diff = vsub(neg_n_speed, neg_vel);
         let w = vscale_fpu(diff, w_scale);
 
-        let obj6 = c.bus.read32(fx.wrapping_add(FX_OBJ));
+        let obj6 = vbase(c, fx.wrapping_add(FX_OBJ));
         let base6c0 = obj6.wrapping_add(RIDER_VTABLE_6C0);
         let vt = c.bus.read32(base6c0);
         let delta16 = c.lh(vt.wrapping_add(RIDER_VT_SLOT_VELOCITY));
@@ -587,7 +592,13 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
 
         let curve1 = fx_u(c, fx, |d| d.spray_data);
         let c0 = rd_f32(c, curve1.wrapping_add(CURVE_730));
-        let vel_vec = c.peek_at(&[vel_ptr], |c| rdq(c, vel_ptr));
+        // The game's getter answers `&rider.velocity`: the typed field. Any other answer is
+        // read through a window.
+        let vel_vec = if vel_ptr == obj6.wrapping_add(RIDER_VELOCITY) {
+            rider_q(c, obj6, |r| r.velocity)
+        } else {
+            c.peek_at(&[vel_ptr], |c| rdq(c, vel_ptr))
+        };
         let trail = vscale_fpu(vel_vec, c0);
         let dt_spawn = rd_f32(c, gp.wrapping_sub(GP_DT_SPAWN));
         c.f[12] = dt_spawn.0;
@@ -597,14 +608,14 @@ fn update_emitter7(c: &mut Cpu, fx: u32) -> R<()> {
 
         let curve2 = fx_u(c, fx, |d| d.spray_data);
         let c1 = rd_f32(c, curve2.wrapping_add(CURVE_734));
-        let obj7 = c.bus.read32(fx.wrapping_add(FX_OBJ));
+        let obj7 = vbase(c, fx.wrapping_add(FX_OBJ));
         let up7 = rider_q(c, obj7, |r| r.ground_normal);
         let up1 = vscale_fpu(up7, c1);
         let partial1 = vadd(partial0, up1);
 
         let curve3 = fx_u(c, fx, |d| d.spray_data);
         let c2 = rd_f32(c, curve3.wrapping_add(CURVE_738));
-        let obj8 = c.bus.read32(fx.wrapping_add(FX_OBJ));
+        let obj8 = vbase(c, fx.wrapping_add(FX_OBJ));
         let up8 = rider_q(c, obj8, |r| r.ground_normal);
         let up2_raw = vscale_fpu(up8, c2);
         let up_scale = fx_f(c, fx, |d| d.abs_speed);
@@ -700,10 +711,11 @@ mod tests {
     const RIDER_UP: u32 = 0x370;
     const RIDER_SIDE_AXIS: u32 = 0x3b0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
@@ -993,7 +1005,8 @@ mod tests {
             let new_curve = c.bus.read32(CFG + CFG_NEW_CURVE);
             put32(c, fx + FX_CURVE, new_curve);
             let new_obj = c.bus.read32(CFG + CFG_NEW_OBJ);
-            put32(c, fx + FX_OBJ, new_obj);
+            // The `_vb$6cRider` word may be adopted.
+            store32(c, fx + FX_OBJ, new_obj);
             let speed = c.bus.read32(NEW_DATA + 0x00);
             put32(c, fx + FX_SPEED, speed);
             let up_scale = c.bus.read32(NEW_DATA + 0x04);
@@ -1176,6 +1189,10 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
+            // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+            if (seed / 12) % 2 == 1 {
+                adopt_stale::<VbPtr>(c, FX + FX_OBJ);
+            }
         });
     }
 }

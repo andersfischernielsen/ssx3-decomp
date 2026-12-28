@@ -34,6 +34,7 @@ use ssx3_game_base::race::{
     GameCamera, GameModule, read_air_predictor, read_chase, read_rider, with_chase,
 };
 use ssx3_game_base::replay::read_replay;
+use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -102,8 +103,9 @@ const G_HEADING: u32 = GP_BASE - 0x1e74;
 const G_PITCH: u32 = GP_BASE - 0x1e70;
 const G_DISTANCE: u32 = GP_BASE - 0x1e6c;
 
-// The camera object: the first camera (`+4`), its controller (`+0xa4`) and the controller's
-// input reader (`+0xc`).
+// The view manager: the first camera (`PlayerCamera[0]`, `+4`), its controller (`+0xa4`) and the
+// controller's input reader (`+0xc`).
+#[cfg(test)]
 const CAMS_FIRST: u32 = 4;
 #[cfg(test)]
 const CAM_CONTROLLER_A: u32 = 0xa4;
@@ -504,7 +506,7 @@ pub fn manual_cam_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app + APP_GAME);
     let cams = c.read_object::<GameModule, _>(game, |g| g.view_man);
-    let cam = rd32(c, cams + CAMS_FIRST);
+    let cam = view_camera(c, cams, 0);
     let controller = c.read_object::<GameCamera, _>(cam, |g| g.manual_controller);
     let input = rd32(c, controller + CONTROLLER_INPUT);
     let speed = input_value(c, input, 0x34)?;
@@ -1987,6 +1989,11 @@ mod tests {
                 put_f(c, OBJ + MC_PITCH, p);
                 put_f(c, OBJ + MC_HEADING, h);
                 args(c, &[OBJ]);
+                // Half the seeds: the view manager is a live typed object with wrong bytes
+                // behind it.
+                if r.next_u32() % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, CAMS);
+                }
             },
         );
     }

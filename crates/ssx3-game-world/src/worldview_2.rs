@@ -302,11 +302,28 @@ fn point_box_axis_term(
 /// point lies inside on every axis (inclusive). One outside axis returns its plain distance;
 /// two or three return the square root of the sum of squared axis distances.
 ///
-/// `pos` is the centre of one of the streamer's views.
+/// `pos` is the centre of one of the streamer's views (typed `Streamer` state): this pointer-ABI
+/// form reads it inside a peek and runs the value core
+/// [`world_cache_point_box_distance_at`]; the streamer's own caller passes the typed centre to
+/// the core directly.
 pub fn world_cache_point_box_distance(c: &mut Cpu, pos: u32, bmin: u32, bmax: u32) -> FpuF32 {
-    let [px, py, pz] = c.peek_span(pos, 0xc, |c| {
+    let centre = c.peek_span(pos, 0xc, |c| {
         [0, VEC_Y, VEC_Z].map(|axis| rdf(c, pos.wrapping_add(axis)))
     });
+    world_cache_point_box_distance_at(c, centre, bmin, bmax)
+}
+
+/// The value core of `cWorldCache_PointBoxDistance`: the distance from the point `pos` (x, y, z)
+/// to the box at `bmin`/`bmax` (guest vectors: the section tree's node box), -1.0 inside on every
+/// axis (inclusive), the plain distance for one outside axis, else the square root of the summed
+/// squares. The box words are read in the old body's order.
+pub fn world_cache_point_box_distance_at(
+    c: &mut Cpu,
+    pos: [FpuF32; 3],
+    bmin: u32,
+    bmax: u32,
+) -> FpuF32 {
+    let [px, py, pz] = pos;
     let min_x = rdf(c, bmin);
     let mut in_x = min_x.le(px);
     if in_x {

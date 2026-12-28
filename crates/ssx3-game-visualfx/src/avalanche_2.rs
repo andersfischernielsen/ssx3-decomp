@@ -8,7 +8,9 @@
 //! is still register-level stay whole-64-bit `call_full` calls by address (same-unit calls
 //! included), so the call logs match the generated bodies'. `VfxAvalanche_Render` pushes the
 //! 20-byte render-state template (`0x0050_1420`) onto the manager's state stack and calls the
-//! three graphics-manager vtable slots; `Avalanche_SaveState` builds its 0x80-byte replay record
+//! three graphics-manager vtable slots (the view manager's current camera and the pointer to its
+//! current view rect come through the typed helpers, `ssx3_game_base::view_man`; its slot loop has
+//! no event back edge); `Avalanche_SaveState` builds its 0x80-byte replay record
 //! in a one-call `with_stack` buffer (the old frame's window) for the stream `Write` slot, and
 //! `Avalanche_RenderActive` builds the debug line vertices in the old global vertex array.
 //! Floats: `Avalanche_ApplyHistoryData` converts each node's frame count with the PS2 `cvt.w.s`
@@ -30,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::view_man::{RECT_STRIDE, VIEW_RECT, current_camera, current_view};
 
 type R<T> = Result<T, Unwound>;
 
@@ -83,13 +86,16 @@ const GFX_SET_POS_FN: u32 = 0xcc;
 const GFX_SET_ROT_DELTA: u32 = 0x110;
 const GFX_SET_ROT_FN: u32 = 0x114;
 
-/// Camera view/matrix layout reached through `world+0x84 -> +0x84`.
+/// The view manager reached through `app+0x84` (the game module) `-> +0x84`: `m_uiCurrentView`
+/// (`+0x14`), `PlayerCamera[]` (`+4`) and `m_ViewRect[]` (`+0x18`), read through the typed
+/// helpers (the rect is handed on by pointer).
 const WORLD_CAMERA: u32 = 0x84;
+#[cfg(test)]
 const CAMERA_CURRENT: u32 = 0x14;
+#[cfg(test)]
 const CAMERA_VIEWS: u32 = 0x04;
 #[cfg(test)]
 const GAME_VIEW_MAN: u32 = 0x84;
-const CAMERA_MATS: u32 = 0x18;
 const VIEW_ROTATION: u32 = 0x40;
 
 /// History groups/nodes laid out in the loaded avalanche file.
@@ -184,8 +190,8 @@ fn store_u64_bytes(c: &mut Cpu, addr: u32, v: u64) {
 // --- VfxAvalanche_Render (0x2d9130). -----------------------------------------------------------
 
 /// `void VfxAvalanche_Render(void)` (0x2d9130): when avalanches are on and visible (or forced),
-/// push the render-state template on the graphics manager's stack, set the current camera's
-/// matrix/position/rotation through its vtable, render the 16 active slots and pop the state.
+/// push the render-state template on the graphics manager's stack, set the current view's
+/// viewport rect and the current camera's position/rotation through its vtable, render the 16 active slots and pop the state.
 pub fn vfx_avalanche_render(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let on = c.lw(gp.wrapping_add(GP_AVALANCHE_ENABLED)) != 0;
@@ -204,11 +210,8 @@ pub fn vfx_avalanche_render(c: &mut Cpu) -> R<()> {
     let gfx = c.lw(gp.wrapping_add(GP_AVALANCHE_GRMAN)) as u32;
     let cams = c.lw(world.wrapping_add(WORLD_CAMERA)) as u32;
     let top = c.lw(gfx.wrapping_add(GFX_STATE_TOP)) as u32;
-    let cam = c.read_object::<GameModule, _>(cams, |g| g.view_man);
-    let cur = c.lw(cam.wrapping_add(CAMERA_CURRENT)) as u32;
-    let view = c.lw(cam
-        .wrapping_add(CAMERA_VIEWS)
-        .wrapping_add(cur.wrapping_shl(2))) as u32;
+    let view_man = c.read_object::<GameModule, _>(cams, |g| g.view_man);
+    let view = current_camera(c, view_man);
 
     let new_top = top.wrapping_add(GFX_STATE_SIZE);
     c.bus.write32(gfx.wrapping_add(GFX_STATE_TOP), new_top);
@@ -223,15 +226,16 @@ pub fn vfx_avalanche_render(c: &mut Cpu) -> R<()> {
         .write32(new_top.wrapping_add(8), (flags & 0xffff_fc1f) | 0xe0);
     c.bus.write16(new_top.wrapping_add(0x10), 0xffff);
 
-    // setMatrix(cam->mats[cur], 1).
+    // SetViewportRect(&viewMan->m_ViewRect[cur], 1): the rect stays a pointer (its reader
+    // finds the typed manager around it).
     let vt = c.lw(gfx.wrapping_add(GFX_VTABLE)) as u32;
     let world_now = c.lw(gp.wrapping_sub(GP_AVALANCHE_WORLD)) as u32;
     let cams_now = c.lw(world_now.wrapping_add(WORLD_CAMERA)) as u32;
-    let cam_now = c.read_object::<GameModule, _>(cams_now, |g| g.view_man);
-    let cur_now = c.lw(cam_now.wrapping_add(CAMERA_CURRENT)) as u32;
-    let matrix = cam_now
-        .wrapping_add(CAMERA_MATS)
-        .wrapping_add(cur_now.wrapping_shl(4));
+    let view_man_now = c.read_object::<GameModule, _>(cams_now, |g| g.view_man);
+    let cur_now = current_view(c, view_man_now);
+    let matrix = view_man_now
+        .wrapping_add(VIEW_RECT)
+        .wrapping_add(cur_now.wrapping_mul(RECT_STRIDE));
     let matrix_delta = c.lh(vt.wrapping_add(GFX_SET_MATRIX_DELTA));
     let matrix_fn = c.lw(vt.wrapping_add(GFX_SET_MATRIX_FN)) as u32;
     let matrix_this = sx(gfx.wrapping_add(matrix_delta as u32));
@@ -266,9 +270,6 @@ pub fn vfx_avalanche_render(c: &mut Cpu) -> R<()> {
             let more = (sx(slot) as i64) < (sx(end) as i64);
             if !more {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x002d_9290);
             }
         }
     }
@@ -1095,6 +1096,10 @@ mod tests {
                 let delta = r.next_u32() as i16;
                 put16(c, vt + slot, delta as u16);
                 put32(c, vt + slot + 4, fakes::FAKE + 0x10 * i as u32);
+            }
+            // Half the seeds: the view manager is typed (its block stale).
+            if (seed / 8) % 2 == 1 {
+                hold_live::<ssx3_game_base::view_man::GameViewMan>(c, cam);
             }
         });
     }

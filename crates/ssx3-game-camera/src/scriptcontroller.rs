@@ -25,6 +25,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -447,7 +448,7 @@ pub fn script_camera_algo_ctor(c: &mut Cpu, this: u32) -> R<u32> {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let cams = c.read_object::<GameModule, _>(game, |g| g.view_man);
-    let first = rd32(c, cams.wrapping_add(4));
+    let first = view_camera(c, cams, 0);
     let index = c.read_object::<GameCamera, _>(first, |g| g.script_controller);
     wr32(c, this + 0x18, index);
     let axis = rdq(c, DEFAULT_AXIS);
@@ -1203,6 +1204,11 @@ mod tests {
             put32(c, first + 0xac, r.next_u32());
             rq(c, r, DEFAULT_AXIS);
             args(c, &[OBJ]);
+            // Half the seeds: the view manager is a live typed object with wrong bytes behind
+            // it.
+            if r.next_u32() % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, cams);
+            }
         });
     }
 

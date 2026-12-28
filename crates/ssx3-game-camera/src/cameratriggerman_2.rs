@@ -57,6 +57,8 @@ const APP_GAME: u32 = 0x84;
 const CAM_POSE: u32 = 0x6c0;
 const POSE_SLOT_DELTA: u32 = 0x28;
 const POSE_SLOT_FN: u32 = 0x2c;
+/// `cRider::mPosition`: where the position getter's answer points in the game.
+const RIDER_POSITION: u32 = 0x110;
 
 // The trigger manager `A0`: one active-list struct per rider slot and one trigger stack per
 // rider slot.
@@ -122,6 +124,21 @@ fn rider_position(c: &mut Cpu, cam: u32) -> R<u32> {
     gcall(c, get, [object.wrapping_add(delta)])
 }
 
+/// A corner of the rider's box: the getter's answer is `&rider.position` in the game (the typed
+/// field); any other answer is read through a window (a quadword load ignores the low four
+/// address bits).
+fn corner(c: &mut Cpu, rider: u32, at: u32) -> [FpuF32; 3] {
+    let v = if at == rider.wrapping_add(RIDER_POSITION) && at & 15 == 0 {
+        read_rider(c, rider, |r| r.position).map(f32::to_bits)
+    } else {
+        c.peek_at(&[at], |c| {
+            let v = c.bus.read128(at);
+            [0, 32, 64, 96].map(|bit| (v >> bit) as u32)
+        })
+    };
+    [FpuF32(v[0]), FpuF32(v[1]), FpuF32(v[2])]
+}
+
 /// Mark the camera triggers of a cell's list that hold the rider in the list of active triggers, or
 /// add them to it. Whether game code was called.
 fn mark_triggers(c: &mut Cpu, mut entry: u32, active: u32, cam: u32) -> R<bool> {
@@ -168,14 +185,7 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
     let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
     let min = rider_position(c, cam)?;
     let max = rider_position(c, cam)?;
-    // The getter answers a pointer into the rider.
-    let bounds = c.peek_at(&[min, max], |c| {
-        let corner = |c: &mut Cpu, at| {
-            let v = c.bus.read128(at);
-            [0, 32, 64].map(|bit| FpuF32((v >> bit) as u32))
-        };
-        (corner(c, min), corner(c, max))
-    });
+    let bounds = (corner(c, cam, min), corner(c, cam, max));
     touched_cells(c, nash, bounds, &mut |c, _, cell| {
         mark_triggers(c, cell.others, list_addr, cam)
     })?;
@@ -285,6 +295,8 @@ mod tests {
     const N_FINDID: u32 = FIX + 0x00c;
     const N_POP: u32 = FIX + 0x010;
     const N_REMOVE: u32 = FIX + 0x014;
+    /// Nonzero: the getter answers `&rider.position` (the game's shape).
+    const TYPED: u32 = FIX + 0x018;
     const T_CONTAINS: u32 = FIX + 0x080;
     const T_FIND: u32 = FIX + 0x180;
     const T_FINDID: u32 = FIX + 0x280;
@@ -299,8 +311,9 @@ mod tests {
     const ROOT: u32 = FIX + 0x1100;
     const THIS: u32 = FIX + 0x1400;
     const CAM: u32 = FIX + 0x1800;
-    const POSE_VT: u32 = FIX + 0x2200;
-    const VOL: u32 = FIX + 0x2300;
+    /// The pose table and the volume lie past the rider's 0xb40 bytes (it can be adopted).
+    const POSE_VT: u32 = FIX + 0x3000;
+    const VOL: u32 = FIX + 0x3100;
     const VOL_VT: u32 = FIX + 0x2400;
     const TRIG: u32 = FIX + 0x2500;
     const TRIG2: u32 = FIX + 0x2540;
@@ -442,7 +455,11 @@ mod tests {
             );
         }
         let n = next_call(c, N_POSITION);
-        answer(c, POSITIONS + 0x10 * n.min(2));
+        if c.bus.read32(TYPED) != 0 {
+            answer(c, CAM + RIDER_POSITION);
+        } else {
+            answer(c, POSITIONS + 0x10 * n.min(2));
+        }
     }
 
     fn fake_contains(c: &mut Cpu) {
@@ -511,7 +528,9 @@ mod tests {
             prev_cell(fake_contains),
         );
         c.bus.write32(GATE, MAGIC);
-        for at in [N_POSITION, N_CONTAINS, N_FIND, N_FINDID, N_POP, N_REMOVE] {
+        for at in [
+            N_POSITION, N_CONTAINS, N_FIND, N_FINDID, N_POP, N_REMOVE, TYPED,
+        ] {
             c.bus.write32(at, 0);
         }
     }
@@ -564,6 +583,15 @@ mod tests {
         for (at, corner) in [(POSITIONS, min), (POSITIONS + 0x10, max)] {
             for (i, v) in corner.into_iter().enumerate() {
                 put32(c, at + 4 * i as u32, v.to_bits());
+            }
+        }
+        // A third of the seeds take the game's shape: the getter answers the rider's position
+        // (both corners the same point), adopted with wrong bytes behind it in half of them.
+        let typed = r.next_u32() % 3;
+        if typed != 0 {
+            put32(c, TYPED, 1);
+            for (i, v) in min.into_iter().enumerate() {
+                put32(c, CAM + RIDER_POSITION + 4 * i as u32, v.to_bits());
             }
         }
 
@@ -652,6 +680,9 @@ mod tests {
         c.g[A0][0] = sx(THIS);
         c.g[A1][0] = sx(CAM);
         c.pc = ENTRY;
+        if typed == 2 {
+            crate::difftest::adopt_stale::<ssx3_game_base::race::Rider>(c, CAM);
+        }
     }
 
     /// The walk is one function here: the calls of the old one for its parts do not count. The

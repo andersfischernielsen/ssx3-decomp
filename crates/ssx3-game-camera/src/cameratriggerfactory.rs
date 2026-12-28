@@ -26,10 +26,14 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::race::{ChaseAlgorithm, with_chase};
+use ssx3_game_base::race::{ChaseAlgorithm, Rider, read_rider, with_chase};
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
+
+/// `cRider::mPosition`: where the rider's position getter points, the point the camera
+/// triggers test.
+const RIDER_POSITION: u32 = 0x110;
 
 // --- Guest functions still called by address. ------------------------------------------------
 
@@ -497,7 +501,7 @@ pub fn camera_sphere_trigger_contains_point(c: &mut Cpu, trigger: u32, point: u3
         let translate = [VuF32((-px).0), VuF32((-py).0), VuF32((-pz).0), VuF32::ONE];
         m[3] = vmat_row(&m, translate);
 
-        let pt = c.peek_at(&[point], |c| rdq(c, point));
+        let pt = point_at(c, point);
         let q = vmat_row(&m, pt);
         let fx = FpuF32(q[0].0);
         let fy = FpuF32(q[1].0);
@@ -509,6 +513,18 @@ pub fn camera_sphere_trigger_contains_point(c: &mut Cpu, trigger: u32, point: u3
         let sum = sum + z2;
         Ok(sum.le(FpuF32::ONE) as u32)
     })
+}
+
+/// The point `p` of the test: in the game the rider's position (`&rider.position`, the typed
+/// field when a typed rider lives there), else the quadword read through a window (a quadword
+/// load ignores the low four address bits).
+fn point_at(c: &mut Cpu, point: u32) -> V4 {
+    let rider = point.wrapping_sub(RIDER_POSITION);
+    if point & 15 == 0 && c.live_object::<Rider>(rider).is_some() {
+        read_rider(c, rider, |r| r.position).map(|f| VuF32(f.to_bits()))
+    } else {
+        c.peek_at(&[point], |c| rdq(c, point))
+    }
 }
 
 // --- The vector max. --------------------------------------------------------------------------
@@ -783,6 +799,8 @@ mod tests {
     const OWNER: u32 = FIX + 0x7300;
     const VT2: u32 = FIX + 0x7400;
     const VEC: u32 = FIX + 0x8000;
+    /// The rider whose position is the point (the game's shape), clear of the other objects.
+    const RIDER_AT: u32 = FIX + 0x1_0000;
 
     /// Virtual reset targets: two real guest functions with override slots, faked here.
     const RESET_TARGET_A: u32 = 0x0016_6c60;
@@ -1221,11 +1239,22 @@ mod tests {
                 let d: f32 = if seed % 2 == 0 { 0.001 } else { 100.0 };
                 c.f[12] = r.next_u32();
                 c.f[13] = r.next_u32();
-                put32(c, POINT, (f32::from_bits(px) + d).to_bits());
-                put32(c, POINT + 4, (f32::from_bits(py) - d).to_bits());
-                put32(c, POINT + 8, (f32::from_bits(pz) + d).to_bits());
-                put32(c, POINT + 0xc, 1.0f32.to_bits());
-                args(c, &[TRIGGER, POINT]);
+                // Half the seeds take the game's shape: the point is a typed rider's position,
+                // adopted with wrong bytes behind it.
+                let typed = seed / 2 % 2 == 1;
+                let point = if typed {
+                    RIDER_AT + RIDER_POSITION
+                } else {
+                    POINT
+                };
+                put32(c, point, (f32::from_bits(px) + d).to_bits());
+                put32(c, point + 4, (f32::from_bits(py) - d).to_bits());
+                put32(c, point + 8, (f32::from_bits(pz) + d).to_bits());
+                put32(c, point + 0xc, 1.0f32.to_bits());
+                args(c, &[TRIGGER, point]);
+                if typed {
+                    crate::difftest::adopt_stale::<Rider>(c, RIDER_AT);
+                }
             },
         );
     }

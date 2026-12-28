@@ -48,6 +48,7 @@ use ssx3_game_base::race::{
 };
 use ssx3_game_base::section_cache::{move_view, set_view_in_use, streamer};
 use ssx3_game_base::tick;
+use ssx3_game_base::view_man::{read_view_man, view_camera, view_count};
 use ssx3_game_base::world::current_cache;
 
 pub mod preview;
@@ -395,11 +396,11 @@ pub fn game_camera_reset_all_chase_controllers(c: &mut Cpu) -> R<()> {
     if cameras == 0 {
         return Ok(());
     }
-    let first = rd32(c, cameras + 4);
+    let first = view_camera(c, cameras, 0);
     let controller = cam_word(c, first, |g| g.chase_controller);
     gcall(c, RESET_STATE, [controller])?;
-    if (rd32(c, cameras) as i32) >= 2 {
-        let second = rd32(c, cameras + 8);
+    if (read_view_man(c, cameras, |v| v.num_players) as i32) >= 2 {
+        let second = view_camera(c, cameras, 1);
         let controller = cam_word(c, second, |g| g.chase_controller);
         gcall(c, RESET_STATE, [controller])?;
     }
@@ -2638,7 +2639,7 @@ pub fn camera_wobble_update_target(c: &mut Cpu, this: u32, amount: FpuF32) -> R<
 pub fn game_camera_update_stream_view(c: &mut Cpu, this: u32) -> R<()> {
     let game = game_module(c);
     let cameras = c.read_object::<GameModule, _>(game, |g| g.view_man);
-    let mode = rd32(c, cameras + 0x10);
+    let mode = view_count(c, cameras);
     let raw = cam_f(c, this, |g| g.far);
     let r = if mode != 1 {
         let top = lit(c, 0x6c68);
@@ -4299,6 +4300,7 @@ mod tests {
     use crate::difftest::hold_live;
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
     // The chase algorithm's old byte offsets, for the fixtures that write the block raw.
     const CA_POS: u32 = 0x20;
@@ -4610,6 +4612,11 @@ mod tests {
                 let (a, b) = (r.next_u32(), r.next_u32());
                 put32(c, CTL1 + 0xa8, a);
                 put32(c, CTL2 + 0xa8, b);
+                // Half the seeds: the view manager is a live typed object with wrong bytes
+                // behind it.
+                if cameras != 0 && r.next_u32() % 2 == 1 {
+                    crate::difftest::adopt_stale::<GameViewMan>(c, CAMS);
+                }
             },
         );
     }
@@ -6504,6 +6511,11 @@ mod tests {
                 c.f[13] = rf(r);
                 put32(c, K_REAL_SET_VIEW, 1);
                 args(c, &[K_THIS]);
+                // Half the seeds: the view manager is a live typed object with wrong bytes
+                // behind it.
+                if r.next_u32() % 2 == 1 {
+                    crate::difftest::adopt_stale::<GameViewMan>(c, CAMS);
+                }
             },
         );
     }

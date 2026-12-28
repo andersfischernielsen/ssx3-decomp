@@ -9,8 +9,9 @@
 //! `AttachedEmitterTypeData_GlobalCtors2` calls it natively for `(1, 0xffff)` and passes its
 //! live `v0` through.
 //!
-//! `RiderBase_CtorAttackFX` and `RiderBase_DtorAttackFX` keep their guest object layout (`*this`
-//! base pointer, table words at `+0x6e8`/`+0x6d0`/`+0x6c0`, rider sub-object at `+0xb0`). When
+//! `RiderBase_CtorAttackFX` and `RiderBase_DtorAttackFX` (`cPunchFX`) reach the rider through the
+//! part's `_vb$6cRider` word (`*this`, `vbase`/`set_vbase`); the rider's table words at
+//! `+0x6e8`/`+0x6d0`/`+0x6c0` (its vtables) stay guest words, the rider sub-object is at `+0xb0`. When
 //! the argument/flags word is zero they copy the two static table images (`0x0048_87d8`,
 //! 0x48 bytes, and `0x0048_8820`, 0xb0 bytes) into a `with_stack` frame the size of the old one
 //! and patch their entry-8 halfwords with the sign-extended delta; the object fields then point
@@ -40,6 +41,7 @@ use ssx3_game_base::lighting::{
 };
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::race::rider_handler::with_punch_fx;
+use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_base::world::world_painter_man;
 
 type R<T> = Result<T, Unwound>;
@@ -222,37 +224,37 @@ pub fn rider_base_ctor_attack_fx(c: &mut Cpu, this_full: u64, arg_full: u64) -> 
     with_stack(c, 0x130, |c, frame| {
         if arg_full != 0 {
             let sub = this.wrapping_add(ATTACK_FX_SUB_OFF);
-            c.sw(this, sx(sub));
+            set_vbase(c, this, sub);
             let _ = call_full(c, RIDER_CTOR, [sx(sub), 0, 0, 0, 0, 0, 0, 0])?;
         }
-        let vbase = c.lw(this) as u32;
-        c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_1), TABLE_1 as u64);
-        let vbase = c.lw(this) as u32;
+        let rider = vbase(c, this);
+        c.sw(rider.wrapping_add(ATTACK_FX_FIELD_TABLE_1), TABLE_1 as u64);
+        let rider = vbase(c, this);
         c.sw(
-            vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_OTHER),
+            rider.wrapping_add(ATTACK_FX_FIELD_TABLE_OTHER),
             TABLE_OTHER as u64,
         );
-        let vbase = c.lw(this) as u32;
-        c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_2), TABLE_2 as u64);
+        let rider = vbase(c, this);
+        c.sw(rider.wrapping_add(ATTACK_FX_FIELD_TABLE_2), TABLE_2 as u64);
         if arg_full == 0 {
             copy_table_chunks(c, TABLE_1, frame, 2);
-            let vbase = c.lw(this) as u32;
+            let rider = vbase(c, this);
             let tail = c.bus.read64(TABLE_1.wrapping_add(0x40));
             c.bus.write64(frame.wrapping_add(0x40), tail);
-            c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_1), frame as u64);
-            let vbase2 = c.lw(this) as u32;
-            let delta = this.wrapping_sub(vbase2.wrapping_sub(ATTACK_FX_SUB_OFF));
+            c.sw(rider.wrapping_add(ATTACK_FX_FIELD_TABLE_1), frame as u64);
+            let rider2 = vbase(c, this);
+            let delta = this.wrapping_sub(rider2.wrapping_sub(ATTACK_FX_SUB_OFF));
             let patched = (c.lhu(TABLE_1.wrapping_add(8)) as u32).wrapping_add(delta) as u16;
             c.sh(frame.wrapping_add(8), patched as u64);
             copy_table_chunks(c, TABLE_2, frame.wrapping_add(0x50), 5);
-            let vbase3 = c.lw(this) as u32;
+            let rider3 = vbase(c, this);
             let tail0 = c.bus.read64(TABLE_2.wrapping_add(0xa0));
             let tail1 = c.bus.read64(TABLE_2.wrapping_add(0xa8));
             c.bus.write64(frame.wrapping_add(0xf0), tail0);
             c.bus.write64(frame.wrapping_add(0xf8), tail1);
             let patched2 = (c.lhu(TABLE_2.wrapping_add(8)) as u32).wrapping_add(delta) as u16;
             c.sw(
-                vbase3.wrapping_add(ATTACK_FX_FIELD_TABLE_2),
+                rider3.wrapping_add(ATTACK_FX_FIELD_TABLE_2),
                 frame.wrapping_add(0x50) as u64,
             );
             c.sh(frame.wrapping_add(0x58), patched2 as u64);
@@ -269,41 +271,41 @@ pub fn rider_base_ctor_attack_fx(c: &mut Cpu, this_full: u64, arg_full: u64) -> 
 pub fn rider_base_dtor_attack_fx(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     let this = this_full as u32;
     with_stack(c, 0x130, |c, frame| {
-        let vbase = c.lw(this) as u32;
-        c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_1), TABLE_1 as u64);
-        let vbase = c.lw(this) as u32;
+        let rider = vbase(c, this);
+        c.sw(rider.wrapping_add(ATTACK_FX_FIELD_TABLE_1), TABLE_1 as u64);
+        let rider = vbase(c, this);
         c.sw(
-            vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_OTHER),
+            rider.wrapping_add(ATTACK_FX_FIELD_TABLE_OTHER),
             TABLE_OTHER as u64,
         );
-        let vbase = c.lw(this) as u32;
-        c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_2), TABLE_2 as u64);
+        let rider = vbase(c, this);
+        c.sw(rider.wrapping_add(ATTACK_FX_FIELD_TABLE_2), TABLE_2 as u64);
         if flags_full == 0 {
             copy_table_chunks(c, TABLE_1, frame, 2);
-            let vbase = c.lw(this) as u32;
+            let rider = vbase(c, this);
             let tail = c.bus.read64(TABLE_1.wrapping_add(0x40));
             c.bus.write64(frame.wrapping_add(0x40), tail);
-            c.sw(vbase.wrapping_add(ATTACK_FX_FIELD_TABLE_1), frame as u64);
-            let vbase2 = c.lw(this) as u32;
-            let delta = this.wrapping_sub(vbase2.wrapping_sub(ATTACK_FX_SUB_OFF));
+            c.sw(rider.wrapping_add(ATTACK_FX_FIELD_TABLE_1), frame as u64);
+            let rider2 = vbase(c, this);
+            let delta = this.wrapping_sub(rider2.wrapping_sub(ATTACK_FX_SUB_OFF));
             let patched = (c.lhu(TABLE_1.wrapping_add(8)) as u32).wrapping_add(delta) as u16;
             c.sh(frame.wrapping_add(8), patched as u64);
             copy_table_chunks(c, TABLE_2, frame.wrapping_add(0x50), 5);
-            let vbase3 = c.lw(this) as u32;
+            let rider3 = vbase(c, this);
             let tail0 = c.bus.read64(TABLE_2.wrapping_add(0xa0));
             let tail1 = c.bus.read64(TABLE_2.wrapping_add(0xa8));
             c.bus.write64(frame.wrapping_add(0xf0), tail0);
             c.bus.write64(frame.wrapping_add(0xf8), tail1);
             let patched2 = (c.lhu(TABLE_2.wrapping_add(8)) as u32).wrapping_add(delta) as u16;
             c.sw(
-                vbase3.wrapping_add(ATTACK_FX_FIELD_TABLE_2),
+                rider3.wrapping_add(ATTACK_FX_FIELD_TABLE_2),
                 frame.wrapping_add(0x50) as u64,
             );
             c.sh(frame.wrapping_add(0x58), patched2 as u64);
         }
         if flags_full & 2 != 0 {
-            let vbase = c.lw(this);
-            let _ = call_full(c, RIDER_DTOR, [vbase, 0, 0, 0, 0, 0, 0, 0])?;
+            let rider = sx(vbase(c, this));
+            let _ = call_full(c, RIDER_DTOR, [rider, 0, 0, 0, 0, 0, 0, 0])?;
         }
         if flags_full & 1 == 0 {
             return Ok(0);
@@ -434,10 +436,11 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, elf_image, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
 
@@ -665,6 +668,10 @@ mod tests {
         c.g[A1][0] = arg;
         c.g[A2][0] = r.next_u32() as u64;
         c.g[A3][0] = r.next_u32() as u64;
+        // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+        if (seed / 16) % 2 == 1 {
+            adopt_stale::<VbPtr>(c, this);
+        }
     }
 
     #[test]
@@ -715,6 +722,10 @@ mod tests {
         c.g[A1][0] = flags;
         c.g[A2][0] = r.next_u32() as u64;
         c.g[A3][0] = r.next_u32() as u64;
+        // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+        if (seed / 16) % 2 == 1 {
+            adopt_stale::<VbPtr>(c, this);
+        }
     }
 
     #[test]

@@ -27,6 +27,7 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     WIPEOUT_MOTION, read_wipeout_motion, with_board_trail_fx,
 };
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -43,7 +44,8 @@ const EVENT_FLAGS_IS_SET: u32 = 0x0014_46a0;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
 
-/// `cBoardTrailFX` / rider / handler / anim controller fields.
+/// `cBoardTrailFX` / rider / handler / anim controller fields. `SELF_OWNER` is the part's
+/// `_vb$6cRider` word (`vbase`).
 const SELF_OWNER: u32 = 0x00;
 const EVENTS_OFFSET: u32 = 0xb0;
 const ANIM_ID_GET_GOING: u32 = 0x16;
@@ -100,10 +102,10 @@ fn switch_surface(c: &mut Cpu, fx: u32, owner: u32) -> u64 {
 /// is reloaded from `owner+0x784` for the sequence and second sequence calls, and the sequence
 /// pointer's low word is sign-extended after `+0xb0` for the event-flags calls.
 pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
-    let owner_full = c.lw(fx.wrapping_add(SELF_OWNER));
+    let owner_full = sx(vbase(c, fx.wrapping_add(SELF_OWNER)));
     let state = call_full(c, RIDER_GET_MAIN_STATE, [owner_full, 0, 0, 0, 0, 0, 0, 0])?;
     if state == 2 {
-        let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
+        let owner = vbase(c, fx.wrapping_add(SELF_OWNER));
         let handler = read_rider(c, owner, |r| r.rider_handler);
         let hidden = read_wipeout_motion(c, handler.wrapping_add(WIPEOUT_MOTION), |m| {
             m.wipeout_motion_state
@@ -112,10 +114,10 @@ pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
             return Ok(0);
         }
     } else {
-        let owner_full = c.lw(fx.wrapping_add(SELF_OWNER));
+        let owner_full = sx(vbase(c, fx.wrapping_add(SELF_OWNER)));
         let state = call_full(c, RIDER_GET_MAIN_STATE, [owner_full, 0, 0, 0, 0, 0, 0, 0])?;
         if state != 0 {
-            let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
+            let owner = vbase(c, fx.wrapping_add(SELF_OWNER));
             let (in_nis, hidden_nis, show_board_fx, on_ground_nis) = read_rider(c, owner, |r| {
                 (
                     r.is_in_nis,
@@ -134,14 +136,14 @@ pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
         }
     }
 
-    let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
+    let owner = vbase(c, fx.wrapping_add(SELF_OWNER));
     let anim = read_rider(c, owner, |r| r.rider_anim) as i32 as i64 as u64;
     let anim_id = call_full(
         c,
         ANIM_GET_CURRENT_ID,
         [anim, ANIM_LAYER as u64, 0, 0, 0, 0, 0, 0],
     )?;
-    let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
+    let owner = vbase(c, fx.wrapping_add(SELF_OWNER));
     if anim_id == ANIM_ID_GET_GOING as u64 {
         let anim = read_rider(c, owner, |r| r.rider_anim) as i32 as i64 as u64;
         let seq = call_full(
@@ -151,7 +153,7 @@ pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
         )?;
         let events = sx((seq as u32).wrapping_add(EVENTS_OFFSET));
         let flags0 = call_full(c, EVENT_FLAGS_IS_SET, [events, 0, 0, 0, 0, 0, 0, 0])?;
-        let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
+        let owner = vbase(c, fx.wrapping_add(SELF_OWNER));
         if flags0 != 0 {
             let anim = read_rider(c, owner, |r| r.rider_anim) as i32 as i64 as u64;
             let seq = call_full(
@@ -164,7 +166,7 @@ pub fn c_board_trail_fx_is_active(c: &mut Cpu, fx: u32) -> R<u64> {
             if flags1 == 0 {
                 return Ok(0);
             }
-            let owner = c.lw(fx.wrapping_add(SELF_OWNER)) as u32;
+            let owner = vbase(c, fx.wrapping_add(SELF_OWNER));
             return Ok(switch_surface(c, fx, owner));
         }
         return Ok(switch_surface(c, fx, owner));
@@ -202,10 +204,11 @@ mod tests {
     use super::*;
     const STATE_HIDDEN: u32 = 0x30;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
+    use ssx3_game_base::vbase::adopt_vbase;
     use std::ptr::addr_of_mut;
 
     const OWNER_STATE: u32 = 0x77c;
@@ -339,7 +342,7 @@ mod tests {
             let at = c.bus.read32(CFG_MUT_STATE_ADDR);
             if at != 0 {
                 let val = c.bus.read32(CFG_MUT_STATE_VAL);
-                c.bus.write32(at, val);
+                store32(c, at, val);
             }
         }
         c.g[V0][0] = answer;
@@ -361,7 +364,7 @@ mod tests {
         let at = c.bus.read32(CFG_MUT_ANIM_ADDR);
         if at != 0 {
             let val = c.bus.read32(CFG_MUT_ANIM_VAL);
-            c.bus.write32(at, val);
+            store32(c, at, val);
         }
         c.g[V0][0] = c.bus.read64(CFG_ANIM_ID);
         c.pc = if c.bus.read32(CFG_UNWIND) & 4 != 0 {
@@ -390,7 +393,7 @@ mod tests {
             let at = c.bus.read32(CFG_MUT_SEQ_ADDR);
             if at != 0 {
                 let val = c.bus.read32(CFG_MUT_SEQ_VAL);
-                c.bus.write32(at, val);
+                store32(c, at, val);
             }
         }
         c.g[V0][0] = answer;
@@ -645,6 +648,11 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
+            // Odd seeds: the part's `_vb$6cRider` word is a live typed word (after every raw
+            // write; the state fake's mutation of it goes through `store32`).
+            if seed % 2 == 1 {
+                adopt_vbase(c, FX + SELF_OWNER);
+            }
         });
     }
 }

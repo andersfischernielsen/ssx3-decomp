@@ -8,7 +8,8 @@
 //! fills the blocks with their fixed words, allocates the `BoneIndicies` block, and runs the
 //! configure/setup/reset calls. It returns its whole incoming `this`.
 //!
-//! Guest objects, the static vtable tables and the gp-relative `.sdata` float literals stay at
+//! The part's `_vb$6cRider` word (`+0`) goes through `vbase`/`set_vbase`; the rider's hook words
+//! (`+0x6c0`/`+0x6d0`/`+0x6e8`) stay raw. Guest objects, the static vtable tables and the gp-relative `.sdata` float literals stay at
 //! their real addresses and layouts; the spray-table words are exact bit patterns (the twenty
 //! gp-loaded words are embedded as their real ELF literal bits; no float arithmetic happens here).
 //! Calls into register-level code go by address with whole 64-bit register arguments where they
@@ -16,17 +17,16 @@
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
 //! the published vtable-table scratch), stale argument registers for callees that ignore them,
-//! and the constructors' incidental scratch registers. Loop back edges keep the old event
-//! checks, though native code charges no cycles so the 60 Hz fixtures never make an event due.
+//! the constructors' incidental scratch registers and event delivery at the loop back edges.
 //! Kernel services: none.
 
 use crate::abi::{arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::with_dynamic_spray_fx;
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -66,9 +66,6 @@ const TABLE_B_LOOP_BYTES: u32 = 0xa0;
 const TABLE_B_DST_OFFSET: u32 = 0x50;
 const TABLE_DELTA_OFFSET: u32 = 0x08;
 const TABLE_B_PATCH_OFFSET: u32 = 0x58;
-const COPY_LOOP_HEAD: u32 = 0x002d_e544;
-const FILL_LOOP_HEAD: u32 = 0x002d_e5a8;
-const EMITTER_LOOP_HEAD: u32 = 0x002d_e660;
 
 /// Default owner words written before the allocations.
 const FX_F8_BITS: u32 = 0x4248_0000;
@@ -657,15 +654,15 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// Write the three hook pointers on the virtual base, then (when `in_charge == 0`) copy and
 /// delta-patch the two static vtable tables into `frame` and repoint `+0x6e8`/`+0x6c0`.
 fn install_rider_tables(c: &mut Cpu, this: u32, in_charge: u64, frame: u32) {
-    let vbase = c.bus.read32(this.wrapping_add(FX_VBASE));
+    let owner = vbase(c, this.wrapping_add(FX_VBASE));
     c.bus
-        .write32(vbase.wrapping_add(OWNER_HOOK_6E8), DYNAMIC_TABLE_A);
-    let vbase = c.bus.read32(this.wrapping_add(FX_VBASE));
+        .write32(owner.wrapping_add(OWNER_HOOK_6E8), DYNAMIC_TABLE_A);
+    let owner = vbase(c, this.wrapping_add(FX_VBASE));
     c.bus
-        .write32(vbase.wrapping_add(OWNER_HOOK_6D0), OWNER_HOOK_STATIC_6D0);
-    let vbase = c.bus.read32(this.wrapping_add(FX_VBASE));
+        .write32(owner.wrapping_add(OWNER_HOOK_6D0), OWNER_HOOK_STATIC_6D0);
+    let owner = vbase(c, this.wrapping_add(FX_VBASE));
     c.bus
-        .write32(vbase.wrapping_add(OWNER_HOOK_6C0), DYNAMIC_TABLE_B);
+        .write32(owner.wrapping_add(OWNER_HOOK_6C0), DYNAMIC_TABLE_B);
     if in_charge != 0 {
         return;
     }
@@ -678,16 +675,13 @@ fn install_rider_tables(c: &mut Cpu, this: u32, in_charge: u64, frame: u32) {
         copy_chunk(c, src, dst);
         src = src.wrapping_add(TABLE_CHUNK);
         dst = dst.wrapping_add(TABLE_CHUNK);
-        if src != end_a && event_due(c) {
-            deliver_event_here(c, COPY_LOOP_HEAD);
-        }
     }
-    let owner = c.bus.read32(this.wrapping_add(FX_VBASE));
+    let owner = vbase(c, this.wrapping_add(FX_VBASE));
     let tail = c.bus.read64(src);
     c.bus.write64(dst, tail);
     c.bus.write32(owner.wrapping_add(OWNER_HOOK_6E8), frame);
 
-    let rider = c.bus.read32(this.wrapping_add(FX_VBASE));
+    let rider = vbase(c, this.wrapping_add(FX_VBASE));
     let offset = this.wrapping_sub(rider.wrapping_sub(RIDER_OFFSET));
     let patch_a = (c
         .bus
@@ -704,11 +698,8 @@ fn install_rider_tables(c: &mut Cpu, this: u32, in_charge: u64, frame: u32) {
         copy_chunk(c, src, dst);
         src = src.wrapping_add(TABLE_CHUNK);
         dst = dst.wrapping_add(TABLE_CHUNK);
-        if src != end_b && event_due(c) {
-            deliver_event_here(c, FILL_LOOP_HEAD);
-        }
     }
-    let owner = c.bus.read32(this.wrapping_add(FX_VBASE));
+    let owner = vbase(c, this.wrapping_add(FX_VBASE));
     let patch_base = c
         .bus
         .read16(DYNAMIC_TABLE_B.wrapping_add(TABLE_DELTA_OFFSET)) as u32;
@@ -739,7 +730,7 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
     with_frame(c, FRAME_SIZE, |c, frame| {
         if in_charge_full != 0 {
             let rider = this.wrapping_add(RIDER_OFFSET);
-            c.bus.write32(this.wrapping_add(FX_VBASE), rider);
+            set_vbase(c, this.wrapping_add(FX_VBASE), rider);
             let _ = gcall(c, RIDER_CTOR, [rider])?;
         }
 
@@ -766,12 +757,9 @@ pub fn dynamic_spray_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) -
         c.bus.write32(emitter_pool, EMITTER_COUNT);
         let emitter_array = emitter_pool.wrapping_add(EMITTER_ARRAY_OFFSET);
         let mut elem = emitter_array;
-        for i in 0..EMITTER_COUNT {
+        for _ in 0..EMITTER_COUNT {
             let _ = gcall(c, EMITTER_CTOR, [elem])?;
             elem = elem.wrapping_add(EMITTER_STRIDE);
-            if i + 1 < EMITTER_COUNT && event_due(c) {
-                deliver_event_here(c, EMITTER_LOOP_HEAD);
-            }
         }
         with_dynamic_spray_fx(c, this, |d| d.emitters = emitter_array);
 
@@ -828,10 +816,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `boardwakefx_16`).
@@ -994,8 +983,8 @@ mod tests {
     // four virtual-base choices exercise zero/positive/negative patch deltas; the ten emitter
     // constructors, the three allocations, the ten spray blocks (with the twenty gp-relative
     // literal words seeded to their real ELF bits) and the three final calls all run; the whole
-    // noncanonical `this` is returned. Not reached: callee unwinds and event delivery at the
-    // copy/emitter loop back edges (the 60 Hz fixture has no due event).
+    // noncanonical `this` is returned; half the seeds adopt the part's `_vb$6cRider` word. Not
+    // reached: callee unwinds.
 
     #[test]
     fn dynamic_spray_fx_ctor_boundary() {
@@ -1038,6 +1027,10 @@ mod tests {
                 c.f[13] = r.edge_f32();
                 c.f[14] = r.edge_f32();
                 c.f[15] = r.edge_f32();
+                // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write.
+                if (seed / 2) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, this);
+                }
             },
             fakes::kernel_map,
             &[],

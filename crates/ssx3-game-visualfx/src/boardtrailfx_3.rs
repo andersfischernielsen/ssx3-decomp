@@ -4,7 +4,8 @@
 //!
 //! Guest objects, the transition manager's fields, the rider/model/skeleton trail state and the
 //! gp-relative globals stay in guest RAM at their original addresses and layouts, reached through
-//! the named offsets below. Calls into code that is still register-level stay whole-64-bit
+//! the named offsets below; the power-up trail's `_vb$6cRider` word (`+0x0`) goes through `vbase`.
+//! Calls into code that is still register-level stay whole-64-bit
 //! `call_full` calls by address (the transition manager base constructor, `SaveViewport`, the
 //! trail glow helpers and `Rider_GetMainState`); the force-on virtual draw entry resolves through
 //! the app's viewport table and calls by address.
@@ -30,8 +31,10 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, X};
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
+use ssx3_game_base::lighting::HANDLER_PLAYER_LIGHTS;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_trick_boost_fx, with_trick_boost_fx};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -39,7 +42,10 @@ type R<T> = Result<T, Unwound>;
 
 const GAME_PROCESS_CTOR: u32 = 0x0035_4648;
 const SAVE_VIEWPORT: u32 = 0x002e_aa28;
+/// `cPlayerLights::BoardIsAdditive(lights, on)` (0x392de8; override name `FXTrail_SetFlagA4`).
 const FX_TRAIL_SET_FLAG: u32 = 0x0039_2de8;
+/// `cPlayerLights::AddDirectional(lights, colour, direction, ..)` (0x392d90; override name
+/// `FXTrail_AddPoint`).
 const FX_TRAIL_ADD: u32 = 0x0039_2d90;
 const RIDER_GET_MAIN_STATE: u32 = 0x0011_fe98;
 
@@ -68,8 +74,6 @@ const GP_TRAIL_OVERRIDE: u32 = 0x1630;
 
 /// The 0x40-byte stride shift of the trail history slots.
 const NODE_SHIFT: u32 = 6;
-/// The model's glow trail object (`model + 0xd30`).
-const MODEL_TRAIL: u32 = 0xd30;
 
 /// `cTrickBoostFX` fields (typed through `TrickBoostFx`; the raw offsets are the history-key address and
 /// the fallback for a cursor past the three slots).
@@ -357,7 +361,8 @@ pub fn rider_base_update_power_up_trail(c: &mut Cpu, this: u32, a3_full: u64) ->
     with_frame(c, 0xc0, |c, base| {
         let gp = c.g[GP][0] as u32;
         let override_on = rd32(c, gp.wrapping_add(GP_TRAIL_OVERRIDE)) != 0;
-        let rider = rd32(c, this);
+        // The part's `_vb$6cRider` word: nothing below rewrites it, so it is read once.
+        let rider = vbase(c, this);
         let speed = if override_on {
             FpuF32::from_f32(10.0)
         } else {
@@ -365,9 +370,10 @@ pub fn rider_base_update_power_up_trail(c: &mut Cpu, this: u32, a3_full: u64) ->
         };
         let has_speed = FpuF32::ZERO.lt(speed);
         if has_speed {
-            let model = read_rider(c, rider, |r| r.rider_handler);
-            let trail = sx(model.wrapping_add(MODEL_TRAIL)) as u64;
-            call_full(c, FX_TRAIL_SET_FLAG, [trail, 1, 0, 0, 0, 0, 0, 0])?;
+            // The handler's `cPlayerLights` (its methods are still called by address).
+            let handler = read_rider(c, rider, |r| r.rider_handler);
+            let lights = sx(handler.wrapping_add(HANDLER_PLAYER_LIGHTS));
+            call_full(c, FX_TRAIL_SET_FLAG, [lights, 1, 0, 0, 0, 0, 0, 0])?;
 
             // The glow call's size (three floats) and colour (four words) records.
             wr32(c, base, GLOW_SIZE);
@@ -377,19 +383,17 @@ pub fn rider_base_update_power_up_trail(c: &mut Cpu, this: u32, a3_full: u64) ->
             wr32(c, base.wrapping_add(0x14), 0);
             wr32(c, base.wrapping_add(0x18), ONE_BITS);
             wr32(c, base.wrapping_add(0x1c), 0);
-            let rider_now = rd32(c, this);
-            let trail =
-                sx(read_rider(c, rider_now, |r| r.rider_handler).wrapping_add(MODEL_TRAIL)) as u64;
-            let color = sx(base.wrapping_add(0x10)) as u64;
-            let size = sx(base) as u64;
-            call_full(c, FX_TRAIL_ADD, [trail, color, size, a3_full, 0, 0, 0, 0])?;
+            let handler = read_rider(c, rider, |r| r.rider_handler);
+            let lights = sx(handler.wrapping_add(HANDLER_PLAYER_LIGHTS));
+            let color = sx(base.wrapping_add(0x10));
+            let size = sx(base);
+            call_full(c, FX_TRAIL_ADD, [lights, color, size, a3_full, 0, 0, 0, 0])?;
         }
         if !has_speed {
             with_trick_boost_fx(c, this, |t| t.num_active_blur_buffers = 0);
             return Ok(());
         }
-        let rider_arg = sx(rd32(c, this));
-        let state = call_full(c, RIDER_GET_MAIN_STATE, [rider_arg, 0, 0, 0, 0, 0, 0, 0])?;
+        let state = call_full(c, RIDER_GET_MAIN_STATE, [sx(rider), 0, 0, 0, 0, 0, 0, 0])?;
         if state != 1 {
             with_trick_boost_fx(c, this, |t| t.num_active_blur_buffers = 0);
             return Ok(());
@@ -410,7 +414,6 @@ pub fn rider_base_update_power_up_trail(c: &mut Cpu, this: u32, a3_full: u64) ->
         } else {
             3
         };
-        let rider = rd32(c, this);
         if history_due {
             with_trick_boost_fx(c, this, |t| {
                 t.num_active_blur_buffers = new_count as i32;
@@ -718,6 +721,7 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, V0};
+    use ssx3_game_base::vbase::adopt_vbase;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardtrailfx_3`).
     const GATE: u32 = DATA + 0x3d50;
@@ -1214,7 +1218,8 @@ mod tests {
     // finite) vs not; glow calls skipped/present; glow size/colour journaled; main state whole
     // 64-bit == 1 vs other (0, 2, -1, noncanonical high bit); count clamp below/above 4 and
     // negative counts; cursor 0..3 and -1 (signed modulo); trail history sampled, edges and all
-    // four slots written; unwind at each of the three calls. Not reached: the >60 Hz history-hold
+    // four slots written; unwind at each of the three calls; half the seeds with a typed
+    // `_vb$6cRider` word. Not reached: the >60 Hz history-hold
     // branch (boundary tests run at 60 Hz; the typed body keeps the old hand body's frame clock).
 
     #[test]
@@ -1288,6 +1293,11 @@ mod tests {
             c.g[A3][0] = if seed % 6 == 0 { 0 } else { full64(&mut r) };
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
+            // Half the seeds: the part's `_vb$6cRider` word is a live typed word (after every
+            // raw write).
+            if (seed / 2) % 2 == 1 {
+                adopt_vbase(c, THIS);
+            }
         });
     }
 }

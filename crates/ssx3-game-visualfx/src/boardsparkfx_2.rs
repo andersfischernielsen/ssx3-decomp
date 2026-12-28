@@ -3,7 +3,8 @@
 //!
 //! The guest object, the rider virtual-base hook fields, the two static `cRider` vtable tables and
 //! the gp-relative `.sdata` literals stay in guest RAM at their real addresses and layouts, reached
-//! through the named offsets below. The constructor and destructor copy and delta-patch the two
+//! through the named offsets below. The part's `_vb$6cRider` word (`+0x0`) is read and written
+//! through `vbase`/`set_vbase` (the typed word once `RiderBase_ctor` adopted it). The constructor and destructor copy and delta-patch the two
 //! static vtable tables into a scratch frame of the old body's size (`0x1b0` / `0x130`) and publish
 //! its address into the owner's `+0x6e8`/`+0x6c0` fields on the in-charge-zero path. Calls into
 //! code that is still register-level stay whole-64-bit `call_full` calls by address (same-unit
@@ -29,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_particle_emitter};
 use ssx3_game_base::race::rider_handler::{read_board_spark_fx, with_board_spark_fx};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_render::graphicsman::{curve_a, curve_b, set_desc_time};
 
 type R<T> = Result<T, Unwound>;
@@ -225,15 +227,13 @@ fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     r
 }
 
-/// Write the three rider hook pointers on the virtual base, reloading the base field before each
-/// store as the old body does.
+/// Write the three rider hook pointers on the virtual base (the stores land in the rider, never
+/// on the part's `_vb$6cRider` word, so it is read once).
 fn install_rider_hooks(c: &mut Cpu, this: u32) {
-    let vbase = rd32(c, this.wrapping_add(FX_VBASE));
-    wr32(c, vbase.wrapping_add(RIDER_HOOK_6E8), SPARK_VTABLE_A);
-    let vbase = rd32(c, this.wrapping_add(FX_VBASE));
-    wr32(c, vbase.wrapping_add(RIDER_HOOK_6D0), RIDER_HOOK_STATIC_6D0);
-    let vbase = rd32(c, this.wrapping_add(FX_VBASE));
-    wr32(c, vbase.wrapping_add(RIDER_HOOK_6C0), SPARK_VTABLE_B);
+    let rider = vbase(c, this.wrapping_add(FX_VBASE));
+    wr32(c, rider.wrapping_add(RIDER_HOOK_6E8), SPARK_VTABLE_A);
+    wr32(c, rider.wrapping_add(RIDER_HOOK_6D0), RIDER_HOOK_STATIC_6D0);
+    wr32(c, rider.wrapping_add(RIDER_HOOK_6C0), SPARK_VTABLE_B);
 }
 
 /// The two slot id halfwords are set to `-1`. They sit inside the draw-state part, whose typed
@@ -319,7 +319,7 @@ pub fn board_spark_fx_ctor(c: &mut Cpu, this_full: u64, in_charge: u64) -> R<u64
     with_frame(c, CTOR_FRAME_SIZE, |c, frame| {
         if in_charge != 0 {
             let rider = this.wrapping_add(RIDER_OFFSET);
-            wr32(c, this.wrapping_add(FX_VBASE), rider);
+            set_vbase(c, this.wrapping_add(FX_VBASE), rider);
             // The base constructor writes the object at `self + 0xb0`.
             c.lend_at(&[rider], |c| {
                 call_full(c, RIDER_CTOR, [sx(rider), 0, 0, 0, 0, 0, 0, 0])
@@ -486,8 +486,8 @@ pub fn board_spark_fx_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
         let gfx = read_board_spark_fx(c, this, |b| b.spark_emitter);
         call_full(c, OPERATOR_DELETE, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
         if flags & 2 != 0 {
-            let vbase = rd32(c, this.wrapping_add(FX_VBASE));
-            call_full(c, RIDER_DTOR, [sx(vbase), 0, 0, 0, 0, 0, 0, 0])?;
+            let rider = vbase(c, this.wrapping_add(FX_VBASE));
+            call_full(c, RIDER_DTOR, [sx(rider), 0, 0, 0, 0, 0, 0, 0])?;
         }
         if flags & 1 != 0 {
             call_full(c, OPERATOR_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
@@ -501,6 +501,8 @@ pub fn board_spark_fx_dtor(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
 /// Copy both static `cRider` vtable tables into the scratch frame (constructor and destructor on
 /// the zero path), patch their delta words and publish their addresses in the rider hooks.
 fn copy_rider_tables(c: &mut Cpu, this: u32, frame: u32) {
+    // The part's `_vb$6cRider` word: the copies land in the frame and the rider, so it is read once.
+    let rider = vbase(c, this.wrapping_add(FX_VBASE));
     // Table A: 0x40 bytes in 0x20-byte chunks, then one 8-byte tail at frame+0x40.
     let end_a = TABLE_A_TAIL_SRC;
     let mut src = SPARK_VTABLE_A;
@@ -510,13 +512,11 @@ fn copy_rider_tables(c: &mut Cpu, this: u32, frame: u32) {
         src = src.wrapping_add(TABLE_CHUNK);
         dst = dst.wrapping_add(TABLE_CHUNK);
     }
-    let vbase_for_store = rd32(c, this.wrapping_add(FX_VBASE));
     let tail = c.bus.read64(src);
     c.bus.write64(dst, tail);
-    wr32(c, vbase_for_store.wrapping_add(RIDER_HOOK_6E8), frame);
+    wr32(c, rider.wrapping_add(RIDER_HOOK_6E8), frame);
     let patch_a_base = rd16(c, SPARK_VTABLE_A.wrapping_add(TABLE_DELTA_OFFSET)) as u32;
-    let vbase = rd32(c, this.wrapping_add(FX_VBASE));
-    let rider_vbase = vbase.wrapping_sub(RIDER_OFFSET);
+    let rider_vbase = rider.wrapping_sub(RIDER_OFFSET);
     let offset = this.wrapping_sub(rider_vbase);
     wr16(
         c,
@@ -533,7 +533,6 @@ fn copy_rider_tables(c: &mut Cpu, this: u32, frame: u32) {
         src = src.wrapping_add(TABLE_CHUNK);
         dst = dst.wrapping_add(TABLE_CHUNK);
     }
-    let vbase_for_store = rd32(c, this.wrapping_add(FX_VBASE));
     let patch_b_base = rd16(c, SPARK_VTABLE_B.wrapping_add(TABLE_DELTA_OFFSET)) as u32;
     let w0 = c.bus.read64(src);
     let w1 = c.bus.read64(src.wrapping_add(8));
@@ -541,7 +540,7 @@ fn copy_rider_tables(c: &mut Cpu, this: u32, frame: u32) {
     c.bus.write64(dst.wrapping_add(8), w1);
     wr32(
         c,
-        vbase_for_store.wrapping_add(RIDER_HOOK_6C0),
+        rider.wrapping_add(RIDER_HOOK_6C0),
         frame.wrapping_add(TABLE_B_DST_OFFSET),
     );
     wr16(
@@ -596,6 +595,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::adopt_vbase;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row `boardsparkfx_2`).
     const GATE: u32 = DATA + 0x3d20;
@@ -1012,6 +1012,11 @@ mod tests {
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();
                 c.f[14] = r.edge_f32();
+                // Half the seeds (both inCharge kinds): the `_vb$6cRider` word is a live typed
+                // word (after every raw write).
+                if (seed / 2) % 2 == 1 {
+                    adopt_vbase(c, this + FX_VBASE);
+                }
             },
             gfx_map,
             &[],
@@ -1090,6 +1095,10 @@ mod tests {
             c.g[A3][0] = full64(&mut r);
             c.f[12] = r.edge_f32();
             c.f[13] = r.edge_f32();
+            // Half the seeds: the `_vb$6cRider` word is a live typed word (after every raw write).
+            if (seed / 2) % 2 == 1 {
+                adopt_vbase(c, SELF + FX_VBASE);
+            }
         });
     }
 }

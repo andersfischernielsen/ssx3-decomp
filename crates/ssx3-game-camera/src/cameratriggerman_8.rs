@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule, read_rider};
+use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,6 +75,7 @@ const APP_GAME: u32 = 0x84;
 const GAME_CAMERAS: u32 = 0x84;
 
 // `GameViewMan`: the `GameCamera*` array at +0x4; a `GameCamera`'s chase controller at +0xa8.
+#[cfg(test)]
 const VIEW_CAMERAS: u32 = 0x4;
 #[cfg(test)]
 const CAMERA_CHASE: u32 = 0xa8;
@@ -162,12 +164,8 @@ pub fn camera_trigger_apply_action(c: &mut Cpu, action: u32, rider: u32) -> R<u6
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let view_man = c.read_object::<GameModule, _>(game, |g| g.view_man);
     let view_index = read_rider(c, rider, |r| r.view_index) as u32;
-    let camera = rd32(
-        c,
-        view_man
-            .wrapping_add(view_index.wrapping_shl(2))
-            .wrapping_add(VIEW_CAMERAS),
-    );
+    // An index past the two cameras reads the neighbouring word, as the raw word did.
+    let camera = view_camera(c, view_man, view_index);
     let chase = c.read_object::<GameCamera, _>(camera, |g| g.chase_controller);
 
     let action_type = c.lw(action);
@@ -774,6 +772,13 @@ mod tests {
 
                 put_raw(c, A0, sx(ACTION));
                 put_raw(c, A1, sx(RIDER));
+                // Half the seeds: the view manager is a live typed object with wrong bytes
+                // behind it (index -1 reads its `num_players` word).
+                if (seed / 16) % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(
+                        c, VIEWMAN,
+                    );
+                }
             },
         );
     }

@@ -29,6 +29,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::race::rider_handler::with_player_indicator_fx;
+use ssx3_game_base::view_man::current_view;
 
 type R<T> = Result<T, Unwound>;
 
@@ -131,9 +132,9 @@ const SLOT_FADE_DRAW: u32 = 0x10;
 
 /// `D_004A5B64 + 0x10`: the frame-rate denominator word.
 const FRAME_CLOCK_DENOM: u32 = 0x10;
-/// World -> rider manager -> race -> active rider.
-const WORLD_RIDER_MANAGER: u32 = 0x84;
-const RACE_ACTIVE_RIDER: u32 = 0x14;
+/// The app's game module (`+0x84`), whose view manager's `m_uiCurrentView` the transition's
+/// view index (`TM_RIDER`) is compared with.
+const APP_GAME: u32 = 0x84;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -468,18 +469,19 @@ fn copy_render_state(c: &mut Cpu, top: u32) {
     c.bus.write32(top.wrapping_add(0x24), word);
 }
 
-/// `void cTransitionMan_Render(self)` (0x2e47e8): for the active rider only,
+/// `void cTransitionMan_Render(self)` (0x2e47e8): for the current view only (`+0x74` equal to
+/// the view manager's `m_uiCurrentView`),
 /// update the screen rectangle, retire a pending fade reference, compute and
 /// clamp the fade amount, reset the world painter when opaque, push and
 /// decorate the fade render state, draw the fade object and pop the state.
 pub fn transition_man_render(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let world = lw_ext(c, gp_at(gp, GP_WORLD));
-    let wm = lw_ext(c, (world as u32).wrapping_add(WORLD_RIDER_MANAGER));
-    let race = sx(c.read_object::<GameModule, _>(wm as u32, |g| g.view_man));
-    let active_rider = lw_ext(c, (race as u32).wrapping_add(RACE_ACTIVE_RIDER));
-    let rider = lw_ext(c, this.wrapping_add(TM_RIDER));
-    if rider != active_rider {
+    let game = lw_ext(c, (world as u32).wrapping_add(APP_GAME));
+    let view_man = c.read_object::<GameModule, _>(game as u32, |g| g.view_man);
+    let view = sx(current_view(c, view_man));
+    let own_view = lw_ext(c, this.wrapping_add(TM_RIDER));
+    if own_view != view {
         return Ok(());
     }
 
@@ -1653,6 +1655,10 @@ mod tests {
                 c.bus.write32(tint, r.edge_f32());
                 let obj = THIS + 0x10 * (seed % 4);
                 fill(c, &mut r, THIS, 0x80 / 4);
+                // Half the seeds: the part is typed (its block stale), as after RiderBase_ctor.
+                if (seed / 4) % 2 == 1 {
+                    adopt_stale::<ssx3_game_base::race::rider_handler::PlayerIndicatorFx>(c, obj);
+                }
                 c.g[A0][0] = hi_this(obj, seed);
                 c.g[A1][0] = r.next_u32() as u64;
             },
@@ -2168,6 +2174,10 @@ mod tests {
                 .write32(CFG + CFG_RECT_UNWIND, (seed % 19 == 0) as u32);
             c.bus
                 .write32(CFG + CFG_PAINT_UNWIND, (seed % 23 == 0) as u32);
+            // Half the seeds: the view manager is typed (its block stale).
+            if seed >= 18 {
+                adopt_stale::<ssx3_game_base::view_man::GameViewMan>(c, RACE);
+            }
             c.g[A0][0] = hi_this(THIS, seed);
             c.g[A1][0] = rand64(&mut r);
             c.g[A2][0] = rand64(&mut r);

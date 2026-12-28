@@ -435,9 +435,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{DATA, GAME_GP, RA as CALLER, elf_image, fakes, fill, fresh, put_vec};
+    use crate::difftest::{
+        DATA, GAME_GP, RA as CALLER, adopt_stale, elf_image, fakes, fill, fresh, put_vec, store32,
+    };
     use crate::ssx3_ee::{s00, s01};
     use ssx3_ee_rt::cpu::reg::{A3, RA, T0, T1, T2, T3};
+    use ssx3_game_base::race::Rider;
     use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::tick;
     use std::ptr::addr_of_mut;
@@ -452,6 +455,8 @@ mod tests {
     const CHANGE: u32 = GATE + 24;
     const EVENT: u32 = GATE + 28;
     const STATE: u32 = GATE + 32;
+    /// When nonzero, where the velocity getter's answer points (the typed rider's velocity).
+    const TYPED_ANSWER: u32 = GATE + 40;
     const VECTOR: u32 = GATE + 48;
     const LOG: u32 = GATE + 0x100;
     const END: u32 = GATE + 0x1200;
@@ -469,6 +474,9 @@ mod tests {
     const MODULE: u32 = GATE + 0x3500;
     const MANAGER: u32 = GATE + 0x3600;
     const RACE: u32 = GATE + 0x3700;
+    /// The rider of the game's shape (its getter answers `&rider.velocity`), adopted with wrong
+    /// bytes behind it, clear of every other fixture word.
+    const TYPED_RIDER: u32 = GATE + 0x8000;
     const LANES: [usize; 8] = [A0, A1, A2, A3, T0, T1, T2, T3];
 
     fn setup(c: &mut Cpu, entry: u32, seed: u32) {
@@ -570,9 +578,21 @@ mod tests {
             let change = c.bus.read32(CHANGE);
             let result = match target {
                 0x140910 => {
-                    let address = if preserve { target } else { VELOCITY };
-                    let velocity = c.bus.read128(VECTOR);
-                    c.bus.write128(address, velocity);
+                    let typed = c.bus.read32(TYPED_ANSWER);
+                    let address = match (preserve, typed) {
+                        (true, _) => target,
+                        (false, 0) => VELOCITY,
+                        (false, at) => at,
+                    };
+                    if address == typed {
+                        for i in 0..4 {
+                            let word = c.bus.read32(VECTOR + 4 * i);
+                            store32(c, address + 4 * i, word);
+                        }
+                    } else {
+                        let velocity = c.bus.read128(VECTOR);
+                        c.bus.write128(address, velocity);
+                    }
                     if change != 0 {
                         c.bus.write32(CTL + 0x20, OBJECT + 0x40);
                     }
@@ -708,12 +728,18 @@ mod tests {
         let table = [0x459c18, 0x4583a8, 0x458660][(case % 3) as usize];
         let adjustment = [0i16, -16, 12][(case % 3) as usize];
         let adjusted = OBJECT.wrapping_add_signed(i32::from(adjustment));
+        // Half the seeds take the game's shape: the getter answers the rider's typed velocity.
+        let typed = (case + variant) % 2 == 1;
+        let rider = if typed { TYPED_RIDER } else { RIDER };
         c.bus.write32(CTL + 0x20, OBJECT);
         c.bus.write32(OBJECT, 0x45b7a8);
-        c.bus.write32(OBJECT + 4, RIDER + 0x20);
-        c.bus.write32(adjusted + 4, RIDER);
-        c.bus.write32(OBJECT + 0x44, RIDER + 0x70);
-        c.bus.write32(RIDER + 0x6c0, table);
+        c.bus.write32(OBJECT + 4, rider + 0x20);
+        c.bus.write32(adjusted + 4, rider);
+        c.bus.write32(OBJECT + 0x44, rider + 0x70);
+        c.bus.write32(rider + 0x6c0, table);
+        if typed {
+            c.bus.write32(TYPED_ANSWER, rider + 0x1e0);
+        }
         slot(
             c,
             0x45b7a8 + 0x18,
@@ -769,6 +795,9 @@ mod tests {
         if case == 9 && variant == 0 {
             // MainState returns with the target pointer still in v0.
             c.bus.write32(KEEP, 3);
+        }
+        if typed {
+            adopt_stale::<Rider>(c, rider);
         }
     }
 

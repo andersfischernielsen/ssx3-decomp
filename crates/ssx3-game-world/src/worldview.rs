@@ -23,11 +23,12 @@ use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, lanes};
+use crate::worldview_2::world_cache_point_box_distance_at;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::section_cache::{
-    FILE_SECTION_SIZE, MAX_SECTIONS, SectionCache, StreamView, Streamer, VIEW_SIZE, section_state,
+    FILE_SECTION_SIZE, MAX_SECTIONS, SectionCache, StreamView, Streamer, section_state,
     section_state_address, streamer_mut, with_section_state,
 };
 use ssx3_game_base::world::{Resource, current_world, world_cache, world_resource};
@@ -38,7 +39,6 @@ type R<T> = Result<T, Unwound>;
 // --- Guest functions still called by address. --------------------------------------------------
 
 const FLAG_SECTION_OBJECTS: u32 = 0x003a_8f10;
-const POINT_BOX_DISTANCE_FN: u32 = 0x003a_9e50;
 const IS_HULL_RESIDENT_FN: u32 = 0x003a_8618;
 const REQUEST_HULL_FN: u32 = 0x003a_8448;
 const STREAMER_UPDATE_VIEW_NODE_FN: u32 = 0x003a_a028;
@@ -54,8 +54,6 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 const LIST_COUNT: u32 = 0x08;
 const FILE_HULL_COUNT: u32 = 0x10;
 const HULL_STRIDE: u32 = 0x44;
-/// The centre of the streamer's first view.
-const VIEW_CENTRE: u32 = 0x250;
 
 // Streamer tree nodes.
 const NODE_BOX_MIN: u32 = 0x00;
@@ -329,19 +327,18 @@ fn streamer_hull_block(c: &mut Cpu, this: u64, node: u64, view: u64, loaded: u64
     if hull0 == 0 {
         return Ok(true);
     }
-    let centre = streamer.wrapping_add(VIEW_CENTRE + index * VIEW_SIZE);
-    let box_max = nd.wrapping_add(NODE_BOX_MAX);
-    let _ = call_full_ret(
-        c,
-        POINT_BOX_DISTANCE_FN,
-        0x003a_a128,
-        [this, sx(centre), node, sx(box_max), 0, 0, 0, 0],
-    )?;
-    let dist = FpuF32(c.f[0]);
-    let (cache, radius, clearance) = c.read_object::<Streamer, _>(streamer, |s| {
+    let (centre, cache, radius, clearance) = c.read_object::<Streamer, _>(streamer, |s| {
         let v = &s.views[index as usize];
-        (s.cache, FpuF32::from_f32(v.radius), v.clearance)
+        let [x, y, z, _] = v.centre;
+        (
+            [x, y, z].map(FpuF32::from_f32),
+            s.cache,
+            FpuF32::from_f32(v.radius),
+            v.clearance,
+        )
     });
+    // `cWorldCache_PointBoxDistance(self, &view.centre, &node.min, &node.max)` as a value.
+    let dist = world_cache_point_box_distance_at(c, centre, nd, nd.wrapping_add(NODE_BOX_MAX));
     let mut keep = FpuF32::from_f32(clearance);
 
     let priority = if dist.lt(FpuF32::ZERO) {
@@ -1363,6 +1360,7 @@ mod tests {
     const STREAMER_BASE: u32 = 0x08;
     const HULL_BASE: u32 = 0x10;
     const VIEW_STRIDE: u32 = 0x50;
+    const VIEW_CENTRE: u32 = 0x250;
     const VIEW_BOX: u32 = 0x260;
     const VIEW_HULL_RANGE: u32 = 0x280;
     const VIEW_HULL_DIST: u32 = 0x284;
@@ -1397,7 +1395,6 @@ mod tests {
     const CFG_UNWIND: u32 = 0x10;
     /// The view that a hull request moves to the other side, from 1; 0 for none.
     const CFG_MOVED_VIEW: u32 = 0x14;
-    const CFG_DIST: u32 = 0x40;
 
     // Fixture objects.
     const OBJ: u32 = F + 0x2000;
@@ -1492,26 +1489,6 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    fn fake_point_box(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_point_box),
-                ssx3_ee::s13::f_003a9e50__generated,
-            );
-        }
-        let node = c.g[A2][0] as u32;
-        let idx = node.wrapping_sub(NODES) / NODE_STRIDE;
-        let bits = if idx < 8 {
-            c.bus.read32(CFG + CFG_DIST + 4 * idx)
-        } else {
-            0
-        };
-        c.f[0] = bits;
-        zero_caller_v0(c);
-        c.pc = c.g[RA][0] as u32;
-    }
-
     fn fake_is_hull_resident(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
@@ -1600,11 +1577,6 @@ mod tests {
                 std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8F10),
                 fake_flag_section,
                 prev_cell(fake_flag_section),
-            );
-            hook(
-                std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A9E50),
-                fake_point_box,
-                prev_cell(fake_point_box),
             );
             hook(
                 std::ptr::addr_of_mut!(ssx3_ee::s13::OVERRIDE_003A8618),
@@ -1990,12 +1962,22 @@ mod tests {
         } else {
             10.0f32.to_bits()
         };
-        let dist = match s {
-            2 => (-1.0f32).to_bits(),
-            3 => (-0.5f32).to_bits(),
-            4 => 5.0f32.to_bits(),
-            _ => 2.0f32.to_bits(),
+        // The view centre against the root box [-1, 1]^3 (`cWorldCache_PointBoxDistance` runs
+        // for real on both sides): inside (-1.0), on the inclusive boundary (-1.0), 5.0 beyond
+        // the range 1.0, and about 2.0 over one, two or three outside axes.
+        let centre: [f32; 3] = match s {
+            2 => [0.0, 0.0, 0.0],
+            3 => [1.0, -1.0, 0.5],
+            4 => [6.0, 0.0, 0.0],
+            _ => match (seed / 12) % 3 {
+                0 => [3.0, 0.0, 0.0],
+                1 => [0.0, -2.2, 2.6],
+                _ => [2.0, 2.0, 2.0],
+            },
         };
+        for (i, v) in centre.iter().enumerate() {
+            put32(c, rec + VIEW_CENTRE + 4 * i as u32, v.to_bits());
+        }
         let hull_dist = if (seed / 48) % 2 == 0 {
             0.5f32.to_bits()
         } else {
@@ -2009,9 +1991,6 @@ mod tests {
         put32(c, rec + VIEW_HULL_RANGE, range);
         put32(c, rec + VIEW_HULL_DIST, hull_dist);
         put32(c, rec + VIEW_NEAREST, nearest);
-        put32(c, CFG + CFG_DIST, dist);
-        put32(c, CFG + CFG_DIST + 4, 0);
-        put32(c, CFG + CFG_DIST + 8, 0);
         let scale = if seed % 5 == 0 {
             r.edge_f32()
         } else {
@@ -2132,14 +2111,25 @@ mod tests {
         c.g[A3][0] = loaded;
     }
 
+    /// The typed side computes the point-box distance with the value core: the old body's call
+    /// of `cWorldCache_PointBoxDistance` (the real port on both sides) is dropped from its log.
+    fn view_node_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if r[0] as u32 == 0x003a_9e50 {
+            fakes::Map::Drop(0)
+        } else {
+            fakes::kernel_map(c, r)
+        }
+    }
+
     #[test]
     fn world_cache_streamer_update_view_node_boundary() {
         // Branches: overlap false (early on x/y/z either side); no hull; hull inside/outside;
         // resident/non-resident for both; outside nearer false; beyond range early return;
         // loaded zero/nonzero (including nonzero high word only); nearest compare both ways;
         // left/right child absent, present skipped, present recursed; recursive calls hit leaves;
-        // a hull request, the node's own or its left child's, moves the view.
-        fakes::boundary(
+        // a hull request, the node's own or its left child's, moves the view; one, two and three
+        // outside axes of the real distance.
+        fakes::boundary_mapped(
             old_update_view_node,
             new_update_view_node,
             192,
@@ -2149,6 +2139,8 @@ mod tests {
                 maybe_stale::<Streamer>(c, &mut r, WC);
                 // The fakes are read from CFG in arm()'s gate; hook arm wrote the gate.
             },
+            view_node_map,
+            &[],
         );
     }
 

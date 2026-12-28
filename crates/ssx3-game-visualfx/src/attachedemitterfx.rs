@@ -14,7 +14,9 @@
 //! matrix transform, velocity and direction combination and vector adds) uses [`VuF32`]/[`Vec4`]
 //! in the old VU0 FMAC order. The random seed arithmetic is exact 32-bit integer arithmetic.
 //! `AttachedEmitterFX_Update` lends a typed-owned stack pair (position at `+0`, velocity at `+0x10`)
-//! read-only to one `DynamicEmitter_Spawn` call (Rule 4 bridge).
+//! read-only to one `DynamicEmitter_Spawn` call (Rule 4 bridge). The rider's velocity is the typed
+//! `Rider::velocity` when its virtual getter answers `&rider.velocity` (a window otherwise); the
+//! rider's `cBeing` vtable word (`+0x6c0`) stays a guest word.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, volatile FPU/VU0 register leftovers, and
@@ -72,6 +74,8 @@ const EM_DTOR_SLOT: u32 = 0x20;
 
 /// `DynamicEmitter`/`Rider` fields used by the rider queries.
 const RIDER_INTERFACE: u32 = 0x6c0;
+/// `cRider::velocity` (`Rider::velocity`): what the rider's velocity getter answers in the game.
+const RIDER_VELOCITY: u32 = 0x1e0;
 const UPDATE_ENTRY: u32 = 0x002f_1a08;
 const DESTROY_EMITTER_ENTRY: u32 = 0x002f_2218;
 
@@ -575,7 +579,13 @@ pub fn attached_emitter_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let this_arg = interface.wrapping_add(delta);
         let pointer = call_full(c, target, [sx(this_arg), sx(interface), 0, 0, 0, 0, 0, 0])?;
         let at = pointer as u32;
-        vel = c.peek_at(&[at], |c| Vec4::from_bits(c.bus.read128(at)));
+        // The game's getter answers `&rider.velocity`: the typed field. Any other answer is
+        // read through a window.
+        vel = if at == rider.wrapping_add(RIDER_VELOCITY) {
+            Vec4::from_f32s(read_rider(c, rider, |r| r.velocity))
+        } else {
+            c.peek_at(&[at], |c| Vec4::from_bits(c.bus.read128(at)))
+        };
         nrm = Vec4::from_f32s(read_rider(c, rider, |r| r.ground_normal));
     }
 
@@ -875,6 +885,8 @@ mod tests {
     const FIX: u32 = DATA + 0x174_0000;
     const RESULT: u32 = FIX;
     const CFG: u32 = FIX + 0x100;
+    /// The velocity getter fake's answer: `RIDER + 0x1e0` or (anything else) `VEL_QUAD`.
+    const VEL_ANSWER: u32 = FIX + 0x110;
     const BONE_COUNTER: u32 = FIX + 0x200;
     const JOURNAL_COUNT: u32 = FIX + 0x300;
     const JOURNAL_START: u32 = FIX + 0x320;
@@ -1013,7 +1025,12 @@ mod tests {
                 ssx3_ee::s09::f_002f19f0__generated,
             );
         }
-        c.g[V0][0] = 0xdead_beef_0000_0000 | VEL_QUAD as u64;
+        // The fixture picks the rider's own velocity (the game's getter) or a separate vector.
+        let at = match c.bus.read32(VEL_ANSWER) {
+            a if a == RIDER + 0x1e0 => a,
+            _ => VEL_QUAD,
+        };
+        c.g[V0][0] = 0xdead_beef_0000_0000 | at as u64;
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -1382,6 +1399,14 @@ mod tests {
             };
             for (j, v) in vel_q.into_iter().enumerate() {
                 putf(c, VEL_QUAD + 4 * j as u32, v);
+            }
+            // A third of the seeds answer the rider's own velocity (the typed field).
+            let own = seed % 3 == 1;
+            put32(c, VEL_ANSWER, if own { RIDER + 0x1e0 } else { VEL_QUAD });
+            if own {
+                for (j, v) in vel_q.into_iter().enumerate() {
+                    putf(c, RIDER + 0x1e0 + 4 * j as u32, v);
+                }
             }
 
             for k in 0..10u32 {

@@ -4,7 +4,9 @@
 //! of the tests.
 //!
 //! The effect objects, the emitters and the graphics object with its render state stack stay in
-//! guest RAM where register-level code still reads them, through named offsets. Calls into code
+//! guest RAM where register-level code still reads them, through named offsets. The spray part's
+//! `_vb$6cRider` word goes through `vbase`; the spark part's draw states are read typed and
+//! pushed by value (no window). Calls into code
 //! that is still register-level (`mEmitter_Render`, the graphics object's methods) stay `gcall` /
 //! `gvcall` by address; the `t0` / `t1` arguments of those calls are set where the old body set
 //! them.
@@ -23,6 +25,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::read_dyn_emitter;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_board_spark_fx, read_dynamic_spray_fx};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -93,8 +96,9 @@ const WAKE_COUNT: u32 = 10;
 /// enabled, render (`mEmitter_Render(emitter, 7)`) each of the ten wakes that is enabled and has
 /// live particles.
 pub fn spray_render(c: &mut Cpu, this: u32) -> R<()> {
-    let config = rd32(c, this);
-    if read_rider(c, config, |r| r.is_on_screen) == 0 {
+    // The part's `_vb$6cRider` word.
+    let rider = vbase(c, this);
+    if read_rider(c, rider, |r| r.is_on_screen) == 0 {
         return Ok(());
     }
     let emitters = read_dynamic_spray_fx(c, this, |s| s.emitters);
@@ -110,8 +114,10 @@ pub fn spray_render(c: &mut Cpu, this: u32) -> R<()> {
 
 const SPARK_QUADS: u32 = 0x30;
 const SPARK_SIZES: u32 = 0x60;
-const SPARK_TRAIL_STATE: u32 = 0x7c;
-const SPARK_QUAD_STATE: u32 = 0x90;
+/// The word after each draw state's four bit-group words (`+0x10`: the slot ids, not a field of
+/// the typed `DrawState`, so a guest word).
+const SPARK_TRAIL_STATE_TAIL: u32 = 0x7c + 0x10;
+const SPARK_QUAD_STATE_TAIL: u32 = 0x90 + 0x10;
 const SPARK_QUAD_COUNT: u32 = 3;
 
 /// The one-time statics of the quad draw: the texture origin (`gp + 0x23e0`, flag `0x23e8`), the
@@ -123,14 +129,20 @@ const TINT_READY: i32 = 0x23f8;
 const SCALE_READY: i32 = 0x23fc;
 const SCALE: u32 = 0x004d_57a0;
 
-/// Push a copy of the top render state, then `from` on top of it.
-fn push_state(c: &mut Cpu, from: u32) {
+/// Push a copy of the top render state, then the draw state (its four bit-group words and the
+/// word after them) on top of it.
+fn push_state(c: &mut Cpu, groups: [u32; 4], tail: u32) {
     let gfx = gp_rd(c, GFX_STATE_OBJECT);
     let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP));
     copy_bytes::<0x14>(c, top, top.wrapping_add(STATE_SIZE));
     let top = rd32(c, gfx.wrapping_add(GFX_STACK_TOP)).wrapping_add(STATE_SIZE);
     wr32(c, gfx.wrapping_add(GFX_STACK_TOP), top);
-    copy_bytes::<0x14>(c, from, top);
+    let words = [groups[0], groups[1], groups[2], groups[3], tail];
+    for (i, w) in words.into_iter().enumerate() {
+        for (j, b) in w.to_le_bytes().into_iter().enumerate() {
+            c.bus.write8(top.wrapping_add((4 * i + j) as u32), b);
+        }
+    }
 }
 
 fn pop_state(c: &mut Cpu) {
@@ -175,16 +187,18 @@ pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
         gcall(c, EMITTER_RENDER, [emitter, 7])?;
     }
     if read_board_spark_fx(c, this, |s| s.render_sparks) != 0 {
-        let state = this.wrapping_add(SPARK_TRAIL_STATE);
-        c.peek_span(state, 0x14, |c| push_state(c, state));
+        let groups = read_board_spark_fx(c, this, |s| s.spark_draw_state.m_bit_groups);
+        let tail = c.bus.read32(this.wrapping_add(SPARK_TRAIL_STATE_TAIL));
+        push_state(c, groups, tail);
         let gfx = gp_rd(c, GFX_STATE_OBJECT);
         let strip = read_board_spark_fx(c, this, |s| s.spark_emitter);
         gvcall(c, gfx, GFX_SUB, GFX_DRAW_EMITTER, &[strip])?;
         pop_state(c);
     }
     if read_board_spark_fx(c, this, |s| s.render_spark_flash) != 0 {
-        let state = this.wrapping_add(SPARK_QUAD_STATE);
-        c.peek_span(state, 0x14, |c| push_state(c, state));
+        let groups = read_board_spark_fx(c, this, |s| s.spark_flash_draw_state.m_bit_groups);
+        let tail = c.bus.read32(this.wrapping_add(SPARK_QUAD_STATE_TAIL));
+        push_state(c, groups, tail);
         init_sprite_statics(c);
         framed(c, 0x80, |c, buf| {
             for i in 0..SPARK_QUAD_COUNT {
@@ -196,16 +210,15 @@ pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
                 let origin = GP_BASE.wrapping_add(UV_ORIGIN as u32);
                 let tint = GP_BASE.wrapping_add(TINT as u32);
                 // `a1..a3` take the quad, the size buffer and the origin; `t0`/`t1` the tint and
-                // the scale vector.
-                c.peek_at(&[quad], |c| {
-                    gvcall(
-                        c,
-                        gfx,
-                        GFX_SUB,
-                        GFX_DRAW_SPRITE,
-                        &[quad, buf, origin, tint, SCALE],
-                    )
-                })?;
+                // the scale vector. The quads (`+0x30`) and sizes (`+0x60`) are not fields of the
+                // partial `BoardSparkFx`: guest bytes, handed over as they are.
+                gvcall(
+                    c,
+                    gfx,
+                    GFX_SUB,
+                    GFX_DRAW_SPRITE,
+                    &[quad, buf, origin, tint, SCALE],
+                )?;
             }
             Ok(())
         })?;
@@ -249,6 +262,8 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_game_base::race::rider_handler::BoardSparkFx;
+    use ssx3_game_base::vbase::adopt_vbase;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fake: it answers only while it holds the magic.
@@ -380,7 +395,8 @@ mod tests {
     ];
 
     /// Disabled and enabled configuration; ten wakes whose emitter word is zero, one or random
-    /// and whose live count is negative, zero, one or larger; the wake table pointer is re-read.
+    /// and whose live count is negative, zero, one or larger; the wake table pointer is re-read;
+    /// half the seeds with a typed `_vb$6cRider` word.
     #[test]
     fn spray_render_boundary() {
         run(
@@ -392,6 +408,7 @@ mod tests {
                 fill(c, r, CONFIG, 0x400);
                 put32(c, OBJ, CONFIG);
                 put32(c, OBJ + 0x28, WAKES);
+                let typed = (seed / 2) % 2 == 1;
                 let enabled = if seed % 4 == 0 { 0 } else { r.next_u32() | 1 };
                 put32(c, CONFIG + 0xb18, enabled);
                 for i in 0..10 {
@@ -403,6 +420,11 @@ mod tests {
                     put32(c, wake + 0x1e0, live);
                 }
                 args(c, &[OBJ]);
+                // Half the seeds: the part's `_vb$6cRider` word is a live typed word (after every
+                // raw write).
+                if typed {
+                    adopt_vbase(c, OBJ);
+                }
             },
         );
     }
@@ -410,7 +432,8 @@ mod tests {
     /// The emitter step (live count at or below zero, positive), the trail (`+0x70`) and the
     /// quads (`+0x74`) each off and on, the sprite statics unset, set or half set, the state
     /// object and the sprite object the same or not; the pushed states, the sprite calls' `t0`,
-    /// `t1` and size buffers and the statics are compared as RAM, the calls' arguments as calls.
+    /// `t1` and size buffers and the statics are compared as RAM, the calls' arguments as calls;
+    /// a typed spark part on half the seeds.
     #[test]
     fn board_spark_render_boundary() {
         run(
@@ -456,6 +479,11 @@ mod tests {
                     put32(c, 0x004d_57a0 + 4 * i, v);
                 }
                 args(c, &[OBJ]);
+                // Odd sixteens of the seeds: the spark part is a live typed object (after every
+                // raw write); its draw states are read typed.
+                if (seed / 16) % 2 == 1 {
+                    c.object::<BoardSparkFx>(OBJ);
+                }
             },
         );
     }

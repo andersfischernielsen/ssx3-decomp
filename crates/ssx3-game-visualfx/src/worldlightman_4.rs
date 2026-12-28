@@ -488,7 +488,7 @@ pub fn rider_base_ctor_cheat_code(c: &mut Cpu, this_full: u64, in_charge: u64) -
         if in_charge != 0 {
             let rider = this.wrapping_add(CHEAT_RIDER_OFFSET);
             let rider_full = sx(rider) as u64;
-            set_vbase(c, this, rider as u32);
+            set_vbase(c, this, rider);
             call_full(c, RIDER_CTOR, [rider_full, in_charge, 0, 0, 0, 0, 0, 0])?;
         }
         let rider = vbase(c, this);

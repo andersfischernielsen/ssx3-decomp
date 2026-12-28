@@ -1,8 +1,10 @@
 //! `boardwakefx_6` (visual effects): the speed-boost wake point update.
 //!
-//! The streamer, model bone block, v-table and trail segments stay in guest RAM at their
-//! real layouts, reached through the named offsets below; the rider's fields are read
-//! through the typed rider (`read_rider`).
+//! The streamer's fields go through the typed `cSpeedBoostFX` part, its `_vb$6cRider` word (`+0`)
+//! through `vbase`, and the rider's fields through the typed rider (`read_rider`); the position is
+//! the typed `Rider::position` when the getter answers `&rider.position` (a window otherwise).
+//! Segments past the 30-entry ring stay address-keyed views of the guest bytes. The trim loop has
+//! no event back-edge.
 //! The rider's `GetPosition` v-table slot (`rider+0x6c0`, slot 5) and
 //! `AnimController_GetLayerAnimId` (0x00312aa0) are called through `gvcall` /
 //! `gcall` by address; the virtual call goes through the slot at the
@@ -14,14 +16,12 @@
 //! [`FpuF32`] for all scalar comparisons and FPU arithmetic, so every stored
 //! word and branch matches the old body. The old body's VU0/FPU scratch
 //! leftovers are not reproduced. Not reproduced on purpose: cycle charges,
-//! guest stack frames and saved registers, event back-edge delivery timing
-//! (native code charges no cycles, so the 60 Hz boundary fixtures never make
-//! an event due), stale argument lanes for callees that ignore them, and the
-//! void function's incidental live `v0`. Kernel services: none.
+//! guest stack frames and saved registers, event back-edge delivery, stale
+//! argument lanes for callees that ignore them, and the void function's
+//! incidental live `v0`. Kernel services: none.
 
 use crate::abi::{arg, ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -29,6 +29,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, skel_matrix};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_speed_boost_fx, with_speed_boost_fx};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -39,7 +40,8 @@ const ANIM_GET_LAYER_ANIM_ID: u32 = 0x0031_2aa0;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
-/// `cSpeedBoostStreamerFX` fields (the C++ `sSpeedBoost_6C08` view).
+/// `cSpeedBoostStreamerFX` fields (the C++ `sSpeedBoost_6C08` view): the part's `_vb$6cRider`
+/// word (`vbase`).
 const SELF_RIDER: u32 = 0x00;
 const SELF_SEGS: u32 = 0x50;
 const SEG_STRIDE: u32 = 0x1c;
@@ -49,6 +51,8 @@ const MAX_SEGS: i32 = 30;
 
 /// The rider's `cBeing` vtable, left in guest RAM (a call target, not a field read here).
 const RIDER_VTABLE_6C0: u32 = 0x6c0;
+/// `cRider::mPosition` (`Rider::position`): what the rider's position getter answers in the game.
+const RIDER_POSITION: u32 = 0x110;
 const UPDATE_POINTS_ENTRY: u32 = 0x002e_6c08;
 /// The rows of a bone matrix: the side (row 0), the up (row 2) and the position (row 3).
 const BONE_SIDE: usize = 0;
@@ -258,7 +262,7 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
     };
 
     if enter {
-        let rider0 = rd32(c, this.wrapping_add(SELF_RIDER));
+        let rider0 = vbase(c, this.wrapping_add(SELF_RIDER));
         let speed = vu_length(lanes(read_rider(c, rider0, |r| r.velocity)));
         if FpuF32::ZERO.lt(speed) {
             // Segment count / total length bookkeeping before the call.
@@ -279,7 +283,7 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
 
             // Ring head and the rider's position getter.
             let head_old = read_speed_boost_fx(c, this, |s| s.speed_boost_trail_current_seg);
-            let rider_vt = rd32(c, this.wrapping_add(SELF_RIDER));
+            let rider_vt = vbase(c, this.wrapping_add(SELF_RIDER));
             let new_head = ((head_old as u32).wrapping_add(0x1d) as i32) % MAX_SEGS;
             with_speed_boost_fx(c, this, |s| s.speed_boost_trail_current_seg = new_head);
             let pos_ptr = gvcall(
@@ -289,10 +293,16 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
                 VT_SLOT_GET_POSITION,
                 &[],
             )?;
-            let pos = c.peek_at(&[pos_ptr], |c| rdq(c, pos_ptr));
+            // The game's getter answers `&rider.position`: the typed field. Any other answer is
+            // read through a window.
+            let pos = if pos_ptr == rider_vt.wrapping_add(RIDER_POSITION) {
+                lanes(read_rider(c, rider_vt, |r| r.position))
+            } else {
+                c.peek_at(&[pos_ptr], |c| rdq(c, pos_ptr))
+            };
 
             // Bone rows: bpos = row 3, up = row 2, side = row 0.
-            let rider = rd32(c, this.wrapping_add(SELF_RIDER));
+            let rider = vbase(c, this.wrapping_add(SELF_RIDER));
             let (model, bone_index, fakie) = read_rider(c, rider, |r| {
                 (r.anim_model, r.bone_board_child, r.is_riding_fakie)
             });
@@ -356,7 +366,7 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
             let mut p3 = vadd(b_minus, up175);
 
             // Direction from the animation id (when the flag is set).
-            let rider = rd32(c, this.wrapping_add(SELF_RIDER));
+            let rider = vbase(c, this.wrapping_add(SELF_RIDER));
             let (press_mode, anim) = read_rider(c, rider, |r| (r.press_mode, r.rider_anim));
             let dir = if press_mode != 0 {
                 let s = gcall(c, ANIM_GET_LAYER_ANIM_ID, [anim, 2])?;
@@ -382,7 +392,7 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
             }
 
             // Trail normal: cross(velocity, axis), oriented toward the old normal.
-            let rider = rd32(c, this.wrapping_add(SELF_RIDER));
+            let rider = vbase(c, this.wrapping_add(SELF_RIDER));
             let (vel, axis) = read_rider(c, rider, |r| (lanes(r.velocity), lanes(r.ground_normal)));
             let mut normal = vu_cross(vel, axis);
             let old_normal = lanes(read_speed_boost_fx(c, this, |s| s.last_side));
@@ -390,7 +400,7 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
             if oriented.lt(FpuF32::ZERO) {
                 normal = vscale(normal, VuF32(K_NEG_ONE));
             }
-            let rider = rd32(c, this.wrapping_add(SELF_RIDER));
+            let rider = vbase(c, this.wrapping_add(SELF_RIDER));
             with_speed_boost_fx(c, this, |s| s.last_side = floats(normal));
 
             // Corners relative to the board base point and their projections.
@@ -468,9 +478,6 @@ pub fn c_speed_boost_streamer_fx_update_points(c: &mut Cpu, this: u32) -> R<()> 
                 if !max_len_now.lt(total_len) {
                     break;
                 }
-                if event_due(c) {
-                    deliver_event_here(c, 0x002e_79a8);
-                }
             }
         }
     }
@@ -508,10 +515,11 @@ mod tests {
     const SELF_HEAD: u32 = 0x30;
     const SELF_NORMAL: u32 = 0x40;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, SP, fill};
+    use crate::difftest::{DATA, Rng, SP, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv`
@@ -523,6 +531,9 @@ mod tests {
     const F: u32 = DATA + 0x174_0000;
     const CFG: u32 = F + 0x100;
     const CFG_ANIM_RET: u32 = 0x00;
+    /// The position getter fake's answer: `RIDER + 0x110` (the rider's own position) or
+    /// (anything else) `POS`.
+    const CFG_POS_RET: u32 = 0x04;
     const POS: u32 = F + 0x200;
     const SELF: u32 = F + 0x1000;
     const RIDER: u32 = F + 0x2000;
@@ -572,7 +583,11 @@ mod tests {
             );
             return;
         }
-        c.g[V0][0] = sx(POS);
+        let at = match c.bus.read32(CFG + CFG_POS_RET) {
+            a if a == RIDER + RIDER_POSITION => a,
+            _ => POS,
+        };
+        c.g[V0][0] = sx(at);
         c.pc = c.g[RA][0] as u32;
     }
 
@@ -870,6 +885,17 @@ mod tests {
             put32(c, SELF + SELF_SEGS + i * SEG_STRIDE, 1.0f32.to_bits());
         }
         put_vec_rows(c, POS, [3.0, 4.0, 12.0, 0.0]);
+        // A third of the variants answer the rider's own position (the typed field), with the
+        // same vector.
+        let own = variant % 3 == 1;
+        put32(
+            c,
+            CFG + CFG_POS_RET,
+            if own { RIDER + RIDER_POSITION } else { POS },
+        );
+        if own {
+            put_vec_rows(c, RIDER + RIDER_POSITION, [3.0, 4.0, 12.0, 0.0]);
+        }
         if case >= 12 {
             // Keep the new segment length zero so the trim loop fixtures keep
             // their intended totalLen/maxLen relationship.
@@ -885,6 +911,11 @@ mod tests {
         c.g[A1][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
         c.g[A2][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
         c.g[A3][0] = ((r.next_u32() as u64) << 32) | r.next_u32() as u64;
+        // Half the seeds adopt the part's `_vb$6cRider` word, after the last raw write (the
+        // parity mixes the case and variant, so both halves of every branch choice adopt).
+        if (case + variant) % 2 == 1 {
+            adopt_stale::<VbPtr>(c, SELF + SELF_RIDER);
+        }
         r
     }
 
@@ -908,8 +939,8 @@ mod tests {
     // animation id in-range/37/38 and other ids giving dir 0/+1/-1, and the
     // cleanup loop trimming via minSegs/totalLen and skipping when
     // maxLen>=totalLen or numSegs<=minSegs. Random-geometry seeds also cover
-    // arbitrary axis/base/bone values. Not reached at 60 Hz: event delivery at
-    // the cleanup loop back edge (never due in these fixtures).
+    // arbitrary axis/base/bone values. The position getter answers the
+    // rider's own position (typed) or another vector (a window).
     #[test]
     fn c_speed_boost_streamer_fx_update_points_boundary() {
         arm();

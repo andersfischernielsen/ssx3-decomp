@@ -4,11 +4,13 @@
 //! selector from `src/visualfx/worldlightman.cpp`.
 //!
 //! Guest objects, tables and v-tables stay in guest RAM at their real layouts and addresses,
-//! reached through the named offsets below. Calls into code that is still register-level (the
-//! anim-controller queries `0x312aa0`, `0x311ae8`, `0x311b20`, the 64-bit flag test
-//! `0x1446a0`, the cheat event getters/clearers and the replay-stream virtual `Write` slot)
-//! stay whole 64-bit `call_full`/`call_ptr` calls by address so the call logs match the
-//! generated bodies' (same-unit calls included).
+//! reached through the named offsets below. The attack FX's owner is its `_vb$6cRider`
+//! (`ssx3_game_base::vbase::vbase`) and the world's query data its typed `m_data`
+//! (`ssx3_game_base::world_painter::query_data`): the typed words when they are live. Calls
+//! into code that is still register-level (the anim-controller queries `0x312aa0`, `0x311ae8`,
+//! `0x311b20`, the 64-bit flag test `0x1446a0`, the cheat event getters/clearers and the
+//! replay-stream virtual `Write` slot) stay whole 64-bit `call_full`/`call_ptr` calls by
+//! address so the call logs match the generated bodies' (same-unit calls included).
 //!
 //! Floats: the attack-FX setup and spark loop keep the original operation order. The bone
 //! translation plus matrix-row random offset run on VU0 [`VuF32`] arithmetic (`mula` /
@@ -21,9 +23,10 @@
 //! `WorldLightMan_GetInstanceLighting` (0x002f5400) keeps the instance position in Rust: the
 //! owned core `instance_node_matrix_value` (`ssx3_game_object::instancenode`) replaces the old
 //! `0x120`-byte frame matrix that legacy `Instance_GetNodeMatrix` filled through `a2`, and
-//! `WorldLightMan_AddPointLights` and the eviction/overlap-region selectors are direct calls to
-//! their typed cores. The irradiance lookups, the overlap-list gather and the world's virtual
-//! lookups stay calls by address (the world ones with the float arguments the old body set).
+//! `WorldLightMan_AddPointLights`, the eviction/overlap-region selectors and the overlap-list
+//! gather (`overlap_list_gather_type2_box`, the box by value) are direct calls to their typed
+//! cores. The irradiance lookups and the world's virtual lookups stay calls by address (the
+//! world ones with the float arguments the old body set).
 //!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers (spark
 //! scratch vectors, the copied bone matrix, position and colour staging all live in Rust);
@@ -52,7 +55,9 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_cheat_fx, read_punch_fx, with_cheat_fx, with_punch_fx,
 };
-use ssx3_game_base::world_painter::{WpLighting, read_kind, with_kind};
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::world_painter::{WpLighting, query_data, read_kind, with_kind};
+use ssx3_game_intersect::overlap_gather::overlap_list_gather_type2_box;
 use ssx3_game_object::instancenode::instance_node_matrix_value;
 
 type R<T> = Result<T, Unwound>;
@@ -74,8 +79,8 @@ const CLEAR_CHEAT_EVENTS: u32 = 0x002f_6b28;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
-// AttackFX (`cPunchFX`): the owner pointer (the part's virtual-base pointer, raw); the other
-// fields are typed through `PunchFx`.
+// AttackFX (`cPunchFX`): the owner pointer is the part's `_vb$6cRider` (handler `+0xc70`, at the
+// part's `+0`; a `VbPtr`); the other fields are typed through `PunchFx`.
 const AFX_OWNER: u32 = 0x00;
 
 const UPDATE_ATTACK_ENTRY: u32 = 0x002f_1150;
@@ -109,9 +114,6 @@ const GP_CHEAT_UNLOCK: u32 = 0xad0;
 /// Replay-stream virtual `Write` slot at v-table `+8` (`delta`), `+0xc` (`fn`).
 const STREAM_WRITE_SLOT: u32 = 0x08;
 
-/// The box (`min`, `max`) of an overlap node, as handed to the overlap-list gather by address.
-const NODE_BOX: u32 = 0x10;
-
 // Instance layout for `WorldLightMan_GetInstanceLighting`.
 /// Instance fields: the active node (0 for a plain instance), the position, the lighting key.
 const INST_NODE: u32 = 0xc;
@@ -127,12 +129,10 @@ const GP_NEG_99999: u32 = 0x38b4;
 const IRRADIANCE_TABLE: u32 = 0x0050_47f8;
 const IRRADIANCE_RESOLVED: u32 = 0x0012_3400;
 /// `Irradiance_GetOverride()` (0x002e_e2f8), `Irradiance_FindIndex(table, ref)` (0x0038_ac50),
-/// `Irradiance_GetEntry(table, index)` (0x0038_abf8) and the overlap-list gather
-/// `OverlapList_GatherType2(cell, bounds)` (0x0033_1450).
+/// `Irradiance_GetEntry(table, index)` (0x0038_abf8).
 const IRRADIANCE_GET_OVERRIDE: u32 = 0x002e_e2f8;
 const IRRADIANCE_FIND_INDEX: u32 = 0x0038_ac50;
 const IRRADIANCE_GET_ENTRY: u32 = 0x0038_abf8;
-const OVERLAP_LIST_GATHER_TYPE2: u32 = 0x0033_1450;
 /// The point lights added to a re-lit instance.
 const POINT_LIGHT_COUNT: i64 = 4;
 
@@ -187,8 +187,10 @@ fn lcg_prod(seed: u32) -> u32 {
 /// by `8.0` (row 3 replaced by `D_004FF120`) is the centre; four sparks get a random offset in
 /// `±3s` per axis, a size, and colour `{1, c, c, c}` with `c = (0.9 s) * rand`.
 pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
-    let owner0 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let strength = FpuF32(read_rider(c, owner0, |r| r.punch_strength.to_bits()));
+    // The part's `_vb$6cRider` (the owning rider): read once; nothing the update calls writes it
+    // (the old body loaded it again after each call and in every spark step).
+    let owner = vbase(c, this.wrapping_add(AFX_OWNER));
+    let strength = FpuF32(read_rider(c, owner, |r| r.punch_strength.to_bits()));
     let active = FpuF32::ZERO.lt(strength);
     with_punch_fx(c, this, |p| p.active = active as i32);
     if !active {
@@ -196,24 +198,20 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     }
 
     // Track 0 and track 1 anim states, then the type-0xd track-1 sequence flags.
-    let anim0 = read_rider(c, owner0, |r| r.rider_anim);
+    let anim0 = read_rider(c, owner, |r| r.rider_anim);
     let track0 = call_full(c, ANIM_GET_LAYER_ANIM, [sx(anim0), 0, 0, 0, 0, 0, 0, 0])?;
-    let owner1 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let anim1 = read_rider(c, owner1, |r| r.rider_anim);
+    let anim1 = read_rider(c, owner, |r| r.rider_anim);
     let track1 = call_full(c, ANIM_GET_LAYER_ANIM, [sx(anim1), 1, 0, 0, 0, 0, 0, 0])?;
-    let owner2 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-    let anim2 = read_rider(c, owner2, |r| r.rider_anim);
+    let anim2 = read_rider(c, owner, |r| r.rider_anim);
     let seq_type = call_full(c, ANIM_GET_LAYER_ENTRY, [sx(anim2), 1, 0, 0, 0, 0, 0, 0])?;
     let mut flagged = false;
     if seq_type == SEQ_TYPE_PUNCH {
-        let owner3 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-        let anim3 = read_rider(c, owner3, |r| r.rider_anim);
+        let anim3 = read_rider(c, owner, |r| r.rider_anim);
         let seq1 = call_full(c, ANIM_GET_LAYER_SEQUENCE, [sx(anim3), 1, 0, 0, 0, 0, 0, 0])?;
         let flags1 = sx((seq1 as u32).wrapping_add(0xb0));
         let bit1 = call_full(c, FLAGS64_TEST, [flags1, 1, 0, 0, 0, 0, 0, 0])?;
         if bit1 == 0 {
-            let owner4 = lw_u32(c, this.wrapping_add(AFX_OWNER));
-            let anim4 = read_rider(c, owner4, |r| r.rider_anim);
+            let anim4 = read_rider(c, owner, |r| r.rider_anim);
             let seq0 = call_full(c, ANIM_GET_LAYER_SEQUENCE, [sx(anim4), 1, 0, 0, 0, 0, 0, 0])?;
             let flags0 = sx((seq0 as u32).wrapping_add(0xb0));
             let bit0 = call_full(c, FLAGS64_TEST, [flags0, 0, 0, 0, 0, 0, 0, 0])?;
@@ -224,12 +222,10 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
     let punch_a = track0 == PUNCH_A || (track1 == PUNCH_A1 && flagged);
     let punch_b = track0 == PUNCH_B || (track1 == PUNCH_B1 && flagged);
     let bone = if punch_a {
-        let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
         let flip = read_rider(c, owner, |r| r.is_riding_fakie);
         let (left, right) = read_rider(c, owner, |r| (r.l_hand_skel_index, r.r_hand_skel_index));
         Some((if flip == 0 { right } else { left }) as u32)
     } else if punch_b {
-        let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
         let flip = read_rider(c, owner, |r| r.is_riding_fakie);
         let (left, right) = read_rider(c, owner, |r| (r.l_hand_skel_index, r.r_hand_skel_index));
         Some((if flip == 0 { left } else { right }) as u32)
@@ -247,7 +243,6 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
 
     // The spark base: bone translation plus m * (8, 0, 0, 0), with m row 3 replaced by
     // D_004FF120. The multiply keeps the VU0 mula/madda/madda/madd order per lane.
-    let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
     let model = read_rider(c, owner, |r| r.anim_model);
     let matrix = match skel_matrix(c, model, MODEL_SKEL, bone) {
         Some(m) => m,
@@ -296,7 +291,6 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
 
     for i in 0..4u32 {
         let seed0 = lw_u32(c, gp.wrapping_add(GP_RAND_SEED));
-        let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
         let prod0 = lcg_prod(seed0);
         let strength = FpuF32(read_rider(c, owner, |r| r.punch_strength.to_bits()));
         let spread = strength * three;
@@ -338,7 +332,6 @@ pub fn rider_base_update_attack_fx(c: &mut Cpu, this: u32) -> R<()> {
             p.sprite_size[i as usize] = f32::from_bits(size.0)
         });
 
-        let owner = lw_u32(c, this.wrapping_add(AFX_OWNER));
         let strength = FpuF32(read_rider(c, owner, |r| r.punch_strength.to_bits()));
         sw32(c, gp.wrapping_add(GP_RAND_SEED), seed5);
         let scaled = strength * colour_scale;
@@ -717,15 +710,12 @@ pub fn world_light_man_get_instance_lighting(
             n.box_max = hi.map(|v| f32::from_bits(v.0));
             n.overlap_list
         });
-        let cell = sx(cell);
-        c.peek_span(region.wrapping_add(NODE_BOX), 0x20, |c| {
-            call_full(
-                c,
-                OVERLAP_LIST_GATHER_TYPE2,
-                [cell, sx(region.wrapping_add(NODE_BOX)), 0, 0, 0, 0, 0, 0],
-            )
-        })?;
-        cell as u32
+        // The gather's value core takes the box by value (the x, y and z of the corners the
+        // old body handed it by address at the node's `+0x10`).
+        let min: [FpuF32; 3] = std::array::from_fn(|i| FpuF32(lo[i].0));
+        let max: [FpuF32; 3] = std::array::from_fn(|i| FpuF32(hi[i].0));
+        overlap_list_gather_type2_box(c, cell, min, max)?;
+        cell
     } else {
         read_overlap_node(c, region, |n| n.overlap_list)
     };
@@ -736,34 +726,34 @@ pub fn world_light_man_get_instance_lighting(
             let entry = call_full(c, IRRADIANCE_GET_OVERRIDE, [0; 8])?;
             load_obj_irradiance(c, node, entry as u32);
         } else {
-            // The world samples the ground light under the position (float arguments: the
-            // position's first two words and -99999), then answers its irradiance references.
+            // The world's query samples the ground light under the position (its virtual slot
+            // `+0x10`, float arguments: the position's first two words and -99999; the vptr at
+            // `+4` stays a guest word), then answers its irradiance references.
             let world = read_world_light_man(c, this, |w| w.wp_query);
             c.f[12] = at[0].to_bits();
             let vtable = lw_u32(c, world.wrapping_add(4));
             c.f[13] = at[1].to_bits();
             c.f[14] = lw_u32(c, gp.wrapping_sub(GP_NEG_99999));
             call_slot(c, world, vtable, 0x10)?;
-            // The first reference: the object name of the world's lighting data (`m_data`, the
-            // first word of the query); it counts when its first byte is set.
-            let data = lw_u32(c, world);
+            // The first reference: the object name of the world's lighting data (the query's
+            // typed `m_data`, read after the lookup that can change it); it counts when its first
+            // byte is set.
+            // The second reference, the light name, reads the same data (nothing ran between
+            // the old body's two loads).
+            let data = query_data(c, world);
             if irradiance_name(c, data, IrradianceName::Object)[0] & 0xff != 0 {
                 resolve_irradiance(c, data, IrradianceName::Object, node)?;
+            } else if irradiance_name(c, data, IrradianceName::Light)[0] & 0xff != 0 {
+                resolve_irradiance(c, data, IrradianceName::Light, node)?;
             } else {
-                // The second reference: the light name.
-                let data = lw_u32(c, world);
-                if irradiance_name(c, data, IrradianceName::Light)[0] & 0xff != 0 {
-                    resolve_irradiance(c, data, IrradianceName::Light, node)?;
-                } else {
-                    // The default entry.
-                    let index = c.lw(gp.wrapping_add(GP_DEFAULT_IRRADIANCE));
-                    let entry = call_full(
-                        c,
-                        IRRADIANCE_GET_ENTRY,
-                        [sx(IRRADIANCE_TABLE), index, 0, 0, 0, 0, 0, 0],
-                    )?;
-                    load_obj_irradiance(c, node, entry as u32);
-                }
+                // The default entry.
+                let index = c.lw(gp.wrapping_add(GP_DEFAULT_IRRADIANCE));
+                let entry = call_full(
+                    c,
+                    IRRADIANCE_GET_ENTRY,
+                    [sx(IRRADIANCE_TABLE), index, 0, 0, 0, 0, 0, 0],
+                )?;
+                load_obj_irradiance(c, node, entry as u32);
             }
         }
     }
@@ -857,10 +847,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_game_base::lighting::{adopt_world_light_man, release_world_light_man};
+    use ssx3_game_base::vbase::VbPtr;
+    use ssx3_game_base::world_painter::{WorldPainterQuery, release_query};
 
     /// Cheat matcher fields (the fixtures write them raw): state, step, count, flags byte.
     const CHEAT_STATE: u32 = 0x04;
@@ -1040,8 +1032,9 @@ mod tests {
     // sequence type 0xd / other, flag bits (bit1 set; bit1 clear + bit0 set; both clear; both
     // set) and flip zero/nonzero. That covers punch A/B via track 0 and via flagged track 1,
     // both bone choices, the switched-off branch, all four spark iterations, the bone index
-    // 0..3, whole-64-bit `self` upper words and the LCG seed writes. Callee unwind is not
-    // reached (the gated fakes do not unwind).
+    // 0..3, whole-64-bit `self` upper words and the LCG seed writes; the part's `_vb$` word raw
+    // (even seeds) or a live typed word (odd seeds). Callee unwind is not reached (the gated
+    // fakes do not unwind).
     #[test]
     fn rider_base_update_attack_fx_boundary() {
         fakes::boundary(
@@ -1118,6 +1111,11 @@ mod tests {
                     ATTACK_RIDER + RIDER_FLIP,
                     if flip_zero { 0 } else { r.next_u32().max(1) },
                 );
+                // Odd seeds: the part's `_vb$6cRider` is a live typed word (after every raw write;
+                // its block bytes inverted).
+                if seed % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, ATTACK_FX + AFX_OWNER);
+                }
                 c.g[A0][0] = ptr_hi(ATTACK_FX, high_bits(&mut r, seed));
                 c.g[A1][0] = 0;
                 c.g[A2][0] = 0;
@@ -1343,7 +1341,8 @@ mod tests {
     // 32 are used), a plain or node-matrix instance (anim-matrix copy, or the root-transform and
     // mesh product), `force` zero / nonzero with small / medium / large moves, the node's own
     // region inside / outside its bounds or a fresh region, and every irradiance source
-    // (override, first or second reference resolved or looked up by name, default). Callee
+    // (override, first or second reference resolved or looked up by name, default), the world's
+    // query raw or a live typed object. Callee
     // unwind exits are not reached (the fakes do not unwind), nor are whole-64-bit upper words
     // on `self`/`inst`. The callees the typed side runs as owned cores (eviction, region
     // selection, the node matrix, the point-light adder and its selector) are dropped from the
@@ -1379,6 +1378,9 @@ mod tests {
             // reach these by address.
             0x002f_59d0 | 0x002f_5a70 | 0x002f_5af0 | 0x002f_5b68 | 0x002f_5d30 | 0x0034_fed8
             | 0x0038_a6a8 | 0x0038_9520 | 0x0038_9308 => fakes::Map::Drop(0),
+            // The overlap-list gather: a direct call of its value core on the typed side; the
+            // old side's real port reaches it by address.
+            0x0033_1450 => fakes::Map::Drop(0),
             // The lighting data's name getters: the typed side reads the names; the old body's
             // calls answer what the real getters do (`this + 0x38`, `this + 0x08`).
             t if t == fakes::FAKE + 0x10 => fakes::Map::Drop(cfg(c, 0)),
@@ -1390,9 +1392,11 @@ mod tests {
         }
     }
 
-    /// The old body reads the lighting data's block: the typed object is released first.
+    /// The old body reads the lighting data's and the query's blocks: the typed objects are
+    /// released first.
     fn old_get_instance_lighting(c: &mut Cpu) {
         c.release_object(LT_INNER);
+        release_query(c, LT_WORLD);
         release_world_light_man(c, LT_THIS);
         ssx3_ee::s09::f_002f5400__generated(c)
     }
@@ -1567,6 +1571,11 @@ mod tests {
                 // real-time sets).
                 if r.next_u32() % 2 == 0 {
                     adopt_world_light_man(c, LT_THIS);
+                }
+                // Seeds 3..5 (mod 6): the world's query is a live typed `WorldPainterQuery` (its
+                // block bytes inverted), so `m_data` must be read typed.
+                if (seed / 3) % 2 == 1 {
+                    adopt_stale::<WorldPainterQuery>(c, LT_WORLD);
                 }
                 c.g[A0][0] = sx(LT_THIS);
                 c.g[A1][0] = sx(LT_OBJ);

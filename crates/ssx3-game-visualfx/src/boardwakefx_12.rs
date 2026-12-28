@@ -3,7 +3,8 @@
 //! `src/visualfx/boardwakefx.cpp`.
 //!
 //! The rider's spray mode (`lod`) and forced flag (`is_in_nis`) are read through the typed
-//! rider. The lens-flare object, its source lists (`self + 0x60` counts, `+0x88` 0x3000-byte
+//! rider, the spray part's fields through the typed `cDynamicSprayFX` and its `_vb$6cRider` word
+//! (`+0`) through `vbase`. The lens-flare object, its source lists (`self + 0x60` counts, `+0x88` 0x3000-byte
 //! per-list item arrays), the spray object, its rider and its emitter block stay in
 //! guest RAM at their real addresses and layouts, reached through the named offsets
 //! below. Calls into code that is still register-level go through `call_full`
@@ -29,6 +30,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{SPRAY_STRIDE, with_dyn_emitter};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_dynamic_spray_fx, with_dynamic_spray_fx};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -44,7 +46,8 @@ const LENS_FX_UPDATE_SOURCE_VISIBILITY: u32 = 0x002e_3130;
 /// The source-adder loop back edge (event-delivery point).
 const ADD_SOURCES_LOOP_HEAD: u32 = 0x002e_3028;
 
-/// `cDynamicSprayFX` fields read/updated by the enable update.
+/// `cDynamicSprayFX` fields read/updated by the enable update: the part's `_vb$6cRider` word
+/// (`vbase`).
 const SPRAY_RIDER: u32 = 0x00;
 
 /// The spray elements whose `enabled` word the update writes: element `n` is the
@@ -142,7 +145,7 @@ pub fn lens_fx_update_callback(c: &mut Cpu, this: u64) -> R<u64> {
 /// 0x1404 off; any other mode keeps only 0xbc4 (and 0xdd4 = active).
 pub fn dynamic_spray_fx_update_emitter_enables(c: &mut Cpu, this: u32) {
     let fx = this;
-    let rider = c.lw(fx.wrapping_add(SPRAY_RIDER)) as u32;
+    let rider = vbase(c, fx.wrapping_add(SPRAY_RIDER));
     // The rider's LOD is the spray mode (0 = full, 1 = reduced, else board-only).
     let mode = read_rider(c, rider, |r| r.lod);
     with_dynamic_spray_fx(c, fx, |d| d.lod = mode);
@@ -154,7 +157,7 @@ pub fn dynamic_spray_fx_update_emitter_enables(c: &mut Cpu, this: u32) {
         let active = read_dynamic_spray_fx(c, fx, |d| d.is_player) as u32;
         let mut on = active != 0;
         if !on {
-            let rider = c.lw(fx.wrapping_add(SPRAY_RIDER)) as u32;
+            let rider = vbase(c, fx.wrapping_add(SPRAY_RIDER));
             // The forced-spray flag is the rider's "in NIS" word.
             on = read_rider(c, rider, |r| r.is_in_nis) != 0;
         }
@@ -254,10 +257,11 @@ mod tests {
     const ENABLE_BC4: u32 = 0x174 + ELEMENT_BC4 * SPRAY_STRIDE;
     const ENABLE_9B4: u32 = 0x174 + ELEMENT_9B4 * SPRAY_STRIDE;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::vbase::VbPtr;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
@@ -565,6 +569,12 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
                 c.f[12] = r.edge_f32();
                 c.f[13] = r.edge_f32();
+                // Half the unaliased seeds adopt the part's `_vb$6cRider` word, after the last
+                // raw write (an emitter block over the part's own words is a fixture shape the
+                // game has not, so the aliased seeds keep it raw).
+                if fx == EN_FX && (seed / 2) % 2 == 1 {
+                    adopt_stale::<VbPtr>(c, fx + SPRAY_RIDER);
+                }
             },
             fakes::kernel_map,
             &[],
