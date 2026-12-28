@@ -1241,6 +1241,7 @@ mod tests {
     fn speech_bank_load_halts_on_a_long_name() {
         driver_fakes::run_typed(0x002a_f960, a_speech_bank_load, |c, _, _| {
             crate::difftest::elf_image(c);
+            crate::difftest::put_c_str(c, HDR_FORMAT, "%s.hdr");
             for i in 0..HDR_NAME_SIZE as u32 - 4 {
                 c.bus.write8(OTHER + i, b'a');
             }
