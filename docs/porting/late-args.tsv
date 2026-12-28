@@ -19,9 +19,10 @@ target	name	lane	status	sites	evidence
 0014ab68	BE_GetEventRecordIndex	t0	HARMLESS	00152560	No read before return 0014ab74,0014ab94,0014ab9c,0014abd4.
 0014d558	Bolts_FindFirstChild	t1	HARMLESS	0014d730	No read before return 0014d5c0,0014d5ec,0014d5f4,0014d5fc.
 0014dc80	BELibrary_GetInstance	t0	OPEN	0014b598,0014b9e4,00158000,00158128,00158250,00158378,001584a0,00158580,00158648,001589cc,0015924c,00200c14,0023c3cc,00246668,00263a18	Live at indirect call 003dde1c in EAFile_CallWithPriority. 2 unresolved PCs.
+0014dc80	cBE_getBE	t0	HARMLESS	001eb800	No arguments; the typed port reads none (s407 HUD update).
+0014dc80	cBE_getBE	t0,t1,t2,t3	HARMLESS	001f036c	Not read in the body or its callees to depth 4 (n46 HUD render).
 0014dc80	BELibrary_GetInstance	t1	OPEN	0015924c,0015a0e8,0022ecf4	Live at indirect call 003dde1c in EAFile_CallWithPriority. 3 unresolved PCs.
 0014dc80	BELibrary_GetInstance	t2	OPEN	00246668	Live at indirect call 003dde1c in EAFile_CallWithPriority. 5 unresolved PCs.
-0014dc80	cBE_getBE	t0,t1,t2,t3	HARMLESS	001f036c	Not read in the body or its callees to depth 4 (n46 HUD render).
 00152398	BE_GetCharProfileEventRecord	t0	HARMLESS	0015893c,0015898c	No read before return 001523dc.
 00152528	BE_RecordCharProfileEventPlace	t0	HARMLESS	00159484	No read before return 0015262c.
 00153d78	BEMissionInt_IsMissionComplete	t1	HARMLESS	0015446c	No read before return 00153dc8.
@@ -36,6 +37,7 @@ target	name	lane	status	sites	evidence
 001c97e0	cFEPopupConfirm_SetWrappedText	t0	OPEN	001c70b8,001c7330	Live at indirect call 001c98a0 in cFEPopupConfirm_SetWrappedText. 7 unresolved PCs.
 001e1c10	MessageCenter_PostForeshadow	t0	OPEN	00159580	Live at indirect call 0014dd84 in BELibrary_GetInterface. 4 unresolved PCs.
 001e2370	MessageCenter_SetPeakForeshadowDone	t0	OPEN	001596d0	Live at indirect call 0014dd84 in BELibrary_GetInterface. 3 unresolved PCs.
+0020ed20	HUD_UpdateRaceProgress	t0	HARMLESS	001ec1b4	Typed port takes the HUD and rider only; the old body's t0 is scratch (s407 HUD update).
 0020eda0	cHUDRadar_renderTracker	t2	HARMLESS	001f03c0	Not read in the body or its callees to depth 4 (n46 HUD render).
 0020fb40	cHUDRadar_renderSplitTracker	t2	HARMLESS	001f03e0	Not read in the body or its callees to depth 4 (n46 HUD render).
 0021d9a0	cOVStateHUD1P_renderWipeoutMeter	t2,t3	HARMLESS	001efc34	Not read in the body or its callees to depth 4 (n46 HUD render).
@@ -66,6 +68,7 @@ target	name	lane	status	sites	evidence
 0026a9b0	Path_BoundsDistance	t0	HARMLESS	0026b038	No read before return 0026aa60,0026aa78.
 0026ab20	Path_GetPointAtDistance	t1	HARMLESS	00269fe0	No read before return 0026ac3c.
 00270070	Player_AllocReplayCache	t0	HARMLESS	00125e90	No read before return 002700d0 or write 0031e260,0031e8fc,0031e9b8,0031e9f8,0031eab8,0031eb74,0031ed7c,0031ef60,0031f40c,0031f5d4.
+002792e0	ScriptEngine_IsHudAllowed	t0	HARMLESS	001eab14	Typed port takes the engine only; the old body's t0 is scratch (s407 HUD update).
 002795d0	ScriptEngine_SpawnScript	t2	OPEN	002796ec	Live at indirect call 0028220c in ScriptEngine_StartScript.
 00289df0	SndLoadQueue_FinishCurrent	t3	OPEN	0028a778	Live at indirect call 0028a2fc in SndLoadQueue_StartNext. 9 unresolved PCs.
 0028a298	SndLoadQueue_StartNext	t0,t1,t2	OPEN	0028aae0	Live at indirect call 0028a2fc in SndLoadQueue_StartNext. 3 unresolved PCs.
@@ -105,6 +108,7 @@ target	name	lane	status	sites	evidence
 002f5148	WorldLightMan_LightInstanceCB	t0,t1,t2	HARMLESS	0037e3d0	Takes only a0 (002f5154). It sets a0..a2 (002f515c-002f516c) and calls 0x2f5400, which reads a0..a2 only (002f540c-002f5428) and never reads t0..t2 before writing them; delay slot 0037e3d4 only stores a1.
 002f6388	RiderBase_DtorCheatCode	t0	OPEN	00126268,00142ba4	Live at indirect call 00292b10 in SSXAudioSystem_KillRiderTimers. 8 unresolved PCs.
 002f64f0	RiderBase_ClearCheatCode	t2	HARMLESS	002f6368	No read before return 002f650c or write 0041622c.
+0030b8c0	WScriptMan_IsMissionType2Active	t0	HARMLESS	001eb348	Typed port takes the manager only; the old body's t0 is scratch (s407 HUD update).
 00310f18	AnimDataBase_AllocChanCache	t0	HARMLESS	00311520	No read before write 00310f90,0031e260,0031e8fc,0031e9b8,0031e9f8,0031eab8,0031eb74,0031ed7c,0031ef60,0031f40c,0031f5d4.
 00317670	StrHash	t0	HARMLESS	002049e0,002470f8	No read before return 00317688.
 00317670	StrHash	t1	HARMLESS	00208080	No read before return 00317688.
