@@ -363,12 +363,21 @@ pub fn boot(c: &mut Cpu, elf: &[u8], argv0: &str) -> Result<u32, String> {
     kernel::start_main_thread(c, entry, 1, argv);
     m!(c).sched.next_vblank = frame_time();
     c.next_event = 0;
-    // Charges are not time, unless generated code runs: it waits by charging.
-    let charges = ssx3_core::config::var("SSX3_CHARGES").is_some_and(|v| v != "0");
-    if !charges {
+    if !charges_are_time() {
         c.start_clock();
     }
     Ok(entry)
+}
+
+/// Charges are not time, unless generated code runs the game (`SSX3_CHARGES=1`, which needs
+/// `ee-reference`): it waits by charging.
+fn charges_are_time() -> bool {
+    let asked = ssx3_core::config::var("SSX3_CHARGES").is_some_and(|v| v != "0");
+    if asked && !cfg!(feature = "ee-reference") {
+        eprintln!("[machine] SSX3_CHARGES needs a build with ee-reference: ignored");
+        return false;
+    }
+    asked
 }
 
 /// A computed jump (`jr`) left the current function's labels: either a jump
