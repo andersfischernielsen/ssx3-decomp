@@ -21,9 +21,10 @@
 //! (`cvt.w.s`).
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
-//! saved registers (the draws keep their stack buffers at the old offsets below `sp`: the swatch's
-//! four vertices, the graph's vertices, the quad windows and the string objects), the scratch
-//! values left in registers, and the dead count-down loop of the graph's draw (it did nothing).
+//! saved registers (the buffers the draws hand to callees are lent guest memory,
+//! [`ssx3_game_base::scratch::lend`]: the swatch's four vertices, the graph's string objects,
+//! rectangle, vertices and quad windows; the colours are Rust values), the scratch values left in
+//! registers, and the dead count-down loop of the graph's draw (it did nothing).
 //! The unwritten words of the vertices (`+0xc` of each) are left as the frame had them.
 
 use crate::abi::{arg, c_lt_s, farg, ret, set_fcc, set_ret};
@@ -34,6 +35,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -239,17 +241,6 @@ fn gcall5(c: &mut Cpu, f: u32, a: [u32; 4], t0: u32) -> R<u32> {
     gcall(c, f, a)
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads or fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Eight bytes from `src` to `dst` (the old bodies' `ldl/ldr` + `sdl/sdr` pair; any alignment).
 fn copy8(c: &mut Cpu, src: u32, dst: u32) {
     for i in 0..8 {
@@ -406,11 +397,12 @@ pub fn menu_sys_color_swatch_item_is_selectable() -> u32 {
 /// draw state's blend bits (`+4` bits 2..6: 1 when the first colour component is exactly 1.0, else
 /// 5), the top state's `+0x10` set to -1 and `RenderTriStrip(4, v, 0)`. Returns its result.
 ///
-/// The vertices live in a 0x110 byte frame (the old one) with the scratch rectangle at `+0xc0`.
+/// The four vertices are lent to the strip draw; the old body's scratch rectangle (written, never
+/// read) is gone.
 pub fn menu_sys_color_swatch_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<u32> {
     let text = rd32(c, at(item, SW_TEXT));
     gcall5(c, ITEM_DRAW_ROW, [item, rect, text, 0], 0)?;
-    framed(c, 0x110, |c, b| {
+    lend(c, 4 * 0x30, |c, b| {
         let rx = rdf(c, rect);
         let ry = rdf(c, at(rect, 4));
         let rw = rdf(c, at(rect, 8));
@@ -425,11 +417,6 @@ pub fn menu_sys_color_swatch_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<u
         let x2 = x + twenty;
         let color = rd32(c, at(item, SW_COLOR));
         let w = color_words(c, color);
-        // The scratch rectangle of the old frame.
-        wrf(c, at(b, 0xc0), x);
-        wrf(c, at(b, 0xc4), y);
-        wrf(c, at(b, 0xc8), twenty);
-        wrf(c, at(b, 0xcc), seventeen);
         let corners = [(x, y), (x, y2), (x2, y), (x2, y2)];
         for (k, (px, py)) in corners.into_iter().enumerate() {
             let v = at(b, 0x30 * k as u32);
@@ -821,12 +808,15 @@ pub fn menu_sys_point2d_item_handle_input(c: &mut Cpu, item: u32) -> R<u32> {
 /// each on its own depth layer above the item's (+1, +2, +3); the depth is put back. Returns the
 /// depth word written back.
 ///
-/// The stack buffers keep the old frame's offsets (size 0x1e0): string objects at `+0x10`,
-/// `+0x20`, `+0x30`, `+0x40`, the four vertices at `+0x50` (0x30 each), the graph rectangle at
-/// `+0x10` and the quad windows at `+0x110` / `+0x120`.
+/// One lent buffer holds what the callees get: string objects at `+0`, `+0x10`, `+0x20`, `+0x30`,
+/// the four vertices at `+0x40` (0x30 each), the graph rectangle at `+0` (after the strings) and
+/// the quad windows at `+0x100` / `+0x110`.
 pub fn menu_sys_point2d_item_draw(c: &mut Cpu, item: u32, rect: u32) -> R<u32> {
-    framed(c, 0x1e0, |c, b| point2d_draw(c, item, rect, b))
+    lend(c, P2D_LENT, |c, b| point2d_draw(c, item, rect, b))
 }
+
+/// The size of the graph draw's lent buffer.
+const P2D_LENT: u32 = 0x120;
 
 /// The font of the item's menu system.
 fn item_font(c: &mut Cpu, item: u32) -> u32 {
@@ -859,17 +849,11 @@ fn point2d_draw(c: &mut Cpu, item: u32, rect: u32, b: u32) -> R<u32> {
     let r0 = rdf(c, color);
     let r1 = rdf(c, at(color, 4));
     let r2 = rdf(c, at(color, 8));
-    wr32(c, b, ONE);
-    wrf(c, at(b, 4), r0);
-    wrf(c, at(b, 8), r1);
-    wrf(c, at(b, 0xc), r2);
     let font = item_font(c, item);
-    let color = [0, 4, 8, 0xc].map(|o| f32::from_bits(rd32(c, at(b, o))));
+    let color = [FpuF32(ONE), r0, r1, r2].map(FpuF32::to_f32);
     with_font(c, font, |f| f.color = color);
     let two = FpuF32(0x4000_0000);
     let font = item_font(c, item);
-    wrf(c, at(b, 0x14), two);
-    wrf(c, at(b, 0x10), two);
     with_font(c, font, |f| f.shadow_offset = [two.to_f32(); 2]);
     let rx = rdf(c, rect);
     let ry = rdf(c, at(rect, 4));
@@ -883,7 +867,7 @@ fn point2d_draw(c: &mut Cpu, item: u32, rect: u32, b: u32) -> R<u32> {
     let show = rd32(c, at(item, P2_EDITING)) != 0;
     if show && focused != 0 {
         // The readout "x<sep>y" of the selected point.
-        let (s6, s1, s2, s0) = (at(b, 0x10), at(b, 0x20), at(b, 0x30), at(b, 0x40));
+        let (s6, s1, s2, s0) = (b, at(b, 0x10), at(b, 0x20), at(b, 0x30));
         let p = selected_point(c, item);
         c.f[12] = rdf(c, p).0;
         gcall(c, FORMAT_VALUE, [s2])?;
@@ -919,14 +903,14 @@ fn point2d_draw(c: &mut Cpu, item: u32, rect: u32, b: u32) -> R<u32> {
     let graph_w = FpuF32(0x42c8_0000);
     let gy = ry + ((rh - h) * FpuF32(0x3f00_0000));
     let gx = ((rx + rw) - FpuF32(0x4180_0000)) - graph_w;
-    wrf(c, at(b, 0x1c), h);
-    wrf(c, at(b, 0x18), graph_w);
-    wrf(c, at(b, 0x14), gy);
-    wrf(c, at(b, 0x10), gx);
+    wrf(c, at(b, 0xc), h);
+    wrf(c, at(b, 0x8), graph_w);
+    wrf(c, at(b, 0x4), gy);
+    wrf(c, b, gx);
     let gm = rd32(c, GRMAN_PTR);
     let top = rd32(c, at(gm, GM_TOP));
     let depth = (rd32(c, at(top, 8)) & 0x3e0) >> 5;
-    let v = at(b, 0x50);
+    let v = at(b, 0x40);
     // The background quad's vertex colours and `q`, the texture window (0, 0, 1, 1).
     let words = color_words(c, COLOR_BACKGROUND);
     for k in 0..4 {
@@ -936,21 +920,21 @@ fn point2d_draw(c: &mut Cpu, item: u32, rect: u32, b: u32) -> R<u32> {
     let gm = rd32(c, GRMAN_PTR);
     let top = rd32(c, at(gm, GM_TOP));
     c.sh(at(top, 0x10), 0xffff);
-    wr32(c, at(b, 0x11c), ONE);
-    wr32(c, at(b, 0x118), ONE);
-    wr32(c, at(b, 0x110), 0);
-    wr32(c, at(b, 0x114), 0);
-    gcall(c, BUILD_QUAD, [v, at(b, 0x10), at(b, 0x110)])?;
+    wr32(c, at(b, 0x10c), ONE);
+    wr32(c, at(b, 0x108), ONE);
+    wr32(c, at(b, 0x100), 0);
+    wr32(c, at(b, 0x104), 0);
+    gcall(c, BUILD_QUAD, [v, b, at(b, 0x100)])?;
 
     // The mapping of the range onto the box (y flipped).
     let min_y = rdf(c, at(item, P2_MIN_Y));
     let max_y = rdf(c, at(item, P2_MAX_Y));
     let min_x = rdf(c, at(item, P2_MIN_X));
     let max_x = rdf(c, at(item, P2_MAX_X));
-    let gh = rdf(c, at(b, 0x1c));
-    let gw = rdf(c, at(b, 0x18));
-    let gx = rdf(c, at(b, 0x10));
-    let gy = rdf(c, at(b, 0x14));
+    let gh = rdf(c, at(b, 0xc));
+    let gw = rdf(c, at(b, 0x8));
+    let gx = rdf(c, b);
+    let gy = rdf(c, at(b, 0x4));
     let sy = gh.div(min_y - max_y);
     let sx = gw.div(max_x - min_x);
     let min_above = FpuF32::ZERO.le(min_y);
@@ -999,15 +983,15 @@ fn point2d_draw(c: &mut Cpu, item: u32, rect: u32, b: u32) -> R<u32> {
         let py = rdf(c, at(p, 4)) * sy + oy;
         let px = rdf(c, p) * sx + ox;
         let five = FpuF32(0x40a0_0000);
-        wrf(c, at(b, 0x110), px - two);
-        wrf(c, at(b, 0x114), py - two);
-        wrf(c, at(b, 0x118), five);
-        wrf(c, at(b, 0x11c), five);
-        wr32(c, at(b, 0x120), 0);
-        wr32(c, at(b, 0x124), 0);
-        wr32(c, at(b, 0x128), ONE);
-        wr32(c, at(b, 0x12c), ONE);
-        gcall(c, BUILD_QUAD, [v, at(b, 0x110), at(b, 0x120)])?;
+        wrf(c, at(b, 0x100), px - two);
+        wrf(c, at(b, 0x104), py - two);
+        wrf(c, at(b, 0x108), five);
+        wrf(c, at(b, 0x10c), five);
+        wr32(c, at(b, 0x110), 0);
+        wr32(c, at(b, 0x114), 0);
+        wr32(c, at(b, 0x118), ONE);
+        wr32(c, at(b, 0x11c), ONE);
+        gcall(c, BUILD_QUAD, [v, at(b, 0x100), at(b, 0x110)])?;
     }
     // Put the depth back.
     let gm = rd32(c, GRMAN_PTR);

@@ -31,6 +31,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameModule, OcclusionMan};
+use ssx3_game_base::scratch::lend;
 use ssx3_vu::vu::vu0lib::PlaneSet;
 
 type R<T> = Result<T, Unwound>;
@@ -95,7 +96,7 @@ const TEXTURE_BIAS: u32 = 0x25;
 const SPIN_SCALE: u32 = GP_ADDR - 0x3f98;
 /// The modes whose rotated quad is drawn twice (mirrored).
 const MIRROR_MODES: [u32; 2] = [1, 4];
-/// The frame the halo drawer lays its vectors out in.
+/// The lent buffer the halo drawer lays its vectors out in (the old frame's offsets).
 const HALO_FRAME: u32 = 0x70;
 
 /// `SSXStatsMan_StaticInitDestroy` acts on this mode only.
@@ -114,17 +115,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 fn vector(c: &mut Cpu, at: u32) -> [u32; 4] {
     let q = c.bus.read128(at);
     std::array::from_fn(|l| (q >> (32 * l)) as u32)
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the vectors a register-level callee
-/// reads); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// [`gvcall`] with register arguments past the fourth (`t0`, `t1`, `t2`).
@@ -686,7 +676,8 @@ pub fn halo_draw_quad(
         return Ok(());
     }
     let ctx = rd32(c, RENDER_CTX_PTR);
-    framed(c, HALO_FRAME, |c, buf| {
+    // Real boundary: the colour and the size/uv vectors are lent to the drawer's sprite methods.
+    lend(c, HALO_FRAME, |c, buf| {
         // The quad's colour: the texture's four words rotated (w, x, y, z).
         let words = [
             rd32(c, tex + 0x8),
