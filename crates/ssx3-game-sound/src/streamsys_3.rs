@@ -25,7 +25,8 @@
 //!   `mCallback` at `+0x218`, and the pointer arrays at their `bank + 0x1d8 + offset` slots).
 //!
 //! The named members of the audio system (the stream array's count and table, the play options,
-//! `execFlag`) are typed through `ssx3_game_base::audio`; the vptrs and virtual-base pointers stay
+//! `execFlag`) are typed through `ssx3_game_base::audio`, the virtual-base pointers through
+//! `ssx3_game_base::vbase` (the typed word once the audio system adopted it); the vptrs stay
 //! guest words, and a pointer into the play options handed to `memset` is lent.
 //!
 //! Floats: the clamped volume products in `StreamBuffer_ctor_2` use `FpuF32` (`cvt.s.w`,
@@ -46,7 +47,7 @@ use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::streamsys::{
-    STATE_PLAYING, STATE_QUEUED, stream_buffer_get_request_status_value,
+    STATE_PLAYING, STATE_QUEUED, applied_gain_bits, stream_buffer_get_request_status_value,
     stream_buffer_get_status_value,
 };
 use crate::streamsys_2::{opts, opts_inst, opts_mut, stream_table};
@@ -55,6 +56,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{STREAM_SYS, read_audio_base, with_audio, with_audio_base};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
@@ -215,23 +217,23 @@ pub fn stream_array_ctor(
     if in_charge != 0 {
         let sound_sys = t.wrapping_add(SA_SOUND_SYS);
         let bank_mgr = t.wrapping_add(SA_BANK_MANAGER);
-        wr32(c, t.wrapping_add(SA_VBASE), bank_mgr);
-        wr32(c, t.wrapping_add(SA_BANK_AT), sound_sys);
+        set_vbase(c, t.wrapping_add(SA_VBASE), bank_mgr);
+        set_vbase(c, t.wrapping_add(SA_BANK_AT), sound_sys);
         gcall(c, SOUND_SYS_CTOR, [sound_sys, audio_mode])?;
-        let bank = rd32(c, t);
+        let bank = vbase(c, t);
         gcall(c, BANK_MANAGER_CTOR, [bank, 0, max_banks, audio_mode])?;
     }
 
-    let bank = rd32(c, t);
-    let sound = rd32(c, bank.wrapping_add(BM_SOUND_SYS_PTR));
+    let bank = vbase(c, t);
+    let sound = vbase(c, bank.wrapping_add(BM_SOUND_SYS_PTR));
     wr32(c, sound.wrapping_add(4), VT_SOUND_SYS_STREAM);
-    let bank = rd32(c, t);
+    let bank = vbase(c, t);
     wr32(
         c,
         bank.wrapping_add(BM_MONITOR_VPTR),
         VT_BANK_MONITOR_STREAM,
     );
-    let bank = rd32(c, t);
+    let bank = vbase(c, t);
     wr32(c, bank.wrapping_add(BM_VPTR), VT_BANK_MGR_STREAM);
 
     if in_charge == 0 {
@@ -243,18 +245,18 @@ pub fn stream_array_ctor(
 
         copy_table(c, VT_SOUND_SYS_STREAM, sound_copy, 4);
         let raw1 = c.lhu(VT_SOUND_SYS_STREAM.wrapping_add(8)) as u32;
-        let bank1 = rd32(c, t);
-        let sound1 = rd32(c, bank1.wrapping_add(BM_SOUND_SYS_PTR));
+        let bank1 = vbase(c, t);
+        let sound1 = vbase(c, bank1.wrapping_add(BM_SOUND_SYS_PTR));
         wr32(c, sound1.wrapping_add(4), sound_copy);
-        let bank2 = rd32(c, t);
-        let sound2 = rd32(c, bank2.wrapping_add(BM_SOUND_SYS_PTR));
+        let bank2 = vbase(c, t);
+        let sound2 = vbase(c, bank2.wrapping_add(BM_SOUND_SYS_PTR));
         let adjust1 = t.wrapping_sub(sound2.wrapping_sub(SA_SOUND_SYS));
         let delta1 = raw1.wrapping_add(adjust1);
         copy_table(c, VT_BANK_MGR_STREAM, bank_copy, 7);
         c.sh(sound_copy.wrapping_add(8), delta1 as u64);
         wr32(c, bank2.wrapping_add(BM_VPTR), bank_copy);
         let raw2 = c.lhu(VT_BANK_MGR_STREAM.wrapping_add(8)) as u32;
-        let bank3 = rd32(c, t);
+        let bank3 = vbase(c, t);
         let adjust2 = t.wrapping_sub(bank3.wrapping_sub(SA_BANK_MANAGER));
         let delta2 = raw2.wrapping_add(adjust2);
         c.sh(bank_copy.wrapping_add(8), delta2 as u64);
@@ -297,7 +299,7 @@ pub fn stream_array_create_stream_default_params(
     mem_type: u32,
     buff_space: u32,
 ) -> R<u32> {
-    let bank = rd32(c, this);
+    let bank = vbase(c, this);
     // The bank manager's `cBankMonitor` is the audio system's `cSndPlayOpts`.
     let st = bank.wrapping_add(BM_MON_OFF);
 
@@ -404,7 +406,7 @@ pub fn stream_array_create_stream_default_params(
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 1);
 
     // mVolControl[mInst] = volControl (the bank manager pointer is reloaded).
-    let bank2 = rd32(c, this);
+    let bank2 = vbase(c, this);
     let st2 = bank2.wrapping_add(BM_MON_OFF);
     let inst = opts_inst(c, st2);
     let ptr = opts(c, st2, |a| a.opts_vol_control);
@@ -417,7 +419,7 @@ pub fn stream_array_create_stream_default_params(
     )?;
 
     // mInst-- (the bank manager pointer is reloaded after the call).
-    let bank3 = rd32(c, this);
+    let bank3 = vbase(c, this);
     let st3 = bank3.wrapping_add(BM_MON_OFF);
     let inst = opts_inst(c, st3);
     let new_inst = inst.wrapping_sub(1);
@@ -445,15 +447,15 @@ pub fn ssx_audio_system_base_ctor(
         let sound_sys = t.wrapping_add(CTRL_SOUND_SYS_AT);
         let bank_mgr = t.wrapping_add(CTRL_BANK_MANAGER_AT);
         let stream_sys = t.wrapping_add(CTRL_STREAM_SYS_AT);
-        wr32(c, t, bank_mgr);
-        wr32(c, t.wrapping_add(CTRL_STREAM_SYS_AT), bank_mgr);
-        wr32(c, t.wrapping_add(CTRL_BANK_PTR_AT), sound_sys);
-        wr32(c, t.wrapping_add(CTRL_MUSIC_PART), stream_sys);
-        wr32(c, t.wrapping_add(CTRL_SPEECH_PART), stream_sys);
+        set_vbase(c, t, bank_mgr);
+        set_vbase(c, t.wrapping_add(CTRL_STREAM_SYS_AT), bank_mgr);
+        set_vbase(c, t.wrapping_add(CTRL_BANK_PTR_AT), sound_sys);
+        set_vbase(c, t.wrapping_add(CTRL_MUSIC_PART), stream_sys);
+        set_vbase(c, t.wrapping_add(CTRL_SPEECH_PART), stream_sys);
         gcall(c, SOUND_SYS_CTOR, [sound_sys, audio_mode])?;
-        let bank = rd32(c, t.wrapping_add(CTRL_STREAM_SYS_AT));
+        let bank = vbase(c, t.wrapping_add(CTRL_STREAM_SYS_AT));
         gcall(c, BANK_MANAGER_CTOR, [bank, 0, max_banks, audio_mode])?;
-        let stream = rd32(c, t.wrapping_add(CTRL_SPEECH_PART));
+        let stream = vbase(c, t.wrapping_add(CTRL_SPEECH_PART));
         gcall(
             c,
             STREAM_ARRAY_CTOR,
@@ -490,15 +492,15 @@ pub fn ssx_audio_system_base_ctor(
     )?;
 
     // Patch the sound-system, bank-monitor and bank-manager vptrs.
-    let p = rd32(c, t.wrapping_add(CTRL_MUSIC_PART));
-    let bank = rd32(c, p);
-    let sound = rd32(c, bank.wrapping_add(BM_SOUND_SYS_PTR));
+    let p = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
+    let bank = vbase(c, p);
+    let sound = vbase(c, bank.wrapping_add(BM_SOUND_SYS_PTR));
     wr32(c, sound.wrapping_add(4), VT_SOUND_SYS_CTRL);
-    let p = rd32(c, t.wrapping_add(CTRL_MUSIC_PART));
-    let bank = rd32(c, p);
+    let p = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
+    let bank = vbase(c, p);
     wr32(c, bank.wrapping_add(BM_MONITOR_VPTR), VT_BANK_MONITOR_CTRL);
-    let p = rd32(c, t.wrapping_add(CTRL_MUSIC_PART));
-    let bank = rd32(c, p);
+    let p = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
+    let bank = vbase(c, p);
     wr32(c, bank.wrapping_add(BM_VPTR), VT_BANK_MGR_CTRL);
 
     if in_charge == 0 {
@@ -509,26 +511,26 @@ pub fn ssx_audio_system_base_ctor(
         let manager_copy = scratch.wrapping_add(0x60);
 
         copy_table(c, VT_SOUND_SYS_CTRL, sound_copy, 4);
-        let p1 = rd32(c, t.wrapping_add(CTRL_MUSIC_PART));
-        let bank1 = rd32(c, p1);
-        let sound1 = rd32(c, bank1.wrapping_add(BM_SOUND_SYS_PTR));
+        let p1 = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
+        let bank1 = vbase(c, p1);
+        let sound1 = vbase(c, bank1.wrapping_add(BM_SOUND_SYS_PTR));
         let raw1 = c.lhu(VT_SOUND_SYS_CTRL.wrapping_add(8)) as u32;
         wr32(c, sound1.wrapping_add(4), sound_copy);
-        let p2 = rd32(c, t.wrapping_add(CTRL_MUSIC_PART));
-        let bank2 = rd32(c, p2);
-        let sound2 = rd32(c, bank2.wrapping_add(BM_SOUND_SYS_PTR));
+        let p2 = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
+        let bank2 = vbase(c, p2);
+        let sound2 = vbase(c, bank2.wrapping_add(BM_SOUND_SYS_PTR));
         let adjust1 = t.wrapping_sub(sound2.wrapping_sub(CTRL_SOUND_SYS_AT));
         let delta1 = raw1.wrapping_add(adjust1);
 
         copy_table(c, VT_BANK_MONITOR_CTRL, monitor_copy, 8);
         c.sh(sound_copy.wrapping_add(8), delta1 as u64);
-        let bank2b = rd32(c, p2);
+        let bank2b = vbase(c, p2);
         wr32(c, bank2b.wrapping_add(BM_MONITOR_VPTR), monitor_copy);
 
-        let p3 = rd32(c, t.wrapping_add(CTRL_MUSIC_PART));
+        let p3 = vbase(c, t.wrapping_add(CTRL_MUSIC_PART));
         let raw_e1 = c.lhu(VT_BANK_MONITOR_CTRL.wrapping_add(8)) as u32;
         let raw_e5 = c.lhu(VT_BANK_MONITOR_CTRL.wrapping_add(0x28)) as u32;
-        let bank3 = rd32(c, p3);
+        let bank3 = vbase(c, p3);
         let adjust2 = t.wrapping_sub(bank3.wrapping_sub(CTRL_BANK_MANAGER_AT));
         let delta_e1 = raw_e1.wrapping_add(adjust2);
         let delta_e5 = raw_e5.wrapping_add(adjust2);
@@ -537,7 +539,7 @@ pub fn ssx_audio_system_base_ctor(
         c.sh(monitor_copy.wrapping_add(8), delta_e1 as u64);
         c.sh(monitor_copy.wrapping_add(0x28), delta_e5 as u64);
         let raw3 = c.lhu(VT_BANK_MGR_CTRL.wrapping_add(8)) as u32;
-        let bank3b = rd32(c, p3);
+        let bank3b = vbase(c, p3);
         let delta3 = raw3.wrapping_add(adjust2);
         wr32(c, bank3b.wrapping_add(BM_VPTR), manager_copy);
         c.sh(manager_copy.wrapping_add(8), delta3 as u64);
@@ -578,7 +580,8 @@ pub fn stream_buffer_ctor_2(
     wr8(c, t.wrapping_add(SB_BASE_VOL), base_vol);
 
     if vol_control != 0 {
-        let scale_word = c.bus.read32(vol_control);
+        // An applied volume of the audio system, handed out by address.
+        let scale_word = applied_gain_bits(c, vol_control);
         let scale = FpuF32(scale_word);
         let limit = FpuF32(0x42fe_0000); // 127.0f
         let inst_a = opts_inst(c, player);
@@ -772,7 +775,7 @@ pub fn stream_array_create_stream_ex(
         MEM_MAN_ALLOC,
         [STREAM_BUFFER_SIZE, STREAM_BUFFER_TAG, heap, 0],
     )?;
-    let bank = rd32(c, this);
+    let bank = vbase(c, this);
     let player = bank.wrapping_add(BM_SOUND_SYS_PTR);
     gcall(
         c,
@@ -1171,7 +1174,8 @@ mod tests {
         let n = next_call(c);
         if c.bus.read32(CREATE_MUTATE) != 0 {
             let this = c.g[A0][0] as u32;
-            let bank = c.bus.read32(this);
+            // The array's virtual-base word, typed on the adopted seeds (the guest word else).
+            let bank = vbase(c, this);
             let new_inst = c.bus.read32(CREATE_INST);
             c.bus.write32(bank.wrapping_add(0x1f4), new_inst);
         }
@@ -1400,6 +1404,16 @@ mod tests {
         });
     }
 
+    /// On about half the seeds (a hash of the seed): the virtual-base words at `words` are live
+    /// typed words with wrong bytes behind them, after every raw write of the fixture.
+    fn adopt_vbases_on(c: &mut Cpu, seed: u32, words: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for &w in words {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, w);
+            }
+        }
+    }
+
     fn begin(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let mut r = fakes::machine(c, seed, SALT ^ u64::from(entry), 0);
         c.pc = entry;
@@ -1541,6 +1555,9 @@ mod tests {
                 c.g[A2][0] = u64::from(r.next_u32());
                 c.g[A3][0] = sx(count as u32);
                 c.g[T0][0] = u64::from(r.next_u32());
+                if in_charge == 0 {
+                    adopt_vbases_on(c, seed, &[OBJ1, BANK1 + 0x1d8]);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1625,6 +1642,7 @@ mod tests {
                 c.g[A2][0] = u64::from(r.next_u32());
                 c.g[A3][0] = u64::from(r.next_u32());
                 c.g[T0][0] = u64::from(r.next_u32());
+                adopt_vbases_on(c, seed, &[THIS2]);
             },
             fakes::kernel_map,
             &[],
@@ -1693,6 +1711,17 @@ mod tests {
                 c.g[A2][0] = u64::from(r.next_u32());
                 c.g[A3][0] = u64::from(r.next_u32());
                 c.g[T0][0] = u64::from(r.next_u32());
+                if in_charge == 0 {
+                    adopt_vbases_on(
+                        c,
+                        seed,
+                        &[
+                            CTRL3 + CTRL_MUSIC_PART,
+                            CTRL3 + CTRL_STREAM_SYS_AT,
+                            BANK3 + BM_SOUND_SYS_PTR,
+                        ],
+                    );
+                }
             },
             fakes::kernel_map,
             &[],
@@ -2152,6 +2181,7 @@ mod tests {
                 c.g[T0][0] = u64::from(r.next_u32());
                 c.g[T1][0] = u64::from(r.next_u32());
                 c.g[T2][0] = u64::from(r.next_u32());
+                adopt_vbases_on(c, seed, &[THIS6]);
             },
             fakes::kernel_map,
             &[],

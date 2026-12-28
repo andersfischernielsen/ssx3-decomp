@@ -36,6 +36,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
     BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
 };
+use ssx3_game_base::gamemode::read_game_mode_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -567,17 +568,23 @@ pub fn ssx_audio_system_play_character_tune(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let app = rd(c, gp.wrapping_sub(SSX_APP_GP_OFF));
     let race = rd(c, app.wrapping_add(SSX_APP_GAME_MODE_MAN));
-    if c.lw(race) != GAME_MODE_MAN_FINAL_HEAT as u64 {
+    let heat = read_game_mode_man(c, race, |m| m.heat_num);
+    if heat as i64 as u64 != GAME_MODE_MAN_FINAL_HEAT as u64 {
         return Ok(());
     }
     if (c.lw(GAME_MODE_MAN_RANKING) as i64) >= GAME_MODE_MAN_YEP as i64 {
         return Ok(());
     }
     let char_rank = rd(c, GAME_MODE_MAN_CHAR_RANK);
-    let track_addr = race
-        .wrapping_add(GAME_MODE_MAN_TRACKS)
-        .wrapping_add(char_rank.wrapping_shl(2));
-    let raw_track = c.lw(track_addr);
+    // `characters[char_rank]` of the game-mode manager (the raw word past the array, which the
+    // game never indexes).
+    let raw_track =
+        match read_game_mode_man(c, race, |m| m.characters.get(char_rank as usize).copied()) {
+            Some(ch) => ch as i64 as u64,
+            None => c.lw(race
+                .wrapping_add(GAME_MODE_MAN_TRACKS)
+                .wrapping_add(char_rank.wrapping_shl(2))),
+        };
     if raw_track >= 10 {
         return Ok(());
     }

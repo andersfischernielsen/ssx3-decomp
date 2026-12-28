@@ -305,7 +305,11 @@ pub fn ssx_audio_system_pa_say_race_intro(c: &mut Cpu, this: u32) -> R<()> {
     let gpv = gp(c);
     let world = rd32(c, gpv.wrapping_sub(GP_WORLD_OFF));
     let mode_ptr = rd32(c, world.wrapping_add(WORLD_MODE_PTR));
-    let mode = c.lw(mode_ptr) as i64;
+    let mode = i64::from(ssx3_game_base::gamemode::read_game_mode_man(
+        c,
+        mode_ptr,
+        |m| m.heat_num,
+    ));
     if mode >= 2 {
         return Ok(());
     }

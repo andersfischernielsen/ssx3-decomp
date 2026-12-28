@@ -25,7 +25,7 @@ use crate::call::{Unwound, gcall};
 use crate::guest_call;
 use crate::ps2f::FpuF32;
 use crate::sound_state::BankMonitorInstance;
-use crate::streamsys::stream_buffer_get_status_value;
+use crate::streamsys::{applied_gain_bits, stream_buffer_get_status_value};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -585,8 +585,8 @@ fn stream_buffer_ctor(c: &mut Cpu, this: u32, p: u32, heap: u32, extra: u32) -> 
         let idx2 = opts_inst(c, p);
         let base2 = opts(c, p, |a| a.opts_base_vol);
         let baddr = base2.wrapping_add(idx2.wrapping_shl(2));
-        // The volume control is a word of the audio system handed out by address.
-        let ctl_bits = c.peek_at(&[ctl], |c| c.bus.read32(ctl));
+        // The volume control: an applied volume of the audio system, handed out by address.
+        let ctl_bits = applied_gain_bits(c, ctl);
         let base_bits = c.bus.read32(baddr);
         let prod = FpuF32::from_i32(base_bits as i32) * FpuF32(ctl_bits);
         let scaled = if prod.lt(FpuF32(F127)) {
@@ -1639,6 +1639,20 @@ mod tests {
         c.g[A2][0] = sx(r.next_u32() | 1);
         c.g[A3][0] = sx(r.next_u32() % 0x400);
         c.g[T0][0] = sx(r.next_u32());
+        // About half the seeds: the volume control is an applied volume of the live audio
+        // system (its block made stale), with the same value.
+        if !null_ctl && seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            let audio = DATA + 0x40000;
+            let at = audio + 0x62bc + 0x10 * (seed / 2 % 11) + 0xc;
+            let cbits = c.bus.read32(ctl_cells + 4 * inst);
+            c.bus.write32(ctl_ptrs + 4 * inst, at);
+            c.bus.write32(at, cbits);
+            c.bus.write32(
+                crate::difftest::GAME_GP + ssx3_game_base::audio::GP_SSX_AUDIO as u32,
+                audio,
+            );
+            crate::difftest::adopt_stale::<SsxAudio>(c, audio);
+        }
     }
 
     #[test]

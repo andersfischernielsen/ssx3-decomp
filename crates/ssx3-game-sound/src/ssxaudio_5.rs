@@ -2,7 +2,9 @@
 //! the `cSSXAudio` constructor (`SSXAudioSystem_ctor`, 0x00284c68).
 //!
 //! The audio system and the objects it points at stay in guest RAM at their layout, through the
-//! named offsets from `sound/ssxaudio.h`.
+//! named offsets from `sound/ssxaudio.h`. Its five virtual-base pointers are typed words
+//! (`ssx3_game_base::vbase`): an in-charge construction writes them, and adopts them once every
+//! base constructor has returned (no register-level constructor writes one behind a typed word).
 //! The constructor's not-in-charge vtable copies are compatibility writes: g++ 2.95 stores
 //! pointers to the copied and rebased tables in the object's vptr fields, so they live at the old
 //! frame's offsets below `sp` (the typed body opens a frame of the old size, 0x130), with the
@@ -15,11 +17,9 @@
 //! read from guest memory as the old bodies do.
 //!
 //! Not reproduced on purpose: cycle charges, register saves, the stale argument registers the
-//! old bodies leave for callees that do not read them, the event timing of the three fixed
-//! member-clear loops in the constructor beyond their old `event_due` back-edge checks (their
-//! body writes no state in the first loop and fixed memory ranges in the others), and the
-//! constructor's dead no-op loop (`l_284fc0`) with its 3 register-only iterations. Kernel
-//! services: none.
+//! old bodies leave for callees that do not read them, the back-edge event checks of the
+//! constructor's fixed member-clear loops, and its dead no-op loop (`l_284fc0`) with its 3
+//! register-only iterations. Kernel services: none.
 
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
@@ -27,6 +27,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::with_audio;
+use ssx3_game_base::vbase::{adopt_vbases, audio_vbase_offsets, set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -99,6 +100,7 @@ const FRAME_BANK_VT: u32 = 0x060;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
+#[cfg(test)]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
@@ -138,6 +140,19 @@ fn copy_qwords(c: &mut Cpu, src: u32, dst: u32, count: u32) {
     }
 }
 
+/// The `cBankManager` of the audio system at `t`: the music system's `cStreamSys`
+/// (`_vb$10cStreamSys`), then that one's `_vb$12cBankManager`.
+fn bank_manager(c: &mut Cpu, t: u32) -> u32 {
+    let streams = vbase(c, t.wrapping_add(A_MUSIC_ROOT));
+    vbase(c, streams)
+}
+
+/// The `cSoundSys` of the audio system at `t`: its bank manager's monitor's `_vb$9cSoundSys`.
+fn sound_sys(c: &mut Cpu, t: u32) -> u32 {
+    let bank = bank_manager(c, t);
+    vbase(c, bank.wrapping_add(BM_SOUND_SYS_PTR))
+}
+
 fn done_v0_64(c: &mut Cpu, ra: u64, r: R<u64>) {
     if let Ok(v) = r {
         c.g[V0][0] = v;
@@ -169,20 +184,20 @@ pub fn ssx_audio_system_ctor(
             let stream = t.wrapping_add(A_STREAM_SYS_AT);
             let bank = t.wrapping_add(A_BANK_MGR_AT);
             let sound = t.wrapping_add(A_SOUND_SYS_AT);
-            wr32(c, t, bank);
-            wr32(c, t.wrapping_add(A_STREAM_SYS_AT), bank);
-            wr32(c, t.wrapping_add(A_BANK_SOUND_SYS_PTR_AT), sound);
-            wr32(c, t.wrapping_add(A_MUSIC_ROOT), stream);
-            wr32(c, t.wrapping_add(A_SPEECH_PART), stream);
+            set_vbase(c, t, bank);
+            set_vbase(c, t.wrapping_add(A_STREAM_SYS_AT), bank);
+            set_vbase(c, t.wrapping_add(A_BANK_SOUND_SYS_PTR_AT), sound);
+            set_vbase(c, t.wrapping_add(A_MUSIC_ROOT), stream);
+            set_vbase(c, t.wrapping_add(A_SPEECH_PART), stream);
 
             call_full(c, SOUND_SYS_CTOR, [sx(sound), heap, 0, 0, 0, 0, 0, 0])?;
-            let bank_obj = c.lw(t.wrapping_add(A_STREAM_SYS_AT));
+            let bank_obj = sx(vbase(c, t.wrapping_add(A_STREAM_SYS_AT)));
             call_full(
                 c,
                 BANK_MANAGER_CTOR,
                 [bank_obj, 0, max_banks, heap, 0, 0, 0, 0],
             )?;
-            let stream_obj = c.lw(t.wrapping_add(A_SPEECH_PART));
+            let stream_obj = sx(vbase(c, t.wrapping_add(A_SPEECH_PART)));
             call_full(
                 c,
                 STREAM_SYS_CTOR,
@@ -195,16 +210,16 @@ pub fn ssx_audio_system_ctor(
             CONTROLLER_CTOR,
             [self_, 0, max_banks, max_streams, heap, 0, 0, 0],
         )?;
+        if in_charge != 0 {
+            // Every base is built: the links are the audio system's typed words from here on.
+            adopt_vbases(c, t, &audio_vbase_offsets());
+        }
 
-        let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-        let bank = rd32(c, root);
-        let sound = rd32(c, bank.wrapping_add(BM_SOUND_SYS_PTR));
+        let sound = sound_sys(c, t);
         wr32(c, sound.wrapping_add(4), VT_SOUND_SYS);
-        let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-        let bank = rd32(c, root);
+        let bank = bank_manager(c, t);
         wr32(c, bank.wrapping_add(BM_MONITOR_VPTR), VT_BANK_MONITOR);
-        let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-        let bank = rd32(c, root);
+        let bank = bank_manager(c, t);
         wr32(c, bank.wrapping_add(BM_VPTR), VT_BANK_MANAGER);
 
         if in_charge == 0 {
@@ -213,9 +228,7 @@ pub fn ssx_audio_system_ctor(
             copy_qwords(c, VT_SOUND_SYS, frame.wrapping_add(FRAME_SOUND_VT), 4);
             let e1 = c.lhu(VT_SOUND_SYS.wrapping_add(8)) as u32;
             let e2 = c.lhu(VT_SOUND_SYS.wrapping_add(0x10)) as u32;
-            let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-            let bank = rd32(c, root);
-            let sound = rd32(c, bank.wrapping_add(BM_SOUND_SYS_PTR));
+            let sound = sound_sys(c, t);
             wr32(c, sound.wrapping_add(4), frame.wrapping_add(FRAME_SOUND_VT));
             let base1 = sound.wrapping_sub(A_SOUND_SYS_AT);
             let delta1 = t.wrapping_sub(base1);
@@ -234,8 +247,7 @@ pub fn ssx_audio_system_ctor(
             let m3 = c.lhu(VT_BANK_MONITOR.wrapping_add(0x18)) as u32;
             let m5 = c.lhu(VT_BANK_MONITOR.wrapping_add(0x28)) as u32;
             let m6 = c.lhu(VT_BANK_MONITOR.wrapping_add(0x30)) as u32;
-            let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-            let bank = rd32(c, root);
+            let bank = bank_manager(c, t);
             let base2 = bank.wrapping_sub(A_BANK_MGR_AT);
             let delta2 = t.wrapping_sub(base2);
             c.sh(
@@ -270,8 +282,7 @@ pub fn ssx_audio_system_ctor(
                 frame.wrapping_add(FRAME_BANK_VT + 8),
                 b1.wrapping_add(delta2) as u64,
             );
-            let root = rd32(c, t.wrapping_add(A_MUSIC_ROOT));
-            let bank = rd32(c, root);
+            let bank = bank_manager(c, t);
             wr32(
                 c,
                 bank.wrapping_add(BM_VPTR),
@@ -371,9 +382,6 @@ pub fn ssx_audio_system_ctor(
                 a.duck_level[k] = one;
                 a.mix_level[k] = one;
             });
-            if k + 1 < 11 && crate::events::event_due(c) {
-                crate::events::deliver_event_here(c, 0x0028_5070);
-            }
         }
 
         let gp = c.g[GP][0] as u32;
@@ -413,9 +421,6 @@ pub fn ssx_audio_system_ctor(
                 a.track_bank_loaded[k] = 0;
                 a.track_bank_loaded_section[k] = -1;
             });
-            if k + 1 < 2 && crate::events::event_due(c) {
-                crate::events::deliver_event_here(c, 0x0028_50f8);
-            }
         }
 
         with_audio(c, t, |a| {
@@ -425,9 +430,6 @@ pub fn ssx_audio_system_ctor(
         // The hit handles are cleared from the last down to the first.
         for k in (0..3usize).rev() {
             with_audio(c, t, |a| a.avalanche_hit_handles[k] = -1);
-            if k > 0 && crate::events::event_due(c) {
-                crate::events::deliver_event_here(c, 0x0028_5130);
-            }
         }
 
         call_full(c, RESET_LIFT, [self_, 0, 0, 0, 0, 0, 0, 0])?;
@@ -435,9 +437,6 @@ pub fn ssx_audio_system_ctor(
         // The first-time-on-track flags are cleared from the last down to the first.
         for k in (0..23usize).rev() {
             with_audio(c, t, |a| a.first_time_on_track[k] = 0);
-            if k > 0 && crate::events::event_due(c) {
-                crate::events::deliver_event_here(c, 0x0028_5160);
-            }
         }
 
         call_full(c, RESET_EVENT_RESULT, [self_, 1, 0, 0, 0, 0, 0, 0])?;
@@ -839,6 +838,13 @@ mod tests {
         c.g[A2][0] = max_banks;
         c.g[A3][0] = max_streams;
         c.g[T0][0] = heap;
+        // A not-in-charge construction finds its links typed on about half the seeds (an
+        // in-charge one writes and adopts them itself).
+        if in_charge == 0 && seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            for w in [SELF + A_MUSIC_ROOT, ROOT, BM + BM_SOUND_SYS_PTR] {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, w);
+            }
+        }
     }
 
     /// Branches: in-charge zero / one / high-half-only nonzero (whole-register test); the
