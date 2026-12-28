@@ -11,6 +11,13 @@
 //! task scripts (`+0x8..`), ten event scripts (`+0x14..`), its process (`+0x3c`) and its vtable
 //! (`+0x40`). All of it through named offsets.
 //!
+//! The manager (`cWScriptMan`) is typed state (`ssx3_game_base::wscript_state`, issue #407):
+//! `WScriptMan_ctor` adopts it and its embedded objects (menu queue, the three process lists,
+//! the collect pool) first; the manager functions here read and change it through
+//! `read_wscript_man`/`with_wscript_man`, the list heads, process links and section cache
+//! entries through their typed helpers. The vptr stays a guest word, and the `EA_MemSet`s that
+//! clear parts of the manager run on windows (`lend_span`).
+//!
 //! Virtual calls are `gvcall`s on the object's vtable (`{ i16 delta; i16; u32 fn }`, `this =
 //! obj + delta`); the callees that are still register-level (`WScriptMan_CallProcessFunc`,
 //! `WScriptMan_CallTaskFunc`, `WScriptProcess_LookupFunc`, the Luno table, the allocator) are
@@ -33,6 +40,10 @@ use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::section_cache::streamer;
 use ssx3_game_base::world::{
     Resource, current_world, world_cache, world_resource, world_script_cache,
+};
+use ssx3_game_base::wscript_state::{
+    WScriptMan, adopt_wscript_man_with_parts, cache_entry_at, process_list_head, process_next,
+    read_cache_entry, read_wscript_man, with_collect_pool, with_wscript_man,
 };
 use ssx3_game_world::wscriptcache::read_cache;
 
@@ -114,28 +125,17 @@ const STATE_START: u32 = 1;
 const STATE_UPDATE: u32 = 2;
 const STATE_END: u32 = 3;
 
-// The manager (`cWScriptMan`, 0x498 bytes).
-const WM_VTABLE: u32 = 0x494;
-const WM_GLOBAL_TABLES: u32 = 0x3cc;
-const WM_NUM_GLOBAL_TABLES: u32 = 50;
-const WM_ADD_LIST: u32 = 0x2b4;
-const WM_ACTIVE_LIST: u32 = 0x2b8;
-const WM_IDLE_LIST: u32 = 0x2bc;
+// The manager (`cWScriptMan`, 0x498 bytes) is typed (`ssx3_game_base::wscript_state`): the
+// fields through `read_wscript_man`/`with_wscript_man`, the embedded menu queue, process lists
+// and collect pool at their own addresses. The vptr stays a guest word.
 /// The vtable the destructor leaves (`0x490000 - 0x6400`).
 const MAN_VTABLE_DTOR: u32 = 0x0049_0000 - 0x6400;
-/// `cWScriptMan::init`: the words cleared, then the ones set to -1.
-const WM_RESET_ZERO: [u32; 18] = [
-    0x290, 0x0, 0x294, 0x298, 0x2a4, 0x2a8, 0x29c, 0x2ac, 0x4, 0x8, 0x10, 0x14, 0x18, 0x1c, 0x20,
-    0x28, 0x30, 0x34,
-];
-const WM_RESET_MINUS_1: [u32; 2] = [0x24, 0xc];
-const WM_RESET_MINUS_1_B: [u32; 3] = [0x2c, 0x2a0, 0x2b0];
-/// The 8 bytes cleared at `+0x38`, the command queue at `+0x1c4`, the word at `+0x40` and the
-/// 0x180 bytes at `+0x44` (the event list).
-const WM_CLEAR_A: u32 = 0x38;
-const WM_COMMAND_QUEUE: u32 = 0x1c4;
-const WM_EVENT_COUNT: u32 = 0x40;
+/// `MissionTrick` (8 bytes) and `Events.Events` (32 events, 0x180 bytes), cleared by
+/// `EA_MemSet` in `cWScriptMan::init`.
+const WM_MISSION_TRICK: u32 = 0x38;
 const WM_EVENTS: u32 = 0x44;
+/// `GlobalTables`, cleared by `EA_MemSet` in the constructor (200 bytes).
+const WM_GLOBAL_TABLES: u32 = 0x3cc;
 
 // Globals (`gp = 0x4a30f0`).
 /// `cWScriptMan::TheWScriptMan` (`gp + 0xce8`).
@@ -485,14 +485,19 @@ pub fn task_load_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 
 /// `cWScriptMan::~cWScriptMan(flags)` (`WScriptMan_dtor`, 0x3088d8): install the destructor's
 /// vtable, free the local tables, clear `cWScriptMan::TheWScriptMan`, destroy the three process
-/// lists (idle, active, pending) and free the object when `flags & 1`.
+/// lists (add, active, idle: the members in reverse order) and free the object when
+/// `flags & 1`.
 pub fn man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
-    wr32(c, this + WM_VTABLE, MAN_VTABLE_DTOR);
+    wr32(c, this + WScriptMan::VPTR, MAN_VTABLE_DTOR);
     gcall(c, MAN_FREE_LOCAL_TABLES, [this])?;
     wr32(c, THE_WSCRIPT_MAN, 0);
-    gcall(c, PROCESS_LIST_DTOR, [this + WM_IDLE_LIST, 2])?;
-    gcall(c, PROCESS_LIST_DTOR, [this + WM_ACTIVE_LIST, 2])?;
-    gcall(c, PROCESS_LIST_DTOR, [this + WM_ADD_LIST, 2])?;
+    for list in [
+        WScriptMan::ADD_LIST,
+        WScriptMan::ACTIVE_LIST,
+        WScriptMan::IDLE_LIST,
+    ] {
+        gcall(c, PROCESS_LIST_DTOR, [this + list, 2])?;
+    }
     if flags & 1 != 0 {
         gcall(c, DELETE, [this])?;
     }
@@ -501,34 +506,78 @@ pub fn man_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 
 /// `cWScriptMan::init()` (`WScriptMan_Reset`, 0x308988): clear the current being, instance,
 /// process, task and mission state, set the mission ids and counters to -1, clear
-/// the trick, the command queue and the event list, and rebuild the local tables.
+/// the trick, the command queue and the event list, and rebuild the local tables. The two
+/// `EA_MemSet`s run on the typed manager's bytes (a window).
 pub fn man_reset(c: &mut Cpu, this: u32) -> R<()> {
-    for off in WM_RESET_ZERO {
-        wr32(c, this + off, 0);
-    }
-    for off in WM_RESET_MINUS_1 {
-        wr32(c, this + off, u32::MAX);
-    }
-    for off in WM_RESET_MINUS_1_B {
-        wr32(c, this + off, u32::MAX);
-    }
-    gcall(c, MEM_SET, [this + WM_CLEAR_A, 0, 8])?;
-    gcall(c, RESET_COMMAND_QUEUE, [this + WM_COMMAND_QUEUE])?;
-    wr32(c, this + WM_EVENT_COUNT, 0);
-    gcall(c, MEM_SET, [this + WM_EVENTS, 0, 0x180])?;
+    with_wscript_man(c, this, |m| {
+        m.inst = 0;
+        m.being = 0;
+        m.collide_info = 0;
+        m.intersect_info = 0;
+        m.current_process = 0;
+        m.current_task = 0;
+        m.trick_def = 0;
+        m.local_mission_cmd = 0;
+        m.mission_points_enable = 0;
+        m.mission_points = 0;
+        m.mission_count_enable = 0;
+        m.mission_count = 0;
+        m.mission_count_max = 0;
+        m.mission_ticks_enable = 0;
+        m.mission_ticks = 0;
+        m.mission_height_enable = 0;
+        m.mission_height_being = 0;
+        m.mission_trick_enable = 0;
+        m.mission_ticks_dir = -1;
+        m.mission_points_goal = -1;
+        m.mission_height_inst_id = u32::MAX;
+        m.local_mission_id = u32::MAX;
+        m.local_mission_cmd_id = u32::MAX;
+    });
+    let trick = this + WM_MISSION_TRICK;
+    c.lend_span(trick, 8, |c| gcall(c, MEM_SET, [trick, 0, 8]))?;
+    gcall(c, RESET_COMMAND_QUEUE, [this + WScriptMan::MENU_QUEUE])?;
+    with_wscript_man(c, this, |m| m.num_events = 0);
+    let events = this + WM_EVENTS;
+    c.lend_span(events, 0x180, |c| gcall(c, MEM_SET, [events, 0, 0x180]))?;
     gcall(c, MAN_CREATE_LOCAL_TABLES, [this])?;
     Ok(())
+}
+
+/// `GlobalTables[i]`, addressed as the old bodies do (`man + 0x3cc + (i << 2)`, the shift drops
+/// the top two bits). An index past the 50 (sections number fewer) reads the guest word that
+/// address lands on, as the old body did.
+fn global_table(c: &mut Cpu, man: u32, i: u32) -> u32 {
+    let k = (i << 2) >> 2;
+    if (k as usize) < WScriptMan::GLOBAL_TABLES {
+        read_wscript_man(c, man, |m| m.global_tables[k as usize])
+    } else {
+        rd32(c, man.wrapping_add(WM_GLOBAL_TABLES).wrapping_add(i << 2))
+    }
+}
+
+/// Set `GlobalTables[i]` (addressed as [`global_table`]).
+fn set_global_table(c: &mut Cpu, man: u32, i: u32, table: u32) {
+    let k = (i << 2) >> 2;
+    if (k as usize) < WScriptMan::GLOBAL_TABLES {
+        with_wscript_man(c, man, |m| m.global_tables[k as usize] = table);
+    } else {
+        wr32(
+            c,
+            man.wrapping_add(WM_GLOBAL_TABLES).wrapping_add(i << 2),
+            table,
+        );
+    }
 }
 
 /// `cWScriptMan::purgeGlobalTables()` (`WScriptMan_FreeLocalTables`, 0x308a48): destroy (flags 3)
 /// and clear each non-null table among the 50 at `+0x3cc`.
 pub fn man_free_local_tables(c: &mut Cpu, this: u32) -> R<()> {
-    for i in 0..WM_NUM_GLOBAL_TABLES {
-        let slot = this + WM_GLOBAL_TABLES + 4 * i;
-        let table = rd32(c, slot);
+    let tables = read_wscript_man(c, this, |m| m.global_tables);
+    for (i, table) in tables.into_iter().enumerate() {
         if table != 0 {
             gcall(c, LUNO_TABLE_DTOR, [table, 3])?;
-            wr32(c, slot, 0);
+            with_wscript_man(c, this, |m| m.global_tables[i] = 0);
         }
     }
     Ok(())
@@ -752,33 +801,10 @@ const RESET_COLLECT_SET: u32 = 0x0030_c390;
 const TASK_CTOR: u32 = 0x0030_8228;
 const TASK_INIT: u32 = 0x0030_8278;
 
-// The manager's remaining fields.
-const WM_WORLD: u32 = 0x28c;
-/// The lookup result of a type-0 command (`+0x290`), the current process (`+0x2a4`), the current
-/// mission (`+0x2a0`), the audio/mission fields cleared by the setup scripts.
-const WM_LOOKUP: u32 = 0x290;
-const WM_CURRENT_MISSION: u32 = 0x2a0;
-const WM_CURRENT_PROCESS: u32 = 0x2a4;
-const WM_SETUP_FIELDS: [u32; 4] = [0x290, 0x294, 0x298, 0x2a4];
-const WM_SETUP_FLAG: u32 = 0x2a8;
-/// The pending request kind and mission, and the event payload pointer of a dispatch.
-const WM_REQUEST: u32 = 0x2ac;
-const WM_MISSION: u32 = 0x2b0;
+/// The manager's event payload pointer of a dispatch (`TrickDef`, `+0x29c`).
 const WM_EVENT_ARG: u32 = 0x29c;
-/// The five per-frame counters `Update` clears, the starting list (`+0x2bc`) and running list.
-const WM_COUNTERS: [u32; 5] = [0x4, 0x10, 0x1c, 0x28, 0x34];
-/// (`Update` pops `+0x2bc`, pushes `+0x2b4` and walks the head word at `+0x2b8`.)
-const WM_STARTING_LIST: u32 = WM_IDLE_LIST;
-const WM_RUNNING_LIST: u32 = WM_ADD_LIST;
-const WM_FIRST_RUNNING: u32 = WM_ACTIVE_LIST;
-/// The collect-set block and the first of its 64 words.
-const WM_COLLECT_SET: u32 = 0x2c0;
-const WM_COLLECT_WORDS: u32 = 0x2cc;
-/// The command list: a count, then 12-byte commands; copied whole, 0x184 bytes.
-const WM_COMMAND_COUNT: u32 = 0x40;
-const WM_COPY_WORDS: u32 = 0x61;
 /// The most commands the list holds.
-const MAX_COMMANDS: u32 = 32;
+const MAX_COMMANDS: u32 = WScriptMan::MAX_EVENTS as u32;
 /// A process's next link, the command flags and the command's id word.
 const P_NEXT: u32 = 0x18;
 const CMD_FLAGS: u32 = 0x0;
@@ -812,24 +838,31 @@ const DEF_TASK_SIZE: u32 = 0x38;
 /// A mission definition: 0x54 bytes, id at +0, setup script name at +0x4c.
 const MISSION_DEF_SIZE: u32 = 0x54;
 const MISSION_DEF_NAME: u32 = 0x4c;
-/// A script section descriptor: 12 bytes, kind (halfword) at +0 and a word at +8.
-const SECTION_SIZE: u32 = 12;
+/// The manager's world (`World`).
+fn man_world(c: &mut Cpu, man: u32) -> u32 {
+    read_wscript_man(c, man, |m| m.world)
+}
 
 /// How many sections the world has.
 fn section_count(c: &mut Cpu, man: u32) -> R<i32> {
-    let world = rd32(c, man + WM_WORLD);
+    let world = man_world(c, man);
     let cache = world_cache(c, world);
     Ok(gcall(c, WORLD_SECTION_COUNT, [streamer(cache)])? as i32)
 }
 
-/// Whether script section `i` has a local table: its descriptor (`world->cache->sections`, 12
-/// bytes each) has a kind of 2 or more (signed halfword) and a non-null word at `+8`.
-fn section_has_table(c: &mut Cpu, man: u32, i: i32) -> bool {
-    let world = rd32(c, man + WM_WORLD);
+/// The script cache entry of section `i` (`world->scriptCache->entries + 12 * i`).
+fn section_entry(c: &mut Cpu, man: u32, i: u32) -> u32 {
+    let world = man_world(c, man);
     let cache = world_script_cache(c, world);
-    let sections = read_cache(c, cache).entries;
-    let d = sections.wrapping_add((i as u32).wrapping_mul(SECTION_SIZE));
-    (c.lh(d) as i64) >= 2 && rd32(c, d + 8) != 0
+    let entries = read_cache(c, cache).entries;
+    cache_entry_at(entries, i)
+}
+
+/// Whether script section `i` has a local table: its cache entry's state is 2 or more (loaded)
+/// and its script header is set.
+fn section_has_table(c: &mut Cpu, man: u32, i: i32) -> bool {
+    let entry = section_entry(c, man, i as u32);
+    read_cache_entry(c, entry, |e| e.state >= 2 && e.script_header != 0)
 }
 
 /// `WScriptMan_CreateLocalTables(man)` (0x308aa0): free the global tables, then create a local
@@ -848,9 +881,8 @@ pub fn man_create_local_tables(c: &mut Cpu, this: u32) -> R<()> {
 /// `WScriptMan_SpawnProcesses(man, section)` (0x308be0): create each process definition of the
 /// section (0x40-byte definitions) through `WScriptMan_CreateProcess`.
 pub fn man_spawn_processes(c: &mut Cpu, this: u32, section: u32) -> R<()> {
-    let world = rd32(c, this + WM_WORLD);
+    let world = man_world(c, this);
     let count = gcall(c, WORLD_PROCESS_COUNT, [world, section])? as i32;
-    let world = rd32(c, this + WM_WORLD);
     let mut def = gcall(c, WORLD_PROCESSES, [world, section])?;
     for _ in 0..count {
         gcall(c, MAN_CREATE_PROCESS, [this, section, def, 0])?;
@@ -861,49 +893,51 @@ pub fn man_spawn_processes(c: &mut Cpu, this: u32, section: u32) -> R<()> {
 
 /// `WScriptMan_DeleteAllProcesses(man)` (0x308f38): empty the active, idle and pending lists.
 pub fn man_delete_all_processes(c: &mut Cpu, this: u32) -> R<()> {
-    for off in [WM_ACTIVE_LIST, WM_IDLE_LIST, WM_ADD_LIST] {
-        gcall(c, LIST_DELETE_ALL, [this + off])?;
+    for list in DELETE_ORDER {
+        gcall(c, LIST_DELETE_ALL, [this + list])?;
     }
     Ok(())
 }
 
+/// The order `DeleteAllProcesses` and `Restart` empty the lists in: active, add, idle.
+const DELETE_ORDER: [u32; 3] = [
+    WScriptMan::ACTIVE_LIST,
+    WScriptMan::ADD_LIST,
+    WScriptMan::IDLE_LIST,
+];
+
 /// `WScriptMan_UnloadSection(man, section)` (0x308f70): drop the section's processes from the
-/// three lists (pending, active, idle) and destroy its global table, if any.
+/// three lists (idle, active, add) and destroy its global table, if any.
 pub fn man_unload_section(c: &mut Cpu, this: u32, section: u32) -> R<()> {
-    for off in [WM_ADD_LIST, WM_ACTIVE_LIST, WM_IDLE_LIST] {
-        gcall(c, LIST_DELETE_SECTION, [this + off, section])?;
+    for list in [
+        WScriptMan::IDLE_LIST,
+        WScriptMan::ACTIVE_LIST,
+        WScriptMan::ADD_LIST,
+    ] {
+        gcall(c, LIST_DELETE_SECTION, [this + list, section])?;
     }
-    let slot = this
-        .wrapping_add(WM_GLOBAL_TABLES)
-        .wrapping_add(section << 2);
-    let table = rd32(c, slot);
+    let table = global_table(c, this, section);
     if table != 0 {
         gcall(c, LUNO_TABLE_DTOR, [table, 3])?;
-        wr32(c, slot, 0);
+        set_global_table(c, this, section, 0);
     }
     Ok(())
 }
 
 /// `WScriptMan_UnloadSectionAndFree(man, section)` (0x308fe0): unload the section, then free its
-/// cache entry (`world->cache->sections + 12 * section`).
+/// script cache entry (`tWScriptCache_Free`, a typed callee given the entry's address).
 pub fn man_unload_section_and_free(c: &mut Cpu, this: u32, section: u32) -> R<()> {
     gcall(c, MAN_UNLOAD_SECTION, [this, section])?;
-    let world = rd32(c, this + WM_WORLD);
-    let cache = world_script_cache(c, world);
-    let sections = read_cache(c, cache).entries;
-    gcall(
-        c,
-        CACHE_FREE,
-        [sections.wrapping_add(section.wrapping_mul(SECTION_SIZE))],
-    )?;
+    let entry = section_entry(c, this, section);
+    gcall(c, CACHE_FREE, [entry])?;
     Ok(())
 }
 
 /// `WScriptMan_Restart(man)` (0x309030): empty the lists, reset, then spawn the processes of
 /// each section that has a local table and unload the others.
 pub fn man_restart(c: &mut Cpu, this: u32) -> R<()> {
-    for off in [WM_ACTIVE_LIST, WM_IDLE_LIST, WM_ADD_LIST] {
-        gcall(c, LIST_DELETE_ALL, [this + off])?;
+    for list in DELETE_ORDER {
+        gcall(c, LIST_DELETE_ALL, [this + list])?;
     }
     gcall(c, MAN_RESET, [this])?;
     let n = section_count(c, this)?;
@@ -923,17 +957,18 @@ pub fn man_lookup_func(c: &mut Cpu, this: u32, id: u32) -> R<u32> {
     if id == u32::MAX {
         return Ok(0);
     }
+    // The callee reads the id through its pointer argument: a stack word.
     framed(c, 0x20, |c, buf| {
         wr32(c, buf, id);
-        let world = rd32(c, this + WM_WORLD);
+        let world = man_world(c, this);
         gcall(c, WORLD_SECTION_SCRIPT_FUNC, [world, buf])
     })
 }
 
 /// A mission command on the queued mission (`WScriptMan_MissionCommand(man, mission, cmd,
-/// forced)`).
+/// forced)`), the mission read when the command is sent.
 fn mission_command(c: &mut Cpu, man: u32, cmd: u32, forced: u32) -> R<u32> {
-    let mission = rd32(c, man + WM_MISSION);
+    let mission = read_wscript_man(c, man, |m| m.local_mission_cmd_id);
     gcall(c, MAN_MISSION_COMMAND, [man, mission, cmd, forced])
 }
 
@@ -950,12 +985,12 @@ fn game_module(c: &mut Cpu) -> u32 {
 /// mission -1). The old body dispatches through the jump table at 0x4898f0, whose six entries
 /// are these cases in order.
 pub fn man_process_pending_request(c: &mut Cpu, this: u32) -> R<()> {
-    match rd32(c, this + WM_REQUEST) {
+    match read_wscript_man(c, this, |m| m.local_mission_cmd) as u32 {
         1 => {
             gcall(c, MAN_RUN_SETUP, [this])?;
             mission_command(c, this, 1, 0)?;
             let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
-            let id = rd32(c, this + WM_CURRENT_MISSION);
+            let id = read_wscript_man(c, this, |m| m.local_mission_id);
             gcall(c, AUDIO_ON_MISSION_END, [audio, id])?;
             let replay = {
                 let g = game_module(c);
@@ -987,59 +1022,69 @@ pub fn man_process_pending_request(c: &mut Cpu, this: u32) -> R<()> {
         }
         _ => {}
     }
-    wr32(c, this + WM_REQUEST, 0);
-    wr32(c, this + WM_MISSION, u32::MAX);
+    with_wscript_man(c, this, |m| {
+        m.local_mission_cmd = 0;
+        m.local_mission_cmd_id = u32::MAX;
+    });
     Ok(())
 }
 
-/// The world object a type-0 command names, as `WScriptMan_Update` inlines it: the command's id
-/// word selects a table entry by its low byte (`world->first->+8`) and a word of that entry
-/// (`entry->+0x1c`) by the rest; the top 24 bits of that word times 4 (0 if none) go to
-/// `man + 0x290`.
-fn update_lookup(c: &mut Cpu, man: u32, cmd: u32) {
-    let world = rd32(c, man + WM_WORLD);
+/// The world object a type-0 command names, as `WScriptMan_Update` inlines it: the instance
+/// the command's id word (`cmd + 4`, in the stack copy) names in `world` (0 if none) goes to the
+/// manager's `Inst`.
+fn update_lookup(c: &mut Cpu, man: u32, world: u32, cmd: u32) {
     let id = rd32(c, cmd + CMD_ID);
     let found = world_resource(c, world, Resource::Instance, id);
-    wr32(c, man + WM_LOOKUP, found);
+    with_wscript_man(c, man, |m| m.inst = found);
+}
+
+/// The running process `p` is the manager's `CurrentProcess` (0: none).
+fn set_current_process(c: &mut Cpu, man: u32, p: u32) {
+    with_wscript_man(c, man, |m| m.current_process = p);
 }
 
 /// `WScriptMan_Update(man)` (0x309270): the manager's frame. Handle the pending request, clear
-/// the five counters, move every starting process to the running list and start it; take the
-/// frame's command list (copied to a stack buffer, the original cleared) and hand each command
-/// to every running process (dispatch and/or forward to its task, by the command's flags, with
-/// `man + 0x2a4` the process; a type-0 command first looks up its world object); finally update
-/// every running process. The old body's events at the loop back edges are not reproduced, and
-/// a command count above 32 (the list's size; the old body then read past its copy) is cut at
-/// 32.
+/// the five counters, move every process of the add list to the idle list and start it; take
+/// the frame's event list (copied to a stack buffer, which the dispatch reads through its
+/// pointers; the list emptied) and hand each event to every process of the active list
+/// (dispatch and/or forward to its task, by the event's flags, with `CurrentProcess` the
+/// process; a type-0 event first looks up its instance); finally update every active process.
+/// The old body's events at the loop back edges are not reproduced, and an event count above
+/// 32 (the list's size; the old body then read past its copy) is cut at 32.
 pub fn man_update(c: &mut Cpu, this: u32) -> R<()> {
     framed(c, 0x220, |c, buf| {
         gcall(c, MAN_PROCESS_PENDING, [this])?;
-        for off in WM_COUNTERS {
-            wr32(c, this + off, 0);
-        }
+        with_wscript_man(c, this, |m| {
+            m.mission_points_enable = 0;
+            m.mission_count_enable = 0;
+            m.mission_ticks_enable = 0;
+            m.mission_height_enable = 0;
+            m.mission_trick_enable = 0;
+        });
         loop {
-            let p = gcall(c, LIST_POP_FRONT, [this + WM_STARTING_LIST])?;
+            let p = gcall(c, LIST_POP_FRONT, [this + WScriptMan::ADD_LIST])?;
             if p == 0 {
                 break;
             }
-            gcall(c, LIST_PUSH_FRONT, [this + WM_RUNNING_LIST, p])?;
+            gcall(c, LIST_PUSH_FRONT, [this + WScriptMan::IDLE_LIST, p])?;
             gcall(c, MAN_START_PROCESS, [this, p])?;
         }
-        for i in 0..WM_COPY_WORDS {
-            let v = rd32(c, this + WM_COMMAND_COUNT + 4 * i);
-            wr32(c, buf + 4 * i, v);
-        }
-        wr32(c, this + WM_COMMAND_COUNT, 0);
-        let mut i: i32 = 0;
-        while i < (rd32(c, buf) as i32).min(MAX_COMMANDS as i32) {
+        let (events, count, world) = with_wscript_man(c, this, |m| {
+            let events = m.event_list_bytes();
+            let count = m.num_events;
+            m.num_events = 0;
+            (events, count, m.world)
+        });
+        c.bus.write_bytes(buf, &events);
+        for i in 0..count.min(MAX_COMMANDS as i32) {
             let cmd = buf + 4 + (i as u32) * CMD_SIZE;
             if c.lhu(cmd) == 0 {
-                update_lookup(c, this, cmd);
+                update_lookup(c, this, world, cmd);
             }
-            let mut p = rd32(c, this + WM_FIRST_RUNNING);
+            let mut p = process_list_head(c, this + WScriptMan::ACTIVE_LIST);
             while p != 0 {
-                let next = rd32(c, p + P_NEXT);
-                wr32(c, this + WM_CURRENT_PROCESS, p);
+                let next = process_next(c, p);
+                set_current_process(c, this, p);
                 if rd32(c, cmd + CMD_FLAGS) & CMD_DISPATCH != 0 {
                     gcall(c, PROCESS_DISPATCH_EVENT, [p, cmd])?;
                 }
@@ -1048,18 +1093,19 @@ pub fn man_update(c: &mut Cpu, this: u32) -> R<()> {
                 }
                 p = next;
             }
-            wr32(c, this + WM_LOOKUP, 0);
-            wr32(c, this + WM_CURRENT_PROCESS, 0);
-            i += 1;
+            with_wscript_man(c, this, |m| {
+                m.inst = 0;
+                m.current_process = 0;
+            });
         }
-        let mut p = rd32(c, this + WM_FIRST_RUNNING);
+        let mut p = process_list_head(c, this + WScriptMan::ACTIVE_LIST);
         while p != 0 {
-            let next = rd32(c, p + P_NEXT);
-            wr32(c, this + WM_CURRENT_PROCESS, p);
+            let next = process_next(c, p);
+            set_current_process(c, this, p);
             gcall(c, PROCESS_UPDATE, [p])?;
             p = next;
         }
-        wr32(c, this + WM_CURRENT_PROCESS, 0);
+        set_current_process(c, this, 0);
         Ok(())
     })
 }
@@ -1068,14 +1114,13 @@ pub fn man_update(c: &mut Cpu, this: u32) -> R<()> {
 /// destroy the old one (flags 3), allocate (named, 4 bytes) and construct a new one of 0x40
 /// buckets. Returns and stores it.
 pub fn man_create_local_table(c: &mut Cpu, this: u32, i: u32) -> R<u32> {
-    let slot = this.wrapping_add(WM_GLOBAL_TABLES).wrapping_add(i << 2);
-    let old = rd32(c, slot);
+    let old = global_table(c, this, i);
     if old != 0 {
         gcall(c, LUNO_TABLE_DTOR, [old, 3])?;
     }
     let mem = gcall(c, ALLOC_NAMED, [4, NAME_LOCAL_TABLE, 0x2000_0000, 0])?;
     let table = gcall(c, LUNO_TABLE_CTOR, [mem, 0x40])?;
-    wr32(c, slot, table);
+    set_global_table(c, this, i, table);
     Ok(table)
 }
 
@@ -1101,14 +1146,12 @@ pub fn man_spawn_missions(c: &mut Cpu, this: u32) -> R<()> {
             let n = section_count(c, this)?;
             for s in 0..n {
                 let section = s as u32;
-                let world = rd32(c, this + WM_WORLD);
+                let world = man_world(c, this);
                 let count = gcall(c, WORLD_MISSION_COUNT, [world, section])? as i32;
-                let world = rd32(c, this + WM_WORLD);
                 let mut def = gcall(c, WORLD_MISSIONS, [world, section])?;
                 let id = (section << 16).wrapping_add(section);
                 for _ in 0..count {
-                    c.g[T0][0] = 0;
-                    gcall(c, MAN_CREATE_MISSION, [this, section, def, id])?;
+                    gcall(c, MAN_CREATE_MISSION, [this, section, def, id, 0])?;
                     def = def.wrapping_add(MISSION_DEF_SIZE);
                 }
             }
@@ -1132,19 +1175,20 @@ pub fn man_spawn_missions(c: &mut Cpu, this: u32) -> R<()> {
 /// definition (0x54 bytes) whose id differs from the current mission (`+0x2a0`): make a local
 /// Luno table (8 buckets), look the definition's setup script up by name (`+0x4c`), and if
 /// found run it through a Luno VM on the stack with the table; then destroy the table. Finally
-/// clear the setup fields.
+/// clear the setup fields. The VM, its result and its scratch register live in a stack frame:
+/// the Luno callees take them by pointer. The current mission is read again for every
+/// definition (a setup script can change it).
 pub fn man_run_mission_setup_scripts(c: &mut Cpu, this: u32) -> R<()> {
     framed(c, 0xd0, |c, buf| {
         let (vm, tmp, res) = (buf, buf + 0x10, buf + 0x20);
         let n = section_count(c, this)?;
         for s in 0..n {
             let section = s as u32;
-            let world = rd32(c, this + WM_WORLD);
+            let world = man_world(c, this);
             let count = gcall(c, WORLD_MISSION_COUNT, [world, section])? as i32;
-            let world = rd32(c, this + WM_WORLD);
             let mut def = gcall(c, WORLD_MISSIONS, [world, section])?;
             for _ in 0..count {
-                let current = rd32(c, this + WM_CURRENT_MISSION);
+                let current = read_wscript_man(c, this, |m| m.local_mission_id);
                 if rd32(c, def) != current {
                     let mem = gcall(c, ALLOC_NAMED, [4, NAME_SETUP_TABLE, 0x2000_0000, 0])?;
                     let table = gcall(c, LUNO_TABLE_CTOR, [mem, 8])?;
@@ -1165,32 +1209,41 @@ pub fn man_run_mission_setup_scripts(c: &mut Cpu, this: u32) -> R<()> {
                 def = def.wrapping_add(MISSION_DEF_SIZE);
             }
         }
-        wr32(c, this + WM_SETUP_FLAG, 0);
-        for off in WM_SETUP_FIELDS {
-            wr32(c, this + off, 0);
-        }
+        with_wscript_man(c, this, |m| {
+            m.current_task = 0;
+            m.inst = 0;
+            m.collide_info = 0;
+            m.intersect_info = 0;
+            m.current_process = 0;
+        });
         Ok(())
     })
 }
 
 /// `cWScriptMan::cWScriptMan()` (`WScriptMan_ctor`, 0x3087d0): the command queue, the three
 /// process lists, the collect set with its 64 words set to -1, `TheWScriptMan`, the world, the
-/// global tables cleared (200 bytes), `WScriptMan_Reset`. Returns `this`.
+/// global tables cleared (200 bytes), `WScriptMan_Reset`. Returns `this`. The manager and its
+/// embedded objects (menu queue, process lists, collect pool) become typed here, first; the
+/// vptr stays a guest word and the tables' `EA_MemSet` runs on a window.
 pub fn man_ctor(c: &mut Cpu, this: u32) -> R<u32> {
-    wr32(c, this + 0x2c, u32::MAX);
-    gcall(c, CMD_QUEUE_CTOR, [this + WM_COMMAND_QUEUE])?;
-    wr32(c, this + WM_VTABLE, MAN_VTABLE_DTOR);
-    for off in [WM_ADD_LIST, WM_ACTIVE_LIST, WM_IDLE_LIST] {
-        gcall(c, PROCESS_LIST_CTOR, [this + off])?;
+    adopt_wscript_man_with_parts(c, this).mission_height_inst_id = u32::MAX;
+    gcall(c, CMD_QUEUE_CTOR, [this + WScriptMan::MENU_QUEUE])?;
+    wr32(c, this + WScriptMan::VPTR, MAN_VTABLE_DTOR);
+    for list in [
+        WScriptMan::IDLE_LIST,
+        WScriptMan::ACTIVE_LIST,
+        WScriptMan::ADD_LIST,
+    ] {
+        gcall(c, PROCESS_LIST_CTOR, [this + list])?;
     }
-    for i in 0..64 {
-        wr32(c, this + WM_COLLECT_WORDS + 4 * i, u32::MAX);
-    }
-    gcall(c, RESET_COLLECT_SET, [this + WM_COLLECT_SET])?;
+    let pool = this + WScriptMan::COLLECT_POOL;
+    with_collect_pool(c, pool, |p| p.inst_ids = [u32::MAX; 64]);
+    gcall(c, RESET_COLLECT_SET, [pool])?;
     let world = current_world(c);
     wr32(c, THE_WSCRIPT_MAN, this);
-    wr32(c, this + WM_WORLD, world);
-    gcall(c, MEM_SET, [this + WM_GLOBAL_TABLES, 0, 0xc8])?;
+    with_wscript_man(c, this, |m| m.world = world);
+    let tables = this + WM_GLOBAL_TABLES;
+    c.lend_span(tables, 0xc8, |c| gcall(c, MEM_SET, [tables, 0, 0xc8]))?;
     gcall(c, MAN_RESET, [this])?;
     Ok(this)
 }
@@ -1860,8 +1913,18 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::store32;
-    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale};
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::{
+        CACHE_ENTRY_SIZE, CollectPool, MissionMenuQueue, ProcessList, WScriptCacheEntry,
+        WScriptProcess,
+    };
+
+    /// The manager's fields the fixtures write (`cWScriptMan`).
+    const WM_WORLD: u32 = 0x28c;
+    const WM_CURRENT_MISSION: u32 = 0x2a0;
+    const WM_REQUEST: u32 = 0x2ac;
+    const WM_MISSION: u32 = 0x2b0;
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.
@@ -1999,7 +2062,14 @@ mod tests {
     fake!(f_cache_data, s13, f_003aca38__generated, |c: &mut Cpu| {
         (a0(c) ^ a1(c).rotate_left(7)) | 1
     });
-    fake!(f_memset, s14, f_003e6448__generated, |_: &mut Cpu| 0);
+    // A real memset: what it clears reaches RAM (inside a typed manager only through a window).
+    fake!(f_memset, s14, f_003e6448__generated, |c: &mut Cpu| {
+        let (dst, v, n) = (a0(c), a1(c) as u8, c.g[A2][0] as u32);
+        for i in 0..n {
+            c.bus.write8(dst.wrapping_add(i), v);
+        }
+        0
+    });
     fake!(f_mem_free, s10, f_00317e98__generated, |_: &mut Cpu| 0);
     fake!(f_delete, s10, f_00317e50__generated, |_: &mut Cpu| 0);
 
@@ -2095,6 +2165,26 @@ mod tests {
         let running = pick(r, &[0, 1, 2, count, count.wrapping_add(1), 0xffff_ffff]);
         let state = pick(r, &[0, 1, 2, 3, 3, 4]);
         process(c, r, count, running, state);
+    }
+
+    /// Last in a manager fixture, on about half the seeds: the manager and its embedded objects
+    /// (menu queue, three process lists, collect pool) typed, as `WScriptMan_ctor` leaves them in
+    /// the game, their blocks inverted. Whether they were.
+    fn stale_man(c: &mut Cpu, r: &mut Rng) -> bool {
+        if r.next_u32() % 2 != 0 {
+            return false;
+        }
+        adopt_stale::<WScriptMan>(c, MAN);
+        adopt_stale::<MissionMenuQueue>(c, MAN + WScriptMan::MENU_QUEUE);
+        for list in [
+            WScriptMan::IDLE_LIST,
+            WScriptMan::ACTIVE_LIST,
+            WScriptMan::ADD_LIST,
+        ] {
+            adopt_stale::<ProcessList>(c, MAN + list);
+        }
+        adopt_stale::<CollectPool>(c, MAN + WScriptMan::COLLECT_POOL);
+        true
     }
 
     /// No tasks, one, several (the destructor loop runs once, or down the array); a null task
@@ -2393,6 +2483,7 @@ mod tests {
                 put32(c, GAME_GP + 0xce8, MAN);
                 let flags = pick(r, &[0, 1, 2, 3]);
                 args(c, &[MAN, flags]);
+                stale_man(c, r);
             },
         );
     }
@@ -2412,6 +2503,7 @@ mod tests {
                     put32(c, MAN + off, v);
                 }
                 args(c, &[MAN]);
+                stale_man(c, r);
             },
         );
     }
@@ -2431,6 +2523,7 @@ mod tests {
                     put32(c, MAN + WM_GLOBAL_TABLES + 4 * i, v);
                 }
                 args(c, &[MAN]);
+                stale_man(c, r);
             },
         );
     }
@@ -2524,7 +2617,7 @@ mod tests {
         (f2_replay, s07, OVERRIDE_0026F7B8, f_0026f7b8__generated, |_: &mut Cpu| 0),
         (f2_playback_start, s07, OVERRIDE_0026CC48, f_0026cc48__generated, |_: &mut Cpu| 0),
         (f2_pending, s10, OVERRIDE_00309118, f_00309118__generated, |_: &mut Cpu| 0),
-        (f2_pop_front, s10, OVERRIDE_0030B208, f_0030b208__generated, |c: &mut Cpu| { let n = c.bus.read32(POPS); c.bus.write32(POPS, n + 1); if n < c.bus.read32(NSTART) { PROCS + 0x40 * n } else { 0 } }),
+        (f2_pop_front, s10, OVERRIDE_0030B208, f_0030b208__generated, |c: &mut Cpu| { let n = c.bus.read32(POPS); c.bus.write32(POPS, n + 1); if n < c.bus.read32(NSTART) { PROCS + WScriptProcess::SIZE * n } else { 0 } }),
         (f2_push_front, s10, OVERRIDE_0030B260, f_0030b260__generated, |_: &mut Cpu| 0),
         (f2_start_process, s10, OVERRIDE_00309750, f_00309750__generated, |_: &mut Cpu| 0),
         (f2_dispatch_event, s10, OVERRIDE_003078C0, f_003078c0__generated, |_: &mut Cpu| 0),
@@ -2548,17 +2641,17 @@ mod tests {
         put32(c, MAN + WM_WORLD, WORLD);
     }
 
-    /// Six section descriptors (kind halfword with garbage above it: negative, 0, 1, 2, 3; the
-    /// word at +8 null or not) and a section count (zero, some, negative).
+    /// Six section cache entries (state halfword with garbage above it: negative, 0, 1, 2, 3; the
+    /// script header null or not) and a section count (zero, some, negative).
     fn sections(c: &mut Cpu, r: &mut Rng) {
         for i in 0..6 {
             let kind = pick(r, &[0xffff, 0, 1, 2, 3]);
             let hi = r.next_u32() & 0xffff_0000;
-            put32(c, SECARR + SECTION_SIZE * i, hi | kind);
+            put32(c, SECARR + CACHE_ENTRY_SIZE * i, hi | kind);
             let w = r.next_u32();
-            put32(c, SECARR + SECTION_SIZE * i + 4, w);
+            put32(c, SECARR + CACHE_ENTRY_SIZE * i + 4, w);
             let word = pick(r, &[0, 0x55]);
-            put32(c, SECARR + SECTION_SIZE * i + 8, word);
+            put32(c, SECARR + CACHE_ENTRY_SIZE * i + 8, word);
         }
         let n = pick(r, &[0, 1, 2, 3, 5, 0xffff_ffff]);
         put32(c, NSECT, n);
@@ -2594,6 +2687,15 @@ mod tests {
         }
     }
 
+    /// [`stale_man`], and with it the six section cache entries of [`sections`] typed too.
+    fn stale_man_and_sections(c: &mut Cpu, r: &mut Rng) {
+        if stale_man(c, r) {
+            for i in 0..6 {
+                adopt_stale::<WScriptCacheEntry>(c, SECARR + CACHE_ENTRY_SIZE * i);
+            }
+        }
+    }
+
     /// Section count zero, some and negative; descriptors with and without a table (kind below
     /// 2, a zero word at +8, both set): a local table is created for each that has one.
     #[test]
@@ -2607,6 +2709,7 @@ mod tests {
                 base2(c, r);
                 sections(c, r);
                 args(c, &[MAN]);
+                stale_man_and_sections(c, r);
             },
         );
     }
@@ -2625,6 +2728,7 @@ mod tests {
                 put32(c, NPROC, n);
                 let section = pick(r, &[0, 1, 7]);
                 args(c, &[MAN, section]);
+                stale_man(c, r);
             },
         );
     }
@@ -2639,6 +2743,7 @@ mod tests {
             &|c, r, _| {
                 base2(c, r);
                 args(c, &[MAN]);
+                stale_man(c, r);
             },
         );
     }
@@ -2658,6 +2763,7 @@ mod tests {
                 let table = pick(r, &[0, TABLES + 0x10]);
                 put32(c, MAN + WM_GLOBAL_TABLES + 4 * section, table);
                 args(c, &[MAN, section]);
+                stale_man(c, r);
             },
         );
     }
@@ -2675,6 +2781,7 @@ mod tests {
                 let table = pick(r, &[0, TABLES + 0x10]);
                 put32(c, MAN + WM_GLOBAL_TABLES + 4 * section, table);
                 args(c, &[MAN, section]);
+                stale_man(c, r);
             },
         );
     }
@@ -2691,6 +2798,7 @@ mod tests {
                 base2(c, r);
                 sections(c, r);
                 args(c, &[MAN]);
+                stale_man_and_sections(c, r);
             },
         );
     }
@@ -2705,6 +2813,7 @@ mod tests {
             let w = r.next_u32();
             let id = pick(r, &[0xffff_ffff, 0, 1, 7, w]);
             args(c, &[MAN, id]);
+            stale_man(c, r);
         });
     }
 
@@ -2740,6 +2849,7 @@ mod tests {
                 let audio = r.next_u32();
                 put32(c, MAN + WM_CURRENT_MISSION, audio);
                 args(c, &[MAN]);
+                stale_man(c, r);
             },
         );
     }
@@ -2761,14 +2871,14 @@ mod tests {
                 let nrun = pick(r, &[0, 1, 2, 3]);
                 for k in 0..4 {
                     let next = if k + 1 < nrun {
-                        PROCS + 0x40 * (k + 1)
+                        PROCS + WScriptProcess::SIZE * (k + 1)
                     } else {
                         0
                     };
-                    put32(c, PROCS + 0x40 * k + P_NEXT, next);
+                    put32(c, PROCS + WScriptProcess::SIZE * k + P_NEXT, next);
                 }
                 let first = if nrun > 0 { PROCS } else { 0 };
-                put32(c, MAN + WM_FIRST_RUNNING, first);
+                put32(c, MAN + WScriptMan::ACTIVE_LIST, first);
                 let nstart = pick(r, &[0, 1, 2]);
                 put32(c, NSTART, nstart);
                 put32(c, POPS, 0);
@@ -2784,7 +2894,7 @@ mod tests {
                     }
                 }
                 let count = pick(r, &[0, 1, 2, 3, 5]);
-                put32(c, MAN + WM_COMMAND_COUNT, count);
+                put32(c, MAN + WScriptMan::EVENT_LIST, count);
                 for i in 0..6 {
                     let kind = pick(r, &[0, 0, 1, 5]);
                     let extra = pick(r, &[0, 0x10000, 0x20000, 0x30000]);
@@ -2794,6 +2904,12 @@ mod tests {
                     put32(c, MAN + 0x44 + CMD_SIZE * i + 4, (j << 8) | k);
                 }
                 args(c, &[MAN]);
+                // With the manager typed, the four processes are too (their `Next` links).
+                if stale_man(c, r) {
+                    for k in 0..4 {
+                        adopt_stale::<WScriptProcess>(c, PROCS + WScriptProcess::SIZE * k);
+                    }
+                }
             },
         );
     }
@@ -2809,6 +2925,7 @@ mod tests {
             let table = pick(r, &[0, TABLES + 0x10]);
             put32(c, MAN + WM_GLOBAL_TABLES + 4 * i, table);
             args(c, &[MAN, i]);
+            stale_man(c, r);
         });
     }
 
@@ -2831,6 +2948,7 @@ mod tests {
                 let m = pick(r, &[0, 1, 2, 3, 0xffff_ffff]);
                 put32(c, NMISS, m);
                 args(c, &[MAN]);
+                stale_man(c, r);
             },
         );
     }
@@ -2861,6 +2979,7 @@ mod tests {
                     put32(c, MDEFS + MISSION_DEF_SIZE * k + MISSION_DEF_NAME, name);
                 }
                 args(c, &[MAN]);
+                stale_man(c, r);
             },
         );
     }
@@ -2875,6 +2994,7 @@ mod tests {
             scramble_man(c, r);
             put32(c, GAME_GP + 0xce8, MAN ^ 0x40);
             args(c, &[MAN]);
+            stale_man(c, r);
         });
     }
 
