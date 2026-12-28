@@ -120,24 +120,35 @@ def allocations(path):
             continue
         frame, ptr, size, name = (line.split("\t") + [""])[:4]
         rows.append((int(ptr, 16), int(size, 16), name or "(anonymous)", int(frame)))
-    # The latest allocation wins where blocks were freed and reused.
+    # The latest allocation wins where blocks were freed and reused. An earlier block keeps the
+    # parts of it no later block covers (offsets stay measured from its own start): a long-lived
+    # block (the front end's module, say) is not lost because a later block reused one corner.
     rows.sort(key=lambda r: r[3])
-    spans = {}
+    pieces = []  # (start, end, base, name), disjoint
     for ptr, size, name, frame in rows:
-        for other in [p for p in spans if p < ptr + size and ptr < p + spans[p][0]]:
-            del spans[other]
-        spans[ptr] = (size, name)
-    starts = sorted(spans)
-    return starts, spans
+        end = ptr + size
+        kept = []
+        for lo, hi, base, nm in pieces:
+            if hi <= ptr or end <= lo:
+                kept.append((lo, hi, base, nm))
+                continue
+            if lo < ptr:
+                kept.append((lo, ptr, base, nm))
+            if end < hi:
+                kept.append((end, hi, base, nm))
+        kept.append((ptr, end, ptr, name))
+        pieces = kept
+    pieces.sort()
+    starts = [p[0] for p in pieces]
+    return starts, pieces
 
 
 def owner(starts, spans, addr):
     i = bisect.bisect_right(starts, addr) - 1
     if i >= 0:
-        ptr = starts[i]
-        size, name = spans[ptr]
-        if addr < ptr + size:
-            return name, ptr, addr - ptr
+        lo, hi, base, name = spans[i]
+        if addr < hi:
+            return name, base, addr - base
     return None, None, None
 
 
