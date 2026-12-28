@@ -768,3 +768,10 @@ kernel services the function no longer uses, and anything uncertain.
 - A stale gated fake for a callee the typed side now runs natively hides the old side's real work
   (a no-op qsort fake left the old keys unsorted): delete it and let both sides run the real port.
 - In `guest_struct!` a field's doc comment goes after `0xNN =>`, not before the offset.
+- A crate's test binary is a second copy of the crate: a type declared in the crate itself (not in
+  `ssx3-game-base`) has a different `TypeId` in the test than in the library build the slot table
+  runs. A test that adopts such a type and then reaches a port of the same crate by address sees
+  the library copy write guest RAM under the live object. Declare shared types in
+  `ssx3-game-base`, or hook a gated fake that runs the test crate's own adapter.
+- A stale argument register a callee never reads (`Math_Asin`/`Math_Sin` take only `f12`) differs
+  once the caller is a value core; blank those lanes on both sides with `Map::As`.
