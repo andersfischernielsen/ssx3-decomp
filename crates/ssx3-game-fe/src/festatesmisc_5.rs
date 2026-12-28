@@ -1789,7 +1789,8 @@ fn meter_draw_markers(
     if ((flags as u32 as i32) >> 9) & 1 != 0 {
         let world = gpw(c, APP_GLOBAL);
         let holder = rd(c, world, 0xc0);
-        if rd(c, holder, 0x88) != 0 {
+        if ssx3_game_base::gamemode::read_game_mode_man(c, holder as u32, |m| m.is_timed_event) != 0
+        {
             show = false;
         }
     }

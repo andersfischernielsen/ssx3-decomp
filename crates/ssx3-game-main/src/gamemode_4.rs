@@ -1,12 +1,22 @@
 //! `gamemode_4` (main loop and game modes), native (`docs/plans/single-loop.md`, cluster n24,
-//! list `list-n24-main-gamemode-4`): the rider-slot set-up, the race-finish callback, the
-//! yes/no dialog default-choice copy and the manager state save/load passes.
+//! list `list-n24-main-gamemode-4`): the race handler's line-up build and apply, the race-finish
+//! callback, `cGameModeMan::restorePreviousHeat` and the manager's replay-frame write/read.
 //!
-//! The game-mode manager, the handler table (`0x536668`), the standings and rank tables
-//! (`0x536640`/`0x536708`/`0x536730`) and the handler, stream and world objects stay in guest
-//! RAM at their original layouts and are reached through the named offsets below. Calls into
-//! code that is still register-level go through `call_full` by address with whole 64-bit
-//! argument lanes (same-unit calls included, so the call logs match the generated bodies').
+//! The game-mode manager and the race handler are typed objects (`ssx3_game_base::gamemode`,
+//! `docs/plans/typed-state.md`), read and changed through their address-keyed helpers; the
+//! handler table (`0x536668`), the standings and rank tables (`0x536640`/`0x536708`/`0x536730`)
+//! and the handler, stream and world objects stay in guest RAM at their original layouts and are
+//! reached through the named offsets below. The replay-frame passes hand pointers into the
+//! manager to the frame's virtual write/read (escape G-a): each transfer runs with those bytes
+//! written back (`peek_span`) or lent (`lend_span`). Calls into code that is still register-level
+//! go through `call_full` by address with whole 64-bit argument lanes (same-unit calls included,
+//! so the call logs match the generated bodies').
+//!
+//! This unit also holds the manager's per-rider word store by computed offset
+//! ([`set_gm_rider_word`]) and the raw-word fallbacks ([`raw_word`],
+//! [`set_raw_word`]) that `gamemode_5`..`gamemode_7` share: an index inside the table is the
+//! typed field, one past it (a state the game never reaches) is the old raw access, with any
+//! typed object at those bytes written back or lent for it.
 //!
 //! `GMHandler1_PickOpponents` (0x0023a4f0) keeps its ten-word `arr` in a `with_stack` scratch
 //! frame of the old frame's size lent to the installed native `GameRand_Shuffle` and read back
@@ -24,6 +34,9 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::{
+    RIDERS, read_game_mode_man, read_race_handler, with_game_mode_man, with_race_handler,
+};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::replay_state;
 
@@ -102,9 +115,10 @@ const HANDLER_SAVE_FN: u32 = 0x54;
 const HANDLER_LOAD_DELTA: u32 = 0x58;
 const HANDLER_LOAD_FN: u32 = 0x5c;
 
-/// The yes/no dialog fields copied by `OVScreenYNDialog_CopyDefaultChoice`.
-const YN_DEFAULT_CHOICE: u32 = 0x70;
-const YN_DEFAULT_SOURCE: u32 = 0x74;
+/// The race handler's line-up table (`mLineup`, `+0x10`): three rows of six words.
+const RACE_LINEUP: u32 = 0x10;
+const LINEUP_ROW: u32 = 0x18;
+const LINEUP_ROWS: u32 = 3;
 
 /// The character and rank table byte sizes.
 const CHARS_BYTES: u64 = 0x28;
@@ -151,14 +165,68 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
+// --- Words by computed offset (shared with `gamemode_5`..`gamemode_7`). -------------------------
+
+/// The old raw `lw` of a word the game keeps inside a typed table but a computed index can carry
+/// past it (a state the game never reaches): the typed object holding those bytes, if any, is
+/// written back for the read.
+pub(crate) fn raw_word(c: &mut Cpu, at: u32) -> u64 {
+    c.peek_span(at, 4, |c| c.lw(at))
+}
+
+/// The old raw `sw` of [`raw_word`]'s kind of word: the typed object holding those bytes, if any,
+/// is lent to the store and takes it.
+pub(crate) fn set_raw_word(c: &mut Cpu, at: u32, v: u64) {
+    c.lend_span(at, 4, |c| c.sw(at, v));
+}
+
+/// The two per-rider tables of `cGameModeMan`.
+#[derive(Clone, Copy)]
+pub(crate) enum RiderTable {
+    /// `iCharacters` (`+0x18`).
+    Characters,
+    /// `iCheatCharacters` (`+0x40`).
+    CheatCharacters,
+}
+
+impl RiderTable {
+    /// The table's offset in the manager.
+    const fn offset(self) -> u32 {
+        match self {
+            Self::Characters => GM_AI_CHARS,
+            Self::CheatCharacters => GM_CHEAT_CHARS,
+        }
+    }
+}
+
+/// The rider index of byte offset `off` into a per-rider table, when it is inside the table.
+fn rider_slot(off: u32) -> Option<usize> {
+    (off.is_multiple_of(4) && off < 4 * RIDERS as u32).then_some((off / 4) as usize)
+}
+
+/// Store the low word of `v` at byte `off` of `table` of the manager at `gm`. An offset past the
+/// ten riders is the old raw access ([`set_raw_word`]).
+pub(crate) fn set_gm_rider_word(c: &mut Cpu, gm: u32, table: RiderTable, off: u32, v: u64) {
+    match rider_slot(off) {
+        Some(k) => with_game_mode_man(c, gm, |m| {
+            let slot = match table {
+                RiderTable::Characters => &mut m.characters[k],
+                RiderTable::CheatCharacters => &mut m.cheat_characters[k],
+            };
+            *slot = v as u32 as i32;
+        }),
+        None => set_raw_word(c, gm.wrapping_add(table.offset()).wrapping_add(off), v),
+    }
+}
+
 // --- GMHandler1_PickOpponents (0x0023a4f0). ----------------------------------------------------
 
-/// `void GMHandler1_PickOpponents(GMHandler1* self)` (0x23a4f0): picks the opponents of a
-/// single-player event. `arr[0] = GMrand() % 7 + 10`, `arr[1] = GMrand() % 6 + 10` (+1 when not
-/// below `arr[0]`), `arr[2..]` = the characters 0..9 except the human's and the peak rival's
-/// (while there is room); the array is shuffled (`GameRand_Shuffle(arr, 10)`) and the human's
-/// character and the ten words fill the handler's row fields (`+0x10`, `+0x14..+0x24`,
-/// `+0x34..+0x3c`, `+0x50`, `+0x54`).
+/// `void GMHandler1_PickOpponents(GMHandler1* self)` (0x23a4f0, `cGMRaceHandler::
+/// buildHeatLineups`): picks the opponents of a single-player event. `arr[0] = GMrand() % 7 +
+/// 10`, `arr[1] = GMrand() % 6 + 10` (+1 when not below `arr[0]`), `arr[2..]` = the characters
+/// 0..9 except the human's and the peak rival's (while there is room); the array is shuffled
+/// (`GameRand_Shuffle(arr, 10)`) and the human's character and the ten words fill the handler's
+/// line-up: all of heat 1, the last three seats of heat 2 and the last two of the final.
 pub fn gm_handler1_pick_opponents(c: &mut Cpu, self_full: u64) -> R<()> {
     let this = self_full as u32;
     with_stack(c, 0x70, |c, arr| {
@@ -202,29 +270,48 @@ pub fn gm_handler1_pick_opponents(c: &mut Cpu, self_full: u64) -> R<()> {
         for (k, slot) in w.iter_mut().enumerate() {
             *slot = c.lw(arr.wrapping_add(4 * k as u32));
         }
-        c.sw(this.wrapping_add(0x10), char_a);
-        c.sw(this.wrapping_add(0x54), w[9]);
-        c.sw(this.wrapping_add(0x14), w[0]);
-        c.sw(this.wrapping_add(0x18), w[1]);
-        c.sw(this.wrapping_add(0x1c), w[2]);
-        c.sw(this.wrapping_add(0x20), w[3]);
-        c.sw(this.wrapping_add(0x24), w[4]);
-        c.sw(this.wrapping_add(0x34), w[5]);
-        c.sw(this.wrapping_add(0x38), w[6]);
-        c.sw(this.wrapping_add(0x3c), w[7]);
-        c.sw(this.wrapping_add(0x50), w[8]);
+        let word = |v: u64| v as u32 as i32;
+        with_race_handler(c, this, |h| {
+            h.lineup[0] = [
+                word(char_a),
+                word(w[0]),
+                word(w[1]),
+                word(w[2]),
+                word(w[3]),
+                word(w[4]),
+            ];
+            h.lineup[1][3..].copy_from_slice(&[word(w[5]), word(w[6]), word(w[7])]);
+            h.lineup[2][4..].copy_from_slice(&[word(w[8]), word(w[9])]);
+        });
         Ok(())
     })
 }
 
 // --- GMHandler1_SetupRiderSlots (0x0023a668). --------------------------------------------------
 
-/// `void GMHandler1_SetupRiderSlots(GMHandler1* self)` (0x23a668): fills the game-mode
-/// manager's six character slots (`+0x18`) and cheat slots (`+0x40`) from row
-/// `max(self->mode - 1, 0)` of the handler's table at `self + 0x10` (six rows of six words).
-/// Ids below 10 go to the character slot and clear the cheat slot; ids of 10 or more go to the
-/// cheat slot and are replaced by the human rider's character id. The human's own slot (`i ==
-/// rider`) always gets the alternate character id in its cheat slot.
+/// The line-up word at row `k`, seat `i` of the race handler at `this`, as the old `lw` gave it.
+/// A row past the final (a heat the game never reaches) is the old raw access ([`raw_word`]).
+fn lineup_word(c: &mut Cpu, this: u32, k: u32, i: u32) -> u64 {
+    if k < LINEUP_ROWS {
+        let v = read_race_handler(c, this, |h| h.lineup[k as usize][i as usize]);
+        sx(v as u32)
+    } else {
+        let at = this
+            .wrapping_add(RACE_LINEUP)
+            .wrapping_add(k.wrapping_mul(LINEUP_ROW))
+            .wrapping_add(4 * i);
+        raw_word(c, at)
+    }
+}
+
+/// `void GMHandler1_SetupRiderSlots(GMHandler1* self)` (0x23a668, `cGMRaceHandler::
+/// applyHeatLineup`): fills the game-mode manager's first six `characters` and
+/// `cheat_characters` from line-up row `max(heat_num - 1, 0)` of the handler. Ids below 10 go to
+/// the character slot and clear the cheat slot; ids of 10 or more go to the cheat slot and are
+/// replaced by the human rider's character id. The human's own slot (`i == rider`) always gets
+/// the alternate character id in its cheat slot. The cheat slots are written through the manager
+/// pointer read before the loop, the character slots through the one read in each pass, as the
+/// old body did.
 pub fn gm_handler1_setup_rider_slots(c: &mut Cpu, self_full: u64) -> R<()> {
     let self_low = self_full as u32;
     let be = call_full(c, BE_GET, [0; 8])?;
@@ -234,37 +321,33 @@ pub fn gm_handler1_setup_rider_slots(c: &mut Cpu, self_full: u64) -> R<()> {
     let alt_full = call_full(c, RIDER_ALT_CHAR, [iface, rider_full, 0, 0, 0, 0, 0, 0])?;
 
     let manager0 = read_gp32(c, GP_MODE_MAN);
-    let heat = rd32(c, manager0);
-    let k = heat.wrapping_sub(1) as i32;
-    let k = if k < 0 { 0 } else { k } as u32;
-    let mut row = self_low
-        .wrapping_add(0x10)
-        .wrapping_add(k.wrapping_mul(0x18));
-    let mut cheat = manager0.wrapping_add(GM_CHEAT_CHARS);
-    let ch = ch_full as u32;
-    let alt = alt_full as u32;
+    let heat = read_game_mode_man(c, manager0, |m| m.heat_num);
+    let k = heat.wrapping_sub(1).max(0) as u32;
+    let ch = ch_full as u32 as i32;
+    let alt = alt_full as u32 as i32;
 
     for i in 0..6u32 {
-        let v_full = c.lw(row);
-        let old = v_full as u32;
+        let v_full = lineup_word(c, self_low, k, i);
+        let old = v_full as u32 as i32;
+        let slot = i as usize;
         let out = if (v_full as i64) < 10 {
-            c.sw(cheat, 0);
+            with_game_mode_man(c, manager0, |m| m.cheat_characters[slot] = 0);
             old
         } else {
-            c.sw(cheat, old as u64);
+            with_game_mode_man(c, manager0, |m| m.cheat_characters[slot] = old);
             ch
         };
         let manager = read_gp32(c, GP_MODE_MAN);
-        let slot = manager.wrapping_add(i.wrapping_mul(4));
-        c.sw(slot.wrapping_add(GM_AI_CHARS), out as u64);
-        if (i as u64) == rider_full {
-            c.sw(slot.wrapping_add(GM_CHEAT_CHARS), alt as u64);
-        }
+        let human = (i as u64) == rider_full;
+        with_game_mode_man(c, manager, |m| {
+            m.characters[slot] = out;
+            if human {
+                m.cheat_characters[slot] = alt;
+            }
+        });
         if i + 1 == 6 {
             break;
         }
-        row = row.wrapping_add(4);
-        cheat = cheat.wrapping_add(4);
         if event_due(c) {
             deliver_event_here(c, 0x0023_a700);
         }
@@ -278,7 +361,7 @@ pub fn gm_handler1_setup_rider_slots(c: &mut Cpu, self_full: u64) -> R<()> {
 /// current mode handler's finish callback (`vt + 0x40`) that `rider` finished, then — unless
 /// the race is not a normal race on a known course (`*modeLevel < 17` and the replay's state
 /// is zero or >= 10) — submit the standings value, and for rider 0 the profile/character
-/// result and, when `self->f9C` is set, the rank/time value to the score interfaces.
+/// result and, when `are_results_locked` is set, the rank/time value to the score interfaces.
 pub fn game_mode_man_on_rider_finished(
     c: &mut Cpu,
     self_full: u64,
@@ -286,7 +369,7 @@ pub fn game_mode_man_on_rider_finished(
     stats_full: u64,
 ) -> R<()> {
     let self_low = self_full as u32;
-    let mode = rd32(c, self_low.wrapping_add(GM_HANDLER));
+    let mode = read_game_mode_man(c, self_low, |m| m.curr_mode_handler) as u32;
     let obj = rd32(c, HANDLER_TABLE.wrapping_add(mode.wrapping_shl(2)));
     let vt = rd32(c, obj);
     let at = vt.wrapping_add(VT_FINISH_SLOT);
@@ -339,7 +422,7 @@ pub fn game_mode_man_on_rider_finished(
         }
     }
 
-    if c.lw(self_low.wrapping_add(GM_F9C)) != 0 {
+    if read_game_mode_man(c, self_low, |m| m.are_results_locked) != 0 {
         let rank = c.lw(RANKING_TABLE.wrapping_add(rider_off));
         call_full(
             c,
@@ -352,52 +435,72 @@ pub fn game_mode_man_on_rider_finished(
 
 // --- OVScreenYNDialog_CopyDefaultChoice (0x00238348). -----------------------------------------
 
-/// `void OVScreenYNDialog_CopyDefaultChoice(self)` (0x238348): copy the default choice word
-/// at `self + 0x74` to `self + 0x70`. The loaded word stays in `v0` (returned to the adapter).
+/// `void OVScreenYNDialog_CopyDefaultChoice(self)` (0x238348), really `cGameModeMan::
+/// restorePreviousHeat`: `next_heat = restore_heat` of the manager at `self`. The loaded word
+/// stays in `v0` (returned to the adapter).
 pub fn ov_screen_yn_dialog_copy_default_choice(c: &mut Cpu, self_full: u64) -> u32 {
-    let this = self_full as u32;
-    let v = c.lw(this.wrapping_add(YN_DEFAULT_SOURCE)) as u32;
-    c.sw(this.wrapping_add(YN_DEFAULT_CHOICE), v as u64);
-    v
+    with_game_mode_man(c, self_full as u32, |m| {
+        m.next_heat = m.restore_heat;
+        m.restore_heat as u32
+    })
 }
 
 // --- GameModeMan_SaveState / LoadState (0x002385d0 / 0x002388a0). -----------------------------
 
+/// Which way a replay-frame pass moves the manager's bytes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    /// `writeToReplayFrame`: the frame reads them.
+    Write,
+    /// `readFromReplayFrame`: the frame writes them.
+    Read,
+}
+
 /// One stream transfer: read the stream's v-table fresh (`lw(stream)`), its slot
-/// (`delta` at `delta_off`, method at `fn_off`) and call it with `(this + delta, ptr, n)`.
+/// (`delta` at `delta_off`, method at `fn_off`) and call it with `(this + delta, ptr, n)`. The
+/// frame reads or writes the `n` bytes at `ptr` (the manager's fields among them) through the
+/// pointer: a write pass runs with them written back from the typed objects, a read pass lends
+/// them, so the objects take what the frame stored.
 fn stream_transfer(
     c: &mut Cpu,
+    pass: Pass,
     stream_full: u64,
     ptr: u64,
     n: u64,
     delta_off: u32,
     fn_off: u32,
 ) -> R<()> {
-    let stream = stream_full as u32;
-    let vt = rd32(c, stream);
-    let delta = c.lh(vt.wrapping_add(delta_off)) as u32;
-    let target = c.lw(vt.wrapping_add(fn_off)) as u32;
-    call_full(
-        c,
-        target,
-        [sx(stream.wrapping_add(delta)), ptr, n, 0, 0, 0, 0, 0],
-    )?;
-    Ok(())
+    let call = |c: &mut Cpu| {
+        let stream = stream_full as u32;
+        let vt = rd32(c, stream);
+        let delta = c.lh(vt.wrapping_add(delta_off)) as u32;
+        let target = c.lw(vt.wrapping_add(fn_off)) as u32;
+        call_full(
+            c,
+            target,
+            [sx(stream.wrapping_add(delta)), ptr, n, 0, 0, 0, 0, 0],
+        )
+        .map(|_| ())
+    };
+    let (at, len) = (ptr as u32, n as u32);
+    match pass {
+        Pass::Write => c.peek_span(at, len, call),
+        Pass::Read => c.lend_span(at, len, call),
+    }
 }
 
-/// The shared state pass: 22 manager/table transfers in order (handler index, mode, type, AI
+/// The shared state pass: 22 manager/table transfers in order (handler index, heat, event, AI
 /// counts, characters, three manager words, rank table, char-rank table, three manager words,
 /// standings, seven manager words), then the current mode handler's stream save/load slot with
 /// `(handler + delta, stream)`.
 fn game_mode_man_state_io(
     c: &mut Cpu,
+    pass: Pass,
     manager_full: u64,
     stream_full: u64,
-    delta_off: u32,
-    fn_off: u32,
-    handler_delta_off: u32,
-    handler_fn_off: u32,
+    slots: [u32; 4],
 ) -> R<()> {
+    let [delta_off, fn_off, handler_delta_off, handler_fn_off] = slots;
     let manager = manager_full as u32;
     let transfers: [(u64, u64); 22] = [
         (sx(manager.wrapping_add(GM_HANDLER)), 4),
@@ -424,10 +527,10 @@ fn game_mode_man_state_io(
         (sx(manager.wrapping_add(GM_F9C)), 4),
     ];
     for (ptr, n) in transfers {
-        stream_transfer(c, stream_full, ptr, n, delta_off, fn_off)?;
+        stream_transfer(c, pass, stream_full, ptr, n, delta_off, fn_off)?;
     }
 
-    let mode = rd32(c, manager.wrapping_add(GM_HANDLER));
+    let mode = read_game_mode_man(c, manager, |m| m.curr_mode_handler) as u32;
     let handler = rd32(c, HANDLER_TABLE.wrapping_add(mode.wrapping_shl(2)));
     let vt = rd32(c, handler);
     let delta = c.lh(vt.wrapping_add(handler_delta_off)) as u32;
@@ -449,33 +552,41 @@ fn game_mode_man_state_io(
     Ok(())
 }
 
-/// `void GameModeMan_SaveState(GameModeMan* self, cGmStream* stream)` (0x2385d0): write the
+/// `void GameModeMan_SaveState(GameModeMan* self, cGmStream* stream)` (0x2385d0,
+/// `writeToReplayFrame`): write the
 /// manager state to `stream` (slot `+0xc`, `this` delta at `+0x8`), then let the current mode
 /// handler save itself (slot `+0x54`, delta at `+0x50`).
 pub fn game_mode_man_save_state(c: &mut Cpu, manager_full: u64, stream_full: u64) -> R<()> {
     game_mode_man_state_io(
         c,
+        Pass::Write,
         manager_full,
         stream_full,
-        STREAM_SAVE_DELTA,
-        STREAM_SAVE_FN,
-        HANDLER_SAVE_DELTA,
-        HANDLER_SAVE_FN,
+        [
+            STREAM_SAVE_DELTA,
+            STREAM_SAVE_FN,
+            HANDLER_SAVE_DELTA,
+            HANDLER_SAVE_FN,
+        ],
     )
 }
 
-/// `void GameModeMan_LoadState(GameModeMan* self, cGmStream* stream)` (0x2388a0): read the
+/// `void GameModeMan_LoadState(GameModeMan* self, cGmStream* stream)` (0x2388a0,
+/// `readFromReplayFrame`): read the
 /// manager state from `stream` (slot `+0x14`, `this` delta at `+0x10`), then let the current
 /// mode handler load itself (slot `+0x5c`, delta at `+0x58`).
 pub fn game_mode_man_load_state(c: &mut Cpu, manager_full: u64, stream_full: u64) -> R<()> {
     game_mode_man_state_io(
         c,
+        Pass::Read,
         manager_full,
         stream_full,
-        STREAM_LOAD_DELTA,
-        STREAM_LOAD_FN,
-        HANDLER_LOAD_DELTA,
-        HANDLER_LOAD_FN,
+        [
+            STREAM_LOAD_DELTA,
+            STREAM_LOAD_FN,
+            HANDLER_LOAD_DELTA,
+            HANDLER_LOAD_FN,
+        ],
     )
 }
 
@@ -564,12 +675,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, GP, RA};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::gamemode::{GameModeMan, RaceHandler};
 
     const GAME_F28: u32 = 0x28;
+
+    /// `cGameModeMan::iNextHeat` and `iRestoreHeat`, the words `restorePreviousHeat` copies.
+    const YN_DEFAULT_CHOICE: u32 = 0x70;
+    const YN_DEFAULT_SOURCE: u32 = 0x74;
 
     /// This module's gate word and magic (prompt for `list-n24-main-gamemode-4`).
     const GATE: u32 = DATA + 0x34a0;
@@ -808,6 +924,10 @@ mod tests {
                 put64(c, CTRL + CTRL_RIVAL, b);
                 fill(c, &mut r, SELF, 0x60 / 4);
                 c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+                // Half the seeds: the race handler is typed (its block stale).
+                if (seed / 8) % 2 == 1 {
+                    hold_live::<RaceHandler>(c, SELF);
+                }
             },
             pick_map,
             &[],
@@ -857,6 +977,12 @@ mod tests {
                 put32(c, CTRL + CTRL_CH, 20 + seed % 5);
                 put32(c, CTRL + CTRL_R, 100 + seed % 7);
                 c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+                // Half the seeds: the manager and the race handler are typed (blocks stale; heat
+                // 4 reads row 3, past the line-up, through the raw fallback).
+                if (seed / 6) % 2 == 1 {
+                    hold_live::<GameModeMan>(c, MANAGER);
+                    hold_live::<RaceHandler>(c, SELF);
+                }
             },
             boundary_map,
             &[],
@@ -871,14 +997,14 @@ mod tests {
     // indexes slot 2); profile lookup returning 0 vs nonzero, profile-use returning nonzero vs
     // zero (profile-set call), and self->f9C zero vs nonzero on each path (rank/time submit).
     // The handler slot delta is varied (0, negative, 0x7ffc, random). All calls are faked; no
-    // event/unwind path is reached.
+    // event/unwind path is reached. Seeds 24..47 run the same cases with a typed manager.
 
     #[test]
     fn game_mode_man_on_rider_finished_boundary() {
         fakes::boundary_mapped(
             ssx3_ee::s06::f_00238358__generated,
             a_game_mode_man_on_rider_finished,
-            24,
+            48,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0023_8358);
                 let m = seed % 24;
@@ -941,6 +1067,10 @@ mod tests {
                 c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
                 c.g[A1][0] = rider_full;
                 c.g[A2][0] = ptr_hi(PROBE + 0x20, high_bits(&mut r, seed / 2));
+                // Seeds 24..47 repeat the cases with the manager typed (its block stale).
+                if seed >= 24 {
+                    hold_live::<GameModeMan>(c, SELF);
+                }
             },
             boundary_map,
             &[],
@@ -964,6 +1094,10 @@ mod tests {
                 put32(c, d + YN_DEFAULT_SOURCE, seed.wrapping_mul(0x9e37_79b9));
                 put32(c, d + YN_DEFAULT_CHOICE, seed ^ 0x55);
                 c.g[A0][0] = ptr_hi(d, high_bits(&mut r, seed));
+                // Half the seeds: the manager is typed (its block stale).
+                if seed % 2 == 1 {
+                    hold_live::<GameModeMan>(c, d);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1012,6 +1146,11 @@ mod tests {
         put32(c, HANDLER_VT + HANDLER_LOAD_FN, fakes::FAKE);
         c.g[A0][0] = ptr_hi(MANAGER, high_bits(&mut r, seed));
         c.g[A1][0] = ptr_hi(STREAM, high_bits(&mut r, seed / 2));
+        // Half the seeds: the manager is typed (its block stale): the transfers see its words
+        // written back (save) or lent (load).
+        if (seed / 2) % 2 == 1 {
+            hold_live::<GameModeMan>(c, MANAGER);
+        }
     }
 
     #[test]

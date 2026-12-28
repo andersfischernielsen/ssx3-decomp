@@ -30,11 +30,13 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::splash::{
     MAX_ELEMENTS, SplashManager, read_crystal, read_drop, read_splash, with_crystal, with_drop,
     with_splash,
 };
+use ssx3_game_base::view_man::{current_view, view_camera, view_count};
 
 type R<T> = Result<T, Unwound>;
 
@@ -260,14 +262,15 @@ pub fn splash_update(c: &mut Cpu, this: u64) -> R<u64> {
     let app = gpw(c, -0x848);
     let (view, have_camera) = read_splash(c, base, |m| (sx(m.view), m.camera_valid));
     let manager = rd(c, app, 0x84);
-    let list = game_module_word(c, manager, |g| g.view_man);
-    let count = rd(c, list, 0x10);
+    let list = game_module_word(c, manager, |g| g.view_man) as u32;
+    // The view manager's `m_uiNumView` and `PlayerCamera[view]` (typed; a view past the two
+    // cameras reads the neighbouring word, as the old body).
+    let count = sx(view_count(c, list));
     if view >= count {
         return Ok(0);
     }
-    let entry = sx((list as u32).wrapping_add((view as u32) << 2));
-    let camera = rd(c, entry, 4);
-    let eye = c.read_object::<GameCamera, _>(camera as u32, |g| g.eye);
+    let camera = view_camera(c, list, view as u32);
+    let eye = c.read_object::<GameCamera, _>(camera, |g| g.eye);
     let camera_pos = vec4_of(eye.map(f32::from_bits));
     if have_camera == 0 {
         with_splash(c, base, |m| {
@@ -503,8 +506,8 @@ pub fn splash_render(c: &mut Cpu, this: u64) -> R<u64> {
     let app = gpw(c, -0x848);
     let view = read_splash(c, base, |m| sx(m.view));
     let manager = rd(c, app, 0x84);
-    let list = game_module_word(c, manager, |g| g.view_man);
-    let current = rd(c, list, 0x14);
+    let list = game_module_word(c, manager, |g| g.view_man) as u32;
+    let current = sx(current_view(c, list));
     if view != current {
         return Ok(manager);
     }
@@ -863,8 +866,9 @@ pub fn draw_progress_meter_mp(c: &mut Cpu, this: u64, rider: u64, right: u64) ->
         let mut show_type1 = true;
         if ((word as u32 as i32) >> 9) & 1 != 0 {
             let world = gpw(c, -0x848);
-            let holder = rd(c, world, 0xc0);
-            if rd(c, holder, 0x88) != 0 {
+            // The game-mode manager's `bIsTimedEvent`.
+            let holder = rd(c, world, 0xc0) as u32;
+            if read_game_mode_man(c, holder, |m| m.is_timed_event) != 0 {
                 show_type1 = false;
             }
         }
@@ -1000,9 +1004,11 @@ mod tests {
     use super::*;
     use crate::difftest::{self, Rng, fakes, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
+    use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::hud::Hud1P;
     use ssx3_game_base::splash::{SplashCrystal, SplashDrop};
     use ssx3_game_base::ui::TextureElement;
+    use ssx3_game_base::view_man::GameViewMan;
     use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x01a0_0000;
@@ -1592,6 +1598,8 @@ mod tests {
         }
         let panel = HUD - meter::IN_PANEL - meter::PANEL_STRIDE * (seed / 2 % 2);
         difftest::adopt_stale::<Hud1P>(c, panel);
+        // The game-mode manager (its `bIsTimedEvent` is read) as the game holds it.
+        difftest::adopt_stale::<GameModeMan>(c, HOLDER);
     }
 
     boundary_test!(
@@ -1715,6 +1723,10 @@ mod tests {
         } else {
             wide(CAM, seed, 4)
         };
+        // Half of the seeds read a live typed view manager (stale guest bytes).
+        if (seed / 2) % 2 == 1 {
+            difftest::adopt_stale::<GameViewMan>(c, VIEW_LIST);
+        }
         c.pc = 0x002f_39e0;
     }
 
@@ -1795,6 +1807,10 @@ mod tests {
         }
         c.g[A0][0] = wide(SPLASH, seed, 5);
         c.g[A1][0] = wide(VIEW_LIST, seed, 6);
+        // Half of the seeds read a live typed view manager (stale guest bytes).
+        if (seed / 2) % 2 == 1 {
+            difftest::adopt_stale::<GameViewMan>(c, VIEW_LIST);
+        }
         c.pc = 0x002f_3e28;
     }
 

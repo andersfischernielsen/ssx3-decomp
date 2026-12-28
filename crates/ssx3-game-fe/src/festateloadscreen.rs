@@ -9,10 +9,13 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, SP, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::audio::{read_audio, with_audio};
+use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::section_cache::set_view_in_use;
+use ssx3_game_base::vbase::vbase;
+use ssx3_game_base::view_man::{read_view_man, view_camera, view_count};
 use ssx3_game_base::world::world_cache;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -290,9 +293,10 @@ fn ai_manager(c: &mut Cpu) -> u64 {
     sx(gm(c, game, |g| g.ai))
 }
 
-/// The view manager (`GameModule+0x84`, the `riders` table of the old offsets).
-fn view_manager(c: &mut Cpu, module: u64) -> u64 {
-    sx(gm(c, module, |g| g.view_man))
+/// The view manager (`GameModule::view_man`, a `GameViewMan`; the `riders` table of the old
+/// offsets).
+fn view_manager(c: &mut Cpu, module: u64) -> u32 {
+    gm(c, module, |g| g.view_man)
 }
 
 fn script_call(c: &mut Cpu, target: u32, arguments: &[u64]) -> Result<u64, Unwound> {
@@ -487,7 +491,7 @@ pub fn game_state_finish_update(c: &mut Cpu, this: u64) -> Flow {
         0 => {
             let app = singleton(c, APP);
             let module = read(c, app, APP_MODULE);
-            let mode_manager = read(c, app, APP_MODE_MANAGER);
+            let mode_manager = read(c, app, APP_MODE_MANAGER) as u32;
             let ai = sx(gm(c, module, |g| g.ai));
             let count = c.read_object::<Ai, _>(ai as u32, |a| a.players_allocated);
             if c.lw(RACE_SKIP_FLAG) == 0 && count > 0 {
@@ -511,7 +515,8 @@ pub fn game_state_finish_update(c: &mut Cpu, this: u64) -> Flow {
                         );
                         return Ok(());
                     };
-                    let rider = read(c, sx(player), 0x18);
+                    // The player's `_vb$6cRider` (`+0x18`).
+                    let rider = sx(vbase(c, player.wrapping_add(0x18)));
                     let object = subobject(rider, 0x6c0);
                     let (receiver, target) = method(c, object, 0, 0x10);
                     // The old body leaves the slot's receiver delta in a1.
@@ -528,9 +533,9 @@ pub fn game_state_finish_update(c: &mut Cpu, this: u64) -> Flow {
                 }
             }
             let mode = c.lb(RACE_STATE + 0x48);
-            let skip = mode != 4
-                && c.lw(field(mode_manager, 0x98)) != 0
-                && c.lw(field(mode_manager, 0x9c)) == 0;
+            let (last_heat, locked) =
+                read_game_mode_man(c, mode_manager, |m| (m.is_last_heat, m.are_results_locked));
+            let skip = mode != 4 && last_heat != 0 && locked == 0;
             if skip {
                 return Ok(());
             }
@@ -566,14 +571,16 @@ pub fn game_state_finish_update(c: &mut Cpu, this: u64) -> Flow {
 
 pub fn game_state_finish_exit(c: &mut Cpu, this: u64) -> Flow {
     let module = module(c);
-    let riders = view_manager(c, module);
-    let count = read(c, riders, 0x10) as i64;
+    let views = view_manager(c, module);
+    // `m_uiNumView`, read once (signed).
+    let count = view_count(c, views) as i32 as i64;
     let mut index = 0i64;
     while index < count {
         let module = self::module(c);
-        let riders = view_manager(c, module);
-        let rider = read(c, riders, 4u32.wrapping_add((index as u32).wrapping_mul(4)));
-        let camera = sx(c.read_object::<GameCamera, _>(rider as u32, |g| g.chase_controller));
+        let views = view_manager(c, module);
+        // `PlayerCamera[index]` (a view past the two cameras reads the neighbouring word).
+        let camera = view_camera(c, views, index as u32);
+        let camera = sx(c.read_object::<GameCamera, _>(camera, |g| g.chase_controller));
         legacy_call(c, 0x0016_2290, &[camera])?;
         index = index.wrapping_add(1);
     }
@@ -625,8 +632,9 @@ pub fn game_state_pre_race_load_load_state(c: &mut Cpu, this: u64, stream: u64) 
 pub fn ssx_audio_system_stop_loading_screen_loop(c: &mut Cpu, this: u64, fade: FpuF32) -> Flow {
     let instance = read_audio(c, this as u32, |a| sx(a.loading_loop_handle as u32));
     if instance as i64 >= 0 {
-        let monitor = read(c, this, 0x118);
-        let bank = read(c, monitor, 0);
+        // `cMusicSys::_vb$10cStreamSys`, then the stream system's `_vb$12cBankManager`.
+        let streams = audio_vbase(c, this as u32, SsxAudio::MUSIC_SYS_VBASE);
+        let bank = sx(vbase(c, streams));
         c.f[12] = fade.0;
         legacy_call(c, 0x002a_d5f0, &[subobject(bank, 0x1d8), instance, 1])?;
         with_audio(c, this as u32, |a| a.loading_loop_handle = -1);
@@ -694,11 +702,11 @@ pub fn game_state_pre_race_load_enter(c: &mut Cpu, this: u64, mode: u64) -> Flow
     let game = singleton(c, GAME);
     let replay = sx(gm(c, game, |g| g.replay));
     let app = singleton(c, APP);
-    let mode_manager = read(c, app, APP_MODE_MANAGER);
+    let mode_manager = read(c, app, APP_MODE_MANAGER) as u32;
     legacy_call(c, 0x0026_f228, &[replay])?;
     let game = singleton(c, GAME);
-    let total = read(c, mode_manager, 0x10);
-    let humans = read(c, mode_manager, 0x14);
+    // `iNumberAI - iSimAI`: the computer riders that race.
+    let (total, humans) = read_game_mode_man(c, mode_manager, |m| (m.number_ai, m.sim_ai));
     let count = sx((total as u32).wrapping_sub(humans as u32));
     let ai = sx(gm(c, game, |g| g.ai));
     let base = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players_allocated as u32));
@@ -706,13 +714,14 @@ pub fn game_state_pre_race_load_enter(c: &mut Cpu, this: u64, mode: u64) -> Flow
     let (receiver, target) = method(c, race, 0xc, 8);
     legacy_call(c, target, &[receiver])?;
     let mut index = 0i64;
-    let mut cursor = field(mode_manager, 0x40u32.wrapping_add((base as u32) << 2));
     while index < count as i64 {
-        let slot = sx((base as u32).wrapping_add(index as u32));
-        let character = c.lw(cursor.wrapping_sub(0x28));
+        let rider = (base as u32).wrapping_add(index as u32);
+        let slot = sx(rider);
+        // `iCharacters[rider]` and `iCheatCharacters[rider]`, read at the old points (each
+        // before its call).
+        let character = heat_word(c, mode_manager, rider, false);
         legacy_call(c, 0x0014_7338, &[player, slot, character])?;
-        let board = c.lw(cursor);
-        cursor = cursor.wrapping_add(4);
+        let board = heat_word(c, mode_manager, rider, true);
         legacy_call(c, 0x0014_73d0, &[player, slot, board])?;
         index = index.wrapping_add(1);
     }
@@ -725,6 +734,29 @@ pub fn game_state_pre_race_load_enter(c: &mut Cpu, this: u64, mode: u64) -> Flow
     }
     c.sw(field(this, state::LOAD_PHASE), 0);
     Ok(())
+}
+
+/// A rider's character (`iCharacters`, `cheat` false) or cheat character (`iCheatCharacters`)
+/// of the game-mode manager at `manager`, sign-extended as the `lw` it replaces. A rider past the
+/// ten of a heat (never reached: the computer riders follow the players) reads the guest word.
+fn heat_word(c: &mut Cpu, manager: u32, rider: u32, cheat: bool) -> u64 {
+    let word = read_game_mode_man(c, manager, |m| {
+        let row = if cheat {
+            &m.cheat_characters
+        } else {
+            &m.characters
+        };
+        row.get(rider as usize).copied()
+    });
+    match word {
+        Some(word) => sx(word as u32),
+        None => {
+            let row = if cheat { 0x40u32 } else { 0x18 };
+            c.lw(manager
+                .wrapping_add(row)
+                .wrapping_add(rider.wrapping_mul(4)))
+        }
+    }
 }
 
 pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
@@ -776,11 +808,11 @@ pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
     }
     c.sw(field(this, state::TIMER), 0);
     let module = module(c);
-    let riders = view_manager(c, module);
-    if read(c, riders, 0x10) == 1 {
-        let rider = read(c, riders, 4);
+    let views = view_manager(c, module);
+    let (count, camera) = read_view_man(c, views, |v| (v.num_view, v.cameras[0]));
+    if count == 1 {
         let world = gm(c, module, |g| g.world);
-        let focus = c.read_object::<GameCamera, _>(rider as u32, |g| g.stream_focus_id);
+        let focus = c.read_object::<GameCamera, _>(camera, |g| g.stream_focus_id);
         let side = u32::from(focus == 0);
         let cache = world_cache(c, world);
         set_view_in_use(c, cache, side, false);
@@ -1097,8 +1129,11 @@ mod tests {
     use crate::difftest::hold_live;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T0, T1};
     use ssx3_game_base::difftest::{self, fakes};
+    use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::replay::adopt_replay;
+    use ssx3_game_base::vbase::VbPtr;
+    use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
 
     const DATA: u32 = 0x0108_0000;
@@ -1800,12 +1835,21 @@ mod tests {
         f_00233c50__generated,
         game_state_finish_enter_adapter
     );
-    call_boundary!(
-        boundary_game_state_finish_exit,
-        0x0023_4008,
-        f_00234008__generated,
-        game_state_finish_exit_adapter
-    );
+    /// The view count of the shared setup (0..3, or -1); half of the seeds read a live typed
+    /// view manager (stale guest bytes).
+    #[test]
+    fn boundary_game_state_finish_exit() {
+        boundary(
+            ssx3_ee::s06::f_00234008__generated,
+            game_state_finish_exit_adapter,
+            0x0023_4008,
+            |c, seed| {
+                if mix(seed) & 1 == 1 {
+                    difftest::adopt_stale::<GameViewMan>(c, RIDERS);
+                }
+            },
+        );
+    }
     call_boundary!(
         boundary_game_state_finish_load_state,
         0x0023_4120,
@@ -1925,6 +1969,11 @@ mod tests {
             0x0028_fa98,
             |c, seed| {
                 c.g[A0][0] = u64::from(AUDIO_OBJECT) | (u64::from(seed & 1) << 40);
+                // Half of the seeds hold the two vbase words typed (stale guest bytes).
+                if mix(seed) & 1 == 1 {
+                    difftest::adopt_stale::<VbPtr>(c, AUDIO_OBJECT + 0x118);
+                    difftest::adopt_stale::<VbPtr>(c, BANK_POINTER);
+                }
             },
         );
     }
@@ -2007,6 +2056,14 @@ mod tests {
                 if seed % 2 == 0 {
                     adopt_replay(c, REPLAY);
                 }
+                // Half of the seeds read the game-mode manager and the players' rider vbases
+                // as live typed objects (stale guest bytes).
+                if mix(seed) >> 21 & 1 == 1 {
+                    difftest::adopt_stale::<GameModeMan>(c, MANAGER);
+                    for index in 0..2u32 {
+                        difftest::adopt_stale::<VbPtr>(c, PLAYER_OBJECT + index * 0x40 + 0x18);
+                    }
+                }
             },
             // `GameState_GotoNext` is a typed function the typed side calls directly: its entry
             // leaves the comparison, its `RequestState` call and RAM effects stay compared.
@@ -2031,6 +2088,10 @@ mod tests {
                 c.g[A1][0] = [0, 1, 2, 0x100_0000_0001][seed as usize % 4];
                 c.sw(MANAGER + 0x10, u64::from(seed % 4));
                 c.sw(MANAGER + 0x14, u64::from((seed >> 2) % 3));
+                // Half of the seeds read a live typed game-mode manager (stale guest bytes).
+                if mix(seed) & 1 == 1 {
+                    difftest::adopt_stale::<GameModeMan>(c, MANAGER);
+                }
             },
         );
     }
@@ -2053,6 +2114,9 @@ mod tests {
                 c.sw(RIDER + 0xb0, u64::from(seed & 1));
                 c.sw(CACHE + 0x250, 7);
                 c.sw(CACHE + 0x2a0, 7);
+                if mix(seed) & 1 == 1 {
+                    difftest::adopt_stale::<GameViewMan>(c, RIDERS);
+                }
             },
         );
     }

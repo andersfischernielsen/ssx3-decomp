@@ -52,6 +52,7 @@ use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::read_hud;
 use ssx3_game_base::race::{Ai, GameModule, HudFx, read_hud_fx, read_metrix, read_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
+use ssx3_game_base::view_man::view_count;
 use ssx3_game_sys::printf::sprintf_guest_format;
 
 pub use crate::festatesskip_2::{Rect, Wrapped, with_stack};
@@ -173,9 +174,6 @@ pub mod app {
     pub const STRINGS: u32 = 0x8c;
     pub const GOAL: u32 = 0xc0;
 }
-
-/// The view manager (`GameModule::view_man`): the number of players.
-pub const VIEW_PLAYERS: u32 = 0x10;
 
 /// `cOVStateHUD1P` fields.
 pub mod hud {
@@ -919,7 +917,8 @@ fn prologue(c: &mut Cpu, this: u64) -> Res<Option<HudRender>> {
     let gapp = gp_word(c, GP_APP);
     let game = word(c, gapp, app::GAME);
     let view = c.read_object::<GameModule, _>(game as u32, |g| g.view_man);
-    let players = c.lw(view.wrapping_add(VIEW_PLAYERS));
+    // The view manager's `m_uiNumView` (`lw`: sign-extended).
+    let players = sx(view_count(c, view));
     let (seg, layout, seg2) = if players == 1 {
         (hud::SEG_1P, LAYOUT_1P, hud::SEG2_1P)
     } else {
@@ -1304,6 +1303,7 @@ pub(crate) mod tests {
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::replay::adopt_replay;
+    use ssx3_game_base::view_man::{GameViewMan, NUM_VIEW};
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
 
@@ -2307,7 +2307,7 @@ pub(crate) mod tests {
         c.bus.write32(STRTAB + 4, STRVT);
         c.bus.write16(STRVT + 0x20, sel(seed, 42, &[0u16, 8]));
         c.bus.write32(STRVT + 0x24, LOOKUP);
-        c.bus.write32(VIEWMAN + VIEW_PLAYERS, players);
+        c.bus.write32(VIEWMAN + NUM_VIEW, players);
         let replay = match seed % 32 {
             13 => 5,
             14 => 12,
@@ -2549,6 +2549,10 @@ pub(crate) mod tests {
             1280,
             &|c, seed| {
                 machine(c, seed, u64::from(ENTRY), 48);
+                // Half of the seeds read a live typed view manager (stale guest bytes).
+                if digit(seed, 950, 2) == 0 {
+                    difftest::adopt_stale::<GameViewMan>(c, VIEWMAN);
+                }
                 c.pc = ENTRY;
                 c.g[A0][0] = match seed % 3 {
                     0 => sx(THIS),
@@ -2603,7 +2607,7 @@ pub(crate) mod tests {
         c.bus.write32(at + item::KIND, kind);
         c.bus.write32(SCREENS[0] + screen::ITEMS, list);
         c.bus.write32(SCREENS[0] + screen::COUNT, index + 1);
-        let players = c.bus.read32(VIEWMAN + VIEW_PLAYERS);
+        let players = c.bus.read32(VIEWMAN + NUM_VIEW);
         let (layout, seg, seg2) = if players == 1 {
             (LAYOUT_1P, hud::SEG_1P, hud::SEG2_1P)
         } else {

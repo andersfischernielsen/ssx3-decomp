@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
@@ -779,8 +780,9 @@ fn race_pre_title(c: &mut Cpu, track_name: u64) -> R<Vec<u16>> {
 /// `OVScreenRacePre_Init(this)`: creates and starts the race pre-event screen and its dark
 /// overlay, initialises the overlay menu, fetches the back-end interfaces (players, names, track,
 /// interface 8), sets the track title, the objective-mode widgets and caption (by the multiplayer
-/// flag `0x535c11` and the player-0 word at `world+0xc0`), the six rider rows (player name for the
-/// human riders in two-player mode), the high-score text, the FE sound 0xe and the race-intro
+/// flag `0x535c11` and the game-mode manager's `heat_num`, the manager being `world+0xc0`), the
+/// six rider rows (from the typed manager's characters and cheat characters; player name for
+/// the human riders in two-player mode), the high-score text, the FE sound 0xe and the race-intro
 /// announcer line. Every private text of the old frame is an owned value now: the title, the
 /// `rider%d` widget names (hashed natively) and the two-player `"%s (%s)"` text; the only guest
 /// buffers left are the copies lent to the two register-level setters. Returns the last camera
@@ -809,8 +811,8 @@ pub fn race_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
     let be = call(c, BE_GET_INSTANCE, &[])?;
     let misc = call(c, BE_GET_INTERFACE, &[be, 8])?;
     let world = gpw(c, GP_APP);
-    let rider_ptr = rd(c, world, 0xc0);
-    let player0 = rd(c, rider_ptr, 0);
+    let manager = rd(c, world, 0xc0) as u32;
+    let player0 = sx(read_game_mode_man(c, manager, |m| m.heat_num) as u32);
     let rider0 = sx(call(c, GET_HUMAN_RIDER, &[players, 0])? as u32);
     let rider1 = sx(call(c, GET_HUMAN_RIDER, &[players, 1])? as u32);
     let hash = call(c, STR_HASH, &[RP_WIDGET as u64])?;
@@ -860,8 +862,6 @@ pub fn race_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
     };
     let hash = call(c, STR_HASH, &[key as u64])?;
     call(c, SET_TEXT_ID, &[w, hash])?;
-    let arr_a = sx((rider_ptr as u32).wrapping_add(0x40));
-    let arr_b = sx((rider_ptr as u32).wrapping_add(0x18));
     let count = {
         let world = gpw(c, GP_APP);
         let v1 = rd(c, world, 0x84);
@@ -870,10 +870,12 @@ pub fn race_pre_init(c: &mut Cpu, this: u64) -> R<u64> {
     };
     let mut row: u64 = 0;
     loop {
-        let idx = (row as u32) << 2;
         let next = sx((row as u32).wrapping_add(1));
-        let name1 = c.lw(at(arr_a, idx));
-        let s0val = c.lw(at(arr_b, idx));
+        let seat = row as usize;
+        let (name1, s0val) = read_game_mode_man(c, manager, |m| {
+            (m.cheat_characters[seat], m.characters[seat])
+        });
+        let (name1, s0val) = (sx(name1 as u32), sx(s0val as u32));
         let widget_name = sprintf_guest_format(c, RP_NAME_FMT, &[Arg::Int(next)]);
         let hash = sx(str_hash_bytes(&widget_name));
         let screen = rd(c, this, SCREEN);
@@ -995,6 +997,8 @@ mod tests {
     const WIDE_STRINGS: u32 = AREA + 0x6000;
     const ASCII_STRINGS: u32 = AREA + 0x6200;
     const JOURNAL: u32 = AREA + 0xa000;
+    /// The game-mode manager `OVScreenRacePre_Init` reads through `world + 0xc0` (0xa0 bytes).
+    const MANAGER: u32 = AREA + 0x7000;
 
     /// An independent pseudo-random digit `< n` for choice `k` of fixture `seed`.
     fn digit(seed: u32, k: u32, n: usize) -> usize {
@@ -1815,7 +1819,7 @@ mod tests {
     /// the row matching one of the two human riders) and the hidden-widget virtual call; the
     /// event kind `0x535c12` 0, 4 and other; unwinds at calls 0..11.
     fn race_pre_init_setup(c: &mut Cpu, seed: u32, entry: u32) {
-        base(c, seed, entry);
+        let mut r = base(c, seed, entry);
         c.bus.write32(FOLD_TEXT, 1);
         strings(c);
         // A track name with a high byte (the widening sign-extends it) and a long locale text.
@@ -1827,10 +1831,13 @@ mod tests {
         set_gp(c, GP_APP, obj(0));
         put(c, obj(0) + 0x8c, obj(7));
         put(c, obj(7) + 4, vtable(5));
-        put(c, obj(0) + 0xc0, obj(5));
+        // The manager has a block of its own (callees mutate the shared objects, and one of
+        // them answers as a widget).
+        put(c, obj(0) + 0xc0, MANAGER);
+        fill_words(c, &mut r, MANAGER, 0xa0);
         put(
             c,
-            obj(5),
+            MANAGER,
             sel(seed, 4, &[2u32, 0, 1, 3, 4, 0xffff_ffff, 0x80, 2, 1]),
         );
         put(c, obj(0) + 0x84, obj(1));
@@ -1841,6 +1848,10 @@ mod tests {
             sel(seed, 5, &[0u32, 2, 6, 10, 0xffff_ffff, 4, 1, 6]),
         );
         put(c, THIS + SCREEN, obj(1));
+        // Half the seeds: the manager is typed (its block stale).
+        if (seed / 4) % 2 == 1 {
+            difftest::hold_live::<ssx3_game_base::gamemode::GameModeMan>(c, MANAGER);
+        }
     }
 
     boundary_test!(

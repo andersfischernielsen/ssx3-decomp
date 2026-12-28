@@ -754,7 +754,8 @@ pub fn pre_start_screen_ctor(c: &mut Cpu, this_full: u64) -> u64 {
 /// `void GameModeMan_ResetMode(GameModeMan* gm)` (0x2382d8): call the current mode object's
 /// virtual slot 2 (`vt+0x10` delta, `vt+0x14` function) and clear the six mode-history words.
 pub fn game_mode_man_reset_mode(c: &mut Cpu, this: u32) -> R<()> {
-    let mode = c.lw(this.wrapping_add(0x4)) as u32;
+    let mode =
+        ssx3_game_base::gamemode::read_game_mode_man(c, this, |m| m.curr_mode_handler) as u32;
     let table = GAME_MODE_TABLE.wrapping_add(mode << 2);
     let obj = c.lw(table);
     let vt = c.lw(obj as u32);
