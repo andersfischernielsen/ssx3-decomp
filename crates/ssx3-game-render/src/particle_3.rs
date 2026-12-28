@@ -731,9 +731,9 @@ pub fn near_far_aspect(c: &mut Cpu, this: u32) -> [FpuF32; 3] {
 }
 
 /// `void PS2GraphicsMan_GetNearFarAspect(gm, a, b, c)` (0x376c28): write the three view-record
-/// floats at `+0x18`, `+0x10` and `+0x14` to `a`, `b`, `c` ([`near_far_aspect`]). The values are
-/// read before the first store (an out-pointer into the view record would see the old order
-/// otherwise; none does in the game).
+/// floats at `+0x18`, `+0x10` and `+0x14` to `a`, `b`, `c`, each read just before its store as
+/// the old body did (an out-pointer into the view record sees the earlier stores); typed callers
+/// with their own outputs use [`near_far_aspect`].
 pub fn ps2_graphics_man_get_near_far_aspect(
     c: &mut Cpu,
     this: u32,
@@ -741,10 +741,12 @@ pub fn ps2_graphics_man_get_near_far_aspect(
     out_b: u32,
     out_c: u32,
 ) {
-    let [a, b, d] = near_far_aspect(c, this);
-    wr32(c, out_a, a.0);
-    wr32(c, out_b, b.0);
-    wr32(c, out_c, d.0);
+    let mode = c.lw(this.wrapping_add(GM_VIEW_DEPTH)) as u32;
+    let rp = view_at(this, mode);
+    for (out, at) in [(out_a, VW_FOV), (out_b, VW_NEAR), (out_c, VW_PARAM14)] {
+        let v = rd_fpu(c, rp.wrapping_add(at));
+        wr32(c, out, v.0);
+    }
 }
 
 // --- PS2GraphicsMan_v27 (0x00377278). ---------------------------------------------------------
@@ -2281,9 +2283,8 @@ mod tests {
                 c.bus.write32(gfx + GM_VIEW_DEPTH, mode);
                 let rp = view_at(gfx, mode);
                 let (out_a, out_b, out_c) = if seed % 4 == 0 {
-                    // Each out-pointer is its own source (the values are read before the first
-                    // store now, so a pointer into another slot would see the new order).
-                    (rp + VW_FOV, rp + VW_NEAR, rp + VW_PARAM14)
+                    // The out-pointers alias the view record: each read sees the stores before it.
+                    (rp + VW_NEAR, rp + VW_PARAM14, rp + VW_FOV)
                 } else {
                     fill(c, &mut r, OBJ2, 0x40 / 4);
                     (OBJ2, OBJ2 + 8, OBJ2 + 0x10)
