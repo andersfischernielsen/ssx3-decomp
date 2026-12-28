@@ -10,18 +10,17 @@
 //! the argument registers as the callee found them (the call oracle's fakes do not clobber),
 //! so the typed bodies hand the entry values on to the next call where the old body did.
 //!
-//! The engine (`ScriptEngine`) stays in guest RAM where the register-level code still reads it,
-//! through named offsets:
-//!
-//! - the listener (`+0x2a8`, a pointer to a gcc 2.9x vtable; slot 4 (`+0x20`) is the "accept a
-//!   view command" call of `ScriptEngine_v06`), the movie (`+0x500`), the movie-list table
-//!   (`+0x52c`: a count word and `+0x530`, 12-byte records with the movie key at `+4`), the
-//!   world-script file and buffer (`+0x538`, `+0x53c`, `+0x540`), the script lists (`+0x54c`, a
-//!   pointer to `ScriptList` records of 0xcc bytes), the active list index (`+0x550`, 2 is
-//!   "script mode off"), the skip delay (`+0x554`, in 60 Hz frames), the locator table
-//!   (`+0x558`, one word per logical section), the bank count (`+0x620`), a second list array
-//!   (`+0x624`), the two view objects (`+0x6d0`, 0x120 bytes each) and the audio object
-//!   (`+0x92c`).
+//! The engine's own fields are typed (`ssx3_game_base::script_engine::ScriptEngine`, issue #407):
+//! the master (movie) table (`master_table_header`: a count word; `master_table`: 12-byte records
+//! with the movie key at `+4`), the world-script filter file, header and table
+//! (`filter_table_async_handle`, `filter_table_header`, `category_filter_table`), the NIS lists
+//! (`nis_lists`, `ScriptList` records of 0xcc bytes), the playing list (`playing_nis_list`, 2 is
+//! "script mode off"), the skip delay (`num_frames_no_skip`, in 60 Hz frames), the locator table
+//! (`anchor_table_db`, one word per logical section), the async count (`num_asyncs`) and the
+//! idle lists (`idle_lists`). What stays guest: the listener (`+0x2a8`, the vptr of a gcc 2.9x
+//! vtable; slot 4 (`+0x20`) is the "accept a view command" call of `ScriptEngine_v06`) and each
+//! camera manager's cScriptObject header word `+4`; the embedded objects (the video engine, the
+//! camera managers, the event object, the bank managers) only go to their methods by address.
 //! - The world (`gp - 0x848`): `+0x84` is the section/rider manager, whose `+0xc` is the rider
 //!   table (`+0x7c` count, `+0x40` slots of rider pointers), `+0x48` the HUD state owner, `+0x78`
 //!   the logical section name and `+0x94` the HUD flag target. A rider's `+0xdf0` is its input
@@ -49,6 +48,9 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::rider_owner::read_player_fields;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::script_engine::{
+    ScriptEngine, read_script_engine, script_engine, with_script_engine,
+};
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -188,11 +190,6 @@ const BE_GET_INTERFACE: u32 = 0x0014_dd58;
 /// `SectionMan_GetWorldSectionIndex(name, section)`.
 const SECTION_WORLD_INDEX: u32 = 0x0022_e0c8;
 
-// The global script engine (`gp - 0x84c`).
-const GP_ENGINE: u32 = 0x84c;
-// The engine's bank managers.
-const E_ANIM_BANKS: u32 = 0xa28;
-const E_SOUND_BANKS: u32 = 0xa38;
 /// The rider table's rider limit (`+0x78`; `+0x7c` is the other count).
 #[cfg(test)]
 const R_LIMIT: u32 = 0x78;
@@ -214,7 +211,7 @@ const BANK_PREFIX: u32 = 0x0048_1c78;
 const BANK_NAME_SIZE: u32 = 0x100;
 /// The finish-line entry types (`ScriptEngine_IsFinishScriptActive`) and the list they play in.
 const FINISH_TYPES: [u32; 6] = [0x12, 0x0c, 0x13, 0x0d, 0x14, 0x0e];
-const FINISH_LIST: u32 = 1;
+const FINISH_LIST: i32 = 1;
 /// The intro choice table: a byte picks one of the pointers at `0x445488` (each to pairs
 /// `<kind>, <arg>` ended by a negative kind); a flag word swaps in the table at `0x481e80`.
 const CHOICE_SELECT: u32 = 0x0053_5c11;
@@ -230,26 +227,17 @@ const WORLD_SECTION_2B: u32 = 0x2b;
 // --- Guest data. -------------------------------------------------------------------------------
 
 // The engine.
+/// The listener's vptr (raw: the virtual call reads it).
 const E_LISTENER: u32 = 0x2a8;
-const E_MOVIE: u32 = 0x500;
-const E_MOVIES_HDR: u32 = 0x52c;
-const E_MOVIES: u32 = 0x530;
-const E_LOAD_FILE: u32 = 0x538;
-const E_LOAD_BUF: u32 = 0x53c;
-const E_LOAD_AUX: u32 = 0x540;
-const E_LISTS_A: u32 = 0x54c;
-const E_ACTIVE: u32 = 0x550;
+/// `num_frames_no_skip`'s address keys its 60 Hz clock (`tick::frame60_due`).
 const E_SKIP_DELAY: u32 = 0x554;
+/// `anchor_table_db` (50 slots); an index past it reaches the words after it.
 const E_LOCATORS: u32 = 0x558;
-const E_BANK_COUNT: u32 = 0x620;
-const E_LISTS_B: u32 = 0x624;
-const E_VIEWS: u32 = 0x6d0;
-const E_AUDIO: u32 = 0x92c;
-/// A `ScriptList` and a view object.
+const LOCATOR_SLOTS: u32 = 50;
+/// A `ScriptList`.
 const LIST_SIZE: u32 = 0xcc;
-const VIEW_SIZE: u32 = 0x120;
 /// "Script mode off".
-const ACTIVE_NONE: u32 = 2;
+const ACTIVE_NONE: i32 = 2;
 /// The list state of a script that is playing.
 const LIST_PLAYING: u32 = 3;
 /// A movie-list record: size and the key's offset.
@@ -296,10 +284,16 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// The script list `index` of the engine's array (the 32-bit product wraps, as the `mult` does).
-fn list_at(c: &mut Cpu, engine: u32, index: u32) -> u32 {
-    let lists = rd32(c, engine.wrapping_add(E_LISTS_A));
+/// The script list `index` of the array at `lists` (the 32-bit product wraps, as the `mult`
+/// does).
+fn nth_list(lists: u32, index: u32) -> u32 {
     lists.wrapping_add(index.wrapping_mul(LIST_SIZE))
+}
+
+/// The engine's NIS list `index`.
+fn list_at(c: &mut Cpu, engine: u32, index: u32) -> u32 {
+    let lists = read_script_engine(c, engine, |e| e.nis_lists);
+    nth_list(lists, index)
 }
 
 /// The world (`gp - 0x848`).
@@ -407,9 +401,19 @@ pub fn script_engine_set_locator_table(
     let m = manager(c);
     let name = c.read_object::<GameModule, _>(m, |g| g.section_man);
     let index = gcall(c, FIND_LOGICAL_SECTION, [name, key, value, a3])?;
-    let slot = this.wrapping_add(index << 2);
-    wr32(c, slot.wrapping_add(E_LOCATORS), value);
+    set_locator(c, this, index, value);
     Ok(())
+}
+
+/// `value` in locator slot `index`. An index past the table writes the word the old body's
+/// `self + index * 4 + 0x558` reached, through a window over whatever object holds it.
+fn set_locator(c: &mut Cpu, this: u32, index: u32, value: u32) {
+    if index < LOCATOR_SLOTS {
+        with_script_engine(c, this, |e| e.anchor_table_db[index as usize] = value);
+    } else {
+        let slot = this.wrapping_add(index << 2).wrapping_add(E_LOCATORS);
+        c.lend_span(slot, 4, |c| wr32(c, slot, value));
+    }
 }
 
 /// `void ScriptEngine_ClearLocatorTable(ScriptEngine* self, int key)` (0x278a58): zero the locator
@@ -424,8 +428,7 @@ pub fn script_engine_clear_locator_table(
     let m = manager(c);
     let name = c.read_object::<GameModule, _>(m, |g| g.section_man);
     let index = gcall(c, FIND_LOGICAL_SECTION, [name, key, a2, a3])?;
-    let slot = this.wrapping_add(index << 2);
-    wr32(c, slot.wrapping_add(E_LOCATORS), 0);
+    set_locator(c, this, index, 0);
     Ok(())
 }
 
@@ -468,29 +471,17 @@ pub fn script_engine_list_add_movie_by_id(
     id: u32,
     a3: u32,
 ) -> R<()> {
-    let header = rd32(c, this.wrapping_add(E_MOVIES_HDR));
+    let (header, movies) = read_script_engine(c, this, |e| (e.master_table_header, e.master_table));
+    // The table is loaded data: the count and the keys do not change during the scan.
     let count = rd32(c, header) as i32;
-    if count <= 0 {
-        return Ok(());
-    }
-    let mut index = 0u32;
-    let mut offset = 0u32;
-    loop {
-        let movies = rd32(c, this.wrapping_add(E_MOVIES));
-        let record = offset.wrapping_add(movies);
-        let key = rd32(c, record.wrapping_add(MOVIE_KEY));
-        if key == id {
+    for index in 0..count.max(0) as u32 {
+        let record = movies.wrapping_add(index.wrapping_mul(MOVIE_SIZE));
+        if rd32(c, record.wrapping_add(MOVIE_KEY)) == id {
             gcall(c, ENGINE_LIST_ADD_MOVIE, [this, a1, index, a3])?;
             return Ok(());
         }
-        let header = rd32(c, this.wrapping_add(E_MOVIES_HDR));
-        index = index.wrapping_add(1);
-        let count = rd32(c, header) as i32;
-        offset = offset.wrapping_add(MOVIE_SIZE);
-        if (index as i32) >= count {
-            return Ok(());
-        }
     }
+    Ok(())
 }
 
 /// `int ScriptEngine_ListStart(ScriptEngine* self, int index, void* a, void* b)` (0x278f68): make
@@ -498,12 +489,12 @@ pub fn script_engine_list_add_movie_by_id(
 /// state: unless the start finished at once (3), script mode goes back to off (2) and the
 /// surface mode off. The list's start result.
 pub fn script_engine_list_start(c: &mut Cpu, this: u32, index: u32, a: u32, b: u32) -> R<u32> {
-    wr32(c, this.wrapping_add(E_ACTIVE), index);
+    with_script_engine(c, this, |e| e.playing_nis_list = index as i32);
     gcall(c, SET_SCRIPT_SURFACE_MODE, [1, index, a, b])?;
     let list = list_at(c, this, index);
     let result = gcall(c, LIST_START, [list, a, b, b])?;
     if result != LIST_PLAYING {
-        wr32(c, this.wrapping_add(E_ACTIVE), ACTIVE_NONE);
+        with_script_engine(c, this, |e| e.playing_nis_list = ACTIVE_NONE);
         gcall(c, SET_SCRIPT_SURFACE_MODE, [0, a, b, b])?;
     }
     Ok(result)
@@ -560,19 +551,17 @@ pub fn script_engine_list_get_state(
 /// `bool ScriptEngine_IsActiveListSkippable(ScriptEngine* self)` (0x278da0): true while script
 /// mode is off, else whether the active list's current entry can be skipped.
 pub fn script_engine_is_active_list_skippable(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<u32> {
-    let active = rd32(c, this.wrapping_add(E_ACTIVE));
-    if active == ACTIVE_NONE {
-        return Ok(1);
+    match active_list(c, this) {
+        None => Ok(1),
+        Some(list) => gcall(c, IS_CURRENT_SKIPPABLE, [list, this, a2, a3]),
     }
-    let list = list_at(c, this, active);
-    gcall(c, IS_CURRENT_SKIPPABLE, [list, this, a2, a3])
 }
 
 /// `bool ScriptEngine_IsLoadDone(ScriptEngine* self)` (0x278d58): pump the async loaders; true
 /// when no world-script file is pending and bank slot 1 is not loaded.
 pub fn script_engine_is_load_done(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<u32> {
     gcall(c, POLL_ASYNC_LOADS, [this, a1, a2, a3])?;
-    if rd32(c, this.wrapping_add(E_LOAD_FILE)) != 0 {
+    if read_script_engine(c, this, |e| e.filter_table_async_handle) != 0 {
         return Ok(0);
     }
     let loaded = gcall(c, IS_BANK_SLOT_LOADED, [this, 1, a2, a3])?;
@@ -589,23 +578,24 @@ pub fn script_engine_unload_world_scripts(
     a3: u32,
 ) -> R<()> {
     let mut a2 = a2;
-    let file = rd32(c, this.wrapping_add(E_LOAD_FILE));
+    let file = read_script_engine(c, this, |e| e.filter_table_async_handle);
     if file != 0 {
         gcall(c, ASYNC_FILE_CANCEL, [file, a1, a2, a3])?;
-        let file = rd32(c, this.wrapping_add(E_LOAD_FILE));
+        let file = read_script_engine(c, this, |e| e.filter_table_async_handle);
         gcall(c, ASYNC_FILE_GET_RESULT, [file, 0, 0, a3])?;
-        let banks = rd32(c, this.wrapping_add(E_BANK_COUNT));
-        wr32(c, this.wrapping_add(E_BANK_COUNT), banks.wrapping_sub(1));
+        with_script_engine(c, this, |e| e.num_asyncs = e.num_asyncs.wrapping_sub(1));
         a2 = 0;
     }
     gcall(c, UNLOAD_BANK, [this, 1, a2, a3])?;
-    let buffer = rd32(c, this.wrapping_add(E_LOAD_BUF));
+    let buffer = read_script_engine(c, this, |e| e.filter_table_header);
     if buffer != 0 {
         gcall(c, MEM_FREE, [buffer, 1, a2, a3])?;
     }
-    wr32(c, this.wrapping_add(E_LOAD_AUX), 0);
-    wr32(c, this.wrapping_add(E_LOAD_FILE), 0);
-    wr32(c, this.wrapping_add(E_LOAD_BUF), 0);
+    with_script_engine(c, this, |e| {
+        e.category_filter_table = 0;
+        e.filter_table_async_handle = 0;
+        e.filter_table_header = 0;
+    });
     Ok(())
 }
 
@@ -619,68 +609,75 @@ pub fn script_engine_v06(c: &mut Cpu, this: u32, key: u32, a2: u32, a3: u32) -> 
     if result == 0 {
         return Ok(result);
     }
-    let mut view = this.wrapping_add(E_VIEWS);
     // `a2` keeps the previous round's process word for the next lookup.
     let mut a2 = a2;
-    for _ in 0..2 {
+    for view in ScriptEngine::CAM_MGR.map(|at| this.wrapping_add(at)) {
+        // The listener's vptr and the view's header word are guest words (not typed).
         let listener = rd32(c, this.wrapping_add(E_LISTENER));
         let view_word = rd32(c, view.wrapping_add(VIEW_WORD));
         let delta = c.lh(listener.wrapping_add(SLOT_VIEW_CMD_DELTA)) as i16 as i32 as u32;
         let target = this.wrapping_add(delta);
         let process = gcall(c, GET_PROCESS_IN_SEQ, [this, key, a2, a3])?;
         let handler = rd32(c, listener.wrapping_add(SLOT_VIEW_CMD_FN));
-        let process_word = rd32(c, process);
+        // The process's player (`mID`, an InSeq node's word): a getter's answer.
+        let process_word = c.peek_at(&[process], |c| rd32(c, process));
         a2 = process_word;
         let accepted = gcall(c, handler, [target, view_word, process_word, a3])?;
         if accepted != 0 {
             gcall(c, VIEW_UPDATE, [view, view_word, process_word, a3])?;
         }
-        view = view.wrapping_add(VIEW_SIZE);
     }
     Ok(result)
 }
 
 /// `void ScriptEngine_Update(ScriptEngine* self)` (0x278720): one update of the script engine:
 /// its four script lists, the processes, the movie, the two view objects and the script sounds;
-/// then, while a list is active (`+0x550` is not 2), a rider pressing skip skips the list's
-/// current entry (once the skip delay is over), the engine leaves script mode when the list
-/// stopped playing, and the HUD busy flag follows the list's pause. The skip delay (`+0x554`)
-/// counts down 60 Hz frames: above 60 Hz one per 60 Hz frame (`tick::frame60_due`), so it lasts
-/// the same wall time.
+/// then, while a list is active (`playing_nis_list` is not 2), a rider pressing skip skips the
+/// list's current entry (once the skip delay is over), the engine leaves script mode when the
+/// list stopped playing, and the HUD busy flag follows the list's pause. The skip delay
+/// (`num_frames_no_skip`) counts down 60 Hz frames: above 60 Hz one per 60 Hz frame
+/// (`tick::frame60_due`), so it lasts the same wall time.
 ///
 /// `a1` is the caller's `a1` (the list calls see it until the active index replaces it), `a2`
 /// and `a3` stay as the caller left them.
 pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -> R<()> {
-    // The lists, the processes, the movie, the views and the sounds.
-    for lists in [E_LISTS_A, E_LISTS_B] {
+    // The lists, the processes, the movie, the views and the sounds. The list arrays are made
+    // once by the constructor: one read.
+    let (nis, idle) = read_script_engine(c, this, |e| (e.nis_lists, e.idle_lists));
+    for lists in [nis, idle] {
         for index in 0..2u32 {
-            let base = rd32(c, this.wrapping_add(lists));
-            let list = base.wrapping_add(index.wrapping_mul(LIST_SIZE));
-            gcall(c, LIST_UPDATE, [list, a1, a2, a3])?;
+            gcall(c, LIST_UPDATE, [nth_list(lists, index), a1, a2, a3])?;
         }
     }
     gcall(c, UPDATE_PROCESSES, [this, a1, a2, a3])?;
-    gcall(c, MOVIE_UPDATE, [this.wrapping_add(E_MOVIE), a1, a2, a3])?;
-    for k in 0..2u32 {
-        let view = this
-            .wrapping_add(E_VIEWS)
-            .wrapping_add(k.wrapping_mul(VIEW_SIZE));
-        gcall(c, VIEW_UPDATE, [view, a1, a2, a3])?;
+    gcall(
+        c,
+        MOVIE_UPDATE,
+        [this.wrapping_add(ScriptEngine::VID_ENGINE), a1, a2, a3],
+    )?;
+    for view in ScriptEngine::CAM_MGR {
+        gcall(c, VIEW_UPDATE, [this.wrapping_add(view), a1, a2, a3])?;
     }
-    gcall(c, AUDIO_UPDATE, [this.wrapping_add(E_AUDIO), a1, a2, a3])?;
+    gcall(
+        c,
+        AUDIO_UPDATE,
+        [this.wrapping_add(ScriptEngine::OBJ_EVENT), a1, a2, a3],
+    )?;
 
-    let active = rd32(c, this.wrapping_add(E_ACTIVE));
+    let (active, lists) = read_script_engine(c, this, |e| (e.playing_nis_list, e.nis_lists));
     if active != ACTIVE_NONE {
         // `a1` now holds the active index; the skip button's id replaces it at the first
         // evaluation.
-        let mut a1 = active;
-        let list = list_at(c, this, active);
+        let mut a1 = active as u32;
+        let list = nth_list(lists, a1);
         let skippable = gcall(c, CAN_SKIP, [list, a1, a2, a3])?;
         if skippable != 0 {
             let m = manager(c);
             let riders = c.read_object::<GameModule, _>(m, |g| g.ai);
             let count = c.read_object::<Ai, _>(riders, |a| a.players_allocated);
             if count > 0 {
+                // The input calls below do not touch the engine: one read of the delay.
+                let no_delay = read_script_engine(c, this, |e| e.num_frames_no_skip == 0);
                 let mut seen = 0i32;
                 loop {
                     let rider = player_at(c, riders, seen as u32)?;
@@ -689,7 +686,7 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
                     let pad = read_input(c, input, |i| i.pad);
                     let has_input = ssx3_game_input::pad::read(c, pad, |p| p.count != 0);
                     let mut pressed = false;
-                    if has_input && rd32(c, this.wrapping_add(E_SKIP_DELAY)) == 0 {
+                    if has_input && no_delay {
                         a1 = INPUT_SKIP;
                         pressed = gcall(c, INPUT_EVAL_BOOL, [input, a1, a2, a3])? != 0;
                     }
@@ -723,17 +720,17 @@ pub fn script_engine_update(c: &mut Cpu, this: u32, a1: u32, a2: u32, a3: u32) -
             gcall(c, f, [target, 1, a2, a3])?;
         }
     }
-    // The skip delay goes down by one 60 Hz frame.
-    let field = this.wrapping_add(E_SKIP_DELAY);
-    let delay = rd32(c, field);
-    if (delay as i32) > 0 {
-        let left = if tick::frame60_due(c, field, delay) {
-            delay.wrapping_sub(1)
+    // The skip delay goes down by one 60 Hz frame (read again: the exit above may set it).
+    let delay = read_script_engine(c, this, |e| e.num_frames_no_skip);
+    if delay > 0 {
+        let key = this.wrapping_add(E_SKIP_DELAY);
+        let left = if tick::frame60_due(c, key, delay as u32) {
+            delay - 1
         } else {
             delay
         };
-        wr32(c, field, left);
-        tick::frame60_ran(c, field, left);
+        with_script_engine(c, this, |e| e.num_frames_no_skip = left);
+        tick::frame60_ran(c, key, left as u32);
     }
     Ok(())
 }
@@ -765,14 +762,10 @@ pub fn script_engine_list_count(c: &mut Cpu, this: u32, index: u32, a2: u32, a3:
     list_scaled(c, LIST_COUNT, this, index, a2, a3)
 }
 
-/// The active list (`+0x550`), unless script mode is off.
+/// The playing NIS list, unless script mode is off.
 fn active_list(c: &mut Cpu, this: u32) -> Option<u32> {
-    let active = rd32(c, this.wrapping_add(E_ACTIVE));
-    if active == ACTIVE_NONE {
-        None
-    } else {
-        Some(list_at(c, this, active))
-    }
+    let (active, lists) = read_script_engine(c, this, |e| (e.playing_nis_list, e.nis_lists));
+    (active != ACTIVE_NONE).then(|| nth_list(lists, active as u32))
 }
 
 /// `int ScriptEngine_GetActiveListFieldB0(ScriptEngine* self)` (0x279298): field `0xb0` of the
@@ -795,12 +788,11 @@ pub fn script_engine_is_playing_script(c: &mut Cpu, this: u32, a1: u32, a3: u32)
 }
 
 /// `void ScriptEngine_StopAuxLists(ScriptEngine* self)` (0x279488): stop the two auxiliary
-/// lists (`+0x624`), `a2` and `a3` the caller's.
+/// lists (`idle_lists`), `a2` and `a3` the caller's.
 pub fn script_engine_stop_aux_lists(c: &mut Cpu, this: u32, a2: u32, a3: u32) -> R<()> {
+    let lists = read_script_engine(c, this, |e| e.idle_lists);
     for k in 0..2 {
-        let lists = rd32(c, this.wrapping_add(E_LISTS_B));
-        let list = lists.wrapping_add(k * LIST_SIZE);
-        gcall(c, LIST_STOP, [list, 1, a2, a3])?;
+        gcall(c, LIST_STOP, [nth_list(lists, k), 1, a2, a3])?;
     }
     Ok(())
 }
@@ -976,14 +968,14 @@ pub fn script_engine_on_data_removed(
             gcall(
                 c,
                 ANIM_BANK_REMOVE,
-                [this.wrapping_add(E_ANIM_BANKS), id, a2, kind],
+                [this.wrapping_add(ScriptEngine::ANIM_BANKS), id, a2, kind],
             )?;
         }
         DATA_SOUND => {
             gcall(
                 c,
                 SOUND_BANK_REMOVE,
-                [this.wrapping_add(E_SOUND_BANKS), id, a2, kind],
+                [this.wrapping_add(ScriptEngine::SOUND_BANKS), id, a2, kind],
             )?;
         }
         _ => {}
@@ -1070,7 +1062,7 @@ pub fn script_engine_on_seq_stopped(c: &mut Cpu, this: u32, seq: u32, a2: u32, a
 /// `bool ScriptEngine_IsFinishScriptActive(ScriptEngine* self)` (0x27aa80): true while the
 /// active list is the finish list and its first entry is one of the finish-line types.
 pub fn script_engine_is_finish_script_active(c: &mut Cpu, this: u32, a3: u32) -> R<u32> {
-    if rd32(c, this.wrapping_add(E_ACTIVE)) != FINISH_LIST {
+    if read_script_engine(c, this, |e| e.playing_nis_list) != FINISH_LIST {
         return Ok(0);
     }
     let kind = gcall(c, ENGINE_LIST_GET_ENTRY_TYPE, [this, 1, 0, a3])?;
@@ -1079,15 +1071,9 @@ pub fn script_engine_is_finish_script_active(c: &mut Cpu, this: u32, a3: u32) ->
 
 // --- The intro scripts. ----------------------------------------------------------------------------
 
-/// The global script engine (`gp - 0x84c`).
-fn global_engine(c: &mut Cpu) -> u32 {
-    let gp = c.g[GP][0] as u32;
-    rd32(c, gp.wrapping_sub(GP_ENGINE))
-}
-
 /// `ScriptEngine_ListAddChoice(engine, 0, kind, arg, 0, -1, -1, -1)` on the global engine.
 fn add_intro_choice(c: &mut Cpu, kind: u32, arg: u32) -> R<()> {
-    let engine = global_engine(c);
+    let engine = script_engine(c);
     gcall_t(
         c,
         ENGINE_LIST_ADD_CHOICE,
@@ -1106,7 +1092,7 @@ fn add_intro_choice(c: &mut Cpu, kind: u32, arg: u32) -> R<()> {
 pub fn script_engine_queue_intro_scripts(c: &mut Cpu, mode: u32, a2: u32, a3: u32) -> R<()> {
     match mode as i32 {
         0 => {
-            let engine = global_engine(c);
+            let engine = script_engine(c);
             let instance = gcall(c, BE_GET_INSTANCE, [engine, 0, a2, a3])?;
             gcall(c, BE_GET_INTERFACE, [instance, 0, a2, a3])?;
             let gp = c.g[GP][0] as u32;
@@ -1548,6 +1534,7 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use ssx3_game_base::input::Input;
+    use ssx3_game_base::script_engine::GP_SCRIPT_ENGINE;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -1581,6 +1568,17 @@ mod tests {
     const TBL: u32 = DATA + 0x3900;
     const BASE: u32 = DATA + 0x4000;
     const RIDER_BASE: u32 = DATA + 0x10000;
+
+    /// The engine words the fixtures write (`ScriptEngine`'s `master_table_header`,
+    /// `master_table`, `filter_table_async_handle`, `filter_table_header`, `nis_lists`,
+    /// `playing_nis_list`, `idle_lists`).
+    const E_MOVIES_HDR: u32 = 0x52c;
+    const E_MOVIES: u32 = 0x530;
+    const E_LOAD_FILE: u32 = 0x538;
+    const E_LOAD_BUF: u32 = 0x53c;
+    const E_LISTS_A: u32 = 0x54c;
+    const E_ACTIVE: u32 = 0x550;
+    const E_LISTS_B: u32 = 0x624;
 
     macro_rules! store_v0 {
         ($name:ident, $f:expr) => {
@@ -1621,12 +1619,36 @@ mod tests {
         }
     }
 
-    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`.
+    /// Boundary run: a scrambled machine at `entry` (the generated twins need `pc`), then `fix`;
+    /// on odd seeds the engine is then adopted with stale guest bytes under it.
     fn run(
         old: fn(&mut Cpu),
         typed: fn(&mut Cpu),
         entry: u32,
         seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        run_with(old, typed, entry, seeds, true, fix);
+    }
+
+    /// [`run`] with the engine left in guest RAM: for the functions that read no engine field
+    /// but read or write raw through hash pointers of the fakes, which can land in the engine.
+    fn run_raw(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
+    ) {
+        run_with(old, typed, entry, seeds, false, fix);
+    }
+
+    fn run_with(
+        old: fn(&mut Cpu),
+        typed: fn(&mut Cpu),
+        entry: u32,
+        seeds: u32,
+        adopt: bool,
         fix: &dyn Fn(&mut Cpu, &mut Rng, u32),
     ) {
         fakes::boundary_mapped(
@@ -1637,6 +1659,9 @@ mod tests {
                 let mut r = fakes::machine(c, seed, 0x5d00_0ce5 ^ entry as u64, 0);
                 c.pc = entry;
                 fix(c, &mut r, seed);
+                if adopt && seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ScriptEngine>(c, ENGINE);
+                }
             },
             map,
             &[],
@@ -2371,7 +2396,7 @@ mod tests {
     fn spawn_chosen_script_boundary() {
         store_v0!(o, ssx3_ee::s07::f_00279528__generated);
         store_v0!(t, a_spawn_chosen_script);
-        run(o, t, 0x0027_9528, SEEDS, &|c, r, _| {
+        run_raw(o, t, 0x0027_9528, SEEDS, &|c, r, _| {
             engine(c, r);
             let chosen = pick(r, &[0, HASHV, HASHV]);
             ans(c, CHOOSE_SCRIPT, chosen);
@@ -2388,7 +2413,7 @@ mod tests {
     fn spawn_script_boundary() {
         store_v0!(o, ssx3_ee::s07::f_002795d0__generated);
         store_v0!(t, a_spawn_script);
-        run(o, t, 0x0027_95d0, SEEDS, &|c, r, _| {
+        run_raw(o, t, 0x0027_95d0, SEEDS, &|c, r, _| {
             engine(c, r);
             let limit = pick(r, &[0xffff_ffff, 0, 1, 2, 3]);
             put32(c, RIDERS + R_LIMIT, limit);
@@ -2403,7 +2428,7 @@ mod tests {
     /// Random process and instance pointers (hash pointers); the instance's field is written.
     #[test]
     fn play_script_instance_boundary() {
-        run(
+        run_raw(
             ssx3_ee::s07::f_00279720__generated,
             a_play_script_instance,
             0x0027_9720,
@@ -2420,7 +2445,7 @@ mod tests {
     fn find_script_index_boundary() {
         store_v0!(o, ssx3_ee::s07::f_002797a0__generated);
         store_v0!(t, a_find_script_index);
-        run(o, t, 0x0027_97a0, SEEDS, &|c, r, _| {
+        run_raw(o, t, 0x0027_97a0, SEEDS, &|c, r, _| {
             engine(c, r);
             let chosen = pick(r, &[0, HASHV]);
             ans(c, CHOOSE_SCRIPT, chosen);
@@ -2459,7 +2484,7 @@ mod tests {
     /// banks), 3, 7 and -1 (nothing).
     #[test]
     fn on_data_removed_boundary() {
-        run(
+        run_raw(
             ssx3_ee::s07::f_002799e0__generated,
             a_on_data_removed,
             0x0027_99e0,
@@ -2619,7 +2644,7 @@ mod tests {
             SEEDS,
             &|c, r, _| {
                 engine(c, r);
-                put32(c, GAME_GP - GP_ENGINE, ENGINE);
+                put32(c, GAME_GP - GP_SCRIPT_ENGINE, ENGINE);
                 let name = r.next_u32();
                 put32(c, WORLD + W_SECTION_NAME, name);
                 let select = pick(r, &[0, 1, 2, 3]);

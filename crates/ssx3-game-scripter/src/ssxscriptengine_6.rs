@@ -5,16 +5,19 @@
 //! script objects' base transforms (`BuildMatrixFromScript`, `RiderScriptObj_Activate`), the data
 //! and script start hooks (`OnDataAdded`, `v10`, `v02`, `v04`) and the binding helpers.
 //!
-//! The engine, the script objects and their records stay in guest RAM where the register-level
-//! code still reads them, through named offsets; the offsets sit next to the function that uses
-//! them. Calls into code that is still register-level (including the functions of this file that
-//! call each other) are `gcall`s by address, so the call logs match the old bodies'. Every
-//! argument register the old body hands on is passed on where the callee may read it; floats a
-//! callee takes in `f12` are set before the call.
+//! Typed state (issue #407, `ssx3_game_base::script_engine`, `inseq_state`): the engine's own
+//! fields, its bank slots, its event object (`ScriptAudioObj_*`), its camera managers
+//! (`ScriptViewObj_*`), the script cameras and the InSeq script players and entities are read and
+//! changed through their views. What stays guest: the cScriptObject headers (type, in-use, vptr),
+//! the cScriptEntity parts and entity cameras, the rider's `cScriptObjRider` base, the channels'
+//! vptrs, the script data. A value pointer a channel hands out is read through a window. Calls
+//! into the functions of this file and the rest of the engine are `gcall`s by address, so the call
+//! logs match the old bodies'. Every argument register the old body hands on is passed on where
+//! the callee may read it; floats a callee takes in `f12` are set before the call.
 //!
-//! Stack buffers handed to callees are guest stack (`scratch`), as large as the old frames' local
-//! areas: the pose lookups' vector and three angle words, the `Math_SinCos` pair, the ground
-//! probe's two vectors, the choice flags (21 words) and candidate list (32 words) of `v10`.
+//! Stack buffers handed to callees as out parameters are guest stack (`scratch`): the pose
+//! lookups' vector and three angle words, the `Math_SinCos` pair, the ground probe's two vectors,
+//! the choice flags (21 words) `EvalChoiceParams` fills for `v10`. Everything else is Rust.
 //!
 //! Floats go through the PS2 helpers: the rotations' scalar maths is `FpuF32` in the order of the
 //! compiled code, the matrix and vector products are `VuF32` (`MULA`, two `MADDA`, `MADD`) as the
@@ -36,7 +39,13 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::inseq_state::{read_script_player, read_script_player_entity};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::script_engine::{
+    BANK_SLOT_COUNT, ScriptEngine, bank_slot_at, read_bank_slot, read_cam_mgr, read_obj_event,
+    read_script_engine, read_script_obj_camera, script_engine, with_cam_mgr, with_obj_event,
+    with_script_engine, with_script_obj_camera,
+};
 use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -143,47 +152,23 @@ const BINDING_IS_BOUND: u32 = 0x0028_2f80;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// `gp`-relative words: the script engine (`gp - 0x84c`), the application (`gp - 0x848`, whose
-/// `+0x84` is the game and the game's `+0x20` the BXNash), the world pointer (`gp + 0x16c8`) and
-/// the script database (`gp + 0x3f8`).
-const GP_ENGINE: u32 = 0x84c;
+/// `gp`-relative words: the application (`gp - 0x848`, whose `+0x84` is the game and the game's
+/// `+0x20` the BXNash), the world pointer (`gp + 0x16c8`) and the script database (`gp + 0x3f8`).
+/// The script engine (`gp - 0x84c`) is [`script_engine`].
 const GP_APP: u32 = 0x848;
 const GP_DATABASE_LIVE: u32 = 0x3f8;
-/// The script engine's pieces used here: the vtables the database destructor installs, the current
-/// list, the skip delay, the list array, the movie, the bank handles and the counters.
+/// The script engine's pieces used here by address: the vtables the database destructor installs
+/// (raw), a NIS list's size, the movie, the anchor tables (`mpAnchorTableDB`) and the camera
+/// managers. Its fields are read through [`ScriptEngine`].
 const E_VTABLE_A: u32 = 0x2a8;
 const E_VTABLE_B: u32 = 0x2ac;
 const DB_VTABLE_A: u32 = 0x0048_24b8;
 const DB_VTABLE_B: u32 = 0x0048_2450;
-const E_LIST: u32 = 0x550;
-const E_SKIP_DELAY: u32 = 0x554;
-const E_LISTS: u32 = 0x54c;
 const LIST_SIZE: u32 = 0xcc;
 const E_MOVIE: u32 = 0x500;
-const E_FILTER: u32 = 0x538;
-const E_PENDING: u32 = 0x620;
-const E_BANKS: u32 = 0x630;
-const BANK_SLOT_SIZE: u32 = 0x10;
-const BANK_SLOTS: u32 = 10;
-const E_CURRENT_BANK: u32 = 0xa48;
-const E_ANIM_BANKS: u32 = 0xa28;
-const E_SOUND_BANKS: u32 = 0xa38;
 const E_ANCHOR_TABLES: u32 = 0x558;
-const E_COUNTS: u32 = 0x530;
 const E_VIEWS: u32 = 0x6d0;
 const VIEW_SIZE: u32 = 0x120;
-/// The script engine's list of the objects and entity bindings (`AddBinding`).
-const E_BINDINGS: u32 = 0x50;
-const BINDING_SIZE: u32 = 0x14;
-const BINDING_COUNT: u32 = 30;
-/// The audio script object: four sound triggers (`id`, stop request, target; 0xc bytes) and the
-/// pending speech cue.
-const A_TRIGGERS: u32 = 0xbc;
-const TRIGGER_SIZE: u32 = 0xc;
-const TRIGGER_ID: u32 = 0x0;
-const TRIGGER_STOP: u32 = 0x4;
-const TRIGGER_TARGET: u32 = 0x8;
-const A_SPEECH_PENDING: u32 = 0xf4;
 /// `SSXAudioSystem`: the root (`+0x118`, a pointer to the sound system whose `+0x1d8` is the bank
 /// monitor) and the speech system (`+0x5560`).
 const AUDIO_ROOT: u32 = 0x118;
@@ -432,6 +417,17 @@ fn fl(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
+/// The word at `at` through a window on whatever typed object holds it: an index past one of the
+/// typed arrays (a state the game never reaches) reads the word it lands on.
+fn peek32(c: &mut Cpu, at: u32) -> u32 {
+    c.peek_span(at, 4, |c| rd32(c, at))
+}
+
+/// [`peek32`] for a write.
+fn lend32(c: &mut Cpu, at: u32, v: u32) {
+    c.lend_span(at, 4, |c| wr32(c, at, v));
+}
+
 // --- Destructor, sounds, loads, movie, HUD. ----------------------------------------------------
 
 /// `void ScriptEngine_ScriptDbDtor(ScriptEngine* e, int flags)` (0x281ed8): the engine's
@@ -454,73 +450,79 @@ fn bank_monitor(c: &mut Cpu, audio: u32) -> u32 {
     snd.wrapping_add(SND_BANK_MONITOR)
 }
 
-/// `void ScriptAudioObj_UpdateSounds(ScriptAudioObj* self)` (0x280640): for each of the four sound
-/// triggers a trigger with a sound (`id >= 0`) either stops it now (stop requested: the fade is 0.0)
-/// or is cleared once the bank monitor no longer has an instance playing it; a cleared trigger gets
-/// id and target -1 and no stop request. Then, when a speech cue is pending (`+0xf4`), clear it and,
-/// if speech instance 0 is ready, skip one entry of the script engine's current list.
+/// `void ScriptAudioObj_UpdateSounds(ScriptAudioObj* self)` (0x280640, `cScriptObjEvent`): for
+/// each of the four sounds (`mSounds`) one with a handle (`>= 0`) either stops it now (`endSound`
+/// set: the fade is 0.0) or is cleared once the bank monitor no longer has an instance playing it;
+/// a cleared sound gets handle and id -1 and no end request. Then, when a stop on the speech's end
+/// is pending (`mCheckForStopOnSpeechEnd`), clear it and, if speech instance 0 is ready, skip one
+/// entry of the script engine's playing NIS list.
+///
+/// The four sounds and the flag are read once; the clears go back in one write before the speech
+/// calls (the bank monitor calls between them do not touch the event object).
 pub fn script_audio_obj_update_sounds(c: &mut Cpu, this: u32) -> R<()> {
     let audio = gcall(c, AUDIO_GET_INSTANCE, NO_ARGS)?;
-    let mut trigger = this.wrapping_add(A_TRIGGERS);
-    for _ in 0..4 {
-        let id = rd32(c, trigger.wrapping_add(TRIGGER_ID));
-        let mut clear = false;
-        if (id as i32) >= 0 {
-            let stop = rd32(c, trigger.wrapping_add(TRIGGER_STOP));
-            let bm = bank_monitor(c, audio);
-            if stop != 0 {
-                c.f[12] = 0;
-                gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, id, KIND_SND])?;
-                wr32(c, trigger.wrapping_add(TRIGGER_TARGET), u32::MAX);
-                clear = true;
-            } else {
-                let found = gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, id, KIND_SND])?;
-                if found == 0 {
-                    wr32(c, trigger.wrapping_add(TRIGGER_TARGET), u32::MAX);
-                    clear = true;
-                }
-            }
+    let (sounds, pending) = read_obj_event(c, this, |e| (e.sounds, e.check_for_stop_on_speech_end));
+    let mut cleared = [false; 4];
+    for (k, s) in sounds.iter().enumerate() {
+        if s.sound_handle < 0 {
+            continue;
         }
-        if clear {
-            wr32(c, trigger.wrapping_add(TRIGGER_ID), u32::MAX);
-            wr32(c, trigger.wrapping_add(TRIGGER_STOP), 0);
+        let handle = s.sound_handle as u32;
+        let bm = bank_monitor(c, audio);
+        if s.end_sound != 0 {
+            c.f[12] = 0;
+            gcall(c, BANK_MONITOR_STOP_HANDLE, [bm, handle, KIND_SND])?;
+            cleared[k] = true;
+        } else if gcall(c, BANK_MONITOR_FIND_INSTANCE, [bm, handle, KIND_SND])? == 0 {
+            cleared[k] = true;
         }
-        trigger = trigger.wrapping_add(TRIGGER_SIZE);
     }
-    let pending = rd32(c, this.wrapping_add(A_SPEECH_PENDING));
+    if cleared.contains(&true) || pending != 0 {
+        with_obj_event(c, this, |e| {
+            for (s, _) in e.sounds.iter_mut().zip(cleared).filter(|&(_, k)| k) {
+                s.sound_id = -1;
+                s.sound_handle = -1;
+                s.end_sound = 0;
+            }
+            if pending != 0 {
+                e.check_for_stop_on_speech_end = 0;
+            }
+        });
+    }
     if pending != 0 {
-        wr32(c, this.wrapping_add(A_SPEECH_PENDING), 0);
         let ready = gcall(
             c,
             SPEECH_IS_INSTANCE_READY,
             [audio.wrapping_add(AUDIO_SPEECH), 0],
         )?;
-        let engine = rd_gp_minus(c, GP_ENGINE);
         if ready != 0 {
-            let list = rd32(c, engine.wrapping_add(E_LIST));
+            let engine = script_engine(c);
+            let list = read_script_engine(c, engine, |e| e.playing_nis_list as u32);
             gcall(c, LIST_SKIP, [engine, list, 1, 1])?;
         }
     }
     Ok(())
 }
 
-/// `void ScriptEngine_PollAsyncLoads(ScriptEngine* self)` (0x278918): while loads are pending, hand
-/// every finished async load to its handler: the filter file (`OnFilterLoaded`), then each of the
-/// ten bank slots (`OnBankLoaded`).
+/// `void ScriptEngine_PollAsyncLoads(ScriptEngine* self)` (0x278918): while loads are pending
+/// (`mNumAsyncs`), hand every finished async load to its handler: the filter file
+/// (`mFilterTableAsyncHandle`, `OnFilterLoaded`), then each of the ten bank slots' async files
+/// (`OnBankLoaded`).
 pub fn script_engine_poll_async_loads(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(E_PENDING)) == 0 {
+    let (pending, filter) =
+        read_script_engine(c, this, |e| (e.num_asyncs, e.filter_table_async_handle));
+    if pending == 0 {
         return Ok(());
     }
-    let filter = rd32(c, this.wrapping_add(E_FILTER));
     if filter != 0 {
         let done = gcall(c, ASYNC_FILE_IS_DONE, [filter])?;
         if done != 0 {
-            let handle = rd32(c, this.wrapping_add(E_FILTER));
+            let handle = read_script_engine(c, this, |e| e.filter_table_async_handle);
             gcall(c, ON_FILTER_LOADED, [this, handle])?;
         }
     }
-    for i in 0..BANK_SLOTS {
-        let handle = rd32(c, this.wrapping_add(E_BANKS + BANK_SLOT_SIZE * i));
+    for i in 0..BANK_SLOT_COUNT {
+        let handle = read_bank_slot(c, bank_slot_at(this, i), |b| b.async_handle);
         if handle != 0 {
             let done = gcall(c, ASYNC_FILE_IS_DONE, [handle])?;
             if done != 0 {
@@ -538,31 +540,31 @@ pub fn script_engine_toggle_movie_pause(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
-/// The list `index` of the engine (`+0x54c` the array, `0xcc` bytes each; the 32-bit product wraps).
-fn script_list(c: &mut Cpu, this: u32, index: u32) -> u32 {
-    let base = rd32(c, this.wrapping_add(E_LISTS));
-    index.wrapping_mul(LIST_SIZE).wrapping_add(base)
+/// The NIS list `index` of the engine's lists at `lists` (`mpNISLists`, `0xcc` bytes each; the
+/// 32-bit product wraps).
+fn nis_list(lists: u32, index: u32) -> u32 {
+    index.wrapping_mul(LIST_SIZE).wrapping_add(lists)
 }
 
-/// `bool ScriptEngine_IsHUDAllowed(ScriptEngine* self)` (0x2792e0): true while a NIS list is playing
-/// (list 2); else false while the skip delay is running, otherwise whether the current list can be
-/// skipped and is not in play state 3.
+/// `bool ScriptEngine_IsHUDAllowed(ScriptEngine* self)` (0x2792e0): true while no NIS list is
+/// playing (`mPlayingNISList` 2); else false while the no-skip frames run (`mNumFramesNoSkip`),
+/// otherwise whether the playing list can be skipped and is not in play state 3.
 pub fn script_engine_is_hud_allowed(c: &mut Cpu, this: u32) -> R<u32> {
-    let index = rd32(c, this.wrapping_add(E_LIST));
+    let (index, no_skip, lists) = read_script_engine(c, this, |e| {
+        (e.playing_nis_list as u32, e.num_frames_no_skip, e.nis_lists)
+    });
     if index == 2 {
         return Ok(1);
     }
-    if rd32(c, this.wrapping_add(E_SKIP_DELAY)) != 0 {
+    if no_skip != 0 {
         return Ok(0);
     }
-    let list = script_list(c, this, index);
-    if gcall(c, LIST_CAN_SKIP, [list])? == 0 {
+    if gcall(c, LIST_CAN_SKIP, [nis_list(lists, index)])? == 0 {
         return Ok(0);
     }
-    let index = rd32(c, this.wrapping_add(E_LIST));
-    let list = script_list(c, this, index);
-    let status = gcall(c, LIST_GET_PLAY_STATUS, [list])?;
-    Ok(((status ^ 3) != 0) as u32)
+    let (index, lists) = read_script_engine(c, this, |e| (e.playing_nis_list as u32, e.nis_lists));
+    let status = gcall(c, LIST_GET_PLAY_STATUS, [nis_list(lists, index)])?;
+    Ok((status != 3) as u32)
 }
 
 // --- Target lookups. ---------------------------------------------------------------------------
@@ -876,8 +878,9 @@ pub fn script_engine_get_rider_path_pose(
 
 /// `void ScriptEngine::GetLocatorPose(this, slot, Vec4* pos, int* flag, float* pitch, float* yaw,
 /// int cat, Vec4* off)` (0x27bb08): the bone a script locator names. The anchor table of category
-/// `cat` is at `this + 0x558 + cat * 4` (category 50 maps through the race location,
-/// `0x482660[location]`); a missing table or an empty (-1) code leaves the outputs alone.
+/// `cat` is `mpAnchorTableDB[cat]` (category 50 maps through the race location,
+/// `0x482660[location]`; a category past the 50 tables, which the game never has, reads the engine
+/// word it lands on); a missing table or an empty (-1) code leaves the outputs alone.
 /// Otherwise the bone of the world model `code & 0xff` gives the position (w = 1), the yaw
 /// (`atan2` of its first row) and the pitch (`f(row0.z)`); `*flag` is cleared and, with an offset,
 /// the offset rotated by the bone's matrix is added to the position.
@@ -901,7 +904,11 @@ pub fn script_engine_get_locator_pose(
         let id = rd32(c, location);
         cat = rd32(c, LOCATION_SECTIONS.wrapping_add(id << 2));
     }
-    let table = rd32(c, this.wrapping_add(cat << 2).wrapping_add(E_ANCHOR_TABLES));
+    let typed = read_script_engine(c, this, |e| e.anchor_table_db.get(cat as usize).copied());
+    let table = match typed {
+        Some(table) => table,
+        None => peek32(c, this.wrapping_add(cat << 2).wrapping_add(E_ANCHOR_TABLES)),
+    };
     if table == 0 {
         return Ok(());
     }
@@ -938,10 +945,10 @@ pub fn script_engine_get_locator_pose(
     Ok(())
 }
 
-/// `ScriptCam` target-params accessor (`ScriptCam_GetTargetParams`, 0x27c2a8): the word at
-/// `self + 0x20`.
+/// `ScriptCam_GetTargetParams` (0x27c2a8, `GetSSXCameraTargetHeader(void*)`): the custom header
+/// (`mpHeader`) of the script entity `this` (a `cScriptPlayerEntity`).
 pub fn script_cam_get_target_params(c: &mut Cpu, this: u32) -> u32 {
-    rd32(c, this.wrapping_add(0x20))
+    read_script_player_entity(c, this, |e| e.header)
 }
 
 // --- The channel field reader of the rider. ----------------------------------------------------
@@ -971,10 +978,12 @@ enum Store {
     Direct,
 }
 
-/// `void ScriptRider_ReadFields(ScriptEntity* self, ScriptRiderFields* out)` (0x27c9b0): the twelve
-/// values of the rider's script channels into `out`: tracks 0..2 give two words each (the value
-/// pointer's word, the end word), tracks 3..8 one value each (a float's bits). Each is one
-/// `InSeq_ChannelGetTrack(self, track)` and one virtual read call on the track.
+/// `void ScriptRider_ReadFields(ScriptEntity* self, ScriptRiderFields* out)` (0x27c9b0,
+/// `GetSSXActorFrame`): the twelve values of the rider's script channels into `out`: tracks 0..2
+/// give two words each (the value pointer's word, the end word), tracks 3..8 one value each (a
+/// float's bits). Each is one `InSeq_ChannelGetTrack(self, track)` and one virtual read call on the
+/// track. A value pointer may point into the typed channel (its current key value): its word is
+/// read through a window.
 pub fn script_rider_read_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
     // (track, vtable slot, store, out offset)
     const STEPS: [(u32, u32, Store, u32); 12] = [
@@ -995,7 +1004,7 @@ pub fn script_rider_read_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
         let track = gcall(c, CHANNEL_GET_TRACK, [this, track_index])?;
         let v = track_call(c, track, slot)?;
         let w = match store {
-            Store::Deref => rd32(c, v),
+            Store::Deref => c.peek_at(&[v], |c| rd32(c, v)),
             Store::Direct => v,
         };
         wr32(c, out.wrapping_add(dst), w);
@@ -1005,51 +1014,84 @@ pub fn script_rider_read_fields(c: &mut Cpu, this: u32, out: u32) -> R<()> {
 
 // --- The script objects' base transforms. ------------------------------------------------------
 
-/// The identity matrix of the game, copied to the object's transform (`self + 0x30`) and zeroed
-/// base rotations (`self + 0x70..0x7c`).
-fn reset_transform(c: &mut Cpu, this: u32) {
-    let m = rd_mat(c, IDENTITY);
-    wr_mat(c, this.wrapping_add(O_MATRIX), &m);
-    for k in [O_ROT_X, O_ROT_Y, O_ROT_Z] {
-        wr32(c, this.wrapping_add(k), 0);
+/// A script object's base transform (`+0x30`, by rows) and base rotations (`+0x70..+0x78`: x, y,
+/// z), as the float bits the old bodies stored. Built in Rust and stored once: the camera's into
+/// its typed [`ScriptObjCamera`](ssx3_game_base::script_engine::ScriptObjCamera), the rider's into
+/// its `cScriptObjRider` base (guest RAM).
+#[derive(Clone, Copy)]
+struct BaseTransform {
+    matrix: Mat,
+    rot: [u32; 3],
+}
+
+impl BaseTransform {
+    /// The identity matrix of the game and zero rotations.
+    fn reset(c: &mut Cpu) -> Self {
+        BaseTransform {
+            matrix: rd_mat(c, IDENTITY),
+            rot: [0; 3],
+        }
+    }
+
+    /// Store into the typed script camera at `cam`.
+    fn store_camera(&self, c: &mut Cpu, cam: u32) {
+        let f = |w: u32| FpuF32(w).to_f32();
+        with_script_obj_camera(c, cam, |o| {
+            for (row, src) in o.base_transform.iter_mut().zip(self.matrix.chunks_exact(4)) {
+                for (d, &w) in row.iter_mut().zip(src) {
+                    *d = f(w);
+                }
+            }
+            o.base_rot_x = f(self.rot[0]);
+            o.base_rot_y = f(self.rot[1]);
+            o.base_rot_z = f(self.rot[2]);
+        });
+    }
+
+    /// Store into the raw script object at `this` (the rider's `cScriptObjRider` base).
+    fn store_raw(&self, c: &mut Cpu, this: u32) {
+        wr_mat(c, this.wrapping_add(O_MATRIX), &self.matrix);
+        for (k, w) in [O_ROT_X, O_ROT_Y, O_ROT_Z].into_iter().zip(self.rot) {
+            wr32(c, this.wrapping_add(k), w);
+        }
     }
 }
 
-/// The object's rotations from a header's angles (degrees, times the radians literal `gp - k`):
-/// x from `+0x1c`, y from `+0x18`, z from `+0x14`.
-fn set_rotations(c: &mut Cpu, this: u32, header: u32, deg2rad_off: u32) {
+/// The rotations from a header's angles (degrees, times the radians literal `gp - k`): x from
+/// `+0x1c`, y from `+0x18`, z from `+0x14`.
+fn set_rotations(c: &mut Cpu, base: &mut BaseTransform, header: u32, deg2rad_off: u32) {
     let d2r = FpuF32(rd_gp_minus(c, deg2rad_off));
-    for (field, dst) in [
-        (H_ANGLE_X, O_ROT_X),
-        (H_ANGLE_Y, O_ROT_Y),
-        (H_ANGLE_Z, O_ROT_Z),
-    ] {
-        let v = fl(c, header.wrapping_add(field)) * d2r;
-        wr32(c, this.wrapping_add(dst), v.0);
+    for (field, dst) in [H_ANGLE_X, H_ANGLE_Y, H_ANGLE_Z]
+        .into_iter()
+        .zip(base.rot.iter_mut())
+    {
+        *dst = (fl(c, header.wrapping_add(field)) * d2r).0;
     }
 }
 
-/// `m = m * R(Z, -rz) * R(Y, ry) * R(X, rx)` for the angle words at `rz`, `ry`, `rx` (`rz` is
-/// negated); `sc` is the scratch of `Math_SinCos`' pair.
-fn rotate_zyx(c: &mut Cpu, m: &mut Mat, rx: u32, ry: u32, rz: u32, sc: u32) -> R<()> {
-    let angle = rd32(c, rz) ^ SIGN;
-    let r = rotation(c, angle, AXIS_Z, sc)?;
-    *m = mat_mul(m, &r);
-    let angle = rd32(c, ry);
-    let r = rotation(c, angle, AXIS_Y, sc)?;
-    *m = mat_mul(m, &r);
-    let angle = rd32(c, rx);
-    let r = rotation(c, angle, AXIS_X, sc)?;
-    *m = mat_mul(m, &r);
+/// `m = m * R(Z, -rz) * R(Y, ry) * R(X, rx)` for the angle bits `[rx, ry, rz]` (`rz` is negated);
+/// `sc` is the scratch of `Math_SinCos`' pair.
+fn rotate_zyx(c: &mut Cpu, m: &mut Mat, rot: [u32; 3], sc: u32) -> R<()> {
+    for (angle, axis) in [(rot[2] ^ SIGN, AXIS_Z), (rot[1], AXIS_Y), (rot[0], AXIS_X)] {
+        let r = rotation(c, angle, axis, sc)?;
+        *m = mat_mul(m, &r);
+    }
     Ok(())
 }
 
 /// The base transform of a script object from a header: the local matrix (the header's offset and
-/// rotations), the anchor pose `GetTargetPose(engine, anchor, owner object, ...)` and
-/// `mat = (translate(pos), rotations of the pose) * local`; the pose's angles are added to the
-/// object's rotations. `header_obj` is the owner's object word the pose lookup takes. The caller
-/// has stored the rotations from the header (`set_rotations`).
-fn base_transform(c: &mut Cpu, this: u32, header: u32, anchor: u32, header_obj: u32) -> R<()> {
+/// the rotations), the anchor pose `GetTargetPose(engine, anchor, owner object, ...)` and
+/// `matrix = (translate(pos), rotations of the pose) * local`; the pose's angles are added to the
+/// rotations. `header_obj` is the owner's object word the pose lookup takes. The caller has set the
+/// rotations from the header (`set_rotations`). The pose comes back through guest scratch (the
+/// callee's out parameters).
+fn base_transform(
+    c: &mut Cpu,
+    base: &mut BaseTransform,
+    header: u32,
+    anchor: u32,
+    header_obj: u32,
+) -> R<()> {
     let offset = [
         rd32(c, header.wrapping_add(H_OFFSET)),
         rd32(c, header.wrapping_add(H_OFFSET + 4)),
@@ -1059,39 +1101,31 @@ fn base_transform(c: &mut Cpu, this: u32, header: u32, anchor: u32, header_obj: 
     let mut local = rd_mat(c, IDENTITY);
     let row = vu_row(&local, offset);
     local[12..16].copy_from_slice(&row);
-    scratch(c, 0x40, |c, base| {
+    scratch(c, 0x40, |c, sb| {
         // The pair for `Math_SinCos`, the pose's position and its three angle words.
-        let sc = base;
-        let pos = base.wrapping_add(0x10);
+        let sc = sb;
+        let pos = sb.wrapping_add(0x10);
         let (px, py, pz) = (
-            base.wrapping_add(0x20),
-            base.wrapping_add(0x24),
-            base.wrapping_add(0x28),
+            sb.wrapping_add(0x20),
+            sb.wrapping_add(0x24),
+            sb.wrapping_add(0x28),
         );
-        rotate_zyx(
-            c,
-            &mut local,
-            this.wrapping_add(O_ROT_X),
-            this.wrapping_add(O_ROT_Y),
-            this.wrapping_add(O_ROT_Z),
-            sc,
-        )?;
-        let engine = rd_gp_minus(c, GP_ENGINE);
+        rotate_zyx(c, &mut local, base.rot, sc)?;
+        let engine = script_engine(c);
         call(
             c,
             GET_TARGET_POSE,
             &[engine, anchor, header_obj, pos, px, py, pz],
         )?;
-        let mut mat = rd_mat(c, this.wrapping_add(O_MATRIX));
+        let mut mat = base.matrix;
         let pv = rd_vec(c, pos);
         let row = vu_row(&mat, pv);
         mat[12..16].copy_from_slice(&row);
-        rotate_zyx(c, &mut mat, px, py, pz, sc)?;
-        mat = mat_mul(&mat, &local);
-        wr_mat(c, this.wrapping_add(O_MATRIX), &mat);
-        for (rot, delta) in [(O_ROT_X, px), (O_ROT_Y, py), (O_ROT_Z, pz)] {
-            let v = fl(c, this.wrapping_add(rot)) + fl(c, delta);
-            wr32(c, this.wrapping_add(rot), v.0);
+        let pose = [rd32(c, px), rd32(c, py), rd32(c, pz)];
+        rotate_zyx(c, &mut mat, pose, sc)?;
+        base.matrix = mat_mul(&mat, &local);
+        for (r, d) in base.rot.iter_mut().zip(pose) {
+            *r = (FpuF32(*r) + FpuF32(d)).0;
         }
         Ok(())
     })
@@ -1101,22 +1135,25 @@ fn base_transform(c: &mut Cpu, this: u32, header: u32, anchor: u32, header_obj: 
 /// OnStartObjectUse`): activate the base script object (`self + 0xc`), then build the object's base
 /// transform at `self + 0x30` from the rider's actor header (offset and angles in degrees,
 /// converted to radians into `self + 0x70..0x78`) and the anchor pose of the header's anchor type,
-/// and look up the animation and sound banks of the object's script header.
+/// and look up the animation and sound banks of the object's script header. The script entity
+/// (`self + 0x8`, `cScriptEntity::mpEntity`) is a typed `cScriptPlayerEntity`; the object itself
+/// (the rider's `cScriptObjRider` base) stays in guest RAM.
 pub fn rider_script_obj_activate(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, SCRIPT_OBJ_ACTIVATE, [this.wrapping_add(O_BASE)])?;
     let obj = rd32(c, this.wrapping_add(O_ENTITY));
-    reset_transform(c, this);
+    let mut base = BaseTransform::reset(c);
     let info = gcall(c, SCRIPT_RIDER_GET_PARAMS, [obj])?;
-    set_rotations(c, this, info, GP_RIDER_DEG2RAD);
+    set_rotations(c, &mut base, info, GP_RIDER_DEG2RAD);
     let anchor = c.lb(info.wrapping_add(H_RIDER_ANCHOR)) as u32;
-    let owner = rd32(c, obj.wrapping_add(8));
-    base_transform(c, this, info, anchor, owner)?;
+    let owner = read_script_player_entity(c, obj, |e| e.owner);
+    base_transform(c, &mut base, info, anchor, owner)?;
+    base.store_raw(c, this);
     let script = gcall(c, SCRIPT_DATA_GET_INFO, [owner])?;
-    let engine = rd_gp_minus(c, GP_ENGINE);
+    let engine = script_engine(c);
     let bank = rd32(c, script.wrapping_add(0x1c));
     let anim = gcall(c, FIND_ANIM_BANK, [engine, bank])?;
     wr32(c, this.wrapping_add(O_ANIM_BANK), anim);
-    let engine = rd_gp_minus(c, GP_ENGINE);
+    let engine = script_engine(c);
     let bank = rd32(c, script.wrapping_add(0x1c));
     let sound = gcall(c, FIND_SOUND_BANK, [engine, bank])?;
     wr32(c, this.wrapping_add(O_SOUND_BANK), sound);
@@ -1124,54 +1161,53 @@ pub fn rider_script_obj_activate(c: &mut Cpu, this: u32) -> R<()> {
 }
 
 /// One camera mode of the base transform (manual, target, subject): the header the params getter
-/// gives, then the base transform of the header with its anchor type at `+0x20`.
-fn camera_mode(c: &mut Cpu, this: u32, owner: u32, getter: u32, deg2rad_off: u32) -> R<()> {
-    let header = gcall(c, getter, [owner])?;
-    set_rotations(c, this, header, deg2rad_off);
+/// gives, then the base transform of the header with its anchor type at `+0x20`; the entity's
+/// player (`mpOwner`) is the pose lookup's object.
+fn camera_mode(
+    c: &mut Cpu,
+    base: &mut BaseTransform,
+    entity: u32,
+    getter: u32,
+    deg2rad_off: u32,
+) -> R<()> {
+    let header = gcall(c, getter, [entity])?;
+    set_rotations(c, base, header, deg2rad_off);
     let anchor = c.lb(header.wrapping_add(H_CAM_ANCHOR)) as u32;
-    let object = rd32(c, owner.wrapping_add(8));
-    base_transform(c, this, header, anchor, object)
+    let object = read_script_player_entity(c, entity, |e| e.owner);
+    base_transform(c, base, header, anchor, object)
 }
 
 /// The algorithmic camera mode: the header's angles (`+0x10` x, `+0xc` y, `+0x8` z, degrees) as
 /// the transform's rotations about Z (negated), Y and X.
-fn camera_algorithmic(c: &mut Cpu, this: u32, owner: u32) -> R<()> {
-    let header = gcall(c, GET_ALGORITHMIC_PARAMS, [owner])?;
+fn camera_algorithmic(c: &mut Cpu, base: &mut BaseTransform, entity: u32) -> R<()> {
+    let header = gcall(c, GET_ALGORITHMIC_PARAMS, [entity])?;
     let d2r = FpuF32(rd_gp_minus(c, GP_ALGORITHMIC_DEG2RAD));
-    for (field, dst) in [(0x10, O_ROT_X), (0xc, O_ROT_Y), (0x8, O_ROT_Z)] {
-        let v = fl(c, header.wrapping_add(field)) * d2r;
-        wr32(c, this.wrapping_add(dst), v.0);
+    for (field, dst) in [0x10, 0xc, 0x8].into_iter().zip(base.rot.iter_mut()) {
+        *dst = (fl(c, header.wrapping_add(field)) * d2r).0;
     }
     scratch(c, 0x10, |c, sc| {
-        let mut mat = rd_mat(c, this.wrapping_add(O_MATRIX));
-        let angle = rd32(c, this.wrapping_add(O_ROT_Z)) ^ SIGN;
-        let r = rotation(c, angle, AXIS_Z, sc)?;
-        mat = mat_mul(&mat, &r);
-        let angle = rd32(c, this.wrapping_add(O_ROT_Y));
-        let r = rotation(c, angle, AXIS_Y, sc)?;
-        mat = mat_mul(&mat, &r);
-        let angle = rd32(c, this.wrapping_add(O_ROT_X));
-        let r = rotation(c, angle, AXIS_X, sc)?;
-        mat = mat_mul(&mat, &r);
-        wr_mat(c, this.wrapping_add(O_MATRIX), &mat);
-        Ok(())
+        rotate_zyx(c, &mut base.matrix, base.rot, sc)
     })
 }
 
-/// `void ScriptObjCam_BuildMatrixFromScript(ScriptObjCam* cam, ScriptArg* arg)` (0x27d970): the
-/// scripted camera's base transform (`cam + 0x30`) and rotations (`cam + 0x70..0x7c`) from the
-/// params of the entity `arg + 8`. The channel id selects the mode: 0 manual, 1 target, 2 subject,
-/// 3 algorithmic (anything else leaves the identity and zero rotations).
+/// `void ScriptObjCam_BuildMatrixFromScript(ScriptObjCam* cam, ScriptArg* arg)` (0x27d970,
+/// `cScriptObjCamera_CalculateBaseTransform`): the typed script camera's base transform
+/// (`mBaseTransform`) and rotations (`mBaseRotX/Y/Z`) from the params of the script entity
+/// `arg + 8` (`cScriptEntity::mpEntity`, a `cScriptPlayerEntity`). The channel id selects the mode:
+/// 0 manual, 1 target, 2 subject, 3 algorithmic (anything else leaves the identity and zero
+/// rotations). The camera is written once, at the end.
 pub fn script_obj_cam_build_matrix_from_script(c: &mut Cpu, this: u32, arg: u32) -> R<()> {
-    let owner = rd32(c, arg.wrapping_add(8));
-    reset_transform(c, this);
-    match gcall(c, CHANNEL_GET_ID, [owner])? as i32 {
-        0 => camera_mode(c, this, owner, GET_MANUAL_PARAMS, GP_MANUAL_DEG2RAD),
-        1 => camera_mode(c, this, owner, GET_TARGET_PARAMS, GP_TARGET_DEG2RAD),
-        2 => camera_mode(c, this, owner, GET_SUBJECT_PARAMS, GP_SUBJECT_DEG2RAD),
-        3 => camera_algorithmic(c, this, owner),
-        _ => Ok(()),
+    let entity = rd32(c, arg.wrapping_add(8));
+    let mut base = BaseTransform::reset(c);
+    match gcall(c, CHANNEL_GET_ID, [entity])? as i32 {
+        0 => camera_mode(c, &mut base, entity, GET_MANUAL_PARAMS, GP_MANUAL_DEG2RAD)?,
+        1 => camera_mode(c, &mut base, entity, GET_TARGET_PARAMS, GP_TARGET_DEG2RAD)?,
+        2 => camera_mode(c, &mut base, entity, GET_SUBJECT_PARAMS, GP_SUBJECT_DEG2RAD)?,
+        3 => camera_algorithmic(c, &mut base, entity)?,
+        _ => {}
     }
+    base.store_camera(c, this);
+    Ok(())
 }
 
 // --- Script data and script start hooks. -------------------------------------------------------
@@ -1179,8 +1215,9 @@ pub fn script_obj_cam_build_matrix_from_script(c: &mut Cpu, this: u32, arg: u32)
 /// `void ScriptEngine_OnDataAdded(ScriptEngine* engine, const char* ext, void* data, uint size,
 /// int* kind, int* bank)` (0x2798c0): a data file was loaded; by its extension (three characters
 /// compared with the literals "scr", "anm", "snd"):
-/// - script: the bank list's `+0x1c` gets the engine's current attaching bank (`+0xa48`),
-///   `*kind = 0`, and the script is registered (`RegisterScript(engine, data, list->+0x18)`);
+/// - script: the bank list's `+0x1c` gets the engine's current attaching bank
+///   (`mCurrAttachingBankNum`), `*kind = 0`, and the script is registered
+///   (`RegisterScript(engine, data, list->+0x18)`);
 /// - animation bank: `*kind = 1`, `*bank` the current bank, linked into the anim bank manager
 ///   (`engine + 0xa28`);
 /// - sound bank: `*kind = 2`, `*bank` the current bank, linked into the sound bank manager
@@ -1196,7 +1233,7 @@ pub fn script_engine_on_data_added(
 ) -> R<()> {
     if gcall(c, STRNCMP, [EXT_SCRIPT, ext, 3])? == 0 {
         let list = gcall(c, GET_BANK_LIST, [data])?;
-        let current = rd32(c, this.wrapping_add(E_CURRENT_BANK));
+        let current = attaching_bank(c, this);
         wr32(c, list.wrapping_add(0x1c), current);
         wr32(c, kind, 0);
         let registered = rd32(c, list.wrapping_add(0x18));
@@ -1204,29 +1241,26 @@ pub fn script_engine_on_data_added(
         return Ok(());
     }
     if gcall(c, STRNCMP, [EXT_ANIM, ext, 3])? == 0 {
+        let current = attaching_bank(c, this);
         wr32(c, kind, 1);
-        let current = rd32(c, this.wrapping_add(E_CURRENT_BANK));
         wr32(c, bank, current);
-        let current = rd32(c, this.wrapping_add(E_CURRENT_BANK));
-        gcall(
-            c,
-            ANIM_BANK_ADD,
-            [this.wrapping_add(E_ANIM_BANKS), current, data],
-        )?;
+        let banks = this.wrapping_add(ScriptEngine::ANIM_BANKS);
+        gcall(c, ANIM_BANK_ADD, [banks, current, data])?;
         return Ok(());
     }
     if gcall(c, STRNCMP, [EXT_SOUND, ext, 3])? == 0 {
+        let current = attaching_bank(c, this);
         wr32(c, kind, 2);
-        let current = rd32(c, this.wrapping_add(E_CURRENT_BANK));
         wr32(c, bank, current);
-        let current = rd32(c, this.wrapping_add(E_CURRENT_BANK));
-        gcall(
-            c,
-            SOUND_BANK_ADD,
-            [this.wrapping_add(E_SOUND_BANKS), current, data, size],
-        )?;
+        let banks = this.wrapping_add(ScriptEngine::SOUND_BANKS);
+        gcall(c, SOUND_BANK_ADD, [banks, current, data, size])?;
     }
     Ok(())
+}
+
+/// The engine's `mCurrAttachingBankNum`.
+fn attaching_bank(c: &mut Cpu, engine: u32) -> u32 {
+    read_script_engine(c, engine, |e| e.curr_attaching_bank_num as u32)
 }
 
 /// The choice slot of a script slot (`0x482608[slot]`, the byte sign-extended): -1 for none.
@@ -1234,96 +1268,108 @@ fn choice_slot(c: &mut Cpu, slot_byte: u32) -> u32 {
     rd32(c, SLOT_MAP.wrapping_add(slot_byte << 2))
 }
 
-/// `void ScriptEngine_v10(this, Script* script, int idx, int* players)` (0x279a70): choose the
-/// variation of every choice event of a script before it starts. Builds the 21 player flag words
-/// (`EvalChoiceParams`), then for each event: type-5 events pick randomly among the options whose
-/// slot mask matches the flags (a used slot's flags are consumed), other events with at least two
-/// variations pick one at random (`BXrand`). Finally counts the script in the master table
-/// (`this + 0x530`, 12 bytes per script, the count at `+0`).
+/// `void ScriptEngine_v10(this, Script* script, int idx, int* players)` (0x279a70,
+/// `cSSXScriptEngine::OnStartScript(cScriptPlayerMain*, int, void*)`): choose the variation of
+/// every choice event of a script before it starts. Builds the 21 player flag words
+/// (`EvalChoiceParams` into guest scratch, then kept in Rust), then for each entity of the script
+/// (the count in byte 1 of its system header, `mpSystemHeader`): type-5 entities pick randomly
+/// among the options whose slot mask matches the flags (a used slot's flags are consumed), other
+/// entities with at least two variations pick one at random (`BXrand`). Finally counts the script
+/// in the master table (`mpMasterTable`, 12 bytes per script, the count at `+0`).
 pub fn script_engine_v10(c: &mut Cpu, this: u32, script: u32, idx: u32, players: u32) -> R<()> {
-    scratch(c, 0xe0, |c, base| {
-        let flags = base;
-        let cands = base.wrapping_add(0x60);
+    let mut flags = [0u32; 21];
+    scratch(c, 0x60, |c, at| {
         let p0 = rd32(c, players);
         let p1 = rd32(c, players.wrapping_add(4));
         let p2 = rd32(c, players.wrapping_add(8));
-        call(c, EVAL_CHOICE_PARAMS, &[this, flags, p0, p1, p2])?;
-        let mut all = 0u32;
-        for i in 0..21 {
-            all |= rd32(c, flags.wrapping_add(4 * i));
-        }
-        let mut event = 0u32;
-        loop {
-            let header = rd32(c, script.wrapping_add(0x10));
-            let events = c.lbu(header.wrapping_add(1)) as u32;
-            if (event as i32) >= (events as i32) {
-                break;
-            }
-            let ev = gcall(c, INSEQ_INSTANCE_GET_CHANNEL, [script, event])?;
-            let id = gcall(c, CHANNEL_GET_ID, [ev])?;
-            if id == 5 {
-                let count = gcall(c, INSEQ_CHANNEL_HEADER_FIELD4, [ev])? as i32;
-                if count >= 2 {
-                    let mut m = 0u32;
-                    for k in 0..count as u32 {
-                        let block = gcall(c, SCRIPT_RIDER_GET_KEY_BLOCK, [ev, k])?;
-                        let slot = c.lb(block) as u32;
-                        let mask = c.lh(block.wrapping_add(2)) as u32;
-                        let mapped = choice_slot(c, slot);
-                        let accept = if (mapped as i32) < 0 {
-                            mask == 0 || (mask & all) != 0
-                        } else {
-                            let f = rd32(c, flags.wrapping_add(mapped << 2));
-                            mask == 0 || (mask & f) != 0
-                        };
-                        if accept {
-                            wr32(c, cands.wrapping_add(4 * m), k);
-                            m += 1;
-                        }
-                    }
-                    if (m as i32) > 0 {
-                        let r = gcall(c, BXRAND, NO_ARGS)?;
-                        let cand = rd32(c, cands.wrapping_add(4 * (r % m)));
-                        gcall(c, INSEQ_CHANNEL_SELECT_BLOCK, [ev, cand])?;
-                        let params = gcall(c, SCRIPT_RIDER_GET_PARAMS, [ev])?;
-                        let slot = c.lb(params) as u32;
-                        let mapped = choice_slot(c, slot);
-                        if (mapped as i32) >= 0 {
-                            let at = flags.wrapping_add(mapped << 2);
-                            let used = rd32(c, at);
-                            wr32(c, at, 0);
-                            all &= !used;
-                        }
-                    }
-                }
-            } else {
-                let count = gcall(c, INSEQ_CHANNEL_HEADER_FIELD4, [ev])? as i32;
-                if count >= 2 {
-                    let r = gcall(c, BXRAND, NO_ARGS)?;
-                    gcall(c, INSEQ_CHANNEL_SELECT_BLOCK, [ev, r % count as u32])?;
-                }
-            }
-            event += 1;
+        call(c, EVAL_CHOICE_PARAMS, &[this, at, p0, p1, p2])?;
+        for (k, f) in flags.iter_mut().enumerate() {
+            *f = rd32(c, at.wrapping_add(4 * k as u32));
         }
         Ok(())
     })?;
-    let table = rd32(c, this.wrapping_add(E_COUNTS));
+    let mut all = flags.iter().fold(0, |a, f| a | f);
+    let mut cands = [0u32; 32];
+    let mut event = 0u32;
+    loop {
+        let header = read_script_player(c, script, |p| p.system_header);
+        let events = c.lbu(header.wrapping_add(1)) as u32;
+        if (event as i32) >= (events as i32) {
+            break;
+        }
+        let ev = gcall(c, INSEQ_INSTANCE_GET_CHANNEL, [script, event])?;
+        let id = gcall(c, CHANNEL_GET_ID, [ev])?;
+        let count = gcall(c, INSEQ_CHANNEL_HEADER_FIELD4, [ev])? as i32;
+        if id == 5 {
+            if count >= 2 {
+                let mut m = 0usize;
+                for k in 0..count as u32 {
+                    let block = gcall(c, SCRIPT_RIDER_GET_KEY_BLOCK, [ev, k])?;
+                    let slot = c.lb(block) as u32;
+                    let mask = c.lh(block.wrapping_add(2)) as u32;
+                    let mapped = choice_slot(c, slot);
+                    let have = match flag_index(mapped) {
+                        None => all,
+                        Some(i) => flag_word(&flags, i),
+                    };
+                    if mask == 0 || (mask & have) != 0 {
+                        // More than 32 options overrun the old frame: a state the game never
+                        // reaches (a choice track has a handful), kept to the 32 slots.
+                        if let Some(w) = cands.get_mut(m) {
+                            *w = k;
+                        }
+                        m += 1;
+                    }
+                }
+                if m > 0 {
+                    let r = gcall(c, BXRAND, NO_ARGS)?;
+                    let cand = cands[(r % m as u32) as usize % cands.len()];
+                    gcall(c, INSEQ_CHANNEL_SELECT_BLOCK, [ev, cand])?;
+                    let params = gcall(c, SCRIPT_RIDER_GET_PARAMS, [ev])?;
+                    let slot = c.lb(params) as u32;
+                    if let Some(i) = flag_index(choice_slot(c, slot)) {
+                        let used = flag_word(&flags, i);
+                        if let Some(f) = flags.get_mut(i) {
+                            *f = 0;
+                        }
+                        all &= !used;
+                    }
+                }
+            }
+        } else if count >= 2 {
+            let r = gcall(c, BXRAND, NO_ARGS)?;
+            gcall(c, INSEQ_CHANNEL_SELECT_BLOCK, [ev, r % count as u32])?;
+        }
+        event += 1;
+    }
+    let table = read_script_engine(c, this, |e| e.master_table);
     let entry = idx.wrapping_mul(12).wrapping_add(table);
     let n = rd32(c, entry).wrapping_add(1);
     wr32(c, entry, n);
     Ok(())
 }
 
+/// The flag word a mapped choice slot names (none for a negative slot).
+fn flag_index(mapped: u32) -> Option<usize> {
+    ((mapped as i32) >= 0).then_some(mapped as usize)
+}
+
+/// Flag word `i`; a slot past the 21 words has no flags (the game's map holds -1..14).
+fn flag_word(flags: &[u32; 21], i: usize) -> u32 {
+    flags.get(i).copied().unwrap_or(0)
+}
+
 /// `int ScriptEngine_v02(ScriptEngine* engine, ScriptObj* obj)` (0x279d00): add a script object to
-/// the engine (`AddScriptObj`) and hook it up by its type word (`+0`): a type-1 object (camera) is
-/// added to its view's camera list (`engine + 0x6d0 + obj->+0x7c * 0x120`, `ScriptViewObj_AddCam`),
-/// a type-2 object asks its owner (vtable slot 9) for a view and has its transition set
+/// the engine (`AddScriptObj`) and hook it up by its type word (`+0`, the raw cScriptObject
+/// header): a type-1 object (a typed script camera) is added to its view's camera manager
+/// (`engine + 0x6d0 + mViewIndex * 0x120`, `ScriptViewObj_AddCam`), a type-2 object asks its owner
+/// (vtable slot 9) for a view and has its transition set
 /// (`ScriptViewObj_SetTransition(engine + 0x6d0 + view * 0x120, obj)`). Gives the new object's index.
 pub fn script_engine_v02(c: &mut Cpu, this: u32, obj: u32) -> R<u32> {
     let index = gcall(c, ADD_SCRIPT_OBJ, [this, obj])?;
     let kind = rd32(c, obj);
     if kind == 1 {
-        let view = rd32(c, obj.wrapping_add(0x7c));
+        let view = read_script_obj_camera(c, obj, |o| o.view_index as u32);
         let at = view
             .wrapping_mul(VIEW_SIZE)
             .wrapping_add(E_VIEWS)
@@ -1358,17 +1404,22 @@ pub fn script_engine_v04(c: &mut Cpu, this: u32, index: u32, process: u32) -> R<
 
 // --- Bindings. ---------------------------------------------------------------------------------
 
-/// `bool ScriptEngine_IsObjBoundToProcess(ScriptEngine* self, int idx, int process)` (0x27d210):
-/// asks the object at `self[idx]` (vtable slot 6: how many bindings it has) and checks each binding
-/// (slot 7, `binding[1]`) with `ScriptEngine_BindingHasProcess`; true when one is bound to
-/// `process`.
+/// `bool ScriptEngine_IsObjBoundToProcess(ScriptEngine* self, int idx, int process)` (0x27d210,
+/// `cScriptDatabaseObject::IsObjInUseByPlayer`): asks the object `mpObjectDatabase[idx]` (vtable
+/// slot 6: how many bindings it has) and checks each binding (slot 7, `binding[1]`) with
+/// `ScriptEngine_BindingHasProcess`; true when one is bound to `process`. An index past the 20
+/// objects (never passed) reads the engine word it lands on.
 pub fn script_engine_is_obj_bound_to_process(
     c: &mut Cpu,
     this: u32,
     idx: u32,
     process: u32,
 ) -> R<u32> {
-    let obj = rd32(c, this.wrapping_add(idx << 2));
+    let typed = read_script_engine(c, this, |e| e.object_database.get(idx as usize).copied());
+    let obj = match typed {
+        Some(obj) => obj,
+        None => peek32(c, this.wrapping_add(idx << 2)),
+    };
     let count = gvcall(c, obj, 0xc, 6, &[])? as i32;
     if count > 0 {
         for i in 0..count as u32 {
@@ -1382,37 +1433,35 @@ pub fn script_engine_is_obj_bound_to_process(
     Ok(0)
 }
 
-/// `int ScriptEngine_AddBinding(ScriptEngine* engine, int key, Binding* binding)` (0x27d330): put
-/// the binding into the first free of the 30 binding slots (`engine + 0x50 + i * 0x14`: binding
-/// pointer, key at `+4`), write the slot index into `binding + 4` and give it (30 when full). Slot 0
-/// is checked first and, when free, also keeps the key at `+0x54`.
+/// `int ScriptEngine_AddBinding(ScriptEngine* engine, int key, Binding* binding)` (0x27d330,
+/// `cScriptDatabaseObject::AddEntity(int objID, cScriptEntity*)`): put the entity into the first
+/// free of the 30 records (`mEntityDatabase`: `pEntity`, `objID`), write the record index into the
+/// entity's `mDBID` (`binding + 4`, raw) and give it (30 when full).
 pub fn script_engine_add_binding(c: &mut Cpu, this: u32, key: u32, binding: u32) -> u32 {
-    let first = this.wrapping_add(E_BINDINGS);
-    if rd32(c, first) == 0 {
-        wr32(c, first.wrapping_add(4), key);
-        wr32(c, first, binding);
-        wr32(c, binding.wrapping_add(4), 0);
-        return 0;
-    }
-    let mut i = 1;
-    while i < BINDING_COUNT {
-        let rec = this
-            .wrapping_add(i.wrapping_mul(BINDING_SIZE))
-            .wrapping_add(E_BINDINGS);
-        if rd32(c, rec) == 0 {
-            wr32(c, rec.wrapping_add(4), key);
-            wr32(c, rec, binding);
-            wr32(c, binding.wrapping_add(4), i);
-            break;
+    let (slot, count) = with_script_engine(c, this, |e| {
+        let count = e.entity_database.len() as u32;
+        let free = e.entity_database.iter().position(|r| r.entity == 0);
+        if let Some(i) = free {
+            let r = &mut e.entity_database[i];
+            r.obj_id = key as i32;
+            r.entity = binding;
         }
-        i += 1;
+        (free.map(|i| i as u32), count)
+    });
+    match slot {
+        Some(i) => {
+            wr32(c, binding.wrapping_add(4), i);
+            i
+        }
+        None => count,
     }
-    i
 }
 
-/// The script view object: the nine animation bindings (`+0x1c`, `0x14` bytes each, the id at `+0xc`),
-/// the two camera rigs (`+0xd0`; a rig is busy while its `+8` is positive and holds the bound
-/// animation entry at `+0x14`) and the rig of each channel (`+0xdc`, words; negative for none).
+/// The camera manager (`cScriptObjCameraManager`): the nine entity cameras (`mEntityCameras` at
+/// `+0x1c`, `0x14` bytes each, the subtype at `+0xc`: raw, generic entity code), the two camera
+/// objects (`mpCameraObjects` at `+0xd0`) and the camera of each track (`mAttachedCameraObject` at
+/// `+0xdc`, negative for none). A camera object is in use while its raw `mInUse` (`+8`) is
+/// positive.
 const V_ENTRIES: u32 = 0x1c;
 const V_ENTRY_COUNT: u32 = 9;
 const V_ENTRY_SIZE: u32 = 0x14;
@@ -1420,53 +1469,84 @@ const V_ENTRY_ID: u32 = 0xc;
 const V_RIGS: u32 = 0xd0;
 const V_CHANNELS: u32 = 0xdc;
 const RIG_BUSY: u32 = 0x8;
-const RIG_ENTRY: u32 = 0x14;
 /// The animation id that unbinds the channel.
 const ANIM_UNBIND: u32 = 9;
 
-/// `void ScriptViewObj_BindCamSlot(ScriptViewObj* self, int ch, int anim)` (0x281ac8): bind the
-/// script camera animation `anim` to a camera rig for channel `ch`. The channel's rig is
-/// `self->chans[ch]`; when unset (negative) the first of the two rigs that exists and is not busy
-/// (`rig + 8 <= 0`) is taken, unless `anim == 9` (unbind) or none is free. With `anim == 9` the rig
-/// is unbound (`SetBinding(rig, 0)`) and the channel set back to -1. A rig that does not already
-/// play `anim` gets the first of the nine animation entries that is bound
-/// (`ScriptBinding_IsBound`) and has that id (`ScriptObjCam_SetBinding(rig, entry)`); the channel
-/// then names the rig.
+/// `mAttachedCameraObject[ch]` of the camera manager `mgr`; a track past the two (never passed)
+/// reads the manager's word it lands on.
+fn attached_camera(c: &mut Cpu, mgr: u32, ch: u32) -> u32 {
+    let typed = read_cam_mgr(c, mgr, |m| {
+        m.attached_camera_object.get(ch as usize).copied()
+    });
+    match typed {
+        Some(v) => v as u32,
+        None => peek32(c, mgr.wrapping_add(ch << 2).wrapping_add(V_CHANNELS)),
+    }
+}
+
+/// Set `mAttachedCameraObject[ch]` (a track past the two writes the word it lands on).
+fn set_attached_camera(c: &mut Cpu, mgr: u32, ch: u32, v: u32) {
+    let set = with_cam_mgr(c, mgr, |m| {
+        match m.attached_camera_object.get_mut(ch as usize) {
+            Some(w) => {
+                *w = v as i32;
+                true
+            }
+            None => false,
+        }
+    });
+    if !set {
+        lend32(c, mgr.wrapping_add(ch << 2).wrapping_add(V_CHANNELS), v);
+    }
+}
+
+/// `mpCameraObjects[slot]` (a slot past the two reads the word it lands on).
+fn camera_object(c: &mut Cpu, mgr: u32, slot: u32) -> u32 {
+    match read_cam_mgr(c, mgr, |m| m.camera_objects.get(slot as usize).copied()) {
+        Some(v) => v,
+        None => peek32(
+            c,
+            mgr.wrapping_add(V_RIGS).wrapping_add(slot.wrapping_shl(2)),
+        ),
+    }
+}
+
+/// `void ScriptViewObj_BindCamSlot(ScriptViewObj* self, int ch, int anim)` (0x281ac8,
+/// `cScriptObjCameraManager::SetupCameraObject`): bind the script camera animation `anim` to a
+/// camera object for track `ch`. The track's camera is `mAttachedCameraObject[ch]`; when unset
+/// (negative) the first of the two camera objects that exists and is not in use (`mInUse <= 0`) is
+/// taken, unless `anim == 9` (unbind) or none is free. With `anim == 9` the camera is unbound
+/// (`SetBinding(camera, 0)`) and the track set back to -1. A camera whose entity
+/// (`mpCameraEntity`) does not already play `anim` gets the first of the nine entity cameras that
+/// is playing (`ScriptBinding_IsBound`) and has that subtype (`ScriptObjCam_SetBinding(camera,
+/// entry)`); the track then names the camera.
 pub fn script_view_obj_bind_cam_slot(c: &mut Cpu, this: u32, ch: u32, anim: u32) -> R<()> {
-    let chan_at = this.wrapping_add(ch << 2).wrapping_add(V_CHANNELS);
-    let mut rig_index = rd32(c, chan_at);
-    if (rig_index as i32) < 0 {
+    let mut slot = attached_camera(c, this, ch);
+    if (slot as i32) < 0 {
         if anim == ANIM_UNBIND {
             return Ok(());
         }
-        for i in 0..2u32 {
-            let rig = rd32(c, this.wrapping_add(V_RIGS + 4 * i));
-            if rig == 0 {
-                continue;
+        let cameras = read_cam_mgr(c, this, |m| m.camera_objects);
+        for (i, camera) in (0u32..).zip(cameras) {
+            if camera != 0 && (rd32(c, camera.wrapping_add(RIG_BUSY)) as i32) <= 0 {
+                slot = i;
+                break;
             }
-            if (rd32(c, rig.wrapping_add(RIG_BUSY)) as i32) > 0 {
-                continue;
-            }
-            rig_index = i;
-            break;
         }
-        if (rig_index as i32) < 0 {
+        if (slot as i32) < 0 {
             return Ok(());
         }
     }
-    let rig_at = this
-        .wrapping_add(V_RIGS)
-        .wrapping_add(rig_index.wrapping_shl(2));
     if anim == ANIM_UNBIND {
-        let rig = rd32(c, rig_at);
-        gcall(c, CAM_SET_BINDING, [rig, 0])?;
-        wr32(c, chan_at, u32::MAX);
+        let camera = camera_object(c, this, slot);
+        gcall(c, CAM_SET_BINDING, [camera, 0])?;
+        set_attached_camera(c, this, ch, u32::MAX);
         return Ok(());
     }
-    let rig = rd32(c, rig_at);
-    let bound = rd32(c, rig.wrapping_add(RIG_ENTRY));
+    let camera = camera_object(c, this, slot);
+    let bound = read_script_obj_camera(c, camera, |o| o.camera_entity);
     if bound != 0 && rd32(c, bound.wrapping_add(V_ENTRY_ID)) == anim {
-        wr32(c, chan_at, rig_index);
+        set_attached_camera(c, this, ch, slot);
         return Ok(());
     }
     for i in 0..V_ENTRY_COUNT {
@@ -1477,9 +1557,9 @@ pub fn script_view_obj_bind_cam_slot(c: &mut Cpu, this: u32, ch: u32, anim: u32)
         if rd32(c, entry.wrapping_add(V_ENTRY_ID)) != anim {
             continue;
         }
-        let rig = rd32(c, rig_at);
-        gcall(c, CAM_SET_BINDING, [rig, entry])?;
-        wr32(c, chan_at, rig_index);
+        let camera = camera_object(c, this, slot);
+        gcall(c, CAM_SET_BINDING, [camera, entry])?;
+        set_attached_camera(c, this, ch, slot);
         return Ok(());
     }
     Ok(())
@@ -1702,13 +1782,47 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook};
-    use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, SP, put_words};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, adopt_stale, hold_live, put_words};
+    use ssx3_game_base::inseq_state::{
+        NODE_PLAYER, ScriptChannelSpline, ScriptMainNode, ScriptPlayerEntity,
+    };
+    use ssx3_game_base::script_engine::{
+        GP_SCRIPT_ENGINE, ScriptBankInfo, ScriptObjCamMgr, ScriptObjCamera, ScriptObjEvent,
+    };
     use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
     const GP_WORLD: u32 = 0x16c8;
+    const GP_ENGINE: u32 = GP_SCRIPT_ENGINE;
+    /// The offsets the fixtures write raw (the typed side reads them through the views): the
+    /// engine's playing NIS list, no-skip frames, NIS lists, filter handle, async count, bank slot
+    /// 0's async handle (the slots 0x10 apart), master table and entity records (`pEntity` first);
+    /// the event object's sounds (handle, end request) and speech-end flag; a script camera's
+    /// entity.
+    const E_LIST: u32 = 0x550;
+    const E_SKIP_DELAY: u32 = 0x554;
+    const E_LISTS: u32 = 0x54c;
+    const E_FILTER: u32 = 0x538;
+    const E_PENDING: u32 = 0x620;
+    const E_BANKS: u32 = 0x630;
+    const BANK_SLOT_SIZE: u32 = 0x10;
+    const BANK_SLOTS: u32 = 10;
+    const E_COUNTS: u32 = 0x530;
+    const E_BINDINGS: u32 = 0x50;
+    const BINDING_SIZE: u32 = 0x14;
+    const BINDING_COUNT: u32 = 30;
+    const A_TRIGGERS: u32 = 0xbc;
+    const TRIGGER_SIZE: u32 = 0xc;
+    const TRIGGER_ID: u32 = 0x0;
+    const TRIGGER_STOP: u32 = 0x4;
+    const A_SPEECH_PENDING: u32 = 0xf4;
+    const RIG_ENTRY: u32 = 0x14;
+
+    /// Half the seeds adopt the typed objects (after the fixture's last raw write).
+    fn half(r: &mut Rng) -> bool {
+        r.next_u32() % 2 == 0
+    }
 
     const SEEDS: u32 = 300;
     /// Where the wrappers store `v0`.
@@ -2113,6 +2227,10 @@ mod tests {
                 let list = pick(r, &[0, 1, 2, 5]);
                 put32(c, ENG + E_LIST, list);
                 args(c, &[F]);
+                if half(r) {
+                    adopt_stale::<ScriptObjEvent>(c, F);
+                    adopt_stale::<ScriptEngine>(c, ENG);
+                }
             },
         );
     }
@@ -2137,6 +2255,12 @@ mod tests {
                     put32(c, F + E_BANKS + BANK_SLOT_SIZE * i, h);
                 }
                 args(c, &[F]);
+                if half(r) {
+                    adopt_stale::<ScriptEngine>(c, F);
+                    for i in 0..BANK_SLOTS {
+                        adopt_stale::<ScriptBankInfo>(c, bank_slot_at(F, i));
+                    }
+                }
             },
         );
     }
@@ -2171,6 +2295,9 @@ mod tests {
             let base = pick(r, &[0x0001_0000, 0x0008_0000, 0]);
             put32(c, F + E_LISTS, base);
             args(c, &[F]);
+            if half(r) {
+                adopt_stale::<ScriptEngine>(c, F);
+            }
         });
     }
 
@@ -2239,13 +2366,13 @@ mod tests {
         );
     }
 
-    /// Twelve reads of nine tracks: the value pointer's word, the end word and the float words.
+    /// Twelve reads of nine tracks: the value pointer's word (also one inside the typed track),
+    /// the end word and the float words.
     #[test]
     fn rider_read_fields_boundary() {
         const CHANNEL: u32 = F;
         const TRACK: u32 = F + 0x40;
         const TRACK_VT: u32 = F + 0x80;
-        const VAL: u32 = F + 0x100;
         const OUT: u32 = F + 0x200;
         run(
             ssx3_ee::s07::f_0027c9b0__generated,
@@ -2258,11 +2385,17 @@ mod tests {
                 put32(c, TRACK + T_VTABLE, TRACK_VT);
                 vslot(c, r, TRACK_VT, T_SLOT_VALUE, fakes::FAKE);
                 vslot(c, r, TRACK_VT, T_SLOT_END, fakes::FAKE);
-                noise(c, r, VAL, 4);
-                put32(c, ANS_VCALL, VAL);
+                // The value pointer: somewhere else, or the track's own current key value.
+                let val = pick(r, &[F + 0x100, TRACK + 0x1c]);
+                noise(c, r, val, 4);
+                put32(c, ANS_VCALL, val);
                 noise(c, r, OUT, 12);
                 noise(c, r, CHANNEL, 8);
                 args(c, &[CHANNEL, OUT]);
+                if half(r) {
+                    adopt_stale::<ScriptPlayerEntity>(c, CHANNEL);
+                    adopt_stale::<ScriptChannelSpline>(c, TRACK);
+                }
             },
         );
     }
@@ -2289,6 +2422,10 @@ mod tests {
                     put32(c, ID_TABLE + 4 * k as u32, id);
                 }
                 args(c, &[CAM, ARG]);
+                if half(r) {
+                    adopt_stale::<ScriptObjCamera>(c, CAM);
+                    adopt_stale::<ScriptPlayerEntity>(c, OWNER);
+                }
             },
         );
     }
@@ -2310,6 +2447,9 @@ mod tests {
                 noise(c, r, OBJ, 8);
                 put32(c, GAME_GP - GP_ENGINE, F + 0x500);
                 args(c, &[RIDER]);
+                if half(r) {
+                    adopt_stale::<ScriptPlayerEntity>(c, OBJ);
+                }
             },
         );
     }
@@ -2318,10 +2458,10 @@ mod tests {
     /// linked, the sound with the size) or none of them (the three compares answer from the hash).
     #[test]
     fn on_data_added_boundary() {
-        const DATA_PTR: u32 = F + 0x200;
-        const EXT: u32 = F + 0x210;
-        const KIND: u32 = F + 0x220;
-        const BANK: u32 = F + 0x224;
+        const DATA_PTR: u32 = F + 0x300;
+        const EXT: u32 = F + 0x310;
+        const KIND: u32 = F + 0x320;
+        const BANK: u32 = F + 0x324;
         run(
             ssx3_ee::s07::f_002798c0__generated,
             a_on_data_added,
@@ -2332,6 +2472,9 @@ mod tests {
                 noise(c, r, KIND, 2);
                 let size = r.next_u32();
                 args(c, &[F, EXT, DATA_PTR, size, KIND, BANK]);
+                if half(r) {
+                    adopt_stale::<ScriptEngine>(c, F);
+                }
             },
         );
     }
@@ -2341,7 +2484,7 @@ mod tests {
     /// consuming its slot's flags; other events with 0..4 variations (the random pick only from two).
     #[test]
     fn v10_boundary() {
-        const TABLE: u32 = F + 0x600;
+        const TABLE: u32 = F + 0x640;
         const SCRIPT: u32 = F + 0x700;
         const HDR: u32 = F + 0x780;
         const PLAYERS: u32 = F + 0x7c0;
@@ -2360,6 +2503,10 @@ mod tests {
                 put_words(c, SLOT_MAP, &[0xffff_ffff, 0, 7, 20, 0xffff_ffff, 3, 5, 9]);
                 let idx = pick(r, &[0, 1, 2]);
                 args(c, &[F, SCRIPT, idx, PLAYERS]);
+                if half(r) {
+                    adopt_stale::<ScriptEngine>(c, F);
+                    adopt_stale::<ScriptMainNode>(c, SCRIPT - NODE_PLAYER);
+                }
             },
         );
     }
@@ -2383,6 +2530,9 @@ mod tests {
             let at = pick(r, &[0, 1, 5]);
             put32(c, OBJ + 0x7c, at);
             args(c, &[F, OBJ]);
+            if half(r) {
+                adopt_stale::<ScriptObjCamera>(c, OBJ);
+            }
         });
     }
 
@@ -2495,7 +2645,7 @@ mod tests {
     /// without.
     #[test]
     fn get_locator_pose_boundary() {
-        const TBL: u32 = F + 0x600;
+        const TBL: u32 = F + 0x640;
         const WORLDP: u32 = F + 0x680;
         const WORLD: u32 = F + 0x690;
         const CACHE: u32 = F + 0x6a0;
@@ -2564,6 +2714,9 @@ mod tests {
                 let slot = r.next_u32() % 8;
                 let off = pick(r, &[0, OFFV]);
                 args(c, &[F, slot, POS, FLAG, PITCH, YAW, cat, off]);
+                if half(r) {
+                    adopt_stale::<ScriptEngine>(c, F);
+                }
             },
         );
     }
@@ -2576,6 +2729,9 @@ mod tests {
         run(o, t, 0x0027_c2a8, SEEDS, &|c, r, _| {
             noise(c, r, F, 16);
             args(c, &[F]);
+            if half(r) {
+                adopt_stale::<ScriptPlayerEntity>(c, F);
+            }
         });
     }
 
@@ -2583,7 +2739,7 @@ mod tests {
     /// (found: 1; none: 0).
     #[test]
     fn is_obj_bound_to_process_boundary() {
-        const OBJ: u32 = F + 0x200;
+        const OBJ: u32 = F + 0x700;
         const VT: u32 = F + 0x300;
         const BINDING: u32 = F + 0x400;
         store_v0!(o, ssx3_ee::s07::f_0027d210__generated);
@@ -2603,6 +2759,9 @@ mod tests {
             let idx = pick(r, &[0, 1, 5]);
             let process = r.next_u32();
             args(c, &[F, idx, process]);
+            if half(r) {
+                adopt_stale::<ScriptEngine>(c, F);
+            }
         });
     }
 
@@ -2629,6 +2788,9 @@ mod tests {
             noise(c, r, BIND, 4);
             let key = r.next_u32();
             args(c, &[F, key, BIND]);
+            if half(r) {
+                adopt_stale::<ScriptEngine>(c, F);
+            }
         });
     }
 
@@ -2638,8 +2800,8 @@ mod tests {
     #[test]
     fn bind_cam_slot_boundary() {
         const RIG0: u32 = F + 0x200;
-        const RIG1: u32 = F + 0x240;
-        const BOUND: u32 = F + 0x280;
+        const RIG1: u32 = F + 0x280;
+        const BOUND: u32 = F + 0x300;
         run(
             ssx3_ee::s07::f_00281ac8__generated,
             a_bind_cam_slot,
@@ -2669,6 +2831,11 @@ mod tests {
                 put32(c, F + V_CHANNELS + 4 * ch, chan);
                 let anim = pick(r, &[9, 3, 4, 5, 6, 7]);
                 args(c, &[F, ch, anim]);
+                if half(r) {
+                    adopt_stale::<ScriptObjCamMgr>(c, F);
+                    adopt_stale::<ScriptObjCamera>(c, RIG0);
+                    adopt_stale::<ScriptObjCamera>(c, RIG1);
+                }
             },
         );
     }
