@@ -2196,6 +2196,7 @@ pub mod hud_draw {
         elem_size_value,
     };
     use ssx3_game_base::hud::{Hud1P, read_hud};
+    use ssx3_game_base::script_engine::{ScriptEngine, read_vid_engine, script_engine};
     use ssx3_game_render::text_draw::measure_text_value;
     use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -2248,11 +2249,8 @@ pub mod hud_draw {
     const PIP_COLOURS: u32 = 0x004c_8568;
 
     /// The option interface block (`0x535610`): its first word has the cutscene mode in bits
-    /// 20..21 (2: the skip message stays where it is). `gp - 0x84c` is the script player; its
-    /// word at `+0x504` is set while a script plays.
+    /// 20..21 (2: the skip message stays where it is).
     const OPTIONS: u32 = 0x0053_5610;
-    const GP_SCRIPT_PLAYER: i32 = -0x84c;
-    const SCRIPT_PLAYING: u32 = 0x504;
 
     const ONE: FpuF32 = FpuF32::ONE;
     const ZERO: FpuF32 = FpuF32::ZERO;
@@ -3082,8 +3080,9 @@ pub mod hud_draw {
         call(c, BE_GET_INTERFACE, &[interface, 4])?;
         // While a script plays the message moves out of the way, unless the option interface's
         // first word has the mode 2 in bits 20..21.
-        let player = gpw(c, GP_SCRIPT_PLAYER);
-        let playing = rd(c, player, SCRIPT_PLAYING) as u32 != 0;
+        // The script engine's `cVidEngine::mIsPlaying` (set while a movie plays).
+        let vid = script_engine(c).wrapping_add(ScriptEngine::VID_ENGINE);
+        let playing = read_vid_engine(c, vid, |v| v.is_playing) != 0;
         let mode = c.lw(OPTIONS) as u32;
         if playing && mode & 0x30_0000 != 0x20_0000 {
             scale[1] = scale[1] * FpuF32(0x3f40_0000);
@@ -5190,6 +5189,7 @@ mod hud_draw_tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_game_base::script_engine::{ScriptEngine, VidEngine};
     use std::ptr::addr_of_mut;
 
     const R: u32 = 0x01a8_0000;
@@ -5593,6 +5593,10 @@ mod hud_draw_tests {
         c.bus.write32(difftest::GAME_GP.wrapping_sub(0x5308), gap);
         c.bus.write32(difftest::GAME_GP.wrapping_sub(0x84c), SCRIPT);
         c.bus.write32(SCRIPT + 0x504, sel(seed, 4, &[0u32, 1, 7]));
+        // Half of the seeds hold the engine's video engine as the game does: a live typed object.
+        if sel(seed, 0x504, &[false, true]) {
+            difftest::adopt_stale::<VidEngine>(c, SCRIPT + ScriptEngine::VID_ENGINE);
+        }
         let options = r.next_u32();
         c.bus.write32(0x0053_5610, options);
         // The vectors the callers pass by address.

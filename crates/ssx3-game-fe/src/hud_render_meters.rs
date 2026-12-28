@@ -29,6 +29,7 @@ use ssx3_game_base::font::read_font;
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_metrix, read_rider};
+use ssx3_game_base::wscript_state::{read_wscript_man, the_wscript_man};
 use ssx3_game_render::text_draw::measure_bytes_value;
 
 // ---------------------------------------------------------------------------------------------
@@ -349,8 +350,8 @@ fn score_value(c: &mut Cpu, r: &HudRender, it: &Item) -> i32 {
     if r.flags & F_SCORE_FROM_SCRIPT == 0 {
         return value;
     }
-    let script = sk::gp_word(c, 0xce8);
-    sk::rd(c, script, 8) as i32
+    let script = the_wscript_man(c);
+    read_wscript_man(c, script, |m| m.mission_points)
 }
 
 /// The leaderboard (flag 0x10): three rows of "name or ordinal" at the element-0x17 place, each
