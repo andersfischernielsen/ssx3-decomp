@@ -8,8 +8,8 @@
 //! address with whole 64-bit `a0`..`a3` lanes. The native switch dispatches on the state value
 //! directly; the check words of states 12..14 are the three real `.rodata` words.
 //!
-//! Accepted stack bridge: the old 0xb0-byte frame is replaced by a scratch frame of the same size,
-//! used for the `sceMcSync` command word and to keep stack-lent pointers in the same window.
+//! Accepted stack bridge: the `sceMcSync` command word is the one guest-memory local, lent for
+//! that call (`scratch::lend`); the old 0xb0-byte frame is gone.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the old
 //! cycle-driven event checks at the loop back edges, stale argument registers for callees that
@@ -21,6 +21,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch;
 
 type R<T> = Result<T, Unwound>;
 
@@ -113,7 +114,8 @@ const VT_BUSY_SLOT: u32 = 0x248;
 const VT_INVALID_SLOT: u32 = 0x140;
 const VT_SAVE_SLOT: u32 = 0x218;
 
-const FRAME_BYTES: u32 = 0xb0;
+/// The `sceMcSync` command word lent for the one call (16-byte block).
+const SYNC_CMD_BYTES: u32 = 0x10;
 
 // The step targets of the real state table at 0x00486350.
 const STEP_NOOP: u32 = 0x002c_6074;
@@ -181,17 +183,6 @@ fn call(c: &mut Cpu, target: u32, ret: u32, args: [u64; 4]) -> R<u64> {
     }
     call_ptr(c, target, ret)?;
     Ok(c.g[V0][0])
-}
-
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 fn sync_polls(state: u32) -> bool {
@@ -320,17 +311,19 @@ fn set_state(c: &mut Cpu, this_full: u64, state: u32, ret: u32) -> R<()> {
 
 // --- The update state machine. -----------------------------------------------------------------
 
-fn collect_request(c: &mut Cpu, this_full: u64, frame: u32) -> R<bool> {
+fn collect_request(c: &mut Cpu, this_full: u64) -> R<bool> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     wr(c, gp.wrapping_add(GP_RESULT), 0);
-    wr(c, frame, 0);
-    let v0 = call(
-        c,
-        MC_SYNC,
-        0x002c_5664,
-        [1, sx(frame), sx(gp.wrapping_add(GP_RESULT)), 0],
-    )?;
+    let v0 = scratch::lend(c, SYNC_CMD_BYTES, |c, cmd| {
+        wr(c, cmd, 0);
+        call(
+            c,
+            MC_SYNC,
+            0x002c_5664,
+            [1, sx(cmd), sx(gp.wrapping_add(GP_RESULT)), 0],
+        )
+    })?;
     let running = v0 == 0;
     let mut result = rd(c, gp.wrapping_add(GP_RESULT));
     if running {
@@ -867,7 +860,7 @@ fn run_step(c: &mut Cpu, this_full: u64, gp: u32, state: u32, target: u32) -> R<
     }
 }
 
-fn body(c: &mut Cpu, this_full: u64, frame: u32) -> R<Tail> {
+fn body(c: &mut Cpu, this_full: u64) -> R<Tail> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let port = rd(c, this.wrapping_add(MCU_PORT));
@@ -885,7 +878,7 @@ fn body(c: &mut Cpu, this_full: u64, frame: u32) -> R<Tail> {
     }
     let busy = c.lw(this.wrapping_add(MCU_BUSY)) != 0;
     wr(c, this.wrapping_add(MCU_ACTIVE), 1);
-    if busy && collect_request(c, this_full, frame)? {
+    if busy && collect_request(c, this_full)? {
         return Ok(Tail::Return);
     }
     let state = rd(c, this.wrapping_add(MCU_STATE));
@@ -949,10 +942,8 @@ fn tail_checks(c: &mut Cpu, this_full: u64, tail: Tail) -> R<()> {
 /// poll a waiting state's request, honour the two request flags, step the current state, then
 /// run the port-error checks.
 pub fn cps2_mem_card_update(c: &mut Cpu, this_full: u64) -> R<()> {
-    with_frame(c, FRAME_BYTES, |c, frame| {
-        let tail = body(c, this_full, frame)?;
-        tail_checks(c, this_full, tail)
-    })
+    let tail = body(c, this_full)?;
+    tail_checks(c, this_full, tail)
 }
 
 // --- Adapter. ----------------------------------------------------------------------------------

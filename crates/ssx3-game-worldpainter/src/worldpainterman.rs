@@ -21,9 +21,10 @@
 //! stack frames and saved registers, the old `ldl`/`ldr` scratch registers of the render-state
 //! copy (the same 0x14 bytes are read before being written, bytewise), the debug-printf varargs
 //! save area (no caller can observe it), stale argument lanes for callees that ignore them, and
-//! the event back-edge hooks in the file loops (a native loop charges no cycles). The overlay's
-//! scratch frame stays: it holds the five vertex records and the two corner vectors that
-//! `WorldPainter_DebugDrawNode` (register level) reads through `a3`, `t0` and `t1`. Kernel
+//! the event back-edge hooks in the file loops (a native loop charges no cycles). The overlay
+//! lends one guest block (`scratch::lend`, the old frame's offsets): the five vertex records and
+//! the two corner vectors that `WorldPainter_DebugDrawNode` (register level) reads through `a3`,
+//! `t0` and `t1`. Kernel
 //! services: none. No function is held out of `TYPED`.
 
 use crate::abi::arg64;
@@ -33,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch;
 use ssx3_game_base::world::world_painter_man;
 use ssx3_game_base::world_painter::{
     WpSection, adopt_wp_man, read_wp_man, read_wp_section, section_addr, with_wp_man,
@@ -100,9 +102,10 @@ const GFX_STATE_TOP: u32 = 0xe84;
 const STATE_TEMPLATE: u32 = 0x0050_1420;
 const STATE_SIZE: u32 = 0x14;
 
-const FRAME_SIZE: u32 = 0x130;
 const FRAME_MIN_CORNER: u32 = 0xf0;
 const FRAME_MAX_CORNER: u32 = 0x100;
+/// The lent block: the five vertex records and the two corner vectors (the old frame's offsets).
+const FRAME_LENT: u32 = FRAME_MAX_CORNER + 0x10;
 const VERTEX_SIZE: u32 = 0x30;
 const VERTEX_COUNT: u32 = 5;
 const VERTEX_Z_OFF: u32 = 0x08;
@@ -133,19 +136,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -270,7 +260,7 @@ pub fn world_painter_man_debug_draw_current(c: &mut Cpu, this_full: u64) -> R<()
     c.sw(rc.wrapping_add(GFX_STATE_TOP), sx(new_top) as u64);
     copy_render_state(c, STATE_TEMPLATE, new_top);
 
-    with_frame(c, FRAME_SIZE, |c, frame| {
+    scratch::lend(c, FRAME_LENT, |c, frame| -> R<()> {
         // Five vertex records: xyz 0 / z 1.0, colour (0, 0xff, 0, 0xff) in the old layout.
         for i in 0..VERTEX_COUNT {
             let v = frame.wrapping_add(VERTEX_SIZE.wrapping_mul(i));
@@ -308,7 +298,6 @@ pub fn world_painter_man_debug_draw_current(c: &mut Cpu, this_full: u64) -> R<()
         let root = c.lhu(tree.wrapping_add(TREE_ROOT)) as u32;
         let nodes = c.lw(tree.wrapping_add(TREE_NODES)) as u32;
         let node = sx(nodes.wrapping_add(root << 3)) as u64;
-        let sp_full = c.g[SP][0];
         call_full(
             c,
             DEBUG_DRAW_NODE,
@@ -316,7 +305,7 @@ pub fn world_painter_man_debug_draw_current(c: &mut Cpu, this_full: u64) -> R<()
                 this_full,
                 tree_full,
                 node,
-                sp_full,
+                sx(frame) as u64,
                 sx(frame.wrapping_add(FRAME_MIN_CORNER)) as u64,
                 sx(frame.wrapping_add(FRAME_MAX_CORNER)) as u64,
                 0,
