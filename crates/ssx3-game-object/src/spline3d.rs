@@ -19,8 +19,8 @@
 //!
 //! `SplineModifier_IsNodeVisible` (0x00345638) is native: the node's two box corners (`+0x6c`,
 //! `+0x78`) go through the shared graphics-manager box test (`deadfadenode::view_cull`), whose
-//! view-data buffer is a `with_stack` buffer of the old frame's size (`0x60` bytes) lent to the
-//! slot-43 and slot-93 calls and not read back.
+//! boxes and view-data buffer are lent (`scratch::lend`, `0x60` bytes) to the slot-43 and
+//! slot-93 calls and not read back.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them (the world getter and path-length call), the
@@ -30,11 +30,12 @@
 
 use crate::abi::{arg, arg64, ret, set_fret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::deadfadenode::{GP_GRAPHICS, RENDER_FRAME, view_cull, with_stack, write_boxes};
+use crate::deadfadenode::{GP_GRAPHICS, RENDER_FRAME, view_cull, write_boxes};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, world_resource};
 use ssx3_game_intersect::transform_modifiers::{SplineCursor, read_cursor, with_cursor};
 
@@ -177,7 +178,7 @@ pub fn spline_modifier_get_path_length(c: &mut Cpu, this: u32) -> FpuF32 {
 pub fn spline_modifier_is_node_visible(c: &mut Cpu, this: u32) -> R<bool> {
     let gp = c.g[GP][0] as u32;
     let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS));
-    with_stack(c, RENDER_FRAME, |c, buf| {
+    lend(c, RENDER_FRAME, |c, buf| {
         let mut b = [0u32; 6];
         for (i, w) in b.iter_mut().enumerate() {
             *w = rd32(c, this.wrapping_add(NODE_BOUNDS + 4 * i as u32));

@@ -4,26 +4,27 @@
 //! The node-position query, the node-velocity pass, the node-aware `AnimObject_v42` update and
 //! the stream constructor of the floating node are native here too:
 //!
-//! - `AnimObject_GetNodePosition` (0x0034e600): the matched branch calls the object's virtual
-//!   slot `vt+0xe8` and copies the quad at `result+0x30`; the other calls slot `vt+0x108`, which
-//!   fills a 24-entry `sMat` table (`0x600` bytes) the old body kept in its `0x640`-byte frame at
-//!   `frame+0x10`, and copies `table[idx].r[3]`. The table is a [`with_stack`] buffer lent to that
-//!   one call (the callee is a slot of an unknown class); the owned core
-//!   [`anim_object_node_position_value`] returns the quad as a Rust value and the adapter stores
-//!   it at `out`.
+//! - `AnimObject_GetNodePosition` (0x0034e600): the matched branch calls the object's virtual slot
+//!   `vt+0xe8` and copies the quad at `result+0x30`; the other calls slot `vt+0x108`, which fills a
+//!   24-entry `sMat` table (`0x600` bytes) the old body kept in its `0x640`-byte frame at
+//!   `frame+0x10`, and copies `table[idx].r[3]`. The table is a buffer lent (`scratch::lend`) to
+//!   that one call (the callee is a slot of an unknown class); the owned core
+//!   [`anim_object_node_position_value`] returns the quad as a Rust value and the adapter stores it
+//!   at `out`.
 //! - `AnimObject_v42` (0x0034e698): calls the core for the node position `p` (no `frame+0`
 //!   out-vector any more) and adds the bone's velocity and angular velocity to the body with the
 //!   VU0 vector arithmetic in [`VuF32`] lanes.
 //! - `AnimObject_ComputeNodeVelocities` (0x0034e798): the per-bone velocity pass. The two
-//!   derivative out-vectors (`frame+0`, `frame+0x10`) and the four sine/cosine words
-//!   (`frame+0xb0..0xbf`) are one `0x180`-byte [`with_stack`] frame lent to the register-level
+//!   derivative out-vectors (old `frame+0`, `frame+0x10`) and the four sine/cosine words (old
+//!   `frame+0xb0..0xbf`) are one `0x30`-byte buffer lent to the register-level
 //!   `IntersectInfo_EvalDerivative` and `Math_SinCos`; everything else (the rotation matrix, the
 //!   scaled rates, the lever-arm cross product) is Rust values. `FpuF32` carries the scalar
 //!   arithmetic and `VuF32` the VU0 lanes in the old operation order.
 //! - `Floating_ctor_2` (0x0034ed88): the `hasInfo` word the stream's virtual `read` writes lives
-//!   in a [`with_stack`] cell lent to that one call.
+//!   in a 4-byte cell lent to that one call.
 //!
-//! Frames: the old frame sizes are kept for the lent buffers (`0x640`, `0x180`, `0x50`), so stale words in them read the same on both sides in the boundary tests.
+//! Lent buffers hold only what the callees fill (the table, the derivative vectors and sine/cosine
+//! words, the `hasInfo` cell); every word read back is one a callee wrote.
 //!
 //! Installed bodies: `AnimObject_IsTimeInWindow` reads the float fields as `FpuF32` and embeds
 //! the `1e10` no-window sentinel constant; `Floating_ctor` embeds the `1e-6` torque scale and
@@ -45,6 +46,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{
     node_flags, node_instance, read_anim_node, read_frame, with_anim_node,
 };
+use ssx3_game_base::scratch::lend;
 use std::ops::Mul;
 
 type R<T> = Result<T, Unwound>;
@@ -306,20 +308,6 @@ pub fn floating_ctor(c: &mut Cpu, this: u64, a1: u64, a2: u64, info: u64) -> R<u
 /// Four VU lanes (x, y, z, w), as stored in a quadword.
 type V4 = [VuF32; 4];
 
-/// Run `f` with a guest stack frame of `bytes` below `sp`; restored only on normal return, as
-/// the generated prologue/epilogue does. The frame is where the old body kept the buffers a
-/// register-level callee fills; `f` gets its base.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Call `target` with the whole 64-bit lanes `a0`..`a3` (`t0`..`t3` and the float registers stay
 /// as they are) and return the low word of `v0`.
 fn call_args(c: &mut Cpu, target: u32, a: [u64; 4]) -> R<u32> {
@@ -404,8 +392,8 @@ fn rd_matrix(c: &mut Cpu, a: u32) -> [V4; 4] {
 
 /// The owned core of `AnimObject_GetNodePosition`: the node's 16-byte position as a value. When
 /// `node` is the selected node, slot `vt+0xe8` answers a matrix whose row 3 (`+0x30`) is the
-/// position; otherwise slot `vt+0x108` fills a 24-entry matrix table in a lent `0x640`-byte
-/// frame (table at `+0x10`) and row 3 of entry `idx` is the position. `node` and `idx` are the
+/// position; otherwise slot `vt+0x108` fills a lent 24-entry matrix table (`0x600` bytes) and
+/// row 3 of entry `idx` is the position. `node` and `idx` are the
 /// whole 64-bit argument lanes (the selected-node compare is 64-bit; the table index is the low
 /// word).
 pub fn anim_object_node_position_value(c: &mut Cpu, obj: u32, node: u64, idx: u64) -> R<u128> {
@@ -419,11 +407,10 @@ pub fn anim_object_node_position_value(c: &mut Cpu, obj: u32, node: u64, idx: u6
         return Ok(c.bus.read128(m.wrapping_add(0x30)));
     }
     let id = sx((node as u32).wrapping_add(0x10));
-    with_stack(c, 0x640, |c, sp| {
-        let table = sp.wrapping_add(0x10);
+    lend(c, 0x600, |c, table| {
         let slot = VSlot::read(c, vt, SLOT_NODE_TABLE);
         call_args(c, slot.func as u32, [slot.this(sx(base)), id, sx(table), 0])?;
-        let at = sp.wrapping_add((idx as u32) << 6).wrapping_add(0x40);
+        let at = table.wrapping_add((idx as u32) << 6).wrapping_add(0x30);
         Ok(c.bus.read128(at))
     })
 }
@@ -504,6 +491,10 @@ pub fn anim_object_compute_node_velocities(c: &mut Cpu, this: u32) -> R<()> {
     Ok(())
 }
 
+/// What one node's derivative and sine/cosine calls give: the scaled velocity and rotation and
+/// the two sine/cosine pairs.
+type SpinFrame = (V4, V4, FpuF32, FpuF32, FpuF32, FpuF32);
+
 /// One node of the pass: clear its delta entry, and for an active node rebuild it.
 fn node_velocity(c: &mut Cpu, this: u32, entry: u32, i: u32, active_index: &mut u32) -> R<()> {
     let at = i << 5;
@@ -522,8 +513,8 @@ fn node_velocity(c: &mut Cpu, this: u32, entry: u32, i: u32, active_index: &mut 
     let speed = FpuF32(c.f[0]);
     c.f[12] = read_anim_node(c, this, |a| a.cache_time).to_bits();
     // The derivative's two out-vectors (`+0`, `+0x10`) and the two sine/cosine pairs
-    // (`+0xb0..0xbf`) live in the old `0x180`-byte frame.
-    let (vel, rot, sin1, cos1, sin2, cos2) = with_stack(c, 0x180, |c, buf| {
+    // (`+0x20..0x2f`) are lent to their callees and read back once.
+    let (vel, rot, sin1, cos1, sin2, cos2) = lend(c, 0x30, |c, buf| -> R<SpinFrame> {
         gcall(
             c,
             INTERSECT_INFO_EVAL_DERIVATIVE,
@@ -542,21 +533,21 @@ fn node_velocity(c: &mut Cpu, this: u32, entry: u32, i: u32, active_index: &mut 
         gcall(
             c,
             MATH_SIN_COS,
-            [buf.wrapping_add(0xb0), buf.wrapping_add(0xb4)],
+            [buf.wrapping_add(0x20), buf.wrapping_add(0x24)],
         )?;
         c.f[12] = az.0;
         gcall(
             c,
             MATH_SIN_COS,
-            [buf.wrapping_add(0xb8), buf.wrapping_add(0xbc)],
+            [buf.wrapping_add(0x28), buf.wrapping_add(0x2c)],
         )?;
         Ok((
             vel,
             rot,
-            rd_f32(c, buf.wrapping_add(0xb0)),
-            rd_f32(c, buf.wrapping_add(0xb4)),
-            rd_f32(c, buf.wrapping_add(0xb8)),
-            rd_f32(c, buf.wrapping_add(0xbc)),
+            rd_f32(c, buf.wrapping_add(0x20)),
+            rd_f32(c, buf.wrapping_add(0x24)),
+            rd_f32(c, buf.wrapping_add(0x28)),
+            rd_f32(c, buf.wrapping_add(0x2c)),
         ))
     })?;
     let zero = VuF32::ZERO;
@@ -622,8 +613,8 @@ pub fn floating_ctor_2(c: &mut Cpu, this: u64, a1: u64, stream: u64) -> R<u64> {
     call_full(c, MOD_OBJ_CTOR_2, [this, a1, stream, 0, 0, 0, 0, 0])?;
     c.sw(me.wrapping_add(FN_PART), 0);
     c.sw(me.wrapping_add(FN_VTABLE), FLOATING_VTABLE as u64);
-    // The 4-byte `hasInfo` cell in the old `0x50`-byte frame (at `+0`), lent to one read.
-    let has_info = with_stack(c, 0x50, |c, cell| {
+    // The 4-byte `hasInfo` cell, lent to one read.
+    let has_info = lend(c, 4, |c, cell| -> R<u64> {
         stream_read(c, stream, cell, 4)?;
         Ok(c.lw(cell))
     })?;

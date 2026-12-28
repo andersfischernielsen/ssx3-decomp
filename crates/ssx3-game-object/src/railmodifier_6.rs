@@ -8,16 +8,16 @@
 //! `RailModifier_GetWorldMatrix`, `Instance_GetNodeMatrix`, same-unit included) stay `call_full`
 //! calls by address with whole 64-bit argument lanes so the call logs match the generated bodies'.
 //!
-//! `RailModifier_FindClosestPoint` lends a `0x40`-byte `with_frame` matrix buffer to
-//! `RailModifier_GetWorldMatrix` and reads the node/world matrix back (accepted Rule 4 bridge: the
-//! typed unit owns both the scratch buffer and its producer). All VU0 matrix-vector/vector
+//! `RailModifier_FindClosestPoint` lends a `0x40`-byte matrix buffer to
+//! `RailModifier_GetWorldMatrix` (`scratch::lend`) and reads the world matrix back into a Rust
+//! value right after the call. All VU0 matrix-vector/vector
 //! operations use [`VuF32`] in the old `mula`/`madda`/`madda`/`madd`, `mul`, `add`, `sub`, `dot`,
 //! `sqrt` and `rsqrt` order; the scalar golden-section arithmetic uses [`FpuF32`] in the same
 //! operation order. Read-only constants (the three `.lit4` factors) are embedded at their real
 //! bits, while the five-float brackets and the zero quad are read from guest memory.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the `with_frame` matrix buffer), the old VU0/FPU/FCC register leftovers, the dead point-at-`a`
+//! the lent matrix buffer), the old VU0/FPU/FCC register leftovers, the dead point-at-`a`
 //! probe computation of the golden section, stale argument registers for callees that ignore them,
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
 //! never make an event due), and the stack-pointer `v0` leftover of `RailModifier_GetWorldMatrix`
@@ -31,6 +31,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, world_resource};
 
 type R<T> = Result<T, Unwound>;
@@ -149,19 +150,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when the body unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 // --- RailModifier_FindClosestPoint (0x35c698). ------------------------------------------------
 
 /// `void RailModifier_FindClosestPoint(RailModifier* self, Box*, Box*,
@@ -180,251 +168,251 @@ pub fn railmodifier_find_closest_point(
     hit: u32,
 ) -> R<u32> {
     let this = self_full as u32;
-    with_frame(c, 0x40, |c, frame| {
-        let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
-        let id = rd32(c, this.wrapping_add(RAIL_REF));
-        let spline = world_resource(c, world, Resource::Spline, id);
+    let world = call_full(c, WORLD_GET_INSTANCE, [0; 8])? as u32;
+    let id = rd32(c, this.wrapping_add(RAIL_REF));
+    let spline = world_resource(c, world, Resource::Spline, id);
 
-        // The spline's mask must overlap the query mask.
-        if (c.lw(spline.wrapping_add(SPLINE_MASK)) & mask_full) == 0 {
-            return Ok(0);
-        }
+    // The spline's mask must overlap the query mask.
+    if (c.lw(spline.wrapping_add(SPLINE_MASK)) & mask_full) == 0 {
+        return Ok(0);
+    }
 
-        // The modifier's world matrix into the scratch frame.
+    // The modifier's world matrix, filled into a lent buffer and read back at once.
+    let world_m: Mat4 = lend(c, 0x40, |c, m| {
         call_full(
             c,
             RAIL_MODIFIER_GET_WORLD_MATRIX,
-            [self_full, sx(frame), 0, 0, 0, 0, 0, 0],
+            [self_full, sx(m), 0, 0, 0, 0, 0, 0],
         )?;
+        Ok([
+            rdq(c, m),
+            rdq(c, m.wrapping_add(0x10)),
+            rdq(c, m.wrapping_add(0x20)),
+            rdq(c, m.wrapping_add(0x30)),
+        ])
+    })?;
 
-        let num_segs = c.lw(spline.wrapping_add(SPLINE_NUM_SEGS)) as i64;
-        let first_seg = rd32(c, spline.wrapping_add(SPLINE_SEGS));
-        if num_segs <= 0 {
-            return Ok(num_segs as u32);
+    let num_segs = c.lw(spline.wrapping_add(SPLINE_NUM_SEGS)) as i64;
+    let first_seg = rd32(c, spline.wrapping_add(SPLINE_SEGS));
+    if num_segs <= 0 {
+        return Ok(num_segs as u32);
+    }
+
+    let mut seg = first_seg;
+    let mut prev_v1: u64 = 0;
+    loop {
+        let t5 = sx((prev_v1 as u32).wrapping_add(1));
+
+        // One segment: coefs = world * seg->coef (the old VU0 row combination).
+        let coef_src: Mat4 = [
+            rdq(c, seg.wrapping_add(SEG_COEF)),
+            rdq(c, seg.wrapping_add(SEG_COEF + 0x10)),
+            rdq(c, seg.wrapping_add(SEG_COEF + 0x20)),
+            rdq(c, seg.wrapping_add(SEG_COEF + 0x30)),
+        ];
+        let coefs: Mat4 = [
+            row_combine(&world_m, coef_src[0]),
+            row_combine(&world_m, coef_src[1]),
+            row_combine(&world_m, coef_src[2]),
+            row_combine(&world_m, coef_src[3]),
+        ];
+
+        let query = rdq(c, point);
+
+        // pos = eval(0); best = |point - pos|.
+        let mut pos = row_combine(&coefs, [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE]);
+        let first_diff = vu_sub(query, pos);
+        let mut best = FpuF32(vu_length(first_diff).0);
+        let mut best_index = 0u32;
+
+        // Samples k = 1..4: the nearest point on each chord.
+        for k in 1..=4u32 {
+            let t = FpuF32::from_i32(k as i32) * F_025;
+            let t2 = t * t;
+            let t3 = t * t2;
+            let probe = [VuF32(t3.0), VuF32(t2.0), VuF32(t.0), VuF32::ONE];
+            let next = row_combine(&coefs, probe);
+            let dir = vu_sub(next, pos);
+            let diff = vu_sub(query, pos);
+            let dot1 = vu_dot(diff, dir);
+            let dot2 = vu_dot(dir, dir);
+            let u = FpuF32(dot1.0).div(FpuF32(dot2.0));
+            let u_clamped = if FpuF32::ZERO.le(u) {
+                u.min(FpuF32::ONE)
+            } else {
+                FpuF32::ZERO
+            };
+            let scaled = [
+                dir[0] * VuF32(u_clamped.0),
+                dir[1] * VuF32(u_clamped.0),
+                dir[2] * VuF32(u_clamped.0),
+                dir[3] * VuF32(u_clamped.0),
+            ];
+            let cand = vu_add(pos, scaled);
+            let dist = FpuF32(vu_length(vu_sub(query, cand)).0);
+            if dist.lt(best) {
+                best = dist;
+                best_index = k;
+            }
+            pos = next;
+            if k < 4 && event_due(c) {
+                deliver_event_here(c, SAMPLE_LOOP_HEAD);
+            }
         }
 
-        let mut seg = first_seg;
-        let mut prev_v1: u64 = 0;
+        // Golden-section search inside the best sample's bracket.
+        let bracket_off = best_index.wrapping_shl(2);
+        let mut a = FpuF32(c.bus.read32(BRACKET_LO.wrapping_add(bracket_off)));
+        let mut b = FpuF32(c.bus.read32(BRACKET_HI.wrapping_add(bracket_off)));
+        let b_minus_a = b - a;
+        let tc_delta = b_minus_a * GOLDEN_381966;
+        let td_delta = b_minus_a * GOLDEN_618034;
+        let mut tc = a + tc_delta;
+        let mut td = a + td_delta;
+
+        let b2 = b * b;
+        let b3 = b * b2;
+        let tc2 = tc * tc;
+        let tc3 = tc * tc2;
+        let td2 = td * td;
+        let td3 = td * td2;
+
+        let point_tc = row_combine(
+            &coefs,
+            [VuF32(tc3.0), VuF32(tc2.0), VuF32(tc.0), VuF32::ONE],
+        );
+        let mut fc = FpuF32(vu_length(vu_sub(point_tc, query)).0);
+        let point_td = row_combine(
+            &coefs,
+            [VuF32(td3.0), VuF32(td2.0), VuF32(td.0), VuF32::ONE],
+        );
+        let mut fd = FpuF32(vu_length(vu_sub(point_td, query)).0);
+        let point_b = row_combine(&coefs, [VuF32(b3.0), VuF32(b2.0), VuF32(b.0), VuF32::ONE]);
+        let mut last_point = point_b;
+        let mut last_t = td;
+        let mut last_dist = fd;
+
+        let mut iter: u32 = 0;
         loop {
-            let t5 = sx((prev_v1 as u32).wrapping_add(1));
-
-            // One segment: coefs = world * seg->coef (the old VU0 row combination).
-            let world_m: Mat4 = [
-                rdq(c, frame),
-                rdq(c, frame.wrapping_add(0x10)),
-                rdq(c, frame.wrapping_add(0x20)),
-                rdq(c, frame.wrapping_add(0x30)),
-            ];
-            let coef_src: Mat4 = [
-                rdq(c, seg.wrapping_add(SEG_COEF)),
-                rdq(c, seg.wrapping_add(SEG_COEF + 0x10)),
-                rdq(c, seg.wrapping_add(SEG_COEF + 0x20)),
-                rdq(c, seg.wrapping_add(SEG_COEF + 0x30)),
-            ];
-            let coefs: Mat4 = [
-                row_combine(&world_m, coef_src[0]),
-                row_combine(&world_m, coef_src[1]),
-                row_combine(&world_m, coef_src[2]),
-                row_combine(&world_m, coef_src[3]),
-            ];
-
-            let query = rdq(c, point);
-
-            // pos = eval(0); best = |point - pos|.
-            let mut pos = row_combine(&coefs, [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE]);
-            let first_diff = vu_sub(query, pos);
-            let mut best = FpuF32(vu_length(first_diff).0);
-            let mut best_index = 0u32;
-
-            // Samples k = 1..4: the nearest point on each chord.
-            for k in 1..=4u32 {
-                let t = FpuF32::from_i32(k as i32) * F_025;
-                let t2 = t * t;
-                let t3 = t * t2;
-                let probe = [VuF32(t3.0), VuF32(t2.0), VuF32(t.0), VuF32::ONE];
-                let next = row_combine(&coefs, probe);
-                let dir = vu_sub(next, pos);
-                let diff = vu_sub(query, pos);
-                let dot1 = vu_dot(diff, dir);
-                let dot2 = vu_dot(dir, dir);
-                let u = FpuF32(dot1.0).div(FpuF32(dot2.0));
-                let u_clamped = if FpuF32::ZERO.le(u) {
-                    u.min(FpuF32::ONE)
-                } else {
-                    FpuF32::ZERO
-                };
-                let scaled = [
-                    dir[0] * VuF32(u_clamped.0),
-                    dir[1] * VuF32(u_clamped.0),
-                    dir[2] * VuF32(u_clamped.0),
-                    dir[3] * VuF32(u_clamped.0),
-                ];
-                let cand = vu_add(pos, scaled);
-                let dist = FpuF32(vu_length(vu_sub(query, cand)).0);
-                if dist.lt(best) {
-                    best = dist;
-                    best_index = k;
-                }
-                pos = next;
-                if k < 4 && event_due(c) {
-                    deliver_event_here(c, SAMPLE_LOOP_HEAD);
-                }
+            if !((iter as i64) < 24) {
+                break;
             }
-
-            // Golden-section search inside the best sample's bracket.
-            let bracket_off = best_index.wrapping_shl(2);
-            let mut a = FpuF32(c.bus.read32(BRACKET_LO.wrapping_add(bracket_off)));
-            let mut b = FpuF32(c.bus.read32(BRACKET_HI.wrapping_add(bracket_off)));
-            let b_minus_a = b - a;
-            let tc_delta = b_minus_a * GOLDEN_381966;
-            let td_delta = b_minus_a * GOLDEN_618034;
-            let mut tc = a + tc_delta;
-            let mut td = a + td_delta;
-
-            let b2 = b * b;
-            let b3 = b * b2;
-            let tc2 = tc * tc;
-            let tc3 = tc * tc2;
-            let td2 = td * td;
-            let td3 = td * td2;
-
-            let point_tc = row_combine(
-                &coefs,
-                [VuF32(tc3.0), VuF32(tc2.0), VuF32(tc.0), VuF32::ONE],
-            );
-            let mut fc = FpuF32(vu_length(vu_sub(point_tc, query)).0);
-            let point_td = row_combine(
-                &coefs,
-                [VuF32(td3.0), VuF32(td2.0), VuF32(td.0), VuF32::ONE],
-            );
-            let mut fd = FpuF32(vu_length(vu_sub(point_td, query)).0);
-            let point_b = row_combine(&coefs, [VuF32(b3.0), VuF32(b2.0), VuF32(b.0), VuF32::ONE]);
-            let mut last_point = point_b;
-            let mut last_t = td;
-            let mut last_dist = fd;
-
-            let mut iter: u32 = 0;
-            loop {
-                if !((iter as i64) < 24) {
-                    break;
-                }
-                let width = (b - a).abs();
-                if width.le(GOLDEN_EPS) {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, GOLDEN_LOOP_HEAD);
-                }
-                if fd.lt(fc) {
-                    // fd < fc: a = tc, tc = td, td = tc * 0.618 + b * 0.382.
-                    a = tc;
-                    let f2 = b * GOLDEN_381966;
-                    tc = td;
-                    let f1 = tc * GOLDEN_618034;
-                    fc = fd;
-                    td = f1 + f2;
-                    let td2 = td * td;
-                    let td3 = td * td2;
-                    let point = row_combine(
-                        &coefs,
-                        [VuF32(td3.0), VuF32(td2.0), VuF32(td.0), VuF32::ONE],
-                    );
-                    let dist = FpuF32(vu_length(vu_sub(point, query)).0);
-                    fd = dist;
-                    last_point = point;
-                    last_t = td;
-                    last_dist = fd;
-                } else {
-                    // b = td, td = tc, tc = tc * 0.618 + a * 0.382.
-                    b = td;
-                    let f2 = a * GOLDEN_381966;
-                    td = tc;
-                    let f1 = td * GOLDEN_618034;
-                    fd = fc;
-                    tc = f1 + f2;
-                    let tc2 = tc * tc;
-                    let tc3 = tc * tc2;
-                    let point = row_combine(
-                        &coefs,
-                        [VuF32(tc3.0), VuF32(tc2.0), VuF32(tc.0), VuF32::ONE],
-                    );
-                    let dist = FpuF32(vu_length(vu_sub(point, query)).0);
-                    fc = dist;
-                    last_point = point;
-                    last_t = tc;
-                    last_dist = fc;
-                }
-                iter = iter.wrapping_add(1);
-            }
-
-            // Record the hit when it is the first or the closest so far.
-            let record = if c.lw(found) == 0 {
-                true
-            } else {
-                let best_bits = rd32(c, best_dist);
-                last_dist.lt(FpuF32(best_bits))
-            };
-            if record {
-                let two_t = last_t + last_t;
-                c.sw(found, 1);
-                c.sw(best_dist, last_dist.0 as u64);
-                let h = hit;
-                c.sw(h.wrapping_add(0x44), 2);
-                c.sw(h.wrapping_add(0x54), 0);
-                c.sw(h.wrapping_add(0x50), 0);
-                c.sw(h.wrapping_add(0x58), 0);
-                c.sw(h.wrapping_add(0x5c), 0xffff_ffff);
-                c.sw(h.wrapping_add(0x60), 0xffff_ffff);
-                c.sw(h.wrapping_add(0x64), 0xffff_ffff);
-                c.sw(h.wrapping_add(0x4c), 0xffff_ffff);
-                let zero_a = rdq(c, VEC_ZERO);
-                // The tangent is the derivative at t: (3 t^2, 2 t, 1, 0).
-                let three_t2 = last_t * (last_t * F_3);
-                wrq(c, h.wrapping_add(0x20), zero_a);
-                let zero_b = rdq(c, VEC_ZERO);
-                wrq(c, h, last_point);
-                wrq(c, h.wrapping_add(0x30), zero_b);
-                c.sw(h.wrapping_add(0x68), 0);
-                c.sw(h.wrapping_add(0x6c), 0);
-                c.sw(h.wrapping_add(0x70), 0);
-                let tangent = row_combine(
-                    &coefs,
-                    [VuF32(three_t2.0), VuF32(two_t.0), VuF32::ONE, VuF32::ZERO],
-                );
-                let norm = vu_dot(tangent, tangent);
-                let inv = VuF32::rsqrt(VuF32::ONE, norm);
-                let unit = [
-                    tangent[0] * inv,
-                    tangent[1] * inv,
-                    tangent[2] * inv,
-                    tangent[3] * inv,
-                ];
-                wrq(c, h.wrapping_add(0x10), unit);
-                let id = rd32(c, spline.wrapping_add(SPLINE_ID));
-                c.sw(h.wrapping_add(0x4c), id as u64);
-                let inst = rd32(c, this.wrapping_add(RAIL_INSTANCE));
-                c.sw(h.wrapping_add(0x50), inst as u64);
-                let bone = rd32(c, this.wrapping_add(RAIL_BONE));
-                c.sw(h.wrapping_add(0x68), last_t.0 as u64);
-                c.sw(h.wrapping_add(0x5c), bone as u64);
-                c.sw(h.wrapping_add(0x58), spline as u64);
-                c.sw(h.wrapping_add(0x54), 0);
-            }
-
-            let next_seg = rd32(c, seg.wrapping_add(SEG_NEXT));
-            prev_v1 = t5;
-            let loop_segs = c.lw(spline.wrapping_add(SPLINE_NUM_SEGS)) as i64;
-            let more = (prev_v1 as i64) < loop_segs;
-            if !more {
+            let width = (b - a).abs();
+            if width.le(GOLDEN_EPS) {
                 break;
             }
             if event_due(c) {
-                deliver_event_here(c, SEGMENT_LOOP_HEAD);
+                deliver_event_here(c, GOLDEN_LOOP_HEAD);
             }
-            seg = next_seg;
+            if fd.lt(fc) {
+                // fd < fc: a = tc, tc = td, td = tc * 0.618 + b * 0.382.
+                a = tc;
+                let f2 = b * GOLDEN_381966;
+                tc = td;
+                let f1 = tc * GOLDEN_618034;
+                fc = fd;
+                td = f1 + f2;
+                let td2 = td * td;
+                let td3 = td * td2;
+                let point = row_combine(
+                    &coefs,
+                    [VuF32(td3.0), VuF32(td2.0), VuF32(td.0), VuF32::ONE],
+                );
+                let dist = FpuF32(vu_length(vu_sub(point, query)).0);
+                fd = dist;
+                last_point = point;
+                last_t = td;
+                last_dist = fd;
+            } else {
+                // b = td, td = tc, tc = tc * 0.618 + a * 0.382.
+                b = td;
+                let f2 = a * GOLDEN_381966;
+                td = tc;
+                let f1 = td * GOLDEN_618034;
+                fd = fc;
+                tc = f1 + f2;
+                let tc2 = tc * tc;
+                let tc3 = tc * tc2;
+                let point = row_combine(
+                    &coefs,
+                    [VuF32(tc3.0), VuF32(tc2.0), VuF32(tc.0), VuF32::ONE],
+                );
+                let dist = FpuF32(vu_length(vu_sub(point, query)).0);
+                fc = dist;
+                last_point = point;
+                last_t = tc;
+                last_dist = fc;
+            }
+            iter = iter.wrapping_add(1);
         }
-        Ok(0)
-    })
+
+        // Record the hit when it is the first or the closest so far.
+        let record = if c.lw(found) == 0 {
+            true
+        } else {
+            let best_bits = rd32(c, best_dist);
+            last_dist.lt(FpuF32(best_bits))
+        };
+        if record {
+            let two_t = last_t + last_t;
+            c.sw(found, 1);
+            c.sw(best_dist, last_dist.0 as u64);
+            let h = hit;
+            c.sw(h.wrapping_add(0x44), 2);
+            c.sw(h.wrapping_add(0x54), 0);
+            c.sw(h.wrapping_add(0x50), 0);
+            c.sw(h.wrapping_add(0x58), 0);
+            c.sw(h.wrapping_add(0x5c), 0xffff_ffff);
+            c.sw(h.wrapping_add(0x60), 0xffff_ffff);
+            c.sw(h.wrapping_add(0x64), 0xffff_ffff);
+            c.sw(h.wrapping_add(0x4c), 0xffff_ffff);
+            let zero_a = rdq(c, VEC_ZERO);
+            // The tangent is the derivative at t: (3 t^2, 2 t, 1, 0).
+            let three_t2 = last_t * (last_t * F_3);
+            wrq(c, h.wrapping_add(0x20), zero_a);
+            let zero_b = rdq(c, VEC_ZERO);
+            wrq(c, h, last_point);
+            wrq(c, h.wrapping_add(0x30), zero_b);
+            c.sw(h.wrapping_add(0x68), 0);
+            c.sw(h.wrapping_add(0x6c), 0);
+            c.sw(h.wrapping_add(0x70), 0);
+            let tangent = row_combine(
+                &coefs,
+                [VuF32(three_t2.0), VuF32(two_t.0), VuF32::ONE, VuF32::ZERO],
+            );
+            let norm = vu_dot(tangent, tangent);
+            let inv = VuF32::rsqrt(VuF32::ONE, norm);
+            let unit = [
+                tangent[0] * inv,
+                tangent[1] * inv,
+                tangent[2] * inv,
+                tangent[3] * inv,
+            ];
+            wrq(c, h.wrapping_add(0x10), unit);
+            let id = rd32(c, spline.wrapping_add(SPLINE_ID));
+            c.sw(h.wrapping_add(0x4c), id as u64);
+            let inst = rd32(c, this.wrapping_add(RAIL_INSTANCE));
+            c.sw(h.wrapping_add(0x50), inst as u64);
+            let bone = rd32(c, this.wrapping_add(RAIL_BONE));
+            c.sw(h.wrapping_add(0x68), last_t.0 as u64);
+            c.sw(h.wrapping_add(0x5c), bone as u64);
+            c.sw(h.wrapping_add(0x58), spline as u64);
+            c.sw(h.wrapping_add(0x54), 0);
+        }
+
+        let next_seg = rd32(c, seg.wrapping_add(SEG_NEXT));
+        prev_v1 = t5;
+        let loop_segs = c.lw(spline.wrapping_add(SPLINE_NUM_SEGS)) as i64;
+        let more = (prev_v1 as i64) < loop_segs;
+        if !more {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, SEGMENT_LOOP_HEAD);
+        }
+        seg = next_seg;
+    }
+    Ok(0)
 }
 
 // --- RailModifier_GetWorldMatrix (0x35c5a0). --------------------------------------------------

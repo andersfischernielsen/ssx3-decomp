@@ -18,22 +18,21 @@
 //! Typed state (area `ob`, list O4-4): `ModObj_v50` reads the old box `GetTransformBounds`
 //! answers through `read_box` (the transform modifiers' `tBoundBox` parts, `obj_node::BoundBox`).
 //!
-//! Accepted Rule 4 bridge: `ModObj_v50` builds its `0x40`-byte box/old-box scratch at the old
-//! frame's window in a Rust scratch frame and lends it to the `ModifierBlock_SetTransformBounds`
-//! and `SpatialHash_Update` calls (typed-owned, read-only for both callees). The minimum box is
-//! the full VU0 `vsub` corner; the re-read v-table word after the first corner call only selects
-//! the second slot (it does not overwrite the box's high quadword).
+//! `ModObj_v50` computes the new box and keeps the old one in Rust, and lends the `0x40`-byte
+//! box/old-box pair (`scratch::lend`) to the `ModifierBlock_SetTransformBounds` and
+//! `SpatialHash_Update` calls. The minimum box is the full VU0 `vsub` corner; the re-read v-table
+//! word after the first corner call only selects the second slot (it does not overwrite the box's
+//! high quadword).
 //!
-//! `ModObj_Render` (0x0035_6298) is typed over three lent stack buffers (accepted Rule 4 bridge,
-//! `with_frame`): the graphics manager's slot-43 virtual (`[lw(gfx+0x10d8)+0x158]`) writes the
-//! 0x40-byte view matrix through its hidden `a0` out pointer and that same buffer is handed on as
-//! `a3` of the cull call at slot 93 (`[..+0x2ec]`); the box minimum/maximum quads the body fills
-//! for the cull call; and the matrix `UvScroll_GetMatrix` writes through `a1` (its returned
-//! pointer is passed on to the draw call). All callees are virtual slots of unknown class or
-//! register-level code, so the buffers stay guest scratch until those callees have owned cores.
+//! `ModObj_Render` (0x0035_6298) lends two buffers (`scratch::lend`): for the cull test, the box
+//! minimum/maximum quads it fills and the 0x40-byte view matrix the graphics manager's slot-43
+//! virtual (`[lw(gfx+0x10d8)+0x158]`) writes through its hidden `a0` out pointer, handed on as
+//! `a3` of the cull call at slot 93 (`[..+0x2ec]`); and for the draw, the matrix
+//! `UvScroll_GetMatrix` writes through `a1` (its returned pointer is passed on to the draw call).
+//! All callees are virtual slots of unknown class or register-level code.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the accepted box scratch), stale incoming argument registers for callees that ignore them,
+//! the lent buffers), stale incoming argument registers for callees that ignore them,
 //! incidental `v0` leftovers on early/skip paths of void functions, and register scratch left
 //! by the VU0 corner arithmetic (the VF values are published). Kernel services: none.
 
@@ -44,6 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{BLOCK_RAILS, node_instance, read_box};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, tex_flip_of, transform_of};
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
@@ -135,8 +135,14 @@ const ALLOC_NAME_BOOST: u64 = 0x0048_e968;
 const ALLOC_NAME_ROLLER: u64 = 0x0048_e908;
 const ALLOC_FLAGS: u64 = 0x2000_0000;
 
-const BOX_SCRATCH_BYTES: u32 = 0x40;
+/// The box pair lent to `SetTransformBounds`/`SpatialHash_Update`: new box, old box at `+0x20`.
+const BOX_PAIR_BYTES: u32 = 0x40;
 const BOX_OLD_OFF: u32 = 0x20;
+/// `ModObj_Render`'s cull buffers: box min/max quads, then the view matrix at `+0x20`.
+const CULL_BYTES: u32 = 0x60;
+const CULL_VIEW_OFF: u32 = 0x20;
+/// `ModObj_Render`'s UV-scroll matrix.
+const UV_MATRIX_BYTES: u32 = 0x40;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -158,18 +164,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// A virtual slot `{ i16 delta; i16; u32 fn }` at `vt + off` as `(delta_low32, fn_low32)`.
@@ -563,63 +557,63 @@ pub fn mod_obj_v50(c: &mut Cpu, this_full: u64) -> R<()> {
     if imp == 0 {
         return Ok(());
     }
-    with_frame(c, BOX_SCRATCH_BYTES, |c, base| -> R<()> {
-        let bounds = call_full(
-            c,
-            MODIFIER_BLOCK_GET_TRANSFORM_BOUNDS,
-            [block, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        // The old box: the transform modifier's typed `tBoundBox` (guest bytes when no typed box
-        // lives there); `lq` ignores the low four address bits.
-        let (old_min, old_max) = read_box(c, bounds as u32 & !0xf, |b| {
-            (
-                Vec4::from_f32s(b.min).to_bits(),
-                Vec4::from_f32s(b.max).to_bits(),
-            )
-        });
+    let bounds = call_full(
+        c,
+        MODIFIER_BLOCK_GET_TRANSFORM_BOUNDS,
+        [block, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    // The old box: the transform modifier's typed `tBoundBox` (guest bytes when no typed box
+    // lives there); `lq` ignores the low four address bits.
+    let (old_min, old_max) = read_box(c, bounds as u32 & !0xf, |b| {
+        (
+            Vec4::from_f32s(b.min).to_bits(),
+            Vec4::from_f32s(b.max).to_bits(),
+        )
+    });
+
+    let block_now = block_of(c, self_lo);
+    call_full(
+        c,
+        MODIFIER_BLOCK_GET_TRANSFORM_RADIUS,
+        [block_now, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let r = c.f[0];
+    let radius = Vec4 {
+        x: VuF32(r),
+        y: VuF32(r),
+        z: VuF32(r),
+        w: VuF32(0),
+    };
+
+    let vt = c.lw(self_lo.wrapping_add(OBJ_VTABLE)) as u32;
+    let (delta1, func1) = slot(c, vt, SLOT_POS_DELTA);
+    let pos1 = call_full(
+        c,
+        func1,
+        [sx(self_lo.wrapping_add(delta1)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let corner_min = corner_by_radius(c, pos1 as u32, radius, false);
+    // Old `lq 2` loads both quadword halves into V0's two lanes, and `sq 2` stores them
+    // intact even after the `V1 = vtable` reload; the vtable is re-read before the store
+    // for the second slot only.
+    let vt_after = c.lw(self_lo.wrapping_add(OBJ_VTABLE));
+
+    let vt_lo = vt_after as u32;
+    let (delta2, func2) = slot(c, vt_lo, SLOT_POS_DELTA);
+    let pos2 = call_full(
+        c,
+        func2,
+        [sx(self_lo.wrapping_add(delta2)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let corner_max = corner_by_radius(c, pos2 as u32, radius, true);
+    let block_now = block_of(c, self_lo);
+    lend(c, BOX_PAIR_BYTES, |c, base| -> R<()> {
+        c.bus.write128(base, corner_min.to_bits());
+        c.bus
+            .write128(base.wrapping_add(0x10), corner_max.to_bits());
         c.bus.write128(base.wrapping_add(BOX_OLD_OFF), old_min);
         c.bus
             .write128(base.wrapping_add(BOX_OLD_OFF + 0x10), old_max);
-
-        let block_now = block_of(c, self_lo);
-        call_full(
-            c,
-            MODIFIER_BLOCK_GET_TRANSFORM_RADIUS,
-            [block_now, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let r = c.f[0];
-        let radius = Vec4 {
-            x: VuF32(r),
-            y: VuF32(r),
-            z: VuF32(r),
-            w: VuF32(0),
-        };
-
-        let vt = c.lw(self_lo.wrapping_add(OBJ_VTABLE)) as u32;
-        let (delta1, func1) = slot(c, vt, SLOT_POS_DELTA);
-        let pos1 = call_full(
-            c,
-            func1,
-            [sx(self_lo.wrapping_add(delta1)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let corner_min = corner_by_radius(c, pos1 as u32, radius, false);
-        // Old `lq 2` loads both quadword halves into V0's two lanes, and `sq 2` stores them
-        // intact even after the `V1 = vtable` reload; the vtable is re-read before the store
-        // for the second slot only.
-        let vt_after = c.lw(self_lo.wrapping_add(OBJ_VTABLE));
-        c.bus.write128(base, corner_min.to_bits());
-
-        let vt_lo = vt_after as u32;
-        let (delta2, func2) = slot(c, vt_lo, SLOT_POS_DELTA);
-        let pos2 = call_full(
-            c,
-            func2,
-            [sx(self_lo.wrapping_add(delta2)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let corner_max = corner_by_radius(c, pos2 as u32, radius, true);
-        let block_now = block_of(c, self_lo);
-        c.bus
-            .write128(base.wrapping_add(0x10), corner_max.to_bits());
         call_full(
             c,
             MODIFIER_BLOCK_SET_TRANSFORM_BOUNDS,
@@ -641,15 +635,16 @@ pub fn mod_obj_v50(c: &mut Cpu, this_full: u64) -> R<()> {
                 0,
             ],
         )?;
-        let imp_vt = c.lw(imp as u32) as u32;
-        let (delta3, func3) = slot(c, imp_vt, SLOT_POS_DELTA);
-        call_full(
-            c,
-            func3,
-            [sx((imp as u32).wrapping_add(delta3)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
         Ok(())
-    })
+    })?;
+    let imp_vt = c.lw(imp as u32) as u32;
+    let (delta3, func3) = slot(c, imp_vt, SLOT_POS_DELTA);
+    call_full(
+        c,
+        func3,
+        [sx((imp as u32).wrapping_add(delta3)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
 }
 
 /// `int cMoveNode::intersect(cWorldIntersectType&, tIntersectInfo*, int, int)` (0x0035_6a70):
@@ -866,9 +861,14 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
         return Ok(());
     }
 
-    // Scratch: box min/max quads (+0/+0x10) and UV matrix (+0..0x40), view matrix (+0x40..0x80).
-    with_frame(c, 0x80, |c, base| -> R<()> {
-        let (min, max, view) = (base, base.wrapping_add(0x10), base.wrapping_add(0x40));
+    // The cull test: box min/max quads (+0/+0x10) and the view matrix (+0x20), lent to the view
+    // getter and the test.
+    let (own_bounds, answer) = lend(c, CULL_BYTES, |c, base| -> R<(u64, u64)> {
+        let (min, max, view) = (
+            base,
+            base.wrapping_add(0x10),
+            base.wrapping_add(CULL_VIEW_OFF),
+        );
         let vt = c.lw(this.wrapping_add(OBJ_VTABLE)) as u32;
         let (delta, func) = slot(c, vt, SLOT_OWN_BOUNDS);
         let own_bounds = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
@@ -921,42 +921,46 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
         };
         let [a0, a1, a2, a3] = test_args;
         let answer = call_full(c, test_fn, [a0, a1, a2, a3, 0, 0, 0, 0])?;
-        if answer == 1 {
+        Ok((own_bounds, answer))
+    })?;
+    if answer == 1 {
+        return Ok(());
+    }
+    flags |= 0x400;
+    if answer != 0 {
+        flags |= 0x20;
+    }
+    if own_bounds == 0 {
+        let model = sx(node_instance(c, this)) as u32;
+        let occluded = call_full(
+            c,
+            WORLD_IS_OCCLUDED,
+            [sx(model.wrapping_add(MODEL_OCCLUDER)), 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        if occluded != 0 {
             return Ok(());
         }
-        flags |= 0x400;
-        if answer != 0 {
-            flags |= 0x20;
-        }
-        if own_bounds == 0 {
-            let model = sx(node_instance(c, this)) as u32;
-            let occluded = call_full(
-                c,
-                WORLD_IS_OCCLUDED,
-                [sx(model.wrapping_add(MODEL_OCCLUDER)), 0, 0, 0, 0, 0, 0, 0],
-            )?;
-            if occluded != 0 {
-                return Ok(());
-            }
-        }
+    }
 
-        // The object's matrix (and its own extra matrix when the slot says it has one).
-        let vt = c.lw(this.wrapping_add(OBJ_VTABLE)) as u32;
-        let (delta, func) = slot(c, vt, SLOT_HAS_OWN_MATRIX);
-        let has_own = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])? != 0;
-        let vt = c.lw(this.wrapping_add(OBJ_VTABLE)) as u32;
-        let (own_matrix, matrix) = if has_own {
-            let (delta, func) = slot(c, vt, SLOT_GET_OWN_MATRIX);
-            let own = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
-            (own, IDENTITY_MATRIX)
-        } else {
-            let (delta, func) = slot(c, vt, SLOT_GET_MATRIX);
-            let m = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
-            (0, m)
-        };
+    // The object's matrix (and its own extra matrix when the slot says it has one).
+    let vt = c.lw(this.wrapping_add(OBJ_VTABLE)) as u32;
+    let (delta, func) = slot(c, vt, SLOT_HAS_OWN_MATRIX);
+    let has_own = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])? != 0;
+    let vt = c.lw(this.wrapping_add(OBJ_VTABLE)) as u32;
+    let (own_matrix, matrix) = if has_own {
+        let (delta, func) = slot(c, vt, SLOT_GET_OWN_MATRIX);
+        let own = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
+        (own, IDENTITY_MATRIX)
+    } else {
+        let (delta, func) = slot(c, vt, SLOT_GET_MATRIX);
+        let m = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
+        (0, m)
+    };
 
-        // The UV-scroll matrix of the modifier block (the lent buffer receives it). That call can
-        // change what was read before it.
+    // The UV-scroll matrix of the modifier block, lent from its getter (which fills it) through
+    // the draw (which gets the pointer the getter returns). That call can change what was read
+    // before it.
+    lend(c, UV_MATRIX_BYTES, |c, uv_buf| -> R<()> {
         let part = |o: &ModPart| (o.block, o.alpha.to_bits());
         let (block, mut alpha) = c.read_object(this, part);
         let (uv, mut flip) = match block {
@@ -965,7 +969,7 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
         };
         let mut uv_matrix = 0u64;
         if uv != 0 {
-            uv_matrix = call_full(c, UV_SCROLL_GET_MATRIX, [uv, sx(base), 0, 0, 0, 0, 0, 0])?;
+            uv_matrix = call_full(c, UV_SCROLL_GET_MATRIX, [uv, sx(uv_buf), 0, 0, 0, 0, 0, 0])?;
             flags |= 2;
             let block;
             (block, alpha) = c.read_object(this, part);

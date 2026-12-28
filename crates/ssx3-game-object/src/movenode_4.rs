@@ -13,16 +13,13 @@
 //! by the installed typed owner `railmodifier_4::uv_scroll_modifier_get_matrix` (its PS2 float ops
 //! live there); this unit only copies raw words into `f12` (render fade) and the magnet vectors.
 //!
-//! Rule 4 bridges (typed-owned stack scratch, written by typed code and lent read-only to one
-//! legacy call each):
-//! - `ModObj_v05` passes a `0x40`-byte matrix buffer (frame base, same `0x90` frame as the old body)
-//!   filled by `railmodifier_4::uv_scroll_modifier_get_matrix` to the GrMan draw slot (`+0x2f8`).
+//! Guest memory lent to callees (`scratch::lend`):
+//! - `ModObj_v05` lends a `0x40`-byte matrix buffer filled by `railmodifier_4::uv_scroll_modifier_get_matrix` to the GrMan draw slot (`+0x2f8`).
 //!   Because the old body obtained it through a guest call, the boundary drops the now-internal
 //!   trace records for `UVScrollModifier_GetMatrix` (0x0035_fc20) and its `Math_SinCos` callee
 //!   (0x0031_be50).
-//! - `MagnetModifier_v21` fills the two 16-byte vector slots at `frame+0` / `frame+0x10` from the
-//!   corners of the modifier's box (`this+0x20`, read typed) and lends them to the single
-//!   collision-object virtual call.
+//! - `MagnetModifier_v21` fills two lent 16-byte vector slots (`+0` / `+0x10`) from the corners of
+//!   the modifier's box (`this+0x20`, read typed) for the single collision-object virtual call.
 //!
 //! Typed state (area `ob`, list O4-1): `PositionModifier_ctor_3` and `AvaSplineModifier_ctor_2`
 //! adopt the box (`+0x10`, `obj_node::BoundBox`) once their stream read has filled it.
@@ -43,6 +40,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{
     MAGNET_BOX_AT, MODIFIER_BOX_AT, adopt_box, node_instance, read_box,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::mod_state::{ModPart, block_of, tex_flip_of, uv_scroll_of};
 use ssx3_game_intersect::transform_modifiers::{
@@ -120,18 +118,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// A virtual slot `{ i16 delta; i16; u32 fn }` at `vt + off` as the low 32 bits of the signed
 /// delta and the target.
 #[inline]
@@ -173,7 +159,8 @@ pub fn mod_obj_v05(c: &mut Cpu, this_full: u64, anim_mats_full: u64, flags_full:
     if !visible {
         return Ok(());
     }
-    with_frame(c, 0x90, |c, _frame| {
+    // The UV matrix buffer, lent to its getter and (through the pointer it returns) the draw.
+    lend(c, 0x40, |c, uv_buf| {
         let mods = block_of(c, this);
         let grman = c.lw(gp.wrapping_add(GRMAN_GP));
         let mut flags = flags_full;
@@ -184,8 +171,8 @@ pub fn mod_obj_v05(c: &mut Cpu, this_full: u64, anim_mats_full: u64, flags_full:
             mods => uv_scroll_of(c, mods as u32),
         };
         if rot != 0 {
-            let m_ptr = c.g[SP][0];
-            uv_matrix = crate::railmodifier_4::uv_scroll_modifier_get_matrix(c, rot as u32, m_ptr);
+            uv_matrix =
+                crate::railmodifier_4::uv_scroll_modifier_get_matrix(c, rot as u32, sx(uv_buf));
             flags |= 2;
         }
         // Light: the light modifier's (`+0x24` of it) or the object's own.
@@ -247,79 +234,79 @@ pub fn magnet_modifier_v21(
     let vt = c.lw(obj.wrapping_add(MAGNET_OBJ_VTABLE)) as u32;
     let (delta, target) = slot(c, vt, COLLISION_SLOT);
     let receiver = sx(obj.wrapping_add(delta));
-    with_frame(c, 0x50, |c, frame| {
-        // The box's corners (`+0x20`, the typed `tBoundBox`), x, y and z of each.
-        let words = read_box(c, this.wrapping_add(MAGNET_BOX_AT), |b| {
-            let w = |v: &[f32; 4], i: usize| v[i].to_bits();
-            [
-                w(&b.min, 0),
-                w(&b.min, 1),
-                w(&b.min, 2),
-                w(&b.max, 0),
-                w(&b.max, 1),
-                w(&b.max, 2),
-            ]
-        });
+    // The box's corners (`+0x20`, the typed `tBoundBox`), x, y and z of each.
+    let words = read_box(c, this.wrapping_add(MAGNET_BOX_AT), |b| {
+        let w = |v: &[f32; 4], i: usize| v[i].to_bits();
+        [
+            w(&b.min, 0),
+            w(&b.min, 1),
+            w(&b.min, 2),
+            w(&b.max, 0),
+            w(&b.max, 1),
+            w(&b.max, 2),
+        ]
+    });
+    let returned = lend(c, 0x20, |c, corners| {
         for (i, word) in words.iter().enumerate() {
             let dst = if i < 3 {
-                frame.wrapping_add(4 * i as u32)
+                corners.wrapping_add(4 * i as u32)
             } else {
-                frame.wrapping_add(0x10).wrapping_add(4 * (i - 3) as u32)
+                corners.wrapping_add(0x10).wrapping_add(4 * (i - 3) as u32)
             };
             c.bus.write32(dst, *word);
         }
-        let returned = call_full(
+        call_full(
             c,
             target,
             [
                 receiver,
-                c.g[SP][0],
-                sx(frame.wrapping_add(0x10)),
+                sx(corners),
+                sx(corners.wrapping_add(0x10)),
                 contacts_full,
                 ctx_full,
                 0,
                 0,
                 0,
             ],
-        )?;
-        if (returned as i64) <= 0 {
-            return Ok(returned);
+        )
+    })?;
+    if (returned as i64) <= 0 {
+        return Ok(returned);
+    }
+    let mut remaining = returned;
+    let mut contact = contacts_full as u32;
+    loop {
+        c.sw(contact.wrapping_add(CONTACT_50), 0);
+        remaining = sx((remaining as u32).wrapping_sub(1));
+        c.sw(contact.wrapping_add(CONTACT_5C), 0xffff_ffff);
+        c.sw(contact.wrapping_add(CONTACT_STATE), 2);
+        c.sw(contact.wrapping_add(CONTACT_54), 0);
+        c.sw(contact.wrapping_add(CONTACT_58), 0);
+        c.sw(contact.wrapping_add(CONTACT_60), 0xffff_ffff);
+        c.sw(contact.wrapping_add(CONTACT_64), 0xffff_ffff);
+        c.sw(contact.wrapping_add(CONTACT_4C), 0xffff_ffff);
+        let q = c.bus.read128(CONTACT_QUAD);
+        c.bus.write128(contact.wrapping_add(CONTACT_ROW0), q);
+        let q = c.bus.read128(CONTACT_QUAD);
+        c.sw(contact.wrapping_add(CONTACT_68), 0);
+        c.bus.write128(contact.wrapping_add(CONTACT_ROW1), q);
+        c.sw(contact.wrapping_add(CONTACT_6C), 0);
+        c.sw(contact.wrapping_add(CONTACT_70), 0);
+        c.sw(contact.wrapping_add(CONTACT_STATE), 1);
+        let instance = c.read_object(this, |m: &MagnetModifier| sx(m.instance));
+        c.sw(contact.wrapping_add(CONTACT_5C), 0);
+        c.sw(contact.wrapping_add(CONTACT_50), instance);
+        c.sw(contact.wrapping_add(CONTACT_48), 0);
+        let q = c.bus.read128(CONTACT_QUAD);
+        c.bus.write128(contact.wrapping_add(CONTACT_ROW0), q);
+        let q = c.bus.read128(CONTACT_QUAD);
+        c.bus.write128(contact.wrapping_add(CONTACT_ROW1), q);
+        if remaining == 0 {
+            break;
         }
-        let mut remaining = returned;
-        let mut contact = contacts_full as u32;
-        loop {
-            c.sw(contact.wrapping_add(CONTACT_50), 0);
-            remaining = sx((remaining as u32).wrapping_sub(1));
-            c.sw(contact.wrapping_add(CONTACT_5C), 0xffff_ffff);
-            c.sw(contact.wrapping_add(CONTACT_STATE), 2);
-            c.sw(contact.wrapping_add(CONTACT_54), 0);
-            c.sw(contact.wrapping_add(CONTACT_58), 0);
-            c.sw(contact.wrapping_add(CONTACT_60), 0xffff_ffff);
-            c.sw(contact.wrapping_add(CONTACT_64), 0xffff_ffff);
-            c.sw(contact.wrapping_add(CONTACT_4C), 0xffff_ffff);
-            let q = c.bus.read128(CONTACT_QUAD);
-            c.bus.write128(contact.wrapping_add(CONTACT_ROW0), q);
-            let q = c.bus.read128(CONTACT_QUAD);
-            c.sw(contact.wrapping_add(CONTACT_68), 0);
-            c.bus.write128(contact.wrapping_add(CONTACT_ROW1), q);
-            c.sw(contact.wrapping_add(CONTACT_6C), 0);
-            c.sw(contact.wrapping_add(CONTACT_70), 0);
-            c.sw(contact.wrapping_add(CONTACT_STATE), 1);
-            let instance = c.read_object(this, |m: &MagnetModifier| sx(m.instance));
-            c.sw(contact.wrapping_add(CONTACT_5C), 0);
-            c.sw(contact.wrapping_add(CONTACT_50), instance);
-            c.sw(contact.wrapping_add(CONTACT_48), 0);
-            let q = c.bus.read128(CONTACT_QUAD);
-            c.bus.write128(contact.wrapping_add(CONTACT_ROW0), q);
-            let q = c.bus.read128(CONTACT_QUAD);
-            c.bus.write128(contact.wrapping_add(CONTACT_ROW1), q);
-            if remaining == 0 {
-                break;
-            }
-            contact = contact.wrapping_add(CONTACT_SIZE);
-        }
-        Ok(returned)
-    })
+        contact = contact.wrapping_add(CONTACT_SIZE);
+    }
+    Ok(returned)
 }
 
 // --- ModObj_AddMultiSplineModifier (0x00355b30). ------------------------------------------------
@@ -785,7 +772,11 @@ mod tests {
         put32(c, vt.wrapping_add(off + 4), target);
     }
 
+    /// Journal one value; a pointer into the stack window (a lent buffer, which the two sides lend
+    /// at different offsets) as one token, as the boundary test records it.
     fn journal(c: &mut Cpu, slot: u32, idx: u32, v: u64) {
+        let stack = crate::difftest::SP - 0x4000..crate::difftest::SP;
+        let v = crate::difftest::vectors::value_or_stack(v, &stack);
         c.bus.write64(JOURNAL + slot * 0x40 + idx * 8, v);
     }
 

@@ -5,9 +5,8 @@
 //! The outgoing DMA-chain cursor `pkt` is a Rust `u32` for the whole body. The register-level
 //! callees that take it as their `ulong** pp` (`DeferMan_EmitDefaultState`/`EmitStateChange`,
 //! `TexMan_BindTextures`, `PS2GraphicsMan_RenderDepthFog`/`RenderBloom`/`RenderColorFilter`) get
-//! it through [`lend_cursor`]: a cell in the frame buffer (`with_frame(0x110)`, the cell at
-//! `frame+0x20` like the old `sp+0x20`) is filled with the cursor, lent to the call and read back.
-//! That is the accepted bridge; all those callees are called by address, so the call log matches
+//! it through [`lend_cursor`]: a guest cell (lent for the whole body, `scratch::lend`) is filled
+//! with the cursor, handed to the call and read back. All those callees are called by address, so the call log matches
 //! the old body's.
 //!
 //! The binary search bounds, the texture-use counters and the per-pass cursors are Rust values;
@@ -24,10 +23,11 @@
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::railmodifier_3::{lend_cursor, with_frame};
+use crate::railmodifier_3::lend_cursor;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -49,9 +49,8 @@ const RENDER_COLOR_FILTER: u32 = 0x0039_04a0;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
-/// The old frame size, and the cursor cell's offset in it.
-const FRAME: u32 = 0x110;
-const CURSOR_CELL: u32 = 0x20;
+/// The cursor cell lent to the register-level callees.
+const CURSOR_CELL_BYTES: u32 = 4;
 
 /// `DeferMan` fields: bucket count, the item table (8 bytes per item, the bucket chain head at
 /// `+0`), the emit state block and the last scissor index.
@@ -266,13 +265,12 @@ pub fn ps2_graphics_man_render_frame(
     path_full: u64,
     out2_full: u64,
 ) -> R<()> {
-    with_frame(c, FRAME, |c, frame| {
+    lend(c, CURSOR_CELL_BYTES, |c, cell| {
         let this = self_full as u32;
         let pkt_addr = pkt_addr_full as u32;
         let out1 = out1_full as u32;
         let out2 = out2_full as u32;
         let path = path_full as u32;
-        let cell = frame.wrapping_add(CURSOR_CELL);
 
         call_full(c, BUILD_BUCKETS, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
         c.sw(out1, 0);

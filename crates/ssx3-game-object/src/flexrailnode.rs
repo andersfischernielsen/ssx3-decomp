@@ -15,16 +15,14 @@
 //! reproduce the old VU0/FPU operation order lane by lane through [`FpuF32`] and [`VuF32`]; the
 //! two bound-box updaters use the PS2 total-order compare for the min/max updates and VU0 add/sub
 //! for the 200-unit widening. `Flag_ReadParams` uses [`FpuF32`] for the six `1/hz` scaling
-//! chains. `Flag_ctor` allocates the old `0xa0`-byte frame and lends its `0x58`-byte descriptor
-//! area (filled through the typed-by-address `Flag_ReadParams` call) to `cFlagManager_AddFlag`
-//! (accepted Rule 4 bridge: the typed unit owns the scratch buffer and its producer).
+//! chains. `Flag_ctor` lends (`scratch::lend`) a `0x58`-byte descriptor to the
+//! by-address `Flag_ReadParams` call that fills it and to `cFlagManager_AddFlag`.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! `Flag_ctor`'s descriptor buffer), stale argument registers for callees that ignore them, the
-//! old VU0/FPU register and condition-bit leftovers, the dead scratch stores of
-//! `SpringRail_ApplyImpulse`'s stack frame, event delivery at loop back edges (native code charges
-//! no cycles, so the 60 Hz boundary fixtures never make an event due), and the incidental `v0`
-//! values of the void leaves. Kernel services: none.
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale argument
+//! registers for callees that ignore them, the old VU0/FPU register and condition-bit leftovers,
+//! the dead scratch stores of `SpringRail_ApplyImpulse`'s stack frame, event delivery at loop back
+//! edges (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due),
+//! and the incidental `v0` values of the void leaves. Kernel services: none.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
@@ -34,6 +32,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -171,18 +170,9 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when the body unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
+/// The flag descriptor (`tFlagState`, `0x58` bytes) `Flag_ReadParams` fills and
+/// `cFlagManager_AddFlag` reads.
+const FLAG_STATE_BYTES: u32 = 0x58;
 
 // --- Rail destructors. ------------------------------------------------------------------------
 
@@ -572,28 +562,29 @@ fn scale_copy(c: &mut Cpu, frame: u32, src: u32, src_off: u32, out: u32, out_off
 
 /// `void* Flag_ctor(Flag* self, void* node, const Params* params, void* owner)`
 /// (0x34add8): construct the world object, install the flag vtable, clear bit 1/set bit 2 of
-/// `params+8`, read the descriptor from the frame buffer via `Flag_ReadParams`, and register it
+/// `params+8`, read the descriptor into a lent buffer via `Flag_ReadParams`, and register it
 /// with the world's flag manager. Returns the whole incoming `self`.
 pub fn flag_ctor(c: &mut Cpu, this: u64, node: u64, params: u64, owner: u64) -> R<u64> {
     let self_lo = this as u32;
     let params_lo = params as u32;
-    with_frame(c, 0xa0, |c, frame| {
-        call_full(c, WORLD_OBJ_CTOR, [this, node, 0xa, params, 0, 0, 0, 0])?;
-        c.sw(self_lo.wrapping_add(RAIL_VTABLE), FLAG_VTABLE as u64);
-        let word = c.lw(params_lo.wrapping_add(FLAG_NODE_FIELD_08)) as u32;
-        c.sw(
-            params_lo.wrapping_add(FLAG_NODE_FIELD_08),
-            ((word & !2) | 4) as u64,
-        );
-        call_full(c, FLAG_READ_PARAMS, [sx(frame), owner, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, WORLD_OBJ_CTOR, [this, node, 0xa, params, 0, 0, 0, 0])?;
+    c.sw(self_lo.wrapping_add(RAIL_VTABLE), FLAG_VTABLE as u64);
+    let word = c.lw(params_lo.wrapping_add(FLAG_NODE_FIELD_08)) as u32;
+    c.sw(
+        params_lo.wrapping_add(FLAG_NODE_FIELD_08),
+        ((word & !2) | 4) as u64,
+    );
+    // The descriptor is lent to the reader that fills it and the manager that reads it.
+    lend(c, FLAG_STATE_BYTES, |c, desc| {
+        call_full(c, FLAG_READ_PARAMS, [sx(desc), owner, 0, 0, 0, 0, 0, 0])?;
         let manager = call_full(c, WORLD_GET_FLAG_MANAGER, [0; 8])?;
         call_full(
             c,
             FLAG_MANAGER_ADD_FLAG,
-            [manager, params, sx(frame), 0, 0, 0, 0, 0],
-        )?;
-        Ok(this)
-    })
+            [manager, params, sx(desc), 0, 0, 0, 0, 0],
+        )
+    })?;
+    Ok(this)
 }
 
 /// `void* Flag_ctor_2(Flag* self, int a1, void* stream)` (0x34ae68): run the instance-node

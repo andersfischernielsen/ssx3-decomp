@@ -13,13 +13,12 @@
 //! `cFlagManager_dtor`'s flags and `cFlagManager_AddFlag`'s node/desc are forwarded unchanged.
 //!
 //! `cFlagManager_GroupUpdate` (0x0034b818) and `cFlagManager_GroupRender` (0x0034b9b0) are typed
-//! here. `GroupUpdate` lends a `with_stack` `0x280`-byte vertex buffer to
-//! `cFlagManager_GroupComputeVerts` (called by address: the owned core still lives in
-//! `flagset_3`) and passes it on to the group mesh's virtual slot 3; the phase, blend and scroll
-//! arithmetic runs on [`FpuF32`]. `GroupRender` lends the `0x110`-byte frame: the culling box at
-//! `frame+0`/`+0x10`, the hidden matrix the render context's slot 43 writes at `frame+0x20`
-//! (passed on in `a3` to the cull slot 93), and the identity-plus-offset matrix at `frame+0`
-//! handed to the group mesh's draw slot 7.
+//! here. `GroupUpdate` lends (`scratch::lend`) a `0x280`-byte vertex buffer to
+//! `cFlagManager_GroupComputeVerts` (called by address: the owned core still lives in `flagset_3`)
+//! and passes it on to the group mesh's virtual slot 3; the phase, blend and scroll arithmetic runs
+//! on [`FpuF32`]. `GroupRender` lends `0x60` bytes: the culling box at `+0`/`+0x10`, the hidden
+//! view data the render context's slot 43 writes at `+0x20` (passed on in `a3` to the cull slot
+//! 93), and the identity-plus-offset matrix at `+0` handed to the group mesh's draw slot 7.
 //!
 //! Floats: fence scalar arithmetic runs on [`FpuF32`] in the old FPU operation order; the fence
 //! impact dot product uses [`VuF32`] in the old VU0 lane order and publishes the old VF3/VF4/
@@ -40,6 +39,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 
 type R<T> = Result<T, Unwound>;
@@ -126,9 +126,11 @@ const GP_RENDER_ON: u32 = 0x1154;
 const GP_RENDER_CTX: u32 = 0x2a90;
 const GP_SCROLL_EPS: u32 = 0x2b00;
 
-/// Frames of the two group functions (the old prologues).
-const GROUP_UPDATE_FRAME: u32 = 0x280;
-const GROUP_RENDER_FRAME: u32 = 0x110;
+/// The vertex buffer lent to `GroupComputeVerts` and the mesh (the old `GroupUpdate` frame's
+/// size, an upper bound of the grid), and the render buffer lent per group render: the culling
+/// boxes (`+0`, `+0x10`), the view data slot 43 writes (`+0x20..0x60`) and the draw matrix (`+0`).
+const GROUP_VERTS_BYTES: u32 = 0x280;
+const GROUP_RENDER_BYTES: u32 = 0x60;
 
 const WORLD_GET_FLAG_MANAGER: u32 = 0x002d_1cb0;
 const WORLD_GET_AI_FRAME_COUNT: u32 = 0x002d_1c98;
@@ -220,23 +222,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a guest stack frame of `bytes` below `sp`; restored only on normal return, as
-/// the generated prologue/epilogue does.
-pub(crate) fn with_stack<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> R<T>,
-) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 #[inline]
@@ -744,7 +729,7 @@ pub fn cflag_manager_group_update(c: &mut Cpu, this_full: u64) -> R<()> {
     // Rebuild the vertices on the frames whose parity the group was set up for.
     let frame = call_full(c, WORLD_GET_AI_FRAME_COUNT, [0; 8])? as u32 as i32;
     if frame.wrapping_rem(2) == parity {
-        with_stack(c, GROUP_UPDATE_FRAME, |c, buf| {
+        lend(c, GROUP_VERTS_BYTES, |c, buf| -> R<()> {
             call_full(
                 c,
                 GROUP_COMPUTE_VERTS,
@@ -943,7 +928,7 @@ pub fn cflag_manager_group_render(c: &mut Cpu, group_full: u64) -> R<()> {
         wr32(c, state.wrapping_add(4), (w & !0x7c) | 0x2c);
     }
 
-    with_stack(c, GROUP_RENDER_FRAME, |c, frame| {
+    lend(c, GROUP_RENDER_BYTES, |c, frame| -> R<()> {
         if count > 0 {
             let mut i: u32 = 0;
             loop {
@@ -1184,11 +1169,18 @@ mod tests {
         }
     }
 
+    /// A journaled register: a pointer into the stack window below the fixture's `sp` (the two
+    /// sides lay their lent buffers out differently there) is one token, as in the call log.
+    fn stack_token(v: u64) -> u64 {
+        let sp = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(sp.wrapping_sub(0x4000)..sp))
+    }
+
     fn journal(c: &mut Cpu, vals: &[u64]) {
         let n = c.bus.read32(JOURNAL);
         let at = JOURNAL + 0x20 + n * 0x20;
         for (i, v) in vals.iter().take(4).enumerate() {
-            c.bus.write64(at + 8 * i as u32, *v);
+            c.bus.write64(at + 8 * i as u32, stack_token(*v));
         }
         c.bus.write32(JOURNAL, n + 1);
     }
@@ -2403,6 +2395,16 @@ mod tests {
             c.g[A1][0] = full64(&mut r);
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            // The slot-43 fake writes no view data, so the cull fake logs the stale words: the
+            // old body's at its frame (`sp - 0x110 + 0x20`), the typed side's in the buffer it
+            // lends (`sp - GROUP_RENDER_BYTES`, aligned, `+ 0x20`). Give both the same words.
+            let sp = crate::difftest::SP;
+            let old_view = sp - 0x110 + 0x20;
+            let new_view = (sp.wrapping_sub(GROUP_RENDER_BYTES) & !0xf) + 0x20;
+            for k in 0..0x10u32 {
+                let w = c.bus.read32(old_view + 4 * k);
+                c.bus.write32(new_view + 4 * k, w);
+            }
         });
     }
 }

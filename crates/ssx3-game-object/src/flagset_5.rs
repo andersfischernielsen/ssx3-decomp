@@ -9,27 +9,24 @@
 //! setter is the only one), so the call logs match the generated body's.
 //!
 //! `Fence_BuildMesh` (0x0034_d1e8) is typed here: the manager's virtual `GetMeshQuad` call (slot 97
-//! at `vt+0x308`/`0x30c`) is lent the `0x300`-byte frame as `a3 = frame` (`pos[4]`, `0x30` bytes),
-//! `t0 = frame+0x30` (`quv[4]`, `0x20` bytes) and `t1 = frame+0x50` (`qcol[4]`, `0x40` bytes) and
-//! the body reads the three arrays back from the frame (the accepted `with_stack` bridge; the
-//! callee is register-level and not in this file). The interpolated `uv[16]` (`frame+0x90`) and
-//! `col[16]` (`frame+0x110`) arrays are filled by typed code and lent, with `pos`, to the mesh's
-//! virtual vertex-fill call (slot 6 at `mesh->vt + 0x30`/`0x34`), then `Fence_UpdateVerts` is
-//! called by address.
+//! at `vt+0x308`/`0x30c`) is lent (`scratch::lend`) a `0x190`-byte block as `a3 = +0` (`pos[4]`,
+//! `0x30` bytes), `t0 = +0x30` (`quv[4]`, `0x20` bytes) and `t1 = +0x50` (`qcol[4]`, `0x40` bytes),
+//! read back once as Rust values. The interpolated `uv[16]` (`+0x90`) and `col[16]` (`+0x110`)
+//! arrays are filled by typed code in the same block and lent, with `pos`, to the mesh's virtual
+//! vertex-fill call (slot 6 at `mesh->vt + 0x30`/`0x34`), then `Fence_UpdateVerts` is called by
+//! address.
 //!
 //! Floats: the scalar `mul.s` (`wind * scale`) and the component `add.s` operations run on
 //! [`FpuF32`]; the VU0 `vmulx.xyzw`/`vmul.xyzw` lane scaling (`dir = (200,0,0)*s`, then each row
 //! `offs[i] = dir * D_0044AFD0[i]`) runs on [`VuF32`] in the old operation order. The 16-point
-//! `pts` array is built in Rust and written into a `0xc0`-byte guest scratch buffer at the old
-//! frame offset (`frame+0xb0` in the `0x180`-byte frame), then lent to the single mesh setter call
-//! (accepted bridge: typed-owned scratch, one call, not read back). The old body's VU0
-//! leftovers (VF3/VF4/VF5) and FPU scratch registers (`f0`..`f2`) are not reproduced: no caller
-//! reads them (the callers are `Fence_Update` and `Fence_BuildMesh`, both typed). The delay countdown before the bend-table loop has no effect besides
-//! cycles. The live `v0` is preserved as the function's return value: 0 when the mesh is null,
-//! otherwise the setter's whole `v0`.
+//! `pts` array is built in Rust and lent (`0xc0` bytes) to the single mesh setter call. The old
+//! body's VU0 leftovers (VF3/VF4/VF5) and FPU scratch registers (`f0`..`f2`) are not reproduced: no
+//! caller reads them (the callers are `Fence_Update` and `Fence_BuildMesh`, both typed). The delay
+//! countdown before the bend-table loop has no effect besides cycles. The live `v0` is preserved as
+//! the function's return value: 0 when the mesh is null, otherwise the setter's whole `v0`.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the lent `pts` buffer), the old VU0/FPU register leftovers, the table-read delay countdown,
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the old
+//! VU0/FPU register leftovers, the table-read delay countdown,
 //! event back-edge delivery timing (native code charges no cycles, so the 60 Hz fixtures never
 //! make an event due), and stale argument lanes for the mesh setter. Kernel services: none.
 
@@ -39,6 +36,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -65,10 +63,8 @@ const EDGE_POINTS: u32 = 8;
 const MESH_VTABLE: u32 = 0x04;
 const MESH_VERTS_SLOT: u32 = 0x18;
 
-/// The mesh setter's scratch frame: the old `0x180` frame with `pts` at `frame+0xb0` (the 16
-/// points occupy `0xc0` bytes up to `frame+0x170`, the old saved-`ra` slot).
-const FRAME_SIZE: u32 = 0x180;
-const PTS_OFFSET: u32 = 0xb0;
+/// The 16 grid points (12 bytes each) lent to the mesh setter.
+const PTS_BYTES: u32 = 2 * EDGE_POINTS * POINT_STRIDE;
 
 /// `cFenceNode` fields used by `Fence_BuildMesh`: the instance node (`+0x18`, flags at node `+8`)
 /// and the neighbour links (`+0x104`, `+0x108`).
@@ -90,9 +86,10 @@ const GRID_COLUMNS: u32 = 8;
 const GRID_ROWS: u32 = 2;
 const GRID_FLAGS: u32 = 0x6000_0000;
 
-/// The old `Fence_BuildMesh` frame (`0x300`): `pos[4]` at `+0`, `quv[4]` at `+0x30`, `qcol[4]` at
-/// `+0x50` (what `GetMeshQuad` writes), then `uv[16]` at `+0x90` and `col[16]` at `+0x110`.
-const BUILD_FRAME: u32 = 0x300;
+/// The block `Fence_BuildMesh` lends (the old frame's layout up to `col[16]`): `pos[4]` at `+0`,
+/// `quv[4]` at `+0x30`, `qcol[4]` at `+0x50` (what `GetMeshQuad` writes), then `uv[16]` at
+/// `+0x90` and `col[16]` at `+0x110`.
+const BUILD_BYTES: u32 = BUILD_COL + 16 * GRID_COLUMNS * GRID_ROWS;
 const BUILD_POS: u32 = 0x00;
 const BUILD_QUV: u32 = 0x30;
 const BUILD_QCOL: u32 = 0x50;
@@ -111,19 +108,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -156,53 +140,52 @@ pub fn fence_update_verts(c: &mut Cpu, this_full: u64) -> R<u64> {
     // (200, 0, 0) * s with the VU0 mvmulx broadcast; the w lane never reaches memory.
     let dir = [VuF32(0x4348_0000) * s, VuF32(0) * s, VuF32(0) * s];
 
-    with_frame(c, FRAME_SIZE, |c, frame| {
-        let pts = frame.wrapping_add(PTS_OFFSET);
+    // offs[i] = dir * D_0044AFD0[i] (VU0 vmul.xyzw).
+    let mut offs = [[VuF32(0); 3]; FENCE_BEND_ROWS as usize];
+    for i in 0..FENCE_BEND_ROWS {
+        let row = VuF32(rd32(c, FENCE_BEND_TABLE.wrapping_add(4 * i)));
+        offs[i as usize] = [dir[0] * row, dir[1] * row, dir[2] * row];
+    }
 
-        // offs[i] = dir * D_0044AFD0[i] (VU0 vmul.xyzw).
-        let mut offs = [[VuF32(0); 3]; FENCE_BEND_ROWS as usize];
-        for i in 0..FENCE_BEND_ROWS {
-            let row = VuF32(rd32(c, FENCE_BEND_TABLE.wrapping_add(4 * i)));
-            offs[i as usize] = [dir[0] * row, dir[1] * row, dir[2] * row];
+    // The eight top points, then the eight bottom points.
+    let both_edges = rd32(c, fence.wrapping_add(FENCE_MODE)) == 1;
+    let mut pts = [[0u32; 3]; 2 * EDGE_POINTS as usize];
+    for i in 0..EDGE_POINTS {
+        let top = fence.wrapping_add(FENCE_TOP).wrapping_add(POINT_STRIDE * i);
+        let bottom = fence
+            .wrapping_add(FENCE_BOTTOM)
+            .wrapping_add(POINT_STRIDE * i);
+        let off = offs[i as usize];
+        for k in 0..3u32 {
+            let p = FpuF32(rd32(c, top.wrapping_add(4 * k))) + FpuF32(off[k as usize].0);
+            pts[i as usize][k as usize] = p.0;
         }
-
-        let both_edges = rd32(c, fence.wrapping_add(FENCE_MODE)) == 1;
-        for i in 0..EDGE_POINTS {
-            let top = fence.wrapping_add(FENCE_TOP).wrapping_add(POINT_STRIDE * i);
-            let bottom = fence
-                .wrapping_add(FENCE_BOTTOM)
-                .wrapping_add(POINT_STRIDE * i);
-            let top_pt = pts.wrapping_add(POINT_STRIDE * i);
-            let bottom_pt = pts.wrapping_add(POINT_STRIDE * (i + EDGE_POINTS));
-            for k in 0..3u32 {
-                let off = 4 * k;
-                let p =
-                    FpuF32(rd32(c, top.wrapping_add(off))) + FpuF32(offs[i as usize][k as usize].0);
-                wr32(c, top_pt.wrapping_add(off), p.0);
-            }
-            if both_edges {
-                for k in 0..3u32 {
-                    let off = 4 * k;
-                    let p = FpuF32(rd32(c, bottom.wrapping_add(off)))
-                        + FpuF32(offs[i as usize][k as usize].0);
-                    wr32(c, bottom_pt.wrapping_add(off), p.0);
-                }
+        for k in 0..3u32 {
+            let v = rd32(c, bottom.wrapping_add(4 * k));
+            pts[(i + EDGE_POINTS) as usize][k as usize] = if both_edges {
+                (FpuF32(v) + FpuF32(off[k as usize].0)).0
             } else {
-                for k in 0..3u32 {
-                    let off = 4 * k;
-                    let v = rd32(c, bottom.wrapping_add(off));
-                    wr32(c, bottom_pt.wrapping_add(off), v);
-                }
+                v
+            };
+        }
+    }
+
+    let mesh = rd32(c, fence.wrapping_add(FENCE_MESH));
+    let vt = rd32(c, mesh.wrapping_add(MESH_VTABLE));
+    let delta = c.lh(vt.wrapping_add(MESH_VERTS_SLOT)) as u32;
+    let target = rd32(c, vt.wrapping_add(MESH_VERTS_SLOT + 4));
+    lend(c, PTS_BYTES, |c, at| {
+        for (i, p) in pts.iter().enumerate() {
+            for (k, v) in p.iter().enumerate() {
+                wr32(
+                    c,
+                    at.wrapping_add(POINT_STRIDE * i as u32 + 4 * k as u32),
+                    *v,
+                );
             }
         }
-
-        let mesh = rd32(c, fence.wrapping_add(FENCE_MESH));
-        let vt = rd32(c, mesh.wrapping_add(MESH_VTABLE));
-        let delta = c.lh(vt.wrapping_add(MESH_VERTS_SLOT)) as u32;
-        let target = rd32(c, vt.wrapping_add(MESH_VERTS_SLOT + 4));
         let a0 = sx(mesh.wrapping_add(delta));
-        let a1 = sx(pts);
-        call_full(c, target, [a0, a1, 0, 0, 0, 0, 0, 0])
+        call_full(c, target, [a0, sx(at), 0, 0, 0, 0, 0, 0])
     })
 }
 
@@ -231,28 +214,31 @@ pub fn fence_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
     let flags = rd32(c, node.wrapping_add(NODE_FLAGS));
     wr32(c, node.wrapping_add(NODE_FLAGS), (flags & !2) | 4);
 
-    with_frame(c, BUILD_FRAME, |c, frame| {
-        // self->mesh = ctx->CreateMesh(8, 2, 0x60000000).
-        let vt = rd32(c, mgr.wrapping_add(CTX_VTABLE));
-        let delta = c.lh(vt.wrapping_add(CTX_SLOT_CREATE_MESH)) as u32;
-        let create = rd32(c, vt.wrapping_add(CTX_SLOT_CREATE_MESH + 4));
-        let mesh = call_full(
-            c,
-            create,
-            [
-                sx(mgr.wrapping_add(delta)),
-                GRID_COLUMNS as u64,
-                GRID_ROWS as u64,
-                GRID_FLAGS as u64,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
-        wr32(c, fence.wrapping_add(FENCE_MESH), mesh as u32);
+    // self->mesh = ctx->CreateMesh(8, 2, 0x60000000).
+    let vt = rd32(c, mgr.wrapping_add(CTX_VTABLE));
+    let delta = c.lh(vt.wrapping_add(CTX_SLOT_CREATE_MESH)) as u32;
+    let create = rd32(c, vt.wrapping_add(CTX_SLOT_CREATE_MESH + 4));
+    let mesh = call_full(
+        c,
+        create,
+        [
+            sx(mgr.wrapping_add(delta)),
+            GRID_COLUMNS as u64,
+            GRID_ROWS as u64,
+            GRID_FLAGS as u64,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    wr32(c, fence.wrapping_add(FENCE_MESH), mesh as u32);
 
-        // ctx->GetMeshQuad(node, 0, pos, quv, qcol): the callee fills the three arrays in the frame.
+    // The quad `GetMeshQuad` fills (`pos` is handed on to the fill too) and the grid's `uv`/`col`
+    // arrays are one lent block.
+    lend(c, BUILD_BYTES, |c, frame| {
+        // ctx->GetMeshQuad(node, 0, pos, quv, qcol): the callee fills the three arrays, read back
+        // once.
         let vt = rd32(c, mgr.wrapping_add(CTX_VTABLE));
         let delta = c.lh(vt.wrapping_add(CTX_SLOT_GET_QUAD)) as u32;
         let quad = rd32(c, vt.wrapping_add(CTX_SLOT_GET_QUAD + 4));
@@ -271,6 +257,9 @@ pub fn fence_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
                 0,
             ],
         )?;
+        let q: [u32; (BUILD_UV / 4) as usize] =
+            std::array::from_fn(|i| rd32(c, frame.wrapping_add(4 * i as u32)));
+        let qf = |off: u32| FpuF32(q[(off / 4) as usize]);
 
         let step = FpuF32(rd32(c, gp.wrapping_sub(GP_COLUMN_STEP)));
         let at = |off: u32| frame.wrapping_add(off);
@@ -279,19 +268,19 @@ pub fn fence_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
             let top = fence.wrapping_add(FENCE_TOP + POINT_STRIDE * i);
             let bottom = fence.wrapping_add(FENCE_BOTTOM + POINT_STRIDE * i);
             for k in 0..3u32 {
-                let p0 = FpuF32(rd32(c, at(BUILD_POS + 4 * k)));
-                let p1 = FpuF32(rd32(c, at(BUILD_POS + POINT_STRIDE + 4 * k)));
+                let p0 = qf(BUILD_POS + 4 * k);
+                let p1 = qf(BUILD_POS + POINT_STRIDE + 4 * k);
                 wr32(c, top.wrapping_add(4 * k), lerp(p0, p1, t, step).0);
-                let p2 = FpuF32(rd32(c, at(BUILD_POS + 2 * POINT_STRIDE + 4 * k)));
-                let p3 = FpuF32(rd32(c, at(BUILD_POS + 3 * POINT_STRIDE + 4 * k)));
+                let p2 = qf(BUILD_POS + 2 * POINT_STRIDE + 4 * k);
+                let p3 = qf(BUILD_POS + 3 * POINT_STRIDE + 4 * k);
                 wr32(c, bottom.wrapping_add(4 * k), lerp(p2, p3, t, step).0);
             }
             for k in 0..2u32 {
-                let q0 = FpuF32(rd32(c, at(BUILD_QUV + 4 * k)));
-                let q1 = FpuF32(rd32(c, at(BUILD_QUV + 8 + 4 * k)));
+                let q0 = qf(BUILD_QUV + 4 * k);
+                let q1 = qf(BUILD_QUV + 8 + 4 * k);
                 wr32(c, at(BUILD_UV + 8 * i + 4 * k), lerp(q0, q1, t, step).0);
-                let q2 = FpuF32(rd32(c, at(BUILD_QUV + 16 + 4 * k)));
-                let q3 = FpuF32(rd32(c, at(BUILD_QUV + 24 + 4 * k)));
+                let q2 = qf(BUILD_QUV + 16 + 4 * k);
+                let q3 = qf(BUILD_QUV + 24 + 4 * k);
                 wr32(
                     c,
                     at(BUILD_UV + 8 * (i + GRID_COLUMNS) + 4 * k),
@@ -301,11 +290,11 @@ pub fn fence_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
             wr32(c, at(BUILD_COL + 16 * i), FpuF32::ONE.0);
             wr32(c, at(BUILD_COL + 16 * (i + GRID_COLUMNS)), FpuF32::ONE.0);
             for k in 1..4u32 {
-                let c0 = FpuF32(rd32(c, at(BUILD_QCOL + 4 * k)));
-                let c1 = FpuF32(rd32(c, at(BUILD_QCOL + 16 + 4 * k)));
+                let c0 = qf(BUILD_QCOL + 4 * k);
+                let c1 = qf(BUILD_QCOL + 16 + 4 * k);
                 wr32(c, at(BUILD_COL + 16 * i + 4 * k), lerp(c0, c1, t, step).0);
-                let c2 = FpuF32(rd32(c, at(BUILD_QCOL + 32 + 4 * k)));
-                let c3 = FpuF32(rd32(c, at(BUILD_QCOL + 48 + 4 * k)));
+                let c2 = qf(BUILD_QCOL + 32 + 4 * k);
+                let c3 = qf(BUILD_QCOL + 48 + 4 * k);
                 wr32(
                     c,
                     at(BUILD_COL + 16 * (i + GRID_COLUMNS) + 4 * k),
@@ -314,7 +303,7 @@ pub fn fence_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
             }
         }
 
-        // mesh->vt[6].fn(mesh, pos, col, uv), then rebuild the grid.
+        // mesh->vt[6].fn(mesh, pos, col, uv).
         let mesh = rd32(c, fence.wrapping_add(FENCE_MESH));
         let mesh_vt = rd32(c, mesh.wrapping_add(MESH_VTABLE));
         let delta = c.lh(mesh_vt.wrapping_add(MESH_FILL_SLOT)) as u32;
@@ -332,10 +321,11 @@ pub fn fence_build_mesh(c: &mut Cpu, this_full: u64) -> R<()> {
                 0,
                 0,
             ],
-        )?;
-        call_full(c, FENCE_UPDATE_VERTS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+        )
+    })?;
+    // Rebuild the grid.
+    call_full(c, FENCE_UPDATE_VERTS, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -539,12 +529,19 @@ mod tests {
     /// three lent arrays out of the stack window.
     const FILL_FN: u32 = 0x0034_c2e0;
 
+    /// A journaled register: a pointer into the stack window below the fixture's `sp` (the two
+    /// sides lay their lent buffers out differently there) is one token, as in the call log.
+    fn stack_token(v: u64) -> u64 {
+        let sp = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(sp.wrapping_sub(0x4000)..sp))
+    }
+
     fn fake_fill(c: &mut Cpu) {
         if c.bus.read32(GATE2) != MAGIC2 {
             return fall_back(c, prev_cell(fake_fill), ssx3_ee::s11::f_0034c2e0__generated);
         }
         for (i, r) in [A0, A1, A2, A3].into_iter().enumerate() {
-            let v = c.g[r][0];
+            let v = stack_token(c.g[r][0]);
             c.bus.write64(BM_JOURNAL + 8 * i as u32, v);
         }
         // pos[4] (a1, 0x30 bytes), col[16] (a2, 0x100 bytes), uv[16] (a3, 0x80 bytes).
@@ -638,15 +635,20 @@ mod tests {
                 );
                 put32(c, BM_MVT + MESH_FILL_SLOT + 4, FILL_FN);
 
-                // What GetMeshQuad would have written: pos[4], quv[4] and qcol[4].
-                let frame = (c.g[SP][0] as u32).wrapping_sub(BUILD_FRAME);
-                for i in 0..0x90 / 4 {
+                // What GetMeshQuad would have written: pos[4], quv[4] and qcol[4], at the old
+                // body's frame (`sp - 0x300`) and in the block the typed side lends
+                // (`sp - BUILD_BYTES`, aligned).
+                let sp = c.g[SP][0] as u32;
+                let frame = sp.wrapping_sub(0x300);
+                let lent = sp.wrapping_sub(BUILD_BYTES) & !0xf;
+                for i in 0..BUILD_UV / 4 {
                     let v = if seed % 3 == 0 {
                         r.edge_f32()
                     } else {
                         r.f32(200.0)
                     };
                     put32(c, frame + 4 * i, v);
+                    put32(c, lent + 4 * i, v);
                 }
                 let step = if seed % 4 == 0 {
                     r.edge_f32()

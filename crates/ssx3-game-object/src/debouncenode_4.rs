@@ -11,9 +11,9 @@
 //!
 //! `Conveyor_Render` (0x00343588) is native: the visibility test and box cull go through the shared
 //! graphics-manager helpers (`deadfadenode::instance_visible`, `view_cull`), whose view-data buffer
-//! is a `with_stack` buffer of the old frame's size (`0x60` bytes) lent to the slot-43 and slot-93
-//! calls and not read back; the draw (slot 96) gets the global matrix with the belt's UV scroll in
-//! its translation row's `x`/`y`.
+//! is guest memory lent (`scratch::lend`) at the old frame's size (`0x60` bytes) to the slot-43 and
+//! slot-93 calls and not read back; the draw (slot 96) gets the global matrix with the belt's UV
+//! scroll in its translation row's `x`/`y`.
 //!
 //! Floats: `Conveyor_v42` performs the PS2 VU0 matrix/vector operations (`vmula`/`vmadda`/
 //! `vmadd`, `vsub`, `vadd`, `vmul`, `vsqrt`, `vrsqrt`, `vopmula`/`vopmsub`) through [`VuF32`], and
@@ -31,7 +31,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::deadfadenode::{
-    GFX_VTABLE, GP_GRAPHICS, RENDER_FRAME, copy_global_matrix, view_cull, with_stack, write_boxes,
+    GFX_VTABLE, GP_GRAPHICS, RENDER_FRAME, copy_global_matrix, view_cull, write_boxes,
 };
 use crate::debouncenode::CrowdGroup3d;
 use crate::events::{deliver_event_here, event_due};
@@ -39,6 +39,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, current_cache, instance_loaded, world_resource};
 
 type R<T> = Result<T, Unwound>;
@@ -528,7 +529,7 @@ pub fn conveyor_render(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS));
-    with_stack(c, RENDER_FRAME, |c, buf| {
+    lend(c, RENDER_FRAME, |c, buf| {
         let inst = rd32(c, this.wrapping_add(NODE_INSTANCE));
         let mut b = [0u32; 6];
         for (i, w) in b.iter_mut().enumerate() {

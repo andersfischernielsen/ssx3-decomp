@@ -8,18 +8,17 @@
 //! cross calls by pointer.
 //!
 //! `MultiSplineModifier_v11` (0x0035b418) is native since n47: its `0x40`-byte matrix buffer
-//! (the old frame's `frame+0`, written by the virtual slot-43 method on the world
-//! (`vt+0x158`, returning its matrix through the hidden `a0` pointer) and passed on as `a3` to
-//! the slot-93 hit test (`vt+0x2e8`)) is a four-quadword frame cell lent to those two virtual
-//! calls (accepted bridge: both targets are register-level virtuals with no owned core; typed
-//! code never reads the matrix).
+//! (written by the virtual slot-43 method on the world (`vt+0x158`, returning its matrix through
+//! the hidden `a0` pointer) and passed on as `a3` to the slot-93 hit test (`vt+0x2e8`)) is lent
+//! (`scratch::lend`) to those two virtual calls of each element (both targets are register-level
+//! virtuals with no owned core; typed code never reads the matrix).
 //!
 //! Floats: scalar arithmetic (`mul_s`, `div_s`, `sqrt_s`, `add_s`, `sub_s`, `neg_s`, `abs_s`,
 //! comparisons) uses [`FpuF32`] in the old operation order; VU0 vector arithmetic uses
 //! [`VuF32`] with the same add/sub/mul/madd/msub/rsqrt operation order. VU0 register/FMAC
 //! leftovers are not reproduced (no consumer is known; the boundary oracle compares RAM and
-//! calls). `MultiSplineModifier_v24` copies the old element box into a typed-filled `0xc0`-byte
-//! scratch frame and lends it to its one `SpatialHash_Update` call (accepted Rule 4 bridge);
+//! calls). `MultiSplineModifier_v24` keeps the old element box in Rust and lends it to each
+//! `SpatialHash_Update` call;
 //! `SplineModifier_ctor_2` reads the `D_004FF120` quad from guest memory and the two gp-relative
 //! `.lit4` constants are read from guest memory as the old bodies do.
 //!
@@ -33,7 +32,7 @@
 //! node instances stay guest.
 //!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers (apart from
-//! the `v24` scratch frame and the `v11` matrix cell); the old VU0/FPU register leftovers; stale
+//! the lent `v24` old box and `v11` matrix); the old VU0/FPU register leftovers; stale
 //! argument registers for callees that ignore them; the event back-edges of the loops (native
 //! code charges no cycles, so no event becomes due inside them). Kernel services: none. No other
 //! function is held out of `TYPED`.
@@ -48,6 +47,7 @@ use ssx3_game_base::obj_node::{
     MODIFIER_BOX_AT, NODE_BOX_AT, adopt_box, mod_link_next, mod_link_prev, read_box,
     set_mod_link_next, set_mod_link_prev, with_box, with_mod_link,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world_tables::{adopt_words, set_table_word, table_word};
 use ssx3_game_intersect::transform_modifiers::{
     MULTI_CURSOR_AT, MultiSplineModifier, SPLINE_CURSOR_AT, SplineCursor, SplineModifier,
@@ -194,19 +194,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 // --- SplineModifier_ctor_2 (0x003595d8). -------------------------------------------------------
@@ -503,74 +490,74 @@ pub fn multi_spline_modifier_v24(c: &mut Cpu, this: u32) -> R<()> {
     if c.read_object(this, |m: &MultiSplineModifier| m.count) <= 1 {
         return Ok(());
     }
-    with_frame(c, 0xc0, |c, frame| {
-        let mut i: i32 = 1;
-        loop {
-            let offset = (i as u32).wrapping_mul(MS_ELEM_SIZE);
-            let s2 = (i as u32) << 2;
-            let (boxes, radius, insts) = c.read_object(this, |m: &MultiSplineModifier| {
-                (m.nodes, VuF32(m.radius.to_bits()), m.node_instances)
-            });
-            i = i.wrapping_add(1);
-            // The node's box: a `tBoundBox` keyed at `node + 0x30` (adopted by `AllocArrays`).
-            let bx = boxes.wrapping_add(offset).wrapping_add(NODE_BOX_AT);
-            let inst_slot = insts.wrapping_add(s2);
-            // Save the old box for the spatial-hash update.
-            let (old_min, old_max) = read_box(c, bx, |b| (lanes(b.min), lanes(b.max)));
-            wrq(c, frame, old_min);
-            wrq(c, frame.wrapping_add(0x10), old_max);
-            let ext = [radius, radius, radius, VuF32::ZERO];
-            // box.min = instPos(i) - ext
-            let inst1 = table_word(c, inst_slot);
-            let pos1 = rdq(c, inst1.wrapping_add(MS_INST_POS));
-            let min: [VuF32; 4] = std::array::from_fn(|l| pos1[l] - ext[l]);
-            with_box(c, bx, |b| b.min = floats(min));
-            // Read the instance and its position again after the store.
-            let inst2 = table_word(c, inst_slot);
-            let pos2 = rdq(c, inst2.wrapping_add(MS_INST_POS));
-            let max: [VuF32; 4] = std::array::from_fn(|l| pos2[l] + ext[l]);
-            with_box(c, bx, |b| b.max = floats(max));
-            // Instance pointer for the update, then World_GetNash().
-            let inst_full = sx(table_word(c, inst_slot));
-            let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
-            let boxes3 = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
-            let new_box = boxes3.wrapping_add(offset).wrapping_add(NODE_BOX_AT);
+    let mut i: i32 = 1;
+    loop {
+        let offset = (i as u32).wrapping_mul(MS_ELEM_SIZE);
+        let s2 = (i as u32) << 2;
+        let (boxes, radius, insts) = c.read_object(this, |m: &MultiSplineModifier| {
+            (m.nodes, VuF32(m.radius.to_bits()), m.node_instances)
+        });
+        i = i.wrapping_add(1);
+        // The node's box: a `tBoundBox` keyed at `node + 0x30` (adopted by `AllocArrays`).
+        let bx = boxes.wrapping_add(offset).wrapping_add(NODE_BOX_AT);
+        let inst_slot = insts.wrapping_add(s2);
+        // Save the old box for the spatial-hash update.
+        let (old_min, old_max) = read_box(c, bx, |b| (lanes(b.min), lanes(b.max)));
+        let ext = [radius, radius, radius, VuF32::ZERO];
+        // box.min = instPos(i) - ext
+        let inst1 = table_word(c, inst_slot);
+        let pos1 = rdq(c, inst1.wrapping_add(MS_INST_POS));
+        let min: [VuF32; 4] = std::array::from_fn(|l| pos1[l] - ext[l]);
+        with_box(c, bx, |b| b.min = floats(min));
+        // Read the instance and its position again after the store.
+        let inst2 = table_word(c, inst_slot);
+        let pos2 = rdq(c, inst2.wrapping_add(MS_INST_POS));
+        let max: [VuF32; 4] = std::array::from_fn(|l| pos2[l] + ext[l]);
+        with_box(c, bx, |b| b.max = floats(max));
+        // Instance pointer for the update, then World_GetNash().
+        let inst_full = sx(table_word(c, inst_slot));
+        let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
+        let boxes3 = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
+        let new_box = boxes3.wrapping_add(offset).wrapping_add(NODE_BOX_AT);
+        lend(c, 0x20, |c, old| {
+            wrq(c, old, old_min);
+            wrq(c, old.wrapping_add(0x10), old_max);
             call_full(
                 c,
                 SPATIAL_HASH_UPDATE,
-                [nash, 0, inst_full, sx(new_box), sx(frame), 0, 0, 0],
-            )?;
-            // Copy the box min into instance +0x60/+0x64/+0x68.
-            let (boxes4, insts4) =
-                c.read_object(this, |m: &MultiSplineModifier| (m.nodes, m.node_instances));
-            let bx4 = boxes4.wrapping_add(offset).wrapping_add(NODE_BOX_AT);
-            let min = read_box(c, bx4, |b| b.min.map(f32::to_bits));
-            let inst4 = table_word(c, insts4.wrapping_add(s2));
-            for (k, v) in min.into_iter().take(3).enumerate() {
-                c.sw(inst4.wrapping_add(MS_INST_BOX_MIN + 4 * k as u32), v as u64);
-            }
-            // Copy the box max into instance +0x6c/+0x70/+0x74 (the box read again after the
-            // instance stores).
-            let max = read_box(c, bx4, |b| b.max.map(f32::to_bits));
-            let inst5 = table_word(c, insts4.wrapping_add(s2));
-            for (k, v) in max.into_iter().take(3).enumerate() {
-                c.sw(inst5.wrapping_add(MS_INST_BOX_MAX + 4 * k as u32), v as u64);
-            }
-            let count_now = c.read_object(this, |m: &MultiSplineModifier| m.count) as i64;
-            let more = (i as i64) < count_now;
-            if !more {
-                break;
-            }
+                [nash, 0, inst_full, sx(new_box), sx(old), 0, 0, 0],
+            )
+        })?;
+        // Copy the box min into instance +0x60/+0x64/+0x68.
+        let (boxes4, insts4) =
+            c.read_object(this, |m: &MultiSplineModifier| (m.nodes, m.node_instances));
+        let bx4 = boxes4.wrapping_add(offset).wrapping_add(NODE_BOX_AT);
+        let min = read_box(c, bx4, |b| b.min.map(f32::to_bits));
+        let inst4 = table_word(c, insts4.wrapping_add(s2));
+        for (k, v) in min.into_iter().take(3).enumerate() {
+            c.sw(inst4.wrapping_add(MS_INST_BOX_MIN + 4 * k as u32), v as u64);
         }
-        Ok(())
-    })
+        // Copy the box max into instance +0x6c/+0x70/+0x74 (the box read again after the
+        // instance stores).
+        let max = read_box(c, bx4, |b| b.max.map(f32::to_bits));
+        let inst5 = table_word(c, insts4.wrapping_add(s2));
+        for (k, v) in max.into_iter().take(3).enumerate() {
+            c.sw(inst5.wrapping_add(MS_INST_BOX_MAX + 4 * k as u32), v as u64);
+        }
+        let count_now = c.read_object(this, |m: &MultiSplineModifier| m.count) as i64;
+        let more = (i as i64) < count_now;
+        if !more {
+            break;
+        }
+    }
+    Ok(())
 }
 
 // --- MultiSplineModifier_v11 (0x0035b418). -----------------------------------------------------
 
 /// `void MultiSplineModifier_v11(MultiSplineModifier* self)` (0x35b418, `render`): invoke the
 /// dirty callback (vtable slot 3) when `+0x30` is set; then for every element `1..count` ask the
-/// world for its matrix (slot 43, into a frame cell) and run the box hit test (slot 93, box
+/// world for its matrix (slot 43, into a lent buffer) and run the box hit test (slot 93, box
 /// `boxes[i]+0x30`/`+0x40`, that matrix). A hit test answering exactly `1` does nothing more;
 /// otherwise the model's object places the instance (`insts[i]+0x10`, mode at `+0x38`, slot 33)
 /// and sets its draw flags (slot 5: `0x420` when the test answered non-zero, else `0x400`).
@@ -584,15 +571,16 @@ pub fn multi_spline_modifier_v11(c: &mut Cpu, this: u32) -> R<()> {
     let world_at = (c.g[GP][0] as u32).wrapping_add(GP_WORLD);
     let world = rd32(c, world_at);
     if count > 1 {
-        with_frame(c, 0x40, |c, matrix| {
-            let mut i: i32 = 1;
-            loop {
-                let vt = rd32(c, world.wrapping_add(WORLD_VTABLE));
-                let boxes = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
-                let elem = boxes.wrapping_add((i as u32).wrapping_mul(MS_ELEM_SIZE));
-                let hit_delta = c.lh(vt.wrapping_add(WORLD_SLOT_HIT_TEST * 8)) as u32;
-                let matrix_delta = c.lh(vt.wrapping_add(WORLD_SLOT_MATRIX * 8)) as u32;
-                let matrix_fn = rd32(c, vt.wrapping_add(WORLD_SLOT_MATRIX * 8 + 4));
+        let mut i: i32 = 1;
+        loop {
+            let vt = rd32(c, world.wrapping_add(WORLD_VTABLE));
+            let boxes = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
+            let elem = boxes.wrapping_add((i as u32).wrapping_mul(MS_ELEM_SIZE));
+            let hit_delta = c.lh(vt.wrapping_add(WORLD_SLOT_HIT_TEST * 8)) as u32;
+            let matrix_delta = c.lh(vt.wrapping_add(WORLD_SLOT_MATRIX * 8)) as u32;
+            let matrix_fn = rd32(c, vt.wrapping_add(WORLD_SLOT_MATRIX * 8 + 4));
+            // The matrix the world writes and the hit test reads, lent to both calls.
+            let hit = lend(c, 0x40, |c, matrix| {
                 call_full(
                     c,
                     matrix_fn,
@@ -608,7 +596,7 @@ pub fn multi_spline_modifier_v11(c: &mut Cpu, this: u32) -> R<()> {
                     ],
                 )?;
                 let hit_fn = rd32(c, vt.wrapping_add(WORLD_SLOT_HIT_TEST * 8 + 4));
-                let hit = call_full(
+                call_full(
                     c,
                     hit_fn,
                     [
@@ -621,29 +609,29 @@ pub fn multi_spline_modifier_v11(c: &mut Cpu, this: u32) -> R<()> {
                         0,
                         0,
                     ],
+                )
+            })?;
+            if hit != 1 {
+                let (insts, mode) = c.read_object(this, |m: &MultiSplineModifier| {
+                    (m.node_instances, m.anim_mats)
+                });
+                let item = table_word(c, insts.wrapping_add((i as u32) << 2));
+                gvcall(
+                    c,
+                    object,
+                    OBJECT_VTABLE,
+                    OBJECT_SLOT_PLACE,
+                    &[item.wrapping_add(INSTANCE_MATRIX), mode],
                 )?;
-                if hit != 1 {
-                    let (insts, mode) = c.read_object(this, |m: &MultiSplineModifier| {
-                        (m.node_instances, m.anim_mats)
-                    });
-                    let item = table_word(c, insts.wrapping_add((i as u32) << 2));
-                    gvcall(
-                        c,
-                        object,
-                        OBJECT_VTABLE,
-                        OBJECT_SLOT_PLACE,
-                        &[item.wrapping_add(INSTANCE_MATRIX), mode],
-                    )?;
-                    let mode = c.read_object(this, |m: &MultiSplineModifier| m.anim_mats);
-                    let flags = if hit == 0 { FLAGS_MISS } else { FLAGS_HIT };
-                    gvcall(c, object, OBJECT_VTABLE, OBJECT_SLOT_FLAGS, &[mode, flags])?;
-                }
-                i = i.wrapping_add(1);
-                if i >= c.read_object(this, |m: &MultiSplineModifier| m.count) {
-                    return Ok(());
-                }
+                let mode = c.read_object(this, |m: &MultiSplineModifier| m.anim_mats);
+                let flags = if hit == 0 { FLAGS_MISS } else { FLAGS_HIT };
+                gvcall(c, object, OBJECT_VTABLE, OBJECT_SLOT_FLAGS, &[mode, flags])?;
             }
-        })?;
+            i = i.wrapping_add(1);
+            if i >= c.read_object(this, |m: &MultiSplineModifier| m.count) {
+                break;
+            }
+        }
     }
     if c.read_object(this, |m: &MultiSplineModifier| m.draw_path) != 0 {
         gcall(

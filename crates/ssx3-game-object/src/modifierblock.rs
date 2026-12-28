@@ -12,17 +12,17 @@
 //! register-level stay `call_full` calls by address with whole 64-bit argument lanes (same-unit
 //! calls included), so the call logs match the generated bodies'.
 //!
-//! Accepted Rule 4 bridges: `ModifierBlock_Save` builds its `0x34`-byte header in Rust and copies
-//! it into a `0x40`-byte scratch frame for its single `stream->Write` call (the old frame's space
-//! below saved `ra`); `SkyBox_Render` builds the view matrix in a `0x50`-byte scratch frame and
-//! lends it to its single `DrawModel` call.
+//! Guest memory lent to a callee (`scratch::lend`): `ModifierBlock_Save` builds its `0x34`-byte
+//! header in Rust and writes it into lent memory for its single `stream->Write` call;
+//! `SkyBox_Render` builds the view matrix (camera eye as the translation row) in Rust and lends
+//! it to its single `DrawModel` call.
 //!
 //! Floats: `FlexBridge_SpringsInit` performs the two PS2 float operations (`mul.s`, `div.s` with
 //! `cvt.s.w` of the node count minus one) through [`FpuF32`]; all other functions only copy raw
 //! float bits. `SkyBox_Render` leaves `1.0f` (`0x3f80_0000`) in `f12` for `DrawModel`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the two scratch buffers above), event back-edge delivery in the list walks (dropped: native
+//! the two lent buffers above), event back-edge delivery in the list walks (dropped: native
 //! code charges no cycles), stale incoming argument
 //! registers for callees that ignore them, and incidental `v0` leftovers on void paths. Kernel
 //! services: none.
@@ -37,6 +37,7 @@ use ssx3_game_base::obj_node::{
     BLOCK_EFFECTS, BLOCK_RAILS, adopt_mod_link, mod_link_next, with_links, with_mod_link,
 };
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::instance_count;
 use ssx3_game_base::view_man::{current_view, view_camera};
 use ssx3_game_base::world::{Resource, section_resource, world_cache};
@@ -97,7 +98,6 @@ const HDR_RAIL_COUNT: u32 = 0x10;
 const HDR_EFFECT_TYPES: u32 = 0x14;
 const HDR_EFFECT_TYPES_LEN: u32 = 32;
 const HDR_BYTES: u32 = 0x34;
-const HDR_SCRATCH: u32 = 0x40;
 
 // Modifier layouts and vtable slots. The link words (`+0x00`, `+0x04`) are `ModLink`s.
 /// `cEffectLink`/`cRailLink`'s vptr (stays guest).
@@ -168,7 +168,8 @@ const DRAW_MODEL_FLAGS: u64 = 0x5420;
 const INSTANCE_FLAGS: u32 = 0x08;
 const INSTANCE_MODEL: u32 = 0x80;
 const MODEL_MATERIAL: u32 = 0x0c;
-const MATRIX_SCRATCH: u32 = 0x50;
+/// The view matrix lent to `DrawModel`.
+const MATRIX_BYTES: u32 = 0x40;
 
 // The section file, for the fixtures of `cSkyBox::setSection`.
 #[cfg(test)]
@@ -200,18 +201,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// Load vtable slot `off` `{ i16 delta; i16; u32 fn }` from the table at `vt` as `(delta, fn)`.
@@ -588,12 +577,12 @@ pub fn modifier_block_save(c: &mut Cpu, block_full: u64, stream_full: u64) -> R<
     }
 
     // stream->Write(&h, 0x34).
-    with_frame(c, HDR_SCRATCH, |c, frame| -> R<()> {
-        write_header(c, frame, &h);
+    lend(c, HDR_BYTES, |c, at| -> R<()> {
+        write_header(c, at, &h);
         let vt = rd32(c, stream);
         let (delta, target) = vtable_slot(c, vt, SLOT_DTOR);
         let a0 = sx(stream.wrapping_add(delta));
-        call_full(c, target, [a0, sx(frame), HDR_BYTES as u64, 0, 0, 0, 0, 0])?;
+        call_full(c, target, [a0, sx(at), HDR_BYTES as u64, 0, 0, 0, 0, 0])?;
         Ok(())
     })?;
 
@@ -687,81 +676,83 @@ pub fn skybox_render(c: &mut Cpu, this_full: u64) -> R<()> {
     }
     let rend = rd32(c, gp.wrapping_add(GP_RENDERER));
 
-    with_frame(c, MATRIX_SCRATCH, |c, frame| -> R<()> {
-        // Copy the view matrix into the scratch frame.
-        for row in 0..4u32 {
-            let v = c.bus.read128(VIEW_MATRIX.wrapping_add(0x10 * row));
-            c.bus.write128(frame.wrapping_add(0x10 * row), v);
-        }
-        let view_index = call_full(c, WORLD_GET_VIEW_INDEX, [0; 8])?;
-        let eye_ptr = call_full(c, WORLD_GET_CAMERA_EYE, [view_index, 0, 0, 0, 0, 0, 0, 0])?;
-        let [e0, e1, e2, e3] =
-            c.read_object::<GameCamera, _>((eye_ptr as u32).wrapping_sub(CAMERA_POSE), |g| g.eye);
-        let eye = e0 as u128 | (e1 as u128) << 32 | (e2 as u128) << 64 | (e3 as u128) << 96;
-        c.bus.write128(frame.wrapping_add(0x30), eye);
+    // The view matrix, its translation row replaced by the camera eye below.
+    let mut matrix = [0u128; 4];
+    for (row, m) in matrix.iter_mut().enumerate() {
+        *m = c.bus.read128(VIEW_MATRIX.wrapping_add(0x10 * row as u32));
+    }
+    let view_index = call_full(c, WORLD_GET_VIEW_INDEX, [0; 8])?;
+    let eye_ptr = call_full(c, WORLD_GET_CAMERA_EYE, [view_index, 0, 0, 0, 0, 0, 0, 0])?;
+    let [e0, e1, e2, e3] =
+        c.read_object::<GameCamera, _>((eye_ptr as u32).wrapping_sub(CAMERA_POSE), |g| g.eye);
+    matrix[3] = e0 as u128 | (e1 as u128) << 32 | (e2 as u128) << 64 | (e3 as u128) << 96;
 
-        // Push: copy the top 0x14-byte record over the next one (bytewise: the record stride
-        // is not 8-byte aligned and the old body used the ldl/ldr/sdl/sdr pairs).
-        let top = rd32(c, rend.wrapping_add(RS_TOP));
-        for i in 0..RS_SIZE {
-            let b = c.bus.read8(top.wrapping_add(i));
-            c.bus.write8(top.wrapping_add(RS_SIZE).wrapping_add(i), b);
-        }
-        let top = rd32(c, rend.wrapping_add(RS_TOP));
-        let next_top = top.wrapping_add(RS_SIZE);
-        c.sw(rend.wrapping_add(RS_TOP), next_top as u64);
+    // Push: copy the top 0x14-byte record over the next one (bytewise: the record stride
+    // is not 8-byte aligned and the old body used the ldl/ldr/sdl/sdr pairs).
+    let top = rd32(c, rend.wrapping_add(RS_TOP));
+    for i in 0..RS_SIZE {
+        let b = c.bus.read8(top.wrapping_add(i));
+        c.bus.write8(top.wrapping_add(RS_SIZE).wrapping_add(i), b);
+    }
+    let top = rd32(c, rend.wrapping_add(RS_TOP));
+    let next_top = top.wrapping_add(RS_SIZE);
+    c.sw(rend.wrapping_add(RS_TOP), next_top as u64);
 
-        // Layer 0, remembering the old layer.
-        let layer_word = rd32(c, top.wrapping_add(RS_SIZE + RS_LAYER_WORD));
-        c.sw(
-            top.wrapping_add(RS_SIZE + RS_LAYER_WORD),
-            (layer_word & LAYER_KEEP) as u64,
-        );
-        let old_layer = (layer_word & 0x3e0) >> 5;
+    // Layer 0, remembering the old layer.
+    let layer_word = rd32(c, top.wrapping_add(RS_SIZE + RS_LAYER_WORD));
+    c.sw(
+        top.wrapping_add(RS_SIZE + RS_LAYER_WORD),
+        (layer_word & LAYER_KEEP) as u64,
+    );
+    let old_layer = (layer_word & 0x3e0) >> 5;
 
-        // New record word 0: bit fields cleared/set as the old body does.
-        let new_top = rd32(c, rend.wrapping_add(RS_TOP));
-        let w0 = rd32(c, new_top);
-        wr32(c, new_top, w0 | 0x0c);
+    // New record word 0: bit fields cleared/set as the old body does.
+    let new_top = rd32(c, rend.wrapping_add(RS_TOP));
+    let w0 = rd32(c, new_top);
+    wr32(c, new_top, w0 | 0x0c);
 
-        let new_top = rd32(c, rend.wrapping_add(RS_TOP));
-        let w1 = rd32(c, new_top.wrapping_add(4));
-        wr32(
-            c,
-            new_top.wrapping_add(4),
-            (w1 & !0x0040_0000) | 0x0040_0000,
-        );
-        let new_top = rd32(c, rend.wrapping_add(RS_TOP));
-        let w1 = rd32(c, new_top.wrapping_add(4));
-        wr32(
-            c,
-            new_top.wrapping_add(4),
-            (w1 & !0x0180_0000) | 0x0100_0000,
-        );
-        let new_top = rd32(c, rend.wrapping_add(RS_TOP));
-        let w1 = rd32(c, new_top.wrapping_add(4));
-        wr32(c, new_top.wrapping_add(4), w1 & !0x0030_0000);
-        let new_top = rd32(c, rend.wrapping_add(RS_TOP));
-        let w1 = rd32(c, new_top.wrapping_add(4));
-        wr32(
-            c,
-            new_top.wrapping_add(4),
-            (w1 & !0x000f_f000) | 0x0001_4000,
-        );
+    let new_top = rd32(c, rend.wrapping_add(RS_TOP));
+    let w1 = rd32(c, new_top.wrapping_add(4));
+    wr32(
+        c,
+        new_top.wrapping_add(4),
+        (w1 & !0x0040_0000) | 0x0040_0000,
+    );
+    let new_top = rd32(c, rend.wrapping_add(RS_TOP));
+    let w1 = rd32(c, new_top.wrapping_add(4));
+    wr32(
+        c,
+        new_top.wrapping_add(4),
+        (w1 & !0x0180_0000) | 0x0100_0000,
+    );
+    let new_top = rd32(c, rend.wrapping_add(RS_TOP));
+    let w1 = rd32(c, new_top.wrapping_add(4));
+    wr32(c, new_top.wrapping_add(4), w1 & !0x0030_0000);
+    let new_top = rd32(c, rend.wrapping_add(RS_TOP));
+    let w1 = rd32(c, new_top.wrapping_add(4));
+    wr32(
+        c,
+        new_top.wrapping_add(4),
+        (w1 & !0x000f_f000) | 0x0001_4000,
+    );
+
+    let inst_full = c.lw(sky.wrapping_add(SB_INSTANCE));
+    if inst_full != 0 {
+        let inst = inst_full as u32;
+        let flags = rd32(c, inst.wrapping_add(INSTANCE_FLAGS));
+        wr32(c, inst.wrapping_add(INSTANCE_FLAGS), (flags & !2) | 4);
 
         let inst_full = c.lw(sky.wrapping_add(SB_INSTANCE));
-        if inst_full != 0 {
-            let inst = inst_full as u32;
-            let flags = rd32(c, inst.wrapping_add(INSTANCE_FLAGS));
-            wr32(c, inst.wrapping_add(INSTANCE_FLAGS), (flags & !2) | 4);
-
-            let inst_full = c.lw(sky.wrapping_add(SB_INSTANCE));
-            let model_full = c.lw((inst_full as u32).wrapping_add(INSTANCE_MODEL));
-            let material_full = c.lw((model_full as u32).wrapping_add(MODEL_MATERIAL));
-            let vt = rd32(c, rend.wrapping_add(RENDERER_VT));
-            let (delta, target) = vtable_slot(c, vt, SLOT_DRAW_MODEL);
-            let a0 = sx(rend.wrapping_add(delta));
-            c.f[12] = ONE_F32_BITS;
+        let model_full = c.lw((inst_full as u32).wrapping_add(INSTANCE_MODEL));
+        let material_full = c.lw((model_full as u32).wrapping_add(MODEL_MATERIAL));
+        let vt = rd32(c, rend.wrapping_add(RENDERER_VT));
+        let (delta, target) = vtable_slot(c, vt, SLOT_DRAW_MODEL);
+        let a0 = sx(rend.wrapping_add(delta));
+        c.f[12] = ONE_F32_BITS;
+        lend(c, MATRIX_BYTES, |c, at| -> R<()> {
+            for (row, m) in matrix.into_iter().enumerate() {
+                c.bus.write128(at.wrapping_add(0x10 * row as u32), m);
+            }
             call_full(
                 c,
                 target,
@@ -769,24 +760,25 @@ pub fn skybox_render(c: &mut Cpu, this_full: u64) -> R<()> {
                     a0,
                     inst_full,
                     material_full,
-                    sx(frame),
+                    sx(at),
                     0,
                     0,
                     DRAW_MODEL_FLAGS,
                     model_full,
                 ],
             )?;
-        }
+            Ok(())
+        })?;
+    }
 
-        // Pop and restore the old layer.
-        let current_top = rd32(c, rend.wrapping_add(RS_TOP));
-        let prev_top = current_top.wrapping_sub(RS_SIZE);
-        c.sw(rend.wrapping_add(RS_TOP), prev_top as u64);
-        let word_addr = current_top.wrapping_sub(RS_SIZE - RS_LAYER_WORD);
-        let w = rd32(c, word_addr);
-        wr32(c, word_addr, (w & LAYER_KEEP) | (old_layer << 5));
-        Ok(())
-    })
+    // Pop and restore the old layer.
+    let current_top = rd32(c, rend.wrapping_add(RS_TOP));
+    let prev_top = current_top.wrapping_sub(RS_SIZE);
+    c.sw(rend.wrapping_add(RS_TOP), prev_top as u64);
+    let word_addr = current_top.wrapping_sub(RS_SIZE - RS_LAYER_WORD);
+    let w = rd32(c, word_addr);
+    wr32(c, word_addr, (w & LAYER_KEEP) | (old_layer << 5));
+    Ok(())
 }
 
 // --- ModifierBlock_dtor (0x352ae8). -------------------------------------------------------------

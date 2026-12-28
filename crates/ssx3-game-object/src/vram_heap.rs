@@ -9,8 +9,7 @@
 //!
 //! The functions of the heap call each other as Rust, so a replacement installed for one of them
 //! is not seen by the others. The one call by address is
-//! `VramHeap_EvictRange`, which frees blocks itself and can unwind; it runs with `sp` lowered by
-//! the frame of `VramHeap_Alloc`, and an unwind leaves it lowered.
+//! `VramHeap_EvictRange`, which frees blocks itself and can unwind; it takes no stack memory.
 //!
 //! Sizes, owners and levels that arrive in registers are compared as whole signed 64-bit values,
 //! while the size class comes from the low word alone.
@@ -22,15 +21,13 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 
 // --- Guest functions still called by address. --------------------------------------------------
 
 /// `VramHeap_EvictRange(heap, size, keep_a, keep_b, level)`.
 const EVICT_RANGE: u32 = 0x0036_69f0;
-/// The stack frame `VramHeap_Alloc` has around that call.
-const ALLOC_FRAME: u32 = 0x80;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -120,20 +117,6 @@ fn size_class(size: i32) -> i32 {
     let magnitude = if size < 0 { !size } else { size };
     let highest_bit = 31 - magnitude.leading_zeros() as i32;
     highest_bit - CLASS_0_BIT
-}
-
-/// Run `f` with `sp` lowered by the function's frame size. `sp` comes back when `f` returns; an
-/// unwind leaves it lowered.
-fn with_stack<T>(
-    c: &mut Cpu,
-    size: u32,
-    f: impl FnOnce(&mut Cpu) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[SP][0];
-    c.g[SP][0] = sx((stack as u32).wrapping_sub(size));
-    let r = f(c)?;
-    c.g[SP][0] = stack;
-    Ok(r)
 }
 
 // --- The heap. ---------------------------------------------------------------------------------
@@ -445,15 +428,13 @@ impl VramHeap {
         keep_b: i64,
         level: i64,
     ) -> Result<(), Unwound> {
-        with_stack(c, ALLOC_FRAME, |c| {
-            c.g[A0][0] = self.0;
-            c.g[A1][0] = size as u64;
-            c.g[A2][0] = keep_a as u64;
-            c.g[A3][0] = keep_b as u64;
-            c.g[T0][0] = level as u64;
-            c.g[V0][0] = 0;
-            call_ptr(c, EVICT_RANGE, JOB_RA)
-        })
+        c.g[A0][0] = self.0;
+        c.g[A1][0] = size as u64;
+        c.g[A2][0] = keep_a as u64;
+        c.g[A3][0] = keep_b as u64;
+        c.g[T0][0] = level as u64;
+        c.g[V0][0] = 0;
+        call_ptr(c, EVICT_RANGE, JOB_RA)
     }
 }
 
@@ -543,6 +524,7 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, SP as STACK_TOP, fresh, ram_diff, scramble, seed_count};
     use crate::ssx3_ee::s12;
+    use ssx3_ee_rt::cpu::sx;
     use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
     /// This module's fixture range (the block addresses in the nodes are GS addresses, never
@@ -809,13 +791,19 @@ mod tests {
         }
     }
 
+    /// A stack pointer at or below the fixture's `sp` as one token: the old bodies keep their
+    /// frames on the guest stack, the typed side none, and an unwind leaves each where it was.
+    fn stack_token(sp: u64) -> u64 {
+        crate::difftest::vectors::value_or_stack(sp, &(STACK_TOP - 0x4000..STACK_TOP + 1))
+    }
+
     /// Store where the function left the machine. An unwind leaves `ra` at the call's return
     /// address, which differs between the two sides.
     fn store_result(c: &mut Cpu, has_result: bool) {
         let (pc, ra) = (c.pc, c.g[RA][0]);
         let returned = pc == RETURN_TO;
         let v0 = if has_result { c.g[V0][0] } else { 0 };
-        let sp = c.g[SP][0];
+        let sp = stack_token(c.g[SP][0]);
         c.bus.write64(RESULT, pc as u64);
         c.bus.write64(RESULT + 8, sp);
         c.bus.write64(RESULT + 0x10, v0);
@@ -866,7 +854,8 @@ mod tests {
         if gate != FAKED {
             return fall_back(c, prev_cell(fake_evict_range), s12::f_003669f0__generated);
         }
-        let regs = [A0, A1, A2, A3, T0, V0, SP].map(|r| c.g[r][0]);
+        let mut regs = [A0, A1, A2, A3, T0, V0, SP].map(|r| c.g[r][0]);
+        regs[6] = stack_token(regs[6]);
         let entry = c.pc as u64;
         if n < JOURNAL_ROWS {
             for (i, v) in regs.into_iter().chain([entry]).enumerate() {

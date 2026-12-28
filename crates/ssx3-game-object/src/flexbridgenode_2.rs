@@ -14,14 +14,13 @@
 //! same pure PS2 sin/cos core as `ssx3_math_sincos` (mirrored here because this crate does not
 //! depend on `ssx3-game-util`), reproduces the old VU0 `vsqrt` length, `vmulx` scaling, vector
 //! add/sub and normalisation, and leaves `f12` at the remainder `p` the old `Math_SinCos` leaf
-//! left (the boundary oracle compares `f12`/`f13` at each guest call). Its `pos` point buffer and
-//! old-box snapshot are typed-filled scratch buffers lent to one call each (accepted Rule 4
-//! bridge); the old constructor's empty array-constructor loop (cycle charging only) is omitted.
+//! left (the boundary oracle compares `f12`/`f13` at each guest call). Its `pos` points and old-box
+//! snapshot are Rust values lent (`scratch::lend`) to one call each; the old constructor's empty
+//! array-constructor loop (cycle charging only) is omitted.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the updateVerts scratch buffers), VU0/FPU register leftovers, event delivery timing in loop
-//! back edges (the 60 Hz fixtures never make an event due), and stale argument registers for
-//! callees that ignore them. Kernel services: none.
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, VU0/FPU
+//! register leftovers, event delivery timing in loop back edges (the 60 Hz fixtures never make an
+//! event due), and stale argument registers for callees that ignore them. Kernel services: none.
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
@@ -30,6 +29,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -271,18 +271,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` returns normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- cFlexBridgeNode::applyForce (0x346e38). ---------------------------------------------------
 
 /// `void cFlexBridgeNode::applyForce(const tIntersectInfo&, const t4Vector&)` (0x346e38):
@@ -428,183 +416,180 @@ pub fn flexbridge_update_verts(c: &mut Cpu, this_full: u64) -> R<()> {
         0
     };
     let pos_size = ((pos_bytes.max(1).wrapping_add(0x0f)) & !0x0f).max(0x10);
-    let frame_size = pos_size.wrapping_add(0x20);
-    with_frame(c, frame_size, |c, frame| -> R<()> {
-        let oldbox = frame.wrapping_add(pos_size);
 
-        // Lengths of the two end vectors scaled by the static up vector.
-        let static_up = rdq(c, STATIC_UP);
-        let sa = vscale(
-            static_up,
-            vlength(rdq(c, this.wrapping_add(NODE_START_VEC))),
-        );
-        let static_up = rdq(c, STATIC_UP);
-        let sb = vscale(static_up, vlength(rdq(c, this.wrapping_add(NODE_END_VEC))));
+    // Lengths of the two end vectors scaled by the static up vector.
+    let static_up = rdq(c, STATIC_UP);
+    let sa = vscale(
+        static_up,
+        vlength(rdq(c, this.wrapping_add(NODE_START_VEC))),
+    );
+    let static_up = rdq(c, STATIC_UP);
+    let sb = vscale(static_up, vlength(rdq(c, this.wrapping_add(NODE_END_VEC))));
 
-        if count > 0 {
-            let n16 = n32.wrapping_shl(4);
-            let mut seg = rd32(c, this.wrapping_add(NODE_NODES));
-            let mut second = n16;
-            let mut i: u32 = 0;
-            loop {
-                let angle = FpuF32(c.bus.read32(seg.wrapping_add(SEG_ANGLE)));
-                let (sin, cos, rem) = sin_cos_rem(angle);
-                c.f[12] = rem.0;
-                let sin = VuF32(sin.0);
-                let cos = VuF32(cos.0);
-                let pts1 = rd32(c, this.wrapping_add(NODE_PTS));
-                let first_addr = pts1.wrapping_add(i.wrapping_shl(4));
-                let start = rdq(c, this.wrapping_add(NODE_START_VEC));
-                let pos = rdq(c, seg.wrapping_add(SEG_POS));
-                let p1 = vadd(vadd(pos, vscale(start, cos)), vscale(sa, sin));
-                wrq(c, first_addr, p1);
-                let pts2 = rd32(c, this.wrapping_add(NODE_PTS));
-                let second_addr = pts2.wrapping_add(second);
-                let end = rdq(c, this.wrapping_add(NODE_END_VEC));
-                let p2 = vsub(vadd(pos, vscale(end, cos)), vscale(sb, sin));
-                wrq(c, second_addr, p2);
-                i = i.wrapping_add(1);
-                seg = seg.wrapping_add(SEG_SIZE);
-                second = second.wrapping_add(0x10);
-                let more = (i as i64) < count;
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0034_76d8);
-                }
+    if count > 0 {
+        let n16 = n32.wrapping_shl(4);
+        let mut seg = rd32(c, this.wrapping_add(NODE_NODES));
+        let mut second = n16;
+        let mut i: u32 = 0;
+        loop {
+            let angle = FpuF32(c.bus.read32(seg.wrapping_add(SEG_ANGLE)));
+            let (sin, cos, rem) = sin_cos_rem(angle);
+            c.f[12] = rem.0;
+            let sin = VuF32(sin.0);
+            let cos = VuF32(cos.0);
+            let pts1 = rd32(c, this.wrapping_add(NODE_PTS));
+            let first_addr = pts1.wrapping_add(i.wrapping_shl(4));
+            let start = rdq(c, this.wrapping_add(NODE_START_VEC));
+            let pos = rdq(c, seg.wrapping_add(SEG_POS));
+            let p1 = vadd(vadd(pos, vscale(start, cos)), vscale(sa, sin));
+            wrq(c, first_addr, p1);
+            let pts2 = rd32(c, this.wrapping_add(NODE_PTS));
+            let second_addr = pts2.wrapping_add(second);
+            let end = rdq(c, this.wrapping_add(NODE_END_VEC));
+            let p2 = vsub(vadd(pos, vscale(end, cos)), vscale(sb, sin));
+            wrq(c, second_addr, p2);
+            i = i.wrapping_add(1);
+            seg = seg.wrapping_add(SEG_SIZE);
+            second = second.wrapping_add(0x10);
+            let more = (i as i64) < count;
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x0034_76d8);
             }
         }
+    }
 
-        // Face normals: two per quad (k = 2v, ntris = 2 * (n - 1)).
-        if ntris > 0 {
-            let mut t1 = n32.wrapping_shl(4);
-            let mut t2: u32 = 0;
-            let mut t3: u32 = 0;
-            loop {
-                let pts1 = rd32(c, this.wrapping_add(NODE_PTS));
-                let a1 = t3.wrapping_shl(4);
-                let nrm1 = rd32(c, this.wrapping_add(NODE_NORMS));
-                let a3 = t2.wrapping_shl(4);
-                let v1 = a1.wrapping_add(pts1);
-                t2 = t2.wrapping_add(2);
-                let v0 = t1.wrapping_add(pts1);
-                let nrm_first = a3.wrapping_add(nrm1);
-                let sub1 = vsub(rdq(c, v0.wrapping_add(0x10)), rdq(c, v1));
-                let pts2 = rd32(c, this.wrapping_add(NODE_PTS));
-                let a0 = a1.wrapping_add(pts2);
-                let v1b = t1.wrapping_add(pts2);
-                let sub2 = vsub(rdq(c, v1b), rdq(c, a0));
-                t3 = t3.wrapping_add(1);
-                let more = (t2 as i64) < ntris;
-                wrq(c, nrm_first, vnormalize(vcross(sub1, sub2)));
+    // Face normals: two per quad (k = 2v, ntris = 2 * (n - 1)).
+    if ntris > 0 {
+        let mut t1 = n32.wrapping_shl(4);
+        let mut t2: u32 = 0;
+        let mut t3: u32 = 0;
+        loop {
+            let pts1 = rd32(c, this.wrapping_add(NODE_PTS));
+            let a1 = t3.wrapping_shl(4);
+            let nrm1 = rd32(c, this.wrapping_add(NODE_NORMS));
+            let a3 = t2.wrapping_shl(4);
+            let v1 = a1.wrapping_add(pts1);
+            t2 = t2.wrapping_add(2);
+            let v0 = t1.wrapping_add(pts1);
+            let nrm_first = a3.wrapping_add(nrm1);
+            let sub1 = vsub(rdq(c, v0.wrapping_add(0x10)), rdq(c, v1));
+            let pts2 = rd32(c, this.wrapping_add(NODE_PTS));
+            let a0 = a1.wrapping_add(pts2);
+            let v1b = t1.wrapping_add(pts2);
+            let sub2 = vsub(rdq(c, v1b), rdq(c, a0));
+            t3 = t3.wrapping_add(1);
+            let more = (t2 as i64) < ntris;
+            wrq(c, nrm_first, vnormalize(vcross(sub1, sub2)));
 
-                let pts3 = rd32(c, this.wrapping_add(NODE_PTS));
-                let nrm2 = rd32(c, this.wrapping_add(NODE_NORMS));
-                let v0b = a1.wrapping_add(pts3);
-                let nrm_second = a3.wrapping_add(nrm2);
-                let sub3 = vsub(rdq(c, v0b.wrapping_add(0x10)), rdq(c, v0b));
-                let pts4 = rd32(c, this.wrapping_add(NODE_PTS));
-                let a1b = a1.wrapping_add(pts4);
-                let v1c = t1.wrapping_add(pts4);
-                let sub4 = vsub(rdq(c, v1c.wrapping_add(0x10)), rdq(c, a1b));
-                t1 = t1.wrapping_add(0x10);
-                wrq(
-                    c,
-                    nrm_second.wrapping_add(0x10),
-                    vnormalize(vcross(sub3, sub4)),
-                );
-                if !more {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0034_7810);
-                }
+            let pts3 = rd32(c, this.wrapping_add(NODE_PTS));
+            let nrm2 = rd32(c, this.wrapping_add(NODE_NORMS));
+            let v0b = a1.wrapping_add(pts3);
+            let nrm_second = a3.wrapping_add(nrm2);
+            let sub3 = vsub(rdq(c, v0b.wrapping_add(0x10)), rdq(c, v0b));
+            let pts4 = rd32(c, this.wrapping_add(NODE_PTS));
+            let a1b = a1.wrapping_add(pts4);
+            let v1c = t1.wrapping_add(pts4);
+            let sub4 = vsub(rdq(c, v1c.wrapping_add(0x10)), rdq(c, a1b));
+            t1 = t1.wrapping_add(0x10);
+            wrq(
+                c,
+                nrm_second.wrapping_add(0x10),
+                vnormalize(vcross(sub3, sub4)),
+            );
+            if !more {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x0034_7810);
             }
         }
+    }
 
-        // Bounds of the root-transformed vertices; the pos copy is the grid mesh input.
-        let vt = rd32(c, this.wrapping_add(NODE_VTABLE));
-        let slot = VSlot::read(c, vt as u64, VT_GET_ROOT_TRANSFORM);
-        let gp = c.g[GP][0] as u32;
-        let bound_min = FpuF32(c.bus.read32(gp.wrapping_sub(GP_BOUND_MIN)));
-        let bound_max = FpuF32(c.bus.read32(gp.wrapping_sub(GP_BOUND_MAX)));
-        let m = call_full(
-            c,
-            slot.func as u32,
-            [slot.this(this_full), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let m32 = m as u32;
-        let mut min_x = bound_min;
-        let mut min_y = bound_min;
-        let mut min_z = bound_min;
-        let mut max_x = bound_max;
-        let mut max_y = bound_max;
-        let mut max_z = bound_max;
-        if nverts > 0 {
-            let mut k: i64 = 0;
-            let mut pos = frame;
-            loop {
-                let pts_ptr = rd32(c, this.wrapping_add(NODE_PTS));
-                let addr = pts_ptr.wrapping_add((k as u32).wrapping_shl(4));
-                let x_bits = c.bus.read32(addr);
-                c.sw(pos, x_bits as u64);
-                let y_bits = c.bus.read32(addr.wrapping_add(4));
-                c.sw(pos.wrapping_add(4), y_bits as u64);
-                let z_bits = c.bus.read32(addr.wrapping_add(8));
-                c.sw(pos.wrapping_add(8), z_bits as u64);
-                let trans = row_combine(rows_at(c, m32), rdq(c, addr));
-                let tx = FpuF32(trans[0].0);
-                let ty = FpuF32(trans[1].0);
-                let tz = FpuF32(trans[2].0);
-                if tx.lt(min_x) {
-                    min_x = tx;
-                }
-                if max_x.lt(tx) {
-                    max_x = tx;
-                }
-                if ty.lt(min_y) {
-                    min_y = ty;
-                }
-                if max_y.lt(ty) {
-                    max_y = ty;
-                }
-                if tz.lt(min_z) {
-                    min_z = tz;
-                }
-                if max_z.lt(tz) {
-                    max_z = tz;
-                }
-                k += 1;
-                pos = pos.wrapping_add(0xc);
-                if !(k < nverts) {
-                    break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0034_79b8);
-                }
+    // Bounds of the root-transformed vertices; the pos copy is the grid mesh input.
+    let vt = rd32(c, this.wrapping_add(NODE_VTABLE));
+    let slot = VSlot::read(c, vt as u64, VT_GET_ROOT_TRANSFORM);
+    let gp = c.g[GP][0] as u32;
+    let bound_min = FpuF32(c.bus.read32(gp.wrapping_sub(GP_BOUND_MIN)));
+    let bound_max = FpuF32(c.bus.read32(gp.wrapping_sub(GP_BOUND_MAX)));
+    let m = call_full(
+        c,
+        slot.func as u32,
+        [slot.this(this_full), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let m32 = m as u32;
+    let mut min_x = bound_min;
+    let mut min_y = bound_min;
+    let mut min_z = bound_min;
+    let mut max_x = bound_max;
+    let mut max_y = bound_max;
+    let mut max_z = bound_max;
+    // The untransformed points, the grid mesh's input.
+    let mut pos: Vec<[u32; 3]> = Vec::new();
+    if nverts > 0 {
+        let mut k: i64 = 0;
+        loop {
+            let pts_ptr = rd32(c, this.wrapping_add(NODE_PTS));
+            let addr = pts_ptr.wrapping_add((k as u32).wrapping_shl(4));
+            let x_bits = c.bus.read32(addr);
+            let y_bits = c.bus.read32(addr.wrapping_add(4));
+            let z_bits = c.bus.read32(addr.wrapping_add(8));
+            pos.push([x_bits, y_bits, z_bits]);
+            let trans = row_combine(rows_at(c, m32), rdq(c, addr));
+            let tx = FpuF32(trans[0].0);
+            let ty = FpuF32(trans[1].0);
+            let tz = FpuF32(trans[2].0);
+            if tx.lt(min_x) {
+                min_x = tx;
+            }
+            if max_x.lt(tx) {
+                max_x = tx;
+            }
+            if ty.lt(min_y) {
+                min_y = ty;
+            }
+            if max_y.lt(ty) {
+                max_y = ty;
+            }
+            if tz.lt(min_z) {
+                min_z = tz;
+            }
+            if max_z.lt(tz) {
+                max_z = tz;
+            }
+            k += 1;
+            if !(k < nverts) {
+                break;
+            }
+            if event_due(c) {
+                deliver_event_here(c, 0x0034_79b8);
             }
         }
-        let new_min = [
-            VuF32(min_x.0),
-            VuF32(min_y.0),
-            VuF32(min_z.0),
-            VuF32(FpuF32::ONE.0),
-        ];
-        let new_max = [
-            VuF32(max_x.0),
-            VuF32(max_y.0),
-            VuF32(max_z.0),
-            VuF32(FpuF32::ONE.0),
-        ];
-        let old_min = rdq(c, this.wrapping_add(NODE_BOX_MIN));
-        let old_max = rdq(c, this.wrapping_add(NODE_BOX_MAX));
+    }
+    let new_min = [
+        VuF32(min_x.0),
+        VuF32(min_y.0),
+        VuF32(min_z.0),
+        VuF32(FpuF32::ONE.0),
+    ];
+    let new_max = [
+        VuF32(max_x.0),
+        VuF32(max_y.0),
+        VuF32(max_z.0),
+        VuF32(FpuF32::ONE.0),
+    ];
+    let old_min = rdq(c, this.wrapping_add(NODE_BOX_MIN));
+    let old_max = rdq(c, this.wrapping_add(NODE_BOX_MAX));
+    wrq(c, this.wrapping_add(NODE_BOX_MAX), new_max);
+    let id_full = c.lw(this.wrapping_add(NODE_ID));
+    wrq(c, this.wrapping_add(NODE_BOX_MIN), new_min);
+    let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
+    // The old box is lent to the hash update.
+    lend(c, 0x20, |c, oldbox| {
         wrq(c, oldbox, old_min);
         wrq(c, oldbox.wrapping_add(0x10), old_max);
-        wrq(c, this.wrapping_add(NODE_BOX_MAX), new_max);
-        let id_full = c.lw(this.wrapping_add(NODE_ID));
-        wrq(c, this.wrapping_add(NODE_BOX_MIN), new_min);
-        let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
         call_full(
             c,
             SPATIAL_HASH_UPDATE,
@@ -618,15 +603,23 @@ pub fn flexbridge_update_verts(c: &mut Cpu, this_full: u64) -> R<()> {
                 0,
                 0,
             ],
-        )?;
-        let mesh = rd32(c, this.wrapping_add(NODE_MESH));
-        let mesh_vt = rd32(c, mesh.wrapping_add(MESH_VTABLE));
-        let delta = c.lh(mesh_vt.wrapping_add(MESH_SLOT_UPDATE));
-        let target = rd32(c, mesh_vt.wrapping_add(MESH_SLOT_UPDATE + 4));
-        let a0 = sx(mesh.wrapping_add(delta as u32));
-        call_full(c, target, [a0, sx(frame), 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+        )
+    })?;
+    let mesh = rd32(c, this.wrapping_add(NODE_MESH));
+    let mesh_vt = rd32(c, mesh.wrapping_add(MESH_VTABLE));
+    let delta = c.lh(mesh_vt.wrapping_add(MESH_SLOT_UPDATE));
+    let target = rd32(c, mesh_vt.wrapping_add(MESH_SLOT_UPDATE + 4));
+    let a0 = sx(mesh.wrapping_add(delta as u32));
+    // The points (12 bytes each) are lent to the grid mesh's update.
+    lend(c, pos_size, |c, at| {
+        for (i, p) in pos.iter().enumerate() {
+            for (k, v) in p.iter().enumerate() {
+                c.sw(at.wrapping_add(12 * i as u32 + 4 * k as u32), *v as u64);
+            }
+        }
+        call_full(c, target, [a0, sx(at), 0, 0, 0, 0, 0, 0])
+    })?;
+    Ok(())
 }
 
 // --- cFlexRailNode::cFlexRailNode (0x347d90). -------------------------------------------------
