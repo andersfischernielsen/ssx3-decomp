@@ -18,6 +18,7 @@ pub mod aifwddiff;
 pub mod aifwddiff_2;
 pub mod aifwddiff_3;
 pub mod anim_object_state;
+pub mod cell_walk;
 pub mod mod_state;
 pub mod nash;
 pub mod object_actions;
@@ -61,7 +62,6 @@ pub mod worldsphtree;
 pub mod worldsphtree_10;
 pub mod worldsphtree_12;
 pub mod worldsphtree_14;
-pub mod worldsphtree_16;
 pub mod worldsphtree_2;
 pub mod worldsphtree_21;
 pub mod worldsphtree_22;
@@ -69,10 +69,8 @@ pub mod worldsphtree_23;
 pub mod worldsphtree_24;
 pub mod worldsphtree_25;
 pub mod worldsphtree_3;
-pub mod worldsphtree_5;
 pub mod worldsphtree_6;
 pub mod worldsphtree_8;
-pub mod worldsphtree_9;
 
 /// Every replacement of this crate: (address, function, name).
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
@@ -81,6 +79,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         aifwddiff_2::TYPED,
         aifwddiff_3::TYPED,
         anim_object_state::TYPED,
+        cell_walk::TYPED,
         object_actions::TYPED,
         object_base::TYPED,
         object_bounds::TYPED,
@@ -120,7 +119,6 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         worldsphtree_10::TYPED,
         worldsphtree_12::TYPED,
         worldsphtree_14::TYPED,
-        worldsphtree_16::TYPED,
         worldsphtree_2::TYPED,
         worldsphtree_21::TYPED,
         worldsphtree_22::TYPED,
@@ -128,10 +126,8 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         worldsphtree_24::TYPED,
         worldsphtree_25::TYPED,
         worldsphtree_3::TYPED,
-        worldsphtree_5::TYPED,
         worldsphtree_6::TYPED,
         worldsphtree_8::TYPED,
-        worldsphtree_9::TYPED,
     ]
     .concat()
 }

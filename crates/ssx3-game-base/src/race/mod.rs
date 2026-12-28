@@ -18,6 +18,7 @@ pub mod game_module;
 pub mod hints;
 pub mod hudfx;
 pub mod metrix;
+pub mod nash;
 pub mod occlusion_man;
 pub mod overlap_list;
 pub mod paths;

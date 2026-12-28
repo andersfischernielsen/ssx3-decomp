@@ -17,6 +17,7 @@
 //! - Input helpers: [`Rng`], [`scramble`], [`fill`], [`put_vec`],
 //!   [`put_words`], [`Rng::edge_f32`], [`GAME_GP`].
 
+pub mod cells;
 pub mod events;
 pub mod fakes;
 pub mod vectors;
@@ -60,17 +61,22 @@ pub fn install_ports() {
 }
 
 /// Functions the game no longer has: their ports halt. The kernel's alarm, thread and semaphore
-/// calls (the `libkernel` stubs), then the walks of the cell tree below the two gathers of an
-/// overlap list (`ssx3-game-intersect`, `overlap_gather`).
-const REMOVED_FUNCTIONS: [std::ops::Range<u32>; 8] = [
+/// calls (the `libkernel` stubs), then the walks of the cell tree that `ssx3-game-intersect`
+/// (`overlap_gather`, `cell_walk`) does in Rust.
+const REMOVED_FUNCTIONS: [std::ops::Range<u32>; 13] = [
     0x0042_3b20..0x0042_3b40,
     0x0042_3b80..0x0042_3d80,
     0x0042_3da0..0x0042_3e00,
     0x0033_09d8..0x0033_09dc,
     0x0033_9598..0x0033_959c,
     0x0033_b748..0x0033_b74c,
+    0x0033_ccf8..0x0033_ccfc,
+    0x0033_dbe8..0x0033_dbec,
+    0x0033_dfd8..0x0033_dfdc,
     0x0034_0b18..0x0034_0b1c,
     0x0034_0dc0..0x0034_0dc4,
+    0x0034_0fa0..0x0034_0fa4,
+    0x0034_10c0..0x0034_10c4,
 ];
 
 static REMOVED_FUNCTION_PORTS: std::sync::OnceLock<std::collections::BTreeMap<u32, GuestFn>> =
