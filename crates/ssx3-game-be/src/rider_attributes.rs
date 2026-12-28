@@ -1,7 +1,7 @@
 //! A rider's seven attributes, and how far each one is along the character's maximum.
 
 use crate::abi::arg64;
-use crate::guest_calls::{R, answer, call, in_frame};
+use crate::guest_calls::{R, answer, call};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
@@ -51,11 +51,9 @@ fn load_attribute(c: &mut Cpu, profile: u64, character: u64, index: u32) -> u64 
 }
 
 fn be_char_int_get_attrib(c: &mut Cpu, player: u64, index: u32) -> R<u64> {
-    in_frame(c, 0x30, |c| {
-        let profile = call(c, GET_RIDER_PROFILE, &[(A0, player)])?;
-        let character = call(c, GET_RIDER_CHARACTER, &[(A0, player)])?;
-        Ok(load_attribute(c, profile, character, index))
-    })
+    let profile = call(c, GET_RIDER_PROFILE, &[(A0, player)])?;
+    let character = call(c, GET_RIDER_CHARACTER, &[(A0, player)])?;
+    Ok(load_attribute(c, profile, character, index))
 }
 
 /// `value / maximum` for one attribute, or a half when two players share the character's record.
@@ -68,23 +66,21 @@ fn be_char_int_get_attrib_factor(
     index: u32,
 ) -> R<(u64, FpuF32)> {
     const HALF: FpuF32 = FpuF32(0x3f00_0000);
-    in_frame(c, 0x50, |c| {
-        let profile = call(c, GET_RIDER_PROFILE, &[(A0, player)])?;
-        let character = call(c, GET_RIDER_CHARACTER, &[(A0, player)])?;
-        let sharing = call(c, IS_SHARING_CHAR_RECORD, &[(A0, player)])?;
-        if sharing != 0 {
-            return Ok((sharing, HALF));
-        }
-        let value = if value > 0 {
-            value as i32
-        } else {
-            load_attribute(c, profile, character, index) as i32 / 5
-        };
-        let record = (character as u32).wrapping_mul(CHARACTER_RECORD_SIZE);
-        let maximum = c.lb(MAXIMA.wrapping_add(record).wrapping_add(index));
-        let factor = FpuF32::from_i32(value).div(FpuF32::from_i32(maximum as i32));
-        Ok((maximum, factor))
-    })
+    let profile = call(c, GET_RIDER_PROFILE, &[(A0, player)])?;
+    let character = call(c, GET_RIDER_CHARACTER, &[(A0, player)])?;
+    let sharing = call(c, IS_SHARING_CHAR_RECORD, &[(A0, player)])?;
+    if sharing != 0 {
+        return Ok((sharing, HALF));
+    }
+    let value = if value > 0 {
+        value as i32
+    } else {
+        load_attribute(c, profile, character, index) as i32 / 5
+    };
+    let record = (character as u32).wrapping_mul(CHARACTER_RECORD_SIZE);
+    let maximum = c.lb(MAXIMA.wrapping_add(record).wrapping_add(index));
+    let factor = FpuF32::from_i32(value).div(FpuF32::from_i32(maximum as i32));
+    Ok((maximum, factor))
 }
 
 fn attrib(c: &mut Cpu, index: u32) {
@@ -131,6 +127,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, RA as CALLER};
+    use crate::guest_calls::stack_token;
 
     /// The fakes run while this word holds `MAGIC`; the real bodies run otherwise.
     const GATE: u32 = DATA + 0x100;
@@ -175,7 +172,7 @@ mod tests {
             c.g[A1][0],
             c.g[A2][0],
             c.g[A3][0],
-            c.g[SP][0],
+            stack_token(c.g[SP][0]),
         ];
         for (i, v) in seen.into_iter().enumerate() {
             c.bus.write64(SEEN + 0x40 * k + 8 * i as u32, v);
@@ -224,7 +221,7 @@ mod tests {
             c.bus.write64(RESULT + 0x18, c.g[RA][0]);
         }
         c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write64(RESULT + 8, c.g[SP][0]);
+        c.bus.write64(RESULT + 8, stack_token(c.g[SP][0]));
         c.bus.write32(RESULT + 16, c.f[0]);
     }
 

@@ -2,7 +2,7 @@
 //! object and publishes it in a global. When the global is written differs between them: two are
 //! visible to their own initialiser, two publish the pointer their constructor answers.
 
-use crate::guest_calls::{R, answer, call, in_frame};
+use crate::guest_calls::{R, answer, call};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -53,14 +53,12 @@ fn allocate(c: &mut Cpu, size: u64, name: u64) -> R<u64> {
 /// The pointer in `global`, after `create` has filled it if it was null. It is read again at the
 /// end because an initialiser can replace it.
 fn instance(c: &mut Cpu, global: u32, create: impl FnOnce(&mut Cpu) -> R<()>) -> R<u64> {
-    in_frame(c, 0x10, |c| {
-        let object = c.lw(global);
-        if object == 0 {
-            c.g[V0][0] = object;
-            create(c)?;
-        }
-        Ok(c.lw(global))
-    })
+    let object = c.lw(global);
+    if object == 0 {
+        c.g[V0][0] = object;
+        create(c)?;
+    }
+    Ok(c.lw(global))
 }
 
 fn be_new_player_int_get_instance(c: &mut Cpu, global: u32) -> R<u64> {
@@ -167,6 +165,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, FAKE, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, RA as CALLER};
+    use crate::guest_calls::stack_token;
 
     /// The fakes run while this word holds `MAGIC`; the real bodies run otherwise.
     const GATE: u32 = DATA + 0x100;
@@ -198,7 +197,7 @@ mod tests {
             c.g[A1][0],
             c.g[A2][0],
             c.g[A3][0],
-            c.g[SP][0],
+            stack_token(c.g[SP][0]),
             c.g[V0][0],
             c.g[V1][0],
             c.lw(global),
@@ -254,7 +253,7 @@ mod tests {
             c.bus.write64(RESULT + 0x18, c.g[RA][0]);
         }
         c.bus.write64(RESULT, c.g[V0][0]);
-        c.bus.write64(RESULT + 8, c.g[SP][0]);
+        c.bus.write64(RESULT + 8, stack_token(c.g[SP][0]));
     }
 
     /// Pointers the allocator and the constructor answer: an ordinary one, one with a dirty upper
