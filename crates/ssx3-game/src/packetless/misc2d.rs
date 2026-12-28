@@ -9,7 +9,7 @@ use ssx3_render::direct::{Cmd, Step};
 
 use super::*;
 use crate::ps2f::FpuF32;
-use ssx3_game_base::fog::{FogSprite, read_fog_man};
+use ssx3_game_base::fog::{FogSprite, keyed_sprites};
 
 /// A word as a register holds it after `lw` / `mfc1` (sign-extended).
 fn sx64(v: u32) -> u64 {
@@ -30,9 +30,6 @@ fn xyz(x: i32, y: i32, z: i32) -> u64 {
 fn qw(lo: u64, hi: u64) -> u128 {
     lo as u128 | (hi as u128) << 64
 }
-
-/// The fog particles' order: 8-byte entries, the particle index first.
-const FOG_ORDER: u32 = 0x0053_7ac0;
 
 /// The 5 qwords of GIF data one fog particle makes (generated order: ST {0, 0} times w; colour;
 /// first corner with z * w; ST {1, 1} times w; second corner).
@@ -71,13 +68,8 @@ pub fn fog_particles(c: &mut Cpu) {
     let gm = r32(c, gp + 0x2a90);
     let size = ((r32(c, spr + 0x10) << 4) as i32) >> 4;
     let per = (size.wrapping_sub(4).wrapping_shl(1) / 5).wrapping_sub(1);
-    // One read of the manager: the count, and the sprites when there is something to draw.
-    let (mut left, sprites) = read_fog_man(c, this, |m| {
-        (
-            m.num_sphere,
-            (m.num_sphere > 0).then(|| Box::new(m.sprites)),
-        )
-    });
+    // The count and the sprites the sort keys name, in draw order.
+    let (mut left, sprites) = keyed_sprites(c, this);
     let mut first = 0i32;
     // (A batch size below 1 would never finish in the generated body
     // either; not drawn.)
@@ -86,14 +78,11 @@ pub fn fog_particles(c: &mut Cpu) {
         let end = first + n;
         left -= n;
         let mut d: Vec<u64> = Vec::with_capacity(5 * n as usize + 1);
-        for k in first..end {
-            let idx = r32(c, FOG_ORDER + 8 * k as u32);
-            let Some(s) = sprites.as_ref().and_then(|s| s.get(idx as usize)) else {
-                (c.hooks.fatal)(c, 0x002d_c7b0, "fog sort key index outside the sprites");
-                return;
-            };
-            d.extend(fog_sprite_words(s));
-        }
+        let Some(batch) = sprites.get(first as usize..end as usize) else {
+            (c.hooks.fatal)(c, 0x002d_c7b0, "fog sort key index outside the sprites");
+            return;
+        };
+        d.extend(batch.iter().flat_map(fog_sprite_words));
         if d.len() % 2 == 1 {
             d.push(0);
         }
@@ -182,7 +171,7 @@ pub fn draw_transition(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::Rng;
-    use ssx3_game_base::fog::MAX_SPRITES;
+    use ssx3_game_base::fog::{MAX_SPRITES, SORT_KEYS, read_fog_man};
     use ssx3_game_seg::seg_1dcd10::packet_sprite_words;
 
     /// The packetless sprite words are the packet words of the SprStream port, for sprites with
@@ -208,5 +197,48 @@ mod tests {
                 assert_eq!(fog_sprite_words(s), packet_sprite_words(s));
             }
         }
+    }
+
+    thread_local! {
+        static FATAL_PC: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Batches of 2 (a SprStream block of 12 qwords) over `count` spheres whose sort keys are
+    /// `keys`; the records the draw made (VIF cursor steps) and where it stopped, if it did.
+    fn draw_fog(count: u32, keys: &[u32]) -> (u32, u32) {
+        const MAN: u32 = 0x0100_0000;
+        const GPW: u32 = 0x0110_0000;
+        const SPR: u32 = 0x0111_0000;
+        const GM: u32 = 0x0112_0000;
+        const DM: u32 = 0x0118_0000;
+        const CURSOR: u32 = 0x0120_0000;
+        let mut c = Cpu::detached();
+        c.bus.write32(GPW + 0x1384, SPR);
+        c.bus.write32(GPW + 0x2a90, GM);
+        c.bus.write32(SPR + 0x10, 12);
+        c.bus.write32(GM + gmf::VIF_CURSOR, CURSOR);
+        c.bus.write32(GM + gmf::DEFER, DM);
+        c.bus.write32(DM + dmf::COUNT, dmf::MAX as u32);
+        c.bus.write32(MAN, count);
+        for (k, &i) in keys.iter().enumerate() {
+            c.bus.write32(SORT_KEYS + 8 * k as u32, i);
+        }
+        c.g[A0][0] = MAN as u64;
+        c.g[GP][0] = GPW as u64;
+        c.hooks.fatal = |_, pc, _| FATAL_PC.with(|p| p.set(pc));
+        FATAL_PC.with(|p| p.set(0));
+        fog_particles(&mut c);
+        let records = (r32(&mut c, GM + gmf::VIF_CURSOR) - CURSOR) / 0x10;
+        (records, FATAL_PC.with(|p| p.get()))
+    }
+
+    /// Every batch is drawn when the keys name sprites; a key outside the sprites stops the draw
+    /// with the fatal message after the batches before its own.
+    #[test]
+    fn a_bad_fog_key_stops_after_the_earlier_batches() {
+        assert_eq!(draw_fog(5, &[0, 1, 2, 255, 4]), (3, 0));
+        assert_eq!(draw_fog(5, &[0, 1, 2, 256, 4]), (1, 0x002d_c7b0));
+        assert_eq!(draw_fog(5, &[0, 1, 2, 3, 999]), (2, 0x002d_c7b0));
+        assert_eq!(draw_fog(5, &[999, 1, 2, 3, 4]), (0, 0x002d_c7b0));
     }
 }
