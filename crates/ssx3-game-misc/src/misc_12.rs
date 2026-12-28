@@ -37,6 +37,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::wscript_inst;
 use ssx3_game_intersect::mod_state::block_of;
 use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
@@ -75,26 +76,23 @@ const C_DSOCK_CHANNEL_CONNECT: u32 = 0x0025_68f8;
 const SCRIPT_RESULT: u32 = 0x004c_9098;
 
 /// `WScriptFn_MakeDeadNode`: static defaults (3 words, tag byte at `+8`), guard (`gp + 0x24f4`),
-/// parameter kinds (`gp + 0xb10`), world directory (`gp + 0x16c8`), world (`gp + 0xce8`), the
-/// world's default object (`+0x290`) and an instance's active node (`+0xc`).
+/// parameter kinds (`gp + 0xb10`), world directory (`gp + 0x16c8`) and an instance's active node
+/// (`+0xc`); id -1 is `TheWScriptMan->Inst`.
 const DEAD_DEFAULTS: u32 = 0x004f_b500;
 const DEAD_DEFAULTS_TAG: u32 = 8;
 const DEAD_GUARD_GP: u32 = 0x24f4;
 const DEAD_KINDS_GP: u32 = 0xb10;
-const DEAD_WORLD_GP: u32 = 0xce8;
-const WORLD_DEFAULT_OBJECT: u32 = 0x290;
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const DEAD_ATTACH_TYPE: u64 = 6;
 const DEAD_BLOCK_WORDS: usize = 3;
 const DEAD_FRAME: u32 = 0x80;
 
 /// `WScriptFn_StartObjectLoop`: static defaults (4 words, tag byte at `+0xc`), guard
-/// (`gp + 0x2578`), declared parameter kinds (`0x0044_6550`), world tables and default object.
+/// (`gp + 0x2578`), declared parameter kinds (`0x0044_6550`); id -1 is `TheWScriptMan->Inst`.
 const SOL_DEFAULTS: u32 = 0x004f_bb18;
 const SOL_DEFAULTS_TAG: u32 = 0x0c;
 const SOL_GUARD_GP: u32 = 0x2578;
 const SOL_PARAM_KINDS: u32 = 0x0044_6550;
-const SOL_WORLD_GP: u32 = 0xce8;
 const SOL_BLOCK_WORDS: usize = 4;
 const SOL_FRAME: u32 = 0x70;
 
@@ -105,7 +103,6 @@ const PC_DEFAULTS: u32 = 0x004f_bc30;
 const PC_DEFAULTS_TAG: u32 = 8;
 const PC_GUARD_GP: u32 = 0x2644;
 const PC_KINDS_GP: u32 = 0xbd8;
-const PC_WORLD_GP: u32 = 0xce8;
 const PC_OBJECT_MODEL: u32 = 0x0c;
 const PC_VT_HAS_PARTICLES: u32 = 0x80;
 const PC_BLOCK_WORDS: usize = 3;
@@ -189,10 +186,9 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     r
 }
 
-/// The world's own object (`world = *(gp + world_gp)`, field `self_off`), sign-extended.
-fn default_object(c: &mut Cpu, gp: u32, world_gp: u32, self_off: u32) -> u64 {
-    let world = c.lw(gp.wrapping_add(world_gp)) as u32;
-    c.lw(world.wrapping_add(self_off))
+/// The script's own object for id -1 (`TheWScriptMan->Inst`), sign-extended as the old `lw`.
+fn default_object(c: &mut Cpu) -> u64 {
+    sx(wscript_inst(c))
 }
 
 /// Apply a script argument list to `block`: 16-byte entries `{slot, value, -, kind}`, declared
@@ -290,7 +286,7 @@ pub fn wscript_fn_make_dead_node(
         )?;
         let id = block[0];
         let obj_full = if id == u32::MAX {
-            default_object(c, gp, DEAD_WORLD_GP, WORLD_DEFAULT_OBJECT)
+            default_object(c)
         } else {
             sx(find_instance(c, id))
         };
@@ -371,7 +367,7 @@ pub fn wscript_fn_start_object_loop(
         )?;
         let id = block[0];
         let obj_full = if id == u32::MAX {
-            default_object(c, gp, SOL_WORLD_GP, WORLD_DEFAULT_OBJECT)
+            default_object(c)
         } else {
             sx(find_instance(c, id))
         };
@@ -433,7 +429,7 @@ pub fn wscript_fn_particle_control(
         )?;
         let id = block[0];
         let obj_full = if id == u32::MAX {
-            default_object(c, gp, PC_WORLD_GP, WORLD_DEFAULT_OBJECT)
+            default_object(c)
         } else {
             sx(find_instance(c, id))
         };
@@ -1099,7 +1095,11 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::{GP_WSCRIPT_MAN, WScriptMan};
     use ssx3_game_intersect::mod_state::ModPart;
+
+    /// `TheWScriptMan->Inst` (written raw by the fixtures; half the seeds adopt the manager).
+    const MAN_INST: u32 = 0x290;
 
     const DEAD_TABLES_GP: u32 = 0x16c8;
     const SOL_TABLES_GP: u32 = 0x16c8;
@@ -1545,7 +1545,12 @@ mod tests {
         (1 << 8) | 3, // section 3 missing
     ];
 
-    fn setup_lookup(c: &mut Cpu, base: u32, table_gp: u32, world_gp: u32) -> [u32; 4] {
+    /// The world-script manager of [`setup_lookup`] (0x498 bytes, nothing else inside it).
+    fn lookup_man(base: u32) -> u32 {
+        base + 0x800
+    }
+
+    fn setup_lookup(c: &mut Cpu, base: u32, table_gp: u32) -> [u32; 4] {
         let dir = base;
         let sections = base + 0x40;
         let table = base + 0x80;
@@ -1571,9 +1576,9 @@ mod tests {
                 },
             );
         }
-        let world = base + 0x800;
-        put32(c, GAME_GP + world_gp, world);
-        put32(c, world + WORLD_DEFAULT_OBJECT, objs[0]);
+        let world = lookup_man(base);
+        put32(c, GAME_GP + GP_WSCRIPT_MAN, world);
+        put32(c, world + MAN_INST, objs[0]);
         objs
     }
 
@@ -1661,7 +1666,7 @@ mod tests {
                 put32(c, gp + DEAD_KINDS_GP + 4 * i, r.next_u32() % 3);
             }
             put32(c, gp + DEAD_KINDS_GP, 0);
-            let objs = setup_lookup(c, F + 0x4000, DEAD_TABLES_GP, DEAD_WORLD_GP);
+            let objs = setup_lookup(c, F + 0x4000, DEAD_TABLES_GP);
             for &obj in &objs {
                 fill(c, &mut r, obj, 0x10 / 4);
             }
@@ -1683,12 +1688,11 @@ mod tests {
             if unwind == 3 {
                 put32(c, objs[0] + INSTANCE_ACTIVE_NODE, 0);
             }
-            let world = gp.wrapping_add(DEAD_WORLD_GP);
-            let world_ptr = cfg32(c, world);
+            let world_ptr = cfg32(c, gp + GP_WSCRIPT_MAN);
             if unwind == 2 || unwind == 3 || seed % 7 != 0 {
-                put32(c, world_ptr + WORLD_DEFAULT_OBJECT, objs[0]);
+                put32(c, world_ptr + MAN_INST, objs[0]);
             } else {
-                put32(c, world_ptr + WORLD_DEFAULT_OBJECT, 0);
+                put32(c, world_ptr + MAN_INST, 0);
             }
             let attach = match seed % 5 {
                 0 => 0,
@@ -1726,6 +1730,7 @@ mod tests {
                 0
             }) | params as u64;
             c.g[A3][0] = r.next_u32() as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, lookup_man(F + 0x4000));
         });
     }
 
@@ -1785,15 +1790,15 @@ mod tests {
                 put32(c, SOL_PARAM_KINDS + 4 * i, r.next_u32() % 3);
             }
             put32(c, SOL_PARAM_KINDS, 0);
-            let objs = setup_lookup(c, F + 0x4000, SOL_TABLES_GP, SOL_WORLD_GP);
+            let objs = setup_lookup(c, F + 0x4000, SOL_TABLES_GP);
             for &obj in &objs {
                 fill(c, &mut r, obj, 0x20 / 4);
             }
-            let world_ptr = cfg32(c, gp + SOL_WORLD_GP);
+            let world_ptr = cfg32(c, gp + GP_WSCRIPT_MAN);
             if unwind != 0 || seed % 7 != 0 {
-                put32(c, world_ptr + WORLD_DEFAULT_OBJECT, objs[0]);
+                put32(c, world_ptr + MAN_INST, objs[0]);
             } else {
-                put32(c, world_ptr + WORLD_DEFAULT_OBJECT, 0);
+                put32(c, world_ptr + MAN_INST, 0);
             }
             let inst_high = match seed % 3 {
                 0 => 0xdead_beef_0000_0000u64,
@@ -1829,6 +1834,7 @@ mod tests {
                 0
             }) | params as u64;
             c.g[A3][0] = r.next_u32() as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, lookup_man(F + 0x4000));
         });
     }
 
@@ -1899,7 +1905,7 @@ mod tests {
                     put32(c, gp + PC_KINDS_GP + 4 * i, r.next_u32() % 3);
                 }
                 put32(c, gp + PC_KINDS_GP, 0);
-                let objs = setup_lookup(c, F + 0x4000, PC_TABLES_GP, PC_WORLD_GP);
+                let objs = setup_lookup(c, F + 0x4000, PC_TABLES_GP);
                 for &obj in &objs {
                     fill(c, &mut r, obj, 0x10 / 4);
                 }
@@ -1940,11 +1946,11 @@ mod tests {
                         mods
                     },
                 );
-                let world_ptr = cfg32(c, gp + PC_WORLD_GP);
+                let world_ptr = cfg32(c, gp + GP_WSCRIPT_MAN);
                 if unwind != 0 || seed % 7 != 0 {
-                    put32(c, world_ptr + WORLD_DEFAULT_OBJECT, objs[0]);
+                    put32(c, world_ptr + MAN_INST, objs[0]);
                 } else {
-                    put32(c, world_ptr + WORLD_DEFAULT_OBJECT, 0);
+                    put32(c, world_ptr + MAN_INST, 0);
                 }
                 fill(c, &mut r, SCRIPT_RESULT, 3);
                 let params = F + 0x2000;
@@ -1979,6 +1985,7 @@ mod tests {
                 }) | params as u64;
                 c.g[A3][0] = r.next_u32() as u64;
                 maybe_stale::<ModPart>(c, &mut r, model);
+                maybe_stale::<WScriptMan>(c, &mut r, lookup_man(F + 0x4000));
             },
         );
     }

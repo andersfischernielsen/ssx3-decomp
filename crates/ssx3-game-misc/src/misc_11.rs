@@ -40,6 +40,7 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::{the_wscript_man, with_wscript_man, wscript_inst};
 use ssx3_game_sys::ea_stream_file::stream_file_validate_value;
 
 type R<T> = Result<T, Unwound>;
@@ -56,9 +57,6 @@ const BUILTIN_DELETE: u32 = 0x0031_7e50;
 /// `EA_MemCopy` (0x003e_6574); mapped out of the two script functions' logs (folded copy).
 const MEM_COPY: u32 = 0x003e_6574;
 
-/// `gp + 0xce8`: the script manager, its current instance at `+0x290`.
-const GP_WORLD: u32 = 0xce8;
-const WORLD_DEFAULT_OBJECT: u32 = 0x290;
 const OBJECT_ACTIVE_NODE: u32 = 0x0c;
 const NODE_VTABLE: u32 = 0x0c;
 const NODE_VT_IS_MOVE_NODE: u32 = 0x80;
@@ -151,8 +149,6 @@ const DPD_FIELD_TYPES: u32 = 0x0044_6380;
 const DPD_ALLOC_NAME: u32 = 0x0048_9750;
 /// `ModObj_AddDynamicParticleModifier` (0x0035_5d10).
 const DPD_ADD_MODIFIER: u32 = 0x0035_5d10;
-/// `gp + 0xce8`: the script manager, current instance at `+0x290`.
-const DPD_SCRIPT_MAN_GP: u32 = 0xce8;
 /// Record fields and fill-loop back-edge head.
 const DPD_SIZE: u64 = 0xf0;
 const DPD_BYTES: u64 = 0xf0;
@@ -265,8 +261,8 @@ pub fn world_obj_factory_add_dynamic_particle_data(
         }
         let handle = c.lw(rec.wrapping_add(DPD_HANDLE));
         let obj_full = if handle == u64::MAX {
-            let manager = c.lw(gp.wrapping_add(DPD_SCRIPT_MAN_GP)) as u32;
-            c.lw(manager.wrapping_add(WORLD_DEFAULT_OBJECT))
+            // `TheWScriptMan->Inst`, sign-extended as the old `lw`.
+            sx(wscript_inst(c))
         } else {
             sx(find_instance(c, handle as u32))
         };
@@ -351,8 +347,8 @@ pub fn wscript_fn_play_object_sound(c: &mut Cpu, out_full: u64, count: u64, para
         );
         let id = block[0];
         let obj_full = if id == 0xffff_ffff {
-            let world = c.lw(gp.wrapping_add(GP_WORLD)) as u32;
-            c.lw(world.wrapping_add(WORLD_DEFAULT_OBJECT))
+            // `TheWScriptMan->Inst`, sign-extended as the old `lw`.
+            sx(wscript_inst(c))
         } else {
             sx(find_instance(c, id))
         };
@@ -378,41 +374,38 @@ const SELF_DEFAULTS_GP: u32 = 0x2678;
 const SELF_DEFAULTS_WORD2_GP: u32 = 0x267c;
 const SELF_DEFAULTS_READY_GP: u32 = 0x2680;
 const SELF_ARG_TYPES_GP: u32 = 0xbf8;
-const SELF_WORLD_SELF: u32 = 0x290;
 const SELF_FILL_HEAD: u32 = 0x0030_29e8;
 
 /// `Result WScriptFn_SetSelfObject(Result* out, int n, Arg* params)` (0x302968,
 /// `SetCurrentInstanceFunc`): fill the 2-word instance block `{InstId, flag}` from the
 /// one-time defaults (id `-1`) and the type-described script arguments, resolve the id through
-/// the object manager's class/handle tables, store the result in the world's self object field
-/// (`+0x290`), copy the static nil result into `out` and return the whole incoming `out`.
+/// the object manager's class/handle tables, store the result in the manager's current instance
+/// (`TheWScriptMan->Inst`), copy the static nil result into `out` and return the whole incoming
+/// `out`. No guest frame: the old one held only locals, and nothing here calls guest code.
 pub fn wscript_fn_set_self_object(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, _frame| {
-        if rd32(c, gp.wrapping_add(SELF_DEFAULTS_READY_GP)) == 0 {
-            let _flag = c.lbu(gp.wrapping_add(SELF_DEFAULTS_WORD2_GP));
-            c.sw(gp.wrapping_add(SELF_DEFAULTS_GP), 0xffff_ffff);
-            c.sw(gp.wrapping_add(SELF_DEFAULTS_READY_GP), 1);
-        }
-        let mut block = [
-            rd32(c, gp.wrapping_add(SELF_DEFAULTS_GP)),
-            rd32(c, gp.wrapping_add(SELF_DEFAULTS_WORD2_GP)),
-        ];
-        fill_word_block(
-            c,
-            &mut block,
-            gp.wrapping_add(SELF_ARG_TYPES_GP),
-            count,
-            params,
-            SELF_FILL_HEAD,
-        );
-        let obj = sx(find_instance(c, block[0]));
-        let world = c.lw(gp.wrapping_add(GP_WORLD)) as u32;
-        c.sw(world.wrapping_add(SELF_WORLD_SELF), obj);
-        write_luno_nil(c, out);
-        Ok(out_full)
-    })
+    if rd32(c, gp.wrapping_add(SELF_DEFAULTS_READY_GP)) == 0 {
+        c.sw(gp.wrapping_add(SELF_DEFAULTS_GP), 0xffff_ffff);
+        c.sw(gp.wrapping_add(SELF_DEFAULTS_READY_GP), 1);
+    }
+    let mut block = [
+        rd32(c, gp.wrapping_add(SELF_DEFAULTS_GP)),
+        rd32(c, gp.wrapping_add(SELF_DEFAULTS_WORD2_GP)),
+    ];
+    fill_word_block(
+        c,
+        &mut block,
+        gp.wrapping_add(SELF_ARG_TYPES_GP),
+        count,
+        params,
+        SELF_FILL_HEAD,
+    );
+    let obj = find_instance(c, block[0]);
+    let man = the_wscript_man(c);
+    with_wscript_man(c, man, |m| m.inst = obj);
+    write_luno_nil(c, out);
+    Ok(out_full)
 }
 
 // --- RefPack_Unpack (0x3b4740). ---------------------------------------------------------------
@@ -894,11 +887,16 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, elf_image, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::{GP_WSCRIPT_MAN, WScriptMan};
+
+    /// `TheWScriptMan->Inst` (the fixtures write the manager's guest bytes; half the seeds adopt
+    /// it at the end, its block holding nothing else).
+    const MAN_INST: u32 = 0x290;
 
     const GP_OBJECT_TABLE: u32 = 0x16c8;
 
@@ -1200,7 +1198,7 @@ mod tests {
     fn world_obj_factory_add_dynamic_particle_data_boundary() {
         const DP_PARAMS: u32 = FX + 0x1000;
         const DP_OUT: u32 = FX + 0x2000;
-        const DP_SCRIPT_MAN: u32 = FX + 0x6000;
+        const DP_SCRIPT_MAN: u32 = FX + 0x9000;
         const DP_TABLE: u32 = FX + 0x6100;
         const DP_ROOT: u32 = FX + 0x6200;
         const DP_CLASSES: u32 = FX + 0x6300;
@@ -1288,10 +1286,10 @@ mod tests {
                 put32(c, e + 8, r.next_u32());
                 put32(c, e + 0xc, kind);
             }
-            put32(c, GAME_GP + DPD_SCRIPT_MAN_GP, DP_SCRIPT_MAN);
+            put32(c, GAME_GP + GP_WSCRIPT_MAN, DP_SCRIPT_MAN);
             put32(
                 c,
-                DP_SCRIPT_MAN + WORLD_DEFAULT_OBJECT,
+                DP_SCRIPT_MAN + MAN_INST,
                 if seed % 11 == 1 { 0 } else { DP_OBJ },
             );
             put32(c, GAME_GP + GP_OBJECT_TABLE, DP_TABLE);
@@ -1342,6 +1340,7 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
             c.g[A1][0] = count;
             c.g[A2][0] = high_bits(&mut r, seed / 2) | DP_PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, DP_SCRIPT_MAN);
         });
     }
 
@@ -1363,7 +1362,7 @@ mod tests {
     fn wscript_fn_play_object_sound_boundary() {
         const PO_PARAMS: u32 = FX + 0x1000;
         const PO_OUT: u32 = FX + 0x2000;
-        const PO_WORLD: u32 = FX + 0x6000;
+        const PO_WORLD: u32 = FX + 0x9000;
         const PO_DIR: u32 = FX + 0x6100;
         const PO_ROOT: u32 = FX + 0x6200;
         const PO_TABLE: u32 = FX + 0x6300;
@@ -1446,10 +1445,10 @@ mod tests {
                     ((PO_OBJ >> 2) << 8) | (r.next_u32() & 0xff),
                 );
                 put32(c, PO_TAGS + 4 * 3, r.next_u32() & 0xff);
-                put32(c, GAME_GP + GP_WORLD, PO_WORLD);
+                put32(c, GAME_GP + GP_WSCRIPT_MAN, PO_WORLD);
                 put32(
                     c,
-                    PO_WORLD + WORLD_DEFAULT_OBJECT,
+                    PO_WORLD + MAN_INST,
                     if seed % 10 == 0 { 0 } else { PO_OBJ },
                 );
                 put64(
@@ -1465,6 +1464,7 @@ mod tests {
                 c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
                 c.g[A1][0] = count;
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | PO_PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, PO_WORLD);
             },
             memcpy_map,
             &[],
@@ -1489,7 +1489,7 @@ mod tests {
     fn wscript_fn_set_self_object_boundary() {
         const SO_PARAMS: u32 = FX + 0x1000;
         const SO_OUT: u32 = FX + 0x2000;
-        const SO_WORLD: u32 = FX + 0x6000;
+        const SO_WORLD: u32 = FX + 0x9000;
         const SO_MGR: u32 = FX + 0x6100;
         const SO_M: u32 = FX + 0x6200;
         const SO_CLASSES: u32 = FX + 0x6300;
@@ -1573,7 +1573,7 @@ mod tests {
                     };
                     put32(c, SO_HANDLERS + 4 * k, word);
                 }
-                put32(c, GAME_GP + GP_WORLD, SO_WORLD);
+                put32(c, GAME_GP + GP_WSCRIPT_MAN, SO_WORLD);
                 fill(c, &mut r, SO_WORLD, 0x40 / 4);
                 seed_nil(c, &mut r);
                 let out = SO_OUT + 4 * ((seed / 4) % 4) as u32;
@@ -1582,6 +1582,7 @@ mod tests {
                 c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
                 c.g[A1][0] = count;
                 c.g[A2][0] = high_bits(&mut r, seed / 3) | SO_PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, SO_WORLD);
             },
             memcpy_map,
             &[],

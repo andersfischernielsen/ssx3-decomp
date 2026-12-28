@@ -43,6 +43,7 @@ use ssx3_game_base::race::rider_handler::{
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider};
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::wscript_inst;
 use std::ops::Neg;
 
 type R<T> = Result<T, Unwound>;
@@ -118,8 +119,6 @@ const WOFA_DEFAULTS: u32 = 0x004f_b498;
 const WOFA_BLOCK_BYTES: u32 = 0x2c;
 const WOFA_BLOCK_WORDS: usize = 11;
 const WOFA_PARAM_KINDS: u32 = 0x0044_5f48;
-const WOFA_WORLD_GP: u32 = 0xce8;
-const WOFA_WORLD_DEFAULT_OBJECT: u32 = 0x290;
 const WOFA_OBJECT_NODE: u32 = 0xc;
 const WOFA_RESULT: u32 = 0x004c_9098;
 const WOFA_ANIM_OBJECT_SIZE: u32 = 0x6c;
@@ -786,11 +785,10 @@ pub fn world_obj_factory_anim_object(
     }
     apply_anim_args(c, &mut block, count_full, params)?;
 
-    let gp = c.g[GP][0] as u32;
     let id = block[0];
     let obj = if id == u32::MAX {
-        let world = rd32(c, gp.wrapping_add(WOFA_WORLD_GP));
-        rd32(c, world.wrapping_add(WOFA_WORLD_DEFAULT_OBJECT))
+        // `TheWScriptMan->Inst`.
+        wscript_inst(c)
     } else {
         find_instance(c, id)
     };
@@ -864,14 +862,17 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, fill};
+    use crate::difftest::{DATA, GAME_GP, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::{GP_WSCRIPT_MAN, WScriptMan};
     use std::ptr::addr_of_mut;
 
     const WOFA_DIRECTORY_GP: u32 = 0x16c8;
+    /// `TheWScriptMan->Inst` (written raw by the fixture; half the seeds adopt the manager).
+    const MAN_INST: u32 = 0x290;
 
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row `misc_10`).
     const GATE: u32 = DATA + 0x49a0;
@@ -1215,7 +1216,8 @@ mod tests {
     const T3_TABLE: u32 = T3_DIR + 0x200;
     const T3_SECTION: u32 = T3_DIR + 0x300;
     const T3_ENTRIES: u32 = T3_DIR + 0x400;
-    const T3_WORLD: u32 = T3_DIR + 0x600;
+    /// The world-script manager (0x498 bytes, nothing else inside it).
+    const T3_MAN: u32 = F + 0x5000;
     const T3_NODE: u32 = T3_DIR + 0x800;
     const T3_OBJS: u32 = F + 0x4000;
     const T3_JOURNAL: u32 = F + 0x3_1000;
@@ -2202,14 +2204,13 @@ mod tests {
             c.bus
                 .write32(obj + WOFA_OBJECT_NODE, if node { T3_NODE } else { 0 });
         }
-        c.bus.write32(GAME_GP.wrapping_add(WOFA_WORLD_GP), T3_WORLD);
+        c.bus.write32(GAME_GP.wrapping_add(GP_WSCRIPT_MAN), T3_MAN);
         let default_obj = if count_sel % 2 == 0 {
             T3_OBJS + 0x100
         } else {
             0
         };
-        c.bus
-            .write32(T3_WORLD + WOFA_WORLD_DEFAULT_OBJECT, default_obj);
+        c.bus.write32(T3_MAN + MAN_INST, default_obj);
 
         let count_full = match count_sel {
             0 => 0u64,
@@ -2276,6 +2277,7 @@ mod tests {
         c.g[A1][0] = count_full;
         c.g[A2][0] = params_high | T3_PARAMS as u64;
         c.g[A3][0] = r.next_u32() as u64;
+        maybe_stale::<WScriptMan>(c, &mut r, T3_MAN);
     }
 
     fn old_anim_factory(c: &mut Cpu) {

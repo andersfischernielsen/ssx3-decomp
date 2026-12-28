@@ -43,6 +43,7 @@ use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_c
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::wscript_inst;
 
 type R<T> = Result<T, Unwound>;
 
@@ -91,13 +92,11 @@ const SCRIPT_KIND_FLOAT: u32 = 2;
 
 /// `WScriptFn_Crowd2dControl`'s static defaults (`sCrowd2dDefaults`, 5 words: handle -1, mode
 /// -1, mesh 0, context 0, tag), its guard (`gp + 0x26f0`), the parameter type table
-/// (`D_004465D8`), the script's instance (world default object at `world + 0x290`) and the 2D
-/// crowd manager (`gp - 0x6f0`).
+/// (`D_004465D8`), the script's instance (`TheWScriptMan->Inst`, for id -1) and the 2D crowd
+/// manager (`gp - 0x6f0`).
 const CROWD_DEFAULTS: u32 = 0x004f_bc80;
 const CROWD_GUARD_GP: u32 = 0x26f0;
 const CROWD_PARAM_TYPES: u32 = 0x0044_65d8;
-const CROWD_WORLD_GP: u32 = 0xce8;
-const CROWD_WORLD_SELF: u32 = 0x290;
 const CROWD_INSTANCE: u32 = 0x78;
 const CROWD_MAN_GP: u32 = 0x6f0;
 const CROWD_BLOCK_WORDS: usize = 5;
@@ -108,8 +107,6 @@ const CROWD_BLOCK_WORDS: usize = 5;
 const WOF_DEFAULTS: u32 = 0x004f_b4f0;
 const WOF_GUARD_GP: u32 = 0x24f0;
 const WOF_PARAM_KINDS: u32 = 0x0044_5f90;
-const WOF_WORLD_GP: u32 = 0xce8;
-const WOF_WORLD_SELF: u32 = 0x290;
 const WOF_OBJECT_NODE: u32 = 0x0c;
 const WOF_DEFAULTS_TAG: u32 = 0x0c;
 const WOF_ALLOC_TAG: u32 = 0x004a_3bf8;
@@ -117,13 +114,11 @@ const WOF_BLOCK_WORDS: usize = 4;
 
 /// `WScriptFn_AddUVScrollModifier`'s static defaults (`sUVScrollDefaults`, 13 words), guard
 /// (`gp + 0x252c`), the `1/60` literal slot (`gp - 0x3384`), the declared types table
-/// (`D_00446238`) and the world / object-table chain.
+/// (`D_00446238`); the object is `TheWScriptMan->Inst` for id -1, else from the object tables.
 const WSUV_DEFAULTS: u32 = 0x004f_b7e0;
 const WSUV_GUARD_GP: u32 = 0x252c;
 const WSUV_SIXTIETH_GP: u32 = 0x3384;
 const WSUV_PARAM_TYPES: u32 = 0x0044_6238;
-const WSUV_WORLD_GP: u32 = 0xce8;
-const WSUV_WORLD_SELF: u32 = 0x290;
 const WSUV_BLOCK_WORDS: usize = 13;
 
 /// `Rider_ResetGrindOrientation`: animation controller root-rotation and heading quadwords, the identity quadword
@@ -194,12 +189,6 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
         c.g[SP][0] = old;
     }
     r
-}
-
-/// The world's own object (`world = *(gp + world_gp)`, field at `self_off`).
-fn default_object(c: &mut Cpu, gp: u32, world_gp: u32, self_off: u32) -> u32 {
-    let world = c.lw(gp.wrapping_add(world_gp)) as u32;
-    c.lw(world.wrapping_add(self_off)) as u32
 }
 
 /// Apply a script argument list to `block` (old `for (x = params; n; n--, x++)`:
@@ -305,7 +294,7 @@ pub fn wscript_fn_crowd2d_control(
     )?;
     let id = block[0];
     let obj = if id == u32::MAX {
-        default_object(c, gp, CROWD_WORLD_GP, CROWD_WORLD_SELF)
+        wscript_inst(c)
     } else {
         find_instance(c, id)
     };
@@ -483,7 +472,7 @@ pub fn world_obj_factory_object(
     )?;
     let id = block[0];
     let obj = if id == u32::MAX {
-        default_object(c, gp, WOF_WORLD_GP, WOF_WORLD_SELF)
+        wscript_inst(c)
     } else {
         find_instance(c, id)
     };
@@ -566,7 +555,7 @@ pub fn wscript_fn_add_uv_scroll_modifier(
     )?;
     let id = block[0];
     let obj = if id == u32::MAX {
-        default_object(c, gp, WSUV_WORLD_GP, WSUV_WORLD_SELF)
+        wscript_inst(c)
     } else {
         find_instance(c, id)
     };
@@ -806,8 +795,12 @@ pub const CANDIDATES: &[(u32, GuestFn, &str)] = &[];
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::hold_live;
+    use crate::difftest::{hold_live, maybe_stale};
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::{GP_WSCRIPT_MAN, WScriptMan};
+    /// `TheWScriptMan->Inst` (the fixtures write the manager's guest bytes; half the seeds adopt
+    /// it at the end, the manager block holding nothing else).
+    const MAN_INST: u32 = 0x290;
     const CROWD_TABLES_GP: u32 = 0x16c8;
     const WOF_TABLES_GP: u32 = 0x16c8;
     const WSUV_TABLES_GP: u32 = 0x16c8;
@@ -1085,9 +1078,9 @@ mod tests {
                     found
                 },
             );
-            c.bus.write32(gp + CROWD_WORLD_GP, world);
+            c.bus.write32(gp + GP_WSCRIPT_MAN, world);
             c.bus.write32(
-                world + CROWD_WORLD_SELF,
+                world + MAN_INST,
                 if forced || seed % 9 != 4 { obj } else { 0 },
             );
             c.bus
@@ -1153,6 +1146,7 @@ mod tests {
                 0
             }) | args as u64;
             c.g[A3][0] = r.next_u32() as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, world);
         });
     }
 
@@ -1380,7 +1374,7 @@ mod tests {
             let table = F + 0x9200;
             let section = F + 0x9300;
             let entries = F + 0x9400;
-            let world = F + 0x9a00;
+            let world = F + 0xb000;
             let node = F + 0x9c00;
             let objs = F + 0xa000;
             let params = F + 0x8000;
@@ -1412,9 +1406,9 @@ mod tests {
                     .write32(obj + WOF_OBJECT_NODE, if has_node { node } else { 0 });
             }
             c.bus.write32(section + 0x1c, entries);
-            c.bus.write32(GAME_GP + WOF_WORLD_GP, world);
+            c.bus.write32(GAME_GP + GP_WSCRIPT_MAN, world);
             c.bus.write32(
-                world + WOF_WORLD_SELF,
+                world + MAN_INST,
                 if forced {
                     objs + 0x100
                 } else if seed % 7 == 0 {
@@ -1466,6 +1460,7 @@ mod tests {
                 0
             }) | params as u64;
             c.g[A3][0] = r.next_u32() as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, world);
         });
     }
 
@@ -1499,7 +1494,7 @@ mod tests {
             let forced = unwind == 2;
             let result_slot = F + 0xc100 + 4 * (seed % 4);
             let args = F + 0xc000;
-            let world = F + 0xc800;
+            let world = F + 0xe000;
             let obj = F + 0xc900;
             let inst = F + 0xca00;
             let vt = F + 0xcb00;
@@ -1558,8 +1553,8 @@ mod tests {
                 c.bus.write32(a + 8, r.next_u32());
                 c.bus.write32(a + 0xc, r.next_u32() % 4);
             }
-            c.bus.write32(GAME_GP + WSUV_WORLD_GP, world);
-            c.bus.write32(world + WSUV_WORLD_SELF, obj);
+            c.bus.write32(GAME_GP + GP_WSCRIPT_MAN, world);
+            c.bus.write32(world + MAN_INST, obj);
             c.bus.write32(GAME_GP + WSUV_TABLES_GP, table);
             c.bus.write32(table, table + 0x100);
             c.bus.write32(table + 0x108, table + 0x200);
@@ -1604,6 +1599,7 @@ mod tests {
                 0
             }) | args as u64;
             c.g[A3][0] = r.next_u32() as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, world);
         });
     }
 }
