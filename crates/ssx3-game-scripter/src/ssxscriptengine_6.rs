@@ -46,6 +46,7 @@ use ssx3_game_base::script_engine::{
     read_script_engine, read_script_obj_camera, script_engine, with_cam_mgr, with_obj_event,
     with_script_engine, with_script_obj_camera,
 };
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -443,10 +444,11 @@ pub fn script_engine_script_db_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()>
     Ok(())
 }
 
-/// The bank monitor of the audio system: `**(audio + 0x118) + 0x1d8`.
+/// The bank monitor of the audio system: `**(audio + 0x118) + 0x1d8`, through two of its
+/// virtual-base words (`cMusicSys::_vb$10cStreamSys`, then `cStreamSys::_vb$12cBankManager`).
 fn bank_monitor(c: &mut Cpu, audio: u32) -> u32 {
-    let root = rd32(c, audio.wrapping_add(AUDIO_ROOT));
-    let snd = rd32(c, root);
+    let root = vbase(c, audio.wrapping_add(AUDIO_ROOT));
+    let snd = vbase(c, root);
     snd.wrapping_add(SND_BANK_MONITOR)
 }
 
@@ -620,10 +622,11 @@ fn ai_rider(c: &mut Cpu, index: u32) -> R<u32> {
     ai_run_word(c, ai, index)
 }
 
-/// The object entry `entry` (or null) as `GetTargetObject` answers it: the word at `+0x18`.
+/// The object entry `entry` (or null) as `GetTargetObject` answers it: the word at `+0x18` (a
+/// rider handler's first `_vb$6cRider`, its rider).
 fn entry_object(c: &mut Cpu, entry: u32) -> u32 {
     if entry != 0 {
-        rd32(c, entry.wrapping_add(0x18))
+        vbase(c, entry.wrapping_add(0x18))
     } else {
         0
     }
@@ -1789,6 +1792,7 @@ mod tests {
     use ssx3_game_base::script_engine::{
         GP_SCRIPT_ENGINE, ScriptBankInfo, ScriptObjCamMgr, ScriptObjCamera, ScriptObjEvent,
     };
+    use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::world::World;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
@@ -2231,6 +2235,11 @@ mod tests {
                     adopt_stale::<ScriptObjEvent>(c, F);
                     adopt_stale::<ScriptEngine>(c, ENG);
                 }
+                if half(r) {
+                    // The audio system's two virtual-base words on the way to the bank monitor.
+                    adopt_stale::<VbPtr>(c, AUDIO + AUDIO_ROOT);
+                    adopt_stale::<VbPtr>(c, ROOT);
+                }
             },
         );
     }
@@ -2602,6 +2611,12 @@ mod tests {
             let slot = r.next_u32() % 23;
             let player = r.next_u32();
             args(c, &[F, slot, player]);
+            if half(r) {
+                // The entries' rider words are typed virtual-base pointers.
+                for k in 0..4u32 {
+                    adopt_stale::<VbPtr>(c, OBJS + 0x20 * k + 0x18);
+                }
+            }
         });
     }
 

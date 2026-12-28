@@ -153,9 +153,8 @@ const ENTRY_HANDLE: u32 = 0xc;
 const SCRIPT_CATEGORY_NUM: i32 = 28;
 const NO_CATEGORY: u32 = 0x1c;
 
-/// The process of a script (`+0x20`: its play state, 4 = ending).
-const PROC_STATE: u32 = 0x20;
-const PROC_ENDING: u32 = 4;
+/// The play state of a script's process (`cScriptPlayerMain::mPlayState`) that is ending.
+const PROC_ENDING: i32 = 4;
 /// The movie player inside the script engine.
 const ENGINE_MOVIE: u32 = 0x500;
 /// The script data record `ScriptData_GetInfo` returns: the name flag byte at `+0` and the
@@ -290,6 +289,12 @@ const VSLOT_ON_DETACH_BIG: u32 = 5;
 
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
+}
+
+/// The play state of the script player `proc` (`GetProcessInSeq`'s answer: a pool node's
+/// player, typed).
+fn play_state(c: &mut Cpu, proc: u32) -> i32 {
+    read_script_player(c, proc, |p| p.play_state)
 }
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
@@ -535,7 +540,7 @@ pub fn script_list_add(c: &mut Cpu, this: u32, category: u32, control: u32) -> R
             let handle = rd32(c, head + ENTRY_HANDLE);
             let engine = rd32(c, this + NL_ENGINE);
             let proc = gcall(c, ENGINE_GET_PROCESS_IN_SEQ, [engine, handle])?;
-            if rd32(c, proc + PROC_STATE) == PROC_ENDING {
+            if play_state(c, proc) == PROC_ENDING {
                 gcall(c, LIST_CHECK_NEXT_READY, [this, handle, 0])?;
             }
         }
@@ -1389,7 +1394,7 @@ pub fn script_list_add_choice(
             let handle = rd(c, head, ENTRY_HANDLE);
             let engine = rd(c, this, NL_ENGINE);
             let proc = gcall(c, ENGINE_GET_PROCESS_IN_SEQ, [engine, handle, 0, a3])?;
-            (rd(c, proc, PROC_STATE) == PROC_ENDING, handle)
+            (play_state(c, proc) == PROC_ENDING, handle)
         };
         if ending {
             gcall(c, LIST_CHECK_NEXT_READY, [this, a1, 0, a3])?;
@@ -2013,7 +2018,7 @@ pub fn script_list_add_movie(
             let handle = rd(c, head, ENTRY_HANDLE);
             let engine = rd(c, this, NL_ENGINE);
             let proc = gcall(c, ENGINE_GET_PROCESS_IN_SEQ, [engine, handle, 0, a3])?;
-            (rd(c, proc, PROC_STATE) == PROC_ENDING, handle)
+            (play_state(c, proc) == PROC_ENDING, handle)
         };
         if waiting {
             gcall(c, LIST_CHECK_NEXT_READY, [this, a1, 0, a3])?;
@@ -3089,7 +3094,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng, maybe_stale};
+    use crate::difftest::{DATA, Rng, adopt_stale, maybe_stale};
     use ssx3_game_base::inseq_state::{NODE_PLAYER, ScriptMainNode};
     use ssx3_game_base::script_engine::{DataManager, ScriptBankInfo, ScriptEngine, VidEngine};
     use std::ptr::addr_of_mut;
@@ -3130,6 +3135,8 @@ mod tests {
     const HEAP: u32 = DATA + 0x1100;
     const ENTRIES: u32 = DATA + 0x400;
     const PROCS: u32 = DATA + 0x600;
+    /// The process's play state (`cScriptPlayerMain::mPlayState`), where the fixtures write it.
+    const PROC_STATE: u32 = 0x20;
     const INFOS: u32 = DATA + 0x700;
     const TM: u32 = DATA + 0x800;
     const APP: u32 = DATA + 0x840;
@@ -3506,6 +3513,16 @@ mod tests {
         put32(c, ENGINE_GLOBAL, ENGINE);
     }
 
+    /// Half the seeds: one of the two processes `GetProcessInSeq` answers is a typed pool node
+    /// (stale block). Their nodes (0x58 bytes, 0x40 apart) overlap, so never both.
+    fn proc_stale(c: &mut Cpu, r: &mut Rng) {
+        match r.next_u32() % 4 {
+            2 => adopt_stale::<ScriptMainNode>(c, PROCS - NODE_PLAYER),
+            3 => adopt_stale::<ScriptMainNode>(c, PROCS + 0x40 - NODE_PLAYER),
+            _ => {}
+        }
+    }
+
     /// A script list with random words in it and the engine word set.
     fn list(c: &mut Cpu, r: &mut Rng) {
         for w in 0..0x34u32 {
@@ -3760,6 +3777,7 @@ mod tests {
             let category = pick(r, &[0, 5, 0xffff_ffff, 40]);
             let control = r.next_u32();
             args(c, &[THIS, category, control]);
+            proc_stale(c, r);
         });
     }
 
@@ -4321,6 +4339,7 @@ mod tests {
                 c,
                 &[THIS, category, control, lookup, main, support0, support1],
             );
+            proc_stale(c, r);
         });
     }
 
@@ -4597,6 +4616,7 @@ mod tests {
                 r.next_u32(),
             ];
             args(c, &[THIS, words[0], words[1], words[2], words[3], words[4]]);
+            proc_stale(c, r);
         });
     }
 

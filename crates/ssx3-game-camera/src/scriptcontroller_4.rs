@@ -10,7 +10,10 @@
 //! `HDR_*`, `RIDER_*`, etc.). The script camera object (`cScriptObjCamera`)
 //! is typed
 //! ([`ScriptObjCamera`](ssx3_game_base::script_engine::ScriptObjCamera): its
-//! camera entity, algorithm, base transform and rotations). Calls into code
+//! camera entity, algorithm, base transform and rotations), and so is the
+//! script entity the entity camera plays
+//! ([`ScriptPlayerEntity`](ssx3_game_base::inseq_state::ScriptPlayerEntity):
+//! its owner, the script player the subject-rider lookup gets). Calls into code
 //! that is still register-level (the camera header/track reads, the
 //! subject-rider lookup, the rider's virtual quad getter, `Math_SinCos`,
 //! `Math_Atan`, the two wobble updates and the allocation / constructor chain)
@@ -39,6 +42,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::inseq_state::read_script_player_entity;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::script_engine::{read_script_obj_camera, with_script_obj_camera};
 
@@ -122,9 +126,9 @@ const SC_R68: u32 = 0x68;
 const SC_R6C: u32 = 0x6c;
 const SC_JITTERER: u32 = 0x70;
 
-/// The entity camera's (raw, `script->camera_entity`) script entity, and that entity's context.
+/// The entity camera's (raw, `script->camera_entity`) script entity (`mpEntity`, a typed
+/// `cScriptPlayerEntity`: its `mpOwner` is read through the view).
 const HOLDER_CAMERA: u32 = 0x8;
-const CAMERA_CONTEXT: u32 = 0x8;
 
 /// The camera header fields.
 const HDR_NEAR: u32 = 0x0;
@@ -382,7 +386,7 @@ fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let header = gcall(c, CAMERA_HEADER_ALGORITHMIC, [cam])?;
     let engine = rd32(c, GP_BASE.wrapping_sub(GP_SCRIPT_ENGINE));
     let subject = c.lb(header.wrapping_add(HDR_SUBJECT_ALGORITHMIC)) as u32;
-    let context = rd32(c, cam.wrapping_add(CAMERA_CONTEXT));
+    let context = read_script_player_entity(c, cam, |e| e.owner);
     let _ = gcall(c, SCRIPT_ENGINE_RIDER, [engine, subject, context])?;
     let near = rdf(c, header.wrapping_add(HDR_NEAR));
     let rider_wide = c.g[V0][0];
@@ -606,7 +610,7 @@ pub fn subject_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     let header = gcall(c, CAMERA_HEADER_SUBJECT, [cam])?;
     let engine = rd32(c, GP_BASE.wrapping_sub(GP_SCRIPT_ENGINE));
     let subject = c.lb(header.wrapping_add(HDR_SUBJECT_SUBJECT)) as u32;
-    let context = rd32(c, cam.wrapping_add(CAMERA_CONTEXT));
+    let context = read_script_player_entity(c, cam, |e| e.owner);
     // The script camera whose base transform places the target.
     let basis = rd32(c, this.wrapping_add(SC_SCRIPT_OBJ));
     let _ = gcall(c, SCRIPT_ENGINE_RIDER, [engine, subject, context])?;
@@ -779,7 +783,11 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::inseq_state::ScriptPlayerEntity;
     use ssx3_game_base::script_engine::ScriptObjCamera;
+
+    /// The script entity's `mpOwner`, where the fixtures write it raw.
+    const CAMERA_CONTEXT: u32 = 0x8;
 
     const GATE: u32 = DATA + 0x4730;
     const MAGIC: u32 = 0x5e32_0004;
@@ -1290,6 +1298,10 @@ mod tests {
         if (seed / 16) % 2 == 1 {
             adopt_stale::<ScriptObjCamera>(c, SCRIPT);
         }
+        // Half the seeds (crossed with the camera's): the camera's script entity is typed.
+        if (seed / 32) % 2 == 1 {
+            adopt_stale::<ScriptPlayerEntity>(c, CAM);
+        }
         args(c, &[SELF]);
         r
     }
@@ -1402,6 +1414,10 @@ mod tests {
         // Half the seeds: the script camera is a live typed object with wrong bytes behind it.
         if (seed / 16) % 2 == 1 {
             adopt_stale::<ScriptObjCamera>(c, SCRIPT);
+        }
+        // Half the seeds (crossed with the camera's): the camera's script entity is typed.
+        if (seed / 32) % 2 == 1 {
+            adopt_stale::<ScriptPlayerEntity>(c, CAM);
         }
         args(c, &[SELF]);
         r
