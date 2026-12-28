@@ -13,15 +13,15 @@
 //! `PS2GraphicsMan_EmitColorFilterPacket` reproduces the packet qwords' exact 64-bit shifts
 //! and sign-extension order (including the `lw`-sign-extended geometry/filter words and the
 //! two 0x40/0x20-byte strip loops); FPU scaling and `cvt.w.s` conversions run on [`FpuF32`].
-//! `PS2GraphicsMan_RenderColorFilter` keeps the old 0x70-byte scratch frame for the 4-byte
-//! packet-handle cell passed to the now-native `EmitColorFilterPacket`'s explicit `u64**`
-//! cursor argument and read back for `SprStream_EndBlockAligned`; the order of the
+//! `PS2GraphicsMan_RenderColorFilter` lends (`scratch::lend`) the 4-byte packet-handle cell
+//! passed to the now-native `EmitColorFilterPacket`'s explicit `u64**` cursor argument and reads
+//! it back once, right after that call, for `SprStream_EndBlockAligned`; the order of the
 //! `*handle = end` store and the `self + 0x18f4` load is preserved for aliases. `FontStyle_ctor`
 //! writes the same 8-byte fields with `sdl`/`sdr` order via the unaligned store helper, so
 //! 4-mod-8 object bases match.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart
-//! from the colour-filter handle cell), FPU/LO/HI scratch leftovers, stale argument registers
+//! from the lent colour-filter handle cell), FPU/LO/HI scratch leftovers, stale argument registers
 //! for callees that ignore them, and event back-edge delivery timing (native code charges no
 //! cycles, so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
 
@@ -33,6 +33,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -117,19 +118,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     crate::call::call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// Call the view vtable slot `slot` (`self->vt + slot`) with the adjusted receiver, as the old
@@ -379,7 +367,7 @@ pub fn ps2_graphics_man_emit_color_filter_packet(
 /// `void PS2GraphicsMan_RenderColorFilter(gs, i, pkt, handle_ptr)` (0x3904a0): when the filter
 /// is enabled (and reset when requested), compare the 24-byte filter entry with (1, 1, 1, 0, 0,
 /// 0); unless it matches, start a stream block with `*handle_ptr`, emit the filter packet
-/// through a 4-byte stack cell, end the block, store the new handle into `*handle_ptr` and call
+/// through a lent 4-byte cell, end the block, store the new handle into `*handle_ptr` and call
 /// `TexMan_EmitPath3Window(self + 0x18f4, pkt)`.
 pub fn ps2_graphics_man_render_color_filter(
     c: &mut Cpu,
@@ -391,62 +379,62 @@ pub fn ps2_graphics_man_render_color_filter(
     let gs_lo = gs as u32;
     let idx_lo = idx as u32;
     let handle_lo = handle as u32;
-    with_frame(c, 0x70, |c, frame| -> R<()> {
-        let gp = c.g[GP][0] as u32;
-        if c.lw(gp.wrapping_add(GP_COLOR_FILTER_ENABLE)) == 0 {
-            return Ok(());
-        }
-        if c.lw(gp.wrapping_add(GP_COLOR_FILTER_RESET)) != 0 {
-            let _ = call_full(
-                c,
-                PS2_GRAPHICS_MAN_RESET_COLOR_FILTER,
-                [gs, idx, pkt, handle, 0, 0, 0, 0],
-            )?;
-        }
-        let entry = gs_lo
-            .wrapping_add(GM_COLOR_FILTERS)
-            .wrapping_add(idx_lo.wrapping_mul(COLOR_FILTER_STRIDE));
-        let stream = c.lw(gp.wrapping_add(GP_STREAM));
-        let one = FpuF32::ONE;
-        let zero = FpuF32::ZERO;
-        let matches = FpuF32(rd32(c, entry)).eq_s(one)
-            && FpuF32(rd32(c, entry.wrapping_add(0x04))).eq_s(one)
-            && FpuF32(rd32(c, entry.wrapping_add(0x08))).eq_s(one)
-            && FpuF32(rd32(c, entry.wrapping_add(0x0c))).eq_s(zero)
-            && FpuF32(rd32(c, entry.wrapping_add(0x10))).eq_s(zero)
-            && FpuF32(rd32(c, entry.wrapping_add(0x14))).eq_s(zero);
-        if matches {
-            return Ok(());
-        }
-        let handle_word = c.lw(handle_lo);
+    let gp = c.g[GP][0] as u32;
+    if c.lw(gp.wrapping_add(GP_COLOR_FILTER_ENABLE)) == 0 {
+        return Ok(());
+    }
+    if c.lw(gp.wrapping_add(GP_COLOR_FILTER_RESET)) != 0 {
         let _ = call_full(
             c,
-            SPR_STREAM_BEGIN_BLOCK,
-            [stream, handle_word, u64::MAX, 0, 0, 0, 0, 0],
+            PS2_GRAPHICS_MAN_RESET_COLOR_FILTER,
+            [gs, idx, pkt, handle, 0, 0, 0, 0],
         )?;
-        let begin_ret = c.g[V0][0];
-        c.sw(frame, begin_ret);
+    }
+    let entry = gs_lo
+        .wrapping_add(GM_COLOR_FILTERS)
+        .wrapping_add(idx_lo.wrapping_mul(COLOR_FILTER_STRIDE));
+    let stream = c.lw(gp.wrapping_add(GP_STREAM));
+    let one = FpuF32::ONE;
+    let zero = FpuF32::ZERO;
+    let matches = FpuF32(rd32(c, entry)).eq_s(one)
+        && FpuF32(rd32(c, entry.wrapping_add(0x04))).eq_s(one)
+        && FpuF32(rd32(c, entry.wrapping_add(0x08))).eq_s(one)
+        && FpuF32(rd32(c, entry.wrapping_add(0x0c))).eq_s(zero)
+        && FpuF32(rd32(c, entry.wrapping_add(0x10))).eq_s(zero)
+        && FpuF32(rd32(c, entry.wrapping_add(0x14))).eq_s(zero);
+    if matches {
+        return Ok(());
+    }
+    let handle_word = c.lw(handle_lo);
+    let _ = call_full(
+        c,
+        SPR_STREAM_BEGIN_BLOCK,
+        [stream, handle_word, u64::MAX, 0, 0, 0, 0, 0],
+    )?;
+    let begin_ret = c.g[V0][0];
+    let handle_cell = lend(c, 0x10, |c, cell| -> R<u64> {
+        c.sw(cell, begin_ret);
         let _ = call_full(
             c,
             PS2_GRAPHICS_MAN_EMIT_COLOR_FILTER_PACKET,
-            [gs, idx, sx(frame) as u64, 0, 0, 0, 0, 0],
+            [gs, idx, sx(cell) as u64, 0, 0, 0, 0, 0],
         )?;
-        let handle_cell = c.lw(frame);
-        let _ = call_full(
-            c,
-            SPR_STREAM_END_BLOCK_ALIGNED,
-            [stream, handle_cell, 4, 0, 0, 0, 0, 0],
-        )?;
-        let end_word = c.g[V0][0];
-        c.sw(handle_lo, end_word);
-        let tex_man = c.lw(gs_lo.wrapping_add(GM_TEX_MAN));
-        let _ = call_full(
-            c,
-            TEX_MAN_EMIT_PATH3_WINDOW,
-            [tex_man, pkt, 0, 0, 0, 0, 0, 0],
-        )?;
-        Ok(())
-    })
+        Ok(c.lw(cell))
+    })?;
+    let _ = call_full(
+        c,
+        SPR_STREAM_END_BLOCK_ALIGNED,
+        [stream, handle_cell, 4, 0, 0, 0, 0, 0],
+    )?;
+    let end_word = c.g[V0][0];
+    c.sw(handle_lo, end_word);
+    let tex_man = c.lw(gs_lo.wrapping_add(GM_TEX_MAN));
+    let _ = call_full(
+        c,
+        TEX_MAN_EMIT_PATH3_WINDOW,
+        [tex_man, pkt, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
 }
 
 // --- FontStyle_ctor (0x00391508). --------------------------------------------------------------

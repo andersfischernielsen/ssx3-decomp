@@ -5,9 +5,8 @@
 //! deferred manager and the object providing the view matrix stay in guest RAM at their real
 //! layouts and addresses, reached through the named offsets below. Calls into code that is still
 //! register-level stay `call_guest` calls by address with whole 64-bit argument lanes, so the call
-//! logs match the generated twin's; `Math_SinCos`'s two output words live in a scratch frame the
-//! size of the old body's `0x320`-byte frame, at the old body's offsets (the accepted bridge to
-//! the installed `Math_SinCos` owner; the boundary fixture's gated fake writes them too).
+//! logs match the generated twin's; `Math_SinCos`'s two output words are lent guest memory
+//! (`scratch::lend`, sine at `+0`, cosine at `+4`) for each call, read back right after it.
 //!
 //! Floats: the camera-angle reductions and the rotation-matrix entries use [`FpuF32`] in the old
 //! body's operation order (the same truncating PS2 arithmetic as `mul_s`/`add_s`/`sub_s`); the
@@ -15,7 +14,7 @@
 //! [`row_combine`]. The matrix results are written to the Bezier manager at their real fields.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the `Math_SinCos` output words), event back-edge delivery timing (native code charges no
+//! the lent `Math_SinCos` output words), event back-edge delivery timing (native code charges no
 //! cycles, so the 60 Hz boundary fixtures never make an event due), stale argument registers for
 //! callees that ignore them, the old body's FPU/VU0 scratch leftovers (the final guest call,
 //! `PS2BezierMan_RenderPatchFX`, leaves the VU0 state on every path), and the incidental `v0` of
@@ -28,6 +27,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -115,16 +115,8 @@ const IDENTITY_MATRIX: u32 = 0x004f_f1a0;
 const SHINE_BASE_MATRIX: u32 = 0x0050_49c0;
 const HP_TABLE: u32 = 0x0044_b9d0;
 
-/// The old frame's size and the `Math_SinCos` output slots inside it.
-const FRAME_SIZE: u32 = 0x320;
-const COS_OUT_AY: u32 = 0x1f0;
-const COS_OUT_AX: u32 = 0x1f8;
-const COS_OUT_RY: u32 = 0x200;
-const COS_OUT_RX: u32 = 0x208;
-const COS_OUT_RZ: u32 = 0x210;
-const COS_OUT_RY2: u32 = 0x218;
-const COS_OUT_RX2: u32 = 0x220;
-const COS_OUT_RZ2: u32 = 0x228;
+/// The `Math_SinCos` output words lent for each call (sine at `+0`, cosine at `+4`).
+const SIN_COS_OUT: u32 = 0x10;
 
 /// Loop back-edge heads for event delivery.
 const PATCH8_LOOP_HEAD: u32 = 0x0038_bec0;
@@ -153,19 +145,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 #[inline]
 fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
     wr32(c, a, v.0);
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -281,18 +260,19 @@ fn rotate_rows(m: &Mat4, axis: [FpuF32; 3], sin: FpuF32, cos: FpuF32) -> Mat4 {
     mat_mul(m, &r)
 }
 
-fn sin_cos_at(c: &mut Cpu, angle: FpuF32, frame: u32, slot: u32) -> R<(FpuF32, FpuF32)> {
+/// `Math_SinCos(angle, &sin, &cos)` with the two output words in lent guest memory.
+fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
     c.f[12] = angle.0;
-    let out_sin = frame.wrapping_add(slot);
-    let out_cos = frame.wrapping_add(slot.wrapping_add(4));
-    call_guest(
-        c,
-        MATH_SIN_COS,
-        [sx(out_sin), sx(out_cos), 0, 0, 0, 0, 0, 0],
-    )?;
-    let s = rdf(c, out_sin);
-    let co = rdf(c, out_cos);
-    Ok((s, co))
+    lend(c, SIN_COS_OUT, |c, out| {
+        let out_sin = out;
+        let out_cos = out.wrapping_add(4);
+        call_guest(
+            c,
+            MATH_SIN_COS,
+            [sx(out_sin), sx(out_cos), 0, 0, 0, 0, 0, 0],
+        )?;
+        Ok((rdf(c, out_sin), rdf(c, out_cos)))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -445,478 +425,476 @@ fn run_mixed_list(c: &mut Cpu, bm: u32, cache: u32, view_idx: u32, cursor_ptr: u
 
 /// `void PS2BezierMan_v18(PS2BezierMan* self)` (0x38b370): end the terrain pass.
 pub fn ps2_bezier_man_v18(c: &mut Cpu, bm: u32) -> R<()> {
-    with_frame(c, FRAME_SIZE, |c, frame| {
-        let gp = c.g[GP][0] as u32;
-        let gm = rd32(c, gp.wrapping_add(GM_PTR_GP));
-        let cursor_ptr = gm.wrapping_add(GM_CURSOR);
+    let gp = c.g[GP][0] as u32;
+    let gm = rd32(c, gp.wrapping_add(GM_PTR_GP));
+    let cursor_ptr = gm.wrapping_add(GM_CURSOR);
 
-        wr32(c, bm.wrapping_add(DEFERRED_COUNT), 0);
-        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let f0 = rd32(c, top) & !0xc;
-        wr32(c, top, f0);
-        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let f0 = rd32(c, top) | 0x30;
-        wr32(c, top, f0);
-        let dm = rd32(c, gm.wrapping_add(GM_DEFER_MAN));
-        if rd32(c, gm.wrapping_add(GM_MAT_VALID)) == 0 {
-            call_guest(c, UPDATE_VIEW_MATRICES, [sx(gm), 0, 0, 0, 0, 0, 0, 0])?;
-        }
+    wr32(c, bm.wrapping_add(DEFERRED_COUNT), 0);
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let f0 = rd32(c, top) & !0xc;
+    wr32(c, top, f0);
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let f0 = rd32(c, top) | 0x30;
+    wr32(c, top, f0);
+    let dm = rd32(c, gm.wrapping_add(GM_DEFER_MAN));
+    if rd32(c, gm.wrapping_add(GM_MAT_VALID)) == 0 {
+        call_guest(c, UPDATE_VIEW_MATRICES, [sx(gm), 0, 0, 0, 0, 0, 0, 0])?;
+    }
 
-        // --- View matrix, its orthonormal inverse, and the shine matrix. ---
-        let matrix = rd32(c, dm.wrapping_add(DM_MATRIX));
-        let obj = rd32(c, gm.wrapping_add(GM_VIEW_OBJECT));
-        let delta = c.lh(obj.wrapping_add(VIEW_OBJECT_DELTA)) as u32;
-        let view_target = rd32(c, obj.wrapping_add(VIEW_OBJECT_FN));
-        let view_ptr = call_guest(
-            c,
-            view_target,
-            [sx(gm.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
-        )? as u32;
-        let view = rows_at(c, view_ptr);
-        let view_idx = rd32(c, gm.wrapping_add(GM_VIEW_INDEX));
+    // --- View matrix, its orthonormal inverse, and the shine matrix. ---
+    let matrix = rd32(c, dm.wrapping_add(DM_MATRIX));
+    let obj = rd32(c, gm.wrapping_add(GM_VIEW_OBJECT));
+    let delta = c.lh(obj.wrapping_add(VIEW_OBJECT_DELTA)) as u32;
+    let view_target = rd32(c, obj.wrapping_add(VIEW_OBJECT_FN));
+    let view_ptr = call_guest(
+        c,
+        view_target,
+        [sx(gm.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
+    )? as u32;
+    let view = rows_at(c, view_ptr);
+    let view_idx = rd32(c, gm.wrapping_add(GM_VIEW_INDEX));
 
-        let mut t = view;
-        t[0][1] = view[1][0];
-        t[1][0] = view[0][1];
-        t[0][2] = view[2][0];
-        t[2][0] = view[0][2];
-        t[1][2] = view[2][1];
-        t[2][1] = view[1][2];
+    let mut t = view;
+    t[0][1] = view[1][0];
+    t[1][0] = view[0][1];
+    t[0][2] = view[2][0];
+    t[2][0] = view[0][2];
+    t[1][2] = view[2][1];
+    t[2][1] = view[1][2];
 
-        let neg_one = VuF32(0xbf80_0000);
-        let p_vec = [
-            view[3][0] * neg_one,
-            view[3][1] * neg_one,
-            view[3][2] * neg_one,
-            VuF32::ZERO,
-        ];
-        let inv = row_combine(&t, p_vec);
-        t[3] = [inv[0], inv[1], inv[2], VuF32::ONE];
+    let neg_one = VuF32(0xbf80_0000);
+    let p_vec = [
+        view[3][0] * neg_one,
+        view[3][1] * neg_one,
+        view[3][2] * neg_one,
+        VuF32::ZERO,
+    ];
+    let inv = row_combine(&t, p_vec);
+    t[3] = [inv[0], inv[1], inv[2], VuF32::ONE];
 
-        let frac_scale = rdf(c, gp.wrapping_sub(GP_ANGLE_FRAC));
-        let two_pi = rdf(c, gp.wrapping_sub(GP_TWO_PI));
-        let shine_scale = rdf(c, gp.wrapping_add(GP_SHINE_SCALE));
-        let cam_x = FpuF32(t[3][0].0);
-        let cam_y = FpuF32(t[3][1].0);
-        let cam_z = FpuF32(t[3][2].0);
+    let frac_scale = rdf(c, gp.wrapping_sub(GP_ANGLE_FRAC));
+    let two_pi = rdf(c, gp.wrapping_sub(GP_TWO_PI));
+    let shine_scale = rdf(c, gp.wrapping_add(GP_SHINE_SCALE));
+    let cam_x = FpuF32(t[3][0].0);
+    let cam_y = FpuF32(t[3][1].0);
+    let cam_z = FpuF32(t[3][2].0);
 
-        let ay = wrap_turn(cam_y * shine_scale, frac_scale, two_pi);
-        let ax = wrap_turn(cam_x * shine_scale, frac_scale, two_pi);
-        let (sin1, cos1) = sin_cos_at(c, ay, frame, COS_OUT_AY)?;
-        let (sin2, cos2) = sin_cos_at(c, ax, frame, COS_OUT_AX)?;
+    let ay = wrap_turn(cam_y * shine_scale, frac_scale, two_pi);
+    let ax = wrap_turn(cam_x * shine_scale, frac_scale, two_pi);
+    let (sin1, cos1) = sin_cos(c, ay)?;
+    let (sin2, cos2) = sin_cos(c, ax)?;
 
-        let one = VuF32::ONE;
-        let zero = VuF32::ZERO;
-        let a: Mat4 = [
-            [one, zero, zero, zero],
-            [zero, VuF32(sin1.0), VuF32(cos1.0), zero],
-            [zero, VuF32((-cos1).0), VuF32(sin1.0), zero],
-            [zero, zero, zero, one],
-        ];
-        let b: Mat4 = [
-            [VuF32(sin2.0), zero, VuF32((-cos2).0), zero],
-            [zero, one, zero, zero],
-            [VuF32(cos2.0), zero, VuF32(sin2.0), zero],
-            [zero, zero, zero, one],
-        ];
-        let rot = mat_mul(&a, &b);
-        let shine_base = rows_at(c, SHINE_BASE_MATRIX);
-        let shine = mat_mul(&shine_base, &rot);
-        write_matrix(c, bm.wrapping_add(SHINE_MATRIX), shine);
+    let one = VuF32::ONE;
+    let zero = VuF32::ZERO;
+    let a: Mat4 = [
+        [one, zero, zero, zero],
+        [zero, VuF32(sin1.0), VuF32(cos1.0), zero],
+        [zero, VuF32((-cos1).0), VuF32(sin1.0), zero],
+        [zero, zero, zero, one],
+    ];
+    let b: Mat4 = [
+        [VuF32(sin2.0), zero, VuF32((-cos2).0), zero],
+        [zero, one, zero, zero],
+        [VuF32(cos2.0), zero, VuF32(sin2.0), zero],
+        [zero, zero, zero, one],
+    ];
+    let rot = mat_mul(&a, &b);
+    let shine_base = rows_at(c, SHINE_BASE_MATRIX);
+    let shine = mat_mul(&shine_base, &rot);
+    write_matrix(c, bm.wrapping_add(SHINE_MATRIX), shine);
 
-        // --- Sparkle rotation matrix (three axis rotations). ---
-        let spin = rdf(c, gp.wrapping_add(GP_SPIN_SCALE));
-        let ry = wrap_turn(cam_y * spin, frac_scale, two_pi);
-        let rx = wrap_turn(cam_x * spin, frac_scale, two_pi);
-        let rz = wrap_turn(cam_z * spin, frac_scale, two_pi);
-        // The old body computes these three (unused) sine/cosine pairs before the rotations.
-        let _ = sin_cos_at(c, ry, frame, COS_OUT_RY)?;
-        let _ = sin_cos_at(c, rx, frame, COS_OUT_RX)?;
-        let _ = sin_cos_at(c, rz, frame, COS_OUT_RZ)?;
+    // --- Sparkle rotation matrix (three axis rotations). ---
+    let spin = rdf(c, gp.wrapping_add(GP_SPIN_SCALE));
+    let ry = wrap_turn(cam_y * spin, frac_scale, two_pi);
+    let rx = wrap_turn(cam_x * spin, frac_scale, two_pi);
+    let rz = wrap_turn(cam_z * spin, frac_scale, two_pi);
+    // The old body computes these three (unused) sine/cosine pairs before the rotations.
+    let _ = sin_cos(c, ry)?;
+    let _ = sin_cos(c, rx)?;
+    let _ = sin_cos(c, rz)?;
 
-        let identity = rows_at(c, IDENTITY_MATRIX);
-        write_matrix(c, bm.wrapping_add(SPARKLE_MATRIX), identity);
-        let mut sparkle = identity;
-        let (s, co) = sin_cos_at(c, ry, frame, COS_OUT_RY2)?;
-        let axis = read_axis(c, X_AXIS);
-        sparkle = rotate_rows(&sparkle, axis, s, co);
-        write_matrix(c, bm.wrapping_add(SPARKLE_MATRIX), sparkle);
-        c.f[12] = (s * axis[0]).0;
-        c.f[13] = (s * axis[2]).0;
+    let identity = rows_at(c, IDENTITY_MATRIX);
+    write_matrix(c, bm.wrapping_add(SPARKLE_MATRIX), identity);
+    let mut sparkle = identity;
+    let (s, co) = sin_cos(c, ry)?;
+    let axis = read_axis(c, X_AXIS);
+    sparkle = rotate_rows(&sparkle, axis, s, co);
+    write_matrix(c, bm.wrapping_add(SPARKLE_MATRIX), sparkle);
+    c.f[12] = (s * axis[0]).0;
+    c.f[13] = (s * axis[2]).0;
 
-        let (s, co) = sin_cos_at(c, rx, frame, COS_OUT_RX2)?;
-        let axis = read_axis(c, Y_AXIS);
-        sparkle = rotate_rows(&sparkle, axis, s, co);
-        write_matrix(c, bm.wrapping_add(SPARKLE_MATRIX), sparkle);
-        c.f[12] = (s * axis[0]).0;
-        c.f[13] = (s * axis[2]).0;
+    let (s, co) = sin_cos(c, rx)?;
+    let axis = read_axis(c, Y_AXIS);
+    sparkle = rotate_rows(&sparkle, axis, s, co);
+    write_matrix(c, bm.wrapping_add(SPARKLE_MATRIX), sparkle);
+    c.f[12] = (s * axis[0]).0;
+    c.f[13] = (s * axis[2]).0;
 
-        let (s, co) = sin_cos_at(c, rz, frame, COS_OUT_RZ2)?;
-        let axis = read_axis(c, Z_AXIS);
-        sparkle = rotate_rows(&sparkle, axis, s, co);
-        write_matrix(c, bm.wrapping_add(SPARKLE_MATRIX), sparkle);
-        c.f[12] = (s * axis[0]).0;
-        c.f[13] = (s * axis[2]).0;
+    let (s, co) = sin_cos(c, rz)?;
+    let axis = read_axis(c, Z_AXIS);
+    sparkle = rotate_rows(&sparkle, axis, s, co);
+    write_matrix(c, bm.wrapping_add(SPARKLE_MATRIX), sparkle);
+    c.f[12] = (s * axis[0]).0;
+    c.f[13] = (s * axis[2]).0;
 
-        let colour = [VuF32(0x4300_0000); 4];
-        wrq(c, bm.wrapping_add(SPARKLE_COLOUR), colour);
-        let size = rdf(c, gp.wrapping_add(GP_SPARKLE_SIZE));
-        wrf(c, bm.wrapping_add(SPARKLE_SIZE), size);
-        let min_size = rdf(c, gp.wrapping_add(GP_SPARKLE_MIN));
-        wrf(c, bm.wrapping_add(SPARKLE_MIN_SIZE), min_size);
-        let max_size = rdf(c, gp.wrapping_add(GP_SPARKLE_MAX));
-        wrf(c, bm.wrapping_add(SPARKLE_MAX_SIZE), max_size);
+    let colour = [VuF32(0x4300_0000); 4];
+    wrq(c, bm.wrapping_add(SPARKLE_COLOUR), colour);
+    let size = rdf(c, gp.wrapping_add(GP_SPARKLE_SIZE));
+    wrf(c, bm.wrapping_add(SPARKLE_SIZE), size);
+    let min_size = rdf(c, gp.wrapping_add(GP_SPARKLE_MIN));
+    wrf(c, bm.wrapping_add(SPARKLE_MIN_SIZE), min_size);
+    let max_size = rdf(c, gp.wrapping_add(GP_SPARKLE_MAX));
+    wrf(c, bm.wrapping_add(SPARKLE_MAX_SIZE), max_size);
 
-        // --- Push a copy of the render-state entry and set this pass's state words. ---
-        let old_top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let new_top = old_top.wrapping_add(0x14);
-        let mut bytes = [0u8; 0x14];
-        for (i, b) in bytes.iter_mut().enumerate() {
-            *b = c.bus.read8(old_top.wrapping_add(i as u32));
-        }
-        for (i, b) in bytes.into_iter().enumerate() {
-            c.bus.write8(new_top.wrapping_add(i as u32), b);
-        }
-        wr32(c, gm.wrapping_add(GM_STATE_TOP), new_top);
-        let v = (rd32(c, new_top.wrapping_add(8)) & !0x3e0) | 0x40;
-        wr32(c, new_top.wrapping_add(8), v);
-        let v = rd32(c, new_top.wrapping_add(4)) & !3;
-        wr32(c, new_top.wrapping_add(4), v);
-        let v = rd32(c, new_top.wrapping_add(8)) & 0xe000_03ff;
-        wr32(c, new_top.wrapping_add(8), v);
-        let v = (rd32(c, new_top.wrapping_add(4)) & 0xfe7f_ffff) | 0x0080_0000;
-        wr32(c, new_top.wrapping_add(4), v);
-        let v = rd32(c, new_top.wrapping_add(4)) & 0xffcf_ffff;
-        wr32(c, new_top.wrapping_add(4), v);
-        let v = (rd32(c, new_top.wrapping_add(4)) & 0xfff0_0fff) | 0x0001_4000;
-        wr32(c, new_top.wrapping_add(4), v);
-        let v = (rd32(c, new_top.wrapping_add(4)) & !0x7c) | 4;
-        wr32(c, new_top.wrapping_add(4), v);
-        let v = (rd32(c, new_top.wrapping_add(4)) & !0xf80) | 0x400;
-        wr32(c, new_top.wrapping_add(4), v);
+    // --- Push a copy of the render-state entry and set this pass's state words. ---
+    let old_top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let new_top = old_top.wrapping_add(0x14);
+    let mut bytes = [0u8; 0x14];
+    for (i, b) in bytes.iter_mut().enumerate() {
+        *b = c.bus.read8(old_top.wrapping_add(i as u32));
+    }
+    for (i, b) in bytes.into_iter().enumerate() {
+        c.bus.write8(new_top.wrapping_add(i as u32), b);
+    }
+    wr32(c, gm.wrapping_add(GM_STATE_TOP), new_top);
+    let v = (rd32(c, new_top.wrapping_add(8)) & !0x3e0) | 0x40;
+    wr32(c, new_top.wrapping_add(8), v);
+    let v = rd32(c, new_top.wrapping_add(4)) & !3;
+    wr32(c, new_top.wrapping_add(4), v);
+    let v = rd32(c, new_top.wrapping_add(8)) & 0xe000_03ff;
+    wr32(c, new_top.wrapping_add(8), v);
+    let v = (rd32(c, new_top.wrapping_add(4)) & 0xfe7f_ffff) | 0x0080_0000;
+    wr32(c, new_top.wrapping_add(4), v);
+    let v = rd32(c, new_top.wrapping_add(4)) & 0xffcf_ffff;
+    wr32(c, new_top.wrapping_add(4), v);
+    let v = (rd32(c, new_top.wrapping_add(4)) & 0xfff0_0fff) | 0x0001_4000;
+    wr32(c, new_top.wrapping_add(4), v);
+    let v = (rd32(c, new_top.wrapping_add(4)) & !0x7c) | 4;
+    wr32(c, new_top.wrapping_add(4), v);
+    let v = (rd32(c, new_top.wrapping_add(4)) & !0xf80) | 0x400;
+    wr32(c, new_top.wrapping_add(4), v);
 
-        let cache = bm.wrapping_add(PATCH_CACHE);
-        let count4 = rd32(c, bm.wrapping_add(PATCH4_COUNT));
-        call_guest(
-            c,
-            MARK_USED,
-            [
-                sx(cache),
-                sx(count4),
-                sx(bm.wrapping_add(PATCH4)),
-                sx(0),
-                sx(view_idx),
-                0,
-                0,
-                0,
-            ],
-        )?;
-        let count6 = rd32(c, bm.wrapping_add(PATCH6_COUNT));
-        call_guest(
-            c,
-            MARK_USED,
-            [
-                sx(cache),
-                sx(count6),
-                sx(bm.wrapping_add(PATCH6)),
-                sx(1),
-                sx(view_idx),
-                0,
-                0,
-                0,
-            ],
-        )?;
-        let count8 = rd32(c, bm.wrapping_add(PATCH8_COUNT));
-        call_guest(
-            c,
-            MARK_USED,
-            [
-                sx(cache),
-                sx(count8),
-                sx(bm.wrapping_add(PATCH8)),
-                sx(2),
-                sx(view_idx),
-                0,
-                0,
-                0,
-            ],
-        )?;
-        let count_mix = rd32(c, bm.wrapping_add(MIX_COUNT));
-        call_guest(
-            c,
-            MARK_USED_MIXED,
-            [
-                sx(cache),
-                sx(count_mix),
-                sx(bm.wrapping_add(MIX)),
-                sx(2),
-                sx(view_idx),
-                0,
-                0,
-                0,
-            ],
-        )?;
-        if view_idx == 0 {
-            call_guest(c, RELEASE_UNUSED, [sx(cache), 0, 0, 0, 0, 0, 0, 0])?;
-        }
-
-        // --- Defer-manager base bucket and the four patch lists. ---
-        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let v = (rd32(c, top) & !0x3c0) | 0x40;
-        wr32(c, top, v);
-        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let v = rd32(c, top.wrapping_add(0xc)) & 0xc000_0000;
-        wr32(c, top.wrapping_add(0xc), v);
-        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let slot_bits = rd32(c, dm.wrapping_add(DM_MATRIX_SLOT)) & 0x1f;
-        let v = (rd32(c, top.wrapping_add(8)) & !0x1f) | slot_bits;
-        wr32(c, top.wrapping_add(8), v);
-        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let k = rd32(c, top)
-            ^ rd32(c, top.wrapping_add(4))
-            ^ rd32(c, top.wrapping_add(8))
-            ^ rd32(c, top.wrapping_add(0xc));
-        let h = hash8(k);
-        let base = call_guest(c, DEFER_FIND, [sx(dm), sx(top), sx(h), 0, 0, 0, 0, 0])? as u32;
-
-        run_uniform_list(
-            c,
-            bm,
-            cache,
-            view_idx,
-            cursor_ptr,
-            PATCH8_COUNT,
-            PATCH8,
-            2,
-            false,
-            PATCH8_LOOP_HEAD,
-        )?;
-        run_uniform_list(
-            c,
-            bm,
-            cache,
-            view_idx,
-            cursor_ptr,
-            PATCH6_COUNT,
-            PATCH6,
-            1,
-            false,
-            PATCH6_LOOP_HEAD,
-        )?;
-        run_uniform_list(
-            c,
-            bm,
-            cache,
-            view_idx,
-            cursor_ptr,
-            PATCH4_COUNT,
-            PATCH4,
+    let cache = bm.wrapping_add(PATCH_CACHE);
+    let count4 = rd32(c, bm.wrapping_add(PATCH4_COUNT));
+    call_guest(
+        c,
+        MARK_USED,
+        [
+            sx(cache),
+            sx(count4),
+            sx(bm.wrapping_add(PATCH4)),
+            sx(0),
+            sx(view_idx),
             0,
-            true,
-            PATCH4_LOOP_HEAD,
-        )?;
+            0,
+            0,
+        ],
+    )?;
+    let count6 = rd32(c, bm.wrapping_add(PATCH6_COUNT));
+    call_guest(
+        c,
+        MARK_USED,
+        [
+            sx(cache),
+            sx(count6),
+            sx(bm.wrapping_add(PATCH6)),
+            sx(1),
+            sx(view_idx),
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let count8 = rd32(c, bm.wrapping_add(PATCH8_COUNT));
+    call_guest(
+        c,
+        MARK_USED,
+        [
+            sx(cache),
+            sx(count8),
+            sx(bm.wrapping_add(PATCH8)),
+            sx(2),
+            sx(view_idx),
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let count_mix = rd32(c, bm.wrapping_add(MIX_COUNT));
+    call_guest(
+        c,
+        MARK_USED_MIXED,
+        [
+            sx(cache),
+            sx(count_mix),
+            sx(bm.wrapping_add(MIX)),
+            sx(2),
+            sx(view_idx),
+            0,
+            0,
+            0,
+        ],
+    )?;
+    if view_idx == 0 {
+        call_guest(c, RELEASE_UNUSED, [sx(cache), 0, 0, 0, 0, 0, 0, 0])?;
+    }
 
+    // --- Defer-manager base bucket and the four patch lists. ---
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let v = (rd32(c, top) & !0x3c0) | 0x40;
+    wr32(c, top, v);
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let v = rd32(c, top.wrapping_add(0xc)) & 0xc000_0000;
+    wr32(c, top.wrapping_add(0xc), v);
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let slot_bits = rd32(c, dm.wrapping_add(DM_MATRIX_SLOT)) & 0x1f;
+    let v = (rd32(c, top.wrapping_add(8)) & !0x1f) | slot_bits;
+    wr32(c, top.wrapping_add(8), v);
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let k = rd32(c, top)
+        ^ rd32(c, top.wrapping_add(4))
+        ^ rd32(c, top.wrapping_add(8))
+        ^ rd32(c, top.wrapping_add(0xc));
+    let h = hash8(k);
+    let base = call_guest(c, DEFER_FIND, [sx(dm), sx(top), sx(h), 0, 0, 0, 0, 0])? as u32;
+
+    run_uniform_list(
+        c,
+        bm,
+        cache,
+        view_idx,
+        cursor_ptr,
+        PATCH8_COUNT,
+        PATCH8,
+        2,
+        false,
+        PATCH8_LOOP_HEAD,
+    )?;
+    run_uniform_list(
+        c,
+        bm,
+        cache,
+        view_idx,
+        cursor_ptr,
+        PATCH6_COUNT,
+        PATCH6,
+        1,
+        false,
+        PATCH6_LOOP_HEAD,
+    )?;
+    run_uniform_list(
+        c,
+        bm,
+        cache,
+        view_idx,
+        cursor_ptr,
+        PATCH4_COUNT,
+        PATCH4,
+        0,
+        true,
+        PATCH4_LOOP_HEAD,
+    )?;
+
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let v = (rd32(c, top) & !0x3c0) | 0x80;
+    wr32(c, top, v);
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let v = rd32(c, top.wrapping_add(0xc)) & 0xc000_0000;
+    wr32(c, top.wrapping_add(0xc), v);
+    run_mixed_list(c, bm, cache, view_idx, cursor_ptr)?;
+
+    // --- Deferred patches, grouped into defer-manager buckets by texture key. ---
+    if rd32(c, bm.wrapping_add(DEFERRED_COUNT)) != 0 {
+        let mut key = rd32(c, bm.wrapping_add(DEFERRED_PATCHES));
+        let mut bucket: u32;
+        let first_top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+        let tex0 = c.lh(bm.wrapping_add(DEFERRED_PATCHES));
+        c.sh(first_top.wrapping_add(0x10), tex0);
+        let tex1 = c.lh(bm.wrapping_add(DEFERRED_PATCHES).wrapping_add(2));
         let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let v = (rd32(c, top) & !0x3c0) | 0x80;
+        c.sh(top.wrapping_add(0x12), tex1);
+
+        let kt = key_transform(key);
+        let hash = hash8(base ^ kt);
+        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+        let v = rd32(c, top) & !0xc;
         wr32(c, top, v);
         let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let v = rd32(c, top.wrapping_add(0xc)) & 0xc000_0000;
-        wr32(c, top.wrapping_add(0xc), v);
-        run_mixed_list(c, bm, cache, view_idx, cursor_ptr)?;
+        let v = rd32(c, top) | 0x30;
+        wr32(c, top, v);
 
-        // --- Deferred patches, grouped into defer-manager buckets by texture key. ---
-        if rd32(c, bm.wrapping_add(DEFERRED_COUNT)) != 0 {
-            let mut key = rd32(c, bm.wrapping_add(DEFERRED_PATCHES));
-            let mut bucket: u32;
-            let first_top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-            let tex0 = c.lh(bm.wrapping_add(DEFERRED_PATCHES));
-            c.sh(first_top.wrapping_add(0x10), tex0);
-            let tex1 = c.lh(bm.wrapping_add(DEFERRED_PATCHES).wrapping_add(2));
-            let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-            c.sh(top.wrapping_add(0x12), tex1);
-
-            let kt = key_transform(key);
-            let hash = hash8(base ^ kt);
-            let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-            let v = rd32(c, top) & !0xc;
-            wr32(c, top, v);
-            let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-            let v = rd32(c, top) | 0x30;
-            wr32(c, top, v);
-
-            let ret = call_guest(
+        let ret = call_guest(
+            c,
+            DEFER_FIND1,
+            [sx(dm), sx(base), sx(key), sx(hash), sx(matrix), 0, 0, 0],
+        )?;
+        if ret != 0 {
+            bucket = ret as u32;
+        } else {
+            let n = rd32(c, dm.wrapping_add(DM_BUCKET_COUNT));
+            let nb = dm
+                .wrapping_add(DM_BUCKETS)
+                .wrapping_add(n.wrapping_mul(DM_BUCKET_STRIDE));
+            wr32(c, dm.wrapping_add(DM_BUCKET_COUNT), n.wrapping_add(1));
+            wr32(c, nb, base);
+            wr32(c, nb.wrapping_add(4), key);
+            wr32(c, nb.wrapping_add(8), matrix);
+            wr32(c, nb.wrapping_add(0xc), 0);
+            wr32(c, nb.wrapping_add(0x14), 0);
+            wr32(c, nb.wrapping_add(0x18), 0);
+            let sk = call_guest(c, COMPUTE_SORT_KEY, [sx(base), sx(key), 0, 0, 0, 0, 0, 0])?;
+            let slot = dm.wrapping_add(DM_HASH).wrapping_add(hash.wrapping_mul(4));
+            let next = rd32(c, slot);
+            wr32(c, nb.wrapping_add(0x1c), next);
+            wr32(c, slot, nb);
+            let nk = rd32(c, dm.wrapping_add(DM_KEY_COUNT));
+            wr32(
                 c,
-                DEFER_FIND1,
-                [sx(dm), sx(base), sx(key), sx(hash), sx(matrix), 0, 0, 0],
-            )?;
-            if ret != 0 {
-                bucket = ret as u32;
-            } else {
-                let n = rd32(c, dm.wrapping_add(DM_BUCKET_COUNT));
-                let nb = dm
-                    .wrapping_add(DM_BUCKETS)
-                    .wrapping_add(n.wrapping_mul(DM_BUCKET_STRIDE));
-                wr32(c, dm.wrapping_add(DM_BUCKET_COUNT), n.wrapping_add(1));
-                wr32(c, nb, base);
-                wr32(c, nb.wrapping_add(4), key);
-                wr32(c, nb.wrapping_add(8), matrix);
-                wr32(c, nb.wrapping_add(0xc), 0);
-                wr32(c, nb.wrapping_add(0x14), 0);
-                wr32(c, nb.wrapping_add(0x18), 0);
-                let sk = call_guest(c, COMPUTE_SORT_KEY, [sx(base), sx(key), 0, 0, 0, 0, 0, 0])?;
-                let slot = dm.wrapping_add(DM_HASH).wrapping_add(hash.wrapping_mul(4));
-                let next = rd32(c, slot);
-                wr32(c, nb.wrapping_add(0x1c), next);
-                wr32(c, slot, nb);
-                let nk = rd32(c, dm.wrapping_add(DM_KEY_COUNT));
-                wr32(
-                    c,
-                    dm.wrapping_add(DM_KEYS).wrapping_add(nk.wrapping_mul(8)),
-                    sk as u32,
-                );
-                wr32(
-                    c,
-                    dm.wrapping_add(DM_KEYS)
-                        .wrapping_add(nk.wrapping_mul(8))
-                        .wrapping_add(4),
-                    nb,
-                );
-                wr32(c, dm.wrapping_add(DM_KEY_COUNT), nk.wrapping_add(1));
-                bucket = nb;
-            }
+                dm.wrapping_add(DM_KEYS).wrapping_add(nk.wrapping_mul(8)),
+                sk as u32,
+            );
+            wr32(
+                c,
+                dm.wrapping_add(DM_KEYS)
+                    .wrapping_add(nk.wrapping_mul(8))
+                    .wrapping_add(4),
+                nb,
+            );
+            wr32(c, dm.wrapping_add(DM_KEY_COUNT), nk.wrapping_add(1));
+            bucket = nb;
+        }
 
-            let mut start = rd32(c, cursor_ptr);
-            let mut p = start | 0x3000_0000;
-            let mut entry = bm.wrapping_add(DEFERRED_PATCHES);
-            let count = rd32(c, bm.wrapping_add(DEFERRED_COUNT)) as i32;
-            if count > 0 {
-                let mut j: i32 = 0;
-                loop {
-                    let key2 = rd32(c, entry);
-                    if key2 != key {
-                        let end = p & 0x0fff_ffff;
-                        wr32(c, cursor_ptr, end);
-                        call_guest(
-                            c,
-                            APPEND_PACKET,
-                            [sx(bucket), sx(start), sx(end), 0, 0, 0, 0, 0],
-                        )?;
-                        let cur = rd32(c, cursor_ptr).wrapping_add(0x10);
-                        wr32(c, cursor_ptr, cur);
-                        let kt = key_transform(key2);
-                        let hash = hash8(base ^ kt);
-                        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-                        let tex0 = c.lh(entry);
-                        c.sh(top.wrapping_add(0x10), tex0);
-                        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-                        let tex1 = c.lh(entry.wrapping_add(2));
-                        c.sh(top.wrapping_add(0x12), tex1);
-                        start = cur;
-                        p = start | 0x3000_0000;
-                        let ret = call_guest(
-                            c,
-                            DEFER_FIND1,
-                            [sx(dm), sx(base), sx(key2), sx(hash), sx(matrix), 0, 0, 0],
-                        )?;
-                        if ret != 0 {
-                            bucket = ret as u32;
-                        } else {
-                            let n = rd32(c, dm.wrapping_add(DM_BUCKET_COUNT));
-                            let nb = dm
-                                .wrapping_add(DM_BUCKETS)
-                                .wrapping_add(n.wrapping_mul(DM_BUCKET_STRIDE));
-                            wr32(c, dm.wrapping_add(DM_BUCKET_COUNT), n.wrapping_add(1));
-                            wr32(c, nb, base);
-                            wr32(c, nb.wrapping_add(4), key2);
-                            wr32(c, nb.wrapping_add(8), matrix);
-                            wr32(c, nb.wrapping_add(0xc), 0);
-                            wr32(c, nb.wrapping_add(0x14), 0);
-                            wr32(c, nb.wrapping_add(0x18), 0);
-                            let sk = call_guest(
-                                c,
-                                COMPUTE_SORT_KEY,
-                                [sx(base), sx(key2), 0, 0, 0, 0, 0, 0],
-                            )?;
-                            let slot = dm.wrapping_add(DM_HASH).wrapping_add(hash.wrapping_mul(4));
-                            let next = rd32(c, slot);
-                            wr32(c, nb.wrapping_add(0x1c), next);
-                            wr32(c, slot, nb);
-                            let nk = rd32(c, dm.wrapping_add(DM_KEY_COUNT));
-                            wr32(
-                                c,
-                                dm.wrapping_add(DM_KEYS).wrapping_add(nk.wrapping_mul(8)),
-                                sk as u32,
-                            );
-                            wr32(
-                                c,
-                                dm.wrapping_add(DM_KEYS)
-                                    .wrapping_add(nk.wrapping_mul(8))
-                                    .wrapping_add(4),
-                                nb,
-                            );
-                            wr32(c, dm.wrapping_add(DM_KEY_COUNT), nk.wrapping_add(1));
-                            bucket = nb;
-                        }
-                        key = key2;
-                    }
-                    let vif = c.lwu(entry.wrapping_add(8)) as u32;
-                    c.sd(p.wrapping_add(0x8), 0);
-                    c.sd(p.wrapping_add(0x10), 0x1000_0001);
-                    c.sd(p.wrapping_add(0x18), 0);
-                    c.sd(p, ((vif as u64) << 32) | 0x5000_0000);
-                    j = j.wrapping_add(1);
-                    let field4 = rd32(c, entry.wrapping_add(4));
-                    let mp_entry = rd32(c, entry.wrapping_add(0xc));
-                    let tbl = rd32(c, HP_TABLE.wrapping_add(field4.wrapping_shl(2)));
-                    let extra = rd32(c, mp_entry.wrapping_add(4));
-                    let word = rd32(
+        let mut start = rd32(c, cursor_ptr);
+        let mut p = start | 0x3000_0000;
+        let mut entry = bm.wrapping_add(DEFERRED_PATCHES);
+        let count = rd32(c, bm.wrapping_add(DEFERRED_COUNT)) as i32;
+        if count > 0 {
+            let mut j: i32 = 0;
+            loop {
+                let key2 = rd32(c, entry);
+                if key2 != key {
+                    let end = p & 0x0fff_ffff;
+                    wr32(c, cursor_ptr, end);
+                    call_guest(
                         c,
-                        tbl.wrapping_add(extra.wrapping_shl(3)).wrapping_add(0x10),
-                    );
-                    c.sd(p.wrapping_add(0x20), 0);
-                    c.sd(p.wrapping_add(0x28), ((word | 0x1400_0000) as u64) << 32);
-                    entry = entry.wrapping_add(DEFERRED_STRIDE);
-                    let count_now = rd32(c, bm.wrapping_add(DEFERRED_COUNT)) as i32 as i64;
-                    p = p.wrapping_add(0x30);
-                    if !((j as i64) < count_now) {
-                        break;
+                        APPEND_PACKET,
+                        [sx(bucket), sx(start), sx(end), 0, 0, 0, 0, 0],
+                    )?;
+                    let cur = rd32(c, cursor_ptr).wrapping_add(0x10);
+                    wr32(c, cursor_ptr, cur);
+                    let kt = key_transform(key2);
+                    let hash = hash8(base ^ kt);
+                    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+                    let tex0 = c.lh(entry);
+                    c.sh(top.wrapping_add(0x10), tex0);
+                    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+                    let tex1 = c.lh(entry.wrapping_add(2));
+                    c.sh(top.wrapping_add(0x12), tex1);
+                    start = cur;
+                    p = start | 0x3000_0000;
+                    let ret = call_guest(
+                        c,
+                        DEFER_FIND1,
+                        [sx(dm), sx(base), sx(key2), sx(hash), sx(matrix), 0, 0, 0],
+                    )?;
+                    if ret != 0 {
+                        bucket = ret as u32;
+                    } else {
+                        let n = rd32(c, dm.wrapping_add(DM_BUCKET_COUNT));
+                        let nb = dm
+                            .wrapping_add(DM_BUCKETS)
+                            .wrapping_add(n.wrapping_mul(DM_BUCKET_STRIDE));
+                        wr32(c, dm.wrapping_add(DM_BUCKET_COUNT), n.wrapping_add(1));
+                        wr32(c, nb, base);
+                        wr32(c, nb.wrapping_add(4), key2);
+                        wr32(c, nb.wrapping_add(8), matrix);
+                        wr32(c, nb.wrapping_add(0xc), 0);
+                        wr32(c, nb.wrapping_add(0x14), 0);
+                        wr32(c, nb.wrapping_add(0x18), 0);
+                        let sk = call_guest(
+                            c,
+                            COMPUTE_SORT_KEY,
+                            [sx(base), sx(key2), 0, 0, 0, 0, 0, 0],
+                        )?;
+                        let slot = dm.wrapping_add(DM_HASH).wrapping_add(hash.wrapping_mul(4));
+                        let next = rd32(c, slot);
+                        wr32(c, nb.wrapping_add(0x1c), next);
+                        wr32(c, slot, nb);
+                        let nk = rd32(c, dm.wrapping_add(DM_KEY_COUNT));
+                        wr32(
+                            c,
+                            dm.wrapping_add(DM_KEYS).wrapping_add(nk.wrapping_mul(8)),
+                            sk as u32,
+                        );
+                        wr32(
+                            c,
+                            dm.wrapping_add(DM_KEYS)
+                                .wrapping_add(nk.wrapping_mul(8))
+                                .wrapping_add(4),
+                            nb,
+                        );
+                        wr32(c, dm.wrapping_add(DM_KEY_COUNT), nk.wrapping_add(1));
+                        bucket = nb;
                     }
-                    if event_due(c) {
-                        deliver_event_here(c, DEFERRED_LOOP_HEAD);
-                    }
+                    key = key2;
+                }
+                let vif = c.lwu(entry.wrapping_add(8)) as u32;
+                c.sd(p.wrapping_add(0x8), 0);
+                c.sd(p.wrapping_add(0x10), 0x1000_0001);
+                c.sd(p.wrapping_add(0x18), 0);
+                c.sd(p, ((vif as u64) << 32) | 0x5000_0000);
+                j = j.wrapping_add(1);
+                let field4 = rd32(c, entry.wrapping_add(4));
+                let mp_entry = rd32(c, entry.wrapping_add(0xc));
+                let tbl = rd32(c, HP_TABLE.wrapping_add(field4.wrapping_shl(2)));
+                let extra = rd32(c, mp_entry.wrapping_add(4));
+                let word = rd32(
+                    c,
+                    tbl.wrapping_add(extra.wrapping_shl(3)).wrapping_add(0x10),
+                );
+                c.sd(p.wrapping_add(0x20), 0);
+                c.sd(p.wrapping_add(0x28), ((word | 0x1400_0000) as u64) << 32);
+                entry = entry.wrapping_add(DEFERRED_STRIDE);
+                let count_now = rd32(c, bm.wrapping_add(DEFERRED_COUNT)) as i32 as i64;
+                p = p.wrapping_add(0x30);
+                if !((j as i64) < count_now) {
+                    break;
+                }
+                if event_due(c) {
+                    deliver_event_here(c, DEFERRED_LOOP_HEAD);
                 }
             }
-            let end = p & 0x0fff_ffff;
-            wr32(c, cursor_ptr, end);
-            call_guest(
-                c,
-                APPEND_PACKET,
-                [sx(bucket), sx(start), sx(end), 0, 0, 0, 0, 0],
-            )?;
-            let cur = rd32(c, cursor_ptr).wrapping_add(0x10);
-            wr32(c, cursor_ptr, cur);
         }
-
-        // --- Pop the render state and draw the snow sparkles. ---
-        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let popped = top.wrapping_sub(0x14);
-        wr32(c, gm.wrapping_add(GM_STATE_TOP), popped);
-        c.sh(top.wrapping_sub(4), 0xffff);
-        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        c.sh(top.wrapping_add(0x12), 0xffff);
-        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let v = rd32(c, top) & !0x3c0;
-        wr32(c, top, v);
-        let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
-        let v = rd32(c, top.wrapping_add(0xc)) & 0xc000_0000;
-        wr32(c, top.wrapping_add(0xc), v);
+        let end = p & 0x0fff_ffff;
+        wr32(c, cursor_ptr, end);
         call_guest(
             c,
-            RENDER_PATCH_FX,
-            [sx(bm), sx(cursor_ptr), 0, 0, 0, 0, 0, 0],
+            APPEND_PACKET,
+            [sx(bucket), sx(start), sx(end), 0, 0, 0, 0, 0],
         )?;
-        Ok(())
-    })
+        let cur = rd32(c, cursor_ptr).wrapping_add(0x10);
+        wr32(c, cursor_ptr, cur);
+    }
+
+    // --- Pop the render state and draw the snow sparkles. ---
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let popped = top.wrapping_sub(0x14);
+    wr32(c, gm.wrapping_add(GM_STATE_TOP), popped);
+    c.sh(top.wrapping_sub(4), 0xffff);
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    c.sh(top.wrapping_add(0x12), 0xffff);
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let v = rd32(c, top) & !0x3c0;
+    wr32(c, top, v);
+    let top = rd32(c, gm.wrapping_add(GM_STATE_TOP));
+    let v = rd32(c, top.wrapping_add(0xc)) & 0xc000_0000;
+    wr32(c, top.wrapping_add(0xc), v);
+    call_guest(
+        c,
+        RENDER_PATCH_FX,
+        [sx(bm), sx(cursor_ptr), 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(())
 }
 
 // --- Adapter. ----------------------------------------------------------------------------------

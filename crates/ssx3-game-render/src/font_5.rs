@@ -14,14 +14,14 @@
 //! Floats: the line-break pen arithmetic (`sub.s`, `mul.s`, `add.s`, `cvt.s.w`), the wide draw
 //! centering (`mul.s`, `sub.s`) and the font width clamp run on [`FpuF32`] in the original order;
 //! `Font_FindLineBreakW`'s leftover f3/f4/f13 values and the FPU scratch registers of the wide
-//! draws are not reproduced. The varargs forwards stage the old `0x70`-byte spill area on the
-//! stack with `with_frame` (a one-call lent buffer that the legacy target reads through `a2`):
-//! `a2` at `frame+0x40`, `a3` at `+0x48`, `t0`..`t3` at `+0x50`..`+0x68` and `f14`/`f16`/`f18` at
-//! `+0x34`/`+0x38`/`+0x3c`. `DeferMan_ctor` writes the real deferred-manager record/state/emit
-//! tables at the object passed in.
+//! draws are not reproduced. The varargs forwards spill into lent guest memory (`scratch::lend`,
+//! read by the target through `a2`): `a2` at `ap`, `a3` at `ap+0x8`, `t0`..`t3` at
+//! `ap+0x10`..`ap+0x28` and `f14`/`f16`/`f18` just below at `ap-0xc`/`ap-0x8`/`ap-0x4` (the old
+//! frame's `+0x40`.. and `+0x34`.. layout). `DeferMan_ctor` writes the real deferred-manager
+//! record/state/emit tables at the object passed in.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the varargs spill window), event back-edge delivery in the line-break/lighting loops (native
+//! the lent varargs spill area), event back-edge delivery in the line-break/lighting loops (native
 //! code charges no cycles, so the 60 Hz boundary fixtures never make an event due), stale
 //! argument lanes for callees that do not read them, and leftover GPR/FPR/LO/HI registers.
 //! Kernel services: none.
@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::lighting::with_player_lights;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -134,19 +135,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<()> {
     Ok(())
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; the frame is released on normal
-/// completion and left lowered on unwind, like the old prologue/epilogue.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- DeferMan_ctor (0x00394d50). ---------------------------------------------------------------
 
 /// `void* DeferMan_ctor(DeferMan* self)` (0x394d50): zero each of the 2600 draw records
@@ -187,8 +175,13 @@ pub fn ui_engine_store_word(c: &mut Cpu, dst: u32, value: u32) {
 
 // --- Font_DrawTextVarargs_2 / Font_DrawTextCenteredVarargs_2. ----------------------------------
 
-/// Stage the old `0x70`-byte varargs frame, spill `a2`..`t3` and `f14`/`f16`/`f18` into it, set
-/// `a2 = frame+0x40` and call `target` with the whole incoming register lanes.
+/// The lent varargs spill area: the float varargs at `+0x4..+0xc`, the integer save area (`ap`)
+/// at `+0x10..+0x40`.
+const VARARGS_AREA: u32 = 0x40;
+const VARARGS_AP: u32 = 0x10;
+
+/// Spill `a2`..`t3` and `f14`/`f16`/`f18` into the lent varargs area, set `a2 = ap` and call
+/// `target` with the whole incoming register lanes.
 fn draw_varargs(
     c: &mut Cpu,
     target: u32,
@@ -204,17 +197,18 @@ fn draw_varargs(
     f16: FpuF32,
     f18: FpuF32,
 ) -> R<()> {
-    with_frame(c, 0x70, |c, frame| {
-        c.sd(frame.wrapping_add(0x40), a2);
-        c.sd(frame.wrapping_add(0x48), a3);
-        c.sd(frame.wrapping_add(0x50), t0);
-        c.sd(frame.wrapping_add(0x58), t1);
-        c.sd(frame.wrapping_add(0x60), t2);
-        c.sd(frame.wrapping_add(0x68), t3);
-        c.sw(frame.wrapping_add(0x34), f14.0 as u64);
-        c.sw(frame.wrapping_add(0x38), f16.0 as u64);
-        c.sw(frame.wrapping_add(0x3c), f18.0 as u64);
-        let ap = sx(frame.wrapping_add(0x40));
+    lend(c, VARARGS_AREA, |c, area| {
+        let base = area.wrapping_add(VARARGS_AP);
+        c.sd(base, a2);
+        c.sd(base.wrapping_add(0x08), a3);
+        c.sd(base.wrapping_add(0x10), t0);
+        c.sd(base.wrapping_add(0x18), t1);
+        c.sd(base.wrapping_add(0x20), t2);
+        c.sd(base.wrapping_add(0x28), t3);
+        c.sw(base.wrapping_sub(0x0c), f14.0 as u64);
+        c.sw(base.wrapping_sub(0x08), f16.0 as u64);
+        c.sw(base.wrapping_sub(0x04), f18.0 as u64);
+        let ap = sx(base);
         call_full(c, target, [a0, a1, ap, a3, t0, t1, t2, t3])
     })
 }

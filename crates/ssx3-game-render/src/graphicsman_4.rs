@@ -11,11 +11,10 @@
 //! (`[a, b, c, d]` and `t`).
 //! Calls into code that is still register-level stay `call_full` calls by address with whole
 //! 64-bit argument lanes (same-unit callees included), so the call logs match the generated
-//! bodies'. `Emitter_Setup`'s velocity quad is typed-owned scratch in its old `0x60`-byte frame
-//! laid out at `frame+0`, lent to the single `Emitter_InitDescriptor` call;
-//! `GraphicsMan_DrawIndexedTriangles` builds its three 0x30-byte vertices in the old `0x170`-byte
-//! frame layout at the old offsets, then lends them to the one virtual `RenderTriStrip` call
-//! (accepted Rule 4 bridge: written by typed code, one call, never read back by the caller).
+//! bodies'. `Emitter_Setup`'s velocity quad is lent guest memory (`scratch::lend`) for the single
+//! `Emitter_InitDescriptor` call; `GraphicsMan_DrawIndexedTriangles` builds its three 0x30-byte
+//! vertices in lent guest memory for the virtual `RenderTriStrip` calls (never read back by the
+//! caller).
 //!
 //! Floats: the emitter descriptor arithmetic (`Emitter_InitDescriptor`, `Emitter_Setup`,
 //! `Emitter_RandomizeDescSeeds`) uses [`FpuF32`] in the old operation order; the VU0 vector
@@ -45,6 +44,7 @@ use ssx3_game_base::emitter::{
     DynEmitter, PARTICLE_IN_DYNAMIC, PARTICLE_IN_STATIC, StaticEmitter, read_particle_emitter,
     with_dyn_emitter, with_particle_emitter, with_static_emitter,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -146,7 +146,6 @@ const DRAW_SLOT_DELTA: u32 = 0x238;
 const DRAW_SLOT_FN: u32 = 0x23c;
 const DRAW_TRI_VERTS: u64 = 3;
 const DRAW_VERTEX_SIZE: u32 = 0x30;
-const DRAW_FRAME_SIZE: u32 = 0x170;
 const DRAW_VERTEX_S: u32 = 0x00;
 const DRAW_VERTEX_T: u32 = 0x04;
 const DRAW_VERTEX_Q: u32 = 0x08;
@@ -160,6 +159,10 @@ const DRAW_UV_STRIDE: u32 = 0x08;
 const DRAW_COLOUR_STRIDE: u32 = 0x10;
 const DRAW_INDEX_STEP: u32 = 3;
 const DRAW_VERTICES: u32 = 3;
+/// The three corners lent to `RenderTriStrip`.
+const DRAW_VERTICES_BYTES: u32 = DRAW_VERTEX_SIZE * DRAW_VERTICES;
+/// The velocity quad lent to `Emitter_InitDescriptor`.
+const SETUP_VELOCITY_BYTES: u32 = 0x10;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -171,18 +174,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 #[inline]
@@ -424,8 +415,8 @@ pub fn emitter_set_desc_velocity_curve(
 /// non-negative start or `fade_in + fade / 2`, scale `+0x20`, life `+0xc`, velocity `+0x78..`)
 /// and build it for time `-1` with bounds at `self+0x160`. The `self` words are the typed
 /// [`StaticEmitter`]'s (one store); the definition is read first. `InitDescriptor` and
-/// `BuildDescriptor` stay calls by address: the velocity quad lives in the `0x60`-byte scratch
-/// frame the pointer ABI of `InitDescriptor` needs.
+/// `BuildDescriptor` stay calls by address: the velocity quad is lent guest memory for the
+/// pointer ABI of `InitDescriptor`.
 pub fn emitter_setup(c: &mut Cpu, self_full: u64, matrix_full: u64, def_full: u64) -> R<()> {
     let this = self_full as u32;
     let def = def_full as u32;
@@ -472,7 +463,7 @@ pub fn emitter_setup(c: &mut Cpu, self_full: u64, matrix_full: u64, def_full: u6
         0,
     ];
     let desc = this.wrapping_add(PARTICLE_IN_STATIC);
-    with_frame(c, 0x60, |c, frame| {
+    lend(c, SETUP_VELOCITY_BYTES, |c, frame| -> R<()> {
         for (i, v) in velocity.into_iter().enumerate() {
             wr32(c, frame.wrapping_add(4 * i as u32), v);
         }
@@ -493,28 +484,29 @@ pub fn emitter_setup(c: &mut Cpu, self_full: u64, matrix_full: u64, def_full: u6
                 0,
             ],
         )?;
-        // The old register-level InitDescriptor leaves f13 = y * scale; keep that lane for the
-        // register-level BuildDescriptor call (and for the call log).
-        let v_span = y_arg * scale;
-        c.f[12] = 0xbf80_0000; // -1.0f
-        c.f[13] = v_span.0;
-        let bounds = this.wrapping_add(EMITTER_BOUNDS);
-        call_full(
-            c,
-            EMITTER_BUILD_DESCRIPTOR,
-            [
-                sx(desc) as u64,
-                matrix_full,
-                def_full,
-                sx(bounds) as u64,
-                0,
-                0,
-                0,
-                0,
-            ],
-        )?;
         Ok(())
-    })
+    })?;
+    // The old register-level InitDescriptor leaves f13 = y * scale; keep that lane for the
+    // register-level BuildDescriptor call (and for the call log).
+    let v_span = y_arg * scale;
+    c.f[12] = 0xbf80_0000; // -1.0f
+    c.f[13] = v_span.0;
+    let bounds = this.wrapping_add(EMITTER_BOUNDS);
+    call_full(
+        c,
+        EMITTER_BUILD_DESCRIPTOR,
+        [
+            sx(desc) as u64,
+            matrix_full,
+            def_full,
+            sx(bounds) as u64,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    Ok(())
 }
 
 // --- Morton_Spread8 (0x0036a3b0). -------------------------------------------------------------
@@ -726,7 +718,7 @@ pub fn deferred_delete_flush_all(c: &mut Cpu) -> R<()> {
 /// `RenderTriStrip` (vtable `+0x238`/`+0x23c`, `(3, verts, 0)`). Each corner is the indexed
 /// position plus `*offset` (w = 1), the colour halved and truncated to integers, and the texture
 /// coordinate `(u, v)` from `uv`, or `(0, 0)` with an untextured vertex. The three 0x30-byte
-/// corners are built in the old `0x170`-byte frame layout.
+/// corners are built in lent guest memory.
 pub fn graphics_man_draw_indexed_triangles(
     c: &mut Cpu,
     this_full: u64,
@@ -745,7 +737,10 @@ pub fn graphics_man_draw_indexed_triangles(
     let textured = uv != 0;
     let mut idx = indices as u32;
 
-    with_frame(c, DRAW_FRAME_SIZE, |c, frame| {
+    if (num_tris as i64) <= 0 {
+        return Ok(());
+    }
+    lend(c, DRAW_VERTICES_BYTES, |c, frame| {
         let one = FpuF32(0x3f80_0000);
         let half = FpuF32(0x3f00_0000);
         for i in 0..DRAW_VERTICES {
@@ -753,9 +748,6 @@ pub fn graphics_man_draw_indexed_triangles(
                 .wrapping_add(DRAW_VERTEX_SIZE.wrapping_mul(i))
                 .wrapping_add(DRAW_VERTEX_Q);
             wr32(c, q_at, one.0);
-        }
-        if (num_tris as i64) <= 0 {
-            return Ok(());
         }
         let mut completed: u64 = 0;
         let mut off_x = FpuF32(rd32(c, offset));

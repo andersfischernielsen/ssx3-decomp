@@ -7,16 +7,15 @@
 //! cache and shape-bank list, and the v-table entries stay in guest RAM at their real layouts,
 //! reached through the named offsets below. Calls to the remaining register-level callees go
 //! through `call_full` by address with whole 64-bit argument lanes and keep their whole 64-bit
-//! `v0`. `PS2GraphicsMan_GetTextureByName` keeps the old `0x80`-byte scratch frame: the first
-//! bytes are the typed-filled 4-character key buffer lent to `strcmp` and `strcpy` (accepted
-//! Rule 4 bridge: filled by typed code, only read by the callees, never read back).
+//! `v0`. `PS2GraphicsMan_GetTextureByName` builds its 4-character key in Rust and lends it
+//! (`scratch::lend`) to `strcmp` and `strcpy`, which only read it.
 //!
 //! Floats: none. The switch cases are embedded (`tex_load_fmt_psm`, `tex_load_psm_bpp`,
 //! `tex_load_page_dims`), the same cases the old jump tables held. The `plzcw` log-2 sequence is
 //! reproduced bit for bit in Rust, including the sign-bit inversion and zero input.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the key buffer frame), scratch/v0 register leftovers before calls, stale argument registers
+//! the lent key buffer), scratch/v0 register leftovers before calls, stale argument registers
 //! for callees that ignore them, and event back-edge delivery timing in the 60 Hz fixtures.
 //! Kernel services: none. No function is held out of `TYPED`.
 
@@ -26,6 +25,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -119,19 +119,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and left
-/// lowered on an unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// `fmt < 13` -> GS PSM; formats outside the table use PSMCT32 (0).
 fn tex_load_fmt_psm(fmt: u64) -> u64 {
     match fmt {
@@ -181,7 +168,8 @@ fn tex_load_log2(x: u32) -> u64 {
 
 /// `int TexMan_LoadTexture(TexMan* man, void* pixels, const char* name, int w, int h, int mips,
 /// int fmt, int clutFmt, void* clut, int vramMode, int owned, int id)` (0x0036_7440; the last
-/// four arguments are on the caller's stack at `sp`): allocate or pick the texture slot, name
+/// four arguments, on the caller's stack, come as the low words `stack` = `[clut, vramMode,
+/// owned, id]` from the adapter): allocate or pick the texture slot, name
 /// it, compute the format-derived PSM and bits per pixel, the mip data and VRAM sizes, copy or
 /// reference the pixels and CLUT, build the GS TEX0/TEX1/MIPTBP images, reserve VRAM for modes
 /// 1 and 3, and for PSMT8 either swizzle into a temporary copy or retag TEX0 as T8H. Returns the
@@ -196,11 +184,11 @@ pub fn tex_man_load_texture(
     mips: u64,
     fmt: u64,
     clut_fmt: u64,
+    stack: [u32; 4],
 ) -> R<u32> {
     use tex_load_info as ti;
     use tex_load_man as tm;
-    let stack = c.g[SP][0] as u32;
-    let id_word = rd32(c, stack.wrapping_add(0x18));
+    let id_word = stack[3];
 
     let slot_id: u32 = if (id_word as i32) >= 0 {
         call_full(
@@ -227,7 +215,7 @@ pub fn tex_man_load_texture(
         )
     })?;
 
-    let owned_word = rd32(c, stack.wrapping_add(0x10));
+    let owned_word = stack[2];
     c.sw(tex.wrapping_add(ti::UNUSED_34), u64::MAX);
     c.sw(tex.wrapping_add(ti::OWNED), sx(owned_word));
     c.sw(tex.wrapping_add(ti::FORMAT), sx(fmt as u32));
@@ -319,10 +307,10 @@ pub fn tex_man_load_texture(
             })?;
             c.sw(tex.wrapping_add(ti::PIXELS), p);
             call_full(c, TEX_LOAD_MEMCOPY, [p, pixels, data_bytes, 0, 0, 0, 0, 0])?;
-            clut_val = c.lw(stack);
+            clut_val = sx(stack[0]);
         } else {
             c.sw(tex.wrapping_add(ti::PIXELS), pixels);
-            clut_val = c.lw(stack);
+            clut_val = sx(stack[0]);
         }
     } else {
         let bpp_m4 = sx((bpp as u32).wrapping_sub(4));
@@ -352,7 +340,7 @@ pub fn tex_man_load_texture(
         let v1r = sx(0u32.wrapping_sub(v0c as u32)) & 0xff;
         let v0r = sx((v0c as u32).wrapping_add(v1r as u32));
         c.sw(tex.wrapping_add(ti::VRAM_BYTES), sx(v0r as u32));
-        clut_val = c.lw(stack);
+        clut_val = sx(stack[0]);
     }
 
     let mut entry_size: u64 = 0;
@@ -386,11 +374,11 @@ pub fn tex_man_load_texture(
                 call_full(c, TEX_LOAD_NEW, [0x400, sx(name), a2, 0, 0, 0, 0, 0])
             })?;
             let size = sx((entries as u32).wrapping_mul(entry_size as u32));
-            let clut_now = c.lw(stack);
+            let clut_now = sx(stack[0]);
             c.sw(tex.wrapping_add(ti::CLUT), p);
             call_full(c, TEX_LOAD_MEMCOPY, [p, clut_now, size, 0, 0, 0, 0, 0])?;
         } else {
-            let clut_now = c.lw(stack);
+            let clut_now = sx(stack[0]);
             c.sw(tex.wrapping_add(ti::CLUT), clut_now);
         }
     } else {
@@ -450,8 +438,8 @@ pub fn tex_man_load_texture(
         c.sd(tex.wrapping_add(ti::MIPTBP2), mip2);
     }
 
-    let mode1 = c.lw(stack.wrapping_add(8));
-    let mode2 = c.lw(stack.wrapping_add(8));
+    let mode1 = sx(stack[1]);
+    let mode2 = sx(stack[1]);
     let reserve = mode1 == 1 || mode2 == 3;
     if reserve {
         let three = mode1 != 1;
@@ -497,7 +485,7 @@ pub fn tex_man_load_texture(
             let limit = c.lw(man.wrapping_add(tm::T8_LIMIT));
             let vram_b = c.lw(tex.wrapping_add(ti::VRAM_BYTES));
             let cmp = ((limit as i64) < (vram_b as i64)) as u64;
-            let mode_t8 = c.lw(stack.wrapping_add(8));
+            let mode_t8 = sx(stack[1]);
             if cmp != 0 {
                 if mode_t8 == 0 {
                     call_full(
@@ -531,35 +519,30 @@ pub fn tex_man_load_texture(
 /// shape banks (`+0x278` count, `+0x27c` array) with `SHPS_FindEntryByName` and create the
 /// texture through v-table slot 46 (`+0x170`) or store `-1`. Returns the entry's handle.
 pub fn ps2_graphics_man_get_texture_by_name(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
-    with_frame(c, 0x80, |c, buf| -> R<u32> {
-        let first = c.lb(name);
-        let mut src = name;
-        if first != 0 {
-            let mut dst = buf;
-            let mut byte = c.lbu(src) as u8;
-            loop {
-                src = sx(src.wrapping_add(1)) as u32;
-                c.sb(dst, byte as u64);
-                let next = c.lb(src);
-                let done = next == 0;
-                dst = dst.wrapping_add(1);
-                if done {
-                    break;
-                }
-                let diff = src.wrapping_sub(name);
-                let v0 = sx(diff);
-                if !((v0 as i64) < 4i64) {
-                    break;
-                }
-                byte = c.lbu(src) as u8;
-                if event_due(c) {
-                    deliver_event_here(c, 0x0036_9700);
-                }
+    // The key: at most four characters of `name`, NUL-terminated.
+    let mut key = [0u8; 5];
+    let mut len = 0usize;
+    if c.lb(name) != 0 {
+        let mut byte = c.lbu(name) as u8;
+        loop {
+            key[len] = byte;
+            len += 1;
+            let src = name.wrapping_add(len as u32);
+            if c.lb(src) == 0 || len >= 4 {
+                break;
+            }
+            byte = c.lbu(src) as u8;
+            if event_due(c) {
+                deliver_event_here(c, 0x0036_9700);
             }
         }
-        let len = src.wrapping_sub(name);
-        let term = buf.wrapping_add(len);
-        c.sb(term, 0);
+    }
+
+    // `strcmp` and `strcpy` read the key through the pointer they are lent.
+    let cached = lend(c, 0x10, |c, buf| -> R<Option<u32>> {
+        for (i, &b) in key[..=len].iter().enumerate() {
+            c.sb(buf.wrapping_add(i as u32), b as u64);
+        }
 
         let count0 = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT)) as i64;
         if count0 > 0 {
@@ -582,7 +565,7 @@ pub fn ps2_graphics_man_get_texture_by_name(c: &mut Cpu, this: u32, name: u32) -
                     }
                     break;
                 } else {
-                    return Ok(rd32(c, entry));
+                    return Ok(Some(rd32(c, entry)));
                 }
             }
         }
@@ -592,75 +575,79 @@ pub fn ps2_graphics_man_get_texture_by_name(c: &mut Cpu, this: u32, name: u32) -
             .wrapping_add(count.wrapping_mul(CACHE_STRIDE))
             .wrapping_add(GM_TEX_CACHE + 4);
         call_full(c, STRCPY, [sx(dst), sx(buf), 0, 0, 0, 0, 0, 0])?;
+        Ok(None)
+    })?;
+    if let Some(handle) = cached {
+        return Ok(handle);
+    }
 
-        let banks0 = c.lw(this.wrapping_add(GM_SHAPE_BANK_COUNT)) as i64;
-        if banks0 > 0 {
-            let mut idx: i64 = 0;
-            let mut count_for_name = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
-            loop {
-                let bank_list = rd32(c, this.wrapping_add(GM_SHAPE_BANKS));
-                // The list can be a typed object's (a model's `texture_files`): read through a peek.
-                let at = bank_list.wrapping_add((idx as u32).wrapping_mul(4));
-                let bank = c.peek_span(at, 4, |c| rd32(c, at));
-                let name_ptr = this
-                    .wrapping_add((count_for_name as u32).wrapping_mul(CACHE_STRIDE))
-                    .wrapping_add(GM_TEX_CACHE + 4);
-                let r = call_full(
+    let banks0 = c.lw(this.wrapping_add(GM_SHAPE_BANK_COUNT)) as i64;
+    if banks0 > 0 {
+        let mut idx: i64 = 0;
+        let mut count_for_name = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
+        loop {
+            let bank_list = rd32(c, this.wrapping_add(GM_SHAPE_BANKS));
+            // The list can be a typed object's (a model's `texture_files`): read through a peek.
+            let at = bank_list.wrapping_add((idx as u32).wrapping_mul(4));
+            let bank = c.peek_span(at, 4, |c| rd32(c, at));
+            let name_ptr = this
+                .wrapping_add((count_for_name as u32).wrapping_mul(CACHE_STRIDE))
+                .wrapping_add(GM_TEX_CACHE + 4);
+            let r = call_full(
+                c,
+                SHPS_FIND_ENTRY_BY_NAME,
+                [sx(bank), sx(name_ptr), 0, 0, 0, 0, 0, 0],
+            )?;
+            if r != 0 {
+                let vt = rd32(c, this.wrapping_add(GM_VTABLE));
+                let delta = c.lh(vt.wrapping_add(GM_VTABLE_SLOT)) as u32;
+                let method = rd32(c, vt.wrapping_add(GM_VTABLE_FN));
+                let this_adj = sx(this.wrapping_add(delta));
+                let handle = call_full(
                     c,
-                    SHPS_FIND_ENTRY_BY_NAME,
-                    [sx(bank), sx(name_ptr), 0, 0, 0, 0, 0, 0],
+                    method,
+                    [this_adj, r, sx(D_004A41A0), 0, 1, u64::MAX, 0, 0],
                 )?;
-                if r != 0 {
-                    let vt = rd32(c, this.wrapping_add(GM_VTABLE));
-                    let delta = c.lh(vt.wrapping_add(GM_VTABLE_SLOT)) as u32;
-                    let method = rd32(c, vt.wrapping_add(GM_VTABLE_FN));
-                    let this_adj = sx(this.wrapping_add(delta));
-                    let handle = call_full(
-                        c,
-                        method,
-                        [this_adj, r, sx(D_004A41A0), 0, 1, u64::MAX, 0, 0],
-                    )?;
-                    let c1 = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
-                    let entry1 = this
-                        .wrapping_add(GM_TEX_CACHE)
-                        .wrapping_add((c1 as u32).wrapping_mul(CACHE_STRIDE));
-                    c.sw(entry1, handle);
-                    let c2 = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
-                    let newc = sx((c2 as u32).wrapping_add(1));
-                    let entry2 = this
-                        .wrapping_add(GM_TEX_CACHE)
-                        .wrapping_add((c2 as u32).wrapping_mul(CACHE_STRIDE));
-                    let ret = rd32(c, entry2);
-                    c.sw(this.wrapping_add(GM_TEX_CACHE_COUNT), newc);
-                    return Ok(ret);
+                let c1 = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
+                let entry1 = this
+                    .wrapping_add(GM_TEX_CACHE)
+                    .wrapping_add((c1 as u32).wrapping_mul(CACHE_STRIDE));
+                c.sw(entry1, handle);
+                let c2 = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
+                let newc = sx((c2 as u32).wrapping_add(1));
+                let entry2 = this
+                    .wrapping_add(GM_TEX_CACHE)
+                    .wrapping_add((c2 as u32).wrapping_mul(CACHE_STRIDE));
+                let ret = rd32(c, entry2);
+                c.sw(this.wrapping_add(GM_TEX_CACHE_COUNT), newc);
+                return Ok(ret);
+            }
+            let banks = c.lw(this.wrapping_add(GM_SHAPE_BANK_COUNT)) as i64;
+            idx = sx((idx as u32).wrapping_add(1)) as i64;
+            if idx < banks {
+                count_for_name = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
+                if event_due(c) {
+                    deliver_event_here(c, 0x0036_97b0);
                 }
-                let banks = c.lw(this.wrapping_add(GM_SHAPE_BANK_COUNT)) as i64;
-                idx = sx((idx as u32).wrapping_add(1)) as i64;
-                if idx < banks {
-                    count_for_name = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0036_97b0);
-                    }
-                } else {
-                    break;
-                }
+            } else {
+                break;
             }
         }
+    }
 
-        let c1 = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
-        let entry1 = this
-            .wrapping_add(GM_TEX_CACHE)
-            .wrapping_add((c1 as u32).wrapping_mul(CACHE_STRIDE));
-        c.sw(entry1, u64::MAX);
-        let c2 = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
-        let newc = sx((c2 as u32).wrapping_add(1));
-        let entry2 = this
-            .wrapping_add(GM_TEX_CACHE)
-            .wrapping_add((c2 as u32).wrapping_mul(CACHE_STRIDE));
-        let ret = rd32(c, entry2);
-        c.sw(this.wrapping_add(GM_TEX_CACHE_COUNT), newc);
-        Ok(ret)
-    })
+    let c1 = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
+    let entry1 = this
+        .wrapping_add(GM_TEX_CACHE)
+        .wrapping_add((c1 as u32).wrapping_mul(CACHE_STRIDE));
+    c.sw(entry1, u64::MAX);
+    let c2 = c.lw(this.wrapping_add(GM_TEX_CACHE_COUNT));
+    let newc = sx((c2 as u32).wrapping_add(1));
+    let entry2 = this
+        .wrapping_add(GM_TEX_CACHE)
+        .wrapping_add((c2 as u32).wrapping_mul(CACHE_STRIDE));
+    let ret = rd32(c, entry2);
+    c.sw(this.wrapping_add(GM_TEX_CACHE_COUNT), newc);
+    Ok(ret)
 }
 
 // --- TexMan_InitTempHeap (0x367340). -----------------------------------------------------------
@@ -678,6 +665,9 @@ pub fn tex_man_init_temp_heap(c: &mut Cpu, this: u32, a1: u64, a2: u64) -> R<u64
 
 fn a_tex_man_load_texture(c: &mut Cpu) {
     let ra = c.g[RA][0];
+    // The caller's four stack arguments (ninth to twelfth) at the incoming `sp`.
+    let sp = c.g[SP][0] as u32;
+    let stack = std::array::from_fn(|i| rd32(c, sp.wrapping_add(8 * i as u32)));
     let r = tex_man_load_texture(
         c,
         arg(c, 0),
@@ -688,6 +678,7 @@ fn a_tex_man_load_texture(c: &mut Cpu) {
         arg64(c, 5),
         arg64(c, 6),
         arg64(c, 7),
+        stack,
     );
     if let Ok(id) = r {
         set_ret(c, id);

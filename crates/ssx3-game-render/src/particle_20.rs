@@ -9,8 +9,8 @@
 //! the generated twin's.
 //!
 //! Accepted Rule 4 bridge: the three hidden screen-projection result vectors (`center`,
-//! `screenU`, `screenV`) and the `fSinCos` sine/cosine words live in a typed-owned scratch frame
-//! lent to those calls and read back at the old body's points; the projection producer
+//! `screenU`, `screenV`) and the `fSinCos` sine/cosine words live in guest memory lent
+//! (`scratch::lend`) to those calls and read back at the old body's points; the projection producer
 //! (`PS2GraphicsMan_v92`, 0x37dd20) is the installed typed owner of this crate. The edge points
 //! are typed-filled scratch lent to one projection call each.
 //!
@@ -33,6 +33,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -62,8 +63,9 @@ const GM_MATRICES_VALID: u32 = 0x6b90;
 /// `cPS2GraphicsMan` vtable slot 92 (`GetScreenCoord`): signed delta at +0x2e0, method at +0x2e4.
 const VT_SLOT_SCREEN_COORD: u32 = 0x2e0;
 
-/// Scratch frame for the hidden projection outputs, the sine/cosine pair and the two edge points.
-const SCRATCH_FRAME: u32 = 0x80;
+/// Lent guest memory for the hidden projection outputs, the sine/cosine pair and the two edge
+/// points.
+const SCRATCH_FRAME: u32 = 0x60;
 const OUT_CENTER: u32 = 0x00;
 const SIN_OUT: u32 = 0x10;
 const COS_OUT: u32 = 0x14;
@@ -108,18 +110,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// Read one 16-byte VU vector (`lqc2` aligns down to 16 bytes).
@@ -214,11 +204,12 @@ pub fn ps2_graphics_man_v79(
 ) -> R<u32> {
     let self_lo = self_full as u32;
     let self_addr = self_lo;
-    with_frame(c, SCRATCH_FRAME, |c, base| -> R<u32> {
-        if c.lw(self_addr.wrapping_add(GM_MATRICES_VALID)) == 0 {
-            call_full(c, UPDATE_VIEW_MATRICES, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-
+    if c.lw(self_addr.wrapping_add(GM_MATRICES_VALID)) == 0 {
+        call_full(c, UPDATE_VIEW_MATRICES, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    // The projections and `fSinCos` fill lent guest memory; their results are read back right
+    // after each call, as the old body reads them.
+    let (center2, half_u, half_v) = lend(c, SCRATCH_FRAME, |c, base| -> R<(V4, V4, V4)> {
         // Centre of the sprite in screen space (hidden result of slot 92).
         call_screen_coord(c, self_lo, base.wrapping_add(OUT_CENTER), pos_full)?;
 
@@ -317,170 +308,171 @@ pub fn ps2_graphics_man_v79(
         let screen_v = rd_vec(c, base.wrapping_add(OUT_EDGE_V));
         let center2 = rd_vec(c, base.wrapping_add(OUT_CENTER));
         let half_v = vsub(screen_v, center2);
+        Ok((center2, half_u, half_v))
+    })?;
 
-        // Four corners from centre and the two half extents (old VU add/sub order).
-        let temp_a = vsub(center2, half_u);
-        let corner0 = vsub(temp_a, half_v);
-        let temp_b = vadd(center2, half_u);
-        let corner1 = vsub(temp_b, half_v);
-        let temp_c = vsub(center2, half_u);
-        let corner2 = vadd(temp_c, half_v);
-        let temp_d = vadd(center2, half_u);
-        let corner3 = vadd(temp_d, half_v);
+    // Four corners from centre and the two half extents (old VU add/sub order).
+    let temp_a = vsub(center2, half_u);
+    let corner0 = vsub(temp_a, half_v);
+    let temp_b = vadd(center2, half_u);
+    let corner1 = vsub(temp_b, half_v);
+    let temp_c = vsub(center2, half_u);
+    let corner2 = vadd(temp_c, half_v);
+    let temp_d = vadd(center2, half_u);
+    let corner3 = vadd(temp_d, half_v);
 
-        // Publish the VF3/VF4/VF5 leftovers of the final corner add.
-        vu0_scratch::set_vf(c, 3, 0b1111, to_vec4(temp_d));
-        vu0_scratch::set_vf(c, 4, 0b1111, to_vec4(half_v));
-        vu0_scratch::set_vf(c, 5, 0b1111, to_vec4(corner3));
+    // Publish the VF3/VF4/VF5 leftovers of the final corner add.
+    vu0_scratch::set_vf(c, 3, 0b1111, to_vec4(temp_d));
+    vu0_scratch::set_vf(c, 4, 0b1111, to_vec4(half_v));
+    vu0_scratch::set_vf(c, 5, 0b1111, to_vec4(corner3));
 
-        // Screen-space coordinate and colour conversions.
-        let k16 = FpuF32(K16);
-        let c0x = FpuF32(corner0[0].0) * k16;
-        let c0y = FpuF32(corner0[1].0) * k16;
-        let c1x = FpuF32(corner1[0].0) * k16;
-        let c1y = FpuF32(corner1[1].0) * k16;
-        let c2x = FpuF32(corner2[0].0) * k16;
-        let c2y = FpuF32(corner2[1].0) * k16;
-        let c3x = FpuF32(corner3[0].0) * k16;
-        let c3y = FpuF32(corner3[1].0) * k16;
+    // Screen-space coordinate and colour conversions.
+    let k16 = FpuF32(K16);
+    let c0x = FpuF32(corner0[0].0) * k16;
+    let c0y = FpuF32(corner0[1].0) * k16;
+    let c1x = FpuF32(corner1[0].0) * k16;
+    let c1y = FpuF32(corner1[1].0) * k16;
+    let c2x = FpuF32(corner2[0].0) * k16;
+    let c2y = FpuF32(corner2[1].0) * k16;
+    let c3x = FpuF32(corner3[0].0) * k16;
+    let c3y = FpuF32(corner3[1].0) * k16;
 
-        let height = c.lw(self_addr.wrapping_add(GM_FB_HEIGHT)) as u32;
-        let width = c.lw(self_addr.wrapping_add(GM_FB_WIDTH)) as u32;
-        let yoff = (0x800u32.wrapping_sub(height >> 1)) << 4;
-        let xoff = (0x800u32.wrapping_sub(width >> 1)) << 4;
+    let height = c.lw(self_addr.wrapping_add(GM_FB_HEIGHT)) as u32;
+    let width = c.lw(self_addr.wrapping_add(GM_FB_WIDTH)) as u32;
+    let yoff = (0x800u32.wrapping_sub(height >> 1)) << 4;
+    let xoff = (0x800u32.wrapping_sub(width >> 1)) << 4;
 
-        let col_ptr = col_full as u32;
-        let col0 = FpuF32(c.bus.read32(col_ptr));
-        let col1 = FpuF32(c.bus.read32(col_ptr.wrapping_add(4)));
-        let col2 = FpuF32(c.bus.read32(col_ptr.wrapping_add(8)));
-        let col3 = FpuF32(c.bus.read32(col_ptr.wrapping_add(0xc)));
-        let k128 = FpuF32(K128);
-        let cr_f = col1 * k128;
-        let ca_f = col0 * k128;
-        let cg_f = col2 * k128;
-        let cb_f = col3 * k128;
+    let col_ptr = col_full as u32;
+    let col0 = FpuF32(c.bus.read32(col_ptr));
+    let col1 = FpuF32(c.bus.read32(col_ptr.wrapping_add(4)));
+    let col2 = FpuF32(c.bus.read32(col_ptr.wrapping_add(8)));
+    let col3 = FpuF32(c.bus.read32(col_ptr.wrapping_add(0xc)));
+    let k128 = FpuF32(K128);
+    let cr_f = col1 * k128;
+    let ca_f = col0 * k128;
+    let cg_f = col2 * k128;
+    let cb_f = col3 * k128;
 
-        let x0 = cvt(c0x);
-        let y0 = cvt(c0y);
-        let x1 = cvt(c1x);
-        let y1 = cvt(c1y);
-        let x2 = cvt(c2x);
-        let y2 = cvt(c2y);
-        let x3 = cvt(c3x);
-        let y3 = cvt(c3y);
-        let cr = cvt(cr_f);
-        let cg = cvt(cg_f);
-        let z = cvt(FpuF32(center2[2].0));
-        let cb = cvt(cb_f);
-        let ca = cvt(ca_f);
+    let x0 = cvt(c0x);
+    let y0 = cvt(c0y);
+    let x1 = cvt(c1x);
+    let y1 = cvt(c1y);
+    let x2 = cvt(c2x);
+    let y2 = cvt(c2y);
+    let x3 = cvt(c3x);
+    let y3 = cvt(c3y);
+    let cr = cvt(cr_f);
+    let cg = cvt(cg_f);
+    let z = cvt(FpuF32(center2[2].0));
+    let cb = cvt(cb_f);
+    let ca = cvt(ca_f);
 
-        let x0pix = sx(xoff.wrapping_add(x0 as u32));
-        let y0pix = sx(yoff.wrapping_add(y0 as u32));
-        let x1pix = sx(xoff.wrapping_add(x1 as u32));
-        let y1pix = sx(yoff.wrapping_add(y1 as u32));
-        let x2pix = sx(xoff.wrapping_add(x2 as u32));
-        let y2pix = sx(yoff.wrapping_add(y2 as u32));
-        let x3pix = sx(xoff.wrapping_add(x3 as u32));
-        let y3pix = sx(yoff.wrapping_add(y3 as u32));
+    let x0pix = sx(xoff.wrapping_add(x0 as u32));
+    let y0pix = sx(yoff.wrapping_add(y0 as u32));
+    let x1pix = sx(xoff.wrapping_add(x1 as u32));
+    let y1pix = sx(yoff.wrapping_add(y1 as u32));
+    let x2pix = sx(xoff.wrapping_add(x2 as u32));
+    let y2pix = sx(yoff.wrapping_add(y2 as u32));
+    let x3pix = sx(xoff.wrapping_add(x3 as u32));
+    let y3pix = sx(yoff.wrapping_add(y3 as u32));
 
-        let cursor = c.lw(self_addr.wrapping_add(GM_MVIF_CURSOR));
-        let mut packet = cursor | UNCACHED as u64;
+    let cursor = c.lw(self_addr.wrapping_add(GM_MVIF_CURSOR));
+    let mut packet = cursor | UNCACHED as u64;
 
-        if (count_full as i64) > 0 {
-            // Packed colour/low and Q word.
-            let color_low = ((cr | (cg << 8)) | (cb << 16)) | (ca << 24);
-            let qword = color_low | ((GS_Q_BITS as u64) << 32);
-            let zshift = z << 32;
-            let word9 = x0pix | (y0pix << 16) | zshift;
-            let word11 = x1pix | (y1pix << 16) | zshift;
-            let word13 = x2pix | (y2pix << 16) | zshift;
-            let word15 = x3pix | (y3pix << 16) | zshift;
+    if (count_full as i64) > 0 {
+        // Packed colour/low and Q word.
+        let color_low = ((cr | (cg << 8)) | (cb << 16)) | (ca << 24);
+        let qword = color_low | ((GS_Q_BITS as u64) << 32);
+        let zshift = z << 32;
+        let word9 = x0pix | (y0pix << 16) | zshift;
+        let word11 = x1pix | (y1pix << 16) | zshift;
+        let word13 = x2pix | (y2pix << 16) | zshift;
+        let word15 = x3pix | (y3pix << 16) | zshift;
 
-            let mut remaining = count_full;
-            let uv0_ptr = uv0_full as u32;
-            let uv1_ptr = uv1_full as u32;
-            loop {
-                let p = packet as u32;
-                c.sd(p, WORD0);
-                remaining = sx((remaining as u32).wrapping_sub(1));
-                c.sd(p.wrapping_add(0x08), 0);
-                c.sd(p.wrapping_add(0x10), 0);
-                c.sd(p.wrapping_add(0x18), WORD3);
-                c.sd(p.wrapping_add(0x20), WORD4);
-                c.sd(p.wrapping_add(0x28), WORD5);
-                c.sd(p.wrapping_add(0x30), WORD6);
-                c.sd(p.wrapping_add(0x38), qword);
+        let mut remaining = count_full;
+        let uv0_ptr = uv0_full as u32;
+        let uv1_ptr = uv1_full as u32;
+        loop {
+            let p = packet as u32;
+            c.sd(p, WORD0);
+            remaining = sx((remaining as u32).wrapping_sub(1));
+            c.sd(p.wrapping_add(0x08), 0);
+            c.sd(p.wrapping_add(0x10), 0);
+            c.sd(p.wrapping_add(0x18), WORD3);
+            c.sd(p.wrapping_add(0x20), WORD4);
+            c.sd(p.wrapping_add(0x28), WORD5);
+            c.sd(p.wrapping_add(0x30), WORD6);
+            c.sd(p.wrapping_add(0x38), qword);
 
-                let v0 = c.lw(uv0_ptr.wrapping_add(4)) << 32;
-                let v1 = c.lw(uv0_ptr) | v0;
-                c.sd(p.wrapping_add(0x48), word9);
-                c.sd(p.wrapping_add(0x40), v1);
+            let v0 = c.lw(uv0_ptr.wrapping_add(4)) << 32;
+            let v1 = c.lw(uv0_ptr) | v0;
+            c.sd(p.wrapping_add(0x48), word9);
+            c.sd(p.wrapping_add(0x40), v1);
 
-                let v0 = c.lw(uv0_ptr.wrapping_add(4)) << 32;
-                let v1 = c.lw(uv1_ptr) | v0;
-                c.sd(p.wrapping_add(0x58), word11);
-                c.sd(p.wrapping_add(0x50), v1);
+            let v0 = c.lw(uv0_ptr.wrapping_add(4)) << 32;
+            let v1 = c.lw(uv1_ptr) | v0;
+            c.sd(p.wrapping_add(0x58), word11);
+            c.sd(p.wrapping_add(0x50), v1);
 
-                let v0 = c.lw(uv1_ptr.wrapping_add(4)) << 32;
-                let v1 = c.lw(uv0_ptr) | v0;
-                c.sd(p.wrapping_add(0x68), word13);
-                c.sd(p.wrapping_add(0x60), v1);
+            let v0 = c.lw(uv1_ptr.wrapping_add(4)) << 32;
+            let v1 = c.lw(uv0_ptr) | v0;
+            c.sd(p.wrapping_add(0x68), word13);
+            c.sd(p.wrapping_add(0x60), v1);
 
-                let v0 = c.lw(uv1_ptr.wrapping_add(4)) << 32;
-                let v1 = c.lw(uv1_ptr) | v0;
-                c.sd(p.wrapping_add(0x78), word15);
-                c.sd(p.wrapping_add(0x70), v1);
+            let v0 = c.lw(uv1_ptr.wrapping_add(4)) << 32;
+            let v1 = c.lw(uv1_ptr) | v0;
+            c.sd(p.wrapping_add(0x78), word15);
+            c.sd(p.wrapping_add(0x70), v1);
 
-                let more = remaining != 0;
-                packet = sx((packet as u32).wrapping_add(ENTRY_BYTES));
-                if more {
-                    if event_due(c) {
-                        deliver_event_here(c, PACKET_LOOP_HEAD);
-                    }
-                } else {
-                    break;
+            let more = remaining != 0;
+            packet = sx((packet as u32).wrapping_add(ENTRY_BYTES));
+            if more {
+                if event_due(c) {
+                    deliver_event_here(c, PACKET_LOOP_HEAD);
                 }
+            } else {
+                break;
             }
         }
+    }
 
-        // Advance the VIF cursor and append the defer-manager submit entry if there is room.
-        let ring = c.lw(self_addr.wrapping_add(GM_DEFER_MAN)) as u32;
-        let draw_state = c.lw(self_addr.wrapping_add(GM_DRAW_STATE)) as u32;
-        let next = (packet as u32) & CURSOR_MASK;
-        c.sw(self_addr.wrapping_add(GM_MVIF_CURSOR), next as u64);
+    // Advance the VIF cursor and append the defer-manager submit entry if there is room.
+    let ring = c.lw(self_addr.wrapping_add(GM_DEFER_MAN)) as u32;
+    let draw_state = c.lw(self_addr.wrapping_add(GM_DRAW_STATE)) as u32;
+    let next = (packet as u32) & CURSOR_MASK;
+    c.sw(self_addr.wrapping_add(GM_MVIF_CURSOR), next as u64);
 
-        let ring_count = c.lw(ring);
-        if (ring_count as i64) < RING_LIMIT {
-            let old_bits = c.lw(draw_state.wrapping_add(8));
-            let port = c.lw(ring.wrapping_add(RING_ACTIVE_PORT)) & 0x1f;
-            let new_bits = (old_bits & 0xffff_ffff_ffff_ffe0u64) | port;
-            c.sw(draw_state.wrapping_add(8), new_bits);
+    let ring_count = c.lw(ring);
+    if (ring_count as i64) < RING_LIMIT {
+        let old_bits = c.lw(draw_state.wrapping_add(8));
+        let port = c.lw(ring.wrapping_add(RING_ACTIVE_PORT)) & 0x1f;
+        let new_bits = (old_bits & 0xffff_ffff_ffff_ffe0u64) | port;
+        c.sw(draw_state.wrapping_add(8), new_bits);
 
-            let count = c.lw(ring);
-            let view = c.lw(ring.wrapping_add(RING_ACTIVE_VIEW));
-            let base_entry = ring.wrapping_add(RING_SUBMITS) | UNCACHED;
-            let entry = sx(((count as u32) << RING_ENTRY_STRIDE_SHIFT).wrapping_add(base_entry));
-            let entry_addr = entry as u32;
-            c.sw(ring, sx((count as u32).wrapping_add(1)));
+        let count = c.lw(ring);
+        let view = c.lw(ring.wrapping_add(RING_ACTIVE_VIEW));
+        let base_entry = ring.wrapping_add(RING_SUBMITS) | UNCACHED;
+        let entry = sx(((count as u32) << RING_ENTRY_STRIDE_SHIFT).wrapping_add(base_entry));
+        let entry_addr = entry as u32;
+        c.sw(ring, sx((count as u32).wrapping_add(1)));
 
-            let q0 = rd64_unaligned(c, draw_state);
-            let q1 = rd64_unaligned(c, draw_state.wrapping_add(8));
-            let last = c.lw(draw_state.wrapping_add(0x10));
+        let q0 = rd64_unaligned(c, draw_state);
+        let q1 = rd64_unaligned(c, draw_state.wrapping_add(8));
+        let last = c.lw(draw_state.wrapping_add(0x10));
 
-            wr64_unaligned(c, entry_addr.wrapping_add(ENTRY_DRAW_STATE), q0);
-            wr64_unaligned(c, entry_addr.wrapping_add(ENTRY_DRAW_STATE + 8), q1);
-            c.sw(entry_addr.wrapping_add(0x10), last);
-            c.sw(entry_addr.wrapping_add(ENTRY_PACKET), cursor);
-            c.sw(entry_addr.wrapping_add(ENTRY_TAIL), next as u64);
-            c.sh(entry_addr.wrapping_add(ENTRY_VIEW_INDEX), view);
-            c.sh(entry_addr.wrapping_add(ENTRY_CONTINUATION), 0);
-        }
+        wr64_unaligned(c, entry_addr.wrapping_add(ENTRY_DRAW_STATE), q0);
+        wr64_unaligned(c, entry_addr.wrapping_add(ENTRY_DRAW_STATE + 8), q1);
+        c.sw(entry_addr.wrapping_add(0x10), last);
+        c.sw(entry_addr.wrapping_add(ENTRY_PACKET), cursor);
+        c.sw(entry_addr.wrapping_add(ENTRY_TAIL), next as u64);
+        c.sh(entry_addr.wrapping_add(ENTRY_VIEW_INDEX), view);
+        c.sh(entry_addr.wrapping_add(ENTRY_CONTINUATION), 0);
+    }
 
-        let cursor_now = c.lw(self_addr.wrapping_add(GM_MVIF_CURSOR)) as u32;
-        let final_cursor = cursor_now.wrapping_add(0x10);
-        c.sw(self_addr.wrapping_add(GM_MVIF_CURSOR), final_cursor as u64);
-        Ok(final_cursor)
-    })
+    let cursor_now = c.lw(self_addr.wrapping_add(GM_MVIF_CURSOR)) as u32;
+    let final_cursor = cursor_now.wrapping_add(0x10);
+    c.sw(self_addr.wrapping_add(GM_MVIF_CURSOR), final_cursor as u64);
+    Ok(final_cursor)
 }
 
 // --- Adapter. ----------------------------------------------------------------------------------

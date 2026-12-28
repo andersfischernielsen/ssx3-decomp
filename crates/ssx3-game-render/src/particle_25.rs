@@ -8,15 +8,15 @@
 //! 64-bit argument lanes where the old body leaves them live (`SprStream_BeginBlock`,
 //! `SprStream_EndBlockAligned` with its stale `a2`/`a3`, and `TexMan_BuildUploadPacket` with its
 //! forwarded `a1`/`a3`), so the call logs match the generated twins'. `SetRenderTargetTexture`
-//! keeps the old 0x50-byte frame for the packet-word pointer it lends to `TexMan_BuildUploadPacket`
-//! (accepted Rule 4 bridge: one scratch word, written before and read back after the call).
+//! lends `TexMan_BuildUploadPacket` the packet word it advances (`scratch::lend`: one word,
+//! written before and read back after the call).
 //!
 //! Floats: `DrawSkinnedModelShadow`'s colour channels run on [`FpuF32`] in the old `lwc1`/`mul.s`
 //! (`* 128.0f`)/`cvt.w.s` order, then reproduce the old sign-extended `mfc1` packing into the
 //! 64-bit RGBAQ qword. The other three functions do no float arithmetic.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the lent packet-word frame of `SetRenderTargetTexture`), VU0 VF1-4 scratch of the model matrix
+//! the lent packet word of `SetRenderTargetTexture`), VU0 VF1-4 scratch of the model matrix
 //! copies, FPU/GPR leftovers, stale argument registers for callees that ignore them, the
 //! `por(3, 0, 0)` 128-bit clear except as the resulting zero high lane of the packet tag, and
 //! event back-edge delivery timing (native code charges no cycles; the 60 Hz fixtures never make
@@ -30,6 +30,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -110,19 +111,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return
-/// and left lowered on unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Read eight bytes without alignment requirements (the old `ldl`/`ldr` pair).
@@ -687,7 +675,7 @@ fn a_draw_transition(c: &mut Cpu) {
 // --- PS2GraphicsMan_SetRenderTargetTexture (0x0037d348). ---------------------------------------
 
 /// `void SetRenderTargetTexture(PS2GraphicsMan* gm, int id)` (0x37d348): build the upload packet
-/// through `TexMan_BuildUploadPacket` using a one-word stack frame, store the next masked packet
+/// through `TexMan_BuildUploadPacket` using one lent packet word, store the next masked packet
 /// cursor, then, below 2600 queued records, patch the render state's f8 scissor bits and write the
 /// deferred record; always advance the cursor by 0x10 and return 1.
 pub fn ps2_graphics_man_set_render_target_texture(
@@ -696,46 +684,47 @@ pub fn ps2_graphics_man_set_render_target_texture(
     id_full: u64,
     a3_full: u64,
 ) -> R<u64> {
-    with_frame(c, 0x50, |c, frame| -> R<u64> {
-        let buf = c.lw(gm.wrapping_add(GM_MVIF_CURSOR));
-        let texset = c.lw(gm.wrapping_add(GM_TEX_TABLE));
-        let header = buf | UNCACHED_ALIAS as u64;
-        c.sw(frame, header);
+    let buf = c.lw(gm.wrapping_add(GM_MVIF_CURSOR));
+    let texset = c.lw(gm.wrapping_add(GM_TEX_TABLE));
+    let header = buf | UNCACHED_ALIAS as u64;
+    // `TexMan_BuildUploadPacket` advances the packet word whose address it is lent.
+    let v1 = lend(c, 0x10, |c, word| -> R<u64> {
+        c.sw(word, header);
         call_full(
             c,
             TEX_MAN_BUILD_UPLOAD_PACKET,
-            [texset, id_full, sx(frame), a3_full, 0, 0, 0, 0],
+            [texset, id_full, sx(word), a3_full, 0, 0, 0, 0],
         )?;
-        let v1 = c.lw(frame);
-        let t1 = (v1 & CURSOR_MASK as u64) as u32;
-        let defer = c.lw(gm.wrapping_add(GM_DEFER_MAN)) as u32;
-        let rs = c.lw(gm.wrapping_add(GM_RENDER_STATE)) as u32;
-        c.sw(gm.wrapping_add(GM_MVIF_CURSOR), t1 as u64);
-        let ring_count = c.lw(defer);
-        if (ring_count as i64) < DEFER_LIMIT {
-            let key_base = defer;
-            let rs8 = (c.lw(rs.wrapping_add(RS_F8)) & 0xffff_ffff_ffff_ffe0)
-                | (c.lw(key_base.wrapping_add(DEFER_ACTIVE_PORT)) & 0x1f);
-            let a2_base = sx(defer.wrapping_add(DEFER_RECORDS)) | UNCACHED_ALIAS as u64;
-            c.sw(rs.wrapping_add(RS_F8), rs8);
-            let count = c.lw(defer) as u32;
-            let matrix = c.lw(key_base.wrapping_add(DEFER_ACTIVE_VIEW));
-            let rec = (a2_base as u32).wrapping_add(count.wrapping_shl(7));
-            c.sw(
-                defer.wrapping_add(DEFER_COUNT),
-                sx(count.wrapping_add(1)) as u64,
-            );
-            copy_state20(c, rs, rec);
-            c.sw(rec.wrapping_add(REC_BUF), buf);
-            c.sw(rec.wrapping_add(REC_NEXT), t1 as u64);
-            c.sh(rec.wrapping_add(REC_KEY), matrix);
-            c.sh(rec.wrapping_add(REC_FLAG), 0);
-        }
-        let cur = c.lw(gm.wrapping_add(GM_MVIF_CURSOR));
-        let next = sx((cur as u32).wrapping_add(0x10));
-        c.sw(gm.wrapping_add(GM_MVIF_CURSOR), next);
-        Ok(1)
-    })
+        Ok(c.lw(word))
+    })?;
+    let t1 = (v1 & CURSOR_MASK as u64) as u32;
+    let defer = c.lw(gm.wrapping_add(GM_DEFER_MAN)) as u32;
+    let rs = c.lw(gm.wrapping_add(GM_RENDER_STATE)) as u32;
+    c.sw(gm.wrapping_add(GM_MVIF_CURSOR), t1 as u64);
+    let ring_count = c.lw(defer);
+    if (ring_count as i64) < DEFER_LIMIT {
+        let key_base = defer;
+        let rs8 = (c.lw(rs.wrapping_add(RS_F8)) & 0xffff_ffff_ffff_ffe0)
+            | (c.lw(key_base.wrapping_add(DEFER_ACTIVE_PORT)) & 0x1f);
+        let a2_base = sx(defer.wrapping_add(DEFER_RECORDS)) | UNCACHED_ALIAS as u64;
+        c.sw(rs.wrapping_add(RS_F8), rs8);
+        let count = c.lw(defer) as u32;
+        let matrix = c.lw(key_base.wrapping_add(DEFER_ACTIVE_VIEW));
+        let rec = (a2_base as u32).wrapping_add(count.wrapping_shl(7));
+        c.sw(
+            defer.wrapping_add(DEFER_COUNT),
+            sx(count.wrapping_add(1)) as u64,
+        );
+        copy_state20(c, rs, rec);
+        c.sw(rec.wrapping_add(REC_BUF), buf);
+        c.sw(rec.wrapping_add(REC_NEXT), t1 as u64);
+        c.sh(rec.wrapping_add(REC_KEY), matrix);
+        c.sh(rec.wrapping_add(REC_FLAG), 0);
+    }
+    let cur = c.lw(gm.wrapping_add(GM_MVIF_CURSOR));
+    let next = sx((cur as u32).wrapping_add(0x10));
+    c.sw(gm.wrapping_add(GM_MVIF_CURSOR), next);
+    Ok(1)
 }
 
 fn a_ps2_graphics_man_set_render_target_texture(c: &mut Cpu) {

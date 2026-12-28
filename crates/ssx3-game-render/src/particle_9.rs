@@ -10,10 +10,9 @@
 //! width/height queries are the real slots 10/11 (`cPS2GraphicsMan_GetScreenWidth` /
 //! `GetScreenHeight`) reached through the display table.
 //!
-//! `PS2GraphicsMan_SetPerspective` needs the old `0xc0`-byte stack frame for the two words
-//! `Math_SinCos` writes through its output pointers (the accepted bridge to the installed
-//! `Math_SinCos` owner); the gated fake writes them in the boundary fixture. Everything else
-//! is typed locals.
+//! `PS2GraphicsMan_SetPerspective` lends `Math_SinCos` the two words it writes through its
+//! output pointers (`scratch::lend`) and reads them back right after the call; the gated fake
+//! writes them in the boundary fixture. Everything else is typed locals.
 //!
 //! Floats: the perspective projection arithmetic, conversions (`div.s`/`mul.s`/`add.s`/
 //! `sub.s`/`cvt.s.w` and the unsigned halving conversions) run on [`FpuF32`] in the old
@@ -38,6 +37,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::lighting::with_irradiance;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type Row = [VuF32; 4];
@@ -142,8 +142,6 @@ const GP_ZCONST_A: u32 = 0x27a8;
 const GP_ZCONST_B: u32 = 0x27a4;
 const GP_ZCONST_E: u32 = 0x27a0;
 
-const FRAME_0XC0: u32 = 0x0c0;
-
 /// Loop back-edge heads for event delivery.
 const BLEND_INNER_HEAD: u32 = 0x0038_6c68;
 const BLEND_OUTER_HEAD: u32 = 0x0038_6c00;
@@ -178,19 +176,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on success and
-/// left lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// The old unsigned-word `(float)v` conversion for a raw 32-bit result (the slow halving
@@ -263,327 +248,326 @@ pub fn ps2_graphics_man_set_perspective(
     far: FpuF32,
 ) -> R<()> {
     let g = g_full as u32;
-    with_frame(c, FRAME_0XC0, |c, frame| {
-        // The current view record: clear its ortho flag and store near/far/fov.
-        let cur = rd32(c, g.wrapping_add(GM_CURRENT_VIEW));
-        let view_w = g
-            .wrapping_add(cur.wrapping_mul(VIEW_STRIDE))
-            .wrapping_add(GM_VIEWS);
-        wr32(c, view_w.wrapping_add(VIEW_ORTHO), 0);
-        wrf(c, view_w.wrapping_add(VIEW_NEAR), near);
-        wrf(c, view_w.wrapping_add(VIEW_FAR), far);
-        wrf(c, view_w.wrapping_add(VIEW_FOV), fov);
+    // The current view record: clear its ortho flag and store near/far/fov.
+    let cur = rd32(c, g.wrapping_add(GM_CURRENT_VIEW));
+    let view_w = g
+        .wrapping_add(cur.wrapping_mul(VIEW_STRIDE))
+        .wrapping_add(GM_VIEWS);
+    wr32(c, view_w.wrapping_add(VIEW_ORTHO), 0);
+    wrf(c, view_w.wrapping_add(VIEW_NEAR), near);
+    wrf(c, view_w.wrapping_add(VIEW_FAR), far);
+    wrf(c, view_w.wrapping_add(VIEW_FOV), fov);
 
-        // Reload the view index and mode, then the view rectangle (x, y, w, h) and depth.
-        let cur2 = rd32(c, g.wrapping_add(GM_CURRENT_VIEW));
-        let mode = rd32(c, g.wrapping_add(GM_MODE));
-        let view_r = g
-            .wrapping_add(cur2.wrapping_mul(VIEW_STRIDE))
-            .wrapping_add(GM_VIEWS);
-        let h = rdf(c, view_r.wrapping_add(VIEW_H));
-        let x = rdf(c, view_r.wrapping_add(VIEW_X));
-        let y = rdf(c, view_r.wrapping_add(VIEW_Y));
-        let w = rdf(c, view_r.wrapping_add(VIEW_W));
+    // Reload the view index and mode, then the view rectangle (x, y, w, h) and depth.
+    let cur2 = rd32(c, g.wrapping_add(GM_CURRENT_VIEW));
+    let mode = rd32(c, g.wrapping_add(GM_MODE));
+    let view_r = g
+        .wrapping_add(cur2.wrapping_mul(VIEW_STRIDE))
+        .wrapping_add(GM_VIEWS);
+    let h = rdf(c, view_r.wrapping_add(VIEW_H));
+    let x = rdf(c, view_r.wrapping_add(VIEW_X));
+    let y = rdf(c, view_r.wrapping_add(VIEW_Y));
+    let w = rdf(c, view_r.wrapping_add(VIEW_W));
 
-        let gp = c.g[GP][0] as u32;
-        let (zlo, zhi, zscale) = if mode != MODE_LARGE {
-            let zlo = rdf(c, gp.wrapping_sub(GP_DEPTH_SMALL_LO));
-            let zhi = rdf(c, gp.wrapping_sub(GP_DEPTH_SMALL_HI));
-            let zscale = rdf(c, gp.wrapping_sub(GP_DEPTH_SMALL_SCALE));
-            (zlo, zhi, zscale)
-        } else {
-            let zlo = rdf(c, gp.wrapping_sub(GP_DEPTH_LARGE_LO));
-            let zhi = rdf(c, gp.wrapping_sub(GP_DEPTH_LARGE_HI));
-            let zscale = rdf(c, gp.wrapping_sub(GP_DEPTH_LARGE_SCALE));
-            (zlo, zhi, zscale)
-        };
+    let gp = c.g[GP][0] as u32;
+    let (zlo, zhi, zscale) = if mode != MODE_LARGE {
+        let zlo = rdf(c, gp.wrapping_sub(GP_DEPTH_SMALL_LO));
+        let zhi = rdf(c, gp.wrapping_sub(GP_DEPTH_SMALL_HI));
+        let zscale = rdf(c, gp.wrapping_sub(GP_DEPTH_SMALL_SCALE));
+        (zlo, zhi, zscale)
+    } else {
+        let zlo = rdf(c, gp.wrapping_sub(GP_DEPTH_LARGE_LO));
+        let zhi = rdf(c, gp.wrapping_sub(GP_DEPTH_LARGE_HI));
+        let zscale = rdf(c, gp.wrapping_sub(GP_DEPTH_LARGE_SCALE));
+        (zlo, zhi, zscale)
+    };
 
-        // Store the fov/far on the manager, then query display height (slot 11) and width
-        // (slot 10), reloading the display table between calls as the old body does.
-        let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
-        wrf(c, g.wrapping_add(GM_FAR), far);
-        wrf(c, g.wrapping_add(GM_FOV), fov);
+    // Store the fov/far on the manager, then query display height (slot 11) and width
+    // (slot 10), reloading the display table between calls as the old body does.
+    let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
+    wrf(c, g.wrapping_add(GM_FAR), far);
+    wrf(c, g.wrapping_add(GM_FOV), fov);
 
-        let delta_h = c.lh(vt.wrapping_add(VIEW_SLOT_HEIGHT)) as i32;
-        let fn_h = rd32(c, vt.wrapping_add(VIEW_SLOT_HEIGHT + VIEW_SLOT_FN));
-        let height_ret = call_full(
-            c,
-            fn_h,
-            [sx(g.wrapping_add(delta_h as u32)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
+    let delta_h = c.lh(vt.wrapping_add(VIEW_SLOT_HEIGHT)) as i32;
+    let fn_h = rd32(c, vt.wrapping_add(VIEW_SLOT_HEIGHT + VIEW_SLOT_FN));
+    let height_ret = call_full(
+        c,
+        fn_h,
+        [sx(g.wrapping_add(delta_h as u32)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
 
-        let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
-        let delta_w = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i32;
-        let fn_w = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
-        let width_ret = call_full(
-            c,
-            fn_w,
-            [sx(g.wrapping_add(delta_w as u32)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
+    let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
+    let delta_w = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i32;
+    let fn_w = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
+    let width_ret = call_full(
+        c,
+        fn_w,
+        [sx(g.wrapping_add(delta_w as u32)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
 
-        // Height and width to floats (old unsigned conversions), then the aspect ratio.
-        let height_f = raw_to_fpu(height_ret);
-        let four_thirds = rdf(c, gp.wrapping_sub(GP_ASPECT));
-        let scaled_h = height_f * four_thirds;
-        let width_f = raw_to_fpu(width_ret);
-        let aspect = scaled_h.div(width_f);
+    // Height and width to floats (old unsigned conversions), then the aspect ratio.
+    let height_f = raw_to_fpu(height_ret);
+    let four_thirds = rdf(c, gp.wrapping_sub(GP_ASPECT));
+    let scaled_h = height_f * four_thirds;
+    let width_f = raw_to_fpu(width_ret);
+    let aspect = scaled_h.div(width_f);
 
-        // Math_SinCos(fov, sp+0, sp+4).
-        c.f[12] = fov.0;
-        let sp_full = c.g[SP][0];
-        call_full(c, MATH_SIN_COS, [sp_full, sp_full | 4, 0, 0, 0, 0, 0, 0])?;
-        let sin = rdf(c, frame);
-        let cos = rdf(c, frame.wrapping_add(4));
+    // Math_SinCos(fov, &sin, &cos) writes the two words through the pointers it is lent.
+    c.f[12] = fov.0;
+    let (sin, cos) = lend(c, 8, |c, out| -> R<(FpuF32, FpuF32)> {
+        let at = sx(out);
+        call_full(c, MATH_SIN_COS, [at, at | 4, 0, 0, 0, 0, 0, 0])?;
+        Ok((rdf(c, out), rdf(c, out.wrapping_add(4))))
+    })?;
 
-        let half = FpuF32(0x3f00_0000);
-        let sin_over_cos = sin.div(cos);
-        let half_w = w * half;
-        let mut sx_scale = half_w.div(sin_over_cos);
-        let clamp1 = rd32(c, g.wrapping_add(GM_CLAMP_MODE)) as i32 as i64;
-        let mut sy_scale = sx_scale * aspect;
-        if (0..3).contains(&clamp1) {
-            let kx = rdf(c, g.wrapping_add(GM_CLAMP_SX));
-            let ky = rdf(c, g.wrapping_add(GM_CLAMP_SY));
-            sx_scale = sx_scale * kx;
-            sy_scale = sy_scale * ky;
-        }
+    let half = FpuF32(0x3f00_0000);
+    let sin_over_cos = sin.div(cos);
+    let half_w = w * half;
+    let mut sx_scale = half_w.div(sin_over_cos);
+    let clamp1 = rd32(c, g.wrapping_add(GM_CLAMP_MODE)) as i32 as i64;
+    let mut sy_scale = sx_scale * aspect;
+    if (0..3).contains(&clamp1) {
+        let kx = rdf(c, g.wrapping_add(GM_CLAMP_SX));
+        let ky = rdf(c, g.wrapping_add(GM_CLAMP_SY));
+        sx_scale = sx_scale * kx;
+        sy_scale = sy_scale * ky;
+    }
 
-        // First screen-size pair (width then height, both scaled by 8 for the offsets).
-        let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
-        let delta_w2 = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i32;
-        let fn_w2 = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
-        let width2_ret = call_full(
-            c,
-            fn_w2,
-            [sx(g.wrapping_add(delta_w2 as u32)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let width8_f = shift3_to_fpu(width2_ret);
+    // First screen-size pair (width then height, both scaled by 8 for the offsets).
+    let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
+    let delta_w2 = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i32;
+    let fn_w2 = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
+    let width2_ret = call_full(
+        c,
+        fn_w2,
+        [sx(g.wrapping_add(delta_w2 as u32)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let width8_f = shift3_to_fpu(width2_ret);
 
-        let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
-        let delta_h2 = c.lh(vt.wrapping_add(VIEW_SLOT_HEIGHT)) as i32;
-        let fn_h2 = rd32(c, vt.wrapping_add(VIEW_SLOT_HEIGHT + VIEW_SLOT_FN));
-        let thirty_two_k = FpuF32(0x4700_0000);
-        let off_x = thirty_two_k - width8_f;
-        let height2_ret = call_full(
-            c,
-            fn_h2,
-            [sx(g.wrapping_add(delta_h2 as u32)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let height8_f = shift3_to_fpu(height2_ret);
+    let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
+    let delta_h2 = c.lh(vt.wrapping_add(VIEW_SLOT_HEIGHT)) as i32;
+    let fn_h2 = rd32(c, vt.wrapping_add(VIEW_SLOT_HEIGHT + VIEW_SLOT_FN));
+    let thirty_two_k = FpuF32(0x4700_0000);
+    let off_x = thirty_two_k - width8_f;
+    let height2_ret = call_full(
+        c,
+        fn_h2,
+        [sx(g.wrapping_add(delta_h2 as u32)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let height8_f = shift3_to_fpu(height2_ret);
 
-        // Screen matrix and GS viewport quads.
-        let sixteen = FpuF32(0x4180_0000);
-        let one = FpuF32::ONE;
-        let neg_zscale = -zscale;
-        let far_minus_near = far - near;
-        let h_half = h * half;
-        wr32(c, g.wrapping_add(GM_M6AF0 + 0x10), 0);
-        let w_half = w * half;
-        let f5a = neg_zscale * near;
-        let f1b = h_half + y;
-        wr32(c, g.wrapping_add(GM_M6AF0 + 0x30), 0);
-        let f0b = w_half + x;
-        wr32(c, g.wrapping_add(GM_M6AF0 + 0x04), 0);
-        let za = f5a.div(far_minus_near);
-        wr32(c, g.wrapping_add(GM_M6AF0 + 0x34), 0);
-        let off_y = thirty_two_k - height8_f;
-        wr32(c, g.wrapping_add(GM_M6AF0 + 0x08), 0);
-        let f0c = f0b * sixteen;
-        wr32(c, g.wrapping_add(GM_M6AF0 + 0x18), 0);
-        let f1c = f1b * sixteen;
-        let neg_sy = -sy_scale;
-        c.f[12] = fov.0;
-        let f6a = sx_scale * sixteen;
-        let f1d = f1c + off_y;
-        wrf(c, g.wrapping_add(GM_M6AF0 + 0x28), za);
-        let f2b = neg_sy * sixteen;
-        let f0d = f0c + off_x;
-        wrf(c, g.wrapping_add(GM_M6AF0), f6a);
-        let neg_far = -far;
-        wrf(c, g.wrapping_add(GM_M6AF0 + 0x24), f1d);
-        wrf(c, g.wrapping_add(GM_M6AF0 + 0x14), f2b);
-        let f6b = x + w;
-        wrf(c, g.wrapping_add(GM_M6AF0 + 0x20), f0d);
-        let f2c = y + h;
-        let f3a = neg_far * za;
-        let depth1 = rdf(c, view_w.wrapping_add(VIEW_DEPTH));
-        let f6c = f6b * sixteen;
-        let f2d = f2c * sixteen;
-        wrf(c, g.wrapping_add(GM_M6AF0 + 0x2c), one);
-        let zb = f3a + depth1;
-        wr32(c, g.wrapping_add(GM_M6AF0 + 0x0c), 0);
-        let f0e = za * far;
-        wr32(c, g.wrapping_add(GM_M6AF0 + 0x1c), 0);
-        let f1e = x * sixteen;
-        wr32(c, g.wrapping_add(GM_M6AF0 + 0x3c), 0);
-        let inv_near = one.div(near);
-        wr32(c, g.wrapping_add(GM_CLIP_VALID), 0);
-        let inv_far = one.div(far);
-        wrf(c, g.wrapping_add(GM_M6AF0 + 0x38), zb);
-        let f4a = y * sixteen;
-        let f5b = za * near;
-        let aspect2 = w.div(h);
-        let f6d = f6c + off_x;
-        let f2e = f2d + off_y;
-        wrf(c, g.wrapping_add(GM_Q6B70 + 0x0c), inv_near);
-        let f0f = f0e + zb;
-        wrf(c, g.wrapping_add(GM_Q6B80 + 0x0c), inv_far);
-        let f1f = f1e + off_x;
-        wrf(c, g.wrapping_add(GM_Q6B80), f6d);
-        let f4b = f4a + off_y;
-        wrf(c, g.wrapping_add(GM_Q6B80 + 0x04), f2e);
-        let f5c = f5b + zb;
-        wrf(c, g.wrapping_add(GM_Q6B80 + 0x08), f0f);
-        let aspect2b = aspect * aspect2;
-        wrf(c, g.wrapping_add(GM_Q6B70), f1f);
-        wrf(c, g.wrapping_add(GM_Q6B70 + 0x04), f4b);
-        wrf(c, g.wrapping_add(GM_Q6B70 + 0x08), f5c);
+    // Screen matrix and GS viewport quads.
+    let sixteen = FpuF32(0x4180_0000);
+    let one = FpuF32::ONE;
+    let neg_zscale = -zscale;
+    let far_minus_near = far - near;
+    let h_half = h * half;
+    wr32(c, g.wrapping_add(GM_M6AF0 + 0x10), 0);
+    let w_half = w * half;
+    let f5a = neg_zscale * near;
+    let f1b = h_half + y;
+    wr32(c, g.wrapping_add(GM_M6AF0 + 0x30), 0);
+    let f0b = w_half + x;
+    wr32(c, g.wrapping_add(GM_M6AF0 + 0x04), 0);
+    let za = f5a.div(far_minus_near);
+    wr32(c, g.wrapping_add(GM_M6AF0 + 0x34), 0);
+    let off_y = thirty_two_k - height8_f;
+    wr32(c, g.wrapping_add(GM_M6AF0 + 0x08), 0);
+    let f0c = f0b * sixteen;
+    wr32(c, g.wrapping_add(GM_M6AF0 + 0x18), 0);
+    let f1c = f1b * sixteen;
+    let neg_sy = -sy_scale;
+    c.f[12] = fov.0;
+    let f6a = sx_scale * sixteen;
+    let f1d = f1c + off_y;
+    wrf(c, g.wrapping_add(GM_M6AF0 + 0x28), za);
+    let f2b = neg_sy * sixteen;
+    let f0d = f0c + off_x;
+    wrf(c, g.wrapping_add(GM_M6AF0), f6a);
+    let neg_far = -far;
+    wrf(c, g.wrapping_add(GM_M6AF0 + 0x24), f1d);
+    wrf(c, g.wrapping_add(GM_M6AF0 + 0x14), f2b);
+    let f6b = x + w;
+    wrf(c, g.wrapping_add(GM_M6AF0 + 0x20), f0d);
+    let f2c = y + h;
+    let f3a = neg_far * za;
+    let depth1 = rdf(c, view_w.wrapping_add(VIEW_DEPTH));
+    let f6c = f6b * sixteen;
+    let f2d = f2c * sixteen;
+    wrf(c, g.wrapping_add(GM_M6AF0 + 0x2c), one);
+    let zb = f3a + depth1;
+    wr32(c, g.wrapping_add(GM_M6AF0 + 0x0c), 0);
+    let f0e = za * far;
+    wr32(c, g.wrapping_add(GM_M6AF0 + 0x1c), 0);
+    let f1e = x * sixteen;
+    wr32(c, g.wrapping_add(GM_M6AF0 + 0x3c), 0);
+    let inv_near = one.div(near);
+    wr32(c, g.wrapping_add(GM_CLIP_VALID), 0);
+    let inv_far = one.div(far);
+    wrf(c, g.wrapping_add(GM_M6AF0 + 0x38), zb);
+    let f4a = y * sixteen;
+    let f5b = za * near;
+    let aspect2 = w.div(h);
+    let f6d = f6c + off_x;
+    let f2e = f2d + off_y;
+    wrf(c, g.wrapping_add(GM_Q6B70 + 0x0c), inv_near);
+    let f0f = f0e + zb;
+    wrf(c, g.wrapping_add(GM_Q6B80 + 0x0c), inv_far);
+    let f1f = f1e + off_x;
+    wrf(c, g.wrapping_add(GM_Q6B80), f6d);
+    let f4b = f4a + off_y;
+    wrf(c, g.wrapping_add(GM_Q6B80 + 0x04), f2e);
+    let f5c = f5b + zb;
+    wrf(c, g.wrapping_add(GM_Q6B80 + 0x08), f0f);
+    let aspect2b = aspect * aspect2;
+    wrf(c, g.wrapping_add(GM_Q6B70), f1f);
+    wrf(c, g.wrapping_add(GM_Q6B70 + 0x04), f4b);
+    wrf(c, g.wrapping_add(GM_Q6B70 + 0x08), f5c);
 
-        // 1 / tan(fov), twice (the fake answers the same way as the real tanf).
-        c.f[12] = fov.0;
-        call_full(c, TAN_FUNC, [0; 8])?;
-        let tan1 = FpuF32(c.f[0]);
-        let px_raw = one.div(tan1);
-        c.f[12] = fov.0;
-        call_full(c, TAN_FUNC, [0; 8])?;
-        let tan2 = FpuF32(c.f[0]);
-        let py_raw = one.div(tan2);
-        let clamp2 = rd32(c, g.wrapping_add(GM_CLAMP_MODE)) as i32 as i64;
-        let mut py = py_raw * aspect2b;
-        let mut px = px_raw;
-        if (0..3).contains(&clamp2) {
-            let kx = rdf(c, g.wrapping_add(GM_CLAMP_SX));
-            let ky = rdf(c, g.wrapping_add(GM_CLAMP_SY));
-            px = px * kx;
-            py = py * ky;
-        }
+    // 1 / tan(fov), twice (the fake answers the same way as the real tanf).
+    c.f[12] = fov.0;
+    call_full(c, TAN_FUNC, [0; 8])?;
+    let tan1 = FpuF32(c.f[0]);
+    let px_raw = one.div(tan1);
+    c.f[12] = fov.0;
+    call_full(c, TAN_FUNC, [0; 8])?;
+    let tan2 = FpuF32(c.f[0]);
+    let py_raw = one.div(tan2);
+    let clamp2 = rd32(c, g.wrapping_add(GM_CLAMP_MODE)) as i32 as i64;
+    let mut py = py_raw * aspect2b;
+    let mut px = px_raw;
+    if (0..3).contains(&clamp2) {
+        let kx = rdf(c, g.wrapping_add(GM_CLAMP_SX));
+        let ky = rdf(c, g.wrapping_add(GM_CLAMP_SY));
+        px = px * kx;
+        py = py * ky;
+    }
 
-        // Second screen-size pair (width then height, raw conversions).
-        let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
-        let delta_w3 = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i32;
-        let fn_w3 = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
-        let width3_ret = call_full(
-            c,
-            fn_w3,
-            [sx(g.wrapping_add(delta_w3 as u32)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let sw_f = raw_to_fpu(width3_ret);
+    // Second screen-size pair (width then height, raw conversions).
+    let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
+    let delta_w3 = c.lh(vt.wrapping_add(VIEW_SLOT_WIDTH)) as i32;
+    let fn_w3 = rd32(c, vt.wrapping_add(VIEW_SLOT_WIDTH + VIEW_SLOT_FN));
+    let width3_ret = call_full(
+        c,
+        fn_w3,
+        [sx(g.wrapping_add(delta_w3 as u32)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let sw_f = raw_to_fpu(width3_ret);
 
-        let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
-        let sw_half = sw_f * half;
-        let w_half2 = w * half;
-        let delta_h3 = c.lh(vt.wrapping_add(VIEW_SLOT_HEIGHT)) as i32;
-        let fn_h3 = rd32(c, vt.wrapping_add(VIEW_SLOT_HEIGHT + VIEW_SLOT_FN));
-        let center_x = (w_half2 - sw_half) + x;
-        let height3_ret = call_full(
-            c,
-            fn_h3,
-            [sx(g.wrapping_add(delta_h3 as u32)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let sh_f = raw_to_fpu(height3_ret);
+    let vt = rd32(c, g.wrapping_add(GM_VIEW_TABLE));
+    let sw_half = sw_f * half;
+    let w_half2 = w * half;
+    let delta_h3 = c.lh(vt.wrapping_add(VIEW_SLOT_HEIGHT)) as i32;
+    let fn_h3 = rd32(c, vt.wrapping_add(VIEW_SLOT_HEIGHT + VIEW_SLOT_FN));
+    let center_x = (w_half2 - sw_half) + x;
+    let height3_ret = call_full(
+        c,
+        fn_h3,
+        [sx(g.wrapping_add(delta_h3 as u32)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let sh_f = raw_to_fpu(height3_ret);
 
-        // Projection matrix, guard-band matrix and clip quads.
-        let mut f4b = far + far;
-        let one2 = FpuF32::ONE;
-        let f10 = far + near;
-        let f7b = h * half;
-        wrf(c, g.wrapping_add(GM_M5860), px);
-        let f3b = sh_f * half;
-        wrf(c, g.wrapping_add(GM_M5860 + 0x2c), one2);
-        f4b = f4b * near;
-        wr32(c, g.wrapping_add(GM_M5860 + 0x04), 0);
-        let abs_cx = center_x.abs();
-        let c2048 = FpuF32(0x4500_0000);
-        let f3c = f7b - f3b;
-        let fmn = far - near;
-        let neg_f4b = -f4b;
-        let centre_half = rdf(c, gp.wrapping_sub(GP_CENTRE_HALF));
-        let f2b = abs_cx + abs_cx;
-        wrf(c, g.wrapping_add(GM_M5860 + 0x14), py);
-        let cy = f3c + y;
-        wr32(c, g.wrapping_add(GM_M5860 + 0x08), 0);
-        let abs_cy = cy.abs();
-        let zz = f10.div(fmn);
-        let zw = neg_f4b.div(fmn);
-        wr32(c, g.wrapping_add(GM_M5860 + 0x0c), 0);
-        let f0b = abs_cy + abs_cy;
-        wr32(c, g.wrapping_add(GM_M5860 + 0x10), 0);
-        let gw = c2048 - f2b;
-        wr32(c, g.wrapping_add(GM_M5860 + 0x18), 0);
-        let cy_2047 = cy + centre_half;
-        wr32(c, g.wrapping_add(GM_M5860 + 0x1c), 0);
-        let cx_2047 = center_x + centre_half;
-        wr32(c, g.wrapping_add(GM_M5860 + 0x20), 0);
-        let gh = c2048 - f0b;
-        wrf(c, g.wrapping_add(GM_M5860 + 0x28), zz);
-        let neg_h_half = -f7b;
-        wrf(c, g.wrapping_add(GM_M5860 + 0x38), zw);
-        let w_half3 = w * half;
-        wrf(c, g.wrapping_add(GM_Q58F0 + 0x04), cy_2047);
-        let w_over_gw = w.div(gw);
-        wrf(c, g.wrapping_add(GM_Q58F0), cx_2047);
-        wrf(c, g.wrapping_add(GM_Q58E0 + 0x04), neg_h_half);
-        let h_over_gh = h.div(gh);
-        wr32(c, g.wrapping_add(GM_M5860 + 0x24), 0);
-        let gh_half = gh * half;
-        wr32(c, g.wrapping_add(GM_M5860 + 0x30), 0);
-        let gw_half = gw * half;
-        wr32(c, g.wrapping_add(GM_M5860 + 0x34), 0);
-        c.f[12] = x.0;
-        wr32(c, g.wrapping_add(GM_M5860 + 0x3c), 0);
-        wrf(c, g.wrapping_add(GM_Q58E0), w_half3);
-        let guard_x = w_over_gw * px;
-        let zlo2 = zlo;
-        let guard_y = h_over_gh * py;
-        wr32(c, g.wrapping_add(GM_Q58E0 + 0x0c), 0);
-        c.f[13] = y.0;
-        wrf(c, g.wrapping_add(GM_Q58E0 + 0x08), zlo2);
-        c.f[14] = w.0;
-        c.f[15] = h.0;
-        let depth2 = rdf(c, view_w.wrapping_add(VIEW_DEPTH));
-        wrf(c, g.wrapping_add(GM_M57C0), guard_x);
-        let zhi2 = zhi;
-        wrf(c, g.wrapping_add(GM_M57C0 + 0x14), guard_y);
-        let zhi_depth = zhi2 + depth2;
-        wr32(c, g.wrapping_add(GM_Q58F0 + 0x0c), 0);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x04), 0);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x08), 0);
-        wrf(c, g.wrapping_add(GM_Q58F0 + 0x08), zhi_depth);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x0c), 0);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x10), 0);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x18), 0);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x1c), 0);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x20), 0);
-        wrf(c, g.wrapping_add(GM_M57C0 + 0x28), zz);
-        wrf(c, g.wrapping_add(GM_M57C0 + 0x2c), one2);
-        wrf(c, g.wrapping_add(GM_M57C0 + 0x38), zw);
-        wrf(c, g.wrapping_add(GM_Q5840), gw_half);
-        wrf(c, g.wrapping_add(GM_Q5840 + 0x04), -gh_half);
-        wrf(c, g.wrapping_add(GM_Q5850), cx_2047);
-        wrf(c, g.wrapping_add(GM_Q5850 + 0x04), cy_2047);
-        wrf(c, g.wrapping_add(GM_Q5840 + 0x08), zlo);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x24), 0);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x30), 0);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x34), 0);
-        wr32(c, g.wrapping_add(GM_M57C0 + 0x3c), 0);
-        wr32(c, g.wrapping_add(GM_Q5840 + 0x0c), 0);
-        let depth3 = rdf(c, view_w.wrapping_add(VIEW_DEPTH));
-        wr32(c, g.wrapping_add(GM_Q5850 + 0x0c), 0);
-        let zhi_depth2 = zhi2 + depth3;
-        wrf(c, g.wrapping_add(GM_Q5850 + 0x08), zhi_depth2);
+    // Projection matrix, guard-band matrix and clip quads.
+    let mut f4b = far + far;
+    let one2 = FpuF32::ONE;
+    let f10 = far + near;
+    let f7b = h * half;
+    wrf(c, g.wrapping_add(GM_M5860), px);
+    let f3b = sh_f * half;
+    wrf(c, g.wrapping_add(GM_M5860 + 0x2c), one2);
+    f4b = f4b * near;
+    wr32(c, g.wrapping_add(GM_M5860 + 0x04), 0);
+    let abs_cx = center_x.abs();
+    let c2048 = FpuF32(0x4500_0000);
+    let f3c = f7b - f3b;
+    let fmn = far - near;
+    let neg_f4b = -f4b;
+    let centre_half = rdf(c, gp.wrapping_sub(GP_CENTRE_HALF));
+    let f2b = abs_cx + abs_cx;
+    wrf(c, g.wrapping_add(GM_M5860 + 0x14), py);
+    let cy = f3c + y;
+    wr32(c, g.wrapping_add(GM_M5860 + 0x08), 0);
+    let abs_cy = cy.abs();
+    let zz = f10.div(fmn);
+    let zw = neg_f4b.div(fmn);
+    wr32(c, g.wrapping_add(GM_M5860 + 0x0c), 0);
+    let f0b = abs_cy + abs_cy;
+    wr32(c, g.wrapping_add(GM_M5860 + 0x10), 0);
+    let gw = c2048 - f2b;
+    wr32(c, g.wrapping_add(GM_M5860 + 0x18), 0);
+    let cy_2047 = cy + centre_half;
+    wr32(c, g.wrapping_add(GM_M5860 + 0x1c), 0);
+    let cx_2047 = center_x + centre_half;
+    wr32(c, g.wrapping_add(GM_M5860 + 0x20), 0);
+    let gh = c2048 - f0b;
+    wrf(c, g.wrapping_add(GM_M5860 + 0x28), zz);
+    let neg_h_half = -f7b;
+    wrf(c, g.wrapping_add(GM_M5860 + 0x38), zw);
+    let w_half3 = w * half;
+    wrf(c, g.wrapping_add(GM_Q58F0 + 0x04), cy_2047);
+    let w_over_gw = w.div(gw);
+    wrf(c, g.wrapping_add(GM_Q58F0), cx_2047);
+    wrf(c, g.wrapping_add(GM_Q58E0 + 0x04), neg_h_half);
+    let h_over_gh = h.div(gh);
+    wr32(c, g.wrapping_add(GM_M5860 + 0x24), 0);
+    let gh_half = gh * half;
+    wr32(c, g.wrapping_add(GM_M5860 + 0x30), 0);
+    let gw_half = gw * half;
+    wr32(c, g.wrapping_add(GM_M5860 + 0x34), 0);
+    c.f[12] = x.0;
+    wr32(c, g.wrapping_add(GM_M5860 + 0x3c), 0);
+    wrf(c, g.wrapping_add(GM_Q58E0), w_half3);
+    let guard_x = w_over_gw * px;
+    let zlo2 = zlo;
+    let guard_y = h_over_gh * py;
+    wr32(c, g.wrapping_add(GM_Q58E0 + 0x0c), 0);
+    c.f[13] = y.0;
+    wrf(c, g.wrapping_add(GM_Q58E0 + 0x08), zlo2);
+    c.f[14] = w.0;
+    c.f[15] = h.0;
+    let depth2 = rdf(c, view_w.wrapping_add(VIEW_DEPTH));
+    wrf(c, g.wrapping_add(GM_M57C0), guard_x);
+    let zhi2 = zhi;
+    wrf(c, g.wrapping_add(GM_M57C0 + 0x14), guard_y);
+    let zhi_depth = zhi2 + depth2;
+    wr32(c, g.wrapping_add(GM_Q58F0 + 0x0c), 0);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x04), 0);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x08), 0);
+    wrf(c, g.wrapping_add(GM_Q58F0 + 0x08), zhi_depth);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x0c), 0);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x10), 0);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x18), 0);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x1c), 0);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x20), 0);
+    wrf(c, g.wrapping_add(GM_M57C0 + 0x28), zz);
+    wrf(c, g.wrapping_add(GM_M57C0 + 0x2c), one2);
+    wrf(c, g.wrapping_add(GM_M57C0 + 0x38), zw);
+    wrf(c, g.wrapping_add(GM_Q5840), gw_half);
+    wrf(c, g.wrapping_add(GM_Q5840 + 0x04), -gh_half);
+    wrf(c, g.wrapping_add(GM_Q5850), cx_2047);
+    wrf(c, g.wrapping_add(GM_Q5850 + 0x04), cy_2047);
+    wrf(c, g.wrapping_add(GM_Q5840 + 0x08), zlo);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x24), 0);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x30), 0);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x34), 0);
+    wr32(c, g.wrapping_add(GM_M57C0 + 0x3c), 0);
+    wr32(c, g.wrapping_add(GM_Q5840 + 0x0c), 0);
+    let depth3 = rdf(c, view_w.wrapping_add(VIEW_DEPTH));
+    wr32(c, g.wrapping_add(GM_Q5850 + 0x0c), 0);
+    let zhi_depth2 = zhi2 + depth3;
+    wrf(c, g.wrapping_add(GM_Q5850 + 0x08), zhi_depth2);
 
-        // Clamp the scissor with the view rectangle floats, then restore the constants.
-        call_full(c, SET_SCISSOR_CLAMPED, [g_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let zcon_a = rdf(c, gp.wrapping_sub(GP_ZCONST_A));
-        let zcon_b = rdf(c, gp.wrapping_sub(GP_ZCONST_B));
-        let zcon_e = rdf(c, gp.wrapping_sub(GP_ZCONST_E));
-        wrf(c, g.wrapping_add(GM_ZCONST_A), zcon_a);
-        wrf(c, g.wrapping_add(GM_ZCONST_E), zcon_e);
-        wrf(c, g.wrapping_add(GM_ZCONST_B), zcon_b);
-        wr32(c, g.wrapping_add(GM_ZCONST_C), 0);
-        wr32(c, g.wrapping_add(GM_ZCONST_D), 0);
-        Ok(())
-    })
+    // Clamp the scissor with the view rectangle floats, then restore the constants.
+    call_full(c, SET_SCISSOR_CLAMPED, [g_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let zcon_a = rdf(c, gp.wrapping_sub(GP_ZCONST_A));
+    let zcon_b = rdf(c, gp.wrapping_sub(GP_ZCONST_B));
+    let zcon_e = rdf(c, gp.wrapping_sub(GP_ZCONST_E));
+    wrf(c, g.wrapping_add(GM_ZCONST_A), zcon_a);
+    wrf(c, g.wrapping_add(GM_ZCONST_E), zcon_e);
+    wrf(c, g.wrapping_add(GM_ZCONST_B), zcon_b);
+    wr32(c, g.wrapping_add(GM_ZCONST_C), 0);
+    wr32(c, g.wrapping_add(GM_ZCONST_D), 0);
+    Ok(())
 }
 
 // --- PS2GraphicsMan_v111 (0x386bd0). ----------------------------------------------------------
@@ -1010,7 +994,7 @@ mod tests {
     // --- Gated fakes. ---------------------------------------------------------------------------
 
     /// `Math_SinCos(float angle, float* sin, float* cos)` (0x31be50): writes deterministic
-    /// sin/cos words into the old frame's output slots, derived from the angle bits.
+    /// sin/cos words through its two output pointers, derived from the angle bits.
     fn fake_sin_cos(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(

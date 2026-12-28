@@ -18,14 +18,13 @@
 //! `f13 = sin_z` scratch of the rotation matrix and the `f14..f17` argument pairs of the
 //! screen-tint viewport call and the spot-light hook.
 //!
-//! Accepted Rule 4 bridges: `VfxPlants_Update` keeps a `0x1b0`-byte scratch frame for the
-//! `Math_SinCos` output pair at `frame+0xc0/+0xc4`; `VfxScreenTint_Render` keeps a `0x110`-byte
-//! frame for its four vertices at `frame+0..frame+0xbf`, lent to the single `DrawPrimitive` call;
-//! `LightMan_v05` keeps a `0xe0`-byte frame for the colour (`frame+0`) and direction
-//! (`frame+0x10`) blocks, filled by typed code and lent to the hook calls.
+//! Lent guest memory (`scratch::lend`): `VfxPlants_Update` lends the `Math_SinCos` output pair for
+//! each call and reads it back once; `VfxScreenTint_Render` lends its four vertices to the single
+//! `DrawPrimitive` call; `LightMan_v05` lends the colour (`+0`) and direction (`+0x10`) blocks,
+//! filled by typed code, to the hook calls.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the accepted scratch frames), FPU/VU0 register and condition leftovers, the incidental `v0`
+//! the lent buffers), FPU/VU0 register and condition leftovers, the incidental `v0`
 //! of void paths (apart from values the old body explicitly leaves), and stale argument lanes for
 //! callees that ignore them. Event back-edge delivery timing is kept at the old loop heads; the
 //! 60 Hz boundary fixtures never make an event due. Kernel services: none.
@@ -37,6 +36,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, madd4, mul4, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -96,8 +96,8 @@ const LIGHT_AMBIENT: i64 = 3;
 
 /// `gp - 0x26b0`: `pi / 2`.
 const GP_HALF_PI: u32 = 0x26b0;
-/// `LightMan_v05` scratch frame and its colour/direction blocks.
-const V05_FRAME: u32 = 0xe0;
+/// `LightMan_v05`'s lent colour/direction blocks.
+const V05_BLOCKS: u32 = 0x20;
 const V05_COLOUR: u32 = 0x0;
 const V05_DIR: u32 = 0x10;
 const V05_LOOP_HEAD: u32 = 0x0038_dcd8;
@@ -152,13 +152,12 @@ const PLANT_AXIS: u32 = 0x004f_f160;
 const PLANT_BASE: u32 = 0x004f_f1a0;
 const PLANT_CELLS: u32 = 0x0050_4d80;
 const PLANT_LOOP_HEAD: u32 = 0x0038_ef20;
-const PLANT_FRAME: u32 = 0x1b0;
-const PLANT_SIN_OUT: u32 = 0xc0;
-const PLANT_COS_OUT: u32 = 0xc4;
+/// The `Math_SinCos` output pair lent per call (sine at `+0`, cosine at `+4`).
+const PLANT_SIN_COS_OUT: u32 = 0x10;
 
-/// Screen-tint scratch frame.
-const TINT_FRAME: u32 = 0x110;
+/// Screen-tint vertices (four, lent to `DrawPrimitive`).
 const TINT_VERTEX_SIZE: u32 = 0x30;
+const TINT_VERTICES: u32 = 4 * TINT_VERTEX_SIZE;
 const TINT_VERTEX_Q: u32 = 0x8;
 const TINT_VERTEX_COLOUR: u32 = 0x10;
 const TINT_VERTEX_POS: u32 = 0x20;
@@ -193,19 +192,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal return and left
-/// lowered on unwind (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 fn rd64_unaligned(c: &mut Cpu, a: u32) -> u64 {
@@ -352,173 +338,171 @@ fn vu_mul_mat(c: &mut Cpu, a: &Mat4, b: &Mat4) -> Mat4 {
 /// `cell = cell * m0` written to `D_00504D80[i]`.
 pub fn vfx_plants_update(c: &mut Cpu) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, PLANT_FRAME, |c, frame| -> R<()> {
-        let manager = rd32(c, gp.wrapping_add(GP_PLANTS_MANAGER));
-        let time_scale = rdf(c, gp.wrapping_sub(GP_NEG_TIME_SCALE));
-        let deg2rad = rdf(c, gp.wrapping_sub(GP_NEG_DEG2RAD));
-        let vt = rd32(c, manager.wrapping_add(MANAGER_VTABLE));
-        let slot = VSlot::read(c, vt as u64, SLOT_CLOCK);
-        let clock_raw = call_full(
-            c,
-            slot.func as u32,
-            [slot.this(sx(manager)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        let clock = FpuF32::from_i32(clock_raw as u32 as i32);
+    let manager = rd32(c, gp.wrapping_add(GP_PLANTS_MANAGER));
+    let time_scale = rdf(c, gp.wrapping_sub(GP_NEG_TIME_SCALE));
+    let deg2rad = rdf(c, gp.wrapping_sub(GP_NEG_DEG2RAD));
+    let vt = rd32(c, manager.wrapping_add(MANAGER_VTABLE));
+    let slot = VSlot::read(c, vt as u64, SLOT_CLOCK);
+    let clock_raw = call_full(
+        c,
+        slot.func as u32,
+        [slot.this(sx(manager)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    let clock = FpuF32::from_i32(clock_raw as u32 as i32);
 
-        let sin_at = frame.wrapping_add(PLANT_SIN_OUT);
-        let cos_at = frame.wrapping_add(PLANT_COS_OUT);
-        let mut i: u32 = 0;
-        loop {
-            // Sway argument: i/8 + ((clock * sway_speed) * time_scale).
-            let sway_speed = FpuF32::from_i32(rd32(c, gp.wrapping_add(GP_SWAY_SPEED)) as i32);
-            let fi = FpuF32::from_i32(i as i32);
-            let mut arg = clock * sway_speed;
-            let fi8 = fi * FpuF32(0x3e00_0000);
-            arg = arg * time_scale;
-            arg = fi8 + arg;
-            c.f[12] = arg.0;
-            gcall(c, MATH_SIN, [])?;
-            let sin1 = FpuF32(c.f[0]);
+    let mut i: u32 = 0;
+    loop {
+        // Sway argument: i/8 + ((clock * sway_speed) * time_scale).
+        let sway_speed = FpuF32::from_i32(rd32(c, gp.wrapping_add(GP_SWAY_SPEED)) as i32);
+        let fi = FpuF32::from_i32(i as i32);
+        let mut arg = clock * sway_speed;
+        let fi8 = fi * FpuF32(0x3e00_0000);
+        arg = arg * time_scale;
+        arg = fi8 + arg;
+        c.f[12] = arg.0;
+        gcall(c, MATH_SIN, [])?;
+        let sin1 = FpuF32(c.f[0]);
 
-            // Sway amplitude and the wobble-phase argument.
-            let wobble_speed = rdf(c, gp.wrapping_add(GP_WOBBLE_SPEED));
-            let sway_amp = rdf(c, gp.wrapping_add(GP_SWAY_AMP));
-            let mut arg = clock * wobble_speed;
-            let sway_base = rdf(c, gp.wrapping_add(GP_SWAY_BASE));
-            let sway = (sway_amp * sin1) + sway_base;
-            arg = arg * time_scale;
-            arg = fi8 + arg;
-            c.f[12] = arg.0;
-            gcall(c, MATH_SIN, [])?;
-            let sin2 = FpuF32(c.f[0]);
+        // Sway amplitude and the wobble-phase argument.
+        let wobble_speed = rdf(c, gp.wrapping_add(GP_WOBBLE_SPEED));
+        let sway_amp = rdf(c, gp.wrapping_add(GP_SWAY_AMP));
+        let mut arg = clock * wobble_speed;
+        let sway_base = rdf(c, gp.wrapping_add(GP_SWAY_BASE));
+        let sway = (sway_amp * sin1) + sway_base;
+        arg = arg * time_scale;
+        arg = fi8 + arg;
+        c.f[12] = arg.0;
+        gcall(c, MATH_SIN, [])?;
+        let sin2 = FpuF32(c.f[0]);
 
-            // Wobble amplitude argument: i/8 * phase * scale + b.
-            let wobble_phase = rdf(c, gp.wrapping_add(GP_WOBBLE_PHASE));
-            let mut arg = fi8 * wobble_phase;
-            arg = arg * time_scale;
-            arg = arg + sin2;
-            c.f[12] = arg.0;
-            gcall(c, MATH_SIN, [])?;
-            let sin3 = FpuF32(c.f[0]);
+        // Wobble amplitude argument: i/8 * phase * scale + b.
+        let wobble_phase = rdf(c, gp.wrapping_add(GP_WOBBLE_PHASE));
+        let mut arg = fi8 * wobble_phase;
+        arg = arg * time_scale;
+        arg = arg + sin2;
+        c.f[12] = arg.0;
+        gcall(c, MATH_SIN, [])?;
+        let sin3 = FpuF32(c.f[0]);
 
-            // Wobble amplitude and the twist argument.
-            let twist_speed = rdf(c, gp.wrapping_add(GP_TWIST_SPEED));
-            let wobble_amp = rdf(c, gp.wrapping_add(GP_WOBBLE_AMP));
-            let mut arg = clock * twist_speed;
-            let wobble = wobble_amp * sin3;
-            arg = arg * time_scale;
-            arg = fi8 + arg;
-            c.f[12] = arg.0;
-            gcall(c, MATH_SIN, [])?;
-            let sin4 = FpuF32(c.f[0]);
+        // Wobble amplitude and the twist argument.
+        let twist_speed = rdf(c, gp.wrapping_add(GP_TWIST_SPEED));
+        let wobble_amp = rdf(c, gp.wrapping_add(GP_WOBBLE_AMP));
+        let mut arg = clock * twist_speed;
+        let wobble = wobble_amp * sin3;
+        arg = arg * time_scale;
+        arg = fi8 + arg;
+        c.f[12] = arg.0;
+        gcall(c, MATH_SIN, [])?;
+        let sin4 = FpuF32(c.f[0]);
 
-            // Twist angle and Math_SinCos(&sin, &cos, angle).
-            let twist_amp = rdf(c, gp.wrapping_add(GP_TWIST_AMP));
-            let angle = twist_amp * sin4;
-            let m0 = vu_copy_mat(c, PLANT_BASE);
-            c.f[12] = angle.0;
+        // Twist angle and Math_SinCos(&sin, &cos, angle).
+        let twist_amp = rdf(c, gp.wrapping_add(GP_TWIST_AMP));
+        let angle = twist_amp * sin4;
+        let m0 = vu_copy_mat(c, PLANT_BASE);
+        c.f[12] = angle.0;
+        let (sin_v, cos_v) = lend(c, PLANT_SIN_COS_OUT, |c, out| {
+            let (sin_at, cos_at) = (out, out.wrapping_add(4));
             call_full(c, MATH_SIN_COS, [sx(sin_at), sx(cos_at), 0, 0, 0, 0, 0, 0])?;
+            Ok((rdf(c, sin_at), rdf(c, cos_at)))
+        })?;
 
-            // Rodriques rotation matrix about PLANT_AXIS.
-            let cos_v = rdf(c, cos_at);
-            let z = rdf(c, PLANT_AXIS.wrapping_add(8));
-            let t = FpuF32::ONE - cos_v;
-            let x = rdf(c, PLANT_AXIS);
-            let y = rdf(c, PLANT_AXIS.wrapping_add(4));
-            let sin_v = rdf(c, sin_at);
-            let tz = t * z;
-            let tx = t * x;
-            let ty = t * y;
-            let sin_z = sin_v * z;
-            let sin_x = sin_v * x;
-            let tzz = tz * z;
-            let txz = tx * z;
-            let tzx = tz * x;
-            let txx = tx * x;
-            let tyz = ty * z;
-            let tyx = ty * x;
-            let sin_y = sin_v * y;
-            let tzy = tz * y;
-            let txy = tx * y;
-            let tyy = ty * y;
-            let m02 = tzx + sin_y;
-            let m01 = tyx - sin_z;
-            let m12 = tzy - sin_x;
-            let m22 = tzz + cos_v;
-            let m00 = txx + cos_v;
-            let m10 = txy + sin_z;
-            let m20 = txz - sin_y;
-            let m11 = tyy + cos_v;
-            let m21 = tyz + sin_x;
-            c.f[13] = sin_z.0;
-            c.f[12] = sin_x.0;
-            let rot: Mat4 = [
-                [VuF32(m00.0), VuF32(m01.0), VuF32(m02.0), VuF32::ZERO],
-                [VuF32(m10.0), VuF32(m11.0), VuF32(m12.0), VuF32::ZERO],
-                [VuF32(m20.0), VuF32(m21.0), VuF32(m22.0), VuF32::ZERO],
-                [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE],
-            ];
+        // Rodriques rotation matrix about PLANT_AXIS.
+        let z = rdf(c, PLANT_AXIS.wrapping_add(8));
+        let t = FpuF32::ONE - cos_v;
+        let x = rdf(c, PLANT_AXIS);
+        let y = rdf(c, PLANT_AXIS.wrapping_add(4));
+        let tz = t * z;
+        let tx = t * x;
+        let ty = t * y;
+        let sin_z = sin_v * z;
+        let sin_x = sin_v * x;
+        let tzz = tz * z;
+        let txz = tx * z;
+        let tzx = tz * x;
+        let txx = tx * x;
+        let tyz = ty * z;
+        let tyx = ty * x;
+        let sin_y = sin_v * y;
+        let tzy = tz * y;
+        let txy = tx * y;
+        let tyy = ty * y;
+        let m02 = tzx + sin_y;
+        let m01 = tyx - sin_z;
+        let m12 = tzy - sin_x;
+        let m22 = tzz + cos_v;
+        let m00 = txx + cos_v;
+        let m10 = txy + sin_z;
+        let m20 = txz - sin_y;
+        let m11 = tyy + cos_v;
+        let m21 = tyz + sin_x;
+        c.f[13] = sin_z.0;
+        c.f[12] = sin_x.0;
+        let rot: Mat4 = [
+            [VuF32(m00.0), VuF32(m01.0), VuF32(m02.0), VuF32::ZERO],
+            [VuF32(m10.0), VuF32(m11.0), VuF32(m12.0), VuF32::ZERO],
+            [VuF32(m20.0), VuF32(m21.0), VuF32(m22.0), VuF32::ZERO],
+            [VuF32::ZERO, VuF32::ZERO, VuF32::ZERO, VuF32::ONE],
+        ];
 
-            let mut m0 = vu_mul_mat(c, &m0, &rot);
+        let mut m0 = vu_mul_mat(c, &m0, &rot);
 
-            let cell = PLANT_CELLS.wrapping_add(i.wrapping_shl(6));
-            let base_rows = vu_copy_mat(c, PLANT_BASE);
-            vu_write_mat(c, cell, &base_rows);
+        let cell = PLANT_CELLS.wrapping_add(i.wrapping_shl(6));
+        let base_rows = vu_copy_mat(c, PLANT_BASE);
+        vu_write_mat(c, cell, &base_rows);
 
-            // Cell row offsets along the sway direction.
-            let sway_dir = rdf(c, gp.wrapping_add(GP_SWAY_DIR));
-            let ang = sway_dir * deg2rad;
-            c.f[12] = ang.0;
-            gcall(c, MATH_SIN, [])?;
-            let sin_sway = FpuF32(c.f[0]);
-            let add_sway = sin_sway * sway;
-            let cell_x = rdf(c, cell.wrapping_add(0x20));
-            let sway_dir2 = rdf(c, gp.wrapping_add(GP_SWAY_DIR));
-            let cell_x_new = cell_x + add_sway;
-            let ang_cos = sway_dir2 * deg2rad;
-            wrf(c, cell.wrapping_add(0x20), cell_x_new);
-            c.f[12] = ang_cos.0;
-            gcall(c, MATH_COS, [])?;
-            let cos_sway = FpuF32(c.f[0]);
-            let add_cos = cos_sway * sway;
-            let cell_y = rdf(c, cell.wrapping_add(0x24));
-            let wobble_dir = rdf(c, gp.wrapping_add(GP_WOBBLE_DIR));
-            let cell_y_new = cell_y + add_cos;
-            let ang_wob = wobble_dir * deg2rad;
-            wrf(c, cell.wrapping_add(0x24), cell_y_new);
-            c.f[12] = ang_wob.0;
-            gcall(c, MATH_SIN, [])?;
-            let sin_wob = FpuF32(c.f[0]);
-            let add_wob_sin = wobble * sin_wob;
-            let m0_08 = FpuF32(m0[0][2].0);
-            let wobble_dir2 = rdf(c, gp.wrapping_add(GP_WOBBLE_DIR));
-            let m0_08_new = m0_08 + add_wob_sin;
-            let ang_cos_wob = wobble_dir2 * deg2rad;
-            m0[0][2] = VuF32(m0_08_new.0);
-            c.f[12] = ang_cos_wob.0;
-            gcall(c, MATH_COS, [])?;
-            let cos_wob = FpuF32(c.f[0]);
-            let add_wob_cos = wobble * cos_wob;
-            let m0_18 = FpuF32(m0[1][2].0);
-            let m0_18_new = m0_18 + add_wob_cos;
-            m0[1][2] = VuF32(m0_18_new.0);
+        // Cell row offsets along the sway direction.
+        let sway_dir = rdf(c, gp.wrapping_add(GP_SWAY_DIR));
+        let ang = sway_dir * deg2rad;
+        c.f[12] = ang.0;
+        gcall(c, MATH_SIN, [])?;
+        let sin_sway = FpuF32(c.f[0]);
+        let add_sway = sin_sway * sway;
+        let cell_x = rdf(c, cell.wrapping_add(0x20));
+        let sway_dir2 = rdf(c, gp.wrapping_add(GP_SWAY_DIR));
+        let cell_x_new = cell_x + add_sway;
+        let ang_cos = sway_dir2 * deg2rad;
+        wrf(c, cell.wrapping_add(0x20), cell_x_new);
+        c.f[12] = ang_cos.0;
+        gcall(c, MATH_COS, [])?;
+        let cos_sway = FpuF32(c.f[0]);
+        let add_cos = cos_sway * sway;
+        let cell_y = rdf(c, cell.wrapping_add(0x24));
+        let wobble_dir = rdf(c, gp.wrapping_add(GP_WOBBLE_DIR));
+        let cell_y_new = cell_y + add_cos;
+        let ang_wob = wobble_dir * deg2rad;
+        wrf(c, cell.wrapping_add(0x24), cell_y_new);
+        c.f[12] = ang_wob.0;
+        gcall(c, MATH_SIN, [])?;
+        let sin_wob = FpuF32(c.f[0]);
+        let add_wob_sin = wobble * sin_wob;
+        let m0_08 = FpuF32(m0[0][2].0);
+        let wobble_dir2 = rdf(c, gp.wrapping_add(GP_WOBBLE_DIR));
+        let m0_08_new = m0_08 + add_wob_sin;
+        let ang_cos_wob = wobble_dir2 * deg2rad;
+        m0[0][2] = VuF32(m0_08_new.0);
+        c.f[12] = ang_cos_wob.0;
+        gcall(c, MATH_COS, [])?;
+        let cos_wob = FpuF32(c.f[0]);
+        let add_wob_cos = wobble * cos_wob;
+        let m0_18 = FpuF32(m0[1][2].0);
+        let m0_18_new = m0_18 + add_wob_cos;
+        m0[1][2] = VuF32(m0_18_new.0);
 
-            let cell_rows = read_mat(c, cell);
-            let result = vu_mul_mat(c, &cell_rows, &m0);
-            vu_write_mat(c, cell, &result);
+        let cell_rows = read_mat(c, cell);
+        let result = vu_mul_mat(c, &cell_rows, &m0);
+        vu_write_mat(c, cell, &result);
 
-            i = i.wrapping_add(1);
-            let more = (i as i32) < 8;
-            c.g[V0][0] = more as u64;
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, PLANT_LOOP_HEAD);
-            }
+        i = i.wrapping_add(1);
+        let more = (i as i32) < 8;
+        c.g[V0][0] = more as u64;
+        if !more {
+            break;
         }
-        Ok(())
-    })
+        if event_due(c) {
+            deliver_event_here(c, PLANT_LOOP_HEAD);
+        }
+    }
+    Ok(())
 }
 
 // --- VfxScreenTint_Render (0x390f20). ----------------------------------------------------------
@@ -541,135 +525,131 @@ pub fn vfx_screen_tint_render(c: &mut Cpu) -> R<()> {
         return Ok(());
     }
     let gfx = rd32(c, gp.wrapping_add(GP_GRAPHICS_MAN));
-    with_frame(c, TINT_FRAME, |c, frame| -> R<()> {
-        // Push the draw state: copy the top 20-byte record one slot up.
-        let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
-        copy_state(c, top, top.wrapping_add(0x14));
-        let new_top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP)).wrapping_add(0x14);
-        let vt = rd32(c, gfx.wrapping_add(GFX_VTABLE));
-        wr32(c, gfx.wrapping_add(GFX_STATE_TOP), new_top);
+    // Push the draw state: copy the top 20-byte record one slot up.
+    let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
+    copy_state(c, top, top.wrapping_add(0x14));
+    let new_top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP)).wrapping_add(0x14);
+    let vt = rd32(c, gfx.wrapping_add(GFX_VTABLE));
+    wr32(c, gfx.wrapping_add(GFX_STATE_TOP), new_top);
 
-        // BeginScene, Begin2D and slot 0x128.
-        let slot = VSlot::read(c, vt as u64, SLOT_BEGIN_SCENE);
-        call_full(
-            c,
-            slot.func as u32,
-            [slot.this(sx(gfx)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        gfx_vcall(c, gfx, SLOT_BEGIN_2D, [0; 8])?;
-        gfx_vcall(c, gfx, SLOT_BEGIN_2D_128, [0; 8])?;
+    // BeginScene, Begin2D and slot 0x128.
+    let slot = VSlot::read(c, vt as u64, SLOT_BEGIN_SCENE);
+    call_full(
+        c,
+        slot.func as u32,
+        [slot.this(sx(gfx)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    gfx_vcall(c, gfx, SLOT_BEGIN_2D, [0; 8])?;
+    gfx_vcall(c, gfx, SLOT_BEGIN_2D_128, [0; 8])?;
 
-        // Viewport size/offset (f20 width, f21 x offset).
-        let mode = c.lw(gfx.wrapping_add(GFX_MODE));
-        let (width, xoff) = if mode != 1 {
-            let interlace = c.lw(gfx.wrapping_add(GFX_INTERLACE));
-            let width = FpuF32(0x43a0_0000); // 320
-            let xoff = if interlace != 0 { width } else { FpuF32::ZERO };
-            (width, xoff)
-        } else {
-            (FpuF32(0x4420_0000), FpuF32::ZERO) // 640
-        };
-        let vt2 = rd32(c, gfx.wrapping_add(GFX_VTABLE));
-        let slot = VSlot::read(c, vt2 as u64, SLOT_SET_VIEWPORT);
-        c.f[12] = xoff.0;
-        c.f[13] = FpuF32::ZERO.0;
-        c.f[14] = width.0;
-        c.f[15] = FpuF32(0x43f0_0000).0; // 480
-        c.f[16] = FpuF32::ZERO.0;
-        c.f[17] = FpuF32::ONE.0;
-        call_full(
-            c,
-            slot.func as u32,
-            [slot.this(sx(gfx)), 0, 0, 0, 0, 0, 0, 0],
-        )?;
+    // Viewport size/offset (f20 width, f21 x offset).
+    let mode = c.lw(gfx.wrapping_add(GFX_MODE));
+    let (width, xoff) = if mode != 1 {
+        let interlace = c.lw(gfx.wrapping_add(GFX_INTERLACE));
+        let width = FpuF32(0x43a0_0000); // 320
+        let xoff = if interlace != 0 { width } else { FpuF32::ZERO };
+        (width, xoff)
+    } else {
+        (FpuF32(0x4420_0000), FpuF32::ZERO) // 640
+    };
+    let vt2 = rd32(c, gfx.wrapping_add(GFX_VTABLE));
+    let slot = VSlot::read(c, vt2 as u64, SLOT_SET_VIEWPORT);
+    c.f[12] = xoff.0;
+    c.f[13] = FpuF32::ZERO.0;
+    c.f[14] = width.0;
+    c.f[15] = FpuF32(0x43f0_0000).0; // 480
+    c.f[16] = FpuF32::ZERO.0;
+    c.f[17] = FpuF32::ONE.0;
+    call_full(
+        c,
+        slot.func as u32,
+        [slot.this(sx(gfx)), 0, 0, 0, 0, 0, 0, 0],
+    )?;
 
-        // Reset the top state to the default record, then its bits.
+    // Reset the top state to the default record, then its bits.
+    let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
+    copy_state(c, DEFAULT_DRAW_STATE, top);
+    let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
+    let w8 = (rd32(c, top.wrapping_add(8)) & !0x3e0) | 0xa0;
+    let state_bits = rd32(c, gp.wrapping_add(GP_TINT_STATE_BITS));
+    wr32(c, top.wrapping_add(8), w8);
+    let bits_a2 = state_bits.wrapping_shl(2) & 0x7c;
+    // Word +4: five successive masked updates, each reloading the state pointer.
+    let word4_updates: [(u32, Option<u32>); 5] = [
+        (0xffbf_ffff, Some(0x0040_0000)),
+        (0xfe7f_ffff, Some(0x0100_0000)),
+        (0xffcf_ffff, None),
+        (0xfff0_0fff, Some(0x0001_4000)),
+        (0xffff_ff83, Some(bits_a2)),
+    ];
+    for (mask, bits) in word4_updates {
         let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
-        copy_state(c, DEFAULT_DRAW_STATE, top);
-        let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
-        let w8 = (rd32(c, top.wrapping_add(8)) & !0x3e0) | 0xa0;
-        let state_bits = rd32(c, gp.wrapping_add(GP_TINT_STATE_BITS));
-        wr32(c, top.wrapping_add(8), w8);
-        let bits_a2 = state_bits.wrapping_shl(2) & 0x7c;
-        // Word +4: five successive masked updates, each reloading the state pointer.
-        let word4_updates: [(u32, Option<u32>); 5] = [
-            (0xffbf_ffff, Some(0x0040_0000)),
-            (0xfe7f_ffff, Some(0x0100_0000)),
-            (0xffcf_ffff, None),
-            (0xfff0_0fff, Some(0x0001_4000)),
-            (0xffff_ff83, Some(bits_a2)),
-        ];
-        for (mask, bits) in word4_updates {
-            let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
-            let mut w = rd32(c, top.wrapping_add(4)) & mask;
-            if let Some(b) = bits {
-                w |= b;
-            }
-            wr32(c, top.wrapping_add(4), w);
+        let mut w = rd32(c, top.wrapping_add(4)) & mask;
+        if let Some(b) = bits {
+            w |= b;
         }
-        let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
-        c.bus.write16(top.wrapping_add(0x10), 0xffff);
+        wr32(c, top.wrapping_add(4), w);
+    }
+    let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
+    c.bus.write16(top.wrapping_add(0x10), 0xffff);
 
-        // Quad positions (z = 0, w = 1).
-        let right = xoff + width;
-        let y480 = FpuF32(0x43f0_0000);
-        for (vertex, (px, py)) in [
-            (xoff, FpuF32::ZERO),
-            (right, FpuF32::ZERO),
-            (xoff, y480),
-            (right, y480),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let base = frame.wrapping_add(TINT_VERTEX_SIZE * vertex as u32);
+    // Quad positions (z = 0, w = 1).
+    let right = xoff + width;
+    let y480 = FpuF32(0x43f0_0000);
+    let corners = [
+        (xoff, FpuF32::ZERO),
+        (right, FpuF32::ZERO),
+        (xoff, y480),
+        (right, y480),
+    ];
+
+    // Colour: alpha * rgb * 255, alpha * 255, truncated to ints.
+    let alpha = FpuF32(rd32(c, gp.wrapping_add(GP_TINT_ALPHA)));
+    let red = alpha * rdf(c, gp.wrapping_add(GP_TINT_RED));
+    let green = alpha * rdf(c, gp.wrapping_add(GP_TINT_GREEN));
+    let blue = alpha * rdf(c, gp.wrapping_add(GP_TINT_BLUE));
+    let c255 = FpuF32(0x437f_0000);
+    let red = red * c255;
+    let alpha255 = alpha * c255;
+    let green = green * c255;
+    let blue = blue * c255;
+    let r = red.to_i32() as u32;
+    let g = green.to_i32() as u32;
+    let b = blue.to_i32() as u32;
+    let a = alpha255.to_i32() as u32;
+
+    // DrawPrimitive(this, 4, vertices, 0) on the lent vertices.
+    lend(c, TINT_VERTICES, |c, verts| -> R<()> {
+        for (vertex, (px, py)) in corners.into_iter().enumerate() {
+            let base = verts.wrapping_add(TINT_VERTEX_SIZE * vertex as u32);
             let pos = base.wrapping_add(TINT_VERTEX_POS);
             wr32(c, pos, px.0);
             wr32(c, pos.wrapping_add(4), py.0);
             wr32(c, pos.wrapping_add(8), 0);
             wr32(c, pos.wrapping_add(0xc), FpuF32::ONE.0);
-        }
-
-        // Colour: alpha * rgb * 255, alpha * 255, truncated to ints.
-        let alpha = FpuF32(rd32(c, gp.wrapping_add(GP_TINT_ALPHA)));
-        let red = alpha * rdf(c, gp.wrapping_add(GP_TINT_RED));
-        let green = alpha * rdf(c, gp.wrapping_add(GP_TINT_GREEN));
-        let blue = alpha * rdf(c, gp.wrapping_add(GP_TINT_BLUE));
-        let c255 = FpuF32(0x437f_0000);
-        let red = red * c255;
-        let alpha255 = alpha * c255;
-        let green = green * c255;
-        let blue = blue * c255;
-        let r = red.to_i32() as u32;
-        let g = green.to_i32() as u32;
-        let b = blue.to_i32() as u32;
-        let a = alpha255.to_i32() as u32;
-        for vertex in 0..4u32 {
-            let base = frame.wrapping_add(TINT_VERTEX_SIZE * vertex);
             wr32(c, base.wrapping_add(TINT_VERTEX_Q), FpuF32::ONE.0);
             wr32(c, base.wrapping_add(TINT_VERTEX_COLOUR), r);
             wr32(c, base.wrapping_add(TINT_VERTEX_COLOUR + 4), g);
             wr32(c, base.wrapping_add(TINT_VERTEX_COLOUR + 8), b);
             wr32(c, base.wrapping_add(TINT_VERTEX_COLOUR + 0xc), a);
         }
-
-        // DrawPrimitive(this, 4, vertices, 0).
         gfx_vcall(
             c,
             gfx,
             SLOT_DRAW_PRIMITIVE,
-            [0, 4, sx(frame), 0, 0, 0, 0, 0],
+            [0, 4, sx(verts), 0, 0, 0, 0, 0],
         )?;
-
-        // End2D, EndScene, pop the draw state.
-        gfx_vcall(c, gfx, SLOT_END_2D, [0; 8])?;
-        gfx_vcall(c, gfx, SLOT_END_SCENE, [0; 8])?;
-        let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
-        let popped = top.wrapping_sub(0x14);
-        c.sw(gfx.wrapping_add(GFX_STATE_TOP), sx(popped) as u64);
-        c.g[V0][0] = sx(popped);
         Ok(())
-    })
+    })?;
+
+    // End2D, EndScene, pop the draw state.
+    gfx_vcall(c, gfx, SLOT_END_2D, [0; 8])?;
+    gfx_vcall(c, gfx, SLOT_END_SCENE, [0; 8])?;
+    let top = rd32(c, gfx.wrapping_add(GFX_STATE_TOP));
+    let popped = top.wrapping_sub(0x14);
+    c.sw(gfx.wrapping_add(GFX_STATE_TOP), sx(popped) as u64);
+    c.g[V0][0] = sx(popped);
+    Ok(())
 }
 
 // --- VfxRenderToggles_Update (0x390c20). ------------------------------------------------------
@@ -773,10 +753,10 @@ pub fn light_man_empty_hook_d() {}
 
 // --- LightMan_v05 (0x38dc70). -----------------------------------------------------------------
 
-/// Store the normalised direction of `light` at `frame + V05_DIR`; a zero-length direction is
+/// Store the normalised direction of `light` at `blocks + V05_DIR`; a zero-length direction is
 /// copied unchanged.
-fn v05_direction(c: &mut Cpu, light: u32, frame: u32) {
-    let dir = frame.wrapping_add(V05_DIR);
+fn v05_direction(c: &mut Cpu, light: u32, blocks: u32) {
+    let dir = blocks.wrapping_add(V05_DIR);
     let x = rdf(c, light.wrapping_add(LIGHT_DIR));
     let y = rdf(c, light.wrapping_add(LIGHT_DIR + 4));
     let xx = x * x;
@@ -812,7 +792,7 @@ pub fn light_man_v05(
 ) -> R<()> {
     let this = this_full as u32;
     let count = count_full as i64;
-    with_frame(c, V05_FRAME, |c, frame| -> R<()> {
+    lend(c, V05_BLOCKS, |c, blocks| -> R<()> {
         if count > 0 {
             let mut light = lights;
             let mut i: u32 = 0;
@@ -830,8 +810,8 @@ pub fn light_man_v05(
                 c.g[V0][0] = 1;
 
                 // Colour block {1, r, g, b} and the light kind.
-                let colour = frame.wrapping_add(V05_COLOUR);
-                let dir = frame.wrapping_add(V05_DIR);
+                let colour = blocks.wrapping_add(V05_COLOUR);
+                let dir = blocks.wrapping_add(V05_DIR);
                 wr32(c, colour, FpuF32::ONE.0);
                 let red = rdf(c, light.wrapping_add(LIGHT_COLOUR));
                 let green = rdf(c, light.wrapping_add(LIGHT_COLOUR + 4));
@@ -842,7 +822,7 @@ pub fn light_man_v05(
                 wr32(c, colour.wrapping_add(0xc), blue.0);
 
                 if kind == LIGHT_SPOT {
-                    v05_direction(c, light, frame);
+                    v05_direction(c, light, blocks);
                     let cone = rdf(c, light.wrapping_add(LIGHT_CONE));
                     c.f[12] = cone.0;
                     call_full(c, MATH_ASIN, [0; 8])?;
@@ -862,7 +842,7 @@ pub fn light_man_v05(
                         EMPTY_HOOK_D,
                         [
                             slot_full,
-                            sx(frame.wrapping_add(V05_COLOUR)),
+                            sx(blocks.wrapping_add(V05_COLOUR)),
                             sx(light.wrapping_add(LIGHT_POS)),
                             sx(dir),
                             byte64,
@@ -875,14 +855,14 @@ pub fn light_man_v05(
                     c.g[V0][0] = 2;
                     if kind < LIGHT_POINT {
                         if kind == LIGHT_DIRECTIONAL {
-                            v05_direction(c, light, frame);
+                            v05_direction(c, light, blocks);
                             c.f[12] = rdf(c, light.wrapping_add(LIGHT_INTENSITY)).0;
                             call_full(
                                 c,
                                 EMPTY_HOOK_B,
                                 [
                                     slot_full,
-                                    sx(frame.wrapping_add(V05_COLOUR)),
+                                    sx(blocks.wrapping_add(V05_COLOUR)),
                                     sx(dir),
                                     0,
                                     0,
@@ -902,7 +882,7 @@ pub fn light_man_v05(
                                 EMPTY_HOOK_C,
                                 [
                                     slot_full,
-                                    sx(frame.wrapping_add(V05_COLOUR)),
+                                    sx(blocks.wrapping_add(V05_COLOUR)),
                                     sx(light.wrapping_add(LIGHT_POS)),
                                     byte64,
                                     0,
@@ -918,7 +898,7 @@ pub fn light_man_v05(
                                 EMPTY_HOOK_A,
                                 [
                                     slot_full,
-                                    sx(frame.wrapping_add(V05_COLOUR)),
+                                    sx(blocks.wrapping_add(V05_COLOUR)),
                                     0,
                                     0,
                                     0,
@@ -1276,6 +1256,10 @@ mod tests {
             240,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0039_0f20);
+                // The vertices' `st` and pad words are never written: zero the stack below `sp`
+                // so both sides hand `DrawPrimitive` the same untouched bytes.
+                let sp = c.g[SP][0] as u32;
+                clear(c, sp.wrapping_sub(0x400), 0x400 / 4);
                 c.bus.write32(GATE, MAGIC);
                 let class = seed % 12;
                 let phase = seed / 12;
