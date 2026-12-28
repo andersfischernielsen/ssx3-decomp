@@ -2,7 +2,8 @@
 //! `list-n10-intersect-worldsphtree-2`): the nash rider's forward-difference cache
 //! (`Nash_CreateFwdDiffCache`, `Nash_DestroyFwdDiffCache`), the overlap list walk
 //! (`OverlapList_CollideObjects`) and the rail's closest point search
-//! (`Rail_FindNearestPoint`).
+//! (`Rail_FindNearestPoint`, with its value core `rail_find_nearest_point_at` taking the position
+//! by value).
 //!
 //! The nash object, the overlap list's nodes and objects, the query, the rail segment and the
 //! intersection info record stay in guest RAM where the register-level code still reads them,
@@ -373,17 +374,32 @@ fn curve(rows: &[V4; 4], x: FpuF32) -> V4 {
     mat_vec(rows, [VuF32(x3.0), VuF32(x2.0), VuF32(x.0), VuF32::ONE])
 }
 
-/// `void Rail_FindNearestPoint(seg, box, pos*, hit*, dist*, info*)`: the point of the rail
-/// segment's cubic closest to `*pos`, if the query's box meets the segment's bounds. The first
-/// pass picks the chord (of four, from the curve's samples) closest to the position; the second
-/// is a golden section search for the closest point on its `x` interval. A closer point than
-/// `*dist` (or any, if `*hit` is zero) is recorded: `*hit`, `*dist`, the info's point, normal
-/// (the normalised slope), surface type, segment and parameter.
+/// `void Rail_FindNearestPoint(seg, box, pos*, hit*, dist*, info*)`: [`rail_find_nearest_point_at`]
+/// with the position read from `pos_at` (one quadword load, as the old body's).
 fn rail_find_nearest_point(
     c: &mut Cpu,
     seg: u32,
     query: u32,
     pos_at: u32,
+    hit: u32,
+    dist: u32,
+    info: u32,
+) {
+    let pos = rdq(c, pos_at);
+    rail_find_nearest_point_at(c, seg, query, pos, hit, dist, info);
+}
+
+/// The value core of `Rail_FindNearestPoint` (0x335128), the position `pos` by value: the point
+/// of the rail segment's cubic closest to `pos`, if the query's box meets the segment's bounds.
+/// The first pass picks the chord (of four, from the curve's samples) closest to the position;
+/// the second is a golden section search for the closest point on its `x` interval. A closer
+/// point than `*dist` (or any, if `*hit` is zero) is recorded: `*hit`, `*dist`, the info's point,
+/// normal (the normalised slope), surface type, segment and parameter.
+pub fn rail_find_nearest_point_at(
+    c: &mut Cpu,
+    seg: u32,
+    query: u32,
+    pos: V4,
     hit: u32,
     dist: u32,
     info: u32,
@@ -403,7 +419,6 @@ fn rail_find_nearest_point(
 
     let mat = seg.wrapping_add(SEG_BASIS);
     let rows = basis(c, mat);
-    let pos = rdq(c, pos_at);
 
     // The chord of the curve's samples closest to the position.
     let mut last = curve(&rows, FpuF32::ZERO);
@@ -1035,106 +1050,128 @@ mod tests {
             ssx3_ee::s11::f_00335128__generated,
             a_rail_find_nearest_point,
             0x0033_5128,
-            &|c, r| {
-                fill(c, r, RAIL, 0x200);
-                let odd = r.next_u32() % 8 == 0;
-                for row in 0..4u32 {
-                    let at = SEG + SEG_BASIS + 0x10 * row;
-                    if odd {
-                        for lane in 0..4 {
-                            let bits = r.edge_f32();
-                            c.bus.write32(at + 4 * lane, bits);
-                        }
-                    } else {
-                        let w = if row == 3 { 1.0 } else { 0.0 };
-                        let v = [rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), w];
-                        put_v(c, at, v);
-                    }
-                }
-                put_v3(c, SEG + SEG_MIN, [-4.0; 3]);
-                put_v3(c, SEG + SEG_MAX, [4.0; 3]);
-                c.bus.write32(SEG + SEG_PARENT, PARENT);
-
-                let mut bmin = [rnd(r, -3.0, 1.0), rnd(r, -3.0, 1.0), rnd(r, -3.0, 1.0)];
-                let mut bmax = [
-                    bmin[0] + rnd(r, 0.0, 3.0),
-                    bmin[1] + rnd(r, 0.0, 3.0),
-                    bmin[2] + rnd(r, 0.0, 3.0),
-                ];
-                let case = r.next_u32() % 16;
-                match case {
-                    0..=5 => {
-                        let axis = case as usize / 2;
-                        let by = rnd(r, 0.1, 1.0);
-                        if case % 2 == 0 {
-                            bmax[axis] = -4.0 - by;
-                        } else {
-                            bmin[axis] = 4.0 + by;
-                        }
-                    }
-                    6 => bmax[r.next_u32() as usize % 3] = -4.0,
-                    7 => bmin[r.next_u32() as usize % 3] = 4.0,
-                    _ => {}
-                }
-                put_v3(c, RBOX + BOX_MIN, bmin);
-                put_v3(c, RBOX + BOX_MAX, bmax);
-                put_v(
-                    c,
-                    POS,
-                    [rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), 1.0],
-                );
-                if r.next_u32() % 4 != 0 {
-                    let unit = [rnd(r, -2.0, 2.0), rnd(r, -2.0, 2.0), rnd(r, -2.0, 2.0), 1.0];
-                    put_v(c, UNIT_QUAD, unit);
-                }
-
-                match r.next_u32() % 8 {
-                    0 => c.bus.write32(GP_BASE.wrapping_sub(TOLERANCE), 0x7149_f2ca),
-                    1 => c.bus.write32(GP_BASE.wrapping_sub(TOLERANCE), 0),
-                    2 => {
-                        let (a, b) = (rnd(r, 0.1, 0.9), rnd(r, 0.1, 0.9));
-                        put_f(c, GP_BASE.wrapping_sub(SPLIT_BOTTOM), a);
-                        put_f(c, GP_BASE.wrapping_sub(SPLIT_TOP), b);
-                    }
-                    3 => {
-                        for i in 0..5 {
-                            put_f(c, TABLE_X0 + 4 * i, rnd(r, 0.0, 0.5));
-                            put_f(c, TABLE_X3 + 4 * i, rnd(r, 0.5, 1.0));
-                        }
-                    }
-                    4 => {
-                        for i in 0..5 {
-                            put_f(c, TABLE_X0 + 4 * i, rnd(r, 0.0, 1.0));
-                            put_f(c, TABLE_X3 + 4 * i, rnd(r, 0.0, 1.0));
-                        }
-                    }
-                    _ => {}
-                }
-
-                let (mut hit, mut dist, mut info) = (HIT, DIST, INFO);
-                match r.next_u32() % 8 {
-                    4 => info = SEG + SEG_BASIS,
-                    5 => info = SEG - SEG_BASIS,
-                    6 => info = SEG,
-                    7 => {
-                        hit = INFO + INFO_KIND;
-                        dist = INFO + INFO_PATCH;
-                    }
-                    _ => {}
-                }
-                let hit_value = pick(r, &[0u32, 0, 1, 7, 0x8000_0000]);
-                c.bus.write32(hit, hit_value);
-                let (near, far) = (rnd(r, 0.0, 10.0), rnd(r, 0.0, 10.0));
-                let dist_value = pick(r, &[1000.0f32, 0.0, -1.0, near, far]);
-                put_f(c, dist, dist_value);
-
-                c.g[A0][0] = SEG as u64 | high(r);
-                c.g[A1][0] = RBOX as u64 | high(r);
-                c.g[A2][0] = POS as u64 | high(r);
-                c.g[A3][0] = hit as u64 | high(r);
-                c.g[T0][0] = dist as u64 | high(r);
-                c.g[T1][0] = info as u64 | high(r);
-            },
+            &rail_fixture,
         );
+    }
+
+    /// The typed side of the value core's boundary: the position read here (a quadword, as the
+    /// entry reads it) and handed to `rail_find_nearest_point_at` by value.
+    fn core_rail_find_nearest_point(c: &mut Cpu) {
+        let pos = rdq(c, arg(c, 2));
+        let (seg, query) = (arg(c, 0), arg(c, 1));
+        let (hit, dist, info) = (arg(c, 3), arg(c, 4), arg(c, 5));
+        rail_find_nearest_point_at(c, seg, query, pos, hit, dist, info);
+        ret(c);
+    }
+
+    #[test]
+    fn rail_find_nearest_point_at_boundary() {
+        run(
+            ssx3_ee::s11::f_00335128__generated,
+            core_rail_find_nearest_point,
+            0x0033_5128,
+            &rail_fixture,
+        );
+    }
+
+    fn rail_fixture(c: &mut Cpu, r: &mut Rng) {
+        fill(c, r, RAIL, 0x200);
+        let odd = r.next_u32() % 8 == 0;
+        for row in 0..4u32 {
+            let at = SEG + SEG_BASIS + 0x10 * row;
+            if odd {
+                for lane in 0..4 {
+                    let bits = r.edge_f32();
+                    c.bus.write32(at + 4 * lane, bits);
+                }
+            } else {
+                let w = if row == 3 { 1.0 } else { 0.0 };
+                let v = [rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), w];
+                put_v(c, at, v);
+            }
+        }
+        put_v3(c, SEG + SEG_MIN, [-4.0; 3]);
+        put_v3(c, SEG + SEG_MAX, [4.0; 3]);
+        c.bus.write32(SEG + SEG_PARENT, PARENT);
+
+        let mut bmin = [rnd(r, -3.0, 1.0), rnd(r, -3.0, 1.0), rnd(r, -3.0, 1.0)];
+        let mut bmax = [
+            bmin[0] + rnd(r, 0.0, 3.0),
+            bmin[1] + rnd(r, 0.0, 3.0),
+            bmin[2] + rnd(r, 0.0, 3.0),
+        ];
+        let case = r.next_u32() % 16;
+        match case {
+            0..=5 => {
+                let axis = case as usize / 2;
+                let by = rnd(r, 0.1, 1.0);
+                if case % 2 == 0 {
+                    bmax[axis] = -4.0 - by;
+                } else {
+                    bmin[axis] = 4.0 + by;
+                }
+            }
+            6 => bmax[r.next_u32() as usize % 3] = -4.0,
+            7 => bmin[r.next_u32() as usize % 3] = 4.0,
+            _ => {}
+        }
+        put_v3(c, RBOX + BOX_MIN, bmin);
+        put_v3(c, RBOX + BOX_MAX, bmax);
+        put_v(
+            c,
+            POS,
+            [rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), rnd(r, -3.0, 3.0), 1.0],
+        );
+        if r.next_u32() % 4 != 0 {
+            let unit = [rnd(r, -2.0, 2.0), rnd(r, -2.0, 2.0), rnd(r, -2.0, 2.0), 1.0];
+            put_v(c, UNIT_QUAD, unit);
+        }
+
+        match r.next_u32() % 8 {
+            0 => c.bus.write32(GP_BASE.wrapping_sub(TOLERANCE), 0x7149_f2ca),
+            1 => c.bus.write32(GP_BASE.wrapping_sub(TOLERANCE), 0),
+            2 => {
+                let (a, b) = (rnd(r, 0.1, 0.9), rnd(r, 0.1, 0.9));
+                put_f(c, GP_BASE.wrapping_sub(SPLIT_BOTTOM), a);
+                put_f(c, GP_BASE.wrapping_sub(SPLIT_TOP), b);
+            }
+            3 => {
+                for i in 0..5 {
+                    put_f(c, TABLE_X0 + 4 * i, rnd(r, 0.0, 0.5));
+                    put_f(c, TABLE_X3 + 4 * i, rnd(r, 0.5, 1.0));
+                }
+            }
+            4 => {
+                for i in 0..5 {
+                    put_f(c, TABLE_X0 + 4 * i, rnd(r, 0.0, 1.0));
+                    put_f(c, TABLE_X3 + 4 * i, rnd(r, 0.0, 1.0));
+                }
+            }
+            _ => {}
+        }
+
+        let (mut hit, mut dist, mut info) = (HIT, DIST, INFO);
+        match r.next_u32() % 8 {
+            4 => info = SEG + SEG_BASIS,
+            5 => info = SEG - SEG_BASIS,
+            6 => info = SEG,
+            7 => {
+                hit = INFO + INFO_KIND;
+                dist = INFO + INFO_PATCH;
+            }
+            _ => {}
+        }
+        let hit_value = pick(r, &[0u32, 0, 1, 7, 0x8000_0000]);
+        c.bus.write32(hit, hit_value);
+        let (near, far) = (rnd(r, 0.0, 10.0), rnd(r, 0.0, 10.0));
+        let dist_value = pick(r, &[1000.0f32, 0.0, -1.0, near, far]);
+        put_f(c, dist, dist_value);
+
+        c.g[A0][0] = SEG as u64 | high(r);
+        c.g[A1][0] = RBOX as u64 | high(r);
+        c.g[A2][0] = POS as u64 | high(r);
+        c.g[A3][0] = hit as u64 | high(r);
+        c.g[T0][0] = dist as u64 | high(r);
+        c.g[T1][0] = info as u64 | high(r);
     }
 }

@@ -1,13 +1,19 @@
 //! `bucketman` (object system), native (`docs/plans/single-loop.md`, cluster n22, list
-//! `list-n22-object-bucketman-1`): the process-list bucket manager, its linked-list getters,
-//! the bucket purge/delete walks, the `ModObj` constructor and the bucket-array initializer.
+//! `list-n22-object-bucketman-1`; typed state: the object leftovers, list O1-1): the process-list
+//! bucket manager, its linked-list getters, the bucket purge/delete walks, the `ModObj`
+//! constructor and the bucket-array initializer.
 //!
-//! The `ProcessList`/bucket state stays in guest RAM at its real layout: `ProcessList`
-//! `{ int count @ +0; sBucket* buckets @ +4 }`; each bucket is `0x44` bytes, starting with
-//! `flags @ +0` and four `sBucketList` heads at `+4/+0x14/+0x24/+0x34`, each
-//! `{ f0 @ +0; prev @ +4; next @ +8; vt @ +0xc }`. The bucket array allocation has the bucket
-//! count at `buckets - 0x10`. Process nodes are `{ f0 @ +0; prev @ +4; next @ +8; vtable @ +0xc }`.
-//! All fields are reached through the named offsets below.
+//! The bucket state is typed (`ssx3_game_base::obj_node`): `cBucketMan` (`gBucketMan`) is a
+//! [`BucketMan`], each `tBucketHeader` (`0x44` bytes) a [`Bucket`] (its flags) with its four
+//! sentinels (`Head`, `Tail`, `AddHead`, `AddTail`) as [`NodeLinks`] at their own addresses, and
+//! every node's links are its `NodeLinks`. `ProcessList_Init` adopts the manager and the buckets;
+//! the nodes are adopted by `ProcessList_Add`. A link stays the `u32` word the guest holds and is
+//! followed with the helpers (a node or sentinel that is not live is a view: the old raw access).
+//! What stays guest: every vtable word (the sentinels' `+0x0c`, the nodes' `+0x0c`), `unk_00`
+//! (`+0x00`) and the `new[]` cookie in front of the bucket array (`buckets - 0x10`).
+//!
+//! The typed names follow the C++ header: `Next` is `+0x04` (towards `Tail`), `Prev` is `+0x08`
+//! (towards `Head`). Every walk keeps the old body's direction, order and comparisons.
 //!
 //! Calls into other guest functions stay `call_full` calls by address with whole 64-bit
 //! argument lanes (same-unit calls included), so the call logs match the generated bodies'
@@ -15,21 +21,23 @@
 //!
 //! Floats: `ModObj_ctor` only stores the raw `1.0f` bits (`0x3f80_0000`) at `+0x24`; the old
 //! `mtc1`/`swc1` pair is reproduced as a 32-bit store (no arithmetic). Not reproduced on
-//! purpose: cycle charges, guest stack frames and saved registers, the incidental `v0` values
-//! that are only register garbage (left untouched where the old body did not write `v0`), the
-//! `f0`/`at`/LO/HI leftovers (the leaf `mult` address arithmetic is done as wrapping `u32`),
-//! and event back-edge timing (native code charges no cycles; the
-//! 60 Hz boundary fixtures never make an event due). The unreachable `n == 0` purge/delete
-//! guards in the old bodies are kept as the equivalent non-null loop invariant. Kernel
-//! services: none.
+//! purpose: cycle charges, guest stack frames and saved registers, event back-edges, the
+//! incidental `v0` values that are only register garbage (left untouched where the old body did
+//! not write `v0`), the `f0`/`at`/LO/HI leftovers (the leaf `mult` address arithmetic is done as
+//! wrapping `u32`). The unreachable `n == 0` guards inside the purge/delete walks are the loop's
+//! non-null invariant. Kernel services: none.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{is_typed_node, node_flags, node_type, set_node_flags};
+use ssx3_game_base::obj_node::{
+    BUCKET_ADD_TAIL, BUCKET_HEAD, BUCKET_SENTINELS, BUCKET_SIZE, BUCKET_TAIL, adopt_bucket,
+    adopt_bucket_man, bucket_addr, is_typed_node, node_flags, node_next, node_prev, node_type,
+    read_bucket_man, set_bucket_flags, set_node_flags, set_node_next, set_node_prev, with_bucket,
+    with_bucket_man, with_links,
+};
 use ssx3_game_intersect::mod_state::ModPart;
 
 type R<T> = Result<T, Unwound>;
@@ -47,25 +55,11 @@ const PROCESS_LIST_REMOVE: u32 = 0x0035_4e48;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
-/// `ProcessList`: `count` and `buckets` pointer.
-const PL_COUNT: u32 = 0x00;
-const PL_BUCKETS: u32 = 0x04;
+/// The `new[]` cookie (the bucket count) in front of the bucket array: stays guest.
+const BUCKET_COOKIE: u32 = 0x10;
 
-/// Bucket allocation header (`buckets - 0x10`) and element size.
-const BUCKET_HEADER: u32 = 0x10;
-const BUCKET_SIZE: u32 = 0x44;
-
-/// Bucket fields: flags and four embedded list heads (`sBucket_3549E0`).
-const BUCKET_FLAGS: u32 = 0x00;
-const BUCKET_L0: u32 = 0x04;
-const BUCKET_L1: u32 = 0x14;
-const BUCKET_L2: u32 = 0x24;
-const BUCKET_L3: u32 = 0x34;
-
-/// `sBucketList` / process-node link fields.
-const LIST_PREV: u32 = 0x04;
-const LIST_NEXT: u32 = 0x08;
-const LIST_VTABLE: u32 = 0x0c;
+/// The vtable of a `cObjNode` (a node or a bucket sentinel): stays guest.
+const NODE_VTABLE: u32 = 0x0c;
 
 /// gcc 2.9x vtable slot layout: `{ i16 delta; i16; u32 fn }`.
 const VSLOT_SIZE: u32 = 8;
@@ -75,15 +69,14 @@ const VSLOT_FN: u32 = 4;
 const SLOT_DTOR: u32 = 1;
 const SLOT_SECTION_QUERY: u32 = 11;
 
-/// Bucket list-head vtable installed by `ProcessList_Init`.
+/// The sentinels' vtable (`cObjNode`), stored by `ProcessList_Init`.
 const BUCKET_LIST_VTABLE: u32 = 0x0049_1f00;
 
 /// `operator new[]` tag for the bucket array (`D_004A4020`).
 const BUCKET_ALLOC_TAG: u32 = 0x004a_4020;
 
-/// `ModObj` vtable and fields.
+/// `ModObj` vtable.
 const MOD_OBJ_VTABLE: u32 = 0x0049_1028;
-const OBJ_VTABLE: u32 = 0x0c;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -102,18 +95,32 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// `mBuckets + index * 0x44` (32-bit wrapping address arithmetic as the old bodies do).
-#[inline]
-fn bucket_at(c: &mut Cpu, list: u32, index: u32) -> u32 {
-    let buckets = rd32(c, list.wrapping_add(PL_BUCKETS));
-    buckets.wrapping_add(index.wrapping_mul(BUCKET_SIZE))
+/// Call the node's virtual `slot` (vtable at `+0x0c`, read raw) with the slot's signed `this`
+/// delta and `a1`; returns the callee's whole `v0`.
+fn call_slot(c: &mut Cpu, node: u32, slot: u32, a1: u64) -> R<u64> {
+    let vtable = rd32(c, node.wrapping_add(NODE_VTABLE));
+    let entry = vtable.wrapping_add(slot * VSLOT_SIZE);
+    let delta = c.lh(entry) as u32;
+    let target = rd32(c, entry.wrapping_add(VSLOT_FN));
+    call_full(
+        c,
+        target,
+        [sx(node.wrapping_add(delta)), a1, 0, 0, 0, 0, 0, 0],
+    )
 }
 
-/// Load a link word (`lw`, sign-extended) and turn the list's sentinel address into null.
-/// Also returns the difference of the two, which the originals leave in `a1`.
+/// The bucket `index` of the manager at `list`.
 #[inline]
-fn link_or_null(c: &mut Cpu, addr: u32, sentinel: u32) -> (u64, u64) {
-    let v = c.lw(addr);
+fn bucket_at(c: &mut Cpu, list: u32, index: u32) -> u32 {
+    let buckets = read_bucket_man(c, list, |m| m.buckets);
+    bucket_addr(buckets, index)
+}
+
+/// A link word as the old `lw` loaded it (sign-extended), null at the list's `sentinel`. Also
+/// returns the difference of the two, which the originals leave in `a1`.
+#[inline]
+fn link_or_null(link: u32, sentinel: u32) -> (u64, u64) {
+    let v = sx(link);
     let difference = v ^ sx(sentinel);
     (if difference == 0 { 0 } else { v }, difference)
 }
@@ -121,13 +128,15 @@ fn link_or_null(c: &mut Cpu, addr: u32, sentinel: u32) -> (u64, u64) {
 // --- ProcessList_Shutdown. ---------------------------------------------------------------------
 
 /// `void ProcessList_Shutdown(ProcessList* self)` (0x354b38): purge every priority bucket, then
-/// destroy each bucket's four embedded list heads and free the bucket array, clearing `self`.
+/// destroy each bucket's four sentinels and free the bucket array, clearing `self`.
 /// Returns the old body's `v0`: `0x44` when there was no bucket array, otherwise `EA_MemFree`'s
 /// whole answer.
 pub fn process_list_shutdown(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    let count = rd32(c, this) as i32;
-    if count > 0 {
+    // The purge can change the manager: its words are read again after every call.
+    let num_buckets = |c: &mut Cpu| read_bucket_man(c, this, |m| m.num_buckets);
+    let buckets = |c: &mut Cpu| read_bucket_man(c, this, |m| m.buckets);
+    if num_buckets(c) > 0 {
         let mut i: u32 = 0;
         loop {
             call_full(
@@ -136,147 +145,130 @@ pub fn process_list_shutdown(c: &mut Cpu, this_full: u64) -> R<u64> {
                 [this_full, sx(i), 0, 0, 0, 0, 0, 0],
             )?;
             i = i.wrapping_add(1);
-            let remaining = rd32(c, this) as i32;
-            let more = ((i as i32) as i64) < (remaining as i64);
-            if !more {
+            if i as i32 >= num_buckets(c) {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_4b60);
             }
         }
     }
 
-    let buckets = rd32(c, this.wrapping_add(PL_BUCKETS));
-    let v0 = if buckets == 0 {
+    let first = buckets(c);
+    let v0 = if first == 0 {
         0x44
     } else {
-        let header_count = rd32(c, buckets.wrapping_sub(BUCKET_HEADER));
-        let mut p = buckets.wrapping_add(header_count.wrapping_mul(BUCKET_SIZE));
-        if buckets != p {
-            p = p.wrapping_sub(BUCKET_SIZE);
+        let count = rd32(c, first.wrapping_sub(BUCKET_COOKIE));
+        let end = bucket_addr(first, count);
+        if first != end {
+            // Last bucket first, each one's sentinels from `AddTail` back to `Head`.
+            let mut bucket = end.wrapping_sub(BUCKET_SIZE);
             loop {
-                for off in [0x34, 0x24, 0x14, 0x04] {
+                for sentinel in BUCKET_SENTINELS.into_iter().rev() {
                     call_full(
                         c,
                         GAME_PROCESS_DTOR,
-                        [sx(p.wrapping_add(off)), 2, 0, 0, 0, 0, 0, 0],
+                        [sx(bucket.wrapping_add(sentinel)), 2, 0, 0, 0, 0, 0, 0],
                     )?;
                 }
-                let reloaded = rd32(c, this.wrapping_add(PL_BUCKETS));
-                let more = reloaded != p;
-                p = p.wrapping_sub(BUCKET_SIZE);
+                let more = buckets(c) != bucket;
+                bucket = bucket.wrapping_sub(BUCKET_SIZE);
                 if !more {
                     break;
                 }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0035_4ba0);
-                }
             }
         }
-        let base = rd32(c, this.wrapping_add(PL_BUCKETS)).wrapping_sub(BUCKET_HEADER);
-        call_full(c, EA_MEM_FREE, [sx(base), 0, 0, 0, 0, 0, 0, 0])?
+        let block = buckets(c).wrapping_sub(BUCKET_COOKIE);
+        call_full(c, EA_MEM_FREE, [sx(block), 0, 0, 0, 0, 0, 0, 0])?
     };
-    c.sw(this, 0);
-    c.sw(this.wrapping_add(PL_BUCKETS), 0);
+    with_bucket_man(c, this, |m| {
+        m.num_buckets = 0;
+        m.buckets = 0;
+    });
     Ok(v0)
 }
 
 // --- ProcessList_Remove. -----------------------------------------------------------------------
 
 /// `void ProcessList_Remove(ProcessList* self, void* entry)` (0x354e48): unlink a node whose
-/// `prev` and `next` are both present from its doubly linked list. Returns `None` when `prev` is
-/// null (the old body leaves `v0` untouched), otherwise the value the old body leaves in `v0`.
-pub fn process_list_remove(c: &mut Cpu, entry: u32) -> R<Option<u64>> {
-    let prev = c.lw(entry.wrapping_add(LIST_PREV));
-    if prev != 0 {
-        let next = c.lw(entry.wrapping_add(LIST_NEXT));
-        if next != 0 {
-            c.sw((next as u32).wrapping_add(LIST_PREV), prev);
-            let next_again = c.lw(entry.wrapping_add(LIST_NEXT));
-            let prev_again = c.lw(entry.wrapping_add(LIST_PREV));
-            c.sw((prev_again as u32).wrapping_add(LIST_NEXT), next_again);
-            return Ok(Some(prev_again));
-        }
-        return Ok(Some(next));
+/// `Next` and `Prev` are both present from its list. Returns `None` when `Next` is null (the old
+/// body leaves `v0` untouched), otherwise the value the old body leaves in `v0` (`Some(0)` for a
+/// null `Prev`).
+pub fn process_list_remove(c: &mut Cpu, entry: u32) -> Option<u64> {
+    let next = node_next(c, entry);
+    if next == 0 {
+        return None;
     }
-    Ok(None)
+    let prev = node_prev(c, entry);
+    if prev == 0 {
+        return Some(0);
+    }
+    set_node_next(c, prev, next);
+    // The store can hit the entry's own links: both are read again.
+    let prev = node_prev(c, entry);
+    let next = node_next(c, entry);
+    set_node_prev(c, next, prev);
+    Some(sx(next))
 }
 
 // --- ProcessList_First / Last / Prev / PendingNext. --------------------------------------------
 
-/// `void* ProcessList_First(ProcessList* list, uint index)` (0x354ea8): the active-list tail of
-/// bucket `index`, or null at the `l1` sentinel.
-pub fn process_list_first(c: &mut Cpu, list: u32, index: u32) -> R<u64> {
-    Ok(first_link(c, list, index).0)
+/// `void* ProcessList_First(ProcessList* list, uint index)` (0x354ea8): the `Head` sentinel's
+/// `Next` of bucket `index`, or null at the `Tail` sentinel.
+pub fn process_list_first(c: &mut Cpu, list: u32, index: u32) -> u64 {
+    first_link(c, list, index).0
 }
 
 fn first_link(c: &mut Cpu, list: u32, index: u32) -> (u64, u64) {
-    let slot = bucket_at(c, list, index);
-    link_or_null(
-        c,
-        slot.wrapping_add(BUCKET_L0 + LIST_PREV),
-        slot.wrapping_add(BUCKET_L1),
-    )
+    let bucket = bucket_at(c, list, index);
+    let link = node_next(c, bucket.wrapping_add(BUCKET_HEAD));
+    link_or_null(link, bucket.wrapping_add(BUCKET_TAIL))
 }
 
-/// `void* ProcessList_Last(ProcessList* list, uint index)` (0x354ed0): the active-list head of
-/// bucket `index`, or null at the `l0` sentinel.
-pub fn process_list_last(c: &mut Cpu, list: u32, index: u32) -> R<u64> {
-    Ok(last_link(c, list, index).0)
+/// `void* ProcessList_Last(ProcessList* list, uint index)` (0x354ed0): the `Tail` sentinel's
+/// `Prev` of bucket `index`, or null at the `Head` sentinel.
+pub fn process_list_last(c: &mut Cpu, list: u32, index: u32) -> u64 {
+    last_link(c, list, index).0
 }
 
 fn last_link(c: &mut Cpu, list: u32, index: u32) -> (u64, u64) {
-    let slot = bucket_at(c, list, index);
-    link_or_null(
-        c,
-        slot.wrapping_add(BUCKET_L1 + LIST_NEXT),
-        slot.wrapping_add(BUCKET_L0),
-    )
+    let bucket = bucket_at(c, list, index);
+    let link = node_prev(c, bucket.wrapping_add(BUCKET_TAIL));
+    link_or_null(link, bucket.wrapping_add(BUCKET_HEAD))
 }
 
-/// `void* ProcessList_Prev(ProcessList* list, void* entry, uint index)` (0x354f20): the next link
-/// of `entry` (0x354f20's `prev` helper reads `+8`), or null at the `l0` sentinel.
-pub fn process_list_prev(c: &mut Cpu, list: u32, entry: u32, index: u32) -> R<u64> {
-    let slot = bucket_at(c, list, index);
-    let next = c.lw(entry.wrapping_add(LIST_NEXT));
-    Ok(if next == sx(slot.wrapping_add(BUCKET_L0)) {
-        0
-    } else {
-        next
-    })
+/// `void* ProcessList_Prev(ProcessList* list, void* entry, uint index)` (0x354f20): `entry`'s
+/// `Prev` (sign-extended), or null at the `Head` sentinel.
+pub fn process_list_prev(c: &mut Cpu, list: u32, entry: u32, index: u32) -> u64 {
+    let head = bucket_at(c, list, index).wrapping_add(BUCKET_HEAD);
+    let prev = node_prev(c, entry);
+    if prev == head { 0 } else { sx(prev) }
 }
 
-/// `void* ProcessList_PendingNext(ProcessList* list, void* entry, uint index)` (0x354f70): the
-/// pending-list link at `entry + 4`, or null at the `l3` sentinel.
-pub fn process_list_pending_next(c: &mut Cpu, list: u32, entry: u32, index: u32) -> R<u64> {
-    let slot = bucket_at(c, list, index);
-    let prev = c.lw(entry.wrapping_add(LIST_PREV));
-    Ok(if prev == sx(slot.wrapping_add(BUCKET_L3)) {
-        0
-    } else {
-        prev
-    })
+/// `void* ProcessList_PendingNext(ProcessList* list, void* entry, uint index)` (0x354f70):
+/// `entry`'s `Next` in the add list (sign-extended), or null at the `AddTail` sentinel.
+pub fn process_list_pending_next(c: &mut Cpu, list: u32, entry: u32, index: u32) -> u64 {
+    let add_tail = bucket_at(c, list, index).wrapping_add(BUCKET_ADD_TAIL);
+    let next = node_next(c, entry);
+    if next == add_tail { 0 } else { sx(next) }
 }
 
 // --- ProcessList_SetSortedInsert. --------------------------------------------------------------
 
 /// `void ProcessList_SetSortedInsert(ProcessList* list, uint index)` (0x355260): set bit 0 of
-/// the bucket's flags word. Returns the old body's `v0` (`flags | 1`, sign-extended).
-pub fn process_list_set_sorted_insert(c: &mut Cpu, list: u32, index: u32) -> R<u64> {
-    let slot = bucket_at(c, list, index);
-    let flags = rd32(c, slot.wrapping_add(BUCKET_FLAGS));
-    let v = flags | 1;
-    c.sw(slot.wrapping_add(BUCKET_FLAGS), v as u64);
-    Ok(sx(v))
+/// the bucket's flags. Returns the old body's `v0` (`flags | 1`, sign-extended).
+pub fn process_list_set_sorted_insert(c: &mut Cpu, list: u32, index: u32) -> u64 {
+    let bucket = bucket_at(c, list, index);
+    let flags = with_bucket(c, bucket, |b| {
+        b.flags |= 1;
+        b.flags
+    });
+    sx(flags)
 }
 
 // --- ProcessList_DeletePriority (cBucketMan_purgeBucket). --------------------------------------
 
 /// `void cBucketMan_purgeBucket(cBucketMan* self, int index)` (0x355118): for every node in the
-/// bucket's active list, call the node's virtual slot 1 (`purge`/dtor) with flags 3 and the
-/// slot's signed `this` delta. Returns the old body's `v0`: zero for an empty bucket, otherwise
-/// the last virtual call's whole answer.
+/// bucket's active list, call the node's virtual slot 1 (`purge`/dtor) with flags 3. The
+/// successor is taken before the call (the node deletes itself). Returns the old body's `v0`:
+/// zero for an empty bucket, otherwise the last virtual call's whole answer.
 pub fn process_list_delete_priority(c: &mut Cpu, this_full: u64, index_full: u64) -> R<u64> {
     let mut v0 = call_full(
         c,
@@ -284,32 +276,14 @@ pub fn process_list_delete_priority(c: &mut Cpu, this_full: u64, index_full: u64
         [this_full, index_full, 0, 0, 0, 0, 0, 0],
     )?;
     let mut node = v0;
-    if node == 0 {
-        return Ok(v0);
-    }
-    loop {
+    while node != 0 {
         let next = call_full(
             c,
             PROCESS_LIST_NEXT,
             [this_full, node, index_full, 0, 0, 0, 0, 0],
         )?;
-        let node_lo = node as u32;
-        if node != 0 {
-            let vt = c.lw(node_lo.wrapping_add(LIST_VTABLE));
-            let vt_lo = vt as u32;
-            let slot = SLOT_DTOR * VSLOT_SIZE;
-            let delta = c.lh(vt_lo.wrapping_add(slot));
-            let target = rd32(c, vt_lo.wrapping_add(slot + VSLOT_FN));
-            let this_arg = sx(node_lo.wrapping_add(delta as u32));
-            v0 = call_full(c, target, [this_arg, 3, 0, 0, 0, 0, 0, 0])?;
-        }
+        v0 = call_slot(c, node as u32, SLOT_DTOR, 3)?;
         node = next;
-        if node == 0 {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0035_5150);
-        }
     }
     Ok(v0)
 }
@@ -331,45 +305,17 @@ pub fn process_list_delete_section_objects(
         [this_full, index_full, 0, 0, 0, 0, 0, 0],
     )?;
     let mut node = v0;
-    if node == 0 {
-        return Ok(v0);
-    }
-    loop {
+    while node != 0 {
         let next = call_full(
             c,
             PROCESS_LIST_NEXT,
             [this_full, node, index_full, 0, 0, 0, 0, 0],
         )?;
-        let node_lo = node as u32;
-        let vt = c.lw(node_lo.wrapping_add(LIST_VTABLE));
-        let vt_lo = vt as u32;
-        let slot = SLOT_SECTION_QUERY * VSLOT_SIZE;
-        let delta = c.lh(vt_lo.wrapping_add(slot));
-        let target = rd32(c, vt_lo.wrapping_add(slot + VSLOT_FN));
-        let this_arg = sx(node_lo.wrapping_add(delta as u32));
-        v0 = call_full(c, target, [this_arg, 0, 0, 0, 0, 0, 0, 0])?;
-
-        if v0 != key_full {
-            node = next;
-        } else {
-            if node != 0 {
-                let vt2 = c.lw(node_lo.wrapping_add(LIST_VTABLE));
-                let vt2_lo = vt2 as u32;
-                let slot2 = SLOT_DTOR * VSLOT_SIZE;
-                let delta2 = c.lh(vt2_lo.wrapping_add(slot2));
-                let target2 = rd32(c, vt2_lo.wrapping_add(slot2 + VSLOT_FN));
-                let this2 = sx(node_lo.wrapping_add(delta2 as u32));
-                v0 = call_full(c, target2, [this2, 3, 0, 0, 0, 0, 0, 0])?;
-            }
-            node = next;
+        v0 = call_slot(c, node as u32, SLOT_SECTION_QUERY, 0)?;
+        if v0 == key_full {
+            v0 = call_slot(c, node as u32, SLOT_DTOR, 3)?;
         }
-
-        if node == 0 {
-            break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0035_51e8);
-        }
+        node = next;
     }
     Ok(v0)
 }
@@ -383,7 +329,7 @@ pub fn mod_obj_ctor(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -> R
     let me = this_full as u32;
     call_full(c, WORLD_OBJ_CTOR, [this_full, a1, a2, a3, 0, 0, 0, 0])?;
     let flags = node_flags(c, me) | 1;
-    c.sw(me.wrapping_add(OBJ_VTABLE), MOD_OBJ_VTABLE as u64);
+    c.sw(me.wrapping_add(NODE_VTABLE), MOD_OBJ_VTABLE as u64);
     set_node_flags(c, me, flags);
     // A move node of a typed class owns its `ModPart` from here on; a failed allocation (null)
     // and the other classes keep the words in the block.
@@ -397,127 +343,66 @@ pub fn mod_obj_ctor(c: &mut Cpu, this_full: u64, a1: u64, a2: u64, a3: u64) -> R
 
 // --- ProcessList_Init. -------------------------------------------------------------------------
 
-/// `void ProcessList_Init(ProcessList* self, int n)` (0x3549e0): allocate `n * 0x44 + 0x10`
-/// bytes, store the count in the allocation header, construct every bucket (four list heads
-/// with vtable `0x491f00` and zero links), store the bucket pointer and count in `self`, then
-/// link each bucket's four lists to their sentinels and clear its flags. Returns the old body's
-/// `v0`: the allocation pointer's whole answer for `n == 0`, otherwise zero.
+/// `void ProcessList_Init(ProcessList* self, int n)` (0x3549e0): adopt the manager, allocate
+/// `n * 0x44 + 0x10` bytes, store the count in the `new[]` cookie, construct every bucket (four
+/// sentinels with the `cObjNode` vtable and null links; the bucket is adopted after its vtable
+/// stores), store the bucket pointer and count in `self`, then link each bucket's two lists to
+/// their sentinels and clear its flags. Returns the old body's `v0`: the allocation's whole
+/// answer for `n == 0`, otherwise zero.
 pub fn process_list_init(c: &mut Cpu, this_full: u64, n_full: u64) -> R<u64> {
     let this = this_full as u32;
-    let n_lo = n_full as u32;
-    let size = sx(n_lo.wrapping_mul(BUCKET_SIZE).wrapping_add(BUCKET_HEADER));
+    adopt_bucket_man(c, this);
+    let n = n_full as u32;
+    let size = sx(n.wrapping_mul(BUCKET_SIZE).wrapping_add(BUCKET_COOKIE));
     let alloc_full = call_full(
         c,
         OPERATOR_NEW_NAMED,
         [size, BUCKET_ALLOC_TAG as u64, 0, 0, 0, 0, 0, 0],
     )?;
     let alloc = alloc_full as u32;
-    let bucket_base = alloc.wrapping_add(BUCKET_HEADER);
-    c.sw(alloc, n_lo as u64);
+    let buckets = alloc.wrapping_add(BUCKET_COOKIE);
+    c.sw(alloc, n as u64);
 
+    // `tBucketHeader::tBucketHeader`, counted down as `new[]` does.
     if n_full != 0 {
-        let mut p = bucket_base;
-        let mut remaining = n_lo;
+        let mut bucket = buckets;
+        let mut remaining = n;
         loop {
-            c.sw(
-                p.wrapping_add(BUCKET_L0 + LIST_VTABLE),
-                BUCKET_LIST_VTABLE as u64,
-            );
-            c.sw(p.wrapping_add(BUCKET_L0 + LIST_PREV), 0);
-            c.sw(p.wrapping_add(BUCKET_L0 + LIST_NEXT), 0);
-            c.sw(
-                p.wrapping_add(BUCKET_L1 + LIST_VTABLE),
-                BUCKET_LIST_VTABLE as u64,
-            );
-            c.sw(p.wrapping_add(BUCKET_L1 + LIST_PREV), 0);
-            c.sw(p.wrapping_add(BUCKET_L1 + LIST_NEXT), 0);
-            c.sw(
-                p.wrapping_add(BUCKET_L2 + LIST_VTABLE),
-                BUCKET_LIST_VTABLE as u64,
-            );
-            c.sw(p.wrapping_add(BUCKET_L2 + LIST_PREV), 0);
-            c.sw(p.wrapping_add(BUCKET_L2 + LIST_NEXT), 0);
-            c.sw(
-                p.wrapping_add(BUCKET_L3 + LIST_VTABLE),
-                BUCKET_LIST_VTABLE as u64,
-            );
-            c.sw(p.wrapping_add(BUCKET_L3 + LIST_PREV), 0);
-            c.sw(p.wrapping_add(BUCKET_L3 + LIST_NEXT), 0);
+            for sentinel in BUCKET_SENTINELS {
+                c.sw(
+                    bucket.wrapping_add(sentinel + NODE_VTABLE),
+                    BUCKET_LIST_VTABLE as u64,
+                );
+            }
+            adopt_bucket(c, bucket);
+            for sentinel in BUCKET_SENTINELS {
+                with_links(c, bucket.wrapping_add(sentinel), |l| {
+                    l.next = 0;
+                    l.prev = 0;
+                });
+            }
             remaining = remaining.wrapping_sub(1);
-            p = p.wrapping_add(BUCKET_SIZE);
+            bucket = bucket.wrapping_add(BUCKET_SIZE);
             if remaining == 0 {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_4a40);
             }
         }
     }
 
-    c.sw(this.wrapping_add(PL_BUCKETS), sx(bucket_base));
-    c.sw(this.wrapping_add(PL_COUNT), n_lo as u64);
+    with_bucket_man(c, this, |m| {
+        m.buckets = buckets;
+        m.num_buckets = n as i32;
+    });
 
+    // `cBucketMan::init`'s loop (at least one bucket once `n > 0`, then while the signed index
+    // is below the count). The manager is live: its words are the ones just stored.
     if (n_full as i64) > 0 {
-        let mut offset: u32 = 0;
-        let mut a2: u32 = 0;
+        let mut index: u32 = 0;
         loop {
-            let m = rd32(c, this.wrapping_add(PL_BUCKETS));
-            a2 = a2.wrapping_add(1);
-            let b = m.wrapping_add(offset);
-            c.sw(
-                b.wrapping_add(BUCKET_L0 + LIST_PREV),
-                sx(b.wrapping_add(BUCKET_L1)),
-            );
-
-            let m = rd32(c, this.wrapping_add(PL_BUCKETS));
-            let b = m.wrapping_add(offset);
-            c.sw(b.wrapping_add(BUCKET_L0 + LIST_NEXT), 0);
-
-            let m = rd32(c, this.wrapping_add(PL_BUCKETS));
-            let b = m.wrapping_add(offset);
-            c.sw(b.wrapping_add(BUCKET_L1 + LIST_PREV), 0);
-
-            let m = rd32(c, this.wrapping_add(PL_BUCKETS));
-            let b = m.wrapping_add(offset);
-            c.sw(
-                b.wrapping_add(BUCKET_L1 + LIST_NEXT),
-                sx(b.wrapping_add(BUCKET_L0)),
-            );
-
-            let m = rd32(c, this.wrapping_add(PL_BUCKETS));
-            let b = m.wrapping_add(offset);
-            c.sw(
-                b.wrapping_add(BUCKET_L2 + LIST_PREV),
-                sx(b.wrapping_add(BUCKET_L3)),
-            );
-
-            let m = rd32(c, this.wrapping_add(PL_BUCKETS));
-            let b = m.wrapping_add(offset);
-            c.sw(b.wrapping_add(BUCKET_L2 + LIST_NEXT), 0);
-
-            let m = rd32(c, this.wrapping_add(PL_BUCKETS));
-            let b = m.wrapping_add(offset);
-            c.sw(b.wrapping_add(BUCKET_L3 + LIST_PREV), 0);
-
-            let m = rd32(c, this.wrapping_add(PL_BUCKETS));
-            let b = m.wrapping_add(offset);
-            c.sw(
-                b.wrapping_add(BUCKET_L3 + LIST_NEXT),
-                sx(b.wrapping_add(BUCKET_L2)),
-            );
-
-            let m = rd32(c, this.wrapping_add(PL_BUCKETS));
-            let b = m.wrapping_add(offset);
-            c.sw(b.wrapping_add(BUCKET_FLAGS), 0);
-
-            let count = rd32(c, this.wrapping_add(PL_COUNT)) as i32 as i64;
-            let more = ((a2 as i32) as i64) < count;
-            offset = offset.wrapping_add(BUCKET_SIZE);
-            if !more {
+            link_bucket(c, bucket_addr(buckets, index));
+            index = index.wrapping_add(1);
+            if index as i32 >= n as i32 {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0035_4a90);
             }
         }
     }
@@ -525,10 +410,32 @@ pub fn process_list_init(c: &mut Cpu, this_full: u64, n_full: u64) -> R<u64> {
     Ok(if n_full == 0 { alloc_full } else { 0 })
 }
 
+/// An empty bucket: `Head` <-> `Tail` and `AddHead` <-> `AddTail`, flags clear.
+fn link_bucket(c: &mut Cpu, bucket: u32) {
+    let [head, tail, add_head, add_tail] = BUCKET_SENTINELS.map(|s| bucket.wrapping_add(s));
+    with_links(c, head, |l| {
+        l.next = tail;
+        l.prev = 0;
+    });
+    with_links(c, tail, |l| {
+        l.next = 0;
+        l.prev = head;
+    });
+    with_links(c, add_head, |l| {
+        l.next = add_tail;
+        l.prev = 0;
+    });
+    with_links(c, add_tail, |l| {
+        l.next = 0;
+        l.prev = add_head;
+    });
+    set_bucket_flags(c, bucket, 0);
+}
+
 // --- ProcessList_RemoveAndUnlink. --------------------------------------------------------------
 
 /// `void ProcessList_RemoveAndUnlink(ProcessList* list, GameProcess* p)` (0x354e78): call
-/// `ProcessList_Remove` with both incoming lanes, then clear `p`'s next and prev links. Returns
+/// `ProcessList_Remove` with both incoming lanes, then clear `p`'s `Prev` and `Next`. Returns
 /// the callee's whole `v0`.
 pub fn process_list_remove_and_unlink(c: &mut Cpu, this_full: u64, node_full: u64) -> R<u64> {
     let v0 = call_full(
@@ -536,9 +443,10 @@ pub fn process_list_remove_and_unlink(c: &mut Cpu, this_full: u64, node_full: u6
         PROCESS_LIST_REMOVE,
         [this_full, node_full, 0, 0, 0, 0, 0, 0],
     )?;
-    let p = node_full as u32;
-    c.sw(p.wrapping_add(LIST_NEXT), 0);
-    c.sw(p.wrapping_add(LIST_PREV), 0);
+    with_links(c, node_full as u32, |l| {
+        l.prev = 0;
+        l.next = 0;
+    });
     Ok(v0)
 }
 
@@ -552,16 +460,6 @@ fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
     }
 }
 
-fn done_opt_u64(c: &mut Cpu, ra: u64, r: R<Option<u64>>) {
-    if let Ok(v) = r {
-        if let Some(x) = v {
-            c.g[V0][0] = x;
-        }
-        c.g[RA][0] = ra;
-        c.pc = ra as u32;
-    }
-}
-
 fn a_process_list_shutdown(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = process_list_shutdown(c, arg64(c, 0));
@@ -570,8 +468,11 @@ fn a_process_list_shutdown(c: &mut Cpu) {
 
 fn a_process_list_remove(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let r = process_list_remove(c, arg(c, 1));
-    done_opt_u64(c, ra, r);
+    if let Some(v0) = process_list_remove(c, arg(c, 1)) {
+        c.g[V0][0] = v0;
+    }
+    c.g[RA][0] = ra;
+    c.pc = ra as u32;
 }
 
 /// Return a link, with the difference in `a1`: the next callee can see it.
@@ -602,7 +503,7 @@ fn a_process_list_prev(c: &mut Cpu) {
     let index = arg(c, 2);
     let r = process_list_prev(c, arg(c, 0), arg(c, 1), index);
     leave_bucket_offset(c, index);
-    done_u64(c, ra, r);
+    done_u64(c, ra, Ok(r));
 }
 
 fn a_process_list_pending_next(c: &mut Cpu) {
@@ -610,7 +511,7 @@ fn a_process_list_pending_next(c: &mut Cpu) {
     let index = arg(c, 2);
     let r = process_list_pending_next(c, arg(c, 0), arg(c, 1), index);
     leave_bucket_offset(c, index);
-    done_u64(c, ra, r);
+    done_u64(c, ra, Ok(r));
 }
 
 fn a_process_list_delete_priority(c: &mut Cpu) {
@@ -628,7 +529,7 @@ fn a_process_list_delete_section_objects(c: &mut Cpu) {
 fn a_process_list_set_sorted_insert(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = process_list_set_sorted_insert(c, arg(c, 0), arg(c, 1));
-    done_u64(c, ra, r);
+    done_u64(c, ra, Ok(r));
 }
 
 fn a_mod_obj_ctor(c: &mut Cpu) {
@@ -691,11 +592,20 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::maybe_stale;
     use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{adopt_stale, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::obj_node::{Bucket, BucketMan, NodeLinks};
+
+    /// `cBucketMan`, `tBucketHeader::Flags` and the `cObjNode` links as the fixtures write them
+    /// (before any adoption).
+    const NUM_BUCKETS_AT: u32 = 0x00;
+    const BUCKETS_AT: u32 = 0x04;
+    const FLAGS_AT: u32 = 0x00;
+    const NEXT_AT: u32 = 0x04;
+    const PREV_AT: u32 = 0x08;
 
     /// The typed words as the guest lays them out.
     const MOD_FIELD_1C: u32 = 0x1c;
@@ -823,7 +733,7 @@ mod tests {
             let me = c.g[A0][0] as u32;
             let flags = c.bus.read32(CFG + CFG_FLAGS) as u16;
             c.bus.write16(me.wrapping_add(0x12), flags);
-            c.bus.write32(me.wrapping_add(OBJ_VTABLE), 0xdead_0000);
+            c.bus.write32(me.wrapping_add(NODE_VTABLE), 0xdead_0000);
             // The words of a part that a test left live: written behind its back.
             c.bus.set_ram_u32(me.wrapping_add(MOD_SCALE), 0xdead_0001);
             c.bus.set_ram_u32(me.wrapping_add(MOD_FIELD_1C), 0xdead_0002);
@@ -877,8 +787,28 @@ mod tests {
     fn setup_bucket(c: &mut Cpu, r: &mut Rng, index: u32) -> u32 {
         fill(c, r, PL, 8);
         fill(c, r, BUCKETS, (4 * BUCKET_SIZE) / 4);
-        put32(c, PL + PL_BUCKETS, BUCKETS);
+        put32(c, PL + BUCKETS_AT, BUCKETS);
         BUCKETS.wrapping_add(index * BUCKET_SIZE)
+    }
+
+    /// The typed path, on about half the seeds (one draw, after every raw write): the manager at
+    /// `PL`, the fixture's four buckets (flags and sentinels) and `nodes` live over stale blocks,
+    /// all of them or none.
+    fn maybe_adopt_buckets(c: &mut Cpu, r: &mut Rng, nodes: &[u32]) {
+        if r.next_u32() % 2 != 0 {
+            return;
+        }
+        adopt_stale::<BucketMan>(c, PL);
+        for index in 0..4 {
+            let bucket = bucket_addr(BUCKETS, index);
+            adopt_stale::<Bucket>(c, bucket);
+            for sentinel in BUCKET_SENTINELS {
+                adopt_stale::<NodeLinks>(c, bucket + sentinel);
+            }
+        }
+        for &node in nodes {
+            adopt_stale::<NodeLinks>(c, node);
+        }
     }
 
     // --- ProcessList_Shutdown. ----------------------------------------------------------------
@@ -907,14 +837,14 @@ mod tests {
                 4 => 3,
                 _ => (r.next_u32() % 4) as i32,
             };
-            put32(c, PL + PL_COUNT, count as u32);
+            put32(c, PL + NUM_BUCKETS_AT, count as u32);
             if seed % 5 == 0 {
-                put32(c, PL + PL_BUCKETS, 0);
+                put32(c, PL + BUCKETS_AT, 0);
             } else {
                 let header = (seed / 5) % 4;
-                put32(c, BUCKETS.wrapping_sub(BUCKET_HEADER), header);
+                put32(c, BUCKETS.wrapping_sub(BUCKET_COOKIE), header);
                 fill(c, &mut r, BUCKETS, (4 * BUCKET_SIZE) / 4);
-                put32(c, PL + PL_BUCKETS, BUCKETS);
+                put32(c, PL + BUCKETS_AT, BUCKETS);
             }
             let free_ret = match seed % 4 {
                 0 => 0,
@@ -924,13 +854,15 @@ mod tests {
             };
             put64(c, CFG + CFG_FREE_RET, free_ret);
             c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
+            maybe_stale::<BucketMan>(c, &mut r, PL);
         });
     }
 
     // --- ProcessList_Remove. ------------------------------------------------------------------
-    // Branches: prev null (v0 untouched), prev present/next null (v0 = 0), both present (both
-    // link stores and v0 = prev), and a next pointer aliasing entry + 4 so the old body's reload
-    // of entry + 8/+4 sees the first store.
+    // Branches: `Next` null (v0 untouched), `Next` present/`Prev` null (v0 = 0), both present
+    // (both link stores and v0 = `Next`), and a `Prev` pointer aliasing entry + 4 so the reload of
+    // entry + 8/+4 sees the first store. The nodes are typed on about half the seeds, except in
+    // the aliasing shape (a typed part has no node at entry + 4).
 
     pair!(
         old_remove,
@@ -950,16 +882,21 @@ mod tests {
                 fill(c, &mut r, NODE_A, 0x20 / 4);
                 fill(c, &mut r, NODE_B, 0x20 / 4);
                 fill(c, &mut r, NODE_C, 0x20 / 4);
-                let (prev, next) = match seed % 5 {
+                let (next, prev) = match seed % 5 {
                     0 => (0, if seed % 2 == 0 { 0 } else { NODE_C }),
                     1 => (NODE_B, 0),
                     2 => (NODE_B, NODE_C),
                     3 => (NODE_C, NODE_B),
                     _ => (NODE_B, NODE_A + 4),
                 };
-                put32(c, NODE_A + LIST_PREV, prev);
-                put32(c, NODE_A + LIST_NEXT, next);
+                put32(c, NODE_A + NEXT_AT, next);
+                put32(c, NODE_A + PREV_AT, prev);
                 c.g[A1][0] = high_bits(&mut r, seed) | NODE_A as u64;
+                if seed % 5 != 4 && r.next_u32() % 2 == 0 {
+                    for node in [NODE_A, NODE_B, NODE_C] {
+                        adopt_stale::<NodeLinks>(c, node);
+                    }
+                }
             },
             fakes::kernel_map,
             &[],
@@ -987,7 +924,7 @@ mod tests {
                 let mut r = prepare(c, seed, 0x0035_4ea8);
                 let index = (seed % 4) as u32;
                 let slot = setup_bucket(c, &mut r, index);
-                let sentinel = slot + BUCKET_L1;
+                let sentinel = slot + BUCKET_TAIL;
                 let v = match seed % 5 {
                     0 => sentinel,
                     4 => 0,
@@ -995,9 +932,10 @@ mod tests {
                     2 => NODE_C,
                     _ => r.next_u32(),
                 };
-                put32(c, slot + BUCKET_L0 + LIST_PREV, v);
+                put32(c, slot + BUCKET_HEAD + NEXT_AT, v);
                 c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | index as u64;
+                maybe_adopt_buckets(c, &mut r, &[]);
             },
             fakes::kernel_map,
             &[],
@@ -1024,7 +962,7 @@ mod tests {
                 let mut r = prepare(c, seed, 0x0035_4ed0);
                 let index = (seed % 4) as u32;
                 let slot = setup_bucket(c, &mut r, index);
-                let sentinel = slot + BUCKET_L0;
+                let sentinel = slot + BUCKET_HEAD;
                 let v = match seed % 5 {
                     0 => sentinel,
                     4 => 0,
@@ -1032,9 +970,10 @@ mod tests {
                     2 => NODE_B,
                     _ => r.next_u32(),
                 };
-                put32(c, slot + BUCKET_L1 + LIST_NEXT, v);
+                put32(c, slot + BUCKET_TAIL + PREV_AT, v);
                 c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | index as u64;
+                maybe_adopt_buckets(c, &mut r, &[]);
             },
             fakes::kernel_map,
             &[],
@@ -1061,7 +1000,7 @@ mod tests {
                 let mut r = prepare(c, seed, 0x0035_4f20);
                 let index = (seed % 4) as u32;
                 let slot = setup_bucket(c, &mut r, index);
-                let sentinel = slot + BUCKET_L0;
+                let sentinel = slot + BUCKET_HEAD;
                 fill(c, &mut r, NODE_A, 0x10 / 4);
                 let v = match seed % 4 {
                     0 => sentinel,
@@ -1069,10 +1008,11 @@ mod tests {
                     2 => NODE_B,
                     _ => r.next_u32(),
                 };
-                put32(c, NODE_A + LIST_NEXT, v);
+                put32(c, NODE_A + PREV_AT, v);
                 c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 3) | NODE_A as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 2) | index as u64;
+                maybe_adopt_buckets(c, &mut r, &[NODE_A]);
             },
             fakes::kernel_map,
             &[],
@@ -1099,7 +1039,7 @@ mod tests {
                 let mut r = prepare(c, seed, 0x0035_4f70);
                 let index = (seed % 4) as u32;
                 let slot = setup_bucket(c, &mut r, index);
-                let sentinel = slot + BUCKET_L3;
+                let sentinel = slot + BUCKET_ADD_TAIL;
                 fill(c, &mut r, NODE_A, 0x10 / 4);
                 let v = match seed % 4 {
                     0 => sentinel,
@@ -1107,10 +1047,11 @@ mod tests {
                     2 => NODE_C,
                     _ => r.next_u32(),
                 };
-                put32(c, NODE_A + LIST_PREV, v);
+                put32(c, NODE_A + NEXT_AT, v);
                 c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 3) | NODE_A as u64;
                 c.g[A2][0] = high_bits(&mut r, seed / 2) | index as u64;
+                maybe_adopt_buckets(c, &mut r, &[NODE_A]);
             },
             fakes::kernel_map,
             &[],
@@ -1120,7 +1061,7 @@ mod tests {
     /// Only the adapters touch the argument registers, so Rust callers keep theirs.
     #[test]
     fn getters_leave_the_argument_registers_alone() {
-        let getters: [fn(&mut Cpu) -> R<u64>; 4] = [
+        let getters: [fn(&mut Cpu) -> u64; 4] = [
             |c| process_list_first(c, PL, 1),
             |c| process_list_last(c, PL, 1),
             |c| process_list_prev(c, PL, NODE_A, 1),
@@ -1131,7 +1072,7 @@ mod tests {
             let mut r = prepare(&mut c, seed, 0x0035_4ea8);
             setup_bucket(&mut c, &mut r, 1);
             let before = c.g;
-            assert!(getter(&mut c).is_ok());
+            getter(&mut c);
             assert!(before == c.g, "getter {seed}");
         }
     }
@@ -1160,7 +1101,7 @@ mod tests {
             fill(c, &mut r, NODE_C, 0x20 / 4);
             let index = (seed % 4) as u32;
             let slot = setup_bucket(c, &mut r, index);
-            let sentinel = slot + BUCKET_L1;
+            let sentinel = slot + BUCKET_TAIL;
             let delta = match (seed / 4) % 6 {
                 0 => 0i16,
                 1 => 4,
@@ -1178,25 +1119,26 @@ mod tests {
             let count = ((seed / 3) % 4) as u32;
             let nodes = [NODE_A, NODE_B, NODE_C];
             for n in 0..count {
-                put32(c, nodes[n as usize] + LIST_VTABLE, VT);
+                put32(c, nodes[n as usize] + NODE_VTABLE, VT);
             }
             if count == 0 {
-                put32(c, slot + BUCKET_L0 + LIST_PREV, sentinel);
+                put32(c, slot + BUCKET_HEAD + NEXT_AT, sentinel);
             } else {
-                put32(c, slot + BUCKET_L0 + LIST_PREV, nodes[0]);
+                put32(c, slot + BUCKET_HEAD + NEXT_AT, nodes[0]);
                 for n in 0..count {
                     let next = if n + 1 < count {
                         nodes[(n + 1) as usize]
                     } else {
                         sentinel
                     };
-                    put32(c, nodes[n as usize] + LIST_PREV, next);
+                    put32(c, nodes[n as usize] + NEXT_AT, next);
                 }
             }
             c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
             c.g[A1][0] = high_bits(&mut r, seed / 2) | index as u64;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            maybe_adopt_buckets(c, &mut r, &nodes);
         });
     }
 
@@ -1227,7 +1169,7 @@ mod tests {
                 fill(c, &mut r, NODE_C, 0x20 / 4);
                 let index = (seed % 4) as u32;
                 let slot = setup_bucket(c, &mut r, index);
-                let sentinel = slot + BUCKET_L1;
+                let sentinel = slot + BUCKET_TAIL;
                 let delta_q = match (seed / 2) % 5 {
                     0 => 0i16,
                     1 => 4,
@@ -1263,25 +1205,26 @@ mod tests {
                 };
                 let nodes = [NODE_A, NODE_B, NODE_C];
                 for n in 0..count {
-                    put32(c, nodes[n as usize] + LIST_VTABLE, VT);
+                    put32(c, nodes[n as usize] + NODE_VTABLE, VT);
                 }
                 if count == 0 {
-                    put32(c, slot + BUCKET_L0 + LIST_PREV, sentinel);
+                    put32(c, slot + BUCKET_HEAD + NEXT_AT, sentinel);
                 } else {
-                    put32(c, slot + BUCKET_L0 + LIST_PREV, nodes[0]);
+                    put32(c, slot + BUCKET_HEAD + NEXT_AT, nodes[0]);
                     for n in 0..count {
                         let next = if n + 1 < count {
                             nodes[(n + 1) as usize]
                         } else {
                             sentinel
                         };
-                        put32(c, nodes[n as usize] + LIST_PREV, next);
+                        put32(c, nodes[n as usize] + NEXT_AT, next);
                     }
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | index as u64;
                 c.g[A2][0] = key;
                 c.g[A3][0] = full64(&mut r);
+                maybe_adopt_buckets(c, &mut r, &nodes);
             },
         );
     }
@@ -1313,9 +1256,10 @@ mod tests {
                     3 => 0x8000_0000,
                     _ => r.next_u32(),
                 };
-                put32(c, slot + BUCKET_FLAGS, flags);
+                put32(c, slot + FLAGS_AT, flags);
                 c.g[A0][0] = high_bits(&mut r, seed) | PL as u64;
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | index as u64;
+                maybe_adopt_buckets(c, &mut r, &[]);
             },
             fakes::kernel_map,
             &[],
@@ -1395,6 +1339,8 @@ mod tests {
             c.g[A1][0] = n;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            // A manager already live (an `Init` after `Shutdown`).
+            maybe_stale::<BucketMan>(c, &mut r, PL);
         });
     }
 
@@ -1431,6 +1377,7 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | NODE_REMOVE as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                maybe_stale::<NodeLinks>(c, &mut r, NODE_REMOVE);
             },
         );
     }
