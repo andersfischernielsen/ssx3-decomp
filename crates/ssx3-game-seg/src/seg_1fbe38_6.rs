@@ -9,8 +9,9 @@
 //! through the named offsets below. Calls to code that is still register-level stay `call_full`
 //! calls by address with whole 64-bit argument lanes, and the two object factories' v-table queries
 //! use the slot's signed halfword `this` adjustment. Each factory writes its filled parameter block
-//! into the stack scratch buffer handed to the attach/constructor callees (a one-call scratch
-//! buffer inside the old frame size).
+//! into a lent guest buffer of the block's size (`scratch::lend`) handed to the attach/constructor
+//! callees; the rider-position modifier lends its block only for the template copy and its final
+//! position only for the modifier call, and reads the block's fields from Rust.
 //!
 //! Floats: the parameter loop's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`),
 //! matching the old bits. The rider-position modifer's VU matrix/vector product and sum keep the
@@ -30,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::wscript_inst;
 
@@ -172,19 +174,6 @@ fn vec4(v: [VuF32; 4]) -> Vec4 {
     }
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -218,7 +207,7 @@ fn lookup_instance(c: &mut Cpu, id: u32) -> u32 {
     find_instance(c, id)
 }
 
-/// Store `buf[0] = -1`, copy the static template into the stack buffer with the old `memcpy`
+/// Store `buf[0] = -1`, copy the static template into the lent buffer with the old `memcpy`
 /// call, and return the template words as Rust state (the buffer receives them too so a legacy
 /// callee sees the real block).
 fn copy_template(c: &mut Cpu, template: u32, buf: u32, len: u32, block: &mut [u32]) -> R<()> {
@@ -237,7 +226,7 @@ fn copy_template(c: &mut Cpu, template: u32, buf: u32, len: u32, block: &mut [u3
 }
 
 /// The factory parameter loop: each `(index, raw, kind)` record at `params` (16 bytes) stores
-/// its value into `block[index]` and the stack buffer, converting with `cvt.s.w` when the type
+/// its value into `block[index]` and the lent buffer, converting with `cvt.s.w` when the type
 /// table expects a float and the record's kind differs.
 fn fill_params(
     c: &mut Cpu,
@@ -313,15 +302,14 @@ fn attach_or_alloc(c: &mut Cpu, obj: u32, buf: u32, node: &NodeSite) -> R<()> {
 // --- WorldObjFactory_Counter (0x2fb8d0). -------------------------------------------------------
 
 /// `Result* WorldObjFactory_Counter(Result* out, int n, Arg* params)` (0x2fb8d0): initialise the
-/// 12-byte counter template once (`gp+0x24e0`), copy it into the stack block, fill the block
+/// 12-byte counter template once (`gp+0x24e0`), copy it into the lent block, fill the block
 /// from the script arguments (type table at `gp+0xaf0`), resolve the target instance by the id
 /// in the block, attach a counter node (type 7) or allocate one (0x24 bytes, constructor
 /// 0x343768), then copy `luno_gLunoNil` to `out` and return the whole incoming `out`.
 pub fn world_obj_factory_counter(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x80, |c, frame| {
-        let buf = frame.wrapping_add(0x10);
+    lend(c, 0x0c, |c, buf| {
         let flag = gp.wrapping_add(GP_COUNTER_FLAG);
         if rd32(c, flag) == 0 {
             c.sw(COUNTER_TEMPLATE, 0xffff_ffff);
@@ -350,14 +338,13 @@ pub fn world_obj_factory_counter(c: &mut Cpu, out_full: u64, count: u64, params:
 
 /// `Result* WorldObjFactory_Floating(Result* out, int n, Arg* params)` (0x2fbab0): initialise
 /// the 32-byte floating template once (`gp+0x24e4`; the force scale comes from `gp-0x3394`),
-/// copy it into the stack block, fill from the script arguments (type table `0x445f28`), resolve
+/// copy it into the lent block, fill from the script arguments (type table `0x445f28`), resolve
 /// the instance and attach a floating node (type 0xe) or allocate one (0x7c bytes, constructor
 /// 0x34ec58), then copy `luno_gLunoNil` to `out` and return the whole incoming `out`.
 pub fn world_obj_factory_floating(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x90, |c, frame| {
-        let buf = frame.wrapping_add(0x10);
+    lend(c, 0x20, |c, buf| {
         let flag = gp.wrapping_add(GP_FLOATING_FLAG);
         if rd32(c, flag) == 0 {
             c.sw(FLOATING_TEMPLATE, 0xffff_ffff);
@@ -391,15 +378,14 @@ pub fn world_obj_factory_floating(c: &mut Cpu, out_full: u64, count: u64, params
 // --- WorldObjFactory_Boost (0x2fbec8). ---------------------------------------------------------
 
 /// `Result* WorldObjFactory_Boost(Result* out, int n, Arg* params)` (0x2fbec8): initialise the
-/// 36-byte boost template once (`gp+0x24ec`), copy it into the stack block, fill from the
+/// 36-byte boost template once (`gp+0x24ec`), copy it into the lent block, fill from the
 /// script arguments (type table `0x445f70`), resolve the instance and attach a boost node
 /// (type 8) or allocate one (0x50 bytes, constructor 0x341388 with the extra argument 8 and the
 /// block in `t0`), then copy `luno_gLunoNil` to `out` and return the whole incoming `out`.
 pub fn world_obj_factory_boost(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0xa0, |c, frame| {
-        let buf = frame.wrapping_add(0x10);
+    lend(c, 0x24, |c, buf| {
         let flag = gp.wrapping_add(GP_BOOST_FLAG);
         if rd32(c, flag) == 0 {
             c.sw(BOOST_TEMPLATE, 0xffff_ffff);
@@ -425,15 +411,14 @@ pub fn world_obj_factory_boost(c: &mut Cpu, out_full: u64, count: u64, params: u
 // --- WScriptFn_Modifier9 (0x2fcc20). -----------------------------------------------------------
 
 /// `Result* WScriptFn_Modifier9(Result* out, int n, Arg* params)` (0x2fcc20): initialise the
-/// 16-byte fence template once (`gp+0x2504`), copy it into the stack block, fill from the
+/// 16-byte fence template once (`gp+0x2504`), copy it into the lent block, fill from the
 /// script arguments (type table `0x446028`), resolve the instance and, when it has an active
 /// node, offer the block to `WorldObjFactory_AttachModifier` (type 9); then copy
 /// `luno_gLunoNil` to `out` and return the whole incoming `out`.
 pub fn wscript_fn_modifier9(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x80, |c, frame| {
-        let buf = frame.wrapping_add(0x10);
+    lend(c, 0x10, |c, buf| {
         let flag = gp.wrapping_add(GP_FENCE_FLAG);
         if rd32(c, flag) == 0 {
             c.sw(FENCE_TEMPLATE, 0xffff_ffff);
@@ -459,7 +444,7 @@ pub fn wscript_fn_modifier9(c: &mut Cpu, out_full: u64, count: u64, params: u64)
 // --- WScriptFn_AddPositionModifier (0x2fd758). -------------------------------------------------
 
 /// `Result* WScriptFn_AddPositionModifier(Result* out, int n, Arg* params)` (0x2fd758):
-/// initialise the 24-byte rider-position template once (`gp+0x2518`), copy it into the stack
+/// initialise the 24-byte rider-position template once (`gp+0x2518`), copy it into the lent
 /// block, fill from the script arguments (type table `0x446190`), resolve the instance, ask its
 /// active node whether it is movable, and when the record's being is not `-1`, query the
 /// being's position and transform matrices through its v-table, rotate the record's offset with
@@ -473,105 +458,106 @@ pub fn wscript_fn_add_position_modifier(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0xc0, |c, frame| {
-        let buf = frame.wrapping_add(0x10);
-        let flag = gp.wrapping_add(GP_ADDPOS_FLAG);
-        if rd32(c, flag) == 0 {
-            c.sw(ADDPOS_TEMPLATE, 0xffff_ffff);
-            c.sw(ADDPOS_TEMPLATE.wrapping_add(4), 0xffff_ffff);
-            c.sw(ADDPOS_TEMPLATE.wrapping_add(8), 0);
-            c.sw(ADDPOS_TEMPLATE.wrapping_add(0x0c), 0);
-            c.sw(ADDPOS_TEMPLATE.wrapping_add(0x10), 0);
-            c.sw(flag, 1);
-        }
-        let mut block = [0u32; 6];
+    let flag = gp.wrapping_add(GP_ADDPOS_FLAG);
+    if rd32(c, flag) == 0 {
+        c.sw(ADDPOS_TEMPLATE, 0xffff_ffff);
+        c.sw(ADDPOS_TEMPLATE.wrapping_add(4), 0xffff_ffff);
+        c.sw(ADDPOS_TEMPLATE.wrapping_add(8), 0);
+        c.sw(ADDPOS_TEMPLATE.wrapping_add(0x0c), 0);
+        c.sw(ADDPOS_TEMPLATE.wrapping_add(0x10), 0);
+        c.sw(flag, 1);
+    }
+    let mut block = [0u32; 6];
+    lend(c, 0x18, |c, buf| -> R<()> {
         copy_template(c, ADDPOS_TEMPLATE, buf, 0x18, &mut block)?;
         fill_params(c, ADDPOS_TYPES, buf, &mut block, count, params, 0x002f_d800);
-        let obj = lookup_instance(c, block[0]);
-        let active = rd32(c, obj.wrapping_add(INSTANCE_ACTIVE_NODE));
-        if active != 0 {
-            let vt = rd32(c, active.wrapping_add(NODE_VTABLE));
-            let delta = c.lh(vt.wrapping_add(NODE_QUERY_SLOT)) as u32;
-            let target = rd32(c, vt.wrapping_add(NODE_MOVABLE_SLOT));
-            let this = sx(active.wrapping_add(delta));
-            let movable = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])? != 0;
-            if movable {
-                let being = rd32(c, buf.wrapping_add(4));
-                let app = rd32(c, gp.wrapping_sub(GP_APP));
-                if being != 0xffff_ffff {
-                    let game = rd32(c, app.wrapping_add(APP_GAME));
-                    let ai = game_ai(c, game);
-                    let rider = ai_rider(c, ai, being);
-                    let being_obj = if rider == 0 {
-                        0
-                    } else {
-                        rider.wrapping_add(RIDER_BEING)
-                    };
-                    let rvt = rd32(c, being_obj);
-                    let pdelta = c.lh(rvt.wrapping_add(BEING_QUERY_SLOT)) as u32;
-                    let ptarget = rd32(c, rvt.wrapping_add(BEING_QUERY_SLOT + 4));
-                    let pthis = sx(being_obj.wrapping_add(pdelta));
-                    let pos_ptr_full = call_full(c, ptarget, [pthis, 0, 0, 0, 0, 0, 0, 0])?;
-                    let pos_ptr = pos_ptr_full as u32;
-                    let pos = c.peek_at(&[pos_ptr], |c| rdq(c, pos_ptr));
+        Ok(())
+    })?;
+    let obj = lookup_instance(c, block[0]);
+    let active = rd32(c, obj.wrapping_add(INSTANCE_ACTIVE_NODE));
+    if active != 0 {
+        let vt = rd32(c, active.wrapping_add(NODE_VTABLE));
+        let delta = c.lh(vt.wrapping_add(NODE_QUERY_SLOT)) as u32;
+        let target = rd32(c, vt.wrapping_add(NODE_MOVABLE_SLOT));
+        let this = sx(active.wrapping_add(delta));
+        let movable = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])? != 0;
+        if movable {
+            let being = block[1];
+            let app = rd32(c, gp.wrapping_sub(GP_APP));
+            if being != 0xffff_ffff {
+                let game = rd32(c, app.wrapping_add(APP_GAME));
+                let ai = game_ai(c, game);
+                let rider = ai_rider(c, ai, being);
+                let being_obj = if rider == 0 {
+                    0
+                } else {
+                    rider.wrapping_add(RIDER_BEING)
+                };
+                let rvt = rd32(c, being_obj);
+                let pdelta = c.lh(rvt.wrapping_add(BEING_QUERY_SLOT)) as u32;
+                let ptarget = rd32(c, rvt.wrapping_add(BEING_QUERY_SLOT + 4));
+                let pthis = sx(being_obj.wrapping_add(pdelta));
+                let pos_ptr_full = call_full(c, ptarget, [pthis, 0, 0, 0, 0, 0, 0, 0])?;
+                let pos_ptr = pos_ptr_full as u32;
+                let pos = c.peek_at(&[pos_ptr], |c| rdq(c, pos_ptr));
 
-                    let app2 = rd32(c, gp.wrapping_sub(GP_APP));
-                    let game2 = rd32(c, app2.wrapping_add(APP_GAME));
-                    let ai2 = game_ai(c, game2);
-                    let being2 = rd32(c, buf.wrapping_add(4));
-                    let rider2 = ai_rider(c, ai2, being2);
-                    let being_obj2 = if rider2 == 0 {
-                        0
-                    } else {
-                        rider2.wrapping_add(RIDER_BEING)
-                    };
-                    let rvt2 = rd32(c, being_obj2);
-                    let xdelta = c.lh(rvt2.wrapping_add(BEING_TRANSFORM_SLOT)) as u32;
-                    let xtarget = rd32(c, rvt2.wrapping_add(BEING_TRANSFORM_SLOT + 4));
-                    let xthis = sx(being_obj2.wrapping_add(xdelta));
-                    let xform_ptr_full = call_full(c, xtarget, [xthis, 0, 0, 0, 0, 0, 0, 0])?;
-                    let xform_ptr = xform_ptr_full as u32;
-                    let rows: [[VuF32; 4]; 4] = c.peek_at(&[xform_ptr], |c| {
-                        std::array::from_fn(|k| rdq(c, xform_ptr.wrapping_add(0x10 * k as u32)))
-                    });
-                    let off = [
-                        VuF32(rd32(c, buf.wrapping_add(8))),
-                        VuF32(rd32(c, buf.wrapping_add(0x0c))),
-                        VuF32(rd32(c, buf.wrapping_add(0x10))),
-                        VuF32::ZERO,
-                    ];
-                    let acc0: [VuF32; 4] = std::array::from_fn(|l| rows[0][l] * off[0]);
-                    let acc1: [VuF32; 4] =
-                        std::array::from_fn(|l| VuF32::madd(acc0[l], rows[1][l], off[1]));
-                    let acc2: [VuF32; 4] =
-                        std::array::from_fn(|l| VuF32::madd(acc1[l], rows[2][l], off[2]));
-                    let rotated: [VuF32; 4] =
-                        std::array::from_fn(|l| VuF32::madd(acc2[l], rows[3][l], off[3]));
-                    let final_pos: [VuF32; 4] = std::array::from_fn(|l| pos[l] + rotated[l]);
+                let app2 = rd32(c, gp.wrapping_sub(GP_APP));
+                let game2 = rd32(c, app2.wrapping_add(APP_GAME));
+                let ai2 = game_ai(c, game2);
+                let being2 = block[1];
+                let rider2 = ai_rider(c, ai2, being2);
+                let being_obj2 = if rider2 == 0 {
+                    0
+                } else {
+                    rider2.wrapping_add(RIDER_BEING)
+                };
+                let rvt2 = rd32(c, being_obj2);
+                let xdelta = c.lh(rvt2.wrapping_add(BEING_TRANSFORM_SLOT)) as u32;
+                let xtarget = rd32(c, rvt2.wrapping_add(BEING_TRANSFORM_SLOT + 4));
+                let xthis = sx(being_obj2.wrapping_add(xdelta));
+                let xform_ptr_full = call_full(c, xtarget, [xthis, 0, 0, 0, 0, 0, 0, 0])?;
+                let xform_ptr = xform_ptr_full as u32;
+                let rows: [[VuF32; 4]; 4] = c.peek_at(&[xform_ptr], |c| {
+                    std::array::from_fn(|k| rdq(c, xform_ptr.wrapping_add(0x10 * k as u32)))
+                });
+                let off = [
+                    VuF32(block[2]),
+                    VuF32(block[3]),
+                    VuF32(block[4]),
+                    VuF32::ZERO,
+                ];
+                let acc0: [VuF32; 4] = std::array::from_fn(|l| rows[0][l] * off[0]);
+                let acc1: [VuF32; 4] =
+                    std::array::from_fn(|l| VuF32::madd(acc0[l], rows[1][l], off[1]));
+                let acc2: [VuF32; 4] =
+                    std::array::from_fn(|l| VuF32::madd(acc1[l], rows[2][l], off[2]));
+                let rotated: [VuF32; 4] =
+                    std::array::from_fn(|l| VuF32::madd(acc2[l], rows[3][l], off[3]));
+                let final_pos: [VuF32; 4] = std::array::from_fn(|l| pos[l] + rotated[l]);
 
-                    // The old body's VU0 scratch leftovers before the modifier call.
-                    vu0_scratch::set_vf(c, 3, 0b1111, vec4(pos));
-                    vu0_scratch::set_vf(c, 4, 0b1111, vec4(rotated));
-                    vu0_scratch::set_vf(c, 5, 0b1111, vec4(final_pos));
-                    vu0_scratch::set_vf(c, 6, 0b1111, vec4(rows[2]));
-                    vu0_scratch::set_vf(c, 7, 0b1111, vec4(rows[3]));
-                    vu0_scratch::set_vf(c, 8, 0b1111, vec4(off));
-                    vu0_scratch::set_vf(c, 12, 0b1111, vec4(rotated));
-                    vu0_scratch::set_acc(c, 0b1111, vec4(acc2));
+                // The old body's VU0 scratch leftovers before the modifier call.
+                vu0_scratch::set_vf(c, 3, 0b1111, vec4(pos));
+                vu0_scratch::set_vf(c, 4, 0b1111, vec4(rotated));
+                vu0_scratch::set_vf(c, 5, 0b1111, vec4(final_pos));
+                vu0_scratch::set_vf(c, 6, 0b1111, vec4(rows[2]));
+                vu0_scratch::set_vf(c, 7, 0b1111, vec4(rows[3]));
+                vu0_scratch::set_vf(c, 8, 0b1111, vec4(off));
+                vu0_scratch::set_vf(c, 12, 0b1111, vec4(rotated));
+                vu0_scratch::set_acc(c, 0b1111, vec4(acc2));
 
-                    let pos_buf = frame.wrapping_add(0x30);
+                lend(c, 0x10, |c, pos_buf| {
                     wrq(c, pos_buf, final_pos);
                     call_full(
                         c,
                         MOD_OBJ_ADD_POSITION,
                         [sx(active), sx(pos_buf), 0, 0, 0, 0, 0, 0],
-                    )?;
-                }
+                    )
+                })?;
             }
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -844,7 +830,10 @@ mod tests {
         }
         let buf = c.g[T0][0] as u32;
         journal_words(c, buf, JOURNAL_CTOR, 9);
-        c.bus.write32(JOURNAL_CTOR + 0x40, c.g[T0][0] as u32);
+        // The block pointer is lent stack memory: one token, as `fakes::boundary` counts it.
+        let top = crate::difftest::SP;
+        let token = crate::difftest::vectors::value_or_stack(c.g[T0][0], &(top - 0x4000..top));
+        c.bus.write32(JOURNAL_CTOR + 0x40, token as u32);
         c.g[V0][0] = 0;
         c.pc = c.g[RA][0] as u32;
     }

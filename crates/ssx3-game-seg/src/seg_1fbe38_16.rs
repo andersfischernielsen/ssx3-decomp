@@ -129,19 +129,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -472,103 +459,101 @@ fn init_add_particle_defaults(c: &mut Cpu, gp: u32) {
 pub fn wof_add_particle_data(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0xd0, |c, _frame| {
-        if rd32(c, gp.wrapping_add(ADD_PARTICLE_FLAG_GP)) == 0 {
-            init_add_particle_defaults(c, gp);
-        }
-        let buf_full = call_full(
+    if rd32(c, gp.wrapping_add(ADD_PARTICLE_FLAG_GP)) == 0 {
+        init_add_particle_defaults(c, gp);
+    }
+    let buf_full = call_full(
+        c,
+        MEM_ALLOC_NAMED,
+        [
+            ADD_PARTICLE_DATA_SIZE,
+            sx(ADD_PARTICLE_DATA_NAME),
+            ALLOC_FLAGS,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let buf = buf_full as u32;
+    c.sw(buf.wrapping_add(ADD_PARTICLE_INST_ID), 0xffff_ffff);
+    copy_bytes(c, buf, ADD_PARTICLE_DEFAULTS, ADD_PARTICLE_BYTES);
+    fill_guest(
+        c,
+        buf,
+        ADD_PARTICLE_TYPES,
+        count,
+        params,
+        ADD_PARTICLE_FILL_HEAD,
+    );
+    let life = FpuF32(c.bus.read32(buf.wrapping_add(ADD_PARTICLE_LIFE)));
+    let life_r = FpuF32(c.bus.read32(buf.wrapping_add(ADD_PARTICLE_LIFE_R)));
+    if life.lt(life_r) {
+        c.bus.write32(buf.wrapping_add(ADD_PARTICLE_LIFE_R), life.0);
+    }
+    let id = c.bus.read32(buf.wrapping_add(ADD_PARTICLE_INST_ID));
+    let obj = lookup_instance(c, gp, id);
+    let active = rd32(c, obj.wrapping_add(INSTANCE_ACTIVE_NODE));
+    if active != 0 {
+        let vt = rd32(c, active.wrapping_add(NODE_VTABLE));
+        let delta = c.lh(vt.wrapping_add(VT_IS_MOVE_NODE)) as u32;
+        let func = rd32(c, vt.wrapping_add(VT_IS_MOVE_NODE + 4));
+        let is_move = call_full(
             c,
-            MEM_ALLOC_NAMED,
-            [
-                ADD_PARTICLE_DATA_SIZE,
-                sx(ADD_PARTICLE_DATA_NAME),
-                ALLOC_FLAGS,
-                0,
-                0,
-                0,
-                0,
-                0,
-            ],
+            func,
+            [sx(active.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
         )?;
-        let buf = buf_full as u32;
-        c.sw(buf.wrapping_add(ADD_PARTICLE_INST_ID), 0xffff_ffff);
-        copy_bytes(c, buf, ADD_PARTICLE_DEFAULTS, ADD_PARTICLE_BYTES);
-        fill_guest(
-            c,
-            buf,
-            ADD_PARTICLE_TYPES,
-            count,
-            params,
-            ADD_PARTICLE_FILL_HEAD,
-        );
-        let life = FpuF32(c.bus.read32(buf.wrapping_add(ADD_PARTICLE_LIFE)));
-        let life_r = FpuF32(c.bus.read32(buf.wrapping_add(ADD_PARTICLE_LIFE_R)));
-        if life.lt(life_r) {
-            c.bus.write32(buf.wrapping_add(ADD_PARTICLE_LIFE_R), life.0);
-        }
-        let id = c.bus.read32(buf.wrapping_add(ADD_PARTICLE_INST_ID));
-        let obj = lookup_instance(c, gp, id);
-        let active = rd32(c, obj.wrapping_add(INSTANCE_ACTIVE_NODE));
-        if active != 0 {
-            let vt = rd32(c, active.wrapping_add(NODE_VTABLE));
-            let delta = c.lh(vt.wrapping_add(VT_IS_MOVE_NODE)) as u32;
-            let func = rd32(c, vt.wrapping_add(VT_IS_MOVE_NODE + 4));
-            let is_move = call_full(
+        if is_move != 0 {
+            let vt2 = rd32(c, active.wrapping_add(NODE_VTABLE));
+            let delta2 = c.lh(vt2.wrapping_add(VT_GET_ROOT_TRANSFORM)) as u32;
+            let func2 = rd32(c, vt2.wrapping_add(VT_GET_ROOT_TRANSFORM + 4));
+            let mat = call_full(
                 c,
-                func,
-                [sx(active.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0],
-            )?;
-            if is_move != 0 {
-                let vt2 = rd32(c, active.wrapping_add(NODE_VTABLE));
-                let delta2 = c.lh(vt2.wrapping_add(VT_GET_ROOT_TRANSFORM)) as u32;
-                let func2 = rd32(c, vt2.wrapping_add(VT_GET_ROOT_TRANSFORM + 4));
-                let mat = call_full(
-                    c,
-                    func2,
-                    [sx(active.wrapping_add(delta2)), 0, 0, 0, 0, 0, 0, 0],
-                )? as u32;
-                let pos = rdq(c, mat.wrapping_add(MATRIX_ROW3));
-                if near_viewer(c, gp, pos, true)? {
-                    call_full(
-                        c,
-                        MODOBJ_ADD_PARTICLE,
-                        [sx(active), buf_full, 0, 0, 0, 0, 0, 0],
-                    )?;
-                    write_nil(c, out);
-                    return Ok(out_full);
-                }
-            }
-            call_full(c, BUILTIN_DELETE, [buf_full, 0, 0, 0, 0, 0, 0, 0])?;
-        } else {
-            let pos = rdq(c, obj.wrapping_add(INSTANCE_POSITION));
-            if near_viewer(c, gp, pos, false)? {
-                let node_full = call_full(
-                    c,
-                    MEM_ALLOC_NAMED,
-                    [
-                        PARTICLE_NODE_SIZE,
-                        sx(PARTICLE_NODE_NAME),
-                        ALLOC_FLAGS,
-                        0,
-                        0,
-                        0,
-                        0,
-                        0,
-                    ],
-                )?;
+                func2,
+                [sx(active.wrapping_add(delta2)), 0, 0, 0, 0, 0, 0, 0],
+            )? as u32;
+            let pos = rdq(c, mat.wrapping_add(MATRIX_ROW3));
+            if near_viewer(c, gp, pos, true)? {
                 call_full(
                     c,
-                    PARTICLE_CTOR,
-                    [node_full, 1, sx(obj), buf_full, 0, 0, 0, 0],
+                    MODOBJ_ADD_PARTICLE,
+                    [sx(active), buf_full, 0, 0, 0, 0, 0, 0],
                 )?;
                 write_nil(c, out);
                 return Ok(out_full);
             }
-            call_full(c, BUILTIN_DELETE, [buf_full, 0, 0, 0, 0, 0, 0, 0])?;
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+        call_full(c, BUILTIN_DELETE, [buf_full, 0, 0, 0, 0, 0, 0, 0])?;
+    } else {
+        let pos = rdq(c, obj.wrapping_add(INSTANCE_POSITION));
+        if near_viewer(c, gp, pos, false)? {
+            let node_full = call_full(
+                c,
+                MEM_ALLOC_NAMED,
+                [
+                    PARTICLE_NODE_SIZE,
+                    sx(PARTICLE_NODE_NAME),
+                    ALLOC_FLAGS,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                ],
+            )?;
+            call_full(
+                c,
+                PARTICLE_CTOR,
+                [node_full, 1, sx(obj), buf_full, 0, 0, 0, 0],
+            )?;
+            write_nil(c, out);
+            return Ok(out_full);
+        }
+        call_full(c, BUILTIN_DELETE, [buf_full, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_CollectItem (0x301120). --------------------------------------------------------
@@ -581,65 +566,63 @@ pub fn wof_add_particle_data(c: &mut Cpu, out_full: u64, count: u64, params: u64
 /// `self` (type 1); otherwise store int `0`. Returns the whole incoming `self`.
 pub fn wscript_fn_collect_item(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
-    with_frame(c, 0x80, |c, _frame| {
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being_full = sx(read_wscript_man(c, manager, |m| m.being) as u32);
-        let part_a = if being_full == u64::MAX {
-            0u64
-        } else {
-            call_being_entry(c, being_full as u32)?
-        };
-        if part_a == 0 {
-            store_int_result(c, out_full, 0)?;
-            return Ok(out_full);
-        }
-        if rd32(c, gp.wrapping_add(COLLECT_FLAG_GP)) == 0 {
-            c.sw(COLLECT_DEFAULTS, 0xffff_ffff);
-            c.sw(COLLECT_DEFAULTS.wrapping_add(4), 0xffff_ffff);
-            c.sw(gp.wrapping_add(COLLECT_FLAG_GP), 1);
-        }
-        let mut rec = [
-            rd32(c, COLLECT_DEFAULTS),
-            rd32(c, COLLECT_DEFAULTS.wrapping_add(4)),
-            rd32(c, COLLECT_DEFAULTS.wrapping_add(8)),
-        ];
-        fill_slice(
-            c,
-            &mut rec,
-            gp.wrapping_add(COLLECT_TYPES_GP),
-            count,
-            params,
-            COLLECT_FILL_HEAD,
-        );
-        if rec[0] != 0xffff_ffff {
-            let instance = if rec[1] != 0xffff_ffff {
-                rec[1]
-            } else {
-                let manager_now = rd32(c, gp.wrapping_add(GP_MANAGER));
-                let inst = read_wscript_man(c, manager_now, |m| m.inst);
-                rd32(c, inst.wrapping_add(INSTANCE_RID))
-            };
-            let manager_full = c.lw(gp.wrapping_add(GP_MANAGER));
-            call_full(
-                c,
-                WSCRIPT_MAN_COLLECT_ITEM,
-                [
-                    manager_full,
-                    being_full,
-                    sx(rec[0]),
-                    sx(instance),
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            store_int_result(c, out_full, 1)?;
-            return Ok(out_full);
-        }
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    let being_full = sx(read_wscript_man(c, manager, |m| m.being) as u32);
+    let part_a = if being_full == u64::MAX {
+        0u64
+    } else {
+        call_being_entry(c, being_full as u32)?
+    };
+    if part_a == 0 {
         store_int_result(c, out_full, 0)?;
-        Ok(out_full)
-    })
+        return Ok(out_full);
+    }
+    if rd32(c, gp.wrapping_add(COLLECT_FLAG_GP)) == 0 {
+        c.sw(COLLECT_DEFAULTS, 0xffff_ffff);
+        c.sw(COLLECT_DEFAULTS.wrapping_add(4), 0xffff_ffff);
+        c.sw(gp.wrapping_add(COLLECT_FLAG_GP), 1);
+    }
+    let mut rec = [
+        rd32(c, COLLECT_DEFAULTS),
+        rd32(c, COLLECT_DEFAULTS.wrapping_add(4)),
+        rd32(c, COLLECT_DEFAULTS.wrapping_add(8)),
+    ];
+    fill_slice(
+        c,
+        &mut rec,
+        gp.wrapping_add(COLLECT_TYPES_GP),
+        count,
+        params,
+        COLLECT_FILL_HEAD,
+    );
+    if rec[0] != 0xffff_ffff {
+        let instance = if rec[1] != 0xffff_ffff {
+            rec[1]
+        } else {
+            let manager_now = rd32(c, gp.wrapping_add(GP_MANAGER));
+            let inst = read_wscript_man(c, manager_now, |m| m.inst);
+            rd32(c, inst.wrapping_add(INSTANCE_RID))
+        };
+        let manager_full = c.lw(gp.wrapping_add(GP_MANAGER));
+        call_full(
+            c,
+            WSCRIPT_MAN_COLLECT_ITEM,
+            [
+                manager_full,
+                being_full,
+                sx(rec[0]),
+                sx(instance),
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+        store_int_result(c, out_full, 1)?;
+        return Ok(out_full);
+    }
+    store_int_result(c, out_full, 0)?;
+    Ok(out_full)
 }
 
 // --- WScriptFn_StartEvent (0x302048). ---------------------------------------------------------
@@ -652,64 +635,62 @@ pub fn wscript_fn_collect_item(c: &mut Cpu, out_full: u64, count: u64, params: u
 pub fn wscript_fn_start_event(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, _frame| {
-        if rd32(c, gp.wrapping_add(START_EVENT_FLAG_GP)) == 0 {
-            c.sw(START_EVENT_DEFAULTS, 0xffff_ffff);
-            c.sw(START_EVENT_DEFAULTS.wrapping_add(4), 0xffff_ffff);
-            c.sw(gp.wrapping_add(START_EVENT_FLAG_GP), 1);
+    if rd32(c, gp.wrapping_add(START_EVENT_FLAG_GP)) == 0 {
+        c.sw(START_EVENT_DEFAULTS, 0xffff_ffff);
+        c.sw(START_EVENT_DEFAULTS.wrapping_add(4), 0xffff_ffff);
+        c.sw(gp.wrapping_add(START_EVENT_FLAG_GP), 1);
+    }
+    let mut rec = [
+        rd32(c, START_EVENT_DEFAULTS),
+        rd32(c, START_EVENT_DEFAULTS.wrapping_add(4)),
+        rd32(c, START_EVENT_DEFAULTS.wrapping_add(8)),
+    ];
+    fill_slice(
+        c,
+        &mut rec,
+        gp.wrapping_add(START_EVENT_TYPES_GP),
+        count,
+        params,
+        START_EVENT_FILL_HEAD,
+    );
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    let being_full = sx(read_wscript_man(c, manager, |m| m.being) as u32);
+    let part_a = if being_full == u64::MAX {
+        0u64
+    } else {
+        call_being_entry(c, being_full as u32)?
+    };
+    if part_a != 0 {
+        let mode_arg = sx(rec[0]);
+        let cmd_full = sx(rec[1]);
+        let id_in_range = mode_arg < 8u64;
+        let app = rd32(c, gp.wrapping_sub(GP_APP_SUB));
+        let game = rd32(c, app.wrapping_add(APP_GAME));
+        let section_full = c.read_object::<GameModule, _>(game, |g| g.section_man);
+        let section_full = sx(section_full);
+        let mut mode: u64 = 0;
+        if id_in_range {
+            let table = SECTION_MODE_TABLE.wrapping_add((mode_arg as u32).wrapping_shl(2));
+            mode = c.lw(table);
         }
-        let mut rec = [
-            rd32(c, START_EVENT_DEFAULTS),
-            rd32(c, START_EVENT_DEFAULTS.wrapping_add(4)),
-            rd32(c, START_EVENT_DEFAULTS.wrapping_add(8)),
-        ];
-        fill_slice(
-            c,
-            &mut rec,
-            gp.wrapping_add(START_EVENT_TYPES_GP),
-            count,
-            params,
-            START_EVENT_FILL_HEAD,
-        );
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being_full = sx(read_wscript_man(c, manager, |m| m.being) as u32);
-        let part_a = if being_full == u64::MAX {
-            0u64
-        } else {
-            call_being_entry(c, being_full as u32)?
-        };
-        if part_a != 0 {
-            let mode_arg = sx(rec[0]);
-            let cmd_full = sx(rec[1]);
-            let id_in_range = mode_arg < 8u64;
-            let app = rd32(c, gp.wrapping_sub(GP_APP_SUB));
-            let game = rd32(c, app.wrapping_add(APP_GAME));
-            let section_full = c.read_object::<GameModule, _>(game, |g| g.section_man);
-            let section_full = sx(section_full);
-            let mut mode: u64 = 0;
-            if id_in_range {
-                let table = SECTION_MODE_TABLE.wrapping_add((mode_arg as u32).wrapping_shl(2));
-                mode = c.lw(table);
-            }
-            if cmd_full == 0 {
-                if mode != SECTION_MODE_FREERIDE {
-                    let manager_full = c.lw(gp.wrapping_add(GP_MANAGER));
-                    call_full(
-                        c,
-                        WSCRIPT_MAN_DEACTIVATE_ALL,
-                        [manager_full, 0, 0, 0, 0, 0, 0, 0],
-                    )?;
-                }
+        if cmd_full == 0 {
+            if mode != SECTION_MODE_FREERIDE {
+                let manager_full = c.lw(gp.wrapping_add(GP_MANAGER));
                 call_full(
                     c,
-                    SECTION_EVENT_BEGIN,
-                    [section_full, mode, 0, 0, 0, 0, 0, 0],
+                    WSCRIPT_MAN_DEACTIVATE_ALL,
+                    [manager_full, 0, 0, 0, 0, 0, 0, 0],
                 )?;
             }
+            call_full(
+                c,
+                SECTION_EVENT_BEGIN,
+                [section_full, mode, 0, 0, 0, 0, 0, 0],
+            )?;
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

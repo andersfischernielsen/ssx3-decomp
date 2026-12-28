@@ -11,16 +11,17 @@
 //! `libmpeg_SetIpuMpeg1Bit` and the libmpeg helpers are called by address through their slots.
 //!
 //! `libmpeg_Errorf` (0x00403470) formats its message with the owned `sprintf`
-//! (`ssx3_game_sys::printf::sprintf_entry`) into a lent `0x120`-byte stack frame and hands the
-//! buffer to `libmpeg_Error`; the buffer is lent to that one call (the accepted bridge), no
-//! register-level callee writes it. The varargs `a2`/`a3`/`t0`..`t3` are forwarded as the
-//! register slots, the stack slots are read from the frame start as the old body's `sprintf`
-//! did.
+//! (`ssx3_game_sys::printf::sprintf_entry`) into a `0x100`-byte buffer at the start of a lent
+//! `0x120`-byte block (`scratch::lend`, the old frame size) and hands the buffer to
+//! `libmpeg_Error`; the buffer is lent to that one call (the accepted bridge), no register-level
+//! callee writes it. The varargs `a2`/`a3`/`t0`..`t3` are forwarded as the register slots, the
+//! stack slots are read from the buffer start as the old body's `sprintf` did (its caller's `sp`
+//! was the buffer start).
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the typed stack buffers `libmpeg_Error` lends to `libmpeg_DispatchCallback` and the
-//! `libmpeg_Errorf` frame), stale argument registers for callees that ignore them, and dead `v0`
-//! leftovers of void functions whose old epilogue leaves a computed/callee result (the
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (the
+//! `{0, message}` block `libmpeg_Error` gives `libmpeg_DispatchCallback` and the `libmpeg_Errorf`
+//! buffer are lent guest memory), stale argument registers for callees that ignore them, and dead
+//! `v0` leftovers of void functions whose old epilogue leaves a computed/callee result (the
 //! `0x70001800` leftover of `libmpeg_InitSprBuffers`, the callee results of `libmpeg_ResetIpu`/
 //! `libmpeg_DefaultErrorPrint`/`libmpeg_AddBsDmaChain`/`libmpeg_OutputLastPicture`/
 //! `libmpeg_Error`). Event back-edge delivery in the 60 Hz fixtures is never due because native
@@ -32,6 +33,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::sprintf_entry;
 
 type R<T> = Result<T, Unwound>;
@@ -155,17 +157,9 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`, restoring `sp` on normal return.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
+/// `libmpeg_Errorf`'s lent block: the old body's `0x120`-byte frame, the `0x100`-byte message
+/// buffer at its start (the slack keeps an overlong message out of the caller's frame).
+const ERRORF_BUFFER: u32 = 0x120;
 
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
     if r.is_ok() {
@@ -619,16 +613,17 @@ pub fn libmpeg_default_error_print(c: &mut Cpu, message_full: u64) -> R<()> {
 // --- libmpeg_Errorf (0x00403470). --------------------------------------------------------------
 
 /// `void libmpeg_Errorf(Mpeg *m, const char *fmt, ...)` (0x403470): format `fmt` with the
-/// forwarded varargs (`a2`, `a3`, `t0`..`t3`) into a `0x100`-byte buffer in a `0x120`-byte
-/// frame and report it through `libmpeg_Error(m, buffer)`. The buffer is lent to that one call.
+/// forwarded varargs (`a2`, `a3`, `t0`..`t3`) into a `0x100`-byte buffer at the start of a lent
+/// `0x120`-byte block and report it through `libmpeg_Error(m, buffer)`. The buffer is lent to
+/// that one call.
 pub fn libmpeg_errorf(c: &mut Cpu, mpeg_full: u64, fmt_full: u64, varargs: [u64; 6]) -> R<()> {
-    with_stack(c, 0x120, |c, frame| {
+    lend(c, ERRORF_BUFFER, |c, buf| {
         // The old `sprintf` read its stack argument slots from the caller's `sp`, which is the
-        // frame start (the buffer itself).
-        sprintf_entry(c, frame, fmt_full as u32, &varargs, frame);
-        call_full(c, LIBMPEG_ERROR, [mpeg_full, sx(frame), 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+        // buffer start.
+        sprintf_entry(c, buf, fmt_full as u32, &varargs, buf);
+        call_full(c, LIBMPEG_ERROR, [mpeg_full, sx(buf), 0, 0, 0, 0, 0, 0])
+    })?;
+    Ok(())
 }
 
 fn a_libmpeg_errorf(c: &mut Cpu) {
@@ -645,21 +640,19 @@ fn a_libmpeg_errorf(c: &mut Cpu) {
 /// `void libmpeg_reportError(int* dec, const char* message)` (0x4034a8): when the decoder links
 /// back to a handle (`dec+0x858`), the decoder pointer is non-null and the callback flag (`+0xc`)
 /// is set, queue the message through `libmpeg_DispatchCallback` in an 8-byte `{0, message}`
-/// stack block; otherwise print it through `libmpeg_DefaultErrorPrint`.
+/// lent block; otherwise print it through `libmpeg_DefaultErrorPrint`.
 pub fn libmpeg_error(c: &mut Cpu, dec_full: u64, message_full: u64) -> R<()> {
     let dec = dec_full as u32;
     let link = c.lw(dec.wrapping_add(DEC_CALLBACK));
     if link != 0 && dec_full != 0 && c.lw(dec.wrapping_add(DEC_CB_FLAG)) != 0 {
-        with_stack(c, 0x20, |c, frame| {
-            let frame_full = sx(frame);
-            c.sw(frame.wrapping_add(4), message_full);
-            c.sw(frame, 0);
+        lend(c, 8, |c, block| {
+            c.sw(block.wrapping_add(4), message_full);
+            c.sw(block, 0);
             call_full(
                 c,
                 LIBMPEG_DISPATCH_CALLBACK,
-                [link, frame_full, 0, 0, 0, 0, 0, 0],
-            )?;
-            Ok(())
+                [link, sx(block), 0, 0, 0, 0, 0, 0],
+            )
         })?;
     } else {
         call_full(c, LIBMPEG_PRINT_ERROR, [message_full, 0, 0, 0, 0, 0, 0, 0])?;

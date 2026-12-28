@@ -10,12 +10,14 @@
 //! below. Calls into code that is still register-level stay `call_full`/`gcall` calls by address
 //! with whole 64-bit argument lanes (the virtual methods, the move-node adds, the particle manager,
 //! the audio interface, the random helper, the Luno register accessor and `cRider_flagEventWorld`),
-//! so the call logs match the generated bodies'. `MEM_copy` is still called with the old frame's
-//! `frame+0x10` scratch destination for the call log, but the typed body builds the parameter
-//! record from the template source and the argument records directly and never reads callee-written
-//! stack scratch back. The old one-time default writes and the 12-byte `luno_gLunoNil` result copy
+//! so the call logs match the generated bodies'. `MEM_copy` is still called with a lent guest
+//! buffer of the copy's size (`scratch::lend`) as its destination for the call log, and the
+//! reverse parent add gets its offset vector in a lent 16-byte buffer; the typed body builds the
+//! parameter record from the template source and the argument records directly and never reads
+//! callee-written guest scratch back. The old one-time default writes and the 12-byte
+//! `luno_gLunoNil` result copy
 //! stay in guest memory. An argument index outside the record halts with a diagnostic instead of
-//! writing past the old stack buffer (unreached by the fixtures and real script data).
+//! writing past the record (unreached by the fixtures and real script data).
 //!
 //! Floats: the argument loop's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`),
 //! matching the old bits; the float arguments to `Rand_FloatRange` and the magnet add are the raw
@@ -35,6 +37,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::{wscript_being, wscript_inst};
 
@@ -139,19 +142,6 @@ const RIDER_COMMAND_COPY_LEN: u32 = 0x10;
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -268,39 +258,37 @@ pub fn wscript_fn_add_magnet_modifier(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        if rd32(c, gp.wrapping_add(MAGNET_INIT_FLAG)) == 0 {
-            c.sw(MAGNET_TEMPLATE, 0xffff_ffff);
-            c.sw(MAGNET_TEMPLATE.wrapping_add(4), 0x43c8_0000);
-            c.sw(MAGNET_TEMPLATE.wrapping_add(8), 0x41f0_0000);
-            c.sw(gp.wrapping_add(MAGNET_INIT_FLAG), 1);
-        }
-        let mut block = [0u32; 4];
-        copy_template(c, MAGNET_TEMPLATE, &mut block);
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, 0xffff_ffff);
-        gcall(c, MEM_COPY, &[buf, MAGNET_TEMPLATE, MAGNET_COPY_LEN][..])?;
-        fill_record(c, &mut block, count, params, MAGNET_TYPES, MAGNET_FILL_HEAD)?;
-        let obj = lookup_instance(c, block[0]);
-        if obj != 0 {
-            let node = rd32(c, obj.wrapping_add(INSTANCE_ACTIVE_NODE));
-            if node != 0 {
-                let movable = vcall(c, node, VT_IS_MOVE_NODE, 0)?;
-                if movable != 0 {
-                    let root_full = vcall(c, node, VT_GET_ROOT_TRANSFORM, 0)?;
-                    c.f[12] = block[1];
-                    c.f[13] = block[2];
-                    call_full(
-                        c,
-                        MOVE_NODE_ADD_MAGNET,
-                        [sx(node), root_full, 0, 0, 0, 0, 0, 0],
-                    )?;
-                }
+    if rd32(c, gp.wrapping_add(MAGNET_INIT_FLAG)) == 0 {
+        c.sw(MAGNET_TEMPLATE, 0xffff_ffff);
+        c.sw(MAGNET_TEMPLATE.wrapping_add(4), 0x43c8_0000);
+        c.sw(MAGNET_TEMPLATE.wrapping_add(8), 0x41f0_0000);
+        c.sw(gp.wrapping_add(MAGNET_INIT_FLAG), 1);
+    }
+    let mut block = [0u32; 4];
+    copy_template(c, MAGNET_TEMPLATE, &mut block);
+    lend(c, MAGNET_COPY_LEN, |c, buf| {
+        gcall(c, MEM_COPY, &[buf, MAGNET_TEMPLATE, MAGNET_COPY_LEN][..])
+    })?;
+    fill_record(c, &mut block, count, params, MAGNET_TYPES, MAGNET_FILL_HEAD)?;
+    let obj = lookup_instance(c, block[0]);
+    if obj != 0 {
+        let node = rd32(c, obj.wrapping_add(INSTANCE_ACTIVE_NODE));
+        if node != 0 {
+            let movable = vcall(c, node, VT_IS_MOVE_NODE, 0)?;
+            if movable != 0 {
+                let root_full = vcall(c, node, VT_GET_ROOT_TRANSFORM, 0)?;
+                c.f[12] = block[1];
+                c.f[13] = block[2];
+                call_full(
+                    c,
+                    MOVE_NODE_ADD_MAGNET,
+                    [sx(node), root_full, 0, 0, 0, 0, 0, 0],
+                )?;
             }
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_MultiParticleControl (0x00306cb0). ---------------------------------------------
@@ -319,45 +307,43 @@ pub fn wscript_fn_multi_particle_control(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        if rd32(c, gp.wrapping_add(MULTI_PARTICLE_INIT_FLAG)) == 0 {
-            c.sw(MULTI_PARTICLE_TEMPLATE, 0);
-            c.sw(MULTI_PARTICLE_TEMPLATE.wrapping_add(4), 0xffff_ffff);
-            c.sw(MULTI_PARTICLE_TEMPLATE.wrapping_add(8), 0);
-            c.sw(gp.wrapping_add(MULTI_PARTICLE_INIT_FLAG), 1);
-        }
-        let mut block = [0u32; 4];
-        copy_template(c, MULTI_PARTICLE_TEMPLATE, &mut block);
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf.wrapping_add(4), 0xffff_ffff);
+    if rd32(c, gp.wrapping_add(MULTI_PARTICLE_INIT_FLAG)) == 0 {
+        c.sw(MULTI_PARTICLE_TEMPLATE, 0);
+        c.sw(MULTI_PARTICLE_TEMPLATE.wrapping_add(4), 0xffff_ffff);
+        c.sw(MULTI_PARTICLE_TEMPLATE.wrapping_add(8), 0);
+        c.sw(gp.wrapping_add(MULTI_PARTICLE_INIT_FLAG), 1);
+    }
+    let mut block = [0u32; 4];
+    copy_template(c, MULTI_PARTICLE_TEMPLATE, &mut block);
+    lend(c, MULTI_PARTICLE_COPY_LEN, |c, buf| {
         gcall(
             c,
             MEM_COPY,
             &[buf, MULTI_PARTICLE_TEMPLATE, MULTI_PARTICLE_COPY_LEN][..],
-        )?;
-        fill_record(
-            c,
-            &mut block,
-            count,
-            params,
-            MULTI_PARTICLE_TYPES,
-            MULTI_PARTICLE_FILL_HEAD,
-        )?;
-        let obj = lookup_instance(c, block[1]);
-        if obj != 0 {
-            let target = if block[2] == 0 {
-                MULTI_PARTICLE_ADD_INST
-            } else {
-                MULTI_PARTICLE_REM_INST
-            };
-            let arg0 = sx(rd32(c, gp.wrapping_add(GP_MULTI_PARTICLE_MGR)));
-            let arg1 = sx(block[0]);
-            let arg2 = sx(rd32(c, obj.wrapping_add(INSTANCE_RID)));
-            call_full(c, target, [arg0, arg1, arg2, 0, 0, 0, 0, 0])?;
-        }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+        )
+    })?;
+    fill_record(
+        c,
+        &mut block,
+        count,
+        params,
+        MULTI_PARTICLE_TYPES,
+        MULTI_PARTICLE_FILL_HEAD,
+    )?;
+    let obj = lookup_instance(c, block[1]);
+    if obj != 0 {
+        let target = if block[2] == 0 {
+            MULTI_PARTICLE_ADD_INST
+        } else {
+            MULTI_PARTICLE_REM_INST
+        };
+        let arg0 = sx(rd32(c, gp.wrapping_add(GP_MULTI_PARTICLE_MGR)));
+        let arg1 = sx(block[0]);
+        let arg2 = sx(rd32(c, obj.wrapping_add(INSTANCE_RID)));
+        call_full(c, target, [arg0, arg1, arg2, 0, 0, 0, 0, 0])?;
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_AddParentModifierRev (0x002fdc60). ---------------------------------------------
@@ -378,50 +364,48 @@ pub fn wscript_fn_add_parent_modifier_rev(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x90, |c, frame| {
-        if rd32(c, gp.wrapping_add(PARENT_REV_INIT_FLAG)) == 0 {
-            c.sw(PARENT_REV_TEMPLATE, 0xffff_ffff);
-            c.sw(PARENT_REV_TEMPLATE.wrapping_add(4), 0xffff_ffff);
-            c.sw(PARENT_REV_TEMPLATE.wrapping_add(8), 0);
-            c.sw(PARENT_REV_TEMPLATE.wrapping_add(0x0c), 0);
-            c.sw(PARENT_REV_TEMPLATE.wrapping_add(0x10), 0);
-            c.sw(PARENT_REV_TEMPLATE.wrapping_add(0x14), 0);
-            c.sw(gp.wrapping_add(PARENT_REV_INIT_FLAG), 1);
-        }
-        let mut block = [0u32; 7];
-        copy_template(c, PARENT_REV_TEMPLATE, &mut block);
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, 0xffff_ffff);
-        c.sw(buf.wrapping_add(4), 0xffff_ffff);
+    if rd32(c, gp.wrapping_add(PARENT_REV_INIT_FLAG)) == 0 {
+        c.sw(PARENT_REV_TEMPLATE, 0xffff_ffff);
+        c.sw(PARENT_REV_TEMPLATE.wrapping_add(4), 0xffff_ffff);
+        c.sw(PARENT_REV_TEMPLATE.wrapping_add(8), 0);
+        c.sw(PARENT_REV_TEMPLATE.wrapping_add(0x0c), 0);
+        c.sw(PARENT_REV_TEMPLATE.wrapping_add(0x10), 0);
+        c.sw(PARENT_REV_TEMPLATE.wrapping_add(0x14), 0);
+        c.sw(gp.wrapping_add(PARENT_REV_INIT_FLAG), 1);
+    }
+    let mut block = [0u32; 7];
+    copy_template(c, PARENT_REV_TEMPLATE, &mut block);
+    lend(c, PARENT_REV_COPY_LEN, |c, buf| {
         gcall(
             c,
             MEM_COPY,
             &[buf, PARENT_REV_TEMPLATE, PARENT_REV_COPY_LEN][..],
-        )?;
-        fill_record(
-            c,
-            &mut block,
-            count,
-            params,
-            PARENT_REV_TYPES,
-            PARENT_REV_FILL_HEAD,
-        )?;
-        let first_inst = lookup_instance(c, block[0]);
-        if block[1] != 0xffff_ffff {
-            let first_node = rd32(c, first_inst.wrapping_add(INSTANCE_ACTIVE_NODE));
-            if first_node != 0 {
-                let is_dead = vcall(c, first_node, VT_IS_TYPE, IS_TYPE_DEAD)?;
-                if is_dead == 0 {
-                    let second_inst = lookup_instance(c, block[1]);
-                    let second_node = if second_inst == 0 {
-                        0
-                    } else {
-                        rd32(c, second_inst.wrapping_add(INSTANCE_ACTIVE_NODE))
-                    };
-                    if second_node != 0 {
-                        let movable = vcall(c, second_node, VT_IS_MOVE_NODE, 0)?;
-                        if movable != 0 {
-                            let off_ptr = frame.wrapping_add(0x30);
+        )
+    })?;
+    fill_record(
+        c,
+        &mut block,
+        count,
+        params,
+        PARENT_REV_TYPES,
+        PARENT_REV_FILL_HEAD,
+    )?;
+    let first_inst = lookup_instance(c, block[0]);
+    if block[1] != 0xffff_ffff {
+        let first_node = rd32(c, first_inst.wrapping_add(INSTANCE_ACTIVE_NODE));
+        if first_node != 0 {
+            let is_dead = vcall(c, first_node, VT_IS_TYPE, IS_TYPE_DEAD)?;
+            if is_dead == 0 {
+                let second_inst = lookup_instance(c, block[1]);
+                let second_node = if second_inst == 0 {
+                    0
+                } else {
+                    rd32(c, second_inst.wrapping_add(INSTANCE_ACTIVE_NODE))
+                };
+                if second_node != 0 {
+                    let movable = vcall(c, second_node, VT_IS_MOVE_NODE, 0)?;
+                    if movable != 0 {
+                        lend(c, 0x10, |c, off_ptr| {
                             c.sw(off_ptr, block[3] as u64);
                             c.sw(off_ptr.wrapping_add(4), block[4] as u64);
                             c.sw(off_ptr.wrapping_add(8), block[5] as u64);
@@ -440,15 +424,15 @@ pub fn wscript_fn_add_parent_modifier_rev(
                                     0,
                                     0,
                                 ],
-                            )?;
-                        }
+                            )
+                        })?;
                     }
                 }
             }
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_StopObjectLoop (0x00300260). ---------------------------------------------------
@@ -461,42 +445,40 @@ pub fn wscript_fn_add_parent_modifier_rev(
 pub fn wscript_fn_stop_object_loop(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        if rd32(c, gp.wrapping_add(STOP_LOOP_INIT_FLAG)) == 0 {
-            c.sw(STOP_LOOP_TEMPLATE, 0xffff_ffff);
-            c.sw(STOP_LOOP_TEMPLATE.wrapping_add(4), 0xffff_ffff);
-            c.sw(STOP_LOOP_TEMPLATE.wrapping_add(8), 0xffff_ffff);
-            c.sw(gp.wrapping_add(STOP_LOOP_INIT_FLAG), 1);
-        }
-        let mut block = [0u32; 4];
-        copy_template(c, STOP_LOOP_TEMPLATE, &mut block);
-        let buf = frame.wrapping_add(0x10);
-        c.sw(buf, 0xffff_ffff);
+    if rd32(c, gp.wrapping_add(STOP_LOOP_INIT_FLAG)) == 0 {
+        c.sw(STOP_LOOP_TEMPLATE, 0xffff_ffff);
+        c.sw(STOP_LOOP_TEMPLATE.wrapping_add(4), 0xffff_ffff);
+        c.sw(STOP_LOOP_TEMPLATE.wrapping_add(8), 0xffff_ffff);
+        c.sw(gp.wrapping_add(STOP_LOOP_INIT_FLAG), 1);
+    }
+    let mut block = [0u32; 4];
+    copy_template(c, STOP_LOOP_TEMPLATE, &mut block);
+    lend(c, STOP_LOOP_COPY_LEN, |c, buf| {
         gcall(
             c,
             MEM_COPY,
             &[buf, STOP_LOOP_TEMPLATE, STOP_LOOP_COPY_LEN][..],
-        )?;
-        fill_record(
+        )
+    })?;
+    fill_record(
+        c,
+        &mut block,
+        count,
+        params,
+        STOP_LOOP_TYPES,
+        STOP_LOOP_FILL_HEAD,
+    )?;
+    let obj = lookup_instance(c, block[0]);
+    if obj != 0 {
+        let audio_full = call_full(c, AUDIO_GET_INSTANCE, [0; 8])?;
+        call_full(
             c,
-            &mut block,
-            count,
-            params,
-            STOP_LOOP_TYPES,
-            STOP_LOOP_FILL_HEAD,
+            AUDIO_STOP_OBJECT_LOOP,
+            [audio_full, sx(obj), sx(block[1]), sx(block[2]), 0, 0, 0, 0],
         )?;
-        let obj = lookup_instance(c, block[0]);
-        if obj != 0 {
-            let audio_full = call_full(c, AUDIO_GET_INSTANCE, [0; 8])?;
-            call_full(
-                c,
-                AUDIO_STOP_OBJECT_LOOP,
-                [audio_full, sx(obj), sx(block[1]), sx(block[2]), 0, 0, 0, 0],
-            )?;
-        }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_RandRange (0x00303598). --------------------------------------------------------
@@ -509,34 +491,33 @@ pub fn wscript_fn_stop_object_loop(c: &mut Cpu, out_full: u64, count: u64, param
 pub fn wscript_fn_rand_range(c: &mut Cpu, self_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let self_lo = self_full as u32;
-    with_frame(c, 0x80, |c, frame| {
-        if rd32(c, gp.wrapping_add(RAND_RANGE_INIT_FLAG)) == 0 {
-            c.sw(RAND_RANGE_TEMPLATE, 0);
-            c.sw(RAND_RANGE_TEMPLATE.wrapping_add(4), 0x3f80_0000);
-            c.sw(gp.wrapping_add(RAND_RANGE_INIT_FLAG), 1);
-        }
-        let mut block = [0u32; 3];
-        copy_template(c, RAND_RANGE_TEMPLATE, &mut block);
-        let buf = frame.wrapping_add(0x10);
+    if rd32(c, gp.wrapping_add(RAND_RANGE_INIT_FLAG)) == 0 {
+        c.sw(RAND_RANGE_TEMPLATE, 0);
+        c.sw(RAND_RANGE_TEMPLATE.wrapping_add(4), 0x3f80_0000);
+        c.sw(gp.wrapping_add(RAND_RANGE_INIT_FLAG), 1);
+    }
+    let mut block = [0u32; 3];
+    copy_template(c, RAND_RANGE_TEMPLATE, &mut block);
+    lend(c, RAND_RANGE_COPY_LEN, |c, buf| {
         gcall(
             c,
             MEM_COPY,
             &[buf, RAND_RANGE_TEMPLATE, RAND_RANGE_COPY_LEN][..],
-        )?;
-        let kinds = gp.wrapping_add(GP_RAND_KINDS);
-        fill_record(c, &mut block, count, params, kinds, RAND_RANGE_FILL_HEAD)?;
-        c.f[13] = block[1];
-        c.f[12] = block[0];
-        let _ = call_full(c, RAND_FLOAT_RANGE, [0; 8])?;
-        let rand_bits = c.f[0];
-        c.sw(
-            self_lo.wrapping_add(RAND_RANGE_SELF_TYPE_OFF),
-            RAND_RANGE_SELF_TYPE as u64,
-        );
-        let slot_full = call_full(c, LUNO_REGISTER_AS_FLOAT, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
-        c.bus.write32(slot_full as u32, rand_bits);
-        Ok(self_full)
-    })
+        )
+    })?;
+    let kinds = gp.wrapping_add(GP_RAND_KINDS);
+    fill_record(c, &mut block, count, params, kinds, RAND_RANGE_FILL_HEAD)?;
+    c.f[13] = block[1];
+    c.f[12] = block[0];
+    let _ = call_full(c, RAND_FLOAT_RANGE, [0; 8])?;
+    let rand_bits = c.f[0];
+    c.sw(
+        self_lo.wrapping_add(RAND_RANGE_SELF_TYPE_OFF),
+        RAND_RANGE_SELF_TYPE as u64,
+    );
+    let slot_full = call_full(c, LUNO_REGISTER_AS_FLOAT, [self_full, 0, 0, 0, 0, 0, 0, 0])?;
+    c.bus.write32(slot_full as u32, rand_bits);
+    Ok(self_full)
 }
 
 // --- WScriptFn_RiderCommand (0x002ff850). -----------------------------------------------------
@@ -550,53 +531,52 @@ pub fn wscript_fn_rand_range(c: &mut Cpu, self_full: u64, count: u64, params: u6
 pub fn wscript_fn_rider_command(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        if rd32(c, gp.wrapping_add(RIDER_COMMAND_INIT_FLAG)) == 0 {
-            c.sw(RIDER_COMMAND_TEMPLATE, 0xffff_ffff);
-            c.sw(RIDER_COMMAND_TEMPLATE.wrapping_add(4), 0);
-            c.sw(RIDER_COMMAND_TEMPLATE.wrapping_add(8), 0);
-            c.sw(gp.wrapping_add(RIDER_COMMAND_INIT_FLAG), 1);
-        }
-        let mut block = [0u32; 4];
-        copy_template(c, RIDER_COMMAND_TEMPLATE, &mut block);
-        let buf = frame.wrapping_add(0x10);
+    if rd32(c, gp.wrapping_add(RIDER_COMMAND_INIT_FLAG)) == 0 {
+        c.sw(RIDER_COMMAND_TEMPLATE, 0xffff_ffff);
+        c.sw(RIDER_COMMAND_TEMPLATE.wrapping_add(4), 0);
+        c.sw(RIDER_COMMAND_TEMPLATE.wrapping_add(8), 0);
+        c.sw(gp.wrapping_add(RIDER_COMMAND_INIT_FLAG), 1);
+    }
+    let mut block = [0u32; 4];
+    copy_template(c, RIDER_COMMAND_TEMPLATE, &mut block);
+    lend(c, RIDER_COMMAND_COPY_LEN, |c, buf| {
         gcall(
             c,
             MEM_COPY,
             &[buf, RIDER_COMMAND_TEMPLATE, RIDER_COMMAND_COPY_LEN][..],
-        )?;
-        fill_record(
+        )
+    })?;
+    fill_record(
+        c,
+        &mut block,
+        count,
+        params,
+        RIDER_COMMAND_TYPES,
+        RIDER_COMMAND_FILL_HEAD,
+    )?;
+    if block[0] == 0xffff_ffff {
+        block[0] = wscript_being(c) as u32;
+    }
+    let app = rd32(c, gp.wrapping_sub(GP_APP));
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let riders = c.read_object::<Ai, _>(ai, |a| a.riders);
+    let Some(&rider) = riders.get(block[0] as usize) else {
+        (c.hooks.fatal)(
             c,
-            &mut block,
-            count,
-            params,
-            RIDER_COMMAND_TYPES,
-            RIDER_COMMAND_FILL_HEAD,
-        )?;
-        if block[0] == 0xffff_ffff {
-            block[0] = wscript_being(c) as u32;
-        }
-        let app = rd32(c, gp.wrapping_sub(GP_APP));
-        let game = rd32(c, app.wrapping_add(APP_GAME));
-        let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
-        let riders = c.read_object::<Ai, _>(ai, |a| a.riders);
-        let Some(&rider) = riders.get(block[0] as usize) else {
-            (c.hooks.fatal)(
-                c,
-                0x002f_f850,
-                "script rider index outside the AI rider table",
-            );
-            return Ok(out_full);
-        };
-        c.f[12] = block[2];
-        call_full(
-            c,
-            RIDER_FLAG_EVENT_WORLD,
-            [sx(rider), sx(block[1]), 0, 0, 0, 0, 0, 0],
-        )?;
-        write_nil(c, out);
-        Ok(out_full)
-    })
+            0x002f_f850,
+            "script rider index outside the AI rider table",
+        );
+        return Ok(out_full);
+    };
+    c.f[12] = block[2];
+    call_full(
+        c,
+        RIDER_FLAG_EVENT_WORLD,
+        [sx(rider), sx(block[1]), 0, 0, 0, 0, 0, 0],
+    )?;
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -840,9 +820,12 @@ mod tests {
     // --- Gated fake callees. -------------------------------------------------------------------
 
     fn gated(c: &mut Cpu, target: u32, cfg: u32, journal: u32, argc: usize, floats: usize) {
+        // A pointer into lent stack memory is one token, as `fakes::boundary` counts it.
+        let top = crate::difftest::SP;
         let regs = [A0, A1, A2, A3];
         for (i, &r) in regs.iter().take(argc).enumerate() {
-            c.bus.write64(journal.wrapping_add(8 * i as u32), c.g[r][0]);
+            let v = crate::difftest::vectors::value_or_stack(c.g[r][0], &(top - 0x4000..top));
+            c.bus.write64(journal.wrapping_add(8 * i as u32), v);
         }
         if floats > 0 {
             c.bus.write32(journal.wrapping_add(0x30), c.f[12]);

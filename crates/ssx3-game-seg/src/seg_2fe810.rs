@@ -4,9 +4,8 @@
 //! `npio2_hw` (`0x0049_9540`) and `two_over_pi` (`0x0049_9228`) stay in guest read-only data.
 //! `fabsf` (`0x0040_f8a0`) and the held `__kernel_rem_pio2f` (`0x0040_ec58`) stay calls by
 //! address: `fabsf` through `gcall` and the kernel through a whole 64-bit `call_full` (the
-//! kernel's whole `v0` is passed on when `x > 0`). The three-float `tx` array is a typed
-//! scratch frame lent to that single kernel call, opened with the old frame size (`0x50`) so
-//! its address and the callee's frame match the old body's.
+//! kernel's whole `v0` is passed on when `x > 0`). The three-float `tx` array is a Rust array,
+//! written into a lent guest buffer (`scratch::lend`) only for that single kernel call.
 //!
 //! Floats: every arithmetic operation and conversion goes through [`FpuF32`] in the old FPU
 //! order (`sub`, `add`, `mul`, `cvt.w.s`, `cvt.s.w`, `neg`/`abs` bit operations), so the
@@ -25,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -42,8 +42,8 @@ const NPIO2_HW: u32 = 0x0049_9540;
 /// `two_over_pi` (`0x0049_9228`).
 const TWO_OVER_PI: u32 = 0x0049_9228;
 
-/// `tx` scratch frame size (the old body's frame, `sp -= 0x50`).
-const FRAME_SIZE: u32 = 0x50;
+/// `tx`: the three-float array lent to `__kernel_rem_pio2f`.
+const TX_BYTES: u32 = 0x0c;
 
 /// Loop back-edge heads of the scalbn and nx scan loops.
 const SCALBN_LOOP_HEAD: u32 = 0x0040_eb90;
@@ -73,19 +73,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restore `sp` on normal return (an
-/// unwinding callee leaves the frame open, as the old body's early `return` does).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = saved;
-    }
-    r
-}
-
 // --- __ieee754_rem_pio2f (0x40e878). ----------------------------------------------------------
 
 /// `int __ieee754_rem_pio2f(float x, float* y)` (0x40e878): reduces `x` by `n * pi/2` into
@@ -95,178 +82,181 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 /// ones split `|x|` into three 8-bit exponent floats and call `__kernel_rem_pio2f`; exponent
 /// 255 inputs store `x - x` (`0`) twice and return 0.
 pub fn ieee754_rem_pio2f(c: &mut Cpu, y: u32, x: FpuF32) -> R<u64> {
-    with_stack(c, FRAME_SIZE, |c, frame| {
-        let ix = x.0 & 0x7fff_ffff;
-        let hx_nonnegative = (x.0 & 0x8000_0000) == 0;
-        let positive = (x.0 as i32) > 0;
-        if ix <= 0x3f49_0fd8 {
-            // |x| <= pi/4: y = (x, 0), n = 0.
-            c.sw(y, x.0 as u64);
-            c.sw(y.wrapping_add(4), 0);
-            return Ok(0);
-        }
-        if ix <= 0x4016_cbe3 {
-            // |x| < 3pi/4: subtract for x > 0, add for x < 0.
-            let near_half = (ix & 0xffff_fff0) == 0x3fc9_0fd0;
-            let z = if positive { x - PIO2_1 } else { x + PIO2_1 };
-            let z = if near_half {
-                if positive { z - PIO2_2 } else { z + PIO2_2 }
-            } else {
-                z
-            };
-            let tail = if near_half { PIO2_2T } else { PIO2_1T };
-            let y0 = if positive { z - tail } else { z + tail };
-            let rest = z - y0;
-            let y1 = if positive { rest - tail } else { rest + tail };
-            c.sw(y, y0.0 as u64);
-            c.sw(y.wrapping_add(4), y1.0 as u64);
-            return Ok(if positive { 1 } else { u64::MAX });
-        }
-        if ix <= 0x4349_0f80 {
-            // |x| <= 2^7 * pi/2: medium range.
-            c.f[12] = x.0;
-            gcall(c, FABSF, [0u32; 0])?;
-            let t = FpuF32(c.f[0]);
-            let scaled = t * INV_PIO2;
-            let shifted = scaled + HALF;
-            let n_i = shifted.to_i32();
-            let fn_ = FpuF32::from_i32(n_i);
-            let p1 = fn_ * PIO2_1;
-            let mut w = fn_ * PIO2_1T;
-            let mut rem = t - p1;
-            // `f0 = remainder - w` is computed before the quick check on both paths.
-            let mut y0 = rem - w;
-            let mut quick = false;
-            if n_i < 32 {
-                let idx = (n_i as u32).wrapping_sub(1);
-                let at = NPIO2_HW.wrapping_add(idx.wrapping_shl(2));
-                let table = c.lw(at);
-                if ((ix as u64) & 0xffff_ffff_ffff_ff00) != table {
-                    c.sw(y, y0.0 as u64);
-                    y0 = FpuF32(c.lw(y) as u32);
-                    quick = true;
-                }
+    let ix = x.0 & 0x7fff_ffff;
+    let hx_nonnegative = (x.0 & 0x8000_0000) == 0;
+    let positive = (x.0 as i32) > 0;
+    if ix <= 0x3f49_0fd8 {
+        // |x| <= pi/4: y = (x, 0), n = 0.
+        c.sw(y, x.0 as u64);
+        c.sw(y.wrapping_add(4), 0);
+        return Ok(0);
+    }
+    if ix <= 0x4016_cbe3 {
+        // |x| < 3pi/4: subtract for x > 0, add for x < 0.
+        let near_half = (ix & 0xffff_fff0) == 0x3fc9_0fd0;
+        let z = if positive { x - PIO2_1 } else { x + PIO2_1 };
+        let z = if near_half {
+            if positive { z - PIO2_2 } else { z + PIO2_2 }
+        } else {
+            z
+        };
+        let tail = if near_half { PIO2_2T } else { PIO2_1T };
+        let y0 = if positive { z - tail } else { z + tail };
+        let rest = z - y0;
+        let y1 = if positive { rest - tail } else { rest + tail };
+        c.sw(y, y0.0 as u64);
+        c.sw(y.wrapping_add(4), y1.0 as u64);
+        return Ok(if positive { 1 } else { u64::MAX });
+    }
+    if ix <= 0x4349_0f80 {
+        // |x| <= 2^7 * pi/2: medium range.
+        c.f[12] = x.0;
+        gcall(c, FABSF, [0u32; 0])?;
+        let t = FpuF32(c.f[0]);
+        let scaled = t * INV_PIO2;
+        let shifted = scaled + HALF;
+        let n_i = shifted.to_i32();
+        let fn_ = FpuF32::from_i32(n_i);
+        let p1 = fn_ * PIO2_1;
+        let mut w = fn_ * PIO2_1T;
+        let mut rem = t - p1;
+        // `f0 = remainder - w` is computed before the quick check on both paths.
+        let mut y0 = rem - w;
+        let mut quick = false;
+        if n_i < 32 {
+            let idx = (n_i as u32).wrapping_sub(1);
+            let at = NPIO2_HW.wrapping_add(idx.wrapping_shl(2));
+            let table = c.lw(at);
+            if ((ix as u64) & 0xffff_ffff_ffff_ff00) != table {
+                c.sw(y, y0.0 as u64);
+                y0 = FpuF32(c.lw(y) as u32);
+                quick = true;
             }
-            if !quick {
-                let j = ((ix as i32) >> 23) as u32;
+        }
+        if !quick {
+            let j = ((ix as i32) >> 23) as u32;
+            c.sw(y, y0.0 as u64);
+            let high = (y0.0 >> 23) & 0xff;
+            let gap = (j.wrapping_sub(high) as i32) as i64;
+            if gap < 9 {
+                y0 = FpuF32(c.lw(y) as u32);
+            } else {
+                // Second iteration: the next 24 bits of pi/2.
+                let base = rem;
+                let p2 = fn_ * PIO2_2;
+                let t2 = fn_ * PIO2_2T;
+                rem = base - p2;
+                let diff = base - rem;
+                let diff2 = diff - p2;
+                w = t2 - diff2;
+                y0 = rem - w;
                 c.sw(y, y0.0 as u64);
                 let high = (y0.0 >> 23) & 0xff;
                 let gap = (j.wrapping_sub(high) as i32) as i64;
-                if gap < 9 {
+                if gap < 26 {
                     y0 = FpuF32(c.lw(y) as u32);
                 } else {
-                    // Second iteration: the next 24 bits of pi/2.
+                    // Third iteration: all remaining cases.
                     let base = rem;
-                    let p2 = fn_ * PIO2_2;
-                    let t2 = fn_ * PIO2_2T;
-                    rem = base - p2;
+                    let p3 = fn_ * PIO2_3;
+                    let t3 = fn_ * PIO2_3T;
+                    rem = base - p3;
                     let diff = base - rem;
-                    let diff2 = diff - p2;
-                    w = t2 - diff2;
+                    let diff2 = diff - p3;
+                    w = t3 - diff2;
                     y0 = rem - w;
                     c.sw(y, y0.0 as u64);
-                    let high = (y0.0 >> 23) & 0xff;
-                    let gap = (j.wrapping_sub(high) as i32) as i64;
-                    if gap < 26 {
-                        y0 = FpuF32(c.lw(y) as u32);
-                    } else {
-                        // Third iteration: all remaining cases.
-                        let base = rem;
-                        let p3 = fn_ * PIO2_3;
-                        let t3 = fn_ * PIO2_3T;
-                        rem = base - p3;
-                        let diff = base - rem;
-                        let diff2 = diff - p3;
-                        w = t3 - diff2;
-                        y0 = rem - w;
-                        c.sw(y, y0.0 as u64);
-                        y0 = FpuF32(c.lw(y) as u32);
-                    }
+                    y0 = FpuF32(c.lw(y) as u32);
                 }
             }
-            let y1 = (rem - y0) - w;
-            c.sw(y.wrapping_add(4), y1.0 as u64);
-            let n = sx(n_i as u32);
-            if hx_nonnegative {
-                return Ok(n);
-            }
-            let neg_y0 = -y0;
-            let neg_y1 = -y1;
-            c.sw(y, neg_y0.0 as u64);
-            c.sw(y.wrapping_add(4), neg_y1.0 as u64);
-            return Ok(sx(0u32.wrapping_sub(n_i as u32)));
         }
-        if ix > 0x7f7f_ffff {
-            // Inf or NaN bit patterns: y = (x - x, x - x), n = 0.
-            #[allow(clippy::eq_op)]
-            let zero = x - x;
-            c.sw(y, zero.0 as u64);
-            c.sw(y.wrapping_add(4), zero.0 as u64);
-            return Ok(0);
+        let y1 = (rem - y0) - w;
+        c.sw(y.wrapping_add(4), y1.0 as u64);
+        let n = sx(n_i as u32);
+        if hx_nonnegative {
+            return Ok(n);
         }
-        // |x| > 2^7 * pi/2: z = scalbn(|x|, ilogb(x) - 7), split into three base-256 pieces.
-        let e0 = ((ix as i32) >> 23).wrapping_sub(0x86) as u32;
-        let zbits = ix.wrapping_sub(e0.wrapping_shl(23));
-        let mut z = FpuF32(zbits);
+        let neg_y0 = -y0;
+        let neg_y1 = -y1;
+        c.sw(y, neg_y0.0 as u64);
+        c.sw(y.wrapping_add(4), neg_y1.0 as u64);
+        return Ok(sx(0u32.wrapping_sub(n_i as u32)));
+    }
+    if ix > 0x7f7f_ffff {
+        // Inf or NaN bit patterns: y = (x - x, x - x), n = 0.
+        #[allow(clippy::eq_op)]
+        let zero = x - x;
+        c.sw(y, zero.0 as u64);
+        c.sw(y.wrapping_add(4), zero.0 as u64);
+        return Ok(0);
+    }
+    // |x| > 2^7 * pi/2: z = scalbn(|x|, ilogb(x) - 7), split into three base-256 pieces.
+    let e0 = ((ix as i32) >> 23).wrapping_sub(0x86) as u32;
+    let zbits = ix.wrapping_sub(e0.wrapping_shl(23));
+    let mut z = FpuF32(zbits);
+    c.f[12] = z.0;
+    let mut tx = [FpuF32::ZERO; 3];
+    for (i, slot) in tx.iter_mut().take(2).enumerate() {
+        let piece = FpuF32::from_i32(z.to_i32());
+        *slot = piece;
+        z = (z - piece) * TWO8;
         c.f[12] = z.0;
-        for i in 0..2u32 {
-            let piece = FpuF32::from_i32(z.to_i32());
-            c.sw(frame.wrapping_add(i.wrapping_shl(2)), piece.0 as u64);
-            z = (z - piece) * TWO8;
-            c.f[12] = z.0;
-            if i == 0 && event_due(c) {
-                deliver_event_here(c, SCALBN_LOOP_HEAD);
+        if i == 0 && event_due(c) {
+            deliver_event_here(c, SCALBN_LOOP_HEAD);
+        }
+    }
+    tx[2] = z;
+    // Skip trailing zero pieces (tx[0] is always nonzero: z is in [128, 256)).
+    let mut nx = 3usize;
+    if z.eq_s(FpuF32::ZERO) {
+        nx = 2;
+        loop {
+            let idx = nx - 1;
+            if !tx[idx].eq_s(FpuF32::ZERO) {
+                break;
+            }
+            nx = idx;
+            if event_due(c) {
+                deliver_event_here(c, NX_SCAN_LOOP_HEAD);
             }
         }
-        c.sw(frame.wrapping_add(8), z.0 as u64);
-        // Skip trailing zero pieces (tx[0] is always nonzero: z is in [128, 256)).
-        let mut nx = 3u32;
-        if FpuF32(z.0).eq_s(FpuF32::ZERO) {
-            nx = 2;
-            loop {
-                let idx = nx.wrapping_sub(1);
-                let piece = FpuF32(c.lw(frame.wrapping_add(idx.wrapping_shl(2))) as u32);
-                if !piece.eq_s(FpuF32::ZERO) {
-                    break;
-                }
-                nx = idx;
-                if event_due(c) {
-                    deliver_event_here(c, NX_SCAN_LOOP_HEAD);
-                }
-            }
+    }
+    let result = lend(c, TX_BYTES, |c, at| {
+        for (i, piece) in tx.iter().enumerate() {
+            c.sw(at.wrapping_add(4 * i as u32), piece.0 as u64);
         }
-        let result = call_full(
+        call_full(
             c,
             KERNEL_REM_PIO2F,
             [
-                frame as u64,
+                at as u64,
                 y as u64,
                 sx(e0),
-                sx(nx),
+                sx(nx as u32),
                 2,
                 sx(TWO_OVER_PI),
                 0,
                 0,
             ],
-        )?;
-        if hx_nonnegative {
-            return Ok(result);
-        }
-        let y0 = FpuF32(c.lw(y) as u32);
-        let y1 = FpuF32(c.lw(y.wrapping_add(4)) as u32);
-        let neg_y0 = -y0;
-        let neg_y1 = -y1;
-        c.sw(y, neg_y0.0 as u64);
-        c.sw(y.wrapping_add(4), neg_y1.0 as u64);
-        Ok(sx(0u32.wrapping_sub(result as u32)))
-    })
+        )
+    })?;
+    if hx_nonnegative {
+        return Ok(result);
+    }
+    let y0 = FpuF32(c.lw(y) as u32);
+    let y1 = FpuF32(c.lw(y.wrapping_add(4)) as u32);
+    let neg_y0 = -y0;
+    let neg_y1 = -y1;
+    c.sw(y, neg_y0.0 as u64);
+    c.sw(y.wrapping_add(4), neg_y1.0 as u64);
+    Ok(sx(0u32.wrapping_sub(result as u32)))
 }
 
 /// `__ieee754_rem_pio2f` for typed callers: the reduced pair `[y0, y1]` and `n` come back by
 /// value. The body keeps `y` as its working store (and lends it to `__kernel_rem_pio2f` for huge
-/// inputs), so it runs on a private two-word scratch below `sp` that never escapes.
+/// inputs), so it runs on a lent two-word guest buffer (`scratch::lend`) that never escapes.
 pub fn ieee754_rem_pio2f_value(c: &mut Cpu, x: FpuF32) -> R<([FpuF32; 2], u64)> {
-    with_stack(c, 8, |c, y| {
+    lend(c, 8, |c, y| {
         let n = ieee754_rem_pio2f(c, y, x)?;
         let y0 = FpuF32(c.lw(y) as u32);
         let y1 = FpuF32(c.lw(y.wrapping_add(4)) as u32);

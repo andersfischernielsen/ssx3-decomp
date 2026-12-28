@@ -9,8 +9,8 @@
 //! original points. Calls to the soft-float, bigint and `memcpy` callees stay calls by address
 //! with whole 64-bit lanes, in the old order.
 //!
-//! The only stack cells kept are the two `int` outputs of `__d2b` (`bbe` and `bbbits`), read
-//! back immediately after that call, in a 0xf0-byte frame matching the old frame depth.
+//! The only guest stack memory is the two `int` outputs of `__d2b` (`bbe` and `bbbits`), lent
+//! for that call and read back into Rust values right after it.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery on the parse and correction back
 //! edges (native code charges no cycles, so the 60 Hz boundary fixtures never make an event
@@ -22,16 +22,16 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
-// --- Entry, frame and named offsets. -----------------------------------------------------------
+// --- Entry and named offsets. ------------------------------------------------------------------
 
 const ENTRY: u32 = 0x0041_98d8;
 
-/// The old frame size; its first two words are the `__d2b` outputs (`bbe`, `bbbits`).
-const FRAME: u32 = 0xf0;
-
+/// The lent `__d2b` outputs (`bbe`, `bbbits`): two `int`s.
+const D2B_OUT: u32 = 0x10;
 const D2B_BBE: u32 = 0x0;
 const D2B_BITS: u32 = 0x4;
 
@@ -992,7 +992,7 @@ fn free(c: &mut Cpu, st: &mut St) -> R<Step> {
     Ok(Step::Out)
 }
 
-fn looptop(c: &mut Cpu, st: &mut St, frame: u32) -> R<Step> {
+fn looptop(c: &mut Cpu, st: &mut St) -> R<Step> {
     let bd0 = st.bd0;
     let k = c.lw(bd0.wrapping_add(4));
     let bd_full = call_full(c, BALLOC, &[st.reent, k, 0, 0, 0, 0, 0, 0])?;
@@ -1003,20 +1003,26 @@ fn looptop(c: &mut Cpu, st: &mut St, frame: u32) -> R<Step> {
     let dst = sx(bd.wrapping_add(0xc));
     let len = sx((wds as u32).wrapping_shl(2).wrapping_add(8));
     call_full(c, MEMCPY, &[dst, src, len, 0, 0, 0, 0, 0])?;
-    let bb = call_full(
-        c,
-        D2B,
-        &[
-            st.reent,
-            st.rv,
-            sx(frame),
-            sx(frame.wrapping_add(D2B_BITS)),
-            0,
-            0,
-            0,
-            0,
-        ],
-    )? as u32;
+    // `__d2b` fills its two `int` outputs through their addresses; read them right after.
+    let (bb, bbe, bbbits) = lend(c, D2B_OUT, |c, out| -> R<(u32, i32, i32)> {
+        let bb = call_full(
+            c,
+            D2B,
+            &[
+                st.reent,
+                st.rv,
+                sx(out.wrapping_add(D2B_BBE)),
+                sx(out.wrapping_add(D2B_BITS)),
+                0,
+                0,
+                0,
+                0,
+            ],
+        )? as u32;
+        let bbe = c.lw(out.wrapping_add(D2B_BBE)) as i32;
+        let bbbits = c.lw(out.wrapping_add(D2B_BITS)) as i32;
+        Ok((bb, bbe, bbbits))
+    })?;
     st.bb = bb;
     let bs = call_full(c, I2B, &[st.reent, 1, 0, 0, 0, 0, 0, 0])? as u32;
     st.bs = bs;
@@ -1036,13 +1042,11 @@ fn looptop(c: &mut Cpu, st: &mut St, frame: u32) -> R<Step> {
         bb2 = (0u32.wrapping_sub(st.eint as u32)) as i32;
         bb5 = bb2;
     }
-    let bbe = c.lw(frame.wrapping_add(D2B_BBE)) as i32;
     if bbe < 0 {
         bd2 = (bd2 as u32).wrapping_sub(bbe as u32) as i32;
     } else {
         bb2 = (bb2 as u32).wrapping_add(bbe as u32) as i32;
     }
-    let bbbits = c.lw(frame.wrapping_add(D2B_BITS)) as i32;
     let v0 = (bbe as u32).wrapping_add(bbbits as u32) as i32;
     let a3 = v0.wrapping_sub(1);
     let denormal = (a3 as i64) < -1022;
@@ -1146,16 +1150,11 @@ fn finish_out(c: &mut Cpu, st: &St) -> R<u64> {
     } else {
         st.rv
     };
-    let sp = c.g[SP][0] as u32;
-    c.g[SP][0] = sx(sp.wrapping_add(FRAME));
     Ok(rv)
 }
 
 /// `double _strtod_r(struct _reent* ptr, const char* s00, char** se)` (0x004198d8).
 pub fn strtod_r(c: &mut Cpu, reent: u64, s00: u32, se: u32) -> R<u64> {
-    let sp = c.g[SP][0] as u32;
-    let frame = sp.wrapping_sub(FRAME);
-    c.g[SP][0] = sx(frame);
     let parsed = parse(c, s00);
     let mut st = St {
         reent,
@@ -1214,7 +1213,7 @@ pub fn strtod_r(c: &mut Cpu, reent: u64, s00: u32, se: u32) -> R<u64> {
             Step::NegAdj => negadj(c, &mut st)?,
             Step::Adj => adj(c, &mut st)?,
             Step::Next => next(c, &mut st)?,
-            Step::LoopTop => looptop(c, &mut st, frame)?,
+            Step::LoopTop => looptop(c, &mut st)?,
             Step::Free => free(c, &mut st)?,
             Step::Out => return finish_out(c, &st),
         };

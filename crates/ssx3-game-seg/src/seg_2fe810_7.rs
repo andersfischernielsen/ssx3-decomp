@@ -18,8 +18,8 @@
 //! at zero.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
-//! registers (apart from the `0xc0`-byte frame whose two one-word callback records
-//! `libmpeg_WaitBdec` lends to `libmpeg_DispatchCallback`), event back-edge delivery timing
+//! registers (`libmpeg_WaitBdec` lends only the one-word command record whose address
+//! `libmpeg_DispatchCallback` receives), event back-edge delivery timing
 //! (native code charges no cycles; the hardware-poll waits advance to the next event at most one
 //! scanline and halt after about a second of rounds), and stale argument registers for callees
 //! that ignore them. Kernel services: none; every function is in `TYPED`.
@@ -36,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,17 +110,13 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal return and
-/// left lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
+/// Call `libmpeg_DispatchCallback(cb, &cmd)` with the one-word command record in lent guest
+/// memory (the callee reads it through its address).
+fn dispatch_callback(c: &mut Cpu, cb: u64, cmd: u64) -> R<u64> {
+    lend(c, 0x10, |c, at| {
+        c.sw(at, cmd);
+        call_full(c, LIBMPEG_DISPATCH_CALLBACK, [cb, sx(at), 0, 0, 0, 0, 0, 0])
+    })
 }
 
 fn done_u64(c: &mut Cpu, ra: u64, r: R<u64>) {
@@ -160,98 +157,38 @@ fn a_libmpeg_set_ipu_mpeg1_bit(c: &mut Cpu) {
 /// else return 1.
 pub fn libmpeg_wait_bdec(c: &mut Cpu, dec_full: u64) -> R<u64> {
     let dec = dec_full as u32;
-    with_frame(c, 0xc0, |c, frame| {
-        call_full(c, LIBMPEG_IPU_WAIT_BUSY, [dec_full, 0, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, LIBMPEG_IPU_WAIT_BUSY, [dec_full, 0, 0, 0, 0, 0, 0, 0])?;
 
-        if c.lw(DMA_D3_QWC) != 0 && (c.lw(IPU_CTRL) & IPU_CTRL_ECD as u64) == 0 {
-            let mut rounds = 0u32;
-            loop {
-                if c.lw(DMA_D4_QWC) == 0 && (c.lw(DMA_D4_CHCR) & DMA_CHCR_START as u64) == 0 {
-                    c.sw(frame, 1);
-                    let cb = c.lw(dec.wrapping_add(DEC_CALLBACK));
-                    call_full(
-                        c,
-                        LIBMPEG_DISPATCH_CALLBACK,
-                        [cb, sx(frame), 0, 0, 0, 0, 0, 0],
-                    )?;
-                }
-                if c.lw(DMA_D3_QWC) == 0 {
-                    break;
-                }
-                if (c.lw(IPU_CTRL) & IPU_CTRL_ECD as u64) != 0 {
-                    break;
-                }
-                if !wait_round(
-                    c,
-                    &mut rounds,
-                    0x0040_5bf0,
-                    "libmpeg_WaitBdec: the IPU stays busy",
-                ) {
-                    return Err(Unwound);
-                }
+    if c.lw(DMA_D3_QWC) != 0 && (c.lw(IPU_CTRL) & IPU_CTRL_ECD as u64) == 0 {
+        let mut rounds = 0u32;
+        loop {
+            if c.lw(DMA_D4_QWC) == 0 && (c.lw(DMA_D4_CHCR) & DMA_CHCR_START as u64) == 0 {
+                let cb = c.lw(dec.wrapping_add(DEC_CALLBACK));
+                dispatch_callback(c, cb, 1)?;
+            }
+            if c.lw(DMA_D3_QWC) == 0 {
+                break;
+            }
+            if (c.lw(IPU_CTRL) & IPU_CTRL_ECD as u64) != 0 {
+                break;
+            }
+            if !wait_round(
+                c,
+                &mut rounds,
+                0x0040_5bf0,
+                "libmpeg_WaitBdec: the IPU stays busy",
+            ) {
+                return Err(Unwound);
             }
         }
+    }
 
-        let abort = c.lw(dec.wrapping_add(DEC_ABORT_FLAG));
-        if abort != 0 {
-            let intr = call_full(c, DINTR, [0; 8])?;
-            let en = (c.lw(DMA_ENABLER) as u32) | DMA_ENABLE_IPU;
-            c.sw(DMA_ENABLEW, sx(en));
-            c.sw(DMA_D4_CHCR, 0);
-            c.sw(DMA_D3_CHCR, 0);
-            let en2 = (c.lw(DMA_ENABLER) as u32) & !DMA_ENABLE_IPU;
-            c.sw(DMA_ENABLEW, sx(en2));
-            if intr != 0 {
-                call_full(c, EINTR, [0; 8])?;
-            }
-            c.sw(DMA_D3_QWC, 0);
-            c.sw(DMA_D4_QWC, 0);
-            c.sw(IPU_CTRL, IPU_CTRL_RESET as u64);
-            return Ok(0);
-        }
-
-        let top = c.ld(IPU_TOP_LD);
-        let bp = c.lw(IPU_BP);
-        c.sw(dec.wrapping_add(DEC_TOP_WINDOW), sx(top as u32));
-        let n = if (top as i64) >= 0 {
-            0x20u64
-        } else {
-            let rem = bp & 0x1f;
-            if rem == 0 {
-                0
-            } else {
-                sx(0x20u32.wrapping_sub(rem as u32))
-            }
-        };
-        c.sw(dec.wrapping_add(DEC_BIT_COUNT), n);
-
-        if (c.lw(IPU_CTRL) & IPU_CTRL_ECD as u64) == 0 {
-            return Ok(1);
-        }
-
-        call_full(
-            c,
-            LIBMPEG_ERROR,
-            [dec_full, sx(ERR_WAIT_BDEC), 0, 0, 0, 0, 0, 0],
-        )?;
-        c.sw(frame.wrapping_add(0x20), 2);
-        let cb = c.lw(dec.wrapping_add(DEC_CALLBACK));
-        call_full(
-            c,
-            LIBMPEG_DISPATCH_CALLBACK,
-            [cb, sx(frame.wrapping_add(0x20)), 0, 0, 0, 0, 0, 0],
-        )?;
-        let cb = c.lw(dec.wrapping_add(DEC_CALLBACK));
-        c.sw(IPU_CTRL, IPU_CTRL_RESET as u64);
-        c.sw(frame.wrapping_add(0x20), 3);
-        call_full(
-            c,
-            LIBMPEG_DISPATCH_CALLBACK,
-            [cb, sx(frame.wrapping_add(0x20)), 0, 0, 0, 0, 0, 0],
-        )?;
+    let abort = c.lw(dec.wrapping_add(DEC_ABORT_FLAG));
+    if abort != 0 {
         let intr = call_full(c, DINTR, [0; 8])?;
         let en = (c.lw(DMA_ENABLER) as u32) | DMA_ENABLE_IPU;
         c.sw(DMA_ENABLEW, sx(en));
+        c.sw(DMA_D4_CHCR, 0);
         c.sw(DMA_D3_CHCR, 0);
         let en2 = (c.lw(DMA_ENABLER) as u32) & !DMA_ENABLE_IPU;
         c.sw(DMA_ENABLEW, sx(en2));
@@ -259,8 +196,51 @@ pub fn libmpeg_wait_bdec(c: &mut Cpu, dec_full: u64) -> R<u64> {
             call_full(c, EINTR, [0; 8])?;
         }
         c.sw(DMA_D3_QWC, 0);
-        Ok(0)
-    })
+        c.sw(DMA_D4_QWC, 0);
+        c.sw(IPU_CTRL, IPU_CTRL_RESET as u64);
+        return Ok(0);
+    }
+
+    let top = c.ld(IPU_TOP_LD);
+    let bp = c.lw(IPU_BP);
+    c.sw(dec.wrapping_add(DEC_TOP_WINDOW), sx(top as u32));
+    let n = if (top as i64) >= 0 {
+        0x20u64
+    } else {
+        let rem = bp & 0x1f;
+        if rem == 0 {
+            0
+        } else {
+            sx(0x20u32.wrapping_sub(rem as u32))
+        }
+    };
+    c.sw(dec.wrapping_add(DEC_BIT_COUNT), n);
+
+    if (c.lw(IPU_CTRL) & IPU_CTRL_ECD as u64) == 0 {
+        return Ok(1);
+    }
+
+    call_full(
+        c,
+        LIBMPEG_ERROR,
+        [dec_full, sx(ERR_WAIT_BDEC), 0, 0, 0, 0, 0, 0],
+    )?;
+    let cb = c.lw(dec.wrapping_add(DEC_CALLBACK));
+    dispatch_callback(c, cb, 2)?;
+    let cb = c.lw(dec.wrapping_add(DEC_CALLBACK));
+    c.sw(IPU_CTRL, IPU_CTRL_RESET as u64);
+    dispatch_callback(c, cb, 3)?;
+    let intr = call_full(c, DINTR, [0; 8])?;
+    let en = (c.lw(DMA_ENABLER) as u32) | DMA_ENABLE_IPU;
+    c.sw(DMA_ENABLEW, sx(en));
+    c.sw(DMA_D3_CHCR, 0);
+    let en2 = (c.lw(DMA_ENABLER) as u32) & !DMA_ENABLE_IPU;
+    c.sw(DMA_ENABLEW, sx(en2));
+    if intr != 0 {
+        call_full(c, EINTR, [0; 8])?;
+    }
+    c.sw(DMA_D3_QWC, 0);
+    Ok(0)
 }
 
 fn a_libmpeg_wait_bdec(c: &mut Cpu) {

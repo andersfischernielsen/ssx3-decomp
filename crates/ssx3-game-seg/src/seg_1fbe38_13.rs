@@ -11,13 +11,12 @@
 //! guest RAM at their real addresses and layouts, reached through the named offsets below. Calls
 //! into code that is still register-level stay `call_full`/`gcall` calls by address with whole
 //! 64-bit argument lanes (the virtual queries and the shake/lightning/avalanche/move-node callees),
-//! so the call logs match the generated bodies'. `MEM_copy` is still called with the old frame's
-//! stack destination for the call log (and real guest side effect), but the typed body keeps the
-//! parameter record in a Rust array, reads the template source directly and never reads
-//! callee-written stack scratch back. The one-time default writes, the trailing template bytes
-//! (left untouched) and the 12-byte `luno_gLunoNil` result copy stay in guest memory. An argument
-//! index outside the record halts with a diagnostic instead of writing past the old stack buffer
-//! (unreached by the fixtures and real script data).
+//! so the call logs match the generated bodies'. `MEM_copy` is still called with a lent guest
+//! destination (`scratch::lend`) for the call log, but the typed body keeps the parameter record
+//! in a Rust array, reads the template source directly and never reads the copy back. The
+//! one-time default writes, the trailing template bytes (left untouched) and the 12-byte
+//! `luno_gLunoNil` result copy stay in guest memory. An argument index outside the record halts
+//! with a diagnostic instead of writing past it (unreached by the fixtures and real script data).
 //!
 //! Floats: the parameter fill's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`);
 //! the camera-shake distance is [`VuF32`] in the old VU0 order (`vaddw` -> `vmul` ->
@@ -38,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::view_camera;
 use ssx3_game_base::world::find_instance;
@@ -181,19 +181,6 @@ const ADD_AVA_FILL_HEAD: u32 = 0x0030_5e10;
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally
-/// and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -437,20 +424,18 @@ fn shake_being(c: &mut Cpu, gp: u32, game: u32, count_word: u32, being: u64) -> 
 pub fn wscript_fn_camera_shake(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x100, |c, frame| {
-        if rd32(c, gp.wrapping_add(CAMERA_INIT_FLAG)) == 0 {
-            let block = CAMERA_TEMPLATE;
-            let byte = c.bus.read8(block.wrapping_add(0x10));
-            c.sw(block, 0);
-            c.sb(block.wrapping_add(0x10), byte as u64);
-            c.sw(block.wrapping_add(0x08), 0xffff_ffff);
-            c.sw(block.wrapping_add(0x0c), 0x3f80_0000);
-            c.sw(gp.wrapping_add(CAMERA_INIT_FLAG), 1);
-            c.sw(block.wrapping_add(0x04), 1);
-        }
-        let mut block = [0u32; CAMERA_WORDS];
-        let dst = frame.wrapping_add(0x10);
-        c.sw(dst.wrapping_add(0x08), 0xffff_ffff);
+    if rd32(c, gp.wrapping_add(CAMERA_INIT_FLAG)) == 0 {
+        let block = CAMERA_TEMPLATE;
+        let byte = c.bus.read8(block.wrapping_add(0x10));
+        c.sw(block, 0);
+        c.sb(block.wrapping_add(0x10), byte as u64);
+        c.sw(block.wrapping_add(0x08), 0xffff_ffff);
+        c.sw(block.wrapping_add(0x0c), 0x3f80_0000);
+        c.sw(gp.wrapping_add(CAMERA_INIT_FLAG), 1);
+        c.sw(block.wrapping_add(0x04), 1);
+    }
+    let mut block = [0u32; CAMERA_WORDS];
+    lend(c, CAMERA_COPY_LEN, |c, dst| {
         call_full(
             c,
             MEM_COPY,
@@ -464,35 +449,35 @@ pub fn wscript_fn_camera_shake(c: &mut Cpu, out_full: u64, count: u64, params: u
                 0,
                 0,
             ],
-        )?;
-        for (i, w) in block.iter_mut().enumerate() {
-            *w = rd32(c, CAMERA_TEMPLATE.wrapping_add(4 * i as u32));
-        }
-        fill_block(c, &mut block, count, params, CAMERA_TYPES, CAMERA_FILL_HEAD);
+        )
+    })?;
+    for (i, w) in block.iter_mut().enumerate() {
+        *w = rd32(c, CAMERA_TEMPLATE.wrapping_add(4 * i as u32));
+    }
+    fill_block(c, &mut block, count, params, CAMERA_TYPES, CAMERA_FILL_HEAD);
 
-        let obj = if block[1] == 0 {
-            0
+    let obj = if block[1] == 0 {
+        0
+    } else {
+        lookup_instance(c, gp, block[2])
+    };
+    let keyword = block[0];
+    let scale_bits = block[3];
+    if keyword == 0 {
+        let app = rd32(c, gp.wrapping_sub(GP_APP));
+        let game = rd32(c, app.wrapping_add(APP_GAME));
+        let ai = game_ai(c, game);
+        let count_word = c.read_object::<Ai, _>(ai, |a| a.players_allocated) as u32;
+        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+        let being = sx(read_wscript_man(c, manager, |m| m.being) as u32);
+        if obj != 0 {
+            shake_by_distance(c, gp, game, count_word, obj, scale_bits)?;
         } else {
-            lookup_instance(c, gp, block[2])
-        };
-        let keyword = block[0];
-        let scale_bits = block[3];
-        if keyword == 0 {
-            let app = rd32(c, gp.wrapping_sub(GP_APP));
-            let game = rd32(c, app.wrapping_add(APP_GAME));
-            let ai = game_ai(c, game);
-            let count_word = c.read_object::<Ai, _>(ai, |a| a.players_allocated) as u32;
-            let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-            let being = sx(read_wscript_man(c, manager, |m| m.being) as u32);
-            if obj != 0 {
-                shake_by_distance(c, gp, game, count_word, obj, scale_bits)?;
-            } else {
-                shake_being(c, gp, game, count_word, being)?;
-            }
+            shake_being(c, gp, game, count_word, being)?;
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_ScreenFlash (0x00305660). -------------------------------------------------------
@@ -504,58 +489,56 @@ pub fn wscript_fn_camera_shake(c: &mut Cpu, out_full: u64, count: u64, params: u
 pub fn wscript_screen_flash(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        if rd32(c, gp.wrapping_add(SCREEN_INIT_FLAG)) == 0 {
-            let _trailing = c.bus.read8(gp.wrapping_add(SCREEN_NULL_BYTE));
-            c.sw(gp.wrapping_add(SCREEN_TEMPLATE), 0xffff_ffff);
-            c.sw(gp.wrapping_add(SCREEN_INIT_FLAG), 1);
-        }
-        let mut block = [0u32; SCREEN_WORDS];
-        let dst = frame.wrapping_add(0x10);
-        let src = gp.wrapping_add(SCREEN_TEMPLATE);
-        c.sw(dst, 0xffff_ffff);
+    if rd32(c, gp.wrapping_add(SCREEN_INIT_FLAG)) == 0 {
+        let _trailing = c.bus.read8(gp.wrapping_add(SCREEN_NULL_BYTE));
+        c.sw(gp.wrapping_add(SCREEN_TEMPLATE), 0xffff_ffff);
+        c.sw(gp.wrapping_add(SCREEN_INIT_FLAG), 1);
+    }
+    let mut block = [0u32; SCREEN_WORDS];
+    let src = gp.wrapping_add(SCREEN_TEMPLATE);
+    lend(c, SCREEN_COPY_LEN, |c, dst| {
         call_full(
             c,
             MEM_COPY,
             [sx(dst), sx(src), SCREEN_COPY_LEN as u64, 0, 0, 0, 0, 0],
-        )?;
-        for (i, w) in block.iter_mut().enumerate() {
-            *w = rd32(c, src.wrapping_add(4 * i as u32));
-        }
-        fill_block(
-            c,
-            &mut block,
-            count,
-            params,
-            gp.wrapping_add(SCREEN_TYPES),
-            SCREEN_FILL_HEAD,
-        );
+        )
+    })?;
+    for (i, w) in block.iter_mut().enumerate() {
+        *w = rd32(c, src.wrapping_add(4 * i as u32));
+    }
+    fill_block(
+        c,
+        &mut block,
+        count,
+        params,
+        gp.wrapping_add(SCREEN_TYPES),
+        SCREEN_FILL_HEAD,
+    );
 
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being = sx(read_wscript_man(c, manager, |m| m.being) as u32);
-        let app = rd32(c, gp.wrapping_sub(GP_APP));
-        if being != u64::MAX {
-            let game = rd32(c, app.wrapping_add(APP_GAME));
-            let ai = game_ai(c, game);
-            let rider = sx(ai_rider(c, ai, being as u32));
-            let base = if rider == 0 {
-                0
-            } else {
-                (rider as u32).wrapping_add(RIDER_BEING)
-            };
-            let vt = c.lw(base) as u32;
-            let delta = c.lh(vt.wrapping_add(VT_IS_HUMAN)) as u32;
-            let target = c.lw(vt.wrapping_add(VT_IS_HUMAN + 4)) as u32;
-            let this = sx(base.wrapping_add(delta));
-            let human = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])?;
-            if human != 0 {
-                c.f[12] = 0;
-                call_full(c, DO_LIGHTNING_FLASH, [0, 0, 0, 0, 0, 0, 0, 0])?;
-            }
+    let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+    let being = sx(read_wscript_man(c, manager, |m| m.being) as u32);
+    let app = rd32(c, gp.wrapping_sub(GP_APP));
+    if being != u64::MAX {
+        let game = rd32(c, app.wrapping_add(APP_GAME));
+        let ai = game_ai(c, game);
+        let rider = sx(ai_rider(c, ai, being as u32));
+        let base = if rider == 0 {
+            0
+        } else {
+            (rider as u32).wrapping_add(RIDER_BEING)
+        };
+        let vt = c.lw(base) as u32;
+        let delta = c.lh(vt.wrapping_add(VT_IS_HUMAN)) as u32;
+        let target = c.lw(vt.wrapping_add(VT_IS_HUMAN + 4)) as u32;
+        let this = sx(base.wrapping_add(delta));
+        let human = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])?;
+        if human != 0 {
+            c.f[12] = 0;
+            call_full(c, DO_LIGHTNING_FLASH, [0, 0, 0, 0, 0, 0, 0, 0])?;
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WorldObjFactory_Avalanche (0x003059a0). ---------------------------------------------------
@@ -603,15 +586,11 @@ fn avalanche_init(c: &mut Cpu, gp: u32) {
 pub fn world_obj_factory_avalanche(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x190, |c, frame| {
-        if rd32(c, gp.wrapping_add(AVA_INIT_FLAG)) == 0 {
-            avalanche_init(c, gp);
-        }
-        let mut block = [0u32; AVA_WORDS];
-        let dst = frame.wrapping_add(0x10);
-        for i in 1..=8u32 {
-            c.sw(dst.wrapping_add(4 * i), 0xffff_ffff);
-        }
+    if rd32(c, gp.wrapping_add(AVA_INIT_FLAG)) == 0 {
+        avalanche_init(c, gp);
+    }
+    let mut block = [0u32; AVA_WORDS];
+    lend(c, AVA_COPY_LEN, |c, dst| {
         call_full(
             c,
             MEM_COPY,
@@ -625,34 +604,34 @@ pub fn world_obj_factory_avalanche(c: &mut Cpu, out_full: u64, count: u64, param
                 0,
                 0,
             ],
-        )?;
-        for (i, w) in block.iter_mut().enumerate() {
-            *w = rd32(c, AVA_TEMPLATE.wrapping_add(4 * i as u32));
-        }
-        fill_block(c, &mut block, count, params, AVA_TYPES, AVA_FILL_HEAD);
+        )
+    })?;
+    for (i, w) in block.iter_mut().enumerate() {
+        *w = rd32(c, AVA_TEMPLATE.wrapping_add(4 * i as u32));
+    }
+    fill_block(c, &mut block, count, params, AVA_TYPES, AVA_FILL_HEAD);
 
-        for i in 0..8usize {
-            let id = block[1 + i];
-            if id == 0xffff_ffff {
-                continue;
-            }
-            let inst = sx(find_instance(c, id));
-            c.f[12] = block[17 + i];
-            c.f[13] = block[25 + i];
-            c.f[14] = block[33 + i];
-            c.f[15] = block[41 + i];
-            gcall(
-                c,
-                AVALANCHE_ADD_NODE,
-                &[block[0], inst as u32, block[9 + i]][..],
-            )?;
-            if i < 7 && event_due(c) {
-                deliver_event_here(c, AVA_NODE_LOOP_HEAD);
-            }
+    for i in 0..8usize {
+        let id = block[1 + i];
+        if id == 0xffff_ffff {
+            continue;
         }
-        write_nil(c, out);
-        Ok(sx(out_full as u32))
-    })
+        let inst = sx(find_instance(c, id));
+        c.f[12] = block[17 + i];
+        c.f[13] = block[25 + i];
+        c.f[14] = block[33 + i];
+        c.f[15] = block[41 + i];
+        gcall(
+            c,
+            AVALANCHE_ADD_NODE,
+            &[block[0], inst as u32, block[9 + i]][..],
+        )?;
+        if i < 7 && event_due(c) {
+            deliver_event_here(c, AVA_NODE_LOOP_HEAD);
+        }
+    }
+    write_nil(c, out);
+    Ok(sx(out_full as u32))
 }
 
 // --- WScriptFn_StartAvalanche (0x305c88). ------------------------------------------------------
@@ -664,37 +643,36 @@ pub fn world_obj_factory_avalanche(c: &mut Cpu, out_full: u64, count: u64, param
 pub fn wscript_start_avalanche(c: &mut Cpu, out_full: u64, count: u64, params: u64) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        if rd32(c, gp.wrapping_add(START_INIT_FLAG)) == 0 {
-            let _trailing = c.bus.read8(gp.wrapping_add(START_NULL_BYTE));
-            c.sw(gp.wrapping_add(START_INIT_FLAG), 1);
-            c.sw(gp.wrapping_add(START_TEMPLATE), 0);
-        }
-        let mut block = [0u32; START_WORDS];
-        let dst = frame.wrapping_add(0x10);
-        let src = gp.wrapping_add(START_TEMPLATE);
+    if rd32(c, gp.wrapping_add(START_INIT_FLAG)) == 0 {
+        let _trailing = c.bus.read8(gp.wrapping_add(START_NULL_BYTE));
+        c.sw(gp.wrapping_add(START_INIT_FLAG), 1);
+        c.sw(gp.wrapping_add(START_TEMPLATE), 0);
+    }
+    let mut block = [0u32; START_WORDS];
+    let src = gp.wrapping_add(START_TEMPLATE);
+    lend(c, START_COPY_LEN, |c, dst| {
         call_full(
             c,
             MEM_COPY,
             [sx(dst), sx(src), START_COPY_LEN as u64, 0, 0, 0, 0, 0],
-        )?;
-        for (i, w) in block.iter_mut().enumerate() {
-            *w = rd32(c, src.wrapping_add(4 * i as u32));
-        }
-        fill_block(
-            c,
-            &mut block,
-            count,
-            params,
-            gp.wrapping_add(START_TYPES),
-            START_FILL_HEAD,
-        );
-        if rd32(c, gp.wrapping_add(GP_AVALANCHE_BAD_COOKIE)) == 0 {
-            gcall(c, AVALANCHE_TRIGGER, &[block[0]][..])?;
-        }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+        )
+    })?;
+    for (i, w) in block.iter_mut().enumerate() {
+        *w = rd32(c, src.wrapping_add(4 * i as u32));
+    }
+    fill_block(
+        c,
+        &mut block,
+        count,
+        params,
+        gp.wrapping_add(START_TYPES),
+        START_FILL_HEAD,
+    );
+    if rd32(c, gp.wrapping_add(GP_AVALANCHE_BAD_COOKIE)) == 0 {
+        gcall(c, AVALANCHE_TRIGGER, &[block[0]][..])?;
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- WScriptFn_AddAvaSplineModifier (0x305d90). -----------------------------------------------
@@ -713,62 +691,60 @@ pub fn wscript_add_ava_spline_modifier(
 ) -> R<u64> {
     let gp = c.g[GP][0] as u32;
     let out = out_full as u32;
-    with_frame(c, 0x70, |c, frame| {
-        if rd32(c, gp.wrapping_add(ADD_AVA_INIT_FLAG)) == 0 {
-            let _trailing = c.bus.read8(gp.wrapping_add(ADD_AVA_NULL_BYTE));
-            c.sw(gp.wrapping_add(ADD_AVA_TEMPLATE), 0xffff_ffff);
-            c.sw(gp.wrapping_add(ADD_AVA_INIT_FLAG), 1);
-        }
-        let mut block = [0u32; ADD_AVA_WORDS];
-        let dst = frame.wrapping_add(0x10);
-        let src = gp.wrapping_add(ADD_AVA_TEMPLATE);
-        c.sw(dst, 0xffff_ffff);
+    if rd32(c, gp.wrapping_add(ADD_AVA_INIT_FLAG)) == 0 {
+        let _trailing = c.bus.read8(gp.wrapping_add(ADD_AVA_NULL_BYTE));
+        c.sw(gp.wrapping_add(ADD_AVA_TEMPLATE), 0xffff_ffff);
+        c.sw(gp.wrapping_add(ADD_AVA_INIT_FLAG), 1);
+    }
+    let mut block = [0u32; ADD_AVA_WORDS];
+    let src = gp.wrapping_add(ADD_AVA_TEMPLATE);
+    lend(c, ADD_AVA_COPY_LEN, |c, dst| {
         call_full(
             c,
             MEM_COPY,
             [sx(dst), sx(src), ADD_AVA_COPY_LEN as u64, 0, 0, 0, 0, 0],
-        )?;
-        for (i, w) in block.iter_mut().enumerate() {
-            *w = rd32(c, src.wrapping_add(4 * i as u32));
-        }
-        fill_block(
-            c,
-            &mut block,
-            count,
-            params,
-            gp.wrapping_add(ADD_AVA_TYPES),
-            ADD_AVA_FILL_HEAD,
-        );
+        )
+    })?;
+    for (i, w) in block.iter_mut().enumerate() {
+        *w = rd32(c, src.wrapping_add(4 * i as u32));
+    }
+    fill_block(
+        c,
+        &mut block,
+        count,
+        params,
+        gp.wrapping_add(ADD_AVA_TYPES),
+        ADD_AVA_FILL_HEAD,
+    );
 
-        let id = block[0];
-        let instance = if id == 0xffff_ffff {
-            let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-            sx(read_wscript_man(c, manager, |m| m.inst))
-        } else {
-            sx(find_instance(c, id))
-        };
-        if instance != 0 {
-            let inst_low = instance as u32;
-            let node = c.lw(inst_low.wrapping_add(INSTANCE_ACTIVE_NODE));
-            if node != 0 {
-                let node_low = node as u32;
-                let vt = c.lw(node_low.wrapping_add(NODE_VTABLE)) as u32;
-                let delta = c.lh(vt.wrapping_add(VT_IS_MOVE_NODE)) as u32;
-                let target = c.lw(vt.wrapping_add(VT_IS_MOVE_NODE + 4)) as u32;
-                let this = sx(node_low.wrapping_add(delta));
-                let movable = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])?;
-                if movable != 0 {
-                    gcall(
-                        c,
-                        MOVE_NODE_ADD_AVA_SPLINE,
-                        &[node as u32, instance as u32][..],
-                    )?;
-                }
+    let id = block[0];
+    let instance = if id == 0xffff_ffff {
+        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
+        sx(read_wscript_man(c, manager, |m| m.inst))
+    } else {
+        sx(find_instance(c, id))
+    };
+    if instance != 0 {
+        let inst_low = instance as u32;
+        let node = c.lw(inst_low.wrapping_add(INSTANCE_ACTIVE_NODE));
+        if node != 0 {
+            let node_low = node as u32;
+            let vt = c.lw(node_low.wrapping_add(NODE_VTABLE)) as u32;
+            let delta = c.lh(vt.wrapping_add(VT_IS_MOVE_NODE)) as u32;
+            let target = c.lw(vt.wrapping_add(VT_IS_MOVE_NODE + 4)) as u32;
+            let this = sx(node_low.wrapping_add(delta));
+            let movable = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])?;
+            if movable != 0 {
+                gcall(
+                    c,
+                    MOVE_NODE_ADD_AVA_SPLINE,
+                    &[node as u32, instance as u32][..],
+                )?;
             }
         }
-        write_nil(c, out);
-        Ok(out_full)
-    })
+    }
+    write_nil(c, out);
+    Ok(out_full)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
