@@ -2,14 +2,15 @@
 //! `list-n31-seg-seg_1fbe38-6`): the counter, floating and boost world-object factories and the
 //! fence / rider-position script modifiers, in list order.
 //!
-//! The script manager, world-cache tag tables, app/game/AI/rider chain, instance records, active
-//! nodes and their v-tables, the `gp`-relative init flags and type tables, the static parameter
-//! templates, `luno_gLunoNil` and the `gp`-relative floating scalar stay in guest RAM at their
-//! real addresses and layouts, reached through the named offsets below. Calls to code that is
-//! still register-level stay `call_full` calls by address with whole 64-bit argument lanes, and
-//! the two object factories' v-table queries use the slot's signed halfword `this` adjustment.
-//! Each factory writes its filled parameter block into the stack scratch buffer handed to the
-//! attach/constructor callees (a one-call scratch buffer inside the old frame size).
+//! The script manager is read typed (`ssx3_game_base::wscript_state`). The world-cache tag tables,
+//! app/game/AI/rider chain, instance records, active nodes and their v-tables, the `gp`-relative
+//! init flags and type tables, the static parameter templates, `luno_gLunoNil` and the
+//! `gp`-relative floating scalar stay in guest RAM at their real addresses and layouts, reached
+//! through the named offsets below. Calls to code that is still register-level stay `call_full`
+//! calls by address with whole 64-bit argument lanes, and the two object factories' v-table queries
+//! use the slot's signed halfword `this` adjustment. Each factory writes its filled parameter block
+//! into the stack scratch buffer handed to the attach/constructor callees (a one-call scratch
+//! buffer inside the old frame size).
 //!
 //! Floats: the parameter loop's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`),
 //! matching the old bits. The rider-position modifer's VU matrix/vector product and sum keep the
@@ -30,6 +31,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::wscript_inst;
 
 type R<T> = Result<T, Unwound>;
 
@@ -67,6 +69,8 @@ const MOD_OBJ_ADD_POSITION: u32 = 0x0035_58b8;
 
 // --- Guest data, templates and named offsets. --------------------------------------------------
 
+/// `gp + 0xce8`: `cWScriptMan*` (read typed; the fixtures write it and its `Inst`).
+#[cfg(test)]
 const GP_MANAGER: u32 = 0xce8;
 const GP_APP: u32 = 0x848;
 const GP_FLOAT_SCALAR: u32 = 0x3394;
@@ -77,6 +81,7 @@ const GP_FENCE_FLAG: u32 = 0x2504;
 const GP_ADDPOS_FLAG: u32 = 0x2518;
 const GP_COUNTER_TYPES: u32 = 0xaf0;
 
+#[cfg(test)]
 const MANAGER_INSTANCE: u32 = 0x290;
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const NODE_VTABLE: u32 = 0x0c;
@@ -206,10 +211,9 @@ fn write_nil(c: &mut Cpu, sret: u32) {
 
 /// Resolve a script instance id (`0xffffffff`: the manager's current instance) through the
 /// world-cache tag tables; the result is the instance record pointer or 0.
-fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
+fn lookup_instance(c: &mut Cpu, id: u32) -> u32 {
     if id == 0xffff_ffff {
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return wscript_inst(c);
     }
     find_instance(c, id)
 }
@@ -335,7 +339,7 @@ pub fn world_obj_factory_counter(c: &mut Cpu, out_full: u64, count: u64, params:
             params,
             0x002f_b968,
         );
-        let obj = lookup_instance(c, gp, block[0]);
+        let obj = lookup_instance(c, block[0]);
         attach_or_alloc(c, obj, buf, &COUNTER_NODE)?;
         write_nil(c, out);
         Ok(out_full)
@@ -377,7 +381,7 @@ pub fn world_obj_factory_floating(c: &mut Cpu, out_full: u64, count: u64, params
             params,
             0x002f_bb70,
         );
-        let obj = lookup_instance(c, gp, block[0]);
+        let obj = lookup_instance(c, block[0]);
         attach_or_alloc(c, obj, buf, &FLOATING_NODE)?;
         write_nil(c, out);
         Ok(out_full)
@@ -411,7 +415,7 @@ pub fn world_obj_factory_boost(c: &mut Cpu, out_full: u64, count: u64, params: u
         let mut block = [0u32; 9];
         copy_template(c, BOOST_TEMPLATE, buf, 0x24, &mut block)?;
         fill_params(c, BOOST_TYPES, buf, &mut block, count, params, 0x002f_bf88);
-        let obj = lookup_instance(c, gp, block[0]);
+        let obj = lookup_instance(c, block[0]);
         attach_or_alloc(c, obj, buf, &BOOST_NODE)?;
         write_nil(c, out);
         Ok(out_full)
@@ -440,7 +444,7 @@ pub fn wscript_fn_modifier9(c: &mut Cpu, out_full: u64, count: u64, params: u64)
         let mut block = [0u32; 4];
         copy_template(c, FENCE_TEMPLATE, buf, 0x10, &mut block)?;
         fill_params(c, FENCE_TYPES, buf, &mut block, count, params, 0x002f_ccc8);
-        let obj = lookup_instance(c, gp, block[0]);
+        let obj = lookup_instance(c, block[0]);
         if obj != 0 {
             let active = rd32(c, obj.wrapping_add(INSTANCE_ACTIVE_NODE));
             if active != 0 {
@@ -483,7 +487,7 @@ pub fn wscript_fn_add_position_modifier(
         let mut block = [0u32; 6];
         copy_template(c, ADDPOS_TEMPLATE, buf, 0x18, &mut block)?;
         fill_params(c, ADDPOS_TYPES, buf, &mut block, count, params, 0x002f_d800);
-        let obj = lookup_instance(c, gp, block[0]);
+        let obj = lookup_instance(c, block[0]);
         let active = rd32(c, obj.wrapping_add(INSTANCE_ACTIVE_NODE));
         if active != 0 {
             let vt = rd32(c, active.wrapping_add(NODE_VTABLE));
@@ -641,6 +645,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
     const GP_TAG_ROOT: u32 = 0x16c8;
 
@@ -649,7 +654,7 @@ mod tests {
     const AI_RIDERS: u32 = 0x28;
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, fill, hold_live};
+    use crate::difftest::{DATA, GAME_GP, LiveQuads, Rng, fill, hold_live, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
 
@@ -1250,6 +1255,7 @@ mod tests {
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;
                 c.g[A2][0] = params_high(seed) | PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             },
         );
     }
@@ -1291,6 +1297,7 @@ mod tests {
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;
                 c.g[A2][0] = params_high(seed) | PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             },
         );
     }
@@ -1333,6 +1340,7 @@ mod tests {
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;
                 c.g[A2][0] = params_high(seed) | PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             },
         );
     }
@@ -1374,6 +1382,7 @@ mod tests {
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;
                 c.g[A2][0] = params_high(seed) | PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             },
         );
     }
@@ -1509,6 +1518,7 @@ mod tests {
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;
                 c.g[A2][0] = params_high(seed) | PARAMS as u64;
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             },
         );
     }

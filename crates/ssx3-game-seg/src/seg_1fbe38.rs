@@ -2,10 +2,11 @@
 //! `list-n31-seg-seg_1fbe38-1`): the active-node check/attach factory, the dead/restore factory, and
 //! the anim-teeter, debounce and mesh-anim script factories, in list order.
 //!
-//! The script manager, world-cache tag tables, instance records, active nodes and their v-tables,
-//! the `gp`-relative init flags and type tables, the static parameter templates, the `.lit4`
-//! words the templates copy, `luno_gLunoNil` and the node/object fields stay in guest RAM at
-//! their real addresses and layouts, reached through the named offsets below. Calls into code
+//! The script manager is typed (`ssx3_game_base::wscript_state`: `Inst` and `CollideInfo` are
+//! read through it). The world-cache tag tables, instance records, active nodes and their
+//! v-tables, the `gp`-relative init flags and type tables, the static parameter templates, the
+//! `.lit4` words the templates copy, `luno_gLunoNil` and the node/object fields stay in guest RAM
+//! at their real addresses and layouts, reached through the named offsets below. Calls into code
 //! that is still register-level stay `call_full` calls by address with whole 64-bit argument
 //! lanes, and the node v-table queries use the slot's signed halfword `this` adjustment. Each
 //! script factory copies its template into a stack scratch buffer of the old frame's size and
@@ -29,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{node_instance, node_type};
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::{read_wscript_man, the_wscript_man, wscript_inst};
 
 type R<T> = Result<T, Unwound>;
 
@@ -49,6 +51,7 @@ const RESTORE_NODE_CTOR: u32 = 0x0035_0f60;
 
 const LUNO_NIL: u32 = 0x004c_9098;
 
+#[cfg(test)]
 const GP_MANAGER: u32 = 0xce8;
 
 const ANIM_TEETER_TEMPLATE: u32 = 0x004f_b400;
@@ -77,7 +80,10 @@ const MESH_ANIM_NAME: u64 = 0x0048_9628;
 const DEBOUNCE_NAME: u64 = 0x0048_9638;
 const DEAD_FADE_NAME: u64 = 0x0048_9648;
 
+/// `cWScriptMan` fields the fixtures write (`Inst`, `CollideInfo`); the code reads them typed.
+#[cfg(test)]
 const MANAGER_INSTANCE: u32 = 0x290;
+#[cfg(test)]
 const MANAGER_COLLIDE: u32 = 0x294;
 
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
@@ -152,12 +158,17 @@ fn write_luno_nil(c: &mut Cpu, out: u32) {
 
 /// Resolve a script instance id (`0xffffffff`: the manager's current instance) through the
 /// world-cache tag tables; the result is the instance record pointer or 0.
-fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
+fn lookup_instance(c: &mut Cpu, id: u32) -> u32 {
     if id == 0xffff_ffff {
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return wscript_inst(c);
     }
     find_instance(c, id)
+}
+
+/// `TheWScriptMan->CollideInfo` (`+0x294`) as a whole sign-extended argument lane.
+fn manager_collide(c: &mut Cpu) -> u64 {
+    let man = the_wscript_man(c);
+    sx(read_wscript_man(c, man, |m| m.collide_info))
 }
 
 /// The factory parameter loop: each `(index, raw, kind)` record at `params` (16 bytes) stores
@@ -257,9 +268,7 @@ pub fn world_obj_factory_attach_modifier(
     c.sw(object.wrapping_add(INSTANCE_ACTIVE_NODE), 0);
     let mem_full = call_full(c, MEM_ALLOC_NAMED, [size, name, 0x2000_0000, 0, 0, 0, 0, 0])?;
     if kind == 11 {
-        let gp = c.g[GP][0] as u32;
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let collide = c.lw(manager.wrapping_add(MANAGER_COLLIDE));
+        let collide = manager_collide(c);
         call_full(
             c,
             ctor,
@@ -393,7 +402,7 @@ pub fn world_obj_factory_anim_teeter(
         )?;
         fill_args(c, ANIM_TEETER_TYPES, buf, 11, count, params, 0x002f_b570);
         let id = rd32(c, buf);
-        let obj = lookup_instance(c, gp, id);
+        let obj = lookup_instance(c, id);
         if obj != 0 {
             let active = c.lw(obj.wrapping_add(INSTANCE_ACTIVE_NODE));
             let mut build = true;
@@ -447,7 +456,7 @@ pub fn world_obj_factory_debounce(c: &mut Cpu, out_full: u64, count: u64, params
         )?;
         fill_args(c, DEBOUNCE_TYPES, buf, 5, count, params, 0x002f_c880);
         let id = rd32(c, buf);
-        let obj = lookup_instance(c, gp, id);
+        let obj = lookup_instance(c, id);
         if obj != 0 {
             let active = c.lw(obj.wrapping_add(INSTANCE_ACTIVE_NODE));
             let mut build = true;
@@ -515,7 +524,7 @@ pub fn world_obj_factory_mesh_anim(c: &mut Cpu, out_full: u64, count: u64, param
         )?;
         fill_args(c, MESH_ANIM_TYPES, buf, 16, count, params, 0x002f_d100);
         let id = rd32(c, buf);
-        let obj = lookup_instance(c, gp, id);
+        let obj = lookup_instance(c, id);
         if obj != 0 {
             let active = c.lw(obj.wrapping_add(INSTANCE_ACTIVE_NODE));
             let build = if active == 0 {
@@ -529,9 +538,7 @@ pub fn world_obj_factory_mesh_anim(c: &mut Cpu, out_full: u64, count: u64, param
                     MEM_ALLOC_NAMED,
                     [0x6c0, MESH_ANIM_FACTORY_NAME, 0x2000_0000, 0, 0, 0, 0, 0],
                 )?;
-                let gp_now = c.g[GP][0] as u32;
-                let manager = rd32(c, gp_now.wrapping_add(GP_MANAGER));
-                let collide = c.lw(manager.wrapping_add(MANAGER_COLLIDE));
+                let collide = manager_collide(c);
                 call_full(
                     c,
                     MESH_ANIM_CTOR,
@@ -620,10 +627,11 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
     const GP_TAG_ROOT: u32 = 0x16c8;
 
@@ -1209,6 +1217,7 @@ mod tests {
             c.g[A0][0] = node_full;
             c.g[A1][0] = ty;
             c.g[A2][0] = data_full;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1311,6 +1320,7 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
             c.g[A1][0] = count;
             c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1356,6 +1366,7 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
             c.g[A1][0] = count;
             c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1402,6 +1413,7 @@ mod tests {
             c.g[A0][0] = high_bits(&mut r, seed) | out as u64;
             c.g[A1][0] = count;
             c.g[A2][0] = params_high(seed) | PARAMS as u64;
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 }

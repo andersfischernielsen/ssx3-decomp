@@ -2,17 +2,18 @@
 //! `list-n31-seg-seg_1fbe38-8`): the world-script instance functions (unhide, kill-restorable,
 //! kill, reset/place rider at object, rail enable, NIS list).
 //!
-//! The script manager, world, script engine, the gp-relative static defaults and kind tables, and
-//! the world-cache tag tables stay in guest RAM at their real addresses and layouts, reached
-//! through the named offsets below. Calls into code that is still register-level stay
-//! `call_full` calls by address with whole 64-bit argument lanes (the five vtable methods,
-//! `cRailManNode_addRail` and the NIS list engine), so the call logs match the generated bodies'.
-//! `MEM_copy` is still called with the old frame's `frame+0x10` scratch destination for the call
-//! log, but the typed body builds the four-word parameter block from the template source and the
-//! argument records directly and never reads callee-written stack scratch. The one-time template
-//! init writes stay in guest memory at their real addresses. Argument indices past the four-word
-//! block (0..3) are outside the struct contract and halt with a diagnostic instead of writing
-//! into the old stack frame (the fixture never feeds one; the game's fields are 0..3).
+//! The script manager is read typed (`ssx3_game_base::wscript_state`). The world, script engine,
+//! the gp-relative static defaults and kind tables, and the world-cache tag tables stay in guest
+//! RAM at their real addresses and layouts, reached through the named offsets below. Calls into
+//! code that is still register-level stay `call_full` calls by address with whole 64-bit argument
+//! lanes (the five vtable methods, `cRailManNode_addRail` and the NIS list engine), so the call
+//! logs match the generated bodies'. `MEM_copy` is still called with the old frame's `frame+0x10`
+//! scratch destination for the call log, but the typed body builds the four-word parameter block
+//! from the template source and the argument records directly and never reads callee-written stack
+//! scratch. The one-time template init writes stay in guest memory at their real addresses.
+//! Argument indices past the four-word block (0..3) are outside the struct contract and halt with a
+//! diagnostic instead of writing into the old stack frame (the fixture never feeds one; the game's
+//! fields are 0..3).
 //!
 //! Floats: the parameter block's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`),
 //! matching the old bits. Not reproduced on purpose: cycle charges, guest stack frames and saved
@@ -30,6 +31,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::{wscript_being, wscript_inst};
 
 type R<T> = Result<T, Unwound>;
 
@@ -79,14 +81,16 @@ const LUNO_NIL: u32 = 0x004c_9098;
 const GP_APP: u32 = 0x848;
 /// `gp - 0x84c`: `cSSXScriptEngine*`.
 const GP_ENGINE: u32 = 0x84c;
-/// `gp + 0xce8`: `cWScriptMan*` (`Being` at `+0`, current instance at `+0x290`).
+/// `gp + 0xce8`: `cWScriptMan*` (`Being` at `+0`, current instance at `+0x290`; read typed,
+/// the fixtures write them).
+#[cfg(test)]
 const GP_MANAGER: u32 = 0xce8;
 
 /// `SSXApp::Game` (`+0x84`), game `AI` (`+0x0c`), AI `Riders` (`+0x28` stride 4).
 const APP_GAME: u32 = 0x84;
 
-/// `cWScriptMan` fields.
-const MANAGER_BEING: u32 = 0x00;
+/// `cWScriptMan::Inst` (fixtures only; `Being` is the manager's first word).
+#[cfg(test)]
 const MANAGER_INSTANCE: u32 = 0x290;
 
 /// Instance / active-node / vtable fields.
@@ -269,10 +273,9 @@ fn write_nil(c: &mut Cpu, sret: u32) {
 /// Resolve an instance id (`look_FD58` / `instanceAtMemLoc`): `-1` is the manager's current
 /// instance; anything else goes through the world-cache section/tag tables and returns
 /// `(memloc >> 8) << 2` (0 when missing).
-fn resolve_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
+fn resolve_instance(c: &mut Cpu, id: u32) -> u32 {
     if id == 0xffff_ffff {
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return wscript_inst(c);
     }
     find_instance(c, id)
 }
@@ -354,7 +357,7 @@ pub fn wscript_fn_unhide(c: &mut Cpu, sret_full: u64, count: u64, params: u64) -
     let sret = sret_full as u32;
     with_frame(c, 0x70, |c, frame| {
         let block = prepare_block(c, gp, &UNHIDE_BLOCK, count, params, frame)?;
-        let instance = resolve_instance(c, gp, block[0]);
+        let instance = resolve_instance(c, block[0]);
         if instance != 0 {
             let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
             if active != 0 {
@@ -379,7 +382,7 @@ pub fn wscript_fn_kill_restorable(c: &mut Cpu, sret_full: u64, count: u64, param
     let sret = sret_full as u32;
     with_frame(c, 0x70, |c, frame| {
         let block = prepare_block(c, gp, &EXPIRE_BLOCK, count, params, frame)?;
-        let instance = resolve_instance(c, gp, block[0]);
+        let instance = resolve_instance(c, block[0]);
         let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
         if active != 0 {
             let expire = block[1];
@@ -404,7 +407,7 @@ pub fn wscript_fn_kill(c: &mut Cpu, sret_full: u64, count: u64, params: u64) -> 
     let sret = sret_full as u32;
     with_frame(c, 0x70, |c, frame| {
         let block = prepare_block(c, gp, &KILL_BLOCK, count, params, frame)?;
-        let instance = resolve_instance(c, gp, block[0]);
+        let instance = resolve_instance(c, block[0]);
         let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
         if active != 0 {
             vcall(c, active, NODE_VTABLE, SLOT_LOSE_FOCUS, &[])?;
@@ -432,9 +435,8 @@ fn rider_at_object(
     let sret = sret_full as u32;
     with_frame(c, 0x70, |c, frame| {
         let words = prepare_block(c, gp, block, count, params, frame)?;
-        let instance = resolve_instance(c, gp, words[0]);
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let rider_index = rd32(c, manager.wrapping_add(MANAGER_BEING));
+        let instance = resolve_instance(c, words[0]);
+        let rider_index = wscript_being(c) as u32;
         if (rider_index as i32) >= 0 && instance != 0 {
             let active = rd32(c, instance.wrapping_add(INSTANCE_ACTIVE));
             let root = if active == 0 {
@@ -643,6 +645,7 @@ mod tests {
     use super::*;
     use crate::difftest::hold_live;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
     const GP_WORLD_CACHE: u32 = 0x16c8;
 
@@ -651,7 +654,7 @@ mod tests {
     const AI_RIDERS: u32 = 0x28;
 
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -1173,6 +1176,7 @@ mod tests {
             let (zero, hi_ord, hi_bits) = zero_hi(count_sel);
             seed_ctrl(c, unwind, zero, hi_ord, hi_bits);
             seed_args(c, &mut r, seed, COUNTS[count_sel]);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1216,6 +1220,7 @@ mod tests {
             };
             seed_ctrl(c, unwind, 0, u32::MAX, 0);
             seed_args(c, &mut r, seed, COUNTS[count_sel]);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1253,6 +1258,7 @@ mod tests {
             };
             seed_ctrl(c, unwind, 0, u32::MAX, 0);
             seed_args(c, &mut r, seed, COUNTS[count_sel]);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1297,6 +1303,7 @@ mod tests {
             let (zero, hi_ord, hi_bits) = zero_hi(count_sel);
             seed_ctrl(c, unwind, zero, hi_ord, hi_bits);
             seed_args(c, &mut r, seed, COUNTS[count_sel]);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1338,6 +1345,7 @@ mod tests {
             let (zero, hi_ord, hi_bits) = zero_hi(count_sel);
             seed_ctrl(c, unwind, zero, hi_ord, hi_bits);
             seed_args(c, &mut r, seed, COUNTS[count_sel]);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 

@@ -3,13 +3,14 @@
 //! the empty helper, game-mode/event matching, the human-rider query, the three pending-request
 //! setters, the HUD height target and the passthrough gate hit.
 //!
-//! The script manager, process, instance records, rider chain, world-cache tables, `gp`-relative
-//! statics and `.rodata` match tables stay in guest RAM at their real addresses and layouts,
-//! reached through the named offsets below. Calls into code that is still register-level stay
-//! `gcall`/`call_full` calls by address (same-unit and same-shard callees included) with whole
-//! 64-bit argument lanes, so the call logs match the generated bodies'. `MEM_copy` is still called
-//! with the old frame's stack scratch destination for the call log, while the typed bind functions
-//! keep their parameter block in a Rust array and do not read callee-written stack scratch.
+//! The world-script manager is typed (`wscript_state::read_wscript_man`: `being`, `inst`). The
+//! process, instance records, rider chain, world-cache tables, `gp`-relative statics and `.rodata`
+//! match tables stay in guest RAM at their real addresses and layouts, reached through the named
+//! offsets below. Calls into code that is still register-level stay `gcall`/`call_full` calls by
+//! address (same-unit and same-shard callees included) with whole 64-bit argument lanes, so the
+//! call logs match the generated bodies'. `MEM_copy` is still called with the old frame's stack
+//! scratch destination for the call log, while the typed bind functions keep their parameter block
+//! in a Rust array and do not read callee-written stack scratch.
 //!
 //! Floats: the bind-block argument fill's int-to-float conversion uses [`FpuF32::from_i32`]
 //! (`cvt.s.w`), matching the old bits. A script-argument index outside the four-word stack block
@@ -29,6 +30,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -75,7 +77,7 @@ const LUNO_NIL: u32 = 0x004c_9098;
 
 /// `gp - 0x848`: `SSXApp*` (`Game` at `+0x84`, `GameModeMan` at `+0xc0`).
 const GP_APP: u32 = 0x0848;
-/// `gp + 0xce8`: `cWScriptMan*` (`Being` at `+0`, current instance at `+0x290`).
+/// `gp + 0xce8`: `cWScriptMan*` (typed: `being`, `inst`).
 const GP_MANAGER: u32 = 0x0ce8;
 /// `gp + 0xf00`: `TheCrowdMan3d` pointer.
 const GP_CROWD_MAN: u32 = 0x0f00;
@@ -83,8 +85,6 @@ const GP_CROWD_MAN: u32 = 0x0f00;
 const APP_GAME: u32 = 0x84;
 const APP_GAME_MODE_MAN: u32 = 0xc0;
 
-const MANAGER_BEING: u32 = 0x00;
-const MANAGER_INST: u32 = 0x290;
 const INSTANCE_RID: u32 = 0x78;
 
 const RIDER_CORE: u32 = 0x6c0;
@@ -243,7 +243,7 @@ pub fn wscript_fn_crowd3d_control(c: &mut Cpu, out_full: u64, count: u64, params
         let id = block[0];
         let obj = if id == u32::MAX {
             let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-            rd32(c, manager.wrapping_add(MANAGER_INST))
+            read_wscript_man(c, manager, |m| m.inst)
         } else {
             find_instance(c, id)
         };
@@ -307,7 +307,7 @@ pub fn wscript_fn_is_human_rider(c: &mut Cpu, self_full: u64) -> R<u64> {
     with_frame(c, 0x30, |c, _frame| {
         let gp = c.g[GP][0] as u32;
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
+        let being = read_wscript_man(c, manager, |m| m.being) as u32;
         let mut v0: u64 = 0;
         if being != u32::MAX {
             let app = rd32(c, gp.wrapping_sub(GP_APP));
@@ -471,10 +471,10 @@ pub fn wscript_fn_set_hud_height_target(
         gcall(c, MEM_COPY, [dst, block_addr, 8])?;
         fill_args(c, &mut block, count, params as u32, HUD_KINDS, HUD_HEAD);
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
+        let (being, inst) = read_wscript_man(c, manager, |m| (m.being as u32, m.inst));
         let id = block[0];
         let obj = if id == u32::MAX {
-            rd32(c, manager.wrapping_add(MANAGER_INST))
+            inst
         } else {
             find_instance(c, id)
         };
@@ -518,7 +518,7 @@ pub fn wscript_fn_game_mode_handler_v07(
         fill_args(c, &mut block, count, params as u32, V07_KINDS, V07_HEAD);
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
         let app = rd32(c, gp.wrapping_sub(GP_APP));
-        let being = rd32(c, manager.wrapping_add(MANAGER_BEING));
+        let being = read_wscript_man(c, manager, |m| m.being) as u32;
         let game_mode_man = rd32(c, app.wrapping_add(APP_GAME_MODE_MAN));
         call_full(
             c,
@@ -658,8 +658,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::hold_live;
+    use crate::difftest::{hold_live, maybe_stale};
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
+
+    /// `cWScriptMan::Inst`.
+    const MANAGER_INST: u32 = 0x290;
 
     const GP_WORLD_CACHE: u32 = 0x16c8;
 
@@ -682,7 +686,8 @@ mod tests {
     const RESULT_PC: u32 = FX + 8;
     const OUT: u32 = FX + 0x100;
     const PARAMS: u32 = FX + 0x200;
-    const MANAGER: u32 = FX + 0x400;
+    /// Clear of the other fixture blocks: the typed manager spans 0x498 bytes.
+    const MANAGER: u32 = FX + 0x3000;
     const APP: u32 = FX + 0x500;
     const GAME: u32 = FX + 0x600;
     const AI: u32 = FX + 0x700;
@@ -996,6 +1001,7 @@ mod tests {
             seed_bind_args(c, &mut r, seed, PARAMS, 3, CROWD_KINDS, &[id, cmd]);
             seed_nil(c, &mut r);
             seed_out_args(c, seed, OUT, count, PARAMS);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             if seed % 7 == 0 {
                 c.g[GP][0] = 0xdead_beef_0000_0000 | GAME_GP as u64;
             }
@@ -1179,6 +1185,7 @@ mod tests {
                 }
             }
             fill(c, &mut r, SELF, 0x40 / 4);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             let self_full = (if seed % 5 == 0 {
                 0x1234_5678_0000_0000u64
             } else {
@@ -1403,6 +1410,7 @@ mod tests {
                 seed_bind_args(c, &mut r, seed, PARAMS, 2, HUD_KINDS, &[id, unused]);
                 seed_nil(c, &mut r);
                 seed_out_args(c, seed, OUT, count, PARAMS);
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
                 if seed % 7 == 0 {
                     c.g[GP][0] = 0xdead_beef_0000_0000 | GAME_GP as u64;
                 }
@@ -1473,6 +1481,7 @@ mod tests {
                 seed_bind_args(c, &mut r, seed, PARAMS, 2, V07_KINDS, &[key0, unused]);
                 seed_nil(c, &mut r);
                 seed_out_args(c, seed, OUT, count, PARAMS);
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
                 if seed % 7 == 0 {
                     c.g[GP][0] = 0xdead_beef_0000_0000 | GAME_GP as u64;
                 }

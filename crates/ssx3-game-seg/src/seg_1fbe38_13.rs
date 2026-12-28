@@ -4,19 +4,20 @@
 //! spline-modifier script function, in list order.
 //!
 //! The view manager's player cameras are read through the typed helpers
-//! (`ssx3_game_base::view_man::view_camera`). The script manager, world-cache tag tables,
-//! app/game/AI/rider chain, instance records, active nodes and their v-tables, the `gp`-relative init flags, templates and type
-//! tables, `luno_gLunoNil` and the fixture-owned objects stay in guest RAM at their real
-//! addresses and layouts, reached through the named offsets below. Calls into code that is still
-//! register-level stay `call_full`/`gcall` calls by address with whole 64-bit argument lanes
-//! (the virtual queries and the shake/lightning/avalanche/move-node callees), so the call logs
-//! match the generated bodies'. `MEM_copy` is still called with the old frame's stack destination
-//! for the call log (and real guest side effect), but the typed body keeps the parameter record
-//! in a Rust array, reads the template source directly and never reads callee-written stack
-//! scratch back. The one-time default writes, the trailing template bytes (left untouched) and
-//! the 12-byte `luno_gLunoNil` result copy stay in guest memory. An argument index outside the
-//! record halts with a diagnostic instead of writing past the old stack buffer (unreached by the
-//! fixtures and real script data).
+//! (`ssx3_game_base::view_man::view_camera`), the world-script manager through
+//! `wscript_state::read_wscript_man` (`being`, `inst`). The world-cache tag tables,
+//! app/game/AI/rider chain, instance records, active nodes and their v-tables, the `gp`-relative
+//! init flags, templates and type tables, `luno_gLunoNil` and the fixture-owned objects stay in
+//! guest RAM at their real addresses and layouts, reached through the named offsets below. Calls
+//! into code that is still register-level stay `call_full`/`gcall` calls by address with whole
+//! 64-bit argument lanes (the virtual queries and the shake/lightning/avalanche/move-node callees),
+//! so the call logs match the generated bodies'. `MEM_copy` is still called with the old frame's
+//! stack destination for the call log (and real guest side effect), but the typed body keeps the
+//! parameter record in a Rust array, reads the template source directly and never reads
+//! callee-written stack scratch back. The one-time default writes, the trailing template bytes
+//! (left untouched) and the 12-byte `luno_gLunoNil` result copy stay in guest memory. An argument
+//! index outside the record halts with a diagnostic instead of writing past the old stack buffer
+//! (unreached by the fixtures and real script data).
 //!
 //! Floats: the parameter fill's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`);
 //! the camera-shake distance is [`VuF32`] in the old VU0 order (`vaddw` -> `vmul` ->
@@ -39,6 +40,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::view_man::view_camera;
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -111,9 +113,6 @@ const RIDER_BEING: u32 = 0x6c0;
 /// `view_camera`).
 #[cfg(test)]
 const VIEW_PLAYER_CAMERA: u32 = 0x04;
-
-/// Script manager fields: `Being` (+0) and current instance (+0x290).
-const MANAGER_INSTANCE: u32 = 0x290;
 
 /// Instance record active node (`+0xc`), node v-table (`+0xc`), and virtual slots
 /// (`{i16 delta; i16; u32 fn}`): `getPosition` +0x28, `getAIIndex` +0x38, `isHuman` +0x40,
@@ -256,7 +255,7 @@ fn fill_block(c: &mut Cpu, block: &mut [u32], count: u64, params: u64, table: u3
 fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
     if id == 0xffff_ffff {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return read_wscript_man(c, manager, |m| m.inst);
     }
     find_instance(c, id)
 }
@@ -483,7 +482,7 @@ pub fn wscript_fn_camera_shake(c: &mut Cpu, out_full: u64, count: u64, params: u
             let ai = game_ai(c, game);
             let count_word = c.read_object::<Ai, _>(ai, |a| a.players_allocated) as u32;
             let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-            let being = c.lw(manager);
+            let being = sx(read_wscript_man(c, manager, |m| m.being) as u32);
             if obj != 0 {
                 shake_by_distance(c, gp, game, count_word, obj, scale_bits)?;
             } else {
@@ -532,7 +531,7 @@ pub fn wscript_screen_flash(c: &mut Cpu, out_full: u64, count: u64, params: u64)
         );
 
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        let being = c.lw(manager);
+        let being = sx(read_wscript_man(c, manager, |m| m.being) as u32);
         let app = rd32(c, gp.wrapping_sub(GP_APP));
         if being != u64::MAX {
             let game = rd32(c, app.wrapping_add(APP_GAME));
@@ -743,7 +742,7 @@ pub fn wscript_add_ava_spline_modifier(
         let id = block[0];
         let instance = if id == 0xffff_ffff {
             let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-            c.lw(manager.wrapping_add(MANAGER_INSTANCE))
+            sx(read_wscript_man(c, manager, |m| m.inst))
         } else {
             sx(find_instance(c, id))
         };
@@ -843,9 +842,12 @@ mod tests {
     const RIDER_VIEW_INDEX: u32 = 0x870;
     const RIDER_IS_LOCAL: u32 = 0x87c;
     use super::*;
-    use crate::difftest::hold_live;
+    use crate::difftest::{hold_live, maybe_stale};
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
+    /// `cWScriptMan::Inst`.
+    const MANAGER_INSTANCE: u32 = 0x290;
     const CACHE_SECTIONS: u32 = 0x08;
     const GP_WORLD_CACHE: u32 = 0x16c8;
     const SECTION_TAG_ENTRIES: u32 = 0x1c;
@@ -1374,6 +1376,7 @@ mod tests {
             if (seed / 2) % 2 == 1 {
                 hold_live::<ssx3_game_base::view_man::GameViewMan>(c, VIEW_MAN);
             }
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
 
             let out_low = OUT.wrapping_add(seed % 8);
             c.g[A0][0] = if seed % 3 == 0 {
@@ -1467,6 +1470,7 @@ mod tests {
             put32(c, CFG_AI_COUNT, 0);
             put64(c, CFG_POS, 0);
             put64(c, CFG_ROOT, 0);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
 
             let out_low = OUT.wrapping_add(seed % 8);
             c.g[A0][0] = if seed % 3 == 0 {
@@ -1756,6 +1760,7 @@ mod tests {
             put64(c, CFG_POS, 0);
             put64(c, CFG_ROOT, 0);
             put32(c, CFG_JOURNAL_COUNT, 0);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
 
             let out_low = OUT.wrapping_add(seed % 8);
             c.g[A0][0] = if seed % 3 == 0 {

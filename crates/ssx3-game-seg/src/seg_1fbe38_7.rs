@@ -2,17 +2,18 @@
 //! `list-n31-seg-seg_1fbe38-7`): the world-script parent/tex-flip/boost modifier builders and the
 //! float/spring rail factories, in list order.
 //!
-//! The script manager, world cache tag tables, `gp`-relative once-init flags and type tables, the
-//! static default records (`0x004fb738`, `0x004fb818`, `0x004fb830`, `0x004fba38` and
-//! `0x004fba90`), the shared nil value (`0x004c9098`) and the fixture-owned instances/nodes stay
-//! in guest RAM at their real addresses and layouts, reached through the named offsets below. Calls
-//! into code that is still register-level stay `gcall`/`call_full` by address with whole 64-bit
-//! argument lanes (same-unit calls included), so the call logs match the generated bodies'. The
-//! parameter record is a Rust `Vec<u32>` read directly from the static template; `MEM_copy` is still
-//! called with the old frame's `frame+0x10` scratch destination for the call log (and real guest
-//! side effect), but the typed body does not read the copied scratch back. A Rust-filled record is
-//! written into that same scratch only when a legacy callee receives its pointer (the move-node
-//! adds, the rail attach/constructor, and the parent offset array).
+//! The script manager is read typed (`ssx3_game_base::wscript_state`). The world cache tag tables,
+//! `gp`-relative once-init flags and type tables, the static default records (`0x004fb738`,
+//! `0x004fb818`, `0x004fb830`, `0x004fba38` and `0x004fba90`), the shared nil value (`0x004c9098`)
+//! and the fixture-owned instances/nodes stay in guest RAM at their real addresses and layouts,
+//! reached through the named offsets below. Calls into code that is still register-level stay
+//! `gcall`/`call_full` by address with whole 64-bit argument lanes (same-unit calls included), so
+//! the call logs match the generated bodies'. The parameter record is a Rust `Vec<u32>` read
+//! directly from the static template; `MEM_copy` is still called with the old frame's `frame+0x10`
+//! scratch destination for the call log (and real guest side effect), but the typed body does not
+//! read the copied scratch back. A Rust-filled record is written into that same scratch only when a
+//! legacy callee receives its pointer (the move-node adds, the rail attach/constructor, and the
+//! parent offset array).
 //!
 //! Floats: the argument loop's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`) and
 //! the spring rail's torque-scale multiply uses [`FpuF32`] (`mul.s`), both matching the old bits.
@@ -34,6 +35,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::wscript_inst;
 
 type R<T> = Result<T, Unwound>;
 
@@ -50,7 +52,9 @@ const SPRING_RAIL_CTOR: u32 = 0x0034_9b48;
 
 // --- Guest data, constants and named offsets. --------------------------------------------------
 
-/// `gp`-relative globals: world cache root, script manager, and the once-init flags.
+/// `gp`-relative globals: script manager (read typed; the fixtures write it), and the once-init
+/// flags.
+#[cfg(test)]
 const GP_MANAGER: u32 = 0x0ce8;
 
 const PARENT_INIT_FLAG: u32 = 0x251c;
@@ -77,7 +81,8 @@ const GP_BOOST_DRAG: u32 = 0x3380;
 /// `gp - 0x336c`: the spring rail torque-scale multiplier.
 const GP_SPRING_SCALE: u32 = 0x336c;
 
-/// `cWScriptMan` instance field.
+/// `cWScriptMan` instance field (fixtures only).
+#[cfg(test)]
 const MANAGER_INSTANCE: u32 = 0x290;
 
 /// `tInstanceRecord::m_pActiveNode` and `cInstanceNode` vtable (+0xc).
@@ -233,10 +238,9 @@ fn fill_record(
 /// Resolve a world-script instance id: `-1` is the script manager's current instance, otherwise
 /// the low byte selects a cache section, the rest an entry whose packed handle (`memloc`) is
 /// decoded as `(value >> 8) << 2`; missing sections/entries/handles yield 0.
-fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
+fn lookup_instance(c: &mut Cpu, id: u32) -> u32 {
     if id == 0xffff_ffff {
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return wscript_inst(c);
     }
     find_instance(c, id)
 }
@@ -284,10 +288,10 @@ pub fn wscript_fn_add_parent_modifier(
 
         // Child instance (id word 0); a missing instance is not checked before reading its node
         // (`lw 0xc`), matching the old body.
-        let child_inst = lookup_instance(c, gp, rec[0]);
+        let child_inst = lookup_instance(c, rec[0]);
         let parent_id = rec[1];
         if parent_id != 0xffff_ffff {
-            let parent_inst = lookup_instance(c, gp, parent_id);
+            let parent_inst = lookup_instance(c, parent_id);
             let parent_node = if parent_inst == 0 {
                 0
             } else {
@@ -400,7 +404,7 @@ fn wsm_add_modifier(c: &mut Cpu, site: &ModSite, out_full: u64, count: u64, para
         let buf_ptr = frame.wrapping_add(0x10);
         gcall(c, MEM_COPY, [buf_ptr, site.template, site.copy_len])?;
         fill_record(c, &mut rec, count, params, site.types, site.fill_head)?;
-        let inst = lookup_instance(c, gp, rec[0]);
+        let inst = lookup_instance(c, rec[0]);
         let node = rd32(c, inst.wrapping_add(INSTANCE_ACTIVE_NODE));
         if node != 0 {
             let movable = call_vslot(c, node, VT_IS_MOVE_NODE, None)?;
@@ -497,7 +501,7 @@ fn wsc_rail_factory(
         let buf_ptr = frame.wrapping_add(0x10);
         gcall(c, MEM_COPY, [buf_ptr, site.template, 0x58])?;
         fill_record(c, &mut rec, count, params, site.types, site.fill_head)?;
-        let inst = lookup_instance(c, gp, rec[0]);
+        let inst = lookup_instance(c, rec[0]);
         if inst != 0 {
             let node = rd32(c, inst.wrapping_add(INSTANCE_ACTIVE_NODE));
             let mut attached = false;
@@ -614,10 +618,11 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
     const CACHE_SECTIONS: u32 = 0x08;
     const GP_WORLD_CACHE: u32 = 0x16c8;
@@ -1046,6 +1051,7 @@ mod tests {
         c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
         c.g[A1][0] = count;
         c.g[A2][0] = high_bits(&mut r, seed / 2) | PARAMS as u64;
+        maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
     }
 
     // --- Modifier fixture (tex flip / boost). -------------------------------------------------
@@ -1124,6 +1130,7 @@ mod tests {
         c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
         c.g[A1][0] = count;
         c.g[A2][0] = high_bits(&mut r, seed / 2) | PARAMS as u64;
+        maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
     }
 
     // --- Rail fixture (float / spring). -------------------------------------------------------
@@ -1228,6 +1235,7 @@ mod tests {
         c.g[A0][0] = high_bits(&mut r, seed) | OUT as u64;
         c.g[A1][0] = count;
         c.g[A2][0] = high_bits(&mut r, seed / 2) | PARAMS as u64;
+        maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
     }
 
     // --- Pairs. -------------------------------------------------------------------------------

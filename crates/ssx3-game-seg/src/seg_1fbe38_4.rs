@@ -3,19 +3,19 @@
 //! parent-modifier builder, object-loop audio detach, random-range call and rider command event,
 //! in list order.
 //!
-//! The script manager, world-cache tag tables, app/game/AI/rider chain, instance records, active
-//! nodes and their v-tables, the `gp`-relative init flags and type tables, the static default
-//! records, `luno_gLunoNil` and the fixture-owned objects stay in guest RAM at their real
-//! addresses and layouts, reached through the named offsets below. Calls into code that is still
-//! register-level stay `call_full`/`gcall` calls by address with whole 64-bit argument lanes (the
-//! virtual methods, the move-node adds, the particle manager, the audio interface, the random
-//! helper, the Luno register accessor and `cRider_flagEventWorld`), so the call logs match the
-//! generated bodies'. `MEM_copy` is still called with the old frame's `frame+0x10` scratch
-//! destination for the call log, but the typed body builds the parameter record from the template
-//! source and the argument records directly and never reads callee-written stack scratch back. The
-//! old one-time default writes and the 12-byte `luno_gLunoNil` result copy stay in guest memory.
-//! An argument index outside the record halts with a diagnostic instead of writing past the old
-//! stack buffer (unreached by the fixtures and real script data).
+//! The script manager is read typed (`ssx3_game_base::wscript_state`). The world-cache tag tables,
+//! app/game/AI/rider chain, instance records, active nodes and their v-tables, the `gp`-relative
+//! init flags and type tables, the static default records, `luno_gLunoNil` and the fixture-owned
+//! objects stay in guest RAM at their real addresses and layouts, reached through the named offsets
+//! below. Calls into code that is still register-level stay `call_full`/`gcall` calls by address
+//! with whole 64-bit argument lanes (the virtual methods, the move-node adds, the particle manager,
+//! the audio interface, the random helper, the Luno register accessor and `cRider_flagEventWorld`),
+//! so the call logs match the generated bodies'. `MEM_copy` is still called with the old frame's
+//! `frame+0x10` scratch destination for the call log, but the typed body builds the parameter
+//! record from the template source and the argument records directly and never reads callee-written
+//! stack scratch back. The old one-time default writes and the 12-byte `luno_gLunoNil` result copy
+//! stay in guest memory. An argument index outside the record halts with a diagnostic instead of
+//! writing past the old stack buffer (unreached by the fixtures and real script data).
 //!
 //! Floats: the argument loop's int-to-float conversion uses [`FpuF32::from_i32`] (`cvt.s.w`),
 //! matching the old bits; the float arguments to `Rand_FloatRange` and the magnet add are the raw
@@ -36,6 +36,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::{wscript_being, wscript_inst};
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,15 +55,18 @@ const RIDER_FLAG_EVENT_WORLD: u32 = 0x0010_f1c0;
 
 // --- Guest data, constants and field offsets. --------------------------------------------------
 
-/// `gp`-relative globals: script manager, world cache, app pointer (`gp - 0x848`), the
-/// multi-particle manager pointer and the random parameter kinds.
+/// `gp`-relative globals: script manager (read typed; the fixtures write it), app pointer
+/// (`gp - 0x848`), the multi-particle manager pointer and the random parameter kinds.
+#[cfg(test)]
 const GP_MANAGER: u32 = 0x0ce8;
 const GP_APP: u32 = 0x0848;
 const GP_MULTI_PARTICLE_MGR: u32 = 0x0f38;
 const GP_RAND_KINDS: u32 = 0x0c30;
 
-/// `cWScriptMan` fields: `Being` (+0) and the current instance (+0x290).
+/// `cWScriptMan` fields: `Being` (+0) and the current instance (+0x290) (fixtures only).
+#[cfg(test)]
 const MANAGER_BEING: u32 = 0x00;
+#[cfg(test)]
 const MANAGER_INSTANCE: u32 = 0x290;
 
 /// Instance / active-node / vtable fields.
@@ -187,10 +191,9 @@ fn write_nil(c: &mut Cpu, sret: u32) {
 /// Resolve a world-script instance id: `-1` is the script manager's current instance; otherwise
 /// the low byte selects a cache section, the rest an entry whose packed handle (`memloc`) is
 /// decoded as `(value >> 8) << 2`; missing sections/entries/handles yield 0.
-fn lookup_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
+fn lookup_instance(c: &mut Cpu, id: u32) -> u32 {
     if id == 0xffff_ffff {
-        let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return wscript_inst(c);
     }
     find_instance(c, id)
 }
@@ -278,7 +281,7 @@ pub fn wscript_fn_add_magnet_modifier(
         c.sw(buf, 0xffff_ffff);
         gcall(c, MEM_COPY, &[buf, MAGNET_TEMPLATE, MAGNET_COPY_LEN][..])?;
         fill_record(c, &mut block, count, params, MAGNET_TYPES, MAGNET_FILL_HEAD)?;
-        let obj = lookup_instance(c, gp, block[0]);
+        let obj = lookup_instance(c, block[0]);
         if obj != 0 {
             let node = rd32(c, obj.wrapping_add(INSTANCE_ACTIVE_NODE));
             if node != 0 {
@@ -340,7 +343,7 @@ pub fn wscript_fn_multi_particle_control(
             MULTI_PARTICLE_TYPES,
             MULTI_PARTICLE_FILL_HEAD,
         )?;
-        let obj = lookup_instance(c, gp, block[1]);
+        let obj = lookup_instance(c, block[1]);
         if obj != 0 {
             let target = if block[2] == 0 {
                 MULTI_PARTICLE_ADD_INST
@@ -403,13 +406,13 @@ pub fn wscript_fn_add_parent_modifier_rev(
             PARENT_REV_TYPES,
             PARENT_REV_FILL_HEAD,
         )?;
-        let first_inst = lookup_instance(c, gp, block[0]);
+        let first_inst = lookup_instance(c, block[0]);
         if block[1] != 0xffff_ffff {
             let first_node = rd32(c, first_inst.wrapping_add(INSTANCE_ACTIVE_NODE));
             if first_node != 0 {
                 let is_dead = vcall(c, first_node, VT_IS_TYPE, IS_TYPE_DEAD)?;
                 if is_dead == 0 {
-                    let second_inst = lookup_instance(c, gp, block[1]);
+                    let second_inst = lookup_instance(c, block[1]);
                     let second_node = if second_inst == 0 {
                         0
                     } else {
@@ -482,7 +485,7 @@ pub fn wscript_fn_stop_object_loop(c: &mut Cpu, out_full: u64, count: u64, param
             STOP_LOOP_TYPES,
             STOP_LOOP_FILL_HEAD,
         )?;
-        let obj = lookup_instance(c, gp, block[0]);
+        let obj = lookup_instance(c, block[0]);
         if obj != 0 {
             let audio_full = call_full(c, AUDIO_GET_INSTANCE, [0; 8])?;
             call_full(
@@ -571,8 +574,7 @@ pub fn wscript_fn_rider_command(c: &mut Cpu, out_full: u64, count: u64, params: 
             RIDER_COMMAND_FILL_HEAD,
         )?;
         if block[0] == 0xffff_ffff {
-            let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-            block[0] = rd32(c, manager.wrapping_add(MANAGER_BEING));
+            block[0] = wscript_being(c) as u32;
         }
         let app = rd32(c, gp.wrapping_sub(GP_APP));
         let game = rd32(c, app.wrapping_add(APP_GAME));
@@ -680,11 +682,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
 
     const CACHE_SECTIONS: u32 = 0x08;
     const GP_WORLD_CACHE: u32 = 0x16c8;
@@ -1334,6 +1337,7 @@ mod tests {
             cfg_set(c, CFG_ROOT_MAG, root, unwind_kind == 2, r.next_u32());
             cfg_set(c, CFG_ADD_MAGNET, 0, unwind_kind == 3, r.next_u32());
             seed_args(c, &mut r, seed, COUNTS[count_sel], out_ptr(seed));
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1379,6 +1383,7 @@ mod tests {
             cfg_set(c, CFG_MP_ADD, 0, unwind_kind == 1, r.next_u32());
             cfg_set(c, CFG_MP_REM, 0, unwind_kind == 2, r.next_u32());
             seed_args(c, &mut r, seed, COUNTS[count_sel], out_ptr(seed));
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1472,6 +1477,7 @@ mod tests {
             cfg_set(c, CFG_IS_MOVE_CH, move_ans, unwind_kind == 2, r.next_u32());
             cfg_set(c, CFG_ADD_PARENT, 0, unwind_kind == 3, r.next_u32());
             seed_args(c, &mut r, seed, COUNTS[count_sel], out_ptr(seed));
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 
@@ -1526,6 +1532,7 @@ mod tests {
                 cfg_set(c, CFG_AUDIO_INST, audio_ptr, unwind_kind == 1, r.next_u32());
                 cfg_set(c, CFG_AUDIO_STOP, 0, unwind_kind == 2, r.next_u32());
                 seed_args(c, &mut r, seed, COUNTS[count_sel], out_ptr(seed));
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             },
         );
     }
@@ -1623,6 +1630,7 @@ mod tests {
             cfg_set(c, CFG_RIDER_EVENT, 0, unwind_kind == 1, r.next_u32());
             let count_sel = ((seed / 16) % 8) as usize;
             seed_args(c, &mut r, seed, COUNTS[count_sel], out_ptr(seed));
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
         });
     }
 }

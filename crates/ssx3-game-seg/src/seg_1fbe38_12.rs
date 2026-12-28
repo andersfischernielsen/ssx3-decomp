@@ -3,16 +3,17 @@
 //! `ReplayHighlight`, `GetRiderHeightAboveObject`, `CallObjectSlot41` and `Nop_4ff0`, in list
 //! order.
 //!
-//! The script manager, world-cache tag tables, instance records, active nodes and their v-tables,
-//! the `gp`-relative once-init flags and kind tables, the static parameter templates, the
-//! `luno_gLunoNil` result and the node/object fields stay in guest RAM at their real addresses and
-//! layouts, reached through the named offsets below. Calls into code that is still register-level
-//! stay `call_full`/`gcall` calls by address with whole 64-bit argument lanes, and virtual slots
-//! use the slot's signed halfword `this` adjustment. Each template is read from its static source
-//! into a Rust record and filled there; records are written into the old stack scratch only when a
-//! legacy callee receives their pointer (the `SetPendingRiderConfig` packed word and the
-//! `cMoveNode_addFade` / `cMoveNode_addDebounce` records). The `GetRiderHeightAboveObject` height
-//! difference uses [`FpuF32::sub`] (FPU `sub.s`) and the parameter int-to-float conversion uses
+//! The world-script manager is typed (`wscript_state::read_wscript_man`: `being`, `inst`). The
+//! world-cache tag tables, instance records, active nodes and their v-tables, the `gp`-relative
+//! once-init flags and kind tables, the static parameter templates, the `luno_gLunoNil` result and
+//! the node/object fields stay in guest RAM at their real addresses and layouts, reached through
+//! the named offsets below. Calls into code that is still register-level stay `call_full`/`gcall`
+//! calls by address with whole 64-bit argument lanes, and virtual slots use the slot's signed
+//! halfword `this` adjustment. Each template is read from its static source into a Rust record and
+//! filled there; records are written into the old stack scratch only when a legacy callee receives
+//! their pointer (the `SetPendingRiderConfig` packed word and the `cMoveNode_addFade` /
+//! `cMoveNode_addDebounce` records). The `GetRiderHeightAboveObject` height difference uses
+//! [`FpuF32::sub`] (FPU `sub.s`) and the parameter int-to-float conversion uses
 //! [`FpuF32::from_i32`] (`cvt.s.w`), matching the old bits.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
@@ -32,6 +33,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameModule, ai_table_word};
 use ssx3_game_base::world::find_instance;
+use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -46,10 +48,9 @@ const LUNO_REGISTER_AS_FLOAT: u32 = 0x0022_6618;
 
 // --- Guest data, constants and named offsets. --------------------------------------------------
 
-/// `gp + 0xce8`: `cWScriptMan*`; `gp + 0x16c8`: world-cache cell; `gp - 0x848`: `SSXApp*`.
+/// `gp + 0xce8`: `cWScriptMan*` (typed: `being`, `inst`); `gp - 0x848`: `SSXApp*`.
 const GP_MANAGER: u32 = 0x0ce8;
 const GP_APP_SUB: u32 = 0x0848;
-const MANAGER_INSTANCE: u32 = 0x290;
 
 const INSTANCE_ACTIVE_NODE: u32 = 0x0c;
 const NODE_VTABLE: u32 = 0x0c;
@@ -184,7 +185,7 @@ fn write_nil(c: &mut Cpu, sret: u32) {
 fn resolve_instance(c: &mut Cpu, gp: u32, id: u32) -> u32 {
     if id == 0xffff_ffff {
         let manager = rd32(c, gp.wrapping_add(GP_MANAGER));
-        return rd32(c, manager.wrapping_add(MANAGER_INSTANCE));
+        return read_wscript_man(c, manager, |m| m.inst);
     }
     find_instance(c, id)
 }
@@ -386,7 +387,7 @@ pub fn wscript_fn_replay_highlight(c: &mut Cpu, out_full: u64, count: u64, param
         let app = c.lw(gp.wrapping_sub(GP_APP_SUB));
         let manager = c.lw(gp.wrapping_add(GP_MANAGER));
         let game = c.lw((app as u32).wrapping_add(0x84));
-        let being = c.lw(manager as u32);
+        let being = sx(read_wscript_man(c, manager as u32, |m| m.being) as u32);
         let replay = sx(c.read_object::<GameModule, _>(game as u32, |g| g.replay));
         call_full(
             c,
@@ -432,7 +433,7 @@ pub fn wscript_get_rider_height_above_object(
             RIDER_HEIGHT_FILL_HEAD,
         );
         let manager = c.lw(gp.wrapping_add(GP_MANAGER));
-        let being = c.lw(manager as u32);
+        let being = read_wscript_man(c, manager as u32, |m| m.being) as u32;
         let instance = resolve_instance(c, gp, rec[0]);
         if instance == 0 {
             c.sw(out.wrapping_add(LUNO_TYPE), LUNO_TYPE_FLOAT as u64);
@@ -442,7 +443,7 @@ pub fn wscript_get_rider_height_above_object(
             let app = c.lw(gp.wrapping_sub(GP_APP_SUB));
             let game = c.lw((app as u32).wrapping_add(0x84));
             let ai = c.read_object::<GameModule, _>(game as u32, |g| g.ai);
-            let rider = sx(ai_table_word(c, ai, being as u32));
+            let rider = sx(ai_table_word(c, ai, being));
             let plus = sx((rider as u32).wrapping_add(RIDER_SUBOBJECT));
             let mut v1 = plus;
             if rider == 0 {
@@ -629,13 +630,17 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{hold_live, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::world::World;
+    use ssx3_game_base::wscript_state::WScriptMan;
+
+    /// `cWScriptMan::Inst`.
+    const MANAGER_INSTANCE: u32 = 0x290;
 
     const GP_WORLD_CACHE: u32 = 0x16c8;
     const SECTION_ENTRIES: u32 = 0x1c;
@@ -1002,6 +1007,7 @@ mod tests {
                 seed_kinds(c, gp.wrapping_add(OBJECT_FIELD_KINDS_GP), &kinds);
                 let count = pick_count(seed);
                 seed_records(c, &mut r, seed, 3, &kinds, id_case, true);
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
                 let out_full = high_bits(&mut r, seed) | OUT as u64;
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;
@@ -1059,6 +1065,7 @@ mod tests {
                 seed_kinds(c, gp.wrapping_add(REPLAY_KINDS_GP), &kinds);
                 let count = pick_count(seed);
                 seed_records(c, &mut r, seed, 2, &kinds, 0, false);
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
                 let out_full = high_bits(&mut r, seed) | OUT as u64;
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;
@@ -1147,6 +1154,7 @@ mod tests {
             seed_kinds(c, gp.wrapping_add(RIDER_HEIGHT_KINDS_GP), &kinds);
             let count = pick_count(seed);
             seed_records(c, &mut r, seed, 2, &kinds, id_case, true);
+            maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
             let out_full = high_bits(&mut r, seed) | OUT as u64;
             c.g[A0][0] = out_full;
             c.g[A1][0] = count;
@@ -1213,6 +1221,7 @@ mod tests {
                 seed_kinds(c, gp.wrapping_add(CALL_SLOT_KINDS_GP), &kinds);
                 let count = pick_count(seed);
                 seed_records(c, &mut r, seed, 3, &kinds, id_case, true);
+                maybe_stale::<WScriptMan>(c, &mut r, MANAGER);
                 let out_full = high_bits(&mut r, seed) | OUT as u64;
                 c.g[A0][0] = out_full;
                 c.g[A1][0] = count;
