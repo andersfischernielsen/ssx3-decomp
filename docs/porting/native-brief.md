@@ -760,3 +760,11 @@ kernel services the function no longer uses, and anything uncertain.
   typed port (typed reads, or `release_object` before a register-level callee that reads the block), with a test
   where the live object and its block disagree. After the merge, diff the old units against the branch head to
   catch resurrected bodies, and check that no address is installed twice.
+- An adapter whose body makes a guest call (`gcall`, `call_full`, `call_at`) leaves `ra` at the job
+  sentinel; when the frame that used to save `ra` goes, save `ra` at the top and restore it on the way
+  out (`done_void`), or the function returns to `0x100004` (seen as "the run ended at 00100004").
+- A typed object that helpers find through `block_start` (name fields, rings, arrays) is only found
+  when its block is noted: a fixture adopts it after `note_block`, as the game's allocator does.
+- A stale gated fake for a callee the typed side now runs natively hides the old side's real work
+  (a no-op qsort fake left the old keys unsorted): delete it and let both sides run the real port.
+- In `guest_struct!` a field's doc comment goes after `0xNN =>`, not before the offset.
