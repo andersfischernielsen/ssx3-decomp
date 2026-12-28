@@ -477,8 +477,10 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 // --- WorldPainterQuery_BaseDtor (0x2c1460). ---------------------------------------------------
 
 /// `void tWorldPainterQuery::~tWorldPainterQuery(tWorldPainterQuery* this)` (0x2c1460): store the
-/// base vtable at `this+0x4`, and when bit 0 of the destructor flags `flags` is set call
-/// `operator delete(this)` with the flags masked to that bit.
+/// base vtable at `this+0x4` (the vptr stays a guest word of the typed `WorldPainterQuery`), and
+/// when bit 0 of the destructor flags `flags` is set call `operator delete(this)` with the flags
+/// masked to that bit (its `MEM_FreeInternal` writes a typed query in the block back and drops
+/// it, `Cpu::free_block`).
 pub fn world_painter_query_base_dtor(c: &mut Cpu, this: u64, flags: u64) -> R<()> {
     let this_lo = this as u32;
     c.sw(this_lo.wrapping_add(QUERY_VTABLE), QUERY_BASE_VTABLE as u64);
@@ -586,7 +588,8 @@ pub fn twpigd_sun_get_azimuth(this: u32) -> u32 {
 
 /// `tWorldPainterQuery* cWorldPainterMan::getQuery(void* self, const tWorldPainterRegionType*
 /// arg)` (0x2c0a58): allocate `0x18` bytes tagged `"WorldPainterQuery"`, read the region type word
-/// from `*arg` with `lw` (sign-extended) and construct a query with it; returns the constructor's
+/// from `*arg` with `lw` (sign-extended; the region-type table, not the query) and construct a
+/// query with it (`WorldPainterQuery_ctor` adopts the typed query); returns the constructor's
 /// whole 64-bit result.
 pub fn world_painter_query_create(c: &mut Cpu, arg: u32) -> R<u64> {
     let mem = call_full(

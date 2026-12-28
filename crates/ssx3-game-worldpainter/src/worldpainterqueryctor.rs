@@ -1,16 +1,20 @@
 //! `worldpainterqueryctor` (world painter), native (`docs/plans/single-loop.md`, cluster n26,
-//! list `list-n26-worldpainter-worldpainterqueryctor-1`): the world-painter query's position
-//! update, its cell lookup, its constructor and its destructor.
+//! list `list-n26-worldpainter-worldpainterqueryctor-1`; typed state: lists sm WP-b and rd D4-8):
+//! the world-painter query's position update, its cell lookup, its constructor and its
+//! destructor.
 //!
-//! The query records, the world/section/header chain, the list head and the per-kind data
-//! objects stay in guest RAM at their real layouts and are reached through the named offsets
-//! below: `cWorldPainterQuery` (`+0` data object, `+4` vtable, `+8`/`+0xc` position,
-//! `+0x10` type word (low byte flags, upper 24 bits kind), `+0x14` next link), the data object
-//! (`+0` accumulated distance, `+4` vtable), the painter header chain (`gp-0x848` -> `+0x84` ->
-//! `+0x10` -> `+8`) and its section records (`+0` type, `+8` data, 12 bytes each), the section
-//! data (`+4` count, `+8` embedded list array), cell items (`+0` id, `+4` value pointer) and the
-//! query-list head (`gp+0x790`). The gp-relative fresh/none literals at `gp-0x4284` and
-//! `gp-0x4280` and the layer word at `gp+0x770` are read from guest memory as the old bodies do.
+//! The query (`cWorldPainterQuery`, 0x18) is typed state ([`WorldPainterQuery`]: `m_data`, `m_x`,
+//! `m_y`, `m_regionType` (low byte flags, upper 24 bits kind), `m_next`): its constructor adopts
+//! it, before its first store, and every other access goes through `read_query`/`with_query`/
+//! `query_data` (typed when live, the guest bytes otherwise). Its vptr at `+4` stays a guest word
+//! (the virtual calls read it). The manager (`WpMan`, its `m_pCache`) and the current section
+//! (`WpSection`, its `m_iState` and `m_pWPHeader`) are read through `read_wp_man` and
+//! `read_wp_section`. What stays guest, through the named offsets below: the painter header chain
+//! (`gp-0x848` -> `+0x84` -> the `World`'s painter manager), the region file (`tWPHeader`: `+4`
+//! layer count, `+8` inline list array), cell items (`+0` id, `+4` value pointer), the data
+//! object's vtable (`+4`; its travel word goes through `with_travel`), the query-list head
+//! (`gp+0x790`), the gp-relative fresh/none literals at `gp-0x4284` and `gp-0x4280` and the
+//! section index `m_iCurrSection` at `gp+0x770`.
 //!
 //! Calls into code that is still register-level (the cell lookup, the 14 data-object
 //! constructors, `EA_MemAllocNamed`, `operator delete`, the painter virtual slots `+0x210`
@@ -19,32 +23,29 @@
 //! generated bodies' (same-unit and same-file calls included). The virtual painter calls read
 //! the vtable at `obj+4` and the `{ i16 delta; i16; u32 fn }` slot and call `obj+delta`.
 //!
-//! `WorldPainterQuery_UpdateAtPos` is dispatcher-shaped at its walk back edge (`0x2c0810`,
-//! resume entry `WP_PROBE`): the native body keeps the old `0x50`-byte resumable frame with
-//! the callee-saved registers and the compatibility loop state (`s1` query, `s2` fresh flag,
-//! `f20` step, `v0` section pointer) only for that resume point; every other local is a Rust
-//! value. All other functions use no guest frame.
-//!
 //! Floats: the distance calculation and the level/accumulator comparisons use [`FpuF32`] in the
 //! old PS2 operation order (`sub.s`, `mul.s`, `add.s`, `sqrt.s`, `c.le.s`, `c.eq.s`), and the
 //! raw step/negated-level/one values written into `f12` for the blend calls are the exact bit
-//! patterns the old bodies put there. Not reproduced on purpose: cycle charges, stack frames
-//! and register saves outside the resumable `UpdateAtPos` frame, stale argument registers for
-//! callees that ignore them (the `+0x228` set-defaults and ctor/dealloc stale lanes), and
-//! event-delivery timing in the 60 Hz boundary fixtures (native code charges no cycles; the
-//! back-edge check and the destructor loop's `deliver_event_here` remain at the old heads).
-//! Kernel services: none. No function is held out of `TYPED`.
+//! patterns the old bodies put there. Not reproduced on purpose: cycle charges, guest stack frames
+//! and register saves (`UpdateAtPos`'s old `0x50`-byte frame and its back-edge resume entry at
+//! `0x2c0810` are gone with the event checks), stale argument registers for callees that ignore
+//! them (the `+0x228` set-defaults and ctor/dealloc stale lanes), and the event back-edge checks
+//! of `UpdateAtPos` and of the destructor's list walk (native loops charge no cycles; the walk is
+//! over guest state only the game changes). Kernel services: none. No function is held out of
+//! `TYPED`.
 
 use crate::abi::{arg64, farg};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::world::world_painter_man;
-use ssx3_game_base::world_painter::with_travel;
+use ssx3_game_base::world_painter::{
+    adopt_query, query_data, read_query, read_wp_man, read_wp_section, section_addr, with_query,
+    with_travel,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -66,26 +67,39 @@ const GP_WORLD_DATA: u32 = 0x848; // gp - 0x848 (D_004A28A8)
 const GP_FRESH_VALUE: u32 = 0x4284; // gp - 0x4284
 const GP_CTOR_DIST: u32 = 0x4288; // gp - 0x4288 (ctor default distance)
 const GP_NONE_VALUE: u32 = 0x4280; // gp - 0x4280
-const GP_LAYER: u32 = 0x770; // gp + 0x770 (D_004A3860)
-const GP_QUERY_LIST_HEAD: u32 = 0x790; // gp + 0x790 (D_004A3880)
+const GP_LAYER: u32 = 0x770; // gp + 0x770 (`cWorldPainterMan::m_iCurrSection`)
+const GP_QUERY_LIST_HEAD: u32 = 0x790; // gp + 0x790 (`m_queryListStart`)
 
-// The header chain `*(*(*(gp-0x848)+0x84)+0x10)+8` and its sections.
+// The header chain `*(*(*(gp-0x848)+0x84)+0x10)+8` (the `World`'s painter manager).
 const WORLD_PAINT_MAN: u32 = 0x84;
 #[cfg(test)]
 const WORLD_HEADER_OWNER: u32 = 0x10;
+/// `cWorldPainterMan::m_pCache`, for the fixtures.
+#[cfg(test)]
 const HEADER_SECTIONS: u32 = 0x04;
+/// `cWorldPainterSection::m_iState`, `m_pWPHeader` and its size, for the fixtures.
+#[cfg(test)]
 const SECTION_TYPE: u32 = 0x00;
+#[cfg(test)]
 const SECTION_DATA: u32 = 0x08;
+#[cfg(test)]
 const SECTION_STRIDE: u32 = 0x0c;
+/// `tWPHeader` (the region file, guest): the list count and the inline list array.
 const DATA_COUNT: u32 = 0x04;
 const DATA_LISTS: u32 = 0x08;
 
-// `cWorldPainterQuery` fields.
-const QUERY_OBJ: u32 = 0x00;
+/// `cWorldPainterQuery`'s vptr (a guest word).
 const QUERY_VTABLE: u32 = 0x04;
+/// The query's typed fields, for the fixtures.
+#[cfg(test)]
+const QUERY_OBJ: u32 = 0x00;
+#[cfg(test)]
 const QUERY_X: u32 = 0x08;
+#[cfg(test)]
 const QUERY_Y: u32 = 0x0c;
+#[cfg(test)]
 const QUERY_TYPE: u32 = 0x10;
+#[cfg(test)]
 const QUERY_NEXT: u32 = 0x14;
 
 // The data object (impl) fields.
@@ -105,14 +119,9 @@ const SLOT_RELEASE: u32 = 0x228;
 const QUERY_CTOR_VTABLE: u32 = 0x0048_3e00;
 const QUERY_BASE_VTABLE: u32 = 0x0048_5d30;
 
-// UpdateAtPos dispatcher entry, loop-head resume and address extent.
+/// `UpdateAtPos`'s entry, for the fixtures.
+#[cfg(test)]
 const WP_ENTRY: u32 = 0x002c_0778;
-const WP_PROBE: u32 = 0x002c_0810;
-const WP_END: u32 = 0x002c_0a10;
-const WP_FRAME: u32 = 0x50;
-
-// Destructor list-walk event head.
-const DTOR_LOOP_HEAD: u32 = 0x002c_0720;
 
 /// The 14 query kinds: `(allocation size, allocation tag, constructor address)`.
 const QUERY_KINDS: [(u64, u64, u32); 14] = [
@@ -149,6 +158,18 @@ fn gp_plus(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
 }
 
+/// The query's `m_data`, sign-extended as the old `lw` left it (the function's result).
+#[inline]
+fn data_of(c: &mut Cpu, query: u32) -> u64 {
+    sx(query_data(c, query))
+}
+
+/// The query's `m_next`, sign-extended as the old `lw` left it.
+#[inline]
+fn next_of(c: &mut Cpu, query: u32) -> u64 {
+    sx(read_query(c, query, |q| q.next))
+}
+
 /// Call `target` with whole 64-bit argument lanes `a0`..`a3`, `t0`..`t3` and return the whole
 /// 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -162,8 +183,7 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// Call the painter virtual method in byte slot `slot` of the vtable at `obj+4`: read the
 /// signed `this` delta and function pointer, set `a0 = sx(obj + delta)` and the supplied whole
 /// argument lanes, and return the whole 64-bit `v0`.
-fn call_painter(c: &mut Cpu, obj_full: u64, slot: u32, args: &[u64]) -> R<u64> {
-    let obj = obj_full as u32;
+fn call_painter(c: &mut Cpu, obj: u32, slot: u32, args: &[u64]) -> R<u64> {
     let vt = c.lw(obj.wrapping_add(OBJ_VTABLE)) as u32;
     let at = vt.wrapping_add(slot);
     let delta = c.lh(at) as u32;
@@ -178,122 +198,111 @@ fn call_painter(c: &mut Cpu, obj_full: u64, slot: u32, args: &[u64]) -> R<u64> {
 
 // --- WorldPainterQuery_UpdateAtPos (0x2c0778). ------------------------------------------------
 
-/// Finish the resumable old frame: reload `s0`/`s1`/`s2`, `ra` and `f20`, restore `sp` and
-/// return to the caller.
-fn finish_update_frame(c: &mut Cpu) {
-    let frame = c.g[SP][0] as u32;
-    c.lq(S0, frame.wrapping_add(0x30));
-    c.lq(S1, frame.wrapping_add(0x20));
-    c.lq(S2, frame.wrapping_add(0x10));
-    c.g[RA][0] = c.ld(frame);
-    c.lwc1(20, frame.wrapping_add(0x40));
-    c.g[SP][0] = sx(frame.wrapping_add(WP_FRAME));
-    c.pc = c.g[RA][0] as u32;
+/// What `UpdateAtPos` hands its probe: the query (whole lane and address), its data object as
+/// read before the probe, its region word, its new position, the step and the region file.
+struct Probe {
+    query_full: u64,
+    query: u32,
+    obj: u32,
+    region: u32,
+    x: FpuF32,
+    y: FpuF32,
+    fresh: bool,
+    step: FpuF32,
+    header: u32,
 }
 
-/// Probe the current layer after the walk found a populated section (`0x2c0810` -> release /
-/// exit paths): look up the cell, feed the painter and return the query's data-object pointer.
-fn update_probe(c: &mut Cpu, query_full: u64, fresh: bool, step: FpuF32, section: u32) -> R<u64> {
-    let query_lo = query_full as u32;
-    let flags = c.lbu(query_lo.wrapping_add(QUERY_TYPE)) as u32;
-    let data = rd32(c, section.wrapping_add(SECTION_DATA));
-    let list_at = data
+/// Probe the current section's region file after the walk found it populated: look up the
+/// cell, feed the painter and return the query's data-object pointer. `m_data` is read again
+/// after every painter call (a painter can change it); the cell's value pointer is read again
+/// from the region file at each use, as the old body does.
+fn update_probe(c: &mut Cpu, p: Probe) -> R<u64> {
+    let flags = p.region & 0xff;
+    let list_at = p
+        .header
         .wrapping_add(flags.wrapping_mul(4))
         .wrapping_add(DATA_LISTS);
     let list = c.lw(list_at);
     if list == 0 {
-        let obj = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-        if !fresh {
-            let _ = call_painter(c, obj, SLOT_RELEASE, &[])?;
-            return Ok(c.lw(query_lo.wrapping_add(QUERY_OBJ)));
+        call_painter(c, p.obj, SLOT_RELEASE, &[])?;
+        if p.fresh {
+            let obj = query_data(c, p.query);
+            call_painter(c, obj, SLOT_RELEASE, &[])?;
         }
-        let _ = call_painter(c, obj, SLOT_RELEASE, &[])?;
-        let obj2 = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-        let _ = call_painter(c, obj2, SLOT_RELEASE, &[])?;
-        return Ok(c.lw(query_lo.wrapping_add(QUERY_OBJ)));
+        return Ok(data_of(c, p.query));
     }
 
-    // The old body loads f12/f13 from the query position at the lookup call.
-    c.f[12] = rd32(c, query_lo.wrapping_add(QUERY_X));
-    c.f[13] = rd32(c, query_lo.wrapping_add(QUERY_Y));
+    // `LookupCell` takes the position in f12/f13 (the query's `m_x`/`m_y`, just stored).
+    c.f[12] = p.x.0;
+    c.f[13] = p.y.0;
     let cell_full = call_full(
         c,
         WORLD_PAINTER_QUERY_LOOKUP_CELL,
-        [query_full, list, 0, 0, 0, 0, 0, 0],
+        [p.query_full, list, 0, 0, 0, 0, 0, 0],
     )?;
     if cell_full == 0 {
-        let obj = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-        let _ = call_painter(c, obj, SLOT_RELEASE, &[])?;
-        return Ok(c.lw(query_lo.wrapping_add(QUERY_OBJ)));
+        call_painter(c, p.obj, SLOT_RELEASE, &[])?;
+        return Ok(data_of(c, p.query));
     }
     let cell = cell_full as u32;
-    let type_word = rd32(c, query_lo.wrapping_add(QUERY_TYPE));
-    let kind = (type_word >> 8) as u64;
-    let cell_id = c.lw(cell.wrapping_add(CELL_ID));
-    if cell_id != kind {
-        return Ok(c.lw(query_lo.wrapping_add(QUERY_OBJ)));
+    let kind = (p.region >> 8) as u64;
+    if c.lw(cell.wrapping_add(CELL_ID)) != kind {
+        return Ok(sx(p.obj));
     }
 
     // EnterCell(this, cell->value): a nonzero answer clears the accumulated distance.
-    let obj = c.lw(query_lo.wrapping_add(QUERY_OBJ));
     let value = c.lw(cell.wrapping_add(CELL_VALUE));
-    let entered = call_painter(c, obj, SLOT_ENTER, &[value])?;
+    let entered = call_painter(c, p.obj, SLOT_ENTER, &[value])?;
+    let obj = query_data(c, p.query);
     if entered != 0 {
-        let obj_now = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-        with_travel(c, obj_now as u32, |t| *t = FpuF32(0));
+        with_travel(c, obj, |t| *t = FpuF32(0));
     }
 
-    if fresh {
+    if p.fresh {
         c.f[12] = 0xbf80_0000; // -1.0f
-        let obj = c.lw(query_lo.wrapping_add(QUERY_OBJ));
         let value = c.lw(cell.wrapping_add(CELL_VALUE));
-        let _ = call_painter(c, obj, SLOT_BLEND, &[value])?;
-        let obj_now = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-        with_travel(c, obj_now as u32, |t| *t = FpuF32(0));
-        return Ok(c.lw(query_lo.wrapping_add(QUERY_OBJ)));
+        call_painter(c, obj, SLOT_BLEND, &[value])?;
+        let obj = query_data(c, p.query);
+        with_travel(c, obj, |t| *t = FpuF32(0));
+        return Ok(sx(obj));
     }
 
-    let none_at = gp_minus(c, GP_NONE_VALUE);
-    let none = FpuF32(rd32(c, none_at));
-    if !step.eq_s(none) {
+    let none = FpuF32(rd32(c, gp_minus(c, GP_NONE_VALUE)));
+    if !p.step.eq_s(none) {
         // Apply the supplied step value.
-        c.f[12] = step.0;
-        let obj = c.lw(query_lo.wrapping_add(QUERY_OBJ));
+        c.f[12] = p.step.0;
         let value = c.lw(cell.wrapping_add(CELL_VALUE));
-        let _ = call_painter(c, obj, SLOT_BLEND, &[value])?;
-        return Ok(c.lw(query_lo.wrapping_add(QUERY_OBJ)));
+        call_painter(c, obj, SLOT_BLEND, &[value])?;
+        return Ok(data_of(c, p.query));
     }
 
     // Step == -99999.0f: blend the target value against the accumulated distance.
     let value = c.lw(cell.wrapping_add(CELL_VALUE));
     let level = FpuF32(rd32(c, value as u32));
-    let positive = FpuF32::ZERO.le(level);
-    let obj_for_neg: u64;
-    if positive {
-        let obj = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-        obj_for_neg = obj;
-        let acc = with_travel(c, obj as u32, |t| *t);
+    if FpuF32::ZERO.le(level) {
+        let acc = with_travel(c, obj, |t| *t);
         if level.le(acc) {
             c.f[12] = 0x3f80_0000; // +1.0f
-            let _ = call_painter(c, obj, SLOT_BLEND, &[value])?;
-            let obj_now = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-            with_travel(c, obj_now as u32, |t| *t = FpuF32(0));
-            return Ok(c.lw(query_lo.wrapping_add(QUERY_OBJ)));
+            call_painter(c, obj, SLOT_BLEND, &[value])?;
+            let obj = query_data(c, p.query);
+            with_travel(c, obj, |t| *t = FpuF32(0));
+            return Ok(sx(obj));
         }
-    } else {
-        obj_for_neg = c.lw(query_lo.wrapping_add(QUERY_OBJ));
     }
     // Apply -level.
-    let level = FpuF32(rd32(c, value as u32));
     c.f[12] = (-level).0;
-    let _ = call_painter(c, obj_for_neg, SLOT_BLEND, &[value])?;
-    Ok(c.lw(query_lo.wrapping_add(QUERY_OBJ)))
+    call_painter(c, obj, SLOT_BLEND, &[value])?;
+    Ok(data_of(c, p.query))
 }
 
 /// `sImpl* WorldPainterQuery_UpdateAtPos(WorldPainterQuery* q, float x, float y, float step)`
 /// (0x2c0778): move the query to `(x, y)`, add the travelled distance to the data object's
-/// accumulator unless it holds the fresh literal, then probe the current layer's populated
-/// section and feed the painter through its virtual slots. Returns the data-object pointer.
+/// accumulator unless it holds the fresh literal, then probe the current section's populated
+/// region file and feed the painter through its virtual slots. Returns the data-object pointer.
+///
+/// One query access before the probe reads `m_data`, the old position and `m_regionType` and
+/// stores the new position (the old body stored it after the accumulator update and the
+/// `m_iCurrSection` read; the query is its own allocation, so neither can alias it).
 pub fn world_painter_query_update_at_pos(
     c: &mut Cpu,
     query_full: u64,
@@ -301,40 +310,27 @@ pub fn world_painter_query_update_at_pos(
     y: FpuF32,
     step: FpuF32,
 ) -> R<u64> {
-    let query_lo = query_full as u32;
-    let frame = (c.g[SP][0] as u32).wrapping_sub(WP_FRAME);
-    c.g[SP][0] = sx(frame);
-    let ra = c.g[RA][0];
-    c.sq(S0, frame.wrapping_add(0x30));
-    c.sq(S1, frame.wrapping_add(0x20));
-    c.sq(S2, frame.wrapping_add(0x10));
-    c.swc1(20, frame.wrapping_add(0x40));
-    c.sd(frame, ra);
-    c.g[S1][0] = query_full;
-    c.g[S2][0] = 1;
-    c.f[20] = step.0;
+    let query = query_full as u32;
+    let (obj, qx, qy, region) = with_query(c, query, |q| {
+        let was = (q.data, q.x.to_bits(), q.y.to_bits(), q.region_type);
+        q.x = f32::from_bits(x.0);
+        q.y = f32::from_bits(y.0);
+        was
+    });
 
-    // Prologue reads (header chain and data-object accumulator).
+    // The header chain and the data object's accumulator.
     let p1 = rd32(c, gp_minus(c, GP_WORLD_DATA));
-    let fresh_at = gp_minus(c, GP_FRESH_VALUE);
-    let fresh_value = FpuF32(rd32(c, fresh_at));
-    let obj_full = c.lw(query_lo.wrapping_add(QUERY_OBJ));
+    let fresh_value = FpuF32(rd32(c, gp_minus(c, GP_FRESH_VALUE)));
     let p2 = rd32(c, p1.wrapping_add(WORLD_PAINT_MAN));
-    let acc = with_travel(c, obj_full as u32, |t| *t);
-    let p3 = c.read_object::<GameModule, _>(p2, |g| g.world);
+    let acc = with_travel(c, obj, |t| *t);
+    let world = c.read_object::<GameModule, _>(p2, |g| g.world);
     let fresh = acc.eq_s(fresh_value);
-    let hdr = world_painter_man(c, p3);
-    if !fresh {
-        c.g[S2][0] = 0;
-    }
+    let man = world_painter_man(c, world);
     let mut layer = rd32(c, gp_plus(c, GP_LAYER));
-    let obj = obj_full as u32;
     if !fresh {
         // painter->acc += |query->pos - (x, y)|
-        let qx = FpuF32(rd32(c, query_lo.wrapping_add(QUERY_X)));
-        let qy = FpuF32(rd32(c, query_lo.wrapping_add(QUERY_Y)));
-        let dx = qx - x;
-        let dy = qy - y;
+        let dx = FpuF32(qx) - x;
+        let dy = FpuF32(qy) - y;
         let dx2 = dx * dx;
         let dy2 = dy * dy;
         let dist = (dx2 + dy2).sqrt();
@@ -342,62 +338,31 @@ pub fn world_painter_query_update_at_pos(
         with_travel(c, obj, |t| *t = total);
         layer = rd32(c, gp_plus(c, GP_LAYER));
     }
-    // The old body writes the query position after the layer word was captured; the
-    // section index multiplies that captured layer word by 12.
-    c.sw(query_lo.wrapping_add(QUERY_X), x.0 as u64);
-    let section_offset = layer.wrapping_mul(SECTION_STRIDE);
-    c.sw(query_lo.wrapping_add(QUERY_Y), y.0 as u64);
 
-    // Walk: probe the layer's section list if it is a populated type-3 section.
-    let sections_full = c.lw(hdr.wrapping_add(HEADER_SECTIONS));
-    let sections = sections_full as u32;
-    let section = sections.wrapping_add(section_offset);
-    let sec_type = c.lh(section.wrapping_add(SECTION_TYPE));
-    let mut hit = false;
-    if sec_type == 3 {
-        let data_full = c.lw(section.wrapping_add(SECTION_DATA));
-        if data_full != 0 {
-            let count_full = c.lw((data_full as u32).wrapping_add(DATA_COUNT));
-            hit = (count_full as i64) > 0;
-        }
-    }
-    let section_sx = sx(section);
+    // The section `m_pCache[m_iCurrSection]` (never range-checked: an address-keyed view past
+    // the array), probed when it is resolved (state 3) with a populated region file.
+    let cache = read_wp_man(c, man, |m| m.cache);
+    let section = section_addr(cache, layer);
+    let (state, header) = read_wp_section(c, section, |s| (s.state, s.header));
+    let hit = state == 3 && header != 0 && (c.lw(header.wrapping_add(DATA_COUNT)) as i64) > 0;
     if hit {
-        // Compatibility loop state for a back-edge event resume at 0x2c0810.
-        c.g[A0][0] = 3;
-        c.g[A1][0] = sections_full;
-        c.g[A2][0] = sx(section_offset);
-        c.g[A3][0] = 1;
-        c.g[V1][0] = 3;
-        c.g[S1][0] = query_full;
-        c.g[S2][0] = if fresh { 1 } else { 0 };
-        c.f[20] = step.0;
-        c.g[V0][0] = section_sx;
-        if back_edge_unwinds(c, WP_PROBE) {
-            return Err(Unwound);
-        }
-        let v = update_probe(c, query_full, fresh, step, section)?;
-        finish_update_frame(c);
-        return Ok(v);
+        return update_probe(
+            c,
+            Probe {
+                query_full,
+                query,
+                obj,
+                region,
+                x,
+                y,
+                fresh,
+                step,
+                header,
+            },
+        );
     }
-    let obj_now = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-    let _ = call_painter(c, obj_now, SLOT_RELEASE, &[])?;
-    let v = c.lw(query_lo.wrapping_add(QUERY_OBJ));
-    finish_update_frame(c);
-    Ok(v)
-}
-
-/// Resume `WorldPainterQuery_UpdateAtPos` at its walk back-edge head `0x2c0810` after an event
-/// unwind: read the compatibility state left in `s1`/`s2`/`f20`/`v0`, run the probe and finish
-/// the still-open old frame.
-pub fn world_painter_query_update_at_pos_resume(c: &mut Cpu) -> R<u64> {
-    let query_full = c.g[S1][0];
-    let fresh = c.g[S2][0] != 0;
-    let step = FpuF32(c.f[20]);
-    let section = c.g[V0][0] as u32;
-    let v = update_probe(c, query_full, fresh, step, section)?;
-    finish_update_frame(c);
-    Ok(v)
+    call_painter(c, obj, SLOT_RELEASE, &[])?;
+    Ok(data_of(c, query))
 }
 
 // --- WorldPainterQuery_LookupCell (0x2c0a10). -------------------------------------------------
@@ -417,78 +382,80 @@ pub fn world_painter_query_lookup_cell(c: &mut Cpu, list_full: u64) -> R<u64> {
 
 // --- WorldPainterQuery_ctor (0x2c0408). -------------------------------------------------------
 
-/// `void* WorldPainterQuery_ctor(void* self, u32 kind)` (0x2c0408): install the query vtable and
-/// the two gp-relative default distance words, store the type word (`flags | kind << 8`), and
-/// for kinds 0..13 allocate and construct the matching data object into `*self`; finally link
-/// the query into the list at `gp+0x790`. Returns the whole incoming `self`.
+/// `void* WorldPainterQuery_ctor(void* self, u32 kind)` (0x2c0408): adopt the query (its
+/// creator: `cWorldPainterMan::getQuery`'s pool block), install the query vtable (a guest word)
+/// and the gp-relative default distance in `m_x`/`m_y`, store `m_regionType` (the old body's
+/// byte store and reload give the incoming word's low 32 bits: `flags | kind << 8`), and for
+/// kinds 0..13 allocate and construct the matching data object into `m_data`; finally link the
+/// query into the list at `gp+0x790`. Returns the whole incoming `self`.
 pub fn world_painter_query_ctor(c: &mut Cpu, self_full: u64, type_full: u64) -> R<u64> {
-    let self_lo = self_full as u32;
-    c.sb(self_lo.wrapping_add(QUERY_TYPE), type_full);
-    let shifted = sx(((type_full as u32) >> 8) << 8);
-    let dist_at = gp_minus(c, GP_CTOR_DIST);
-    let dist_bits = rd32(c, dist_at);
-    let flags_byte = c.lbu(self_lo.wrapping_add(QUERY_TYPE));
-    let combined_full = flags_byte | shifted;
-    c.sw(self_lo.wrapping_add(QUERY_VTABLE), QUERY_CTOR_VTABLE as u64);
-    c.sw(self_lo.wrapping_add(QUERY_Y), dist_bits as u64);
-    let kind = ((combined_full as u32) >> 8) as u64;
-    c.sw(self_lo.wrapping_add(QUERY_TYPE), combined_full);
-    c.sw(self_lo.wrapping_add(QUERY_X), dist_bits as u64);
-    if kind < 14 {
+    let this = self_full as u32;
+    adopt_query(c, this);
+    let dist = f32::from_bits(rd32(c, gp_minus(c, GP_CTOR_DIST)));
+    let region = type_full as u32;
+    c.sw(this.wrapping_add(QUERY_VTABLE), QUERY_CTOR_VTABLE as u64);
+    with_query(c, this, |q| {
+        q.y = dist;
+        q.region_type = region;
+        q.x = dist;
+    });
+    let kind = region >> 8;
+    let data = if kind < 14 {
         let (size, tag, ctor) = QUERY_KINDS[kind as usize];
         let alloc = call_full(c, EA_MEM_ALLOC_NAMED, [size, tag, 0, 0, 0, 0, 0, 0])?;
         let obj = call_full(c, ctor, [alloc, tag, 0, 0, 0, 0, 0, 0])?;
-        c.sw(self_lo, obj);
-    }
-    let head = c.lw(gp_plus(c, GP_QUERY_LIST_HEAD));
-    c.sw(self_lo.wrapping_add(QUERY_NEXT), head);
-    c.sw(gp_plus(c, GP_QUERY_LIST_HEAD), self_full);
+        Some(obj as u32)
+    } else {
+        None
+    };
+    let head_at = gp_plus(c, GP_QUERY_LIST_HEAD);
+    let head = rd32(c, head_at);
+    with_query(c, this, |q| {
+        if let Some(d) = data {
+            q.data = d;
+        }
+        q.next = head;
+    });
+    c.sw(head_at, self_full);
     Ok(self_full)
 }
 
 // --- WorldPainterQuery_dtor (0x2c06c0). -------------------------------------------------------
 
-/// `void WorldPainterQuery_dtor(WorldPainterQuery* self, int flags)` (0x2c06c0): store the base
-/// vtable, free `*self`, unlink the query from the list at `gp+0x790` (moving the head or the
-/// predecessor's next link), store the base vtable, and free the object when `flags & 1` is
-/// set.
+/// `void WorldPainterQuery_dtor(WorldPainterQuery* self, int flags)` (0x2c06c0): store the
+/// query vtable (a guest word), free `m_data`, unlink the query from the list at `gp+0x790`
+/// (moving the head or the predecessor's `m_next`), store the base vtable, and free the object
+/// when `flags & 1` is set (`MEM_FreeInternal` writes the typed query back and drops it). The
+/// list compares are whole 64-bit, on the sign-extended links.
 pub fn world_painter_query_dtor(c: &mut Cpu, self_full: u64, flags_full: u64) -> R<()> {
-    let self_lo = self_full as u32;
-    c.sw(self_lo.wrapping_add(QUERY_VTABLE), QUERY_CTOR_VTABLE as u64);
-    let buf = c.lw(self_lo);
-    let _ = call_full(c, OPERATOR_DELETE, [buf, flags_full, 0, 0, 0, 0, 0, 0])?;
+    let this = self_full as u32;
+    c.sw(this.wrapping_add(QUERY_VTABLE), QUERY_CTOR_VTABLE as u64);
+    let buf = data_of(c, this);
+    call_full(c, OPERATOR_DELETE, [buf, flags_full, 0, 0, 0, 0, 0, 0])?;
 
-    let head = c.lw(gp_plus(c, GP_QUERY_LIST_HEAD));
+    let head_at = gp_plus(c, GP_QUERY_LIST_HEAD);
+    let head = c.lw(head_at);
     if head == self_full {
-        let successor = c.lw(self_lo.wrapping_add(QUERY_NEXT));
-        c.sw(gp_plus(c, GP_QUERY_LIST_HEAD), successor);
+        let successor = read_query(c, this, |q| q.next);
+        c.sw(head_at, successor as u64);
     } else {
         let mut p = head;
-        let head_next = c.lw((head as u32).wrapping_add(QUERY_NEXT));
-        let at_head_next = head_next == self_full;
-        if !at_head_next {
-            p = c.lw((head as u32).wrapping_add(QUERY_NEXT));
-            loop {
-                let next = c.lw((p as u32).wrapping_add(QUERY_NEXT));
-                if next == self_full {
-                    break;
-                }
-                p = c.lw((p as u32).wrapping_add(QUERY_NEXT));
-                if event_due(c) {
-                    deliver_event_here(c, DTOR_LOOP_HEAD);
-                }
+        if next_of(c, head as u32) != self_full {
+            p = next_of(c, head as u32);
+            while next_of(c, p as u32) != self_full {
+                p = next_of(c, p as u32);
             }
         }
         if p != 0 {
-            let successor = c.lw(self_lo.wrapping_add(QUERY_NEXT));
-            c.sw((p as u32).wrapping_add(QUERY_NEXT), successor);
+            let successor = read_query(c, this, |q| q.next);
+            with_query(c, p as u32, |q| q.next = successor);
         }
     }
 
-    c.sw(self_lo.wrapping_add(QUERY_VTABLE), QUERY_BASE_VTABLE as u64);
+    c.sw(this.wrapping_add(QUERY_VTABLE), QUERY_BASE_VTABLE as u64);
     let deleting = flags_full & 1;
     if deleting != 0 {
-        let _ = call_full(c, OPERATOR_DELETE, [self_full, deleting, 0, 0, 0, 0, 0, 0])?;
+        call_full(c, OPERATOR_DELETE, [self_full, deleting, 0, 0, 0, 0, 0, 0])?;
     } else {
         c.g[V0][0] = QUERY_BASE_VTABLE as u64;
     }
@@ -513,24 +480,11 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 }
 
 fn a_world_painter_query_update_at_pos(c: &mut Cpu) {
-    let pc = c.pc;
-    match pc {
-        WP_ENTRY => {
-            let query = arg64(c, 0);
-            let x = farg(c, 0);
-            let y = farg(c, 1);
-            let step = farg(c, 2);
-            if let Ok(v) = world_painter_query_update_at_pos(c, query, x, y, step) {
-                c.g[V0][0] = v;
-            }
-        }
-        WP_PROBE => {
-            if let Ok(v) = world_painter_query_update_at_pos_resume(c) {
-                c.g[V0][0] = v;
-            }
-        }
-        other => c.jump_out(other, WP_ENTRY, WP_END),
-    }
+    let ra = c.g[RA][0];
+    let query = arg64(c, 0);
+    let (x, y, step) = (farg(c, 0), farg(c, 1), farg(c, 2));
+    let r = world_painter_query_update_at_pos(c, query, x, y, step);
+    done_u64(c, ra, r);
 }
 
 fn a_world_painter_query_lookup_cell(c: &mut Cpu) {
@@ -582,12 +536,12 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, RA, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
-    use ssx3_game_base::world_painter::WpMix;
+    use ssx3_game_base::world_painter::{WorldPainterQuery, WpMan, WpMix, WpSection};
     use std::ptr::addr_of_mut;
 
     /// The data object's travel word.
@@ -800,9 +754,9 @@ mod tests {
     /// with a positive level reaching the accumulator (`+1`), a positive level above it
     /// (`-level`), a zero level, negative levels and a negative accumulator. Query high words
     /// vary to check whole-lane forwarding to `LookupCell`; `f12`/`f13` are checked at every
-    /// virtual call. Half of the seeds hold the data object live (`WpMix`) with a stale block.
-    /// Not reached: the back-edge event check unwind (the 60 Hz fixture never makes an event
-    /// due).
+    /// virtual call. Half of the seeds hold the data object live (`WpMix`) with a stale block;
+    /// on about half of the seeds each the query, the manager and the layer's section are live
+    /// typed objects with stale blocks (`maybe_stale`).
     #[test]
     fn world_painter_query_update_at_pos_boundary() {
         fakes::boundary(old_update, new_update, 96, &|c, seed| {
@@ -1030,6 +984,10 @@ mod tests {
                 c.object::<WpMix>(OBJ);
                 put32(c, OBJ + OBJ_DIST, r.next_u32());
             }
+            // The query, the manager and the current section are typed in the game.
+            maybe_stale::<WorldPainterQuery>(c, &mut r, QUERY);
+            maybe_stale::<WpMan>(c, &mut r, HDR);
+            maybe_stale::<WpSection>(c, &mut r, section);
         });
     }
 
@@ -1101,7 +1059,8 @@ mod tests {
     /// garbage in the type word, high bits in the incoming `self` (returned whole), random list
     /// head; the allocator is a gated fake returning a whole 64-bit value with high bits set and
     /// the constructors run real (leaf) on the allocated scratch area in the private range,
-    /// writing the same bytes on both sides. The old jump table at `0x0048_3db0` is seeded.
+    /// writing the same bytes on both sides. The old jump table at `0x0048_3db0` is seeded. The
+    /// typed side adopts the query (the harness writes it back before comparing).
     #[test]
     fn world_painter_query_ctor_boundary() {
         fakes::boundary(old_ctor, new_ctor, 64, &|c, seed| {
@@ -1143,7 +1102,8 @@ mod tests {
     /// list pointers; deleting flag bit 0 clear/set with random high bits; buffer word with the
     /// sign bit set. The two `operator delete` calls are a gated fake (first receives the buf in
     /// `a0` and the incoming full flags in `a1`; the second receives the whole `self` and
-    /// `flags & 1`).
+    /// `flags & 1`). Outside the KSEG0 case, the query and the list's queries are live typed
+    /// objects with stale blocks on about half of the seeds each.
     #[test]
     fn world_painter_query_dtor_boundary() {
         fakes::boundary(old_dtor, new_dtor, 48, &|c, seed| {
@@ -1202,6 +1162,18 @@ mod tests {
             c.g[A1][0] = flags_full;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            // The queries are typed in the game (the KSEG0 aliases are views).
+            if case != 7 {
+                maybe_stale::<WorldPainterQuery>(c, &mut r, DTOR_SELF);
+                let links = match case {
+                    2 => 1,
+                    3..=5 => case - 1,
+                    _ => 0,
+                };
+                for i in 0..links {
+                    maybe_stale::<WorldPainterQuery>(c, &mut r, LIST_BASE + 0x40 * i);
+                }
+            }
         });
     }
 }

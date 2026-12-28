@@ -78,6 +78,9 @@ macro_rules! wp_kinds {
                     pub travel: FpuF32,
                 $($off => pub $field: $ty,)*
             }
+            // The renderer's sun (`ssx3-render` `painter_sun`) reads the sun kind's fields from
+            // guest RAM.
+            snapshot: true
             partial: true
         }
 
@@ -504,6 +507,8 @@ ssx3_ee_rt::guest_struct! {
             /// `m_next`: the manager's query list.
             pub next: u32,
     }
+    // The renderer's sun (`ssx3-render` `painter_sun`) follows `m_data` from guest RAM.
+    snapshot: true
     partial: true
 }
 

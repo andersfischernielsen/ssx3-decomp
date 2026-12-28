@@ -1,12 +1,12 @@
 //! `worldpainterquery` (world painter), native (`docs/plans/single-loop.md`, cluster n26,
 //! list `list-n26-worldpainter-worldpainterquery-1`): the queued-query travel-distance reset.
 //!
-//! The query list head (`gp + 0x790`), each query's data pointer (`+0`) and next link (`+0x14`)
-//! and the gp-relative `-99999.0f` reset literal (`gp - 0x428c`) stay in guest RAM at their real
-//! addresses and layouts, read and written through the named offsets below. The data's
-//! travel-distance word is changed through the typed query data (`with_travel`). The loop reads
-//! the literal once before walking the list and writes each destination word before loading
-//! the next link (alias order preserved).
+//! The queries are typed state (`WorldPainterQuery`, adopted by their constructor): each one's
+//! `m_data` and `m_next` are read through `query_data`/`read_query` (typed when live, the guest
+//! words otherwise). The query list head (`gp + 0x790`) and the gp-relative `-99999.0f` reset
+//! literal (`gp - 0x428c`) stay guest words. The data's travel-distance word is changed through
+//! the typed query data (`with_travel`). The loop reads the literal once before walking the list
+//! and writes each destination word before loading the next link (alias order preserved).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers, and the old cycle-driven event-delivery check at the loop back edge
@@ -18,7 +18,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::world_painter::with_travel;
+use ssx3_game_base::world_painter::{query_data, read_query, with_travel};
 
 // --- Guest globals and field offsets. ----------------------------------------------------------
 
@@ -27,8 +27,10 @@ const GP_QUERY_LIST_HEAD: u32 = 0x790;
 /// `gp - 0x428c`: the `-99999.0f` travel-distance reset literal.
 const GP_TRAVEL_RESET: u32 = 0x428c;
 
-/// `cWorldPainterQuery` fields: the in-game data pointer and the next-query link.
+/// `cWorldPainterQuery` fields (`m_data`, `m_next`), for the fixtures.
+#[cfg(test)]
 const QUERY_DATA: u32 = 0x00;
+#[cfg(test)]
 const QUERY_NEXT: u32 = 0x14;
 
 // --- WorldPainterQuery_ResetList (0x2c03a8). ---------------------------------------------------
@@ -47,10 +49,10 @@ pub fn world_painter_query_reset_list(c: &mut Cpu) -> Option<u64> {
     let reset = c.bus.read32(gp.wrapping_sub(GP_TRAVEL_RESET));
     let mut last: u64;
     loop {
-        let data = c.bus.read32(node.wrapping_add(QUERY_DATA));
+        let data = query_data(c, node);
         with_travel(c, data, |t| *t = FpuF32(reset));
         last = sx(data);
-        node = c.bus.read32(node.wrapping_add(QUERY_NEXT));
+        node = read_query(c, node, |q| q.next);
         if node == 0 {
             break;
         }
@@ -80,11 +82,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_game_base::world_painter::WpMix;
+    use ssx3_game_base::world_painter::{WorldPainterQuery, WpMix};
 
     /// This module's gate word and magic (`target/gate/native/n26/gates.tsv` row
     /// `worldpainterquery`).
@@ -141,7 +143,8 @@ mod tests {
     // one node (single store, next zero), two to five nodes (loop back edges, last link zero),
     // reordered destination objects, live destination objects with a stale block (odd groups
     // of eight seeds), and a final data pointer with the KSEG0 high bit set
-    // (sign-extended v0 leftover, address low word used for the store). Not reached: the old
+    // (sign-extended v0 leftover, address low word used for the store); each query is a live
+    // typed object with a stale block on about half of the seeds. Not reached: the old
     // cycle-driven event check at the loop back edge (the fixture never makes an event due).
 
     #[test]
@@ -190,6 +193,10 @@ mod tests {
                     GAME_GP.wrapping_add(GP_QUERY_LIST_HEAD),
                     if count == 0 { 0 } else { NODES },
                 );
+                // The queries are typed in the game.
+                for i in 0..count {
+                    maybe_stale::<WorldPainterQuery>(c, &mut r, NODES + i * NODE_STRIDE);
+                }
             },
             fakes::kernel_map,
             &[],

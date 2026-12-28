@@ -2,13 +2,17 @@
 //! list `list-n26-worldpainter-wpfile-1`): the `cWorldPainterSection` constructor, destructor,
 //! load poll, load start, streamed-data install and unload.
 //!
-//! `cWorldPainterSection` (the 0xc-byte `WPFile` entries of the world painter manager) keeps its
-//! guest layout: the 16-bit state at `+0` (`m_iState`), the 16-bit streamed flag at `+2`
-//! (`m_iStreamed`), the async file handle at `+4` (`m_iAsyncHandle`) and the world-painter header
-//! pointer at `+8` (`m_pWPHeader`). All fields are reached through the named offsets below.
-//! Calls into code that is still register-level stay `call_full` calls by address with whole
-//! 64-bit argument lanes (same-unit calls included, so the call logs match the generated
-//! bodies').
+//! `cWorldPainterSection` (the 0xc-byte `WPFile` entries of the world painter manager) is typed
+//! state (`ssx3_game_base::world_painter::WpSection`: `state` i16, `streamed` i16,
+//! `async_handle`, `header`): `WPFile_ctor` adopts each section (its creator, run by
+//! `cWorldPainterMan_AllocFiles` for every element of the `new[]` block), and the methods read
+//! and write it through `read_wp_section`/`with_wp_section` (typed when live, the guest bytes
+//! otherwise). The section pointer is the object's key (no window). `WPFile_Relocate`
+//! (`cWorldPainterSection::resolve`, `ssx3-game-bx`) still reads and writes the section's guest
+//! words: `WPFile_SetData` lends it the section for the call. The region file at `header`
+//! (`tWPHeader`) stays guest. Calls into code that is still register-level stay `call_full` calls
+//! by address with whole 64-bit argument lanes (same-unit calls included, so the call logs match
+//! the generated bodies').
 //!
 //! `WPFile_PollLoad` and `WPFile_BeginLoad` are native: the async result comes back by value from
 //! `ssx3_game_sys::ea_stream_file::async_file_get_result_value` (a request the handle does not
@@ -27,6 +31,9 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::world_painter::{
+    WpSection, adopt_wp_section, read_wp_section, with_wp_section,
+};
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 
@@ -54,12 +61,6 @@ const ASYNC_FILE_LOAD: u32 = 0x003d_f690;
 
 // --- Guest layouts and constants. --------------------------------------------------------------
 
-/// `cWorldPainterSection` fields: state, streamed flag, async handle and header pointer.
-const WP_STATE: u32 = 0x00;
-const WP_STREAMED: u32 = 0x02;
-const WP_ASYNC_HANDLE: u32 = 0x04;
-const WP_HEADER: u32 = 0x08;
-
 /// Named allocation tag and flags used by the load poll's `operator new`.
 const STR_WP_FILE: u64 = 0x004a_3868;
 const ALLOC_FLAGS: u64 = 0x2000_0000;
@@ -79,30 +80,44 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
+/// The async handle as the old `lw` loaded it (sign-extended).
+fn handle_lane(handle: i32) -> u64 {
+    handle as i64 as u64
+}
+
+/// Store the header word (the low word of the whole `operator new` result, as the old `sw`).
+fn set_header(c: &mut Cpu, this: u32, header: u64) {
+    with_wp_section(c, this, |s| s.header = header as u32);
+}
+
 // --- WPFile_ctor (0x2bb370). -------------------------------------------------------------------
 
-/// `WPFile* WPFile_ctor(WPFile* self)` (0x2bb370, `cWorldPainterSection`): clear the state and
-/// streamed half-words at `+0`/`+2`, set the async handle at `+4` to -1 and the header at `+8`
-/// to null, and return the whole incoming pointer lane.
+/// `WPFile* WPFile_ctor(WPFile* self)` (0x2bb370, `cWorldPainterSection`): adopt the section
+/// (its creator), clear the header, set the async handle to -1, clear the state and streamed
+/// flag, and return the whole incoming pointer lane.
 pub fn wpfile_ctor(c: &mut Cpu, this_full: u64) -> u64 {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(WP_HEADER), 0);
-    c.sw(this.wrapping_add(WP_ASYNC_HANDLE), u64::MAX);
-    c.sh(this.wrapping_add(WP_STATE), 0);
-    c.sh(this.wrapping_add(WP_STREAMED), 0);
+    adopt_wp_section(c, this);
+    with_wp_section(c, this, |s| {
+        s.header = 0;
+        s.async_handle = -1;
+        s.state = 0;
+        s.streamed = 0;
+    });
     this_full
 }
 
 // --- WPFile_dtor (0x2bb390). -------------------------------------------------------------------
 
 /// `void WPFile_dtor(WPFile* self, int flags)` (0x2bb390, `cWorldPainterSection` destructor):
-/// free the header at `+8` with `EA_MemFree` when it is non-null and the streamed flag at `+2`
-/// is zero, then delete the whole incoming pointer with `operator delete` when `flags & 1`.
+/// free the header with `EA_MemFree` (the sign-extended word) when it is non-null and the
+/// streamed flag is zero, then delete the whole incoming pointer with `operator delete` when
+/// `flags & 1`.
 pub fn wpfile_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
-    let header = c.lw(this.wrapping_add(WP_HEADER));
-    if header != 0 && c.lh(this.wrapping_add(WP_STREAMED)) == 0 {
-        call_full(c, EA_MEM_FREE, [header, 0, 0, 0, 0, 0, 0, 0])?;
+    let (header, streamed) = read_wp_section(c, this, |s| (s.header, s.streamed));
+    if header != 0 && streamed == 0 {
+        call_full(c, EA_MEM_FREE, [sx(header), 0, 0, 0, 0, 0, 0, 0])?;
     }
     if (flags_full & 1) != 0 {
         call_full(c, BUILTIN_DELETE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
@@ -113,7 +128,7 @@ pub fn wpfile_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 // --- WPFile_PollLoad (0x2bb3f0). ---------------------------------------------------------------
 
 /// `void WPFile_PollLoad(WPFile* self)` (0x2bb3f0, `cWorldPainterSection::update`): when the
-/// state at `+0` is 1 and `AsyncFile_GetStatus(handle)` answers 1, take the async result (the
+/// state is 1 and `AsyncFile_GetStatus(handle)` answers 1, take the async result (the
 /// pack data pointer and its size, by value), allocate the header (`operator new` named
 /// `"WPFile"`), unpack it with `WPData_GetUnpackedSize`/`WPData_Unpack` when the unpacked size
 /// is positive or copy it with `EA_MemCopy` from the pack size otherwise, free the pack buffer
@@ -121,16 +136,21 @@ pub fn wpfile_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 /// words zero (null data: nothing to unpack, state 2).
 pub fn wpfile_poll_load(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    if c.lh(this.wrapping_add(WP_STATE)) != 1 {
+    let (state, handle) = read_wp_section(c, this, |s| (s.state, s.async_handle));
+    if state != 1 {
         return Ok(());
     }
-    let handle = c.lw(this.wrapping_add(WP_ASYNC_HANDLE));
-    let status = call_full(c, ASYNC_FILE_GET_STATUS, [handle, 0, 0, 0, 0, 0, 0, 0])?;
+    let status = call_full(
+        c,
+        ASYNC_FILE_GET_STATUS,
+        [handle_lane(handle), 0, 0, 0, 0, 0, 0, 0],
+    )?;
     if status != 1 {
         return Ok(());
     }
-    let handle = c.lw(this.wrapping_add(WP_ASYNC_HANDLE));
-    let (data, bytes) = match async_file_get_result_value(c, handle)?.read {
+    // Read again after the call, as the old body did.
+    let handle = read_wp_section(c, this, |s| s.async_handle);
+    let (data, bytes) = match async_file_get_result_value(c, handle_lane(handle))?.read {
         Some(read) => (read.data, read.bytes),
         None => (0, 0),
     };
@@ -145,7 +165,7 @@ pub fn wpfile_poll_load(c: &mut Cpu, this_full: u64) -> R<()> {
                 OPERATOR_NEW_NAMED,
                 [unpacked, STR_WP_FILE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
             )?;
-            c.sw(this.wrapping_add(WP_HEADER), header);
+            set_header(c, this, header);
             call_full(c, WP_UNPACK, [pack_data, header, 0, 0, 0, 0, 0, 0])?;
         } else {
             let header = call_full(
@@ -153,7 +173,7 @@ pub fn wpfile_poll_load(c: &mut Cpu, this_full: u64) -> R<()> {
                 OPERATOR_NEW_NAMED,
                 [pack_size, STR_WP_FILE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
             )?;
-            c.sw(this.wrapping_add(WP_HEADER), header);
+            set_header(c, this, header);
             call_full(
                 c,
                 EA_MEM_COPY,
@@ -162,7 +182,7 @@ pub fn wpfile_poll_load(c: &mut Cpu, this_full: u64) -> R<()> {
         }
         call_full(c, WP_MEM_FREE, [pack_data, 0, 0, 0, 0, 0, 0, 0])?;
     }
-    c.sh(this.wrapping_add(WP_STATE), 2);
+    with_wp_section(c, this, |s| s.state = 2);
     Ok(())
 }
 
@@ -170,22 +190,22 @@ pub fn wpfile_poll_load(c: &mut Cpu, this_full: u64) -> R<()> {
 
 /// `void WPFile_BeginLoad(WPFile* self, const cBXString* fileName)` (0x2bb4d8,
 /// `cWorldPainterSection::load`): clear the streamed flag, build `str_bar_d + fileName +
-/// str_swp` as two `cBXString` values, start `AsyncFile_Load(name, 0)`, store the handle at
-/// `+4`, destroy both strings (the sum, then the prefix), and
-/// set the state to 1 for a positive signed handle or 2 otherwise.
+/// str_swp` as two `cBXString` values, start `AsyncFile_Load(name, 0)`, store the handle,
+/// destroy both strings (the sum, then the prefix), and set the state to 1 for a positive
+/// signed handle (read again after the destructors) or 2 otherwise.
 pub fn wp_file_begin_load(c: &mut Cpu, this_full: u64, file_full: u64) -> R<()> {
     let this = this_full as u32;
-    c.sh(this.wrapping_add(WP_STREAMED), 0);
+    with_wp_section(c, this, |s| s.streamed = 0);
     let file_text = c.lw(file_full as u32) as u32;
     let b = bx::bx_string_op_plus_cstr_str_value(c, STR_BAR_D, file_text)?;
     let a = bx::bx_string_op_plus_str_cstr_value(c, b, STR_SWP)?;
     let handle = call_full(c, ASYNC_FILE_LOAD, [sx(a), 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(WP_ASYNC_HANDLE), handle);
+    with_wp_section(c, this, |s| s.async_handle = handle as u32 as i32);
     bx::bx_string_dtor_value(c, a)?;
     bx::bx_string_dtor_value(c, b)?;
-    let handle = c.lw(this.wrapping_add(WP_ASYNC_HANDLE));
-    let state = if (handle as i64) > 0 { 1 } else { 2 };
-    c.sh(this.wrapping_add(WP_STATE), state);
+    let handle = read_wp_section(c, this, |s| s.async_handle);
+    let state = if handle > 0 { 1 } else { 2 };
+    with_wp_section(c, this, |s| s.state = state);
     Ok(())
 }
 
@@ -193,36 +213,41 @@ pub fn wp_file_begin_load(c: &mut Cpu, this_full: u64, file_full: u64) -> R<()> 
 
 /// `void WPFile_SetData(WPFile* self, int, void* data)` (0x2bb570,
 /// `cWorldPainterSection::load1`): set the state to 2 and the streamed flag to 1, store the
-/// whole incoming `data` lane's low word at `+8`, and relocate through `WPFile_Relocate` with
-/// the incoming `a0`..`a2` lanes.
+/// whole incoming `data` lane's low word as the header, and relocate through `WPFile_Relocate`
+/// with the incoming `a0`..`a2` lanes. The relocation reads and writes the section's guest words
+/// (state 3, or a freed header cleared), so the live section is lent to it for the call.
 pub fn wp_file_set_data(c: &mut Cpu, this_full: u64, index_full: u64, data_full: u64) -> R<()> {
     let this = this_full as u32;
-    c.sh(this.wrapping_add(WP_STATE), 2);
-    c.sh(this.wrapping_add(WP_STREAMED), 1);
-    c.sw(this.wrapping_add(WP_HEADER), data_full);
-    call_full(
-        c,
-        WP_FILE_RELOCATE,
-        [this_full, index_full, data_full, 0, 0, 0, 0, 0],
-    )?;
+    with_wp_section(c, this, |s| {
+        s.state = 2;
+        s.streamed = 1;
+        s.header = data_full as u32;
+    });
+    c.lend_object::<WpSection, _>(this, |c| {
+        call_full(
+            c,
+            WP_FILE_RELOCATE,
+            [this_full, index_full, data_full, 0, 0, 0, 0, 0],
+        )
+    })?;
     Ok(())
 }
 
 // --- WPFile_Unload (0x2bb5a8). -----------------------------------------------------------------
 
 /// `void WPFile_Unload(WPFile* self)` (0x2bb5a8, `cWorldPainterSection::unload`): when the
-/// header at `+8` is non-null, free it with `EA_MemFree` unless the streamed flag at `+2` is
-/// set, clear the header pointer, and set the state at `+0` to 0.
+/// header is non-null, free it with `EA_MemFree` (the sign-extended word) unless the streamed
+/// flag is set, and clear it; then set the state to 0.
 pub fn wp_file_unload(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    let header = c.lw(this.wrapping_add(WP_HEADER));
+    let (header, streamed) = read_wp_section(c, this, |s| (s.header, s.streamed));
     if header != 0 {
-        if c.lh(this.wrapping_add(WP_STREAMED)) == 0 {
-            call_full(c, EA_MEM_FREE, [header, 0, 0, 0, 0, 0, 0, 0])?;
+        if streamed == 0 {
+            call_full(c, EA_MEM_FREE, [sx(header), 0, 0, 0, 0, 0, 0, 0])?;
         }
-        c.sw(this.wrapping_add(WP_HEADER), 0);
+        with_wp_section(c, this, |s| s.header = 0);
     }
-    c.sh(this.wrapping_add(WP_STATE), 0);
+    with_wp_section(c, this, |s| s.state = 0);
     Ok(())
 }
 
@@ -289,7 +314,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, Rng, fill, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
@@ -402,12 +427,24 @@ mod tests {
         UNWIND_DELETE,
         ssx3_ee::s10::f_00317e50__generated
     );
-    gated!(
-        fake_relocate,
-        0x002b_b5f0,
-        UNWIND_RELOCATE,
-        ssx3_ee::s08::f_002bb5f0__generated
-    );
+    /// `WPFile_Relocate(self)`: stores the resolved state 3 into the section's guest halfword, as
+    /// the real body does (register level: it needs the section lent).
+    fn fake_relocate(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_relocate),
+                ssx3_ee::s08::f_002bb5f0__generated,
+            );
+        }
+        let this = c.g[A0][0] as u32;
+        let unwind = c.bus.read32(CFG_UNWIND) & UNWIND_RELOCATE != 0;
+        fakes::fake_call(c, 0x002b_b5f0);
+        c.bus.write16(this, 3);
+        if unwind {
+            c.pc = 0xdead_0000;
+        }
+    }
     gated_ans64!(
         fake_is_done,
         0x003d_f980,
@@ -757,6 +794,7 @@ mod tests {
             c.g[A1][0] = flags;
             c.g[A2][0] = 0;
             c.g[A3][0] = 0;
+            maybe_stale::<WpSection>(c, &mut r, FILE);
         });
     }
 
@@ -887,6 +925,7 @@ mod tests {
                 c.bus.write32(SLOT + 0x10, 0);
                 c.bus.write32(SLOT + 0x1c, 0);
                 c.bus.write32(SLOT + 0x2c, buf.wrapping_add(size));
+                maybe_stale::<WpSection>(c, &mut r, FILE);
             },
             poll_map,
             &[SLOT..SLOT + 0x30],
@@ -994,6 +1033,7 @@ mod tests {
                 c.g[A1][0] = file_full;
                 c.g[A2][0] = 0;
                 c.g[A3][0] = 0;
+                maybe_stale::<WpSection>(c, &mut r, FILE);
             },
             begin_map,
             &[],
@@ -1033,6 +1073,7 @@ mod tests {
             c.g[A1][0] = index_full;
             c.g[A2][0] = data_full;
             c.g[A3][0] = 0;
+            maybe_stale::<WpSection>(c, &mut r, FILE);
         });
     }
 
@@ -1075,6 +1116,7 @@ mod tests {
             c.g[A1][0] = 0;
             c.g[A2][0] = 0;
             c.g[A3][0] = 0;
+            maybe_stale::<WpSection>(c, &mut r, FILE);
         });
     }
 }
