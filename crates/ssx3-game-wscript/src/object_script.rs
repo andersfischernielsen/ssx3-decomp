@@ -10,8 +10,8 @@
 //!
 //! The lookup answers the handle of the function as a whole 64-bit register (the all-ones
 //! register is "no script"; the old body tests all 64 bits, so `0x0000_0000_ffff_ffff` is a
-//! handle). `WScriptMan_CallFunc` takes the handle by pointer: a word in a small frame below
-//! `sp` for the duration of the call.
+//! handle). `WScriptMan_CallFunc` takes the handle by pointer: a word lent for the call
+//! (`scratch::lend`).
 //!
 //! The calls into register-level code (the slot lookup, the script call, and the lookup from
 //! the run) are `gcall`s by address, so the call logs match the old bodies'. The old `a3` of
@@ -36,8 +36,8 @@ use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch;
 use ssx3_game_base::world::world_script_cache;
 use ssx3_game_base::wscript_state::with_wscript_man;
 use ssx3_game_world::wscriptcache::read_cache;
@@ -74,17 +74,6 @@ fn gcall64(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the cell a register-level callee
-/// reads); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- The lookup and the run. -----------------------------------------------------------------
 
 /// `Handle World_GetObjectScriptFunc(World* world, WObj* obj, int class)` (0x3a6b78): the handle
@@ -115,7 +104,7 @@ pub(crate) fn run_obj_script(c: &mut Cpu, man: u32, obj: u32, class: u32) -> R<(
     });
     let func = gcall64(c, WORLD_GET_OBJECT_SCRIPT_FUNC, [world, obj, class])?;
     if func != NO_SCRIPT {
-        framed(c, 0x10, |c, cell| {
+        scratch::lend(c, 0x10, |c, cell| {
             c.sw(cell, func as u32 as u64);
             gcall(c, MAN_CALL_FUNC, [man, cell]).map(|_| ())
         })?;
@@ -163,6 +152,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
     use crate::difftest::{hold_live, maybe_stale};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::{WScriptMan, read_wscript_man};
 

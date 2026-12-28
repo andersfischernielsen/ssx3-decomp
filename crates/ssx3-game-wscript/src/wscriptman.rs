@@ -18,8 +18,8 @@
 //! the call logs match the old bodies'. Every argument register the old body leaves set for a
 //! callee is passed on (the node to `Contains`, the object to `World_GetObjectScriptFunc`, ...);
 //! the registers only the caller's own garbage would fill (`a2`/`a3` of two-argument methods)
-//! are not. The Luno registers and the id cell the VM calls fill live in a small frame below
-//! `sp` for the duration of the calls.
+//! are not. The Luno registers and the id cell the VM calls fill are guest memory lent for the
+//! duration of the calls (`scratch::lend`, the old frames' sizes and offsets).
 //!
 //! Floats: `GetHudTargetHeight` subtracts two floats and compares with zero through [`FpuF32`]
 //! (PS2 rounding), latching the FCC bit as the old body did.
@@ -41,6 +41,7 @@ use ssx3_game_base::anim_model::{
 };
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
+use ssx3_game_base::scratch;
 use ssx3_game_base::section_cache::streamer;
 use ssx3_game_base::world::{
     Resource, find_instance, world_cache, world_resource, world_script_cache,
@@ -224,17 +225,6 @@ fn peek32(c: &mut Cpu, at: u32) -> u32 {
 /// The full 64-bit `v0` the last callee left (the old bodies compare it whole).
 fn v0_64(c: &Cpu) -> u64 {
     c.g[V0][0]
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- Playback and process lifetime. ------------------------------------------------------------
@@ -493,7 +483,7 @@ pub fn wscript_man_table_has_function(c: &mut Cpu, this: u32, table: u32, name: 
     if global_table(c, this, table) == 0 {
         return Ok(false);
     }
-    framed(c, 0x10, |c, reg| {
+    scratch::lend(c, 0x10, |c, reg| {
         wr32(c, reg + REG_TAG, REG_TAG_ID);
         let key = gcall(c, LUNO_AS_ID, [reg])?;
         wr32(c, key, name);
@@ -509,7 +499,7 @@ pub fn wscript_man_table_has_function(c: &mut Cpu, this: u32, table: u32, name: 
 /// marshal the value into a key, look the function up in the table and call it with the entry's
 /// first doubleword as its argument, then destroy the temporaries.
 pub fn wscript_man_call_table_function(c: &mut Cpu, this: u32, table: u32, value: u32) -> R<()> {
-    framed(c, 0x40, |c, buf| {
+    scratch::lend(c, 0x40, |c, buf| {
         // The key register, the argument register, the result register and the pass-through
         // output, 0x10 bytes each.
         let (key_reg, arg_reg, result_reg, out) = (buf, buf + 0x10, buf + 0x20, buf + 0x30);
@@ -585,13 +575,12 @@ pub fn wscript_man_run_obj_script0(c: &mut Cpu, man: u32, id: u32) -> R<()> {
     });
     gcall(c, WORLD_GET_OBJECT_SCRIPT_FUNC, [world, id, CLASS_SCRIPT0])?;
     let func = v0_64(c);
-    framed(c, 0x10, |c, cell| {
-        wr32(c, cell, func as u32);
-        if func != NO_SCRIPT {
-            gcall(c, MAN_CALL_FUNC, [man, cell])?;
-        }
-        Ok(())
-    })?;
+    if func != NO_SCRIPT {
+        scratch::lend(c, 0x10, |c, cell| {
+            wr32(c, cell, func as u32);
+            gcall(c, MAN_CALL_FUNC, [man, cell])
+        })?;
+    }
     with_wscript_man(c, man, |m| m.inst = 0);
     Ok(())
 }
@@ -1241,11 +1230,12 @@ pub fn wscript_man_add_collect_items(c: &mut Cpu, man: u32, id: u32, a: u32, b: 
 /// idle list, loads its state from the stream and is appended to `list`. The count and the ids
 /// are read into a frame buffer the stream fills.
 pub fn wscriptman_load_process_list(c: &mut Cpu, man: u32, list: u32, stream: u32) -> R<()> {
-    framed(c, 0x10, |c, buf| {
+    scratch::lend(c, 0x10, |c, buf| {
         gvcall(c, stream, 0, STREAM_SLOT_READ, &[buf, 4])?;
+        let count = rd32(c, buf) as i32;
         let inactive = man.wrapping_add(WScriptMan::IDLE_LIST);
         let mut i: i32 = 0;
-        if (rd32(c, buf) as i32) > 0 {
+        if count > 0 {
             loop {
                 gvcall(c, stream, 0, STREAM_SLOT_READ, &[buf + 4, 4])?;
                 i = i.wrapping_add(1);
@@ -1254,7 +1244,7 @@ pub fn wscriptman_load_process_list(c: &mut Cpu, man: u32, list: u32, stream: u3
                 gcall(c, PROCESS_LIST_REMOVE, [inactive, node])?;
                 gcall(c, PROCESS_LOAD_STATE, [node, stream])?;
                 gcall(c, PROCESS_LIST_PUSH_BACK, [list, node])?;
-                if i >= rd32(c, buf) as i32 {
+                if i >= count {
                     break;
                 }
             }
@@ -1481,7 +1471,7 @@ fn set_section_function(c: &mut Cpu, man: u32, handle: u32, reg: u32) -> R<()> {
 /// (the handle's first byte indexes the manager's tables) with an empty result register, which
 /// is destroyed afterwards.
 pub fn wscript_man_call_func(c: &mut Cpu, man: u32, handle: u32) -> R<()> {
-    framed(c, 0x30, |c, buf| {
+    scratch::lend(c, 0x30, |c, buf| {
         let (arg_reg, result_reg, out) = (buf, buf + 0x10, buf + 0x20);
         set_section_function(c, man, handle, arg_reg)?;
         let section = c.lbu(handle) as u32;
@@ -1507,11 +1497,11 @@ fn run_trigger_func(c: &mut Cpu, this: u32) -> R<()> {
         [cache, trigger, CLASS_TRIGGER],
     )?;
     let func = v0_64(c);
-    framed(c, TRIGGER_FRAME, |c, buf| {
+    if func == NO_SCRIPT {
+        return Ok(());
+    }
+    scratch::lend(c, TRIGGER_FRAME, |c, buf| {
         wr32(c, buf + TRIGGER_CELL, func as u32);
-        if func == NO_SCRIPT {
-            return Ok(());
-        }
         let (current, task) = read_wscript_man(c, this, |m| (m.current_process, m.current_task));
         if current == 0 && task == 0 {
             gcall(c, MAN_CALL_FUNC, [this, buf + TRIGGER_CELL])?;
@@ -1744,7 +1734,7 @@ pub fn wscript_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
     let live = read_wscript_man(c, this, |m| {
         m.global_tables.iter().filter(|&&t| t != 0).count() as u32
     });
-    framed(c, 0x10, |c, buf| {
+    scratch::lend(c, 0x10, |c, buf| {
         wr32(c, buf, live);
         stream_write(c, stream, &[buf, 4])?;
         wr32(c, buf + 4, 0);
@@ -1768,7 +1758,7 @@ pub fn wscript_man_save_state(c: &mut Cpu, this: u32, stream: u32) -> R<()> {
 /// (0x30bc80): the number of processes, then for each its script id and its state.
 pub fn wscript_man_save_process_list(c: &mut Cpu, list: u32, stream: u32) -> R<()> {
     let count = gcall(c, PROCESS_LIST_COUNT, [list])?;
-    framed(c, 0x10, |c, buf| {
+    scratch::lend(c, 0x10, |c, buf| {
         wr32(c, buf, count);
         stream_write(c, stream, &[buf, 4])?;
         let mut node = process_list_head(c, list);
@@ -1793,13 +1783,12 @@ fn run_class_script(c: &mut Cpu, man: u32, key: u32, class: u32) -> R<()> {
     });
     gcall(c, WORLD_GET_OBJECT_SCRIPT_FUNC, [cache, key, class])?;
     let func = v0_64(c);
-    framed(c, 0x10, |c, cell| {
-        wr32(c, cell, func as u32);
-        if func != NO_SCRIPT {
-            gcall(c, MAN_CALL_FUNC, [man, cell])?;
-        }
-        Ok(())
-    })?;
+    if func != NO_SCRIPT {
+        scratch::lend(c, 0x10, |c, cell| {
+            wr32(c, cell, func as u32);
+            gcall(c, MAN_CALL_FUNC, [man, cell])
+        })?;
+    }
     with_wscript_man(c, man, |m| m.inst = 0);
     Ok(())
 }
@@ -1871,7 +1860,7 @@ pub fn wscript_man_call_func_on_instance_2(
     handle: u32,
     value: u32,
 ) -> R<()> {
-    framed(c, 0x30, |c, buf| {
+    scratch::lend(c, 0x30, |c, buf| {
         let (arg_reg, result_reg, out) = (buf, buf + 0x10, buf + 0x20);
         let saved = with_wscript_man(c, this, |m| std::mem::replace(&mut m.inst, value));
         set_section_function(c, this, handle, arg_reg)?;
@@ -2007,7 +1996,7 @@ fn current_slot(m: &mut WScriptMan, task: bool) -> &mut u32 {
 /// running id kept, on the owner's table (a table made for the call and deleted after when there
 /// is none); a task's owner is its process.
 fn run_script(c: &mut Cpu, man: u32, task: bool, obj: u32, data: u32) -> R<()> {
-    framed(c, 0x30, |c, buf| {
+    scratch::lend(c, 0x30, |c, buf| {
         let (arg_reg, result_reg, out) = (buf, buf + 0x10, buf + 0x20);
         let (saved_current, saved_id) = with_wscript_man(c, man, |m| {
             (std::mem::replace(current_slot(m, task), obj), m.inst)
@@ -3189,9 +3178,10 @@ pub fn wscript_man_load_state(c: &mut Cpu, man: u32, stream: u32) -> R<()> {
             gcall(c, LUNO_TABLE_CLEAR, [table])?;
         }
     }
-    framed(c, 0x10, |c, buf| {
+    scratch::lend(c, 0x10, |c, buf| -> R<()> {
         gvcall(c, stream, 0, STREAM_SLOT_READ, &[buf, 4])?;
-        if (rd32(c, buf) as i32) > 0 {
+        let count = rd32(c, buf) as i32;
+        if count > 0 {
             let mut i: i32 = 0;
             loop {
                 gvcall(c, stream, 0, STREAM_SLOT_READ, &[buf + 4, 4])?;
@@ -3200,10 +3190,9 @@ pub fn wscript_man_load_state(c: &mut Cpu, man: u32, stream: u32) -> R<()> {
                 let cache = world_script_cache(c, world);
                 let index = rd32(c, buf + 4);
                 let data = gcall(c, CACHE_GET_DATA, [cache, index])?;
-                let index = rd32(c, buf + 4);
                 let table = global_table(c, man, index);
                 gcall(c, LUNO_TABLE_READ, [table, stream, data])?;
-                if i >= rd32(c, buf) as i32 {
+                if i >= count {
                     break;
                 }
             }
