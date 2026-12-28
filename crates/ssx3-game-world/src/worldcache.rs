@@ -30,7 +30,8 @@ use ssx3_ee_rt::{Bus, Cpu, GuestObject};
 use ssx3_game_base::section_cache::HULL_SLOTS;
 use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HullSlot, MAX_HULLS, SectionCache, Streamer,
-    cache_mut, hull_slot, hull_slot_address, stream_reader, streamer, streamer_mut, with_hull_slot,
+    cache_mut, hull_slot, hull_slot_address, set_streamer_file, stream_reader, streamer,
+    streamer_mut, with_hull_slot,
 };
 
 use ssx3_game_base::world_tables::{
@@ -887,7 +888,6 @@ pub fn cworldcache_streamer_reset(c: &mut Cpu, this: u32) -> R<u32> {
     let source = Addr(STREAMER_VIEW_SOURCE).read_vec4(c).to_f32s();
     let s = streamer_mut(c, this);
     s.cache = 0;
-    s.file = 0;
     s.sections = 0;
     s.nodes = 0;
     s.hulls = 0;
@@ -897,6 +897,7 @@ pub fn cworldcache_streamer_reset(c: &mut Cpu, this: u32) -> R<u32> {
         state.state = 0;
         state.priority = 0.0;
     }
+    set_streamer_file(c, this, 0);
 
     for i in 0..2u32 {
         streamer_mut(c, this).views[i as usize].in_use = 0;

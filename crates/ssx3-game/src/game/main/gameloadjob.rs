@@ -150,7 +150,7 @@ pub(crate) async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
     c.object::<GameModule>(this).occlusion_man = r;
     let p = new(c, 0x18, 0x4a_0000 + 0x2a60, 0)?; // World
     let r = call(c, 0x003a_6688, &[p])?;
-    c.object::<GameModule>(this).world = r;
+    GameModule::set_world(c, this, r);
     let p = new(c, 0x32a0, base - 0x4a80, 0x2000_0000)?; // WorldLightMan
     let nash = c.read_object::<GameModule, _>(this, |g| g.nash);
     let r = call(c, 0x002f_5180, &[p, nash])?;
@@ -527,6 +527,8 @@ mod tests {
         static LOG: RefCell<Vec<[u64; 7]>> = const { RefCell::new(Vec::new()) };
         /// The call index at which the callee unwinds.
         static UNWIND_AT: Cell<u32> = const { Cell::new(u32::MAX) };
+        /// The world its constructor returned.
+        static WORLD: Cell<u32> = const { Cell::new(0) };
     }
 
     /// Every callee misses the (empty) function table and lands here: record the call, return
@@ -578,6 +580,13 @@ mod tests {
             }
             _ => 0x0080_0000 + (h & 0x3fff0),
         };
+        match target {
+            0x003a_6688 => WORLD.set(v0 as u32),
+            // `cGame_loadTrack`: plugins look for the world from here on, in guest memory
+            // (`docs/plugins.md`). Not to be made typed.
+            0x0022_f6b0 => assert_eq!(c.bus.read32(GAME + 0x10), WORLD.get()),
+            _ => {}
+        }
         c.g[V0][0] = v0;
         c.g[V1][0] = mix(h);
         for (i, r) in [AT, A0, A1, A2, A3, T0, T1, T2, T3, T4, T5, T6, T7, T8, T9]

@@ -85,7 +85,8 @@ ssx3_ee_rt::guest_struct! {
         /// The table of the resources that belong to no section.
         pub shared_table: u32,
         0x008 =>
-        /// A pointer to each section's table, 0 while it has none.
+        /// A pointer to each section's table, 0 while it has none. Plugins read it:
+        /// [`set_section_tables`].
         pub section_tables: u32,
         0x00c => pub memory_manager: u32,
         0x3e8 =>
@@ -131,7 +132,7 @@ ssx3_ee_rt::guest_struct! {
     pub struct Streamer: 0x2f0 {
         0x000 => pub cache: u32,
         0x004 =>
-        /// The section file; 0 while none is attached.
+        /// The section file; 0 while none is attached. Plugins read it: [`set_streamer_file`].
         pub file: u32,
         0x008 => pub sections: u32,
         0x00c => pub nodes: u32,
@@ -243,6 +244,22 @@ pub fn cache_mut(c: &mut Cpu, cache: u32) -> &mut SectionCache {
 pub fn streamer_mut(c: &mut Cpu, streamer: u32) -> &mut Streamer {
     debug_assert!(matches!(live_at(c, streamer), [false, _, false]));
     c.object(streamer)
+}
+
+/// Sets [`SectionCache::section_tables`], in guest RAM too. Plugins find a loaded course's objects by
+/// it: they read the word at `cache + 8` from their hooks. Freeing the tables leaves it as it is, as
+/// the original does.
+pub fn set_section_tables(c: &mut Cpu, cache: u32, tables: u32) {
+    cache_mut(c, cache).section_tables = tables;
+    c.sync_object(cache);
+}
+
+/// Sets [`Streamer::file`], in guest RAM too. Plugins find a loaded course's section file by it: they
+/// read the word at `cache + 0x14` from their hooks. Freeing the file leaves it as it is, as the
+/// original does.
+pub fn set_streamer_file(c: &mut Cpu, streamer: u32, file: u32) {
+    streamer_mut(c, streamer).file = file;
+    c.sync_object(streamer);
 }
 
 /// The reader at `reader`, to change.

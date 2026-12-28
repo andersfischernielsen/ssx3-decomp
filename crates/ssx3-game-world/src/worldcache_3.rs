@@ -41,8 +41,8 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::section_cache::{
     FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HullSlot, MAX_HULLS, MAX_SECTIONS,
-    SectionCache, Streamer, cache_mut, hull_slot, hull_slot_address, stream_reader, streamer,
-    streamer_mut, with_hull_slot,
+    SectionCache, Streamer, cache_mut, hull_slot, hull_slot_address, set_section_tables,
+    set_streamer_file, stream_reader, streamer, streamer_mut, with_hull_slot,
 };
 use ssx3_game_base::world_tables::{
     BLOCK_BYTES, ChunkResolve, SectionTable, WorldMemman, adopt_words, block as read_block,
@@ -138,6 +138,10 @@ const SECTION_ALLOC_TAKE: u32 = 0x003a_792c;
 const SECTION_ALLOC_SCAN: u32 = 0x003a_7978;
 const SECTION_ALLOC_END: u32 = 0x003a_7a20;
 const SECTION_ALLOC_FRAME: u32 = 0x40;
+/// Where the pool's `AllocBlock` returns to: for an allocator without a block, and for a request
+/// no block has room for. Plugins read them (`docs/plugins.md`).
+const SECTION_ALLOC_FIRST_BLOCK: u32 = 0x003a_78a8;
+const SECTION_ALLOC_NEXT_BLOCK: u32 = 0x003a_79d0;
 
 // Loop back-edge heads of the structured loops.
 const WORLD_CACHE_FREE_LOOP_HEAD: u32 = 0x003a_7f08;
@@ -265,13 +269,19 @@ fn alloc_fits(c: &mut Cpu, block: u32, used: u32, align: u32, size: u32) -> (boo
 }
 
 /// Allocate a fresh block from the pool and make it the list head and current block (count + 1),
-/// exactly in the old order (the pool allocation may unwind).
-fn alloc_new_block(c: &mut Cpu, this: u32) -> R<u32> {
+/// exactly in the old order (the pool allocation may unwind). The pool is called with the
+/// original's return address `ret` and the request's size in `s1`: a plugin's hook on it makes a
+/// block bigger for a request the pool's block size cannot hold.
+fn alloc_new_block(c: &mut Cpu, this: u32, ret: u32) -> R<u32> {
     let pool = read_allocator(c, this, |a| a.pool);
     let free = pool_free_head(c, pool);
     let block = c.lend_span(pool, POOL_BYTES, |c| {
         c.lend_span(free, BLOCK_BYTES, |c| {
-            gcall(c, WORLD_BLOCK_POOL_ALLOC_BLOCK, [pool])
+            for (reg, value) in [(A0, sx(pool)), (A1, 0), (A2, 0), (A3, 0)] {
+                c.g[reg][0] = value;
+            }
+            call_ptr(c, WORLD_BLOCK_POOL_ALLOC_BLOCK, ret)?;
+            Ok(c.g[V0][0] as u32)
         })
     })?;
     let head = with_allocator(c, this, |a| {
@@ -300,7 +310,7 @@ fn alloc_finish(c: &mut Cpu, this: u32, data_plus_used: u32, pad: u32) -> u32 {
 /// The NEW fallback's tail: the fresh block's used word becomes `size` (unaligned) and the
 /// result is its data pointer.
 fn alloc_new_tail(c: &mut Cpu, this: u32, size: u32) -> R<u32> {
-    let block = alloc_new_block(c, this)?;
+    let block = alloc_new_block(c, this, SECTION_ALLOC_NEXT_BLOCK)?;
     with_block(c, block, |b| b.used = b.used.wrapping_add(size));
     let cur = read_allocator(c, this, |a| a.current);
     Ok(read_block(c, cur).data)
@@ -420,7 +430,7 @@ pub fn section_allocator_alloc(
     let flags = flags_full as u32;
 
     if read_allocator(c, this, |a| a.block_count) == 0 {
-        let _ = alloc_new_block(c, this)?;
+        let _ = alloc_new_block(c, this, SECTION_ALLOC_FIRST_BLOCK)?;
     }
     let first64 = sx(read_allocator(c, this, |a| a.current));
     let first = first64 as u32;
@@ -662,8 +672,8 @@ pub fn world_cache_load(c: &mut Cpu, this_full: u64, name_full: u64, chunk_full:
         [sx(count << 2), sx(TAG_SECTION_PTRS), 0, 0, 0, 0, 0, 0],
     )?;
     let _ = adopt_words(c, ptrs as u32);
+    set_section_tables(c, this, ptrs as u32);
     let cache = cache_mut(c, this);
-    cache.section_tables = ptrs as u32;
 
     // Clear the section pointer array. The count is read again every round, and the next round's
     // table before the event that can come first.
@@ -874,10 +884,10 @@ pub fn cworld_cache_streamer_attach_sdb(c: &mut Cpu, this: u32, hdr: u32, id: u3
     let leaves = nodes.wrapping_add(nnodes.wrapping_mul(NODE_STRIDE));
     let s = streamer_mut(c, this);
     s.cache = id;
-    s.file = hdr;
     s.sections = sects;
     s.nodes = nodes;
     s.hulls = leaves;
+    set_streamer_file(c, this, hdr);
 
     if rd(c, hdr.wrapping_add(HDR_SECTS)) != 0 {
         let mut i: u32 = 0;
@@ -987,8 +997,8 @@ pub fn world_cache_ctor(c: &mut Cpu, self_full: u64, gp: u32) -> R<u64> {
     cache.resolver = 0;
     cache.memory_manager = 0;
     cache.shared_table = 0;
-    cache.section_tables = 0;
     cache.hull_lifetime = (FpuF32::from_i32(count as i32) * scale).to_i32() as u32;
+    set_section_tables(c, this, 0);
     Ok(self_full)
 }
 
@@ -2620,5 +2630,34 @@ mod tests {
             let made = [cache.shared_table, cache.section_tables, cache.resolver];
             assert_eq!(made.map(|p| p != 0), [fits; 3], "{what}");
         }
+    }
+
+    /// Plugins read the word at `cache + 8`, the pointers to the sections' tables, from guest
+    /// memory (`docs/plugins.md`), while the cache is a live object. These reads stand in for theirs:
+    /// do not replace them with typed ones.
+    #[test]
+    fn guest_memory_holds_the_section_tables_for_plugins() {
+        const CHILD_ENV: &str = "SSX3_WORLD_WORLDCACHE_3_TABLES_CHILD";
+        const NAME: &str = "guest_memory_holds_the_section_tables_for_plugins";
+        if std::env::var_os(CHILD_ENV).is_none() {
+            return in_child(NAME, CHILD_ENV);
+        }
+        let mut c = Cpu::detached();
+        setup_ld(&mut c, 1);
+        put64(&mut c, LD_CFG_STREAM, 1);
+        put64(&mut c, LD_CFG_ATTACH, 1);
+        crate::difftest::adopt_stale::<SectionCache>(&mut c, LD_THIS);
+        assert_eq!(world_cache_load(&mut c, LD_THIS as u64, 0, 0).ok(), Some(1));
+        let tables = cache_mut(&mut c, LD_THIS).section_tables;
+        assert_ne!(tables, 0);
+        assert_eq!(c.bus.read32(LD_THIS + 8), tables, "after the load");
+
+        let mut c = Cpu::detached();
+        prepare(&mut c, 0, ENTRY_CTOR);
+        put32(&mut c, GAME_GP + APP_INSTANCE_GP, APP);
+        put32(&mut c, SELF + 8, tables);
+        cache_mut(&mut c, SELF);
+        assert!(world_cache_ctor(&mut c, SELF as u64, GAME_GP).is_ok());
+        assert_eq!(c.bus.read32(SELF + 8), 0, "in a new cache");
     }
 }
