@@ -17,8 +17,8 @@ pub mod anim_model;
 pub mod audio;
 pub mod bolt_file;
 pub mod call;
-#[cfg(feature = "difftest")]
 pub mod camera_target;
+#[cfg(feature = "difftest")]
 pub mod difftest;
 
 /// Install the game's slot table (`ssx3_game::install`, `difftest::install_ports`) in this test
@@ -71,5 +71,5 @@ pub mod waits;
 pub mod wake;
 pub mod world;
 pub mod world_painter;
-pub mod wscript_state;
 pub mod world_tables;
+pub mod wscript_state;
