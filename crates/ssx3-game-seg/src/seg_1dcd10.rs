@@ -33,7 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{GP, RA};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::fog::{FogSprite, read_fog_keys, read_fog_man};
+use ssx3_game_base::fog::{FogSprite, keyed_sprites};
 use std::ops::Mul;
 
 type R<T> = Result<T, Unwound>;
@@ -79,10 +79,10 @@ const SPRITE_B_Z: u32 = 0x18;
 const SPRITE_COL: u32 = 0x20;
 
 /// `sKey_C190` index table `D_00537AC0` (`sKey { int idx; int depth; }`).
+#[cfg(test)]
 const FOG_KEY_TABLE: u32 = 0x0053_7ac0;
 #[cfg(test)]
 const FOG_KEY_STRIDE: u32 = 8;
-const FOG_KEY_IDX: u32 = 0;
 
 /// `PS2GraphicsMan` fields read and written by the fog draw.
 const GFX_RENDER_STATE: u32 = 0x0e84;
@@ -285,14 +285,9 @@ pub fn desc_key4_sort_compare(c: &mut Cpu, lhs: u32, rhs: u32) -> i32 {
 pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
     let gp_word = gp(c);
     let spr = rd32(c, gp_word.wrapping_add(GP_SPR_STREAM));
-    // One read of the manager: the count, and the sprites when there is something to draw (the
-    // callees below never write them).
-    let (mut left, sprites) = read_fog_man(c, out, |m| {
-        (
-            m.num_sphere,
-            (m.num_sphere > 0).then(|| Box::new(m.sprites)),
-        )
-    });
+    // The count and the sprites the sort keys name, in draw order (the callees below write
+    // neither).
+    let (mut left, sprites) = keyed_sprites(c, out);
     let size_word = rd32(c, spr.wrapping_add(SPR_STREAM_SIZE));
     let gfx = rd32(c, gp_word.wrapping_add(GP_GRAPHICS_MAN));
     let max = fog_max_from_size(size_word);
@@ -322,34 +317,15 @@ pub fn fog_particle_man_draw_particles(c: &mut Cpu, out: u32) -> R<()> {
         write_packet_header(c, packet, n, qwc);
         let mut p = packet.wrapping_add(PACKET_HEADER_BYTES);
 
-        // The chunk's keys in one read (the packet writes below never touch them); an index past
-        // the 256 keys, which the game never reaches, still reads the guest word.
-        let key_idx: Vec<Option<i32>> = read_fog_keys(c, |k| {
-            (0..n)
-                .map(|j| {
-                    k.keys
-                        .get(start.wrapping_add(j) as u32 as usize)
-                        .map(|e| e.idx)
-                })
-                .collect()
-        });
-        for j in 0..n {
-            let idx = match key_idx[j as usize] {
-                Some(idx) => idx,
-                None => {
-                    let key =
-                        FOG_KEY_TABLE.wrapping_add((start.wrapping_add(j) as u32).wrapping_shl(3));
-                    c.lw(key.wrapping_add(FOG_KEY_IDX)) as i32
-                }
-            };
-            let Some(sprite) = sprites.as_ref().and_then(|s| s.get(idx as u32 as usize)) else {
-                (c.hooks.fatal)(
-                    c,
-                    ENTRY_FOG_PARTICLE_MAN_DRAW_PARTICLES,
-                    "fog sort key index outside the sprites",
-                );
-                return Ok(());
-            };
+        let Some(batch) = sprites.get(start as usize..end as usize) else {
+            (c.hooks.fatal)(
+                c,
+                ENTRY_FOG_PARTICLE_MAN_DRAW_PARTICLES,
+                "fog sort key index outside the sprites",
+            );
+            return Ok(());
+        };
+        for sprite in batch {
             write_packet_sprite(c, p, sprite);
             p = p.wrapping_add(PACKET_SPRITE_BYTES);
         }
@@ -763,5 +739,25 @@ mod tests {
             120,
             &|c, seed| fog_setup(c, seed),
         );
+    }
+
+    thread_local! {
+        static FATAL_PC: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// A sort key outside the sprites in the second chunk (13 spheres in chunks of 6) stops the
+    /// draw with the fatal message once the first chunk is finished: the second chunk is begun
+    /// but never ended.
+    #[test]
+    fn fog_bad_key_stops_after_the_first_chunk() {
+        let mut c = crate::difftest::fresh();
+        fog_setup(&mut c, 4);
+        ssx3_game_base::fog::with_fog_keys(&mut c, |k| k.keys[6].idx = 999);
+        c.hooks.fatal = |_, pc, _| FATAL_PC.with(|p| p.set(pc));
+        FATAL_PC.with(|p| p.set(0));
+        assert!(fog_particle_man_draw_particles(&mut c, OUT).is_ok());
+        assert_eq!(FATAL_PC.with(|p| p.get()), ENTRY_FOG);
+        assert_eq!(c.bus.read32(BEGIN_COUNT), 2);
+        assert_eq!(c.bus.read32(END_COUNT), 1);
     }
 }

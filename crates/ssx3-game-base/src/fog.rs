@@ -118,6 +118,47 @@ pub fn read_fog_man<R>(c: &mut Cpu, man: u32, f: impl FnOnce(&FogParticleMan) ->
     c.read_object(man, f)
 }
 
+/// The sort keys' particle indices for the keys `ks`, from one read of the typed keys; a key past
+/// the table, which the render never reaches, reads the guest bytes after it as the draws did.
+fn key_indices(c: &mut Cpu, ks: impl Iterator<Item = u32>) -> Vec<u32> {
+    let ks: Vec<u32> = ks.collect();
+    let typed: Vec<Option<u32>> = read_fog_keys(c, |t| {
+        ks.iter()
+            .map(|&k| t.keys.get(k as usize).map(|e| e.idx as u32))
+            .collect()
+    });
+    ks.iter()
+        .zip(typed)
+        .map(|(&k, v)| v.unwrap_or_else(|| c.bus.read32(SORT_KEYS.wrapping_add(k << 3))))
+        .collect()
+}
+
+/// The sprites `keys` name, in key order, up to the first index outside the sprites.
+fn pick(m: &FogParticleMan, keys: &[u32]) -> Vec<FogSprite> {
+    keys.iter()
+        .map_while(|&i| m.sprites.get(i as usize).copied())
+        .collect()
+}
+
+/// The manager's `num_sphere` and the sprites its first `num_sphere` sort keys name, in key
+/// order, from one read of the manager at `man`: only those sprites are copied. The list stops
+/// at the first key whose index is outside the sprites, so a list shorter than the count means
+/// the key after its last sprite is bad.
+pub fn keyed_sprites(c: &mut Cpu, man: u32) -> (i32, Vec<FogSprite>) {
+    let keys = key_indices(c, 0..MAX_SPRITES as u32);
+    let (count, mut sprites) = read_fog_man(c, man, |m| {
+        let n = (m.num_sphere.max(0) as usize).min(MAX_SPRITES);
+        (m.num_sphere, pick(m, &keys[..n]))
+    });
+    if count as usize > MAX_SPRITES && sprites.len() == MAX_SPRITES {
+        // Never from the render, which stops at `MAX_SPRITES` spheres: the keys past the table,
+        // as the guest draw reads them.
+        let more = key_indices(c, MAX_SPRITES as u32..count as u32);
+        sprites.extend(read_fog_man(c, man, |m| pick(m, &more)));
+    }
+    (count, sprites)
+}
+
 /// Change the manager at `man` (typed when live, else the guest words).
 pub fn with_fog_man<R>(c: &mut Cpu, man: u32, f: impl FnOnce(&mut FogParticleMan) -> R) -> R {
     c.with_view(man, f)
@@ -134,6 +175,36 @@ mod tests {
         (0..FogParticleMan::SIZE)
             .map(|i| (i * 5 + 1) as u8)
             .collect()
+    }
+
+    /// The sprites the keys name, in key order, cut at the first key outside the sprites; the
+    /// count comes with them, and keys past the table are read for a count above it.
+    #[test]
+    fn keyed_sprites_follow_the_keys_and_stop_at_a_bad_one() {
+        let mut c = Cpu::detached();
+        c.bus.write_bytes(MAN, &pattern());
+        let key = |c: &mut Cpu, k: u32, i: u32| c.bus.write32(SORT_KEYS + 8 * k, i);
+        let at = |c: &mut Cpu, i: usize| read_fog_man(c, MAN, |m| m.sprites[i]);
+        for (k, i) in [7, 0, 255, 7].into_iter().enumerate() {
+            key(&mut c, k as u32, i);
+        }
+        c.bus.write32(MAN, 4);
+        let want: Vec<FogSprite> = [7, 0, 255, 7].map(|i| at(&mut c, i)).into();
+        assert_eq!(keyed_sprites(&mut c, MAN), (4, want.clone()));
+
+        key(&mut c, 2, MAX_SPRITES as u32);
+        assert_eq!(keyed_sprites(&mut c, MAN), (4, want[..2].to_vec()));
+
+        c.bus.write32(MAN, -3i32 as u32);
+        assert_eq!(keyed_sprites(&mut c, MAN), (-3, Vec::new()));
+
+        for k in 0..MAX_SPRITES as u32 + 2 {
+            key(&mut c, k, k % 5);
+        }
+        c.bus.write32(MAN, MAX_SPRITES as u32 + 2);
+        let (n, s) = keyed_sprites(&mut c, MAN);
+        assert_eq!((n, s.len()), (MAX_SPRITES as i32 + 2, MAX_SPRITES + 2));
+        assert_eq!(s[MAX_SPRITES + 1], at(&mut c, (MAX_SPRITES + 1) % 5));
     }
 
     #[test]
