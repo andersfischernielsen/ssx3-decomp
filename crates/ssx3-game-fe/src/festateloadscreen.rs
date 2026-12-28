@@ -6,13 +6,14 @@ use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A3, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::read_script_engine;
 use ssx3_game_base::section_cache::set_view_in_use;
 use ssx3_game_base::vbase::vbase;
@@ -832,9 +833,9 @@ pub fn game_state_pre_race_load_exit(c: &mut Cpu, this: u64) -> Flow {
 // --- cFELoadScreen_LoadPictures (0x00233640) ---------------------------------------------------
 //
 // The picture file names are formatted into an owned `Vec<u8>` (`sprintf_guest_format`, no length
-// cap: the old 0x70-byte buffer is not reproduced) and lent, NUL-terminated in a `with_stack`
+// cap: the old 0x70-byte buffer is not reproduced) and lent, NUL-terminated in a `lend`
 // buffer of their own size, to `FILE_loadpackz`, which only reads it. The transient `cBigFile` is
-// a 0x10-byte `with_stack` cell lent to its register-level ctor/dtor. Not reproduced on purpose:
+// a 0x10-byte `lend` cell lent to its register-level ctor/dtor. Not reproduced on purpose:
 // event delivery at the two-player loop back edge.
 
 const BIG_FILE_CTOR: u32 = 0x0031_68b0;
@@ -858,23 +859,6 @@ const PACK_FLAGS: u64 = 0x0300_0100;
 const SLOT_LOAD_TEXTURE: u32 = 0x170;
 const PICTURE_SLOT: u32 = 0x10;
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` (the old prologue/epilogue): `sp` is
-/// restored when `f` completes and left lowered when it unwinds.
-fn with_stack<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = old;
-    }
-    result
-}
-
 /// `|<rider name><suffix>.ssh` for character id `id` (the entry of the name table).
 fn picture_name(c: &mut Cpu, id: u64, suffix: u32) -> Vec<u8> {
     let entry = c.lw(CHAR_NAME_TABLE.wrapping_add((id as u32).wrapping_shl(2))) as u32;
@@ -889,7 +873,7 @@ fn picture_name(c: &mut Cpu, id: u64, suffix: u32) -> Vec<u8> {
 /// read even for a null `data`), store the handle in `slot` and free the data.
 fn load_picture(c: &mut Cpu, name: &[u8], slot: u32) -> Result<(), Unwound> {
     let bytes = (name.len() as u32 + 1 + 15) & !15;
-    let data = with_stack(c, bytes, |c, buffer| {
+    let data = lend(c, bytes, |c, buffer| {
         for (i, &byte) in name.iter().enumerate() {
             c.sb(buffer.wrapping_add(i as u32), u64::from(byte));
         }
@@ -929,7 +913,7 @@ pub fn c_fe_load_screen_load_pictures(c: &mut Cpu, this: u64, kind: u64) -> Flow
     let players = legacy_call(c, GET_INTERFACE, &[be, 1])?;
     let be = legacy_call(c, GET_BE, &[])?;
     legacy_call(c, GET_INTERFACE, &[be, 0])?;
-    with_stack(c, BIG_FILE_BYTES, |c, big_file| {
+    lend(c, BIG_FILE_BYTES, |c, big_file| -> Flow {
         legacy_call(c, BIG_FILE_CTOR, &[sx(big_file), PICTURE_BIG_FILE, 0x100])?;
         if kind == 1 {
             let app = singleton(c, APP);

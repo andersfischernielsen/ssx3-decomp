@@ -34,12 +34,13 @@ use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
 use ssx3_game_base::hud::{Hud1P, HudRadar, read_hud, with_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -124,19 +125,6 @@ fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
     full[0] = receiver;
     full[1..=args.len()].copy_from_slice(args);
     call(c, target, &full[..=args.len()])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's read-only buffer argument
-/// needs guest memory; nothing of the state lives there) and restores the stack pointer.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
@@ -303,7 +291,7 @@ pub fn charselect_init(c: &mut Cpu, this: u64) -> R<u64> {
     }
     let app = gpw(c, APP_GLOBAL);
     let front = rd(c, app, APP_FRONT_END);
-    with_stack(c, 0x20, |c, buffer| {
+    lend(c, 0x20, |c, buffer| {
         for (i, word) in [0u32, 0x4348_0000, 0, 0x3f80_0000, 0, 0, 0, 0x3f80_0000]
             .into_iter()
             .enumerate()
@@ -456,7 +444,7 @@ pub fn charselect_on_widget_created(c: &mut Cpu, this: u64, widget: u64) -> R<u6
         return Err(Unwound);
     }
     for index in 0..10u32 {
-        let hash = with_stack(c, 0x10, |c, buffer| {
+        let hash = lend(c, 0x10, |c, buffer| {
             c.sb(buffer, 0x30 + index as u64);
             c.sb(buffer + 1, suffix);
             c.sb(buffer + 2, 0);
@@ -488,7 +476,7 @@ value_adapter!(
 /// `a2`/`a3` are the inherited lanes the compiled code leaves live.
 fn set_color(c: &mut Cpu, widget: u64, rgba: [u32; 4], a2: u64, a3: u64) -> R<u64> {
     let (receiver, target, _) = vslot(c, widget, VTABLE, 0x58);
-    with_stack(c, 0x10, |c, buffer| {
+    lend(c, 0x10, |c, buffer| {
         for (i, word) in rgba.into_iter().enumerate() {
             c.sw(buffer + 4 * i as u32, word as u64);
         }
@@ -1403,7 +1391,7 @@ fn draw_meter_quad(
     handle: u64,
     quad: [Corner; 4],
 ) -> R<u64> {
-    with_stack(c, 0xc0, |c, buffer| {
+    lend(c, 0xc0, |c, buffer| {
         for (k, corner) in quad.iter().enumerate() {
             let vertex = buffer.wrapping_add(0x30 * k as u32);
             c.sw(vertex, corner.u.0 as u64);
@@ -1534,7 +1522,7 @@ fn meter_draw_percent(c: &mut Cpu, this: u64, fraction: FpuF32) -> R<()> {
     let state = rd(c, renderer, RENDERER_STATE);
     let word = c.lw(at(state, 8)) as u32;
     c.sw(at(state, 8), ((word & 0xffff_fc1f) | 0x140) as u64);
-    with_stack(c, 0x20, |c, buffer| {
+    lend(c, 0x20, |c, buffer| {
         for (i, &byte) in text.iter().enumerate() {
             c.sb(buffer.wrapping_add(i as u32), byte as u64);
         }

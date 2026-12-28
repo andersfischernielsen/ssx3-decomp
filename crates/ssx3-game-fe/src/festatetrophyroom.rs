@@ -1256,7 +1256,7 @@ fn store_wide(c: &mut Cpu, at: u32, units: &[u16]) {
 /// (the callee reads it while it runs).
 fn write_file(c: &mut Cpu, manager: u64, title: &[u16], data: u64, size: u64) -> Flow {
     let bytes = (2 * (title.len() as u32 + 1)).max(0x100);
-    crate::festates_6::with_stack(c, bytes, |c, buffer| {
+    ssx3_game_base::scratch::lend(c, bytes, |c, buffer| {
         store_wide(c, buffer, title);
         call(c, WRITE_FILE, &[manager, u64::from(buffer), data, size])?;
         Ok(())

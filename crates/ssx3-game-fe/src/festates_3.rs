@@ -9,7 +9,7 @@
 //! address bridges that prepare the registers the old body had live (a call's defined `a0..a3`,
 //! then `t0..t3`); same-unit calls stay by address too, so the call logs match until the old
 //! bodies are deleted. Scratch buffers handed to `sprintf` and friends live below `sp` for the
-//! duration of one call. Nothing here charges cycles, opens guest stack frames or services
+//! duration of one call (`lend`). Nothing here charges cycles, opens guest stack frames or services
 //! kernel objects.
 //!
 //! `TYPED` is empty on purpose: the orchestrator installs after qualification. Authored adapters
@@ -19,10 +19,11 @@ use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::feasyncfile_3::fe_async_manager_texture_id;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -103,21 +104,6 @@ fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -
 /// A virtual call on a UI widget or a locale object (the vtable pointer sits at `+8`).
 fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
     vcall(c, widget, VTABLE, slot, args)
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's buffer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-/// Keep the sum of all scratch of one function under `0xe00` bytes (the boundary oracle
-/// compares RAM below that window).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// Copy `bytes` guest bytes from `src` to `dst` (the by-value `tMapLocation` copies the old
@@ -743,7 +729,7 @@ pub mod small {
             let table = rd(c, icon, VTABLE) as u32;
             let delta = c.lh(table.wrapping_add(SET_COLOUR));
             let target = c.lw(table.wrapping_add(SET_COLOUR + 4));
-            with_stack(c, 0x10, |c, colour| {
+            lend(c, 0x10, |c, colour| -> R<_> {
                 copy_bytes(c, colour, at(icon, 0x1c), 0x10);
                 c.sw(colour, alpha_bits);
                 call(
@@ -774,7 +760,7 @@ pub mod small {
         }
         let mut peak: u64 = 0;
         loop {
-            with_stack(c, 0x20, |c, name| {
+            lend(c, 0x20, |c, name| -> R<_> {
                 call(
                     c,
                     SPRINTF,
@@ -1170,7 +1156,7 @@ pub mod peaktexts {
         let iface = call(c, GET_INTERFACE, &[library, 0])?;
         // The old body spills it with `sw` and reloads it with `lw`.
         let iface = sx(iface as u32);
-        with_stack(c, SCRATCH_BYTES, |c, base| {
+        lend(c, SCRATCH_BYTES, |c, base| -> R<_> {
             let scratch = Scratch::at(base);
             peak_entries(c, this)?;
             goal_rows(c, this, &scratch)?;
@@ -1958,7 +1944,7 @@ pub mod widgetaction {
             call(c, SET_PHASE, &[0])?;
         }
         let index = rd(c, widget, WIDGET_INDEX);
-        with_stack(c, SCRATCH_BYTES, |c, buffer| {
+        lend(c, SCRATCH_BYTES, |c, buffer| -> R<_> {
             let event = gpw(c, GP_SELECTED_EVENT);
             let peak = gpw(c, GP_PEAK);
             call(c, GET_EVENT_RECORD, &[sx(buffer), peak, index, event])?;
@@ -1994,7 +1980,7 @@ pub mod widgetaction {
         play_sound(c, sound, SOUND_ACCEPT)?;
         wr(c, this, map::POPUP_ACTIVE, 1);
         call(c, SET_MAP_TAB_MODE, &[this, 0])?;
-        with_stack(c, SCRATCH_BYTES, |c, buffer| {
+        lend(c, SCRATCH_BYTES, |c, buffer| -> R<_> {
             let index = rd(c, widget, WIDGET_INDEX);
             let peak = gpw(c, GP_PEAK);
             let event = gpw(c, GP_SELECTED_EVENT);
@@ -2154,7 +2140,7 @@ pub mod widgetaction {
             call(c, SET_MAP_TAB_MODE, &[this, info ^ 1])?;
             play_sound(c, sound, SOUND_ACCEPT)?;
         } else if state == 1 {
-            let kind = with_stack(c, SCRATCH_BYTES, |c, buffer| {
+            let kind = lend(c, SCRATCH_BYTES, |c, buffer| -> R<_> {
                 let peak = gpw(c, GP_PEAK);
                 call(
                     c,
@@ -2472,7 +2458,7 @@ pub mod peaklist {
         hide(c, this, STR_PEAKLISTCHECK0)?;
         hide(c, this, STR_PEAKLIST_EMPTYBOX0)?;
         hide(c, this, STR_LOCK0)?;
-        with_stack(c, SCRATCH, |c, scratch| body(c, this, env, scratch))
+        lend(c, SCRATCH, |c, scratch| body(c, this, env, scratch))
     }
 
     /// The transport popup hides the peak list art, the highlight and the lock icons; otherwise
@@ -3221,7 +3207,7 @@ pub mod peakgoals {
     /// style, `3` for a goal group above 3, the last text call of a group, or (earnings) the
     /// check's show/hide.
     pub fn refresh_peak_goals(c: &mut Cpu, this: u64) -> R<u64> {
-        with_stack(c, FRAME, |c, base| refresh_in_frame(c, this, base))
+        lend(c, FRAME, |c, base| refresh_in_frame(c, this, base))
     }
 
     fn refresh_in_frame(c: &mut Cpu, this: u64, base: u32) -> R<u64> {
@@ -4031,7 +4017,7 @@ pub mod eventpaths {
     /// group arms, 1 / 2 for an out-of-range peak below / above, the last `strcmp` answer when
     /// nothing matched.
     pub fn show_event_paths(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
-        with_stack(c, COLOURS_SIZE, |c, buffer| {
+        lend(c, COLOURS_SIZE, |c, buffer| -> R<_> {
             let col0_at = buffer;
             let col1_at = buffer.wrapping_add(COL1_OFFSET);
             c.sw(col0_at, ONE);
@@ -4544,7 +4530,7 @@ pub mod eventlist {
                 if flag_word(c, this, map::LOCATION_UNLOCKED, selection) != 0 {
                     set_help_key(c, map_obj, STR_HELP_CHAL_AVAIL as u64)
                 } else {
-                    with_stack(c, WIDE_BYTES, |c, base| {
+                    lend(c, WIDE_BYTES, |c, base| -> R<_> {
                         wide_help(c, env, bes, map_obj, STR_WIDE_FMT_S, wide_plain(base))
                     })
                 }
@@ -4553,7 +4539,7 @@ pub mod eventlist {
                 if flag_word(c, this, map::LOCATION_UNLOCKED, selection) != 0 {
                     set_help_key(c, map_obj, STR_HELP_CHAL_AVAIL as u64)
                 } else {
-                    with_stack(c, WIDE_BYTES, |c, base| {
+                    lend(c, WIDE_BYTES, |c, base| -> R<_> {
                         wide_help(c, env, bes, map_obj, STR_WIDE_FMT_S_JAM, wide_jam(base))
                     })
                 }
@@ -4742,7 +4728,7 @@ pub mod eventlist {
     /// text, the path overlay, and the two data rows (collectibles and challenges for freeride,
     /// otherwise the medal and the top time or score). Returns what the last call left in `v0`.
     pub fn refresh_event_list(c: &mut Cpu, this: u64) -> R<u64> {
-        with_stack(c, SCRATCH_BYTES, |c, base| {
+        lend(c, SCRATCH_BYTES, |c, base| -> R<_> {
             refresh_event_list_body(c, this, &Env::new(base))
         })
     }
@@ -5060,7 +5046,7 @@ pub mod mode {
 
     /// `kMAPSTATE_SELECTGOAL`.
     fn layout_goal(c: &mut Cpu, this: u64, title: u64) -> R<u64> {
-        with_stack(c, SCRATCH_BYTES, |c, buffer| {
+        lend(c, SCRATCH_BYTES, |c, buffer| -> R<_> {
             let name = buffer;
             let next = buffer.wrapping_add(SCRATCH_NEXT);
             let hash = call(c, STR_HASH, &[STR_KT_FE_SEL_PEAK_GOAL as u64])?;
@@ -5117,7 +5103,7 @@ pub mod mode {
 
     /// `kMAPSTATE_SELECTLOCATION`.
     fn layout_location(c: &mut Cpu, this: u64, title: u64) -> R<u64> {
-        with_stack(c, SCRATCH_BYTES, |c, buffer| {
+        lend(c, SCRATCH_BYTES, |c, buffer| -> R<_> {
             let name = buffer;
             let again = buffer.wrapping_add(SCRATCH_AGAIN);
             let event = gpw(c, GP_SELECTED_EVENT);

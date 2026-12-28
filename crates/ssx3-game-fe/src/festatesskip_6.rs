@@ -4,14 +4,13 @@
 //! the network options, the text buffers handed to register-level string/UI callees) keep their
 //! addresses and field offsets; every temporary is a Rust local. Calls into code that is not
 //! typed here stay address bridges that prepare every argument lane the old body defined. The
-//! stack buffers a chain of legacy string/UI callees fills and reads live in scratch below the
-//! stack pointer for the duration of the body (`with_stack`, the size and offsets of the old
-//! frame), never in a frame of this unit. The HUD getters are owned results (n43):
+//! buffers a chain of legacy string/UI callees fills and reads are lent to those calls only
+//! (`scratch::lend`), never a frame of this unit. The HUD getters are owned results (n43):
 //! `cOVStateHUD1P_Init` calls the `hud_elements` cores (`elem_position_value`,
 //! `elem_size_value`, `elem_scale_value`, `align_elem_position_value`) and lends only finished
 //! rectangles to `LoadMeterAssets` and the two text buffers of the escaped-ASCII hint
 //! (`UStr_FromEscapedAscii` / `UStr_sprintf` are still register-level producers: that is what
-//! keeps its scratch frame).
+//! keeps them guest memory).
 //! Cycle charges, saved registers and the old frames' spill slots are not reproduced.
 
 use crate::abi;
@@ -19,11 +18,12 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::hud_elements;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::hud::{Hud1P, read_hud, with_hud};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::{read_texture_element, with_texture_element};
 use ssx3_game_base::vbase::vbase;
 
@@ -75,19 +75,6 @@ fn call(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (the old body's frame size) and
-/// restores the stack pointer afterwards on normal return.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // Adapters: read the registers, run the typed function, write `v0` and return.
@@ -338,128 +325,129 @@ fn player_object(c: &mut Cpu, world: u64, index: u64) -> R<u64> {
 fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
     let this_whole = this_arg;
     let this = sx(this_arg as u32);
-    with_stack(c, 0x440, |c, sb| {
-        let sb_ptr = u64::from(sb);
-        // The entry hash is stored at this+0xc.
-        let hash = call(c, STR_HASH, &[sx(0x004a_20d0)])?;
-        wr(c, this, 0xc, hash);
+    // The entry hash is stored at this+0xc.
+    let hash = call(c, STR_HASH, &[sx(0x004a_20d0)])?;
+    wr(c, this, 0xc, hash);
 
-        // Refresh the global texture table entries from the engine's texture bank.
-        let mut entry = TEXTURE_TABLE;
-        if c.lw(entry) != 0 {
-            loop {
-                let owner = rd(c, this, 0x10);
-                let key = rd(c, u64::from(entry), 4);
-                let info = call(c, TEXTURE_FIND, &[tp(owner, 0x58), key])?;
-                // The found element's shape and UVs (left, top, right, bottom).
-                let (shape, left, top, right, bottom) = read_texture_element(c, info as u32, |e| {
-                    let bits = |x: f32| u64::from(x.to_bits());
-                    (
-                        e.source_shape as i64 as u64,
-                        bits(e.left),
-                        bits(e.top),
-                        bits(e.right),
-                        bits(e.bottom),
-                    )
-                });
-                wr(c, u64::from(entry), 8, shape);
-                wr(c, u64::from(entry), 0x14, left);
-                wr(c, u64::from(entry), 0x18, top);
-                wr(c, u64::from(entry), 0x1c, right);
-                wr(c, u64::from(entry), 0x20, bottom);
-                entry = entry.wrapping_add(0x24);
-                if c.lw(entry) == 0 {
-                    break;
-                }
-            }
-        }
-
-        // Unrolled state reset.
-        with_hud(c, this as u32, |h| {
-            h.event_state_hfx = 0x50;
-            h.last_song_name_hash_id = 0xf000_0000;
-            h.time_alert_anim_frame = FL_MINUS_ONE.to_f32();
-            h.event_state_frame = FL_MINUS_ONE.to_f32();
-            h.event_state_data = 0;
-            h.big_radio_anim_frame = FL_MINUS_ONE.to_f32();
-            h.big_radio_bkgd_anim_frame = 0.0;
-            h.big_radio_text_anim_frame = 0.0;
-            h.big_radio_text_lines_num = 0;
-            h.big_radio_text_line_song_index_max = 0;
-            h.message_frame = 0.0;
-            h.nis_skip_message_frame = FL_MINUS_ONE.to_f32();
-            h.render_flags = 0;
-
-            // Two element records (stride 0x8c) reset.
-            for info in &mut h.rider_info {
-                info.rider = -1;
-                info.player_id = -1;
-                info.curr_rank = -1;
-                info.rank_anim_frame = FL_ONE.to_f32();
-                info.rank_glow_frame = FL_MINUS_ONE.to_f32();
-                info.uber_glow_colour = [FL_ONE.to_f32(); 4];
-                info.uber_glow_frame = FL_MINUS_ONE.to_f32();
-                info.uber_spin_frame = FL_HALF.to_f32();
-                info.last_potential_trick_level = -1;
-                info.potential_trick_level_change_anim_frame = FL_MINUS_ONE.to_f32();
-                info.beat_point_challenge = 0;
-                info.point_challenge_success_anim_frame = FL_MINUS_ONE.to_f32();
-                info.point_offset = 0;
-                info.render_filter_mask = 0;
-                info.render_add_mask = 0;
-                info.render_center_area_display = 0;
-            }
-            h.flash_icon = 0;
-            h.flash_icon_phase = 0.0;
-            h.flash_icon_time = 0.0;
-            for k in 0..3 {
-                h.slope_style_place(k).ai_index = -1;
-            }
-        });
-
-        // The local rider panels: each rider whose object has +0x87c set gets the next record.
-        let world = gpw(c, GP_WORLD);
-        let count = players_allocated(c, world);
-        let mut a2 = 0u64;
-        if (count as i64) > 0 {
-            let mut i = 0u64;
-            let mut k = 0u32;
-            let mut s3 = 0x0100_0000u32;
-            loop {
-                let world = gpw(c, GP_WORLD);
-                let object = player_object(c, world, i)?;
-                let sub = sx(vbase(c, at(object, PLAYER_RIDER)));
-                let local = read_rider(c, sub as u32, |x| x.is_local);
-                if local != 0 {
-                    set_panel_word(c, this, k, 0x4c, i);
-                    let object2 = player_object(c, world, i)?;
-                    let sub2 = sx(vbase(c, at(object2, PLAYER_RIDER)));
-                    let table = rd(c, sub2, 0x6c0);
-                    let receiver_base = tp(sub2, 0x6c0);
-                    let delta = c.lh(at(table, 0x38));
-                    let target = rd(c, table, 0x3c) as u32;
-                    let receiver = sx((receiver_base as u32).wrapping_add(delta as u32));
-                    let value = call(c, target, &[receiver])?;
-                    set_panel_word(c, this, k, 0x48, value);
-                    a2 = sx(((s3 as i32) >> 24) as u32);
-                    s3 = s3.wrapping_add(0x0100_0000);
-                    k += 1;
-                }
-                i += 1;
-                let world_tail = gpw(c, GP_WORLD);
-                let count = players_allocated(c, world_tail);
-                if (i as i64) < (count as i64) {
-                    continue;
-                }
+    // Refresh the global texture table entries from the engine's texture bank.
+    let mut entry = TEXTURE_TABLE;
+    if c.lw(entry) != 0 {
+        loop {
+            let owner = rd(c, this, 0x10);
+            let key = rd(c, u64::from(entry), 4);
+            let info = call(c, TEXTURE_FIND, &[tp(owner, 0x58), key])?;
+            // The found element's shape and UVs (left, top, right, bottom).
+            let (shape, left, top, right, bottom) = read_texture_element(c, info as u32, |e| {
+                let bits = |x: f32| u64::from(x.to_bits());
+                (
+                    e.source_shape as i64 as u64,
+                    bits(e.left),
+                    bits(e.top),
+                    bits(e.right),
+                    bits(e.bottom),
+                )
+            });
+            wr(c, u64::from(entry), 8, shape);
+            wr(c, u64::from(entry), 0x14, left);
+            wr(c, u64::from(entry), 0x18, top);
+            wr(c, u64::from(entry), 0x1c, right);
+            wr(c, u64::from(entry), 0x20, bottom);
+            entry = entry.wrapping_add(0x24);
+            if c.lw(entry) == 0 {
                 break;
             }
         }
+    }
 
-        // Layout path: one rider uses the 0x477000 layout, zero or several use 0x477b40.
-        wrf(c, sb_ptr, 8, FL_320);
-        wrf(c, sb_ptr, 0xc, FL_480);
-        wr(c, sb_ptr, 0, 0);
-        wr(c, sb_ptr, 4, 0);
+    // Unrolled state reset.
+    with_hud(c, this as u32, |h| {
+        h.event_state_hfx = 0x50;
+        h.last_song_name_hash_id = 0xf000_0000;
+        h.time_alert_anim_frame = FL_MINUS_ONE.to_f32();
+        h.event_state_frame = FL_MINUS_ONE.to_f32();
+        h.event_state_data = 0;
+        h.big_radio_anim_frame = FL_MINUS_ONE.to_f32();
+        h.big_radio_bkgd_anim_frame = 0.0;
+        h.big_radio_text_anim_frame = 0.0;
+        h.big_radio_text_lines_num = 0;
+        h.big_radio_text_line_song_index_max = 0;
+        h.message_frame = 0.0;
+        h.nis_skip_message_frame = FL_MINUS_ONE.to_f32();
+        h.render_flags = 0;
+
+        // Two element records (stride 0x8c) reset.
+        for info in &mut h.rider_info {
+            info.rider = -1;
+            info.player_id = -1;
+            info.curr_rank = -1;
+            info.rank_anim_frame = FL_ONE.to_f32();
+            info.rank_glow_frame = FL_MINUS_ONE.to_f32();
+            info.uber_glow_colour = [FL_ONE.to_f32(); 4];
+            info.uber_glow_frame = FL_MINUS_ONE.to_f32();
+            info.uber_spin_frame = FL_HALF.to_f32();
+            info.last_potential_trick_level = -1;
+            info.potential_trick_level_change_anim_frame = FL_MINUS_ONE.to_f32();
+            info.beat_point_challenge = 0;
+            info.point_challenge_success_anim_frame = FL_MINUS_ONE.to_f32();
+            info.point_offset = 0;
+            info.render_filter_mask = 0;
+            info.render_add_mask = 0;
+            info.render_center_area_display = 0;
+        }
+        h.flash_icon = 0;
+        h.flash_icon_phase = 0.0;
+        h.flash_icon_time = 0.0;
+        for k in 0..3 {
+            h.slope_style_place(k).ai_index = -1;
+        }
+    });
+
+    // The local rider panels: each rider whose object has +0x87c set gets the next record.
+    let world = gpw(c, GP_WORLD);
+    let count = players_allocated(c, world);
+    let mut a2 = 0u64;
+    if (count as i64) > 0 {
+        let mut i = 0u64;
+        let mut k = 0u32;
+        let mut s3 = 0x0100_0000u32;
+        loop {
+            let world = gpw(c, GP_WORLD);
+            let object = player_object(c, world, i)?;
+            let sub = sx(vbase(c, at(object, PLAYER_RIDER)));
+            let local = read_rider(c, sub as u32, |x| x.is_local);
+            if local != 0 {
+                set_panel_word(c, this, k, 0x4c, i);
+                let object2 = player_object(c, world, i)?;
+                let sub2 = sx(vbase(c, at(object2, PLAYER_RIDER)));
+                let table = rd(c, sub2, 0x6c0);
+                let receiver_base = tp(sub2, 0x6c0);
+                let delta = c.lh(at(table, 0x38));
+                let target = rd(c, table, 0x3c) as u32;
+                let receiver = sx((receiver_base as u32).wrapping_add(delta as u32));
+                let value = call(c, target, &[receiver])?;
+                set_panel_word(c, this, k, 0x48, value);
+                a2 = sx(((s3 as i32) >> 24) as u32);
+                s3 = s3.wrapping_add(0x0100_0000);
+                k += 1;
+            }
+            i += 1;
+            let world_tail = gpw(c, GP_WORLD);
+            let count = players_allocated(c, world_tail);
+            if (i as i64) < (count as i64) {
+                continue;
+            }
+            break;
+        }
+    }
+
+    // Layout path: one rider uses the 0x477000 layout, zero or several use 0x477b40.
+    // `LoadMeterAssets` reads the screen rectangle (`+0`) and the meter's (`+0x10`, the second
+    // meter of the split layout at `+0x20`) through pointers: they are lent to it.
+    lend(c, 0x30, |c, sb| -> R<()> {
+        wrf(c, u64::from(sb), 8, FL_320);
+        wrf(c, u64::from(sb), 0xc, FL_480);
+        wr(c, u64::from(sb), 0, 0);
+        wr(c, u64::from(sb), 4, 0);
         if a2 == 1 {
             let (rect, ax, ay) = layout(c, 0x0047_7000, 0x0047_7020, 0x0047_7021);
             let pos = hud_elements::align_elem_position_value(
@@ -472,9 +460,9 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
                 ax,
                 ay,
             )?;
-            lend_rect(c, sb + 0x60, pos, rect.1);
-            meter_assets(c, this, 0x50, sb, sb + 0x60)?;
-            meter_assets(c, this, 0xdc, sb, sb + 0x60)?;
+            lend_rect(c, sb + 0x10, pos, rect.1);
+            meter_assets(c, this, 0x50, sb, sb + 0x10)?;
+            meter_assets(c, this, 0xdc, sb, sb + 0x10)?;
         } else {
             let (rect, ax, ay) = layout(c, 0x0047_7b40, 0x0047_7b60, 0x0047_7b61);
             let pos = hud_elements::align_elem_position_value(
@@ -487,8 +475,8 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
                 ax,
                 ay,
             )?;
-            lend_rect(c, sb + 0x80, pos, rect.1);
-            meter_assets(c, this, 0x50, sb, sb + 0x80)?;
+            lend_rect(c, sb + 0x10, pos, rect.1);
+            meter_assets(c, this, 0x50, sb, sb + 0x10)?;
             let pos = hud_elements::align_elem_position_value(
                 c,
                 rect.0,
@@ -499,233 +487,234 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
                 ax,
                 ay,
             )?;
-            lend_rect(c, sb + 0x90, pos, rect.1);
-            meter_assets(c, this, 0xdc, sb, sb + 0x90)?;
+            lend_rect(c, sb + 0x20, pos, rect.1);
+            meter_assets(c, this, 0xdc, sb, sb + 0x20)?;
         }
+        Ok(())
+    })?;
 
-        // Fonts and textures.
-        let be = call(c, BE_GET, &[])?;
-        call(c, BE_INTERFACE, &[be, 4])?;
-        let font = lookup_font(c, this, 0x004a_21f0)? as u32;
-        with_hud(c, this as u32, |h| h.fe_font = font);
-        let font = lookup_font(c, this, 0x004a_21f8)? as u32;
-        with_hud(c, this as u32, |h| h.hud_font = font);
-        let tex = lookup_texture(c, this, 0x004a_2200)? as u32;
-        with_hud(c, this as u32, |h| h.countdown_elements[3] = tex);
-        let tex = lookup_texture(c, this, 0x004a_2208)? as u32;
-        with_hud(c, this as u32, |h| h.countdown_elements[2] = tex);
-        let tex = lookup_texture(c, this, 0x004a_2210)? as u32;
-        with_hud(c, this as u32, |h| h.countdown_elements[1] = tex);
-        let tex = lookup_texture(c, this, 0x004a_2218)? as u32;
-        with_hud(c, this as u32, |h| h.countdown_elements[0] = tex);
-        let tex = lookup_texture(c, this, 0x004a_2220)? as u32;
-        with_hud(c, this as u32, |h| h.switch_elem = tex);
+    // Fonts and textures.
+    let be = call(c, BE_GET, &[])?;
+    call(c, BE_INTERFACE, &[be, 4])?;
+    let font = lookup_font(c, this, 0x004a_21f0)? as u32;
+    with_hud(c, this as u32, |h| h.fe_font = font);
+    let font = lookup_font(c, this, 0x004a_21f8)? as u32;
+    with_hud(c, this as u32, |h| h.hud_font = font);
+    let tex = lookup_texture(c, this, 0x004a_2200)? as u32;
+    with_hud(c, this as u32, |h| h.countdown_elements[3] = tex);
+    let tex = lookup_texture(c, this, 0x004a_2208)? as u32;
+    with_hud(c, this as u32, |h| h.countdown_elements[2] = tex);
+    let tex = lookup_texture(c, this, 0x004a_2210)? as u32;
+    with_hud(c, this as u32, |h| h.countdown_elements[1] = tex);
+    let tex = lookup_texture(c, this, 0x004a_2218)? as u32;
+    with_hud(c, this as u32, |h| h.countdown_elements[0] = tex);
+    let tex = lookup_texture(c, this, 0x004a_2220)? as u32;
+    with_hud(c, this as u32, |h| h.switch_elem = tex);
 
-        // 26 textures at this+0x494.
-        for i in 0..26u32 {
+    // 26 textures at this+0x494.
+    for i in 0..26u32 {
+        let owner = rd(c, this, 0x10);
+        let key = c.lw(TEXTURE_KEYS_A.wrapping_add(4 * i));
+        let res = call(c, TEXTURE_FIND, &[tp(owner, 0x58), key])?;
+        with_hud(c, this as u32, |h| h.gen_tex_elem[i as usize] = res as u32);
+    }
+
+    // Renderer metrics: the two virtual getters converted to floats at this+0x478/0x47c.
+    let renderer = gpw(c, GP_RENDERER);
+    let flags = rd(c, renderer, 0xf50);
+    let glow = (this as u32).wrapping_add(Hud1P::GLOW);
+    with_texture_element(c, glow, |e| {
+        e.hash_id = 0xdeed_deed;
+        e.source_shape = flags as i32;
+    });
+    let table = rd(c, renderer, 0x10d8);
+    let delta = c.lh(at(table, 0x1c0));
+    let target = rd(c, table, 0x1c4) as u32;
+    let receiver = sx((renderer as u32).wrapping_add(delta as u32));
+    // The old body left `flags` (renderer+0xf50) in a1: GetTextureWidth reads it as index.
+    let value = call(c, target, &[receiver, flags])?;
+    let converted = virtual_float(value);
+    let renderer = gpw(c, GP_RENDERER);
+    with_texture_element(c, glow, |e| e.width = converted.to_f32());
+    let table = rd(c, renderer, 0x10d8);
+    let arg = read_texture_element(c, glow, |e| e.source_shape as i64 as u64);
+    let delta = c.lh(at(table, 0x1c8));
+    let target = rd(c, table, 0x1cc) as u32;
+    let receiver = sx((renderer as u32).wrapping_add(delta as u32));
+    let value = call(c, target, &[receiver, arg])?;
+    let height = virtual_float(value).to_f32();
+    with_texture_element(c, glow, |e| e.height = height);
+
+    // Eleven textures at this+0x444..0x46c.
+    let fields = [
+        (0x004a_2210u32, 0x444u32),
+        (0x004a_2208, 0x448),
+        (0x004a_2200, 0x44c),
+        (0x004a_2228, 0x450),
+        (0x004a_2230, 0x454),
+        (0x004a_2238, 0x458),
+        (0x004a_2240, 0x45c),
+        (0x004a_2248, 0x460),
+        (0x004a_2250, 0x464),
+        (0x004a_2258, 0x468),
+        (0x004a_2260, 0x46c),
+    ];
+    for &(key, field) in &fields {
+        let tex = lookup_texture(c, this, key)? as u32;
+        with_hud(c, this as u32, |h| set_elem(h, field, tex));
+    }
+
+    // Five rows of three textures at this+0x4fc.
+    for row in 0..5u32 {
+        for col in 0..3u32 {
+            let index = 3 * row + col;
             let owner = rd(c, this, 0x10);
-            let key = c.lw(TEXTURE_KEYS_A.wrapping_add(4 * i));
+            let key = c.lw(TEXTURE_KEYS_B.wrapping_add(4 * index));
             let res = call(c, TEXTURE_FIND, &[tp(owner, 0x58), key])?;
-            with_hud(c, this as u32, |h| h.gen_tex_elem[i as usize] = res as u32);
-        }
-
-        // Renderer metrics: the two virtual getters converted to floats at this+0x478/0x47c.
-        let renderer = gpw(c, GP_RENDERER);
-        let flags = rd(c, renderer, 0xf50);
-        let glow = (this as u32).wrapping_add(Hud1P::GLOW);
-        with_texture_element(c, glow, |e| {
-            e.hash_id = 0xdeed_deed;
-            e.source_shape = flags as i32;
-        });
-        let table = rd(c, renderer, 0x10d8);
-        let delta = c.lh(at(table, 0x1c0));
-        let target = rd(c, table, 0x1c4) as u32;
-        let receiver = sx((renderer as u32).wrapping_add(delta as u32));
-        // The old body left `flags` (renderer+0xf50) in a1: GetTextureWidth reads it as index.
-        let value = call(c, target, &[receiver, flags])?;
-        let converted = virtual_float(value);
-        let renderer = gpw(c, GP_RENDERER);
-        with_texture_element(c, glow, |e| e.width = converted.to_f32());
-        let table = rd(c, renderer, 0x10d8);
-        let arg = read_texture_element(c, glow, |e| e.source_shape as i64 as u64);
-        let delta = c.lh(at(table, 0x1c8));
-        let target = rd(c, table, 0x1cc) as u32;
-        let receiver = sx((renderer as u32).wrapping_add(delta as u32));
-        let value = call(c, target, &[receiver, arg])?;
-        let height = virtual_float(value).to_f32();
-        with_texture_element(c, glow, |e| e.height = height);
-
-        // Eleven textures at this+0x444..0x46c.
-        let fields = [
-            (0x004a_2210u32, 0x444u32),
-            (0x004a_2208, 0x448),
-            (0x004a_2200, 0x44c),
-            (0x004a_2228, 0x450),
-            (0x004a_2230, 0x454),
-            (0x004a_2238, 0x458),
-            (0x004a_2240, 0x45c),
-            (0x004a_2248, 0x460),
-            (0x004a_2250, 0x464),
-            (0x004a_2258, 0x468),
-            (0x004a_2260, 0x46c),
-        ];
-        for &(key, field) in &fields {
-            let tex = lookup_texture(c, this, key)? as u32;
-            with_hud(c, this as u32, |h| set_elem(h, field, tex));
-        }
-
-        // Five rows of three textures at this+0x4fc.
-        for row in 0..5u32 {
-            for col in 0..3u32 {
-                let index = 3 * row + col;
-                let owner = rd(c, this, 0x10);
-                let key = c.lw(TEXTURE_KEYS_B.wrapping_add(4 * index));
-                let res = call(c, TEXTURE_FIND, &[tp(owner, 0x58), key])?;
-                with_hud(c, this as u32, |h| {
-                    h.adrenalin_elem[row as usize][col as usize] = res as u32;
-                });
-            }
-        }
-
-        // Sphere texture, the two vertical-bar metrics and the two bar widths.
-        let tex = lookup_texture(c, this, 0x004a_2268)?;
-        with_hud(c, this as u32, |h| h.sphere_elem = tex as u32);
-
-        let size = hud_elements::elem_size_value(c, 0x0047_6940, 0);
-        let size_y = size[1];
-        let count540 = count_from_size(c, size_y, -0x577c);
-        let ratio = ratio_from_size(size_y, count540);
-        with_hud(c, this as u32, |h| {
-            h.boost_bar_config[0].num_mid_segments = count540 as i32;
-            h.boost_bar_config[0].part_scale = ratio.to_f32();
-        });
-
-        let size = hud_elements::elem_size_value(c, 0x0047_7480, 0);
-        let size_y = size[1];
-        let count548 = count_from_size(c, size_y, -0x5778);
-        let ratio = ratio_from_size(size_y, count548);
-        with_hud(c, this as u32, |h| {
-            h.boost_bar_config[1].num_mid_segments = count548 as i32;
-            h.boost_bar_config[1].part_scale = ratio.to_f32();
-        });
-
-        let size = hud_elements::elem_size_value(c, 0x0047_7048, 0);
-        let size_x = size[0];
-        let f1 = size_x - FL_23;
-        let f0 = f1 - FL_18;
-        if f0.lt(FL_ZERO) {
-            let r = f1 * gp_float(c, -0x5774);
             with_hud(c, this as u32, |h| {
-                h.wipeout_meter_config_1p.num_mid_segments = 0;
-                h.wipeout_meter_config_1p.part_scale = r.to_f32();
-            });
-        } else {
-            with_hud(c, this as u32, |h| {
-                h.wipeout_meter_config_1p.num_mid_segments = 1;
-                h.wipeout_meter_config_1p.part_scale = FL_ONE.to_f32();
+                h.adrenalin_elem[row as usize][col as usize] = res as u32;
             });
         }
+    }
 
-        let size = hud_elements::elem_size_value(c, 0x0047_7b88, 0);
-        let size_x = size[0];
-        let f1 = size_x - FL_23;
-        let f0 = f1 - FL_18;
-        if f0.lt(FL_ZERO) {
-            let r = f1 * gp_float(c, -0x5770);
-            with_hud(c, this as u32, |h| {
-                h.wipeout_meter_config_2p.num_mid_segments = 0;
-                h.wipeout_meter_config_2p.part_scale = r.to_f32();
-            });
-        } else {
-            with_hud(c, this as u32, |h| {
-                h.wipeout_meter_config_2p.num_mid_segments = 1;
-                h.wipeout_meter_config_2p.part_scale = FL_ONE.to_f32();
-            });
-        }
+    // Sphere texture, the two vertical-bar metrics and the two bar widths.
+    let tex = lookup_texture(c, this, 0x004a_2268)?;
+    with_hud(c, this as u32, |h| h.sphere_elem = tex as u32);
 
-        // The language bits of the option block's first word pick the separator.
-        let option_word = c.lw(OPTION_BLOCK);
-        let lang = ((option_word as u32) >> 22) & 7;
-        match lang {
-            0 | 2 => {
-                let sep = gpw(c, -0xf0c);
-                with_hud(c, this as u32, |h| h.time_divider = sep as u32);
-            }
-            1 | 3 => {
-                let sep = gpw(c, -0xf04);
-                with_hud(c, this as u32, |h| h.time_divider = sep as u32);
-            }
-            _ => {}
-        }
+    let size = hud_elements::elem_size_value(c, 0x0047_6940, 0);
+    let size_y = size[1];
+    let count540 = count_from_size(c, size_y, -0x577c);
+    let ratio = ratio_from_size(size_y, count540);
+    with_hud(c, this as u32, |h| {
+        h.boost_bar_config[0].num_mid_segments = count540 as i32;
+        h.boost_bar_config[0].part_scale = ratio.to_f32();
+    });
 
-        // Font measurements: "00", the separator, "-" and "11".
-        let (font, sep) = read_hud(c, this as u32, |h| (sx(h.hud_font), sx(h.time_divider)));
-        callf(c, FONT_MEASURE_TEXT, &[font, sep, 0, 0], &[FL_ONE, FL_ONE])?;
-        let measured = FpuF32(c.f[0]);
+    let size = hud_elements::elem_size_value(c, 0x0047_7480, 0);
+    let size_y = size[1];
+    let count548 = count_from_size(c, size_y, -0x5778);
+    let ratio = ratio_from_size(size_y, count548);
+    with_hud(c, this as u32, |h| {
+        h.boost_bar_config[1].num_mid_segments = count548 as i32;
+        h.boost_bar_config[1].part_scale = ratio.to_f32();
+    });
+
+    let size = hud_elements::elem_size_value(c, 0x0047_7048, 0);
+    let size_x = size[0];
+    let f1 = size_x - FL_23;
+    let f0 = f1 - FL_18;
+    if f0.lt(FL_ZERO) {
+        let r = f1 * gp_float(c, -0x5774);
         with_hud(c, this as u32, |h| {
-            h.time_separator_width = measured.to_f32()
+            h.wipeout_meter_config_1p.num_mid_segments = 0;
+            h.wipeout_meter_config_1p.part_scale = r.to_f32();
         });
-        let font = hud_font(c, this);
-        callf(
-            c,
-            FONT_MEASURE_TEXT,
-            &[font, sx(0x004a_2270), 0, 0],
-            &[FL_ONE, FL_ONE],
-        )?;
-        let measured = FpuF32(c.f[0]);
-        with_hud(c, this as u32, |h| h.time_value_width = measured.to_f32());
-        let font = hud_font(c, this);
-        callf(
-            c,
-            FONT_MEASURE_TEXT,
-            &[font, sx(0x004a_2108), 0, 0],
-            &[FL_ONE, FL_ONE],
-        )?;
-        let measured = FpuF32(c.f[0]);
-        with_hud(c, this as u32, |h| h.time_prefix_width = measured.to_f32());
-        let font = hud_font(c, this);
-        callf(
-            c,
-            FONT_MEASURE_TEXT,
-            &[font, sx(0x004a_2278), 0, 0],
-            &[FL_ONE, FL_ONE],
-        )?;
-        let fourth = FpuF32(c.f[0]);
-        let second = read_hud(c, this as u32, |h| FpuF32::from_f32(h.time_value_width));
-        let one_width = (second - fourth) * FL_QUARTER;
+    } else {
         with_hud(c, this as u32, |h| {
-            h.time_hour = 0;
-            h.time_min = 0;
-            h.time_sec = 0;
-            h.time_sec_frac = 0;
-            h.last_mission_id = u32::MAX;
-            h.digit_one_offset_x = one_width.to_f32();
+            h.wipeout_meter_config_1p.num_mid_segments = 1;
+            h.wipeout_meter_config_1p.part_scale = FL_ONE.to_f32();
         });
+    }
 
-        // The random icon choice and the three HUD_SetIconText calls.
-        let rnd = call(c, RAND_NEXT_MAIN, &[])?;
-        let bit = rnd & 1;
-        let font = with_hud(c, this as u32, |h| {
-            h.text_uber_index_last = bit as i32;
-            sx(h.fe_font)
+    let size = hud_elements::elem_size_value(c, 0x0047_7b88, 0);
+    let size_x = size[0];
+    let f1 = size_x - FL_23;
+    let f0 = f1 - FL_18;
+    if f0.lt(FL_ZERO) {
+        let r = f1 * gp_float(c, -0x5770);
+        with_hud(c, this as u32, |h| {
+            h.wipeout_meter_config_2p.num_mid_segments = 0;
+            h.wipeout_meter_config_2p.part_scale = r.to_f32();
         });
-        let gp = c.g[GP][0] as u32;
-        let icon0 = c.lw(gp_at(c, -0xf20).wrapping_add((bit as u32) << 2));
-        let a3 = sx(gp.wrapping_add(0x1e60));
-        call(c, HUD_SET_ICON_TEXT, &[tp(this, 0x560), icon0, font, a3])?;
-        let font = fe_font(c, this);
-        let icon1 = gpw(c, -0xf18);
-        call(c, HUD_SET_ICON_TEXT, &[tp(this, 0x6ac), icon1, font, a3])?;
-        let font = fe_font(c, this);
-        let icon1 = gpw(c, -0xf18);
-        call(c, HUD_SET_ICON_TEXT, &[tp(this, 0x7f8), icon1, font, a3])?;
+    } else {
+        with_hud(c, this as u32, |h| {
+            h.wipeout_meter_config_2p.num_mid_segments = 1;
+            h.wipeout_meter_config_2p.part_scale = FL_ONE.to_f32();
+        });
+    }
 
-        // The escaped-ASCII hint text: "%s @skip %s" with the two locale strings.
-        call(
-            c,
-            USTR_FROM_ESCAPED_ASCII,
-            &[sx(sb + 0x20), sx(0x0046_eab8)],
-        )?;
+    // The language bits of the option block's first word pick the separator.
+    let option_word = c.lw(OPTION_BLOCK);
+    let lang = ((option_word as u32) >> 22) & 7;
+    match lang {
+        0 | 2 => {
+            let sep = gpw(c, -0xf0c);
+            with_hud(c, this as u32, |h| h.time_divider = sep as u32);
+        }
+        1 | 3 => {
+            let sep = gpw(c, -0xf04);
+            with_hud(c, this as u32, |h| h.time_divider = sep as u32);
+        }
+        _ => {}
+    }
+
+    // Font measurements: "00", the separator, "-" and "11".
+    let (font, sep) = read_hud(c, this as u32, |h| (sx(h.hud_font), sx(h.time_divider)));
+    callf(c, FONT_MEASURE_TEXT, &[font, sep, 0, 0], &[FL_ONE, FL_ONE])?;
+    let measured = FpuF32(c.f[0]);
+    with_hud(c, this as u32, |h| {
+        h.time_separator_width = measured.to_f32()
+    });
+    let font = hud_font(c, this);
+    callf(
+        c,
+        FONT_MEASURE_TEXT,
+        &[font, sx(0x004a_2270), 0, 0],
+        &[FL_ONE, FL_ONE],
+    )?;
+    let measured = FpuF32(c.f[0]);
+    with_hud(c, this as u32, |h| h.time_value_width = measured.to_f32());
+    let font = hud_font(c, this);
+    callf(
+        c,
+        FONT_MEASURE_TEXT,
+        &[font, sx(0x004a_2108), 0, 0],
+        &[FL_ONE, FL_ONE],
+    )?;
+    let measured = FpuF32(c.f[0]);
+    with_hud(c, this as u32, |h| h.time_prefix_width = measured.to_f32());
+    let font = hud_font(c, this);
+    callf(
+        c,
+        FONT_MEASURE_TEXT,
+        &[font, sx(0x004a_2278), 0, 0],
+        &[FL_ONE, FL_ONE],
+    )?;
+    let fourth = FpuF32(c.f[0]);
+    let second = read_hud(c, this as u32, |h| FpuF32::from_f32(h.time_value_width));
+    let one_width = (second - fourth) * FL_QUARTER;
+    with_hud(c, this as u32, |h| {
+        h.time_hour = 0;
+        h.time_min = 0;
+        h.time_sec = 0;
+        h.time_sec_frac = 0;
+        h.last_mission_id = u32::MAX;
+        h.digit_one_offset_x = one_width.to_f32();
+    });
+
+    // The random icon choice and the three HUD_SetIconText calls.
+    let rnd = call(c, RAND_NEXT_MAIN, &[])?;
+    let bit = rnd & 1;
+    let font = with_hud(c, this as u32, |h| {
+        h.text_uber_index_last = bit as i32;
+        sx(h.fe_font)
+    });
+    let gp = c.g[GP][0] as u32;
+    let icon0 = c.lw(gp_at(c, -0xf20).wrapping_add((bit as u32) << 2));
+    let a3 = sx(gp.wrapping_add(0x1e60));
+    call(c, HUD_SET_ICON_TEXT, &[tp(this, 0x560), icon0, font, a3])?;
+    let font = fe_font(c, this);
+    let icon1 = gpw(c, -0xf18);
+    call(c, HUD_SET_ICON_TEXT, &[tp(this, 0x6ac), icon1, font, a3])?;
+    let font = fe_font(c, this);
+    let icon1 = gpw(c, -0xf18);
+    call(c, HUD_SET_ICON_TEXT, &[tp(this, 0x7f8), icon1, font, a3])?;
+
+    // The escaped-ASCII hint text: "%s @skip %s" with the two locale strings.
+    // The format (`+0`, the old frame's 0x40 bytes) and the formatted text (`+0x40`) are filled
+    // and read by the register-level string and icon-text callees: they are lent to them.
+    lend(c, 0x420, |c, sb| {
+        call(c, USTR_FROM_ESCAPED_ASCII, &[sx(sb), sx(0x0046_eab8)])?;
         let world = gpw(c, GP_WORLD);
         let locale = rd(c, world, 0x8c);
         let table = rd(c, locale, 4);
@@ -742,17 +731,13 @@ fn c_ov_state_hud1p_init(c: &mut Cpu, this_arg: u64) -> R<u64> {
         let hash = call(c, STR_HASH, &[sx(0x0046_ead8)])?;
         let target = rd(c, table, 0x24) as u32;
         let text2 = call(c, target, &[receiver, hash])?;
-        call(
-            c,
-            USTR_SPRINTF_WIDE,
-            &[sx(sb + 0x60), sx(sb + 0x20), text1, text2],
-        )?;
+        call(c, USTR_SPRINTF_WIDE, &[sx(sb + 0x40), sx(sb), text1, text2])?;
         let font = fe_font(c, this);
         let a3 = sx(gp_at(c, 0x1e68));
         let result = call(
             c,
             HUD_SET_ICON_TEXT_W,
-            &[tp(this, 0xb48), sx(sb + 0x60), font, a3],
+            &[tp(this, 0xb48), sx(sb + 0x40), font, a3],
         )?;
         Ok(result)
     })

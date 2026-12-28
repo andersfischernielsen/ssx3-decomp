@@ -6,7 +6,7 @@
 //! speed-boost sprite, the progress meter, the collected count and the mission texts (status,
 //! goal, count, height and the trick name's wrapped lines). Everything it keeps across the old
 //! body's blocks is a Rust value: the vectors and colours the old frame held at `sp+0x50..0x2ff`
-//! are locals here; a buffer is lent (`with_stack`, filled by this code, read by exactly one
+//! are locals here; a buffer is lent (`scratch::lend`, filled by this code, read by exactly one
 //! callee) only where a register-level callee takes a pointer. The element getters, the
 //! alignment, the measure, the line break, the trick name and the printf are owned cores and
 //! make no guest call.
@@ -21,7 +21,7 @@
 //! Replace that one function when the core is reachable.
 
 use crate::festatesskip_2::{
-    FONT_DRAW_TEXT, HUD_DRAW_SPRITE, ONE, TWO, at, call, gp_float, gp_word, rdf, sub, with_stack,
+    FONT_DRAW_TEXT, HUD_DRAW_SPRITE, ONE, TWO, at, call, gp_float, gp_word, rdf, sub,
 };
 use crate::hud_elements;
 use crate::hud_render::{
@@ -34,6 +34,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_game_base::font::read_font;
 use ssx3_game_base::hud::{Hud1P, read_hud};
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::wscript_state::{GP_WSCRIPT_MAN, read_wscript_man};
 use ssx3_game_render::font_2::font_find_line_break_value;
 use ssx3_game_render::text_draw::measure_bytes_value;
@@ -84,10 +85,6 @@ const ELEM_BAR_OVERFLOW: u32 = 5;
 const ELEM_ICON_TEXT: u32 = 0x49;
 const ELEM_SPEED_BOOST: u32 = 0x4f;
 const ELEM_TRICK_NAME: u32 = 0x33;
-
-/// Lent buffers start this far above the lent frame's `sp`: the callee's stack-argument words
-/// live at `sp + 0..0x30` and must not overlap them.
-const LENT: u32 = 0x40;
 
 // ---------------------------------------------------------------------------------------------
 // Small helpers.
@@ -182,13 +179,8 @@ fn draw_sprite(
     scale: [FpuF32; 2],
     colour: [FpuF32; 4],
 ) -> Res<()> {
-    with_stack(c, LENT + 0x40, |c, frame| {
-        let (p, s, k, col) = (
-            frame + LENT,
-            frame + LENT + 0x10,
-            frame + LENT + 0x20,
-            frame + LENT + 0x30,
-        );
+    lend(c, 0x40, |c, frame| {
+        let (p, s, k, col) = (frame, frame + 0x10, frame + 0x20, frame + 0x30);
         put(c, p, &pos);
         put(c, s, &size);
         put(c, k, &scale);
@@ -214,8 +206,7 @@ fn meter_colour(c: &mut Cpu, meter: u64) -> [FpuF32; 4] {
 
 /// `text` as a NUL-terminated string in scratch lent for the one call of `f`.
 fn lend_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u64) -> Res<T>) -> Res<T> {
-    with_stack(c, LENT + text.len() as u32 + 0x10, |c, frame| {
-        let base = frame + LENT;
+    lend(c, text.len() as u32 + 1, |c, base| {
         for (i, &byte) in text.iter().enumerate() {
             c.sb(base + i as u32, u64::from(byte));
         }
@@ -258,8 +249,8 @@ fn draw_meter_bar(
     colour: [FpuF32; 4],
     scale_x: FpuF32,
 ) -> Res<[FpuF32; 4]> {
-    with_stack(c, LENT + 0x20, |c, frame| {
-        let (colour_ptr, rect_ptr) = (frame + LENT, frame + LENT + 0x10);
+    lend(c, 0x20, |c, frame| {
+        let (colour_ptr, rect_ptr) = (frame, frame + 0x10);
         put(c, colour_ptr, &colour);
         call_stack(
             c,
@@ -298,9 +289,8 @@ fn glow_panel(
 ) -> Res<()> {
     set_layer(c, layer);
     let colour = meter_colour(c, r.meter);
-    with_stack(c, LENT + 0x30, |c, frame| {
-        let (colour_ptr, pos_ptr, size_ptr) =
-            (frame + LENT, frame + LENT + 0x10, frame + LENT + 0x20);
+    lend(c, 0x30, |c, frame| {
+        let (colour_ptr, pos_ptr, size_ptr) = (frame, frame + 0x10, frame + 0x20);
         put(c, colour_ptr, &colour);
         put(c, pos_ptr, &pos);
         put(c, size_ptr, &size);
@@ -319,8 +309,8 @@ fn glow_panel(
 /// `HUD_DrawPositionPanel(this, layout, meter, M, place, scale*, background*, 0, [0])`: the
 /// scale is a fresh (1, 1) per call, the callee scales it in place.
 fn position_panel(c: &mut Cpu, r: &HudRender, place: u64) -> Res<()> {
-    with_stack(c, LENT + 0x20, |c, frame| {
-        let (scale_ptr, unit_ptr) = (frame + LENT, frame + LENT + 0x10);
+    lend(c, 0x20, |c, frame| {
+        let (scale_ptr, unit_ptr) = (frame, frame + 0x10);
         put(c, scale_ptr, &[ONE, ONE]);
         put(c, unit_ptr, &[ONE, ONE]);
         call_stack(
@@ -441,8 +431,8 @@ fn control_hint(c: &mut Cpu, r: &HudRender) -> Res<()> {
     } else {
         u64::from((r.flags as u32) & 0x0100_0000 != 0)
     };
-    with_stack(c, LENT + 0x10, |c, frame| {
-        let scale_ptr = frame + LENT;
+    lend(c, 0x10, |c, frame| {
+        let scale_ptr = frame;
         put(c, scale_ptr, &[grow, grow]);
         call_stack(
             c,
@@ -568,8 +558,8 @@ fn boost_meter(c: &mut Cpu, r: &HudRender) -> Res<()> {
         let colour = hud_elements::elem_colour_value(c, icon as u32);
         let ax = c.lb(at(r.layout, 0xa64));
         let ay = c.lb(at(r.layout, 0xa65));
-        with_stack(c, LENT + 0x30, |c, frame| {
-            let (p, s, col) = (frame + LENT, frame + LENT + 0x10, frame + LENT + 0x20);
+        lend(c, 0x30, |c, frame| {
+            let (p, s, col) = (frame, frame + 0x10, frame + 0x20);
             put(c, p, &pos);
             put(c, s, &scale);
             put(c, col, &colour);

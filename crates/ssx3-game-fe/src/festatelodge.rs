@@ -278,18 +278,14 @@ fn confirm_popup(
     parent: u64,
     text: u64,
 ) -> Result<u64, Unwound> {
-    use ssx3_ee_rt::cpu::reg::SP;
-    let stack = c.g[SP][0];
-    let outgoing = (stack as u32).wrapping_sub(16);
-    c.g[SP][0] = sx(outgoing);
-    c.sw(outgoing, 0);
-    let result = call(
-        c,
-        CONFIRM_CTOR,
-        &[allocation, engine, parent, text, 0, 0, 0, 0],
-    );
-    c.g[SP][0] = stack;
-    result
+    ssx3_game_base::scratch::lend(c, 16, |c, outgoing| {
+        c.sw(outgoing, 0);
+        call(
+            c,
+            CONFIRM_CTOR,
+            &[allocation, engine, parent, text, 0, 0, 0, 0],
+        )
+    })
 }
 
 /// Held prototype: 0x0014dd58's inherited a3 reaches unowned callbacks.

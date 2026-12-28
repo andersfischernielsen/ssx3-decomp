@@ -9,9 +9,10 @@ use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 use ssx3_game_sys::wprintf::{OwnedFault, WArg, ustr_sprintf_ascii_checked};
 
@@ -112,23 +113,6 @@ pub fn virtual_call(
 /// `ui->setVisible(visible)`: slot 0x48 of the widget's vtable at +8.
 pub fn set_visible(c: &mut Cpu, widget: u64, visible: u64) -> Result<u64, Unwound> {
     virtual_call(c, widget, WIDGET_VTABLE, WIDGET_SET_VISIBLE, &[visible])
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's pointer argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-pub fn with_stack<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    f: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// The popup configuration shared by many states: `popup + 0xbc` (a `cFEPopupConfirm` block).
@@ -815,7 +799,7 @@ pub fn online_select_on_gain_transition(
 
 /// `(1.0, 0, 0, 0)` handed to a widget's `setColour` (slot 0x58), which reads it by pointer.
 fn set_red(c: &mut Cpu, widget: u64) -> Result<u64, Unwound> {
-    with_stack(c, 0x10, |c, colour| {
+    lend(c, 0x10, |c, colour| {
         c.sw(colour, 1.0f32.to_bits() as u64);
         for word in 1..4 {
             c.sw(colour + 4 * word, 0);
@@ -1649,7 +1633,7 @@ pub fn stats_update(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
 
 /// A widget's `setColour(rgba)` (slot 0x58 reads the four floats by pointer).
 fn set_colour(c: &mut Cpu, widget: u64, rgba: [f32; 4]) -> Result<u64, Unwound> {
-    with_stack(c, 0x10, |c, colour| {
+    lend(c, 0x10, |c, colour| {
         for (i, component) in rgba.into_iter().enumerate() {
             c.sw(colour + 4 * i as u32, component.to_bits() as u64);
         }
@@ -1930,7 +1914,7 @@ pub fn stats_update_scroll_bar(c: &mut Cpu, this: u64, position: u64, count: u64
     }
     // Real boundary: the track's `getSize` virtual slot reports its size through a vector handed
     // to it by pointer; the lent buffer is read back after the call (an ABI view).
-    let size_y = with_stack(c, 0x10, |c, size| {
+    let size_y = lend(c, 0x10, |c, size| -> Result<FpuF32, Unwound> {
         virtual_call(c, track, WIDGET_VTABLE, stats::GET_SIZE_SLOT, &[sx(size)])?;
         Ok(FpuF32(c.lw(size + 4) as u32))
     })?;
@@ -2344,7 +2328,7 @@ fn stats_widget_entered(c: &mut Cpu, this: u64, widget: u64, action: u64) -> Flo
         let [x, y, z] = ssx3_game_ui::uithing::ui_object_get_world_position_value(c, widget as u32);
         // Real boundary: the widget's `getSize` virtual slot reports its size through a vector
         // handed to it by pointer; the lent buffer is read back after the call (an ABI view).
-        let height = with_stack(c, 0x10, |c, size| {
+        let height = lend(c, 0x10, |c, size| -> Result<FpuF32, Unwound> {
             virtual_call(c, widget, WIDGET_VTABLE, stats::GET_SIZE_SLOT, &[sx(size)])?;
             Ok(FpuF32(c.lw(size + 4) as u32))
         })?;

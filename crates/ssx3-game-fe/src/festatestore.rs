@@ -6,9 +6,10 @@ use crate::festatecharsetup::Quaternion;
 use crate::preview_support::{self, PreviewTransform};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_util::math_sincos::{quarter_turns, sin_cos};
 
 const VTABLE: u32 = 8;
@@ -525,16 +526,11 @@ fn player_points(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
 fn trick_table(c: &mut Cpu, this: u64, tricks: u64, category: u64) -> Result<u64, Unwound> {
     // The remaining backend ABI requires an output-count address. The count is
     // not consumed by this menu; only this external call owns the bounded buffer.
-    let sp = c.g[SP][0];
-    let output = (sp as u32).wrapping_sub(0x10);
-    c.g[SP][0] = sx(output);
-    c.sw(output, 0);
-    let user = c.lb(field(this, STATE_USER));
-    let result = call(c, GET_TRICK_TABLE, &[tricks, user, category, sx(output)]);
-    if result.is_ok() {
-        c.g[SP][0] = sp;
-    }
-    result
+    lend(c, 0x10, |c, output| {
+        c.sw(output, 0);
+        let user = c.lb(field(this, STATE_USER));
+        call(c, GET_TRICK_TABLE, &[tricks, user, category, sx(output)])
+    })
 }
 
 fn trick_entry(table: u64, selection: u64) -> u64 {

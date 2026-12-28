@@ -14,9 +14,10 @@
 use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 // --- Shared guest layouts -----------------------------------------------------------------
 
@@ -246,24 +247,6 @@ fn call_method_target_lane(
     all[1..1 + args.len()].copy_from_slice(args);
     all[target_lane] = sx(target);
     bridge(c, target, &all[..(args.len() + 1).max(target_lane + 1)])
-}
-
-/// A short buffer below the live stack for a legacy callee's pointer argument (the old body kept
-/// these values in its frame). The stack pointer drops over it while the body runs; a nonlocal
-/// unwind owns its stack pointer and leaves it alone.
-fn with_buffer<T>(
-    c: &mut Cpu,
-    bytes: u32,
-    body: impl FnOnce(&mut Cpu, u32) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub((bytes + 15) & !15);
-    c.g[SP][0] = sx(buffer);
-    let result = body(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// The length of the C string at `address` (the callers size their buffers from it).
@@ -499,7 +482,7 @@ pub fn rmp_init(c: &mut Cpu, this: u64) -> Flow {
         // The `sColourF(1, 0, 0, 0)` argument lives in a guest buffer for the call.
         let delta = c.lh(table.wrapping_add(0x58));
         let target = c.lw(table.wrapping_add(0x5c)) as u32;
-        with_buffer(c, 16, |c, colour| {
+        lend(c, 16, |c, colour| -> Result<u64, Unwound> {
             c.sw(colour, 0x3f80_0000);
             for i in 1..4 {
                 c.sw(colour + 4 * i, 0);
@@ -607,60 +590,59 @@ pub fn rmp_transition_in(c: &mut Cpu, this: u64) -> Result<u32, Unwound> {
 /// `AddMessage(this, message)`: keep at most 31 queued messages (the oldest is deleted), then
 /// append.
 pub fn rmp_add_message(c: &mut Cpu, this: u64, message: u64) -> Flow {
-    // `&message` is handed to the vector's insert helper: one guest word for the call.
-    with_buffer(c, 16, |c, slot| {
-        c.sw(slot, message);
-        let vector = offset(this, rmp::VECTOR);
-        let end = read(c, this, rmp::END);
-        let begin = read(c, this, rmp::BEGIN);
-        if vector_count(end, begin) >= 0x1f {
-            let mut front = read(c, this, rmp::BEGIN);
-            loop {
-                let oldest = c.lw(front as u32);
-                if oldest != 0 {
-                    let next = sx((front as u32).wrapping_add(4));
-                    let mut end = read(c, this, rmp::END);
-                    if next != end {
-                        let tail = read(c, vector, 8);
-                        let bytes = word_aligned_diff(tail, next);
-                        bridge(c, MEM_MOVE, &[front, next, bytes])?;
-                        end = read(c, this, rmp::END);
-                    }
-                    write(c, this, rmp::END, sx((end as u32).wrapping_sub(4)));
-                    call_method(c, oldest, 0xc, 8, &[3])?;
+    let vector = offset(this, rmp::VECTOR);
+    let end = read(c, this, rmp::END);
+    let begin = read(c, this, rmp::BEGIN);
+    if vector_count(end, begin) >= 0x1f {
+        let mut front = read(c, this, rmp::BEGIN);
+        loop {
+            let oldest = c.lw(front as u32);
+            if oldest != 0 {
+                let next = sx((front as u32).wrapping_add(4));
+                let mut end = read(c, this, rmp::END);
+                if next != end {
+                    let tail = read(c, vector, 8);
+                    let bytes = word_aligned_diff(tail, next);
+                    bridge(c, MEM_MOVE, &[front, next, bytes])?;
+                    end = read(c, this, rmp::END);
                 }
-                let end = read(c, this, rmp::END);
-                let begin = read(c, this, rmp::BEGIN);
-                if vector_count(end, begin) < 0x1f {
-                    break;
-                }
-                if oldest == 0 {
-                    // The old loop re-reads an unchanged null front forever.
-                    (c.hooks.fatal)(
-                        c,
-                        0x001a_7e18,
-                        "message queue front is null while the queue is full",
-                    );
-                    return Err(Unwound);
-                }
-                front = read(c, this, rmp::BEGIN);
-            }
-        }
-        let end = read(c, this, rmp::END);
-        let capacity_end = read(c, this, rmp::CAPACITY_END);
-        if end != capacity_end {
-            let finish = read(c, vector, 8);
-            let value = c.lw(slot);
-            if finish != 0 {
-                c.sw(finish as u32, value);
+                write(c, this, rmp::END, sx((end as u32).wrapping_sub(4)));
+                call_method(c, oldest, 0xc, 8, &[3])?;
             }
             let end = read(c, this, rmp::END);
-            write(c, this, rmp::END, sx((end as u32).wrapping_add(4)));
-        } else {
-            bridge(c, VECTOR_INSERT_AUX, &[vector, end, sx(slot)])?;
+            let begin = read(c, this, rmp::BEGIN);
+            if vector_count(end, begin) < 0x1f {
+                break;
+            }
+            if oldest == 0 {
+                // The old loop re-reads an unchanged null front forever.
+                (c.hooks.fatal)(
+                    c,
+                    0x001a_7e18,
+                    "message queue front is null while the queue is full",
+                );
+                return Err(Unwound);
+            }
+            front = read(c, this, rmp::BEGIN);
         }
-        Ok(())
-    })
+    }
+    let end = read(c, this, rmp::END);
+    let capacity_end = read(c, this, rmp::CAPACITY_END);
+    if end != capacity_end {
+        let finish = read(c, vector, 8);
+        if finish != 0 {
+            c.sw(finish as u32, message);
+        }
+        let end = read(c, this, rmp::END);
+        write(c, this, rmp::END, sx((end as u32).wrapping_add(4)));
+    } else {
+        // `&message` is handed to the vector's insert helper: one guest word for the call.
+        lend(c, 16, |c, slot| {
+            c.sw(slot, message);
+            bridge(c, VECTOR_INSERT_AUX, &[vector, end, sx(slot)])
+        })?;
+    }
+    Ok(())
 }
 
 /// `AddSentMessage(this, text)`: queue a message "from" the local user.
@@ -737,86 +719,87 @@ pub fn rmp_refresh_text(c: &mut Cpu, this: u64) -> Flow {
     if read(c, this, state::SCREEN) == 0 {
         return Ok(());
     }
-    with_buffer(c, 0x100, |c, text_buffer| {
-        let hash = bridge(c, STR_HASH, &[RMP_HEADER_NAME])?;
-        let screen = read(c, this, state::SCREEN);
-        let caption = bridge(c, UI_FIND_OBJECT, &[screen, hash])?;
-        if caption != 0 {
-            let begin = read(c, this, rmp::BEGIN);
-            let end = read(c, this, rmp::END);
-            let count = vector_count(end, begin);
-            let app = c.lw(global(c, APP));
-            if count != 0 {
-                let entry = c.lw(begin as u32);
-                let locale = read(c, app, 0x8c);
-                let name = read(c, this, rmp::NAME);
-                let table = read(c, locale, 4) as u32;
-                let delta = c.lh(table.wrapping_add(0x20));
-                let receiver = offset(locale, delta as u32);
-                let format_hash = bridge(c, STR_HASH, &[RMP_HEADER_FORMAT])?;
-                let target = c.lw(table.wrapping_add(0x24)) as u32;
-                let format = bridge(c, target, &[receiver, format_hash])?;
-                let description = read(c, entry, 8);
+    let hash = bridge(c, STR_HASH, &[RMP_HEADER_NAME])?;
+    let screen = read(c, this, state::SCREEN);
+    let caption = bridge(c, UI_FIND_OBJECT, &[screen, hash])?;
+    if caption != 0 {
+        let begin = read(c, this, rmp::BEGIN);
+        let end = read(c, this, rmp::END);
+        let count = vector_count(end, begin);
+        let app = c.lw(global(c, APP));
+        if count != 0 {
+            let entry = c.lw(begin as u32);
+            let locale = read(c, app, 0x8c);
+            let name = read(c, this, rmp::NAME);
+            let table = read(c, locale, 4) as u32;
+            let delta = c.lh(table.wrapping_add(0x20));
+            let receiver = offset(locale, delta as u32);
+            let format_hash = bridge(c, STR_HASH, &[RMP_HEADER_FORMAT])?;
+            let target = c.lw(table.wrapping_add(0x24)) as u32;
+            let format = bridge(c, target, &[receiver, format_hash])?;
+            let description = read(c, entry, 8);
+            // The caption text is built in a guest buffer the two callees share.
+            lend(c, 0x100, |c, text_buffer| -> Result<u64, Unwound> {
                 bridge(
                     c,
                     USTR_SPRINTF,
                     &[sx(text_buffer), format, name, description, EMPTY_STRING],
                 )?;
-                bridge(c, UI_TEXT_SET_WIDE_STRING, &[caption, sx(text_buffer)])?;
-                call_method(c, caption, widget::VTABLE, widget::SET_VISIBLE_SLOT, &[1])?;
+                bridge(c, UI_TEXT_SET_WIDE_STRING, &[caption, sx(text_buffer)])
+            })?;
+            call_method(c, caption, widget::VTABLE, widget::SET_VISIBLE_SLOT, &[1])?;
+        }
+    }
+    let hash = bridge(c, STR_HASH, &[RMP_SCROLL_NAME])?;
+    let screen = read(c, this, state::SCREEN);
+    let list = bridge(c, UI_FIND_OBJECT, &[screen, hash])?;
+    if list == 0 {
+        return Ok(());
+    }
+    let line_count = c.lhu(at(list, 0xc8));
+    let top = c.lhu(at(list, 0xc4));
+    let selected = c.lhu(at(list, 0xc6));
+    bridge(c, UI_SCROLL_CLEAR_LINES, &[list])?;
+    let begin = read(c, this, rmp::BEGIN);
+    let end = read(c, this, rmp::END);
+    if vector_count(end, begin) != 0 {
+        let mut index: u64 = 0;
+        let mut begin = read(c, this, rmp::BEGIN);
+        loop {
+            let entry = c.lw(at(begin, (index as u32).wrapping_shl(2)));
+            index = sx((index as u32).wrapping_add(1));
+            let name = c.lw(entry as u32);
+            let extension = c.lw(at(entry, 4));
+            // The line is built with strcpy/strcat: size its buffer from the pieces.
+            let bytes = cstr_len(c, name as u32)
+                + cstr_len(c, RMP_SEPARATOR as u32)
+                + cstr_len(c, extension as u32)
+                + 1;
+            lend(c, bytes.max(0x100), |c, line| -> Flow {
+                bridge(c, STR_CPY, &[sx(line), name])?;
+                bridge(c, STR_CAT, &[sx(line), RMP_SEPARATOR])?;
+                let extension = read(c, entry, 4);
+                bridge(c, STR_CAT, &[sx(line), extension])?;
+                bridge(c, UI_SCROLL_SET_STRING, &[list, sx(line)])?;
+                Ok(())
+            })?;
+            let end = read(c, this, rmp::END);
+            let first = read(c, this, rmp::BEGIN);
+            if index < vector_count(end, first) {
+                begin = read(c, this, rmp::BEGIN);
+                continue;
             }
+            break;
         }
-        let hash = bridge(c, STR_HASH, &[RMP_SCROLL_NAME])?;
-        let screen = read(c, this, state::SCREEN);
-        let list = bridge(c, UI_FIND_OBJECT, &[screen, hash])?;
-        if list == 0 {
-            return Ok(());
-        }
-        let line_count = c.lhu(at(list, 0xc8));
-        let top = c.lhu(at(list, 0xc4));
-        let selected = c.lhu(at(list, 0xc6));
-        bridge(c, UI_SCROLL_CLEAR_LINES, &[list])?;
-        let begin = read(c, this, rmp::BEGIN);
-        let end = read(c, this, rmp::END);
-        if vector_count(end, begin) != 0 {
-            let mut index: u64 = 0;
-            let mut begin = read(c, this, rmp::BEGIN);
-            loop {
-                let entry = c.lw(at(begin, (index as u32).wrapping_shl(2)));
-                index = sx((index as u32).wrapping_add(1));
-                let name = c.lw(entry as u32);
-                let extension = c.lw(at(entry, 4));
-                // The line is built with strcpy/strcat: size its buffer from the pieces.
-                let bytes = cstr_len(c, name as u32)
-                    + cstr_len(c, RMP_SEPARATOR as u32)
-                    + cstr_len(c, extension as u32)
-                    + 1;
-                with_buffer(c, bytes.max(0x100), |c, line| {
-                    bridge(c, STR_CPY, &[sx(line), name])?;
-                    bridge(c, STR_CAT, &[sx(line), RMP_SEPARATOR])?;
-                    let extension = read(c, entry, 4);
-                    bridge(c, STR_CAT, &[sx(line), extension])?;
-                    bridge(c, UI_SCROLL_SET_STRING, &[list, sx(line)])?;
-                    Ok(())
-                })?;
-                let end = read(c, this, rmp::END);
-                let first = read(c, this, rmp::BEGIN);
-                if index < vector_count(end, first) {
-                    begin = read(c, this, rmp::BEGIN);
-                    continue;
-                }
-                break;
-            }
-        }
-        let flag = read(c, this, rmp::SCROLL_FLAG);
-        bridge(
-            c,
-            UI_SCROLL_TRIM_AND_SCROLL,
-            &[list, 0x28, 8, line_count, top, selected, flag, 0],
-        )?;
-        write(c, this, rmp::SCROLL_FLAG, 0);
-        Ok(())
-    })
+    }
+    let flag = read(c, this, rmp::SCROLL_FLAG);
+    bridge(
+        c,
+        UI_SCROLL_TRIM_AND_SCROLL,
+        &[list, 0x28, 8, line_count, top, selected, flag, 0],
+    )?;
+    write(c, this, rmp::SCROLL_FLAG, 0);
+    Ok(())
 }
 
 // --- cFEStateChallengePopup ---------------------------------------------------------------
@@ -1612,7 +1595,7 @@ pub fn chal_show_waiting_for_challenge(c: &mut Cpu, this: u64) -> Flow {
     let hash = bridge(c, STR_HASH, &[0x0046_3480])?;
     let target = c.lw(table.wrapping_add(0x24)) as u32;
     let format = bridge(c, target, &[receiver, hash])?;
-    with_buffer(c, 0x400, |c, buffer| {
+    lend(c, 0x400, |c, buffer| -> Flow {
         bridge(c, USTR_SPRINTF, &[sx(buffer), format, user])?;
         bridge(c, UI_TEXT_SET_WIDE_STRING, &[text, sx(buffer)])?;
         Ok(())
@@ -1954,7 +1937,7 @@ pub fn cs2_on_widget_action(c: &mut Cpu, this: u64, widget: u64, action: u64) ->
                 );
                 let account = read(c, this, cs2::ACCOUNT);
                 let year = read(c, account, cs2::ACCOUNT_YEAR);
-                with_buffer(c, 16, |c, text| {
+                lend(c, 16, |c, text| -> Flow {
                     bridge(c, SPRINTF, &[sx(text), FORMAT_DECIMAL, year])?;
                     bridge(c, UI_LIST_SET_ITEM_TEXT, &[widget, 0, sx(text), 0])?;
                     Ok(())
@@ -2268,15 +2251,21 @@ fn select_value(c: &mut Cpu, this: u64, name: u64, field: u32, flag: bool) -> Fl
     if list == 0 {
         return Ok(());
     }
-    with_buffer(c, 16, |c, out| {
-        let account = read(c, this, cs2::ACCOUNT);
+    let account = read(c, this, cs2::ACCOUNT);
+    let value = read(c, account, field);
+    let value = if flag { u64::from(0 < value) } else { value };
+    let found = find_item_by_value(c, list, value)?;
+    bridge(c, UI_LIST_SET_SELECTION, &[list, found])?;
+    Ok(())
+}
+
+/// `FindItemByValue(list, value, &index)`: the callee fills a guest byte; its answer is read
+/// once (0 when the value is not found).
+fn find_item_by_value(c: &mut Cpu, list: u64, value: u64) -> Result<u64, Unwound> {
+    lend(c, 16, |c, out| -> Result<u64, Unwound> {
         c.sb(out, 0);
-        let value = read(c, account, field);
-        let value = if flag { u64::from(0 < value) } else { value };
         bridge(c, UI_LIST_FIND_ITEM_BY_VALUE, &[list, value, sx(out)])?;
-        let found = c.lbu(out);
-        bridge(c, UI_LIST_SET_SELECTION, &[list, found])?;
-        Ok(())
+        Ok(c.lbu(out))
     })
 }
 
@@ -2305,7 +2294,7 @@ pub fn cs2_set_year_selection(c: &mut Cpu, this: u64) -> Flow {
     }
     let account = read(c, this, cs2::ACCOUNT);
     let year = read(c, account, cs2::ACCOUNT_YEAR);
-    with_buffer(c, 16, |c, text| {
+    lend(c, 16, |c, text| -> Flow {
         bridge(c, SPRINTF, &[sx(text), FORMAT_DECIMAL, year])?;
         bridge(c, UI_LIST_SET_ITEM_TEXT, &[list, 0, sx(text), 0])?;
         Ok(())
@@ -2319,43 +2308,31 @@ pub fn cs2_set_year_selection(c: &mut Cpu, this: u64) -> Flow {
 
 /// `FillGenderList(this, box, flag)`.
 pub fn cs2_fill_gender_list(c: &mut Cpu, _this: u64, list: u64, flag: u64) -> Flow {
-    with_buffer(c, 16, |c, out| {
-        c.sb(out, 0);
-        let flags = read(c, list, widget::FLAGS) as u32;
-        write(c, list, widget::FLAGS, u64::from((flags & !1) | 0x80));
-        for (name, value) in [(0x0046_4b10u64, 0u64), (0x0046_4b20, 1)] {
-            let hash = bridge(c, STR_HASH, &[name])?;
-            bridge(c, UI_LIST_ADD_ITEM_STR_ID, &[list, hash, value])?;
-        }
-        bridge(
-            c,
-            UI_LIST_FIND_ITEM_BY_VALUE,
-            &[list, u64::from(flag < 1), sx(out)],
-        )?;
-        let found = c.lbu(out);
-        bridge(c, UI_LIST_SET_SELECTION, &[list, found])?;
-        call_method(c, list, widget::VTABLE, widget::SET_VISIBLE_SLOT, &[1])?;
-        Ok(())
-    })
+    let flags = read(c, list, widget::FLAGS) as u32;
+    write(c, list, widget::FLAGS, u64::from((flags & !1) | 0x80));
+    for (name, value) in [(0x0046_4b10u64, 0u64), (0x0046_4b20, 1)] {
+        let hash = bridge(c, STR_HASH, &[name])?;
+        bridge(c, UI_LIST_ADD_ITEM_STR_ID, &[list, hash, value])?;
+    }
+    let found = find_item_by_value(c, list, u64::from(flag < 1))?;
+    bridge(c, UI_LIST_SET_SELECTION, &[list, found])?;
+    call_method(c, list, widget::VTABLE, widget::SET_VISIBLE_SLOT, &[1])?;
+    Ok(())
 }
 
 /// `FillMonthList(this, box, flag)`: twelve months, January selected.
 pub fn cs2_fill_month_list(c: &mut Cpu, _this: u64, list: u64, _flag: u64) -> Flow {
-    with_buffer(c, 16, |c, out| {
-        c.sb(out, 0);
-        let flags = read(c, list, widget::FLAGS) as u32;
-        write(c, list, widget::FLAGS, u64::from((flags & !1) | 0x80));
-        for month in 1..=12u64 {
-            let hash = bridge(c, STR_HASH, &[0x0046_4b20 + 0x10 * month])?;
-            bridge(c, UI_LIST_ADD_ITEM_STR_ID, &[list, hash, month])?;
-        }
-        bridge(c, UI_LIST_FIND_ITEM_BY_VALUE, &[list, 1, sx(out)])?;
-        let found = c.lbu(out);
-        bridge(c, UI_LIST_SET_SELECTION, &[list, found])?;
-        bridge(c, UI_LIST_SET_SELECTION, &[list, 1])?;
-        call_method(c, list, widget::VTABLE, widget::SET_VISIBLE_SLOT, &[1])?;
-        Ok(())
-    })
+    let flags = read(c, list, widget::FLAGS) as u32;
+    write(c, list, widget::FLAGS, u64::from((flags & !1) | 0x80));
+    for month in 1..=12u64 {
+        let hash = bridge(c, STR_HASH, &[0x0046_4b20 + 0x10 * month])?;
+        bridge(c, UI_LIST_ADD_ITEM_STR_ID, &[list, hash, month])?;
+    }
+    let found = find_item_by_value(c, list, 1)?;
+    bridge(c, UI_LIST_SET_SELECTION, &[list, found])?;
+    bridge(c, UI_LIST_SET_SELECTION, &[list, 1])?;
+    call_method(c, list, widget::VTABLE, widget::SET_VISIBLE_SLOT, &[1])?;
+    Ok(())
 }
 
 /// `FillYearList(this, box, year)`: one entry showing the year, selected by offset.
@@ -2364,7 +2341,7 @@ pub fn cs2_fill_year_list(c: &mut Cpu, _this: u64, list: u64, year: u64) -> Flow
     let flags = read(c, list, widget::FLAGS) as u32;
     write(c, list, widget::FLAGS, u64::from((flags & !1) | 0x80));
     bridge(c, UI_LIST_SET_MODE, &[list, 0x67])?;
-    with_buffer(c, 16, |c, text| {
+    lend(c, 16, |c, text| -> Flow {
         bridge(c, SPRINTF, &[sx(text), FORMAT_DECIMAL, year])?;
         bridge(c, UI_LIST_SET_ITEM_TEXT, &[list, 0, sx(text), 0])?;
         Ok(())
@@ -2391,26 +2368,23 @@ pub fn cs2_fill_day_list(
     write(c, list, widget::FLAGS, u64::from((flags & !1) | 0x80));
     let limit = sx((days as u32).wrapping_add(1));
     let mut selected = selected;
-    with_buffer(c, 0x20, |c, text| {
-        let mut day: u64 = 1;
-        while (day as i64) < (limit as i64) {
+    let mut day: u64 = 1;
+    while (day as i64) < (limit as i64) {
+        lend(c, 16, |c, text| -> Result<u64, Unwound> {
             bridge(c, SPRINTF, &[sx(text), FORMAT_DECIMAL, day])?;
-            bridge(c, UI_LIST_ADD_ITEM_ASCII, &[list, sx(text), day])?;
-            day = sx((day as u32).wrapping_add(1));
-        }
-        if (days as i64) < (selected as i64) {
-            let account = read(c, this, cs2::ACCOUNT);
-            selected = days;
-            write(c, account, cs2::ACCOUNT_DAY, days);
-        }
-        let out = text + 0x10;
-        c.sb(out, 0);
-        bridge(c, UI_LIST_FIND_ITEM_BY_VALUE, &[list, selected, sx(out)])?;
-        let found = c.lbu(out);
-        bridge(c, UI_LIST_SET_SELECTION, &[list, found])?;
-        call_method(c, list, widget::VTABLE, widget::SET_VISIBLE_SLOT, &[1])?;
-        Ok(())
-    })
+            bridge(c, UI_LIST_ADD_ITEM_ASCII, &[list, sx(text), day])
+        })?;
+        day = sx((day as u32).wrapping_add(1));
+    }
+    if (days as i64) < (selected as i64) {
+        let account = read(c, this, cs2::ACCOUNT);
+        selected = days;
+        write(c, account, cs2::ACCOUNT_DAY, days);
+    }
+    let found = find_item_by_value(c, list, selected)?;
+    bridge(c, UI_LIST_SET_SELECTION, &[list, found])?;
+    call_method(c, list, widget::VTABLE, widget::SET_VISIBLE_SLOT, &[1])?;
+    Ok(())
 }
 
 /// Leap year test on the low word (signed remainders, as the old `div` computed them).
@@ -2479,7 +2453,7 @@ pub fn cs2_validate_fields(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
 /// `CheckAge(this, code)`: 0 after showing a popup, 1 when the age is accepted.
 pub fn cs2_check_age(c: &mut Cpu, this: u64, code: u64) -> Result<u64, Unwound> {
     // The old frame held a `cFEPopupConfirm` configuration object the legacy ctor/dtor manage.
-    with_buffer(c, 0xd0, |c, config| {
+    lend(c, 0xd0, |c, config| -> Result<u64, Unwound> {
         bridge(c, POPUP_CONFIRM_CFG_CTOR, &[sx(config)])?;
         if (code as i64) < 13 {
             show_confirm_popup(c, this, 1, 0x0046_4bf0, &[CS2_CONFIRM_TEXT], false, 0x80d)?;
@@ -2519,7 +2493,7 @@ pub fn cs2_check_age(c: &mut Cpu, this: u64, code: u64) -> Result<u64, Unwound> 
 
 /// `CheckLegalAccepted(this)`: 0 after showing a popup when the legal box is unchecked.
 pub fn cs2_check_legal_accepted(c: &mut Cpu, this: u64) -> Result<u64, Unwound> {
-    with_buffer(c, 0xd0, |c, config| {
+    lend(c, 0xd0, |c, config| -> Result<u64, Unwound> {
         bridge(c, POPUP_CONFIRM_CFG_CTOR, &[sx(config)])?;
         let account = read(c, this, cs2::ACCOUNT);
         if read(c, account, cs2::ACCOUNT_LEGAL) != 0 {
@@ -2689,7 +2663,7 @@ pub fn news_v31(c: &mut Cpu, this: u64, event: u64, data: u64) -> Result<u64, Un
         return Ok(0);
     }
     // The wrapper's `cBXString` lives in a guest word for the legacy string methods.
-    with_buffer(c, 16, |c, string| {
+    lend(c, 16, |c, string| -> Result<u64, Unwound> {
         bridge(c, BX_STRING_CTOR_COPY, &[sx(string), offset(data, 8)])?;
         loop {
             let position = bridge(c, BX_STRING_FIND_CHAR, &[sx(string), 0xa, 0])?;

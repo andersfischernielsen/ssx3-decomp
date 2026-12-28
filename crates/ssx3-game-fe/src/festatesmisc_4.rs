@@ -27,11 +27,12 @@ use crate::feasyncfile_3::fe_async_manager_texture_id;
 use crate::ps2f::FpuF32;
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
+use ssx3_ee_rt::cpu::reg::{A0, GP, RA, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::read_replay;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units};
 
@@ -118,19 +119,6 @@ fn vcall(c: &mut Cpu, object: u64, vtable_field: u32, slot: u32, args: &[u64]) -
 /// A virtual call on a UI widget (the vtable pointer sits at `+8`).
 fn wcall(c: &mut Cpu, widget: u64, slot: u32, args: &[u64]) -> R<u64> {
     vcall(c, widget, VTABLE, slot, args)
-}
-
-/// Runs `f` with `bytes` of scratch below the stack pointer (a callee's read-only argument needs
-/// guest memory; nothing of the state lives there) and restores the stack pointer afterwards.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// `StrHash` of a constant string at `address`.
@@ -572,7 +560,7 @@ pub fn uber_trick_init(c: &mut Cpu, this: u64) -> R<u64> {
     )?;
     let app = gpw(c, GP_APP);
     let camera_owner = rd(c, app, APP_FE_MODULE);
-    with_stack(c, 0x20, |c, vectors| {
+    lend(c, 0x20, |c, vectors| {
         // The look-at position (0, 660.0, 80.0, 1.0) and the target (0, 0, 80.0, 1.0).
         for (offset, word) in [
             (0x00, 0),
@@ -1277,7 +1265,7 @@ pub fn session_on_widget_action(
                 let hash = hash_of(c, STR_CONFIRM_NO)?;
                 let screen = rd(c, this, SS_SCREEN);
                 let widget = call(c, FIND_OBJECT, &[screen, hash])?;
-                let result = with_stack(c, 0x10, |c, vector| {
+                let result = lend(c, 0x10, |c, vector| {
                     c.sw(vector, 0x3f80_0000);
                     c.sw(vector + 4, 0);
                     c.sw(vector + 8, 0);
@@ -1489,7 +1477,7 @@ pub fn session_transition_in(c: &mut Cpu, this: u64, on: u64) -> R<u64> {
         let position = position as u32;
         let quad = c.peek_at(&[position], |c| c.bus.read128(position));
         let components = [quad as u32, (quad >> 32) as u32, (quad >> 64) as u32];
-        let found = with_stack(c, 0x10, |c, vector| {
+        let found = lend(c, 0x10, |c, vector| {
             for (k, word) in components.iter().enumerate() {
                 c.sw(vector + 4 * k as u32, *word as u64);
             }
@@ -1831,7 +1819,7 @@ pub fn read_message_init(c: &mut Cpu, this: u64) -> R<u64> {
         wcall(c, scroll, WIDGET_SET_VISIBLE, &[1])?;
         let flags = rd(c, scroll, 0x14) | 0x80;
         wr(c, scroll, 0x14, flags);
-        with_stack(c, 0x10, |c, vector| {
+        lend(c, 0x10, |c, vector| {
             c.sw(vector, 0x3f80_0000);
             c.sw(vector + 4, 0);
             c.sw(vector + 8, 0);
@@ -2185,7 +2173,7 @@ value_adapter!(
 
 /// Lends `text` (NUL terminated) below `sp` for one `UIText_SetString` call on `widget`.
 fn set_text(c: &mut Cpu, widget: u64, text: &str) -> R<u64> {
-    with_stack(c, 0x20, |c, buffer| {
+    lend(c, 0x20, |c, buffer| {
         for (i, byte) in text.bytes().enumerate() {
             c.sb(buffer + i as u32, byte as u64);
         }
@@ -2343,7 +2331,7 @@ pub fn uber_trick_set_button_icon(c: &mut Cpu, this: u64, element: u64, scale: F
     if element == 0 {
         return wcall(c, this, WIDGET_SET_VISIBLE, &[0]);
     }
-    with_stack(c, 0x10, |c, size| {
+    lend(c, 0x10, |c, size| {
         wcall(c, this, WIDGET_GET_SIZE, &[sx(size)])?;
         let [top, left, right, bottom] = read_texture_element(c, element as u32, |e| {
             [e.top, e.left, e.right, e.bottom].map(FpuF32::from_f32)
@@ -2444,7 +2432,7 @@ fn set_icon_position(c: &mut Cpu, slot: u32, x: FpuF32, y: FpuF32, z: u32) {
 /// vector is lent to the virtual slot. Returns the append's `v0`.
 fn finish_icon(c: &mut Cpu, this: u64, slot: u32, size: u32, texture: u32, kind: u32) -> R<u64> {
     let object = c.lw(slot);
-    with_stack(c, 0x10, |c, scale| {
+    lend(c, 0x10, |c, scale| {
         c.sw(scale, size as u64);
         c.sw(scale + 4, size as u64);
         c.sw(scale + 8, 0);
@@ -2506,7 +2494,7 @@ pub fn session_update(c: &mut Cpu, this: u64) -> R<u64> {
         let picture = rd(c, this, SS_PICTURE);
         // The colour vector lent to the virtual `setColor` slot (an ABI view at a real
         // boundary): the fade, then the picture's words at `+0x20`, `+0x24`, `+0x28`.
-        label_z = with_stack(c, 0x10, |c, colour| {
+        label_z = lend(c, 0x10, |c, colour| -> R<u32> {
             for k in 1..4u32 {
                 let word = c.lw(at(picture, PICTURE_COLOUR + 4 * k));
                 c.sw(colour + 4 * k, word);
@@ -2566,7 +2554,7 @@ pub fn session_update(c: &mut Cpu, this: u64) -> R<u64> {
         c.sw(at(icon, WIDGET_POSITION + 8), label_z as u64);
         let icon = c.lw(slot);
         let bob = float_at(c, this, SS_BOB);
-        result = with_stack(c, 0x10, |c, scale| {
+        result = lend(c, 0x10, |c, scale| {
             c.sw(scale, bob.0 as u64);
             c.sw(scale + 4, bob.0 as u64);
             c.sw(scale + 8, 0);
@@ -2715,7 +2703,7 @@ pub fn read_message_set_text(c: &mut Cpu, this: u64, name: u64, flag: u64) -> R<
     } else {
         STR_PM_PREFIX_FLAG
     };
-    with_stack(c, 0x10, |c, cell| {
+    lend(c, 0x10, |c, cell| {
         let cell = sx(cell);
         ssx3_game_bx::bxstring::bx_string_ctor_cstr(c, cell, prefix as u64)?;
         ssx3_game_bx::bxstring::bx_string_append_cstr(c, cell, STR_PM_SEPARATOR as u64)?;
