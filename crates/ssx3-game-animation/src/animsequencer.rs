@@ -20,10 +20,12 @@
 //! Floats are only copied (a time or weight word goes from a register to RAM, a callee's
 //! result from `f0` to RAM), so they travel as bit patterns; nothing here does arithmetic.
 //!
+//! The count words the stream reads and writes (`AnimSequence_Save`/`_Load`, `AnimSeqList_Load`)
+//! are lent guest memory (`scratch::lend`); a count read is taken into Rust right after the read.
+//!
 //! Not reproduced on purpose: cycle charges, event delivery inside the list walks, stack frames
-//! and saved registers (apart from the 4-byte trigger count `AnimSequence_Save` hands to the
-//! stream, which lives in a small frame below `sp`), the scratch values the old bodies left in
-//! registers, `LO`/`HI` after the index multiply of the two track setters.
+//! and saved registers, the scratch values the old bodies left in registers, `LO`/`HI` after the
+//! index multiply of the two track setters.
 //! The list walks are unbounded, as the old ones (a cyclic list never ends in either).
 
 use crate::abi::{arg, ret, set_ret};
@@ -31,11 +33,11 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{
     Sequencer, read_sequence, read_sequencer, with_sequence, with_sequencer,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -158,17 +160,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// reads); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// The first sequence of the list (`PlayList`).
@@ -468,7 +459,7 @@ pub fn list_collect_tracks(c: &mut Cpu, list: u32, out: u32) -> R<u32> {
 
 /// `void AnimSequence_Save(AnimSequence* seq, cAsStream* s)` (0x313dd0): through the stream's
 /// virtual `Write(data, size)` (vtable slot `+8`): the sixteen fixed fields, the number of
-/// triggers (a word in a small frame), then each trigger node's 16 bytes.
+/// triggers (a lent word), then each trigger node's 16 bytes.
 pub fn sequence_save(c: &mut Cpu, seq: u32, stream: u32) -> R<()> {
     // The stream's `Write` reads the sequence's bytes.
     c.lend_span(seq, SEQ_SIZE, |c| {
@@ -483,10 +474,9 @@ pub fn sequence_save(c: &mut Cpu, seq: u32, stream: u32) -> R<()> {
         count = count.wrapping_add(1);
         node = rd32(c, node + TRIG_NEXT);
     }
-    framed(c, 16, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         wr32(c, buf, count);
-        gvcall(c, stream, 0, 1, &[buf, 4])?;
-        Ok(())
+        gvcall(c, stream, 0, 1, &[buf, 4])
     })?;
     let mut node = triggers_of(c, seq);
     while node != 0 {
@@ -730,7 +720,7 @@ fn stream_read(c: &mut Cpu, stream: u32, dst: u32, len: u32) -> R<()> {
 }
 
 /// `void AnimSequence_Load(AnimSequence* seq, cAsStream* s)` (0x314050): the sixteen fixed fields
-/// ([`SAVE_FIELDS`], as `Save` writes them), the trigger count (a word in a small frame), then one
+/// ([`SAVE_FIELDS`], as `Save` writes them), the trigger count (a lent word), then one
 /// 16-byte node per trigger, chained from `seq + 0xac` (or from the previous node).
 pub fn sequence_load(c: &mut Cpu, seq: u32, stream: u32) -> R<()> {
     // The stream's `Read` writes into the sequence.
@@ -740,64 +730,64 @@ pub fn sequence_load(c: &mut Cpu, seq: u32, stream: u32) -> R<()> {
         }
         Ok(())
     })?;
-    framed(c, 0x80, |c, buf| {
-        stream_read(c, stream, buf, 4)?;
-        let count = rd32(c, buf) as i32;
-        let mut prev = triggers_of(c, seq);
-        if count <= 0 {
+    let count = read_count(c, stream)?;
+    let mut prev = triggers_of(c, seq);
+    if count <= 0 {
+        return Ok(());
+    }
+    let mut i: i32 = 0;
+    loop {
+        let node = gcall(
+            c,
+            EA_MEM_ALLOC_NAMED,
+            [TRIG_SIZE, TRIGGER_ALLOC_NAME, ALLOC_FLAGS, 0],
+        )?;
+        stream_read(c, stream, node, TRIG_SIZE)?;
+        if triggers_of(c, seq) == 0 {
+            set_triggers(c, seq, node);
+        } else {
+            wr32(c, prev.wrapping_add(TRIG_NEXT), node);
+        }
+        i = i.wrapping_add(1);
+        prev = node;
+        if i >= count {
             return Ok(());
         }
-        let mut i: i32 = 0;
-        loop {
-            let node = gcall(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                [TRIG_SIZE, TRIGGER_ALLOC_NAME, ALLOC_FLAGS, 0],
-            )?;
-            stream_read(c, stream, node, TRIG_SIZE)?;
-            if triggers_of(c, seq) == 0 {
-                set_triggers(c, seq, node);
-            } else {
-                wr32(c, prev.wrapping_add(TRIG_NEXT), node);
-            }
-            i = i.wrapping_add(1);
-            let count = rd32(c, buf) as i32;
-            prev = node;
-            if i >= count {
-                return Ok(());
-            }
-        }
+    }
+}
+
+/// A count word read from the stream into lent memory (nothing writes it after the read).
+fn read_count(c: &mut Cpu, stream: u32) -> R<i32> {
+    lend(c, 0x10, |c, buf| {
+        stream_read(c, stream, buf, 4)?;
+        Ok(rd32(c, buf) as i32)
     })
 }
 
 /// `void AnimSeqList_Load(AnimSeqList* list, cAsStream* s)` (0x314880): the sequence count
-/// (a word in a small frame), the list's count cleared, then per sequence: a 0xd0-byte block
+/// (a lent word), the list's count cleared, then per sequence: a 0xd0-byte block
 /// zeroed, `AnimSequence_Load` and `AnimSeqList_Append`.
 pub fn list_load(c: &mut Cpu, list: u32, stream: u32) -> R<()> {
-    framed(c, 0x80, |c, buf| {
-        stream_read(c, stream, buf, 4)?;
-        let count = rd32(c, buf) as i32;
-        set_count(c, list, 0);
-        if count <= 0 {
+    let count = read_count(c, stream)?;
+    set_count(c, list, 0);
+    if count <= 0 {
+        return Ok(());
+    }
+    let mut i: i32 = 0;
+    loop {
+        let mem = gcall(
+            c,
+            EA_MEM_ALLOC_NAMED,
+            [SEQ_SIZE, SEQ_ALLOC_NAME, ALLOC_FLAGS, 0],
+        )?;
+        i = i.wrapping_add(1);
+        gcall(c, EA_MEM_SET, [mem, 0, SEQ_SIZE])?;
+        gcall(c, ANIM_SEQUENCE_LOAD, [mem, stream])?;
+        gcall(c, ANIM_SEQ_LIST_APPEND, [list, mem])?;
+        if i >= count {
             return Ok(());
         }
-        let mut i: i32 = 0;
-        loop {
-            let mem = gcall(
-                c,
-                EA_MEM_ALLOC_NAMED,
-                [SEQ_SIZE, SEQ_ALLOC_NAME, ALLOC_FLAGS, 0],
-            )?;
-            i = i.wrapping_add(1);
-            gcall(c, EA_MEM_SET, [mem, 0, SEQ_SIZE])?;
-            gcall(c, ANIM_SEQUENCE_LOAD, [mem, stream])?;
-            gcall(c, ANIM_SEQ_LIST_APPEND, [list, mem])?;
-            let count = rd32(c, buf) as i32;
-            if i >= count {
-                return Ok(());
-            }
-        }
-    })
+    }
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -1076,6 +1066,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
+    use ssx3_ee_rt::cpu::sx;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -1635,13 +1626,15 @@ mod tests {
     }
 
     /// A stream whose `Read` (vtable slot `+0x10`) is a fake address, and the word the read of the
-    /// count leaves in the old frame (`sp - 0x80`; nothing writes it, the fakes do not read).
+    /// count leaves where each side reads it (the old frame's `sp - 0x80`, the typed side's lent
+    /// word at `sp - 0x10`; nothing writes them, the fakes do not read).
     fn read_stream(c: &mut Cpu, r: &mut Rng, count: u32) {
         put32(c, STREAM, VTABLE);
         let delta = (r.next_u32() as i16 as i32 & !3) as u32;
         c.bus.write16(VTABLE + 0x10, delta as u16);
         put32(c, VTABLE + 0x14, fakes::FAKE);
         put32(c, crate::difftest::SP - 0x80, count);
+        put32(c, crate::difftest::SP - 0x10, count);
     }
 
     /// Lists of 0, 1, 2 and 3 sequences; keys that are and are not in range.

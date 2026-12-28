@@ -15,7 +15,7 @@ use crate::call::{Unwound, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32, madd4, msub4, mul4};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, SP, V0, V1};
+use ssx3_ee_rt::cpu::reg::{RA, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, Vu0};
 use ssx3_game_base::anim::{read_sequence, read_sequencer, with_sequence, with_sequencer};
@@ -441,15 +441,11 @@ const BUILD_MATRIX: u32 = 0x0031_0120;
 const FREE_TRIGGERS: u32 = 0x0031_3c08;
 const DELETE: u32 = 0x0031_7e50;
 
-/// Both non-leaf entries expose a 0x30-byte save area to the callees.
-/// The caller's values live in Rust. On unwind keep the callee's SP and PC.
-fn with_stack(c: &mut Cpu, body: impl FnOnce(&mut Cpu) -> Result<u32, Unwound>) {
-    let ra = abi::reg(c, RA);
-    let sp = abi::r32(c, SP);
-    abi::set_word(c, SP, sp.wrapping_sub(0x30));
-    if let Ok(result) = body(c) {
+/// Return `result` to the caller at `ra` (the calls in between set `ra`); after an unwind leave
+/// the callee's `pc`.
+fn finish(c: &mut Cpu, ra: u64, result: Result<u32, Unwound>) {
+    if let Ok(result) = result {
         abi::set_ret(c, result);
-        abi::set_word(c, SP, sp);
         abi::set_reg(c, RA, ra);
         abi::ret(c);
     }
@@ -477,7 +473,9 @@ fn build_matrices(c: &mut Cpu, model: Addr) -> Result<u32, Unwound> {
 
 fn a_build_matrices(c: &mut Cpu) {
     let model = Addr(abi::arg(c, 0));
-    with_stack(c, |c| build_matrices(c, model));
+    let ra = abi::reg(c, RA);
+    let result = build_matrices(c, model);
+    finish(c, ra, result);
 }
 
 /// A link of a sequencer's list: the sequencer's first sequence or a sequence's next one.
@@ -546,7 +544,9 @@ fn remove(c: &mut Cpu, list: u32, target: u64) -> Result<u32, Unwound> {
 fn a_remove(c: &mut Cpu) {
     let list = abi::arg(c, 0);
     let target = abi::arg64(c, 1);
-    with_stack(c, |c| remove(c, list, target));
+    let ra = abi::reg(c, RA);
+    let result = remove(c, list, target);
+    finish(c, ra, result);
 }
 
 /// Start with the list head link, or a sequence's next link after a resume.
@@ -582,7 +582,7 @@ mod tests {
     use crate::animmodel::{BonePose, SkelMatrices, SkelPoses};
     use crate::difftest::{DATA, Rng, SP as STACK, fakes, put_vec};
     use ssx3_ee::s10;
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, SP};
     use ssx3_ee_rt::vu0::{W, X, Y, Z};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
@@ -618,9 +618,24 @@ mod tests {
         r
     }
 
+    /// The stack pointer as the journals record it: anywhere in the stack window or at the
+    /// fixture's `sp` is one token (the old bodies leave their frame open when a callee unwinds
+    /// and call with it open; the typed ones have none).
+    fn sp_token(sp: u64) -> u64 {
+        if (STACK - 0x4000..=STACK).contains(&(sp as u32)) {
+            STACK as u64
+        } else {
+            sp
+        }
+    }
+
     fn journal(c: &mut Cpu) {
         for (i, reg) in [V0, V1, SP].into_iter().enumerate() {
-            c.bus.write128(OUT + 16 * i as u32, abi::gpr128(c, reg));
+            let mut value = abi::gpr128(c, reg);
+            if reg == SP {
+                value = (value & !(u64::MAX as u128)) | sp_token(value as u64) as u128;
+            }
+            c.bus.write128(OUT + 16 * i as u32, value);
         }
         c.bus.write64(OUT + 0x300, c.lo[0]);
         c.bus.write64(OUT + 0x308, c.hi[0]);
@@ -643,7 +658,7 @@ mod tests {
             if stop != 0 {
                 assert_eq!(c.bus.read32(CALLS), stop);
                 assert_eq!(c.pc, 0xdead_0000 + stop * 16);
-                assert_eq!(abi::reg(c, SP), (STACK - 0x30) as u64);
+                assert_eq!(sp_token(abi::reg(c, SP)), STACK as u64);
             }
         }
     }
@@ -891,7 +906,7 @@ mod tests {
         let at = GATE + 0x40 + call * 0x20;
         c.bus.write32(at, c.pc);
         c.bus.write32(at + 4, abi::arg(c, 0));
-        c.bus.write64(at + 8, abi::reg(c, SP));
+        c.bus.write64(at + 8, sp_token(abi::reg(c, SP)));
         c.bus.write32(at + 16, c.f[14]);
         c.bus.write32(at + 20, c.f[15]);
         c.bus.write64(at + 24, c.g[V0][0]);

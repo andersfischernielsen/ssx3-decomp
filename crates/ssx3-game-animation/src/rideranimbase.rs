@@ -40,6 +40,7 @@ use ssx3_game_base::anim::{
     AnimSequence, NUM_GAME_ANIMS, Pose, RiderAnim, read_anim, read_database, read_game_anim_map,
     read_sequence, read_sequencer, read_source, with_anim, with_sequence,
 };
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -231,17 +232,6 @@ fn copy_words(c: &mut Cpu, from: u32, to: u32, words: u32) {
         let v = rd32(c, from.wrapping_add(4 * i));
         wr32(c, to.wrapping_add(4 * i), v);
     }
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers register-level callees
-/// fill); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Set the fifth to eighth integer argument registers (`gcall` sets `a0`..`a3`).
@@ -579,7 +569,9 @@ pub fn anim_controller_sample_anim_pose(
     key: u32,
     time: FpuF32,
 ) -> R<u32> {
-    framed(c, 0x1490, |c, buf| {
+    // The collected frames (0x40 x 0x50 bytes at `buf`) and the scratch list after them: the
+    // sequence list functions fill both.
+    lend(c, 0x1490, |c, buf| {
         let list = buf.wrapping_add(0x1400);
         gcall(c, SEQ_LIST_INIT, [list])?;
         let mut key = key;

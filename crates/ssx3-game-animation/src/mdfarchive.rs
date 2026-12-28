@@ -21,9 +21,11 @@
 //!
 //! No float arithmetic here.
 //!
+//! The model name `MdfFile_CreateModel` prints and hands to the allocator is lent guest memory
+//! (`scratch::lend`, 0x80 bytes, as the old frame held it).
+//!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
-//! saved registers (apart from the 0x80-byte frame whose first bytes hold the model name
-//! `MdfFile_CreateModel` hands to the allocator), the scratch values the old bodies left in
+//! saved registers, the scratch values the old bodies left in
 //! registers (`RegisterBank` also carried garbage upper bits of `s0` through its loop; only the
 //! low byte is ever used; the argument registers a callee left behind, which the next call of
 //! the old body saw, are zero in the typed calls).
@@ -32,12 +34,12 @@ use crate::abi::{arg, ret, set_ret};
 use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{
     GameAnimMap, NUM_GAME_ANIMS, read_game_anim_map, read_source, with_game_anim_map,
 };
 use ssx3_game_base::qsort::bsd_qsort;
+use ssx3_game_base::scratch::lend;
 use std::cmp::Ordering;
 
 type R<T> = Result<T, Unwound>;
@@ -91,8 +93,8 @@ const MODEL_EXTRA_SIZE: u32 = 0x14;
 const MODEL_NAME_FORMAT: u32 = 0x0048_a5d0;
 /// The flags of the model allocation.
 const MODEL_ALLOC_FLAGS: u32 = 0x0300_0000;
-/// The size of the frame that holds the model's name.
-const NAME_FRAME: u32 = 0x80;
+/// The size of the lent memory that holds the model's name (the old frame's).
+const NAME_LENT: u32 = 0x80;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -107,16 +109,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// The halfword at `a`, sign-extended.
 fn rd16s(c: &mut Cpu, a: u32) -> i32 {
     c.lh(a) as i32
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp`; `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// The entry count of a bank.
@@ -277,27 +269,27 @@ pub fn game_anim_map_unregister_bank(c: &mut Cpu, this: u32, bank: u32) -> R<()>
 // --- The model archive. -------------------------------------------------------------------------
 
 /// `void* MdfFile_CreateModel(MdfFile* this, int index)` (0x314cb0): name a new model after the
-/// record (`sprintf` into a frame buffer), allocate the record plus its extra data under that
+/// record (`sprintf` into lent memory), allocate the record plus its extra data under that
 /// name, copy the 0x60-byte record and unpack the extra data behind it (when there is any).
 /// Returns the new model.
 pub fn mdf_file_create_model(c: &mut Cpu, this: u32, index: i32) -> R<u32> {
     let offset = (index as u32).wrapping_mul(MODEL_SIZE);
-    framed(c, NAME_FRAME, |c, name| {
+    // The name the allocator gets.
+    let model = lend(c, NAME_LENT, |c, name| {
         let record = rd32(c, this + MDF_MODELS).wrapping_add(offset);
         gcall(c, SPRINTF, [name, MODEL_NAME_FORMAT, record])?;
         let record = rd32(c, this + MDF_MODELS).wrapping_add(offset);
         let size = rd32(c, record + MODEL_EXTRA_SIZE).wrapping_add(MODEL_SIZE);
-        let model = gcall(c, OPERATOR_NEW_NAMED, [size, name, MODEL_ALLOC_FLAGS, 0])?;
-        let record = rd32(c, this + MDF_MODELS).wrapping_add(offset);
-        gcall(c, EA_MEM_COPY, [model, record, MODEL_SIZE])?;
-        let record = rd32(c, this + MDF_MODELS).wrapping_add(offset);
-        if rd32(c, record + MODEL_EXTRA_SIZE) != 0 {
-            let packed =
-                rd32(c, this + MDF_SECOND).wrapping_add(rd32(c, record + MODEL_EXTRA_OFFSET));
-            gcall(c, EAC_UNPACK, [packed, model.wrapping_add(MODEL_SIZE)])?;
-        }
-        Ok(model)
-    })
+        gcall(c, OPERATOR_NEW_NAMED, [size, name, MODEL_ALLOC_FLAGS, 0])
+    })?;
+    let record = rd32(c, this + MDF_MODELS).wrapping_add(offset);
+    gcall(c, EA_MEM_COPY, [model, record, MODEL_SIZE])?;
+    let record = rd32(c, this + MDF_MODELS).wrapping_add(offset);
+    if rd32(c, record + MODEL_EXTRA_SIZE) != 0 {
+        let packed = rd32(c, this + MDF_SECOND).wrapping_add(rd32(c, record + MODEL_EXTRA_OFFSET));
+        gcall(c, EAC_UNPACK, [packed, model.wrapping_add(MODEL_SIZE)])?;
+    }
+    Ok(model)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -400,6 +392,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 120;
     /// The gate of the fake callees (the real bodies run when it is off) and where the wrappers
