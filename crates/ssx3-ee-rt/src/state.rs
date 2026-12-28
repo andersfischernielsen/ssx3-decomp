@@ -891,6 +891,15 @@ impl Cpu {
         }
     }
 
+    /// The range `[start, start + len)` of a sub-allocator's block is being freed: every object
+    /// based in it is written back and dropped, as [`Cpu::free_block`] does for a noted block.
+    pub fn release_range(&mut self, start: u32, len: u32) {
+        let end = start.saturating_add(len.max(1));
+        for t in self.state.objects.values_mut() {
+            t.release(&mut self.bus, &mut self.state.spans, start, end);
+        }
+    }
+
     /// A block `[start, start + len)` was just allocated: no object lives there any more.
     pub fn forget_objects(&mut self, start: u32, len: u32) {
         let end = start.saturating_add(len);
@@ -957,6 +966,28 @@ mod tests {
             2,
             "forgotten objects are not written"
         );
+    }
+
+    #[test]
+    fn released_ranges_write_back_only_their_objects() {
+        let mut c = Cpu::detached();
+        for (i, at) in [0x10_0000u32, 0x10_0010, 0x10_0020].into_iter().enumerate() {
+            c.object::<Word>(at).0 = 10 + i as u32;
+        }
+        c.release_range(0x10_0008, 0x10);
+        assert_eq!(
+            c.bus.read32(0x10_0010),
+            11,
+            "the object in the range is written back"
+        );
+        assert_eq!(c.bus.read32(0x10_0000), 0, "objects outside it stay typed");
+        c.bus.write32(0x10_0010, 5);
+        assert_eq!(
+            c.object::<Word>(0x10_0010).0,
+            5,
+            "and it loads again afterwards"
+        );
+        assert_eq!(c.object::<Word>(0x10_0020).0, 12);
     }
 
     /// Two words, both owned while the object is live.
