@@ -31,10 +31,11 @@ use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
 use crate::snowstate::SnowFall;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::with_speed_boost_fx;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -175,9 +176,9 @@ fn copy_chunk(c: &mut Cpu, src: u32, dst: u32) {
     }
 }
 
-/// Write the three owner hooks and, when `zero` (`inCharge == 0`), copy and patch the two static
-/// vtable tables into `base`, repointing `+0x6e8`/`+0x6c0` at the copies.
-fn install_rider_tables(c: &mut Cpu, this: u32, zero: bool, tables: &RiderTables, base: u32) {
+/// Write the three owner hooks and, with a `frame` (`inCharge == 0`), copy and patch the two
+/// static vtable tables into it, repointing `+0x6e8`/`+0x6c0` at the copies.
+fn install_rider_tables(c: &mut Cpu, this: u32, tables: &RiderTables, frame: Option<u32>) {
     let owner = vbase(c, this);
     c.bus
         .write32(owner.wrapping_add(OWNER_HOOK_6E8), tables.table_a);
@@ -187,9 +188,9 @@ fn install_rider_tables(c: &mut Cpu, this: u32, zero: bool, tables: &RiderTables
     let owner = vbase(c, this);
     c.bus
         .write32(owner.wrapping_add(OWNER_HOOK_6C0), tables.table_b);
-    if !zero {
+    let Some(base) = frame else {
         return;
-    }
+    };
 
     // Table A: 0x40-byte loop plus one trailing 8-byte word at frame+0x40.
     let mut src = tables.table_a;
@@ -254,20 +255,17 @@ pub fn player_pulse_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_full: u64) ->
         let _ = gcall(c, RIDER_CTOR, [rider])?;
     }
 
-    let zero = in_charge_full == 0;
-    let saved_sp = c.g[SP][0];
-    let base = (saved_sp as u32).wrapping_sub(PULSE_FRAME);
-    if zero {
-        c.g[SP][0] = sx(base);
-    }
-    let body = (|| -> R<()> {
-        install_rider_tables(c, this, zero, &PULSE_TABLES, base);
+    // On the zero path the table copies go into the old frame (its size and offsets: their
+    // addresses are published in the owner's hooks), lent for the body.
+    let body = |c: &mut Cpu, frame: Option<u32>| -> R<()> {
+        install_rider_tables(c, this, &PULSE_TABLES, frame);
         let _ = call_full(c, PLAYER_PULSE_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
-    })();
-    body?;
-    if zero {
-        c.g[SP][0] = saved_sp;
+    };
+    if in_charge_full == 0 {
+        lend(c, PULSE_FRAME, |c, base| body(c, Some(base)))?;
+    } else {
+        body(c, None)?;
     }
     Ok(this_full)
 }
@@ -556,22 +554,19 @@ pub fn c_speed_boost_streamer_fx_ctor(c: &mut Cpu, this_full: u64, in_charge_ful
         let _ = gcall(c, RIDER_CTOR, [rider])?;
     }
 
-    let zero = in_charge_full == 0;
-    let saved_sp = c.g[SP][0];
-    let base = (saved_sp as u32).wrapping_sub(SPEED_FRAME);
-    if zero {
-        c.g[SP][0] = sx(base);
-    }
-    let body = (|| -> R<()> {
-        install_rider_tables(c, this, zero, &SPEED_TABLES, base);
+    // On the zero path the table copies go into the old frame (its size and offsets: their
+    // addresses are published in the owner's hooks), lent for the body.
+    let body = |c: &mut Cpu, frame: Option<u32>| -> R<()> {
+        install_rider_tables(c, this, &SPEED_TABLES, frame);
         let buffer = gcall(c, OPERATOR_NEW_NAMED, [SPEED_POINT_POOL_SIZE, SPEED_NAME])?;
         with_speed_boost_fx(c, this, |s| s.stream_buf = buffer);
         let _ = call_full(c, SPEED_BOOST_FX_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
-    })();
-    body?;
-    if zero {
-        c.g[SP][0] = saved_sp;
+    };
+    if in_charge_full == 0 {
+        lend(c, SPEED_FRAME, |c, base| body(c, Some(base)))?;
+    } else {
+        body(c, None)?;
     }
     Ok(this_full)
 }

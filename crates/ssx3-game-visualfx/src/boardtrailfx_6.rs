@@ -37,6 +37,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -99,19 +100,6 @@ fn call_args(c: &mut Cpu, target: u32, ret: u32, a0: u64, a1: u64) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// A frame the size of the old one: `size` bytes below `sp`; restored only on normal completion,
-/// left lowered when a callee unwinds as the register-level body did.
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// Copy `chunks` `0x20`-byte chunks with the old four-loads-then-four-stores order and the event
 /// check at each non-final back edge.
 fn copy_chunks(c: &mut Cpu, src: u32, dst: u32, chunks: u32, event_pc: u32) {
@@ -141,7 +129,9 @@ fn copy_chunks(c: &mut Cpu, src: u32, dst: u32, chunks: u32, event_pc: u32) {
 /// `__builtin_delete` when bit 0 is set.
 pub fn rider_base_dtor_power_up_trail(c: &mut Cpu, this_full: u64, flags: u64) -> R<()> {
     let this = this_full as u32;
-    with_frame(c, DTOR_FRAME, |c, frame| {
+    // The table copies' addresses are published on the vbase: the old frame, its size and
+    // offsets, stays guest memory.
+    lend(c, DTOR_FRAME, |c, frame| {
         let vbase = c.lw(this) as u32;
         c.sw(vbase.wrapping_add(VBASE_TABLE_1), POWER_TABLE_1 as u64);
         let vbase = c.lw(this) as u32;
@@ -360,7 +350,7 @@ fn clamp_bt(v: FpuF32, lo: FpuF32, hi: FpuF32) -> FpuF32 {
 /// One `TransitionEffect_DrawRect(pos, rect, this+4, 0.0)` through a lent `0x20`-byte buffer
 /// (`pos` at `+0`, `rect` at `+0x10`: ABI view of two inputs the callee reads).
 fn draw_rect(c: &mut Cpu, this: u32, pos: [FpuF32; 4], rect: [FpuF32; 4]) -> R<()> {
-    with_frame(c, 0x20, |c, buf| {
+    lend(c, 0x20, |c, buf| {
         for (i, v) in pos.iter().chain(rect.iter()).enumerate() {
             c.bus.write32(buf.wrapping_add(4 * i as u32), v.0);
         }
@@ -450,7 +440,7 @@ pub fn ccircle_tobj_draw(c: &mut Cpu, this: u32, t: FpuF32) -> R<()> {
     }
 
     // The strips are lent to the virtual draw calls (a real boundary: the callee reads them).
-    with_frame(c, 2 * STRIP_BYTES, |c, buf| {
+    lend(c, 2 * STRIP_BYTES, |c, buf| {
         for (n, strip) in [&top, &bot].into_iter().enumerate() {
             let base = buf.wrapping_add(n as u32 * STRIP_BYTES);
             for (j, v) in strip.iter().enumerate() {

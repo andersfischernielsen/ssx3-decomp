@@ -11,11 +11,11 @@
 //! Floats: `WorldPainter_GetSurface08`'s `value * (1.0 - blend)` uses [`FpuF32`] operations in
 //! the old order (the other getters return the raw loaded word in `f0`).
 //!
-//! Accepted stack bridges: the two air-streamer bodies copy and patch the two static tables
-//! (`0x4888d0`/`0x488918`) into a scratch frame of the old size (`0x140`/`0x130`), store the
-//! scratch pointers into the owner's `+0x6e8`/`+0x6c0` hooks and read them back for the
-//! halfword patches, so both use a typed-filled scratch frame of the old size and keep the
-//! frame address until the function returns. Not reproduced on purpose: cycle charges, guest
+//! Lent guest memory (`scratch::lend`): the two air-streamer bodies copy and patch the two
+//! static tables (`0x4888d0`/`0x488918`) into lent memory of the old frame size
+//! (`0x140`/`0x130`, the old offsets, so the address is the old frame's), store the pointers
+//! into the owner's `+0x6e8`/`+0x6c0` hooks and read them back for the halfword patches; the
+//! memory stays lent until the function returns. Not reproduced on purpose: cycle charges, guest
 //! stack frames and saved registers (apart from the air-streamer table scratch), stale argument
 //! registers for callees that ignore them, and the `f12`/`f13`/`v0` leftovers of the call
 //! paths. Kernel services: none.
@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{read_air_streamer_fx, with_air_streamer_fx};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_base::world_painter::{WpLightGlow, WpSurface, query_data, read_kind};
 
@@ -175,18 +176,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// The painted data (`m_data`) of the query that view `view`'s render-state entry keeps at
@@ -358,7 +347,8 @@ pub fn ps2_ai_visual_effects_man_render(c: &mut Cpu, self_full: u64) -> R<u64> {
 /// the 0x320-byte buffer into `self + 4`, reset the FX and return `self`.
 pub fn c_air_streamer_fx_ctor(c: &mut Cpu, this_full: u64, a1_full: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, AIR_FX_CTOR_FRAME, |c, frame| {
+    // The table copies stay lent for the whole body: the owner's hooks keep their address.
+    lend(c, AIR_FX_CTOR_FRAME, |c, frame| -> R<u64> {
         if a1_full != 0 {
             let sub = this.wrapping_add(AIR_FX_OWNER_OFFSET);
             set_vbase(c, this, sub);
@@ -448,7 +438,8 @@ pub fn world_painter_get_irradiance_name3(c: &mut Cpu, view: u32) -> u64 {
 /// callee's whole `v0`, or 0 when it is not called.
 pub fn c_air_streamer_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, AIR_FX_DTOR_FRAME, |c, frame| {
+    // The table copies stay lent for the whole body: the owner's hooks keep their address.
+    lend(c, AIR_FX_DTOR_FRAME, |c, frame| -> R<u64> {
         let body1 = vbase(c, this);
         wr32(c, body1.wrapping_add(AIR_FX_HOOK_6E8), AIR_FX_TABLE1);
         let body2 = vbase(c, this);

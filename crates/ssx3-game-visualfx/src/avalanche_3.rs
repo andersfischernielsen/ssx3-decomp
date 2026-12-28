@@ -7,7 +7,7 @@
 //! offsets below. The two register-level callees (`Avalanche_ComputeInstanceFade` 0x002d7c00 and
 //! `DynamicEmitter_SpawnAt` 0x003717c0) stay whole-64-bit `call_full` calls by address, so the
 //! call logs match the generated body's; the emitter update's `pos`/`col` arguments are a
-//! one-call `with_stack` bridge (the old frame's 0x20-byte buffers). The `Math_SinCos` calls are
+//! 0x20-byte buffer lent for the one call (`scratch::lend`). The `Math_SinCos` calls are
 //! folded into the pure PS2 sin/cos core (`ssx3_game_util::math_sincos`, mirrored here because
 //! this crate does not depend on it); the old body's calls are dropped from the boundary log.
 //! The `t4vect_Origin`/`t4mat_Identity` globals (0x004ff130 / 0x004ff1a0) are read from guest RAM
@@ -35,6 +35,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, with_particle_emitter};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type Mat = [[u32; 4]; 4];
@@ -177,17 +178,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = old;
-    }
-    result
 }
 
 fn vu_add4(a: [u32; 4], b: [u32; 4]) -> [u32; 4] {
@@ -427,7 +417,7 @@ pub fn sample_history_value(c: &mut Cpu, self_full: u64, time: FpuF32) -> R<Samp
                             let emitter = sx(self_addr.wrapping_add(AVSH_EMITTER)) as u64;
                             let zero_vec = sx(T4VECT_ZERO) as u64;
                             c.f[12] = dt.0;
-                            with_stack(c, 0x20, |c, base| -> R<()> {
+                            lend(c, 0x20, |c, base| -> R<()> {
                                 c.bus.write128(base, words_quad(pos));
                                 c.bus.write128(base.wrapping_add(0x10), words_quad(col));
                                 call_full(

@@ -12,11 +12,11 @@
 //! constructor duration scaling go through [`FpuF32`] (the PS2 scalar float model, including
 //! truncating conversions and the `c.lt.s` total order); all other values are raw words.
 //!
-//! Rule 4 bridges (typed-owned stack scratch, written by typed code and lent read-only to one
-//! legacy call each): `TransitionEffect_DrawFade` fills a `0x40`-byte colour/pos/rect frame for
-//! `TransitionEffect_DrawRect`; `TransitionWipe_Draw` fills a `0x30`-byte pos/rect frame for
-//! it; `RiderBase_RenderPowerUpTrail` fills the four 7-vertex `0x150`-byte strips in its
-//! original `0x5b0` frame, each strip passed to one draw call. The trail section points, head
+//! Lent buffers (`scratch::lend`, written by typed code and read through pointers by one legacy
+//! call each): `TransitionEffect_DrawFade` fills a `0x30`-byte colour/pos/rect buffer for
+//! `TransitionEffect_DrawRect`; `TransitionWipe_Draw` fills a `0x20`-byte pos/rect buffer for
+//! it; `RiderBase_RenderPowerUpTrail` fills the four 7-vertex `0x150`-byte strips, each strip
+//! passed to one draw call. The trail section points, head
 //! points and colour bytes are read from the rider object before being written to the scratch
 //! frame.
 //!
@@ -34,6 +34,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::read_trick_boost_fx;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,7 +55,8 @@ const TRAIL_SECTION_STRIDE: u32 = 0x40;
 
 /// Old stack frame of the trail render: four strips of seven `0x30`-byte vertices, then counts
 /// at `+0x540` and colour scalars at `+0x550`.
-const TRAIL_FRAME: u32 = 0x5b0;
+/// The four lent strips (the draw slot reads each through its address).
+const TRAIL_LENT: u32 = TRAIL_STRIP_COUNT as u32 * TRAIL_STRIP_SIZE;
 const TRAIL_VERTEX_SIZE: u32 = 0x30;
 const TRAIL_STRIP_SIZE: u32 = 0x150;
 const TRAIL_STRIP_COUNT: usize = 4;
@@ -151,19 +153,6 @@ fn wrq(c: &mut Cpu, a: u32, q: u128) {
     c.bus.write128(a, q);
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion and
-/// left lowered when the callee unwinds, as the original frame did.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 /// One bit-field edit of the top GS record: re-read `top = gfx->gs_top`, then
 /// `top[off] = (top[off] & keep) | set`.
 fn gs_field(c: &mut Cpu, gfx: u32, off: u32, keep: u32, set: u32) {
@@ -253,7 +242,7 @@ pub fn rider_base_render_power_up_trail(c: &mut Cpu, this: u32) -> R<()> {
     if (count as i64) < 2 {
         return Ok(());
     }
-    with_frame(c, TRAIL_FRAME, |c, frame| -> R<()> {
+    lend(c, TRAIL_LENT, |c, frame| -> R<()> {
         let gp = c.g[GP][0] as u32;
         let gfx = rd32(c, gp.wrapping_sub(GP_GFX));
         let old_top = rd32(c, gfx.wrapping_add(GS_TOP));
@@ -377,7 +366,8 @@ pub fn rider_base_render_power_up_trail(c: &mut Cpu, this: u32) -> R<()> {
 /// effect's 16-byte colour quad at `+4` with its red scaled by `t`, over the full 640x480
 /// position rectangle and the screen texture window from the globals.
 pub fn transition_effect_draw_fade(c: &mut Cpu, this: u32) -> R<()> {
-    with_frame(c, 0x40, |c, frame| -> R<()> {
+    // `TransitionEffect_DrawRect` reads the colour (`+0`), position (`+0x10`) and rect (`+0x20`).
+    lend(c, 0x30, |c, frame| -> R<()> {
         let color_x = FpuF32(c.bus.read32(this.wrapping_add(EFFECT_COLOR)));
         let scaled = color_x * FpuF32(c.f[12]);
         copy_bytes(c, this.wrapping_add(EFFECT_COLOR), frame, 16);
@@ -440,7 +430,8 @@ pub fn transition_wipe_ctor(
 /// texture coordinates derived from the screen window globals; submits through
 /// `TransitionEffect_DrawRect`.
 pub fn transition_wipe_draw(c: &mut Cpu, this: u32) -> R<()> {
-    with_frame(c, 0x30, |c, frame| -> R<()> {
+    // `TransitionEffect_DrawRect` reads the position (`+0`) and rect (`+0x10`).
+    lend(c, 0x20, |c, frame| -> R<()> {
         let gp = c.g[GP][0] as u32;
         let t = FpuF32(c.f[12]);
         let k = FpuF32::ONE - t;

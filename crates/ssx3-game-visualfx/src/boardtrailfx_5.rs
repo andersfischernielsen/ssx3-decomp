@@ -11,17 +11,19 @@
 //! `cBoardTrailFX_ShouldEmit` uses [`VuF32`] in the old VU0 operation order for the four-lane
 //! distance, and the transition/rectangle arithmetic uses [`FpuF32`] so values reaching guest
 //! memory or comparisons have the PS2 results; the old `per_tick_turn_cos` rate conversion is
-//! kept (exact at 60 Hz). The old constructors' table copies and the rectangle frame are written
-//! into a `with_stack` buffer the size of the old frame and lent to the one callee that reads it.
+//! kept (exact at 60 Hz). The constructors' table copies are written into a `scratch::lend` frame
+//! of the old size and offsets (their addresses are published in the rider); the rectangle
+//! vertices, the fade colour and the batch strips are lent to the one callee that reads them.
 //! The rider handler's `cBoardTrailFX` part goes through the typed accessors in `rider_handler`, not raw offsets;
 //! its `_vb$6cRider` word (`+0x0`, also the power-up trail's) through `vbase`/`set_vbase`. The batch
-//! renderer hands the renderer copies of each trail's six `BufVerts` words (a frame below the strips
-//! buffer) instead of pointers into the typed parts.
+//! renderer hands the renderer copies of each trail's six `BufVerts` words (lent with the strips buffer) instead of
+//! pointers into the typed parts.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery at loop back edges and the empty
 //! delay loops (dropped: native code charges no cycles), guest saved
 //! registers, incidental FPU/VU/LH scratch registers (apart from the call arguments and the stack
-//! data the callees read), and stale argument lanes for callees that ignore them. Kernel
+//! data the callees read), the rectangle draw's dead stack temporaries (`+0xc0..+0xd0`) and saved
+//! `ra`, and stale argument lanes for callees that ignore them. Kernel
 //! services: none.
 
 use crate::abi::{arg, arg64, farg};
@@ -33,6 +35,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_board_trail_fx, with_board_trail_fx};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -134,18 +137,6 @@ fn call4(c: &mut Cpu, target: u32, ret: u32, args: [u64; 4]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// A frame the size of the old one: `size` bytes below `sp`; restored only on success so an
-/// unwound callee leaves the frame open as the register-level body did.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let base = (c.g[SP][0] as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = sx(base.wrapping_add(size));
-    }
-    result
-}
-
 /// The cosine of a per-tick turn of `acos(k)` at 60 Hz, at `hz` ticks per second (the same turn
 /// rate in degrees per second). `k` outside [-1, 1] has no angle and stays as it is.
 fn per_tick_turn_cos(k: f32, hz: u32) -> f32 {
@@ -225,10 +216,12 @@ pub fn c_board_trail_fx_should_emit(c: &mut Cpu, fx: u32, turn: FpuF32) -> u32 {
 
 // --- cBoardTrailFX_RenderBatch (0x2ea538). -----------------------------------------------------
 
-/// The copies of the used trails' six `BufVerts` words (`0x18` bytes each, up to 16), in a frame
-/// below the strips buffer: the strips point at them instead of into the typed trail parts.
+/// The copies of the used trails' six `BufVerts` words (`0x18` bytes each, up to 16), lent with
+/// the strips buffer: the strips point at them instead of into the typed trail parts.
 const VERTS_COPY: u32 = 6 * 4;
-const VERTS_FRAME: u32 = MAX_STRIPS as u32 * VERTS_COPY;
+const VERTS_LENT: u32 = MAX_STRIPS as u32 * VERTS_COPY;
+/// The strips buffer the draw call reads (up to 16 strips), lent after the copies.
+const STRIPS_LENT: u32 = MAX_STRIPS as u32 * STRIP_SIZE;
 
 /// `void cBoardTrailFX_RenderBatch(Trail** trails, int n)` (0x2ea538): push the render state,
 /// collect up to 16 strips (points, start, count, 0, scale) for the trails with at least two
@@ -237,95 +230,92 @@ const VERTS_FRAME: u32 = MAX_STRIPS as u32 * VERTS_COPY;
 ///
 /// A strip's points word is the address of six vertex-buffer pointers. The old body pointed it
 /// at the trail's own `BufVerts` (`trail + 0x10`); the typed part's words are read here (typed)
-/// and copied into a frame below the strips buffer, and the strip points at the copy. The
-/// renderer only reads through it. The strips buffer handed to the draw call stays at the old
-/// `sp` (the `0x150` frame).
+/// and copied into a buffer lent with the strips buffer, and the strip points at the copy. The
+/// renderer only reads through it.
 pub fn cboard_trail_fx_render_batch(c: &mut Cpu, trails: u32, n: u64) -> R<u32> {
-    with_stack(c, 0x150, |c, buffer| {
-        let ctx = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_RENDER_CTX)) as u32;
-        let top = c.lw(ctx.wrapping_add(PT_RS_TOP)) as u32;
-        let q0 = Addr(top).read_u64_unaligned(c);
-        let q1 = Addr(top.wrapping_add(8)).read_u64_unaligned(c);
-        let w = c.bus.read32(top.wrapping_add(0x10));
-        Addr(top.wrapping_add(RS_SIZE)).write_u64_unaligned(c, q0);
-        Addr(top.wrapping_add(RS_SIZE + 8)).write_u64_unaligned(c, q1);
-        c.bus.write32(top.wrapping_add(RS_SIZE + 0x10), w);
-        let new_top = top.wrapping_add(RS_SIZE);
-        c.sw(ctx.wrapping_add(PT_RS_TOP), sx(new_top));
-        c.f[1] = FpuF32::ONE.0;
+    let ctx = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_RENDER_CTX)) as u32;
+    let top = c.lw(ctx.wrapping_add(PT_RS_TOP)) as u32;
+    let q0 = Addr(top).read_u64_unaligned(c);
+    let q1 = Addr(top.wrapping_add(8)).read_u64_unaligned(c);
+    let w = c.bus.read32(top.wrapping_add(0x10));
+    Addr(top.wrapping_add(RS_SIZE)).write_u64_unaligned(c, q0);
+    Addr(top.wrapping_add(RS_SIZE + 8)).write_u64_unaligned(c, q1);
+    c.bus.write32(top.wrapping_add(RS_SIZE + 0x10), w);
+    let new_top = top.wrapping_add(RS_SIZE);
+    c.sw(ctx.wrapping_add(PT_RS_TOP), sx(new_top));
+    c.f[1] = FpuF32::ONE.0;
 
-        // The copies' frame sits below the strips buffer; the renderer's frame goes below it.
-        with_stack(c, VERTS_FRAME, |c, copies| {
-            let div = c.lw((c.g[GP][0] as u32).wrapping_add(GP_TRAIL_TEX_DIV)) as i32;
-            let mut count: i64 = 0;
-            let mut cursor = buffer;
-            let mut at = trails;
-            let mut remaining = n;
-            if (remaining as i64) > 0 {
-                loop {
-                    let trail = c.lw(at) as u32;
-                    let (len, head, verts) = read_board_trail_fx(c, trail, |t| {
-                        (t.buf_len, t.buf_head as u32, t.buf_verts)
-                    });
-                    if (len as i64) >= 2 {
-                        let v0 = (len as u32).wrapping_sub(0x39);
-                        let over = (len as u32).wrapping_sub(0x32) as i32;
-                        let mut cnt = (len as u32).wrapping_sub(2) as i32;
-                        let mut start = head.wrapping_sub(v0);
-                        if (over as i64) > 0 {
-                            start = start.wrapping_add(over as u32);
-                            cnt = cnt.wrapping_sub(over);
-                        }
-                        if (cnt as i64) >= 2 {
-                            let st = (start as i32) % TRAIL_RING;
-                            let room = count < MAX_STRIPS;
-                            let scale = FpuF32::ONE.div(FpuF32::from_i32(div));
-                            c.f[0] = scale.0;
-                            if room {
-                                let pts = copies.wrapping_add(count as u32 * VERTS_COPY);
-                                for (k, v) in verts.into_iter().enumerate() {
-                                    c.bus.write32(pts.wrapping_add(4 * k as u32), v);
-                                }
-                                c.bus.write32(cursor.wrapping_add(4), st as u32);
-                                c.bus.write32(cursor, pts);
-                                count += 1;
-                                c.bus.write32(cursor.wrapping_add(8), cnt as u32);
-                                c.bus.write32(cursor.wrapping_add(0x10), scale.0);
-                                c.bus.write32(cursor.wrapping_add(0xc), 0);
-                                cursor = cursor.wrapping_add(STRIP_SIZE);
-                            }
-                        }
+    // The draw call reads the strips and, through their points words, the copies.
+    lend(c, VERTS_LENT + STRIPS_LENT, |c, copies| {
+        let buffer = copies.wrapping_add(VERTS_LENT);
+        let div = c.lw((c.g[GP][0] as u32).wrapping_add(GP_TRAIL_TEX_DIV)) as i32;
+        let mut count: i64 = 0;
+        let mut cursor = buffer;
+        let mut at = trails;
+        let mut remaining = n;
+        if (remaining as i64) > 0 {
+            loop {
+                let trail = c.lw(at) as u32;
+                let (len, head, verts) =
+                    read_board_trail_fx(c, trail, |t| (t.buf_len, t.buf_head as u32, t.buf_verts));
+                if (len as i64) >= 2 {
+                    let v0 = (len as u32).wrapping_sub(0x39);
+                    let over = (len as u32).wrapping_sub(0x32) as i32;
+                    let mut cnt = (len as u32).wrapping_sub(2) as i32;
+                    let mut start = head.wrapping_sub(v0);
+                    if (over as i64) > 0 {
+                        start = start.wrapping_add(over as u32);
+                        cnt = cnt.wrapping_sub(over);
                     }
-                    remaining = sx((remaining as u32).wrapping_sub(1));
-                    at = at.wrapping_add(4);
-                    if (remaining as i64) <= 0 {
-                        break;
+                    if (cnt as i64) >= 2 {
+                        let st = (start as i32) % TRAIL_RING;
+                        let room = count < MAX_STRIPS;
+                        let scale = FpuF32::ONE.div(FpuF32::from_i32(div));
+                        c.f[0] = scale.0;
+                        if room {
+                            let pts = copies.wrapping_add(count as u32 * VERTS_COPY);
+                            for (k, v) in verts.into_iter().enumerate() {
+                                c.bus.write32(pts.wrapping_add(4 * k as u32), v);
+                            }
+                            c.bus.write32(cursor.wrapping_add(4), st as u32);
+                            c.bus.write32(cursor, pts);
+                            count += 1;
+                            c.bus.write32(cursor.wrapping_add(8), cnt as u32);
+                            c.bus.write32(cursor.wrapping_add(0x10), scale.0);
+                            c.bus.write32(cursor.wrapping_add(0xc), 0);
+                            cursor = cursor.wrapping_add(STRIP_SIZE);
+                        }
                     }
                 }
+                remaining = sx((remaining as u32).wrapping_sub(1));
+                at = at.wrapping_add(4);
+                if (remaining as i64) <= 0 {
+                    break;
+                }
             }
-
-            let ctx = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_RENDER_CTX)) as u32;
-            let vt = c.lw(ctx.wrapping_add(PT_VTABLE)) as u32;
-            let delta = c.lh(vt.wrapping_add(RC_VT_DRAW_TRAILS)) as u32;
-            let draw = c.lw(vt.wrapping_add(RC_VT_DRAW_TRAILS + 4)) as u32;
-            call4(
-                c,
-                draw,
-                0x002e_a650,
-                [
-                    sx(ctx.wrapping_add(delta)),
-                    sx(buffer),
-                    sx(count as u32),
-                    sx(ctx),
-                ],
-            )
-        })?;
+        }
 
         let ctx = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_RENDER_CTX)) as u32;
-        let popped = (c.lw(ctx.wrapping_add(PT_RS_TOP)) as u32).wrapping_sub(RS_SIZE);
-        c.sw(ctx.wrapping_add(PT_RS_TOP), sx(popped));
-        Ok(popped)
-    })
+        let vt = c.lw(ctx.wrapping_add(PT_VTABLE)) as u32;
+        let delta = c.lh(vt.wrapping_add(RC_VT_DRAW_TRAILS)) as u32;
+        let draw = c.lw(vt.wrapping_add(RC_VT_DRAW_TRAILS + 4)) as u32;
+        call4(
+            c,
+            draw,
+            0x002e_a650,
+            [
+                sx(ctx.wrapping_add(delta)),
+                sx(buffer),
+                sx(count as u32),
+                sx(ctx),
+            ],
+        )
+    })?;
+
+    let ctx = c.lw((c.g[GP][0] as u32).wrapping_sub(GP_RENDER_CTX)) as u32;
+    let popped = (c.lw(ctx.wrapping_add(PT_RS_TOP)) as u32).wrapping_sub(RS_SIZE);
+    c.sw(ctx.wrapping_add(PT_RS_TOP), sx(popped));
+    Ok(popped)
 }
 
 // --- cCutSceneTransitionMan_Update (0x2ea900). -------------------------------------------------
@@ -337,58 +327,58 @@ pub fn cboard_trail_fx_render_batch(c: &mut Cpu, trails: u32, n: u64) -> R<u32> 
 /// renderer's `vt[0x148]`.
 pub fn ccut_scene_transition_man_update(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    with_stack(c, 0x30, |c, buffer| {
-        let paused = c.lw(this.wrapping_add(CUT_PAUSED));
-        if paused != 0 {
-            return Ok(());
-        }
-        let mode = c.lw(this.wrapping_add(CUT_MODE)) as u32;
-        if mode != 2 && mode != 3 {
-            return Ok(());
-        }
-        let gp = c.g[GP][0] as u32;
-        let clock = c.lw(gp.wrapping_add(GP_CLOCK)) as u32;
-        let rate = c.lw(clock.wrapping_add(CLOCK_RATE)) as u32 as i32;
-        let one = FpuF32::ONE;
-        let step = one.div(FpuF32::from_i32(rate));
-        let time = FpuF32(c.bus.read32(this.wrapping_add(CUT_TIME))) + step;
-        let duration = FpuF32(c.bus.read32(this.wrapping_add(CUT_DURATION)));
-        let done = duration.lt(time);
-        c.bus.write32(this.wrapping_add(CUT_TIME), time.0);
-        if done {
-            if mode == 2 {
-                let _ = call4(c, CUT_FORCE_OFF, 0x002e_a96c, [this_full, 0, 0, 0])?;
-            } else {
-                let _ = call4(c, CUT_FORCE_ON, 0x002e_a97c, [this_full, 0, 0, 0])?;
-            }
-            return Ok(());
-        }
-        let mut k = time.div(duration);
+    let paused = c.lw(this.wrapping_add(CUT_PAUSED));
+    if paused != 0 {
+        return Ok(());
+    }
+    let mode = c.lw(this.wrapping_add(CUT_MODE)) as u32;
+    if mode != 2 && mode != 3 {
+        return Ok(());
+    }
+    let gp = c.g[GP][0] as u32;
+    let clock = c.lw(gp.wrapping_add(GP_CLOCK)) as u32;
+    let rate = c.lw(clock.wrapping_add(CLOCK_RATE)) as u32 as i32;
+    let one = FpuF32::ONE;
+    let step = one.div(FpuF32::from_i32(rate));
+    let time = FpuF32(c.bus.read32(this.wrapping_add(CUT_TIME))) + step;
+    let duration = FpuF32(c.bus.read32(this.wrapping_add(CUT_DURATION)));
+    let done = duration.lt(time);
+    c.bus.write32(this.wrapping_add(CUT_TIME), time.0);
+    if done {
         if mode == 2 {
-            k = one - k;
+            let _ = call4(c, CUT_FORCE_OFF, 0x002e_a96c, [this_full, 0, 0, 0])?;
+        } else {
+            let _ = call4(c, CUT_FORCE_ON, 0x002e_a97c, [this_full, 0, 0, 0])?;
         }
-        let mut col = [FpuF32::ZERO; 4];
-        for i in 0..4u32 {
-            let from = FpuF32(c.bus.read32(this.wrapping_add(CUT_FROM + 4 * i)));
-            let to = FpuF32(c.bus.read32(this.wrapping_add(CUT_TO + 4 * i)));
-            let delta = (to - from) * k;
-            col[i as usize] = from + delta;
-        }
-        let id = c.bus.read32(this.wrapping_add(CUT_COLOUR_ID));
+        return Ok(());
+    }
+    let mut k = time.div(duration);
+    if mode == 2 {
+        k = one - k;
+    }
+    let mut col = [FpuF32::ZERO; 4];
+    for i in 0..4u32 {
+        let from = FpuF32(c.bus.read32(this.wrapping_add(CUT_FROM + 4 * i)));
+        let to = FpuF32(c.bus.read32(this.wrapping_add(CUT_TO + 4 * i)));
+        let delta = (to - from) * k;
+        col[i as usize] = from + delta;
+    }
+    let id = c.bus.read32(this.wrapping_add(CUT_COLOUR_ID));
+    let rc = c.lw(gp.wrapping_add(GP_RENDER_CONTEXT)) as u32;
+    let vt = c.lw(rc.wrapping_add(PT_VTABLE)) as u32;
+    let delta = c.lh(vt.wrapping_add(RC_VT_SET_FADE)) as u32;
+    let set_fade = c.lw(vt.wrapping_add(RC_VT_SET_FADE + 4)) as u32;
+    // The renderer reads the 0x14-byte colour (id, then RGBA) through its address.
+    lend(c, 0x14, |c, buffer| {
         c.bus.write32(buffer, id);
         for (i, v) in col.iter().enumerate() {
             c.bus.write32(buffer.wrapping_add(4 + 4 * i as u32), v.0);
         }
-        let rc = c.lw(gp.wrapping_add(GP_RENDER_CONTEXT)) as u32;
-        let vt = c.lw(rc.wrapping_add(PT_VTABLE)) as u32;
-        let delta = c.lh(vt.wrapping_add(RC_VT_SET_FADE)) as u32;
-        let set_fade = c.lw(vt.wrapping_add(RC_VT_SET_FADE + 4)) as u32;
-        let sp = c.g[SP][0];
         let _ = call4(
             c,
             set_fade,
             0x002e_aa18,
-            [sx(rc.wrapping_add(delta)), sp, sx(rc), 0],
+            [sx(rc.wrapping_add(delta)), sx(buffer), sx(rc), 0],
         )?;
         Ok(())
     })
@@ -426,10 +416,12 @@ pub fn transition_effect_update_screen_rect(c: &mut Cpu) -> R<()> {
 
 // --- TransitionEffect_DrawRect (0x2eb938). -----------------------------------------------------
 
-/// `void TransitionEffect_DrawRect(pos, rect, color, f12)` (0x2eb938): build the 0xe0-byte
-/// vertex/colour frame on the stack (four scaled colour words at `+0x10`, the position/rect
-/// corner quads and the stale low-frame quad copies the old body made) and submit it through
-/// the renderer's `vt[0x238](ctx, 4, frame, 0)`.
+/// The four vertices `TransitionEffect_DrawRect` lends to the renderer (0x30 bytes each).
+const RECT_VERTS: u32 = 4 * 0x30;
+
+/// `void TransitionEffect_DrawRect(pos, rect, color, f12)` (0x2eb938): build the four vertices
+/// (texture-rect corner quad, the four scaled colour words, position corner quad) and submit
+/// them through the renderer's `vt[0x238](ctx, 4, verts, 0)`.
 pub fn transition_effect_draw_rect(
     c: &mut Cpu,
     pos: u32,
@@ -437,89 +429,66 @@ pub fn transition_effect_draw_rect(
     color: u32,
     f: FpuF32,
 ) -> R<()> {
-    with_stack(c, 0xe0, |c, base| {
-        let ra = c.g[RA][0];
-        c.bus.write64(base.wrapping_add(0xd0), ra);
-        let ctx = c.lw((c.g[GP][0] as u32).wrapping_add(DRAW_CTX)) as u32;
-        let scene = c.lw(ctx.wrapping_add(DRAW_SCENE_TOP)) as u32;
-        let half = c.lh(scene.wrapping_add(DRAW_SCENE_FLAG));
-        let minus_one = half == u64::MAX;
-        let scale = if minus_one { 255.0f32 } else { 128.0f32 };
-        let s = FpuF32::from_f32(scale);
-        let c0 = FpuF32(c.bus.read32(color));
-        let c1 = FpuF32(c.bus.read32(color.wrapping_add(4)));
-        let c2 = FpuF32(c.bus.read32(color.wrapping_add(8)));
-        let c3 = FpuF32(c.bus.read32(color.wrapping_add(12)));
-        let col = [
-            (c1 * s).to_i32() as u32,
-            (c2 * s).to_i32() as u32,
-            (c3 * s).to_i32() as u32,
-            (c0 * FpuF32(0x4300_0000)).to_i32() as u32,
+    let ctx = c.lw((c.g[GP][0] as u32).wrapping_add(DRAW_CTX)) as u32;
+    let scene = c.lw(ctx.wrapping_add(DRAW_SCENE_TOP)) as u32;
+    let half = c.lh(scene.wrapping_add(DRAW_SCENE_FLAG));
+    let minus_one = half == u64::MAX;
+    let scale = if minus_one { 255.0f32 } else { 128.0f32 };
+    let s = FpuF32::from_f32(scale);
+    let c0 = FpuF32(c.bus.read32(color));
+    let c1 = FpuF32(c.bus.read32(color.wrapping_add(4)));
+    let c2 = FpuF32(c.bus.read32(color.wrapping_add(8)));
+    let c3 = FpuF32(c.bus.read32(color.wrapping_add(12)));
+    let col = [
+        (c1 * s).to_i32() as u32,
+        (c2 * s).to_i32() as u32,
+        (c3 * s).to_i32() as u32,
+        (c0 * FpuF32(0x4300_0000)).to_i32() as u32,
+    ];
+    let one = FpuF32::ONE;
+    let pos0 = FpuF32(c.bus.read32(pos));
+    let pos1 = FpuF32(c.bus.read32(pos.wrapping_add(4)));
+    let pos2 = FpuF32(c.bus.read32(pos.wrapping_add(8)));
+    let pos3 = FpuF32(c.bus.read32(pos.wrapping_add(12)));
+    let sum_x = pos0 + pos2;
+    let sum_y = pos1 + pos3;
+    let rect0 = FpuF32(c.bus.read32(rect));
+    let rect1 = FpuF32(c.bus.read32(rect.wrapping_add(4)));
+    let rect2 = FpuF32(c.bus.read32(rect.wrapping_add(8)));
+    let rect3 = FpuF32(c.bus.read32(rect.wrapping_add(12)));
+    let rsum_x = rect0 + rect2;
+    let rsum_y = rect1 + rect3;
+    let ctx = c.lw((c.g[GP][0] as u32).wrapping_add(DRAW_CTX)) as u32;
+    let vt = c.lw(ctx.wrapping_add(DRAW_CTX_VTABLE)) as u32;
+    let delta = c.lh(vt.wrapping_add(DRAW_VT_SLOT)) as u32;
+    let draw = c.lw(vt.wrapping_add(DRAW_VT_SLOT + 4)) as u32;
+    // The renderer reads the four 0x30-byte vertices (texture quad, colour, position) through
+    // their address.
+    lend(c, RECT_VERTS, |c, base| {
+        // The texture quads' `w`: the old body copied it from a stack word it never wrote.
+        let stale = c.bus.read32(base.wrapping_add(0xc));
+        let verts: [[u32; 4]; 12] = [
+            [rect0.0, rect1.0, one.0, stale],
+            col,
+            [pos0.0, pos1.0, f.0, one.0],
+            [rsum_x.0, rect1.0, one.0, stale],
+            col,
+            [sum_x.0, pos1.0, f.0, one.0],
+            [rect0.0, rsum_y.0, one.0, stale],
+            col,
+            [pos0.0, sum_y.0, f.0, one.0],
+            [rsum_x.0, rsum_y.0, one.0, stale],
+            col,
+            [sum_x.0, sum_y.0, f.0, one.0],
         ];
-        for (i, v) in col.iter().enumerate() {
-            c.bus.write32(base.wrapping_add(0x10 + 4 * i as u32), *v);
+        for (i, q) in verts.into_iter().enumerate() {
+            c.bus.write128(base.wrapping_add(0x10 * i as u32), quad(q));
         }
-        let one = FpuF32::ONE;
-        let pos0 = FpuF32(c.bus.read32(pos));
-        let pos1 = FpuF32(c.bus.read32(pos.wrapping_add(4)));
-        let pos2 = FpuF32(c.bus.read32(pos.wrapping_add(8)));
-        c.bus.write32(base.wrapping_add(0xc0), pos0.0);
-        c.bus.write32(base.wrapping_add(0xc4), pos1.0);
-        let sum_x = pos0 + pos2;
-        c.bus.write32(base.wrapping_add(0xc8), f.0);
-        c.bus.write32(base.wrapping_add(0xcc), one.0);
-        let pos3 = FpuF32(c.bus.read32(pos.wrapping_add(12)));
-        let t1 = [pos0.0, pos1.0, f.0, one.0];
-        c.bus.write32(base.wrapping_add(0xc0), sum_x.0);
-        let sum_y = pos1 + pos3;
-        c.bus.write32(base.wrapping_add(8), one.0);
-        let t0 = [sum_x.0, pos1.0, f.0, one.0];
-        c.bus.write32(base.wrapping_add(0xc0), pos0.0);
-        c.bus.write32(base.wrapping_add(0xc4), sum_y.0);
-        let v0 = [
-            c.bus.read32(base),
-            c.bus.read32(base.wrapping_add(4)),
-            c.bus.read32(base.wrapping_add(8)),
-            c.bus.read32(base.wrapping_add(0xc)),
-        ];
-        let a0 = [pos0.0, sum_y.0, f.0, one.0];
-        c.bus.write128(base.wrapping_add(0x60), quad(v0));
-        c.bus.write128(base.wrapping_add(0x30), quad(v0));
-        c.bus.write128(base.wrapping_add(0x40), quad(col));
-        c.bus.write128(base.wrapping_add(0x50), quad(t0));
-        c.bus.write128(base.wrapping_add(0x80), quad(a0));
-        c.bus.write32(base.wrapping_add(0xc0), sum_x.0);
-        c.bus.write128(base.wrapping_add(0x90), quad(v0));
-        c.bus.write128(base.wrapping_add(0xa0), quad(col));
-        c.bus.write128(base.wrapping_add(0x70), quad(col));
-        c.bus.write128(base.wrapping_add(0x20), quad(t1));
-        let b0 = [sum_x.0, sum_y.0, f.0, one.0];
-        let rect1 = FpuF32(c.bus.read32(rect.wrapping_add(4)));
-        let rect3 = FpuF32(c.bus.read32(rect.wrapping_add(12)));
-        let rect0 = FpuF32(c.bus.read32(rect));
-        let rect2 = FpuF32(c.bus.read32(rect.wrapping_add(8)));
-        let rsum_y = rect1 + rect3;
-        c.bus.write32(base.wrapping_add(0x60), rect0.0);
-        let rsum_x = rect0 + rect2;
-        c.bus.write32(base.wrapping_add(0x94), rsum_y.0);
-        c.bus.write128(base.wrapping_add(0xb0), quad(b0));
-        c.bus.write32(base.wrapping_add(0x90), rsum_x.0);
-        c.bus.write32(base, rect0.0);
-        c.bus.write32(base.wrapping_add(4), rect1.0);
-        c.bus.write32(base.wrapping_add(0x30), rsum_x.0);
-        c.bus.write32(base.wrapping_add(0x34), rect1.0);
-        c.bus.write32(base.wrapping_add(0x64), rsum_y.0);
-
-        let ctx = c.lw((c.g[GP][0] as u32).wrapping_add(DRAW_CTX)) as u32;
-        let vt = c.lw(ctx.wrapping_add(DRAW_CTX_VTABLE)) as u32;
-        let delta = c.lh(vt.wrapping_add(DRAW_VT_SLOT)) as u32;
-        let draw = c.lw(vt.wrapping_add(DRAW_VT_SLOT + 4)) as u32;
-        let sp = c.g[SP][0];
         let _ = call4(
             c,
             draw,
             0x002e_bb00,
-            [sx(ctx.wrapping_add(delta)), 4, sp, 0],
+            [sx(ctx.wrapping_add(delta)), 4, sx(base), 0],
         )?;
         Ok(())
     })
@@ -589,7 +558,9 @@ fn install_tables(c: &mut Cpu, this: u32, rider: u32, frame: u32, copy: bool, ta
 /// `cBoardTrailFX_Reset` and return the whole incoming `this`.
 pub fn cboard_trail_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<u64> {
     let this = this_full as u32;
-    with_stack(c, 0x140, |c, frame| {
+    // The table copies' addresses are published in the rider: the old frame, its size and
+    // offsets, stays guest memory.
+    lend(c, 0x140, |c, frame| {
         if from_derived != 0 {
             let base = this.wrapping_add(BOARD_VBASE_OFF);
             set_vbase(c, this.wrapping_add(BT_OWNER), base);
@@ -640,7 +611,9 @@ pub fn cboard_trail_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R
 /// table images, no vertex-buffer allocation, and `RiderBase_ResetPowerUpTrail` at the end.
 pub fn rider_base_ctor_power_up_trail(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<u64> {
     let this = this_full as u32;
-    with_stack(c, 0x130, |c, frame| {
+    // The table copies' addresses are published in the rider: the old frame, its size and
+    // offsets, stays guest memory.
+    lend(c, 0x130, |c, frame| {
         if from_derived != 0 {
             let base = this.wrapping_add(POWER_VBASE_OFF);
             set_vbase(c, this.wrapping_add(BT_OWNER), base);
@@ -674,7 +647,9 @@ pub fn rider_base_ctor_power_up_trail(c: &mut Cpu, this_full: u64, from_derived:
 /// `__builtin_delete` when bit 0 is set.
 pub fn c_board_trail_fx_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
     let this = this_full as u32;
-    with_stack(c, 0x130, |c, frame| {
+    // The table copies' addresses are published in the rider: the old frame, its size and
+    // offsets, stays guest memory.
+    lend(c, 0x130, |c, frame| {
         let rider = vbase(c, this.wrapping_add(BT_OWNER));
         install_tables(
             c,
@@ -1051,7 +1026,7 @@ mod tests {
                 ssx3_ee::s09::f_002e4d30__generated,
             );
         }
-        journal_bytes(c, c.g[A2][0] as u32, 0xe0);
+        journal_bytes(c, c.g[A2][0] as u32, RECT_VERTS);
         let ret = c.bus.read64(CFG_RET0);
         finish(c, ret, UNWIND_DRAW);
     }

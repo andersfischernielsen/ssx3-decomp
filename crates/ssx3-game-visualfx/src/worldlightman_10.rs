@@ -13,8 +13,8 @@
 //! part's `_vb$6cRider` word (`*this`, `vbase`/`set_vbase`); the rider's table words at
 //! `+0x6e8`/`+0x6d0`/`+0x6c0` (its vtables) stay guest words, the rider sub-object is at `+0xb0`. When
 //! the argument/flags word is zero they copy the two static table images (`0x0048_87d8`,
-//! 0x48 bytes, and `0x0048_8820`, 0xb0 bytes) into a `with_stack` frame the size of the old one
-//! and patch their entry-8 halfwords with the sign-extended delta; the object fields then point
+//! 0x48 bytes, and `0x0048_8820`, 0xb0 bytes) into lent guest memory (`scratch::lend`) of the old
+//! frame size, at the old offsets, and patch their entry-8 halfwords with the sign-extended delta; the object fields then point
 //! at the frame. Calls into code that is still register-level go by address through
 //! [`call_full`] with whole 64-bit lanes, so the call logs match the generated bodies'.
 //! `RiderBase_ResetAttackFX` clears `PunchFx::active` (`+0xa0`) through the typed part.
@@ -41,6 +41,7 @@ use ssx3_game_base::lighting::{
 };
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::race::rider_handler::with_punch_fx;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_base::world::world_painter_man;
 
@@ -158,17 +159,9 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// A frame the size of the old one: `size` bytes below `sp`; restored only on success so an
-/// unwound callee leaves the frame open as the register-level body did.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let base = (c.g[SP][0] as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let result = f(c, base);
-    if result.is_ok() {
-        c.g[SP][0] = sx(base.wrapping_add(size));
-    }
-    result
-}
+/// The old frame size: the two table copies stay at the old offsets inside lent memory of this
+/// size, so the rider's table words get the old frame's address.
+const ATTACK_FX_FRAME: u32 = 0x130;
 
 /// Copy `chunks` 0x20-byte rows from `src` to `dst` with 64-bit loads/stores, as the old copy
 /// loops do.
@@ -221,7 +214,8 @@ pub fn attached_emitter_type_data_global_ctors2(c: &mut Cpu) -> u32 {
 /// `this`.
 pub fn rider_base_ctor_attack_fx(c: &mut Cpu, this_full: u64, arg_full: u64) -> R<u64> {
     let this = this_full as u32;
-    with_stack(c, 0x130, |c, frame| {
+    // The rider's table words keep the copies' address for the whole body.
+    lend(c, ATTACK_FX_FRAME, |c, frame| -> R<u64> {
         if arg_full != 0 {
             let sub = this.wrapping_add(ATTACK_FX_SUB_OFF);
             set_vbase(c, this, sub);
@@ -270,7 +264,8 @@ pub fn rider_base_ctor_attack_fx(c: &mut Cpu, this_full: u64, arg_full: u64) -> 
 /// at `*this`; if bit 0 is set delete `this`; returns the delete callee's `v0` or zero.
 pub fn rider_base_dtor_attack_fx(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     let this = this_full as u32;
-    with_stack(c, 0x130, |c, frame| {
+    // The rider's table words keep the copies' address for the whole body.
+    lend(c, ATTACK_FX_FRAME, |c, frame| -> R<u64> {
         let rider = vbase(c, this);
         c.sw(rider.wrapping_add(ATTACK_FX_FIELD_TABLE_1), TABLE_1 as u64);
         let rider = vbase(c, this);

@@ -10,8 +10,8 @@
 //! `RiderBase_DtorCheatCode`'s `flags == 0` path copies the cheat list (`0x48` bytes) and table
 //! (`0xb0` bytes) from the image into its own `0x130`-byte stack frame, rebases the `+0x8`
 //! halfwords to `self` and stores the frame addresses in the rider's `+0x6e8`/`+0x6c0` fields
-//! (the compiler's virtual-base fix-up; the pointers dangle after return). This is the accepted
-//! stack-vtable bridge: the scratch frame has the old body's size and layout (`frame+0` list,
+//! (the compiler's virtual-base fix-up; the pointers dangle after return). The copies are lent
+//! guest memory (`scratch::lend`) of the old frame's size and layout (`frame+0` list,
 //! `frame+0x50` table) so the stored addresses and patched halfwords are the same. The two copy
 //! loops keep the old back-edge event checks (`0x002f63ec`/`0x002f6450`).
 //!
@@ -27,6 +27,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -74,19 +75,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored only on success (the
-/// old body leaves it lowered when a callee unwinds).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 #[inline]
@@ -183,7 +171,9 @@ pub fn attached_emitter_type_data_free_part2() {}
 /// `self` and returns the delete operator's whole answer (otherwise zero).
 pub fn rider_base_dtor_cheat_code(c: &mut Cpu, this_full: u64, flags: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, CHEAT_FRAME, |c, frame| -> R<u64> {
+    // The rider keeps the copies' address for the whole body: lent memory of the old frame
+    // size, at the old offsets.
+    lend(c, CHEAT_FRAME, |c, frame| -> R<u64> {
         let data = rd32(c, this);
         wr32(c, data.wrapping_add(CHEAT_LIST_PTR), CHEAT_LIST);
         let data = rd32(c, this);

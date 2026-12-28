@@ -38,6 +38,7 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_board_wake_fx, with_dynamic_spray_fx,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 use ssx3_game_base::wake::{adopt_wake_verts, with_wake_vertex};
 
@@ -313,13 +314,9 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
         let _ = gcall(c, RIDER_CTOR, [rider])?;
     }
 
-    let saved_sp = c.g[SP][0];
-    let zero = from_derived == 0;
-    let base = (saved_sp as u32).wrapping_sub(BOARD_WAKE_FRAME);
-    if zero {
-        c.g[SP][0] = sx(base);
-    }
-    let body = (|| -> R<()> {
+    // `frame`: on the base-constructor path the table copies go into the old frame (its size
+    // and offsets: their addresses are published in the owner's hooks), lent for the body.
+    let body = |c: &mut Cpu, frame: Option<u32>| -> R<()> {
         let owner = vbase(c, this);
         c.bus
             .write32(owner.wrapping_add(OWNER_HOOK_6E8), BOARD_WAKE_TABLE_A);
@@ -330,7 +327,7 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
         c.bus
             .write32(owner.wrapping_add(OWNER_HOOK_6C0), BOARD_WAKE_TABLE_B);
 
-        if zero {
+        if let Some(base) = frame {
             // First table: 0x40-byte loop plus one trailing 8-byte word.
             let mut src = BOARD_WAKE_TABLE_A;
             let end = src.wrapping_add(0x40);
@@ -399,10 +396,11 @@ pub fn cboard_wake_fx_ctor(c: &mut Cpu, this_full: u64, from_derived: u64) -> R<
         with_board_wake_fx(c, this, |w| w.wake_line_segs = -1);
         let _ = call_full(c, BOARD_WAKE_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
         Ok(())
-    })();
-    body?;
-    if zero {
-        c.g[SP][0] = saved_sp;
+    };
+    if from_derived == 0 {
+        lend(c, BOARD_WAKE_FRAME, |c, base| body(c, Some(base)))?;
+    } else {
+        body(c, None)?;
     }
     Ok(this_full)
 }

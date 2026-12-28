@@ -9,7 +9,7 @@
 //! computes its vector operations with [`VuF32`] in the old operation order (the velocity
 //! length runs the old `add/mul/adda/madda/madd/sqrt/waitq` VU0 sequence on the machine) and
 //! reads the two gp-relative `.lit4` factors at their real words; `LensFX_DrawFlareQuad`
-//! fills its colour/position/size/UV buffers in a one-call `with_stack` bridge lent to the
+//! fills its colour/position/size/UV buffers in lent guest memory (`scratch::lend`) for the
 //! renderer's `DrawRotatedSprites` slot (0x003781a0). Floats use [`FpuF32`] in the old
 //! operation order wherever a comparison or a guest value is produced.
 //! The rider handler's `cBoardWakeFX` and `cDynamicSprayFX` parts goes through the typed accessors in `rider_handler`, not raw offsets.
@@ -17,8 +17,8 @@
 //! Typed, awaiting installation (test-only `CANDIDATES`): `cDynamicSprayFX_UpdateEmitter8`
 //! (0x002e1f70). The scatter offset is an owned value
 //! ([`crate::boardwakefx_2::scatter_emit_position_value`]) added to the position in Rust; the
-//! position, the colour (alpha in w) and the velocity it builds are lent, in a one-call
-//! `with_stack` frame, to `DynamicEmitter_SpawnAt` (0x003717c0, still reached by address).
+//! position, the colour (alpha in w) and the velocity it builds are lent (`scratch::lend`) to
+//! `DynamicEmitter_SpawnAt` (0x003717c0, still reached by address).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures
@@ -40,6 +40,7 @@ use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{
     read_board_wake_fx, read_dynamic_spray_fx, with_dynamic_spray_fx,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::wake::with_wake_vertex;
 
@@ -164,18 +165,6 @@ fn vu_length(c: &mut Cpu, src: V4) -> FpuF32 {
     c.vu0().sqrt(4, 0);
     c.vu0().waitq();
     FpuF32(c.vu0().read_ctrl(22))
-}
-
-/// A one-call stack buffer bridge: `bytes` below `sp`, 16-byte aligned, restored on success.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 /// A gcc 2.9x vtable slot `{i16 delta; i16; u32 fn}` at `vt + off`.
@@ -445,61 +434,62 @@ fn update_emitter8(c: &mut Cpu, fx: u32) -> R<()> {
         return Ok(());
     };
 
-    with_stack(c, 0xf0, |c, base| {
-        // alpha = clamp(1.25 level, 0, 1), scaled down while falling.
-        let raw = level * FpuF32(0x3fa0_0000);
-        let mut alpha = if zero.le(raw) { raw.min(one) } else { zero };
+    // alpha = clamp(1.25 level, 0, 1), scaled down while falling.
+    let raw = level * FpuF32(0x3fa0_0000);
+    let mut alpha = if zero.le(raw) { raw.min(one) } else { zero };
+    let velocity = e8_rider_velocity(c, fx)?;
+    let z = c.peek_at(&[velocity], |c| rdf(c, velocity.wrapping_add(E8_VEL_Z)));
+    if z.lt(zero) {
         let velocity = e8_rider_velocity(c, fx)?;
+        let k = rdf(c, gp.wrapping_sub(0x3a58));
         let z = c.peek_at(&[velocity], |c| rdf(c, velocity.wrapping_add(E8_VEL_Z)));
-        if z.lt(zero) {
-            let velocity = e8_rider_velocity(c, fx)?;
-            let k = rdf(c, gp.wrapping_sub(0x3a58));
-            let z = c.peek_at(&[velocity], |c| rdf(c, velocity.wrapping_add(E8_VEL_Z)));
-            let ramp = (z + k).div(k);
-            let ramp = if zero.le(ramp) { ramp.min(one) } else { zero };
-            alpha = alpha * ramp;
-        }
-        let mut colour = lanes(read_dynamic_spray_fx(c, fx, |s| s.colour));
-        colour[3] = VuF32(alpha.0);
+        let ramp = (z + k).div(k);
+        let ramp = if zero.le(ramp) { ramp.min(one) } else { zero };
+        alpha = alpha * ramp;
+    }
+    let mut colour = lanes(read_dynamic_spray_fx(c, fx, |s| s.colour));
+    colour[3] = VuF32(alpha.0);
 
-        // velocity = trail * curve[0x818] + dir * curve[0x81c] + (dir * curve[0x820]) * speed.
-        let trail = e8_rider_velocity(c, fx)?;
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let w_vel = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_VEL)));
-        let along = vscale(c.peek_at(&[trail], |c| rdq(c, trail)), w_vel);
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let w_dir = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_DIR)));
-        let sum = vadd(
-            along,
-            vscale(lanes(read_dynamic_spray_fx(c, fx, |s| s.board_up)), w_dir),
-        );
-        let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
-        let w_fast = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_DIR_SPEED)));
-        let dir_fast = vscale(lanes(read_dynamic_spray_fx(c, fx, |s| s.board_up)), w_fast);
-        let speed = VuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.abs_speed));
-        let vel = vadd(sum, vscale(dir_fast, speed));
+    // velocity = trail * curve[0x818] + dir * curve[0x81c] + (dir * curve[0x820]) * speed.
+    let trail = e8_rider_velocity(c, fx)?;
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let w_vel = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_VEL)));
+    let along = vscale(c.peek_at(&[trail], |c| rdq(c, trail)), w_vel);
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let w_dir = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_DIR)));
+    let sum = vadd(
+        along,
+        vscale(lanes(read_dynamic_spray_fx(c, fx, |s| s.board_up)), w_dir),
+    );
+    let curves = read_dynamic_spray_fx(c, fx, |s| s.spray_data);
+    let w_fast = VuF32(c.bus.read32(curves.wrapping_add(E8_CURVE_DIR_SPEED)));
+    let dir_fast = vscale(lanes(read_dynamic_spray_fx(c, fx, |s| s.board_up)), w_fast);
+    let speed = VuF32::from_f32(read_dynamic_spray_fx(c, fx, |s| s.abs_speed));
+    let vel = vadd(sum, vscale(dir_fast, speed));
 
-        let pos = scatter_emit_position_value(c, fx, pos).pos;
-        wrq(c, base, pos);
-        wrq(c, base.wrapping_add(0x10), colour);
-        wrq(c, base.wrapping_add(0x20), vel);
+    let pos = scatter_emit_position_value(c, fx, pos).pos;
+    // The spawn reads the position, colour and velocity through the pointers: lent guest memory.
+    lend(c, 0x30, |c, at| {
+        wrq(c, at, pos);
+        wrq(c, at.wrapping_add(0x10), colour);
+        wrq(c, at.wrapping_add(0x20), vel);
         c.f[12] = c.bus.read32(gp.wrapping_sub(0x3a54));
         call_full(
             c,
             DYNAMIC_EMITTER_SPAWN_AT,
             [
                 slot,
-                sx(base),
-                sx(base.wrapping_add(0x20)),
-                sx(base.wrapping_add(0x10)),
+                sx(at),
+                sx(at.wrapping_add(0x20)),
+                sx(at.wrapping_add(0x10)),
                 1,
                 0,
                 0,
                 0,
             ],
-        )?;
-        Ok(())
-    })
+        )
+    })?;
+    Ok(())
 }
 
 // --- LensFX_DrawFlareQuad (0x002e2868). --------------------------------------------------------
@@ -590,7 +580,9 @@ pub fn lens_fx_draw_flare_quad(c: &mut Cpu, this_full: u64, idx: u32) -> R<()> {
         c.sh(top.wrapping_add(STATE_TEX), tex as u64);
     }
 
-    with_stack(c, 0x50, |c, base| -> R<()> {
+    // The renderer reads all five buffers through the pointers: lent guest memory, in the old
+    // 16-byte slots.
+    lend(c, 0x50, |c, base| -> R<()> {
         let colour = base;
         let pos_ptr = base.wrapping_add(0x10);
         let size_ptr = base.wrapping_add(0x20);

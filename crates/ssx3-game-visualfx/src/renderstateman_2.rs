@@ -12,12 +12,11 @@
 //!
 //! Floats: the air-streamer renderer runs its scalar operations (alpha fade, the 1/(len-1)²
 //! and 1/count reciprocals, the colour byte conversions) through [`FpuF32`] and its vector
-//! add/subtract and scalar multiply through [`VuF32`] in the old operation order; the vertex
-//! arrays are written at the old stack layout so their bytes are identical. The weather
+//! add/subtract and scalar multiply through [`VuF32`] in the old operation order; the two vertex
+//! arrays the draw slot reads are lent guest memory (`scratch::lend`) at the old `0x1430`-byte frame's addresses. The weather
 //! getters read the query data's typed `WpWeather` fields.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart
-//! from the air-streamer's vertex arrays), stale argument registers for callees that ignore
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale argument registers for callees that ignore
 //! them, volatile FPU/VU0 register leftovers, and event back-edge delivery timing (native
 //! code charges no cycles, so the 60 Hz boundary fixtures never make an event due). Kernel
 //! services: none.
@@ -35,6 +34,7 @@ use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix}
 use ssx3_game_base::race::rider_handler::read_air_streamer_fx;
 use ssx3_game_base::race::{GameModule, read_rider};
 use ssx3_game_base::replay::replay_state;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world_painter::{WpWeather, read_kind};
 
@@ -153,6 +153,8 @@ const AIR_COUNT: u32 = 0x0c;
 const AIR_START: u32 = 0x10;
 #[cfg(test)]
 const AIR_LEN: u32 = 0x14;
+/// The old frame size, kept so the two vertex arrays (`frame` and `frame+0x9c0`) keep their old
+/// addresses: the draw slot reads whole vertices, including words the vertex writer leaves stale.
 const AIR_FRAME: u32 = 0x1430;
 const AIR_ARRAY_STRIDE: u32 = 0x9c0;
 const AIR_VERTEX_SIZE: u32 = 0x30;
@@ -249,18 +251,6 @@ fn call_painter_getter(c: &mut Cpu, target: u32, index: u64) -> R<FpuF32> {
     Ok(FpuF32(c.f[0]))
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes normally.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
 // --- cAirStreamerFX_Render (0x002ef950). -------------------------------------------------------
 
 /// One ribbon vertex at `dst`: colour bytes (`+0x10..+0x1c` from the RGBA colour quad scaled
@@ -324,14 +314,15 @@ fn air_count(c: &mut Cpu, this: u32) -> u64 {
 /// push a GS state (textured with `gfx+0x1044` when `gp+0x1630` is set or the rider is
 /// moving, else flat with `gfx+0x104c`), build the two triangle strips (each point pair
 /// offset along the rider's hip bone, widened along its board-child bone and faded by
-/// `1 - (i/len)²`) into the old `0x1430`-byte frame, draw them through the graphics manager's
+/// `1 - (i/len)²`) into two lent vertex arrays, draw them through the graphics manager's
 /// slot 0x238, and pop the state.
 pub fn c_air_streamer_fx_render(c: &mut Cpu, this: u32) -> R<()> {
     let count_word = air_count(c, this);
     if (count_word as i64) < 2 {
         return Ok(());
     }
-    with_frame(c, AIR_FRAME, |c, frame| -> R<()> {
+    // The two vertex arrays are lent guest memory: the graphics manager's draw slot reads them.
+    lend(c, AIR_FRAME, |c, frame| -> R<()> {
         let gp = c.g[GP][0] as u32;
         let mut alpha_scale = FpuF32(rd32(c, gp.wrapping_sub(GP_AIR_ALPHA)));
         let mut start = FpuF32::ZERO;

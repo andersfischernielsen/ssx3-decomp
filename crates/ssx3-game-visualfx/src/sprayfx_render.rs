@@ -11,8 +11,8 @@
 //! `gvcall` by address; the `t0` / `t1` arguments of those calls are set where the old body set
 //! them.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames and saved registers (a scratch frame
-//! only where a callee reads a buffer, at the old body's offset) and the argument registers the
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers (the one buffer a
+//! callee reads, the spark size pair, is lent guest memory: `scratch::lend`) and the argument registers the
 //! old bodies left stale.
 
 use crate::abi::arg;
@@ -20,12 +20,12 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
 use ssx3_game_base::emitter::read_dyn_emitter;
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{DrawState, read_board_spark_fx, read_dynamic_spray_fx};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -63,16 +63,8 @@ fn copy_bytes<const N: usize>(c: &mut Cpu, from: u32, to: u32) {
     }
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
+/// The two-float size buffer the sprite call reads.
+const SIZE_BUFFER: u32 = 0x10;
 
 // --- Dynamic spray and board spark renderers. ----------------------------------------------------
 
@@ -201,7 +193,8 @@ pub fn board_spark_render(c: &mut Cpu, this: u32) -> R<()> {
         let words = read_board_spark_fx(c, this, |s| state_words(&s.spark_flash_draw_state));
         push_state(c, words);
         init_sprite_statics(c);
-        framed(c, 0x80, |c, buf| {
+        // The sprite call reads the two-float size buffer through its pointer: lent guest memory.
+        lend(c, SIZE_BUFFER, |c, buf| -> R<()> {
             for i in 0..SPARK_QUAD_COUNT {
                 let size = rd32(c, this.wrapping_add(SPARK_SIZES + 4 * i));
                 wr32(c, buf, size);
@@ -263,6 +256,7 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::rider_handler::BoardSparkFx;
     use ssx3_game_base::vbase::adopt_vbase;
 
