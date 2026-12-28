@@ -51,6 +51,7 @@ use ssx3_game_base::replay::{
     FRAME_LIST_AT, FREE_FRAME_LIST_AT, HIGHLIGHT_STRIDE, HIGHLIGHTS_AT, read_frame,
     read_frame_list, read_highlight, read_replay, with_frame, with_highlight, with_replay,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -2610,17 +2611,6 @@ const SN_END: u32 = 0xc;
 #[cfg(test)]
 const SN_NEXT: u32 = 0x18;
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// `gcall` with f12 and f13 set (what the old body leaves there at the call).
 fn gcall_ff(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>, f12: u32, f13: u32) -> R<u32> {
     c.f[12] = f12;
@@ -3445,7 +3435,8 @@ pub fn in_seq_channel_update_tracks(c: &mut Cpu, this: u32, frame: FpuF32, dt: F
         let vtable = rd32(c, track.wrapping_add(CHANNEL_VPTR));
         let delta = c.lh(vtable.wrapping_add(0x18)) as u32;
         let target = rd32(c, vtable.wrapping_add(0x1c));
-        let (r, flags) = framed(c, 0x10, |c, buf| {
+        // The flags word the channel's update fills: guest memory, read once after the call.
+        let (r, flags) = lend(c, 0x10, |c, buf| -> R<(u32, u32)> {
             wr32(c, buf, 0);
             let r = gcall_ff(
                 c,

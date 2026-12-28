@@ -25,7 +25,6 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::guest_struct::GuestField;
 use ssx3_game_base::obj_node::node_instance;
@@ -36,6 +35,7 @@ use ssx3_game_base::replay::{
     frame_addr, highlight_addr, is_playback, read_frame, read_replay, replay_state, with_frame,
     with_highlight, with_replay,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 use ssx3_game_base::view_man::{read_view_man, view_camera};
 use ssx3_game_base::world::find_instance;
@@ -144,17 +144,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The view manager (`SSXApp->Game->view_man`).
 fn view_man(c: &mut Cpu) -> u32 {
     let app = rd32(c, SSX_APP);
@@ -241,43 +230,47 @@ pub fn replay_stream_read(c: &mut Cpu, this: u32, dst: u32, n: u32) -> R<u32> {
 /// virtual read, restore the cursor, and return the (signed) 16-bit id of the header.
 pub fn replay_stream_peek_int(c: &mut Cpu, this: u32) -> R<u32> {
     let cursor = read_frame(c, this, |f| f.read_data);
-    framed(c, 0x40, |c, hdr| {
+    // The virtual read fills the header through the pointer it is lent.
+    let id = lend(c, 0x10, |c, hdr| -> R<u32> {
         gvcall(c, this, 0, VT_READ, &[hdr, 4])?;
-        with_frame(c, this, |f| f.read_data = cursor);
         Ok(c.lh(hdr) as u32)
-    })
+    })?;
+    with_frame(c, this, |f| f.read_data = cursor);
+    Ok(id)
 }
 
 /// `void* ReplayStream_ReadObjectRef(this)` (0x26eb48): read a 32-bit reference and resolve it:
 /// -1 is none; else the instance manager's resolver, else the instance the world has for it.
 pub fn replay_stream_read_object_ref(c: &mut Cpu, this: u32) -> R<u32> {
-    framed(c, 0x30, |c, buf| {
+    // The virtual read fills the id (preset to -1) through the pointer it is lent.
+    let id = lend(c, 0x10, |c, buf| -> R<u32> {
         wr32(c, buf, 0xffff_ffff);
         gvcall(c, this, 0, VT_READ, &[buf, 4])?;
-        let id = rd32(c, buf);
-        if id == 0xffff_ffff {
-            return Ok(0);
-        }
-        let app = rd32(c, SSX_APP);
-        let game = rd32(c, app.wrapping_add(APP_GAME));
-        let manager = c.read_object::<GameModule, _>(game, |g| g.instance_man);
-        let found = gcall(c, RESOLVE_HANDLE, [manager, id])?;
-        if found != 0 {
-            return Ok(found);
-        }
-        Ok(find_instance(c, id))
-    })
+        Ok(rd32(c, buf))
+    })?;
+    if id == 0xffff_ffff {
+        return Ok(0);
+    }
+    let app = rd32(c, SSX_APP);
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    let manager = c.read_object::<GameModule, _>(game, |g| g.instance_man);
+    let found = gcall(c, RESOLVE_HANDLE, [manager, id])?;
+    if found != 0 {
+        return Ok(found);
+    }
+    Ok(find_instance(c, id))
 }
 
 /// `void ReplayStream_WriteObjectRef(out, obj)` (0x26ecd8): write the object's id (or -1) as four
 /// bytes through the stream's virtual write.
 pub fn replay_stream_write_object_ref(c: &mut Cpu, out: u32, obj: u32) -> R<()> {
-    framed(c, 0x20, |c, buf| {
-        let id = if obj == 0 {
-            0xffff_ffff
-        } else {
-            rd32(c, obj + OBJ_ID)
-        };
+    let id = if obj == 0 {
+        0xffff_ffff
+    } else {
+        rd32(c, obj + OBJ_ID)
+    };
+    // The virtual write reads the id through the pointer it is lent.
+    lend(c, 0x10, |c, buf| -> R<()> {
         wr32(c, buf, id);
         gvcall(c, out, 0, VT_WRITE, &[buf, 4])?;
         Ok(())
@@ -287,17 +280,17 @@ pub fn replay_stream_write_object_ref(c: &mut Cpu, out: u32, obj: u32) -> R<()> 
 /// `void ReplayStream_WriteNodeRef(out, node)` (0x26ed28): write `{ u32 id; u16 type; }` (the
 /// object's id and type, or -1 and 0 for a node that points at none) through the virtual write.
 pub fn replay_stream_write_node_ref(c: &mut Cpu, out: u32, node: u32) -> R<()> {
-    framed(c, 0x20, |c, rec| {
-        wr32(c, rec, 0xffff_ffff);
-        let obj = node_instance(c, node);
-        if obj == 0 {
-            c.sh(rec + 4, 0);
-        } else {
-            let id = rd32(c, obj + OBJ_ID);
-            wr32(c, rec, id);
-            let ty = c.lhu(obj + OBJ_TYPE);
-            c.sh(rec + 4, ty);
-        }
+    let obj = node_instance(c, node);
+    let (id, ty) = if obj == 0 {
+        (0xffff_ffff, 0)
+    } else {
+        (rd32(c, obj + OBJ_ID), c.lhu(obj + OBJ_TYPE))
+    };
+    // The virtual write reads the record through the pointer it is lent (its last two bytes are
+    // padding, unwritten as in the old body).
+    lend(c, 0x10, |c, rec| -> R<()> {
+        wr32(c, rec, id);
+        c.sh(rec + 4, ty);
         gvcall(c, out, 0, VT_WRITE, &[rec, 8])?;
         Ok(())
     })
@@ -737,27 +730,27 @@ pub fn replay_save_resume_snapshot(c: &mut Cpu, this: u32) -> R<()> {
     if read_replay(c, this, |r| r.save_frame) != 0 {
         return Ok(());
     }
-    framed(c, 0x30, |c, desc| {
-        c.sh(desc, 1);
+    let snapshot = record_snapshot(c, this, 1)?;
+    with_replay(c, this, |r| r.save_frame = snapshot);
+    gcall(c, REPLAY_ADD_SNAPSHOT, [this, snapshot])?;
+    Ok(())
+}
+
+/// `Replay_RecordSnapshot(this, &{key, 0, 0})`: the descriptor is lent to the call.
+fn record_snapshot(c: &mut Cpu, this: u32, key: u32) -> R<u32> {
+    lend(c, 0x10, |c, desc| {
+        c.sh(desc, key as u64);
         c.sb(desc + 2, 0);
         c.sb(desc + 3, 0);
-        let snapshot = gcall(c, REPLAY_RECORD_SNAPSHOT, [this, desc])?;
-        with_replay(c, this, |r| r.save_frame = snapshot);
-        gcall(c, REPLAY_ADD_SNAPSHOT, [this, snapshot])?;
-        Ok(())
+        gcall(c, REPLAY_RECORD_SNAPSHOT, [this, desc])
     })
 }
 
 /// `Replay_RecordSnapshot(this, {key, 0, 0})` then `Replay_AddSnapshot(this, result)`.
 fn push_snapshot(c: &mut Cpu, this: u32, key: u32) -> R<()> {
-    framed(c, 0x30, |c, desc| {
-        c.sh(desc, key as u64);
-        c.sb(desc + 2, 0);
-        c.sb(desc + 3, 0);
-        let snapshot = gcall(c, REPLAY_RECORD_SNAPSHOT, [this, desc])?;
-        gcall(c, REPLAY_ADD_SNAPSHOT, [this, snapshot])?;
-        Ok(())
-    })
+    let snapshot = record_snapshot(c, this, key)?;
+    gcall(c, REPLAY_ADD_SNAPSHOT, [this, snapshot])?;
+    Ok(())
 }
 
 /// The step command (`0x6a` / `0x6b`, `0x67`, `0x66`'s unpause): the command to queue given the
@@ -1266,24 +1259,24 @@ pub fn replay_set_controller_index(c: &mut Cpu, this: u32, index: u32) {
 /// (keep `0xffff0300`, take `type & 0xfcff`). As the old body does, a missing node is written
 /// through address 0 (the stores at 0x8 and 0xc).
 pub fn replay_stream_read_node_ref(c: &mut Cpu, stream: u32, owner: u32) -> R<u32> {
-    framed(c, 0x40, |c, rec| {
+    // The virtual read fills the record (id preset to -1) through the pointer it is lent.
+    let (id, kind) = lend(c, 0x10, |c, rec| -> R<(u32, u32)> {
         wr32(c, rec, 0xffff_ffff);
         gvcall(c, stream, 0, VT_READ, &[rec, 8])?;
-        let id = rd32(c, rec);
-        if id == 0xffff_ffff {
-            return Ok(0);
-        }
-        let node = find_instance(c, id);
-        wr32(c, node.wrapping_add(0xc), owner);
-        let flags = rd32(c, node.wrapping_add(8));
-        let kind = c.lhu(rec + 4) as u32;
-        wr32(
-            c,
-            node.wrapping_add(8),
-            (flags & 0xffff_0300) | (kind & 0xfcff),
-        );
-        Ok(node)
-    })
+        Ok((rd32(c, rec), c.lhu(rec + 4) as u32))
+    })?;
+    if id == 0xffff_ffff {
+        return Ok(0);
+    }
+    let node = find_instance(c, id);
+    wr32(c, node.wrapping_add(0xc), owner);
+    let flags = rd32(c, node.wrapping_add(8));
+    wr32(
+        c,
+        node.wrapping_add(8),
+        (flags & 0xffff_0300) | (kind & 0xfcff),
+    );
+    Ok(node)
 }
 
 /// `void Replay_dtor(Replay* this, int flags)` (0x26f088, `cReplay::~cReplay`): stop a running
@@ -1322,21 +1315,24 @@ pub fn replay_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
 /// the stream's buffer, step `*pp` past the packed bytes, set the end after the decoded bytes and
 /// rewind the read cursor. Returns 1.
 pub fn replay_stream_decompress(c: &mut Cpu, stream: u32, pp: u32, src: u32) -> R<u32> {
-    framed(c, 0x40, |c, header| {
+    // The tag and the packed size are copied into a lent header; the size is read back once.
+    // The header sits where the old `0x40`-byte frame put it (`sp - 0x40`): a copy that does not
+    // write (a faked `EA_MemCopy`) leaves the size the stack held there, as in the old body.
+    let packed_size = lend(c, 0x40, |c, header| -> R<u32> {
         gcall(c, REPLAY_STREAM_WRITE, [header, src, 4])?;
         let packed = rd32(c, pp);
         gcall(c, REPLAY_STREAM_WRITE, [header + 4, packed, 4])?;
-        let packed = rd32(c, pp).wrapping_add(4);
-        wr32(c, pp, packed);
-        let buffer = read_frame(c, stream, |f| f.block);
-        let size = gcall(c, HUFF_DECODE, [packed, 0, buffer])?;
-        let packed_size = rd32(c, header + 4);
-        let after = rd32(c, pp).wrapping_add(packed_size);
-        wr32(c, pp, after);
-        with_frame(c, stream, |f| f.write_data = f.block.wrapping_add(size));
-        gcall(c, REPLAY_STREAM_REWIND_READ, [stream])?;
-        Ok(1)
-    })
+        Ok(rd32(c, header + 4))
+    })?;
+    let packed = rd32(c, pp).wrapping_add(4);
+    wr32(c, pp, packed);
+    let buffer = read_frame(c, stream, |f| f.block);
+    let size = gcall(c, HUFF_DECODE, [packed, 0, buffer])?;
+    let after = rd32(c, pp).wrapping_add(packed_size);
+    wr32(c, pp, after);
+    with_frame(c, stream, |f| f.write_data = f.block.wrapping_add(size));
+    gcall(c, REPLAY_STREAM_REWIND_READ, [stream])?;
+    Ok(1)
 }
 
 /// `void Replay_RestoreResumeSnapshot(Replay* this)` (0x26f850, `popReplaySaveFrame`): restore the
@@ -1547,6 +1543,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, adopt_stale, elf_image, store32};
     use crate::sections;
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::replay::{
         HIGHLIGHTS, Replay, ReplayFrame, ReplayFrameList, ReplayHighlight,
     };

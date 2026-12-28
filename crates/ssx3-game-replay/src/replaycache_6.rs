@@ -18,8 +18,8 @@
 //! their four argument registers on.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames (the
-//! one-word `flags` and Huffman size buffers are scratch frames of 0x10 bytes, as the old
-//! frames left below their saved `ra`), the stale argument registers the old bodies pass on to
+//! one-word `flags` and Huffman size buffers are lent guest memory of 0x10 bytes,
+//! `scratch::lend`), the stale argument registers the old bodies pass on to
 //! callees that take fewer arguments, the jump-out of `Replay_WriteSaveBlock` for a table entry
 //! that is none of the twelve real targets (the table in the image holds only those), the
 //! `Replay_DebugPrintfStub` register spill (it lands in the stack window), and the register
@@ -39,6 +39,7 @@ use ssx3_game_base::inseq_state::{
     with_script_player_entity,
 };
 use ssx3_game_base::replay::{Replay, read_frame, read_replay, with_replay};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -167,17 +168,6 @@ fn rd8(c: &mut Cpu, a: u32) -> u32 {
     c.lbu(a) as u32
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (a buffer a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Functions. ---------------------------------------------------------------------------------
 
 /// `void* InSeq_HeapNew(base, heap)` (0x272488): `InSeq_HeapAlloc(heap, base + header)` with the
@@ -275,7 +265,8 @@ fn input_cache_slot(c: &mut Cpu, replay: u32, index: u32) -> u32 {
 /// Huffman-encode the pending block into `tmp + 4`, store the size word at `tmp` and emit it
 /// (`Replay_SaveWriteSnapshot` and `_SaveWriteCache` share this).
 fn encode_and_emit(c: &mut Cpu, this: u32, block: u32, len: u32, tmp: u32) -> R<()> {
-    let size = framed(c, 0x10, |c, buf| {
+    // The word `Huffman_Encode` is handed: guest memory.
+    let size = lend(c, 0x10, |c, buf| {
         wr32(c, buf, 0);
         gcall(c, HUFFMAN_ENCODE, [block, len, tmp.wrapping_add(4), buf])
     })?;
@@ -593,7 +584,8 @@ pub fn in_seq_channel_start(c: &mut Cpu, this: u32) -> R<u32> {
                 let vtable = rd32(c, object.wrapping_add(4));
                 let delta = c.lh(vtable.wrapping_add(8)) as u32;
                 let target = rd32(c, vtable.wrapping_add(0xc));
-                let (result, flags) = framed(c, 0x10, |c, buf| {
+                // The flags word the channel's start fills: guest memory, read once after it.
+                let (result, flags) = lend(c, 0x10, |c, buf| -> R<(u32, u32)> {
                     wr32(c, buf, 0);
                     let r = gcall(c, target, [object.wrapping_add(delta), record, this, buf])?;
                     Ok((r, rd32(c, buf)))
