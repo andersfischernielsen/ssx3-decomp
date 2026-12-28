@@ -10,7 +10,9 @@
 //! algorithm has its vtable word (`+0x10`), kind (`+0xc`), default state quad (`+0x30`) and
 //! angles; the controller has the list-head pointer at `+0x8`, each node its algorithm (`+0`),
 //! progress (`+0x4`), weight (`+0xc`) and next node (`+0x14`), and each algorithm its vtable
-//! (`+0x10`, update slot at byte offset `+0x28`) and script-object pointer (`+0x14`).
+//! (`+0x10`, update slot at byte offset `+0x28`) and script-object pointer (`+0x14`). The
+//! script object (`cScriptObjCamera`) is typed: the update reads its weight (`mWeight`) through
+//! [`ScriptObjCamera`](ssx3_game_base::script_engine::ScriptObjCamera).
 //!
 //! Calls into code that is still register-level (the script-camera constructor, the wobble
 //! methods, `Math_SinCos`, `Mat4_ToPosQuat`, `operator delete`, the virtual methods) stay
@@ -37,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::script_engine::read_script_obj_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -95,7 +98,6 @@ const NODE_ALGO: u32 = 0x0;
 const NODE_PROGRESS: u32 = 0x4;
 const NODE_WEIGHT: u32 = 0xc;
 const NODE_NEXT: u32 = 0x14;
-const SCRIPT_OBJ_PROGRESS: u32 = 0x18;
 /// The virtual `Update(this)` slot of a camera algorithm (and its function word).
 const VT_UPDATE: u32 = 0x28;
 
@@ -371,7 +373,7 @@ pub fn math_wrap_angle_clamp_half_pi(c: &mut Cpu, angle: u32) {
 // --- ScriptCamController_Update. ---------------------------------------------------------------
 
 /// `void ScriptCamController::Update(this)` (0x169368): for every algorithm node of the list
-/// at `this + 0x8`, read its script object's progress (`+0x18`), store it as the node's
+/// at `this + 0x8`, read its script camera's weight (`mWeight`), store it as the node's
 /// `progress` (`+0x4`) and the smoothstep `3p^2 - 2p^3` clamped to 1.0 as its `weight` (`+0xc`),
 /// then call the algorithm's virtual update slot (`+0x28` with its signed `this` delta).
 /// The algorithm, vtable and next node are read after each call that can change them.
@@ -385,7 +387,7 @@ pub fn script_cam_controller_update(c: &mut Cpu, this: u32) -> R<()> {
     loop {
         let algo = rd32(c, node.wrapping_add(NODE_ALGO));
         let script_obj = gcall(c, SCRIPT_CAMERA_ALGO_GET_SCRIPT_OBJ, [algo])?;
-        let t = FpuF32(rd32(c, script_obj.wrapping_add(SCRIPT_OBJ_PROGRESS)));
+        let t = FpuF32::from_f32(read_script_obj_camera(c, script_obj, |o| o.weight));
         let sq = t * t;
         let raw = sq * three - (sq + sq) * t;
         wr32(c, node.wrapping_add(NODE_PROGRESS), t.0);
@@ -510,10 +512,15 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_game_base::script_engine::ScriptObjCamera;
 
     const SEEDS: u32 = 200;
     /// The algorithm's script-object pointer held by `ScriptCameraAlgo_GetScriptObj`.
     const ALGO_SCRIPT_OBJ: u32 = 0x14;
+    /// The script camera's (`cScriptObjCamera`) weight, where the fixture writes it raw.
+    const SCRIPT_OBJ_PROGRESS: u32 = 0x18;
+    /// One script camera per node (`cScriptObjCamera` is 0x80 bytes).
+    const SCRIPT_STRIDE: u32 = 0x80;
     /// The gate word of this unit's fakes (the real bodies run when it is off) and where the
     /// wrappers store `v0` / `f0`.
     const GATE: u32 = DATA + 0x4720;
@@ -891,7 +898,7 @@ mod tests {
                 fill(c, r, UPD_LIST, 0x20 / 4);
                 fill(c, r, UPD_NODES, 4 * 0x40 / 4);
                 fill(c, r, UPD_ALGOS, 4 * 0x40 / 4);
-                fill(c, r, UPD_SCRIPTS, 4 * 0x40 / 4);
+                fill(c, r, UPD_SCRIPTS, 4 * SCRIPT_STRIDE / 4);
                 fill(c, r, UPD_VTS, 4 * 0x40 / 4);
                 put32(c, UPD_CTRL + CTRL_LIST, UPD_LIST);
                 let nodes = seed % 5;
@@ -899,7 +906,7 @@ mod tests {
                 for i in 0..nodes {
                     let node = UPD_NODES + 0x40 * i;
                     let algo = UPD_ALGOS + 0x40 * i;
-                    let script = UPD_SCRIPTS + 0x40 * i;
+                    let script = UPD_SCRIPTS + SCRIPT_STRIDE * i;
                     let vt = UPD_VTS + 0x40 * i;
                     let delta = (r.next_u32() as i16 as i32 & !3) as u32;
                     c.bus.write16(vt + VT_UPDATE, delta as u16);
@@ -919,6 +926,11 @@ mod tests {
                         _ => rf(r),
                     };
                     put32(c, script + SCRIPT_OBJ_PROGRESS, progress);
+                    // Half the seeds: the script cameras are live typed objects with wrong
+                    // bytes behind them.
+                    if (seed / 5) % 2 == 1 {
+                        crate::difftest::adopt_stale::<ScriptObjCamera>(c, script);
+                    }
                 }
                 args(c, &[UPD_CTRL]);
             },

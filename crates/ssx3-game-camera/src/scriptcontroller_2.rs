@@ -4,12 +4,14 @@
 //! subject script camera algorithm's constructor, reset-for-rider and reset.
 //!
 //! The script camera algorithm objects stay in guest RAM where the register-level camera code
-//! still reads them, through named offsets. Calls into code that is still register-level (the
-//! script camera field reads, the wobble jitterer, `Math_SinCos`, `Mat4_ToPosQuat`, the base
-//! script algorithm constructor and its virtual methods) stay `gcall`/`gvcall`s by address, so
-//! the call logs match the old bodies'. Scratch buffers a register-level callee fills (the sine /
-//! cosine pairs and the translation / matrix buffers) live in a frame below `sp` at the old
-//! offsets and sizes.
+//! still reads them, through named offsets. The script camera object the target algorithm
+//! follows (`cScriptObjCamera`) is typed
+//! ([`ScriptObjCamera`](ssx3_game_base::script_engine::ScriptObjCamera)); its entity camera stays
+//! guest. Calls into code that is still register-level (the script camera field reads, the
+//! wobble jitterer, `Math_SinCos`, `Mat4_ToPosQuat`, the base script algorithm constructor and
+//! its virtual methods) stay `gcall`/`gvcall`s by address, so the call logs match the old
+//! bodies'. Scratch buffers a register-level callee fills (the sine / cosine pairs and the
+//! translation / matrix buffers) live in a frame below `sp` at the old offsets and sizes.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order; the VU0 macro code
 //! (vector add / subtract / scale by a register, the matrix-vector products and the rotation
@@ -25,11 +27,12 @@
 
 use crate::abi::{arg, arg64, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::script_engine::read_script_obj_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,15 +79,10 @@ const SC_X4: u32 = 0x4;
 const SC_X8: u32 = 0x8;
 const SC_ALGORITHM_TYPE: u32 = 0xc;
 const SC_VTABLE: u32 = 0x10;
-/// The target algorithm's rig pointer; its own track pointer at `+0x14`; the track's camera
-/// pointer at `+0x8`; the rig's orbit matrix at `+0x30` and its pitch / A / B offsets.
+/// The target algorithm's script camera (the rig: typed, its camera entity, base transform and
+/// rotations); the entity camera's (raw) script entity at `+0x8`.
 const SC_TARGET_RIG: u32 = 0x14;
-const RIG_TRACK: u32 = 0x14;
 const TRACK_CAM: u32 = 0x8;
-const RIG_MATRIX: u32 = 0x30;
-const RIG_PITCH: u32 = 0x70;
-const RIG_A: u32 = 0x74;
-const RIG_B: u32 = 0x78;
 /// The position and look-at vectors, the three angles and the ten target track fields.
 const SC_POS: u32 = 0x20;
 const SC_TARGET: u32 = 0x30;
@@ -280,8 +278,8 @@ fn rotate_axis(
 pub fn target_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     framed(c, 0xb0, |c, buf| {
         let rig = rd32(c, this + SC_TARGET_RIG);
-        let track = rd32(c, rig + RIG_TRACK);
-        let cam = rd32(c, track + TRACK_CAM);
+        let track = read_script_obj_camera(c, rig, |o| o.camera_entity);
+        let cam = rd32(c, track.wrapping_add(TRACK_CAM));
         let f = gcall(c, SCRIPT_CAM_TARGET_GET_POS, [cam])?;
         let v0 = rdf(c, f);
         let v1 = rdf(c, f + 4);
@@ -297,11 +295,18 @@ pub fn target_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
         let r60 = rdf(c, this + SC_R60);
         let f1 = rdf(c, f + 4);
         let rig_ptr = rd32(c, this + SC_TARGET_RIG);
+        let (rig_matrix, rig_pitch, rig_a, rig_b) = read_script_obj_camera(c, rig_ptr, |o| {
+            (
+                o.base_transform,
+                FpuF32::from_f32(o.base_rot_x),
+                FpuF32::from_f32(o.base_rot_y),
+                FpuF32::from_f32(o.base_rot_z),
+            )
+        });
         let r60rad = r60 * deg;
         wrf(c, this + SC_X8, f1);
         wrf(c, this + SC_ROLL, roll);
         let r5c = rdf(c, this + SC_R5C);
-        let rig_b = rdf(c, rig_ptr + RIG_B);
         let r5crad = r5c * deg;
         let r64 = rdf(c, this + SC_R64);
         let yaw = r60rad + rig_b;
@@ -310,20 +315,13 @@ pub fn target_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
         let oy = rdf(c, this + SC_OY);
         let oz = rdf(c, this + SC_OZ);
         wrf(c, this + SC_YAW, yaw);
-        let rig_a = rdf(c, rig_ptr + RIG_A);
         let x48 = r5crad + rig_a;
         wrf(c, this + SC_X48, x48);
-        let rig_pitch = rdf(c, rig_ptr + RIG_PITCH);
         let pitch = r64rad + rig_pitch;
         wrf(c, this + SC_PITCH, pitch);
 
         let v = [vu(ox), vu(oy), vu(oz), VuF32::ONE];
-        let m = [
-            rdq(c, rig_ptr + RIG_MATRIX),
-            rdq(c, rig_ptr + RIG_MATRIX + 0x10),
-            rdq(c, rig_ptr + RIG_MATRIX + 0x20),
-            rdq(c, rig_ptr + RIG_MATRIX + 0x30),
-        ];
+        let m = rig_matrix.map(lanes);
         wrq(c, this + SC_POS, vecmat(&m, v));
 
         c.f[12] = rdf(c, this + SC_YAW).0;
@@ -517,7 +515,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
+    use ssx3_game_base::script_engine::ScriptObjCamera;
+
+    /// The script camera's (`cScriptObjCamera`) camera entity, base transform and rotations,
+    /// where the fixture writes them raw.
+    const RIG_TRACK: u32 = 0x14;
+    const RIG_MATRIX: u32 = 0x30;
+    const RIG_PITCH: u32 = 0x70;
+    const RIG_A: u32 = 0x74;
+    const RIG_B: u32 = 0x78;
 
     const SEEDS: u32 = 80;
     /// The gate word of this unit's fakes (the real bodies run when it is off).
@@ -705,7 +712,7 @@ mod tests {
     /// matrix and degree offsets, the two returned position floats, and the degree-to-radian
     /// literal. Reaches the whole straight-line body and all six calls; the unwind branches after
     /// the calls are not reached because the gated fakes always return.
-    fn fix_target_update(c: &mut Cpu, r: &mut Rng, _seed: u32) {
+    fn fix_target_update(c: &mut Cpu, r: &mut Rng, seed: u32) {
         fill(c, r, SELF, 0x40);
         fill(c, r, RIG, 0x40);
         fill(c, r, TRACK, 0x10);
@@ -719,6 +726,10 @@ mod tests {
         put32(c, RIG + RIG_PITCH, rf(r));
         put32(c, RIG + RIG_A, rf(r));
         put32(c, RIG + RIG_B, rf(r));
+        // Half the seeds: the rig is a live typed object with wrong bytes behind it.
+        if seed % 2 == 1 {
+            adopt_stale::<ScriptObjCamera>(c, RIG);
+        }
         for i in 0..10u32 {
             put32(c, CTAB + 4 * i, rf(r));
         }

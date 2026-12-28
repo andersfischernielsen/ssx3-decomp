@@ -4,16 +4,20 @@
 //! `CameraTriggerList_ctor` (0x16bee8) and `SubjectScriptCameraAlgo_Update`
 //! (0x16a510).
 //!
-//! The script camera (`sScrCam`, 0x90 bytes), the script controller, the script
-//! object chain and the algorithm lists stay in guest RAM where the
+//! The script camera (`sScrCam`, 0x90 bytes), the script controller, the
+//! entity cameras and the algorithm lists stay in guest RAM where the
 //! register-level code still reads them, through named offsets (`SC_*`,
-//! `HDR_*`, `RIDER_*`, etc.). Calls into code that is still register-level (the
-//! camera header/track reads, the subject-rider lookup, the rider's virtual
-//! quad getter, `Math_SinCos`, `Math_Atan`, the two wobble updates and the
-//! allocation / constructor chain) stay `gcall` / `gvcall`s by address, so the
-//! call logs match the old bodies'. Scratch a legacy callee fills (the two sine
-//! / cosine pair words `Math_SinCos` writes) lives in a 0x130-byte frame below
-//! `sp` at the old offsets.
+//! `HDR_*`, `RIDER_*`, etc.). The script camera object (`cScriptObjCamera`)
+//! is typed
+//! ([`ScriptObjCamera`](ssx3_game_base::script_engine::ScriptObjCamera): its
+//! camera entity, algorithm, base transform and rotations). Calls into code
+//! that is still register-level (the camera header/track reads, the
+//! subject-rider lookup, the rider's virtual quad getter, `Math_SinCos`,
+//! `Math_Atan`, the two wobble updates and the allocation / constructor chain)
+//! stay `gcall` / `gvcall`s by address, so the call logs match the old bodies'.
+//! Scratch a legacy callee fills (the two sine / cosine pair words
+//! `Math_SinCos` writes) lives in a 0x130-byte frame below `sp` at the old
+//! offsets.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order;
 //! the VU0 macro code (vector add / subtract / scale by a register, the
@@ -30,12 +34,13 @@
 
 use crate::abi::{arg, set_ret};
 use crate::call::{Unwound, gcall, gvcall};
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::script_engine::{read_script_obj_camera, with_script_obj_camera};
 
 type R<T> = Result<T, Unwound>;
 
@@ -90,10 +95,9 @@ const GAME_RACE: u32 = 0x0c;
 #[cfg(test)]
 const RACE_RIDERS: u32 = 0x28;
 
-/// The script camera controller (`ScriptCamController`) and the script camera object's chain.
+/// The script camera controller's (`ScriptCamController`) active flag, and the entity camera's
+/// (raw) script entity.
 const CTRL_ACTIVE: u32 = 0x18;
-const CTRL_ALGORITHM: u32 = 0x1c;
-const CAMERA_SCRIPT_HOLDER: u32 = 0x14;
 const CAMERA_CHANNEL_ID: u32 = 0x8;
 
 /// The script camera object (`sScrCam`) fields.
@@ -118,14 +122,8 @@ const SC_R68: u32 = 0x68;
 const SC_R6C: u32 = 0x6c;
 const SC_JITTERER: u32 = 0x70;
 
-/// The script object chain to the camera entity (`script->holder->camera`) and its rotation
-/// fields and base transform.
-const SCRIPT_OBJ_HOLDER: u32 = 0x14;
+/// The entity camera's (raw, `script->camera_entity`) script entity, and that entity's context.
 const HOLDER_CAMERA: u32 = 0x8;
-const SCRIPT_ROT_X: u32 = 0x70;
-const SCRIPT_ROT_Y: u32 = 0x74;
-const SCRIPT_ROT_Z: u32 = 0x78;
-const SCRIPT_MATRIX: u32 = 0x30;
 const CAMERA_CONTEXT: u32 = 0x8;
 
 /// The camera header fields.
@@ -311,10 +309,11 @@ fn script_camera_new(c: &mut Cpu, size: u32, tag: u32, ctor: u32) -> R<u32> {
 /// `void ScriptCamController_StartScriptCamera(ScriptCamController* this, ScriptCam* cam)`
 /// (0x169190): read the script camera's kind through its channel id (0 manual, 1 target,
 /// 2 subject, 3 algorithmic), allocate and construct that algorithm, hand it the camera
-/// (`SetScriptObj`), store it at `cam + 0x1c`, push it on the controller with arg 1 and mark the
-/// controller active (`this + 0x18 = 1`). Other kinds do nothing.
+/// (`SetScriptObj`), store it as the camera's algorithm (`mpCameraAlgorithm`), push it on the
+/// controller with arg 1 and mark the controller active (`this + 0x18 = 1`). Other kinds do
+/// nothing.
 pub fn script_cam_controller_start_script_camera(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
-    let holder = rd32(c, cam.wrapping_add(CAMERA_SCRIPT_HOLDER));
+    let holder = read_script_obj_camera(c, cam, |o| o.camera_entity);
     let channel = rd32(c, holder.wrapping_add(CAMERA_CHANNEL_ID));
     let _ = gcall(c, IN_SEQ_CHANNEL_GET_ID, [channel])?;
     let v1 = c.g[V0][0];
@@ -357,7 +356,7 @@ pub fn script_cam_controller_start_script_camera(c: &mut Cpu, this: u32, cam: u3
         _ => return Ok(()),
     };
     gcall(c, SET_SCRIPT_OBJ, [algo, cam])?;
-    wr32(c, cam.wrapping_add(CTRL_ALGORITHM), algo);
+    with_script_obj_camera(c, cam, |o| o.algorithm = algo);
     gcall(c, PUSH_ALGORITHM, [this, algo, 1])?;
     wr32(c, this.wrapping_add(CTRL_ACTIVE), 1);
     Ok(())
@@ -378,7 +377,7 @@ pub fn algorithmic_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
 
 fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let script = rd32(c, this.wrapping_add(SC_SCRIPT_OBJ));
-    let holder = rd32(c, script.wrapping_add(SCRIPT_OBJ_HOLDER));
+    let holder = read_script_obj_camera(c, script, |o| o.camera_entity);
     let cam = rd32(c, holder.wrapping_add(HOLDER_CAMERA));
     let header = gcall(c, CAMERA_HEADER_ALGORITHMIC, [cam])?;
     let engine = rd32(c, GP_BASE.wrapping_sub(GP_SCRIPT_ENGINE));
@@ -409,7 +408,7 @@ fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let script = rd32(c, this.wrapping_add(SC_SCRIPT_OBJ));
     let r60_rad = r60 * deg;
     wrf(c, this.wrapping_add(SC_ROLL), roll);
-    let rot_x = rdf(c, script.wrapping_add(SCRIPT_ROT_X));
+    let rot_x = FpuF32::from_f32(read_script_obj_camera(c, script, |o| o.base_rot_x));
     let pitch = r60_rad + rot_x;
     wrf(c, this.wrapping_add(SC_PITCH), pitch);
 
@@ -466,8 +465,12 @@ fn algo_update(c: &mut Cpu, this: u32, buf: u32) -> R<()> {
     let script = rd32(c, this.wrapping_add(SC_SCRIPT_OBJ));
     let model = read_rider(c, rider, |x| x.anim_model);
     let scale = quad(read_model(c, model, |m| m.scale));
-    let rot_z = rdf(c, script.wrapping_add(SCRIPT_ROT_Z));
-    let rot_y = rdf(c, script.wrapping_add(SCRIPT_ROT_Y));
+    let (rot_y, rot_z) = read_script_obj_camera(c, script, |o| {
+        (
+            FpuF32::from_f32(o.base_rot_y),
+            FpuF32::from_f32(o.base_rot_z),
+        )
+    });
     let pit = pitch + rot_z;
     let yaw = yaw + rot_y;
     let rp = gvcall(c, rider.wrapping_add(RIDER_CAMERA_OBJ), 0, 5, &NO_ARGS)?;
@@ -598,14 +601,14 @@ pub fn camera_trigger_list_ctor(c: &mut Cpu, this: u32) -> u32 {
 /// from `pos - target` and updates the two wobble jitterers.
 pub fn subject_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     let script = rd32(c, this.wrapping_add(SC_SCRIPT_OBJ));
-    let holder = rd32(c, script.wrapping_add(SCRIPT_OBJ_HOLDER));
+    let holder = read_script_obj_camera(c, script, |o| o.camera_entity);
     let cam = rd32(c, holder.wrapping_add(HOLDER_CAMERA));
     let header = gcall(c, CAMERA_HEADER_SUBJECT, [cam])?;
     let engine = rd32(c, GP_BASE.wrapping_sub(GP_SCRIPT_ENGINE));
     let subject = c.lb(header.wrapping_add(HDR_SUBJECT_SUBJECT)) as u32;
     let context = rd32(c, cam.wrapping_add(CAMERA_CONTEXT));
-    let script = rd32(c, this.wrapping_add(SC_SCRIPT_OBJ));
-    let s4 = script.wrapping_add(SCRIPT_MATRIX);
+    // The script camera whose base transform places the target.
+    let basis = rd32(c, this.wrapping_add(SC_SCRIPT_OBJ));
     let _ = gcall(c, SCRIPT_ENGINE_RIDER, [engine, subject, context])?;
     let near = rdf(c, header.wrapping_add(HDR_NEAR));
     let rider_wide = c.g[V0][0];
@@ -632,7 +635,7 @@ pub fn subject_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     wrf(c, this.wrapping_add(SC_ROLL), roll);
     let r60_rad = r60 * deg;
     let old_w = rdf(c, this.wrapping_add(SC_TARGET_W));
-    let rot_x = rdf(c, script.wrapping_add(SCRIPT_ROT_X));
+    let rot_x = FpuF32::from_f32(read_script_obj_camera(c, script, |o| o.base_rot_x));
     let ox = rdf(c, this.wrapping_add(SC_OX));
     let oy = rdf(c, this.wrapping_add(SC_OY));
     let pitch = r60_rad + rot_x;
@@ -640,12 +643,7 @@ pub fn subject_script_camera_algo_update(c: &mut Cpu, this: u32) -> R<()> {
     wrf(c, this.wrapping_add(SC_PITCH), pitch);
     let target_in = [vu(ox), vu(oy), vu(oz), vu(old_w)];
     wrq(c, this.wrapping_add(SC_TARGET), target_in);
-    let mat = [
-        rdq(c, s4),
-        rdq(c, s4.wrapping_add(0x10)),
-        rdq(c, s4.wrapping_add(0x20)),
-        rdq(c, s4.wrapping_add(0x30)),
-    ];
+    let mat = read_script_obj_camera(c, basis, |o| o.base_transform).map(lanes);
     let target_t = vecmat(&mat, target_in);
     wrq(c, this.wrapping_add(SC_TARGET), target_t);
 
@@ -779,8 +777,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::script_engine::ScriptObjCamera;
 
     const GATE: u32 = DATA + 0x4730;
     const MAGIC: u32 = 0x5e32_0004;
@@ -819,6 +818,15 @@ mod tests {
     const NEWMEM: u32 = FIX + 0x4000;
 
     const RIG_FN: u32 = 0x0015_f680;
+
+    /// The script camera's (`cScriptObjCamera`) camera entity, base transform and rotations,
+    /// where the fixtures write them raw.
+    const CAMERA_SCRIPT_HOLDER: u32 = 0x14;
+    const SCRIPT_OBJ_HOLDER: u32 = 0x14;
+    const SCRIPT_MATRIX: u32 = 0x30;
+    const SCRIPT_ROT_X: u32 = 0x70;
+    const SCRIPT_ROT_Y: u32 = 0x74;
+    const SCRIPT_ROT_Z: u32 = 0x78;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -1055,6 +1063,11 @@ mod tests {
                     _ => (r.next_u32() as u64) | ((r.next_u32() as u64) << 32),
                 };
                 c.bus.write64(ANS_KIND64, kind64);
+                // Half the seeds: the script camera is a live typed object with wrong bytes
+                // behind it.
+                if (seed / 12) % 2 == 1 {
+                    adopt_stale::<ScriptObjCamera>(c, CAM_SCRIPT);
+                }
                 args(c, &[THIS, CAM_SCRIPT]);
             },
             fakes::kernel_map,
@@ -1273,6 +1286,10 @@ mod tests {
                 ],
             );
         }
+        // Half the seeds: the script camera is a live typed object with wrong bytes behind it.
+        if (seed / 16) % 2 == 1 {
+            adopt_stale::<ScriptObjCamera>(c, SCRIPT);
+        }
         args(c, &[SELF]);
         r
     }
@@ -1381,6 +1398,10 @@ mod tests {
             put32(c, TRACK + 4, (-t2[1]).to_bits());
             put32(c, TRACK + 8, (-t2[2]).to_bits());
             put32(c, SELF + SC_TARGET_W, 1.0f32.to_bits());
+        }
+        // Half the seeds: the script camera is a live typed object with wrong bytes behind it.
+        if (seed / 16) % 2 == 1 {
+            adopt_stale::<ScriptObjCamera>(c, SCRIPT);
         }
         args(c, &[SELF]);
         r
