@@ -2,86 +2,54 @@
 //! up and run an object's script of class 3.
 //!
 //! The lookup answers with a whole 64-bit handle; only the all-ones register means "no script".
-//! Running a script passes the handle by address, in a word on the stack that is filled here and
-//! lent to that one call. Registers a call does not set reach the callee as they came in, and
-//! `v0` holds what the original has in it at that point.
+//! The run is the class-3 [`run_obj_script`] (shared with `RunObjScript5`): it passes the handle
+//! by address, in a frame cell lent to the one call. The manager is typed
+//! (`ssx3_game_base::wscript_state`, issue #407): `world` is read and `inst` (the running object)
+//! written through it.
 //!
-//! Left out on purpose: cycle charges, the saved registers and the scratch registers. A callee
-//! that unwound ends the function with the stack still lowered and the running object still set.
+//! The calls into the lookup and the script call are `gcall`s by address. Every argument is
+//! consumed as a 32-bit word (the lookup reads the object only as the base of a byte load, the
+//! class as an index; the script call reads `man` and the cell), so `gcall`'s sign-extended
+//! words are exact.
+//!
+//! Left out on purpose: cycle charges, the stack frames and saved registers, the scratch registers
+//! and the registers the old bodies passed through untouched (`a3`, `t0`-`t3`, the caller's upper
+//! words of `a1`), the `v0` the void run leaves, and the lowered `sp` of a callee that unwound.
+//! A callee that unwound leaves the running object set.
 
-use crate::abi::arg64;
-use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::guest::Addr;
+use crate::abi::arg;
+use crate::call::{Unwound, gcall};
+use crate::object_script::run_obj_script;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::wscript_state::read_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
 /// `Handle World_GetObjectScriptFunc(ScriptCache* cache, WorldObj* object, int class)`.
 const GET_OBJECT_SCRIPT_FUNC: u32 = 0x003a_6b78;
-/// `WScriptMan_CallFunc(WScriptMan* man, const Handle* script)`.
-const CALL_FUNC: u32 = 0x0030_9c88;
 
-/// The manager's script cache.
-const MAN_CACHE: u32 = 0x28c;
-/// The object whose script is running, 0 when none is.
-const MAN_RUNNING: u32 = 0x290;
-const SCRIPT_CLASS: u64 = 3;
+const SCRIPT_CLASS: u32 = 3;
 const NO_SCRIPT: u64 = u64::MAX;
 
-const HAS_FRAME: u32 = 0x10;
-const RUN_FRAME: u32 = 0x30;
-
-/// Run `f` with `sp` lowered by the function's frame size. `sp` comes back when `f` returns; an
-/// unwind leaves it lowered.
-fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    c.g[SP][0] = sx((stack as u32).wrapping_sub(size));
-    let v = f(c)?;
-    c.g[SP][0] = stack;
-    Ok(v)
+/// `bool WScriptMan_HasObjScript3(WScriptMan* man, WorldObj* object)` (0x30a2e8): whether the
+/// lookup of the object's class-3 function in the manager's `world` answers anything but the
+/// all-ones register.
+pub fn wscript_man_has_obj_script3(c: &mut Cpu, man: u32, object: u32) -> R<bool> {
+    let world = read_wscript_man(c, man, |m| m.world);
+    gcall(c, GET_OBJECT_SCRIPT_FUNC, [world, object, SCRIPT_CLASS])?;
+    Ok(c.g[V0][0] != NO_SCRIPT)
 }
 
-/// The handle of `object`'s script. `v0` is not set before the call.
-fn find_script(c: &mut Cpu, man: u64, object: u64) -> R<u64> {
-    c.g[A0][0] = sx(Addr(man as u32).off(MAN_CACHE).read_u32(c));
-    c.g[A1][0] = object;
-    c.g[A2][0] = SCRIPT_CLASS;
-    call_ptr(c, GET_OBJECT_SCRIPT_FUNC, JOB_RA)?;
-    Ok(c.g[V0][0])
-}
-
-/// `bool WScriptMan_HasObjScript3(WScriptMan* man, WorldObj* object)` (0x30a2e8).
-fn has_obj_script3(c: &mut Cpu, man: u64, object: u64) -> R<bool> {
-    with_stack(c, HAS_FRAME, |c| {
-        Ok(find_script(c, man, object)? != NO_SCRIPT)
-    })
-}
-
-/// `void WScriptMan_RunObjScript3(WScriptMan* man, WorldObj* object)` (0x30a548). `v0` is left as
-/// the last callee made it.
-fn run_obj_script3(c: &mut Cpu, man: u64, object: u64) -> R<()> {
-    let running = Addr(man as u32).off(MAN_RUNNING);
-    with_stack(c, RUN_FRAME, |c| {
-        running.write_u32(c, object as u32);
-        c.g[V0][0] = object;
-        let script = find_script(c, man, object)?;
-        if script != NO_SCRIPT {
-            let handle = c.g[SP][0];
-            Addr(handle as u32).write_u32(c, script as u32);
-            c.g[A0][0] = man;
-            c.g[A1][0] = handle;
-            call_ptr(c, CALL_FUNC, JOB_RA)?;
-        }
-        running.write_u32(c, 0);
-        Ok(())
-    })
+/// `void WScriptMan_RunObjScript3(WScriptMan* man, WorldObj* object)` (0x30a548).
+pub fn wscript_man_run_obj_script3(c: &mut Cpu, man: u32, object: u32) -> R<()> {
+    run_obj_script(c, man, object, SCRIPT_CLASS)
 }
 
 fn a_has_obj_script3(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    if let Ok(found) = has_obj_script3(c, arg64(c, 0), arg64(c, 1)) {
+    if let Ok(found) = wscript_man_has_obj_script3(c, arg(c, 0), arg(c, 1)) {
         c.g[V0][0] = found as u64;
         c.g[RA][0] = ra;
         c.pc = ra as u32;
@@ -90,7 +58,7 @@ fn a_has_obj_script3(c: &mut Cpu) {
 
 fn a_run_obj_script3(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    if run_obj_script3(c, arg64(c, 0), arg64(c, 1)).is_ok() {
+    if wscript_man_run_obj_script3(c, arg(c, 0), arg(c, 1)).is_ok() {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
@@ -106,7 +74,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, fill};
+    use crate::difftest::{DATA, Rng, fill, maybe_stale};
+    use ssx3_game_base::wscript_state::WScriptMan;
+
+    /// `WScriptMan_CallFunc(WScriptMan* man, const Handle* script)`.
+    const CALL_FUNC: u32 = 0x0030_9c88;
 
     const SEEDS: u32 = 600;
     /// The fakes' gate, their call counter, the call index one unwinds at (all ones: none), what
@@ -118,12 +90,12 @@ mod tests {
     const ANSWERS: u32 = GATE + 0x40;
     const JOURNAL: u32 = GATE + 0x100;
     const MAGIC: u32 = 0x5e0a_4c23;
-    /// The answer that leaves `v0` as the caller had it.
+    /// The answer that leaves `v0` as the caller had it (the void script call only: the lookup
+    /// always answers).
     const KEEP_V0: u64 = 0x5e0a_4c4c_5e0a_4c4c;
 
-    /// A result left alone, no script, all ones in the low word only, and handles.
-    const ANSWER_SCRIPT: [u64; 9] = [
-        KEEP_V0,
+    /// What the lookup answers: no script, all ones in the low word only, and handles.
+    const ANSWER_LOOKUP: [u64; 8] = [
         NO_SCRIPT,
         NO_SCRIPT,
         0x0000_0000_ffff_ffff,
@@ -134,37 +106,33 @@ mod tests {
         0x0102_0304_a5b6_c7d8,
     ];
 
-    /// The running object, and the handle that the call of the script gets by address.
-    fn probe(c: &mut Cpu, target: u32) -> [u32; 2] {
-        let handle = if target == CALL_FUNC {
-            c.bus.read32(c.g[A1][0] as u32)
-        } else {
-            0
-        };
-        [c.bus.read32(MAN + MAN_RUNNING), handle]
-    }
-
-    /// Keep the whole `v0`, `sp` and `pc` a function ends with, returned or unwound.
+    /// Keep the whole `v0` and the `pc` a function ends with, returned or unwound, and `sp` when
+    /// it returned (an unwind ends the job).
     fn keep(c: &mut Cpu, f: GuestFn) {
         f(c);
-        let ends = [c.g[V0][0], c.g[SP][0], c.pc as u64];
-        for (i, v) in ends.into_iter().enumerate() {
+        let unwound = c.pc & 0xffff_0000 == 0xdead_0000;
+        let sp = if unwound { 0 } else { c.g[SP][0] };
+        for (i, v) in [c.g[V0][0], sp, c.pc as u64].into_iter().enumerate() {
             c.bus.write64(RESULT + 8 * i as u32, v);
         }
     }
 
-    /// Journal the call: its entry `pc`, every whole register a callee may read and the words of
-    /// [`probe`]. Then clobber the caller-saved registers, answer from the script, and return or
+    /// Journal the call: its target, the low words of the arguments the callee reads (the
+    /// script call's cell is a frame address: its word stands in for it), and the running
+    /// object. Then clobber the caller-saved registers, answer from the script, and return or
     /// unwind.
     fn answer(c: &mut Cpu, target: u32) {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
-        let registers = [V0, A0, A1, A2, A3, T0, T1, T2, T3, SP].map(|r| c.g[r][0]);
-        let probes = probe(c, target).map(u64::from);
-        let entry = [target as u64, c.pc as u64];
-        let journal = entry.into_iter().chain(registers).chain(probes);
-        for (i, v) in journal.enumerate() {
-            c.bus.write64(JOURNAL + 0x80 * n + 8 * i as u32, v);
+        let [a0, a1, a2] = [A0, A1, A2].map(|r| c.g[r][0] as u32);
+        let running = read_wscript_man(c, MAN, |m| m.inst);
+        let words = if target == CALL_FUNC {
+            [target, a0, c.bus.read32(a1), 0, running]
+        } else {
+            [target, a0, a1, a2, running]
+        };
+        for (i, w) in words.into_iter().enumerate() {
+            c.bus.write32(JOURNAL + 0x20 * n + 4 * i as u32, w);
         }
         for r in [
             AT, V1, A0, A1, A2, A3, T0, T1, T2, T3, T4, T5, T6, T7, T8, T9,
@@ -216,16 +184,21 @@ mod tests {
         (r.next_u32() as u64) << 32 | v as u64
     }
 
-    /// A machine at `entry` with the fakes armed, scripted answers and the unwinding call by
-    /// seed, then `fix`.
+    /// A machine at `entry` with the fakes armed, scripted answers (the lookup first, then the
+    /// script call, which may leave `v0` alone) and the unwinding call by seed, then `fix`.
     fn scripted(entry: u32, fix: &dyn Fn(&mut Cpu, &mut Rng, u32)) -> impl Fn(&mut Cpu, u32) + '_ {
         move |c, seed| {
             let mut r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
             c.pc = entry;
             arm(c);
             c.bus.write32(COUNTER, 0);
-            for i in 0..4 {
-                let v = pick(&mut r, &ANSWER_SCRIPT);
+            let lookup = pick(&mut r, &ANSWER_LOOKUP);
+            c.bus.write64(ANSWERS, lookup);
+            for i in 1..4 {
+                let v = match r.next_u32() % 4 {
+                    0 => KEEP_V0,
+                    _ => pick(&mut r, &ANSWER_LOOKUP),
+                };
                 c.bus.write64(ANSWERS + 8 * i, v);
             }
             c.bus
@@ -236,15 +209,18 @@ mod tests {
 
     const MAN: u32 = DATA + 0x1_0014;
 
-    /// Objects of every kind of word, all ones included, which a callee that leaves `v0` alone
-    /// turns into "no script".
+    /// The manager's `world` and `inst` among junk, objects of every kind of word (all ones
+    /// included); half of the seeds adopt the manager (stale guest bytes under it).
     fn man_and_object(c: &mut Cpu, r: &mut Rng, _: u32) {
         fill(c, r, MAN + 0x280, 8);
         let random = junk_above(r, 0x0081_2340);
         c.g[A0][0] = junk_above(r, MAN);
         c.g[A1][0] = pick(r, &[0, u64::MAX, 0xffff_ffff, 0x0081_2340, random]);
+        maybe_stale::<WScriptMan>(c, r, MAN);
     }
 
+    /// The lookup answers no script, a handle or the all-ones low word of another register, or
+    /// unwinds.
     #[test]
     fn has_obj_script3_boundary() {
         fakes::boundary(
@@ -255,8 +231,8 @@ mod tests {
         );
     }
 
-    /// The lookup and the call of the script each return, answer nothing or unwind; the running
-    /// object is journaled in both and compared afterwards.
+    /// The lookup and the call of the script each return, answer nothing (the call) or unwind;
+    /// the running object is journaled in both and compared afterwards.
     #[test]
     fn run_obj_script3_boundary() {
         fakes::boundary(

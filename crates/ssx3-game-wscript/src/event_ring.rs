@@ -1,55 +1,61 @@
 //! `WScriptMan_EventQueuePop` (0x30c820) and `WScriptMan_EventQueuePeek` (0x30c870), native: the
-//! reading end of the script manager's event queue.
+//! reading end of the manager's mission menu queue (`tMissionMenuQueue`, `man+0x1c4`).
 //!
-//! The queue is a ring in guest memory: the read position, the write position, then sixteen
-//! 12-byte events. Equal positions mean it is empty. Left out on purpose: cycle charges, `HI` and
-//! `LO`, and the scratch registers (every caller reads `v0`).
+//! The queue is typed (`ssx3_game_base::wscript_state::MissionMenuQueue`, issue #407): the read
+//! position (`current`), the write position (`next`), then sixteen 12-byte entries. Equal
+//! positions mean it is empty. Both answer the address of the oldest entry, inside the typed
+//! queue: a caller reads the entry through `read_menu_queue` (or a `peek_span` window), never
+//! raw. One typed access per call. Left out on purpose: cycle charges, `HI` and `LO`, and the
+//! scratch registers (every caller reads `v0`).
 
 use crate::abi::{arg, ret, set_ret};
-use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::wscript_state::{MissionMenuQueue, read_menu_queue, with_menu_queue};
 
-const HEAD: u32 = 0x0;
-const TAIL: u32 = 0x4;
-const EVENTS: u32 = 0x8;
-const EVENT_SIZE: u32 = 0xc;
-const CAPACITY: i32 = 16;
+const ENTRY_SIZE: u32 = 0xc;
+const CAPACITY: i32 = MissionMenuQueue::ENTRIES as i32;
 
-/// The read position and the address of the event there, unless the queue is empty.
-fn oldest(c: &mut Cpu, queue: Addr) -> Option<(u32, u32)> {
-    let head = queue.off(HEAD).read_u32(c);
-    let event = queue.off(EVENTS).off(head.wrapping_mul(EVENT_SIZE));
-    (head != queue.off(TAIL).read_u32(c)).then_some((head, event.0))
+/// The address of entry `at` of the queue at `queue` (the position as the old body scaled it:
+/// a 32-bit product, also for positions outside the ring).
+fn entry_addr(queue: u32, at: i32) -> u32 {
+    queue
+        .wrapping_add(MissionMenuQueue::QUEUE)
+        .wrapping_add((at as u32).wrapping_mul(ENTRY_SIZE))
 }
 
-/// `Event* WScriptMan_EventQueuePeek(EventQueue* queue)` (0x30c870): the oldest event, or null.
-fn event_queue_peek(c: &mut Cpu, queue: Addr) -> u32 {
-    oldest(c, queue).map_or(0, |(_, event)| event)
+/// `Event* WScriptMan_EventQueuePeek(EventQueue* queue)` (0x30c870): the oldest entry, or null.
+fn event_queue_peek(c: &mut Cpu, queue: u32) -> u32 {
+    let (current, next) = read_menu_queue(c, queue, |q| (q.current, q.next));
+    if current == next {
+        0
+    } else {
+        entry_addr(queue, current)
+    }
 }
 
-/// `Event* WScriptMan_EventQueuePop(EventQueue* queue)` (0x30c820): take the oldest event out of
-/// the queue. The event stays where it is until the ring comes round. Null when the queue is
+/// `Event* WScriptMan_EventQueuePop(EventQueue* queue)` (0x30c820): take the oldest entry out of
+/// the queue. The entry stays where it is until the ring comes round. Null when the queue is
 /// empty.
-fn event_queue_pop(c: &mut Cpu, queue: Addr) -> u32 {
-    let Some((head, event)) = oldest(c, queue) else {
-        return 0;
-    };
-    let next = (head as i32).wrapping_add(1) % CAPACITY;
-    queue.off(HEAD).write_u32(c, next as u32);
-    event
+fn event_queue_pop(c: &mut Cpu, queue: u32) -> u32 {
+    let taken = with_menu_queue(c, queue, |q| {
+        let at = q.current;
+        (at != q.next).then(|| {
+            q.current = at.wrapping_add(1) % CAPACITY;
+            at
+        })
+    });
+    taken.map_or(0, |at| entry_addr(queue, at))
 }
 
 fn a_event_queue_pop(c: &mut Cpu) {
-    let queue = Addr(arg(c, 0));
-    let event = event_queue_pop(c, queue);
+    let event = event_queue_pop(c, arg(c, 0));
     set_ret(c, event);
     ret(c);
 }
 
 fn a_event_queue_peek(c: &mut Cpu) {
-    let queue = Addr(arg(c, 0));
-    let event = event_queue_peek(c, queue);
+    let event = event_queue_peek(c, arg(c, 0));
     set_ret(c, event);
     ret(c);
 }
@@ -64,13 +70,16 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, kernel_map};
-    use crate::difftest::{DATA, fill};
+    use crate::difftest::{DATA, fill, maybe_stale};
     use ssx3_ee::s10;
     use ssx3_ee_rt::cpu::reg::{A0, V0};
 
     const MAGIC: u64 = 0x5e0a_4c0a;
     const RESULT: u32 = DATA + 0x1_1000;
     const QUEUE: u32 = DATA + 0x1_1104;
+    /// The positions in the queue.
+    const HEAD: u32 = 0x0;
+    const TAIL: u32 = 0x4;
 
     /// Call `f` until the queue has been read past its end, keeping each whole answer.
     fn drain(c: &mut Cpu, f: GuestFn) {
@@ -85,7 +94,8 @@ mod tests {
     }
 
     /// Queues that are empty, hold one event, wrap round or are full; read positions outside the
-    /// ring, negative ones included.
+    /// ring, negative ones included. Half of the seeds adopt the queue (stale guest bytes under
+    /// it).
     fn compare(entry: u32, original: GuestFn, typed: GuestFn) {
         fakes::boundary_mapped(
             original,
@@ -114,6 +124,7 @@ mod tests {
                 c.bus.write32(QUEUE + HEAD, head);
                 c.bus.write32(QUEUE + TAIL, tail);
                 c.g[A0][0] = (r.next_u32() as u64) << 32 | QUEUE as u64;
+                maybe_stale::<MissionMenuQueue>(c, &mut r, QUEUE);
             },
             kernel_map,
             &[],
