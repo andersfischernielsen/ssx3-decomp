@@ -1001,8 +1001,8 @@ mod tests {
     use crate::difftest::{self, Rng, fakes, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A1, A2};
     use ssx3_game_base::hud::Hud1P;
-    use ssx3_game_base::ui::TextureElement;
     use ssx3_game_base::splash::{SplashCrystal, SplashDrop};
+    use ssx3_game_base::ui::TextureElement;
     use std::ptr::addr_of_mut;
 
     const DATA: u32 = 0x01a0_0000;

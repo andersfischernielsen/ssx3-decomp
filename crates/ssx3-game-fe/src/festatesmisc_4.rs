@@ -31,8 +31,8 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
-use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_base::replay::read_replay;
+use ssx3_game_base::ui::read_texture_element;
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_units};
 
 type R<T> = Result<T, Unwound>;
@@ -3145,8 +3145,8 @@ mod tests {
     use crate::difftest::{self, LiveQuads, fakes, hold_live};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1};
-    use ssx3_game_base::ui::TextureElement;
     use ssx3_game_base::replay::adopt_replay;
+    use ssx3_game_base::ui::TextureElement;
     use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 4).
