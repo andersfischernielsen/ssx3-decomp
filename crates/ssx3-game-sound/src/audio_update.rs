@@ -24,6 +24,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::tick;
 use ssx3_game_base::world_painter::{WpMix, read_kind};
 
@@ -132,8 +133,6 @@ const MODULE_REPLAY: u32 = 0x28;
 #[cfg(test)]
 const MODULE_STATE: u32 = 0x214;
 const MODULE_STATE_AIR_UPDATES: u64 = 4;
-/// A replay's state (its first word): 0 is stopped, 1..9 are the playing ones.
-const REPLAY_NOT_PLAYING_FROM: i64 = 10;
 /// The game mode manager: the time limit in ticks and whether it is in force.
 const MODE_TIME_LIMIT: u32 = 0x78;
 const MODE_TIME_LIMIT_ON: u32 = 0x88;
@@ -428,8 +427,7 @@ pub fn ssx_audio_system_is_replay_playing(c: &mut Cpu) -> R<bool> {
         }
         let module = call_words(c, GET_GAME_MODULE, &[])? as u32;
         let replay = c.read_object::<GameModule, _>(module, |g| g.replay);
-        let state = c.lw(replay) as i64;
-        Ok(state != 0 && state < REPLAY_NOT_PLAYING_FROM)
+        Ok(is_playback(replay_state(c, replay)))
     })
 }
 
@@ -819,6 +817,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, elf_image};
     use crate::ssx3_ee;
+    use ssx3_game_base::replay::adopt_replay;
     use std::sync::atomic::AtomicUsize;
 
     /// This module's gate word and magic, and its private fixture range (`DATA + 0x65_0000` ..
@@ -860,8 +859,10 @@ mod tests {
     const RACE: u32 = BASE + 0x8700;
     const RACE_B: u32 = BASE + 0x8800;
     const VIEW: u32 = BASE + 0x8900;
-    const REPLAY: u32 = BASE + 0x8a00;
-    const REPLAY_B: u32 = BASE + 0x8a10;
+    /// Two replays, each 0x688 bytes, past the span the snapshot compares (the sound system
+    /// and its globals fill the span).
+    const REPLAY: u32 = BASE + 0x1_0000;
+    const REPLAY_B: u32 = BASE + 0x1_1000;
     const MODE: u32 = BASE + 0x8b00;
     const AUDIO: u32 = BASE + 0x8c00;
     const PAINT: u32 = BASE + 0x8d00;
@@ -1667,6 +1668,11 @@ mod tests {
         put32(c, REPLAY_B, STATES[(seed / 16 % 9) as usize]);
         let other = pick(r, &STATES);
         put32(c, REPLAY, other);
+        // Half the seeds adopt both replays after their last raw write.
+        if seed % 2 == 1 {
+            adopt_replay(c, REPLAY);
+            adopt_replay(c, REPLAY_B);
+        }
     }
 
     /// Branches: no game, no replay, state 0, 1..9 with both ends, 10 and up, negative (playing).

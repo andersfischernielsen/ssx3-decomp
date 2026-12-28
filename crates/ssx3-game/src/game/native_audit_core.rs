@@ -33,6 +33,7 @@ use ssx3_game_base::audio::{
     BANK_MANAGER, BANK_MONITOR, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
 };
 use ssx3_game_base::race::{GameModule, read_rider, with_rider};
+use ssx3_game_base::replay::{read_replay, replay_state};
 
 type R<T> = Result<T, Unwound>;
 
@@ -168,8 +169,10 @@ const LAYER_VTABLE: u32 = 4;
 const LAYER_SAMPLE_SLOT: u32 = 2;
 /// A wipeout loop's controller (`wc`): its rider at `+0x80`.
 const WC_RIDER: u32 = 0x80;
-/// A replay (`Replay_OnRiderReset`).
+/// A replay's `AutoReplay` and `InstantReplay` words (the fixture writes them raw).
+#[cfg(test)]
 const REPLAY_BUSY_A: u32 = 0x61c;
+#[cfg(test)]
 const REPLAY_BUSY_B: u32 = 0x620;
 /// The bank monitor's array of 64 instances of 0xc0 bytes (`bank_monitor_instance`).
 /// The guest offsets of the typed fields, for the fixtures that lay them out as guest bytes.
@@ -292,10 +295,8 @@ pub fn game_module_get_splash_manager(c: &mut Cpu, this: u32, index: u32) -> u32
 /// of the rider's index is cancelled and the instant replay with it. The audit's `a2` / `a3` are
 /// stale.
 pub fn replay_on_rider_reset(c: &mut Cpu, replay: u32, rider: u32) -> R<()> {
-    if rd32(c, replay.wrapping_add(REPLAY_BUSY_A)) != 0
-        || rd32(c, replay.wrapping_add(REPLAY_BUSY_B)) != 0
-        || rd32(c, replay) != 0
-    {
+    let busy = read_replay(c, replay, |r| r.auto_replay != 0 || r.instant_replay != 0);
+    if busy || replay_state(c, replay) != 0 {
         return Ok(());
     }
     let index = gcall64(c, REPLAY_FIND_RIDER_INDEX, [rider])?;
@@ -949,6 +950,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_game_base::replay::adopt_replay;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes: they answer only while it holds the magic.
@@ -1489,6 +1491,9 @@ mod tests {
                     put32(c, REPLAY + off, v);
                 }
                 let rider = pick(&mut r, &[1, 2, 0x1234_5678, 0xffff_fff0]);
+                if seed % 2 == 1 {
+                    adopt_replay(c, REPLAY);
+                }
                 args(c, &[REPLAY, rider]);
             },
             vmap,

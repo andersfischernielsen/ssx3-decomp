@@ -28,6 +28,7 @@ use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::replay::replay_state;
 
 type R<T> = Result<T, Unwound>;
 
@@ -1023,7 +1024,7 @@ pub fn game_ui_open_screen_for_state(c: &mut Cpu, mode: u64) -> R<u64> {
     let app = gpw(c, GP_APP);
     let game_ui = rd(c, app, APP_GAME_UI);
     let replay = game_module_word(c, game_ui, |g| g.replay);
-    let replay_mode = rd(c, replay, 0);
+    let replay_mode = replay_state(c, replay as u32) as i32 as i64 as u64;
     if replay_mode != 0 && (replay_mode as i64) < REPLAY_MODE_BUSY_BELOW {
         return Ok(app);
     }
@@ -2013,6 +2014,7 @@ mod tests {
     use crate::ui_boundaries::str_hash;
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_game_base::replay::adopt_replay;
     use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 6).
@@ -2048,9 +2050,9 @@ mod tests {
     const GFX_OBJ: u32 = DATA + 0x5000;
     const AUX_OBJ: u32 = DATA + 0x6400;
     const REPLAY_OBJ: u32 = DATA + 0x6800;
-    const COMM_OBJ: u32 = DATA + 0x6900;
-    const HOLDER_OBJ: u32 = DATA + 0x6a00;
-    const STATE_OBJ: u32 = DATA + 0x6b00;
+    const COMM_OBJ: u32 = DATA + 0x9000;
+    const HOLDER_OBJ: u32 = DATA + 0x9100;
+    const STATE_OBJ: u32 = DATA + 0x9200;
     const LOBBY_OBJ: u32 = DATA + 0x7000;
     /// The journal of what the fake callees were handed behind a stack pointer (sixteen bytes).
     const JOURNAL: u32 = DATA + 0x8000;
@@ -4044,6 +4046,10 @@ mod tests {
             c.bus
                 .write32(HOLDER_OBJ, [0u32, 3, 0xff][seed as usize % 3]);
             c.bus.write32(GAME_GP.wrapping_sub(0x9f4), 0x77);
+            // Half of the seeds hold the replay as a live typed object (its state is read).
+            if seed % 2 == 0 {
+                adopt_replay(c, REPLAY_OBJ);
+            }
         }
     );
 

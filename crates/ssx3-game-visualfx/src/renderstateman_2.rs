@@ -34,6 +34,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{MODEL_SKEL, MODEL_SKEL_SCALED, skel_matrix};
 use ssx3_game_base::race::rider_handler::read_air_streamer_fx;
 use ssx3_game_base::race::{GameModule, read_rider};
+use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::world_painter::{WpWeather, read_kind};
 
 type R<T> = Result<T, Unwound>;
@@ -547,10 +548,13 @@ pub fn ps2_visual_effects_man_apply_world_painter(c: &mut Cpu, index: u64) -> R<
         let world = rd32(c, gp.wrapping_sub(GP_WORLD));
         let game = rd32(c, world.wrapping_add(0x84));
         let st = c.read_object::<GameModule, _>(game, |g| g.replay);
-        let on = if rd32(c, st) == 1 {
+        let on = if replay_state(c, st) == 1 {
             1u32
         } else {
-            let ret = call_full(c, PS2_VFX_MAN_IS_HANDLE_NULL, [sx(st), 0, 0, 0, 0, 0, 0, 0])?;
+            // The callee reads the replay's first word raw.
+            let ret = c.peek_span(st, 4, |c| {
+                call_full(c, PS2_VFX_MAN_IS_HANDLE_NULL, [sx(st), 0, 0, 0, 0, 0, 0, 0])
+            })?;
             (ret != 0) as u32
         };
         wr32(c, gp.wrapping_add(GP_PAINTER_TINT_FLAG), on);
@@ -919,6 +923,7 @@ mod tests {
     use crate::view_colours::wp_fixture::getter_boundary;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::replay::adopt_replay;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `renderstateman_2`).
@@ -1357,6 +1362,9 @@ mod tests {
         c.g[A0][0] = ((r.next_u32() as u64) << 32) | CACHE as u64;
         c.g[A2][0] = r.next_u32() as u64;
         c.g[A3][0] = r.next_u32() as u64;
+        if seed % 2 == 1 {
+            adopt_replay(c, ST);
+        }
     }
 
     pair_void!(

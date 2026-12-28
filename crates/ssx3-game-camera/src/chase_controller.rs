@@ -10,6 +10,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, S0, S1, S2, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameModule, read_algorithm_base};
+use ssx3_game_base::replay::{is_playback, read_replay, replay_state};
 
 const LIST: u32 = 8;
 const CURRENT: u32 = 0x18;
@@ -26,7 +27,6 @@ const TARGET_RIDER: u32 = 4;
 const TARGET_VELOCITY: u32 = 0x18;
 const ALGORITHM_VTABLE: u32 = 0x10;
 const ALGORITHM_TICK: u32 = 0x48;
-const RACE_STARTED: u32 = 0x484;
 const FREEZE_GP: u32 = 0x6a0;
 const MODULE_GP: u32 = 0x848;
 /// `SSXApp -> GameModule`.
@@ -327,17 +327,17 @@ fn override_timer(c: &mut Cpu, controller: u64, app: Addr) -> Flow {
     let ctl = Addr(controller as u32);
     let timer = ctl.off(TIMER);
     let game = app.off(APP_GAME).read_u32(c);
-    let race = Addr(c.read_object::<GameModule, _>(game, |g| g.replay));
-    let active = |state: u64| state != 0 && (state as i64) < 10;
-    let running = active(race.lw(c));
-    let clear = running && race.off(RACE_STARTED).lw(c) == 0;
+    let replay = c.read_object::<GameModule, _>(game, |g| g.replay);
+    let running = is_playback(replay_state(c, replay));
+    let clear = running && read_replay(c, replay, |r| r.playback_tick) == 0;
     abi::set_reg(c, A0, running as u64);
     abi::set_reg(c, A1, clear as u64);
     if clear {
         timer.sw(c, 0);
     }
     abi::set_reg(c, V0, TIMED_OVERRIDE);
-    if !active(race.lw(c)) {
+    // Read again after the timer write: the state word may alias the timer in a fixture.
+    if !is_playback(replay_state(c, replay)) {
         abi::set_reg(c, V1, 0);
         timer.sw(c, 0);
         return Ok(());
@@ -438,6 +438,7 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, RA as CALLER, elf_image, fakes, fill, fresh, put_vec};
     use crate::ssx3_ee::{s00, s01};
     use ssx3_ee_rt::cpu::reg::{A3, RA, T0, T1, T2, T3};
+    use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::tick;
     use std::ptr::addr_of_mut;
 
@@ -904,7 +905,14 @@ mod tests {
             |c| run(c, s01::f_00161bb8__generated),
             |c| run(c, a_chase_cam_controller_update),
             17 * 21,
-            &|c, seed| update_setup(c, seed / 17, seed % 17),
+            &|c, seed| {
+                update_setup(c, seed / 17, seed % 17);
+                // Half the seeds adopt the replay after its last raw write. Case 10 aliases
+                // the timer, so it stays raw.
+                if seed % 2 == 1 && seed / 17 != 10 {
+                    adopt_replay(c, RACE);
+                }
+            },
             fakes::kernel_map,
             &[],
         );
@@ -954,6 +962,9 @@ mod tests {
                 c.bus.write32(EVENT, 2);
                 c.hooks.event = event;
                 c.next_event = 0;
+                if seed % 2 == 1 {
+                    adopt_replay(c, RACE);
+                }
             },
             fakes::kernel_map,
             &[],

@@ -35,6 +35,7 @@ use ssx3_game_base::race::rider_handler::{
     read_player_indicator_fx, with_cheat_fx, with_dynamic_spray_fx, with_player_indicator_fx,
 };
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
+use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::tick;
 use ssx3_game_base::world_painter::{WpLighting, WpWeather, read_kind};
 
@@ -554,9 +555,9 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
     let slot = buf.wrapping_add(i.wrapping_mul(SLOT_SIZE));
     let split = {
         let p = c.read_object::<GameModule, _>(game, |g| g.replay);
-        rd32(c, p)
+        replay_state(c, p)
     };
-    if read_rider(c, rider, |r| r.is_in_nis) != 0 || (split != 0 && (split as i32) < 10) {
+    if read_rider(c, rider, |r| r.is_in_nis) != 0 || is_playback(split) {
         with_anger_slots(c, buf, |a| a.slots[index].level = 0.0);
         return Ok(true);
     }
@@ -1234,6 +1235,7 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_game_base::difftest::Portable as _;
+    use ssx3_game_base::replay::adopt_replay;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes: they answer only while it holds the magic.
@@ -1997,6 +1999,9 @@ mod tests {
                 literal(c, r, 0x3d24, &[1.0, 0.5, 2.0]);
                 floats(c, r, GLOW_A1, 0xc4, &[0.0, 0.25, 0.5, 1.0, 1.5, -0.5, 2.0]);
                 fill(c, r, ANGER_COLOURS, 16);
+                if seed % 2 == 1 {
+                    adopt_replay(c, SPLIT);
+                }
                 args(c, &[OBJ]);
             },
         );

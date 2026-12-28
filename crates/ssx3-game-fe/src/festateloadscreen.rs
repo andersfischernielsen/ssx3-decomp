@@ -11,6 +11,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
+use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::section_cache::set_view_in_use;
 use ssx3_game_base::world::world_cache;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
@@ -472,8 +473,8 @@ pub fn game_state_finish_update(c: &mut Cpu, this: u64) -> Flow {
         if timer == 0 {
             let module = module(c);
             let replay = sx(gm(c, module, |g| g.replay));
-            let first = c.lw(field(replay, 0)) as i32;
-            if !(first != 0 && first < 10) {
+            let first = replay_state(c, replay as u32) as i32;
+            if !is_playback(first as u32) {
                 // The old body leaves the replay word in a0 (and 0 in a1) for the callee.
                 legacy_call(c, 0x0020_cc60, &[first as i64 as u64, 0])?;
                 if read(c, this, state::PHASE) != 2 {
@@ -1097,9 +1098,12 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, SP, T0, T1};
     use ssx3_game_base::difftest::{self, fakes};
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::replay::adopt_replay;
     use ssx3_game_base::world::World;
 
     const DATA: u32 = 0x0108_0000;
+    /// The replay (its state word is read): its own part, clear of the other fixture objects.
+    const REPLAY: u32 = DATA + 0x3d000;
     const GATE: u32 = DATA + 0xf000;
     const MAGIC: u32 = 0x4e31_3404;
     const THIS: u32 = DATA + 0x10000;
@@ -1477,7 +1481,7 @@ mod tests {
         }
         for game in [GAME_A, GAME_B, MODULE] {
             c.sw(game + GAME_AI, u64::from(AI));
-            c.sw(game + GAME_REPLAY, u64::from(MANAGER));
+            c.sw(game + GAME_REPLAY, u64::from(REPLAY));
             c.sw(game + GAME_UI, u64::from(UI));
         }
         c.sw(MODULE + MODULE_RIDERS, u64::from(RIDERS));
@@ -1934,7 +1938,7 @@ mod tests {
         // typed table); a count past it is a state the game never reaches and is not tested.
         fn fixture(c: &mut Cpu, seed: u32) {
             let h = mix(seed);
-            c.sw(MANAGER, [0, 5, 10, 12][(h >> 13 & 3) as usize]);
+            c.sw(REPLAY, [0, 5, 10, 12][(h >> 13 & 3) as usize]);
             c.sw(MANAGER + 0x98, u64::from(h >> 11 & 1));
             c.sw(MANAGER + 0x9c, u64::from(h >> 12 & 1));
             c.sb(RACE_STATE + 0x48, [0, 4, 1, 0xfe][(h >> 8 & 3) as usize]);
@@ -1999,6 +2003,10 @@ mod tests {
             &|c, seed| {
                 setup(c, seed, UPDATE);
                 fixture(c, seed);
+                // Half of the seeds hold the replay as a live typed object (its state is read).
+                if seed % 2 == 0 {
+                    adopt_replay(c, REPLAY);
+                }
             },
             // `GameState_GotoNext` is a typed function the typed side calls directly: its entry
             // leaves the comparison, its `RequestState` call and RAM effects stay compared.
