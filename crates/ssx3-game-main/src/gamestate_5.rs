@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 use ssx3_game_base::section_cache::{set_view_in_use, streamer};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::view_camera;
 use ssx3_game_base::world::world_cache;
 
@@ -141,7 +142,8 @@ const GAME_MODULE_SECTION_MAN: u32 = 0x78;
 #[cfg(test)]
 const GAME_MODULE_LOAD_INDICATOR: u32 = 0x94;
 
-/// `AI+0x40` = players[0]; `Player+0x18` = rider.
+/// `AI+0x40` = players[0]; `Player+0x18` = rider (the ground-motion part's virtual-base pointer,
+/// read through `vbase`).
 #[cfg(test)]
 const AI_PLAYERS: u32 = 0x40;
 const PLAYER_RIDER: u32 = 0x18;
@@ -259,14 +261,14 @@ pub fn oc681_game_state_warp_to_event_enter(c: &mut Cpu) -> R<()> {
     let game = c.lw(app.wrapping_add(APP_GAME_MODULE));
     let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
     let player = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players[0]));
-    let rider = c.lw((player as u32).wrapping_add(PLAYER_RIDER));
+    let rider = sx(vbase(c, (player as u32).wrapping_add(PLAYER_RIDER)));
     let _ = call_full(c, RIDER_PLACE_AT_MARKER, [rider, marker, 2, 0, 0, 0, 0, 0])?;
 
     let app = c.lw(gp.wrapping_sub(GP_APP)) as u32;
     let game = c.lw(app.wrapping_add(APP_GAME_MODULE));
     let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
     let player = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players[0]));
-    let rider = c.lw((player as u32).wrapping_add(PLAYER_RIDER));
+    let rider = sx(vbase(c, (player as u32).wrapping_add(PLAYER_RIDER)));
     let _ = call_full(c, RIDER_RESET_MOTION, [rider, 1, 0, 0, 0, 0, 0, 0])?;
 
     let app = c.lw(gp.wrapping_sub(GP_APP)) as u32;
@@ -325,7 +327,7 @@ pub fn game_state_event_select_enter(c: &mut Cpu, self_full: u64, mode_full: u64
     let game = c.lw(gp.wrapping_sub(GP_GAME_MODULE));
     let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
     let player = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players[0]));
-    let rider = c.lw((player as u32).wrapping_add(PLAYER_RIDER));
+    let rider = sx(vbase(c, (player as u32).wrapping_add(PLAYER_RIDER)));
     with_rider(c, rider as u32, |x| x.boost_power_bar = 0.0);
 
     c.sw(self_lo.wrapping_add(GS_LOCATION), 0x17);
@@ -390,7 +392,7 @@ pub fn game_state_event_select_enter(c: &mut Cpu, self_full: u64, mode_full: u64
     let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
     let ai = sx(c.read_object::<GameModule, _>(game as u32, |g| g.ai));
     let player = sx(c.read_object::<Ai, _>(ai as u32, |a| a.players[0]));
-    let rider = c.lw((player as u32).wrapping_add(PLAYER_RIDER));
+    let rider = sx(vbase(c, (player as u32).wrapping_add(PLAYER_RIDER)));
     let _ = call_full(c, RIDER_RESET, [rider, 0, 0, 0, 0, 0, 0, 0])?;
     let mode = c.lw(self_lo.wrapping_add(GS_MODE));
     let a2 = ((mode ^ 2) < 1) as u64;
@@ -799,7 +801,7 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
         let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE)) as u32;
         let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
         let player = c.read_object::<Ai, _>(ai, |a| a.players[0]);
-        let rider = c.lw(player.wrapping_add(PLAYER_RIDER));
+        let rider = sx(vbase(c, player.wrapping_add(PLAYER_RIDER)));
         call_full(
             c,
             RIDER_GET_EVENT_SWITCH_START_POS,
@@ -942,9 +944,10 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
-    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{DATA, GAME_GP, Rng, maybe_stale};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
+    use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
 
@@ -1272,6 +1275,8 @@ mod tests {
             put64(c, CFG + CFG_OBJ, sx(TRANSITION_OBJ));
             let iface10 = IFACE_BASE.wrapping_add(0xa * 0x100);
             put32(c, iface10 + INTERFACE_FIELD_10, r.next_u32());
+            // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+            maybe_stale::<VbPtr>(c, &mut r, PLAYER + PLAYER_RIDER);
         });
     }
 
@@ -1333,6 +1338,8 @@ mod tests {
             put32(c, TRACK_INFO, track);
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             c.g[A1][0] = mode;
+            // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+            maybe_stale::<VbPtr>(c, &mut r, PLAYER + PLAYER_RIDER);
         });
     }
 
@@ -1590,6 +1597,8 @@ mod tests {
                 }
             }
             c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+            // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+            maybe_stale::<VbPtr>(c, &mut r, PLAYER + PLAYER_RIDER);
         });
     }
 
@@ -1853,6 +1862,8 @@ mod tests {
                     hold_live::<GameViewMan>(c, VIEWS);
                 }
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
+                // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+                maybe_stale::<VbPtr>(c, &mut r, PLAYER + PLAYER_RIDER);
             },
             pick_map,
             &[],

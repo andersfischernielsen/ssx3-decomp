@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::view_camera;
 use ssx3_game_base::world::find_instance;
 use ssx3_game_base::wscript_state::read_wscript_man;
@@ -104,8 +105,8 @@ const GP_AVALANCHE_BAD_COOKIE: u32 = 0x09d4;
 /// App / game / AI / view-manager chain.
 const APP_GAME: u32 = 0x84;
 
-/// Player record -> rider base (`+0x18`); rider `cBeing` subobject at `+0x6c0`; view index at
-/// `+0x870`; local flag at `+0x87c`.
+/// Player record -> rider base (`+0x18`, the ground-motion part's virtual-base pointer: `vbase`);
+/// rider `cBeing` subobject at `+0x6c0`; view index at `+0x870`; local flag at `+0x87c`.
 const PLAYER_RIDER: u32 = 0x18;
 const RIDER_BEING: u32 = 0x6c0;
 
@@ -318,7 +319,7 @@ fn shake_by_distance(
     loop {
         let offset = index.wrapping_shl(2);
         let player = ai_player(c, ai, offset.wrapping_shr(2));
-        let core = c.lw(player.wrapping_add(PLAYER_RIDER)) as u32;
+        let core = vbase(c, player.wrapping_add(PLAYER_RIDER));
         let base = core.wrapping_add(RIDER_BEING);
         let vt = c.lw(base) as u32;
         let delta = c.lh(vt.wrapping_add(VT_GET_POSITION)) as u32;
@@ -351,7 +352,7 @@ fn shake_by_distance(
 
         let ai2 = game_ai(c, game);
         let player2 = ai_player(c, ai2, offset.wrapping_shr(2));
-        let core2 = c.lw(player2.wrapping_add(PLAYER_RIDER)) as u32;
+        let core2 = vbase(c, player2.wrapping_add(PLAYER_RIDER));
         let (local, view) = read_rider(c, core2, |x| (x.is_local != 0, x.view_index as u32));
         if local {
             let viewman = c.read_object::<GameModule, _>(game, |g| g.view_man);
@@ -389,7 +390,7 @@ fn shake_being(c: &mut Cpu, gp: u32, game: u32, count_word: u32, being: u64) -> 
     loop {
         let offset = index.wrapping_shl(2);
         let player = ai_player(c, ai, offset.wrapping_shr(2));
-        let core = c.lw(player.wrapping_add(PLAYER_RIDER)) as u32;
+        let core = vbase(c, player.wrapping_add(PLAYER_RIDER));
         let base = core.wrapping_add(RIDER_BEING);
         let vt = c.lw(base) as u32;
         let delta = c.lh(vt.wrapping_add(VT_GET_AI_INDEX)) as u32;
@@ -401,7 +402,7 @@ fn shake_being(c: &mut Cpu, gp: u32, game: u32, count_word: u32, being: u64) -> 
         if matched {
             let ai2 = game_ai(c, game);
             let player2 = ai_player(c, ai2, offset.wrapping_shr(2));
-            let core2 = c.lw(player2.wrapping_add(PLAYER_RIDER)) as u32;
+            let core2 = vbase(c, player2.wrapping_add(PLAYER_RIDER));
             let (local, view) = read_rider(c, core2, |x| (x.is_local != 0, x.view_index as u32));
             if !local {
                 return Ok(());
@@ -843,6 +844,7 @@ mod tests {
     const RIDER_IS_LOCAL: u32 = 0x87c;
     use super::*;
     use crate::difftest::{hold_live, maybe_stale};
+    use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::world::World;
     use ssx3_game_base::wscript_state::WScriptMan;
 
@@ -1391,6 +1393,10 @@ mod tests {
                 PARAMS as u64
             };
             c.g[A3][0] = r.next_u32() as u64;
+            // Half the seeds each: a player's rider word is a live typed virtual-base pointer.
+            for i in 0..4u32 {
+                maybe_stale::<VbPtr>(c, &mut r, PLAYER + 0x40 * i + PLAYER_RIDER);
+            }
         });
     }
 

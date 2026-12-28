@@ -43,6 +43,7 @@ use ssx3_game_base::gamemode::{RIDERS, read_game_mode_man};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::{set_view_in_use, streamer};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::view_camera;
 use ssx3_game_base::world::world_cache;
 
@@ -129,7 +130,8 @@ const VIEWS_CAMERA0: u32 = 0x4;
 
 /// `cAI` race-manager fields used by the game states.
 const AI_COUNTDOWN_FRAMES: u32 = 0x1c;
-/// `sRacePlayer` field: the rider pointer.
+/// `sRacePlayer` field: the rider pointer (the ground-motion part's virtual-base pointer, read
+/// through `vbase`).
 const PLAYER_RIDER: u32 = 0x18;
 
 /// `cGameModeMan` fields (the code reads them through `read_game_mode_man`).
@@ -752,7 +754,7 @@ fn restart_race_update_framed(c: &mut Cpu, self_full: u64, frame: u32) -> R<()> 
         let game = c.lw((app as u32).wrapping_add(APP_GAME));
         let race = c.read_object::<GameModule, _>(game as u32, |g| sx(g.ai));
         let player0 = c.read_object::<Ai, _>(race as u32, |a| sx(a.players[0]));
-        let rider = c.lw((player0 as u32).wrapping_add(PLAYER_RIDER));
+        let rider = sx(vbase(c, (player0 as u32).wrapping_add(PLAYER_RIDER)));
         call_full(c, RIDER_START_POS, [sx(frame), rider, 0, 0, 0, 0, 0, 0])?;
         let cache = world_cache(c, world as u32);
         let view_distance = c.bus.read32(gp_at(c, GP_STREAM_VIEW_DISTANCE));
@@ -1024,11 +1026,12 @@ mod tests {
     const AI_ACTORS_ACTIVE: u32 = 0x8c;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
     use crate::difftest::{hold_live, store32};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::gamemode::GameModeMan;
+    use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
 
@@ -2774,6 +2777,8 @@ mod tests {
                     hold_live::<GameViewMan>(c, VIEWS);
                 }
                 c.g[A0][0] = ptr_hi(SELF, high_bits(&mut r, seed));
+                // Half the seeds: the player's rider word is a live typed virtual-base pointer.
+                maybe_stale::<VbPtr>(c, &mut r, PLAYER0 + PLAYER_RIDER);
             },
         );
     }
