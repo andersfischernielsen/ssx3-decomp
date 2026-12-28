@@ -46,6 +46,9 @@ use ssx3_game_animation::animsequencer::{
 use ssx3_game_base::anim::{read_database, with_anim, with_database};
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::profile_bolts::bolt_slot;
+use ssx3_game_base::wscript_state::{
+    WScriptMan, process_list_head, process_next, read_mission_part, with_wscript_man,
+};
 use ssx3_game_render::particle_7::{
     IRRADIANCE_SIZE, IrradianceValue, irradiance_add_camera_relative_light_value,
     irradiance_add_scaled_value, read_irradiance, write_irradiance,
@@ -2818,6 +2821,11 @@ fn bcstart_cursor_tail(c: &mut Cpu) -> u64 {
     record
 }
 
+/// `TheWScriptMan->LocalMissionId = mission` (the request the mission calls then act on).
+fn set_local_mission(c: &mut Cpu, manager: u64, mission: u64) {
+    with_wscript_man(c, manager as u32, |m| m.local_mission_id = mission as u32);
+}
+
 /// `OVScreenBCStart_OnWidgetAction` (0x1f75a0): action 5 starts (or, when a mission of type 2 is
 /// active, restarts) the mission, unless the widget's `+0x18` word is set, in which case it and
 /// action 6 cancel it; the cursor tail then runs (and the mission-menu flag is set after a start).
@@ -2839,7 +2847,7 @@ pub fn bcstart_on_widget_action(
             if active == 0 {
                 let mission = rd(c, this, 0x9c);
                 let manager = gpw(c, 0xce8);
-                c.sw(at(manager, 0x2a0), mission);
+                set_local_mission(c, manager, mission);
                 call(c, WSCRIPT_REQUEST_MISSION_START, &[manager])?;
             } else {
                 let manager = gpw(c, 0xce8);
@@ -2854,7 +2862,7 @@ pub fn bcstart_on_widget_action(
     }
     let mission = rd(c, this, 0x9c);
     let manager = gpw(c, 0xce8);
-    c.sw(at(manager, 0x2a0), mission);
+    set_local_mission(c, manager, mission);
     call(c, WSCRIPT_REQUEST_MISSION_CANCEL, &[manager])?;
     Ok(Some(bcstart_cursor_tail(c)))
 }
@@ -2868,18 +2876,19 @@ option_adapter!(
 
 const WSCRIPT_IS_MISSION_TYPE2_ACTIVE: u32 = 0x0030_b8c0;
 
-/// `WScriptMan_IsMissionType2Active` (0x30b8c0): walk the manager's mission list (`+0x2b8`, next
-/// at `+0x18`) and count the entries whose virtual query (table at `+0x5c`, slot `+0x18`) is true
-/// and whose kind word (`+0x60`) is 2. Returns 1 when there is one, else 0.
+/// `WScriptMan_IsMissionType2Active` (0x30b8c0): walk the manager's active process list
+/// (`ActiveList`, linked by `Next`) and count the processes whose virtual query (table at `+0x5c`,
+/// slot `+0x18`: is a mission) is true and whose mission `Scope` is 2. Returns 1 when there is
+/// one, else 0.
 pub fn wscript_is_mission_type2_active(c: &mut Cpu, this: u64) -> R<u64> {
     let mut count = 0u64;
-    let mut node = rd(c, this, 0x2b8);
+    let mut node = process_list_head(c, at(this, WScriptMan::ACTIVE_LIST));
     while node != 0 {
-        let hit = vcall(c, node, 0x5c, 0x18, &[])?;
-        if hit != 0 && rd(c, node, 0x60) == 2 {
+        let hit = vcall(c, sx(node), 0x5c, 0x18, &[])?;
+        if hit != 0 && read_mission_part(c, node, |m| m.scope) == 2 {
             count += 1;
         }
-        node = rd(c, node, 0x18);
+        node = process_next(c, node);
     }
     Ok((count > 0) as u64)
 }
@@ -3555,6 +3564,9 @@ mod tests {
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
+    use ssx3_game_base::wscript_state::{
+        ProcessList, WScriptMissionPart, WScriptProcess, adopt_wscript_man,
+    };
     use std::ptr::addr_of_mut;
 
     /// `cAnimModel::bones`: the bone matrix table (32 bytes a bone, the position quad first).
@@ -6043,6 +6055,12 @@ mod tests {
             c.g[A2][0] = [0u64, 5, 5, 5, 6, 6, 7, 0x1_0000_0005, u64::MAX][digit(seed, 57, 9)];
             gp_word(c, 0xce8, pool(4));
             gp_word(c, -0x69c, [0, 1, 2, 5, 40, u32::MAX][digit(seed, 58, 6)]);
+            // Half of the seeds write `LocalMissionId` into a live typed manager. It is adopted
+            // as it is (not stale): its extent reaches into the next pool object, whose method
+            // table words the type-2 walk may still read raw.
+            if digit(seed, 72, 2) == 1 {
+                adopt_wscript_man(c, pool(4));
+            }
         }
     );
     boundary_test!(
@@ -6132,6 +6150,15 @@ mod tests {
                 );
             }
             c.g[A0][0] = wide(THIS, seed);
+            // Half of the seeds walk a live typed list, processes and mission parts (stale
+            // guest bytes; the method table word at `+0x5c` stays raw).
+            if digit(seed, 71, 2) == 1 {
+                difftest::adopt_stale::<ProcessList>(c, THIS + WScriptMan::ACTIVE_LIST);
+                for node in nodes {
+                    difftest::adopt_stale::<WScriptProcess>(c, node);
+                    difftest::adopt_stale::<WScriptMissionPart>(c, node);
+                }
+            }
         }
     );
 

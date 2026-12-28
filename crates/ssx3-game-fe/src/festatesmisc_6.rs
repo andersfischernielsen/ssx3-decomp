@@ -30,6 +30,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::replay_state;
+use ssx3_game_base::wscript_state::with_wscript_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -922,7 +923,8 @@ const LOBBY_PAUSE_TIMEOUT_MAX: u64 = 0xe10;
 const BE_PAUSE_INTERFACE: u64 = 0x07;
 #[cfg(test)]
 const GAME_UI_NET_FLAG: u32 = 0x224;
-const GP_GAME_COMM_OWNER: i32 = 0xce8;
+/// `TheWScriptMan` (`gp + 0xce8`).
+const GP_WSCRIPT_MAN: i32 = 0xce8;
 const GP_PAUSE_BUSY: i32 = -0xc88;
 
 /// `GameUI_OpenPauseMenu` (0x20ca10): picks the pause screen. Online (the network word set) it
@@ -955,7 +957,7 @@ pub fn game_ui_open_pause_menu(c: &mut Cpu) -> R<u64> {
         }
         screen = 6;
     } else {
-        let owner = gpw(c, GP_GAME_COMM_OWNER);
+        let owner = gpw(c, GP_WSCRIPT_MAN);
         if call(c, LOCAL_MISSION_ACTIVE, &[owner])? != 0 {
             screen = 2;
         } else {
@@ -1428,14 +1430,15 @@ fn pop_state_and_select_next(c: &mut Cpu, this: u64) -> R<u64> {
     Ok(sx(value_at))
 }
 
-/// The big-challenge fail screen's fields and callees: the state word (`+0x9c`) the comm object
-/// copies (`+0x2a0`), the animation it starts on event 6, and the audio play on a zero row.
+/// The big-challenge fail screen's fields and callees: the mission (`+0x9c`) the world-script
+/// manager takes as its `LocalMissionId` before the restart request, the animation it starts on
+/// event 6, and the audio play on a zero row.
 const BC_STATE: u32 = 0x9c;
-const COMM_STATE_COPY: u32 = 0x2a0;
 const STR_BC_FAIL_ANIM: u64 = la(0x0047_0000, -0x1fb0) as u64;
 const BC_FAIL_SCREEN: u64 = 0x1d;
-const COMM_SET_STATE: u32 = 0x0030_b6f8;
-const COMM_CLEAR_STATE: u32 = 0x0030_b658;
+/// `WScriptMan_RequestMissionRestart` and `WScriptMan_RequestMissionCancel`.
+const MISSION_RESTART: u32 = 0x0030_b6f8;
+const MISSION_CANCEL: u32 = 0x0030_b658;
 const GET_AUDIO: u32 = 0x0028_b180;
 const AUDIO_PLAY: u32 = 0x0029_d6d0;
 const ANIM_NONE: u64 = 0xffff;
@@ -1452,10 +1455,10 @@ pub fn bc_fail_on_widget_action(c: &mut Cpu, this: u64, widget: u64, event: u64)
     if event == 5 {
         let row = rd(c, widget, WIDGET_DATA);
         if row == 0 {
-            let comm = gpw(c, GP_GAME_COMM_OWNER);
-            let state = rd(c, this, BC_STATE);
-            c.sw(at(comm, COMM_STATE_COPY), state);
-            call(c, COMM_SET_STATE, &[comm])?;
+            let manager = gpw(c, GP_WSCRIPT_MAN);
+            let mission = rd(c, this, BC_STATE);
+            with_wscript_man(c, manager as u32, |m| m.local_mission_id = mission as u32);
+            call(c, MISSION_RESTART, &[manager])?;
             pop_state_and_select_next(c, this)?;
             let audio = call(c, GET_AUDIO, &[])?;
             return Ok(Some(call(c, AUDIO_PLAY, &[audio])?));
@@ -1474,8 +1477,8 @@ pub fn bc_fail_on_widget_action(c: &mut Cpu, this: u64, widget: u64, event: u64)
     } else {
         return Ok(Some(6));
     }
-    let comm = gpw(c, GP_GAME_COMM_OWNER);
-    call(c, COMM_CLEAR_STATE, &[comm])?;
+    let manager = gpw(c, GP_WSCRIPT_MAN);
+    call(c, MISSION_CANCEL, &[manager])?;
     Ok(Some(pop_state_and_select_next(c, this)?))
 }
 option_adapter!(
@@ -2023,6 +2026,7 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
     use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::replay::adopt_replay;
+    use ssx3_game_base::wscript_state::WScriptMan;
     use std::ptr::addr_of_mut;
 
     // This module's private data range, gate word and magic (assignments.json, writer 6).
@@ -4118,6 +4122,11 @@ mod tests {
             c.bus.write32(THIS + BC_STATE, word(rng));
             script_all(c, FIND_ANIM, anim);
             chain_fixture(c, seed);
+            // Seeds 16 on write `LocalMissionId` into a live typed manager (stale guest bytes):
+            // the zero-row case runs both ways (seeds 2 and 22).
+            if seed >= 16 {
+                difftest::adopt_stale::<WScriptMan>(c, LOBBY_OBJ);
+            }
         }
     );
 

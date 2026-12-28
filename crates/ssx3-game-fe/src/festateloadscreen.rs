@@ -13,6 +13,7 @@ use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 use ssx3_game_base::replay::{is_playback, replay_state};
+use ssx3_game_base::script_engine::read_script_engine;
 use ssx3_game_base::section_cache::set_view_in_use;
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::{read_view_man, view_camera, view_count};
@@ -204,6 +205,7 @@ const APP_MODE_MANAGER: u32 = 0xc0;
 const MODULE_RIDERS: u32 = 0x84;
 #[cfg(test)]
 const MODULE_HUD: u32 = 0x94;
+#[cfg(test)]
 const SCRIPT_PHASE: u32 = 0x550;
 const MODE: u32 = 0x0053_5c10;
 const MULTIPLAYER: u32 = 0x0053_5c11;
@@ -662,18 +664,25 @@ pub fn game_state_finish_save_state(c: &mut Cpu, this: u64, stream: u64) -> Flow
     stream_fields(c, this, stream, false, &[state::PHASE, state::TIMER])
 }
 
-pub fn game_state_pre_race_load_check_intro_script(c: &mut Cpu, this: u64) -> Flow {
+/// The script engine's `mPlayingNISList` (the engine word read at each use: a list start can
+/// change it).
+fn playing_nis_list(c: &mut Cpu) -> (u64, i32) {
     let engine = singleton(c, SCRIPTS);
-    if read(c, engine, SCRIPT_PHASE) == 2 {
+    let list = read_script_engine(c, engine as u32, |e| e.playing_nis_list);
+    (engine, list)
+}
+
+pub fn game_state_pre_race_load_check_intro_script(c: &mut Cpu, this: u64) -> Flow {
+    let (engine, list) = playing_nis_list(c);
+    if list == 2 {
         legacy_call(c, LIST_START, &[engine, 1, 1, 1])?;
     }
-    let engine = singleton(c, SCRIPTS);
-    if read(c, engine, SCRIPT_PHASE) == 2 {
+    let (engine, list) = playing_nis_list(c);
+    if list == 2 {
         legacy_call(c, LIST_START, &[engine, 0, 1, 1])?;
     }
     c.sw(field(this, state::TIMER), 0);
-    let engine = singleton(c, SCRIPTS);
-    if read(c, engine, SCRIPT_PHASE) == 1 {
+    if playing_nis_list(c).1 == 1 {
         c.sw(field(this, state::TIMER), 1);
     }
     Ok(())
@@ -1132,6 +1141,7 @@ mod tests {
     use ssx3_game_base::gamemode::GameModeMan;
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::replay::adopt_replay;
+    use ssx3_game_base::script_engine::ScriptEngine;
     use ssx3_game_base::vbase::VbPtr;
     use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
@@ -1413,7 +1423,7 @@ mod tests {
                 }
                 LIST_START => {
                     c.sw(global(c, SCRIPTS), u64::from(SCRIPTS_B));
-                    c.sw(SCRIPTS_A + SCRIPT_PHASE, 1);
+                    difftest::store32(c, SCRIPTS_A + SCRIPT_PHASE, 1);
                 }
                 BASE_SAVE | BASE_LOAD => c.sw(STREAM, u64::from(STREAM_TABLE_B)),
                 _ => {}
@@ -1880,12 +1890,21 @@ mod tests {
         f_002340b8__generated,
         game_state_finish_save_state_adapter
     );
-    call_boundary!(
-        boundary_game_state_pre_race_load_check_intro_script,
-        0x0023_4910,
-        f_00234910__generated,
-        game_state_pre_race_load_check_intro_script_adapter
-    );
+    /// Half of the seeds read a live typed engine A (stale guest bytes). Engine B stays guest
+    /// bytes: its extent would reach the control words and the live world behind them.
+    #[test]
+    fn boundary_game_state_pre_race_load_check_intro_script() {
+        boundary(
+            ssx3_ee::s06::f_00234910__generated,
+            game_state_pre_race_load_check_intro_script_adapter,
+            0x0023_4910,
+            |c, seed| {
+                if mix(seed) & 1 == 1 {
+                    difftest::adopt_stale::<ScriptEngine>(c, SCRIPTS_A);
+                }
+            },
+        );
+    }
     call_boundary!(
         boundary_game_state_quit_save_state,
         0x0023_3b90,
