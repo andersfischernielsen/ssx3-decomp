@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,7 +60,10 @@ const MEMBER_DTORS: [(u32, u32); 11] = [
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
 
-/// The actor: the virtual base pointer (`+0x18`) and its vtable word (`+0xde8`).
+/// The actor: the ground motion's `_vb$6cRider` word (`+0x18`) and its vtable word (`+0xde8`,
+/// a vptr: it stays a guest word). Every stage's virtual-base word (`this + base + off`) is one
+/// of the handler's 31 `_vb$6cRider` words (`vbase::RIDER_HANDLER_VBASES`): typed `VbPtr`s, read
+/// with `vbase` (the destructor never writes them).
 const AI_VBASE: u32 = 0x18;
 const AI_VTABLE: u32 = 0xde8;
 /// The three words of the virtual base the destructor rewires.
@@ -144,21 +148,12 @@ const WIPEOUT_MEMBER: u32 = 0x30;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
 /// `len` bytes from `src` to `dst`, doubleword by doubleword (the old loops).
 fn copy(c: &mut Cpu, src: u32, dst: u32, len: u32) {
     for i in (0..len).step_by(8) {
         let v = c.ld(src.wrapping_add(i));
         c.sd(dst.wrapping_add(i), v);
     }
-}
-
-/// The stage's virtual base: the word at `at` read now.
-fn vbase(c: &mut Cpu, at: u32) -> u32 {
-    rd32(c, at)
 }
 
 /// The three vtable words of the virtual base at `at`: the static vtables of the class about to
@@ -278,7 +273,7 @@ pub fn computer_actor_rider_dtor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<()> 
         }
 
         if in_chrg & 2 != 0 {
-            let vb = rd32(c, vb_at);
+            let vb = vbase(c, vb_at);
             gcall(c, RIDER_DTOR, [vb, 0])?;
         }
         if in_chrg & 1 != 0 {
@@ -410,7 +405,8 @@ mod tests {
     /// action; `0x8000_0000_0000_0001`: delete only); the actor at three alignments (the adjust
     /// halfwords differ), the virtual-base objects fixed per pointer word with random words around
     /// the three rewired ones. The static vtables are the game's (`elf_image`); the stack window
-    /// is zero. All 14 callees are reached (`in_chrg` 3). Not reachable: none.
+    /// is zero; about half of the runs adopt the virtual-base words. All 14 callees are reached
+    /// (`in_chrg` 3). Not reachable: none.
     #[test]
     fn computer_actor_rider_dtor_boundary() {
         fakes::boundary_mapped(
@@ -458,6 +454,14 @@ mod tests {
                     0x1_0000_0000,
                     0x8000_0000_0000_0001,
                 ][(seed % 10) as usize];
+                // About half of the runs (a hash of the seed, so it does not follow `in_chrg`),
+                // after every raw write: the virtual-base words are live typed words with wrong
+                // bytes behind them, as after `RiderBase_ctor` adopted them.
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                    for w in &words {
+                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, this + w);
+                    }
+                }
                 c.g[A0][0] = sx(this);
                 c.g[A1][0] = in_chrg;
             },

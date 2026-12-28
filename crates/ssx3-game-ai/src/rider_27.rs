@@ -167,9 +167,10 @@ fn copy(c: &mut Cpu, src: u32, dst: u32, len: u32) {
     }
 }
 
-/// The stage's virtual base: the word at `at` read now.
+/// The stage's virtual base: the VbPtr word at `at` read now (typed while the handler's
+/// VbPtrs are live).
 fn vbase(c: &mut Cpu, at: u32) -> u32 {
-    rd32(c, at)
+    ssx3_game_base::vbase::vbase(c, at)
 }
 
 /// The three vtable words of the virtual base at `at`: the static vtables of the class about to
@@ -297,7 +298,7 @@ pub fn player_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<()> {
         }
 
         if flags & 2 != 0 {
-            let vb = rd32(c, vb_at);
+            let vb = vbase(c, vb_at);
             gcall(c, RIDER_DTOR, [vb, 0])?;
         }
         if flags & 1 != 0 {

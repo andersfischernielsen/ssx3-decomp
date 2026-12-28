@@ -10,7 +10,14 @@
 //! callees (the sub-object constructors) read the object through those pointers, so the copies
 //! are real guest-frame data: the frame is the old frame's size (`0x1270`) with the copies at the
 //! old offsets (stage `n` at `sp + 0x100 * n` and `+ 0x50`, the last at `sp + 0x1000`). The
-//! sixteen stages are one table ([`Stage`]); the object's layout stays in guest RAM (the virtual base's `rider_handler` goes through the typed rider).
+//! sixteen stages are one table ([`Stage`]); the object's layout stays in guest RAM until the
+//! constructor adopts it (the virtual base's `rider_handler` goes through the typed rider).
+//!
+//! The constructor is the creator of the handler's typed state: each FX part is adopted right
+//! before its constructor (they fill it through the typed helpers), and at the end the rider, its
+//! irradiance (`rider + 0x7c0`), the other parts, the 31 `_vb$6cRider` words (`VbPtr`, read and
+//! written here through `vbase` / `set_vbase`) and the player lights (`handler + 0xd30`) are
+//! adopted, after every link was written.
 //!
 //! `in_chrg` (`a1`): nonzero (tested as the full 64-bit register) points the 31 virtual-base
 //! words of the members at `this + 0xdf0` and runs `Rider_ctor(this + 0xdf0, in_chrg)`; zero
@@ -36,12 +43,18 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lighting::adopt_player_lights;
 use ssx3_game_base::race::Rider;
+use ssx3_game_base::race::rider::adopt_rider_irradiance;
 use ssx3_game_base::race::rider_handler::{
-    GATE_CONTROL, GROUND_MOTION, HANDPLANT_MOTION, RAILSLIDE_MOTION, RIDER_HANDLER_STATE,
-    WIPEOUT_CONTROL, WIPEOUT_MOTION, adopt_parts, with_gate_control, with_railslide_motion,
-    with_rider_handler_state,
+    AIR_STREAMER_FX, ANGER_FX, AirStreamerFx, AngerFx, BOARD_SPARK_FX, BOARD_TRAIL_FX,
+    BOARD_WAKE_FX, BoardSparkFx, BoardTrailFx, BoardWakeFx, CHEAT_FX, CheatFx, DYNAMIC_SPRAY_FX,
+    DynamicSprayFx, GATE_CONTROL, GROUND_MOTION, HANDPLANT_MOTION, PLAYER_INDICATOR_FX, PUNCH_FX,
+    PlayerIndicatorFx, PunchFx, RAILSLIDE_MOTION, RIDER_HANDLER_STATE, SPEED_BOOST_FX,
+    SpeedBoostFx, TRICK_BOOST_FX, TrickBoostFx, WIPEOUT_CONTROL, WIPEOUT_MOTION, adopt_parts,
+    with_gate_control, with_railslide_motion, with_rider_handler_state,
 };
+use ssx3_game_base::vbase::{adopt_vbases, rider_handler_vbase_offsets, set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,17 +74,17 @@ const WIPEOUT_SUB_CTOR: u32 = 0x0014_2388;
 /// The visual effects constructed after the last stage, in order: (function, offset of the member
 /// from `this`); each is called as `ctor(this + offset, 0)`.
 const FX_CTORS: [(u32, u32); 11] = [
-    (0x002d_cb88, 0x3b0), // cBoardWakeFX_ctor
-    (0x002d_a390, 0x470), // cBoardSparkFX_ctor
-    (0x002e_81e8, 0x520), // cBoardTrailFX_ctor
-    (0x002e_6320, 0x610), // cSpeedBoostStreamerFX_ctor
-    (0x002e_aae0, 0x9c0), // RiderBase_CtorPowerUpTrail
-    (0x002e_f3b0, 0xad0), // cAirStreamerFX_ctor
-    (0x002d_48f0, 0xaf0), // cAngerFX_ctor
-    (0x002e_3680, 0xb00), // cPlayerPulseFX_ctor
-    (0x002d_e4a8, 0xb40), // cDynamicSprayFX_ctor
-    (0x002f_0e88, 0xc70), // RiderBase_CtorAttackFX
-    (0x002f_6238, 0xd20), // RiderBase_CtorCheatCode
+    (0x002d_cb88, BOARD_WAKE_FX),       // cBoardWakeFX_ctor
+    (0x002d_a390, BOARD_SPARK_FX),      // cBoardSparkFX_ctor
+    (0x002e_81e8, BOARD_TRAIL_FX),      // cBoardTrailFX_ctor
+    (0x002e_6320, SPEED_BOOST_FX),      // cSpeedBoostStreamerFX_ctor
+    (0x002e_aae0, TRICK_BOOST_FX),      // RiderBase_CtorPowerUpTrail
+    (0x002e_f3b0, AIR_STREAMER_FX),     // cAirStreamerFX_ctor
+    (0x002d_48f0, ANGER_FX),            // cAngerFX_ctor
+    (0x002e_3680, PLAYER_INDICATOR_FX), // cPlayerPulseFX_ctor
+    (0x002d_e4a8, DYNAMIC_SPRAY_FX),    // cDynamicSprayFX_ctor
+    (0x002f_0e88, PUNCH_FX),            // RiderBase_CtorAttackFX
+    (0x002f_6238, CHEAT_FX),            // RiderBase_CtorCheatCode
 ];
 
 // --- Guest data and struct offsets. ------------------------------------------------------------
@@ -170,10 +183,6 @@ const P: Stage = st(0x3a0, 0x3a0, 0x10, 0x76d8, 0x7690, 0xf00);
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
 fn plus(base: u32, off: u32) -> u32 {
     base.wrapping_add(off)
 }
@@ -183,6 +192,50 @@ fn plus(base: u32, off: u32) -> u32 {
 fn ctor_call(c: &mut Cpu, ctor: u32, ptr: u32) -> R<()> {
     c.lend_whole(&[ptr], |c| gcall(c, ctor, [ptr, 0]))?;
     Ok(())
+}
+
+/// Adopt the FX part at `this + member` (one of [`FX_CTORS`]) as a typed object, right before its
+/// constructor: every FX constructor and what it calls reach the part's fields only through the
+/// typed helpers (or inside their own lends), so they fill the typed part directly. The part's
+/// word at `+0` is its `_vb$6cRider` (not a field: adopted with the others at the end).
+fn adopt_fx_part(c: &mut Cpu, this: u32, member: u32) {
+    let at = plus(this, member);
+    match member {
+        BOARD_WAKE_FX => {
+            c.object::<BoardWakeFx>(at);
+        }
+        BOARD_SPARK_FX => {
+            c.object::<BoardSparkFx>(at);
+        }
+        BOARD_TRAIL_FX => {
+            c.object::<BoardTrailFx>(at);
+        }
+        SPEED_BOOST_FX => {
+            c.object::<SpeedBoostFx>(at);
+        }
+        TRICK_BOOST_FX => {
+            c.object::<TrickBoostFx>(at);
+        }
+        AIR_STREAMER_FX => {
+            c.object::<AirStreamerFx>(at);
+        }
+        ANGER_FX => {
+            c.object::<AngerFx>(at);
+        }
+        PLAYER_INDICATOR_FX => {
+            c.object::<PlayerIndicatorFx>(at);
+        }
+        DYNAMIC_SPRAY_FX => {
+            c.object::<DynamicSprayFx>(at);
+        }
+        PUNCH_FX => {
+            c.object::<PunchFx>(at);
+        }
+        CHEAT_FX => {
+            c.object::<CheatFx>(at);
+        }
+        _ => {}
+    }
 }
 
 /// `len` bytes from `src` to `dst`, doubleword by doubleword (the old loops).
@@ -196,11 +249,11 @@ fn copy(c: &mut Cpu, src: u32, dst: u32, len: u32) {
 /// The three vtable words of the virtual base whose pointer is at `ptr`: the static vtables of
 /// the class about to be constructed (the pointer is read again before each store).
 fn set_header(c: &mut Cpu, ptr: u32, va: u32, vb: u32) {
-    let o = rd32(c, ptr);
+    let o = vbase(c, ptr);
     c.sw(plus(o, VB_VPTR_A), sx(va));
-    let o = rd32(c, ptr);
+    let o = vbase(c, ptr);
     c.sw(plus(o, VB_THUNK), sx(VB_THUNK_VALUE));
-    let o = rd32(c, ptr);
+    let o = vbase(c, ptr);
     c.sw(plus(o, VB_VPTR_B), sx(vb));
 }
 
@@ -216,13 +269,13 @@ fn put_shifted(c: &mut Cpu, dst: u32, src: u32, delta: u32) {
 #[allow(clippy::too_many_arguments)]
 fn build_copies(c: &mut Cpu, member: u32, ptr: u32, k: u32, va: u32, vb: u32, da: u32, db: u32) {
     copy(c, va, da, VA_SIZE);
-    let o = rd32(c, ptr);
+    let o = vbase(c, ptr);
     c.sw(plus(o, VB_VPTR_A), sx(da));
-    let o = rd32(c, ptr);
+    let o = vbase(c, ptr);
     let delta = member.wrapping_sub(o.wrapping_sub(k));
     put_shifted(c, da + SLOT_DELTA, va + SLOT_DELTA, delta);
     copy(c, vb, db, VB_SIZE);
-    let o = rd32(c, ptr);
+    let o = vbase(c, ptr);
     c.sw(plus(o, VB_VPTR_B), sx(db));
     put_shifted(c, db + SLOT_DELTA, vb + SLOT_DELTA, delta);
 }
@@ -268,7 +321,7 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
         if in_chrg != 0 {
             let vb = plus(this, EMBEDDED_VBASE);
             for off in VBASE_LINKS {
-                c.sw(plus(this, off), sx(vb));
+                set_vbase(c, plus(this, off), vb);
             }
             gcall(c, RIDER_CTOR, [vb, in_chrg as u32])?;
         }
@@ -305,7 +358,8 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
         }
 
         for (ctor, member) in FX_CTORS {
-            ctor_call(c, ctor, plus(this, member))?;
+            adopt_fx_part(c, this, member);
+            gcall(c, ctor, [plus(this, member), 0])?;
         }
 
         // The last stage: the object's own vtables.
@@ -323,18 +377,25 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
                 fp + LAST_BUF + F_VB_COPY,
             );
         }
-        let vb = rd32(c, ptr);
+        let vb = vbase(c, ptr);
         c.sw(plus(this, OBJ_VTABLE), sx(AI_VTABLE));
         // The rider is constructed: from here on it is a typed object (its guest block keeps
         // only the layouts that stay guest), and its back pointer to the object
-        // (`rider_handler`) is its first typed write.
+        // (`rider_handler`) is its first typed write. Its irradiance (`+0x7c0`, a set of its
+        // own that `Rider` skips) is typed from here on too.
         c.object::<Rider>(vb).rider_handler = this;
+        adopt_rider_irradiance(c, vb);
         with_rider_handler_state(c, plus(this, RIDER_HANDLER_STATE), |s| {
             s.motion_state = WORD_DE0;
             s.control_state = WORD_DE4;
         });
-        // Every part is constructed: from here on the parts are typed objects.
+        // Every part is constructed (the FX parts are typed since their constructors): from
+        // here on the parts, the 31 `_vb$6cRider` words (every link is written: the derived
+        // constructors' before this one, the stages' reads above) and the player lights
+        // (`cPlayerLights`, cleared by the FX updates through its helpers) are typed objects.
         adopt_parts(c, this);
+        adopt_vbases(c, this, &rider_handler_vbase_offsets());
+        adopt_player_lights(c, this);
         Ok(this)
     })
 }
@@ -472,9 +533,64 @@ mod tests {
     }
 
     fn new_ctor(c: &mut Cpu) {
+        let this = c.g[A0][0] as u32;
         a_rider_base_ctor(c);
         let v0 = c.g[V0][0] as u32;
         c.bus.write32(RET, v0);
+        assert_adopted(c, this);
+    }
+
+    /// What the constructor leaves typed: the 31 `_vb$6cRider` words, the rider's irradiance,
+    /// the player lights, every FX part (adopted before its constructor) and the other parts.
+    fn assert_adopted(c: &mut Cpu, this: u32) {
+        use ssx3_game_base::lighting::{HANDLER_PLAYER_LIGHTS, Irradiance, PlayerLights};
+        use ssx3_game_base::race::rider::PLAYER_IRRADIANCE;
+        use ssx3_game_base::race::rider_handler::{GroundMotion, RiderHandlerState};
+        use ssx3_game_base::vbase::VbPtr;
+        for off in rider_handler_vbase_offsets() {
+            assert!(
+                c.live_object::<VbPtr>(this + off).is_some(),
+                "_vb$6cRider at +{off:#x} not adopted"
+            );
+        }
+        let vb = vbase(c, this + OBJ_VBASE);
+        assert!(c.live_object::<Rider>(vb).is_some(), "rider not adopted");
+        assert!(
+            c.live_object::<Irradiance>(vb + PLAYER_IRRADIANCE)
+                .is_some(),
+            "rider irradiance not adopted"
+        );
+        assert!(
+            c.live_object::<PlayerLights>(this + HANDLER_PLAYER_LIGHTS)
+                .is_some(),
+            "player lights not adopted"
+        );
+        for (_, member) in FX_CTORS {
+            let at = this + member;
+            let live = match member {
+                BOARD_WAKE_FX => c.live_object::<BoardWakeFx>(at).is_some(),
+                BOARD_SPARK_FX => c.live_object::<BoardSparkFx>(at).is_some(),
+                BOARD_TRAIL_FX => c.live_object::<BoardTrailFx>(at).is_some(),
+                SPEED_BOOST_FX => c.live_object::<SpeedBoostFx>(at).is_some(),
+                TRICK_BOOST_FX => c.live_object::<TrickBoostFx>(at).is_some(),
+                AIR_STREAMER_FX => c.live_object::<AirStreamerFx>(at).is_some(),
+                ANGER_FX => c.live_object::<AngerFx>(at).is_some(),
+                PLAYER_INDICATOR_FX => c.live_object::<PlayerIndicatorFx>(at).is_some(),
+                DYNAMIC_SPRAY_FX => c.live_object::<DynamicSprayFx>(at).is_some(),
+                PUNCH_FX => c.live_object::<PunchFx>(at).is_some(),
+                CHEAT_FX => c.live_object::<CheatFx>(at).is_some(),
+                _ => false,
+            };
+            assert!(live, "FX part at +{member:#x} not adopted");
+        }
+        assert!(
+            c.live_object::<GroundMotion>(this + GROUND_MOTION)
+                .is_some()
+        );
+        assert!(
+            c.live_object::<RiderHandlerState>(this + RIDER_HANDLER_STATE)
+                .is_some()
+        );
     }
 
     /// The words (offsets from `this`) holding a virtual-base pointer: one per stage plus the
@@ -499,7 +615,8 @@ mod tests {
     /// virtual-base objects fixed per pointer word (in the `in_chrg == 0` case) with random words
     /// around the rewired ones. The static vtables and the state template are the game's
     /// (`elf_image`); the stack window is zero. All 16 callees are reached (`in_chrg != 0`
-    /// reaches `Rider_ctor` too). Not reachable: none.
+    /// reaches `Rider_ctor` too). Not reachable: none. The typed side must leave every object the
+    /// constructor adopts live ([`assert_adopted`]).
     #[test]
     fn rider_base_ctor_boundary() {
         fakes::boundary_mapped(

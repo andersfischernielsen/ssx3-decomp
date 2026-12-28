@@ -8,7 +8,7 @@
 //! guest RAM where the register-level code reads them, through the named offsets below; the rider is the typed `Rider` (its vtable
 //! words stay raw). Everything the bodies call (the random
 //! generator, the BE library getters, the animation controller, the steering helpers, the jump
-//! marker search, the rider constructors, `EA_MemSet`, ...) is still register-level and stays a
+//! marker search, the rider constructors, ...) is still register-level and stays a
 //! `gcall` / `gvcall` by address, so the call logs match the old bodies'. The old bodies leave a
 //! float in `f12` only where it is the argument they were given (`PickRandomTrick`'s height,
 //! which every callee sees, and `Rider_AddWipeoutRecoveryBoost`'s boost, which is the float the
@@ -44,6 +44,7 @@ use ssx3_game_base::race::rider_owner::{
     ComputerFields, OWN_FIELDS, read_computer_fields, with_computer_fields,
 };
 use ssx3_game_base::race::{GameModule, ai_table_word, read_rider, with_rider};
+use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
 
@@ -91,9 +92,11 @@ const RIDER_BASE_CTOR: u32 = 0x0010_fcd8;
 const COMPUTER_INIT: u32 = 0x0010_8e88;
 /// `ComputerActorRider_InitDifficulty_2(this)` (0x10cab8).
 const INIT_DIFFICULTY_2: u32 = 0x0010_cab8;
-/// `EA_MemSet(dst, value, size)` (0x3e6448).
+/// `EA_MemSet(dst, value, size)` (0x3e6448) and `ComputerActorRider_ResetTrickCounts(this)`
+/// (0x10d170): the old `Init` called them by address; the typed one clears natively.
+#[cfg(test)]
 const MEM_SET: u32 = 0x003e_6448;
-/// `ComputerActorRider_ResetTrickCounts(this)` (0x10d170).
+#[cfg(test)]
 const RESET_TRICK_COUNTS: u32 = 0x0010_d170;
 
 // --- Guest data and constants. -------------------------------------------------------------------
@@ -129,7 +132,8 @@ const AIM_AHEAD: VuF32 = VuF32(0x4396_0000);
 
 // --- Field offsets. ------------------------------------------------------------------------------
 
-/// The AI actor (`ComputerActorRider`): the rider it drives (a virtual-base pointer), the marker
+/// The AI actor (`ComputerActorRider`): the rider it drives (the ground motion's `_vb$6cRider`
+/// word, a typed `VbPtr` read with `vbase`), the marker
 /// distance (`ComputerFields::desired_speed`, handed to `FindJumpMarker` as a pointer), the AI
 /// vtable and the think handler (`cruiseLogic`, `ComputerFields` leaves it raw). The computer's
 /// named fields go through `ComputerFields` at `+OWN_FIELDS`.
@@ -165,8 +169,9 @@ const PAD_STEER_SHIFT: u32 = 20;
 const PAD_SPEED_MASK: u32 = 0x3f;
 const PAD_SPEED_FULL: u32 = 0x1f;
 
-/// The links of the most-derived object to its embedded rider (the virtual-base pointers gcc
-/// stores before `Rider_ctor`), in store order; the last one is the rider pointer itself.
+/// The links of the most-derived object to its embedded rider (the `_vb$6cRider` words gcc
+/// stores before `Rider_ctor`, `vbase::RIDER_HANDLER_VBASES`), in store order; the last one is
+/// the ground motion's (`AI_RIDER`).
 const RIDER_LINKS: [u32; 31] = [
     0xd20, 0xc70, 0xb40, 0xb00, 0xaf0, 0xad0, 0x9c0, 0x610, 0x520, 0x470, 0x3b0, 0x3a0, 0x398,
     0x384, 0x364, 0x358, 0x340, 0x2b8, 0x2a4, 0x288, 0x224, 0x200, 0x1f0, 0x1e4, 0x1c0, 0x1b0,
@@ -302,17 +307,17 @@ pub fn computer_actor_rider_pick_random_trick(c: &mut Cpu, this: u32, height: Fp
     let kind = gcall(c, RAND_U, NO_ARGS)? % 15;
     let be = gcall(c, GET_BE_INSTANCE, NO_ARGS)?;
     let iface = gcall(c, GET_BE_INTERFACE, [be, 6])?;
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     let motion = gvcall(c, at(rider, R_IFACE), 0, SLOT_INDEX, &[])?;
     let anim = gcall(c, BE_TRICK_FIELD0, [iface, motion, kind])?;
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     gcall(c, GET_TRICK_SKILL_FACTOR, [rider])?;
     let skill = FpuF32(c.f[0]);
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     let ctl = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_TRIGGER_TIME, [ctl, anim, 2])?;
     let trigger = FpuF32(c.f[0]).div(skill);
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     let ctl = read_rider(c, rider, |r| r.rider_anim);
     gcall(c, ANIM_TRIGGER_TIME, [ctl, anim, 1])?;
     let shorter = FpuF32(c.f[0]).div(skill);
@@ -351,7 +356,7 @@ pub fn rider_add_wipeout_recovery_boost(c: &mut Cpu, rider: u32, flag: u32) -> R
 /// dot(dir, a))`, steer `r = -dot(u, b)`; answered as is when the flatness factor (`self +
 /// 0xdf4`) is 1, else `r * scale * factor` (`scale` the `.lit4` at `gp - 0x7ff0`).
 pub fn computer_actor_rider_compute_steer_flat(c: &mut Cpu, this: u32, dir: u32) -> FpuF32 {
-    let rider = rd32(c, at(this, AI_RIDER));
+    let rider = vbase(c, at(this, AI_RIDER));
     let (forward, side) = read_rider(c, rider, |r| (lanes(r.matrix[0]), lanes(r.matrix[2])));
     let v = rdq(c, dir);
     let along = vdot(v, forward);
@@ -405,7 +410,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
         let gp = c.g[GP][0] as u32;
         let ai = rd32(c, gp.wrapping_sub(AI_MANAGER_PTR));
         let target = target_id(c, this);
-        let model = rd32(c, at(this, AI_RIDER));
+        let model = vbase(c, at(this, AI_RIDER));
         let holder = rd32(c, at(ai, AIM_HOLDER));
         let array = c.read_object::<GameModule, _>(holder, |g| g.ai);
         // The target is an AI index (below the six relations).
@@ -441,7 +446,7 @@ pub fn computer_actor_rider_cruise_chase_rival(c: &mut Cpu, this: u32, pad: u32)
             gcall(c, COMPUTE_STEER, [this, buf])?;
             let steer = FpuF32(c.f[0]);
             let target = target_id(c, this);
-            let model = rd32(c, at(this, AI_RIDER));
+            let model = vbase(c, at(this, AI_RIDER));
             let dist = read_rider(c, model, |r| {
                 FpuF32(
                     r.relations
@@ -550,15 +555,16 @@ pub fn computer_actor_rider_ctor(
     framed(c, 0x140, |c, buf| {
         if in_charge {
             let rider = at(this, AI_EMBEDDED_RIDER);
+            // The `_vb$6cRider` words (typed `VbPtr`s once `RiderBase_ctor` adopts them).
             for off in RIDER_LINKS {
-                wr32(c, at(this, off), rider);
+                set_vbase(c, at(this, off), rider);
             }
             gcall(c, RIDER_CTOR, [rider])?;
         }
         gcall(c, RIDER_BASE_CTOR, [this, 0])?;
         // The computer's own fields after the handler are a typed object from here on.
         c.object::<ComputerFields>(fields(this));
-        let rider = rd32(c, at(this, AI_RIDER));
+        let rider = vbase(c, at(this, AI_RIDER));
         wr32(c, at(rider, R_SCRIPT_OBJECT_VT), SCRIPT_OBJECT_VTABLE);
         wr32(c, at(rider, R_SCRIPT_RIDER_VT), SCRIPT_RIDER_VTABLE);
         wr32(c, at(rider, R_RIDER_VT), RIDER_VTABLE);
@@ -580,7 +586,7 @@ pub fn computer_actor_rider_ctor(
         }
         wr32(c, at(this, AI_VTABLE_PTR), AI_VTABLE);
         if is_actor {
-            let rider = rd32(c, at(this, AI_RIDER));
+            let rider = vbase(c, at(this, AI_RIDER));
             with_rider(c, rider, |r| r.is_actor = 1);
         }
         gcall(c, COMPUTER_INIT, [this])?;
@@ -632,14 +638,14 @@ pub fn computer_actor_rider_init(c: &mut Cpu, this: u32) -> R<()> {
     set_think(c, this, 1);
     set_jump_state(c, this, 1);
     // The three pick plans (`grab_history_counter`, `uber_history_counter`,
-    // `tweak_history_counter`): `EA_MemSet` clears them through the pointer.
-    for off in [0xe7c, 0xeb8, 0xef4] {
-        let plan = at(this, off);
-        c.lend_span(plan, 0x3c, |c| gcall(c, MEM_SET, [plan, 0, 0x3c]))?;
-    }
-    c.lend_span(fields(this), OWN_LEN, |c| {
-        gcall(c, RESET_TRICK_COUNTS, [this])
-    })?;
+    // `tweak_history_counter`, 0x3c bytes each), which the old body cleared with `EA_MemSet`
+    // through the pointer, then `ResetTrickCounts` (typed in this crate), which clears them again.
+    with_computer_fields(c, fields(this), |f| {
+        f.grab_history_counter = [0; 15];
+        f.uber_history_counter = [0; 15];
+        f.tweak_history_counter = [0; 15];
+    });
+    crate::computer_2::computer_actor_rider_reset_trick_counts(c, this);
     Ok(())
 }
 
@@ -928,10 +934,35 @@ mod tests {
                     c.bus.write32(a, 0);
                 }
                 fix(c, &mut r);
+                maybe_adopt_vbase(c, seed);
             },
-            fakes::kernel_map,
+            map,
             &[],
         );
+    }
+
+    /// The typed `Init` clears the pick plans and the trick counts natively: the old body's
+    /// `EA_MemSet` (the fake does the real clear) and `ResetTrickCounts` (the real port) run, but
+    /// their calls are not compared.
+    fn map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        if matches!(r[0] as u32, MEM_SET | RESET_TRICK_COUNTS) {
+            return fakes::Map::Drop(0);
+        }
+        fakes::kernel_map(c, r)
+    }
+
+    /// About half of the runs (a hash of the seed, so it does not follow the fixtures' cases),
+    /// after every raw write of the fixture: the actor's `_vb$6cRider` word is a live typed word
+    /// with wrong bytes behind it (`THIS` when it names one of the fixture's riders, always for
+    /// the constructor's `THIS2`).
+    fn maybe_adopt_vbase(c: &mut Cpu, seed: u32) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 0 {
+            return;
+        }
+        if matches!(c.bus.read32(THIS + AI_RIDER), RIDER | MODEL) {
+            crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, THIS + AI_RIDER);
+        }
+        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, THIS2 + AI_RIDER);
     }
 
     // --- Fake callees (gated by `GATE`: the real bodies run when it is off). ---------------------
@@ -1132,7 +1163,6 @@ mod tests {
         fake_init s00 OVERRIDE_00108E88 f_00108e88__generated |c| answer(c, 0);
         fake_difficulty s00 OVERRIDE_0010CAB8 f_0010cab8__generated |c| fake_init_difficulty(c);
         fake_mem_set_slot s14 OVERRIDE_003E6448 f_003e6448__generated |c| fake_mem_set(c);
-        fake_reset_counts s00 OVERRIDE_0010D170 f_0010d170__generated |c| answer(c, 0);
     }
 
     /// The `.lit4` floats the old bodies load through `gp` (zero in the test machine otherwise):
@@ -1374,7 +1404,8 @@ mod tests {
 
     /// The state words zeroed and set (the fake difficulty setter writes words before and after
     /// the stores it must not reorder around), the zero vector copied twice, the think entry
-    /// copied, the three pick plans cleared (a real `memset` fake) and the trick counts reset.
+    /// copied, the three pick plans cleared (a real `memset` fake on the old side, a typed clear on
+    /// the typed side) and the trick counts reset (the real port on the old side).
     #[test]
     fn computer_actor_rider_init_boundary() {
         run(
