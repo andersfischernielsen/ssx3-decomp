@@ -348,33 +348,113 @@ pub fn rider_metrix_reset_trick(c: &mut Cpu, m: u32) -> R<()> {
     Ok(())
 }
 
-/// Zero `*p` when `|*p| <= eps` (`le`) or `|*p| < eps` (`!le`).
+/// Whether a stick component counts as zero: `|v| <= eps` (`le`) or `|v| < eps` (`!le`).
+fn is_small(v: FpuF32, eps: FpuF32, le: bool) -> bool {
+    let v = v.abs();
+    if le { v.le(eps) } else { v.lt(eps) }
+}
+
+/// `v`, or `+0` when it counts as zero.
+fn snap(v: FpuF32, eps: FpuF32, le: bool) -> FpuF32 {
+    if is_small(v, eps, le) {
+        FpuF32::ZERO
+    } else {
+        v
+    }
+}
+
+/// Zero `*p` when it counts as zero (the old body's store; nothing is stored otherwise).
 fn snap_to_zero(c: &mut Cpu, p: u32, eps: FpuF32, le: bool) {
-    let v = rdf(c, p).abs();
-    let small = if le { v.le(eps) } else { v.lt(eps) };
-    if small {
+    if is_small(rdf(c, p), eps, le) {
         wr32(c, p, 0);
     }
+}
+
+/// The rider's `mSlewed` channels (19 of `cur`, `rate`, `target`).
+const RIDER_SLEWED: u32 = 0x1f0;
+const SLEWED_STRIDE: u32 = 0xc;
+const SLEWED_COUNT: u32 = 19;
+
+/// The word of `rider`'s `mSlewed` channels at `ptr`: (channel, word), or `None`.
+fn slewed_word(rider: u32, ptr: u32) -> Option<(usize, usize)> {
+    let rel = ptr.wrapping_sub(rider.wrapping_add(RIDER_SLEWED));
+    (rel < SLEWED_COUNT * SLEWED_STRIDE && rel.is_multiple_of(4)).then_some((
+        (rel / SLEWED_STRIDE) as usize,
+        (rel % SLEWED_STRIDE / 4) as usize,
+    ))
+}
+
+fn channel_word(r: &Rider, (i, k): (usize, usize)) -> FpuF32 {
+    let ch = &r.slewed[i];
+    FpuF32::from_f32(match k {
+        0 => ch.cur,
+        1 => ch.rate,
+        _ => ch.target,
+    })
+}
+
+fn set_channel_word(r: &mut Rider, (i, k): (usize, usize), v: FpuF32) {
+    let ch = &mut r.slewed[i];
+    let w = match k {
+        0 => &mut ch.cur,
+        1 => &mut ch.rate,
+        _ => &mut ch.target,
+    };
+    *w = f32::from_bits(v.0);
 }
 
 /// `void Input_QuantizeStickDirection(Rider*, float* y, float* x, float step, float eps)`
 /// (0x1158b8): snap the stick vector (x, y) to the nearest multiple of the angle `step`, keeping
 /// its length (clamped to [-1, 1] per axis); components within `eps` count as zero, and results
 /// below the snap threshold become zero.
+///
+/// When `y` and `x` are two different words of the rider's own `mSlewed` channels (the prewind
+/// release passes the lean and pitch slews), they are read and written through the typed rider
+/// ([`quantize_stick`] on the values). Any other pair (a caller's stack copy, aliased words) keeps
+/// the old stores through the pointers, in the old order, with the words lent to the callees.
 pub fn input_quantize_stick_direction(
     c: &mut Cpu,
+    rider: u32,
     step: FpuF32,
     eps: FpuF32,
     y_ptr: u32,
     x_ptr: u32,
 ) -> R<()> {
-    // The two components are usually the rider's own stick channels (`slewed[15]`, `[16]`).
+    if let (Some(yw), Some(xw)) = (slewed_word(rider, y_ptr), slewed_word(rider, x_ptr))
+        && yw != xw
+    {
+        let (x, y) = read_rider(c, rider, |r| (channel_word(r, xw), channel_word(r, yw)));
+        let (x, y) = quantize_stick(c, step, eps, x, y)?;
+        with_rider(c, rider, |r| {
+            set_channel_word(r, xw, x);
+            set_channel_word(r, yw, y);
+        });
+        return Ok(());
+    }
     c.lend_at(&[y_ptr, x_ptr], |c| {
-        quantize_stick_direction(c, step, eps, y_ptr, x_ptr)
+        quantize_stick_direction_at(c, step, eps, y_ptr, x_ptr)
     })
 }
 
-fn quantize_stick_direction(
+/// The stick vector `(x, y)` quantized by value: the components that end up in `x` and `y`.
+pub fn quantize_stick(
+    c: &mut Cpu,
+    step: FpuF32,
+    eps: FpuF32,
+    x: FpuF32,
+    y: FpuF32,
+) -> R<(FpuF32, FpuF32)> {
+    let x = snap(x, eps, true);
+    let y = snap(y, eps, true);
+    let Some((x, y)) = snap_to_step(c, step, x, y)? else {
+        return Ok((x, y));
+    };
+    let threshold = lit(c, STICK_SNAP);
+    Ok((snap(x, threshold, false), snap(y, threshold, false)))
+}
+
+/// The pointer form: every store at its old point (the pointers can alias).
+fn quantize_stick_direction_at(
     c: &mut Cpu,
     step: FpuF32,
     eps: FpuF32,
@@ -385,10 +465,24 @@ fn quantize_stick_direction(
     snap_to_zero(c, y_ptr, eps, true);
     let x = rdf(c, x_ptr);
     let y = rdf(c, y_ptr);
+    let Some((new_x, new_y)) = snap_to_step(c, step, x, y)? else {
+        return Ok(());
+    };
+    wrf(c, x_ptr, new_x);
+    wrf(c, y_ptr, new_y);
+    let threshold = lit(c, STICK_SNAP);
+    snap_to_zero(c, x_ptr, threshold, false);
+    snap_to_zero(c, y_ptr, threshold, false);
+    Ok(())
+}
+
+/// The vector `(x, y)` turned to the nearest multiple of `step` with its length, each axis
+/// clamped to [-1, 1]; `None` for a vector of length 0.
+fn snap_to_step(c: &mut Cpu, step: FpuF32, x: FpuF32, y: FpuF32) -> R<Option<(FpuF32, FpuF32)>> {
     let zero = FpuF32::ZERO;
     let len = (x * x + y * y).sqrt();
     if len.eq_s(zero) {
-        return Ok(());
+        return Ok(None);
     }
     // The stick angle, atan2(y, x).
     let angle = if x.eq_s(zero) {
@@ -428,14 +522,9 @@ fn quantize_stick_direction(
     let hi = FpuF32(0x3f80_0000);
     let new_x = cos * len;
     let clamped_x = if lo.le(new_x) { new_x.min(hi) } else { lo };
-    wrf(c, x_ptr, clamped_x);
     let new_y = sin * len;
     let clamped_y = if lo.le(new_y) { new_y.min(hi) } else { lo };
-    wrf(c, y_ptr, clamped_y);
-    let threshold = lit(c, STICK_SNAP);
-    snap_to_zero(c, x_ptr, threshold, false);
-    snap_to_zero(c, y_ptr, threshold, false);
-    Ok(())
+    Ok(Some((clamped_x, clamped_y)))
 }
 
 /// `void Rider::DeflectAlongWall(WallContact* contact)` (0x1065b0): with the wall normal
@@ -580,9 +669,9 @@ fn a_deflect_along_wall(c: &mut Cpu) {
 
 fn a_quantize_stick_direction(c: &mut Cpu) {
     let ra = c.g[RA][0];
-    let (y, x) = (arg(c, 1), arg(c, 2));
+    let (rider, y, x) = (arg(c, 0), arg(c, 1), arg(c, 2));
     let (step, eps) = (FpuF32(c.f[12]), FpuF32(c.f[13]));
-    let r = input_quantize_stick_direction(c, step, eps, y, x);
+    let r = input_quantize_stick_direction(c, rider, step, eps, y, x);
     done_void(c, ra, r);
 }
 
@@ -988,9 +1077,9 @@ mod tests {
         );
     }
 
-    /// A stick vector (x at `STICK`, y at `STICK + 4`): zero, on an axis, tiny (within eps), or
-    /// anywhere in [-1.5, 1.5]^2; steps of pi/4, pi/8 or random; the real `Math_Atan` /
-    /// `Math_SinCos` and the game's `.lit4`.
+    /// A stick vector (x at `STICK`, y at `STICK + 4`, or two of the rider's slews): zero, on an
+    /// axis, tiny (within eps), or anywhere in [-1.5, 1.5]^2; steps of pi/4, pi/8 or random; the
+    /// real `Math_Atan` / `Math_SinCos` and the game's `.lit4`.
     #[test]
     fn input_quantize_stick_direction_boundary() {
         run(
@@ -1014,8 +1103,19 @@ mod tests {
                     1 => (comp(seed / 5), 0),
                     _ => (comp(seed / 5), comp(seed / 7 + 3)),
                 };
-                put32(c, STICK, x);
-                put32(c, STICK + 4, y);
+                // A quarter of the seeds: a stack-like pair (the pointer path). The others: the
+                // rider's lean and pitch slews (`mSlewed[0].cur` and `[5].cur`, as the prewind
+                // release passes them; the value path), on a guest rider for a quarter of the
+                // seeds and on a typed rider for half.
+                let (xp, yp) = match (seed >> 3) % 4 {
+                    0 => (STICK, STICK + 4),
+                    _ => (RIDER + 0x1f0, RIDER + 0x22c),
+                };
+                put32(c, xp, x);
+                put32(c, yp, y);
+                if (seed >> 3) % 4 >= 2 {
+                    c.object::<Rider>(RIDER);
+                }
                 c.f[12] = match seed % 4 {
                     0 => std::f32::consts::FRAC_PI_4.to_bits(),
                     1 => std::f32::consts::FRAC_PI_8.to_bits(),
@@ -1027,7 +1127,7 @@ mod tests {
                     1 => 0,
                     _ => r.f32(0.2) & 0x7fff_ffff,
                 };
-                args(c, &[RIDER, STICK + 4, STICK]);
+                args(c, &[RIDER, yp, xp]);
             },
         );
     }

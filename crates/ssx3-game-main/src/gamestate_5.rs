@@ -38,6 +38,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
 use ssx3_game_base::section_cache::{set_view_in_use, streamer};
+use ssx3_game_base::view_man::view_camera;
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -115,8 +116,10 @@ const GP_STREAM_CLEARANCE_LIMIT: u32 = 0x5164;
 const COMM_COUNT: u32 = 0x00;
 const COMM_ERROR: u32 = 0x04;
 const COMM_CONNECTED: u32 = 0x40;
-/// `GameViewMan+4` = camera 0; `SectionMan+0x1bc` = location, `+0x1c8` = wait-transport flag.
+/// `GameViewMan::PlayerCamera[0]` (the code reads it through `view_camera`).
+#[cfg(test)]
 const VIEWS_CAMERA0: u32 = 0x4;
+/// `SectionMan+0x1bc` = location, `+0x1c8` = wait-transport flag.
 const SECTION_LOCATION: u32 = 0x1bc;
 const SECTION_WAIT_TRANSPORT: u32 = 0x1c8;
 /// `TransitionMan` busy slot (`vt+0x40`/`vt+0x44`), vtable pointer `+0x1c`, playing flag `+0x44`.
@@ -707,7 +710,7 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
     with_stack(c, 0x80, |c, frame| {
         let state = c.lw(this.wrapping_add(GS_STATE));
         let (views, world) = c.read_object::<GameModule, _>(game, |g| (g.view_man, g.world));
-        let cam0 = c.lw(views.wrapping_add(VIEWS_CAMERA0)) as u32;
+        let cam0 = view_camera(c, views, 0);
         let focus = c.read_object::<GameCamera, _>(cam0, |g| g.stream_focus_id);
         let idx = (sx(focus as u32) < 1) as u64;
         if state == 1 {
@@ -942,6 +945,7 @@ mod tests {
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
+    use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
 
     /// This module's gate word and magic (`target/gate/native/n24/gates.tsv` row `gamestate_5`).
@@ -1844,6 +1848,10 @@ mod tests {
                 put64(c, CFG + 0x50, (case == 6) as u64);
                 put32(c, TRANSITION + 0x44, (case == 7) as u32);
                 put64(c, CFG + 0x40, if case == 8 { 1 } else { 0 });
+                // Half the seeds: the view manager is typed (its block stale).
+                if (seed / 64) % 2 == 1 {
+                    hold_live::<GameViewMan>(c, VIEWS);
+                }
                 c.g[A0][0] = high_bits(&mut r, seed) | SELF as u64;
             },
             pick_map,

@@ -345,17 +345,32 @@ fn from_two_vectors(c: &mut Cpu, out: u32, from: Quad, to: Quad, gp: u32) -> Res
     Ok(product)
 }
 
+/// `Quat_FromTwoVectors(q, from, to)` with the two directions given by value (a typed caller
+/// passes its rider's `ground_normal` instead of a pointer into the rider): rotates the
+/// quaternion at `out` from `from` to `to` in place and returns what the old body left in `v0`
+/// (the product, or the zero-length axis when nothing changed). The guest frame stays for the
+/// `asin` callee; `ra` is restored as the old epilogue did.
+pub fn quat_from_two_vectors_at(
+    c: &mut Cpu,
+    out: u32,
+    from: Quad,
+    to: Quad,
+) -> Result<Quad, Unwound> {
+    let gp = c.g[GP][0] as u32;
+    let ra = c.g[RA][0];
+    let value = with_frame(c, VECTORS_FRAME, |c, _| {
+        from_two_vectors(c, out, from, to, gp)
+    })?;
+    c.g[RA][0] = ra;
+    Ok(value)
+}
+
 fn a_from_two_vectors(c: &mut Cpu) {
     let out = arg(c, 0);
     let (u, v) = (arg(c, 1), arg(c, 2));
     let from = read_quad(c, u);
     let to = read_quad(c, v);
-    let gp = c.g[GP][0] as u32;
-    let ra = c.g[RA][0];
-    if let Ok(value) = with_frame(c, VECTORS_FRAME, |c, _| {
-        from_two_vectors(c, out, from, to, gp)
-    }) {
-        c.g[RA][0] = ra;
+    if let Ok(value) = quat_from_two_vectors_at(c, out, from, to) {
         c.g[V0] = halves(value);
         abi::ret(c);
     }

@@ -9,7 +9,10 @@
 //! `MapOffsets`), adopted here at their creators (`init`, `CompileEntry`, `purgeMapFile`) and
 //! written back when the block is freed. The pad is typed (`crate::pad`). The parser (0x109ec
 //! bytes: the file cursor, the error state, the 0x800 parse nodes of 16 bytes and the stack of
-//! free register ids) is still read through named offsets here.
+//! free register ids) is three typed parts (`crate::vmdata`: `InputParser`, `ParseNodes`,
+//! `Identifiers`), reached through the helpers there (the typed part when one holds the address,
+//! else the guest bytes); a node pointer stays the guest address. The parser's helpers here read
+//! and write it only through them, and hand its bytes to the formatters through windows.
 //!
 //! Calls into code that is still register-level (the allocator, the EA memory helpers, libc, the
 //! parser's token reader and statement compiler) stay `gcall`s by address, as do the calls
@@ -34,7 +37,9 @@ use crate::call::{Unwound, gcall};
 use crate::pad::{self, MAX_BUTTONS};
 use crate::ps2f::FpuF32;
 use crate::vmdata::{
-    InputExec, adopt_map_offsets, adopt_opcodes, map_offset, set_map_offset, statement_words,
+    InputExec, NODE_COUNT, NODES_OFFSET, ParseNode, ParseNodes, adopt_map_offsets, adopt_opcodes,
+    adopt_parser, eq_ignore_case_n, guest_cstr, map_offset, node, node_addr, read_parser,
+    set_map_offset, statement_words, with_identifiers, with_node, with_parser,
 };
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -57,11 +62,11 @@ const EA_MEM_ALLOC_NAMED: u32 = 0x0031_7d70;
 const EA_MEM_COPY: u32 = 0x003e_6574;
 /// `EA_MemSet(dst, value, bytes)`.
 const EA_MEM_SET: u32 = 0x003e_6448;
-/// `memset(dst, value, bytes)`.
+/// `memset(dst, value, bytes)`: `newParseNode`'s clear, now a typed one (tests only).
+#[cfg(test)]
 const MEMSET: u32 = 0x0041_6210;
 const SPRINTF: u32 = 0x0041_7828;
 const VSPRINTF: u32 = 0x0041_86c8;
-const STRNCASECMP: u32 = 0x0041_ab78;
 /// `EAFile_LoadFileGetSizeEx(path, &size, align)`: the loaded buffer.
 const EA_FILE_LOAD_GET_SIZE_EX: u32 = 0x003e_1a10;
 /// `cInputMapParser::compileStatement(parser, src, out, room, 5)`: the words written.
@@ -170,32 +175,36 @@ const SETTLE_FRAMES: u32 = 3;
 const REPEAT_DELAY_FRAMES: u32 = 0x18;
 const REPEAT_PERIOD_FRAMES: u32 = 0xc;
 
-// The parser (`cInputMapParser`, 0x109ec bytes).
-const PR_FILE: u32 = 0x0;
-const PR_LENGTH: u32 = 0x4;
-const PR_CURSOR: u32 = 0x8;
-/// The file name (a string).
+// The parser (`cInputMapParser`, 0x109ec bytes; `crate::vmdata::InputParser` and its two other
+// parts). `FileName` (`InputParser::file_name`), which the error report hands to `sprintf`.
 const PR_FILE_NAME: u32 = 0xc;
+/// The fields the fixtures write raw (before they adopt the parser): `LineNumber`, `ErrorFlag`,
+/// `CurrentToken` (0 is the end of the file, 5 the semicolon), `TokenText`, `FreeParseNodes` (the
+/// head of the free node list, linked through each node's first operand), `NumIdentifiers` and
+/// `NumFreeRegisters` (and `IsLineStart`).
+#[cfg(test)]
 const PR_LINE: u32 = 0x8c;
+#[cfg(test)]
 const PR_LINE_START: u32 = 0x90;
+#[cfg(test)]
 const PR_ERROR: u32 = 0x94;
-/// The current token type; 0 is the end of the file, 5 the semicolon.
+#[cfg(test)]
 const PR_TOKEN: u32 = 0x98;
-/// The head of the free parse node list (linked through each node's first child).
+#[cfg(test)]
+const PR_TOKEN_TEXT: u32 = 0x9c;
+#[cfg(test)]
 const PR_FREE_NODES: u32 = 0xe0;
-const PR_NODES: u32 = 0xe4;
-const NODE_SIZE: u32 = 0x10;
-const NODE_COUNT: u32 = 0x800;
-/// The word after the node pool, which the constructor clears.
-const PR_AFTER_NODES: u32 = PR_NODES + NODE_COUNT * NODE_SIZE;
-/// The stack of free register ids and its depth.
-const PR_FREE_REGS: u32 = 0x108ec;
+#[cfg(test)]
+const PR_NUM_IDENTIFIERS: u32 = crate::vmdata::IDENTIFIERS_OFFSET;
+#[cfg(test)]
 const PR_NUM_FREE_REGS: u32 = 0x109e8;
 const PARSER_SIZE: u32 = 0x109ec;
 const TOKEN_EOF: u32 = 0;
 const TOKEN_SEMICOLON: u32 = 5;
-/// The type word of a parse node and the offset of its children.
+/// A parse node's type word and its operands (tests only: the code uses `ParseNode`).
+#[cfg(test)]
 const NODE_TYPE: u32 = 0x0;
+#[cfg(test)]
 const NODE_CHILD: u32 = 0x4;
 /// The number of children each parse node type owns (the old jump table at `0x48dd50`):
 /// the unary nodes, the binary ones, the selection and the leaves. Types from 0x22 are leaves.
@@ -223,6 +232,38 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
+}
+
+/// The bytes the name readers take at a time through a window.
+const TEXT_CHUNK: u32 = 0x40;
+
+/// A C string at a guest address that may lie in a typed part (the parser's token text, an
+/// identifier's name), read as far as its reader looks: a chunk at a time, through windows on
+/// the typed objects holding the bytes.
+struct GuestText {
+    addr: u32,
+    bytes: Vec<u8>,
+}
+
+impl GuestText {
+    fn new(addr: u32) -> Self {
+        GuestText {
+            addr,
+            bytes: Vec::new(),
+        }
+    }
+
+    /// The byte `i` of the string (bytes past its NUL are what is there, as a raw read).
+    fn byte(&mut self, c: &mut Cpu, i: u32) -> u8 {
+        while i as usize >= self.bytes.len() {
+            let at = self.addr.wrapping_add(self.bytes.len() as u32);
+            let chunk = c.peek_span(at, TEXT_CHUNK, |c| {
+                c.bus.read_bytes(at, TEXT_CHUNK as usize)
+            });
+            self.bytes.extend(chunk);
+        }
+        self.bytes[i as usize]
+    }
 }
 
 /// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
@@ -425,9 +466,15 @@ pub fn free(c: &mut Cpu, this: u32) -> R<()> {
 
 /// `void cInputMap::createParser(char* file, int length)` (0x320db0, `InputMap_CreateParser`):
 /// allocate the 0x109ec-byte parser (256-aligned), construct it over the file text and keep it
-/// at `+8`.
+/// at `+8`. The new block (noted by `EA_MemAllocNamed`) is adopted as the parser's three parts
+/// (`InputParser`, `ParseNodes`, `Identifiers`) before the constructor, so the constructor and the
+/// whole parse it runs work on the typed parser; `purgeMapFile`'s delete writes them back and
+/// drops them.
 pub fn create_parser(c: &mut Cpu, this: u32, file: u32, length: u32) -> R<()> {
     let parser = gcall(c, EA_MEM_ALLOC_NAMED, [PARSER_SIZE, TAG_PARSER, 0x100])?;
+    if parser != 0 {
+        adopt_parser(c, parser);
+    }
     let parser = gcall(c, PARSER_CTOR, [parser, file, length])?;
     map(c, this).parser = parser;
     Ok(())
@@ -435,7 +482,8 @@ pub fn create_parser(c: &mut Cpu, this: u32, file: u32, length: u32) -> R<()> {
 
 /// `void cInputMap::parseFile(const char* path)` (0x320d50, `InputMap_ParseFile`): load the
 /// file (its size comes back in a stack word), create the parser over it and free the buffer
-/// (a null buffer is not freed).
+/// (a null buffer is not freed). The size word stays a guest stack slot: the loader, still called
+/// by address, writes it through the pointer.
 pub fn parse_file(c: &mut Cpu, this: u32, path: u32) -> R<()> {
     framed(c, 0x40, |c, size_at| {
         let buffer = gcall(c, EA_FILE_LOAD_GET_SIZE_EX, [path, size_at, 0x100])?;
@@ -486,21 +534,29 @@ pub fn pad_update(c: &mut Cpu, this: u32, n: u32, values: u32) -> R<()> {
 // --- The parser. -------------------------------------------------------------------------------
 
 /// `void* cInputMapParser::newParseNode()` (0x3215f8, `InputParser_AllocNode`): pop the head of
-/// the free node list, clear the node (16 bytes) and return it. (An empty list is not checked:
-/// the old body reads through its null end.)
+/// the free node list, clear the node (its four words) and return it. (An empty list is not
+/// checked: the old body reads through its null end, and the node helpers read and clear what is
+/// at a null or foreign pointer, as it did.) The old `memset` call is a typed clear.
 pub fn alloc_node(c: &mut Cpu, this: u32) -> R<u32> {
-    let node = rd32(c, this + PR_FREE_NODES);
-    let next = rd32(c, node.wrapping_add(NODE_CHILD));
-    wr32(c, this + PR_FREE_NODES, next);
-    gcall(c, MEMSET, [node, 0, NODE_SIZE])?;
-    Ok(node)
+    let head = read_parser(c, this, |p| p.free_parse_nodes);
+    let next = node(c, head).a;
+    with_parser(c, this, |p| p.free_parse_nodes = next);
+    with_node(c, head, |n| *n = ParseNode::new(0, 0, 0, 0));
+    Ok(head)
 }
 
 /// `void cInputMapParser::error(const char* fmt, ...)` (0x321500, `InputParser_Error`): format
 /// `"%s(%d): "` (file name, line) and then the message into a 1 KB local buffer, and set the
 /// error flag. `va` are the argument registers `a2..a3, t0..t3` as the old body spilled them
 /// (the message's arguments), `fregs` is `f12, f14, f16, f18`.
+///
+/// The buffer and the register save area stay a guest frame of the old size: the formatters,
+/// still called by address, write the one and walk the other. They read the parser's bytes
+/// through pointers (the file name; a `%s` argument is the token text or an identifier's name),
+/// so each runs with windows on what it reads: the file name, and `POINTER_WINDOW` bytes at
+/// each of the message's arguments.
 pub fn parser_error(c: &mut Cpu, this: u32, fmt: u32, va: [u64; 6], fregs: [u32; 4]) -> R<()> {
+    let line = read_parser(c, this, |p| p.line_number);
     framed(c, 0x4b0, |c, buf| {
         // The register save area `va_list` walks (and the float registers below it).
         for (i, v) in va.into_iter().enumerate() {
@@ -509,44 +565,55 @@ pub fn parser_error(c: &mut Cpu, this: u32, fmt: u32, va: [u64; 6], fregs: [u32;
         for (i, v) in fregs.into_iter().enumerate() {
             wr32(c, buf + 0x470 + 4 * i as u32, v);
         }
-        let line = rd32(c, this + PR_LINE);
-        let len = gcall(c, SPRINTF, [buf, FMT_FILE_LINE, this + PR_FILE_NAME, line])?;
-        gcall(c, VSPRINTF, [buf.wrapping_add(len), fmt, buf + 0x480])?;
+        let name = this.wrapping_add(PR_FILE_NAME);
+        let len = c.peek_span(name, 0x80, |c| {
+            gcall(c, SPRINTF, [buf, FMT_FILE_LINE, name, line])
+        })?;
+        let pointers = va.map(|v| v as u32);
+        c.peek_at(&pointers, |c| {
+            gcall(c, VSPRINTF, [buf.wrapping_add(len), fmt, buf + 0x480])
+        })?;
         Ok(())
     })?;
-    wr32(c, this + PR_ERROR, 1);
+    with_parser(c, this, |p| p.error_flag = 1);
     Ok(())
 }
 
 /// `InputParser_ctor` (0x321428, `cInputMapParser::cInputMapParser(file, length)`): set the
-/// source, the cursor, the line (1) and line-start flag, clear the file name and the error flag,
-/// push the register ids 63..1, link the 0x800 parse nodes into the free list and parse the whole
-/// file. Returns `this`.
+/// source, the cursor, the line (1) and line-start flag, clear the identifier count, the file
+/// name and the error flag, push the register ids 63..1, link the 0x800 parse nodes into the free
+/// list (through each node's first operand) and parse the whole file. Returns `this`.
+///
+/// Exactly the words the old body wrote (it clears nothing else: the token, its text and value,
+/// the current identifier and the nodes' other words are left as they were).
 pub fn parser_ctor(c: &mut Cpu, this: u32, file: u32, length: u32) -> R<u32> {
-    wr32(c, this + PR_LENGTH, length);
-    wr32(c, this + PR_CURSOR, file);
-    wr32(c, this + PR_FILE, file);
-    wr32(c, this + PR_AFTER_NODES, 0);
-    wr32(c, this + PR_LINE_START, 1);
-    wr32(c, this + PR_LINE, 1);
-    c.sb(this + PR_FILE_NAME, 0);
-    wr32(c, this + PR_ERROR, 0);
-    // The free register ids, 63 down to 1.
-    for i in 0..63u32 {
-        wr32(c, this + PR_FREE_REGS + 4 * i, 63 - i);
-    }
-    wr32(c, this + PR_NUM_FREE_REGS, 63);
-    // The node free list: every node's first child points at the next, the last at nothing.
-    wr32(c, this + PR_FREE_NODES, this + PR_NODES);
-    for j in 1..NODE_COUNT {
-        let prev = this + PR_NODES + (j - 1) * NODE_SIZE;
-        wr32(c, prev + NODE_CHILD, this + PR_NODES + j * NODE_SIZE);
-    }
-    wr32(
-        c,
-        this + PR_NODES + (NODE_COUNT - 1) * NODE_SIZE + NODE_CHILD,
-        0,
-    );
+    with_parser(c, this, |p| {
+        p.file_length = length;
+        p.file_pointer = file;
+        p.file = file;
+        p.is_line_start = 1;
+        p.line_number = 1;
+        p.file_name[0] = 0;
+        p.error_flag = 0;
+        // The free register ids, 63 down to 1.
+        for (i, id) in p.free_registers.iter_mut().enumerate() {
+            *id = 63 - i as u32;
+        }
+        p.num_free_registers = 63;
+        p.free_parse_nodes = node_addr(this, 0);
+    });
+    with_identifiers(c, this, |ids| ids.count = 0);
+    // The node free list: every node points at the next, the last at nothing.
+    c.with_view::<ParseNodes, _>(this.wrapping_add(NODES_OFFSET), |n| {
+        for (i, slot) in n.nodes.iter_mut().enumerate() {
+            let next = i as u32 + 1;
+            slot.a = if next < NODE_COUNT {
+                node_addr(this, next)
+            } else {
+                0
+            };
+        }
+    });
     gcall(c, PARSE_ALL, [this])?;
     Ok(this)
 }
@@ -554,31 +621,34 @@ pub fn parser_ctor(c: &mut Cpu, this: u32, file: u32, length: u32) -> R<u32> {
 /// `void cInputMapParser::skipPastSemicolon()` (0x321590, `InputParser_SkipStatement`): read
 /// tokens until the current one is a semicolon or the end of the file, then read one more.
 pub fn skip_statement(c: &mut Cpu, this: u32) -> R<()> {
-    let mut token = rd32(c, this + PR_TOKEN);
-    while token != TOKEN_SEMICOLON && token != TOKEN_EOF {
+    let token = |c: &mut Cpu| read_parser(c, this, |p| p.current_token);
+    let mut current = token(c);
+    while current != TOKEN_SEMICOLON && current != TOKEN_EOF {
         gcall(c, NEXT_TOKEN, [this])?;
-        token = rd32(c, this + PR_TOKEN);
+        current = token(c);
     }
     gcall(c, NEXT_TOKEN, [this])?;
     Ok(())
 }
 
 /// `void cInputMapParser::freeParseNode(tParseNode* node)` (0x321638, `InputParser_FreeNode`):
-/// free the node's children first (none, one, two or three, by the node's type), then push the
-/// node onto the free list. A null node is ignored.
-pub fn free_node(c: &mut Cpu, this: u32, node: u32) -> R<()> {
-    if node == 0 {
+/// free the node's operands first (none, one, two or three, by the node's type; each read again
+/// after the one before it is freed), then push the node onto the free list. A null node is
+/// ignored.
+pub fn free_node(c: &mut Cpu, this: u32, at: u32) -> R<()> {
+    if at == 0 {
         return Ok(());
     }
-    let ty = rd32(c, node + NODE_TYPE);
+    let ty = node(c, at).kind;
     let children = NODE_CHILDREN.get(ty as usize).copied().unwrap_or(0);
-    for k in 0..children as u32 {
-        let child = rd32(c, node + NODE_CHILD + 4 * k);
+    for k in 0..children {
+        let n = node(c, at);
+        let child = [n.a, n.b, n.c][k as usize];
         gcall(c, FREE_NODE, [this, child])?;
     }
-    let head = rd32(c, this + PR_FREE_NODES);
-    wr32(c, node + NODE_CHILD, head);
-    wr32(c, this + PR_FREE_NODES, node);
+    let head = read_parser(c, this, |p| p.free_parse_nodes);
+    with_node(c, at, |n| n.a = head);
+    with_parser(c, this, |p| p.free_parse_nodes = at);
     Ok(())
 }
 
@@ -594,11 +664,19 @@ fn is_letter(ch: i32) -> bool {
 /// parse `"buttonNN"` (the prefix case-insensitive) and return the button number, or -1 when
 /// the name lacks the prefix or the digits, a letter or an underscore follows the number, or the
 /// number is 924 or more.
+///
+/// The name is the parser's token text or an identifier's name: it is read through windows on
+/// the typed parser ([`GuestText`]). The old `strncasecmp(name, "button", 6)` is native (newlib's
+/// equality: ASCII letters in either case, up to a NUL); the prefix is read from the executable.
 pub fn lookup_button(c: &mut Cpu, _this: u32, name: u32) -> R<i32> {
-    if gcall(c, STRNCASECMP, [name, BUTTON_PREFIX, 6])? != 0 {
+    const PREFIX_LEN: u32 = 6;
+    let mut text = GuestText::new(name);
+    let head: Vec<u8> = (0..PREFIX_LEN).map(|i| text.byte(c, i)).collect();
+    let prefix = guest_cstr(c, BUTTON_PREFIX, PREFIX_LEN);
+    if !eq_ignore_case_n(&head, &prefix, PREFIX_LEN as usize) {
         return Ok(-1);
     }
-    let ch = |c: &mut Cpu, i: u32| c.lb(name.wrapping_add(i)) as u8 as i8 as i32;
+    let mut ch = |c: &mut Cpu, i: u32| text.byte(c, i) as i8 as i32;
     let first = ch(c, 6);
     if !is_digit(first) {
         return Ok(-1);
@@ -871,7 +949,7 @@ mod rate_tests {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image};
+    use crate::difftest::{DATA, Rng, elf_image, store32};
 
     const SEEDS: u32 = 200;
     /// The map / the parser / the pad under test, the VM's pad, the statement table and code.
@@ -882,15 +960,15 @@ mod tests {
     /// Memory the faked allocators answer with.
     const NEWMEM: u32 = DATA + 0x1_0000;
     const ALLOCMEM: u32 = DATA + 0x3_0000;
+    /// The parser of the parser tests (its three parts, one noted block of 0x109ec bytes).
+    const PARSER: u32 = DATA + 0x4_0000;
     /// The gate, the answer cells and scripts of the fake callees, the result cells.
     const CTRL: u32 = DATA + 0x20_0000;
     const GATE: u32 = CTRL;
     const MAGIC: u32 = 0x1a9a_0001;
     const ANS_NEW: u32 = CTRL + 0x04;
     const ANS_ALLOC: u32 = CTRL + 0x08;
-    const ANS_PARSER: u32 = CTRL + 0x0c;
     const ANS_COMPILE: u32 = CTRL + 0x10;
-    const ANS_STRCMP: u32 = CTRL + 0x14;
     const ANS_FILE_V0: u32 = CTRL + 0x18;
     const ANS_FILE_SIZE: u32 = CTRL + 0x1c;
     const ANS_SPRINTF: u32 = CTRL + 0x20;
@@ -962,7 +1040,6 @@ mod tests {
                 arm(c);
                 put32(c, ANS_NEW, NEWMEM);
                 put32(c, ANS_ALLOC, ALLOCMEM);
-                put32(c, ANS_PARSER, ALLOCMEM + 0x40);
                 put32(c, ANS_COMPILE, 3 + seed % 5);
                 put32(c, ANS_SPRINTF, 6 + seed % 4);
                 fix(c, &mut r, seed);
@@ -1016,20 +1093,55 @@ mod tests {
         }
         answer(c, 0);
     }
-    gfake!(fake_memset, ssx3_ee::s15::f_00416210__generated, |_c| 0);
+    /// `memset(dst, byte, n)`: sets the bytes (the typed side clears a new parse node itself, the
+    /// old body's call is dropped from its log).
+    fn fake_memset(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_memset),
+                ssx3_ee::s15::f_00416210__generated,
+            );
+        }
+        let (dst, byte, n) = (c.g[A0][0] as u32, c.g[A1][0] as u8, c.g[A2][0] as u32);
+        for i in 0..n.min(0x1000) {
+            c.bus.write8(dst.wrapping_add(i), byte);
+        }
+        answer(c, dst);
+    }
     gfake!(fake_sprintf, ssx3_ee::s15::f_00417828__generated, |c| c
         .bus
         .read32(ANS_SPRINTF));
     gfake!(fake_vsprintf, ssx3_ee::s15::f_004186c8__generated, |_c| 0);
-    gfake!(fake_strcmp, ssx3_ee::s15::f_0041ab78__generated, |c| c
-        .bus
-        .read32(ANS_STRCMP));
+    /// `strncasecmp`: the typed side compares natively, so the old side runs the real one, folded
+    /// (neither it nor its `tolower` calls are in the log).
+    fn fake_strcmp(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_strcmp),
+                ssx3_ee::s15::f_0041ab78__generated,
+            );
+        }
+        fakes::fold(c, ssx3_ee::s15::f_0041ab78__generated);
+    }
     gfake!(fake_compile, ssx3_ee::s10::f_003245a8__generated, |c| c
         .bus
         .read32(ANS_COMPILE));
-    gfake!(fake_ctor, ssx3_ee::s10::f_00321428__generated, |c| c
-        .bus
-        .read32(ANS_PARSER));
+    /// `cInputMapParser(file, length)`: writes `File`, `FileLength`, `FilePointer` and
+    /// `LineNumber` through `store32` (into the typed parser once it is adopted) and answers
+    /// `this`, as the real constructor does.
+    fn fake_ctor(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(c, prev_cell(fake_ctor), ssx3_ee::s10::f_00321428__generated);
+        }
+        let (p, file, length) = (c.g[A0][0] as u32, c.g[A1][0] as u32, c.g[A2][0] as u32);
+        store32(c, p, file);
+        store32(c, p + 4, length);
+        store32(c, p + 8, file);
+        store32(c, p + PR_LINE, 1);
+        answer(c, p);
+    }
     gfake!(fake_parse_all, ssx3_ee::s10::f_00323098__generated, |_c| 0);
     gfake!(fake_create, ssx3_ee::s10::f_00320db0__generated, |_c| 0);
 
@@ -1046,7 +1158,8 @@ mod tests {
         let k = c.bus.read32(TOK_IDX);
         let token = c.bus.read32(TOKS + 4 * k.min(7));
         c.bus.write32(TOK_IDX, k + 1);
-        c.bus.write32(parser.wrapping_add(PR_TOKEN), token);
+        // The parser may be typed: the token goes into the live object.
+        store32(c, parser.wrapping_add(PR_TOKEN), token);
         answer(c, 0);
     }
 
@@ -1066,6 +1179,21 @@ mod tests {
         answer(c, v);
     }
 
+    /// `freeParseNode`'s recursion runs this test crate's own port on both sides. The slot table
+    /// holds the port of the library build of this crate, another crate instance whose typed
+    /// parts are other types (other `TypeId`s): it would not see the parser this test adopted, and
+    /// would push the freed children with raw writes under the live object.
+    fn fake_free_node(c: &mut Cpu) {
+        if c.bus.read32(GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_free_node),
+                ssx3_ee::s10::f_00321638__generated,
+            );
+        }
+        a_free_node(c);
+    }
+
     /// Hook the fakes into the override slots (once per process) and gate them on for this
     /// machine.
     fn arm(c: &mut Cpu) {
@@ -1074,7 +1202,7 @@ mod tests {
                 (std::ptr::addr_of_mut!($p), $f as fn(&mut Cpu))
             };
         }
-        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 16] = [
+        let slots: [(*mut fn(&mut Cpu), fn(&mut Cpu)); 17] = [
             slot!(ssx3_ee::s10::OVERRIDE_00317E30, fake_new),
             slot!(ssx3_ee::s10::OVERRIDE_00317E50, fake_delete),
             slot!(ssx3_ee::s10::OVERRIDE_00317E98, fake_free),
@@ -1091,11 +1219,21 @@ mod tests {
             slot!(ssx3_ee::s10::OVERRIDE_00320DB0, fake_create),
             slot!(ssx3_ee::s10::OVERRIDE_00321AF0, fake_next_token),
             slot!(ssx3_ee::s14::OVERRIDE_003E1A10, fake_file_size),
+            slot!(ssx3_ee::s10::OVERRIDE_00321638, fake_free_node),
         ];
         for (slot, f) in slots {
             hook(slot, f, prev_cell(f));
         }
         c.bus.write32(GATE, MAGIC);
+    }
+
+    /// The parser under test is an allocation (a noted block, as the game's allocator leaves
+    /// it); with `adopt` its three parts are typed. Called after every raw fixture write into it.
+    fn parser_block(c: &mut Cpu, adopt: bool) {
+        c.note_block(PARSER, PARSER_SIZE);
+        if adopt {
+            adopt_parser(c, PARSER);
+        }
     }
 
     // --- The tests. ------------------------------------------------------------------------------
@@ -1376,29 +1514,47 @@ mod tests {
         );
     }
 
-    /// An empty free list (a null node) and a list of one or more.
+    /// An empty free list (a null node) and a list of one or more (stale words in the node the
+    /// clear overwrites); half the seeds the parser is typed. The old body's `memset` is dropped
+    /// from its log (the typed side clears the node itself; the fake clears it on the old side).
     #[test]
     fn alloc_node_boundary() {
+        fn map(c: &mut Cpu, a: &[u64; 7]) -> fakes::Map {
+            if a[0] as u32 == MEMSET {
+                fakes::Map::Drop(0)
+            } else {
+                fakes::kernel_map(c, a)
+            }
+        }
         store_v0!(o, ssx3_ee::s10::f_003215f8__generated);
         store_v0!(t, a_alloc_node);
-        run(o, t, 0x0032_15f8, 60, &|c, _r, seed| {
-            let node = DATA + 0x400;
+        run_mapped(o, t, 0x0032_15f8, 60, map, &|c, r, seed| {
+            let node = node_addr(PARSER, 5);
             if seed % 3 == 0 {
-                put32(c, SELF + PR_FREE_NODES, 0);
+                put32(c, PARSER + PR_FREE_NODES, 0);
             } else {
-                put32(c, SELF + PR_FREE_NODES, node);
+                put32(c, PARSER + PR_FREE_NODES, node);
+                for off in [0x0, 0x8, 0xc] {
+                    let v = r.next_u32();
+                    put32(c, node + off, v);
+                }
                 put32(
                     c,
                     node + NODE_CHILD,
-                    if seed % 2 == 0 { 0 } else { DATA + 0x500 },
+                    if seed % 2 == 0 {
+                        0
+                    } else {
+                        node_addr(PARSER, 9)
+                    },
                 );
             }
-            args(c, &[SELF]);
+            args(c, &[PARSER]);
+            parser_block(c, (seed / 6) % 2 == 1);
         });
     }
 
     /// The message's arguments in every spill register, 64-bit garbage and the float registers;
-    /// different formatted lengths.
+    /// different formatted lengths; half the seeds the parser is typed.
     #[test]
     fn parser_error_boundary() {
         run(
@@ -1408,26 +1564,34 @@ mod tests {
             60,
             &|c, r, seed| {
                 let fmt = DATA + 0x800;
-                put32(c, SELF + PR_LINE, r.next_u32());
-                put32(c, SELF + PR_ERROR, seed % 2);
-                args(c, &[SELF, fmt]);
+                put32(c, PARSER + PR_LINE, r.next_u32());
+                put32(c, PARSER + PR_ERROR, seed % 2);
+                args(c, &[PARSER, fmt]);
                 for reg in [A2, A3, T0, T1, T2, T3] {
                     c.g[reg][0] = (r.next_u32() as u64) << 32 | r.next_u32() as u64;
+                }
+                // A `%s` argument in the token text (the formatter reads it through a window).
+                if seed % 3 == 0 {
+                    c.g[A2][0] = sx(PARSER + PR_TOKEN_TEXT);
                 }
                 for i in 0..7 {
                     c.f[12 + i] = r.edge_f32();
                 }
+                parser_block(c, (seed / 6) % 2 == 1);
             },
         );
     }
 
     /// Names: a number, two digits, a trailing underscore or letter, no digits, a longer name,
-    /// 923 and 924, a wrapped number, a name without the prefix (the compare answers non-zero).
+    /// 923 and 924, a wrapped number, a name without the prefix, the prefix in other cases (the
+    /// executable's prefix written in two cases too). Each name raw, in an untyped parser's
+    /// token text and in a typed one's. The old side runs the real `strncasecmp` (folded: the
+    /// typed side compares natively) over the `_ctype_` table of the image.
     #[test]
     fn lookup_button_boundary() {
         store_v0!(o, ssx3_ee::s10::f_003216e8__generated);
         store_v0!(t, a_lookup_button);
-        let names: [&[u8]; 15] = [
+        let names: [&[u8]; 17] = [
             b"button0\0",
             b"button12\0",
             b"button12_\0",
@@ -1443,15 +1607,31 @@ mod tests {
             b"button99999999999\0",
             b"button007\0",
             b"button3_\0",
+            b"BUTTON5\0",
+            b"bUtToN12x\0",
         ];
-        run(o, t, 0x0032_16e8, 60, &|c, _r, seed| {
-            let name = names[(seed % 15) as usize];
-            for (i, b) in name.iter().enumerate() {
-                c.bus.write8(DATA + 0x900 + i as u32, *b);
+        run(o, t, 0x0032_16e8, 4 * 17, &|c, _r, seed| {
+            elf_image(c);
+            let prefix: &[u8] = if seed % 2 == 0 {
+                b"button\0"
+            } else {
+                b"BuTtOn\0"
+            };
+            for (i, b) in prefix.iter().enumerate() {
+                c.bus.write8(BUTTON_PREFIX + i as u32, *b);
             }
-            // The prefix compare: non-zero for the name without it.
-            put32(c, ANS_STRCMP, (name == b"butto\0") as u32);
-            args(c, &[SELF, DATA + 0x900]);
+            let name = names[(seed % 17) as usize];
+            let mode = (seed / 17) % 4;
+            let at = if mode % 2 == 0 {
+                DATA + 0x900
+            } else {
+                PARSER + PR_TOKEN_TEXT
+            };
+            for (i, b) in name.iter().enumerate() {
+                c.bus.write8(at + i as u32, *b);
+            }
+            args(c, &[PARSER, at]);
+            parser_block(c, mode == 3);
         });
     }
 
@@ -1502,26 +1682,35 @@ mod tests {
         );
     }
 
-    /// The free-id stack, the 0x800-node list and the cleared fields (stale words in them); the
-    /// whole parser is compared.
+    /// The free-id stack, the 0x800-node list and the cleared fields (stale words in them, and
+    /// in words the constructor leaves: the token, its text, the nodes' other words); the whole
+    /// parser is compared. Half the seeds the parser is typed.
     #[test]
     fn parser_ctor_boundary() {
         store_v0!(o, ssx3_ee::s10::f_00321428__generated);
         store_v0!(t, a_parser_ctor);
-        run(o, t, 0x0032_1428, 12, &|c, r, _| {
-            let this = DATA + 0x4_0000;
+        run(o, t, 0x0032_1428, 12, &|c, r, seed| {
             for off in [
-                PR_AFTER_NODES,
+                PR_NUM_IDENTIFIERS,
                 PR_LINE,
                 PR_LINE_START,
                 PR_ERROR,
                 PR_FILE_NAME,
+                PR_TOKEN,
+                PR_TOKEN_TEXT,
             ] {
                 let v = r.next_u32() | 1;
-                put32(c, this + off, v);
+                put32(c, PARSER + off, v);
             }
-            put32(c, this + PR_NUM_FREE_REGS, r.next_u32() % 70);
-            args(c, &[this, DATA + 0x100, r.next_u32() % 0x1000]);
+            put32(c, PARSER + PR_NUM_FREE_REGS, r.next_u32() % 70);
+            for i in [0, 1, 0x3ff, 0x7ff] {
+                for off in [0x0, 0x4, 0x8, 0xc] {
+                    let v = r.next_u32();
+                    put32(c, node_addr(PARSER, i) + off, v);
+                }
+            }
+            args(c, &[PARSER, DATA + 0x100, r.next_u32() % 0x1000]);
+            parser_block(c, seed % 2 == 1);
         });
     }
 
@@ -1535,6 +1724,9 @@ mod tests {
             &|c, r, _| {
                 let v = r.next_u32();
                 put32(c, SELF + IM_PARSER, v);
+                // The allocator notes the block it hands out (the fake allocator answers
+                // `ALLOCMEM`): the typed side adopts the parser there before the constructor.
+                c.note_block(ALLOCMEM, PARSER_SIZE);
                 args(c, &[SELF, DATA + 0x2000, r.next_u32() % 0x4000]);
             },
         );
@@ -1592,7 +1784,8 @@ mod tests {
     }
 
     /// Already at a semicolon, at the end of the file, a token script of random types ending in
-    /// the semicolon.
+    /// the semicolon; half the seeds the parser is typed (the token reader's fake writes the
+    /// token into it).
     #[test]
     fn skip_statement_boundary() {
         run(
@@ -1602,20 +1795,22 @@ mod tests {
             96,
             &|c, r, seed| {
                 let first = [TOKEN_SEMICOLON, TOKEN_EOF, 3, 7][(seed % 4) as usize];
-                put32(c, SELF + PR_TOKEN, first);
+                put32(c, PARSER + PR_TOKEN, first);
                 put32(c, TOK_IDX, 0);
                 for i in 0..7u32 {
                     put32(c, TOKS + 4 * i, r.next_u32() % 4);
                 }
                 put32(c, TOKS + 4 * 7, TOKEN_SEMICOLON);
-                args(c, &[SELF]);
+                args(c, &[PARSER]);
+                parser_block(c, (seed / 4) % 2 == 1);
             },
         );
     }
 
     /// A tree of nodes of every type (the jump table of the image is loaded), children later in
     /// the array than their parent or null, a free list to push on; null node; the children
-    /// recurse through the real body on both sides.
+    /// recurse through the real body on both sides (this crate's port: `fake_free_node`). Half
+    /// the seeds the parser is typed.
     #[test]
     fn free_node_boundary() {
         run(
@@ -1625,10 +1820,10 @@ mod tests {
             300,
             &|c, r, seed| {
                 elf_image(c);
-                let node = |i: u32| DATA + 0x400 + 0x10 * i;
+                let node = |i: u32| node_addr(PARSER, i);
                 put32(
                     c,
-                    SELF + PR_FREE_NODES,
+                    PARSER + PR_FREE_NODES,
                     if seed % 4 == 0 { 0 } else { node(9) },
                 );
                 // A tree, not a DAG: every node has one parent (a freed node's first
@@ -1651,7 +1846,8 @@ mod tests {
                         put32(c, node(i) + NODE_CHILD + 4 * k, child);
                     }
                 }
-                args(c, &[SELF, if seed % 11 == 10 { 0 } else { node(0) }]);
+                args(c, &[PARSER, if seed % 11 == 10 { 0 } else { node(0) }]);
+                parser_block(c, (seed / 12) % 2 == 1);
             },
         );
     }

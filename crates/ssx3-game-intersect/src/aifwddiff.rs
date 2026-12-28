@@ -4,19 +4,21 @@
 //! (the keys of boxes and the update of an object's place in the hash).
 //!
 //! The cache and its entries are typed (`ssx3_game_base::race::FwdDiffCache`, `FwdDiff`); the rest
-//! stays in guest RAM where the register-level code still reads it, through named
-//! offsets: a cache `+4` the list head, a list node `+4` next and `+8` previous (circular, the
-//! head's previous is the tail); a hash `+8` the bucket array and `+0xc` the bucket count, a
-//! hash entry `+0` the key and `+0xc` the next entry of the bucket (ascending keys); a spatial key
-//! is four words `{level, x, y, z}`; a box is two quadwords, the minimum at `+0` and the maximum
-//! at `+0x10`. The spatial hash and its cells are typed (`ssx3_game_base::nash`: `NashHash`, eight
-//! roots by the sign octant of a key, each a key and the root cell; `NashCell`): the roots and the
-//! cells are read and written through `read_hash`/`with_hash` and `read_cell`. A root's key handed
-//! by address to a callee that reads it through the pointer (`SpatialHash_Remove`'s key of the
-//! node: its port is in `ssx3-game-object`, which this crate cannot call) is peeked for the call,
-//! and `SpatialKey_ClassifyAABB` (the register entry) reads its key through a peek. `Update` calls
-//! `SpatialHash_Move`'s value entry (`spatial_hash_move_key`) directly, with the root's key as
-//! a value.
+//! stays in guest RAM where the register-level code still reads it, through named offsets: a cache
+//! `+4` the list head, a list node `+4` next and `+8` previous (circular, the head's previous is
+//! the tail); a hash `+8` the bucket array and `+0xc` the bucket count, a hash entry `+0` the key
+//! and `+0xc` the next entry of the bucket (ascending keys); a spatial key is four words `{level,
+//! x, y, z}`; a box is a `tBoundBox` (two quadwords, the minimum at `+0` and the maximum at
+//! `+0x10`) keyed at its address and read with `read_box` (typed when one lives there, else the
+//! guest bytes: stack and instance boxes). The spatial hash and its cells are typed
+//! (`ssx3_game_base::nash`: `NashHash`, eight roots by the sign octant of a key, each a key and the
+//! root cell; `NashCell`): the roots and the cells are read and written through
+//! `read_hash`/`with_hash` and `read_cell`. A root's key handed by address to a callee that reads
+//! it through the pointer (`SpatialHash_Remove`'s key of the node: its port is in
+//! `ssx3-game-object`, which this crate cannot call) is peeked for the call, and
+//! `SpatialKey_ClassifyAABB` (the register entry) reads its key through a peek. `Update` calls
+//! `SpatialHash_Move`'s value entry (`spatial_hash_move_key`) directly, with the root's key as a
+//! value.
 //!
 //! Calls the old bodies make through the call table stay calls by address (`gcall`, or the whole
 //! registers with `gcall_wide`): `SphereTree_GetRadius`, `SphereTree_CollideTriangle`,
@@ -62,11 +64,13 @@ use crate::aifwddiff_2::spatial_hash_move_key;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, VuF32};
+use crate::worldsphtree::box_corners;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::{NashCell, NashHash, NashRoot, read_cell, read_hash, with_hash};
+use ssx3_game_base::obj_node::read_box;
 use ssx3_game_base::race::{
     read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
 };
@@ -116,14 +120,17 @@ const TREE_CENTRE: u32 = 0x80;
 /// The size of the scratch frame of `SphereTree_CollideTriangle2Sided` and `SpatialHash_Update`.
 const FRAME_SIZE: u32 = 0xb0;
 
-/// A cell key `{level, x, y, z}` (`KEY_BYTES` bytes), and a box: the minimum and the maximum
-/// quadwords.
+/// A cell key `{level, x, y, z}` (`KEY_BYTES` bytes), and a box in the tests' fixtures: the
+/// minimum and the maximum quadwords (the game's boxes are `tBoundBox`es, read with `read_box`).
 const KEY_BYTES: u32 = 0x10;
 const KEY_X: u32 = 0x4;
 const KEY_Y: u32 = 0x8;
 const KEY_Z: u32 = 0xc;
+#[cfg(test)]
 const BOX_MAX: u32 = 0x10;
+#[cfg(test)]
 const BOX_MAX_Y: u32 = 0x14;
+#[cfg(test)]
 const BOX_MAX_Z: u32 = 0x18;
 
 /// Test fixtures: a root's table of objects (its cell, `+0x10`), 11 words that are all zero when
@@ -509,18 +516,10 @@ pub(crate) fn cell_size(level: i32) -> FpuF32 {
     FpuF32((level.wrapping_add(0x7f) as u32) << 23)
 }
 
-/// `SpatialKey_ClassifyAABB(cell, box)`.
+/// `SpatialKey_ClassifyAABB(cell, box)`. The box is a `tBoundBox` keyed at its address
+/// ([`box_corners`]: typed when one lives there).
 fn spatial_key_classify_aabb(c: &mut Cpu, cell: u32, aabb: u32) -> u32 {
-    let min = [
-        rdf(c, aabb),
-        rdf(c, aabb.wrapping_add(4)),
-        rdf(c, aabb.wrapping_add(8)),
-    ];
-    let max = [
-        rdf(c, aabb.wrapping_add(BOX_MAX)),
-        rdf(c, aabb.wrapping_add(BOX_MAX_Y)),
-        rdf(c, aabb.wrapping_add(BOX_MAX_Z)),
-    ];
+    let (min, max) = box_corners(c, aabb);
     classify_box(c, cell, min, max)
 }
 
@@ -571,13 +570,15 @@ pub(crate) fn get_key(c: &mut Cpu, at: u32) -> Key {
 /// the size factor, at least `KEY_MIN_LEVEL`), the cell of its centre, grown one level at a time
 /// (the cell halved) until the cell grown by the margin holds the box.
 ///
-/// The memory is touched as the old body does: the box is read whole first, then the key words
-/// are stored one by one (level, x, y, z) and the box words are read again from memory for every
-/// test, so a key that overlaps its box sees its own stores in the box. A key that never holds
-/// (the old body then loops for ever, e.g. a margin of 0 around the origin) stops the machine.
+/// The box is a `tBoundBox` keyed at its address (`read_box`: typed when one lives there, else
+/// the guest bytes). It is read as the old body does: whole first (two `lqc2`, so at the address
+/// rounded down to 16 bytes), then the key words are stored one by one (level, x, y, z) and the
+/// box is read again for every test, so a key that overlaps a box in guest memory sees its own
+/// stores in the box. A key that never holds (the old body then loops for ever, e.g. a margin of
+/// 0 around the origin) stops the machine.
 fn spatial_key_from_aabb(c: &mut Cpu, key: u32, aabb: u32) -> R<()> {
-    let min = rdq(c, aabb);
-    let max = rdq(c, aabb.wrapping_add(BOX_MAX));
+    let quad = |v: &[f32; 4]| v.map(|x| VuF32(x.to_bits()));
+    let (min, max) = read_box(c, aabb & !0xf, |b| (quad(&b.min), quad(&b.max)));
     let ext = vsub(max, min);
     let centre = vadd(min, vscale(ext, HALF));
     let (ex, ey, ez) = (FpuF32(ext[0].0), FpuF32(ext[1].0), FpuF32(ext[2].0));
@@ -612,16 +613,7 @@ fn spatial_key_from_aabb(c: &mut Cpu, key: u32, aabb: u32) -> R<()> {
     let mut k = Key { level, x, y, z };
     let mut grown = 0;
     loop {
-        let lo = [
-            rdf(c, aabb),
-            rdf(c, aabb.wrapping_add(4)),
-            rdf(c, aabb.wrapping_add(8)),
-        ];
-        let hi = [
-            rdf(c, aabb.wrapping_add(BOX_MAX)),
-            rdf(c, aabb.wrapping_add(BOX_MAX_Y)),
-            rdf(c, aabb.wrapping_add(BOX_MAX_Z)),
-        ];
+        let (lo, hi) = box_corners(c, aabb);
         if key_holds(k, margin, lo, hi) {
             return Ok(());
         }
@@ -899,7 +891,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, fill, fresh, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK_TOP, fill, fresh, hold_live, put_vec};
+    use ssx3_game_base::obj_node::BoundBox;
     use std::collections::HashMap;
 
     const SEEDS: u32 = 300;
@@ -1490,6 +1483,10 @@ mod tests {
                 c.bus.write32(aabb + 0x1c, r.next_u32());
                 c.g[A0][0] = sx(cell);
                 c.g[A1][0] = sx(aabb);
+                // Half the seeds: the box is typed (`tBoundBox`).
+                if (seed / 6) % 2 == 1 {
+                    hold_live::<BoundBox>(c, aabb);
+                }
             },
         );
     }
@@ -1534,6 +1531,10 @@ mod tests {
                 if seed % 6 == 1 {
                     c.g[A0][0] = wide(key, r);
                     c.g[A1][0] = wide(aabb, r);
+                }
+                // Half the seeds: the box is typed (`tBoundBox`; the key is elsewhere).
+                if r.next_u32() % 2 == 0 {
+                    hold_live::<BoundBox>(c, aabb);
                 }
             },
         );
@@ -1596,6 +1597,7 @@ mod tests {
     /// for every test, so its own stores show in the box. The boxes are in the non-negative
     /// octant under a margin above 0, so the key still ends up holding the overwritten box (the
     /// words the key covers read as tiny floats, the cells shrink to 0 and the level grows).
+    /// The box stays in guest memory here: a typed box is never overlapped by a key.
     #[test]
     fn spatial_key_from_aabb_alias_boundary() {
         run(
@@ -1800,6 +1802,12 @@ mod tests {
                 }
                 if seed % 7 == 1 {
                     c.g[T0][0] = wide(old_box, r);
+                }
+                // Half the seeds: both boxes are typed (`tBoundBox`, as the modifiers'
+                // constructors adopt them).
+                if r.next_u32() % 2 == 0 {
+                    hold_live::<BoundBox>(c, old_box);
+                    hold_live::<BoundBox>(c, new_box);
                 }
             },
         );

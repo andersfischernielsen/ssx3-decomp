@@ -44,53 +44,6 @@ type R<T> = Result<T, Unwound>;
 
 // --- Guest layouts. ----------------------------------------------------------------------------
 
-ssx3_ee_rt::guest_struct! {
-    /// The cursor's earlier type, kept only for the users in `ssx3-game-object` that have not
-    /// switched to [`SplineCursor`] yet (`spline3d.rs`, `debouncenode_2.rs`, `debouncenode_3.rs`,
-    /// `multiparticle_2.rs`, `splinemodifier*.rs`). The same words; the names map `id` ->
-    /// `spline_id`, `index` -> `seg_index` (an `i32`), `key` -> `seg`. Objects are keyed by
-    /// type: a `PathFollower` read of a live [`SplineCursor`] reads its stale block (and the other
-    /// way round, which [`cursor_words`] bridges), so every user switches before the modifiers'
-    /// constructors adopt the cursor; then this type, [`make_follower_live`] and the bridge go.
-    pub struct PathFollower: 0x10 {
-        0x0 =>
-            /// The path: its level section in the low byte, its number there above it (-1: none).
-            pub id: u32,
-        0x4 =>
-            /// The current key: how many keys it is from the path's first one, and its address.
-            pub index: u32,
-        0x8 => pub key: u32,
-        0xc =>
-            /// The path's length.
-            pub length: f32,
-    }
-}
-
-impl PathFollower {
-    /// No path yet.
-    pub fn reset(&mut self) {
-        self.id = u32::MAX;
-        self.index = 0;
-        self.key = 0;
-        self.length = 0.0;
-    }
-
-    /// The path's length for PS2 arithmetic.
-    pub fn length(&self) -> FpuF32 {
-        FpuF32::from_f32(self.length)
-    }
-}
-
-/// Tests of the users of [`PathFollower`]: a live follower at `addr` with the words the block
-/// holds now; the block then holds the inverse of each.
-pub fn make_follower_live(c: &mut Cpu, addr: u32) {
-    c.object::<PathFollower>(addr);
-    for at in (addr..addr + PathFollower::SIZE).step_by(4) {
-        let word = c.bus.read32(at);
-        c.bus.write32(at, !word);
-    }
-}
-
 impl SplineCursor {
     /// No path yet.
     pub fn reset(&mut self) {
@@ -164,7 +117,7 @@ fn count_step(c: &mut Cpu, steps: &mut u32) -> R<()> {
 /// is at or below `t`), the cursor's index and key written when they changed. Answers the
 /// wrapped `t` and the key; `Unwound` when the chain never ends (halt).
 pub(crate) fn walk_path(c: &mut Cpu, cursor: u32, t: FpuF32) -> R<(FpuF32, u32)> {
-    let (length, index, key) = cursor_words(c, cursor);
+    let (length, index, key) = read_cursor(c, cursor, |k| (k.length(), k.seg_index, k.seg));
     let start = (index, key);
     let quotient = t.div(length);
     let mut whole = FpuF32::from_i32(quotient.to_i32());
@@ -193,30 +146,9 @@ pub(crate) fn walk_path(c: &mut Cpu, cursor: u32, t: FpuF32) -> R<(FpuF32, u32)>
         (index, key) = (index.wrapping_add(1), next);
     }
     if (index, key) != start {
-        set_cursor_key(c, cursor, index, key);
+        with_cursor(c, cursor, |k| (k.seg_index, k.seg) = (index, key));
     }
     Ok((t, key))
-}
-
-/// The cursor's length, key index and key: through a live [`PathFollower`] while one lives there
-/// (the earlier type: some tests of `ssx3-game-object` still make one live, until list W3-3
-/// switches them and deletes it, with this branch), else [`read_cursor`] (typed or guest words).
-pub(crate) fn cursor_words(c: &mut Cpu, at: u32) -> (FpuF32, i32, u32) {
-    if c.live_object::<PathFollower>(at).is_some() {
-        return c.read_object(at, |f: &PathFollower| (f.length(), f.index as i32, f.key));
-    }
-    read_cursor(c, at, |k| (k.length(), k.seg_index, k.seg))
-}
-
-/// The cursor's current key (as [`cursor_words`]: a live [`PathFollower`] first).
-fn set_cursor_key(c: &mut Cpu, at: u32, index: i32, key: u32) {
-    if c.live_object::<PathFollower>(at).is_some() {
-        c.with_view(at, |f: &mut PathFollower| {
-            (f.index, f.key) = (index as u32, key)
-        });
-    } else {
-        with_cursor(c, at, |k| (k.seg_index, k.seg) = (index, key));
-    }
 }
 
 // --- SplineModifier_EvalPathAtDistance. --------------------------------------------------------
@@ -414,7 +346,6 @@ mod tests {
     #[test]
     fn spline_cursor_layout() {
         SplineCursor::check_layout();
-        PathFollower::check_layout();
     }
 
     // A scrambled machine at 0x345248. `seed % 7` picks the scene:

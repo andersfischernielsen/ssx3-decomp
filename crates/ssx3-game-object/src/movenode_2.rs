@@ -2,9 +2,13 @@
 //! `list-n22-object-movenode-2`): the object/particle constructors, the position, parent, magnet
 //! and avalanche-spline modifiers, and the multi-particle manager and particle lifecycle.
 //!
-//! The words of the four modifiers are typed (`transform_modifiers`). Their boxes and matrices and
-//! the other objects stay in guest RAM at their real layouts, and those fields are reached through
-//! the named offsets below. Calls into code that is still register-level stay `call_full` calls by address
+//! The words of the four modifiers are typed (`transform_modifiers`), and so are their boxes: the
+//! constructors adopt each box as a `tBoundBox` part keyed at its address (`obj_node::BoundBox`,
+//! `+0x10`, the magnet's `+0x20`; area `ob`, list O4-1), and the saves stream them through a
+//! window. Their matrices (read by the native renderer) and the other objects stay in guest RAM at
+//! their real layouts, and those fields are reached through the named offsets below.
+//! `MagnetModifier_Update` still reads the rider's position through a window (`peek_at`): it gets
+//! only the pointer `World_GetRiderPosition`'s virtual returns. Calls into code that is still register-level stay `call_full` calls by address
 //! with whole 64-bit argument lanes (same-unit calls included, so the call logs match the
 //! generated bodies). Whole incoming argument lanes the old wrappers hand to a base constructor
 //! are forwarded unchanged; virtual calls pass their real arguments only.
@@ -36,7 +40,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::emitter::{PARTICLE_IN_STATIC, read_particle_emitter};
-use ssx3_game_base::obj_node::{BLOCK_EFFECTS, mod_link_next};
+use ssx3_game_base::obj_node::{
+    BLOCK_EFFECTS, MAGNET_BOX_AT, MODIFIER_BOX_AT, adopt_box, mod_link_next,
+};
 use ssx3_game_intersect::mod_state::block_of;
 use ssx3_game_intersect::transform_modifiers::{
     AvaSplineModifier, MagnetModifier, ParentPart, PositionModifier,
@@ -279,13 +285,25 @@ pub fn particle_ctor(
 
 // --- PositionModifier (0x356eb8 / 0x356ff0). ---------------------------------------------------
 
+/// Adopt the box (`tBoundBox`) of the transform modifier at `this` (`at`: `MODIFIER_BOX_AT` or
+/// `MAGNET_BOX_AT`), after the constructor's raw writes of the box words (none, or a stream
+/// read). A null `self` (an allocation that failed) adopts nothing: its writes stay views.
+fn adopt_modifier_box(c: &mut Cpu, this: u32, at: u32) {
+    if this != 0 {
+        adopt_box(c, this.wrapping_add(at));
+    }
+}
+
 /// `PositionModifier* PositionModifier_ctor(PositionModifier* self, const Quad* pos)`
-/// (0x356eb8): install the vtable, copy `pos` to `+0x30`, copy the identity matrix at
-/// `0x004ff1a0` to `+0x50` (all four quads loaded before stored), set the pending flag at `+0x44`
-/// and copy the home position (`+0x30`) to `+0x80`; return whole `self`.
+/// (0x356eb8): install the vtable, adopt the box (`+0x10`, a `BoundBox`: the bounds setter and
+/// every reader of `getBoundBox`'s answer use it typed from here on), copy `pos` to `+0x30`, copy
+/// the identity matrix at `0x004ff1a0` to `+0x50` (all four quads loaded before stored), set the
+/// pending flag at `+0x44` and copy the home position (`+0x30`) to `+0x80`; return whole `self`.
+/// A null `self` (a failed allocation) adopts nothing.
 pub fn position_modifier_ctor(c: &mut Cpu, this_full: u64, pos_full: u64) -> u64 {
     let this = this_full as u32;
     c.sw(this, POSITION_MODIFIER_VTABLE as u64);
+    adopt_modifier_box(c, this, MODIFIER_BOX_AT);
     let position = rdq(c, pos_full as u32);
     c.with_view(this, |m: &mut PositionModifier| {
         m.position = Vec4::from_bits(position).to_f32s();
@@ -309,8 +327,9 @@ pub fn position_modifier_update_transform(c: &mut Cpu, this_full: u64) {
 // --- ParentModifier (0x357038 / 0x357090 / 0x357210 / 0x357278). -------------------------------
 
 /// `ParentModifier* ParentModifier_ctor(self, a1, a2, pos)` (0x357038): construct the position
-/// modifier with `pos` in `a3`, then install the parent vtable and store `a1` at `+0xa0` and `a2`
-/// at `+0x90`; return whole `self`. The base call keeps the old lanes: `(self, pos, a2, pos)`.
+/// modifier with `pos` in `a3` (it adopts the box), then install the parent vtable and store `a1`
+/// at `+0xa0` and `a2` at `+0x90`; return whole `self`. The base call keeps the old lanes:
+/// `(self, pos, a2, pos)`.
 pub fn parent_modifier_ctor(
     c: &mut Cpu,
     this_full: u64,
@@ -324,6 +343,8 @@ pub fn parent_modifier_ctor(
         [this_full, a3_full, a2_full, a3_full, 0, 0, 0, 0],
     )?;
     let this = this_full as u32;
+    // The base constructor adopted the box; this keeps it typed even when it ran as old code.
+    adopt_modifier_box(c, this, MODIFIER_BOX_AT);
     c.with_view(ParentPart::of(this), |m: &mut ParentPart| {
         m.instance = a1_full as u32;
         m.node = a2_full as u32;
@@ -333,7 +354,8 @@ pub fn parent_modifier_ctor(
 }
 
 /// `ParentModifier* ParentModifier_ctor_2(ParentModifier* self, Stream* stream)` (0x357090):
-/// construct the base position modifier (forwarding the incoming lanes), install the parent
+/// construct the base position modifier (forwarding the incoming lanes; it reads and adopts the
+/// box), install the parent
 /// vtable, write `self + 0x90` (4 bytes) through the stream's slot 2 and store the slot-3 getter
 /// result at `+0xa0`; the stream vtable is re-read before the second call; return whole `self`.
 pub fn parent_modifier_ctor_2(
@@ -351,6 +373,8 @@ pub fn parent_modifier_ctor_2(
         POSITION_MODIFIER_CTOR_3,
         [this_full, stream_full, a2_full, a3_full, 0, 0, 0, 0],
     )?;
+    // The base constructor read the box from the stream and adopted it (kept typed here too).
+    adopt_modifier_box(c, this, MODIFIER_BOX_AT);
     let stream = stream_full as u32;
     c.sw(this, PARENT_MODIFIER_VTABLE as u64);
     let node = sx(ParentPart::of(this)) as u64;
@@ -418,7 +442,8 @@ pub fn parent_modifier_save(
 // --- MagnetModifier (0x3572e0 / 0x357358 / 0x3573f8 / 0x357528 / 0x357660 / 0x3576d0). ---------
 
 /// `MagnetModifier* MagnetModifier_ctor(self, owner, mat, float a, float b)` (0x3572e0):
-/// install the vtable, store the owner at `+0xa0`, the first float at `+0x40` and the second
+/// install the vtable, adopt the box (`+0x20`, a `BoundBox`; none for a null `self`), store the
+/// owner at `+0xa0`, the first float at `+0x40` and the second
 /// scaled by the `gp-0x2a84` float at `+0x48`, clear `+0x4c`/`+0x54`, initialise the target id to
 /// `-1`, copy the 4x4 matrix to `+0x60`, then copy the matrix's last quad (now at `+0x90`) to
 /// `+0x10`, mark `+0x50` and return whole `self`.
@@ -436,6 +461,7 @@ pub fn magnet_modifier_ctor(
     let scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_MAGNET_SCALE)));
     let speed = b * scale;
     c.sw(this, MAGNET_MODIFIER_VTABLE as u64);
+    adopt_modifier_box(c, this, MAGNET_BOX_AT);
     copy_matrix_quads(c, mat, this.wrapping_add(MAGNET_MATRIX));
     let place = rdq(c, this.wrapping_add(MAGNET_TRANSLATION));
     c.with_view(this, |m: &mut MagnetModifier| {
@@ -454,7 +480,8 @@ pub fn magnet_modifier_ctor(
 /// `MagnetModifier* MagnetModifier_ctor_2(MagnetModifier* self, Stream* stream)` (0x357358):
 /// install the vtable, read the owner id through stream slot 3 into `+0xa0`, read `0x50` bytes
 /// into `+0x10` and `0x40` bytes into `+0x60` through slot 2 (re-reading the stream vtable before
-/// every read), mark `+0x50` and return whole `self`.
+/// every read), adopt the box the first read filled (`+0x20`), mark `+0x50` and return whole
+/// `self`.
 pub fn magnet_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
     let this = this_full as u32;
     let stream = stream_full as u32;
@@ -469,6 +496,8 @@ pub fn magnet_modifier_ctor_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> 
     let vt = c.lw(stream);
     let dst = sx(this.wrapping_add(MAGNET_MATRIX)) as u64;
     vcall_slot(c, stream, vt, STREAM_READ_SLOT, &[dst, 0x40])?;
+    // The stream wrote the box (inside the 0x50 bytes at `+0x10`): typed from here on.
+    adopt_modifier_box(c, this, MAGNET_BOX_AT);
     c.with_view(this, |m: &mut MagnetModifier| m.changed = 1);
     Ok(this_full)
 }
@@ -592,8 +621,11 @@ pub fn magnet_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<
     let instance = c.read_object(this, |m: &MagnetModifier| sx(m.instance));
     vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[instance])?;
     let vt = c.lw(stream);
-    let src = sx(this.wrapping_add(MAGNET_STATE)) as u64;
-    vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[src, 0x50])?;
+    let state = this.wrapping_add(MAGNET_STATE);
+    // The stream copies the box out of its bytes: a window over the streamed span.
+    c.peek_span(state, 0x50, |c| {
+        vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[sx(state), 0x50])
+    })?;
     let vt = c.lw(stream);
     let src = sx(this.wrapping_add(MAGNET_MATRIX)) as u64;
     vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[src, 0x40])?;
@@ -603,12 +635,14 @@ pub fn magnet_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<
 // --- AvaSplineModifier (0x357750 / 0x357820 / 0x357848). ---------------------------------------
 
 /// `AvaSplineModifier* AvaSplineModifier_ctor(AvaSplineModifier* self, void* src)`
-/// (0x357750): install the vtable, store `src` at `+0x80`, clear `+0x30`, and copy four quads
-/// from `src+0x10` to `self+0x40` (all loaded before stored); return whole `self`.
+/// (0x357750): install the vtable, adopt the box (`+0x10`, a `BoundBox`; none for a null `self`),
+/// store `src` at `+0x80`, clear `+0x30`, and copy four quads from `src+0x10` to `self+0x40` (all
+/// loaded before stored); return whole `self`.
 pub fn ava_spline_modifier_ctor(c: &mut Cpu, this_full: u64, src_full: u64) -> u64 {
     let this = this_full as u32;
     let src = src_full as u32;
     c.sw(this, AVA_SPLINE_MODIFIER_VTABLE as u64);
+    adopt_modifier_box(c, this, MODIFIER_BOX_AT);
     c.with_view(this, |m: &mut AvaSplineModifier| {
         m.instance = src;
         m.radius = 0.0;
@@ -651,8 +685,11 @@ pub fn ava_spline_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64) -
     let instance = c.read_object(this, |m: &AvaSplineModifier| sx(m.instance));
     vcall_slot(c, stream, vt, STREAM_OBJ_SLOT, &[instance])?;
     let vt = c.lw(stream);
-    let src = sx(this.wrapping_add(AVA_STATE)) as u64;
-    vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[src, 0x30])?;
+    let state = this.wrapping_add(AVA_STATE);
+    // The stream copies the box out of its bytes: a window over the streamed span.
+    c.peek_span(state, 0x30, |c| {
+        vcall_slot(c, stream, vt, STREAM_WRITE_SLOT, &[sx(state), 0x30])
+    })?;
     Ok(())
 }
 
@@ -1317,7 +1354,7 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_game_base::obj_node::ModLink;
+    use ssx3_game_base::obj_node::{BoundBox, ModLink};
     use ssx3_game_base::race::rider::Rider;
     use ssx3_game_intersect::mod_state::ModPart;
 
@@ -2046,6 +2083,10 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
                 maybe_stale::<PositionModifier>(c, &mut r, this);
                 maybe_stale::<ParentPart>(c, &mut r, ParentPart::of(this));
+                // The typed box (the base save streams it through a window): half the seeds.
+                if seed % 2 == 1 {
+                    adopt_stale::<BoundBox>(c, this + MODIFIER_BOX_AT);
+                }
             },
         );
     }
@@ -2537,6 +2578,10 @@ mod tests {
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
                 maybe_stale::<MagnetModifier>(c, &mut r, this);
+                // The typed box (streamed through a window): adopted on half the seeds.
+                if seed % 2 == 1 {
+                    adopt_stale::<BoundBox>(c, this + MAGNET_BOX_AT);
+                }
             },
         );
     }
@@ -2677,6 +2722,10 @@ mod tests {
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
                 maybe_stale::<AvaSplineModifier>(c, &mut r, this);
+                // The typed box (streamed through a window): adopted on half the seeds.
+                if seed % 2 == 1 {
+                    adopt_stale::<BoundBox>(c, this + MODIFIER_BOX_AT);
+                }
             },
         );
     }

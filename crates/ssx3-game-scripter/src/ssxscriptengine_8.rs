@@ -35,7 +35,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::gamemode::read_game_mode_man;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::view_man::view_count;
 
 type R<T> = Result<T, Unwound>;
 
@@ -185,14 +187,16 @@ const VIEW_BOX_ADDED: u32 = 0x110;
 /// The scripted camera object's owner word.
 const CAM_OWNER: u32 = 0x10;
 
-// The world (`gp - 0x848`): the game-mode manager (`+0xc0`, `+0x98` "last heat") and the game
-// (`+0x84`: the view manager `+0x84` with the view count at `+0x10`, the AI `+0xc`, whose `+0xa4`
-// is the focus manager).
+// The world (`gp - 0x848`): the game-mode manager (`+0xc0`, `GameModeMan::is_last_heat`) and the
+// game (`+0x84`: the view manager `+0x84` with `GameViewMan::num_view`, the AI `+0xc`, whose
+// `+0xa4` is the focus manager).
 const W_GAME_MODE_MAN: u32 = 0xc0;
+#[cfg(test)]
 const GMM_LAST_HEAT: u32 = 0x98;
 const W_GAME: u32 = 0x84;
 #[cfg(test)]
 const GAME_VIEW_MAN: u32 = 0x84;
+#[cfg(test)]
 const VIEW_MAN_COUNT: u32 = 0x10;
 #[cfg(test)]
 const GAME_AI: u32 = 0xc;
@@ -691,12 +695,12 @@ pub fn script_engine_queue_race_cutscene(c: &mut Cpu) -> R<()> {
     }
     let w = world(c);
     let gmm = rd32(c, w.wrapping_add(W_GAME_MODE_MAN));
-    if rd32(c, gmm.wrapping_add(GMM_LAST_HEAT)) == 0 {
+    if read_game_mode_man(c, gmm, |m| m.is_last_heat) == 0 {
         return Ok(());
     }
     let game = rd32(c, w.wrapping_add(W_GAME));
     let view_man = c.read_object::<GameModule, _>(game, |g| g.view_man);
-    if rd32(c, view_man.wrapping_add(VIEW_MAN_COUNT)) != 1 {
+    if view_count(c, view_man) != 1 {
         return Ok(());
     }
     let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
@@ -1718,6 +1722,16 @@ mod tests {
             &|c, r, _| {
                 race(c, r);
                 args8(c, r, &[]);
+                // Half the seeds: the game mode manager, and independently the view manager, are
+                // live typed objects with wrong bytes behind them.
+                if r.next_u32() % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::gamemode::GameModeMan>(c, GMM);
+                }
+                if r.next_u32() % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::view_man::GameViewMan>(
+                        c, VIEW_MAN,
+                    );
+                }
             },
         );
     }

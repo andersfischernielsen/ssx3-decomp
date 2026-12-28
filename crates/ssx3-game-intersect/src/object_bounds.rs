@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{MAGNET_BOX_AT, MODIFIER_BOX_AT, NODE_BOX_AT};
 
 type R<T> = Result<T, Unwound>;
 
@@ -43,16 +44,15 @@ const VTABLE_GET_BOUND_BOX: u32 = 12 * 8;
 const FLOATING_INFO: u32 = 0x78;
 /// `cFlexBridgeNode::BoundBox`.
 const FLEX_BRIDGE_BOUND_BOX: u32 = 0x90;
-/// `cPositionModifier::BoundBox`.
-const POSITION_BOUND_BOX: u32 = 0x10;
-/// `cMagnetModifier::BoundBox`.
-const MAGNET_BOUND_BOX: u32 = 0x20;
-/// `cAvaSplineModifier::BoundBox`.
-const AVA_SPLINE_BOUND_BOX: u32 = 0x10;
-/// `cSplineModifier::BoundBox`.
-const SPLINE_BOUND_BOX: u32 = 0x10;
-/// Offset of `BoundBox` in the first node of a multi-spline modifier.
-const MULTI_SPLINE_NODE_BOUND_BOX: u32 = 0x30;
+/// `cPositionModifier::BoundBox`, `cAvaSplineModifier::BoundBox`, `cSplineModifier::BoundBox`
+/// (`MODIFIER_BOX_AT`), `cMagnetModifier::BoundBox` (`MAGNET_BOX_AT`) and a multi-spline node's
+/// `BoundBox` (`NODE_BOX_AT`): the `tBoundBox` parts keyed at these addresses (`obj_node`). The
+/// methods hand out the address; the readers use `read_box`.
+const POSITION_BOUND_BOX: u32 = MODIFIER_BOX_AT;
+const MAGNET_BOUND_BOX: u32 = MAGNET_BOX_AT;
+const AVA_SPLINE_BOUND_BOX: u32 = MODIFIER_BOX_AT;
+const SPLINE_BOUND_BOX: u32 = MODIFIER_BOX_AT;
+const MULTI_SPLINE_NODE_BOUND_BOX: u32 = NODE_BOX_AT;
 /// `cRollerModifier::BoundBox`.
 const ROLLER_BOUND_BOX: u32 = 0x220;
 

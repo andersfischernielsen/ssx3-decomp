@@ -23,6 +23,8 @@ use crate::call::{Unwound, gcall, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SsxAudio, audio_vbase};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -98,7 +100,10 @@ const E_ID: u32 = 0x0;
 const E_BANK_NUM: u32 = 0x4;
 const E_DATA: u32 = 0x8;
 
-/// The audio system's pointer to its sound bank manager (a pointer to a pointer).
+/// The audio system's pointer to its sound bank manager (a pointer to a pointer: the music
+/// system's `_vb$10cStreamSys`, then the stream system's `_vb$12cBankManager`, both typed
+/// virtual-base words).
+#[cfg(test)]
 const AUDIO_BANKS: u32 = 0x118;
 
 // The movie.
@@ -220,8 +225,8 @@ pub fn script_sound_bank_man_add_bank(
     wr32(c, entry.wrapping_add(E_ID), id);
     wr32(c, entry.wrapping_add(E_DATA), data);
     let audio = gcall(c, AUDIO_GET_INSTANCE, [0u32; 0])?;
-    let banks_ptr = rd32(c, audio.wrapping_add(AUDIO_BANKS));
-    let banks = rd32(c, banks_ptr);
+    let banks_ptr = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
+    let banks = vbase(c, banks_ptr);
     let number = rd32(c, entry.wrapping_add(E_BANK_NUM));
     gcall(c, LOAD_BANK_FROM_MEMORY, [banks, number, data, a3])?;
     Ok(rd32(c, entry.wrapping_add(E_BANK_NUM)))
@@ -265,9 +270,9 @@ pub fn script_sound_bank_man_remove_all(c: &mut Cpu, this: u32) -> R<()> {
 /// data).
 pub fn script_sound_bank_man_free_entry(c: &mut Cpu, this: u32, entry: u32) -> R<()> {
     let audio = gcall(c, AUDIO_GET_INSTANCE, [this, entry])?;
-    let banks_ptr = rd32(c, audio.wrapping_add(AUDIO_BANKS));
+    let banks_ptr = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
     let number = rd32(c, entry.wrapping_add(E_BANK_NUM));
-    let banks = rd32(c, banks_ptr);
+    let banks = vbase(c, banks_ptr);
     gcall(c, UNLOAD_MEMORY_BANK, [banks, number])?;
     wr32(c, entry.wrapping_add(E_DATA), 0);
     wr32(c, entry.wrapping_add(E_ID), 0xffff_ffff);
@@ -553,6 +558,16 @@ mod tests {
         put32(c, ANS_AUDIO, AUDIO);
     }
 
+    /// Odd seeds: the audio system's two virtual-base words on the way to the sound bank manager
+    /// typed, their blocks wrong.
+    fn adopt_vbases(c: &mut Cpu, seed: u32) {
+        if seed % 2 == 1 {
+            for at in [AUDIO + AUDIO_BANKS, BANKS_PTR] {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+            }
+        }
+    }
+
     /// Counts 0 and below, and up to five entries; a miss, a first, a middle and a last hit.
     #[test]
     fn find_free_entry_boundary() {
@@ -641,9 +656,10 @@ mod tests {
             a_free_entry,
             0x0028_3720,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 manager(c, r, 4);
                 let k = r.next_u32() % 10;
+                adopt_vbases(c, seed);
                 args(c, &[MAN, ENTRIES + ENTRY_SIZE * k]);
             },
         );
@@ -655,7 +671,7 @@ mod tests {
     fn add_bank_boundary() {
         store_v0!(o, ssx3_ee::s07::f_00283580__generated);
         store_v0!(t, a_add_bank);
-        run(o, t, 0x0028_3580, SEEDS, &|c, r, _| {
+        run(o, t, 0x0028_3580, SEEDS, &|c, r, seed| {
             let count = pick(r, &[1, 3, 5, 10]);
             manager(c, r, count);
             // A free entry always exists (the last one), so the table is never full.
@@ -663,6 +679,7 @@ mod tests {
             let id = pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4]);
             let data = r.next_u32() | 1;
             let a3 = r.next_u32();
+            adopt_vbases(c, seed);
             args(c, &[MAN, id, data, a3]);
         });
     }

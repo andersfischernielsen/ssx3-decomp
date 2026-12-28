@@ -16,6 +16,12 @@
 //! 60/rate velocity scale on the two UV steps (exactly 1 at the 60 Hz boundary). The float
 //! transform setters only copy raw quadwords (`lq`/`sq`), so they need no float arithmetic.
 //!
+//! Typed state (area `ob`, list O4-2): the five `*_SetTransformBounds` of the position, magnet,
+//! avalanche-spline, spline and multi-spline modifiers write the box into its `tBoundBox` part
+//! (`obj_node::BoundBox`, adopted by the modifiers' constructors and the multi-spline node
+//! allocation), and read the source box typed when it is one; other boxes (stack boxes) stay
+//! guest bytes. The roller modifier's box at `+0x220` is not a typed part.
+//!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, FPU/VU0
 //! register and condition-bit leftovers, stale argument registers for callees that ignore them,
 //! and incidental `v0` leftovers on void paths (the `lq` scratch registers of the transform
@@ -23,11 +29,14 @@
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{node_sort_index, node_type, read_anim_node, read_anim_object};
+use ssx3_game_base::obj_node::{
+    BoundBox, MAGNET_BOX_AT, MODIFIER_BOX_AT, NODE_BOX_AT, node_sort_index, node_type,
+    read_anim_node, read_anim_object, read_box, with_box,
+};
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
 use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
@@ -132,13 +141,10 @@ const FLOAT_RAIL_MESH: u32 = 0x44;
 const SPRING_RAIL_STRIDE: u32 = 0x60;
 const SPRING_RAIL_MESH: u32 = 0x54;
 
-/// Transform-bounds copies.
-const XFORM_BOUNDS_A: u32 = 0x10;
-const XFORM_BOUNDS_B: u32 = 0x20;
-const MAGNET_BOUNDS_A: u32 = 0x20;
-const MAGNET_BOUNDS_B: u32 = 0x30;
-const MULTI_SPLINE_BOUNDS_A: u32 = 0x30;
-const MULTI_SPLINE_BOUNDS_B: u32 = 0x40;
+/// The roller modifier's box (`+0x220` minimum, `+0x230` maximum): guest words, not a typed
+/// `tBoundBox` part. The other transform modifiers' boxes are the `BoundBox` parts at
+/// `MODIFIER_BOX_AT` / `MAGNET_BOX_AT` and, for a multi-spline modifier, at `NODE_BOX_AT` of its
+/// first node.
 const ROLLER_BOUNDS_A: u32 = 0x220;
 const ROLLER_BOUNDS_B: u32 = 0x230;
 
@@ -205,6 +211,44 @@ fn reset_vtable_and_delete(
 fn copy_quad(c: &mut Cpu, dst: u32, src: u32) {
     let q = c.bus.read128(src);
     c.bus.write128(dst, q);
+}
+
+/// The quadword an `lq` at `at` loads (the address aligned down to 16 bytes): the `min` or `max`
+/// corner of the typed box ([`BoundBox`], keyed at its own address) when `at` is one of them,
+/// else the guest bytes (a stack box, another object).
+fn box_quad(c: &mut Cpu, at: u32) -> u128 {
+    let at = at & !0xf;
+    if c.live_object::<BoundBox>(at).is_some() {
+        return read_box(c, at, |b| Vec4::from_f32s(b.min).to_bits());
+    }
+    let base = at.wrapping_sub(0x10);
+    if c.live_object::<BoundBox>(base).is_some() {
+        return read_box(c, base, |b| Vec4::from_f32s(b.max).to_bits());
+    }
+    c.bus.read128(at)
+}
+
+/// Store the quadword an `sq` at `at` stores: into the typed box's corner when `at` is one,
+/// else into the guest bytes.
+fn set_box_quad(c: &mut Cpu, at: u32, q: u128) {
+    let at = at & !0xf;
+    let base = at.wrapping_sub(0x10);
+    if c.live_object::<BoundBox>(at).is_some() {
+        with_box(c, at, |b| b.min = Vec4::from_bits(q).to_f32s());
+    } else if c.live_object::<BoundBox>(base).is_some() {
+        with_box(c, base, |b| b.max = Vec4::from_bits(q).to_f32s());
+    } else {
+        c.bus.write128(at, q);
+    }
+}
+
+/// `*box = *xf` of a `*_SetTransformBounds`: the minimum quadword, then the maximum one read
+/// after that store (the source may overlap the box), each a box corner or guest bytes.
+fn set_bounds(c: &mut Cpu, bx: u32, src: u32) {
+    let q = box_quad(c, src);
+    set_box_quad(c, bx, q);
+    let q = box_quad(c, src.wrapping_add(0x10));
+    set_box_quad(c, bx.wrapping_add(0x10), q);
 }
 
 /// The clock rate the app manager holds.
@@ -778,12 +822,10 @@ pub fn position_modifier_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<
 }
 
 /// `void PositionModifier_SetTransformBounds(PositionModifier* this, void* xf)` (0x361918):
-/// copy the 0x20-byte transform into `this + 0x10`.
+/// copy the 0x20-byte box `xf` into the modifier's box (`this + 0x10`, a typed `BoundBox`).
 pub fn position_modifier_set_transform_bounds(c: &mut Cpu, this_full: u64, src_full: u64) {
     let this = this_full as u32;
-    let src = src_full as u32;
-    copy_quad(c, this.wrapping_add(XFORM_BOUNDS_A), src);
-    copy_quad(c, this.wrapping_add(XFORM_BOUNDS_B), src.wrapping_add(0x10));
+    set_bounds(c, this.wrapping_add(MODIFIER_BOX_AT), src_full as u32);
 }
 
 /// `void ParentModifier_v01(ParentModifier* this, int flags)` (0x361988).
@@ -797,16 +839,10 @@ pub fn magnet_modifier_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()
 }
 
 /// `void MagnetModifier_SetTransformBounds(MagnetModifier* this, void* xf)` (0x361a30):
-/// copy the 0x20-byte transform into `this + 0x20`.
+/// copy the 0x20-byte box `xf` into the modifier's box (`this + 0x20`, a typed `BoundBox`).
 pub fn magnet_modifier_set_transform_bounds(c: &mut Cpu, this_full: u64, src_full: u64) {
     let this = this_full as u32;
-    let src = src_full as u32;
-    copy_quad(c, this.wrapping_add(MAGNET_BOUNDS_A), src);
-    copy_quad(
-        c,
-        this.wrapping_add(MAGNET_BOUNDS_B),
-        src.wrapping_add(0x10),
-    );
+    set_bounds(c, this.wrapping_add(MAGNET_BOX_AT), src_full as u32);
 }
 
 /// `void AvaSplineModifier_v01(AvaSplineModifier* this, int flags)` (0x361aa8).
@@ -815,35 +851,26 @@ pub fn ava_spline_modifier_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> 
 }
 
 /// `void AvaSplineModifier_SetTransformBounds(AvaSplineModifier* this, void* xf)` (0x361ae0):
-/// copy the 0x20-byte transform into `this + 0x10`.
+/// copy the 0x20-byte box `xf` into the modifier's box (`this + 0x10`, a typed `BoundBox`).
 pub fn ava_spline_modifier_set_transform_bounds(c: &mut Cpu, this_full: u64, src_full: u64) {
     let this = this_full as u32;
-    let src = src_full as u32;
-    copy_quad(c, this.wrapping_add(XFORM_BOUNDS_A), src);
-    copy_quad(c, this.wrapping_add(XFORM_BOUNDS_B), src.wrapping_add(0x10));
+    set_bounds(c, this.wrapping_add(MODIFIER_BOX_AT), src_full as u32);
 }
 
 /// `void SplineModifier_SetTransformBounds(SplineModifier* this, void* xf)` (0x361b60):
-/// copy the 0x20-byte transform into `this + 0x10`.
+/// copy the 0x20-byte box `xf` into the modifier's box (`this + 0x10`, a typed `BoundBox`).
 pub fn spline_modifier_set_transform_bounds(c: &mut Cpu, this_full: u64, src_full: u64) {
     let this = this_full as u32;
-    let src = src_full as u32;
-    copy_quad(c, this.wrapping_add(XFORM_BOUNDS_A), src);
-    copy_quad(c, this.wrapping_add(XFORM_BOUNDS_B), src.wrapping_add(0x10));
+    set_bounds(c, this.wrapping_add(MODIFIER_BOX_AT), src_full as u32);
 }
 
 /// `void MultiSplineModifier_SetTransformBounds(MultiSplineModifier* this, void* xf)`
-/// (0x361bf0): copy the 0x20-byte transform into `*(this + 0x3c) + 0x30`.
+/// (0x361bf0): copy the 0x20-byte box `xf` into the first node's box (`nodes + 0x30`, a typed
+/// `BoundBox`).
 pub fn multi_spline_modifier_set_transform_bounds(c: &mut Cpu, this_full: u64, src_full: u64) {
     let this = this_full as u32;
-    let src = src_full as u32;
-    let sub = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
-    copy_quad(c, sub.wrapping_add(MULTI_SPLINE_BOUNDS_A), src);
-    copy_quad(
-        c,
-        sub.wrapping_add(MULTI_SPLINE_BOUNDS_B),
-        src.wrapping_add(0x10),
-    );
+    let nodes = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
+    set_bounds(c, nodes.wrapping_add(NODE_BOX_AT), src_full as u32);
 }
 
 /// `void RollerModifier_v01(RollerModifier* this, int flags)` (0x361c78).
@@ -2630,6 +2657,10 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | src as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                // The typed box: adopted on half the seeds, after every raw write.
+                if seed % 8 >= 4 {
+                    crate::difftest::adopt_stale::<BoundBox>(c, this + MODIFIER_BOX_AT);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -2706,6 +2737,10 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | src as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                // The typed box: adopted on half the seeds, after every raw write.
+                if seed % 8 >= 4 {
+                    crate::difftest::adopt_stale::<BoundBox>(c, this + MAGNET_BOX_AT);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -2764,6 +2799,10 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | src as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                // The typed box: adopted on half the seeds, after every raw write.
+                if seed % 8 >= 4 {
+                    crate::difftest::adopt_stale::<BoundBox>(c, this + MODIFIER_BOX_AT);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -2804,6 +2843,10 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | src as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                // The typed box: adopted on half the seeds, after every raw write.
+                if seed % 8 >= 4 {
+                    crate::difftest::adopt_stale::<BoundBox>(c, this + MODIFIER_BOX_AT);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -2841,6 +2884,10 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 2) | src as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                // The first node's typed box: adopted on half the seeds, after every raw write.
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<BoundBox>(c, sub + NODE_BOX_AT);
+                }
             },
             fakes::kernel_map,
             &[],

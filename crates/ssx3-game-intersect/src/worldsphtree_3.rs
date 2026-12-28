@@ -53,6 +53,7 @@
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::FpuF32;
+use crate::worldsphtree::box_corners;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -97,7 +98,9 @@ const OBJ_ACTIVE: u32 = 0x40;
 const SUB_VTABLE: u32 = 0xc;
 const VT_HAS_BOX: u32 = 0x160;
 const VT_BOX: u32 = 0x168;
-/// A box: the minimum corner, then the maximum corner at `+0x10`.
+/// A box in the tests' fixtures: the minimum corner, then the maximum corner at `+0x10`. The
+/// box `getBoundBox` answers is a `tBoundBox`, read with [`box_corners`].
+#[cfg(test)]
 const BOX_MAX: u32 = 0x10;
 
 /// A contact record (0x80 bytes): position, normal, the two identity rows, the depth, the kind,
@@ -212,6 +215,23 @@ fn overlaps(c: &mut Cpu, vol: u32, min: u32, max: u32) -> bool {
         }
         let (lo, hi) = (rdf(c, at(vol, VOL_MIN + k)), rdf(c, at(max, k)));
         if !lo.lt(hi) {
+            return false;
+        }
+    }
+    true
+}
+
+/// [`overlaps`] with the box held as values (`(min, max)`, an object's `tBoundBox`): the same
+/// compares and loads of the volume's box, in the same order.
+fn corners_overlap(c: &mut Cpu, vol: u32, (min, max): ([FpuF32; 3], [FpuF32; 3])) -> bool {
+    for axis in 0..3usize {
+        let k = 4 * axis as u32;
+        let hi = rdf(c, at(vol, VOL_MAX + k));
+        if !min[axis].lt(hi) {
+            return false;
+        }
+        let lo = rdf(c, at(vol, VOL_MIN + k));
+        if !lo.lt(max[axis]) {
             return false;
         }
     }
@@ -356,8 +376,9 @@ fn cell_collide_object(c: &mut Cpu, q: u32, o_reg: u64) -> R<()> {
         }
         let sub = rd32(c, at(o, OBJ_SUB));
         let boxp = sub_call(c, sub, VT_BOX)? as u32;
+        let corners = box_corners(c, boxp);
         let vol = rd32(c, at(q, Q_VOLUME));
-        if !overlaps(c, vol, boxp, at(boxp, BOX_MAX)) {
+        if !corners_overlap(c, vol, corners) {
             return Ok(());
         }
     }
@@ -414,7 +435,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, SP as STACK, elf_image, fill};
+    use crate::difftest::{DATA, Rng, SP as STACK, elf_image, fill, hold_live};
+    use ssx3_game_base::obj_node::BoundBox;
 
     const SEEDS: u32 = 300;
     /// The gate word of the fakes (the real bodies run when it is off) and its magic (also the
@@ -904,6 +926,11 @@ mod tests {
         put64(c, ANS_COLLIDE, found);
         c.g[A0][0] = sx(Q);
         c.g[A1][0] = junk(&mut r, OBJ);
+        // Half the seeds: the box `getBoundBox` answers is typed (`tBoundBox`, as the modifiers'
+        // constructors adopt it).
+        if r.next_u32() % 2 == 0 {
+            hold_live::<BoundBox>(c, BOX);
+        }
     }
 
     #[test]

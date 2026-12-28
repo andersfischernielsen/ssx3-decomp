@@ -15,6 +15,10 @@
 //! The latter two publish the copied matrix rows into VF1..VF4 (`ps2f::vu0_scratch`), the VU0
 //! register leftovers of the old `lqc2` sequence.
 //!
+//! Typed state (area `ob`, list O4-1): `PositionModifier_ctor_2` adopts the modifier's box
+//! (`+0x10`, `obj_node::BoundBox`), `PositionModifier_Save` streams it through a window and
+//! `ModObj_v49` reads the old box `GetTransformBounds` answers with `read_box`.
+//!
 //! Typed-filled stack scratch: `ModObj_Save`, `MultiParticleMan_Save`, `PositionModifier_Save`
 //! stage the four-byte word handed to a stream `Write` slot; `ModObj_v49` stages the new/old box
 //! passed to the modifier-block / spatial-hash calls; `ModObj_v48` passes the box/radius buffer
@@ -38,7 +42,9 @@ use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{BLOCK_EFFECTS, node_instance};
+use ssx3_game_base::obj_node::{
+    BLOCK_EFFECTS, MODIFIER_BOX_AT, adopt_box, node_instance, read_box,
+};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, transform_of};
 use ssx3_game_intersect::transform_modifiers::PositionModifier;
 
@@ -310,7 +316,8 @@ pub fn multi_particle_man_emit_all(c: &mut Cpu, slots: u64) -> R<()> {
 
 /// `void ModObj_v49(ModObj* self)` (0x3567e0): refresh the modifier's bounds after its move
 /// node moved. Without a block implementation nothing happens; otherwise the old box
-/// (`GetTransformBounds`) is kept, a new box is built from the node's world bounds (w = 1), set
+/// (`GetTransformBounds`, read through `read_box`: typed when it is a modifier's box) is kept, a
+/// new box is built from the node's world bounds (w = 1), set
 /// on the block (`SetTransformBounds`) and the world's spatial hash updated from old to new.
 pub fn mod_obj_v49(c: &mut Cpu, this: u64) -> R<()> {
     let this_lo = this as u32;
@@ -326,8 +333,15 @@ pub fn mod_obj_v49(c: &mut Cpu, this: u64) -> R<()> {
         }
         let old_ptr = call_full(c, MODIFIER_BLOCK_GET_BOUNDS, [block, 0, 0, 0, 0, 0, 0, 0])?;
         let node = move_node_instance(c, this_lo);
-        let old0 = c.bus.read128(old_ptr as u32);
-        let old1 = c.bus.read128((old_ptr as u32).wrapping_add(0x10));
+        // The old box: the modifier's typed `tBoundBox` (or guest bytes: no typed box there).
+        // `lq` ignores the low four address bits.
+        let at = old_ptr as u32 & !0xf;
+        let (old0, old1) = read_box(c, at, |b| {
+            (
+                Vec4::from_f32s(b.min).to_bits(),
+                Vec4::from_f32s(b.max).to_bits(),
+            )
+        });
         c.bus.write128(frame.wrapping_add(0x20), old0);
         c.bus.write128(frame.wrapping_add(0x30), old1);
         let block2 = block_of(c, this_lo);
@@ -657,8 +671,9 @@ pub fn mod_obj_link_particle_modifier(c: &mut Cpu, this: u64, item: u64) -> R<()
 // --- PositionModifier_Save (0x357000). ---------------------------------------------------------
 
 /// `void PositionModifier_Save(PositionModifier* self, Stream* out)` (0x357000): write the
-/// modifier's 0x40-byte transform block (`self+0x10`) through the stream's `Write` slot. The stream
-/// copies the bytes out of the block: the modifier is released first.
+/// modifier's 0x40-byte transform block (`self+0x10`: the box and the position) through the
+/// stream's `Write` slot. The stream copies the bytes out of the block: the modifier is released
+/// first and the typed box is seen through a window.
 pub fn position_modifier_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let this_lo = this as u32;
     c.release_object(this_lo);
@@ -666,20 +681,24 @@ pub fn position_modifier_save(c: &mut Cpu, this: u64, stream: u64) -> R<()> {
     let vt = c.lw(stream_lo) as u32;
     let delta = c.lh(vt.wrapping_add(VT_WRITE)) as u32;
     let target = c.lw(vt.wrapping_add(VT_WRITE + 4)) as u32;
-    call_full(
-        c,
-        target,
-        [
-            sx(stream_lo.wrapping_add(delta)),
-            sx(this_lo.wrapping_add(0x10)),
-            0x40,
-            stream,
-            0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    let block = this_lo.wrapping_add(MODIFIER_BOX_AT);
+    // The stream copies the typed box out of its bytes: a window over the streamed span.
+    c.peek_span(block, 0x40, |c| {
+        call_full(
+            c,
+            target,
+            [
+                sx(stream_lo.wrapping_add(delta)),
+                sx(block),
+                0x40,
+                stream,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )
+    })?;
     Ok(())
 }
 
@@ -1005,12 +1024,17 @@ pub fn mod_obj_v48(c: &mut Cpu, this: u64) -> R<()> {
 // --- PositionModifier_ctor_2 (0x356f10). -------------------------------------------------------
 
 /// `PositionModifier* PositionModifier_ctor_2(PositionModifier* self, const Matrix* m)`
-/// (0x356f10): install the position-modifier vtable, copy the row at `m+0x30`, copy the 4x4
-/// matrix at `m` into `self+0x50` (publishing VF1..VF4) and set `self+0x44 = 1`; returns `self`.
+/// (0x356f10): install the position-modifier vtable, adopt the box (`+0x10`, a `BoundBox`), copy
+/// the row at `m+0x30`, copy the 4x4 matrix at `m` into `self+0x50` (publishing VF1..VF4) and set
+/// `self+0x44 = 1`; returns `self`.
 pub fn position_modifier_ctor_2(c: &mut Cpu, this: u64, desc: u64) -> R<u64> {
     let self_lo = this as u32;
     let src = desc as u32;
     c.bus.write32(self_lo, POSITION_VTABLE);
+    // The box (`+0x10`) is typed from here on; a null `self` (a failed allocation) adopts none.
+    if self_lo != 0 {
+        adopt_box(c, self_lo.wrapping_add(MODIFIER_BOX_AT));
+    }
     let mut quads = [0u128; 4];
     for (i, q) in quads.iter_mut().enumerate() {
         *q = c.bus.read128(src.wrapping_add(0x10 * i as u32));
@@ -1403,6 +1427,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::obj_node::BoundBox;
 
     /// The typed words as the guest lays them out.
     const MODOBJ_BLOCK: u32 = 0x1c;
@@ -2218,6 +2243,10 @@ mod tests {
             maybe_stale::<ModPart>(c, &mut r, SELF);
             maybe_stale::<ModifierBlock>(c, &mut r, BLOCK);
             maybe_stale::<ModifierBlock>(c, &mut r, BLOCK2);
+            // The old box as a modifier's typed box: adopted on half the seeds.
+            if seed % 2 == 1 {
+                adopt_stale::<BoundBox>(c, BOX);
+            }
         });
     }
 
@@ -2624,6 +2653,10 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
             maybe_stale::<PositionModifier>(c, &mut r, SELF);
+            // The typed box (streamed through a window): adopted on half the seeds.
+            if seed % 2 == 1 {
+                adopt_stale::<BoundBox>(c, SELF + MODIFIER_BOX_AT);
+            }
         });
     }
 

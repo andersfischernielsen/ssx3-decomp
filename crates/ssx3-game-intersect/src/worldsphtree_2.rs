@@ -35,6 +35,7 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, VuF32};
+use crate::worldsphtree::box_corners;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
@@ -83,11 +84,12 @@ const FLAG_BOX: u32 = 0x20;
 const FLAG_OBJECT: u32 = 0x40;
 
 /// An object: its vtable (`+0x0c`); the vtable slots `{ short delta; short; fn }` 44
-/// (`hasBoundBox(this)`, `+0x160`) and 45 (`getBoundBox(this)`, `+0x168`; the box minimum at the
-/// answer, the maximum 0x10 behind it). Both take `this + delta` in `a0` and nothing else.
+/// (`hasBoundBox(this)`, `+0x160`) and 45 (`getBoundBox(this)`, `+0x168`; the answer is a
+/// `tBoundBox`, read with [`box_corners`]). Both take `this + delta` in `a0` and nothing else.
 const OBJ_VTABLE: u32 = 0x0c;
 const SLOT_SHOULD_TEST: u32 = 0x160;
 const SLOT_BOX: u32 = 0x168;
+#[cfg(test)]
 const BOX_MAX_BEHIND: u32 = 0x10;
 
 /// The query: its box maximum (`+0x20`) and minimum (`+0x30`).
@@ -279,6 +281,23 @@ fn boxes_overlap(c: &mut Cpu, query: u32, lo: u32, hi: u32) -> bool {
     true
 }
 
+/// [`boxes_overlap`] with the item's box held as values (`(min, max)`, an object's `tBoundBox`):
+/// the same compares and loads of the query's box, in the same order.
+fn corners_overlap(c: &mut Cpu, query: u32, (lo, hi): ([FpuF32; 3], [FpuF32; 3])) -> bool {
+    for axis in 0..3usize {
+        let o = 4 * axis as u32;
+        let qmax = rdf(c, query.wrapping_add(QUERY_MAX + o));
+        if !lo[axis].lt(qmax) {
+            return false;
+        }
+        let qmin = rdf(c, query.wrapping_add(QUERY_MIN + o));
+        if !qmin.lt(hi[axis]) {
+            return false;
+        }
+    }
+    true
+}
+
 /// The item's object's vtable method in `slot`, called with the object plus the slot's delta;
 /// the object and its vtable are read for this call (an earlier method may have changed them).
 /// Its `v0`, all 64 bits.
@@ -326,7 +345,8 @@ fn overlap_list_collide_objects(
                 false
             } else {
                 let bx = object_method(c, node, SLOT_BOX)? as u32;
-                boxes_overlap(c, q, bx, bx.wrapping_add(BOX_MAX_BEHIND))
+                let corners = box_corners(c, bx);
+                corners_overlap(c, q, corners)
             }
         } else {
             false
@@ -616,7 +636,8 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, Rng, elf_image, fill};
+    use crate::difftest::{DATA, Rng, elf_image, fill, hold_live};
+    use ssx3_game_base::obj_node::BoundBox;
     use ssx3_game_base::race::OverlapList;
 
     const SEEDS: u32 = 300;
@@ -1032,6 +1053,13 @@ mod tests {
             c.g[A2][0] = BUF as u64 | high(r);
             c.g[A3][0] = cap as u64 | high(r);
             c.g[T0][0] = full;
+            // Half the seeds: the boxes the objects answer are typed (`tBoundBox`, as the
+            // modifiers' constructors adopt them).
+            if r.next_u32() % 2 == 0 {
+                for k in 0..16u32 {
+                    hold_live::<BoundBox>(c, BOXES + 0x20 * k);
+                }
+            }
         });
     }
 

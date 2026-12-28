@@ -10,8 +10,8 @@
 //! slots.
 //!
 //! `AppModule_TryExit` compares two FPU single values with the PS2 total order ([`FpuF32::le`]);
-//! the state machine and update are integer/pointer code. Event checks in the view and rider
-//! loops still advance the machine's event hook at the same loop edges as the old bodies.
+//! the state machine and update are integer/pointer code. The view manager is typed
+//! (`ssx3_game_base::view_man`); the view and rider loops are plain loops (no event back edges).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, the
 //! FPU register/condition-code leftovers of `AppModule_TryExit` and of the sky-fog compare
@@ -21,14 +21,14 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::*;
+use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::replay::replay_state;
 use ssx3_game_base::section_cache::set_reader_throttled;
+use ssx3_game_base::view_man::{view_camera, view_count};
 use ssx3_game_base::world::world_cache;
 
 type R<T> = Result<T, Unwound>;
@@ -601,26 +601,23 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
     let frame = c.read_object::<GameModule, _>(m, |g| g.update_tick) as u32;
     let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
     c.object::<GameModule>(m).update_tick = frame.wrapping_add(1) as i32;
-    let first_count = c.lw(view_man.wrapping_add(0x10));
-    if first_count != 0 {
+    // Each view's world sound, with its camera's eye (`camera + 0x20`). The count is read again
+    // after each update.
+    if view_count(c, view_man) != 0 {
         let mut i: u32 = 0;
         let mut view_base = c.read_object::<GameModule, _>(m, |g| g.view_man);
         loop {
             let world_sound = c.read_object::<GameModule, _>(m, |g| g.world_sound);
-            let entry = rd32(c, view_base.wrapping_add(4).wrapping_add(i.wrapping_shl(2)));
-            let view_plus = entry.wrapping_add(0x20);
+            let camera = view_camera(c, view_base, i);
+            let eye = camera.wrapping_add(0x20);
             let call_i = i;
             i = i.wrapping_add(1);
-            gcall(c, 0x002b_7848, [world_sound, view_plus, call_i])?;
+            gcall(c, 0x002b_7848, [world_sound, eye, call_i])?;
             let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
-            let count = c.lw(view_man.wrapping_add(0x10));
-            if (i as u64) >= count {
+            if sx(i) >= sx(view_count(c, view_man)) {
                 break;
             }
             view_base = c.read_object::<GameModule, _>(m, |g| g.view_man);
-            if event_due(c) {
-                deliver_event_here(c, 0x0023_0da8);
-            }
         }
     }
 
@@ -640,9 +637,6 @@ fn gmu_update_world(c: &mut Cpu, m_full: u64, input_sync: u32) -> R<()> {
             let count = i64::from(c.read_object::<Ai, _>(riders, |a| a.riders_allocated));
             if !(i < count) {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0023_0df0);
             }
         }
     }
@@ -722,7 +716,7 @@ fn gmu_frame(c: &mut Cpu, m_full: u64) -> R<bool> {
 pub fn game_module_update(c: &mut Cpu, m_full: u64) -> R<()> {
     let m = m_full as u32;
     let view_man = c.read_object::<GameModule, _>(m, |g| g.view_man);
-    let single_view = rd32(c, view_man.wrapping_add(0x10)) < 2;
+    let single_view = view_count(c, view_man) < 2;
     if !single_view {
         let fog = rd32(c, gp_off(c, GP_FOG));
         wr32(c, fog.wrapping_add(0x34), 1);
@@ -831,11 +825,12 @@ mod tests {
     use super::layout::*;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{adopt_stale, hold_live};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::view_man::GameViewMan;
     use ssx3_game_base::world::World;
     use std::sync::atomic::AtomicUsize;
 
@@ -1226,9 +1221,9 @@ mod tests {
     /// flags 0x2 / 0x4 / 0x10 and the non-full list path, cameras both ways, zero / one / three
     /// views and zero / negative / 1..3 riders (with the rider loop), mission-event and
     /// overlay/menu/event-8/event-9 branches through the script queue, pending overlay, pause
-    /// open, audio-host prefetch, FE async present/absent, unwind at a gated fake call. Not
-    /// reached: the event delivery inside the view/rider loops (60 Hz fixtures never make an
-    /// event due) and unwinds through the vtable slot fakes.
+    /// open, audio-host prefetch, FE async present/absent, unwind at a gated fake call; half of
+    /// the seeds over a live typed view manager. Not reached: unwinds through the vtable slot
+    /// fakes.
     #[test]
     fn game_module_update_boundary() {
         fakes::boundary(
@@ -1401,6 +1396,10 @@ mod tests {
                 gmu_w(c, STATE_FLAGS_12, r.next_u32());
                 gmu_w(c, 0x0053_4b30, 0);
                 gmu_w(c, 0x0053_5c10, 0);
+                // Half of the seeds over a live typed view manager.
+                if r.next_u32() % 2 == 0 {
+                    adopt_stale::<GameViewMan>(c, GMU_VIEW_MAN);
+                }
 
                 c.g[A0][0] = sx(GMU_MODULE);
                 c.pc = 0x0023_06b8;

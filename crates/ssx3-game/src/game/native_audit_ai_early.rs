@@ -47,6 +47,7 @@ use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_base::race::{
     Ai, GameModule, HudFx, read_hud_fx, read_metrix, read_rider, with_hud_fx, with_rider,
 };
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,7 +110,8 @@ const HOLDER_REPLAY: u32 = 0x28;
 // index.
 const HUD_FIRST_SCANNED: i32 = 35;
 
-// The computer's actor (`ComputerActorRider`).
+// The computer's actor (`ComputerActorRider`): the ground motion's `_vb$6cRider` word
+// (`handler + 0x18`, `OBJ_VBASE`) names the rider.
 const CAR_RIDER: u32 = 0x18;
 /// The control block: the desired speed, then the spin and flip analog values at `+0x48` /
 /// `+0x4c`.
@@ -319,7 +321,7 @@ pub fn rider_metrix_remove_hud_message(c: &mut Cpu, m: u32, id: u32) {
 /// speed 20.
 pub fn computer_actor_rider_set_cruise_crouch(c: &mut Cpu, this: u32, cmd: u32) {
     let fast = lit(c, LIT_FAST_SPEED);
-    let rider = rd32(c, this.wrapping_add(CAR_RIDER));
+    let rider = vbase(c, this.wrapping_add(CAR_RIDER));
     let speed = vlength(lanes(read_rider(c, rider, |r| r.velocity)));
     let mut crouch = lit(c, LIT_CRUISE_CROUCH);
     // `+0xdf8`: the computer's `mRiderDifficulty` word, which the old body named its speed.
@@ -358,7 +360,9 @@ pub fn computer_actor_rider_think_prewind(c: &mut Cpu, this: u32, pad: u32) -> R
 }
 
 fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
-    let rider = rd32(c, this.wrapping_add(CAR_RIDER));
+    // The rider's vbase word is set once by the constructors: read once (the old body read it
+    // again after each call).
+    let rider = vbase(c, this.wrapping_add(CAR_RIDER));
     let (path, dist, side) = read_rider(c, rider, |r| (r.ai_path, r.prev_path_param, r.path_param));
     c.f[12] = FpuF32::from_f32(dist).0;
     c.f[13] = (FpuF32::from_f32(side) + FpuF32::from_f32(50.0)).0;
@@ -372,7 +376,6 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
         return Err(Unwound);
     }
     let buttons = pad.wrapping_add(PAD_BUTTONS);
-    let rider = rd32(c, this.wrapping_add(CAR_RIDER));
     let own = this.wrapping_add(OWN_FIELDS);
     let desired = read_computer_fields(c, own, |x| x.desired_speed);
     let limit = FpuF32::from_f32(desired) - lit(c, LIT_SPEED_MARGIN);
@@ -386,7 +389,6 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
     });
     if to_pipe != 0 {
         let span = sub4(end, start);
-        let rider = rd32(c, this.wrapping_add(CAR_RIDER));
         let from = sub4(lanes(read_rider(c, rider, |r| r.position)), start);
         if vlength(from).lt(vlength(span) - FpuF32::from_f32(50.0)) {
             let w = rd32(c, buttons);
@@ -401,7 +403,6 @@ fn think_prewind(c: &mut Cpu, this: u32, pad: u32, buf: u32) -> R<()> {
     if let Some(i) = jump {
         let w = rd32(c, buttons);
         wr32(c, buttons, w | BUTTON_JUMP);
-        let rider = rd32(c, this.wrapping_add(CAR_RIDER));
         let (ahead, position) = read_rider(c, rider, |r| (r.path_pos, r.position));
         let diff = sub4(lanes(ahead), lanes(position));
         let half = diff.map(|lane| lane * VuF32::from_f32(0.5));
@@ -545,6 +546,7 @@ mod tests {
     const HUD_COUNT: u32 = 0x1b4;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill, put_vec};
+    use ssx3_game_base::vbase::adopt_vbase;
 
     const SEEDS: u32 = 300;
     // The rider's fields the fixtures write raw.
@@ -926,6 +928,10 @@ mod tests {
                 put_vec(c, RIDER + RIDER_VELOCITY, vel);
                 put32(c, CMD, r.next_u32());
                 args(c, &[THIS, CMD]);
+                // About half the seeds: the rider's vbase word is a typed `VbPtr`.
+                if seed & 2 == 0 {
+                    adopt_vbase(c, THIS + CAR_RIDER);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1040,5 +1046,10 @@ mod tests {
         put32(c, PAD, r.next_u32());
         put32(c, PAD + 4, r.next_u32());
         args(c, &[THIS, PAD]);
+        // About half the seeds (not the halt test's 3): the rider's vbase word is a typed
+        // `VbPtr`.
+        if seed & 2 == 0 {
+            adopt_vbase(c, THIS + CAR_RIDER);
+        }
     }
 }

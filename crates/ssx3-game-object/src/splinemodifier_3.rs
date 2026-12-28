@@ -3,7 +3,12 @@
 //! array allocation and instance cloning.
 //!
 //! A descriptor may overlap the modifier. Release it before construction so the descriptor
-//! sees each store in order. The first update adopts it.
+//! sees each store in order. The first update adopts it. The constructor adopts the cursor
+//! ([`SplineCursor`] at `+0x48`) once `SplineModifier_InitPath` has put it on its path, and
+//! `MultiSplineModifier_AllocArrays` adopts each node's path vectors (`MultiNodePath`) and box
+//! (`obj_node::BoundBox` at `+0x30`, list O4-2) once the node array is allocated;
+//! `MultiSplineModifier_InsertNodeInstances` writes the boxes typed and [`guest_box`] reads a
+//! typed box where one lives. The colour and the instances stay guest.
 //!
 //! `MultiSplineModifier_InsertNodeInstances`'s `0x20`-byte bound-box frame is lent to
 //! `WorldObj_GetBoundBox` and never read back (accepted bridge). The shared helpers
@@ -16,22 +21,25 @@
 //! order. `MultiSplineModifier_AllocArrays` and `MultiSplineModifier_CloneInstances` perform no
 //! floating point. Not reproduced on purpose: cycle charges, guest stack frames and saved
 //! registers, stale argument registers for callees that ignore them, incidental GPR/FPU
-//! leftovers on void paths, and event back-edge delivery timing (native code charges no cycles,
-//! so the 60 Hz boundary fixtures never make an event due). Kernel services: none.
+//! leftovers on void paths, and the cloning loop's event back-edge (native code charges no
+//! cycles, so no event becomes due inside it). Kernel services: none.
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
-use crate::events::{deliver_event_here, event_due};
 use crate::multiparticle::rail_ref_part;
-use crate::ps2f::{FpuF32, VuF32};
+use crate::ps2f::{FpuF32, VuF32, floats};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::{adopt_mod_link, with_mod_link};
+use ssx3_game_base::obj_node::{
+    NODE_BOX_AT, adopt_box, adopt_mod_link, read_box, with_box, with_mod_link,
+};
 use ssx3_game_base::world_tables::table_word;
 use ssx3_game_intersect::nash::{self, List};
-use ssx3_game_intersect::object_call_helpers::PathFollower;
-use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
+use ssx3_game_intersect::transform_modifiers::{
+    MULTI_CURSOR_AT, MULTI_NODE_SIZE, MultiSplineModifier, SplineCursor, adopt_cursor,
+    adopt_node_path, read_cursor, with_cursor,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,11 +78,11 @@ const ALLOC_TAG_INDICES: u32 = 0x0048_ea50;
 const ALLOC_FLAGS_POOL: u64 = 0x2000_0000;
 const ALLOC_FLAGS_SEGS: u64 = 0xffff_ffff_a000_0000;
 
-/// `MultiSplineModifier` fields (`desc` fields are the matching source words).
+/// `MultiSplineModifier` fields (`desc` fields are the matching source words): the vtable, the
+/// radius (lent to `WorldObj_GetBoundBox`) and `Colour` (`+0x20`, read by the native renderer).
 const MS_VTABLE: u32 = 0x00;
 const MS_RADIUS: u32 = 0x18;
-const MS_QUAD: u32 = 0x20;
-const MS_FOLLOW: u32 = 0x48;
+const MS_COLOUR: u32 = 0x20;
 
 /// `MultiSplineModifier` descriptor (`tAddMultiSplineData`) fields.
 const DESC_SPLINE_ID: u32 = 0x04;
@@ -93,7 +101,7 @@ const MODEL_FLAGS: u32 = 0x08;
 const INSTANCE_FLAGS: u32 = 0x08;
 const INSTANCE_KEEP: u32 = 0x78;
 const INSTANCE_BYTES: u32 = 0xa0;
-const ELEMENT_BYTES: u32 = 0x60;
+const ELEMENT_BYTES: u32 = MULTI_NODE_SIZE;
 
 /// `RailModifier` fields: vtable (`+8`), the bounds box (`+0x10` minimum, `+0x20` maximum), the
 /// rail reference id (`+0x30`), the descriptor value (`+0x34`), the model (`+0x40`) and the
@@ -129,14 +137,8 @@ pub(crate) const SEG_BOX_MAX: u32 = 0x78;
 /// (`+0x18`).
 pub(crate) const STREAM_SLOT_READ: u32 = 0x10;
 pub(crate) const STREAM_SLOT_INSTANCE: u32 = 0x18;
-/// An element's box (`MultiSplineModifier` node array, stride 0x60): minimum `+0x30`, maximum
-/// `+0x40`.
-const NODE_BOX_MIN: u32 = 0x30;
-const NODE_BOX_MAX: u32 = 0x40;
 const INSTANCE_POS: u32 = 0x40;
 
-/// Cloning loop back-edge resume point (event delivery uses the old loop head).
-const CLONE_INSTANCES_LOOP_HEAD: u32 = 0x0035_a4c8;
 /// Flag masks applied to every cloned instance: clear 0x40/dirty-flag, clear 0x100, set 0x20.
 const FLAG_CLEAR_40: u32 = 0xffff_ffbf;
 const FLAG_SET_20: u32 = 0x20;
@@ -174,18 +176,19 @@ pub(crate) fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 /// `MultiSplineModifier* MultiSplineModifier_ctor(MultiSplineModifier* self, const Desc* desc,
 /// Instance* model)` (0x359f88): install the vtable, copy the descriptor fields, convert the
-/// rate scale with `mul_s`, let the legacy path initializer fill the spline follow state, set
+/// rate scale with `mul_s`, let the path initializer put the cursor on its path, set
 /// the speed and start offset (`desc+0x14` override and `[0, length]` clamp), copy the colour
 /// quad and the draw-path flag, run the arrays/instances setup chain and set the focus count
-/// from `model->flags & 0x100`; returns the whole incoming `self`.
+/// from `model->flags & 0x100`; returns the whole incoming `self`. The cursor (`+0x48`) is
+/// adopted right after the path initializer.
 pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model: u32) -> R<u64> {
     let this = this_full as u32;
     c.release_object(this);
     // Defaults, in the old store order (a descriptor or model may alias `self`).
     c.with_view(this, |m: &mut MultiSplineModifier| m.instance = model);
     c.sw(this.wrapping_add(MS_VTABLE), MULTI_SPLINE_VTABLE as u64);
-    let follower = this.wrapping_add(MS_FOLLOW);
-    c.with_view(follower, PathFollower::reset);
+    let cursor = this.wrapping_add(MULTI_CURSOR_AT);
+    with_cursor(c, cursor, SplineCursor::reset);
     c.with_view(this, |m: &mut MultiSplineModifier| m.radius = 0.0);
 
     let scale = rdf(c, gp_minus(c, GP_DESC_SCALE));
@@ -203,8 +206,10 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
     call_full(
         c,
         SPLINE_MODIFIER_INIT_PATH,
-        [sx(follower), sx(spline_id), 0, 0, 0, 0, 0, 0],
+        [sx(cursor), sx(spline_id), 0, 0, 0, 0, 0, 0],
     )?;
+    // The cursor is on its path: typed from here on.
+    adopt_cursor(c, cursor);
 
     // `SetSpeed` takes the speed in f12.
     c.f[12] = rd32(c, desc.wrapping_add(DESC_SPEED));
@@ -216,7 +221,7 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
     if FpuF32::ZERO.le(speed) {
         c.with_view(this, |m: &mut MultiSplineModifier| m.distance = 0.0);
     } else {
-        let length = c.read_object(follower, PathFollower::length);
+        let length = read_cursor(c, cursor, SplineCursor::length);
         c.with_view(this, |m: &mut MultiSplineModifier| {
             m.distance = f32::from_bits(length.0)
         });
@@ -230,10 +235,10 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
     let q1 = rd32(c, desc.wrapping_add(DESC_QUAD + 4));
     let q2 = rd32(c, desc.wrapping_add(DESC_QUAD + 8));
     let q3 = rd32(c, desc.wrapping_add(DESC_QUAD + 0xc));
-    c.sw(this.wrapping_add(MS_QUAD), q0 as u64);
-    c.sw(this.wrapping_add(MS_QUAD + 4), q1 as u64);
-    c.sw(this.wrapping_add(MS_QUAD + 8), q2 as u64);
-    c.sw(this.wrapping_add(MS_QUAD + 0xc), q3 as u64);
+    c.sw(this.wrapping_add(MS_COLOUR), q0 as u64);
+    c.sw(this.wrapping_add(MS_COLOUR + 4), q1 as u64);
+    c.sw(this.wrapping_add(MS_COLOUR + 8), q2 as u64);
+    c.sw(this.wrapping_add(MS_COLOUR + 0xc), q3 as u64);
 
     let offset_override = rdf(c, desc.wrapping_add(DESC_OFFSET));
     if !offset_override.eq_s(FpuF32::ZERO) {
@@ -246,7 +251,7 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
         c.read_object(this, |m: &MultiSplineModifier| m.distance)
             .to_bits(),
     );
-    let length = c.read_object(follower, PathFollower::length);
+    let length = read_cursor(c, cursor, SplineCursor::length);
     if offset.lt(FpuF32::ZERO) || length.lt(offset) {
         c.with_view(this, |m: &mut MultiSplineModifier| m.distance = 0.0);
     }
@@ -291,7 +296,9 @@ pub fn multi_spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc: u32, model:
 /// `self->model+0x80 -> +4`, pool flags `0x20000000`), the data array (`self+0x3c`, `0x60` bytes
 /// times `self+4`, flags `0xa0000000` sign-extended) and the instance-pointer array (`self+0x44`,
 /// 4 bytes times `self+4`) with `operator new[]`; a zero element count becomes the `new[]`
-/// `-1` size sentinel before the call, which the next size calculation overwrites.
+/// `-1` size sentinel before the call, which the next size calculation overwrites. Then each
+/// node's path vectors (`MultiNodePath`, the first 0x30 bytes of each 0x60-byte node) and box
+/// (`BoundBox` at `+0x30`) are adopted: nothing writes them raw after the allocation.
 pub fn multi_spline_modifier_alloc_arrays(c: &mut Cpu, this: u32) -> R<()> {
     let owner = c.read_object(this, |m: &MultiSplineModifier| m.instance);
     let model = rd32(c, owner.wrapping_add(INSTANCE_MODEL));
@@ -315,8 +322,8 @@ pub fn multi_spline_modifier_alloc_arrays(c: &mut Cpu, this: u32) -> R<()> {
         m.anim_mats = nodes as u32
     });
 
-    let count = c.read_object(this, |m: &MultiSplineModifier| m.count) as u32;
-    let segs_size = sx(count.wrapping_mul(ELEMENT_BYTES)) as u64;
+    let num_models = c.read_object(this, |m: &MultiSplineModifier| m.count) as u32;
+    let segs_size = sx(num_models.wrapping_mul(ELEMENT_BYTES)) as u64;
     let data = call_full(
         c,
         OPERATOR_NEW_ARRAY,
@@ -352,7 +359,24 @@ pub fn multi_spline_modifier_alloc_arrays(c: &mut Cpu, this: u32) -> R<()> {
     c.with_view(this, |m: &mut MultiSplineModifier| {
         m.node_instances = insts as u32
     });
+    adopt_node_paths(c, data as u32, num_models);
     Ok(())
+}
+
+/// Adopt the path vectors and the box (`+0x30`, a `tBoundBox`) of the `count` nodes of the array
+/// at `nodes`: the nodes `new[]` was asked for (`count * 0x60` bytes). A null array, a count of
+/// zero or less, or one whose byte size does not fit the signed 32-bit size the allocation took
+/// (it got another size) adopts none: those nodes stay guest words.
+fn adopt_node_paths(c: &mut Cpu, nodes: u32, count: u32) {
+    let count = count as i32;
+    if nodes == 0 || count <= 0 || count > i32::MAX / ELEMENT_BYTES as i32 {
+        return;
+    }
+    for i in 0..count as u32 {
+        let node = nodes.wrapping_add(i * ELEMENT_BYTES);
+        adopt_node_path(c, node);
+        adopt_box(c, node.wrapping_add(NODE_BOX_AT));
+    }
 }
 
 // --- MultiSplineModifier_CloneInstances (0x0035a458). ------------------------------------------
@@ -414,9 +438,6 @@ pub fn multi_spline_modifier_clone_instances(c: &mut Cpu, this: u32) -> R<()> {
         if !((i as i64) < (count as i64)) {
             break;
         }
-        if event_due(c) {
-            deliver_event_here(c, CLONE_INSTANCES_LOOP_HEAD);
-        }
     }
     Ok(())
 }
@@ -474,11 +495,14 @@ pub(crate) fn stream_call(c: &mut Cpu, stream: u32, slot: u32, a1: u64, a2: u64)
     )
 }
 
-/// The corners of the box in guest memory at `at`: minimum, then maximum 0x10 behind it.
+/// The corners (x, y, z bits) of the box at `at`: minimum, then maximum 0x10 behind it. A
+/// `tBoundBox` keyed at `at` (a multi-spline node's box) is read typed; any other box (a rail
+/// modifier's) is read from its guest bytes.
 pub(crate) fn guest_box(c: &mut Cpu, at: u32) -> ([u32; 3], [u32; 3]) {
-    let min = [0, 4, 8].map(|o| rd32(c, at.wrapping_add(o)));
-    let max = [0, 4, 8].map(|o| rd32(c, at.wrapping_add(0x10 + o)));
-    (min, max)
+    read_box(c, at, |b| {
+        let xyz = |v: &[f32; 4]| [v[0].to_bits(), v[1].to_bits(), v[2].to_bits()];
+        (xyz(&b.min), xyz(&b.max))
+    })
 }
 
 /// The corners of a rail segment's box (`seg+0x6c`, `seg+0x78`) as float bits.
@@ -647,27 +671,23 @@ pub fn multi_spline_modifier_insert_node_instances(c: &mut Cpu, this: u32) -> R<
         let off = (i as u32) << 2;
         let node_off = (i as u32).wrapping_mul(ELEMENT_BYTES);
         i = i.wrapping_add(1);
+        // The node's box: a `tBoundBox` keyed at `node + 0x30` (adopted by `AllocArrays`).
+        let bx = nodes.wrapping_add(node_off).wrapping_add(NODE_BOX_AT);
         // box.min = instance position - extent
         let inst = table_word(c, insts.wrapping_add(off));
         let pos = rdq(c, inst.wrapping_add(INSTANCE_POS));
-        wrq(
-            c,
-            nodes.wrapping_add(node_off).wrapping_add(NODE_BOX_MIN),
-            std::array::from_fn(|l| pos[l] - ext[l]),
-        );
+        let min: [VuF32; 4] = std::array::from_fn(|l| pos[l] - ext[l]);
+        with_box(c, bx, |b| b.min = floats(min));
         // box.max = instance position + extent (instance and position reloaded)
         let inst = table_word(c, insts.wrapping_add(off));
         let pos = rdq(c, inst.wrapping_add(INSTANCE_POS));
-        wrq(
-            c,
-            nodes.wrapping_add(node_off).wrapping_add(NODE_BOX_MAX),
-            std::array::from_fn(|l| pos[l] + ext[l]),
-        );
+        let max: [VuF32; 4] = std::array::from_fn(|l| pos[l] + ext[l]);
+        with_box(c, bx, |b| b.max = floats(max));
         // Hash the instance under the key of the box.
         let item = table_word(c, insts.wrapping_add(off));
         let hash = gcall(c, WORLD_GET_NASH, [0u32; 0])?;
         let nodes = c.read_object(this, |m: &MultiSplineModifier| m.nodes);
-        let (min, max) = guest_box(c, nodes.wrapping_add(node_off).wrapping_add(NODE_BOX_MIN));
+        let (min, max) = guest_box(c, nodes.wrapping_add(node_off).wrapping_add(NODE_BOX_AT));
         nash::insert(c, hash, List::Instances, sx(item), min, max)?;
         if i >= c.read_object(this, |m: &MultiSplineModifier| m.count) {
             return Ok(());
@@ -814,7 +834,7 @@ pub(crate) mod nash_fx {
     pub(crate) const LOG: u32 = NX + 0x800;
     /// The modifier whose nodes are at `OTHER_NODES` once `World_GetNash()` was asked, or 0.
     const MOVED: u32 = NX + 0xc00;
-    const OTHER_NODES: u32 = NX + 0x3400;
+    pub(crate) const OTHER_NODES: u32 = NX + 0x3400;
     /// The eight octant tables (`0x100` apart).
     pub(crate) const TABLES: u32 = NX + 0x1000;
     /// A rail track and its (up to four) segments.
@@ -983,7 +1003,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_game_intersect::object_call_helpers::make_follower_live;
+    use ssx3_game_intersect::object_call_helpers::make_cursor_live;
 
     const MS_COUNT: u32 = 0x04;
     const MS_MODEL: u32 = 0x40;
@@ -1080,8 +1100,8 @@ mod tests {
         fake_spline_init_path s11 OVERRIDE_003451C0 f_003451c0__generated |c| {
             let dst = c.g[A0][0] as u32;
             let len = c.bus.read32(CFG + CFG_INIT_LEN);
-            // The live follower on the typed side, the block on the generated one.
-            c.with_view(dst, |f: &mut PathFollower| f.length = f32::from_bits(len));
+            // The live cursor on the typed side, the block on the generated one.
+            c.with_view(dst, |f: &mut SplineCursor| f.length = f32::from_bits(len));
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
         };
@@ -1181,7 +1201,7 @@ mod tests {
     // --- Wrappers that also record the old body's live `v0` for pointer-returning functions. ---
 
     fn old_multi_spline_modifier_ctor(c: &mut Cpu) {
-        c.release_object(SELF + MS_FOLLOW);
+        c.release_object(SELF + MULTI_CURSOR_AT);
         ssx3_ee::s11::f_00359f88__generated(c);
         let v = c.g[V0][0];
         c.bus.write64(RESULT, v);
@@ -1232,7 +1252,7 @@ mod tests {
                 let desc = if seed % 7 == 6 { SELF + 0x10 } else { DESC };
                 fill(c, &mut r, desc, 0x100 / 4);
                 if r.next_u32() % 2 == 0 {
-                    make_follower_live(c, SELF + MS_FOLLOW);
+                    make_cursor_live(c, SELF + MULTI_CURSOR_AT);
                 }
 
                 let scale = match seed % 4 {
@@ -1346,6 +1366,46 @@ mod tests {
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
         });
+    }
+
+    /// The allocation adopts the path vectors and the box of each node it asked for, and none
+    /// when the byte size overflowed the signed 32-bit size `new[]` took.
+    #[test]
+    fn alloc_arrays_adopts_each_node_path() {
+        use ssx3_game_intersect::transform_modifiers::MultiNodePath;
+        for (count, adopted) in [(3u32, 3u32), (0, 0), (0x4000_0000, 0), (0xffff_ffff, 0)] {
+            let mut c = crate::difftest::fresh();
+            let mut r = prepare(&mut c, 0, 0x0035_a328);
+            let this = F + 0x1000;
+            let instance = F + 0x2000;
+            let model = F + 0x2100;
+            fill(&mut c, &mut r, this, 0x100 / 4);
+            put32(&mut c, this.wrapping_add(MS_MODEL), instance);
+            put32(&mut c, instance.wrapping_add(INSTANCE_MODEL), model);
+            put32(&mut c, model.wrapping_add(MODEL_COUNT), 1);
+            put32(&mut c, this.wrapping_add(MS_COUNT), count);
+            for n in 0..8u32 {
+                put64(
+                    &mut c,
+                    CFG + CFG_ALLOC_RES + 8 * n,
+                    (F + 0x4000 + 0x400 * n) as u64,
+                );
+            }
+            multi_spline_modifier_alloc_arrays(&mut c, this).unwrap();
+            let nodes = F + 0x4400;
+            for i in 0..4u32 {
+                let live = c
+                    .live_object::<MultiNodePath>(nodes + ELEMENT_BYTES * i)
+                    .is_some();
+                assert_eq!(live, i < adopted, "count {count:#x}, node {i}");
+                let boxed = c
+                    .live_object::<ssx3_game_base::obj_node::BoundBox>(
+                        nodes + ELEMENT_BYTES * i + NODE_BOX_AT,
+                    )
+                    .is_some();
+                assert_eq!(boxed, i < adopted, "count {count:#x}, node {i} box");
+            }
+        }
     }
 
     // --- MultiSplineModifier_CloneInstances. --------------------------------------------------
@@ -1544,6 +1604,18 @@ mod tests {
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                // The node boxes (as `AllocArrays` adopts them), in both node arrays the modifier
+                // can point at: typed on half the seeds.
+                if seed % 2 == 1 {
+                    for n in 0..4 {
+                        for nodes in [R_NODES, nash_fx::OTHER_NODES] {
+                            crate::difftest::adopt_stale::<ssx3_game_base::obj_node::BoundBox>(
+                                c,
+                                nodes + n * ELEMENT_BYTES + NODE_BOX_AT,
+                            );
+                        }
+                    }
+                }
             },
         );
     }

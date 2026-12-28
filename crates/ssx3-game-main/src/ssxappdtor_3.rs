@@ -12,7 +12,8 @@
 //! The Conquer loader's `+0x10` engine word and `+0x40` screen pointer also stay in guest RAM.
 //! Calls into code that is still register-level go through `call_full` by address with whole
 //! 64-bit register lanes (same-unit calls included), so the call logs match the generated
-//! bodies'. `GameModule_SimStep`'s final list walk keeps its structured-loop event back edge.
+//! bodies'. `GameModule_SimStep`'s final walk over the view manager's cameras reads it through
+//! the typed helpers (`ssx3_game_base::view_man`) and has no event back edge.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and saved
 //! registers, stale argument lanes for callees that ignore them, and the incidental `v0` of
@@ -20,12 +21,12 @@
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::replay::replay_state;
+use ssx3_game_base::view_man::{view_camera, view_count};
 
 type R<T> = Result<T, Unwound>;
 
@@ -128,9 +129,6 @@ const RACE_MAN_UPDATE_SLOT: u32 = 0x18;
 /// Script-engine global virtual slot: vtable at `+0x2a8`, slot at `+0x28` / `+0x2c`.
 const ENGINE_VTABLE: u32 = 0x2a8;
 const ENGINE_VIRTUAL_SLOT: u32 = 0x28;
-
-/// `GameModule_SimStep` list-walk back edge.
-const SIM_STEP_LOOP_HEAD: u32 = 0x0024_50c8;
 
 /// `cGameLoadStateConquer_Init` self fields (engine world pointer and screen pointer).
 const CONQUER_SELF_ENGINE: u32 = 0x10;
@@ -393,34 +391,28 @@ pub fn game_module_sim_step(c: &mut Cpu, this_full: u64) -> R<()> {
     let ticks = sx(c.read_object::<GameModule, _>(this, |g| g.update_tick as u32)) as u32;
     c.object::<GameModule>(this).update_tick = ticks.wrapping_add(1) as i32;
 
-    let views = sx(c.read_object::<GameModule, _>(this, |g| g.view_man));
-    let count = c.lw((views as u32).wrapping_add(0x10));
-    if count != 0 {
-        let mut item_base = sx(c.read_object::<GameModule, _>(this, |g| g.view_man)) as u32;
+    // `for (i = 0; i < m_uiNumView; i++)` over the view manager's `PlayerCamera[i]`: the count
+    // and the manager pointer are read again after each world-sound update, and the count is
+    // compared as the old body did (the sign-extended word, unsigned 64-bit).
+    let views = c.read_object::<GameModule, _>(this, |g| g.view_man);
+    if sx(view_count(c, views)) != 0 {
+        let mut views = views;
         let mut i: u32 = 0;
         loop {
-            let item_addr = item_base.wrapping_add(i.wrapping_shl(2));
             let world_sound = sx(c.read_object::<GameModule, _>(this, |g| g.world_sound));
-            let index = sx(i);
-            let next_i = i.wrapping_add(1);
-            let item = c.lw(item_addr.wrapping_add(4));
-            let view = sx((item as u32).wrapping_add(0x20));
+            let camera = view_camera(c, views, i);
+            let view = sx(camera.wrapping_add(0x20));
             call_full(
                 c,
                 WORLD_SOUND_UPDATE,
-                [world_sound, view, index, 0, 0, 0, 0, 0],
+                [world_sound, view, sx(i), 0, 0, 0, 0, 0],
             )?;
-            i = next_i;
-            let views_now = sx(c.read_object::<GameModule, _>(this, |g| g.view_man));
-            let count_now = c.lw((views_now as u32).wrapping_add(0x10));
-            if sx(i) < count_now {
-                item_base = sx(c.read_object::<GameModule, _>(this, |g| g.view_man)) as u32;
-                if event_due(c) {
-                    deliver_event_here(c, SIM_STEP_LOOP_HEAD);
-                }
-            } else {
+            i = i.wrapping_add(1);
+            let views_now = c.read_object::<GameModule, _>(this, |g| g.view_man);
+            if sx(i) >= sx(view_count(c, views_now)) {
                 break;
             }
+            views = c.read_object::<GameModule, _>(this, |g| g.view_man);
         }
     }
     Ok(())
@@ -1291,6 +1283,10 @@ mod tests {
         if seed % 2 == 0 {
             ssx3_game_base::replay::adopt_replay(c, REPLAY);
         }
+        // Half the seeds: the view manager is typed (its block stale).
+        if (seed / 8) % 2 == 1 {
+            crate::difftest::hold_live::<ssx3_game_base::view_man::GameViewMan>(c, VIEWS);
+        }
         let high = high_bits(&mut r, seed);
         c.g[A0][0] = high | THIS as u64;
     }
@@ -1356,9 +1352,10 @@ mod tests {
     // call; ApplyInput called/not with zero/nonzero; playback active zero/nonzero; skip and
     // inner-skip paths with UpdatePriority(1,2,3,4,5,6) and PostUpdatePriority(1); race-man virtual
     // call; mode 0, 3 (skip updateAll), 5, 9, 10, -1, INT_MIN; view count 0 and 1..3 with the list
-    // walk and item arguments; counter wraparound; fake unwinds at varied call indices. Not
-    // reached: the loop back-edge event delivery (60 Hz fixtures never make an event due) and a
-    // negative view count (old loop is an unsigned 64-bit count, effectively huge).
+    // walk and item arguments (the third camera index reads the word after `PlayerCamera`);
+    // counter wraparound; fake unwinds at varied call indices; half the seeds with the view
+    // manager typed. Not reached: a negative view count (old loop is an unsigned 64-bit count,
+    // effectively huge). The old body's loop back-edge event delivery is dropped on purpose.
 
     pair_void!(
         old_sim_step,

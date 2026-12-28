@@ -64,7 +64,6 @@
 use crate::abi::{addu, arg64};
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
 use crate::mod_state::{block_of, transform_of};
-use crate::object_call_helpers::cursor_words;
 use crate::object_spline_segment::spline_eval_segment;
 use crate::ps2f::{FpuF32, Vec4, VuF32, lanes, vu0_scratch};
 use crate::transform_modifiers::{
@@ -728,7 +727,7 @@ pub fn multi_spline_modifier_update_nodes(c: &mut Cpu, this: u64) -> R<()> {
         ));
     }
     let nodes = count.max(0) as usize;
-    let (length, _, _) = cursor_words(c, at(MULTI_CURSOR_AT));
+    let length = crate::transform_modifiers::read_cursor(c, at(MULTI_CURSOR_AT), |k| k.length());
     let step = length.div(FpuF32::from_i32(count));
     let mut dist = [zero; MAX_NODES];
     dist[0] = start;

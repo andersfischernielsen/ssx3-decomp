@@ -1,143 +1,69 @@
-//! GameViewMan's per-view camera update and readiness checks. Both loops
-//! deliver events at a back edge and continue with the scheduler's registers.
+//! `cGameViewMan`'s per-view camera update and readiness check: plain loops over the typed view
+//! manager (`ssx3_game_base::view_man`). The cameras' vtable words stay guest words.
 
 use crate::abi;
-use crate::call::{Flow, VSlot, call_ptr};
-use crate::events::{deliver_event_here, event_due};
-use crate::guest::Addr;
+use crate::call::{Flow, gvcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{
-    reg::{A0, A1, A2, RA, S0, S1, S2, SP, V0, V1},
+    reg::{RA, V0},
     sx,
 };
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::GameCamera;
+use ssx3_game_base::view_man::{view_camera, view_count};
 
-const CAMERAS: u32 = 4;
-const CAMERA_COUNT: u32 = 0x10;
+/// `GameCamera`'s vtable word (guest).
 const CAMERA_VTABLE: u32 = 0x90;
-const UPDATE: u32 = 0x18;
+/// The vtable slot of the camera's per-frame update (`+0x18`).
+const UPDATE_SLOT: u32 = 3;
 
-/// The pointers and counters advance with 32-bit additions. The loop test
-/// compares the resulting sign-extended values as unsigned 64-bit integers.
-struct Views {
-    slot: u64,
-    index: u64,
+/// The loop test of both methods: the index and the count compared as sign-extended words,
+/// unsigned (`sltu`).
+fn below(i: u32, count: u32) -> bool {
+    sx(i) < sx(count)
 }
 
-impl Views {
-    fn first(manager: u64) -> Self {
-        Self {
-            slot: abi::addu(manager, u64::from(CAMERAS)),
-            index: 0,
-        }
+/// `cGameViewMan::updateAll` (0x0022e840): call every view camera's update (vtable slot 3, with
+/// the adjusted `this` and the camera itself in `a1`, as the original leaves it). The view count
+/// and the next camera are read again after each update, which can change both.
+fn update_cameras(c: &mut Cpu, manager: u32) -> Flow {
+    let mut i = 0u32;
+    while below(i, view_count(c, manager)) {
+        let camera = view_camera(c, manager, i);
+        gvcall(c, camera, CAMERA_VTABLE, UPDATE_SLOT, &[camera])?;
+        i = i.wrapping_add(1);
     }
-
-    fn camera(&self, c: &mut Cpu) -> u64 {
-        Addr(self.slot as u32).lw(c)
-    }
+    Ok(())
 }
 
-/// Update takes the adjusted receiver in a0 and the original pointer in a1.
-/// A non-returning method leaves the cursor advanced to the following view.
-fn update_camera(c: &mut Cpu, manager: u64, next: &Views, camera: u64) -> Flow {
-    let table = Addr(camera as u32).off(CAMERA_VTABLE).lw(c);
-    let method = VSlot::read(c, table, UPDATE);
-    abi::set_reg(c, S0, next.slot);
-    abi::set_reg(c, S1, next.index);
-    abi::set_reg(c, S2, manager);
-    abi::set_reg(c, V0, table);
-    abi::set_reg(c, V1, method.func);
-    abi::set_reg(c, A0, method.this(camera));
-    abi::set_reg(c, A1, camera);
-    call_ptr(c, method.func as u32, 0x0022_e88c)
-}
-
-fn update_cameras(c: &mut Cpu, mut manager: u64) -> Flow {
-    if Addr(manager as u32).off(CAMERA_COUNT).lw(c) == 0 {
-        abi::set_reg(c, V0, 0);
-        return Ok(());
-    }
-    let mut views = Views::first(manager);
-    let mut camera = views.camera(c);
-    loop {
-        views.index = abi::addu(views.index, 1);
-        views.slot = abi::addu(views.slot, 4);
-        update_camera(c, manager, &views, camera)?;
-        // A callback can change both the count and the next camera.
-        let count = Addr(manager as u32).off(CAMERA_COUNT).lw(c);
-        let more = views.index < count;
-        abi::set_reg(c, V0, u64::from(more));
-        if !more {
-            return Ok(());
-        }
-        // The delay slot fetches the next pointer *before* the event.
-        camera = views.camera(c);
-        if event_due(c) {
-            abi::set_reg(c, A1, camera);
-            deliver_event_here(c, 0x0022_e870);
-            views.slot = abi::reg(c, S0);
-            views.index = abi::reg(c, S1);
-            manager = abi::reg(c, S2);
-            camera = abi::reg(c, A1);
-        }
-    }
-}
-
+/// The original leaves its last loop test (0) in `v0`.
 fn a_update_cameras(c: &mut Cpu) {
-    let manager = abi::arg64(c, 0);
-    let sp = abi::r32(c, SP);
+    let manager = abi::arg(c, 0);
     let ra = abi::reg(c, RA);
-    let caller = [S0, S1, S2].map(|reg| abi::gpr128(c, reg));
-    abi::set_word(c, SP, sp.wrapping_sub(0x40));
     if update_cameras(c, manager).is_ok() {
-        for (reg, value) in [S0, S1, S2].into_iter().zip(caller) {
-            abi::set_gpr128(c, reg, value);
-        }
-        abi::set_word(c, SP, sp);
+        abi::set_reg(c, V0, 0);
         abi::set_reg(c, RA, ra);
         abi::ret(c);
     }
 }
 
-/// This loop takes its count once. On failure the slot still points at the
-/// camera whose flag was clear, while the index already counts that camera.
-fn all_views_ready(c: &mut Cpu, manager: u64) -> bool {
-    let mut count = Addr(manager as u32).off(CAMERA_COUNT).lw(c);
-    if count == 0 {
-        abi::set_reg(c, V1, count);
-        abi::set_reg(c, A1, 0);
-        return true;
-    }
-    let mut views = Views::first(manager);
-    loop {
-        let camera = Addr(views.camera(c) as u32);
-        let ready = sx(c.read_object::<GameCamera, _>(camera.0, |k| k.stream_ready) as u32);
-        views.index = abi::addu(views.index, 1);
-        abi::set_reg(c, V1, ready);
-        abi::set_reg(c, A1, views.index);
-        abi::set_reg(c, A2, count);
-        if ready == 0 {
-            abi::set_reg(c, A0, views.slot);
+/// `cGameViewMan::isStreamReady` (0x0022e920): whether every view camera's stream is ready. The
+/// count is read once.
+fn all_views_ready(c: &mut Cpu, manager: u32) -> bool {
+    let count = view_count(c, manager);
+    let mut i = 0u32;
+    while below(i, count) {
+        let camera = view_camera(c, manager, i);
+        if c.read_object::<GameCamera, _>(camera, |k| k.stream_ready) == 0 {
             return false;
         }
-        views.slot = abi::addu(views.slot, 4);
-        abi::set_reg(c, A0, views.slot);
-        if views.index >= count {
-            return true;
-        }
-        if event_due(c) {
-            abi::set_reg(c, V0, 1);
-            deliver_event_here(c, 0x0022_e938);
-            views.slot = abi::reg(c, A0);
-            views.index = abi::reg(c, A1);
-            count = abi::reg(c, A2);
-        }
+        i = i.wrapping_add(1);
     }
+    true
 }
 
 fn a_all_views_ready(c: &mut Cpu) {
-    let manager = abi::arg64(c, 0);
+    let manager = abi::arg(c, 0);
     let ready = all_views_ready(c, manager);
     abi::set_reg(c, V0, u64::from(ready));
     abi::ret(c);
@@ -151,9 +77,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::difftest::{DATA, RA as CALLER, elf_image, fakes, put_vec};
+    use crate::difftest::{DATA, RA as CALLER, adopt_stale, elf_image, fakes, store32};
     use crate::ssx3_ee::{s01, s02, s05};
-    use ssx3_ee_rt::cpu::reg::{A3, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V1};
+    use ssx3_game_base::view_man::GameViewMan;
     use std::ptr::addr_of_mut;
 
     const GATE: u32 = DATA + 0x6e_0000;
@@ -161,16 +88,12 @@ mod tests {
     const SHAPE: u32 = GATE + 4;
     const CALLS: u32 = GATE + 8;
     const EXPECT_CALLS: u32 = GATE + 12;
-    const EVENTS: u32 = GATE + 16;
-    const EXPECT_EVENTS: u32 = GATE + 20;
     const STOP: u32 = GATE + 24;
     const EARLY: u32 = GATE + 28;
     const KEEP: u32 = GATE + 32;
     const MANAGER: u32 = GATE + 0x100;
-    const OTHER: u32 = GATE + 0x200;
     const CAMERA: u32 = GATE + 0x400;
     const ALTERNATE: u32 = CAMERA + 0x600;
-    const EVENT_LOG: u32 = GATE + 0x1000;
     const CALL_LOG: u32 = GATE + 0x3000;
     const RESULT: u32 = GATE + 0x5000;
 
@@ -179,89 +102,50 @@ mod tests {
     const GAME_UPDATE: u32 = 0x0015_df98;
     const BASE_UPDATE: u32 = 0x0016_8060;
 
-    fn journal(c: &mut Cpu, at: u32) {
-        for i in 0..32 {
-            c.bus.write128(at + 16 * i as u32, abi::gpr128(c, i));
-            c.bus.write32(at + 0x200 + 4 * i as u32, c.f[i]);
-            let vf = c.vu0().vf(i);
-            put_vec(c, at + 0x300 + 16 * i as u32, vf);
-        }
-        c.bus.write32(at + 0x280, c.pc);
-        c.bus.write32(at + 0x284, c.fcr31);
-        let acc = c.vu0().acc();
-        put_vec(c, at + 0x500, acc);
-        for vi in (1..=23).chain([27]) {
-            let value = c.vu0().read_ctrl(vi);
-            c.bus.write32(at + 0x510 + 4 * vi, value);
-        }
-    }
-
+    /// The methods' outcome: where they returned to, and the `v0` of a normal return (their
+    /// register and stack leftovers are not outputs).
     fn run(c: &mut Cpu, entry: GuestFn) {
         entry(c);
         let stop = c.bus.read32(STOP);
         if stop == 0 {
             assert_eq!(c.pc, CALLER);
+            c.bus.write64(RESULT, abi::reg(c, V0));
         } else {
             assert_eq!(c.pc, 0xdead_0000 + stop * 16);
         }
+        c.bus.write32(RESULT + 8, c.pc);
         assert_eq!(c.bus.read32(CALLS), c.bus.read32(EXPECT_CALLS));
-        assert_eq!(c.bus.read32(EVENTS), c.bus.read32(EXPECT_EVENTS));
-        journal(c, RESULT);
     }
 
-    /// Both loops ignore an unwind request here. Change one live value at
-    /// the first back edge, or just change memory under an already read value.
-    fn event(c: &mut Cpu) -> bool {
-        let n = c.bus.read32(EVENTS);
-        assert!(n < 3);
-        c.bus.write32(EVENTS, n + 1);
-        journal(c, EVENT_LOG + n * 0x600);
-        let shape = c.bus.read32(SHAPE);
-        if n == 0 {
-            match (c.pc, shape) {
-                (0x0022_e870, 6) => abi::set_word(c, S2, OTHER),
-                (0x0022_e870, 7) => abi::set_word(c, S0, OTHER + 8),
-                (0x0022_e870, 8) => abi::set_word(c, S1, 0x7fff_ffff),
-                (0x0022_e870, 9) => {
-                    abi::set_reg(c, A1, 0x1234_5678_0000_0000 | u64::from(ALTERNATE))
-                }
-                (0x0022_e870, 11) => abi::set_word(c, S1, 0x8000_0000),
-                (0x0022_e870, 12) => c.bus.write32(MANAGER + 8, ALTERNATE),
-                (0x0022_e938, 6) => {
-                    abi::set_reg(c, A0, 0xabed_0123_0000_0000 | u64::from(OTHER + 8))
-                }
-                (0x0022_e938, 7) => abi::set_word(c, A1, 0x7fff_ffff),
-                (0x0022_e938, 8) => abi::set_word(c, A2, 2),
-                (0x0022_e938, 9) => abi::set_reg(c, A2, 0x1_0000_0002),
-                (0x0022_e938, 10) => c.bus.write32(MANAGER + 0x10, 1),
-                (0x0022_e870 | 0x0022_e938, _) => {}
-                _ => panic!("unexpected loop head {:#x}", c.pc),
-            }
-        }
-        true
-    }
-
+    /// The camera update. It logs the lanes it is given (the adjusted `this` and the camera in
+    /// `a1`, whole registers) and changes the manager, a camera or a table in some shapes.
     fn fake_update(c: &mut Cpu, target: u32) {
         assert_eq!(c.pc, target);
         let n = c.bus.read32(CALLS);
         assert!(n < 3);
         let call = n + 1;
         c.bus.write32(CALLS, call);
-        journal(c, CALL_LOG + n * 0x600);
+        c.bus.write64(CALL_LOG + n * 0x10, abi::reg(c, A0));
+        c.bus.write64(CALL_LOG + n * 0x10 + 8, abi::reg(c, A1));
         let stop = c.bus.read32(STOP) == call;
         if !stop || c.bus.read32(EARLY) == 0 {
             let camera = abi::arg(c, 1);
             c.bus.write32(camera + 0xb4, 0x17_0000 + call);
-            if call == 1 {
-                match c.bus.read32(SHAPE) {
-                    4 | 14 => c.bus.write32(MANAGER + 0x10, 1),
-                    5 => {
-                        c.bus.write32(MANAGER + 0x10, 3);
-                        c.bus.write32(MANAGER + 8, ALTERNATE);
-                    }
-                    10 => c.bus.write32(camera + 0x90, BASE_TABLE),
-                    _ => {}
+            match (call, c.bus.read32(SHAPE)) {
+                (1, 4 | 14) => store32(c, MANAGER + 0x10, 1),
+                (1, 5) => {
+                    store32(c, MANAGER + 0x10, 3);
+                    store32(c, MANAGER + 8, ALTERNATE);
                 }
+                (1, 6) => store32(c, MANAGER + 0x10, 2),
+                (1, 7) => store32(c, MANAGER + 8, ALTERNATE),
+                (2, 8) => store32(c, MANAGER + 0xc, ALTERNATE),
+                (1, 9) => c.bus.write32(CAMERA + 0x200 + 0x90, GAME_TABLE),
+                (1, 10) => c.bus.write32(camera + 0x90, BASE_TABLE),
+                (2, 11) => store32(c, MANAGER + 0x10, 2),
+                (1, 12) => store32(c, MANAGER + 0x10, 0x8000_0000),
+                (3, 12) => store32(c, MANAGER + 0x10, 0),
+                _ => {}
             }
             for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3].into_iter().enumerate() {
                 abi::set_reg(
@@ -299,24 +183,19 @@ mod tests {
         fake_update(c, BASE_UPDATE);
     }
 
+    /// A manager with `count` views and three cameras (the third in the `gf_state` word, which a
+    /// count past two reaches).
     fn views(c: &mut Cpu, entry: u32, seed: u32, shape: u32, count: u32) {
-        let mut rng = fakes::machine(c, seed, entry.into(), 0);
+        fakes::machine(c, seed, entry.into(), 0);
         c.pc = entry;
-        c.hooks.event = event;
-        c.next_event = 0;
         c.g[RA][0] |= 0xace0_1234_0000_0000;
-        for i in (1..=16).chain([18, 20, 21, 22, 27]) {
-            c.vu0().write_ctrl(i, rng.next_u32());
-        }
         c.bus.write32(GATE, MAGIC);
         c.bus.write32(SHAPE, shape);
         abi::set_reg(c, A0, 0xcafe_9876_0000_0000 | u64::from(MANAGER));
         c.bus.write32(MANAGER + 0x10, count);
-        c.bus.write32(OTHER + 0x10, 2);
         for i in 0..3 {
             let camera = CAMERA + 0x200 * i;
             c.bus.write32(MANAGER + 4 + 4 * i, camera);
-            c.bus.write32(OTHER + 4 + 4 * i, ALTERNATE);
             let table = if i == 1 { BASE_TABLE } else { GAME_TABLE };
             c.bus.write32(camera + 0x90, table);
             c.bus.write32(camera + 0xb4, 0x8000_0100 + i);
@@ -345,6 +224,8 @@ mod tests {
         }
     }
 
+    /// Shapes: initial count and the calls once the updates have changed what they change (see
+    /// `fake_update`). Every case runs twice, the second time over a live typed manager.
     #[test]
     fn game_view_man_update_cameras_boundary() {
         fakes::hook(
@@ -358,21 +239,20 @@ mod tests {
             fakes::prev_cell(base_update),
         );
 
-        // Initial count and calls after callbacks or events have run.
         let shapes: [(u32, u32); 15] = [
             (3, 3),
             (0, 0),
             (1, 1),
             (2, 2),
-            (3, 1),
-            (1, 3), // shrink and grow inside the first callback
-            (3, 2),
-            (3, 3),
-            (3, 2),
-            (3, 3),           // manager, slot, index, camera
+            (3, 1),           // shrink inside the first update
+            (1, 3),           // grow and replace the next camera inside the first update
+            (3, 2),           // lower the count to two inside the first update
+            (3, 3),           // replace the next camera after its slot
+            (3, 3),           // replace the third camera (the `gf_state` word) in the second
+            (3, 3),           // change the next camera's table before it is read
             (3, 3),           // one camera twice, now with a different table
-            (0x8000_0001, 2), // sign-extended count, matched on the second iteration
-            (3, 3),           // event changes the slot after its pointer was loaded
+            (0x8000_0001, 2), // sign-extended count, matched after the second update
+            (3, 3),           // a count with the sign bit, then zero
             (2, 2),           // sign-extended receiver and vtable
             (0x1_0000, 1),    // a nonzero count with a zero low half, then shrink
         ];
@@ -383,25 +263,25 @@ mod tests {
                 let variants = if calls == 0 { 1 } else { 2 + 3 * calls };
                 (0..variants).map(move |variant| (shape as u32, count, calls, variant))
             })
+            .flat_map(|case| [false, true].map(move |typed| (case, typed)))
             .collect();
         fakes::boundary_mapped(
             |c| run(c, s05::f_0022e840__generated),
             |c| run(c, a_update_cameras),
             cases.len() as u32,
             &|c, seed| {
-                let (shape, count, calls, variant) = cases[seed as usize];
+                let ((shape, count, calls, variant), typed) = cases[seed as usize];
                 views(c, 0x0022_e840, seed, shape, count);
                 tables(c, shape);
                 if shape == 10 {
                     c.bus.write32(MANAGER + 12, CAMERA);
-                    c.next_event = u64::MAX;
                 }
                 if shape == 13 {
                     c.bus.write32(MANAGER + 4, CAMERA | 0x8000_0000);
                     c.bus.write32(CAMERA + 0x90, GAME_TABLE | 0xa000_0000);
                 }
                 // Return normally with or without a result, then unwind
-                // before and after the work of every callback in turn.
+                // before and after the work of every update in turn.
                 let expected = if variant < 2 {
                     calls
                 } else {
@@ -412,55 +292,54 @@ mod tests {
                 };
                 c.bus.write32(KEEP, u32::from(variant % 3 == 1));
                 c.bus.write32(EXPECT_CALLS, expected);
-                let events = if shape == 10 {
-                    0
-                } else {
-                    expected.saturating_sub(1)
-                };
-                c.bus.write32(EXPECT_EVENTS, events);
+                if typed {
+                    adopt_stale::<GameViewMan>(c, MANAGER);
+                }
             },
             fakes::kernel_map,
             &[],
         );
     }
 
+    /// Count and first unready camera (one-based, or zero for none); the last shape puts the
+    /// manager and a camera in the direct-mapped segment. Every shape but that one runs again
+    /// over a live typed manager.
     #[test]
     fn game_view_man_all_views_ready_boundary() {
-        // Count, first unready camera (one-based or zero), back edges taken.
-        let shapes: [(u32, u32, u32); 14] = [
-            (3, 0, 2),
-            (0, 0, 0),
-            (1, 0, 0),
-            (2, 2, 1),
-            (3, 1, 0),
-            (3, 3, 2),
-            (3, 0, 1),           // redirected to an unready view
-            (3, 0, 1),           // index crosses the sign bit
-            (3, 0, 1),           // count lowered in a2
-            (3, 3, 2),           // wide count in a2
-            (3, 0, 2),           // changed count in memory is ignored
-            (0x8000_0001, 2, 1), // unsigned comparison, bounded by a clear flag
-            (3, 0, 0),           // no event due
-            (3, 0, 2),           // camera and manager in the direct-mapped segment
+        const DIRECT: usize = 8;
+        let shapes: [(u32, u32); 9] = [
+            (3, 0),
+            (0, 0),
+            (1, 0),
+            (2, 2),
+            (3, 1),
+            (3, 3),
+            (2, 1),
+            (0x8000_0001, 2), // unsigned comparison, bounded by a clear flag
+            (3, 0),           // DIRECT
         ];
+        let cases: Vec<_> = (0..shapes.len())
+            .flat_map(|shape| [false, true].map(move |typed| (shape, typed)))
+            .filter(|&(shape, typed)| !(typed && shape == DIRECT))
+            .collect();
         fakes::boundary_mapped(
             |c| run(c, s05::f_0022e920__generated),
             |c| run(c, a_all_views_ready),
-            shapes.len() as u32,
+            cases.len() as u32,
             &|c, seed| {
-                let (count, failed, events) = shapes[seed as usize];
-                views(c, 0x0022_e920, seed, seed, count);
+                let (shape, typed) = cases[seed as usize];
+                let (count, failed) = shapes[shape];
+                views(c, 0x0022_e920, seed, shape as u32, count);
                 if failed != 0 {
                     c.bus.write32(CAMERA + 0x200 * (failed - 1) + 0xb4, 0);
                 }
-                if seed == 12 {
-                    c.next_event = u64::MAX;
-                }
-                if seed == 13 {
+                if shape == DIRECT {
                     abi::set_word(c, A0, 0x8000_0000 | MANAGER);
                     c.bus.write32(MANAGER + 8, 0xa000_0000 | CAMERA);
                 }
-                c.bus.write32(EXPECT_EVENTS, events);
+                if typed {
+                    adopt_stale::<GameViewMan>(c, MANAGER);
+                }
             },
             fakes::kernel_map,
             &[],

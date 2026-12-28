@@ -3,8 +3,9 @@
 //! script function, the avalanche factory, the trigger/start script function and the avalanche
 //! spline-modifier script function, in list order.
 //!
-//! The script manager, world-cache tag tables, app/game/AI/view-manager/rider chain, instance
-//! records, active nodes and their v-tables, the `gp`-relative init flags, templates and type
+//! The view manager's player cameras are read through the typed helpers
+//! (`ssx3_game_base::view_man::view_camera`). The script manager, world-cache tag tables,
+//! app/game/AI/rider chain, instance records, active nodes and their v-tables, the `gp`-relative init flags, templates and type
 //! tables, `luno_gLunoNil` and the fixture-owned objects stay in guest RAM at their real
 //! addresses and layouts, reached through the named offsets below. Calls into code that is still
 //! register-level stay `call_full`/`gcall` calls by address with whole 64-bit argument lanes
@@ -24,7 +25,8 @@
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them, VU0/FPU register leftovers (no caller reads
 //! them; the boundary oracle compares RAM and calls), and event back-edge delivery timing
-//! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due).
+//! (native code charges no cycles, so the 60 Hz boundary fixtures never make an event due; the
+//! camera-shake rider walks have no back edge at all).
 //! Kernel services: none. No function is held out of `TYPED`.
 
 use crate::abi::arg64;
@@ -35,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::view_man::view_camera;
 use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -104,7 +107,9 @@ const APP_GAME: u32 = 0x84;
 const PLAYER_RIDER: u32 = 0x18;
 const RIDER_BEING: u32 = 0x6c0;
 
-/// `cViewMan` player cameras: `ViewMan + 4 + viewIndex*4`.
+/// `cGameViewMan::PlayerCamera[0]` (the code reads `PlayerCamera[viewIndex]` through
+/// `view_camera`).
+#[cfg(test)]
 const VIEW_PLAYER_CAMERA: u32 = 0x04;
 
 /// Script manager fields: `Being` (+0) and current instance (+0x290).
@@ -134,8 +139,6 @@ const CAMERA_TYPES: u32 = 0x0044_6690;
 const CAMERA_COPY_LEN: u32 = 0x14;
 const CAMERA_WORDS: usize = 5;
 const CAMERA_FILL_HEAD: u32 = 0x0030_51a8;
-const CAMERA_BY_DISTANCE_HEAD: u32 = 0x0030_5298;
-const CAMERA_BEING_HEAD: u32 = 0x0030_53a0;
 
 // WScriptFn_ScreenFlash (`0x305660`).
 const SCREEN_INIT_FLAG: u32 = 0x2760;
@@ -353,10 +356,9 @@ fn shake_by_distance(
         let (local, view) = read_rider(c, core2, |x| (x.is_local != 0, x.view_index as u32));
         if local {
             let viewman = c.read_object::<GameModule, _>(game, |g| g.view_man);
-            let voff = view.wrapping_shl(2);
             let scaled = (FpuF32(dist.0) * FpuF32(scale_bits)).0;
             let shake_type = c.lw(gp.wrapping_add(GP_SHAKE_TYPE));
-            let camera = c.lw(viewman.wrapping_add(voff).wrapping_add(VIEW_PLAYER_CAMERA));
+            let camera = sx(view_camera(c, viewman, view));
             c.f[12] = 0x3f80_0000;
             c.f[13] = scaled;
             call_full(
@@ -372,9 +374,6 @@ fn shake_by_distance(
             break;
         }
         ai = game_ai(c, game);
-        if event_due(c) {
-            deliver_event_here(c, CAMERA_BY_DISTANCE_HEAD);
-        }
     }
     Ok(())
 }
@@ -409,9 +408,8 @@ fn shake_being(c: &mut Cpu, gp: u32, game: u32, count_word: u32, being: u64) -> 
                 return Ok(());
             }
             let viewman = c.read_object::<GameModule, _>(game, |g| g.view_man);
-            let voff = view.wrapping_shl(2);
             let shake_type = c.lw(gp.wrapping_add(GP_SHAKE_TYPE));
-            let camera = c.lw(viewman.wrapping_add(voff).wrapping_add(VIEW_PLAYER_CAMERA));
+            let camera = sx(view_camera(c, viewman, view));
             c.f[12] = 0x3f80_0000;
             c.f[13] = 0;
             call_full(
@@ -424,9 +422,6 @@ fn shake_being(c: &mut Cpu, gp: u32, game: u32, count_word: u32, being: u64) -> 
         let next = index as i32 as i64;
         if next < limit {
             ai = game_ai(c, game);
-            if event_due(c) {
-                deliver_event_here(c, CAMERA_BEING_HEAD);
-            }
         } else {
             break;
         }
@@ -1269,8 +1264,9 @@ mod tests {
     // call with f12=1.0f and f13=dist*scale; object absent with player count <=0, getAIIndex
     // virtual calls, non-matching (including high-word-only mismatch), matching non-local and
     // matching local (f12=1.0f, f13=0.0f), and exhausted loop; nil copy with high-junk out and
-    // whole-64 returned out. Not reached: event back-edge (60 Hz fixtures never make an event
-    // due) and the out-of-record argument fatal path (not fed).
+    // whole-64 returned out; half the seeds with the view manager typed (view indexes 2 and 3
+    // read the words after `PlayerCamera`). Not reached: the out-of-record argument fatal path
+    // (not fed). The old body's rider-walk event back-edges are dropped on purpose.
 
     pair!(
         old_camera_shake,
@@ -1372,6 +1368,11 @@ mod tests {
                     sx(being_word.wrapping_add(1))
                 };
                 put64(c, CFG_AI_SEQ + 8 * i, v);
+            }
+
+            // Half the seeds: the view manager is typed (its block stale).
+            if (seed / 2) % 2 == 1 {
+                hold_live::<ssx3_game_base::view_man::GameViewMan>(c, VIEW_MAN);
             }
 
             let out_low = OUT.wrapping_add(seed % 8);

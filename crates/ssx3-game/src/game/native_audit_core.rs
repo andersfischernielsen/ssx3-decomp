@@ -30,10 +30,12 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{
-    BANK_MANAGER, BANK_MONITOR, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+    BANK_MANAGER, BANK_MONITOR, SsxAudio, audio_vbase, read_audio, read_audio_base, with_audio,
+    with_audio_base,
 };
 use ssx3_game_base::race::{GameModule, read_rider, with_rider};
 use ssx3_game_base::replay::{read_replay, replay_state};
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -88,14 +90,15 @@ const PAINT_SCALE_SOUND: u32 = GP_BASE - 0x45dc;
 const VIEW_RANGE: u32 = 0x42c8_0000;
 const MINUS_ONE: u32 = 0xbf80_0000;
 
-// The audio system (`this`): the holder is `cMusicSys`'s guest pointer to the shared base
-// (`lw(holder)` is the bank manager's address); the named fields are `SsxAudio`'s.
-const AS_HOLDER: u32 = 0x118;
+// The audio system (`this`): the holder is the stream system `cMusicSys::_vb$10cStreamSys`
+// names (the vbase word at `+0x118`), and the holder's own `cStreamSys::_vb$12cBankManager` word
+// names the bank manager; the named fields are `SsxAudio`'s.
 /// Sound IDs: the track slot of the collision sound.
 const SOUND_COLLISION: u32 = 7;
 
-// The bank manager (`lw(this)`, and `lw(lw(holder))` for the viewer side): the play-option
-// levels of `cSndPlayOpts` live in `SsxAudio` (`opts_*`); the rest is guest.
+// The bank manager (`cBankSys::_vb$12cBankManager` at `this + 0`, and the holder's vbase for
+// the viewer side): the play-option levels of `cSndPlayOpts` live in `SsxAudio` (`opts_*`); the
+// rest is guest.
 const M_PARAMS: u32 = 0x1d8;
 const M_TEMPLATE: u32 = 0x1dc;
 const ENTRY_SIZE: u32 = 0x18;
@@ -157,17 +160,19 @@ fn callback_record(base: u32, cur: u32) -> u32 {
         .wrapping_add(cur.wrapping_mul(8))
 }
 
-// A rider.
+// A rider: `mPosition` and `mVelocity` (what the getters in slots 5 and 2 answer).
 const RIDER_POS: u32 = 0x110;
+const RIDER_VELOCITY: u32 = 0x1e0;
 const RIDER_OBJ: u32 = 0x6c0;
 /// The embedded object's method-table slots.
-const SLOT_QUAD: u32 = 2;
+const SLOT_VELOCITY: u32 = 2;
 const SLOT_POS: u32 = 5;
 const SLOT_COMPUTER: u32 = 9;
 /// A paint layer: its vtable pointer at `+4`, the sampler in slot 2.
 const LAYER_VTABLE: u32 = 4;
 const LAYER_SAMPLE_SLOT: u32 = 2;
-/// A wipeout loop's controller (`wc`): its rider at `+0x80`.
+/// A wipeout loop's controller (`wc`, `cRiderWipeoutControl`): its `_vb$6cRider` word at
+/// `+0x80` names the rider.
 const WC_RIDER: u32 = 0x80;
 /// A replay's `AutoReplay` and `InstantReplay` words (the fixture writes them raw).
 #[cfg(test)]
@@ -178,6 +183,7 @@ const REPLAY_BUSY_B: u32 = 0x620;
 /// The guest offsets of the typed fields, for the fixtures that lay them out as guest bytes.
 #[cfg(test)]
 mod guest_offsets {
+    pub const AS_HOLDER: u32 = 0x118;
     pub const AS_BANKS: u32 = 4;
     pub const AS_PATCHES: u32 = 8;
     pub const AS_TRICK_HANDLE: u32 = 0x5fdc;
@@ -232,6 +238,33 @@ type Quad = [VuF32; 4];
 fn rd_quad(c: &mut Cpu, a: u32) -> Quad {
     let q = c.bus.read128(a);
     [0, 1, 2, 3].map(|i| VuF32((q >> (32 * i)) as u32))
+}
+
+/// The quad a rider getter answered (`lq`): the typed `mPosition` / `mVelocity` (`field`) when
+/// the answer is that field of `rider` (at a 16-byte aligned address, where `lq` reads exactly
+/// the field), else the guest quad through a window.
+fn rider_quad_at(c: &mut Cpu, rider: u32, at: u32, field: u32) -> Quad {
+    if at & 0xf == 0 && at == rider.wrapping_add(field) {
+        let v = read_rider(c, rider, |r| {
+            if field == RIDER_VELOCITY {
+                r.velocity
+            } else {
+                r.position
+            }
+        });
+        return v.map(|x| VuF32(x.to_bits()));
+    }
+    c.peek_at(&[at], |c| rd_quad(c, at))
+}
+
+/// The shared bank manager (`cBankSys::_vb$12cBankManager`, the vbase word at `this + 0`).
+fn bank_manager(c: &mut Cpu, this: u32) -> u32 {
+    audio_vbase(c, this, SsxAudio::BANK_SYS_VBASE)
+}
+
+/// The holder: the stream system `cMusicSys::_vb$10cStreamSys` names (`this + 0x118`).
+fn holder_of(c: &mut Cpu, this: u32) -> u32 {
+    audio_vbase(c, this, SsxAudio::MUSIC_SYS_VBASE)
 }
 
 /// `((a.x * b.x + a.y * b.y) + a.z * b.z) + a.w * b.w`, each sum one VU add.
@@ -374,8 +407,8 @@ pub fn stop_trick_meter_sound(c: &mut Cpu, this: u32, rider: u64) -> R<()> {
     if handle == SIGNED_MINUS_ONE {
         return Ok(());
     }
-    let holder = rd32(c, this.wrapping_add(AS_HOLDER));
-    let vs = rd32(c, holder);
+    let holder = holder_of(c, this);
+    let vs = vbase(c, holder);
     bank_monitor_stop_handle(c, vs.wrapping_add(M_PARAMS), sx(handle), 1, FpuF32::ZERO)?;
     with_audio(c, this, |a| a.uber_spin_handle = -1);
     Ok(())
@@ -405,10 +438,11 @@ fn put_position(c: &mut Cpu, base: u32, v: u32) {
     }
 }
 
-/// The viewer-side sound manager (`lw(lw(this + 0x118))`).
+/// The viewer-side sound manager: the bank manager the holder's
+/// `cStreamSys::_vb$12cBankManager` word names.
 fn viewer_side(c: &mut Cpu, this: u32) -> u32 {
-    let holder = rd32(c, this.wrapping_add(AS_HOLDER));
-    rd32(c, holder)
+    let holder = holder_of(c, this);
+    vbase(c, holder)
 }
 
 fn put_viewer(c: &mut Cpu, this: u32, level: Level, v: u32) {
@@ -424,9 +458,9 @@ fn store_pos(c: &mut Cpu, this: u32, pos: u32) {
 /// The listener index of `who` goes in the viewer side's views array (the holder is read before
 /// the call, the viewer side after).
 fn view_of(c: &mut Cpu, this: u32, who: u32) -> R<()> {
-    let holder = rd32(c, this.wrapping_add(AS_HOLDER));
+    let holder = holder_of(c, this);
     let view = gcall(c, GET_RIDER_LISTENER_INDEX, [this, who])?;
-    let vs = rd32(c, holder);
+    let vs = vbase(c, holder);
     put_cur(c, vs, Level::Viewport, view);
     Ok(())
 }
@@ -436,7 +470,7 @@ fn view_of(c: &mut Cpu, this: u32, who: u32) -> R<()> {
 /// (clamped to 0..=127) in the record's first byte, and the channel gain pointer is the answer
 /// word.
 fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
-    let mgr = rd32(c, this);
+    let mgr = bank_manager(c, this);
     let cur = opts_inst(c, mgr).wrapping_add(1);
     set_opts_inst(c, mgr, cur);
 
@@ -481,11 +515,11 @@ fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
         put_cur(c, mgr, level, v);
     }
 
-    let mgr = rd32(c, this);
+    let mgr = bank_manager(c, this);
     let banks = read_audio(c, this, |a| a.bank_sys_bank);
     let cur = opts_inst(c, mgr);
     wr32(c, banks.wrapping_add(cur.wrapping_mul(4)), bank);
-    let mgr = rd32(c, this);
+    let mgr = bank_manager(c, this);
     let patches = read_audio(c, this, |a| a.bank_sys_patch);
     let cur = opts_inst(c, mgr);
     wr32(c, patches.wrapping_add(cur.wrapping_mul(4)), patch);
@@ -508,9 +542,9 @@ fn sfx_begin(c: &mut Cpu, this: u32, bank: u32, patch: u32, vol: u32) -> R<()> {
         byte as u64,
     );
 
-    let holder = rd32(c, this.wrapping_add(AS_HOLDER));
+    let holder = holder_of(c, this);
     let gain = gcall(c, GET_CHANNEL_GAIN_PTR, [this, 5, 0])?;
-    let vs = rd32(c, holder);
+    let vs = vbase(c, holder);
     put_cur(c, vs, Level::VolControl, gain);
     Ok(())
 }
@@ -578,9 +612,11 @@ pub fn play_wipeout_impact(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     let (bank, patch) = if state == 2 || state == 3 {
         (10, 9)
     } else {
+        // `Audio_Rand` gets the sound system the viewer side's play options name
+        // (`cSndPlayOpts::_vb$9cSoundSys`, the vbase word at `M_PARAMS`).
         let vs = viewer_side(c, this);
-        let seed = rd32(c, vs.wrapping_add(M_PARAMS));
-        let rand = gcall(c, AUDIO_RAND, [seed])? & 0x7fff;
+        let sound_sys = vbase(c, vs.wrapping_add(M_PARAMS));
+        let rand = gcall(c, AUDIO_RAND, [sound_sys])? & 0x7fff;
         (0, rand.wrapping_mul(3) / 0x7fff + 0x30)
     };
     let flag = replay_flag(c, this, rider)?;
@@ -617,7 +653,7 @@ const LOOP2: Loop = Loop {
 };
 
 fn start_wipeout_loop_with(c: &mut Cpu, this: u32, wc: u32, l: &Loop) -> R<()> {
-    let rider = rd32(c, wc.wrapping_add(WC_RIDER));
+    let rider = vbase(c, wc.wrapping_add(WC_RIDER));
     let handle = read_rider(c, rider, |r| {
         if l.tumble {
             r.wipeout_tumble_handle
@@ -635,9 +671,9 @@ fn start_wipeout_loop_with(c: &mut Cpu, this: u32, wc: u32, l: &Loop) -> R<()> {
     let flag = replay_flag(c, this, rider)?;
     sfx_begin(c, this, 0, l.patch, vol)?;
 
-    let rider = rd32(c, wc.wrapping_add(WC_RIDER));
+    let rider = vbase(c, wc.wrapping_add(WC_RIDER));
     store_pos(c, this, rider.wrapping_add(RIDER_POS));
-    let rider = rd32(c, wc.wrapping_add(WC_RIDER));
+    let rider = vbase(c, wc.wrapping_add(WC_RIDER));
     view_of(c, this, rider)?;
     put_viewer(c, this, Level::Ptr, wc);
     let lo = rd32(c, l.ptmf);
@@ -659,12 +695,12 @@ fn start_wipeout_loop_with(c: &mut Cpu, this: u32, wc: u32, l: &Loop) -> R<()> {
     put_viewer(c, this, Level::CloseOnEnd, 0);
     if flag {
         put_viewer(c, this, Level::TwoPlayerPan, 1);
-        let rider = rd32(c, wc.wrapping_add(WC_RIDER));
+        let rider = vbase(c, wc.wrapping_add(WC_RIDER));
         let player = read_rider(c, rider, |r| r.view_index) as u32;
         put_viewer(c, this, Level::TwoPlayerSide, player);
     }
     let handle = gcall(c, PLAY_PUSHED_SOUND, [this])?;
-    let rider = rd32(c, wc.wrapping_add(WC_RIDER));
+    let rider = vbase(c, wc.wrapping_add(WC_RIDER));
     with_rider(c, rider, |r| {
         if l.tumble {
             r.wipeout_tumble_handle = handle as i32;
@@ -709,11 +745,10 @@ pub fn play_rider_collision_sound(c: &mut Cpu, this: u32, a: u32, b: u32) -> R<(
     if gcall64(c, IS_TRACKED_SOUND_PLAYING, [this, SOUND_COLLISION, 0])? != 0 {
         return Ok(());
     }
-    let quad_a = gvcall(c, a.wrapping_add(RIDER_OBJ), 0, SLOT_QUAD, &[])?;
-    let quad_b = gvcall(c, b.wrapping_add(RIDER_OBJ), 0, SLOT_QUAD, &[])?;
-    let (qa, qb) = c.peek_at(&[quad_a, quad_b], |c| {
-        (rd_quad(c, quad_a), rd_quad(c, quad_b))
-    });
+    let vel_a = gvcall(c, a.wrapping_add(RIDER_OBJ), 0, SLOT_VELOCITY, &[])?;
+    let vel_b = gvcall(c, b.wrapping_add(RIDER_OBJ), 0, SLOT_VELOCITY, &[])?;
+    let qa = rider_quad_at(c, a, vel_a, RIDER_VELOCITY);
+    let qb = rider_quad_at(c, b, vel_b, RIDER_VELOCITY);
     let sum = [0, 1, 2, 3].map(|i| qa[i] + qb[i]);
     let length = VuF32::sqrt(dot4(sum, sum));
     let rounded = FpuF32(length.0).to_i32();
@@ -760,8 +795,8 @@ pub fn update_rider_world_paint(c: &mut Cpu, sys: u32, rider: u32) -> R<()> {
         return Ok(());
     }
     let pos = gvcall(c, rider.wrapping_add(RIDER_OBJ), 0, SLOT_POS, &[])?;
-    let q = c.peek_at(&[pos], |c| c.bus.read128(pos));
-    let (x, y) = (q as u32, (q >> 32) as u32);
+    let q = rider_quad_at(c, rider, pos, RIDER_POS);
+    let (x, y) = (q[0].0, q[1].0);
     if gcall64(c, IS_GAME_MUSIC_ENABLED, [sys])? != 0 {
         let scale = rd32(c, PAINT_SCALE_MUSIC);
         let layer = read_audio(c, sys, |a| a.music_trigger_query[player as usize]);
@@ -951,6 +986,7 @@ mod tests {
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
     use ssx3_game_base::replay::adopt_replay;
+    use ssx3_game_base::vbase::adopt_vbases;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes: they answer only while it holds the magic.
@@ -1314,7 +1350,7 @@ mod tests {
     /// The rider's method table: slots 2, 5 and 9 point at distinct fakes, with random deltas.
     fn rider_vt(c: &mut Cpu, r: &mut Rng) {
         for (slot, target) in [
-            (SLOT_QUAD, T_QUAD),
+            (SLOT_VELOCITY, T_QUAD),
             (SLOT_POS, T_POS),
             (SLOT_COMPUTER, T_COMPUTER),
         ] {
@@ -1367,6 +1403,26 @@ mod tests {
         rider(c, &mut r, RIDER_A, b);
         let computer = if b & 4 != 0 { 0 } else { 0x1234 };
         script(c, &[computer, QUAD_P]);
+    }
+
+    /// About half the seeds: the vbase words the bodies follow (the audio system's bank-manager
+    /// and holder words, the holder's, the managers' play-option words and `extra`) are typed
+    /// `VbPtr`s. Called after every raw write of the fixture.
+    fn adopt_audio_vbases(c: &mut Cpu, seed: u32, extra: &[u32]) {
+        if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+            adopt_vbases(
+                c,
+                0,
+                &[
+                    THIS,
+                    THIS + AS_HOLDER,
+                    HOLDER,
+                    MGR + M_PARAMS,
+                    VMGR + M_PARAMS,
+                ],
+            );
+            adopt_vbases(c, 0, extra);
+        }
     }
 
     fn quad(c: &mut Cpu, r: &mut Rng, at: u32) {
@@ -1586,6 +1642,7 @@ mod tests {
                 put32(c, THIS + AS_TRICK_HANDLE, handle);
                 let who = if b & 4 != 0 { 0 } else { RIDER_A };
                 args(c, &[THIS, who]);
+                adopt_audio_vbases(c, seed, &[]);
             },
             smap,
             &[],
@@ -1622,7 +1679,14 @@ mod tests {
                     }
                 }
                 let samples = [r.next_u32(), r.next_u32(), r.next_u32()];
-                script(c, &[QUAD_P, samples[0], samples[1], samples[2]]);
+                // Half the seeds: `getPosition` answers the rider's own `mPosition` (typed read).
+                let pos = if seed & 2 != 0 {
+                    quad(c, &mut r, RIDER_A + RIDER_POS);
+                    RIDER_A + RIDER_POS
+                } else {
+                    QUAD_P
+                };
+                script(c, &[pos, samples[0], samples[1], samples[2]]);
                 args(c, &[THIS, RIDER_A]);
             },
             vmap,
@@ -1644,6 +1708,7 @@ mod tests {
             &|c, seed| {
                 wipeout(c, seed, 0x0029_6310);
                 args(c, &[THIS, RIDER_A]);
+                adopt_audio_vbases(c, seed, &[]);
             },
             vmap,
             &[],
@@ -1662,6 +1727,7 @@ mod tests {
                 wipeout(c, seed, 0x0029_6868);
                 put32(c, WC + WC_RIDER, RIDER_A);
                 args(c, &[THIS, WC]);
+                adopt_audio_vbases(c, seed, &[WC + WC_RIDER]);
             },
             vmap,
             &[],
@@ -1679,6 +1745,7 @@ mod tests {
                 wipeout(c, seed, 0x0029_6e80);
                 put32(c, WC + WC_RIDER, RIDER_A);
                 args(c, &[THIS, WC]);
+                adopt_audio_vbases(c, seed, &[WC + WC_RIDER]);
             },
             vmap,
             &[],
@@ -1706,8 +1773,17 @@ mod tests {
                 quad(c, &mut r, QUAD_A);
                 quad(c, &mut r, QUAD_B);
                 quad(c, &mut r, QUAD_P);
-                script(c, &[QUAD_P, QUAD_P, QUAD_A, QUAD_B]);
+                // Half the seeds: `getVelocity` answers the riders' own `mVelocity` (typed reads).
+                let (va, vb) = if seed & 2 != 0 {
+                    quad(c, &mut r, RIDER_A + RIDER_VELOCITY);
+                    quad(c, &mut r, RIDER_B + RIDER_VELOCITY);
+                    (RIDER_A + RIDER_VELOCITY, RIDER_B + RIDER_VELOCITY)
+                } else {
+                    (QUAD_A, QUAD_B)
+                };
+                script(c, &[QUAD_P, QUAD_P, va, vb]);
                 args(c, &[THIS, RIDER_A, RIDER_B]);
+                adopt_audio_vbases(c, seed, &[]);
             },
             vmap,
             &[],

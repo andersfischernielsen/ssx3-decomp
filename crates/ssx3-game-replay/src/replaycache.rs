@@ -30,6 +30,7 @@ use ssx3_game_base::replay::{
     FRAME_LIST_AT, FREE_FRAME_LIST_AT, HIGHLIGHT_STRIDE, HIGHLIGHTS_AT, read_frame,
     read_frame_list, read_highlight, read_replay, with_frame, with_highlight, with_replay,
 };
+use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
 
@@ -82,8 +83,9 @@ const GAME_WORLD: u32 = 0xc;
 const WORLD_RIDER_COUNT: u32 = 0x7c;
 #[cfg(test)]
 const WORLD_RIDERS: u32 = 0x40;
-/// A rider's object is at `+0x18`; the object's replay-id part (vtable pointer first) is at
-/// `+0x6c0` and its replay part at `+0x790`.
+/// A rider's object is the ground motion's `_vb$6cRider` word at `+0x18` (a typed `VbPtr`, read
+/// with `vbase`); the object's replay-id part (the `cBeing` vtable pointer first, a guest word)
+/// is at `+0x6c0` and its replay part at `+0x790`.
 const RIDER_OBJECT: u32 = 0x18;
 const OBJECT_ID_PART: u32 = 0x6c0;
 /// The vtable slot of the id getter (`{ i16 delta; i16; u32 fn }` at `+0x38`).
@@ -396,7 +398,7 @@ pub fn replay_end_instant_replay(c: &mut Cpu, replay: u32) -> R<()> {
         gcall(c, REPLAY_END_PLAYBACK, [replay])?;
         let world = world_ptr(c);
         let rider = c.read_object::<Ai, _>(world, |a| a.players[0]);
-        let object = rd32(c, rider.wrapping_add(RIDER_OBJECT));
+        let object = vbase(c, rider.wrapping_add(RIDER_OBJECT));
         let metrix = read_rider(c, object, |r| r.metrix);
         gcall(c, APP_SOMETHING, [metrix])?;
     }
@@ -433,7 +435,7 @@ pub fn replay_find_rider_index(c: &mut Cpu, id: u32) -> R<u32> {
             );
             return Ok(u32::MAX);
         };
-        let object = rd32(c, rider.wrapping_add(RIDER_OBJECT));
+        let object = vbase(c, rider.wrapping_add(RIDER_OBJECT));
         let id_part = object.wrapping_add(OBJECT_ID_PART);
         let vtable = rd32(c, id_part);
         let delta = c.lh(vtable.wrapping_add(ID_GETTER_SLOT)) as u32;
@@ -3884,6 +3886,19 @@ mod tests {
         }
     }
 
+    /// On odd seeds, the riders' `_vb$6cRider` words (`+0x18`) typed, as in a race, with their
+    /// blocks made wrong (after every raw write of the fixture).
+    fn adopt_rider_links(c: &mut Cpu, seed: u32) {
+        if seed % 2 == 1 {
+            for i in 0..4u32 {
+                crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                    c,
+                    RIDERS + 0x40 * i + RIDER_OBJECT,
+                );
+            }
+        }
+    }
+
     /// A small range so ids repeat (the first match wins) and a wanted id is found.
     fn ids(r: &mut Rng) -> [u32; 4] {
         [
@@ -4172,10 +4187,11 @@ mod tests {
             a_end_instant_replay,
             0x0027_0670,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
                 let i = ids(r);
                 world_with(c, r, 2, &i);
+                adopt_rider_links(c, seed);
                 let running = pick(r, &[0, 1, 5]);
                 put32(c, REPLAY + R_INSTANT_REPLAY, running);
                 hold_live::<Rider>(c, OBJECTS);
@@ -4211,11 +4227,12 @@ mod tests {
     fn replay_find_rider_index_boundary() {
         store_v0!(t, a_find_rider_index);
         store_v0!(o, ssx3_ee::s07::f_00270730__generated);
-        run(o, t, 0x0027_0730, SEEDS, &|c, r, _| {
+        run(o, t, 0x0027_0730, SEEDS, &|c, r, seed| {
             arm(c);
             let i = ids(r);
             let count = pick(r, &[0, 1, 2, 3, 4, 4, 0xffff_ffff]);
             world_with(c, r, count, &i);
+            adopt_rider_links(c, seed);
             let want = r.next_u32() % 7;
             args(c, &[want]);
         });

@@ -41,6 +41,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{read_air_predictor, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -596,8 +597,8 @@ pub fn wscript_fn_add_uv_scroll_modifier(
 const NA_RAND: u32 = 0x0031_7810;
 const NA_NO_ARGS: [u32; 0] = [];
 
-/// The AI actor's rider pointer (the virtual-base pointer, raw). The rest of the actor's fields
-/// are `ComputerFields` (`grab_id`, `is_spin_trick`, `is_gonna_mess_up`, `is_natural_air`,
+/// The AI actor's `_vb$6cRider` (read with `vbase`). The rest of the actor's fields are
+/// `ComputerFields` (`grab_id`, `is_spin_trick`, `is_gonna_mess_up`, `is_natural_air`,
 /// `to_rail`, `spin_axis`, `flip_axis`).
 const NA_AI_RIDER: u32 = 0x18;
 
@@ -626,7 +627,7 @@ fn natural_air_random_sign(rand: u32, dir: f32) -> f32 {
 /// (the old body's last `v0`).
 pub fn computer_actor_rider_think_natural_air(c: &mut Cpu, ai: u32, pad: u32) -> R<u32> {
     let own = ai.wrapping_add(OWN_FIELDS);
-    let rider = na_rd(c, ai.wrapping_add(NA_AI_RIDER));
+    let rider = vbase(c, ai.wrapping_add(NA_AI_RIDER));
     let air = read_rider(c, rider, |r| r.air_predictor);
     let state = read_air_predictor(c, air, |x| x.sim_state as u32);
     let height = if state == 1 || state == 3 {
@@ -1767,6 +1768,11 @@ mod natural_air_tests {
                     ],
                 );
                 arm(c);
+                // Half the seeds adopt the `_vb$6cRider` word as it is (not stale: the steering
+                // target, `computer_think::steer_target_value`, still reads that word raw).
+                if (seed / 3) % 2 == 1 {
+                    ssx3_game_base::vbase::adopt_vbase(c, ai + NA_AI_RIDER);
+                }
             },
             keep,
             &[],

@@ -40,6 +40,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::world::find_instance;
 
 type R<T> = Result<T, Unwound>;
@@ -554,6 +555,8 @@ const CHASE_REC_HEADING: u32 = 0xc;
 /// velocity, slot 9 (`+0x48`) whether it is ready.
 const CHASE_IFACE: u32 = 0x6c0;
 const CHASE_SLOT_VELOCITY: u32 = 2;
+/// `cRider::mVelocity`: where the target's velocity getter points in the game.
+const CHASE_RIDER_VELOCITY: u32 = 0x1e0;
 const CHASE_SLOT_READY: u32 = 9;
 /// The AI manager (`gp - 0x848`), its holder (+0x84), the holder's AI object (+0xc) and the
 /// object's rider array (+0x28).
@@ -668,7 +671,8 @@ fn chase_steer(c: &mut Cpu, this: u32) -> R<FpuF32> {
 pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let inv_two_pi = chase_rdf(c, gp.wrapping_sub(CHASE_INV_TWO_PI_GP));
-    let model = chase_rd(c, this.wrapping_add(CHASE_AI_RIDER));
+    // The actor's `_vb$6cRider`: its rider (the model), read once.
+    let model = vbase(c, this.wrapping_add(CHASE_AI_RIDER));
     let slot = chase_target(c, this);
     let mgr = chase_rd(c, gp.wrapping_sub(CHASE_MANAGER_GP));
     let model_heading = FpuF32::from_f32(read_rider(c, model, |x| x.path_heading));
@@ -697,7 +701,13 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
     let ang = diff - floor * two_pi;
     let half_pi = chase_rdf(c, gp.wrapping_sub(CHASE_HALF_PI_GP));
     let ang_abs = ang.abs();
-    let his_speed = c.peek_at(&[velocity as u32], |c| chase_length(c, velocity));
+    // The game's getter answers `&target.velocity`: the typed field. Any other answer is read
+    // through a window (a quadword load ignores the low four address bits).
+    let his_speed = if velocity == tgt.wrapping_add(CHASE_RIDER_VELOCITY) && velocity & 15 == 0 {
+        chase_length_lanes(read_rider(c, tgt, |x| lanes(x.velocity)))
+    } else {
+        c.peek_at(&[velocity], |c| chase_length(c, velocity))
+    };
     let mut steer = FpuF32::ZERO;
 
     if half_pi.lt(ang_abs) {
@@ -711,7 +721,6 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
     } else {
         // Ahead: how close the angle must be, from the distance to the target.
         let slot = chase_target(c, this);
-        let model = chase_rd(c, this.wrapping_add(CHASE_AI_RIDER));
         let (d, _) = chase_relation(c, model, slot);
         let limit = if d.eq_s(FpuF32::ZERO) {
             chase_rdf(c, gp.wrapping_sub(CHASE_HALF_PI2_GP))
@@ -732,7 +741,6 @@ pub fn computer_actor_rider_cruise_chase_rider(c: &mut Cpu, this: u32, pad: u32)
             // Faster than the target: only when it is ready.
             let ready = ssx3_game_ai_gvcall(c, iface, CHASE_SLOT_READY)?;
             if ready != 0 {
-                let model = chase_rd(c, this.wrapping_add(CHASE_AI_RIDER));
                 let tgt_path = read_rider(c, tgt, |x| x.ai_path);
                 let own_path = read_rider(c, model, |x| x.ai_path);
                 if tgt_path == own_path {
@@ -796,6 +804,7 @@ fn a_computer_actor_rider_cruise_chase_rider(c: &mut Cpu) {
 
 // --- ComputerActorRider_FindBoardPressMarker (0x0010bbf8). -------------------------------------
 
+/// The actor's `_vb$6cRider` (read with `vbase`).
 const BOARD_ACTOR_RIDER: u32 = 0x18;
 /// The query reaches 50.0 (`0x42480000`) ahead of the rider's distance.
 const BOARD_QUERY_EXTENT: FpuF32 = FpuF32(0x4248_0000);
@@ -811,7 +820,7 @@ pub fn computer_actor_rider_find_board_press_marker(
     actor: u32,
     positive_ptr: u32,
 ) -> R<bool> {
-    let rider = c.lw(actor.wrapping_add(BOARD_ACTOR_RIDER)) as u32;
+    let rider = vbase(c, actor.wrapping_add(BOARD_ACTOR_RIDER));
     let records = crate::misc_4::track_marker_records(c, rider, BOARD_QUERY_EXTENT)?;
     c.sw(positive_ptr, 0);
     for rec in &records {
@@ -1337,13 +1346,17 @@ mod chase_tests {
     const PAD: u32 = DATA + 0x8_1000;
     const MODEL: u32 = DATA + 0x8_2000;
     const WORLD: u32 = DATA + 0x8_5000;
+    /// The AI's rider entries, 0x1000 apart (a target rider can be adopted: 0xb40 bytes).
     const ENTRY: u32 = DATA + 0x8_8000;
-    const PMF: u32 = DATA + 0x8_9000;
+    const ENTRY_STRIDE: u32 = 0x1000;
+    const PMF: u32 = DATA + 0x8_f000;
     const TRACK: u32 = DATA + 0xb_0000;
     const VT_TRACK: u32 = DATA + 0xb_1000;
     const MARKERS: u32 = DATA + 0xb_2000;
     const COUNT: u32 = DATA + 0xb_2400;
     const POINT: u32 = DATA + 0xb_2410;
+    /// Nonzero: the target's velocity getter answers this (its typed velocity).
+    const VEL_ANSWER: u32 = DATA + 0xb_2430;
     const VT_MOTION: u32 = DATA + 0xc_0000;
     const QUERY_FN: u32 = 0x0014_06c0;
     const FOLLOW_FN: u32 = 0x0010_0680;
@@ -1513,10 +1526,14 @@ mod chase_tests {
 
     /// Callees that take no float and at most two arguments: the stale `a2`/`a3` and
     /// `f12`/`f13` are register residue, not compared.
-    fn keep(_c: &mut Cpu, r: &[u64; 7]) -> Map {
+    fn keep(c: &mut Cpu, r: &[u64; 7]) -> Map {
         match r[0] as u32 {
             0x0010_c140 | 0x0010_c0a8 | 0x0010_0680 | 0x0011_2a50 => {
                 Map::As([r[0], r[1], r[2], 0, 0, 0, 0])
+            }
+            // The target's velocity getter answers its typed velocity (the game's shape).
+            t if t == FAKE + 0x30 && c.bus.read32(VEL_ANSWER) != 0 => {
+                Map::AsWith(*r, u64::from(c.bus.read32(VEL_ANSWER)))
             }
             _ => Map::Keep,
         }
@@ -1587,13 +1604,13 @@ mod chase_tests {
                 c.bus.write32(WORLD + 0x200 + 8, r.next_u32() % 64);
                 let slot = 1 + seed % 3;
                 for i in 0..3u32 {
-                    let entry = ENTRY + 0x100 * i;
+                    let entry = ENTRY + ENTRY_STRIDE * i;
                     c.bus.write32(WORLD + 0x300 + 4 * i, entry);
                     c.bus.write32(entry + 0x6c0, PMF);
                     fill(c, &mut r, entry, 8);
                 }
                 // The target rider: its entry is AI slot `slot`.
-                let tgt = ENTRY + 0x100 * (slot - 1);
+                let tgt = ENTRY + ENTRY_STRIDE * (slot - 1);
                 c.bus.write32(WORLD + 0x300 + 4 * slot, tgt);
                 c.bus.write32(tgt + 0x6c0, PMF);
                 // Its path interface: slot 2 the velocity (a hashed pointer to a random quad),
@@ -1692,10 +1709,29 @@ mod chase_tests {
                 for off in [0u32, 0x40, 0x80, 0xc0, 0x100, 0x140] {
                     put_words(c, JOURNAL + off, &[0; 8]);
                 }
+                // A third of the seeds take the game's shape: the target's getter answers its
+                // velocity, adopted with wrong bytes behind it in half of them. Half the seeds
+                // adopt the actor's `_vb$6cRider` word as it is (not stale: the steering target,
+                // `computer_think::steer_target_value`, still reads that word raw).
+                let typed = (seed / 7) % 3;
+                if typed != 0 {
+                    c.bus.write32(VEL_ANSWER, tgt + CHASE_RIDER_VELOCITY);
+                    put_vec(
+                        c,
+                        tgt + CHASE_RIDER_VELOCITY,
+                        [r.f32(100.0), r.f32(100.0), r.f32(100.0), r.f32(10.0)],
+                    );
+                }
                 c.g[A0][0] = sx(ME);
                 c.g[A1][0] = sx(PAD);
                 c.bus.write32(GAME_GP - 0x7e08, 1.0f32.to_bits());
                 arm(c);
+                if typed == 2 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::race::Rider>(c, tgt);
+                }
+                if (seed / 2) % 2 == 1 {
+                    ssx3_game_base::vbase::adopt_vbase(c, ME + 0x18);
+                }
             },
             keep,
             &[],
@@ -1885,6 +1921,14 @@ mod board_press_tests {
                 let high = ((r.next_u32() as u64) << 32) & 0xffff_ffff_0000_0000;
                 c.g[A0][0] = high | ACTOR as u64;
                 c.g[A1][0] = OUT as u64;
+                // Half the seeds: the `_vb$6cRider` word is a live typed word with wrong bytes
+                // behind it.
+                if (seed / 11) % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(
+                        c,
+                        ACTOR + BOARD_ACTOR_RIDER,
+                    );
+                }
             },
             keep,
             &[],

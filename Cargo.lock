@@ -2665,6 +2665,7 @@ dependencies = [
  "ssx3-game",
  "ssx3-game-animation",
  "ssx3-game-base",
+ "ssx3-game-intersect",
  "ssx3-game-object",
  "ssx3-game-render",
  "ssx3-game-sys",

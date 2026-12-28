@@ -21,6 +21,11 @@
 //! (`f0`..`f4`; the bound box still sets the compare's FCC bit) and the old stack frames are not
 //! reproduced on purpose.
 //!
+//! Typed state (area `ob`, list O4-4): `WorldObj_GetBoundBox` writes and reads the box it is
+//! handed through `with_box`/`read_box` (a `tBoundBox` part keyed at its address when one lives
+//! there, else the caller's guest bytes); its loop's event back-edge is gone (native code charges
+//! no cycles).
+//!
 //! Not reproduced on purpose: cycle charges; guest stack frames and saved registers; the stale
 //! argument registers for callees that ignore them (v-table methods other than `this`/index,
 //! the allocator and script hooks); `Instance_GetNodeMatrix`'s void leftover `v0` (its stack
@@ -31,11 +36,11 @@
 use crate::abi::{arg64, set_fcc};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
-use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::obj_node::{node_instance, read_box, with_box};
 
 type R<T> = Result<T, Unwound>;
 
@@ -422,8 +427,9 @@ pub fn world_obj_kill(c: &mut Cpu, this: u64) -> R<u64> {
 // --- WorldObj_GetBoundBox. ---------------------------------------------------------------------
 
 /// `void cInstanceNode::getBoundBoxInfo(tBoundBox* box, float* radius)` (0x350570): write the
-/// record's min and max corners (w = 1) into the box and the largest corner distance from the
-/// record's translation row into `*radius`. The eight corners are the combinations of the two
+/// record's min and max corners (w = 1) into the box (a `tBoundBox` keyed at its address, typed
+/// when one lives there) and the largest corner distance from the record's translation row into
+/// `*radius`. The eight corners are the combinations of the two
 /// box corners; distances use the VU0 subtraction/dot-product order and the FPU compare/sqrt.
 /// Returns the old final `v0` (zero).
 pub fn world_obj_get_bound_box(c: &mut Cpu, this: u64, bounds: u64, radius: u64) -> R<u64> {
@@ -431,6 +437,9 @@ pub fn world_obj_get_bound_box(c: &mut Cpu, this: u64, bounds: u64, radius: u64)
     let box_lo = bounds as u32;
     let radius_lo = radius as u32;
 
+    // The box is a `tBoundBox` keyed at its address: typed when one lives there (a modifier's
+    // box), else the guest bytes (the callers' stack boxes). `sq` ignores the low four bits.
+    let bx = box_lo & !0xf;
     let node = inst_of(c, this_lo) as u32;
     let corner0 = [
         VuF32(rd32(c, node.wrapping_add(RECORD_MIN))),
@@ -438,7 +447,7 @@ pub fn world_obj_get_bound_box(c: &mut Cpu, this: u64, bounds: u64, radius: u64)
         VuF32(rd32(c, node.wrapping_add(RECORD_MIN + 8))),
         VuF32::ONE,
     ];
-    wrq(c, box_lo, corner0);
+    with_box(c, bx, |b| b.min = floats(corner0));
 
     let node = inst_of(c, this_lo) as u32;
     let corner1 = [
@@ -447,29 +456,19 @@ pub fn world_obj_get_bound_box(c: &mut Cpu, this: u64, bounds: u64, radius: u64)
         VuF32(rd32(c, node.wrapping_add(RECORD_MAX + 8))),
         VuF32::ONE,
     ];
-    wrq(c, box_lo.wrapping_add(0x10), corner1);
+    with_box(c, bx, |b| b.max = floats(corner1));
 
     let node = inst_of(c, this_lo) as u32;
     let centre = rdq(c, node.wrapping_add(RECORD_CENTRE));
 
+    // The corners as the loop reads them back (nothing writes the box inside it).
+    let (min, max) = read_box(c, bx, |b| (lanes(b.min), lanes(b.max)));
     let mut best = FpuF32(0);
     for i in 0..8u32 {
-        let x = if i & 1 == 0 {
-            rd32(c, box_lo.wrapping_add(0x10))
-        } else {
-            rd32(c, box_lo)
-        };
-        let y = if i & 2 == 0 {
-            rd32(c, box_lo.wrapping_add(0x14))
-        } else {
-            rd32(c, box_lo.wrapping_add(4))
-        };
-        let z = if i & 4 == 0 {
-            rd32(c, box_lo.wrapping_add(0x18))
-        } else {
-            rd32(c, box_lo.wrapping_add(8))
-        };
-        let corner = [VuF32(x), VuF32(y), VuF32(z), VuF32::ONE];
+        let x = if i & 1 == 0 { max[0] } else { min[0] };
+        let y = if i & 2 == 0 { max[1] } else { min[1] };
+        let z = if i & 4 == 0 { max[2] } else { min[2] };
+        let corner = [x, y, z, VuF32::ONE];
         let delta: [VuF32; 4] = std::array::from_fn(|l| corner[l] - centre[l]);
         let sq: [VuF32; 4] = std::array::from_fn(|l| delta[l] * delta[l]);
         let acc = sq[0] + sq[1];
@@ -494,10 +493,6 @@ pub fn world_obj_get_bound_box(c: &mut Cpu, this: u64, bounds: u64, radius: u64)
             [VuF32::ONE, VuF32::ZERO, VuF32::ZERO, VuF32::ZERO],
         );
         leave_acc_lanes(c, 0b1000, [acc, VuF32::ZERO, VuF32::ZERO, VuF32::ZERO]);
-
-        if i < 7 && event_due(c) {
-            deliver_event_here(c, 0x0035_05f0);
-        }
     }
     let result = best.sqrt();
     c.bus.write32(radius_lo, result.0);
@@ -1273,6 +1268,10 @@ mod tests {
                 c.g[A1][0] = BOX as u64;
                 c.g[A2][0] = RADIUS as u64;
                 c.g[A3][0] = pick64(&mut r, seed);
+                // The box as a typed `tBoundBox` (a modifier's): adopted on half the seeds.
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::obj_node::BoundBox>(c, BOX);
+                }
             },
             fakes::kernel_map,
             &[],

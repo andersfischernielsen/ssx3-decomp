@@ -20,8 +20,12 @@
 //!   Because the old body obtained it through a guest call, the boundary drops the now-internal
 //!   trace records for `UVScrollModifier_GetMatrix` (0x0035_fc20) and its `Math_SinCos` callee
 //!   (0x0031_be50).
-//! - `MagnetModifier_v21` fills the two 16-byte vector slots at `frame+0` / `frame+0x10` from
-//!   `this+0x20..` / `this+0x30..` and lends them to the single collision-object virtual call.
+//! - `MagnetModifier_v21` fills the two 16-byte vector slots at `frame+0` / `frame+0x10` from the
+//!   corners of the modifier's box (`this+0x20`, read typed) and lends them to the single
+//!   collision-object virtual call.
+//!
+//! Typed state (area `ob`, list O4-1): `PositionModifier_ctor_3` and `AvaSplineModifier_ctor_2`
+//! adopt the box (`+0x10`, `obj_node::BoundBox`) once their stream read has filled it.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, FPU scratch
 //! registers (`f0`..`f5` of `MagnetModifier_v21`, `f0` of the field copy), VU0 register leftovers of
@@ -31,13 +35,14 @@
 
 use crate::abi::{arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use crate::multiparticle_state::{MultiParticleMan, slot_index};
 use crate::ps2f::{Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::obj_node::node_instance;
+use ssx3_game_base::obj_node::{
+    MAGNET_BOX_AT, MODIFIER_BOX_AT, adopt_box, node_instance, read_box,
+};
 use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::mod_state::{ModPart, block_of, tex_flip_of, uv_scroll_of};
 use ssx3_game_intersect::transform_modifiers::{
@@ -86,8 +91,6 @@ const ALLOC_FLAGS: u64 = 0x2000_0000;
 // MagnetModifier_intersect layout and constant quad.
 const MAGNET_OBJ_VTABLE: u32 = 0x50;
 const COLLISION_SLOT: u32 = 0x38;
-const MAGNET_VEC1: u32 = 0x20;
-const MAGNET_VEC2: u32 = 0x30;
 const CONTACT_SIZE: u32 = 0x80;
 const CONTACT_ROW0: u32 = 0x20;
 const CONTACT_ROW1: u32 = 0x30;
@@ -104,7 +107,6 @@ const CONTACT_68: u32 = 0x68;
 const CONTACT_6C: u32 = 0x6c;
 const CONTACT_70: u32 = 0x70;
 const CONTACT_QUAD: u32 = 0x004f_f120;
-const MAGNET_LOOP_HEAD: u32 = 0x0035_75d8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -225,7 +227,7 @@ pub fn mod_obj_v05(c: &mut Cpu, this_full: u64, anim_mats_full: u64, flags_full:
 // --- MagnetModifier_v21 (0x00357538). ----------------------------------------------------------
 
 /// `int cMagnetModifier::intersect(this, obj, contacts, ctx, flags)` (0x00357538): when
-/// `flags & 1`, copy the modifier's two 3-float vectors (`this+0x20`, `this+0x30`) to the stack
+/// `flags & 1`, copy the corners of the modifier's box (`this+0x20`, a typed `BoundBox`) to the stack
 /// and ask `obj`'s collision object (vtable at `obj+0x50`, slot at `+0x38`) for contacts. Every
 /// `0x80`-byte contact is then initialised from the `.rodata` quad at `0x4ff120`, state 1 and the
 /// modifier value at `this+0xa0` in `+0x50`. Returns the collision call's whole `v0`.
@@ -246,14 +248,18 @@ pub fn magnet_modifier_v21(
     let (delta, target) = slot(c, vt, COLLISION_SLOT);
     let receiver = sx(obj.wrapping_add(delta));
     with_frame(c, 0x50, |c, frame| {
-        let words = [
-            c.bus.read32(this.wrapping_add(MAGNET_VEC1)),
-            c.bus.read32(this.wrapping_add(MAGNET_VEC1 + 4)),
-            c.bus.read32(this.wrapping_add(MAGNET_VEC1 + 8)),
-            c.bus.read32(this.wrapping_add(MAGNET_VEC2)),
-            c.bus.read32(this.wrapping_add(MAGNET_VEC2 + 4)),
-            c.bus.read32(this.wrapping_add(MAGNET_VEC2 + 8)),
-        ];
+        // The box's corners (`+0x20`, the typed `tBoundBox`), x, y and z of each.
+        let words = read_box(c, this.wrapping_add(MAGNET_BOX_AT), |b| {
+            let w = |v: &[f32; 4], i: usize| v[i].to_bits();
+            [
+                w(&b.min, 0),
+                w(&b.min, 1),
+                w(&b.min, 2),
+                w(&b.max, 0),
+                w(&b.max, 1),
+                w(&b.max, 2),
+            ]
+        });
         for (i, word) in words.iter().enumerate() {
             let dst = if i < 3 {
                 frame.wrapping_add(4 * i as u32)
@@ -311,9 +317,6 @@ pub fn magnet_modifier_v21(
                 break;
             }
             contact = contact.wrapping_add(CONTACT_SIZE);
-            if event_due(c) {
-                deliver_event_here(c, MAGNET_LOOP_HEAD);
-            }
         }
         Ok(returned)
     })
@@ -427,7 +430,7 @@ pub fn mod_obj_call_v41_with_arg(c: &mut Cpu, this_full: u64, arg_full: u64) -> 
 
 /// `PositionModifier* PositionModifier_ctor_3(self, stream)` (0x00356f68): install the position
 /// vtable, ask `stream` (slot 2: delta `+0x10`, fn `+0x14`) to read 0x40 bytes into `self+0x10`,
-/// copy the identity matrix at `0x4ff1a0` to `self+0x50` (publishing VF1..VF4) and set
+/// adopt the box it read (`+0x10`, a `BoundBox`), copy the identity matrix at `0x4ff1a0` to `self+0x50` (publishing VF1..VF4) and set
 /// `self+0x44 = 1`; returns the whole incoming `self`.
 pub fn position_modifier_ctor_3(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
     let this = this_full as u32;
@@ -443,6 +446,10 @@ pub fn position_modifier_ctor_3(c: &mut Cpu, this_full: u64, stream_full: u64) -
         target,
         [receiver, dst, STREAM_WRITE_SIZE as u64, 0, 0, 0, 0, 0],
     )?;
+    // The stream wrote the box (`+0x10`): typed from here on (none for a null `self`).
+    if this != 0 {
+        adopt_box(c, this.wrapping_add(MODIFIER_BOX_AT));
+    }
     let mut quads = [0u128; 4];
     for (i, q) in quads.iter_mut().enumerate() {
         *q = c.bus.read128(IDENTITY_MATRIX.wrapping_add(0x10 * i as u32));
@@ -463,8 +470,8 @@ pub fn position_modifier_ctor_3(c: &mut Cpu, this_full: u64, stream_full: u64) -
 
 /// `AvaSplineModifier* AvaSplineModifier_ctor_2(self, stream)` (0x00357798): install the
 /// avalanche-spline vtable, call the stream getter (slot 3: delta `+0x18`, fn `+0x1c`) and store
-/// its low word at `self+0x80`, reload the stream vtable and have slot 2 write 0x30 bytes from
-/// `self+0x10`, then call `World_GetAvalancheMatrix(*(self+0x80), self+0x40)`; returns the whole
+/// its low word at `self+0x80`, reload the stream vtable and have slot 2 fill 0x30 bytes at
+/// `self+0x10` (the box and the radius), adopt the box (`+0x10`, a `BoundBox`), then call `World_GetAvalancheMatrix(*(self+0x80), self+0x40)`; returns the whole
 /// incoming `self`.
 pub fn ava_spline_modifier_ctor_2_2(c: &mut Cpu, this_full: u64, stream_full: u64) -> R<u64> {
     let this = this_full as u32;
@@ -487,6 +494,10 @@ pub fn ava_spline_modifier_ctor_2_2(c: &mut Cpu, this_full: u64, stream_full: u6
         target,
         [receiver, data, AVA_WRITE_SIZE as u64, 0, 0, 0, 0, 0],
     )?;
+    // The stream wrote the box (`+0x10`): typed from here on (none for a null `self`).
+    if this != 0 {
+        adopt_box(c, this.wrapping_add(MODIFIER_BOX_AT));
+    }
     let instance = c.read_object(this, |m: &AvaSplineModifier| sx(m.instance));
     let out = sx(this.wrapping_add(AVA_DATA_FIELD));
     call_full(
@@ -1245,6 +1256,13 @@ mod tests {
                 put32(c, CFG + CFG_MUT1_VAL, 0x8000_1234);
             }
             maybe_stale::<MagnetModifier>(c, &mut r, SELF);
+            // The typed box: adopted on half the seeds.
+            if seed % 2 == 1 {
+                crate::difftest::adopt_stale::<ssx3_game_base::obj_node::BoundBox>(
+                    c,
+                    SELF + MAGNET_BOX_AT,
+                );
+            }
         });
     }
 

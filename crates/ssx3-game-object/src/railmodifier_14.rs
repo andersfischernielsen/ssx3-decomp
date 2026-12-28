@@ -28,6 +28,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{node_instance, node_sort_index, read_anim_object};
 use ssx3_game_intersect::transform_modifiers::{
     AvaSplineModifier, MagnetModifier, MultiSplineModifier, ParentPart, PositionModifier,
+    SplineModifier,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -59,9 +60,6 @@ const WORLD_OBJ_TARGET_FLAG: u32 = 0x78;
 const WORLD_OBJ_TARGET_OFFSET: u32 = 0x10;
 /// Named field offsets of the modifier getters/setters and list nodes.
 const BOOST_MODIFIER_KIND: u32 = 0x00;
-const SPLINE_MODIFIER_FINISHED: u32 = 0x50;
-const SPLINE_MODIFIER_CHANGED: u32 = 0x58;
-const SPLINE_MODIFIER_TRANSFORM_RADIUS: u32 = 0x4c;
 const ROLLER_MODIFIER_TRANSFORM_RADIUS: u32 = 0x24;
 const CONVEYOR_NODE_PTR: u32 = 0x1c;
 const FLOATING_NODE_PTR: u32 = 0x2c;
@@ -1111,48 +1109,45 @@ pub fn ava_spline_modifier_get_matrix_00361b10(this_full: u64) -> u64 {
 
 // --- SplineModifier_IsTransformFinished (0x00361b48). ---------------------------
 
-/// `int SplineModifier_IsTransformFinished(void* this)` (0x00361b48): the sign-extended word at `this+0x50`.
+/// `int SplineModifier_IsTransformFinished(void* this)` (0x00361b48): the sign-extended
+/// `complete` word (`+0x50`).
 pub fn spline_modifier_is_transform_finished_00361b48(c: &mut Cpu, this_full: u64) -> u64 {
-    c.lw((this_full as u32).wrapping_add(SPLINE_MODIFIER_FINISHED))
+    sx(c.read_object(this_full as u32, |m: &SplineModifier| m.complete))
 }
 
 // --- SplineModifier_ClearTransformFinished (0x00361b50). ------------------------
 
-/// `void SplineModifier_ClearTransformFinished(void* this)` (0x00361b50): clear the word at `this+0x50`.
+/// `void SplineModifier_ClearTransformFinished(void* this)` (0x00361b50): clear `complete`
+/// (`+0x50`).
 pub fn spline_modifier_clear_transform_finished_00361b50(c: &mut Cpu, this_full: u64) {
-    wr32(
-        c,
-        (this_full as u32).wrapping_add(SPLINE_MODIFIER_FINISHED),
-        0,
-    );
+    c.with_view(this_full as u32, |m: &mut SplineModifier| m.complete = 0);
 }
 
 // --- SplineModifier_GetTransformRadius (0x00361b78). ----------------------------
 
-/// `float SplineModifier_GetTransformRadius(void* this)` (0x00361b78): the float at `this+0x4c`.
+/// `float SplineModifier_GetTransformRadius(void* this)` (0x00361b78): `radius` (`+0x4c`).
 pub fn spline_modifier_get_transform_radius_00361b78(c: &mut Cpu, this_full: u64) -> FpuF32 {
-    FpuF32(rd32(
-        c,
-        (this_full as u32).wrapping_add(SPLINE_MODIFIER_TRANSFORM_RADIUS),
-    ))
+    FpuF32(c.read_object(this_full as u32, |m: &SplineModifier| m.radius.to_bits()))
 }
 
 // --- SplineModifier_SetTransformRadius (0x00361b80). ----------------------------
 
-/// `void SplineModifier_SetTransformRadius(void* this, float radius)` (0x00361b80): store `radius` at `this+0x4c`.
+/// `void SplineModifier_SetTransformRadius(void* this, float radius)` (0x00361b80): store
+/// `radius` (`+0x4c`).
 pub fn spline_modifier_set_transform_radius_00361b80(c: &mut Cpu, this_full: u64, radius: FpuF32) {
-    wr32(
-        c,
-        (this_full as u32).wrapping_add(SPLINE_MODIFIER_TRANSFORM_RADIUS),
-        radius.0,
-    );
+    c.with_view(this_full as u32, |m: &mut SplineModifier| {
+        m.radius = radius.to_f32()
+    });
 }
 
 // --- SplineModifier_HasTransformChanged (0x00361b88). ---------------------------
 
-/// `int SplineModifier_HasTransformChanged(void* this)` (0x00361b88): the sign-extended word at `this+0x58`.
+/// `int SplineModifier_HasTransformChanged(void* this)` (0x00361b88): the sign-extended
+/// `root_transform_dirty` word (`+0x58`).
 pub fn spline_modifier_has_transform_changed_00361b88(c: &mut Cpu, this_full: u64) -> u64 {
-    c.lw((this_full as u32).wrapping_add(SPLINE_MODIFIER_CHANGED))
+    sx(c.read_object(this_full as u32, |m: &SplineModifier| {
+        m.root_transform_dirty
+    }))
 }
 
 // --- SplineModifier_GetType (0x00361bd8). ---------------------------------------
@@ -4327,7 +4322,8 @@ mod tests {
         0x00361b48,
         Load,
         80,
-        pair_u64
+        pair_u64,
+        SplineModifier
     );
     leaf_case!(
         spline_modifier_clear_transform_finished_00361b50_boundary,
@@ -4338,7 +4334,8 @@ mod tests {
         0x00361b50,
         Store,
         0,
-        pair_u64
+        pair_u64,
+        SplineModifier
     );
     leaf_case!(
         spline_modifier_get_transform_radius_00361b78_boundary,
@@ -4349,7 +4346,8 @@ mod tests {
         0x00361b78,
         FloatLoad,
         0,
-        pair_v0_f0
+        pair_v0_f0,
+        SplineModifier
     );
     leaf_case!(
         spline_modifier_set_transform_radius_00361b80_boundary,
@@ -4360,7 +4358,8 @@ mod tests {
         0x00361b80,
         Store,
         0,
-        pair_void
+        pair_void,
+        SplineModifier
     );
     leaf_case!(
         spline_modifier_has_transform_changed_00361b88_boundary,
@@ -4371,7 +4370,8 @@ mod tests {
         0x00361b88,
         Load,
         88,
-        pair_u64
+        pair_u64,
+        SplineModifier
     );
     leaf_case!(
         spline_modifier_get_type_00361bd8_boundary,

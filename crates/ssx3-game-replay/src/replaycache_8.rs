@@ -27,6 +27,7 @@ use ssx3_game_base::race::{Ai, GameCamera, GameModule, ai_table_word, read_rider
 use ssx3_game_base::replay::{
     FRAME_LIST_AT, ReplayFrame, read_frame, read_frame_list, read_replay, with_replay,
 };
+use ssx3_game_base::view_man::view_camera;
 
 type R<T> = Result<T, Unwound>;
 
@@ -84,11 +85,12 @@ const SSX_APP: u32 = 0x004a_28a8;
 const APP_GAME: u32 = 0x84;
 #[cfg(test)]
 const GAME_WORLD: u32 = 0xc;
-/// The game's view list (`GameViews`) at `+0x84` of the game; its first view is at `+4`, which
-/// has the view's controller at `+0xa8`, whose vtable pointer is at `+0x14` (slot `+0x20` is
-/// the redraw).
+/// The game's view manager (`cGameViewMan`) at `+0x84` of the game; its `PlayerCamera[0]` is at
+/// `+4` (read through `view_camera`), which has the camera's controller at `+0xa8`, whose vtable
+/// pointer is at `+0x14` (slot `+0x20` is the redraw).
 #[cfg(test)]
 const GAME_VIEWS: u32 = 0x84;
+#[cfg(test)]
 const VIEWS_FIRST: u32 = 0x4;
 const CONTROLLER_VTABLE: u32 = 0x14;
 const CONTROLLER_REDRAW_SLOT: u32 = 0x20;
@@ -468,7 +470,7 @@ pub fn replay_step_frame(c: &mut Cpu, replay: u32, reset: u32) -> R<()> {
     let app = rd32(c, SSX_APP);
     let game = rd32(c, app.wrapping_add(APP_GAME));
     let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
-    let first = rd32(c, views.wrapping_add(VIEWS_FIRST));
+    let first = view_camera(c, views, 0);
     let controller = c.read_object::<GameCamera, _>(first, |g| g.chase_controller);
     gcall(c, CHASE_CLEAR_OVERRIDE, [controller])?;
     vcall(
@@ -1363,6 +1365,10 @@ mod tests {
                 let reset = [0, 1, 2][seed as usize % 3];
                 if seed % 2 == 0 {
                     hold_replay(c, THIS, &[SNAP_A, SNAP_B]);
+                }
+                // Half the seeds: the view manager is typed (its block stale).
+                if (seed / 2) % 2 == 1 {
+                    hold_live::<ssx3_game_base::view_man::GameViewMan>(c, VIEWS);
                 }
                 args(c, &[THIS, reset]);
             },

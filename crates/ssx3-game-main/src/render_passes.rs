@@ -8,6 +8,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::object_calls::{Held, back_edge, call, enter, lowered, method};
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::view_man::{current_view, view_count};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0022_c078, a_render_models, "GameModule_RenderModels"),
@@ -48,10 +49,6 @@ const MODE_BITS: u64 = 0xf80;
 const MODEL_MODES: u64 = 0x880;
 const MODEL_FLAGS: u64 = 0x30;
 
-/// The view manager's settings (`GameModule.view_man`).
-const VIEW_COUNT: u32 = 0x10;
-const SKIP_FLUSH: u32 = 0x14;
-
 /// Draw flags, handed to the model drawing method in `t0`.
 const ONE_VIEW: u64 = 0xc00;
 const SPLIT_VIEWS: u64 = 0x400;
@@ -59,7 +56,7 @@ const SECOND_LIST: u64 = 0x20;
 
 /// Counted lists of a world's visible objects: the count, then the pointers.
 const MODELS: [(u32, u64); 2] = [(0x209c, 0), (0x40a0, SECOND_LIST)];
-const PATCHES: [(u32, u64, u32); 2] = [(0x50a8, 0, 0x0022_c660), (0x70ac, 1, 0x0022_c698)];
+const PATCHES: [(u32, u64); 2] = [(0x50a8, 0), (0x70ac, 1)];
 
 /// Bézier manager methods.
 const MANAGER_TABLE: u32 = 4;
@@ -100,16 +97,16 @@ fn render_models(c: &mut Cpu, game: u32, world: u32) -> Flow {
     c.sw(flags, v | MODEL_FLAGS);
 
     let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
-    let draw_flags = if c.bus.read32(views.wrapping_add(VIEW_COUNT)) < 2 {
+    let draw_flags = if view_count(c, views) < 2 {
         ONE_VIEW
     } else {
         SPLIT_VIEWS
     };
-    for ((count_at, list_flag), head) in MODELS.into_iter().zip([0x0022_c110, 0x0022_c160]) {
+    for (count_at, list_flag) in MODELS {
         let count = c.bus.read32(world.wrapping_add(count_at)) as i32;
         let mut entry = world.wrapping_add(count_at + 4);
         let mut renderer = c.bus.read32(pointer);
-        for left in (0..count).rev() {
+        for _ in 0..count {
             let model = c.lw(entry);
             let table = c.bus.read32(renderer.wrapping_add(RENDERER_TABLE));
             c.g[T0][0] = draw_flags | list_flag;
@@ -123,9 +120,6 @@ fn render_models(c: &mut Cpu, game: u32, world: u32) -> Flow {
             )?;
             entry = entry.wrapping_add(4);
             renderer = c.bus.read32(pointer);
-            if left != 0 {
-                back_edge(c, head);
-            }
         }
     }
     Ok(())
@@ -148,7 +142,7 @@ fn end_bezier_pass(c: &mut Cpu, pass: u64, flags: u64) -> Flow {
 }
 
 fn draw_patches(c: &mut Cpu, world: u32, pass: &BezierPass) -> Flow {
-    for (count_at, list, head) in PATCHES {
+    for (count_at, list) in PATCHES {
         let count = c.bus.read32(world.wrapping_add(count_at)) as i32;
         let mut entry = world.wrapping_add(count_at + 4);
         if count <= 0 {
@@ -160,7 +154,6 @@ fn draw_patches(c: &mut Cpu, world: u32, pass: &BezierPass) -> Flow {
             if left != 0 {
                 entry = entry.wrapping_add(4);
                 patch = c.lw(entry);
-                back_edge(c, head);
             }
         }
     }
@@ -171,8 +164,9 @@ fn draw_patches(c: &mut Cpu, world: u32, pass: &BezierPass) -> Flow {
 fn render_bezier_patches(c: &mut Cpu, game: u32, world: u32) -> Flow {
     let pass = begin_bezier_pass(c)?;
     draw_patches(c, world, &pass)?;
+    // Only the first view's pass flushes (`m_uiCurrentView == 0`).
     let views = c.read_object::<GameModule, _>(game, |g| g.view_man);
-    if c.bus.read32(views.wrapping_add(SKIP_FLUSH)) == 0 {
+    if current_view(c, views) == 0 {
         let manager = c.lw(global(c, BEZIER_MANAGER));
         manager_method(c, manager, FLUSH)?;
     }
@@ -216,8 +210,11 @@ fn a_render_process_lists(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{FAKE, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{GAME_GP, Rng, SP as STACK, fresh};
+    use crate::difftest::{GAME_GP, Rng, SP as STACK, adopt_stale, cycle_budget, fresh};
     use ssx3_game_base::object_calls::testing::*;
+    use ssx3_game_base::view_man::{
+        CURRENT_VIEW as SKIP_FLUSH, GameViewMan, NUM_VIEW as VIEW_COUNT,
+    };
     use ssx3_game_base::{journaled, scripted_callees};
 
     const GAME: u32 = BASE + 0x1000;
@@ -411,11 +408,13 @@ mod tests {
         [0, 1, 2, 3, 0x8000_0001][r.next_u32() as usize % 5]
     }
 
+    /// No event back edges: no event is ever due. Half of the seeds over a live typed view
+    /// manager.
     #[test]
     fn game_module_render_models_boundary() {
-        let heads = [0x0022_c110, 0x0022_c160];
-        compare(old_models, new_models, 500, (6, 0), &heads, &|c, seed| {
+        compare(old_models, new_models, 500, (6, 0), &[], &|c, seed| {
             let mut r = setup(c, seed, 0x0022_c078, 6);
+            c.next_event = cycle_budget();
             c.hooks.miss = draw_model;
             let views = [0, 1, 2, 4, u32::MAX][r.next_u32() as usize % 5];
             put(c, SETTINGS + VIEW_COUNT, views);
@@ -428,9 +427,9 @@ mod tests {
             }
             match r.next_u32() % 7 {
                 0 => store_in_call(c, 0, gp(RENDERER), RENDERER_B),
-                1 => store_in_event(c, 0, gp(RENDERER), RENDERER_B),
+                1 => store_in_call(c, 1, gp(RENDERER), RENDERER_B),
                 2 => store_in_call(c, 0, WORLD + 0x209c + 8, MODEL),
-                3 => store_in_event(c, 0, WORLD + 0x209c + 8, MODEL),
+                3 => store_in_call(c, 1, WORLD + 0x209c + 12, MODEL),
                 4 => store_in_call(c, 0, WORLD + 0x40a0, 1),
                 // The draw state overlaps the pointers that lead to it.
                 5 => put(c, RENDERER_A + DRAW_STATE, RENDERER_A + DRAW_STATE - 4),
@@ -441,6 +440,9 @@ mod tests {
                     put(c, RENDERER_A + CURRENT_VIEW, view);
                     put(c, RENDERER_A + VIEW_VALUES + 4 * view, RENDERER_B);
                 }
+            }
+            if r.next_u32() % 2 == 0 {
+                adopt_stale::<GameViewMan>(c, SETTINGS);
             }
         });
     }
@@ -476,9 +478,11 @@ mod tests {
     /// Two full lists, a flush and the end: every call a pass can make.
     const PASS_CALLS: u32 = 5 + 6 + 2;
 
-    /// Up to three patches in each list, or all of them if the machine unwinds.
+    /// Up to three patches in each list, or all of them if the machine unwinds. No event is ever
+    /// due (no back edges); half of the seeds over a live typed view manager.
     fn patch_fixture(c: &mut Cpu, seed: u32) {
         let mut r = setup(c, seed, 0x0022_c620, PASS_CALLS);
+        c.next_event = cycle_budget();
         arm_pass();
         c.hooks.miss = pass_method;
         let full = seed % 4 == 3;
@@ -496,7 +500,7 @@ mod tests {
             let byte = LEVEL_BYTES.get(i as usize).copied().unwrap_or(i);
             c.bus.write8(gp(-0x6e0) + i, byte as u8);
         }
-        for (n, (count_at, _, _)) in PATCHES.into_iter().enumerate() {
+        for (n, (count_at, _)) in PATCHES.into_iter().enumerate() {
             let count = if seed % 2 == 1 { 3 } else { count(&mut r) };
             put(c, WORLD + count_at, count);
             for i in 0..4 {
@@ -516,9 +520,12 @@ mod tests {
             // The pass keeps the manager it began with.
             0 => store_in_call(c, 4, gp(BEZIER_MANAGER), OTHER_MANAGER),
             1 => store_in_call(c, 5, WORLD + 0x50a8 + 8, MODEL),
-            2 => store_in_event(c, 0, WORLD + 0x50a8 + 8, MODEL),
+            2 => store_in_call(c, 6, WORLD + 0x50a8 + 12, MODEL),
             3 if !full => store_in_call(c, 5, WORLD + 0x70ac, 1),
             _ => (),
+        }
+        if r.next_u32() % 2 == 0 {
+            adopt_stale::<GameViewMan>(c, SETTINGS);
         }
     }
 
@@ -531,7 +538,7 @@ mod tests {
             new_patches,
             PATCH_SEEDS,
             (PASS_CALLS, 0),
-            &[0x0022_c660, 0x0022_c698],
+            &[],
             &patch_fixture,
             folded,
         );

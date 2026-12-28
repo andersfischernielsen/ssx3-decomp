@@ -29,15 +29,19 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::multiparticle::{rail_node_box, rail_ref_part};
 use crate::multiparticle_state::MultiParticle;
-use crate::ps2f::FpuF32;
+use crate::ps2f::{FpuF32, Vec4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::obj_node::{
-    node_flags, read_anim_node, read_anim_object, set_node_flags, with_anim_node, with_anim_object,
+    MODIFIER_BOX_AT, adopt_box, node_flags, read_anim_node, read_anim_object, set_node_flags,
+    with_anim_node, with_anim_object,
 };
 use ssx3_game_intersect::nash::{self, List};
-use ssx3_game_intersect::object_call_helpers::PathFollower;
+use ssx3_game_intersect::transform_modifiers::{
+    SPLINE_CURSOR_AT, SplineCursor, adopt_spline_modifier, read_cursor, read_spline_modifier,
+    with_cursor, with_spline_modifier,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,24 +80,8 @@ const GP_COMBO_SENTINEL: u32 = 0x2a70;
 const GP_DELTA_SENTINEL: u32 = 0x2a6c;
 const GP_ACTIVE_RAIL_MAN: u32 = 0xf50;
 
-// `cSplineModifier` / `tAddSplineData` fields.
-const SM_VTABLE: u32 = 0x00;
-const SM_FIELD_30: u32 = 0x30;
-const SM_FIELD_34: u32 = 0x34;
-const SM_ANGLE: u32 = 0x38;
-const SM_DIST: u32 = 0x3c;
-const SM_SCALE: u32 = 0x40;
-const SM_END: u32 = 0x44;
-const SM_FIELD_4C: u32 = 0x4c;
-const SM_FIELD_50: u32 = 0x50;
-const SM_FIELD_54: u32 = 0x54;
-const SM_FIELD_58: u32 = 0x58;
-const SM_QUAD_B0: u32 = 0xb0;
-const SM_QUAD_C0: u32 = 0xc0;
-const SM_D0: u32 = 0xd0;
-const SM_D4: u32 = 0xd4;
-const SM_PATH: u32 = 0xd8;
-
+// `cSplineModifier`: the vtable word stays guest (`+0x00`); the cursor is at
+// `SPLINE_CURSOR_AT`. `tAddSplineData` fields:
 const DESC_PATH: u32 = 0x04;
 const DESC_A: u32 = 0x08;
 const DESC_B: u32 = 0x0c;
@@ -192,11 +180,6 @@ fn rdq(c: &mut Cpu, a: u32) -> u128 {
 }
 
 #[inline]
-fn wrq(c: &mut Cpu, a: u32, q: u128) {
-    c.bus.write128(a, q);
-}
-
-#[inline]
 fn gp_plus(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
 }
@@ -218,37 +201,50 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 
 // --- SplineModifier_ctor (0x00359460). ---------------------------------------------------------
 
+/// A float as the typed field holds it (the same bits).
+#[inline]
+fn bits(x: FpuF32) -> f32 {
+    x.to_f32()
+}
+
 /// `cSplineModifier* cSplineModifier_ctor(SplineModifier* self, const tAddSplineData& desc)`
-/// (0x359460): install the vtable and path state, copy the descriptor's fields (angle in
-/// radians, speed scale, end time), initialise the path, set the speed, choose the initial
-/// distance (0 or the path length, overridden by a non-zero descriptor value), add a random
-/// jitter and clamp it to zero when negative or past the path length, copy the default quad into
-/// both `sMpQuad` slots, and return the whole incoming `self`.
+/// (0x359460): install the vtable (guest), adopt the modifier, its box (`+0x10`, a `BoundBox`)
+/// and its cursor (the typed parts live from here on), reset the cursor, copy the descriptor's fields (the head tweak in radians,
+/// the force scaled by 100, the force time), put the cursor on the path, set the speed, choose the
+/// initial offset distance (0 or the path length, overridden by a non-zero descriptor value), add
+/// a random jitter and clamp it to zero when negative or past the path length, copy the default
+/// quad into the direction and its derivative, and return the whole incoming `self`. A null
+/// `self` (an allocation that failed) is written through views, as the old body wrote it, and
+/// nothing is adopted there.
 pub fn spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64) -> R<u64> {
     let this = this_full as u32;
     let desc = desc_full as u32;
-    c.sw(this.wrapping_add(SM_VTABLE), SPLINE_MODIFIER_VTABLE as u64);
-    let follower = this.wrapping_add(SM_PATH);
-    c.with_view(follower, PathFollower::reset);
-    c.sw(this.wrapping_add(SM_FIELD_4C), 0);
+    c.sw(this, SPLINE_MODIFIER_VTABLE as u64);
+    if this != 0 {
+        adopt_spline_modifier(c, this);
+        adopt_box(c, this.wrapping_add(MODIFIER_BOX_AT));
+    }
+    let cursor = this.wrapping_add(SPLINE_CURSOR_AT);
+    with_cursor(c, cursor, SplineCursor::reset);
+    with_spline_modifier(c, this, |m| m.radius = 0.0);
 
     let deg2rad_addr = gp_minus(c, GP_DEG2RAD);
     let deg2rad = rdf(c, deg2rad_addr);
-    let a = c.lw(desc.wrapping_add(DESC_A));
-    c.sw(this.wrapping_add(SM_FIELD_30), a);
-    let b = c.lw(desc.wrapping_add(DESC_B));
-    c.sw(this.wrapping_add(SM_FIELD_34), b);
-    let angle = rdf(c, desc.wrapping_add(DESC_ANGLE));
-    let rad = angle * deg2rad;
-    c.sw(this.wrapping_add(SM_ANGLE), rad.0 as u64);
-    let scale = rdf(c, desc.wrapping_add(DESC_SCALE));
-    let scaled = scale * FpuF32(HUNDRED_F32_BITS);
-    c.sw(this.wrapping_add(SM_SCALE), scaled.0 as u64);
-    let end = rdf(c, desc.wrapping_add(DESC_END));
-    c.sw(this.wrapping_add(SM_END), end.0 as u64);
+    let sequence_type = rd32(c, desc.wrapping_add(DESC_A)) as i32;
+    let orient_type = rd32(c, desc.wrapping_add(DESC_B)) as i32;
+    let head_tweak = rdf(c, desc.wrapping_add(DESC_ANGLE)) * deg2rad;
+    let force = rdf(c, desc.wrapping_add(DESC_SCALE)) * FpuF32(HUNDRED_F32_BITS);
+    let force_time = rdf(c, desc.wrapping_add(DESC_END));
+    with_spline_modifier(c, this, |m| {
+        m.sequence_type = sequence_type;
+        m.orient_type = orient_type;
+        m.head_tweak = bits(head_tweak);
+        m.force = bits(force);
+        m.force_time = bits(force_time);
+    });
 
     let path = c.lw(desc.wrapping_add(DESC_PATH));
-    call_full(c, SPLINE_INIT_PATH, [sx(follower), path, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, SPLINE_INIT_PATH, [sx(cursor), path, 0, 0, 0, 0, 0, 0])?;
 
     let speed = rdf(c, desc.wrapping_add(DESC_SPEED));
     c.f[12] = speed.0;
@@ -258,47 +254,40 @@ pub fn spline_modifier_ctor(c: &mut Cpu, this_full: u64, desc_full: u64) -> R<u6
     let initial = if FpuF32::ZERO.le(speed_now) {
         FpuF32::ZERO
     } else {
-        c.read_object(follower, PathFollower::length)
+        read_cursor(c, cursor, SplineCursor::length)
     };
-    c.sw(this.wrapping_add(SM_DIST), initial.0 as u64);
-
-    let flag_word = c.lw(desc.wrapping_add(DESC_FLAG));
-    c.sw(this.wrapping_add(SM_FIELD_50), 0);
-    let active = if 0u64 < flag_word { 1u64 } else { 0u64 };
-    c.sw(this.wrapping_add(SM_FIELD_54), active);
-
+    let flag_word = rd32(c, desc.wrapping_add(DESC_FLAG));
     let override_f = rdf(c, desc.wrapping_add(DESC_OVERRIDE));
-    if !FpuF32::ZERO.eq_s(override_f) {
-        c.sw(this.wrapping_add(SM_DIST), override_f.0 as u64);
-    }
+    with_spline_modifier(c, this, |m| {
+        m.offset_distance = bits(initial);
+        m.complete = 0;
+        m.start = (flag_word != 0) as u32;
+        if !FpuF32::ZERO.eq_s(override_f) {
+            m.offset_distance = bits(override_f);
+        }
+    });
 
+    // `AIrandf(-1, 1)`: its arguments in `f12`/`f13`.
     c.f[12] = 0xbf80_0000;
     c.f[13] = 0x3f80_0000;
     call_full(c, AI_RAND_RANGE, [0; 8])?;
     let rand_f = FpuF32(c.f[0]);
     let jitter = rdf(c, desc.wrapping_add(DESC_JITTER));
-    let dist_now = rdf(c, this.wrapping_add(SM_DIST));
-    let delta = rand_f * jitter;
-    let dist = dist_now + delta;
-    let below = dist.lt(FpuF32::ZERO);
-    c.sw(this.wrapping_add(SM_DIST), dist.0 as u64);
-    let clamp = if below {
-        true
-    } else {
-        let len = c.read_object(follower, PathFollower::length);
-        len.lt(dist)
-    };
-    if clamp {
-        c.sw(this.wrapping_add(SM_DIST), FpuF32::ZERO.0 as u64);
-    }
+    let dist_now = read_spline_modifier(c, this, |m| FpuF32(m.offset_distance.to_bits()));
+    let dist = dist_now + rand_f * jitter;
+    let clamp = dist.lt(FpuF32::ZERO) || read_cursor(c, cursor, SplineCursor::length).lt(dist);
+    let dist = if clamp { FpuF32::ZERO } else { dist };
 
-    let q = rdq(c, SPLINE_QUAD_INIT);
-    wrq(c, this.wrapping_add(SM_QUAD_B0), q);
-    let q = rdq(c, SPLINE_QUAD_INIT);
-    c.sw(this.wrapping_add(SM_FIELD_58), 1);
-    wrq(c, this.wrapping_add(SM_QUAD_C0), q);
-    c.sw(this.wrapping_add(SM_D0), 0);
-    c.sw(this.wrapping_add(SM_D4), 0);
+    // The default quad, from read-only data, into both vectors.
+    let quad = Vec4::from_bits(rdq(c, SPLINE_QUAD_INIT)).to_f32s();
+    with_spline_modifier(c, this, |m| {
+        m.offset_distance = bits(dist);
+        m.dir = quad;
+        m.root_transform_dirty = 1;
+        m.ddir = quad;
+        m.x2 = 0.0;
+        m.y2 = 0.0;
+    });
     Ok(this_full)
 }
 
@@ -879,7 +868,7 @@ mod tests {
     use ssx3_ee_rt::Cpu;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
-    use ssx3_game_intersect::object_call_helpers::make_follower_live;
+    use ssx3_game_intersect::transform_modifiers::SplineModifier;
 
     // The words of the typed parts, at their block offsets (tests only).
     const AC_DELAY: u32 = 0x24;
@@ -1020,12 +1009,12 @@ mod tests {
             let path = c.g[A1][0] as u32;
             let node = c.bus.read32(CFG + CFG_PATH_NODE);
             let len = c.bus.read32(CFG + CFG_PATH_LEN);
-            // The live follower on the typed side, the block on the generated one.
-            c.with_view(out, |f: &mut PathFollower| {
-                f.id = path;
-                f.index = 0;
-                f.key = node;
-                f.length = f32::from_bits(len);
+            // The live cursor on the typed side, the block on the generated one.
+            with_cursor(c, out, |k| {
+                k.spline_id = path;
+                k.seg_index = 0;
+                k.seg = node;
+                k.length = f32::from_bits(len);
             });
             c.g[V0][0] = 0;
             c.pc = c.g[RA][0] as u32;
@@ -1163,15 +1152,14 @@ mod tests {
     // non-zero (including sign-bit set); jitter with rand result negative, past path length,
     // inside path length and equal to it, plus FPU edge cases. Calls InitPath (out self+0xd8,
     // sign-extended path field), SetSpeed (whole self, f12 = speed bits) and AIrandf
-    // (f12 = -1, f13 = 1); copies the guest quad twice; returns the whole 64-bit self.
+    // (f12 = -1, f13 = 1); copies the guest quad twice; returns the whole 64-bit self. The typed
+    // side adopts the modifier and its cursor (the InitPath fake and the real SetSpeed write the
+    // live parts); the null-self test below covers the view path.
 
     pair!(
         old_spline_modifier_ctor,
         new_spline_modifier_ctor,
-        |c: &mut Cpu| {
-            c.release_object(SPL_SELF + SM_PATH);
-            ssx3_ee::s11::f_00359460__generated(c);
-        },
+        ssx3_ee::s11::f_00359460__generated,
         a_spline_modifier_ctor
     );
 
@@ -1187,9 +1175,6 @@ mod tests {
                 let this = SPL_SELF;
                 let desc = SPL_DESC;
                 fill(c, &mut r, this, 0x100 / 4);
-                if r.next_u32() % 2 == 0 {
-                    make_follower_live(c, this + SM_PATH);
-                }
                 fill(c, &mut r, desc, 0x40 / 4);
                 put32(c, GAME_GP.wrapping_sub(GP_DEG2RAD), 0x3c8e_fa36);
                 put32(c, GAME_GP.wrapping_sub(0x2a60), 0x3dcc_cccd);
@@ -1295,6 +1280,26 @@ mod tests {
                 c.g[A3][0] = full64(&mut r);
             },
         );
+    }
+
+    // An allocation that failed (a null modifier): the words land where the old body put them,
+    // through views, and no typed part is made there.
+    #[test]
+    fn a_null_spline_modifier_is_not_adopted() {
+        let mut c = crate::difftest::fresh();
+        prepare(&mut c, 0, 0x0035_9460);
+        put32(&mut c, SPL_DESC + DESC_SPEED, 1.0f32.to_bits());
+        put32(&mut c, SPL_DESC + DESC_FLAG, 1);
+        assert_eq!(
+            spline_modifier_ctor(&mut c, 0, SPL_DESC as u64).ok(),
+            Some(0)
+        );
+        assert!(c.live_object::<SplineModifier>(0).is_none());
+        assert!(c.live_object::<SplineCursor>(SPLINE_CURSOR_AT).is_none());
+        assert_eq!(c.bus.read32(0), SPLINE_MODIFIER_VTABLE);
+        // `start` (+0x54) and `root_transform_dirty` (+0x58) through the views.
+        assert_eq!(c.bus.read32(0x54), 1);
+        assert_eq!(c.bus.read32(0x58), 1);
     }
 
     // --- MultiParticle_CreateEmitter. ---------------------------------------------------------
