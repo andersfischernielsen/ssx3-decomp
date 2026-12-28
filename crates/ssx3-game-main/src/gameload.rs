@@ -601,8 +601,8 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
             loop {
                 let race_ptr = module_ai(c, this);
                 let rider = ai_rider_entry(c, race_ptr, RiderTable::Players, i as u32);
-                let player = c.lw(rider.wrapping_add(RIDER_PLAYER_DATA));
-                let active = read_rider(c, player as u32, |x| x.is_local) != 0;
+                let player = ssx3_game_base::vbase::vbase(c, rider.wrapping_add(RIDER_PLAYER_DATA));
+                let active = read_rider(c, player, |x| x.is_local) != 0;
                 if active {
                     let p_full = call_full(
                         c,
@@ -651,8 +651,9 @@ pub fn game_module_check_pause_request(c: &mut Cpu, this_full: u64) -> R<u64> {
                 loop {
                     let race_ptr = module_ai(c, this);
                     let rider = ai_rider_entry(c, race_ptr, RiderTable::Players, i as u32);
-                    let player = c.lw(rider.wrapping_add(RIDER_PLAYER_DATA));
-                    let active = read_rider(c, player as u32, |x| x.is_local) != 0;
+                    let player =
+                        ssx3_game_base::vbase::vbase(c, rider.wrapping_add(RIDER_PLAYER_DATA));
+                    let active = read_rider(c, player, |x| x.is_local) != 0;
                     if active {
                         let p_full = call_full(
                             c,

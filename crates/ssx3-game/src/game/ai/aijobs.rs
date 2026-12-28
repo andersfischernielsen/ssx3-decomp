@@ -8,8 +8,10 @@
 
 use crate::call::{Flow, Unwound, gcall, gvcall};
 use ssx3_ee_rt::exec::Ctx;
+use ssx3_game_base::input::with_input;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_rider};
+use ssx3_game_base::vbase::vbase;
 
 #[cfg(test)]
 thread_local! {
@@ -106,7 +108,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
             [0x1950, 0x004a_0000 + 0x1108, 0x8000_0000, 0],
         )?;
         let obj = gcall(c, 0x0012_5c70, [mem, 1])?; // Player_ctor
-        let rider = if obj == 0 { 0 } else { c.lw(obj + 0x18) as u32 };
+        let rider = if obj == 0 { 0 } else { vbase(c, obj + 0x18) };
         let slot = ai_slot(c, i as usize, 6)?;
         c.object::<Ai>(this).riders[slot] = rider;
         with_rider(c, rider, |r| {
@@ -126,7 +128,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
             if host { i == 1 } else { i == 0 }
         };
         if !net {
-            c.sw(input + 4, map as u64);
+            with_input(c, input, |i| i.map = map);
             with_player_fields(c, obj + OWN_FIELDS, |p| {
                 p.input = input;
                 p.pad = device;
@@ -134,7 +136,7 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
             let r = c.read_object::<Ai, _>(this, |a| a.riders[slot]);
             with_rider(c, r, |r| r.view_index = id as i32);
         } else if !remote_pad {
-            c.sw(input + 4, map as u64);
+            with_input(c, input, |i| i.map = map);
             let game = c.lw(app + 0x84) as u32;
             let sync = c.read_object::<GameModule, _>(game, |g| g.input_sync);
             let v = gcall(c, 0x0023_7140, [sync, input])?; // InputSync_AddLocalPad
@@ -152,12 +154,12 @@ pub(crate) async fn ai_create_players(cx: &mut Ctx, this: u32) -> Flow {
                 p.pad = 0;
             });
         }
-        let rider = c.lw(obj + 0x18) as u32;
+        let rider = vbase(c, obj + 0x18);
         gcall(c, 0x0011_bb40, [rider])?; // Rider_CreateFocusBox
-        let rider = c.lw(obj + 0x18) as u32;
+        let rider = vbase(c, obj + 0x18);
         gcall(c, 0x0011_bb98, [rider])?; // Rider_CreateRiderMetrix
         gcall(c, 0x0012_b498, [this, obj, i])?; // AI_ApplyPlayerRiderSettings
-        let rider = c.lw(obj + 0x18) as u32;
+        let rider = vbase(c, obj + 0x18);
         with_rider(c, rider, |r| r.boost_power_bar = 0.0);
         let slot_rider = c.read_object::<Ai, _>(this, |a| a.riders[slot]);
         #[cfg(test)]
