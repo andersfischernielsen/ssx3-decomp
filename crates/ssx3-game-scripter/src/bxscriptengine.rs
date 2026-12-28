@@ -1736,17 +1736,6 @@ const COLLECT_MAX: u32 = 0x1e;
 /// The binding's vtable slot `AcceptCommand` (`+0x28`: `{ delta, fn }`).
 const BINDING_SLOT_ACCEPT: u32 = 5;
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// writes); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// `void ScriptEngine_ResumeAllSeqs(ScriptEngine* engine)` (0x2826b8): resume the sequence
 /// player.
 pub fn script_engine_resume_all_seqs(c: &mut Cpu, engine: u32) -> R<()> {
@@ -1788,17 +1777,20 @@ pub fn script_engine_get_process_user_data(c: &mut Cpu, engine: u32, id: u32) ->
 pub fn script_engine_find_command_handler(c: &mut Cpu, engine: u32, obj: u32, cmd: u32) -> R<u32> {
     let owner = read_script_player_entity(c, obj, |e| e.owner);
     let key = read_player(c, owner, |p| p.id as u32);
-    framed(c, 0x100, |c, buf| {
+    // The bindings `CollectFreeBindings` writes: guest memory, read once after the call.
+    let bindings: Vec<u32> = ssx3_game_base::scratch::lend(c, 0x100, |c, buf| -> R<Vec<u32>> {
         let count = gcall(c, COLLECT_FREE_BINDINGS, [engine, key, buf, COLLECT_MAX])? as i32;
-        for i in 0..count {
-            let binding = rd32(c, buf.wrapping_add((i as u32).wrapping_mul(4)));
-            let accepted = gvcall(c, binding, 0, BINDING_SLOT_ACCEPT, &[obj, cmd, COLLECT_MAX])?;
-            if accepted != 0 {
-                return Ok(binding);
-            }
+        Ok((0..count.max(0) as u32)
+            .map(|i| rd32(c, buf.wrapping_add(i.wrapping_mul(4))))
+            .collect())
+    })?;
+    for binding in bindings {
+        let accepted = gvcall(c, binding, 0, BINDING_SLOT_ACCEPT, &[obj, cmd, COLLECT_MAX])?;
+        if accepted != 0 {
+            return Ok(binding);
         }
-        Ok(0)
-    })
+    }
+    Ok(0)
 }
 
 /// `void ScriptBinding_Apply(...)` (0x284878): the base class does nothing.

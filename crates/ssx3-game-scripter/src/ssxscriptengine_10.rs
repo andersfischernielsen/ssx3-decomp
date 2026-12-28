@@ -22,7 +22,8 @@
 //! division); the float arguments of a callee travel in `f12` as the old bodies left them.
 //!
 //! The view's frame record (what `ScriptView_ReadFields` fills: the count of active cameras and
-//! the first camera node) lives in a scratch stack buffer of the old frame's size.
+//! the first camera node) is lent guest memory of the old frame's size (`scratch::lend`), read
+//! once after the last call that gets its address.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! saved registers (including `f20`..`f22`), the scratch values the old bodies left in registers
@@ -37,6 +38,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::read_audio;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::{read_cam_mgr, read_script_obj_camera, with_cam_mgr};
 use ssx3_game_base::vbase::vbase;
 
@@ -66,16 +68,6 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
         c.g[RA][0] = ra;
         c.pc = ra as u32;
     }
-}
-
-/// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
-fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
 }
 
 /// A call with the registers `t0..t3` (the fifth to eighth argument) set too.
@@ -303,7 +295,8 @@ fn end_transition(c: &mut Cpu, this: u32) {
 ///
 /// PS2 float rules (`FpuF32`, the old body's operation order): the weights reach the cameras.
 pub fn script_view_obj_tick(c: &mut Cpu, this: u32, obj: u32, cur: FpuF32, dt: FpuF32) -> R<()> {
-    scratch(c, FRAME_SIZE, |c, frame| {
+    // The frame record `ScriptView_ReadFields` fills and the cut reads: guest memory.
+    let (count, node) = lend(c, FRAME_SIZE, |c, frame| -> R<(u32, u32)> {
         gcall(c, VIEW_READ_FIELDS, [obj, frame])?;
         let params = gcall(c, VIEW_GET_PARAMS, [obj])?;
         if c.lb(params) != 0 {
@@ -337,31 +330,34 @@ pub fn script_view_obj_tick(c: &mut Cpu, this: u32, obj: u32, cur: FpuF32, dt: F
                 with_cam_mgr(c, this, |m| m.beat_occurred = 1);
             }
         }
-        if rd32(c, frame.wrapping_add(FRAME_COUNT)) == 0 {
-            return Ok(());
-        }
-        if read_cam_mgr(c, this, |m| m.in_transition) == 0 {
-            return Ok(());
-        }
-        let node = rd32(c, frame.wrapping_add(FRAME_NODE));
-        let custom = rd32(c, node.wrapping_add(N_CUSTOM));
-        let kind = c.lb(custom) as u8;
-        if kind > T_CUT {
-            return Ok(());
-        }
-        match kind {
-            T_CAMERA_BLEND => tick_camera_blend(c, this, node, cur),
-            T_CROSS_FADE => {
-                let in_use = advance_transition(c, this, dt)? as i32;
-                if in_use <= 0 {
-                    end_transition(c, this);
-                }
-                Ok(())
+        Ok((
+            rd32(c, frame.wrapping_add(FRAME_COUNT)),
+            rd32(c, frame.wrapping_add(FRAME_NODE)),
+        ))
+    })?;
+    if count == 0 {
+        return Ok(());
+    }
+    if read_cam_mgr(c, this, |m| m.in_transition) == 0 {
+        return Ok(());
+    }
+    let custom = rd32(c, node.wrapping_add(N_CUSTOM));
+    let kind = c.lb(custom) as u8;
+    if kind > T_CUT {
+        return Ok(());
+    }
+    match kind {
+        T_CAMERA_BLEND => tick_camera_blend(c, this, node, cur),
+        T_CROSS_FADE => {
+            let in_use = advance_transition(c, this, dt)? as i32;
+            if in_use <= 0 {
+                end_transition(c, this);
             }
-            T_CUT => Ok(()),
-            _ => tick_fade(c, this, node, cur, dt),
+            Ok(())
         }
-    })
+        T_CUT => Ok(()),
+        _ => tick_fade(c, this, node, cur, dt),
+    }
 }
 
 /// The camera blend: the transition ends once the overlap is over (or at once when the other
