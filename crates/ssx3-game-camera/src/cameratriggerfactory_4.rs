@@ -36,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{read_chase, with_chase};
 use ssx3_game_base::tick;
 
@@ -57,7 +58,9 @@ const CHASE_INIT_FROM_RIDER: u32 = 0x0016_6550;
 
 /// An algorithm's method table.
 const ALGORITHM_VTABLE: u32 = 0x10;
-/// The target's owner pointer and the rider object inside the owner.
+/// The target's owner pointer (`camera_target::RiderCameraTarget`'s rider) and the rider object
+/// inside the owner.
+#[cfg(test)]
 const TARGET_OWNER: u32 = 0x4;
 const RIDER_OBJECT: u32 = 0x6c0;
 /// The rider's `getCurrentAlgorithm` virtual slot (7) and the algorithm's notify slot (5).
@@ -300,7 +303,7 @@ pub fn spoke_chase_camera_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
 /// target's owner) is `id`; the old bodies compare the whole 64-bit `v0` with the 64-bit id.
 fn rider_matches(c: &mut Cpu, this: u32, id: u64) -> R<bool> {
     let target = read_chase(c, this, |a| a.target);
-    let owner = rd32(c, target.wrapping_add(TARGET_OWNER));
+    let owner = target_rider(c, target);
     gvcall(
         c,
         owner.wrapping_add(RIDER_OBJECT),
@@ -471,7 +474,7 @@ fn lit(c: &mut Cpu, off: i32) -> VuF32 {
 /// The followed rider's motion state (the whole 64-bit `v0`).
 fn rider_motion_state(c: &mut Cpu, this: u32) -> R<u64> {
     let target = read_chase(c, this, |a| a.target);
-    let rider = rd32(c, target.wrapping_add(TARGET_OWNER));
+    let rider = target_rider(c, target);
     gcall(c, RIDER_GET_MOTION_STATE, [rider])?;
     Ok(c.g[V0][0])
 }
@@ -481,7 +484,7 @@ fn rider_motion_state(c: &mut Cpu, this: u32) -> R<u64> {
 /// times `gp - 0x5e08`.
 pub fn spoke_chase_camera_algorithm_get_focus_point_value(c: &mut Cpu, this: u32) -> R<V4> {
     let target = read_chase(c, this, |a| a.target);
-    let owner = rd32(c, target.wrapping_add(TARGET_OWNER));
+    let owner = target_rider(c, target);
     let p = gvcall(
         c,
         owner.wrapping_add(RIDER_OBJECT),
@@ -985,7 +988,8 @@ mod tests {
     const SPOKE_FOCUS: u32 = 0x20;
     const SPOKE_EYE: u32 = 0x40;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale};
+    use ssx3_game_base::camera_target::RiderCameraTarget;
 
     const SEEDS: u32 = 64;
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row
@@ -1782,6 +1786,13 @@ mod tests {
         put64(c, RESET_ANS64, ans);
         c.g[A0][0] = sx(OBJ);
         c.g[A1][0] = id;
+        live_target(c, r, RESET_TARGET);
+    }
+
+    /// Half the seeds: the rider camera target at `at` is a live typed object with a wrong rider
+    /// word behind it (after the fixture's last write to it).
+    fn live_target(c: &mut Cpu, r: &mut Rng, at: u32) {
+        maybe_stale::<RiderCameraTarget>(c, r, at);
     }
 
     /// Both branches (rider index equals/does not equal id, including noncanonical high words in
@@ -1999,6 +2010,7 @@ mod tests {
             &|c, r, seed| {
                 spoke_setup(c, r, seed);
                 args(c, &[S_OUT, S_THIS]);
+                live_target(c, r, S_TARGET);
             },
             spoke_map,
         );
@@ -2030,6 +2042,7 @@ mod tests {
                     put_vec4(c, S_QREST, tiny);
                 }
                 args(c, &[S_OUT, S_THIS, S_IN]);
+                live_target(c, r, S_TARGET);
             },
             spoke_map,
         );
@@ -2055,6 +2068,7 @@ mod tests {
                 put_vec4(c, S_THIS + SPOKE_FOCUS, focus);
                 put_vec4(c, S_THIS + SPOKE_EYE, eye);
                 args(c, &[S_THIS]);
+                live_target(c, r, S_TARGET);
             },
             spoke_map,
         );
@@ -2076,6 +2090,7 @@ mod tests {
                 let id = ids[(seed as usize / 3 + seed as usize % 2) % ids.len()];
                 c.g[A0][0] = sx(S_THIS);
                 c.g[A1][0] = id;
+                live_target(c, r, S_TARGET);
             },
             spoke_map,
         );

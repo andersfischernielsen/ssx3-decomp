@@ -30,6 +30,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{
     GameCamera, GameModule, read_air_predictor, read_chase, read_rider, with_chase,
 };
@@ -111,7 +112,8 @@ const CAMS_FIRST: u32 = 4;
 const CAM_CONTROLLER_A: u32 = 0xa4;
 const CONTROLLER_INPUT: u32 = 0xc;
 
-// The rider camera target.
+// The rider camera target (`camera_target::RiderCameraTarget`): its rider.
+#[cfg(test)]
 const TARGET_RIDER: u32 = 0x4;
 
 // The algorithm (`ChaseCameraAlgorithm` and the manual cameras).
@@ -306,11 +308,6 @@ fn algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
 }
 
 // --- The rider camera target's getters. -------------------------------------------------------
-
-/// The rider of a camera target (`*(target + 4)`).
-fn target_rider(c: &mut Cpu, target: u32) -> u32 {
-    rd32(c, target + TARGET_RIDER)
-}
 
 /// `float RiderCameraTarget_GetSteer(target)` (0x15f640): the rider's `+0x1f0`.
 pub fn rider_camera_target_get_steer(c: &mut Cpu, target: u32) -> FpuF32 {
@@ -1428,6 +1425,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_game_base::camera_target::RiderCameraTarget;
     use ssx3_game_base::replay::adopt_replay;
 
     const SEEDS: u32 = 200;
@@ -1821,6 +1819,8 @@ mod tests {
         put32(c, RIDER + RIDER_STATE, STATE);
         fill(c, r, STATE, 0x40);
         args(c, &[TARGET]);
+        // Half the seeds: the target is a live typed object with a wrong rider word behind it.
+        crate::difftest::maybe_stale::<RiderCameraTarget>(c, r, TARGET);
     }
 
     macro_rules! float_getter_test {

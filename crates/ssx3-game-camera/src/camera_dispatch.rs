@@ -8,6 +8,7 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, SP, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::{target_rider, with_rider_camera_target};
 use ssx3_game_base::race::{GameCamera, read_chase, read_rider};
 
 const COMPUTE_VIEW: u32 = 0x0015_e668;
@@ -27,8 +28,7 @@ const ALGORITHM_POST_UPDATE: u32 = 0x40;
 const MANUAL_ALGORITHMS: u32 = 8;
 const CHASE_TARGET: u32 = 0x20;
 
-/// `RiderCameraTarget` rider and the interface at the rider's +0x6c0.
-const TARGET_RIDER: u32 = 4;
+/// The interface at the rider's +0x6c0 (the rider is `camera_target::RiderCameraTarget`'s).
 const RIDER_INTERFACE: u64 = 0x6c0;
 const RIDER_VELOCITY: u32 = 0x10;
 const RIDER_INDEX: u32 = 0x38;
@@ -130,7 +130,7 @@ fn a_set_controller(c: &mut Cpu) {
 fn set_target_rider(c: &mut Cpu, camera: Addr, rider: u32) -> Flow {
     let chase = Addr(c.read_object::<GameCamera, _>(camera.0, |g| g.chase_controller));
     let target = Addr(chase.off(CHASE_TARGET).read_u32(c));
-    target.off(TARGET_RIDER).write_u32(c, rider);
+    with_rider_camera_target(c, target.0, |t| t.rider = rider);
     // The game reads the controller again after the store.
     let chase = word(c.read_object::<GameCamera, _>(camera.0, |g| g.chase_controller));
     abi::set_reg(c, A1, chase);
@@ -145,7 +145,7 @@ fn a_set_target_rider(c: &mut Cpu) {
 
 /// Copy the rider's hip position to `out`, which the callee gets in a0.
 fn target_position(c: &mut Cpu, target: Addr) -> Flow {
-    let rider = target.off(TARGET_RIDER).lw(c);
+    let rider = word(target_rider(c, target.0));
     abi::set_reg(c, A1, rider);
     call_ptr(c, GET_HIPS_POSITION, 0x0015_f580)
 }
@@ -165,7 +165,7 @@ pub(crate) fn velocity_value(
     c: &mut Cpu,
     target: Addr,
 ) -> Result<crate::ps2f::Vec4, crate::call::Unwound> {
-    let rider = target.off(TARGET_RIDER).lw(c);
+    let rider = word(target_rider(c, target.0));
     let interface = abi::addu(rider, RIDER_INTERFACE);
     let table = Addr(interface as u32).lw(c);
     let method = VSlot::read(c, table, RIDER_VELOCITY);
@@ -237,7 +237,7 @@ fn chase_reset(c: &mut Cpu, algorithm: u64) -> Flow {
     let delta = reset.lh(c);
     let object = abi::addu(algorithm, delta);
 
-    let rider = target.off(TARGET_RIDER).lw(c);
+    let rider = word(target_rider(c, target.0));
     let interface = abi::addu(rider, RIDER_INTERFACE);
     let rider_table = Addr(interface as u32).lw(c);
     let index = VSlot::read(c, rider_table, RIDER_INDEX);
@@ -288,11 +288,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::{
-        DATA, RA as CALLER, Rng, adopt_stale, elf_image, fakes, fill, put_vec, store32,
+        DATA, RA as CALLER, Rng, adopt_stale, elf_image, fakes, fill, maybe_stale, put_vec, store32,
     };
     use crate::ssx3_ee::{s00, s01, s02};
     use ssx3_ee_rt::cpu::reg::{A3, T0, T1, T2, T3};
     use ssx3_ee_rt::vu0::Src;
+    use ssx3_game_base::camera_target::RiderCameraTarget;
     use ssx3_game_base::race::Rider;
     use std::ptr::addr_of_mut;
 
@@ -627,6 +628,11 @@ pub(crate) mod tests {
                 c.g[A0][0] = wide(&mut r, CAMERA);
                 let rider = if aliased { OTHER_CONTROLLER } else { RIDER };
                 c.g[A1][0] = wide(&mut r, rider);
+                // Half the plain shapes: the target is a live typed object with a wrong rider
+                // word behind it (the aliased one overlaps the camera, which stays raw here).
+                if !aliased {
+                    maybe_stale::<RiderCameraTarget>(c, &mut r, TARGET);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -647,6 +653,7 @@ pub(crate) mod tests {
                 c.bus.write32(TARGET + 4, shape << 31 | RIDER);
                 c.g[A0][0] = wide(&mut r, OUT);
                 c.g[A1][0] = wide(&mut r, TARGET);
+                maybe_stale::<RiderCameraTarget>(c, &mut r, TARGET);
             },
             fakes::kernel_map,
             &[],
@@ -679,6 +686,7 @@ pub(crate) mod tests {
                 if shape % 3 == 2 && shape > 2 {
                     adopt_stale::<Rider>(c, RIDER);
                 }
+                maybe_stale::<RiderCameraTarget>(c, &mut r, TARGET);
             },
             fakes::kernel_map,
             &[],
@@ -750,6 +758,7 @@ pub(crate) mod tests {
                 slot(c, 0x0045_83a8, 0x38, -0x6c0, 0x0014_0b80, shape);
                 c.bus.write32(VELOCITY + 0x40, 0x8000_0003);
                 c.g[A0][0] = wide(&mut r, ALGORITHM);
+                maybe_stale::<RiderCameraTarget>(c, &mut r, TARGET);
             },
             fakes::kernel_map,
             &[],

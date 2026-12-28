@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::target_rider;
 
 type R<T> = Result<T, Unwound>;
 /// Four VU lanes (x, y, z, w).
@@ -101,7 +102,9 @@ const ACT_FORWARD_OFFSET: u32 = 0x20;
 const ACT_MODE: u32 = 0x24;
 const ACT_POINT: u32 = 0x28;
 
-// The camera target (`RiderCameraTarget`; the rider pointer at `+0x4`) and its v-table.
+// The camera target (`camera_target::RiderCameraTarget`; the rider pointer at `+0x4`) and its
+// v-table.
+#[cfg(test)]
 const TARGET_RIDER: u32 = 0x4;
 /// The rider's `cBeing` object inside the rider (`+0x6c0`, its v-table at its first word).
 const RIDER_CAMERA_OBJ: u32 = 0x6c0;
@@ -352,7 +355,7 @@ pub fn bounded_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
 pub fn bounded_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, rider: u64) -> R<()> {
     framed(c, 0xc0, |c, buf| {
         let target = rd32(c, this + SELF_TARGET);
-        let owner = rd32(c, target + TARGET_RIDER);
+        let owner = target_rider(c, target);
         let being = owner + RIDER_CAMERA_OBJ;
         let (index_fn, this_arg) = slot(c, being, 0, RIDER_SLOT_INDEX);
         let got = call_one_full(c, index_fn, this_arg)?;
@@ -447,8 +450,9 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{DATA, GAME_GP, Rng, SP, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, SP, adopt_stale, fill, put_vec};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::camera_target::RiderCameraTarget;
 
     const SEEDS: u32 = 192;
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row
@@ -843,7 +847,14 @@ mod tests {
             ssx3_ee::s02::f_001744b0__generated,
             a_bounded_camera_algorithm_reset_for_rider,
             SEEDS,
-            &|c, seed| reset_fixture(c, seed),
+            &|c, seed| {
+                reset_fixture(c, seed);
+                // Half the seeds: both targets are live typed objects with wrong rider words.
+                if (seed / 8 + seed) % 2 == 1 {
+                    adopt_stale::<RiderCameraTarget>(c, TARGET);
+                    adopt_stale::<RiderCameraTarget>(c, ALT_TARGET);
+                }
+            },
         );
     }
 }

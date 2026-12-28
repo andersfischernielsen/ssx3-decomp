@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{read_chase, with_chase};
 
 type R<T> = Result<T, Unwound>;
@@ -71,7 +72,8 @@ const ZERO_DIRECTION: u32 = 0x004f_f120;
 /// The 12-byte constant copied into a bounded-camera action (`D_004FF0D8`).
 const ACTION_BOUNDED_CONST: u32 = 0x004f_f0d8;
 
-// Chase camera algorithm object (`ChaseCameraAlgorithm`).
+// The rider camera target's rider (`camera_target::RiderCameraTarget`).
+#[cfg(test)]
 const TARGET_RIDER: u32 = 0x4;
 
 /// The target's vtable slots (byte offsets).
@@ -254,7 +256,7 @@ pub fn chase_camera_algorithm_gather_rider_state(
         // Target velocity into the frame's first quad, and the rider's motion state.
         target_out_call(c, me, SLOT_VELOCITY, buf)?;
         let obj = read_chase(c, me, |a| a.target);
-        let rider = rd32(c, obj.wrapping_add(TARGET_RIDER));
+        let rider = target_rider(c, obj);
         gcall(c, RIDER_GET_MOTION_STATE, [rider])?;
         let mode = c.g[V0][0];
 
@@ -703,7 +705,8 @@ mod tests {
     const SMOOTHED_VEL: u32 = 0x100;
     const LAST_VELOCITY: u32 = 0x1b0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use crate::difftest::{DATA, GAME_GP, Rng, fill, maybe_stale, put_vec};
+    use ssx3_game_base::camera_target::RiderCameraTarget;
 
     const SEEDS: u32 = 160;
     /// This module's gate word and magic (the real bodies run when the gate is off).
@@ -1068,6 +1071,8 @@ mod tests {
                     c.f[12 + i] = u.to_bits();
                 }
                 args(c, &[G_CAM, G_OUT]);
+                // Half the seeds: the target is a live typed object with a wrong rider word.
+                maybe_stale::<RiderCameraTarget>(c, r, G_TARGET);
             },
         );
     }
