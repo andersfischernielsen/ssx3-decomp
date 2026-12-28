@@ -775,3 +775,7 @@ kernel services the function no longer uses, and anything uncertain.
   `ssx3-game-base`, or hook a gated fake that runs the test crate's own adapter.
 - A stale argument register a callee never reads (`Math_Asin`/`Math_Sin` take only `f12`) differs
   once the caller is a value core; blank those lanes on both sides with `Map::As`.
+- `adopt_stale` inverts the guest bytes under the adopted object: no other fixture object may
+  overlap it (check each struct's full size against the neighbouring constants), and every fake
+  that reads an adoptable word reads it through the typed helper (`vbase`, `read_*`) or
+  `peek_span`, never `c.bus.read32`/`c.lw`.
