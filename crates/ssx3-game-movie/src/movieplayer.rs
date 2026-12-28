@@ -1230,7 +1230,7 @@ fn a_read_save_chunk(c: &mut Cpu) {
 //
 // Hand-written replacements typed from the generated twins (the C++ names are in the doc lines).
 // Buffers a callee fills or reads (strings, the camera's matrices, the box handed to
-// `ClipBoundBox`) live in a scratch block just below `sp` ([`scratch`]); the occlusion math is
+// `ClipBoundBox`) are lent guest memory (`scratch::lend`); the occlusion math is
 // VU0 macro code (`VuF32`, same operation order as the generated body) and FPU code (`FpuF32`).
 // Not reproduced on purpose: cycle charges, stack frames, the VU0 registers and accumulator the
 // bodies leave behind, the FPU registers (`f12`/`f13` included, which the old `BuildVisible`
@@ -1238,6 +1238,7 @@ fn a_read_save_chunk(c: &mut Cpu) {
 
 use crate::ps2f::VuF32;
 use ssx3_ee_rt::cpu::sx;
+use ssx3_game_base::scratch::lend;
 
 /// `cUStr_FromAscii(dst, ascii)` (wide string from an ASCII literal).
 const USTR_FROM_ASCII: u32 = 0x002c_2540;
@@ -1348,16 +1349,6 @@ mod cam_slot {
     pub const CLIP_BOUND_BOX: u32 = 0x2e8 / 8;
 }
 
-/// Run `f` with `size` bytes of scratch stack at `base` (below `sp`, so callees keep off it).
-fn scratch<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let saved = c.g[SP][0];
-    let base = (saved as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base)?;
-    c.g[SP][0] = saved;
-    Ok(r)
-}
-
 /// `int MCManager_GetSlotFreeSpace(this, slot)` (0x2419d8): the free space of the slot's device
 /// record.
 pub fn get_slot_free_space(c: &mut Cpu, this: u32, slot: u32) -> u32 {
@@ -1380,7 +1371,7 @@ pub fn format_slot_total_space(c: &mut Cpu, this: u32, slot: u32, dst: u32) -> R
             return Ok(());
         }
     }
-    scratch(c, 0x400, |c, base| {
+    lend(c, 0x400, |c, base| {
         let unit = base;
         let fmt = base + 0x200;
         gcall(c, USTR_FROM_ASCII, [unit, STR_TOTAL_UNIT])?;
@@ -1450,7 +1441,7 @@ pub fn get_save_type_tag(c: &mut Cpu, mode: u32, buf: u32) -> R<()> {
 /// `void MCManager_FormatSlotName(this, dst, n)` (0x241dc8): the slot name's format text,
 /// formatted with `n + 1` into `dst`.
 pub fn format_slot_name(c: &mut Cpu, dst: u32, n: u32) -> R<()> {
-    scratch(c, 0x200, |c, buf| {
+    lend(c, 0x200, |c, buf| {
         gcall(c, USTR_FROM_ASCII, [buf, STR_SLOT_NAME])?;
         gcall(c, USTR_SPRINTF, [dst, buf, n.wrapping_add(1)])?;
         Ok(())
@@ -1512,7 +1503,7 @@ pub fn begin_replay_write(c: &mut Cpu, this: u32) -> R<()> {
     let iface = gcall(c, BE_GET_INTERFACE, [be, 5])?;
     let system_save = gcall(c, BE_BUILD_SYSTEM_SAVE, [iface])?;
     let save_size = gcall(c, BE_SYSTEM_SAVE_SIZE, [iface, 5])?;
-    scratch(c, 0x520, |c, base| {
+    lend(c, 0x520, |c, base| {
         let (text, name, desc, fmt) = (base, base + 0x90, base + 0x120, base + 0x320);
         gcall(c, USTR_FROM_ASCII, [fmt, STR_REPLAY_FMT])?;
         gcall(c, GET_SAVE_TYPE_TAG, [this, 2, name, 0x82])?;
@@ -1691,8 +1682,8 @@ fn camera_slot(c: &mut Cpu, cam: u32, slot: u32) -> (u32, u32) {
 /// distance (`qsort`) and build and upload the planes of the nearest two.
 ///
 /// The eye is the view matrix's position row, negated (VU0) and carried through the matrix (FPU).
-/// The net matrix (written by the graphics manager into the scratch block), the box handed to
-/// `ClipBoundBox` and the eye (read by `BuildOccluderPlanes`) are in the scratch block. No callee
+/// The net matrix (written by the graphics manager into the lent block), the box handed to
+/// `ClipBoundBox` and the eye (read by `BuildOccluderPlanes`) are in one lent block. No callee
 /// but the sort reads or writes the manager.
 pub fn occlusion_man_build_visible(c: &mut Cpu, this: u32, bbox: u32) -> R<()> {
     let man = c.object::<OcclusionMan>(this);
@@ -1704,7 +1695,7 @@ pub fn occlusion_man_build_visible(c: &mut Cpu, this: u32, bbox: u32) -> R<()> {
     let mut node = man.head;
     let mut in_view = man.in_view;
     let mut count = 0;
-    scratch(c, 0x80, |c, base| {
+    lend(c, 0x70, |c, base| {
         let (matrix, eye_at, min_at, max_at) = (base, base + 0x40, base + 0x50, base + 0x60);
         // The net matrix: the result buffer comes first, then `this` and the camera.
         let cam = rd32(c, CAMERA);
@@ -2181,7 +2172,7 @@ fn begin_card_op(c: &mut Cpu, this: u32, mode: u32, last_file: u32, save: bool) 
     };
     let card = rd32(c, this + mgr::CARD);
     gvcall(c, card, 0, card_5::SET_DATA_SIZE, &[size, card])?;
-    scratch(c, 0x600, |c, base| {
+    lend(c, 0x600, |c, base| {
         let (desc, tag, fmt) = (base, base + 0x200, base + 0x400);
         gcall(c, USTR_FROM_ASCII, [fmt, STR_MATCH_FMT])?;
         gcall(c, GET_PRODUCT_CODE, [desc, 0x200])?;
@@ -2222,7 +2213,7 @@ pub fn set_data_size_wrapper(c: &mut Cpu, this: u32, size: u32) -> R<u32> {
 /// type the localised name of the game options, nothing for other values.
 pub fn format_save_desc(c: &mut Cpu, this: u32, n: u32, dst: u32) -> R<()> {
     match rd32(c, this + mgr_5::SAVE_MODE) as i32 {
-        0 | 1 => scratch(c, 0x300, |c, base| {
+        0 | 1 => lend(c, 0x300, |c, base| {
             let (tag, fmt) = (base, base + 0x100);
             gcall(c, USTR_FROM_ASCII, [fmt, STR_TITLE_FMT])?;
             let mode = rd32(c, this + mgr_5::SAVE_MODE);
@@ -2243,7 +2234,7 @@ pub fn format_save_desc(c: &mut Cpu, this: u32, n: u32, dst: u32) -> R<()> {
 /// above), formatted with the "SSX 3 %s" text and the name of the type (the replay's file name,
 /// the profile's player name, the game options), handed to the card object and kept at `+0x234`.
 pub fn build_save_title(c: &mut Cpu, this: u32, n: u32) -> R<()> {
-    scratch(c, 0x800, |c, base| {
+    lend(c, 0x800, |c, base| {
         let (title, tmp, fmt, name) = (base, base + 0x200, base + 0x400, base + 0x600);
         gcall(c, FORMAT_SAVE_DESC, [this, n, tmp])?;
         gcall(c, USTR_FROM_ASCII, [fmt, STR_SSX3_FMT])?;
@@ -3033,7 +3024,7 @@ pub fn format_slot_free_space(c: &mut Cpu, this: u32, slot: u32, dst: u32) -> R<
             return Ok(());
         }
     }
-    scratch(c, 0x400, |c, base| {
+    lend(c, 0x400, |c, base| {
         let unit = base;
         let fmt = base + 0x200;
         gcall(c, USTR_FROM_ASCII, [unit, STR_FREE_UNIT])?;
@@ -3356,7 +3347,7 @@ mod card_8 {
 /// state: a locale text with the current slot's name, or a plain locale text, or nothing.
 pub fn get_status_text(c: &mut Cpu, this: u32, out: u32, _n: u32) -> R<()> {
     gcall(c, USTR_FROM_ASCII, [out, text::STATUS_EMPTY])?;
-    scratch(c, 0x400, |c, base| {
+    lend(c, 0x400, |c, base| {
         let (num, num2) = (base, base + 0x200);
         let slot = rd32(c, this + mgr::SLOT);
         gcall(c, FORMAT_SLOT_NAME, [this, num, slot])?;
@@ -3453,7 +3444,7 @@ fn card_error_text(c: &mut Cpu, this: u32, idx: u32, dst: Option<u32>) -> R<Opti
         card_slot::SLOT_HAS_CARD,
         &[idx, dst.unwrap_or(0), card],
     )? != 0;
-    scratch(c, 0x200, |c, buf| {
+    lend(c, 0x200, |c, buf| {
         let (key, copy_name) = 'pick: {
             if !has {
                 break 'pick (Some(text::NO_CARD), false);
