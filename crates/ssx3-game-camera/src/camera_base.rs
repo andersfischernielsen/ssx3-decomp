@@ -4,7 +4,7 @@
 
 use crate::abi;
 use crate::call::{Unwound, call_ptr};
-use crate::camera_dispatch::with_frame;
+use crate::chase_view::returning;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
@@ -132,7 +132,7 @@ fn yaw(c: &mut Cpu, camera: Addr) -> Result<FpuF32, Unwound> {
 
 fn a_yaw(c: &mut Cpu) {
     let camera = Addr(abi::arg(c, 0));
-    with_frame(c, 0x40, |c| {
+    returning(c, |c| {
         let yaw = yaw(c, camera)?;
         abi::set_fret(c, yaw);
         Ok(())
@@ -250,7 +250,7 @@ fn a_update_matrices(c: &mut Cpu) {
 
 /// The base class update only rebuilds the matrices.
 fn a_update(c: &mut Cpu) {
-    with_frame(c, 0x10, |c| call_ptr(c, UPDATE_MATRICES, 0x0016_8070));
+    returning(c, |c| call_ptr(c, UPDATE_MATRICES, 0x0016_8070));
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[

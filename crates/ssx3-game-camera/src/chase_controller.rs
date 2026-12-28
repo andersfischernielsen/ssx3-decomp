@@ -2,12 +2,12 @@
 
 use crate::abi;
 use crate::call::{Flow, VSlot, call_ptr};
-use crate::camera_dispatch::{velocity_value, with_frame};
-use crate::chase_view::length;
+use crate::camera_dispatch::velocity_value;
+use crate::chase_view::{length, returning};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, S0, S1, S2, SP, V0, V1};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, S0, S1, S2, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{GameModule, read_algorithm_base};
@@ -90,20 +90,16 @@ fn a_set_override_algorithm(c: &mut Cpu) {
     let ctl = Addr(abi::arg(c, 0));
     let id = abi::arg64(c, 1);
     let context = abi::arg64(c, 2);
-    with_frame(c, 0x10, |c| set_override_algorithm(c, ctl, id, context));
+    returning(c, |c| set_override_algorithm(c, ctl, id, context));
 }
 
-/// The chase target's velocity method returns a vector by value. Keep its
-/// frame depth at the rider callback, including on an unwind.
+/// The chase target's velocity method returns a vector by value.
 fn rider_speed(c: &mut Cpu, ctl: Addr) -> Result<FpuF32, crate::call::Unwound> {
     let target = ctl.off(TARGET).lw(c);
     let table = Addr(target as u32).lw(c);
     let receiver = VSlot::read(c, table, TARGET_VELOCITY).this(target);
     abi::set_reg(c, A2, target);
-    let sp = abi::r32(c, SP);
-    abi::set_word(c, SP, sp.wrapping_sub(0x20));
     let velocity = velocity_value(c, Addr(receiver as u32))?;
-    abi::set_word(c, SP, sp);
     // The callback can replace the controller's target.
     let target = ctl.off(TARGET).lw(c);
     let speed = FpuF32(length(c, velocity).0);
@@ -160,7 +156,7 @@ fn update_auto_mode(c: &mut Cpu, controller: u64) -> Flow {
 
 fn a_update_auto_mode(c: &mut Cpu) {
     let controller = abi::arg64(c, 0);
-    with_frame(c, 0x50, |c| update_auto_mode(c, controller));
+    returning(c, |c| update_auto_mode(c, controller));
 }
 
 const WEIGHT: u32 = 4;
@@ -406,7 +402,7 @@ fn chase_cam_controller_update(c: &mut Cpu, mut controller: u64) -> Flow {
 
 fn a_chase_cam_controller_update(c: &mut Cpu) {
     let controller = abi::arg64(c, 0);
-    with_frame(c, 0x60, |c| chase_cam_controller_update(c, controller));
+    returning(c, |c| chase_cam_controller_update(c, controller));
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -435,11 +431,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chase_view::tests::stack_token;
     use crate::difftest::{
         DATA, GAME_GP, RA as CALLER, adopt_stale, elf_image, fakes, fill, fresh, put_vec, store32,
     };
     use crate::ssx3_ee::{s00, s01};
-    use ssx3_ee_rt::cpu::reg::{A3, RA, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A3, RA, SP, T0, T1, T2, T3};
     use ssx3_game_base::camera_target::RiderCameraTarget;
     use ssx3_game_base::race::Rider;
     use ssx3_game_base::replay::adopt_replay;
@@ -514,7 +511,8 @@ mod tests {
 
     fn log(c: &mut Cpu, base: u32) {
         for (i, reg) in LANES.into_iter().chain([V0, V1, AT, SP, RA]).enumerate() {
-            c.bus.write128(base + 16 * i as u32, abi::gpr128(c, reg));
+            let value = stack_token(abi::gpr128(c, reg));
+            c.bus.write128(base + 16 * i as u32, value);
         }
         for i in 0..20 {
             c.bus.write32(base + 0xd0 + 4 * i as u32, c.f[i]);
@@ -538,8 +536,8 @@ mod tests {
         }
         log(c, END);
         for i in (0..32).filter(|i| stop == 0 || !(16..24).contains(i)) {
-            c.bus
-                .write128(END + 0x200 + 16 * i as u32, abi::gpr128(c, i));
+            let value = stack_token(abi::gpr128(c, i));
+            c.bus.write128(END + 0x200 + 16 * i as u32, value);
         }
         if stop == 0 {
             for i in 20..32 {

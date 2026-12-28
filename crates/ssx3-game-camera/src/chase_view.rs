@@ -4,11 +4,11 @@
 
 use crate::abi;
 use crate::call::{Flow, VSlot, call_ptr};
-use crate::camera_dispatch::{velocity_value, with_frame};
+use crate::camera_dispatch::velocity_value;
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, SP, V0, V1};
+use ssx3_ee_rt::cpu::reg::{A0, A1, A2, AT, GP, RA, V0, V1};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, X, Y, Z};
 use ssx3_game_base::anim_model::read_model;
@@ -22,6 +22,16 @@ const ASIN: u32 = 0x0031_c128;
 const ATAN: u32 = 0x0031_c228;
 const ZERO: FpuF32 = FpuF32::ZERO;
 const ONE: FpuF32 = FpuF32::ONE;
+
+/// Run `body` and return to the caller with its `ra` put back. If a callee unwinds, `ra` stays as
+/// that call left it. The chase passes keep nothing on the guest stack (#408).
+pub(crate) fn returning(c: &mut Cpu, body: impl FnOnce(&mut Cpu) -> Flow) {
+    let ra = abi::reg(c, RA);
+    if body(c).is_ok() {
+        abi::set_reg(c, RA, ra);
+        abi::ret(c);
+    }
+}
 
 pub(crate) fn gp_float(c: &mut Cpu, below: u32) -> FpuF32 {
     Addr(abi::r32(c, GP).wrapping_sub(below)).read_fpu(c)
@@ -133,12 +143,12 @@ fn pitch(c: &mut Cpu, orientation: Vec4) -> Flow {
 
 fn a_get_pitch(c: &mut Cpu) {
     let orientation = Addr(abi::arg(c, 0)).off(0x30).read_vec4(c);
-    with_frame(c, 0x20, |c| pitch(c, orientation));
+    returning(c, |c| pitch(c, orientation));
 }
 
 fn a_reset_default_chase(c: &mut Cpu) {
     let algorithm = Addr(abi::arg(c, 0)).off(0xc0);
-    with_frame(c, 0x10, |c| {
+    returning(c, |c| {
         abi::set_word(c, A0, algorithm.0);
         call_ptr(c, 0x0016_6f28, 0x0015_e040)
     });
@@ -335,7 +345,7 @@ fn compute_angles(c: &mut Cpu, algorithm: Addr) -> Flow {
 
 fn a_compute_angles(c: &mut Cpu) {
     let algorithm = Addr(abi::arg(c, 0));
-    with_frame(c, 0x60, |c| compute_angles(c, algorithm));
+    returning(c, |c| compute_angles(c, algorithm));
 }
 
 const PRESETS: Addr = Addr(0x004c_53e0);
@@ -362,11 +372,8 @@ fn speed_factor(c: &mut Cpu, velocity: Vec4) -> FpuF32 {
 }
 
 fn request_shake(c: &mut Cpu, camera: u64, target: Addr, boost: FpuF32) -> Flow {
-    // Fold the target's slot 3, keeping its frame for the rider interface.
-    let frame = abi::r32(c, SP);
-    abi::set_word(c, SP, frame.wrapping_sub(0x20));
+    // Fold the target's slot 3 (the rider interface's velocity, by value).
     let velocity = velocity_value(c, target)?;
-    abi::set_word(c, SP, frame);
     let strength = speed_factor(c, velocity);
     let high = gp_float(c, 0x6c78);
     c.f[0] = high.0;
@@ -451,7 +458,7 @@ fn update_shake(c: &mut Cpu, camera: u64) -> Flow {
 
 fn a_update_shake(c: &mut Cpu) {
     let camera = abi::arg64(c, 0);
-    with_frame(c, 0x70, |c| update_shake(c, camera));
+    returning(c, |c| update_shake(c, camera));
 }
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
@@ -483,10 +490,11 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 pub(crate) mod tests {
     use super::*;
     use crate::difftest::{
-        DATA, GAME_GP, RA as CALLER, adopt_stale, elf_image, fakes, fill, fresh, put_vec,
+        DATA, GAME_GP, RA as CALLER, SP as STACK, adopt_stale, elf_image, fakes, fill, fresh,
+        put_vec,
     };
     use crate::ssx3_ee::{s00, s01, s02, s10};
-    use ssx3_ee_rt::cpu::reg::{A3, RA, T0, T1, T2, T3};
+    use ssx3_ee_rt::cpu::reg::{A3, RA, SP, T0, T1, T2, T3};
     use ssx3_game_base::camera_target::RiderCameraTarget;
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
@@ -520,12 +528,27 @@ pub(crate) mod tests {
     /// The rider's forward row (`matrix[1]`).
     const FORWARD: u32 = 0x1b0;
 
+    /// A register as the journals record it: a stack address (anywhere in the window below the
+    /// fixture's `sp`, or at it) is one token; the old bodies open frames there, the typed ones
+    /// keep nothing on the guest stack (#408).
+    pub(crate) fn stack_token(v: u128) -> u128 {
+        let lo = v as u64;
+        let sign = lo >> 32;
+        let at = lo as u32;
+        if (sign == 0 || sign == 0xffff_ffff) && (STACK - 0x4000..=STACK).contains(&at) {
+            (v & !u128::from(u64::MAX)) | u128::from(STACK)
+        } else {
+            v
+        }
+    }
+
     fn journal(c: &mut Cpu, at: u32) {
         for (i, reg) in [A0, A1, A2, A3, T0, T1, T2, T3, V0, V1, AT, SP, RA]
             .into_iter()
             .enumerate()
         {
-            c.bus.write128(at + i as u32 * 16, abi::gpr128(c, reg));
+            let value = stack_token(abi::gpr128(c, reg));
+            c.bus.write128(at + i as u32 * 16, value);
         }
         for i in 0..20 {
             c.bus.write32(at + 0xd0 + 4 * i as u32, c.f[i]);

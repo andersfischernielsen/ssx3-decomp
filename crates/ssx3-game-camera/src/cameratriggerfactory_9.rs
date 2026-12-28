@@ -8,8 +8,8 @@
 //! register-level (the rider's virtual position / velocity / front getters, `Math_Atan`,
 //! `Math_SinCos`, `Mat4_ToPosQuat` and the base destructor) stay `gcall`s by address (or through
 //! the vtable entries read in the old order), so the call logs match the old bodies'. Buffers a
-//! callee fills or reads (the three rider vectors and the sine / cosine pairs) live in a scratch
-//! frame at the old offsets and sizes.
+//! callee fills or reads (the three rider vectors, the sine / cosine pairs and the view matrix)
+//! are lent guest memory (`scratch::lend`), read back once into Rust values.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order (including the
 //! truncating `cvt.w.s` floor correction of `Wrap`), and the VU0 macro code (vector add,
@@ -18,10 +18,9 @@
 //! are read from guest memory at their `gp`-relative addresses, and the fixed vectors at
 //! `0x4ff150`, `0x4ff160` and `0x4ff1a0` are read from guest memory as the old bodies do.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames (except the scratch buffers above),
-//! VU0 register / accumulator leftovers, FCC leftovers, and the registers the old bodies left
-//! stale for callees that do not read them (the rider getters' integer tail and the `a2`/`a3`
-//! lanes of the math calls; the `f13` lane is never written by the update, and `GetView` keeps
+//! Not reproduced on purpose: cycle charges, stack frames, VU0 register / accumulator
+//! leftovers, FCC leftovers, and the registers the old bodies left stale for callees that do
+//! not read them (the rider getters' integer tail and the `a2`/`a3` lanes of the math calls; the `f13` lane is never written by the update, and `GetView` keeps
 //! the `f12`/`f13` products the rotation leaves behind). Kernel services: none.
 
 use crate::abi::{arg, arg64};
@@ -29,8 +28,8 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -282,15 +281,14 @@ fn axis_angle_rows(axis: [FpuF32; 3], sin: FpuF32, cos: FpuF32) -> Rotation {
     }
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// `Math_SinCos(angle in f12, &sin, &cos)`: the results come back through pointers, two lent
+/// guest words read back once. Returns (sin, cos).
+fn sin_cos(c: &mut Cpu, angle: FpuF32) -> R<(FpuF32, FpuF32)> {
+    c.f[12] = angle.0;
+    lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        Ok((rdf(c, at), rdf(c, at + 4)))
+    })
 }
 
 /// `Atan2_1736E0(y, x)`: the old body's branch structure (the `x == 0` cases return `y` or the
@@ -349,14 +347,17 @@ fn len2(x: FpuF32, y: FpuF32) -> FpuF32 {
 
 // --- BoundedCameraAlgorithmBase_Update (0x1736e0). --------------------------------------------
 
-/// Read a rider-target virtual slot and call it with `(out, target + delta)`.
-fn rider_getter(c: &mut Cpu, this: u32, slot: u32, out: u32) -> R<()> {
+/// Read a rider-target virtual slot and call it with `(out, target + delta)`: the vector it
+/// fills in lent guest memory, read back once.
+fn rider_getter(c: &mut Cpu, this: u32, slot: u32) -> R<V4> {
     let target = rd32(c, this + ALGO_TARGET);
     let vt = rd32(c, target);
     let delta = c.lh(vt.wrapping_add(slot)) as u32;
     let func = rd32(c, vt.wrapping_add(slot + 4));
-    gcall(c, func, [out, target.wrapping_add(delta)])?;
-    Ok(())
+    lend(c, 0x10, |c, out| -> R<V4> {
+        gcall(c, func, [out, target.wrapping_add(delta)])?;
+        Ok(rdq(c, out))
+    })
 }
 
 /// `void BoundedCameraAlgorithmBase_Update(BoundedCameraAlgorithmBase* self)` (0x1736e0, the
@@ -366,115 +367,102 @@ fn rider_getter(c: &mut Cpu, this: u32, slot: u32, out: u32) -> R<()> {
 /// distance eases toward `IdealDist`; the new eye position is stored at `+0x40` and the heading
 /// (`+0x50`) and pitch (`+0x54`) step toward the new direction.
 pub fn bounded_camera_algorithm_base_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xe0, |c, buf| {
-        rider_getter(c, this, VT_POSITION, buf)?;
-        rider_getter(c, this, VT_VELOCITY, buf + 0x10)?;
-        rider_getter(c, this, VT_FRONT, buf + 0x20)?;
+    let position = rider_getter(c, this, VT_POSITION)?;
+    let velocity = rider_getter(c, this, VT_VELOCITY)?;
+    let front = rider_getter(c, this, VT_FRONT)?;
 
-        let position = rdq(c, buf);
-        let velocity = rdq(c, buf + 0x10);
-        let front = rdq(c, buf + 0x20);
+    // focus = position + ZAxis * HeightOffset + front * LeadDistance.
+    let height = VuF32(rd32(c, this + ALGO_HEIGHT_OFFSET));
+    let focus = vadd(position, vscale(rdq(c, WORLD_AXIS), height));
+    let lead = VuF32(rd32(c, this + ALGO_LEAD_DISTANCE));
+    let focus = vadd(focus, vscale(front, lead));
+    wrq(c, this + ALGO_TARGET_POS, focus);
+    let to_focus = vsub(focus, rdq(c, this + ALGO_POSITION));
 
-        // focus = position + ZAxis * HeightOffset + front * LeadDistance.
-        let height = VuF32(rd32(c, this + ALGO_HEIGHT_OFFSET));
-        let focus = vadd(position, vscale(rdq(c, WORLD_AXIS), height));
-        let lead = VuF32(rd32(c, this + ALGO_LEAD_DISTANCE));
-        let focus = vadd(focus, vscale(front, lead));
-        wrq(c, this + ALGO_TARGET_POS, focus);
-        let to_focus = vsub(focus, rdq(c, this + ALGO_POSITION));
-
-        // yawD = Atan2(toFocus.y, toFocus.x), yawC = Atan2(riderFront.y, riderFront.x).
-        let yaw_d = atan2(c, fp(to_focus[1]), fp(to_focus[0]), &YAW_D_ATAN)?;
-        let yaw_c = atan2(c, fp(front[1]), fp(front[0]), &YAW_C_ATAN)?;
-        let diff = wrap(c, yaw_c, INV_2PI_YAW, TWO_PI_YAW) - yaw_d;
-        let wd = wrap(c, diff, INV_2PI_YAW, TWO_PI_YAW);
-        let len3 = fp(vlength(to_focus));
-        let ideal = rdf(c, this + ALGO_IDEAL_DIST);
-        let dd = ideal - len3;
-        let heading_adjust = rdf(c, this + ALGO_HEADING_ADJUST_RATE);
-        let yaw_n = yaw_d + (wd * heading_adjust) * gp_f32(c, ONE_SIXTIETH_YAW);
-        let far = gp_f32(c, FIVE_THOUSAND).lt(dd.abs());
-        let dist = if far {
-            len3 + dd
+    // yawD = Atan2(toFocus.y, toFocus.x), yawC = Atan2(riderFront.y, riderFront.x).
+    let yaw_d = atan2(c, fp(to_focus[1]), fp(to_focus[0]), &YAW_D_ATAN)?;
+    let yaw_c = atan2(c, fp(front[1]), fp(front[0]), &YAW_C_ATAN)?;
+    let diff = wrap(c, yaw_c, INV_2PI_YAW, TWO_PI_YAW) - yaw_d;
+    let wd = wrap(c, diff, INV_2PI_YAW, TWO_PI_YAW);
+    let len3 = fp(vlength(to_focus));
+    let ideal = rdf(c, this + ALGO_IDEAL_DIST);
+    let dd = ideal - len3;
+    let heading_adjust = rdf(c, this + ALGO_HEADING_ADJUST_RATE);
+    let yaw_n = yaw_d + (wd * heading_adjust) * gp_f32(c, ONE_SIXTIETH_YAW);
+    let far = gp_f32(c, FIVE_THOUSAND).lt(dd.abs());
+    let dist = if far {
+        len3 + dd
+    } else {
+        let vel_len = fp(vlength(velocity));
+        let k = vel_len * gp_f32(c, SPEED_SCALE) + FpuF32(0x4100_0000);
+        let x = if FpuF32(0x41a0_0000).le(k) {
+            (dd * k) * gp_f32(c, ONE_SIXTIETH_YAW)
         } else {
-            let vel_len = fp(vlength(velocity));
-            let k = vel_len * gp_f32(c, SPEED_SCALE) + FpuF32(0x4100_0000);
-            let x = if FpuF32(0x41a0_0000).le(k) {
-                (dd * k) * gp_f32(c, ONE_SIXTIETH_YAW)
-            } else {
-                dd * gp_f32(c, ONE_THIRD)
-            };
-            len3 + x
+            dd * gp_f32(c, ONE_THIRD)
         };
+        len3 + x
+    };
 
-        // pitchD = Atan2(-toFocus.z, Len2(toFocus.x, toFocus.y)),
-        // pitchC = Atan2(riderFront.z, Len2(riderFront.x, riderFront.y)).
-        let pitch_d = atan2(
-            c,
-            -fp(to_focus[2]),
-            len2(fp(to_focus[0]), fp(to_focus[1])),
-            &PITCH_D_ATAN,
-        )?;
-        let pitch_c = atan2(
-            c,
-            fp(front[2]),
-            len2(fp(front[0]), fp(front[1])),
-            &PITCH_C_ATAN,
-        )?;
+    // pitchD = Atan2(-toFocus.z, Len2(toFocus.x, toFocus.y)),
+    // pitchC = Atan2(riderFront.z, Len2(riderFront.x, riderFront.y)).
+    let pitch_d = atan2(
+        c,
+        -fp(to_focus[2]),
+        len2(fp(to_focus[0]), fp(to_focus[1])),
+        &PITCH_D_ATAN,
+    )?;
+    let pitch_c = atan2(
+        c,
+        fp(front[2]),
+        len2(fp(front[0]), fp(front[1])),
+        &PITCH_C_ATAN,
+    )?;
 
-        // tp = pitchC * -PitchMultiplier + PitchOffset * deg2rad, wrapped; pitchN.
-        let pitch_multiplier = rdf(c, this + ALGO_PITCH_MULTIPLIER);
-        let pitch_offset = rdf(c, this + ALGO_PITCH_OFFSET);
-        let term1 = pitch_c * -pitch_multiplier;
-        let term2 = pitch_offset * gp_f32(c, DEG_TO_RAD);
-        let tp = term1 + term2;
-        let tp_floor = wrap_floor(c, tp, INV_2PI_PITCH);
-        let wrapped_tp = tp - tp_floor * gp_f32(c, TWO_PI_PITCH);
-        let pitch_n = pitch_d
-            + ((wrapped_tp - pitch_d) * rdf(c, this + ALGO_PITCH_ADJUST_RATE))
-                * gp_f32(c, ONE_SIXTIETH_PITCH);
+    // tp = pitchC * -PitchMultiplier + PitchOffset * deg2rad, wrapped; pitchN.
+    let pitch_multiplier = rdf(c, this + ALGO_PITCH_MULTIPLIER);
+    let pitch_offset = rdf(c, this + ALGO_PITCH_OFFSET);
+    let term1 = pitch_c * -pitch_multiplier;
+    let term2 = pitch_offset * gp_f32(c, DEG_TO_RAD);
+    let tp = term1 + term2;
+    let tp_floor = wrap_floor(c, tp, INV_2PI_PITCH);
+    let wrapped_tp = tp - tp_floor * gp_f32(c, TWO_PI_PITCH);
+    let pitch_n = pitch_d
+        + ((wrapped_tp - pitch_d) * rdf(c, this + ALGO_PITCH_ADJUST_RATE))
+            * gp_f32(c, ONE_SIXTIETH_PITCH);
 
-        // dir = (cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), -sin(pitch), 0).
-        c.f[12] = yaw_n.0;
-        gcall(c, MATH_SIN_COS, [buf + 0x80, buf + 0x84])?;
-        let sin_yaw = rdf(c, buf + 0x80);
-        let cos_yaw = rdf(c, buf + 0x84);
-        c.f[12] = pitch_n.0;
-        gcall(c, MATH_SIN_COS, [buf + 0x88, buf + 0x8c])?;
-        let sin_pitch = rdf(c, buf + 0x88);
-        let cos_pitch = rdf(c, buf + 0x8c);
-        let dir_x = cos_pitch * cos_yaw;
-        let dir_y = cos_pitch * sin_yaw;
-        let dir_z = -sin_pitch;
-        let dir = [vu(dir_x), vu(dir_y), vu(dir_z), VuF32::ZERO];
+    // dir = (cos(pitch) * cos(yaw), cos(pitch) * sin(yaw), -sin(pitch), 0).
+    let (sin_yaw, cos_yaw) = sin_cos(c, yaw_n)?;
+    let (sin_pitch, cos_pitch) = sin_cos(c, pitch_n)?;
+    let dir_x = cos_pitch * cos_yaw;
+    let dir_y = cos_pitch * sin_yaw;
+    let dir_z = -sin_pitch;
+    let dir = [vu(dir_x), vu(dir_y), vu(dir_z), VuF32::ZERO];
 
-        // Position = focus - dir * dist; then n = focus - Position (re-read).
-        let scaled = vscale(dir, VuF32(dist.0));
-        let n = vsub(focus, scaled);
-        wrq(c, this + ALGO_POSITION, n);
-        let n = vsub(focus, rdq(c, this + ALGO_POSITION));
+    // Position = focus - dir * dist; then n = focus - Position (re-read).
+    let scaled = vscale(dir, VuF32(dist.0));
+    let n = vsub(focus, scaled);
+    wrq(c, this + ALGO_POSITION, n);
+    let n = vsub(focus, rdq(c, this + ALGO_POSITION));
 
-        // yawE = Atan2(n.y, n.x).
-        let yaw_e = atan2(c, fp(n[1]), fp(n[0]), &YAW_E_ATAN)?;
+    // yawE = Atan2(n.y, n.x).
+    let yaw_e = atan2(c, fp(n[1]), fp(n[0]), &YAW_E_ATAN)?;
 
-        // Heading += Wrap(yawE - Heading) * HeadingLookRate / 60.
-        let old_heading = rdf(c, this + ALGO_HEADING);
-        let heading_wrap = wrap(c, yaw_e - old_heading, INV_2PI_HEADING, TWO_PI_HEADING);
-        let new_heading = old_heading
-            + (heading_wrap * rdf(c, this + ALGO_HEADING_LOOK_RATE))
-                * gp_f32(c, ONE_SIXTIETH_HEADING);
-        wr32(c, this + ALGO_HEADING, new_heading.0);
+    // Heading += Wrap(yawE - Heading) * HeadingLookRate / 60.
+    let old_heading = rdf(c, this + ALGO_HEADING);
+    let heading_wrap = wrap(c, yaw_e - old_heading, INV_2PI_HEADING, TWO_PI_HEADING);
+    let new_heading = old_heading
+        + (heading_wrap * rdf(c, this + ALGO_HEADING_LOOK_RATE)) * gp_f32(c, ONE_SIXTIETH_HEADING);
+    wr32(c, this + ALGO_HEADING, new_heading.0);
 
-        // pitchE = Atan2(n.z, Len2(n.x, n.y)); Pitch += (pitchE - Pitch) * PitchLookRate / 60.
-        let len2_n = len2(fp(n[0]), fp(n[1]));
-        let pitch_e = atan2(c, fp(n[2]), len2_n, &PITCH_E_ATAN)?;
-        let old_pitch = rdf(c, this + ALGO_PITCH);
-        let new_pitch = old_pitch
-            + ((pitch_e - old_pitch) * rdf(c, this + ALGO_PITCH_LOOK_RATE))
-                * gp_f32(c, ONE_SIXTIETH_PITCH_END);
-        wr32(c, this + ALGO_PITCH, new_pitch.0);
-        Ok(())
-    })
+    // pitchE = Atan2(n.z, Len2(n.x, n.y)); Pitch += (pitchE - Pitch) * PitchLookRate / 60.
+    let len2_n = len2(fp(n[0]), fp(n[1]));
+    let pitch_e = atan2(c, fp(n[2]), len2_n, &PITCH_E_ATAN)?;
+    let old_pitch = rdf(c, this + ALGO_PITCH);
+    let new_pitch = old_pitch
+        + ((pitch_e - old_pitch) * rdf(c, this + ALGO_PITCH_LOOK_RATE))
+            * gp_f32(c, ONE_SIXTIETH_PITCH_END);
+    wr32(c, this + ALGO_PITCH, new_pitch.0);
+    Ok(())
 }
 
 // --- BoundedCameraAlgorithmBase_GetView (0x173e40). -------------------------------------------
@@ -484,55 +472,51 @@ pub fn bounded_camera_algorithm_base_update(c: &mut Cpu, this: u32) -> R<()> {
 /// position (`+0x40`), rotated by `-src->Pitch` (`+0x54`) about `0x4ff150` and by `src->Heading`
 /// (`+0x50`) about `0x4ff160`, then turned into `out` with `Mat4_ToPosQuat`. Returns `out`.
 pub fn bounded_camera_algorithm_base_get_view(c: &mut Cpu, out: u64, src: u32) -> R<u64> {
-    framed(c, 0x110, |c, buf| {
-        let mut m = [
-            rdq(c, IDENTITY_MAT),
-            rdq(c, IDENTITY_MAT + 0x10),
-            rdq(c, IDENTITY_MAT + 0x20),
-            rdq(c, IDENTITY_MAT + 0x30),
-        ];
-        let pos = rdq(c, src + ALGO_POSITION);
-        let moved = vecmat(&m, pos);
-        m[3] = moved;
+    let mut m = [
+        rdq(c, IDENTITY_MAT),
+        rdq(c, IDENTITY_MAT + 0x10),
+        rdq(c, IDENTITY_MAT + 0x20),
+        rdq(c, IDENTITY_MAT + 0x30),
+    ];
+    let pos = rdq(c, src + ALGO_POSITION);
+    let moved = vecmat(&m, pos);
+    m[3] = moved;
 
-        // Rotate about the pitch axis by -Pitch (+0x54).
-        let angle = -rdf(c, src + ALGO_PITCH);
-        c.f[12] = angle.0;
-        gcall(c, MATH_SIN_COS, [buf + 0x80, buf + 0x84])?;
-        let sin = rdf(c, buf + 0x80);
-        let cos = rdf(c, buf + 0x84);
-        let axis = [
-            rdf(c, PITCH_AXIS),
-            rdf(c, PITCH_AXIS + 4),
-            rdf(c, PITCH_AXIS + 8),
-        ];
-        let rot = axis_angle_rows(axis, sin, cos);
-        c.f[12] = rot.f12.0;
-        c.f[13] = rot.f13.0;
-        m = rotate_matrix(&m, &rot.rows);
+    // Rotate about the pitch axis by -Pitch (+0x54).
+    let angle = -rdf(c, src + ALGO_PITCH);
+    let (sin, cos) = sin_cos(c, angle)?;
+    let axis = [
+        rdf(c, PITCH_AXIS),
+        rdf(c, PITCH_AXIS + 4),
+        rdf(c, PITCH_AXIS + 8),
+    ];
+    let rot = axis_angle_rows(axis, sin, cos);
+    c.f[12] = rot.f12.0;
+    c.f[13] = rot.f13.0;
+    m = rotate_matrix(&m, &rot.rows);
 
-        // Rotate about world up by Heading (+0x50).
-        let heading = rdf(c, src + ALGO_HEADING);
-        c.f[12] = heading.0;
-        gcall(c, MATH_SIN_COS, [buf + 0x88, buf + 0x8c])?;
-        let sin = rdf(c, buf + 0x88);
-        let cos = rdf(c, buf + 0x8c);
-        let axis = [
-            rdf(c, WORLD_AXIS),
-            rdf(c, WORLD_AXIS + 4),
-            rdf(c, WORLD_AXIS + 8),
-        ];
-        let rot = axis_angle_rows(axis, sin, cos);
-        c.f[12] = rot.f12.0;
-        c.f[13] = rot.f13.0;
-        m = rotate_matrix(&m, &rot.rows);
+    // Rotate about world up by Heading (+0x50).
+    let heading = rdf(c, src + ALGO_HEADING);
+    let (sin, cos) = sin_cos(c, heading)?;
+    let axis = [
+        rdf(c, WORLD_AXIS),
+        rdf(c, WORLD_AXIS + 4),
+        rdf(c, WORLD_AXIS + 8),
+    ];
+    let rot = axis_angle_rows(axis, sin, cos);
+    c.f[12] = rot.f12.0;
+    c.f[13] = rot.f13.0;
+    m = rotate_matrix(&m, &rot.rows);
 
+    // `Mat4_ToPosQuat` reads the matrix through a pointer: lent guest memory.
+    lend(c, 0x40, |c, mat| -> R<()> {
         for (i, row) in m.iter().enumerate() {
-            wrq(c, buf + 0x10 * i as u32, *row);
+            wrq(c, mat + 0x10 * i as u32, *row);
         }
-        gcall(c, MAT4_TO_POS_QUAT, [out as u32, buf])?;
-        Ok(out)
-    })
+        gcall(c, MAT4_TO_POS_QUAT, [out as u32, mat])?;
+        Ok(())
+    })?;
+    Ok(out)
 }
 
 // --- BoundedCameraAlgorithm_dtor (0x1741d8). --------------------------------------------------
@@ -608,6 +592,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1, V0};
+    use ssx3_ee_rt::cpu::sx;
 
     /// The base destructor's vtable (`0x460000 - 0x4220`), stored by the base dtor.
     const BASE_VTABLE: u32 = 0x0046_0000 - 0x4220;
@@ -626,6 +611,14 @@ mod tests {
     const OUT: u32 = FIX + 0x2000;
     const SRC: u32 = FIX + 0x2100;
     const JOURNAL: u32 = FIX + 0x3000;
+    /// The vectors the rider target's getters hand back.
+    const RIDER_POS: u32 = FIX + 0x1400;
+    const RIDER_VEL: u32 = FIX + 0x1410;
+    const RIDER_FRONT: u32 = FIX + 0x1420;
+    /// `RiderCameraTarget`'s position, velocity and forward getters.
+    const TARGET_POSITION: u32 = 0x0015_f568;
+    const TARGET_VELOCITY: u32 = 0x0015_f5b0;
+    const TARGET_FORWARD: u32 = 0x0015_f5f8;
 
     const ENTRY_UPDATE: u32 = 0x0017_36e0;
     const ENTRY_GET_VIEW: u32 = 0x0017_3e40;
@@ -716,6 +709,25 @@ mod tests {
             c.g[V0][0] = sx(BASE_VTABLE);
             c.pc = c.g[RA][0] as u32;
         };
+        // The rider target's position / velocity / forward getters: copy the fixture's vector
+        // to the caller's `out` (`a0`).
+        fake_target_position s01 OVERRIDE_0015F568 f_0015f568__generated |c| {
+            write_out_quad(c, RIDER_POS)
+        };
+        fake_target_velocity s01 OVERRIDE_0015F5B0 f_0015f5b0__generated |c| {
+            write_out_quad(c, RIDER_VEL)
+        };
+        fake_target_forward s01 OVERRIDE_0015F5F8 f_0015f5f8__generated |c| {
+            write_out_quad(c, RIDER_FRONT)
+        };
+    }
+
+    /// A hidden-output getter: the quad at `src` to `a0`.
+    fn write_out_quad(c: &mut Cpu, src: u32) {
+        let out = c.g[A0][0] as u32;
+        let q = c.bus.read128(src);
+        c.bus.write128(out, q);
+        answer(c, 0)
     }
 
     fn store_v0(c: &mut Cpu) {
@@ -799,18 +811,13 @@ mod tests {
         let deltas: [i16; 5] = [0, 8, -8, 0x20, -0x20];
         c.bus
             .write16(VT + VT_POSITION, deltas[seed as usize % 5] as u16);
-        put32(c, VT + VT_POSITION + 4, fakes::FAKE);
+        put32(c, VT + VT_POSITION + 4, TARGET_POSITION);
         c.bus
             .write16(VT + VT_VELOCITY, deltas[(seed as usize + 1) % 5] as u16);
-        put32(c, VT + VT_VELOCITY + 4, fakes::FAKE + 0x10);
+        put32(c, VT + VT_VELOCITY + 4, TARGET_VELOCITY);
         c.bus
             .write16(VT + VT_FRONT, deltas[(seed as usize + 2) % 5] as u16);
-        put32(c, VT + VT_FRONT + 4, fakes::FAKE + 0x20);
-
-        let frame = crate::difftest::SP - 0xe0;
-        for i in 0..(0xe0 / 4) {
-            put32(c, frame + 4 * i, 0);
-        }
+        put32(c, VT + VT_FRONT + 4, TARGET_FORWARD);
 
         // Defaults; targeted cases and randomized seeds override them.
         let mut pos = [1.0f32, 0.0, 0.0, 0.0];
@@ -1000,9 +1007,9 @@ mod tests {
             pitch_offset = sym(r, 60.0);
         }
 
-        put_vec_f(c, frame, pos);
-        put_vec_f(c, frame + 0x10, vel);
-        put_vec_f(c, frame + 0x20, front);
+        put_vec_f(c, RIDER_POS, pos);
+        put_vec_f(c, RIDER_VEL, vel);
+        put_vec_f(c, RIDER_FRONT, front);
         put_vec_f(c, OBJ + ALGO_POSITION, position);
         put_f(c, OBJ + ALGO_HEADING, heading);
         put_f(c, OBJ + ALGO_PITCH, pitch);

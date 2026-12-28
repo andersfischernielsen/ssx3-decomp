@@ -8,7 +8,7 @@
 //! `+0x14`), scale (`+0x18`), and the local start / end points (`+0x2c`, `+0x38`). The identity
 //! matrix and the three axis vectors at `0x4ff1a0` / `0x4ff140` / `0x4ff150` / `0x4ff160` are
 //! read from guest memory. The three `Math_SinCos` calls stay `gcall`s by address, with their
-//! sine / cosine output words in a 0x150-byte frame below `sp` at the old offsets.
+//! sine / cosine output words lent guest memory (`scratch::lend`), read back once.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order, and the VU0
 //! matrix / vector macro code (translation, the three axis rotations, the column scale and the
@@ -20,8 +20,7 @@
 //! Both functions return the whole incoming `out` pointer (all 64 bits), as the old bodies
 //! move their saved `a0` into `v0`.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames (except the sine / cosine buffer),
-//! VU0 register / accumulator leftovers, FCC leftovers, the return addresses of the trig calls,
+//! Not reproduced on purpose: cycle charges, stack frames, VU0 register / accumulator leftovers, FCC leftovers, the return addresses of the trig calls,
 //! and the stale argument registers (`a2` / `a3`) the callee does not read. Kernel services:
 //! none.
 
@@ -29,9 +28,9 @@ use crate::abi::{arg, arg64};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::reg::{RA, SP, V0};
-use ssx3_ee_rt::cpu::sx;
+use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -154,33 +153,16 @@ fn axis_angle_rows(axis: [FpuF32; 3], sin: FpuF32, cos: FpuF32) -> Rotation {
     }
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`, as the old body's frame; `sp` is
-/// restored.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
-/// One rotation step: `Math_SinCos` of the bound angle at `bound + angle_off` into
-/// `sin_at` / `cos_at`, the axis-angle matrix about `axis_addr`, and `m = m * rot`.
-fn rotate_axis(
-    c: &mut Cpu,
-    m: &mut [V4; 4],
-    bound: u32,
-    angle_off: u32,
-    axis_addr: u32,
-    sin_at: u32,
-    cos_at: u32,
-) -> R<()> {
+/// One rotation step: `Math_SinCos` of the bound angle at `bound + angle_off` (its sine and
+/// cosine come back through two lent guest words, read once), the axis-angle matrix about
+/// `axis_addr`, and `m = m * rot`.
+fn rotate_axis(c: &mut Cpu, m: &mut [V4; 4], bound: u32, angle_off: u32, axis_addr: u32) -> R<()> {
     let angle = rdf(c, bound + angle_off);
     c.f[12] = angle.0;
-    gcall(c, MATH_SIN_COS, [sin_at, cos_at])?;
-    let sin = rdf(c, sin_at);
-    let cos = rdf(c, cos_at);
+    let (sin, cos) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        Ok((rdf(c, at), rdf(c, at + 4)))
+    })?;
     let axis = [
         rdf(c, axis_addr),
         rdf(c, axis_addr + 4),
@@ -198,52 +180,50 @@ fn rotate_axis(
 /// about X, Z and Y, then a non-uniform scale) and transform the local point at `point` into
 /// world space at `out`. Returns `out` whole (all 64 bits).
 fn camera_line_bound_world(c: &mut Cpu, out: u64, bound: u32, point: u32) -> R<u64> {
-    framed(c, 0x150, |c, buf| {
-        let mut m = [
-            rdq(c, IDENTITY_MAT),
-            rdq(c, IDENTITY_MAT + 0x10),
-            rdq(c, IDENTITY_MAT + 0x20),
-            rdq(c, IDENTITY_MAT + 0x30),
-        ];
+    let mut m = [
+        rdq(c, IDENTITY_MAT),
+        rdq(c, IDENTITY_MAT + 0x10),
+        rdq(c, IDENTITY_MAT + 0x20),
+        rdq(c, IDENTITY_MAT + 0x30),
+    ];
 
-        // Translation: (x, y, z, 1) from the bound's first three words.
-        let translation = [
-            VuF32(rd32(c, bound + LINE_POS)),
-            VuF32(rd32(c, bound + LINE_POS + 4)),
-            VuF32(rd32(c, bound + LINE_POS + 8)),
-            VuF32::ONE,
-        ];
-        m[3] = vecmat(&m, translation);
+    // Translation: (x, y, z, 1) from the bound's first three words.
+    let translation = [
+        VuF32(rd32(c, bound + LINE_POS)),
+        VuF32(rd32(c, bound + LINE_POS + 4)),
+        VuF32(rd32(c, bound + LINE_POS + 8)),
+        VuF32::ONE,
+    ];
+    m[3] = vecmat(&m, translation);
 
-        rotate_axis(c, &mut m, bound, LINE_ROT_1, AXIS_X, buf + 0xd0, buf + 0xd4)?;
-        rotate_axis(c, &mut m, bound, LINE_ROT_2, AXIS_Z, buf + 0xd8, buf + 0xdc)?;
-        rotate_axis(c, &mut m, bound, LINE_ROT_0, AXIS_Y, buf + 0xe0, buf + 0xe4)?;
+    rotate_axis(c, &mut m, bound, LINE_ROT_1, AXIS_X)?;
+    rotate_axis(c, &mut m, bound, LINE_ROT_2, AXIS_Z)?;
+    rotate_axis(c, &mut m, bound, LINE_ROT_0, AXIS_Y)?;
 
-        // Scale: (sx, sy, sz, 1) multiplies the matrix columns.
-        let scale = [
-            VuF32(rd32(c, bound + LINE_SIZE)),
-            VuF32(rd32(c, bound + LINE_SIZE + 4)),
-            VuF32(rd32(c, bound + LINE_SIZE + 8)),
-            VuF32::ONE,
-        ];
-        for (i, row) in m.iter_mut().enumerate() {
-            let s = scale[i];
-            for lane in row.iter_mut() {
-                *lane = *lane * s;
-            }
+    // Scale: (sx, sy, sz, 1) multiplies the matrix columns.
+    let scale = [
+        VuF32(rd32(c, bound + LINE_SIZE)),
+        VuF32(rd32(c, bound + LINE_SIZE + 4)),
+        VuF32(rd32(c, bound + LINE_SIZE + 8)),
+        VuF32::ONE,
+    ];
+    for (i, row) in m.iter_mut().enumerate() {
+        let s = scale[i];
+        for lane in row.iter_mut() {
+            *lane = *lane * s;
         }
+    }
 
-        // Transform the local point (x, y, z, 1) and write the result to `out`.
-        let local = [
-            VuF32(rd32(c, bound + point)),
-            VuF32(rd32(c, bound + point + 4)),
-            VuF32(rd32(c, bound + point + 8)),
-            VuF32::ONE,
-        ];
-        let world = vecmat(&m, local);
-        wrq(c, out as u32, world);
-        Ok(out)
-    })
+    // Transform the local point (x, y, z, 1) and write the result to `out`.
+    let local = [
+        VuF32(rd32(c, bound + point)),
+        VuF32(rd32(c, bound + point + 4)),
+        VuF32(rd32(c, bound + point + 8)),
+        VuF32::ONE,
+    ];
+    let world = vecmat(&m, local);
+    wrq(c, out as u32, world);
+    Ok(out)
 }
 
 // --- CameraLineBoundObj_GetWorldStart / _GetWorldEnd. -----------------------------------------
@@ -302,6 +282,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, put_vec};
     use ssx3_ee_rt::cpu::reg::{A0, A1};
+    use ssx3_ee_rt::cpu::sx;
 
     const SEEDS: u32 = 64;
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row

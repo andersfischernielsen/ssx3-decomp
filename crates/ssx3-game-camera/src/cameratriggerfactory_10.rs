@@ -12,9 +12,8 @@
 //!
 //! Calls into code that is still register-level (the virtual target/bound queries, the rider's
 //! index query, `BoundedCameraAlgorithmBase_ResetForRider` and `Math_Atan`) stay `gcall`s /
-//! `call_ptr`s by address, so the call logs match the old bodies'. The scratch buffers the vector
-//! queries fill live in a frame of the old size at its old offsets (0xb0 for the update, 0xc0 for
-//! the reset).
+//! `call_ptr`s by address, so the call logs match the old bodies'. The quadwords the vector
+//! queries fill are lent guest memory (`scratch::lend`), read back at once.
 //!
 //! Floats: FPU arithmetic and comparisons go through [`FpuF32`] in the old operation order (the
 //! `Math_Atan` quotient, `sqrt_s` of the horizontal length, and the `eq`/`lt`/`le` branch tests);
@@ -22,7 +21,7 @@
 //! [`VuF32`] lane by lane in the old instruction order. The `.lit4` atan2 constants are read from
 //! `gp - off` where the old bodies read them.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames (except the scratch vector buffers),
+//! Not reproduced on purpose: cycle charges, stack frames (only the lent vector buffers),
 //! VU0 register/accumulator/quad leftovers, FCC leftovers and the stale argument registers the
 //! old bodies leave for callees that do not read them. Kernel services: none.
 
@@ -34,6 +33,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 /// Four VU lanes (x, y, z, w).
@@ -168,15 +168,12 @@ fn vscale(a: V4, s: VuF32) -> V4 {
     [a[0] * s, a[1] * s, a[2] * s, a[3] * s]
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the vector buffers a register-level
-/// callee fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// A target query `f(out, this)` that fills the quadword at `out` (lent guest memory); returns it.
+fn quad_query(c: &mut Cpu, f: u32, this: u32) -> R<V4> {
+    lend(c, 0x10, |c, out| -> R<V4> {
+        gcall(c, f, [out, this])?;
+        Ok(rdq(c, out))
+    })
 }
 
 /// Read the method-table slot `slot` of the v-table pointer at `obj + vptr_off`: the method's
@@ -233,20 +230,18 @@ fn action_point(c: &mut Cpu, act: u32) -> V4 {
     [x, y, z, VuF32::ONE]
 }
 
-/// The non-shortcut look-at point: call the target's position (slot 1) into `buf + 0x20`, reload
-/// the target, call its forward vector (slot 4) into `buf + 0x40`, then
+/// The non-shortcut look-at point: call the target's position (slot 1), reload the target, call
+/// its forward vector (slot 4), then
 /// `a + b * self+0x74 + WORLD_UP * self+0x6c` lane-wise in the old VU order.
-fn look_at_from_target(c: &mut Cpu, this: u32, buf: u32) -> R<V4> {
+fn look_at_from_target(c: &mut Cpu, this: u32) -> R<V4> {
     let target = rd32(c, this + SELF_TARGET);
     let (position, this_arg) = slot(c, target, 0, TARGET_SLOT_POSITION);
-    gcall(c, position, [buf + 0x20, this_arg])?;
+    let a = quad_query(c, position, this_arg)?;
     let target = rd32(c, this + SELF_TARGET);
     let k1 = rdf(c, this + SELF_FORWARD_OFFSET);
     let (forward, this_arg) = slot(c, target, 0, TARGET_SLOT_FORWARD);
-    gcall(c, forward, [buf + 0x40, this_arg])?;
-    let b = rdq(c, buf + 0x40);
+    let b = quad_query(c, forward, this_arg)?;
     let t = vscale(b, VuF32(k1.0));
-    let a = rdq(c, buf + 0x20);
     let sum = vadd(a, t);
     let k2 = rdf(c, this + SELF_HEIGHT);
     let up = rdq(c, WORLD_UP);
@@ -298,51 +293,49 @@ fn atan2(
 /// action's bound object for the eye (`+0x40`, slot 6), then store heading and pitch (`+0x50`,
 /// `+0x54`) from `look-at - eye` with two inlined `atan2`s.
 pub fn bounded_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xb0, |c, buf| {
-        let act = rd32(c, this + SELF_ACTION);
-        copy_action_fields(c, this, act);
-        let mode = rd32(c, act + ACT_MODE);
-        let p = if mode == 1 {
-            action_point(c, act)
-        } else {
-            look_at_from_target(c, this, buf)?
-        };
-        let act = rd32(c, this + SELF_ACTION);
-        wrq(c, this + SELF_LOOK_AT, p);
-        let bound = rd32(c, act + ACT_BOUND_OBJ);
-        let (center, this_arg) = slot(c, bound, BOUND_VTABLE, BOUND_SLOT_CENTER);
-        gcall(c, center, [this_arg, this + SELF_EYE])?;
-        let eye = rdq(c, this + SELF_EYE);
-        let d = vsub(p, eye);
-        let dx = FpuF32(d[0].0);
-        let dy = FpuF32(d[1].0);
-        let dz = FpuF32(d[2].0);
-        let yaw = atan2(
-            c,
-            dy,
-            dx,
-            LIT_UPDATE_NEG_HALF_PI_1,
-            LIT_UPDATE_POS_HALF_PI_1,
-            LIT_UPDATE_PI_ADD_1,
-            LIT_UPDATE_PI_SUB_1,
-        )?;
-        let dx2 = dx * dx;
-        wrf(c, this + SELF_YAW, yaw);
-        let dy2 = dy * dy;
-        let sum = dx2 + dy2;
-        let len = sum.sqrt();
-        let pitch = atan2(
-            c,
-            dz,
-            len,
-            LIT_UPDATE_NEG_HALF_PI_2,
-            LIT_UPDATE_POS_HALF_PI_2,
-            LIT_UPDATE_PI_ADD_2,
-            LIT_UPDATE_PI_SUB_2,
-        )?;
-        wrf(c, this + SELF_PITCH, pitch);
-        Ok(())
-    })
+    let act = rd32(c, this + SELF_ACTION);
+    copy_action_fields(c, this, act);
+    let mode = rd32(c, act + ACT_MODE);
+    let p = if mode == 1 {
+        action_point(c, act)
+    } else {
+        look_at_from_target(c, this)?
+    };
+    let act = rd32(c, this + SELF_ACTION);
+    wrq(c, this + SELF_LOOK_AT, p);
+    let bound = rd32(c, act + ACT_BOUND_OBJ);
+    let (center, this_arg) = slot(c, bound, BOUND_VTABLE, BOUND_SLOT_CENTER);
+    gcall(c, center, [this_arg, this + SELF_EYE])?;
+    let eye = rdq(c, this + SELF_EYE);
+    let d = vsub(p, eye);
+    let dx = FpuF32(d[0].0);
+    let dy = FpuF32(d[1].0);
+    let dz = FpuF32(d[2].0);
+    let yaw = atan2(
+        c,
+        dy,
+        dx,
+        LIT_UPDATE_NEG_HALF_PI_1,
+        LIT_UPDATE_POS_HALF_PI_1,
+        LIT_UPDATE_PI_ADD_1,
+        LIT_UPDATE_PI_SUB_1,
+    )?;
+    let dx2 = dx * dx;
+    wrf(c, this + SELF_YAW, yaw);
+    let dy2 = dy * dy;
+    let sum = dx2 + dy2;
+    let len = sum.sqrt();
+    let pitch = atan2(
+        c,
+        dz,
+        len,
+        LIT_UPDATE_NEG_HALF_PI_2,
+        LIT_UPDATE_POS_HALF_PI_2,
+        LIT_UPDATE_PI_ADD_2,
+        LIT_UPDATE_PI_SUB_2,
+    )?;
+    wrf(c, this + SELF_PITCH, pitch);
+    Ok(())
 }
 
 // --- BoundedCameraAlgorithm_ResetForRider (0x1744b0). -----------------------------------------
@@ -353,60 +346,58 @@ pub fn bounded_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
 /// `BoundedCameraAlgorithmBase_ResetForRider(this, rider)`, ask the (reloaded) action's bound
 /// object for the eye (`+0x40`), and store heading and pitch from `look-at - eye`.
 pub fn bounded_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, rider: u64) -> R<()> {
-    framed(c, 0xc0, |c, buf| {
-        let target = rd32(c, this + SELF_TARGET);
-        let owner = target_rider(c, target);
-        let being = owner + RIDER_CAMERA_OBJ;
-        let (index_fn, this_arg) = slot(c, being, 0, RIDER_SLOT_INDEX);
-        let got = call_one_full(c, index_fn, this_arg)?;
-        if got != rider {
-            return Ok(());
-        }
-        let act = rd32(c, this + SELF_ACTION);
-        let mode = rd32(c, act + ACT_MODE);
-        let p = if mode == 1 {
-            action_point(c, act)
-        } else {
-            look_at_from_target(c, this, buf)?
-        };
-        let act = rd32(c, this + SELF_ACTION);
-        copy_action_fields(c, this, act);
-        call_base_reset(c, this, rider)?;
-        let act = rd32(c, this + SELF_ACTION);
-        let bound = rd32(c, act + ACT_BOUND_OBJ);
-        let (center, this_arg) = slot(c, bound, BOUND_VTABLE, BOUND_SLOT_CENTER);
-        gcall(c, center, [this_arg, this + SELF_EYE])?;
-        let eye = rdq(c, this + SELF_EYE);
-        let d = vsub(p, eye);
-        let dx = FpuF32(d[0].0);
-        let dy = FpuF32(d[1].0);
-        let dz = FpuF32(d[2].0);
-        let yaw = atan2(
-            c,
-            dy,
-            dx,
-            LIT_RESET_NEG_HALF_PI_1,
-            LIT_RESET_POS_HALF_PI_1,
-            LIT_RESET_PI_ADD_1,
-            LIT_RESET_PI_SUB_1,
-        )?;
-        let dx2 = dx * dx;
-        wrf(c, this + SELF_YAW, yaw);
-        let dy2 = dy * dy;
-        let sum = dx2 + dy2;
-        let len = sum.sqrt();
-        let pitch = atan2(
-            c,
-            dz,
-            len,
-            LIT_RESET_NEG_HALF_PI_2,
-            LIT_RESET_POS_HALF_PI_2,
-            LIT_RESET_PI_ADD_2,
-            LIT_RESET_PI_SUB_2,
-        )?;
-        wrf(c, this + SELF_PITCH, pitch);
-        Ok(())
-    })
+    let target = rd32(c, this + SELF_TARGET);
+    let owner = target_rider(c, target);
+    let being = owner + RIDER_CAMERA_OBJ;
+    let (index_fn, this_arg) = slot(c, being, 0, RIDER_SLOT_INDEX);
+    let got = call_one_full(c, index_fn, this_arg)?;
+    if got != rider {
+        return Ok(());
+    }
+    let act = rd32(c, this + SELF_ACTION);
+    let mode = rd32(c, act + ACT_MODE);
+    let p = if mode == 1 {
+        action_point(c, act)
+    } else {
+        look_at_from_target(c, this)?
+    };
+    let act = rd32(c, this + SELF_ACTION);
+    copy_action_fields(c, this, act);
+    call_base_reset(c, this, rider)?;
+    let act = rd32(c, this + SELF_ACTION);
+    let bound = rd32(c, act + ACT_BOUND_OBJ);
+    let (center, this_arg) = slot(c, bound, BOUND_VTABLE, BOUND_SLOT_CENTER);
+    gcall(c, center, [this_arg, this + SELF_EYE])?;
+    let eye = rdq(c, this + SELF_EYE);
+    let d = vsub(p, eye);
+    let dx = FpuF32(d[0].0);
+    let dy = FpuF32(d[1].0);
+    let dz = FpuF32(d[2].0);
+    let yaw = atan2(
+        c,
+        dy,
+        dx,
+        LIT_RESET_NEG_HALF_PI_1,
+        LIT_RESET_POS_HALF_PI_1,
+        LIT_RESET_PI_ADD_1,
+        LIT_RESET_PI_SUB_1,
+    )?;
+    let dx2 = dx * dx;
+    wrf(c, this + SELF_YAW, yaw);
+    let dy2 = dy * dy;
+    let sum = dx2 + dy2;
+    let len = sum.sqrt();
+    let pitch = atan2(
+        c,
+        dz,
+        len,
+        LIT_RESET_NEG_HALF_PI_2,
+        LIT_RESET_POS_HALF_PI_2,
+        LIT_RESET_PI_ADD_2,
+        LIT_RESET_PI_SUB_2,
+    )?;
+    wrf(c, this + SELF_PITCH, pitch);
+    Ok(())
 }
 
 // --- Adapters. --------------------------------------------------------------------------------

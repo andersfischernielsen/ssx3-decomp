@@ -11,8 +11,8 @@
 //! helper, the bound-object readers, the method-table accessors, the base destructor) stay
 //! `gcall`s by address, so the call logs match the old bodies'.
 //!
-//! The two object readers allocate a 0x80-byte scratch frame below `sp` for the serialized type
-//! word, at the old body's `sp + 0x10`; the frame is lent to one `gcall` and restored. The
+//! The two object readers lend one guest word (`scratch::lend`) for the serialized type word
+//! the serializer fills through a pointer, and read it back once. The
 //! line bound-object path's two-iteration loop writes nothing (it only charges cycles and
 //! delivers events) and is omitted.
 //!
@@ -20,8 +20,7 @@
 //! destructors leave their callee's full 64-bit `v0` (or the sign-extended vtable word when no
 //! delete is called). The adapters preserve those words.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery, stack frames (except the two
-//! serializer scratch frames above), callee-saved spills, and the stale argument registers the
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames, callee-saved spills, and the stale argument registers the
 //! old bodies leave for callees that do not read them. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_reg, set_ret};
@@ -30,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -119,15 +119,13 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`, as the old body's frame; `sp` is
-/// restored afterwards.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// `Serialize_ReadU32_2(reader, &word)`: the serializer fills the type word through a pointer,
+/// so it is one lent guest word, read back once. Returns (bytes read, type word).
+fn read_type_word(c: &mut Cpu, reader: u32) -> R<(u32, u32)> {
+    lend(c, 0x10, |c, word| -> R<(u32, u32)> {
+        let n = gcall(c, READ_U32_2, [reader, word])?;
+        Ok((n, rd32(c, word)))
+    })
 }
 
 /// `EA_MemAllocNamed(size, name, 0, 0)`, where the name is the image string at
@@ -193,12 +191,7 @@ fn call_u64(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
 /// 3 point), read its fields and store it through `out`. Unknown types leave `out` untouched and
 /// return the type word's byte count.
 pub fn camera_trigger_read_bound_obj(c: &mut Cpu, reader: u32, out: u32) -> R<u32> {
-    let (n, kind) = framed(c, 0x80, |c, buf| {
-        let word_ptr = buf.wrapping_add(0x10);
-        let n = gcall(c, READ_U32_2, [reader, word_ptr])?;
-        let kind = rd32(c, word_ptr);
-        Ok((n, kind))
-    })?;
+    let (n, kind) = read_type_word(c, reader)?;
     match kind {
         TYPE_ELLIPSE => {
             let obj = alloc_block(c, 0x2c, ELLIPSE_BOUND_NAME_BACK)?;
@@ -238,12 +231,7 @@ pub fn camera_trigger_read_bound_obj(c: &mut Cpu, reader: u32, out: u32) -> R<u3
 /// read a volume type word: 0 allocates an ellipse volume and reads it, 1 a box volume. Any
 /// other type rewinds the reader cursor by the type word's count and returns 0.
 pub fn camera_trigger_read_sphere_trigger(c: &mut Cpu, reader: u32, out: u32) -> R<u32> {
-    let (n, kind) = framed(c, 0x80, |c, buf| {
-        let word_ptr = buf.wrapping_add(0x10);
-        let n = gcall(c, READ_U32_2, [reader, word_ptr])?;
-        let kind = rd32(c, word_ptr);
-        Ok((n, kind))
-    })?;
+    let (n, kind) = read_type_word(c, reader)?;
     match kind {
         TYPE_ELLIPSE => {
             let obj = alloc_block(c, 0x2c, ELLIPSE_VOLUME_NAME_BACK)?;

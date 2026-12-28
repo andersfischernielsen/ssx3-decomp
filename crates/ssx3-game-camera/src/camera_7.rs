@@ -11,15 +11,15 @@
 //! (the rig's virtual methods, the cubic spline, `Math_SinCos` and `Math_Asin`, the distance
 //! check) stay `gcall`s by address, so the call logs match the old body's. The float registers
 //! those callees read (`f12`, `f13`) are written where the old body wrote them and left alone
-//! where it did not. The buffer `Math_SinCos` fills lives in a scratch frame below `sp`.
+//! where it did not. The two words `Math_SinCos` fills are lent guest memory (`scratch::lend`).
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] in the old operation order; the VU0 macro code
 //! (vector add / subtract / scale by a register, the four-lane dot product built from `adda` /
 //! `madda` / `madd` with `vf6.x = 1`, the cross products from `opmula` / `opmsub`, the
 //! quaternion rotation) through [`VuF32`] lane by lane in the old instruction order.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery, stack frames (except the sine /
-//! cosine buffer), VU0 register and accumulator leftovers, FCC leftovers, the scratch values the
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames (only the lent sine /
+//! cosine words), VU0 register and accumulator leftovers, FCC leftovers, the scratch values the
 //! old bodies left in registers and the argument registers the old body left stale for callees
 //! that do not read them (`a1` of the rig's getters, `a1`..`a3` of the spline and maths calls),
 //! the stack stores of the debug printf stub (its register save area below `sp`).
@@ -30,10 +30,10 @@ use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{read_chase, read_rider, with_chase};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -207,17 +207,6 @@ fn smooth(t: FpuF32) -> FpuF32 {
     let b = t2 * three;
     let s = b - a * t;
     if FpuF32::ONE.lt(s) { FpuF32::ONE } else { s }
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- The rider camera target's getters. -------------------------------------------------------
@@ -463,8 +452,8 @@ fn half_pipe_swing(c: &mut Cpu, this: u32, info: u32) -> R<()> {
         let fraction = FpuF32(c.f[0]);
         let ang = FpuF32(read_chase(c, this, |a| a.half_pipe_rotator_angle));
         let half = (fraction * ang) * FpuF32(0x3f00_0000);
-        let (sn, cs) = framed(c, 0x20, |c, buf| {
-            c.f[12] = half.0;
+        c.f[12] = half.0;
+        let (sn, cs) = lend(c, 0x10, |c, buf| -> R<(FpuF32, FpuF32)> {
             gcall(c, SIN_COS, [buf, buf.wrapping_add(4)])?;
             Ok((rdf(c, buf), rdf(c, buf.wrapping_add(4))))
         })?;
@@ -817,6 +806,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill, put_vec};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::camera_target::RiderCameraTarget;
 
     const RIDER_SURFACE_TYPE: u32 = 0x438;

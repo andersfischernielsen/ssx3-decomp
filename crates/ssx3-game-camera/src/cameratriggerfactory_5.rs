@@ -13,14 +13,14 @@
 //! code of the post-race update (the quaternion rotation of the direction, the look-at and eye
 //! vector arithmetic) through [`VuF32`] lane by lane in the old instruction order. Scratch that
 //! a register-level callee fills (the gathered rider state, the `SinCos` sine/cosine pair, the
-//! rig's position and the superpipe desired eye / look-at vectors) lives in a frame of the old
-//! size and offsets below `sp`.
+//! rig's position and the superpipe desired eye / look-at vectors) is lent guest memory
+//! (`scratch::lend`), read back at once.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery inside guest-state loops, stack
-//! frames and callee-saved spills, VU0 register/accumulator leftovers, FCC leftovers, and the
-//! scratch registers the old bodies left in `a1`..`a3`. The old post-race update ends with the
-//! `lq(2, sp+0xd0)` pair (the eye's x and y lanes) in `v0`, which the adapter keeps whole.
-//! Kernel services: none.
+//! Not reproduced on purpose: cycle charges, event delivery inside guest-state loops, stack frames
+//! (only the lent buffers above) and callee-saved spills, VU0 register/accumulator leftovers, FCC
+//! leftovers, and the scratch registers the old bodies left in `a1`..`a3`. The old post-race update
+//! ends with the `lq(2, sp+0xd0)` pair (the eye's x and y lanes) in `v0`, which the adapter keeps
+//! whole. Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall, gvcall};
@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::race::{Ai, GameModule, read_chase, with_chase};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 
 type R<T> = Result<T, Unwound>;
@@ -198,15 +199,12 @@ fn quat_rotate(q: &V4, v: V4) -> V4 {
     out
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`, as the old body's frame; `sp` is
-/// restored.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// A call `f(out, a1)` that fills the quadword at `out` (lent guest memory); returns it.
+fn quad_out(c: &mut Cpu, f: u32, a1: u32) -> R<V4> {
+    lend(c, 0x10, |c, out| -> R<V4> {
+        gcall(c, f, [out, a1])?;
+        Ok(rdq(c, out))
+    })
 }
 
 /// The `div` instruction's remainder (`hi`), including the divide-by-zero and `MIN / -1` cases.
@@ -311,23 +309,19 @@ pub fn superpipe_chase_camera_get_tuning_value(c: &mut Cpu) -> ChaseTuning {
 /// the chase base for the rider, initialise it with `gp - 0x5d84` and 300.0, and notify the
 /// algorithm's method 5.
 pub fn superpipe_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, id: u64) -> R<()> {
-    framed(c, 0x40, |c, buf| {
-        if !rider_matches(c, this, id)? {
-            return Ok(());
-        }
-        gcall(c, SUPERPIPE_COMPUTE_DESIRED_EYE, [buf, this])?;
-        let eye = rdq(c, buf).map(|l| l.0);
-        with_chase(c, this, |a| a.position = eye);
-        gcall(c, SUPERPIPE_COMPUTE_LOOK_AT, [buf, this])?;
-        let look_at = rdq(c, buf).map(|l| l.0);
-        with_chase(c, this, |a| a.target_pos = look_at);
-        algorithm_reset_for_rider(c, this, id)?;
-        c.f[12] = lit(c, LIT_RESET_BACK).0;
-        c.f[13] = 0x4396_0000;
-        gcall(c, CHASE_CAMERA_INIT_FROM_RIDER, [this])?;
-        gvcall(c, this, ALGO_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
-        Ok(())
-    })
+    if !rider_matches(c, this, id)? {
+        return Ok(());
+    }
+    let eye = quad_out(c, SUPERPIPE_COMPUTE_DESIRED_EYE, this)?.map(|l| l.0);
+    with_chase(c, this, |a| a.position = eye);
+    let look_at = quad_out(c, SUPERPIPE_COMPUTE_LOOK_AT, this)?.map(|l| l.0);
+    with_chase(c, this, |a| a.target_pos = look_at);
+    algorithm_reset_for_rider(c, this, id)?;
+    c.f[12] = lit(c, LIT_RESET_BACK).0;
+    c.f[13] = 0x4396_0000;
+    gcall(c, CHASE_CAMERA_INIT_FROM_RIDER, [this])?;
+    gvcall(c, this, ALGO_VTABLE, SLOT_NOTIFY, &NO_ARGS)?;
+    Ok(())
 }
 
 // --- Post_Race_1ChaseCameraAlgorithm. ---------------------------------------------------------
@@ -339,10 +333,6 @@ pub fn superpipe_chase_camera_algorithm_reset_for_rider(c: &mut Cpu, this: u32, 
 /// wider offsets for two or more players) at `+0x40`. Returns the 64 bits the old body's final
 /// `lq(2, sp+0xd0)` left in `v0` (the eye's x and y lanes).
 pub fn post_race_1_chase_camera_update(c: &mut Cpu, this: u32) -> R<u64> {
-    framed(c, 0x150, |c, buf| post_race_update(c, this, buf))
-}
-
-fn post_race_update(c: &mut Cpu, this: u32, buf: u32) -> R<u64> {
     for (i, off) in [
         0x5d7cu32, 0x5d78, 0x5d74, 0x5d70, 0x5d6c, 0x5d68, 0x5d64, 0x5d60,
     ]
@@ -351,7 +341,11 @@ fn post_race_update(c: &mut Cpu, this: u32, buf: u32) -> R<u64> {
     {
         c.f[12 + i] = lit(c, off).0;
     }
-    gcall(c, GATHER_RIDER_STATE, [this, buf])?;
+    // The gathered state (`cChaseSetup`, 0x68 bytes) is filled through a pointer and not read
+    // here: lent guest memory.
+    lend(c, 0x70, |c, info| {
+        gcall(c, GATHER_RIDER_STATE, [this, info])
+    })?;
 
     // The orbit counter and its angle share, scaled to the game's rate.
     let f21 = lit(c, LIT_TAU);
@@ -392,13 +386,10 @@ fn post_race_update(c: &mut Cpu, this: u32, buf: u32) -> R<u64> {
 
     // Math_SinCos(half, &sin, &cos) and the quaternion rotation about world up.
     c.f[12] = half.0;
-    gcall(
-        c,
-        MATH_SIN_COS,
-        [buf.wrapping_add(0xe0), buf.wrapping_add(0xe4)],
-    )?;
-    let sin = rdf(c, buf.wrapping_add(0xe0));
-    let cos_half = rdf(c, buf.wrapping_add(0xe4));
+    let (sin, cos_half) = lend(c, 0x10, |c, at| -> R<(FpuF32, FpuF32)> {
+        gcall(c, MATH_SIN_COS, [at, at.wrapping_add(4)])?;
+        Ok((rdf(c, at), rdf(c, at.wrapping_add(4))))
+    })?;
     let up1 = rdq(c, WORLD_UP);
     let q = [
         vu(sin * FpuF32(up1[0].0)),
@@ -414,12 +405,7 @@ fn post_race_update(c: &mut Cpu, this: u32, buf: u32) -> R<u64> {
     let vt = rd32(c, rig);
     let delta = c.lh(vt.wrapping_add(SLOT_POSITION * 8)) as u32;
     let get_pos = rd32(c, vt.wrapping_add(SLOT_POSITION * 8 + 4));
-    gcall(
-        c,
-        get_pos,
-        [buf.wrapping_add(0xa0), rig.wrapping_add(delta)],
-    )?;
-    let pos = rdq(c, buf.wrapping_add(0xa0));
+    let pos = quad_out(c, get_pos, rig.wrapping_add(delta))?;
     let up2 = rdq(c, WORLD_UP);
     let neg3 = VuF32(0xc040_0000);
     let raised = [up2[0] * neg3, up2[1] * neg3, up2[2] * neg3, up2[3] * neg3];

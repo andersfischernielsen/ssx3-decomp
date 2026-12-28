@@ -3,9 +3,9 @@
 //! the direction-NE and spoke destructors, the direction-NE colour-table static initialiser and its
 //! global constructor.
 //!
-//! The chase update bodies gather rider state into an `sCamInfo` scratch frame at the old offset
-//! and hand it to the chase passes; the frame is sized like the old ABI frame (0xa0) because the
-//! callees write through the pointer. Calls into code that is still register-level (the gather and
+//! The chase update bodies gather rider state into lent guest memory (`scratch::lend`, the 0x68
+//! bytes of `cChaseSetup`) and hand it to the chase passes, because the callees write and read
+//! through the pointer. Calls into code that is still register-level (the gather and
 //! chase passes, the base destructor, the static initialiser) stay `gcall`s / `call_ptr`s by
 //! address, so the call logs match the old bodies'. The `f12`..`f19` tuning lanes are set where the
 //! old bodies set them and left alone where they did not (the boundary fakes record all eight lanes
@@ -14,9 +14,9 @@
 //! Floats: no arithmetic is done here; the tuning words and fixed constants are copied as raw
 //! bits (`FpuF32`), and the angle is read from the algorithm's `+0x390` field.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames (except the `sCamInfo` scratch frame),
-//! callee-saved register spills, and the leftover register / FPR values the old bodies leave. Kernel
-//! services: none.
+//! Not reproduced on purpose: cycle charges, stack frames (only the lent `cChaseSetup`),
+//! callee-saved register spills, and the leftover register / FPR values the old bodies leave.
+//! Kernel services: none.
 
 use crate::abi::{arg, arg64, ret, set_reg};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
@@ -25,6 +25,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -152,16 +153,9 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the `sCamInfo` buffer a register-level
-/// callee fills and the next callee reads); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
+/// The lent bytes of the gathered rider state (`cChaseSetup`, 0x68 bytes) a register-level callee
+/// fills and the next callees read.
+const SETUP_BYTES: u32 = 0x70;
 
 // --- The chase camera updates. -----------------------------------------------------------------
 
@@ -169,7 +163,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// the default-4 chase passes with this camera's tuning constants (the `gp - 0x6044` value is
 /// saved and passed on in `f17` and `f15`).
 pub fn default_4_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xa0, |c, info| {
+    lend(c, SETUP_BYTES, |c, info| -> R<()> {
         let zero = FpuF32::ZERO;
         setf!(
             c,
@@ -290,7 +284,7 @@ pub fn default_4_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> 
 /// the direction-NE chase passes and finish with `ApplyFixedDirection(this)` with the orbit angle
 /// from `this + 0x390` in `f12`.
 pub fn direction_ne_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xa0, |c, info| {
+    lend(c, SETUP_BYTES, |c, info| -> R<()> {
         let zero = FpuF32::ZERO;
         setf!(
             c,

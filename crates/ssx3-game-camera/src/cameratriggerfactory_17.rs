@@ -38,13 +38,13 @@
 
 use crate::abi::{arg, arg64, ret, set_fret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::cameratriggerman_4::with_stack;
 use crate::chase_post::{ChaseTuning, store_tuning};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::eafile::ea_file_load_file_get_size_value;
 
@@ -306,7 +306,11 @@ pub fn check_world_files_value(
     let array_bytes = ((names.len() as u32).wrapping_mul(8).wrapping_add(0xf)) & !0xf;
     // The `sBigFile` object and, when the caller has no guest array, the names array: buffers
     // lent to the typed `BigFile_ctor_2`/`BigFile_dtor` and `World_SdbHasSections`.
-    with_stack(c, 0x10 + array_bytes, |c, bf| {
+    let bytes = match lent {
+        Some(_) => 0x10,
+        None => 0x10 + array_bytes,
+    };
+    lend(c, bytes, |c, bf| -> R<u32> {
         let array = match lent {
             Some(lane) => lane as u32,
             None => bf.wrapping_add(0x10),

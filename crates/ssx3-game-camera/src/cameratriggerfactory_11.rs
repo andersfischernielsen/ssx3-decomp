@@ -16,11 +16,11 @@
 //!
 //! Floats: the update only copies `.lit4` words into `f12`..`f19` (and the fixed literals into
 //! `f12`..`f15`); no arithmetic is performed, so the bits are copied unchanged through
-//! [`FpuF32`]. The update keeps the old `0xa0`-byte frame below `sp` because the chase passes
-//! receive that frame as their `info` pointer.
+//! [`FpuF32`]. The update lends the gathered rider state (`cChaseSetup`) as guest memory
+//! (`scratch::lend`) because the chase passes receive it as their `info` pointer.
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames (except the update's `info`
-//! frame), the scratch values left in registers other than the observable `v0` (the vtable
+//! Not reproduced on purpose: cycle charges, guest stack frames (only the update's lent `info`),
+//! the scratch values left in registers other than the observable `v0` (the vtable
 //! word on the non-deleting destructor path, the callee's `v0` otherwise) and the stale
 //! argument lanes the callees do not read. Kernel services: none.
 
@@ -31,6 +31,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -328,16 +329,6 @@ macro_rules! setf {
     }};
 }
 
-/// Run `f` with `size` bytes of scratch below `sp`, as the old body's frame; `sp` is restored.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- CameraTriggerMan_StaticInitDestroy (0x175a20). --------------------------------------------
 
 /// Store the 56 four-word records at `TRIGGER_MAN_VALUES`: fixed literals and the `.lit4`
@@ -462,12 +453,12 @@ pub fn camera_trigger_man_global_dtors(c: &mut Cpu) -> R<()> {
 
 // --- Default_2ChaseCameraAlgorithm_Update (0x176b10). -----------------------------------------
 
-/// `void Default_2ChaseCameraAlgorithm_Update(void* this)` (0x176b10): gather the rider state
-/// into the `0xa0`-byte scratch frame, then run the fifteen shared chase-camera passes with this
-/// camera's `.lit4` tuning constants and the fixed look-ahead, collision pull and low-speed-hold
-/// literals.
+/// `void Default_2ChaseCameraAlgorithm_Update(void* this)` (0x176b10): gather the rider state into
+/// lent guest memory (`cChaseSetup`, 0x68 bytes), then run the fifteen shared chase-camera passes
+/// with this camera's `.lit4` tuning constants and the fixed look-ahead, collision pull and
+/// low-speed-hold literals.
 pub fn default_2_chase_camera_algorithm_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xa0, |c, info| {
+    lend(c, 0x70, |c, info| -> R<()> {
         setf!(
             c,
             [

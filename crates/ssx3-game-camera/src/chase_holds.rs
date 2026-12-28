@@ -4,10 +4,9 @@
 
 use crate::abi;
 use crate::call::{VSlot, call_ptr};
-use crate::camera_dispatch::with_frame;
 use crate::chase_view::{
-    CHECK_DISTANCE, WORLD_UP, add, gp_float, length, per_tick_factor, products, scale, set_vec,
-    sub, vector,
+    CHECK_DISTANCE, WORLD_UP, add, gp_float, length, per_tick_factor, products, returning, scale,
+    set_vec, sub, vector,
 };
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32 as F, Vec4, VuF32};
@@ -158,7 +157,7 @@ fn a_apply_handplant_hold(c: &mut Cpu) {
     let camera = Addr(algorithm as u32);
     let rider = Addr(abi::arg(c, 1));
     let [duration, height, keep, decay] = [3, 4, 5, 6].map(|i| abi::farg(c, i));
-    with_frame(c, 0x60, |c| {
+    returning(c, |c| {
         let planted = rider.off(IS_HANDPLANT).read_u32(c) != 0;
         let phase = handplant_eye(c, camera, planted, duration);
         let position = rider.off(POSITION).read_vec4(c);
@@ -272,7 +271,7 @@ fn a_apply_rail_pullback(c: &mut Cpu) {
     let algorithm = abi::arg64(c, 0);
     let camera = Addr(algorithm as u32);
     let [side, back, height, keep] = [0, 1, 2, 3].map(|i| abi::farg(c, i));
-    with_frame(c, 0x90, |c| {
+    returning(c, |c| {
         let target = sx(read_chase(c, camera.0, |x| x.target));
         let table = Addr(target as u32).lw(c);
         let sliding = VSlot::read(c, table, 0xc0);
@@ -428,7 +427,7 @@ fn a_apply_low_speed_hold(c: &mut Cpu) {
     let camera = Addr(abi::arg(c, 0));
     let rider = Addr(abi::arg(c, 1));
     let [threshold, in_time, out_time] = [0, 1, 2].map(|i| abi::farg(c, i));
-    with_frame(c, 0x70, |c| {
+    returning(c, |c| {
         let to_kmh = gp_float(c, 0x692c);
         let kmh = rider.off(SPEED).read_fpu(c) * to_kmh;
         let want = abi::c_lt_s(c, kmh, threshold)
@@ -515,7 +514,7 @@ fn a_apply_rail_align(c: &mut Cpu) {
     let camera = Addr(algorithm as u32);
     let rider = Addr(abi::arg(c, 1));
     let [height, keep] = [0, 1].map(|i| abi::farg(c, i));
-    with_frame(c, 0x90, |c| {
+    returning(c, |c| {
         let speed = rider.off(SPEED).read_fpu(c);
         let moving = abi::c_lt_s(c, F::ZERO, speed);
         let velocity = moving.then(|| rider.off(VELOCITY).read_vec4(c));

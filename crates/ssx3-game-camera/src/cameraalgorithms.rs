@@ -24,11 +24,11 @@
 //! on in `f12`. `f12`..`f15` are set where the old body set them (the ctor arguments and the
 //! blend), so the stale values the following calls see are the old ones.
 //!
-//! Not reproduced on purpose: cycle charges, the callee-saved register and FPR spills, the
-//! frame of the old body (the bound-object buffers live in a small frame below `sp` for the
-//! calls) and the scratch values left in registers (the stale `a1`..`a3` a callee does not
-//! take). Kinds with no handler (the jump table sends them to the tail) are converted, and
-//! reach the null-object tail; there is no halt.
+//! Not reproduced on purpose: cycle charges, the callee-saved register and FPR spills, the frame of
+//! the old body (the bound-object buffers the callees fill are lent guest memory, `scratch::lend`)
+//! and the scratch values left in registers (the stale `a1`..`a3` a callee does not take). Kinds
+//! with no handler (the jump table sends them to the tail) are converted, and reach the null-object
+//! tail; there is no halt.
 
 use crate::abi::{arg, farg, ret};
 use crate::call::{Unwound, gcall};
@@ -39,6 +39,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameCamera, GameModule, with_chase};
 use ssx3_game_base::replay::{is_playback, replay_state};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::{read_view_man, view_camera};
 
 type R<T> = Result<T, Unwound>;
@@ -160,17 +161,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 /// The sign-extended halfword at `a`, as a 32-bit value (a `this` adjustment).
 fn rd16s(c: &mut Cpu, a: u32) -> u32 {
     c.lh(a) as u32
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// `Game + 0x84`: the view manager (`GameViewMan`).
@@ -311,8 +301,8 @@ fn build_superpipe_or_bounded(c: &mut Cpu, ctx: u32) -> R<u32> {
         let bound = rd32(c, ctx + CTX_BOUND);
         if rd32(c, bound + BOUND_KIND) == BOUND_KIND_LINE {
             let mem = alloc_block(c, 0x3b0, 0x4db0)?;
-            // The line's start and end points, in a frame below `sp`.
-            return framed(c, 0x20, |c, buf| {
+            // The line's start and end points, filled and read through pointers: lent memory.
+            return lend(c, 0x20, |c, buf| -> R<u32> {
                 gcall(c, LINE_BOUND_START, [buf, bound])?;
                 gcall(c, LINE_BOUND_END, [buf + 0x10, bound])?;
                 gcall(c, CTOR_SUPERPIPE, [mem, buf, buf + 0x10])
@@ -330,7 +320,8 @@ fn build_superpipe_or_bounded(c: &mut Cpu, ctx: u32) -> R<u32> {
 fn build_spline(c: &mut Cpu, ctx: u32) -> R<u32> {
     let bound = rd32(c, ctx + CTX_BOUND);
     let mem = alloc_block(c, 0x3d0, 0x4d68)?;
-    framed(c, 0x40, |c, buf| {
+    // The four points, filled and read through pointers: lent guest memory.
+    lend(c, 0x40, |c, buf| -> R<u32> {
         for i in 0..4 {
             gcall(c, BOUND_WORLD_POINT, [buf + 0x10 * i, bound, i])?;
         }
