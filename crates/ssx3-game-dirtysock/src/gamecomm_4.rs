@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::script_engine::{read_script_engine, script_engine};
 
 type R<T> = Result<T, Unwound>;
 
@@ -50,9 +51,6 @@ const UI_STATE_MGR_FIND_STATE: u32 = 0x0039_f9d8;
 const GP_APP: u32 = 0x848;
 const GP_BUDDY_MAN: u32 = 0x238;
 const GP_LOBBY_MAN: u32 = 0xc8;
-/// The net-lobby UI manager (`gp - 0x84c`), whose `+0x550` word is the lobby screen state.
-const GP_UI_MAN: u32 = 0x84c;
-const UI_MAN_LOBBY_STATE: u32 = 0x550;
 /// Wait-popup strings: the UI state's name, and the text keys of the peer-paused and waiting
 /// popups.
 const STR_WAIT_STATE: u32 = 0x004a_2ef0;
@@ -454,7 +452,7 @@ enum Popup {
 /// the wait is shown; look up the wait UI state; resolve the popup text for the peer-paused or
 /// waiting message through the text provider's virtual slot; then show it (UI-state event `0xe`
 /// with the text, mode 1 or 2), hide it (event `0xf`, mode 0) or leave it, from the current
-/// mode, the pause flags, the resume grace and the lobby screen state.
+/// mode, the pause flags, the resume grace and the script engine's `mPlayingNISList`.
 ///
 /// The old frame's 0x100-byte string buffer (`USTR_COPY` of the resolved text) is a Rust copy
 /// lent to the show call only; at most `POPUP_TEXT_UNITS - 1` units are copied (the old copy is
@@ -503,14 +501,15 @@ pub fn c_game_comm_update_wait_popup(c: &mut Cpu, this: u32) -> R<()> {
         let local = |c: &mut Cpu| rd32(c, this.wrapping_add(C_LOCAL_PAUSED)) != 0;
         let peer = |c: &mut Cpu| rd32(c, this.wrapping_add(C_PEER_PAUSED)) != 0;
         let show_wait = |c: &mut Cpu| rd32(c, this.wrapping_add(C_SHOW_WAIT)) != 0;
-        // Peer paused and the lobby screen is not the one that already shows it.
+        // Peer paused: shown in race states 4 and 5, else only while the engine's playing NIS
+        // list is not 2.
         let peer_view = |c: &mut Cpu| {
             let app = rd32(c, gp_below(c, GP_APP));
             let game = rd32(c, app.wrapping_add(APP_GAME_MODULE));
             let race = c.read_object::<GameModule, _>(game, |g| g.ai);
             let kind = (c.read_object::<Ai, _>(race, |a| a.state) as u32).wrapping_sub(4);
-            let manager = rd32(c, gp_below(c, GP_UI_MAN));
-            kind < 2 || rd32(c, manager.wrapping_add(UI_MAN_LOBBY_STATE)) != 2
+            let engine = script_engine(c);
+            kind < 2 || read_script_engine(c, engine, |e| e.playing_nis_list) != 2
         };
         let action = match mode {
             0 => {
@@ -534,8 +533,8 @@ pub fn c_game_comm_update_wait_popup(c: &mut Cpu, this: u32) -> R<()> {
                 let generation =
                     c.read_object::<GameModule, _>(game, |g| g.current_state_id) as u32;
                 let hidden_by_lobby = generation == 2 && {
-                    let manager = rd32(c, gp_below(c, GP_UI_MAN));
-                    rd32(c, manager.wrapping_add(UI_MAN_LOBBY_STATE)) == 2
+                    let engine = script_engine(c);
+                    read_script_engine(c, engine, |e| e.playing_nis_list) == 2
                 };
                 if hidden_by_lobby || !peer(c) {
                     Popup::Hide
@@ -1321,8 +1320,8 @@ mod tests {
     // Branches (random per seed, mode forced by `seed % 5` over 0, 1, 2, 3, -1): the show-wait
     // flag clearing the result; no UI (return); UI state not found (return); peer-paused or
     // waiting text key; mode 0: local pause (nothing), peer paused with race kind below 6 and
-    // not (show 1), kind above and lobby screen state 2 (nothing) or not (show 1), no peer with
-    // show-wait (show 2) or not; mode 1: screen generation 2 with lobby state 2 (hide), no peer
+    // not (show 1), kind above and engine NIS list 2 (nothing) or not (show 1), no peer with
+    // show-wait (show 2) or not; mode 1: screen generation 2 with engine NIS list 2 (hide), no peer
     // (hide), peer with local pause (hide) or without (nothing); mode 2: local pause (hide),
     // peer (show 1), no show-wait (hide), grace <= 0 (nothing) or > 0 (hide); other modes (hide).
     // The shown text is journaled by the popup fake (sum and length); texts of 0, 1, 5 and 60
@@ -1330,7 +1329,7 @@ mod tests {
 
     const POPUP_STATE: u32 = DATA + 0x25200;
     const POPUP_STATE_VT: u32 = DATA + 0x25300;
-    const UI_MAN: u32 = DATA + 0x25000;
+    const ENGINE: u32 = DATA + 0x26000;
     const UI_OBJ: u32 = DATA + 0x25100;
     const TEXT_PROVIDER: u32 = DATA + 0x25400;
     const TEXT_PROVIDER_VT: u32 = DATA + 0x25500;
@@ -1365,7 +1364,11 @@ mod tests {
         let no_ui = pick(12) == 0;
         let no_state = pick(12) == 0;
         put32(c, GAME_GP - GP_APP, APP);
-        put32(c, GAME_GP - GP_UI_MAN, UI_MAN);
+        put32(
+            c,
+            GAME_GP - ssx3_game_base::script_engine::GP_SCRIPT_ENGINE,
+            ENGINE,
+        );
         put32(c, APP + APP_GAME_MODULE, GAME_MODULE);
         put32(c, APP + APP_TEXT_PROVIDER, TEXT_PROVIDER);
         put32(
@@ -1380,7 +1383,7 @@ mod tests {
             [2u32, 3][pick(2) as usize],
         );
         put32(c, RACE_OBJ, [0u32, 4, 5, 6, 9][pick(5) as usize]);
-        put32(c, UI_MAN + UI_MAN_LOBBY_STATE, [2u32, 0][pick(2) as usize]);
+        put32(c, ENGINE + 0x550, [2u32, 0][pick(2) as usize]);
         put32(c, CFG + CFG_STATE, if no_state { 0 } else { POPUP_STATE });
         put32(c, POPUP_STATE + 8, POPUP_STATE_VT);
         let delta = [0u16, 0x10, 0xfff0][pick(3) as usize];
@@ -1410,6 +1413,10 @@ mod tests {
         put32(c, GAME_MODULE + GAME_MODULE_GENERATION, 5 - generation);
         let state = c.bus.read32(RACE_OBJ);
         put32(c, RACE_OBJ, if state.wrapping_sub(4) < 2 { 9 } else { 4 });
+        // The script engine is live in half the seeds (its bytes then say something else).
+        crate::difftest::maybe_stale::<ssx3_game_base::script_engine::ScriptEngine>(
+            c, &mut r, ENGINE,
+        );
     }
 
     /// The generated body reads the blocks: they are written back first.

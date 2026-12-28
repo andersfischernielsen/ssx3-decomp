@@ -40,6 +40,7 @@ use ssx3_game_base::audio::{
     with_audio_base,
 };
 use ssx3_game_base::race::read_rider;
+use ssx3_game_base::script_engine::{read_script_engine, script_engine};
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -99,8 +100,6 @@ const VT_GET_POSITION: u32 = 0x28;
 const VT_IS_COMPUTER: u32 = 0x48;
 
 /// Speech-collision globals relative to `gp`.
-const GP_SPEECH_MODE_HOLDER: u32 = 0x84c;
-const SPEECH_MODE_OFF: u32 = 0x550;
 const GP_SPEECH_DISTANCE: u32 = 0x5e8;
 const GP_SPEECH_POST_HOOK: u32 = 0x173c;
 
@@ -432,11 +431,12 @@ pub fn ssx_audio_system_speech_rider_collision(
     let gp = c.g[GP][0] as u32;
 
     let on = call_words(c, IS_SPEECH_VOLUME_ON, &[this64, attacker, victim, arg_a3])?;
-    let holder = rd32(c, gp.wrapping_sub(GP_SPEECH_MODE_HOLDER));
     if on == 0 {
         return Ok(());
     }
-    if (rd32(c, holder.wrapping_add(SPEECH_MODE_OFF)) ^ 2) != 0 {
+    // The script engine's `mPlayingNISList` must be 2.
+    let engine = script_engine(c);
+    if read_script_engine(c, engine, |e| e.playing_nis_list) != 2 {
         return Ok(());
     }
     if call_words(c, IS_REPLAY_PLAYING, &[this64, attacker, victim, arg_a3])? != 0 {
@@ -1168,7 +1168,11 @@ mod tests {
                 fill(c, &mut r, CR_VT_A, 0x60 / 4);
                 fill(c, &mut r, CR_VT_B, 0x60 / 4);
                 put32(c, CR_HOLDER, 0);
-                put32(c, gp.wrapping_sub(GP_SPEECH_MODE_HOLDER), CR_HOLDER);
+                put32(
+                    c,
+                    gp.wrapping_sub(ssx3_game_base::script_engine::GP_SCRIPT_ENGINE),
+                    CR_HOLDER,
+                );
                 put32(
                     c,
                     gp.wrapping_add(GP_SPEECH_DISTANCE),
@@ -1177,7 +1181,7 @@ mod tests {
                 put32(c, gp.wrapping_add(GP_SPEECH_POST_HOOK), SPCH_QUEUE_EVENT);
                 put32(
                     c,
-                    CR_HOLDER.wrapping_add(SPEECH_MODE_OFF),
+                    CR_HOLDER.wrapping_add(0x550),
                     if group == 1 { 3 } else { 2 },
                 );
                 put32(c, CFG_VOL_ON, if group == 0 { 0 } else { 1 });
@@ -1355,6 +1359,9 @@ mod tests {
                 c.g[A2][0] = vic64;
                 c.g[A3][0] = a3 as u64;
                 c.g[T0][0] = t0 as u64;
+                crate::difftest::maybe_stale::<ssx3_game_base::script_engine::ScriptEngine>(
+                    c, &mut r, CR_HOLDER,
+                );
             },
         );
     }

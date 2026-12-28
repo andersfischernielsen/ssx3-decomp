@@ -37,6 +37,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_game_base::audio::{SsxAudio, audio_vbase, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider};
+use ssx3_game_base::script_engine::{read_script_engine, script_engine};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_util::math_sincos::sin_cos;
 
@@ -139,9 +140,8 @@ const LINE_PASSER_ENEMY: u32 = 0x207f;
 /// `gp`-relative speech post-hook pointer (`+0x173c`) and listener radius (`+0x5e8`).
 const GP_SPEECH_POST_HOOK: u32 = 0x173c;
 const GP_LISTENER_RADIUS: u32 = 0x5e8;
-/// `gp`-relative game-state word (`-0x84c`, whose `+0x550` word must be 2), and the three
-/// heading-difference thresholds (`-0x456c`, `-0x4568`, `-0x4564`) of `RiderSay207D`.
-const GP_SAY_STATE: u32 = 0x84c;
+/// `gp`-relative heading-difference thresholds (`-0x456c`, `-0x4568`, `-0x4564`) of
+/// `RiderSay207D`.
 const GP_SAY_NEAR: u32 = 0x456c;
 const GP_SAY_FAR: u32 = 0x4568;
 const GP_SAY_CLOSE: u32 = 0x4564;
@@ -552,7 +552,7 @@ fn speech_post_say(
 
 /// `void SSXAudioSystem_RiderSay207D(SSXAudioSystem* sys, Rider* a, Rider* b)` (0x2a0560,
 /// `cSSXAudio_SpeakOvertake`): the taunt exchange when rider `a` passes rider `b`. Only with
-/// speech volume on, the game state word at `gp - 0x84c` equal to 2, outside replays, with both
+/// speech volume on, the script engine's `mPlayingNISList` equal to 2, outside replays, with both
 /// riders in a state `0x123168` accepts, at least 600 clock ticks after the last say, both
 /// riders before the finish (progress below 0), the pair audible to the followed rider (one of
 /// them is the followed rider unless both are AI or non-local humans), the speech instance
@@ -571,9 +571,8 @@ pub fn ssx_audio_system_rider_say_207d(c: &mut Cpu, sys: u32, a: u32, b: u32) ->
     if c.g[V0][0] == 0 {
         return Ok(());
     }
-    let g = gp(c);
-    let state = rd32(c, g.wrapping_sub(GP_SAY_STATE));
-    if (c.lw(state.wrapping_add(0x550)) ^ 2) != 0 {
+    let engine = script_engine(c);
+    if read_script_engine(c, engine, |e| e.playing_nis_list) != 2 {
         return Ok(());
     }
     let _ = gcall(c, IS_REPLAY_PLAYING, [sys])?;
@@ -858,7 +857,7 @@ mod tests {
     const VEC_B: u32 = DATA + 0x2ab00;
     const CLOCK: u32 = DATA + 0x2c000;
     const TIME_OBJ: u32 = DATA + 0x2c100;
-    const SAY_STATE: u32 = DATA + 0x2c200;
+    const ENGINE: u32 = DATA + 0x2c200;
 
     const MON: u32 = DATA + 0x22000;
     const MON2: u32 = DATA + 0x22400;
@@ -1691,13 +1690,17 @@ mod tests {
                 let deep = seed % 3 == 0;
                 let pass = |r: &mut Rng| deep || r.next_u32() % 6 != 0;
                 put32(c, CFG + CFG_VOL_ON, pass(&mut r) as u32);
-                put32(c, gp.wrapping_sub(GP_SAY_STATE), SAY_STATE);
+                put32(
+                    c,
+                    gp.wrapping_sub(ssx3_game_base::script_engine::GP_SCRIPT_ENGINE),
+                    ENGINE,
+                );
                 let state_word = if pass(&mut r) {
                     2
                 } else {
                     [0u32, 1, 3, 0x8000_0002, 0xffff_fffd][(r.next_u32() % 5) as usize]
                 };
-                put32(c, SAY_STATE + 0x550, state_word);
+                put32(c, ENGINE + 0x550, state_word);
                 put32(c, CFG + CFG_REPLAY, (!pass(&mut r)) as u32);
                 put32(c, CFG + CFG_STATE_A, (!pass(&mut r)) as u32);
                 put32(
@@ -1823,6 +1826,11 @@ mod tests {
                 put32(c, gp.wrapping_add(GP_SPEECH_POST_HOOK), POST_HOOK);
                 fill(c, &mut r, CTX_JOURNAL, 0x200 / 4);
                 fill(c, &mut r, DATA + 0x18400, 0x100 / 4);
+                if seed % 2 == 1 {
+                    crate::difftest::adopt_stale::<ssx3_game_base::script_engine::ScriptEngine>(
+                        c, ENGINE,
+                    );
+                }
                 c.g[A0][0] = sx(SYS);
                 c.g[A1][0] = sx(RIDER_A);
                 c.g[A2][0] = sx(RIDER_B);
