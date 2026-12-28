@@ -3,6 +3,7 @@
 
 use crate::abi::{arg, ret, set_ret};
 use ssx3_ee_rt::{Cpu, funcs::GuestFn};
+use ssx3_game_base::replay::{read_frame_list, with_frame, with_frame_list, with_replay};
 
 pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_e5d0, a_push_snapshot, "SnapshotList_PushBack"),
@@ -10,50 +11,42 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x0026_f4a0, a_set_state, "Replay_SetState"),
 ];
 
-// The snapshot list.
-const LIST_FIRST: u32 = 0;
-const LIST_LAST: u32 = 4;
-const LIST_COUNT: u32 = 8;
-// A snapshot.
-const SNAPSHOT_NEXT: u32 = 0x14;
-const SNAPSHOT_PREV: u32 = 0x18;
-// The stream.
-const STREAM_START: u32 = 4;
-const STREAM_CURSOR: u32 = 8;
-const STREAM_BYTES: u32 = 0x10;
-// The replay.
-const REPLAY_STATE: u32 = 0;
-
 /// Append `snapshot` and return the new count. Its links are stored before
 /// the list is read again, so a snapshot overlapping the list changes both.
 fn push_snapshot(c: &mut Cpu, list: u32, snapshot: u32) -> u32 {
-    let last = c.lw(list.wrapping_add(LIST_LAST));
-    c.sw(snapshot.wrapping_add(SNAPSHOT_NEXT), 0);
-    c.sw(snapshot.wrapping_add(SNAPSHOT_PREV), last);
-    let last = c.lw(list.wrapping_add(LIST_LAST)) as u32;
+    let last = read_frame_list(c, list, |l| l.head);
+    with_frame(c, snapshot, |f| {
+        f.next = 0;
+        f.prev = last;
+    });
+    let last = read_frame_list(c, list, |l| l.head);
     if last != 0 {
-        c.sw(last.wrapping_add(SNAPSHOT_NEXT), snapshot as u64);
+        with_frame(c, last, |f| f.next = snapshot);
     }
-    let first = c.lw(list.wrapping_add(LIST_FIRST));
-    c.sw(list.wrapping_add(LIST_LAST), snapshot as u64);
-    if first == 0 {
-        c.sw(list.wrapping_add(LIST_FIRST), snapshot as u64);
-    }
-    let count = (c.lw(list.wrapping_add(LIST_COUNT)) as u32).wrapping_add(1);
-    c.sw(list.wrapping_add(LIST_COUNT), count as u64);
-    count
+    with_frame_list(c, list, |l| {
+        let first = l.tail;
+        l.head = snapshot;
+        if first == 0 {
+            l.tail = snapshot;
+        }
+        let count = (l.num_frames as u32).wrapping_add(1);
+        l.num_frames = count as i32;
+        count
+    })
 }
 
 /// Empty the stream and return its cursor, now back at the buffer's start.
 fn rewind_write(c: &mut Cpu, stream: u32) -> u32 {
-    let start = c.lw(stream.wrapping_add(STREAM_START)) as u32;
-    c.sw(stream.wrapping_add(STREAM_BYTES), 0);
-    c.sw(stream.wrapping_add(STREAM_CURSOR), start as u64);
-    start
+    with_frame(c, stream, |f| {
+        let start = f.block;
+        f.size = 0;
+        f.write_data = start;
+        start
+    })
 }
 
 fn set_state(c: &mut Cpu, replay: u32, state: u32) {
-    c.sw(replay.wrapping_add(REPLAY_STATE), state as u64);
+    with_replay(c, replay, |r| r.state = state);
 }
 
 fn a_push_snapshot(c: &mut Cpu) {
@@ -78,6 +71,7 @@ mod tests {
     use super::*;
     use crate::difftest::{DATA, RA, Rng, fakes, fill, require_paths};
     use ssx3_ee_rt::cpu::reg::{A0, A1, SP, V0};
+    use ssx3_game_base::replay::{ReplayFrameList, adopt_replay, adopt_replay_frame};
     use std::cell::Cell;
 
     /// The list, stream or replay under test, with noise on both sides.
@@ -161,6 +155,21 @@ mod tests {
                     &linked
                 };
                 arm.set(arm.get() + 1);
+                // Seeds whose list and frames are pairwise disjoint adopt them (an overlap has no
+                // single typed owner; the overlapping seeds stay raw).
+                let apart = |a: u32, alen: u64, b: u32, blen: u64| {
+                    u64::from(a) + alen <= u64::from(b) || u64::from(b) + blen <= u64::from(a)
+                };
+                let last_apart = last == 0
+                    || last == snapshot
+                    || (apart(last, 0x38, snapshot, 0x38) && apart(last, 0x38, OBJECT, 0xc));
+                if apart(snapshot, 0x38, OBJECT, 0xc) && last_apart {
+                    c.object::<ReplayFrameList>(OBJECT);
+                    adopt_replay_frame(c, snapshot);
+                    if last != 0 {
+                        adopt_replay_frame(c, last);
+                    }
+                }
             },
         );
         assert!(linked.get() > 0 && unlinked.get() > 0);
@@ -183,6 +192,9 @@ mod tests {
             &|c, _, seed| {
                 let start = [0, DATA, 0x8000_0000, u32::MAX][seed as usize];
                 c.bus.write32(OBJECT + 4, start);
+                if seed % 2 == 1 {
+                    adopt_replay_frame(c, OBJECT);
+                }
             },
         );
     }
@@ -202,7 +214,11 @@ mod tests {
             },
             16,
             &[2],
-            &|_, _, _| {},
+            &|c, _, seed| {
+                if seed % 2 == 1 {
+                    adopt_replay(c, OBJECT);
+                }
+            },
         );
     }
 }

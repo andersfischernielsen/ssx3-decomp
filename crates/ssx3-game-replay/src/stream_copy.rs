@@ -1,9 +1,11 @@
 //! Replay stream copying with native cursor bookkeeping (`docs/plans/single-loop.md`, cluster
 //! n10, list `list-n10-replay-stream`): `ReplayStream_Write` (0x26e9d0).
 //!
-//! The stream keeps its layout where the register-level code still reads it: the write cursor
-//! (the end of the data written so far; `frameptr.rs` calls it the end) at `+0x8` and the byte
-//! count at `+0x10`. The copy itself stays the register-level call of `EA_MemCopy` (0x3e6574,
+//! The stream is a `ReplayFrame` (its `cReplayFramePtr` header): the write cursor (`write_data`,
+//! the end of the data written so far; `frameptr.rs` calls it the end) at `+0x8` and the byte
+//! count (`size`) at `+0x10`. Both are typed words of that frame, read and written through the
+//! replay's helpers (`ssx3_game_base::replay`), keyed by the stream's address. The copy itself
+//! stays the register-level call of `EA_MemCopy` (0x3e6574,
 //! already native, reached by address) so the call logs match the old body's.
 //!
 //! Not reproduced on purpose: cycle charges, the stack frame and the saved registers, the
@@ -15,23 +17,12 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::replay::{read_frame, with_frame};
 
 type R<T> = Result<T, Unwound>;
 
 /// `EA_MemCopy(dst, src, n)`.
 const EA_MEM_COPY: u32 = 0x003e_6574;
-
-// A `ReplayStream`.
-const WRITE_CURSOR: u32 = 0x8;
-const BYTE_COUNT: u32 = 0x10;
-
-fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
-}
-
-fn wr32(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
-}
 
 /// `EA_MemCopy(dst, src, n)` with whole 64-bit registers (the callee gets `src` and `n` exactly
 /// as the caller of the stream write left them; it compares `n` as a 64-bit value); `a3` is not
@@ -49,13 +40,15 @@ fn mem_copy(c: &mut Cpu, dst: u64, src: u64, n: u64) -> R<()> {
 /// low word of `n` (32-bit wrapping adds). The cursor and the count are read again after the
 /// copy, which may have written to the stream itself.
 pub fn replay_stream_write(c: &mut Cpu, stream: u32, src: u64, n: u64) -> R<()> {
-    let dst = c.lw(stream.wrapping_add(WRITE_CURSOR));
+    // The cursor is loaded sign-extended, as the old `lw` left it in the register.
+    let dst = read_frame(c, stream, |f| f.write_data as i32 as i64 as u64);
     mem_copy(c, dst, src, n)?;
     let n = n as u32;
-    let cursor = rd32(c, stream.wrapping_add(WRITE_CURSOR)).wrapping_add(n);
-    let count = rd32(c, stream.wrapping_add(BYTE_COUNT)).wrapping_add(n);
-    wr32(c, stream.wrapping_add(WRITE_CURSOR), cursor);
-    wr32(c, stream.wrapping_add(BYTE_COUNT), count);
+    // Read again after the copy, which may have written to the stream.
+    with_frame(c, stream, |f| {
+        f.write_data = f.write_data.wrapping_add(n);
+        f.size = (f.size as u32).wrapping_add(n) as i32;
+    });
     Ok(())
 }
 
@@ -77,8 +70,13 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng, fill};
+    use ssx3_game_base::replay::adopt_replay_frame;
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
+
+    // The stream's words in its `ReplayFrame`: `write_data` (the cursor) and `size` (the count).
+    const WRITE_CURSOR: u32 = 0x8;
+    const BYTE_COUNT: u32 = 0x10;
 
     // 990 is the least common multiple of the three table lengths below: every combination of
     // cursor, count and source appears once.
@@ -149,6 +147,19 @@ mod tests {
     const COUNT_WORDS: [u32; 5] = [0, 0x1234, 0xffff_fffc, 0x7fff_fff8, 0xffff_fff0];
     // Words a mutation stores besides random ones.
     const EDGE_WORDS: [u32; 4] = [0, 0xffff_fff8, 0x8000_0000, 0x7fff_ffff];
+    // The adopted seeds (odd ones) keep the copy, its source and the mutation out of the frame:
+    // the typed object owns the frame's bytes, so the raw fake must not touch them. The cursors
+    // and the sources are the ones of `CURSORS` and `SOURCES` that do not point into the stream.
+    const CURSORS_APART: [u32; 5] = [DST, DST + 0x20, 0x8000_1000, 0xffff_fff8, 0];
+    const SOURCES_APART: [u64; 7] = [
+        SRC as u64,
+        SRC as u64 + 0x40,
+        0x1234_5678_0000_0000 | SRC as u64,
+        0x1_0000_0000,
+        !0,
+        0xffff_ffff_8000_0000,
+        0,
+    ];
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -251,17 +262,26 @@ mod tests {
     // argument registers. The cursor, the count and the source are indexed by the seed (every
     // combination within 990 seeds); the stream register's upper half, the count word and the
     // mutation are drawn.
-    fn fixture(c: &mut Cpu, r: &mut Rng, seed: u32) {
+    //
+    // Returns whether the seed adopts the stream (the odd seeds): the caller adopts it after the
+    // fixture's raw writes, so the typed side starts from these bytes.
+    fn fixture(c: &mut Cpu, r: &mut Rng, seed: u32) -> bool {
         let s = seed as usize;
+        let adopted = seed % 2 == 1;
         for base in [STREAM, SRC, DST] {
             fill(c, r, base, 0x40);
         }
-        put32(c, STREAM + WRITE_CURSOR, CURSORS[s % CURSORS.len()]);
+        let cursor = if adopted {
+            CURSORS_APART[s % CURSORS_APART.len()]
+        } else {
+            CURSORS[s % CURSORS.len()]
+        };
+        put32(c, STREAM + WRITE_CURSOR, cursor);
         let count_word = pick(r, &COUNT_WORDS);
         put32(c, STREAM + BYTE_COUNT, count_word);
         put32(c, COUNTER, 0);
         put32(c, UNWIND_AT, if seed % 7 == 6 { 0 } else { !0 });
-        let mutate = r.next_u32() & 3;
+        let mutate = if adopted { 0 } else { r.next_u32() & 3 };
         put32(c, MUTATE, mutate);
         for k in 0..2 {
             let w = if r.next_u32() % 2 == 0 {
@@ -276,10 +296,16 @@ mod tests {
             1 => (r.next_u32() as u64) << 32 | STREAM as u64,
             _ => 0xffff_ffff_0000_0000 | STREAM as u64,
         };
-        let (src, n) = (SOURCES[s % SOURCES.len()], COUNTS[s % COUNTS.len()]);
+        let src = if adopted {
+            SOURCES_APART[s % SOURCES_APART.len()]
+        } else {
+            SOURCES[s % SOURCES.len()]
+        };
+        let n = COUNTS[s % COUNTS.len()];
         for (reg, v) in [A0, A1, A2].into_iter().zip([stream, src, n]) {
             c.g[reg][0] = v;
         }
+        adopted
     }
 
     // Branches: the copy destination is the cursor word, sign-extended whole (a buffer, the
@@ -290,8 +316,10 @@ mod tests {
     // call); the fake also rewrites the cursor, the count, or both after the call; the cursor
     // and the count wrap as 32-bit words and add the low word of the count only; the stream
     // register has its upper half clear, random or all ones; the saved registers and `ra` come
-    // back whole; one seed in seven unwinds in the copy (nothing is stored then). Not reached:
-    // the stream pointer wrapping its own offsets.
+    // back whole; one seed in seven unwinds in the copy (nothing is stored then). The odd seeds
+    // adopt the stream as its `ReplayFrame`, and their copy, source and mutation stay out of
+    // it (the typed side owns its bytes). Not reached: the stream pointer wrapping its own
+    // offsets.
     #[test]
     fn replay_stream_write_boundary() {
         fakes::boundary_mapped(
@@ -302,7 +330,9 @@ mod tests {
                 let mut r = fakes::machine(c, seed, MAGIC as u64, 0);
                 c.pc = ENTRY;
                 arm(c);
-                fixture(c, &mut r, seed);
+                if fixture(c, &mut r, seed) {
+                    adopt_replay_frame(c, STREAM);
+                }
             },
             fakes::kernel_map,
             &[],

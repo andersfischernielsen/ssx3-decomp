@@ -3,15 +3,12 @@
 //! the highlight triggers the riders call, and a few small instrument-sequence helpers that the
 //! unit shares an object file with.
 //!
-//! State stays in guest RAM where the register-level code still reads it, through named offsets.
-//! The replay (`Replay`, see `frameptr.rs` for the whole layout) has its state word at `+0x0`,
-//! the highlight bit count at `+0x10`, the playback position at `+0x484` and the playback
-//! snapshot at `+0x488`, the two replay caches at `+0x48c`, the checkpoint masks at `+0x5fc`,
-//! the busy flags at `+0x60c`, `+0x610`, `+0x61c`, `+0x620`, the live snapshot list at `+0x3b0`
-//! and the free snapshot list at `+0x3bc` (count at `+0x3c4`). A snapshot node has its next
-//! pointer at `+0x14`, the keep marks at `+0x1c` (halfword), `+0x1e` and `+0x1f`, its frame
-//! links at `+0x20` / `+0x24` and its index at `+0x34`. The world comes from
-//! `SSXApp->Game->World`: the rider count at `+0x7c`, the rider pointers from `+0x40`.
+//! The replay's own words, its snapshot frames, the two frame lists and the highlight slots are
+//! typed (`ssx3_game_base::replay`: `Replay`, `ReplayFrame`, `ReplayFrameList`,
+//! `ReplayHighlight`, each keyed at its address, so a pointer the game passes is the key). A
+//! snapshot node is a `ReplayFrame`: its next pointer, frame type, rankings and start tick are
+//! fields. The world comes from `SSXApp->Game->World`: the rider count at `+0x7c`, the rider
+//! pointers from `+0x40`. The rider stats the callers pass (`data`) stay raw.
 //!
 //! Every callee (and every function of this file that another function here calls) is a `gcall`
 //! by address, so the call logs match the old bodies'.
@@ -26,7 +23,13 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::guest_struct::GuestField;
+use ssx3_game_base::race::metrix::RiderStats;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
+use ssx3_game_base::replay::{
+    FRAME_LIST_AT, FREE_FRAME_LIST_AT, HIGHLIGHTS_AT, read_frame, read_frame_list, read_highlight,
+    read_replay, with_frame, with_highlight, with_replay,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -94,48 +97,47 @@ const FRAME_LIMIT: u32 = 100_000_000;
 const INSTANT_REPLAY_MIN: i32 = 1000;
 
 // A `Replay`.
+#[cfg(test)]
 const R_STATE: u32 = 0x0;
+#[cfg(test)]
 const R_BIT_COUNT: u32 = 0x10;
 const R_LIVE_LIST: u32 = 0x3b0;
+#[cfg(test)]
 const R_LIVE_TAIL: u32 = 0x3b4;
-const R_FREE_LIST: u32 = 0x3bc;
+#[cfg(test)]
 const R_FREE_COUNT: u32 = 0x3c4;
 const R_RECORD_TICK: u32 = 0x3cc;
+#[cfg(test)]
 const R_INSTANT_PENDING: u32 = 0x3d4;
+#[cfg(test)]
 const R_START_ALT: u32 = 0x474;
+#[cfg(test)]
 const R_START: u32 = 0x47c;
+#[cfg(test)]
 const R_PLAYBACK_TICK: u32 = 0x484;
-const R_PLAYBACK_FRAME: u32 = 0x488;
+#[cfg(test)]
 const R_CACHES: u32 = 0x48c;
+#[cfg(test)]
 const R_CHECKPOINT_MASKS: u32 = 0x5fc;
+#[cfg(test)]
 const R_NEXT_FRAME: u32 = 0x604;
+#[cfg(test)]
 const R_END_REPLAY: u32 = 0x60c;
 const R_REPLAY_ERROR: u32 = 0x610;
+#[cfg(test)]
 const R_AUTO_REPLAY: u32 = 0x61c;
+#[cfg(test)]
 const R_INSTANT_REPLAY: u32 = 0x620;
-const R_INSTANT_REQUEST: u32 = 0x624;
 /// `Replay` state 9: the menu is open.
 const STATE_MENU: u32 = 9;
 // A snapshot node.
 const N_NEXT: u32 = 0x14;
+#[cfg(test)]
 const N_KEEP_HALF: u32 = 0x1c;
+#[cfg(test)]
 const N_KEEP_A: u32 = 0x1e;
+#[cfg(test)]
 const N_KEEP_B: u32 = 0x1f;
-const N_FRAME_A: u32 = 0x20;
-const N_FRAME_B: u32 = 0x24;
-const N_USED: u32 = 0x30;
-const N_INDEX: u32 = 0x34;
-// A `WorldStateStream`.
-const WS_COUNTER_A: u32 = 0x8;
-const WS_COUNTER_B: u32 = 0xc;
-const WS_SIZE: u32 = 0x10;
-const WS_DESC: u32 = 0x1c;
-const WS_LINK_A: u32 = 0x20;
-const WS_LINK_B: u32 = 0x24;
-const WS_LINK_C: u32 = 0x28;
-const WS_LINK_D: u32 = 0x2c;
-const WS_USED: u32 = 0x30;
-const WS_INDEX: u32 = 0x34;
 // An instrument-sequence heap and channel.
 const HEAP_SIZE: u32 = 0x4;
 const HEAP_TAIL: u32 = 0x8;
@@ -178,19 +180,18 @@ fn ai_rider_slot(c: &mut Cpu, world: u32, index: u32) -> Option<u32> {
 /// `WorldStateStream* WorldStateStream_Reset(this)` (0x26d628): the counters and links of a
 /// stream back to empty. The compiled body leaves `-1` in `v0`; returned as is.
 pub fn world_state_stream_reset(c: &mut Cpu, this: u32) -> u32 {
-    wr32(c, this.wrapping_add(WS_USED), 0);
-    wr32(c, this.wrapping_add(WS_INDEX), u32::MAX);
-    // The four bytes at +0x1c: a zeroed descriptor (moved with swl/swr by the compiled body).
-    for i in 0..4 {
-        c.sb(this.wrapping_add(WS_DESC + i), 0);
-    }
-    wr32(c, this.wrapping_add(WS_LINK_D), u32::MAX);
-    wr32(c, this.wrapping_add(WS_SIZE), 0);
-    wr32(c, this.wrapping_add(WS_LINK_A), u32::MAX);
-    wr32(c, this.wrapping_add(WS_LINK_B), u32::MAX);
-    wr32(c, this.wrapping_add(WS_LINK_C), u32::MAX);
-    wr32(c, this.wrapping_add(WS_COUNTER_A), 0);
-    wr32(c, this.wrapping_add(WS_COUNTER_B), 0);
+    with_frame(c, this, |f| {
+        f.frame_start_tick = 0;
+        f.frame_end_tick = -1;
+        // The four bytes at +0x1c: a zeroed descriptor (moved with swl/swr by the compiled body).
+        f.set_frame_type_word(0);
+        f.highlight_end_tick[1] = -1;
+        f.size = 0;
+        f.ranking = [-1, -1];
+        f.highlight_end_tick[0] = -1;
+        f.write_data = 0;
+        f.read_data = 0;
+    });
     u32::MAX
 }
 
@@ -233,16 +234,16 @@ pub fn in_seq_channel_get_id(c: &mut Cpu, channel: u32) -> u32 {
 /// `ReplayCache* Player_AllocReplayCache(player)` (0x270070): build a replay cache in the first
 /// empty one of the two slots at `+0x48c`; 0 when both are taken.
 pub fn player_alloc_replay_cache(c: &mut Cpu, player: u32) -> R<u32> {
-    for i in 0..2 {
-        let slot = player.wrapping_add(R_CACHES + 4 * i);
-        if rd32(c, slot) == 0 {
+    let slots = read_replay(c, player, |r| r.input_cache);
+    for (i, slot) in slots.into_iter().enumerate() {
+        if slot == 0 {
             let memory = gcall(
                 c,
                 OPERATOR_NEW_TAGGED,
                 [REPLAY_CACHE_SIZE, REPLAY_CACHE_TAG, 0, 0],
             )?;
             let cache = gcall(c, REPLAY_CACHE_CTOR, [memory])?;
-            wr32(c, slot, cache);
+            with_replay(c, player, |r| r.input_cache[i] = cache);
             return Ok(cache);
         }
     }
@@ -255,14 +256,13 @@ pub fn player_free_replay_cache(c: &mut Cpu, player: u32, cache: u32) -> R<()> {
     if cache == 0 {
         return Ok(());
     }
-    for i in 0..2 {
-        let slot = player.wrapping_add(R_CACHES + 4 * i);
-        let found = rd32(c, slot);
+    let slots = read_replay(c, player, |r| r.input_cache);
+    for (i, found) in slots.into_iter().enumerate() {
         if found == cache {
             if found != 0 {
                 gcall(c, REPLAY_CACHE_DTOR, [found, 3])?;
             }
-            wr32(c, slot, 0);
+            with_replay(c, player, |r| r.input_cache[i] = 0);
             return Ok(());
         }
     }
@@ -273,18 +273,17 @@ pub fn player_free_replay_cache(c: &mut Cpu, player: u32, cache: u32) -> R<()> {
 /// (recycling the oldest one when the list is empty) and reset it: the descriptor cleared, the
 /// frame links and the index `-1`, the use count cleared. Returns the node.
 pub fn replay_alloc_snapshot(c: &mut Cpu, replay: u32) -> R<u32> {
-    let free_list = replay.wrapping_add(R_FREE_LIST);
-    if (rd32(c, replay.wrapping_add(R_FREE_COUNT)) as i32) <= 0 {
+    let free_list = replay.wrapping_add(FREE_FRAME_LIST_AT);
+    if read_frame_list(c, free_list, |l| l.num_frames) <= 0 {
         gcall(c, REPLAY_RECYCLE_OLDEST_SNAPSHOT, [replay])?;
     }
     let node = gcall(c, SNAPSHOT_LIST_POP_FRONT, [free_list])?;
-    for i in 0..4 {
-        c.sb(node.wrapping_add(N_KEEP_HALF + i), 0);
-    }
-    wr32(c, node.wrapping_add(N_INDEX), u32::MAX);
-    wr32(c, node.wrapping_add(N_FRAME_A), u32::MAX);
-    wr32(c, node.wrapping_add(N_FRAME_B), u32::MAX);
-    wr32(c, node.wrapping_add(N_USED), 0);
+    with_frame(c, node, |f| {
+        f.set_frame_type_word(0);
+        f.frame_end_tick = -1;
+        f.ranking = [-1, -1];
+        f.frame_start_tick = 0;
+    });
     Ok(node)
 }
 
@@ -294,37 +293,28 @@ pub fn replay_alloc_snapshot(c: &mut Cpu, replay: u32) -> R<u32> {
 /// has not caught up), state 4 is "caught up", states 3, 5, 6, 8 and 9 are paused, every other
 /// state (and any state >= 0x10) is not.
 pub fn replay_is_paused(c: &mut Cpu, replay: u32) -> bool {
-    let state = rd32(c, replay.wrapping_add(R_STATE));
-    match state {
-        1 | 7 => {
-            let record = rd32(c, replay.wrapping_add(R_RECORD_TICK)) as i32;
-            let next_frame = rd32(c, replay.wrapping_add(R_NEXT_FRAME));
-            let playback = rd32(c, replay.wrapping_add(R_PLAYBACK_TICK)) as i32;
-            next_frame == 0 || playback >= record
-        }
-        4 => {
-            let record = rd32(c, replay.wrapping_add(R_RECORD_TICK)) as i32;
-            let playback = rd32(c, replay.wrapping_add(R_PLAYBACK_TICK)) as i32;
-            playback >= record
-        }
+    read_replay(c, replay, |r| match r.state {
+        1 | 7 => r.next_frame == 0 || r.playback_tick >= r.end_record_tick,
+        4 => r.playback_tick >= r.end_record_tick,
         3 | 5 | 6 | 8 | 9 => true,
         _ => false,
-    }
+    })
 }
 
 /// `void Replay_SeekToEnd(replay)` (0x270378): find the oldest snapshot (frame limit
 /// 100000000), record it and its position, then seek the two replay caches to that position.
 pub fn replay_seek_to_end(c: &mut Cpu, replay: u32) -> R<()> {
-    wr32(c, replay.wrapping_add(R_NEXT_FRAME), 0);
+    with_replay(c, replay, |r| r.next_frame = 0);
     let node = gcall(c, REPLAY_FIND_SNAPSHOT, [replay, FRAME_LIMIT])?;
-    wr32(c, replay.wrapping_add(R_PLAYBACK_FRAME), node);
-    let position = rd32(c, node.wrapping_add(N_USED));
-    wr32(c, replay.wrapping_add(R_PLAYBACK_TICK), position);
+    let position = read_frame(c, node, |f| f.frame_start_tick);
+    with_replay(c, replay, |r| {
+        r.playback_frame = node;
+        r.playback_tick = position;
+    });
     for i in 0..2 {
-        let cache = rd32(c, replay.wrapping_add(R_CACHES + 4 * i));
+        let (cache, position) = read_replay(c, replay, |r| (r.input_cache[i], r.playback_tick));
         if cache != 0 {
-            let position = rd32(c, replay.wrapping_add(R_PLAYBACK_TICK));
-            gcall(c, RUN_LIST_SEEK, [cache, position])?;
+            gcall(c, RUN_LIST_SEEK, [cache, position as u32])?;
         }
     }
     Ok(())
@@ -334,14 +324,15 @@ pub fn replay_seek_to_end(c: &mut Cpu, replay: u32) -> R<()> {
 /// halfword at `+0x1c` and the bytes at `+0x1f` and `+0x1e` all zero). The next pointer is read
 /// before the free unlinks the node.
 pub fn replay_prune_snapshots(c: &mut Cpu, replay: u32) -> R<()> {
-    let mut node = rd32(c, replay.wrapping_add(R_LIVE_LIST));
+    let mut node = read_frame_list(c, replay.wrapping_add(FRAME_LIST_AT), |l| l.tail);
     while node != 0 {
-        let next = rd32(c, node.wrapping_add(N_NEXT));
-        let half = c.lhu(node.wrapping_add(N_KEEP_HALF));
-        if half == 0
-            && c.lbu(node.wrapping_add(N_KEEP_B)) == 0
-            && c.lbu(node.wrapping_add(N_KEEP_A)) == 0
-        {
+        let (next, kept) = read_frame(c, node, |f| {
+            (
+                f.next,
+                f.frame_type != 0 || f.chapter != 0 || f.highlights != 0,
+            )
+        });
+        if !kept {
             gcall(c, REPLAY_FREE_SNAPSHOT, [replay, node])?;
         }
         node = next;
@@ -354,26 +345,29 @@ pub fn replay_prune_snapshots(c: &mut Cpu, replay: u32) -> R<()> {
 /// rider's `+0xa4` against `+0x47c`, or with `alt` its `+0x9c` against `+0x474`) reaches 1000,
 /// otherwise clear the request.
 pub fn replay_check_instant_replay(c: &mut Cpu, replay: u32, data: u32, alt: u32) -> R<()> {
-    if rd32(c, replay.wrapping_add(R_INSTANT_PENDING)) == 0 {
+    if read_replay(c, replay, |r| r.instant_replay_frame) == 0 {
         return Ok(());
     }
     let world = world_ptr(c);
     if c.read_object::<Ai, _>(world, |a| a.players_allocated) != 1 {
         return Ok(());
     }
+    // The rider's stats are the caller's; the recorded start is the replay's.
     let (now, start) = if alt == 0 {
         (
             rd32(c, data.wrapping_add(0xa4)),
-            rd32(c, replay.wrapping_add(R_START)),
+            read_replay(c, replay, |r| {
+                r.instant_replay_stats.total_points_lost_to_wipeouts as u32
+            }),
         )
     } else {
         (
             rd32(c, data.wrapping_add(0x9c)),
-            rd32(c, replay.wrapping_add(R_START_ALT)),
+            read_replay(c, replay, |r| r.instant_replay_stats.total_points as u32),
         )
     };
     if (now.wrapping_sub(start) as i32) < INSTANT_REPLAY_MIN {
-        wr32(c, replay.wrapping_add(R_INSTANT_PENDING), 0);
+        with_replay(c, replay, |r| r.instant_replay_frame = 0);
     } else {
         gcall(c, REPLAY_REQUEST_INSTANT_REPLAY, [replay])?;
     }
@@ -383,16 +377,18 @@ pub fn replay_check_instant_replay(c: &mut Cpu, replay: u32, data: u32, alt: u32
 /// `void Replay_RequestInstantReplay(replay)` (0x270658): request an instant replay unless one is
 /// running. The compiled body leaves `1` in `v0`.
 pub fn replay_request_instant_replay(c: &mut Cpu, replay: u32) -> u32 {
-    if rd32(c, replay.wrapping_add(R_INSTANT_REPLAY)) == 0 {
-        wr32(c, replay.wrapping_add(R_INSTANT_REQUEST), 1);
-    }
+    with_replay(c, replay, |r| {
+        if r.instant_replay == 0 {
+            r.start_instant_replay = 1;
+        }
+    });
     1
 }
 
 /// `void Replay_EndInstantReplay(replay)` (0x270670): when an instant replay is running, end the
 /// playback and clear the HUD messages of the first rider's object.
 pub fn replay_end_instant_replay(c: &mut Cpu, replay: u32) -> R<()> {
-    if rd32(c, replay.wrapping_add(R_INSTANT_REPLAY)) != 0 {
+    if read_replay(c, replay, |r| r.instant_replay) != 0 {
         gcall(c, REPLAY_END_PLAYBACK, [replay])?;
         let world = world_ptr(c);
         let rider = c.read_object::<Ai, _>(world, |a| a.players[0]);
@@ -406,10 +402,8 @@ pub fn replay_end_instant_replay(c: &mut Cpu, replay: u32) -> R<()> {
 /// `void Replay_OpenMenu(replay)` (0x2706b8): open the replay menu (state 9) unless an auto
 /// replay is running or it is open already.
 pub fn replay_open_menu(c: &mut Cpu, replay: u32) -> R<()> {
-    if rd32(c, replay.wrapping_add(R_AUTO_REPLAY)) != 0 {
-        return Ok(());
-    }
-    if rd32(c, replay.wrapping_add(R_STATE)) == STATE_MENU {
+    let (auto_replay, state) = read_replay(c, replay, |r| (r.auto_replay, r.state));
+    if auto_replay != 0 || state == STATE_MENU {
         return Ok(());
     }
     gcall(c, REPLAY_SET_STATE, [replay, STATE_MENU])?;
@@ -451,21 +445,12 @@ pub fn replay_find_rider_index(c: &mut Cpu, id: u32) -> R<u32> {
 /// Whether the replay lets a rider event through: none of the busy flags (`+0x61c`, `+0x620` and,
 /// when `errors` is set, `+0x610` and `+0x60c`) nor the state word is set.
 fn replay_idle(c: &mut Cpu, replay: u32, errors: bool) -> bool {
-    if rd32(c, replay.wrapping_add(R_AUTO_REPLAY)) != 0 {
-        return false;
-    }
-    if rd32(c, replay.wrapping_add(R_INSTANT_REPLAY)) != 0 {
-        return false;
-    }
-    if errors {
-        if rd32(c, replay.wrapping_add(R_REPLAY_ERROR)) != 0 {
-            return false;
-        }
-        if rd32(c, replay.wrapping_add(R_END_REPLAY)) != 0 {
-            return false;
-        }
-    }
-    rd32(c, replay.wrapping_add(R_STATE)) == 0
+    read_replay(c, replay, |r| {
+        r.auto_replay == 0
+            && r.instant_replay == 0
+            && (!errors || (r.replay_error == 0 && r.end_replay == 0))
+            && r.state == 0
+    })
 }
 
 /// `void Replay_OnRiderLaunch(replay, rider_id, data)` (0x2707e0): unless the replay is busy,
@@ -508,25 +493,41 @@ pub fn replay_on_rider_checkpoint(c: &mut Cpu, replay: u32, rider_id: u32, bit: 
     if (index as i32) < 0 || (bit as i32) < 0 {
         return Ok(());
     }
-    if (bit as i32) >= rd32(c, replay.wrapping_add(R_BIT_COUNT)) as i32 {
+    if (bit as i32) >= read_replay(c, replay, |r| r.max_chapters) {
         return Ok(());
     }
-    let mask = replay
-        .wrapping_add(R_CHECKPOINT_MASKS)
-        .wrapping_add(index << 2);
-    let bits = rd32(c, mask);
+    let bits = chapter_mask(c, replay, index);
     if (bits >> (bit & 31)) & 1 != 0 {
         return Ok(());
     }
-    let tail = rd32(c, replay.wrapping_add(R_LIVE_TAIL));
-    let flags = c.lbu(tail.wrapping_add(N_KEEP_B)) as u32;
-    c.sb(
-        tail.wrapping_add(N_KEEP_B),
-        (flags | (1u32 << (index & 31))) as u64,
-    );
-    let bits = rd32(c, mask);
-    wr32(c, mask, bits | (1u32 << (bit & 31)));
+    let newest = read_frame_list(c, replay.wrapping_add(FRAME_LIST_AT), |l| l.head);
+    with_frame(c, newest, |f| {
+        f.chapter = (f.chapter as u32 | (1u32 << (index & 31))) as u8;
+    });
+    let bits = chapter_mask(c, replay, index);
+    set_chapter_mask(c, replay, index, bits | (1u32 << (bit & 31)));
     Ok(())
+}
+
+/// The checkpoint mask of rider `index`: `chapters[index]`. A rider index past the two riders
+/// (the game never reaches one) reads the word where the old raw access did.
+fn chapter_mask(c: &mut Cpu, replay: u32, index: u32) -> u32 {
+    match read_replay(c, replay, |r| r.chapters.get(index as usize).copied()) {
+        Some(mask) => mask,
+        None => rd32(c, chapter_mask_at(replay, index)),
+    }
+}
+
+fn set_chapter_mask(c: &mut Cpu, replay: u32, index: u32, mask: u32) {
+    if index < 2 {
+        with_replay(c, replay, |r| r.chapters[index as usize] = mask);
+    } else {
+        wr32(c, chapter_mask_at(replay, index), mask);
+    }
+}
+
+fn chapter_mask_at(replay: u32, index: u32) -> u32 {
+    replay.wrapping_add(0x5fc).wrapping_add(index << 2)
 }
 
 // --- The highlight and save-writer functions (list `list-n6-replay-replaycache-2`). ---------------
@@ -586,11 +587,10 @@ const SAVE_HEADER_RECORD: u32 = 0x28;
 
 // The highlight slots of a `Replay` (`0xb4` bytes each from `+0x494`; the slot's snapshot node
 // is at `+0xb0` of it).
-const R_SLOTS: u32 = 0x494;
 const SLOT_SIZE: u32 = 0xb4;
+#[cfg(test)]
 const R_SLOT_NODE: u32 = 0x544;
 /// A snapshot node: the per-slot highlight bits and the values per slot (`+0x20 + 4 * slot`).
-const N_SLOT_BITS: u32 = 0x1e;
 const N_VALUES: u32 = 0x20;
 /// `Replay` fields the header record copies (`+0x18`, `+0x610`, `+0x3c8`, `+0x3cc`) and the live
 /// snapshot the save skips.
@@ -624,11 +624,21 @@ const SV_CHECKSUM: u32 = 0x684;
 /// value in `slot`'s word (`+0x20 + 4 * slot`).
 pub fn replay_count_highlights(c: &mut Cpu, replay: u32, slot: u32, positive: u32) -> u32 {
     let mut count: u32 = 0;
-    let mut node = rd32(c, replay.wrapping_add(R_LIVE_LIST));
+    let mut node = read_frame_list(c, replay.wrapping_add(FRAME_LIST_AT), |l| l.tail);
     while node != 0 {
-        let bits = c.lbu(node.wrapping_add(N_SLOT_BITS)) as u32 as i32;
+        let (bits, next, ranked) = read_frame(c, node, |f| {
+            (
+                f.highlights as u32 as i32,
+                f.next,
+                f.ranking.get(slot as usize).copied(),
+            )
+        });
         if (bits >> (slot & 31)) & 1 != 0 {
-            let value = rd32(c, node.wrapping_add(slot << 2).wrapping_add(N_VALUES)) as i32;
+            // A slot past the two riders (never reached) reads where the old raw access did.
+            let value = match ranked {
+                Some(v) => v,
+                None => rd32(c, node.wrapping_add(slot << 2).wrapping_add(N_VALUES)) as i32,
+            };
             if positive != 0 {
                 if value > 0 {
                     count = count.wrapping_add(1);
@@ -637,7 +647,7 @@ pub fn replay_count_highlights(c: &mut Cpu, replay: u32, slot: u32, positive: u3
                 count = count.wrapping_add(1);
             }
         }
-        node = rd32(c, node.wrapping_add(N_NEXT));
+        node = next;
     }
     count
 }
@@ -648,7 +658,7 @@ pub fn replay_get_max_highlights(c: &mut Cpu, replay: u32, positive: u32) -> u32
     if positive == 0 {
         1
     } else {
-        rd32(c, replay.wrapping_add(0xc))
+        read_replay(c, replay, |r| r.max_player_highlights as u32)
     }
 }
 
@@ -657,12 +667,10 @@ pub fn replay_get_max_highlights(c: &mut Cpu, replay: u32, positive: u32) -> u32
 /// a kept one that brings the slot's count to the maximum evicts the weakest highlight (that node
 /// loses the slot's bit). Finally the slot is detached.
 pub fn replay_end_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32, mode: u32) -> R<()> {
-    let offset = slot.wrapping_mul(SLOT_SIZE);
-    let node_at = replay.wrapping_add(offset).wrapping_add(R_SLOT_NODE);
-    if rd32(c, node_at) == 0 {
+    let slot_ptr = replay.wrapping_add(slot.wrapping_mul(SLOT_SIZE).wrapping_add(HIGHLIGHTS_AT));
+    if read_highlight(c, slot_ptr, |h| h.frame) == 0 {
         return Ok(());
     }
-    let slot_ptr = replay.wrapping_add(offset.wrapping_add(R_SLOTS));
     let score = gcall(c, HIGHLIGHT_SLOT_SCORE, [slot_ptr, data, mode])?;
     if score == 0 {
         gcall(c, HIGHLIGHT_SLOT_CLEAR, [slot_ptr, slot])?;
@@ -670,11 +678,11 @@ pub fn replay_end_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32, mode
         let count = gcall(c, REPLAY_COUNT_HIGHLIGHTS, [replay, slot, mode])? as i32;
         let max = gcall(c, REPLAY_GET_MAX_HIGHLIGHTS, [replay, mode])? as i32;
         if count >= max {
-            let node = rd32(c, node_at);
+            let node = read_highlight(c, slot_ptr, |h| h.frame);
             let weakest = gcall(c, REPLAY_FIND_WEAKEST_HIGHLIGHT, [replay, slot, node, mode])?;
-            let bits_at = weakest.wrapping_add(N_SLOT_BITS);
-            let bits = c.lbu(bits_at) as u32;
-            c.sb(bits_at, (bits & !(1u32 << (slot & 31))) as u64);
+            with_frame(c, weakest, |f| {
+                f.highlights = (f.highlights as u32 & !(1u32 << (slot & 31))) as u8;
+            });
         }
     }
     gcall(c, HIGHLIGHT_SLOT_DETACH, [slot_ptr])?;
@@ -684,8 +692,9 @@ pub fn replay_end_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32, mode
 /// `void Replay_CancelHighlight(replay, slot)` (0x270de0): clear `slot`'s highlight unless a
 /// replay is running (state word zero).
 pub fn replay_cancel_highlight(c: &mut Cpu, replay: u32, slot: u32) -> R<()> {
-    if rd32(c, replay.wrapping_add(R_STATE)) == 0 {
-        let slot_ptr = replay.wrapping_add(slot.wrapping_mul(SLOT_SIZE).wrapping_add(R_SLOTS));
+    if read_replay(c, replay, |r| r.state) == 0 {
+        let slot_ptr =
+            replay.wrapping_add(slot.wrapping_mul(SLOT_SIZE).wrapping_add(HIGHLIGHTS_AT));
         gcall(c, HIGHLIGHT_SLOT_CLEAR, [slot_ptr])?;
     }
     Ok(())
@@ -694,9 +703,9 @@ pub fn replay_cancel_highlight(c: &mut Cpu, replay: u32, slot: u32) -> R<()> {
 /// `void Replay_ClearAllHighlights(replay)` (0x270e18): unless a replay is running, clear the two
 /// highlight slots.
 pub fn replay_clear_all_highlights(c: &mut Cpu, replay: u32) -> R<()> {
-    if rd32(c, replay.wrapping_add(R_STATE)) == 0 {
+    if read_replay(c, replay, |r| r.state) == 0 {
         for i in 0..2 {
-            let slot_ptr = replay.wrapping_add(R_SLOTS + SLOT_SIZE * i);
+            let slot_ptr = replay.wrapping_add(HIGHLIGHTS_AT + SLOT_SIZE * i);
             gcall(c, HIGHLIGHT_SLOT_CLEAR, [slot_ptr])?;
         }
     }
@@ -1073,9 +1082,12 @@ fn gcall_f(c: &mut Cpu, f: u32, a: impl AsRef<[u32]>, f12: FpuF32) -> R<FpuF32> 
 /// `void Replay_HighlightSlotInit(slot)` (0x272288): the slot marked empty (`-1`), its tail
 /// word cleared and its 0xac-byte payload zeroed.
 pub fn replay_highlight_slot_init(c: &mut Cpu, slot: u32) -> R<()> {
-    wr32(c, slot, u32::MAX);
-    wr32(c, slot.wrapping_add(0xb0), 0);
-    gcall(c, EA_MEM_SET, [slot.wrapping_add(4), 0, 0xac])?;
+    with_highlight(c, slot, |h| {
+        h.player_id = -1;
+        h.frame = 0;
+        // The old body's `EA_MemSet(slot + 4, 0, 0xac)`: a typed clear.
+        h.stats = RiderStats::from_le(&[0; 0xac]);
+    });
     Ok(())
 }
 
@@ -2933,27 +2945,22 @@ pub fn replay_on_rider_wipeout(c: &mut Cpu, replay: u32, key: u32, data: u32) ->
 }
 
 /// `void Replay_BeginHighlight(replay, slot, data)` (0x270b88): start the highlight in `slot`
-/// (`+0x494 + slot * 0xb4`, with the snapshot at `+0x3b4`; `HighlightSlot_Begin` copies 0xac
-/// bytes of `data` into it) unless the replay is recording (the state word) or the slot is busy
-/// (its word at `+0xb0`). The old body leaves `a3` = `replay` for the callee.
+/// (`+0x494 + slot * 0xb4`, with the newest snapshot; `HighlightSlot_Begin` copies 0xac bytes of
+/// `data` into it) unless the replay is recording (the state word) or the slot is busy (its
+/// frame). The old body leaves `a3` = `replay` for the callee.
 pub fn replay_begin_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32) -> R<()> {
-    if rd32(c, replay.wrapping_add(R_STATE)) != 0 {
+    if read_replay(c, replay, |r| r.state) != 0 {
         return Ok(());
     }
-    let off = slot.wrapping_mul(SLOT_SIZE);
-    if rd32(c, replay.wrapping_add(off).wrapping_add(R_SLOT_NODE)) != 0 {
+    let slot_ptr = replay.wrapping_add(slot.wrapping_mul(SLOT_SIZE).wrapping_add(HIGHLIGHTS_AT));
+    if read_highlight(c, slot_ptr, |h| h.frame) != 0 {
         return Ok(());
     }
-    let snapshot = rd32(c, replay.wrapping_add(R_LIVE_TAIL));
+    let snapshot = read_frame_list(c, replay.wrapping_add(FRAME_LIST_AT), |l| l.head);
     gcall(
         c,
         REPLAY_HIGHLIGHT_SLOT_BEGIN,
-        [
-            replay.wrapping_add(off).wrapping_add(R_SLOTS),
-            snapshot,
-            data,
-            replay,
-        ],
+        [slot_ptr, snapshot, data, replay],
     )?;
     Ok(())
 }
@@ -3650,9 +3657,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, Rng, elf_image, hold_live};
+    use crate::difftest::{DATA, Rng, elf_image, hold_live, maybe_stale};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::{Rider, with_rider};
+    use ssx3_game_base::replay::{Replay, ReplayFrame, ReplayFrameList, ReplayHighlight};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -3739,6 +3747,15 @@ mod tests {
                     IN_SEQ_EVENT_TRACK_FIRE_KEY => fakes::Map::As([r[0], r[1], r[2], 0, 0, 0, 0]),
                     IN_SEQ_EVENT_TRACK_NEXT_KEY => fakes::Map::As([r[0], r[1], 0, 0, 0, 0, 0]),
                     _ => fakes::kernel_map(c, r),
+                }
+            }
+        } else if entry == 0x0027_2288 {
+            // The typed clear of the stats replaces the old body's `EA_MemSet` call.
+            |c, r| {
+                if r[0] as u32 == EA_MEM_SET {
+                    fakes::Map::Drop(0)
+                } else {
+                    fakes::kernel_map(c, r)
                 }
             }
         } else {
@@ -3881,6 +3898,7 @@ mod tests {
         store_v0!(o, ssx3_ee::s07::f_0026d628__generated);
         run(o, t, 0x0026_d628, 40, &|c, r, _| {
             fill(c, r, REPLAY, 16);
+            maybe_stale::<ReplayFrame>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -3961,6 +3979,7 @@ mod tests {
             let (s0, s1) = (zero_or_word(r), zero_or_word(r));
             put32(c, PLAYER + R_CACHES, s0);
             put32(c, PLAYER + R_CACHES + 4, s1);
+            maybe_stale::<Replay>(c, r, PLAYER);
             args(c, &[PLAYER]);
         });
     }
@@ -3983,6 +4002,7 @@ mod tests {
                 put32(c, PLAYER + R_CACHES, s0);
                 put32(c, PLAYER + R_CACHES + 4, s1);
                 let cache = pick(r, &[0, a, b, a ^ 8]);
+                maybe_stale::<Replay>(c, r, PLAYER);
                 args(c, &[PLAYER, cache]);
             },
         );
@@ -4000,6 +4020,8 @@ mod tests {
             fill(c, r, POP_NODE, 0x20);
             let count = pick(r, &[0, 1, 7, 0xffff_fffb, 0x8000_0000]);
             put32(c, REPLAY + R_FREE_COUNT, count);
+            maybe_stale::<ReplayFrameList>(c, r, REPLAY + FREE_FRAME_LIST_AT);
+            maybe_stale::<ReplayFrame>(c, r, POP_NODE);
             args(c, &[REPLAY]);
         });
     }
@@ -4027,6 +4049,7 @@ mod tests {
             let word = r.next_u32();
             let next_frame = pick(r, &[0, 0, 1, word]);
             put32(c, REPLAY + R_NEXT_FRAME, next_frame);
+            maybe_stale::<Replay>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -4046,6 +4069,8 @@ mod tests {
                 let (s0, s1) = (zero_or_word(r), zero_or_word(r));
                 put32(c, REPLAY + R_CACHES, s0);
                 put32(c, REPLAY + R_CACHES + 4, s1);
+                maybe_stale::<Replay>(c, r, REPLAY);
+                maybe_stale::<ReplayFrame>(c, r, FIND_NODE);
                 args(c, &[REPLAY]);
             },
         );
@@ -4080,6 +4105,10 @@ mod tests {
                     let next = if i + 1 < n { NODES + 0x40 * (i + 1) } else { 0 };
                     put32(c, node + N_NEXT, next);
                 }
+                maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
+                for i in 0..n {
+                    maybe_stale::<ReplayFrame>(c, r, NODES + 0x40 * i);
+                }
                 args(c, &[REPLAY]);
             },
         );
@@ -4111,6 +4140,7 @@ mod tests {
                 put32(c, REPLAY + R_START, start);
                 put32(c, REPLAY + R_START_ALT, start);
                 let alt = pick(r, &[0, 1, 2]);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY, data, alt]);
             },
         );
@@ -4124,6 +4154,7 @@ mod tests {
             fill(c, r, REPLAY + 0x600, 0x10);
             let running = pick(r, &[0, 0, 1, 9]);
             put32(c, REPLAY + R_INSTANT_REPLAY, running);
+            maybe_stale::<Replay>(c, r, REPLAY);
             args(c, &[REPLAY]);
         });
     }
@@ -4143,6 +4174,7 @@ mod tests {
                 let running = pick(r, &[0, 1, 5]);
                 put32(c, REPLAY + R_INSTANT_REPLAY, running);
                 hold_live::<Rider>(c, OBJECTS);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4162,6 +4194,7 @@ mod tests {
                 let state = pick(r, &[9, 9, 0, 1, 12, 0xffff_ffff]);
                 put32(c, REPLAY + R_AUTO_REPLAY, auto);
                 put32(c, REPLAY + R_STATE, state);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4225,6 +4258,7 @@ mod tests {
                 arm(c);
                 busy_fixture(c, r, true);
                 let (id, data) = (r.next_u32(), r.next_u32());
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY, id, data]);
             },
         );
@@ -4241,6 +4275,7 @@ mod tests {
                 arm(c);
                 busy_fixture(c, r, false);
                 let (id, data) = (r.next_u32(), r.next_u32());
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY, id, data]);
             },
         );
@@ -4267,6 +4302,13 @@ mod tests {
                 fill(c, r, NODES, 16);
                 let bit = pick(r, &[0xffff_ffff, 0, 1, 3, 7, 8, 31, 0x8000_0000]);
                 let id = r.next_u32();
+                // The rider index stays inside the two riders on the typed seeds (a raw word past them is
+                // the old raw access).
+                if answer <= 1 || answer as i32 == -1 {
+                    maybe_stale::<Replay>(c, r, REPLAY);
+                }
+                maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
+                maybe_stale::<ReplayFrame>(c, r, NODES);
                 args(c, &[REPLAY, id, bit]);
             },
         );
@@ -4388,6 +4430,13 @@ mod tests {
             }
             let slot = pick(r, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 31]);
             let positive = pick(r, &[0, 1, 5, 0xffff_ffff]);
+            maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
+            // A slot past the two riders reads the raw word.
+            if slot < 2 {
+                for i in 0..len {
+                    maybe_stale::<ReplayFrame>(c, r, NODES + 0x100 * i);
+                }
+            }
             args(c, &[REPLAY, slot, positive]);
         });
     }
@@ -4399,6 +4448,7 @@ mod tests {
         run(o, t, 0x0027_0c40, 40, &|c, r, _| {
             fill(c, r, REPLAY, 8);
             let positive = pick(r, &[0, 1, 0x8000_0000, 0xffff_ffff]);
+            maybe_stale::<Replay>(c, r, REPLAY);
             args(c, &[REPLAY, positive]);
         });
     }
@@ -4433,6 +4483,13 @@ mod tests {
                 let slot = r.next_u32() % 3;
                 let data = r.next_u32();
                 let mode = pick(r, &[0, 1, 2, 0xffff_ffff]);
+                maybe_stale::<Replay>(c, r, REPLAY);
+                if slot < 2 {
+                    maybe_stale::<ReplayHighlight>(c, r, REPLAY + HIGHLIGHTS_AT + SLOT_SIZE * slot);
+                }
+                for at in [NODES, NODES + 0x40, NODES + 0x80] {
+                    maybe_stale::<ReplayFrame>(c, r, at);
+                }
                 args(c, &[REPLAY, slot, data, mode]);
             },
         );
@@ -4452,6 +4509,7 @@ mod tests {
                 let state = zero_or_word(r);
                 put32(c, REPLAY + R_STATE, state);
                 let slot = r.next_u32() % 3;
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY, slot]);
             },
         );
@@ -4470,6 +4528,7 @@ mod tests {
                 fill(c, r, REPLAY, 0x1c0);
                 let state = zero_or_word(r);
                 put32(c, REPLAY + R_STATE, state);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4864,8 +4923,9 @@ mod tests {
             0x0027_2288,
             40,
             &|c, r, _| {
-                arm2(c);
+                // The old side runs the real `EA_MemSet`: no fakes armed.
                 fill(c, r, REPLAY, 0x30);
+                maybe_stale::<ReplayHighlight>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -6230,6 +6290,7 @@ mod tests {
                 arm(c);
                 busy_fixture(c, r, false);
                 let (id, data) = (r.next_u32(), r.next_u32());
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY, id, data]);
             },
         );
@@ -6252,6 +6313,11 @@ mod tests {
                 let busy = pick(r, &[0, 0, 7]);
                 put32(c, REPLAY + slot * SLOT_SIZE + R_SLOT_NODE, busy);
                 let id = r.next_u32();
+                maybe_stale::<Replay>(c, r, REPLAY);
+                maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
+                if slot < 2 {
+                    maybe_stale::<ReplayHighlight>(c, r, REPLAY + HIGHLIGHTS_AT + SLOT_SIZE * slot);
+                }
                 args(c, &[REPLAY, slot, id]);
             },
         );

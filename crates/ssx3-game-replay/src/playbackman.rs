@@ -39,6 +39,7 @@ use ssx3_game_base::input::{Input, read_input};
 use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::replay::{read_replay, replay_state, with_frame, with_replay};
 
 type R<T> = Result<T, Unwound>;
 
@@ -148,19 +149,22 @@ const LEVEL_FIELD28: u32 = 0x28;
 const LEVEL_RIDER: u32 = 0x70;
 const RIDER_TARGET: u32 = 0x18;
 
-// A `Replay`: state at `+0x0`, the saved state at `+0x4`, the snapshot highlights (`+0x20`, 4
-// bytes each), the busy flags, the frame counter at `+0x3c8`; a saved world state: the frame
-// descriptor at `+0x1c`, the frame number at `+0x30`.
+// The words of a `Replay` the fixtures lay (the code reads them through the typed `Replay`):
+// `State`, `Loaded`, `EndReplay`, `ReplayError`, `ShowError` and `RecordTick`.
+#[cfg(test)]
 const R_STATE: u32 = 0x0;
-const R_SAVED_STATE: u32 = 0x4;
-const R_HIGHLIGHTS: u32 = 0x20;
-const R_BUSY_B: u32 = 0x608;
-const R_BUSY_A: u32 = 0x60c;
-const R_BUSY_C: u32 = 0x610;
-const R_BUSY_VALUE: u32 = 0x614;
-const R_FRAME_COUNTER: u32 = 0x3c8;
-const OUT_DESC: u32 = 0x1c;
-const OUT_FRAME: u32 = 0x30;
+#[cfg(test)]
+const R_LOADED: u32 = 0x608;
+#[cfg(test)]
+const R_END_REPLAY: u32 = 0x60c;
+#[cfg(test)]
+const R_REPLAY_ERROR: u32 = 0x610;
+#[cfg(test)]
+const R_SHOW_ERROR: u32 = 0x614;
+#[cfg(test)]
+const R_RECORD_TICK: u32 = 0x3c8;
+/// `cReplayFrame::Ranking` (`+0x20`), for the slot `setRanking` is never given.
+const FRAME_RANKING: u32 = 0x20;
 /// The state `Replay_SetState` is given when playback starts, and what the full cache flags.
 const STATE_PLAYBACK: u32 = 14;
 const BUSY_VALUE: u32 = 0xb4;
@@ -294,8 +298,10 @@ pub fn playbackman_start_playback(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, AI_SETUP_MISSION_RIDER, [level])?;
     let replay = pbm_replay(c, this);
     // `replay->saved = replay->state`, and the state word stays in `a2` for the callee.
-    let state = rd32(c, replay + R_STATE);
-    wr32(c, replay + R_SAVED_STATE, state);
+    let state = with_replay(c, replay, |r| {
+        r.save_state = r.state;
+        r.state
+    });
     gcall(c, REPLAY_SET_STATE, [replay, STATE_PLAYBACK, state])?;
     gcall(c, PLAYBACK_SAVE_WORLD, [this])?;
     let block = rd32(c, this + PBM_STREAM);
@@ -335,7 +341,7 @@ pub fn playback_man_stop_playback(c: &mut Cpu, this: u32) -> R<()> {
     c.release_object(level);
     gcall(c, AI_SETUP_MISSION_RIDER, [level])?;
     let replay = pbm_replay(c, this);
-    let saved = rd32(c, replay + R_SAVED_STATE);
+    let saved = read_replay(c, replay, |r| r.save_state);
     gcall(c, REPLAY_SET_STATE, [replay, saved])?;
     gcall(c, PLAYBACK_RESTORE_WORLD, [this])?;
     wr32(c, this + PBM_MODE, 0);
@@ -538,8 +544,10 @@ pub fn replay_cache_push_frame(c: &mut Cpu, this: u32, frame: u32) {
         wr32(c, this + RC_COUNT, count.wrapping_add(1));
     } else {
         let replay = game_replay(c);
-        wr32(c, replay + R_BUSY_VALUE, BUSY_VALUE);
-        wr32(c, replay + R_BUSY_C, 1);
+        with_replay(c, replay, |r| {
+            r.show_error = BUSY_VALUE as i32;
+            r.replay_error = 1;
+        });
     }
 }
 
@@ -636,14 +644,14 @@ pub fn replay_cache_update(c: &mut Cpu, this: u32, frame: u32) -> R<u32> {
         return Ok(0);
     }
     let replay = game_replay(c);
-    let mode = rd32(c, replay + R_STATE);
+    let mode = replay_state(c, replay);
     match mode {
         0 => {
-            let replay = game_replay(c);
-            for flag in [R_BUSY_A, R_BUSY_B, R_BUSY_C] {
-                if rd32(c, replay + flag) != 0 {
-                    return Ok(1);
-                }
+            let busy = read_replay(c, replay, |r| {
+                r.end_replay != 0 || r.loaded != 0 || r.replay_error != 0
+            });
+            if busy {
+                return Ok(1);
             }
             gcall(c, REPLAY_CACHE_RECORD_FRAME, [this, frame])?;
             Ok(0)
@@ -654,14 +662,19 @@ pub fn replay_cache_update(c: &mut Cpu, this: u32, frame: u32) -> R<u32> {
     }
 }
 
-/// `void Replay_SnapshotSetHighlightValue(replay, slot, value)` (0x26d730):
-/// `replay->highlight[slot] = value`.
-pub fn replay_snapshot_set_highlight_value(c: &mut Cpu, replay: u32, slot: u32, value: u32) {
-    wr32(
-        c,
-        replay.wrapping_add(slot << 2).wrapping_add(R_HIGHLIGHTS),
-        value,
-    );
+/// `void cReplayFrame::setRanking(frame, slot, value)` (0x26d730, `Replay_SnapshotSetHighlightValue`):
+/// `frame->ranking[slot] = value`.
+pub fn replay_snapshot_set_highlight_value(c: &mut Cpu, frame: u32, slot: u32, value: u32) {
+    if slot < 2 {
+        with_frame(c, frame, |f| f.ranking[slot as usize] = value as i32);
+    } else {
+        // A player index the game never gives: the raw word, as the old body wrote it.
+        wr32(
+            c,
+            frame.wrapping_add(slot << 2).wrapping_add(FRAME_RANKING),
+            value,
+        );
+    }
 }
 
 // --- World state. ------------------------------------------------------------------------------
@@ -670,16 +683,11 @@ pub fn replay_snapshot_set_highlight_value(c: &mut Cpu, replay: u32, slot: u32, 
 /// (unaligned) into `out + 0x1c`, write the world state into `out` and stamp it with the replay's
 /// frame counter (`out + 0x30`).
 pub fn world_state_save(c: &mut Cpu, replay: u32, out: u32, desc: u32) -> R<()> {
-    let mut bytes = [0u8; 4];
-    for (i, b) in bytes.iter_mut().enumerate() {
-        *b = c.lbu(desc.wrapping_add(i as u32)) as u8;
-    }
-    for (i, b) in bytes.iter().enumerate() {
-        c.sb(out.wrapping_add(OUT_DESC + i as u32), *b as u64);
-    }
+    let word = word_unaligned(c, desc);
+    with_frame(c, out, |f| f.set_frame_type_word(word));
     gcall(c, WORLD_STATE_WRITE, [replay, out, desc])?;
-    let counter = rd32(c, replay + R_FRAME_COUNTER);
-    wr32(c, out + OUT_FRAME, counter);
+    let counter = read_replay(c, replay, |r| r.record_tick);
+    with_frame(c, out, |f| f.frame_start_tick = counter);
     Ok(())
 }
 
@@ -975,15 +983,13 @@ const MISSION_INTERFACE: u32 = 10;
 const PAIR_SIZE: u32 = 8;
 const PAD_WORDS_SIZE: u32 = 0x2a4;
 
-/// Copy four bytes (the old bodies' unaligned `lwl`/`lwr` and `swl`/`swr` pairs).
-fn copy4(c: &mut Cpu, src: u32, dst: u32) {
+/// The four bytes at `at` as one little-endian word (the old bodies' unaligned `lwl`/`lwr`).
+fn word_unaligned(c: &mut Cpu, at: u32) -> u32 {
     let mut bytes = [0u8; 4];
     for (i, b) in bytes.iter_mut().enumerate() {
-        *b = c.lbu(src.wrapping_add(i as u32)) as u8;
+        *b = c.lbu(at.wrapping_add(i as u32)) as u8;
     }
-    for (i, b) in bytes.iter().enumerate() {
-        c.sb(dst.wrapping_add(i as u32), *b as u64);
-    }
+    u32::from_le_bytes(bytes)
 }
 
 /// The playback world of the game: `SSXApp->Game->level`.
@@ -998,10 +1004,11 @@ fn game_level(c: &mut Cpu) -> u32 {
 /// frame counter and run the (empty) snapshot hook; returns the snapshot.
 pub fn replay_record_snapshot(c: &mut Cpu, this: u32, desc: u32) -> R<u32> {
     let snap = gcall(c, ALLOC_SNAPSHOT, [this])?;
-    copy4(c, desc, snap.wrapping_add(OUT_DESC));
+    let word = word_unaligned(c, desc);
+    with_frame(c, snap, |f| f.set_frame_type_word(word));
     gcall(c, WORLD_STATE_WRITE, [this, snap])?;
-    let counter = rd32(c, this.wrapping_add(R_FRAME_COUNTER));
-    wr32(c, snap.wrapping_add(OUT_FRAME), counter);
+    let counter = read_replay(c, this, |r| r.record_tick);
+    with_frame(c, snap, |f| f.frame_start_tick = counter);
     gcall(c, SNAPSHOT_HOOK_A, [snap, 0])?;
     Ok(snap)
 }
@@ -1363,10 +1370,10 @@ pub fn playback_man_ctor_2(c: &mut Cpu, this: u32, max_files: u32) -> R<u32> {
     Ok(this)
 }
 
-/// `bool Replay_DeserializeSnapshot(replay, pp)` (0x26d678): copy the 0x28-byte snapshot header
-/// at `*pp` (advancing `*pp` past it) to a scratch buffer, store its fields into the replay
-/// (`+0x10`, `+0x1c` the 4-byte descriptor, `+0x20`, `+0x24`, `+0x28`, `+0x2c`, `+0x30`, `+0x34`),
-/// decompress the payload and run the (empty) snapshot hook; returns 1.
+/// `bool cReplayFrame::loadFrame(frame, pp)` (0x26d678, `Replay_DeserializeSnapshot`): copy the
+/// 0x28-byte snapshot header at `*pp` (advancing `*pp` past it) to a scratch buffer, store its
+/// fields into the frame (size, start and end tick, the type word, both rankings and highlight
+/// end ticks), decompress the payload and run the (empty) snapshot hook; returns 1.
 pub fn replay_deserialize_snapshot_2(c: &mut Cpu, this: u32, pp: u32) -> R<u32> {
     framed(c, 0x70, |c, hdr| {
         let at = rd32(c, pp);
@@ -1375,18 +1382,20 @@ pub fn replay_deserialize_snapshot_2(c: &mut Cpu, this: u32, pp: u32) -> R<u32> 
         let h4 = rd32(c, hdr.wrapping_add(4));
         let h8 = rd32(c, hdr.wrapping_add(8));
         let hc = rd32(c, hdr.wrapping_add(0xc));
+        let h10 = rd32(c, hdr.wrapping_add(0x10));
         let h14 = rd32(c, hdr.wrapping_add(0x14));
         let h18 = rd32(c, hdr.wrapping_add(0x18));
         let h1c = rd32(c, hdr.wrapping_add(0x1c));
         let h20 = rd32(c, hdr.wrapping_add(0x20));
-        wr32(c, this.wrapping_add(0x10), h4);
-        wr32(c, this.wrapping_add(0x30), h8);
-        wr32(c, this.wrapping_add(0x34), hc);
-        copy4(c, hdr.wrapping_add(0x10), this.wrapping_add(0x1c));
-        wr32(c, this.wrapping_add(0x20), h14);
-        wr32(c, this.wrapping_add(0x28), h1c);
-        wr32(c, this.wrapping_add(0x2c), h20);
-        wr32(c, this.wrapping_add(0x24), h18);
+        // `loadFrame`: the frame's size, ticks, type word, rankings and highlight end ticks.
+        with_frame(c, this, |f| {
+            f.size = h4 as i32;
+            f.frame_start_tick = h8 as i32;
+            f.frame_end_tick = hc as i32;
+            f.set_frame_type_word(h10);
+            f.ranking = [h14 as i32, h18 as i32];
+            f.highlight_end_tick = [h1c as i32, h20 as i32];
+        });
         c.g[T0][0] = sx(h20);
         gcall(
             c,
@@ -1616,6 +1625,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
     use crate::difftest::{DATA, Rng};
+    use ssx3_game_base::replay::{adopt_replay, adopt_replay_frame};
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -1710,6 +1720,16 @@ mod tests {
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// Half of the seeds hold the replay and `frames` as the typed objects they are in a game.
+    fn maybe_adopt(c: &mut Cpu, seed: u32, frames: &[u32]) {
+        if seed % 2 == 0 {
+            adopt_replay(c, REPLAY);
+            for &frame in frames {
+                adopt_replay_frame(c, frame);
+            }
+        }
     }
 
     // --- Fake callees (gated by `GATE`). --------------------------------------------------------
@@ -1809,8 +1829,8 @@ mod tests {
         }
         put32(c, REPLAY + R_STATE, mode);
         let counter = r.next_u32();
-        put32(c, REPLAY + R_FRAME_COUNTER, counter);
-        for flag in [R_BUSY_A, R_BUSY_B, R_BUSY_C, R_BUSY_VALUE] {
+        put32(c, REPLAY + R_RECORD_TICK, counter);
+        for flag in [R_END_REPLAY, R_LOADED, R_REPLAY_ERROR, R_SHOW_ERROR] {
             let rnd = r.next_u32();
             let v = if flags { pick(r, &[0, 0, 1, rnd]) } else { 0 };
             put32(c, REPLAY + flag, v);
@@ -1931,6 +1951,7 @@ mod tests {
                 world(c, r, state, false);
                 let mode = if seed % 5 == 0 { 1 } else { 0 };
                 manager(c, r, mode, seed % 4 == 1);
+                maybe_adopt(c, seed, &[]);
                 args(c, &[PBM]);
             },
         );
@@ -1950,6 +1971,7 @@ mod tests {
                 let other = pick(r, &[0, 2, 3]);
                 let mode = if seed % 4 == 0 { other } else { 1 };
                 manager(c, r, mode, false);
+                maybe_adopt(c, seed, &[]);
                 args(c, &[PBM]);
             },
         );
@@ -2040,8 +2062,9 @@ mod tests {
             a_cache_push_frame,
             0x0026_d228,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 world(c, r, 0, false);
+                maybe_adopt(c, seed, &[]);
                 let some = below(r, 4096);
                 let count = pick(r, &[0, 1, 4095, 4096, 5000, 0xffff_fff0, some]);
                 put32(c, CACHE + RC_COUNT, count);
@@ -2175,6 +2198,7 @@ mod tests {
             arm(c);
             crate::difftest::put_words(c, TABLE, &WORDS);
             world(c, r, seed % 17, true);
+            maybe_adopt(c, seed, &[]);
             let chunks = pick(r, &[RING, RING, 0]);
             put32(c, CACHE + RC_CHUNKS, chunks);
             put32(c, CACHE + RC_COUNT, 0);
@@ -2190,12 +2214,18 @@ mod tests {
             a_set_highlight_value,
             0x0026_d730,
             40,
-            &|c, r, _| {
+            &|c, r, seed| {
                 for w in 0..16 {
                     let v = r.next_u32();
                     put32(c, REPLAY + 4 * w, v);
                 }
-                let (slot, value) = (below(r, 8), r.next_u32());
+                // The adopted frame is given the players a game has (0 and 1); the others are
+                // the raw words, as before.
+                let adopted = seed % 2 == 0;
+                let (slot, value) = (below(r, if adopted { 2 } else { 8 }), r.next_u32());
+                if adopted {
+                    adopt_replay_frame(c, REPLAY);
+                }
                 args(c, &[REPLAY, slot, value]);
             },
         );
@@ -2209,7 +2239,7 @@ mod tests {
             a_world_state_save,
             0x0026_d7d0,
             SEEDS,
-            &|c, r, _| {
+            &|c, r, seed| {
                 arm(c);
                 world(c, r, 0, false);
                 for w in 0..16 {
@@ -2217,6 +2247,7 @@ mod tests {
                     put32(c, OUT + 4 * w, a);
                     put32(c, FRAME + 4 * w, b);
                 }
+                maybe_adopt(c, seed, &[OUT]);
                 let desc = FRAME + below(r, 8);
                 args(c, &[REPLAY, OUT, desc]);
             },
@@ -2655,11 +2686,12 @@ mod tests {
     fn replay_record_snapshot_boundary() {
         store_v0!(o, ssx3_ee::s07::f_0026d760__generated);
         store_v0!(t, a_record_snapshot);
-        run(o, t, 0x0026_d760, SEEDS, &|c, r, _| {
+        run(o, t, 0x0026_d760, SEEDS, &|c, r, seed| {
             arm_b(c);
             world(c, r, 0, false);
             words(c, r, OUT, 16);
             words(c, r, FRAME, 16);
+            maybe_adopt(c, seed, &[OUT]);
             answer(c, 0, ALLOC_SNAPSHOT, OUT);
             let desc = FRAME + below(r, 8);
             args(c, &[REPLAY, desc]);
@@ -2963,9 +2995,12 @@ mod tests {
         const PP: u32 = SCRATCH + 0x100;
         store_v0!(o, ssx3_ee::s07::f_0026d678__generated);
         store_v0!(t, a_deserialize_snapshot);
-        run(o, t, 0x0026_d678, SEEDS, &|c, r, _| {
+        run(o, t, 0x0026_d678, SEEDS, &|c, r, seed| {
             arm_b(c);
             words(c, r, REPLAY, 24);
+            if seed % 2 == 0 {
+                adopt_replay_frame(c, REPLAY);
+            }
             let at = SCRATCH + 0x400 + 4 * below(r, 8);
             put32(c, PP, at);
             words(c, r, crate::difftest::SP - 0x70, 12);
