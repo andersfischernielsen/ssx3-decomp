@@ -231,7 +231,7 @@ fn init_iop_loop(c: &mut Cpu, frame: u32, at_poll: bool) -> R<()> {
                 return Err(Unwound);
             }
         }
-        if c.now().saturating_sub(started) >= DIRTY_RPC_BOOT_TIMEOUT as u64 {
+        if c.now().saturating_sub(started).cycles() >= DIRTY_RPC_BOOT_TIMEOUT as u64 {
             (c.hooks.fatal)(
                 c,
                 DIRTY_RPC_INIT_IOP_ENTRY,
@@ -319,7 +319,7 @@ fn wait_iop_loop(
         if reply != 0 {
             return finish_wait_iop(c, frame, result);
         }
-        let count = c.now() as u32;
+        let count = c.now().cycles() as u32;
         let elapsed = sx(count.wrapping_sub(start));
         if (DIRTY_RPC_BOOT_TIMEOUT as u64) < elapsed {
             return finish_wait_iop(c, frame, 0);

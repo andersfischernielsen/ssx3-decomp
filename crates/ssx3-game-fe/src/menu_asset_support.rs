@@ -2,10 +2,10 @@
 
 use crate::abi;
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
-use crate::waits::{At, SCANLINE_CYCLES, pass_to_event};
-use ssx3_ee_rt::Cpu;
+use crate::waits::{At, MAX_WAIT, pass_to_event};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Time};
 use ssx3_game_base::bolt_file::{
     BANKS, SLOTS, read_bolt_slot, read_bolt_totals, slot_addr, totals_addr, with_bolt_slot,
     with_bolt_totals,
@@ -46,7 +46,6 @@ const EXECUTION_SAVE_SLOT: u32 = 0x60;
 const TIMER_SERVICE: u32 = 0x003e_5928;
 const THREAD_YIELD: u32 = 0x003e_5398;
 const WAIT_IDLE: u32 = 0x0036_9c28;
-const MAX_WAIT_CYCLES: u64 = SCANLINE_CYCLES * 263 * 60;
 const MAX_WAIT_POLLS: u32 = 1_000_000;
 
 // Keep unspecified lanes untouched at the remaining legacy boundary. This is
@@ -169,8 +168,8 @@ fn execution_context(c: &mut Cpu, app_global: u32, slot: u32) -> Flow {
     Ok(())
 }
 
-fn advance_render_wait(c: &mut Cpu, started: u64, polls: u32) -> Flow {
-    if polls >= MAX_WAIT_POLLS || c.now().saturating_sub(started) >= MAX_WAIT_CYCLES {
+fn advance_render_wait(c: &mut Cpu, started: Time, polls: u32) -> Flow {
+    if polls >= MAX_WAIT_POLLS || c.now().saturating_sub(started) >= MAX_WAIT {
         (c.hooks.fatal)(
             c,
             WAIT_IDLE,
@@ -588,7 +587,7 @@ mod tests {
             }
             THREAD_YIELD => {
                 if c.bus.read32(STUCK) != 0 {
-                    c.cycles = c.cycles.saturating_add(MAX_WAIT_CYCLES);
+                    c.cycles = c.cycles.saturating_add(MAX_WAIT.cycles());
                 }
                 c.bus
                     .write32(OTHER_EXECUTION + EXECUTION_VTABLE, OTHER_EXECUTION_TABLE);
@@ -990,7 +989,7 @@ mod tests {
         let n = c.bus.read32(EVENT_COUNT) + 1;
         c.bus.write32(EVENT_COUNT, n);
         ssx3_game_sys::gfxman::on_vblank_start(c, OBJECT);
-        c.next_event = c.cycles + SCANLINE_CYCLES;
+        c.next_event = c.cycles + crate::waits::testing::LINE;
         false
     }
 
@@ -1075,7 +1074,7 @@ mod tests {
     fn advance_render_wait_stops_at_each_event() {
         use crate::waits::testing::{LINE, NEVER, watch};
         let poll = |c: &mut Cpu, most: u32| {
-            let started = c.cycles;
+            let started = c.now();
             (1..=most)
                 .take_while(|&n| advance_render_wait(c, started, n).is_ok())
                 .count()

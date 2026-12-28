@@ -1921,10 +1921,14 @@ mod tests {
             // The two rounds of seed 4 are time, not charges.
             let mut c = crate::difftest::fresh();
             setup_load(&mut c, 4);
-            let start = c.cycles;
-            (c.clock, c.next_event) = (Some(start), u64::MAX);
+            let start = c.now();
+            c.start_clock();
+            c.next_event = u64::MAX;
             new_load(&mut c);
-            assert_eq!(c.now() - start, 2 * ssx3_game_base::waits::testing::LINE);
+            assert_eq!(
+                (c.now() - start).cycles(),
+                2 * ssx3_game_base::waits::testing::LINE
+            );
             return;
         }
         in_child("game_module_load_world_boundary", CHILD_ENV);

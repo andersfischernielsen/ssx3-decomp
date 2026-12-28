@@ -136,7 +136,7 @@ struct Regs {
     fcr31: u32,
     pc: u32,
     cycles: u64,
-    clock: Option<u64>,
+    clock: Option<ssx3_ee_rt::Time>,
     vf: Vec<[u32; 4]>,
     acc: [u32; 4],
     /// VI0-15, then status, MAC, clip, R, I, Q.

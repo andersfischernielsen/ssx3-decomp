@@ -34,11 +34,11 @@ use crate::snd_state::{
     read_set, read_settings, render_mode, route_main_fx_to_iop, spdif_mode, speaker_angle,
     voices_iop, voices_spu, with_set, with_settings,
 };
-use crate::waits::{At, SCANLINE_CYCLES, cycles_to_event, pass_cycles, pass_scanline};
-use ssx3_ee_rt::Cpu;
+use crate::waits::{At, MAX_WAIT, pass, pass_scanline, time_to_event};
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::{SifRpc, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Time};
 
 type R<T> = Result<T, Unwound>;
 
@@ -3939,14 +3939,14 @@ fn wait_round(c: &mut Cpu, round: &mut u32, what: &str) -> bool {
 /// clock goes straight to the next event (at most a scanline), the least time after which
 /// anything can change, so the game sees about the time the old polling loop took. Halts after
 /// about a second.
-fn wait_event(c: &mut Cpu, waited: &mut u64, what: &str) -> bool {
-    let step = cycles_to_event(c);
+fn wait_event(c: &mut Cpu, waited: &mut Time, what: &str) -> bool {
+    let step = time_to_event(c);
     *waited += step;
-    if *waited > SCANLINE_CYCLES * 263 * 60 {
+    if *waited > MAX_WAIT {
         halt(c, what);
         return false;
     }
-    pass_cycles(c, step, At::Here);
+    pass(c, step, At::Here);
     true
 }
 
@@ -3985,7 +3985,7 @@ fn bank_upload(
             k::IOP_UPLOAD,
             [kind, src, dst.wrapping_add(offset as u32), len as u32],
         )?;
-        let mut waited = 0u64;
+        let mut waited = Time::ZERO;
         while gcall(c, k::IOP_UPLOAD_WAIT, [handle])? == 0 {
             if !wait_event(c, &mut waited, "SND_BankAdd: the upload never completes") {
                 return Ok(false);
@@ -8581,7 +8581,7 @@ mod tests {
             40_000,
             |_, _| {},
             |c| {
-                let mut rounds = 0;
+                let mut rounds = Time::ZERO;
                 for _ in 0..6 {
                     assert!(wait_event(c, &mut rounds, "stuck"));
                 }
@@ -8595,7 +8595,7 @@ mod tests {
             NEVER,
             |_, _| {},
             |c| {
-                let mut rounds = 0;
+                let mut rounds = Time::ZERO;
                 while wait_event(c, &mut rounds, "stuck") {}
             },
         );

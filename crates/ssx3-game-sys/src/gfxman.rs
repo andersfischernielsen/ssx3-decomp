@@ -22,10 +22,10 @@
 use crate::abi;
 use crate::call::{Flow, Unwound, gcall, gvcall};
 use crate::ps2f::FpuF32;
-use crate::waits::{At, pass_cycles};
-use ssx3_ee_rt::Cpu;
+use crate::waits::{At, pass};
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::{Cpu, Time};
 
 /// `PS2GraphicsMan` fields (the manager is the object at `*0x4a5b80`). The names are the
 /// readers' guesses where the C++ gives none.
@@ -103,8 +103,10 @@ const INTC_TABLE: u32 = 0x0050_59d8;
 const STATE_BLOCK_SRC: u32 = 0x0050_1420;
 /// The 0x40-byte dither matrix `Renderer_Init` hands to `SetDitherMatrix`.
 const DITHER_SRC: u32 = 0x0049_2898;
-/// Cycles of the GS-reset settle loop (0x2710 passes of 7).
-const SETTLE_CYCLES: u64 = 7 * 0x2710;
+/// One pass of the old hardware polling loops: 7 cycles.
+const POLL_STEP: Time = Time::from_cycles(7);
+/// The GS-reset settle loop: 0x2710 polling passes.
+const SETTLE: Time = POLL_STEP.times(0x2710);
 
 fn at(base: u32, off: u32) -> u32 {
     base.wrapping_add(off)
@@ -180,7 +182,7 @@ fn copy_block(c: &mut Cpu, src: u32, dst: u32, len: u32) {
 fn wait_while(c: &mut Cpu, head: u32, mut busy: impl FnMut(&mut Cpu) -> bool) {
     let mut passes: u64 = 0;
     while busy(c) {
-        pass_cycles(c, 7, At::Head(head));
+        pass(c, POLL_STEP, At::Head(head));
         passes += 1;
         if passes > 100_000_000 {
             (c.hooks.fatal)(c, head, "graphics manager: a hardware wait never finishes");
@@ -255,7 +257,7 @@ pub fn renderer_init(c: &mut Cpu, gm: u32) -> Flow {
     st(c, 0x1000_3c10, 9);
     st(c, 0x1000_3c20, 0);
     // The GS reset settles (hardware time passes).
-    pass_cycles(c, SETTLE_CYCLES, At::Head(0x0037_5be8));
+    pass(c, SETTLE, At::Head(0x0037_5be8));
     c.sd(0x7000_0008, 0);
     c.sd(0x7000_0000, 0);
     // Flush the VIF1 path through a one-quadword chain at the scratchpad, then wait for the

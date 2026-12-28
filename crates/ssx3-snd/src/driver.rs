@@ -55,8 +55,8 @@ fn safe_loop() -> [u8; 0x40] {
 
 /// Output frames per tick (one AutoDMA half).
 pub const TICK_FRAMES: usize = 512;
-/// EE cycles per tick: 512 frames at 48 kHz on a 294.912 MHz EE.
-pub const TICK_EE_CYCLES: u64 = 3_145_728;
+/// The SPU2's output rate: frames per second.
+pub const OUTPUT_RATE: u32 = 48_000;
 
 // SPU2 register offsets (per core: + 0x400 for core 1).
 const VOLL: u32 = 0x0;

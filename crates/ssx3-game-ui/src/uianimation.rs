@@ -555,23 +555,22 @@ fn ui_anim_apply_original(c: &mut Cpu, anim: u32, target: u32, mode: u64, clock:
     Ok(())
 }
 
-/// `next_event` while [`off_the_clock`] holds events: never in the game; in tests the cycle
+/// `next_event` while [`events_held`] holds events: never in the game; in tests the cycle
 /// budget, so a blend that runs away still fails there.
 #[cfg(not(test))]
 const HELD: u64 = u64::MAX;
 #[cfg(test)]
 const HELD: u64 = crate::difftest::CYCLE_BUDGET;
 
-/// Run the blend off the guest's clock: no event may see a clock that is then set back. Events
-/// are held for the whole blend, and the clock is put back afterwards.
-fn off_the_clock<T>(c: &mut Cpu, blend: impl FnOnce(&mut Cpu) -> T) -> T {
-    let (cycles, next_event) = (c.cycles, c.next_event);
+/// Run the blend with events held: the original delivers none inside its tick. One requested
+/// inside the blend is due right after it.
+fn events_held<T>(c: &mut Cpu, blend: impl FnOnce(&mut Cpu) -> T) -> T {
+    let next_event = c.next_event;
     c.next_event = HELD;
     let r = blend(c);
     let asked = c.next_event != HELD;
-    c.cycles = cycles;
     c.next_event = if asked {
-        next_event.min(c.now())
+        next_event.min(c.now().cycles())
     } else {
         next_event
     };
@@ -699,7 +698,7 @@ pub fn ui_anim_apply(c: &mut Cpu, anim: u32, target: u32, mode: u64, clock: u64)
     let applied = c.bus.read16(anim.wrapping_add(ANIM_CUR)) as u32;
     let mode_byte = (mode as u32) & 0xff;
     let clock16 = (clock as u32) & 0xffff;
-    let flow = off_the_clock(c, |c| match blend_frames(c, anim, mode_byte, clock16) {
+    let flow = events_held(c, |c| match blend_frames(c, anim, mode_byte, clock16) {
         Some((cur, next, w)) => {
             BLENDED.with(|b| {
                 let mut b = b.borrow_mut();
@@ -1811,17 +1810,17 @@ mod tests {
         );
     }
 
-    /// The blend is off the guest's clock: on a blended tick no event is delivered inside the
-    /// apply, the clock is put back, and a requested event stays due.
+    /// As the game runs (charges are not time): on a blended tick no event is delivered inside
+    /// the apply, the blend takes no time, and a requested event stays due.
     #[test]
-    fn ui_anim_apply_blends_off_the_clock() {
+    fn ui_anim_apply_blends_with_events_held() {
         use crate::difftest::fakes::{FAKE, LOG_UNWIND_AT, fake_call};
         thread_local! {
             static SEEN: std::cell::Cell<(u32, u64)> = const { std::cell::Cell::new((0, 0)) };
         }
         fn event(c: &mut Cpu) -> bool {
             c.next_event = u64::MAX;
-            SEEN.with(|s| s.set((s.get().0 + 1, c.cycles)));
+            SEEN.with(|s| s.set((s.get().0 + 1, c.now().cycles())));
             false
         }
         fn setter_with_check(c: &mut Cpu, target: u32) {
@@ -1838,35 +1837,25 @@ mod tests {
             c.hooks.miss = setter_with_check;
             c.hooks.event = event;
             c.bus.write32(LOG_UNWIND_AT, u32::MAX);
+            c.start_clock();
             (anim, target)
         };
         BLENDED.with(|b| b.borrow_mut().clear());
-        let mut q = crate::difftest::fresh();
-        let (anim, target) = setup(&mut q);
-        apply(&mut q, anim, target, 1, 0);
-        let before = q.cycles;
-        apply(&mut q, anim, target, 1, 0);
-        let original = q.cycles - before;
-        assert!(BLENDED.with(|b| !b.borrow().contains_key(&anim)));
         let mut c = crate::difftest::fresh();
         let (anim, target) = setup(&mut c);
         let mut blends = 0;
         for t in 0..16u32 {
-            c.next_event = c.cycles;
-            let (events, before) = (SEEN.with(|s| s.get().0), c.cycles);
+            c.request_event();
+            let (events, before) = (SEEN.with(|s| s.get().0), c.now());
             apply(&mut c, anim, target, 1, 0);
             if BLENDED.with(|b| b.borrow().contains_key(&anim)) {
                 blends += 1;
                 let (inside, _) = SEEN.with(|s| s.get());
                 assert_eq!(inside, events, "tick {t}: event delivered in the blend");
-                assert_eq!(
-                    c.cycles - before,
-                    original,
-                    "tick {t}: blend cycles counted"
-                );
+                assert_eq!(c.now(), before, "tick {t}: the blend took time");
                 assert!(event_due(&c), "tick {t}: held event lost");
                 deliver_event_here(&mut c, 0x0010_0000);
-                assert_eq!(SEEN.with(|s| s.get()), (events + 1, before + original));
+                assert_eq!(SEEN.with(|s| s.get()), (events + 1, before.cycles()));
             }
             advance(&mut c, anim);
         }
@@ -1898,15 +1887,17 @@ mod tests {
             c.hooks.miss = setter_requesting;
             c.hooks.event = no_event;
             c.bus.write32(LOG_UNWIND_AT, u32::MAX);
-            c.clock = game.then_some(c.cycles);
+            if game {
+                c.start_clock();
+            }
             let mut blends = 0;
             for t in 0..16u32 {
                 c.cycles += 1000;
-                c.next_event = c.now() + 1_000_000;
+                c.next_event = c.now().cycles() + 1_000_000;
                 apply(&mut c, anim, target, 1, 0);
                 if BLENDED.with(|b| b.borrow().contains_key(&anim)) {
                     blends += 1;
-                    assert_eq!(c.next_event, c.now(), "tick {t}: request lost");
+                    assert_eq!(c.next_event, c.now().cycles(), "tick {t}: request lost");
                 }
                 advance(&mut c, anim);
             }
