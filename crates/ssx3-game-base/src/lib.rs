@@ -60,6 +60,7 @@ pub mod qsort;
 pub mod race;
 pub mod replay;
 pub mod script_engine;
+pub mod scratch;
 pub mod section_cache;
 pub mod splash;
 pub mod tick;
