@@ -94,36 +94,6 @@ pub fn returned(c: &Cpu, ret: u32) -> Flow {
     if c.pc == ret { Ok(()) } else { Err(Unwound) }
 }
 
-/// What a one-call wrapper calls.
-#[derive(Clone, Copy)]
-pub enum Target {
-    /// A direct call through the generated function.
-    Direct(Callee),
-    /// A call through the function table (`call_indirect`).
-    Table(u32),
-}
-
-/// The shape of gcc's 7-cycle forwarding wrappers: a 0x10 frame holding
-/// `ra`, optionally `a0 = *(a0 + off)` (`lw`), one call returning to `ret`,
-/// return what the callee returned.
-pub fn tail_wrapper(c: &mut Cpu, a0_field: Option<u32>, target: Target, ret: u32) {
-    guest(c, |c| {
-        c.cycles += 7;
-        let frame = Frame::open(c, 0x10);
-        frame.save_ra(c, 0);
-        if let Some(off) = a0_field {
-            c.g[A0][0] = Addr((c.g[A0][0] as u32).wrapping_add(off)).lw(c);
-        }
-        match target {
-            Target::Direct(f) => f.call(c, ret)?,
-            Target::Table(addr) => call_ptr(c, addr, ret)?,
-        }
-        frame.restore_ra(c, 0);
-        frame.close(c);
-        Ok(())
-    })
-}
-
 /// The function's stack frame. Offsets are relative to the current `sp`
 /// register, read each time as the compiled code does.
 #[derive(Clone, Copy)]

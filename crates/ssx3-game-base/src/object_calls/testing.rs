@@ -2,7 +2,7 @@
 //! memory that changes during a call or an event.
 
 use crate::difftest::fakes::{self, FAKE};
-use crate::difftest::{DATA, Rng, fresh, store32};
+use crate::difftest::{DATA, Rng, SP as STACK, fresh, store32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -33,6 +33,16 @@ pub const SLOTS: u32 = 16;
 /// Calls that run the real callee, and the one that unwinds afterwards.
 const REAL_CALLS: u32 = BASE + 0x10;
 const REAL_UNWIND_AT: u32 = BASE + 0x14;
+
+/// `sp` as the journals record it: anywhere in the stack window below the fixture's `sp`, or at
+/// it, is one token (the originals open frames there; the typed bodies keep nothing there, #408).
+fn sp_token(sp: u64) -> u64 {
+    if (STACK - 0x4000..=STACK).contains(&(sp as u32)) {
+        STACK as u64
+    } else {
+        sp
+    }
+}
 
 pub fn put(c: &mut Cpu, at: u32, v: u32) {
     c.bus.write32(at, v);
@@ -86,7 +96,7 @@ fn scripted(c: &mut Cpu, target: u32, keeps_v0: bool) {
         c.bus.write64(LANES + 32 * slot + 8 * i, lane);
     }
     put(c, ENTERED + 8 * slot, target);
-    let sp = c.g[SP][0] as u32;
+    let sp = sp_token(c.g[SP][0]) as u32;
     put(c, ENTERED + 8 * slot + 4, sp);
     let held = c.g[V0][0];
     // Writes its own answer to `v0`.
@@ -230,7 +240,7 @@ pub enum Answer {
 
 /// Journal where a function ended and what it answered. After an unwind that is always `v0`.
 pub fn journal(c: &mut Cpu, answer: Answer) {
-    let (pc, sp, v0, f0) = (c.pc, c.g[SP][0], c.g[V0][0], c.f[0]);
+    let (pc, sp, v0, f0) = (c.pc, sp_token(c.g[SP][0]), c.g[V0][0], c.f[0]);
     put(c, RESULT, pc);
     c.bus.write64(RESULT + 8, sp);
     match answer {

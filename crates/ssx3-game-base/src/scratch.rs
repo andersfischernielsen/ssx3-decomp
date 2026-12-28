@@ -35,7 +35,9 @@ mod tests {
         });
         assert_eq!(at, 0x00ff_fff0);
         assert_eq!(c.g[SP][0] as u32, 0x0100_0008);
-        let nested = lend(&mut *c, 0x10, |c, outer| lend(c, 0x20, |_, inner| (outer, inner)));
+        let nested = lend(&mut *c, 0x10, |c, outer| {
+            lend(c, 0x20, |_, inner| (outer, inner))
+        });
         assert_eq!(nested, (0x00ff_fff0, 0x00ff_ffd0));
         assert_eq!(lend(&mut *c, 0x10, |_, _| Err::<(), u8>(7)), Err(7));
         assert_eq!(c.g[SP][0] as u32, 0x0100_0008);
