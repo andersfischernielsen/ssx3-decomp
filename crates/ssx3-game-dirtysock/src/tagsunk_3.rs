@@ -24,7 +24,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::tag_field_find;
 use crate::tags_3::string_value;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -600,28 +600,25 @@ pub fn buddy_man_is_online(c: &mut Cpu, this: u32, name: u32) -> R<u32> {
 /// `int BuddyMan_IsSameProductAt(BuddyMan* self, int index)` (0x2633f8): whether a player's
 /// presence names this game.
 pub fn buddy_man_is_same_product_at(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
-    const FRAME: u32 = 0x40;
     const KEY_PRODUCT: u32 = 0x004a_31f8; // "S"
     const NO_TEXT: u32 = 0x004a_2f40;
     const PRODUCT_SIZE: i64 = 0x10;
     if (index as i64) < 0 {
         return Ok(0);
     }
-    request_frame(c, FRAME, |c, _| {
-        let count = call_wide(c, BUDDY_MAN_GET_ROSTER_COUNT, [this])?;
-        c.g[V0][0] = 0;
-        if (count as i64) < index as i64 {
-            return Ok(0);
-        }
-        let entry = call_wide(c, BUDDY_MAN_GET_ROSTER_ENTRY, [this, index])? as u32;
-        if entry == 0 {
-            return Ok(0);
-        }
-        let field = tag_field_find(c, entry.wrapping_add(ENTRY_PRODUCT_TEXT), KEY_PRODUCT);
-        let theirs = string_value(c, field, PRODUCT_SIZE, NO_TEXT);
-        let ours = c.lw((this as u32).wrapping_add(BM_M_RESOURCE)) as u32;
-        Ok((guest_text(c, ours) == theirs.text()).into())
-    })
+    let count = call_wide(c, BUDDY_MAN_GET_ROSTER_COUNT, [this])?;
+    c.g[V0][0] = 0;
+    if (count as i64) < index as i64 {
+        return Ok(0);
+    }
+    let entry = call_wide(c, BUDDY_MAN_GET_ROSTER_ENTRY, [this, index])? as u32;
+    if entry == 0 {
+        return Ok(0);
+    }
+    let field = tag_field_find(c, entry.wrapping_add(ENTRY_PRODUCT_TEXT), KEY_PRODUCT);
+    let theirs = string_value(c, field, PRODUCT_SIZE, NO_TEXT);
+    let ours = c.lw((this as u32).wrapping_add(BM_M_RESOURCE)) as u32;
+    Ok((guest_text(c, ours) == theirs.text()).into())
 }
 
 /// `int BuddyMan::isInSameGameByName(const char* name)` (0x263490): find the roster entry and

@@ -19,12 +19,13 @@ use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use crate::tagsunk_17::{event_list, queue_event};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -159,30 +160,31 @@ pub fn lobby_man_create_lobby_api(c: &mut Cpu, this: u64) -> R<u64> {
     const VERSION: u32 = 0x0048_13b0;
     const BUILD_DATE: u32 = 0x0048_0828;
     let api_field = (this as u32).wrapping_add(L_LOBBY_API);
-    request_frame(c, FRAME, |c, sp| {
-        let mut record = TagRecord::new(0x100);
-        record.set_string(c, KEY_PROD, PRODUCT)?;
-        let parts = [PLATFORM, VERSION, BUILD_DATE].map(Arg::GuestStr);
-        let version = sprintf_guest_format(c, VERSION_FORMAT, &parts);
-        c.g[V0][0] = record.set_bytes(c, KEY_VERS, &version)?;
-        let language = call_wide(c, LOBBY_MAN_GET_LANGUAGE, [])?;
-        record.set_string(c, KEY_LANG, language)?;
-        c.g[V0][0] = record.set_string(c, KEY_SLUS, DISC)?;
+    let mut record = TagRecord::new(0x100);
+    record.set_string(c, KEY_PROD, PRODUCT)?;
+    let parts = [PLATFORM, VERSION, BUILD_DATE].map(Arg::GuestStr);
+    let version = sprintf_guest_format(c, VERSION_FORMAT, &parts);
+    c.g[V0][0] = record.set_bytes(c, KEY_VERS, &version)?;
+    let language = call_wide(c, LOBBY_MAN_GET_LANGUAGE, [])?;
+    record.set_string(c, KEY_LANG, language)?;
+    c.g[V0][0] = record.set_string(c, KEY_SLUS, DISC)?;
+    // Only the create call reads the record (it copies it), lent at its old place in the frame.
+    let mut api = lend(c, FRAME, |c, sp| {
         let at = sp.wrapping_add(RECORD);
         record.lend(c, at);
-        let mut api = call_wide(c, LOBBY_API_CREATE, [sx(at), 0, NULL_CALLBACK])?;
-        c.sw(api_field, api);
-        for (i, (slot, callback)) in [DEBUG, MESSAGE, DISCONNECT, GAME_START]
-            .into_iter()
-            .enumerate()
-        {
-            if i != 0 {
-                api = c.lw(api_field);
-            }
-            call_wide(c, LOBBY_API_SET_CALLBACK, [api, slot, callback, this])?;
+        call_wide(c, LOBBY_API_CREATE, [sx(at), 0, NULL_CALLBACK])
+    })?;
+    c.sw(api_field, api);
+    for (i, (slot, callback)) in [DEBUG, MESSAGE, DISCONNECT, GAME_START]
+        .into_iter()
+        .enumerate()
+    {
+        if i != 0 {
+            api = c.lw(api_field);
         }
-        call_wide(c, LOBBY_MAN_CREATE_LISTS, [this])
-    })
+        call_wide(c, LOBBY_API_SET_CALLBACK, [api, slot, callback, this])?;
+    }
+    call_wide(c, LOBBY_MAN_CREATE_LISTS, [this])
 }
 
 // --- LobbyMan_PostChatEvent. -------------------------------------------------------------------

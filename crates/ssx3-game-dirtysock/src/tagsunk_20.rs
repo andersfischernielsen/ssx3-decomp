@@ -14,8 +14,9 @@
 //!
 //! Floats: none; the request timeout `20.0f` is the raw bit pattern `0x41a0_0000` moved through
 //! `mtc1 f12` in the old bodies and kept as raw bits here. Not reproduced on purpose: cycle
-//! charges, guest stack frames/register saves (apart from the scratch frames whose old offsets
-//! are passed to legacy callees), the dead stack stores after each list splice, the unreachable
+//! charges, guest stack frames/register saves (a text or record a callee reads is lent to that
+//! call alone, `scratch::lend`, at its old frame offset), the dead stack stores after each list
+//! splice, the unreachable
 //! placement-new `node + 8 == 0` skip branch (only for pointer `0xfffffff8`), and stale
 //! argument registers for callees that ignore them. Kernel services: none (all calls are guest
 //! functions).
@@ -24,7 +25,7 @@ use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::tags::{TagRecord, write_text};
 use crate::tags_3::string_value;
-use crate::tagsunk_2::{call_wide, request_frame, send_direct, send_request};
+use crate::tagsunk_2::{call_wide, send_direct, send_request};
 use crate::tagsunk_17::{
     C_BX_STRING_CTOR_CSTR, GameStats, TEXT_SIZE, alloc_event, event_list, post_error,
     post_plain_event, queue_event, reply_field, reply_number, reply_status, reply_text, set_string,
@@ -32,6 +33,7 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -157,37 +159,36 @@ fn splice_node(c: &mut Cpu, node: u32, head: u32) {
 /// `void LobbyMan_OnNewsReply(LobbyMan* self, sMessage* msg)` (0x25e138): report the news text, or
 /// connect the buddy list to the server that the reply names.
 pub fn lobby_man_on_news_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
-    const FRAME: u32 = 0x280;
     const NEWS_EVENT_SIZE: u32 = 0xc;
-    request_frame(c, FRAME, |c, sp| {
-        wr32(c, this.wrapping_add(L_STATE), 1);
-        let status = reply_status(c, msg);
-        c.g[V0][0] = status;
-        if status == REQ_NEWS_TEXT.into() {
-            c.g[V0][0] = status & !0xffff;
-            let event = alloc_event(c, NEWS_EVENT_SIZE)?;
-            let text = rd32(c, msg.wrapping_add(0xc));
-            wr32(c, event, EVENT_NEWS_TEXT);
-            wr32(c, event.wrapping_add(4), VT_NEWS_EVENT);
-            c.g[V0][0] = VT_NEWS_EVENT.into();
-            gcall(c, C_BX_STRING_CTOR_CSTR, [event.wrapping_add(8), text])?;
-            let head = event_list(c, this);
-            queue_event(c, head, event)
-        } else if status == REQ_NEWS_CONNECT.into() {
-            let buddies = c.lw(gp(c, GP_BUDDY_MAN));
-            wr32(c, this.wrapping_add(L_NEWS_SEEN), 1);
-            if call_wide(c, BUDDY_MAN_IS_CONNECTED, [buddies])? == 0 {
-                connect_buddies(c, this, msg, sp)?;
-            }
-            post_plain_event(c, this, EVENT_NEWS_READY)
-        } else {
-            Ok(REQ_NEWS_CONNECT.into())
+    wr32(c, this.wrapping_add(L_STATE), 1);
+    let status = reply_status(c, msg);
+    c.g[V0][0] = status;
+    if status == REQ_NEWS_TEXT.into() {
+        c.g[V0][0] = status & !0xffff;
+        let event = alloc_event(c, NEWS_EVENT_SIZE)?;
+        let text = rd32(c, msg.wrapping_add(0xc));
+        wr32(c, event, EVENT_NEWS_TEXT);
+        wr32(c, event.wrapping_add(4), VT_NEWS_EVENT);
+        c.g[V0][0] = VT_NEWS_EVENT.into();
+        gcall(c, C_BX_STRING_CTOR_CSTR, [event.wrapping_add(8), text])?;
+        let head = event_list(c, this);
+        queue_event(c, head, event)
+    } else if status == REQ_NEWS_CONNECT.into() {
+        let buddies = c.lw(gp(c, GP_BUDDY_MAN));
+        wr32(c, this.wrapping_add(L_NEWS_SEEN), 1);
+        if call_wide(c, BUDDY_MAN_IS_CONNECTED, [buddies])? == 0 {
+            connect_buddies(c, this, msg)?;
         }
-    })
+        post_plain_event(c, this, EVENT_NEWS_READY)
+    } else {
+        Ok(REQ_NEWS_CONNECT.into())
+    }
 }
 
-// `BuddyMan_Connect` copies the server name without a limit of its own.
-fn connect_buddies(c: &mut Cpu, this: u32, msg: u32, sp: u32) -> R<u64> {
+// `BuddyMan_Connect` copies the server name without a limit of its own. Both texts are lent to
+// it at their places in the old frame.
+fn connect_buddies(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
+    const FRAME: u32 = 0x280;
     const SERVER_AT: u32 = 0x20;
     const RESOURCE_AT: u32 = 0x120;
     const MESSAGE_TIMEOUT: u32 = 0xa4;
@@ -200,20 +201,22 @@ fn connect_buddies(c: &mut Cpu, this: u32, msg: u32, sp: u32) -> R<u64> {
     c.sw((buddies as u32).wrapping_add(MESSAGE_TIMEOUT), timeout);
     let persona = c.lw(this.wrapping_add(L_PERSONA));
     let password = c.lw(this.wrapping_add(L_PASSWORD));
-    let server_at = sp.wrapping_add(SERVER_AT);
-    let resource_at = sp.wrapping_add(RESOURCE_AT);
-    write_text(c, server_at, server.text());
-    write_text(c, resource_at, resource.text());
-    c.g[V0][0] = timeout;
-    let args = [
-        buddies,
-        sx(server_at),
-        port,
-        persona,
-        password,
-        sx(resource_at),
-    ];
-    call_wide(c, BUDDY_MAN_CONNECT, args)
+    lend(c, FRAME, |c, at| {
+        let server_at = at.wrapping_add(SERVER_AT);
+        let resource_at = at.wrapping_add(RESOURCE_AT);
+        write_text(c, server_at, server.text());
+        write_text(c, resource_at, resource.text());
+        c.g[V0][0] = timeout;
+        let args = [
+            buddies,
+            sx(server_at),
+            port,
+            persona,
+            password,
+            sx(resource_at),
+        ];
+        call_wide(c, BUDDY_MAN_CONNECT, args)
+    })
 }
 
 // --- LobbyMan_RequestStatsPage (0x0025e348). --------------------------------------------------
@@ -271,7 +274,9 @@ pub fn lobby_man_send_snapshot(
     range: u64,
     previous: u32,
 ) -> R<u64> {
+    // The record is lent to the send at the bottom of the old frame.
     const FRAME: u32 = 0x160;
+    const RECORD_SIZE: u32 = 0x100;
     // The rank list has the fifth list type of the lobby API.
     const RANK_LIST: u64 = 4;
     // The channel in the record is this many past the current one.
@@ -279,48 +284,48 @@ pub fn lobby_man_send_snapshot(
     let lobby = this as u32;
     let slot_at =
         |base: u32, slot: u32| lobby.wrapping_add(base).wrapping_add(slot.wrapping_shl(2));
-    request_frame(c, FRAME, |c, sp| {
-        if rd32(c, lobby.wrapping_add(L_STATE)) == 0 {
-            return Ok(0);
-        }
-        let current = lobby.wrapping_add(L_CURRENT_SLOT);
-        let slot = rd32(c, current);
-        let list = slot_at(L_LIST_HANDLES, slot);
-        if rd32(c, list) == 0 {
-            c.g[V0][0] = sx(list);
-            let api = c.lw(lobby.wrapping_add(L_LOBBY_API));
-            let args = [api, RANK_LIST, sx(RANK_LIST_CALLBACK), this];
-            let created = call_wide(c, LOBBY_API_CREATE_LIST, args)?;
-            let slot = rd32(c, current);
-            wr32(c, slot_at(L_LIST_HANDLES, slot), created as u32);
-        }
-        let mut record = TagRecord::new(0x100);
-        let slot = c.lw(current);
-        record.set_number(c, KEY_INDEX.into(), slot)?;
-        let channel = rd32(c, gp(c, GP_LOBBY_WORD)).wrapping_add(RANK_CHANNEL);
-        record.set_number(c, KEY_CHAN.into(), sx(channel))?;
-        record.set_number(c, KEY_START.into(), start)?;
-        record.set_number(c, KEY_RANGE.into(), range)?;
-        let slot = c.lw(current);
-        c.g[V0][0] = record.set_number(c, KEY_SEQN.into(), slot)?;
+    if rd32(c, lobby.wrapping_add(L_STATE)) == 0 {
+        return Ok(0);
+    }
+    let current = lobby.wrapping_add(L_CURRENT_SLOT);
+    let slot = rd32(c, current);
+    let list = slot_at(L_LIST_HANDLES, slot);
+    if rd32(c, list) == 0 {
+        c.g[V0][0] = sx(list);
         let api = c.lw(lobby.wrapping_add(L_LOBBY_API));
-        let request = c.lw(slot_at(L_REQUEST_HANDLES, previous));
-        call_wide(c, LOBBY_API_CANCEL_REQUEST, [api, request])?;
-        let state = rd32(c, lobby.wrapping_add(L_STATE));
+        let args = [api, RANK_LIST, sx(RANK_LIST_CALLBACK), this];
+        let created = call_wide(c, LOBBY_API_CREATE_LIST, args)?;
+        let slot = rd32(c, current);
+        wr32(c, slot_at(L_LIST_HANDLES, slot), created as u32);
+    }
+    let mut record = TagRecord::new(RECORD_SIZE);
+    let slot = c.lw(current);
+    record.set_number(c, KEY_INDEX.into(), slot)?;
+    let channel = rd32(c, gp(c, GP_LOBBY_WORD)).wrapping_add(RANK_CHANNEL);
+    record.set_number(c, KEY_CHAN.into(), sx(channel))?;
+    record.set_number(c, KEY_START.into(), start)?;
+    record.set_number(c, KEY_RANGE.into(), range)?;
+    let slot = c.lw(current);
+    c.g[V0][0] = record.set_number(c, KEY_SEQN.into(), slot)?;
+    let api = c.lw(lobby.wrapping_add(L_LOBBY_API));
+    let request = c.lw(slot_at(L_REQUEST_HANDLES, previous));
+    call_wide(c, LOBBY_API_CANCEL_REQUEST, [api, request])?;
+    let state = rd32(c, lobby.wrapping_add(L_STATE));
+    lend(c, FRAME, |c, at| {
         send_request(
             c,
             this,
-            sp,
+            at,
             &record,
             state,
             u32::from_be_bytes(*b"snap"),
             SNAPSHOT_CALLBACK,
-        )?;
-        let slot = rd32(c, current);
-        let sent = rd32(c, lobby.wrapping_add(L_LAST_HANDLE));
-        wr32(c, slot_at(L_REQUEST_HANDLES, slot), sent);
-        Ok(sx(slot.wrapping_shl(2)))
-    })
+        )
+    })?;
+    let slot = rd32(c, current);
+    let sent = rd32(c, lobby.wrapping_add(L_LAST_HANDLE));
+    wr32(c, slot_at(L_REQUEST_HANDLES, slot), sent);
+    Ok(sx(slot.wrapping_shl(2)))
 }
 
 // --- LobbyMan_OnSnapshotReply (0x0025e590). ---------------------------------------------------
@@ -376,27 +381,29 @@ pub fn lobby_man_on_snapshot_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
 /// `int LobbyMan_LookupUser(LobbyMan* self, const char* name)` (0x25e6d0).
 /// Look a player up, while the lobby is up. One's own name is answered at once with an event.
 pub fn lobby_man_lookup_user(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
+    // The record is lent to the send at its place in the old frame.
     const FRAME: u32 = 0x160;
     const RECORD: u32 = 0x20;
+    const RECORD_SIZE: u32 = 0x100;
     let lobby = this as u32;
-    request_frame(c, FRAME, |c, sp| {
-        let state = c.lw(lobby.wrapping_add(L_STATE));
-        if state == 0 {
-            return Ok(0);
-        }
-        c.g[V0][0] = state;
-        let persona = c.lw(lobby.wrapping_add(L_PERSONA));
-        if call_wide(c, STR_CASE_CMP, [persona, name])? == 0 {
-            return post_plain_event(c, lobby, EVENT_LOOKUP);
-        }
-        let mut record = TagRecord::new(0x100);
-        c.g[V0][0] = record.set_string(c, KEY_PERS.into(), name)?;
-        wr32(c, lobby.wrapping_add(L_LOOKUP_PENDING), 1);
-        let state = rd32(c, lobby.wrapping_add(L_STATE));
+    let state = c.lw(lobby.wrapping_add(L_STATE));
+    if state == 0 {
+        return Ok(0);
+    }
+    c.g[V0][0] = state;
+    let persona = c.lw(lobby.wrapping_add(L_PERSONA));
+    if call_wide(c, STR_CASE_CMP, [persona, name])? == 0 {
+        return post_plain_event(c, lobby, EVENT_LOOKUP);
+    }
+    let mut record = TagRecord::new(RECORD_SIZE);
+    c.g[V0][0] = record.set_string(c, KEY_PERS.into(), name)?;
+    wr32(c, lobby.wrapping_add(L_LOOKUP_PENDING), 1);
+    let state = rd32(c, lobby.wrapping_add(L_STATE));
+    lend(c, FRAME, |c, at| {
         send_request(
             c,
             this,
-            sp.wrapping_add(RECORD),
+            at.wrapping_add(RECORD),
             &record,
             state,
             u32::from_be_bytes(*b"user"),
@@ -410,48 +417,49 @@ pub fn lobby_man_lookup_user(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
 /// `void LobbyMan_OnLookupUserReply(LobbyMan* self, sMessage* msg)` (0x25e7f0): report where a
 /// player is and how well it does.
 pub fn lobby_man_on_lookup_user_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
+    // Each text is lent to the string constructor that copies it, at its old frame offset.
     const FRAME: u32 = 0x3e0;
     const ROOM_AT: u32 = 0x100;
     const EVENT_SIZE: u32 = 0x2c;
     const NOT_SENT: u32 = u32::MAX;
-    request_frame(c, FRAME, |c, sp| {
-        wr32(c, this.wrapping_add(L_LOOKUP_PENDING), 0);
-        let status = reply_status(c, msg);
-        if status != 0 {
-            return post_error(c, this, status);
-        }
-        let name = reply_text(c, msg, KEY_PERS);
-        let text = reply_text(c, msg, KEY_STAT);
-        let stats = GameStats::from_text(c, text.text());
-        let rank = reply_number(c, msg, KEY_RANK, u64::MAX);
-        let address = reply_number(c, msg, KEY_ADDR, 0);
-        let online = address as i64 > 0;
-        let room = reply_text(c, msg, KEY_ROOM);
-        c.g[V0][0] = room.result;
-        let event = alloc_event(c, EVENT_SIZE)?;
-        wr32(c, event.wrapping_add(4), VT_LOOKUP_EVENT);
-        wr32(c, event, EVENT_LOOKUP_RECORD);
-        c.g[V0][0] = EVENT_LOOKUP_RECORD.into();
+    wr32(c, this.wrapping_add(L_LOOKUP_PENDING), 0);
+    let status = reply_status(c, msg);
+    if status != 0 {
+        return post_error(c, this, status);
+    }
+    let name = reply_text(c, msg, KEY_PERS);
+    let text = reply_text(c, msg, KEY_STAT);
+    let stats = GameStats::from_text(c, text.text());
+    let rank = reply_number(c, msg, KEY_RANK, u64::MAX);
+    let address = reply_number(c, msg, KEY_ADDR, 0);
+    let online = address as i64 > 0;
+    let room = reply_text(c, msg, KEY_ROOM);
+    c.g[V0][0] = room.result;
+    let event = alloc_event(c, EVENT_SIZE)?;
+    wr32(c, event.wrapping_add(4), VT_LOOKUP_EVENT);
+    wr32(c, event, EVENT_LOOKUP_RECORD);
+    c.g[V0][0] = EVENT_LOOKUP_RECORD.into();
+    lend(c, FRAME, |c, sp| -> R<()> {
         let string = event.wrapping_add(8);
         set_string(c, C_BX_STRING_CTOR_CSTR, string, sp, name.text())?;
         let string = event.wrapping_add(0xc);
         let at = sp.wrapping_add(ROOM_AT);
-        set_string(c, C_BX_STRING_CTOR_CSTR, string, at, room.text())?;
-        wr32(c, event.wrapping_add(0x10), online.into());
-        c.sw(event.wrapping_add(0x14), address);
-        let head = event_list(c, this);
-        for (field, value) in [
-            (0x18, rank as u32),
-            (0x1c, stats.wins),
-            (0x20, stats.games),
-            (0x24, stats.disconnects),
-            (0x28, NOT_SENT),
-        ] {
-            wr32(c, event.wrapping_add(field), value);
-        }
-        c.g[V0][0] = head;
-        queue_event(c, head, event)
-    })
+        set_string(c, C_BX_STRING_CTOR_CSTR, string, at, room.text())
+    })?;
+    wr32(c, event.wrapping_add(0x10), online.into());
+    c.sw(event.wrapping_add(0x14), address);
+    let head = event_list(c, this);
+    for (field, value) in [
+        (0x18, rank as u32),
+        (0x1c, stats.wins),
+        (0x20, stats.games),
+        (0x24, stats.disconnects),
+        (0x28, NOT_SENT),
+    ] {
+        wr32(c, event.wrapping_add(field), value);
+    }
+    c.g[V0][0] = head;
+    queue_event(c, head, event)
 }
 
 // --- LobbyMan_QueryUserStats (0x0025eaa0). -----------------------------------------------------
@@ -459,12 +467,13 @@ pub fn lobby_man_on_lookup_user_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64
 /// `int LobbyMan_QueryUserStats(LobbyMan* self, const char* name)` (0x25eaa0).
 /// Ask for a player's online record, whatever the lobby's state.
 pub fn lobby_man_query_user_stats(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
+    // The record is lent at the bottom of the old frame.
     const FRAME: u32 = 0x120;
-    request_frame(c, FRAME, |c, sp| {
-        let mut record = TagRecord::new(0x100);
-        c.g[V0][0] = record.set_string(c, KEY_PERS.into(), name)?;
-        let command = u32::from_be_bytes(*b"onln");
-        send_direct(c, this, sp, &record, command, USER_STATS_CALLBACK, this)
+    let mut record = TagRecord::new(0x100);
+    c.g[V0][0] = record.set_string(c, KEY_PERS.into(), name)?;
+    let command = u32::from_be_bytes(*b"onln");
+    lend(c, FRAME, |c, at| {
+        send_direct(c, this, at, &record, command, USER_STATS_CALLBACK, this)
     })
 }
 

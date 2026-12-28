@@ -6,12 +6,12 @@
 //! stay are made by address. The tag-field readers run natively.
 //!
 //! `LobbyMan_DeletePersona`, `LobbyMan_MoveToRoom` and `LobbyMan_ReportUser` own their tag record
-//! until the send. The room and ping replies read their name into Rust and lend it to the one call
-//! that copies it. The other installed bodies use no guest-stack scratch.
+//! until the send, which alone is lent (`scratch::lend`) the record at the old frame's base. The
+//! room and ping replies read their name into Rust and lend it to the one call that copies it.
 //!
 //! Floats: the request timeout is the raw bits `0x41a00000` (20.0f) copied through `mtc1`; no float
 //! arithmetic is performed here. Not reproduced on purpose: cycle charges, guest stack frames and
-//! register saves (apart from the frames the lent texts lie in), event back-edge delivery timing
+//! register saves, event back-edge delivery timing
 //! (native code charges no cycles), and the unreachable placement-new guard `node + 8 == 0`
 //! (allocation answer `0xfffffff8`). Kernel services: none (all callees are guest functions).
 
@@ -19,7 +19,7 @@ use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::tags::TagRecord;
-use crate::tagsunk_2::{call_wide, request_frame, send_request};
+use crate::tagsunk_2::{call_wide, send_request};
 use crate::tagsunk_17::{
     C_BX_STRING_ASSIGN_CSTR, C_BX_STRING_CTOR_CSTR, alloc_event, event_list, post_error,
     post_plain_event, post_reply_error, queue_event, reply_number, reply_status, reply_string,
@@ -28,6 +28,7 @@ use crate::tagsunk_17::{
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -128,14 +129,15 @@ pub fn lobby_man_delete_persona(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
     const STATE_DELETE_PERSONA: u32 = 0xb;
     const EVENT_DELETING_PERSONA: u32 = 0xd7;
     let lobby = this as u32;
-    request_frame(c, FRAME, |c, sp| {
-        if rd32(c, lobby.wrapping_add(L_STATE)) == 0 {
-            return Ok(0);
-        }
-        let slot = lobby.wrapping_add((index as u32).wrapping_shl(2));
-        let name = c.lw(slot.wrapping_add(L_PERSONA));
-        let mut record = TagRecord::new(0x200);
-        c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
+    if rd32(c, lobby.wrapping_add(L_STATE)) == 0 {
+        return Ok(0);
+    }
+    let slot = lobby.wrapping_add((index as u32).wrapping_shl(2));
+    let name = c.lw(slot.wrapping_add(L_PERSONA));
+    let mut record = TagRecord::new(0x200);
+    c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, FRAME, |c, sp| {
         send_request(
             c,
             this,
@@ -144,10 +146,10 @@ pub fn lobby_man_delete_persona(c: &mut Cpu, this: u64, index: u64) -> R<u64> {
             STATE_DELETE_PERSONA,
             u32::from_be_bytes(*b"dper"),
             DELETE_PERSONA_CALLBACK,
-        )?;
-        wr32(c, lobby.wrapping_add(L_DELETED_IDX), index as u32);
-        post_plain_event(c, lobby, EVENT_DELETING_PERSONA)
-    })
+        )
+    })?;
+    wr32(c, lobby.wrapping_add(L_DELETED_IDX), index as u32);
+    post_plain_event(c, lobby, EVENT_DELETING_PERSONA)
 }
 
 // --- LobbyMan_OnDeletePersonaReply (0x25d538). ------------------------------------------------
@@ -238,15 +240,16 @@ pub fn lobby_man_on_user_list_changed(c: &mut Cpu, this: u32) -> R<u64> {
 pub fn lobby_man_move_to_room(c: &mut Cpu, this: u64, name: u64, password: u64) -> R<u64> {
     const FRAME: u32 = 0x130;
     const STATE_MOVE_TO_ROOM: u32 = 0xc;
-    request_frame(c, FRAME, |c, sp| {
-        if rd32(c, (this as u32).wrapping_add(L_STATE)) == 0 {
-            return Ok(0);
-        }
-        let mut record = TagRecord::new(0x100);
-        c.g[V0][0] = record.set_string(c, TAG_NAME.into(), name)?;
-        if password != 0 {
-            c.g[V0][0] = record.set_string(c, TAG_PASS.into(), password)?;
-        }
+    if rd32(c, (this as u32).wrapping_add(L_STATE)) == 0 {
+        return Ok(0);
+    }
+    let mut record = TagRecord::new(0x100);
+    c.g[V0][0] = record.set_string(c, TAG_NAME.into(), name)?;
+    if password != 0 {
+        c.g[V0][0] = record.set_string(c, TAG_PASS.into(), password)?;
+    }
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, FRAME, |c, sp| {
         send_request(
             c,
             this,
@@ -265,25 +268,26 @@ pub fn lobby_man_move_to_room(c: &mut Cpu, this: u64, name: u64, password: u64) 
 /// the named room, or in none.
 pub fn lobby_man_on_move_to_room_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
     const EVENT_ROOM_ENTERED: u32 = 0xdc;
-    request_frame(c, ROOM_REPLY_FRAME, |c, sp| {
-        wr32(c, this.wrapping_add(L_STATE), 1);
-        let status = reply_status(c, msg);
-        if status == 0 {
-            return enter_room(c, this, msg, sp, EVENT_ROOM_ENTERED);
-        }
-        c.g[V0][0] = status;
-        gcall(c, C_BX_STRING_RELEASE, [this.wrapping_add(L_ROOM_NAME)])?;
-        post_reply_error(c, this, msg)
-    })
+    wr32(c, this.wrapping_add(L_STATE), 1);
+    let status = reply_status(c, msg);
+    if status == 0 {
+        return enter_room(c, this, msg, EVENT_ROOM_ENTERED);
+    }
+    c.g[V0][0] = status;
+    gcall(c, C_BX_STRING_RELEASE, [this.wrapping_add(L_ROOM_NAME)])?;
+    post_reply_error(c, this, msg)
 }
 
+/// The old frame of the room replies: the room name is lent at its base to the assignment.
 const ROOM_REPLY_FRAME: u32 = 0x160;
 
-fn enter_room(c: &mut Cpu, this: u32, msg: u32, sp: u32, event_type: u32) -> R<u64> {
+fn enter_room(c: &mut Cpu, this: u32, msg: u32, event_type: u32) -> R<u64> {
     let name = reply_text(c, msg, TAG_NAME);
     c.g[V0][0] = name.result;
     let string = this.wrapping_add(L_ROOM_NAME);
-    set_string(c, C_BX_STRING_ASSIGN_CSTR, string, sp, name.text())?;
+    lend(c, ROOM_REPLY_FRAME, |c, sp| {
+        set_string(c, C_BX_STRING_ASSIGN_CSTR, string, sp, name.text())
+    })?;
     post_plain_event(c, this, event_type)
 }
 
@@ -293,15 +297,13 @@ fn enter_room(c: &mut Cpu, this: u32, msg: u32, sp: u32, event_type: u32) -> R<u
 /// the room it made. A failure keeps the old room name.
 pub fn lobby_man_on_create_room_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
     const EVENT_ROOM_CREATED: u32 = 0xe4;
-    request_frame(c, ROOM_REPLY_FRAME, |c, sp| {
-        wr32(c, this.wrapping_add(L_STATE), 1);
-        let status = reply_status(c, msg);
-        if status == 0 {
-            return enter_room(c, this, msg, sp, EVENT_ROOM_CREATED);
-        }
-        c.g[V0][0] = 1;
-        post_error(c, this, status)
-    })
+    wr32(c, this.wrapping_add(L_STATE), 1);
+    let status = reply_status(c, msg);
+    if status == 0 {
+        return enter_room(c, this, msg, EVENT_ROOM_CREATED);
+    }
+    c.g[V0][0] = 1;
+    post_error(c, this, status)
 }
 
 // --- LobbyMan_PingSelectedRoomUser (0x25dd68). ------------------------------------------------
@@ -346,26 +348,27 @@ pub fn lobby_man_on_ping_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
     const EVENT_PING: u32 = 0xe5;
     const EVENT_SIZE: u32 = 0x10;
     const NO_ANSWER: u64 = 0x7f90;
-    request_frame(c, FRAME, |c, sp| {
-        let name = reply_string(c, msg, TAG_NAME, 0x20);
-        c.g[V0][0] = name.result;
-        let ping = if reply_status(c, msg) != 0 {
-            NO_ANSWER
-        } else {
-            let ping = reply_number(c, msg, TAG_PING, 0);
-            c.g[V0][0] = ping;
-            ping
-        };
-        let event = alloc_event(c, EVENT_SIZE)?;
-        wr32(c, event.wrapping_add(4), PING_EVENT_VTABLE);
-        wr32(c, event, EVENT_PING);
-        c.g[V0][0] = EVENT_PING.into();
-        let string = event.wrapping_add(8);
-        set_string(c, C_BX_STRING_CTOR_CSTR, string, sp, name.text())?;
-        let head = event_list(c, this);
-        c.sw(event.wrapping_add(0xc), ping);
-        queue_event(c, head, event)
-    })
+    let name = reply_string(c, msg, TAG_NAME, 0x20);
+    c.g[V0][0] = name.result;
+    let ping = if reply_status(c, msg) != 0 {
+        NO_ANSWER
+    } else {
+        let ping = reply_number(c, msg, TAG_PING, 0);
+        c.g[V0][0] = ping;
+        ping
+    };
+    let event = alloc_event(c, EVENT_SIZE)?;
+    wr32(c, event.wrapping_add(4), PING_EVENT_VTABLE);
+    wr32(c, event, EVENT_PING);
+    c.g[V0][0] = EVENT_PING.into();
+    let string = event.wrapping_add(8);
+    // The name is lent at the old frame's base to the constructor that copies it.
+    lend(c, FRAME, |c, sp| {
+        set_string(c, C_BX_STRING_CTOR_CSTR, string, sp, name.text())
+    })?;
+    let head = event_list(c, this);
+    c.sw(event.wrapping_add(0xc), ping);
+    queue_event(c, head, event)
 }
 
 // --- LobbyMan_ReportUser (0x25df00). -----------------------------------------------------------
@@ -375,14 +378,15 @@ pub fn lobby_man_on_ping_reply(c: &mut Cpu, this: u32, msg: u32) -> R<u64> {
 pub fn lobby_man_report_user(c: &mut Cpu, this: u64, name: u64) -> R<u64> {
     const FRAME: u32 = 0x130;
     const STATE_REPORT_USER: u32 = 0x10;
-    request_frame(c, FRAME, |c, sp| {
-        if rd32(c, (this as u32).wrapping_add(L_STATE)) == 0 {
-            return Ok(0);
-        }
-        let mut record = TagRecord::new(0x100);
-        c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
-        let language = call_wide(c, LOBBY_MAN_GET_LANGUAGE, [])?;
-        c.g[V0][0] = record.set_string(c, TAG_LANG.into(), language)?;
+    if rd32(c, (this as u32).wrapping_add(L_STATE)) == 0 {
+        return Ok(0);
+    }
+    let mut record = TagRecord::new(0x100);
+    c.g[V0][0] = record.set_string(c, TAG_PERS.into(), name)?;
+    let language = call_wide(c, LOBBY_MAN_GET_LANGUAGE, [])?;
+    c.g[V0][0] = record.set_string(c, TAG_LANG.into(), language)?;
+    // Only the send sees the record, lent at the old frame's base.
+    lend(c, FRAME, |c, sp| {
         send_request(
             c,
             this,

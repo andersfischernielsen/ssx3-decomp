@@ -18,17 +18,18 @@
 //! `DnasRel` object stay in guest RAM at their addresses and layouts; the field offsets below
 //! carry the C++ names. Calls to every other function stay `gcall` by address so the call logs
 //! match the old bodies (same-unit calls included). `DnasRel_FindSymbol` is a dispatcher loop
-//! (`0x3fd758` entry, `0x3fd7a0` increment head): its adapter accepts the unwind resume at the
-//! head with the open `0x60` frame and the loop state in `s1/s4/s0/s2`, as the old twin does.
+//! (`0x3fd758` entry, `0x3fd7a0` increment head): an event that unwinds at the head leaves the
+//! scan's state and return address in Rust (`PendingScans`, by stack pointer), and the adapter
+//! goes on from there when the thread resumes at the head. No guest frame, no saved registers.
 //!
-//! `DnasRel_RelocateSection` keeps its `0x2b0` frame base as the one-call name buffer lent to
-//! `DnasRel_GetSymbol` (never read back); the pending HI16 list and count are Rust values. The
+//! `DnasRel_RelocateSection` lends `DnasRel_GetSymbol` a name buffer for each call
+//! (`scratch::lend`, the old `0x2b0` frame's base; never read back); the pending HI16 list and count are Rust values. The
 //! old body's stale read of the first pending word at frame `+0x104` when no HI16 is waiting is
 //! modelled as the value the last first-list push left there (0 before any), matching a zeroed
 //! fixture stack.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and register saves
-//! (apart from `DnasRel_FindSymbol`'s resumable frame), event back-edge delivery timing (native
+//! (`DnasRel_FindSymbol`'s loop state no longer passes through `s0`..`s4`), event back-edge delivery timing (native
 //! code charges no cycles, so the checks remain but are not triggered by 60 Hz fixtures), and
 //! stale caller-saved argument lanes for callees that do not read them. Kernel services: FlushCache
 //! in `DnasRel_Load` (called by address); none in the converted functions.
@@ -39,6 +40,7 @@ use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -121,7 +123,6 @@ const SLOGIN_MC_SYNC_RESULT_PASS: u64 = 0x11;
 const FIND_SYMBOL_ENTRY: u32 = 0x003f_d758;
 const FIND_SYMBOL_HEAD: u32 = 0x003f_d7a0;
 const FIND_SYMBOL_END: u32 = 0x003f_d80c;
-const FIND_SYMBOL_FRAME: u32 = 0x60;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -137,18 +138,6 @@ fn gcall_wide(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let buffer = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(buffer);
-    let result = f(c, buffer);
-    if result.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    result
 }
 
 // --- DnasRel entry wrappers. -------------------------------------------------------------------
@@ -375,89 +364,78 @@ pub fn dnas_rel_get_symbol(c: &mut Cpu, rel: u32, index: u32, name: u32) -> R<u6
 
 /// `u32 DnasRel_FindSymbol(DnasRel* rel, const char* name)` (0x3fd758): scan the symbol table
 /// for `name` and return the first match's address in the loaded image; 0 when there is no
-/// symbol/string table or no match.
-pub fn dnas_rel_find_symbol(c: &mut Cpu, rel: u32, name: u32) -> R<u64> {
-    let frame = c.g[SP][0] as u32;
-    let ra = c.g[RA][0];
-    let frame = frame.wrapping_sub(FIND_SYMBOL_FRAME);
-    c.g[SP][0] = sx(frame);
-    c.sq(S1, frame.wrapping_add(0x40));
-    c.sq(S3, frame.wrapping_add(0x20));
-    c.sq(S4, frame.wrapping_add(0x10));
-    c.sq(S0, frame.wrapping_add(0x50));
-    c.sq(S2, frame.wrapping_add(0x30));
-    c.sd(frame, ra);
-    c.g[S3][0] = 0;
+/// symbol/string table or no match. `Err` in the answer: an event asked the thread to unwind at
+/// the loop head; the scan goes on from there when the thread resumes ([`a_dnas_rel_find_symbol`]).
+pub fn dnas_rel_find_symbol(c: &mut Cpu, rel: u32, name: u32) -> R<Result<u64, SymbolScan>> {
     let symtab = c.lw(rel.wrapping_add(0x10));
     if symtab == 0 {
-        find_symbol_finish(c, 0);
-        return Ok(0);
+        return Ok(Ok(0));
     }
     let strtab = c.lw(rel.wrapping_add(0x20));
     if strtab == 0 {
-        find_symbol_finish(c, 0);
-        return Ok(0);
+        return Ok(Ok(0));
     }
-    find_symbol_loop(c, rel, name, symtab as u32, 0, false)?;
-    Ok(c.g[V0][0])
+    let scan = SymbolScan {
+        rel,
+        name,
+        sym: symtab as u32,
+        index: 0,
+    };
+    find_symbol_loop(c, scan, false)
 }
 
-fn find_symbol_finish(c: &mut Cpu, result: u64) {
-    let frame = c.g[SP][0] as u32;
-    c.g[V0][0] = result;
-    c.lq(S0, frame.wrapping_add(0x50));
-    c.lq(S1, frame.wrapping_add(0x40));
-    c.lq(S2, frame.wrapping_add(0x30));
-    c.lq(S3, frame.wrapping_add(0x20));
-    c.lq(S4, frame.wrapping_add(0x10));
-    let ra = c.ld(frame);
-    c.g[RA][0] = ra;
-    c.g[SP][0] = sx(frame.wrapping_add(FIND_SYMBOL_FRAME));
-    c.pc = ra as u32;
+/// Where a `DnasRel_FindSymbol` scan is: the record, the name, the symbol entry and its index.
+#[derive(Clone, Copy)]
+pub struct SymbolScan {
+    rel: u32,
+    name: u32,
+    sym: u32,
+    index: u64,
 }
+
+/// A scan an event unwound at its loop head, by the stack pointer it resumes on, with the
+/// caller's return address.
+struct PendingScan {
+    sp: u64,
+    ra: u64,
+    scan: SymbolScan,
+}
+#[derive(Default)]
+struct PendingScans(Vec<PendingScan>);
 
 fn find_symbol_loop(
     c: &mut Cpu,
-    rel: u32,
-    name: u32,
-    mut sym: u32,
-    mut index: u64,
+    mut scan: SymbolScan,
     mut at_increment: bool,
-) -> R<()> {
+) -> R<Result<u64, SymbolScan>> {
+    let SymbolScan { rel, name, .. } = scan;
     loop {
         if at_increment {
-            index = sx((index as u32).wrapping_add(1));
+            scan.index = sx((scan.index as u32).wrapping_add(1));
         }
         at_increment = true;
         let count = c.lw(rel.wrapping_add(0x14));
-        let more = (index < count) as u64;
-        if more == 0 {
-            find_symbol_finish(c, 0);
-            return Ok(());
+        if scan.index >= count {
+            return Ok(Ok(0));
         }
         let strtab = rd32(c, rel.wrapping_add(0x20));
-        let st_name = rd32(c, sym);
+        let st_name = rd32(c, scan.sym);
         let str_at = sx(strtab.wrapping_add(st_name));
         let cmp = gcall_wide(c, STRCMP, &[str_at, sx(name)])?;
         if cmp != 0 {
-            sym = sx(sym.wrapping_add(0x10)) as u32;
-            c.g[S1][0] = sx(rel);
-            c.g[S4][0] = sx(name);
-            c.g[S0][0] = sx(sym);
-            c.g[S2][0] = index;
+            scan.sym = sx(scan.sym.wrapping_add(0x10)) as u32;
             if back_edge_unwinds(c, FIND_SYMBOL_HEAD) {
-                return Err(Unwound);
+                return Ok(Err(scan));
             }
             continue;
         }
+        let sym = scan.sym;
         let shndx = c.lhu(sym.wrapping_add(0xe));
         let off = gcall_wide(c, DNAS_GET_SECTION_ADDR, &[sx(rel), shndx])?;
         let image = c.lw(rel);
         let st_value = c.lw(sym.wrapping_add(4));
         let base = sx((image as u32).wrapping_add(off as u32));
-        let result = sx((base as u32).wrapping_add(st_value as u32));
-        find_symbol_finish(c, result);
-        return Ok(());
+        return Ok(Ok(sx((base as u32).wrapping_add(st_value as u32))));
     }
 }
 
@@ -474,127 +452,129 @@ pub fn dnas_rel_relocate_section(
     rel_section: u32,
     remap: u32,
 ) -> R<()> {
-    with_stack(c, 0x2b0, |c, local| {
-        let target = gcall_wide(c, DNAS_FIND_SECTION, &[sx(rel), sx(section)])?;
-        let rel_hdr = gcall_wide(c, DNAS_FIND_SECTION, &[sx(rel), sx(rel_section)])?;
-        if target == 0 {
-            return Ok(());
-        }
-        if rel_hdr == 0 {
-            return Ok(());
-        }
-        let rel_hdr_u = rel_hdr as u32;
-        let rel_off = rd32(c, rel_hdr_u.wrapping_add(ELF_SECTION_FILE_OFFSET));
-        let rel_size = rd32(c, rel_hdr_u.wrapping_add(ELF_SECTION_BYTES));
-        let image = rd32(c, rel);
-        let target_hdr_u = target as u32;
-        let target_off = rd32(c, target_hdr_u.wrapping_add(ELF_SECTION_FILE_OFFSET));
-        let count = sx(rel_size >> 3);
-        let entries_base = sx(image.wrapping_add(rel_off));
-        let words_base = sx(image.wrapping_add(target_off));
-        if count == 0 {
-            return Ok(());
-        }
-        let mut s2 = entries_base as u32;
-        let mut index: u64 = 0;
-        let mut pending = [(0u32, 0u32); 31];
-        let mut pending_len: u64 = 0;
-        let mut pending0_low: u16 = 0;
-        loop {
-            let r_offset = c.lw(s2);
-            let r_info = c.lw(s2.wrapping_add(4));
-            let word_index = (r_offset as u32) >> 2;
-            let rel_type = (r_info as u32) & 0xff;
-            let sym_index = sx((r_info as u32) >> 8);
-            let word_addr = word_index.wrapping_shl(2).wrapping_add(words_base as u32);
-            let cur_word = c.lw(word_addr);
-            let mut a2 = gcall_wide(c, DNAS_GET_SYMBOL, &[sx(rel), sym_index, sx(local)])?;
-            let remap_base = c.lw(remap.wrapping_add(4));
-            if a2 >= remap_base {
-                let remap_len = rd32(c, remap);
-                let remap_end = sx((remap_base as u32).wrapping_add(remap_len));
-                if a2 < remap_end {
-                    let off = (a2 as u32).wrapping_sub(remap_base as u32);
-                    let table = rd32(c, remap.wrapping_add(8));
-                    let at = sx(off.wrapping_add(table));
-                    a2 = c.lw(at as u32);
-                }
+    let target = gcall_wide(c, DNAS_FIND_SECTION, &[sx(rel), sx(section)])?;
+    let rel_hdr = gcall_wide(c, DNAS_FIND_SECTION, &[sx(rel), sx(rel_section)])?;
+    if target == 0 {
+        return Ok(());
+    }
+    if rel_hdr == 0 {
+        return Ok(());
+    }
+    let rel_hdr_u = rel_hdr as u32;
+    let rel_off = rd32(c, rel_hdr_u.wrapping_add(ELF_SECTION_FILE_OFFSET));
+    let rel_size = rd32(c, rel_hdr_u.wrapping_add(ELF_SECTION_BYTES));
+    let image = rd32(c, rel);
+    let target_hdr_u = target as u32;
+    let target_off = rd32(c, target_hdr_u.wrapping_add(ELF_SECTION_FILE_OFFSET));
+    let count = sx(rel_size >> 3);
+    let entries_base = sx(image.wrapping_add(rel_off));
+    let words_base = sx(image.wrapping_add(target_off));
+    if count == 0 {
+        return Ok(());
+    }
+    let mut s2 = entries_base as u32;
+    let mut index: u64 = 0;
+    let mut pending = [(0u32, 0u32); 31];
+    let mut pending_len: u64 = 0;
+    let mut pending0_low: u16 = 0;
+    loop {
+        let r_offset = c.lw(s2);
+        let r_info = c.lw(s2.wrapping_add(4));
+        let word_index = (r_offset as u32) >> 2;
+        let rel_type = (r_info as u32) & 0xff;
+        let sym_index = sx((r_info as u32) >> 8);
+        let word_addr = word_index.wrapping_shl(2).wrapping_add(words_base as u32);
+        let cur_word = c.lw(word_addr);
+        // The symbol's name is copied into a buffer lent for the call (the old frame's base),
+        // never read back.
+        let mut a2 = lend(c, 0x2b0, |c, local| {
+            gcall_wide(c, DNAS_GET_SYMBOL, &[sx(rel), sym_index, sx(local)])
+        })?;
+        let remap_base = c.lw(remap.wrapping_add(4));
+        if a2 >= remap_base {
+            let remap_len = rd32(c, remap);
+            let remap_end = sx((remap_base as u32).wrapping_add(remap_len));
+            if a2 < remap_end {
+                let off = (a2 as u32).wrapping_sub(remap_base as u32);
+                let table = rd32(c, remap.wrapping_add(8));
+                let at = sx(off.wrapping_add(table));
+                a2 = c.lw(at as u32);
             }
-            let t1: u64;
-            let t0: u64;
-            if rel_type == REL_TYPE_26 as u32 {
-                let shifted = sx((a2 as u32) >> 2);
-                let new_word = sx((cur_word as u32).wrapping_add(shifted as u32));
+        }
+        let t1: u64;
+        let t0: u64;
+        if rel_type == REL_TYPE_26 as u32 {
+            let shifted = sx((a2 as u32) >> 2);
+            let new_word = sx((cur_word as u32).wrapping_add(shifted as u32));
+            c.sw(word_addr, new_word);
+            t1 = sx((index as u32).wrapping_add(1));
+            t0 = sx(s2.wrapping_add(REL_ENTRY_SIZE));
+        } else if rel_type < 5 {
+            if rel_type == REL_TYPE_32 as u32 {
+                let new_word = sx((cur_word as u32).wrapping_add(a2 as u32));
                 c.sw(word_addr, new_word);
-                t1 = sx((index as u32).wrapping_add(1));
-                t0 = sx(s2.wrapping_add(REL_ENTRY_SIZE));
-            } else if rel_type < 5 {
-                if rel_type == REL_TYPE_32 as u32 {
-                    let new_word = sx((cur_word as u32).wrapping_add(a2 as u32));
-                    c.sw(word_addr, new_word);
+            }
+            t1 = sx((index as u32).wrapping_add(1));
+            t0 = sx(s2.wrapping_add(REL_ENTRY_SIZE));
+        } else if rel_type == REL_TYPE_HI16 as u32 {
+            t1 = sx((index as u32).wrapping_add(1));
+            t0 = sx(s2.wrapping_add(REL_ENTRY_SIZE));
+            if pending_len < REL_PENDING_LIMIT {
+                if pending_len == 0 {
+                    pending0_low = (cur_word as u32 & 0xffff) as u16;
                 }
-                t1 = sx((index as u32).wrapping_add(1));
-                t0 = sx(s2.wrapping_add(REL_ENTRY_SIZE));
-            } else if rel_type == REL_TYPE_HI16 as u32 {
-                t1 = sx((index as u32).wrapping_add(1));
-                t0 = sx(s2.wrapping_add(REL_ENTRY_SIZE));
-                if pending_len < REL_PENDING_LIMIT {
-                    if pending_len == 0 {
-                        pending0_low = (cur_word as u32 & 0xffff) as u16;
+                pending[pending_len as usize] = (word_index, cur_word as u32);
+                pending_len = sx((pending_len as u32).wrapping_add(1));
+            }
+        } else if rel_type == REL_TYPE_LO16 as u32 {
+            t1 = sx((index as u32).wrapping_add(1));
+            let v1 = sx((pending0_low as u32) << 16);
+            let v0a = sx((cur_word as u32) << 16);
+            let v0b = sx(((v0a as u32) as i32 >> 16) as u32);
+            let addend = sx((v1 as u32).wrapping_add(v0b as u32));
+            let sum = sx((a2 as u32).wrapping_add(addend as u32));
+            let keep = cur_word & 0xffff_ffff_ffff_0000u64;
+            let low = sum & 0xffff;
+            let new_word = keep | low;
+            c.sw(word_addr, new_word);
+            t0 = sx(s2.wrapping_add(REL_ENTRY_SIZE));
+            let bit15 = sx(((sum as u32) as i32 >> 15) as u32) & 1;
+            if pending_len != 0 {
+                let hi = sx(((sum as u32) >> 16).wrapping_add(bit15 as u32));
+                let mut a3: u64 = 0;
+                loop {
+                    let i = a3 as usize;
+                    let (pidx, pword) = pending[i];
+                    a3 = sx((a3 as u32).wrapping_add(1));
+                    let more = (a3 < pending_len) as u64;
+                    let off = pidx.wrapping_shl(2);
+                    let addr = off.wrapping_add(words_base as u32);
+                    let w = (pword & 0xffff_0000) | (hi as u32);
+                    c.sw(addr, w as u64);
+                    if more == 0 {
+                        break;
                     }
-                    pending[pending_len as usize] = (word_index, cur_word as u32);
-                    pending_len = sx((pending_len as u32).wrapping_add(1));
-                }
-            } else if rel_type == REL_TYPE_LO16 as u32 {
-                t1 = sx((index as u32).wrapping_add(1));
-                let v1 = sx((pending0_low as u32) << 16);
-                let v0a = sx((cur_word as u32) << 16);
-                let v0b = sx(((v0a as u32) as i32 >> 16) as u32);
-                let addend = sx((v1 as u32).wrapping_add(v0b as u32));
-                let sum = sx((a2 as u32).wrapping_add(addend as u32));
-                let keep = cur_word & 0xffff_ffff_ffff_0000u64;
-                let low = sum & 0xffff;
-                let new_word = keep | low;
-                c.sw(word_addr, new_word);
-                t0 = sx(s2.wrapping_add(REL_ENTRY_SIZE));
-                let bit15 = sx(((sum as u32) as i32 >> 15) as u32) & 1;
-                if pending_len != 0 {
-                    let hi = sx(((sum as u32) >> 16).wrapping_add(bit15 as u32));
-                    let mut a3: u64 = 0;
-                    loop {
-                        let i = a3 as usize;
-                        let (pidx, pword) = pending[i];
-                        a3 = sx((a3 as u32).wrapping_add(1));
-                        let more = (a3 < pending_len) as u64;
-                        let off = pidx.wrapping_shl(2);
-                        let addr = off.wrapping_add(words_base as u32);
-                        let w = (pword & 0xffff_0000) | (hi as u32);
-                        c.sw(addr, w as u64);
-                        if more == 0 {
-                            break;
-                        }
-                        if event_due(c) {
-                            deliver_event_here(c, RELOC_INNER_HEAD);
-                        }
+                    if event_due(c) {
+                        deliver_event_here(c, RELOC_INNER_HEAD);
                     }
                 }
-                pending_len = 0;
-            } else {
-                t1 = sx((index as u32).wrapping_add(1));
-                t0 = sx(s2.wrapping_add(REL_ENTRY_SIZE));
             }
-            index = t1;
-            s2 = t0 as u32;
-            let more = (index < count) as u64;
-            if more == 0 {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, RELOC_OUTER_HEAD);
-            }
+            pending_len = 0;
+        } else {
+            t1 = sx((index as u32).wrapping_add(1));
+            t0 = sx(s2.wrapping_add(REL_ENTRY_SIZE));
         }
-        Ok(())
-    })
+        index = t1;
+        s2 = t0 as u32;
+        let more = (index < count) as u64;
+        if more == 0 {
+            break;
+        }
+        if event_due(c) {
+            deliver_event_here(c, RELOC_OUTER_HEAD);
+        }
+    }
+    Ok(())
 }
 
 // --- DnasRel_Load (0x3fcfd8). ------------------------------------------------------------------
@@ -1121,20 +1101,39 @@ fn a_dnas_rel_load(c: &mut Cpu) {
 
 fn a_dnas_rel_find_symbol(c: &mut Cpu) {
     let pc = c.pc;
-    match pc {
+    let (ra, run) = match pc {
         FIND_SYMBOL_ENTRY => {
+            let ra = c.g[RA][0];
             let rel = arg(c, 0);
             let name = arg(c, 1);
-            let _ = dnas_rel_find_symbol(c, rel, name);
+            (ra, dnas_rel_find_symbol(c, rel, name))
         }
         FIND_SYMBOL_HEAD => {
-            let rel = c.g[S1][0] as u32;
-            let name = c.g[S4][0] as u32;
-            let sym = c.g[S0][0] as u32;
-            let index = c.g[S2][0];
-            let _ = find_symbol_loop(c, rel, name, sym, index, true);
+            let sp = c.g[SP][0];
+            let pending = &mut c.state::<PendingScans>().0;
+            let i = pending
+                .iter()
+                .rposition(|p| p.sp == sp)
+                .expect("resuming a suspended symbol scan");
+            let PendingScan { ra, scan, .. } = pending.remove(i);
+            (ra, find_symbol_loop(c, scan, true))
         }
-        _ => c.jump_out(pc, FIND_SYMBOL_ENTRY, FIND_SYMBOL_END),
+        _ => return c.jump_out(pc, FIND_SYMBOL_ENTRY, FIND_SYMBOL_END),
+    };
+    match run {
+        Ok(Ok(result)) => {
+            c.g[V0][0] = result;
+            c.g[RA][0] = ra;
+            c.pc = ra as u32;
+        }
+        // `pc` stays at the loop head, where the thread resumes.
+        Ok(Err(scan)) => {
+            let sp = c.g[SP][0];
+            c.state::<PendingScans>()
+                .0
+                .push(PendingScan { sp, ra, scan });
+        }
+        Err(Unwound) => {}
     }
 }
 

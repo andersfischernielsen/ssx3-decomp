@@ -8,8 +8,8 @@
 //! by the rest of the game; calls to every other function stay `gcall`/`gcall_full` by address
 //! (including the SIF RPC functions and the same-unit `VoipRpc_Call`/`VoipRpc_GetSharedStatus`
 //! wrappers), so the call logs match the generated bodies'. `VoipRpc_Call` writes the two send
-//! words and the ninth `sceSifCallRpc` argument (the caller's `sp+0`) in a frame of the old size
-//! (`0xb0`), restored when the body completes and left lowered when a callee unwinds.
+//! words, and lends `sceSifCallRpc` its ninth argument (at the callee's `sp+0`) with
+//! `scratch::lend`.
 //!
 //! The 64-bit lanes the old bodies forward (the whole `fno`/`recv`/`recvSize` registers into
 //! `sceSifCallRpc`, and the whole `arg`/`arg0`/`arg1` registers into `VoipRpc_Call`) are passed
@@ -25,7 +25,7 @@
 //! machine progress; the old structured loops' event checks are kept at the same heads.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
-//! (apart from `VoipRpc_Call`'s frame and ninth stack argument), the stale argument registers left
+//! (apart from `VoipRpc_Call`'s lent ninth stack argument), the stale argument registers left
 //! for callees that ignore them, and the dead `v0` leftovers of plain leaf functions that leave
 //! `v0` alone. Kernel services: none (the SIF RPC calls are guest calls by address).
 
@@ -36,6 +36,7 @@ use crate::waits::wait_round;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -73,8 +74,7 @@ const VOIP_RPC_CMD_DISABLE_VOICE: u32 = 5;
 const VOIP_RPC_CMD_SET_PARAMS: u32 = 6;
 const VOIP_RPC_CMD_GET_STATUS: u32 = 7;
 
-/// `VoipRpc_Call`'s old frame size and the heads of its two retry/back-edge loops.
-const VOIP_RPC_FRAME: u32 = 0xb0;
+/// The heads of `VoipRpc_Call`'s two retry/back-edge loops.
 const VOIP_RPC_CALL_WAIT_HEAD: u32 = 0x003f_69c0;
 const VOIP_RPC_CALL_RETRY_HEAD: u32 = 0x003f_69e0;
 
@@ -107,19 +107,6 @@ const USB_KB_REPEAT_HEAD: u32 = 0x0040_cfa8;
 #[inline]
 fn gp_add(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds, as the old prologue/epilogue pair did.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Call `f` with eight whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -165,31 +152,32 @@ pub fn voip_rpc_call(
     if c.lbu(enabled_at) == 0 {
         return Ok(VOIP_RPC_HI as u64);
     }
-    with_stack(c, VOIP_RPC_FRAME, |c, frame| -> R<u64> {
-        let client = VOIP_RPC_CLIENT as u64;
-        let mut check_round = 0u32;
-        loop {
-            let _ = gcall(c, SCE_SIF_CHECK_STAT_RPC, [VOIP_RPC_CLIENT])?;
-            let status = c.g[V0][0] as i64;
-            if status > 0 {
-                if !wait_round(
-                    c,
-                    &mut check_round,
-                    VOIP_RPC_CALL_WAIT_HEAD,
-                    "VoipRpc_Call: sceSifCheckStatRpc never clears",
-                ) {
-                    return Ok(0);
-                }
-                continue;
+    let client = VOIP_RPC_CLIENT as u64;
+    let mut check_round = 0u32;
+    loop {
+        let _ = gcall(c, SCE_SIF_CHECK_STAT_RPC, [VOIP_RPC_CLIENT])?;
+        let status = c.g[V0][0] as i64;
+        if status > 0 {
+            if !wait_round(
+                c,
+                &mut check_round,
+                VOIP_RPC_CALL_WAIT_HEAD,
+                "VoipRpc_Call: sceSifCheckStatRpc never clears",
+            ) {
+                return Ok(0);
             }
-            break;
+            continue;
         }
-        // The old store order: +4 first, then +0, then the stack argument.
-        c.sw(VOIP_RPC_SEND_BUF.wrapping_add(4), arg1 as u64);
-        c.sw(VOIP_RPC_SEND_BUF, arg0 as u64);
-        c.sw(frame, 0);
+        break;
+    }
+    // The old store order: +4 first, then +0, then the stack argument.
+    c.sw(VOIP_RPC_SEND_BUF.wrapping_add(4), arg1 as u64);
+    c.sw(VOIP_RPC_SEND_BUF, arg0 as u64);
+    // `sceSifCallRpc`'s ninth argument (end parameter 0) at its `sp + 0`.
+    lend(c, 0x10, |c, at| -> R<u64> {
         let mut retry_round = 0u32;
         loop {
+            c.sw(at, 0);
             let result = gcall_full(
                 c,
                 SCE_SIF_CALL_RPC,
@@ -205,7 +193,6 @@ pub fn voip_rpc_call(
                 ],
             )?;
             if (result as i64) < 0 {
-                c.sw(frame, 0);
                 if !wait_round(
                     c,
                     &mut retry_round,

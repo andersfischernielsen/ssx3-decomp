@@ -2,7 +2,9 @@
 //! the I/O processor (`DirtyRpc_Call`, `DirtyRpc_InitRequest`) and what senders of these share.
 //!
 //! The buddy client, its roster and the text of a packet stay in guest RAM. The event that the
-//! update gives to its callbacks is in its frame, and the update reads it again after each.
+//! update gives to its callbacks is in guest memory lent for the update (`scratch::lend`, the old
+//! frame's addresses), and the update reads it again after each. `DirtyRpc_Call` lends its
+//! callee's three stack words.
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, guest stack frames and register saves,
 //! and stale argument registers left for callees that ignore them. Kernel services: none (the
@@ -14,10 +16,11 @@ use crate::lobbyapi_6::read_record;
 use crate::tags::{tag_field_find, tag_field_strnzcpy, write_text};
 use crate::tags_2::poll;
 use crate::tags_3::{string_value, tag_field_get_number, tag_field_get_string};
-use crate::tagsunk_2::{call_through, call_wide, request_frame};
+use crate::tagsunk_2::{call_through, call_wide};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -151,18 +154,6 @@ fn gcall_whole8(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Subtract `size` from `sp` without alignment rounding, restore on a normal return.
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 // --- DirtyRpc_Call (0x003f4c68). ----------------------------------------------------------------
 
 /// `int DirtyRpc_Call(a0..t3; stack +0, +8)` (0x3f4c68): `DirtyRpc_Send` with the same eight
@@ -182,7 +173,8 @@ pub fn dirty_rpc_call(
     let old_sp = c.g[SP][0] as u32;
     let word0 = c.lw(old_sp);
     let word8 = c.lw(old_sp.wrapping_add(8));
-    with_frame(c, 0x60, |c, frame| {
+    // `DirtyRpc_Send`'s three stack words, at its `sp`: lent for the call.
+    lend(c, 0x20, |c, frame| {
         c.sw(frame, word0);
         c.sw(frame.wrapping_add(8), word8);
         c.sw(frame.wrapping_add(0x10), a3);
@@ -341,11 +333,14 @@ pub(crate) fn answer_at<const N: usize>(
 /// end what took too long, handle the server's packets and tell the game when the roster has a new
 /// order. The return value is what the original leaves in `v0`.
 pub fn buddy_api_process(c: &mut Cpu, this: u64) -> R<u64> {
+    /// The old frame and the places of the event, the packet text slot and the name buffer in it.
+    /// The callbacks and the Aries and hash calls get their addresses (the old frame's, so lent
+    /// whole for the update).
     const FRAME: u32 = 0x1a0;
     const LENT_EVENT: u32 = 0x20;
     const LENT_TEXT: u32 = 0xf0;
     const PACKET_HEAD: u32 = 0x003f_1a10;
-    request_frame(c, FRAME, |c, sp| {
+    lend(c, FRAME, |c, sp| -> R<u64> {
         let buddies = Buddies {
             api: this,
             sp,

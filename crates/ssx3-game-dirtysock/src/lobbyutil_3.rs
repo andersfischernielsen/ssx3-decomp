@@ -15,8 +15,8 @@
 //!   iteration, the previous unit afterwards); the typed local starts at 0 and keeps the
 //!   previous unit the same way, and the fixtures zero the old word.
 //!
-//! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
-//! (apart from the old-size scratch frames), event back-edge delivery
+//! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers,
+//! event back-edge delivery
 //! in the 60 Hz boundary fixtures (native code charges no cycles), and stale argument registers
 //! for callees that ignore them. Kernel services: none.
 
@@ -57,25 +57,9 @@ const LOBBY_HEX_ENTRY: u32 = 0x003e_fc68;
 const LOBBY_HEX_NEXT_BYTE: u32 = 0x003e_fc70;
 const LOBBY_HEX_END: u32 = 0x003e_fcd8;
 
-const LOBBY_HASH_FRAME: u32 = 0xd0;
 const LOBBY_HASH_MINIMUM_GP: u32 = 0x19a8;
 const LOBBY_HASH_LIMIT_GP: u32 = 0x19ac;
 const LOBBY_HASH_NEXT_RANGE: u32 = 0x003e_fd88;
-
-// --- Helpers. ----------------------------------------------------------------------------------
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes and left
-/// lowered when it unwinds, as the old prologue/epilogue pair did.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
 
 // --- Utf8DecodeToUCS2 (0x003efa48). ------------------------------------------------------------
 
@@ -358,33 +342,31 @@ pub fn lobby_hash_memory_ranges(
     out: u32,
     out_size: u64,
 ) -> R<u32> {
-    with_frame(c, LOBBY_HASH_FRAME, |c, _| {
-        let mut digest = Md5::new(c);
-        digest.update(c, ranges, length)?;
-        let mut next = ranges;
-        let mut last_end = 0;
-        while next != 0 {
-            let (start, end, after) = hex_range(c, next);
-            let end = end.unwrap_or(last_end);
-            if start == 0 || end == 0 {
-                break;
-            }
-            let [first, limit] = [LOBBY_HASH_MINIMUM_GP, LOBBY_HASH_LIMIT_GP].map(|offset| {
-                let gp = c.g[GP][0] as u32;
-                c.lw(gp.wrapping_add(offset)) as u32
-            });
-            if first <= start && start < end && end < limit {
-                digest.update(c, start, sx(end.wrapping_sub(start)))?;
-            }
-            last_end = end;
-            next = after;
-            if next != 0 {
-                poll(c, LOBBY_HASH_NEXT_RANGE);
-            }
+    let mut digest = Md5::new(c);
+    digest.update(c, ranges, length)?;
+    let mut next = ranges;
+    let mut last_end = 0;
+    while next != 0 {
+        let (start, end, after) = hex_range(c, next);
+        let end = end.unwrap_or(last_end);
+        if start == 0 || end == 0 {
+            break;
         }
-        digest.update(c, ranges, length)?;
-        digest.finish(c, out, out_size)
-    })
+        let [first, limit] = [LOBBY_HASH_MINIMUM_GP, LOBBY_HASH_LIMIT_GP].map(|offset| {
+            let gp = c.g[GP][0] as u32;
+            c.lw(gp.wrapping_add(offset)) as u32
+        });
+        if first <= start && start < end && end < limit {
+            digest.update(c, start, sx(end.wrapping_sub(start)))?;
+        }
+        last_end = end;
+        next = after;
+        if next != 0 {
+            poll(c, LOBBY_HASH_NEXT_RANGE);
+        }
+    }
+    digest.update(c, ranges, length)?;
+    digest.finish(c, out, out_size)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

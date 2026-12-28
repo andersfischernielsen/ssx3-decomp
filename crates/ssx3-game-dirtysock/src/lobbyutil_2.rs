@@ -10,7 +10,7 @@
 //!
 //! Native since n47 (formerly held under Rule 4):
 //!
-//! - `ds_timezone` (0x003ef090): the two `0x10`-byte RTC clock records are a lent scratch frame
+//! - `ds_timezone` (0x003ef090): the two `0x10`-byte RTC clock records are lent guest memory
 //!   handed to the typed `ssx3_game_sys::scf::get_gmt_from_rtc` /
 //!   `get_local_time_from_rtc` by direct Rust calls (no longer legacy callees).
 //! - `Utf8_DecodeCodePt` gained the owned core [`utf8_decode_code_pt_value`] for the typed
@@ -29,6 +29,7 @@ use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::scf;
 
 type R<T> = Result<T, Unwound>;
@@ -112,18 +113,6 @@ fn call_u32(c: &mut Cpu, target: u32, args: &[u32]) -> R<u64> {
         regs[i] = sx(v);
     }
     call_full(c, target, regs)
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restore `sp` on success only.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// R5900 signed `div` remainder (`c.div`'s `hi`), for the hash bucket index.
@@ -258,14 +247,15 @@ pub fn ds_timeinsecs(_c: &mut Cpu) -> u64 {
 /// deriving it from the difference between the local and GMT conversion of a fixed RTC date
 /// when unset.
 ///
-/// The two RTC clock records are a lent scratch frame (the old frame's size) for the typed
-/// `scf` conversions, called directly.
+/// The two RTC clock records are guest memory lent (`scratch::lend`) to the typed `scf`
+/// conversions, called directly.
 pub fn ds_timezone(c: &mut Cpu) -> R<u64> {
     const DS_TIMEZONE_GP: u32 = 0x19a4;
-    const DS_TIMEZONE_FRAME: u32 = 0x20;
+    /// The two clock records.
+    const CLOCKS_SIZE: u32 = 0x20;
     let gp_at = (c.g[GP][0] as u32).wrapping_add(DS_TIMEZONE_GP);
     if c.lw(gp_at) == u64::MAX {
-        with_stack(c, DS_TIMEZONE_FRAME, |c, base| {
+        lend(c, CLOCKS_SIZE, |c, base| -> R<()> {
             let clock1 = base;
             let clock2 = base.wrapping_add(0x10);
             c.sd(clock1, 0);
@@ -648,98 +638,95 @@ pub fn lobby_merge_sort(
     size: u32,
     compare: u32,
 ) -> R<()> {
-    const FRAME: u32 = 0x1d00;
     if count < 2 {
         return Ok(());
     }
-    with_stack(c, FRAME, |c, _| {
-        let item = |index: usize| items.wrapping_add((index as u32).wrapping_mul(size));
-        let swapped = |c: &mut Cpu, first: usize, second: usize| -> R<bool> {
-            let args = [context, sx(item(first)), sx(item(second))];
-            Ok(call_wide(c, compare, args)? as i64 > 0)
-        };
-        let count = count as usize;
-        let mut runs = vec![1];
-        for index in 1..count {
-            if swapped(c, index - 1, index)? {
-                runs.push(1);
-            } else {
-                *runs.last_mut().unwrap() += 1;
-            }
-            if index + 1 < count {
-                poll(c, MERGE_SORT_FIND_RUNS);
-            }
+    let item = |index: usize| items.wrapping_add((index as u32).wrapping_mul(size));
+    let swapped = |c: &mut Cpu, first: usize, second: usize| -> R<bool> {
+        let args = [context, sx(item(first)), sx(item(second))];
+        Ok(call_wide(c, compare, args)? as i64 > 0)
+    };
+    let count = count as usize;
+    let mut runs = vec![1];
+    for index in 1..count {
+        if swapped(c, index - 1, index)? {
+            runs.push(1);
+        } else {
+            *runs.last_mut().unwrap() += 1;
         }
-        if runs.len() == 1 {
-            return Ok(());
+        if index + 1 < count {
+            poll(c, MERGE_SORT_FIND_RUNS);
         }
-        // The items by their old index, in the order so far.
-        let mut order: Vec<usize> = (0..count).collect();
-        while runs.len() > 1 {
-            let mut merged = Vec::with_capacity(count);
-            let mut lengths = Vec::with_capacity(runs.len().div_ceil(2));
-            let mut rest = &order[..];
-            for pair in runs.chunks(2) {
-                if !merged.is_empty() {
-                    poll(c, MERGE_SORT_NEXT_PAIR);
-                }
-                let (mut left, mut right);
-                (left, rest) = rest.split_at(pair[0]);
-                (right, rest) = rest.split_at(pair.get(1).copied().unwrap_or(0));
-                lengths.push(left.len() + right.len());
-                while let [first, others @ ..] = left {
-                    match right {
-                        [second, after @ ..] if swapped(c, *first, *second)? => {
-                            merged.push(*second);
-                            right = after;
-                        }
-                        _ => {
-                            merged.push(*first);
-                            left = others;
-                        }
+    }
+    if runs.len() == 1 {
+        return Ok(());
+    }
+    // The items by their old index, in the order so far.
+    let mut order: Vec<usize> = (0..count).collect();
+    while runs.len() > 1 {
+        let mut merged = Vec::with_capacity(count);
+        let mut lengths = Vec::with_capacity(runs.len().div_ceil(2));
+        let mut rest = &order[..];
+        for pair in runs.chunks(2) {
+            if !merged.is_empty() {
+                poll(c, MERGE_SORT_NEXT_PAIR);
+            }
+            let (mut left, mut right);
+            (left, rest) = rest.split_at(pair[0]);
+            (right, rest) = rest.split_at(pair.get(1).copied().unwrap_or(0));
+            lengths.push(left.len() + right.len());
+            while let [first, others @ ..] = left {
+                match right {
+                    [second, after @ ..] if swapped(c, *first, *second)? => {
+                        merged.push(*second);
+                        right = after;
                     }
-                    if !left.is_empty() {
-                        poll(c, MERGE_SORT_NEXT_ITEM);
+                    _ => {
+                        merged.push(*first);
+                        left = others;
                     }
                 }
-                for index in right {
-                    poll(c, MERGE_SORT_REST);
-                    merged.push(*index);
+                if !left.is_empty() {
+                    poll(c, MERGE_SORT_NEXT_ITEM);
                 }
             }
-            order = merged;
-            runs = lengths;
-            if runs.len() > 1 {
-                poll(c, MERGE_SORT_NEXT_PASS);
+            for index in right {
+                poll(c, MERGE_SORT_REST);
+                merged.push(*index);
             }
         }
-        // Each cycle of moves starts by taking the item that belongs in its first place.
-        let mut placed = vec![false; count];
-        for first in 0..count {
-            if !placed[first] {
-                let taken = read_bytes(c, item(order[first]), size);
-                let mut slot = first;
-                loop {
-                    placed[slot] = true;
-                    let free = order[slot];
-                    if free == first {
-                        break;
-                    }
-                    let next = read_bytes(c, item(order[free]), size);
-                    write_bytes(c, item(free), &next);
-                    slot = free;
-                    if order[slot] != first {
-                        poll(c, MERGE_SORT_MOVE);
-                    }
+        order = merged;
+        runs = lengths;
+        if runs.len() > 1 {
+            poll(c, MERGE_SORT_NEXT_PASS);
+        }
+    }
+    // Each cycle of moves starts by taking the item that belongs in its first place.
+    let mut placed = vec![false; count];
+    for first in 0..count {
+        if !placed[first] {
+            let taken = read_bytes(c, item(order[first]), size);
+            let mut slot = first;
+            loop {
+                placed[slot] = true;
+                let free = order[slot];
+                if free == first {
+                    break;
                 }
-                write_bytes(c, item(first), &taken);
+                let next = read_bytes(c, item(order[free]), size);
+                write_bytes(c, item(free), &next);
+                slot = free;
+                if order[slot] != first {
+                    poll(c, MERGE_SORT_MOVE);
+                }
             }
-            if first + 1 < count {
-                poll(c, MERGE_SORT_NEXT_PLACE);
-            }
+            write_bytes(c, item(first), &taken);
         }
-        Ok(())
-    })
+        if first + 1 < count {
+            poll(c, MERGE_SORT_NEXT_PLACE);
+        }
+    }
+    Ok(())
 }
 
 fn read_bytes(c: &mut Cpu, at: u32, size: u32) -> Vec<u8> {

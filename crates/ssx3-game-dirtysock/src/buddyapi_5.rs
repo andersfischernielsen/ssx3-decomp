@@ -13,17 +13,20 @@
 //! match the generated bodies' (same-unit calls included). Full 64-bit lanes that the old
 //! bodies compare or forward are carried whole (`arg64`/`call_regs`); `t0`..`t3` are set
 //! explicitly at the `DirtyRpc_Call` sites. The two dispatcher-shaped loops (`DirtyRpc_InitIop`
-//! and `DirtyRpc_WaitIop`) spill their callee-saved loop state at the old back-edge points and
-//! accept the old loop-head PCs as resume entries. The private stack words are only the old
-//! call arguments/request records (and the ProtoAriesSend record header and send list) that the
-//! typed side fills and lends to `DirtyRpc_Call`, or the stack-frame save area kept for the
-//! resumable loops; no legacy callee writes a private stack buffer that typed code reads back.
+//! and `DirtyRpc_WaitIop`) keep their state in Rust: nothing resumes a loop at its head any more (under the frame
+//! driver an event never unwinds; outside it an unwind ends the run), so the old loop-head PCs
+//! halt with a message. The only guest stack left is lent to `DirtyRpc_Call`
+//! (`scratch::lend`): its two stack arguments (`sp + 0`, `sp + 8`) and, for `DirtyRpc_InitIop`,
+//! the request record, and for `ProtoAriesSend` the record header and the send list. The lends
+//! keep the old frame sizes, so the callee sees the same addresses as under the old bodies; no
+//! legacy callee writes a lent buffer that typed code reads back.
 //!
 //! `DirtyRpc_WaitIop` keeps the boot handshake's `FlushCache`/`sceSifSendCmd` calls by address;
 //! its time-out poll advances the game clock one bounded step per round so the old count-tick
 //! deadline can be reached without spinning. Not reproduced on purpose: cycle charges, frame
 //! saves of non-resumable frames, event delivery beyond the old back-edge checks, stale argument
-//! lanes a callee does not read, and `v0` leftovers beyond the callee's own answer.
+//! lanes a callee does not read, `v0` leftovers beyond the callee's own answer, and the
+//! register-level loop state the old bodies spilled for a resume.
 //! Kernel services dropped: none.
 
 use crate::abi::{arg, arg64};
@@ -33,6 +36,7 @@ use crate::waits::advance_to_event;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -143,25 +147,6 @@ fn call_regs(c: &mut Cpu, target: u32, args: &[u64]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `size` bytes below `sp`; restore `sp` on success only (as the
-/// old body leaves the frame down when a callee unwinds).
-fn with_frame<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let frame = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
-}
-
-fn open_frame(c: &mut Cpu, size: u32) -> u32 {
-    let frame = (c.g[SP][0] as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(frame);
-    frame
-}
-
 /// Signed 64-bit comparison of two words loaded with `lw` (sign-extended).
 #[inline]
 fn lt_sw(a: u32, b: u32) -> bool {
@@ -192,44 +177,38 @@ const DIRTY_RPC_INIT_IOP_END: u32 = 0x003f_4de8;
 /// `int DirtyRpc_InitIop(void)` (0x3f4d68): send request 1 with the client table's start and
 /// size, then process replies until the head reaches the tail. Returns 0.
 pub fn dirty_rpc_init_iop(c: &mut Cpu) -> R<()> {
-    let frame = open_frame(c, 0x40);
-    let ra = c.g[RA][0];
-    c.sq(S0, frame.wrapping_add(0x30));
-    c.sd(frame.wrapping_add(0x20), ra);
-    c.g[S0][0] = sx(DIRTY_RPC_STATE);
-    wr32(c, frame, 1);
-    wr32(c, frame.wrapping_add(8), 0);
-    wr32(c, frame.wrapping_add(0x1c), 1);
     let clients = rd32(c, DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_CLIENTS));
     let clients_end = rd32(c, DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_CLIENTS_END));
     let size = sx(clients_end.wrapping_sub(clients));
-    let request = frame.wrapping_add(0x10);
-    call_regs(
-        c,
-        DIRTY_RPC_CALL,
-        &[sx(request), 1, 0, 0, 0, 0, sx(clients), size],
-    )?;
-    init_iop_loop(c, frame, false)
+    // `DirtyRpc_Call` reads its stack arguments (synchronous, no callback) at `sp + 0`/`sp + 8`
+    // and the request record (its word `+0xc` set) at `sp + 0x10`.
+    lend(c, 0x40, |c, at| -> R<()> {
+        wr32(c, at, 1);
+        wr32(c, at.wrapping_add(8), 0);
+        wr32(c, at.wrapping_add(0x1c), 1);
+        let request = at.wrapping_add(0x10);
+        call_regs(
+            c,
+            DIRTY_RPC_CALL,
+            &[sx(request), 1, 0, 0, 0, 0, sx(clients), size],
+        )?;
+        Ok(())
+    })?;
+    init_iop_loop(c)
 }
 
-fn init_iop_loop(c: &mut Cpu, frame: u32, at_poll: bool) -> R<()> {
-    if at_poll {
-        call_regs(c, DIRTY_RPC_PROCESS_REPLIES, &[])?;
-    }
+/// Process replies until the head reaches the tail, letting time pass each round; halts when
+/// they never arrive.
+fn init_iop_loop(c: &mut Cpu) -> R<()> {
     let mut head = rd32(c, DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_HEAD));
     let started = c.now();
     loop {
         let tail = rd32(c, DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_TAIL));
         if head == tail {
-            break;
+            return Ok(());
         }
-        if event_due(c) {
-            c.g[S0][0] = sx(DIRTY_RPC_STATE);
-            c.g[V0][0] = 0;
-            c.g[V1][0] = sx(head);
-            if deliver_event(c, DIRTY_RPC_INIT_IOP_POLL) {
-                return Err(Unwound);
-            }
+        if event_due(c) && deliver_event(c, DIRTY_RPC_INIT_IOP_POLL) {
+            return Err(Unwound);
         }
         if c.now().saturating_sub(started) >= DIRTY_RPC_BOOT_TIMEOUT as u64 {
             (c.hooks.fatal)(
@@ -243,27 +222,14 @@ fn init_iop_loop(c: &mut Cpu, frame: u32, at_poll: bool) -> R<()> {
         call_regs(c, DIRTY_RPC_PROCESS_REPLIES, &[])?;
         head = rd32(c, DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_HEAD));
     }
-    c.lq(S0, frame.wrapping_add(0x30));
-    let ra = c.ld(frame.wrapping_add(0x20));
-    c.g[SP][0] = sx(frame.wrapping_add(0x40));
-    c.g[V0][0] = 0;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-    Ok(())
-}
-
-fn dirty_rpc_init_iop_resume(c: &mut Cpu, frame: u32) -> R<()> {
-    init_iop_loop(c, frame, true)
 }
 
 /// `void DirtyRpc_SyncDCache(void* start, int size)` (0x3f4e80): write back the cache range
 /// `[start, start + size)`.
 pub fn dirty_rpc_sync_dcache(c: &mut Cpu, start: u64, size: u32) -> R<()> {
-    with_frame(c, 0x10, |c, _frame| {
-        let end = sx((start as u32).wrapping_add(size));
-        call_regs(c, SYNC_DCACHE, &[start, end])?;
-        Ok(())
-    })
+    let end = sx((start as u32).wrapping_add(size));
+    call_regs(c, SYNC_DCACHE, &[start, end])?;
+    Ok(())
 }
 
 const DIRTY_RPC_WAIT_IOP_ENTRY: u32 = 0x003f_4f40;
@@ -273,62 +239,36 @@ const DIRTY_RPC_WAIT_IOP_END: u32 = 0x003f_4ffc;
 /// `int DirtyRpc_WaitIop(void)` (0x3f4f40): clear the boot reply byte, point the packet's reply
 /// word at it, flush and send `sceSifSendCmd(1, packet, size, 0, 0, 0)`, then poll the byte
 /// until the IOP sets it (1) or the 50M Count-tick deadline passes (0).
-pub fn dirty_rpc_wait_iop(c: &mut Cpu) -> R<()> {
-    let frame = open_frame(c, 0x50);
-    let ra = c.g[RA][0];
-    c.sq(S1, frame.wrapping_add(0x30));
-    c.sq(S3, frame.wrapping_add(0x10));
-    c.sq(S0, frame.wrapping_add(0x40));
-    c.sq(S2, frame.wrapping_add(0x20));
-    c.sd(frame, ra);
-    c.g[S1][0] = sx(0x0045_0000);
-    c.g[S3][0] = sx(DIRTY_RPC_STATE);
-    c.g[S0][0] = sx(DIRTY_RPC_BOOT_CMD);
+pub fn dirty_rpc_wait_iop(c: &mut Cpu) -> R<u64> {
     let reply_word = sx(DIRTY_RPC_STATE.wrapping_add(1));
     c.sb(DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_BOOT_REPLY), 0);
-    c.g[S2][0] = sx(DIRTY_RPC_BOOT_TIMEOUT);
     c.sw(
         DIRTY_RPC_BOOT_CMD.wrapping_add(DIRTY_RPC_BOOT_CMD_REPLY),
         reply_word,
     );
     call_regs(c, FLUSH_CACHE, &[0])?;
-    let packet = c.g[S0][0];
     let size = c.lbu(DIRTY_RPC_BOOT_CMD);
-    call_regs(c, SCE_SIF_SEND_CMD, &[1, packet, size, 0, 0, 0])?;
-    c.g[S0][0] = sx(1);
-    c.mfc0(S1, 9);
-    let start = c.g[S1][0] as u32;
+    call_regs(
+        c,
+        SCE_SIF_SEND_CMD,
+        &[1, sx(DIRTY_RPC_BOOT_CMD), size, 0, 0, 0],
+    )?;
+    let start = c.now() as u32;
     let reply = c.lb(DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_BOOT_REPLY));
-    wait_iop_loop(c, frame, start, 1, reply, false)
+    wait_iop_loop(c, start, reply)
 }
 
-fn wait_iop_loop(
-    c: &mut Cpu,
-    frame: u32,
-    start: u32,
-    result: u64,
-    mut reply: u64,
-    mut at_head: bool,
-) -> R<()> {
+/// Poll the boot reply byte from `start` (Count ticks): 1 once set, 0 past the deadline.
+fn wait_iop_loop(c: &mut Cpu, start: u32, mut reply: u64) -> R<u64> {
     loop {
-        if at_head {
-            at_head = false;
-            call_regs(c, FLUSH_CACHE, &[0])?;
-            reply = c.lb(DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_BOOT_REPLY));
-        }
         if reply != 0 {
-            return finish_wait_iop(c, frame, result);
+            return Ok(1);
         }
         let count = c.now() as u32;
         let elapsed = sx(count.wrapping_sub(start));
         if (DIRTY_RPC_BOOT_TIMEOUT as u64) < elapsed {
-            return finish_wait_iop(c, frame, 0);
+            return Ok(0);
         }
-        c.g[S0][0] = sx(result as u32);
-        c.g[S1][0] = sx(start);
-        c.g[S2][0] = sx(DIRTY_RPC_BOOT_TIMEOUT);
-        c.g[S3][0] = sx(DIRTY_RPC_STATE);
-        c.g[V0][0] = 0;
         if event_due(c) && deliver_event(c, DIRTY_RPC_WAIT_IOP_POLL) {
             return Err(Unwound);
         }
@@ -336,25 +276,6 @@ fn wait_iop_loop(
         call_regs(c, FLUSH_CACHE, &[0])?;
         reply = c.lb(DIRTY_RPC_STATE.wrapping_add(DIRTY_RPC_BOOT_REPLY));
     }
-}
-
-fn finish_wait_iop(c: &mut Cpu, frame: u32, result: u64) -> R<()> {
-    c.lq(S1, frame.wrapping_add(0x30));
-    c.lq(S0, frame.wrapping_add(0x40));
-    c.lq(S2, frame.wrapping_add(0x20));
-    c.lq(S3, frame.wrapping_add(0x10));
-    let ra = c.ld(frame);
-    c.g[SP][0] = sx(frame.wrapping_add(0x50));
-    c.g[V0][0] = result;
-    c.g[RA][0] = ra;
-    c.pc = ra as u32;
-    Ok(())
-}
-
-fn dirty_rpc_wait_iop_resume(c: &mut Cpu, frame: u32) -> R<()> {
-    let start = c.g[S1][0] as u32;
-    let result = c.g[S0][0];
-    wait_iop_loop(c, frame, start, result, 0, true)
 }
 
 /// `int DirtyRpc_IsStarted(void)` (0x3f5470): the started flag at `gp + 0x1ac0`.
@@ -434,10 +355,21 @@ fn init_aries_request(c: &mut Cpu, request: u32, code: u32) -> R<()> {
     Ok(())
 }
 
+/// `DirtyRpc_Call(args...)` with its two stack arguments (`sync`/callback word at `sp + 0`, the
+/// callback argument at `sp + 8`) on `bytes` of lent stack: the old caller's frame size, so the
+/// callee sees the same addresses.
+fn dirty_rpc_call(c: &mut Cpu, bytes: u32, stack: [u32; 2], args: &[u64]) -> R<u64> {
+    lend(c, bytes, |c, at| {
+        wr32(c, at, stack[0]);
+        wr32(c, at.wrapping_add(8), stack[1]);
+        call_regs(c, DIRTY_RPC_CALL, args)
+    })
+}
+
 /// The receive-restart block shared by `ProtoAriesPeek` and `ProtoAriesRecv`: mark a receive
 /// pending, rewind the receive buffer (invalidating it) when last fill was positive, request
 /// `'recv'` synchronously with the reply callback `ProtoAries_RpcReplyCallback(self)`.
-fn aries_request_receive(c: &mut Cpu, frame: u32, ref_lo: u32, request: u32) -> R<()> {
+fn aries_request_receive(c: &mut Cpu, frame_bytes: u32, ref_lo: u32, request: u32) -> R<()> {
     wr32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_PENDING), 1);
     let fill = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_FILL));
     if (sx(fill) as i64) > 0 {
@@ -453,11 +385,10 @@ fn aries_request_receive(c: &mut Cpu, frame: u32, ref_lo: u32, request: u32) -> 
     let recv_size = c.lw(ref_lo.wrapping_add(PROTO_ARIES_RECV_SIZE));
     let handle = c.lw(ref_lo.wrapping_add(PROTO_ARIES_HANDLE));
     let recv_buf = c.lw(ref_lo.wrapping_add(PROTO_ARIES_RECV_BUF));
-    wr32(c, frame, PROTO_ARIES_RPC_REPLY_CALLBACK);
-    wr32(c, frame.wrapping_add(8), ref_lo);
-    call_regs(
+    dirty_rpc_call(
         c,
-        DIRTY_RPC_CALL,
+        frame_bytes,
+        [PROTO_ARIES_RPC_REPLY_CALLBACK, ref_lo],
         &[sx(request), 0, handle, 0, 0, 0, recv_buf, recv_size],
     )?;
     Ok(())
@@ -470,72 +401,64 @@ fn aries_request_receive(c: &mut Cpu, frame: u32, ref_lo: u32, request: u32) -> 
 /// block and buffer, write them back from the cache, ask the server for a socket (`'crea'`) and
 /// return the object (or 0 when allocation failed or no handle came back, freeing it).
 pub fn proto_aries_create(c: &mut Cpu, bufsize: u64) -> R<u64> {
-    with_frame(c, 0x50, |c, frame| {
-        let mut s2: u64 = PROTO_ARIES_MIN_BUFFER as u64;
-        if 0xfff_i64 < (bufsize as i64) {
-            s2 = bufsize;
-        }
-        if (s2 as i64) >= (PROTO_ARIES_MAX_BUFFER as i64 + 1) {
-            s2 = PROTO_ARIES_MAX_BUFFER as u64;
-        }
-        let size = sx((s2 as u32).wrapping_add(PROTO_ARIES_OBJECT_SIZE));
-        let obj = call_regs(c, NET_RPC_ALLOC, &[size])?;
-        if obj == 0 {
-            return Ok(0u64);
-        }
-        call_regs(c, MEMSET, &[obj, 0, PROTO_ARIES_OBJECT_SIZE as u64])?;
-        let obj_lo = obj as u32;
-        let addrs = obj_lo.wrapping_add(PROTO_ARIES_ADDRS_ROUND) & !0x3fu32;
-        let buf = addrs.wrapping_add(PROTO_ARIES_ADDRS_LINE);
-        wr32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_SIZE), s2 as u32);
-        wr32(c, obj_lo.wrapping_add(PROTO_ARIES_ADDRS), addrs);
-        wr32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_BUF), buf);
-        call_regs(c, MEMSET, &[sx(addrs), 0, PROTO_ARIES_ADDRS_SIZE as u64])?;
-        let recv_size = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_SIZE));
-        let recv_buf = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_BUF));
-        call_regs(c, MEMSET, &[sx(recv_buf), 0, sx(recv_size)])?;
-        let addrs = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_ADDRS));
-        call_regs(
-            c,
-            SYNC_DCACHE,
-            &[sx(addrs), sx(addrs.wrapping_add(PROTO_ARIES_ADDRS_SIZE))],
-        )?;
-        let recv_buf = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_BUF));
-        let recv_size = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_SIZE));
-        call_regs(
-            c,
-            SYNC_DCACHE,
-            &[sx(recv_buf), sx(recv_buf.wrapping_add(recv_size))],
-        )?;
-        call_regs(c, FLUSH_CACHE, &[0])?;
-        let request = PROTO_ARIES_CREATE_REQUEST;
-        init_aries_request(c, request, PROTO_ARIES_CMD_CREATE)?;
-        wr32(c, frame, 1);
-        wr32(c, frame.wrapping_add(8), obj_lo);
-        call_regs(c, DIRTY_RPC_CALL, &[sx(request), 1, 0, s2, 0, 0, 0, 0])?;
-        let handle = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_HANDLE));
-        if handle == 0 {
-            call_regs(c, NET_RPC_FREE, &[obj])?;
-            return Ok(0u64);
-        }
-        Ok(obj)
-    })
+    let mut s2: u64 = PROTO_ARIES_MIN_BUFFER as u64;
+    if 0xfff_i64 < (bufsize as i64) {
+        s2 = bufsize;
+    }
+    if (s2 as i64) >= (PROTO_ARIES_MAX_BUFFER as i64 + 1) {
+        s2 = PROTO_ARIES_MAX_BUFFER as u64;
+    }
+    let size = sx((s2 as u32).wrapping_add(PROTO_ARIES_OBJECT_SIZE));
+    let obj = call_regs(c, NET_RPC_ALLOC, &[size])?;
+    if obj == 0 {
+        return Ok(0u64);
+    }
+    call_regs(c, MEMSET, &[obj, 0, PROTO_ARIES_OBJECT_SIZE as u64])?;
+    let obj_lo = obj as u32;
+    let addrs = obj_lo.wrapping_add(PROTO_ARIES_ADDRS_ROUND) & !0x3fu32;
+    let buf = addrs.wrapping_add(PROTO_ARIES_ADDRS_LINE);
+    wr32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_SIZE), s2 as u32);
+    wr32(c, obj_lo.wrapping_add(PROTO_ARIES_ADDRS), addrs);
+    wr32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_BUF), buf);
+    call_regs(c, MEMSET, &[sx(addrs), 0, PROTO_ARIES_ADDRS_SIZE as u64])?;
+    let recv_size = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_SIZE));
+    let recv_buf = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_BUF));
+    call_regs(c, MEMSET, &[sx(recv_buf), 0, sx(recv_size)])?;
+    let addrs = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_ADDRS));
+    call_regs(
+        c,
+        SYNC_DCACHE,
+        &[sx(addrs), sx(addrs.wrapping_add(PROTO_ARIES_ADDRS_SIZE))],
+    )?;
+    let recv_buf = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_BUF));
+    let recv_size = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_RECV_SIZE));
+    call_regs(
+        c,
+        SYNC_DCACHE,
+        &[sx(recv_buf), sx(recv_buf.wrapping_add(recv_size))],
+    )?;
+    call_regs(c, FLUSH_CACHE, &[0])?;
+    let request = PROTO_ARIES_CREATE_REQUEST;
+    init_aries_request(c, request, PROTO_ARIES_CMD_CREATE)?;
+    dirty_rpc_call(c, 0x50, [1, obj_lo], &[sx(request), 1, 0, s2, 0, 0, 0, 0])?;
+    let handle = rd32(c, obj_lo.wrapping_add(PROTO_ARIES_HANDLE));
+    if handle == 0 {
+        call_regs(c, NET_RPC_FREE, &[obj])?;
+        return Ok(0u64);
+    }
+    Ok(obj)
 }
 
 /// `void ProtoAriesDestroy(ProtoAriesRefT* ref)` (0x3f55b8): ask the server to destroy the
 /// socket (`'dest'`, synchronous with its handle) and free the object.
 pub fn proto_aries_destroy(c: &mut Cpu, ref_: u64) -> R<()> {
-    with_frame(c, 0x40, |c, frame| {
-        let ref_lo = ref_ as u32;
-        let request = PROTO_ARIES_DESTROY_REQUEST;
-        init_aries_request(c, request, PROTO_ARIES_CMD_DESTROY)?;
-        let handle = c.lw(ref_lo.wrapping_add(PROTO_ARIES_HANDLE));
-        wr32(c, frame, 1);
-        wr32(c, frame.wrapping_add(8), 0);
-        call_regs(c, DIRTY_RPC_CALL, &[sx(request), 1, handle, 0, 0, 0, 0, 0])?;
-        call_regs(c, NET_RPC_FREE, &[ref_])?;
-        Ok(())
-    })
+    let ref_lo = ref_ as u32;
+    let request = PROTO_ARIES_DESTROY_REQUEST;
+    init_aries_request(c, request, PROTO_ARIES_CMD_DESTROY)?;
+    let handle = c.lw(ref_lo.wrapping_add(PROTO_ARIES_HANDLE));
+    dirty_rpc_call(c, 0x40, [1, 0], &[sx(request), 1, handle, 0, 0, 0, 0, 0])?;
+    call_regs(c, NET_RPC_FREE, &[ref_])?;
+    Ok(())
 }
 
 /// `int32_t ProtoAriesConnect(ProtoAriesRefT* ref, uint32_t addr, int32_t port)` (0x3f5638):
@@ -543,76 +466,69 @@ pub fn proto_aries_destroy(c: &mut Cpu, ref_: u64) -> R<()> {
 /// IPv4 address in the peer block, write it back, send `'conn'` (asynchronous, 16-byte block),
 /// clear the fill word and return 0.
 pub fn proto_aries_connect(c: &mut Cpu, ref_: u32, addr: u32, port: u32) -> R<u64> {
-    with_frame(c, 0x40, |c, frame| {
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        let family = c.lhu(addrs.wrapping_add(PROTO_ARIES_PEER + PROTO_ARIES_ADDR_FAMILY)) as u32;
-        if family != 0 {
-            return Ok(u64::MAX);
-        }
-        c.sh(addrs, PROTO_ARIES_AF_INET);
-        let a3 = sx(addr >> 8);
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        c.sh(addrs.wrapping_add(PROTO_ARIES_ADDR_PORT), 0);
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        c.sw(addrs.wrapping_add(PROTO_ARIES_ADDR_IP), 0);
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        c.sw(addrs.wrapping_add(PROTO_ARIES_ADDR_IP + 4), 0);
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        c.sw(addrs.wrapping_add(PROTO_ARIES_ADDR_IP + 8), 0);
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        c.sb(
-            addrs.wrapping_add(PROTO_ARIES_ADDR_PORT),
-            (port >> 8) as u64,
-        );
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        c.sb(addrs.wrapping_add(PROTO_ARIES_ADDR_PORT + 1), port as u64);
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        c.sb(addrs.wrapping_add(PROTO_ARIES_ADDR_IP + 3), addr as u64);
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        c.sb(addrs.wrapping_add(PROTO_ARIES_ADDR_IP + 2), a3);
-        let a3 = sx(addr >> 16);
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        c.sb(addrs.wrapping_add(PROTO_ARIES_ADDR_IP + 1), a3);
-        let a3 = sx(addr >> 24);
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        c.sb(addrs.wrapping_add(PROTO_ARIES_ADDR_IP), a3);
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
-        call_regs(
-            c,
-            SYNC_DCACHE,
-            &[addrs as u64, sx(addrs.wrapping_add(PROTO_ARIES_ADDRS_SIZE))],
-        )?;
-        let request = PROTO_ARIES_CONNECT_REQUEST;
-        init_aries_request(c, request, PROTO_ARIES_CMD_CONNECT)?;
-        let handle = c.lw(ref_.wrapping_add(PROTO_ARIES_HANDLE));
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS));
-        wr32(c, frame, 0);
-        wr32(c, frame.wrapping_add(8), 0);
-        call_regs(
-            c,
-            DIRTY_RPC_CALL,
-            &[sx(request), 0, handle, 0, addrs, 0x10, 0, 0],
-        )?;
-        wr32(c, ref_.wrapping_add(PROTO_ARIES_RECV_FILL), 0);
-        Ok(0u64)
-    })
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    let family = c.lhu(addrs.wrapping_add(PROTO_ARIES_PEER + PROTO_ARIES_ADDR_FAMILY)) as u32;
+    if family != 0 {
+        return Ok(u64::MAX);
+    }
+    c.sh(addrs, PROTO_ARIES_AF_INET);
+    let a3 = sx(addr >> 8);
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    c.sh(addrs.wrapping_add(PROTO_ARIES_ADDR_PORT), 0);
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    c.sw(addrs.wrapping_add(PROTO_ARIES_ADDR_IP), 0);
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    c.sw(addrs.wrapping_add(PROTO_ARIES_ADDR_IP + 4), 0);
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    c.sw(addrs.wrapping_add(PROTO_ARIES_ADDR_IP + 8), 0);
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    c.sb(
+        addrs.wrapping_add(PROTO_ARIES_ADDR_PORT),
+        (port >> 8) as u64,
+    );
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    c.sb(addrs.wrapping_add(PROTO_ARIES_ADDR_PORT + 1), port as u64);
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    c.sb(addrs.wrapping_add(PROTO_ARIES_ADDR_IP + 3), addr as u64);
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    c.sb(addrs.wrapping_add(PROTO_ARIES_ADDR_IP + 2), a3);
+    let a3 = sx(addr >> 16);
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    c.sb(addrs.wrapping_add(PROTO_ARIES_ADDR_IP + 1), a3);
+    let a3 = sx(addr >> 24);
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    c.sb(addrs.wrapping_add(PROTO_ARIES_ADDR_IP), a3);
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS)) as u32;
+    call_regs(
+        c,
+        SYNC_DCACHE,
+        &[addrs as u64, sx(addrs.wrapping_add(PROTO_ARIES_ADDRS_SIZE))],
+    )?;
+    let request = PROTO_ARIES_CONNECT_REQUEST;
+    init_aries_request(c, request, PROTO_ARIES_CMD_CONNECT)?;
+    let handle = c.lw(ref_.wrapping_add(PROTO_ARIES_HANDLE));
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS));
+    dirty_rpc_call(
+        c,
+        0x40,
+        [0, 0],
+        &[sx(request), 0, handle, 0, addrs, 0x10, 0, 0],
+    )?;
+    wr32(c, ref_.wrapping_add(PROTO_ARIES_RECV_FILL), 0);
+    Ok(0u64)
 }
 
 /// `int32_t ProtoAriesUnconnect(ProtoAriesRefT* ref)` (0x3f5738): send `'disc'`
 /// (asynchronous), clear the address block and the fill word; returns 0.
 pub fn proto_aries_unconnect(c: &mut Cpu, ref_: u32) -> R<u64> {
-    with_frame(c, 0x40, |c, frame| {
-        let request = PROTO_ARIES_UNCONNECT_REQUEST;
-        init_aries_request(c, request, PROTO_ARIES_CMD_DISCONNECT)?;
-        let handle = c.lw(ref_.wrapping_add(PROTO_ARIES_HANDLE));
-        wr32(c, frame, 0);
-        wr32(c, frame.wrapping_add(8), 0);
-        call_regs(c, DIRTY_RPC_CALL, &[sx(request), 0, handle, 0, 0, 0, 0, 0])?;
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS));
-        call_regs(c, MEMSET, &[addrs, 0, PROTO_ARIES_ADDRS_SIZE as u64])?;
-        wr32(c, ref_.wrapping_add(PROTO_ARIES_RECV_FILL), 0);
-        Ok(0u64)
-    })
+    let request = PROTO_ARIES_UNCONNECT_REQUEST;
+    init_aries_request(c, request, PROTO_ARIES_CMD_DISCONNECT)?;
+    let handle = c.lw(ref_.wrapping_add(PROTO_ARIES_HANDLE));
+    dirty_rpc_call(c, 0x40, [0, 0], &[sx(request), 0, handle, 0, 0, 0, 0, 0])?;
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS));
+    call_regs(c, MEMSET, &[addrs, 0, PROTO_ARIES_ADDRS_SIZE as u64])?;
+    wr32(c, ref_.wrapping_add(PROTO_ARIES_RECV_FILL), 0);
+    Ok(0u64)
 }
 
 fn status_port(c: &mut Cpu, ref_: u32, off: u32) -> u64 {
@@ -637,33 +553,30 @@ fn status_addr(c: &mut Cpu, ref_: u32, off: u32) -> u64 {
 /// address block from the server (`'stat'`, synchronous, 32 bytes), then answer `select`:
 /// peer `'port'`/`'addr'`, local `'ladr'`/`'lprt'`, buffered `'ibuf'`, or 0.
 pub fn proto_aries_status(c: &mut Cpu, ref_: u32, select: u64) -> R<u64> {
-    with_frame(c, 0x50, |c, frame| {
-        let request = PROTO_ARIES_STATUS_REQUEST;
-        init_aries_request(c, request, PROTO_ARIES_CMD_STATUS)?;
-        let handle = c.lw(ref_.wrapping_add(PROTO_ARIES_HANDLE));
-        let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS));
-        wr32(c, frame, 1);
-        wr32(c, frame.wrapping_add(8), 0);
-        call_regs(
-            c,
-            DIRTY_RPC_CALL,
-            &[sx(request), 0, handle, 0, 0, 0, addrs, 0x20],
-        )?;
-        let value = if select == PROTO_ARIES_SEL_PORT as u64 {
-            status_port(c, ref_, PROTO_ARIES_PEER + PROTO_ARIES_ADDR_PORT)
-        } else if select == PROTO_ARIES_SEL_ADDR as u64 {
-            status_addr(c, ref_, PROTO_ARIES_PEER + PROTO_ARIES_ADDR_IP)
-        } else if select == PROTO_ARIES_SEL_LOCAL_ADDR as u64 {
-            status_addr(c, ref_, PROTO_ARIES_LOCAL + PROTO_ARIES_ADDR_IP)
-        } else if select == PROTO_ARIES_SEL_LOCAL_PORT as u64 {
-            status_port(c, ref_, PROTO_ARIES_LOCAL + PROTO_ARIES_ADDR_PORT)
-        } else if select == PROTO_ARIES_SEL_INPUT as u64 {
-            c.lw(ref_.wrapping_add(PROTO_ARIES_RECV_FILL))
-        } else {
-            0
-        };
-        Ok(value)
-    })
+    let request = PROTO_ARIES_STATUS_REQUEST;
+    init_aries_request(c, request, PROTO_ARIES_CMD_STATUS)?;
+    let handle = c.lw(ref_.wrapping_add(PROTO_ARIES_HANDLE));
+    let addrs = c.lw(ref_.wrapping_add(PROTO_ARIES_ADDRS));
+    dirty_rpc_call(
+        c,
+        0x50,
+        [1, 0],
+        &[sx(request), 0, handle, 0, 0, 0, addrs, 0x20],
+    )?;
+    let value = if select == PROTO_ARIES_SEL_PORT as u64 {
+        status_port(c, ref_, PROTO_ARIES_PEER + PROTO_ARIES_ADDR_PORT)
+    } else if select == PROTO_ARIES_SEL_ADDR as u64 {
+        status_addr(c, ref_, PROTO_ARIES_PEER + PROTO_ARIES_ADDR_IP)
+    } else if select == PROTO_ARIES_SEL_LOCAL_ADDR as u64 {
+        status_addr(c, ref_, PROTO_ARIES_LOCAL + PROTO_ARIES_ADDR_IP)
+    } else if select == PROTO_ARIES_SEL_LOCAL_PORT as u64 {
+        status_port(c, ref_, PROTO_ARIES_LOCAL + PROTO_ARIES_ADDR_PORT)
+    } else if select == PROTO_ARIES_SEL_INPUT as u64 {
+        c.lw(ref_.wrapping_add(PROTO_ARIES_RECV_FILL))
+    } else {
+        0
+    };
+    Ok(value)
 }
 
 /// `void ProtoAries_Nop(void)` (0x3f5908): empty.
@@ -681,35 +594,38 @@ pub fn proto_aries_send(
     data: u64,
     len: u64,
 ) -> R<u64> {
-    with_frame(c, 0xc0, |c, frame| {
-        call_regs(c, PROTO_ARIES_NOP, &[ref_, word0, word1, data, len])?;
-        let given = (len as i64) >= 0;
-        let record_len: u32 = if given {
-            (len as u32).wrapping_add(PROTO_ARIES_RECORD_HEADER)
-        } else {
-            let n = call_regs(c, STRLEN, &[data])?;
-            let payload = (n as u32).wrapping_add(1);
-            payload.wrapping_add(PROTO_ARIES_RECORD_HEADER)
-        };
-        let payload_len = record_len.wrapping_sub(PROTO_ARIES_RECORD_HEADER);
-        let w0 = word0 as u32;
-        let w1 = word1 as u32;
-        let header = frame.wrapping_add(0x10);
-        let list = frame.wrapping_add(0x20);
-        let header_bytes = [
-            (w0 >> 24) as u8,
-            (w0 >> 16) as u8,
-            (w0 >> 8) as u8,
-            w0 as u8,
-            (w1 >> 24) as u8,
-            (w1 >> 16) as u8,
-            (w1 >> 8) as u8,
-            w1 as u8,
-            (record_len >> 24) as u8,
-            (record_len >> 16) as u8,
-            (record_len >> 8) as u8,
-            record_len as u8,
-        ];
+    call_regs(c, PROTO_ARIES_NOP, &[ref_, word0, word1, data, len])?;
+    let given = (len as i64) >= 0;
+    let record_len: u32 = if given {
+        (len as u32).wrapping_add(PROTO_ARIES_RECORD_HEADER)
+    } else {
+        let n = call_regs(c, STRLEN, &[data])?;
+        let payload = (n as u32).wrapping_add(1);
+        payload.wrapping_add(PROTO_ARIES_RECORD_HEADER)
+    };
+    let payload_len = record_len.wrapping_sub(PROTO_ARIES_RECORD_HEADER);
+    let w0 = word0 as u32;
+    let w1 = word1 as u32;
+    let header_bytes = [
+        (w0 >> 24) as u8,
+        (w0 >> 16) as u8,
+        (w0 >> 8) as u8,
+        w0 as u8,
+        (w1 >> 24) as u8,
+        (w1 >> 16) as u8,
+        (w1 >> 8) as u8,
+        w1 as u8,
+        (record_len >> 24) as u8,
+        (record_len >> 16) as u8,
+        (record_len >> 8) as u8,
+        record_len as u8,
+    ];
+    // `DirtyRpc_Call` reads its stack arguments at `sp + 0`/`sp + 8` and the send list at
+    // `sp + 0x20` (header part, then payload part, then the end word), whose first part points at
+    // the record header at `sp + 0x10`: lent in the old 0xc0-byte frame's places.
+    lend(c, 0xc0, |c, at| -> R<()> {
+        let header = at.wrapping_add(0x10);
+        let list = at.wrapping_add(0x20);
         for (i, b) in header_bytes.iter().enumerate() {
             c.sb(header.wrapping_add(i as u32), *b as u64);
         }
@@ -721,15 +637,16 @@ pub fn proto_aries_send(
         let request = PROTO_ARIES_SEND_REQUEST;
         init_aries_request(c, request, PROTO_ARIES_CMD_SEND)?;
         let handle = c.lw(ref_ as u32);
-        wr32(c, frame, 0);
-        wr32(c, frame.wrapping_add(8), 0);
+        wr32(c, at, 0);
+        wr32(c, at.wrapping_add(8), 0);
         call_regs(
             c,
             DIRTY_RPC_CALL,
             &[sx(request), 2, handle, 0, sx(list), 0, 0, 0],
         )?;
-        Ok(0u64)
-    })
+        Ok(())
+    })?;
+    Ok(0u64)
 }
 
 /// Whether a whole record is waiting. The original also took one that ends past the received data,
@@ -789,17 +706,15 @@ pub fn proto_aries_peek(
     word1_ptr: u64,
     data_out: u64,
 ) -> R<u64> {
-    with_frame(c, 0x40, |c, frame| {
-        if has_record(c, ref_) {
-            return peek_record(c, ref_, word0_ptr, word1_ptr, data_out);
-        }
-        let pending = c.lw(ref_.wrapping_add(PROTO_ARIES_RECV_PENDING));
-        if pending != 0 || has_record(c, ref_) {
-            return Ok(u64::MAX);
-        }
-        aries_request_receive(c, frame, ref_, PROTO_ARIES_PEEK_REQUEST)?;
-        Ok(u64::MAX)
-    })
+    if has_record(c, ref_) {
+        return peek_record(c, ref_, word0_ptr, word1_ptr, data_out);
+    }
+    let pending = c.lw(ref_.wrapping_add(PROTO_ARIES_RECV_PENDING));
+    if pending != 0 || has_record(c, ref_) {
+        return Ok(u64::MAX);
+    }
+    aries_request_receive(c, 0x40, ref_, PROTO_ARIES_PEEK_REQUEST)?;
+    Ok(u64::MAX)
 }
 
 /// `int32_t ProtoAriesRecv(ProtoAriesRefT* ref, uint32_t* word0, uint32_t* word1, char* buf,
@@ -814,48 +729,46 @@ pub fn proto_aries_recv(
     buf: u64,
     len: u64,
 ) -> R<u64> {
-    with_frame(c, 0x60, |c, frame| {
-        let ref_lo = ref_ as u32;
-        let peek = call_regs(c, PROTO_ARIES_PEEK, &[ref_, word0, word1, 0])?;
-        if (peek as i64) < 0 {
-            return Ok(peek);
-        }
-        let mut copy_len = len;
-        if (peek as i64) < (len as i64) {
-            copy_len = peek;
-        }
-        if buf != 0 {
-            let recv_buf = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_BUF));
-            let read = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ));
-            let src = sx(recv_buf
-                .wrapping_add(read)
-                .wrapping_add(PROTO_ARIES_RECORD_HEADER));
-            call_regs(c, MEMCPY, &[buf, src, copy_len])?;
-        }
+    let ref_lo = ref_ as u32;
+    let peek = call_regs(c, PROTO_ARIES_PEEK, &[ref_, word0, word1, 0])?;
+    if (peek as i64) < 0 {
+        return Ok(peek);
+    }
+    let mut copy_len = len;
+    if (peek as i64) < (len as i64) {
+        copy_len = peek;
+    }
+    if buf != 0 {
+        let recv_buf = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_BUF));
         let read = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ));
-        let new_read = read
-            .wrapping_add(PROTO_ARIES_RECORD_HEADER)
-            .wrapping_add(peek as u32);
-        wr32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ), new_read);
-        let read_now = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ));
-        let fill_now = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_FILL));
-        if !lt_sw(read_now, fill_now) {
-            let pending = c.lw(ref_lo.wrapping_add(PROTO_ARIES_RECV_PENDING));
-            if pending == 0 {
-                let read = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ));
-                let fill = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_FILL));
-                if !lt_sw(read, fill) {
-                    aries_request_receive(c, frame, ref_lo, PROTO_ARIES_RECV_REQUEST)?;
-                }
+        let src = sx(recv_buf
+            .wrapping_add(read)
+            .wrapping_add(PROTO_ARIES_RECORD_HEADER));
+        call_regs(c, MEMCPY, &[buf, src, copy_len])?;
+    }
+    let read = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ));
+    let new_read = read
+        .wrapping_add(PROTO_ARIES_RECORD_HEADER)
+        .wrapping_add(peek as u32);
+    wr32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ), new_read);
+    let read_now = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ));
+    let fill_now = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_FILL));
+    if !lt_sw(read_now, fill_now) {
+        let pending = c.lw(ref_lo.wrapping_add(PROTO_ARIES_RECV_PENDING));
+        if pending == 0 {
+            let read = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_READ));
+            let fill = rd32(c, ref_lo.wrapping_add(PROTO_ARIES_RECV_FILL));
+            if !lt_sw(read, fill) {
+                aries_request_receive(c, 0x60, ref_lo, PROTO_ARIES_RECV_REQUEST)?;
             }
         }
-        Ok(peek)
-    })
+    }
+    Ok(peek)
 }
 
 /// `uint32_t ProtoAriesTick(void)` (0x3f5d88): the network clock, `NetTick()`.
 pub fn proto_aries_tick(c: &mut Cpu) -> R<u64> {
-    with_frame(c, 0x10, |c, _frame| call_regs(c, NET_TICK, &[]))
+    call_regs(c, NET_TICK, &[])
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -864,12 +777,15 @@ fn a_dirty_rpc_init_iop(c: &mut Cpu) {
     let pc = c.pc;
     match pc {
         DIRTY_RPC_INIT_IOP_ENTRY => {
-            let _ = dirty_rpc_init_iop(c);
+            let ra = c.g[RA][0];
+            let r = dirty_rpc_init_iop(c).map(|()| 0);
+            done_u64(c, ra, r);
         }
-        DIRTY_RPC_INIT_IOP_POLL => {
-            let frame = c.g[SP][0] as u32;
-            let _ = dirty_rpc_init_iop_resume(c, frame);
-        }
+        DIRTY_RPC_INIT_IOP_POLL => (c.hooks.fatal)(
+            c,
+            pc,
+            "DirtyRpc_InitIop: resumed at its loop head (nothing resumes a loop now)",
+        ),
         _ => c.jump_out(pc, DIRTY_RPC_INIT_IOP_ENTRY, DIRTY_RPC_INIT_IOP_END),
     }
 }
@@ -890,12 +806,15 @@ fn a_dirty_rpc_wait_iop(c: &mut Cpu) {
     let pc = c.pc;
     match pc {
         DIRTY_RPC_WAIT_IOP_ENTRY => {
-            let _ = dirty_rpc_wait_iop(c);
+            let ra = c.g[RA][0];
+            let r = dirty_rpc_wait_iop(c);
+            done_u64(c, ra, r);
         }
-        DIRTY_RPC_WAIT_IOP_POLL => {
-            let frame = c.g[SP][0] as u32;
-            let _ = dirty_rpc_wait_iop_resume(c, frame);
-        }
+        DIRTY_RPC_WAIT_IOP_POLL => (c.hooks.fatal)(
+            c,
+            pc,
+            "DirtyRpc_WaitIop: resumed at its loop head (nothing resumes a loop now)",
+        ),
         _ => c.jump_out(pc, DIRTY_RPC_WAIT_IOP_ENTRY, DIRTY_RPC_WAIT_IOP_END),
     }
 }
@@ -2140,13 +2059,12 @@ mod tests {
             arm(&mut c);
             c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_HEAD, 3);
             c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_TAIL, 2);
-            let frame = c.g[SP][0] as u32 - 0x40;
             let w = watch(
                 &mut c,
                 every,
                 |_, _| {},
                 |c| {
-                    assert!(init_iop_loop(c, frame, false).is_ok());
+                    assert!(init_iop_loop(c).is_ok());
                 },
             );
             assert_eq!((w.events, w.end.0), (events, passed), "due in {every}");
@@ -2162,13 +2080,12 @@ mod tests {
         arm(&mut c);
         c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_HEAD, 3);
         c.bus.write32(DIRTY_RPC_STATE + DIRTY_RPC_TAIL, 2);
-        let frame = c.g[SP][0] as u32 - 0x40;
         let w = watch(
             &mut c,
             0,
             |c, _| c.cycles += 50_000_000,
             |c| {
-                assert!(init_iop_loop(c, frame, false).is_err());
+                assert!(init_iop_loop(c).is_err());
             },
         );
         assert_eq!(w.events, [(0, DIRTY_RPC_INIT_IOP_POLL)]);
@@ -2193,8 +2110,8 @@ mod tests {
             c
         };
         let wait = |c: &mut Cpu| {
-            let (frame, from) = (c.g[SP][0] as u32 - 0x50, c.cycles as u32);
-            assert!(wait_iop_loop(c, frame, from, 1, 0, false).is_ok());
+            let from = c.cycles as u32;
+            c.g[V0][0] = wait_iop_loop(c, from, 0).expect("the wait returns");
         };
         let reply = |c: &mut Cpu, n: usize| {
             c.bus

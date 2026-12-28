@@ -12,6 +12,7 @@ use crate::tags_3::string_in_text;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -45,19 +46,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes) & !0xf;
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 /// Fill the `sDsTmK2` record at `base` with the old `memset`-zeroed tail and the written fields.
@@ -152,7 +140,7 @@ impl TagRecord {
     /// Set a string from guest memory. A null value removes the field.
     pub(crate) fn set_string(&mut self, c: &mut Cpu, name: u64, value: u64) -> R<u64> {
         if value == 0 {
-            return self.delete(c, name, STRING_FRAME);
+            return self.delete(c, name);
         }
         self.write_string(c, name, |c, i| c.lbu((value as u32).wrapping_add(i)) as u8)
     }
@@ -347,9 +335,7 @@ impl TagRecord {
         use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
         let mut seconds = seconds as u32;
         if seconds == 0 {
-            seconds = with_stack(c, DATE_FRAME, |c, _| {
-                crate::call::gcall(c, DS_TIMEINSECS, [])
-            })?;
+            seconds = crate::call::gcall(c, DS_TIMEINSECS, [])?;
         }
         let tm = crate::tags_4::seconds_to_calendar(c, seconds);
         let mut field = self.prefix(c, name);
@@ -467,7 +453,8 @@ pub fn tag_field_set_date_ymdhms(
     s: u32,
     adj: u32,
 ) -> R<u64> {
-    with_stack(c, 0xd0, |c, base| {
+    // The broken-down time is lent to `ds_timetosecs` (at the old frame's address).
+    let ret = lend(c, 0xd0, |c, base| {
         write_tm(
             c,
             base,
@@ -478,15 +465,15 @@ pub fn tag_field_set_date_ymdhms(
             mo.wrapping_sub(1),
             y.wrapping_sub(YEAR_BASE),
         );
-        let ret = call_full(c, DS_TIMETOSECS, [sx(base), 0, 0, 0, 0, 0, 0, 0])?;
-        let secs = (ret as u32) as i32 as i64;
-        let adj3 = if secs != 0 {
-            sx((secs as u32).wrapping_sub(adj))
-        } else {
-            0
-        };
-        call_full(c, TAG_FIELD_SET_DATE, [record, len, name, adj3, 0, 0, 0, 0])
-    })
+        call_full(c, DS_TIMETOSECS, [sx(base), 0, 0, 0, 0, 0, 0, 0])
+    })?;
+    let secs = (ret as u32) as i32 as i64;
+    let adj3 = if secs != 0 {
+        sx((secs as u32).wrapping_sub(adj))
+    } else {
+        0
+    };
+    call_full(c, TAG_FIELD_SET_DATE, [record, len, name, adj3, 0, 0, 0, 0])
 }
 
 /// `int TagFieldSetDatePacked(char* record, int len, const char* name, int date, int time,
@@ -501,23 +488,24 @@ pub fn tag_field_set_date_packed(
     time: u32,
     adj: u32,
 ) -> R<u64> {
-    with_stack(c, 0xa0, |c, base| {
-        let year = (date >> 16).wrapping_sub(YEAR_BASE);
-        let mon = (((date as i32 >> 8) as u32) & 0xff).wrapping_sub(1);
-        let mday = date & 0xff;
-        let hour = ((time as i32 >> 16) as u32) & 0xff;
-        let min = ((time as i32 >> 8) as u32) & 0xff;
-        let sec = time & 0xff;
+    let year = (date >> 16).wrapping_sub(YEAR_BASE);
+    let mon = (((date as i32 >> 8) as u32) & 0xff).wrapping_sub(1);
+    let mday = date & 0xff;
+    let hour = ((time as i32 >> 16) as u32) & 0xff;
+    let min = ((time as i32 >> 8) as u32) & 0xff;
+    let sec = time & 0xff;
+    // The broken-down time is lent to `ds_timetosecs` (at the old frame's address).
+    let ret = lend(c, 0xa0, |c, base| {
         write_tm(c, base, sec, min, hour, mday, mon, year);
-        let ret = call_full(c, DS_TIMETOSECS, [sx(base), 0, 0, 0, 0, 0, 0, 0])?;
-        let secs = (ret as u32) as i32 as i64;
-        let adj3 = if secs != 0 {
-            sx((secs as u32).wrapping_sub(adj))
-        } else {
-            0
-        };
-        call_full(c, TAG_FIELD_SET_DATE, [record, len, name, adj3, 0, 0, 0, 0])
-    })
+        call_full(c, DS_TIMETOSECS, [sx(base), 0, 0, 0, 0, 0, 0, 0])
+    })?;
+    let secs = (ret as u32) as i32 as i64;
+    let adj3 = if secs != 0 {
+        sx((secs as u32).wrapping_sub(adj))
+    } else {
+        0
+    };
+    call_full(c, TAG_FIELD_SET_DATE, [record, len, name, adj3, 0, 0, 0, 0])
 }
 
 // --- Field copy and merge. ---------------------------------------------------------------------
@@ -1284,7 +1272,7 @@ mod tests {
     fn writer_call(c: &mut Cpu) {
         let mode = c.bus.read32(MODE);
         let at = JOURNAL + if c.pc == DS_TIMEINSECS { 0 } else { 0x40 };
-        let call = [c.pc as u64, c.g[SP][0], c.g[V0][0]];
+        let call = [c.pc as u64, crate::tags::sp_token(c.g[SP][0]), c.g[V0][0]];
         journal(c, at, &call);
         if c.pc == DS_TIMEINSECS {
             if mode == 3 {
@@ -1432,7 +1420,12 @@ mod tests {
 
     fn writer_result(c: &mut Cpu, body: GuestFn) {
         body(c);
-        let result = [c.g[V0][0], c.g[SP][0], c.pc as u64, c.f[0] as u64];
+        let result = [
+            c.g[V0][0],
+            crate::tags::sp_token(c.g[SP][0]),
+            c.pc as u64,
+            c.f[0] as u64,
+        ];
         journal(c, RESULT, &result);
         crate::tags::journal_vectors(c, RESULT + 0x100);
     }

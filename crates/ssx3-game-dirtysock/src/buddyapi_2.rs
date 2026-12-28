@@ -6,16 +6,16 @@
 //! other function stay `gcall`/`call_ptr` by address so the call logs match the generated body's.
 //!
 //! `BuddyApi_FlushRoster` builds its 16-byte roster message (`{ 'rost', 0, 0, list }`) itself and
-//! lends it to the single roster-callback call; the record lives in a scratch frame of the old
-//! size (`0x30`) below `sp` and is restored when the body completes (left lowered on an unwind,
-//! as the old generated epilogue did). The loop keeps `back_edge_unwinds` at the old resume head
-//! `0x3f0c08`; a non-entry resume is handed to the generated body through `jump_out`.
+//! lends it (`scratch::lend`) to the single roster-callback call. The loop keeps
+//! `back_edge_unwinds` at the old resume head `0x3f0c08`; a non-entry resume is handed to the
+//! generated body through `jump_out`.
 //!
-//! Requests and the parts of the login are Rust values. Each is written to the old frame only for
-//! the one call that reads it.
+//! Requests and the parts of the login are Rust values. Each is written to lent guest memory only
+//! for the one call that reads it, at the address the old frame gave it (the old frame's size is
+//! lent).
 //!
 //! Floats: none. Not reproduced on purpose: cycle charges, stack frames and saved registers
-//! (apart from the callback message scratch above), event delivery timing (native code charges
+//! (apart from the lent records above), event delivery timing (native code charges
 //! no cycles), the stale argument registers left for callees that do not read them, and the
 //! leftover `v0` of the void functions other than the old final loaded/call values. Kernel
 //! services: none.
@@ -28,10 +28,11 @@ use crate::call::{Unwound, gcall};
 use crate::events::back_edge_unwinds;
 use crate::tags::{TagRecord, tag_field_strnzcpy, write_text};
 use crate::tags_2::poll;
-use crate::tagsunk_2::{call_wide, request_frame};
+use crate::tagsunk_2::call_wide;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -140,7 +141,6 @@ const BUDDY_TYPE_ROST: u32 = 0x726f_7374;
 const FLUSH_ROSTER_ENTRY: u32 = 0x003f_0be0;
 const FLUSH_ROSTER_REMOVE: u32 = 0x003f_0c08;
 const FLUSH_ROSTER_END: u32 = 0x003f_0c8c;
-const FLUSH_ROSTER_FRAME: u32 = 0x30;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -150,19 +150,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// and left lowered when it unwinds, as the old prologue/epilogue pair did.
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let frame = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(frame);
-    let r = f(c, frame);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 // --- BuddyApi_Connect. -------------------------------------------------------------------------
@@ -179,6 +166,7 @@ pub fn buddy_api_connect(
     timeout: u64,
     [login, resource, callback, callback_arg]: [u64; 4],
 ) -> R<u64> {
+    /// The old frame and the secret's place in it: the lent texts keep their addresses.
     const FRAME: u32 = 0x2a0;
     const LENT_LOGIN: u32 = 0x100;
     const MAX_TEXT: usize = 0xff;
@@ -194,30 +182,31 @@ pub fn buddy_api_connect(
             [record, REQUEST_SIZE.into(), key, value],
         )
     };
-    request_frame(c, FRAME, |c, sp| {
-        call_wide(c, BUDDY_API_DISCONNECT, [this])?;
-        c.sw(api.wrapping_add(BUDDY_STATE_ARG), callback_arg);
-        c.sw(api.wrapping_add(BUDDY_STATE_FN), callback);
-        c.sw(api.wrapping_add(BUDDY_PORT), port);
-        c.sb(api.wrapping_add(BUDDY_LOGIN), 0);
-        set(c, KEY_PRODUCT, own(BUDDY_PRODUCT_NAME))?;
-        set(c, KEY_VERSION, own(BUDDY_VERSION))?;
-        set(c, KEY_PRESENCE, own(BUDDY_PRES))?;
+    call_wide(c, BUDDY_API_DISCONNECT, [this])?;
+    c.sw(api.wrapping_add(BUDDY_STATE_ARG), callback_arg);
+    c.sw(api.wrapping_add(BUDDY_STATE_FN), callback);
+    c.sw(api.wrapping_add(BUDDY_PORT), port);
+    c.sb(api.wrapping_add(BUDDY_LOGIN), 0);
+    set(c, KEY_PRODUCT, own(BUDDY_PRODUCT_NAME))?;
+    set(c, KEY_VERSION, own(BUDDY_VERSION))?;
+    set(c, KEY_PRESENCE, own(BUDDY_PRES))?;
 
-        let mut text = guest_text(c, login as u32);
-        if !text.contains(&b':') {
-            c.g[V0][0] = 0;
-            set(c, KEY_USER, resource)?;
-            set(c, KEY_LOGIN_KEY, login)?;
-        } else {
-            text.truncate(MAX_TEXT);
-            // A colon that was cut off leaves the record without a login.
-            if let Some(colon) = text.iter().position(|&byte| byte == b':') {
-                let mut user = text[..colon].to_vec();
-                for _ in &user {
-                    poll(c, COPY_TEXT_HEAD);
-                }
-                let place = guest_text(c, resource as u32);
+    let mut text = guest_text(c, login as u32);
+    if !text.contains(&b':') {
+        c.g[V0][0] = 0;
+        set(c, KEY_USER, resource)?;
+        set(c, KEY_LOGIN_KEY, login)?;
+    } else {
+        text.truncate(MAX_TEXT);
+        // A colon that was cut off leaves the record without a login.
+        if let Some(colon) = text.iter().position(|&byte| byte == b':') {
+            let mut user = text[..colon].to_vec();
+            for _ in &user {
+                poll(c, COPY_TEXT_HEAD);
+            }
+            let place = guest_text(c, resource as u32);
+            // `TagFieldSetString` reads the user and the secret through pointers: lent texts.
+            lend(c, FRAME, |c, sp| -> R<()> {
                 c.g[V0][0] = if user.len() + place.len() <= MAX_TEXT {
                     user.extend_from_slice(&place);
                     sx(sp)
@@ -235,36 +224,37 @@ pub fn buddy_api_connect(
                 write_text(c, lent, secret);
                 c.g[V0][0] = b'$'.into();
                 set(c, key, sx(lent))?;
-            }
+                Ok(())
+            })?;
         }
+    }
 
-        // The resource without its leading slash, up to the next one.
-        let name = api.wrapping_add(BUDDY_RESOURCE);
-        tag_field_strnzcpy(c, name, RESOURCE_SIZE, resource as u32);
-        let mut kept = guest_text(c, name);
-        if kept.first() == Some(&b'/') {
-            kept.remove(0);
-            write_text(c, name, &kept);
+    // The resource without its leading slash, up to the next one.
+    let name = api.wrapping_add(BUDDY_RESOURCE);
+    tag_field_strnzcpy(c, name, RESOURCE_SIZE, resource as u32);
+    let mut kept = guest_text(c, name);
+    if kept.first() == Some(&b'/') {
+        kept.remove(0);
+        write_text(c, name, &kept);
+    }
+    c.g[V0][0] = match kept.iter().position(|&byte| byte == b'/') {
+        Some(slash) => {
+            let end = name.wrapping_add(slash as u32);
+            c.sb(end, 0);
+            sx(end)
         }
-        c.g[V0][0] = match kept.iter().position(|&byte| byte == b'/') {
-            Some(slash) => {
-                let end = name.wrapping_add(slash as u32);
-                c.sb(end, 0);
-                sx(end)
-            }
-            None => 0,
-        };
-        let timeout = (timeout as u32).wrapping_mul(MS_PER_SECOND);
-        let lookup = call_wide(c, SOCKET_LOOKUP, [server, sx(timeout)])?;
-        c.sw(api.wrapping_add(BUDDY_LOOKUP), lookup);
-        call_wide(c, BUDDY_API_SET_STATE, [this, BUDDY_STATE_LOOKUP.into()])?;
-        let aries = c.lw(api.wrapping_add(BUDDY_ARIES));
-        let now = call_wide(c, PROTO_ARIES_TICK, [aries])?;
-        let deadline = (now as u32).wrapping_add(timeout);
-        c.sw(api.wrapping_add(BUDDY_CONNECT_DEADLINE), deadline.into());
-        c.sw(api.wrapping_add(BUDDY_PRESENCE_SHOW), u64::MAX);
-        Ok(0)
-    })
+        None => 0,
+    };
+    let timeout = (timeout as u32).wrapping_mul(MS_PER_SECOND);
+    let lookup = call_wide(c, SOCKET_LOOKUP, [server, sx(timeout)])?;
+    c.sw(api.wrapping_add(BUDDY_LOOKUP), lookup);
+    call_wide(c, BUDDY_API_SET_STATE, [this, BUDDY_STATE_LOOKUP.into()])?;
+    let aries = c.lw(api.wrapping_add(BUDDY_ARIES));
+    let now = call_wide(c, PROTO_ARIES_TICK, [aries])?;
+    let deadline = (now as u32).wrapping_add(timeout);
+    c.sw(api.wrapping_add(BUDDY_CONNECT_DEADLINE), deadline.into());
+    c.sw(api.wrapping_add(BUDDY_PRESENCE_SHOW), u64::MAX);
+    Ok(0)
 }
 
 // --- BuddyApi_GetRoster. -----------------------------------------------------------------------
@@ -272,6 +262,7 @@ pub fn buddy_api_connect(
 /// `LobbyList* BuddyApi_GetRoster(BuddyApiT* api, RosterProc proc, void* data)` (0x3f0c90): the
 /// roster list. The first call creates it and asks the server for both lists.
 pub fn buddy_api_get_roster(c: &mut Cpu, this: u64, proc_: u64, data: u64) -> R<u64> {
+    /// The old frame: the lent requests keep their address.
     const FRAME: u32 = 0x180;
     const HASH_ENTRIES: u64 = 1000;
     const HASH_BUCKETS: u64 = 2000;
@@ -282,26 +273,24 @@ pub fn buddy_api_get_roster(c: &mut Cpu, this: u64, proc_: u64, data: u64) -> R<
     if list != 0 {
         return Ok(list);
     }
-    request_frame(c, FRAME, |c, sp| {
-        c.sw(api.wrapping_add(BUDDY_ROSTER_FN), proc_);
-        c.sw(api.wrapping_add(BUDDY_ROSTER_ARG), data);
-        c.g[V0][0] = 0;
-        let hash = call_wide(c, LOBBY_HASH_CREATE, [HASH_ENTRIES, HASH_BUCKETS])?;
-        c.sw(api.wrapping_add(BUDDY_ROSTER_HASH), hash);
-        let list = call_wide(c, LOBBY_LIST_CREATE, [LIST_ENTRIES, LIST_ENTRIES, 0])?;
-        c.sw(roster, list);
-        for (id, list) in [(1, LIST_BUDDIES), (2, LIST_IGNORED)] {
-            let mut record = TagRecord::new(REQUEST_SIZE);
-            record.set_string(c, KEY_RESOURCE, sx(api.wrapping_add(BUDDY_RESOURCE)))?;
-            record.set_string(c, KEY_LIST, list)?;
-            record.set_string(c, KEY_PRESENCE, YES)?;
-            c.g[V0][0] = record.set_number(c, KEY_ID, id)?;
-            send_record(c, this, sp, b"RGET", &record)?;
-        }
-        let list = c.lw(roster);
-        call_wide(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
-        Ok(c.lw(roster))
-    })
+    c.sw(api.wrapping_add(BUDDY_ROSTER_FN), proc_);
+    c.sw(api.wrapping_add(BUDDY_ROSTER_ARG), data);
+    c.g[V0][0] = 0;
+    let hash = call_wide(c, LOBBY_HASH_CREATE, [HASH_ENTRIES, HASH_BUCKETS])?;
+    c.sw(api.wrapping_add(BUDDY_ROSTER_HASH), hash);
+    let list = call_wide(c, LOBBY_LIST_CREATE, [LIST_ENTRIES, LIST_ENTRIES, 0])?;
+    c.sw(roster, list);
+    for (id, list) in [(1, LIST_BUDDIES), (2, LIST_IGNORED)] {
+        let mut record = TagRecord::new(REQUEST_SIZE);
+        record.set_string(c, KEY_RESOURCE, sx(api.wrapping_add(BUDDY_RESOURCE)))?;
+        record.set_string(c, KEY_LIST, list)?;
+        record.set_string(c, KEY_PRESENCE, YES)?;
+        c.g[V0][0] = record.set_number(c, KEY_ID, id)?;
+        lend(c, FRAME, |c, sp| send_record(c, this, sp, b"RGET", &record))?;
+    }
+    let list = c.lw(roster);
+    call_wide(c, LOBBY_LIST_MARK_DIRTY, [list, 1])?;
+    Ok(c.lw(roster))
 }
 
 // --- BuddyApi_Add and BuddyApi_Del. ------------------------------------------------------------
@@ -327,11 +316,12 @@ enum ListChange {
     Remove,
 }
 
-/// Tell the server that the player `entry` is added to or removed from `list`.
+/// Tell the server that the player `entry` is added to or removed from `list`. The request is
+/// lent at the bottom of `frame` bytes below `sp` (the caller's old frame, whose address it had).
 fn send_list_change(
     c: &mut Cpu,
     this: u64,
-    sp: u32,
+    frame: u32,
     change: ListChange,
     entry: u64,
     list: u64,
@@ -362,7 +352,7 @@ fn send_list_change(
     } else {
         record.set_string(c, KEY_USER, entry)?
     };
-    send_record(c, this, sp, kind, &record)
+    lend(c, frame, |c, sp| send_record(c, this, sp, kind, &record))
 }
 
 /// Copy a roster entry, delivering events where the original's copy loops do. Leaves the last
@@ -401,6 +391,7 @@ pub fn buddy_api_add(
     data: u64,
     timeout: u64,
 ) -> R<u64> {
+    /// The old frame: the lent requests keep their address.
     const FRAME: u32 = 0x160;
     const OP_ADD: u64 = 0;
     let api = this as u32;
@@ -412,48 +403,46 @@ pub fn buddy_api_add(
     if name.is_empty() || !valid_name(c, api, &name) {
         return Ok(BAD_NAME);
     }
-    request_frame(c, FRAME, |c, sp| {
-        let args = [this, OP_ADD, proc_, data, timeout];
-        call_wide(c, BUDDY_API_SET_PENDING_OP, args)?;
-        if c.lw(api.wrapping_add(BUDDY_ROSTER_LIST)) == 0 {
-            return Ok(0);
-        }
+    let args = [this, OP_ADD, proc_, data, timeout];
+    call_wide(c, BUDDY_API_SET_PENDING_OP, args)?;
+    if c.lw(api.wrapping_add(BUDDY_ROSTER_LIST)) == 0 {
+        return Ok(0);
+    }
+    let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
+    c.g[V0][0] = 0;
+    let found = call_wide(c, LOBBY_HASH_FIND_STR, [hash, entry])?;
+    let known = if found != 0 {
+        let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
+        let known = call_wide(c, LOBBY_LIST_GET_DATA, [list, found])? as u32;
+        let flags = c.lw(flags_at) | c.lw(known.wrapping_add(ENTRY_FLAGS));
+        c.sw(known.wrapping_add(ENTRY_FLAGS), flags);
+        known
+    } else {
+        let new = call_wide(c, LOBBY_MEM_ALLOC, [ROSTER_ENTRY_SIZE as u64])?;
+        copy_entry(c, new as u32, entry as u32);
+        let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
+        let node = call_wide(c, LOBBY_LIST_ADD, [list, new])?;
         let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
-        c.g[V0][0] = 0;
-        let found = call_wide(c, LOBBY_HASH_FIND_STR, [hash, entry])?;
-        let known = if found != 0 {
-            let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
-            let known = call_wide(c, LOBBY_LIST_GET_DATA, [list, found])? as u32;
-            let flags = c.lw(flags_at) | c.lw(known.wrapping_add(ENTRY_FLAGS));
-            c.sw(known.wrapping_add(ENTRY_FLAGS), flags);
-            known
-        } else {
-            let new = call_wide(c, LOBBY_MEM_ALLOC, [ROSTER_ENTRY_SIZE as u64])?;
-            copy_entry(c, new as u32, entry as u32);
-            let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
-            let node = call_wide(c, LOBBY_LIST_ADD, [list, new])?;
-            let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
-            call_wide(c, LOBBY_HASH_ADD_STR, [hash, new, node])?;
-            new as u32
-        };
-        c.sw(known.wrapping_add(ENTRY_REQUEST_ID), 0);
+        call_wide(c, LOBBY_HASH_ADD_STR, [hash, new, node])?;
+        new as u32
+    };
+    c.sw(known.wrapping_add(ENTRY_REQUEST_ID), 0);
 
-        for (flag, list) in [(ENTRY_BUDDY, LIST_BUDDIES), (ENTRY_IGNORED, LIST_IGNORED)] {
-            if c.lw(flags_at) & flag != 0 {
-                send_list_change(c, this, sp, ListChange::Add, entry, list)?;
-                let flags = c.lw(known.wrapping_add(ENTRY_FLAGS));
-                c.sw(known.wrapping_add(ENTRY_FLAGS), flags | ENTRY_PENDING);
-                let id = c.lw(api.wrapping_add(BUDDY_TICK));
-                c.sw(known.wrapping_add(ENTRY_REQUEST_ID), id);
-            }
+    for (flag, list) in [(ENTRY_BUDDY, LIST_BUDDIES), (ENTRY_IGNORED, LIST_IGNORED)] {
+        if c.lw(flags_at) & flag != 0 {
+            send_list_change(c, this, FRAME, ListChange::Add, entry, list)?;
+            let flags = c.lw(known.wrapping_add(ENTRY_FLAGS));
+            c.sw(known.wrapping_add(ENTRY_FLAGS), flags | ENTRY_PENDING);
+            let id = c.lw(api.wrapping_add(BUDDY_TICK));
+            c.sw(known.wrapping_add(ENTRY_REQUEST_ID), id);
         }
-        if c.lw(flags_at) & ENTRY_WATCHED != 0 {
-            let mut record = TagRecord::new(REQUEST_SIZE);
-            c.g[V0][0] = record.set_string(c, KEY_USER, entry)?;
-            send_record(c, this, sp, b"PADD", &record)?;
-        }
-        Ok(0)
-    })
+    }
+    if c.lw(flags_at) & ENTRY_WATCHED != 0 {
+        let mut record = TagRecord::new(REQUEST_SIZE);
+        c.g[V0][0] = record.set_string(c, KEY_USER, entry)?;
+        lend(c, FRAME, |c, sp| send_record(c, this, sp, b"PADD", &record))?;
+    }
+    Ok(0)
 }
 
 /// `int BuddyApi_Del(BuddyApiT* api, RosterEntry* entry, OpProc proc, void* data, int timeout)`
@@ -468,6 +457,7 @@ pub fn buddy_api_del(
     data: u64,
     timeout: u64,
 ) -> R<u64> {
+    /// The old frame: the lent requests keep their address.
     const FRAME: u32 = 0x170;
     const OP_REMOVE: u64 = 1;
     const ANY_LIST: u64 = ENTRY_BUDDY | ENTRY_IGNORED | ENTRY_TEMPORARY;
@@ -479,42 +469,40 @@ pub fn buddy_api_del(
     if !valid_name(c, api, &name) {
         return Ok(BAD_NAME);
     }
-    request_frame(c, FRAME, |c, sp| {
-        let args = [this, OP_REMOVE, proc_, data, timeout];
-        call_wide(c, BUDDY_API_SET_PENDING_OP, args)?;
-        let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
-        let node = call_wide(c, LOBBY_HASH_FIND_STR, [hash, entry])?;
-        if node == 0 {
-            return Ok(NO_ENTRY);
-        }
-        let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
-        c.g[V0][0] = NO_ENTRY;
-        let known = call_wide(c, LOBBY_LIST_GET_DATA, [list, node])? as u32;
-        let flags = c.lw(known.wrapping_add(ENTRY_FLAGS));
-        let removed = flags & c.lw((entry as u32).wrapping_add(ENTRY_FLAGS));
-        c.sw(known.wrapping_add(ENTRY_FLAGS), flags ^ removed);
+    let args = [this, OP_REMOVE, proc_, data, timeout];
+    call_wide(c, BUDDY_API_SET_PENDING_OP, args)?;
+    let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
+    let node = call_wide(c, LOBBY_HASH_FIND_STR, [hash, entry])?;
+    if node == 0 {
+        return Ok(NO_ENTRY);
+    }
+    let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
+    c.g[V0][0] = NO_ENTRY;
+    let known = call_wide(c, LOBBY_LIST_GET_DATA, [list, node])? as u32;
+    let flags = c.lw(known.wrapping_add(ENTRY_FLAGS));
+    let removed = flags & c.lw((entry as u32).wrapping_add(ENTRY_FLAGS));
+    c.sw(known.wrapping_add(ENTRY_FLAGS), flags ^ removed);
 
-        for (flag, list) in [(ENTRY_BUDDY, LIST_BUDDIES), (ENTRY_IGNORED, LIST_IGNORED)] {
-            if removed & flag != 0 {
-                send_list_change(c, this, sp, ListChange::Remove, entry, list)?;
-            }
+    for (flag, list) in [(ENTRY_BUDDY, LIST_BUDDIES), (ENTRY_IGNORED, LIST_IGNORED)] {
+        if removed & flag != 0 {
+            send_list_change(c, this, FRAME, ListChange::Remove, entry, list)?;
         }
-        if removed & ENTRY_WATCHED != 0 {
-            let mut record = TagRecord::new(REQUEST_SIZE);
-            record.set_string(c, KEY_RESOURCE, sx(api.wrapping_add(BUDDY_RESOURCE)))?;
-            c.g[V0][0] = record.set_string(c, KEY_USER, entry)?;
-            send_record(c, this, sp, b"PDEL", &record)?;
-        }
-        if c.lw(known.wrapping_add(ENTRY_FLAGS)) & ANY_LIST == 0 {
-            let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
-            c.g[V0][0] = ANY_LIST;
-            call_wide(c, LOBBY_HASH_DEL_STR, [hash, entry])?;
-            let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
-            let freed = call_wide(c, LOBBY_LIST_REMOVE, [list, node])?;
-            call_wide(c, LOBBY_MEM_FREE, [freed])?;
-        }
-        Ok(0)
-    })
+    }
+    if removed & ENTRY_WATCHED != 0 {
+        let mut record = TagRecord::new(REQUEST_SIZE);
+        record.set_string(c, KEY_RESOURCE, sx(api.wrapping_add(BUDDY_RESOURCE)))?;
+        c.g[V0][0] = record.set_string(c, KEY_USER, entry)?;
+        lend(c, FRAME, |c, sp| send_record(c, this, sp, b"PDEL", &record))?;
+    }
+    if c.lw(known.wrapping_add(ENTRY_FLAGS)) & ANY_LIST == 0 {
+        let hash = c.lw(api.wrapping_add(BUDDY_ROSTER_HASH));
+        c.g[V0][0] = ANY_LIST;
+        call_wide(c, LOBBY_HASH_DEL_STR, [hash, entry])?;
+        let list = c.lw(api.wrapping_add(BUDDY_ROSTER_LIST));
+        let freed = call_wide(c, LOBBY_LIST_REMOVE, [list, node])?;
+        call_wide(c, LOBBY_MEM_FREE, [freed])?;
+    }
+    Ok(0)
 }
 
 // --- BuddyApi_Disconnect. ----------------------------------------------------------------------
@@ -558,43 +546,44 @@ pub fn buddy_api_flush_roster(c: &mut Cpu, api: u32) -> R<()> {
         c.g[V0][0] = sx(list);
         return Ok(());
     }
-    with_frame(c, FLUSH_ROSTER_FRAME, |c, frame| -> R<()> {
-        loop {
-            let hash = rd32(c, api.wrapping_add(BUDDY_ROSTER_HASH));
-            gcall(c, LOBBY_HASH_POP_ANY, [hash])?;
-            let node = c.g[V0][0] as u32;
-            if node == 0 {
-                break;
-            }
-            let list = rd32(c, api.wrapping_add(BUDDY_ROSTER_LIST));
-            c.g[A0][0] = sx(list);
-            if back_edge_unwinds(c, FLUSH_ROSTER_REMOVE) {
-                return Err(Unwound);
-            }
-            gcall(c, LOBBY_LIST_REMOVE, [list, node])?;
-            let rec = c.g[V0][0] as u32;
-            gcall(c, LOBBY_MEM_FREE, [rec])?;
-        }
-        let proc_ = rd32(c, api.wrapping_add(BUDDY_ROSTER_FN));
-        if proc_ != 0 {
-            let list = rd32(c, api.wrapping_add(BUDDY_ROSTER_LIST));
-            let arg = rd32(c, api.wrapping_add(BUDDY_ROSTER_ARG));
-            wr32(c, frame, BUDDY_TYPE_ROST);
-            wr32(c, frame.wrapping_add(0xc), list);
-            wr32(c, frame.wrapping_add(0x4), 0);
-            wr32(c, frame.wrapping_add(0x8), 0);
-            gcall(c, proc_, [api, frame, arg, proc_])?;
-        }
+    loop {
         let hash = rd32(c, api.wrapping_add(BUDDY_ROSTER_HASH));
-        gcall(c, LOBBY_HASH_DESTROY, [hash])?;
-        wr32(c, api.wrapping_add(BUDDY_ROSTER_HASH), 0);
+        gcall(c, LOBBY_HASH_POP_ANY, [hash])?;
+        let node = c.g[V0][0] as u32;
+        if node == 0 {
+            break;
+        }
         let list = rd32(c, api.wrapping_add(BUDDY_ROSTER_LIST));
-        gcall(c, LOBBY_LIST_DESTROY, [list])?;
-        wr32(c, api.wrapping_add(BUDDY_ROSTER_FN), 0);
-        wr32(c, api.wrapping_add(BUDDY_ROSTER_LIST), 0);
-        wr32(c, api.wrapping_add(BUDDY_ROSTER_ARG), 0);
-        Ok(())
-    })
+        c.g[A0][0] = sx(list);
+        if back_edge_unwinds(c, FLUSH_ROSTER_REMOVE) {
+            return Err(Unwound);
+        }
+        gcall(c, LOBBY_LIST_REMOVE, [list, node])?;
+        let rec = c.g[V0][0] as u32;
+        gcall(c, LOBBY_MEM_FREE, [rec])?;
+    }
+    let proc_ = rd32(c, api.wrapping_add(BUDDY_ROSTER_FN));
+    if proc_ != 0 {
+        let list = rd32(c, api.wrapping_add(BUDDY_ROSTER_LIST));
+        let arg = rd32(c, api.wrapping_add(BUDDY_ROSTER_ARG));
+        // The callback reads the roster message through a pointer: lent for the call.
+        lend(c, 0x10, |c, message| {
+            wr32(c, message, BUDDY_TYPE_ROST);
+            wr32(c, message.wrapping_add(0xc), list);
+            wr32(c, message.wrapping_add(0x4), 0);
+            wr32(c, message.wrapping_add(0x8), 0);
+            gcall(c, proc_, [api, message, arg, proc_])
+        })?;
+    }
+    let hash = rd32(c, api.wrapping_add(BUDDY_ROSTER_HASH));
+    gcall(c, LOBBY_HASH_DESTROY, [hash])?;
+    wr32(c, api.wrapping_add(BUDDY_ROSTER_HASH), 0);
+    let list = rd32(c, api.wrapping_add(BUDDY_ROSTER_LIST));
+    gcall(c, LOBBY_LIST_DESTROY, [list])?;
+    wr32(c, api.wrapping_add(BUDDY_ROSTER_FN), 0);
+    wr32(c, api.wrapping_add(BUDDY_ROSTER_LIST), 0);
+    wr32(c, api.wrapping_add(BUDDY_ROSTER_ARG), 0);
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

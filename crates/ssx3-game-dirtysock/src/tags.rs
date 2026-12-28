@@ -14,6 +14,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -812,23 +813,10 @@ pub(crate) fn write_text(c: &mut Cpu, dst: u32, bytes: &[u8]) {
     c.sb(dst.wrapping_add(bytes.len() as u32), 0);
 }
 
-// Preserve the depth of the old call, growing the lend for unbounded names or values.
-pub(crate) fn lend_field(
-    c: &mut Cpu,
-    frame: u32,
-    offset: u32,
-    bytes: &[u8],
-    call: impl FnOnce(&mut Cpu, u32) -> R<u64>,
-) -> R<u64> {
-    let saved = c.g[SP][0];
-    let size = frame.max(offset + bytes.len() as u32 + 1);
-    let sp = (saved as u32).wrapping_sub(size) & !15;
-    c.g[SP][0] = sx(sp);
-    let at = sp.wrapping_add(offset);
-    write_text(c, at, bytes);
-    let result = call(c, at)?;
-    c.g[SP][0] = saved;
-    Ok(result)
+/// The bytes lent for `text` at `offset` in an old `frame`-byte frame (the address the old body
+/// gave it), grown for unbounded names or values.
+pub(crate) fn field_lend(frame: u32, offset: u32, text: &[u8]) -> u32 {
+    frame.max(offset + text.len() as u32 + 1)
 }
 
 fn field_call(c: &mut Cpu, target: u32, args: [u64; 3]) -> R<u64> {
@@ -885,21 +873,22 @@ impl TagRecord {
         before: impl FnOnce(u32) -> u64,
     ) -> R<u64> {
         match self {
-            Self::Guest { address, limit } => lend_field(c, frame, offset, &field, |c, at| {
-                c.g[V0][0] = before(at);
-                field_call(c, TAG_FIELD_SET_RAW, [*address, *limit, sx(at)])
-            }),
+            Self::Guest { address, limit } => {
+                lend(c, field_lend(frame, offset, &field), |c, sp| {
+                    let at = sp.wrapping_add(offset);
+                    write_text(c, at, &field);
+                    c.g[V0][0] = before(at);
+                    field_call(c, TAG_FIELD_SET_RAW, [*address, *limit, sx(at)])
+                })
+            }
             Self::Owned { bytes, limit } => Ok(store_field(c, bytes, *limit, &field)),
         }
     }
 
-    pub(crate) fn delete(&mut self, c: &mut Cpu, name: u64, frame: u32) -> R<u64> {
+    pub(crate) fn delete(&mut self, c: &mut Cpu, name: u64) -> R<u64> {
         match self {
             Self::Guest { address, .. } => {
-                let saved = c.g[SP][0];
-                c.g[SP][0] = sx((saved as u32).wrapping_sub(frame));
                 field_call(c, TAG_FIELD_DELETE, [*address, name, 0])?;
-                c.g[SP][0] = saved;
             }
             Self::Owned { bytes, .. } if name as u32 != 0 => {
                 let mut key = Vec::new();
@@ -983,9 +972,9 @@ impl TagRecord {
             };
             if event_due(c) {
                 if let Self::Guest { address, limit } = *self {
+                    // Resumed by the stack pointer the thread comes back on.
                     let sp = c.g[SP][0];
                     let ra = c.g[RA][0];
-                    c.g[SP][0] = sx((sp as u32).wrapping_sub(NUMBER_FRAME));
                     if crate::events::deliver_event(c, head) {
                         c.state::<PendingNumbers>().0.push(PendingNumber {
                             address,
@@ -998,7 +987,6 @@ impl TagRecord {
                         });
                         return Err(Unwound);
                     }
-                    c.g[SP][0] = sp;
                 } else {
                     deliver_event_here(c, head);
                 }
@@ -1144,20 +1132,17 @@ pub(crate) fn store_field(c: &mut Cpu, bytes: &mut Vec<u8>, limit: usize, field:
 /// Find a field by two optional name components. Only the joined name needs a lend.
 fn tag_field_find2(c: &mut Cpu, record: u64, prefix: u64, name: u64) -> R<u64> {
     if prefix == 0 || name == 0 {
-        let sp = c.g[SP][0];
-        c.g[SP][0] = sx((sp as u32).wrapping_sub(FIND2_FRAME));
-        let result = field_call(
+        return field_call(
             c,
             TAG_FIELD_FIND,
             [record, if prefix == 0 { name } else { prefix }, 0],
-        )?;
-        c.g[SP][0] = sp;
-        return Ok(result);
+        );
     }
     let mut joined = Vec::new();
     append_text(c, &mut joined, prefix as u32);
     append_text(c, &mut joined, name as u32);
-    lend_field(c, FIND2_FRAME, 0, &joined, |c, at| {
+    lend(c, field_lend(FIND2_FRAME, 0, &joined), |c, at| {
+        write_text(c, at, &joined);
         c.g[V0][0] = sx(at);
         field_call(c, TAG_FIELD_FIND, [record, sx(at), 0])
     })
@@ -1170,14 +1155,13 @@ fn a_tag_field_find2(c: &mut Cpu) {
 }
 fn a_tag_field_set_number(c: &mut Cpu) {
     if matches!(c.pc, DIVIDE_DIGITS | COPY_DIGITS) {
-        let sp = c.g[SP][0] as u32;
+        let sp = c.g[SP][0];
         let pending = &mut c.state::<PendingNumbers>().0;
         let i = pending
             .iter()
-            .rposition(|p| (p.sp as u32).wrapping_sub(NUMBER_FRAME) == sp)
+            .rposition(|p| p.sp == sp)
             .expect("resuming a suspended number");
         let saved = pending.remove(i);
-        c.g[SP][0] = saved.sp;
         let result = TagRecord::guest(saved.address, saved.limit).number_field(
             c,
             saved.field,
@@ -2173,7 +2157,7 @@ pub(crate) mod tests {
 }
 
 #[cfg(test)]
-pub(crate) use writer_tests::{journal_vectors, writer_fixture};
+pub(crate) use writer_tests::{journal_vectors, sp_token, writer_fixture};
 
 #[cfg(test)]
 mod writer_tests {
@@ -2259,10 +2243,22 @@ mod writer_tests {
         (entry.1)(c)
     }
 
+    /// `sp`, or an address on the stack, as the journal records it: anywhere in the stack window
+    /// below the fixture's `sp`, or at it, is one token (the originals open frames there; the
+    /// typed bodies lend only what a callee reads, #408).
+    pub(crate) fn sp_token(sp: u64) -> u64 {
+        let stack = crate::difftest::SP;
+        if sp == sx(sp as u32) && (stack - 0x4000..=stack).contains(&(sp as u32)) {
+            sx(stack)
+        } else {
+            sp
+        }
+    }
+
     fn journal_call(c: &mut Cpu, find: bool) {
         let p = arg(c, if find { 1 } else { 2 });
         c.sd(RESULT + 24, c.g[V0][0]);
-        c.sd(RESULT + 32, c.g[SP][0]);
+        c.sd(RESULT + 32, sp_token(c.g[SP][0]));
         c.sd(RESULT + 40, arg64(c, 0));
         c.sd(RESULT + 48, arg64(c, 1));
         if !find {
@@ -2332,7 +2328,7 @@ mod writer_tests {
     fn capture(c: &mut Cpu, f: GuestFn) {
         f(c);
         c.sd(RESULT, c.g[V0][0]);
-        c.sd(RESULT + 8, c.g[SP][0]);
+        c.sd(RESULT + 8, sp_token(c.g[SP][0]));
         c.sw(RESULT + 16, c.pc.into());
         c.sw(RESULT + 20, c.f[0].into());
         crate::tags::journal_vectors(c, RESULT + 0x100);
@@ -2929,7 +2925,7 @@ mod writer_tests {
         a_tag_field_find2(&mut c);
         let sp = crate::difftest::SP;
         assert_eq!(c.g[SP][0], sx(sp));
-        assert_eq!(c.ld(RESULT + 32), sx(sp - 528));
+        assert_eq!(c.ld(RESULT + 32), sx(sp));
         assert_eq!(c.ld(RESULT + 48), sx(sp - 528));
         assert_eq!(c.lbu(sp - 1), 0xaa);
         assert_eq!(c.lbu(SENT + 512), 0);
@@ -3012,7 +3008,7 @@ mod writer_tests {
         let stack = c.g[SP][0];
         let mut r = TagRecord::guest(sx(RECORD + 1), 99);
         assert_eq!(r.set_string(&mut c, sx(NAME), 0).unwrap(), 0);
-        assert_eq!(c.ld(RESULT + 32), stack - 0xa40);
+        assert_eq!(c.ld(RESULT + 32), stack);
         assert_eq!(c.ld(RESULT + 40), sx(RECORD + 1));
         assert_eq!(c.ld(RESULT + 48), sx(NAME));
         assert_eq!(c.g[A2][0], 0);
