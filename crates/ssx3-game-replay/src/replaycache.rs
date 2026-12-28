@@ -27,8 +27,8 @@ use ssx3_ee_rt::guest_struct::GuestField;
 use ssx3_game_base::race::metrix::RiderStats;
 use ssx3_game_base::race::{Ai, GameModule, read_rider};
 use ssx3_game_base::replay::{
-    FRAME_LIST_AT, FREE_FRAME_LIST_AT, HIGHLIGHTS_AT, read_frame, read_frame_list, read_highlight,
-    read_replay, with_frame, with_highlight, with_replay,
+    FRAME_LIST_AT, FREE_FRAME_LIST_AT, HIGHLIGHT_STRIDE, HIGHLIGHTS_AT, read_frame,
+    read_frame_list, read_highlight, read_replay, with_frame, with_highlight, with_replay,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -101,11 +101,13 @@ const INSTANT_REPLAY_MIN: i32 = 1000;
 const R_STATE: u32 = 0x0;
 #[cfg(test)]
 const R_BIT_COUNT: u32 = 0x10;
+#[cfg(test)]
 const R_LIVE_LIST: u32 = 0x3b0;
 #[cfg(test)]
 const R_LIVE_TAIL: u32 = 0x3b4;
 #[cfg(test)]
 const R_FREE_COUNT: u32 = 0x3c4;
+#[cfg(test)]
 const R_RECORD_TICK: u32 = 0x3cc;
 #[cfg(test)]
 const R_INSTANT_PENDING: u32 = 0x3d4;
@@ -123,6 +125,7 @@ const R_CHECKPOINT_MASKS: u32 = 0x5fc;
 const R_NEXT_FRAME: u32 = 0x604;
 #[cfg(test)]
 const R_END_REPLAY: u32 = 0x60c;
+#[cfg(test)]
 const R_REPLAY_ERROR: u32 = 0x610;
 #[cfg(test)]
 const R_AUTO_REPLAY: u32 = 0x61c;
@@ -131,6 +134,7 @@ const R_INSTANT_REPLAY: u32 = 0x620;
 /// `Replay` state 9: the menu is open.
 const STATE_MENU: u32 = 9;
 // A snapshot node.
+#[cfg(test)]
 const N_NEXT: u32 = 0x14;
 #[cfg(test)]
 const N_KEEP_HALF: u32 = 0x1c;
@@ -587,37 +591,30 @@ const SAVE_HEADER_RECORD: u32 = 0x28;
 
 // The highlight slots of a `Replay` (`0xb4` bytes each from `+0x494`; the slot's snapshot node
 // is at `+0xb0` of it).
+#[cfg(test)]
 const SLOT_SIZE: u32 = 0xb4;
 #[cfg(test)]
 const R_SLOT_NODE: u32 = 0x544;
 /// A snapshot node: the per-slot highlight bits and the values per slot (`+0x20 + 4 * slot`).
 const N_VALUES: u32 = 0x20;
-/// `Replay` fields the header record copies (`+0x18`, `+0x610`, `+0x3c8`, `+0x3cc`) and the live
-/// snapshot the save skips.
-const R_SAVE_FIELD_A: u32 = 0x18;
-const R_RECORD_A: u32 = 0x3c8;
+#[cfg(test)]
 const R_LIVE_SKIP: u32 = 0x3d0;
-// The save writer's state in a `Replay`.
-const SV_STATE: u32 = 0x638;
-const SV_BLOCK: u32 = 0x63c;
+/// The size sum and checksum words of the save writer (`write_check_sum`).
+const WRITE_CHECK_SUM_AT: u32 = 0x680;
+#[cfg(test)]
 const SV_HEADER: u32 = 0x640;
+#[cfg(test)]
 const SV_SRC: u32 = 0x644;
+#[cfg(test)]
 const SV_LEFT: u32 = 0x648;
+#[cfg(test)]
 const SV_USED: u32 = 0x64c;
+#[cfg(test)]
 const SV_DST: u32 = 0x650;
-const SV_CACHE_INDEX: u32 = 0x654;
-const SV_CACHE_COUNT: u32 = 0x658;
-const SV_SNAPSHOT: u32 = 0x65c;
-const SV_PENDING: u32 = 0x660;
-const SV_PENDING_SIZE: u32 = 0x664;
-const SV_FRAMES: u32 = 0x668;
-const SV_CACHE_PENDING: u32 = 0x66c;
-const SV_CACHE_PENDING_SIZE: u32 = 0x670;
-const SV_CACHE_HEADER: u32 = 0x674;
+#[cfg(test)]
 const SV_WRITTEN: u32 = 0x678;
+#[cfg(test)]
 const SV_PADDING: u32 = 0x67c;
-const SV_SIZE_SUM: u32 = 0x680;
-const SV_CHECKSUM: u32 = 0x684;
 
 /// `int Replay_CountHighlights(replay, slot, positive)` (0x270bd8): how many live snapshots
 /// carry `slot`'s bit in the byte at `+0x1e` and have a positive (`positive != 0`) or negative
@@ -667,7 +664,10 @@ pub fn replay_get_max_highlights(c: &mut Cpu, replay: u32, positive: u32) -> u32
 /// a kept one that brings the slot's count to the maximum evicts the weakest highlight (that node
 /// loses the slot's bit). Finally the slot is detached.
 pub fn replay_end_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32, mode: u32) -> R<()> {
-    let slot_ptr = replay.wrapping_add(slot.wrapping_mul(SLOT_SIZE).wrapping_add(HIGHLIGHTS_AT));
+    let slot_ptr = replay.wrapping_add(
+        slot.wrapping_mul(HIGHLIGHT_STRIDE)
+            .wrapping_add(HIGHLIGHTS_AT),
+    );
     if read_highlight(c, slot_ptr, |h| h.frame) == 0 {
         return Ok(());
     }
@@ -693,8 +693,10 @@ pub fn replay_end_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32, mode
 /// replay is running (state word zero).
 pub fn replay_cancel_highlight(c: &mut Cpu, replay: u32, slot: u32) -> R<()> {
     if read_replay(c, replay, |r| r.state) == 0 {
-        let slot_ptr =
-            replay.wrapping_add(slot.wrapping_mul(SLOT_SIZE).wrapping_add(HIGHLIGHTS_AT));
+        let slot_ptr = replay.wrapping_add(
+            slot.wrapping_mul(HIGHLIGHT_STRIDE)
+                .wrapping_add(HIGHLIGHTS_AT),
+        );
         gcall(c, HIGHLIGHT_SLOT_CLEAR, [slot_ptr])?;
     }
     Ok(())
@@ -705,7 +707,7 @@ pub fn replay_cancel_highlight(c: &mut Cpu, replay: u32, slot: u32) -> R<()> {
 pub fn replay_clear_all_highlights(c: &mut Cpu, replay: u32) -> R<()> {
     if read_replay(c, replay, |r| r.state) == 0 {
         for i in 0..2 {
-            let slot_ptr = replay.wrapping_add(HIGHLIGHTS_AT + SLOT_SIZE * i);
+            let slot_ptr = replay.wrapping_add(HIGHLIGHTS_AT + HIGHLIGHT_STRIDE * i);
             gcall(c, HIGHLIGHT_SLOT_CLEAR, [slot_ptr])?;
         }
     }
@@ -716,26 +718,23 @@ pub fn replay_clear_all_highlights(c: &mut Cpu, replay: u32) -> R<()> {
 /// (every field to zero, the checksum to `0xdeadbeef`).
 pub fn replay_begin_save(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, REPLAY_ALLOC_SAVE_BUFFERS, [this])?;
-    for off in [
-        SV_STATE,
-        SV_SRC,
-        SV_LEFT,
-        SV_USED,
-        SV_DST,
-        SV_CACHE_INDEX,
-        SV_CACHE_COUNT,
-        SV_SNAPSHOT,
-        SV_PENDING,
-        SV_PENDING_SIZE,
-        SV_CACHE_PENDING,
-        SV_CACHE_HEADER,
-        SV_WRITTEN,
-        SV_PADDING,
-        SV_SIZE_SUM,
-    ] {
-        wr32(c, this.wrapping_add(off), 0);
-    }
-    wr32(c, this.wrapping_add(SV_CHECKSUM), SAVE_CHECKSUM_START);
+    with_replay(c, this, |r| {
+        r.write_state = 0;
+        r.write_src = 0;
+        r.write_src_size = 0;
+        r.write_size = 0;
+        r.write_data = 0;
+        r.write_index = 0;
+        r.write_index_max = 0;
+        r.write_frame = 0;
+        r.write_block_data = 0;
+        r.write_block_data_size = 0;
+        r.write_cmd_frame = 0;
+        r.write_cache_save = 0;
+        r.write_save_size = 0;
+        r.write_remaining = 0;
+        r.write_check_sum = [0, SAVE_CHECKSUM_START];
+    });
     Ok(())
 }
 
@@ -747,116 +746,116 @@ pub fn replay_alloc_save_buffers(c: &mut Cpu, this: u32) -> R<()> {
         OPERATOR_NEW_TAGGED,
         [SAVE_BLOCK_SIZE, SAVE_TAG_BLOCK, SAVE_ALLOC_FLAGS, 0],
     )?;
-    wr32(c, this.wrapping_add(SV_BLOCK), block);
+    with_replay(c, this, |r| r.write_block = block);
     let header = gcall(
         c,
         OPERATOR_NEW_NAMED,
         [SAVE_HEADER_SIZE, SAVE_TAG_HEADER, SAVE_ALLOC_FLAGS, 0],
     )?;
-    wr32(c, this.wrapping_add(SV_HEADER), header);
+    with_replay(c, this, |r| r.write_tmp = header);
     Ok(())
 }
 
 /// `void Replay_FreeSaveBuffers(replay)` (0x270f78): delete the output block, free the header
 /// buffer when there is one, and clear both pointers.
 pub fn replay_free_save_buffers(c: &mut Cpu, this: u32) -> R<()> {
-    let block = rd32(c, this.wrapping_add(SV_BLOCK));
+    let block = read_replay(c, this, |r| r.write_block);
     gcall(c, BUILTIN_DELETE, [block])?;
-    let header = rd32(c, this.wrapping_add(SV_HEADER));
+    let header = read_replay(c, this, |r| r.write_tmp);
     if header != 0 {
         gcall(c, EA_MEM_FREE, [header])?;
     }
-    wr32(c, this.wrapping_add(SV_HEADER), 0);
-    wr32(c, this.wrapping_add(SV_BLOCK), 0);
+    with_replay(c, this, |r| {
+        r.write_tmp = 0;
+        r.write_block = 0;
+    });
     Ok(())
 }
 
 /// `void Replay_FlushSaveOutput(replay)` (0x270fc0): copy as much of the pending source as fits
 /// into the 16 KB output block (`min(0x4000 - used, left)` bytes) and advance the cursors.
 pub fn replay_flush_save_output(c: &mut Cpu, this: u32) -> R<()> {
-    let src = rd32(c, this.wrapping_add(SV_SRC));
-    if src == 0 {
+    let (src, left, used, dst) = read_replay(c, this, |r| {
+        (r.write_src, r.write_src_size, r.write_size, r.write_data)
+    });
+    if src == 0 || left <= 0 {
         return Ok(());
     }
-    let left = rd32(c, this.wrapping_add(SV_LEFT)) as i32;
-    if left <= 0 {
-        return Ok(());
-    }
-    let used = rd32(c, this.wrapping_add(SV_USED));
-    let space = SAVE_BLOCK_SIZE.wrapping_sub(used) as i32;
+    let space = SAVE_BLOCK_SIZE.wrapping_sub(used as u32) as i32;
     let n = if space < left { space } else { left };
     if n <= 0 {
         return Ok(());
     }
     let n = n as u32;
-    let dst = rd32(c, this.wrapping_add(SV_DST));
     gcall(c, EA_MEM_COPY, [dst, src, n])?;
-    let dst = rd32(c, this.wrapping_add(SV_DST));
-    let src = rd32(c, this.wrapping_add(SV_SRC));
-    let left = rd32(c, this.wrapping_add(SV_LEFT));
-    let used = rd32(c, this.wrapping_add(SV_USED));
-    wr32(c, this.wrapping_add(SV_DST), dst.wrapping_add(n));
-    wr32(c, this.wrapping_add(SV_SRC), src.wrapping_add(n));
-    wr32(c, this.wrapping_add(SV_USED), used.wrapping_add(n));
-    wr32(c, this.wrapping_add(SV_LEFT), left.wrapping_sub(n));
+    with_replay(c, this, |r| {
+        r.write_data = r.write_data.wrapping_add(n);
+        r.write_src = r.write_src.wrapping_add(n);
+        r.write_size = r.write_size.wrapping_add(n as i32);
+        r.write_src_size = r.write_src_size.wrapping_sub(n as i32);
+    });
     Ok(())
 }
 
 /// `void Replay_SaveEmit(replay, data, size)` (0x271058): account `size` bytes at `data` as the
 /// next piece to write: the size sum (`+0x680`) grows by `size`, the checksum (`+0x684`) by the
 /// signed bytes, the source and its length become `data` and `size`, the total written grows.
-/// (The checksum is summed locally and stored once.)
+/// (The checksum is summed locally and stored once.) The bytes at `data` stay guest bytes.
 pub fn replay_save_emit(c: &mut Cpu, this: u32, data: u32, size: u32) {
-    let sum_size = rd32(c, this.wrapping_add(SV_SIZE_SUM)).wrapping_add(size);
-    wr32(c, this.wrapping_add(SV_SIZE_SUM), sum_size);
+    let mut sum = read_replay(c, this, |r| r.write_check_sum[1]);
     if (size as i32) > 0 {
-        let mut sum = rd32(c, this.wrapping_add(SV_CHECKSUM));
         for i in 0..size {
             sum = sum.wrapping_add(c.lb(data.wrapping_add(i)) as u32);
         }
-        wr32(c, this.wrapping_add(SV_CHECKSUM), sum);
     }
-    let written = rd32(c, this.wrapping_add(SV_WRITTEN)).wrapping_add(size);
-    wr32(c, this.wrapping_add(SV_SRC), data);
-    wr32(c, this.wrapping_add(SV_LEFT), size);
-    wr32(c, this.wrapping_add(SV_WRITTEN), written);
+    with_replay(c, this, |r| {
+        r.write_check_sum[0] = r.write_check_sum[0].wrapping_add(size);
+        r.write_check_sum[1] = sum;
+        r.write_src = data;
+        r.write_src_size = size as i32;
+        r.write_save_size = r.write_save_size.wrapping_add(size as i32);
+    });
 }
 
 /// `void Replay_SaveBuildHeader(replay)` (0x271228): fill the header record in the header
 /// buffer (snapshot count, the replay's counters, the rider count, magic), let the AI library
 /// write its sync words after it, reset the source and go to the next state.
 pub fn replay_save_build_header(c: &mut Cpu, this: u32) -> R<()> {
-    let header = rd32(c, this.wrapping_add(SV_HEADER));
+    let header = read_replay(c, this, |r| r.write_tmp);
     let count = gcall(c, REPLAY_COUNT_SAVE_SNAPSHOTS, [this])?;
     wr32(c, header.wrapping_add(4), count);
     let world = world_ptr(c);
-    let word = rd32(c, this.wrapping_add(R_SAVE_FIELD_A));
-    wr32(c, header.wrapping_add(8), word);
-    let word = rd32(c, this.wrapping_add(R_REPLAY_ERROR));
-    wr32(c, header.wrapping_add(0xc), word);
-    let word = rd32(c, this.wrapping_add(R_RECORD_A));
-    wr32(c, header.wrapping_add(0x10), word);
-    let word = rd32(c, this.wrapping_add(R_RECORD_TICK));
-    wr32(c, header.wrapping_add(0x14), word);
+    let (ticks, error, record, end_record) = read_replay(c, this, |r| {
+        (
+            r.save_frame_ticks as u32,
+            r.replay_error,
+            r.record_tick as u32,
+            r.end_record_tick as u32,
+        )
+    });
+    wr32(c, header.wrapping_add(8), ticks);
+    wr32(c, header.wrapping_add(0xc), error);
+    wr32(c, header.wrapping_add(0x10), record);
+    wr32(c, header.wrapping_add(0x14), end_record);
     let riders = c.read_object::<Ai, _>(world, |a| a.players_allocated) as u32;
     wr32(c, header, SAVE_MAGIC);
     wr32(c, header.wrapping_add(0x18), riders);
     c.release_object(world);
     gcall(c, AI_GET_SYNC_WORDS, [world, header.wrapping_add(0x20)])?;
-    wr32(c, this.wrapping_add(SV_SRC), 0);
-    wr32(c, this.wrapping_add(SV_LEFT), 0);
-    let state = rd32(c, this.wrapping_add(SV_STATE));
-    wr32(c, this.wrapping_add(SV_STATE), state.wrapping_add(1));
+    with_replay(c, this, |r| {
+        r.write_src = 0;
+        r.write_src_size = 0;
+        r.write_state = r.write_state.wrapping_add(1);
+    });
     Ok(())
 }
 
 /// `void Replay_SaveWriteHeader(replay)` (0x2712c0): emit the 0x28 byte header record and go to
 /// the next state.
 pub fn replay_save_write_header(c: &mut Cpu, this: u32) -> R<()> {
-    let header = rd32(c, this.wrapping_add(SV_HEADER));
+    let header = read_replay(c, this, |r| r.write_tmp);
     gcall(c, REPLAY_SAVE_EMIT, [this, header, SAVE_HEADER_RECORD])?;
-    let state = rd32(c, this.wrapping_add(SV_STATE));
-    wr32(c, this.wrapping_add(SV_STATE), state.wrapping_add(1));
+    with_replay(c, this, |r| r.write_state = r.write_state.wrapping_add(1));
     Ok(())
 }
 
@@ -865,93 +864,90 @@ pub fn replay_save_write_header(c: &mut Cpu, this: u32) -> R<()> {
 /// the next one (as the compiled loop does). The cursor word (`+0x65c`) ends at zero.
 pub fn replay_count_save_snapshots(c: &mut Cpu, this: u32) -> u32 {
     let mut count: u32 = 0;
-    let mut node = rd32(c, this.wrapping_add(R_LIVE_LIST));
+    let mut node = read_frame_list(c, this.wrapping_add(FRAME_LIST_AT), |l| l.tail);
     if node != 0 {
-        let skip = rd32(c, this.wrapping_add(R_LIVE_SKIP));
+        let skip = read_replay(c, this, |r| r.save_frame);
         loop {
             if node != skip {
                 count = count.wrapping_add(1);
             } else {
-                node = rd32(c, node.wrapping_add(N_NEXT));
+                node = read_frame(c, node, |f| f.next);
             }
             if node == 0 {
                 break;
             }
-            node = rd32(c, node.wrapping_add(N_NEXT));
+            node = read_frame(c, node, |f| f.next);
             if node == 0 {
                 break;
             }
         }
     }
-    wr32(c, this.wrapping_add(SV_SNAPSHOT), 0);
+    with_replay(c, this, |r| r.write_frame = 0);
     count
 }
 
 /// `void Replay_SaveBeginSnapshots(replay)` (0x271348): the cursor (`+0x65c`) starts at the first
 /// live snapshot (the next one when the first is the one at `+0x3d0`), the snapshot phase starts.
 pub fn replay_save_begin_snapshots(c: &mut Cpu, this: u32) {
-    let first = rd32(c, this.wrapping_add(R_LIVE_LIST));
-    let skip = rd32(c, this.wrapping_add(R_LIVE_SKIP));
+    let first = read_frame_list(c, this.wrapping_add(FRAME_LIST_AT), |l| l.tail);
+    let skip = read_replay(c, this, |r| r.save_frame);
     let mut cursor = first;
     if first == skip {
-        cursor = rd32(c, first.wrapping_add(N_NEXT));
+        cursor = read_frame(c, first, |f| f.next);
     }
-    wr32(c, this.wrapping_add(SV_SNAPSHOT), cursor);
-    let state = rd32(c, this.wrapping_add(SV_STATE));
-    wr32(c, this.wrapping_add(SV_FRAMES), 0);
-    wr32(c, this.wrapping_add(SV_PENDING), 0);
-    wr32(c, this.wrapping_add(SV_STATE), state.wrapping_add(1));
-    wr32(c, this.wrapping_add(SV_SRC), 0);
-    wr32(c, this.wrapping_add(SV_LEFT), 0);
+    with_replay(c, this, |r| {
+        r.write_frame = cursor;
+        r.write_frame_count = 0;
+        r.write_block_data = 0;
+        r.write_state = r.write_state.wrapping_add(1);
+        r.write_src = 0;
+        r.write_src_size = 0;
+    });
 }
 
 /// `void Replay_SaveBeginCaches(replay)` (0x2714e0): the cache phase (two caches), the state
 /// advances and the cache cursors clear.
 pub fn replay_save_begin_caches(c: &mut Cpu, this: u32) {
-    let state = rd32(c, this.wrapping_add(SV_STATE));
-    wr32(c, this.wrapping_add(SV_CACHE_COUNT), 2);
-    wr32(c, this.wrapping_add(SV_CACHE_INDEX), 0);
-    wr32(c, this.wrapping_add(SV_STATE), state.wrapping_add(1));
-    wr32(c, this.wrapping_add(SV_CACHE_HEADER), 0);
-    wr32(c, this.wrapping_add(SV_CACHE_PENDING), 0);
-    wr32(c, this.wrapping_add(SV_CACHE_PENDING_SIZE), 0);
-    wr32(c, this.wrapping_add(SV_SRC), 0);
-    wr32(c, this.wrapping_add(SV_LEFT), 0);
+    with_replay(c, this, |r| {
+        r.write_index_max = 2;
+        r.write_index = 0;
+        r.write_state = r.write_state.wrapping_add(1);
+        r.write_cache_save = 0;
+        r.write_cmd_frame = 0;
+        r.write_cmd_frame_size = 0;
+        r.write_src = 0;
+        r.write_src_size = 0;
+    });
 }
 
 /// `void Replay_SaveComputePadding(replay)` (0x271620): zero the header buffer and set the
 /// padding to what is left of the 0x7fff8 byte save after what was written and the library's save
 /// data; go to the next state.
 pub fn replay_save_compute_padding(c: &mut Cpu, this: u32) -> R<()> {
-    let header = rd32(c, this.wrapping_add(SV_HEADER));
+    let header = read_replay(c, this, |r| r.write_tmp);
     gcall(c, EA_MEM_SET, [header, 0, SAVE_HEADER_SIZE])?;
     let library = gcall(c, BELIBRARY_GET_INSTANCE, [0u32; 0])?;
     let library_size = gcall(c, BELIBRARY_GET_SAVE_DATA_SIZE, [library])?;
-    let written = rd32(c, this.wrapping_add(SV_WRITTEN));
-    let state = rd32(c, this.wrapping_add(SV_STATE));
-    let used = library_size.wrapping_add(written);
-    wr32(c, this.wrapping_add(SV_STATE), state.wrapping_add(1));
-    wr32(
-        c,
-        this.wrapping_add(SV_PADDING),
-        SAVE_TOTAL_BYTES.wrapping_sub(used),
-    );
+    with_replay(c, this, |r| {
+        let used = library_size.wrapping_add(r.write_save_size as u32);
+        r.write_state = r.write_state.wrapping_add(1);
+        r.write_remaining = SAVE_TOTAL_BYTES.wrapping_sub(used) as i32;
+    });
     Ok(())
 }
 
 /// `void Replay_SaveWritePadding(replay)` (0x271688): emit up to 0x4000 bytes of the zeroed
 /// header buffer as padding, or go to the next state when none is left.
 pub fn replay_save_write_padding(c: &mut Cpu, this: u32) -> R<()> {
-    let left = rd32(c, this.wrapping_add(SV_PADDING)) as i32;
+    let (left, header) = read_replay(c, this, |r| (r.write_remaining, r.write_tmp));
     if left <= 0 {
-        let state = rd32(c, this.wrapping_add(SV_STATE));
-        wr32(c, this.wrapping_add(SV_STATE), state.wrapping_add(1));
+        with_replay(c, this, |r| r.write_state = r.write_state.wrapping_add(1));
     } else {
         let n = (if left < 0x4001 { left } else { 0x4000 }) as u32;
-        let header = rd32(c, this.wrapping_add(SV_HEADER));
         gcall(c, REPLAY_SAVE_EMIT, [this, header, n])?;
-        let left = rd32(c, this.wrapping_add(SV_PADDING));
-        wr32(c, this.wrapping_add(SV_PADDING), left.wrapping_sub(n));
+        with_replay(c, this, |r| {
+            r.write_remaining = r.write_remaining.wrapping_sub(n as i32)
+        });
     }
     Ok(())
 }
@@ -959,12 +955,18 @@ pub fn replay_save_write_padding(c: &mut Cpu, this: u32) -> R<()> {
 /// `void Replay_SaveWriteFooter(replay)` (0x271708): copy the size sum and the checksum
 /// (`+0x680`, 8 bytes) into the header buffer, emit them and go to the next state.
 pub fn replay_save_write_footer(c: &mut Cpu, this: u32) -> R<()> {
-    let header = rd32(c, this.wrapping_add(SV_HEADER));
-    gcall(c, EA_MEM_COPY, [header, this.wrapping_add(SV_SIZE_SUM), 8])?;
-    let header = rd32(c, this.wrapping_add(SV_HEADER));
+    let header = read_replay(c, this, |r| r.write_tmp);
+    // The copy reads the two typed words by address.
+    c.peek_span(this.wrapping_add(WRITE_CHECK_SUM_AT), 8, |c| {
+        gcall(
+            c,
+            EA_MEM_COPY,
+            [header, this.wrapping_add(WRITE_CHECK_SUM_AT), 8],
+        )
+    })?;
+    let header = read_replay(c, this, |r| r.write_tmp);
     gcall(c, REPLAY_SAVE_EMIT, [this, header, 8])?;
-    let state = rd32(c, this.wrapping_add(SV_STATE));
-    wr32(c, this.wrapping_add(SV_STATE), state.wrapping_add(1));
+    with_replay(c, this, |r| r.write_state = r.write_state.wrapping_add(1));
     Ok(())
 }
 
@@ -2952,7 +2954,10 @@ pub fn replay_begin_highlight(c: &mut Cpu, replay: u32, slot: u32, data: u32) ->
     if read_replay(c, replay, |r| r.state) != 0 {
         return Ok(());
     }
-    let slot_ptr = replay.wrapping_add(slot.wrapping_mul(SLOT_SIZE).wrapping_add(HIGHLIGHTS_AT));
+    let slot_ptr = replay.wrapping_add(
+        slot.wrapping_mul(HIGHLIGHT_STRIDE)
+            .wrapping_add(HIGHLIGHTS_AT),
+    );
     if read_highlight(c, slot_ptr, |h| h.frame) != 0 {
         return Ok(());
     }
@@ -4545,6 +4550,7 @@ mod tests {
             &|c, r, _| {
                 arm2(c);
                 fill(c, r, REPLAY + 0x630, 0x20);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4561,6 +4567,7 @@ mod tests {
             &|c, r, _| {
                 arm2(c);
                 fill(c, r, REPLAY + 0x630, 0x20);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4579,6 +4586,7 @@ mod tests {
                 fill(c, r, REPLAY + 0x630, 0x20);
                 let header = zero_or_word(r);
                 put32(c, REPLAY + SV_HEADER, header);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4603,6 +4611,7 @@ mod tests {
                 let used = pick(r, &[0, 0x10, 0x3ff0, 0x4000, 0x4010, 0x1000, 0x2fe0]);
                 put32(c, REPLAY + SV_USED, used);
                 put32(c, REPLAY + SV_DST, SAVE_DST);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4622,6 +4631,7 @@ mod tests {
                 fill(c, r, SAVE_BYTES, 0x100);
                 let data = pick(r, &[SAVE_BYTES, SAVE_BYTES + 3, SAVE_BYTES + 0x40]);
                 let size = pick(r, &[0, 1, 7, 40, 0x100, 0x1f3, 0xffff_fff0, 0x8000_0000]);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY, data, size]);
             },
         );
@@ -4643,6 +4653,7 @@ mod tests {
                 let riders = ids(r);
                 world_with(c, r, count, &riders);
                 put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4658,6 +4669,7 @@ mod tests {
             &|c, r, _| {
                 arm2(c);
                 fill(c, r, REPLAY + 0x630, 0x20);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4678,6 +4690,11 @@ mod tests {
             let k = r.next_u32() % 7;
             let skip = pick(r, &[0, NODES + 0x100 * k, NODES + 0x100 * k, 0x1234]);
             put32(c, REPLAY + R_LIVE_SKIP, skip);
+            maybe_stale::<Replay>(c, r, REPLAY);
+            maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
+            for i in 0..6 {
+                maybe_stale::<ReplayFrame>(c, r, NODES + 0x100 * i);
+            }
             args(c, &[REPLAY]);
         });
     }
@@ -4702,6 +4719,11 @@ mod tests {
                 }
                 put32(c, REPLAY + R_LIVE_LIST, first);
                 put32(c, REPLAY + R_LIVE_SKIP, skip);
+                maybe_stale::<Replay>(c, r, REPLAY);
+                maybe_stale::<ReplayFrameList>(c, r, REPLAY + FRAME_LIST_AT);
+                for i in 0..3 {
+                    maybe_stale::<ReplayFrame>(c, r, NODES + 0x100 * i);
+                }
                 args(c, &[REPLAY]);
             },
         );
@@ -4716,6 +4738,7 @@ mod tests {
             40,
             &|c, r, _| {
                 fill(c, r, REPLAY + 0x630, 0x20);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4736,6 +4759,7 @@ mod tests {
                 let written = pick(r, &[0, 0x1000, 0x7_0000, word, 0xffff_fff0]);
                 put32(c, REPLAY + SV_WRITTEN, written);
                 put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4758,6 +4782,7 @@ mod tests {
                 );
                 put32(c, REPLAY + SV_PADDING, left);
                 put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
@@ -4774,6 +4799,7 @@ mod tests {
                 arm2(c);
                 fill(c, r, REPLAY + 0x630, 0x20);
                 put32(c, REPLAY + SV_HEADER, SAVE_HEADER_BUF);
+                maybe_stale::<Replay>(c, r, REPLAY);
                 args(c, &[REPLAY]);
             },
         );
