@@ -33,6 +33,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,32 +83,12 @@ const BM_ASYNC_VPTR: u32 = 0x01d4;
 const BM_MON: u32 = 0x01d8;
 const BM_SOUND_SYS_PTR: u32 = 0x01d8;
 const BM_MONITOR_VPTR: u32 = 0x0ab0;
-const BM_BANKS: u32 = 0x0acc;
 /// `cBankInstance::mBankStatus`/stride; the bank array element size and new[] cookie.
 const BANK_STRIDE: u32 = 0x60;
 const BANK_ARRAY_COOKIE: u32 = 0x10;
-/// `cBankManager::mInst` as seen from the manager base (`mon + MON_INST`).
-const BM_INST: u32 = 0x01f4;
-
 /// `cBankMonitor` / `cSndPlayOpts` fields, relative to the monitor base (`man + 0x1d8`).
 const MON_DEFAULT: u32 = 0x04;
-const MON_INST: u32 = 0x1c;
-const MON_CURRENT: u32 = 0x20;
-const MON_POSITION: u32 = 0x24;
-const MON_POS_STATIC: u32 = 0x34;
-const MON_BASE_VOL: u32 = 0x38;
-const MON_VOL_CONTROL: u32 = 0x3c;
 const MON_CALLBACK: u32 = 0x40;
-const MON_PTR: u32 = 0x60;
-const MON_VIEWPORT: u32 = 0x64;
-const MON_VANISH: u32 = 0x68;
-const MON_RADIUS: u32 = 0x6c;
-const MON_DELAY: u32 = 0x70;
-const MON_EXTERNAL_VOL: u32 = 0x74;
-const MON_MAP_TO_MAX_VOL: u32 = 0x78;
-const MON_CLOSE_ON_END: u32 = 0x7c;
-const MON_TWO_PLAYER_PAN: u32 = 0x80;
-const MON_TWO_PLAYER_SIDE: u32 = 0x84;
 
 /// `SNDPLAYOPTS` (the play-option record copied from `mDefault`) and `cDelayOpts`.
 const PLAY_OPT_SIZE: u32 = 0x18;
@@ -121,26 +104,19 @@ const CUE_DATA3: u32 = 0x24;
 // --- Guest data: cSSXAudio / cController / cMusicSys. ----------------------------------------
 
 const AUDIO_MUSIC_PART: u32 = 0x0118;
-const AUDIO_SONG_INSTANCE: u32 = 0x0520;
 const AUDIO_MUSIC_VPTR: u32 = 0x5558;
 const AUDIO_OVERLAY_LEVEL: u32 = 0x60a0;
-const AUDIO_SONG_NUM: u32 = 0x0508;
-const AUDIO_RADIO_MODE: u32 = 0x608c;
-const AUDIO_SAVED_SONG_NUM: u32 = 0x62ac;
-const AUDIO_DJ_SPEECH: u32 = 0x62b8;
-const AUDIO_COUNTDOWN: u32 = 0x6250;
-const AUDIO_MUSIC_STATE: u32 = 0x629c;
 
-/// Music-event state fields of `cSSXAudio`.
-const MT_IN_BIG_CHALLENGE: u32 = 0x5fd4;
-const MT_BIG_CHALLENGE_STARTING: u32 = 0x5fd8;
-const MT_CUE_ID: u32 = 0x623c;
-const MT_CUE_EXTRA: u32 = 0x6240;
-const MT_MUSIC_OWNER: u32 = 0x62a0;
-const MT_REQUEST_PENDING: u32 = 0x6274;
-const MT_REQUEST: u32 = 0x6278;
+/// Fields of the music event (`cMonitorInstance`'s `mData1`/`mData2`).
 const MT_EVENT_DATA1: u32 = 0x1c;
 const MT_EVENT_DATA2: u32 = 0x20;
+
+/// A word of the timer record `event` (`monitor_instance[i]` of the audio system), handed to its
+/// callback by address.
+fn event_word(c: &mut Cpu, event: u32, offset: u32) -> u32 {
+    let at = event.wrapping_add(offset);
+    c.peek_at(&[at], |c| rd(c, at))
+}
 
 /// `cSongInstance` / `cSongConfiguration` fields.
 const SONG_CONFIG: u32 = 0x00;
@@ -197,6 +173,27 @@ fn rd(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
+}
+
+/// Read the audio system around the bank manager at `man` (the bank manager's `this`; the bank
+/// monitor and its play options sit at `man + BM_MON`).
+fn bm<R>(c: &mut Cpu, man: u32, f: impl FnOnce(&SsxAudio) -> R) -> R {
+    read_audio_base(c, man, BANK_MANAGER, f)
+}
+
+/// Change the audio system around the bank manager at `man`.
+fn bm_mut<R>(c: &mut Cpu, man: u32, f: impl FnOnce(&mut SsxAudio) -> R) -> R {
+    with_audio_base(c, man, BANK_MANAGER, f)
+}
+
+/// `cSndPlayOpts::mInst` (the current play-option level) of the bank manager at `man`.
+fn opts_inst(c: &mut Cpu, man: u32) -> u32 {
+    bm(c, man, |a| a.opts_inst) as u32
+}
+
+/// `cBankManager::mBank` (the `SndBank` array) of the bank manager at `man`.
+fn bank_array(c: &mut Cpu, man: u32) -> u32 {
+    bm(c, man, |a| a.bank_manager_bank)
 }
 
 /// The 8 bytes at `a` as an unaligned little-endian `ldl`/`ldr` pair reads them.
@@ -272,19 +269,19 @@ fn done_ret(c: &mut Cpu, ra: u64, r: R<u32>) {
 /// `SSXAudioSystem_SetCountdownValue(self, value)` (0x0028c8c0): the countdown/cue timer word
 /// at `this + 0x6250` (the old name `oc817_ssx_audio_system_set_countdown_value`).
 pub fn ssx_audio_system_set_countdown_value(c: &mut Cpu, this: u32, value: u32) {
-    wr32(c, this.wrapping_add(AUDIO_COUNTDOWN), value);
+    with_audio(c, this, |a| a.jump_countdown = value as i32);
 }
 
 /// `SSXAudioSystem_ResetMusicState(self)` (0x0028df08): store `-1` (low word) in the music
 /// state word at `this + 0x629c`.
 pub fn ssx_audio_system_reset_music_state(c: &mut Cpu, this: u32) {
-    wr32(c, this.wrapping_add(AUDIO_MUSIC_STATE), 0xffff_ffff);
+    with_audio(c, this, |a| a.last_music_state = -1);
 }
 
 /// `SSXAudioSystem_GetMusicTrigger(self)` (0x0028d898): the music-trigger cue id at
 /// `this + 0x623c`, sign-extended.
 pub fn ssxaudio_get_music_trigger(c: &mut Cpu, this: u32) -> u32 {
-    rd(c, this.wrapping_add(MT_CUE_ID))
+    read_audio(c, this, |a| a.rider_music_event) as u32
 }
 
 // --- Bank manager link/unlink/destructor. -----------------------------------------------------
@@ -292,7 +289,7 @@ pub fn ssxaudio_get_music_trigger(c: &mut Cpu, this: u32) -> u32 {
 /// `SndBankMan_LinkBanks(self, i, j)` (0x0028be08): make bank slot `i` share slot `j`'s
 /// memory (`cBankInstance_ShareBank(&mBank[i], &mBank[j])`).
 pub fn snd_bank_man_link_banks(c: &mut Cpu, this: u32, i: u32, j: u32) -> R<()> {
-    let banks = rd(c, this.wrapping_add(BM_BANKS));
+    let banks = bank_array(c, this);
     let a0 = banks.wrapping_add(i.wrapping_mul(BANK_STRIDE));
     let a1 = banks.wrapping_add(j.wrapping_mul(BANK_STRIDE));
     gcall(c, SND_BANK_LINK, [a0, a1])?;
@@ -301,7 +298,7 @@ pub fn snd_bank_man_link_banks(c: &mut Cpu, this: u32, i: u32, j: u32) -> R<()> 
 
 /// `SndBankMan_UnlinkBank(self, i)` (0x0028be38): take bank slot `i` out of its sharing ring.
 pub fn snd_bank_man_unlink_bank(c: &mut Cpu, this: u32, i: u32) -> R<()> {
-    let banks = rd(c, this.wrapping_add(BM_BANKS));
+    let banks = bank_array(c, this);
     let slot = banks.wrapping_add(i.wrapping_mul(BANK_STRIDE));
     gcall(c, SND_BANK_UNLINK, [slot])?;
     Ok(())
@@ -329,7 +326,7 @@ pub fn snd_bank_man_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             c.sh(scratch.wrapping_add(8), delta as u64);
         }
         let delete_this = flags & 1;
-        let mbank = rd(c, this.wrapping_add(BM_BANKS));
+        let mbank = bank_array(c, this);
         let mon_ptr = this.wrapping_add(BM_MON);
         let destroy_sound = flags & 2;
         wr32(c, (c.g[GP][0] as u32).wrapping_add(SOUND_MAN_GLOBAL), 0);
@@ -338,12 +335,12 @@ pub fn snd_bank_man_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
             let end = mbank.wrapping_add(count.wrapping_mul(BANK_STRIDE));
             let free_ptr;
             if end == mbank {
-                free_ptr = rd(c, this.wrapping_add(BM_BANKS));
+                free_ptr = bank_array(c, this);
             } else {
                 let mut p = end.wrapping_sub(BANK_STRIDE);
                 loop {
                     gcall(c, SND_BANK_DTOR, [p, 0])?;
-                    let cur = rd(c, this.wrapping_add(BM_BANKS));
+                    let cur = bank_array(c, this);
                     if cur != p {
                         p = p.wrapping_sub(BANK_STRIDE);
                         continue;
@@ -400,12 +397,12 @@ pub fn ssx_audio_system_play_song_segment_callback(c: &mut Cpu, this: u32, cue: 
     let patch = phrase_start.wrapping_add(beat_i as u32);
 
     // mInst++ and the copy of mDefault into mCurrent[mInst].
-    let old_inst = rd(c, man.wrapping_add(BM_INST));
-    let new_inst = old_inst.wrapping_add(1);
-    wr32(c, man.wrapping_add(BM_INST), new_inst);
-    let copied_inst = rd(c, man.wrapping_add(BM_INST));
-    let current = rd(c, mon.wrapping_add(MON_CURRENT));
-    let dst = current.wrapping_add(copied_inst.wrapping_mul(PLAY_OPT_SIZE));
+    let new_inst = bm_mut(c, man, |a| {
+        a.opts_inst = a.opts_inst.wrapping_add(1);
+        a.opts_inst as u32
+    });
+    let current = bm(c, man, |a| a.opts_current);
+    let dst = current.wrapping_add(new_inst.wrapping_mul(PLAY_OPT_SIZE));
     let src = mon.wrapping_add(MON_DEFAULT);
     let mut chunks = [0u64; 3];
     for (i, chunk) in chunks.iter_mut().enumerate() {
@@ -416,93 +413,93 @@ pub fn ssx_audio_system_play_song_segment_callback(c: &mut Cpu, this: u32, cue: 
     }
 
     // Push the play options on the bank monitor.
-    let i = rd(c, man.wrapping_add(BM_INST));
-    wr32(
-        c,
-        mon.wrapping_add(MON_POSITION)
-            .wrapping_add(i.wrapping_shl(2)),
-        0,
-    );
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_POS_STATIC));
+    let i = opts_inst(c, man);
+    bm_mut(c, man, |a| {
+        if let Some(slot) = a.opts_position.get_mut(i as usize) {
+            *slot = 0;
+        }
+    });
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_pos_static);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0);
-    let i_a = rd(c, man.wrapping_add(BM_INST));
-    let i_b = rd(c, man.wrapping_add(BM_INST));
-    let cur = rd(c, mon.wrapping_add(MON_CURRENT));
-    let basevol = rd(c, mon.wrapping_add(MON_BASE_VOL));
+    let i_a = opts_inst(c, man);
+    let i_b = opts_inst(c, man);
+    let cur = bm(c, man, |a| a.opts_current);
+    let basevol = bm(c, man, |a| a.opts_base_vol);
     let basevol_slot = basevol.wrapping_add(i_a.wrapping_shl(2));
     let cur_slot = cur.wrapping_add(i_b.wrapping_mul(PLAY_OPT_SIZE));
     let vol = c.lb(cur_slot) as u32;
     wr32(c, basevol_slot, vol);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_VOL_CONTROL));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_vol_control);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0);
-    let i = rd(c, man.wrapping_add(BM_INST));
+    let i = opts_inst(c, man);
+    // `mCallback[mInst]` (a `MemberFn` of the bank monitor) is cleared by the library `memset`.
     let zero = mon
         .wrapping_add(MON_CALLBACK)
         .wrapping_add(i.wrapping_shl(3));
-    gcall(c, MEMSET, [zero, 0, 8])?;
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_PTR));
+    c.lend_at(&[zero], |c| gcall(c, MEMSET, [zero, 0, 8]))?;
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_ptr);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let viewport = rd(c, mon.wrapping_add(MON_VIEWPORT));
+    let i = opts_inst(c, man);
+    let viewport = bm(c, man, |a| a.opts_viewport);
     let f2 = f20 * FpuF32(F_001);
     let f3 = FpuF32(F_127);
     wr32(c, viewport.wrapping_add(i.wrapping_shl(2)), 0);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_VANISH));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_vanish);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_RADIUS));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_radius);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_DELAY));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_delay);
     let d = p.wrapping_add(i.wrapping_mul(DELAY_OPT_SIZE));
     wr32(c, d.wrapping_add(4), 0);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_DELAY));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_delay);
     let d = p.wrapping_add(i.wrapping_mul(DELAY_OPT_SIZE));
     wr32(c, d, 100);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_DELAY));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_delay);
     let d = p.wrapping_add(i.wrapping_mul(DELAY_OPT_SIZE));
     wr32(c, d.wrapping_add(8), 90);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_DELAY));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_delay);
     let d = p.wrapping_add(i.wrapping_mul(DELAY_OPT_SIZE));
     wr32(c, d.wrapping_add(12), 50);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_EXTERNAL_VOL));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_external_vol);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_TWO_PLAYER_PAN));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_two_player_pan);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_TWO_PLAYER_SIDE));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_two_player_side);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_MAP_TO_MAX_VOL));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_map_to_max_vol);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 0x7f);
-    let i = rd(c, man.wrapping_add(BM_INST));
-    let p = rd(c, mon.wrapping_add(MON_CLOSE_ON_END));
+    let i = opts_inst(c, man);
+    let p = bm(c, man, |a| a.opts_close_on_end);
     wr32(c, p.wrapping_add(i.wrapping_shl(2)), 1);
 
     // Record the bank/patch on the controller.
     let this_man = rd(c, this);
-    let mbank = rd(c, this.wrapping_add(4));
-    let i = rd(c, this_man.wrapping_add(BM_INST));
+    let mbank = read_audio(c, this, |a| a.bank_sys_bank);
+    let i = opts_inst(c, this_man);
     wr32(c, mbank.wrapping_add(i.wrapping_shl(2)), bank);
     let this_man = rd(c, this);
-    let mpatch = rd(c, this.wrapping_add(8));
-    let i = rd(c, this_man.wrapping_add(BM_INST));
+    let mpatch = read_audio(c, this, |a| a.bank_sys_patch);
+    let i = opts_inst(c, this_man);
     wr32(c, mpatch.wrapping_add(i.wrapping_shl(2)), patch);
 
     // Volume control pointer: &this->mOverlayLevel on the bank monitor behind cMusicSys.
     let stream = rd(c, this.wrapping_add(AUDIO_MUSIC_PART));
     let banker = rd(c, stream);
-    let i = rd(c, banker.wrapping_add(BM_INST));
-    let volctrl = rd(c, banker.wrapping_add(BM_MON + MON_VOL_CONTROL));
+    let i = opts_inst(c, banker);
+    let volctrl = bm(c, banker, |a| a.opts_vol_control);
     wr32(
         c,
         volctrl.wrapping_add(i.wrapping_shl(2)),
@@ -512,10 +509,8 @@ pub fn ssx_audio_system_play_song_segment_callback(c: &mut Cpu, this: u32, cue: 
     // Scale the base volume by asyncLevel/100 and clamp it into 0..127.
     let stream = rd(c, this.wrapping_add(AUDIO_MUSIC_PART));
     let banker = rd(c, stream);
-    let mon2 = banker.wrapping_add(BM_MON);
-    let inst_a = rd(c, banker.wrapping_add(BM_INST));
-    let _ = rd(c, mon2.wrapping_add(MON_INST));
-    let mbase = rd(c, mon2.wrapping_add(MON_BASE_VOL));
+    let inst_a = opts_inst(c, banker);
+    let mbase = bm(c, banker, |a| a.opts_base_vol);
     let base_addr = mbase.wrapping_add(inst_a.wrapping_shl(2));
     let base_f = FpuF32::from_i32(rd(c, base_addr) as i32);
     let x = base_f * f2;
@@ -531,10 +526,10 @@ pub fn ssx_audio_system_play_song_segment_callback(c: &mut Cpu, this: u32, cue: 
     wr32(c, base_addr, scaled);
 
     // Clamp the current level's signed volume byte into 0..127.
-    let inst_a = rd(c, mon2.wrapping_add(MON_INST));
-    let inst_b = rd(c, mon2.wrapping_add(MON_INST));
-    let mbase = rd(c, mon2.wrapping_add(MON_BASE_VOL));
-    let cur = rd(c, mon2.wrapping_add(MON_CURRENT));
+    let inst_a = opts_inst(c, banker);
+    let inst_b = opts_inst(c, banker);
+    let mbase = bm(c, banker, |a| a.opts_base_vol);
+    let cur = bm(c, banker, |a| a.opts_current);
     let cur_slot = cur.wrapping_add(inst_a.wrapping_mul(PLAY_OPT_SIZE));
     let base_addr = mbase.wrapping_add(inst_b.wrapping_shl(2));
     let v = rd(c, base_addr) as i32;
@@ -549,7 +544,7 @@ pub fn ssx_audio_system_play_song_segment_callback(c: &mut Cpu, this: u32, cue: 
 
     // Apply the song's delay settings, play the pushed sound, advance the beat.
     let music = this.wrapping_add(AUDIO_MUSIC_PART);
-    let song_inst = rd(c, this.wrapping_add(AUDIO_SONG_INSTANCE));
+    let song_inst = read_audio(c, this, |a| a.music_song_instance);
     gcall(c, SONG_INSTANCE_APPLY_DELAY, [song_inst, music])?;
     gcall(c, AUDIO_PLAY_PUSHED_SOUND, [this])?;
     let beat_ptr = cue.wrapping_add(CUE_DATA2);
@@ -566,7 +561,7 @@ pub fn ssx_audio_system_play_character_tune(c: &mut Cpu, this: u32) -> R<()> {
     if replay != 0 {
         return Ok(());
     }
-    if rd(c, this.wrapping_add(AUDIO_RADIO_MODE)) == 2 {
+    if read_audio(c, this, |a| a.radio_mode_id) == 2 {
         return Ok(());
     }
     let gp = c.g[GP][0] as u32;
@@ -599,9 +594,9 @@ pub fn ssx_audio_system_play_character_tune(c: &mut Cpu, this: u32) -> R<()> {
         9 => 6,
         _ => return Ok(()),
     };
-    let cur_song = rd(c, this.wrapping_add(AUDIO_SONG_NUM));
+    let cur_song = read_audio(c, this, |a| a.music_current_song_num);
     let vt = rd(c, this.wrapping_add(AUDIO_MUSIC_VPTR));
-    wr32(c, this.wrapping_add(AUDIO_SAVED_SONG_NUM), cur_song);
+    with_audio(c, this, |a| a.saved_song_num = cur_song);
     let music = this.wrapping_add(AUDIO_MUSIC_PART);
     let delta2 = c.lh(vt.wrapping_add(CTRL_MUSIC_SLOT2_DELTA)) as u32;
     let adj2 = music.wrapping_add(delta2);
@@ -636,17 +631,17 @@ pub fn ssx_audio_system_play_character_tune(c: &mut Cpu, this: u32) -> R<()> {
 /// `cSSXAudio::StartRiderMusicEvent`): start rider music event `id` for `obj` if it owns (or
 /// claims) the music event; stop the previous cue and set the new one.
 pub fn ssxaudio_start_music_trigger(c: &mut Cpu, this: u32, id: u64, obj: u64) -> R<()> {
-    if c.lw(this.wrapping_add(MT_IN_BIG_CHALLENGE)) != 0 {
+    if read_audio(c, this, |a| a.in_big_challenge) != 0 {
         return Ok(());
     }
-    if c.lw(this.wrapping_add(MT_BIG_CHALLENGE_STARTING)) != 0 {
+    if read_audio(c, this, |a| a.big_challenge_starting) != 0 {
         return Ok(());
     }
-    let cue = c.lw(this.wrapping_add(MT_CUE_ID));
+    let cue = read_audio(c, this, |a| a.rider_music_event) as i64 as u64;
     if cue == id {
         return Ok(());
     }
-    let owner = c.lw(this.wrapping_add(MT_MUSIC_OWNER));
+    let owner = read_audio(c, this, |a| a.music_event_owner) as i64 as u64;
     let obj32 = obj as u32;
     let mut ok = false;
     if owner == u64::MAX {
@@ -658,7 +653,7 @@ pub fn ssxaudio_start_music_trigger(c: &mut Cpu, this: u32, id: u64, obj: u64) -
             let target = rd(c, vt.wrapping_add(RIDER_GET_AI_INDEX_FUNC));
             let adj = obj_controller.wrapping_add(delta);
             let ai = gcall_v0(c, target, [adj])?;
-            wr32(c, this.wrapping_add(MT_MUSIC_OWNER), ai as u32);
+            with_audio(c, this, |a| a.music_event_owner = ai as u32 as i32);
             ok = true;
         }
     } else {
@@ -668,15 +663,15 @@ pub fn ssxaudio_start_music_trigger(c: &mut Cpu, this: u32, id: u64, obj: u64) -
         let target = rd(c, vt.wrapping_add(RIDER_GET_AI_INDEX_FUNC));
         let adj = obj_controller.wrapping_add(delta);
         let ai = gcall_v0(c, target, [adj])?;
-        let owner = c.lw(this.wrapping_add(MT_MUSIC_OWNER));
+        let owner = read_audio(c, this, |a| a.music_event_owner) as i64 as u64;
         ok = ai == owner;
     }
     if !ok {
         return Ok(());
     }
     let music = this.wrapping_add(AUDIO_MUSIC_PART);
-    if c.lw(this.wrapping_add(MT_CUE_ID)) != 0 {
-        let prev = rd(c, this.wrapping_add(MT_CUE_ID));
+    if read_audio(c, this, |a| a.rider_music_event) != 0 {
+        let prev = read_audio(c, this, |a| a.rider_music_event) as u32;
         let vt = rd(c, this.wrapping_add(AUDIO_MUSIC_VPTR));
         let delta = c.lh(vt.wrapping_add(CTRL_MUSIC_SLOT4_DELTA)) as u32;
         let target = rd(c, vt.wrapping_add(CTRL_MUSIC_SLOT4_FUNC));
@@ -684,8 +679,10 @@ pub fn ssxaudio_start_music_trigger(c: &mut Cpu, this: u32, id: u64, obj: u64) -
         gcall(c, target, [adj, prev.wrapping_add(1)])?;
     }
     let vt = rd(c, this.wrapping_add(AUDIO_MUSIC_VPTR));
-    wr32(c, this.wrapping_add(MT_CUE_ID), id as u32);
-    wr32(c, this.wrapping_add(MT_CUE_EXTRA), 0);
+    with_audio(c, this, |a| {
+        a.rider_music_event = id as u32 as i32;
+        a.next_rider_music_event = 0;
+    });
     let delta = c.lh(vt.wrapping_add(CTRL_MUSIC_SLOT4_DELTA)) as u32;
     let target = rd(c, vt.wrapping_add(CTRL_MUSIC_SLOT4_FUNC));
     let adj = music.wrapping_add(delta);
@@ -699,10 +696,10 @@ pub fn ssxaudio_start_music_trigger(c: &mut Cpu, this: u32, id: u64, obj: u64) -
 pub fn ssxaudio_clear_music_trigger(c: &mut Cpu, this: u32, obj: u64) -> R<u32> {
     let mut released = false;
     if obj == 0 {
-        wr32(c, this.wrapping_add(MT_MUSIC_OWNER), NO_MUSIC_OWNER);
+        with_audio(c, this, |a| a.music_event_owner = NO_MUSIC_OWNER as i32);
         released = true;
     } else {
-        let owner = c.lw(this.wrapping_add(MT_MUSIC_OWNER));
+        let owner = read_audio(c, this, |a| a.music_event_owner) as i64 as u64;
         if owner != u64::MAX {
             let obj32 = obj as u32;
             let obj_controller = obj32.wrapping_add(RIDER_CONTROLLER_VPTR);
@@ -711,24 +708,26 @@ pub fn ssxaudio_clear_music_trigger(c: &mut Cpu, this: u32, obj: u64) -> R<u32> 
             let target = rd(c, vt.wrapping_add(RIDER_GET_AI_INDEX_FUNC));
             let adj = obj_controller.wrapping_add(delta);
             let ai = gcall_v0(c, target, [adj])?;
-            let owner = c.lw(this.wrapping_add(MT_MUSIC_OWNER));
+            let owner = read_audio(c, this, |a| a.music_event_owner) as i64 as u64;
             if ai == owner {
-                wr32(c, this.wrapping_add(MT_MUSIC_OWNER), NO_MUSIC_OWNER);
+                with_audio(c, this, |a| a.music_event_owner = NO_MUSIC_OWNER as i32);
                 released = true;
             }
         }
     }
     if released {
-        let cue = rd(c, this.wrapping_add(MT_CUE_ID));
+        let cue = read_audio(c, this, |a| a.rider_music_event) as u32;
         let music = this.wrapping_add(AUDIO_MUSIC_PART);
-        if c.lw(this.wrapping_add(MT_CUE_ID)) != 0 {
+        if read_audio(c, this, |a| a.rider_music_event) != 0 {
             let vt = rd(c, this.wrapping_add(AUDIO_MUSIC_VPTR));
             let delta = c.lh(vt.wrapping_add(CTRL_MUSIC_SLOT4_DELTA)) as u32;
             let target = rd(c, vt.wrapping_add(CTRL_MUSIC_SLOT4_FUNC));
             let adj = music.wrapping_add(delta);
             gcall(c, target, [adj, cue.wrapping_add(1)])?;
-            wr32(c, this.wrapping_add(MT_CUE_EXTRA), 0);
-            wr32(c, this.wrapping_add(MT_CUE_ID), 0);
+            with_audio(c, this, |a| {
+                a.next_rider_music_event = 0;
+                a.rider_music_event = 0;
+            });
         }
     }
     Ok(released as u32)
@@ -765,7 +764,7 @@ pub fn ssxaudio_start_next_song(c: &mut Cpu, this: u32, quiet: u64) -> R<u32> {
         return Ok(0);
     }
     let music = this.wrapping_add(AUDIO_MUSIC_PART);
-    if c.lw(this.wrapping_add(AUDIO_DJ_SPEECH)) == 0 {
+    if read_audio(c, this, |a| a.dj_speech) == 0 {
         c.f[12] = MUSIC_FADE_2S_BITS;
         gcall(c, MUSIC_PLAYER_FADE_OUT, [music])?;
     }
@@ -827,27 +826,27 @@ pub fn ssxaudio_next_song_timer_callback(c: &mut Cpu, this: u32) -> R<u32> {
 /// event's flag is 1, queue the event's cue as the pending request and return 1; otherwise
 /// refuse and return 0.
 pub fn ssxaudio_song_end_callback(c: &mut Cpu, this: u32, event: u32) -> R<u32> {
-    let song = rd(c, this.wrapping_add(AUDIO_SONG_INSTANCE));
+    let song = read_audio(c, this, |a| a.music_song_instance);
     if song == 0 {
-        wr32(c, this.wrapping_add(MT_REQUEST_PENDING), 1);
-        let request = rd(c, event.wrapping_add(MT_EVENT_DATA1));
-        wr32(c, this.wrapping_add(MT_REQUEST), request);
+        with_audio(c, this, |a| a.music_request_pending = 1);
+        let request = event_word(c, event, MT_EVENT_DATA1);
+        with_audio(c, this, |a| a.music_request = request as i32);
         return Ok(1);
     }
     let status = gcall_v0(c, SONG_INSTANCE_GET_PATH_STATUS, [song])?;
     if status == u64::MAX {
-        wr32(c, this.wrapping_add(MT_REQUEST_PENDING), 1);
-        let request = rd(c, event.wrapping_add(MT_EVENT_DATA1));
-        wr32(c, this.wrapping_add(MT_REQUEST), request);
+        with_audio(c, this, |a| a.music_request_pending = 1);
+        let request = event_word(c, event, MT_EVENT_DATA1);
+        with_audio(c, this, |a| a.music_request = request as i32);
         return Ok(1);
     }
-    let data2 = rd(c, event.wrapping_add(MT_EVENT_DATA2));
+    let data2 = event_word(c, event, MT_EVENT_DATA2);
     if data2 != 1 {
         return Ok(0);
     }
-    wr32(c, this.wrapping_add(MT_REQUEST_PENDING), 1);
-    let request = rd(c, event.wrapping_add(MT_EVENT_DATA1));
-    wr32(c, this.wrapping_add(MT_REQUEST), request);
+    with_audio(c, this, |a| a.music_request_pending = 1);
+    let request = event_word(c, event, MT_EVENT_DATA1);
+    with_audio(c, this, |a| a.music_request = request as i32);
     Ok(1)
 }
 
@@ -1008,6 +1007,32 @@ mod tests {
     use crate::ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+
+    // Offsets of the audio system and bank manager the fixtures write raw.
+    const BM_BANKS: u32 = 0x0acc;
+    const BM_INST: u32 = 0x01f4;
+    const MON_CURRENT: u32 = 0x20;
+    const MON_POS_STATIC: u32 = 0x34;
+    const MON_BASE_VOL: u32 = 0x38;
+    const MON_VOL_CONTROL: u32 = 0x3c;
+    const MON_PTR: u32 = 0x60;
+    const MON_VIEWPORT: u32 = 0x64;
+    const MON_VANISH: u32 = 0x68;
+    const MON_RADIUS: u32 = 0x6c;
+    const MON_DELAY: u32 = 0x70;
+    const MON_EXTERNAL_VOL: u32 = 0x74;
+    const MON_MAP_TO_MAX_VOL: u32 = 0x78;
+    const MON_CLOSE_ON_END: u32 = 0x7c;
+    const MON_TWO_PLAYER_PAN: u32 = 0x80;
+    const MON_TWO_PLAYER_SIDE: u32 = 0x84;
+    const AUDIO_SONG_INSTANCE: u32 = 0x0520;
+    const AUDIO_SONG_NUM: u32 = 0x0508;
+    const AUDIO_RADIO_MODE: u32 = 0x608c;
+    const AUDIO_DJ_SPEECH: u32 = 0x62b8;
+    const MT_IN_BIG_CHALLENGE: u32 = 0x5fd4;
+    const MT_BIG_CHALLENGE_STARTING: u32 = 0x5fd8;
+    const MT_CUE_ID: u32 = 0x623c;
+    const MT_MUSIC_OWNER: u32 = 0x62a0;
 
     /// The gate word of the fakes (the real bodies run while it is off) and its magic.
     const GATE: u32 = DATA + 0x2160;

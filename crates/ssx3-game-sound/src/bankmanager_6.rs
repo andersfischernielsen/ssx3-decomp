@@ -20,6 +20,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
 use ssx3_game_base::race::Ai;
 
 type R<T> = Result<T, Unwound>;
@@ -78,31 +79,51 @@ const END_UBER_SPIN: u32 = 0x0029_b3c0;
 
 /// The inline music player / monitor at `self + 0x118` (the address passed as `player`).
 const AUDIO_PLAYER: u32 = 0x118;
+#[cfg(test)]
 const AUDIO_530: u32 = 0x530;
 /// The mixer descriptor pointer (`lw(self + 0x5558)`).
 const AUDIO_MIXER_VT: u32 = 0x5558;
 /// The speech-system instance at `self + 0x5560`.
 const AUDIO_SPEECH: u32 = 0x5560;
+#[cfg(test)]
 const AUDIO_574C: u32 = 0x574c;
+#[cfg(test)]
 const AUDIO_5754: u32 = 0x5754;
+#[cfg(test)]
 const AUDIO_576C: u32 = 0x576c;
+#[cfg(test)]
 const AUDIO_5770: u32 = 0x5770;
+#[cfg(test)]
 const AUDIO_5774: u32 = 0x5774;
+#[cfg(test)]
 const AUDIO_5778: u32 = 0x5778;
+#[cfg(test)]
 const AUDIO_577C: u32 = 0x577c;
+#[cfg(test)]
 const AUDIO_5780: u32 = 0x5780;
+#[cfg(test)]
 const AUDIO_5784: u32 = 0x5784;
+#[cfg(test)]
 const AUDIO_578C: u32 = 0x578c;
 /// The per-track word array at `self + 0x579c`.
 const AUDIO_TRACK_ARRAY: u32 = 0x579c;
+#[cfg(test)]
 const AUDIO_57D4: u32 = 0x57d4;
+#[cfg(test)]
 const AUDIO_57D8: u32 = 0x57d8;
+#[cfg(test)]
 const AUDIO_57DC: u32 = 0x57dc;
+#[cfg(test)]
 const AUDIO_5814: u32 = 0x5814;
+#[cfg(test)]
 const AUDIO_6254: u32 = 0x6254;
+#[cfg(test)]
 const AUDIO_6258: u32 = 0x6258;
+#[cfg(test)]
 const AUDIO_627C: u32 = 0x627c;
+#[cfg(test)]
 const AUDIO_6284: u32 = 0x6284;
+#[cfg(test)]
 const AUDIO_62B8: u32 = 0x62b8;
 
 /// `MusicEvent` fields.
@@ -159,6 +180,55 @@ fn gcall_w(c: &mut Cpu, f: u32, a: [u64; 8]) -> R<u32> {
     Ok(c.g[V0][0] as u32)
 }
 
+/// A word of the audio system `audio` (`field`, an int).
+fn get(c: &mut Cpu, audio: u32, field: fn(&SsxAudio) -> i32) -> u32 {
+    read_audio(c, audio, |a| field(a) as u32)
+}
+
+/// Set a word of the audio system `audio` (`field`, an int).
+fn put(c: &mut Cpu, audio: u32, field: fn(&mut SsxAudio) -> &mut i32, value: u32) {
+    with_audio(c, audio, |a| *field(a) = value as i32);
+}
+
+/// `first_time_on_track[track]` (a track past the 23 stays guest bytes).
+fn get_track(c: &mut Cpu, audio: u32, track: u32) -> u32 {
+    let typed = read_audio(c, audio, |a| {
+        a.first_time_on_track.get(track as usize).map(|v| *v as u32)
+    });
+    typed.unwrap_or_else(|| {
+        rd(
+            c,
+            audio
+                .wrapping_add(AUDIO_TRACK_ARRAY)
+                .wrapping_add(track << 2),
+        )
+    })
+}
+
+fn set_track(c: &mut Cpu, audio: u32, track: u32, value: u32) {
+    let typed = with_audio(c, audio, |a| {
+        a.first_time_on_track
+            .get_mut(track as usize)
+            .map(|v| *v = value as i32)
+    });
+    if typed.is_none() {
+        wr(
+            c,
+            audio
+                .wrapping_add(AUDIO_TRACK_ARRAY)
+                .wrapping_add(track << 2),
+            value,
+        );
+    }
+}
+
+/// A word of the monitor timer record `event` the music callbacks get (`monitor_instance[i]`'s
+/// `data1`/`data2`, inside the audio system: read through a peek).
+fn event_word(c: &mut Cpu, event: u32, offset: u32) -> u32 {
+    let at = event.wrapping_add(offset);
+    c.peek_at(&[event], |c| rd(c, at))
+}
+
 /// `lw(lw(self + 0x118)) + 0x1d8`: the bank monitor / queue object for `self`.
 fn monitor_of(c: &mut Cpu, self_: u32) -> u32 {
     let p = rd(c, self_.wrapping_add(AUDIO_PLAYER));
@@ -182,7 +252,7 @@ fn mixer_slot0x20(c: &mut Cpu, vt: u32, player: u32, a1: u64) -> R<u32> {
 /// (0x28e510): play the event's cue through the music player (mixer slot 4) and return 1.
 pub fn ssxaudio_music_event_timer_callback(c: &mut Cpu, self_: u32, event: u32) -> R<u32> {
     let vt = rd(c, self_.wrapping_add(AUDIO_MIXER_VT));
-    let cue = rd(c, event.wrapping_add(EVENT_FIELD1C));
+    let cue = event_word(c, event, EVENT_FIELD1C);
     let player = self_.wrapping_add(AUDIO_PLAYER);
     mixer_slot0x20(c, vt, player, sx(cue))?;
     Ok(1)
@@ -220,13 +290,13 @@ pub fn ssx_audio_on_music_set_event_state(c: &mut Cpu, self_: u32, code: u64) ->
     }
     let flag = gp_word(c, GP_FLAG_530);
     if flag != 1 {
-        wr(c, self_.wrapping_add(AUDIO_530), 0);
+        put(c, self_, |a| &mut a.music_song_playing, 0);
     } else {
         let vt = rd(c, self_.wrapping_add(AUDIO_MIXER_VT));
         let delta = lh32(c, vt.wrapping_add(0x18));
         let func = rd(c, vt.wrapping_add(0x1c));
         gcall(c, func, [player.wrapping_add(delta), 8])?;
-        wr(c, self_.wrapping_add(AUDIO_530), 0);
+        put(c, self_, |a| &mut a.music_song_playing, 0);
     }
     Ok(changed)
 }
@@ -239,7 +309,7 @@ pub fn ssx_audio_on_music_set_event_state(c: &mut Cpu, self_: u32, code: u64) ->
 pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u32> {
     let s1 = self_;
     let s3 = event;
-    let mut v1 = rd(c, s3.wrapping_add(EVENT_FIELD1C));
+    let mut v1 = event_word(c, s3, EVENT_FIELD1C);
     if v1 == 0 {
         let s0 = s1.wrapping_add(AUDIO_SPEECH);
         gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
@@ -248,7 +318,7 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
         if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
             return Ok(1);
         }
-        wr(c, s1.wrapping_add(AUDIO_576C), 1);
+        put(c, s1, |a| &mut a.pending_peak_line_8378, 1);
         let lib = gcall(c, GET_BE_LIBRARY, [])?;
         let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
         let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
@@ -257,22 +327,22 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
         if category != 1 {
             return Ok(1);
         }
-        wr(c, s1.wrapping_add(AUDIO_577C), category);
-        wr(c, s1.wrapping_add(AUDIO_5780), 2);
-        wr(c, s1.wrapping_add(AUDIO_57D4), 0);
+        put(c, s1, |a| &mut a.pending_line_8492, category);
+        put(c, s1, |a| &mut a.line_8492_played, 2);
+        set_track(c, s1, 14, 0);
         return Ok(1);
     }
     if v1.wrapping_sub(1) < 2 {
         let s0 = s1.wrapping_add(AUDIO_SPEECH);
         gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
-        v1 = rd(c, s3.wrapping_add(EVENT_FIELD1C));
+        v1 = event_word(c, s3, EVENT_FIELD1C);
         let a1 = if v1 != 2 { 1 } else { 0 };
         gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, a1, 1])?;
         gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
         if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
             return Ok(1);
         }
-        wr(c, s1.wrapping_add(AUDIO_574C), 1);
+        put(c, s1, |a| &mut a.pending_between_events_line, 1);
         return Ok(1);
     }
     if v1 != 3 && v1 != 5 && v1 != 4 {
@@ -286,44 +356,44 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
         gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, 1, 0])?;
         gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
         let player = s1.wrapping_add(AUDIO_PLAYER);
-        wr(c, s1.wrapping_add(AUDIO_5774), 1);
-        wr(c, s1.wrapping_add(AUDIO_5784), 1);
+        put(c, s1, |a| &mut a.song_announce_pending, 1);
+        put(c, s1, |a| &mut a.pending_peak_line_8491, 1);
         let sed = gcall(c, MUSIC_SYS_GET_CURRENT_SONG_SED, [player])?;
-        wr(c, s1.wrapping_add(AUDIO_5778), sed);
+        put(c, s1, |a| &mut a.song_announce_num, sed);
         let lib = gcall(c, GET_BE_LIBRARY, [])?;
         let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
         let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
         let id = rd(c, track);
         let category = gcall(c, TRACK_TO_CATEGORY, [s1, id])?;
         if category != 2 {
-            wr(c, s1.wrapping_add(AUDIO_57DC), 0);
+            set_track(c, s1, 16, 0);
         } else {
-            wr(c, s1.wrapping_add(AUDIO_57D8), 0);
+            set_track(c, s1, 15, 0);
         }
         return Ok(1);
     }
     // States 3, 4 and 5.
-    let pending = rd(c, s3.wrapping_add(EVENT_FIELD20));
+    let pending = event_word(c, s3, EVENT_FIELD20);
     if pending == 0xffff_ffff {
         return Ok(1);
     }
-    let st = rd(c, s3.wrapping_add(EVENT_FIELD1C));
+    let st = event_word(c, s3, EVENT_FIELD1C);
     if st != 5 {
         let s0 = s1.wrapping_add(AUDIO_SPEECH);
         gcall(c, SPEECH_SYS_PURGE_INSTANCE, [s0, 0])?;
-        let st2 = rd(c, s3.wrapping_add(EVENT_FIELD1C));
+        let st2 = event_word(c, s3, EVENT_FIELD1C);
         let a1 = if st2 != 4 { 1 } else { 0 };
         gcall(c, SPEAK_DJ_CHOICE_LINE, [s1, a1, 0])?;
         gcall(c, SPEECH_SYS_START_NEXT_SPEECH, [s0, 0])?;
     }
     if gcall(c, IS_PEAK_CHALLENGE_EVENT, [s1])? != 0 {
-        wr(c, s1.wrapping_add(AUDIO_5774), 1);
+        put(c, s1, |a| &mut a.song_announce_pending, 1);
     } else {
         let be = gcall(c, BE_GET_INSTANCE, [])?;
         let iface = gcall(c, BE_GET_INTERFACE, [be, 1])?;
         let locked = gcall(c, BE_IS_PEAK_LOCKED, [iface, 0, 1])?;
         if locked == 0 {
-            wr(c, s1.wrapping_add(AUDIO_5774), 1);
+            put(c, s1, |a| &mut a.song_announce_pending, 1);
         } else {
             let lib = gcall(c, GET_BE_LIBRARY, [])?;
             let iface = gcall(c, BE_GET_INTERFACE, [lib, 0])?;
@@ -331,32 +401,29 @@ pub fn ssx_audio_system_on_music_cue(c: &mut Cpu, self_: u32, event: u32) -> R<u
             let id = rd(c, track);
             let category = gcall(c, TRACK_TO_CATEGORY, [s1, id])?;
             if category != 1 {
-                wr(c, s1.wrapping_add(AUDIO_5774), 1);
+                put(c, s1, |a| &mut a.song_announce_pending, 1);
             } else {
-                let slot = s1
-                    .wrapping_add(AUDIO_TRACK_ARRAY)
-                    .wrapping_add(id.wrapping_shl(2));
-                let s2 = rd(c, slot);
+                let s2 = get_track(c, s1, id);
                 if s2 != category {
-                    wr(c, s1.wrapping_add(AUDIO_5774), 1);
+                    put(c, s1, |a| &mut a.song_announce_pending, 1);
                 } else {
                     let g0 = gcall(c, IS_TRACK_ID_GROUP0, [s1, id])?;
                     if g0 != 0 {
-                        wr(c, s1.wrapping_add(AUDIO_5770), s2);
+                        put(c, s1, |a| &mut a.pending_location_line, s2);
                     } else {
                         let g1 = gcall(c, IS_TRACK_ID_GROUP1, [s1, id])?;
                         if g1 != 0 {
-                            wr(c, s1.wrapping_add(AUDIO_5770), s2);
+                            put(c, s1, |a| &mut a.pending_location_line, s2);
                         }
                     }
-                    wr(c, slot, 0);
-                    wr(c, s1.wrapping_add(AUDIO_5774), 1);
+                    set_track(c, s1, id, 0);
+                    put(c, s1, |a| &mut a.song_announce_pending, 1);
                 }
             }
         }
     }
-    let e20 = rd(c, s3.wrapping_add(EVENT_FIELD20));
-    wr(c, s1.wrapping_add(AUDIO_5778), e20);
+    let e20 = event_word(c, s3, EVENT_FIELD20);
+    put(c, s1, |a| &mut a.song_announce_num, e20);
     Ok(1)
 }
 
@@ -373,12 +440,12 @@ pub fn ssx_audio_system_handle_music_event(c: &mut Cpu, self_: u32, id: u64, fla
     if id != 0x13 {
         return handle_other_music_event(c, s3, id, flag);
     }
-    if flag == 0 || rd(c, s3.wrapping_add(AUDIO_627C)) == 0 {
+    if flag == 0 || get(c, s3, |a| a.race_music_on) == 0 {
         return handle_other_music_event(c, s3, id, flag);
     }
     // Event 19 (race start).
     let in_backcountry = gcall(c, IS_IN_BACKCOUNTRY, [s3])? != 0;
-    let flag578c = rd(c, s3.wrapping_add(AUDIO_578C));
+    let flag578c = get(c, s3, |a| a.first_time_on_peak);
     if !in_backcountry {
         if flag578c == 0 {
             return race_start_hub(c, s3);
@@ -424,12 +491,12 @@ fn handle_other_music_event(c: &mut Cpu, s3: u32, id: u64, flag: u64) -> R<u32> 
 /// Event 19, no backcountry and `self + 0x578c == 0`: hub speech path.
 fn race_start_hub(c: &mut Cpu, s3: u32) -> R<u32> {
     if gcall(c, IS_AT_HUB, [s3])? == 0 {
-        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(0);
     }
-    let v = rd(c, s3.wrapping_add(AUDIO_6258));
+    let v = get(c, s3, |a| a.bonus_line_queued);
     if v != 0 {
-        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(v);
     }
     gcall(c, SPEAK_DJ_CHOICE_LINE, [s3, 0, 1])?;
@@ -438,8 +505,8 @@ fn race_start_hub(c: &mut Cpu, s3: u32) -> R<u32> {
         SPEECH_SYS_START_NEXT_SPEECH,
         [s3.wrapping_add(AUDIO_SPEECH), 0],
     )?;
-    wr(c, s3.wrapping_add(AUDIO_574C), 1);
-    wr(c, s3.wrapping_add(AUDIO_6258), 0);
+    put(c, s3, |a| &mut a.pending_between_events_line, 1);
+    put(c, s3, |a| &mut a.bonus_line_queued, 0);
     Ok(1)
 }
 
@@ -447,7 +514,7 @@ fn race_start_hub(c: &mut Cpu, s3: u32) -> R<u32> {
 /// and call the monitor start slot.
 fn race_start_speech(c: &mut Cpu, s3: u32) -> R<u32> {
     if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
-        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(0);
     }
     let be = gcall(c, BE_GET_INSTANCE, [])?;
@@ -455,10 +522,10 @@ fn race_start_speech(c: &mut Cpu, s3: u32) -> R<u32> {
     let mode = c.lb(GAME_MODE_BYTE) as u32;
     let rel = mode.wrapping_sub(5);
     if sx(rel) < 2 {
-        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(1);
     }
-    let started = rd(c, s3.wrapping_add(AUDIO_6258));
+    let started = get(c, s3, |a| a.bonus_line_queued);
     let monitor = monitor_of(c, s3);
     let sed = gcall(
         c,
@@ -474,14 +541,14 @@ fn race_start_speech(c: &mut Cpu, s3: u32) -> R<u32> {
     )?;
     let vt = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
     let r = mixer_slot0x20(c, vt, s3.wrapping_add(AUDIO_PLAYER), 0)?;
-    wr(c, s3.wrapping_add(AUDIO_6258), 0);
+    put(c, s3, |a| &mut a.bonus_line_queued, 0);
     Ok(r)
 }
 
 /// Event 19, `self + 0x578c != 0`: music enabled path (fade, category timers, SetMusicState).
 fn race_start_music(c: &mut Cpu, s3: u32) -> R<u32> {
     if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
-        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(0);
     }
     let lib = gcall(c, GET_BE_LIBRARY, [])?;
@@ -489,7 +556,7 @@ fn race_start_music(c: &mut Cpu, s3: u32) -> R<u32> {
     let track = gcall(c, BE_GET_TRACK_INFO, [iface])?;
     let id = rd(c, track);
     let category = gcall(c, TRACK_TO_CATEGORY, [s3, id])?;
-    if rd(c, s3.wrapping_add(AUDIO_62B8)) == 0 {
+    if get(c, s3, |a| a.dj_speech) == 0 {
         c.f[12] = 0x4000_0000;
         gcall(c, MUSIC_SYS_FADE_OUT, [s3.wrapping_add(AUDIO_PLAYER)])?;
     }
@@ -510,12 +577,12 @@ fn race_start_music(c: &mut Cpu, s3: u32) -> R<u32> {
             MONITOR_CREATE,
             [sx(monitor), 0x5dc, timer, 0, 7, 0, 0, 0],
         )?;
-        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(r);
     }
     let changed = gcall(c, SET_MUSIC_STATE, [s3, 0xb])?;
     if changed == 0 {
-        wr(c, s3.wrapping_add(AUDIO_6258), 0);
+        put(c, s3, |a| &mut a.bonus_line_queued, 0);
         return Ok(0x004a_0000);
     }
     let monitor = monitor_of(c, s3);
@@ -532,21 +599,21 @@ fn race_start_music(c: &mut Cpu, s3: u32) -> R<u32> {
         MONITOR_CREATE,
         [sx(monitor), 0x9c4, timer, 0, 0, 0, 0, 0],
     )?;
-    wr(c, s3.wrapping_add(AUDIO_6258), 0);
+    put(c, s3, |a| &mut a.bonus_line_queued, 0);
     Ok(r)
 }
 
 /// Event 20 (race end / transport): tear down the monitor entries and start the transport
 /// track music (or the race-random song and speech).
 fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
-    let pending = rd(c, s3.wrapping_add(AUDIO_6284));
-    wr(c, s3.wrapping_add(AUDIO_6258), 0);
-    wr(c, s3.wrapping_add(AUDIO_577C), 0);
-    wr(c, s3.wrapping_add(AUDIO_5814), pending);
-    wr(c, s3.wrapping_add(AUDIO_6254), 1);
+    let pending = get(c, s3, |a| a.transport_track);
+    put(c, s3, |a| &mut a.bonus_line_queued, 0);
+    put(c, s3, |a| &mut a.pending_line_8492, 0);
+    put(c, s3, |a| &mut a.last_transport_track, pending);
+    put(c, s3, |a| &mut a.in_transport, 1);
     let player = s3.wrapping_add(AUDIO_PLAYER);
     gcall(c, RESET_MUSIC_STATE, [s3])?;
-    wr(c, s3.wrapping_add(AUDIO_578C), 0);
+    put(c, s3, |a| &mut a.first_time_on_peak, 0);
     gcall(c, CLEAR_PENDING_LINES, [s3])?;
     let timer_a = c.ld(TIMER_A);
     let monitor = monitor_of(c, s3);
@@ -580,11 +647,11 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
     gcall(c, WIPEOUT_TUMBLE_END, [s3, a1])?;
     gcall(c, END_UBER_SPIN, [s3, 0])?;
     if gcall(c, IS_GAME_MUSIC_ENABLED, [s3])? == 0 {
-        let pending = rd(c, s3.wrapping_add(AUDIO_6284));
+        let pending = get(c, s3, |a| a.transport_track);
         gcall(c, UPDATE_MUSIC_TIER, [s3, pending])?;
         let vt = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
         mixer_slot0x20(c, vt, player, 0x1e)?;
-        wr(c, s3.wrapping_add(AUDIO_627C), 1);
+        put(c, s3, |a| &mut a.race_music_on, 1);
         return Ok(1);
     }
     let mut skip_select = false;
@@ -626,30 +693,27 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
         }
     }
     // Line 539: the transport-track logic.
-    let pending = rd(c, s3.wrapping_add(AUDIO_6284));
+    let pending = get(c, s3, |a| a.transport_track);
     let mut did_peak_path = false;
     if pending != 0x17 && gcall(c, IS_BACKCOUNTRY_LOCATION, [s3, pending])? != 0 {
-        let p = rd(c, s3.wrapping_add(AUDIO_6284));
-        let slot = s3
-            .wrapping_add(p.wrapping_shl(2))
-            .wrapping_add(AUDIO_TRACK_ARRAY);
-        if rd(c, slot) == 1 {
+        let p = get(c, s3, |a| a.transport_track);
+        if get_track(c, s3, p) == 1 {
             did_peak_path = true;
         }
     }
     if !did_peak_path {
-        if !skip_select && rd(c, s3.wrapping_add(AUDIO_6284)) != 0x17 {
+        if !skip_select && get(c, s3, |a| a.transport_track) != 0x17 {
             gcall(c, SELECT_RANDOM_SONG, [s3])?;
             let monitor = monitor_of(c, s3);
             let timer = c.ld(TIMER_A);
             gcall_w(c, MONITOR_CREATE, [sx(monitor), 0xa, timer, 0, 2, 1, 0, 0])?;
         }
         if gcall(c, HAS_TRANSPORT_TRACK_CHANGED, [s3])? == 0 {
-            wr(c, s3.wrapping_add(AUDIO_627C), 1);
+            put(c, s3, |a| &mut a.race_music_on, 1);
             return Ok(1);
         }
         if gcall(c, IS_SCRIPTED_DJ_LINE_PLAYING, [s3])? != 0 {
-            wr(c, s3.wrapping_add(AUDIO_627C), 1);
+            put(c, s3, |a| &mut a.race_music_on, 1);
             return Ok(1);
         }
         gcall(c, SPEAK_DJ_CHOICE_LINE, [s3, 0, 1])?;
@@ -658,9 +722,9 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
             SPEECH_SYS_START_NEXT_SPEECH,
             [s3.wrapping_add(AUDIO_SPEECH), 0],
         )?;
-        wr(c, s3.wrapping_add(AUDIO_6258), 1);
-        wr(c, s3.wrapping_add(AUDIO_5754), 1);
-        wr(c, s3.wrapping_add(AUDIO_627C), 1);
+        put(c, s3, |a| &mut a.bonus_line_queued, 1);
+        put(c, s3, |a| &mut a.pending_bonus_between_events_line, 1);
+        put(c, s3, |a| &mut a.race_music_on, 1);
         return Ok(1);
     }
     // Line 654: scripted-DJ line or purge, then the music gain/song-tag/slot/category chain.
@@ -683,14 +747,14 @@ fn music_event_race_end(c: &mut Cpu, s3: u32) -> R<u32> {
         [target, GAIN_TABLE as u64, 0xc, sx(gain), 1, 0, 0, 0],
     )?;
     gcall(c, MUSIC_SYS_SET_SONG_TAG, [target_player, 0x191])?;
-    let pending = rd(c, s3.wrapping_add(AUDIO_6284));
+    let pending = get(c, s3, |a| a.transport_track);
     let category = gcall(c, TRACK_TO_CATEGORY, [s3, pending])?;
     let vt = rd(c, s3.wrapping_add(AUDIO_MIXER_VT));
     let a1 = if category != 2 { 3u64 } else { 2u64 };
     let _ = mixer_slot0x20(c, vt, target_player, a1)?;
     gcall(c, MUSIC_SYS_SET_VOLUME, [target_player, 0x7f])?;
     gcall(c, MUSIC_SYS_PAUSE_SONG, [target_player])?;
-    wr(c, s3.wrapping_add(AUDIO_627C), 1);
+    put(c, s3, |a| &mut a.race_music_on, 1);
     Ok(1)
 }
 

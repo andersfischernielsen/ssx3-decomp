@@ -29,13 +29,17 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneMatrix, MODEL_SKEL, skel_matrix};
+use ssx3_game_base::emitter::{SPRAY_STRIDE, read_dyn_emitter};
 use ssx3_game_base::race::rider_handler::{
     read_anger_fx, read_board_trail_fx, read_cheat_fx, read_dynamic_spray_fx,
     read_player_indicator_fx, with_cheat_fx, with_dynamic_spray_fx, with_player_indicator_fx,
 };
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, read_rider, with_rider};
+use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_base::tick;
 use ssx3_game_base::world_painter::{WpLighting, WpWeather, read_kind};
+
+use crate::fx_buffers::{ANGER_SLOTS, AngerSlot, read_anger_slots, with_anger_slots};
 
 type R<T> = Result<T, Unwound>;
 
@@ -67,10 +71,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
-}
-
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
 }
 
 /// A typed float field as the FPU value with the same bits.
@@ -500,6 +500,36 @@ const GLOW_S5: u32 = 0x0049_0000 - 0x6eb0;
 /// overwritten by the intensity), `+0x14` and `+0x18` the glows, `+0x1c` the last anger level,
 /// `+0x20`, `+0x24` and `+0x28` the glow counters.
 const SLOT_SIZE: u32 = 0x2c;
+/// A cleared slot (every byte zero, as the old body's `EA_MemSet` left it).
+fn zero_slot() -> AngerSlot {
+    <AngerSlot as ssx3_ee_rt::guest_struct::GuestField>::from_le(&[0; SLOT_SIZE as usize])
+}
+const UPDATE_ENTRY: u32 = 0x002d_4c08;
+const RENDER_ENTRY: u32 = 0x002d_5048;
+
+/// The slot index of view `i`; a view past the slots halts (the old bodies would run past the
+/// block).
+fn slot_index(c: &mut Cpu, i: u32, entry: u32, name: &str) -> Option<usize> {
+    if (i as usize) < ANGER_SLOTS {
+        return Some(i as usize);
+    }
+    (c.hooks.fatal)(
+        c,
+        entry,
+        &format!("{name}: view {i} of {ANGER_SLOTS} anger slots"),
+    );
+    None
+}
+
+/// The float with the bits of the typed field.
+fn fx(x: f32) -> FpuF32 {
+    FpuF32(x.to_bits())
+}
+
+/// The typed field with the bits of the float.
+fn field(x: FpuF32) -> f32 {
+    f32::from_bits(x.0)
+}
 
 /// The game object (`*(*(gp - 0x848) + 0x84)`) of the running world.
 fn world_game(c: &mut Cpu) -> u32 {
@@ -518,30 +548,37 @@ fn game_view_man(c: &mut Cpu, game: u32) -> u32 {
 /// game is split).
 fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> {
     let rider = rd32(c, this);
-    let slot = read_anger_fx(c, this, |x| x.slots).wrapping_add(i.wrapping_mul(SLOT_SIZE));
+    let buf = read_anger_fx(c, this, |x| x.slots);
+    let Some(index) = slot_index(c, i, UPDATE_ENTRY, "cAngerFX_Update") else {
+        return Ok(true);
+    };
+    let slot = buf.wrapping_add(i.wrapping_mul(SLOT_SIZE));
     let split = {
         let p = c.read_object::<GameModule, _>(game, |g| g.replay);
-        rd32(c, p)
+        replay_state(c, p)
     };
-    if read_rider(c, rider, |r| r.is_in_nis) != 0 || (split != 0 && (split as i32) < 10) {
-        wr32(c, slot, 0);
+    if read_rider(c, rider, |r| r.is_in_nis) != 0 || is_playback(split) {
+        with_anger_slots(c, buf, |a| a.slots[index].level = 0.0);
         return Ok(true);
     }
     let source = gcall(c, ANGER_SOURCE, [])?;
     let own = gvcall(c, rider.wrapping_add(RIDER_SUB), 0, 7, &[])?;
     let rival = gvcall(c, other.wrapping_add(RIDER_SUB), 0, 7, &[])?;
     let now = gcall(c, ANGER_PICK, [source, own, rival])?;
-    let old = rd32(c, slot.wrapping_add(0x1c));
-    wr32(c, slot.wrapping_add(0x1c), now);
+    let mut s = read_anger_slots(c, buf, |a| a.slots[index]);
+    let old = s.aggression as u32;
+    s.aggression = now as i32;
     let colour = match now as i32 {
         4.. => 0,
         3 => 0x10,
         2 => 0x20,
         _ => 0x30,
     };
-    copy_bytes::<0x10>(c, ANGER_COLOURS + colour, slot.wrapping_add(4));
+    for (k, word) in s.colour.iter_mut().enumerate() {
+        *word = f32::from_bits(rd32(c, ANGER_COLOURS + colour + 4 * k as u32));
+    }
 
-    let level = rdf(c, slot);
+    let level = fx(s.level);
     let next = if (now as i32) >= 2 {
         // The level snaps to 1 within a step of it: 0.9 to 1.1 at 60 Hz.
         let step = lit(c, -0x3d34);
@@ -570,24 +607,24 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
             FpuF32::ZERO
         }
     };
-    wrf(c, slot, next);
+    s.level = field(next);
     let intensity = next * lit(c, -0x3d24);
-    wrf(c, slot.wrapping_add(4), intensity);
+    s.colour[0] = field(intensity);
 
     // A counter takes one frame of its table per 60 Hz frame. The ones a new level starts do not
     // wait for it; `+0x24` runs over and over, so its restart is a frame of the loop as well.
     let due = tick::frame60_due(c, slot, 0);
-    let mut t20 = rd32(c, slot.wrapping_add(0x20)) as i32;
+    let mut t20 = s.pulse[0];
     if (t20 > 0 && due) || (t20 <= 0 && old != now) {
         t20 = t20.wrapping_add(1).wrapping_rem(0x29);
-        wr32(c, slot.wrapping_add(0x20), t20 as u32);
+        s.pulse[0] = t20;
     }
-    let mut t24 = rd32(c, slot.wrapping_add(0x24)) as i32;
+    let mut t24 = s.pulse[1];
     if due && (t24 > 0 || ((now as i32) >= 4 && t20 == 0)) {
         t24 = t24.wrapping_add(1).wrapping_rem(0x1f);
-        wr32(c, slot.wrapping_add(0x24), t24 as u32);
+        s.pulse[1] = t24;
     }
-    let mut t28 = rd32(c, slot.wrapping_add(0x28)) as i32;
+    let mut t28 = s.pulse[2];
     let rose = (old as i32) < (now as i32);
     if (t28 > 0 && due) || rose {
         if rose {
@@ -597,7 +634,7 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
         if t20 > 0 || t24 > 0 {
             t28 = 0;
         }
-        wr32(c, slot.wrapping_add(0x28), t28 as u32);
+        s.pulse[2] = t28;
     }
 
     let (i20, i24, i28) = ((t20 as u32) << 2, (t24 as u32) << 2, (t28 as u32) << 2);
@@ -607,10 +644,19 @@ fn anger_view(c: &mut Cpu, this: u32, game: u32, i: u32, other: u32) -> R<bool> 
     let s6 = rdf(c, GLOW_S6.wrapping_add(i24));
     let fp = rdf(c, GLOW_FP.wrapping_add(i28));
     let s5 = rdf(c, GLOW_S5.wrapping_add(i28));
-    let level = rdf(c, slot);
-    wrf(c, slot.wrapping_add(0x14), level * a1 * a3 * fp);
-    wrf(c, slot.wrapping_add(0x18), level * s7 * s6 * s5);
+    let level = fx(s.level);
+    s.glow_a = field(level * a1 * a3 * fp);
+    s.glow_b = field(level * s7 * s6 * s5);
+    with_anger_slots(c, buf, |a| a.slots[index] = s);
     Ok(false)
+}
+
+/// `void cAngerFX_Reset(cAngerFX* this)` (0x2d4be0): zero the 0x58-byte state at `this->state`
+/// (`+4`), a typed all-zero write (the old body called `EA_MemSet`).
+pub fn anger_reset(c: &mut Cpu, this: u32) -> R<()> {
+    let state = read_anger_fx(c, this, |a| a.slots);
+    with_anger_slots(c, state, |a| a.slots = [zero_slot(); ANGER_SLOTS]);
+    Ok(())
 }
 
 /// `void cAngerFX_Update(cAngerFX* this)` (0x2d4c08): one anger slot per view whose rider is
@@ -753,8 +799,12 @@ pub fn anger_render(c: &mut Cpu, this: u32) -> R<()> {
     let game = world_game(c);
     let viewman = game_view_man(c, game);
     let cur = rd32(c, viewman.wrapping_add(0x14));
-    let st = read_anger_fx(c, this, |x| x.slots).wrapping_add(cur.wrapping_mul(SLOT_SIZE));
-    if rdf(c, st).eq_s(FpuF32::ZERO) {
+    let buf = read_anger_fx(c, this, |x| x.slots);
+    let Some(view) = slot_index(c, cur, RENDER_ENTRY, "cAngerFX_Render") else {
+        return Ok(());
+    };
+    let st = read_anger_slots(c, buf, |a| a.slots[view]);
+    if fx(st.level).eq_s(FpuF32::ZERO) {
         return Ok(());
     }
     let gfx = gp_rd(c, -0x854);
@@ -775,8 +825,8 @@ pub fn anger_render(c: &mut Cpu, this: u32) -> R<()> {
         return Ok(());
     }
     let zk = z * lit(c, -0x3d20);
-    let glow_b = rdf(c, st.wrapping_add(0x18)) + zk;
-    let glow_a = rdf(c, st.wrapping_add(0x14)) + zk;
+    let glow_b = fx(st.glow_b) + zk;
+    let glow_a = fx(st.glow_a) + zk;
     let fade = if lit(c, -0x3d1c).lt(z) {
         (far - z) * lit(c, -0x3d18)
     } else {
@@ -797,12 +847,7 @@ pub fn anger_render(c: &mut Cpu, this: u32) -> R<()> {
     let side = vscale(right, VuF32((glow_a * FpuF32(0x4110_0000)).0));
 
     push_effect_state(c, gfx, 0xfac, false);
-    let tint = [
-        rd32(c, st.wrapping_add(4)),
-        rd32(c, st.wrapping_add(8)),
-        rd32(c, st.wrapping_add(0xc)),
-        rd32(c, st.wrapping_add(0x10)),
-    ];
+    let tint = st.colour.map(f32::to_bits);
     let ints = colour_ints(
         FpuF32(tint[0]) * fade,
         FpuF32(tint[1]),
@@ -947,17 +992,17 @@ const SPRAY_BURST: u32 = 0x002e_23e0;
 /// The spray part's size: the span lent to the register-level callees.
 const SPRAY_LEN: u32 = 0x130;
 const SPRAY_ENABLES: u32 = 0x002e_2550;
-/// The emitters and the word of the spray's config (`*(fx + 0x28)`) that enables each, in the
-/// order they run.
+/// The emitters of the spray (the element of `*(fx + 0x28)` whose `m_enabled` enables each) and
+/// the update that runs it, in the order they run.
 const SPRAY_EMITTERS: [(u32, u32); 8] = [
-    (0x384, 0x002e_02b8),
-    (0x7a4, 0x002d_fe88),
-    (0x174, 0x002e_0ee8),
-    (0x9b4, 0x002e_1120),
-    (0xbc4, 0x002e_1598),
-    (0xfe4, 0x002e_1a80),
-    (0x1404, 0x002e_2260),
-    (0x11f4, 0x002e_1f70),
+    (1, 0x002e_02b8),
+    (3, 0x002d_fe88),
+    (0, 0x002e_0ee8),
+    (4, 0x002e_1120),
+    (5, 0x002e_1598),
+    (7, 0x002e_1a80),
+    (9, 0x002e_2260),
+    (8, 0x002e_1f70),
 ];
 /// The snow colours under the board (0xf0 bytes per surface; the colour is words 1 to 3).
 const SPRAY_COLOURS: u32 = 0x0050_0000 - 0x5c68;
@@ -1099,9 +1144,10 @@ pub fn spray_update(c: &mut Cpu, this: u32) -> R<()> {
     colour[3] = FpuF32::ONE.to_f32();
     with_dynamic_spray_fx(c, this, |x| x.colour = colour);
 
-    for (enable, emitter) in SPRAY_EMITTERS {
+    for (element, emitter) in SPRAY_EMITTERS {
         let config = read_dynamic_spray_fx(c, this, |x| x.emitters);
-        if rd32(c, config.wrapping_add(enable)) != 0 {
+        let at = config.wrapping_add(element * SPRAY_STRIDE);
+        if read_dyn_emitter(c, at, |e| e.enabled) != 0 {
             c.lend_span(this, SPRAY_LEN, |c| gcall(c, emitter, [this]))?;
         }
     }
@@ -1158,6 +1204,7 @@ void_adapter!(a_transition_stop, transition_stop);
 void_adapter!(a_board_trail_render, board_trail_render);
 void_adapter!(a_pulse_update, pulse_update);
 void_adapter!(a_cheat_code, rider_base_update_cheat_code);
+void_adapter!(a_anger_reset, anger_reset);
 void_adapter!(a_anger_update, anger_update);
 void_adapter!(a_anger_render, anger_render);
 void_adapter!(a_pulse_render, pulse_render);
@@ -1174,6 +1221,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
     (0x002e_a480, a_board_trail_render, "cBoardTrailFX_Render"),
     (0x002e_39d8, a_pulse_update, "cPlayerPulseFX_Update"),
     (0x002f_6518, a_cheat_code, "RiderBase_UpdateCheatCode"),
+    (0x002d_4be0, a_anger_reset, "cAngerFX_Reset"),
     (0x002d_4c08, a_anger_update, "cAngerFX_Update"),
     (0x002d_5048, a_anger_render, "cAngerFX_Render"),
     (0x002e_3af8, a_pulse_render, "cPlayerPulseFX_Render"),
@@ -1185,7 +1233,9 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
+    use crate::ssx3_ee;
     use ssx3_game_base::difftest::Portable as _;
+    use ssx3_game_base::replay::adopt_replay;
 
     const SEEDS: u32 = 200;
     /// The gate word of the fakes: they answer only while it holds the magic.
@@ -1832,6 +1882,65 @@ mod tests {
             },
         );
     }
+    /// `EA_MemSet(dst, value, size)`.
+    const EA_MEM_SET: u32 = 0x003e_6448;
+    /// The gate of the `EA_MemSet` fake, opened only by the tests that need it.
+    const MEM_GATE: u32 = DATA + 0x7f8;
+
+    /// `EA_MemSet(dst, value, size)`: fills the block bytewise and answers `dst`.
+    fn fake_mem_fill(c: &mut Cpu) {
+        if c.bus.read32(MEM_GATE) != MAGIC {
+            return fall_back(
+                c,
+                prev_cell(fake_mem_fill),
+                ssx3_ee::s14::f_003e6448__generated,
+            );
+        }
+        let (dst, value, size) = (arg(c, 0), arg(c, 1) as u8, arg(c, 2).min(0x1000));
+        for i in 0..size {
+            c.bus.write8(dst.wrapping_add(i), value);
+        }
+        c.g[V0][0] = sx(dst);
+        c.pc = c.g[RA][0] as u32;
+    }
+
+    /// The block behind `+4` is random: only the first 0x58 bytes are cleared (the fill's
+    /// arguments are compared as well).
+    #[test]
+    fn anger_reset_boundary() {
+        hook(
+            std::ptr::addr_of_mut!(ssx3_ee::s14::OVERRIDE_003E6448),
+            fake_mem_fill,
+            prev_cell(fake_mem_fill),
+        );
+        run_with(
+            ssx3_ee::s09::f_002d4be0__generated,
+            a_anger_reset,
+            0x002d_4be0,
+            &|c, r, _| {
+                put32(c, MEM_GATE, MAGIC);
+                fill(c, r, OBJ, 0x20);
+                fill(c, r, SLOTS, 0x60);
+                put32(c, OBJ + 4, SLOTS);
+                args(c, &[OBJ]);
+            },
+            reset_map,
+        );
+    }
+
+    /// The typed reset is a typed zero write: the old body's `EA_MemSet` call is not compared
+    /// (its fill still ran, on the old side, so the RAM is compared).
+    fn reset_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
+        if r[0] as u32 == EA_MEM_SET {
+            let (dst, value, size) = (r[1] as u32, r[2] as u8, (r[3] as u32).min(0x1000));
+            for i in 0..size {
+                c.bus.write8(dst.wrapping_add(i), value);
+            }
+            return Map::Drop(sx(dst));
+        }
+        vmap(c, r)
+    }
+
     /// The rider's own slot-8 answer ends the update at once; otherwise each of up to three
     /// views (the rival missing for some) gets its slot: the player out or the game split (the
     /// slot cleared and the update ends), the anger level against its last value (colour, the
@@ -1861,11 +1970,11 @@ mod tests {
                 put32(c, ANS + 4 * A_PICK, pick_now);
                 let out = pick(r, &[0, 0, 0, 1]);
                 put32(c, RIDER + 0xac4, out);
-                world_fixture(c, pick(r, &[0, 1, 2, 3, 3]), 0);
+                world_fixture(c, pick(r, &[0, 1, 2, 2, 2]), 0);
                 let split = pick(r, &[0, 0, 10, 12, 5, 0xffff_fff0]);
                 put32(c, GAME_OBJ + 0x28, SPLIT);
                 put32(c, SPLIT, split);
-                for i in 0..3 {
+                for i in 0..ANGER_SLOTS as u32 {
                     let view = CHAIN + 0x200 * i;
                     put32(c, VIEWMAN + 4 + 4 * i, view);
                     put32(c, view + 0xa8, view + 0x100);
@@ -1873,8 +1982,8 @@ mod tests {
                     let other = if r.next_u32() % 4 == 0 { 0 } else { RIVAL };
                     put32(c, view + 0x184, other);
                 }
-                fill(c, r, SLOTS, 0x2c);
-                for i in 0..3 {
+                fill(c, r, SLOTS, 0x58);
+                for i in 0..ANGER_SLOTS as u32 {
                     let s = SLOTS + SLOT_SIZE * i;
                     put32(c, s, pickf(r, &[0.0, 0.1, 0.5, 0.9, 1.0, 1.1, -0.2]));
                     put32(c, s + 0x1c, pick(r, &[0xffff_ffff, 0, 1, 2, 3, 4, 5]));
@@ -1890,6 +1999,9 @@ mod tests {
                 literal(c, r, 0x3d24, &[1.0, 0.5, 2.0]);
                 floats(c, r, GLOW_A1, 0xc4, &[0.0, 0.25, 0.5, 1.0, 1.5, -0.5, 2.0]);
                 fill(c, r, ANGER_COLOURS, 16);
+                if seed % 2 == 1 {
+                    adopt_replay(c, SPLIT);
+                }
                 args(c, &[OBJ]);
             },
         );
@@ -2038,9 +2150,9 @@ mod tests {
                 let d = delta(r);
                 vt_slot(c, VT, 0x40, d, V_FLAG);
                 put32(c, ANS + 4 * V_FLAG, (seed % 7 == 0) as u32);
-                world_fixture(c, 0, r.next_u32() % 4);
-                fill(c, r, SLOTS, 0x2c);
-                for i in 0..4 {
+                world_fixture(c, 0, r.next_u32() % ANGER_SLOTS as u32);
+                fill(c, r, SLOTS, 0x58);
+                for i in 0..ANGER_SLOTS as u32 {
                     let s = SLOTS + SLOT_SIZE * i;
                     put32(c, s, pickf(r, &[0.0, 0.0, 0.7, 1.0]));
                     for off in [4, 8, 0xc, 0x10] {
@@ -2123,8 +2235,12 @@ mod tests {
                 fill(c, r, OBJ, 0x4c);
                 put32(c, OBJ, RIDER);
                 put32(c, OBJ + 0x28, CONFIG);
-                for (flag, _) in SPRAY_EMITTERS {
-                    put32(c, CONFIG + flag, pick(r, &[0, 0, 1]));
+                for (element, _) in SPRAY_EMITTERS {
+                    put32(
+                        c,
+                        CONFIG + 0x174 + element * SPRAY_STRIDE,
+                        pick(r, &[0, 0, 1]),
+                    );
                 }
                 put32(c, OBJ + 0x60, pick(r, &[0, 1]));
                 put32(c, OBJ + 0x80, pick(r, &[0, 5]));

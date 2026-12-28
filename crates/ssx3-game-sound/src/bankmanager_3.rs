@@ -21,6 +21,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+};
 use ssx3_game_base::world_painter::{WpMusicTrigger, read_kind};
 
 type R<T> = Result<T, Unwound>;
@@ -59,23 +62,39 @@ const OPERATOR_NEW: u32 = 0x0031_7e30;
 
 /// `gp + 0x524`: the global bank manager.
 const GP_BANK_MANAGER: u32 = 0x524;
-/// `self + 0x530`: custom-music flag (`mSongPlaying`).
-const AUDIO_CUSTOM_MUSIC: u32 = 0x530;
 /// `self + 0x118`: the music player sub-object (also `cMusicSys` base).
 const AUDIO_MUSIC: u32 = 0x118;
 /// `self + 0x5558`: the music player vtable pointer.
 const AUDIO_MUSIC_VT: u32 = 0x5558;
+
+/// Audio-system words the tests set (named fields of `SsxAudio` in the code).
+#[cfg(test)]
+const AUDIO_CUSTOM_MUSIC: u32 = 0x530;
+#[cfg(test)]
 const AUDIO_MODE: u32 = 0x608c;
+#[cfg(test)]
 const AUDIO_PLAYLIST_KEY: u32 = 0x6098;
+#[cfg(test)]
 const AUDIO_PENDING_ON: u32 = 0x5740;
+#[cfg(test)]
 const AUDIO_PENDING_FLAG2: u32 = 0x5750;
+#[cfg(test)]
 const AUDIO_PENDING_SET: u32 = 0x5758;
+#[cfg(test)]
 const AUDIO_PENDING_CUE: u32 = 0x575c;
+#[cfg(test)]
 const AUDIO_FADE_MODE: u32 = 0x5790;
+#[cfg(test)]
 const AUDIO_LAST_STATE: u32 = 0x6264;
+#[cfg(test)]
 const AUDIO_LAST_VALUE: u32 = 0x6268;
+#[cfg(test)]
 const AUDIO_ARMED: u32 = 0x6270;
+#[cfg(test)]
 const AUDIO_PAUSED: u32 = 0x62b8;
+/// `cBankManager`'s `mBank` (a named field of `SsxAudio` in the code).
+#[cfg(test)]
+const MAN_BANKS: u32 = 0xacc;
 
 const MUSIC_SLOT_18: u32 = 0x18;
 const MUSIC_SLOT_20: u32 = 0x20;
@@ -85,8 +104,6 @@ const BANK_MEM: u32 = 0x10;
 const BANK_SIZE: u32 = 0x14;
 const BANK_STRIDE: u32 = 0x60;
 
-const MAN_COUNT: u32 = 0xac8;
-const MAN_BANKS: u32 = 0xacc;
 const MAN_VT_AB0: u32 = 0xab0;
 const MAN_VT_1D4: u32 = 0x1d4;
 const MAN_SOUND_SYS: u32 = 0x1d8;
@@ -102,6 +119,16 @@ const TIMER_CONST_0: u32 = 0x004a_3648;
 const TIMER_CONST_1: u32 = 0x004a_3650;
 
 // --- Helpers. ----------------------------------------------------------------------------------
+
+/// A word of the audio system at `audio` (the allocation's start), by field.
+fn rd_audio(c: &mut Cpu, audio: u32, field: impl FnOnce(&SsxAudio) -> i32) -> u32 {
+    read_audio(c, audio, |a| field(a) as u32)
+}
+
+/// Store a word of the audio system at `audio`, by field.
+fn wr_audio(c: &mut Cpu, audio: u32, field: impl FnOnce(&mut SsxAudio) -> &mut i32, v: u32) {
+    with_audio(c, audio, |a| *field(a) = v as i32);
+}
 
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -175,11 +202,11 @@ fn trigger_value(c: &mut Cpu, trigger: u32) -> u32 {
 /// are equal. A different state skips the value getter, as in the old body.
 fn trigger_same_as_last(c: &mut Cpu, self_: u32, trigger: u32) -> bool {
     let state = trigger_state(c, trigger);
-    if state != rd32(c, self_.wrapping_add(AUDIO_LAST_STATE)) {
+    if state != rd_audio(c, self_, |a| a.last_music_trigger_type) {
         return false;
     }
     let value = trigger_value(c, trigger);
-    value == rd32(c, self_.wrapping_add(AUDIO_LAST_VALUE))
+    value == rd_audio(c, self_, |a| a.last_music_trigger_value)
 }
 
 /// Call the music player's virtual method at `slot` of the vtable at `vt`, with the player
@@ -203,7 +230,7 @@ fn music_state_switch(c: &mut Cpu, self_: u32, trigger: u32, cue: u32) -> R<()> 
     if !same {
         gcall(c, SSX_START_NEXT_SONG, [self_, 0])?;
     }
-    wr32(c, self_.wrapping_add(AUDIO_ARMED), 0);
+    wr_audio(c, self_, |a| &mut a.music_trigger_ready, 0);
     Ok(())
 }
 
@@ -235,7 +262,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
     let player = self_.wrapping_add(AUDIO_MUSIC);
 
     if cue == 0 {
-        if rd32(c, self_.wrapping_add(AUDIO_CUSTOM_MUSIC)) == 0 {
+        if rd_audio(c, self_, |a| a.music_song_playing) == 0 {
             gcall(c, SSX_PLAY_MUSIC, [self_, 0, 0, 0xffff_ffff, 0])?;
         } else {
             let vt = rd32(c, self_.wrapping_add(AUDIO_MUSIC_VT));
@@ -246,7 +273,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
 
     if cue == 0xb {
         let race = gcall(c, SSX_IS_RACE_TYPE6_11, [self_])? != 0;
-        let armed = rd32(c, self_.wrapping_add(AUDIO_ARMED));
+        let armed = rd_audio(c, self_, |a| a.music_trigger_ready);
         if race {
             if armed == 0 {
                 return Ok(());
@@ -263,18 +290,18 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
         let vt = rd32(c, self_.wrapping_add(AUDIO_MUSIC_VT));
         music_slot(c, vt, player, MUSIC_SLOT_20, 0xb)?;
 
-        let paused = rd32(c, self_.wrapping_add(AUDIO_PAUSED));
+        let paused = rd_audio(c, self_, |a| a.dj_speech);
         let t1 = if paused != 0 { sx(s3) } else { 0u64 };
         bank_monitor_timer(c, self_, 0x7d0, TIMER_CONST_0, 0, t1)?;
 
         if trigger_same_as_last(c, self_, trigger) {
-            wr32(c, self_.wrapping_add(AUDIO_ARMED), 0);
+            wr_audio(c, self_, |a| &mut a.music_trigger_ready, 0);
             return Ok(());
         }
-        let fade = rd32(c, self_.wrapping_add(AUDIO_FADE_MODE));
+        let fade = rd_audio(c, self_, |a| a.peak_intro_done);
         let t0 = if fade != 0 { 1u64 } else { 0u64 };
         bank_monitor_timer(c, self_, 0x5dc, TIMER_CONST_1, t0, 0)?;
-        wr32(c, self_.wrapping_add(AUDIO_ARMED), 0);
+        wr_audio(c, self_, |a| &mut a.music_trigger_ready, 0);
         return Ok(());
     }
 
@@ -286,7 +313,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
         if !trigger_same_as_last(c, self_, trigger) {
             let race = gcall(c, SSX_IS_RACE_TYPE6_11, [self_])?;
             if race == 0 {
-                wr32(c, self_.wrapping_add(AUDIO_PENDING_FLAG2), s3);
+                wr_audio(c, self_, |a| &mut a.pending_between_events_line2, s3);
             }
         }
         let vt = rd32(c, self_.wrapping_add(AUDIO_MUSIC_VT));
@@ -304,9 +331,9 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
         }
         let race = gcall(c, SSX_IS_RACE_TYPE6_11, [self_])?;
         if race == 0 {
-            wr32(c, self_.wrapping_add(AUDIO_PENDING_CUE), cue);
-            wr32(c, self_.wrapping_add(AUDIO_PENDING_SET), s3);
-            wr32(c, self_.wrapping_add(AUDIO_PENDING_ON), s3);
+            wr_audio(c, self_, |a| &mut a.pending_location_part, cue);
+            wr_audio(c, self_, |a| &mut a.pending_location_part_line, s3);
+            wr_audio(c, self_, |a| &mut a.pending_line_8422, s3);
         }
         return Ok(());
     }
@@ -318,7 +345,7 @@ fn handle_music_cue(c: &mut Cpu, self_: u32, trigger: u32, cue: u32, s3: u32) ->
         if gcall(c, SSX_IS_RACE_TYPE6_11, [self_])? != 0 {
             return Ok(());
         }
-        if rd32(c, self_.wrapping_add(AUDIO_ARMED)) == 0 {
+        if rd_audio(c, self_, |a| a.music_trigger_ready) == 0 {
             return Ok(());
         }
         return music_state_switch(c, self_, trigger, 0x12);
@@ -361,14 +388,14 @@ pub fn ssx_audio_system_handle_music_trigger(
                 gcall(c, SSX_CONFIRM_MUSIC_TRIGGER, [self_, value, rider])?;
             }
         } else if state == -1 {
-            let last = rd32(c, self_.wrapping_add(AUDIO_LAST_STATE));
+            let last = rd_audio(c, self_, |a| a.last_music_trigger_type);
             let was_active = last == 1 || last == 2;
             if was_active {
                 let instance = gcall(c, SSX_GET_INSTANCE, [])?;
                 let cleared = gcall(c, SSX_CLEAR_MUSIC_TRIGGER, [instance, rider])?;
                 s3 = cleared;
             }
-            wr32(c, self_.wrapping_add(AUDIO_ARMED), 1);
+            wr_audio(c, self_, |a| &mut a.music_trigger_ready, 1);
         }
     } else {
         let found = gcall(c, SSX_FIND_RIDER, [self_, 0xffff_ffff])?;
@@ -380,9 +407,9 @@ pub fn ssx_audio_system_handle_music_trigger(
     }
     if s3 != 0 {
         let state = trigger_state(c, trigger);
-        wr32(c, self_.wrapping_add(AUDIO_LAST_STATE), state);
+        wr_audio(c, self_, |a| &mut a.last_music_trigger_type, state);
         let value = trigger_value(c, trigger);
-        wr32(c, self_.wrapping_add(AUDIO_LAST_VALUE), value);
+        wr_audio(c, self_, |a| &mut a.last_music_trigger_value, value);
     }
     Ok(())
 }
@@ -414,7 +441,7 @@ pub fn snd_bank_man_ctor(c: &mut Cpu, this_: u32, embedded: u32, count: u32, hea
         if embedded != 0 {
             let sub = this_.wrapping_add(SOUND_SYS_OFFSET);
             wr32(c, this_.wrapping_add(MAN_SOUND_SYS), sub);
-            gcall(c, SOUND_MANAGER_REF_CTOR, [sub, heap])?;
+            c.lend_at(&[sub], |c| gcall(c, SOUND_MANAGER_REF_CTOR, [sub, heap]))?;
         }
         gcall(c, SND_LOAD_QUEUE_CTOR, [this_])?;
         gcall(
@@ -445,7 +472,9 @@ pub fn snd_bank_man_ctor(c: &mut Cpu, this_: u32, embedded: u32, count: u32, hea
             wr16(c, base.wrapping_add(8), delta.wrapping_add(adjust as u16));
         }
 
-        wr32(c, this_.wrapping_add(MAN_COUNT), count);
+        with_audio_base(c, this_, BANK_MANAGER, |a| {
+            a.bank_manager_max_banks = count as i32
+        });
         wr32(c, this_.wrapping_add(MAN_VT_AB0), VTABLE_MANAGER_AB0);
         wr32(c, this_.wrapping_add(MAN_VT_1D4), VTABLE_MANAGER_1D4);
 
@@ -458,7 +487,7 @@ pub fn snd_bank_man_ctor(c: &mut Cpu, this_: u32, embedded: u32, count: u32, hea
             gcall(c, SND_BANK_CTOR, [bank])?;
             bank = bank.wrapping_add(BANK_STRIDE);
         }
-        wr32(c, this_.wrapping_add(MAN_BANKS), banks);
+        with_audio_base(c, this_, BANK_MANAGER, |a| a.bank_manager_bank = banks);
 
         let gp = c.g[GP][0] as u32;
         wr32(c, gp.wrapping_add(GP_BANK_MANAGER), this_);
@@ -478,7 +507,8 @@ pub fn snd_bank_man_load_bank_2(
     id: u32,
     main_mem_flag: u32,
 ) -> R<()> {
-    let bank = rd32(c, self_.wrapping_add(MAN_BANKS)).wrapping_add(index.wrapping_mul(BANK_STRIDE));
+    let bank = read_audio_base(c, self_, BANK_MANAGER, |a| a.bank_manager_bank)
+        .wrapping_add(index.wrapping_mul(BANK_STRIDE));
     if gcall(c, SND_BANK_IS_LOADED_WITH_NAME, [bank, id])? != 0 {
         return Ok(());
     }
@@ -498,7 +528,8 @@ pub fn snd_bank_man_load_bank_from_memory(
     data: u32,
     size: u32,
 ) -> R<()> {
-    let bank = rd32(c, self_.wrapping_add(MAN_BANKS)).wrapping_add(index.wrapping_mul(BANK_STRIDE));
+    let bank = read_audio_base(c, self_, BANK_MANAGER, |a| a.bank_manager_bank)
+        .wrapping_add(index.wrapping_mul(BANK_STRIDE));
     gcall(c, SND_BANK_LOAD_FROM_MEMORY, [bank, data, size])?;
     Ok(())
 }
@@ -512,7 +543,7 @@ fn restart_radio_music(c: &mut Cpu, self_: u32, is_in_game: bool) -> R<()> {
     if !is_in_game {
         return Ok(());
     }
-    if rd32(c, self_.wrapping_add(AUDIO_CUSTOM_MUSIC)) == 0 {
+    if rd_audio(c, self_, |a| a.music_song_playing) == 0 {
         return Ok(());
     }
     let music = self_.wrapping_add(AUDIO_MUSIC);
@@ -534,10 +565,10 @@ fn restart_radio_music(c: &mut Cpu, self_: u32, is_in_game: bool) -> R<()> {
 /// playlist radio modes (modes 1 and 3), refresh the active songs when it changed and restart
 /// the music.
 pub fn ssx_audio_system_set_request_playlist(c: &mut Cpu, self_: u32, key: u64) -> R<()> {
-    let old = rd64(c, self_.wrapping_add(AUDIO_PLAYLIST_KEY));
+    let old = read_audio(c, self_, |a| a.radio_play_list);
     if old != key {
-        let mode = rd32(c, self_.wrapping_add(AUDIO_MODE));
-        wr64(c, self_.wrapping_add(AUDIO_PLAYLIST_KEY), key);
+        let mode = rd_audio(c, self_, |a| a.radio_mode_id);
+        with_audio(c, self_, |a| a.radio_play_list = key);
         if mode != 1 && mode != 3 {
             return Ok(());
         }
@@ -550,7 +581,7 @@ pub fn ssx_audio_system_set_request_playlist(c: &mut Cpu, self_: u32, key: u64) 
         let in_game = gcall(c, SSX_IS_IN_GAME, [])? != 0;
         return restart_radio_music(c, self_, in_game);
     }
-    let mode = rd32(c, self_.wrapping_add(AUDIO_MODE));
+    let mode = rd_audio(c, self_, |a| a.radio_mode_id);
     if mode != 1 && mode != 3 {
         return Ok(());
     }

@@ -24,6 +24,10 @@ use ssx3_ee_rt::funcs::GuestFn;
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::FpuF32;
+use crate::snd_state::{
+    max_banks, output_channels, output_lfe, output_rate, output_rate_iop, read_hooks, read_set,
+    render_mode, spdif_mode, voices_iop, voices_main,
+};
 use crate::waits::{At, pass_scanline};
 
 type R<T> = Result<T, Unwound>;
@@ -68,7 +72,7 @@ const SND_STOP_ENCODER: u32 = 0x003c_bc00;
 
 // --- Addresses of game data. ------------------------------------------------------------------
 
-/// SND settings and capabilities (`sndgs`).
+/// The SND state block (`sndgs`; its settings are typed, `snd_state`).
 const SNDGS: u32 = 0x0050_a8e8;
 /// The SND driver state (`SNDDRV_state`).
 const SND_DRV: u32 = 0x0050_ad00;
@@ -350,9 +354,9 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
     wr16(c, drv + 0x1aae, 0);
     gcall(c, SND_LOCK, NO_ARGS)?;
     // The channel table (voices * 4 bytes) and the IOP command size for the sample rate.
-    let voices = rd16(c, g + 0x28);
+    let voices = max_banks(c);
     let table = gcall(c, SND_MEM_ALLOC, [voices << 2])?;
-    let rate = rd16(c, g + 0x2a);
+    let rate = output_rate(c);
     wr32(c, drv + 0x1aa0, table);
     let cmd_size = match rate {
         0x5dc0 => 0x100,
@@ -365,42 +369,42 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
     c.sd(block.wrapping_add(8), 0x0000_ffff_ffff_ffff);
     // The encoder (option bit 1<<1): its state and the ring buffer. Not without one: the game's
     // DTS mode on the native driver installs no encoder (its hooks stay 0) and needs neither.
-    if rd8(c, g + 0x49) & 2 != 0 && rd32(c, 0x0050_c840) != 0 {
-        let format = rd8(c, g + 0x47);
+    if spdif_mode(c) & 2 != 0 && read_hooks(c, |h| h.get_mem_size) != 0 {
+        let format = output_channels(c);
         let mode = if format == 5 { 2 } else { 1 };
-        let hook_query = rd32(c, 0x0050_c840);
-        let a1 = rd8(c, g + 0x4a);
+        let hook_query = read_hooks(c, |h| h.get_mem_size);
+        let a1 = u32::from(read_set(c, |s| s.dts_quality));
         gcall(c, hook_query, [mode, a1, sp + 0x90, sp + 0x94])?;
         let size0 = rd32(c, sp + 0x90);
         let size1 = rd32(c, sp + 0x94);
-        let preset = rd32(c, g + 0x64);
-        let end = if preset != 0 && (size1 as i32) < rd32(c, g + 0x68) as i32 {
+        let preset = read_set(c, |s| s.fast_ram_addr);
+        let end = if preset != 0 && (size1 as i32) < read_set(c, |s| s.fast_ram_size) as i32 {
             // A preset state: its size is kept, the state itself is size0 bytes.
             let state = gcall(c, SND_MEM_ALLOC, [size0])?;
             wr32(c, drv + 0x1af8, state);
             let size1_16 = rd16(c, sp + 0x94);
             wr16(c, drv + 0x1aae, size1_16);
-            rd32(c, g + 0x64)
+            read_set(c, |s| s.fast_ram_addr)
         } else {
             let state = gcall(c, SND_MEM_ALLOC, [size0.wrapping_add(size1)])?;
             wr32(c, drv + 0x1af8, state);
             state.wrapping_add(rd32(c, sp + 0x90))
         };
         wr32(c, drv + 0x1afc, end);
-        let hook_init = rd32(c, 0x0050_c844);
-        let mode = if rd8(c, g + 0x47) != 5 { 1 } else { 2 };
-        let a1 = rd8(c, g + 0x4a);
+        let hook_init = read_hooks(c, |h| h.init);
+        let mode = if output_channels(c) != 5 { 1 } else { 2 };
+        let a1 = u32::from(read_set(c, |s| s.dts_quality));
         let state = rd32(c, drv + 0x1af8);
         gcall(c, hook_init, [mode, a1, state, drv])?;
         // The ring buffer ((format + channels) KiB + 0x40), cleared, aligned to 64.
-        let kib = rd8(c, g + 0x47).wrapping_add(rd8(c, g + 0x48));
+        let kib = output_channels(c).wrapping_add(output_lfe(c));
         let size = (kib << 10).wrapping_add(0x40);
         let buf = gcall(c, SND_MEM_ALLOC, [size])?;
         wr32(c, drv + 0x1ad4, buf);
         gcall(c, MEMSET, [buf, 0, size])?;
         let aligned = (rd32(c, drv + 0x1ad4).wrapping_add(0x3f) >> 6) << 6;
         wr32(c, drv + 0x1ad8, aligned);
-        if rd8(c, g + 0x47) == 4 {
+        if output_channels(c) == 4 {
             wr32(c, drv + 0x1ae8, aligned.wrapping_add(0x400));
             wr32(c, drv + 0x1adc, aligned.wrapping_add(0xc00));
             wr32(c, drv + 0x1ae4, aligned.wrapping_add(0x800));
@@ -417,7 +421,7 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
     // SPU FX volume, the channel limit byte, unlock; the driver semaphore (an event, count 0).
     gcall(c, SND_SET_SPU_FX_VOLUME, [0, 8])?;
     let block = rd32(c, drv + 0xcb0);
-    let v = rd8(c, g + 0x41);
+    let v = read_set(c, |s| s.iop_cpu_resample_quality).into();
     wr8(c, block.wrapping_add(0x13), v);
     wr16(c, drv + 0x1a9a, 0x141);
     wr16(c, drv + 0x1a9c, 0x8000);
@@ -431,12 +435,12 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
     }
     // Optional IOP module loading (first start, `load_modules` set): the configured path, then
     // the fallback, for both IRX modules; any failure returns -1.
-    if rd8(c, g + 0x3f) != 0 && started == 0 {
+    if read_set(c, |s| s.load_iop_modules) != 0 && started == 0 {
         const STR_A: u32 = 0x0049_5830;
         const FALLBACK_A: u32 = 0x0049_5840;
         const STR_B: u32 = 0x0049_5870;
         const FALLBACK_B: u32 = 0x0049_5880;
-        let path = rd32(c, g + 0x6c);
+        let path = read_set(c, |s| s.iop_module_path);
         wr8(c, sp, 0);
         gcall(c, SND_STR_CAT, [sp, path])?;
         gcall(c, SND_STR_CAT, [sp, STR_A])?;
@@ -445,7 +449,7 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
         {
             return Ok(u32::MAX);
         }
-        let path = rd32(c, g + 0x6c);
+        let path = read_set(c, |s| s.iop_module_path);
         wr8(c, sp, 0);
         gcall(c, SND_STR_CAT, [sp, path])?;
         gcall(c, SND_STR_CAT, [sp, STR_B])?;
@@ -466,16 +470,16 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
     gcall(c, SND_APPLY_GROUP_EFFECT, [8])?;
     gcall(c, SND_APPLY_GROUP_EFFECT, [4])?;
     // The mixer for the first output format with the 4 flag.
-    let formats = rd8(c, g + 0x4c);
-    for i in 0..formats {
-        if rd16(c, g + 0x4e + 2 * i) & 4 != 0 {
+    let formats = read_set(c, |s| s.num_render_modes);
+    for i in 0..u32::from(formats) {
+        if render_mode(c, i) & 4 != 0 {
             let m = sp + 0x80;
             for off in (0..0x10).step_by(4) {
                 wr32(c, m + off, 0);
             }
-            let rate = rd16(c, g + 0x2a);
-            let ch = rd8(c, g + 0x2e);
-            let total = rd8(c, g + 0x47).wrapping_add(rd8(c, g + 0x48));
+            let rate = output_rate(c);
+            let ch = voices_main(c);
+            let total = output_channels(c).wrapping_add(output_lfe(c));
             wr8(c, m + 5, total);
             wr8(c, m + 4, ch);
             wr32(c, m, rate);
@@ -486,10 +490,11 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
         }
     }
     // Shrink the encoder size to the preset minus the shared word, then the +0x1b38 buffer.
-    if rd32(c, g + 0x64) != 0 {
-        let a = rd32(c, g + 0x68).wrapping_sub(rd32(c, 0x0051_5d24));
+    if read_set(c, |s| s.fast_ram_addr) != 0 {
+        let a = read_set(c, |s| s.fast_ram_size).wrapping_sub(rd32(c, 0x0051_5d24));
         if (rd16(c, drv + 0x1aae) as u64) < sx(a) {
-            let v = rd16(c, g + 0x68).wrapping_sub(rd16(c, 0x0051_5d24));
+            let size = read_set(c, |s| s.fast_ram_size) & 0xffff;
+            let v = size.wrapping_sub(rd16(c, 0x0051_5d24));
             wr16(c, drv + 0x1aae, v);
         }
     }
@@ -535,7 +540,7 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
         }
     }
     // The frame period: external sync (-1.0) hooks the VBlank handler on INTC 2, else 10.67 ms.
-    if rd32(c, g + 0x34) == 0xbf80_0000 {
+    if read_set(c, |s| s.update_period.to_bits()) == 0xbf80_0000 {
         let mode = gcall(c, GET_VIDEO_MODE, NO_ARGS)?;
         let m = c.bus.read16(mode.wrapping_add(2)) as i16;
         wr32(c, g + 0x1c4, if m != 2 { 0x41a0_0000 } else { 0x4185_7780 });
@@ -549,21 +554,25 @@ fn snd_iop_init_in(c: &mut Cpu, sp: u32) -> R<u32> {
     }
     // The init request (0x80303) to the IOP driver.
     const REQ: u32 = 0x0050_acc8;
-    let channels = rd8(c, g + 0x47);
+    let channels = output_channels(c);
     wr32(c, REQ, 0x0008_0303);
     let v = rd32(c, 0x0050_c7d8);
     wr32(c, REQ + 8, v);
-    let v = rd8(c, g + 0x48);
+    let v = output_lfe(c);
     wr8(c, REQ + 0x11, v);
-    let v = rd8(c, g + 0x2f);
+    let v = voices_iop(c);
     wr8(c, REQ + 0x12, v);
-    let v = rd16(c, g + 0x2a);
+    let v = output_rate(c);
     wr16(c, REQ + 0xc, v);
-    let v = rd16(c, g + 0x2c);
+    let v = output_rate_iop(c);
     wr16(c, REQ + 0xe, v);
     wr32(c, REQ + 4, 0x0050_b740);
     wr8(c, REQ + 0x10, channels);
-    let v = if channels < 4 { 0 } else { rd8(c, g + 0x43) };
+    let v = if channels < 4 {
+        0
+    } else {
+        read_set(c, |s| s.route_spu_fx_to_iop_cpu).into()
+    };
     wr8(c, REQ + 0x13, v);
     gcall(c, SND_IOP_CALL_RPC, [0, REQ, 0x14])?;
     wr8(c, drv + 0x1aad, 1);

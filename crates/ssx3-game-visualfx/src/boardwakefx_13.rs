@@ -26,6 +26,7 @@
 use crate::abi::arg;
 use crate::boardwakefx_2::scatter_emit_position_value;
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::fx_buffers::{WAKE_LINES, read_wake_lines};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
@@ -56,7 +57,6 @@ const SURF_ROW: u32 = 0xb0;
 const RIDER_VTABLE: u32 = 0x6c0;
 /// Slot `+0x10` of the `rider+0x6c0` sub-object: the trail point getter (`{i16 delta; u32 fn}`).
 const VT_TRAIL_POINT: u32 = 0x10;
-const TRAIL_ELEM_SIZE: u32 = 0x70;
 
 /// Spray configuration fields.
 const CFG_FULL: u32 = 0x64;
@@ -511,16 +511,19 @@ fn trail_velocity(c: &mut Cpu, gp: u32, fx: u32, dirv: V4, r1: u32, cfg: u32, re
     let r2 = lcg(r1);
     let r3 = lcg(r2);
 
-    // The newest point and its length (the old VU0 dot/sqrt sequence).
-    let at = head
-        .wrapping_shl(4)
-        .wrapping_add(
-            base_index
-                .wrapping_mul(TRAIL_ELEM_SIZE)
-                .wrapping_add(base_ptr),
-        )
-        .wrapping_sub(0x10);
-    let point = rdq(c, at);
+    // The newest point and its length (the old VU0 dot/sqrt sequence): `lines[cur].vel[segs - 1]`.
+    let (row, seg) = (base_index as usize, (head as usize).wrapping_sub(1));
+    let point = read_wake_lines(c, base_ptr, |w| {
+        let line = w
+            .lines
+            .get(row)
+            .unwrap_or_else(|| panic!("trail_velocity: wake line {row} of {WAKE_LINES}"));
+        let q = line
+            .vel
+            .get(seg)
+            .unwrap_or_else(|| panic!("trail_velocity: wake segment {seg} of 5"));
+        q.map(|v| VuF32(v.to_bits()))
+    });
     let dot = vu_dot(point, point);
     let len = FpuF32(VuF32::sqrt(VuF32(dot.0)).0);
 
@@ -916,7 +919,8 @@ mod tests {
             put32(c, OWNER + TRAIL_REC + 4, count as u32);
             put32(c, OWNER + TRAIL_REC + TRAIL_BASE_INDEX, r.next_u32() % 4);
             put32(c, OWNER + TRAIL_REC + TRAIL_BASE, TRAILBUF);
-            put32(c, OWNER + TRAIL_REC + TRAIL_HEAD, 1 + r.next_u32() % 8);
+            // A real wake has at most five segments per line (`vel` is five rows).
+            put32(c, OWNER + TRAIL_REC + TRAIL_HEAD, 1 + r.next_u32() % 5);
 
             // The spray object.
             put32(c, FX + FX_OBJ, OBJ);

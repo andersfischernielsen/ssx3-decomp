@@ -3,17 +3,19 @@
 //! reset thunks and the rider cheat-code constructor/reset/clear helpers from
 //! `src/visualfx/worldlightman.cpp`.
 //!
-//! Guest objects, meshes, parts, vertices, the graphics manager, the fog output list and the
-//! fixed sort buffer stay in guest RAM at their real layouts and addresses, reached through the
+//! The fog output list is the typed `FogParticleMan` (`ssx3_game_base::fog`: count and sprites).
+//! Guest objects, meshes, parts, vertices, the graphics manager and the fixed sort buffer stay in
+//! guest RAM at their real layouts and addresses, reached through the
 //! named offsets below. Calls into code that is still register-level (`UpdateViewMatrices`,
 //! `cRider_cRider`, `memset`, `RiderBase_ClearCheatCode`, `RiderBase_ResetAttackFX`,
 //! `RiderBase_ResetPowerUpTrail`) stay whole 64-bit `call_full` calls by address, so the call
 //! logs match the generated bodies' (same-unit calls included).
 //!
 //! `WorldLightMan_AddPointLights` (0x002f5af0) keeps its strongest-light list in Rust: the
-//! owned core [`find_strongest_lights_value`] (in `worldlightman`) replaces the old body's
+//! owned core [`find_strongest_lights_at`] (in `worldlightman`) replaces the old body's
 //! `0xd0`-byte frame buffer that legacy `WorldLightMan_FindStrongestLights` filled through `a3`.
-//! Its per-light apply step (`func_0038A6A8`) stays a call by address.
+//! The point is read once and goes by value through the cores (`light_contribution_at`,
+//! `irradiance_add_dynamic_light_at`): no guest call remains.
 //!
 //! Floats: the fog batcher's FPU work (box-centre sums/halves, fade, depth conversion, near
 //! ramp, projection divide and colour scaling) runs on [`FpuF32`] in the old operation order;
@@ -37,10 +39,12 @@
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::ps2f::{FpuF32, VuF32};
-use crate::worldlightman::find_strongest_lights_value;
+use crate::worldlightman::find_strongest_lights_at;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, with_fog_man};
+use ssx3_game_render::particle_7::irradiance_add_dynamic_light_at;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -60,8 +64,6 @@ const MEMSET: u32 = 0x0041_6210;
 const RESET_ATTACK_FX: u32 = 0x002f_1148;
 /// `void RiderBase_ResetPowerUpTrail(Rider* rider)`.
 const RESET_POWER_UP_TRAIL: u32 = 0x002e_adc0;
-/// The per-light apply step `func_0038A6A8(lighting, pos, light)`.
-const LIGHT_APPLY: u32 = 0x0038_a6a8;
 
 // --- Guest data, layouts and constants. --------------------------------------------------------
 
@@ -107,14 +109,6 @@ const FOG_V02_PART_VERTS: u32 = 0x20;
 const FOG_V02_VERT_SIZE: u32 = 0x1c;
 const FOG_V02_VERT_SIZE_OFF: u32 = 0x18;
 const FOG_V02_VERT_COLOUR: u32 = 0xc;
-
-/// Fog output list: count word at `+0`, entries of 0x30 bytes starting at `+0x10` (corner `a` at
-/// `+0x10`, corner `b` at `+0x20`, colour at `+0x30`).
-const FOG_COUNT: u32 = 0x0;
-const FOG_ENTRY_STRIDE: u32 = 0x30;
-const FOG_ENTRY_A: u32 = 0x10;
-const FOG_ENTRY_B: u32 = 0x20;
-const FOG_ENTRY_COLOUR: u32 = 0x30;
 
 /// `D_00537AC0`: the fixed `{idx, depth}` sort buffer (8 bytes per entry).
 const FOG_V02_SORT_BUF: u32 = 0x0053_7ac0;
@@ -185,14 +179,6 @@ fn rdq(c: &mut Cpu, a: u32) -> V4 {
     ]
 }
 
-fn wrq(c: &mut Cpu, a: u32, v: V4) {
-    let q = (v[0].0 as u128)
-        | ((v[1].0 as u128) << 32)
-        | ((v[2].0 as u128) << 64)
-        | ((v[3].0 as u128) << 96);
-    c.bus.write128(a, q);
-}
-
 fn rows_at(c: &mut Cpu, a: u32) -> Mat4 {
     [
         rdq(c, a),
@@ -226,42 +212,52 @@ fn sub4(a: V4, b: V4) -> V4 {
 
 /// One corner's clipping outcode: bit 2 x < min, 1 x > max, 8 y < min, 4 y > max, 0x20 z > max,
 /// 0x10 z < min; all but 0x10 flipped when w < 0. The x/y bounds are the saved ones from the
-/// first corner (`f5`/`f4`/`f3`/`f2` of the old body); z bounds are re-read.
-fn corner_outcode(c: &mut Cpu, gfx: u32, p: u32, bounds: [FpuF32; 4]) -> u32 {
+/// first corner (`f5`/`f4`/`f3`/`f2` of the old body); `z_range` is `[min, max]`.
+fn corner_outcode(corner: [f32; 4], bounds: [FpuF32; 4], z_range: [FpuF32; 2]) -> u32 {
+    let fx = |v: f32| FpuF32(v.to_bits());
     let mut code = 0u32;
-    let x = rdf(c, p);
+    let x = fx(corner[0]);
     if x.lt(bounds[0]) {
         code |= 2;
     }
     if bounds[1].lt(x) {
         code |= 1;
     }
-    let y = rdf(c, p.wrapping_add(4));
+    let y = fx(corner[1]);
     if y.lt(bounds[2]) {
         code |= 8;
     }
     if bounds[3].lt(y) {
         code |= 4;
     }
-    let w = rdf(c, p.wrapping_add(0xc));
-    if w.lt(FpuF32::ZERO) {
+    if fx(corner[3]).lt(FpuF32::ZERO) {
         code ^= 0x2f;
     } else {
-        let z = rdf(c, p.wrapping_add(8));
-        let max_z = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MAX_Z));
-        if max_z.lt(z) {
+        let z = fx(corner[2]);
+        if z_range[1].lt(z) {
             code |= 0x20;
         }
-        let min_z = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MIN_Z));
-        if z.lt(min_z) {
+        if z.lt(z_range[0]) {
             code |= 0x10;
         }
     }
     code
 }
 
+/// The four lanes of a projected corner as the typed sprite stores them.
+fn lanes(v: V4) -> [f32; 4] {
+    [
+        f32::from_bits(v[0].0),
+        f32::from_bits(v[1].0),
+        f32::from_bits(v[2].0),
+        f32::from_bits(v[3].0),
+    ]
+}
+
 /// Append one fog quad for the transformed vertex `p` (original `w` in lane 3) with `depth` and
 /// non-zero `alpha`: sort entry, projected corners, clip test, then `(alpha, r, g, b) * 128`.
+/// The corners stay in the sprite when the clip rejects (the count is not incremented). A count
+/// outside the 256 sprites halts (the old body would write past the block).
 fn fog_emit(
     c: &mut Cpu,
     out: u32,
@@ -272,15 +268,23 @@ fn fog_emit(
     depth: i32,
     alpha: FpuF32,
 ) {
+    let count = read_fog_man(c, out, |m| m.num_sphere);
+    if !(0..MAX_SPRITES as i32).contains(&count) {
+        (c.hooks.fatal)(
+            c,
+            0x002d_c190,
+            &format!("cPS2FogParticleMan_v02: {count} of {MAX_SPRITES} fog sprites"),
+        );
+        return;
+    }
+    let id = count as u32;
     let w = FpuF32(p[3].0);
-    let id = c.lhu(out) as u32;
     let inv_w = FpuF32::ONE.div(w);
     let sort_entry = FOG_V02_SORT_BUF.wrapping_add(id << 3);
     c.sw(sort_entry, id as u64);
     c.sw(sort_entry.wrapping_add(SORT_DEPTH), depth as u32 as u64);
     let px = FpuF32(p[0].0) * inv_w;
     let py = FpuF32(p[1].0) * inv_w;
-    let count_a = c.lw(out) as u32;
     let size = rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_SIZE_OFF));
     let scale_x = rdf(c, gfx.wrapping_add(FOG_V02_GFX_SCALE_X));
     let s = size * inv_w;
@@ -289,52 +293,40 @@ fn fog_emit(
     let off_x = scale_x * s;
     let q = [VuF32(px.0), VuF32(py.0), p[2], VuF32(inv_w.0)];
     let off = [VuF32(off_x.0), VuF32(off_y.0), VuF32::ZERO, VuF32::ZERO];
-    let base_a = out.wrapping_add(count_a.wrapping_mul(FOG_ENTRY_STRIDE));
-    let corner_a = sub4(q, off);
-    wrq(c, base_a.wrapping_add(FOG_ENTRY_A), corner_a);
-    let count_b = c.lw(out) as u32;
-    let base_b = out.wrapping_add(count_b.wrapping_mul(FOG_ENTRY_STRIDE));
-    let corner_b = add4(q, off);
-    wrq(c, base_b.wrapping_add(FOG_ENTRY_B), corner_b);
-    if clip != 0 {
-        let count_c = c.lw(out) as u32;
-        let base_c = out.wrapping_add(count_c.wrapping_mul(FOG_ENTRY_STRIDE));
+    let corner_a = lanes(sub4(q, off));
+    let corner_b = lanes(add4(q, off));
+    let clip_bounds = if clip != 0 {
         let min_x = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MIN_X));
         let max_x = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MAX_X));
         let min_y = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MIN_Y));
         let max_y = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MAX_Y));
-        let bounds = [min_x, max_x, min_y, max_y];
-        let code_a = corner_outcode(c, gfx, base_c.wrapping_add(FOG_ENTRY_A), bounds);
-        let code_b = corner_outcode(c, gfx, base_c.wrapping_add(FOG_ENTRY_B), bounds);
-        if code_a & code_b != 0 {
-            return;
-        }
-    }
+        let min_z = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MIN_Z));
+        let max_z = rdf(c, gfx.wrapping_add(FOG_V02_GFX_MAX_Z));
+        Some(([min_x, max_x, min_y, max_y], [min_z, max_z]))
+    } else {
+        None
+    };
     let f128 = FpuF32(0x4300_0000);
-    let cnt = c.lw(out) as u32;
-    let col = alpha * f128;
-    let addr = out.wrapping_add(cnt.wrapping_mul(FOG_ENTRY_STRIDE));
-    c.bus.write32(addr.wrapping_add(FOG_ENTRY_COLOUR), col.0);
-    let cnt = c.lw(out) as u32;
-    let vcol = rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR));
-    let col = vcol * f128;
-    let addr = out.wrapping_add(cnt.wrapping_mul(FOG_ENTRY_STRIDE));
-    c.bus
-        .write32(addr.wrapping_add(FOG_ENTRY_COLOUR + 4), col.0);
-    let cnt = c.lw(out) as u32;
-    let vcol = rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR + 4));
-    let col = vcol * f128;
-    let addr = out.wrapping_add(cnt.wrapping_mul(FOG_ENTRY_STRIDE));
-    c.bus
-        .write32(addr.wrapping_add(FOG_ENTRY_COLOUR + 8), col.0);
-    let cnt = c.lw(out) as u32;
-    let vcol = rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR + 8));
-    let col = vcol * f128;
-    let addr = out.wrapping_add(cnt.wrapping_mul(FOG_ENTRY_STRIDE));
-    c.bus
-        .write32(addr.wrapping_add(FOG_ENTRY_COLOUR + 0xc), col.0);
-    let cnt = c.lw(out) as u32;
-    c.sw(out.wrapping_add(FOG_COUNT), cnt.wrapping_add(1) as u64);
+    let colour = [
+        (alpha * f128).0,
+        (rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR)) * f128).0,
+        (rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR + 4)) * f128).0,
+        (rdf(c, v_ptr.wrapping_add(FOG_V02_VERT_COLOUR + 8)) * f128).0,
+    ];
+    with_fog_man(c, out, |m| {
+        let sprite = &mut m.sprites[id as usize];
+        sprite.top_left = corner_a;
+        sprite.bottom_right = corner_b;
+        if let Some((bounds, z_range)) = clip_bounds {
+            let code_a = corner_outcode(sprite.top_left, bounds, z_range);
+            let code_b = corner_outcode(sprite.bottom_right, bounds, z_range);
+            if code_a & code_b != 0 {
+                return;
+            }
+        }
+        sprite.colour = colour.map(f32::from_bits);
+        m.num_sphere = count + 1;
+    });
 }
 
 /// `void cPS2FogParticleMan_v02(FogList* out, FogObj** objs, int n, int clip)` (0x2dc190): queue
@@ -547,24 +539,44 @@ pub fn rider_base_clear_cheat_code(c: &mut Cpu, this: u32) -> R<()> {
 
 // --- WorldLightMan_AddPointLights (0x2f5af0). ----------------------------------------------------
 
-/// `void WorldLightMan_AddPointLights(self, pos, cell, lighting, count)` (0x2f5af0): collect the
-/// `count` strongest point lights of `cell` for the point `pos` (the list stays a Rust value, see
-/// [`find_strongest_lights_value`]), then add each non-null one to `lighting` through
-/// `func_0038A6A8(lighting, pos, light)`. A count of zero or less does nothing. (The old body's
-/// buffer held 32 lights; a larger count read past it, which this does not reproduce.)
+/// `void WorldLightMan_AddPointLights(self, pos, cell, lighting, count)` (0x2f5af0): the pointer
+/// adapter. `self` is unused by the old body's callees; `pos` is read once and the work is the
+/// value core [`add_point_lights_at`].
 pub fn world_light_man_add_point_lights(
     c: &mut Cpu,
-    this: u64,
+    _this: u64,
     pos: u64,
     cell: u64,
     lighting: u64,
     count: i64,
 ) -> R<()> {
-    let lights = find_strongest_lights_value(c, this, pos, cell as u32, count)?;
+    let pos = pos as u32;
+    let point = c.peek_span(pos, 12, |c| {
+        [
+            FpuF32(c.bus.read32(pos)),
+            FpuF32(c.bus.read32(pos.wrapping_add(4))),
+            FpuF32(c.bus.read32(pos.wrapping_add(8))),
+        ]
+    });
+    add_point_lights_at(c, point, cell as u32, lighting as u32, count)
+}
+
+/// The value core of [`world_light_man_add_point_lights`]: collect the `count` strongest point
+/// lights of `mgr` (the overlap cell) for `pos` ([`find_strongest_lights_at`]: the list stays a
+/// Rust value), then add each non-null one to the set `lighting` through
+/// [`irradiance_add_dynamic_light_at`]. A count of zero or less does nothing. (The old body's
+/// buffer held 32 lights; a larger count read past it, which this does not reproduce.)
+pub fn add_point_lights_at(
+    c: &mut Cpu,
+    pos: [FpuF32; 3],
+    mgr: u32,
+    lighting: u32,
+    count: i64,
+) -> R<()> {
+    let lights = find_strongest_lights_at(c, pos, mgr, count)?;
     for light in lights {
-        let light = sx(light);
         if light != 0 {
-            call_full(c, LIGHT_APPLY, [lighting, pos, light, 0, 0, 0, 0, 0])?;
+            irradiance_add_dynamic_light_at(c, lighting as u64, pos, light)?;
         }
     }
     Ok(())
@@ -730,9 +742,8 @@ mod tests {
     const AP_LIGHTING: u32 = F + 0x38200;
     const AP_MGR: u32 = F + 0x38800;
     const AP_OBJS: u32 = F + 0x39000;
-    const AP_SCORES: u32 = F + 0x3a000;
-    const AP_CTRL: u32 = F + 0x3a100;
-    const LIGHT_CONTRIBUTION: u32 = 0x002f_5d30;
+    /// One light record: `sLight` through +0x66.
+    const AP_LIGHT_SIZE: u32 = 0x80;
 
     fn prepare(c: &mut Cpu, seed: u32, entry: u32) -> Rng {
         let r = fakes::machine(c, seed, MAGIC as u64 ^ entry as u64, 0);
@@ -800,35 +811,6 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    /// `WorldLightMan_LightContribution` fake: answers the fixture's score table.
-    fn fake_light_contribution(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_light_contribution),
-                ssx3_ee::s09::f_002f5d30__generated,
-            );
-        }
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, LIGHT_CONTRIBUTION, ra);
-        let n = c.bus.read32(AP_CTRL);
-        c.bus.write32(AP_CTRL, n.wrapping_add(1));
-        c.f[0] = c.bus.read32(AP_SCORES.wrapping_add(4 * (n % 8)));
-    }
-
-    /// The per-light apply step fake: a logged call that returns.
-    fn fake_light_apply(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_light_apply),
-                ssx3_ee::s12::f_0038a6a8__generated,
-            );
-        }
-        let ra = c.g[RA][0] as u32;
-        fakes::fake(c, LIGHT_APPLY, ra);
-    }
-
     fn install_fakes() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
@@ -846,16 +828,6 @@ mod tests {
                 addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F64F0),
                 fake_clear_cheat_code,
                 prev_cell(fake_clear_cheat_code),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s09::OVERRIDE_002F5D30),
-                fake_light_contribution,
-                prev_cell(fake_light_contribution),
-            );
-            hook(
-                addr_of_mut!(ssx3_ee::s12::OVERRIDE_0038A6A8),
-                fake_light_apply,
-                prev_cell(fake_light_apply),
             );
         });
     }
@@ -1170,19 +1142,21 @@ mod tests {
 
     // --- WorldLightMan_AddPointLights (0x2f5af0). ----------------------------------------------
     // Branches reached: count 0 and -1 (no calls), 1..5 lights wanted; a manager with no lights
-    // (the list stays empty: no apply call), non-type-6 lights skipped, fewer lights than
-    // slots (null slots: no apply call), score tables with rising, falling, mixed, zero/negative
-    // and equal scores (insertion at the front, middle and end, full-list eviction), every
-    // selected light applied with `(lighting, pos, light)`; whole-64-bit `self`, `pos` and
-    // `lighting`. The callee-unwind exits are not reached by the deterministic oracle. The old
-    // body's 32-light buffer limit is not reproduced (counts stay below it).
+    // (the list stays empty: no apply), non-type-6 lights skipped, fewer lights than slots (null
+    // slots: no apply), lights of type 0 (ambient), 1 (cone), 2 (plain) and other (zero score)
+    // with real fields, so the real `LightContribution` scores order the selection (insertion at
+    // the front, middle and end, full-list eviction) and the real `AddDynamicLight` adds spot and
+    // point lights into the set (finite words); whole-64-bit `self`, `pos` and `lighting`. The
+    // typed side calls the cores directly: the old side runs the real ports and the calls that
+    // reach them (the selector, `LightContribution`, `AddDynamicLight` and the callees of the
+    // ports) are dropped from the log. The old body's 32-light buffer limit is not reproduced
+    // (counts stay below it).
 
     fn add_point_lights_map(_c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
-        // The strongest-light selector is an internal owned core of the typed side.
-        if r[0] as u32 == 0x002f_5b68 {
-            fakes::Map::Drop(0)
-        } else {
-            fakes::Map::Keep
+        match r[0] as u32 {
+            0x002f_5b68 | 0x002f_5d30 | 0x002f_6168 | 0x0038_a6a8 | 0x0038_a530 | 0x0038_a618
+            | 0x0038_9520 | 0x0038_9308 => fakes::Map::Drop(0),
+            _ => fakes::Map::Keep,
         }
     }
 
@@ -1195,8 +1169,17 @@ mod tests {
             128,
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_ADD_LIGHTS);
+                crate::difftest::elf_image(c);
+                let f = |v: f32| v.to_bits();
+                // The attenuation thresholds of the contribution (`gp - 0x389c..0x38b0`) and of
+                // the dynamic light (`gp - 0x26d0..0x26e4`).
+                for (i, v) in [0.5f32, 1.0, 0.1, 0.5, 1.0, 0.1].into_iter().enumerate() {
+                    let off = [0x38b0u32, 0x38ac, 0x38a8, 0x38a4, 0x38a0, 0x389c][i];
+                    c.bus.write32(GAME_GP - off, f(v));
+                    let off = [0x26e4u32, 0x26e0, 0x26dc, 0x26d8, 0x26d4, 0x26d0][i];
+                    c.bus.write32(GAME_GP - off, f(v));
+                }
                 let block = seed / 16;
-                let class = (seed / 3) % 5;
                 let max: i64 = match seed % 16 {
                     0 => 0,
                     1 => -1,
@@ -1210,8 +1193,8 @@ mod tests {
                 fill(c, &mut r, AP_MGR, 0x300 / 4);
                 c.bus.write32(AP_MGR + 0x210, count);
                 for j in 0..count {
-                    let light = AP_OBJS + 0x40 * j;
-                    fill(c, &mut r, light, 0x40 / 4);
+                    let light = AP_OBJS + AP_LIGHT_SIZE * j;
+                    fill(c, &mut r, light, AP_LIGHT_SIZE / 4);
                     let is6 = if block % 3 == 2 {
                         (j + seed / 7) % 3 != 2
                     } else {
@@ -1219,19 +1202,56 @@ mod tests {
                     };
                     let kind = if is6 { 6 } else { (seed + j) % 6 };
                     c.bus.write32(light + 8, kind);
+                    let ty = [2i32, 1, 2, 0, 1, 2, 3, -1][((seed / 3 + j * 3) % 8) as usize];
+                    c.bus.write32(light + 0x10, ty as u32);
+                    let pick = seed / 5 + j;
+                    // Intensity, scale, radius, colour, direction and position.
+                    c.bus.write32(
+                        light + 0x14,
+                        f([0.0f32, 1.0, 2.5, -1.0][(pick % 4) as usize]),
+                    );
+                    c.bus.write32(
+                        light + 0x18,
+                        f([0.25f32, 2.0, 5.0, 0.5][((pick / 2) % 4) as usize]),
+                    );
+                    c.bus.write32(
+                        light + 0x1c,
+                        f([1.0f32, 4.0, 10.0, 0.1, 20.0][(pick % 5) as usize]),
+                    );
+                    for k in 0..3u32 {
+                        c.bus.write32(light + 0x20 + 4 * k, f(0.25 + k as f32));
+                        let d = r.f32(1.0);
+                        c.bus.write32(light + 0x2c + 4 * k, d);
+                        let p = r.f32(3.0);
+                        c.bus.write32(light + 0x38 + 4 * k, p);
+                    }
+                    c.bus.write32(
+                        light + 0x5c,
+                        f([0.0f32, 0.3, 0.9, 1.0, -0.5][((pick / 3) % 5) as usize]),
+                    );
+                    c.bus.write32(
+                        light + 0x60,
+                        f([0.0f32, 0.1, 0.5, -1.0][((pick / 4) % 4) as usize]),
+                    );
+                    c.bus.write8(
+                        light + 0x64,
+                        [0xffu8, 0, 1, 2, 3, 4, 0x7f][((pick / 7) % 7) as usize],
+                    );
+                    c.bus.write8(
+                        light + 0x65,
+                        [0u8, 1, 2, 3, 4, 5, 0xfd, 0x80, 7, 0x7f][((pick / 11) % 10) as usize],
+                    );
                     c.bus.write32(AP_MGR + 0x214 + 4 * j, light);
                 }
-                let table: [f32; 8] = match class {
-                    0 => [3.0, 1.0, 2.0, 4.0, 0.5, 1.5, 2.5, 0.25],
-                    1 => [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0],
-                    2 => [0.0, -1.0, 2.0, 0.0, 3.0, 1.0, 0.5, 4.0],
-                    3 => [3.0, 2.0, 1.0, 0.5, 4.0, 1.0, 2.0, 3.0],
-                    _ => [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-                };
-                for (i, v) in table.iter().enumerate() {
-                    c.bus.write32(AP_SCORES + 4 * i as u32, v.to_bits());
+                // The point and the set the lights are added into: finite values.
+                for k in 0..3u32 {
+                    let v = r.f32(3.0);
+                    c.bus.write32(AP_POS + 4 * k, v);
                 }
-                c.bus.write32(AP_CTRL, 0);
+                for k in 0..40u32 {
+                    let v = r.f32(2.0);
+                    c.bus.write32(AP_LIGHTING + 4 * k, v);
+                }
                 let high_a = high_bits(&mut r, seed);
                 let high_b = high_bits(&mut r, seed / 3);
                 let high_c = high_bits(&mut r, seed / 5);

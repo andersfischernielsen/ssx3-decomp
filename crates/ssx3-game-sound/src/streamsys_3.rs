@@ -24,6 +24,10 @@
 //!   at `+0x210`, `mVolControl` at `+0x214`; `cSndPlayOpts` `mDefault` at `+0x1dc`,
 //!   `mCallback` at `+0x218`, and the pointer arrays at their `bank + 0x1d8 + offset` slots).
 //!
+//! The named members of the audio system (the stream array's count and table, the play options,
+//! `execFlag`) are typed through `ssx3_game_base::audio`; the vptrs and virtual-base pointers stay
+//! guest words, and a pointer into the play options handed to `memset` is lent.
+//!
 //! Floats: the clamped volume products in `StreamBuffer_ctor_2` use `FpuF32` (`cvt.s.w`,
 //! `mul.s`, `c.lt.s`/`c.le.s`, `cvt.w.s`) so the PS2 rounding, total-order compares and
 //! truncation are exact. The `cvt.s.w` of the status words in `GetRequestPosition` and
@@ -45,10 +49,12 @@ use crate::streamsys::{
     STATE_PLAYING, STATE_QUEUED, stream_buffer_get_request_status_value,
     stream_buffer_get_status_value,
 };
+use crate::streamsys_2::{opts, opts_inst, opts_mut, stream_table};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{STREAM_SYS, read_audio_base, with_audio, with_audio_base};
 use ssx3_game_sys::ealib::big_find_entry_value;
 
 type R<T> = Result<T, Unwound>;
@@ -89,8 +95,6 @@ const SB_BIG_HEADER: u32 = 0x74;
 const SA_VBASE: u32 = 0x00;
 const SA_SOUND_SYS: u32 = 0x0c;
 const SA_BANK_MANAGER: u32 = 0x14;
-const SA_COUNT: u32 = 0x04;
-const SA_STREAMS: u32 = 0x08;
 const SA_BANK_AT: u32 = 0x1ec;
 
 const CTRL_SOUND_SYS_AT: u32 = 0x5728;
@@ -102,7 +106,6 @@ const CTRL_SPEECH_PART: u32 = 0x5560;
 const CTRL_MUSIC_VPTR: u32 = 0x5558;
 const CTRL_SPEECH_VPTR: u32 = 0x571c;
 const CTRL_VPTR_0C: u32 = 0x000c;
-const CTRL_EXEC_FLAG: u32 = 0x5720;
 
 /// `cBankManager` / `cBankMonitor` (`cSndPlayOpts`) layout.
 const BM_MON: u32 = 0x01d8;
@@ -111,23 +114,8 @@ const BM_MONITOR_VPTR: u32 = 0x0ab0;
 /// `lw(bank + 0x1d8)` is the virtual-base pointer to the `cSoundSys`; its vptr is at `+4`.
 const BM_SOUND_SYS_PTR: u32 = 0x01d8;
 const MON_DEFAULT: u32 = 0x04;
-const MON_INST: u32 = 0x1c;
-const MON_CURRENT: u32 = 0x20;
 const MON_POSITION: u32 = 0x24;
-const MON_POS_STATIC: u32 = 0x34;
-const MON_BASE_VOL: u32 = 0x38;
-const MON_VOL_CONTROL: u32 = 0x3c;
 const MON_CALLBACK: u32 = 0x40;
-const MON_PTR: u32 = 0x60;
-const MON_VIEWPORT: u32 = 0x64;
-const MON_VANISH: u32 = 0x68;
-const MON_RADIUS: u32 = 0x6c;
-const MON_DELAY: u32 = 0x70;
-const MON_EXTERNAL_VOL: u32 = 0x74;
-const MON_MAP_TO_MAX_VOL: u32 = 0x78;
-const MON_CLOSE_ON_END: u32 = 0x7c;
-const MON_TWO_PLAYER_PAN: u32 = 0x80;
-const MON_TWO_PLAYER_SIDE: u32 = 0x84;
 const BM_MON_OFF: u32 = BM_MON;
 
 /// The sound playback option record size (`SNDPLAYOPTS`) and the delay option size.
@@ -202,6 +190,11 @@ fn status_float(word: u32) -> FpuF32 {
     FpuF32::from_i32(word as i32)
 }
 
+/// `cStreamSys::mNumStreams` of the stream array `this`.
+fn stream_count(c: &mut Cpu, this: u32) -> i32 {
+    read_audio_base(c, this, STREAM_SYS, |a| a.stream_num_streams)
+}
+
 // --- Constructors. -----------------------------------------------------------------------------
 
 /// `cStreamSys::cStreamSys(int inCharge, int maxBanks, int count, int audioMode)`
@@ -267,22 +260,22 @@ pub fn stream_array_ctor(
         c.sh(bank_copy.wrapping_add(8), delta2 as u64);
     }
 
-    wr32(c, t.wrapping_add(SA_COUNT), count);
+    with_audio_base(c, t, STREAM_SYS, |a| a.stream_num_streams = count as i32);
     let size = count.wrapping_shl(2);
     let allocated = gcall(c, OPERATOR_NEW, [size, STREAM_ARRAY_TAG, 0, 0])?;
-    wr32(c, t.wrapping_add(SA_STREAMS), allocated);
+    with_audio_base(c, t, STREAM_SYS, |a| a.stream_instance = allocated);
 
-    let n = c.lw(t.wrapping_add(SA_COUNT)) as i64;
+    let n = i64::from(stream_count(c, t));
     if n > 0 {
-        let mut base = rd32(c, t.wrapping_add(SA_STREAMS));
+        let mut base = stream_table(c, t);
         let mut i: u32 = 0;
         loop {
             let slot = base.wrapping_add(i.wrapping_shl(2));
             wr32(c, slot, 0);
             i = i.wrapping_add(1);
-            let count_now = c.lw(t.wrapping_add(SA_COUNT)) as i64;
+            let count_now = i64::from(stream_count(c, t));
             if (sx(i) as i64) < count_now {
-                base = rd32(c, t.wrapping_add(SA_STREAMS));
+                base = stream_table(c, t);
             } else {
                 break;
             }
@@ -305,132 +298,116 @@ pub fn stream_array_create_stream_default_params(
     buff_space: u32,
 ) -> R<u32> {
     let bank = rd32(c, this);
+    // The bank manager's `cBankMonitor` is the audio system's `cSndPlayOpts`.
+    let st = bank.wrapping_add(BM_MON_OFF);
 
     // mInst++ and copy mDefault into mCurrent[mInst] (three qwords, in order).
-    let inst0 = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    wr32(
-        c,
-        bank.wrapping_add(BM_MON_OFF + MON_INST),
-        inst0.wrapping_add(1),
-    );
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let current = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_CURRENT));
+    let inst0 = opts_inst(c, st);
+    opts_mut(c, st, |a| a.opts_inst = inst0.wrapping_add(1) as i32);
+    let inst = opts_inst(c, st);
+    let current = opts(c, st, |a| a.opts_current);
     let dst = current.wrapping_add(inst.wrapping_mul(PLAY_OPT_SIZE));
-    let src = bank.wrapping_add(BM_MON_OFF + MON_DEFAULT);
+    let src = st.wrapping_add(MON_DEFAULT);
     for chunk in [0u32, 8, 16] {
         let q = load_u64_at(c, src.wrapping_add(chunk));
         store_u64_at(c, dst.wrapping_add(chunk), q);
     }
 
     // mPosition[mInst] = 0 (embedded array).
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    wr32(
-        c,
-        bank.wrapping_add(BM_MON_OFF + MON_POSITION)
-            .wrapping_add(inst.wrapping_shl(2)),
-        0,
-    );
+    let inst = opts_inst(c, st);
+    if (inst as usize) < 4 {
+        opts_mut(c, st, |a| a.opts_position[inst as usize] = 0);
+    } else {
+        wr32(
+            c,
+            st.wrapping_add(MON_POSITION)
+                .wrapping_add(inst.wrapping_shl(2)),
+            0,
+        );
+    }
     // mPosStatic[mInst] = 0.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_POS_STATIC));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_pos_static);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 0);
     // mBaseVol[mInst] = (signed char)mCurrent[mInst].vol.
-    let inst_a = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let inst_b = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let current = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_CURRENT));
-    let base_vol = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_BASE_VOL));
+    let inst_a = opts_inst(c, st);
+    let inst_b = opts_inst(c, st);
+    let current = opts(c, st, |a| a.opts_current);
+    let base_vol = opts(c, st, |a| a.opts_base_vol);
     let cur_addr = current.wrapping_add(inst_a.wrapping_mul(PLAY_OPT_SIZE));
     let bvol_addr = base_vol.wrapping_add(inst_b.wrapping_shl(2));
     let vol = c.lb(cur_addr.wrapping_add(OPT_VOL));
     c.sw(bvol_addr, vol);
     // mVolControl[mInst] = 0.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_VOL_CONTROL));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_vol_control);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 0);
 
     // memset(&mCallback[mInst], 0, 8).
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let cb = bank
-        .wrapping_add(BM_MON_OFF + MON_CALLBACK)
+    let inst = opts_inst(c, st);
+    let cb = st
+        .wrapping_add(MON_CALLBACK)
         .wrapping_add(inst.wrapping_shl(3));
-    gcall(c, MEMSET, [cb, 0, 8])?;
+    c.lend_at(&[cb], |c| gcall(c, MEMSET, [cb, 0, 8]))?;
 
     // mPtr[mInst] = 0.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_PTR));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_ptr);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 0);
     // mViewport[mInst] = 0.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_VIEWPORT));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_viewport);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 0);
     // mVanish[mInst] = 0.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_VANISH));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_vanish);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 0);
     // mRadius[mInst] = 0.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_RADIUS));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_radius);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 0);
-    // mDelay[mInst]: count 0.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_DELAY));
-    wr32(
-        c,
-        ptr.wrapping_add(inst.wrapping_mul(DELAY_OPT_SIZE))
-            .wrapping_add(4),
-        0,
-    );
-    // mDelay[mInst].mTime = 100.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_DELAY));
-    wr32(
-        c,
-        ptr.wrapping_add(inst.wrapping_mul(DELAY_OPT_SIZE)),
-        DELAY_TIME,
-    );
-    // mDelay[mInst].mFeedback = 90.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_DELAY));
-    wr32(
-        c,
-        ptr.wrapping_add(inst.wrapping_mul(DELAY_OPT_SIZE))
-            .wrapping_add(8),
-        DELAY_FEEDBACK,
-    );
-    // mDelay[mInst].mLevel = 50.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_DELAY));
-    wr32(
-        c,
-        ptr.wrapping_add(inst.wrapping_mul(DELAY_OPT_SIZE))
-            .wrapping_add(0xc),
-        DELAY_LEVEL,
-    );
+    // mDelay[mInst]: count 0, then mTime = 100, mFeedback = 90, mLevel = 50.
+    for (field, value) in [
+        (4, 0),
+        (0, DELAY_TIME),
+        (8, DELAY_FEEDBACK),
+        (0xc, DELAY_LEVEL),
+    ] {
+        let inst = opts_inst(c, st);
+        let ptr = opts(c, st, |a| a.opts_delay);
+        wr32(
+            c,
+            ptr.wrapping_add(inst.wrapping_mul(DELAY_OPT_SIZE))
+                .wrapping_add(field),
+            value,
+        );
+    }
     // mExternalVol[mInst] = 0.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_EXTERNAL_VOL));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_external_vol);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 0);
     // mTwoPlayerPan[mInst] = 0.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_TWO_PLAYER_PAN));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_two_player_pan);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 0);
     // mTwoPlayerSide[mInst] = 0.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_TWO_PLAYER_SIDE));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_two_player_side);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 0);
     // mMapToMaxVol[mInst] = 127.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_MAP_TO_MAX_VOL));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_map_to_max_vol);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), MAP_TO_MAX_VOL);
     // mCloseOnEnd[mInst] = 1.
-    let inst = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank.wrapping_add(BM_MON_OFF + MON_CLOSE_ON_END));
+    let inst = opts_inst(c, st);
+    let ptr = opts(c, st, |a| a.opts_close_on_end);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), 1);
 
     // mVolControl[mInst] = volControl (the bank manager pointer is reloaded).
     let bank2 = rd32(c, this);
-    let inst = rd32(c, bank2.wrapping_add(BM_MON_OFF + MON_INST));
-    let ptr = rd32(c, bank2.wrapping_add(BM_MON_OFF + MON_VOL_CONTROL));
+    let st2 = bank2.wrapping_add(BM_MON_OFF);
+    let inst = opts_inst(c, st2);
+    let ptr = opts(c, st2, |a| a.opts_vol_control);
     wr32(c, ptr.wrapping_add(inst.wrapping_shl(2)), vol_control);
 
     gcall(
@@ -441,9 +418,10 @@ pub fn stream_array_create_stream_default_params(
 
     // mInst-- (the bank manager pointer is reloaded after the call).
     let bank3 = rd32(c, this);
-    let inst = rd32(c, bank3.wrapping_add(BM_MON_OFF + MON_INST));
+    let st3 = bank3.wrapping_add(BM_MON_OFF);
+    let inst = opts_inst(c, st3);
     let new_inst = inst.wrapping_sub(1);
-    wr32(c, bank3.wrapping_add(BM_MON_OFF + MON_INST), new_inst);
+    opts_mut(c, st3, |a| a.opts_inst = new_inst as i32);
     Ok(new_inst)
 }
 
@@ -568,7 +546,7 @@ pub fn ssx_audio_system_base_ctor(
     wr32(c, t.wrapping_add(CTRL_MUSIC_VPTR), VT_CTRL_MUSIC);
     wr32(c, t.wrapping_add(CTRL_SPEECH_VPTR), VT_CTRL_SPEECH);
     wr32(c, t.wrapping_add(CTRL_VPTR_0C), VT_CTRL_0C);
-    wr32(c, t.wrapping_add(CTRL_EXEC_FLAG), 0);
+    with_audio(c, t, |a| a.exec_flag = 0);
     Ok(this)
 }
 
@@ -589,13 +567,13 @@ pub fn stream_buffer_ctor_2(
 ) -> R<u64> {
     let t = this as u32;
 
-    let inst = rd32(c, player.wrapping_add(0x1c));
-    let vol_array = rd32(c, player.wrapping_add(0x3c));
+    let inst = opts_inst(c, player);
+    let vol_array = opts(c, player, |a| a.opts_vol_control);
     let vol_control = rd32(c, vol_array.wrapping_add(inst.wrapping_shl(2)));
     wr32(c, t.wrapping_add(SB_VOL_CONTROL), vol_control);
 
-    let inst = rd32(c, player.wrapping_add(0x1c));
-    let base_vol_ptr = rd32(c, player.wrapping_add(0x38));
+    let inst = opts_inst(c, player);
+    let base_vol_ptr = opts(c, player, |a| a.opts_base_vol);
     let base_vol = rd32(c, base_vol_ptr.wrapping_add(inst.wrapping_shl(2)));
     wr8(c, t.wrapping_add(SB_BASE_VOL), base_vol);
 
@@ -603,8 +581,8 @@ pub fn stream_buffer_ctor_2(
         let scale_word = c.bus.read32(vol_control);
         let scale = FpuF32(scale_word);
         let limit = FpuF32(0x42fe_0000); // 127.0f
-        let inst_a = rd32(c, player.wrapping_add(0x1c));
-        let base_ptr = rd32(c, player.wrapping_add(0x38));
+        let inst_a = opts_inst(c, player);
+        let base_ptr = opts(c, player, |a| a.opts_base_vol);
         let value_addr = base_ptr.wrapping_add(inst_a.wrapping_shl(2));
         let raw = c.bus.read32(value_addr);
         let product = FpuF32::from_i32(raw as i32) * scale;
@@ -621,9 +599,9 @@ pub fn stream_buffer_ctor_2(
         // p->mCurrent[mInst].vol = clamp(p->mBaseVol[mInst], 0, 127).
         // Only done when there is a volume-control scale (the old body's early
         // exit on a null mVolControl skips this store too).
-        let inst = rd32(c, player.wrapping_add(0x1c));
-        let current = rd32(c, player.wrapping_add(0x20));
-        let base_vol_ptr = rd32(c, player.wrapping_add(0x38));
+        let inst = opts_inst(c, player);
+        let current = opts(c, player, |a| a.opts_current);
+        let base_vol_ptr = opts(c, player, |a| a.opts_base_vol);
         let base_addr = base_vol_ptr.wrapping_add(inst.wrapping_shl(2));
         let cur_addr = current.wrapping_add(inst.wrapping_mul(PLAY_OPT_SIZE));
         let raw_base = c.lw(base_addr) as i32;
@@ -641,8 +619,8 @@ pub fn stream_buffer_ctor_2(
     wr32(c, t.wrapping_add(SB_EXTERNAL), 1);
 
     // The old body reloads mInst and mCurrent after the clamp store.
-    let inst = rd32(c, player.wrapping_add(0x1c));
-    let current = rd32(c, player.wrapping_add(0x20));
+    let inst = opts_inst(c, player);
+    let current = opts(c, player, |a| a.opts_current);
     let desc = current.wrapping_add(inst.wrapping_mul(PLAY_OPT_SIZE));
     let handle = gcall(c, SNDSTRM_CREATE, [desc, n, max_chunks, mem, size])?;
     wr32(c, t.wrapping_add(SB_HANDLE), handle);
@@ -787,7 +765,7 @@ pub fn stream_array_create_stream_ex(
     n: u32,
     max_chunks: u32,
 ) -> R<u64> {
-    let table = rd32(c, this.wrapping_add(SA_STREAMS));
+    let table = stream_table(c, this);
     let slot = table.wrapping_add(idx.wrapping_shl(2));
     let object = gcall(
         c,
@@ -1023,6 +1001,22 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    const SA_STREAMS: u32 = 0x08;
+    const MON_INST: u32 = 0x1c;
+    const MON_CURRENT: u32 = 0x20;
+    const MON_POS_STATIC: u32 = 0x34;
+    const MON_BASE_VOL: u32 = 0x38;
+    const MON_VOL_CONTROL: u32 = 0x3c;
+    const MON_PTR: u32 = 0x60;
+    const MON_VIEWPORT: u32 = 0x64;
+    const MON_VANISH: u32 = 0x68;
+    const MON_RADIUS: u32 = 0x6c;
+    const MON_DELAY: u32 = 0x70;
+    const MON_EXTERNAL_VOL: u32 = 0x74;
+    const MON_MAP_TO_MAX_VOL: u32 = 0x78;
+    const MON_CLOSE_ON_END: u32 = 0x7c;
+    const MON_TWO_PLAYER_PAN: u32 = 0x80;
+    const MON_TWO_PLAYER_SIDE: u32 = 0x84;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng, fill};

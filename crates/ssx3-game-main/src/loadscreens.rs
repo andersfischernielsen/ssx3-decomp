@@ -691,7 +691,8 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
             11 => {
                 if dir == 3 {
                     let snd = gcall(c, SSX_AUDIO_GET_INSTANCE, [])?;
-                    let songs = rd32(c, snd.wrapping_add(0x6234)) as i32;
+                    let songs =
+                        ssx3_game_base::audio::read_audio(c, snd as u32, |a| a.num_play_lists);
                     let cur = rd32(c, this.wrapping_add(LS_F8C34)) as i32;
                     let value = srem(cur.wrapping_add(1), songs);
                     wr32(c, this.wrapping_add(LS_F8C34), value as u32);
@@ -702,9 +703,13 @@ pub fn debug_menu_update(c: &mut Cpu, this: u32) -> R<()> {
                     gcall(c, SSX_AUDIO_LOAD_PLAYLIST, [snd, playlist])?;
                 } else if dir == 2 {
                     let songs_base = gcall(c, SSX_AUDIO_GET_INSTANCE, [])?;
-                    let songs_a = rd32(c, songs_base.wrapping_add(0x6234)) as i32;
+                    let songs_a = ssx3_game_base::audio::read_audio(c, songs_base as u32, |a| {
+                        a.num_play_lists
+                    });
                     let songs_base2 = gcall(c, SSX_AUDIO_GET_INSTANCE, [])?;
-                    let songs_b = rd32(c, songs_base2.wrapping_add(0x6234)) as i32;
+                    let songs_b = ssx3_game_base::audio::read_audio(c, songs_base2 as u32, |a| {
+                        a.num_play_lists
+                    });
                     let cur = rd32(c, this.wrapping_add(LS_F8C34)) as i32;
                     let value = srem(cur.wrapping_add(songs_a).wrapping_sub(1), songs_b);
                     wr32(c, this.wrapping_add(LS_F8C34), value as u32);

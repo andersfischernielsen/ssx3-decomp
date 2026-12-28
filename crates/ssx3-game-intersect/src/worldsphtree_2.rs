@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{read_hash, with_hash};
 use ssx3_game_base::race::{OverlapKind, overlaps};
 
 type R<T> = Result<T, Unwound>;
@@ -68,6 +69,7 @@ const CACHE_ENTRIES: u32 = 0x28;
 const CACHE_DELETE: u32 = 3;
 
 /// The nash object: the cache pointer (`+0xa4`).
+#[cfg(test)]
 const NASH_CACHE: u32 = 0xa4;
 
 /// An item: its flags (`+0x08`: `FLAG_BOX` has the node's own box, `FLAG_OBJECT` asks the
@@ -222,11 +224,11 @@ fn gcall64(c: &mut Cpu, f: u32, a: [u64; 4]) -> R<u64> {
 /// `void Nash_DestroyFwdDiffCache(this)`: destroy the cache at `+0xa4`, if there is one (the
 /// pointer's low word is not zero), and clear the field.
 fn nash_destroy_fwd_diff_cache(c: &mut Cpu, this: u32) -> R<()> {
-    let cache = rd32(c, this.wrapping_add(NASH_CACHE));
+    let cache = read_hash(c, this, |h| h.fwd_diff_cache);
     if cache != 0 {
         gcall(c, AI_FWD_DIFF_CACHE_DTOR, [cache, CACHE_DELETE])?;
     }
-    wr32(c, this.wrapping_add(NASH_CACHE), 0);
+    with_hash(c, this, |h| h.fwd_diff_cache = 0);
     Ok(())
 }
 
@@ -242,7 +244,7 @@ fn nash_create_fwd_diff_cache(c: &mut Cpu, this: u32) -> R<()> {
         [CACHE_SIZE as u64, CACHE_NAME as u64, 0, 0],
     )?;
     let cache = gcall64(c, AI_FWD_DIFF_CACHE_CTOR, [memory, 0, 0, 0])?;
-    wr32(c, this.wrapping_add(NASH_CACHE), cache as u32);
+    with_hash(c, this, |h| h.fwd_diff_cache = cache as u32);
     gcall64(
         c,
         AI_FWD_DIFF_CACHE_INIT,

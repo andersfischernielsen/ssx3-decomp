@@ -73,6 +73,15 @@ fn wr_f(c: &mut Cpu, a: u32, v: FpuF32) {
     c.bus.write32(a, v.0);
 }
 
+/// A guest `Vec3` (`x`, `y`, `z` at 0, 4, 8), read in that order.
+fn rd_vec3(c: &mut Cpu, a: u32) -> [FpuF32; 3] {
+    [
+        rd_f(c, a),
+        rd_f(c, a.wrapping_add(VEC_Y)),
+        rd_f(c, a.wrapping_add(VEC_Z)),
+    ]
+}
+
 #[inline]
 fn sra(x: u32, n: u32) -> u32 {
     (x as i32 >> n) as u32
@@ -248,15 +257,23 @@ pub struct LightVector {
 }
 
 /// [`irradiance_spot_light_vector`] as a value: `None` when the surface is outside the light's
-/// maximum distance.
+/// maximum distance. Reads the surface point once, then calls [`irradiance_spot_light_vector_at`].
 pub fn irradiance_spot_light_vector_value(
     c: &mut Cpu,
     surf: u32,
     light: u32,
 ) -> Option<LightVector> {
-    let px = rd_f(c, surf);
-    let py = rd_f(c, surf.wrapping_add(VEC_Y));
-    let pz = rd_f(c, surf.wrapping_add(VEC_Z));
+    let surf = rd_vec3(c, surf);
+    irradiance_spot_light_vector_at(c, surf, light)
+}
+
+/// The spot light vector core: the surface point by value, the light record still in guest RAM.
+pub fn irradiance_spot_light_vector_at(
+    c: &mut Cpu,
+    surf: [FpuF32; 3],
+    light: u32,
+) -> Option<LightVector> {
+    let [px, py, pz] = surf;
     let lx = rd_f(c, light.wrapping_add(LIGHT_POSITION));
     let ly = rd_f(c, light.wrapping_add(LIGHT_POSITION + 4));
     let lz = rd_f(c, light.wrapping_add(LIGHT_POSITION + 8));
@@ -319,15 +336,24 @@ pub fn irradiance_point_light_vector(
     true
 }
 
-/// [`irradiance_point_light_vector`] as a value (`plane` is `ZERO`).
+/// [`irradiance_point_light_vector`] as a value (`plane` is `ZERO`). Reads the surface point
+/// once, then calls [`irradiance_point_light_vector_at`].
 pub fn irradiance_point_light_vector_value(
     c: &mut Cpu,
     surf: u32,
     light: u32,
 ) -> Option<LightVector> {
-    let px = rd_f(c, surf);
-    let py = rd_f(c, surf.wrapping_add(VEC_Y));
-    let pz = rd_f(c, surf.wrapping_add(VEC_Z));
+    let surf = rd_vec3(c, surf);
+    irradiance_point_light_vector_at(c, surf, light)
+}
+
+/// The point light vector core: the surface point by value, the light record still in guest RAM.
+pub fn irradiance_point_light_vector_at(
+    c: &mut Cpu,
+    surf: [FpuF32; 3],
+    light: u32,
+) -> Option<LightVector> {
+    let [px, py, pz] = surf;
     let lx = rd_f(c, light.wrapping_add(LIGHT_POSITION));
     let ly = rd_f(c, light.wrapping_add(LIGHT_POSITION + 4));
     let lz = rd_f(c, light.wrapping_add(LIGHT_POSITION + 8));

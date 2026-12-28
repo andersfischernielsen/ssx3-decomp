@@ -21,6 +21,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::{Ai, GameModule};
 use ssx3_game_base::world::world_painter_man;
 
@@ -61,34 +62,11 @@ const SET_CHANNEL_VOLUME: u32 = 0x0028_7700;
 const GP_WORLD: u32 = 0x848;
 const GP_PLAYED_LIST: u32 = 0x21e4;
 
-/// `cSSXAudio` fields.
+/// `cMusicSys`, the base `this + 0x118` the music player methods take.
 const AUD_MUSIC: u32 = 0x118;
-const AUD_SONG_ID: u32 = 0x530;
-
-/// `SSXAudioSystem_EnterGame` fields.
-const AUD_PAINTER_MUSIC_1: u32 = 0x625c;
-const AUD_PAINTER_MUSIC_2: u32 = 0x6260;
-const AUD_PAINTER_AMBIENCE_1: u32 = 0x5fa0;
-const AUD_PAINTER_AMBIENCE_2: u32 = 0x5fa4;
-const AUD_PAINTER_MIX_1: u32 = 0x6c80;
-const AUD_PAINTER_MIX_2: u32 = 0x6c84;
-const AUD_INTRO_FLAGS: u32 = 0x579c;
-const AUD_INTRO_FLAG_COUNT: i64 = 23;
-const AUD_DUCK_CUR: u32 = 0x6264;
-const AUD_DUCK_TARGET: u32 = 0x6268;
-const AUD_FADE_CUR: u32 = 0x626c;
-const AUD_FADE_STEP: u32 = 0x6270;
-const AUD_FADE_TARGET: u32 = 0x6274;
-const AUD_FADE_MODE: u32 = 0x5fc0;
-const AUD_FADE_TIME: u32 = 0x5fc4;
-const AUD_FADE_AUX: u32 = 0x6288;
-
-/// `SSXAudioSystem_ResetRaceSounds` fields.
+/// `_vb$10cStreamSys (cMusicSys)`: the virtual-base pointer (guest bytes).
 const AUD_STREAM_SYS: u32 = 0x118;
-const AUD_WIPEOUT_FADE_COUNT: u32 = 0x59e4;
-const AUD_WIPEOUT_FADE_HANDLE: u32 = 0x59e0;
-const AUD_MONITOR_FADE_CUR: u32 = 0x6074;
-const AUD_MONITOR_FADE_AUX: u32 = 0x6078;
+const AUD_INTRO_FLAG_COUNT: i64 = 23;
 
 /// Game byte `0x0053_5c11 + 0x49` relative to `0x0053_0000` (the `0x530000 + 0x5bc8` base).
 const GAME_AUDIO_STATE: u32 = 0x0053_5c11;
@@ -210,7 +188,7 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
     gcall(c, SET_MUSIC_MODE, [this, audio_setting])?;
     gcall(c, SET_REQUEST_PLAYLIST, [this, playlist])?;
 
-    let song = rd32(c, this.wrapping_add(AUD_SONG_ID));
+    let song = read_audio(c, this, |a| a.music_song_playing) as u32;
     let mut play_main = true;
     if song != 0 {
         let tag = gcall(c, MUSIC_PLAYER_GET_SONG_TAG, [this.wrapping_add(AUD_MUSIC)])?;
@@ -253,29 +231,32 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
     let painter = world_painter_man(c, loaded);
 
     let q1 = gcall(c, WORLD_PAINTER_QUERY_CREATE, [painter, key_music])?;
-    wr32(c, this.wrapping_add(AUD_PAINTER_MUSIC_1), q1);
+    with_audio(c, this, |a| a.music_trigger_query[0] = q1);
     let q2 = gcall(c, WORLD_PAINTER_QUERY_CREATE, [painter, key_music])?;
-    wr32(c, this.wrapping_add(AUD_PAINTER_MUSIC_2), q2);
+    with_audio(c, this, |a| a.music_trigger_query[1] = q2);
     let q3 = gcall(c, WORLD_PAINTER_QUERY_CREATE, [painter, key_ambience])?;
-    wr32(c, this.wrapping_add(AUD_PAINTER_AMBIENCE_1), q3);
+    with_audio(c, this, |a| a.ambience_query[0] = q3);
     let q4 = gcall(c, WORLD_PAINTER_QUERY_CREATE, [painter, key_ambience])?;
-    wr32(c, this.wrapping_add(AUD_PAINTER_AMBIENCE_2), q4);
+    with_audio(c, this, |a| a.ambience_query[1] = q4);
     let q5 = gcall(c, WORLD_PAINTER_QUERY_CREATE, [painter, key_mix])?;
-    wr32(c, this.wrapping_add(AUD_PAINTER_MIX_1), q5);
+    with_audio(c, this, |a| a.mix_query[0] = q5);
     let q6 = gcall(c, WORLD_PAINTER_QUERY_CREATE, [painter, key_mix])?;
 
-    wr32(c, this.wrapping_add(AUD_FADE_CUR), 0);
-    wr32(c, this.wrapping_add(AUD_FADE_TARGET), 0);
-    wr32(c, this.wrapping_add(AUD_FADE_TIME), 0);
-    c.sb(this.wrapping_add(AUD_FADE_MODE), 0x32);
-    wr32(c, this.wrapping_add(AUD_DUCK_TARGET), 0xffff_ffff);
-    wr32(c, this.wrapping_add(AUD_FADE_STEP), 1);
-    wr32(c, this.wrapping_add(AUD_DUCK_CUR), 0xffff_ffff);
+    with_audio(c, this, |a| {
+        a.unk_626c = 0;
+        a.music_request_pending = 0;
+        a.playing_tone = 0;
+        // `sb`: the low byte of `mLastPatchRID` only.
+        a.last_patch_rid = (a.last_patch_rid & !0xff) | 0x32;
+        a.last_music_trigger_value = -1;
+        a.music_trigger_ready = 1;
+        a.last_music_trigger_type = -1;
+        a.mix_query[1] = q6;
+    });
     c.f[12] = 0x3f00_0000;
     c.f[13] = 0x3f80_0000;
-    wr32(c, this.wrapping_add(AUD_PAINTER_MIX_2), q6);
     gcall(c, SET_FADE_MODE, [this, 3])?;
-    wr32(c, this.wrapping_add(AUD_FADE_AUX), 0);
+    with_audio(c, this, |a| a.music_ramp_state = 0);
 
     let instance3 = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
     gcall(c, BE_GET_INTERFACE, [instance3, 0])?;
@@ -295,12 +276,9 @@ pub fn ssx_audio_system_enter_game(c: &mut Cpu, this: u32) -> R<()> {
                 &[],
             )?;
             let flag = gcall(c, NEW_PLAYER_FLAG_CLEAR, [flag_iface, value, idx])?;
-            wr32(
-                c,
-                this.wrapping_add(AUD_INTRO_FLAGS)
-                    .wrapping_add(idx.wrapping_mul(4)),
-                flag,
-            );
+            with_audio(c, this, |a| {
+                a.first_time_on_track[idx as usize] = flag as i32
+            });
             idx = idx.wrapping_add(1);
             if (sx(idx) as i64) < AUD_INTRO_FLAG_COUNT {
                 if event_due(c) {
@@ -377,16 +355,15 @@ pub fn ssx_audio_system_reset_race_sounds(c: &mut Cpu, this: u32) -> R<()> {
         }
     }
 
-    let fade_count = c.lw(this.wrapping_add(AUD_WIPEOUT_FADE_COUNT)) as i64;
-    wr32(c, this.wrapping_add(AUD_MONITOR_FADE_CUR), 0);
-    wr32(c, this.wrapping_add(AUD_MONITOR_FADE_AUX), 0);
+    let fade_count = i64::from(read_audio(c, this, |a| a.turbo_ref));
+    with_audio(c, this, |a| a.cur_trick_power = [0.0; 2]);
     if fade_count > 0 {
         let root = rd32(c, this.wrapping_add(AUD_STREAM_SYS));
         let monitor = rd32(c, root).wrapping_add(0x1d8);
-        let handle = rd32(c, this.wrapping_add(AUD_WIPEOUT_FADE_HANDLE));
-        c.f[12] = rd32(c, this.wrapping_add(AUD_MONITOR_FADE_CUR));
+        let (handle, cur) = read_audio(c, this, |a| (a.turbo_handle as u32, a.cur_trick_power[0]));
+        c.f[12] = cur.to_bits();
         gcall(c, BANK_MONITOR_STOP_HANDLE, [monitor, handle, 1])?;
-        wr32(c, this.wrapping_add(AUD_WIPEOUT_FADE_COUNT), 0);
+        with_audio(c, this, |a| a.turbo_ref = 0);
     }
     Ok(())
 }

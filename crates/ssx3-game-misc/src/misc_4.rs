@@ -36,9 +36,11 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, floats, lanes, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::fog::{MAX_SPRITES, read_fog_man, with_fog_man};
 use ssx3_game_base::race::rider_handler::SPIN_CONTROL;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields, with_computer_fields};
 use ssx3_game_base::race::{GameModule, read_path, read_rider, with_rider};
+use ssx3_game_visualfx::vfx_state::{EFFECTS, read_vfx_man};
 
 type R<T> = Result<T, Unwound>;
 
@@ -108,6 +110,7 @@ const RS_W1_AREF_MASK: u64 = 0xffff_ffff_fff0_0fff;
 const RS_W0_CLAMP_BOTH: u64 = 0x0000_0000_0000_000c;
 
 /// `cPS2FogParticleMan`: queued count at +0, vtable at +4 (draw slot 0x18).
+#[cfg(test)]
 const FOG_COUNT: u32 = 0x00;
 const FOG_VT: u32 = 0x04;
 const VT_FOG_DRAW: u32 = 0x18;
@@ -115,8 +118,8 @@ const VT_FOG_DRAW: u32 = 0x18;
 const FOG_SORT_BUF: u32 = 0x0053_7ac0;
 
 /// `PS2VisualEffectsMan`: the seventeen owned components at +0.
+#[cfg(test)]
 const VFX_SYSTEMS: u32 = 17;
-const VFX_OBJECT_STRIDE: u32 = 4;
 /// VFX component vtable slots: 2 Update (+0x10), 3 Render (+0x18).
 const VT_VFX_UPDATE: u32 = 0x10;
 const VT_VFX_RENDER: u32 = 0x18;
@@ -129,7 +132,6 @@ const WORLD_GAME: u32 = 0x84;
 const GAME_PLAYERS: u32 = 0x84;
 const PLAYERS_VIEW_COUNT: u32 = 0x10;
 const GP_VIEW_PAINTER_INDEX: u32 = 0xab8;
-const VFX_UPDATE_LOOP_HEAD: u32 = 0x002f_0c70;
 
 /// SNDMIDI sequencer: sixteen 0x70-byte sequence slots at `0x0050_a120`.
 const SNDMIDI_SLOTS: u32 = 0x0050_a120;
@@ -379,68 +381,74 @@ pub fn rider_try_enter_board_press(c: &mut Cpu, rider_full: u64, dir: FpuF32) ->
 /// AREF 0, ATST greater, alpha preset 5, ZMSK on, ZTST greater, fog colour index in tex[0],
 /// tex[1] = -1), call the manager's virtual draw slot 0x18, pop the state and empty the queue.
 pub fn ps2_fog_particle_man_render(c: &mut Cpu, man: u32) -> R<()> {
-    with_frame(c, 0x50, |c, _| {
-        let count = c.lw(man.wrapping_add(FOG_COUNT));
-        if count == 0 {
-            return Ok(());
-        }
-        gcall(c, QSORT, [FOG_SORT_BUF, count as u32, 8, FOG_COMPARE])?;
-        let gp = c.g[GP][0] as u32;
-
-        // Push the 2D render state: copy the top 0x14-byte entry up one entry.
-        let ctx_a = r2d_ctx(c, gp);
-        let top = c.lw(ctx_a.wrapping_add(GFX_CUR_STATE)) as u32;
-        r2d_copy_state_up(c, top);
-        let top_again = c.lw(ctx_a.wrapping_add(GFX_CUR_STATE)) as u32;
-        let ctx_b = r2d_ctx(c, gp);
-        let new_top = sx(top_again.wrapping_add(RS_SIZE));
-        c.sw(ctx_a.wrapping_add(GFX_CUR_STATE), new_top);
-
-        // Fog sprite state.
-        let ctx = ctx_b;
-        let top_c = c.lw(ctx.wrapping_add(GFX_CUR_STATE)) as u32;
-        let fog = c.lw(ctx.wrapping_add(GFX_FOG_COLOUR));
-        let w2 = (c.lw(top_c.wrapping_add(RS_W2)) & RS_W2_LAYER_MASK) | RS_W2_LAYER_FOG;
-        c.sw(top_c.wrapping_add(RS_W2), w2);
-        r2d_bits(
+    let count = read_fog_man(c, man, |m| m.num_sphere);
+    if count == 0 {
+        return Ok(());
+    }
+    if !(0..MAX_SPRITES as i32).contains(&count) {
+        (c.hooks.fatal)(
             c,
-            ctx,
-            RS_W1,
-            RS_W1_SORT_MODE_MASK,
-            Some(RS_W1_SORT_MODE_EXPLICIT),
+            0x002d_bf98,
+            &format!("cPS2FogParticleMan_Render: {count} fog spheres of {MAX_SPRITES}"),
         );
-        r2d_bits(c, ctx, RS_W2, RS_W2_SORT_MASK, Some(RS_W2_SORT_FOG));
-        let top_tex = c.lw(ctx.wrapping_add(GFX_CUR_STATE)) as u32;
-        c.sh(top_tex.wrapping_add(RS_TEX), fog);
-        let ctx_c = r2d_ctx(c, gp);
-        let w0 = c.lw(ctx_c.wrapping_add(GFX_CUR_STATE)) as u32;
-        let w0v = c.lw(w0.wrapping_add(RS_W0)) | RS_W0_CLAMP_BOTH;
-        c.sw(w0.wrapping_add(RS_W0), w0v);
-        let top_tex1 = c.lw(ctx_c.wrapping_add(GFX_CUR_STATE)) as u32;
-        c.sh(top_tex1.wrapping_add(RS_TEX + 2), 0xffff);
-        let ctx_d = r2d_ctx(c, gp);
-        r2d_bits(c, ctx_d, RS_W1, RS_W1_ALPHA1_MASK, Some(RS_W1_ALPHA1_FOG));
-        r2d_bits(c, ctx_d, RS_W1, RS_W1_ZMSK_MASK, Some(RS_W1_ZMSK_SET));
-        r2d_bits(c, ctx_d, RS_W1, RS_W1_ZTST_MASK, None);
-        r2d_bits(c, ctx_d, RS_W1, RS_W1_ATST_MASK, Some(RS_W1_ATST_GREATER));
-        r2d_bits(c, ctx_d, RS_W1, RS_W1_AREF_MASK, None);
+        return Ok(());
+    }
+    gcall(c, QSORT, [FOG_SORT_BUF, count as u32, 8, FOG_COMPARE])?;
+    let gp = c.g[GP][0] as u32;
 
-        // m->Draw(): virtual slot 0x18 of the vtable at man+4, this adjusted by its delta.
-        let vt = c.lw(man.wrapping_add(FOG_VT)) as u32;
-        let slot = VSlot::read(c, vt as u64, VT_FOG_DRAW);
-        let this = slot.this(man as u64);
-        gcall(c, slot.func as u32, [this as u32])?;
+    // Push the 2D render state: copy the top 0x14-byte entry up one entry.
+    let ctx_a = r2d_ctx(c, gp);
+    let top = c.lw(ctx_a.wrapping_add(GFX_CUR_STATE)) as u32;
+    r2d_copy_state_up(c, top);
+    let top_again = c.lw(ctx_a.wrapping_add(GFX_CUR_STATE)) as u32;
+    let ctx_b = r2d_ctx(c, gp);
+    let new_top = sx(top_again.wrapping_add(RS_SIZE));
+    c.sw(ctx_a.wrapping_add(GFX_CUR_STATE), new_top);
 
-        // Pop the state and empty the queue.
-        let ctx_pop = r2d_ctx(c, gp);
-        let top_pop = c.lw(ctx_pop.wrapping_add(GFX_CUR_STATE)) as u32;
-        c.sw(
-            ctx_pop.wrapping_add(GFX_CUR_STATE),
-            sx(top_pop.wrapping_sub(RS_SIZE)),
-        );
-        c.sw(man.wrapping_add(FOG_COUNT), 0);
-        Ok(())
-    })
+    // Fog sprite state.
+    let ctx = ctx_b;
+    let top_c = c.lw(ctx.wrapping_add(GFX_CUR_STATE)) as u32;
+    let fog = c.lw(ctx.wrapping_add(GFX_FOG_COLOUR));
+    let w2 = (c.lw(top_c.wrapping_add(RS_W2)) & RS_W2_LAYER_MASK) | RS_W2_LAYER_FOG;
+    c.sw(top_c.wrapping_add(RS_W2), w2);
+    r2d_bits(
+        c,
+        ctx,
+        RS_W1,
+        RS_W1_SORT_MODE_MASK,
+        Some(RS_W1_SORT_MODE_EXPLICIT),
+    );
+    r2d_bits(c, ctx, RS_W2, RS_W2_SORT_MASK, Some(RS_W2_SORT_FOG));
+    let top_tex = c.lw(ctx.wrapping_add(GFX_CUR_STATE)) as u32;
+    c.sh(top_tex.wrapping_add(RS_TEX), fog);
+    let ctx_c = r2d_ctx(c, gp);
+    let w0 = c.lw(ctx_c.wrapping_add(GFX_CUR_STATE)) as u32;
+    let w0v = c.lw(w0.wrapping_add(RS_W0)) | RS_W0_CLAMP_BOTH;
+    c.sw(w0.wrapping_add(RS_W0), w0v);
+    let top_tex1 = c.lw(ctx_c.wrapping_add(GFX_CUR_STATE)) as u32;
+    c.sh(top_tex1.wrapping_add(RS_TEX + 2), 0xffff);
+    let ctx_d = r2d_ctx(c, gp);
+    r2d_bits(c, ctx_d, RS_W1, RS_W1_ALPHA1_MASK, Some(RS_W1_ALPHA1_FOG));
+    r2d_bits(c, ctx_d, RS_W1, RS_W1_ZMSK_MASK, Some(RS_W1_ZMSK_SET));
+    r2d_bits(c, ctx_d, RS_W1, RS_W1_ZTST_MASK, None);
+    r2d_bits(c, ctx_d, RS_W1, RS_W1_ATST_MASK, Some(RS_W1_ATST_GREATER));
+    r2d_bits(c, ctx_d, RS_W1, RS_W1_AREF_MASK, None);
+
+    // m->Draw(): virtual slot 0x18 of the vtable at man+4, this adjusted by its delta.
+    let vt = c.lw(man.wrapping_add(FOG_VT)) as u32;
+    let slot = VSlot::read(c, vt as u64, VT_FOG_DRAW);
+    let this = slot.this(man as u64);
+    gcall(c, slot.func as u32, [this as u32])?;
+
+    // Pop the state and empty the queue.
+    let ctx_pop = r2d_ctx(c, gp);
+    let top_pop = c.lw(ctx_pop.wrapping_add(GFX_CUR_STATE)) as u32;
+    c.sw(
+        ctx_pop.wrapping_add(GFX_CUR_STATE),
+        sx(top_pop.wrapping_sub(RS_SIZE)),
+    );
+    with_fog_man(c, man, |m| m.num_sphere = 0);
+    Ok(())
 }
 
 // --- PS2VisualEffectsMan_Update (0x002f_0a98). -------------------------------------------------
@@ -454,53 +462,54 @@ fn vfx_view_count(c: &mut Cpu, gp: u32) -> u64 {
     c.lw(players.wrapping_add(PLAYERS_VIEW_COUNT))
 }
 
+/// Call virtual slot `slot_off` (no arguments) on each effect, in order.
+fn vfx_call_each(c: &mut Cpu, effects: [u32; EFFECTS], slot_off: u32) -> R<()> {
+    for obj in effects {
+        let vt = c.lw(obj) as u32;
+        let slot = VSlot::read(c, vt as u64, slot_off);
+        let recv = slot.this(obj as u64);
+        call_full(c, slot.func as u32, [recv, 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
+}
+
 /// `void PS2VisualEffectsMan_Update(PS2VisualEffectsMan* self)` (0x2f0a98): call virtual slot 2
 /// (`Update`) on each of the seventeen owned components, then for every player view apply the
 /// view's world painter (`ApplyWorldPainter(self, painterIndex)`) and reset the graphics
 /// manager's view effects (`ResetSlot(view)` = virtual slot 0x398 of `ctx+0x10d8`).
 pub fn ps2_visual_effects_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
     let this = self_full as u32;
-    with_frame(c, 0x40, |c, _| {
-        for k in 0..VFX_SYSTEMS {
-            let obj = c.lw(this.wrapping_add(VFX_OBJECT_STRIDE.wrapping_mul(k))) as u32;
-            let vt = c.lw(obj) as u32;
-            let slot = VSlot::read(c, vt as u64, VT_VFX_UPDATE);
-            let recv = slot.this(obj as u64);
-            call_full(c, slot.func as u32, [recv, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        let gp = c.g[GP][0] as u32;
-        let count = vfx_view_count(c, gp);
-        if (count as i64) > 0 {
-            let mut painter_addr = gp.wrapping_add(GP_VIEW_PAINTER_INDEX);
-            let mut painter_index = c.lw(painter_addr);
-            let mut view: u32 = 0;
-            loop {
-                painter_addr = painter_addr.wrapping_add(4);
-                call_full(
-                    c,
-                    VFX_APPLY_WORLD_PAINTER,
-                    [self_full, painter_index, 0, 0, 0, 0, 0, 0],
-                )?;
-                let ctx = r2d_ctx(c, gp);
-                let drawer_vt = c.lw(ctx.wrapping_add(GFX_VPTR)) as u32;
-                let slot = VSlot::read(c, drawer_vt as u64, GFX_VT_RESET_VIEW);
-                let recv = slot.this(ctx as u64);
-                let view_arg = sx(view) as u64;
-                view = view.wrapping_add(1);
-                call_full(c, slot.func as u32, [recv, view_arg, 0, 0, 0, 0, 0, 0])?;
-                let count = vfx_view_count(c, gp);
-                let more = (sx(view) as i64) < (count as i64);
-                if !more {
-                    break;
-                }
-                painter_index = c.lw(painter_addr);
-                if event_due(c) {
-                    deliver_event_here(c, VFX_UPDATE_LOOP_HEAD);
-                }
+    let effects = read_vfx_man(c, this, |m| m.effects);
+    vfx_call_each(c, effects, VT_VFX_UPDATE)?;
+    let gp = c.g[GP][0] as u32;
+    let count = vfx_view_count(c, gp);
+    if (count as i64) > 0 {
+        let mut painter_addr = gp.wrapping_add(GP_VIEW_PAINTER_INDEX);
+        let mut painter_index = c.lw(painter_addr);
+        let mut view: u32 = 0;
+        loop {
+            painter_addr = painter_addr.wrapping_add(4);
+            call_full(
+                c,
+                VFX_APPLY_WORLD_PAINTER,
+                [self_full, painter_index, 0, 0, 0, 0, 0, 0],
+            )?;
+            let ctx = r2d_ctx(c, gp);
+            let drawer_vt = c.lw(ctx.wrapping_add(GFX_VPTR)) as u32;
+            let slot = VSlot::read(c, drawer_vt as u64, GFX_VT_RESET_VIEW);
+            let recv = slot.this(ctx as u64);
+            let view_arg = sx(view) as u64;
+            view = view.wrapping_add(1);
+            call_full(c, slot.func as u32, [recv, view_arg, 0, 0, 0, 0, 0, 0])?;
+            let count = vfx_view_count(c, gp);
+            let more = (sx(view) as i64) < (count as i64);
+            if !more {
+                break;
             }
+            painter_index = c.lw(painter_addr);
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // --- PS2VisualEffectsMan_Render (0x002f_0cd0). -------------------------------------------------
@@ -508,16 +517,8 @@ pub fn ps2_visual_effects_man_update(c: &mut Cpu, self_full: u64) -> R<()> {
 /// `void PS2VisualEffectsMan_Render(PS2VisualEffectsMan* self)` (0x2f0cd0): call virtual slot 3
 /// (`Render`) on each of the seventeen owned components in order.
 pub fn ps2_visual_effects_man_render(c: &mut Cpu, man: u32) -> R<()> {
-    with_frame(c, 0x20, |c, _| {
-        for k in 0..VFX_SYSTEMS {
-            let obj = c.lw(man.wrapping_add(VFX_OBJECT_STRIDE.wrapping_mul(k))) as u32;
-            let vt = c.lw(obj) as u32;
-            let slot = VSlot::read(c, vt as u64, VT_VFX_RENDER);
-            let recv = slot.this(obj as u64);
-            call_full(c, slot.func as u32, [recv, 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        Ok(())
-    })
+    let effects = read_vfx_man(c, man, |m| m.effects);
+    vfx_call_each(c, effects, VT_VFX_RENDER)
 }
 
 // --- SNDMIDI_Service (0x003b_96b8). ------------------------------------------------------------
@@ -1718,9 +1719,9 @@ mod tests {
         fakes::boundary(old_fog_render, new_fog_render, 112, &|c, seed| {
             let mut r = prepare(c, seed, 0x2dbf98, 0x002d_bf98);
             let man = F + 0x1000;
-            let vt = F + 0x1100;
-            let ctx = F + 0x2000;
-            let stack = F + 0x3004;
+            let vt = F + 0x5100;
+            let ctx = F + 0x5200;
+            let stack = F + 0x6004;
             let n = seed % 7;
             put32(c, man + FOG_COUNT, n);
             put32(c, man + FOG_VT, vt);
@@ -1731,7 +1732,7 @@ mod tests {
             put32(c, GAME_GP - 0x854, ctx);
             put32(c, ctx + GFX_CUR_STATE, stack + 0x14 * (seed % 3));
             put32(c, ctx + GFX_FOG_COLOUR, r.next_u32());
-            fill(c, &mut r, F + 0x3000, 0x20);
+            fill(c, &mut r, F + 0x6000, 0x20);
             c.g[A0][0] = ((r.next_u32() as u64) << 32) | man as u64;
         });
     }

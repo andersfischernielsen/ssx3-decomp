@@ -26,6 +26,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::with_audio;
 
 type R<T> = Result<T, Unwound>;
 
@@ -82,82 +83,8 @@ const BM_SOUND_SYS_PTR: u32 = 0x01d8;
 const BM_VPTR: u32 = 0x01d4;
 const BM_MONITOR_VPTR: u32 = 0x0ab0;
 
-/// `cSSXAudio` scalar and array fields (`sound/ssxaudio.h`).
-const A_LANGUAGE_BIG_FILE: u32 = 0x5728;
-const A_SPEECH_LANGUAGE: u32 = 0x572c;
-const A_FRONT_END_DJ_VOLUME: u32 = 0x5730;
-const A_GRUNT_PATCH_CYCLE: u32 = 0x5734;
-const A_PENDING_LINE_8422: u32 = 0x5740;
-const A_PENDING_PLACE_LINE: u32 = 0x5744;
-const A_PENDING_BETWEEN_EVENTS_LINE: u32 = 0x574c;
-const A_PENDING_BETWEEN_EVENTS_LINE2: u32 = 0x5750;
-const A_PENDING_BONUS_BETWEEN_EVENTS_LINE: u32 = 0x5754;
-const A_PENDING_LOCATION_PART_LINE: u32 = 0x5758;
-const A_UNK_5764: u32 = 0x5764;
-const A_PENDING_CHOICE_LINE: u32 = 0x5768;
-const A_PENDING_PEAK_LINE_8378: u32 = 0x576c;
-const A_PENDING_LOCATION_LINE: u32 = 0x5770;
-const A_SONG_ANNOUNCE_PENDING: u32 = 0x5774;
-const A_PENDING_LINE_8492: u32 = 0x577c;
-const A_LINE_8492_PLAYED: u32 = 0x5780;
-const A_PENDING_PEAK_LINE_8491: u32 = 0x5784;
-const A_RIDER_REMARK_PENDING: u32 = 0x5788;
-const A_FIRST_TIME_ON_PEAK: u32 = 0x578c;
-const A_PEAK_INTRO_DONE: u32 = 0x5790;
-const A_CHOICE_LINE_FIRST_TIME: u32 = 0x5794;
-const A_QUEUED_BETWEEN_EVENTS_PICK: u32 = 0x5798;
-const A_FIRST_TIME_ON_TRACK_END: u32 = 0x57f4;
-const A_SCRIPTED_DJ_LINE: u32 = 0x5818;
-const A_LAST_UBER_LEVEL: u32 = 0x581c;
-const A_UBER_VIEW_INDEX: u32 = 0x5820;
-const A_STOP_SPEECH_ON_RESUME: u32 = 0x5828;
-const A_PLAY_HISTORY_SIZE: u32 = 0x597c;
-const A_PLAY_HISTORY_ARRAY: u32 = 0x5980;
-const A_PLAY_HISTORY_HEAD: u32 = 0x5984;
-const A_PLAY_HISTORY_TAIL: u32 = 0x5988;
-const A_SFX_PAUSED: u32 = 0x5fb0;
-const A_AUDIO_PAUSED: u32 = 0x5fb4;
-const A_LAST_PATCH_RID: u32 = 0x5fc0;
-const A_TONE_HANDLE: u32 = 0x5fc8;
-const A_IN_BIG_CHALLENGE: u32 = 0x5fd4;
-const A_BIG_CHALLENGE_STARTING: u32 = 0x5fd8;
-const A_UBER_SPIN_HANDLE: u32 = 0x5fdc;
-const A_BOOST_BAR_PREVIOUS: u32 = 0x5fe0;
-const A_UBER_SEC_PREVIOUS: u32 = 0x5fec;
-const A_AVALANCHE_HIT_HANDLES: u32 = 0x6030;
-const A_AVALANCHE_HIT_INDEX: u32 = 0x603c;
-const A_AVALANCHE_INSTANCE_COUNT: u32 = 0x6040;
-const A_RADIO_MODE_ID: u32 = 0x608c;
-const A_FRONT_END_RADIO_MODE_ID: u32 = 0x6090;
-const A_RADIO_PLAYLIST: u32 = 0x6098;
+/// `mPlayListName`: the playlist names (guest text buffers).
 const A_PLAY_LIST_NAME: u32 = 0x60a4;
-const A_JUMP_COUNTDOWN: u32 = 0x6250;
-const A_IN_TRANSPORT: u32 = 0x6254;
-const A_RACE_MUSIC_ON: u32 = 0x627c;
-const A_TRANSPORT_TRACK: u32 = 0x6284;
-const A_REPLAY_MUSIC_STARTED: u32 = 0x6294;
-const A_REPLAY_SONG_PLAYING: u32 = 0x6298;
-const A_LAST_PLAYLIST_SONG: u32 = 0x62a4;
-const A_LOADING_LOOP_HANDLE: u32 = 0x62a8;
-const A_AUDIO_MODE: u32 = 0x62b0;
-const A_ARCADE_SFX: u32 = 0x62b4;
-const A_DJ_SPEECH: u32 = 0x62b8;
-const A_DUCKING: u32 = 0x63c0;
-const A_DUCK_CUR_VALUE: u32 = 0x63d0;
-const A_DUCK_STREAM: u32 = 0x63d4;
-const A_DUCK_SCALE: u32 = 0x63d8;
-const A_STREAM_IS_DUCKED: u32 = 0x63dc;
-const A_DUCK_LEVEL: u32 = 0x6394;
-const A_MIX_LEVEL: u32 = 0x63e4;
-const A_LAST_MIX: u32 = 0x646c;
-const A_PRESET: u32 = 0x6470;
-const A_AUDIO_UPDATE_STATE: u32 = 0x6474;
-const A_RMS_DATA_FRAME_RATE: u32 = 0x6c54;
-const A_VALID_RMS_DATA: u32 = 0x6c58;
-const A_RMS_STEP_FRAME: u32 = 0x6c60;
-const A_TRACK_BANK_LOADED: u32 = 0x6c70;
-const A_TRACK_BANK_LOADED_SECTION: u32 = 0x6c78;
-const A_PLAY_INTRO_MOVIE_WITH_DJ: u32 = 0x6c88;
 
 /// `cSpeechSys_CreateInstance`'s name argument (`str_CHAR`).
 const STR_CHAR: u32 = 0x004a_3568;
@@ -353,94 +280,97 @@ pub fn ssx_audio_system_ctor(
         }
 
         c.f[0] = 0x3f80_0000;
-        for off in [
-            A_LANGUAGE_BIG_FILE,
-            A_GRUNT_PATCH_CYCLE,
-            A_PENDING_LINE_8422,
-            A_PENDING_PLACE_LINE,
-            A_PENDING_BETWEEN_EVENTS_LINE,
-            A_PENDING_BETWEEN_EVENTS_LINE2,
-            A_PENDING_BONUS_BETWEEN_EVENTS_LINE,
-            A_PENDING_LOCATION_PART_LINE,
-            A_PENDING_CHOICE_LINE,
-            A_PENDING_PEAK_LINE_8378,
-            A_PENDING_LOCATION_LINE,
-            A_SONG_ANNOUNCE_PENDING,
-            A_PENDING_LINE_8492,
-            A_PENDING_PEAK_LINE_8491,
-            A_RIDER_REMARK_PENDING,
-            A_FIRST_TIME_ON_PEAK,
-            A_SCRIPTED_DJ_LINE,
-            A_UBER_VIEW_INDEX,
-            A_STOP_SPEECH_ON_RESUME,
-            A_PLAY_HISTORY_HEAD,
-            A_PLAY_HISTORY_TAIL,
-        ] {
-            wr32(c, t.wrapping_add(off), 0);
-        }
+        with_audio(c, t, |a| {
+            a.language_big_file = 0;
+            a.grunt_patch_cycle = 0;
+            a.pending_line_8422 = 0;
+            a.pending_place_line = 0;
+            a.pending_between_events_line = 0;
+            a.pending_between_events_line2 = 0;
+            a.pending_bonus_between_events_line = 0;
+            a.pending_location_part_line = 0;
+            a.pending_choice_line = 0;
+            a.pending_peak_line_8378 = 0;
+            a.pending_location_line = 0;
+            a.song_announce_pending = 0;
+            a.pending_line_8492 = 0;
+            a.pending_peak_line_8491 = 0;
+            a.rider_remark_pending = 0;
+            a.first_time_on_peak = 0;
+            a.scripted_dj_line = 0;
+            a.uber_view_index = 0;
+            a.stop_speech_on_resume = 0;
+            a.play_history.head = 0;
+            a.play_history.tail = 0;
+        });
         wr32(c, t.wrapping_add(A_MUSIC_VPTR), VT_AUDIO_MUSIC);
         wr32(c, t.wrapping_add(A_SPEECH_VPTR), VT_AUDIO_SPEECH);
         wr32(c, t.wrapping_add(A_AUDIO_VPTR_0C), VT_AUDIO_MAIN);
-        wr32(c, t.wrapping_add(A_FRONT_END_DJ_VOLUME), 0x3f80_0000);
-        wr32(c, t.wrapping_add(A_CHOICE_LINE_FIRST_TIME), 1);
-        wr32(c, t.wrapping_add(A_LAST_UBER_LEVEL), 0xffff_ffff);
-        wr32(c, t.wrapping_add(A_PLAY_HISTORY_SIZE), 200);
-        wr32(c, t.wrapping_add(A_SPEECH_LANGUAGE), 0xffff_ffff);
-        wr32(c, t.wrapping_add(A_UNK_5764), 0xffff_ffff);
-        wr32(c, t.wrapping_add(A_LINE_8492_PLAYED), 1);
-        wr32(c, t.wrapping_add(A_PEAK_INTRO_DONE), 1);
-        wr32(c, t.wrapping_add(A_QUEUED_BETWEEN_EVENTS_PICK), 0xffff_ffff);
+        with_audio(c, t, |a| {
+            a.front_end_dj_volume = f32::from_bits(0x3f80_0000);
+            a.choice_line_first_time = 1;
+            a.last_uber_level = -1;
+            a.play_history.array_size = 200;
+            a.speech_language = -1;
+            a.unk_5764 = -1;
+            a.line_8492_played = 1;
+            a.peak_intro_done = 1;
+            a.queued_between_events_pick = -1;
+        });
 
         let history = call_full(
             c,
             OPERATOR_NEW,
             [800, u64::from(PLAY_HISTORY_TAG), 0, 0, 0, 0, 0, 0],
         )?;
-        wr32(c, t.wrapping_add(A_PLAY_HISTORY_ARRAY), history as u32);
+        let one = f32::from_bits(0x3f80_0000);
+        with_audio(c, t, |a| {
+            a.play_history.array = history as u32;
 
-        wr32(c, t.wrapping_add(A_UBER_SPIN_HANDLE), 0xffff_ffff);
-        wr32(c, t.wrapping_add(A_LAST_PATCH_RID), 0xffff_ffff);
-        wr32(c, t.wrapping_add(A_TONE_HANDLE), 0xffff_ffff);
-        wr32(c, t.wrapping_add(A_IN_BIG_CHALLENGE), 0);
-        wr32(c, t.wrapping_add(A_BIG_CHALLENGE_STARTING), 0);
+            a.uber_spin_handle = -1;
+            a.last_patch_rid = 0xffff_ffff;
+            a.tone_handle = -1;
+            a.in_big_challenge = 0;
+            a.big_challenge_starting = 0;
+        });
 
         c.f[0] = 0x3f80_0000;
         c.f[1] = c.f[0];
-        wr32(c, t.wrapping_add(A_TRANSPORT_TRACK), 23);
-        wr32(c, t.wrapping_add(A_DUCK_STREAM), 3);
-        wr32(c, t.wrapping_add(A_RMS_DATA_FRAME_RATE), 60);
-        wr32(c, t.wrapping_add(A_LAST_MIX), 0xffff_ffff);
-        wr32(c, t.wrapping_add(A_PLAY_INTRO_MOVIE_WITH_DJ), 1);
-        wr32(c, t.wrapping_add(A_AUDIO_MODE), heap as u32);
-        wr32(c, t.wrapping_add(A_AVALANCHE_HIT_INDEX), 0xffff_ffff);
-        wr32(c, t.wrapping_add(A_AVALANCHE_INSTANCE_COUNT), 0);
-        wr32(c, t.wrapping_add(A_RADIO_MODE_ID), 0);
-        wr32(c, t.wrapping_add(A_FRONT_END_RADIO_MODE_ID), 0);
-        c.sd(t.wrapping_add(A_RADIO_PLAYLIST), 0);
-        wr32(c, t.wrapping_add(A_IN_TRANSPORT), 0);
-        wr32(c, t.wrapping_add(A_RACE_MUSIC_ON), 1);
-        wr32(c, t.wrapping_add(A_REPLAY_MUSIC_STARTED), 0);
-        wr32(c, t.wrapping_add(A_REPLAY_SONG_PLAYING), 0);
-        wr32(c, t.wrapping_add(A_LAST_PLAYLIST_SONG), 0xffff_ffff);
-        wr32(c, t.wrapping_add(A_LOADING_LOOP_HANDLE), 0xffff_ffff);
-        wr32(c, t.wrapping_add(A_ARCADE_SFX), 0);
-        wr32(c, t.wrapping_add(A_DJ_SPEECH), 0);
-        wr32(c, t.wrapping_add(A_DUCKING), 0);
-        wr32(c, t.wrapping_add(A_DUCK_CUR_VALUE), 0x3f80_0000);
-        wr32(c, t.wrapping_add(A_DUCK_SCALE), 0x3f80_0000);
-        wr32(c, t.wrapping_add(A_STREAM_IS_DUCKED), 0);
-        wr32(c, t.wrapping_add(A_AUDIO_UPDATE_STATE), 0);
-        wr32(c, t.wrapping_add(A_VALID_RMS_DATA), 0);
-        wr32(c, t.wrapping_add(A_RMS_STEP_FRAME), 1);
-        wr32(c, t.wrapping_add(A_JUMP_COUNTDOWN), 0);
+        with_audio(c, t, |a| {
+            a.transport_track = 23;
+            a.duck_stream = 3;
+            a.rms_data_frame_rate = 60;
+            a.last_mix = -1;
+            a.play_intro_movie_with_dj = 1;
+            a.audio_mode = heap as u32 as i32;
+            a.avalanche_hit_index = -1;
+            a.avalanche_instance_count = 0;
+            a.radio_mode_id = 0;
+            a.front_end_radio_mode_id = 0;
+            a.radio_play_list = 0;
+            a.in_transport = 0;
+            a.race_music_on = 1;
+            a.replay_music_started = 0;
+            a.replay_song_playing = 0;
+            a.last_playlist_song = -1;
+            a.loading_loop_handle = -1;
+            a.arcade_sfx = 0;
+            a.dj_speech = 0;
+            a.ducking = 0;
+            a.duck_cur_value = one;
+            a.duck_scale = one;
+            a.stream_is_ducked = 0;
+            a.audio_update_state = 0;
+            a.valid_rms_data = 0;
+            a.rms_step_frame = 1;
+            a.jump_countdown = 0;
+        });
 
-        let mut duck_ptr = t.wrapping_add(A_DUCK_LEVEL);
-        let mut mix_ptr = t.wrapping_add(A_MIX_LEVEL);
-        for k in 0..11u32 {
-            wr32(c, duck_ptr, 0x3f80_0000);
-            wr32(c, mix_ptr, 0x3f80_0000);
-            duck_ptr = duck_ptr.wrapping_add(4);
-            mix_ptr = mix_ptr.wrapping_add(4);
+        for k in 0..11usize {
+            with_audio(c, t, |a| {
+                a.duck_level[k] = one;
+                a.mix_level[k] = one;
+            });
             if k + 1 < 11 && crate::events::event_due(c) {
                 crate::events::deliver_event_here(c, 0x0028_5070);
             }
@@ -449,7 +379,7 @@ pub fn ssx_audio_system_ctor(
         let gp = c.g[GP][0] as u32;
         c.f[12] = c.bus.read32(gp.wrapping_add(GP_MASTER_VOLUME as u32));
         call_full(c, SET_CURR_VOLUME, [self_, 0, 0, 0, 0, 0, 0, 0])?;
-        wr32(c, t.wrapping_add(A_PRESET), 0);
+        with_audio(c, t, |a| a.preset = 0);
         call_full(c, SET_PRESET, [self_, 0, 0, 0, 0, 0, 0, 0])?;
         call_full(c, READ_PLAY_LIST_NAMES, [self_, 0, 0, 0, 0, 0, 0, 0])?;
         call_full(
@@ -473,59 +403,39 @@ pub fn ssx_audio_system_ctor(
             ADD_USER_DATA_CLIENT,
             [u64::from(HANDLE_USER_CHUNK), 0, 0, 0, 0, 0, 0, 0],
         )?;
-        wr32(c, t.wrapping_add(A_SFX_PAUSED), 0);
-        wr32(c, t.wrapping_add(A_AUDIO_PAUSED), 0);
+        with_audio(c, t, |a| {
+            a.sfx_paused = 0;
+            a.audio_paused = 0;
+        });
 
-        let mut loaded_ptr = t.wrapping_add(A_TRACK_BANK_LOADED);
-        let mut section_ptr = t.wrapping_add(A_TRACK_BANK_LOADED_SECTION);
-        let mut left = 1u32;
-        loop {
-            wr32(c, loaded_ptr, 0);
-            left = left.wrapping_sub(1);
-            wr32(c, section_ptr, 0xffff_ffff);
-            loaded_ptr = loaded_ptr.wrapping_add(4);
-            let more = (sx(left) as i64) >= 0;
-            section_ptr = section_ptr.wrapping_add(4);
-            if !more {
-                break;
-            }
-            if crate::events::event_due(c) {
+        for k in 0..2usize {
+            with_audio(c, t, |a| {
+                a.track_bank_loaded[k] = 0;
+                a.track_bank_loaded_section[k] = -1;
+            });
+            if k + 1 < 2 && crate::events::event_due(c) {
                 crate::events::deliver_event_here(c, 0x0028_50f8);
             }
         }
 
-        wr32(c, t.wrapping_add(A_BOOST_BAR_PREVIOUS), 0);
-        let mut handle_ptr = t.wrapping_add(A_AVALANCHE_HIT_HANDLES + 8);
-        wr32(c, t.wrapping_add(A_BOOST_BAR_PREVIOUS + 4), 0);
-        wr32(c, t.wrapping_add(A_UBER_SEC_PREVIOUS), 0);
-        wr32(c, t.wrapping_add(A_UBER_SEC_PREVIOUS + 4), 0);
-        let mut left = 2u32;
-        loop {
-            wr32(c, handle_ptr, 0xffff_ffff);
-            left = left.wrapping_sub(1);
-            let more = (sx(left) as i64) >= 0;
-            handle_ptr = handle_ptr.wrapping_sub(4);
-            if !more {
-                break;
-            }
-            if crate::events::event_due(c) {
+        with_audio(c, t, |a| {
+            a.boost_bar_previous_value = [0; 2];
+            a.uber_sec_previous_value = [0; 2];
+        });
+        // The hit handles are cleared from the last down to the first.
+        for k in (0..3usize).rev() {
+            with_audio(c, t, |a| a.avalanche_hit_handles[k] = -1);
+            if k > 0 && crate::events::event_due(c) {
                 crate::events::deliver_event_here(c, 0x0028_5130);
             }
         }
 
         call_full(c, RESET_LIFT, [self_, 0, 0, 0, 0, 0, 0, 0])?;
 
-        let mut track_ptr = t.wrapping_add(A_FIRST_TIME_ON_TRACK_END);
-        let mut left = 0x16u32;
-        loop {
-            wr32(c, track_ptr, 0);
-            left = left.wrapping_sub(1);
-            let more = (sx(left) as i64) >= 0;
-            track_ptr = track_ptr.wrapping_sub(4);
-            if !more {
-                break;
-            }
-            if crate::events::event_due(c) {
+        // The first-time-on-track flags are cleared from the last down to the first.
+        for k in (0..23usize).rev() {
+            with_audio(c, t, |a| a.first_time_on_track[k] = 0);
+            if k > 0 && crate::events::event_due(c) {
                 crate::events::deliver_event_here(c, 0x0028_5160);
             }
         }

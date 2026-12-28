@@ -30,8 +30,10 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{read_frame, with_frame as with_anim_frame};
 use ssx3_game_base::section_cache::shared_textures;
 use ssx3_game_base::world::current_cache;
+use ssx3_game_base::world_tables::table_word;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -54,8 +56,8 @@ const SLOT_RID: u32 = 0x78;
 const SLOT_FLAG_IN_USE: u64 = 0x2000;
 
 /// `IntersectInfo` / `cAnimFrame` fields.
+#[cfg(test)]
 const INFO_SOURCE: u32 = 0x40;
-const INFO_VALS: u32 = 0x44;
 const INFO_CURVE_TABLE: u32 = 0x18;
 const INFO_CURVES: u32 = 0x20;
 
@@ -286,10 +288,11 @@ pub fn instances_man_resolve_handle(c: &mut Cpu, this: u64, handle: u64) -> u64 
 /// `void IntersectInfo_SetSource(IntersectInfo* info, const void* src)` (0x351398): store the
 /// source pointer at `+0x40` and copy its first six 32-bit float words to `+0x44..+0x58`.
 pub fn intersect_info_set_source(c: &mut Cpu, info: u32, src: u32) {
-    c.sw(info.wrapping_add(INFO_SOURCE), src as u64);
+    with_anim_frame(c, info, |f| f.record = src);
+    // Word by word: `src` may overlap the values it is copied into.
     for i in 0..6u32 {
         let word = c.bus.read32(src.wrapping_add(4 * i));
-        c.bus.write32(info.wrapping_add(INFO_VALS + 4 * i), word);
+        with_anim_frame(c, info, |f| f.vals[i as usize] = f32::from_bits(word));
     }
 }
 
@@ -298,7 +301,7 @@ pub fn intersect_info_set_source(c: &mut Cpu, info: u32, src: u32) {
 /// `float IntersectInfo_GetDuration(IntersectInfo* info)` (0x351508): follow
 /// `info+0x40 -> +0x20 -> 0 -> +0x4 -> +0x10` and return that float, or 0.0 when any link is null.
 pub fn intersect_info_get_duration(c: &mut Cpu, this: u32) -> FpuF32 {
-    let action = c.lw(this.wrapping_add(INFO_SOURCE));
+    let action = read_frame(c, this, |f| f.record) as i32 as i64 as u64;
     let a = c.lw((action as u32).wrapping_add(INFO_CURVES));
     if a == 0 {
         return FpuF32::ZERO;
@@ -330,19 +333,19 @@ pub fn intersect_info_eval_derivative(
     t: FpuF32,
 ) -> R<()> {
     let self_lo = this_full as u32;
-    let curveset0 = c.lw(self_lo.wrapping_add(INFO_SOURCE));
-    let mut curves_ptr = c.lw((curveset0 as u32).wrapping_add(INFO_CURVES));
+    let record = read_frame(c, self_lo, |f| f.record);
+    let mut curves_ptr = c.lw(record.wrapping_add(INFO_CURVES));
     let mut cur_ptr = this_full;
+    let mut key = 0usize;
     let mut out = [0u32; 16];
     let mut mask = 1u64;
     let three = FpuF32(THREE_F32);
     for i in 0..16usize {
-        let curveset = c.lw(self_lo.wrapping_add(INFO_SOURCE));
-        let mask_word = c.lw((curveset as u32).wrapping_add(INFO_CURVE_TABLE));
+        let mask_word = c.lw(record.wrapping_add(INFO_CURVE_TABLE));
         let off = (mask_word & mask) == 0;
         let curve_full = c.lw(curves_ptr as u32);
         let value = if !off {
-            let cur_index = c.lw(cur_ptr as u32);
+            let cur_index = read_frame(c, self_lo, |f| f.seg[key]);
             let segs = c.lw((curve_full as u32).wrapping_add(CURVE_SEGS));
             let seg_off = sx((cur_index as u32).wrapping_mul(SEG_STRIDE));
             let mut seg = sx((segs as u32).wrapping_add(seg_off as u32));
@@ -356,11 +359,14 @@ pub fn intersect_info_eval_derivative(
             }
             if !in_range {
                 c.f[12] = t.0;
-                let r = call_full(
-                    c,
-                    INTERSECT_INFO_FIND_KEY_SEGMENT,
-                    [curve_full, cur_ptr, 0, 0, 0, 0, 0, 0],
-                )?;
+                // The finder advances the stored key cursor.
+                let r = c.lend_span(cur_ptr as u32, 4, |c| {
+                    call_full(
+                        c,
+                        INTERSECT_INFO_FIND_KEY_SEGMENT,
+                        [curve_full, cur_ptr, 0, 0, 0, 0, 0, 0],
+                    )
+                })?;
                 seg = r;
             }
             let f2 = t * three;
@@ -375,6 +381,7 @@ pub fn intersect_info_eval_derivative(
             let f0 = f0 + cc;
             curves_ptr = sx((curves_ptr as u32).wrapping_add(4));
             cur_ptr = sx((cur_ptr as u32).wrapping_add(4));
+            key += 1;
             f0.0
         } else {
             0
@@ -524,7 +531,7 @@ pub fn mesh_anim_render(c: &mut Cpu, this_full: u64) -> R<()> {
                     false
                 } else {
                     let at = sx(((id as u32) << 2).wrapping_add(textures));
-                    let flags = c.lw(at as u32);
+                    let flags = table_word(c, at as u32) as i32 as i64 as u64;
                     (flags & VIS_MASK_HIGH) != 0
                 };
                 if !visible {

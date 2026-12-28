@@ -40,6 +40,7 @@ use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::node_instance;
 use ssx3_game_base::world::{current_cache, instance_loaded};
 use ssx3_game_intersect::mod_state::{ModPart, ModifierBlock, block_of, tex_flip_of, transform_of};
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
@@ -80,6 +81,7 @@ const MOD_OBJ_RUN_SCRIPT_EVENT: u32 = 0x0034_fe00;
 // --- Object / v-table layout and constants. ----------------------------------------------------
 
 const OBJ_VTABLE: u32 = 0x0c;
+#[cfg(test)]
 const OBJ_INSTANCE: u32 = 0x18;
 
 /// `gp + 0x2a90`: the graphics manager (its camera vtable pointer is at `+0x10d8`).
@@ -408,7 +410,7 @@ pub fn mod_obj_add_magnet_modifier(
         EA_MEM_ALLOC_NAMED,
         [0xb0, ALLOC_NAME_MAGNET, ALLOC_FLAGS, 0, 0, 0, 0, 0],
     )?;
-    let instance = c.lw((this_full as u32).wrapping_add(OBJ_INSTANCE));
+    let instance = sx(node_instance(c, this_full as u32));
     c.f[12] = f12.0;
     c.f[13] = f13.0;
     let ctor = call_full(
@@ -436,7 +438,7 @@ pub fn mod_obj_add_ava_spline_modifier(c: &mut Cpu, this_full: u64) -> R<()> {
         EA_MEM_ALLOC_NAMED,
         [0x90, ALLOC_NAME_AVA_SPLINE, ALLOC_FLAGS, 0, 0, 0, 0, 0],
     )?;
-    let instance = c.lw((this_full as u32).wrapping_add(OBJ_INSTANCE));
+    let instance = sx(node_instance(c, this_full as u32));
     let ctor = call_full(
         c,
         AVA_SPLINE_MODIFIER_CTOR,
@@ -458,7 +460,7 @@ pub fn mod_obj_add_tex_flip_modifier(c: &mut Cpu, this_full: u64, desc_full: u64
         EA_MEM_ALLOC_NAMED,
         [0xe8, ALLOC_NAME_TEX_FLIP, ALLOC_FLAGS, 0, 0, 0, 0, 0],
     )?;
-    let instance = c.lw((this_full as u32).wrapping_add(OBJ_INSTANCE));
+    let instance = sx(node_instance(c, this_full as u32));
     let ctor = call_full(
         c,
         TEX_FLIP_MODIFIER_CTOR,
@@ -480,7 +482,7 @@ pub fn mod_obj_add_boost_modifier(c: &mut Cpu, this_full: u64, desc_full: u64) -
         EA_MEM_ALLOC_NAMED,
         [0x50, ALLOC_NAME_BOOST, ALLOC_FLAGS, 0, 0, 0, 0, 0],
     )?;
-    let instance = c.lw((this_full as u32).wrapping_add(OBJ_INSTANCE));
+    let instance = sx(node_instance(c, this_full as u32));
     let ctor = call_full(
         c,
         BOOST_MODIFIER_CTOR,
@@ -615,7 +617,7 @@ pub fn mod_obj_v50(c: &mut Cpu, this_full: u64) -> R<()> {
             MODIFIER_BLOCK_SET_TRANSFORM_BOUNDS,
             [block_now, sx(base), 0, 0, 0, 0, 0, 0],
         )?;
-        let obj = c.lw(self_lo.wrapping_add(OBJ_INSTANCE));
+        let obj = sx(node_instance(c, self_lo));
         let nash = call_full(c, WORLD_GET_NASH, [0; 8])?;
         call_full(
             c,
@@ -822,7 +824,7 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let cache = current_cache(c);
-    let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
+    let model = sx(node_instance(c, this)) as u32;
     let visible = instance_loaded(c, cache, model);
     if !visible {
         return Ok(());
@@ -848,7 +850,7 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
             }
         }
     }
-    let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
+    let model = sx(node_instance(c, this)) as u32;
     if c.lw(model.wrapping_add(MODEL_FLAGS)) & 4 == 0 {
         return Ok(());
     }
@@ -863,7 +865,7 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
         let (delta, func) = slot(c, vt, SLOT_OWN_BOUNDS);
         let own_bounds = call_full(c, func, [sx(this.wrapping_add(delta)), 0, 0, 0, 0, 0, 0, 0])?;
         let (test_fn, test_args) = if own_bounds == 0 {
-            let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
+            let model = sx(node_instance(c, this)) as u32;
             let cam_vt = c.lw(gfx.wrapping_add(GFX_CAMERA_VTABLE)) as u32;
             let corner: [u32; 6] =
                 std::array::from_fn(|i| rd32(c, model.wrapping_add(MODEL_BOX + 4 * i as u32)));
@@ -919,7 +921,7 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
             flags |= 0x20;
         }
         if own_bounds == 0 {
-            let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
+            let model = sx(node_instance(c, this)) as u32;
             let occluded = call_full(
                 c,
                 WORLD_IS_OCCLUDED,
@@ -968,7 +970,7 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
         let extra = if flip != 0 {
             sx((flip as u32).wrapping_add(0x24))
         } else {
-            let model = c.lw(this.wrapping_add(OBJ_INSTANCE)) as u32;
+            let model = sx(node_instance(c, this)) as u32;
             c.lw(model.wrapping_add(MODEL_EXTRA))
         };
 
@@ -976,7 +978,7 @@ pub fn mod_obj_render(c: &mut Cpu, this_full: u64) -> R<()> {
         let cam_vt = c.lw(gfx.wrapping_add(GFX_CAMERA_VTABLE)) as u32;
         c.f[12] = alpha;
         let (dd, df) = slot(c, cam_vt, CAM_DRAW_SLOT);
-        let model = c.lw(this.wrapping_add(OBJ_INSTANCE));
+        let model = sx(node_instance(c, this));
         call_full(
             c,
             df,

@@ -26,10 +26,12 @@
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::soundsys_10::bm;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 
 type R<T> = Result<T, Unwound>;
 
@@ -58,11 +60,14 @@ const SND_BANK_MAN_GET_BANK_HANDLE: u32 = 0x002b_9f88;
 /// `lw(lw(self + 0x118) + 0x1d8)`.
 const AUDIO_PLAYER: u32 = 0x118;
 /// `self + 0x530`: the music-system flag read by `RestartRaceMusic`.
+#[cfg(test)]
 const AUDIO_530: u32 = 0x530;
 /// `self + 0x5828`: cleared/set to 1 before stopping the song in `RestartRaceMusic`.
+#[cfg(test)]
 const AUDIO_5828: u32 = 0x5828;
 
 /// `SndBankMan`'s array of `SndBank` entries (`self + 0xacc`).
+#[cfg(test)]
 const MAN_BANKS: u32 = 0xacc;
 /// One `SndBank` is `0x60` bytes; its state is word `+0` (1 = "in use") and its handle word `+4`.
 const BANK_STRIDE: u32 = 0x60;
@@ -83,10 +88,6 @@ const SONG_TAG_PEAK_TRANSITION: u32 = 0x191;
 
 fn rd(c: &mut Cpu, a: u32) -> u32 {
     c.lw(a) as u32
-}
-
-fn wr(c: &mut Cpu, a: u32, v: u32) {
-    c.sw(a, v as u64);
 }
 
 /// Call `f` with eight whole 64-bit argument registers (`a0`..`a3`, `t0`..`t3`) and return `v0`
@@ -133,7 +134,7 @@ pub fn ssx_audio_restart_race_music(c: &mut Cpu, self_: u32) -> R<()> {
     let in_transition = tag.wrapping_sub(1) < 3;
     if !in_transition
         && tag != SONG_TAG_PEAK_TRANSITION
-        && rd(c, self_.wrapping_add(AUDIO_530)) != 0
+        && read_audio(c, self_, |a| a.music_song_playing) != 0
     {
         return Ok(());
     }
@@ -142,7 +143,7 @@ pub fn ssx_audio_restart_race_music(c: &mut Cpu, self_: u32) -> R<()> {
         SSX_AUDIO_SYSTEM_SET_MUSIC_STATE,
         [self_, MUSIC_STATE_RACE],
     )?;
-    wr(c, self_.wrapping_add(AUDIO_5828), 1);
+    with_audio(c, self_, |a| a.stop_speech_on_resume = 1);
     gcall(c, MUSIC_PLAYER_STOP_SONG, [player])?;
     gcall(c, SSX_AUDIO_SYSTEM_SELECT_RANDOM_SONG, [self_])?;
     gcall_w(
@@ -170,7 +171,7 @@ pub fn ssx_audio_restart_race_music(c: &mut Cpu, self_: u32) -> R<()> {
 /// `SndBankMan_GetBankHandle` and return whether `SND_BankIsInUse(handle)` is 1.
 pub fn snd_bank_man_is_bank_in_use(c: &mut Cpu, self_: u32, idx: u32) -> R<u32> {
     gcall(c, SND_LOCK, [self_, idx])?;
-    let table = rd(c, self_.wrapping_add(MAN_BANKS));
+    let table = bm(c, self_, |a| a.bank_manager_bank);
     let entry = table.wrapping_add(idx.wrapping_mul(BANK_STRIDE));
     let mut in_use = 0u32;
     if rd(c, entry.wrapping_add(BANK_STATE)) == 1 {
@@ -185,7 +186,7 @@ pub fn snd_bank_man_is_bank_in_use(c: &mut Cpu, self_: u32, idx: u32) -> R<u32> 
 /// `int SndBankMan_GetBankHandle(SndBankMan* self, int idx)` (0x2b9f88): the handle word `+4` of
 /// bank entry `idx` when its state is 1, else -1.
 pub fn snd_bank_man_get_bank_handle(c: &mut Cpu, self_: u32, idx: u32) -> u32 {
-    let table = rd(c, self_.wrapping_add(MAN_BANKS));
+    let table = bm(c, self_, |a| a.bank_manager_bank);
     let entry = table.wrapping_add(idx.wrapping_mul(BANK_STRIDE));
     if rd(c, entry.wrapping_add(BANK_STATE)) == 1 {
         rd(c, entry.wrapping_add(BANK_HANDLE))

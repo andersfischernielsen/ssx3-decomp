@@ -3,11 +3,13 @@
 //! `CrowdAudio_AddSource`, `CrowdAudio_StopAll`, `MIDIBanks_ctor`,
 //! `SSXAudioSystem_PlayFESound` and `CrowdAudio_InstanceAddSource`.
 //!
-//! The crowd audio system, crowd instances, bank system, monitor and their vtables stay in
-//! guest RAM at their addresses and layout because other areas and register-level callees still
-//! read them; fields are accessed through named offsets. Calls to every other function stay
-//! `call_full`/`gcall` by address so the call logs match the old bodies' (including the same-unit
-//! `CrowdAudio_InstanceAddSource` call from `CrowdAudio_AddSource`).
+//! The audio system is a typed object (`ssx3_game_base::audio::SsxAudio`): its crowd instances,
+//! MIDI banks, bank and patch tables are read and written through `read_audio`/`with_audio`, and
+//! the play options' and bank manager's named words the push block reaches through the manager
+//! pointer by offset through `soundsys_20::mgr_word`/`opts_word`. The crowd instances, the
+//! heap tables, the vptrs and the virtual-base pointers stay in guest RAM. Calls to every other
+//! function stay `call_full`/`gcall` by address so the call logs match the old bodies' (including
+//! the same-unit `CrowdAudio_InstanceAddSource` call from `CrowdAudio_AddSource`).
 //!
 //! `MIDIBanks_ctor` builds its stack copies of the two vtable tables (`0x4839f0`,
 //! `0x483a10`) from `.rodata` with the old `0xb0` frame, patching the `this` deltas, and points
@@ -30,10 +32,12 @@ use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
+use crate::soundsys_20::{mgr_word, opts_word, set_mgr_dword, set_mgr_word};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,13 +55,11 @@ const LIBC_MEMSET: u32 = 0x0041_6210;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// `CrowdAudio` / its owner: the bank-monitor pointer at `+0` of the owner's field, the crowd
-/// voice-slot base at `+0x18`, the active voice count at `+0x14` (in `StopAll` and at `+0xd4`
-/// of an instance), and the monitor at `+0x1d8` of the owner (`+0x1c` kind/count, `+0x64` table
-/// pointer, `+0xab0` monitor vtable).
+/// `CrowdAudio` / its owner: the bank-monitor pointer at `+0` of the owner's field (the crowd
+/// voice-slot base `crowd_instances` and the voice count `crowd_num_instances` are typed audio
+/// fields), and the monitor at `+0x1d8` of the owner (`+0x1c` kind/count, `+0x64` table pointer,
+/// `+0xab0` monitor vtable).
 const CROWD_OWNER: u32 = 0x0;
-const CROWD_VOICE_COUNT: u32 = 0x14;
-const CROWD_VOICE_BASE: u32 = 0x18;
 const CROWD_VOICE_SIZE: u32 = 0x190;
 const CROWD_OWNER_MONITOR: u32 = 0x1d8;
 const MONITOR_KIND: u32 = 0x1c;
@@ -184,14 +186,14 @@ fn with_stack<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) 
 /// through `CrowdAudio_InstanceAddSource`, combining the returned handle with the slot's table
 /// word; decrements the active count. Returns -1 when the voice base is null.
 pub fn crowd_audio_add_source(c: &mut Cpu, this: u32, source: u64) -> R<u64> {
-    let voice_base = c.lw(this.wrapping_add(CROWD_VOICE_BASE)) as u32;
+    let voice_base = read_audio(c, this, |a| a.crowd_instances);
     if voice_base == 0 {
         return Ok(u64::MAX);
     }
     let owner = rd32(c, this.wrapping_add(CROWD_OWNER));
     let monitor = owner.wrapping_add(CROWD_OWNER_MONITOR);
-    let kind = rd32(c, monitor.wrapping_add(MONITOR_KIND));
-    let table = rd32(c, monitor.wrapping_add(MONITOR_TABLE_64));
+    let kind = opts_word(c, monitor, MONITOR_KIND);
+    let table = opts_word(c, monitor, MONITOR_TABLE_64);
     let index = rd32(c, table.wrapping_add(kind.wrapping_shl(2)));
     let product = index.wrapping_mul(CROWD_VOICE_SIZE);
     let instance = sx(product.wrapping_add(voice_base));
@@ -215,15 +217,15 @@ pub fn crowd_audio_add_source(c: &mut Cpu, this: u32, source: u64) -> R<u64> {
     } else {
         let owner = rd32(c, this.wrapping_add(CROWD_OWNER));
         let monitor = owner.wrapping_add(CROWD_OWNER_MONITOR);
-        let kind = rd32(c, monitor.wrapping_add(MONITOR_KIND));
-        let table = rd32(c, monitor.wrapping_add(MONITOR_TABLE_64));
+        let kind = opts_word(c, monitor, MONITOR_KIND);
+        let table = opts_word(c, monitor, MONITOR_TABLE_64);
         let word = c.lw(table.wrapping_add(kind.wrapping_shl(2)));
         let shifted = sx((handle as u32).wrapping_shl(8));
         shifted | word
     };
     let owner = rd32(c, this.wrapping_add(CROWD_OWNER));
-    let count = rd32(c, owner.wrapping_add(CROWD_PUSH_COUNT)).wrapping_sub(1);
-    wr32(c, owner.wrapping_add(CROWD_PUSH_COUNT), count);
+    let count = mgr_word(c, owner, CROWD_PUSH_COUNT).wrapping_sub(1);
+    set_mgr_word(c, owner, CROWD_PUSH_COUNT, count);
     Ok(final_v0)
 }
 
@@ -234,12 +236,12 @@ pub fn crowd_audio_add_source(c: &mut Cpu, this: u32, source: u64) -> R<u64> {
 /// `DestroyAll1` slot at `+0x18` of the owner's `+0xab0` vtable with the 64-bit key at
 /// `0x4a3700`.
 pub fn crowd_audio_stop_all(c: &mut Cpu, this: u32) -> R<u64> {
-    let count = c.lw(this.wrapping_add(CROWD_VOICE_COUNT)) as i64;
+    let count = read_audio(c, this, |a| sx(a.crowd_num_instances as u32)) as i64;
     if count > 0 {
         let mut i: u32 = 0;
         let mut offset: u32 = 0;
         loop {
-            let base = rd32(c, this.wrapping_add(CROWD_VOICE_BASE));
+            let base = read_audio(c, this, |a| a.crowd_instances);
             i = i.wrapping_add(1);
             c.f[12] = 0;
             let voice = sx(base.wrapping_add(offset));
@@ -248,7 +250,7 @@ pub fn crowd_audio_stop_all(c: &mut Cpu, this: u32) -> R<u64> {
                 CROWD_INSTANCE_REMOVE_ALL_SOURCES,
                 [voice, 0, 0, 0, 0, 0, 0, 0],
             )?;
-            let count = c.lw(this.wrapping_add(CROWD_VOICE_COUNT)) as i64;
+            let count = read_audio(c, this, |a| sx(a.crowd_num_instances as u32)) as i64;
             offset = offset.wrapping_add(CROWD_VOICE_SIZE);
             if ((i as i32) as i64) < count {
                 if event_due(c) {
@@ -361,7 +363,12 @@ pub fn midi_banks_ctor(c: &mut Cpu, s0: u64, s3: u64, s2: u64, s1: u64) -> R<u64
             OPERATOR_NEW,
             [ALLOC_SIZE as u64, ALLOC_TAG as u64, 0, 0, 0, 0, 0, 0],
         )?;
-        c.sw(this.wrapping_add(0x10), alloc);
+        if s3 == 0 {
+            // A base of the audio system: the typed audio system's MIDI banks.
+            with_audio(c, this, |a| a.midi_banks = alloc as u32);
+        } else {
+            c.sw(this.wrapping_add(0x10), alloc);
+        }
         c.sw(gp(c, GP_MIDI_SYS), s0);
         Ok(s0)
     })
@@ -447,10 +454,8 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     if !(a3_count < 15) {
         return Ok(-1);
     }
-    let kind = rd32(c, desc.wrapping_add(DESC_KIND));
-    let t2 = desc.wrapping_add(DESC_TABLE_24);
-    let v1 = t2.wrapping_add(kind.wrapping_shl(2));
-    let source = rd32(c, v1);
+    let kind = opts_word(c, desc, DESC_KIND);
+    let source = opts_word(c, desc, DESC_TABLE_24.wrapping_add(kind.wrapping_shl(2)));
     if source == 0 {
         return Ok(-1);
     }
@@ -488,12 +493,11 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     c.object::<Ci>(s5).source_count = new_count;
     let mut rec_idx: u32 = 0;
     let mut rec_offset: u32 = 0;
-    let kind = rd32(c, desc.wrapping_add(DESC_KIND));
-    let idxp = kind.wrapping_shl(2).wrapping_add(t2);
-    let slot_source = rd32(c, idxp);
+    let kind = opts_word(c, desc, DESC_KIND);
+    let slot_source = opts_word(c, desc, kind.wrapping_shl(2).wrapping_add(DESC_TABLE_24));
     set_slot(c, s5, fp, s6, 0, slot_source);
-    let kind = rd32(c, desc.wrapping_add(DESC_KIND));
-    let tab38 = rd32(c, desc.wrapping_add(DESC_TABLE_38));
+    let kind = opts_word(c, desc, DESC_KIND);
+    let tab38 = opts_word(c, desc, DESC_TABLE_38);
     let slot_word = rd32(c, tab38.wrapping_add(kind.wrapping_shl(2)));
     set_slot(c, s5, fp, s6, 1, slot_word);
 
@@ -527,12 +531,12 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
 
     let count_now = sx(c.read_object::<Ci, _>(s5, |i| i.source_count));
     if count_now == 1 {
-        let kind = rd32(c, desc.wrapping_add(DESC_KIND));
-        let tab64 = rd32(c, desc.wrapping_add(DESC_TABLE_64));
+        let kind = opts_word(c, desc, DESC_KIND);
+        let tab64 = opts_word(c, desc, DESC_TABLE_64);
         let value = rd32(c, tab64.wrapping_add(kind.wrapping_shl(2)));
         c.object::<Ci>(s5).id_word = value;
-        let kind = rd32(c, desc.wrapping_add(DESC_KIND));
-        let tab3c = rd32(c, desc.wrapping_add(DESC_TABLE_3C));
+        let kind = opts_word(c, desc, DESC_KIND);
+        let tab3c = opts_word(c, desc, DESC_TABLE_3C);
         let value = rd32(c, tab3c.wrapping_add(kind.wrapping_shl(2)));
         c.object::<Ci>(s5).vol_control = value;
         let srcp = get_slot(c, s5, fp, s6, 0);
@@ -596,10 +600,10 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     let s0 = rd32(c, s2_ptr);
     let s4 = c.read_object::<Ci, _>(s5, |i| i.handle);
     let s1 = s0.wrapping_add(MGR_DESC);
-    let new_cursor = rd32(c, s0.wrapping_add(MGR_CURSOR)).wrapping_add(1);
-    wr32(c, s0.wrapping_add(MGR_CURSOR), new_cursor);
-    let cursor = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let entries = rd32(c, s1.wrapping_add(MGR_RECORD_BASE));
+    let new_cursor = mgr_word(c, s0, MGR_CURSOR).wrapping_add(1);
+    set_mgr_word(c, s0, MGR_CURSOR, new_cursor);
+    let cursor = mgr_word(c, s0, MGR_CURSOR);
+    let entries = opts_word(c, s1, MGR_RECORD_BASE);
     let dest = entries.wrapping_add(cursor.wrapping_mul(MGR_ENTRY_SIZE));
     let q0 = Addr(s0.wrapping_add(MGR_TEMPLATE)).read_u64_unaligned(c);
     let q1 = Addr(s0.wrapping_add(MGR_TEMPLATE + 8)).read_u64_unaligned(c);
@@ -608,109 +612,107 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     Addr(dest.wrapping_add(8)).write_u64_unaligned(c, q1);
     Addr(dest.wrapping_add(0x10)).write_u64_unaligned(c, q2);
 
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    wr32(
-        c,
-        s0.wrapping_add(idx.wrapping_shl(2))
-            .wrapping_add(MGR_SAVE_1FC),
-        0,
-    );
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr34 = rd32(c, s1.wrapping_add(MGR_ARR_34));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    set_mgr_word(c, s0, idx.wrapping_shl(2).wrapping_add(MGR_SAVE_1FC), 0);
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr34 = opts_word(c, s1, MGR_ARR_34);
     wr32(c, arr34.wrapping_add(idx.wrapping_shl(2)), 0);
-    let idx_a3 = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let idx_a0 = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let entries = rd32(c, s1.wrapping_add(MGR_RECORD_BASE));
-    let arr38 = rd32(c, s1.wrapping_add(MGR_ARR_38));
+    let idx_a3 = mgr_word(c, s0, MGR_CURSOR);
+    let idx_a0 = mgr_word(c, s0, MGR_CURSOR);
+    let entries = opts_word(c, s1, MGR_RECORD_BASE);
+    let arr38 = opts_word(c, s1, MGR_ARR_38);
     let at_a3 = arr38.wrapping_add(idx_a3.wrapping_shl(2));
     let at_a0 = entries.wrapping_add(idx_a0.wrapping_mul(MGR_ENTRY_SIZE));
     let first_byte = c.lb(at_a0) as u32;
     wr32(c, at_a3, first_byte);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr3c = rd32(c, s1.wrapping_add(MGR_ARR_3C));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr3c = opts_word(c, s1, MGR_ARR_3C);
     wr32(c, arr3c.wrapping_add(idx.wrapping_shl(2)), 0);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
     let memset_at = s1
         .wrapping_add(idx.wrapping_shl(3))
         .wrapping_add(MGR_EMBEDDED);
     let memset_a3 = sx(at_a3);
     let memset_t0 = sx(entries);
-    call_full(
-        c,
-        LIBC_MEMSET,
-        [
-            sx(memset_at),
-            0,
-            MGR_CLEAR_SIZE as u64,
-            memset_a3,
-            memset_t0,
-            0,
-            0,
-            0,
-        ],
-    )?;
+    // The slot is a play-option callback (a named field): lent to the memset.
+    c.lend_at(&[memset_at], |c| {
+        call_full(
+            c,
+            LIBC_MEMSET,
+            [
+                sx(memset_at),
+                0,
+                MGR_CLEAR_SIZE as u64,
+                memset_a3,
+                memset_t0,
+                0,
+                0,
+                0,
+            ],
+        )
+    })?;
 
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr60 = rd32(c, s1.wrapping_add(MGR_ARR_60));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr60 = opts_word(c, s1, MGR_ARR_60);
     wr32(c, arr60.wrapping_add(idx.wrapping_shl(2)), 0);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr64 = rd32(c, s1.wrapping_add(MGR_ARR_64));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr64 = opts_word(c, s1, MGR_ARR_64);
     wr32(c, arr64.wrapping_add(idx.wrapping_shl(2)), 0);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr68 = rd32(c, s1.wrapping_add(MGR_ARR_68));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr68 = opts_word(c, s1, MGR_ARR_68);
     wr32(c, arr68.wrapping_add(idx.wrapping_shl(2)), 0);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr6c = rd32(c, s1.wrapping_add(MGR_ARR_6C));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr6c = opts_word(c, s1, MGR_ARR_6C);
     wr32(c, arr6c.wrapping_add(idx.wrapping_shl(2)), 0);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr70 = rd32(c, s1.wrapping_add(MGR_ARR_70));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr70 = opts_word(c, s1, MGR_ARR_70);
     wr32(
         c,
         arr70.wrapping_add(idx.wrapping_shl(4)).wrapping_add(4),
         0,
     );
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr70 = rd32(c, s1.wrapping_add(MGR_ARR_70));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr70 = opts_word(c, s1, MGR_ARR_70);
     wr32(c, arr70.wrapping_add(idx.wrapping_shl(4)), 0x64);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr70 = rd32(c, s1.wrapping_add(MGR_ARR_70));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr70 = opts_word(c, s1, MGR_ARR_70);
     wr32(
         c,
         arr70.wrapping_add(idx.wrapping_shl(4)).wrapping_add(8),
         0x5a,
     );
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr70 = rd32(c, s1.wrapping_add(MGR_ARR_70));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr70 = opts_word(c, s1, MGR_ARR_70);
     wr32(
         c,
         arr70.wrapping_add(idx.wrapping_shl(4)).wrapping_add(0xc),
         0x32,
     );
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr74 = rd32(c, s1.wrapping_add(MGR_ARR_74));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr74 = opts_word(c, s1, MGR_ARR_74);
     wr32(c, arr74.wrapping_add(idx.wrapping_shl(2)), 0);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr80 = rd32(c, s1.wrapping_add(MGR_ARR_80));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr80 = opts_word(c, s1, MGR_ARR_80);
     wr32(c, arr80.wrapping_add(idx.wrapping_shl(2)), 0);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr84 = rd32(c, s1.wrapping_add(MGR_ARR_84));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr84 = opts_word(c, s1, MGR_ARR_84);
     wr32(c, arr84.wrapping_add(idx.wrapping_shl(2)), 0);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr78 = rd32(c, s1.wrapping_add(MGR_ARR_78));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr78 = opts_word(c, s1, MGR_ARR_78);
     wr32(c, arr78.wrapping_add(idx.wrapping_shl(2)), 0x7f);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr7c = rd32(c, s1.wrapping_add(MGR_ARR_7C));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr7c = opts_word(c, s1, MGR_ARR_7C);
     wr32(c, arr7c.wrapping_add(idx.wrapping_shl(2)), 1);
 
     // Per-play metadata in the shared state (old lines 342..470).
     let s0_first = rd32(c, s2_ptr);
-    let table4 = rd32(c, s2_ptr.wrapping_add(4));
-    let idx = rd32(c, s0_first.wrapping_add(MGR_CURSOR));
+    let table4 = read_audio(c, s2_ptr, |a| a.bank_sys_bank);
+    let idx = mgr_word(c, s0_first, MGR_CURSOR);
     let at = table4.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, s4);
     let s0_second = rd32(c, s2_ptr);
-    let table8 = rd32(c, s2_ptr.wrapping_add(8));
-    let idx = rd32(c, s0_second.wrapping_add(MGR_CURSOR));
+    let table8 = read_audio(c, s2_ptr, |a| a.bank_sys_patch);
+    let idx = mgr_word(c, s0_second, MGR_CURSOR);
     let at = table8.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, s7 as u32);
 
@@ -718,22 +720,24 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     let rec_ptr_now = get_slot(c, s5, fp, s6, 2);
     let s0b = rd32(c, s2_reload);
     let rec_data = rec_ptr_now.wrapping_add(CI_RECORD_DATA);
-    let idx = rd32(c, s0b.wrapping_add(MGR_CURSOR));
-    let at = s0b
-        .wrapping_add(idx.wrapping_shl(2))
-        .wrapping_add(MGR_SAVE_1FC);
-    wr32(c, at, rec_data);
+    let idx = mgr_word(c, s0b, MGR_CURSOR);
+    set_mgr_word(
+        c,
+        s0b,
+        idx.wrapping_shl(2).wrapping_add(MGR_SAVE_1FC),
+        rec_data,
+    );
     let a1 = rd32(c, s2_reload);
     let slot_word = get_slot(c, s5, fp, s6, 1);
-    let idx = rd32(c, a1.wrapping_add(MGR_CURSOR));
+    let idx = mgr_word(c, a1, MGR_CURSOR);
     let s1b = a1.wrapping_add(MGR_DESC);
-    let arr38b = rd32(c, s1b.wrapping_add(MGR_ARR_38));
+    let arr38b = opts_word(c, s1b, MGR_ARR_38);
     let at = arr38b.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, slot_word);
-    let idx = rd32(c, a1.wrapping_add(MGR_CURSOR));
-    let arr38c = rd32(c, s1b.wrapping_add(MGR_ARR_38));
-    let count_idx = rd32(c, s1b.wrapping_add(0x1c));
-    let entries_b = rd32(c, s1b.wrapping_add(MGR_RECORD_BASE));
+    let idx = mgr_word(c, a1, MGR_CURSOR);
+    let arr38c = opts_word(c, s1b, MGR_ARR_38);
+    let count_idx = opts_word(c, s1b, 0x1c);
+    let entries_b = opts_word(c, s1b, MGR_RECORD_BASE);
     let table_off = idx.wrapping_mul(MGR_ENTRY_SIZE);
     let val_at = arr38c.wrapping_add(count_idx.wrapping_shl(2));
     let entry_at = entries_b.wrapping_add(table_off);
@@ -751,42 +755,46 @@ pub fn crowd_audio_instance_add_source(c: &mut Cpu, this: u32, desc: u32, id_arg
     let a0_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
     let a1_17c = c.read_object::<Ci, _>(s5, |i| i.vol_control);
     let s0 = rd32(c, a0_gp);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr214 = rd32(c, s0.wrapping_add(0x214));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr214 = mgr_word(c, s0, 0x214);
     let at = arr214.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, a1_17c);
     let v1_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
     let s0 = rd32(c, v1_gp);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr24c = rd32(c, s0.wrapping_add(0x24c));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr24c = mgr_word(c, s0, 0x24c);
     let at = arr24c.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, 1);
     let a0_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
     let a1_this0 = sx(c.read_object::<Ci, _>(s5, |i| i.id_word));
     let s0 = rd32(c, a0_gp);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr23c = rd32(c, s0.wrapping_add(0x23c));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr23c = mgr_word(c, s0, 0x23c);
     let at = arr23c.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, a1_this0 as u32);
     let v1_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
     let s0 = rd32(c, v1_gp);
     let key = Addr(KEY_CALLBACK).read_u64_unaligned(c);
-    let s1_key = s0.wrapping_add(MGR_DESC);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let key_dest = s1_key
-        .wrapping_add(idx.wrapping_shl(3))
-        .wrapping_add(MGR_EMBEDDED);
-    Addr(key_dest).write_u64_unaligned(c, key);
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    // The key lands in the play options' callback of the new slot.
+    set_mgr_dword(
+        c,
+        s0,
+        MGR_DESC
+            .wrapping_add(idx.wrapping_shl(3))
+            .wrapping_add(MGR_EMBEDDED),
+        key,
+    );
     let a0_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
     let s0 = rd32(c, a0_gp);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr238 = rd32(c, s0.wrapping_add(0x238));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr238 = mgr_word(c, s0, 0x238);
     let at = arr238.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, s5);
     let v1_gp = rd32(c, gp(c, GP_CROWD_MANAGER));
     let s0 = rd32(c, v1_gp);
-    let idx = rd32(c, s0.wrapping_add(MGR_CURSOR));
-    let arr254 = rd32(c, s0.wrapping_add(0x254));
+    let idx = mgr_word(c, s0, MGR_CURSOR);
+    let arr254 = mgr_word(c, s0, 0x254);
     let at = arr254.wrapping_add(idx.wrapping_shl(2));
     wr32(c, at, 0);
     let play_a0 = c.lw(gp(c, GP_CROWD_MANAGER));

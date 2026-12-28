@@ -16,10 +16,11 @@
 //! and patch their entry-8 halfwords with the sign-extended delta; the object fields then point
 //! at the frame. Calls into code that is still register-level go by address through
 //! [`call_full`] with whole 64-bit lanes, so the call logs match the generated bodies'.
-//! `RiderBase_ResetAttackFX` clears `PunchFx::active` (`+0xa0`) through the typed part. `WorldLightMan_ctor`
-//! marks the 8 region records (`0x10` stride `0x40`) and 32 light-cache records (`0x210` stride
-//! `0x180`) with -1, stores `pNash`, calls `WorldLightMan_AllocOverlapList`, then walks the
-//! world/painter/query chain at `gp - 0x848` to call `WorldPainterMan_getQuery`.
+//! `RiderBase_ResetAttackFX` clears `PunchFx::active` (`+0xa0`) through the typed part.
+//! `WorldLightMan_ctor` adopts the light manager (`ssx3_game_base::lighting`), marks its 8 overlap
+//! nodes and 32 cache entries with -1, stores `pNash`, calls the typed
+//! `world_light_man_alloc_overlap_list` directly, then walks the world/painter/query chain at
+//! `gp - 0x848` to call `WorldPainterMan_getQuery` and stores its result as the query.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames/saved registers outside the
 //! copied tables, event delivery at loop back edges (native code charges no cycles; the 60 Hz
@@ -29,9 +30,14 @@
 
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr};
+use crate::worldlightman::world_light_man_alloc_overlap_list;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lighting::{
+    ENTRIES, NODES, adopt_world_light_man, entry_addr, node_addr, with_light_entry,
+    with_overlap_node, with_world_light_man,
+};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::race::rider_handler::with_punch_fx;
 use ssx3_game_base::world::world_painter_man;
@@ -48,8 +54,6 @@ const RIDER_DTOR: u32 = 0x0011_b978;
 const OPERATOR_DELETE: u32 = 0x0031_7e50;
 /// `RiderBase_ResetAttackFX` at `0x002f_1148`.
 const ATTACK_FX_RESET: u32 = 0x002f_1148;
-/// `WorldLightMan_AllocOverlapList` at `0x002f_5298`.
-const ALLOC_OVERLAP_LIST: u32 = 0x002f_5298;
 /// `cWorldPainterMan::getQuery` at `0x002c_0a58`.
 const WORLD_PAINTER_GET_QUERY: u32 = 0x002c_0a58;
 
@@ -132,16 +136,6 @@ const ATTACK_FX_FIELD_TABLE_2: u32 = 0x6c0;
 const TABLE_1: u32 = 0x0048_87d8;
 const TABLE_2: u32 = 0x0048_8820;
 const TABLE_OTHER: u32 = 0x0045_9b90;
-
-/// `WorldLightMan` fields and layout.
-const WLM_NASH: u32 = 0x00;
-const WLM_QUERY_PTR: u32 = 0x04;
-const WLM_REGION_ARRAY: u32 = 0x10;
-const WLM_REGION_STRIDE: u32 = 0x40;
-const WLM_REGION_COUNT: u32 = 8;
-const WLM_CACHE_ARRAY: u32 = 0x210;
-const WLM_CACHE_STRIDE: u32 = 0x180;
-const WLM_CACHE_COUNT: u32 = 32;
 
 /// `gp`-relative world/painter chain used by `WorldLightMan_ctor`.
 const GP_WORLD: u32 = 0x848;
@@ -326,28 +320,21 @@ pub fn rider_base_reset_attack_fx(c: &mut Cpu, this: u32) {
 
 // --- WorldLightMan_ctor (0x2f5180). ------------------------------------------------------------
 
-/// `cWorldLightMan* cWorldLightMan(cWorldLightMan* this, cBXNash* pNash)` (0x2f5180): mark the
-/// eight region records and 32 cache records with -1, store `pNash`, allocate the overlap lists,
-/// then resolve the painter query object through `gp - 0x848` and store the query result at
-/// `this + 4`. Returns the whole incoming `this`.
+/// `cWorldLightMan* cWorldLightMan(cWorldLightMan* this, cBXNash* pNash)` (0x2f5180): adopt the
+/// manager, mark the eight overlap nodes and 32 cache entries with -1, store `pNash`, build the
+/// overlap lists, then resolve the painter query object through `gp - 0x848` and store the query
+/// result as the manager's query. Returns the whole incoming `this`.
 pub fn world_light_man_ctor(c: &mut Cpu, this_full: u64, p_nash: u32) -> R<u64> {
     let this = this_full as u32;
-    for k in 0..WLM_REGION_COUNT {
-        c.sw(
-            this.wrapping_add(WLM_REGION_ARRAY)
-                .wrapping_add(WLM_REGION_STRIDE * k),
-            0xffff_ffff,
-        );
+    adopt_world_light_man(c, this);
+    for k in 0..NODES {
+        with_overlap_node(c, node_addr(this, k), |n| n.rid = u32::MAX);
     }
-    for k in 0..WLM_CACHE_COUNT {
-        c.sw(
-            this.wrapping_add(WLM_CACHE_ARRAY)
-                .wrapping_add(WLM_CACHE_STRIDE * k),
-            0xffff_ffff,
-        );
+    for k in 0..ENTRIES {
+        with_light_entry(c, entry_addr(this, k), |e| e.rid = u32::MAX);
     }
-    c.sw(this.wrapping_add(WLM_NASH), p_nash as u64);
-    let _ = call_full(c, ALLOC_OVERLAP_LIST, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    with_world_light_man(c, this, |m| m.nash = p_nash);
+    world_light_man_alloc_overlap_list(c, this)?;
     let gp = c.g[GP][0] as u32;
     let world = c.lw(gp.wrapping_sub(GP_WORLD)) as u32;
     let a1 = sx(gp.wrapping_add(GP_PAINTER_ARG));
@@ -355,7 +342,7 @@ pub fn world_light_man_ctor(c: &mut Cpu, this_full: u64, p_nash: u32) -> R<u64> 
     let a2 = sx(c.read_object::<GameModule, _>(painter, |g| g.world));
     let a0 = sx(world_painter_man(c, a2 as u32));
     let v0 = call_full(c, WORLD_PAINTER_GET_QUERY, [a0, a1, a2, 0, 0, 0, 0, 0])?;
-    c.sw(this.wrapping_add(WLM_QUERY_PTR), v0);
+    with_world_light_man(c, this, |m| m.wp_query = v0 as u32);
     Ok(this_full)
 }
 
@@ -524,7 +511,6 @@ mod tests {
         fake_0011b978, 0x0011_b978, ssx3_ee::s00::OVERRIDE_0011B978, ssx3_ee::s00::f_0011b978__generated;
         fake_00317e50, 0x0031_7e50, ssx3_ee::s10::OVERRIDE_00317E50, ssx3_ee::s10::f_00317e50__generated;
         fake_002f1148, 0x002f_1148, ssx3_ee::s09::OVERRIDE_002F1148, ssx3_ee::s09::f_002f1148__generated;
-        fake_002f5298, 0x002f_5298, ssx3_ee::s09::OVERRIDE_002F5298, ssx3_ee::s09::f_002f5298__generated;
         fake_002c0a58, 0x002c_0a58, ssx3_ee::s08::OVERRIDE_002C0A58, ssx3_ee::s08::f_002c0a58__generated;
     }
 
@@ -769,10 +755,12 @@ mod tests {
 
     // --- WorldLightMan_ctor (0x2f5180). --------------------------------------------------------
     // Straight-line fixed loops (8 and 32 records): marks the region and cache records -1, stores
-    // the low word of pNash at +0, calls AllocOverlapList with the whole incoming this, resolves
-    // world -> painter -> query-root -> query object through gp-0x848 and stores the query result
-    // at +4; returns the whole incoming this. The two calls are gated fakes; the fixture varies
-    // pNash (zero, pointer, high-word-only, random), this upper words, and the query object word.
+    // the low word of pNash, builds the overlap lists, resolves world -> painter -> query-root ->
+    // query object through gp-0x848 and stores the query result; returns the whole incoming this.
+    // The old body calls AllocOverlapList through its slot and the typed side calls it directly,
+    // so both run the real port (no fake, nothing logged); the query call is a gated fake. The
+    // fixture varies pNash (zero, pointer, high-word-only, random), this upper words, and the
+    // query object word.
 
     pair_u64!(
         old_wlm_ctor,
@@ -814,6 +802,14 @@ mod tests {
         };
     }
 
+    /// The old body calls `AllocOverlapList` by address; the typed ctor calls the port directly.
+    fn alloc_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x002f_5298 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
     #[test]
     fn world_light_man_ctor_boundary() {
         fakes::boundary_mapped(
@@ -821,7 +817,7 @@ mod tests {
             new_wlm_ctor,
             32,
             &|c, seed| wlm_ctor_fixture(c, seed),
-            fakes::kernel_map,
+            alloc_map,
             &[],
         );
     }

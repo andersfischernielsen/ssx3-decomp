@@ -22,6 +22,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{ASYNC_SYS, CircBuffer, SsxAudio, read_audio_base, with_audio_base};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_sys::ea_stream_file::async_file_get_result_value;
 
@@ -59,20 +60,29 @@ const BANK_FILENAME: u32 = 0x20;
 
 /// `cAsyncSys` fields.
 const ASYNC_HANDLE: u32 = 0x0;
+#[cfg(test)]
 const ASYNC_BUSY: u32 = 0x4;
 const ASYNC_FILENAMES: u32 = 0xc;
+#[cfg(test)]
 const ASYNC_USER_HANDLE: u32 = 0x18c;
+#[cfg(test)]
 const ASYNC_FILENAME_INDEX: u32 = 0x19c;
+#[cfg(test)]
 const ASYNC_MEM_TYPE: u32 = 0x1ac;
+#[cfg(test)]
 const ASYNC_MAIN_MEM_FLAGS: u32 = 0x1bc;
+#[cfg(test)]
 const ASYNC_BUFFER: u32 = 0x1cc;
+#[cfg(test)]
 const ASYNC_BUFFER_SIZE: u32 = 0x1d0;
 const ASYNC_VTABLE: u32 = 0x1d4;
 
 /// `cCircBuffer` fields.
-const QUEUE_SIZE: u32 = 0x0;
+#[cfg(test)]
 const QUEUE_ARRAY: u32 = 0x4;
+#[cfg(test)]
 const QUEUE_HEAD: u32 = 0x8;
+#[cfg(test)]
 const QUEUE_TAIL: u32 = 0xc;
 
 /// `eSoundMemLocation`: Dynamic 0 and Sound 2 share the shared-buffer reload path; Main 1 asks
@@ -130,14 +140,64 @@ fn wr8(c: &mut Cpu, a: u32, v: u8) {
     c.sb(a, v as u64);
 }
 
+/// One of the load queue's four rings (`cAsyncSys`' `mUserHandle`, `mFilenameIndex`, `mMemType`,
+/// `mMainMemFlags`): typed `cCircBuffer`s of the audio system, their arrays heap blocks.
+#[derive(Clone, Copy)]
+pub(crate) enum Ring {
+    UserHandle,
+    FilenameIndex,
+    MemType,
+    MainMemFlags,
+}
+
+fn ring_ref(a: &SsxAudio, ring: Ring) -> &CircBuffer {
+    match ring {
+        Ring::UserHandle => &a.async_user_handle,
+        Ring::FilenameIndex => &a.async_filename_index,
+        Ring::MemType => &a.async_mem_type,
+        Ring::MainMemFlags => &a.async_main_mem_flags,
+    }
+}
+
+fn ring_mut(a: &mut SsxAudio, ring: Ring) -> &mut CircBuffer {
+    match ring {
+        Ring::UserHandle => &mut a.async_user_handle,
+        Ring::FilenameIndex => &mut a.async_filename_index,
+        Ring::MemType => &mut a.async_mem_type,
+        Ring::MainMemFlags => &mut a.async_main_mem_flags,
+    }
+}
+
+/// A ring of the queue `queue` (the `cAsyncSys` base).
+pub(crate) fn ring_state(c: &mut Cpu, queue: u32, ring: Ring) -> CircBuffer {
+    read_audio_base(c, queue, ASYNC_SYS, |a| *ring_ref(a, ring))
+}
+
+/// Set a ring's tail.
+pub(crate) fn ring_set_tail(c: &mut Cpu, queue: u32, ring: Ring, tail: i32) {
+    with_audio_base(c, queue, ASYNC_SYS, |a| ring_mut(a, ring).tail = tail);
+}
+
+/// Set a ring's head.
+pub(crate) fn ring_set_head(c: &mut Cpu, queue: u32, ring: Ring, head: i32) {
+    with_audio_base(c, queue, ASYNC_SYS, |a| ring_mut(a, ring).head = head);
+}
+
+/// `mBusy`.
+pub(crate) fn async_busy(c: &mut Cpu, queue: u32) -> u32 {
+    read_audio_base(c, queue, ASYNC_SYS, |a| a.async_busy as u32)
+}
+
+/// Set `mBusy`.
+pub(crate) fn set_async_busy(c: &mut Cpu, queue: u32, v: u32) {
+    with_audio_base(c, queue, ASYNC_SYS, |a| a.async_busy = v as i32);
+}
+
 /// A `cCircBuffer`'s oldest element (Peek), -1 (`u32::MAX`) when the head equals the tail.
-fn peek_queue(c: &mut Cpu, q: u32) -> u32 {
-    let head = rd32(c, q.wrapping_add(QUEUE_HEAD));
-    let tail = rd32(c, q.wrapping_add(QUEUE_TAIL));
-    if head != tail {
-        let array = rd32(c, q.wrapping_add(QUEUE_ARRAY));
-        let at = array.wrapping_add(tail.wrapping_shl(2));
-        rd32(c, at)
+pub(crate) fn peek_queue(c: &mut Cpu, queue: u32, ring: Ring) -> u32 {
+    let r = ring_state(c, queue, ring);
+    if r.head != r.tail {
+        rd32(c, r.array.wrapping_add((r.tail as u32).wrapping_shl(2)))
     } else {
         u32::MAX
     }
@@ -146,16 +206,14 @@ fn peek_queue(c: &mut Cpu, q: u32) -> u32 {
 /// Advance a non-empty queue's tail, wrapping to 0 at the array size (a signed comparison).
 /// Returns what the game's inlined copies leave in `v0`: the next index for an empty queue, else
 /// whether it is below the size.
-fn pop_queue(c: &mut Cpu, q: u32) -> u64 {
-    let head = rd32(c, q.wrapping_add(QUEUE_HEAD));
-    let tail = rd32(c, q.wrapping_add(QUEUE_TAIL));
-    let next = tail.wrapping_add(1);
-    if head == tail {
+fn pop_queue(c: &mut Cpu, queue: u32, ring: Ring) -> u64 {
+    let r = ring_state(c, queue, ring);
+    let next = (r.tail as u32).wrapping_add(1);
+    if r.head == r.tail {
         return sx(next);
     }
-    let size = rd32(c, q.wrapping_add(QUEUE_SIZE));
-    let below = (next as i32) < (size as i32);
-    wr32(c, q.wrapping_add(QUEUE_TAIL), if below { next } else { 0 });
+    let below = (next as i32) < r.array_size;
+    ring_set_tail(c, queue, ring, if below { next as i32 } else { 0 });
     below.into()
 }
 
@@ -269,8 +327,8 @@ pub fn snd_bank_unload_linked(c: &mut Cpu, this: u32) -> R<()> {
 // --- Asynchronous sound load queue. ---------------------------------------------------------
 
 /// The oldest entry of one of the queue's four rings as a whole register.
-fn front(c: &mut Cpu, queue: u32, ring: u32) -> u64 {
-    sx(peek_queue(c, queue.wrapping_add(ring)))
+fn front(c: &mut Cpu, queue: u32, ring: Ring) -> u64 {
+    sx(peek_queue(c, queue, ring))
 }
 
 /// The owner's method `slot` with the front load's user handle, then `args`.
@@ -278,7 +336,7 @@ fn call_owner(c: &mut Cpu, queue: u32, slot: u32, args: &[u64]) -> R<u64> {
     let method = rd32(c, queue.wrapping_add(ASYNC_VTABLE)).wrapping_add(slot * 8);
     let this = queue.wrapping_add(c.lh(method) as u32);
     let target = rd32(c, method.wrapping_add(4));
-    let mut words = vec![sx(this), front(c, queue, ASYNC_USER_HANDLE)];
+    let mut words = vec![sx(this), front(c, queue, Ring::UserHandle)];
     words.extend_from_slice(args);
     guest_call::call_words(c, target, &words)
 }
@@ -290,10 +348,10 @@ fn call_owner(c: &mut Cpu, queue: u32, slot: u32, args: &[u64]) -> R<u64> {
 pub fn snd_load_queue_update(c: &mut Cpu, this: u64) -> R<u64> {
     guest_call::with_stack(c, 0x60, |c| {
         let queue = this as u32;
-        if rd32(c, queue.wrapping_add(ASYNC_BUSY)) == 0 {
+        if async_busy(c, queue) == 0 {
             return Ok(0);
         }
-        let in_shared_buffer = match peek_queue(c, queue.wrapping_add(ASYNC_MEM_TYPE)) as i32 {
+        let in_shared_buffer = match peek_queue(c, queue, Ring::MemType) as i32 {
             MEM_DYNAMIC | MEM_SOUND => true,
             MEM_MAIN => false,
             kind => return Ok(if kind < MEM_SOUND { 1 } else { 2 }),
@@ -309,11 +367,11 @@ pub fn snd_load_queue_update(c: &mut Cpu, this: u64) -> R<u64> {
             return guest_call::call_words(c, LOAD_QUEUE_FINISH_CURRENT, &[this, 0]);
         }
         finish_read(c, this, in_shared_buffer)?;
-        wr32(c, queue.wrapping_add(ASYNC_BUSY), 0);
-        pop_queue(c, queue.wrapping_add(ASYNC_USER_HANDLE));
-        pop_queue(c, queue.wrapping_add(ASYNC_FILENAME_INDEX));
-        pop_queue(c, queue.wrapping_add(ASYNC_MEM_TYPE));
-        c.g[V0][0] = pop_queue(c, queue.wrapping_add(ASYNC_MAIN_MEM_FLAGS));
+        set_async_busy(c, queue, 0);
+        pop_queue(c, queue, Ring::UserHandle);
+        pop_queue(c, queue, Ring::FilenameIndex);
+        pop_queue(c, queue, Ring::MemType);
+        c.g[V0][0] = pop_queue(c, queue, Ring::MainMemFlags);
         guest_call::call_words(c, SND_LOAD_QUEUE_START_NEXT, &[this])
     })
 }
@@ -340,7 +398,7 @@ fn finish_read(c: &mut Cpu, this: u64, in_shared_buffer: bool) -> R<()> {
         let bank = c.lw(queue.wrapping_add(ASYNC_HANDLE));
         (bank, LOAD_OK, data, bytes)
     };
-    let index = peek_queue(c, queue.wrapping_add(ASYNC_FILENAME_INDEX));
+    let index = peek_queue(c, queue, Ring::FilenameIndex);
     let filename = sx(filename_ptr(queue, index));
     call_owner(
         c,
@@ -373,7 +431,7 @@ fn move_to_main_memory(c: &mut Cpu, this: u64, data: u64, bytes: u64) -> R<(u64,
 }
 
 fn allocate_main_memory(c: &mut Cpu, queue: u32, bytes: u64) -> R<u64> {
-    let flags = front(c, queue, ASYNC_MAIN_MEM_FLAGS);
+    let flags = front(c, queue, Ring::MainMemFlags);
     call_owner(c, queue, OWNER_ALLOCATE, &[bytes, flags])
 }
 
@@ -382,41 +440,41 @@ fn allocate_main_memory(c: &mut Cpu, queue: u32, bytes: u64) -> R<u64> {
 /// front memory type (0 and 2 load the named file into the shared buffer; 1 allocates main
 /// memory through slots 3 and 4, then loads there or with `ASYNCFILE_load`).
 pub fn snd_load_queue_start_next(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(ASYNC_BUSY)) != 0 {
+    if async_busy(c, this) != 0 {
         return Ok(());
     }
-    if rd32(c, this.wrapping_add(ASYNC_USER_HANDLE + QUEUE_HEAD))
-        == rd32(c, this.wrapping_add(ASYNC_USER_HANDLE + QUEUE_TAIL))
-    {
+    let users = ring_state(c, this, Ring::UserHandle);
+    if users.head == users.tail {
         return Ok(());
     }
-    wr32(c, this.wrapping_add(ASYNC_BUSY), 1);
+    set_async_busy(c, this, 1);
     // The front user handle (known non-empty here).
-    let user = peek_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
+    let user = peek_queue(c, this, Ring::UserHandle);
     gvcall(c, this, ASYNC_VTABLE, 2, &[user])?;
-    let kind = peek_queue(c, this.wrapping_add(ASYNC_MEM_TYPE)) as i32;
+    let kind = peek_queue(c, this, Ring::MemType) as i32;
     match kind {
         MEM_DYNAMIC | MEM_SOUND => {
-            let index = peek_queue(c, this.wrapping_add(ASYNC_FILENAME_INDEX));
+            let index = peek_queue(c, this, Ring::FilenameIndex);
             let filename = filename_ptr(this, index);
-            let buffer = rd32(c, this.wrapping_add(ASYNC_BUFFER));
-            let buffer_size = rd32(c, this.wrapping_add(ASYNC_BUFFER_SIZE));
+            let (buffer, buffer_size) = read_audio_base(c, this, ASYNC_SYS, |a| {
+                (a.async_buffer, a.async_buffer_size as u32)
+            });
             let handle = gcall(c, ASYNC_FILE_LOADAT, [filename, buffer, buffer_size])?;
             wr32(c, this.wrapping_add(ASYNC_HANDLE), handle);
             Ok(())
         }
         MEM_MAIN => {
-            let index = peek_queue(c, this.wrapping_add(ASYNC_FILENAME_INDEX));
+            let index = peek_queue(c, this, Ring::FilenameIndex);
             let filename = filename_ptr(this, index);
-            let user = peek_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
-            let flags = peek_queue(c, this.wrapping_add(ASYNC_MAIN_MEM_FLAGS));
+            let user = peek_queue(c, this, Ring::UserHandle);
+            let flags = peek_queue(c, this, Ring::MainMemFlags);
             let alloc = gvcall(c, this, ASYNC_VTABLE, 3, &[user, u32::MAX, flags])?;
-            let user = peek_queue(c, this.wrapping_add(ASYNC_USER_HANDLE));
+            let user = peek_queue(c, this, Ring::UserHandle);
             let size = gvcall(c, this, ASYNC_VTABLE, 4, &[user])?;
             let handle = if alloc != 0 {
                 gcall(c, ASYNC_FILE_LOADAT, [filename, alloc, size])?
             } else {
-                let flags = peek_queue(c, this.wrapping_add(ASYNC_MAIN_MEM_FLAGS));
+                let flags = peek_queue(c, this, Ring::MainMemFlags);
                 gcall(c, ASYNC_FILE_LOAD, [filename, flags])?
             };
             wr32(c, this.wrapping_add(ASYNC_HANDLE), handle);

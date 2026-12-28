@@ -23,6 +23,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 
 type R<T> = Result<T, Unwound>;
 
@@ -54,12 +55,11 @@ const AUD_MUSIC_OBJ: u32 = 0x5558;
 const AUD_SPEECH_SUB: u32 = 0x5560;
 const AUD_SPEECH_VPTR: u32 = 0x571c;
 const AUD_VBASE_PTR: u32 = 0x118;
-/// The language big-file handle and the play-history array.
+/// The language big-file handle and the play-history array (fixtures of the tests).
+#[cfg(test)]
 const AUD_LANGUAGE_BIG_FILE: u32 = 0x5728;
+#[cfg(test)]
 const AUD_PLAY_HISTORY_ARRAY: u32 = 0x5980;
-
-/// `cSSXAudio::mPreset`.
-const AUD_PRESET: u32 = 0x6470;
 
 /// The sound-system vtable addresses stored by the destructor.
 const VTABLE_OBJECT: u32 = 0x0048_36b8;
@@ -132,7 +132,7 @@ fn set_channel(c: &mut Cpu, this: u32, channel: u32, f12: Option<u32>) -> R<()> 
 /// `mode` in `mPreset`; modes 0..5 set the ten channels and the arcade subchannels, any other
 /// mode only stores. The mode check is the old whole-64-bit `a1 < 6`.
 pub fn ssx_audio_system_set_debug_mode(c: &mut Cpu, this: u32, mode: u64) -> R<()> {
-    wr32(c, this.wrapping_add(AUD_PRESET), mode as u32);
+    with_audio(c, this, |a| a.preset = mode as u32 as i32);
     if !(mode < 6) {
         return Ok(());
     }
@@ -305,13 +305,13 @@ pub fn ssx_audio_system_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
         gcall(c, SSX_AUDIO_UNLOAD_LOADING_SCREEN_BANK, [this])?;
         gcall(c, SNDSYS_REMOVE_USERDATA_CLIENT, [USERDATA_CALLBACK])?;
         gcall(c, SPEECH_SYS_SHUTDOWN, [this.wrapping_add(AUD_SPEECH_SUB)])?;
-        let big = rd32(c, this.wrapping_add(AUD_LANGUAGE_BIG_FILE));
+        let big = read_audio(c, this, |a| a.language_big_file) as u32;
 
         let history = if big != 0 {
             gcall(c, FILESYS_DELBIGSYNC, [big, 0x64])?;
-            rd32(c, this.wrapping_add(AUD_PLAY_HISTORY_ARRAY))
+            read_audio(c, this, |a| a.play_history.array)
         } else {
-            rd32(c, this.wrapping_add(AUD_PLAY_HISTORY_ARRAY))
+            read_audio(c, this, |a| a.play_history.array)
         };
         if history != 0 {
             gcall(c, MEM_MAN_FREE, [history])?;

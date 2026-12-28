@@ -49,6 +49,8 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{NashHash, read_cell, read_hash};
+use ssx3_game_base::obj_node::node_instance;
 
 type R<T> = Result<T, Unwound>;
 
@@ -76,8 +78,9 @@ const T_DIR: u32 = 0x8;
 const T_MASK: u32 = 0x2c;
 const T_SUB: u32 = 0x44;
 const T_VTABLE: u32 = 0x50;
-/// The sub-object's info pointer, the info's table, the table's entry array and an entry's
-/// live word (entries are 16 bytes).
+/// The sub-object is the teeter's node: its instance word is the info, whose table, the table's
+/// entry array and an entry's live word (entries are 16 bytes) are read raw.
+#[cfg(test)]
 const SUB_INFO: u32 = 0x18;
 const INFO_TABLE: u32 = 0x80;
 const TABLE_ENTRIES: u32 = 0x8;
@@ -97,10 +100,15 @@ const NEG_ONE: VuF32 = VuF32(0xbf80_0000);
 
 /// The nash's nodes (0x14 bytes each, the first at the nash) and a node's cell pointer.
 const NODES: u32 = 8;
+#[cfg(test)]
 const NODE_SIZE: u32 = 0x14;
+#[cfg(test)]
 const NODE_CELL: u32 = 0x10;
-/// A cell's eight child pointers (from offset 0) and its object chain's head.
-const CELL_CHILDREN: u32 = 8;
+/// A cell's key (four words), as the recursion reads it.
+const KEY_BYTES: u32 = 0x10;
+/// A cell's eight child pointers (from offset 0) and its object chain's head (`lists[0]`).
+const CELL_CHILDREN: usize = 8;
+#[cfg(test)]
 const CELL_OBJECTS: u32 = 0x20;
 /// The collision context: the query pointer, the caller's `a2` and `a3` words, the pointer to
 /// the count and the caller's `t0` word.
@@ -231,7 +239,7 @@ pub fn anim_teeter_v43(c: &mut Cpu, this: u32, hit: u32, force: u32) -> R<()> {
         return Ok(());
     }
     let sub = at(this, T_SUB);
-    let info = rd32(c, at(sub, SUB_INFO));
+    let info = node_instance(c, sub);
     let table = rd32(c, at(info, INFO_TABLE));
     let entries = rd32(c, at(table, TABLE_ENTRIES));
     if rd32(c, at(at(entries, index << 4), ENTRY_LIVE)) == 0 {
@@ -308,9 +316,9 @@ pub fn nash_collide_objects(
             let node = if k == 0 {
                 nash
             } else {
-                sx(at(nash as u32, NODE_SIZE * k))
+                sx(at(nash as u32, NashHash::root_offset(k)))
             };
-            let cell = rd32(c, at(node as u32, NODE_CELL));
+            let cell = read_hash(c, nash as u32, |h| h.roots[k as usize].cell);
             if cell == 0 {
                 continue;
             }
@@ -320,7 +328,10 @@ pub fn nash_collide_objects(
                     let out = sx(at(buf, F_FLAGS + k));
                     c.g[T0][0] = sx(cell);
                     c.g[T1][0] = node;
-                    call64(c, COLLIDE_RECURSIVE, [out, ctx, ctx, box_ptr])?;
+                    // The recursion reads the cell's key (the hash's root) through `t1`.
+                    c.peek_span(node as u32, KEY_BYTES, |c| {
+                        call64(c, COLLIDE_RECURSIVE, [out, ctx, ctx, box_ptr])
+                    })?;
                 }
                 _ => {}
             }
@@ -332,13 +343,13 @@ pub fn nash_collide_objects(
 /// A cell inside the box: collide each object of its chain, then call the subtree of each
 /// child. The chain's next word and every child word are read after the previous call.
 fn collide_cell(c: &mut Cpu, ctx: u64, cell: u32) -> R<()> {
-    let mut object = rd32(c, at(cell, CELL_OBJECTS));
+    let mut object = read_cell(c, cell, |n| n.lists[0]);
     while object != 0 {
         call64(c, COLLIDE_OBJECT_EX, [ctx, sx(object), 0, 0])?;
         object = rd32(c, object);
     }
     for i in 0..CELL_CHILDREN {
-        let child = rd32(c, at(cell, 4 * i));
+        let child = read_cell(c, cell, |n| n.children[i]);
         if child != 0 {
             call64(c, COLLIDE_SUBTREE, [sx(child), ctx, 0, 0])?;
         }

@@ -64,6 +64,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{read_cell, read_hash};
 use ssx3_game_base::race::{GameModule, read_focus_man, with_focus_man};
 use ssx3_game_base::tick;
 
@@ -87,7 +88,9 @@ const BOX_EXTENT: u32 = 0x004a_61e0;
 
 /// An octree level root: level, x, y, z, node.
 const LEVELS: u32 = 8;
+#[cfg(test)]
 const LEVEL_SIZE: u32 = 0x14;
+#[cfg(test)]
 const LEVEL_NODE: u32 = 0x10;
 
 const MAX_BOXES: usize = 6;
@@ -324,28 +327,25 @@ impl Walk<'_> {
         let systems = rd32(c, at(world, WORLD_SYSTEMS));
         let octree = c.read_object::<GameModule, _>(systems, |g| g.nash);
         for level in 0..LEVELS {
-            let desc = at(octree, LEVEL_SIZE * level);
-            let node = rd32(c, at(desc, LEVEL_NODE));
+            let node = read_hash(c, octree, |h| h.roots[level as usize].cell);
             if node != 0 {
-                self.level(c, level, desc, node)?;
+                self.level(c, level, octree, node)?;
             }
         }
         Ok(())
     }
 
     /// The first box that overlaps the root's cell picks the root; later boxes are not tried.
-    fn level(&mut self, c: &mut Cpu, index: u32, desc: u32, node: u32) -> R<()> {
+    fn level(&mut self, c: &mut Cpu, index: u32, octree: u32, node: u32) -> R<()> {
         let margin_at = at(self.env.margins, 4 * index);
         for bx in self.boxes {
             let margin = FpuF32(rd32(c, margin_at));
-            let level = rd32(c, desc) as i32;
-            let cell = [
-                rd32(c, at(desc, 4)) as i32,
-                rd32(c, at(desc, 8)) as i32,
-                rd32(c, at(desc, 0xc)) as i32,
-            ];
+            let (level, cell) = read_hash(c, octree, |h| {
+                let root = &h.roots[index as usize];
+                (root.level, root.xyz)
+            });
             if overlaps(margin, level, cell, bx) {
-                return self.root(c, desc, node, level);
+                return self.root(c, octree, index, node, level);
             }
         }
         Ok(())
@@ -353,30 +353,29 @@ impl Walk<'_> {
 
     /// A matching root: its objects (all descendants below level 14), else its eight children
     /// with the doubled key one level down (none at level 11).
-    fn root(&mut self, c: &mut Cpu, desc: u32, node: u32, level: i32) -> R<()> {
+    fn root(&mut self, c: &mut Cpu, octree: u32, index: u32, node: u32, level: i32) -> R<()> {
         let subtree = level < LEAF_LEVEL;
         collect_node_objects_native(c, self.env.script_man, &mut self.list, node, subtree)?;
         self.check(c)?;
         if subtree {
             return Ok(());
         }
-        let level_now = rd32(c, desc) as i32;
+        let (level_now, xyz) = read_hash(c, octree, |h| {
+            let root = &h.roots[index as usize];
+            (root.level, root.xyz)
+        });
         if level_now == STOP_LEVEL {
             return Ok(());
         }
         let mut key = NativeFocusKey {
             level: level_now.wrapping_sub(1),
-            xyz: [
-                (rd32(c, at(desc, 4)) << 1) as i32,
-                (rd32(c, at(desc, 8)) << 1) as i32,
-                (rd32(c, at(desc, 0xc)) << 1) as i32,
-            ],
+            xyz: xyz.map(|k| k.wrapping_shl(1)),
         };
-        let kid = rd32(c, node);
+        let kid = read_cell(c, node, |n| n.children[0]);
         self.kid(c, kid, key)?;
         for (axis, step, slot) in CHILD_STEPS {
             key.xyz[axis] = key.xyz[axis].wrapping_add(step);
-            let kid = rd32(c, at(node, slot));
+            let kid = read_cell(c, node, |n| n.children[(slot / 4) as usize]);
             self.kid(c, kid, key)?;
         }
         Ok(())

@@ -39,6 +39,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
 
 type R<T> = Result<T, Unwound>;
 
@@ -109,28 +110,9 @@ const BEATPOS_WORD0: u32 = 0;
 const BEATPOS_WORD1: u32 = 4;
 const BEATPOS_WORD6: u32 = 0x18;
 
-/// A path track: the platform handle (`+0x54`), the level byte (`+4`), the fade target/ramp/
-/// current bytes, and the three fade groups' tick/current/ramp/target fields.
-const TRACK_HANDLE: u32 = 0x54;
-const TRACK_LEVEL: u32 = 4;
+/// A path track's current node record (`PathTrack::header`), for the fixtures.
+#[cfg(test)]
 const TRACK_PRESENCE: u32 = 0x30;
-const TRACK_NODE: u32 = 0x36;
-/// Bits 4 to 8 of `TRACK_REPEATS` count the plays of the node, signed.
-const TRACK_REPEATS: u32 = 0x20;
-const TRACK_REPEAT_MS: u32 = 0x40;
-const TRACK_VOL_TICK: u32 = 0x8;
-const TRACK_VOL_CUR: u32 = 0xc;
-const TRACK_VOL_RAMP: u32 = 0xd;
-const TRACK_VOL_TARGET: u32 = 0xe;
-const TRACK_VOL_ALT_TARGET: u32 = 0x34;
-const TRACK_AUX_TICK: u32 = 0x10;
-const TRACK_AUX_CUR: u32 = 0x14;
-const TRACK_AUX_RAMP: u32 = 0x15;
-const TRACK_AUX_TARGET: u32 = 0x16;
-const TRACK_FADE3_TICK: u32 = 0x18;
-const TRACK_FADE3_CUR: u32 = 0x1c;
-const TRACK_FADE3_RAMP: u32 = 0x1d;
-const TRACK_FADE3_TARGET: u32 = 0x1e;
 const PATH_SKIP_FLAG: u32 = 0x0400_0000;
 
 /// `PATH_FindTrackInfo`: the four 0x928-byte path track records start at `0x517644`; the mask is
@@ -225,7 +207,7 @@ fn node_grid(word: u32) -> (u32, u32) {
 /// [`path_track_get_beat_pos`] for typed callers.
 pub(crate) fn beat_pos(c: &mut Cpu, track: u32) -> R<BeatPos> {
     let map = rd32(c, PATH_CURRENT_MAP);
-    let node = c.lh(track.wrapping_add(TRACK_NODE)) as u32;
+    let node = read_track(c, track, |t| t.node) as i32 as u32;
     let index_table = rd32(c, map.wrapping_add(MAP_INDEX_TABLE));
     let record = c.lh(index_table.wrapping_add(node.wrapping_shl(1))) as u32;
     let record = rd32(c, map.wrapping_add(MAP_NODE_TABLE)).wrapping_add(record.wrapping_shl(2));
@@ -245,14 +227,14 @@ pub(crate) fn beat_pos(c: &mut Cpu, track: u32) -> R<BeatPos> {
     };
     let bar_length = length.div(FpuF32::from_i32(rows as i32));
 
-    let handle = rd32(c, track.wrapping_add(TRACK_HANDLE));
+    let handle = read_track(c, track, |t| t.handle);
     let position = track_position(c, handle)?;
 
-    let plays = (rd32(c, track.wrapping_add(TRACK_REPEATS)) << 23) as i32 >> 27;
+    let plays = (read_track(c, track, |t| t.flags) << 23) as i32 >> 27;
     let by_beat = plays > 0 && rd32(c, record.wrapping_add(NODE_FLAGS)) & NODE_PLAYED_BY_BEAT != 0;
     let mut remaining = float_from_u32(position.remaining_ms);
     let elapsed = if by_beat {
-        let repeat_ms = float_from_u32(rd32(c, track.wrapping_add(TRACK_REPEAT_MS)));
+        let repeat_ms = float_from_u32(read_track(c, track, |t| t.play_ms));
         let (rows, columns) = node_grid(rd32(c, record.wrapping_add(NODE_WORD1)));
         let plays_left = (rows * columns + 1).wrapping_sub(plays as u32);
         remaining = remaining + repeat_ms * float_from_u32(plays_left);
@@ -401,7 +383,7 @@ fn node_repeat_count<P>(
     let record =
         rd32(c, map.wrapping_add(MAP_NODE_TABLE)).wrapping_add(record_entry.wrapping_shl(2));
 
-    let track_present = track != 0 && c.lw(track.wrapping_add(TRACK_PRESENCE)) != 0;
+    let track_present = track != 0 && read_track(c, track, |t| t.header) != 0;
     if !track_present {
         let mode = rd32(c, record.wrapping_add(RECORD_MODE_WORD)) & RECORD_MODE_MASK;
         return Ok(((mode == 0) as u32, None));
@@ -536,12 +518,15 @@ pub fn path_set_fade_curve(c: &mut Cpu, mask: u64, value: u32) -> R<()> {
 /// byte, clears the ramp byte, and calls `PATH_PlatFadeVolume(handle, level * self->level / 100,
 /// w, 1)` with the signed products/quotient as the generated body computes them.
 pub fn path_track_fade_volume(c: &mut Cpu, this: u32, level: u32, w: u64) -> R<()> {
-    c.sb(this.wrapping_add(TRACK_VOL_TARGET), level as u64);
-    let self_level = c.lb(this.wrapping_add(TRACK_LEVEL)) as i32;
-    c.sb(this.wrapping_add(TRACK_VOL_RAMP), 0);
+    let self_level = with_track(c, this, |t| {
+        t.level[2] = level as u8;
+        let self_level = t.volume as i8 as i32;
+        t.level[1] = 0;
+        self_level
+    });
     let prod = abi_mult(c, level, self_level as u32);
     let (q, _) = abi_div(c, prod, 100);
-    let handle = rd32(c, this.wrapping_add(TRACK_HANDLE));
+    let handle = read_track(c, this, |t| t.handle);
     call_full(c, PATH_PLAT_FADE_VOLUME, [sx(handle), sx(q), w, 1])?;
     Ok(())
 }
@@ -550,10 +535,12 @@ pub fn path_track_fade_volume(c: &mut Cpu, this: u32, level: u32, w: u64) -> R<(
 /// target byte at `+0x16` and, when the full 64-bit `a3` ramp is non-negative, its low byte at
 /// `+0x15`.
 pub fn path_track_set_aux_send_fade(c: &mut Cpu, channel: u32, target: u32, ramp: u64) {
-    c.sb(channel.wrapping_add(TRACK_AUX_TARGET), target as u64);
-    if (ramp as i64) >= 0 {
-        c.sb(channel.wrapping_add(TRACK_AUX_RAMP), ramp);
-    }
+    with_track(c, channel, |t| {
+        t.dry[2] = target as u8;
+        if (ramp as i64) >= 0 {
+            t.dry[1] = ramp as u8;
+        }
+    });
 }
 
 /// `void PATH_TrackStartVolumeFade(PathTrack* self, int target, int ramp)` (0x3d6378): stamps
@@ -561,76 +548,73 @@ pub fn path_track_set_aux_send_fade(c: &mut Cpu, channel: u32, target: u32, ramp
 /// target byte and the truncated float->int conversions of the old volume (at `+0xc`) and target
 /// (at `+0x34`).
 pub fn path_track_start_volume_fade(c: &mut Cpu, this: u32, target: u32, ramp: u32) -> R<()> {
-    let tick = c.lw(PATH_TICK_NOW);
-    let handle = rd32(c, this.wrapping_add(TRACK_HANDLE));
-    c.sw(this.wrapping_add(TRACK_VOL_TICK), tick);
-    c.sb(this.wrapping_add(TRACK_VOL_RAMP), ramp as u64);
+    let tick = rd32(c, PATH_TICK_NOW);
+    let handle = read_track(c, this, |t| t.handle);
+    with_track(c, this, |t| {
+        t.level_tick = tick;
+        t.level[1] = ramp as u8;
+    });
     let volume = gcall(c, PATH_PLAT_GET_TRACK_VOLUME, [handle])?;
     let old_f = FpuF32::from_i32(volume as i32);
     let target_f = FpuF32::from_i32(target as i32);
-    c.sb(this.wrapping_add(TRACK_VOL_TARGET), target as u64);
     let old_int = old_f.to_i32();
     let target_int = target_f.to_i32();
-    c.sb(this.wrapping_add(TRACK_VOL_CUR), (old_int as u32) as u64);
-    c.sb(
-        this.wrapping_add(TRACK_VOL_ALT_TARGET),
-        (target_int as u32) as u64,
-    );
+    with_track(c, this, |t| {
+        t.level[2] = target as u8;
+        t.level[0] = old_int as u8;
+        t.scale = target_int as i8;
+    });
     Ok(())
 }
 
-/// The shared body of `PATH_TrackStartAuxSendFade` (tick `+0x10`, current `+0x14`, ramp `+0x15`,
-/// target `+0x16`, query 0x2af4b0) and `PATH_TrackStartFade3` (`+0x18`, `+0x1c`, `+0x1d`, `+0x1e`,
-/// query 0x2af480).
+/// A track's ramp: its start tick and its current, spare (the ramp) and target bytes.
+type RampOf = fn(&mut PathTrack) -> (&mut u32, &mut [u8; 3]);
+
+/// The effect-send ramp (`+0x10`, `+0x14..+0x17`).
+fn dry_ramp(t: &mut PathTrack) -> (&mut u32, &mut [u8; 3]) {
+    (&mut t.dry_tick, &mut t.dry)
+}
+
+/// The dry-level ramp (`+0x18`, `+0x1c..+0x1f`).
+fn send_ramp(t: &mut PathTrack) -> (&mut u32, &mut [u8; 3]) {
+    (&mut t.send_tick, &mut t.send)
+}
+
+/// The shared body of `PATH_TrackStartAuxSendFade` ([`dry_ramp`], query 0x2af4b0) and
+/// `PATH_TrackStartFade3` ([`send_ramp`], query 0x2af480): stamp the tick and the ramp byte,
+/// query the current level, then store the target and current bytes.
 fn track_start_fade(
     c: &mut Cpu,
     this: u32,
     target: u32,
     ramp: u32,
-    tick_off: u32,
-    cur_off: u32,
-    ramp_off: u32,
-    target_off: u32,
+    ramp_of: RampOf,
     query: u32,
 ) -> R<()> {
-    let tick = c.lw(PATH_TICK_NOW);
-    let handle = rd32(c, this.wrapping_add(TRACK_HANDLE));
-    c.sw(this.wrapping_add(tick_off), tick);
-    c.sb(this.wrapping_add(ramp_off), ramp as u64);
+    let tick = rd32(c, PATH_TICK_NOW);
+    let handle = read_track(c, this, |t| t.handle);
+    with_track(c, this, |t| {
+        let (start, bytes) = ramp_of(t);
+        *start = tick;
+        bytes[1] = ramp as u8;
+    });
     let current = gcall(c, query, [handle])?;
-    c.sb(this.wrapping_add(target_off), target as u64);
-    c.sb(this.wrapping_add(cur_off), current as u64);
+    with_track(c, this, |t| {
+        let (_, bytes) = ramp_of(t);
+        bytes[2] = target as u8;
+        bytes[0] = current as u8;
+    });
     Ok(())
 }
 
 /// `void PATH_TrackStartAuxSendFade(PathTrack* ch, int target, int ramp)` (0x3d63f8).
 pub fn path_track_start_aux_send_fade(c: &mut Cpu, this: u32, target: u32, ramp: u32) -> R<()> {
-    track_start_fade(
-        c,
-        this,
-        target,
-        ramp,
-        TRACK_AUX_TICK,
-        TRACK_AUX_CUR,
-        TRACK_AUX_RAMP,
-        TRACK_AUX_TARGET,
-        PATH_PLAT_GET_AUX_SEND,
-    )
+    track_start_fade(c, this, target, ramp, dry_ramp, PATH_PLAT_GET_AUX_SEND)
 }
 
 /// `void PATH_TrackStartFade3(PathTrack* ch, int target, int ramp)` (0x3d6448).
 pub fn path_track_start_fade3(c: &mut Cpu, this: u32, target: u32, ramp: u32) -> R<()> {
-    track_start_fade(
-        c,
-        this,
-        target,
-        ramp,
-        TRACK_FADE3_TICK,
-        TRACK_FADE3_CUR,
-        TRACK_FADE3_RAMP,
-        TRACK_FADE3_TARGET,
-        PATH_PLAT_GET_TRACK_HANDLE,
-    )
+    track_start_fade(c, this, target, ramp, send_ramp, PATH_PLAT_GET_TRACK_HANDLE)
 }
 
 // --- PATH_TrackGetBeat. ------------------------------------------------------------------------

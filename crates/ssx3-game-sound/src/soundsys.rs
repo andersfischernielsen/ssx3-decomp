@@ -27,6 +27,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, audio_of, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, read_rider, with_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -64,49 +65,81 @@ const SSX_AUDIO_SYSTEM_STOP_AMBIENCE_LOOP: u32 = 0x0029_13d8;
 const AUDIO_MUSIC_BASE: u32 = 0x118;
 const BANK_MONITOR_OFFSET: u32 = 0x1d8;
 const BANK_MONITOR_VTABLE: u32 = 0xab0;
+/// The offset and count of the `tSoundVolume` controls (an out-of-range channel reads the words
+/// that follow them, as guest bytes).
 const CHANNEL_VOLUME_BASE: u32 = 0x62bc;
-const DUCK_STREAM: u32 = 0x63d4;
-const DUCK_SCALE: u32 = 0x63d8;
-const STREAM_IS_DUCKED: u32 = 0x63dc;
-const DUCKED_STREAM_STARTED: u32 = 0x63e0;
-const TRICK_POWER_0: u32 = 0x6074;
-const TRICK_POWER_1: u32 = 0x6078;
-const WIND_VOLUME: u32 = 0x5830;
-const WIND_PLAYING: u32 = 0x5834;
-const RAIL_TYPE: u32 = 0x598c;
-const TURBO_HANDLE: u32 = 0x59e0;
-const TURBO_REF: u32 = 0x59e4;
+const SOUND_VOLUMES: u32 = 11;
+/// `mNeedLift`, for a negative index.
 const NEED_LIFT: u32 = 0x59e8;
+/// The `tAttachSoundStruct` slots.
+const ATTACHED_COUNT: usize = 30;
+
+/// The offsets the tests lay their fixtures out with.
+#[cfg(test)]
+const DUCK_STREAM: u32 = 0x63d4;
+#[cfg(test)]
+const DUCK_SCALE: u32 = 0x63d8;
+#[cfg(test)]
+const STREAM_IS_DUCKED: u32 = 0x63dc;
+#[cfg(test)]
+const DUCKED_STREAM_STARTED: u32 = 0x63e0;
+#[cfg(test)]
+const RAIL_TYPE: u32 = 0x598c;
+#[cfg(test)]
+const TURBO_HANDLE: u32 = 0x59e0;
+#[cfg(test)]
+const TURBO_REF: u32 = 0x59e4;
+#[cfg(test)]
 const ATTACHED_SOUNDS: u32 = 0x5a00;
-const ATTACHED_COUNT: u32 = 0x5a0;
+#[cfg(test)]
 const ATTACHED_STRIDE: u32 = 0x30;
-
-/// A `tAttachSoundStruct` field.
+#[cfg(test)]
 const ATTACH_USED: u32 = 0x00;
+#[cfg(test)]
 const ATTACH_ID: u32 = 0x04;
+#[cfg(test)]
 const ATTACH_PATCH: u32 = 0x20;
+#[cfg(test)]
 const ATTACH_HANDLE: u32 = 0x24;
-
-/// The pushed-sound play options (`cSndPlayOpts` at `*(self) + 0x1d8`).
+#[cfg(test)]
 const OPTS_CURRENT: u32 = 0x1f4;
-const OPTS_RECORD: u32 = 0x1dc;
+#[cfg(test)]
 const RING_BASE: u32 = 0x20;
+#[cfg(test)]
 const RING_328: u32 = 0x34;
+#[cfg(test)]
 const RING_338: u32 = 0x38;
+#[cfg(test)]
 const RING_33C: u32 = 0x3c;
-const RING_340: u32 = 0x40;
+#[cfg(test)]
 const RING_360: u32 = 0x60;
+#[cfg(test)]
 const RING_364: u32 = 0x64;
+#[cfg(test)]
 const RING_368: u32 = 0x68;
+#[cfg(test)]
 const RING_36C: u32 = 0x6c;
+#[cfg(test)]
 const RING_370: u32 = 0x70;
+#[cfg(test)]
 const RING_374: u32 = 0x74;
+#[cfg(test)]
 const RING_378: u32 = 0x78;
+#[cfg(test)]
 const RING_37C: u32 = 0x7c;
+#[cfg(test)]
 const RING_380: u32 = 0x80;
+#[cfg(test)]
 const RING_384: u32 = 0x84;
-const RING_41C: u32 = 0x1fc;
+#[cfg(test)]
 const GAIN_INDEX: u32 = 0x214;
+
+/// The pushed-sound play options (`cSndPlayOpts` at `*(self) + 0x1d8`): `mDefault` (the
+/// `SNDPLAYOPTS` the record copies) and the byte offsets of the position and callback arrays in
+/// the audio system, for a slot past their four entries.
+const OPTS_RECORD: u32 = 0x1dc;
+const OPTS_POSITION: u32 = 0x6e94;
+const OPTS_CALLBACK: u32 = 0x6eb0;
 
 /// Callback keys (8-byte member-pointer constants in `.data`).
 const KEY_END_WIND: u32 = 0x004a_3680;
@@ -192,6 +225,11 @@ fn bank_monitor_destroy_all1(c: &mut Cpu, this: u32, key_addr: u32) -> R<()> {
 /// `float SSXAudioSystem_GetChannelVolume(SSXAudioSystem* self, int channel)` (0x287920):
 /// load the volume word of channel `slot` (stride `0x10`, base `+0x62bc`).
 pub fn ssx_audio_system_get_channel_volume(c: &mut Cpu, this: u32, channel: u32) -> FpuF32 {
+    if channel < SOUND_VOLUMES {
+        return read_audio(c, this, |a| {
+            FpuF32::from_f32(a.sound_volume[channel as usize].set_volume)
+        });
+    }
     let off = channel.wrapping_shl(4);
     let addr = this.wrapping_add(off).wrapping_add(CHANNEL_VOLUME_BASE);
     Addr(addr).read_fpu(c)
@@ -216,10 +254,10 @@ pub fn ssx_audio_system_set_fade_mode(
     next_scale: FpuF32,
 ) -> R<()> {
     if mode == 3 {
-        if rd32(c, this.wrapping_add(STREAM_IS_DUCKED)) == 0 {
+        if read_audio(c, this, |a| a.stream_is_ducked) == 0 {
             return Ok(());
         }
-        let stream = rd32(c, this.wrapping_add(DUCK_STREAM));
+        let stream = read_audio(c, this, |a| a.duck_stream) as u32;
         let mask = call_full(
             c,
             SSX_AUDIO_SYSTEM_GET_FADE_MASK,
@@ -232,11 +270,13 @@ pub fn ssx_audio_system_set_fade_mode(
             SSX_AUDIO_SYSTEM_SET_FADE_GAIN,
             [sx(this) as u64, mask, 0, 0, 0, 0, 0, 0],
         )?;
-        c.sw(this.wrapping_add(DUCK_SCALE), next_scale.0 as u64);
-        c.sw(this.wrapping_add(DUCK_STREAM), mode);
-        wr32(c, this.wrapping_add(STREAM_IS_DUCKED), 0);
+        with_audio(c, this, |a| {
+            a.duck_scale = next_scale.to_f32();
+            a.duck_stream = mode as i32;
+            a.stream_is_ducked = 0;
+        });
     } else {
-        if rd32(c, this.wrapping_add(STREAM_IS_DUCKED)) != 0 {
+        if read_audio(c, this, |a| a.stream_is_ducked) != 0 {
             return Ok(());
         }
         let mask = call_full(
@@ -251,10 +291,12 @@ pub fn ssx_audio_system_set_fade_mode(
             SSX_AUDIO_SYSTEM_SET_FADE_GAIN,
             [sx(this) as u64, mask, 0, 0, 0, 0, 0, 0],
         )?;
-        wr32(c, this.wrapping_add(DUCK_STREAM), mode as u32);
-        wr32(c, this.wrapping_add(STREAM_IS_DUCKED), 1);
-        c.sw(this.wrapping_add(DUCK_SCALE), next_scale.0 as u64);
-        wr32(c, this.wrapping_add(DUCKED_STREAM_STARTED), 0);
+        with_audio(c, this, |a| {
+            a.duck_stream = mode as i32;
+            a.stream_is_ducked = 1;
+            a.duck_scale = next_scale.to_f32();
+            a.ducked_stream_has_started = 0;
+        });
     }
     Ok(())
 }
@@ -322,11 +364,11 @@ pub fn midi_banks_base_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
                 delta_b_lhu.wrapping_add(delta_b) as u64,
             );
         }
-        let ptr4 = rd32(c, this.wrapping_add(0x04));
+        let ptr4 = read_audio(c, this, |a| a.bank_sys_bank);
         if ptr4 != 0 {
             gcall(c, EA_MEM_FREE, [ptr4])?;
         }
-        let ptr8 = rd32(c, this.wrapping_add(0x08));
+        let ptr8 = read_audio(c, this, |a| a.bank_sys_patch);
         if ptr8 != 0 {
             gcall(c, EA_MEM_FREE, [ptr8])?;
         }
@@ -422,11 +464,11 @@ fn a_audio_eval_curve5(c: &mut Cpu) {
 pub fn ssx_audio_system_play_sound(c: &mut Cpu, this: u32, bank_id: u32, sound_id: u32) -> R<()> {
     let s2 = this;
     let s0 = rd32(c, s2);
-    let s1 = s0.wrapping_add(BANK_MONITOR_OFFSET);
-    let new_idx = rd32(c, s0.wrapping_add(OPTS_CURRENT)).wrapping_add(1);
-    wr32(c, s0.wrapping_add(OPTS_CURRENT), new_idx);
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let base = rd32(c, s1.wrapping_add(RING_BASE));
+    let a = audio_of(s0, BANK_MANAGER);
+    let new_idx = opts_index(c, a).wrapping_add(1);
+    with_audio(c, a, |s| s.opts_inst = new_idx as i32);
+    let idx = opts_index(c, a);
+    let base = read_audio(c, a, |s| s.opts_current);
     let dst = base.wrapping_add(idx.wrapping_mul(0x18));
     let q0 = Addr(s0.wrapping_add(OPTS_RECORD)).read_u64_unaligned(c);
     let q1 = Addr(s0.wrapping_add(OPTS_RECORD + 8)).read_u64_unaligned(c);
@@ -434,73 +476,96 @@ pub fn ssx_audio_system_play_sound(c: &mut Cpu, this: u32, bank_id: u32, sound_i
     Addr(dst).write_u64_unaligned(c, q0);
     Addr(dst.wrapping_add(8)).write_u64_unaligned(c, q1);
     Addr(dst.wrapping_add(0x10)).write_u64_unaligned(c, q2);
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let v0 = idx.wrapping_shl(2).wrapping_add(s0);
-    wr32(c, v0.wrapping_add(RING_41C), 0);
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let v1 = rd32(c, s1.wrapping_add(RING_328)).wrapping_add(idx.wrapping_shl(2));
+    let idx = opts_index(c, a);
+    set_opts_position(c, a, idx, 0);
+    let idx = opts_index(c, a);
+    let v1 = read_audio(c, a, |s| s.opts_pos_static).wrapping_add(idx.wrapping_shl(2));
     wr32(c, v1, 0);
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let t0 = rd32(c, s1.wrapping_add(RING_BASE));
+    let idx = opts_index(c, a);
+    let t0 = read_audio(c, a, |s| s.opts_current);
     let a0 = t0.wrapping_add(idx.wrapping_mul(0x18));
-    let a3 = rd32(c, s1.wrapping_add(RING_338)).wrapping_add(idx.wrapping_shl(2));
+    let a3 = read_audio(c, a, |s| s.opts_base_vol).wrapping_add(idx.wrapping_shl(2));
     let byte = c.lb(a0) as u32;
     wr32(c, a3, byte);
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let v0 = rd32(c, s1.wrapping_add(RING_33C)).wrapping_add(idx.wrapping_shl(2));
+    let idx = opts_index(c, a);
+    let v0 = read_audio(c, a, |s| s.opts_vol_control).wrapping_add(idx.wrapping_shl(2));
     wr32(c, v0, 0);
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let a0 = s1.wrapping_add(idx.wrapping_shl(3)).wrapping_add(RING_340);
-    gcall(c, MEMSET, [a0, 0, 8])?;
-    for off in [RING_360, RING_364, RING_368, RING_36C] {
-        let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-        let ptr = rd32(c, s1.wrapping_add(off));
+    let idx = opts_index(c, a);
+    // `mCallback[idx]`: the callee clears the member pointer in the audio system itself.
+    let a0 = a
+        .wrapping_add(OPTS_CALLBACK)
+        .wrapping_add(idx.wrapping_shl(3));
+    c.lend_at(&[a0], |c| gcall(c, MEMSET, [a0, 0, 8]))?;
+    let per_level: [fn(&SsxAudio) -> u32; 4] = [
+        |s: &SsxAudio| s.opts_ptr,
+        |s: &SsxAudio| s.opts_viewport,
+        |s: &SsxAudio| s.opts_vanish,
+        |s: &SsxAudio| s.opts_radius,
+    ];
+    for field in per_level {
+        let idx = opts_index(c, a);
+        let ptr = read_audio(c, a, field);
         wr32(c, ptr.wrapping_add(idx.wrapping_shl(2)), 0);
     }
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let ptr = rd32(c, s1.wrapping_add(RING_370));
-    let at = ptr.wrapping_add(idx.wrapping_shl(4));
-    wr32(c, at.wrapping_add(4), 0);
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let ptr = rd32(c, s1.wrapping_add(RING_370));
-    let at = ptr.wrapping_add(idx.wrapping_shl(4));
-    wr32(c, at, 0x64);
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let ptr = rd32(c, s1.wrapping_add(RING_370));
-    let at = ptr.wrapping_add(idx.wrapping_shl(4));
-    wr32(c, at.wrapping_add(8), 0x5a);
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let ptr = rd32(c, s1.wrapping_add(RING_370));
-    let at = ptr.wrapping_add(idx.wrapping_shl(4));
-    wr32(c, at.wrapping_add(0x0c), 0x32);
-    for off in [RING_374, RING_380, RING_384] {
-        let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-        let ptr = rd32(c, s1.wrapping_add(off));
+    for (off, value) in [(4, 0), (0, 0x64), (8, 0x5a), (0x0c, 0x32)] {
+        let idx = opts_index(c, a);
+        let ptr = read_audio(c, a, |s: &SsxAudio| s.opts_delay);
+        let at = ptr.wrapping_add(idx.wrapping_shl(4));
+        wr32(c, at.wrapping_add(off), value);
+    }
+    for field in [
+        (|s: &SsxAudio| s.opts_external_vol) as fn(&SsxAudio) -> u32,
+        |s: &SsxAudio| s.opts_two_player_pan,
+        |s: &SsxAudio| s.opts_two_player_side,
+    ] {
+        let idx = opts_index(c, a);
+        let ptr = read_audio(c, a, field);
         wr32(c, ptr.wrapping_add(idx.wrapping_shl(2)), 0);
     }
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let ptr = rd32(c, s1.wrapping_add(RING_378));
+    let idx = opts_index(c, a);
+    let ptr = read_audio(c, a, |s: &SsxAudio| s.opts_map_to_max_vol);
     wr32(c, ptr.wrapping_add(idx.wrapping_shl(2)), 0x7f);
-    let idx = rd32(c, s0.wrapping_add(OPTS_CURRENT));
-    let ptr = rd32(c, s1.wrapping_add(RING_37C));
+    let idx = opts_index(c, a);
+    let ptr = read_audio(c, a, |s: &SsxAudio| s.opts_close_on_end);
     wr32(c, ptr.wrapping_add(idx.wrapping_shl(2)), 1);
     let owner = rd32(c, s2);
-    let base = rd32(c, s2.wrapping_add(4));
-    let idx = rd32(c, owner.wrapping_add(OPTS_CURRENT));
+    let owner_audio = audio_of(owner, BANK_MANAGER);
+    let base = read_audio(c, s2, |s| s.bank_sys_bank);
+    let idx = opts_index(c, owner_audio);
     wr32(c, base.wrapping_add(idx.wrapping_shl(2)), bank_id);
     let owner = rd32(c, s2);
-    let base = rd32(c, s2.wrapping_add(8));
-    let idx = rd32(c, owner.wrapping_add(OPTS_CURRENT));
+    let owner_audio = audio_of(owner, BANK_MANAGER);
+    let base = read_audio(c, s2, |s| s.bank_sys_patch);
+    let idx = opts_index(c, owner_audio);
     wr32(c, base.wrapping_add(idx.wrapping_shl(2)), sound_id);
     let sys = rd32(c, s2.wrapping_add(AUDIO_MUSIC_BASE));
     let gain = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [s2, 5, 0])?;
-    let monitor = rd32(c, sys);
-    let idx = rd32(c, monitor.wrapping_add(OPTS_CURRENT));
-    let arr = rd32(c, monitor.wrapping_add(GAIN_INDEX));
+    let monitor = audio_of(rd32(c, sys), BANK_MANAGER);
+    let idx = opts_index(c, monitor);
+    let arr = read_audio(c, monitor, |s: &SsxAudio| s.opts_vol_control);
     let slot = arr.wrapping_add(idx.wrapping_shl(2));
     wr32(c, slot, gain);
     gcall(c, AUDIO_PLAY_PUSHED_SOUND, [s2])?;
     Ok(())
+}
+
+/// `cSndPlayOpts::mInst` of the audio system at `a`: the play-option slot being filled.
+fn opts_index(c: &mut Cpu, a: u32) -> u32 {
+    read_audio(c, a, |s: &SsxAudio| s.opts_inst) as u32
+}
+
+/// `mPosition[idx]` of the play options: a slot past the four is guest bytes.
+fn set_opts_position(c: &mut Cpu, a: u32, idx: u32, v: u32) {
+    if idx < 4 {
+        with_audio(c, a, |s: &mut SsxAudio| s.opts_position[idx as usize] = v);
+    } else {
+        wr32(
+            c,
+            a.wrapping_add(OPTS_POSITION)
+                .wrapping_add(idx.wrapping_shl(2)),
+            v,
+        );
+    }
 }
 
 fn a_ssx_audio_system_play_sound(c: &mut Cpu) {
@@ -526,7 +591,7 @@ pub fn ssx_audio_system_set_player_trick_score(
         [sx(this) as u64, 0, 0, 0, 0, 0, 0, 0],
     )?;
     if first == rider {
-        c.sw(this.wrapping_add(TRICK_POWER_0), value.0 as u64);
+        with_audio(c, this, |a| a.cur_trick_power[0] = value.to_f32());
         return Ok(());
     }
     let count = call_full(
@@ -543,7 +608,7 @@ pub fn ssx_audio_system_set_player_trick_score(
         [sx(this) as u64, 1, 0, 0, 0, 0, 0, 0],
     )?;
     if second == rider {
-        c.sw(this.wrapping_add(TRICK_POWER_1), value.0 as u64);
+        with_audio(c, this, |a| a.cur_trick_power[1] = value.to_f32());
     }
     Ok(())
 }
@@ -572,8 +637,10 @@ pub fn ssx_audio_system_stop_ambience_loop(c: &mut Cpu, this: u32) -> R<()> {
         target,
         [sx(obj.wrapping_add(delta)) as u64, key, 0, 0, 0, 0, 0, 0],
     )?;
-    wr32(c, this.wrapping_add(WIND_PLAYING), 0);
-    wr32(c, this.wrapping_add(WIND_VOLUME), 0);
+    with_audio(c, this, |a| {
+        a.wind_playing = 0;
+        a.wind_volume = 0.0;
+    });
     Ok(())
 }
 
@@ -593,7 +660,7 @@ pub fn ssx_audio_get_surface_sound_type(c: &mut Cpu, sys: u32, rider: u64) -> R<
     let id = if state != 4 {
         read_rider(c, rider as u32, |r| r.surface_type) as u32
     } else {
-        rd32(c, sys.wrapping_add(RAIL_TYPE))
+        read_audio(c, sys, |a| a.rail_type) as u32
     };
     let k = id.wrapping_add(1);
     if (sx(k) as u64) < 0x15 {
@@ -705,7 +772,7 @@ pub fn ssx_audio_system_restart_all_board_loops(c: &mut Cpu, this: u32) -> R<()>
         index = index.wrapping_add(1);
         gcall(c, SSX_AUDIO_SYSTEM_START_RIDER_BOARD_LOOPS, [this, rider])?;
     }
-    wr32(c, this.wrapping_add(WIND_VOLUME), 0);
+    with_audio(c, this, |a| a.wind_volume = 0.0);
     Ok(())
 }
 
@@ -819,18 +886,18 @@ pub fn ssx_audio_system_stop_board_loops(c: &mut Cpu, this: u32) -> R<()> {
             0,
         ],
     )?;
-    let refs = rd32(c, this.wrapping_add(TURBO_REF));
+    let refs = read_audio(c, this, |a| a.turbo_ref) as u32;
     if (refs as i32 as i64) > 0 {
         let sys = rd32(c, this.wrapping_add(AUDIO_MUSIC_BASE));
         let root = rd32(c, sys);
-        let handle = rd32(c, this.wrapping_add(TURBO_HANDLE));
+        let handle = read_audio(c, this, |a| a.turbo_handle) as u32;
         c.f[12] = 0;
         gcall(
             c,
             BANK_MONITOR_STOP_HANDLE,
             [root.wrapping_add(BANK_MONITOR_OFFSET), handle, 1],
         )?;
-        wr32(c, this.wrapping_add(TURBO_REF), 0);
+        with_audio(c, this, |a| a.turbo_ref = 0);
     }
     for key in [KEY_STOP_6, KEY_STOP_7] {
         bank_monitor_destroy_all1(c, this, key)?;
@@ -850,9 +917,14 @@ fn a_ssx_audio_system_stop_board_loops(c: &mut Cpu) {
 /// store `need_lift` at `+0x59e8 + i*4` when `i < 6` (signed 64-bit).
 pub fn ssx_audio_system_set_rider_air_flag(c: &mut Cpu, this: u32, index: u64, value: u32) {
     if (index as i64) < 6 {
-        let off = (index as u32).wrapping_shl(2);
-        let at = this.wrapping_add(off);
-        c.sw(at.wrapping_add(NEED_LIFT), value as u64);
+        if (index as i64) >= 0 {
+            with_audio(c, this, |a| a.need_lift[index as usize] = value as i32);
+        } else {
+            // A negative index lands before the array: guest bytes.
+            let off = (index as u32).wrapping_shl(2);
+            let at = this.wrapping_add(off);
+            c.sw(at.wrapping_add(NEED_LIFT), value as u64);
+        }
     }
 }
 
@@ -881,33 +953,31 @@ fn a_ssx_audio_system_tick_listener(c: &mut Cpu) {
 /// attached-sound entries; each entry with `used == 1`, matching id and patch has its
 /// handle stopped through `BANKMONITOR_StopHandle` and its `used` flag cleared.
 pub fn ssx_audio_system_stop_object_loop(c: &mut Cpu, this: u32, id: u64, patch: u64) -> R<()> {
-    let end = this.wrapping_add(ATTACHED_COUNT);
-    let mut slot = this;
-    let mut active = c.lw(slot.wrapping_add(ATTACHED_SOUNDS));
+    let mut slot = 0;
+    let mut active = read_audio(c, this, |a| a.attached_sounds[slot].used);
     loop {
         if active == 1 {
-            let slot_id = c.lw(slot.wrapping_add(ATTACHED_SOUNDS + ATTACH_ID));
-            if slot_id == id {
-                let slot_patch = c.lw(slot.wrapping_add(ATTACHED_SOUNDS + ATTACH_PATCH));
-                if slot_patch == patch {
-                    let sys = rd32(c, this.wrapping_add(AUDIO_MUSIC_BASE));
-                    let root = rd32(c, sys);
-                    let handle = rd32(c, slot.wrapping_add(ATTACHED_SOUNDS + ATTACH_HANDLE));
-                    c.f[12] = 0;
-                    gcall(
-                        c,
-                        BANK_MONITOR_STOP_HANDLE,
-                        [root.wrapping_add(BANK_MONITOR_OFFSET), handle, 1],
-                    )?;
-                    wr32(c, slot.wrapping_add(ATTACHED_SOUNDS + ATTACH_USED), 0);
-                }
+            let (slot_id, slot_patch, handle) = read_audio(c, this, |a| {
+                let s = &a.attached_sounds[slot];
+                (sx(s.inst), sx(s.patch as u32), s.handle as u32)
+            });
+            if slot_id == id && slot_patch == patch {
+                let sys = rd32(c, this.wrapping_add(AUDIO_MUSIC_BASE));
+                let root = rd32(c, sys);
+                c.f[12] = 0;
+                gcall(
+                    c,
+                    BANK_MONITOR_STOP_HANDLE,
+                    [root.wrapping_add(BANK_MONITOR_OFFSET), handle, 1],
+                )?;
+                with_audio(c, this, |a| a.attached_sounds[slot].used = 0);
             }
         }
-        slot = slot.wrapping_add(ATTACHED_STRIDE);
-        if !((sx(slot) as i64) < (sx(end) as i64)) {
+        slot += 1;
+        if slot >= ATTACHED_COUNT {
             break;
         }
-        active = c.lw(slot.wrapping_add(ATTACHED_SOUNDS));
+        active = read_audio(c, this, |a| a.attached_sounds[slot].used);
         if event_due(c) {
             deliver_event_here(c, 0x0029_7ef8);
         }

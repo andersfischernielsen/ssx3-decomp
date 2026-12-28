@@ -21,12 +21,14 @@
 
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
+use crate::worldview::{
+    set_streamer_section_priority, set_streamer_section_state, streamer_section_state,
+};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::section_cache::{
-    FILE_SECTION_SIZE, SECTION_STATE_SIZE, SECTION_STATES, Streamer,
-};
+use ssx3_game_base::section_cache::{FILE_SECTION_SIZE, Streamer};
+use ssx3_game_base::world_tables::ChunkResolve;
 
 type R<T> = Result<T, Unwound>;
 
@@ -85,7 +87,6 @@ const RELOC_RECORD_FC: u32 = 0x0c;
 const RELOC_RECORD_F10: u32 = 0x10;
 
 const RESOLVER_VTABLE: u32 = 0x08;
-const RESOLVER_STATE: u32 = 0x04;
 const RESOLVER_STATE_LAST: u32 = 0x08;
 const RESOLVER_STATE_FC: u32 = 0x0c;
 const RESOLVER_STATE_BASE: u32 = 0x0050_8f50;
@@ -101,8 +102,6 @@ const GP_RESOLVER_STATE_INIT: u32 = 0x2978;
 const INFO_SECTION_COUNT: u32 = 0x08;
 const SECTION_ID: u32 = 0x18;
 const SECTION_TREE: u32 = 0x1c;
-const SECTION_ENTRY_STATE: u32 = 0x00;
-const SECTION_ENTRY_PRIORITY: u32 = 0x04;
 const HULL_STRIDE: u32 = 0x44;
 const STATE_ACTIVE: u64 = 6;
 
@@ -563,20 +562,19 @@ pub fn world_cache_streamer_request_section(c: &mut Cpu, this: u32, index: u64, 
     if !(index < count) {
         return 1;
     }
-    let offset = sx((index as u32) << 3) as u32;
-    let entry = this.wrapping_add(SECTION_STATES).wrapping_add(offset);
-    c.sw(entry.wrapping_add(SECTION_ENTRY_PRIORITY), value as u64);
-    let state = c.lw(entry.wrapping_add(SECTION_ENTRY_STATE));
+    let index = index as u32;
+    set_streamer_section_priority(c, this, index, value);
+    let state = sx(streamer_section_state(c, this, index));
     if !(state < 7) {
         return 1;
     }
     match state as u32 {
         0 => {
-            c.sw(entry.wrapping_add(SECTION_ENTRY_STATE), 1);
+            set_streamer_section_state(c, this, index, 1);
             1
         }
         3 => {
-            c.sw(entry.wrapping_add(SECTION_ENTRY_STATE), 5);
+            set_streamer_section_state(c, this, index, 5);
             1
         }
         4 => 0,
@@ -593,11 +591,12 @@ pub fn c_ps2_chunk_resolve_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
     let gp = c.g[GP][0] as u32;
     let guard = c.lw(gp.wrapping_add(GP_RESOLVER_STATE_INIT));
+    // The resolver is constructed here: adopt it (its v-table word at `+8` stays guest memory).
+    c.object::<ChunkResolve>(this).world = 0;
     c.sw(
         this.wrapping_add(RESOLVER_VTABLE),
         RESOLVER_VTABLE_CHUNK as u64,
     );
-    c.sw(this, 0);
     if guard == 0 {
         c.sw(
             RESOLVER_STATE_BASE.wrapping_add(RESOLVER_STATE_LAST),
@@ -606,7 +605,7 @@ pub fn c_ps2_chunk_resolve_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
         c.sw(gp.wrapping_add(GP_RESOLVER_STATE_INIT), 1);
     }
     let state = RESOLVER_STATE_BASE;
-    c.sw(this.wrapping_add(RESOLVER_STATE), state as u64);
+    c.object::<ChunkResolve>(this).state = state;
     let _ = gcall(c, EA_MEM_SET, [state, 0, RESOLVER_STATE_SIZE])?;
     c.sw(state.wrapping_add(RESOLVER_STATE_LAST), u32::MAX as u64);
     c.sw(state.wrapping_add(RESOLVER_STATE_FC), u32::MAX as u64);
@@ -639,20 +638,19 @@ pub fn cworld_cache_streamer_release_section(c: &mut Cpu, this: u32, index: u64)
     if !(index < count) {
         return 1;
     }
-    let offset = sx((index as u32) << 3) as u32;
-    let entry = this.wrapping_add(SECTION_STATES).wrapping_add(offset);
-    let state = c.lw(entry.wrapping_add(SECTION_ENTRY_STATE));
+    let index = index as u32;
+    let state = sx(streamer_section_state(c, this, index));
     if !(state < 7) {
         return 1;
     }
     match state as u32 {
         1 => {
-            c.sw(entry.wrapping_add(SECTION_ENTRY_STATE), 0);
+            set_streamer_section_state(c, this, index, 0);
             1
         }
         2 => 0,
         5 | 6 => {
-            c.sw(entry.wrapping_add(SECTION_ENTRY_STATE), 3);
+            set_streamer_section_state(c, this, index, 3);
             1
         }
         _ => 1,
@@ -694,9 +692,8 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
         c.sw(frame, 1);
         let mut index: u64 = 0;
         let mut off: u32 = 0;
-        let mut entry = this.wrapping_add(SECTION_STATES);
         loop {
-            let state = c.lw(entry);
+            let state = sx(streamer_section_state(c, this, index as u32));
 
             if state == STATE_ACTIVE {
                 let node = c.lw(sections.wrapping_add(off).wrapping_add(SECTION_TREE)) as u32;
@@ -719,7 +716,6 @@ pub fn cworld_cache_streamer_are_box_hulls_resident(
             index = sx((index as u32).wrapping_add(1)) as u64;
             off = sx(off.wrapping_add(FILE_SECTION_SIZE)) as u32;
             let more = index < c.lw(file.wrapping_add(INFO_SECTION_COUNT));
-            entry = sx(entry.wrapping_add(SECTION_STATE_SIZE)) as u32;
             if !more {
                 break;
             }
@@ -886,6 +882,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, AT, GP, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::section_cache::{SECTION_STATE_SIZE, SECTION_STATES};
 
     const GATE: u32 = DATA + 0x4340;
     const MAGIC: u32 = 0x5e30_0009;

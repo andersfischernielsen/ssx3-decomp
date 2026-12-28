@@ -11,6 +11,7 @@
 use crate::abi::{arg, arg64, ret, set_ret};
 use crate::call::Unwound;
 use crate::guest_call::{call_words, with_stack};
+use crate::snd_state::{max_banks, max_streams};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
@@ -25,8 +26,10 @@ const QUEUE_REQUEST: u32 = 0x003b_76e8;
 
 /// The driver state block (`SNDGLOBALSTATE`, `0x510000 - 0x5718`).
 const STATE: u32 = 0x0050_a8e8;
+#[cfg(test)]
 /// `u16`: the number of bank slots.
 const ST_BANK_COUNT: u32 = 0x28;
+#[cfg(test)]
 /// `u8`: the number of sound streams.
 const ST_STREAM_COUNT: u32 = 0x46;
 /// The bank table: one [`BANK_SLOT_SIZE`] slot a bank.
@@ -82,7 +85,7 @@ fn bank_slot(c: &mut Cpu, id: u32) -> u32 {
 /// is still being loaded, -8 when the id is out of range or its slot is free. The range test is
 /// on the whole signed register.
 pub fn bank_validate(c: &mut Cpu, id: u64) -> u32 {
-    if (id as i64) < 0 || id as i64 >= c.lhu(STATE + ST_BANK_COUNT) as i64 {
+    if (id as i64) < 0 || id as i64 >= max_banks(c) as i64 {
         return ERR_HANDLE;
     }
     let slot = bank_slot(c, id as u32);
@@ -125,7 +128,7 @@ pub fn bank_get_patch(c: &mut Cpu, bank: u32, index: u64) -> u32 {
 /// `Stream* SNDSTRM_GetStream(int id)` (0x3b6a38): the record of sound stream `id` (0 for an
 /// unused one), or 0 when the id is out of range. The range test is on the whole signed register.
 pub fn get_stream(c: &mut Cpu, id: u64) -> u32 {
-    if id as i64 >= c.lbu(STATE + ST_STREAM_COUNT) as i64 || (id as i64) < 0 {
+    if id as i64 >= max_streams(c) as i64 || (id as i64) < 0 {
         return 0;
     }
     rd32(c, STREAMS + 4 * id as u32)

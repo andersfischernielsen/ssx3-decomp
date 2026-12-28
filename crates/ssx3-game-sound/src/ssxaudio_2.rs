@@ -29,6 +29,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    ASYNC_SYS, SsxAudio, read_audio, read_audio_base, with_audio, with_audio_base,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,67 +74,51 @@ const GP_DT: i32 = -0x4614;
 /// The ten per-character voice scaling weights (`gMobyScaling`.. at `gp + 0x43c`).
 const GP_VOICE_WEIGHTS: u32 = 0x43c;
 
-/// `cSSXAudio` fields (`include/sound/ssxaudio.h`).
+/// `cSSXAudio` fields (`include/sound/ssxaudio.h`) that are read raw: the tables past their
+/// typed length (the old bodies ran on into the bytes after them) and, in the tests, the fixtures.
 const AUD_MIX_FINAL: u32 = 0x6440;
 const AUD_MIX_LEVEL: u32 = 0x63e4;
 const AUD_MIX_STEP: u32 = 0x6414;
-const AUD_LAST_MIX: u32 = 0x646c;
 const AUD_MIXES: u32 = 0x647c;
 const AUD_MIX_TIME: u32 = 0x64a0;
 const AUD_MIX_SIZE: u32 = 0x28;
-const AUD_MIXING: u32 = 0x6410;
-const AUD_LAST_RMS_DUCK: u32 = 0x6c5c;
-const AUD_CHAN_GAIN: u32 = 0x62c4;
-const AUD_CHAN_OUT: u32 = 0x62c8;
-const AUD_CHAN_VOICES: u32 = 0x636c;
 const AUD_MIX_COUNT: u32 = 11;
 const AUD_VOICE_COUNT: u32 = 10;
+#[cfg(test)]
+const AUD_LAST_MIX: u32 = 0x646c;
+#[cfg(test)]
+const AUD_LAST_RMS_DUCK: u32 = 0x6c5c;
+#[cfg(test)]
 const AUDIO_LISTENERS_MODE2: u32 = 0x608c;
-const AUDIO_CHANNEL_STRIDE: u32 = 0x10;
-const AUDIO_MIX_STRIDE: u32 = 0x4;
 
-/// `cSSXAudio` duck/fade fields.
+/// `cSSXAudio` duck/fade fields (the fixtures place them by offset).
+#[cfg(test)]
 const FADE_FADING: u32 = 0x63c0;
+#[cfg(test)]
 const FADE_MASK: u32 = 0x63c4;
+#[cfg(test)]
 const FADE_RATE: u32 = 0x63c8;
+#[cfg(test)]
 const FADE_TARGET: u32 = 0x63cc;
+#[cfg(test)]
 const FADE_CUR: u32 = 0x63d0;
-/// The channel-4 control: base/ducked/applied at `0x6300`/`0x6304`/`0x6308`, mix level `0x63f4`,
-/// duck level `0x63a4`.
-const FADE_MIX_BASE: u32 = 0x6300;
-const FADE_MIX_GAIN: u32 = 0x63f4;
-const FADE_MIX_LEVEL: u32 = 0x63a4;
-const FADE_MIX_APPLIED: u32 = 0x6308;
 
-/// The channels following the fade, in the old body's order: `(mask bit, volume base, mix gain,
-/// duck level)`.
-const FADE_FIRST: [(u32, u32, u32, u32); 2] =
-    [(0x1, 0x62d0, 0x63e8, 0x6398), (0x2, 0x6310, 0x63f8, 0x63a8)];
-const FADE_LATER: [(u32, u32, u32, u32); 6] = [
-    (0x8, 0x62e0, 0x63ec, 0x639c),
-    (0x80, 0x62f0, 0x63f0, 0x63a0),
-    (0x20, 0x6320, 0x63fc, 0x63ac),
-    (0x40, 0x6330, 0x6400, 0x63b0),
-    (0x10, 0x6340, 0x6404, 0x63b4),
-    (0x100, 0x6350, 0x6408, 0x63b8),
+/// The channels following the fade, in the old body's order: `(mask bit, mix channel)`.
+const FADE_FIRST: [(u32, usize); 2] = [(0x1, 1), (0x2, 5)];
+const FADE_LATER: [(u32, usize); 6] = [
+    (0x8, 2),
+    (0x80, 3),
+    (0x20, 6),
+    (0x40, 7),
+    (0x10, 8),
+    (0x100, 9),
 ];
-const FADE_LAST: (u32, u32, u32, u32) = (0x200, 0x6360, 0x640c, 0x63bc);
+const FADE_LAST: (u32, usize) = (0x200, 10);
 
-/// `cAsyncSys` fields (`include/sound/asyncsys.h`): the four `cCircBuffer`s are 0x10 bytes each
-/// (`ArraySize`, `Array`, `Head`, `Tail`).
-const ASYNC_BUSY: u32 = 0x004;
-const ASYNC_FILE_INDEX: u32 = 0x008;
-const ASYNC_USER_HANDLE: u32 = 0x18c;
-const ASYNC_FILENAME_INDEX: u32 = 0x19c;
-const ASYNC_MEM_TYPE: u32 = 0x1ac;
-const ASYNC_MAIN_MEM_FLAGS: u32 = 0x1bc;
-const ASYNC_BUFFER: u32 = 0x1cc;
-const ASYNC_BUFFER_SIZE: u32 = 0x1d0;
+/// `cAsyncSys` (a base of the audio system, at [`ASYNC_SYS`]): the vptr stays guest bytes. The
+/// four `cCircBuffer`s start with `ArraySize`, so the whole is typed.
 const ASYNC_VTABLE: u32 = 0x1d4;
-const CIRC_ARRAY: u32 = 0x4;
-const CIRC_HEAD: u32 = 0x8;
-const CIRC_TAIL: u32 = 0xc;
-const CIRC_SIZE: u32 = 6;
+const CIRC_SIZE: i32 = 6;
 
 /// `FileParser` fields (`include/sound/fileparser.h`).
 const FILE_SIZE: u32 = 0x0;
@@ -162,6 +149,21 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 
 fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
     c.sw(a, v.0 as u64);
+}
+
+/// A float of the typed audio system, bit for bit.
+fn fpu(v: f32) -> FpuF32 {
+    FpuF32(v.to_bits())
+}
+
+/// A [`FpuF32`] as the typed audio system's float field.
+fn field_f32(v: FpuF32) -> f32 {
+    f32::from_bits(v.0)
+}
+
+/// Change the `cAsyncSys` base at `this` (the audio system around it).
+fn with_async<R>(c: &mut Cpu, this: u32, f: impl FnOnce(&mut SsxAudio) -> R) -> R {
+    with_audio_base(c, this, ASYNC_SYS, f)
 }
 
 /// Calls `target` with whole 64-bit argument registers `a0`..`a3` (unspecified lanes are zeroed)
@@ -212,6 +214,24 @@ pub fn ssx_audio_system_set_gain_target(
     target: FpuF32,
     time: FpuF32,
 ) {
+    if index < AUD_MIX_COUNT {
+        let i = index as usize;
+        let cur = with_audio(c, this, |a| {
+            a.mix_final_value[i] = field_f32(target);
+            fpu(a.mix_level[i])
+        });
+        if target.eq_s(cur) {
+            with_audio(c, this, |a| a.mix_step[i] = 0.0);
+        } else if smooth != 0 {
+            let diff = target - cur;
+            let g = gp(c);
+            let dt = rdf(c, g.wrapping_add(GP_DT as u32));
+            let step = diff.div(time) * dt;
+            with_audio(c, this, |a| a.mix_step[i] = field_f32(step));
+        }
+        return;
+    }
+    // Not a mix channel: the old body wrote on, into the bytes after the tables.
     let ch = this.wrapping_add(index.wrapping_mul(4));
     wrf(c, ch.wrapping_add(AUD_MIX_FINAL), target);
     let cur = rdf(c, ch.wrapping_add(AUD_MIX_LEVEL));
@@ -272,12 +292,12 @@ fn a_crowd_state_callback(c: &mut Cpu) {
 /// `void cSSXAudio_DuckByRMS(self, float v)` (0x289830): when `v` differs from the stored duck
 /// level at `+0x6c5c`, calls `SetFadeGain(self, 1, v, 0.0)` and stores `v`.
 pub fn ssx_audio_system_set_duck_gain(c: &mut Cpu, this: u32, v: FpuF32) -> R<()> {
-    let cur = rdf(c, this.wrapping_add(AUD_LAST_RMS_DUCK));
+    let cur = fpu(read_audio(c, this, |a| a.last_rms_duck_level));
     if !cur.eq_s(v) {
         c.f[12] = v.0;
         c.f[13] = 0;
         gcall(c, SSX_AUDIO_SYSTEM_SET_FADE_GAIN, [this, 1])?;
-        wrf(c, this.wrapping_add(AUD_LAST_RMS_DUCK), v);
+        with_audio(c, this, |a| a.last_rms_duck_level = field_f32(v));
     }
     Ok(())
 }
@@ -290,7 +310,7 @@ fn a_set_duck_gain(c: &mut Cpu) {
 
 /// `bool cSSXAudio_IsSoundMode2(self)` (0x2899e8): `mAudioMode` (`+0x608c`) equals 2.
 pub fn ssx_audio_system_is_sound_mode2(c: &mut Cpu, this: u32) -> u32 {
-    (rd32(c, this.wrapping_add(AUDIO_LISTENERS_MODE2)) == 2) as u32
+    (read_audio(c, this, |a| a.radio_mode_id) == 2) as u32
 }
 
 fn a_is_sound_mode2(c: &mut Cpu) {
@@ -366,59 +386,57 @@ fn a_output_mode_to_option(c: &mut Cpu) {
 /// the queue at `gp + 0x520`. Returns `this` whole.
 pub fn sndloadqueue_ctor(c: &mut Cpu, this: u64) -> R<u64> {
     let at = this as u32;
-    wr32(c, at.wrapping_add(ASYNC_BUSY), 0);
-    wr32(c, at.wrapping_add(ASYNC_FILE_INDEX), 0);
-    wr32(c, at.wrapping_add(ASYNC_USER_HANDLE), CIRC_SIZE);
-    wr32(c, at.wrapping_add(ASYNC_USER_HANDLE + CIRC_HEAD), 0);
-    wr32(c, at.wrapping_add(ASYNC_USER_HANDLE + CIRC_TAIL), 0);
+    with_async(c, at, |a| {
+        a.async_busy = 0;
+        a.async_file_index = 0;
+        a.async_user_handle.array_size = CIRC_SIZE;
+        a.async_user_handle.head = 0;
+        a.async_user_handle.tail = 0;
+    });
     wr32(c, at.wrapping_add(ASYNC_VTABLE), C_ASYNC_SYS_VTBL);
     let p0 = call_wide(
         c,
         OPERATOR_NEW,
         &[CIRC_BUFFER_SIZE as u64, STR_CIRC_FIFO_BUFF as u64, 0, 0],
     )?;
-    wr32(c, at.wrapping_add(ASYNC_FILENAME_INDEX), CIRC_SIZE);
-    wr32(c, at.wrapping_add(ASYNC_FILENAME_INDEX + CIRC_HEAD), 0);
-    wr32(c, at.wrapping_add(ASYNC_FILENAME_INDEX + CIRC_TAIL), 0);
-    wr32(
-        c,
-        at.wrapping_add(ASYNC_USER_HANDLE + CIRC_ARRAY),
-        p0 as u32,
-    );
+    with_async(c, at, |a| {
+        a.async_filename_index.array_size = CIRC_SIZE;
+        a.async_filename_index.head = 0;
+        a.async_filename_index.tail = 0;
+        a.async_user_handle.array = p0 as u32;
+    });
     let p1 = call_wide(
         c,
         OPERATOR_NEW,
         &[CIRC_BUFFER_SIZE as u64, STR_CIRC_FIFO_BUFF as u64, 0, 0],
     )?;
-    wr32(c, at.wrapping_add(ASYNC_MEM_TYPE), CIRC_SIZE);
-    wr32(c, at.wrapping_add(ASYNC_MEM_TYPE + CIRC_HEAD), 0);
-    wr32(c, at.wrapping_add(ASYNC_MEM_TYPE + CIRC_TAIL), 0);
-    wr32(
-        c,
-        at.wrapping_add(ASYNC_FILENAME_INDEX + CIRC_ARRAY),
-        p1 as u32,
-    );
+    with_async(c, at, |a| {
+        a.async_mem_type.array_size = CIRC_SIZE;
+        a.async_mem_type.head = 0;
+        a.async_mem_type.tail = 0;
+        a.async_filename_index.array = p1 as u32;
+    });
     let p2 = call_wide(
         c,
         OPERATOR_NEW,
         &[CIRC_BUFFER_SIZE as u64, STR_CIRC_FIFO_BUFF as u64, 0, 0],
     )?;
-    wr32(c, at.wrapping_add(ASYNC_MAIN_MEM_FLAGS), CIRC_SIZE);
-    wr32(c, at.wrapping_add(ASYNC_MAIN_MEM_FLAGS + CIRC_HEAD), 0);
-    wr32(c, at.wrapping_add(ASYNC_MAIN_MEM_FLAGS + CIRC_TAIL), 0);
-    wr32(c, at.wrapping_add(ASYNC_MEM_TYPE + CIRC_ARRAY), p2 as u32);
+    with_async(c, at, |a| {
+        a.async_main_mem_flags.array_size = CIRC_SIZE;
+        a.async_main_mem_flags.head = 0;
+        a.async_main_mem_flags.tail = 0;
+        a.async_mem_type.array = p2 as u32;
+    });
     let p3 = call_wide(
         c,
         OPERATOR_NEW,
         &[CIRC_BUFFER_SIZE as u64, STR_CIRC_FIFO_BUFF as u64, 0, 0],
     )?;
-    wr32(
-        c,
-        at.wrapping_add(ASYNC_MAIN_MEM_FLAGS + CIRC_ARRAY),
-        p3 as u32,
-    );
-    wr32(c, at.wrapping_add(ASYNC_BUFFER), 0);
-    wr32(c, at.wrapping_add(ASYNC_BUFFER_SIZE), 0);
+    with_async(c, at, |a| {
+        a.async_main_mem_flags.array = p3 as u32;
+        a.async_buffer = 0;
+        a.async_buffer_size = 0;
+    });
     let g = gp(c);
     wr32(c, g.wrapping_add(GP_ASYNC_SYS), at);
     Ok(this)
@@ -436,21 +454,25 @@ fn a_sndloadqueue_ctor(c: &mut Cpu) {
 pub fn snd_load_queue_dtor(c: &mut Cpu, this: u32, flags: u64) -> R<()> {
     wr32(c, this.wrapping_add(ASYNC_VTABLE), C_ASYNC_SYS_VTBL);
     gcall(c, ASYNCSYS_DEINIT, [this])?;
-    let p0 = rd32(c, this.wrapping_add(ASYNC_MAIN_MEM_FLAGS + CIRC_ARRAY));
+    let (p0, p1, p2, p3) = read_audio_base(c, this, ASYNC_SYS, |a| {
+        (
+            a.async_main_mem_flags.array,
+            a.async_mem_type.array,
+            a.async_filename_index.array,
+            a.async_user_handle.array,
+        )
+    });
     let g = gp(c);
     wr32(c, g.wrapping_add(GP_ASYNC_SYS), 0);
     if p0 != 0 {
         gcall(c, MEM_MAN_FREE, [p0])?;
     }
-    let p1 = rd32(c, this.wrapping_add(ASYNC_MEM_TYPE + CIRC_ARRAY));
     if p1 != 0 {
         gcall(c, MEM_MAN_FREE, [p1])?;
     }
-    let p2 = rd32(c, this.wrapping_add(ASYNC_FILENAME_INDEX + CIRC_ARRAY));
     if p2 != 0 {
         gcall(c, MEM_MAN_FREE, [p2])?;
     }
-    let p3 = rd32(c, this.wrapping_add(ASYNC_USER_HANDLE + CIRC_ARRAY));
     if p3 != 0 {
         gcall(c, MEM_MAN_FREE, [p3])?;
     }
@@ -542,69 +564,98 @@ fn a_ini_parser_get_string(c: &mut Cpu) {
 
 // --- Mix preset. --------------------------------------------------------------------------------
 
+/// Word `i` (0..9, in the order of the structure) of mix preset `id` (`mAudioMixes[id]`); a
+/// preset past the 25 is read where the old body read it, in the bytes after the table.
+fn mix_word(c: &mut Cpu, this: u32, id: u32, i: u32) -> u32 {
+    if id < 25 {
+        read_audio(c, this, |a| {
+            let m = &a.audio_mixes[id as usize];
+            [
+                m.music_level,
+                m.dj_level,
+                m.pa_level,
+                m.character_level,
+                m.board_level,
+                m.collision_level,
+                m.ambient_level,
+                m.arcade_sfx_level,
+                m.arcade_speech_level,
+            ][i as usize] as u32
+        })
+    } else {
+        let at = this
+            .wrapping_add(AUD_MIXES)
+            .wrapping_add(id.wrapping_mul(AUD_MIX_SIZE))
+            .wrapping_add(4 * i);
+        rd32(c, at)
+    }
+}
+
+/// `mAudioMixes[id].time`, the preset's fade time.
+fn mix_time(c: &mut Cpu, this: u32, id: u32) -> FpuF32 {
+    if id < 25 {
+        fpu(read_audio(c, this, |a| a.audio_mixes[id as usize].time))
+    } else {
+        let preset = this.wrapping_add(id.wrapping_mul(AUD_MIX_SIZE));
+        rdf(c, preset.wrapping_add(AUD_MIX_TIME))
+    }
+}
+
 /// `void cSSXAudio_MixVolume(self, int id)` (0x2883b0): switches to mix preset `id` (negative:
 /// 0). If it differs from `mLastMix`, reads the nine preset gains with `GetPresetGain`, then
 /// either applies them immediately (`fadeTime == 0`: `mMixLevel`, every channel's applied volume
 /// and the ten voice outputs) or sets each channel's gain target and the `mMixing` flag.
 pub fn ssx_audio_system_set_mix_preset(c: &mut Cpu, this: u32, id: u64) -> R<()> {
     let id = if (id as i64) < 0 { 0 } else { id };
-    if id == sx(rd32(c, this.wrapping_add(AUD_LAST_MIX))) {
+    if id == sx(read_audio(c, this, |a| a.last_mix) as u32) {
         return Ok(());
     }
-    let preset_off = (id as u32).wrapping_mul(AUD_MIX_SIZE);
-    wr32(c, this.wrapping_add(AUD_LAST_MIX), id as u32);
-    let mut entries = [0u32; 9];
+    let preset = id as u32;
+    with_audio(c, this, |a| a.last_mix = preset as i32);
     let mut gains = [FpuF32::ZERO; 9];
-    let mixes_base = this.wrapping_add(AUD_MIXES);
     for (i, &ch) in PRESET_CHANNELS.iter().enumerate() {
-        let entry = mixes_base
-            .wrapping_add(preset_off)
-            .wrapping_add(4 * i as u32);
-        entries[i] = entry;
-        let field = c.lw(entry) as u32;
+        let field = mix_word(c, this, preset, i as u32);
         gcall(c, SSX_AUDIO_SYSTEM_GET_PRESET_GAIN, [this, ch, field])?;
         gains[i] = FpuF32(c.f[0]);
     }
-    let preset = this.wrapping_add(preset_off);
-    let fade = rdf(c, preset.wrapping_add(AUD_MIX_TIME));
+    let fade = mix_time(c, this, preset);
     if fade.eq_s(FpuF32::ZERO) {
-        for (i, &ch) in PRESET_CHANNELS.iter().enumerate() {
-            wrf(c, this.wrapping_add(AUD_MIX_LEVEL + 4 * ch), gains[i]);
-        }
+        with_audio(c, this, |a| {
+            for (i, &ch) in PRESET_CHANNELS.iter().enumerate() {
+                a.mix_level[ch as usize] = field_f32(gains[i]);
+            }
+        });
         for k in 0..AUD_MIX_COUNT {
-            let duck = rdf(
-                c,
-                this.wrapping_add(AUD_CHAN_GAIN + k * AUDIO_CHANNEL_STRIDE),
-            );
-            let level = rdf(c, this.wrapping_add(AUD_MIX_LEVEL + k * AUDIO_MIX_STRIDE));
-            wrf(
-                c,
-                this.wrapping_add(AUD_CHAN_OUT + k * AUDIO_CHANNEL_STRIDE),
-                duck * level,
-            );
+            with_audio(c, this, |a| {
+                let k = k as usize;
+                let duck = fpu(a.sound_volume[k].ducked_volume);
+                let level = fpu(a.mix_level[k]);
+                a.sound_volume[k].applied_volume = field_f32(duck * level);
+            });
             if k + 1 < AUD_MIX_COUNT && event_due(c) {
                 deliver_event_here(c, 0x0028_8578);
             }
         }
-        let master = rdf(c, this.wrapping_add(FADE_MIX_APPLIED));
         let weights = gp(c).wrapping_add(GP_VOICE_WEIGHTS);
-        for k in 0..AUD_VOICE_COUNT {
-            let weight = rdf(c, weights.wrapping_add(4 * k));
-            wrf(
-                c,
-                this.wrapping_add(AUD_CHAN_VOICES + 4 * k),
-                master * weight,
-            );
+        let mut weight = [FpuF32::ZERO; AUD_VOICE_COUNT as usize];
+        for (k, w) in weight.iter_mut().enumerate() {
+            *w = rdf(c, weights.wrapping_add(4 * k as u32));
         }
+        with_audio(c, this, |a| {
+            let master = fpu(a.sound_volume[4].applied_volume);
+            for (k, w) in weight.iter().enumerate() {
+                a.character_volume[k] = field_f32(master * *w);
+            }
+        });
     } else {
         for (i, &ch) in PRESET_CHANNELS.iter().enumerate() {
-            let field = rd32(c, entries[i]);
+            let field = mix_word(c, this, preset, i as u32);
             let smooth = (field != u32::MAX) as u32;
             c.f[12] = gains[i].0;
             c.f[13] = fade.0;
             gcall(c, SSX_AUDIO_SYSTEM_SET_GAIN_TARGET, [this, ch, smooth])?;
         }
-        wr32(c, this.wrapping_add(AUD_MIXING), 1);
+        with_audio(c, this, |a| a.mixing = 1);
     }
     Ok(())
 }
@@ -618,73 +669,74 @@ fn a_set_mix_preset(c: &mut Cpu) {
 // --- Duck fade update. -------------------------------------------------------------------------
 
 /// One channel follows the fade level: `level = cur`, `vol' = vol * cur`, `out = vol' * gain`.
-fn fade_channel(c: &mut Cpu, this: u32, ch: (u32, u32, u32, u32)) {
-    let (_bit, base, gain, level) = ch;
-    let cur = rdf(c, this.wrapping_add(FADE_CUR));
-    let volume = rdf(c, this.wrapping_add(base));
-    let mix = rdf(c, this.wrapping_add(gain));
+fn fade_channel(a: &mut SsxAudio, ch: (u32, usize)) {
+    let i = ch.1;
+    let cur = fpu(a.duck_cur_value);
+    let volume = fpu(a.sound_volume[i].cur_volume);
+    let mix = fpu(a.mix_level[i]);
     let ducked = volume * cur;
-    wrf(c, this.wrapping_add(level), cur);
+    a.duck_level[i] = field_f32(cur);
     let applied = ducked * mix;
-    wrf(c, this.wrapping_add(base + 4), ducked);
-    wrf(c, this.wrapping_add(base + 8), applied);
+    a.sound_volume[i].ducked_volume = field_f32(ducked);
+    a.sound_volume[i].applied_volume = field_f32(applied);
 }
 
 /// `void cSSXAudio_UpdateDuck(self)` (0x287c48): while a fade runs, steps the duck level by the
 /// rate and stops at the target (from either side); then every channel selected by `mCurDuck`
 /// takes the level (channel 4 also recomputes the ten voice outputs).
 pub fn ssx_audio_system_update_fade_2(c: &mut Cpu, this: u32) {
-    if rd32(c, this.wrapping_add(FADE_FADING)) == 0 {
+    if read_audio(c, this, |a| a.ducking) == 0 {
         return;
     }
-    let cur = rdf(c, this.wrapping_add(FADE_CUR));
-    let rate = rdf(c, this.wrapping_add(FADE_RATE));
-    let stepped = cur + rate;
-    let falling = rate.lt(FpuF32::ZERO);
-    wrf(c, this.wrapping_add(FADE_CUR), stepped);
-    let target = rdf(c, this.wrapping_add(FADE_TARGET));
-    let passed = if falling {
-        stepped.lt(target)
-    } else {
-        target.lt(stepped)
-    };
-    if passed {
-        wrf(c, this.wrapping_add(FADE_CUR), target);
-        wr32(c, this.wrapping_add(FADE_FADING), 0);
+    let weights = gp(c).wrapping_add(GP_VOICE_WEIGHTS);
+    let mut weight = [FpuF32::ZERO; AUD_VOICE_COUNT as usize];
+    for (k, w) in weight.iter_mut().enumerate() {
+        *w = rdf(c, weights.wrapping_add(4 * k as u32));
     }
-    let mask = rd32(c, this.wrapping_add(FADE_MASK));
-    for ch in FADE_FIRST.iter() {
-        if mask & ch.0 != 0 {
-            fade_channel(c, this, *ch);
+    with_audio(c, this, |a| {
+        let cur = fpu(a.duck_cur_value);
+        let rate = fpu(a.duck_step);
+        let stepped = cur + rate;
+        let falling = rate.lt(FpuF32::ZERO);
+        a.duck_cur_value = field_f32(stepped);
+        let target = fpu(a.duck_final_value);
+        let passed = if falling {
+            stepped.lt(target)
+        } else {
+            target.lt(stepped)
+        };
+        if passed {
+            a.duck_cur_value = field_f32(target);
+            a.ducking = 0;
         }
-    }
-    if mask & 0x4 != 0 {
-        let cur = rdf(c, this.wrapping_add(FADE_CUR));
-        let volume = rdf(c, this.wrapping_add(FADE_MIX_BASE));
-        let mix = rdf(c, this.wrapping_add(FADE_MIX_GAIN));
-        let ducked = volume * cur;
-        let applied = ducked * mix;
-        let weights = gp(c).wrapping_add(GP_VOICE_WEIGHTS);
-        for k in 0..AUD_VOICE_COUNT {
-            let weight = rdf(c, weights.wrapping_add(4 * k));
-            wrf(
-                c,
-                this.wrapping_add(AUD_CHAN_VOICES + 4 * k),
-                applied * weight,
-            );
+        let mask = a.cur_duck;
+        for ch in FADE_FIRST {
+            if mask & ch.0 != 0 {
+                fade_channel(a, ch);
+            }
         }
-        wrf(c, this.wrapping_add(FADE_MIX_LEVEL), cur);
-        wrf(c, this.wrapping_add(FADE_MIX_BASE + 4), ducked);
-        wrf(c, this.wrapping_add(FADE_MIX_APPLIED), applied);
-    }
-    for ch in FADE_LATER.iter() {
-        if mask & ch.0 != 0 {
-            fade_channel(c, this, *ch);
+        if mask & 0x4 != 0 {
+            let cur = fpu(a.duck_cur_value);
+            let volume = fpu(a.sound_volume[4].cur_volume);
+            let mix = fpu(a.mix_level[4]);
+            let ducked = volume * cur;
+            let applied = ducked * mix;
+            for (k, w) in weight.iter().enumerate() {
+                a.character_volume[k] = field_f32(applied * *w);
+            }
+            a.duck_level[4] = field_f32(cur);
+            a.sound_volume[4].ducked_volume = field_f32(ducked);
+            a.sound_volume[4].applied_volume = field_f32(applied);
         }
-    }
-    if mask & FADE_LAST.0 != 0 {
-        fade_channel(c, this, FADE_LAST);
-    }
+        for ch in FADE_LATER {
+            if mask & ch.0 != 0 {
+                fade_channel(a, ch);
+            }
+        }
+        if mask & FADE_LAST.0 != 0 {
+            fade_channel(a, FADE_LAST);
+        }
+    });
 }
 
 fn a_update_fade(c: &mut Cpu) {

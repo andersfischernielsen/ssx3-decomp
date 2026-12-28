@@ -33,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{NashHash, read_cell, read_hash};
 use ssx3_game_base::race::{GameModule, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -87,12 +88,15 @@ const MAN_LIST_STRIDE: u32 = 4;
 const MAN_STACK: u32 = 0x1c;
 const MAN_STACK_STRIDE: u32 = 0x20;
 
-// The spatial root: eight cells of 0x14 bytes, each with its octree node pointer at +0x10.
-const CELL_SIZE: u32 = 0x14;
-const CELL_NODE: u32 = 0x10;
+// The spatial root (`NashHash`): eight roots, each with its octree cell. A cell's trigger entry
+// list is `lists[2]` (+0x28).
 const CELL_COUNT: u32 = 8;
-
-// An octree node: eight child pointers at +0..+0x1c and its trigger entry list at +0x28.
+const TYPED_LIST: usize = 2;
+#[cfg(test)]
+const CELL_SIZE: u32 = 0x14;
+#[cfg(test)]
+const CELL_NODE: u32 = 0x10;
+#[cfg(test)]
 const NODE_LIST: u32 = 0x28;
 
 // A trigger entry: next at +0, kind at +8 (4 = camera trigger), trigger at +0xc.
@@ -189,19 +193,23 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
         c.bus.write128(box_.wrapping_add(QUAD_BYTES), max_quad);
 
         for k in 0..CELL_COUNT {
-            let desc = root.wrapping_add(k.wrapping_mul(CELL_SIZE));
-            let node = rd32(c, desc.wrapping_add(CELL_NODE));
+            let desc = root.wrapping_add(NashHash::root_offset(k));
+            let node = read_hash(c, root, |h| h.roots[k as usize].cell);
             if node == 0 {
                 continue;
             }
-            let class = gcall(c, CLASSIFY_AABB, [desc, box_])?;
+            // The root key is the hash's own words, read as raw guest bytes by both callees.
+            let class = c.peek_at(&[desc], |c| gcall(c, CLASSIFY_AABB, [desc, box_]))?;
             if class == 2 {
                 let scratch = frame.wrapping_add(FRAME_SCRATCH).wrapping_add(k);
-                gcall(c, COLLECT_BOX, [scratch, ctx, ctx, box_, node, desc])?;
+                c.peek_at(&[desc], |c| {
+                    gcall(c, COLLECT_BOX, [scratch, ctx, ctx, box_, node, desc])
+                })?;
             } else if class == 0 {
                 // The node's own trigger list: mark each camera trigger that contains the rider
                 // in the active list.
-                let mut entry = rd32(c, node.wrapping_add(NODE_LIST));
+                let (cell_children, cell_lists) = read_cell(c, node, |n| (n.children, n.lists));
+                let mut entry = cell_lists[TYPED_LIST];
                 while entry != 0 {
                     let kind = rd32(c, entry.wrapping_add(ENTRY_KIND));
                     if kind == ENTRY_KIND_CAMERA_TRIGGER {
@@ -232,13 +240,9 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
                     entry = rd32(c, entry.wrapping_add(ENTRY_NEXT));
                 }
                 // The node's eight child entries.
-                let mut child = rd32(c, node);
-                for i in 0..CELL_COUNT {
+                for child in cell_children {
                     if child != 0 {
                         gcall(c, COLLECT_NODE, [child, ctx])?;
-                    }
-                    if i + 1 < CELL_COUNT {
-                        child = rd32(c, node.wrapping_add(4 * (i + 1)));
                     }
                 }
             }

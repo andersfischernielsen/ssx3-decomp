@@ -34,6 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, with_particle_emitter};
 
 type R<T> = Result<T, Unwound>;
 type Mat = [[u32; 4]; 4];
@@ -67,7 +68,6 @@ pub(crate) const AVSH_POS: u32 = 0x10;
 pub(crate) const AVSH_MAT: u32 = 0x20;
 pub(crate) const AVSH_FADE: u32 = 0xb4;
 pub(crate) const AVSH_EMITTER: u32 = 0xd0;
-pub(crate) const AVSH_LAST_FADE: u32 = 0x1fc;
 pub(crate) const AVSH_DATA: u32 = 0x2e0;
 pub(crate) const AVSH_EMITTING: u32 = 0x2ec;
 
@@ -415,7 +415,12 @@ pub fn sample_history_value(c: &mut Cpu, self_full: u64, time: FpuF32) -> R<Samp
                             let b = ((cur_b_f + next_b_f) * one_128).0;
                             let g = ((cur_g_f + next_g_f) * one_128).0;
                             let col = vu_scale4([r, g, b, alpha.0], patch_scale);
-                            c.sw(self_addr.wrapping_add(AVSH_LAST_FADE), alpha.0 as u64);
+                            // `+0x1fc` is the emitter's `Cr0.w` (the colour range's alpha).
+                            with_particle_emitter(
+                                c,
+                                self_addr + AVSH_EMITTER + PARTICLE_IN_DYNAMIC,
+                                |p| p.cr0[3] = f32::from_bits(alpha.0),
+                            );
                             let len_now = ldf(c, data_col.wrapping_add(AVSH_D_LENGTH));
                             let on = ft.lt(len_now);
                             let dt = ldf(c, gp.wrapping_sub(GP_EMITTER_DT));

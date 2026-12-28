@@ -19,6 +19,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
 use ssx3_game_base::race::{read_air_predictor, read_rider};
 
 type R<T> = Result<T, Unwound>;
@@ -42,31 +43,17 @@ const PLAYER: u32 = 0x118;
 /// The music player vtable pointer (`*(this + 0x5558)`; slot 2 at `+0x10/+0x14`, slot 4 at
 /// `+0x20/+0x24`, event slot 3 at `+0x18/+0x1c` for the monitor).
 const MIXER: u32 = 0x5558;
-/// The character-select music volume argument (`this + 0x6290`).
-const CHAR_SELECT_VOLUME: u32 = 0x6290;
 
-// Peak music request.
-/// Peak music needs an update.
-const PEAK_DIRTY: u32 = 0x6274;
-/// What to do: 0 start, 2 change peak, 3/other resume, 4 stop.
-const PEAK_STATE: u32 = 0x6278;
-/// The pending track id (`0x17` = none).
-const PEAK_TRACK: u32 = 0x6284;
+// Peak music request: `music_request_pending` (needs an update), `music_request` (0 start,
+// 2 change peak, 3/other resume, 4 stop) and `transport_track` (the pending track id).
+/// `transport_track` when no track is pending.
 const NO_TRACK: u32 = 0x17;
 
-// Music intensity.
-/// Frames the music stays held.
-const HOLD: u32 = 0x6250;
-/// Speed latched when the rider left the ground.
-const AIR_SPEED: u32 = 0x6244;
-/// Lowest height seen during the jump.
-const AIR_LOW: u32 = 0x6248;
-/// Peak height expected for the jump.
-const AIR_HIGH: u32 = 0x624c;
-/// Ambience gain written for the mixer.
-const AMBIENCE_GAIN: u32 = 0x5830;
-/// Music gain (copy of the channel gain).
-const MUSIC_GAIN: u32 = 0x60a0;
+// Music intensity (the typed audio system's fields): `jump_countdown` (frames the music stays
+// held), `jump_air_time` (speed latched when the rider left the ground), `jump_max_air_time`
+// (lowest height seen during the jump), `jump_volume_air_time` (peak height expected),
+// `wind_volume` (ambience gain written for the mixer) and `overlay_level` (music gain, a copy of
+// the channel gain).
 // --- Guest functions still called by address. --------------------------------------------------
 
 /// `BELibrary_GetInstance()` (`0x14dc80`).
@@ -138,8 +125,14 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(rd32(c, a))
 }
 
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    wr32(c, a, v.0);
+/// A float field of the audio system at `sys`.
+fn audio_f(c: &mut Cpu, sys: u32, f: impl FnOnce(&SsxAudio) -> f32) -> FpuF32 {
+    FpuF32(read_audio(c, sys, f).to_bits())
+}
+
+/// Set a float field of the audio system at `sys` (bit for bit).
+fn set_audio_f(c: &mut Cpu, sys: u32, v: FpuF32, f: impl FnOnce(&mut SsxAudio) -> &mut f32) {
+    with_audio(c, sys, |a| *f(a) = f32::from_bits(v.0));
 }
 
 /// The low word of a sign-extended `lh` (a vtable `this` delta).
@@ -225,7 +218,10 @@ pub fn ssx_audio_system_is_race_type6_to11(c: &mut Cpu) -> R<u32> {
 /// `void MusicPlayer_ClearLoopsActive(MusicPlayer* p)` (0x2b4708): clears the loops-active word
 /// at `+0x4c` of the current song (at `+0x408` of the player), if there is one.
 pub fn music_player_clear_loops_active(c: &mut Cpu, this: u32) {
-    let song = rd32(c, this.wrapping_add(0x408));
+    let song =
+        ssx3_game_base::audio::read_audio_base(c, this, ssx3_game_base::audio::MUSIC_SYS, |a| {
+            a.music_song_instance
+        });
     if song != 0 {
         wr32(c, song.wrapping_add(0x4c), 0);
     }
@@ -246,7 +242,7 @@ pub fn ssx_audio_system_play_char_select_music(c: &mut Cpu, this: u32) -> R<()> 
     gcall(c, gain_fn, [target_this, table, 0xc, gain, 1])?;
     gcall(c, MUSIC_PLAYER_SET_SONG_TAG, [player, 0x12d])?;
     let mixer = rd32(c, this.wrapping_add(MIXER));
-    let volume = rd32(c, this.wrapping_add(CHAR_SELECT_VOLUME));
+    let volume = read_audio(c, this, |a| a.front_end_music_mode) as u32;
     vcall(c, mixer, 0x20, player, &[volume])?;
     Ok(())
 }
@@ -285,17 +281,17 @@ fn peak_bank_curve(c: &mut Cpu, this: u32) -> R<()> {
 /// clear the pending track; 4 stop the music; anything else (if music is on) restart it (3 with
 /// path 0x24). Clears the dirty flag.
 pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(PEAK_DIRTY)) == 0 {
+    if read_audio(c, this, |a| a.music_request_pending) == 0 {
         return Ok(());
     }
-    let state = rd32(c, this.wrapping_add(PEAK_STATE));
+    let state = read_audio(c, this, |a| a.music_request) as u32;
     match state {
         0 => {
             if gcall(c, SSX_AUDIO_SYSTEM_IS_GAME_MUSIC_ENABLED, [this])? == 0 {
-                wr32(c, this.wrapping_add(PEAK_DIRTY), 0);
+                with_audio(c, this, |a| a.music_request_pending = 0);
                 return Ok(());
             }
-            let pending = rd32(c, this.wrapping_add(PEAK_TRACK));
+            let pending = read_audio(c, this, |a| a.transport_track) as u32;
             let category = if pending == NO_TRACK {
                 let lib = gcall(c, SSX_AUDIO_SYSTEM_GET_BE_LIBRARY, [])?;
                 let interface = gcall(c, BELIBRARY_GET_INTERFACE, [lib, 0])?;
@@ -304,7 +300,7 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
                 gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, id])?
             } else {
                 let category = gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, pending])?;
-                wr32(c, this.wrapping_add(PEAK_TRACK), NO_TRACK);
+                with_audio(c, this, |a| a.transport_track = NO_TRACK as i32);
                 category
             };
             match category {
@@ -313,17 +309,17 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
                 _ => peak_bank_gain(c, this, 3)?,
             }
             peak_bank_curve(c, this)?;
-            wr32(c, this.wrapping_add(PEAK_DIRTY), 0);
+            with_audio(c, this, |a| a.music_request_pending = 0);
             Ok(())
         }
         2 => {
             if gcall(c, SSX_AUDIO_SYSTEM_IS_GAME_MUSIC_ENABLED, [this])? == 0 {
-                wr32(c, this.wrapping_add(PEAK_DIRTY), 0);
+                with_audio(c, this, |a| a.music_request_pending = 0);
                 return Ok(());
             }
-            let pending = rd32(c, this.wrapping_add(PEAK_TRACK));
+            let pending = read_audio(c, this, |a| a.transport_track) as u32;
             if pending == NO_TRACK {
-                wr32(c, this.wrapping_add(PEAK_DIRTY), 0);
+                with_audio(c, this, |a| a.music_request_pending = 0);
                 return Ok(());
             }
             if gcall(c, SSX_AUDIO_SYSTEM_IS_TRACK_ID_GROUP4, [this, pending])? != 0 {
@@ -334,7 +330,7 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
                     [this, 0x24, 1, 0xffff_ffff, 0],
                 )?;
             } else {
-                let track = rd32(c, this.wrapping_add(PEAK_TRACK));
+                let track = read_audio(c, this, |a| a.transport_track) as u32;
                 let category = gcall(c, SSX_AUDIO_SYSTEM_TRACK_TO_CATEGORY, [this, track])?;
                 match category {
                     1 => peak_bank_gain(c, this, 1)?,
@@ -343,28 +339,28 @@ pub fn ssx_audio_system_update_peak_music(c: &mut Cpu, this: u32) -> R<()> {
                 }
                 peak_bank_curve(c, this)?;
             }
-            wr32(c, this.wrapping_add(PEAK_TRACK), NO_TRACK);
-            wr32(c, this.wrapping_add(PEAK_DIRTY), 0);
+            with_audio(c, this, |a| a.transport_track = NO_TRACK as i32);
+            with_audio(c, this, |a| a.music_request_pending = 0);
             Ok(())
         }
         4 => {
             gcall(c, SSX_AUDIO_SYSTEM_PLAY_MUSIC, [this, 0, 0, 0xffff_ffff, 0])?;
-            wr32(c, this.wrapping_add(PEAK_DIRTY), 0);
+            with_audio(c, this, |a| a.music_request_pending = 0);
             Ok(())
         }
         _ => {
             if gcall(c, SSX_AUDIO_SYSTEM_IS_GAME_MUSIC_ENABLED, [this])? == 0 {
-                wr32(c, this.wrapping_add(PEAK_DIRTY), 0);
+                with_audio(c, this, |a| a.music_request_pending = 0);
                 return Ok(());
             }
-            let state = rd32(c, this.wrapping_add(PEAK_STATE));
+            let state = read_audio(c, this, |a| a.music_request) as u32;
             let path = if state != 3 { 0 } else { 0x24 };
             gcall(
                 c,
                 SSX_AUDIO_SYSTEM_PLAY_MUSIC,
                 [this, path, 0, 0xffff_ffff, 0],
             )?;
-            wr32(c, this.wrapping_add(PEAK_DIRTY), 0);
+            with_audio(c, this, |a| a.music_request_pending = 0);
             Ok(())
         }
     }
@@ -394,7 +390,7 @@ fn music_landed(c: &mut Cpu, sys: u32, was_in_air: u32) -> R<()> {
         }
     }
     gcall(c, MUSIC_PLAYER_SET_SONG_VOLUME, [monitor, 0x7f])?;
-    let gain = rdf(c, sys.wrapping_add(MUSIC_GAIN));
+    let gain = audio_f(c, sys, |a| a.overlay_level);
     let pct = gain * FpuF32(0x42c8_0000);
     let level = sext8(pct.to_i32() as u32);
     gcall(c, MUSIC_PLAYER_SET_VOLUME_PERCENT, [monitor, level])?;
@@ -408,9 +404,9 @@ fn music_landed(c: &mut Cpu, sys: u32, was_in_air: u32) -> R<()> {
 /// and restore full volume.
 pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
     // Hold counter.
-    let hold = rd32(c, sys.wrapping_add(HOLD)) as i32;
+    let hold = read_audio(c, sys, |a| a.jump_countdown);
     if hold > 0 {
-        wr32(c, sys.wrapping_add(HOLD), (hold - 1) as u32);
+        with_audio(c, sys, |a| a.jump_countdown = hold - 1);
     }
 
     // The speed driving the intensity: the take-off speed while in a jump, 0 otherwise.
@@ -424,24 +420,26 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
         let in_air = rd32(c, GP_IN_AIR);
         if jumping {
             if in_air == 1 {
-                speed = rdf(c, sys.wrapping_add(AIR_SPEED));
+                speed = audio_f(c, sys, |a| a.jump_air_time);
             } else {
                 speed = read_air_predictor(c, air, |a| FpuF32::from_f32(a.total_air_time));
-                wr32(c, sys.wrapping_add(AIR_LOW), 0);
-                wrf(c, sys.wrapping_add(AIR_SPEED), speed);
+                with_audio(c, sys, |a| {
+                    a.jump_max_air_time = f32::from_bits(0);
+                    a.jump_air_time = f32::from_bits(speed.0);
+                });
             }
         } else if in_air == 1 {
-            speed = rdf(c, sys.wrapping_add(AIR_SPEED));
+            speed = audio_f(c, sys, |a| a.jump_air_time);
         }
     }
 
     // Channel gain, the speed threshold and whether the monitor may be driven (play).
     let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 1, 0])?;
     let threshold = rdf(c, GP_THRESHOLD);
-    let gain = rdf(c, gain_ptr);
+    let gain = c.peek_at(&[gain_ptr], |c| rdf(c, gain_ptr));
     let in_air = rd32(c, GP_IN_AIR);
     let fast = threshold.lt(speed);
-    wrf(c, sys.wrapping_add(MUSIC_GAIN), gain);
+    set_audio_f(c, sys, gain, |a| &mut a.overlay_level);
     wr32(c, GP_WAS_IN_AIR, in_air);
     wr32(c, GP_IN_AIR, 0);
     let mut play = false;
@@ -471,16 +469,16 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
 
         // In a jump: duck the music by the height ratio.
         let air = read_rider(c, rider, |x| x.air_predictor);
-        let low_seen = rdf(c, sys.wrapping_add(AIR_LOW));
+        let low_seen = audio_f(c, sys, |a| a.jump_max_air_time);
         let height = read_air_predictor(c, air, |a| FpuF32::from_f32(a.cur_air_time));
         let lower = height.lt(low_seen);
         wr32(c, GP_IN_AIR, 1);
         let low = if lower { low_seen } else { height };
         let was_in_air = rd32(c, GP_WAS_IN_AIR);
-        wrf(c, sys.wrapping_add(AIR_LOW), low);
+        set_audio_f(c, sys, low, |a| &mut a.jump_max_air_time);
         let high;
         if was_in_air != 0 {
-            high = rdf(c, sys.wrapping_add(AIR_HIGH));
+            high = audio_f(c, sys, |a| a.jump_volume_air_time);
         } else {
             let air = read_rider(c, rider, |x| x.air_predictor);
             let (h, peak) = read_air_predictor(c, air, |a| {
@@ -495,7 +493,7 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
                 h_high = half;
             }
             high = h_high + low;
-            wrf(c, sys.wrapping_add(AIR_HIGH), high);
+            set_audio_f(c, sys, high, |a| &mut a.jump_volume_air_time);
         }
 
         let k = rdf(c, GP_SPEED_K);
@@ -517,12 +515,12 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
             let music_vol = sext8(v.to_i32() as u32);
             if play {
                 let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 1, 0])?;
-                let gain = rdf(c, gain_ptr);
+                let gain = c.peek_at(&[gain_ptr], |c| rdf(c, gain_ptr));
                 let n = 0x7fu32.wrapping_sub(music_vol.wrapping_sub(0x14));
                 let scaled_gain = gain * inv;
                 let g = FpuF32::from_i32(n as i32) * scaled_gain;
                 let pct = g * FpuF32(0x42c8_0000);
-                wrf(c, sys.wrapping_add(MUSIC_GAIN), g);
+                set_audio_f(c, sys, g, |a| &mut a.overlay_level);
                 let level = sext8(pct.to_i32() as u32);
                 gcall(c, MUSIC_PLAYER_SET_VOLUME_PERCENT, [monitor, level])?;
             }
@@ -531,19 +529,19 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
             let amb_vol = sext8(v.to_i32() as u32);
             let n = 0x7fu32.wrapping_sub(amb_vol);
             let amb = FpuF32::from_i32(n as i32) * inv;
-            wrf(c, sys.wrapping_add(AMBIENCE_GAIN), amb);
+            set_audio_f(c, sys, amb, |a| &mut a.wind_volume);
             if play {
                 gcall(c, MUSIC_PLAYER_SET_SONG_VOLUME, [monitor, amb_vol])?;
             }
         } else {
             let amb = (vmax - floor) * inv;
-            wrf(c, sys.wrapping_add(AMBIENCE_GAIN), amb);
+            set_audio_f(c, sys, amb, |a| &mut a.wind_volume);
             if play {
                 let amb_vol = sext8(floor.to_i32() as u32);
                 gcall(c, MUSIC_PLAYER_SET_SONG_VOLUME, [monitor, amb_vol])?;
                 let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 1, 0])?;
-                let gain = rdf(c, gain_ptr);
-                wrf(c, sys.wrapping_add(MUSIC_GAIN), gain);
+                let gain = c.peek_at(&[gain_ptr], |c| rdf(c, gain_ptr));
+                set_audio_f(c, sys, gain, |a| &mut a.overlay_level);
                 let pct = gain * FpuF32(0x42c8_0000);
                 let level = sext8(pct.to_i32() as u32);
                 gcall(c, MUSIC_PLAYER_SET_VOLUME_PERCENT, [monitor, level])?;
@@ -552,11 +550,11 @@ pub fn ssx_audio_system_update_music_intensity(c: &mut Cpu, sys: u32) -> R<()> {
 
         // Ambience gain times the master ambience channel.
         let gain_ptr = gcall(c, SSX_AUDIO_SYSTEM_GET_CHANNEL_GAIN_PTR, [sys, 5, 0])?;
-        let master = rdf(c, gain_ptr);
-        let amb_old = rdf(c, sys.wrapping_add(AMBIENCE_GAIN));
+        let master = c.peek_at(&[gain_ptr], |c| rdf(c, gain_ptr));
+        let amb_old = audio_f(c, sys, |a| a.wind_volume);
         let was_in_air = rd32(c, GP_WAS_IN_AIR);
         let amb = amb_old * master;
-        wrf(c, sys.wrapping_add(AMBIENCE_GAIN), amb);
+        set_audio_f(c, sys, amb, |a| &mut a.wind_volume);
         if was_in_air != 0 {
             return Ok(());
         }
@@ -755,6 +753,17 @@ mod tests {
     const AIR_TAKEOFF_SPEED: u32 = 0x98;
     const AIR_PEAK: u32 = 0x9c;
     const AIR_HEIGHT: u32 = 0xa0;
+    // The audio system's raw offsets of the fixtures.
+    const CHAR_SELECT_VOLUME: u32 = 0x6290;
+    const PEAK_DIRTY: u32 = 0x6274;
+    const PEAK_STATE: u32 = 0x6278;
+    const PEAK_TRACK: u32 = 0x6284;
+    const HOLD: u32 = 0x6250;
+    const AIR_SPEED: u32 = 0x6244;
+    const AIR_LOW: u32 = 0x6248;
+    const AIR_HIGH: u32 = 0x624c;
+    const AMBIENCE_GAIN: u32 = 0x5830;
+    const MUSIC_GAIN: u32 = 0x60a0;
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, Rng};

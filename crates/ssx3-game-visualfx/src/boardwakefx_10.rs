@@ -38,6 +38,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::Src;
+use ssx3_game_base::lens::read_lens_views;
 use ssx3_game_base::race::{GameCamera, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -298,10 +299,8 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
         let four = FpuF32(0x4080_0000);
         let left = scr_x - eight;
         let top = scr_y - four;
-        let view_x = rd_f(c, view);
-        let view_y = rd_f(c, view.wrapping_add(0x4));
-        let view_w = rd_f(c, view.wrapping_add(0x8));
-        let view_h = rd_f(c, view.wrapping_add(0xc));
+        let [view_x, view_y, view_w, view_h] =
+            c.read_object::<LensFx, _>(view, |f| f.viewport).map(FpuF32);
         let clipped_left = if FpuF32::ZERO.le(left) {
             left.min(view_x + view_w - sixteen)
         } else {
@@ -378,8 +377,7 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
 
         // The horizontal screen offset in -1..1.
         let scr_x = rd_f(c, scr);
-        let view_x = rd_f(c, view);
-        let view_w = rd_f(c, view.wrapping_add(8));
+        let [view_x, _, view_w, _] = c.read_object::<LensFx, _>(view, |f| f.viewport).map(FpuF32);
         let x_scale = rd_f(c, gp.wrapping_sub(GP_X_OFFSET_SCALE));
         let rel = scr_x - view_x;
         let norm = (rel + rel).div(view_w) - FpuF32::ONE;
@@ -393,11 +391,11 @@ pub fn lens_fx_project_source(c: &mut Cpu, lens_full: u64, view_full: u64) -> R<
 
 // --- LensFX_UpdateSourceVisibility (0x2e3130). -------------------------------------------------
 
+#[cfg(test)]
 const LENS_BUSY: u32 = 0x6494;
+#[cfg(test)]
 const LENS_SOURCE_COUNT: u32 = 0x6490;
 const LENS_OCCLUSION: u32 = 0x649c;
-/// The bytes of an element or a set the query reads: the rectangles, the source and the depth.
-const QUERY_RECORD: u32 = 0x28;
 /// What a missed query stores, from the record it asked about: for a set the word there, for an
 /// element a word at the pointer there (the source of the element two lists on). The game's
 /// queries never miss.
@@ -415,13 +413,13 @@ fn occlusion_query(c: &mut Cpu, lens: u32, at: u32, out: u32) -> R<u64> {
     wr32(c, out, 0);
     let vt = c.lw(lens.wrapping_add(LENS_OCCLUSION)) as u32;
     let (delta, func) = read_slot(c, vt, 0x20);
-    c.peek_span(at, QUERY_RECORD, |c| {
-        call_full(
-            c,
-            func,
-            [sx(lens.wrapping_add(delta)), sx(at), sx(out), 0, 0, 0, 0, 0],
-        )
-    })
+    // The query (`LensFX_v04`, or the native renderer's hook) reads the record through
+    // `lens_query_record`: the typed element or set when one is live.
+    call_full(
+        c,
+        func,
+        [sx(lens.wrapping_add(delta)), sx(at), sx(out), 0, 0, 0, 0, 0],
+    )
 }
 
 /// `void LensFX_UpdateSourceVisibility(LensFX* self)` (0x2e3130): refresh how visible each
@@ -438,13 +436,13 @@ fn occlusion_query(c: &mut Cpu, lens: u32, at: u32, out: u32) -> R<u64> {
 /// else `(lists << 2)` sign-extended), which `LensFX_UpdateCallback` passes on.
 pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    let busy = c.lw(this.wrapping_add(LENS_BUSY));
+    let busy = read_lens_views(c, this, |v| v.busy) as i32 as i64 as u64;
     if busy != 0 {
         return Ok(busy);
     }
     let gp = c.g[GP][0] as u32;
     let occlusion_on = c.lw(gp.wrapping_add(GP_OCCLUSION_ON));
-    let mut count = c.lw(this.wrapping_add(LENS_SOURCE_COUNT));
+    let mut count = read_lens_views(c, this, |v| v.view_count) as i64 as u64;
     let mut v0 = occlusion_on;
 
     // Boundary: the occlusion slot writes the lent query outputs (`+0` sources, `+4` elements).
@@ -462,7 +460,7 @@ pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
                     };
                     c.with_view::<FlareSet, _>(set, |s| s.intensity = visibility);
                 }
-                count = c.lw(this.wrapping_add(LENS_SOURCE_COUNT));
+                count = read_lens_views(c, this, |v| v.view_count) as i64 as u64;
                 i = i.wrapping_add(1);
                 let more = (sx(i) as i64) < (count as i64);
                 if !more {
@@ -510,7 +508,7 @@ pub fn lens_fx_update_source_visibility(c: &mut Cpu, this_full: u64) -> R<u64> {
                     }
                 }
                 let next = list.wrapping_add(1);
-                let lists = c.lw(this.wrapping_add(LENS_SOURCE_COUNT));
+                let lists = read_lens_views(c, this, |v| v.view_count) as i64 as u64;
                 v0 = sx(next.wrapping_shl(2));
                 list = next;
                 if !((sx(next) as i64) < (lists as i64)) {
@@ -1163,11 +1161,12 @@ mod tests {
         c.bus.write64(base + 8, c.g[A1][0]);
         let before = c.bus.read32(out);
         c.bus.write32(base + 0x10, before);
-        // The query's record: its rectangles and the depth.
+        // The query's record: its rectangles and the depth, read as the production query reads
+        // it (the typed element or set when one is live).
         let at = c.g[A1][0] as u32;
-        let record = (0..10).fold(0, |h, i| {
-            fakes::mix(h ^ u64::from(c.bus.read32(at.wrapping_add(4 * i))))
-        });
+        let record = crate::lensfx_3::lens_query_record(c, at)
+            .iter()
+            .fold(0, |h, &w| fakes::mix(h ^ u64::from(w)));
         c.bus.write64(base + 0x18, record);
         let h = fakes::mix(0x2e4578u64 ^ ((n as u64) << 32) ^ MAGIC as u64);
         if h % 4 != 3 {

@@ -54,6 +54,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,6 +72,7 @@ const COLLIDE_SUBTREE: u32 = 0x0034_10c0;
 
 /// A node: eight child pointers from `+0` (the slots are visited in the order of `CHILDREN`),
 /// and the head of the object list (a linked list, `next` is the first word of an item).
+#[cfg(test)]
 const NODE_OBJECTS: u32 = 0x20;
 /// A child node has eight grandchild pointers, from `+0`.
 const GRANDCHILDREN: u32 = 8;
@@ -158,10 +160,10 @@ fn collide_list(c: &mut Cpu, ctx: u64, head: u32) -> R<()> {
 /// A child the box contains: its object list to `ctx2`, then each grandchild (read after the list
 /// and after the previous grandchild's call) to `Cell_CollideObjectsSubtree` with `ctx2` whole.
 fn collide_whole(c: &mut Cpu, child: u32, ctx2: u64) -> R<()> {
-    let head = rd32(c, plus(child, NODE_OBJECTS));
+    let head = read_cell(c, child, |n| n.lists[0]);
     collide_list(c, ctx2, head)?;
     for k in 0..GRANDCHILDREN {
-        let grand = rd32(c, plus(child, 4 * k));
+        let grand = read_cell(c, child, |n| n.children[k as usize]);
         if grand != 0 {
             call_raw(c, COLLIDE_SUBTREE, [sx(grand), ctx2, 0, 0])?;
         }
@@ -224,7 +226,7 @@ pub fn cell_collide_objects_recursive(
     cell: u32,
 ) -> R<()> {
     framed(c, FRAME, |c, buf| {
-        let head = rd32(c, plus(node, NODE_OBJECTS));
+        let head = read_cell(c, node, |n| n.lists[0]);
         collide_list(c, ctx, head)?;
         let level = rd32(c, plus(cell, CELL_LEVEL));
         if level == LEAF_LEVEL {
@@ -261,7 +263,7 @@ pub fn cell_collide_objects_recursive(
                 let v = rd32(c, plus(buf, word));
                 wr32(c, plus(buf, word), v.wrapping_add(step as u32));
             }
-            let child = rd32(c, plus(node, slot));
+            let child = read_cell(c, node, |n| n.children[(slot / 4) as usize]);
             if child == 0 || !(x.overlap[hx] && y.overlap[hy] && z.overlap[hz]) {
                 continue;
             }

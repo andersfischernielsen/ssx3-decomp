@@ -38,6 +38,7 @@ use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_player_fields, with_pla
 use ssx3_game_base::race::{
     GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
 };
+use ssx3_game_base::replay::{is_playback, replay_state};
 
 type R<T> = Result<T, Unwound>;
 
@@ -556,8 +557,7 @@ pub fn player_update_rumble(c: &mut Cpu, player: u32) -> R<()> {
     if vibration {
         let game = rd32(c, world.wrapping_add(WORLD_GAME));
         let p = c.read_object::<GameModule, _>(game, |g| g.replay);
-        let setting = rd32(c, p) as i32;
-        let low = setting != 0 && setting < 10;
+        let low = is_playback(replay_state(c, p));
         flag = (!low) as u32;
     }
     let pad = read_player_fields(c, fields, |f| f.pad);
@@ -825,6 +825,7 @@ mod tests {
     const CH_SCALE_W: u32 = 0x14c;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP, elf_image};
+    use ssx3_game_base::replay::adopt_replay;
 
     // Rider offsets the typed body reads through the named fields.
     /// The rider's AI index (`+0x86c`) and stats index (`+0xb34`).
@@ -876,8 +877,7 @@ mod tests {
     const WORLD: u32 = DATA + 0x1a000;
     const GAME: u32 = DATA + 0x1a100;
     const TABLE: u32 = DATA + 0x1b000;
-    const SETTING_PTR: u32 = DATA + 0x1a200;
-    const SETTING: u32 = DATA + 0x1a210;
+    const SETTING_PTR: u32 = DATA + 0x1f000;
     const CTRL: u32 = DATA + 0x1c000;
     const HANDLER: u32 = DATA + 0x1d000;
     const VIEW: u32 = DATA + 0x1e000;
@@ -1433,7 +1433,6 @@ mod tests {
             &|c, r, seed| {
                 set_world(c);
                 put32(c, GAME + 0x28, SETTING_PTR);
-                put32(c, SETTING_PTR, SETTING);
                 let setting = match r.next_u32() % 6 {
                     0 => 0,
                     1 => r.next_u32() % 10,
@@ -1442,7 +1441,7 @@ mod tests {
                     4 => (-(r.next_u32() as i32 % 50)) as u32,
                     _ => 9,
                 };
-                put32(c, SETTING, setting);
+                put32(c, SETTING_PTR, setting);
                 put32(c, ANS_VIBRATION, (seed % 3 != 0) as u32);
                 put32(c, PLAYER + 0xdf4, if seed % 5 == 4 { 0 } else { PAD });
                 put32(c, PLAYER + PL_RIDER, RIDER);
@@ -1455,6 +1454,9 @@ mod tests {
                 );
                 put32(c, RIDER_VT + AI_INDEX_SLOT * 8 + 4, FN_INDEX);
                 c.g[A0][0] = sx(PLAYER);
+                if seed % 2 == 1 {
+                    adopt_replay(c, SETTING_PTR);
+                }
             },
         );
     }

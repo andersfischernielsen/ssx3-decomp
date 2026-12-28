@@ -29,6 +29,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::exec::Ctx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{NashHash, with_hash};
 use ssx3_game_base::race::{Ai, GameModule};
 
 type R<T> = Result<T, Unwound>;
@@ -205,6 +206,8 @@ const OBJ_NODE_OBJECT: u32 = 0x10;
 // The game object (`cGame`, `self`) fields.
 
 /// Manager name strings (`0x0048_0000 - off`) and the ones in the `0x004a_0000` table.
+/// `NashHash::removals`: the address the Backend getter is given.
+const NASH_REMOVALS: u32 = 0xa0;
 const STR_NASH: u32 = 0x004a_0000 + 0x2a58;
 const STR_DEBUG_FONT: u32 = 0x0048_0000 - 0x4ab8;
 const STR_DATA_FONTS_DEBUGFNT: u32 = 0x0048_0000 - 0x4aa8;
@@ -306,22 +309,25 @@ pub async fn game_module_load(cx: &mut Ctx, this: u32) -> Flow {
 
     // The 168-byte Nash grid: 8 entries of 0x14 bytes, the word at +0x10 cleared.
     let grid = new(c, 0xa8, STR_NASH, 0)?;
-    for k in 0..8u32 {
-        c.sw(grid.wrapping_add(k * 0x14 + 0x10), 0);
-    }
+    c.object::<NashHash>(grid);
+    with_hash(c, grid, |h| {
+        for root in &mut h.roots {
+            root.cell = 0;
+        }
+    });
     c.object::<GameModule>(this).nash = grid;
-    c.sw(grid.wrapping_add(0xa0), 0);
-    c.sw(grid.wrapping_add(0xa4), 0);
-    let be = gcall(
-        c,
-        BE_GET_BE,
-        [
-            0xffff_ffff,
-            grid.wrapping_add(0xa0),
-            0xffff_ffff,
-            grid.wrapping_add(0xa0),
-        ],
-    )?;
+    with_hash(c, grid, |h| {
+        h.removals = 0;
+        h.fwd_diff_cache = 0;
+    });
+    let removals_at = grid.wrapping_add(NASH_REMOVALS);
+    let be = c.lend_at(&[removals_at], |c| {
+        gcall(
+            c,
+            BE_GET_BE,
+            [0xffff_ffff, removals_at, 0xffff_ffff, removals_at],
+        )
+    })?;
     let _iface0 = gcall(c, BE_GET_INTERFACE, [be, 0])?;
     let font = new(c, 0x84, STR_DEBUG_FONT, 0)?;
     let font = gcall(c, FONT_CTOR, [font, STR_DATA_FONTS_DEBUGFNT, 0])?;

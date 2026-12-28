@@ -3,10 +3,11 @@
 //! manager, the hull page and section-table objects, and the world cache's hull slots and
 //! streamer entry points.
 //!
-//! The cache and its streamer are typed ([`ssx3_game_base::section_cache`]). The other guest state
-//! stays in RAM at its original addresses and layouts (block pool fields, section allocator fields,
-//! world memory manager slot array, section table, the cache's hull slots and section states),
-//! reached through the named offsets below. Calls into code that is
+//! The cache and its streamer are typed ([`ssx3_game_base::section_cache`]), and so are the
+//! section tables, the memory manager, its section allocators and block arrays
+//! ([`ssx3_game_base::world_tables`]): each is adopted where it is constructed or allocated.
+//! A block pool is a part of the memory manager, read and changed through its bytes
+//! (`read_pool`/`with_pool`). Calls into code that is
 //! still register-level stay `gcall` calls by address; same-unit calls are included so the call
 //! logs match the generated bodies'. Floats: only the raw `f12` priority word stored by
 //! `cWorldCache_RequestHull` and the zero `f12` passed by `cWorldCache_StreamerReset` are
@@ -23,10 +24,19 @@ use crate::call::gcall;
 use crate::guest::Addr;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::guest_struct::GuestField;
 use ssx3_ee_rt::{Bus, Cpu, GuestObject};
+#[cfg(test)]
+use ssx3_game_base::section_cache::HULL_SLOTS;
 use ssx3_game_base::section_cache::{
-    FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HULL_SLOTS, MAX_SECTIONS, SECTION_STATE_SIZE,
-    SECTION_STATES, SectionCache, Streamer, cache_mut, stream_reader, streamer, streamer_mut,
+    FILE_SECTION_SIZE, FILE_SECTIONS, HULL_SLOT_SIZE, HullSlot, MAX_HULLS, SectionCache, Streamer,
+    cache_mut, hull_slot, hull_slot_address, stream_reader, streamer, streamer_mut, with_hull_slot,
+};
+
+use ssx3_game_base::world_tables::{
+    BLOCK_BYTES, BlockPool, SectionAllocator, SectionTable, TABLE_KINDS, WorldMemman, adopt_blocks,
+    adopt_words, block, read_memman, read_table, reference, reference_address, set_table_word,
+    table_word, with_block, with_memman, with_table,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -71,30 +81,31 @@ const MEMMAN_POOL_ENTRY: u32 = 0x0c;
 /// The 16-byte vector copied into both streamer views by `cWorldCache_StreamerReset`.
 const STREAMER_VIEW_SOURCE: u32 = 0x004f_f130;
 
-/// `WorldBlockPool` fields and its `0x18`-byte blocks.
+/// The bytes of a [`BlockPool`] (the pools lie one after another at the start of the memory
+/// manager, which has the section allocators' slots after them).
+const POOL_STRIDE: u32 = 0x14;
+#[cfg(test)]
 const POOL_COUNT: u32 = 0x04;
+#[cfg(test)]
 const POOL_FREE_COUNT: u32 = 0x08;
+#[cfg(test)]
 const POOL_BLOCKS: u32 = 0x0c;
+#[cfg(test)]
 const POOL_FREE_HEAD: u32 = 0x10;
+#[cfg(test)]
 const BLOCK_STRIDE: u32 = 0x18;
+#[cfg(test)]
 const BLOCK_DATA: u32 = 0x00;
-const BLOCK_SIZE: u32 = 0x04;
-const BLOCK_FLAG8: u32 = 0x08;
-const BLOCK_FLAG_C: u32 = 0x0c;
+#[cfg(test)]
 const BLOCK_USED: u32 = 0x10;
+#[cfg(test)]
 const BLOCK_NEXT: u32 = 0x14;
 
-/// `SectionAllocator` fields (`0x14` bytes).
-const ALLOC_BEGIN: u32 = 0x00;
-const ALLOC_END: u32 = 0x04;
-const ALLOC_CUR: u32 = 0x08;
-const ALLOC_A: u32 = 0x0c;
-const ALLOC_B: u32 = 0x10;
+/// The bytes of a [`SectionAllocator`].
 const ALLOC_SIZE: u32 = 0x14;
 
 /// `WorldMemman` fields: three block pools followed by 64 allocator pointers.
-const MEMMAN_POOL_STRIDE: u32 = ALLOC_SIZE;
-const MEMMAN_ALLOCATORS: u32 = 0x3c;
+const MEMMAN_ALLOCATORS: u32 = 3 * POOL_STRIDE;
 const MEMMAN_SLOTS: u32 = 64;
 
 /// `cHullPage` fields.
@@ -162,15 +173,13 @@ pub fn read_hull_page(c: &mut Cpu, addr: u32) -> HullPage {
     c.read_object::<HullPage, _>(addr, |p| *p)
 }
 
-/// `cWorldCacheTable` (section table) fields.
+/// `cWorldCacheTable` (section table): the bytes the constructor clears (the rows).
+const SECTION_TABLE_ROWS: u32 = 0x04;
+const SECTION_TABLE_ROW_BYTES: u32 = 0xe0;
+#[cfg(test)]
 const SECTION_TABLE_POOL: u32 = 0x00;
-const SECTION_TABLE_ENTRIES: u32 = 0x04;
+#[cfg(test)]
 const SECTION_TABLE_CLASSES: u32 = 28;
-const SECTION_TABLE_STRIDE: u32 = 8;
-const SECTION_TABLE_ENTRY_PTR: u32 = 0x00;
-const SECTION_TABLE_ENTRY_COUNT: u32 = 0x04;
-const SECTION_TABLE_SIZES: u32 = 0xe4;
-const SECTION_TABLE_COUNT_BYTES: u32 = 0xe0;
 
 /// Hull slot fields.
 const SLOT_STATE: u32 = 0x00;
@@ -178,13 +187,95 @@ const SLOT_LOCKED: u32 = 0x04;
 const SLOT_PAGE: u32 = 0x08;
 const SLOT_PRIORITY: u32 = 0x0c;
 const SLOT_TIME: u32 = 0x10;
+const SLOT_RELEASE: u32 = 0x14;
+
+/// Raw guest accesses that see the typed objects' words, not the stale bytes of their blocks.
+pub(crate) fn peek_lw(c: &mut Cpu, at: u32) -> u64 {
+    c.peek_span(at, 4, |c| c.lw(at))
+}
+pub(crate) fn peek_lh(c: &mut Cpu, at: u32) -> u64 {
+    c.peek_span(at, 2, |c| c.lh(at))
+}
+pub(crate) fn peek_lhu(c: &mut Cpu, at: u32) -> u64 {
+    c.peek_span(at, 2, |c| c.lhu(at))
+}
+
+/// One word of a hull slot.
+#[derive(Clone, Copy)]
+pub(crate) enum SlotWord {
+    State,
+    Pinned,
+    Page,
+    Priority,
+    LastUse,
+    ReleaseFrame,
+}
+
+impl SlotWord {
+    /// Where the word is in its slot: for an index the typed cache has no slot for.
+    fn offset(self) -> u32 {
+        match self {
+            Self::State => SLOT_STATE,
+            Self::Pinned => SLOT_LOCKED,
+            Self::Page => SLOT_PAGE,
+            Self::Priority => SLOT_PRIORITY,
+            Self::LastUse => SLOT_TIME,
+            Self::ReleaseFrame => SLOT_RELEASE,
+        }
+    }
+
+    fn get(self, s: &HullSlot) -> u32 {
+        match self {
+            Self::State => s.state,
+            Self::Pinned => s.pinned,
+            Self::Page => s.page,
+            Self::Priority => s.priority.to_bits(),
+            Self::LastUse => s.last_use,
+            Self::ReleaseFrame => s.release_frame,
+        }
+    }
+
+    fn set(self, s: &mut HullSlot, v: u32) {
+        match self {
+            Self::State => s.state = v,
+            Self::Pinned => s.pinned = v,
+            Self::Page => s.page = v,
+            Self::Priority => s.priority = f32::from_bits(v),
+            Self::LastUse => s.last_use = v,
+            Self::ReleaseFrame => s.release_frame = v,
+        }
+    }
+}
+
+/// A word of the slot of hull `index`. The numbers come from the game and the original doesn't
+/// check them: one the cache has no slot for is read from the words after the cache.
+pub(crate) fn slot_get(c: &mut Cpu, cache: u32, index: u32, word: SlotWord) -> u32 {
+    if index < MAX_HULLS {
+        return word.get(&hull_slot(c, cache, index));
+    }
+    let at = hull_slot_address(cache, index).wrapping_add(word.offset());
+    c.peek_span(at, 4, |c| c.bus.read32(at))
+}
+
+/// Write a word of the slot of hull `index`, as [`slot_get`] reads it.
+pub(crate) fn slot_set(c: &mut Cpu, cache: u32, index: u32, word: SlotWord, v: u32) {
+    if index < MAX_HULLS {
+        with_hull_slot(c, cache, index, |s| word.set(s, v));
+        return;
+    }
+    let at = hull_slot_address(cache, index).wrapping_add(word.offset());
+    c.lend_span(at, 4, |c| c.sw(at, v as u64));
+}
 
 /// The count of the objects to flag, in a section's description in the file.
 const SECTION_DESC_COUNT: u32 = 0x22;
 
 /// Section object list/entry layouts used by `FlagSectionObjects`.
+#[cfg(test)]
 const LIST_ENTRIES: u32 = 0x0c;
 const FLAG_BIT: u16 = 0x40;
+/// The kind of resource whose references are a section's objects (`+0xc` of the table).
+const SECTION_OBJECTS: u32 = 1;
 
 /// Streamer node fields.
 const NODE_LEFT: u32 = 0x50;
@@ -194,78 +285,105 @@ const SECTION_INDEX: u32 = 2;
 
 // --- World block pool. -------------------------------------------------------------------------
 
+/// The pool at `pool` (the first bytes of a [`WorldMemman`], or one of its next two pools),
+/// as it is in guest memory now.
+fn read_pool(c: &mut Cpu, pool: u32) -> BlockPool {
+    c.peek_span(pool, POOL_STRIDE, |c| {
+        let bytes = c.bus.read_bytes(pool, POOL_STRIDE as usize);
+        <BlockPool as GuestField>::from_le(&bytes)
+    })
+}
+
+/// Change the pool at `pool`: the memory manager that holds it keeps its typed fields, the
+/// pool's bytes are handed over for the change and loaded again.
+fn with_pool<R>(c: &mut Cpu, pool: u32, f: impl FnOnce(&mut BlockPool) -> R) -> R {
+    c.lend_span(pool, POOL_STRIDE, |c| {
+        let bytes = c.bus.read_bytes(pool, POOL_STRIDE as usize);
+        let mut p = <BlockPool as GuestField>::from_le(&bytes);
+        let r = f(&mut p);
+        let mut out = [0u8; POOL_STRIDE as usize];
+        GuestField::to_le(&p, &mut out);
+        c.bus.write_bytes(pool, &out);
+        r
+    })
+}
+
 /// `void* WorldBlockPool_Init(WorldBlockPool* self, int count, int blockSize)` (0x3a7598):
 /// allocate the block array and every block's buffer, then link the blocks into a free list at
 /// `+0x10`. Returns the block array pointer (left in `v0`).
 pub fn world_block_pool_init(c: &mut Cpu, this: u32, count: u32, block_size: u32) -> R<u32> {
-    c.sw(this, block_size as u64);
-    c.sw(this.wrapping_add(POOL_COUNT), count as u64);
-    c.sw(this.wrapping_add(POOL_FREE_COUNT), count as u64);
+    with_pool(c, this, |p| {
+        p.block_size = block_size;
+        p.count = count as i32;
+        p.free_count = count as i32;
+    });
 
-    let bytes = count.wrapping_mul(BLOCK_STRIDE);
+    let bytes = count.wrapping_mul(BLOCK_BYTES);
     let blocks = gcall(c, OPERATOR_NEW_NAMED, [bytes, 0x0049_4dc0, 0x2000_0000, 0])?;
-    c.sw(this.wrapping_add(POOL_BLOCKS), blocks as u64);
+    adopt_blocks(c, blocks);
+    with_pool(c, this, |p| p.blocks = blocks);
 
-    if c.lw(this.wrapping_add(POOL_COUNT)) != 0 {
+    if read_pool(c, this).count != 0 {
         let mut i: u64 = 0;
         let mut offset: u32 = 0;
         loop {
-            let block = blocks.wrapping_add(offset);
-            c.sw(block.wrapping_add(BLOCK_USED), 0);
-            let size = c.lw(this) as u32;
-            c.sw(block.wrapping_add(BLOCK_SIZE), size as u64);
-            c.sw(block.wrapping_add(BLOCK_FLAG8), 0);
-            c.sw(block.wrapping_add(BLOCK_FLAG_C), 0);
+            let at = blocks.wrapping_add(offset);
+            let size = read_pool(c, this).block_size;
+            with_block(c, at, |b| {
+                b.in_use = 0;
+                b.size = size;
+                b.used = 0;
+                b.padding = 0;
+            });
             let data = gcall(c, OPERATOR_NEW_NAMED, [size, 0x0049_4dd8, 0x2500_0000, 0])?;
-            c.sw(block.wrapping_add(BLOCK_DATA), data as u64);
 
-            let last = (c.lw(this.wrapping_add(POOL_COUNT)) as u32).wrapping_sub(1);
-            let last = sx(last);
+            let last = sx((read_pool(c, this).count as u32).wrapping_sub(1));
             let next = if i < last {
-                blocks.wrapping_add(offset.wrapping_add(BLOCK_STRIDE))
+                blocks.wrapping_add(offset.wrapping_add(BLOCK_BYTES))
             } else {
                 0
             };
-            c.sw(block.wrapping_add(BLOCK_NEXT), next as u64);
+            with_block(c, at, |b| {
+                b.data = data;
+                b.next = next;
+            });
 
             i = sx((i as u32).wrapping_add(1));
-            offset = offset.wrapping_add(BLOCK_STRIDE);
-            if i >= c.lw(this.wrapping_add(POOL_COUNT)) {
+            offset = offset.wrapping_add(BLOCK_BYTES);
+            if i >= sx(read_pool(c, this).count as u32) {
                 break;
             }
         }
     }
 
-    let array = c.lw(this.wrapping_add(POOL_BLOCKS)) as u32;
-    c.sw(this.wrapping_add(POOL_FREE_HEAD), array as u64);
+    let array = read_pool(c, this).blocks;
+    with_pool(c, this, |p| p.free_head = array);
     Ok(array)
 }
 
 /// `void WorldBlockPool_dtor(WorldBlockPool* self, int flags)` (0x3a76c0): free each block's
 /// buffer, the block array, and (when `flags & 1`) the pool itself.
 pub fn world_block_pool_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
-    let count = c.lw(this.wrapping_add(POOL_COUNT));
-    if count != 0 {
+    if read_pool(c, this).count != 0 {
         let mut i: u64 = 0;
         let mut offset: u32 = 0;
         loop {
-            let blocks = c.lw(this.wrapping_add(POOL_BLOCKS)) as u32;
-            let block = blocks.wrapping_add(offset);
-            let data = c.lw(block) as u32;
+            let blocks = read_pool(c, this).blocks;
+            let data = block(c, blocks.wrapping_add(offset)).data;
             if data != 0 {
                 let _ = gcall(c, EA_MEM_FREE, [data])?;
             }
             i = sx((i as u32).wrapping_add(1));
-            if i >= c.lw(this.wrapping_add(POOL_COUNT)) {
+            if i >= sx(read_pool(c, this).count as u32) {
                 break;
             }
-            offset = offset.wrapping_add(BLOCK_STRIDE);
+            offset = offset.wrapping_add(BLOCK_BYTES);
         }
     }
 
-    let array = c.lw(this.wrapping_add(POOL_BLOCKS));
+    let array = read_pool(c, this).blocks;
     if array != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [array as u32])?;
+        let _ = gcall(c, EA_MEM_FREE, [array])?;
     }
     let flag = flags & 1;
     if flag == 0 {
@@ -277,49 +395,54 @@ pub fn world_block_pool_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
 /// `void* WorldBlockPool_AllocBlock(WorldBlockPool* self)` (0x3a7768): pop a block from the
 /// free list, decrement the free count, mark it used, and return it.
 pub fn world_block_pool_alloc_block(c: &mut Cpu, this: u32) -> R<u32> {
-    let head = c.lw(this.wrapping_add(POOL_FREE_HEAD));
-    let count = c.lw(this.wrapping_add(POOL_FREE_COUNT));
-    let next = c.lw((head as u32).wrapping_add(BLOCK_NEXT));
-    c.sw(
-        this.wrapping_add(POOL_FREE_COUNT),
-        sx((count as u32).wrapping_sub(1)),
-    );
-    c.sw(this.wrapping_add(POOL_FREE_HEAD), next);
-    c.sw((head as u32).wrapping_add(BLOCK_USED), 1);
-    Ok(head as u32)
+    let pool = read_pool(c, this);
+    let head = pool.free_head;
+    let next = block(c, head).next;
+    with_pool(c, this, |p| {
+        p.free_count = pool.free_count.wrapping_sub(1);
+        p.free_head = next;
+    });
+    with_block(c, head, |b| b.in_use = 1);
+    Ok(head)
 }
 
 /// `void WorldBlockPool_FreeBlock(WorldBlockPool* self, void* block)` (0x3a7790): push a block
 /// onto the free list, bump the free count, and return the new count.
 pub fn world_block_pool_free_block(c: &mut Cpu, this: u32, block: u32) -> R<u32> {
-    c.sw(block.wrapping_add(BLOCK_USED), 0);
-    let old_head = c.lw(this.wrapping_add(POOL_FREE_HEAD));
-    c.sw(block.wrapping_add(BLOCK_NEXT), old_head);
-    c.sw(this.wrapping_add(POOL_FREE_HEAD), block as u64);
-    let count = (c.lw(this.wrapping_add(POOL_FREE_COUNT)) as u32).wrapping_add(1);
-    c.sw(this.wrapping_add(POOL_FREE_COUNT), sx(count));
-    Ok(count)
+    with_block(c, block, |b| b.in_use = 0);
+    let old_head = read_pool(c, this).free_head;
+    with_block(c, block, |b| b.next = old_head);
+    let count = with_pool(c, this, |p| {
+        p.free_head = block;
+        p.free_count = p.free_count.wrapping_add(1);
+        p.free_count
+    });
+    Ok(count as u32)
 }
 
 // --- Section allocator. ------------------------------------------------------------------------
 
 /// `SectionAllocator* SectionAllocator_ctor(SectionAllocator* self, void* begin, void* end)`
-/// (0x3a77b0): store begin/end and clear the cursor and counters; return the whole incoming
-/// `self` register.
+/// (0x3a77b0): store the pool and the tag and clear the chain; return the whole incoming `self`
+/// register.
 pub fn section_allocator_ctor(c: &mut Cpu, this_full: u64, begin: u32, end: u32) -> R<u64> {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(ALLOC_END), end as u64);
-    c.sw(this.wrapping_add(ALLOC_BEGIN), begin as u64);
-    c.sw(this.wrapping_add(ALLOC_CUR), 0);
-    c.sw(this.wrapping_add(ALLOC_A), 0);
-    c.sw(this.wrapping_add(ALLOC_B), 0);
+    let a = c.object::<SectionAllocator>(this);
+    a.tag = end;
+    a.pool = begin;
+    a.block_count = 0;
+    a.head = 0;
+    a.current = 0;
     Ok(this_full)
 }
 
 /// `void SectionAllocator_dtor(SectionAllocator* self, int flags)` (0x3a77d0): free all blocks
 /// and, for `flags & 1`, delete the allocator.
 pub fn section_allocator_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
-    let base = gcall(c, SECTION_ALLOCATOR_FREE_ALL, [this, flags])?;
+    // `FreeAll` walks the chain through the allocator's own bytes.
+    let base = c.lend_span(this, ALLOC_SIZE, |c| {
+        gcall(c, SECTION_ALLOCATOR_FREE_ALL, [this, flags])
+    })?;
     if flags & 1 == 0 {
         return Ok(base);
     }
@@ -327,6 +450,31 @@ pub fn section_allocator_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
 }
 
 // --- World memory manager. ---------------------------------------------------------------------
+
+/// The allocator in slot `index` of the memory manager at `memman`, or the guest word where
+/// the slot would be for an index past the 64 slots.
+fn allocator_slot(c: &mut Cpu, memman: u32, index: u32) -> u32 {
+    if index < MEMMAN_SLOTS {
+        return read_memman(c, memman, |m| m.allocators[index as usize]);
+    }
+    let at = memman
+        .wrapping_add(MEMMAN_ALLOCATORS)
+        .wrapping_add(index.wrapping_mul(4));
+    c.peek_span(at, 4, |c| c.bus.read32(at))
+}
+
+/// Set the allocator in slot `index` of the memory manager at `memman`, as [`allocator_slot`]
+/// finds it.
+fn set_allocator_slot(c: &mut Cpu, memman: u32, index: u32, value: u32) {
+    if index < MEMMAN_SLOTS {
+        with_memman(c, memman, |m| m.allocators[index as usize] = value);
+    } else {
+        let at = memman
+            .wrapping_add(MEMMAN_ALLOCATORS)
+            .wrapping_add(index.wrapping_mul(4));
+        c.lend_span(at, 4, |c| c.bus.write32(at, value));
+    }
+}
 
 /// `void* WorldMemman_ctor(WorldMemman* self)` (0x3a7a20): initialise the three block pools
 /// from `D_0044C1E0`, clear the 64 allocator slots, and return the whole incoming `self`.
@@ -343,7 +491,7 @@ pub fn world_memman_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let _ = gcall(
         c,
         WORLD_BLOCK_POOL_INIT,
-        [this.wrapping_add(MEMMAN_POOL_STRIDE), a1, a2],
+        [this.wrapping_add(POOL_STRIDE), a1, a2],
     )?;
 
     let a1 = c.lw(table.wrapping_add(0x1c)) as u32;
@@ -351,17 +499,11 @@ pub fn world_memman_ctor(c: &mut Cpu, this_full: u64) -> R<u64> {
     let _ = gcall(
         c,
         WORLD_BLOCK_POOL_INIT,
-        [this.wrapping_add(2 * MEMMAN_POOL_STRIDE), a1, a2],
+        [this.wrapping_add(2 * POOL_STRIDE), a1, a2],
     )?;
 
-    let mut at = this.wrapping_add(MEMMAN_ALLOCATORS + (MEMMAN_SLOTS - 1) * 4);
-    // The old loop starts at self+0x138 and clears 64 words down to self+0x3c.
-    let mut n: i32 = MEMMAN_SLOTS as i32;
-    while n > 0 {
-        c.sw(at, 0);
-        n -= 1;
-        at = at.wrapping_sub(4);
-    }
+    // The pools are set up (through their bytes); the manager is typed from here on.
+    c.object::<WorldMemman>(this).allocators = [0; MEMMAN_SLOTS as usize];
     Ok(this_full)
 }
 
@@ -372,11 +514,11 @@ pub fn world_memman_dtor(c: &mut Cpu, self_full: u64, flags: u32) -> R<u32> {
         let this = self_full as u32;
         let start = sx(this.wrapping_add(MEMMAN_ALLOCATORS));
         if self_full != start {
-            let mut cur = (start as u32).wrapping_sub(MEMMAN_POOL_STRIDE);
+            let mut cur = (start as u32).wrapping_sub(POOL_STRIDE);
             loop {
                 let _ = gcall(c, WORLD_BLOCK_POOL_DTOR, [cur, 0])?;
                 let more = self_full != sx(cur);
-                cur = sx(cur.wrapping_sub(MEMMAN_POOL_STRIDE)) as u32;
+                cur = sx(cur.wrapping_sub(POOL_STRIDE)) as u32;
                 if !more {
                     break;
                 }
@@ -403,27 +545,21 @@ pub fn worldmemman_create_section_allocator(
         EA_MEM_ALLOC_NAMED,
         [ALLOC_SIZE, 0x0049_4de8, 0x2000_0000, 0],
     )?;
-    let begin = this.wrapping_add(section.wrapping_mul(ALLOC_SIZE));
+    let begin = this.wrapping_add(section.wrapping_mul(POOL_STRIDE));
     let alloc = gcall(c, SECTION_ALLOCATOR_CTOR, [ptr, begin, index])?;
-    let slot = this
-        .wrapping_add(MEMMAN_ALLOCATORS)
-        .wrapping_add(index.wrapping_mul(4));
-    c.sw(slot, alloc as u64);
+    set_allocator_slot(c, this, index, alloc);
     Ok(alloc)
 }
 
 /// `void WorldMemman_FreeSectionAllocator(self, int index)` (0x3a7b98): destroy and clear the
 /// allocator in slot `index`, if present.
 pub fn world_memman_free_section_allocator(c: &mut Cpu, this: u32, index: u32) -> R<()> {
-    let slot = this
-        .wrapping_add(MEMMAN_ALLOCATORS)
-        .wrapping_add(index.wrapping_mul(4));
-    let ptr = c.lw(slot);
+    let ptr = allocator_slot(c, this, index);
     if ptr == 0 {
-        c.sw(slot, 0);
+        set_allocator_slot(c, this, index, 0);
     } else {
-        let _ = gcall(c, SECTION_ALLOCATOR_DTOR, [ptr as u32, 3])?;
-        c.sw(slot, 0);
+        let _ = gcall(c, SECTION_ALLOCATOR_DTOR, [ptr, 3])?;
+        set_allocator_slot(c, this, index, 0);
     }
     Ok(())
 }
@@ -445,6 +581,8 @@ pub fn c_hull_page_ctor(c: &mut Cpu, this_full: u64, data: u32) -> R<u64> {
         [count.wrapping_mul(4), 0x0049_4e00, 0x2000_0000, 0],
     )?;
     hull_page(c, this).entries = buffer as u32;
+    // The entries are written typed (`append_page_entry`) and read by `FreeHullPage`.
+    adopt_words(c, buffer as u32);
     Ok(this_full)
 }
 
@@ -470,59 +608,57 @@ pub fn c_hull_page_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
 /// pointer. Returns the whole incoming `self`.
 pub fn section_table_ctor(c: &mut Cpu, this_full: u64, sizes: u32) -> R<u64> {
     let this = this_full as u32;
-    c.sw(this.wrapping_add(SECTION_TABLE_SIZES), sizes as u64);
-    let _ = gcall(
-        c,
-        MEMSET,
-        [
-            this.wrapping_add(SECTION_TABLE_ENTRIES),
-            0,
-            SECTION_TABLE_COUNT_BYTES,
-        ],
+    c.object::<SectionTable>(this);
+    with_table(c, this, |t| t.counts = sizes);
+    // `memset` clears the rows through their bytes.
+    let _ = c.lend_span(
+        this.wrapping_add(SECTION_TABLE_ROWS),
+        SECTION_TABLE_ROW_BYTES,
+        |c| {
+            gcall(
+                c,
+                MEMSET,
+                [
+                    this.wrapping_add(SECTION_TABLE_ROWS),
+                    0,
+                    SECTION_TABLE_ROW_BYTES,
+                ],
+            )
+        },
     )?;
 
     let mut total: u32 = 0;
-    for i in 0..SECTION_TABLE_CLASSES {
-        let table = c.lw(this.wrapping_add(SECTION_TABLE_SIZES)) as u32;
-        let src = table.wrapping_add(i.wrapping_mul(2));
-        let count = c.lh(src);
-        let at = this
-            .wrapping_add(SECTION_TABLE_ENTRIES + SECTION_TABLE_ENTRY_COUNT)
-            .wrapping_add(i.wrapping_mul(SECTION_TABLE_STRIDE));
-        c.sw(at, count);
-        total = total.wrapping_add(count as u32);
+    for i in 0..TABLE_KINDS {
+        let count = c.lh(sizes.wrapping_add(i.wrapping_mul(2))) as u32;
+        with_table(c, this, |t| t.rows[i as usize].count = count as i32);
+        total = total.wrapping_add(count);
     }
 
     let size = total.wrapping_mul(4);
     let pool = gcall(c, OPERATOR_NEW_NAMED, [size, 0x0049_4e18, 0, 0])?;
-    c.sw(this.wrapping_add(SECTION_TABLE_POOL), pool as u64);
+    with_table(c, this, |t| t.storage = pool);
+    // The storage is cleared through its bytes, then adopted (a typed array takes no raw write).
     let _ = gcall(c, MEMSET, [pool, 0, size])?;
+    adopt_words(c, pool);
 
-    let pool = c.lw(this.wrapping_add(SECTION_TABLE_POOL)) as u32;
     let mut offset: u32 = 0;
-    for i in 0..SECTION_TABLE_CLASSES {
-        let count_at = this
-            .wrapping_add(SECTION_TABLE_ENTRIES + SECTION_TABLE_ENTRY_COUNT)
-            .wrapping_add(i.wrapping_mul(SECTION_TABLE_STRIDE));
-        let ptr_at = this
-            .wrapping_add(SECTION_TABLE_ENTRIES + SECTION_TABLE_ENTRY_PTR)
-            .wrapping_add(i.wrapping_mul(SECTION_TABLE_STRIDE));
-        let count = c.lw(count_at);
-        if count != 0 {
-            let ptr = pool.wrapping_add(offset.wrapping_mul(4));
-            c.sw(ptr_at, ptr as u64);
-            offset = offset.wrapping_add(c.lw(count_at) as u32);
+    with_table(c, this, |t| {
+        for row in &mut t.rows {
+            if row.count != 0 {
+                row.references = pool.wrapping_add(offset.wrapping_mul(4));
+                offset = offset.wrapping_add(row.count as u32);
+            }
         }
-    }
+    });
     Ok(this_full)
 }
 
 /// `void SectionTable_dtor(SectionTable* self, int flags)` (0x3a7d80): free the pool and
 /// (when `flags & 1`) delete the table.
 pub fn section_table_dtor(c: &mut Cpu, this: u32, flags: u32) -> R<u32> {
-    let pool = c.lw(this.wrapping_add(SECTION_TABLE_POOL));
+    let pool = read_table(c, this, |t| t.storage);
     if pool != 0 {
-        let _ = gcall(c, EA_MEM_FREE, [pool as u32])?;
+        let _ = gcall(c, EA_MEM_FREE, [pool])?;
     }
     let flag = flags & 1;
     if flag == 0 {
@@ -580,7 +716,7 @@ pub fn c_world_cache_create_section_table(
         .wrapping_add(index.wrapping_mul(FILE_SECTION_SIZE))
         .wrapping_add(0x20);
     let created = gcall(c, SECTION_TABLE_CTOR, [obj, entry])?;
-    c.sw(slot, created as u64);
+    set_table_word(c, slot, created);
     Ok(created)
 }
 
@@ -591,11 +727,16 @@ pub fn c_world_cache_create_section_table(
 pub fn c_world_cache_init_hull_slots(c: &mut Cpu, this: u32) -> R<u32> {
     let count = gcall(c, WORLD_CACHE_STREAMER_GET_HULL_COUNT, [streamer(this)])?;
     cache_mut(c, this).hull_count = count;
-    let slots = this.wrapping_add(HULL_SLOTS);
     for i in 0..count {
-        let at = slots.wrapping_add(i.wrapping_mul(HULL_SLOT_SIZE));
-        for word in (0..HULL_SLOT_SIZE).step_by(4) {
-            c.sw(at.wrapping_add(word), 0);
+        for word in [
+            SlotWord::State,
+            SlotWord::Pinned,
+            SlotWord::Page,
+            SlotWord::Priority,
+            SlotWord::LastUse,
+            SlotWord::ReleaseFrame,
+        ] {
+            slot_set(c, this, i, word, 0);
         }
     }
     Ok(0)
@@ -609,27 +750,21 @@ pub fn c_world_cache_request_hull(
     index: u32,
     priority_bits: u32,
 ) -> R<u32> {
-    let offset = index.wrapping_mul(HULL_SLOT_SIZE);
     let gp = c.g[GP][0] as u32;
-    let clock = c.lw(gp.wrapping_add(GP_CLOCK)) as u32;
-    let stamp = c.lw(clock.wrapping_add(CLOCK_FRAME)) as u32;
-    let base = this.wrapping_add(offset);
-    let slot = this.wrapping_add(HULL_SLOTS).wrapping_add(offset);
-    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_TIME), stamp as u64);
-    c.sw(
-        base.wrapping_add(HULL_SLOTS + SLOT_PRIORITY),
-        priority_bits as u64,
-    );
-    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_LOCKED), 0);
-    let state = c.lw(slot) as i64;
+    let clock = peek_lw(c, gp.wrapping_add(GP_CLOCK)) as u32;
+    let stamp = peek_lw(c, clock.wrapping_add(CLOCK_FRAME)) as u32;
+    slot_set(c, this, index, SlotWord::LastUse, stamp);
+    slot_set(c, this, index, SlotWord::Priority, priority_bits);
+    slot_set(c, this, index, SlotWord::Pinned, 0);
+    let state = slot_get(c, this, index, SlotWord::State) as i32 as i64;
     if state < 4 {
         if state <= 0 && state == 0 {
-            c.sw(slot, 1);
+            slot_set(c, this, index, SlotWord::State, 1);
         }
         Ok(1)
     } else {
         if state == 4 {
-            c.sw(slot, 3);
+            slot_set(c, this, index, SlotWord::State, 3);
         }
         Ok(3)
     }
@@ -638,43 +773,36 @@ pub fn c_world_cache_request_hull(
 /// `void cWorldCache_ExpireHull(cWorldCache* self, int index)` (0x3a84c8): clear the slot lock
 /// and set its time stamp to the clock frame minus the cache expiry.
 pub fn c_world_cache_expire_hull(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let offset = index.wrapping_mul(HULL_SLOT_SIZE);
     let gp = c.g[GP][0] as u32;
-    let clock = c.lw(gp.wrapping_add(GP_CLOCK)) as u32;
-    let base = this.wrapping_add(offset);
-    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_LOCKED), 0);
-    let now = c.lw(clock.wrapping_add(CLOCK_FRAME)) as u32;
+    let clock = peek_lw(c, gp.wrapping_add(GP_CLOCK)) as u32;
+    slot_set(c, this, index, SlotWord::Pinned, 0);
+    let now = peek_lw(c, clock.wrapping_add(CLOCK_FRAME)) as u32;
     let lifetime = c.read_object::<SectionCache, _>(this, |s| s.hull_lifetime);
     let diff = now.wrapping_sub(lifetime);
-    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_TIME), diff as u64);
+    slot_set(c, this, index, SlotWord::LastUse, diff);
     Ok(diff)
 }
 
 /// `void cWorldCache_SetHullPinned(cWorldCache* self, int index, int pinned)` (0x3a84f8):
 /// store the pinned word in the slot lock field; returns the 0x18 constant left in `v0`.
 pub fn c_world_cache_set_hull_pinned(c: &mut Cpu, this: u32, index: u32, pinned: u32) -> R<u32> {
-    let slot = this.wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
-    c.sw(slot.wrapping_add(HULL_SLOTS + SLOT_LOCKED), pinned as u64);
+    slot_set(c, this, index, SlotWord::Pinned, pinned);
     Ok(0x18)
 }
 
 /// `void cWorldCache_FreeHullPage(cWorldCache* self, int page)` (0x3a8528): release every
 /// resource of the slot's hull page, destroy the page, and clear the slot's page/state words.
 pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
-    let offset = page.wrapping_mul(HULL_SLOT_SIZE);
-    let page_field = this
-        .wrapping_add(offset)
-        .wrapping_add(HULL_SLOTS + SLOT_PAGE);
-    let page_ptr = c.lw(page_field) as u32;
+    let page_ptr = slot_get(c, this, page, SlotWord::Page);
     let count = read_hull_page(c, page_ptr).current;
     let mut idx = count.wrapping_sub(1);
     if (idx as i32) >= 0 {
         loop {
             let entry = read_hull_page(c, page_ptr).entry_addr(idx);
-            let b1 = c.lbu(entry.wrapping_add(1)) as u32;
-            let upper = c.lhu(entry.wrapping_add(2)) as u32;
-            let b0 = c.lbu(entry) as u32;
-            let id = b1 | (upper << 8);
+            // `{type: u8, key: u8, guid: u16}`: the resource id is the key and the guid.
+            let word = table_word(c, entry);
+            let b0 = word & 0xff;
+            let id = word >> 8;
             idx = idx.wrapping_sub(1);
             let _ = gcall(c, WORLD_CACHE_RELEASE_RESOURCE, [this, page, b0, id])?;
             if (idx as i32) < 0 {
@@ -683,46 +811,34 @@ pub fn cworldcache_free_hull_page(c: &mut Cpu, this: u32, page: u32) -> R<u32> {
         }
     }
 
-    let page_field = this
-        .wrapping_add(HULL_SLOTS + SLOT_PAGE)
-        .wrapping_add(page.wrapping_mul(HULL_SLOT_SIZE));
     let base = this.wrapping_add(page.wrapping_mul(HULL_SLOT_SIZE));
-    let page_ptr = c.lw(page_field);
+    let page_ptr = slot_get(c, this, page, SlotWord::Page) as i32 as i64 as u64;
     if page_ptr != 0 {
         let _ = gcall(c, HULL_PAGE_DTOR, [page_ptr as u32, 3])?;
     }
-    c.sw(page_field, 0);
-    c.sw(base.wrapping_add(HULL_SLOTS + SLOT_STATE), 0);
+    slot_set(c, this, page, SlotWord::Page, 0);
+    slot_set(c, this, page, SlotWord::State, 0);
     Ok(base)
 }
 
 /// `int cWorldCache_IsHullResident(cWorldCache* self, int index)` (0x3a8618): true when the
 /// slot state is 3.
 pub fn c_world_cache_is_hull_resident(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let slot = this
-        .wrapping_add(HULL_SLOTS)
-        .wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
-    let state = c.lw(slot.wrapping_add(SLOT_STATE));
+    let state = slot_get(c, this, index, SlotWord::State) as i32 as i64 as u64;
     Ok(((state ^ 3) < 1) as u32)
 }
 
 /// `int cWorldCache_IsHullFree(cWorldCache* self, int index)` (0x3a8638): true when the slot
 /// state is 0.
 pub fn c_world_cache_is_hull_free(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let slot = this
-        .wrapping_add(HULL_SLOTS)
-        .wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
-    let state = c.lw(slot.wrapping_add(SLOT_STATE));
+    let state = slot_get(c, this, index, SlotWord::State) as i32 as i64 as u64;
     Ok((state < 1) as u32)
 }
 
 /// `void cWorldCache_SetHullResident(cWorldCache* self, int index)` (0x3a8650): set the slot
 /// state to 3; returns the 0x18 constant left in `v0`.
 pub fn c_world_cache_set_hull_resident(c: &mut Cpu, this: u32, index: u32) -> R<u32> {
-    let slot = this
-        .wrapping_add(HULL_SLOTS)
-        .wrapping_add(index.wrapping_mul(HULL_SLOT_SIZE));
-    c.sw(slot.wrapping_add(SLOT_STATE), 3);
+    slot_set(c, this, index, SlotWord::State, 3);
     Ok(0x18)
 }
 
@@ -735,22 +851,14 @@ pub fn c_world_cache_flag_section_objects(c: &mut Cpu, this: u32, section: u32) 
     let table_base = c.lw(file.wrapping_add(FILE_SECTIONS)) as u32;
     let entry = table_base.wrapping_add(section.wrapping_mul(FILE_SECTION_SIZE));
     let count = c.lh(entry.wrapping_add(SECTION_DESC_COUNT));
-    let list = c.lw(lists.wrapping_add(section.wrapping_mul(4))) as u32;
+    let list = table_word(c, lists.wrapping_add(section.wrapping_mul(4)));
     if count == 0 {
         return Ok(entry);
     }
     let mut i: u64 = 0;
     let mut last: u32;
     loop {
-        let entries = c.lw(list.wrapping_add(LIST_ENTRIES)) as u32;
-        let entry_at = entries.wrapping_add((i as u32).wrapping_mul(4));
-        let word = c.lw(entry_at) as u32;
-        let shifted = word >> 8;
-        let target = if shifted != 0 {
-            shifted.wrapping_mul(4)
-        } else {
-            0
-        };
+        let target = reference_address(reference(c, list, SECTION_OBJECTS, i as u32));
         let value = (c.lhu(target.wrapping_add(0xa)) as u32) | (FLAG_BIT as u32);
         i = i.wrapping_add(1);
         let more = i < count;
@@ -785,8 +893,9 @@ pub fn cworldcache_streamer_reset(c: &mut Cpu, this: u32) -> R<u32> {
     s.hulls = 0;
     s.bounds_min = source;
     s.bounds_max = source;
-    for word in (0..MAX_SECTIONS * SECTION_STATE_SIZE).step_by(4) {
-        c.sw(this.wrapping_add(SECTION_STATES + word), 0);
+    for state in &mut s.section_states {
+        state.state = 0;
+        state.priority = 0.0;
     }
 
     for i in 0..2u32 {

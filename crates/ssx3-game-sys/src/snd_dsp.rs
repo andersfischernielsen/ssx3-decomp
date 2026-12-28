@@ -19,6 +19,7 @@
 use crate::abi::{arg, div, farg, mult, ret, set_fret, set_ret};
 use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, madd4, mul4, sub4};
+use crate::snd_state::max_banks;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::float;
@@ -1056,7 +1057,9 @@ const STRETCH_DRAIN: u32 = 0x003c_adf0;
 const LOWPASS_PROCESS: u32 = 0x003c_a7b8;
 const FIR_HIGHPASS_PROCESS: u32 = 0x003c_a900;
 
-/// The segment count limit of the SPU memory manager (`0x510000 - 0x56f0`, `u16`).
+#[cfg(test)]
+/// The segment count limit of the SPU memory manager (`0x510000 - 0x56f0`, `u16`: the settings'
+/// `maxbanks`).
 const SPUMEM_MAX: u32 = 0x0050_a910;
 
 /// A DSP node: the free callback (`+4`), the two input links (`+8`, `+0xc`), the two output links
@@ -1149,7 +1152,7 @@ pub fn spu_mem_alloc(c: &mut Cpu, kind: u32, size: u32) -> R<u32> {
         return gcall(c, SIF_ALLOC_IOP_HEAP, [size.wrapping_add(0x40)]);
     }
     let count = lhu(c, SPU_STATE + SPUMEM_COUNT);
-    if count >= lhu(c, SPUMEM_MAX) {
+    if count >= max_banks(c) {
         return Ok(0);
     }
     let units = (size.wrapping_add(0x3f) as i32) >> 6;

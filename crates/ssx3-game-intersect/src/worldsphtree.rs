@@ -3,8 +3,10 @@
 //! destructor, box overlap, diameter, transform, the two triangle tests, the tree and box tests
 //! and the overlap list's volume query (`OverlapList_CollideVolume`).
 //!
-//! The volumes, cells, nodes, objects, vtables and hit records keep their guest layout (the
-//! register-level callers and the virtual methods read them) through the named offsets below.
+//! The spatial hash is typed (`ssx3_game_base::nash`: the hash's cache pointer through
+//! `read_hash`). The volumes, cells, nodes, objects, vtables and hit records keep their guest
+//! layout (the register-level callers and the virtual methods read them) through the named
+//! offsets below.
 //! The calls the old bodies make stay `gcall`s by address (the sphere tree walks, the node cache
 //! lookup, the object hit test, the instance walk and the delete) or calls through the object's
 //! vtable, with every register those callees read as whole 64-bit words: `a0`..`a3`, `t0`..`t3`
@@ -30,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_hash;
 use ssx3_game_base::race::{OverlapKind, OverlapList, overlaps};
 
 type R<T> = Result<T, Unwound>;
@@ -102,7 +105,9 @@ const OBJ_MAX: u32 = 0x164;
 const VSLOT_TEST: u32 = 0x160;
 const VSLOT_BOX: u32 = 0x168;
 
-/// The cell tree of an overlap list has the node cache at `+0xa4`.
+/// Test fixtures: the cell tree of an overlap list has the node cache at `+0xa4`
+/// (`NashHash::fwd_diff_cache`).
+#[cfg(test)]
 const OWNER_CACHE: u32 = 0xa4;
 /// The query volume's bounds: the first box corner (`+0x20`) and the second (`+0x30`).
 const Q_MAX: u32 = 0x20;
@@ -519,7 +524,7 @@ fn overlap_list_collide_volume(
                     FpuF32::lt,
                 )
             {
-                let cache = sx(rd32(c, nash.wrapping_add(OWNER_CACHE)));
+                let cache = sx(read_hash(c, nash, |h| h.fwd_diff_cache));
                 gcall64(
                     c,
                     NODE_FOR_OBJECT,

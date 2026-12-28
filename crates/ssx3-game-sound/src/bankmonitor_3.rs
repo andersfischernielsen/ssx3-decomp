@@ -5,9 +5,11 @@
 //! volume/lookup helpers, the PATH event queue service, the PATH track lookup and the SPCH part
 //! table callback.
 //!
-//! The music player, song instances, bank monitors, speech system, PATH platform table, PATH
-//! players and the SPCH hook table stay in guest RAM at their addresses and layout because other
-//! areas are still register-level; fields are accessed through named offsets. Calls to other
+//! The music player's, the speech system's and the bank monitor's own fields (`cMusicSys`,
+//! `cSpeechSys`, `cBankMonitor`, `cSndPlayOpts` inside `cSSXAudio`) are typed
+//! (`ssx3_game_base::audio::SsxAudio`). Song instances, bank monitor instances, the PATH platform
+//! table, PATH players and the SPCH hook table stay in guest RAM at their addresses and layout
+//! because other areas are still register-level; fields are accessed through named offsets. Calls to other
 //! functions stay calls by address (SongInstance_GetDuckToLoops in this file, too), but for the
 //! query [`bank_type`] and the formatting of a path, which run here.
 //!
@@ -30,11 +32,16 @@ use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call::{self, call_words, loop_head, put_text};
 use crate::ps2f::FpuF32;
-use crate::sound_state::BankMonitorInstance;
+use crate::sound_state::{BankMonitorInstance, INSTANCE_SOURCE, member_fn_from_words};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    BANK_MONITOR, MUSIC_SYS, MemberFn, SPEECH_SYS, SsxAudio, read_audio, read_audio_base,
+    with_audio_base,
+};
+use ssx3_game_base::pathfinder::{read_player, read_request, with_player};
 use ssx3_game_sys::printf::Arg;
 use ssx3_game_sys::speech::bank_type;
 
@@ -73,11 +80,14 @@ const SNDMIDI_STOP: u32 = 0x003b_9920;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
-/// `MusicPlayer`: the current song instance (`+0x408`), the playing flag (`+0x418`). The song
+/// `MusicPlayer` (`cMusicSys`, typed: `ssx3_game_base::audio::SsxAudio`'s `music_*` fields): the
+/// current song instance (`+0x408`), the playing flag (`+0x418`). The song
 /// instance's fields used here: the base pointer (`+0`), the loop-name offset (`+0x34`), the
 /// loop-load flag (`+0x38`), the loop count (`+0x40` of the first word's target), the duck count
 /// (`+0x94`), the sed value (`+0x98`), the tag (`+0x58`), and its name at `+0x60`.
+#[cfg(test)]
 const MP_SONG: u32 = 0x408;
+#[cfg(test)]
 const MP_ACTIVE: u32 = 0x418;
 const SONG_FIELD0: u32 = 0x0;
 const SONG_LOOP_OFFSET: u32 = 0x34;
@@ -89,9 +99,7 @@ const SONG_FIELD50: u32 = 0x50;
 const SONG_FIELD5C: u32 = 0x5c;
 const SONG_DUCK_TO_LOOPS: u32 = 0x94;
 const SONG_SED_VALUE: u32 = 0x98;
-const SONG_SELECTED_INDEX: u32 = 0x3f0;
 const SONG_SELECTED_TABLE: u32 = 0x4;
-const SONG_ENABLE_MASK: u32 = 0x3f8;
 const SONG_SELECTED_SED: u32 = 0x98;
 /// The format of a loop's path: the song's prefix and the loop's name (`"%s%s"`).
 const LOOP_FORMAT: u32 = 0x004a_36e0;
@@ -99,38 +107,46 @@ const LOOP_FORMAT: u32 = 0x004a_36e0;
 const CONFIG_LOOP_NAMES: u32 = 0x44;
 const LOOP_NAME_SIZE: u32 = 0x20;
 
-/// `MusicPlayer_LoadSongData`: the file size word (`+0x5434`) and the async handle (`+0x5438`).
-const MP_SONG_FILE_SIZE: u32 = 0x5434;
-const MP_SONG_FILE_HANDLE: u32 = 0x5438;
-
-/// `BankMonitor`: the current option slot (`+0x1c`), the inline source positions (`+0x24`), the
+/// `BankMonitor` (typed: the `opts_*`, `bank_monitor_*` fields of `SsxAudio`; the offsets below
+/// are for the fixtures and the out-of-range fallbacks): the current option slot (`+0x1c`), the inline source positions (`+0x24`), the
 /// static-position flags (`+0x34`), the parameter callback table (`+0x3c`), the inline parameter
 /// pairs (`+0x40`), the per-slot tables (`+0x60`..`+0x84`), the re-entry count (`+0x8dc`) and the
 /// 64 instances of 0xc0 bytes (`+0x8ec`).
+#[cfg(test)]
 const BM_KIND: u32 = 0x1c;
 const BM_SOURCES: u32 = 0x24;
+#[cfg(test)]
 const BM_TABLE_FADE: u32 = 0x34;
+#[cfg(test)]
 const BM_TABLE_SLOT: u32 = 0x3c;
 const BM_PARAMS: u32 = 0x40;
+#[cfg(test)]
 const BM_TABLE_80: u32 = 0x60;
+#[cfg(test)]
 const BM_TABLE_84: u32 = 0x64;
+#[cfg(test)]
 const BM_TABLE_88: u32 = 0x68;
+#[cfg(test)]
 const BM_TABLE_8C: u32 = 0x6c;
+#[cfg(test)]
 const BM_TABLE_94: u32 = 0x74;
+#[cfg(test)]
 const BM_TABLE_98: u32 = 0x78;
+#[cfg(test)]
 const BM_TABLE_9C: u32 = 0x7c;
+#[cfg(test)]
 const BM_TABLE_A0: u32 = 0x80;
+#[cfg(test)]
 const BM_TABLE_A4: u32 = 0x84;
+#[cfg(test)]
 const BM_ADD_COUNT: u32 = 0x8dc;
+#[cfg(test)]
 const BM_INSTANCES: u32 = 0x8ec;
 const BM_INSTANCE_SIZE: u32 = 0xc0;
 
-/// A `BankMonitor` instance: type (`+0`), handle (`+4`), active flag (`+8`), close state (`+0x58`),
-/// slot (`+0x60`), base volume (`+0x64`), position pointer (`+0x68`), copied position (`+0x70`),
-/// floats/words/params written by `AddInstance` (`+0x80`..`+0xa8`), close state (`+0x58`).
+/// A `BankMonitor` instance's close state (`+0x58`), for the fixtures.
 #[cfg(test)]
 const BMI_CLOSE_LOCKED: u32 = 0x58;
-const BMI_SOURCE_COPY: u32 = 0x70;
 /// "Out of BankMonitor instances" warning message (`bxLogPrintf` format string).
 const BM_FULL_MESSAGE: u32 = 0x0048_3250;
 const MINUS_ONE_F32: u32 = 0xbf80_0000;
@@ -138,25 +154,38 @@ const MINUS_ONE_F32: u32 = 0xbf80_0000;
 /// `SPCHI_hooks` callback slot at `0x450000 - 0x70 + 8`.
 const SPCH_HOOKS_B040_CB: u32 = 0x0044_ff98;
 
-/// `PATH_PlatTrack` tables: the player records at `0x4d3e98`, fields stream handle (`+0`), pending
-/// volume (`+8`), current volume (`+0xc`), sound flag (`+0x64`), dirty flag (`+0x65`), sound channel
-/// pointer (`+0x6c`), the 24 path-player slots at `0x517610` (0x928 bytes each, class mask `+0x30`,
-/// loaded word `+0x34`, voices `+0x58`), and the selected PATH player (`+0xbe0` state pointer,
-/// `+0xbc8` tick, queues `+0xdc`, queue count `+0x91c`).
+/// `PATH_PlatTrack` tables: the player pointers at `0x4d3e98` (the players and their requests are
+/// `ssx3_game_base::pathfinder::PathPlayer`/`PathRequest`; the offsets below are the fixtures'),
+/// the 24 path-player slots at `0x517610` (0x928 bytes each, class mask `+0x30`, loaded word
+/// `+0x34`, voices `+0x58`), and the selected PATH player (`+0xbe0` state pointer, `+0xbc8` tick,
+/// queues `+0xdc`, queue count `+0x91c`).
 const PLAT_PLAYERS: u32 = 0x004d_3e98;
+#[cfg(test)]
 const PLAT_HANDLE: u32 = 0x0;
+#[cfg(test)]
 const PLAT_PENDING: u32 = 0x8;
+#[cfg(test)]
 const PLAT_CURRENT: u32 = 0xc;
+#[cfg(test)]
 const PLAT_IS_SOUND: u32 = 0x64;
+#[cfg(test)]
 const PLAT_DIRTY: u32 = 0x65;
+#[cfg(test)]
 const PLAT_SOUND: u32 = 0x6c;
+#[cfg(test)]
 const PLAT_MON_VALUE: u32 = 0x54;
+#[cfg(test)]
 const PLAT_MON_STALE: u32 = 0x65;
+#[cfg(test)]
 const PLAT_MON_SUB_COUNT: u32 = 0x66;
+#[cfg(test)]
 const PLAT_MON_SUBS: u32 = 0x6c;
 const PLAT_SUB_SIZE: u32 = 0xc;
+#[cfg(test)]
 const PLAT_SUB_HANDLE: u32 = 0x4;
+#[cfg(test)]
 const PLAT_SUB_VALUE: u32 = 0x8;
+#[cfg(test)]
 const AUDIO_ENABLED: u32 = 0x6280;
 
 const PATH_SLOTS: u32 = 0x0051_7610;
@@ -180,6 +209,7 @@ const PATH_SERVICE_END: u32 = 0x003d_1f80;
 /// Speech system: the instance array at `+4`; a speech instance's stream slot at `+4`; the global
 /// speech-system pointer at `gp + 0x6c4`, whose first word is the stream array. A stream in state 1
 /// with less than 500 ms left is ready.
+#[cfg(test)]
 const SPEECH_INSTANCES: u32 = 0x4;
 const SPEECH_STREAM_SLOT: u32 = 0x4;
 const SPEECH_GP: u32 = 0x6c4;
@@ -214,11 +244,63 @@ fn gp(c: &Cpu, off: u32) -> u32 {
     (c.g[GP][0] as u32).wrapping_add(off)
 }
 
-/// `table[kind]` word at `this + field` (the kind is re-read from `this + 0x1c` each time).
-fn kind_word(c: &mut Cpu, this: u32, field: u32) -> u32 {
-    let kind = rd32(c, this.wrapping_add(BM_KIND));
-    let base = rd32(c, this.wrapping_add(field));
-    rd32(c, base.wrapping_add(kind.wrapping_shl(2)))
+/// A field of the audio system's music base (`this` is the `cMusicSys` base, the music player).
+fn music<R>(c: &mut Cpu, this: u32, f: impl FnOnce(&SsxAudio) -> R) -> R {
+    read_audio_base(c, this, MUSIC_SYS, f)
+}
+
+/// `mSongInstance`: the music player's current song instance, 0 for none.
+fn song_instance(c: &mut Cpu, this: u32) -> u32 {
+    music(c, this, |a| a.music_song_instance)
+}
+
+/// `mSongPlaying`: whether the music player is active.
+fn song_playing(c: &mut Cpu, this: u32) -> bool {
+    music(c, this, |a| a.music_song_playing != 0)
+}
+
+/// A field of the audio system's bank monitor (`this` is the `cBankMonitor` base).
+fn monitor<R>(c: &mut Cpu, this: u32, f: impl FnOnce(&SsxAudio) -> R) -> R {
+    read_audio_base(c, this, BANK_MONITOR, f)
+}
+
+/// `mInst`: the sound type the monitor is working on.
+fn monitor_kind(c: &mut Cpu, this: u32) -> u32 {
+    monitor(c, this, |a| a.opts_inst as u32)
+}
+
+/// `table[kind]` word of the table that `field` of the monitor's play options points to (the
+/// kind is re-read each time). The table can be a part of a typed object: it is read through a
+/// window.
+fn kind_word(c: &mut Cpu, this: u32, field: fn(&SsxAudio) -> u32) -> u32 {
+    let kind = monitor_kind(c, this);
+    let base = monitor(c, this, field);
+    let at = base.wrapping_add(kind.wrapping_shl(2));
+    c.peek_at(&[at], |c| rd32(c, at))
+}
+
+/// `mPosition[kind]`: the source position of sound type `kind`.
+fn monitor_source(c: &mut Cpu, this: u32, kind: u32) -> u32 {
+    match monitor(c, this, |a| a.opts_position.get(kind as usize).copied()) {
+        Some(source) => source,
+        None => rd32(
+            c,
+            this.wrapping_add(BM_SOURCES)
+                .wrapping_add(kind.wrapping_shl(2)),
+        ),
+    }
+}
+
+/// `mCallback[kind]`, the 8 bytes at `this + 0x40 + kind * 8` (past the typed table: the guest
+/// words).
+fn monitor_callback(c: &mut Cpu, this: u32, kind: u32) -> MemberFn {
+    let typed = monitor(c, this, |a| a.opts_callback.get(kind as usize).copied());
+    typed.unwrap_or_else(|| {
+        let pair = this.wrapping_add(kind.wrapping_shl(3));
+        let lo = c.lwu(pair.wrapping_add(BM_PARAMS)) as u32;
+        let hi = c.lwu(pair.wrapping_add(BM_PARAMS + 4)) as u32;
+        member_fn_from_words(lo, hi)
+    })
 }
 
 // --- Music player / song instance leaves and calls. --------------------------------------------
@@ -227,19 +309,19 @@ fn kind_word(c: &mut Cpu, this: u32, field: u32) -> u32 {
 /// pick one at random and start loading its sound bank.
 pub fn music_player_load_loop_bank(c: &mut Cpu, this: u32) -> R<()> {
     const LOAD_ID: u64 = 0x100;
-    let song = c.lw(this.wrapping_add(MP_SONG));
+    let song = song_instance(c, this);
     if song == 0 {
         return Ok(());
     }
-    let config = rd32(c, (song as u32).wrapping_add(SONG_FIELD0));
+    let config = rd32(c, song.wrapping_add(SONG_FIELD0));
     let loops = rd32(c, config.wrapping_add(SONG_LOOP_COUNT));
-    let bank = c.lw((song as u32).wrapping_add(SONG_LOOP_OFFSET));
+    let bank = c.lw(song.wrapping_add(SONG_LOOP_OFFSET));
     if loops == 0 {
         return Ok(());
     }
     guest_call::with_stack(c, 0x130, |c| {
-        let index = call_words(c, SONG_INSTANCE_PICK_RANDOM_LOOP, &[song])? as u32;
-        let song = rd32(c, this.wrapping_add(MP_SONG));
+        let index = call_words(c, SONG_INSTANCE_PICK_RANDOM_LOOP, &[u64::from(song)])? as u32;
+        let song = song_instance(c, this);
         let config = rd32(c, song.wrapping_add(SONG_FIELD0));
         let name = config
             .wrapping_add(CONFIG_LOOP_NAMES)
@@ -250,7 +332,7 @@ pub fn music_player_load_loop_bank(c: &mut Cpu, this: u32) -> R<()> {
         let root = rd32(c, this);
         let monitor = c.lw(root);
         call_words(c, SND_BANK_LOAD_2, &[monitor, bank, path, LOAD_ID])?;
-        let song = rd32(c, this.wrapping_add(MP_SONG));
+        let song = song_instance(c, this);
         wr32(c, song.wrapping_add(SONG_LOOP_LOADED), 1);
         Ok(())
     })
@@ -259,7 +341,7 @@ pub fn music_player_load_loop_bank(c: &mut Cpu, this: u32) -> R<()> {
 /// `int MusicPlayer_SetSongField50(MusicPlayer* self)` (0x2b46d0): sets the current song's
 /// `+0x50` word to 1 when there is one; returns 1.
 pub fn music_player_set_song_field50(c: &mut Cpu, this: u32) -> u32 {
-    let song = rd32(c, this.wrapping_add(MP_SONG));
+    let song = song_instance(c, this);
     if song != 0 {
         wr32(c, song.wrapping_add(SONG_FIELD50), 1);
     }
@@ -269,7 +351,7 @@ pub fn music_player_set_song_field50(c: &mut Cpu, this: u32) -> u32 {
 /// `int MusicPlayer_AreLoopsActive(MusicPlayer* this)` (0x2b46e8): the flag at `+0x4c` of the
 /// active stream, or 0 when there is none.
 pub fn music_player_are_loops_active(c: &mut Cpu, this: u32) -> u32 {
-    let stream = rd32(c, this.wrapping_add(MP_SONG));
+    let stream = song_instance(c, this);
     if stream == 0 {
         0
     } else {
@@ -286,10 +368,10 @@ pub fn song_instance_get_duck_to_loops(c: &mut Cpu, this: u32) -> u32 {
 /// `int MusicPlayer_GetDuckToLoops(MusicPlayer* self)` (0x2b4878): 1 while no song is playing or
 /// the instance is missing, else the song's own duck-to-loops value.
 pub fn music_player_get_duck_to_loops(c: &mut Cpu, this: u32) -> R<u32> {
-    if rd32(c, this.wrapping_add(MP_ACTIVE)) == 0 {
+    if !song_playing(c, this) {
         return Ok(1);
     }
-    let song = rd32(c, this.wrapping_add(MP_SONG));
+    let song = song_instance(c, this);
     if song == 0 {
         return Ok(1);
     }
@@ -305,22 +387,28 @@ pub fn song_instance_get_sed_value(c: &mut Cpu, this: u32) -> u32 {
 /// `int MusicPlayer_GetSelectedSongSedValue(MusicPlayer* mp)` (0x2b4908): the sed value of the
 /// currently selected song.
 pub fn music_player_get_selected_song_sed_value(c: &mut Cpu, this: u32) -> u32 {
-    let index = rd32(c, this.wrapping_add(SONG_SELECTED_INDEX));
-    let at = this
-        .wrapping_add(index.wrapping_shl(2))
-        .wrapping_add(SONG_SELECTED_TABLE);
-    let song = rd32(c, at);
+    let index = music(c, this, |a| a.music_current_song_num) as u32;
+    let typed = music(c, this, |a| {
+        a.music_song_config.get(index as usize).copied()
+    });
+    // An index past the table reads the words after it (or the virtual-base pointer before it).
+    let song = typed.unwrap_or_else(|| {
+        let at = this
+            .wrapping_add(index.wrapping_shl(2))
+            .wrapping_add(SONG_SELECTED_TABLE);
+        rd32(c, at)
+    });
     rd32(c, song.wrapping_add(SONG_SELECTED_SED))
 }
 
 /// `float MusicPlayer_GetMsToNextBeat(MusicPlayer* self)` (0x2b4920): milliseconds to the next
 /// beat of the playing song, 0 while idle.
 pub fn music_player_get_ms_to_next_beat(c: &mut Cpu, this: u32) -> R<u32> {
-    if rd32(c, this.wrapping_add(MP_ACTIVE)) == 0 {
+    if !song_playing(c, this) {
         return Ok(0);
     }
     gcall(c, SND_LOCK, [this])?;
-    let song = rd32(c, this.wrapping_add(MP_SONG));
+    let song = song_instance(c, this);
     gcall(c, SONG_INSTANCE_GET_MS_TO_NEXT_BEAT, [song])?;
     let value = c.f[0];
     gcall(c, SND_UNLOCK, [])?;
@@ -330,8 +418,8 @@ pub fn music_player_get_ms_to_next_beat(c: &mut Cpu, this: u32) -> R<u32> {
 /// `void MusicPlayer_SetSongTag(MusicPlayer* this, int tag)` (0x2b49c0): store `tag` at `+0x58`
 /// of the current song, when the player has one and is active.
 pub fn music_player_set_song_tag(c: &mut Cpu, this: u32, tag: u32) {
-    if rd32(c, this.wrapping_add(MP_ACTIVE)) != 0 {
-        let song = rd32(c, this.wrapping_add(MP_SONG));
+    if song_playing(c, this) {
+        let song = song_instance(c, this);
         if song != 0 {
             wr32(c, song.wrapping_add(SONG_TAG), tag);
         }
@@ -341,8 +429,8 @@ pub fn music_player_set_song_tag(c: &mut Cpu, this: u32, tag: u32) {
 /// `int MusicPlayer_GetSongTag(MusicPlayer* self)` (0x2b49e0): the current song's tag, or -1 while
 /// the player holds no tagged song.
 pub fn music_player_get_song_tag(c: &mut Cpu, this: u32) -> u32 {
-    if rd32(c, this.wrapping_add(MP_ACTIVE)) != 0 {
-        let song = rd32(c, this.wrapping_add(MP_SONG));
+    if song_playing(c, this) {
+        let song = song_instance(c, this);
         if song != 0 {
             return rd32(c, song.wrapping_add(SONG_TAG));
         }
@@ -353,7 +441,7 @@ pub fn music_player_get_song_tag(c: &mut Cpu, this: u32) -> u32 {
 /// `void MusicPlayer_SetSongField5c(MusicPlayer* this, int value)` (0x2b4a08): store `value` at
 /// `+0x5c` of the current song, when there is one.
 pub fn music_player_set_song_field5c(c: &mut Cpu, this: u32, value: u32) {
-    let song = rd32(c, this.wrapping_add(MP_SONG));
+    let song = song_instance(c, this);
     if song != 0 {
         wr32(c, song.wrapping_add(SONG_FIELD5C), value);
     }
@@ -363,16 +451,16 @@ pub fn music_player_set_song_field5c(c: &mut Cpu, this: u32, value: u32) {
 /// pending load, then load the buffer either through the async file handle (mode 0) or directly
 /// into the engine file.
 pub fn music_player_load_song_data(c: &mut Cpu, this: u32, file: u32, mode: u64) -> R<()> {
-    let handle = rd32(c, this.wrapping_add(MP_SONG_FILE_HANDLE));
+    let handle = music(c, this, |a| a.music_mpf_file_handle);
     if handle != 0 {
         gcall(c, ASYNC_FILE_CANCEL, [handle])?;
-        let handle = rd32(c, this.wrapping_add(MP_SONG_FILE_HANDLE));
+        let handle = music(c, this, |a| a.music_mpf_file_handle);
         gcall(c, ASYNC_FILE_GET_RESULT, [handle, 0, 0])?;
     }
-    let size_field = rd32(c, this.wrapping_add(MP_SONG_FILE_SIZE));
+    let size_field = music(c, this, |a| a.music_mpf_file);
     if mode == 0 {
         let handle = gcall(c, ASYNC_FILE_LOADAT, [file, size_field, 0x6400])?;
-        wr32(c, this.wrapping_add(MP_SONG_FILE_HANDLE), handle);
+        with_audio_base(c, this, MUSIC_SYS, |a| a.music_mpf_file_handle = handle);
     } else {
         gcall(c, EA_FILE_LOAD_FILE_INTO_EX, [file, size_field, 0x6400])?;
     }
@@ -385,7 +473,7 @@ pub fn music_player_is_song_data_loaded(c: &mut Cpu, this: u32, force: u64) -> R
     if force != 0 {
         return Ok(1);
     }
-    let handle = rd32(c, this.wrapping_add(MP_SONG_FILE_HANDLE));
+    let handle = music(c, this, |a| a.music_mpf_file_handle);
     if handle == 0 {
         return Ok(0);
     }
@@ -397,19 +485,29 @@ pub fn music_player_is_song_data_loaded(c: &mut Cpu, this: u32, force: u64) -> R
 /// `bool MusicPlayer_IsCurrentSongEnabled(MusicPlayer* mp)` (0x2b4af0): whether the bit for the
 /// current song is set in the 64-bit enable mask at `+0x3f8`.
 pub fn music_player_is_current_song_enabled(c: &mut Cpu, this: u32) -> u32 {
-    let bit = c.lw(this.wrapping_add(SONG_SELECTED_INDEX));
-    let mask = c.ld(this.wrapping_add(SONG_ENABLE_MASK));
-    ((mask >> ((bit & 63) as u32)) & 1) as u32
+    let (bit, mask) = music(c, this, |a| {
+        (a.music_current_song_num as u32, a.music_active_map)
+    });
+    ((mask >> (bit & 63)) & 1) as u32
 }
 
 /// `void BankMonitor_SetParamCallback(BankMonitor* m, void* cb, ...)` (0x2b9ce0): store `cb`
 /// unaligned at `m + (*(m+0x1c) << 3) + 0x40`.
 pub fn bank_monitor_set_param_callback(c: &mut Cpu, this: u32, callback: u64) {
-    let kind = rd32(c, this.wrapping_add(BM_KIND));
-    let dest = this
-        .wrapping_add(kind.wrapping_shl(3))
-        .wrapping_add(BM_PARAMS);
-    Addr(dest).write_u64_unaligned(c, callback);
+    let kind = monitor_kind(c, this);
+    let typed = with_audio_base(c, this, BANK_MONITOR, |a| {
+        a.opts_callback.get_mut(kind as usize).map(|m| {
+            m.delta = callback as u16 as i16;
+            m.index = (callback >> 16) as u16 as i16;
+            m.pfn = (callback >> 32) as u32;
+        })
+    });
+    if typed.is_none() {
+        let dest = this
+            .wrapping_add(kind.wrapping_shl(3))
+            .wrapping_add(BM_PARAMS);
+        Addr(dest).write_u64_unaligned(c, callback);
+    }
 }
 
 // --- SPCH part callback. -----------------------------------------------------------------------
@@ -490,18 +588,17 @@ pub fn path_plat_set_volume(c: &mut Cpu, path: u32, volume: u64) -> R<u32> {
     let player = rd32(c, slot_addr);
     gcall(c, SSX_AUDIO_SYSTEM_GET_INSTANCE, [slot_addr])?;
     let audio = c.g[V0][0] as u32;
-    if rd32(c, audio.wrapping_add(AUDIO_ENABLED)) == 0 {
+    if read_audio(c, audio, |a| a.pathfinder_can_change_volume) == 0 {
         return Ok(0);
     }
-    if c.lb(player.wrapping_add(PLAT_DIRTY)) != 0 {
+    if read_player(c, player, |p| p.dirty) != 0 {
         gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
     }
-    let pending = c.lw(player.wrapping_add(PLAT_PENDING));
-    let current = c.lw(player.wrapping_add(PLAT_CURRENT));
+    let (pending, current) = read_player(c, player, |p| (sx(p.pending), sx(p.volume)));
     if (pending as i64) >= 0 && pending != current {
         return Ok(0xffff_fff8);
     }
-    wr32(c, player.wrapping_add(PLAT_PENDING), u32::MAX);
+    with_player(c, player, |p| p.pending = u32::MAX);
     if current == volume {
         return Ok(0);
     }
@@ -512,20 +609,25 @@ pub fn path_plat_set_volume(c: &mut Cpu, path: u32, volume: u64) -> R<u32> {
         return Ok(0);
     }
     gcall(c, SND_LOCK, [])?;
-    if c.lb(player.wrapping_add(PLAT_IS_SOUND)) != 0 {
-        let sound = rd32(c, player.wrapping_add(PLAT_SOUND));
-        let handle = rd32(c, sound.wrapping_add(4));
+    if read_player(c, player, |p| p.is_bank) != 0 {
+        let first = read_player(c, player, |p| p.requests);
+        let handle = read_request(c, first, |r| r.handle);
         gcall(c, SND_SET_VOLUME, [handle, volume as u32])?;
     } else {
-        let stream = rd32(c, player.wrapping_add(PLAT_HANDLE));
+        let stream = read_player(c, player, |p| p.handle);
         gcall(c, SNDSTRM_SET_VOLUME, [stream, volume as u32])?;
     }
     gcall(c, SND_UNLOCK, [])?;
-    wr32(c, player.wrapping_add(PLAT_CURRENT), volume as u32);
+    with_player(c, player, |p| p.volume = volume as u32);
     Ok(0)
 }
 
 // --- Speech. -----------------------------------------------------------------------------------
+
+/// `mSpeechInstance`: the speech system's array of its two speech instances.
+fn speech_instances(c: &mut Cpu, this: u32) -> u32 {
+    read_audio_base(c, this, SPEECH_SYS, |a| a.speech_instance)
+}
 
 /// `int SpeechInstance_IsStreamReady(SpeechInstance* this)` (0x2b0290): 1 when the stream slot is
 /// idle (state 0); for state 1, 1 when playing with less than 500 ms left; 0 otherwise.
@@ -560,7 +662,7 @@ pub fn speech_instance_is_stream_ready(c: &mut Cpu, this: u32) -> R<u32> {
 /// `void SpeechSystem_Update(SpeechSystem* self)` (0x2b0c78): update both speech instances (empty
 /// slots skipped), then tick the event contexts.
 pub fn speech_system_update(c: &mut Cpu, this: u32) -> R<()> {
-    let mut instances = rd32(c, this.wrapping_add(SPEECH_INSTANCES));
+    let mut instances = speech_instances(c, this);
     let mut i: i64 = 0;
     loop {
         let slot_addr = (i as u32).wrapping_shl(2).wrapping_add(instances);
@@ -570,7 +672,7 @@ pub fn speech_system_update(c: &mut Cpu, this: u32) -> R<()> {
         }
         i = (i as u32).wrapping_add(1) as i32 as i64;
         if i < 2 {
-            instances = rd32(c, this.wrapping_add(SPEECH_INSTANCES));
+            instances = speech_instances(c, this);
             if event_due(c) {
                 deliver_event_here(c, 0x002b_0c98);
             }
@@ -689,9 +791,10 @@ pub fn bank_monitor_add_instance(
     volume: u32,
     kind: u64,
 ) -> R<u32> {
-    let count = rd32(c, this.wrapping_add(BM_ADD_COUNT)).wrapping_add(1);
-    wr32(c, this.wrapping_add(BM_ADD_COUNT), count);
-    let count_arg = rd32(c, this.wrapping_add(BM_ADD_COUNT));
+    let count_arg = with_audio_base(c, this, BANK_MONITOR, |a| {
+        a.bank_monitor_re_entry = a.bank_monitor_re_entry.wrapping_add(1);
+        a.bank_monitor_re_entry as u32
+    });
     gcall(c, BANK_MONITOR_FIND_FREE_INSTANCE, [this, count_arg])?;
     let free_full = c.g[V0][0];
     let mut instance = 0u32;
@@ -703,84 +806,66 @@ pub fn bank_monitor_add_instance(
             gcall(c, SNDMIDI_STOP, [id as u32])?;
         }
     } else {
-        let instances = rd32(c, this.wrapping_add(BM_INSTANCES));
+        let instances = monitor(c, this, |a| a.bank_monitor_instance);
         let inst = instances.wrapping_add((free_full as u32).wrapping_mul(BM_INSTANCE_SIZE));
         instance = inst;
         gcall(c, BANK_MONITOR_INSTANCE_RESET, [inst])?;
         type Inst = BankMonitorInstance;
         c.object::<Inst>(inst).kind = kind as u32;
         c.object::<Inst>(inst).handle = id as u32;
-        let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
-        let slot_base = rd32(c, this.wrapping_add(BM_TABLE_SLOT));
-        let slot = rd32(c, slot_base.wrapping_add(kind_ix.wrapping_shl(2)));
+        let slot = kind_word(c, this, |a| a.opts_vol_control);
         c.object::<Inst>(inst).volume = volume;
         c.object::<Inst>(inst).gain_ptr = slot;
-        let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
-        let source = rd32(
-            c,
-            this.wrapping_add(BM_SOURCES)
-                .wrapping_add(kind_ix.wrapping_shl(2)),
-        );
+        let kind_ix = monitor_kind(c, this);
+        let source = monitor_source(c, this, kind_ix);
         c.object::<Inst>(inst).position = source;
-        let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
-        let pair = this.wrapping_add(kind_ix.wrapping_shl(3));
-        let lo = c.lwu(pair.wrapping_add(BM_PARAMS)) as u32;
-        let hi = c.lwu(pair.wrapping_add(BM_PARAMS + 4)) as u32;
-        c.bus.write32(inst.wrapping_add(0xa8), lo);
-        c.bus.write32(inst.wrapping_add(0xac), hi);
-        let w = kind_word(c, this, BM_TABLE_80);
+        let kind_ix = monitor_kind(c, this);
+        let callback = monitor_callback(c, this, kind_ix);
+        c.object::<Inst>(inst).callback = callback;
+        let w = kind_word(c, this, |a| a.opts_ptr);
         c.object::<Inst>(inst).owner = w;
-        let w = kind_word(c, this, BM_TABLE_84);
+        let w = kind_word(c, this, |a| a.opts_viewport);
         c.object::<Inst>(inst).player = w;
-        let fade = kind_word(c, this, BM_TABLE_FADE);
+        let fade = kind_word(c, this, |a| a.opts_pos_static);
         if fade != 0 {
             let source = c.read_object::<Inst, _>(inst, |i| i.position);
             // The source is a position the caller keeps, often a rider's own: read it
             // through `peek_at`, since it may live inside a typed object.
             let quad = c.peek_at(&[source], |c| c.bus.read128(source));
-            c.bus.write128(inst.wrapping_add(BMI_SOURCE_COPY), quad);
-            c.object::<Inst>(inst).position = inst.wrapping_add(BMI_SOURCE_COPY);
+            let words: [u32; 4] = std::array::from_fn(|i| (quad >> (32 * i)) as u32);
+            let copy = c.object::<Inst>(inst);
+            copy.source = words;
+            copy.position = inst.wrapping_add(INSTANCE_SOURCE);
         }
-        let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
-        let p1 = rd32(c, this.wrapping_add(BM_TABLE_88)).wrapping_add(kind_ix.wrapping_shl(2));
         let locked = c.read_object::<Inst, _>(inst, |i| i.locked);
-        let f1 = c.bus.read32(p1);
+        let f1 = kind_word(c, this, |a| a.opts_vanish);
         c.object::<Inst>(inst).radius = f1;
-        let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
-        let p2 = rd32(c, this.wrapping_add(BM_TABLE_8C)).wrapping_add(kind_ix.wrapping_shl(2));
-        let f2 = c.bus.read32(p2);
+        let f2 = kind_word(c, this, |a| a.opts_radius);
         c.object::<Inst>(inst).range = f2;
-        let w = kind_word(c, this, BM_TABLE_94);
+        let w = kind_word(c, this, |a| a.opts_external_vol);
         c.object::<Inst>(inst).fixed_volume = w;
-        let w = kind_word(c, this, BM_TABLE_98);
+        let w = kind_word(c, this, |a| a.opts_map_to_max_vol);
         c.object::<Inst>(inst).volume_scale = w;
-        let w9c = {
-            let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
-            let p = rd32(c, this.wrapping_add(BM_TABLE_9C)).wrapping_add(kind_ix.wrapping_shl(2));
-            rd32(c, p)
-        };
+        let w9c = kind_word(c, this, |a| a.opts_close_on_end);
         if locked == 0 {
             c.object::<Inst>(inst).close_on_end = w9c;
         }
         c.object::<Inst>(inst).gain = MINUS_ONE_F32;
-        let w = kind_word(c, this, BM_TABLE_A0);
+        let w = kind_word(c, this, |a| a.opts_two_player_pan);
         c.object::<Inst>(inst).word_a0 = w;
-        let w = kind_word(c, this, BM_TABLE_A4);
+        let w = kind_word(c, this, |a| a.opts_two_player_side);
         c.object::<Inst>(inst).word_a4 = w;
-        let kind_ix = rd32(c, this.wrapping_add(BM_KIND));
-        let source2 = rd32(
-            c,
-            this.wrapping_add(BM_SOURCES)
-                .wrapping_add(kind_ix.wrapping_shl(2)),
-        );
+        let kind_ix = monitor_kind(c, this);
+        let source2 = monitor_source(c, this, kind_ix);
         if source2 != 0 {
             gcall(c, BANK_MONITOR_INSTANCE_UPDATE_DISTANCE, [inst, this])?;
         }
         let active = (!(id as u32)) >> 31;
         c.object::<BankMonitorInstance>(inst).playing = active;
     }
-    let left = rd32(c, this.wrapping_add(BM_ADD_COUNT)).wrapping_sub(1);
-    wr32(c, this.wrapping_add(BM_ADD_COUNT), left);
+    with_audio_base(c, this, BANK_MONITOR, |a| {
+        a.bank_monitor_re_entry = a.bank_monitor_re_entry.wrapping_sub(1);
+    });
     Ok(instance)
 }
 
@@ -790,23 +875,23 @@ pub fn bank_monitor_add_instance(
 pub fn path_plat_get_queued_entry_value(c: &mut Cpu, slot: u32, sub: u64) -> R<u32> {
     let slot_addr = slot.wrapping_shl(2).wrapping_add(PLAT_PLAYERS);
     let monitor = rd32(c, slot_addr);
-    if monitor != 0 && c.lb(monitor.wrapping_add(PLAT_MON_STALE)) != 0 {
+    if monitor != 0 && read_player(c, monitor, |p| p.dirty) != 0 {
         gcall(c, PATH_PLAT_REFRESH_STATUS, [0])?;
     }
     if (sub as i64) >= 0 {
-        let count = c.lb(monitor.wrapping_add(PLAT_MON_SUB_COUNT)) as i64;
+        let count = read_player(c, monitor, |p| p.request_count as i64);
         if (sub as i64) >= count {
             return Ok(0xffff_fff8);
         }
-        let subs = rd32(c, monitor.wrapping_add(PLAT_MON_SUBS));
+        let subs = read_player(c, monitor, |p| p.requests);
         let entry = subs.wrapping_add((sub as u32).wrapping_mul(PLAT_SUB_SIZE));
-        let handle = c.lw(entry.wrapping_add(PLAT_SUB_HANDLE)) as i64;
-        if handle < 0 {
+        let (handle, position) = read_request(c, entry, |r| (r.handle, r.position));
+        if (handle as i32) < 0 {
             return Ok(0xffff_fff8);
         }
-        Ok(rd32(c, entry.wrapping_add(PLAT_SUB_VALUE)))
+        Ok(position)
     } else {
-        Ok(rd32(c, monitor.wrapping_add(PLAT_MON_VALUE)))
+        Ok(read_player(c, monitor, |p| p.pos_total))
     }
 }
 

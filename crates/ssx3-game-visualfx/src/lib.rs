@@ -15,6 +15,7 @@ pub use ssx3_game_base::{abi, call, events, guest, ps2f, waits};
 use ssx3_ee_rt::funcs::GuestFn;
 
 pub mod angerfx;
+pub mod angerfx_2;
 pub mod attachedemitterfx;
 pub mod avalanche;
 pub mod avalanche_2;
@@ -50,6 +51,7 @@ pub mod boardwakefx_9;
 pub mod cheat_input;
 pub mod crowdrender2d;
 pub mod effect_state;
+pub mod fx_buffers;
 pub mod hud_messages;
 pub mod hudfx;
 pub mod lensfx;
@@ -61,6 +63,8 @@ pub mod renderstateman_2;
 pub mod renderstateman_3;
 pub mod renderstateman_4;
 mod snowstate;
+pub mod sprayfx_render;
+pub mod vfx_state;
 pub mod view_colours;
 pub mod worldlightman;
 pub mod worldlightman_10;
@@ -78,6 +82,7 @@ pub mod worldlightman_9;
 pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
     [
         angerfx::TYPED,
+        angerfx_2::TYPED,
         attachedemitterfx::TYPED,
         avalanche::TYPED,
         avalanche_2::TYPED,
@@ -122,6 +127,7 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         renderstateman_2::TYPED,
         renderstateman_3::TYPED,
         renderstateman_4::TYPED,
+        sprayfx_render::TYPED,
         view_colours::TYPED,
         worldlightman::TYPED,
         worldlightman_2::TYPED,

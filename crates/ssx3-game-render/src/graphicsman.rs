@@ -38,6 +38,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{read_particle_emitter, with_particle_emitter};
 
 type R<T> = Result<T, Unwound>;
 
@@ -80,21 +81,16 @@ const COMPONENT_WEIGHT: u32 = 0x0;
 const COMPONENT_ID: u32 = 0x2;
 
 /// `EmitterDesc` fields used here.
+#[cfg(test)]
 const EMITTER_TIME: u32 = 0x08;
-const EMITTER_CURVE_A_C: u32 = 0x10;
-const EMITTER_CURVE_B_HOLD: u32 = 0x14;
-const EMITTER_CURVE_A_START: u32 = 0x18;
-const EMITTER_CURVE_B_START: u32 = 0x1c;
-const EMITTER_CURVE_A_SPAN: u32 = 0x20;
+#[cfg(test)]
 const EMITTER_RATE: u32 = 0x4c;
+#[cfg(test)]
 const EMITTER_V70: u32 = 0x70;
+#[cfg(test)]
 const EMITTER_V80: u32 = 0x80;
+#[cfg(test)]
 const EMITTER_V90: u32 = 0x90;
-const EMITTER_VA0: u32 = 0xa0;
-const EMITTER_COEFF_B0: u32 = 0xb0;
-const EMITTER_COEFF_C0: u32 = 0xc0;
-const EMITTER_COEFF_D0: u32 = 0xd0;
-const EMITTER_ACCEL: u32 = 0xe0;
 
 /// `PS2GraphicsMan_v94`'s old frame and the vector it lends to the sway-matrix query.
 const V94_FRAME_BYTES: u32 = 0xb0;
@@ -465,69 +461,123 @@ pub fn ps2_graphics_man_reset_depth_fog_params(c: &mut Cpu, this: u32, index: u3
 
 // --- Emitter_SetDescCurveA (0x36ce00). ----------------------------------------------------------
 
-/// `void Emitter_SetDescCurveA(EmitterDesc* d, float a, float b, float c)` (0x36ce00): store the
-/// third value, the `b - a` span and `a - 1.5 * c` into the curve descriptor at `+0x10`,
-/// `+0x20` and `+0x18`.
-pub fn emitter_set_desc_curve_a(c: &mut Cpu, this: u32, a: FpuF32, b: FpuF32, c3: FpuF32) {
+fn fpu(v: f32) -> FpuF32 {
+    FpuF32(v.to_bits())
+}
+
+fn vu_quad(q: [f32; 4]) -> V4 {
+    q.map(|v| VuF32(v.to_bits()))
+}
+
+fn f32_quad(q: V4) -> [f32; 4] {
+    q.map(|v| f32::from_bits(v.0))
+}
+
+/// The value core of `Emitter_SetDescCurveA` (0x36ce00): `v` is `[a, b, c]`. Stores `c` as
+/// `size_r`, the `b - a` span as `size_final_delta` and `a - 1.5 * c` as `size0` of the
+/// particle emitter at `d`.
+pub fn curve_a(c: &mut Cpu, d: u32, v: [f32; 3]) {
+    let [a, b, c3] = v.map(fpu);
     let span = b - a;
-    wrf(c, this.wrapping_add(EMITTER_CURVE_A_C), c3);
     let scaled = c3 * FpuF32(ONE_POINT_FIVE_BITS);
-    wrf(c, this.wrapping_add(EMITTER_CURVE_A_SPAN), span);
     let start = a - scaled;
-    wrf(c, this.wrapping_add(EMITTER_CURVE_A_START), start);
+    with_particle_emitter(c, d, |e| {
+        e.size_r = f32::from_bits(c3.0);
+        e.size_final_delta = f32::from_bits(span.0);
+        e.size0 = f32::from_bits(start.0);
+    });
 }
 
 // --- Emitter_SetDescCurveB (0x36ce28). ----------------------------------------------------------
 
-/// `void Emitter_SetDescCurveB(Emitter* e, float a, float b)` (0x36ce28): scale the descriptor
-/// curve by the emitter's rate (`+0x4c`) and store `+0x14 = (b - a) * s`,
-/// `+0x1c = a * s - (b - a) * s`.
-pub fn emitter_set_desc_curve_b(c: &mut Cpu, this: u32, a: FpuF32, b: FpuF32) {
+/// The value core of `Emitter_SetDescCurveB` (0x36ce28): `v` is `[a, b]`. Scales by the
+/// emitter's `damp` and stores `(b - a) * s` as `life_r` and `a * s - (b - a) * s` as `life0`.
+pub fn curve_b(c: &mut Cpu, d: u32, v: [f32; 2]) {
+    let [a, b] = v.map(fpu);
     let span = b - a;
-    let rate = rdf(c, this.wrapping_add(EMITTER_RATE));
-    let a_scaled = a * rate;
-    let span_scaled = span * rate;
-    let start = a_scaled - span_scaled;
-    wrf(c, this.wrapping_add(EMITTER_CURVE_B_HOLD), span_scaled);
-    wrf(c, this.wrapping_add(EMITTER_CURVE_B_START), start);
+    with_particle_emitter(c, d, |e| {
+        let rate = fpu(e.damp);
+        let a_scaled = a * rate;
+        let span_scaled = span * rate;
+        let start = a_scaled - span_scaled;
+        e.life_r = f32::from_bits(span_scaled.0);
+        e.life0 = f32::from_bits(start.0);
+    });
 }
 
 // --- Emitter_SetDescPathCoeffs (0x36cef8). ------------------------------------------------------
 
-/// `void Emitter_SetDescPathCoeffs(Emitter* e, const Vec4* a, const Vec4* b, const Vec4* c)`
-/// (0x36cef8): store `a - 3 * (b + c)` at `+0xb0`, `2 * b` at `+0xc0` and `2 * c` at `+0xd0`.
-pub fn emitter_set_desc_path_coeffs(c: &mut Cpu, this: u32, a: u32, b: u32, cc: u32) {
-    let va = rdq(c, a);
-    let vb = rdq(c, b);
-    let vc = rdq(c, cc);
+/// The value core of `Emitter_SetDescPathCoeffs` (0x36cef8): `v` is `[a, b, c]`. Stores
+/// `a - 3 * (b + c)` as `x0`, `2 * b` as `xr0` and `2 * c` as `xr1`.
+pub fn path_coeffs(c: &mut Cpu, d: u32, v: &[[f32; 4]; 3]) {
+    let [va, vb, vc] = v.map(vu_quad);
     let sum = vadd(vb, vc);
     let three_sum = vmul(sum, VuF32(THREE_BITS));
     let coeff_b0 = vsub(va, three_sum);
     let coeff_c0 = vmul(vb, VuF32(TWO_BITS));
     let coeff_d0 = vmul(vc, VuF32(TWO_BITS));
-    wrq(c, this.wrapping_add(EMITTER_COEFF_B0), coeff_b0);
-    wrq(c, this.wrapping_add(EMITTER_COEFF_C0), coeff_c0);
-    wrq(c, this.wrapping_add(EMITTER_COEFF_D0), coeff_d0);
+    with_particle_emitter(c, d, |e| {
+        e.x0 = f32_quad(coeff_b0);
+        e.xr0 = f32_quad(coeff_c0);
+        e.xr1 = f32_quad(coeff_d0);
+    });
+}
+
+/// `void Emitter_SetDescPathCoeffs(Emitter* e, const Vec4* a, const Vec4* b, const Vec4* c)`
+/// (0x36cef8): the pointer-ABI adapter of [`path_coeffs`].
+pub fn emitter_set_desc_path_coeffs(c: &mut Cpu, this: u32, a: u32, b: u32, cc: u32) {
+    let mut v = [[0.0f32; 4]; 3];
+    for (q, at) in v.iter_mut().zip([a, b, cc]) {
+        *q = c.peek_span(at, 16, |c| f32_quad(rdq(c, at)));
+    }
+    path_coeffs(c, this, &v);
 }
 
 // --- Emitter_ResetDescAccel (0x36d008). ---------------------------------------------------------
 
 /// `void Emitter_ResetDescAccel(Emitter* e)` (0x36d008): copy the constant quad at
-/// `D_004FF120` into the descriptor's acceleration at `+0xe0`. Returns the old body's live `v0`
-/// (the constant source address).
+/// `D_004FF120` into the descriptor's position step `xi` at `+0xe0`. Returns the old body's live
+/// `v0` (the constant source address).
 pub fn emitter_reset_desc_accel(c: &mut Cpu, this: u32) -> u32 {
-    let q = c.bus.read128(ZERO_ACCEL);
-    c.bus.write128(this.wrapping_add(EMITTER_ACCEL), q);
+    let q = f32_quad(rdq(c, ZERO_ACCEL));
+    with_particle_emitter(c, this, |e| e.xi = q);
     ZERO_ACCEL
 }
 
 // --- Emitter_SetDescPathCoeffsScaled (0x36d1f0). ------------------------------------------------
 
+/// The body of `Emitter_SetDescPathCoeffsScaled` (0x36d1f0) over `input(c, i)`, which reads the
+/// input quad `i` (0 = a, 1 = b, 2 = c, 3 = d) at the point where the old body read it: aliasing
+/// inputs observe the stores before. Stores `b/s`, `c/s`, `d/s` as `vr0`, `vr1`, `vr2` and
+/// `a/s - 1.5 * (vr0 + vr1 + vr2)` as `v0`, with each divide the old VU `DIV` + `MUL` (`s` is
+/// the emitter's `damp`).
+fn path_coeffs_scaled_with(c: &mut Cpu, d: u32, mut input: impl FnMut(&mut Cpu, usize) -> V4) {
+    let scale = read_particle_emitter(c, d, |e| e.damp.to_bits());
+    let inv = VuF32::div(VuF32::ONE, VuF32(scale));
+    let vb = vmul(input(c, 1), inv);
+    with_particle_emitter(c, d, |e| e.vr0 = f32_quad(vb));
+    let vc = vmul(input(c, 2), inv);
+    with_particle_emitter(c, d, |e| e.vr1 = f32_quad(vc));
+    let vd = vmul(input(c, 3), inv);
+    with_particle_emitter(c, d, |e| e.vr2 = f32_quad(vd));
+    let va = vmul(input(c, 0), inv);
+    let (r0, r1, r2) =
+        read_particle_emitter(c, d, |e| (vu_quad(e.vr0), vu_quad(e.vr1), vu_quad(e.vr2)));
+    let sum = vadd(vadd(r0, r1), r2);
+    let scaled_sum = vmul(sum, VuF32(ONE_POINT_FIVE_BITS));
+    let v70 = vsub(va, scaled_sum);
+    with_particle_emitter(c, d, |e| e.v0 = f32_quad(v70));
+}
+
+/// The value core of `Emitter_SetDescPathCoeffsScaled` (0x36d1f0): `v` is `[a, b, c, d]`.
+/// Inputs by value do not alias the emitter (the adapter keeps the old read order for those).
+pub fn path_coeffs_scaled(c: &mut Cpu, d: u32, v: &[[f32; 4]; 4]) {
+    path_coeffs_scaled_with(c, d, |_, i| vu_quad(v[i]));
+}
+
 /// `void Emitter_SetDescPathCoeffsScaled(Emitter* e, const Vec4* a, const Vec4* b,
-/// const Vec4* c, const Vec4* d)` (0x36d1f0): store `b/scale` at `+0x80`, `c/scale` at `+0x90`,
-/// `d/scale` at `+0xa0` and `a/scale - 1.5 * (v80 + v90 + vA0)` at `+0x70`, with each divide the
-/// old VU `DIV` + `MUL` sequence (reciprocal of `e + 0x4c`). Inputs are read at their original
-/// points between the stores so aliasing inputs observe the writes.
+/// const Vec4* c, const Vec4* d)` (0x36d1f0): the pointer-ABI adapter. Inputs are read at
+/// their original points between the stores so aliasing inputs observe the writes.
 pub fn emitter_set_desc_path_coeffs_scaled(
     c: &mut Cpu,
     this: u32,
@@ -536,44 +586,31 @@ pub fn emitter_set_desc_path_coeffs_scaled(
     cc: u32,
     d: u32,
 ) {
-    let scale = rd32(c, this.wrapping_add(EMITTER_RATE));
-    let inv = VuF32::div(VuF32::ONE, VuF32(scale));
-    let vb = vmul(rdq(c, b), inv);
-    wrq(c, this.wrapping_add(EMITTER_V80), vb);
-    let vc = vmul(rdq(c, cc), inv);
-    wrq(c, this.wrapping_add(EMITTER_V90), vc);
-    let vd = vmul(rdq(c, d), inv);
-    wrq(c, this.wrapping_add(EMITTER_VA0), vd);
-    let va = vmul(rdq(c, a), inv);
-    let sum80_90 = vadd(
-        rdq(c, this.wrapping_add(EMITTER_V80)),
-        rdq(c, this.wrapping_add(EMITTER_V90)),
-    );
-    let sum = vadd(sum80_90, rdq(c, this.wrapping_add(EMITTER_VA0)));
-    let scaled_sum = vmul(sum, VuF32(ONE_POINT_FIVE_BITS));
-    let v70 = vsub(va, scaled_sum);
-    wrq(c, this.wrapping_add(EMITTER_V70), v70);
+    let at = [a, b, cc, d];
+    path_coeffs_scaled_with(c, this, |c, i| c.peek_span(at[i], 16, |c| rdq(c, at[i])));
 }
 
 // --- Emitter_SetDescTime (0x36d3d8). ------------------------------------------------------------
 
-/// `void Emitter_SetDescTime(Emitter* e, float time)` (0x36d3d8): store `time * rate` at `+0x8`.
-pub fn emitter_set_desc_time(c: &mut Cpu, this: u32, time: FpuF32) {
-    let rate = rdf(c, this.wrapping_add(EMITTER_RATE));
-    let result = time * rate;
-    wrf(c, this.wrapping_add(EMITTER_TIME), result);
+/// The value core of `Emitter_SetDescTime` (0x36d3d8): `end_time = t * damp`.
+pub fn set_desc_time(c: &mut Cpu, d: u32, t: f32) {
+    let time = fpu(t);
+    with_particle_emitter(c, d, |e| {
+        let result = time * fpu(e.damp);
+        e.end_time = f32::from_bits(result.0);
+    });
 }
 
 // --- Emitter_AdvanceDescTime (0x36d3e8). --------------------------------------------------------
 
-/// `void Emitter_AdvanceDescTime(Emitter* e, float dt)` (0x36d3e8): add `dt * rate` to the
-/// description time at `+0x8`.
-pub fn emitter_advance_desc_time(c: &mut Cpu, this: u32, dt: FpuF32) {
-    let rate = rdf(c, this.wrapping_add(EMITTER_RATE));
-    let current = rdf(c, this.wrapping_add(EMITTER_TIME));
-    let delta = dt * rate;
-    let result = current + delta;
-    wrf(c, this.wrapping_add(EMITTER_TIME), result);
+/// The value core of `Emitter_AdvanceDescTime` (0x36d3e8): `end_time += dt * damp`.
+pub fn advance_desc_time(c: &mut Cpu, d: u32, dt: f32) {
+    let dt = fpu(dt);
+    with_particle_emitter(c, d, |e| {
+        let delta = dt * fpu(e.damp);
+        let result = fpu(e.end_time) + delta;
+        e.end_time = f32::from_bits(result.0);
+    });
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -617,12 +654,14 @@ fn a_ps2_graphics_man_reset_depth_fog_params(c: &mut Cpu) {
 }
 
 fn a_emitter_set_desc_curve_a(c: &mut Cpu) {
-    emitter_set_desc_curve_a(c, arg(c, 0), farg(c, 0), farg(c, 1), farg(c, 2));
+    let v = [farg(c, 0), farg(c, 1), farg(c, 2)].map(|f| f32::from_bits(f.0));
+    curve_a(c, arg(c, 0), v);
     c.pc = c.g[RA][0] as u32;
 }
 
 fn a_emitter_set_desc_curve_b(c: &mut Cpu) {
-    emitter_set_desc_curve_b(c, arg(c, 0), farg(c, 0), farg(c, 1));
+    let v = [farg(c, 0), farg(c, 1)].map(|f| f32::from_bits(f.0));
+    curve_b(c, arg(c, 0), v);
     c.pc = c.g[RA][0] as u32;
 }
 
@@ -643,12 +682,12 @@ fn a_emitter_set_desc_path_coeffs_scaled(c: &mut Cpu) {
 }
 
 fn a_emitter_set_desc_time(c: &mut Cpu) {
-    emitter_set_desc_time(c, arg(c, 0), farg(c, 0));
+    set_desc_time(c, arg(c, 0), f32::from_bits(farg(c, 0).0));
     c.pc = c.g[RA][0] as u32;
 }
 
 fn a_emitter_advance_desc_time(c: &mut Cpu) {
-    emitter_advance_desc_time(c, arg(c, 0), farg(c, 0));
+    advance_desc_time(c, arg(c, 0), f32::from_bits(farg(c, 0).0));
     c.pc = c.g[RA][0] as u32;
 }
 

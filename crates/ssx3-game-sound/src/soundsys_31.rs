@@ -29,10 +29,12 @@ use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::guest_call::{call_method, call_words, with_stack};
 use crate::ps2f::FpuF32;
+use crate::soundsys_10::{bm, bm_mut, set_callback, set_position};
 use crate::soundsys_37::{self, audio_push_params_bank_sound};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SsxAudio, read_audio, with_audio};
 use ssx3_game_base::race::{Ai, read_rider};
 use ssx3_game_visualfx::avalanche_6::proximity;
 
@@ -60,17 +62,21 @@ const ARCADE_SAY: u32 = 0x002a_3c00;
 /// (`+0x6030..+0x6038`), the avalanche reference count (`+0x6040`), the copied avalanche data
 /// (`+0x6050..+0x606f`), the active sound index (`+0x6070`).
 const AUDIO_MONITOR: u32 = 0x0;
+#[cfg(test)]
 const AUDIO_PUSH_BANK: u32 = 0x4;
+#[cfg(test)]
 const AUDIO_PUSH_SAMPLE: u32 = 0x8;
 const AUDIO_SND_ROOT: u32 = 0x118;
 const AUDIO_MUSIC_VT: u32 = 0x5558;
+#[cfg(test)]
 const MISSION_HANDLE: u32 = 0x5fd0;
+#[cfg(test)]
 const MISSION_ACTIVE: u32 = 0x5fd4;
+#[cfg(test)]
 const AVALANCHE_PLAYING_HANDLE: u32 = 0x5ff4;
-const AVALANCHE_SLOT_FIRST: u32 = 0x6038;
+#[cfg(test)]
 const AVALANCHE_REFCOUNT: u32 = 0x6040;
 const AVALANCHE_DATA: u32 = 0x6050;
-pub(crate) const AVALANCHE_INDEX: u32 = 0x6070;
 
 /// `cRider`/listener virtual base: the vtable pointer is at `+0x6c0`; the two methods used here
 /// are slots `+0x28` (listener position) and `+0x38` (listener index).
@@ -84,23 +90,37 @@ const LISTENER_VT_SLOT_38: u32 = 0x38;
 /// `+0x24c`, and the avalanche callback vtable at `+0xab0` (slot `+0x18`).
 const MONITOR_QUEUE: u32 = 0x1d8;
 const MONITOR_TEMPLATE: u32 = 0x1dc;
+#[cfg(test)]
 const MONITOR_COUNT: u32 = 0x1f4;
-const MONITOR_HANDLES: u32 = 0x1fc;
+#[cfg(test)]
 const QUEUE_RECORDS: u32 = 0x20;
+#[cfg(test)]
 const QUEUE_TABLE_34: u32 = 0x34;
+#[cfg(test)]
 const QUEUE_TABLE_38: u32 = 0x38;
+#[cfg(test)]
 const QUEUE_TABLE_3C: u32 = 0x3c;
-const QUEUE_CALLBACKS: u32 = 0x40;
+#[cfg(test)]
 const QUEUE_TABLE_60: u32 = 0x60;
+#[cfg(test)]
 const QUEUE_TABLE_64: u32 = 0x64;
+#[cfg(test)]
 const QUEUE_TABLE_68: u32 = 0x68;
+#[cfg(test)]
 const QUEUE_TABLE_6C: u32 = 0x6c;
+#[cfg(test)]
 const QUEUE_TABLE_70: u32 = 0x70;
+#[cfg(test)]
 const QUEUE_TABLE_74: u32 = 0x74;
+#[cfg(test)]
 const QUEUE_TABLE_78: u32 = 0x78;
+#[cfg(test)]
 const QUEUE_TABLE_7C: u32 = 0x7c;
+#[cfg(test)]
 const QUEUE_TABLE_80: u32 = 0x80;
+#[cfg(test)]
 const QUEUE_TABLE_84: u32 = 0x84;
+#[cfg(test)]
 const OWNER_HANDLES: u32 = 0x214;
 const AVALANCHE_VTABLE: u32 = 0xab0;
 const AVALANCHE_VT_SLOT: u32 = 0x18;
@@ -130,18 +150,18 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 }
 
 /// `table[count] = value` with a fresh count/table-pointer read each time (the old body's
-/// `lw count; lw ptr; shift; add; sw` sequence, including the 16-byte table's extra offset).
+/// `lw count; lw ptr; shift; add; sw` sequence, including the 16-byte table's extra offset);
+/// `field` reads the table pointer.
 fn queue_store(
     c: &mut Cpu,
     monitor: u32,
-    queue: u32,
-    table: u32,
+    field: fn(&SsxAudio) -> u32,
     shift: u32,
     extra: u32,
     value: u32,
 ) {
-    let count = rd32(c, monitor.wrapping_add(MONITOR_COUNT));
-    let base = rd32(c, queue.wrapping_add(table));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let base = bm(c, monitor, field);
     let at = base
         .wrapping_add(count.wrapping_shl(shift))
         .wrapping_add(extra);
@@ -155,10 +175,10 @@ fn queue_store(
 /// `table38[count]` address.
 fn push_common_entry(c: &mut Cpu, monitor: u32) -> R<()> {
     let queue = monitor.wrapping_add(MONITOR_QUEUE);
-    let bumped = rd32(c, monitor.wrapping_add(MONITOR_COUNT)).wrapping_add(1);
-    wr32(c, monitor.wrapping_add(MONITOR_COUNT), bumped);
-    let count = rd32(c, monitor.wrapping_add(MONITOR_COUNT));
-    let records = rd32(c, queue.wrapping_add(QUEUE_RECORDS));
+    let bumped = bm(c, monitor, |a| a.opts_inst as u32).wrapping_add(1);
+    bm_mut(c, monitor, |a| a.opts_inst = bumped as i32);
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let records = bm(c, monitor, |a| a.opts_current);
     let dest = records.wrapping_add(count.wrapping_mul(RECORD_SIZE));
     let q0 = Addr(monitor.wrapping_add(MONITOR_TEMPLATE)).read_u64_unaligned(c);
     let q1 = Addr(monitor.wrapping_add(MONITOR_TEMPLATE + 8)).read_u64_unaligned(c);
@@ -167,47 +187,37 @@ fn push_common_entry(c: &mut Cpu, monitor: u32) -> R<()> {
     Addr(dest.wrapping_add(8)).write_u64_unaligned(c, q1);
     Addr(dest.wrapping_add(0x10)).write_u64_unaligned(c, q2);
     // Inline handle array entry = 0.
-    let count = rd32(c, monitor.wrapping_add(MONITOR_COUNT));
-    wr32(
-        c,
-        monitor
-            .wrapping_add(MONITOR_HANDLES)
-            .wrapping_add(count.wrapping_shl(2)),
-        0,
-    );
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    set_position(c, monitor, count, 0);
     // Table 0x34 entry = 0.
-    queue_store(c, monitor, queue, QUEUE_TABLE_34, 2, 0, 0);
+    queue_store(c, monitor, |a| a.opts_pos_static, 2, 0, 0);
     // Table 0x38 entry = sign-extended first byte of the new record.
-    let count_a = rd32(c, monitor.wrapping_add(MONITOR_COUNT));
-    let count_b = rd32(c, monitor.wrapping_add(MONITOR_COUNT));
-    let records_38 = rd32(c, queue.wrapping_add(QUEUE_RECORDS));
-    let table38 = rd32(c, queue.wrapping_add(QUEUE_TABLE_38));
+    let count_a = bm(c, monitor, |a| a.opts_inst as u32);
+    let count_b = bm(c, monitor, |a| a.opts_inst as u32);
+    let records_38 = bm(c, monitor, |a| a.opts_current);
+    let table38 = bm(c, monitor, |a| a.opts_base_vol);
     let first = c.lb(records_38.wrapping_add(count_b.wrapping_mul(RECORD_SIZE))) as u32;
     let dst38 = table38.wrapping_add(count_a.wrapping_shl(2));
     wr32(c, dst38, first);
     // Table 0x3c entry = 0.
-    queue_store(c, monitor, queue, QUEUE_TABLE_3C, 2, 0, 0);
-    // memset(&queue->slots[count] (8 bytes at queue+0x40), 0, 8).
-    let count = rd32(c, monitor.wrapping_add(MONITOR_COUNT));
+    queue_store(c, monitor, |a| a.opts_vol_control, 2, 0, 0);
+    // memset(&queue->slots[count] (8 bytes at queue+0x40), 0, 8): the callback slot.
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
     let slot = queue.wrapping_add(count.wrapping_shl(3)).wrapping_add(0x40);
-    gcall(c, MEMSET, [slot, 0, 8, dst38])?;
-    for off in [
-        QUEUE_TABLE_60,
-        QUEUE_TABLE_64,
-        QUEUE_TABLE_68,
-        QUEUE_TABLE_6C,
-    ] {
-        queue_store(c, monitor, queue, off, 2, 0, 0);
-    }
-    queue_store(c, monitor, queue, QUEUE_TABLE_70, 4, 4, 0);
-    queue_store(c, monitor, queue, QUEUE_TABLE_70, 4, 0, 100);
-    queue_store(c, monitor, queue, QUEUE_TABLE_70, 4, 8, 90);
-    queue_store(c, monitor, queue, QUEUE_TABLE_70, 4, 0xc, 50);
-    queue_store(c, monitor, queue, QUEUE_TABLE_74, 2, 0, 0);
-    queue_store(c, monitor, queue, QUEUE_TABLE_80, 2, 0, 0);
-    queue_store(c, monitor, queue, QUEUE_TABLE_84, 2, 0, 0);
-    queue_store(c, monitor, queue, QUEUE_TABLE_78, 2, 0, 127);
-    queue_store(c, monitor, queue, QUEUE_TABLE_7C, 2, 0, 1);
+    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8, dst38]))?;
+    queue_store(c, monitor, |a| a.opts_ptr, 2, 0, 0);
+    queue_store(c, monitor, |a| a.opts_viewport, 2, 0, 0);
+    queue_store(c, monitor, |a| a.opts_vanish, 2, 0, 0);
+    queue_store(c, monitor, |a| a.opts_radius, 2, 0, 0);
+    queue_store(c, monitor, |a| a.opts_delay, 4, 4, 0);
+    queue_store(c, monitor, |a| a.opts_delay, 4, 0, 100);
+    queue_store(c, monitor, |a| a.opts_delay, 4, 8, 90);
+    queue_store(c, monitor, |a| a.opts_delay, 4, 0xc, 50);
+    queue_store(c, monitor, |a| a.opts_external_vol, 2, 0, 0);
+    queue_store(c, monitor, |a| a.opts_two_player_pan, 2, 0, 0);
+    queue_store(c, monitor, |a| a.opts_two_player_side, 2, 0, 0);
+    queue_store(c, monitor, |a| a.opts_map_to_max_vol, 2, 0, 127);
+    queue_store(c, monitor, |a| a.opts_close_on_end, 2, 0, 1);
     Ok(())
 }
 
@@ -221,12 +231,12 @@ fn push_voice_and_play(c: &mut Cpu, this: u32, sample: u32) -> R<()> {
     push_common_entry(c, monitor)?;
     // sys->pushBank[count] = 0; sys->pushSample[count] = sample.
     let monitor_b = rd32(c, this.wrapping_add(AUDIO_MONITOR));
-    let push_bank = rd32(c, this.wrapping_add(AUDIO_PUSH_BANK));
-    let count = rd32(c, monitor_b.wrapping_add(MONITOR_COUNT));
+    let push_bank = read_audio(c, this, |a| a.bank_sys_bank);
+    let count = bm(c, monitor_b, |a| a.opts_inst as u32);
     wr32(c, push_bank.wrapping_add(count.wrapping_shl(2)), 0);
     let monitor_s = rd32(c, this.wrapping_add(AUDIO_MONITOR));
-    let push_sample_tbl = rd32(c, this.wrapping_add(AUDIO_PUSH_SAMPLE));
-    let count = rd32(c, monitor_s.wrapping_add(MONITOR_COUNT));
+    let push_sample_tbl = read_audio(c, this, |a| a.bank_sys_patch);
+    let count = bm(c, monitor_s, |a| a.opts_inst as u32);
     wr32(
         c,
         push_sample_tbl.wrapping_add(count.wrapping_shl(2)),
@@ -237,8 +247,8 @@ fn push_voice_and_play(c: &mut Cpu, this: u32, sample: u32) -> R<()> {
     let holder = rd32(c, this.wrapping_add(AUDIO_SND_ROOT));
     let gain = gcall(c, GET_CHANNEL_GAIN, [this, 9, 0, push_sample_tbl])?;
     let owner = rd32(c, holder);
-    let count = rd32(c, owner.wrapping_add(MONITOR_COUNT));
-    let handles = rd32(c, owner.wrapping_add(OWNER_HANDLES));
+    let count = bm(c, owner, |a| a.opts_inst as u32);
+    let handles = bm(c, owner, |a| a.opts_vol_control);
     wr32(c, handles.wrapping_add(count.wrapping_shl(2)), gain);
     gcall(c, PLAY_PUSHED, [this, owner, handles, push_sample_tbl])?;
     Ok(())
@@ -252,15 +262,17 @@ fn push_voice_and_play(c: &mut Cpu, this: u32, sample: u32) -> R<()> {
 /// push and play voice sample `0x6d` of bank 9; then call `GetRaceMan()` and
 /// `ArcadeSay20A8(self, raceMan->+0x28, 1)`.
 pub fn ssx_audio_system_on_mission_start(c: &mut Cpu, this: u32) -> R<()> {
-    if rd32(c, this.wrapping_add(MISSION_ACTIVE)) != 0 {
+    if read_audio(c, this, |a| a.in_big_challenge) != 0 {
         let vt = rd32(c, this.wrapping_add(AUDIO_MUSIC_VT));
         let obj = this.wrapping_add(AUDIO_SND_ROOT);
         let delta = c.lh(vt.wrapping_add(0x20)) as u32;
         let target = rd32(c, vt.wrapping_add(0x24));
         let method_this = obj.wrapping_add(delta);
         gcall(c, target, [method_this, 0x27, obj])?;
-        wr32(c, this.wrapping_add(MISSION_HANDLE), 0);
-        wr32(c, this.wrapping_add(MISSION_ACTIVE), 0);
+        with_audio(c, this, |a| {
+            a.cur_big_challenge_type = 0;
+            a.in_big_challenge = 0;
+        });
     }
     push_voice_and_play(c, this, 0x6d)?;
     let race = gcall(c, GET_RACE_MAN, [])?;
@@ -287,16 +299,20 @@ pub fn ssx_audio_system_play_handplant_sfx(c: &mut Cpu, this: u32, rider: u32) -
 /// `void SSXAudioSystem_SetAvalancheSound(SSXAudioSystem* self, int on)` (0x29def0): the rumble of
 /// an avalanche, which starts with its first user and stops with its last one.
 pub fn ssx_audio_system_set_avalanche_sound(c: &mut Cpu, this: u64, on: u64) -> R<()> {
-    let users_at = (this as u32).wrapping_add(AVALANCHE_REFCOUNT);
+    let audio = this as u32;
     with_stack(c, 0xd0, |c| {
-        let users = rd32(c, users_at);
+        let users = read_audio(c, audio, |a| a.avalanche_instance_count) as u32;
         if on != 0 {
-            wr32(c, users_at, users.wrapping_add(1));
+            with_audio(c, audio, |a| {
+                a.avalanche_instance_count = users.wrapping_add(1) as i32;
+            });
             if users == 0 {
                 start_avalanche_sound(c, this)?;
             }
         } else {
-            wr32(c, users_at, users.wrapping_sub(1));
+            with_audio(c, audio, |a| {
+                a.avalanche_instance_count = users.wrapping_sub(1) as i32;
+            });
             if users == 1 {
                 stop_avalanche_sound(c, this as u32)?;
             }
@@ -319,7 +335,7 @@ fn start_avalanche_sound(c: &mut Cpu, this: u64) -> R<()> {
     let view = if replay { 0 } else { u64::MAX };
     let rider = call_words(c, FIND_RIDER, &[this, view])?;
     let index = call_listener(c, rider as u32, LISTENER_VT_SLOT_38)?;
-    wr32(c, audio.wrapping_add(AVALANCHE_INDEX), index as u32);
+    with_audio(c, audio, |a| a.avalanche_rider_index = index as u32 as i32);
     let position = call_listener(c, rider as u32, LISTENER_VT_SLOT_28)?;
     let data = update_avalanche_data(c, audio, position as u32);
 
@@ -332,7 +348,7 @@ fn start_avalanche_sound(c: &mut Cpu, this: u64) -> R<()> {
     let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
     let gain = call_words(c, GET_CHANNEL_GAIN, &[this, 5, 0])?;
     let monitor = rd32(c, holder);
-    soundsys_37::set_param(c, monitor, QUEUE_TABLE_3C, gain as u32);
+    soundsys_37::set_param(c, monitor, |a| a.opts_vol_control, gain as u32);
     let monitor = sound_monitor(c, audio);
     soundsys_37::set_position(c, monitor, data);
     let queue = sound_monitor(c, audio).wrapping_add(MONITOR_QUEUE);
@@ -342,23 +358,16 @@ fn start_avalanche_sound(c: &mut Cpu, this: u64) -> R<()> {
 
     let monitor = sound_monitor(c, audio);
     let callback = Addr(AVALANCHE_CALLBACK_KEY).read_u64_unaligned(c);
-    let count = rd32(c, monitor.wrapping_add(MONITOR_COUNT));
-    let slot = monitor
-        .wrapping_add(MONITOR_QUEUE + QUEUE_CALLBACKS)
-        .wrapping_add(count << 3);
-    Addr(slot).write_u64_unaligned(c, callback);
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    set_callback(c, monitor, count, callback);
     let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
     let camera = call_words(c, GET_CLOSEST_CAMERA, &[this, rider])?;
     let monitor = rd32(c, holder);
-    soundsys_37::set_param(c, monitor, QUEUE_TABLE_64, camera as u32);
+    soundsys_37::set_param(c, monitor, |a| a.opts_viewport, camera as u32);
     let monitor = sound_monitor(c, audio);
-    soundsys_37::set_param(c, monitor, QUEUE_TABLE_74, 1);
+    soundsys_37::set_param(c, monitor, |a| a.opts_external_vol, 1);
     let handle = call_words(c, PLAY_PUSHED, &[this])?;
-    wr32(
-        c,
-        audio.wrapping_add(AVALANCHE_PLAYING_HANDLE),
-        handle as u32,
-    );
+    with_audio(c, audio, |a| a.avalanche_loop_handle = handle as u32 as i32);
     Ok(())
 }
 
@@ -366,7 +375,7 @@ fn start_avalanche_sound(c: &mut Cpu, this: u64) -> R<()> {
 fn stop_avalanche_sound(c: &mut Cpu, audio: u32) -> R<()> {
     const LOOP_HEAD: u32 = 0x0029_e3e8;
     let holder = rd32(c, audio.wrapping_add(AUDIO_SND_ROOT));
-    let handle = c.lw(audio.wrapping_add(AVALANCHE_PLAYING_HANDLE));
+    let handle = read_audio(c, audio, |a| a.avalanche_loop_handle) as i64 as u64;
     let queue = rd32(c, holder).wrapping_add(MONITOR_QUEUE);
     c.f[12] = F32_TWO;
     call_words(c, BANK_MONITOR_STOP_HANDLE, &[sx(queue), handle, 1])?;
@@ -381,11 +390,8 @@ fn stop_avalanche_sound(c: &mut Cpu, audio: u32) -> R<()> {
         if i > 0 && event_due(c) {
             deliver_event_here(c, LOOP_HEAD);
         }
-        wr32(
-            c,
-            audio.wrapping_add(AVALANCHE_SLOT_FIRST - 4 * i),
-            u32::MAX,
-        );
+        // The slots at `+0x6038 - 4 * i`: the three hit handles, last first.
+        with_audio(c, audio, |a| a.avalanche_hit_handles[2 - i as usize] = -1);
     }
     Ok(())
 }
@@ -402,8 +408,16 @@ pub(crate) fn call_listener(c: &mut Cpu, rider: u32, slot: u32) -> R<u64> {
 pub(crate) fn update_avalanche_data(c: &mut Cpu, audio: u32, position: u32) -> u32 {
     let data = audio.wrapping_add(AVALANCHE_DATA);
     let [center, rest] = proximity(c, position).to_bits();
-    c.bus.write128(data, center);
-    c.bus.write128(data.wrapping_add(0x10), rest);
+    with_audio(c, audio, |a| {
+        let d = &mut a.avalanche_data;
+        for (i, p) in d.average_position.iter_mut().enumerate() {
+            *p = f32::from_bits((center >> (32 * i)) as u32);
+        }
+        d.average_scale = f32::from_bits(rest as u32);
+        d.distance = f32::from_bits((rest >> 32) as u32);
+        d.num_nodes = (rest >> 64) as u32 as i32;
+        d.is_rock_avalanche = (rest >> 96) as u32 as i32;
+    });
     data
 }
 
@@ -418,8 +432,13 @@ pub fn ssxaudio_calc_avalanche_volume(c: &mut Cpu, _self: u32, a: u32) -> u32 {
     let k0 = FpuF32(rd32(c, gp.wrapping_sub(GP_AVALANCHE_K0)));
     let k1 = FpuF32(rd32(c, gp.wrapping_sub(GP_AVALANCHE_K1)));
     let k2 = FpuF32(rd32(c, gp.wrapping_sub(GP_AVALANCHE_K2)));
-    let x14 = FpuF32(rd32(c, a.wrapping_add(0x14)));
-    let x10 = FpuF32(rd32(c, a.wrapping_add(0x10)));
+    // `a` is the avalanche data inside the audio system, read through a peek.
+    let (x14, x10) = c.peek_at(&[a], |c| {
+        (
+            FpuF32(rd32(c, a.wrapping_add(0x14))),
+            FpuF32(rd32(c, a.wrapping_add(0x10))),
+        )
+    });
     let mut f1 = FpuF32(F32_100) - x14 * k0;
     f1 = f1 * k1;
     f1 = f1 * x10;

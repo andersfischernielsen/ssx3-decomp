@@ -22,8 +22,12 @@
 //! * `Boost_v01(this, flags)` (`0x3415a8`, the deleting destructor): the vtable word (`+0xc`) is
 //!   put back to the base class's table, then `WorldObj_dtor(this, flags)`.
 //!
-//! The tree, the cell, the point, the query, the hits and the caches stay in guest RAM at the
-//! old layouts (register-level callees read them), through the named offsets below. The callees
+//! The grid and the tree nodes are typed (`ssx3_game_base::nash`: the hash's roots and hint
+//! through `read_hash`, a node's words through `read_cell`, each read where the old body read
+//! it). The cell key handed to the column walk for a top-level cell is a root of the hash: the
+//! walk reads it through the pointer, so it is peeked for the call. The cell, the point, the
+//! query, the hits and the caches stay in guest RAM at the old layouts (register-level callees
+//! read them), through the named offsets below. The callees
 //! (`Cell_CollideInstance`/`Object`, `CollSegment_ctor`, `WorldObj_dtor` and the recursion) are
 //! called by address with the whole registers the old body set; the frame buffers the callees
 //! read (the sub-cell buffer, the query, the two segment vectors, the hit array) are at the old
@@ -76,6 +80,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{NashHash, read_cell, read_hash};
 
 type R<T> = Result<T, Unwound>;
 
@@ -101,10 +106,10 @@ const WORLD_OBJ_DTOR: u32 = 0x0034_fbf0;
 
 // --- Guest layouts. --------------------------------------------------------------------------
 
-/// A node: eight child pointers from `+0`, the head of the object list and of the instance list
-/// (linked lists, `next` is the first word of an item).
-const NODE_OBJECTS: u32 = 0x20;
-const NODE_INSTANCES: u32 = 0x24;
+/// A node (`NashCell`): eight child pointers, the head of the object list (`lists[0]`, `+0x20`) and
+/// of the instance list (`lists[1]`, `+0x24`; linked lists, `next` is the first word of an item).
+const LIST_OBJECTS: usize = 0;
+const LIST_INSTANCES: usize = 1;
 /// A cell: the level and the three grid coordinates.
 const CELL_LEVEL: u32 = 0x00;
 const CELL_X: u32 = 0x04;
@@ -117,24 +122,30 @@ const MARGIN: FpuF32 = FpuF32(0x3e4c_cccd);
 /// The column walk's frame; its first four words hold the sub-cell of a recursion.
 const COLUMN_FRAME: u32 = 0x90;
 
-/// The child slots after the first (`+0x00`), in the order the old body visits them, each with the
-/// word of the sub-cell buffer it steps before the slot is looked at, and the step.
-const STEPS: [(u32, u32, i32); 7] = [
-    (0x10, 0x04, 1),
-    (0x18, 0x08, 1),
-    (0x08, 0x04, -1),
-    (0x0c, 0x0c, 1),
-    (0x1c, 0x04, 1),
-    (0x14, 0x08, -1),
-    (0x04, 0x04, -1),
+/// The child slots after the first (child 0), in the order the old body visits them (the child's
+/// index), each with the word of the sub-cell buffer it steps before the slot is looked at, and
+/// the step.
+const STEPS: [(usize, u32, i32); 7] = [
+    (4, 0x04, 1),
+    (6, 0x08, 1),
+    (2, 0x04, -1),
+    (3, 0x0c, 1),
+    (7, 0x04, 1),
+    (5, 0x08, -1),
+    (1, 0x04, -1),
 ];
 
-/// The Nash grid: eight cells of `0x14` bytes (the node pointer last), and the hint word after
-/// them.
+/// The Nash grid (`NashHash`): eight cells of `0x14` bytes (the node pointer last), and the hint
+/// word after them (the test fixtures' offsets).
 const CELLS: u32 = 8;
+#[cfg(test)]
 const CELL_SIZE: u32 = 0x14;
+#[cfg(test)]
 const CELL_NODE: u32 = 0x10;
+#[cfg(test)]
 const GRID_HINT: u32 = 0xa4;
+/// A cell's key (four words), as the column walk reads it.
+const KEY_BYTES: u32 = 0x10;
 /// The probe position: x, y, z floats.
 const POS_Z: u32 = 0x08;
 /// The segment's range along z, and the height above `pos.z` the probe parameter is taken at.
@@ -262,12 +273,12 @@ pub fn cell_collide_column_recursive(
         return Ok(());
     }
     framed(c, COLUMN_FRAME, |c, buf| {
-        let mut item = rd32(c, plus(node, NODE_INSTANCES));
+        let mut item = read_cell(c, node, |n| n.lists[LIST_INSTANCES]);
         while item != 0 {
             call_raw(c, COLLIDE_INSTANCE, [q, sx(item), 0, 0])?;
             item = rd32(c, item);
         }
-        let mut item = rd32(c, plus(node, NODE_OBJECTS));
+        let mut item = read_cell(c, node, |n| n.lists[LIST_OBJECTS]);
         while item != 0 {
             call_raw(c, COLLIDE_OBJECT, [q, sx(item), 0, 0])?;
             item = rd32(c, item);
@@ -279,7 +290,7 @@ pub fn cell_collide_column_recursive(
         let z = rd32(c, plus(cell, CELL_Z));
         let x = rd32(c, plus(cell, CELL_X));
         let y = rd32(c, plus(cell, CELL_Y));
-        let first = rd32(c, node);
+        let first = read_cell(c, node, |n| n.children[0]);
         wr32(c, buf, level.wrapping_sub(1));
         wr32(c, plus(buf, 4), x << 1);
         wr32(c, plus(buf, 8), y << 1);
@@ -290,7 +301,7 @@ pub fn cell_collide_column_recursive(
         }
         for (slot, word, step) in STEPS {
             let v = rd32(c, plus(buf, word));
-            let child = rd32(c, plus(node, slot));
+            let child = read_cell(c, node, |n| n.children[slot]);
             wr32(c, plus(buf, word), v.wrapping_add(step as u32));
             if child != 0 {
                 recurse(c, buf, child, args)?;
@@ -356,8 +367,8 @@ pub fn nash_probe_vertical(c: &mut Cpu, grid: u64, pos: u32, out_p: u32, out_n: 
 
         // The query is built over the two vectors: the words it does not set (`+0x18`, `+0x1c`)
         // keep the second vector's z and w.
-        let hint = rd32(c, plus(grid32, GRID_HINT));
-        let first = rd32(c, plus(grid32, CELL_NODE));
+        let hint = read_hash(c, grid32, |h| h.fwd_diff_cache);
+        let first = read_hash(c, grid32, |h| h.roots[0].cell);
         let hits = plus(sp, HITS);
         let count_at = plus(sp, HIT_COUNT);
         let ctx_at = plus(sp, HIT_CTX);
@@ -370,11 +381,11 @@ pub fn nash_probe_vertical(c: &mut Cpu, grid: u64, pos: u32, out_p: u32, out_n: 
         wr32(c, count_at, 0);
         wr32(c, ctx_at, pos);
         for k in 0..CELLS {
-            let cell = plus(grid32, CELL_SIZE * k);
+            let cell = plus(grid32, NashHash::root_offset(k));
             let node = if k == 0 {
                 first
             } else {
-                rd32(c, plus(cell, CELL_NODE))
+                read_hash(c, grid32, |h| h.roots[k as usize].cell)
             };
             if node == 0 {
                 continue;
@@ -382,7 +393,10 @@ pub fn nash_probe_vertical(c: &mut Cpu, grid: u64, pos: u32, out_p: u32, out_n: 
             c.g[T0][0] = sx(node);
             c.g[T1][0] = if k == 0 { grid } else { sx(cell) };
             let flags = sx(plus(sp, FLAGS + k));
-            call_raw(c, COLLIDE_COLUMN, [flags, sx(query), sx(query), sx(ctx_at)])?;
+            // The column walk reads the cell's key (the hash's root) through `t1`.
+            c.peek_span(cell, KEY_BYTES, |c| {
+                call_raw(c, COLLIDE_COLUMN, [flags, sx(query), sx(query), sx(ctx_at)])
+            })?;
         }
 
         let count = rd32(c, count_at) as i32;

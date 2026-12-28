@@ -14,6 +14,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::pathfinder::read_track;
 
 type R<T> = Result<T, Unwound>;
 
@@ -25,7 +26,8 @@ const FIXUNSSFSI: u32 = 0x0041_39f8;
 const GP_SYNC_CALLBACK: u32 = 0x6a8;
 /// The EA timer's ticks per second (int).
 const EA_TIMER_RATE: u32 = 0x0045_0dc8;
-/// The music track's stream handle.
+/// The music track's stream handle (`PathTrack::handle`), where the fixtures write it.
+#[cfg(test)]
 const TRACK_STREAM: u32 = 0x54;
 
 const MS_PER_SECOND: FpuF32 = FpuF32(0x447a_0000);
@@ -81,9 +83,7 @@ pub fn path_get_track_stream(c: &mut Cpu, track: u64) -> R<u64> {
     if found == 0 {
         return Ok(NO_TRACK);
     }
-    Ok(sx(
-        Addr((found as u32).wrapping_add(TRACK_STREAM)).read_u32(c)
-    ))
+    Ok(sx(read_track(c, found as u32, |t| t.handle)))
 }
 
 /// Leave with the whole `v0`, returning to `ra`; nothing when a callee unwound.

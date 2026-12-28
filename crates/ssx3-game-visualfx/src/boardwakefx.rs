@@ -7,8 +7,10 @@
 //! layouts, reached through the named offsets below. Calls into code that is still register-level
 //! go through `call_full` by address with whole 64-bit argument lanes, so the call logs match the
 //! generated bodies'. The wake update's four internal scratch vectors (`up`, `chosen cross`,
-//! `quad` and `pos`) are Rust values; the old frame-sized `with_stack` buffer holds the vectors
-//! that the `AdvanceRing`/`BuildTrail` calls receive (the old `0x170` frame, same offsets).
+//! `quad` and `pos`) are Rust values; the old frame-sized `with_stack` buffer holds only the two
+//! vectors that the `AdvanceRing`/`BuildTrail` calls receive by pointer (same offsets). The wake
+//! lines are typed (`fx_buffers::WakeLines`: age, width, direction, points); the strip rows
+//! (`WakeVerts`) stay raw.
 //!
 //! Floats: the update's trail maths uses [`FpuF32`] and [`VuF32`] in the old operation order
 //! (the VU `mul`/`add`/`sub`, four-lane dot, `sqrt`, `rsqrt`, `opmula`/`opmsub` cross product
@@ -24,7 +26,7 @@
 
 use crate::abi::arg64;
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
+use crate::fx_buffers::{WAKE_LINES, WakeLine, with_wake_lines};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::cpu::{Cpu, reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
@@ -75,12 +77,12 @@ const SCRIPT_OBJ_DEAD_ID: u64 = 0xffff_ffff;
 
 // --- Board-wake, rider, model and race layout. -------------------------------------------------
 
+#[cfg(test)]
 const STRIP_STRIDE: u32 = 0x70;
-const STRIP_POINTS: u32 = 0x10;
-const STRIP_DIR: u32 = 0x50;
+#[cfg(test)]
 const STRIP_WIDTH: u32 = 0x60;
+#[cfg(test)]
 const STRIP_AGE: u32 = 0x64;
-const POINT_STRIDE: u32 = 0x10;
 const ROW_STRIDE: u32 = 0x30;
 const ROW_VEC: u32 = 0x20;
 
@@ -99,8 +101,6 @@ const RACE_SCALE: u32 = 0x4c;
 #[cfg(test)]
 const RACE_HAS_GRIND: u32 = 0x84;
 
-const FRAME_UP: u32 = 0x00;
-const FRAME_CHOSEN: u32 = 0x10;
 const FRAME_QUAD: u32 = 0x20;
 const FRAME_POS: u32 = 0x50;
 const FRAME_SIZE: u32 = 0x170;
@@ -117,10 +117,6 @@ const K_35: u32 = 0x420c_0000;
 const K_4_5: u32 = 0x4090_0000;
 const K_50: u32 = 0x4248_0000;
 
-const LOOP_INNER_HEAD: u32 = 0x002d_d220;
-const LOOP_AGE_HEAD: u32 = 0x002d_d140;
-const LOOP_EXPIRED_HEAD: u32 = 0x002d_d2a4;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
@@ -131,11 +127,6 @@ fn gp_at(gp: u32, off: i32) -> u32 {
 #[inline]
 fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
     FpuF32(c.bus.read32(a))
-}
-
-#[inline]
-fn wrf(c: &mut Cpu, a: u32, v: FpuF32) {
-    c.bus.write32(a, v.0);
 }
 
 /// A quadword load (`lq`/`lqc2`: the low four address bits are ignored).
@@ -288,6 +279,59 @@ pub fn script_obj_unregister(c: &mut Cpu, this_full: u64) -> R<()> {
     Ok(())
 }
 
+/// Points per wake line (`vel` rows).
+const WAKE_POINTS: usize = 5;
+
+/// `(n % max)` as the signed `div` left it (`max == 0` leaves `n`); a negative result is out of
+/// range for the caller's check.
+fn slot_of(n: u32, max: u32) -> usize {
+    let (n, d) = (n as i32, max as i32);
+    let r = if d == 0 {
+        n
+    } else if n == i32::MIN && d == -1 {
+        0
+    } else {
+        n % d
+    };
+    r as u32 as usize
+}
+
+/// Age one wake line by `dt` and fade it. `None` when it has outlived `life`; otherwise the
+/// vector for its first row and the vectors for the rows of points `1..span`, after adding the
+/// gravity multiplier to each point's z.
+fn age_line(
+    line: &mut WakeLine,
+    dt: FpuF32,
+    age_fade: FpuF32,
+    life: FpuF32,
+    gravity: &[FpuF32; WAKE_POINTS],
+    span: usize,
+) -> Option<(V4, [V4; WAKE_POINTS])> {
+    let one = FpuF32(K_ONE);
+    let age = FpuF32::from_f32(line.age) + dt;
+    line.age = age.to_f32();
+    if life.lt(age) {
+        return None;
+    }
+    let strip_width = FpuF32::from_f32(line.extra_initial_velocity_factor);
+    let age_dt = age * age_fade;
+    let age_20 = age * FpuF32(K_TWENTY);
+    let fade = (one - age_dt).max(FpuF32::ZERO);
+    let width_factor = one - age_20.min(one);
+    let scaled_dir = vscale(lanes(line.angle_correction), VuF32(fade.0));
+    let width1 = width_factor * strip_width;
+    let delta = vscale(scaled_dir, VuF32(dt.0));
+    let width2 = width1 + one;
+    let point_scale = width2 * dt;
+    let mut adds = [[VuF32(0); 4]; WAKE_POINTS];
+    for t in 1..span {
+        let scaled = vscale(lanes(line.vel[t]), VuF32(point_scale.0));
+        adds[t] = vadd(scaled, delta);
+        line.vel[t][2] = (FpuF32::from_f32(line.vel[t][2]) + gravity[t]).to_f32();
+    }
+    Some((delta, adds))
+}
+
 // --- cBoardWakeFX_Update (0x002dd0b8). ----------------------------------------------------------
 
 /// `sizeof(cBoardWakeFX)`: the part lent to its register-level callees.
@@ -329,92 +373,48 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         if live > 0 {
             let dt = rdf(c, gp_at(gp, GP_DT));
             let age_fade = rdf(c, gp_at(gp, GP_AGE_FADE));
-            let one = FpuF32(K_ONE);
-            let twenty = FpuF32(K_TWENTY);
-            let zero = FpuF32::ZERO;
+            let (cursor, max, strips, rows, gravity, life, span) =
+                read_board_wake_fx(c, self_ptr, |w| {
+                    (
+                        w.current_wake_line as u32,
+                        w.wake_max_num_lines as u32,
+                        w.wake_lines,
+                        w.wake_verts,
+                        w.pre_calculated_gravity_multiplier.map(FpuF32::from_f32),
+                        FpuF32::from_f32(w.wake_life),
+                        w.wake_line_segs as i64,
+                    )
+                });
+            // Points past the line's five rows would read the neighbouring words.
+            if span > WAKE_POINTS as i64 {
+                (c.hooks.fatal)(c, 0x002d_d0b8, "cBoardWakeFX_Update: wake_line_segs past 5");
+            }
+            let span = span.clamp(1, WAKE_POINTS as i64) as usize;
             let mut index: u32 = 0;
-            let mut cursor = read_board_wake_fx(c, self_ptr, |w| w.current_wake_line) as u32;
             loop {
-                let max = read_board_wake_fx(c, self_ptr, |w| w.wake_max_num_lines) as u32;
-                let n = cursor.wrapping_add(index);
-                let (_, slot) = crate::abi::div(c, n, max);
-                let strips = read_board_wake_fx(c, self_ptr, |w| w.wake_lines);
-                let slot_off = slot.wrapping_mul(ROW_STRIDE);
-                let strip = strips.wrapping_add(slot.wrapping_mul(STRIP_STRIDE));
-                let age = rdf(c, strip.wrapping_add(STRIP_AGE)) + dt;
-                wrf(c, strip.wrapping_add(STRIP_AGE), age);
-                let life = FpuF32::from_f32(read_board_wake_fx(c, self_ptr, |w| w.wake_life));
-                if life.lt(age) {
+                let slot = slot_of(cursor.wrapping_add(index), max);
+                if slot >= WAKE_LINES {
+                    (c.hooks.fatal)(c, 0x002d_d0b8, "cBoardWakeFX_Update: wake line past 32");
+                    return Ok(());
+                }
+                let aged = with_wake_lines(c, strips, |wl| {
+                    age_line(&mut wl.lines[slot], dt, age_fade, life, &gravity, span)
+                });
+                let Some((delta, adds)) = aged else {
                     with_board_wake_fx(c, self_ptr, |w| w.num_wake_lines = index as i32);
-                    if event_due(c) {
-                        deliver_event_here(c, LOOP_EXPIRED_HEAD);
-                    }
                     break;
-                }
-
-                let strip_width = rdf(c, strip.wrapping_add(STRIP_WIDTH));
-                let age_dt = age * age_fade;
-                let age_20 = age * twenty;
+                };
                 index = index.wrapping_add(1);
-                let fade = (one - age_dt).max(zero);
-                let width_factor = one - age_20.min(one);
-                let dir = rdq(c, strip.wrapping_add(STRIP_DIR));
-                let scaled_dir = vscale(dir, VuF32(fade.0));
-                let width1 = width_factor * strip_width;
-                let delta = vscale(scaled_dir, VuF32(dt.0));
-                let width2 = width1 + one;
-                let point_scale = width2 * dt;
-                let rows0 = read_board_wake_fx(c, self_ptr, |w| w.wake_verts[0]);
-                let row0 = rows0.wrapping_add(slot_off);
-                let rv = rdq(c, row0.wrapping_add(ROW_VEC));
-                wrq(c, row0.wrapping_add(ROW_VEC), vadd(rv, delta));
-
-                let span = read_board_wake_fx(c, self_ptr, |w| w.wake_line_segs) as i64;
-                let mut t0: u32 = 1;
-                let mut a0 = strip.wrapping_add(STRIP_POINTS);
-                // `a1` walks the gravity multipliers from entry 1; the row pointers sit 0x14 before it.
-                let mut a1 = self_ptr.wrapping_add(0x28);
-                let slot_off2 = slot.wrapping_mul(ROW_STRIDE);
-                if (sx(t0) as i64) < span {
-                    loop {
-                        let idx = t0 as usize;
-                        let point = rdq(c, a0);
-                        let scaled = vscale(point, VuF32(point_scale.0));
-                        t0 = t0.wrapping_add(1);
-                        let add_vec = vadd(scaled, delta);
-                        let (row_base, weight) = if idx < 5 {
-                            let (v, m) = read_board_wake_fx(c, self_ptr, |w| {
-                                (w.wake_verts[idx], w.pre_calculated_gravity_multiplier[idx])
-                            });
-                            (v, FpuF32::from_f32(m))
-                        } else {
-                            (c.bus.read32(a1.wrapping_sub(0x14)), rdf(c, a1))
-                        };
-                        let row = row_base.wrapping_add(slot_off2);
-                        let old = rdq(c, row.wrapping_add(ROW_VEC));
-                        wrq(c, row.wrapping_add(ROW_VEC), vadd(old, add_vec));
-                        let f0 = rdf(c, a0.wrapping_add(8));
-                        a1 = a1.wrapping_add(4);
-                        wrf(c, a0.wrapping_add(8), f0 + weight);
-                        let span_now = read_board_wake_fx(c, self_ptr, |w| w.wake_line_segs) as i64;
-                        let more = (sx(t0) as i64) < span_now;
-                        a0 = a0.wrapping_add(POINT_STRIDE);
-                        if more {
-                            if event_due(c) {
-                                deliver_event_here(c, LOOP_INNER_HEAD);
-                            }
-                        } else {
-                            break;
-                        }
-                    }
+                let slot_off = (slot as u32).wrapping_mul(ROW_STRIDE);
+                let row0 = rows[0].wrapping_add(slot_off).wrapping_add(ROW_VEC);
+                let rv = rdq(c, row0);
+                wrq(c, row0, vadd(rv, delta));
+                for t in 1..span {
+                    let row = rows[t].wrapping_add(slot_off).wrapping_add(ROW_VEC);
+                    let old = rdq(c, row);
+                    wrq(c, row, vadd(old, adds[t]));
                 }
-                let live_now = read_board_wake_fx(c, self_ptr, |w| w.num_wake_lines) as i64;
-                if (sx(index) as i64) < live_now {
-                    cursor = read_board_wake_fx(c, self_ptr, |w| w.current_wake_line) as u32;
-                    if event_due(c) {
-                        deliver_event_here(c, LOOP_AGE_HEAD);
-                    }
-                } else {
+                if (index as i32 as i64) >= live {
                     break;
                 }
             }
@@ -431,19 +431,16 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
             )
         });
         let up_vec = lanes(up_lanes);
-        wrq(c, frame.wrapping_add(FRAME_UP), up_vec);
         let one = FpuF32(K_ONE);
         let f2_1 = one - f_b.abs();
         let (model, bone_idx) = read_rider(c, rider, |x| (x.anim_model, x.bone_board_child as u32));
         let f21 = -f_a;
         let f1_a = f21.abs();
         let mut quad_vec = mat_row(c, model, MODEL_SKEL_SCALED, bone_idx, MATS_QUAD_0);
-        wrq(c, frame.wrapping_add(FRAME_QUAD), quad_vec);
         let grind = read_rider(c, rider, |x| x.is_riding_fakie);
         let f22 = f1_a * f2_1;
         if grind != 0 {
             quad_vec = vscale(quad_vec, VuF32(K_NEG_ONE));
-            wrq(c, frame.wrapping_add(FRAME_QUAD), quad_vec);
         }
         let cross = vu_cross(quad_vec, up_vec);
         let chosen = if !f21.lt(FpuF32::ZERO) {
@@ -451,7 +448,6 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         } else {
             vscale(cross, VuF32(K_NEG_ONE))
         };
-        wrq(c, frame.wrapping_add(FRAME_CHOSEN), chosen);
 
         // Velocity magnitude clamped into [0, high threshold].
         let low = rdf(c, gp_at(gp, GP_SPEED_LOW));
@@ -514,7 +510,6 @@ pub fn c_board_wake_fx_update(c: &mut Cpu, this_full: u64) -> R<()> {
         let f2_one = FpuF32(K_ONE);
         let pos_vec = vadd(res60, q2_s2);
         let f4_quarter = FpuF32(K_QUARTER);
-        wrq(c, frame.wrapping_add(FRAME_POS), pos_vec);
 
         let (vel3, r3_lanes) = read_rider(c, rider, |x| (x.velocity, x.ground_side));
         let vel3 = lanes(vel3);

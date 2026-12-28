@@ -3,32 +3,33 @@
 //! loaded; the streamer, which decides what to load from the views it follows; and the stream
 //! reader, which loads it.
 //!
-//! Two arrays of the block stay in guest RAM: the states of the sections (in the streamer) and the
-//! slots of the hulls, the pages of memory a section's data comes in with. The culling loops ask for
-//! both per item, and the renderer reads them from its frame snapshot.
+//! The states of the sections (in the streamer) and the slots of the hulls, the pages of memory a
+//! section's data comes in with, are typed arrays of the streamer and the cache. The culling loops
+//! ask for both per item ([`section_active`], [`hull_resident`]), and the renderer's shadow casters
+//! read them from the frame snapshot: the cache and the streamer are snapshot objects.
 
 use ssx3_ee_rt::Cpu;
 
 use crate::ps2f::{FpuF32, VuF32, floats};
-use crate::world::{Resource, TABLE_ROW_SIZE, TABLE_ROWS};
+use crate::world::Resource;
 
 const STREAMER: u32 = 0x10;
 const STREAM_READER: u32 = 0x300;
 pub const VIEW_SIZE: u32 = 0x50;
 
 /// The states of the sections, from the streamer's start: a state and a priority each.
-pub const SECTION_STATES: u32 = Streamer::SKIP[0].0 as u32;
+pub const SECTION_STATES: u32 = 0x14;
 pub const SECTION_STATE_SIZE: u32 = 8;
 /// How many sections there is room for.
-pub const MAX_SECTIONS: u32 = Streamer::SKIP[0].1 as u32 / SECTION_STATE_SIZE;
+pub const MAX_SECTIONS: u32 = 64;
 /// The state of a section that is resident and switched on.
 const SECTION_ACTIVE: u32 = 6;
 
 /// The slots of the hulls, from the cache's start. The first word of a slot is its state.
-pub const HULL_SLOTS: u32 = SectionCache::SKIP[1].0 as u32;
+pub const HULL_SLOTS: u32 = 0x3f0;
 pub const HULL_SLOT_SIZE: u32 = 0x18;
 /// How many hulls there is room for.
-pub const MAX_HULLS: u32 = SectionCache::SKIP[1].1 as u32 / HULL_SLOT_SIZE;
+pub const MAX_HULLS: u32 = 256;
 /// The state of a hull whose data is in memory.
 const HULL_RESIDENT: u32 = 3;
 
@@ -37,8 +38,45 @@ pub const FILE_SECTIONS: u32 = 0x14;
 pub const FILE_SECTION_SIZE: u32 = 0x58;
 const FILE_INSTANCE_COUNT: u32 = 0x26;
 
+ssx3_ee_rt::guest_record! {
+    /// A section's streaming state.
+    pub struct SectionState: 0x8 {
+        0x0 =>
+            /// 0 unloaded, 1 load requested, 2 loading (its hull pending), 3 loaded and idle,
+            /// 4 unloading, 5 resident, 6 resident and on.
+            pub state: u32,
+        0x4 =>
+            /// How near the views are.
+            pub priority: f32,
+    }
+}
+
+ssx3_ee_rt::guest_record! {
+    /// A hull's slot: the page its data comes in with.
+    pub struct HullSlot: 0x18 {
+        0x00 =>
+            /// 0 free, 1 wanted, 2 loading, 3 resident, 4 releasing.
+            pub state: u32,
+        0x04 =>
+            /// Whether it stays whatever its priority.
+            pub pinned: u32,
+        0x08 =>
+            /// Its `cHullPage` while it loads or is resident, or 0.
+            pub page: u32,
+        0x0c =>
+            /// The highest wanted slot loads first.
+            pub priority: f32,
+        0x10 =>
+            /// The frame it was last asked for.
+            pub last_use: u32,
+        0x14 =>
+            /// The frame it may be released from.
+            pub release_frame: u32,
+    }
+}
+
 ssx3_ee_rt::guest_struct! {
-    /// The cache itself (`cWorldCache`), without its streamer, its reader and its hull slots.
+    /// The cache itself (`cWorldCache`), without its streamer and its reader.
     pub struct SectionCache: 0x1c00 {
         0x000 =>
         /// The section file (`.sdb`), in memory.
@@ -57,8 +95,12 @@ ssx3_ee_rt::guest_struct! {
         0x1bf0 =>
         /// How many frames a hull stays after it was last asked for.
         pub hull_lifetime: u32,
+        0x3f0 =>
+        /// The hulls' slots.
+        pub hull_slots: [HullSlot; MAX_HULLS as usize],
     }
-    skip [(0x10, 0x3d8), (0x3f0, 0x1800)]
+    skip [(0x10, 0x3d8)]
+    snapshot: true
 }
 
 ssx3_ee_rt::guest_record! {
@@ -94,6 +136,9 @@ ssx3_ee_rt::guest_struct! {
         0x008 => pub sections: u32,
         0x00c => pub nodes: u32,
         0x010 => pub hulls: u32,
+        0x014 =>
+        /// The sections' states.
+        pub section_states: [SectionState; MAX_SECTIONS as usize],
         0x220 =>
         /// The box around the first section.
         pub bounds_min: [f32; 4],
@@ -104,7 +149,7 @@ ssx3_ee_rt::guest_struct! {
         pub loaded_sections: u32,
         0x2e4 => pub active_sections: u32,
     }
-    skip [(0x14, 0x200)]
+    snapshot: true
 }
 
 ssx3_ee_rt::guest_struct! {
@@ -246,27 +291,99 @@ pub fn set_reader_throttled(c: &mut Cpu, cache: u32, throttled: bool) {
 /// The numbers in the game's files are in range, but the original doesn't check them. The words around
 /// the states belong to the typed objects, so a number out of range is read through those.
 pub fn section_active(c: &mut Cpu, cache: u32, section: u32) -> bool {
-    let states = streamer(cache).wrapping_add(SECTION_STATES);
-    let at = states.wrapping_add(section.wrapping_mul(SECTION_STATE_SIZE));
     let state = if section < MAX_SECTIONS {
-        c.bus.read32(at)
+        section_state(c, cache, section).state
     } else {
+        let at = section_state_address(cache, section);
         c.peek_span(at, 4, |c| c.bus.read32(at))
     };
     state == SECTION_ACTIVE
 }
 
+/// Where the state of `section` is: its streamer's `section_states[section]`.
+pub fn section_state_address(cache: u32, section: u32) -> u32 {
+    streamer(cache)
+        .wrapping_add(SECTION_STATES)
+        .wrapping_add(section.wrapping_mul(SECTION_STATE_SIZE))
+}
+
+/// The state of `section` (below [`MAX_SECTIONS`]): the typed streamer's when one lives at
+/// `streamer(cache)`, else the guest words (a fixture's). It never loads the whole streamer.
+pub fn section_state(c: &mut Cpu, cache: u32, section: u32) -> SectionState {
+    if let Some(st) = c.live_object::<Streamer>(streamer(cache)) {
+        return st.section_states[section as usize];
+    }
+    let at = section_state_address(cache, section);
+    let bytes = c.bus.read_bytes(at, SECTION_STATE_SIZE as usize);
+    <SectionState as ssx3_ee_rt::guest_struct::GuestField>::from_le(&bytes)
+}
+
+/// Change the state of `section` (below [`MAX_SECTIONS`]), as [`section_state`] reads it.
+pub fn with_section_state<R>(
+    c: &mut Cpu,
+    cache: u32,
+    section: u32,
+    f: impl FnOnce(&mut SectionState) -> R,
+) -> R {
+    let st = streamer(cache);
+    if c.live_object::<Streamer>(st).is_some() {
+        return c.with_view::<Streamer, R>(st, |st| f(&mut st.section_states[section as usize]));
+    }
+    let mut v = section_state(c, cache, section);
+    let r = f(&mut v);
+    let mut bytes = [0u8; SECTION_STATE_SIZE as usize];
+    ssx3_ee_rt::guest_struct::GuestField::to_le(&v, &mut bytes);
+    c.bus
+        .write_bytes(section_state_address(cache, section), &bytes);
+    r
+}
+
 /// Whether the data of `hull` is in memory. Not checked either, see [`section_active`].
 pub fn hull_resident(c: &mut Cpu, cache: u32, hull: i16) -> bool {
     let hull = i32::from(hull) as u32;
-    let slots = cache.wrapping_add(HULL_SLOTS);
-    let at = slots.wrapping_add(hull.wrapping_mul(HULL_SLOT_SIZE));
     let state = if hull < MAX_HULLS {
-        c.bus.read32(at)
+        hull_slot(c, cache, hull).state
     } else {
+        let at = hull_slot_address(cache, hull);
         c.peek_span(at, 4, |c| c.bus.read32(at))
     };
     state == HULL_RESIDENT
+}
+
+/// Where the slot of `hull` is: the cache's `hull_slots[hull]`.
+pub fn hull_slot_address(cache: u32, hull: u32) -> u32 {
+    cache
+        .wrapping_add(HULL_SLOTS)
+        .wrapping_add(hull.wrapping_mul(HULL_SLOT_SIZE))
+}
+
+/// The slot of `hull` (below [`MAX_HULLS`]): the typed cache's when one lives at `cache`, else the
+/// guest words (a fixture's). It never loads the whole cache.
+pub fn hull_slot(c: &mut Cpu, cache: u32, hull: u32) -> HullSlot {
+    if let Some(sc) = c.live_object::<SectionCache>(cache) {
+        return sc.hull_slots[hull as usize];
+    }
+    let at = hull_slot_address(cache, hull);
+    let bytes = c.bus.read_bytes(at, HULL_SLOT_SIZE as usize);
+    <HullSlot as ssx3_ee_rt::guest_struct::GuestField>::from_le(&bytes)
+}
+
+/// Change the slot of `hull` (below [`MAX_HULLS`]), as [`hull_slot`] reads it.
+pub fn with_hull_slot<R>(
+    c: &mut Cpu,
+    cache: u32,
+    hull: u32,
+    f: impl FnOnce(&mut HullSlot) -> R,
+) -> R {
+    if c.live_object::<SectionCache>(cache).is_some() {
+        return c.with_view::<SectionCache, R>(cache, |sc| f(&mut sc.hull_slots[hull as usize]));
+    }
+    let mut v = hull_slot(c, cache, hull);
+    let r = f(&mut v);
+    let mut bytes = [0u8; HULL_SLOT_SIZE as usize];
+    ssx3_ee_rt::guest_struct::GuestField::to_le(&v, &mut bytes);
+    c.bus.write_bytes(hull_slot_address(cache, hull), &bytes);
+    r
 }
 
 /// How many instances `section` has, by the section file: loaded or not.
@@ -280,9 +397,8 @@ pub fn instance_count(c: &mut Cpu, cache: u32, section: u32) -> i16 {
 /// The references to the textures that belong to no section, and their count.
 pub fn shared_textures(c: &mut Cpu, cache: u32) -> (u32, u32) {
     let table = c.read_object::<SectionCache, _>(cache, |s| s.shared_table);
-    let row = table.wrapping_add(TABLE_ROWS + Resource::Texture as u32 * TABLE_ROW_SIZE);
-    let count = c.bus.read32(row.wrapping_add(4));
-    (c.bus.read32(row), count)
+    let (references, count) = crate::world_tables::row(c, table, Resource::Texture as u32);
+    (references, count as u32)
 }
 
 #[cfg(test)]
@@ -316,7 +432,7 @@ mod tests {
         let description = SECTIONS + 2 * FILE_SECTION_SIZE;
         c.bus
             .write16(description + FILE_INSTANCE_COUNT, -3i16 as u16);
-        let row = TABLE + TABLE_ROWS + Resource::Texture as u32 * TABLE_ROW_SIZE;
+        let row = TABLE + crate::world_tables::row_offset(Resource::Texture as u32);
         c.bus.write32(row, 0x51);
         c.bus.write32(row + 4, 0x52);
         adopt_stale::<SectionCache>(&mut c, CACHE);

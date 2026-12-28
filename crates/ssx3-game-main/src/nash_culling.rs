@@ -12,8 +12,9 @@ use crate::abi::{arg, arg64, ret};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
 use crate::ssxapp::NASH_INSTANCE_SPHERE;
-use crate::ssxapp_2::{NASH_SECTION_HOLDER, PAIR_CLIP, PAIR_NODE, PAIR_SIZE, SRC_INSTANCE_HEAD};
+use crate::ssxapp_2::{NASH_SECTION_HOLDER, PAIR_CLIP, PAIR_NODE, PAIR_SIZE};
 use ssx3_ee_rt::{Cpu, cpu::reg::GP, float::value, funcs::GuestFn};
+use ssx3_game_base::nash::read_cell;
 use ssx3_game_base::race::OcclusionMan;
 use ssx3_game_base::world::{instance_loaded, world_cache};
 use ssx3_vu::vu::fast;
@@ -281,7 +282,7 @@ impl Children<'_> {
         const ORDER: [u32; 8] = [0, 4, 6, 2, 3, 7, 5, 1];
         while let Some(&index) = ORDER.get(self.next) {
             self.next += 1;
-            let child = c.bus.read32(self.node.wrapping_add(4 * index));
+            let child = read_cell(c, self.node, |n| n.children[index as usize]);
             if child != 0 {
                 return Some((child, self.cell.child(index)));
             }
@@ -391,7 +392,7 @@ fn nash_collect_instances(c: &mut Cpu, world: u32, mut pair: u32, mut count: i64
     while count > 0 {
         let node = c.bus.read32(pair.wrapping_add(PAIR_NODE));
         count = (count as i32).wrapping_sub(1) as i64;
-        let mut instance = c.bus.read32(node.wrapping_add(SRC_INSTANCE_HEAD));
+        let mut instance = read_cell(c, node, |n| n.lists[0]);
         while instance != 0 {
             let mask = c.bus.read32(pair.wrapping_add(PAIR_CLIP));
             if active_instance(c, cache, instance)

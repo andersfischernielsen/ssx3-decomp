@@ -16,7 +16,7 @@
 //! lanes to `DynamicEmitter_dtor`; `Create` forwards the whole allocation result to the
 //! constructor and calls its virtual setup/reset slots through `gcall` with the adjusted `this`
 //! and type-record arguments). The constructor and deleting destructor keep their real call
-//! targets; the old body's loop event back edge (`0x002f2160`) is kept in `Create`.
+//! targets; `Create`'s slot scan is a plain loop over the typed emitter words (no event back edge).
 //!
 //! Floats: the setup call's `f12` receives the raw word at `object + 0x58` through `lwc1` (no
 //! arithmetic). Not reproduced on purpose: cycle charges, guest stack frames and saved registers,
@@ -27,11 +27,12 @@
 
 use crate::abi::{arg, arg64};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
-use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{PARTICLE_IN_DYNAMIC, read_particle_emitter};
+use ssx3_game_base::race::attached_emitter_fx::{read_attached_fx, with_attached_fx};
 
 type R<T> = Result<T, Unwound>;
 
@@ -70,20 +71,21 @@ const ATTACHED_EMITTER_STOPPED: u32 = 0x204;
 const ATTACHED_EMITTER_PHASE: u32 = 0x208;
 /// `cAttachedDynamicEmitter::mTypeData` (`0x20c`).
 const ATTACHED_EMITTER_TYPE_DATA: u32 = 0x20c;
-/// First word of the embedded emitter (`m_emitter.SeedX0`, `0x58`).
+/// First word of the embedded emitter (`m_emitter.SeedX0`, `0x58`): `ParticleEmitter::seed_x[0]`
+/// at `PARTICLE_IN_DYNAMIC + 0x38`. The fixture writes it; the code reads the typed field.
+#[cfg(test)]
 const ATTACHED_EMITTER_SEED_X0: u32 = 0x58;
 /// `cAttachedEmitterFX::mEmitters[10]` (`0x6c`).
+#[cfg(test)]
 const ATTACHED_EMITTER_SLOTS: u32 = 0x6c;
 /// Number of emitter slots in `cAttachedEmitterFX::mEmitters`.
+#[cfg(test)]
 const ATTACHED_EMITTER_SLOT_COUNT: u32 = 10;
 
 /// V-table slot 3 (`setupEmitter`): `{ i16 delta; i16; u32 fn }`.
 const ATTACHED_EMITTER_VT_SETUP: u32 = 0x18;
 /// V-table slot 2 (`reset`): `{ i16 delta; i16; u32 fn }`.
 const ATTACHED_EMITTER_VT_RESET: u32 = 0x10;
-
-/// Loop back-edge head of `Create`'s slot scan (`0x002f2160`).
-const CREATE_LOOP_HEAD: u32 = 0x002f_2160;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -150,72 +152,62 @@ pub fn c_attached_dynamic_emitter_create(
     type_index: u32,
     bone_index: u32,
 ) -> R<i32> {
-    let mut slot = this.wrapping_add(ATTACHED_EMITTER_SLOTS);
     let type_offset = type_index.wrapping_mul(EMITTER_TYPE_RECORD_SIZE);
-    let mut index: i32 = 0;
-    loop {
-        if c.lw(slot) == 0 {
-            let allocated = call_full(
-                c,
-                MEM_ALLOC_NAMED,
-                [
-                    ATTACHED_DYNAMIC_EMITTER_SIZE as u64,
-                    ATTACHED_DYNAMIC_EMITTER_NAME as u64,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-            let new_object = call_full(
-                c,
-                ATTACHED_DYNAMIC_EMITTER_CTOR,
-                [allocated, 0, 0, 0, 0, 0, 0, 0],
-            )?;
-            // The table pointer is read after the constructor call, as in the old body.
-            let table = c.lw((c.g[GP][0] as u32).wrapping_add(GP_EMITTER_TYPE_TABLE)) as u32;
-            c.sw(slot, new_object);
-            c.sw(
-                (new_object as u32).wrapping_add(ATTACHED_EMITTER_BONE_INDEX),
-                bone_index as u64,
-            );
-            let type_data = table.wrapping_add(type_offset);
-            let object = c.lw(slot) as u32;
-            c.sw(object.wrapping_add(ATTACHED_EMITTER_STOPPED), 0);
-            let object = c.lw(slot) as u32;
-            c.sw(
-                object.wrapping_add(ATTACHED_EMITTER_TYPE_DATA),
-                type_data as u64,
-            );
-            let object = c.lw(slot) as u32;
-            let vtable = c.lw(object.wrapping_add(ATTACHED_EMITTER_VTABLE)) as u32;
-            let type_data = c.lw(object.wrapping_add(ATTACHED_EMITTER_TYPE_DATA)) as u32;
-            let setup_delta = c.lh(vtable.wrapping_add(ATTACHED_EMITTER_VT_SETUP)) as u32;
-            c.lwc1(12, object.wrapping_add(ATTACHED_EMITTER_SEED_X0));
-            let setup_fn = c.lw(vtable.wrapping_add(ATTACHED_EMITTER_VT_SETUP + 4)) as u32;
-            let setup_this = object.wrapping_add(setup_delta);
-            gcall(c, setup_fn, [setup_this, type_data])?;
-            let object = c.lw(slot) as u32;
-            let vtable = c.lw(object.wrapping_add(ATTACHED_EMITTER_VTABLE)) as u32;
-            let reset_delta = c.lh(vtable.wrapping_add(ATTACHED_EMITTER_VT_RESET)) as u32;
-            let reset_fn = c.lw(vtable.wrapping_add(ATTACHED_EMITTER_VT_RESET + 4)) as u32;
-            let reset_this = object.wrapping_add(reset_delta);
-            gcall(c, reset_fn, [reset_this, object])?;
-            return Ok(index);
-        }
-        index = index.wrapping_add(1);
-        let more = (index as i64) < ATTACHED_EMITTER_SLOT_COUNT as i64;
-        slot = slot.wrapping_add(4);
-        if more {
-            if event_due(c) {
-                deliver_event_here(c, CREATE_LOOP_HEAD);
-            }
-            continue;
-        }
+    let slots = read_attached_fx(c, this, |f| f.emitters);
+    let Some(index) = slots.iter().position(|&e| e == 0) else {
         return Ok(-1);
-    }
+    };
+    let allocated = call_full(
+        c,
+        MEM_ALLOC_NAMED,
+        [
+            ATTACHED_DYNAMIC_EMITTER_SIZE as u64,
+            ATTACHED_DYNAMIC_EMITTER_NAME as u64,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ],
+    )?;
+    let new_object = call_full(
+        c,
+        ATTACHED_DYNAMIC_EMITTER_CTOR,
+        [allocated, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    // The table pointer is read after the constructor call, as in the old body.
+    let table = c.lw((c.g[GP][0] as u32).wrapping_add(GP_EMITTER_TYPE_TABLE)) as u32;
+    with_attached_fx(c, this, |f| f.emitters[index] = new_object as u32);
+    c.sw(
+        (new_object as u32).wrapping_add(ATTACHED_EMITTER_BONE_INDEX),
+        bone_index as u64,
+    );
+    let type_data = table.wrapping_add(type_offset);
+    let slot_word = |c: &mut Cpu| read_attached_fx(c, this, |f| f.emitters[index]);
+    let object = slot_word(c);
+    c.sw(object.wrapping_add(ATTACHED_EMITTER_STOPPED), 0);
+    let object = slot_word(c);
+    c.sw(
+        object.wrapping_add(ATTACHED_EMITTER_TYPE_DATA),
+        type_data as u64,
+    );
+    let object = slot_word(c);
+    let vtable = c.lw(object.wrapping_add(ATTACHED_EMITTER_VTABLE)) as u32;
+    let type_data = c.lw(object.wrapping_add(ATTACHED_EMITTER_TYPE_DATA)) as u32;
+    let setup_delta = c.lh(vtable.wrapping_add(ATTACHED_EMITTER_VT_SETUP)) as u32;
+    // The setup call's `f12` is the first RNG seed of the embedded emitter (`seed_x[0]`, `+0x58`).
+    c.f[12] = read_particle_emitter(c, object.wrapping_add(PARTICLE_IN_DYNAMIC), |p| p.seed_x[0]);
+    let setup_fn = c.lw(vtable.wrapping_add(ATTACHED_EMITTER_VT_SETUP + 4)) as u32;
+    let setup_this = object.wrapping_add(setup_delta);
+    gcall(c, setup_fn, [setup_this, type_data])?;
+    let object = slot_word(c);
+    let vtable = c.lw(object.wrapping_add(ATTACHED_EMITTER_VTABLE)) as u32;
+    let reset_delta = c.lh(vtable.wrapping_add(ATTACHED_EMITTER_VT_RESET)) as u32;
+    let reset_fn = c.lw(vtable.wrapping_add(ATTACHED_EMITTER_VT_RESET + 4)) as u32;
+    let reset_this = object.wrapping_add(reset_delta);
+    gcall(c, reset_fn, [reset_this, object])?;
+    Ok(index as i32)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

@@ -25,13 +25,17 @@
 
 use crate::abi;
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::ps2f::{FpuF32, Vec4, VuF32, vu0_scratch};
+use crate::ps2f::{FpuF32, Vec4, VuF32};
 use crate::ui_boundaries::str_hash_bytes;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{A0, GP, RA, SP, T0, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{GameModule, ai_table_word};
+use ssx3_game_base::splash::{
+    MAX_ELEMENTS, SplashCrystal, SplashDrop, SplashManager, read_crystal, read_drop, read_splash,
+    with_crystal, with_drop, with_splash,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -1924,26 +1928,20 @@ pub fn yn_dialog_on_widget_action_a(c: &mut Cpu) {
 // cSplashManager (seg_1F1548): the splash particle manager. Drops (0x3c bytes each) and crystals
 // (0x4c bytes each) live in the manager object at their original offsets.
 
-/// `cSplashManager` field offsets.
+/// `cSplashManager` words that stay guest (the other fields are typed, `splash.rs`).
 mod sp {
     pub const VTABLE: u32 = 0x0c;
-    pub const OWNER: u32 = 0x10;
+    #[cfg(test)]
     pub const DROP_COUNT: u32 = 0x14;
+    #[cfg(test)]
     pub const CRYSTAL_COUNT: u32 = 0x18;
-    /// 29 drops of 0x3c bytes and 29 crystals of 0x4c bytes.
-    pub const DROPS: u32 = 0x1c;
-    pub const DROP_BYTES: u32 = 0x3c;
-    pub const CRYSTALS: u32 = 0x724;
-    pub const CRYSTAL_BYTES: u32 = 0x4c;
-    pub const SLOTS: u32 = 0x1d;
-    pub const STATE_100C: u32 = 0x100c;
-    /// The camera-relative reference vector (x, y, z, w) the splash points are compared against.
+    #[cfg(test)]
     pub const REFERENCE: u32 = 0x1010;
-    pub const STATE_1014: u32 = 0x1014;
-    pub const STATE_1018: u32 = 0x1018;
-    pub const ONE: u32 = 0x101c;
+    #[cfg(test)]
     pub const STATE_1020: u32 = 0x1020;
+    #[cfg(test)]
     pub const EMIT_REMAINDER: u32 = 0x1024;
+    #[cfg(test)]
     pub const SNOW_AMOUNT: u32 = 0x1028;
 }
 
@@ -1960,11 +1958,6 @@ const SPLASH_ADD_FROM_POINT: u32 = 0x002f_4260;
 const GP_APP: i32 = -0x848;
 const APP_MODULE: u32 = 0x84;
 const VIEWS_COUNT: u32 = 0x10;
-
-/// `mult` with the product's low word in the destination: `a * k` as a signed 32-bit product.
-fn mul32(a: u64, k: u32) -> u64 {
-    sx((a as u32 as i32).wrapping_mul(k as i32) as u32)
-}
 
 /// Eight bytes at `address` as `ldl`/`ldr` (an unaligned doubleword) read them.
 fn load64(c: &mut Cpu, address: u32) -> u64 {
@@ -1987,9 +1980,43 @@ fn rd_f(c: &mut Cpu, address: u32) -> FpuF32 {
     FpuF32(c.lw(address) as u32)
 }
 
-/// Store a float at `address`.
-fn wr_f(c: &mut Cpu, address: u32, value: FpuF32) {
-    c.sw(address, value.0 as u64);
+/// The float with the bits of the typed field.
+fn fl(x: f32) -> FpuF32 {
+    FpuF32(x.to_bits())
+}
+
+/// The typed field with the bits of the float.
+fn bf(x: FpuF32) -> f32 {
+    f32::from_bits(x.0)
+}
+
+/// The two floats of an eight-byte word (the low word first).
+fn pair(word: u64) -> [f32; 2] {
+    [
+        f32::from_bits(word as u32),
+        f32::from_bits((word >> 32) as u32),
+    ]
+}
+
+/// The quadword of four floats (lane 0 in the low word).
+fn quad_bits(lanes: [f32; 4]) -> u128 {
+    lanes
+        .iter()
+        .enumerate()
+        .fold(0, |bits, (i, x)| bits | (x.to_bits() as u128) << (32 * i))
+}
+
+/// The index of an element of a manager's list; one outside the 30 halts (the original ran past
+/// the arrays).
+fn element_index(c: &mut Cpu, entry: u32, what: &str, index: i64) -> Option<u32> {
+    if (0..MAX_ELEMENTS as i64).contains(&index) {
+        return Some(index as u32);
+    }
+    c.fatal(
+        entry,
+        &format!("cSplashManager: {what} {index} of {MAX_ELEMENTS}"),
+    );
+    None
 }
 
 /// A float word of the game's global area (`gp + offset`).
@@ -2009,57 +2036,68 @@ macro_rules! void_adapter {
     };
 }
 
-/// `cSplashManager_InitField0` (0x2f2588): clears the drop's first word. Returns `this`.
+/// `cSplashManager_InitField0` (0x2f2588): the drop's constructor. Adopts the drop (the first
+/// word, `active`, is cleared). Returns `this`.
 pub fn splash_init_field0(c: &mut Cpu, this: u64) -> u64 {
-    c.sw(at(this, 0), 0);
+    c.object::<SplashDrop>(this as u32).d.active = 0;
     this
 }
 leaf_adapter!(splash_init_field0_a, splash_init_field0, this = 0);
 
-/// `cSplashManager_InitField4` (0x2f2d60): clears the crystal's second word. Returns `this`.
+/// `cSplashManager_InitField4` (0x2f2d60): the crystal's constructor. Adopts the crystal (the
+/// second word, `active`, is cleared). Returns `this`.
 pub fn splash_init_field4(c: &mut Cpu, this: u64) -> u64 {
-    c.sw(at(this, 4), 0);
+    c.object::<SplashCrystal>(this as u32).c.active = 0;
     this
 }
 leaf_adapter!(splash_init_field4_a, splash_init_field4, this = 0);
 
 /// `cSplashManager_Reset` (0x2f39c8): clears the emit remainder, the snow state and both counts.
 pub fn splash_reset(c: &mut Cpu, this: u64) {
-    c.sw(at(this, sp::SNOW_AMOUNT), 0);
-    c.sw(at(this, sp::STATE_100C), 0);
-    c.sw(at(this, sp::EMIT_REMAINDER), 0);
-    c.sw(at(this, sp::DROP_COUNT), 0);
-    c.sw(at(this, sp::CRYSTAL_COUNT), 0);
+    with_splash(c, this as u32, |m| {
+        m.snowfall = 0.0;
+        m.camera_valid = 0;
+        m.splashes_to_add = 0.0;
+        m.drop_count = 0;
+        m.crystal_count = 0;
+    });
 }
 void_adapter!(splash_reset_a, splash_reset, this = 0);
 
-/// `cSplashManager_ctor` (0x2f3550): the base constructor with the caller's lanes, then the owner
-/// (`a2`), the zeroed counts, the vtable, every drop and crystal slot cleared, the state words
-/// cleared with `1.0` at `+0x101c`, and a reset. Returns `this`.
+/// `cSplashManager_ctor` (0x2f3550): adopts the manager's head, then the base constructor with
+/// the caller's lanes, the view (`a2`), the zeroed counts, the vtable, every drop and crystal
+/// constructor, the camera words cleared with `1.0` in the last lane of the camera position, and
+/// a reset. Returns `this`.
 pub fn splash_ctor(c: &mut Cpu, this: u64, a1: u64, owner: u64, a3: u64) -> R<u64> {
+    let manager = this as u32;
+    c.object::<SplashManager>(manager);
     call(c, SPLASH_BASE_CTOR, &[this, a1, owner, a3])?;
-    wr(c, this, sp::OWNER, owner);
-    wr(c, this, sp::DROP_COUNT, 0);
+    with_splash(c, manager, |m| {
+        m.view = owner as u32;
+        m.drop_count = 0;
+        m.crystal_count = 0;
+    });
     wr(c, this, sp::VTABLE, SPLASH_VTABLE as u64);
-    wr(c, this, sp::CRYSTAL_COUNT, 0);
-    // Both loops count a register from 0x1d down to -1 (decrement, call, test): 0x1e rounds.
-    let mut drop = addi(this, sp::DROPS as i32);
-    for _ in 0..=sp::SLOTS {
-        call(c, SPLASH_INIT_FIELD0, &[drop])?;
-        drop = addi(drop, sp::DROP_BYTES as i32);
+    for i in 0..MAX_ELEMENTS {
+        call(
+            c,
+            SPLASH_INIT_FIELD0,
+            &[sx(SplashManager::drop_at(manager, i))],
+        )?;
     }
-    let mut crystal = addi(this, sp::CRYSTALS as i32);
-    for _ in 0..=sp::SLOTS {
-        call(c, SPLASH_INIT_FIELD4, &[crystal])?;
-        crystal = addi(crystal, sp::CRYSTAL_BYTES as i32);
+    for i in 0..MAX_ELEMENTS {
+        call(
+            c,
+            SPLASH_INIT_FIELD4,
+            &[sx(SplashManager::crystal_at(manager, i))],
+        )?;
     }
-    wr(c, this, sp::STATE_100C, 0);
-    wr(c, this, sp::REFERENCE, 0);
-    wr(c, this, sp::STATE_1014, 0);
-    wr(c, this, sp::STATE_1018, 0);
-    wr(c, this, sp::STATE_1020, 0);
-    wr(c, this, sp::EMIT_REMAINDER, 0);
-    wr(c, this, sp::ONE, 0x3f80_0000);
+    with_splash(c, manager, |m| {
+        m.camera_valid = 0;
+        m.last_camera = [0.0, 0.0, 0.0, 1.0];
+        m.camera_speed = 0.0;
+        m.splashes_to_add = 0.0;
+    });
     call(c, SPLASH_RESET, &[this])?;
     Ok(this)
 }
@@ -2088,25 +2126,31 @@ value_adapter!(
 );
 
 /// `cSplashManager_AddDrop` (0x2f37a8): while fewer than the global limit (`gp + 0x1164`) of drops
-/// are live, the position (eight bytes at `position`, lent to the call on the stack) initialises
-/// the next drop slot (`a2` goes through) and the count grows. Returns the new count (`0` at the
-/// limit).
+/// are live, the position (eight bytes at `position`, read through a peek: a crystal's position
+/// may be typed, and lent to the call on the stack) initialises the next drop slot (`a2` goes
+/// through) and the count grows. Returns the new count (`0` at the limit). A count outside the
+/// list halts.
 pub fn splash_add_drop(c: &mut Cpu, this: u64, position: u64, a2: u64) -> R<u64> {
+    let manager = this as u32;
     let limit = gp_word(c, 0x1164);
-    let count = rd(c, this, sp::DROP_COUNT);
-    if (count as i64) >= (limit as i64) {
+    let count = read_splash(c, manager, |m| m.drop_count) as i64;
+    if count >= (limit as i64) {
         return Ok(0);
     }
-    let slot = addi(mul32(count, sp::DROP_BYTES), sp::DROPS as i32);
-    let drop = sx((this as u32).wrapping_add(slot as u32));
+    let Some(index) = element_index(c, SPLASH_ADD_DROP, "drop", count) else {
+        return Ok(0);
+    };
+    let drop = sx(SplashManager::drop_at(manager, index));
+    let word = c.peek_span(position as u32, 8, |c| load64(c, position as u32));
     with_stack(c, 0x10, |c, buffer| {
-        let word = load64(c, at(position, 0));
         store64(c, buffer, word);
         call(c, SPLASH_INIT_DROP, &[drop, sx(buffer), a2])
     })?;
-    let count = addi(rd(c, this, sp::DROP_COUNT), 1);
-    wr(c, this, sp::DROP_COUNT, count);
-    Ok(count)
+    let count = with_splash(c, manager, |m| {
+        m.drop_count = m.drop_count.wrapping_add(1);
+        m.drop_count
+    });
+    Ok(sx(count as u32))
 }
 value_adapter!(
     splash_add_drop_a,
@@ -2117,21 +2161,24 @@ value_adapter!(
 );
 
 /// `cSplashManager_SetSnowAmount` (0x2f4330): stores the amount; above the threshold
-/// (`gp + 0x1190`) it also raises the emit remainder by `amount * (reference + 10) * (gp + 0x1194
-/// * gp - 0x38f4)` (floats exactly as the FPU rounds them).
+/// (`gp + 0x1190`) it also raises the emit remainder by `amount * (camera speed + 10) * (gp +
+/// 0x1194 * gp - 0x38f4)` (floats exactly as the FPU rounds them).
 pub fn splash_set_snow_amount(c: &mut Cpu, this: u64, amount: FpuF32) {
-    wr_f(c, at(this, sp::SNOW_AMOUNT), amount);
+    let manager = this as u32;
     let threshold = gp_f(c, 0x1190);
-    if !abi::c_lt_s(c, threshold, amount) {
+    let (speed, remainder) = with_splash(c, manager, |m| {
+        m.snowfall = bf(amount);
+        (fl(m.camera_speed), fl(m.splashes_to_add))
+    });
+    if !threshold.lt(amount) {
         return;
     }
     let scale = gp_f(c, 0x1194);
-    let sum = rd_f(c, at(this, sp::STATE_1020)) + FpuF32(0x4120_0000);
+    let sum = speed + FpuF32(0x4120_0000);
     let gain = gp_f(c, -0x38f4);
-    let remainder = rd_f(c, at(this, sp::EMIT_REMAINDER));
     let rate = scale * gain;
     let delta = ssx3_game_base::tick::step_from_frame60(c, (amount * sum) * rate);
-    wr_f(c, at(this, sp::EMIT_REMAINDER), remainder + delta);
+    with_splash(c, manager, |m| m.splashes_to_add = bf(remainder + delta));
 }
 pub fn splash_set_snow_amount_a(c: &mut Cpu) {
     let this = abi::arg64(c, 0);
@@ -2240,13 +2287,6 @@ fn rng_next(c: &mut Cpu) -> u32 {
     next
 }
 
-/// `c.le.s a, b`: the compare result, also latched in the FCC bit as the old body leaves it.
-fn c_le_s(c: &mut Cpu, a: FpuF32, b: FpuF32) -> bool {
-    let le = a.le(b);
-    abi::set_fcc(c, le);
-    le
-}
-
 /// The float a generator word stands for: `bits - 1.0`, in `[0, 1)`.
 fn rng_float(word: u32) -> FpuF32 {
     FpuF32(word) - FpuF32::ONE
@@ -2297,32 +2337,35 @@ pub fn splash_init_drop(c: &mut Cpu, drop: u64, position: u64, range: u64) -> u6
     let first = c2 + (in0 - c2) * r1;
     let second = negative_c1 + span * r2;
     let sum = first + second;
-    let velocity = if c_le_s(c, c2, sum) { sum.min(in1) } else { c2 };
-    c.sw(at(drop, 0x1c), 0);
+    let velocity = if c2.le(sum) { sum.min(in1) } else { c2 };
     let c3 = gp_f(c, 0x119c);
     let c4 = gp_f(c, 0x11a0);
     let r3 = rng_float(rng_next(c));
-    c.sw(at(drop, 0), 1);
-    c.sw(at(drop, 0x20), (c3 + (c4 - c3) * r3).0 as u64);
-    c.sw(at(drop, 0x0c), first.0 as u64);
-    c.sw(at(drop, 0x10), velocity.0 as u64);
-    let word = load64(c, at(position, 0));
-    store64(c, at(drop, 4), word);
-    let word = load64(c, PARTICLE_STATIC);
-    store64(c, at(drop, 0x14), word);
+    let death = c3 + (c4 - c3) * r3;
+    let place = load64(c, at(position, 0));
+    let drift = load64(c, PARTICLE_STATIC);
     let r4 = rng_float(rng_next(c));
     let s5 = rng_next(c);
     let r5 = rng_float(s5);
-    c.sw(at(drop, 0x34), (r4 * DEGREES).0 as u64);
+    let rotation = r4 * DEGREES;
     let e = gp_f(c, 0x11dc);
     let negative_e = -e;
     let span = e - negative_e;
     let r6 = rng_float(rng_next(c));
-    c.sw(at(drop, 0x38), (negative_e + span * r5).0 as u64);
+    let rotation_change = negative_e + span * r5;
     let colour = blend(c, DROP_COLOUR_FROM, DROP_COLOUR_TO, r6);
-    for (lane, value) in colour.iter().enumerate() {
-        c.sw(at(drop, 0x24 + 4 * lane as u32), value.0 as u64);
-    }
+    with_drop(c, drop as u32, |d| {
+        let d = &mut d.d;
+        d.age = 0.0;
+        d.active = 1;
+        d.death = bf(death);
+        d.size = [bf(first), bf(velocity)];
+        d.position = pair(place);
+        d.velocity = pair(drift);
+        d.rotation = bf(rotation);
+        d.rotation_change = bf(rotation_change);
+        d.colour = colour.map(bf);
+    });
     s5 as u64
 }
 leaf_adapter!(
@@ -2349,7 +2392,7 @@ pub fn splash_init_crystal(c: &mut Cpu, crystal: u64, position: u64, index: u64)
     let r2 = rng_float(rng_next(c));
     let mut first = c2 + range * r1;
     let sum = first + (negative_c1 + span * r2);
-    let mut velocity = if c_le_s(c, c2, sum) { sum.min(c3) } else { c2 };
+    let mut velocity = if c2.le(sum) { sum.min(c3) } else { c2 };
     if (index as i64) > 0 {
         let factor = gp_f(c, -0x3910);
         let mut count = index;
@@ -2362,35 +2405,38 @@ pub fn splash_init_crystal(c: &mut Cpu, crystal: u64, position: u64, index: u64)
             }
         }
     }
-    c.sw(at(crystal, 0x20), 0);
     let d1 = gp_f(c, 0x11e8);
     let d2 = gp_f(c, 0x11ec);
     let r3 = rng_float(rng_next(c));
-    c.sw(at(crystal, 4), 1);
-    c.sw(at(crystal, 0x24), (d1 + (d2 - d1) * r3).0 as u64);
-    c.sw(at(crystal, 0x10), first.0 as u64);
-    c.sw(at(crystal, 0x14), velocity.0 as u64);
-    let word = load64(c, at(position, 0));
-    store64(c, at(crystal, 8), word);
-    let word = load64(c, PARTICLE_STATIC);
-    store64(c, at(crystal, 0x18), word);
+    let death = d1 + (d2 - d1) * r3;
+    let place = load64(c, at(position, 0));
+    let drift = load64(c, PARTICLE_STATIC);
     let r4 = rng_float(rng_next(c));
     let colour = blend(c, CRYSTAL_COLOUR_FROM, CRYSTAL_COLOUR_TO, r4);
-    for (lane, value) in colour.iter().enumerate() {
-        c.sw(at(crystal, 0x28 + 4 * lane as u32), value.0 as u64);
-    }
     let r5 = rng_float(rng_next(c));
-    c.sw(at(crystal, 0x38), (r5 * DEGREES).0 as u64);
+    let rotation = r5 * DEGREES;
     let e = gp_f(c, 0x1228);
     let negative_e = -e;
     let s6 = rng_next(c);
     let r6 = rng_float(s6);
     let span = e - negative_e;
-    c.sw(at(crystal, 0), 0);
-    c.sw(at(crystal, 0x40), 0);
-    c.sw(at(crystal, 0x44), 0);
-    c.sw(at(crystal, 0x48), 0);
-    c.sw(at(crystal, 0x3c), (negative_e + span * r6).0 as u64);
+    let rotation_change = negative_e + span * r6;
+    with_crystal(c, crystal as u32, |k| {
+        let k = &mut k.c;
+        k.age = 0.0;
+        k.active = 1;
+        k.death = bf(death);
+        k.size = [bf(first), bf(velocity)];
+        k.position = pair(place);
+        k.velocity = pair(drift);
+        k.colour = colour.map(bf);
+        k.rotation = bf(rotation);
+        k.num_spawned = 0;
+        k.small_move_time = 0.0;
+        k.small_move_x = 0.0;
+        k.small_move_y = 0.0;
+        k.rotation_change = bf(rotation_change);
+    });
     s6 as u64
 }
 leaf_adapter!(
@@ -2405,18 +2451,21 @@ leaf_adapter!(
 /// (`gp + 0x1168`) of crystals are live, initialises the next crystal at the position (two floats
 /// at `position`) plus a random offset in `[-c1, c1] x [-c2, c2]` (the position is lent to
 /// `InitCrystal` on the stack; the loop index goes through as its iteration count). `None` leaves
-/// `v0` as the caller had it (nothing to spawn); else answers `0`.
+/// `v0` as the caller had it (nothing to spawn); else answers `0`. A count outside the list halts.
 pub fn splash_spawn_crystals(c: &mut Cpu, this: u64, position: u64, count: u64) -> R<Option<u64>> {
     if (count as i64) <= 0 {
         return Ok(None);
     }
+    let manager = this as u32;
     let mut index = 0u64;
     loop {
-        let live = rd(c, this, sp::CRYSTAL_COUNT);
+        let live = read_splash(c, manager, |m| m.crystal_count) as i64;
         let limit = gp_word(c, 0x1168);
-        if (live as i64) < (limit as i64) {
-            let slot = addi(mul32(live, sp::CRYSTAL_BYTES), sp::CRYSTALS as i32);
-            let crystal = sx((this as u32).wrapping_add(slot as u32));
+        if live < (limit as i64) {
+            let Some(slot) = element_index(c, SPLASH_SPAWN_CRYSTALS, "crystal", live) else {
+                return Ok(None);
+            };
+            let crystal = sx(SplashManager::crystal_at(manager, slot));
             let x = rd_f(c, at(position, 0));
             let y = rd_f(c, at(position, 4));
             let c1 = gp_f(c, 0x11e0);
@@ -2434,8 +2483,9 @@ pub fn splash_spawn_crystals(c: &mut Cpu, this: u64, position: u64, count: u64) 
                 c.sw(buffer.wrapping_add(4), y.0 as u64);
                 call(c, SPLASH_INIT_CRYSTAL, &[crystal, sx(buffer), index])
             })?;
-            let live = addi(rd(c, this, sp::CRYSTAL_COUNT), 1);
-            wr(c, this, sp::CRYSTAL_COUNT, live);
+            with_splash(c, manager, |m| {
+                m.crystal_count = m.crystal_count.wrapping_add(1)
+            });
         }
         index = addi(index, 1);
         if (index as i64) >= (count as i64) {
@@ -2458,10 +2508,13 @@ option_adapter!(
 /// most what is left) is spawned there, else one drop with the velocity range `(gp + 0x11a8,
 /// gp + 0x11a8)`. `None` leaves `v0` as the caller had it (nothing pending); else the seed word.
 pub fn splash_emit_pending(c: &mut Cpu, this: u64) -> R<Option<u64>> {
-    let remainder = rd_f(c, at(this, sp::EMIT_REMAINDER));
-    let mut pending = sx(remainder.to_i32() as u32);
-    let whole = FpuF32::from_i32(pending as u32 as i32);
-    wr_f(c, at(this, sp::EMIT_REMAINDER), remainder - whole);
+    let mut pending = with_splash(c, this as u32, |m| {
+        let remainder = fl(m.splashes_to_add);
+        let pending = sx(remainder.to_i32() as u32);
+        let whole = FpuF32::from_i32(pending as u32 as i32);
+        m.splashes_to_add = bf(remainder - whole);
+        pending
+    });
     if (pending as i64) <= 0 {
         return Ok(None);
     }
@@ -2470,7 +2523,7 @@ pub fn splash_emit_pending(c: &mut Cpu, this: u64) -> R<Option<u64>> {
         let x = rng_float(rng_next(c)) * FpuF32(0x4420_0000);
         let y = rng_float(rng_next(c)) * FpuF32(0x43f0_0000);
         let r3 = rng_float(rng_next(c));
-        if abi::c_lt_s(c, r3, chance) {
+        if r3.lt(chance) {
             let seed = call(c, SPLASH_RAND_INT, &[])?;
             let minimum = gp_word(c, 0x1174);
             let maximum = gp_word(c, 0x1178);
@@ -2537,8 +2590,9 @@ fn render_statics(c: &mut Cpu, base: i32) {
 
 /// The common tail of both render functions: the render state's record gets the low halfword of
 /// the word at `+state_word`, then the renderer's draw slot is called with the particle
-/// (`particle + data_at`), the static block, the colour vector and the position block (lent on
-/// the stack for the call), `f12` as the size. Returns the call's `v0`.
+/// (`particle + data_at`, its `size` words, read by the register-level callee through a peek),
+/// the static block, the colour vector and the position block (lent on the stack for the call,
+/// which the callee reads through pointers), `f12` as the size. Returns the call's `v0`.
 fn render_draw(
     c: &mut Cpu,
     particle: u64,
@@ -2561,59 +2615,59 @@ fn render_draw(
     let delta = c.lh(at(receiver_table, RENDERER_DRAW_SLOT));
     let target = rd(c, receiver_table, RENDERER_DRAW_SLOT + 4) as u32;
     let receiver = sx((renderer as u32).wrapping_add(delta as u32));
-    with_stack(c, 0x30, |c, buffer| {
-        for (lane, value) in colour.iter().enumerate() {
-            c.sw(buffer.wrapping_add(4 * lane as u32), *value as u64);
-        }
-        let block = buffer.wrapping_add(0x10);
-        c.sw(block, x.0 as u64);
-        c.sw(block.wrapping_add(4), y.0 as u64);
-        c.sw(block.wrapping_add(8), 0);
-        c.sw(block.wrapping_add(12), ONE.0 as u64);
-        c.sw(block.wrapping_add(0x10), x.0 as u64);
-        c.sw(block.wrapping_add(0x14), y.0 as u64);
-        c.f[12] = size.0;
-        call(
-            c,
-            target,
-            &[
-                receiver,
-                sx(block),
-                addi(particle, data_at as i32),
-                statics,
-                statics_one,
-                sx(buffer),
-                1,
-            ],
-        )
+    let size_ptr = at(particle, data_at);
+    c.peek_at(&[size_ptr], |c| {
+        with_stack(c, 0x30, |c, buffer| {
+            for (lane, value) in colour.iter().enumerate() {
+                c.sw(buffer.wrapping_add(4 * lane as u32), *value as u64);
+            }
+            let block = buffer.wrapping_add(0x10);
+            c.sw(block, x.0 as u64);
+            c.sw(block.wrapping_add(4), y.0 as u64);
+            c.sw(block.wrapping_add(8), 0);
+            c.sw(block.wrapping_add(12), ONE.0 as u64);
+            c.sw(block.wrapping_add(0x10), x.0 as u64);
+            c.sw(block.wrapping_add(0x14), y.0 as u64);
+            c.f[12] = size.0;
+            call(
+                c,
+                target,
+                &[
+                    receiver,
+                    sx(block),
+                    addi(particle, data_at as i32),
+                    statics,
+                    statics_one,
+                    sx(buffer),
+                    1,
+                ],
+            )
+        })
     })
 }
 
 /// `cSplashManager_RenderDrop` (0x2f2c30): draws one drop at its position plus the camera offset
 /// (two floats at `camera`): the colour's first lane fades with `1 - (age / life)^2`, the size is
-/// `(drop[0x34] + age / life * drop[0x38]) * (gp - 0x3914)`. Returns the draw call's `v0`.
+/// `(drop.rotation + age / life * drop.rotation_change) * (gp - 0x3914)`. Returns the draw call's
+/// `v0`.
 pub fn splash_render_drop(c: &mut Cpu, drop: u64, camera: u64) -> R<u64> {
     render_statics(c, 0x2400);
-    let life = rd_f(c, at(drop, 0x20));
-    let age = rd_f(c, at(drop, 0x1c));
+    let d = read_drop(c, drop as u32, |d| d.d);
+    let life = fl(d.death);
+    let age = fl(d.age);
     let phase = age.div(life);
-    let mut colour = [0u32; 4];
-    for (lane, word) in colour.iter_mut().enumerate() {
-        *word = c.lw(at(drop, 0x24 + 4 * lane as u32)) as u32;
-    }
+    let mut colour = d.colour.map(f32::to_bits);
     let red = FpuF32(colour[0]);
-    let growth = rd_f(c, at(drop, 0x38));
-    let base_size = rd_f(c, at(drop, 0x34));
+    let growth = fl(d.rotation_change);
+    let base_size = fl(d.rotation);
     let scale = gp_f(c, -0x3914);
     let fade = ONE - phase * phase;
     colour[0] = (red * fade).0;
     let size = (base_size + phase * growth) * scale;
     let camera_y = rd_f(c, at(camera, 4));
-    let drop_x = rd_f(c, at(drop, 4));
     let camera_x = rd_f(c, at(camera, 0));
-    let drop_y = rd_f(c, at(drop, 8));
-    let x = drop_x + camera_x;
-    let y = drop_y + camera_y;
+    let x = fl(d.position[0]) + camera_x;
+    let y = fl(d.position[1]) + camera_y;
     render_draw(c, drop, 0x2400, 0xc, 0x1058, colour, x, y, size)
 }
 value_adapter!(
@@ -2623,33 +2677,26 @@ value_adapter!(
     camera = 1
 );
 
-/// `cSplashManager_RenderCrystal` (0x2f3418): draws one crystal like a drop (its fields sit four
-/// bytes later): the colour fades with `1 - (age / life)^2`, the size is `(crystal[0x38] + age /
-/// life * crystal[0x3c]) * (gp - 0x3908)`. Returns the draw call's `v0`.
+/// `cSplashManager_RenderCrystal` (0x2f3418): draws one crystal like a drop: the colour fades with
+/// `1 - (age / life)^2`, the size is `(crystal.rotation + age / life * crystal.rotation_change) *
+/// (gp - 0x3908)`. Returns the draw call's `v0`.
 pub fn splash_render_crystal(c: &mut Cpu, crystal: u64, camera: u64) -> R<u64> {
     render_statics(c, 0x2420);
-    let age = rd_f(c, at(crystal, 0x20));
-    let life = rd_f(c, at(crystal, 0x24));
+    let k = read_crystal(c, crystal as u32, |k| k.c);
+    let age = fl(k.age);
+    let life = fl(k.death);
     let phase = age.div(life);
-    let mut colour = [0u32; 4];
-    for (lane, word) in colour.iter_mut().enumerate() {
-        *word = c.lw(at(crystal, 0x28 + 4 * lane as u32)) as u32;
-    }
+    let mut colour = k.colour.map(f32::to_bits);
     let red = FpuF32(colour[0]);
     let scale = gp_f(c, -0x3908);
     let fade = ONE - phase * phase;
     colour[0] = (red * fade).0;
-    let life = rd_f(c, at(crystal, 0x24));
-    let age = rd_f(c, at(crystal, 0x20));
-    let growth = rd_f(c, at(crystal, 0x3c));
-    let phase = age.div(life);
+    let growth = fl(k.rotation_change);
     let camera_y = rd_f(c, at(camera, 4));
-    let crystal_x = rd_f(c, at(crystal, 8));
     let camera_x = rd_f(c, at(camera, 0));
-    let crystal_y = rd_f(c, at(crystal, 0xc));
-    let base_size = rd_f(c, at(crystal, 0x38));
-    let x = crystal_x + camera_x;
-    let y = crystal_y + camera_y;
+    let base_size = fl(k.rotation);
+    let x = fl(k.position[0]) + camera_x;
+    let y = fl(k.position[1]) + camera_y;
     let size = (base_size + phase * growth) * scale;
     render_draw(c, crystal, 0x2420, 0x10, 0x105c, colour, x, y, size)
 }
@@ -2660,15 +2707,16 @@ value_adapter!(
     camera = 1
 );
 
-/// `cSplashManager_AddSplashFromPoint` (0x2f4260): the VU0 distance from the manager's reference
-/// vector to the point (a four-lane difference, its squares summed, `SQRT`) over the radius
+/// `cSplashManager_AddSplashFromPoint` (0x2f4260): the distance from the manager's camera
+/// position to the point (a four-lane difference, its squares summed, `SQRT`) over the radius
 /// (`gp + 0x1180`); inside it (`1 - d > 0`) and with the snow amount above its threshold
 /// (`gp + 0x1188`) the emit remainder grows by `(1 - d) * clamp01((amount * (gp - 0x38f8) -
-/// gp + 0x1184) / (120 - gp + 0x1184)) * (gp + 0x118c)`. Leaves the VU0 registers the old body
-/// used (`vf3`..`vf6`, `ACC`, `Q`) as it left them and `v0` as the quadword of the difference
-/// (returned whole).
+/// gp + 0x1184) / (120 - gp + 0x1184)) * (gp + 0x118c)`. Answers the quadword of the difference
+/// as the old body left it in `v0`; the VU0 registers it used as scratch are not reproduced.
 pub fn splash_add_from_point(c: &mut Cpu, this: u64, point: u64, amount: FpuF32) -> u128 {
-    let reference = Vec4::from_bits(c.bus.read128(at(this, sp::REFERENCE)));
+    let manager = this as u32;
+    let (camera, snow) = read_splash(c, manager, |m| (m.last_camera, fl(m.snowfall)));
+    let reference = Vec4::from_bits(quad_bits(camera));
     let target = Vec4::from_bits(c.bus.read128(at(point, 0)));
     let difference = Vec4 {
         x: reference.x - target.x,
@@ -2687,36 +2735,11 @@ pub fn splash_add_from_point(c: &mut Cpu, this: u64, point: u64, amount: FpuF32)
     let partial = VuF32::madd(partial, VuF32::ONE, squares.z);
     let sum = VuF32::madd(partial, VuF32::ONE, squares.w);
     let length = VuF32::sqrt(sum);
-    vu0_scratch::set_vf(c, 3, 0b1111, difference);
-    vu0_scratch::set_vf(c, 4, 0b1111, Vec4 { x: sum, ..squares });
-    vu0_scratch::set_vf(c, 5, 0b1111, difference);
-    vu0_scratch::set_vf(
-        c,
-        6,
-        0b1000,
-        Vec4 {
-            x: VuF32::ONE,
-            ..Vec4::default()
-        },
-    );
-    vu0_scratch::set_acc(
-        c,
-        0b1000,
-        Vec4 {
-            x: partial,
-            ..Vec4::default()
-        },
-    );
-    vu0_scratch::set_q(c, length);
     let result = difference.to_bits();
     let distance = FpuF32(length.0).div(radius);
     let inside = ONE - distance;
     let threshold = gp_f(c, 0x1188);
-    if !abi::c_lt_s(c, FpuF32::ZERO, inside) {
-        return result;
-    }
-    let snow = rd_f(c, at(this, sp::SNOW_AMOUNT));
-    if !abi::c_lt_s(c, threshold, snow) {
+    if !FpuF32::ZERO.lt(inside) || !threshold.lt(snow) {
         return result;
     }
     let low = gp_f(c, 0x1184);
@@ -2727,13 +2750,14 @@ pub fn splash_add_from_point(c: &mut Cpu, this: u64, point: u64, amount: FpuF32)
     let numerator = scaled - low;
     let ratio = numerator.div(denominator);
     let mut clamped = FpuF32::ZERO;
-    if c_le_s(c, FpuF32::ZERO, ratio) {
+    if FpuF32::ZERO.le(ratio) {
         clamped = ratio.min(ONE);
     }
     let gain = gp_f(c, 0x118c);
     let added = ssx3_game_base::tick::step_from_frame60(c, (inside * clamped) * gain);
-    let remainder = rd_f(c, at(this, sp::EMIT_REMAINDER));
-    wr_f(c, at(this, sp::EMIT_REMAINDER), remainder + added);
+    with_splash(c, manager, |m| {
+        m.splashes_to_add = bf(fl(m.splashes_to_add) + added)
+    });
     result
 }
 pub fn splash_add_from_point_a(c: &mut Cpu) {
@@ -2748,62 +2772,52 @@ pub fn splash_add_from_point_a(c: &mut Cpu) {
 // ---------------------------------------------------------------------------------------------
 // Splash particle updates (leaves: floats, the generator and the particle's own words).
 
-/// `c.eq.s a, b`: the compare result, also latched in the FCC bit as the old body leaves it.
-fn c_eq_s(c: &mut Cpu, a: FpuF32, b: FpuF32) -> bool {
-    let equal = a.eq_s(b);
-    abi::set_fcc(c, equal);
-    equal
-}
-
-/// `cSplashManager_UpdateCrystal` (0x2f3030): one step of a crystal. Its timer (`+0x40`) runs down
-/// by `gp - 0x390c` and its age (`+0x20`) up; an expired timer is refilled from three generator
-/// steps (the timer and the drift at `+0x44`/`+0x48`). The velocity (`+0x18`, `+0x1c`) takes the
+/// `cSplashManager_UpdateCrystal` (0x2f3030): one step of a crystal. Its timer (`small_move_time`)
+/// runs down by `gp - 0x390c` and its age up; an expired timer is refilled from three generator
+/// steps (the timer and the drift at `small_move_x`/`small_move_y`). The velocity takes the
 /// drift, then a push away from the reference point (`gp + 0x24c8`) scaled by the clamped factor
-/// `(amount - gp + 0x1198) / (120 - gp + 0x1198)` and a random gain, the spin words (`+0x10`,
+/// `(amount - gp + 0x1198) / (120 - gp + 0x1198)` and a random gain, the size words (`+0x10`,
 /// `+0x14`) take random increments, the speed is limited to `gp + 0x1224`, the position follows
-/// the velocity, and the crystal deactivates (`+4 = 0`) when it is too old or fully off the
-/// 640 x 480 screen. Returns what the old body leaves in `v0`: the last generator word, or the
-/// address of the velocity when the speed was limited.
+/// the velocity, and the crystal deactivates when it is too old or fully off the 640 x 480
+/// screen. Returns what the old body leaves in `v0`: the last generator word, or the address of
+/// the velocity when the speed was limited.
 pub fn splash_update_crystal(c: &mut Cpu, crystal: u64, amount: FpuF32) -> u64 {
+    let mut k = read_crystal(c, crystal as u32, |k| k.c);
     let zero = FpuF32::ZERO;
     let rate = gp_f(c, -0x390c);
-    let timer = rd_f(c, at(crystal, 0x40)) - rate;
-    let age = rd_f(c, at(crystal, 0x20)) + rate;
-    let expired = abi::c_lt_s(c, timer, zero);
-    wr_f(c, at(crystal, 0x40), timer);
-    wr_f(c, at(crystal, 0x20), age);
+    let timer = fl(k.small_move_time) - rate;
+    let age = fl(k.age) + rate;
+    let expired = timer.lt(zero);
+    k.small_move_time = bf(timer);
+    k.age = bf(age);
     if expired {
         let low = gp_f(c, 0x120c);
         let high = gp_f(c, 0x1210);
         let r1 = rng_float(rng_next(c));
         let span = high - low;
         let r2 = rng_float(rng_next(c));
-        let new_timer = low + span * r1;
-        wr_f(c, at(crystal, 0x40), new_timer);
+        k.small_move_time = bf(low + span * r1);
         let low = gp_f(c, 0x11fc);
         let high = gp_f(c, 0x1200);
-        wr_f(c, at(crystal, 0x44), low + (high - low) * r2);
+        k.small_move_x = bf(low + (high - low) * r2);
         let low = gp_f(c, 0x1204);
         let high = gp_f(c, 0x1208);
         let r3 = rng_float(rng_next(c));
-        wr_f(c, at(crystal, 0x48), low + (high - low) * r3);
+        k.small_move_y = bf(low + (high - low) * r3);
     }
-    let drift_x = rd_f(c, at(crystal, 0x44));
-    let velocity_x =
-        rd_f(c, at(crystal, 0x18)) + ssx3_game_base::tick::step_from_frame60(c, drift_x);
-    let drift_y = rd_f(c, at(crystal, 0x48));
-    let velocity_y =
-        rd_f(c, at(crystal, 0x1c)) + ssx3_game_base::tick::step_from_frame60(c, drift_y);
-    let x = rd_f(c, at(crystal, 8));
-    let y = rd_f(c, at(crystal, 0xc));
-    wr_f(c, at(crystal, 0x18), velocity_x);
-    wr_f(c, at(crystal, 0x1c), velocity_y);
+    let drift_x = fl(k.small_move_x);
+    let velocity_x = fl(k.velocity[0]) + ssx3_game_base::tick::step_from_frame60(c, drift_x);
+    let drift_y = fl(k.small_move_y);
+    let velocity_y = fl(k.velocity[1]) + ssx3_game_base::tick::step_from_frame60(c, drift_y);
+    let x = fl(k.position[0]);
+    let y = fl(k.position[1]);
+    k.velocity = [bf(velocity_x), bf(velocity_y)];
     let reference_x = gp_f(c, 0x24c8);
     let reference_y = gp_f(c, 0x24cc);
     let away_x = x - reference_x;
     let away_y = y - reference_y;
     let length = (away_x * away_x + away_y * away_y).sqrt();
-    let (direction_x, direction_y) = if c_eq_s(c, length, zero) {
+    let (direction_x, direction_y) = if length.eq_s(zero) {
         (away_x, away_y)
     } else {
         let inverse = ONE.div(length);
@@ -2811,11 +2825,7 @@ pub fn splash_update_crystal(c: &mut Cpu, crystal: u64, amount: FpuF32) -> u64 {
     };
     let floor = gp_f(c, 0x1198);
     let ratio = (amount - floor).div(FpuF32(0x42f0_0000) - floor);
-    let factor = if c_le_s(c, zero, ratio) {
-        ratio.min(ONE)
-    } else {
-        zero
-    };
+    let factor = if zero.le(ratio) { ratio.min(ONE) } else { zero };
     let push_x = direction_x * factor;
     let push_y = direction_y * factor;
     let r4 = rng_float(rng_next(c));
@@ -2824,63 +2834,55 @@ pub fn splash_update_crystal(c: &mut Cpu, crystal: u64, amount: FpuF32) -> u64 {
     let gain = low + (high - low) * r4;
     let velocity_y = velocity_y + ssx3_game_base::tick::step_from_frame60(c, push_y * gain);
     let velocity_x = velocity_x + ssx3_game_base::tick::step_from_frame60(c, push_x * gain);
-    wr_f(c, at(crystal, 0x1c), velocity_y);
-    wr_f(c, at(crystal, 0x18), velocity_x);
+    k.velocity = [bf(velocity_x), bf(velocity_y)];
     let speed = (velocity_x * velocity_x + velocity_y * velocity_y).sqrt();
     let r5 = rng_float(rng_next(c));
     let low = gp_f(c, 0x1214);
     let high = gp_f(c, 0x1218);
     let growth = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r5);
-    let spin_x = rd_f(c, at(crystal, 0x10)) + growth;
-    wr_f(c, at(crystal, 0x10), spin_x);
+    k.size[0] = bf(fl(k.size[0]) + growth);
     let seed = rng_next(c);
     let r6 = rng_float(seed);
     let low = gp_f(c, 0x1214);
     let high = gp_f(c, 0x1218);
     let growth = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r6);
-    let spin_y = rd_f(c, at(crystal, 0x14)) + growth;
-    wr_f(c, at(crystal, 0x14), spin_y);
+    k.size[1] = bf(fl(k.size[1]) + growth);
     let limit = gp_f(c, 0x1224);
     let mut result = seed as u64;
-    if abi::c_lt_s(c, limit, speed) {
-        let (limited_x, limited_y) = if c_eq_s(c, speed, zero) {
-            (velocity_x, rd_f(c, at(crystal, 0x1c)))
+    if limit.lt(speed) {
+        let (limited_x, limited_y) = if speed.eq_s(zero) {
+            (velocity_x, fl(k.velocity[1]))
         } else {
             let inverse = ONE.div(speed);
             (velocity_x * inverse, velocity_y * inverse)
         };
-        wr_f(c, at(crystal, 0x18), limited_x * limit);
-        wr_f(c, at(crystal, 0x1c), limited_y * limit);
+        k.velocity = [bf(limited_x * limit), bf(limited_y * limit)];
         result = addi(crystal, 0x18);
     }
-    let step_x = rd_f(c, at(crystal, 0x18));
-    let x = rd_f(c, at(crystal, 8)) + ssx3_game_base::tick::step_from_frame60(c, step_x);
-    let y_old = rd_f(c, at(crystal, 0xc));
-    let y_step = rd_f(c, at(crystal, 0x1c));
-    let age = rd_f(c, at(crystal, 0x20));
-    let life = rd_f(c, at(crystal, 0x24));
-    let y = y_old + ssx3_game_base::tick::step_from_frame60(c, y_step);
-    wr_f(c, at(crystal, 8), x);
-    let old = c_le_s(c, life, age);
-    wr_f(c, at(crystal, 0xc), y);
-    let mut gone = old;
+    let step_x = fl(k.velocity[0]);
+    let x = fl(k.position[0]) + ssx3_game_base::tick::step_from_frame60(c, step_x);
+    let y_step = fl(k.velocity[1]);
+    let y = fl(k.position[1]) + ssx3_game_base::tick::step_from_frame60(c, y_step);
+    k.position = [bf(x), bf(y)];
+    let mut gone = fl(k.death).le(fl(k.age));
     if !gone {
-        let radius_x = rd_f(c, at(crystal, 0x10));
-        gone = c_le_s(c, x + radius_x, zero);
+        let radius_x = fl(k.size[0]);
+        gone = (x + radius_x).le(zero);
         if !gone {
-            gone = c_le_s(c, FpuF32(0x4420_0000), x - radius_x);
+            gone = FpuF32(0x4420_0000).le(x - radius_x);
         }
         if !gone {
-            let radius_y = rd_f(c, at(crystal, 0x14));
-            gone = c_le_s(c, y + radius_y, zero);
+            let radius_y = fl(k.size[1]);
+            gone = (y + radius_y).le(zero);
             if !gone {
-                gone = c_le_s(c, FpuF32(0x43f0_0000), y - radius_y);
+                gone = FpuF32(0x43f0_0000).le(y - radius_y);
             }
         }
     }
     if gone {
-        c.sw(at(crystal, 4), 0);
+        k.active = 0;
     }
+    with_crystal(c, crystal as u32, |e| e.c = k);
     result
 }
 pub fn splash_update_crystal_a(c: &mut Cpu) {
@@ -2891,37 +2893,38 @@ pub fn splash_update_crystal_a(c: &mut Cpu) {
     abi::ret(c);
 }
 
-/// `cSplashManager_UpdateDrop` (0x2f2810): one step of a drop. The age (`+0x1c`) grows by
-/// `gp - 0x3918`, the velocity (`+0x14`, `+0x18`) takes a random jitter, a push away from the
-/// reference point (`gp + 0x24c8`) scaled by the clamped factor `(amount - gp + 0x1198) / (120 -
-/// gp + 0x1198)` and a random gain, the size words (`+0xc`, `+0x10`) take random increments, the
-/// speed is limited to `gp + 0x11d0`, the position (`+4`, `+8`) follows the velocity scaled by
-/// two random factors (all of it per 60 Hz frame), and the drop deactivates (`+0 = 0`) when it is
-/// too old or fully off the 640 x 480 screen. Returns what the old body leaves in `v0`: the sixth generator word.
+/// `cSplashManager_UpdateDrop` (0x2f2810): one step of a drop. The age grows by `gp - 0x3918`,
+/// the velocity takes a random jitter, a push away from the reference point (`gp + 0x24c8`)
+/// scaled by the clamped factor `(amount - gp + 0x1198) / (120 - gp + 0x1198)` and a random gain,
+/// the size words take random increments, the speed is limited to `gp + 0x11d0`, the position
+/// follows the velocity scaled by two random factors (all of it per 60 Hz frame), and the drop
+/// deactivates when it is too old or fully off the 640 x 480 screen. Returns what the old body
+/// leaves in `v0`: the sixth generator word.
 pub fn splash_update_drop(c: &mut Cpu, drop: u64, amount: FpuF32) -> u64 {
+    let mut d = read_drop(c, drop as u32, |d| d.d);
     let zero = FpuF32::ZERO;
-    let age = rd_f(c, at(drop, 0x1c)) + gp_f(c, -0x3918);
+    let age = fl(d.age) + gp_f(c, -0x3918);
     let r1 = rng_float(rng_next(c));
-    wr_f(c, at(drop, 0x1c), age);
+    d.age = bf(age);
     let low = gp_f(c, 0x11b0);
     let high = gp_f(c, 0x11b4);
-    let x = rd_f(c, at(drop, 4));
-    let y = rd_f(c, at(drop, 8));
+    let x = fl(d.position[0]);
+    let y = fl(d.position[1]);
     let kick = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r1);
-    let velocity_x = rd_f(c, at(drop, 0x14)) + kick;
-    wr_f(c, at(drop, 0x14), velocity_x);
+    let velocity_x = fl(d.velocity[0]) + kick;
+    d.velocity[0] = bf(velocity_x);
     let r2 = rng_float(rng_next(c));
     let low = gp_f(c, 0x11b8);
     let high = gp_f(c, 0x11bc);
     let kick = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r2);
-    let velocity_y = rd_f(c, at(drop, 0x18)) + kick;
-    wr_f(c, at(drop, 0x18), velocity_y);
+    let velocity_y = fl(d.velocity[1]) + kick;
+    d.velocity[1] = bf(velocity_y);
     let reference_x = gp_f(c, 0x24c8);
     let reference_y = gp_f(c, 0x24cc);
     let away_x = x - reference_x;
     let away_y = y - reference_y;
     let length = (away_x * away_x + away_y * away_y).sqrt();
-    let (direction_x, direction_y) = if c_eq_s(c, length, zero) {
+    let (direction_x, direction_y) = if length.eq_s(zero) {
         (away_x, away_y)
     } else {
         let inverse = ONE.div(length);
@@ -2929,11 +2932,7 @@ pub fn splash_update_drop(c: &mut Cpu, drop: u64, amount: FpuF32) -> u64 {
     };
     let floor = gp_f(c, 0x1198);
     let ratio = (amount - floor).div(FpuF32(0x42f0_0000) - floor);
-    let factor = if c_le_s(c, zero, ratio) {
-        ratio.min(ONE)
-    } else {
-        zero
-    };
+    let factor = if zero.le(ratio) { ratio.min(ONE) } else { zero };
     let push_x = direction_x * factor;
     let push_y = direction_y * factor;
     let r3 = rng_float(rng_next(c));
@@ -2942,39 +2941,35 @@ pub fn splash_update_drop(c: &mut Cpu, drop: u64, amount: FpuF32) -> u64 {
     let gain = low + (high - low) * r3;
     let velocity_y = velocity_y + ssx3_game_base::tick::step_from_frame60(c, push_y * gain);
     let velocity_x = velocity_x + ssx3_game_base::tick::step_from_frame60(c, push_x * gain);
-    wr_f(c, at(drop, 0x18), velocity_y);
-    wr_f(c, at(drop, 0x14), velocity_x);
+    d.velocity = [bf(velocity_x), bf(velocity_y)];
     let speed = (velocity_x * velocity_x + velocity_y * velocity_y).sqrt();
     let low = gp_f(c, 0x11c0);
     let high = gp_f(c, 0x11c4);
     let r4 = rng_float(rng_next(c));
     let growth = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r4);
-    let size_x = rd_f(c, at(drop, 0xc)) + growth;
-    wr_f(c, at(drop, 0xc), size_x);
+    d.size[0] = bf(fl(d.size[0]) + growth);
     let low = gp_f(c, 0x11c0);
     let high = gp_f(c, 0x11c4);
     let r5 = rng_float(rng_next(c));
     let growth = ssx3_game_base::tick::step_from_frame60(c, low + (high - low) * r5);
-    let size_y = rd_f(c, at(drop, 0x10)) + growth;
-    wr_f(c, at(drop, 0x10), size_y);
+    d.size[1] = bf(fl(d.size[1]) + growth);
     let limit = gp_f(c, 0x11d0);
-    if abi::c_lt_s(c, limit, speed) {
-        let (limited_x, limited_y) = if c_eq_s(c, speed, zero) {
-            (velocity_x, rd_f(c, at(drop, 0x18)))
+    if limit.lt(speed) {
+        let (limited_x, limited_y) = if speed.eq_s(zero) {
+            (velocity_x, fl(d.velocity[1]))
         } else {
             let inverse = ONE.div(speed);
             (velocity_x * inverse, velocity_y * inverse)
         };
-        wr_f(c, at(drop, 0x14), limited_x * limit);
-        wr_f(c, at(drop, 0x18), limited_y * limit);
+        d.velocity = [bf(limited_x * limit), bf(limited_y * limit)];
     }
     let s6 = rng_next(c);
-    let vx = rd_f(c, at(drop, 0x14));
+    let vx = fl(d.velocity[0]);
     let jitter_low = gp_f(c, 0x11d4);
     let jitter_high = gp_f(c, 0x11d8);
     let base_x = vx * jitter_low;
     let high_x = vx * jitter_high;
-    let vy = rd_f(c, at(drop, 0x18));
+    let vy = fl(d.velocity[1]);
     let s7 = rng_next(c);
     let r6 = rng_float(s6);
     let r7 = rng_float(s7);
@@ -2982,33 +2977,30 @@ pub fn splash_update_drop(c: &mut Cpu, drop: u64, amount: FpuF32) -> u64 {
     let high_y = vy * jitter_high;
     let base_y = vy * jitter_low;
     let step_y = ssx3_game_base::tick::step_from_frame60(c, base_y + (high_y - base_y) * r7);
-    let old_x = rd_f(c, at(drop, 4));
-    let old_y = rd_f(c, at(drop, 8));
-    let age = rd_f(c, at(drop, 0x1c));
-    let life = rd_f(c, at(drop, 0x20));
-    let x = old_x + step_x;
-    let y = old_y + step_y;
-    wr_f(c, at(drop, 4), x);
-    let old = c_le_s(c, life, age);
-    wr_f(c, at(drop, 8), y);
-    let mut gone = old;
+    let age = fl(d.age);
+    let life = fl(d.death);
+    let x = fl(d.position[0]) + step_x;
+    let y = fl(d.position[1]) + step_y;
+    d.position = [bf(x), bf(y)];
+    let mut gone = life.le(age);
     if !gone {
-        let size_x = rd_f(c, at(drop, 0xc));
-        gone = c_le_s(c, x + size_x, zero);
+        let size_x = fl(d.size[0]);
+        gone = (x + size_x).le(zero);
         if !gone {
-            gone = c_le_s(c, FpuF32(0x4420_0000), x - size_x);
+            gone = FpuF32(0x4420_0000).le(x - size_x);
         }
         if !gone {
-            let size_y = rd_f(c, at(drop, 0x10));
-            gone = c_le_s(c, y + size_y, zero);
+            let size_y = fl(d.size[1]);
+            gone = (y + size_y).le(zero);
             if !gone {
-                gone = c_le_s(c, FpuF32(0x43f0_0000), y - size_y);
+                gone = FpuF32(0x43f0_0000).le(y - size_y);
             }
         }
     }
     if gone {
-        c.sw(at(drop, 0), 0);
+        d.active = 0;
     }
+    with_drop(c, drop as u32, |e| e.d = d);
     s6 as u64
 }
 pub fn splash_update_drop_a(c: &mut Cpu) {
@@ -5238,13 +5230,13 @@ mod tests {
             c,
             SPLASH,
             sp::DROP_COUNT,
-            [0, 1, 5, 27, 28, 29, 30, 100, u32::MAX, 3][(seed % 10) as usize],
+            [0, 1, 5, 27, 28, 29, 30, 14, 9, 3][(seed % 10) as usize],
         );
         put(
             c,
             SPLASH,
             sp::CRYSTAL_COUNT,
-            [0, 20, 28, 29, 30, 2, 100, 7, u32::MAX, 1][(seed / 3 % 10) as usize],
+            [0, 20, 28, 29, 30, 2, 14, 7, 11, 1][(seed / 3 % 10) as usize],
         );
         put(
             c,
@@ -5267,7 +5259,7 @@ mod tests {
         splash_init_field0_a,
         24,
         |c, seed, _rng| {
-            c.g[A0][0] = wide(SPLASH + 0x1c + 4 * seed, seed);
+            c.g[A0][0] = wide(SPLASH + 0x1c + 0x3c * (seed % 30), seed);
         }
     );
     boundary_test!(
@@ -5277,7 +5269,7 @@ mod tests {
         splash_init_field4_a,
         24,
         |c, seed, _rng| {
-            c.g[A0][0] = wide(SPLASH + 0x724 + 4 * seed, seed);
+            c.g[A0][0] = wide(SPLASH + 0x724 + 0x4c * (seed % 30), seed);
         }
     );
     boundary_test!(

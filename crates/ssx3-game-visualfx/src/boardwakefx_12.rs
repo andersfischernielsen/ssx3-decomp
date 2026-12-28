@@ -26,6 +26,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::emitter::{SPRAY_STRIDE, with_dyn_emitter};
 use ssx3_game_base::race::read_rider;
 use ssx3_game_base::race::rider_handler::{read_dynamic_spray_fx, with_dynamic_spray_fx};
 
@@ -46,17 +47,19 @@ const ADD_SOURCES_LOOP_HEAD: u32 = 0x002e_3028;
 /// `cDynamicSprayFX` fields read/updated by the enable update.
 const SPRAY_RIDER: u32 = 0x00;
 
-/// Emitter enable words inside the emitter block (`self + 0x28`).
-const ENABLE_174: u32 = 0x174;
-const ENABLE_384: u32 = 0x384;
-const ENABLE_594: u32 = 0x594;
-const ENABLE_7A4: u32 = 0x7a4;
-const ENABLE_9B4: u32 = 0x9b4;
-const ENABLE_BC4: u32 = 0xbc4;
-const ENABLE_DD4: u32 = 0xdd4;
-const ENABLE_FE4: u32 = 0xfe4;
-const ENABLE_11F4: u32 = 0x11f4;
-const ENABLE_1404: u32 = 0x1404;
+/// The spray elements whose `enabled` word the update writes: element `n` is the
+/// `DynEmitter` at `emitters + n * SPRAY_STRIDE` (`emitters` is `self + 0x28`). The old
+/// word offsets were `0x174 + n * 0x210` for these ten values of `n`.
+const ELEMENT_174: u32 = 0;
+const ELEMENT_384: u32 = 1;
+const ELEMENT_594: u32 = 2;
+const ELEMENT_7A4: u32 = 3;
+const ELEMENT_9B4: u32 = 4;
+const ELEMENT_BC4: u32 = 5;
+const ELEMENT_DD4: u32 = 6;
+const ELEMENT_FE4: u32 = 7;
+const ELEMENT_11F4: u32 = 8;
+const ELEMENT_1404: u32 = 9;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -70,30 +73,22 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Store `value` into the enable word at `off` of the emitter block, reloading the block
-/// pointer at each store as the old body does.
+/// Store `on` into the `enabled` word of spray `element`. The block pointer is read again at
+/// each store, as the old body reloads it: an earlier store may have changed it.
 #[inline]
-fn store_enable(c: &mut Cpu, fx: u32, off: u32, value: u32) {
+fn set_enabled(c: &mut Cpu, fx: u32, element: u32, on: u32) {
     let block = read_dynamic_spray_fx(c, fx, |d| d.emitters);
-    c.sw(block.wrapping_add(off), value as u64);
+    with_dyn_emitter(c, block.wrapping_add(element * SPRAY_STRIDE), |d| {
+        d.enabled = on
+    });
 }
 
-/// Copy `fx+0x124` into the enable word at `off`, loading the block pointer before the
-/// active flag.
+/// Copy the active flag (`fx + 0x124`) into the `enabled` word of spray `element`. The flag
+/// is read at the copy, after any earlier store.
 #[inline]
-fn copy_active_block_first(c: &mut Cpu, fx: u32, off: u32) {
-    let block = read_dynamic_spray_fx(c, fx, |d| d.emitters);
-    let active = read_dynamic_spray_fx(c, fx, |d| d.is_player) as i64 as u64;
-    c.sw(block.wrapping_add(off), active);
-}
-
-/// Copy `fx+0x124` into the enable word at `off`, loading the active flag before the
-/// block pointer.
-#[inline]
-fn copy_active_flag_first(c: &mut Cpu, fx: u32, off: u32) {
-    let active = read_dynamic_spray_fx(c, fx, |d| d.is_player) as i64 as u64;
-    let block = read_dynamic_spray_fx(c, fx, |d| d.emitters);
-    c.sw(block.wrapping_add(off), active);
+fn copy_active(c: &mut Cpu, fx: u32, element: u32) {
+    let active = read_dynamic_spray_fx(c, fx, |d| d.is_player) as u32;
+    set_enabled(c, fx, element, active);
 }
 
 // --- LensFX_AddSources (0x002e2ff8). -----------------------------------------------------------
@@ -153,49 +148,48 @@ pub fn dynamic_spray_fx_update_emitter_enables(c: &mut Cpu, this: u32) {
     with_dynamic_spray_fx(c, fx, |d| d.lod = mode);
 
     if mode == 0 {
-        store_enable(c, fx, ENABLE_BC4, 1);
-        store_enable(c, fx, ENABLE_DD4, 1);
-        store_enable(c, fx, ENABLE_174, 1);
-        let active = read_dynamic_spray_fx(c, fx, |d| d.is_player) as i64 as u64;
+        set_enabled(c, fx, ELEMENT_BC4, 1);
+        set_enabled(c, fx, ELEMENT_DD4, 1);
+        set_enabled(c, fx, ELEMENT_174, 1);
+        let active = read_dynamic_spray_fx(c, fx, |d| d.is_player) as u32;
         let mut on = active != 0;
         if !on {
             let rider = c.lw(fx.wrapping_add(SPRAY_RIDER)) as u32;
             // The forced-spray flag is the rider's "in NIS" word.
             on = read_rider(c, rider, |r| r.is_in_nis) != 0;
         }
-        let block = read_dynamic_spray_fx(c, fx, |d| d.emitters);
-        c.sw(block.wrapping_add(ENABLE_9B4), on as u64);
-        copy_active_block_first(c, fx, ENABLE_384);
-        copy_active_block_first(c, fx, ENABLE_594);
-        copy_active_block_first(c, fx, ENABLE_7A4);
-        copy_active_block_first(c, fx, ENABLE_FE4);
-        copy_active_flag_first(c, fx, ENABLE_11F4);
-        copy_active_flag_first(c, fx, ENABLE_1404);
+        set_enabled(c, fx, ELEMENT_9B4, on as u32);
+        copy_active(c, fx, ELEMENT_384);
+        copy_active(c, fx, ELEMENT_594);
+        copy_active(c, fx, ELEMENT_7A4);
+        copy_active(c, fx, ELEMENT_FE4);
+        copy_active(c, fx, ELEMENT_11F4);
+        copy_active(c, fx, ELEMENT_1404);
         return;
     }
 
     if mode == 1 {
-        store_enable(c, fx, ENABLE_BC4, 1);
-        store_enable(c, fx, ENABLE_DD4, 1);
-        store_enable(c, fx, ENABLE_174, 1);
-        copy_active_block_first(c, fx, ENABLE_384);
-        copy_active_block_first(c, fx, ENABLE_594);
-        copy_active_block_first(c, fx, ENABLE_7A4);
-        copy_active_flag_first(c, fx, ENABLE_FE4);
-        copy_active_flag_first(c, fx, ENABLE_11F4);
-        store_enable(c, fx, ENABLE_9B4, 0);
+        set_enabled(c, fx, ELEMENT_BC4, 1);
+        set_enabled(c, fx, ELEMENT_DD4, 1);
+        set_enabled(c, fx, ELEMENT_174, 1);
+        copy_active(c, fx, ELEMENT_384);
+        copy_active(c, fx, ELEMENT_594);
+        copy_active(c, fx, ELEMENT_7A4);
+        copy_active(c, fx, ELEMENT_FE4);
+        copy_active(c, fx, ELEMENT_11F4);
+        set_enabled(c, fx, ELEMENT_9B4, 0);
     } else {
-        store_enable(c, fx, ENABLE_BC4, 1);
-        copy_active_flag_first(c, fx, ENABLE_DD4);
-        store_enable(c, fx, ENABLE_384, 0);
-        store_enable(c, fx, ENABLE_174, 0);
-        store_enable(c, fx, ENABLE_594, 0);
-        store_enable(c, fx, ENABLE_7A4, 0);
-        store_enable(c, fx, ENABLE_FE4, 0);
-        store_enable(c, fx, ENABLE_9B4, 0);
-        store_enable(c, fx, ENABLE_11F4, 0);
+        set_enabled(c, fx, ELEMENT_BC4, 1);
+        copy_active(c, fx, ELEMENT_DD4);
+        set_enabled(c, fx, ELEMENT_384, 0);
+        set_enabled(c, fx, ELEMENT_174, 0);
+        set_enabled(c, fx, ELEMENT_594, 0);
+        set_enabled(c, fx, ELEMENT_7A4, 0);
+        set_enabled(c, fx, ELEMENT_FE4, 0);
+        set_enabled(c, fx, ELEMENT_9B4, 0);
+        set_enabled(c, fx, ELEMENT_11F4, 0);
     }
-    store_enable(c, fx, ENABLE_1404, 0);
+    set_enabled(c, fx, ELEMENT_1404, 0);
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -256,6 +250,9 @@ mod tests {
     use super::*;
     const SPRAY_EMITTERS: u32 = 0x28;
     const SPRAY_ACTIVE: u32 = 0x124;
+    /// The `enabled` word of elements 5 and 6 (the aliasing cases below).
+    const ENABLE_BC4: u32 = 0x174 + ELEMENT_BC4 * SPRAY_STRIDE;
+    const ENABLE_9B4: u32 = 0x174 + ELEMENT_9B4 * SPRAY_STRIDE;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, fill};
     use crate::ssx3_ee;
@@ -522,30 +519,41 @@ mod tests {
             &|c, seed| {
                 let mut r = prepare(c, seed, ENTRY_EMITTER_ENABLES);
                 fill(c, &mut r, F + 0x2000, 0x18000 / 4);
-                let fx = EN_FX;
+                // Every block is 16-byte aligned (a heap block; the typed records are written
+                // at their exact address). The aliases move the spray object instead.
+                let block = EN_BLOCK;
+                let fx = if seed % 17 == 0 {
+                    // fx + SPRAY_ACTIVE is element 5's enable word.
+                    block.wrapping_add(ENABLE_BC4).wrapping_sub(SPRAY_ACTIVE)
+                } else if seed % 19 == 0 {
+                    // fx + SPRAY_RIDER is element 5's enable word.
+                    block.wrapping_add(ENABLE_BC4)
+                } else if seed % 23 == 0 {
+                    // fx + SPRAY_EMITTERS is element 4's enable word: the block pointer.
+                    block.wrapping_add(ENABLE_9B4).wrapping_sub(SPRAY_EMITTERS)
+                } else {
+                    EN_FX
+                };
                 let rider = EN_RIDER;
-                let mode: u32 = match seed % 5 {
-                    0 | 1 | 2 => 0,
-                    3 => 1,
-                    _ => {
-                        if seed % 11 == 0 {
-                            0x8000_0000
-                        } else {
-                            2 + (seed % 9) as u32
+                // Mode 1 stores 0 into element 4's word, so the block pointer becomes 0
+                // (aligned) for the store after it, where mode 0 would store an on/off 1.
+                let mode: u32 = if seed % 23 == 0 {
+                    1
+                } else {
+                    match seed % 5 {
+                        0 | 1 | 2 => 0,
+                        3 => 1,
+                        _ => {
+                            if seed % 11 == 0 {
+                                0x8000_0000
+                            } else {
+                                2 + (seed % 9) as u32
+                            }
                         }
                     }
                 };
                 let active = if seed % 3 == 0 { 0 } else { r.next_u32() | 1 };
                 let forced = if seed % 2 == 0 { 0 } else { r.next_u32() | 1 };
-                let block = if seed % 17 == 0 {
-                    fx.wrapping_add(SPRAY_ACTIVE).wrapping_sub(ENABLE_BC4)
-                } else if seed % 19 == 0 {
-                    fx.wrapping_sub(ENABLE_BC4)
-                } else if seed % 23 == 0 {
-                    fx.wrapping_add(SPRAY_EMITTERS).wrapping_sub(ENABLE_DD4)
-                } else {
-                    EN_BLOCK
-                };
                 put32(c, fx + SPRAY_RIDER, rider);
                 put32(c, fx + SPRAY_EMITTERS, block);
                 put32(c, fx + SPRAY_ACTIVE, active);

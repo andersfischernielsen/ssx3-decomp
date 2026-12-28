@@ -32,7 +32,10 @@ use ssx3_ee_rt::cpu::{
     sx,
 };
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MONITOR, SsxAudio, read_audio, read_audio_base, with_audio};
 use ssx3_game_base::race::read_rider;
+
+use crate::soundsys_10::{bm, bm_mut, set_position};
 
 type R<T> = Result<T, Unwound>;
 
@@ -51,9 +54,12 @@ const SSX_AUDIO_ARCADE_SAY_2133: u32 = 0x002a_3de0;
 /// `SSXAudioSystem`: the push monitor, the push-bank/push-sample tables, the held sound-manager
 /// reference and the last trick-meter sound handle.
 const SELF_MGR: u32 = 0x0000;
+#[cfg(test)]
 const SELF_BANK_TABLE: u32 = 0x0004;
+#[cfg(test)]
 const SELF_SAMPLE_TABLE: u32 = 0x0008;
 const SELF_HOLDER: u32 = 0x0118;
+#[cfg(test)]
 const SELF_TRICK_METER_HANDLE: u32 = 0x5fdc;
 
 /// A monitor (root or push): the inline push params/queue at `+0x1d8`, the current slot at
@@ -61,25 +67,40 @@ const SELF_TRICK_METER_HANDLE: u32 = 0x5fdc;
 /// gain table pointer at `+0x214`, the listener table pointer at `+0x23c`, and the queue table
 /// pointers / record array. These are the same offsets `soundsys_23` names.
 const MGR_SUB: u32 = 0x1d8;
+#[cfg(test)]
 const MGR_CUR: u32 = 0x1f4;
-const MGR_TGT: u32 = 0x1fc;
 const MGR_TEMPLATE: u32 = 0x1dc;
+#[cfg(test)]
 const MGR_GAIN: u32 = 0x214;
+#[cfg(test)]
 const MGR_LISTENER: u32 = 0x23c;
-const SUB_CUR: u32 = 0x1c;
+#[cfg(test)]
 const SUB_RECORDS: u32 = 0x20;
+#[cfg(test)]
 const SUB_34: u32 = 0x34;
+#[cfg(test)]
 const SUB_38: u32 = 0x38;
+#[cfg(test)]
 const SUB_3C: u32 = 0x3c;
+#[cfg(test)]
 const SUB_60: u32 = 0x60;
+#[cfg(test)]
 const SUB_64: u32 = 0x64;
+#[cfg(test)]
 const SUB_68: u32 = 0x68;
+#[cfg(test)]
 const SUB_6C: u32 = 0x6c;
+#[cfg(test)]
 const SUB_70: u32 = 0x70;
+#[cfg(test)]
 const SUB_74: u32 = 0x74;
+#[cfg(test)]
 const SUB_78: u32 = 0x78;
+#[cfg(test)]
 const SUB_7C: u32 = 0x7c;
+#[cfg(test)]
 const SUB_80: u32 = 0x80;
+#[cfg(test)]
 const SUB_84: u32 = 0x84;
 const SUB_SLOTS: u32 = 0x40;
 
@@ -98,14 +119,26 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
+/// A word of the audio system around the sub-queue at `queue` (`mgr + 0x1d8`).
+fn qd<T>(c: &mut Cpu, queue: u32, f: impl FnOnce(&SsxAudio) -> T) -> T {
+    read_audio_base(c, queue, BANK_MONITOR, f)
+}
+
 /// `table[cur] = value` for the queue's per-slot tables: the current slot is re-read from
-/// `mgr+0x1f4` and the table base from `queue+off` on every store.
-fn queue_store(c: &mut Cpu, mgr: u32, queue: u32, off: u32, shift: u32, field: u32, value: u32) {
-    let cur = rd32(c, mgr.wrapping_add(MGR_CUR));
-    let base = rd32(c, queue.wrapping_add(off));
+/// `mgr+0x1f4` and the table base (`field`) on every store.
+fn queue_store(
+    c: &mut Cpu,
+    mgr: u32,
+    field: fn(&SsxAudio) -> u32,
+    shift: u32,
+    extra: u32,
+    value: u32,
+) {
+    let cur = bm(c, mgr, |a| a.opts_inst as u32);
+    let base = bm(c, mgr, field);
     let at = base
         .wrapping_add(cur.wrapping_shl(shift))
-        .wrapping_add(field);
+        .wrapping_add(extra);
     wr32(c, at, value);
 }
 
@@ -118,12 +151,12 @@ fn push_voice_entry(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
     let mgr = rd32(c, self_.wrapping_add(SELF_MGR));
     let queue = mgr.wrapping_add(MGR_SUB);
 
-    let cur_old = rd32(c, mgr.wrapping_add(MGR_CUR));
-    wr32(c, mgr.wrapping_add(MGR_CUR), cur_old.wrapping_add(1));
+    let cur_old = bm(c, mgr, |a| a.opts_inst as u32);
+    bm_mut(c, mgr, |a| a.opts_inst = cur_old.wrapping_add(1) as i32);
 
     // Template copy: read all three unaligned qwords, then store them into the ring record.
-    let cur = rd32(c, mgr.wrapping_add(MGR_CUR));
-    let records = rd32(c, queue.wrapping_add(SUB_RECORDS));
+    let cur = bm(c, mgr, |a| a.opts_inst as u32);
+    let records = bm(c, mgr, |a| a.opts_current);
     let record = records.wrapping_add(cur.wrapping_mul(0x18));
     let w0 = Addr(mgr.wrapping_add(MGR_TEMPLATE)).read_u64_unaligned(c);
     let w1 = Addr(mgr.wrapping_add(MGR_TEMPLATE + 8)).read_u64_unaligned(c);
@@ -133,51 +166,50 @@ fn push_voice_entry(c: &mut Cpu, self_: u32, sample: u32) -> R<()> {
     Addr(record.wrapping_add(16)).write_u64_unaligned(c, w2);
 
     // The inline target array at mgr+0x1fc.
-    let cur = rd32(c, mgr.wrapping_add(MGR_CUR));
-    let tgt = mgr.wrapping_add(cur.wrapping_shl(2)).wrapping_add(MGR_TGT);
-    wr32(c, tgt, 0);
+    let cur = bm(c, mgr, |a| a.opts_inst as u32);
+    set_position(c, mgr, cur, 0);
 
-    queue_store(c, mgr, queue, SUB_34, 2, 0, 0);
+    queue_store(c, mgr, |a| a.opts_pos_static, 2, 0, 0);
 
     // table38[cur] = the signed first byte of the copied record.
-    let cur = rd32(c, mgr.wrapping_add(MGR_CUR));
-    let records2 = rd32(c, queue.wrapping_add(SUB_RECORDS));
-    let table38 = rd32(c, queue.wrapping_add(SUB_38));
+    let cur = bm(c, mgr, |a| a.opts_inst as u32);
+    let records2 = bm(c, mgr, |a| a.opts_current);
+    let table38 = bm(c, mgr, |a| a.opts_base_vol);
     let record2 = records2.wrapping_add(cur.wrapping_mul(0x18));
     let first_byte = c.lb(record2) as u32;
     wr32(c, table38.wrapping_add(cur.wrapping_shl(2)), first_byte);
 
-    queue_store(c, mgr, queue, SUB_3C, 2, 0, 0);
+    queue_store(c, mgr, |a| a.opts_vol_control, 2, 0, 0);
 
-    // memset(&queue->slots[count], 0, 8).
-    let cur = rd32(c, mgr.wrapping_add(MGR_CUR));
+    // memset(&queue->slots[count], 0, 8): the callback slot of the new entry.
+    let cur = bm(c, mgr, |a| a.opts_inst as u32);
     let slot = queue
         .wrapping_add(cur.wrapping_shl(3))
         .wrapping_add(SUB_SLOTS);
-    let _ = gcall(c, MEMSET, [slot, 0, 8])?;
+    let _ = c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8]))?;
 
-    queue_store(c, mgr, queue, SUB_60, 2, 0, 0);
-    queue_store(c, mgr, queue, SUB_64, 2, 0, 0);
-    queue_store(c, mgr, queue, SUB_68, 2, 0, 0);
-    queue_store(c, mgr, queue, SUB_6C, 2, 0, 0);
-    queue_store(c, mgr, queue, SUB_70, 4, 4, 0);
-    queue_store(c, mgr, queue, SUB_70, 4, 0, 0x64);
-    queue_store(c, mgr, queue, SUB_70, 4, 8, 0x5a);
-    queue_store(c, mgr, queue, SUB_70, 4, 0xc, 0x32);
-    queue_store(c, mgr, queue, SUB_74, 2, 0, 0);
-    queue_store(c, mgr, queue, SUB_80, 2, 0, 0);
-    queue_store(c, mgr, queue, SUB_84, 2, 0, 0);
-    queue_store(c, mgr, queue, SUB_78, 2, 0, 0x7f);
-    queue_store(c, mgr, queue, SUB_7C, 2, 0, 1);
+    queue_store(c, mgr, |a| a.opts_ptr, 2, 0, 0);
+    queue_store(c, mgr, |a| a.opts_viewport, 2, 0, 0);
+    queue_store(c, mgr, |a| a.opts_vanish, 2, 0, 0);
+    queue_store(c, mgr, |a| a.opts_radius, 2, 0, 0);
+    queue_store(c, mgr, |a| a.opts_delay, 4, 4, 0);
+    queue_store(c, mgr, |a| a.opts_delay, 4, 0, 0x64);
+    queue_store(c, mgr, |a| a.opts_delay, 4, 8, 0x5a);
+    queue_store(c, mgr, |a| a.opts_delay, 4, 0xc, 0x32);
+    queue_store(c, mgr, |a| a.opts_external_vol, 2, 0, 0);
+    queue_store(c, mgr, |a| a.opts_two_player_pan, 2, 0, 0);
+    queue_store(c, mgr, |a| a.opts_two_player_side, 2, 0, 0);
+    queue_store(c, mgr, |a| a.opts_map_to_max_vol, 2, 0, 0x7f);
+    queue_store(c, mgr, |a| a.opts_close_on_end, 2, 0, 1);
 
     // pushBank[count] = 0; pushSample[count] = sample (the monitor is re-read from self).
     let mgr_b = rd32(c, self_.wrapping_add(SELF_MGR));
-    let bank_table = rd32(c, self_.wrapping_add(SELF_BANK_TABLE));
-    let cur = rd32(c, mgr_b.wrapping_add(MGR_CUR));
+    let bank_table = read_audio(c, self_, |a| a.bank_sys_bank);
+    let cur = bm(c, mgr_b, |a| a.opts_inst as u32);
     wr32(c, bank_table.wrapping_add(cur.wrapping_shl(2)), 0);
     let mgr_s = rd32(c, self_.wrapping_add(SELF_MGR));
-    let sample_table = rd32(c, self_.wrapping_add(SELF_SAMPLE_TABLE));
-    let cur = rd32(c, mgr_s.wrapping_add(MGR_CUR));
+    let sample_table = read_audio(c, self_, |a| a.bank_sys_patch);
+    let cur = bm(c, mgr_s, |a| a.opts_inst as u32);
     wr32(c, sample_table.wrapping_add(cur.wrapping_shl(2)), sample);
     Ok(())
 }
@@ -203,7 +235,7 @@ pub fn ssx_audio_system_start_trick_meter_sound(c: &mut Cpu, self_: u32, rider: 
         return Ok(());
     }
 
-    let previous = rd32(c, self_.wrapping_add(SELF_TRICK_METER_HANDLE));
+    let previous = read_audio(c, self_, |a| a.uber_spin_handle) as u32;
     if previous != 0xffff_ffff {
         let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
         let root = rd32(c, holder);
@@ -217,12 +249,12 @@ pub fn ssx_audio_system_start_trick_meter_sound(c: &mut Cpu, self_: u32, rider: 
     let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
     let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 9, 0])?;
     let root = rd32(c, holder);
-    let cur = rd32(c, root.wrapping_add(MGR_CUR));
-    let gain_table = rd32(c, root.wrapping_add(MGR_GAIN));
+    let cur = bm(c, root, |a| a.opts_inst as u32);
+    let gain_table = bm(c, root, |a| a.opts_vol_control);
     wr32(c, gain_table.wrapping_add(cur.wrapping_shl(2)), gain);
 
     let handle = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
-    wr32(c, self_.wrapping_add(SELF_TRICK_METER_HANDLE), handle);
+    with_audio(c, self_, |a| a.uber_spin_handle = handle as i32);
     Ok(())
 }
 
@@ -258,8 +290,8 @@ pub fn ssx_audio_system_on_trick_landed(
     let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
     let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 9, 0])?;
     let root = rd32(c, holder);
-    let cur = rd32(c, root.wrapping_add(MGR_CUR));
-    let gain_table = rd32(c, root.wrapping_add(MGR_GAIN));
+    let cur = bm(c, root, |a| a.opts_inst as u32);
+    let gain_table = bm(c, root, |a| a.opts_vol_control);
     wr32(c, gain_table.wrapping_add(cur.wrapping_shl(2)), gain);
 
     let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [self_])?;
@@ -294,25 +326,25 @@ pub fn ssx_audio_system_play_anim_event_sound51(c: &mut Cpu, self_: u32, rider: 
     let holder = rd32(c, self_.wrapping_add(SELF_HOLDER));
     let root = rd32(c, holder);
     let params = root.wrapping_add(MGR_SUB);
-    let cur0 = rd32(c, root.wrapping_add(MGR_CUR));
-    let table38 = rd32(c, params.wrapping_add(SUB_38));
+    let cur0 = bm(c, root, |a| a.opts_inst as u32);
+    let table38 = bm(c, root, |a| a.opts_base_vol);
     wr32(c, table38.wrapping_add(cur0.wrapping_shl(2)), 0x7f);
 
-    let a0 = rd32(c, root.wrapping_add(MGR_CUR));
-    let v1_cur = rd32(c, params.wrapping_add(SUB_CUR));
-    let table38b = rd32(c, params.wrapping_add(SUB_38));
-    let records = rd32(c, params.wrapping_add(SUB_RECORDS));
+    let a0 = bm(c, root, |a| a.opts_inst as u32);
+    let v1_cur = qd(c, params, |a| a.opts_inst as u32);
+    let table38b = qd(c, params, |a| a.opts_base_vol);
+    let records = qd(c, params, |a| a.opts_current);
     let off = a0.wrapping_mul(0x18);
     let at = v1_cur.wrapping_shl(2).wrapping_add(table38b);
     let vol0 = c.lw(at) as i64;
     let record = off.wrapping_add(records);
     let vol = if vol0 < 127 {
-        let cur3 = rd32(c, params.wrapping_add(SUB_CUR));
+        let cur3 = qd(c, params, |a| a.opts_inst as u32);
         let at3 = cur3.wrapping_shl(2).wrapping_add(table38b);
         if (c.lw(at3) as i64) < 0 {
             0
         } else {
-            let cur4 = rd32(c, params.wrapping_add(SUB_CUR));
+            let cur4 = qd(c, params, |a| a.opts_inst as u32);
             let at4 = cur4.wrapping_shl(2).wrapping_add(table38b);
             if (c.lw(at4) as i64) < 127 {
                 c.lbu(at4) as u32
@@ -321,7 +353,7 @@ pub fn ssx_audio_system_play_anim_event_sound51(c: &mut Cpu, self_: u32, rider: 
             }
         }
     } else {
-        let cur4 = rd32(c, params.wrapping_add(SUB_CUR));
+        let cur4 = qd(c, params, |a| a.opts_inst as u32);
         let at4 = cur4.wrapping_shl(2).wrapping_add(table38b);
         if (c.lw(at4) as i64) < 127 {
             c.lbu(at4) as u32
@@ -335,26 +367,23 @@ pub fn ssx_audio_system_play_anim_event_sound51(c: &mut Cpu, self_: u32, rider: 
     let holder_gain = rd32(c, self_.wrapping_add(SELF_HOLDER));
     let gain = gcall(c, SSX_AUDIO_GET_CHANNEL_GAIN_PTR, [self_, 5, 0])?;
     let root_gain = rd32(c, holder_gain);
-    let cur_gain = rd32(c, root_gain.wrapping_add(MGR_CUR));
-    let gain_table = rd32(c, root_gain.wrapping_add(MGR_GAIN));
+    let cur_gain = bm(c, root_gain, |a| a.opts_inst as u32);
+    let gain_table = bm(c, root_gain, |a| a.opts_vol_control);
     wr32(c, gain_table.wrapping_add(cur_gain.wrapping_shl(2)), gain);
 
     // Source pointer `rider+0x110` in the root's inline target array.
     let source = rider.wrapping_add(RIDER_SOURCE);
     let holder_src = rd32(c, self_.wrapping_add(SELF_HOLDER));
     let root_src = rd32(c, holder_src);
-    let cur_src = rd32(c, root_src.wrapping_add(MGR_CUR));
-    let source_at = root_src
-        .wrapping_add(cur_src.wrapping_shl(2))
-        .wrapping_add(MGR_TGT);
-    wr32(c, source_at, source);
+    let cur_src = bm(c, root_src, |a| a.opts_inst as u32);
+    set_position(c, root_src, cur_src, source);
 
     // Listener index in the root's listener table.
     let holder_lst = rd32(c, self_.wrapping_add(SELF_HOLDER));
     let listener = gcall(c, SSX_AUDIO_GET_RIDER_LISTENER_INDEX, [self_, rider])?;
     let root_lst = rd32(c, holder_lst);
-    let cur_lst = rd32(c, root_lst.wrapping_add(MGR_CUR));
-    let listener_table = rd32(c, root_lst.wrapping_add(MGR_LISTENER));
+    let cur_lst = bm(c, root_lst, |a| a.opts_inst as u32);
+    let listener_table = bm(c, root_lst, |a| a.opts_viewport);
     wr32(
         c,
         listener_table.wrapping_add(cur_lst.wrapping_shl(2)),

@@ -34,6 +34,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{node_sort_index, with_frame_matrix};
 use ssx3_game_intersect::mod_state::{ModifierBlock, tex_flip_of, uv_scroll_of};
 use ssx3_game_intersect::uv_scroll::UvScrollModifier;
 
@@ -111,8 +112,7 @@ const ALLOC_TAG: u32 = 0x0048_ea60;
 const STREAM_WRITE_BYTES_SLOT: u32 = 0x8;
 const STREAM_WRITE_PTR_SLOT: u32 = 0x28;
 
-/// `SyncProcess::id` field and the object's "get id" v-table slot.
-const SYNC_ID: u32 = 0x14;
+/// The object's "get id" v-table slot.
 const OBJ_GET_ID_SLOT: u32 = 0x40;
 
 /// V-table constants installed by the destructors (`+0xc` on object nodes, `+0` on spline
@@ -125,7 +125,6 @@ const SPLINE_MODIFIER_V01_VTABLE: u32 = 0x0049_13f8;
 
 /// The identity matrix copied into every `IntersectInfo` (`D_004FF1A0`).
 const INTERSECT_IDENTITY: u32 = 0x004f_f1a0;
-const INTERSECT_MATRIX: u32 = 0x90;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -540,7 +539,7 @@ pub fn sync_process_id_equals(c: &mut Cpu, this_full: u64, obj_full: u64) -> R<b
     let (delta, target) = vtable_slot(c, vt, OBJ_GET_ID_SLOT);
     let this_arg = sx(obj.wrapping_add(delta));
     let reported = call_full(c, target, [this_arg, obj_full, 0, 0, 0, 0, 0, 0])?;
-    let id = c.lw(this.wrapping_add(SYNC_ID));
+    let id = node_sort_index(c, this) as i32 as i64 as u64;
     Ok((id ^ reported) == 0)
 }
 
@@ -738,16 +737,14 @@ pub fn object_v01(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
 /// before any destination store. Returns the source pointer left in `v0`.
 pub fn intersect_info_reset_matrix(c: &mut Cpu, this_full: u64) -> u32 {
     let src = INTERSECT_IDENTITY;
-    let dst = (this_full as u32).wrapping_add(INTERSECT_MATRIX);
-    let quads = [
-        c.bus.read128(src),
-        c.bus.read128(src.wrapping_add(0x10)),
-        c.bus.read128(src.wrapping_add(0x20)),
-        c.bus.read128(src.wrapping_add(0x30)),
-    ];
-    for (i, quad) in quads.into_iter().enumerate() {
-        c.bus.write128(dst.wrapping_add(0x10 * i as u32), quad);
+    let mut matrix = [0f32; 16];
+    for (i, row) in matrix.chunks_exact_mut(4).enumerate() {
+        let quad = c.bus.read128(src.wrapping_add(0x10 * i as u32));
+        for (l, w) in row.iter_mut().enumerate() {
+            *w = f32::from_bits((quad >> (32 * l)) as u32);
+        }
     }
+    with_frame_matrix(c, this_full as u32, |f| f.matrix = matrix);
     src
 }
 
@@ -1828,7 +1825,7 @@ mod tests {
                 3 => 0,
                 _ => r.next_u32(),
             };
-            put32(c, this.wrapping_add(SYNC_ID), id);
+            put32(c, this.wrapping_add(0x14), id);
             let reported = match seed % 5 {
                 0 => sx(id),
                 1 => sx(id ^ 1),

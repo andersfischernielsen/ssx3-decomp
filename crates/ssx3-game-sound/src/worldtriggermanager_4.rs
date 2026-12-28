@@ -35,6 +35,9 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{
+    SND_PLAY_OPTS, SsxAudio, read_audio, read_audio_base, with_audio_base,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -100,34 +103,81 @@ const MINUS_ONE_F32: u32 = 0xbf80_0000;
 /// pointer, inline handles and slot bytes, template, and the per-slot pointer tables.
 const BM_QUEUE: u32 = 0x1d8;
 const BM_RECORD_SIZE: u32 = 0x18;
-const Q_COUNT: u32 = 0x1c;
+#[cfg(test)]
 const Q_RECORDS: u32 = 0x20;
+#[cfg(test)]
 const Q_TABLE_34: u32 = 0x34;
+#[cfg(test)]
 const Q_TABLE_38: u32 = 0x38;
+#[cfg(test)]
 const Q_TABLE_3C: u32 = 0x3c;
 const Q_SLOTS: u32 = 0x40;
+#[cfg(test)]
 const Q_TABLE_60: u32 = 0x60;
+#[cfg(test)]
 const Q_TABLE_64: u32 = 0x64;
+#[cfg(test)]
 const Q_TABLE_68: u32 = 0x68;
+#[cfg(test)]
 const Q_TABLE_6C: u32 = 0x6c;
+#[cfg(test)]
 const Q_TABLE_70: u32 = 0x70;
+#[cfg(test)]
 const Q_TABLE_74: u32 = 0x74;
+#[cfg(test)]
 const Q_TABLE_78: u32 = 0x78;
+#[cfg(test)]
 const Q_TABLE_7C: u32 = 0x7c;
+#[cfg(test)]
 const Q_TABLE_80: u32 = 0x80;
+#[cfg(test)]
 const Q_TABLE_84: u32 = 0x84;
-/// monitor-relative offsets: inline handle array (`+0x1fc`), queue template (`+0x1dc`), and
-/// the audio system's monitor / push-bank / push-sample / channel-table fields.
-const BM_HANDLES_OFFSET: u32 = 0x1fc;
+/// `mPosition[]` inline in the play options.
+const POSITION_OFFSET: u32 = 0x24;
+/// The queue template (`+0x1dc`) and the audio system's monitor / push-bank / push-sample /
+/// channel-table fields.
 const BM_TEMPLATE_OFFSET: u32 = 0x1dc;
 const AUDIO_MONITOR: u32 = 0x0;
+#[cfg(test)]
 const AUDIO_PUSH_BANK: u32 = 0x4;
+#[cfg(test)]
 const AUDIO_PUSH_SAMPLE: u32 = 0x8;
 const AUDIO_CHANNELS: u32 = 0x118;
 /// The rider's position-source field handed to the queue.
 const RIDER_POS_SOURCE: u32 = 0x110;
 
 // --- Helpers. ----------------------------------------------------------------------------------
+
+/// One member of the play options `st` (`cSndPlayOpts`, the audio system's bank monitor base:
+/// the queue is the monitor + `BM_QUEUE`).
+fn opts<R>(c: &mut Cpu, st: u32, f: impl FnOnce(&SsxAudio) -> R) -> R {
+    read_audio_base(c, st, SND_PLAY_OPTS, f)
+}
+
+/// Change the play options `st`.
+fn opts_mut(c: &mut Cpu, st: u32, f: impl FnOnce(&mut SsxAudio)) {
+    with_audio_base(c, st, SND_PLAY_OPTS, f)
+}
+
+/// `mInst`: the queue's count, as the word the old body loaded.
+fn opts_inst(c: &mut Cpu, st: u32) -> u32 {
+    opts(c, st, |a| a.opts_inst as u32)
+}
+
+/// `mPosition[index] = value`: the array is inline in the options (four entries); an index past
+/// them writes the guest bytes after it, as the old body did.
+fn set_position(c: &mut Cpu, st: u32, index: u32, value: u32) {
+    if (index as usize) < 4 {
+        opts_mut(c, st, |a| a.opts_position[index as usize] = value);
+    } else {
+        wr32(
+            c,
+            st.wrapping_add(POSITION_OFFSET)
+                .wrapping_add(index.wrapping_mul(4)),
+            value,
+        );
+    }
+}
 
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
@@ -285,10 +335,10 @@ pub fn world_trigger_manager_play_trigger_sound(
     let monitor = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
     let queue = monitor.wrapping_add(BM_QUEUE);
 
-    let count_old = rd32(c, queue.wrapping_add(Q_COUNT));
-    wr32(c, queue.wrapping_add(Q_COUNT), count_old.wrapping_add(1));
-    let count = rd32(c, queue.wrapping_add(Q_COUNT));
-    let records = rd32(c, queue.wrapping_add(Q_RECORDS));
+    let count_old = opts_inst(c, queue);
+    opts_mut(c, queue, |a| a.opts_inst = count_old.wrapping_add(1) as i32);
+    let count = opts_inst(c, queue);
+    let records = opts(c, queue, |a| a.opts_current);
     let record = records.wrapping_add(count.wrapping_mul(BM_RECORD_SIZE));
     for k in 0..3u32 {
         let src = monitor
@@ -299,104 +349,98 @@ pub fn world_trigger_manager_play_trigger_sound(
     }
 
     // Inline handles[count] = 0, table 0x34[count] = 0.
-    let c_handles = rd32(c, queue.wrapping_add(Q_COUNT));
-    wr32(
-        c,
-        monitor
-            .wrapping_add(BM_HANDLES_OFFSET)
-            .wrapping_add(c_handles.wrapping_mul(4)),
-        0,
-    );
-    let c34 = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t34 = rd32(c, queue.wrapping_add(Q_TABLE_34));
+    let c_handles = opts_inst(c, queue);
+    set_position(c, queue, c_handles, 0);
+    let c34 = opts_inst(c, queue);
+    let t34 = opts(c, queue, |a| a.opts_pos_static);
     wr32(c, t34.wrapping_add(c34.wrapping_mul(4)), 0);
 
     // table 0x38[count] = sign-extended first byte of the record.
-    let c38 = rd32(c, queue.wrapping_add(Q_COUNT));
+    let c38 = opts_inst(c, queue);
     let rec_slot =
-        rd32(c, queue.wrapping_add(Q_RECORDS)).wrapping_add(c38.wrapping_mul(BM_RECORD_SIZE));
+        opts(c, queue, |a| a.opts_current).wrapping_add(c38.wrapping_mul(BM_RECORD_SIZE));
     let first_byte = c.lb(rec_slot);
-    let t38 = rd32(c, queue.wrapping_add(Q_TABLE_38));
+    let t38 = opts(c, queue, |a| a.opts_base_vol);
     wr32(c, t38.wrapping_add(c38.wrapping_mul(4)), first_byte as u32);
 
     // table 0x3c[count] = 0.
-    let c3c = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t3c = rd32(c, queue.wrapping_add(Q_TABLE_3C));
+    let c3c = opts_inst(c, queue);
+    let t3c = opts(c, queue, |a| a.opts_vol_control);
     wr32(c, t3c.wrapping_add(c3c.wrapping_mul(4)), 0);
 
     // memset(&queue.slots[count], 0, 8).
-    let c_slots = rd32(c, queue.wrapping_add(Q_COUNT));
+    let c_slots = opts_inst(c, queue);
     let slots_dest = queue
         .wrapping_add(c_slots.wrapping_mul(8))
         .wrapping_add(Q_SLOTS);
-    gcall(c, MEMSET, [slots_dest, 0, 8])?;
+    c.lend_at(&[slots_dest], |c| gcall(c, MEMSET, [slots_dest, 0, 8]))?;
 
     // The entry's parameters (the old body sets these five registers, then stores).
-    let c60 = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t60 = rd32(c, queue.wrapping_add(Q_TABLE_60));
+    let c60 = opts_inst(c, queue);
+    let t60 = opts(c, queue, |a| a.opts_ptr);
     wr32(c, t60.wrapping_add(c60.wrapping_mul(4)), 0);
 
-    let c64 = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t64 = rd32(c, queue.wrapping_add(Q_TABLE_64));
+    let c64 = opts_inst(c, queue);
+    let t64 = opts(c, queue, |a| a.opts_viewport);
     wr32(c, t64.wrapping_add(c64.wrapping_mul(4)), 0);
 
-    let c68 = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t68 = rd32(c, queue.wrapping_add(Q_TABLE_68));
+    let c68 = opts_inst(c, queue);
+    let t68 = opts(c, queue, |a| a.opts_vanish);
     wr32(c, t68.wrapping_add(c68.wrapping_mul(4)), 0);
 
-    let c6c = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t6c = rd32(c, queue.wrapping_add(Q_TABLE_6C));
+    let c6c = opts_inst(c, queue);
+    let t6c = opts(c, queue, |a| a.opts_radius);
     wr32(c, t6c.wrapping_add(c6c.wrapping_mul(4)), 0);
 
-    let c70a = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t70a = rd32(c, queue.wrapping_add(Q_TABLE_70));
+    let c70a = opts_inst(c, queue);
+    let t70a = opts(c, queue, |a| a.opts_delay);
     wr32(
         c,
         t70a.wrapping_add(c70a.wrapping_mul(16)).wrapping_add(4),
         0,
     );
-    let c70b = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t70b = rd32(c, queue.wrapping_add(Q_TABLE_70));
+    let c70b = opts_inst(c, queue);
+    let t70b = opts(c, queue, |a| a.opts_delay);
     wr32(c, t70b.wrapping_add(c70b.wrapping_mul(16)), 0x64);
-    let c70c = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t70c = rd32(c, queue.wrapping_add(Q_TABLE_70));
+    let c70c = opts_inst(c, queue);
+    let t70c = opts(c, queue, |a| a.opts_delay);
     wr32(
         c,
         t70c.wrapping_add(c70c.wrapping_mul(16)).wrapping_add(8),
         0x5a,
     );
-    let c70d = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t70d = rd32(c, queue.wrapping_add(Q_TABLE_70));
+    let c70d = opts_inst(c, queue);
+    let t70d = opts(c, queue, |a| a.opts_delay);
     wr32(
         c,
         t70d.wrapping_add(c70d.wrapping_mul(16)).wrapping_add(0xc),
         0x32,
     );
 
-    let c74 = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t74 = rd32(c, queue.wrapping_add(Q_TABLE_74));
+    let c74 = opts_inst(c, queue);
+    let t74 = opts(c, queue, |a| a.opts_external_vol);
     wr32(c, t74.wrapping_add(c74.wrapping_mul(4)), 0);
-    let c80 = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t80 = rd32(c, queue.wrapping_add(Q_TABLE_80));
+    let c80 = opts_inst(c, queue);
+    let t80 = opts(c, queue, |a| a.opts_two_player_pan);
     wr32(c, t80.wrapping_add(c80.wrapping_mul(4)), 0);
-    let c84 = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t84 = rd32(c, queue.wrapping_add(Q_TABLE_84));
+    let c84 = opts_inst(c, queue);
+    let t84 = opts(c, queue, |a| a.opts_two_player_side);
     wr32(c, t84.wrapping_add(c84.wrapping_mul(4)), 0);
-    let c78 = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t78 = rd32(c, queue.wrapping_add(Q_TABLE_78));
+    let c78 = opts_inst(c, queue);
+    let t78 = opts(c, queue, |a| a.opts_map_to_max_vol);
     wr32(c, t78.wrapping_add(c78.wrapping_mul(4)), 0x7f);
-    let c7c = rd32(c, queue.wrapping_add(Q_COUNT));
-    let t7c = rd32(c, queue.wrapping_add(Q_TABLE_7C));
+    let c7c = opts_inst(c, queue);
+    let t7c = opts(c, queue, |a| a.opts_close_on_end);
     wr32(c, t7c.wrapping_add(c7c.wrapping_mul(4)), 0x1);
 
     // sys->pushBank[count] = bank; sys->pushSample[count] = sample.
     let m_bank = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
-    let bank_count = rd32(c, m_bank.wrapping_add(0x1f4));
-    let push_bank = rd32(c, sys.wrapping_add(AUDIO_PUSH_BANK));
+    let bank_count = opts_inst(c, m_bank.wrapping_add(BM_QUEUE));
+    let push_bank = read_audio(c, sys, |a| a.bank_sys_bank);
     wr32(c, push_bank.wrapping_add(bank_count.wrapping_mul(4)), bank);
     let m_sample = rd32(c, sys.wrapping_add(AUDIO_MONITOR));
-    let sample_count = rd32(c, m_sample.wrapping_add(0x1f4));
-    let push_sample = rd32(c, sys.wrapping_add(AUDIO_PUSH_SAMPLE));
+    let sample_count = opts_inst(c, m_sample.wrapping_add(BM_QUEUE));
+    let push_sample = read_audio(c, sys, |a| a.bank_sys_patch);
     wr32(
         c,
         push_sample.wrapping_add(sample_count.wrapping_mul(4)),
@@ -408,41 +452,41 @@ pub fn world_trigger_manager_play_trigger_sound(
     let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
     let monitor2 = rd32(c, root);
     let queue2 = monitor2.wrapping_add(BM_QUEUE);
-    let v_count = rd32(c, queue2.wrapping_add(Q_COUNT));
-    let v_table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+    let v_count = opts_inst(c, queue2);
+    let v_table = opts(c, queue2, |a| a.opts_base_vol);
     wr32(c, v_table.wrapping_add(v_count.wrapping_mul(4)), volume);
 
-    let rec_index = rd32(c, queue2.wrapping_add(Q_COUNT));
-    let vol_index = rd32(c, queue2.wrapping_add(Q_COUNT));
-    let vol_table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
-    let rec_base = rd32(c, queue2.wrapping_add(Q_RECORDS));
+    let rec_index = opts_inst(c, queue2);
+    let vol_index = opts_inst(c, queue2);
+    let vol_table = opts(c, queue2, |a| a.opts_base_vol);
+    let rec_base = opts(c, queue2, |a| a.opts_current);
     let vol_word = c.lw(vol_table.wrapping_add(vol_index.wrapping_mul(4))) as i64;
     let rec_ptr = rec_base.wrapping_add(rec_index.wrapping_mul(BM_RECORD_SIZE));
     let clamped: u64 = if vol_word < 127 {
-        let idx = rd32(c, queue2.wrapping_add(Q_COUNT));
-        let table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+        let idx = opts_inst(c, queue2);
+        let table = opts(c, queue2, |a| a.opts_base_vol);
         let word = c.lw(table.wrapping_add(idx.wrapping_mul(4))) as i64;
         if word < 0 {
             0
         } else {
-            let idx2 = rd32(c, queue2.wrapping_add(Q_COUNT));
-            let table2 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+            let idx2 = opts_inst(c, queue2);
+            let table2 = opts(c, queue2, |a| a.opts_base_vol);
             let word2 = c.lw(table2.wrapping_add(idx2.wrapping_mul(4))) as i64;
             if word2 < 127 {
-                let idx3 = rd32(c, queue2.wrapping_add(Q_COUNT));
-                let table3 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+                let idx3 = opts_inst(c, queue2);
+                let table3 = opts(c, queue2, |a| a.opts_base_vol);
                 c.lbu(table3.wrapping_add(idx3.wrapping_mul(4)))
             } else {
                 0x7f
             }
         }
     } else {
-        let idx = rd32(c, queue2.wrapping_add(Q_COUNT));
-        let table = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+        let idx = opts_inst(c, queue2);
+        let table = opts(c, queue2, |a| a.opts_base_vol);
         let word = c.lw(table.wrapping_add(idx.wrapping_mul(4))) as i64;
         if word < 127 {
-            let idx2 = rd32(c, queue2.wrapping_add(Q_COUNT));
-            let table2 = rd32(c, queue2.wrapping_add(Q_TABLE_38));
+            let idx2 = opts_inst(c, queue2);
+            let table2 = opts(c, queue2, |a| a.opts_base_vol);
             c.lbu(table2.wrapping_add(idx2.wrapping_mul(4)))
         } else {
             0x7f
@@ -456,8 +500,10 @@ pub fn world_trigger_manager_play_trigger_sound(
     let audio2 = gcall(c, AUDIO_GET_INSTANCE, [])?;
     let gain = gcall(c, AUDIO_GET_CHANNEL_GAIN_PTR, [audio2, 7, 0])?;
     let gain_monitor = rd32(c, root1);
-    let gain_count = rd32(c, gain_monitor.wrapping_add(0x1f4));
-    let gain_table = rd32(c, gain_monitor.wrapping_add(0x214));
+    let gain_count = opts_inst(c, gain_monitor.wrapping_add(BM_QUEUE));
+    let gain_table = opts(c, gain_monitor.wrapping_add(BM_QUEUE), |a| {
+        a.opts_vol_control
+    });
     wr32(c, gain_table.wrapping_add(gain_count.wrapping_mul(4)), gain);
 
     if rider != 0 {
@@ -466,23 +512,17 @@ pub fn world_trigger_manager_play_trigger_sound(
         let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
         let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
         let monitor = rd32(c, root);
-        let count = rd32(c, monitor.wrapping_add(0x1f4));
+        let count = opts_inst(c, monitor.wrapping_add(BM_QUEUE));
         let source = rider.wrapping_add(RIDER_POS_SOURCE);
-        wr32(
-            c,
-            monitor
-                .wrapping_add(BM_HANDLES_OFFSET)
-                .wrapping_add(count.wrapping_mul(4)),
-            source,
-        );
+        set_position(c, monitor.wrapping_add(BM_QUEUE), count, source);
 
         let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
         let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
         let audio2 = gcall(c, AUDIO_GET_INSTANCE, [])?;
         let listener = gcall(c, AUDIO_GET_RIDER_LISTENER_INDEX, [audio2, rider])?;
         let monitor = rd32(c, root);
-        let count = rd32(c, monitor.wrapping_add(0x1f4));
-        let listener_table = rd32(c, monitor.wrapping_add(0x23c));
+        let count = opts_inst(c, monitor.wrapping_add(BM_QUEUE));
+        let listener_table = opts(c, monitor.wrapping_add(BM_QUEUE), |a| a.opts_viewport);
         wr32(
             c,
             listener_table.wrapping_add(count.wrapping_mul(4)),
@@ -492,8 +532,8 @@ pub fn world_trigger_manager_play_trigger_sound(
         let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
         let root = rd32(c, audio.wrapping_add(AUDIO_CHANNELS));
         let monitor = rd32(c, root);
-        let count = rd32(c, monitor.wrapping_add(0x1f4));
-        let flag_table = rd32(c, monitor.wrapping_add(0x20c));
+        let count = opts_inst(c, monitor.wrapping_add(BM_QUEUE));
+        let flag_table = opts(c, monitor.wrapping_add(BM_QUEUE), |a| a.opts_pos_static);
         wr32(c, flag_table.wrapping_add(count.wrapping_mul(4)), 0x1);
     }
 

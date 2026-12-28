@@ -23,10 +23,12 @@ use crate::call::{Unwound, gcall};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::FpuF32;
+use crate::soundsys_10::{bm, bm_mut, set_callback, set_position, table_set};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, V0};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{read_audio, with_audio};
 use ssx3_game_base::race::read_rider;
 
 type R<T> = Result<T, Unwound>;
@@ -53,9 +55,12 @@ const GET_CHANNEL_VOLUME: u32 = 0x0028_7920;
 /// sound root pointer (`+0x118`) and the object-loop gate (`+0x62a8`, starts loops while
 /// negative).
 const SYS_BANK_MONITOR: u32 = 0x0;
+#[cfg(test)]
 const SYS_PUSH_BANK: u32 = 0x4;
+#[cfg(test)]
 const SYS_PUSH_SAMPLE: u32 = 0x8;
 const SYS_SND_ROOT: u32 = 0x118;
+#[cfg(test)]
 const SYS_LOOP_GATE: u32 = 0x62a8;
 
 /// `Rider`: human (`+0x874`), local (`+0x87c`), listener index (`+0x870`) and sound position
@@ -77,43 +82,49 @@ const SLOT_SIZE: u32 = 0x30;
 const SLOT_COUNT: u32 = 30;
 #[cfg(test)]
 const SLOT_ACTIVE: u32 = 0x0;
+#[cfg(test)]
 const SLOT_OBJECT: u32 = 0x4;
-const SLOT_BONE: u32 = 0x8;
 const SLOT_POSITION: u32 = 0x10;
+#[cfg(test)]
 const SLOT_SOUND: u32 = 0x20;
+#[cfg(test)]
 const SLOT_HANDLE: u32 = 0x24;
 
 /// `BankMonitor` push queue (`monitor + 0x1d8`): the entry count (queue `+0x1c`), the 24-byte
 /// template (`monitor + 0x1dc`), the inline position-pointer array (`monitor + 0x1fc`) and the
 /// per-entry tables indexed by the count (queue `+0x20` is the record ring base).
 const MON_QUEUE: u32 = 0x1d8;
+#[cfg(test)]
 const MON_COUNT: u32 = 0x1f4;
 const MON_TEMPLATE: u32 = 0x1dc;
-const MON_POSITION_PTRS: u32 = 0x1fc;
+#[cfg(test)]
 const MON_RING: u32 = 0x1f8;
+#[cfg(test)]
 const MON_TABLE_34: u32 = 0x20c;
+#[cfg(test)]
 const MON_TABLE_38: u32 = 0x210;
+#[cfg(test)]
 const MON_TABLE_3C: u32 = 0x214;
+#[cfg(test)]
 const MON_TABLE_60: u32 = 0x238;
+#[cfg(test)]
 const MON_TABLE_64: u32 = 0x23c;
+#[cfg(test)]
 const MON_TABLE_68: u32 = 0x240;
+#[cfg(test)]
 const MON_TABLE_6C: u32 = 0x244;
+#[cfg(test)]
 const MON_TABLE_70: u32 = 0x248;
+#[cfg(test)]
 const MON_TABLE_74: u32 = 0x24c;
+#[cfg(test)]
 const MON_TABLE_78: u32 = 0x250;
+#[cfg(test)]
 const MON_TABLE_7C: u32 = 0x254;
+#[cfg(test)]
 const MON_TABLE_80: u32 = 0x258;
+#[cfg(test)]
 const MON_TABLE_84: u32 = 0x25c;
-const MON_GAINS: u32 = MON_TABLE_3C;
-const MON_PRIORITIES: u32 = MON_TABLE_78;
-const MON_TABLE_238: u32 = MON_TABLE_60;
-const MON_TABLE_23C: u32 = MON_TABLE_64;
-const MON_TABLE_254: u32 = MON_TABLE_7C;
-const MON_TABLE_258: u32 = MON_TABLE_80;
-const MON_TABLE_25C: u32 = MON_TABLE_84;
-const QUEUE_COUNT: u32 = 0x1c;
-const QUEUE_RING: u32 = 0x20;
-const QUEUE_TABLE_38: u32 = 0x38;
 const QUEUE_SLOTS: u32 = 0x40;
 
 /// The game-mode byte (2: replays possible) and the 8-byte board-edge callback key constant.
@@ -140,39 +151,18 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Store `value` into the count-indexed table `field` of `monitor`:
-/// `ptr = lw(monitor + field); *(ptr + (count << shift) + extra) = value`, re-reading the count
-/// and the pointer at this point like the original.
-fn store_table(
-    c: &mut Cpu,
-    monitor: u32,
-    field: u32,
-    count: u32,
-    shift: u32,
-    extra: u32,
-    value: u32,
-) {
-    let ptr = rd32(c, monitor.wrapping_add(field));
-    let at = ptr
-        .wrapping_add(count.wrapping_shl(shift))
-        .wrapping_add(extra);
-    wr32(c, at, value);
-}
-
 /// The pushed-sound queue entry common to both loop starts: increment the monitor's count, copy
 /// the 24-byte template into the ring record, zero/fill the entry tables, memset the entry's
 /// 8-byte slot and write the bank/sample into the system's push arrays.
 fn push_new_entry(c: &mut Cpu, sys: u32, monitor: u32, bank: u32, sample: u32) -> R<()> {
     let queue = monitor.wrapping_add(MON_QUEUE);
-    let count_old = rd32(c, monitor.wrapping_add(MON_COUNT));
-    wr32(
-        c,
-        monitor.wrapping_add(MON_COUNT),
-        count_old.wrapping_add(1),
-    );
+    let count_old = bm(c, monitor, |a| a.opts_inst as u32);
+    bm_mut(c, monitor, |a| {
+        a.opts_inst = count_old.wrapping_add(1) as i32
+    });
     // Template copy: read all three unaligned qwords, then store them into the ring record.
-    let count = rd32(c, monitor.wrapping_add(MON_COUNT));
-    let ring = rd32(c, monitor.wrapping_add(MON_RING));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let ring = bm(c, monitor, |a| a.opts_current);
     let record = ring.wrapping_add(count.wrapping_mul(0x18));
     let q0 = Addr(monitor.wrapping_add(MON_TEMPLATE)).read_u64_unaligned(c);
     let q1 = Addr(monitor.wrapping_add(MON_TEMPLATE + 8)).read_u64_unaligned(c);
@@ -181,60 +171,44 @@ fn push_new_entry(c: &mut Cpu, sys: u32, monitor: u32, bank: u32, sample: u32) -
     Addr(record.wrapping_add(8)).write_u64_unaligned(c, q1);
     Addr(record.wrapping_add(0x10)).write_u64_unaligned(c, q2);
     // positions[count] = 0.
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    let at = monitor.wrapping_add(n.wrapping_shl(2));
-    wr32(c, at.wrapping_add(MON_POSITION_PTRS), 0);
+    let n = bm(c, monitor, |a| a.opts_inst as u32);
+    set_position(c, monitor, n, 0);
     // table 0x34[count] = 0; table 0x38[count] = the record's first signed byte; 0x3c[count] = 0.
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_34, n, 2, 0, 0);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    let ring = rd32(c, queue.wrapping_add(QUEUE_RING));
+    table_set(c, monitor, |a| a.opts_pos_static, 4, 0, 0);
+    let n = bm(c, monitor, |a| a.opts_inst as u32);
+    let ring = bm(c, monitor, |a| a.opts_current);
     let record_at = ring.wrapping_add(n.wrapping_mul(0x18));
     let first = c.lb(record_at);
-    store_table(c, monitor, MON_TABLE_38, n, 2, 0, first as u32);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_3C, n, 2, 0, 0);
+    table_set(c, monitor, |a| a.opts_base_vol, 4, 0, first as u32);
+    table_set(c, monitor, |a| a.opts_vol_control, 4, 0, 0);
     // memset(&queue->slots[count], 0, 8).
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
+    let n = bm(c, monitor, |a| a.opts_inst as u32);
     let slots_at = queue
         .wrapping_add(n.wrapping_shl(3))
         .wrapping_add(QUEUE_SLOTS);
-    gcall(c, MEMSET, [slots_at, 0, 8])?;
+    c.lend_at(&[slots_at], |c| gcall(c, MEMSET, [slots_at, 0, 8]))?;
     // Entry parameters (volume 100, pan 90, 50, 127, flag 1).
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_60, n, 2, 0, 0);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_64, n, 2, 0, 0);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_68, n, 2, 0, 0);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_6C, n, 2, 0, 0);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_70, n, 4, 4, 0);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_70, n, 4, 0, 0x64);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_70, n, 4, 8, 0x5a);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_70, n, 4, 0xc, 0x32);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_74, n, 2, 0, 0);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_80, n, 2, 0, 0);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_84, n, 2, 0, 0);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_78, n, 2, 0, 0x7f);
-    let n = rd32(c, monitor.wrapping_add(MON_COUNT));
-    store_table(c, monitor, MON_TABLE_7C, n, 2, 0, 1);
+    table_set(c, monitor, |a| a.opts_ptr, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_viewport, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_vanish, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_radius, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_delay, 16, 4, 0);
+    table_set(c, monitor, |a| a.opts_delay, 16, 0, 0x64);
+    table_set(c, monitor, |a| a.opts_delay, 16, 8, 0x5a);
+    table_set(c, monitor, |a| a.opts_delay, 16, 0xc, 0x32);
+    table_set(c, monitor, |a| a.opts_external_vol, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_two_player_pan, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_two_player_side, 4, 0, 0);
+    table_set(c, monitor, |a| a.opts_map_to_max_vol, 4, 0, 0x7f);
+    table_set(c, monitor, |a| a.opts_close_on_end, 4, 0, 1);
     // sys->pushBank[count] = bank; sys->pushSample[count] = sample.
     let mon_a = rd32(c, sys.wrapping_add(SYS_BANK_MONITOR));
-    let push_bank = rd32(c, sys.wrapping_add(SYS_PUSH_BANK));
-    let n = rd32(c, mon_a.wrapping_add(MON_COUNT));
+    let push_bank = read_audio(c, sys, |a| a.bank_sys_bank);
+    let n = bm(c, mon_a, |a| a.opts_inst as u32);
     wr32(c, push_bank.wrapping_add(n.wrapping_shl(2)), bank);
     let mon_b = rd32(c, sys.wrapping_add(SYS_BANK_MONITOR));
-    let push_sample = rd32(c, sys.wrapping_add(SYS_PUSH_SAMPLE));
-    let n = rd32(c, mon_b.wrapping_add(MON_COUNT));
+    let push_sample = read_audio(c, sys, |a| a.bank_sys_patch);
+    let n = bm(c, mon_b, |a| a.opts_inst as u32);
     wr32(c, push_sample.wrapping_add(n.wrapping_shl(2)), sample);
     Ok(())
 }
@@ -285,25 +259,24 @@ pub fn ssx_audio_system_start_board_edge_loop(
     // The root monitor's volume clamp: store 0 into its 0x38 table[count], then read it back.
     let root_ptr = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let root_mon = rd32(c, root_ptr);
-    let count = rd32(c, root_mon.wrapping_add(MON_COUNT));
-    let root_queue = root_mon.wrapping_add(MON_QUEUE);
-    let table = rd32(c, root_queue.wrapping_add(QUEUE_TABLE_38));
+    let count = bm(c, root_mon, |a| a.opts_inst as u32);
+    let table = bm(c, root_mon, |a| a.opts_base_vol);
     wr32(c, table.wrapping_add(count.wrapping_shl(2)), 0);
-    let a0_count = rd32(c, root_mon.wrapping_add(MON_COUNT));
-    let count2 = rd32(c, root_queue.wrapping_add(QUEUE_COUNT));
-    let table2 = rd32(c, root_queue.wrapping_add(QUEUE_TABLE_38));
-    let ring = rd32(c, root_queue.wrapping_add(QUEUE_RING));
+    let a0_count = bm(c, root_mon, |a| a.opts_inst as u32);
+    let count2 = bm(c, root_mon, |a| a.opts_inst as u32);
+    let table2 = bm(c, root_mon, |a| a.opts_base_vol);
+    let ring = bm(c, root_mon, |a| a.opts_current);
     let record = ring.wrapping_add(a0_count.wrapping_mul(0x18));
     let value = c.lw(table2.wrapping_add(count2.wrapping_shl(2))) as i64;
     let clamp: u32 = if value < 127 {
-        let count3 = rd32(c, root_queue.wrapping_add(QUEUE_COUNT));
-        let table3 = rd32(c, root_queue.wrapping_add(QUEUE_TABLE_38));
+        let count3 = bm(c, root_mon, |a| a.opts_inst as u32);
+        let table3 = bm(c, root_mon, |a| a.opts_base_vol);
         let at3 = table3.wrapping_add(count3.wrapping_shl(2));
         if (c.lw(at3) as i64) < 0 {
             0
         } else {
-            let count4 = rd32(c, root_queue.wrapping_add(QUEUE_COUNT));
-            let table4 = rd32(c, root_queue.wrapping_add(QUEUE_TABLE_38));
+            let count4 = bm(c, root_mon, |a| a.opts_inst as u32);
+            let table4 = bm(c, root_mon, |a| a.opts_base_vol);
             let at4 = table4.wrapping_add(count4.wrapping_shl(2));
             if (c.lw(at4) as i64) < 127 {
                 c.lbu(at4) as u32
@@ -312,8 +285,8 @@ pub fn ssx_audio_system_start_board_edge_loop(
             }
         }
     } else {
-        let count4 = rd32(c, root_queue.wrapping_add(QUEUE_COUNT));
-        let table4 = rd32(c, root_queue.wrapping_add(QUEUE_TABLE_38));
+        let count4 = bm(c, root_mon, |a| a.opts_inst as u32);
+        let table4 = bm(c, root_mon, |a| a.opts_base_vol);
         let at4 = table4.wrapping_add(count4.wrapping_shl(2));
         if (c.lw(at4) as i64) < 127 {
             c.lbu(at4) as u32
@@ -328,44 +301,39 @@ pub fn ssx_audio_system_start_board_edge_loop(
     gcall(c, GET_CHANNEL_GAIN_PTR, [sys, 6, 0])?;
     let gain = c.g[V0][0] as u32;
     let root_mon0 = rd32(c, root_ptr0);
-    let count_g = rd32(c, root_mon0.wrapping_add(MON_COUNT));
-    let gains = rd32(c, root_mon0.wrapping_add(MON_GAINS));
+    let count_g = bm(c, root_mon0, |a| a.opts_inst as u32);
+    let gains = bm(c, root_mon0, |a| a.opts_vol_control);
     wr32(c, gains.wrapping_add(count_g.wrapping_shl(2)), gain);
     // positions[count] = &rider->soundPos.
     let rider_pos = rider.wrapping_add(RIDER_SOUND_POS);
     let root_ptr1 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let root_mon1 = rd32(c, root_ptr1);
-    let count_p = rd32(c, root_mon1.wrapping_add(MON_COUNT));
-    let pos_at = root_mon1.wrapping_add(count_p.wrapping_shl(2));
-    wr32(c, pos_at.wrapping_add(MON_POSITION_PTRS), rider_pos);
+    let count_p = bm(c, root_mon1, |a| a.opts_inst as u32);
+    set_position(c, root_mon1, count_p, rider_pos);
     // The 8-byte callback key into queue->slots[count] (queue + 0x40 + count * 8).
     let key = Addr(EDGE_CALLBACK_KEY).read_u64_unaligned(c);
     let root_ptr2 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let root_mon2 = rd32(c, root_ptr2);
-    let count_k = rd32(c, root_mon2.wrapping_add(MON_COUNT));
-    let queue_k = root_mon2.wrapping_add(MON_QUEUE);
-    let key_at = queue_k
-        .wrapping_add(count_k.wrapping_shl(3))
-        .wrapping_add(QUEUE_SLOTS);
-    Addr(key_at).write_u64_unaligned(c, key);
+    let count_k = bm(c, root_mon2, |a| a.opts_inst as u32);
+    set_callback(c, root_mon2, count_k, key);
     // root table 0x254[count] = 0; root table 0x238[count] = rider.
     let root_ptr3 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let root_mon3 = rd32(c, root_ptr3);
-    let count_t = rd32(c, root_mon3.wrapping_add(MON_COUNT));
-    let table_254 = rd32(c, root_mon3.wrapping_add(MON_TABLE_254));
+    let count_t = bm(c, root_mon3, |a| a.opts_inst as u32);
+    let table_254 = bm(c, root_mon3, |a| a.opts_close_on_end);
     wr32(c, table_254.wrapping_add(count_t.wrapping_shl(2)), 0);
     let root_ptr4 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let root_mon4 = rd32(c, root_ptr4);
-    let count_r = rd32(c, root_mon4.wrapping_add(MON_COUNT));
-    let table_238 = rd32(c, root_mon4.wrapping_add(MON_TABLE_238));
+    let count_r = bm(c, root_mon4, |a| a.opts_inst as u32);
+    let table_238 = bm(c, root_mon4, |a| a.opts_ptr);
     wr32(c, table_238.wrapping_add(count_r.wrapping_shl(2)), rider);
     // root table 0x23c[count] = GetRiderListenerIndex(sys, rider).
     let root_ptr_before_listener = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     gcall(c, GET_RIDER_LISTENER_INDEX, [sys, rider])?;
     let listener = c.g[V0][0] as u32;
     let root_mon5 = rd32(c, root_ptr_before_listener);
-    let count_l = rd32(c, root_mon5.wrapping_add(MON_COUNT));
-    let table_23c = rd32(c, root_mon5.wrapping_add(MON_TABLE_23C));
+    let count_l = bm(c, root_mon5, |a| a.opts_inst as u32);
+    let table_23c = bm(c, root_mon5, |a| a.opts_viewport);
     wr32(c, table_23c.wrapping_add(count_l.wrapping_shl(2)), listener);
     // SndPlayParams_SetRadiusVanish(&root->queue, 100.0f, -1.0f).
     let root_ptr5 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
@@ -379,14 +347,14 @@ pub fn ssx_audio_system_start_board_edge_loop(
         // rider->listener.
         let root_ptr6 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
         let root_mon7 = rd32(c, root_ptr6);
-        let count_a = rd32(c, root_mon7.wrapping_add(MON_COUNT));
-        let table_258 = rd32(c, root_mon7.wrapping_add(MON_TABLE_258));
+        let count_a = bm(c, root_mon7, |a| a.opts_inst as u32);
+        let table_258 = bm(c, root_mon7, |a| a.opts_two_player_pan);
         wr32(c, table_258.wrapping_add(count_a.wrapping_shl(2)), 1);
         let root_ptr7 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
         let rider_listener = read_rider(c, rider, |r| r.view_index) as u32;
         let root_mon8 = rd32(c, root_ptr7);
-        let count_b = rd32(c, root_mon8.wrapping_add(MON_COUNT));
-        let table_25c = rd32(c, root_mon8.wrapping_add(MON_TABLE_25C));
+        let count_b = bm(c, root_mon8, |a| a.opts_inst as u32);
+        let table_25c = bm(c, root_mon8, |a| a.opts_two_player_side);
         wr32(
             c,
             table_25c.wrapping_add(count_b.wrapping_shl(2)),
@@ -435,12 +403,12 @@ pub fn ssx_audio_system_start_object_loop(
         if record == 0 {
             return Ok(());
         }
-        let gate = c.lw(sys.wrapping_add(SYS_LOOP_GATE));
+        let gate = sx(read_audio(c, sys, |a| a.loading_loop_handle) as u32);
         if (gate as i64) >= 0 {
             return Ok(());
         }
     } else {
-        let gate = c.lw(sys.wrapping_add(SYS_LOOP_GATE));
+        let gate = sx(read_audio(c, sys, |a| a.loading_loop_handle) as u32);
         if (gate as i64) >= 0 {
             return Ok(());
         }
@@ -452,35 +420,29 @@ pub fn ssx_audio_system_start_object_loop(
     }
 
     // Stop an existing slot playing this sound on this object, then find a free slot.
-    let end = sx(sys.wrapping_add(SLOT_COUNT * SLOT_SIZE));
-    let mut p = sx(sys);
+    let mut i: usize = 0;
     'search: loop {
-        let p32 = p as u32;
-        let active = c.lw(p32.wrapping_add(SLOTS));
-        if active == 1 {
-            let slot_obj = c.lw(p32.wrapping_add(SLOTS + SLOT_OBJECT));
-            if slot_obj == obj {
-                let slot_sound = c.lw(p32.wrapping_add(SLOTS + SLOT_SOUND));
-                if slot_sound == sound {
-                    let root_ptr = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
-                    let handle = rd32(c, p32.wrapping_add(SLOTS + SLOT_HANDLE));
-                    let root_mon = rd32(c, root_ptr);
-                    c.f[12] = 0;
-                    gcall(
-                        c,
-                        BANK_MONITOR_STOP_HANDLE,
-                        [root_mon.wrapping_add(MON_QUEUE), handle, 1],
-                    )?;
-                    wr32(c, p32.wrapping_add(SLOTS), 0);
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0029_7a1c);
-                    }
-                    break 'search;
-                }
+        let (active, slot_obj, slot_sound, handle) = read_audio(c, sys, |a| {
+            let slot = &a.attached_sounds[i];
+            (slot.used, slot.inst, slot.patch, slot.handle)
+        });
+        if active == 1 && sx(slot_obj) == obj && sx(slot_sound as u32) == sound {
+            let root_ptr = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
+            let root_mon = rd32(c, root_ptr);
+            c.f[12] = 0;
+            gcall(
+                c,
+                BANK_MONITOR_STOP_HANDLE,
+                [root_mon.wrapping_add(MON_QUEUE), handle as u32, 1],
+            )?;
+            with_audio(c, sys, |a| a.attached_sounds[i].used = 0);
+            if event_due(c) {
+                deliver_event_here(c, 0x0029_7a1c);
             }
+            break 'search;
         }
-        p = sx(p32.wrapping_add(SLOT_SIZE));
-        if !((p as i64) < (end as i64)) {
+        i += 1;
+        if i >= SLOT_COUNT as usize {
             break 'search;
         }
         if event_due(c) {
@@ -488,25 +450,22 @@ pub fn ssx_audio_system_start_object_loop(
         }
     }
     let mut s4: u32 = 0;
-    if rd32(c, sys.wrapping_add(SLOTS)) == 0 {
-        wr32(c, sys.wrapping_add(SLOTS), 1);
+    if read_audio(c, sys, |a| a.attached_sounds[0].used) == 0 {
+        with_audio(c, sys, |a| a.attached_sounds[0].used = 1);
     } else {
         s4 = 1;
         loop {
-            if !((sx(s4) as i64) < SLOT_COUNT as i64) {
+            if s4 >= SLOT_COUNT {
                 break;
             }
-            let at = sys
-                .wrapping_add(s4.wrapping_mul(SLOT_SIZE))
-                .wrapping_add(SLOTS);
-            let active = c.lw(at);
+            let active = read_audio(c, sys, |a| a.attached_sounds[s4 as usize].used);
             if active != 0 {
                 s4 = s4.wrapping_add(1);
                 if event_due(c) {
                     deliver_event_here(c, 0x0029_7a5c);
                 }
             } else {
-                c.sw(at, 1);
+                with_audio(c, sys, |a| a.attached_sounds[s4 as usize].used = 1);
                 break;
             }
         }
@@ -517,8 +476,8 @@ pub fn ssx_audio_system_start_object_loop(
 
     // Slot position and the rest of the slot record.
     let s0 = sys.wrapping_add(s4.wrapping_mul(SLOT_SIZE));
-    let slot = s0.wrapping_add(SLOTS);
-    c.sw(slot.wrapping_add(SLOT_OBJECT), obj);
+    let slot_index = s4 as usize;
+    with_audio(c, sys, |a| a.attached_sounds[slot_index].inst = obj as u32);
     let position: u128;
     if bone != u64::MAX {
         node_call(c, obj32, VT_HAS_BONE)?;
@@ -534,9 +493,15 @@ pub fn ssx_audio_system_start_object_loop(
         let v0 = c.g[V0][0] as u32;
         position = c.bus.read128(v0.wrapping_add(0x30));
     }
-    c.bus
-        .write128(s0.wrapping_add(SLOTS + SLOT_POSITION), position);
-    c.sw(slot.wrapping_add(SLOT_BONE), bone);
+    with_audio(c, sys, |a| {
+        a.attached_sounds[slot_index].pos = [
+            f32::from_bits(position as u32),
+            f32::from_bits((position >> 32) as u32),
+            f32::from_bits((position >> 64) as u32),
+            f32::from_bits((position >> 96) as u32),
+        ];
+        a.attached_sounds[slot_index].mesh = bone as u32 as i32;
+    });
 
     // Bank/sample from the sound id.
     let (bank, sample): (u32, u32);
@@ -555,7 +520,9 @@ pub fn ssx_audio_system_start_object_loop(
     }
     let mut radius: u32 = RADIUS_300;
     let mut priority: u32 = PRIORITY_80;
-    c.sw(slot.wrapping_add(SLOT_SOUND), sound);
+    with_audio(c, sys, |a| {
+        a.attached_sounds[slot_index].patch = sound as u32 as i32
+    });
     if sound == 0xc9 {
         gcall(c, GET_BE_LIBRARY, [])?;
         let lib = c.g[V0][0] as u32;
@@ -576,15 +543,14 @@ pub fn ssx_audio_system_start_object_loop(
     gcall(c, GET_CHANNEL_GAIN_PTR, [sys, 5, 0])?;
     let gain = c.g[V0][0] as u32;
     let root_mon = rd32(c, root_ptr);
-    let gains = rd32(c, root_mon.wrapping_add(MON_GAINS));
-    let count = rd32(c, root_mon.wrapping_add(MON_COUNT));
+    let gains = bm(c, root_mon, |a| a.opts_vol_control);
+    let count = bm(c, root_mon, |a| a.opts_inst as u32);
     let pos_ptr = s0.wrapping_add(SLOTS + SLOT_POSITION);
     wr32(c, gains.wrapping_add(count.wrapping_shl(2)), gain);
     let root_ptr2 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let root_mon2 = rd32(c, root_ptr2);
-    let count2 = rd32(c, root_mon2.wrapping_add(MON_COUNT));
-    let pos_at = root_mon2.wrapping_add(count2.wrapping_shl(2));
-    wr32(c, pos_at.wrapping_add(MON_POSITION_PTRS), pos_ptr);
+    let count2 = bm(c, root_mon2, |a| a.opts_inst as u32);
+    set_position(c, root_mon2, count2, pos_ptr);
     let root_ptr3 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let root_mon3 = rd32(c, root_ptr3);
     let queue_srv = root_mon3.wrapping_add(MON_QUEUE);
@@ -593,8 +559,8 @@ pub fn ssx_audio_system_start_object_loop(
     gcall(c, SET_RADIUS_VANISH, [queue_srv])?;
     let root_ptr4 = rd32(c, sys.wrapping_add(SYS_SND_ROOT));
     let root_mon4 = rd32(c, root_ptr4);
-    let count_p = rd32(c, root_mon4.wrapping_add(MON_COUNT));
-    let priorities = rd32(c, root_mon4.wrapping_add(MON_PRIORITIES));
+    let count_p = bm(c, root_mon4, |a| a.opts_inst as u32);
+    let priorities = bm(c, root_mon4, |a| a.opts_map_to_max_vol);
     wr32(
         c,
         priorities.wrapping_add(count_p.wrapping_shl(2)),
@@ -602,7 +568,9 @@ pub fn ssx_audio_system_start_object_loop(
     );
     gcall(c, PLAY_PUSHED_SOUND, [sys])?;
     let handle = c.g[V0][0] as u32;
-    wr32(c, slot.wrapping_add(SLOT_HANDLE), handle);
+    with_audio(c, sys, |a| {
+        a.attached_sounds[slot_index].handle = handle as i32
+    });
     Ok(())
 }
 

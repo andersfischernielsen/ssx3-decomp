@@ -34,6 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{BANK_MONITOR, SsxAudio, read_audio_base, with_audio_base};
 
 type R<T> = Result<T, Unwound>;
 
@@ -56,7 +57,9 @@ const SND_SYSTEM_GP: u32 = 0x608;
 /// The cCrowdSys object: the virtual-base pointer to its cBankManager (`+0`), cBankSys's bank
 /// and patch arrays (`+4`, `+8`), its vptr (`+0xc`) and cMidiSys's bank/data table (`+0x10`).
 const SYS_BANK_MANAGER: u32 = 0x0;
+#[cfg(test)]
 const SYS_BANK: u32 = 0x4;
+#[cfg(test)]
 const SYS_PATCH: u32 = 0x8;
 const SYS_VPTR: u32 = 0xc;
 #[cfg(test)]
@@ -66,27 +69,43 @@ const GET_TRICK_POWER_LEVEL_SLOT: u32 = 2;
 /// `cBankManager`'s `cBankMonitor` base is at `+0x1d8`.
 const BM_OFFSET: u32 = 0x1d8;
 /// `cBankMonitor` / `cSndPlayOpts` fields used here.
+#[cfg(test)]
 const BM_INST: u32 = 0x1c;
 const BM_DEFAULT: u32 = 0x4;
+#[cfg(test)]
 const BM_CURRENT: u32 = 0x20;
 const BM_POSITION: u32 = 0x24;
+#[cfg(test)]
 const BM_POS_STATIC: u32 = 0x34;
+#[cfg(test)]
 const BM_BASE_VOL: u32 = 0x38;
+#[cfg(test)]
 const BM_VOL_CONTROL: u32 = 0x3c;
 const BM_CALLBACK: u32 = 0x40;
+#[cfg(test)]
 const BM_PTR: u32 = 0x60;
+#[cfg(test)]
 const BM_VIEWPORT: u32 = 0x64;
+#[cfg(test)]
 const BM_VANISH: u32 = 0x68;
+#[cfg(test)]
 const BM_RADIUS: u32 = 0x6c;
+#[cfg(test)]
 const BM_DELAY: u32 = 0x70;
+#[cfg(test)]
 const BM_EXTERNAL_VOL: u32 = 0x74;
+#[cfg(test)]
 const BM_MAP_TO_MAX_VOL: u32 = 0x78;
+#[cfg(test)]
 const BM_CLOSE_ON_END: u32 = 0x7c;
+#[cfg(test)]
 const BM_TWO_PLAYER_PAN: u32 = 0x80;
+#[cfg(test)]
 const BM_TWO_PLAYER_SIDE: u32 = 0x84;
 const PLAY_OPTS_SIZE: u32 = 0x18;
 const DELAY_SIZE: u32 = 0x10;
 /// `cSndPlayOpts::mInst` on the cBankManager object (`+0x1d8 + 0x1c`).
+#[cfg(test)]
 const MGR_INST: u32 = 0x1f4;
 /// The pointer-to-member record for `cCrowdSys::LoopPitchCallback` copied into `mCallback[mInst]`.
 const CROWD_LOOP_CALLBACK: u32 = 0x004a_3700;
@@ -251,12 +270,36 @@ fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>)
     result
 }
 
+/// One word of the play options (`cSndPlayOpts`) of the audio system whose bank monitor is `bm`.
+fn opts<R>(c: &mut Cpu, bm: u32, f: impl FnOnce(&SsxAudio) -> R) -> R {
+    read_audio_base(c, bm, BANK_MONITOR, f)
+}
+
+/// `cSndPlayOpts::mInst`.
+fn opts_inst(c: &mut Cpu, bm: u32) -> u32 {
+    opts(c, bm, |a| a.opts_inst) as u32
+}
+
+/// `mPosition[inst]` of the play options: a slot past the four is guest bytes.
+fn set_position(c: &mut Cpu, bm: u32, inst: u32, v: u32) {
+    if inst < 4 {
+        with_audio_base(c, bm, BANK_MONITOR, |a| a.opts_position[inst as usize] = v);
+    } else {
+        wr32(
+            c,
+            bm.wrapping_add(BM_POSITION)
+                .wrapping_add(inst.wrapping_mul(4)),
+            v,
+        );
+    }
+}
+
 /// `SND_MAX(0, SND_MIN(baseVol[mInst], 127))` stored as the signed byte volume of
 /// `mCurrent[mInst]`; the old body tests `baseVol` against 0 and 127 and reads the low byte
 /// otherwise.
 fn clamp_write_play_vol(c: &mut Cpu, bm: u32) {
-    let inst = rd32(c, bm.wrapping_add(BM_INST));
-    let base_ptr = rd32(c, bm.wrapping_add(BM_BASE_VOL));
+    let inst = opts_inst(c, bm);
+    let base_ptr = opts(c, bm, |a| a.opts_base_vol);
     let base = rd_s32(c, base_ptr.wrapping_add(inst.wrapping_mul(4)));
     let vol: u32 = if base < 0 {
         0
@@ -265,7 +308,7 @@ fn clamp_write_play_vol(c: &mut Cpu, bm: u32) {
     } else {
         base as u32
     };
-    let current = rd32(c, bm.wrapping_add(BM_CURRENT));
+    let current = opts(c, bm, |a| a.opts_current);
     let dst = current.wrapping_add(inst.wrapping_mul(PLAY_OPTS_SIZE));
     c.sb(dst, vol as u64);
 }
@@ -286,95 +329,94 @@ fn begin_crowd_voice(
     let mgr_saved = rd32(c, sys_saved.wrapping_add(SYS_BANK_MANAGER));
     let bm = mgr_saved.wrapping_add(BM_OFFSET);
     let sample = grp_word(c, voice, grp, 0);
-    let inst = rd32(c, bm.wrapping_add(BM_INST)).wrapping_add(1);
-    wr32(c, bm.wrapping_add(BM_INST), inst);
-    let current_ptr = rd32(c, bm.wrapping_add(BM_CURRENT));
+    let inst = opts_inst(c, bm).wrapping_add(1);
+    with_audio_base(c, bm, BANK_MONITOR, |a| a.opts_inst = inst as i32);
+    let current_ptr = opts(c, bm, |a| a.opts_current);
     let cur = current_ptr.wrapping_add(inst.wrapping_mul(PLAY_OPTS_SIZE));
     copy_bytes(c, bm.wrapping_add(BM_DEFAULT), cur, PLAY_OPTS_SIZE);
-    let pos_slot = bm
-        .wrapping_add(BM_POSITION)
-        .wrapping_add(inst.wrapping_mul(4));
-    wr32(c, pos_slot, 0);
-    let pos_static = rd32(c, bm.wrapping_add(BM_POS_STATIC));
+    set_position(c, bm, inst, 0);
+    let pos_static = opts(c, bm, |a| a.opts_pos_static);
     wr32(c, pos_static.wrapping_add(inst.wrapping_mul(4)), 0);
-    let base_ptr = rd32(c, bm.wrapping_add(BM_BASE_VOL));
+    let base_ptr = opts(c, bm, |a| a.opts_base_vol);
     let default_vol = c.lb(cur) as i32 as u32;
     wr32(c, base_ptr.wrapping_add(inst.wrapping_mul(4)), default_vol);
-    let vol_ctrl_ptr = rd32(c, bm.wrapping_add(BM_VOL_CONTROL));
+    let vol_ctrl_ptr = opts(c, bm, |a| a.opts_vol_control);
     wr32(c, vol_ctrl_ptr.wrapping_add(inst.wrapping_mul(4)), 0);
     let callback = bm
         .wrapping_add(BM_CALLBACK)
         .wrapping_add(inst.wrapping_mul(8));
-    gcall(c, MEMSET, [callback, 0, 8])?;
+    // `mCallback[inst]` is a member pointer of the audio system: the callee clears it there.
+    c.lend_at(&[callback], |c| gcall(c, MEMSET, [callback, 0, 8]))?;
 
     let sys = sys_ptr(c);
     let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
     let bm = mgr.wrapping_add(BM_OFFSET);
-    let ptr_arr = rd32(c, bm.wrapping_add(BM_PTR));
+    let ptr_arr = opts(c, bm, |a| a.opts_ptr);
     wr32(c, ptr_arr.wrapping_add(inst.wrapping_mul(4)), 0);
-    let viewport_arr = rd32(c, bm.wrapping_add(BM_VIEWPORT));
+    let viewport_arr = opts(c, bm, |a| a.opts_viewport);
     wr32(c, viewport_arr.wrapping_add(inst.wrapping_mul(4)), 0);
-    let vanish_arr = rd32(c, bm.wrapping_add(BM_VANISH));
+    let vanish_arr = opts(c, bm, |a| a.opts_vanish);
     wr32(c, vanish_arr.wrapping_add(inst.wrapping_mul(4)), 0);
-    let radius_arr = rd32(c, bm.wrapping_add(BM_RADIUS));
+    let radius_arr = opts(c, bm, |a| a.opts_radius);
     wr32(c, radius_arr.wrapping_add(inst.wrapping_mul(4)), 0);
-    let delay_ptr = rd32(c, bm.wrapping_add(BM_DELAY));
+    let delay_ptr = opts(c, bm, |a| a.opts_delay);
     let delay = delay_ptr.wrapping_add(inst.wrapping_mul(DELAY_SIZE));
     wr32(c, delay.wrapping_add(4), 0);
     wr32(c, delay, 100);
     wr32(c, delay.wrapping_add(8), 90);
     wr32(c, delay.wrapping_add(0xc), 50);
-    let ext_vol = rd32(c, bm.wrapping_add(BM_EXTERNAL_VOL));
+    let ext_vol = opts(c, bm, |a| a.opts_external_vol);
     wr32(c, ext_vol.wrapping_add(inst.wrapping_mul(4)), 0);
-    let pan = rd32(c, bm.wrapping_add(BM_TWO_PLAYER_PAN));
+    let pan = opts(c, bm, |a| a.opts_two_player_pan);
     wr32(c, pan.wrapping_add(inst.wrapping_mul(4)), 0);
-    let side = rd32(c, bm.wrapping_add(BM_TWO_PLAYER_SIDE));
+    let side = opts(c, bm, |a| a.opts_two_player_side);
     wr32(c, side.wrapping_add(inst.wrapping_mul(4)), 0);
-    let map_max = rd32(c, bm.wrapping_add(BM_MAP_TO_MAX_VOL));
+    let map_max = opts(c, bm, |a| a.opts_map_to_max_vol);
     wr32(c, map_max.wrapping_add(inst.wrapping_mul(4)), 0x7f);
-    let close = rd32(c, bm.wrapping_add(BM_CLOSE_ON_END));
+    let close = opts(c, bm, |a| a.opts_close_on_end);
     wr32(c, close.wrapping_add(inst.wrapping_mul(4)), 1);
-    let bank_arr = rd32(c, sys_saved.wrapping_add(SYS_BANK));
+    let bank_arr = read_audio_base(c, sys_saved, 0, |a| a.bank_sys_bank);
     wr32(c, bank_arr.wrapping_add(inst.wrapping_mul(4)), bank);
-    let patch_arr = rd32(c, sys_saved.wrapping_add(SYS_PATCH));
+    let patch_arr = read_audio_base(c, sys_saved, 0, |a| a.bank_sys_patch);
     wr32(c, patch_arr.wrapping_add(inst.wrapping_mul(4)), sample);
-    let pos_slot = bm
-        .wrapping_add(BM_POSITION)
-        .wrapping_add(inst.wrapping_mul(4));
-    wr32(c, pos_slot, pos_ptr);
-    let base_ptr = rd32(c, bm.wrapping_add(BM_BASE_VOL));
+    set_position(c, bm, inst, pos_ptr);
+    let base_ptr = opts(c, bm, |a| a.opts_base_vol);
     wr32(c, base_ptr.wrapping_add(inst.wrapping_mul(4)), base_vol);
     clamp_write_play_vol(c, bm);
 
     let sys = sys_ptr(c);
     let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
     let bm = mgr.wrapping_add(BM_OFFSET);
-    let vol_ctrl_arr = rd32(c, bm.wrapping_add(BM_VOL_CONTROL));
+    let vol_ctrl_arr = opts(c, bm, |a| a.opts_vol_control);
     let voice_vol_ctrl = crowd_read(c, voice, |i| i.vol_control);
     wr32(
         c,
         vol_ctrl_arr.wrapping_add(inst.wrapping_mul(4)),
         voice_vol_ctrl,
     );
-    let ext_vol = rd32(c, bm.wrapping_add(BM_EXTERNAL_VOL));
+    let ext_vol = opts(c, bm, |a| a.opts_external_vol);
     wr32(c, ext_vol.wrapping_add(inst.wrapping_mul(4)), 1);
     let callback = bm
         .wrapping_add(BM_CALLBACK)
         .wrapping_add(inst.wrapping_mul(8));
     if group_mode {
-        let viewport_arr = rd32(c, bm.wrapping_add(BM_VIEWPORT));
+        let viewport_arr = opts(c, bm, |a| a.opts_viewport);
         let viewport = crowd_read(c, voice, |i| i.id_word);
         wr32(c, viewport_arr.wrapping_add(inst.wrapping_mul(4)), viewport);
-        copy_bytes(c, CROWD_LOOP_CALLBACK, callback, 8);
+        c.lend_at(&[callback], |c| {
+            copy_bytes(c, CROWD_LOOP_CALLBACK, callback, 8)
+        });
     } else {
-        copy_bytes(c, CROWD_LOOP_CALLBACK, callback, 8);
+        c.lend_at(&[callback], |c| {
+            copy_bytes(c, CROWD_LOOP_CALLBACK, callback, 8)
+        });
     }
-    let ptr_arr = rd32(c, bm.wrapping_add(BM_PTR));
+    let ptr_arr = opts(c, bm, |a| a.opts_ptr);
     wr32(c, ptr_arr.wrapping_add(inst.wrapping_mul(4)), voice);
-    let close_arr = rd32(c, bm.wrapping_add(BM_CLOSE_ON_END));
+    let close_arr = opts(c, bm, |a| a.opts_close_on_end);
     wr32(c, close_arr.wrapping_add(inst.wrapping_mul(4)), 0);
     if !group_mode {
-        let viewport_arr = rd32(c, bm.wrapping_add(BM_VIEWPORT));
+        let viewport_arr = opts(c, bm, |a| a.opts_viewport);
         let viewport = crowd_read(c, voice, |i| i.id_word);
         wr32(c, viewport_arr.wrapping_add(inst.wrapping_mul(4)), viewport);
     }
@@ -608,7 +650,10 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                 .wrapping_mul(0x54)
                 .wrapping_add(sys)
                 .wrapping_add(0x4c);
-            gcall(c, CROWD_AUDIO_PICK_RANDOM_SAMPLE, [list])?;
+            // The list is the `anticipate` `tCrowdEventData` of the audio system.
+            c.peek_at(&[list], |c| {
+                gcall(c, CROWD_AUDIO_PICK_RANDOM_SAMPLE, [list])
+            })?;
             let sample_full = c.g[V0][0];
             if sample_full != 0 {
                 let sys = sys_ptr(c);
@@ -618,29 +663,26 @@ pub fn crowd_audio_update_instance(c: &mut Cpu, voice: u32) -> R<()> {
                 let sys = sys_ptr(c);
                 let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
                 let bm = mgr.wrapping_add(BM_OFFSET);
-                let inst = rd32(c, mgr.wrapping_add(MGR_INST));
-                let pos_slot = bm
-                    .wrapping_add(BM_POSITION)
-                    .wrapping_add(inst.wrapping_mul(4));
-                wr32(c, pos_slot, voice.wrapping_add(V_CROWD_POS));
+                let inst = opts_inst(c, bm);
+                set_position(c, bm, inst, voice.wrapping_add(V_CROWD_POS));
                 let prod = best.wrapping_mul(out_b as i32);
                 let base_vol = ((prod as u32 as i32) >> 12) as u32;
-                let base_ptr = rd32(c, bm.wrapping_add(BM_BASE_VOL));
+                let base_ptr = opts(c, bm, |a| a.opts_base_vol);
                 wr32(c, base_ptr.wrapping_add(inst.wrapping_mul(4)), base_vol);
                 clamp_write_play_vol(c, bm);
                 let sys = sys_ptr(c);
                 let mgr = rd32(c, sys.wrapping_add(SYS_BANK_MANAGER));
                 let bm = mgr.wrapping_add(BM_OFFSET);
-                let vol_ctrl_arr = rd32(c, bm.wrapping_add(BM_VOL_CONTROL));
+                let vol_ctrl_arr = opts(c, bm, |a| a.opts_vol_control);
                 let voice_vol_ctrl = crowd_read(c, voice, |i| i.vol_control);
                 wr32(
                     c,
                     vol_ctrl_arr.wrapping_add(inst.wrapping_mul(4)),
                     voice_vol_ctrl,
                 );
-                let ext_vol = rd32(c, bm.wrapping_add(BM_EXTERNAL_VOL));
+                let ext_vol = opts(c, bm, |a| a.opts_external_vol);
                 wr32(c, ext_vol.wrapping_add(inst.wrapping_mul(4)), 1);
-                let viewport_arr = rd32(c, bm.wrapping_add(BM_VIEWPORT));
+                let viewport_arr = opts(c, bm, |a| a.opts_viewport);
                 let viewport = crowd_read(c, voice, |i| i.id_word);
                 wr32(c, viewport_arr.wrapping_add(inst.wrapping_mul(4)), viewport);
                 let sys = sys_ptr(c);

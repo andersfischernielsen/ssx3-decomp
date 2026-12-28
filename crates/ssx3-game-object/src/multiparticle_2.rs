@@ -33,6 +33,9 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::obj_node::{
+    node_flags, read_anim_node, read_anim_object, set_node_flags, with_anim_node, with_anim_object,
+};
 use ssx3_game_intersect::nash::{self, List};
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 
@@ -129,13 +132,10 @@ const AC_COMPLETE2: u32 = 0x15;
 const AC_STOP: u32 = 0x16;
 const AC_STOP_IN_PLACE: u32 = 0x17;
 const AC_ANIM_OBJECT: u32 = 0x18;
-const AC_DELAY: u32 = 0x24;
-const AC_FRAME_TIME: u32 = 0x34;
-const AC_FRAME_END: u32 = 0x3c;
-const AC_FRAME_START: u32 = 0x40;
+/// The combo's `cAnimNode` (`AnimNodePart`) and node (`NodePart`) sit at these block offsets.
+const AC_ANIM_NODE: u32 = 0x34;
+const AC_NODE: u32 = 0x48;
 const AC_VTABLE: u32 = 0x54;
-const AC_FLAGS: u32 = 0x5a;
-const AC_NUM_MESHES: u32 = 0x74;
 const AC_INST_MODEL: u32 = 0x80;
 const AC_XFORMS: u32 = 0x84;
 const ANIM_COMBO_VTABLE: u32 = 0x0048_ec28;
@@ -151,14 +151,9 @@ const APP_TIMER_HZ: u32 = 0x10;
 // `cAnimDeltaNode` / `cAnimObject` fields.
 const DELTA_VTABLE: u32 = 0x3c;
 const DELTA_VALUE: u32 = 0x6c;
-const DELTA_FIELD4: u32 = 0x04;
-const DELTA_DELTA: u32 = 0x10;
-const DELTA_DELAY: u32 = 0x0c;
-const DELTA_STOP: u32 = 0x08;
+/// The delta's `cAnimNode` (`AnimNodePart`); the node (`NodePart`) is at `DELTA_OBJ`.
+const DELTA_ANIM_NODE: u32 = 0x1c;
 const DELTA_OBJ: u32 = 0x30;
-const DELTA_FLAGS: u32 = 0x42;
-const DELTA_SENTINEL_24: u32 = 0x24;
-const DELTA_SENTINEL_28: u32 = 0x28;
 const DELTA_OWNER_SLOT: u32 = 0x110;
 const DELTA_OWNER_SLOT_FN: u32 = 0x114;
 const ANIM_DELTA_VTABLE: u32 = 0x0048_ea70;
@@ -580,8 +575,8 @@ pub fn anim_combo_ctor(
     let speed_scale = rdf(c, speed_scale_addr);
     let hz_word = rd32(c, appman.wrapping_add(APP_TIMER_HZ));
     let hz = FpuF32::from_i32(hz_word as i32);
-    let mesh_word = c.lw(this.wrapping_add(AC_NUM_MESHES));
-    let size = sx((mesh_word as u32) << 6);
+    let meshes = read_anim_node(c, this.wrapping_add(AC_ANIM_NODE), |a| a.num_anim_meshes);
+    let size = sx((meshes as u32) << 6);
     let speed = (speed2 * speed_scale).div(hz);
     wrf(c, this.wrapping_add(AC_SPEED), speed);
 
@@ -607,8 +602,9 @@ pub fn anim_combo_ctor(
 // --- AnimCombo_v15 (0x00358eb8). ---------------------------------------------------------------
 
 fn mark_combo_flags(c: &mut Cpu, s: u32) -> u64 {
-    let v = c.lhu(s.wrapping_add(AC_FLAGS)) | 1;
-    c.sh(s.wrapping_add(AC_FLAGS), v);
+    let node = s.wrapping_add(AC_NODE);
+    let v = node_flags(c, node) | 1;
+    set_node_flags(c, node, v);
     1
 }
 
@@ -620,10 +616,13 @@ fn mark_combo_flags(c: &mut Cpu, s: u32) -> u64 {
 pub fn anim_combo_v15(c: &mut Cpu, this: u32) -> R<u64> {
     let s = this;
     let sentinel_addr = gp_minus(c, GP_COMBO_SENTINEL);
-    let sentinel = rdf(c, sentinel_addr);
-    wrf(c, s.wrapping_add(AC_FRAME_START), sentinel);
+    let sentinel = f32::from_bits(rdf(c, sentinel_addr).0);
+    let anim = s.wrapping_add(AC_ANIM_NODE);
+    with_anim_node(c, anim, |a| {
+        a.frame_end = sentinel;
+        a.frame_start = sentinel;
+    });
     let complete = c.lb(s.wrapping_add(AC_COMPLETE2)) != 0;
-    wrf(c, s.wrapping_add(AC_FRAME_END), sentinel);
     if complete {
         return Ok(1);
     }
@@ -638,14 +637,13 @@ pub fn anim_combo_v15(c: &mut Cpu, this: u32) -> R<u64> {
         return Ok(1);
     }
 
-    let delay_word = c.lw(s.wrapping_add(AC_DELAY));
-    if (delay_word as i64) < 0 {
+    let object = s.wrapping_add(AC_ANIM_OBJECT);
+    let delay = read_anim_object(c, object, |o| o.delay);
+    if delay < 0 {
         return Ok(mark_combo_flags(c, s));
     }
-    let expired = (delay_word as i64) <= 0;
-    let dec = sx((delay_word as u32).wrapping_sub(1));
-    if !expired {
-        c.sw(s.wrapping_add(AC_DELAY), dec);
+    if delay > 0 {
+        with_anim_object(c, object, |o| o.delay = delay.wrapping_sub(1));
         return Ok(mark_combo_flags(c, s));
     }
 
@@ -653,10 +651,12 @@ pub fn anim_combo_v15(c: &mut Cpu, this: u32) -> R<u64> {
     let speed = rdf(c, s.wrapping_add(AC_SPEED));
     let to2 = rdf(c, s.wrapping_add(AC_TO2));
     let pos = curr2 + speed;
-    let frame_time = rdf(c, s.wrapping_add(AC_FRAME_TIME));
-    wrf(c, s.wrapping_add(AC_FRAME_START), frame_time);
+    let frame_time = read_anim_node(c, anim, |a| a.curr_time);
     let reached = to2.le(pos);
-    wrf(c, s.wrapping_add(AC_FRAME_END), frame_time);
+    with_anim_node(c, anim, |a| {
+        a.frame_end = frame_time;
+        a.frame_start = frame_time;
+    });
     wrf(c, s.wrapping_add(AC_CURR2), pos);
     if reached {
         let stop = c.lb(s.wrapping_add(AC_STOP));
@@ -667,11 +667,7 @@ pub fn anim_combo_v15(c: &mut Cpu, this: u32) -> R<u64> {
         c.sb(s.wrapping_add(AC_ACTIVE2), 0);
     }
 
-    let fired = call_full(
-        c,
-        ANIM_OBJECT_FIRE_END,
-        [sx(s.wrapping_add(AC_FRAME_TIME)), 0, 0, 0, 0, 0, 0, 0],
-    )?;
+    let fired = call_full(c, ANIM_OBJECT_FIRE_END, [sx(anim), 0, 0, 0, 0, 0, 0, 0])?;
     if fired != 0 {
         Ok(mark_combo_flags(c, s))
     } else {
@@ -711,8 +707,9 @@ pub fn anim_delta_ctor_2(
 // --- AnimDelta_v15 (0x003592d0). ---------------------------------------------------------------
 
 fn mark_delta_flags(c: &mut Cpu, s: u32) -> u64 {
-    let v = c.lhu(s.wrapping_add(DELTA_FLAGS)) | 1;
-    c.sh(s.wrapping_add(DELTA_FLAGS), v);
+    let node = s.wrapping_add(DELTA_OBJ);
+    let v = node_flags(c, node) | 1;
+    set_node_flags(c, node, v);
     1
 }
 
@@ -724,24 +721,25 @@ fn mark_delta_flags(c: &mut Cpu, s: u32) -> u64 {
 pub fn anim_delta_v15(c: &mut Cpu, this_full: u64) -> R<u64> {
     let s = this_full as u32;
     let sentinel_addr = gp_minus(c, GP_DELTA_SENTINEL);
-    let sentinel = rdf(c, sentinel_addr);
-    wrf(c, s.wrapping_add(DELTA_SENTINEL_28), sentinel);
-    let stop_word = c.lw(s.wrapping_add(DELTA_STOP));
-    wrf(c, s.wrapping_add(DELTA_SENTINEL_24), sentinel);
-    if stop_word != 0 {
+    let sentinel = f32::from_bits(rdf(c, sentinel_addr).0);
+    let anim = s.wrapping_add(DELTA_ANIM_NODE);
+    with_anim_node(c, anim, |a| {
+        a.frame_end = sentinel;
+        a.frame_start = sentinel;
+    });
+    let complete = read_anim_object(c, s, |o| o.complete);
+    if complete != 0 {
         return Ok(1);
     }
 
     let v = rdf(c, s.wrapping_add(DELTA_VALUE));
-    let delay = c.lw(s.wrapping_add(DELTA_DELAY));
+    let delay = read_anim_object(c, s, |o| o.delay);
     let v_pos = FpuF32::ZERO.lt(v);
     if !v_pos {
-        let expired = (delay as i64) <= 0;
-        let dec = sx((delay as u32).wrapping_sub(1));
-        if !expired {
-            c.sw(s.wrapping_add(DELTA_DELAY), dec);
+        if delay > 0 {
+            with_anim_object(c, s, |o| o.delay = delay.wrapping_sub(1));
         }
-        let stop2 = c.lw(s.wrapping_add(DELTA_STOP));
+        let stop2 = read_anim_object(c, s, |o| o.complete);
         if stop2 != 0 {
             let vt = c.lw(s.wrapping_add(DELTA_VTABLE)) as u32;
             let delta = c.lh(vt.wrapping_add(DELTA_OWNER_SLOT)) as u32;
@@ -754,11 +752,11 @@ pub fn anim_delta_v15(c: &mut Cpu, this_full: u64) -> R<u64> {
         return Ok(mark_delta_flags(c, s));
     }
 
-    if (delay as i64) < 0 {
+    if delay < 0 {
         return Ok(mark_delta_flags(c, s));
     }
     if delay == 0 {
-        let delta_abs = rdf(c, s.wrapping_add(DELTA_DELTA)).abs();
+        let delta_abs = FpuF32(read_anim_object(c, s, |o| o.speed).to_bits()).abs();
         let newv = v - delta_abs;
         let negative = newv.lt(FpuF32::ZERO);
         wrf(c, s.wrapping_add(DELTA_VALUE), newv);
@@ -770,7 +768,7 @@ pub fn anim_delta_v15(c: &mut Cpu, this_full: u64) -> R<u64> {
     call_full(c, ANIM_OBJECT_V15, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
     let v2 = rdf(c, s.wrapping_add(DELTA_VALUE));
     let still_pos = FpuF32::ZERO.lt(v2);
-    c.sw(s.wrapping_add(DELTA_FIELD4), if still_pos { 1 } else { 0 });
+    with_anim_object(c, s, |o| o.active = still_pos as u32);
     Ok(1)
 }
 
@@ -882,6 +880,16 @@ mod tests {
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
     use ssx3_game_intersect::object_call_helpers::make_follower_live;
+
+    // The words of the typed parts, at their block offsets (tests only).
+    const AC_DELAY: u32 = 0x24;
+    const AC_FRAME_TIME: u32 = 0x34;
+    const AC_FLAGS: u32 = 0x5a;
+    const AC_NUM_MESHES: u32 = 0x74;
+    const DELTA_STOP: u32 = 0x08;
+    const DELTA_DELAY: u32 = 0x0c;
+    const DELTA_DELTA: u32 = 0x10;
+    const DELTA_FLAGS: u32 = 0x42;
 
     /// This module's gate word and magic (`target/gate/native/n22/gates.tsv` row
     /// `multiparticle_2`).

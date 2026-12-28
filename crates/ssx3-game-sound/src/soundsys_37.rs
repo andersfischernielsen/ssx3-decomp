@@ -29,6 +29,9 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SsxAudio, read_audio};
+
+use crate::soundsys_10::{bm, bm_mut, set_position as set_slot_position};
 
 type R<T> = Result<T, Unwound>;
 
@@ -41,33 +44,47 @@ const AUDIO_PLAY_PUSHED_SOUND: u32 = 0x0029_06b8;
 
 /// The audio handle: pointed-at monitor and the bank/sound id arrays.
 const HANDLE_MONITOR: u32 = 0x0;
+#[cfg(test)]
 const HANDLE_BANKS: u32 = 0x4;
+#[cfg(test)]
 const HANDLE_SOUNDS: u32 = 0x8;
 
 /// `BankMonitor`/push queue: the inline queue at `+0x1d8`, the inline 24-byte template at
 /// `+0x1dc`, the push count at `+0x1f4`, the inline position array at `+0x1fc`.
 const MON_QUEUE: u32 = 0x1d8;
 const MON_TEMPLATE: u32 = 0x1dc;
+#[cfg(test)]
 const MON_PUSH_COUNT: u32 = 0x1f4;
-const MON_POSITIONS: u32 = 0x1fc;
 
-/// Queue-relative fields (`queue = monitor + 0x1d8`). `Q_COUNT_ALIAS` is the same word as
-/// `MON_PUSH_COUNT`.
-const Q_COUNT_ALIAS: u32 = 0x1c;
+/// Queue-relative fields (`queue = monitor + 0x1d8`).
+#[cfg(test)]
 const Q_RECORDS: u32 = 0x20;
+#[cfg(test)]
 const Q_TABLE34: u32 = 0x34;
+#[cfg(test)]
 const Q_TABLE38: u32 = 0x38;
+#[cfg(test)]
 const Q_TABLE3C: u32 = 0x3c;
 const Q_SLOTS: u32 = 0x40;
+#[cfg(test)]
 const Q_TABLE60: u32 = 0x60;
+#[cfg(test)]
 const Q_TABLE64: u32 = 0x64;
+#[cfg(test)]
 const Q_TABLE68: u32 = 0x68;
+#[cfg(test)]
 const Q_TABLE6C: u32 = 0x6c;
+#[cfg(test)]
 const Q_TABLE70: u32 = 0x70;
+#[cfg(test)]
 const Q_TABLE74: u32 = 0x74;
+#[cfg(test)]
 const Q_TABLE78: u32 = 0x78;
+#[cfg(test)]
 const Q_TABLE7C: u32 = 0x7c;
+#[cfg(test)]
 const Q_TABLE80: u32 = 0x80;
+#[cfg(test)]
 const Q_TABLE84: u32 = 0x84;
 
 const RECORD_SIZE: u32 = 0x18;
@@ -85,18 +102,17 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 }
 
 /// One default parameter-table write: `table[count] = value` at `base + extra` with the count
-/// and table pointer re-read at each store, as the old body does.
+/// and table pointer (`field` reads it) re-read at each store, as the old body does.
 fn store_param(
     c: &mut Cpu,
     monitor: u32,
-    queue: u32,
-    off: u32,
+    field: fn(&SsxAudio) -> u32,
     shift: u32,
     extra: u32,
     value: u32,
 ) {
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let base = rd32(c, queue.wrapping_add(off));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let base = bm(c, monitor, field);
     let at = base
         .wrapping_add(count.wrapping_shl(shift))
         .wrapping_add(extra);
@@ -111,11 +127,11 @@ fn store_param(
 /// the old points.
 fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
     let queue = monitor.wrapping_add(MON_QUEUE);
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT)).wrapping_add(1);
-    wr32(c, monitor.wrapping_add(MON_PUSH_COUNT), count);
+    let count = bm(c, monitor, |a| a.opts_inst as u32).wrapping_add(1);
+    bm_mut(c, monitor, |a| a.opts_inst = count as i32);
 
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let records = rd32(c, queue.wrapping_add(Q_RECORDS));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let records = bm(c, monitor, |a| a.opts_current);
     let record = records.wrapping_add(count.wrapping_mul(RECORD_SIZE));
     let q0 = Addr(monitor.wrapping_add(MON_TEMPLATE)).read_u64_unaligned(c);
     let q1 = Addr(monitor.wrapping_add(MON_TEMPLATE + 8)).read_u64_unaligned(c);
@@ -124,56 +140,54 @@ fn push_play_record(c: &mut Cpu, monitor: u32) -> R<()> {
     Addr(record.wrapping_add(8)).write_u64_unaligned(c, q1);
     Addr(record.wrapping_add(0x10)).write_u64_unaligned(c, q2);
 
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let pos = monitor
-        .wrapping_add(MON_POSITIONS)
-        .wrapping_add(count.wrapping_shl(2));
-    wr32(c, pos, 0);
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    set_slot_position(c, monitor, count, 0);
 
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let t34 = rd32(c, queue.wrapping_add(Q_TABLE34));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let t34 = bm(c, monitor, |a| a.opts_pos_static);
     wr32(c, t34.wrapping_add(count.wrapping_shl(2)), 0);
 
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let records = rd32(c, queue.wrapping_add(Q_RECORDS));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let records = bm(c, monitor, |a| a.opts_current);
     let record = records.wrapping_add(count.wrapping_mul(RECORD_SIZE));
-    let t38 = rd32(c, queue.wrapping_add(Q_TABLE38));
+    let t38 = bm(c, monitor, |a| a.opts_base_vol);
     let t38_entry = t38.wrapping_add(count.wrapping_shl(2));
     let first_byte = c.lb(record) as u32;
     wr32(c, t38_entry, first_byte);
 
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let t3c = rd32(c, queue.wrapping_add(Q_TABLE3C));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let t3c = bm(c, monitor, |a| a.opts_vol_control);
     wr32(c, t3c.wrapping_add(count.wrapping_shl(2)), 0);
 
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
+    // memset of the callback slot of the new entry.
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
     let slot = queue
         .wrapping_add(count.wrapping_shl(3))
         .wrapping_add(Q_SLOTS);
-    gcall(c, MEMSET, [slot, 0, 8, t38_entry])?;
+    c.lend_at(&[slot], |c| gcall(c, MEMSET, [slot, 0, 8, t38_entry]))?;
 
-    store_param(c, monitor, queue, Q_TABLE60, 2, 0, 0);
-    store_param(c, monitor, queue, Q_TABLE64, 2, 0, 0);
-    store_param(c, monitor, queue, Q_TABLE68, 2, 0, 0);
-    store_param(c, monitor, queue, Q_TABLE6C, 2, 0, 0);
-    store_param(c, monitor, queue, Q_TABLE70, 4, 4, 0);
-    store_param(c, monitor, queue, Q_TABLE70, 4, 0, 0x64);
-    store_param(c, monitor, queue, Q_TABLE70, 4, 8, 0x5a);
-    store_param(c, monitor, queue, Q_TABLE70, 4, 0xc, 0x32);
-    store_param(c, monitor, queue, Q_TABLE74, 2, 0, 0);
-    store_param(c, monitor, queue, Q_TABLE80, 2, 0, 0);
-    store_param(c, monitor, queue, Q_TABLE84, 2, 0, 0);
-    store_param(c, monitor, queue, Q_TABLE78, 2, 0, 0x7f);
-    store_param(c, monitor, queue, Q_TABLE7C, 2, 0, 1);
+    store_param(c, monitor, |a| a.opts_ptr, 2, 0, 0);
+    store_param(c, monitor, |a| a.opts_viewport, 2, 0, 0);
+    store_param(c, monitor, |a| a.opts_vanish, 2, 0, 0);
+    store_param(c, monitor, |a| a.opts_radius, 2, 0, 0);
+    store_param(c, monitor, |a| a.opts_delay, 4, 4, 0);
+    store_param(c, monitor, |a| a.opts_delay, 4, 0, 0x64);
+    store_param(c, monitor, |a| a.opts_delay, 4, 8, 0x5a);
+    store_param(c, monitor, |a| a.opts_delay, 4, 0xc, 0x32);
+    store_param(c, monitor, |a| a.opts_external_vol, 2, 0, 0);
+    store_param(c, monitor, |a| a.opts_two_player_pan, 2, 0, 0);
+    store_param(c, monitor, |a| a.opts_two_player_side, 2, 0, 0);
+    store_param(c, monitor, |a| a.opts_map_to_max_vol, 2, 0, 0x7f);
+    store_param(c, monitor, |a| a.opts_close_on_end, 2, 0, 1);
     Ok(())
 }
 
 /// `handle->arrays[field][monitor->pushCount] = value`, re-reading the monitor pointer, the
-/// array pointer and the count at the old points.
-fn store_id_array(c: &mut Cpu, handle: u32, field: u32, value: u32) {
+/// array pointer (`field` reads it from the audio system) and the count at the old points.
+fn store_id_array(c: &mut Cpu, handle: u32, field: fn(&SsxAudio) -> u32, value: u32) {
     let monitor = rd32(c, handle.wrapping_add(HANDLE_MONITOR));
-    let arr = rd32(c, handle.wrapping_add(field));
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
+    let arr = read_audio(c, handle, field);
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
     wr32(c, arr.wrapping_add(count.wrapping_shl(2)), value);
 }
 
@@ -181,40 +195,28 @@ fn store_id_array(c: &mut Cpu, handle: u32, field: u32, value: u32) {
 /// 127 in the sound's record. The re-reads after the store preserve the old behavior when a table
 /// aliases the count or a pointer word.
 pub(crate) fn set_volume(c: &mut Cpu, monitor: u32, volume: u32) {
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let queue = monitor.wrapping_add(MON_QUEUE);
-    let table38 = rd32(c, queue.wrapping_add(Q_TABLE38));
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    let table38 = bm(c, monitor, |a| a.opts_base_vol);
     wr32(c, table38.wrapping_add(count.wrapping_shl(2)), volume);
 
-    let idx_rec = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let count_alias = rd32(c, queue.wrapping_add(Q_COUNT_ALIAS));
-    let table38b = rd32(c, queue.wrapping_add(Q_TABLE38));
-    let records = rd32(c, queue.wrapping_add(Q_RECORDS));
+    let idx_rec = bm(c, monitor, |a| a.opts_inst as u32);
+    let count_alias = bm(c, monitor, |a| a.opts_inst as u32);
+    let table38b = bm(c, monitor, |a| a.opts_base_vol);
+    let records = bm(c, monitor, |a| a.opts_current);
     let record = records.wrapping_add(idx_rec.wrapping_mul(RECORD_SIZE));
     let word = rd32(c, table38b.wrapping_add(count_alias.wrapping_shl(2))) as i32;
     c.sb(record, word.clamp(0, 0x7f) as u64);
 }
 
-/// Sets the pushed sound's word in the table at `table` of the queue.
-pub(crate) fn set_param(c: &mut Cpu, monitor: u32, table: u32, value: u32) {
-    store_param(
-        c,
-        monitor,
-        monitor.wrapping_add(MON_QUEUE),
-        table,
-        2,
-        0,
-        value,
-    );
+/// Sets the pushed sound's word in the table `field` reads the pointer of.
+pub(crate) fn set_param(c: &mut Cpu, monitor: u32, field: fn(&SsxAudio) -> u32, value: u32) {
+    store_param(c, monitor, field, 2, 0, value);
 }
 
 /// Lets the pushed sound follow the position at the address `position`.
 pub(crate) fn set_position(c: &mut Cpu, monitor: u32, position: u32) {
-    let count = rd32(c, monitor.wrapping_add(MON_PUSH_COUNT));
-    let at = monitor
-        .wrapping_add(MON_POSITIONS)
-        .wrapping_add(count.wrapping_shl(2));
-    wr32(c, at, position);
+    let count = bm(c, monitor, |a| a.opts_inst as u32);
+    set_slot_position(c, monitor, count, position);
 }
 
 // --- Audio_PushParamsBankSound. ----------------------------------------------------------------
@@ -225,8 +227,8 @@ pub(crate) fn set_position(c: &mut Cpu, monitor: u32, position: u32) {
 pub fn audio_push_params_bank_sound(c: &mut Cpu, handle: u32, bank: u32, sound: u32) -> R<()> {
     let monitor = rd32(c, handle);
     push_play_record(c, monitor)?;
-    store_id_array(c, handle, HANDLE_BANKS, bank);
-    store_id_array(c, handle, HANDLE_SOUNDS, sound);
+    store_id_array(c, handle, |a| a.bank_sys_bank, bank);
+    store_id_array(c, handle, |a| a.bank_sys_patch, sound);
     Ok(())
 }
 
@@ -238,8 +240,8 @@ pub fn audio_push_params_bank_sound(c: &mut Cpu, handle: u32, bank: u32, sound: 
 pub fn audio_play_sound(c: &mut Cpu, handle: u32, bank: u32, sound: u32) -> R<()> {
     let monitor = rd32(c, handle);
     push_play_record(c, monitor)?;
-    store_id_array(c, handle, HANDLE_BANKS, bank);
-    store_id_array(c, handle, HANDLE_SOUNDS, sound);
+    store_id_array(c, handle, |a| a.bank_sys_bank, bank);
+    store_id_array(c, handle, |a| a.bank_sys_patch, sound);
     let _ = gcall(c, AUDIO_PLAY_PUSHED_SOUND, [handle])?;
     Ok(())
 }
@@ -258,8 +260,8 @@ pub fn audio_play_sound_volume(
 ) -> R<()> {
     let monitor = rd32(c, handle);
     push_play_record(c, monitor)?;
-    store_id_array(c, handle, HANDLE_BANKS, bank);
-    store_id_array(c, handle, HANDLE_SOUNDS, sound);
+    store_id_array(c, handle, |a| a.bank_sys_bank, bank);
+    store_id_array(c, handle, |a| a.bank_sys_patch, sound);
 
     let monitor = rd32(c, handle);
     set_volume(c, monitor, volume);

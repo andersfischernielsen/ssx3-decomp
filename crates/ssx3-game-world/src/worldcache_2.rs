@@ -27,13 +27,18 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use crate::events::{deliver_event_here, event_due};
 use crate::guest::Addr;
 use crate::ps2f::{FpuF32, Vec4};
-use crate::worldcache::hull_page;
+use crate::worldcache::{SlotWord, hull_page, peek_lh, peek_lhu, peek_lw, slot_get, slot_set};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::section_cache::{
-    FILE_SECTION_SIZE, HULL_SLOT_SIZE, HULL_SLOTS, SECTION_STATE_SIZE, SECTION_STATES,
-    SectionCache, StreamReader, StreamView, Streamer, stream_reader, streamer, streamer_mut,
+    FILE_SECTION_SIZE, MAX_SECTIONS, SECTION_STATE_SIZE, SECTION_STATES, SectionCache,
+    StreamReader, StreamView, Streamer, stream_reader, streamer, streamer_mut,
+};
+#[cfg(test)]
+use ssx3_game_base::section_cache::{HULL_SLOT_SIZE, HULL_SLOTS};
+use ssx3_game_base::world_tables::{
+    read_memman, reference_address, row_references, section_table, set_table_word, table_word,
 };
 
 type R<T> = Result<T, Unwound>;
@@ -87,11 +92,17 @@ const HALF_BITS: u32 = 0x3f00_0000;
 
 // --- World cache hull slots, in guest RAM. -----------------------------------------------------
 
+#[cfg(test)]
 const SLOT_STATE: u32 = 0x0;
+#[cfg(test)]
 const SLOT_LOCKED: u32 = 0x4;
+#[cfg(test)]
 const SLOT_PAGE: u32 = 0x8;
+#[cfg(test)]
 const SLOT_PRIORITY: u32 = 0xc;
+#[cfg(test)]
 const SLOT_TIME: u32 = 0x10;
+#[cfg(test)]
 const SLOT_STAMP: u32 = 0x14;
 
 const HULL_WANTED: u64 = 1;
@@ -106,8 +117,11 @@ const HULL_PAGE_FLAGS: u64 = 0x2000_0000;
 
 // --- Resource cache, banks and load lists. -----------------------------------------------------
 
+#[cfg(test)]
 const CACHE_SLOT_LISTS: u32 = 0x3f8;
+#[cfg(test)]
 const SECTION_ALLOCATOR: u32 = 0x3c;
+#[cfg(test)]
 const BANK_TYPES: u32 = 0x4;
 #[cfg(test)]
 const LIST_COUNT: u32 = 0x8;
@@ -121,6 +135,7 @@ const ALLOC_SHARED_FLAGS: u64 = 0x2200_0000;
 
 // --- Resolve / release. ------------------------------------------------------------------------
 
+#[cfg(test)]
 const WC_GROUPS: u32 = 0x3f8;
 const WC_NO_HANDLE_GP: u32 = 0x16e0;
 const LOADER_RESOLVE_SLOT: u32 = 0x18;
@@ -131,7 +146,7 @@ const OWNER_RELEASE_SLOT: u32 = 0x20;
 
 #[inline]
 fn rd32(c: &mut Cpu, a: u32) -> u32 {
-    c.lw(a) as u32
+    peek_lw(c, a) as u32
 }
 
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
@@ -147,17 +162,19 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// Read a gcc 2.9x vtable slot `{i16 delta; i16; u32 fn}` at `vt + off` and return the adjusted
 /// `this = sx(obj + delta)` and the function pointer.
 fn vtable_slot(c: &mut Cpu, vt: u32, off: u32, obj: u32) -> (u64, u32) {
-    let delta = c.lh(vt.wrapping_add(off)) as u32;
+    let delta = peek_lh(c, vt.wrapping_add(off)) as u32;
     let target = rd32(c, vt.wrapping_add(off + SLOT_FN));
     (sx(obj.wrapping_add(delta)), target)
 }
 
-/// The resource table of a section, or the one of the resources that belong to none.
-fn section_table(c: &mut Cpu, shared: u32, tables: u32, section: u64) -> u32 {
-    if section == GLOBAL_BANK {
-        return shared;
+/// The allocator of `bank` in the memory manager at `memory` (the typed manager's array holds
+/// 64; a bank past it reads the guest word where it would be).
+fn bank_allocator(c: &mut Cpu, memory: u32, bank: u32) -> u32 {
+    if bank < 64 {
+        return read_memman(c, memory, |m| m.allocators[bank as usize]);
     }
-    rd32(c, (section as u32).wrapping_shl(2).wrapping_add(tables))
+    let at = memory.wrapping_add(0x3c).wrapping_add(bank << 2);
+    peek_lw(c, at) as u32
 }
 
 /// Append `{type, key & 0xff, guid}` to the hull page's entry buffer and count it
@@ -166,16 +183,15 @@ fn append_page_entry(c: &mut Cpu, page: u32, ty: u64, key: u64, guid: u64) {
     let p = hull_page(c, page);
     let at = p.next_entry_addr();
     p.current = p.current.wrapping_add(1);
-    c.sb(at, ty);
-    c.sb(at.wrapping_add(1), key);
-    c.sh(at.wrapping_add(2), guid);
+    let word = (ty as u32 & 0xff) | (key as u32 & 0xff) << 8 | (guid as u32 & 0xffff) << 16;
+    set_table_word(c, at, word);
 }
 
 /// The render frame number from the camera's `GetFrame` virtual slot (`vt + 0x390`).
 fn camera_frame(c: &mut Cpu) -> R<u32> {
     let gp = c.g[GP][0] as u32;
-    let cam = c.lw(gp.wrapping_add(GP_LENS_CAMERA)) as u32;
-    let vt = c.lw(cam.wrapping_add(CAM_PROJECTOR_VT)) as u32;
+    let cam = peek_lw(c, gp.wrapping_add(GP_LENS_CAMERA)) as u32;
+    let vt = peek_lw(c, cam.wrapping_add(CAM_PROJECTOR_VT)) as u32;
     let (this, target) = vtable_slot(c, vt, VT_FRAME, cam);
     let v = call_full(c, target, [this, 0, 0, 0, 0, 0, 0, 0])?;
     Ok(v as u32)
@@ -277,7 +293,6 @@ pub fn world_cache_streamer_are_node_hulls_free_value(
 const INFO_COUNT: u32 = 0x8;
 const SECTION_ID: u32 = 0x18;
 const SECTION_TREE: u32 = 0x1c;
-const ENTRY_PRIORITY: u32 = 0x4;
 const GP_RENDER: u32 = 0x2a90;
 const RENDER_IFACE: u32 = 0x10d8;
 const RENDER_SECTION_LOADED_SLOT: u32 = 0x330;
@@ -317,12 +332,44 @@ fn is_sky(c: &mut Cpu, streamer: u32, section: u32) -> R<bool> {
     Ok(false)
 }
 
+/// The state of section `i` of the streamer at `st`. The numbers come from the section file and
+/// the original doesn't check them: one past the states is read from the words after them.
+fn section_state_of(c: &mut Cpu, st: u32, i: u32) -> u32 {
+    if i < MAX_SECTIONS {
+        return c.read_object::<Streamer, _>(st, |s| s.section_states[i as usize].state);
+    }
+    let at = state_address(st, i);
+    c.peek_span(at, 4, |c| c.bus.read32(at))
+}
+
+/// The priority of section `i`, as its bits.
+fn section_priority_bits(c: &mut Cpu, st: u32, i: u32) -> u32 {
+    if i < MAX_SECTIONS {
+        return c
+            .read_object::<Streamer, _>(st, |s| s.section_states[i as usize].priority.to_bits());
+    }
+    let at = state_address(st, i).wrapping_add(4);
+    c.peek_span(at, 4, |c| c.bus.read32(at))
+}
+
+/// Change the state of section `i`, as [`section_state_of`] reads it.
+fn set_section_state(c: &mut Cpu, st: u32, i: u32, state: u64) {
+    if i < MAX_SECTIONS {
+        c.with_view::<Streamer, _>(st, |s| s.section_states[i as usize].state = state as u32);
+        return;
+    }
+    let at = state_address(st, i);
+    c.lend_span(at, 4, |c| c.sw(at, state));
+}
+
+fn state_address(st: u32, i: u32) -> u32 {
+    st.wrapping_add(SECTION_STATES)
+        .wrapping_add(i.wrapping_mul(SECTION_STATE_SIZE))
+}
+
 /// Take a section that is being loaded or unloaded one step on.
 fn step_section(c: &mut Cpu, this_full: u64, i: u32, state: u64) -> R<()> {
     let this = this_full as u32;
-    let entry = this
-        .wrapping_add(SECTION_STATES)
-        .wrapping_add(i.wrapping_mul(SECTION_STATE_SIZE));
     match state {
         SECTION_NEW => {
             // The skies' data comes from the first of the world's memory pools.
@@ -330,46 +377,46 @@ fn step_section(c: &mut Cpu, this_full: u64, i: u32, state: u64) -> R<()> {
             let (_, cache) = section_record(c, this, i);
             call_full(c, CREATE_SECTION_TABLE, [cache, sx(i), pool, 0, 0, 0, 0, 0])?;
             let (record, cache) = section_record(c, this, i);
-            let priority = rd32(c, entry.wrapping_add(ENTRY_PRIORITY));
-            let id = c.lw(record.wrapping_add(SECTION_ID));
+            let priority = section_priority_bits(c, this, i);
+            let id = peek_lw(c, record.wrapping_add(SECTION_ID));
             c.f[12] = priority;
             call_full(c, REQUEST_HULL, [cache, id, 0, 0, 0, 0, 0, 0])?;
             let (record, cache) = section_record(c, this, i);
-            let id = c.lw(record.wrapping_add(SECTION_ID));
+            let id = peek_lw(c, record.wrapping_add(SECTION_ID));
             call_full(c, SET_HULL_PINNED, [cache, id, 1, 0, 0, 0, 0, 0])?;
-            c.sw(entry, SECTION_REQUESTED);
+            set_section_state(c, this, i, SECTION_REQUESTED);
         }
         SECTION_REQUESTED => {
             let (record, cache) = section_record(c, this, i);
-            let id = c.lw(record.wrapping_add(SECTION_ID));
+            let id = peek_lw(c, record.wrapping_add(SECTION_ID));
             let resident = call_full(c, IS_HULL_RESIDENT, [cache, id, 0, 0, 0, 0, 0, 0])?;
             if resident != 0 {
-                c.sw(entry, SECTION_RESIDENT);
+                set_section_state(c, this, i, SECTION_RESIDENT);
                 let gp = c.g[GP][0] as u32;
-                let render = c.lw(gp.wrapping_add(GP_RENDER)) as u32;
-                let vt = c.lw(render.wrapping_add(RENDER_IFACE)) as u32;
+                let render = peek_lw(c, gp.wrapping_add(GP_RENDER)) as u32;
+                let vt = peek_lw(c, render.wrapping_add(RENDER_IFACE)) as u32;
                 let (this_adj, target) = vtable_slot(c, vt, RENDER_SECTION_LOADED_SLOT, render);
                 call_full(c, target, [this_adj, sx(i), 0, 0, 0, 0, 0, 0])?;
             }
         }
         SECTION_UNLOADING => {
             let (record, cache) = section_record(c, this, i);
-            let id = c.lw(record.wrapping_add(SECTION_ID));
+            let id = peek_lw(c, record.wrapping_add(SECTION_ID));
             call_full(c, EXPIRE_HULL, [cache, id, 0, 0, 0, 0, 0, 0])?;
             let (record, _) = section_record(c, this, i);
-            let tree = c.lw(record.wrapping_add(SECTION_TREE));
+            let tree = peek_lw(c, record.wrapping_add(SECTION_TREE));
             call_full(c, RELEASE_NODE_HULLS, [this_full, tree, 0, 0, 0, 0, 0, 0])?;
-            c.sw(entry, SECTION_WAITING_FREE);
+            set_section_state(c, this, i, SECTION_WAITING_FREE);
         }
         SECTION_WAITING_FREE => {
             let (record, cache) = section_record(c, this, i);
-            let id = c.lw(record.wrapping_add(SECTION_ID));
+            let id = peek_lw(c, record.wrapping_add(SECTION_ID));
             let free = call_full(c, IS_HULL_FREE, [cache, id, 0, 0, 0, 0, 0, 0])?;
             if free != 0 {
                 let (record, _) = section_record(c, this, i);
-                let tree = c.lw(record.wrapping_add(SECTION_TREE));
+                let tree = peek_lw(c, record.wrapping_add(SECTION_TREE));
                 if world_cache_streamer_are_node_hulls_free_value(c, this_full, tree)? {
-                    c.sw(entry, SECTION_UNUSED);
+                    set_section_state(c, this, i, SECTION_UNUSED);
                     let (_, cache) = section_record(c, this, i);
                     call_full(c, FREE_SECTION_TABLE, [cache, sx(i), 0, 0, 0, 0, 0, 0])?;
                     call_full(c, RESET_LIGHTS, [0; 8])?;
@@ -402,10 +449,7 @@ pub fn world_cache_streamer_update(c: &mut Cpu, this_full: u64) -> R<u64> {
     if rd32(c, file.wrapping_add(INFO_COUNT)) != 0 {
         let mut i: u32 = 0;
         loop {
-            let entry = this
-                .wrapping_add(SECTION_STATES)
-                .wrapping_add(i.wrapping_mul(SECTION_STATE_SIZE));
-            match c.lw(entry) {
+            match section_state_of(c, this, i) as i32 as i64 as u64 {
                 state @ SECTION_NEW..=SECTION_WAITING_FREE => {
                     step_section(c, this_full, i, state)?;
                     file = c.read_object::<Streamer, _>(this, |s| s.file);
@@ -511,8 +555,8 @@ pub fn world_cache_streamer_get_view_clearance(
 pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
     let wc = self_full as u32;
     let gp = c.g[GP][0] as u32;
-    let clock = c.lw(gp.wrapping_add(GP_FRAME_CLOCK)) as u32;
-    let now = c.lw(clock.wrapping_add(FRAME_CLOCK_FRAME));
+    let clock = peek_lw(c, gp.wrapping_add(GP_FRAME_CLOCK)) as u32;
+    let now = peek_lw(c, clock.wrapping_add(FRAME_CLOCK_FRAME));
     // Read again after everything that can change them.
     let bounds = |c: &mut Cpu| {
         c.read_object::<SectionCache, _>(wc, |s| (s.hull_count, s.hull_lifetime as i32))
@@ -523,13 +567,12 @@ pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
     if count != 0 {
         let mut index: u64 = 0;
         loop {
-            let off = (index as u32).wrapping_mul(HULL_SLOT_SIZE);
-            let slot = wc.wrapping_add(off).wrapping_add(HULL_SLOTS);
-            let state = c.lw(slot.wrapping_add(SLOT_STATE));
+            let slot = index as u32;
+            let state = slot_get(c, wc, slot, SlotWord::State) as i32 as i64 as u64;
             if state != 0 {
                 let mut expired = false;
-                if c.lw(slot.wrapping_add(SLOT_LOCKED)) == 0 {
-                    let time = c.lw(slot.wrapping_add(SLOT_TIME)) as u32;
+                if slot_get(c, wc, slot, SlotWord::Pinned) == 0 {
+                    let time = slot_get(c, wc, slot, SlotWord::LastUse);
                     let age = (now as u32).wrapping_sub(time) as i32;
                     expired = age >= lifetime;
                 }
@@ -538,9 +581,9 @@ pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
                 } else if (state as i64) < 3 {
                     if state == HULL_WANTED {
                         if expired {
-                            c.sw(slot.wrapping_add(SLOT_STATE), 0);
+                            slot_set(c, wc, slot, SlotWord::State, 0);
                         } else {
-                            let pri = FpuF32(rd32(c, slot.wrapping_add(SLOT_PRIORITY)));
+                            let pri = FpuF32(slot_get(c, wc, slot, SlotWord::Priority));
                             if best_pri.lt(pri) {
                                 best_pri = pri;
                                 best = sx(index as u32);
@@ -549,16 +592,16 @@ pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
                     }
                 } else if state == HULL_EXPIRING {
                     if expired {
-                        c.sw(slot.wrapping_add(SLOT_STATE), HULL_FREEING);
+                        slot_set(c, wc, slot, SlotWord::State, HULL_FREEING as u32);
                         let frame = camera_frame(c)?;
-                        c.sw(slot.wrapping_add(SLOT_STAMP), frame as u64);
+                        slot_set(c, wc, slot, SlotWord::ReleaseFrame, frame);
                         (count, lifetime) = bounds(c);
                     }
                 } else {
                     let freeing = state == HULL_FREEING;
                     if freeing {
                         let frame = camera_frame(c)?;
-                        let stamp = rd32(c, slot.wrapping_add(SLOT_STAMP));
+                        let stamp = slot_get(c, wc, slot, SlotWord::ReleaseFrame);
                         let diff = sx(frame.wrapping_sub(stamp));
                         if !((diff as i64) < HULL_FREE_FRAMES) {
                             call_full(
@@ -566,7 +609,7 @@ pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
                                 FREE_HULL_PAGE,
                                 [self_full, sx(index as u32), 0, 0, 0, 0, 0, 0],
                             )?;
-                            c.sw(slot.wrapping_add(SLOT_STATE), 0);
+                            slot_set(c, wc, slot, SlotWord::State, 0);
                         }
                         (count, lifetime) = bounds(c);
                     }
@@ -586,9 +629,6 @@ pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
         let busy = c.read_object::<StreamReader, _>(stream_reader(wc), |r| r.active);
         let best_arg = best;
         let best_low = best as u32;
-        let slot = wc
-            .wrapping_add(best_low.wrapping_mul(HULL_SLOT_SIZE))
-            .wrapping_add(HULL_SLOTS);
         if busy == 0 {
             let streamer = sx(streamer(wc));
             let hull = call_full(c, STREAMER_GET_HULL, [streamer, best_arg, 0, 0, 0, 0, 0, 0])?;
@@ -607,17 +647,17 @@ pub fn world_cache_update_hull_lru(c: &mut Cpu, self_full: u64) -> R<()> {
                 ],
             )?;
             let page = call_full(c, HULL_PAGE_CTOR, [page_obj, hull, 0, 0, 0, 0, 0, 0])?;
-            c.sw(slot.wrapping_add(SLOT_PAGE), page);
+            slot_set(c, wc, best_low, SlotWord::Page, page as u32);
             let hull_low = hull as u32;
-            let size = c.lhu(hull_low);
-            let offset = c.lw(hull_low.wrapping_add(4));
+            let size = peek_lhu(c, hull_low);
+            let offset = peek_lw(c, hull_low.wrapping_add(4));
             let stream_man = sx(stream_reader(wc));
             call_full(
                 c,
                 QUEUE_READ,
                 [stream_man, best_arg, size, offset, 0, 0, 0, 0],
             )?;
-            c.sw(slot.wrapping_add(SLOT_STATE), HULL_LOADED);
+            slot_set(c, wc, best_low, SlotWord::State, HULL_LOADED as u32);
         }
     }
     Ok(())
@@ -640,22 +680,22 @@ pub fn c_world_cache_alloc_resource(
     let cache = cache_full as u32;
     let bank = key_full & 0xff;
     let id = ((key_full as u32) >> 8) as u64;
-    let (shared, tables, memory) = c.read_object::<SectionCache, _>(cache, |s| {
-        (s.shared_table, s.section_tables, s.memory_manager)
-    });
-    let bank_obj = section_table(c, shared, tables, bank);
-    let types = bank_obj.wrapping_add(BANK_TYPES);
-    let type_off = (type_full as u32).wrapping_shl(3);
-    let refs = c.lw(types.wrapping_add(type_off));
+    let memory = c.read_object::<SectionCache, _>(cache, |s| s.memory_manager);
+    let bank_obj = section_table(c, cache, bank as u32);
+    let refs = row_references(c, bank_obj, type_full as u32);
     let id_off = (id as u32).wrapping_shl(2);
-    let ref_addr = id_off.wrapping_add(refs as u32);
-    let refcount = c.lbu(ref_addr);
+    let ref_addr = id_off.wrapping_add(refs);
+    let word = table_word(c, ref_addr);
+    let refcount = (word & 0xff) as u64;
     let referenced = refcount != 0;
-    c.sb(ref_addr, refcount.wrapping_add(1));
+    set_table_word(
+        c,
+        ref_addr,
+        (word & !0xff) | (refcount.wrapping_add(1) & 0xff) as u32,
+    );
     if referenced {
         let slot = slot_full as u32;
-        let slot_off = slot.wrapping_mul(HULL_SLOT_SIZE);
-        let page = c.lw(cache.wrapping_add(slot_off).wrapping_add(CACHE_SLOT_LISTS)) as u32;
+        let page = slot_get(c, cache, slot, SlotWord::Page);
         append_page_entry(c, page, type_full, key_full, id);
         return Ok(0);
     }
@@ -670,12 +710,11 @@ pub fn c_world_cache_alloc_resource(
         _ => 0,
     };
     let alloc = if use_section {
-        let at = (bank as u32).wrapping_shl(2).wrapping_add(memory);
-        let allocator = c.lw(at.wrapping_add(SECTION_ALLOCATOR));
+        let allocator = bank_allocator(c, memory, bank as u32);
         call_full(
             c,
             SECTION_ALLOCATOR_ALLOC,
-            [allocator, size, flags, 0, 0, 0, 0, 0],
+            [allocator as u64, size, flags, 0, 0, 0, 0, 0],
         )?
     } else {
         let name = if ty == 14 {
@@ -688,13 +727,13 @@ pub fn c_world_cache_alloc_resource(
     if alloc != 0 {
         return Ok(alloc);
     }
-    let at = types.wrapping_add(type_off);
-    let refs_now = c.lw(at);
-    let ref_addr = id_off.wrapping_add(refs_now as u32);
-    let n = sx((c.lbu(ref_addr) as u32).wrapping_sub(1));
-    c.sb(ref_addr, n);
-    if (n & 0xff) == 0 {
-        c.sw(ref_addr, 0);
+    let refs_now = row_references(c, bank_obj, type_full as u32);
+    let ref_addr = id_off.wrapping_add(refs_now);
+    let word = table_word(c, ref_addr);
+    let n = (word & 0xff).wrapping_sub(1) & 0xff;
+    set_table_word(c, ref_addr, (word & !0xff) | n);
+    if n == 0 {
+        set_table_word(c, ref_addr, 0);
     }
     Ok(u64::MAX)
 }
@@ -716,30 +755,24 @@ pub fn world_cache_resolve_resource(
     let this = self_full as u32;
     let bank = key_full & 0xff;
     let key_hi = ((key_full as u32) >> 8) as u64;
-    let (shared, tables, loader) =
-        c.read_object::<SectionCache, _>(this, |s| (s.shared_table, s.section_tables, s.resolver));
-    let table = section_table(c, shared, tables, bank);
+    let loader = c.read_object::<SectionCache, _>(this, |s| s.resolver);
+    let table = section_table(c, this, bank as u32);
     let gp = c.g[GP][0] as u32;
     let sentinel = sx(gp.wrapping_add(WC_NO_HANDLE_GP));
     let no_handle = handle_full == sentinel;
     let group = group_full as u32;
-    let group_off = group.wrapping_mul(HULL_SLOT_SIZE);
-    let page = c.lw(this.wrapping_add(group_off).wrapping_add(WC_GROUPS)) as u32;
+    let page = slot_get(c, this, group, SlotWord::Page);
     append_page_entry(c, page, id_full, key_full, key_hi);
-    let vt = c.lw(loader.wrapping_add(8)) as u32;
+    let vt = peek_lw(c, loader.wrapping_add(8)) as u32;
     let (this_obj, target) = vtable_slot(c, vt, LOADER_RESOLVE_SLOT, loader);
     let a3 = if no_handle { 0 } else { handle_full };
     let resolved = call_full(c, target, [this_obj, id_full, key_full, a3, 0, 0, 0, 0])?;
     let handle = if no_handle { handle_full } else { resolved };
-    let id_low = id_full as u32;
-    let id8 = id_low.wrapping_shl(3);
-    let entry_at = table.wrapping_add(id8);
-    let bits_ptr = c.lw(entry_at.wrapping_add(4)) as u32;
+    let bits_ptr = row_references(c, table, id_full as u32);
     let hi_at = (key_hi as u32).wrapping_shl(2).wrapping_add(bits_ptr);
-    let old_byte = c.lbu(hi_at);
+    let old_byte = table_word(c, hi_at) & 0xff;
     let shifted = (((handle as u32 as i32) >> 2) as u32).wrapping_shl(8);
-    let new = (old_byte | shifted as u64) & 0xffff_ffff;
-    c.sw(hi_at, new);
+    set_table_word(c, hi_at, old_byte | shifted);
     Ok(())
 }
 
@@ -757,21 +790,19 @@ pub fn cworld_cache_release_resource(
     let cache = cache_full as u32;
     let slot = handle_full & 0xff;
     let index = (handle_full as u32) >> 8;
-    let (shared, tables, owner) =
-        c.read_object::<SectionCache, _>(cache, |s| (s.shared_table, s.section_tables, s.resolver));
-    let table = section_table(c, shared, tables, slot);
-    let entry = table.wrapping_add((kind_full as u32).wrapping_shl(3));
-    let refs = c.lw(entry.wrapping_add(4));
-    let word_at = index.wrapping_shl(2).wrapping_add(refs as u32);
-    let count = sx((c.lbu(word_at) as u32).wrapping_sub(1));
-    c.sb(word_at, count);
-    let resource = if (count & 0xff) != 0 {
+    let owner = c.read_object::<SectionCache, _>(cache, |s| s.resolver);
+    let table = section_table(c, cache, slot as u32);
+    let refs = row_references(c, table, kind_full as u32);
+    let word_at = index.wrapping_shl(2).wrapping_add(refs);
+    let word = table_word(c, word_at);
+    let count = (word & 0xff).wrapping_sub(1) & 0xff;
+    set_table_word(c, word_at, (word & !0xff) | count);
+    let resource = if count != 0 {
         0u64
     } else {
-        let word = c.lw(word_at);
-        let addr_bits = sx((word as u32) >> 8);
-        c.sw(word_at, word & 0xff);
-        sx((addr_bits as u32).wrapping_shl(2))
+        let word = table_word(c, word_at);
+        set_table_word(c, word_at, word & 0xff);
+        sx(reference_address(word))
     };
     if resource == 0 {
         return Ok(());
@@ -779,7 +810,7 @@ pub fn cworld_cache_release_resource(
     let gp = c.g[GP][0] as u32;
     let sentinel = sx(gp.wrapping_add(WC_NO_HANDLE_GP));
     let arg_resource = if resource != sentinel { resource } else { 0 };
-    let vt = c.lw(owner.wrapping_add(8)) as u32;
+    let vt = peek_lw(c, owner.wrapping_add(8)) as u32;
     let (this_obj, target) = vtable_slot(c, vt, OWNER_RELEASE_SLOT, owner);
     let freed = call_full(
         c,
@@ -1521,11 +1552,12 @@ mod tests {
                     ],
                 );
                 let cache = FIX + 0x10000;
-                let bank_table = FIX + 0x10100;
-                let banks = FIX + 0x10200;
-                let sections = FIX + 0x10800;
-                let allocators = FIX + 0x10900;
-                let refs = FIX + 0x11000;
+                // Past the cache's hull slots (cache + 0x3f0 .. + 0x1bf0).
+                let bank_table = FIX + 0x15100;
+                let banks = FIX + 0x15200;
+                let sections = FIX + 0x15800;
+                let allocators = FIX + 0x15900;
+                let refs = FIX + 0x16000;
                 let lists = FIX + 0x13000;
                 let items = FIX + 0x13100;
                 let alloc_ret = FIX + 0x14000;

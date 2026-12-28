@@ -30,6 +30,7 @@ use crate::ps2f::{FpuF32, VuF32, madd4, mul4};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lighting::read_irradiance;
 use ssx3_vu::vu::vu0lib::box_outside;
 
 type R<T> = Result<T, Unwound>;
@@ -621,17 +622,15 @@ pub fn ps2_graphics_man_emit_model_lighting_value(
     c.sd(packet.wrapping_add(0x58), LINE_DATA_TAG_HI);
     c.bus.write128(packet.wrapping_add(0x40), q2);
     c.sd(packet.wrapping_add(0x50), 0);
-    let mut dst = packet.wrapping_add(0x60);
-    let mut s = src;
-    let mut last_low = 0u64;
-    for _ in 0..10 {
-        let q = c.bus.read128(s);
-        last_low = q as u64;
-        s = s.wrapping_add(0x10);
-        c.bus.write128(dst, q);
-        dst = dst.wrapping_add(0x10);
+    // The set is read once, as a value, after the header is written. It is an irradiance set (the
+    // manager's real-time set or a view), never part of the packet, so the quads it holds are the
+    // ones written.
+    let set = read_irradiance(c, src, |i| i.qwords());
+    for (k, q) in set.into_iter().enumerate() {
+        c.bus
+            .write128(packet.wrapping_add(0x60).wrapping_add(0x10 * k as u32), q);
     }
-    (packet.wrapping_add(0x100), last_low)
+    (packet.wrapping_add(0x100), set[9] as u64)
 }
 
 // --- PS2GraphicsMan_v97 (0x380380). -----------------------------------------------------------
@@ -2056,17 +2055,29 @@ mod tests {
 
     // --- PS2GraphicsMan_EmitModelLighting. ----------------------------------------------------
     // Leaf. Branches: aligned/unaligned packet/model/source pointers, model aliasing packet rows,
-    // source overlapping the packet data, and the returned last-source-qword low lane.
+    // a source beside the packet, the source set adopted on half the seeds (the old body reads
+    // the block, so it is released first), and the returned last-source-qword low lane.
 
-    pair!(
-        old_emit_model_lighting,
-        new_emit_model_lighting,
-        ssx3_ee::s12::f_0037e098__generated,
-        a_ps2_graphics_man_emit_model_lighting
-    );
+    /// The three places the source takes (`src`, `+0x10`, `+0x20`): the old wrapper releases an
+    /// adopted set at any of them before the old body reads the block.
+    const EMIT_SRC: u32 = FIX + 0x2_2000;
+
+    fn old_emit_model_lighting(c: &mut Cpu) {
+        for at in [EMIT_SRC, EMIT_SRC + 0x10, EMIT_SRC + 0x20] {
+            c.release_object(at);
+        }
+        ssx3_ee::s12::f_0037e098__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn new_emit_model_lighting(c: &mut Cpu) {
+        a_ps2_graphics_man_emit_model_lighting(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
 
     #[test]
     fn ps2_graphics_man_emit_model_lighting_boundary() {
+        use ssx3_game_base::lighting::Irradiance;
         fakes::boundary_mapped(
             old_emit_model_lighting,
             new_emit_model_lighting,
@@ -2075,7 +2086,7 @@ mod tests {
                 let mut r = prepare(c, seed, 0x0037_e098);
                 let pp = FIX + 0x300;
                 let packet = FIX + 0x2_0000;
-                let src = FIX + 0x2_2000;
+                let src = EMIT_SRC;
                 let model = FIX + 0x2_3000;
                 fill(c, &mut r, pp - 0x20, 0x100 / 4);
                 fill(c, &mut r, packet - 0x20, 0x400 / 4);
@@ -2085,13 +2096,17 @@ mod tests {
                     0 => (packet, src, model),
                     1 => (packet + 4, src + 0x10, model),
                     2 => (packet, src, packet + 0x20),
-                    _ => (packet + 12, packet + 0x50, model + 8),
+                    _ => (packet + 12, src + 0x20, model + 8),
                 };
                 w32(c, pp, packet_ptr);
                 c.g[A0][0] = high_bits(&mut r, seed) | src_ptr as u64;
                 c.g[A1][0] = full64(&mut r);
                 c.g[A2][0] = high_bits(&mut r, seed / 2) | model_ptr as u64;
                 c.g[A3][0] = high_bits(&mut r, seed / 3) | pp as u64;
+                // Half the seeds hold the set as a typed irradiance object.
+                if seed % 2 == 0 {
+                    c.object::<Irradiance>(src_ptr);
+                }
             },
             fakes::kernel_map,
             &[],

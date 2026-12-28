@@ -7,9 +7,8 @@
 //! the packets and pixel buffer of the Z readback (`+0x64a0`). Each record is an object of its
 //! own, by its address: the projector and the draw functions get one record, not the manager.
 //!
-//! What stays guest: the viewport rectangle (filled and read as a rectangle by address), the
-//! view count and the busy word (written by the game module), the vtable word, and the packets
-//! and pixels (read and written by the DMA).
+//! What stays guest: the vtable word and the packets and pixels (read and written by the DMA);
+//! the view count and the busy word are `ssx3_game_base::lens::LensViews`.
 
 use ssx3_ee_rt::Cpu;
 
@@ -18,6 +17,9 @@ ssx3_ee_rt::guest_struct! {
     /// two element lists. It ends where the first element starts, so loading it leaves the
     /// records alone.
     pub struct LensFx: 0x68 {
+        0x00 =>
+            /// The viewport rectangle (x, y, w, h as float bits).
+            pub viewport: [u32; 4],
         0x10 => pub matrix: [u32; 16],
         // As the camera's getter writes them; the last is the far distance.
         0x50 => pub fov: [u32; 3],

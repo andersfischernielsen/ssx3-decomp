@@ -33,6 +33,10 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::{GuestFn, call_indirect};
+use ssx3_game_base::audio::{BANK_MONITOR, MUSIC_SYS, SsxAudio, read_audio_base, with_audio_base};
+use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
+
+use crate::soundsys_10::set_position;
 
 type R<T> = Result<T, Unwound>;
 
@@ -53,26 +57,79 @@ const INPUT_PREPROC_RUN: u32 = 0x0032_5f48;
 // --- Guest data and offsets. -------------------------------------------------------------------
 
 /// PATH player state: the selected player pointer at `0x450000 - 0xbe0` and the PATH tick at
-/// `0x450000 - 0xbc8`; a voice's handle is at `+0x54`.
+/// `0x450000 - 0xbc8`.
 const PATH_SELECTED_PLAYER: u32 = 0x0044_f420;
 const PATH_TICK: u32 = 0x0044_f438;
-const VOICE_HANDLE: u32 = 0x54;
 
-/// Voice ramp field layouts: the effect-send ramp uses current/spare/target bytes at `+0x14..`
-/// with its start tick at `+0x10` and the player's second ramp setting (mode word `+0x20`,
-/// duration halfword `+0x1c`); the dry ramp uses `+0x1c..` / `+0x18` and the third setting
+/// The voice ramps (the voice is a `PathTrack`): the effect-send ramp keeps its current, spare
+/// and target bytes in `dry` (`+0x14..`) with its start tick in `dry_tick` (`+0x10`) and uses
+/// the player's second ramp setting (mode word `+0x20`, duration halfword `+0x1c`); the dry ramp
+/// keeps them in `send` (`+0x1c..`) and `send_tick` (`+0x18`) and uses the third setting
 /// (`+0x28` / `+0x24`).
-const AUX_CUR: u32 = 0x14;
-const AUX_TARGET: u32 = 0x16;
-const AUX_START: u32 = 0x10;
+#[derive(Clone, Copy)]
+enum Ramp {
+    Aux,
+    Dry,
+}
+
+impl Ramp {
+    /// The current, spare and target bytes.
+    fn bytes(self, t: &PathTrack) -> [u8; 3] {
+        match self {
+            Ramp::Aux => t.dry,
+            Ramp::Dry => t.send,
+        }
+    }
+
+    /// The tick the ramp started at.
+    fn tick(self, t: &PathTrack) -> u32 {
+        match self {
+            Ramp::Aux => t.dry_tick,
+            Ramp::Dry => t.send_tick,
+        }
+    }
+
+    /// Clear the ramp: the bytes -1, the tick 0.
+    fn clear(self, t: &mut PathTrack) {
+        match self {
+            Ramp::Aux => {
+                t.dry = [0xff; 3];
+                t.dry_tick = 0;
+            }
+            Ramp::Dry => {
+                t.send = [0xff; 3];
+                t.send_tick = 0;
+            }
+        }
+    }
+
+    /// The player's mode word and duration halfword offsets.
+    fn setting(self) -> (u32, u32) {
+        match self {
+            Ramp::Aux => (AUX_MODE, AUX_DUR),
+            Ramp::Dry => (DRY_MODE, DRY_DUR),
+        }
+    }
+}
+
 const AUX_MODE: u32 = 0x20;
 const AUX_DUR: u32 = 0x1c;
-
-const DRY_CUR: u32 = 0x1c;
-const DRY_TARGET: u32 = 0x1e;
-const DRY_START: u32 = 0x18;
 const DRY_MODE: u32 = 0x28;
 const DRY_DUR: u32 = 0x24;
+
+/// The voice offsets the fixture writes.
+#[cfg(test)]
+const AUX_CUR: u32 = 0x14;
+#[cfg(test)]
+const AUX_TARGET: u32 = 0x16;
+#[cfg(test)]
+const AUX_START: u32 = 0x10;
+#[cfg(test)]
+const DRY_CUR: u32 = 0x1c;
+#[cfg(test)]
+const DRY_TARGET: u32 = 0x1e;
+#[cfg(test)]
+const DRY_START: u32 = 0x18;
 
 const MINUS_ONE_F32: u32 = 0xbf80_0000;
 const TWENTY_FIVE_F32: u32 = 0x41c8_0000;
@@ -80,10 +137,15 @@ const TWENTY_FIVE_F32: u32 = 0x41c8_0000;
 /// `MusicPlayer`: current song instance (`+0x408`), the fade record read by 0x2b3e20
 /// (song pointer `+0x408`, step/cur floats `+0x40c`/`+0x410`, target int `+0x414`), and the
 /// song instance's base-volume byte (`+0x40`).
+#[cfg(test)]
 const MP_SONG: u32 = 0x408;
+#[cfg(test)]
 const FADE_SONG: u32 = 0x408;
+#[cfg(test)]
 const FADE_STEP: u32 = 0x40c;
+#[cfg(test)]
 const FADE_CUR: u32 = 0x410;
+#[cfg(test)]
 const FADE_TARGET: u32 = 0x414;
 const SONG_BASE_VOLUME: u32 = 0x40;
 
@@ -111,24 +173,41 @@ const SONG_INSTANCE_SIZE: u32 = 0xc4;
 const SONG_INSTANCE_TAG: u32 = 0x0048_33e0;
 const SONG_CREATE_FRAME: u32 = 0xa0;
 
+/// The bank monitor base inside its bank manager (`bm + 0x1d8`).
+const MONITOR_OFFSET: u32 = 0x1d8;
+
 /// `cSndPlayOpts` parameter bank layout (offsets on the bank passed as `self`).
 const OPT_DEFAULT: u32 = 0x04;
+#[cfg(test)]
 const OPT_INST: u32 = 0x1c;
+#[cfg(test)]
 const OPT_CURRENT: u32 = 0x20;
-const OPT_POSITION: u32 = 0x24;
+#[cfg(test)]
 const OPT_POS_STATIC: u32 = 0x34;
+#[cfg(test)]
 const OPT_BASE_VOL: u32 = 0x38;
+#[cfg(test)]
 const OPT_VOL_CONTROL: u32 = 0x3c;
 const OPT_CALLBACK: u32 = 0x40;
+#[cfg(test)]
 const OPT_PTR: u32 = 0x60;
+#[cfg(test)]
 const OPT_VIEWPORT: u32 = 0x64;
+#[cfg(test)]
 const OPT_VANISH: u32 = 0x68;
+#[cfg(test)]
 const OPT_RADIUS: u32 = 0x6c;
+#[cfg(test)]
 const OPT_DELAY: u32 = 0x70;
+#[cfg(test)]
 const OPT_EXTERNAL_VOL: u32 = 0x74;
+#[cfg(test)]
 const OPT_MAP_TO_MAX_VOL: u32 = 0x78;
+#[cfg(test)]
 const OPT_CLOSE_ON_END: u32 = 0x7c;
+#[cfg(test)]
 const OPT_TWO_PLAYER_PAN: u32 = 0x80;
+#[cfg(test)]
 const OPT_TWO_PLAYER_SIDE: u32 = 0x84;
 const SNDPLAYOPTS_RECORD_SIZE: u32 = 0x18;
 const CALLBACK_SLOT_SIZE: u32 = 8;
@@ -143,6 +222,26 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 #[inline]
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
+}
+
+/// A word of the audio system around the music system at `this`.
+fn mu<T>(c: &mut Cpu, this: u32, f: impl FnOnce(&SsxAudio) -> T) -> T {
+    read_audio_base(c, this, MUSIC_SYS, f)
+}
+
+/// Change the audio system around the music system at `this`.
+fn mu_mut<T>(c: &mut Cpu, this: u32, f: impl FnOnce(&mut SsxAudio) -> T) -> T {
+    with_audio_base(c, this, MUSIC_SYS, f)
+}
+
+/// A word of the audio system around the bank monitor / play options at `mon`.
+fn mon_get<T>(c: &mut Cpu, mon: u32, f: impl FnOnce(&SsxAudio) -> T) -> T {
+    read_audio_base(c, mon, BANK_MONITOR, f)
+}
+
+/// Change the audio system around the bank monitor / play options at `mon`.
+fn mon_set<T>(c: &mut Cpu, mon: u32, f: impl FnOnce(&mut SsxAudio) -> T) -> T {
+    with_audio_base(c, mon, BANK_MONITOR, f)
 }
 
 /// Call `f` with whole 64-bit `a0`..`a3` (leaving `t0`..`t3` untouched), returning to `JOB_RA`.
@@ -190,20 +289,13 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// `PATH_PlatSetAuxSend(handle, 0, level)` / `PATH_PlatSetDryLevel(handle, level)`, and
 /// clearing the ramp to -1/0 once it has run out. All arithmetic uses `FpuF32` in the old
 /// operation order (the level value, comparisons and truncated argument are observable).
-fn step_ramp(
-    c: &mut Cpu,
-    track: u32,
-    a3_in: u64,
-    cur_off: u32,
-    target_off: u32,
-    start_off: u32,
-    mode_off: u32,
-    dur_off: u32,
-    dry: bool,
-) -> R<()> {
+fn step_ramp(c: &mut Cpu, track: u32, a3_in: u64, ramp: Ramp) -> R<()> {
+    let dry = matches!(ramp, Ramp::Dry);
+    let (mode_off, dur_off) = ramp.setting();
+    // `lb`: the bytes sign-extended.
+    let signed = |b: u8| b as i8 as i64 as u64;
     let player = rd32(c, PATH_SELECTED_PLAYER);
-    let target_b = c.lb(track.wrapping_add(target_off));
-    let cur_b = c.lb(track.wrapping_add(cur_off));
+    let [cur_b, _, target_b] = read_track(c, track, |t| ramp.bytes(t)).map(signed);
     let mut diff = FpuF32::from_i32(target_b as i32) - FpuF32::from_i32(cur_b as i32);
     let mut curve = FpuF32(MINUS_ONE_F32);
     let mode_word = rd32(c, player.wrapping_add(mode_off));
@@ -211,7 +303,7 @@ fn step_ramp(
     let mode = mode_word & 0x7f;
     let pos = !diff.lt(FpuF32::ZERO);
     let tick = rd32(c, PATH_TICK);
-    let start = rd32(c, track.wrapping_add(start_off));
+    let start = read_track(c, track, |t| ramp.tick(t));
     let delta = tick.wrapping_sub(start);
     let ticks = if (delta as i32) >= 0 {
         FpuF32::from_i32(delta as i32)
@@ -227,22 +319,17 @@ fn step_ramp(
     let packed64 = sx(packed);
 
     if one.le(elapsed) {
-        let handle = c.lw(track.wrapping_add(VOICE_HANDLE));
+        let (handle, target) = read_track(c, track, |t| (sx(t.handle), signed(ramp.bytes(t)[2])));
         if dry {
-            let a1 = c.lb(track.wrapping_add(target_off));
             call_regs4(
                 c,
                 PATH_PLAT_SET_DRY_LEVEL,
-                [handle, a1, 0xffff_ffff_ffff_ff80u64, packed64],
+                [handle, target, 0xffff_ffff_ffff_ff80u64, packed64],
             )?;
         } else {
-            let a2 = c.lb(track.wrapping_add(target_off));
-            call_regs4(c, PATH_PLAT_SET_AUX_SEND, [handle, 0, a2, packed64])?;
+            call_regs4(c, PATH_PLAT_SET_AUX_SEND, [handle, 0, target, packed64])?;
         }
-        c.sb(track.wrapping_add(cur_off), 0xff);
-        c.sb(track.wrapping_add(cur_off + 1), 0xff);
-        c.sw(track.wrapping_add(start_off), 0);
-        c.sb(track.wrapping_add(target_off), 0xff);
+        with_track(c, track, |t| ramp.clear(t));
         c.g[V0][0] = u64::MAX;
         return Ok(());
     }
@@ -262,8 +349,7 @@ fn step_ramp(
         }
         _ => {}
     }
-    let cur = c.lb(track.wrapping_add(cur_off));
-    let tgt = c.lb(track.wrapping_add(target_off));
+    let [cur, _, tgt] = read_track(c, track, |t| ramp.bytes(t)).map(signed);
     let low_is_target = (tgt as i64) < (cur as i64);
     let mut low = FpuF32::from_i32(cur as i32);
     if low_is_target {
@@ -281,7 +367,7 @@ fn step_ramp(
     let value = low + scaled;
     let value_u32 = value.to_i32() as u32;
     let value64 = sx(value_u32);
-    let handle = c.lw(track.wrapping_add(VOICE_HANDLE));
+    let handle = sx(read_track(c, track, |t| t.handle));
     if dry {
         call_regs4(
             c,
@@ -296,16 +382,12 @@ fn step_ramp(
 
 /// `void PATH_TrackUpdateAuxSendFade(Voice* v)` (0x3d5cc0): step the effect-send ramp.
 pub fn path_track_update_aux_send_fade(c: &mut Cpu, track: u32, a3_in: u64) -> R<()> {
-    step_ramp(
-        c, track, a3_in, AUX_CUR, AUX_TARGET, AUX_START, AUX_MODE, AUX_DUR, false,
-    )
+    step_ramp(c, track, a3_in, Ramp::Aux)
 }
 
 /// `void PATH_TrackUpdateFade3(Voice* v)` (0x3d5ee8): step the dry-level ramp.
 pub fn path_track_update_fade3(c: &mut Cpu, track: u32, a3_in: u64) -> R<()> {
-    step_ramp(
-        c, track, a3_in, DRY_CUR, DRY_TARGET, DRY_START, DRY_MODE, DRY_DUR, true,
-    )
+    step_ramp(c, track, a3_in, Ramp::Dry)
 }
 
 // --- Music player wrappers. --------------------------------------------------------------------
@@ -319,7 +401,7 @@ pub fn music_player_get_song_stream_handle(
     a2: u64,
     a3: u64,
 ) -> R<()> {
-    let song = c.lw(this.wrapping_add(MP_SONG));
+    let song = mu(c, this, |a| a.music_song_instance as i32 as i64 as u64);
     if song == 0 {
         c.g[V0][0] = u64::MAX;
         return Ok(());
@@ -330,7 +412,9 @@ pub fn music_player_get_song_stream_handle(
 /// `void MusicPlayer_ApplyDelayParams(MusicPlayer* self, ...)` (0x2bac98): form the
 /// `(song instance, self)` pair (the remaining register arguments are passed through).
 pub fn music_player_apply_delay_params(c: &mut Cpu, this: u64, a2: u64, a3: u64) -> R<()> {
-    let song = c.lw((this as u32).wrapping_add(MP_SONG));
+    let song = mu(c, this as u32, |a| {
+        a.music_song_instance as i32 as i64 as u64
+    });
     call_regs4(c, SONG_INSTANCE_APPLY_DELAY_PARAMS, [song, this, a2, a3])
 }
 
@@ -410,33 +494,33 @@ pub fn song_instance_create(c: &mut Cpu, a: [u64; 8]) -> R<()> {
 /// fading or as the target byte once the target is reached; returns 1 at the target, 0 while
 /// still fading.
 pub fn bank_monitor_fade_step(c: &mut Cpu, this: u32) -> u32 {
-    let step = FpuF32(c.bus.read32(this.wrapping_add(FADE_STEP)));
-    let cur = FpuF32(c.bus.read32(this.wrapping_add(FADE_CUR)));
+    let step = FpuF32(mu(c, this, |a| a.music_fade_step.to_bits()));
+    let cur = FpuF32(mu(c, this, |a| a.music_fade_volume.to_bits()));
     let new = cur + step;
-    c.bus.write32(this.wrapping_add(FADE_CUR), new.0);
+    mu_mut(c, this, |a| a.music_fade_volume = f32::from_bits(new.0));
     let mut fading = false;
     if FpuF32::ZERO.lt(step) {
-        let target = FpuF32::from_i32(c.bus.read32(this.wrapping_add(FADE_TARGET)) as i32);
+        let target = FpuF32::from_i32(mu(c, this, |a| a.music_fade_target));
         if new.lt(target) {
             fading = true;
         }
     }
     if !fading {
-        let target = FpuF32::from_i32(c.bus.read32(this.wrapping_add(FADE_TARGET)) as i32);
+        let target = FpuF32::from_i32(mu(c, this, |a| a.music_fade_target));
         if step.lt(FpuF32::ZERO) && target.lt(new) {
             fading = true;
         }
     }
     if fading {
-        let song = rd32(c, this.wrapping_add(FADE_SONG));
+        let song = mu(c, this, |a| a.music_song_instance);
         // The old fading path reloads the stored current value (`+0x410`) and truncates it.
-        let stored = FpuF32(c.bus.read32(this.wrapping_add(FADE_CUR)));
+        let stored = FpuF32(mu(c, this, |a| a.music_fade_volume.to_bits()));
         let value = stored.to_i32() as u32;
         c.sb(song.wrapping_add(SONG_BASE_VOLUME), value as u64);
         0
     } else {
-        let song = rd32(c, this.wrapping_add(FADE_SONG));
-        let target = c.lb(this.wrapping_add(FADE_TARGET));
+        let song = mu(c, this, |a| a.music_song_instance);
+        let target = mu(c, this, |a| a.music_fade_target as i8 as i64 as u64);
         c.sb(song.wrapping_add(SONG_BASE_VOLUME), target);
         1
     }
@@ -454,17 +538,24 @@ pub fn bank_monitor_init_current_play_params(
     a2: u64,
     a3: u64,
 ) -> R<()> {
-    let kind = rd32(c, this.wrapping_add(OPT_INST));
-    let base = rd32(c, this.wrapping_add(OPT_CURRENT));
+    let kind = mon_get(c, this, |a| a.opts_inst as u32);
+    let base = mon_get(c, this, |a| a.opts_current);
     let entry = base.wrapping_add(kind.wrapping_mul(SNDPLAYOPTS_RECORD_SIZE));
     call_regs4(c, PLAY_OPTS_RESET_DEFAULTS, [sx(entry), a1, a2, a3])
 }
 
 /// Store one word in a per-level array (`base[field] + (kind << shift) + extra`), re-reading
 /// the level index and the array pointer at the old body's point.
-fn opts_array_store(c: &mut Cpu, this: u32, field: u32, shift: u32, extra: u32, value: u32) {
-    let kind = rd32(c, this.wrapping_add(OPT_INST));
-    let base = rd32(c, this.wrapping_add(field));
+fn opts_array_store(
+    c: &mut Cpu,
+    this: u32,
+    field: fn(&SsxAudio) -> u32,
+    shift: u32,
+    extra: u32,
+    value: u32,
+) {
+    let kind = mon_get(c, this, |a| a.opts_inst as u32);
+    let base = mon_get(c, this, field);
     let at = base
         .wrapping_add(kind.wrapping_shl(shift))
         .wrapping_add(extra);
@@ -478,11 +569,11 @@ fn opts_array_store(c: &mut Cpu, this: u32, field: u32, shift: u32, extra: u32, 
 /// leftover `+0x7c` array pointer.
 fn opts_reset(c: &mut Cpu, this: u32, push: bool) -> R<()> {
     if push {
-        let next = rd32(c, this.wrapping_add(OPT_INST)).wrapping_add(1);
-        wr32(c, this.wrapping_add(OPT_INST), next);
+        let next = mon_get(c, this, |a| a.opts_inst as u32).wrapping_add(1);
+        mon_set(c, this, |a| a.opts_inst = next as i32);
     }
-    let kind = rd32(c, this.wrapping_add(OPT_INST));
-    let recs = rd32(c, this.wrapping_add(OPT_CURRENT));
+    let kind = mon_get(c, this, |a| a.opts_inst as u32);
+    let recs = mon_get(c, this, |a| a.opts_current);
     let rec = recs.wrapping_add(kind.wrapping_mul(SNDPLAYOPTS_RECORD_SIZE));
     let q0 = Addr(this.wrapping_add(OPT_DEFAULT)).read_u64_unaligned(c);
     let q1 = Addr(this.wrapping_add(OPT_DEFAULT + 8)).read_u64_unaligned(c);
@@ -491,54 +582,51 @@ fn opts_reset(c: &mut Cpu, this: u32, push: bool) -> R<()> {
     Addr(rec.wrapping_add(8)).write_u64_unaligned(c, q1);
     Addr(rec.wrapping_add(16)).write_u64_unaligned(c, q2);
 
-    let kind = rd32(c, this.wrapping_add(OPT_INST));
-    wr32(
-        c,
-        this.wrapping_add(OPT_POSITION)
-            .wrapping_add(kind.wrapping_shl(2)),
-        0,
-    );
-    opts_array_store(c, this, OPT_POS_STATIC, 2, 0, 0);
+    let kind = mon_get(c, this, |a| a.opts_inst as u32);
+    set_position(c, this.wrapping_sub(MONITOR_OFFSET), kind, 0);
+    opts_array_store(c, this, |a| a.opts_pos_static, 2, 0, 0);
 
     // vals[idx] = (int)(i8)recs[idx].first_byte, with the array address computed first.
-    let kind_vals = rd32(c, this.wrapping_add(OPT_INST));
-    let base_vol = rd32(c, this.wrapping_add(OPT_BASE_VOL));
+    let kind_vals = mon_get(c, this, |a| a.opts_inst as u32);
+    let base_vol = mon_get(c, this, |a| a.opts_base_vol);
     let vals_at = (kind_vals.wrapping_shl(2)).wrapping_add(base_vol);
-    let kind_rec = rd32(c, this.wrapping_add(OPT_INST));
-    let recs_rec = rd32(c, this.wrapping_add(OPT_CURRENT));
+    let kind_rec = mon_get(c, this, |a| a.opts_inst as u32);
+    let recs_rec = mon_get(c, this, |a| a.opts_current);
     let rec_at = kind_rec
         .wrapping_mul(SNDPLAYOPTS_RECORD_SIZE)
         .wrapping_add(recs_rec);
     let first = c.lb(rec_at);
     wr32(c, vals_at, first as u32);
-    opts_array_store(c, this, OPT_VOL_CONTROL, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_vol_control, 2, 0, 0);
 
     // memset(self + 0x40 + kind*8, 0, 8); a3 keeps the vals array address.
-    let kind_blk = rd32(c, this.wrapping_add(OPT_INST));
+    let kind_blk = mon_get(c, this, |a| a.opts_inst as u32);
     let blk = this
         .wrapping_add(OPT_CALLBACK)
         .wrapping_add(kind_blk.wrapping_shl(3));
-    call_regs4(
-        c,
-        MEMSET,
-        [sx(blk), 0, CALLBACK_SLOT_SIZE as u64, sx(vals_at)],
-    )?;
+    c.lend_at(&[blk], |c| {
+        call_regs4(
+            c,
+            MEMSET,
+            [sx(blk), 0, CALLBACK_SLOT_SIZE as u64, sx(vals_at)],
+        )
+    })?;
 
-    opts_array_store(c, this, OPT_PTR, 2, 0, 0);
-    opts_array_store(c, this, OPT_VIEWPORT, 2, 0, 0);
-    opts_array_store(c, this, OPT_VANISH, 2, 0, 0);
-    opts_array_store(c, this, OPT_RADIUS, 2, 0, 0);
-    opts_array_store(c, this, OPT_DELAY, 4, 4, 0);
-    opts_array_store(c, this, OPT_DELAY, 4, 0, 0x64);
-    opts_array_store(c, this, OPT_DELAY, 4, 8, 0x5a);
-    opts_array_store(c, this, OPT_DELAY, 4, 0xc, 0x32);
-    opts_array_store(c, this, OPT_EXTERNAL_VOL, 2, 0, 0);
-    opts_array_store(c, this, OPT_TWO_PLAYER_PAN, 2, 0, 0);
-    opts_array_store(c, this, OPT_TWO_PLAYER_SIDE, 2, 0, 0);
-    opts_array_store(c, this, OPT_MAP_TO_MAX_VOL, 2, 0, 0x7f);
+    opts_array_store(c, this, |a| a.opts_ptr, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_viewport, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_vanish, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_radius, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_delay, 4, 4, 0);
+    opts_array_store(c, this, |a| a.opts_delay, 4, 0, 0x64);
+    opts_array_store(c, this, |a| a.opts_delay, 4, 8, 0x5a);
+    opts_array_store(c, this, |a| a.opts_delay, 4, 0xc, 0x32);
+    opts_array_store(c, this, |a| a.opts_external_vol, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_two_player_pan, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_two_player_side, 2, 0, 0);
+    opts_array_store(c, this, |a| a.opts_map_to_max_vol, 2, 0, 0x7f);
 
-    let kind = rd32(c, this.wrapping_add(OPT_INST));
-    let base7c = c.lw(this.wrapping_add(OPT_CLOSE_ON_END));
+    let kind = mon_get(c, this, |a| a.opts_inst as u32);
+    let base7c = mon_get(c, this, |a| a.opts_close_on_end as i32 as i64 as u64);
     let at = (kind.wrapping_shl(2)).wrapping_add(base7c as u32);
     wr32(c, at, 1);
     c.g[V0][0] = base7c;

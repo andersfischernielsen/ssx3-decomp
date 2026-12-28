@@ -537,8 +537,7 @@ pub fn rider_base_reset_fx(c: &mut Cpu, this: u32) -> R<()> {
     let holder = rd32(c, mgr + AIM_HOLDER);
     // The second argument is the rider's attack slot, as the old body loads it into `a1`.
     let slot = slot as u32;
-    // The callee reads the game module's splash manager table itself.
-    c.release_object(holder);
+    // The callee reads the game module through its typed view, so the holder needs no write-back.
     let splash = gcall(c, GET_SPLASH_MANAGER, [holder, slot])?;
     if splash != 0 {
         gvcall(c, splash, SPLASH_VTABLE, SLOT_SPLASH_RESET, &[])?;

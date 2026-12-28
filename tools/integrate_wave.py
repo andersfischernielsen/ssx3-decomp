@@ -137,8 +137,13 @@ def gate():
     # The baseline is the step-mode schedule (the only one): VSync, SND and the worker
     # are step threads, main unwinds at its waits.
     env = dict(os.environ, SSX3_RAM_DUMP=out, SSX3_INPUT=RACE_INPUT)
-    run(["./target/game/ssx3-headless", "6000"], env=env, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL)
+    # Under a time limit: a run that stops making progress must fail, not hang.
+    rc = subprocess.run([sys.executable, "tools/tlimit.py", "1800", "./target/game/ssx3-headless", "6000"],
+                        cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+    if rc == 124:
+        sys.exit("GATE FAILED: the race replay ran past 1800 s")
+    if rc != 0 or not os.path.exists(out):
+        sys.exit(f"GATE FAILED: the race replay exited with {rc}")
     same = open(out, "rb").read() == open(BASELINE, "rb").read()
     os.unlink(out)
     if not same:

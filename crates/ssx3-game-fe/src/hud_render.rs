@@ -51,6 +51,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::{read_font, with_font};
 use ssx3_game_base::hud::read_hud;
 use ssx3_game_base::race::{Ai, GameModule, HudFx, read_hud_fx, read_metrix, read_rider};
+use ssx3_game_base::replay::{is_playback, replay_state};
 use ssx3_game_sys::printf::sprintf_guest_format;
 
 pub use crate::festatesskip_2::{Rect, Wrapped, with_stack};
@@ -998,8 +999,7 @@ fn prologue(c: &mut Cpu, this: u64) -> Res<Option<HudRender>> {
         let gapp = gp_word(c, GP_APP);
         let game = word(c, gapp, app::GAME);
         let replay = c.read_object::<GameModule, _>(game as u32, |g| g.replay);
-        let frames = c.lw(replay) as i64;
-        frames != 0 && frames < 10
+        is_playback(replay_state(c, replay))
     };
     if bail {
         pop_state(c)?;
@@ -1303,6 +1303,7 @@ pub(crate) mod tests {
     use ssx3_ee_rt::cpu::reg::{S4, S5, S6, SP, V1};
     use ssx3_game_base::difftest::Portable as _;
     use ssx3_game_base::race::Rider;
+    use ssx3_game_base::replay::adopt_replay;
     use std::cell::Cell;
     use std::ptr::addr_of_mut;
 
@@ -1329,7 +1330,7 @@ pub(crate) mod tests {
     const UI_VT: u32 = AREA + 0x4300;
     const APP: u32 = AREA + 0x4600;
     const VIEWMAN: u32 = AREA + 0x4700;
-    const REPLAY: u32 = AREA + 0x4780;
+    const REPLAY: u32 = AREA + 0x1_0000;
     const GOAL: u32 = AREA + 0x4800;
     const STRTAB: u32 = AREA + 0x4900;
     const STRVT: u32 = AREA + 0x4980;
@@ -2314,6 +2315,10 @@ pub(crate) mod tests {
             _ => 0,
         };
         c.bus.write32(REPLAY, replay);
+        // Half of the seeds hold the replay as a live typed object (its state is read).
+        if seed % 2 == 0 {
+            adopt_replay(c, REPLAY);
+        }
         for off in (0..0x300).step_by(4) {
             c.bus.write32(GAME + off, 0);
             c.bus.write32(AI + off, 0);

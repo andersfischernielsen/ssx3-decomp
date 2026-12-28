@@ -3,13 +3,22 @@
 //! `Collide_SphereVsBoxEdges`, `SpatialHash_Move`, `SpatialHash_InsertAtKey`,
 //! `AIFwdDiffCache_BuildEntry` and `AIFwdDiffCache_ResetEntries`.
 //!
-//! The cache object, its LRU ring and hash buckets, the cache entries, the spatial-hash nodes
-//! (eight child words, three item-list heads), the items (`next`, `prev`) and the keys (level and
-//! cell coordinates) stay in guest RAM where the register-level code still reads them, through
-//! the named offsets below. Calls into code that is still register-level (`Touch`, `HashRemove`,
+//! The spatial-hash nodes are typed cells (`ssx3_game_base::nash::NashCell`: eight child words,
+//! three item-list heads), adopted where `new_node` allocates them and read and written through
+//! `read_cell`/`with_cell` (the guest words when no cell is typed there: a fixture's node). The
+//! cache object, its LRU ring and hash buckets, the items (`next`, `prev`, the items' own words)
+//! and the keys (level and cell coordinates) stay in guest RAM where the register-level code still
+//! reads them, through the named offsets below. Calls into code that is still register-level
+//! (`Touch`, `HashRemove`,
 //! `HashInsert`, `BuildEntry`, `ResetEntries`, `SpatialHash_Remove`, `SpatialHash_InsertAtKey`,
 //! `SpatialHash_Move` itself, `EA_MemAllocNamed`, `__builtin_delete`, `memset` and the three VU0
 //! helpers) are `gcall`s by address, so the call logs match the old bodies'.
+//!
+//! A node's word at an offset past the cell (an octant other than 0 or 1 per axis, a list past
+//! the third: only states a fixture builds) is the guest word there, in a window (`cell_word`).
+//! The fresh node's `memset` of its child words runs in a lent window of the cell. The keys are
+//! raw guest words read through their pointers; a caller that hands a root of the typed hash as
+//! `my` or `at` peeks it for the call (`SpatialHash_Update`, `SpatialHash_Insert`).
 //!
 //! The key words the old spatial-hash bodies re-read after calls (`my`, `new` and `target`
 //! keys) are read once: nothing a callee does writes them. Keys and cells are plain `u32`
@@ -38,6 +47,7 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{NashCell, read_cell, with_cell};
 use ssx3_game_base::race::{
     FwdDiff, FwdInfo, read_fwd_diff, read_fwd_diff_cache, with_fwd_diff, with_fwd_diff_cache,
 };
@@ -81,14 +91,12 @@ pub const FD_FILL_B: u32 = 0x2e00;
 /// The VU0 register block `BuildEntry` loads and reads back (`gp + 0x2930`).
 pub const FD_VU_REGS: u32 = 0x2930;
 
-/// A spatial-hash node: eight child pointers (octants, `x * 16 + y * 8 + z * 4`), three item
-/// lists (heads at `NODE_LISTS`), 0x2c bytes allocated by name.
+/// A spatial-hash node (`NashCell`): eight child pointers (octants, `x * 16 + y * 8 + z * 4`),
+/// three item lists (heads from `+0x20`), 0x2c bytes allocated by name.
 pub const NODE_CHILDREN_BYTES: u32 = 0x20;
+#[cfg(test)]
 pub const NODE_LISTS: u32 = 0x20;
-pub const NODE_LIST_COUNT: u32 = 3;
-pub const NODE_SIZE: u32 = 0x2c;
-/// Child pointers and list heads: the words a node is empty of when it can be freed.
-pub const NODE_WORDS: u32 = NODE_SIZE / 4;
+pub const NODE_SIZE: u32 = NashCell::SIZE;
 pub const NODE_ALLOC_NAME: u32 = 0x004a_3fc0;
 pub const NODE_ALLOC_FLAGS: u32 = 0x2000_0000;
 /// An item in a node list: the next and previous item.
@@ -202,23 +210,68 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     r
 }
 
-/// Put `item` at the head of the item list whose head word is at `head_at`. The old body reads
-/// the head word again after the store into the old head, so a head that points at the head
-/// word itself (or an item) sees that store: the order is kept.
-fn push_item(c: &mut Cpu, head_at: u32, item: u32) {
-    let head = rd32(c, head_at);
+/// The cell word at byte `off` (a child slot below 0x20, a list head from 0x20), when `off` is
+/// a word of the cell.
+fn word_index(off: u32) -> Option<usize> {
+    (off < NashCell::SIZE && off.is_multiple_of(4)).then_some((off / 4) as usize)
+}
+
+/// Word `i` of a cell: the children, then the list heads.
+fn word_mut(n: &mut NashCell, i: usize) -> &mut u32 {
+    match i {
+        0..8 => &mut n.children[i],
+        _ => &mut n.lists[i - 8],
+    }
+}
+
+/// The word at byte `off` of the node `node`: the typed cell's child slot or list head, or (an
+/// offset past the cell, which only a fixture's octant or list reaches) the guest word there, in a
+/// window in case another typed object holds it.
+fn cell_word(c: &mut Cpu, node: u32, off: u32) -> u32 {
+    match word_index(off) {
+        Some(i) if i < 8 => read_cell(c, node, |n| n.children[i]),
+        Some(i) => read_cell(c, node, |n| n.lists[i - 8]),
+        None => {
+            let at = node.wrapping_add(off);
+            c.peek_span(at, 4, |c| rd32(c, at))
+        }
+    }
+}
+
+/// Store `v` in the word at byte `off` of the node `node` (see [`cell_word`]).
+fn set_cell_word(c: &mut Cpu, node: u32, off: u32, v: u32) {
+    match word_index(off) {
+        Some(i) => with_cell(c, node, |n| *word_mut(n, i) = v),
+        None => {
+            let at = node.wrapping_add(off);
+            c.lend_span(at, 4, |c| wr32(c, at, v));
+        }
+    }
+}
+
+/// The offset of the head of list `list` in a node.
+fn list_offset(list: u32) -> u32 {
+    NashCell::list_offset(0).wrapping_add(list << 2)
+}
+
+/// Put `item` at the head of list `list` of `node`. The old body reads the head word again after
+/// the store into the old head, so a head that points at the head word itself (or an item) sees
+/// that store: the order is kept (a typed cell's head is never an item's word).
+pub(crate) fn push_item(c: &mut Cpu, node: u32, list: u32, item: u32) {
+    let off = list_offset(list);
+    let head = cell_word(c, node, off);
     if head != 0 {
         wr32(c, head.wrapping_add(ITEM_PREV), item);
     }
-    let head = rd32(c, head_at);
+    let head = cell_word(c, node, off);
     wr32(c, item.wrapping_add(ITEM_PREV), 0);
     wr32(c, item.wrapping_add(ITEM_NEXT), head);
-    wr32(c, head_at, item);
+    set_cell_word(c, node, off, item);
 }
 
-/// Take `item` out of the list whose head word is at `head_at`. The old body reads the item's
-/// links again after the store into the next item (which may be the item's own link word).
-fn unlink_item(c: &mut Cpu, head_at: u32, item: u32) {
+/// Take `item` out of list `list` of `node`. The old body reads the item's links again after the
+/// store into the next item (which may be the item's own link word).
+fn unlink_item(c: &mut Cpu, node: u32, list: u32, item: u32) {
     let next = rd32(c, item.wrapping_add(ITEM_NEXT));
     if next != 0 {
         let prev = rd32(c, item.wrapping_add(ITEM_PREV));
@@ -229,34 +282,34 @@ fn unlink_item(c: &mut Cpu, head_at: u32, item: u32) {
     if prev != 0 {
         wr32(c, prev.wrapping_add(ITEM_NEXT), next);
     } else {
-        wr32(c, head_at, next);
+        set_cell_word(c, node, list_offset(list), next);
     }
 }
 
-/// A fresh spatial-hash node: allocated by name, the list heads and the child words cleared.
+/// A fresh spatial-hash node: allocated by name and adopted as a typed cell, the list heads and
+/// the child words cleared (the child words by `memset`, in a lent window of the cell).
 fn new_node(c: &mut Cpu) -> R<u32> {
     let n = gcall(
         c,
         EA_MEM_ALLOC_NAMED,
         [NODE_SIZE, NODE_ALLOC_NAME, NODE_ALLOC_FLAGS, 0],
     )?;
-    for i in 0..NODE_LIST_COUNT {
-        wr32(c, n.wrapping_add(NODE_LISTS + 4 * i), 0);
-    }
-    gcall(c, MEMSET, [n, 0, NODE_CHILDREN_BYTES])?;
+    c.object::<NashCell>(n);
+    with_cell(c, n, |cell| cell.lists = [0; 3]);
+    c.lend_span(n, NODE_CHILDREN_BYTES, |c| {
+        gcall(c, MEMSET, [n, 0, NODE_CHILDREN_BYTES])
+    })?;
     Ok(n)
 }
 
 /// Whether a node holds nothing: no child and no item in any list.
 fn node_is_empty(c: &mut Cpu, node: u32) -> bool {
-    (0..NODE_WORDS).all(|i| rd32(c, node.wrapping_add(4 * i)) == 0)
+    read_cell(c, node, NashCell::is_empty)
 }
 
-/// The child slot of `node` for the octant `o` (`x * 16 + y * 8 + z * 4`).
-fn child_slot(node: u32, o: [u32; 3]) -> u32 {
-    node.wrapping_add(o[0] << 4)
-        .wrapping_add(o[1] << 3)
-        .wrapping_add(o[2] << 2)
+/// The offset of the child slot of the octant `o` (`x * 16 + y * 8 + z * 4`) in a node.
+fn child_offset(o: [u32; 3]) -> u32 {
+    (o[0] << 4).wrapping_add(o[1] << 3).wrapping_add(o[2] << 2)
 }
 
 /// The cell of `key` seen `sh` levels up (the arithmetic shift of each coordinate), relative to
@@ -404,15 +457,14 @@ pub fn spatial_hash_move(
 ) -> R<()> {
     let my_level = rd32(c, my.wrapping_add(KEY_LEVEL));
     let new_level = rd32(c, new.wrapping_add(KEY_LEVEL));
-    let head_at = node.wrapping_add(NODE_LISTS).wrapping_add(list << 2);
     if new_level == my_level {
         gcall_t(c, SHM_REMOVE, [node, list, item, old], [my, 0, 0, 0])?;
-        push_item(c, head_at, item);
+        push_item(c, node, list, item);
         return Ok(());
     }
     let old_level = rd32(c, old.wrapping_add(KEY_LEVEL));
     if old_level == my_level {
-        unlink_item(c, head_at, item);
+        unlink_item(c, node, list, item);
         gcall_t(c, SHM_INSERT_AT_KEY, [node, list, item, new], [my, 0, 0, 0])?;
         return Ok(());
     }
@@ -422,7 +474,7 @@ pub fn spatial_hash_move(
     let old_o = octant(c, old, old_sh, m2);
     let new_o = octant(c, new, new_sh, m2);
     if old_o == new_o {
-        let child = rd32(c, child_slot(node, new_o));
+        let child = cell_word(c, node, child_offset(new_o));
         return framed(c, 0x10, |c, buf| {
             put_key(c, buf, child_key(my_level, m2, new_o));
             gcall_t(c, SHM_MOVE, [child, list, item, old], [new, buf, 0, 0])?;
@@ -432,26 +484,26 @@ pub fn spatial_hash_move(
     framed(c, 0x20, |c, buf| {
         let (old_key, new_key) = (buf, buf.wrapping_add(0x10));
         put_key(c, old_key, child_key(my_level, m2, old_o));
-        let old_slot = child_slot(node, old_o);
-        let child = rd32(c, old_slot);
+        let old_slot = child_offset(old_o);
+        let child = cell_word(c, node, old_slot);
         gcall_t(c, SHM_REMOVE, [child, list, item, old], [old_key, 0, 0, 0])?;
-        let child = rd32(c, old_slot);
+        let child = cell_word(c, node, old_slot);
         if node_is_empty(c, child) {
             gcall(c, BUILTIN_DELETE, [child])?;
-            wr32(c, old_slot, 0);
+            set_cell_word(c, node, old_slot, 0);
         }
-        let new_slot = child_slot(node, new_o);
+        let new_slot = child_offset(new_o);
         // The new child's key is built from `my`'s words read again, after the stores of the
         // removal, the delete and the cleared slot (`my` may live in the freed child).
         let level_now = rd32(c, my.wrapping_add(KEY_LEVEL));
         let m2_now: [u32; 3] =
             std::array::from_fn(|a| rd32(c, my.wrapping_add(KEY_X + 4 * a as u32)) << 1);
         put_key(c, new_key, child_key(level_now, m2_now, new_o));
-        if rd32(c, new_slot) == 0 {
+        if cell_word(c, node, new_slot) == 0 {
             let fresh = new_node(c)?;
-            wr32(c, new_slot, fresh);
+            set_cell_word(c, node, new_slot, fresh);
         }
-        let target = rd32(c, new_slot);
+        let target = cell_word(c, node, new_slot);
         gcall_t(
             c,
             SHM_INSERT_AT_KEY,
@@ -490,18 +542,14 @@ pub fn spatial_hash_insert_at_key(
             *v = (*v << 1).wrapping_add(d);
         }
         cell[0] = cell[0].wrapping_sub(1);
-        let slot = child_slot(node, o);
-        if rd32(c, slot) == 0 {
+        let slot = child_offset(o);
+        if cell_word(c, node, slot) == 0 {
             let fresh = new_node(c)?;
-            wr32(c, slot, fresh);
+            set_cell_word(c, node, slot, fresh);
         }
-        node = rd32(c, slot);
+        node = cell_word(c, node, slot);
     }
-    push_item(
-        c,
-        node.wrapping_add(NODE_LISTS).wrapping_add(list << 2),
-        item,
-    );
+    push_item(c, node, list, item);
     Ok(())
 }
 

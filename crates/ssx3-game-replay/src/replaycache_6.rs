@@ -29,6 +29,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::replay::{Replay, read_frame, read_replay, with_replay};
 
 type R<T> = Result<T, Unwound>;
 
@@ -101,25 +102,31 @@ const REPLAY_QUEUE_FRAME: u32 = 0x0026_ed90;
 const GP_BASE: u32 = 0x004a_30f0;
 const GP_HEAP_HEADER: u32 = 0x398;
 
-// A replay (see `replaycache.rs`): the save-out words.
+/// `Replay.InputCache` (`+0x48c`): only for a slot index the game never reaches.
+const INPUT_CACHE_AT: u32 = 0x48c;
+// The replay words the fixtures set (`Replay` field offsets).
+#[cfg(test)]
 const R_SAVE_STATE: u32 = 0x638;
-const R_SAVE_BUFFER: u32 = 0x63c;
+#[cfg(test)]
 const R_SAVE_TMP: u32 = 0x640;
+#[cfg(test)]
 const R_SAVE_USED: u32 = 0x64c;
-const R_SAVE_TAIL: u32 = 0x650;
+#[cfg(test)]
 const R_SAVE_INDEX: u32 = 0x654;
+#[cfg(test)]
 const R_SAVE_LIMIT: u32 = 0x658;
+#[cfg(test)]
 const R_SAVE_FRAME: u32 = 0x65c;
+#[cfg(test)]
 const R_SNAP_BLOCK: u32 = 0x660;
-const R_SNAP_LEN: u32 = 0x664;
-const R_SNAP_COUNT: u32 = 0x668;
+#[cfg(test)]
 const R_CACHE_BLOCK: u32 = 0x66c;
-const R_CACHE_LEN: u32 = 0x670;
+#[cfg(test)]
 const R_CACHE_SETUP: u32 = 0x674;
-const R_CACHES: u32 = 0x48c;
+#[cfg(test)]
+const R_CACHES: u32 = INPUT_CACHE_AT;
+#[cfg(test)]
 const R_SAVE_FRAME_END: u32 = 0x3d0;
-const R_SAVE_CLEAR_A: u32 = 0x644;
-const R_SAVE_CLEAR_B: u32 = 0x648;
 /// `Replay_WriteSaveBlock` stops filling a block once this many bytes are used.
 const SAVE_BLOCK_SIZE: i32 = 16384;
 /// The save-out state of the last step, and the one the table maps to the "advance" arm.
@@ -274,10 +281,15 @@ pub fn replay_reset_on_load(c: &mut Cpu, args: [u32; 4]) -> R<()> {
 /// `void Replay_NextSaveBlock(replay)` (0x2716f0): clears the two save words at `+0x644` and
 /// `+0x648` and advances the save state at `+0x638`. Returns the new state.
 pub fn replay_next_save_block(c: &mut Cpu, replay: u32) -> u32 {
-    let state = rd32(c, replay.wrapping_add(R_SAVE_STATE)).wrapping_add(1);
-    wr32(c, replay.wrapping_add(R_SAVE_CLEAR_A), 0);
-    wr32(c, replay.wrapping_add(R_SAVE_CLEAR_B), 0);
-    wr32(c, replay.wrapping_add(R_SAVE_STATE), state);
+    with_replay(c, replay, advance_write_state)
+}
+
+/// Clear `WriteSrc` and `WriteSrcSize` and advance `WriteState`; the new state.
+fn advance_write_state(r: &mut Replay) -> u32 {
+    let state = r.write_state.wrapping_add(1);
+    r.write_src = 0;
+    r.write_src_size = 0;
+    r.write_state = state;
     state
 }
 
@@ -287,66 +299,90 @@ pub fn replay_debug_printf_stub(first: u32) -> u32 {
     first
 }
 
+/// The input cache in slot `index` (`replay.input_cache[index]`). The game only reaches the two
+/// slots; any other index stays the old raw word read at that address.
+fn input_cache_slot(c: &mut Cpu, replay: u32, index: u32) -> u32 {
+    if index < 2 {
+        read_replay(c, replay, |r| r.input_cache[index as usize])
+    } else {
+        rd32(
+            c,
+            replay.wrapping_add(index << 2).wrapping_add(INPUT_CACHE_AT),
+        )
+    }
+}
+
+/// Huffman-encode the pending block into `tmp + 4`, store the size word at `tmp` and emit it
+/// (`Replay_SaveWriteSnapshot` and `_SaveWriteCache` share this).
+fn encode_and_emit(c: &mut Cpu, this: u32, block: u32, len: u32, tmp: u32) -> R<()> {
+    let size = framed(c, 0x10, |c, buf| {
+        wr32(c, buf, 0);
+        gcall(c, HUFFMAN_ENCODE, [block, len, tmp.wrapping_add(4), buf])
+    })?;
+    let tmp = read_replay(c, this, |r| r.write_tmp);
+    wr32(c, tmp, size);
+    gcall(c, REPLAY_SAVE_EMIT, [this, tmp, size.wrapping_add(4)])?;
+    Ok(())
+}
+
 /// `Replay_SaveWriteCache(replay)` (0x271510): one step of the cache write-out. Emits a pending
 /// setup block, or Huffman-encodes the pending command frame and emits it, or starts the next
 /// input cache's command frame, or moves on (the index past the limit counts the block).
 pub fn replay_save_write_cache(c: &mut Cpu, this: u32) -> R<()> {
-    let setup = rd32(c, this.wrapping_add(R_CACHE_SETUP));
+    let (setup, block, tmp, len, index, limit) = read_replay(c, this, |r| {
+        (
+            r.write_cache_save,
+            r.write_cmd_frame,
+            r.write_tmp,
+            r.write_cmd_frame_size as u32,
+            r.write_index,
+            r.write_index_max,
+        )
+    });
     if setup != 0 {
         gcall(c, REPLAY_SAVE_EMIT, [this, setup, 8])?;
-        wr32(c, this.wrapping_add(R_CACHE_SETUP), 0);
+        with_replay(c, this, |r| r.write_cache_save = 0);
         return Ok(());
     }
-    let block = rd32(c, this.wrapping_add(R_CACHE_BLOCK));
     if block != 0 {
         // A pending command frame: Huffman-encode it into the temporary.
-        let tmp = rd32(c, this.wrapping_add(R_SAVE_TMP));
-        let len = rd32(c, this.wrapping_add(R_CACHE_LEN));
-        let size = framed(c, 0x10, |c, buf| {
-            wr32(c, buf, 0);
-            gcall(c, HUFFMAN_ENCODE, [block, len, tmp.wrapping_add(4), buf])
-        })?;
-        let tmp = rd32(c, this.wrapping_add(R_SAVE_TMP));
-        wr32(c, tmp, size);
-        let tmp = rd32(c, this.wrapping_add(R_SAVE_TMP));
-        gcall(c, REPLAY_SAVE_EMIT, [this, tmp, size.wrapping_add(4)])?;
-        wr32(c, this.wrapping_add(R_CACHE_BLOCK), 0);
+        encode_and_emit(c, this, block, len, tmp)?;
+        with_replay(c, this, |r| r.write_cmd_frame = 0);
         return Ok(());
     }
     // No command frame: the next input cache, if any.
-    let index = rd32(c, this.wrapping_add(R_SAVE_INDEX));
-    let limit = rd32(c, this.wrapping_add(R_SAVE_LIMIT));
-    if (index as i32) >= (limit as i32) {
+    if index >= limit {
         // Past the last index: count the block and finish.
-        let state = rd32(c, this.wrapping_add(R_SAVE_STATE));
-        wr32(c, this.wrapping_add(R_SAVE_CLEAR_A), 0);
-        wr32(c, this.wrapping_add(R_SAVE_CLEAR_B), 0);
-        wr32(c, this.wrapping_add(R_SAVE_STATE), state.wrapping_add(1));
+        with_replay(c, this, |r| {
+            advance_write_state(r);
+        });
         return Ok(());
     }
-    wr32(c, this.wrapping_add(R_CACHE_BLOCK), 0);
-    wr32(c, this.wrapping_add(R_CACHE_SETUP), 0);
-    let slot = this.wrapping_add(index << 2);
-    wr32(c, this.wrapping_add(R_CACHE_LEN), 0);
-    let cache = rd32(c, slot.wrapping_add(R_CACHES));
+    with_replay(c, this, |r| {
+        r.write_cmd_frame = 0;
+        r.write_cache_save = 0;
+        r.write_cmd_frame_size = 0;
+    });
+    let cache = input_cache_slot(c, this, index as u32);
     if cache != 0 {
         // The slot holds a cache: start its command frame.
         let block = rd32(c, cache.wrapping_add(0xc));
-        let tmp = rd32(c, this.wrapping_add(R_SAVE_TMP));
-        wr32(c, this.wrapping_add(R_CACHE_BLOCK), block);
-        wr32(c, this.wrapping_add(R_CACHE_SETUP), tmp);
-        wr32(c, this.wrapping_add(R_CACHE_LEN), 0x8000);
+        with_replay(c, this, |r| {
+            r.write_cmd_frame = block;
+            r.write_cache_save = tmp;
+            r.write_cmd_frame_size = 0x8000;
+        });
         wr32(c, tmp, 0x1111_1112);
         let first = rd32(c, cache);
-        let setup = rd32(c, this.wrapping_add(R_CACHE_SETUP));
-        wr32(c, setup.wrapping_add(4), first);
-        let index = rd32(c, this.wrapping_add(R_SAVE_INDEX));
-        wr32(c, this.wrapping_add(R_SAVE_INDEX), index.wrapping_add(1));
+        wr32(c, tmp.wrapping_add(4), first);
+        with_replay(c, this, |r| r.write_index = index.wrapping_add(1));
         return Ok(());
     }
-    wr32(c, this.wrapping_add(R_SAVE_CLEAR_A), 0);
-    wr32(c, this.wrapping_add(R_SAVE_INDEX), index.wrapping_add(1));
-    wr32(c, this.wrapping_add(R_SAVE_CLEAR_B), 0);
+    with_replay(c, this, |r| {
+        r.write_src = 0;
+        r.write_index = index.wrapping_add(1);
+        r.write_src_size = 0;
+    });
     Ok(())
 }
 
@@ -355,78 +391,68 @@ pub fn replay_save_write_cache(c: &mut Cpu, this: u32) -> R<()> {
 /// write queue is emitted as a header (its block queued); with no frame left the save state
 /// advances.
 pub fn replay_save_write_snapshot(c: &mut Cpu, this: u32) -> R<()> {
-    let block = rd32(c, this.wrapping_add(R_SNAP_BLOCK));
+    let (block, tmp, len, frame) = read_replay(c, this, |r| {
+        (
+            r.write_block_data,
+            r.write_tmp,
+            r.write_block_data_size as u32,
+            r.write_frame,
+        )
+    });
     if block != 0 {
         // A block is pending: encode it into the temporary + 4, store the size word, emit.
-        let tmp = rd32(c, this.wrapping_add(R_SAVE_TMP));
-        let len = rd32(c, this.wrapping_add(R_SNAP_LEN));
-        let size = framed(c, 0x10, |c, buf| {
-            wr32(c, buf, 0);
-            gcall(c, HUFFMAN_ENCODE, [block, len, tmp.wrapping_add(4), buf])
-        })?;
-        let tmp = rd32(c, this.wrapping_add(R_SAVE_TMP));
-        wr32(c, tmp, size);
-        let tmp = rd32(c, this.wrapping_add(R_SAVE_TMP));
-        gcall(c, REPLAY_SAVE_EMIT, [this, tmp, size.wrapping_add(4)])?;
-        wr32(c, this.wrapping_add(R_SNAP_BLOCK), 0);
+        encode_and_emit(c, this, block, len, tmp)?;
+        with_replay(c, this, |r| r.write_block_data = 0);
         return Ok(());
     }
     // No block pending: the write queue.
-    let frame = rd32(c, this.wrapping_add(R_SAVE_FRAME));
     if frame == 0 {
         // Queue empty: advance the save state and clear the two words.
-        let state = rd32(c, this.wrapping_add(R_SAVE_STATE));
-        wr32(c, this.wrapping_add(R_SAVE_CLEAR_A), 0);
-        wr32(c, this.wrapping_add(R_SAVE_CLEAR_B), 0);
-        wr32(c, this.wrapping_add(R_SAVE_STATE), state.wrapping_add(1));
+        with_replay(c, this, |r| {
+            advance_write_state(r);
+        });
         return Ok(());
     }
     // A frame: count it, queue its block, and emit its header.
-    let count = rd32(c, this.wrapping_add(R_SNAP_COUNT));
-    wr32(c, this.wrapping_add(R_SNAP_COUNT), count.wrapping_add(1));
+    with_replay(c, this, |r| {
+        r.write_frame_count = r.write_frame_count.wrapping_add(1);
+    });
     gcall(c, REPLAY_QUEUE_FRAME, [frame, 1])?;
-    let out = rd32(c, this.wrapping_add(R_SAVE_TMP));
+    let (out, f) = read_replay(c, this, |r| (r.write_tmp, r.write_frame));
     wr32(c, out, 0x1111_1113);
-    let frame_at = |c: &mut Cpu| rd32(c, this.wrapping_add(R_SAVE_FRAME));
-    // Header words: (out offset, frame offset).
-    let f = frame_at(c);
-    let v = rd32(c, f.wrapping_add(0x30));
-    wr32(c, out.wrapping_add(0x8), v);
-    let f = frame_at(c);
-    let v = rd32(c, f.wrapping_add(0x34));
-    wr32(c, out.wrapping_add(0xc), v);
-    let f = frame_at(c);
-    let v = rd32(c, f.wrapping_add(0x10));
+    let (start, end, size, ranking, highlight_end) = read_frame(c, f, |fr| {
+        (
+            fr.frame_start_tick,
+            fr.frame_end_tick,
+            fr.size,
+            fr.ranking,
+            fr.highlight_end_tick,
+        )
+    });
+    wr32(c, out.wrapping_add(0x8), start as u32);
+    wr32(c, out.wrapping_add(0xc), end as u32);
     wr32(c, out.wrapping_add(0x24), 0x1111_1111);
-    wr32(c, out.wrapping_add(0x4), v);
-    for (to, from) in [
-        (0x14u32, 0x20u32),
-        (0x18, 0x24),
-        (0x1c, 0x28),
-        (0x20, 0x2c),
-        (0x1c, 0x28),
-    ] {
-        let f = frame_at(c);
-        let v = rd32(c, f.wrapping_add(from));
-        wr32(c, out.wrapping_add(to), v);
-    }
+    wr32(c, out.wrapping_add(0x4), size as u32);
+    wr32(c, out.wrapping_add(0x14), ranking[0] as u32);
+    wr32(c, out.wrapping_add(0x18), ranking[1] as u32);
+    wr32(c, out.wrapping_add(0x1c), highlight_end[0] as u32);
+    wr32(c, out.wrapping_add(0x20), highlight_end[1] as u32);
+    wr32(c, out.wrapping_add(0x1c), highlight_end[0] as u32);
     gcall(c, REPLAY_SAVE_EMIT, [this, out, 0x28])?;
     // The frame's block becomes the pending one; the queue moves on.
-    let f = frame_at(c);
-    let v = rd32(c, f.wrapping_add(0x4));
-    wr32(c, this.wrapping_add(R_SNAP_BLOCK), v);
-    let v = rd32(c, f.wrapping_add(0x10));
-    wr32(c, this.wrapping_add(R_SNAP_LEN), v);
-    let next = rd32(c, f.wrapping_add(0x14));
-    wr32(c, this.wrapping_add(R_SAVE_FRAME), next);
-    if next == 0 {
+    let f = read_replay(c, this, |r| r.write_frame);
+    let (block, size, next) = read_frame(c, f, |fr| (fr.block, fr.size, fr.next));
+    let end = with_replay(c, this, |r| {
+        r.write_block_data = block;
+        r.write_block_data_size = size;
+        r.write_frame = next;
+        r.save_frame
+    });
+    if next == 0 || next != end {
         return Ok(());
     }
-    if next != rd32(c, this.wrapping_add(R_SAVE_FRAME_END)) {
-        return Ok(());
-    }
-    let after = rd32(c, next.wrapping_add(0x14));
-    wr32(c, this.wrapping_add(R_SAVE_FRAME), after);
+    let after = read_frame(c, next, |fr| fr.next);
+    with_replay(c, this, |r| r.write_frame = after);
     Ok(())
 }
 
@@ -453,28 +479,34 @@ pub fn replay_write_save_block(c: &mut Cpu, this: u32, out_buffer: u32, out_size
 /// when the save state never finishes, which halts), else the block (`+0x63c`) and its used size.
 /// The typed memory-card write callback consumes this instead of two out-pointers.
 pub fn replay_write_save_block_value(c: &mut Cpu, this: u32) -> R<Option<(u32, u32)>> {
-    if rd32(c, this.wrapping_add(R_SAVE_STATE)) == SAVE_STATE_DONE {
+    let started = with_replay(c, this, |r| {
+        if r.write_state == SAVE_STATE_DONE {
+            return false;
+        }
+        r.write_size = 0;
+        r.write_data = r.write_block;
+        true
+    });
+    if !started {
         return Ok(None);
     }
-    let buffer = rd32(c, this.wrapping_add(R_SAVE_BUFFER));
-    wr32(c, this.wrapping_add(R_SAVE_USED), 0);
-    wr32(c, this.wrapping_add(R_SAVE_TAIL), buffer);
     let mut rounds = 0u32;
     loop {
         gcall(c, REPLAY_FLUSH_SAVE_OUTPUT, [this])?;
-        if (rd32(c, this.wrapping_add(R_SAVE_USED)) as i32) >= SAVE_BLOCK_SIZE {
+        let (used, state) = read_replay(c, this, |r| (r.write_size, r.write_state));
+        if used >= SAVE_BLOCK_SIZE {
             break;
         }
-        let state = rd32(c, this.wrapping_add(R_SAVE_STATE));
         if let Some(&step) = REPLAY_SAVE_STEPS.get(state as usize) {
             gcall(c, step, [this])?;
         } else if state == SAVE_STATE_ADVANCE {
-            wr32(c, this.wrapping_add(R_SAVE_STATE), state.wrapping_add(1));
+            with_replay(c, this, |r| r.write_state = state.wrapping_add(1));
         }
-        if (rd32(c, this.wrapping_add(R_SAVE_USED)) as i32) >= SAVE_BLOCK_SIZE {
+        let (used, state) = read_replay(c, this, |r| (r.write_size, r.write_state));
+        if used >= SAVE_BLOCK_SIZE {
             break;
         }
-        if rd32(c, this.wrapping_add(R_SAVE_STATE)) == SAVE_STATE_DONE {
+        if state == SAVE_STATE_DONE {
             break;
         }
         rounds += 1;
@@ -487,9 +519,8 @@ pub fn replay_write_save_block_value(c: &mut Cpu, this: u32) -> R<Option<(u32, u
             return Ok(None);
         }
     }
-    let used = rd32(c, this.wrapping_add(R_SAVE_USED));
-    let buffer = rd32(c, this.wrapping_add(R_SAVE_BUFFER));
-    Ok(Some((buffer, used)))
+    let (used, buffer) = read_replay(c, this, |r| (r.write_size, r.write_block));
+    Ok(Some((buffer, used as u32)))
 }
 
 /// `bool RampTrack::Start(this, keys, seq, flags)` (0x273530): starts a ramp track. Stores
@@ -1025,8 +1056,12 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook};
-    use crate::difftest::{DATA, GAME_GP, Rng};
+    use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, store32};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::replay::{
+        FRAME_LIST_AT, FRAMES, FREE_FRAME_LIST_AT, HIGHLIGHTS, ReplayFrame, ReplayFrameList,
+        ReplayHighlight, frame_addr, highlight_addr,
+    };
     use std::ptr::addr_of_mut;
     use std::sync::atomic::AtomicUsize;
 
@@ -1096,6 +1131,33 @@ mod tests {
         }
     }
 
+    /// Half of the seeds: the replay at `at` (header, lists, highlights and the 16 frames) is
+    /// live typed objects (their blocks stale). After every raw fixture write.
+    fn maybe_adopt_replay(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 0 {
+            adopt_replay_stale(c, at);
+        }
+    }
+
+    fn adopt_replay_stale(c: &mut Cpu, at: u32) {
+        adopt_stale::<Replay>(c, at);
+        adopt_stale::<ReplayFrameList>(c, at + FRAME_LIST_AT);
+        adopt_stale::<ReplayFrameList>(c, at + FREE_FRAME_LIST_AT);
+        for i in 0..HIGHLIGHTS {
+            adopt_stale::<ReplayHighlight>(c, highlight_addr(at, i));
+        }
+        for k in 0..FRAMES {
+            adopt_stale::<ReplayFrame>(c, frame_addr(at, k));
+        }
+    }
+
+    /// Half of the seeds: the frame at `at` is a live typed object (its block stale).
+    fn maybe_adopt_frame(c: &mut Cpu, r: &mut Rng, at: u32) {
+        if r.next_u32() % 2 == 0 {
+            adopt_stale::<ReplayFrame>(c, at);
+        }
+    }
+
     fn pick(r: &mut Rng, of: &[u32]) -> u32 {
         let i = r.next_u32() as usize % of.len();
         of[i]
@@ -1151,17 +1213,20 @@ mod tests {
             }
             REPLAY_FLUSH_SAVE_OUTPUT => {
                 let w = c.bus.read32(FLUSH_W);
-                let used = c.bus.read32(this + R_SAVE_USED);
-                c.bus.write32(this + R_SAVE_USED, used.wrapping_add(w));
+                let used = c.peek_span(this + R_SAVE_USED, 4, |c| c.bus.read32(this + R_SAVE_USED));
+                store32(c, this + R_SAVE_USED, used.wrapping_add(w));
             }
             a if REPLAY_SAVE_STEPS.contains(&a) => {
                 let w = c.bus.read32(STEP_W);
                 if w != 0 {
-                    let used = c.bus.read32(this + R_SAVE_USED);
-                    c.bus.write32(this + R_SAVE_USED, used.wrapping_add(w));
+                    let used =
+                        c.peek_span(this + R_SAVE_USED, 4, |c| c.bus.read32(this + R_SAVE_USED));
+                    store32(c, this + R_SAVE_USED, used.wrapping_add(w));
                     if n % 3 == 2 {
-                        let state = c.bus.read32(this + R_SAVE_STATE);
-                        c.bus.write32(this + R_SAVE_STATE, state.wrapping_add(1));
+                        let state = c.peek_span(this + R_SAVE_STATE, 4, |c| {
+                            c.bus.read32(this + R_SAVE_STATE)
+                        });
+                        store32(c, this + R_SAVE_STATE, state.wrapping_add(1));
                     }
                 }
             }
@@ -1459,6 +1524,7 @@ mod tests {
             fill(c, r, THIS, 0x1a0);
             let state = pick(r, &[0, 3, 0xb, 0xffff_ffff, 0x7fff_ffff]);
             put32(c, THIS + R_SAVE_STATE, state);
+            maybe_adopt_replay(c, r, THIS);
             args(c, &[THIS]);
         });
     }
@@ -1509,6 +1575,11 @@ mod tests {
                     put32(c, THIS + R_CACHES - 4 + 4 * i, cache);
                 }
                 fill(c, r, CACHE, 8);
+                // A slot past the two input caches is never reached by the game and stays a raw
+                // word read: adopt only when no such slot is read (index >= limit, or 0 / 1).
+                if (index as i32) >= (limit as i32) || index < 2 {
+                    maybe_adopt_replay(c, r, THIS);
+                }
                 args(c, &[THIS]);
             },
         );
@@ -1537,6 +1608,9 @@ mod tests {
                 fill(c, r, NEXT, 0x10);
                 let end = pick(r, &[0, NEXT, 0x1234_5678]);
                 put32(c, THIS + R_SAVE_FRAME_END, end);
+                maybe_adopt_replay(c, r, THIS);
+                maybe_adopt_frame(c, r, FRAME);
+                maybe_adopt_frame(c, r, NEXT);
                 args(c, &[THIS]);
             },
         );
@@ -1586,6 +1660,7 @@ mod tests {
             };
             put32(c, STEP_W, step);
             put32(c, FLUSH_W, flush);
+            maybe_adopt_replay(c, r, THIS);
             args(c, &[THIS, OUT_A, OUT_B]);
         });
     }

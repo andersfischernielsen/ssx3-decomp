@@ -32,6 +32,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::pathfinder::{read_player, read_request, with_player, with_request};
 use ssx3_game_sys::snd_util::get_sound_info_value;
 use ssx3_game_sys::sndstrm::{get_request_status_value, get_status_value};
 
@@ -66,30 +67,21 @@ const SPCH_SERVICE_CHANNEL: u32 = 0x003d_8040;
 
 // --- Guest data and offsets. -------------------------------------------------------------------
 
-/// `pathxSND_players[24]` and the `tPathPlayer` fields used here.
+/// `pathxSND_players[24]` (the players are `ssx3_game_base::pathfinder::PathPlayer`s) and the
+/// player fields the fixtures write.
 const PLAT_PLAYERS: u32 = 0x004d_3e98;
+#[cfg(test)]
 const PL_HANDLE: u32 = 0x0;
-const PL_PATCH: u32 = 0x4;
-const PL_VOLUME: u32 = 0xc;
+#[cfg(test)]
 const PL_FX_LEVEL: u32 = 0x10;
-const PL_DRY_LEVEL: u32 = 0x14;
+#[cfg(test)]
 const PL_ELAPSED: u32 = 0x48;
+#[cfg(test)]
 const PL_REMAINING: u32 = 0x4c;
-const PL_BUFFERED: u32 = 0x50;
-const PL_POS_TOTAL: u32 = 0x54;
-/// 1 while the player has nothing it could take a new request after.
-const PL_BUSY: u32 = 0x58;
-const PL_CURRENT: u32 = 0x5c;
-const PL_STATUS: u32 = 0x60;
+#[cfg(test)]
 const PL_IS_BANK_PLAYER: u32 = 0x64;
-const PL_DIRTY: u32 = 0x65;
-const PL_REQUEST_COUNT: u32 = 0x66;
-const PL_REQUESTS: u32 = 0x6c;
 
-/// A player's request.
-const RQ_LENGTH: u32 = 0;
-const RQ_HANDLE: u32 = 4;
-const RQ_POSITION: u32 = 8;
+/// A player's requests (`PathRequest`s) follow each other at this stride.
 const RQ_STRIDE: u32 = 0xc;
 
 /// The states of a stream request.
@@ -202,7 +194,7 @@ pub fn path_plat_get_track_handle(c: &mut Cpu, idx: u32) -> u32 {
     if player == 0 {
         0xffff_fff8
     } else {
-        rd32(c, player.wrapping_add(PL_DRY_LEVEL))
+        read_player(c, player, |p| p.dry_level)
     }
 }
 
@@ -215,15 +207,14 @@ pub fn path_plat_set_aux_send_2(c: &mut Cpu, idx: u32, effect_bus: u32, send_lev
     let mut result = 0xffff_fff8u32;
     if player != 0 {
         gcall(c, SND_SYS_ENTER_CRITICAL, [slot, effect_bus, send_level])?;
-        let handle = rd32(c, player.wrapping_add(PL_HANDLE));
-        let is_bank = c.lb(player.wrapping_add(PL_IS_BANK_PLAYER)) != 0;
+        let (handle, is_bank) = read_player(c, player, |p| (p.handle, p.is_bank != 0));
         result = if is_bank {
             gcall(c, SND_SET_FX_LEVEL, [handle, effect_bus, send_level])?
         } else {
             gcall(c, SNDSTRM_SET_FX_LEVEL, [handle, effect_bus, send_level])?
         };
         gcall(c, SND_SYS_LEAVE_CRITICAL, [])?;
-        wr32(c, player.wrapping_add(PL_FX_LEVEL), send_level);
+        with_player(c, player, |p| p.fx_level = send_level);
     }
     Ok(result)
 }
@@ -305,24 +296,29 @@ fn track_status(c: &mut Cpu, track: u32, out: &mut PositionOutput<'_>) -> R<i32>
         if player == 0 {
             return Ok(ERR_NO_PLAYER);
         }
-        let handle = rd32(c, player.wrapping_add(PL_HANDLE));
-        wr32(c, player.wrapping_add(PL_BUSY), 1);
+        let handle = with_player(c, player, |p| {
+            p.busy = 1;
+            p.handle
+        });
         if (handle as i32) < 0 {
             return Ok(ERR_NO_STREAM);
         }
-        c.sb(player.wrapping_add(PL_DIRTY), 1);
+        with_player(c, player, |p| p.dirty = 1);
         gcall(c, SND_SYS_ENTER_CRITICAL, [])?;
-        let is_bank = c.lb(player.wrapping_add(PL_IS_BANK_PLAYER));
+        // `lb`: the byte sign-extended (the old body leaves it in `v0`).
+        let is_bank = read_player(c, player, |p| p.is_bank as i8 as i64 as u64);
         let (status, left) = if is_bank != 0 {
             bank_track_status(c, player, is_bank, out)?
         } else {
             stream_track_status(c, player, out)?
         };
         let [elapsed, remaining] = out.addresses();
-        wr32(c, player.wrapping_add(PL_ELAPSED), elapsed);
-        wr32(c, player.wrapping_add(PL_REMAINING), remaining);
-        wr32(c, player.wrapping_add(PL_STATUS), status);
-        c.sb(player.wrapping_add(PL_DIRTY), 0);
+        with_player(c, player, |p| {
+            p.elapsed = elapsed;
+            p.remaining = remaining;
+            p.status = status;
+            p.dirty = 0;
+        });
         c.g[V0][0] = left;
         guest_call::call_words(c, SND_SYS_LEAVE_CRITICAL, &[])?;
         Ok(0)
@@ -330,10 +326,10 @@ fn track_status(c: &mut Cpu, track: u32, out: &mut PositionOutput<'_>) -> R<i32>
 }
 
 fn request(c: &mut Cpu, player: u32, idx: u32) -> u32 {
-    rd32(c, player.wrapping_add(PL_REQUESTS)).wrapping_add(idx.wrapping_mul(RQ_STRIDE))
+    read_player(c, player, |p| p.requests).wrapping_add(idx.wrapping_mul(RQ_STRIDE))
 }
 
-/// A player of a bank's sound `PL_PATCH`, which it plays as its first request. Returns the
+/// A player of a bank's sound `patch`, which it plays as its first request. Returns the
 /// player's new status and what the game has in `v0` then, `is_bank` at first.
 fn bank_track_status(
     c: &mut Cpu,
@@ -341,25 +337,25 @@ fn bank_track_status(
     is_bank: u64,
     out: &mut PositionOutput<'_>,
 ) -> R<(u32, u64)> {
-    let patch = rd32(c, player.wrapping_add(PL_PATCH));
+    let patch = read_player(c, player, |p| p.patch);
     if (patch as i32) < 0 {
         return Ok((ERR_HANDLE, is_bank));
     }
     let first = request(c, player, 0);
-    if (rd32(c, first.wrapping_add(RQ_HANDLE)) as i32) < 0 {
+    if (read_request(c, first, |r| r.handle) as i32) < 0 {
         return Ok((ERR_HANDLE, sx(first)));
     }
-    let bank = rd32(c, player.wrapping_add(PL_HANDLE));
+    let bank = read_player(c, player, |p| p.handle);
     let sound = get_sound_info_value(c, bank, patch)?;
     let status = sound.code as u32;
     if sound.code >= 0 {
         let first = request(c, player, 0);
-        let voice = c.lw(first.wrapping_add(RQ_HANDLE));
+        let voice = sx(read_request(c, first, |r| r.handle));
         let ticks = guest_call::call_words(c, SND_TIME_REMAINING, &[voice])?;
         if (ticks as i64) < 0 {
             out.set_remaining(c, 0);
             let first = request(c, player, 0);
-            wr32(c, first.wrapping_add(RQ_HANDLE), NO_HANDLE);
+            with_request(c, first, |r| r.handle = NO_HANDLE);
             return Ok((status, sx(first)));
         }
         out.set_remaining(c, (ticks as u32).wrapping_mul(MS_PER_TICK));
@@ -370,27 +366,27 @@ fn bank_track_status(
     }
     let remaining = out.remaining(c);
     let first = request(c, player, 0);
-    wr32(c, first.wrapping_add(RQ_POSITION), remaining);
+    with_request(c, first, |r| r.position = remaining);
     let first = request(c, player, 0);
-    let length = rd32(c, first.wrapping_add(RQ_LENGTH));
-    wr32(c, player.wrapping_add(PL_BUFFERED), length);
-    let voice = rd32(c, first.wrapping_add(RQ_HANDLE));
+    let length = read_request(c, first, |r| r.length);
+    with_player(c, player, |p| p.buffered = length);
+    let voice = read_request(c, first, |r| r.handle);
     let volume = gcall(c, SND_GET_VOLUME, [voice])?;
-    wr32(c, player.wrapping_add(PL_VOLUME), volume);
+    with_player(c, player, |p| p.volume = volume);
     let first = request(c, player, 0);
-    let voice = rd32(c, first.wrapping_add(RQ_HANDLE));
-    wr32(c, player.wrapping_add(PL_CURRENT), voice);
+    let voice = read_request(c, first, |r| r.handle);
+    with_player(c, player, |p| p.current = voice);
     Ok((status, sx(first)))
 }
 
 /// A player of a stream: its position is that of the last request that is playing. Returns the
 /// player's new status and what the game has in `v0` then.
 fn stream_track_status(c: &mut Cpu, player: u32, out: &mut PositionOutput<'_>) -> R<(u32, u64)> {
-    let handle = rd32(c, player.wrapping_add(PL_HANDLE));
+    let handle = read_player(c, player, |p| p.handle);
     let stream = get_status_value(c, handle)?;
-    wr32(c, player.wrapping_add(PL_BUFFERED), 0);
+    with_player(c, player, |p| p.buffered = 0);
     if stream.state as i32 >= request_count(c, player) {
-        wr32(c, player.wrapping_add(PL_BUSY), 0);
+        with_player(c, player, |p| p.busy = 0);
     }
     let mut idx = 0;
     let mut more = request_count(c, player) > 0;
@@ -402,21 +398,21 @@ fn stream_track_status(c: &mut Cpu, player: u32, out: &mut PositionOutput<'_>) -
             deliver_event_here(c, 0x002a_ee10);
         }
     }
-    let handle = c.lw(player.wrapping_add(PL_HANDLE));
+    let handle = sx(read_player(c, player, |p| p.handle));
     let volume = guest_call::call_words(c, SNDSTRM_GET_VOLUME, &[handle])?;
-    wr32(c, player.wrapping_add(PL_VOLUME), volume as u32);
+    with_player(c, player, |p| p.volume = volume as u32);
     Ok((stream.code, volume))
 }
 
 fn request_count(c: &mut Cpu, player: u32) -> i32 {
-    c.lb(player.wrapping_add(PL_REQUEST_COUNT)) as i32
+    read_player(c, player, |p| p.request_count as i32)
 }
 
 fn update_request(c: &mut Cpu, player: u32, idx: u32, out: &mut PositionOutput<'_>) -> R<()> {
     let entry = request(c, player, idx);
-    wr32(c, entry.wrapping_add(RQ_POSITION), 0);
+    with_request(c, entry, |r| r.position = 0);
     let entry = request(c, player, idx);
-    let handle = rd32(c, entry.wrapping_add(RQ_HANDLE));
+    let handle = read_request(c, entry, |r| r.handle);
     if (handle as i32) < 0 {
         return Ok(());
     }
@@ -424,7 +420,7 @@ fn update_request(c: &mut Cpu, player: u32, idx: u32, out: &mut PositionOutput<'
     let left_ms = match status.state {
         STATE_QUEUED => {
             let entry = request(c, player, idx);
-            rd32(c, entry.wrapping_add(RQ_LENGTH))
+            read_request(c, entry, |r| r.length)
         }
         STATE_INACTIVE | STATE_PLAYING => {
             out.set_elapsed(c, status.position_ms);
@@ -432,33 +428,30 @@ fn update_request(c: &mut Cpu, player: u32, idx: u32, out: &mut PositionOutput<'
             // The length of the request, for a caller that wants neither time.
             if out.is_none() {
                 let entry = request(c, player, idx);
-                let length = rd32(c, entry.wrapping_add(RQ_LENGTH));
+                let length = read_request(c, entry, |r| r.length);
                 out.set_remaining(c, length);
             }
             out.remaining(c)
         }
         _ => {
             let entry = request(c, player, idx);
-            wr32(c, entry.wrapping_add(RQ_HANDLE), NO_HANDLE);
+            with_request(c, entry, |r| r.handle = NO_HANDLE);
             return Ok(());
         }
     };
     let entry = request(c, player, idx);
-    wr32(c, entry.wrapping_add(RQ_POSITION), left_ms);
-    add_to_word(c, player.wrapping_add(PL_POS_TOTAL), left_ms);
-    add_to_word(c, player.wrapping_add(PL_BUFFERED), status.outstanding_ms);
+    with_request(c, entry, |r| r.position = left_ms);
+    with_player(c, player, |p| {
+        p.pos_total = p.pos_total.wrapping_add(left_ms);
+        p.buffered = p.buffered.wrapping_add(status.outstanding_ms);
+    });
     let more_to_load = (status.outstanding_ms as i32) < status.remaining_ms as i32;
     if status.state == STATE_QUEUED || more_to_load {
-        wr32(c, player.wrapping_add(PL_BUSY), 0);
+        with_player(c, player, |p| p.busy = 0);
     }
-    let handle = rd32(c, entry.wrapping_add(RQ_HANDLE));
-    wr32(c, player.wrapping_add(PL_CURRENT), handle);
+    let handle = read_request(c, entry, |r| r.handle);
+    with_player(c, player, |p| p.current = handle);
     Ok(())
-}
-
-fn add_to_word(c: &mut Cpu, addr: u32, amount: u32) {
-    let sum = rd32(c, addr).wrapping_add(amount);
-    wr32(c, addr, sum);
 }
 
 /// The compiler's unsigned conversion: a word with the top bit set is halved, rounding to odd,

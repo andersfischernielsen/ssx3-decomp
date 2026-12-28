@@ -3,17 +3,18 @@
 //! `PATH_TrackQueueNode` (walk a track's control nodes to the next playable node) and
 //! `PATH_TrackAdvance` (advance a voice to its next node and submit its queue).
 //!
-//! The PATH state (`PATH_STATE_PTR`), node pool/index/branch/event tables, voices and event maps
-//! stay in guest RAM at their addresses and layouts, through the named offsets below. Calls to
-//! `PATH_RemapNode`, `PATH_SelectBranch`, `PATH_QueueAppend`, `PATHI_copyevent`,
-//! `PATH_AddEventToMaps`, `memset`, `PATH_PostNodeEvents`, `PATH_TrackQueueNode` and
-//! `PATH_TrackSubmitQueue` stay calls by address (`gcall`), so the call logs match the generated
-//! bodies and the replacements installed over them are still reached.
+//! The PATH state (`PATH_STATE_PTR`), node pool/index/branch/event tables and event maps stay in
+//! guest RAM at their addresses and layouts, through the named offsets below; the voices are typed
+//! (`ssx3_game_base::pathfinder::PathTrack`). Calls to `PATH_RemapNode`, `PATH_SelectBranch`,
+//! `PATH_QueueAppend`, `PATHI_copyevent`, `PATH_AddEventToMaps`, `memset`, `PATH_PostNodeEvents`,
+//! `PATH_TrackQueueNode` and `PATH_TrackSubmitQueue` stay calls by address (`gcall`), so the call
+//! logs match the generated bodies and the replacements installed over them are still reached.
 //!
 //! `PATH_TrackQueueNode` builds an event and the header of a queue for it on the stack and lends
 //! them to `memset`, `PATH_QueueAppend` and `PATHI_copyevent`. It reads nothing back: what the
 //! game finds in its saved velocity after that is a constant ([`QUEUED_VELOCITY`]).
-//! `PATH_TrackAdvance` keeps the voice it may have to restore as a Rust value.
+//! `PATH_TrackAdvance` keeps the voice it may have to restore as a Rust value (a copy of all its
+//! bytes, taken and put back through a window on the typed track).
 //!
 //! No floats are computed here. Not reproduced on purpose: cycle charges, register saves, and
 //! stale argument registers for callees that ignore them. Kernel services: none.
@@ -27,6 +28,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::pathfinder::{PathTrack, read_track, with_track};
 
 type R<T> = Result<T, Unwound>;
 
@@ -62,12 +64,15 @@ const PATH_EVENT_TABLE: u32 = 0x54;
 const PATH_VOICES: u32 = 0x58;
 const PATH_EVENT_WRITE: u32 = 0x91c;
 
-/// Voice fields and size.
-const PATH_VOICE_VEL: u32 = 0x01;
+/// Voice (`PathTrack`) fields the fixtures write: the velocity is `control`, the repeat node
+/// `fixed`, the chord flag `streamed`, the current node record `header` and the node `node`.
+#[cfg(test)]
 const PATH_VOICE_FLAGS: u32 = 0x20;
+#[cfg(test)]
 const PATH_VOICE_CHORD: u32 = 0x2f;
+#[cfg(test)]
 const PATH_VOICE_NODE: u32 = 0x2c;
-const PATH_VOICE_CUR: u32 = 0x30;
+#[cfg(test)]
 const PATH_VOICE_CUR_NODE: u32 = 0x36;
 
 // --- Helpers. --------------------------------------------------------------------------------
@@ -162,7 +167,7 @@ pub fn path_track_queue_node(c: &mut Cpu, track: u64, node: u64, vel: u64) -> R<
         while ty <= 0 {
             match ty {
                 0 => {
-                    wr32(c, voice.wrapping_add(PATH_VOICE_CUR), e);
+                    with_track(c, voice, |t| t.header = e);
                     if queue_node_event(c, e)? {
                         kept_velocity = QUEUED_VELOCITY;
                     }
@@ -178,16 +183,13 @@ pub fn path_track_queue_node(c: &mut Cpu, track: u64, node: u64, vel: u64) -> R<
                 -1 => {
                     let w = rd32(c, e);
                     if w & 0xf000_0000 != 0 {
-                        let voice_node = c.lh(voice.wrapping_add(PATH_VOICE_NODE)) as i16 as i32;
+                        let voice_node = read_track(c, voice, |t| t.fixed as i16 as i32);
                         if k != voice_node {
-                            let flags = rd32(c, voice.wrapping_add(PATH_VOICE_FLAGS));
                             let count = w >> 28;
-                            c.sh(voice.wrapping_add(PATH_VOICE_NODE), sx(k as u32));
-                            wr32(
-                                c,
-                                voice.wrapping_add(PATH_VOICE_FLAGS),
-                                (flags & 0xffff_fff0) | count,
-                            );
+                            with_track(c, voice, |t| {
+                                t.fixed = k as u16;
+                                t.flags = (t.flags & 0xffff_fff0) | count;
+                            });
                         }
                     }
                 }
@@ -243,14 +245,14 @@ pub fn path_track_advance(c: &mut Cpu, voice_index: u32) -> R<()> {
         let v = rd32(c, voices.wrapping_add(voice_index.wrapping_shl(2)));
         let aligned = (v & 7) == 0;
         let head = if aligned { 0x003d_3dc4 } else { 0x003d_3d6c };
-        let saved = snapshot_voice(c, v, aligned, head);
+        // The copy reads the whole record as bytes.
+        let saved = c.peek_span(v, PathTrack::SIZE, |c| snapshot_voice(c, v, aligned, head));
 
         let state = rd32(c, PATH_STATE_PTR);
-        let cur_node = c.lh(v.wrapping_add(PATH_VOICE_CUR_NODE));
-        let flags = rd32(c, v.wrapping_add(PATH_VOICE_FLAGS));
+        let (cur_node, flags, chord) =
+            read_track(c, v, |t| (t.node as i64 as u64, t.flags, t.streamed as u32));
         let node_rec = path_node(c, state, cur_node as i32);
         let plays = (flags << 23) as i32 >> 27;
-        let chord = c.lbu(v.wrapping_add(PATH_VOICE_CHORD)) as u32;
         let mut next_plays = if chord != 0 { 1 } else { -1 };
         let mut next = u64::MAX;
         let mut repeats = false;
@@ -262,12 +264,11 @@ pub fn path_track_advance(c: &mut Cpu, voice_index: u32) -> R<()> {
             next = cur_node;
             next_plays = plays;
         } else if cur_node as i64 >= 0 {
-            let vel = c.lbu(v.wrapping_add(PATH_VOICE_VEL));
+            let vel = read_track(c, v, |t| t.control as u64);
             next = call_words(c, PATH_SELECT_BRANCH, &[cur_node, vel])?;
         }
         if next as i64 >= 0 {
-            let track = c.lh(v.wrapping_add(PATH_VOICE_CUR_NODE));
-            let vel = c.lbu(v.wrapping_add(PATH_VOICE_VEL));
+            let (track, vel) = read_track(c, v, |t| (t.node as i64 as u64, t.control as u64));
             next = call_words(c, PTA_TRACK_QUEUE_NODE, &[track, next, vel])?;
         }
 
@@ -275,23 +276,28 @@ pub fn path_track_advance(c: &mut Cpu, voice_index: u32) -> R<()> {
         let node_rec = path_node(c, state, next as i32);
         let slot = c.lhu(node_rec.wrapping_add(2)) as u32 & 0x1f;
         let owner = rd32(c, state.wrapping_add(PATH_VOICES + 4 * slot));
-        let flags = rd32(c, v.wrapping_add(PATH_VOICE_FLAGS));
-        let new_flags = flags & !0x1f0 | (next_plays as u32 & 0x1f) << 4;
+        let new_node = if owner != 0 && owner != v {
+            -1
+        } else {
+            next as i16
+        };
+        with_track(c, v, |t| {
+            t.node = new_node;
+            t.flags = t.flags & !0x1f0 | (next_plays as u32 & 0x1f) << 4;
+        });
         if owner != 0 && owner != v {
-            c.sh(v.wrapping_add(PATH_VOICE_CUR_NODE), u64::MAX);
-            wr32(c, v.wrapping_add(PATH_VOICE_FLAGS), new_flags);
             call_words(c, PTA_POST_NODE_EVENTS, &[next])?;
             return Ok(());
         }
 
-        c.sh(v.wrapping_add(PATH_VOICE_CUR_NODE), next);
-        wr32(c, v.wrapping_add(PATH_VOICE_FLAGS), new_flags);
         let submitted = call_words(c, PTA_TRACK_SUBMIT_QUEUE, &[sx(v)])? as i64;
         if submitted < 0 && submitted != -9999 {
             let state = rd32(c, PATH_STATE_PTR);
             wr32(c, state.wrapping_add(PATH_EVENT_WRITE), old_write);
             let head = if aligned { 0x003d_3fe8 } else { 0x003d_3f90 };
-            restore_voice(c, v, aligned, head, &saved);
+            c.lend_span(v, PathTrack::SIZE, |c| {
+                restore_voice(c, v, aligned, head, &saved)
+            });
         }
         Ok(())
     })

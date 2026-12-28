@@ -43,6 +43,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::read_cell;
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,11 +72,17 @@ const GET_UPDATE_TIME: u32 = 0x002d_1c70;
 // --- Cell and list items. ------------------------------------------------------------------------
 
 /// The eight child pointers (words).
+#[cfg(test)]
 const CELL_CHILDREN: u32 = 0x00;
 /// The head of the object list.
+#[cfg(test)]
 const CELL_OBJECTS: u32 = 0x20;
 /// The head of the instance list.
+#[cfg(test)]
 const CELL_INSTANCES: u32 = 0x24;
+/// The lists among a cell's `lists`.
+const LIST_OBJECTS: usize = 0;
+const LIST_INSTANCES: usize = 1;
 /// An item of any list: the next item.
 const ITEM_NEXT: u32 = 0x00;
 
@@ -237,8 +244,8 @@ fn vcall(c: &mut Cpu, obj: u32, slot: u32, a1: u64) -> R<u64> {
 /// Each non-empty child of `cell` to `callee` with `a1` whole; each child pointer is read after
 /// the call on the child before.
 fn each_child(c: &mut Cpu, cell: u32, callee: u32, a1: u64) -> R<()> {
-    for k in 0..8 {
-        let child = rd32(c, at(cell, CELL_CHILDREN + 4 * k));
+    for k in 0..8usize {
+        let child = read_cell(c, cell, |n| n.children[k]);
         if child != 0 {
             call_regs(c, callee, [sx(child), a1, 0, 0])?;
         }
@@ -253,10 +260,10 @@ fn each_child(c: &mut Cpu, cell: u32, callee: u32, a1: u64) -> R<()> {
 /// the callback returned.
 fn cell_collide_volume_subtree(c: &mut Cpu, cell: u32, query: u64) -> R<()> {
     for (head, callee) in [
-        (CELL_INSTANCES, COLLIDE_INSTANCE),
-        (CELL_OBJECTS, COLLIDE_OBJECT),
+        (LIST_INSTANCES, COLLIDE_INSTANCE),
+        (LIST_OBJECTS, COLLIDE_OBJECT),
     ] {
-        let mut item = rd32(c, at(cell, head));
+        let mut item = read_cell(c, cell, |n| n.lists[head]);
         while item != 0 {
             call_regs(c, callee, [query, sx(item), 0, 0])?;
             item = rd32(c, at(item, ITEM_NEXT));
@@ -268,7 +275,7 @@ fn cell_collide_volume_subtree(c: &mut Cpu, cell: u32, query: u64) -> R<()> {
 /// `Cell_CollideObjectsSubtree(cell, context)`: the cell's objects to the object callback with
 /// the context whole, then each child. There is no instance list.
 fn cell_collide_objects_subtree(c: &mut Cpu, cell: u32, ctx: u64) -> R<()> {
-    let mut item = rd32(c, at(cell, CELL_OBJECTS));
+    let mut item = read_cell(c, cell, |n| n.lists[LIST_OBJECTS]);
     while item != 0 {
         call_regs(c, COLLIDE_OBJECT_EX, [ctx, sx(item), 0, 0])?;
         item = rd32(c, at(item, ITEM_NEXT));

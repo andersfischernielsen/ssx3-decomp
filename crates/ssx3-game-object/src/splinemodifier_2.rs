@@ -32,6 +32,8 @@ use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::nash::{read_cell, with_cell};
+use ssx3_game_base::world_tables::table_word;
 use ssx3_game_intersect::object_call_helpers::PathFollower;
 use ssx3_game_intersect::transform_modifiers::MultiSplineModifier;
 
@@ -97,7 +99,6 @@ const SPLINE_PATH_OFFSET: u32 = 0xd8;
 
 // SpatialHash_Remove: node/item key and link layouts, and the old frame.
 const SH_NODE_ITEMS: u32 = 0x20;
-const SH_CHILDREN: u32 = 8;
 const SH_ITEM_SLOTS: i64 = 3;
 const SH_LINK_NEXT: u32 = 0x00;
 const SH_LINK_PREV: u32 = 0x04;
@@ -443,25 +444,50 @@ fn spatial_hash_finish_no_delete(c: &mut Cpu, frame: u32) {
     spatial_hash_epilogue(c, frame);
 }
 
-fn spatial_hash_delete(c: &mut Cpu, frame: u32, child_slot: u32) -> R<()> {
-    let child = c.lw(child_slot);
+/// The index of the word at `slot` among a cell's child slots (`node + 0 .. 0x20`), when it is
+/// one.
+fn child_index(node: u32, slot: u32) -> Option<usize> {
+    let off = slot.wrapping_sub(node);
+    (off < 0x20 && off % 4 == 0).then_some((off / 4) as usize)
+}
+
+/// The child pointer in the cell slot at `slot` of `node`.
+fn read_child(c: &mut Cpu, node: u32, slot: u32) -> u32 {
+    match child_index(node, slot) {
+        Some(i) => read_cell(c, node, |n| n.children[i]),
+        None => c.lw(slot) as u32,
+    }
+}
+
+fn write_child(c: &mut Cpu, node: u32, slot: u32, v: u32) {
+    match child_index(node, slot) {
+        Some(i) => with_cell(c, node, |n| n.children[i] = v),
+        None => c.sw(slot, v as u64),
+    }
+}
+
+fn spatial_hash_delete(c: &mut Cpu, frame: u32, node: u32, child_slot: u32) -> R<()> {
+    let child = sx(read_child(c, node, child_slot));
     call_at(c, BUILTIN_DELETE, JOB_RA, [child, 0, 0, 0, 0, 0, 0, 0])?;
-    c.sw(child_slot, 0);
+    write_child(c, node, child_slot, 0);
     spatial_hash_epilogue(c, frame);
     Ok(())
 }
 
+/// Scan the three item lists of `child` (the slot pointer is `child + 0x20 + 4 * seen`).
 fn spatial_hash_scan_loop(
     c: &mut Cpu,
     frame: u32,
+    node: u32,
     child_slot: u32,
+    child: u32,
     mut seen: u32,
-    mut slot_ptr: u32,
 ) -> R<()> {
     loop {
+        let slot_ptr = child.wrapping_add(SH_NODE_ITEMS).wrapping_add(4 * seen);
         c.g[S0][0] = sx(child_slot);
-        let v = c.lw(slot_ptr);
-        c.g[V0][0] = v;
+        let v = read_cell(c, child, |n| n.lists.get(seen as usize).copied()).unwrap_or(0);
+        c.g[V0][0] = sx(v);
         c.g[V1][0] = sx(slot_ptr);
         seen = seen.wrapping_add(1);
         c.g[A0][0] = sx(seen);
@@ -480,23 +506,21 @@ fn spatial_hash_scan_loop(
             if back_edge_unwinds(c, SH_REMOVE_SCAN_ITEMS) {
                 return Err(Unwound);
             }
-            slot_ptr = next_slot_ptr;
             continue;
         }
         c.g[V0][0] = 1;
-        spatial_hash_delete(c, frame, child_slot)?;
+        spatial_hash_delete(c, frame, node, child_slot)?;
         return Ok(());
     }
 }
 
-fn spatial_hash_scan_child(c: &mut Cpu, frame: u32, child_slot: u32) -> R<()> {
+fn spatial_hash_scan_child(c: &mut Cpu, frame: u32, node: u32, child_slot: u32) -> R<()> {
     c.g[S0][0] = sx(child_slot);
-    let child_full = c.lw(child_slot);
-    c.g[V1][0] = child_full;
-    let child = child_full as u32;
-    for i in 0..SH_CHILDREN {
-        let v = c.lw(child.wrapping_add(4 * i));
-        c.g[V0][0] = v;
+    let child = read_child(c, node, child_slot);
+    c.g[V1][0] = sx(child);
+    let cell_children = read_cell(c, child, |n| n.children);
+    for v in cell_children {
+        c.g[V0][0] = sx(v);
         if v != 0 {
             spatial_hash_finish_no_delete(c, frame);
             return Ok(());
@@ -505,7 +529,7 @@ fn spatial_hash_scan_child(c: &mut Cpu, frame: u32, child_slot: u32) -> R<()> {
     let slot_ptr = child.wrapping_add(SH_NODE_ITEMS);
     c.g[V1][0] = sx(slot_ptr);
     c.g[A0][0] = 0;
-    spatial_hash_scan_loop(c, frame, child_slot, 0, slot_ptr)
+    spatial_hash_scan_loop(c, frame, node, child_slot, child, 0)
 }
 
 /// `void SpatialHash_Remove(Node* node, int slot, Link* link, Key* item, Key* at)`
@@ -530,16 +554,17 @@ pub fn spatial_hash_remove(
     let item = item_full as u32;
     let at = at_full as u32;
     let item_level = c.lw(item);
-    let level = c.lw(at);
+    // The key may be one of the hash's roots (raw words the hash holds).
+    let level = c.peek_at(&[at], |c| c.lw(at));
 
     if item_level != level {
         let level_u = level as u32;
         let item_level_u = item_level as u32;
         let shift = level_u.wrapping_sub(item_level_u).wrapping_sub(1);
         let sh = shift & 31;
-        let at_x2 = (c.lw(at.wrapping_add(SH_KEY_X)) as u32) << 1;
-        let at_y2 = (c.lw(at.wrapping_add(SH_KEY_Y)) as u32) << 1;
-        let at_z2 = (c.lw(at.wrapping_add(SH_KEY_Z)) as u32) << 1;
+        let [at_x2, at_y2, at_z2] = c.peek_at(&[at], |c| {
+            [SH_KEY_X, SH_KEY_Y, SH_KEY_Z].map(|o| (c.lw(at.wrapping_add(o)) as u32) << 1)
+        });
         let ix = ((c.lw(item.wrapping_add(SH_KEY_X)) as u32) as i32 >> sh) as u32;
         let iy = ((c.lw(item.wrapping_add(SH_KEY_Y)) as u32) as i32 >> sh) as u32;
         let iz = ((c.lw(item.wrapping_add(SH_KEY_Z)) as u32) as i32 >> sh) as u32;
@@ -561,20 +586,18 @@ pub fn spatial_hash_remove(
         c.g[S0][0] = sx(child_slot);
         c.sw(frame.wrapping_add(SH_KEY_LEVEL), sx(child_level));
 
-        let child = c.lw(child_slot);
+        let child = sx(read_child(c, node, child_slot));
         call_at(
             c,
             SPATIAL_HASH_REMOVE,
             SH_REMOVE_AFTER_CHILD,
             [child, slot_full, link_full, item_full, sx(frame), 0, 0, 0],
         )?;
-        return spatial_hash_scan_child(c, frame, child_slot);
+        return spatial_hash_scan_child(c, frame, node, child_slot);
     }
 
     let link = link_full as u32;
-    let head = node
-        .wrapping_add((slot_full as u32).wrapping_shl(2))
-        .wrapping_add(SH_NODE_ITEMS);
+    let list = slot_full as u32;
     let next = c.lw(link.wrapping_add(SH_LINK_NEXT));
     if next != 0 {
         let prev = c.lw(link.wrapping_add(SH_LINK_PREV));
@@ -585,7 +608,13 @@ pub fn spatial_hash_remove(
     c.g[V0][0] = next;
     if prev != 0 {
         c.sw(prev as u32, next);
+    } else if list < 3 {
+        with_cell(c, node, |n| n.lists[list as usize] = next as u32);
     } else {
+        // A list index past the three heads: the raw word.
+        let head = node
+            .wrapping_add(list.wrapping_shl(2))
+            .wrapping_add(SH_NODE_ITEMS);
         c.sw(head, next);
     }
     spatial_hash_epilogue(c, frame);
@@ -763,7 +792,7 @@ pub fn multi_spline_modifier_save(c: &mut Cpu, this_full: u64, stream_full: u64)
         let at = (i << 2).wrapping_add(splines);
         let vt = rd32(c, stream);
         i = i.wrapping_add(1);
-        let spline = rd32(c, at);
+        let spline = table_word(c, at);
         let delta = c.lh(vt.wrapping_add(STREAM_WRITE_SLOT)) as u32;
         let target = rd32(c, vt.wrapping_add(STREAM_WRITE_SLOT + 4));
         let receiver = sx(stream.wrapping_add(delta));
@@ -891,12 +920,16 @@ fn a_spatial_hash_remove(c: &mut Cpu) {
             let child_slot = c.g[S0][0] as u32;
             let seen = c.g[A0][0] as u32;
             let slot_ptr = c.g[V1][0] as u32;
-            let _ = spatial_hash_scan_loop(c, frame, child_slot, seen, slot_ptr);
+            // The cell the slot is in: its own block (a fixture's has none: the raw word).
+            let node = c.block_start(child_slot).unwrap_or(child_slot);
+            let child = slot_ptr.wrapping_sub(SH_NODE_ITEMS).wrapping_sub(4 * seen);
+            let _ = spatial_hash_scan_loop(c, frame, node, child_slot, child, seen);
         }
         SH_REMOVE_AFTER_CHILD => {
             let frame = c.g[SP][0] as u32;
             let child_slot = c.g[S0][0] as u32;
-            let _ = spatial_hash_scan_child(c, frame, child_slot);
+            let node = c.block_start(child_slot).unwrap_or(child_slot);
+            let _ = spatial_hash_scan_child(c, frame, node, child_slot);
         }
         pc => c.jump_out(pc, SH_REMOVE_ENTRY, SH_REMOVE_END),
     }
