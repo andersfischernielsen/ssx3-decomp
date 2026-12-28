@@ -117,7 +117,11 @@ pub fn compare_schedule(a: &Cpu, b: &Cpu, hard: &mut Vec<String>) {
     // A nearer poll can mask a difference in the deadlines it is polling.
     for (name, generated, hand) in [
         ("next_event", a.next_event, b.next_event),
-        ("next_vblank", sa.next_vblank.cycles(), sb.next_vblank.cycles()),
+        (
+            "next_vblank",
+            sa.next_vblank.cycles(),
+            sb.next_vblank.cycles(),
+        ),
         (
             "next_vblank_end",
             sa.next_vblank_end.cycles(),
