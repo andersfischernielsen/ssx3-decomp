@@ -16,11 +16,11 @@
 //! (through the saved `f20`); the typed body writes those exact IEEE-754 bit patterns to
 //! `c.f[12..14]` before the call and does not touch the incoming `f20`. No arithmetic is done.
 //!
-//! Scratch bridges: `InputSync_SendSample` keeps its old `0x60`-byte frame as the packed-sample
-//! buffer (`frame+0..0x20`) written by the installed native `InputSync_PackSample`, read by
+//! Lent guest memory (`scratch::lend`): `InputSync_SendSample` lends the `0x20`-byte packed-sample
+//! buffer written by the installed native `InputSync_PackSample`, read by
 //! `InputSync_UnpackSample` and handed to `cGameComm_SendPacket`; `GameStateEventSwitchLoad_Update`
-//! keeps its old `0x80`-byte frame as the start-position vector (`frame+0`) and clearance
-//! distance (`frame+0x10`) lent to the streamer calls and read back for the compare.
+//! lends the start-position vector to the rider/streamer calls, and the position and clearance
+//! distance (`+0`, `+0x10`) to the clearance call, reading the distance back for the compare.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles, so the 60 Hz boundary fixtures never
@@ -37,6 +37,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::section_cache::{set_view_in_use, streamer};
 use ssx3_game_base::vbase::vbase;
 use ssx3_game_base::view_man::view_camera;
@@ -196,19 +197,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// Push pause entry `2` with mask `masks[2]`: mask store, id store, depth store (the old order).
@@ -663,7 +651,8 @@ pub fn game_state_event_switch_load_enter(c: &mut Cpu, self_full: u64) -> R<()> 
 /// count (`sltu 0 < count`: a negative count sends too).
 pub fn input_sync_send_sample(c: &mut Cpu, self_full: u64, src_full: u64) -> R<()> {
     let gp = c.g[GP][0] as u32;
-    with_stack(c, 0x60, |c, buf| {
+    // The packed sample goes to the three callees by address.
+    lend(c, 0x20, |c, buf| -> R<()> {
         let len = call_full(
             c,
             INPUT_SYNC_PACK_SAMPLE,
@@ -709,14 +698,16 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
     if c.lw(section_man.wrapping_add(SECTION_WAIT_TRANSPORT)) == 0 {
         return Ok(());
     }
-    with_stack(c, 0x80, |c, frame| {
-        let state = c.lw(this.wrapping_add(GS_STATE));
-        let (views, world) = c.read_object::<GameModule, _>(game, |g| (g.view_man, g.world));
-        let cam0 = view_camera(c, views, 0);
-        let focus = c.read_object::<GameCamera, _>(cam0, |g| g.stream_focus_id);
-        let idx = (sx(focus as u32) < 1) as u64;
-        if state == 1 {
-            let cache = world_cache(c, world);
+    let state = c.lw(this.wrapping_add(GS_STATE));
+    let (views, world) = c.read_object::<GameModule, _>(game, |g| (g.view_man, g.world));
+    let cam0 = view_camera(c, views, 0);
+    let focus = c.read_object::<GameCamera, _>(cam0, |g| g.stream_focus_id);
+    let idx = (sx(focus as u32) < 1) as u64;
+    if state == 1 {
+        // The streamer reads the position (never filled here: stale stack words) and
+        // fills the clearance distance, read back right after the call.
+        let cache = world_cache(c, world);
+        let (answered, dist) = lend(c, 0x20, |c, frame| -> R<(u64, u32)> {
             let answered = call_full(
                 c,
                 STREAMER_CLEARANCE,
@@ -731,77 +722,80 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
                     0,
                 ],
             )?;
-            // 0: the view is not in use and no distance was written (the game compares whatever its
-            // stack holds), or the distance is not above 0. Keep waiting.
-            if answered == 0 {
-                return Ok(());
-            }
-            let dist = c.bus.read32(frame.wrapping_add(0x10));
-            let limit = c.bus.read32(gp.wrapping_sub(GP_STREAM_CLEARANCE_LIMIT));
-            if FpuF32(dist).lt(FpuF32(limit)) {
-                return Ok(());
-            }
-            let app = c.lw(gp.wrapping_sub(GP_APP));
-            let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
-            let trans = call_full(
-                c,
-                GAME_MODULE_GET_TRANSITION_MAN,
-                [game, 0, 0, 0, 0, 0, 0, 0],
-            )? as u32;
-            let vt = c.lw(trans.wrapping_add(0x1c)) as u32;
-            let delta = c.lh(vt.wrapping_add(TRANSITION_BUSY_SLOT));
-            let func = c.lw(vt.wrapping_add(TRANSITION_BUSY_SLOT + 4)) as u32;
-            let object = trans.wrapping_add(0x10);
-            let busy = call_full(
-                c,
-                func,
-                [sx(object.wrapping_add(delta as u32)), 0, 0, 0, 0, 0, 0, 0],
-            )?;
-            if busy != 0 {
-                return Ok(());
-            }
-            if c.lw(trans.wrapping_add(0x44)) != 0 {
-                return Ok(());
-            }
-            let engine = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
-            let active = call_full(c, SCRIPT_ENGINE_IS_ACTIVE, [engine, 0, 0, 0, 0, 0, 0, 0])?;
-            if active != 0 {
-                return Ok(());
-            }
-            let engine = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
-            call_full(
-                c,
-                SCRIPT_ENGINE_END_TRANSPORT,
-                [engine, 0, 0, 0, 0, 0, 0, 0],
-            )?;
-            c.sw(section_man.wrapping_add(SECTION_WAIT_TRANSPORT), 0);
-            let location = c.lw(section_man.wrapping_add(SECTION_LOCATION));
-            call_full(
-                c,
-                SECTION_MAN_ACTIVATE,
-                [sx(section_man), location, 7, 0, 0, 0, 0, 0],
-            )?;
-            c.sw(this.wrapping_add(GS_STATE), 2);
+            Ok((answered, c.bus.read32(frame.wrapping_add(0x10))))
+        })?;
+        // 0: the view is not in use and no distance was written (the game compares whatever its
+        // stack holds), or the distance is not above 0. Keep waiting.
+        if answered == 0 {
             return Ok(());
         }
-        if state != 0 {
-            return Ok(());
-        }
-        // State 0: wait for the section to be loaded, then focus the NIS end position.
-        let location = c.lw(section_man.wrapping_add(SECTION_LOCATION));
-        let loaded = call_full(
-            c,
-            SECTION_MAN_IS_LOADED,
-            [sx(section_man), location, 0, 0, 0, 0, 0, 0],
-        )?;
-        if loaded == 0 {
+        let limit = c.bus.read32(gp.wrapping_sub(GP_STREAM_CLEARANCE_LIMIT));
+        if FpuF32(dist).lt(FpuF32(limit)) {
             return Ok(());
         }
         let app = c.lw(gp.wrapping_sub(GP_APP));
-        let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE)) as u32;
-        let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
-        let player = c.read_object::<Ai, _>(ai, |a| a.players[0]);
-        let rider = sx(vbase(c, player.wrapping_add(PLAYER_RIDER)));
+        let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE));
+        let trans = call_full(
+            c,
+            GAME_MODULE_GET_TRANSITION_MAN,
+            [game, 0, 0, 0, 0, 0, 0, 0],
+        )? as u32;
+        let vt = c.lw(trans.wrapping_add(0x1c)) as u32;
+        let delta = c.lh(vt.wrapping_add(TRANSITION_BUSY_SLOT));
+        let func = c.lw(vt.wrapping_add(TRANSITION_BUSY_SLOT + 4)) as u32;
+        let object = trans.wrapping_add(0x10);
+        let busy = call_full(
+            c,
+            func,
+            [sx(object.wrapping_add(delta as u32)), 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        if busy != 0 {
+            return Ok(());
+        }
+        if c.lw(trans.wrapping_add(0x44)) != 0 {
+            return Ok(());
+        }
+        let engine = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
+        let active = call_full(c, SCRIPT_ENGINE_IS_ACTIVE, [engine, 0, 0, 0, 0, 0, 0, 0])?;
+        if active != 0 {
+            return Ok(());
+        }
+        let engine = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
+        call_full(
+            c,
+            SCRIPT_ENGINE_END_TRANSPORT,
+            [engine, 0, 0, 0, 0, 0, 0, 0],
+        )?;
+        c.sw(section_man.wrapping_add(SECTION_WAIT_TRANSPORT), 0);
+        let location = c.lw(section_man.wrapping_add(SECTION_LOCATION));
+        call_full(
+            c,
+            SECTION_MAN_ACTIVATE,
+            [sx(section_man), location, 7, 0, 0, 0, 0, 0],
+        )?;
+        c.sw(this.wrapping_add(GS_STATE), 2);
+        return Ok(());
+    }
+    if state != 0 {
+        return Ok(());
+    }
+    // State 0: wait for the section to be loaded, then focus the NIS end position.
+    let location = c.lw(section_man.wrapping_add(SECTION_LOCATION));
+    let loaded = call_full(
+        c,
+        SECTION_MAN_IS_LOADED,
+        [sx(section_man), location, 0, 0, 0, 0, 0, 0],
+    )?;
+    if loaded == 0 {
+        return Ok(());
+    }
+    let app = c.lw(gp.wrapping_sub(GP_APP));
+    let game = c.lw((app as u32).wrapping_add(APP_GAME_MODULE)) as u32;
+    let ai = c.read_object::<GameModule, _>(game, |g| g.ai);
+    let player = c.read_object::<Ai, _>(ai, |a| a.players[0]);
+    let rider = sx(vbase(c, player.wrapping_add(PLAYER_RIDER)));
+    // The rider fills the start position; the streamer reads it.
+    lend(c, 0x10, |c, frame| {
         call_full(
             c,
             RIDER_GET_EVENT_SWITCH_START_POS,
@@ -815,10 +809,10 @@ pub fn game_state_event_switch_load_update(c: &mut Cpu, self_full: u64) -> R<()>
             c,
             STREAMER_SET_VIEW,
             [sx(streamer(cache)), idx, sx(frame), 0, 0, 0, 0, 0],
-        )?;
-        c.sw(this.wrapping_add(GS_STATE), 1);
-        Ok(())
-    })
+        )
+    })?;
+    c.sw(this.wrapping_add(GS_STATE), 1);
+    Ok(())
 }
 
 // --- Leaf exits (0x00236af0, 0x00237030). ------------------------------------------------------

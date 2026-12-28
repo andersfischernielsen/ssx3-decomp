@@ -15,8 +15,8 @@
 //! memory is bit-exact. No other function here does float arithmetic.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! `GameModule_DrawBezierPatch`'s accepted 0x50-byte scratch frame lent once to its virtual draw
-//! call), stale argument registers for callees that ignore them, VU0/FPU scratch register
+//! the levels and halfwords `GameModule_DrawBezierPatch` lends its virtual draw call,
+//! `scratch::lend`), stale argument registers for callees that ignore them, VU0/FPU scratch register
 //! leftovers (the `f12`/`f13` lanes the old bodies leave at their calls are set), and incidental
 //! `v0` leftovers of void functions (the adapters leave the last callee's `v0` as the old bodies
 //! do, except where a result is written explicitly). Kernel services: none.
@@ -30,6 +30,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::fog::read_fog_man;
 use ssx3_game_base::lens::with_lens_views;
 use ssx3_game_base::race::GameModule;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -135,9 +136,9 @@ const IFACE_SLOT_FN: u32 = 0x0c;
 const RACE_OBJECT_VTABLE: u32 = 0xcc;
 const RACE_OBJECT_SLOT: u32 = 0x28 / 8;
 
-/// The patch scratch-frame size (the old frame; the levels and halfwords live at `+0..+3` and
-/// `+0x10..+0x17`).
-const PATCH_FRAME_BYTES: u32 = 0x50;
+/// The guest memory the patch lends its draw call: the levels at `+0..+3` and the halfwords at
+/// `+0x10..+0x17` (the old frame's offsets).
+const PATCH_LENT: u32 = 0x20;
 
 const NEG_ONE: VuF32 = VuF32(0xbf80_0000);
 /// The limits of the patch levels, 1 and 3.
@@ -170,17 +171,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` (the buffers a register-level callee
-/// reads, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// What `GameModule_BeginBezierPass` works out for the patches of one pass.
@@ -325,7 +315,7 @@ pub(crate) fn draw_bezier_patch(c: &mut Cpu, pass: &BezierPass, record: u64, lis
     let byte13 = c.lbu(table.wrapping_add(level13_i as u32));
     let byte02 = c.lbu(table.wrapping_add(lvl02_i as u32));
 
-    framed(c, PATCH_FRAME_BYTES, |c, buf| {
+    lend(c, PATCH_LENT, |c, buf| {
         c.sw(buf.wrapping_add(0x10), t3);
         c.sb(buf, byte01);
         c.sb(buf.wrapping_add(1), byte23);

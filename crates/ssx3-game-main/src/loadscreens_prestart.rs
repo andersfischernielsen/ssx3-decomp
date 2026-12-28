@@ -15,13 +15,12 @@
 //! `c.eq.s`. `cGameLoadScreen_Unload` sets `f12 = 1.0f` for its volume call, as the old body's
 //! `mtc1` did.
 //!
-//! Scratch bridge under Rule 4: the four render methods and `StartScreen_Enter` /
-//! `cGameLoadScreen_Enter` keep the old frame base as the one-call 12-byte vector scratch handed
-//! to the `sVec3` virtual method; `with_stack` lowers `sp` by the old frame size so the base
-//! address and unwind behavior match.
+//! Lent guest memory (`scratch::lend`): the four render methods and `StartScreen_Enter` /
+//! `cGameLoadScreen_Enter` lend the 12-byte zero vector handed to the `sVec3` virtual method
+//! (`send_zero_vector`).
 //!
-//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the one-call scratch bases above), stale argument lanes for callees that ignore them, the
+//! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
+//! argument lanes for callees that ignore them, the
 //! incoming callee-saved scratch values, and incidental `v0` leftovers of void paths (the
 //! adapters leave the last callee result untouched, except where the function returns a value).
 //! Event delivery at `cGameLoadScreen_Unload`'s loop back edge uses `event_due`/
@@ -35,6 +34,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -202,44 +202,37 @@ fn vslot(c: &mut Cpu, obj: u32, vtable_field: u32, slot: u32) -> (u64, u32) {
     (sx(obj.wrapping_add(delta)), func)
 }
 
-/// Run `f` in the old frame size below `sp`; `sp` is restored on normal completion and left
-/// lowered when a call unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
+/// Send a zero `sVec3` through the graphics manager's vector slot (`send(send_this, &v)`): the
+/// vector is lent guest memory, read by the callee through its address.
+fn send_zero_vector(c: &mut Cpu, send_this: u64, send: u32) -> R<u64> {
+    lend(c, 0x10, |c, v| {
+        c.sw(v, 0);
+        c.sw(v.wrapping_add(4), 0);
+        c.sw(v.wrapping_add(8), 0);
+        call_full(c, send, [send_this, sx(v), 0, 0, 0, 0, 0, 0])
+    })
 }
 
 /// The shared `PreStartScreen_Render` / `InitLoadScreen_Render` / `cPreGameLoadScreen_Render` /
 /// `cPreFELoadScreen_Render` body: if the graphics manager's active query is nonzero, push a
 /// zero vector, draw the load indicator and finish the frame; return 1 when drawn.
 fn fe_load_screen_render(c: &mut Cpu) -> R<u32> {
-    with_stack(c, 0x20, |c, base| {
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        let (active_this, active) = vslot(c, gfx, GFX_VTABLE, VT_ACTIVE);
-        let is_active = call_full(c, active, [active_this, 0, 0, 0, 0, 0, 0, 0])?;
-        if is_active == 0 {
-            return Ok(0);
-        }
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        let (send_this, send) = vslot(c, gfx, GFX_VTABLE, VT_VEC_SEND);
-        c.sw(base, 0);
-        c.sw(base.wrapping_add(4), 0);
-        c.sw(base.wrapping_add(8), 0);
-        call_full(c, send, [send_this, sx(base), 0, 0, 0, 0, 0, 0])?;
-        let app = gp_ptr(c, GP_APP);
-        let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
-        call_full(c, LOAD_INDICATOR_RENDER, [sx(loader), 0, 0, 0, 0, 0, 0, 0])?;
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        let (end_this, end) = vslot(c, gfx, GFX_VTABLE, VT_FRAME_BEGIN);
-        call_full(c, end, [end_this, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(1)
-    })
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    let (active_this, active) = vslot(c, gfx, GFX_VTABLE, VT_ACTIVE);
+    let is_active = call_full(c, active, [active_this, 0, 0, 0, 0, 0, 0, 0])?;
+    if is_active == 0 {
+        return Ok(0);
+    }
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    let (send_this, send) = vslot(c, gfx, GFX_VTABLE, VT_VEC_SEND);
+    send_zero_vector(c, send_this, send)?;
+    let app = gp_ptr(c, GP_APP);
+    let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
+    call_full(c, LOAD_INDICATOR_RENDER, [sx(loader), 0, 0, 0, 0, 0, 0, 0])?;
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    let (end_this, end) = vslot(c, gfx, GFX_VTABLE, VT_FRAME_BEGIN);
+    call_full(c, end, [end_this, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(1)
 }
 
 /// The three load-screen `TryExit`s: set the done flag (`done_off`) and return whether the load
@@ -263,38 +256,36 @@ fn load_screen_update(
     steps: (i32, i32),
     spawn: impl FnOnce(&mut Cpu) -> R<()>,
 ) -> R<()> {
-    with_stack(c, 0x20, |c, _| {
-        let app = gp_ptr(c, GP_APP);
-        let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
-        call_full(c, LOAD_INDICATOR_ADVANCE, [sx(loader), 0, 0, 0, 0, 0, 0, 0])?;
-        let fade_in = rd32(c, this.wrapping_add(field)) == 0;
-        let app = gp_ptr(c, GP_APP);
-        let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
-        if fade_in {
-            let step = gp_f(c, steps.1);
-            let cur = rd_f(c, loader.wrapping_add(LOADER_LEVEL));
-            let sum = cur + step;
-            let clamp = FpuF32::ONE.lt(sum);
-            c.sw(loader.wrapping_add(LOADER_LEVEL), sum.0 as u64);
-            if clamp {
-                c.sw(loader.wrapping_add(LOADER_LEVEL), FpuF32::ONE.0 as u64);
-            }
-        } else {
-            let step = gp_f(c, steps.0);
-            let cur = rd_f(c, loader.wrapping_add(LOADER_LEVEL));
-            let out = cur - step;
-            let clamp = out.lt(FpuF32::ZERO);
-            c.sw(loader.wrapping_add(LOADER_LEVEL), out.0 as u64);
-            if clamp {
-                c.sw(loader.wrapping_add(LOADER_LEVEL), FpuF32::ZERO.0 as u64);
-            }
+    let app = gp_ptr(c, GP_APP);
+    let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
+    call_full(c, LOAD_INDICATOR_ADVANCE, [sx(loader), 0, 0, 0, 0, 0, 0, 0])?;
+    let fade_in = rd32(c, this.wrapping_add(field)) == 0;
+    let app = gp_ptr(c, GP_APP);
+    let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
+    if fade_in {
+        let step = gp_f(c, steps.1);
+        let cur = rd_f(c, loader.wrapping_add(LOADER_LEVEL));
+        let sum = cur + step;
+        let clamp = FpuF32::ONE.lt(sum);
+        c.sw(loader.wrapping_add(LOADER_LEVEL), sum.0 as u64);
+        if clamp {
+            c.sw(loader.wrapping_add(LOADER_LEVEL), FpuF32::ONE.0 as u64);
         }
-        let app = gp_ptr(c, GP_APP);
-        if rd32(c, app.wrapping_add(APP_NEXT_MODULE)) == 0 {
-            spawn(c)?;
+    } else {
+        let step = gp_f(c, steps.0);
+        let cur = rd_f(c, loader.wrapping_add(LOADER_LEVEL));
+        let out = cur - step;
+        let clamp = out.lt(FpuF32::ZERO);
+        c.sw(loader.wrapping_add(LOADER_LEVEL), out.0 as u64);
+        if clamp {
+            c.sw(loader.wrapping_add(LOADER_LEVEL), FpuF32::ZERO.0 as u64);
         }
-        Ok(())
-    })
+    }
+    let app = gp_ptr(c, GP_APP);
+    if rd32(c, app.wrapping_add(APP_NEXT_MODULE)) == 0 {
+        spawn(c)?;
+    }
+    Ok(())
 }
 
 // --- PreStartScreen_Update (0x00232348). -------------------------------------------------------
@@ -305,75 +296,72 @@ fn load_screen_update(
 /// (`+0x2ee8 > 0`) ask the two loading helpers whether to mark the queued module ready
 /// (`module + 4 = 1`).
 pub fn pre_start_screen_update(c: &mut Cpu, this: u32) -> R<()> {
-    with_stack(c, 0x30, |c, _| {
+    let app = gp_ptr(c, GP_APP);
+    let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
+    call_full(c, LOAD_INDICATOR_ADVANCE, [sx(loader), 0, 0, 0, 0, 0, 0, 0])?;
+
+    let app = gp_ptr(c, GP_APP);
+    let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
+    let step = gp_f(c, GP_LOADER_STEP);
+    let cur = rd_f(c, loader.wrapping_add(LOADER_LEVEL));
+    let sum = cur + step;
+    let clamp = FpuF32::ONE.lt(sum);
+    c.sw(loader.wrapping_add(LOADER_LEVEL), sum.0 as u64);
+    if clamp {
+        c.sw(loader.wrapping_add(LOADER_LEVEL), FpuF32::ONE.0 as u64);
+    }
+
+    // Spawn the pre-start module when the app has none, then load the timer (the old body
+    // loads f1 after either path).
+    let app = gp_ptr(c, GP_APP);
+    if rd32(c, app.wrapping_add(APP_NEXT_MODULE)) == 0 {
+        let module_full = call_full(c, MEM_ALLOC, [0xc, sx(0x0047_b8c8), 0x100, 0, 0, 0, 0, 0])?;
+        let module = module_full as u32;
         let app = gp_ptr(c, GP_APP);
-        let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
-        call_full(c, LOAD_INDICATOR_ADVANCE, [sx(loader), 0, 0, 0, 0, 0, 0, 0])?;
+        c.sw(module.wrapping_add(PRESTART_MODULE_STATE), 0);
+        c.sw(module, PRE_START_MODULE_VTABLE as u64);
+        c.sw(module.wrapping_add(PRESTART_NEXT), 0);
+        c.sw(this.wrapping_add(PRESTART_NEXT), module_full);
+        call_full(
+            c,
+            APP_SET_NEXT_MODULE,
+            [sx(app), module_full, 0, 0, 0, 0, 0, 0],
+        )?;
+    }
 
-        let app = gp_ptr(c, GP_APP);
-        let loader = rd32(c, app.wrapping_add(APP_LOAD_INDICATOR));
-        let step = gp_f(c, GP_LOADER_STEP);
-        let cur = rd_f(c, loader.wrapping_add(LOADER_LEVEL));
-        let sum = cur + step;
-        let clamp = FpuF32::ONE.lt(sum);
-        c.sw(loader.wrapping_add(LOADER_LEVEL), sum.0 as u64);
-        if clamp {
-            c.sw(loader.wrapping_add(LOADER_LEVEL), FpuF32::ONE.0 as u64);
-        }
+    let timer = rd_f(c, this.wrapping_add(PRESTART_TIMER));
+    let step = gp_f(c, GP_TIMER_STEP);
+    let pad = gp_ptr(c, GP_PAD_QUEUE);
+    let timer = timer + step;
+    c.sw(this.wrapping_add(PRESTART_TIMER), timer.0 as u64);
+    let loading = c.lw(pad.wrapping_add(PAD_LOADING_COUNT)) as i64;
+    if loading <= 0 {
+        return Ok(());
+    }
 
-        // Spawn the pre-start module when the app has none, then load the timer (the old body
-        // loads f1 after either path).
-        let app = gp_ptr(c, GP_APP);
-        if rd32(c, app.wrapping_add(APP_NEXT_MODULE)) == 0 {
-            let module_full =
-                call_full(c, MEM_ALLOC, [0xc, sx(0x0047_b8c8), 0x100, 0, 0, 0, 0, 0])?;
-            let module = module_full as u32;
-            let app = gp_ptr(c, GP_APP);
-            c.sw(module.wrapping_add(PRESTART_MODULE_STATE), 0);
-            c.sw(module, PRE_START_MODULE_VTABLE as u64);
-            c.sw(module.wrapping_add(PRESTART_NEXT), 0);
-            c.sw(this.wrapping_add(PRESTART_NEXT), module_full);
-            call_full(
-                c,
-                APP_SET_NEXT_MODULE,
-                [sx(app), module_full, 0, 0, 0, 0, 0, 0],
-            )?;
-        }
+    let extra = gp_f(c, GP_TIMER_EXTRA);
+    let timer = timer + extra;
+    c.sw(this.wrapping_add(PRESTART_TIMER), timer.0 as u64);
+    let r = call_full(c, FUNC_326CA0, [sx(pad), 0, 0, 0, 0, 0, 0, 0])?;
+    if (r as i64) < 11 {
+        return Ok(());
+    }
 
-        let timer = rd_f(c, this.wrapping_add(PRESTART_TIMER));
-        let step = gp_f(c, GP_TIMER_STEP);
-        let pad = gp_ptr(c, GP_PAD_QUEUE);
-        let timer = timer + step;
-        c.sw(this.wrapping_add(PRESTART_TIMER), timer.0 as u64);
-        let loading = c.lw(pad.wrapping_add(PAD_LOADING_COUNT)) as i64;
-        if loading <= 0 {
-            return Ok(());
-        }
-
-        let extra = gp_f(c, GP_TIMER_EXTRA);
-        let timer = timer + extra;
-        c.sw(this.wrapping_add(PRESTART_TIMER), timer.0 as u64);
-        let r = call_full(c, FUNC_326CA0, [sx(pad), 0, 0, 0, 0, 0, 0, 0])?;
-        if (r as i64) < 11 {
-            return Ok(());
-        }
-
-        let pad = gp_ptr(c, GP_PAD_QUEUE);
-        let res1 = call_full(c, FUNC_326CC8, [sx(pad), 0, 0, 0, 0, 0, 0, 0])?;
-        let v1 = rd_f(c, (res1 as u32).wrapping_add(0x20));
-        if v1.eq_s(FpuF32::ZERO) {
-            return Ok(());
-        }
-        let pad = gp_ptr(c, GP_PAD_QUEUE);
-        let res2 = call_full(c, FUNC_326CC8, [sx(pad), 0, 0, 0, 0, 0, 0, 0])?;
-        let v2 = rd_f(c, (res2 as u32).wrapping_add(0x28));
-        if v2.eq_s(FpuF32::ZERO) {
-            return Ok(());
-        }
-        let next = rd32(c, this.wrapping_add(PRESTART_NEXT));
-        c.sw(next.wrapping_add(PRESTART_MODULE_STATE), 1);
-        Ok(())
-    })
+    let pad = gp_ptr(c, GP_PAD_QUEUE);
+    let res1 = call_full(c, FUNC_326CC8, [sx(pad), 0, 0, 0, 0, 0, 0, 0])?;
+    let v1 = rd_f(c, (res1 as u32).wrapping_add(0x20));
+    if v1.eq_s(FpuF32::ZERO) {
+        return Ok(());
+    }
+    let pad = gp_ptr(c, GP_PAD_QUEUE);
+    let res2 = call_full(c, FUNC_326CC8, [sx(pad), 0, 0, 0, 0, 0, 0, 0])?;
+    let v2 = rd_f(c, (res2 as u32).wrapping_add(0x28));
+    if v2.eq_s(FpuF32::ZERO) {
+        return Ok(());
+    }
+    let next = rd32(c, this.wrapping_add(PRESTART_NEXT));
+    c.sw(next.wrapping_add(PRESTART_MODULE_STATE), 1);
+    Ok(())
 }
 
 // --- PreStartScreen_Render (0x00232488). ------------------------------------------------------
@@ -397,15 +385,13 @@ pub fn pre_start_screen_try_exit(c: &mut Cpu, this: u32) -> u32 {
 
 /// `InitLoadScreen` deleting destructor (vtable at `+0`, delete when bit 0 of `flags` is set).
 pub fn init_load_screen_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
-    with_stack(c, 0x10, |c, _| {
-        let this = this_full as u32;
-        let flag = flags_full & 1;
-        c.sw(this, INIT_LOAD_SCREEN_VTABLE as u64);
-        if flag != 0 {
-            call_full(c, OPERATOR_DELETE, [this_full, flag, 0, 0, 0, 0, 0, 0])?;
-        }
-        Ok(())
-    })
+    let this = this_full as u32;
+    let flag = flags_full & 1;
+    c.sw(this, INIT_LOAD_SCREEN_VTABLE as u64);
+    if flag != 0 {
+        call_full(c, OPERATOR_DELETE, [this_full, flag, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
 }
 
 // --- InitLoadScreen_Update (0x00232588). -------------------------------------------------------
@@ -474,30 +460,26 @@ pub fn c_pre_fe_load_screen_ctor(c: &mut Cpu, this_full: u64) -> u64 {
 
 /// `cPreGameLoadScreen` deleting destructor (vtable at `+0`).
 pub fn c_pre_game_load_screen_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
-    with_stack(c, 0x10, |c, _| {
-        let this = this_full as u32;
-        let flag = flags_full & 1;
-        c.sw(this, INIT_LOAD_SCREEN_VTABLE as u64);
-        if flag != 0 {
-            call_full(c, OPERATOR_DELETE, [this_full, flag, 0, 0, 0, 0, 0, 0])?;
-        }
-        Ok(())
-    })
+    let this = this_full as u32;
+    let flag = flags_full & 1;
+    c.sw(this, INIT_LOAD_SCREEN_VTABLE as u64);
+    if flag != 0 {
+        call_full(c, OPERATOR_DELETE, [this_full, flag, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
 }
 
 // --- cPreFELoadScreen_dtor (0x00232780). -------------------------------------------------------
 
 /// `cPreFELoadScreen` deleting destructor (vtable at `+0`).
 pub fn c_pre_fe_load_screen_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<()> {
-    with_stack(c, 0x10, |c, _| {
-        let this = this_full as u32;
-        let flag = flags_full & 1;
-        c.sw(this, INIT_LOAD_SCREEN_VTABLE as u64);
-        if flag != 0 {
-            call_full(c, OPERATOR_DELETE, [this_full, flag, 0, 0, 0, 0, 0, 0])?;
-        }
-        Ok(())
-    })
+    let this = this_full as u32;
+    let flag = flags_full & 1;
+    c.sw(this, INIT_LOAD_SCREEN_VTABLE as u64);
+    if flag != 0 {
+        call_full(c, OPERATOR_DELETE, [this_full, flag, 0, 0, 0, 0, 0, 0])?;
+    }
+    Ok(())
 }
 
 // --- cPreGameLoadScreen_TryExit (0x002327b0). --------------------------------------------------
@@ -598,91 +580,89 @@ pub fn c_pre_fe_load_screen_update(c: &mut Cpu, this: u32) -> R<()> {
 /// 0 the 0x248-byte memory-card state through `0x186a08`, 2 a 0x48-byte plain `UIState` with
 /// v-table `0x47ca18`, anything else none.
 pub fn start_screen_load(c: &mut Cpu, this: u32) -> R<()> {
-    with_stack(c, 0x30, |c, _| {
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        let (load_this, load) = vslot(c, gfx, GFX_VTABLE, VT_LOAD_SCREEN);
-        call_full(c, load, [load_this, 0x100, 0, 0, 0, 0, 0, 0])?;
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    let (load_this, load) = vslot(c, gfx, GFX_VTABLE, VT_LOAD_SCREEN);
+    call_full(c, load, [load_this, 0x100, 0, 0, 0, 0, 0, 0])?;
 
-        let alloc = call_full(c, MEM_ALLOC, [0x70, sx(0x0047_b698), 0x100, 0, 0, 0, 0, 0])?;
-        let ui_full = call_full(c, UI_ENGINE_CTOR, [alloc, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(START_ENGINE), ui_full);
+    let alloc = call_full(c, MEM_ALLOC, [0x70, sx(0x0047_b698), 0x100, 0, 0, 0, 0, 0])?;
+    let ui_full = call_full(c, UI_ENGINE_CTOR, [alloc, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(this.wrapping_add(START_ENGINE), ui_full);
+    call_full(
+        c,
+        UI_ENGINE_LOAD_FILE,
+        [ui_full, sx(0x0047_b9e0), 0, 0, 0, 0, 0, 0],
+    )?;
+
+    let app = gp_ptr(c, GP_APP);
+    let ui = rd32(c, this.wrapping_add(START_ENGINE));
+    let locale = rd32(c, app.wrapping_add(APP_LOCALE));
+    c.sw(ui.wrapping_add(UI_LOCALE), locale as u64);
+
+    let node_full = call_full(c, MEM_ALLOC, [0x1c, sx(0x0047_b9f0), 0x100, 0, 0, 0, 0, 0])?;
+    let node = node_full as u32;
+    let ui = rd32(c, this.wrapping_add(START_ENGINE));
+    c.sb(node.wrapping_add(UI_NODE_BYTE), 0);
+    c.sw(
+        node.wrapping_add(UI_NODE_VTABLE),
+        START_UI_NODE_VTABLE as u64,
+    );
+    c.sw(node.wrapping_add(UI_NODE_F18), 0);
+    c.sw(node.wrapping_add(UI_NODE_F0C), 0);
+    c.sw(node.wrapping_add(UI_NODE_F10), 0);
+    c.sw(node.wrapping_add(UI_NODE_F14), 0);
+    c.sw(ui.wrapping_add(UI_NODE), node_full);
+
+    let app = gp_ptr(c, GP_APP);
+    let ui = rd32(c, this.wrapping_add(START_ENGINE));
+    let fonts = rd32(c, app.wrapping_add(APP_FONTS));
+    c.sw(ui.wrapping_add(UI_FONTS), fonts as u64);
+
+    let mode = rd32(c, this.wrapping_add(START_MODE));
+    if mode == 0 {
+        let state_full = call_full(c, MEM_ALLOC, [0x248, sx(0x0047_b978), 0, 0, 0, 0, 0, 0])?;
+        let ui = rd32(c, this.wrapping_add(START_ENGINE));
+        let item_full = call_full(c, FUNC_00186A08, [state_full, sx(ui), 0, 0, 0, 0, 0, 0])?;
+        let ui = rd32(c, this.wrapping_add(START_ENGINE));
         call_full(
             c,
-            UI_ENGINE_LOAD_FILE,
-            [ui_full, sx(0x0047_b9e0), 0, 0, 0, 0, 0, 0],
+            UI_STATE_MGR_PUSH,
+            [
+                sx(ui.wrapping_add(UI_STATE_STACK)),
+                item_full,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
         )?;
-
-        let app = gp_ptr(c, GP_APP);
+    } else if mode == 2 {
+        let state_full = call_full(c, MEM_ALLOC, [0x48, sx(0x0047_ba00), 0, 0, 0, 0, 0, 0])?;
         let ui = rd32(c, this.wrapping_add(START_ENGINE));
-        let locale = rd32(c, app.wrapping_add(APP_LOCALE));
-        c.sw(ui.wrapping_add(UI_LOCALE), locale as u64);
-
-        let node_full = call_full(c, MEM_ALLOC, [0x1c, sx(0x0047_b9f0), 0x100, 0, 0, 0, 0, 0])?;
-        let node = node_full as u32;
+        call_full(c, UI_STATE_CTOR, [state_full, sx(ui), 0, 0, 0, 0, 0, 0])?;
         let ui = rd32(c, this.wrapping_add(START_ENGINE));
-        c.sb(node.wrapping_add(UI_NODE_BYTE), 0);
+        let state = state_full as u32;
         c.sw(
-            node.wrapping_add(UI_NODE_VTABLE),
-            START_UI_NODE_VTABLE as u64,
+            state.wrapping_add(UI_STATE_VTABLE),
+            START_UI_STATE_VTABLE as u64,
         );
-        c.sw(node.wrapping_add(UI_NODE_F18), 0);
-        c.sw(node.wrapping_add(UI_NODE_F0C), 0);
-        c.sw(node.wrapping_add(UI_NODE_F10), 0);
-        c.sw(node.wrapping_add(UI_NODE_F14), 0);
-        c.sw(ui.wrapping_add(UI_NODE), node_full);
-
-        let app = gp_ptr(c, GP_APP);
-        let ui = rd32(c, this.wrapping_add(START_ENGINE));
-        let fonts = rd32(c, app.wrapping_add(APP_FONTS));
-        c.sw(ui.wrapping_add(UI_FONTS), fonts as u64);
-
-        let mode = rd32(c, this.wrapping_add(START_MODE));
-        if mode == 0 {
-            let state_full = call_full(c, MEM_ALLOC, [0x248, sx(0x0047_b978), 0, 0, 0, 0, 0, 0])?;
-            let ui = rd32(c, this.wrapping_add(START_ENGINE));
-            let item_full = call_full(c, FUNC_00186A08, [state_full, sx(ui), 0, 0, 0, 0, 0, 0])?;
-            let ui = rd32(c, this.wrapping_add(START_ENGINE));
-            call_full(
-                c,
-                UI_STATE_MGR_PUSH,
-                [
-                    sx(ui.wrapping_add(UI_STATE_STACK)),
-                    item_full,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-        } else if mode == 2 {
-            let state_full = call_full(c, MEM_ALLOC, [0x48, sx(0x0047_ba00), 0, 0, 0, 0, 0, 0])?;
-            let ui = rd32(c, this.wrapping_add(START_ENGINE));
-            call_full(c, UI_STATE_CTOR, [state_full, sx(ui), 0, 0, 0, 0, 0, 0])?;
-            let ui = rd32(c, this.wrapping_add(START_ENGINE));
-            let state = state_full as u32;
-            c.sw(
-                state.wrapping_add(UI_STATE_VTABLE),
-                START_UI_STATE_VTABLE as u64,
-            );
-            call_full(
-                c,
-                UI_STATE_MGR_PUSH,
-                [
-                    sx(ui.wrapping_add(UI_STATE_STACK)),
-                    state_full,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    0,
-                ],
-            )?;
-        }
-        Ok(())
-    })
+        call_full(
+            c,
+            UI_STATE_MGR_PUSH,
+            [
+                sx(ui.wrapping_add(UI_STATE_STACK)),
+                state_full,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )?;
+    }
+    Ok(())
 }
 
 // --- StartScreen_Enter (0x00232c98). -----------------------------------------------------------
@@ -691,21 +671,16 @@ pub fn start_screen_load(c: &mut Cpu, this: u32) -> R<()> {
 /// clear the screen frame counter and the three exit flags, then send a zero vector through the
 /// graphics manager's `v15` slot.
 pub fn start_screen_enter(c: &mut Cpu, this: u32) -> R<()> {
-    with_stack(c, 0x30, |c, base| {
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        call_full(c, FUNC_369FF8, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(this.wrapping_add(START_FRAMES), 0);
-        c.sw(gp_at(c, GP_EXIT_FLAG_4324), 0);
-        c.sw(gp_at(c, GP_EXIT_FLAG_45D8), 0);
-        c.sw(gp_at(c, GP_EXIT_FLAG_43C8), 0);
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        let (send_this, send) = vslot(c, gfx, GFX_VTABLE, VT_VEC_SEND);
-        c.sw(base, 0);
-        c.sw(base.wrapping_add(4), 0);
-        c.sw(base.wrapping_add(8), 0);
-        call_full(c, send, [send_this, sx(base), 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    call_full(c, FUNC_369FF8, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(this.wrapping_add(START_FRAMES), 0);
+    c.sw(gp_at(c, GP_EXIT_FLAG_4324), 0);
+    c.sw(gp_at(c, GP_EXIT_FLAG_45D8), 0);
+    c.sw(gp_at(c, GP_EXIT_FLAG_43C8), 0);
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    let (send_this, send) = vslot(c, gfx, GFX_VTABLE, VT_VEC_SEND);
+    send_zero_vector(c, send_this, send)?;
+    Ok(())
 }
 
 // --- StartScreen_TryExit (0x00232cf8). ---------------------------------------------------------
@@ -713,9 +688,7 @@ pub fn start_screen_enter(c: &mut Cpu, this: u32) -> R<()> {
 /// `int StartScreen_TryExit(StartScreen* self)` (0x00232cf8): forward to `AppModule_TryExit`
 /// (`0x231cf0`) and return its whole 64-bit result.
 pub fn start_screen_try_exit(c: &mut Cpu, this_full: u64) -> R<u64> {
-    with_stack(c, 0x10, |c, _| {
-        call_full(c, APP_MODULE_TRY_EXIT, [this_full, 0, 0, 0, 0, 0, 0, 0])
-    })
+    call_full(c, APP_MODULE_TRY_EXIT, [this_full, 0, 0, 0, 0, 0, 0, 0])
 }
 
 // --- StartScreen_Update (0x00232d18). ----------------------------------------------------------
@@ -723,15 +696,13 @@ pub fn start_screen_try_exit(c: &mut Cpu, this_full: u64) -> R<u64> {
 /// `void StartScreen_Update(StartScreen* self)` (0x00232d18): run the app module update, update
 /// the screen's UI engine (`+0xc` if set) and increment the frame counter at `+0x14`.
 pub fn start_screen_update(c: &mut Cpu, this_full: u64) -> R<()> {
-    with_stack(c, 0x20, |c, _| {
-        let this = this_full as u32;
-        call_full(c, APP_MODULE_UPDATE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let engine = rd32(c, this.wrapping_add(START_ENGINE));
-        call_full(c, UI_ENGINE_UPDATE, [sx(engine), 0, 0, 0, 0, 0, 0, 0])?;
-        let frames = rd32(c, this.wrapping_add(START_FRAMES)).wrapping_add(1);
-        c.sw(this.wrapping_add(START_FRAMES), frames as u64);
-        Ok(())
-    })
+    let this = this_full as u32;
+    call_full(c, APP_MODULE_UPDATE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let engine = rd32(c, this.wrapping_add(START_ENGINE));
+    call_full(c, UI_ENGINE_UPDATE, [sx(engine), 0, 0, 0, 0, 0, 0, 0])?;
+    let frames = rd32(c, this.wrapping_add(START_FRAMES)).wrapping_add(1);
+    c.sw(this.wrapping_add(START_FRAMES), frames as u64);
+    Ok(())
 }
 
 // --- StartScreen_Unload (0x00232d50). ----------------------------------------------------------
@@ -740,19 +711,17 @@ pub fn start_screen_update(c: &mut Cpu, this_full: u64) -> R<()> {
 /// `v19`, release the screen's UI engine (`+0xc`) with flag 3 when present and clear it, then
 /// tear down the world (`0x36a020`).
 pub fn start_screen_unload(c: &mut Cpu, this: u32) -> R<()> {
-    with_stack(c, 0x20, |c, _| {
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        let (v19_this, v19) = vslot(c, gfx, GFX_VTABLE, VT_FRAME_END);
-        call_full(c, v19, [v19_this, 0, 0, 0, 0, 0, 0, 0])?;
-        let engine = rd32(c, this.wrapping_add(START_ENGINE));
-        if engine != 0 {
-            call_full(c, UI_ENGINE_RELEASE, [sx(engine), 3, 0, 0, 0, 0, 0, 0])?;
-        }
-        c.sw(this.wrapping_add(START_ENGINE), 0);
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        call_full(c, FUNC_36A020, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    let (v19_this, v19) = vslot(c, gfx, GFX_VTABLE, VT_FRAME_END);
+    call_full(c, v19, [v19_this, 0, 0, 0, 0, 0, 0, 0])?;
+    let engine = rd32(c, this.wrapping_add(START_ENGINE));
+    if engine != 0 {
+        call_full(c, UI_ENGINE_RELEASE, [sx(engine), 3, 0, 0, 0, 0, 0, 0])?;
+    }
+    c.sw(this.wrapping_add(START_ENGINE), 0);
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    call_full(c, FUNC_36A020, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(())
 }
 
 // --- StartScreen_Render (0x00232da8). ----------------------------------------------------------
@@ -762,23 +731,21 @@ pub fn start_screen_unload(c: &mut Cpu, this: u32) -> R<()> {
 /// finish the frame, and return 1; otherwise return 0.
 pub fn start_screen_render(c: &mut Cpu, this_full: u64) -> R<u32> {
     let this = this_full as u32;
-    with_stack(c, 0x20, |c, _| {
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        let (active_this, active) = vslot(c, gfx, GFX_VTABLE, VT_ACTIVE);
-        let is_active = call_full(c, active, [active_this, 0, 0, 0, 0, 0, 0, 0])?;
-        if is_active == 0 {
-            return Ok(0);
-        }
-        let fade = call_full(c, APP_MODULE_RENDER_FADE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        if fade == 0 {
-            let engine = rd32(c, this.wrapping_add(START_ENGINE));
-            call_full(c, UI_ENGINE_HIDE, [sx(engine), 0, 0, 0, 0, 0, 0, 0])?;
-        }
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        let (end_this, end) = vslot(c, gfx, GFX_VTABLE, VT_FRAME_BEGIN);
-        call_full(c, end, [end_this, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(1)
-    })
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    let (active_this, active) = vslot(c, gfx, GFX_VTABLE, VT_ACTIVE);
+    let is_active = call_full(c, active, [active_this, 0, 0, 0, 0, 0, 0, 0])?;
+    if is_active == 0 {
+        return Ok(0);
+    }
+    let fade = call_full(c, APP_MODULE_RENDER_FADE, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    if fade == 0 {
+        let engine = rd32(c, this.wrapping_add(START_ENGINE));
+        call_full(c, UI_ENGINE_HIDE, [sx(engine), 0, 0, 0, 0, 0, 0, 0])?;
+    }
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    let (end_this, end) = vslot(c, gfx, GFX_VTABLE, VT_FRAME_BEGIN);
+    call_full(c, end, [end_this, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(1)
 }
 
 // --- cGameLoadScreen_Enter (0x00233260). ------------------------------------------------------
@@ -788,22 +755,17 @@ pub fn start_screen_render(c: &mut Cpu, this_full: u64) -> R<u32> {
 /// graphics manager's `v15` slot, then start the loading-screen audio loop (`0x28f768` with
 /// the interface returned by `0x28b180`).
 pub fn c_game_load_screen_enter(c: &mut Cpu) -> R<()> {
-    with_stack(c, 0x20, |c, base| {
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        call_full(c, FUNC_369FF8, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
-        let app = gp_ptr(c, GP_APP);
-        call_full(c, SSX_APP_START_GAME_LOAD, [sx(app), 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(gp_at(c, GP_EXIT_FLAG_4324), 0);
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        let (send_this, send) = vslot(c, gfx, GFX_VTABLE, VT_VEC_SEND);
-        c.sw(base, 0);
-        c.sw(base.wrapping_add(4), 0);
-        c.sw(base.wrapping_add(8), 0);
-        call_full(c, send, [send_this, sx(base), 0, 0, 0, 0, 0, 0])?;
-        let audio = call_full(c, AUDIO_GET, [0; 8])?;
-        call_full(c, AUDIO_FUNC_28F768, [audio, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    call_full(c, FUNC_369FF8, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
+    let app = gp_ptr(c, GP_APP);
+    call_full(c, SSX_APP_START_GAME_LOAD, [sx(app), 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(gp_at(c, GP_EXIT_FLAG_4324), 0);
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    let (send_this, send) = vslot(c, gfx, GFX_VTABLE, VT_VEC_SEND);
+    send_zero_vector(c, send_this, send)?;
+    let audio = call_full(c, AUDIO_GET, [0; 8])?;
+    call_full(c, AUDIO_FUNC_28F768, [audio, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(())
 }
 
 // --- cGameLoadScreen_Unload (0x002332e8). -----------------------------------------------------
@@ -813,40 +775,38 @@ pub fn c_game_load_screen_enter(c: &mut Cpu) -> R<()> {
 /// two sub-objects at `+0x10`/`+0x14` through the graphics manager's `v50` when present, tear
 /// down the world (`0x36a020`), then stop the loading-screen audio loop at volume `f12 = 1.0f`.
 pub fn c_game_load_screen_unload(c: &mut Cpu, this: u32) -> R<()> {
-    with_stack(c, 0x30, |c, _| {
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    let (v19_this, v19) = vslot(c, gfx, GFX_VTABLE, VT_FRAME_END);
+    call_full(c, v19, [v19_this, 0, 0, 0, 0, 0, 0, 0])?;
+    let engine = rd32(c, this.wrapping_add(SCREEN_UI));
+    if engine != 0 {
+        call_full(c, UI_ENGINE_RELEASE, [sx(engine), 3, 0, 0, 0, 0, 0, 0])?;
+    }
+    let mut slot = this.wrapping_add(SCREEN_SUB_0);
+    let mut remaining: u32 = (SCREEN_SUB_1 - SCREEN_SUB_0) / 4;
+    loop {
+        let obj = rd32(c, slot);
         let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        let (v19_this, v19) = vslot(c, gfx, GFX_VTABLE, VT_FRAME_END);
-        call_full(c, v19, [v19_this, 0, 0, 0, 0, 0, 0, 0])?;
-        let engine = rd32(c, this.wrapping_add(SCREEN_UI));
-        if engine != 0 {
-            call_full(c, UI_ENGINE_RELEASE, [sx(engine), 3, 0, 0, 0, 0, 0, 0])?;
+        if obj != 0 {
+            let (v50_this, v50) = vslot(c, gfx, GFX_VTABLE, VT_UNLOAD_OBJECT);
+            call_full(c, v50, [v50_this, sx(obj), 0, 0, 0, 0, 0, 0])?;
         }
-        let mut slot = this.wrapping_add(SCREEN_SUB_0);
-        let mut remaining: u32 = (SCREEN_SUB_1 - SCREEN_SUB_0) / 4;
-        loop {
-            let obj = rd32(c, slot);
-            let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-            if obj != 0 {
-                let (v50_this, v50) = vslot(c, gfx, GFX_VTABLE, VT_UNLOAD_OBJECT);
-                call_full(c, v50, [v50_this, sx(obj), 0, 0, 0, 0, 0, 0])?;
-            }
-            remaining = remaining.wrapping_sub(1);
-            let more = (sx(remaining) as i64) >= 0;
-            slot = slot.wrapping_add(4);
-            if !more {
-                break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0023_3330);
-            }
+        remaining = remaining.wrapping_sub(1);
+        let more = (sx(remaining) as i64) >= 0;
+        slot = slot.wrapping_add(4);
+        if !more {
+            break;
         }
-        let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
-        call_full(c, FUNC_36A020, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
-        let audio = call_full(c, AUDIO_GET, [0; 8])?;
-        c.f[12] = FpuF32::ONE.0;
-        call_full(c, AUDIO_FUNC_28FA98, [audio, 0, 0, 0, 0, 0, 0, 0])?;
-        Ok(())
-    })
+        if event_due(c) {
+            deliver_event_here(c, 0x0023_3330);
+        }
+    }
+    let gfx = gp_ptr(c, GP_GRAPHICS_MAN);
+    call_full(c, FUNC_36A020, [sx(gfx), 0, 0, 0, 0, 0, 0, 0])?;
+    let audio = call_full(c, AUDIO_GET, [0; 8])?;
+    c.f[12] = FpuF32::ONE.0;
+    call_full(c, AUDIO_FUNC_28FA98, [audio, 0, 0, 0, 0, 0, 0, 0])?;
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

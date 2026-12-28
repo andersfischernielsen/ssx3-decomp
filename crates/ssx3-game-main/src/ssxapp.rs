@@ -9,18 +9,18 @@
 //! so the call logs match the generated bodies'. Floats: `CrowdMan2d_SpawnSprites`
 //! computes the two random scalars with `FpuF32` (the old `sub.s`/`add.s` order)
 //! and the three vector combinations with `VuF32` (the old VU0 `vmul`/`vadd`
-//! lane operations); its sprite quad is typed-owned scratch in the old `0x110`
-//! frame, written once and lent to the single `CrowdMan2d_AddSprite` call.
+//! lane operations); its sprite quad is lent guest memory (`scratch::lend`),
+//! written once and lent to the single `CrowdMan2d_AddSprite` call.
 //! `Nash_ClassifyInstance`/`Nash_ClassifyPatch` test on values and share one
 //! `CullPass` with the loop that calls them (`ssxapp_2`); their entries by
 //! address load and publish their own.
 //!
-//! `CrowdMan2d_LoadState` keeps its old `0x250`-byte frame as the `ids` buffer (128 words at
-//! `frame+0`) filled with `-1` and then written by the state's virtual stream read; the live ids
-//! are read back and handed to `CrowdMan2d_InitSlot` (still register-level).
+//! `CrowdMan2d_LoadState` lends the `0x200`-byte `ids` buffer (128 words), filled with `-1` and
+//! then written by the state's virtual stream read; the ids are read back into Rust right after
+//! and the live ones handed to `CrowdMan2d_InitSlot` (still register-level).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved
-//! registers (apart from the lent sprite quad above), event back-edge delivery
+//! registers, event back-edge delivery
 //! in the 60 Hz boundary fixtures (the checks stay at the old loop heads),
 //! volatile FPU/VU0 scratch registers not read by the next function (the VI1
 //! pending result and the vector/box registers above are reproduced), and stale
@@ -37,6 +37,7 @@ use crate::ssxapp_2::PATCH_SPHERE;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::patch_loaded;
 
 type R<T> = Result<T, Unwound>;
@@ -114,7 +115,8 @@ const CROWD_RING_STRIDE: u32 = 0x20;
 const CROWD_RING_SIZE: u32 = 40;
 
 /// The old frames / scratch sizes used by the functions here.
-const CROWD_SPAWN_FRAME: u32 = 0x110;
+/// The slot ids `CrowdMan2d_LoadState` reads (`0x200` bytes).
+const CROWD_LOAD_IDS: u32 = 128;
 
 /// How long a flash sprite of `CrowdMan2d_SpawnSprites` lives, in 60 Hz frames.
 const CROWD_SPRITE_LIFETIME: u32 = 3;
@@ -200,19 +202,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` with a scratch frame of `bytes` bytes below `sp`; `sp` is restored on normal
-/// completion and left lowered when `f` unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 #[inline]
@@ -537,21 +526,20 @@ pub fn crowd_man2d_spawn_sprites(c: &mut Cpu, this_full: u64) -> R<()> {
                 [final_vec.x.0, final_vec.y.0, final_vec.z.0, final_vec.w.0],
             );
 
-            with_frame(c, CROWD_SPAWN_FRAME, |c, frame| {
-                c.bus.write128(frame, final_vec.to_bits());
+            // The sprite quad goes to AddSprite by address.
+            lend(c, 0x10, |c, sprite| {
+                c.bus.write128(sprite, final_vec.to_bits());
                 // AddSprite is called by address and may write the ring in RAM.
                 c.release_object(this);
                 call_full(
                     c,
                     CROWD_MAN2D_ADD_SPRITE,
-                    [this_full, sx(frame), u64::from(lifetime), 0, 0, 0, 0, 0],
-                )?;
-                let third = call_full(c, BX_RAND, [0; 8])?;
-                let delay = (third as u32 % 300).wrapping_add(0x12c);
-                c.object::<CrowdMan2d>(this).emitters[i as usize][CrowdMan2d::EMITTER_TIMER] =
-                    delay;
-                Ok(())
+                    [this_full, sx(sprite), u64::from(lifetime), 0, 0, 0, 0, 0],
+                )
             })?;
+            let third = call_full(c, BX_RAND, [0; 8])?;
+            let delay = (third as u32 % 300).wrapping_add(0x12c);
+            c.object::<CrowdMan2d>(this).emitters[i as usize][CrowdMan2d::EMITTER_TIMER] = delay;
         }
         if (i as i64) < 127 && event_due(c) {
             deliver_event_here(c, 0x0022_95f8);
@@ -753,36 +741,46 @@ pub(crate) fn nash_classify_patch(
 /// virtual `read(ids, 0x200)` (entries it does not write stay `-1`) and call
 /// `CrowdMan2d_InitSlot(self, i, id)` for every id that is not `-1`.
 pub fn crowd_man2d_load_state(c: &mut Cpu, this_full: u64, state_full: u64) -> R<()> {
-    with_frame(c, 0x250, |c, ids| {
-        call_full(c, CROWD_MAN2D_REMOVE_ALL, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        call_full(c, CROWD_MAN2D_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        for i in 0..128u32 {
-            c.sw(ids.wrapping_add(4 * i), 0xffff_ffff);
-        }
-        let state = state_full as u32;
-        let vt = c.lw(state) as u32;
-        let delta = c.lh(vt.wrapping_add(0x10)) as u32;
-        let read = c.lw(vt.wrapping_add(0x14)) as u32;
-        call_full(
-            c,
-            read,
-            [sx(state.wrapping_add(delta)), sx(ids), 0x200, 0, 0, 0, 0, 0],
-        )?;
-        for i in 0..128u32 {
-            let id = c.lw(ids.wrapping_add(4 * i));
-            if id != u64::MAX {
-                call_full(
-                    c,
-                    CROWD_MAN2D_INIT_SLOT,
-                    [this_full, i as u64, id, 0, 0, 0, 0, 0],
-                )?;
+    call_full(c, CROWD_MAN2D_REMOVE_ALL, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    call_full(c, CROWD_MAN2D_RESET, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    // The state's read fills the lent id buffer through its address; the ids are read back
+    // right after.
+    let state = state_full as u32;
+    let vt = c.lw(state) as u32;
+    let delta = c.lh(vt.wrapping_add(0x10)) as u32;
+    let read = c.lw(vt.wrapping_add(0x14)) as u32;
+    let ids = lend(
+        c,
+        4 * CROWD_LOAD_IDS,
+        |c, buf| -> R<[u64; CROWD_LOAD_IDS as usize]> {
+            for i in 0..CROWD_LOAD_IDS {
+                c.sw(buf.wrapping_add(4 * i), 0xffff_ffff);
             }
-            if i != 127 && event_due(c) {
-                deliver_event_here(c, 0x0022_9ee8);
+            call_full(
+                c,
+                read,
+                [sx(state.wrapping_add(delta)), sx(buf), 0x200, 0, 0, 0, 0, 0],
+            )?;
+            let mut ids = [0u64; CROWD_LOAD_IDS as usize];
+            for (i, id) in ids.iter_mut().enumerate() {
+                *id = c.lw(buf.wrapping_add(4 * i as u32));
             }
+            Ok(ids)
+        },
+    )?;
+    for (i, &id) in ids.iter().enumerate() {
+        if id != u64::MAX {
+            call_full(
+                c,
+                CROWD_MAN2D_INIT_SLOT,
+                [this_full, i as u64, id, 0, 0, 0, 0, 0],
+            )?;
         }
-        Ok(())
-    })
+        if i != 127 && event_due(c) {
+            deliver_event_here(c, 0x0022_9ee8);
+        }
+    }
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------

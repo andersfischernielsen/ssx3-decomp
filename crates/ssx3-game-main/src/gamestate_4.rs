@@ -6,13 +6,12 @@
 //! the race settings table and the BE interfaces stay in guest RAM at their original layouts,
 //! reached through the named offsets below. Calls into code that is still register-level go
 //! through `call_full` by address with whole 64-bit argument lanes (same-unit calls included, so
-//! the call logs match the generated bodies'). The input-sync frame (`0x160` bytes) is an
-//! accepted scratch bridge: the sample and packed-sample buffers live at the old frame offsets,
+//! the call logs match the generated bodies'). `InputSync_Update`'s buffers are lent guest memory
+//! (`scratch::lend`): for a remote pad the sample and packed-sample buffers (`+0`, `+0x70`), which
 //! `cGameComm_PopPacket` and `InputSync_UnpackSample` (installed native owners
-//! `gamecomm_2::c_game_comm_pop_packet` and `gamestate_2::input_sync_unpack_sample`) fill/consume
-//! the packed and sample buffers that the body then copies into the ring, and the local sample
-//! is a one-call buffer lent to `InputSync_SendSample` and copied into the ring. The scratch
-//! frame is restored on normal completion and left in place on an unwind, as the old frame was.
+//! `gamecomm_2::c_game_comm_pop_packet` and `gamestate_2::input_sync_unpack_sample`) fill and
+//! consume and the body then copies into the ring; for a local pad the sample lent to
+//! `InputSync_SendSample` and copied into the ring.
 //!
 //! Floats: `InputSync_Update`'s send-limit computation reads the float the delay callee returns
 //! in `f0`, divides by the app timer period and truncates with the PS2 float helpers
@@ -37,6 +36,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::{Input, read_input};
 use ssx3_game_base::race::{Ai, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::script_engine::read_script_engine;
 
 type R<T> = Result<T, Unwound>;
@@ -115,8 +115,8 @@ const PAD_SOURCEPAD: u32 = 0x0c;
 const PAD_TARGET: u32 = 0x10;
 const PAD_OBJECT: u32 = 0x14;
 
-/// `InputSync_Update` frame and sample shapes.
-const UPDATE_FRAME: u32 = 0x160;
+/// `InputSync_Update` sample shapes and the remote pads' lent buffers (the sample, then the
+/// packed sample).
 const SAMPLE_SIZE: u32 = 0x64;
 const COMPRESSED_SIZE: u32 = 0x1c;
 #[cfg(test)]
@@ -124,7 +124,7 @@ const BUTTON_STRIDE: u32 = 0x1c;
 const NORMAL_BUTTONS: u32 = 0x18;
 const SAMPLE_BUFFER: u32 = 0x00;
 const PACKED_BUFFER: u32 = 0x70;
-const LOCAL_SAMPLE: u32 = 0x90;
+const REMOTE_BUFFERS: u32 = PACKED_BUFFER + COMPRESSED_SIZE;
 
 /// `InputSync` allocation names/tags and frame record shapes.
 const TAG_SAMPLES: u64 = 0x0047_c078;
@@ -190,19 +190,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored on normal completion and
-/// left in place on an unwind (as the old callee-saved frame was).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = sx((old as u32).wrapping_sub(bytes));
-    c.g[SP][0] = base;
-    let r = f(c, base as u32);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// Event check at a structured loop back edge (the result is ignored, as in the old structured
@@ -347,88 +334,102 @@ pub fn input_sync_update(c: &mut Cpu, this_full: u64) -> R<()> {
     if (state as i64) < 14 {
         return Ok(());
     }
-    with_frame(c, UPDATE_FRAME, |c, base| {
-        let packed = sx(base.wrapping_add(PACKED_BUFFER));
-        let initial_count = c.lw(this.wrapping_add(IS_NUMPADS));
-        if (initial_count as i64) > 0 {
-            let mut i: u32 = 0;
-            loop {
-                let pad = this
-                    .wrapping_add(IS_PADS)
-                    .wrapping_add(i.wrapping_mul(PAD_STRIDE));
-                let sourcepad = c.lw(pad.wrapping_add(PAD_SOURCEPAD));
-                if sourcepad != 0 {
-                    // Local pad: ring is short while writepos - readpos < sendlimit + 1 -
-                    // numsamples.
-                    let sendlimit_word = c.lw(this.wrapping_add(IS_SENDLIMIT));
-                    let writepos = c.lw(pad.wrapping_add(PAD_WRITEPOS));
-                    let readpos = c.lw(pad.wrapping_add(PAD_READPOS));
-                    let sendlimit1 = sx((sendlimit_word as u32).wrapping_add(1));
-                    let numsamples = c.lw(this.wrapping_add(IS_NUMSAMPLES));
-                    let v1 = sx((writepos as u32).wrapping_sub(readpos as u32));
-                    let v0 = sx((sendlimit1 as u32).wrapping_sub(numsamples as u32));
-                    if (v1 as i64) < (v0 as i64) {
-                        let tick = c.lw(this.wrapping_add(IS_TICK));
-                        let tick_next = sx((tick as u32).wrapping_add(1));
-                        let (_, rem) = div(c, tick_next as u32, numsamples as u32);
-                        wr32(c, this.wrapping_add(IS_TICK), tick_next as u32);
-                        if rem == 0 {
-                            // The local sample: the source pad's count and button values
-                            // (`cInputPad::getNumButtons` / `getButtonValue`).
-                            let source = rd32(c, pad.wrapping_add(PAD_SOURCEPAD));
-                            let (count, values) = ssx3_game_input::pad::read(c, source, |p| {
-                                let values: Vec<u32> = (0..p.count.max(0))
-                                    .map(|i| p.button(i).map_or(0, |b| b.value.0))
-                                    .collect();
-                                (p.count, values)
-                            });
-                            wr32(c, base.wrapping_add(LOCAL_SAMPLE), count as u32);
+    let initial_count = c.lw(this.wrapping_add(IS_NUMPADS));
+    if (initial_count as i64) > 0 {
+        let mut i: u32 = 0;
+        loop {
+            let pad = this
+                .wrapping_add(IS_PADS)
+                .wrapping_add(i.wrapping_mul(PAD_STRIDE));
+            let sourcepad = c.lw(pad.wrapping_add(PAD_SOURCEPAD));
+            if sourcepad != 0 {
+                // Local pad: ring is short while writepos - readpos < sendlimit + 1 -
+                // numsamples.
+                let sendlimit_word = c.lw(this.wrapping_add(IS_SENDLIMIT));
+                let writepos = c.lw(pad.wrapping_add(PAD_WRITEPOS));
+                let readpos = c.lw(pad.wrapping_add(PAD_READPOS));
+                let sendlimit1 = sx((sendlimit_word as u32).wrapping_add(1));
+                let numsamples = c.lw(this.wrapping_add(IS_NUMSAMPLES));
+                let v1 = sx((writepos as u32).wrapping_sub(readpos as u32));
+                let v0 = sx((sendlimit1 as u32).wrapping_sub(numsamples as u32));
+                if (v1 as i64) < (v0 as i64) {
+                    let tick = c.lw(this.wrapping_add(IS_TICK));
+                    let tick_next = sx((tick as u32).wrapping_add(1));
+                    let (_, rem) = div(c, tick_next as u32, numsamples as u32);
+                    wr32(c, this.wrapping_add(IS_TICK), tick_next as u32);
+                    if rem == 0 {
+                        // The local sample: the source pad's count and button values
+                        // (`cInputPad::getNumButtons` / `getButtonValue`).
+                        let source = rd32(c, pad.wrapping_add(PAD_SOURCEPAD));
+                        let (count, values) = ssx3_game_input::pad::read(c, source, |p| {
+                            let values: Vec<u32> = (0..p.count.max(0))
+                                .map(|i| p.button(i).map_or(0, |b| b.value.0))
+                                .collect();
+                            (p.count, values)
+                        });
+                        // Lent to `InputSync_SendSample` and copied into the ring from
+                        // there.
+                        let bytes = (4 + 4 * values.len() as u32).max(SAMPLE_SIZE);
+                        lend(c, bytes, |c, local| -> R<()> {
+                            wr32(c, local, count as u32);
                             for (k, &v) in values.iter().enumerate() {
-                                c.bus
-                                    .write32(base.wrapping_add(LOCAL_SAMPLE + 4 + 4 * k as u32), v);
+                                c.bus.write32(local.wrapping_add(4 + 4 * k as u32), v);
                             }
-                            let local_sample = sx(base.wrapping_add(LOCAL_SAMPLE));
-                            call_full(c, SEND_SAMPLE, [this_full, local_sample, 0, 0, 0, 0, 0, 0])?;
+                            // The words past the buttons, which the ring copy takes too: the
+                            // old frame's stale stack words, zero here.
+                            let end = 4 + 4 * values.len() as u32;
+                            for at in (end..SAMPLE_SIZE).step_by(4) {
+                                c.bus.write32(local.wrapping_add(at), 0);
+                            }
+                            call_full(c, SEND_SAMPLE, [this_full, sx(local), 0, 0, 0, 0, 0, 0])?;
                             let ns = c.lw(this.wrapping_add(IS_NUMSAMPLES));
                             if (ns as i64) > 0 {
                                 ring_copy_loop(
                                     c,
                                     this,
                                     pad,
-                                    base.wrapping_add(LOCAL_SAMPLE),
+                                    local,
                                     UPD_HEAD_LOCAL_COPY,
                                     UPD_HEAD_LOCAL_COPY_AL,
                                     UPD_HEAD_LOCAL_COPY_UA,
                                 );
                             }
-                            let gc_now = c.lw(gp.wrapping_sub(GP_GAME_COMM));
-                            call_full(c, GET_INPUT_DELAY, [gc_now, 0, 0, 0, 0, 0, 0, 0])?;
-                            let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
-                            let period =
-                                FpuF32(c.bus.read32((app as u32).wrapping_add(APP_TIMER_PERIOD)));
-                            let delay = FpuF32(c.f[0]);
-                            let n = delay.div(period).to_i32();
-                            let n64 = sx(n as u32) as i64;
-                            let n_eff = if 1 < n64 { n64 } else { 2 };
-                            let numsamples_now = c.lw(this.wrapping_add(IS_NUMSAMPLES));
-                            let sendlimit =
-                                sx((n_eff as u32).wrapping_mul(numsamples_now as u32)) as i64;
-                            let latency_word = c.lw(this.wrapping_add(IS_LATENCY));
-                            wr32(c, this.wrapping_add(IS_SENDLIMIT), sendlimit as u32);
-                            if (latency_word as i64) < sendlimit {
-                                wr32(c, this.wrapping_add(IS_SENDLIMIT), latency_word as u32);
-                            }
+                            Ok(())
+                        })?;
+                        let gc_now = c.lw(gp.wrapping_sub(GP_GAME_COMM));
+                        call_full(c, GET_INPUT_DELAY, [gc_now, 0, 0, 0, 0, 0, 0, 0])?;
+                        let app = c.lw(gp.wrapping_sub(GP_SSXAPP));
+                        let period =
+                            FpuF32(c.bus.read32((app as u32).wrapping_add(APP_TIMER_PERIOD)));
+                        let delay = FpuF32(c.f[0]);
+                        let n = delay.div(period).to_i32();
+                        let n64 = sx(n as u32) as i64;
+                        let n_eff = if 1 < n64 { n64 } else { 2 };
+                        let numsamples_now = c.lw(this.wrapping_add(IS_NUMSAMPLES));
+                        let sendlimit =
+                            sx((n_eff as u32).wrapping_mul(numsamples_now as u32)) as i64;
+                        let latency_word = c.lw(this.wrapping_add(IS_LATENCY));
+                        wr32(c, this.wrapping_add(IS_SENDLIMIT), sendlimit as u32);
+                        if (latency_word as i64) < sendlimit {
+                            wr32(c, this.wrapping_add(IS_SENDLIMIT), latency_word as u32);
                         }
                     }
-                } else {
-                    // Remote pad: network while ring is short, or neutral sample otherwise.
-                    let gc_now = c.lw(gp.wrapping_sub(GP_GAME_COMM));
-                    let mut net = false;
-                    if c.lw((gc_now as u32).wrapping_add(GC_SYNC_INPUT)) != 0
-                        && c.lw((gc_now as u32).wrapping_add(GC_ERROR)) == 0
-                    {
-                        net = c.lw((gc_now as u32).wrapping_add(GC_CONNECTED)) != 0;
-                    }
+                }
+            } else {
+                // Remote pad: network while ring is short, or neutral sample otherwise.
+                let gc_now = c.lw(gp.wrapping_sub(GP_GAME_COMM));
+                let mut net = false;
+                if c.lw((gc_now as u32).wrapping_add(GC_SYNC_INPUT)) != 0
+                    && c.lw((gc_now as u32).wrapping_add(GC_ERROR)) == 0
+                {
+                    net = c.lw((gc_now as u32).wrapping_add(GC_CONNECTED)) != 0;
+                }
+                // `cGameComm_PopPacket` fills the packed buffer, `InputSync_UnpackSample`
+                // unpacks it into the sample buffer, which is copied into the ring from
+                // there: both lent as guest memory.
+                lend(c, REMOTE_BUFFERS, |c, buf| -> R<()> {
+                    let sample = buf.wrapping_add(SAMPLE_BUFFER);
+                    let packed = sx(buf.wrapping_add(PACKED_BUFFER));
                     if net {
                         loop {
                             let (cond, _ns) = network_condition(c, this, pad);
@@ -445,11 +446,10 @@ pub fn input_sync_update(c: &mut Cpu, this_full: u64) -> R<()> {
                                 break;
                             }
                             back_edge(c, UPD_HEAD_POP);
-                            let sp_full = c.g[SP][0];
                             call_full(
                                 c,
                                 UNPACK_SAMPLE,
-                                [this_full, sp_full, packed, 0, 0, 0, 0, 0],
+                                [this_full, sx(sample), packed, 0, 0, 0, 0, 0],
                             )?;
                             let ns = c.lw(this.wrapping_add(IS_NUMSAMPLES));
                             if (ns as i64) > 0 {
@@ -457,7 +457,7 @@ pub fn input_sync_update(c: &mut Cpu, this_full: u64) -> R<()> {
                                     c,
                                     this,
                                     pad,
-                                    base.wrapping_add(SAMPLE_BUFFER),
+                                    sample,
                                     UPD_HEAD_NET_COPY,
                                     UPD_HEAD_NET_COPY_AL,
                                     UPD_HEAD_NET_COPY_UA,
@@ -470,12 +470,11 @@ pub fn input_sync_update(c: &mut Cpu, this_full: u64) -> R<()> {
                             MEM_FILL,
                             [packed, 0, COMPRESSED_SIZE as u64, 0, 0, 0, 0, 0],
                         )?;
-                        c.sb(base.wrapping_add(PACKED_BUFFER), NORMAL_BUTTONS as u64);
-                        let sp_full = c.g[SP][0];
+                        c.sb(packed as u32, NORMAL_BUTTONS as u64);
                         call_full(
                             c,
                             UNPACK_SAMPLE,
-                            [this_full, sp_full, packed, 0, 0, 0, 0, 0],
+                            [this_full, sx(sample), packed, 0, 0, 0, 0, 0],
                         )?;
                         let (cond, numsamples) = network_condition(c, this, pad);
                         if cond {
@@ -486,7 +485,7 @@ pub fn input_sync_update(c: &mut Cpu, this_full: u64) -> R<()> {
                                         c,
                                         this,
                                         pad,
-                                        base.wrapping_add(SAMPLE_BUFFER),
+                                        sample,
                                         UPD_HEAD_FILL_COPY,
                                         UPD_HEAD_FILL_COPY_AL,
                                         UPD_HEAD_FILL_COPY_UA,
@@ -501,19 +500,20 @@ pub fn input_sync_update(c: &mut Cpu, this_full: u64) -> R<()> {
                             }
                         }
                     }
-                }
-                let next_i = sx(i.wrapping_add(1));
-                let limit = c.lw(this.wrapping_add(IS_NUMPADS));
-                i = next_i as u32;
-                if (next_i as i64) < (limit as i64) {
-                    back_edge(c, UPD_HEAD_PAD);
-                } else {
-                    break;
-                }
+                    Ok(())
+                })?;
+            }
+            let next_i = sx(i.wrapping_add(1));
+            let limit = c.lw(this.wrapping_add(IS_NUMPADS));
+            i = next_i as u32;
+            if (next_i as i64) < (limit as i64) {
+                back_edge(c, UPD_HEAD_PAD);
+            } else {
+                break;
             }
         }
-        Ok(())
-    })
+    }
+    Ok(())
 }
 
 // --- InputSync_EmptyHook (0x237948). -----------------------------------------------------------
@@ -1411,6 +1411,12 @@ mod tests {
             240,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x0023_73b8);
+                // Zero the stack window: a local sample's words past its buttons are the old
+                // frame's stale stack words (the typed side writes zeros there).
+                let sp = crate::difftest::SP;
+                for a in (sp - 0x400..sp).step_by(4) {
+                    c.bus.write32(a, 0);
+                }
                 let gp = GAME_GP;
                 let this = FIX + 0x1000;
                 let gc = FIX + 0x2000;

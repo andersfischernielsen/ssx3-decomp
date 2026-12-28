@@ -15,13 +15,12 @@
 //! the loading progress with `100.0f` through [`FpuF32::eq_s`]. The other functions copy raw
 //! float words without arithmetic.
 //!
-//! Scratch bridges under Rule 4 (typed-filled, lent to one call): `AppModule_RenderFade`'s
-//! `0x70`-byte frame holds the eight-float rectangle/colour vectors at `frame+0..+0x2f`;
-//! `GameModule_TryExit`'s `0x30`-byte frame holds the three zero words of the renderer's
-//! clear vector at `frame+0..+8`.
+//! Lent guest memory (`scratch::lend`, typed-filled, lent to one call): `AppModule_RenderFade`
+//! lends `0x30` bytes for the eight-float rectangle/colour vectors of the draw;
+//! `GameModule_TryExit` lends `0x10` bytes for the three zero words of the renderer's clear
+//! vector.
 //!
-//! Not reproduced on purpose: cycle charges, the saved registers of the old frames (the
-//! frame sizes and offsets above are kept only for the accepted scratch bridges), incidental
+//! Not reproduced on purpose: cycle charges, the old frames and their saved registers, incidental
 //! register/FPU leftovers (including the old `a2`/`a3` scratch lanes), stale argument lanes
 //! for callees that ignore them, and event back-edge delivery timing (native code charges
 //! no cycles; the 60 Hz boundary fixtures that set `next_event = 0` exercise the event
@@ -38,6 +37,7 @@ use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::input::read_input;
 use ssx3_game_base::race::{Ai, GameModule, read_rider, with_focus_man, with_rider};
 use ssx3_game_base::replay::read_replay;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -265,19 +265,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     Ok(c.g[V0][0])
 }
 
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` returns
-/// normally and stays lowered when a call unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
-}
-
 /// Copy `len` bytes from `src` to `dst` after reading all of them, matching the old
 /// `ldl`/`ldr`/`sw` copy grouping (unaligned-safe and byte-exact).
 fn copy_bytes(c: &mut Cpu, src: u32, dst: u32, len: u32) {
@@ -487,47 +474,48 @@ pub fn game_module_get_transition_man(c: &mut Cpu, this_full: u64, index_full: u
 /// lets it, shut the app module down and report success.
 pub fn game_module_try_exit(c: &mut Cpu, this_full: u64) -> R<u64> {
     let this = this_full as u32;
-    with_frame(c, 0x30, |c, frame| -> R<u64> {
-        let obj = sx(c.read_object::<GameModule, _>(this, |g| g.stream_pause));
-        let vt = c.lw(obj as u32);
-        let delta = c.lh((vt as u32).wrapping_add(STREAM_PAUSE_RENDER_SLOT)) as u32;
-        let target = c.lw((vt as u32).wrapping_add(STREAM_PAUSE_RENDER_SLOT + 4)) as u32;
-        let recv = sx((obj as u32).wrapping_add(delta));
-        let can_exit = call_full(c, target, [recv, 0, 0, 0, 0, 0, 0, 0])?;
-        if can_exit == 0 {
-            return Ok(0);
-        }
-        let app_exit = call_full(c, APP_MODULE_TRY_EXIT, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
-        let ctx = c.lw(gp_minus(c, GP_RENDERER));
-        if app_exit == 0 {
-            return Ok(0);
-        }
+    let obj = sx(c.read_object::<GameModule, _>(this, |g| g.stream_pause));
+    let vt = c.lw(obj as u32);
+    let delta = c.lh((vt as u32).wrapping_add(STREAM_PAUSE_RENDER_SLOT)) as u32;
+    let target = c.lw((vt as u32).wrapping_add(STREAM_PAUSE_RENDER_SLOT + 4)) as u32;
+    let recv = sx((obj as u32).wrapping_add(delta));
+    let can_exit = call_full(c, target, [recv, 0, 0, 0, 0, 0, 0, 0])?;
+    if can_exit == 0 {
+        return Ok(0);
+    }
+    let app_exit = call_full(c, APP_MODULE_TRY_EXIT, [this_full, 0, 0, 0, 0, 0, 0, 0])?;
+    let ctx = c.lw(gp_minus(c, GP_RENDERER));
+    if app_exit == 0 {
+        return Ok(0);
+    }
 
-        let ctx_low = ctx as u32;
-        let vt2 = c.lw(ctx_low.wrapping_add(RENDERER_VT));
-        let delta2 = c.lh((vt2 as u32).wrapping_add(RENDERER_EXIT_SLOT)) as u32;
-        c.sw(frame, 0);
-        c.sw(frame.wrapping_add(4), 0);
-        c.sw(frame.wrapping_add(8), 0);
-        let recv2 = sx(ctx_low.wrapping_add(delta2));
-        let target2 = c.lw((vt2 as u32).wrapping_add(RENDERER_EXIT_SLOT + 4)) as u32;
-        call_full(c, target2, [recv2, sx(frame), 0, 0, 0, 0, 0, 0])?;
+    let ctx_low = ctx as u32;
+    let vt2 = c.lw(ctx_low.wrapping_add(RENDERER_VT));
+    let delta2 = c.lh((vt2 as u32).wrapping_add(RENDERER_EXIT_SLOT)) as u32;
+    let recv2 = sx(ctx_low.wrapping_add(delta2));
+    let target2 = c.lw((vt2 as u32).wrapping_add(RENDERER_EXIT_SLOT + 4)) as u32;
+    // The renderer reads the zero clear vector through its address.
+    lend(c, 0x10, |c, clear| {
+        c.sw(clear, 0);
+        c.sw(clear.wrapping_add(4), 0);
+        c.sw(clear.wrapping_add(8), 0);
+        call_full(c, target2, [recv2, sx(clear), 0, 0, 0, 0, 0, 0])
+    })?;
 
-        let ctx = c.lw(gp_minus(c, GP_RENDERER)) as u32;
-        let engine = c.lw(gp_minus(c, GP_SCRIPT_ENGINE));
-        c.sw(ctx.wrapping_add(RENDERER_EXIT_FIELD), 1);
-        c.sw(gp_at(c, GP_EXIT_FLAG_4324), 0);
-        c.sw(gp_at(c, GP_EXIT_FLAG_45D8), 0);
-        c.sw(gp_at(c, GP_EXIT_FLAG_43C8), 0);
-        call_full(c, GAME_EXIT_CLEANUP, [engine, 0, 0, 0, 0, 0, 0, 0])?;
-        let load_indicator = sx(c.read_object::<GameModule, _>(this, |g| g.load_indicator));
-        call_full(
-            c,
-            LOAD_INDICATOR_CLEAR,
-            [load_indicator, 0, 0, 0, 0, 0, 0, 0],
-        )?;
-        Ok(1)
-    })
+    let ctx = c.lw(gp_minus(c, GP_RENDERER)) as u32;
+    let engine = c.lw(gp_minus(c, GP_SCRIPT_ENGINE));
+    c.sw(ctx.wrapping_add(RENDERER_EXIT_FIELD), 1);
+    c.sw(gp_at(c, GP_EXIT_FLAG_4324), 0);
+    c.sw(gp_at(c, GP_EXIT_FLAG_45D8), 0);
+    c.sw(gp_at(c, GP_EXIT_FLAG_43C8), 0);
+    call_full(c, GAME_EXIT_CLEANUP, [engine, 0, 0, 0, 0, 0, 0, 0])?;
+    let load_indicator = sx(c.read_object::<GameModule, _>(this, |g| g.load_indicator));
+    call_full(
+        c,
+        LOAD_INDICATOR_CLEAR,
+        [load_indicator, 0, 0, 0, 0, 0, 0, 0],
+    )?;
+    Ok(1)
 }
 
 // --- GameModule_AdvanceState (0x00231320). ----------------------------------------------------
@@ -793,81 +781,82 @@ pub fn set_fade_cover(cover: FadeCover) {
 /// `min(5 t, 1)` and pop the state. Returns whether the rectangle was fully opaque.
 pub fn app_module_render_fade(c: &mut Cpu, this_full: u64) -> R<u64> {
     let module = this_full as u32;
-    with_frame(c, 0x70, |c, frame| -> R<u64> {
-        let fade = rdf(c, module.wrapping_add(APP_FADE_TIME));
-        let ctx_a = c.lw(gp_minus(c, GP_RENDERER)) as u32;
-        if !FpuF32::ZERO.lt(fade) {
-            return Ok(0);
-        }
+    let fade = rdf(c, module.wrapping_add(APP_FADE_TIME));
+    let ctx_a = c.lw(gp_minus(c, GP_RENDERER)) as u32;
+    if !FpuF32::ZERO.lt(fade) {
+        return Ok(0);
+    }
 
-        // Push the render state: copy the top 0x14-byte entry up by 0x14.
-        let old_top = c.lw(ctx_a.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        copy_bytes(
-            c,
-            old_top,
-            old_top.wrapping_add(DEFAULT_STATE_SIZE),
-            DEFAULT_STATE_SIZE,
-        );
-        let new_top_base = c.lw(ctx_a.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let ctx_b = c.lw(gp_minus(c, GP_RENDERER)) as u32;
-        let new_top = sx(new_top_base.wrapping_add(DEFAULT_STATE_SIZE));
-        c.sw(ctx_a.wrapping_add(RENDERER_STATE_TOP), new_top);
-        let default_top = c.lw(ctx_b.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        copy_bytes(c, DEFAULT_RENDER_STATE, default_top, DEFAULT_STATE_SIZE);
+    // Push the render state: copy the top 0x14-byte entry up by 0x14.
+    let old_top = c.lw(ctx_a.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    copy_bytes(
+        c,
+        old_top,
+        old_top.wrapping_add(DEFAULT_STATE_SIZE),
+        DEFAULT_STATE_SIZE,
+    );
+    let new_top_base = c.lw(ctx_a.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let ctx_b = c.lw(gp_minus(c, GP_RENDERER)) as u32;
+    let new_top = sx(new_top_base.wrapping_add(DEFAULT_STATE_SIZE));
+    c.sw(ctx_a.wrapping_add(RENDERER_STATE_TOP), new_top);
+    let default_top = c.lw(ctx_b.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    copy_bytes(c, DEFAULT_RENDER_STATE, default_top, DEFAULT_STATE_SIZE);
 
-        // SetViewport arguments (a1=0, a2=0, f12..f17).
-        c.f[12] = 0xbf80_0000;
-        c.f[13] = 0xbf80_0000;
-        c.f[14] = 0x3f80_0000;
-        c.f[15] = 0x3f80_0000;
-        c.f[16] = 0x0000_0000;
-        c.f[17] = 0x3f80_0000;
+    // SetViewport arguments (a1=0, a2=0, f12..f17).
+    c.f[12] = 0xbf80_0000;
+    c.f[13] = 0xbf80_0000;
+    c.f[14] = 0x3f80_0000;
+    c.f[15] = 0x3f80_0000;
+    c.f[16] = 0x0000_0000;
+    c.f[17] = 0x3f80_0000;
 
-        let obj = c.lw(gp_minus(c, GP_RENDERER));
-        let vt = c.lw((obj as u32).wrapping_add(RENDERER_VT));
-        let delta = c.lh((vt as u32).wrapping_add(RENDERER_VIEWPORT_SLOT)) as u32;
-        let target = c.lw((vt as u32).wrapping_add(RENDERER_VIEWPORT_SLOT + 4)) as u32;
-        let recv = sx((obj as u32).wrapping_add(delta));
-        call_full(c, target, [recv, 0, 0, 0, 0, 0, 0, 0])?;
+    let obj = c.lw(gp_minus(c, GP_RENDERER));
+    let vt = c.lw((obj as u32).wrapping_add(RENDERER_VT));
+    let delta = c.lh((vt as u32).wrapping_add(RENDERER_VIEWPORT_SLOT)) as u32;
+    let target = c.lw((vt as u32).wrapping_add(RENDERER_VIEWPORT_SLOT + 4)) as u32;
+    let recv = sx((obj as u32).wrapping_add(delta));
+    call_full(c, target, [recv, 0, 0, 0, 0, 0, 0, 0])?;
 
-        let obj = c.lw(gp_minus(c, GP_RENDERER));
-        let vt = c.lw((obj as u32).wrapping_add(RENDERER_VT));
-        let delta = c.lh((vt as u32).wrapping_add(RENDERER_TEXTURE_SLOT)) as u32;
-        let target = c.lw((vt as u32).wrapping_add(RENDERER_TEXTURE_SLOT + 4)) as u32;
-        let recv = sx((obj as u32).wrapping_add(delta));
-        call_full(c, target, [recv, sx(NO_TEXTURE), 0, 0, 0, 0, 0, 0])?;
+    let obj = c.lw(gp_minus(c, GP_RENDERER));
+    let vt = c.lw((obj as u32).wrapping_add(RENDERER_VT));
+    let delta = c.lh((vt as u32).wrapping_add(RENDERER_TEXTURE_SLOT)) as u32;
+    let target = c.lw((vt as u32).wrapping_add(RENDERER_TEXTURE_SLOT + 4)) as u32;
+    let recv = sx((obj as u32).wrapping_add(delta));
+    call_full(c, target, [recv, sx(NO_TEXTURE), 0, 0, 0, 0, 0, 0])?;
 
-        // Blend bits of the new state: alpha blend on, test/depth bits off.
-        let ctx = c.lw(gp_minus(c, GP_RENDERER)) as u32;
-        let mut top = c.lw(ctx.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let w = rd32(c, top.wrapping_add(0x8)) | 0x3e0;
-        c.sw(top.wrapping_add(0x8), w as u64);
-        top = c.lw(ctx.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let w = (rd32(c, top.wrapping_add(0x4)) & 0xfe7f_ffff) | 0x0100_0000;
-        c.sw(top.wrapping_add(0x4), w as u64);
-        top = c.lw(ctx.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let w = rd32(c, top.wrapping_add(0x4)) & 0xffcf_ffff;
-        c.sw(top.wrapping_add(0x4), w as u64);
-        top = c.lw(ctx.wrapping_add(RENDERER_STATE_TOP)) as u32;
-        let w = rd32(c, top.wrapping_add(0x4)) & 0xfff0_0fff;
-        c.sw(top.wrapping_add(0x4), w as u64);
+    // Blend bits of the new state: alpha blend on, test/depth bits off.
+    let ctx = c.lw(gp_minus(c, GP_RENDERER)) as u32;
+    let mut top = c.lw(ctx.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let w = rd32(c, top.wrapping_add(0x8)) | 0x3e0;
+    c.sw(top.wrapping_add(0x8), w as u64);
+    top = c.lw(ctx.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let w = (rd32(c, top.wrapping_add(0x4)) & 0xfe7f_ffff) | 0x0100_0000;
+    c.sw(top.wrapping_add(0x4), w as u64);
+    top = c.lw(ctx.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let w = rd32(c, top.wrapping_add(0x4)) & 0xffcf_ffff;
+    c.sw(top.wrapping_add(0x4), w as u64);
+    top = c.lw(ctx.wrapping_add(RENDERER_STATE_TOP)) as u32;
+    let w = rd32(c, top.wrapping_add(0x4)) & 0xfff0_0fff;
+    c.sw(top.wrapping_add(0x4), w as u64);
 
-        // alpha = min(5 t, 1), zero when the comparison fails.
-        let fade_now = rdf(c, module.wrapping_add(APP_FADE_TIME));
-        let scaled = fade_now * FpuF32(0x40a0_0000);
-        let alpha = if FpuF32::ZERO.le(scaled) {
-            scaled.min(FpuF32(0x3f80_0000))
-        } else {
-            FpuF32::ZERO
-        };
+    // alpha = min(5 t, 1), zero when the comparison fails.
+    let fade_now = rdf(c, module.wrapping_add(APP_FADE_TIME));
+    let scaled = fade_now * FpuF32(0x40a0_0000);
+    let alpha = if FpuF32::ZERO.le(scaled) {
+        scaled.min(FpuF32(0x3f80_0000))
+    } else {
+        FpuF32::ZERO
+    };
 
-        // Render2D_DrawFilledRect(r2d, {-1,-1}, {1,1}, {alpha,0,0,0}, 0), under the host's
-        // layout for it while `_cover` lives.
-        let opaque = FpuF32::ONE.le(alpha);
-        let _cover = FADE_COVER.get().and_then(|cover| cover(opaque));
-        let r2d = c.lw(gp_minus(c, RENDER_2D_PTR_GP));
-        c.f[12] = 0x0000_0000;
-        c.f[13] = 0xbf80_0000;
+    // Render2D_DrawFilledRect(r2d, {-1,-1}, {1,1}, {alpha,0,0,0}, 0), under the host's
+    // layout for it while `_cover` lives.
+    let opaque = FpuF32::ONE.le(alpha);
+    let _cover = FADE_COVER.get().and_then(|cover| cover(opaque));
+    let r2d = c.lw(gp_minus(c, RENDER_2D_PTR_GP));
+    c.f[12] = 0x0000_0000;
+    c.f[13] = 0xbf80_0000;
+    // The two corners and the colour go to the draw by address.
+    lend(c, 0x30, |c, frame| {
         c.sw(frame.wrapping_add(0x4), 0xbf80_0000);
         c.sw(frame, 0xbf80_0000);
         c.sw(frame.wrapping_add(0x10), 0x3f80_0000);
@@ -883,14 +872,14 @@ pub fn app_module_render_fade(c: &mut Cpu, this_full: u64) -> R<u64> {
             c,
             RENDER_2D_DRAW_FILLED_RECT,
             [r2d, p0, p1, col, 0, 0, 0, 0],
-        )?;
+        )
+    })?;
 
-        // Pop the state and report whether it was opaque.
-        let ctx = c.lw(gp_minus(c, GP_RENDERER)) as u32;
-        let popped = rd32(c, ctx.wrapping_add(RENDERER_STATE_TOP)).wrapping_sub(DEFAULT_STATE_SIZE);
-        c.sw(ctx.wrapping_add(RENDERER_STATE_TOP), popped as u64);
-        Ok(if opaque { 1 } else { 0 })
-    })
+    // Pop the state and report whether it was opaque.
+    let ctx = c.lw(gp_minus(c, GP_RENDERER)) as u32;
+    let popped = rd32(c, ctx.wrapping_add(RENDERER_STATE_TOP)).wrapping_sub(DEFAULT_STATE_SIZE);
+    c.sw(ctx.wrapping_add(RENDERER_STATE_TOP), popped as u64);
+    Ok(if opaque { 1 } else { 0 })
 }
 
 // --- GameModule_SaveState (0x00231348). --------------------------------------------------------

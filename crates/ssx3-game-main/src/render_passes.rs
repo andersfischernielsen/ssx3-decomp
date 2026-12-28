@@ -6,7 +6,7 @@ use crate::game::{BezierPass, begin_bezier_pass, draw_bezier_patch};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::object_calls::{Held, back_edge, call, enter, lowered, method};
+use ssx3_game_base::object_calls::{Held, back_edge, call, enter, method};
 use ssx3_game_base::race::GameModule;
 use ssx3_game_base::view_man::{current_view, view_count};
 
@@ -170,7 +170,7 @@ fn render_bezier_patches(c: &mut Cpu, game: u32, world: u32) -> Flow {
         let manager = c.lw(global(c, BEZIER_MANAGER));
         manager_method(c, manager, FLUSH)?;
     }
-    lowered(c, END_FRAME, |c| manager_method(c, pass.camera, END_PASS))
+    manager_method(c, pass.camera, END_PASS)
 }
 
 /// Draw the processes of every priority, in the executable's order.
@@ -210,7 +210,7 @@ fn a_render_process_lists(c: &mut Cpu) {
 mod tests {
     use super::*;
     use crate::difftest::fakes::{FAKE, Map, fall_back, hook, prev_cell};
-    use crate::difftest::{GAME_GP, Rng, SP as STACK, adopt_stale, cycle_budget, fresh};
+    use crate::difftest::{GAME_GP, Rng, adopt_stale, cycle_budget, fresh};
     use ssx3_game_base::object_calls::testing::*;
     use ssx3_game_base::view_man::{
         CURRENT_VIEW as SKIP_FLUSH, GameViewMan, NUM_VIEW as VIEW_COUNT,
@@ -569,20 +569,20 @@ mod tests {
         assert!(mixed > 100, "{mixed} patches with different edges");
     }
 
-    /// Where a pass stands when each of its calls unwinds: nothing more is called, and `sp` is
-    /// that of the function that was running.
+    /// Where a pass stands when each of its calls unwinds: nothing more is called, and `pc` is
+    /// where the call left it. `sp` after an unwind is not compared: the old bodies left their
+    /// frames open, the typed ones keep none of their own.
     #[test]
     fn pass_stops_where_a_call_unwinds() {
-        const FRAME: u32 = STACK - 0x80;
         for n in 0..PASS_CALLS {
-            let (slot, sp) = match n {
-                0 | 1 => (VIEW_MATRIX, FRAME),
-                2 => (NEAR_PLANE, FRAME),
-                3 => (FAR_PLANE, FRAME),
-                4 => (BEGIN_PASS, FRAME),
-                5..=10 => (DRAW_PATCH, FRAME),
-                11 => (FLUSH, FRAME),
-                _ => (END_PASS, FRAME - 0x30),
+            let slot = match n {
+                0 | 1 => VIEW_MATRIX,
+                2 => NEAR_PLANE,
+                3 => FAR_PLANE,
+                4 => BEGIN_PASS,
+                5..=10 => DRAW_PATCH,
+                11 => FLUSH,
+                _ => END_PASS,
             };
             let mut c = fresh();
             patch_fixture(&mut c, 3);
@@ -592,7 +592,7 @@ mod tests {
             let target = entered(&mut c, n).0;
             assert!(target >= FAKE);
             assert_eq!(slot_of(target), slot, "call {n}");
-            assert_eq!((c.pc, c.g[SP][0] as u32), (0xdead_0000 | n << 4, sp));
+            assert_eq!(c.pc, 0xdead_0000 | n << 4);
         }
     }
 

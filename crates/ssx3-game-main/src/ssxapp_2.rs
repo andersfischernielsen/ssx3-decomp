@@ -49,6 +49,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::nash::{read_cell, read_hash};
 use ssx3_game_base::race::OcclusionMan;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::world::{Resource, patch_loaded, world_resource};
 use ssx3_game_render::model_view::{Row, world_to_clip_matrix_value};
 
@@ -127,12 +128,13 @@ const CROWD_SPRITES: u32 = 0x2220;
 const CROWD_SPRITE_VISIBLE: u32 = 0x10;
 const CROWD_SPRITE_SIZE: u32 = 0x20;
 const CROWD_SPRITE_COUNT: u32 = 40;
-/// Argument vectors laid out on the old stack frame: uv0 at +0, uv1 at +0x10, colour at +0x20,
+/// The sprite argument vectors, in lent guest memory: uv0 at +0, uv1 at +0x10, colour at +0x20,
 /// size at +0x30.
 const SPRITE_UV0: u32 = 0x00;
 const SPRITE_UV1: u32 = 0x10;
 const SPRITE_COLOR: u32 = 0x20;
 const SPRITE_SIZE: u32 = 0x30;
+const SPRITE_ARGS: u32 = SPRITE_SIZE + 8;
 const ONE_F32_BITS: u32 = 0x3f80_0000;
 const HUNDRED_F32_BITS: u32 = 0x42c8_0000;
 
@@ -209,18 +211,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` (`sp` restored on completion).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- Nash_ClassifyEffect (0x0022a270). ---------------------------------------------------------
@@ -371,7 +361,8 @@ fn append_state_packet(c: &mut Cpu, ctx: u32) {
 pub fn crowd_man_2d_render_sprites(c: &mut Cpu, this: u32) -> R<()> {
     let gp = c.g[GP][0] as u32;
     let ctx = c.lw(gp.wrapping_add(GP_RENDER_CONTEXT)) as u32;
-    with_stack(c, 0x40, |c, base| {
+    // The size, UV and colour vectors go to every sprite call by address, in lent guest memory.
+    lend(c, SPRITE_ARGS, |c, base| -> R<()> {
         c.sw(base.wrapping_add(SPRITE_UV0), 0);
         c.sw(base.wrapping_add(SPRITE_UV0 + 4), 0);
         for off in [0x10, 0x14, 0x20, 0x24, 0x28, 0x2c] {

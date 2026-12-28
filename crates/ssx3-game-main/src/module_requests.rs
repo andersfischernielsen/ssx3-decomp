@@ -1,8 +1,8 @@
 //! `GameModule_RequestState` (0x231250) and `GameModule_IsOverlayStateDone` (0x2312d8), native.
 //!
 //! Registers a call does not set reach the callee as they came in, and `v0` holds what the
-//! original has in it at that point. Left out on purpose: cycle charges, the saved `ra` and the
-//! scratch registers. A callee that unwound ends the function with the stack still lowered.
+//! original has in it at that point. Left out on purpose: cycle charges, the old frame (it only
+//! saved `ra`) and the scratch registers.
 
 use crate::abi::{arg, arg64};
 use crate::call::{Flow, JOB_RA, Unwound, call_ptr};
@@ -22,20 +22,6 @@ const PROCESS_STATE_CHANGE: u32 = 0x0023_0f40;
 /// the object (16 bits), then the function.
 const STATE_METHODS: u32 = 0xc;
 const IS_DONE: u32 = 0x40;
-const FRAME: u32 = 0x10;
-
-/// Run `f` with `sp` lowered by the functions' frame size. `sp` comes back when `f` returns; an
-/// unwind leaves it lowered.
-fn with_stack<T>(
-    c: &mut Cpu,
-    f: impl FnOnce(&mut Cpu) -> Result<T, Unwound>,
-) -> Result<T, Unwound> {
-    let stack = c.g[SP][0];
-    c.g[SP][0] = sx((stack as u32).wrapping_sub(FRAME));
-    let v = f(c)?;
-    c.g[SP][0] = stack;
-    Ok(v)
-}
 
 /// `void GameModule_RequestState(GameModule* module, int state, int parameter, bool now)`
 /// (0x231250): note the state to change to, and change to it at once when `now` is set. The change
@@ -49,7 +35,7 @@ fn request_state(c: &mut Cpu, module: Addr, state: u32, parameter: u32, now: boo
     if now {
         // The state change is register-level and reads the module's block.
         c.release_object(module.0);
-        with_stack(c, |c| call_ptr(c, PROCESS_STATE_CHANGE, JOB_RA))?;
+        call_ptr(c, PROCESS_STATE_CHANGE, JOB_RA)?;
     }
     Ok(())
 }
@@ -74,7 +60,7 @@ fn is_overlay_state_done(c: &mut Cpu, module: Addr) -> Result<u64, Unwound> {
     c.g[A1][0] = sx(state);
     c.g[V0][0] = sx(method);
     c.release_object(module.0);
-    with_stack(c, |c| call_ptr(c, method, JOB_RA))?;
+    call_ptr(c, method, JOB_RA)?;
     Ok(c.g[V0][0])
 }
 
@@ -141,10 +127,18 @@ mod tests {
         [0x210, 0x21c].map(|field| c.bus.read32(MODULE + field))
     }
 
-    /// Keep the whole `v0`, `sp` and `pc` a function ends with, returned or unwound.
+    /// `sp` and pointers into the frames below it as one token: the old bodies lower `sp` by
+    /// their frame (and leave it lowered when a callee unwinds), the typed ones keep no frame.
+    fn on_stack(v: u64) -> u64 {
+        let sp = crate::difftest::SP;
+        crate::difftest::vectors::value_or_stack(v, &(sp - 0x4000..sp + 1))
+    }
+
+    /// Keep the whole `v0`, `sp` (as [`on_stack`] sees it) and `pc` a function ends with,
+    /// returned or unwound.
     fn keep(c: &mut Cpu, f: GuestFn) {
         f(c);
-        let ends = [c.g[V0][0], c.g[SP][0], c.pc as u64];
+        let ends = [c.g[V0][0], on_stack(c.g[SP][0]), c.pc as u64];
         for (i, v) in ends.into_iter().enumerate() {
             c.bus.write64(RESULT + 8 * i as u32, v);
         }
@@ -156,7 +150,8 @@ mod tests {
     fn answer(c: &mut Cpu, target: u32) {
         let n = c.bus.read32(COUNTER);
         c.bus.write32(COUNTER, n + 1);
-        let registers = [V0, A0, A1, A2, A3, T0, T1, T2, T3, SP].map(|r| c.g[r][0]);
+        let mut registers = [V0, A0, A1, A2, A3, T0, T1, T2, T3, SP].map(|r| c.g[r][0]);
+        registers[9] = on_stack(registers[9]);
         let probes = probe(c, target).map(u64::from);
         let entry = [target as u64, c.pc as u64];
         let journal = entry.into_iter().chain(registers).chain(probes);

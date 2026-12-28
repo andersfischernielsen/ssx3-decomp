@@ -14,8 +14,8 @@
 //! Floats: none; the display mode is bit extraction and the option bytes are signed bytes.
 //!
 //! `ssx_LoadNetModules` formats the NETCNF and SPDUART argument strings with the owned
-//! `sprintf` (`ssx3_game_sys::printf`) into a `with_stack` frame of the old size (`0x140`
-//! bytes, the `0x100`-byte buffer at `frame+0`) lent to `bxIop_loadModule`.
+//! `sprintf` (`ssx3_game_sys::printf`) into a `0x100`-byte buffer of lent guest memory
+//! (`scratch::lend`) handed to `bxIop_loadModule`.
 //!
 //! `SSXApp_ParseCommandLine` (0x227bf0) keeps the `-name` file argument as a Rust text value
 //! (the `cBXString` the old body built on its stack): the owned `bx_string_*_value` cores
@@ -25,8 +25,9 @@
 //! `AssignCStr`) stay guest objects.
 //!
 //! `CrowdMan2d_InitSlot` (0x229910): the four mesh corners the graphics manager's virtual
-//! `GetMeshQuad` slot fills (and its uv/colour out-arrays) live in the old `0x160`-byte frame at
-//! the old offsets, lent to that one virtual call and read back (a real ABI boundary: the callee
+//! `GetMeshQuad` slot fills (and its uv/colour out-arrays) are lent guest memory
+//! (`scratch::lend`, `0x120` bytes: the old frame's `+0x40` up), lent to that one virtual call
+//! and read back (a real ABI boundary: the callee
 //! is reached through a vtable slot and writes the buffers); everything after is `VuF32` lane
 //! arithmetic in Rust (the old `vu0` multiply-accumulate, sub, scale and add order).
 //!
@@ -38,6 +39,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_bx::bxstring as bx;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
@@ -99,9 +101,8 @@ const STR_PPP: u32 = 0x004a_29f8;
 /// The two strings both argument formats print (`"cdrom0:\\"`, `";1"`).
 const STR_CDROM: u32 = 0x0047_9918;
 const STR_SUFFIX: u32 = 0x004a_29f0;
-/// The `sprintf` buffer (`0x100` bytes) at the base of the `0x140`-byte frame.
+/// The `sprintf` buffer (`0x100` bytes).
 const NET_BUFFER_BYTES: usize = 0x100;
-const NET_FRAME: u32 = 0x140;
 
 /// `strcmp` (0x41aa88), `strchr` (0x416404), `strrchr` (0x41acc0) and
 /// `cBXString_AssignCStr(cell, text)` (0x3184e8).
@@ -132,11 +133,12 @@ const GP_CMDLINE_FLAG: u32 = 0x1450;
 const GFX_GET_MESH_QUAD_SLOT: u32 = 0x308;
 /// `gp - 0x51f0`: the crowd quad half-extent factor.
 const GP_CROWD_QUAD_SCALE: u32 = 0x51f0;
-/// The `CrowdMan2d_InitSlot` frame and the buffers the virtual call fills.
-const INIT_SLOT_FRAME: u32 = 0x160;
-const INIT_SLOT_POS: u32 = 0x40;
-const INIT_SLOT_UV: u32 = 0x70;
-const INIT_SLOT_COL: u32 = 0x90;
+/// The buffers `CrowdMan2d_InitSlot` lends the virtual call to fill: the corners at `+0`, the uv
+/// at `+0x30`, the colours at `+0x50`, up to the old frame's top (the old frame's `+0x40..0x160`:
+/// the colour array's size is not known beyond it).
+const INIT_SLOT_LEND: u32 = 0x120;
+const INIT_SLOT_UV: u32 = 0x30;
+const INIT_SLOT_COL: u32 = 0x50;
 /// Crowd slots: ids at `self + 8 + 4*i`, 0x40-byte slots (pos, dx, dy) at `self + 0x210 + 0x40*i`.
 /// The model's matrix and the quad scale constants (0.5, 150.0).
 const MODEL_MATRIX: u32 = 0x10;
@@ -188,19 +190,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- SSXApp_ApplyDisplayOptions (0x00228c08). -------------------------------------------------
@@ -303,7 +292,9 @@ fn net_args(c: &mut Cpu, buffer: u32, format: u32, with_icon: bool) -> u64 {
 /// yield 10 ticks and load LIBNET, DRTYSCKF, LGAUD and VOIPF with the voice bind/unbind; finally
 /// create the USB keyboard instance.
 pub fn ssx_load_net_modules(c: &mut Cpu) -> R<()> {
-    with_stack(c, NET_FRAME, |c, buffer| {
+    // The argument buffer is lent to `bxIop_loadModule` (NETCNF, SPDUART) for the whole body, as
+    // the old frame held it.
+    lend(c, NET_BUFFER_BYTES as u32, |c, buffer| -> R<()> {
         load_module(c, STR_USBD, 0, 0x2b, STR_USBD_ARGS)?;
         load_module(c, STR_USBKB, 0, 0x10, STR_USBKB_ARGS)?;
         load_module(c, STR_DEV9, 0, 0, 0)?;
@@ -539,8 +530,8 @@ fn scale4(a: V4, k: VuF32) -> V4 {
 
 /// `void CrowdMan2d_InitSlot(CrowdMan2d* self, int index, tResourceID id)` (0x229910): store the
 /// quad id, ask the graphics manager (virtual `GetMeshQuad`, `+0x308`/`+0x30c`) for the model's
-/// first quad (corners in a `0x160`-byte frame at `+0x40`, uv at `+0x70`, colours at `+0x90`:
-/// lent to that one call at a real vtable boundary and read back), transform the four corners
+/// first quad (corners at `+0`, uv at `+0x30`, colours at `+0x50` of lent guest memory: lent to
+/// that one call at a real vtable boundary and read back), transform the four corners
 /// through the model matrix (`model + 0x10`, w = 1) and set the slot: centre = corner0 +
 /// (corner3 - corner0) * 0.5 lifted by 150.0 in z, `dx` = (corner2 - corner0) * k, `dy` =
 /// (corner1 - corner0) * k with `k` at `gp - 0x51f0`.
@@ -550,11 +541,12 @@ pub fn crowd_man2d_init_slot(c: &mut Cpu, this_full: u64, index_full: u64, id_fu
     c.object::<CrowdMan2d>(this).ids[index as usize] = id_full as i32;
     let gfx = c.lw(gp_plus(c, GP_GRAPHICS_MAN)) as u32;
     let model = find_instance(c, id_full as u32);
-    with_stack(c, INIT_SLOT_FRAME, |c, frame| {
-        let pos = frame.wrapping_add(INIT_SLOT_POS);
-        let vt = c.lw(gfx.wrapping_add(GFX_VTABLE)) as u32;
-        let delta = c.lh(vt.wrapping_add(GFX_GET_MESH_QUAD_SLOT)) as u32;
-        let func = c.lw(vt.wrapping_add(GFX_GET_MESH_QUAD_SLOT + 4)) as u32;
+    let vt = c.lw(gfx.wrapping_add(GFX_VTABLE)) as u32;
+    let delta = c.lh(vt.wrapping_add(GFX_GET_MESH_QUAD_SLOT)) as u32;
+    let func = c.lw(vt.wrapping_add(GFX_GET_MESH_QUAD_SLOT + 4)) as u32;
+    // The callee fills the corners, uv and colours through their addresses; the corners are read
+    // back right after.
+    let points = lend(c, INIT_SLOT_LEND, |c, pos| -> R<[[u32; 3]; 4]> {
         call_full(
             c,
             func,
@@ -563,40 +555,41 @@ pub fn crowd_man2d_init_slot(c: &mut Cpu, this_full: u64, index_full: u64, id_fu
                 sx(model),
                 0,
                 sx(pos),
-                sx(frame.wrapping_add(INIT_SLOT_UV)),
-                sx(frame.wrapping_add(INIT_SLOT_COL)),
+                sx(pos.wrapping_add(INIT_SLOT_UV)),
+                sx(pos.wrapping_add(INIT_SLOT_COL)),
                 0,
                 0,
             ],
         )?;
-        let mat = model.wrapping_add(MODEL_MATRIX);
-        let mut corners = [[VuF32::ZERO; 4]; 4];
-        for (i, corner) in corners.iter_mut().enumerate() {
-            let at = pos.wrapping_add(12 * i as u32);
-            let p = [
-                VuF32(c.lw(at) as u32),
-                VuF32(c.lw(at.wrapping_add(4)) as u32),
-                VuF32(c.lw(at.wrapping_add(8)) as u32),
-                VuF32::ONE,
-            ];
-            *corner = mul_mv(c, mat, p);
+        let mut points = [[0u32; 3]; 4];
+        for (i, p) in points.iter_mut().enumerate() {
+            for (k, w) in p.iter_mut().enumerate() {
+                *w = c.lw(pos.wrapping_add(12 * i as u32 + 4 * k as u32)) as u32;
+            }
         }
-        let scale = VuF32(c.lw(gp_minus(c, GP_CROWD_QUAD_SCALE)) as u32);
-        let half = scale4(sub4(corners[3], corners[0]), HALF);
-        let centre: V4 = std::array::from_fn(|l| corners[0][l] + half[l]);
-        let dx = scale4(sub4(corners[2], corners[0]), scale);
-        let dy = scale4(sub4(corners[1], corners[0]), scale);
-        let lift = [VuF32::ZERO, VuF32::ZERO, CROWD_LIFT, VuF32::ZERO];
-        let top: V4 = std::array::from_fn(|l| centre[l] + lift[l]);
-        let words = |v: V4| [v[0].0, v[1].0, v[2].0, v[3].0];
-        let m = c.object::<CrowdMan2d>(this);
-        let mut emitter = m.emitters[index as usize];
-        emitter[0..4].copy_from_slice(&words(top));
-        emitter[4..8].copy_from_slice(&words(dx));
-        emitter[8..12].copy_from_slice(&words(dy));
-        m.emitters[index as usize] = emitter;
-        Ok(())
-    })
+        Ok(points)
+    })?;
+    let mat = model.wrapping_add(MODEL_MATRIX);
+    let mut corners = [[VuF32::ZERO; 4]; 4];
+    for (corner, p) in corners.iter_mut().zip(points) {
+        let p = [VuF32(p[0]), VuF32(p[1]), VuF32(p[2]), VuF32::ONE];
+        *corner = mul_mv(c, mat, p);
+    }
+    let scale = VuF32(c.lw(gp_minus(c, GP_CROWD_QUAD_SCALE)) as u32);
+    let half = scale4(sub4(corners[3], corners[0]), HALF);
+    let centre: V4 = std::array::from_fn(|l| corners[0][l] + half[l]);
+    let dx = scale4(sub4(corners[2], corners[0]), scale);
+    let dy = scale4(sub4(corners[1], corners[0]), scale);
+    let lift = [VuF32::ZERO, VuF32::ZERO, CROWD_LIFT, VuF32::ZERO];
+    let top: V4 = std::array::from_fn(|l| centre[l] + lift[l]);
+    let words = |v: V4| [v[0].0, v[1].0, v[2].0, v[3].0];
+    let m = c.object::<CrowdMan2d>(this);
+    let mut emitter = m.emitters[index as usize];
+    emitter[0..4].copy_from_slice(&words(top));
+    emitter[4..8].copy_from_slice(&words(dx));
+    emitter[8..12].copy_from_slice(&words(dy));
+    m.emitters[index as usize] = emitter;
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -1331,12 +1324,13 @@ mod tests {
             GAME_GP.wrapping_sub(GP_CROWD_QUAD_SCALE),
             0.45f32.to_bits(),
         );
-        // The lent corner buffer in the old frame (`sp - 0x160 + 0x40`), as the callee leaves it.
+        // The lent corner buffer (`sp - 0x120`, the old frame's `+0x40` as well), as the callee
+        // leaves it.
         let sp = c.g[SP][0] as u32;
         put_f32s(
             c,
             &mut r,
-            sp.wrapping_sub(INIT_SLOT_FRAME) + INIT_SLOT_POS,
+            sp.wrapping_sub(INIT_SLOT_LEND),
             12,
             seed % 9 == 0,
         );

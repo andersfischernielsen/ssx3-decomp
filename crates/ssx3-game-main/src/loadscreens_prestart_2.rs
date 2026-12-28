@@ -16,9 +16,10 @@
 //! 64-bit result of `AppModule_TryExitWhenLoaded` to 0/1.
 //!
 //! `cGameLoadScreen_LoadPictures` formats the picture file names with the owned `sprintf`
-//! (`ssx3_game_sys::printf`) into a `with_stack` frame of the old size (`0x110` bytes: the
-//! `0x70`-byte name buffer at `frame+0` and the `cBigFile` object at `frame+0x70`); the name
-//! buffer and the `cBigFile` are lent to `FILE_loadpackz` and the `cBigFile` ctor/close.
+//! (`ssx3_game_sys::printf`) into lent guest memory (`scratch::lend`) of the old frame's size
+//! (`0x110` bytes: the `0x70`-byte name buffer at `+0` and the `cBigFile` object at `+0x70`, its
+//! size not known beyond the old frame); the name buffer and the `cBigFile` are lent to
+//! `FILE_loadpackz` and the `cBigFile` ctor/close.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, stale
 //! argument registers for callees that ignore them (the old bodies leave the graphics manager or
@@ -31,6 +32,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_sys::printf::{Arg, sprintf_guest_format};
 
 type R<T> = Result<T, Unwound>;
@@ -133,7 +135,8 @@ const CHAR_TEXTURE_SET: u32 = 0x0047_bda0;
 const COURSE_BIG_FILE: u32 = 0x0047_bdb0;
 const COURSE_NAME_FORMAT: u32 = 0x004a_2c30;
 const COURSE_TEXTURE_SET: u32 = 0x0047_bdc8;
-/// The load-picture frame: `0x70` name bytes, then the `cBigFile`; frame size `0x110`.
+/// The load-picture lent memory: `0x70` name bytes, then the `cBigFile`; the old frame's size
+/// `0x110`.
 const PICTURE_NAME_BYTES: usize = 0x70;
 const PICTURE_BIG_FILE: u32 = 0x70;
 const PICTURE_FRAME: u32 = 0x110;
@@ -172,19 +175,6 @@ fn vslot(c: &mut Cpu, obj: u32, vtable_field: u32, slot: u32) -> (u64, u32) {
     let delta = c.lh(at) as u32;
     let func = rd32(c, at.wrapping_add(4));
     (sx(obj.wrapping_add(delta)), func)
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; `sp` is restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 // --- cGameLoadScreen_Render (0x00233390). ------------------------------------------------------
@@ -432,7 +422,9 @@ fn load_picture_texture(c: &mut Cpu, name: u32, texture_set: u32, slot: u32) -> 
 /// clamped to 0 from 17 up).
 pub fn c_game_load_screen_load_pictures(c: &mut Cpu, this_full: u64) -> R<()> {
     let this = this_full as u32;
-    with_stack(c, PICTURE_FRAME, |c, frame| {
+    // The name buffer goes to `FILE_loadpackz` and the `cBigFile` object to its ctor and close,
+    // by address, for the whole body: both lent guest memory.
+    lend(c, PICTURE_FRAME, |c, frame| -> R<()> {
         let name = frame;
         let big_file = frame.wrapping_add(PICTURE_BIG_FILE);
         let be = call_full(c, BE_GET_INSTANCE, [0; 8])?;

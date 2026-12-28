@@ -14,7 +14,7 @@
 //! formatter as an integer argument; no other function performs float arithmetic.
 //!
 //! `cGameLoadState_TransitionIn` formats the hint text with the owned UTF-16 formatter
-//! (`ssx3_game_sys::wprintf`): the line is a Rust value, lent in a `with_stack` buffer to the
+//! (`ssx3_game_sys::wprintf`): the line is a Rust value, lent as guest memory (`scratch::lend`) to the
 //! register-level `UIText_SetWideStringInternal` (0x003a0e90) only.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
@@ -29,6 +29,7 @@ use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vfx_man::{read_ai_vfx_man, read_vfx_man};
 use ssx3_game_sys::wprintf::{WArg, ustr_sprintf_ascii_checked};
 
@@ -192,19 +193,6 @@ fn process_vcall(c: &mut Cpu, this: u32, owned: Owned, slot: u32) -> R<()> {
     let vt = owned.vptr(c, obj);
     typed_vcall(c, obj, vt, slot, &[0, 0, 0, 0, 0, 0, 0])?;
     Ok(())
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp` and put `sp` back; the buffer is
-/// lent to register-level callees as the old body's frame was.
-fn with_stack<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let stack = c.g[SP][0];
-    let base = (stack as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = stack;
-    }
-    r
 }
 
 // --- SSXApp destructor. ------------------------------------------------------------------------
@@ -587,12 +575,11 @@ fn hint_text(c: &mut Cpu, timer_raw: u32) -> R<Vec<u16>> {
 
 /// Put the hint line `timer_raw` formats to into the text object `obj` with
 /// `UIText_SetWideStringInternal` (0x3a0e90). The formatted line is a Rust value; it is lent to
-/// the register-level setter in a `with_stack` buffer (an ABI view for that one call; the old
-/// body's private `0xd0`-byte frame).
+/// the register-level setter in lent guest memory (`scratch::lend`, an ABI view for that one
+/// call).
 pub(crate) fn set_hint_text(c: &mut Cpu, obj: u64, timer_raw: u32) -> R<()> {
     let units = hint_text(c, timer_raw)?;
-    let bytes = (2 * (units.len() as u32 + 1) + 15) & !15;
-    with_stack(c, bytes.max(0xd0), |c, buf| {
+    lend(c, 2 * (units.len() as u32 + 1), |c, buf| -> R<()> {
         for (k, &unit) in units.iter().enumerate() {
             c.sh(buf.wrapping_add(2 * k as u32), u64::from(unit));
         }

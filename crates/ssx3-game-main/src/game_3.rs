@@ -12,16 +12,16 @@
 //! state and back-end flows, the graphics manager's virtual slots, the menu, audio and world
 //! trigger updates, same-unit included) stay `call_full` calls by address with whole 64-bit
 //! argument lanes and, for the virtual graphics slots, the real slot implementations' ABI, so
-//! the call logs match the generated bodies'. The `GameModule_RenderUI` frame is opened at its
-//! original `0xe0` size for the one stack-lent clear-colour vector (the accepted typed-scratch
-//! bridge); the other scratch vectors are written directly to the font object.
+//! the call logs match the generated bodies'. `GameModule_RenderUI` lends the clear-colour vector
+//! its setter reads as guest memory below `sp` (`scratch::lend`) for that call; the other
+//! scratch vectors are written directly to the font object.
 //!
 //! Floats: `GameModule_RenderUI` converts the screen size with the PS2 unsigned/signed
 //! `cvt.s.w` forms and multiplies the font scale and the frame delta with [`FpuF32`] (the PS2
 //! FPU model); the clear colour and the identity-matrix argument are plain bit patterns.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers (apart from
-//! the `0xe0` frame kept for the stack pointer the clear-colour call receives), the old FPU
+//! the lent clear colour), the old FPU
 //! register leftovers and saved float-restore moves, stale argument registers for callees that
 //! ignore them, incidental void `v0` leftovers on early returns and the old table-read dispatch
 //! (the native switch implements the real table mapping). Kernel services: none.
@@ -35,6 +35,7 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::font::with_font;
 use ssx3_game_base::race::{Ai, GameCamera, GameModule};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::view_man::{RECT_STRIDE, VIEW_RECT, current_camera, view_count, with_view_man};
 
 type R<T> = Result<T, Unwound>;
@@ -190,8 +191,6 @@ const BENEWRACE_FLAGS: u32 = 0x0053_5c10;
 const BENEWRACE_GAME_PATH: u32 = 0x0053_5c11;
 const BENEWRACE_GAME_EVENT: u32 = 0x0053_5c12;
 
-const RENDER_UI_FRAME_BYTES: u32 = 0xe0;
-
 // --- Helpers. ----------------------------------------------------------------------------------
 
 #[inline]
@@ -212,19 +211,6 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
     }
     call_ptr(c, target, JOB_RA)?;
     Ok(c.g[V0][0])
-}
-
-/// Run `f` in a scratch frame of `bytes` bytes below `sp`; restored when `f` completes
-/// normally and left lowered when it unwinds (the old prologue/epilogue).
-fn with_frame<T>(c: &mut Cpu, bytes: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let base = (old as u32).wrapping_sub(bytes);
-    c.g[SP][0] = sx(base);
-    let r = f(c, base);
-    if r.is_ok() {
-        c.g[SP][0] = old;
-    }
-    r
 }
 
 /// The PS2 `lwc1` + `cvt.s.w` (signed or the unsigned halve/add sequence) result of a `v0`
@@ -334,218 +320,218 @@ pub fn oc436_section_man_advance_event_switch_sync(c: &mut Cpu, this: u32, arg: 
 /// audio and world-trigger updates and the frame-tick reset.
 pub fn game_module_render_ui(c: &mut Cpu, this_full: u64) -> R<()> {
     let me = this_full as u32;
-    with_frame(c, RENDER_UI_FRAME_BYTES, |c, frame| -> R<()> {
-        let gp = c.g[GP][0] as u32;
-        let viewman0 = c.read_object::<GameModule, _>(me, |g| g.view_man);
-        if view_count(c, viewman0) != 0 {
-            let mut viewman_for_cur = viewman0;
-            let mut i: u32 = 0;
-            loop {
-                let gr_loop = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-                with_view_man(c, viewman_for_cur, |v| v.current_view = i);
-                let view = i;
-                i = i.wrapping_add(1);
-                let vm = c.read_object::<GameModule, _>(me, |g| g.view_man);
-                let vt = c.lw((gr_loop as u32).wrapping_add(GFX_VTABLE));
-                let cam = current_camera(c, vm);
-                // The view's rect goes to the viewport setter by pointer (escape 1: the setter
-                // reads it with `view_rect_at`).
-                let view_ptr = sx(vm
-                    .wrapping_add(VIEW_RECT)
-                    .wrapping_add(view.wrapping_mul(RECT_STRIDE)));
-                let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_VIEWPORT_RECT));
-                let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_VIEWPORT_RECT + 4));
-                let this_vp = sx((gr_loop as u32).wrapping_add(delta as u32));
-                call_full(c, fnptr as u32, [this_vp, view_ptr, 1, 0, 0, 0, 0, 0])?;
+    let gp = c.g[GP][0] as u32;
+    let viewman0 = c.read_object::<GameModule, _>(me, |g| g.view_man);
+    if view_count(c, viewman0) != 0 {
+        let mut viewman_for_cur = viewman0;
+        let mut i: u32 = 0;
+        loop {
+            let gr_loop = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+            with_view_man(c, viewman_for_cur, |v| v.current_view = i);
+            let view = i;
+            i = i.wrapping_add(1);
+            let vm = c.read_object::<GameModule, _>(me, |g| g.view_man);
+            let vt = c.lw((gr_loop as u32).wrapping_add(GFX_VTABLE));
+            let cam = current_camera(c, vm);
+            // The view's rect goes to the viewport setter by pointer (escape 1: the setter
+            // reads it with `view_rect_at`).
+            let view_ptr = sx(vm
+                .wrapping_add(VIEW_RECT)
+                .wrapping_add(view.wrapping_mul(RECT_STRIDE)));
+            let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_VIEWPORT_RECT));
+            let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_VIEWPORT_RECT + 4));
+            let this_vp = sx((gr_loop as u32).wrapping_add(delta as u32));
+            call_full(c, fnptr as u32, [this_vp, view_ptr, 1, 0, 0, 0, 0, 0])?;
 
-                let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-                c.f[12] = c.read_object::<GameCamera, _>(cam, |k| k.fov);
-                let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
-                c.f[13] = c.read_object::<GameCamera, _>(cam, |k| k.near);
-                let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_PERSPECTIVE));
-                let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_PERSPECTIVE + 4));
-                c.f[14] = c.read_object::<GameCamera, _>(cam, |k| k.far);
-                let this_persp = sx((gr as u32).wrapping_add(delta as u32));
-                call_full(c, fnptr as u32, [this_persp, 0, 0, 0, 0, 0, 0, 0])?;
+            let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+            c.f[12] = c.read_object::<GameCamera, _>(cam, |k| k.fov);
+            let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
+            c.f[13] = c.read_object::<GameCamera, _>(cam, |k| k.near);
+            let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_PERSPECTIVE));
+            let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_PERSPECTIVE + 4));
+            c.f[14] = c.read_object::<GameCamera, _>(cam, |k| k.far);
+            let this_persp = sx((gr as u32).wrapping_add(delta as u32));
+            call_full(c, fnptr as u32, [this_persp, 0, 0, 0, 0, 0, 0, 0])?;
 
-                let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-                let cam_mat = sx(cam.wrapping_add(CAMERA_MATRIX));
-                let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
-                let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX));
-                let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX + 4));
-                let this_mat = sx((gr as u32).wrapping_add(delta as u32));
-                if fnptr as u32 == LOAD_MATRIX {
-                    // The typed loader takes the camera's view matrix by value.
-                    let rows = c.read_object::<GameCamera, _>(cam, |k| {
-                        std::array::from_fn(|r| {
-                            std::array::from_fn(|i| VuF32(k.view_matrix[r * 4 + i]))
-                        })
-                    });
-                    ssx3_game_render::font::load_matrix_rows(c, this_mat as u32, rows);
-                } else {
-                    // Any other loader reads the view matrix from guest RAM.
-                    c.release_object(cam);
-                    call_full(c, fnptr as u32, [this_mat, cam_mat, 0, 0, 0, 0, 0, 0])?;
-                }
-
-                let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-                let index = c.lw((gr as u32).wrapping_add(GFX_LAYER_INDEX));
-                let state_top = c.lw((gr as u32).wrapping_add(GFX_CUR_STATE));
-                let bucket = sx(gp.wrapping_add(GP_BUCKET_MAN));
-                let layer_addr = (gr as u32).wrapping_add((index as u32) << 2);
-                let layer = c.lw(layer_addr.wrapping_add(GFX_LAYER_ARRAY));
-                c.sh((state_top as u32).wrapping_add(RENDER_STATE_TEXID), layer);
-
-                let t0 = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-                let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
-                let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS1)) & !0xf80) | 0x380)
-                    as u64;
-                c.sw((st as u32).wrapping_add(RENDER_STATE_BITS1), v);
-                let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
-                let v =
-                    ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS0)) & !0x30) | 0x30) as u64;
-                c.sw((st as u32).wrapping_add(RENDER_STATE_BITS0), v);
-                let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
-                let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS1)) & !0x0180_0000)
-                    | 0x0080_0000) as u64;
-                c.sw((st as u32).wrapping_add(RENDER_STATE_BITS1), v);
-                let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
-                let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS1)) & !0x0030_0000)
-                    | 0x0030_0000) as u64;
-                c.sw((st as u32).wrapping_add(RENDER_STATE_BITS1), v);
-                let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
-                let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS1)) & !0x000f_f000)
-                    | 0x0000_d000) as u64;
-                c.sw((st as u32).wrapping_add(RENDER_STATE_BITS1), v);
-                let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
-                let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS2)) & !0x3e0) | 0x80)
-                    as u64;
-                c.sw((st as u32).wrapping_add(RENDER_STATE_BITS2), v);
-
-                call_full(c, BUCKET_MAN_RENDER, [bucket, 3, 0, 0, 0, 0, 0, 0])?;
-
-                let vm2 = c.read_object::<GameModule, _>(me, |g| g.view_man);
-                if sx(i) < sx(view_count(c, vm2)) {
-                    viewman_for_cur = c.read_object::<GameModule, _>(me, |g| g.view_man);
-                    continue;
-                }
-                break;
+            let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+            let cam_mat = sx(cam.wrapping_add(CAMERA_MATRIX));
+            let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
+            let delta = c.lh((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX));
+            let fnptr = c.lw((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX + 4));
+            let this_mat = sx((gr as u32).wrapping_add(delta as u32));
+            if fnptr as u32 == LOAD_MATRIX {
+                // The typed loader takes the camera's view matrix by value.
+                let rows = c.read_object::<GameCamera, _>(cam, |k| {
+                    std::array::from_fn(|r| {
+                        std::array::from_fn(|i| VuF32(k.view_matrix[r * 4 + i]))
+                    })
+                });
+                ssx3_game_render::font::load_matrix_rows(c, this_mat as u32, rows);
+            } else {
+                // Any other loader reads the view matrix from guest RAM.
+                c.release_object(cam);
+                call_full(c, fnptr as u32, [this_mat, cam_mat, 0, 0, 0, 0, 0, 0])?;
             }
+
+            let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+            let index = c.lw((gr as u32).wrapping_add(GFX_LAYER_INDEX));
+            let state_top = c.lw((gr as u32).wrapping_add(GFX_CUR_STATE));
+            let bucket = sx(gp.wrapping_add(GP_BUCKET_MAN));
+            let layer_addr = (gr as u32).wrapping_add((index as u32) << 2);
+            let layer = c.lw(layer_addr.wrapping_add(GFX_LAYER_ARRAY));
+            c.sh((state_top as u32).wrapping_add(RENDER_STATE_TEXID), layer);
+
+            let t0 = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+            let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
+            let v =
+                ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS1)) & !0xf80) | 0x380) as u64;
+            c.sw((st as u32).wrapping_add(RENDER_STATE_BITS1), v);
+            let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
+            let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS0)) & !0x30) | 0x30) as u64;
+            c.sw((st as u32).wrapping_add(RENDER_STATE_BITS0), v);
+            let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
+            let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS1)) & !0x0180_0000)
+                | 0x0080_0000) as u64;
+            c.sw((st as u32).wrapping_add(RENDER_STATE_BITS1), v);
+            let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
+            let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS1)) & !0x0030_0000)
+                | 0x0030_0000) as u64;
+            c.sw((st as u32).wrapping_add(RENDER_STATE_BITS1), v);
+            let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
+            let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS1)) & !0x000f_f000)
+                | 0x0000_d000) as u64;
+            c.sw((st as u32).wrapping_add(RENDER_STATE_BITS1), v);
+            let st = c.lw((t0 as u32).wrapping_add(GFX_CUR_STATE));
+            let v =
+                ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS2)) & !0x3e0) | 0x80) as u64;
+            c.sw((st as u32).wrapping_add(RENDER_STATE_BITS2), v);
+
+            call_full(c, BUCKET_MAN_RENDER, [bucket, 3, 0, 0, 0, 0, 0, 0])?;
+
+            let vm2 = c.read_object::<GameModule, _>(me, |g| g.view_man);
+            if sx(i) < sx(view_count(c, vm2)) {
+                viewman_for_cur = c.read_object::<GameModule, _>(me, |g| g.view_man);
+                continue;
+            }
+            break;
         }
+    }
 
-        // The full-screen viewport call: the slot-23 function address is the one captured from
-        // the original v-table before the screen-size queries, and its adjusted `this` is cached.
-        let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-        let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
-        let delta23 = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_VIEWPORT));
-        let slot23_fn_addr = sx((vt as u32).wrapping_add(GFX_SLOT_SET_VIEWPORT + 4));
-        let delta10 = c.lh((vt as u32).wrapping_add(GFX_SLOT_GET_WIDTH));
-        let this23 = sx((gr as u32).wrapping_add(delta23 as u32));
-        let fn10 = c.lw((vt as u32).wrapping_add(GFX_SLOT_GET_WIDTH + 4));
-        let this10 = sx((gr as u32).wrapping_add(delta10 as u32));
-        let width_raw = call_full(c, fn10 as u32, [this10, 0, 0, 0, 0, 0, 0, 0])?;
-        let width = raw_to_fpu(width_raw);
+    // The full-screen viewport call: the slot-23 function address is the one captured from
+    // the original v-table before the screen-size queries, and its adjusted `this` is cached.
+    let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+    let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
+    let delta23 = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_VIEWPORT));
+    let slot23_fn_addr = sx((vt as u32).wrapping_add(GFX_SLOT_SET_VIEWPORT + 4));
+    let delta10 = c.lh((vt as u32).wrapping_add(GFX_SLOT_GET_WIDTH));
+    let this23 = sx((gr as u32).wrapping_add(delta23 as u32));
+    let fn10 = c.lw((vt as u32).wrapping_add(GFX_SLOT_GET_WIDTH + 4));
+    let this10 = sx((gr as u32).wrapping_add(delta10 as u32));
+    let width_raw = call_full(c, fn10 as u32, [this10, 0, 0, 0, 0, 0, 0, 0])?;
+    let width = raw_to_fpu(width_raw);
 
-        let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-        let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
-        let delta11 = c.lh((vt as u32).wrapping_add(GFX_SLOT_GET_HEIGHT));
-        let fn11 = c.lw((vt as u32).wrapping_add(GFX_SLOT_GET_HEIGHT + 4));
-        let this11 = sx((gr as u32).wrapping_add(delta11 as u32));
-        let height_raw = call_full(c, fn11 as u32, [this11, 0, 0, 0, 0, 0, 0, 0])?;
-        let height = raw_to_fpu(height_raw);
+    let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+    let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
+    let delta11 = c.lh((vt as u32).wrapping_add(GFX_SLOT_GET_HEIGHT));
+    let fn11 = c.lw((vt as u32).wrapping_add(GFX_SLOT_GET_HEIGHT + 4));
+    let this11 = sx((gr as u32).wrapping_add(delta11 as u32));
+    let height_raw = call_full(c, fn11 as u32, [this11, 0, 0, 0, 0, 0, 0, 0])?;
+    let height = raw_to_fpu(height_raw);
 
-        let fn23 = c.lw(slot23_fn_addr as u32);
-        c.f[12] = 0;
-        c.f[13] = 0;
-        c.f[14] = width.0;
-        c.f[15] = height.0;
-        call_full(c, fn23 as u32, [this23, 1, 0, 0, 0, 0, 0, 0])?;
+    let fn23 = c.lw(slot23_fn_addr as u32);
+    c.f[12] = 0;
+    c.f[13] = 0;
+    c.f[14] = width.0;
+    c.f[15] = height.0;
+    call_full(c, fn23 as u32, [this23, 1, 0, 0, 0, 0, 0, 0])?;
 
-        let scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_FONT_SCALE)));
-        let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-        let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
-        let delta26 = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_ORTHO));
-        let fn26 = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_ORTHO + 4));
-        let this26 = sx((gr as u32).wrapping_add(delta26 as u32));
-        c.f[12] = 0;
-        c.f[13] = 0;
-        c.f[14] = 0x4420_0000;
-        c.f[15] = 0x43f0_0000;
-        c.f[16] = 0;
-        c.f[17] = 0x3f80_0000;
-        call_full(c, fn26 as u32, [this26, 0, 0, 0, 0, 0, 0, 0])?;
+    let scale = FpuF32(c.bus.read32(gp.wrapping_sub(GP_FONT_SCALE)));
+    let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+    let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
+    let delta26 = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_ORTHO));
+    let fn26 = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_ORTHO + 4));
+    let this26 = sx((gr as u32).wrapping_add(delta26 as u32));
+    c.f[12] = 0;
+    c.f[13] = 0;
+    c.f[14] = 0x4420_0000;
+    c.f[15] = 0x43f0_0000;
+    c.f[16] = 0;
+    c.f[17] = 0x3f80_0000;
+    call_full(c, fn26 as u32, [this26, 0, 0, 0, 0, 0, 0, 0])?;
 
-        let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-        let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
-        let delta34 = c.lh((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX));
-        let fn34 = c.lw((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX + 4));
-        let this34 = sx((gr as u32).wrapping_add(delta34 as u32));
-        call_full(
-            c,
-            fn34 as u32,
-            [this34, sx(IDENTITY_MATRIX), 0, 0, 0, 0, 0, 0],
-        )?;
+    let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+    let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
+    let delta34 = c.lh((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX));
+    let fn34 = c.lw((vt as u32).wrapping_add(GFX_SLOT_LOAD_MATRIX + 4));
+    let this34 = sx((gr as u32).wrapping_add(delta34 as u32));
+    call_full(
+        c,
+        fn34 as u32,
+        [this34, sx(IDENTITY_MATRIX), 0, 0, 0, 0, 0, 0],
+    )?;
 
-        let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-        let st = c.lw((gr as u32).wrapping_add(GFX_CUR_STATE));
-        let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS2)) & !0x3e0) | 0x300) as u64;
-        c.sw((st as u32).wrapping_add(RENDER_STATE_BITS2), v);
-        let st = c.lw((gr as u32).wrapping_add(GFX_CUR_STATE));
-        let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS1)) & !0x7c) | 0x14) as u64;
-        c.sw((st as u32).wrapping_add(RENDER_STATE_BITS1), v);
+    let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+    let st = c.lw((gr as u32).wrapping_add(GFX_CUR_STATE));
+    let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS2)) & !0x3e0) | 0x300) as u64;
+    c.sw((st as u32).wrapping_add(RENDER_STATE_BITS2), v);
+    let st = c.lw((gr as u32).wrapping_add(GFX_CUR_STATE));
+    let v = ((rd32(c, (st as u32).wrapping_add(RENDER_STATE_BITS1)) & !0x7c) | 0x14) as u64;
+    c.sw((st as u32).wrapping_add(RENDER_STATE_BITS1), v);
 
-        let two = FpuF32(0x4000_0000);
-        let one = FpuF32(0x3f80_0000);
-        let zero = FpuF32(0);
-        write_font_style(c, me, scale, two, one, zero);
+    let two = FpuF32(0x4000_0000);
+    let one = FpuF32(0x3f80_0000);
+    let zero = FpuF32(0);
+    write_font_style(c, me, scale, two, one, zero);
 
-        let script = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
-        call_full(c, SCRIPT_ENGINE_RENDER, [script, 0, 0, 0, 0, 0, 0, 0])?;
-        let ui = sx(c.read_object::<GameModule, _>(me, |g| g.ui_engine));
-        call_full(c, UI_ENGINE_RENDER_2D, [ui, 0, 0, 0, 0, 0, 0, 0])?;
-        let indicator = sx(c.read_object::<GameModule, _>(me, |g| g.load_indicator));
-        call_full(c, LOAD_INDICATOR_RENDER, [indicator, 0, 0, 0, 0, 0, 0, 0])?;
+    let script = c.lw(gp.wrapping_sub(GP_SCRIPT_ENGINE));
+    call_full(c, SCRIPT_ENGINE_RENDER, [script, 0, 0, 0, 0, 0, 0, 0])?;
+    let ui = sx(c.read_object::<GameModule, _>(me, |g| g.ui_engine));
+    call_full(c, UI_ENGINE_RENDER_2D, [ui, 0, 0, 0, 0, 0, 0, 0])?;
+    let indicator = sx(c.read_object::<GameModule, _>(me, |g| g.load_indicator));
+    call_full(c, LOAD_INDICATOR_RENDER, [indicator, 0, 0, 0, 0, 0, 0, 0])?;
+    let menu = sx(c.read_object::<GameModule, _>(me, |g| g.menu_sys));
+    let active = call_full(c, MENU_SYS_IS_ACTIVE, [menu, 0, 0, 0, 0, 0, 0, 0])?;
+    let mut gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+    if active != 0 {
         let menu = sx(c.read_object::<GameModule, _>(me, |g| g.menu_sys));
-        let active = call_full(c, MENU_SYS_IS_ACTIVE, [menu, 0, 0, 0, 0, 0, 0, 0])?;
-        let mut gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-        if active != 0 {
-            let menu = sx(c.read_object::<GameModule, _>(me, |g| g.menu_sys));
-            call_full(c, MENU_SYS_RENDER, [menu, 0, 0, 0, 0, 0, 0, 0])?;
-            write_font_style(c, me, scale, two, one, zero);
-            gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-        }
+        call_full(c, MENU_SYS_RENDER, [menu, 0, 0, 0, 0, 0, 0, 0])?;
+        write_font_style(c, me, scale, two, one, zero);
+        gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+    }
 
-        let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
-        let delta15 = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_CLEAR_COLOUR));
-        let fn15 = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_CLEAR_COLOUR + 4));
-        wr32(c, frame.wrapping_add(8), 0);
-        wr32(c, frame, 0);
-        wr32(c, frame.wrapping_add(4), 0);
-        let this15 = sx((gr as u32).wrapping_add(delta15 as u32));
-        let frame_arg = c.g[SP][0];
-        call_full(c, fn15 as u32, [this15, frame_arg, 0, 0, 0, 0, 0, 0])?;
-
-        let saved = c.lw(gp.wrapping_add(GP_DEPTH_FOG_ENABLE));
-        c.sw(gp.wrapping_add(GP_DEPTH_FOG_ENABLE), 0);
-        let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
-        let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
-        let delta20 = c.lh((vt as u32).wrapping_add(GFX_SLOT_END_FRAME));
-        let fn20 = c.lw((vt as u32).wrapping_add(GFX_SLOT_END_FRAME + 4));
-        let this20 = sx((gr as u32).wrapping_add(delta20 as u32));
-        call_full(c, fn20 as u32, [this20, 0, 0, 0, 0, 0, 0, 0])?;
-        c.sw(gp.wrapping_add(GP_DEPTH_FOG_ENABLE), saved);
-
-        let dt = FpuF32(c.bus.read32(gp.wrapping_sub(GP_FRAME_DT)));
-        let ticks = FpuF32::from_i32(c.read_object::<GameModule, _>(me, |g| g.update_tick));
-        c.f[12] = (ticks * dt).0;
-        let audio = c.lw(gp.wrapping_add(GP_SSX_AUDIO));
-        call_full(c, SSX_AUDIO_UPDATE, [audio, 1, 0, 0, 0, 0, 0, 0])?;
-
-        let triggers = c.lw(gp.wrapping_add(GP_WORLD_TRIGGER));
-        call_full(c, WORLD_TRIGGER_UPDATE, [triggers, 0, 0, 0, 0, 0, 0, 0])?;
-        c.object::<GameModule>(me).update_tick = 0;
+    let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
+    let delta15 = c.lh((vt as u32).wrapping_add(GFX_SLOT_SET_CLEAR_COLOUR));
+    let fn15 = c.lw((vt as u32).wrapping_add(GFX_SLOT_SET_CLEAR_COLOUR + 4));
+    let this15 = sx((gr as u32).wrapping_add(delta15 as u32));
+    // The clear colour (black, three words) is guest memory lent to the setter.
+    lend(c, 0x10, |c, colour| -> R<()> {
+        wr32(c, colour.wrapping_add(8), 0);
+        wr32(c, colour, 0);
+        wr32(c, colour.wrapping_add(4), 0);
+        call_full(c, fn15 as u32, [this15, sx(colour), 0, 0, 0, 0, 0, 0])?;
         Ok(())
-    })
+    })?;
+
+    let saved = c.lw(gp.wrapping_add(GP_DEPTH_FOG_ENABLE));
+    c.sw(gp.wrapping_add(GP_DEPTH_FOG_ENABLE), 0);
+    let gr = c.lw(gp.wrapping_sub(GP_GFX_MAN));
+    let vt = c.lw((gr as u32).wrapping_add(GFX_VTABLE));
+    let delta20 = c.lh((vt as u32).wrapping_add(GFX_SLOT_END_FRAME));
+    let fn20 = c.lw((vt as u32).wrapping_add(GFX_SLOT_END_FRAME + 4));
+    let this20 = sx((gr as u32).wrapping_add(delta20 as u32));
+    call_full(c, fn20 as u32, [this20, 0, 0, 0, 0, 0, 0, 0])?;
+    c.sw(gp.wrapping_add(GP_DEPTH_FOG_ENABLE), saved);
+
+    let dt = FpuF32(c.bus.read32(gp.wrapping_sub(GP_FRAME_DT)));
+    let ticks = FpuF32::from_i32(c.read_object::<GameModule, _>(me, |g| g.update_tick));
+    c.f[12] = (ticks * dt).0;
+    let audio = c.lw(gp.wrapping_add(GP_SSX_AUDIO));
+    call_full(c, SSX_AUDIO_UPDATE, [audio, 1, 0, 0, 0, 0, 0, 0])?;
+
+    let triggers = c.lw(gp.wrapping_add(GP_WORLD_TRIGGER));
+    call_full(c, WORLD_TRIGGER_UPDATE, [triggers, 0, 0, 0, 0, 0, 0, 0])?;
+    c.object::<GameModule>(me).update_tick = 0;
+    Ok(())
 }
 
 // --- SectionMan_IsEventSwitchOverlayDone (0x22dfd0). ------------------------------------------
