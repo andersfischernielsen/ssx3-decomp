@@ -24,6 +24,7 @@ use crate::call::{JOB_RA, Unwound, call_ptr};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::lighting::read_world_light_man;
 
 type R<T> = Result<T, Unwound>;
 
@@ -36,7 +37,9 @@ const OPERATOR_DELETE: u32 = 0x0031_7e50;
 
 // --- Guest fields and slot offsets. ------------------------------------------------------------
 
-/// `WorldLightMan::m_pWPQuery` at `+4`.
+/// `WorldLightMan::m_pWPQuery` at `+4` (read through `read_world_light_man`; the fixture writes
+/// it at this offset).
+#[cfg(test)]
 const WLM_WP_QUERY: u32 = 0x04;
 /// The query object's v-table word at `+4`.
 const WP_QUERY_VTABLE: u32 = 0x04;
@@ -68,7 +71,7 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// delete flag is clear.
 pub fn world_light_man_dtor(c: &mut Cpu, this_full: u64, flags_full: u64) -> R<u64> {
     let this = this_full as u32;
-    let query = c.lw(this.wrapping_add(WLM_WP_QUERY)) as u32;
+    let query = read_world_light_man(c, this, |m| m.wp_query);
     if query != 0 {
         let vt = c.lw(query.wrapping_add(WP_QUERY_VTABLE)) as u32;
         let delta = c.lh(vt.wrapping_add(QUERY_DTOR_SLOT)) as u32;
@@ -237,6 +240,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, T2, T3, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::lighting::{adopt_world_light_man, release_world_light_man};
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
@@ -246,9 +250,11 @@ mod tests {
     /// Private fixture range `DATA + 0x174_0000 .. DATA + 0x178_0000`.
     const BASE: u32 = DATA + 0x174_0000;
     const RESULT: u32 = BASE + 0x3_ff00;
+    /// The manager's block is `WLM .. WLM + 0x32a0`: the query and its v-table sit outside it,
+    /// so adopting the manager does not take them over.
     const WLM: u32 = BASE + 0x100;
-    const WLM_QUERY: u32 = BASE + 0x200;
-    const WLM_VT: u32 = BASE + 0x300;
+    const WLM_QUERY: u32 = BASE + 0x2_0000;
+    const WLM_VT: u32 = BASE + 0x2_0100;
     const OBJ: u32 = BASE + 0x1000;
 
     const ENTRY_DTOR: u32 = 0x002f_5230;
@@ -332,13 +338,19 @@ mod tests {
     // clear/set (seed % 2) crossed with both query branches; signed virtual-slot deltas 0,
     // +4, -4, 0x7ffc, i16::MIN and random aligned; virtual targets FAKE and FAKE+0x10; whole
     // 64-bit `this` and `flags` with zero/noncanonical upper words. All branches reached.
+    // Half of the seeds adopt the manager before the typed side runs; the old wrapper writes
+    // the adopted parts back first, because the generated body reads guest words.
 
-    pair_v0!(
-        old_world_light_man_dtor,
-        new_world_light_man_dtor,
-        ssx3_ee::s09::f_002f5230__generated,
-        a_world_light_man_dtor
-    );
+    fn old_world_light_man_dtor(c: &mut Cpu) {
+        release_world_light_man(c, WLM);
+        ssx3_ee::s09::f_002f5230__generated(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
+
+    fn new_world_light_man_dtor(c: &mut Cpu) {
+        a_world_light_man_dtor(c);
+        c.bus.write64(RESULT, c.g[V0][0]);
+    }
 
     fn dtor_fixture(c: &mut Cpu, seed: u32) {
         let mut r = prepare(c, seed, ENTRY_DTOR);
@@ -365,6 +377,9 @@ mod tests {
             fakes::FAKE + 0x10
         };
         c.bus.write32(WLM_VT + QUERY_DTOR_SLOT + 4, target);
+        if r.next_u32() % 2 == 0 {
+            adopt_world_light_man(c, WLM);
+        }
         let flags = match seed % 8 {
             0 => 0,
             1 => 1,

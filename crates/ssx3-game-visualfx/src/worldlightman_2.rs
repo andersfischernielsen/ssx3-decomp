@@ -88,6 +88,18 @@ fn read_f32(c: &mut Cpu, addr: u32) -> FpuF32 {
     FpuF32(c.bus.read32(addr))
 }
 
+/// The point a pointer adapter reads once: three words at `pos`. The read goes through a peek,
+/// so a point inside a typed object (an adopted entry's position) is seen as its current bytes.
+fn read_point(c: &mut Cpu, pos: u32) -> [FpuF32; 3] {
+    c.peek_span(pos, 12, |c| {
+        [
+            read_f32(c, pos),
+            read_f32(c, pos.wrapping_add(4)),
+            read_f32(c, pos.wrapping_add(8)),
+        ]
+    })
+}
+
 /// Call `target` with whole 64-bit register arguments (`a0`..`a3`, `t0`..`t3`) and return its
 /// whole 64-bit `v0`.
 fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
@@ -111,17 +123,21 @@ struct LightSample {
 
 /// The shared evaluator of `WorldLightMan_LightDistance` (0x002f6168): `None` when the point is
 /// outside the light's radius; otherwise the distance (1 at the centre), its inverse and the
-/// optional facing cosine. Only reads `light.dir` when `facing` is requested, as the old body
-/// skips it for coneless lights.
-fn light_distance_core(c: &mut Cpu, pos: u32, light: u32, facing: bool) -> Option<LightSample> {
+/// optional facing cosine. The point comes by value (the light math never takes a pointer to
+/// it). Only reads `light.dir` when `facing` is requested, as the old body skips it for coneless
+/// lights.
+fn light_distance_core(
+    c: &mut Cpu,
+    point: [FpuF32; 3],
+    light: u32,
+    facing: bool,
+) -> Option<LightSample> {
+    let [px, py, pz] = point;
     let lx = read_f32(c, light.wrapping_add(LIGHT_POS));
-    let px = read_f32(c, pos);
     let ly = read_f32(c, light.wrapping_add(LIGHT_POS + 4));
-    let py = read_f32(c, pos.wrapping_add(4));
     let dx = lx - px;
     let lz = read_f32(c, light.wrapping_add(LIGHT_POS + 8));
     let dy = ly - py;
-    let pz = read_f32(c, pos.wrapping_add(8));
     let dx2 = dx * dx;
     let radius = read_f32(c, light.wrapping_add(LIGHT_RADIUS));
     let dz = lz - pz;
@@ -246,7 +262,7 @@ fn powi(mut base: FpuF32, mut n: u32) -> FpuF32 {
 }
 
 /// Type 1: a cone light (false/zero when outside the radius or the outer cone).
-fn cone_light(c: &mut Cpu, point: u32, light: u32) -> FpuF32 {
+fn cone_light(c: &mut Cpu, point: [FpuF32; 3], light: u32) -> FpuF32 {
     let Some(sample) = light_distance_core(c, point, light, true) else {
         return FpuF32::ZERO;
     };
@@ -280,7 +296,7 @@ fn cone_light(c: &mut Cpu, point: u32, light: u32) -> FpuF32 {
 }
 
 /// Type 2: a light without a cone.
-fn plain_light(c: &mut Cpu, point: u32, light: u32) -> FpuF32 {
+fn plain_light(c: &mut Cpu, point: [FpuF32; 3], light: u32) -> FpuF32 {
     let Some(sample) = light_distance_core(c, point, light, false) else {
         return FpuF32::ZERO;
     };
@@ -312,6 +328,13 @@ fn plain_light(c: &mut Cpu, point: u32, light: u32) -> FpuF32 {
 /// ramp otherwise; type 2 gives `scale * intensity * falloff * attenuation`; other types give
 /// 0. `m` is unused by the old body.
 pub fn world_light_man_light_contribution(c: &mut Cpu, point: u32, light: u32) -> FpuF32 {
+    let point = read_point(c, point);
+    light_contribution_at(c, point, light)
+}
+
+/// The value core of [`world_light_man_light_contribution`]: the light's intensity at `point`,
+/// given by value.
+pub fn light_contribution_at(c: &mut Cpu, point: [FpuF32; 3], light: u32) -> FpuF32 {
     let kind = c.lw(light.wrapping_add(LIGHT_TYPE)) as i64;
     match kind {
         0 => read_f32(c, light.wrapping_add(LIGHT_SCALE)),
@@ -337,7 +360,8 @@ pub fn world_light_man_light_distance(
     facing: u64,
 ) -> u32 {
     let want_facing = facing != 0;
-    let Some(sample) = light_distance_core(c, pos, light, want_facing) else {
+    let point = read_point(c, pos);
+    let Some(sample) = light_distance_core(c, point, light, want_facing) else {
         return 0;
     };
     if let Some(cos) = sample.facing {

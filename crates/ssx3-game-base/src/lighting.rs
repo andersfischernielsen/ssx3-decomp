@@ -185,11 +185,7 @@ pub fn read_world_light_man<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&WorldLightM
 }
 
 /// Change the manager header at `at` (typed when live, else the guest words).
-pub fn with_world_light_man<R>(
-    c: &mut Cpu,
-    at: u32,
-    f: impl FnOnce(&mut WorldLightMan) -> R,
-) -> R {
+pub fn with_world_light_man<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut WorldLightMan) -> R) -> R {
     c.with_view(at, f)
 }
 
@@ -209,11 +205,7 @@ pub fn read_light_entry<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&LightCacheEntry
 }
 
 /// Change the cache entry at `at` (typed when live, else the guest words).
-pub fn with_light_entry<R>(
-    c: &mut Cpu,
-    at: u32,
-    f: impl FnOnce(&mut LightCacheEntry) -> R,
-) -> R {
+pub fn with_light_entry<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut LightCacheEntry) -> R) -> R {
     c.with_view(at, f)
 }
 

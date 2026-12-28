@@ -21,10 +21,16 @@
 use crate::abi::{arg, arg64, ret};
 use crate::call::{JOB_RA, Unwound, call_ptr, gcall};
 use crate::ps2f::{FpuF32, Vec4};
+use crate::worldlightman_2::light_contribution_at;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_ee_rt::guest_struct::GuestField;
 use ssx3_game_base::fog::with_fog_man;
+use ssx3_game_base::lighting::{
+    ENTRIES, NODES, entry_addr, hash_slot, node_addr, read_light_entry, read_overlap_node,
+    read_world_light_man, with_light_entry, with_overlap_node, with_world_light_man,
+};
 use ssx3_game_base::race::rider_handler::{
     RIDER_HANDLER_STATE, read_board_spark_fx, read_board_trail_fx, read_rider_handler_state,
     with_board_spark_fx, with_board_trail_fx,
@@ -70,23 +76,6 @@ const GP_AVALANCHE_PTR: u32 = 0x9c4;
 const GP_AVALANCHE_FLAG: u32 = 0x9c8;
 const GP_AVALANCHE_MARK: u32 = 0x9cc;
 const GP_AVALANCHE_CLEAR: u32 = 0x9d0;
-
-/// `WorldLightMan` field offsets used by the overlap-list and instance helpers.
-const OVERLAP_LIST_HEAD: u32 = 0x40;
-const OVERLAP_LIST_STRIDE: u32 = 0x40;
-const OVERLAP_LIST_COUNT: u32 = 8;
-const NODE_ARRAY: u32 = 0x210;
-const NODE_STRIDE: u32 = 0x180;
-const NODE_COUNT: u32 = 32;
-const NODE_PRIORITY: u32 = 4;
-const NODE_PREV: u32 = 0x170;
-const NODE_NEXT: u32 = 0x174;
-const NODE_SCORE_OFFSET: u32 = 0x2c0;
-const REGION_ARRAY: u32 = 0x10;
-const REGION_STRIDE: u32 = 0x40;
-const REGION_COUNT: u32 = 8;
-const INSTANCE_HEADS: u32 = 0x3210;
-const INSTANCE_HEADS_END: u32 = 0x3290;
 
 const SPARK_TEX_A: u32 = 0x8c;
 const SPARK_TEX_B: u32 = 0xa0;
@@ -159,120 +148,95 @@ pub fn rider_base_get_sub_state_name(c: &mut Cpu, this: u32) -> u32 {
 // --- WorldLightMan overlap lists. --------------------------------------------------------------
 
 /// `void WorldLightMan_AllocOverlapList(WorldLightMan* self)` (0x2f5298): build the eight
-/// 0x40-byte overlap-list headers (each with a fresh [`OverlapList`]), clear the
-/// 32 node records' id/origin/links and clear the 32 instance head slots.
+/// overlap nodes (each free, with a fresh [`OverlapList`]), clear the 32 cache entries' key,
+/// stamp, position row and links and clear the entry count and the 32 hash heads.
 pub fn world_light_man_alloc_overlap_list(c: &mut Cpu, this: u32) -> R<()> {
-    let mut header = this;
-    for _ in 0..OVERLAP_LIST_COUNT {
-        c.sw(header.wrapping_add(0x10), 0xffff_ffff);
-        c.sw(header.wrapping_add(0x14), 0);
+    for k in 0..NODES {
+        let node = node_addr(this, k);
+        with_overlap_node(c, node, |n| {
+            n.rid = u32::MAX;
+            n.tick = 0;
+        });
         let buf = gcall(
             c,
             OPERATOR_NEW,
             [OverlapList::SIZE, 0x0048_7cd8, 0x2000_0000, 0],
         )?;
         // The owner word is read after the allocation call, as the old body does.
-        let owner = c.lw(this) as u32;
-        c.sw(header.wrapping_add(OVERLAP_LIST_HEAD), buf as u64);
+        let owner = read_world_light_man(c, this, |w| w.nash);
+        with_overlap_node(c, node, |n| n.overlap_list = buf as u32);
         c.object::<OverlapList>(buf).init(owner);
-        header = header.wrapping_add(OVERLAP_LIST_STRIDE);
     }
 
-    // Node records: clear +0x214 before each record's turn, then the 16-byte origin row at
-    // +0x2c0 and the words at +0x210/+0x2d0/+0x380/+0x384.
-    let mut node = this;
-    c.sw(node.wrapping_add(0x214), 0);
-    for i in 0..NODE_COUNT {
-        c.sw(node.wrapping_add(0x210), 0xffff_ffff);
-        let row = c.bus.read128(DEFAULT_ROW0);
-        c.sw(node.wrapping_add(0x2d0), 0);
-        c.bus.write128(node.wrapping_add(NODE_SCORE_OFFSET), row);
-        c.sw(node.wrapping_add(0x380), 0);
-        c.sw(node.wrapping_add(0x384), 0);
-        node = node.wrapping_add(NODE_STRIDE);
-        if i + 1 < NODE_COUNT {
-            c.sw(node.wrapping_add(0x214), 0);
-        }
+    // Every entry starts free, at the default origin row, unlinked.
+    let row = c.bus.read128(DEFAULT_ROW0);
+    let pos = <[f32; 4] as GuestField>::from_le(&row.to_le_bytes());
+    for k in 0..ENTRIES {
+        with_light_entry(c, entry_addr(this, k), |e| {
+            e.rid = u32::MAX;
+            e.tick = 0;
+            e.pos = pos;
+            e.overlap_node = 0;
+            e.next = 0;
+            e.prev = 0;
+        });
     }
 
-    c.sw(this.wrapping_add(INSTANCE_HEADS_END), 0);
-    let mut head = this.wrapping_add(INSTANCE_HEADS);
-    for _ in 0..NODE_COUNT {
-        c.sw(head, 0);
-        head = head.wrapping_add(4);
-    }
+    with_world_light_man(c, this, |w| {
+        w.num_entries = 0;
+        w.hash = [0; 32];
+    });
     Ok(())
 }
 
 /// `void WorldLightMan_FreeOverlapLists(WorldLightMan* self)` (0x2f53b0): delete the eight
-/// overlap list buffers at `self + 0x40 + 0x40*i`.
+/// overlap lists the nodes hold.
 pub fn world_light_man_free_overlap_lists(c: &mut Cpu, this: u32) -> R<()> {
-    let mut slot = this.wrapping_add(OVERLAP_LIST_HEAD);
-    let mut buf = c.lw(slot) as u32;
-    for i in 0..OVERLAP_LIST_COUNT {
+    for k in 0..NODES {
+        let buf = read_overlap_node(c, node_addr(this, k), |n| n.overlap_list);
         let _ = gcall(c, OPERATOR_DELETE, [buf])?;
-        if i + 1 < OVERLAP_LIST_COUNT {
-            slot = slot.wrapping_add(OVERLAP_LIST_STRIDE);
-            buf = c.lw(slot) as u32;
-        }
     }
     Ok(())
 }
 
 // --- WorldLightMan regions and instances. ------------------------------------------------------
 
-/// `void WorldLightMan_ResetRegions(WorldLightMan* man)` (0x2f5998): set the eight 0x40-byte
-/// region records' ids at `man + 0x10 + 0x40*i` to -1.
+/// `void WorldLightMan_ResetRegions(WorldLightMan* man)` (0x2f5998): free all eight overlap
+/// nodes (key -1).
 pub fn world_light_man_reset_regions(c: &mut Cpu, this: u32) {
-    let mut region = this.wrapping_add(REGION_ARRAY);
-    for _ in 0..REGION_COUNT {
-        c.sw(region, 0xffff_ffff);
-        region = region.wrapping_add(REGION_STRIDE);
+    for k in 0..NODES {
+        with_overlap_node(c, node_addr(this, k), |n| n.rid = u32::MAX);
     }
 }
 
 /// `void* WorldLightMan_EvictOldestInstance(WorldLightMan* self, int threshold)` (0x2f59d0):
-/// pick the node at `self + 0x210 + 0x180*i` with the smallest priority below
-/// `(u32)threshold + 1` (signed), unlink it from the instance heads at `self + 0x3210` and
-/// return it, or 0 when no node qualifies. Returns the whole sign-extended node pointer.
+/// pick the cache entry with the smallest stamp below `(u32)threshold + 1` (signed), unlink it
+/// from its hash chain and return it, or 0 when no entry qualifies (the unlink then works on the
+/// words at address 0, as the old body does). Returns the whole sign-extended entry pointer.
 pub fn world_light_man_evict_oldest_instance(c: &mut Cpu, this: u32, threshold: u32) -> u64 {
     let mut min = (threshold.wrapping_add(1)) as i32 as i64;
     let mut best = 0u32;
-    let mut node = this.wrapping_add(NODE_ARRAY);
-    for _ in 0..NODE_COUNT {
-        let priority = c.lw(node.wrapping_add(NODE_PRIORITY)) as i64;
-        if priority < min {
-            min = priority;
-            best = node;
+    for k in 0..ENTRIES {
+        let entry = entry_addr(this, k);
+        let tick = read_light_entry(c, entry, |e| e.tick) as i64;
+        if tick < min {
+            min = tick;
+            best = entry;
         }
-        node = node.wrapping_add(NODE_STRIDE);
     }
 
-    let key = c.ld(best);
-    let next = c.lw(best.wrapping_add(NODE_NEXT)) as u32;
-    let slot = ((((key << 24) as i64) >> 32) as u64 & 0x1f) as u32;
-    if next != 0 {
-        let prev = c.lw(best.wrapping_add(NODE_PREV)) as u32;
-        if prev != 0 {
-            c.sw(next.wrapping_add(NODE_PREV), prev as u64);
-            let prev2 = c.lw(best.wrapping_add(NODE_PREV)) as u32;
-            let next2 = c.lw(best.wrapping_add(NODE_NEXT)) as u32;
-            c.sw(prev2.wrapping_add(NODE_NEXT), next2 as u64);
-        } else {
-            c.sw(next.wrapping_add(NODE_PREV), 0);
-            return sx(best);
+    let (rid, next, prev) = read_light_entry(c, best, |e| (e.rid, e.next, e.prev));
+    if prev != 0 {
+        // Not the head of its chain: link the neighbours together.
+        with_light_entry(c, prev, |e| e.next = next);
+        if next != 0 {
+            with_light_entry(c, next, |e| e.prev = prev);
         }
     } else {
-        let prev = c.lw(best.wrapping_add(NODE_PREV)) as u32;
-        c.sw(
-            this.wrapping_add(INSTANCE_HEADS).wrapping_add(slot << 2),
-            prev as u64,
-        );
-        let prev2 = c.lw(best.wrapping_add(NODE_PREV)) as u32;
-        if prev2 != 0 {
-            c.sw(prev2.wrapping_add(NODE_NEXT), 0);
-        } else {
-            return sx(best);
+        // The head: the chain starts at the next entry.
+        with_world_light_man(c, this, |w| w.hash[hash_slot(rid) as usize] = next);
+        if next != 0 {
+            with_light_entry(c, next, |e| e.prev = 0);
         }
     }
     sx(best)
@@ -521,6 +485,32 @@ pub fn world_light_man_find_strongest_lights(
 /// gives none). A typed caller keeps the list in Rust instead of lending the old body a guest
 /// `out` buffer.
 pub fn find_strongest_lights_value(c: &mut Cpu, a: u64, b: u64, mgr: u32, max: i64) -> R<Vec<u32>> {
+    strongest_lights(c, mgr, max, |c, light| {
+        call_full(c, LIGHT_CONTRIBUTION, [a, b, sx(light), 0, 0, 0, 0, 0])?;
+        Ok(FpuF32(c.f[0]))
+    })
+}
+
+/// [`find_strongest_lights_value`] with the point by value: the scores come from
+/// [`light_contribution_at`] directly, with no guest call to `LightContribution`.
+pub fn find_strongest_lights_at(
+    c: &mut Cpu,
+    point: [FpuF32; 3],
+    mgr: u32,
+    max: i64,
+) -> R<Vec<u32>> {
+    strongest_lights(c, mgr, max, |c, light| {
+        Ok(light_contribution_at(c, point, light))
+    })
+}
+
+/// The selector: `score(c, light)` is the light's `LightContribution`.
+fn strongest_lights(
+    c: &mut Cpu,
+    mgr: u32,
+    max: i64,
+    mut score_of: impl FnMut(&mut Cpu, u32) -> R<FpuF32>,
+) -> R<Vec<u32>> {
     let n = if max > 0 { max as u32 } else { 0 };
     let mut out = vec![0u32; n as usize];
     let mut score = vec![FpuF32::ZERO; n as usize];
@@ -535,8 +525,7 @@ pub fn find_strongest_lights_value(c: &mut Cpu, a: u64, b: u64, mgr: u32, max: i
         "WorldLightMan_FindStrongestLights",
     )? {
         if c.lw(light.wrapping_add(8)) == 6 {
-            call_full(c, LIGHT_CONTRIBUTION, [a, b, sx(light), 0, 0, 0, 0, 0])?;
-            let s = FpuF32(c.f[0]);
+            let s = score_of(c, light)?;
             if min_score.lt(s) {
                 if max <= 0 {
                     (c.hooks.fatal)(
@@ -730,6 +719,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, GP, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::lighting::{adopt_world_light_man, release_world_light_man};
 
     /// This module's gate word and magic (`target/gate/native/n27/gates.tsv` row
     /// `worldlightman`).
@@ -876,12 +866,33 @@ mod tests {
         ssx3_ee::s09::f_002dbf80__generated,
         a_c_ps2_fog_particle_man_base_ctor
     );
+    fn old_evict_generated(c: &mut Cpu) {
+        release_world_light_man(c, c.g[A0][0] as u32);
+        ssx3_ee::s09::f_002f59d0__generated(c);
+    }
+
     pair_u64!(
         old_world_light_man_evict_oldest_instance,
         new_world_light_man_evict_oldest_instance,
-        ssx3_ee::s09::f_002f59d0__generated,
+        old_evict_generated,
         a_world_light_man_evict_oldest_instance
     );
+
+    /// The old bodies read the manager as guest bytes: its typed parts are written back first.
+    fn old_world_light_man_alloc_overlap_list(c: &mut Cpu) {
+        release_world_light_man(c, c.g[A0][0] as u32);
+        ssx3_ee::s09::f_002f5298__generated(c);
+    }
+
+    fn old_world_light_man_free_overlap_lists(c: &mut Cpu) {
+        release_world_light_man(c, c.g[A0][0] as u32);
+        ssx3_ee::s09::f_002f53b0__generated(c);
+    }
+
+    fn old_world_light_man_reset_regions(c: &mut Cpu) {
+        release_world_light_man(c, c.g[A0][0] as u32);
+        ssx3_ee::s09::f_002f5998__generated(c);
+    }
 
     // --- WorldLightMan_AllocOverlapList (0x2f5298). -------------------------------------------
     // 8 header allocations + 32 node records + 32 instance head slots; straight-line loops (no
@@ -889,7 +900,7 @@ mod tests {
     #[test]
     fn world_light_man_alloc_overlap_list_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f5298__generated,
+            old_world_light_man_alloc_overlap_list,
             a_world_light_man_alloc_overlap_list,
             32,
             &|c, seed| {
@@ -899,6 +910,10 @@ mod tests {
                 fill(c, &mut r, this, 0x3400 / 4);
                 c.g[A0][0] = sx(this);
                 c.bus.write32(ALLOC_CTRL, 0);
+                // Half the seeds hold the manager as typed parts.
+                if seed % 2 == 1 {
+                    adopt_world_light_man(c, this);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1127,7 +1142,7 @@ mod tests {
     #[test]
     fn world_light_man_free_overlap_lists_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f53b0__generated,
+            old_world_light_man_free_overlap_lists,
             a_world_light_man_free_overlap_lists,
             32,
             &|c, seed| {
@@ -1138,6 +1153,9 @@ mod tests {
                     for i in 0..8u32 {
                         c.bus.write32(this + 0x40 + 0x40 * i, 0);
                     }
+                }
+                if seed % 2 == 1 {
+                    adopt_world_light_man(c, this);
                 }
                 c.g[A0][0] = sx(this);
             },
@@ -1151,13 +1169,16 @@ mod tests {
     #[test]
     fn world_light_man_reset_regions_boundary() {
         fakes::boundary_mapped(
-            ssx3_ee::s09::f_002f5998__generated,
+            old_world_light_man_reset_regions,
             a_world_light_man_reset_regions,
             32,
             &|c, seed| {
                 let mut r = prepare(c, seed, 0x002f_5998);
                 let this = F + 0x100 + 0x10 * (seed % 4) as u32;
                 fill(c, &mut r, this, 0x220 / 4);
+                if seed % 2 == 1 {
+                    adopt_world_light_man(c, this);
+                }
                 c.g[A0][0] = sx(this);
             },
             fakes::kernel_map,
@@ -1220,10 +1241,88 @@ mod tests {
                         _ => {}
                     }
                 }
+                if (seed / 4) % 2 == 1 {
+                    adopt_world_light_man(c, this);
+                }
             },
             fakes::kernel_map,
             &[],
         );
+    }
+
+    /// The strongest-light fixture. With `real`, the old body's `LightContribution` calls run the
+    /// real port (the fake is off) on light records of type 0 (the score is the scale word) or
+    /// another type (score 0).
+    fn strongest_setup(c: &mut Cpu, seed: u32, real: bool) {
+        let mut r = prepare(c, seed, 0x002f_5b68);
+        let block = seed / 16;
+        let class = (seed / 3) % 5;
+        let max: i64 = match seed % 16 {
+            0 => 0,
+            1 => -1,
+            _ => 1 + (block % 5) as i64,
+        };
+        let count = if max <= 0 || seed % 11 == 0 {
+            0
+        } else {
+            1 + ((seed / 2) % 5) as u32
+        };
+        fill(c, &mut r, LIGHT_MGR, OverlapList::SIZE / 4);
+        fill(c, &mut r, LIGHT_OUT, 0x80 / 4);
+        c.bus.write32(LIGHT_MGR + 0x210, count);
+        for j in 0..count {
+            let light = LIGHT_OBJS + 0x40 * j;
+            fill(c, &mut r, light, 0x40 / 4);
+            let is6 = if block % 3 == 2 {
+                (j + seed / 7) % 3 != 2
+            } else {
+                true
+            };
+            let kind = if is6 {
+                6
+            } else {
+                match seed % 8 {
+                    0 => 0,
+                    1 => 1,
+                    2 => 2,
+                    3 => 3,
+                    _ => (seed + j) % 8,
+                }
+            };
+            c.bus.write32(light + 8, kind);
+            c.bus.write32(LIGHT_MGR + 0x214 + 4 * j, light);
+        }
+        let table: [f32; 8] = match class {
+            0 => [3.0, 1.0, 2.0, 4.0, 0.5, 1.5, 2.5, 0.25],
+            1 => [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0],
+            2 => [0.0, -1.0, 2.0, 0.0, 3.0, 1.0, 0.5, 4.0],
+            3 => [3.0, 2.0, 1.0, 0.5, 4.0, 1.0, 2.0, 3.0],
+            _ => [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+        };
+        for (i, v) in table.iter().enumerate() {
+            c.bus.write32(LIGHT_SCORES + 4 * i as u32, v.to_bits());
+        }
+        hold_live::<OverlapList>(c, LIGHT_MGR);
+        c.bus.write32(LIGHT_CTRL, 0);
+        let a = F + 0x100;
+        let b = F + 0x200;
+        let high_a = high_bits(&mut r, seed);
+        let high_b = high_bits(&mut r, seed / 3);
+        c.g[A0][0] = ptr_hi(a, high_a);
+        c.g[A1][0] = ptr_hi(b, high_b);
+        c.g[A2][0] = sx(LIGHT_MGR);
+        c.g[A3][0] = sx(LIGHT_OUT);
+        c.g[T0][0] = max as u64;
+        if real {
+            c.bus.write32(GATE, 0);
+            for j in 0..count {
+                let light = LIGHT_OBJS + 0x40 * j;
+                let ambient = (seed / 5 + j) % 5 != 4;
+                c.bus.write32(light + 0x10, if ambient { 0 } else { 3 });
+                let score = c.bus.read32(LIGHT_SCORES + 4 * ((seed + j) % 8));
+                c.bus.write32(light + 0x18, score);
+            }
+        }
     }
 
     // --- WorldLightMan_FindStrongestLights (0x2f5b68). ------------------------------------------
@@ -1242,67 +1341,50 @@ mod tests {
             a_world_light_man_find_strongest_lights,
             96,
             &|c, seed| {
-                let mut r = prepare(c, seed, 0x002f_5b68);
-                let block = seed / 16;
-                let class = (seed / 3) % 5;
-                let max: i64 = match seed % 16 {
-                    0 => 0,
-                    1 => -1,
-                    _ => 1 + (block % 5) as i64,
-                };
-                let count = if max <= 0 || seed % 11 == 0 {
-                    0
-                } else {
-                    1 + ((seed / 2) % 5) as u32
-                };
-                fill(c, &mut r, LIGHT_MGR, OverlapList::SIZE / 4);
-                fill(c, &mut r, LIGHT_OUT, 0x80 / 4);
-                c.bus.write32(LIGHT_MGR + 0x210, count);
-                for j in 0..count {
-                    let light = LIGHT_OBJS + 0x40 * j;
-                    fill(c, &mut r, light, 0x40 / 4);
-                    let is6 = if block % 3 == 2 {
-                        (j + seed / 7) % 3 != 2
-                    } else {
-                        true
-                    };
-                    let kind = if is6 {
-                        6
-                    } else {
-                        match seed % 8 {
-                            0 => 0,
-                            1 => 1,
-                            2 => 2,
-                            3 => 3,
-                            _ => (seed + j) % 8,
-                        }
-                    };
-                    c.bus.write32(light + 8, kind);
-                    c.bus.write32(LIGHT_MGR + 0x214 + 4 * j, light);
-                }
-                let table: [f32; 8] = match class {
-                    0 => [3.0, 1.0, 2.0, 4.0, 0.5, 1.5, 2.5, 0.25],
-                    1 => [1.0, 1.5, 2.0, 2.5, 3.0, 3.5, 4.0, 5.0],
-                    2 => [0.0, -1.0, 2.0, 0.0, 3.0, 1.0, 0.5, 4.0],
-                    3 => [3.0, 2.0, 1.0, 0.5, 4.0, 1.0, 2.0, 3.0],
-                    _ => [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-                };
-                for (i, v) in table.iter().enumerate() {
-                    c.bus.write32(LIGHT_SCORES + 4 * i as u32, v.to_bits());
-                }
-                hold_live::<OverlapList>(c, LIGHT_MGR);
-                c.bus.write32(LIGHT_CTRL, 0);
-                let a = F + 0x100;
-                let b = F + 0x200;
-                let high_a = high_bits(&mut r, seed);
-                let high_b = high_bits(&mut r, seed / 3);
-                c.g[A0][0] = ptr_hi(a, high_a);
-                c.g[A1][0] = ptr_hi(b, high_b);
-                c.g[A2][0] = sx(LIGHT_MGR);
-                c.g[A3][0] = sx(LIGHT_OUT);
-                c.g[T0][0] = max as u64;
+                strongest_setup(c, seed, false);
             },
             fakes::kernel_map,
+            &[],
+        );
+    }
+
+    /// `find_strongest_lights_at` behind the old body's argument registers: the point is read
+    /// from `b` once and the lights go to `out` as the old body leaves them.
+    fn a_find_strongest_lights_at(c: &mut Cpu) {
+        let ra = c.g[RA][0];
+        let point_at = arg(c, 1);
+        let point = [0u32, 4, 8].map(|o| FpuF32(c.bus.read32(point_at.wrapping_add(o))));
+        let (mgr, out, max) = (arg(c, 2), arg(c, 3), arg64(c, 4) as i64);
+        let r = find_strongest_lights_at(c, point, mgr, max);
+        if let Ok(lights) = &r {
+            for (i, light) in lights.iter().enumerate() {
+                c.sw(out.wrapping_add((i as u32).wrapping_mul(4)), *light as u64);
+            }
+        }
+        done_void(c, ra, r.map(|_| ()));
+    }
+
+    // --- The value core `find_strongest_lights_at`. ---------------------------------------------
+    // Same branches as the pointer version; the old body runs the real `LightContribution` port
+    // (the fake is off) on ambient lights (score = scale word) and on lights of another type
+    // (score 0), so the typed side's direct `light_contribution_at` call must give the same
+    // scores and the same `out`.
+    /// The old body scores by calling `LightContribution`; the core calls it directly.
+    fn contribution_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            0x002f_5d30 => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    #[test]
+    fn find_strongest_lights_at_boundary() {
+        fakes::boundary_mapped(
+            ssx3_ee::s09::f_002f5b68__generated,
+            a_find_strongest_lights_at,
+            96,
+            &|c, seed| strongest_setup(c, seed, true),
+            contribution_map,
             &[],
         );
     }
