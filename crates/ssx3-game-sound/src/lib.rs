@@ -116,7 +116,6 @@ pub mod streamsys_2;
 pub mod streamsys_3;
 pub mod streamsys_4;
 pub mod worldtriggermanager;
-pub mod worldtriggermanager_2;
 pub mod worldtriggermanager_3;
 pub mod worldtriggermanager_4;
 pub mod worldtriggermanager_5;
@@ -219,7 +218,6 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         streamsys_3::TYPED,
         streamsys_4::TYPED,
         worldtriggermanager::TYPED,
-        worldtriggermanager_2::TYPED,
         worldtriggermanager_3::TYPED,
         worldtriggermanager_4::TYPED,
         worldtriggermanager_5::TYPED,

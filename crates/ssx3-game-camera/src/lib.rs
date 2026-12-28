@@ -38,7 +38,6 @@ pub mod cameratriggerfactory_15;
 pub mod cameratriggerfactory_16;
 pub mod cameratriggerfactory_17;
 pub mod cameratriggerfactory_2;
-pub mod cameratriggerfactory_3;
 pub mod cameratriggerfactory_4;
 pub mod cameratriggerfactory_5;
 pub mod cameratriggerfactory_6;
@@ -90,7 +89,6 @@ pub fn typed() -> Vec<(u32, GuestFn, &'static str)> {
         scriptcontroller_5::TYPED,
         cameratriggerfactory::TYPED,
         cameratriggerfactory_2::TYPED,
-        cameratriggerfactory_3::TYPED,
         cameratriggerfactory_4::TYPED,
         cameratriggerfactory_5::TYPED,
         cameratriggerfactory_6::TYPED,

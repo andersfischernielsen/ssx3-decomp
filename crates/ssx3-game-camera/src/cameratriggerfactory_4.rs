@@ -1,17 +1,15 @@
 //! `src/camera/trigger/cameratriggerfactory.cpp`, native (cluster n32, list
 //! `list-n32-camera-cameratriggerfactory-4`): the script camera's look-at copy and deleting
-//! destructor, the point-bound clamp, the two trigger-array destructors, the octree trigger
-//! collector (`descend`), the chase-camera constructors / eye-drop and tuning getters /
-//! `ResetForRider` leaves for the default 2/3/4, direction-NE and spoke cameras.
+//! destructor, the point-bound clamp, the two trigger-array destructors, the chase-camera
+//! constructors / eye-drop and tuning getters / `ResetForRider` leaves for the default 2/3/4, direction-NE and spoke cameras.
 //!
 //! Guest objects stay in RAM where the register-level code reads them, through named offsets.
-//! Calls into code that is still register-level (the chase base constructor, the active trigger
-//! list's `Find`/`Add`, `ChaseCameraAlgorithm_ResetForRider`/`InitFromRider`, the virtual
+//! Calls into code that is still register-level (the chase base constructor,
+//! `ChaseCameraAlgorithm_ResetForRider`/`InitFromRider`, the virtual
 //! slots, the allocator's delete) stay `gcall`s / `gvcall`s by address, so the call logs match
 //! the old bodies'. The `ResetForRider`s compare and pass the rider index as the whole 64-bit
 //! value the old bodies used (`arg64` in the adapter, full `v0` after the virtual getter, full
-//! `a1` at the reset call). The octree walk is an explicit Rust stack (preorder, re-reading each
-//! sibling after the preceding subtree), so it does not grow the host stack.
+//! `a1` at the reset call).
 //!
 //! Floats: the direction constructor's angle uses [`FpuF32`] (`cvt.s.w`, `mul.s`); the eye-drop
 //! and tuning leaves copy the raw bits. Not reproduced on purpose: cycle charges, stack frames
@@ -54,9 +52,6 @@ const CHASE_ALGORITHM_CTOR: u32 = 0x0016_2318;
 /// `ChaseCameraAlgorithm_ResetForRider(this, id)`, `..._InitFromRider(this)`.
 const CHASE_RESET_FOR_RIDER: u32 = 0x0016_6c60;
 const CHASE_INIT_FROM_RIDER: u32 = 0x0016_6550;
-/// `ActiveCameraTriggerList_Find(list, trigger)`, `..._Add(list, trigger)`.
-const ACTIVE_FIND: u32 = 0x0016_c6b0;
-const ACTIVE_ADD: u32 = 0x0016_c718;
 
 // --- Guest object layouts. ---------------------------------------------------------------------
 
@@ -70,27 +65,6 @@ const SLOT_RIDER_INDEX: u32 = 7;
 const SLOT_NOTIFY: u32 = 5;
 /// `ResetForRider`'s initialisation `f13` (300.0).
 const INIT_HEIGHT_300: u32 = 0x4396_0000;
-
-/// The octree node: children at `+0x0..+0x1c`, trigger-list head at `+0x28`.
-const NODE_CHILDREN: u32 = 0x0;
-const NODE_CHILDREN_END: u32 = 0x20;
-const NODE_LIST: u32 = 0x28;
-/// A trigger-list entry: next at `+0`, kind at `+8` (4 = camera trigger), trigger at `+0xc`.
-const ENTRY_NEXT: u32 = 0x0;
-const ENTRY_TYPE: u32 = 0x8;
-const ENTRY_TRIGGER: u32 = 0xc;
-const ENTRY_CAMERA_TRIGGER: u32 = 4;
-/// The active-list node's flag word set to 1 on a hit.
-const ACTIVE_NODE_FLAG: u32 = 0xc;
-/// The collision callback: active list at `+0`, rider owner at `+4`.
-const CTX_LIST: u32 = 0x0;
-const CTX_OWNER: u32 = 0x4;
-/// A camera trigger: its volume at `+8`.
-const TRIGGER_VOLUME: u32 = 0x8;
-/// A volume: method-table pointer at `+0x24`, slot 7 (`containsPoint`) at `+0x38`.
-const VOLUME_VTABLE: u32 = 0x24;
-const VT_VOLUME_CONTAINS: u32 = 0x38;
-const VT_RIDER_POSITION: u32 = 0x28;
 
 /// The dtor vtable installed by `AlgorithmicScriptCameraAlgo_dtor` (`0x460000 - 0x4220`).
 const SCRIPT_RELATIVE_VTABLE: u32 = 0x0045_bde0;
@@ -183,78 +157,6 @@ pub fn camera_trigger_array_45c1d0_v01(c: &mut Cpu, this: u32) -> R<()> {
 /// `void CameraTriggerArray_45c1b8_v01(this)` (0x176868).
 pub fn camera_trigger_array_45c1b8_v01(c: &mut Cpu, this: u32) -> R<()> {
     delete_array_member(c, this)
-}
-
-// --- CameraTriggerMan_CollectOctreeNodeTriggers (0x176890). -------------------------------------
-
-/// Walk one node's trigger list, activating each kind-4 camera trigger whose volume accepts the
-/// rider position, in the old read order (volume vtable read before the rider's `getPosition`,
-/// the `containsPoint` function pointer after it).
-fn visit_node_triggers(c: &mut Cpu, node: u32, ctx: u32) -> R<()> {
-    let mut entry = rd32(c, node.wrapping_add(NODE_LIST));
-    while entry != 0 {
-        if rd32(c, entry.wrapping_add(ENTRY_TYPE)) == ENTRY_CAMERA_TRIGGER {
-            let trigger = rd32(c, entry.wrapping_add(ENTRY_TRIGGER));
-            let owner = rd32(c, ctx.wrapping_add(CTX_OWNER));
-            let volume = rd32(c, trigger.wrapping_add(TRIGGER_VOLUME));
-            let rider = owner.wrapping_add(RIDER_OBJECT);
-            let rider_vt = rd32(c, rider);
-            let volume_vt = rd32(c, volume.wrapping_add(VOLUME_VTABLE));
-            let rider_delta = lh_delta(c, rider_vt.wrapping_add(VT_RIDER_POSITION));
-            let volume_delta = lh_delta(c, volume_vt.wrapping_add(VT_VOLUME_CONTAINS));
-            let get_position = rd32(c, rider_vt.wrapping_add(VT_RIDER_POSITION + 4));
-            let rider_this = rider.wrapping_add(rider_delta);
-            let volume_this = volume.wrapping_add(volume_delta);
-            gcall(c, get_position, [rider_this])?;
-            let position = c.g[V0][0] as u32;
-            let contains = rd32(c, volume_vt.wrapping_add(VT_VOLUME_CONTAINS + 4));
-            gcall(c, contains, [volume_this, position])?;
-            let hit = c.g[V0][0];
-            if hit != 0 {
-                let list = rd32(c, ctx.wrapping_add(CTX_LIST));
-                gcall(c, ACTIVE_FIND, [list, trigger])?;
-                let found = c.g[V0][0];
-                if found != 0 {
-                    wr32(c, (found as u32).wrapping_add(ACTIVE_NODE_FLAG), 1);
-                } else {
-                    let list = rd32(c, ctx.wrapping_add(CTX_LIST));
-                    gcall(c, ACTIVE_ADD, [list, trigger])?;
-                }
-            }
-        }
-        entry = rd32(c, entry.wrapping_add(ENTRY_NEXT));
-    }
-    Ok(())
-}
-
-/// `void CameraTriggerMan_CollectOctreeNodeTriggers(node, ctx)` (0x176890, `descend`): preorder
-/// walk of the octree node and its eight children; the pending `(node, next child offset)`
-/// frames live in a Rust stack, and each child pointer is read after the preceding subtree.
-pub fn camera_trigger_man_collect_octree_node_triggers(c: &mut Cpu, node: u32, ctx: u32) -> R<()> {
-    let mut stack: Vec<(u32, u32)> = Vec::new();
-    let mut at = node;
-    loop {
-        visit_node_triggers(c, at, ctx)?;
-        stack.push((at, NODE_CHILDREN));
-        let mut descended = false;
-        while let Some((parent, next)) = stack.last_mut() {
-            if *next >= NODE_CHILDREN_END {
-                stack.pop();
-                continue;
-            }
-            let child = rd32(c, parent.wrapping_add(*next));
-            *next += 4;
-            if child != 0 {
-                at = child;
-                descended = true;
-                break;
-            }
-        }
-        if !descended {
-            break;
-        }
-    }
-    Ok(())
 }
 
 // --- Chase-camera constructors. ------------------------------------------------------------------
@@ -800,12 +702,6 @@ fn a_camera_trigger_array_45c1b8_v01(c: &mut Cpu) {
     done_void(c, ra, r);
 }
 
-fn a_camera_trigger_man_collect_octree_node_triggers(c: &mut Cpu) {
-    let ra = c.g[RA][0];
-    let r = camera_trigger_man_collect_octree_node_triggers(c, arg(c, 0), arg(c, 1));
-    done_void(c, ra, r);
-}
-
 fn a_default_2_chase_camera_algorithm_ctor(c: &mut Cpu) {
     let ra = c.g[RA][0];
     let r = default_2_chase_camera_algorithm_ctor(c, arg(c, 0));
@@ -968,11 +864,6 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
         0x0017_6868,
         a_camera_trigger_array_45c1b8_v01,
         "CameraTriggerArray_45c1b8_v01",
-    ),
-    (
-        0x0017_6890,
-        a_camera_trigger_man_collect_octree_node_triggers,
-        "CameraTriggerMan_CollectOctreeNodeTriggers",
     ),
     (
         0x0017_6a68,
@@ -1253,29 +1144,9 @@ mod tests {
 
     // The octree collector's fixture.
     const COLLECT_ROOT: u32 = FIX + 0x1000;
-    const COLLECT_NODE1: u32 = FIX + 0x1040;
-    const COLLECT_LEAVES: u32 = FIX + 0x1080;
     const COLLECT_MUT: u32 = FIX + 0x1300;
-    const COLLECT_ENTRIES: u32 = FIX + 0x2000;
-    const COLLECT_TRIGGERS: u32 = FIX + 0x3000;
-    const COLLECT_VOLUMES: u32 = FIX + 0x3800;
-    const COLLECT_VTABLES: u32 = FIX + 0x4000;
-    const COLLECT_CTX: u32 = FIX + 0x5000;
-    const COLLECT_ACTIVE_LIST: u32 = FIX + 0x5040;
-    const COLLECT_OWNER: u32 = FIX + 0x5100;
-    const COLLECT_ACTIVE_NODE: u32 = FIX + 0x5300;
-    const COLLECT_RIDER_POS: u32 = FIX + 0x5400;
-    const COLLECT_RIDER_VT: u32 = FIX + 0x6000;
-    const COLLECT_GET_POSITION: u32 = fakes::FAKE;
-    const COLLECT_CONTAINS: u32 = fakes::FAKE + 0x10;
-    const COLLECT_T_REJECT: u32 = COLLECT_TRIGGERS;
-    const COLLECT_T_HIT: u32 = COLLECT_TRIGGERS + 0x40;
-    const COLLECT_T_MISS_ROOT: u32 = COLLECT_TRIGGERS + 0x80;
-    const COLLECT_T_MISS_MUT: u32 = COLLECT_TRIGGERS + 0xc0;
     const MUTATE_ADDR: u32 = COLLECT_ROOT + 4;
     const MUTATE_VAL: u32 = COLLECT_MUT;
-    const PATTERNS: [u32; 5] = [0xFF, 0x0F, 0xF0, 0xAA, 0x55];
-
     // --- Fake callees gated on this module's gate word. -----------------------------------------
 
     fn answer(c: &mut Cpu, v: u32) {
@@ -1453,13 +1324,6 @@ mod tests {
         ssx3_ee::s02::f_00176868__generated,
         a_camera_trigger_array_45c1b8_v01
     );
-    v0_pair!(
-        old_collect,
-        new_collect,
-        ssx3_ee::s02::f_00176890__generated,
-        a_camera_trigger_man_collect_octree_node_triggers
-    );
-
     v0_pair!(
         old_d2_ctor,
         new_d2_ctor,
@@ -1681,158 +1545,6 @@ mod tests {
         );
     }
 
-    /// Branches: null list; non-camera entry kinds; rejecting volume; accepting volume with
-    /// active-list Find hit (flag set) and miss (Add); all eight root child links; recursive
-    /// depth 0/1/2; child pointers re-read after the preceding subtree (the mutating Add writes
-    /// root+4 during NODE1's subtree); rider/volume vtable deltas zero/positive/negative.
-    #[test]
-    fn camera_trigger_man_collect_octree_node_triggers_boundary() {
-        run_map(
-            old_collect,
-            new_collect,
-            0x0017_6890,
-            SEEDS,
-            &|c, r, seed| {
-                arm(c);
-                let deltas: [i16; 4] = [0, 0x10, -0x10, 0x20];
-                for (i, &trig) in [
-                    COLLECT_T_REJECT,
-                    COLLECT_T_HIT,
-                    COLLECT_T_MISS_ROOT,
-                    COLLECT_T_MISS_MUT,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let vol = COLLECT_VOLUMES + 0x80 * i as u32;
-                    let vt = COLLECT_VTABLES + 0x40 * i as u32;
-                    let delta = deltas[(seed as usize + i) % deltas.len()];
-                    put32(c, trig + TRIGGER_VOLUME, vol);
-                    let find_ans = if i == 1 { COLLECT_ACTIVE_NODE } else { 0 };
-                    put32(c, trig + 0x10, find_ans);
-                    let mutate = if i == 3 && seed % 2 == 0 { 1 } else { 0 };
-                    put32(c, trig + 0x14, mutate);
-                    put32(c, vol + VOLUME_VTABLE, vt);
-                    put16(c, vt.wrapping_add(VT_VOLUME_CONTAINS), delta);
-                    put32(c, vt + VT_VOLUME_CONTAINS + 4, COLLECT_CONTAINS);
-                    let vol_this = vol.wrapping_add(delta as u32);
-                    put32(c, vol_this + 0x30, if i == 0 { 0 } else { 1 });
-                }
-                put32(c, COLLECT_CTX, COLLECT_ACTIVE_LIST);
-                put32(c, COLLECT_CTX + CTX_OWNER, COLLECT_OWNER);
-                put32(c, COLLECT_OWNER + RIDER_OBJECT, COLLECT_RIDER_VT);
-                let rider_delta: i16 = [0, 0x10, -0x10][(seed as usize) % 3];
-                put16(
-                    c,
-                    COLLECT_RIDER_VT.wrapping_add(VT_RIDER_POSITION),
-                    rider_delta,
-                );
-                put32(
-                    c,
-                    COLLECT_RIDER_VT + VT_RIDER_POSITION + 4,
-                    COLLECT_GET_POSITION,
-                );
-                fill(c, r, COLLECT_RIDER_POS, 0x10 / 4);
-                put32(c, COLLECT_ACTIVE_NODE + ACTIVE_NODE_FLAG, r.next_u32());
-
-                let zero_node = |c: &mut Cpu, at: u32| {
-                    for i in 0..11u32 {
-                        put32(c, at + 4 * i, 0);
-                    }
-                };
-                zero_node(c, COLLECT_ROOT);
-                zero_node(c, COLLECT_NODE1);
-                for i in 0..8u32 {
-                    zero_node(c, COLLECT_LEAVES + 0x40 * i);
-                }
-                zero_node(c, COLLECT_MUT);
-
-                let e_root = COLLECT_ENTRIES;
-                put32(c, e_root, e_root + 0x10);
-                put32(c, e_root + 4, 0);
-                put32(c, e_root + 8, 3);
-                put32(c, e_root + 0xc, COLLECT_T_REJECT);
-                for (j, &trig) in [COLLECT_T_REJECT, COLLECT_T_HIT, COLLECT_T_MISS_ROOT]
-                    .iter()
-                    .enumerate()
-                {
-                    let at = e_root + 0x10 + 0x10 * j as u32;
-                    let next = if j == 2 { 0 } else { at + 0x10 };
-                    put32(c, at, next);
-                    put32(c, at + 4, 0);
-                    put32(c, at + 8, 4);
-                    put32(c, at + 0xc, trig);
-                }
-                put32(c, COLLECT_ROOT + NODE_LIST, e_root);
-                put32(c, COLLECT_ROOT + NODE_CHILDREN, COLLECT_NODE1);
-                let pattern = PATTERNS[(seed as usize / 2) % PATTERNS.len()];
-                for i in 1..8u32 {
-                    let child = if (pattern >> i) & 1 != 0 {
-                        COLLECT_LEAVES + 0x40 * i
-                    } else {
-                        0
-                    };
-                    put32(c, COLLECT_ROOT + 4 * i, child);
-                }
-                let e_n1 = COLLECT_ENTRIES + 0x40;
-                put32(c, e_n1, 0);
-                put32(c, e_n1 + 4, 0);
-                put32(c, e_n1 + 8, 4);
-                put32(c, e_n1 + 0xc, COLLECT_T_MISS_MUT);
-                put32(c, COLLECT_NODE1 + NODE_LIST, e_n1);
-                put32(c, COLLECT_NODE1 + 4 * 0, COLLECT_LEAVES);
-                put32(c, COLLECT_NODE1 + 4 * 2, COLLECT_LEAVES + 0x80);
-                let e_leaf = COLLECT_ENTRIES + 0x50;
-                for i in 0..8u32 {
-                    let node = COLLECT_LEAVES + 0x40 * i;
-                    let kind = i % 3;
-                    if kind != 0 {
-                        let e = e_leaf + 0x10 * i;
-                        put32(c, e, 0);
-                        put32(c, e + 4, 0);
-                        put32(c, e + 8, 4);
-                        put32(
-                            c,
-                            e + 0xc,
-                            if kind == 1 {
-                                COLLECT_T_REJECT
-                            } else {
-                                COLLECT_T_HIT
-                            },
-                        );
-                        put32(c, node + NODE_LIST, e);
-                    }
-                }
-                if seed % 4 == 0 {
-                    let e_mut = COLLECT_ENTRIES + 0x140;
-                    put32(c, e_mut, 0);
-                    put32(c, e_mut + 4, 0);
-                    put32(c, e_mut + 8, 4);
-                    put32(c, e_mut + 0xc, COLLECT_T_REJECT);
-                    put32(c, COLLECT_MUT + NODE_LIST, e_mut);
-                }
-                args(c, &[COLLECT_ROOT, COLLECT_CTX]);
-            },
-            collect_map,
-        );
-    }
-
-    /// `descend`'s self-recursion trace entries are dropped (typed uses a Rust stack); the rider
-    /// `getPosition` fake returns the fixture vector, the `containsPoint` fake answers from the
-    /// per-volume word at `volume_this + 0x30`.
-    fn collect_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
-        match r[0] as u32 {
-            0x0017_6890 => Map::Drop(0),
-            COLLECT_GET_POSITION => Map::AsWith(*r, COLLECT_RIDER_POS as u64),
-            COLLECT_CONTAINS => {
-                let volume_this = r[1] as u32;
-                let ans = c.bus.read32(volume_this.wrapping_add(0x30)) as u64;
-                Map::AsWith(*r, ans)
-            }
-            _ => fakes::kernel_map(c, r),
-        }
-    }
-
     // --- Constructors. -------------------------------------------------------------------------
 
     fn ctor_setup(c: &mut Cpu, r: &mut Rng, this: u32) {
@@ -2028,6 +1740,9 @@ mod tests {
     }
 
     // --- ResetForRider leaves. -----------------------------------------------------------------
+
+    /// The rider's getter: slot 5 of its method table.
+    const VT_RIDER_POSITION: u32 = 0x28;
 
     fn reset_map(c: &mut Cpu, r: &[u64; 7]) -> Map {
         if r[0] as u32 == RESET_GETTER {

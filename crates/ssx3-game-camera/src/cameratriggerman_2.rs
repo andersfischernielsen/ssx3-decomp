@@ -1,40 +1,23 @@
-//! `src/camera/trigger/cameratriggerman.cpp`, native (cluster n32, list
-//! `list-n32-camera-cameratriggerman-2`): `CameraTriggerMan_UpdateForRider` (0x0016d320).
+//! `CameraTriggerMan_UpdateForRider` (`src/camera/trigger/cameratriggerman.cpp`): the camera
+//! triggers a rider is in.
 //!
-//! The rider (the cam object) is read through the typed rider; the trigger manager stays in
-//! guest RAM where the register-level code still reads it, through named offsets. When the cam
-//! is active (`is_human` and `is_local` nonzero), the manager's trigger list for the rider's
-//! slot (`view_index`) has its flags cleared. The rider pose's two virtual getters produce the rider box (two quadwords copied to
-//! the original frame layout at `+0x10` and `+0x20`). Each of the eight spatial-root cells whose
-//! node pointer is non-null is classified (`SpatialKey_ClassifyAABB`) against the box: 0 walks
-//! the node's trigger list (asking each camera trigger's volume `containsPoint` with the rider
-//! position) and collects its non-null children (`CollectOctreeNodeTriggers`); 2 collects the
-//! cell in the box (`CollectOctreeTriggersInBox`); any other result skips the cell.
+//! Every camera trigger in the cells of the spatial hash that the rider touches is asked whether it
+//! holds the rider's position. Those that do are marked in the rider's list of active triggers, or
+//! added to it. Then the triggers that are no longer marked leave the list and the rider's stack,
+//! with their action, and the new ones go on the stack, with theirs.
 //!
-//! The active trigger list is then walked twice: first the entries whose marker (`+0xc`) is
-//! zero are removed from the rider's trigger stack/`FindById` action path and unlinked; then the
-//! entries whose push flag (`+8`) is set are pushed on the stack and their action applied.
-//!
-//! Calls into code that is still register-level (all list operations, the trigger stack, action
-//! application, the octree collector and the spatial classifier, plus the two virtual pose
-//! getters and the volume getter) stay `gcall`s by address so the call logs match the old
-//! body's. Pointers into the original frame are kept in a scratch frame of the original size:
-//! the `ctx` record (`list addr`, `cam`) at `+0`, the box at `+0x10`, the per-cell 1-byte
-//! scratch at `+0x30..+0x37`, and the `changed`/`out` words at `+0x38`/`+0x3c`.
-//!
-//! Not reproduced on purpose: cycle charges, event delivery, the callee-saved register spills
-//! and the remaining stack-frame words, and the stale argument registers the old body leaves for
-//! callees that do not read them. Floats: none (the box is copied as raw quadwords). Kernel
-//! services: none.
+//! The manager, its lists and the triggers are in guest RAM. The list, the stack and the actions are
+//! still called by address.
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
+use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::{RA, SP};
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::nash::{NashHash, read_cell, read_hash};
 use ssx3_game_base::race::{GameModule, read_rider};
+use ssx3_game_intersect::cell_walk::touched_cells;
 
 type R<T> = Result<T, Unwound>;
 
@@ -59,12 +42,6 @@ const POP_TRIGGER: u32 = 0x0016_d260;
 const PUSH_TRIGGER: u32 = 0x0016_d238;
 /// `CameraTrigger_ApplyAction(action, cam)`.
 const APPLY_ACTION: u32 = 0x0016_e1d8;
-/// `CameraTriggerMan_CollectOctreeNodeTriggers(node, ctx)`.
-const COLLECT_NODE: u32 = 0x0017_6890;
-/// `CameraTriggerMan_CollectOctreeTriggersInBox(scratch, ctx, ctx, box, node, cell)`.
-const COLLECT_BOX: u32 = 0x0017_4848;
-/// `SpatialKey_ClassifyAABB(cell, box)`.
-const CLASSIFY_AABB: u32 = 0x0032_8360;
 
 // --- Guest data. -------------------------------------------------------------------------------
 
@@ -87,17 +64,6 @@ const MAN_LIST: u32 = 0x14;
 const MAN_LIST_STRIDE: u32 = 4;
 const MAN_STACK: u32 = 0x1c;
 const MAN_STACK_STRIDE: u32 = 0x20;
-
-// The spatial root (`NashHash`): eight roots, each with its octree cell. A cell's trigger entry
-// list is `lists[2]` (+0x28).
-const CELL_COUNT: u32 = 8;
-const TYPED_LIST: usize = 2;
-#[cfg(test)]
-const CELL_SIZE: u32 = 0x14;
-#[cfg(test)]
-const CELL_NODE: u32 = 0x10;
-#[cfg(test)]
-const NODE_LIST: u32 = 0x28;
 
 // A trigger entry: next at +0, kind at +8 (4 = camera trigger), trigger at +0xc.
 const ENTRY_NEXT: u32 = 0x0;
@@ -122,13 +88,10 @@ const RECORD_KEY: u32 = 0x0;
 const RECORD_ACTION_PUSH: u32 = 0xc;
 const RECORD_ACTION_POP: u32 = 0x10;
 
-// The original frame's scratch layout (pointers passed to register-level callees).
-const FRAME_SIZE: u32 = 0x100;
-const FRAME_BOX: u32 = 0x10;
-const FRAME_SCRATCH: u32 = 0x30;
-const FRAME_CHANGED: u32 = 0x38;
-const FRAME_OUT: u32 = 0x3c;
-const QUAD_BYTES: u32 = 0x10;
+/// The two words `CameraTriggerMan_PopTriggerStack` answers in.
+const FRAME_SIZE: u32 = 0x10;
+const FRAME_CHANGED: u32 = 0x0;
+const FRAME_OUT: u32 = 0x4;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -140,8 +103,7 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`, matching the old body's frame base
-/// for the pointers it hands to guest callees; `sp` is restored.
+/// Run `f` with a frame of `size` bytes below `sp`; `sp` is restored.
 fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
     let old = c.g[SP][0];
     let buf = (old as u32).wrapping_sub(size);
@@ -149,6 +111,42 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
     let r = f(c, buf);
     c.g[SP][0] = old;
     r
+}
+
+/// The rider's position, by its virtual getter: a pointer.
+fn rider_position(c: &mut Cpu, cam: u32) -> R<u32> {
+    let object = cam.wrapping_add(CAM_POSE);
+    let vtable = rd32(c, object);
+    let delta = c.lh(vtable.wrapping_add(POSE_SLOT_DELTA)) as u32;
+    let get = rd32(c, vtable.wrapping_add(POSE_SLOT_FN));
+    gcall(c, get, [object.wrapping_add(delta)])
+}
+
+/// Mark the camera triggers of a cell's list that hold the rider in the list of active triggers, or
+/// add them to it. Whether game code was called.
+fn mark_triggers(c: &mut Cpu, mut entry: u32, active: u32, cam: u32) -> R<bool> {
+    let mut called = false;
+    while entry != 0 {
+        if rd32(c, entry.wrapping_add(ENTRY_KIND)) == ENTRY_KIND_CAMERA_TRIGGER {
+            called = true;
+            let trigger = rd32(c, entry.wrapping_add(ENTRY_TRIGGER));
+            let volume = rd32(c, trigger.wrapping_add(TRIGGER_VOLUME));
+            let vtable = rd32(c, volume.wrapping_add(VOLUME_VTABLE));
+            let delta = c.lh(vtable.wrapping_add(VOLUME_SLOT_DELTA)) as u32;
+            let position = rider_position(c, cam)?;
+            let holds = rd32(c, vtable.wrapping_add(VOLUME_SLOT_FN));
+            if gcall(c, holds, [volume.wrapping_add(delta), position])? != 0 {
+                let found = gcall(c, FIND, [active, trigger])?;
+                if found == 0 {
+                    gcall(c, ADD, [active, trigger])?;
+                } else {
+                    wr32(c, found.wrapping_add(LIST_NODE_POP_FLAG), 1);
+                }
+            }
+        }
+        entry = rd32(c, entry.wrapping_add(ENTRY_NEXT));
+    }
+    Ok(called)
 }
 
 // --- CameraTriggerMan_UpdateForRider (0x0016d320). --------------------------------------------
@@ -165,89 +163,24 @@ fn update_for_rider(c: &mut Cpu, this: u32, cam: u32) -> R<()> {
         .wrapping_add(MAN_LIST);
     gcall(c, CLEAR_FLAGS, [list_addr])?;
 
+    let app = rd32(c, SSX_APP);
+    let game = rd32(c, app.wrapping_add(APP_GAME));
+    let nash = c.read_object::<GameModule, _>(game, |g| g.nash);
+    let min = rider_position(c, cam)?;
+    let max = rider_position(c, cam)?;
+    // The getter answers a pointer into the rider.
+    let bounds = c.peek_at(&[min, max], |c| {
+        let corner = |c: &mut Cpu, at| {
+            let v = c.bus.read128(at);
+            [0, 32, 64].map(|bit| FpuF32((v >> bit) as u32))
+        };
+        (corner(c, min), corner(c, max))
+    });
+    touched_cells(c, nash, bounds, &mut |c, _, cell| {
+        mark_triggers(c, cell.others, list_addr, cam)
+    })?;
+
     framed(c, FRAME_SIZE, |c, frame| {
-        let ctx = frame;
-        let box_ = frame.wrapping_add(FRAME_BOX);
-        let app = rd32(c, SSX_APP);
-        let game = rd32(c, app.wrapping_add(APP_GAME));
-        let pose = rd32(c, cam.wrapping_add(CAM_POSE));
-        let root = c.read_object::<GameModule, _>(game, |g| g.nash);
-        wr32(c, ctx, list_addr);
-        wr32(c, ctx.wrapping_add(4), cam);
-
-        // The rider box: two virtual getters of the rider object (the second getter re-reads the
-        // object pointer from the cam).
-        let pose_field = cam.wrapping_add(CAM_POSE);
-        let delta = c.lh(pose.wrapping_add(POSE_SLOT_DELTA)) as u32;
-        let pose_fn = rd32(c, pose.wrapping_add(POSE_SLOT_FN));
-        let pmin = gcall(c, pose_fn, [pose_field.wrapping_add(delta)])?;
-        let pose = rd32(c, cam.wrapping_add(CAM_POSE));
-        let delta = c.lh(pose.wrapping_add(POSE_SLOT_DELTA)) as u32;
-        let pose_fn = rd32(c, pose.wrapping_add(POSE_SLOT_FN));
-        let pmax = gcall(c, pose_fn, [pose_field.wrapping_add(delta)])?;
-        // The getters answer pointers into the rider.
-        let (min_quad, max_quad) = c.peek_at(&[pmin, pmax], |c| {
-            (c.bus.read128(pmin), c.bus.read128(pmax))
-        });
-        c.bus.write128(box_, min_quad);
-        c.bus.write128(box_.wrapping_add(QUAD_BYTES), max_quad);
-
-        for k in 0..CELL_COUNT {
-            let desc = root.wrapping_add(NashHash::root_offset(k));
-            let node = read_hash(c, root, |h| h.roots[k as usize].cell);
-            if node == 0 {
-                continue;
-            }
-            // The root key is the hash's own words, read as raw guest bytes by both callees.
-            let class = c.peek_at(&[desc], |c| gcall(c, CLASSIFY_AABB, [desc, box_]))?;
-            if class == 2 {
-                let scratch = frame.wrapping_add(FRAME_SCRATCH).wrapping_add(k);
-                c.peek_at(&[desc], |c| {
-                    gcall(c, COLLECT_BOX, [scratch, ctx, ctx, box_, node, desc])
-                })?;
-            } else if class == 0 {
-                // The node's own trigger list: mark each camera trigger that contains the rider
-                // in the active list.
-                let (cell_children, cell_lists) = read_cell(c, node, |n| (n.children, n.lists));
-                let mut entry = cell_lists[TYPED_LIST];
-                while entry != 0 {
-                    let kind = rd32(c, entry.wrapping_add(ENTRY_KIND));
-                    if kind == ENTRY_KIND_CAMERA_TRIGGER {
-                        let trigger = rd32(c, entry.wrapping_add(ENTRY_TRIGGER));
-                        let cam_ctx = rd32(c, ctx.wrapping_add(4));
-                        let volume = rd32(c, trigger.wrapping_add(TRIGGER_VOLUME));
-                        let pose_obj = rd32(c, cam_ctx.wrapping_add(CAM_POSE));
-                        let vol_vt = rd32(c, volume.wrapping_add(VOLUME_VTABLE));
-                        let pose_delta = c.lh(pose_obj.wrapping_add(POSE_SLOT_DELTA)) as u32;
-                        let vol_delta = c.lh(vol_vt.wrapping_add(VOLUME_SLOT_DELTA)) as u32;
-                        let pose_fn = rd32(c, pose_obj.wrapping_add(POSE_SLOT_FN));
-                        let pose_this = cam_ctx.wrapping_add(CAM_POSE).wrapping_add(pose_delta);
-                        let position = gcall(c, pose_fn, [pose_this])?;
-                        let contains_fn = rd32(c, vol_vt.wrapping_add(VOLUME_SLOT_FN));
-                        let hit =
-                            gcall(c, contains_fn, [volume.wrapping_add(vol_delta), position])?;
-                        if hit != 0 {
-                            let list = rd32(c, ctx);
-                            let found = gcall(c, FIND, [list, trigger])?;
-                            if found == 0 {
-                                let list = rd32(c, ctx);
-                                gcall(c, ADD, [list, trigger])?;
-                            } else {
-                                wr32(c, found.wrapping_add(LIST_NODE_POP_FLAG), 1);
-                            }
-                        }
-                    }
-                    entry = rd32(c, entry.wrapping_add(ENTRY_NEXT));
-                }
-                // The node's eight child entries.
-                for child in cell_children {
-                    if child != 0 {
-                        gcall(c, COLLECT_NODE, [child, ctx])?;
-                    }
-                }
-            }
-        }
-
         // Triggers that just became inactive: pop from the stack, apply the popped action or the
         // matching trigger's action, then unlink the node.
         let head = rd32(c, list_addr);
@@ -331,11 +264,12 @@ mod tests {
     const CAM_INDEX: u32 = 0x870;
     const CAM_ACTIVE: u32 = 0x874;
     const CAM_ACTIVE_FLAG: u32 = 0x87c;
+    use crate::difftest::cells::{self, Reached, Script, Trees};
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
-    use crate::difftest::{DATA, GAME_GP};
-    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, T1, V0};
+    use crate::difftest::{DATA, GAME_GP, Rng};
+    use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
 
-    const SEEDS: u32 = 200;
+    const SEEDS: u32 = 400;
     /// This unit's gate word and magic (`target/gate/native/n32/gates.tsv` row
     /// `cameratriggerman_2`).
     const GATE: u32 = DATA + 0x4880;
@@ -345,21 +279,19 @@ mod tests {
     const ENTRY: u32 = 0x0016_d320;
 
     // Counters and scripted-answer tables (fake-owned, inside the private range).
-    const N_CLASSIFY: u32 = FIX + 0x000;
+    const N_POSITION: u32 = FIX + 0x000;
     const N_CONTAINS: u32 = FIX + 0x004;
     const N_FIND: u32 = FIX + 0x008;
     const N_FINDID: u32 = FIX + 0x00c;
     const N_POP: u32 = FIX + 0x010;
     const N_REMOVE: u32 = FIX + 0x014;
-    const N_COLLECT: u32 = FIX + 0x018;
-    const T_CLASSIFY: u32 = FIX + 0x040;
     const T_CONTAINS: u32 = FIX + 0x080;
     const T_FIND: u32 = FIX + 0x180;
     const T_FINDID: u32 = FIX + 0x280;
     const T_POP: u32 = FIX + 0x2c0;
     const T_REMOVE: u32 = FIX + 0x380;
-    /// The `CollectOctreeTriggersInBox` journal: 32 calls of `(a0..a3, t0, t1)`.
-    const COLLECT_LOG: u32 = FIX + 0x400;
+    /// What the calls of the walk do to the trees.
+    const SCRIPT: Script = Script(FIX + 0x400);
 
     // Fixture objects.
     const APP: u32 = FIX + 0x1000;
@@ -376,23 +308,19 @@ mod tests {
     const NODE_B: u32 = FIX + 0x2640;
     const REC_A: u32 = FIX + 0x2680;
     const REC_B: u32 = FIX + 0x26c0;
-    const ENTRY0: u32 = FIX + 0x2700;
-    const ENTRY1: u32 = FIX + 0x2710;
-    const ENTRY2: u32 = FIX + 0x2720;
     const FOUND: u32 = FIX + 0x2800;
-    const NODE_EMPTY: u32 = FIX + 0x2900;
-    const NODE_FULL: u32 = FIX + 0x2a00;
-    const CHILD_DUMMY: u32 = FIX + 0x2b00;
     const ACT_POP_A: u32 = FIX + 0x2c00;
     const ACT_PUSH: u32 = FIX + 0x2c10;
     const ACT_FIND: u32 = FIX + 0x2c20;
     const ACT_POP_B: u32 = FIX + 0x2c30;
-    /// Synthetic vtable target for the rider pose getter (below the translated code, so the
-    /// machine's miss hook logs and answers it).
-    const POSE_FN: u32 = fakes::FAKE;
-    /// The real function address used as the volume's `containsPoint` slot; its override slot is
-    /// this module's gated fake.
+    /// What the getter answers: the two corners of the box, then the position.
+    const POSITIONS: u32 = FIX + 0x2d00;
+    const ENTRIES: u32 = FIX + 0x4000;
+    const CELLS: u32 = FIX + 0x8000;
+    /// The functions behind the volume's `containsPoint` and the rider's getter: real addresses,
+    /// whose override slots hold this module's gated fakes.
     const CONTAINS_FN: u32 = 0x0016_c628;
+    const POSITION_FN: u32 = 0x0017_6808;
 
     fn put32(c: &mut Cpu, a: u32, v: u32) {
         c.bus.write32(a, v);
@@ -433,6 +361,7 @@ mod tests {
         let n = next_call(c, N_FIND);
         let v = table_word(c, T_FIND, n, 64);
         answer(c, v);
+        SCRIPT.end_call(c);
     }
 
     fn fake_find_by_id(c: &mut Cpu) {
@@ -452,7 +381,7 @@ mod tests {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(c, prev_cell(fake_add), ssx3_ee::s02::f_0016c718__generated);
         }
-        c.pc = c.g[RA][0] as u32;
+        SCRIPT.end_call(c);
     }
 
     fn fake_remove(c: &mut Cpu) {
@@ -504,45 +433,16 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    fn fake_collect_node(c: &mut Cpu) {
+    fn fake_position(c: &mut Cpu) {
         if c.bus.read32(GATE) != MAGIC {
             return fall_back(
                 c,
-                prev_cell(fake_collect_node),
-                ssx3_ee::s02::f_00176890__generated,
+                prev_cell(fake_position),
+                ssx3_ee::s02::f_00176808__generated,
             );
         }
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    fn fake_collect_box(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_collect_box),
-                ssx3_ee::s02::f_00174848__generated,
-            );
-        }
-        let n = next_call(c, N_COLLECT);
-        let base = COLLECT_LOG.wrapping_add((n % 32) * 32);
-        for (i, r) in [A0, A1, A2, A3, T0, T1].into_iter().enumerate() {
-            c.bus
-                .write32(base.wrapping_add((i as u32) * 4), c.g[r][0] as u32);
-        }
-        c.pc = c.g[RA][0] as u32;
-    }
-
-    fn fake_classify(c: &mut Cpu) {
-        if c.bus.read32(GATE) != MAGIC {
-            return fall_back(
-                c,
-                prev_cell(fake_classify),
-                ssx3_ee::s10::f_00328360__generated,
-            );
-        }
-        let n = next_call(c, N_CLASSIFY);
-        let v = table_word(c, T_CLASSIFY, n, 16);
-        answer(c, v);
+        let n = next_call(c, N_POSITION);
+        answer(c, POSITIONS + 0x10 * n.min(2));
     }
 
     fn fake_contains(c: &mut Cpu) {
@@ -556,6 +456,7 @@ mod tests {
         let n = next_call(c, N_CONTAINS);
         let v = table_word(c, T_CONTAINS, n, 64);
         answer(c, v);
+        SCRIPT.end_call(c);
     }
 
     fn arm(c: &mut Cpu) {
@@ -600,19 +501,9 @@ mod tests {
             prev_cell(fake_apply_action),
         );
         hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_00176890),
-            fake_collect_node,
-            prev_cell(fake_collect_node),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_00174848),
-            fake_collect_box,
-            prev_cell(fake_collect_box),
-        );
-        hook(
-            std::ptr::addr_of_mut!(ssx3_ee::s10::OVERRIDE_00328360),
-            fake_classify,
-            prev_cell(fake_classify),
+            std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_00176808),
+            fake_position,
+            prev_cell(fake_position),
         );
         hook(
             std::ptr::addr_of_mut!(ssx3_ee::s02::OVERRIDE_0016C628),
@@ -620,24 +511,16 @@ mod tests {
             prev_cell(fake_contains),
         );
         c.bus.write32(GATE, MAGIC);
-        for at in [
-            N_CLASSIFY, N_CONTAINS, N_FIND, N_FINDID, N_POP, N_REMOVE, N_COLLECT,
-        ] {
+        for at in [N_POSITION, N_CONTAINS, N_FIND, N_FINDID, N_POP, N_REMOVE] {
             c.bus.write32(at, 0);
         }
     }
 
-    /// 200 seeds. Reached: both gate early returns (`0x874 == 0` and `0x874 != 0, 0x87c == 0`),
-    /// active with a high-bit `0x87c`, both rider slots and pose/volume deltas zero, positive and
-    /// negative; cell node present/absent; all eight categories with classify 0 (list walk and
-    /// children), 1 (skip) and 2 (box collection); non-camera list entry kind; trigger hit and
-    /// miss; active-list Find hit/miss and Add; child pointers null, non-null and the eighth child;
-    /// active-list head null; pop marker skip and body; popped action, `changed` with FindById
-    /// hit/miss and `changed == 0`; Remove returning another node and ending; push flag set and
-    /// clear. Not reached: a callee unwind (the fakes do not unwind) and an event back edge (the
-    /// native code has no event delivery).
+    /// Riders with and without a view; a hash with camera triggers and other items, which the calls
+    /// change; triggers that hold the rider or not, active before or not; active triggers that go,
+    /// with the action of the stack, of another trigger or none, and new ones.
     fn setup(c: &mut Cpu, seed: u32) {
-        let _ = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
+        let mut r = fakes::machine(c, seed, MAGIC as u64 ^ ENTRY as u64, 0);
         arm(c);
 
         // Real global chain SSXApp -> Game -> spatial root, all private fixture objects below.
@@ -661,58 +544,27 @@ mod tests {
         let pose_delta = deltas[(seed as usize) % deltas.len()];
         let vol_delta = deltas[((seed as usize) / 2 + 1) % deltas.len()];
         c.bus.write16(POSE_VT + POSE_SLOT_DELTA, pose_delta as u16);
-        put32(c, POSE_VT + POSE_SLOT_FN, POSE_FN);
+        put32(c, POSE_VT + POSE_SLOT_FN, POSITION_FN);
         put32(c, VOL + VOLUME_VTABLE, VOL_VT);
         c.bus.write16(VOL_VT + VOLUME_SLOT_DELTA, vol_delta as u16);
         put32(c, VOL_VT + VOLUME_SLOT_FN, CONTAINS_FN);
 
-        // The trigger list entries: one non-camera entry, then two camera triggers.
-        put32(c, ENTRY0 + ENTRY_NEXT, ENTRY1);
-        put32(c, ENTRY0 + ENTRY_KIND, 3);
-        put32(c, ENTRY1 + ENTRY_NEXT, ENTRY2);
-        put32(c, ENTRY1 + ENTRY_KIND, 4);
-        put32(c, ENTRY1 + ENTRY_TRIGGER, TRIG);
-        put32(c, ENTRY2 + ENTRY_NEXT, 0);
-        put32(c, ENTRY2 + ENTRY_KIND, 4);
-        put32(c, ENTRY2 + ENTRY_TRIGGER, TRIG2);
         put32(c, TRIG + TRIGGER_VOLUME, VOL);
         put32(c, TRIG2 + TRIGGER_VOLUME, VOL);
 
-        // Two octree nodes: one with no entry list and all eight children, one with the entry
-        // list and a sparse child pattern including the eighth child.
-        for i in 0..8u32 {
-            put32(c, NODE_EMPTY + 4 * i, CHILD_DUMMY);
-            put32(c, NODE_FULL + 4 * i, 0);
-        }
-        for i in [0u32, 2, 7] {
-            put32(c, NODE_FULL + 4 * i, CHILD_DUMMY);
-        }
-        put32(c, NODE_EMPTY + NODE_LIST, 0);
-        put32(c, NODE_FULL + NODE_LIST, ENTRY0);
-
-        // The eight spatial cells: absent, empty-list node or list node.
-        let node_bits: u32 = match (seed / 2) % 4 {
-            0 => 0x00,
-            1 => 0xFF,
-            2 => 0x55,
-            _ => 0xAA,
+        cells::put_margins(c);
+        let levels = (seed / 3 % 4) as i32;
+        let entry = |c: &mut Cpu, r: &mut Rng, at: u32| {
+            put32(c, at + ENTRY_KIND, cells::pick(r, &[3, 4, 4, 5]));
+            put32(c, at + ENTRY_TRIGGER, cells::pick(r, &[TRIG, TRIG2]));
         };
-        let list_bits: u32 = match (seed / 8) % 4 {
-            0 => 0x00,
-            1 => 0xFF,
-            2 => 0x0F,
-            _ => 0xF0,
-        };
-        for k in 0..8u32 {
-            let desc = ROOT.wrapping_add(k * CELL_SIZE);
-            let node = if (node_bits >> k) & 1 == 0 {
-                0
-            } else if (list_bits >> k) & 1 == 0 {
-                NODE_EMPTY
-            } else {
-                NODE_FULL
-            };
-            put32(c, desc + CELL_NODE, node);
+        let trees = Trees::put(c, &mut r, levels, [ROOT, CELLS, ENTRIES, 0x10], &entry);
+        SCRIPT.put(c, &mut r, seed, &trees);
+        let (min, max) = cells::pick_box(&mut r, seed, levels);
+        for (at, corner) in [(POSITIONS, min), (POSITIONS + 0x10, max)] {
+            for (i, v) in corner.into_iter().enumerate() {
+                put32(c, at + 4 * i as u32, v.to_bits());
+            }
         }
 
         // The active list: node A -> node B, with per-seed push/pop flags.
@@ -741,17 +593,6 @@ mod tests {
         put32(c, list_addr, head);
 
         // Scripted fake answers.
-        let cpat = (seed / 16) % 5;
-        for i in 0..16u32 {
-            let v: u32 = match cpat {
-                0 => 0,
-                1 => 1,
-                2 => 2,
-                3 => i % 3,
-                _ => [0, 0, 1, 2, 0][(i % 5) as usize],
-            };
-            put32(c, T_CLASSIFY.wrapping_add(4 * i), v);
-        }
         let hpat = (seed / 16) % 4;
         for i in 0..64u32 {
             let hit = match hpat {
@@ -813,14 +654,38 @@ mod tests {
         c.pc = ENTRY;
     }
 
-    /// `CameraTriggerMan_UpdateForRider` against the generated body.
+    /// The walk is one function here: the calls of the old one for its parts do not count. The
+    /// others take no floats; the old walk leaves some of its own.
+    fn no_walks(_: &mut Cpu, call: &[u64; 7]) -> fakes::Map {
+        let [target, a0, a1, a2, a3, _, _] = *call;
+        match target as u32 {
+            0x0017_4848 | 0x0017_6890 | 0x0032_8360 => fakes::Map::Drop(0),
+            _ => fakes::Map::As([target, a0, a1, a2, a3, 0, 0]),
+        }
+    }
+
     #[test]
     fn camera_trigger_man_update_for_rider_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             ssx3_ee::s02::f_0016d320__generated,
             a_camera_trigger_man_update_for_rider,
             SEEDS,
             &setup,
+            no_walks,
+            &[],
         );
+    }
+
+    /// The fixture has riders without triggers and with many, and calls that change the hash.
+    #[test]
+    fn the_fixture_reaches_every_case() {
+        let mut reached = Reached::default();
+        for seed in 0..crate::difftest::seed_count(SEEDS) {
+            let mut c = crate::difftest::fresh();
+            setup(&mut c, seed);
+            a_camera_trigger_man_update_for_rider(&mut c);
+            reached.count(&mut c, SCRIPT);
+        }
+        reached.check();
     }
 }

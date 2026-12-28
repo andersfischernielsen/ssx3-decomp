@@ -24,9 +24,21 @@ pub fn pick<T: Copy>(r: &mut Rng, of: &[T]) -> T {
 
 /// The margin again, for the generated bodies: each walk has small-data words of its own, below `gp`.
 pub fn put_margins(c: &mut Cpu) {
-    for words in [0x2cc8..=0x2d40, 0x2dfc..=0x2dfc] {
+    put_margins_below(c, super::GAME_GP);
+}
+
+/// [`put_margins`] for another `gp`.
+pub fn put_margins_below(c: &mut Cpu, gp: u32) {
+    for words in [
+        0x2cc8..=0x2d40,
+        0x2dfc..=0x2dfc,
+        0x452c..=0x452c,
+        0x6308..=0x631c,
+        0x6e1c..=0x6e1c,
+        0x7f74..=0x7f90,
+    ] {
         for at in words.step_by(4) {
-            c.bus.write32(super::GAME_GP - at, MARGIN.0);
+            c.bus.write32(gp - at, MARGIN.0);
         }
     }
 }

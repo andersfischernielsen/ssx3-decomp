@@ -11,12 +11,9 @@
 //!    its distance (VU0 length of all four lanes) from the last rescan is at least 2000.0.
 //! 2. A rescan is due when a box moved, the stamp is negative, or the frame counter is at least
 //!    20 frames of 60 Hz (`tick::ticks_from_frames60`) past the stamp. Otherwise nothing happens.
-//! 3. The eight level roots of the world's octree (`g_world + 0x84 -> +0x20`, 0x14 bytes each:
-//!    level, x, y, z, node) are visited in turn; per level the first box that overlaps the root's
-//!    cell (edge `2^level`, grown by the level's margin) picks it. Below level 14 the root's whole
-//!    subtree is collected (`collect_node_objects_native`); from 14 up only the root's own
-//!    objects, then, unless the level (read again after the collector) is 11, its eight children
-//!    through `collect_octree_node_native` with the doubled key one level down.
+//! 3. The instances in the cells of the spatial hash that a box overlaps (a cell is widened by 0.2
+//!    of itself) are collected, if `WScriptMan_IsScriptedInstance` has a nonzero `v0` for them. Of
+//!    a cell below level 14 every cell under it counts, without a look at the boxes.
 //! 4. The stamp and the box positions are stored, the phase flips, the objects collected that
 //!    were not in focus (flag `0x100`) have entered, the old set's objects without this phase's
 //!    mark (`0x200`) have left, the new set replaces the old, then `WScriptMan_FocusLeave` is
@@ -26,20 +23,18 @@
 //!
 //! Native: the boxes' min/max, the collected list and the entered/left lists are Rust values (the
 //! old body kept them in a 0x15c0-byte stack frame and copied the set with `EA_MemCopy`), and so
-//! is the sort. The manager is read and written through its typed accessors. The world chain, the octree levels, the objects' flags and keys, the
-//! script manager slot and the margins stay live guest memory at their addresses (the
-//! register-level readers of the manager remain), read again where the original read them again
-//! (the callbacks can rewrite any of it): the octree is read once per walk, a level's node at its
-//! turn, its descriptor words at each overlap test and after the collector, the script manager
-//! before every notification, the phase for every object, the old set's count (and each object
-//! pointer of it) after every object of the departure loop, the stamp after the frame counter
-//! call.
+//! is the sort. The manager and the hash's cells are typed; the objects' flags and keys and the
+//! script manager slot are guest memory. What a callback can change is read again after it: a
+//! child when its turn comes, a root's key after the root's instances, the next instance, the
+//! script manager, the phase for every object, the old set's count (and each object pointer of it)
+//! after every object of the departure loop, the stamp after the frame counter call.
 //!
 //! Not reproduced on purpose: cycle charges, the stack frame and register saves, the VU0
 //! registers and accumulator, the FPU register and scratch values left behind (`cAI_update`
 //! reads none of them after the call), the stale `a2`/`a3` of the two notification calls, event
-//! delivery inside the loops, and the internal calls (`CollectNodeObjects`, `CollectOctreeNode`,
-//! the sort and `EA_MemCopy`). What the old body did with garbage halts with a message instead:
+//! delivery inside the loops, and the internal calls (the walks, the sort and `EA_MemCopy`). What
+//! the old body did with garbage halts with a message instead: a cell below itself and a list of
+//! instances that comes back to one (the old body did not end),
 //! a box count above six (measured at the start, or when the set is stored), a box count at the
 //! scan that is negative or above the boxes measured (a callback of the frame counter call
 //! raised it), a collected list above 512 objects (the manager's capacity: the old body wrote
@@ -56,17 +51,15 @@
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall};
-use crate::focus_nodes::{
-    NativeFocusBox, NativeFocusKey, collect_node_objects_native, collect_octree_node_native,
-    grow_slot, script_man_slot,
-};
 use crate::ps2f::{FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
-use ssx3_game_base::nash::{read_cell, read_hash};
+use ssx3_game_base::race::nash;
 use ssx3_game_base::race::{GameModule, read_focus_man, with_focus_man};
 use ssx3_game_base::tick;
+use ssx3_game_intersect::aifwddiff::Key;
+use ssx3_game_intersect::cell_walk::{LEAF_LEVEL, POINT_ORDER, child_key, root_now, widened};
 
 type R<T> = Result<T, Unwound>;
 
@@ -77,26 +70,23 @@ const AI_GET_FRAME_COUNTER: u32 = 0x0012_98c8;
 const FOCUS_LEAVE: u32 = 0x0030_a460;
 const FOCUS_ENTER: u32 = 0x0030_a3a0;
 
+/// `bool WScriptMan_IsScriptedInstance(WScriptMan* man, void* object)`.
+const IS_SCRIPTED_INSTANCE: u32 = 0x0030_a310;
+
 /// The application is at `gp - 0x848`; its `+0x84` is the `GameModule` (`race::GameModule`), whose
-/// `nash` (`+0x20`) is the octree.
+/// `nash` (`+0x20`) is the spatial hash.
 const WORLD: u32 = 0x848;
 const WORLD_SYSTEMS: u32 = 0x84;
-/// The level margins (`.lit4` words) are `gp - 0x7f90 + 4 * level`.
-const MARGINS: u32 = 0x7f90;
+/// The script manager pointer is at `gp + 0xce8`.
+const SCRIPT_MAN: u32 = 0xce8;
 /// The half-extent quad of a focus box (`D_004A61E0`).
 const BOX_EXTENT: u32 = 0x004a_61e0;
-
-/// An octree level root: level, x, y, z, node.
-const LEVELS: u32 = 8;
-#[cfg(test)]
-const LEVEL_SIZE: u32 = 0x14;
-#[cfg(test)]
-const LEVEL_NODE: u32 = 0x10;
 
 const MAX_BOXES: usize = 6;
 const MAX_OBJS: usize = 512;
 
-/// An object: its focus flags (`0x100` in focus, `0x200` the phase mark) and its sort key.
+/// An object: the next one of its cell, its focus flags (`0x100` in focus, `0x200` the phase mark) and its sort key.
+const OBJ_NEXT: u32 = 0x0;
 const OBJ_FLAGS: u32 = 0x8;
 const OBJ_KEY: u32 = 0x78;
 const IN_FOCUS: u32 = 0x100;
@@ -106,29 +96,16 @@ const PHASE_MARK: u32 = 0x200;
 const RESCAN_FRAMES: u32 = 20;
 /// A box that moved this far (2000.0) since the last rescan forces one.
 const RESCAN_DISTANCE: FpuF32 = FpuF32(0x44fa_0000);
-/// Roots below this level collect their whole subtree; from it up their children are visited.
-const LEAF_LEVEL: i32 = 14;
-/// A root at this level (read after its collector ran) is not descended.
-const STOP_LEVEL: i32 = 11;
-
-/// The children visited after a matching root, in the original's order: (axis of the key,
-/// step applied before the visit, child slot). The first child (slot 0) is visited with the
-/// unmodified doubled key; the steps accumulate.
-const CHILD_STEPS: [(usize, i32, u32); 7] = [
-    (0, 1, 0x10),
-    (1, 1, 0x18),
-    (0, -1, 0x8),
-    (2, 1, 0xc),
-    (0, 1, 0x1c),
-    (1, -1, 0x14),
-    (0, -1, 0x4),
-];
-
+/// Below this level a cell counts with everything under it.
+const WHOLE_LEVEL: i32 = 14;
 const NO_ARGS: [u32; 0] = [];
-const NO_BOX: NativeFocusBox = NativeFocusBox {
-    min: [0; 4],
-    max: [0; 4],
-};
+
+/// A box around a focus position.
+#[derive(Clone, Copy)]
+struct FocusBox {
+    min: [FpuF32; 3],
+    max: [FpuF32; 3],
+}
 
 /// The addresses `FocusMan_Update` reads that depend on `gp` (or are fixed).
 #[derive(Clone, Copy, Debug)]
@@ -137,10 +114,6 @@ pub struct Env {
     pub world_slot: u32,
     /// `gp + 0xce8`: the script manager pointer.
     pub script_man: u32,
-    /// `gp - 0x6e1c`: the growth constant of the octree walks.
-    pub grow_at: u32,
-    /// `gp - 0x7f90`: the margin of level 0 (the others follow, a word each).
-    pub margins: u32,
     /// The half-extent quad.
     pub extent: u32,
 }
@@ -149,9 +122,7 @@ impl Env {
     pub fn for_gp(gp: u32) -> Env {
         Env {
             world_slot: gp.wrapping_sub(WORLD),
-            script_man: script_man_slot(gp),
-            grow_at: grow_slot(gp),
-            margins: gp.wrapping_sub(MARGINS),
+            script_man: gp.wrapping_add(SCRIPT_MAN),
             extent: BOX_EXTENT,
         }
     }
@@ -222,10 +193,9 @@ fn too_many_boxes(c: &mut Cpu, n: i32) -> Unwound {
     )
 }
 
-/// The boxes of an update: the number measured, their extents, and whether one moved far.
+/// The boxes of an update, and whether one moved far.
 struct Scan {
-    n: usize,
-    boxes: [NativeFocusBox; MAX_BOXES],
+    boxes: Vec<FocusBox>,
     moved: bool,
 }
 
@@ -240,29 +210,23 @@ pub fn focus_man_update(c: &mut Cpu, env: &Env, this: u32) -> R<()> {
     if n == 0 {
         return update_focus_set(c, env, this, &[]);
     }
-    if n < 0 || n as usize > scan.n {
+    let Some(boxes) = scan.boxes.get(..n as usize) else {
         let msg = format!(
             "FocusMan_Update: box count {n} after the frame counter call, {} boxes measured",
-            scan.n
+            scan.boxes.len()
         );
         return Err(halt(c, &msg));
-    }
-    let mut walk = Walk {
-        env,
-        boxes: &scan.boxes[..n as usize],
-        list: Vec::new(),
     };
-    walk.octree(c)?;
-    update_focus_set(c, env, this, &walk.list)
+    let found = scripted_near(c, env, boxes)?;
+    update_focus_set(c, env, this, &found)
 }
 
-/// Each box's min and max (`position -/+ extent`, all four lanes) and whether its distance from
+/// Each box's min and max (`position -/+ extent`) and whether its distance from
 /// the last rescan's position (the VU0 length: the four squares added in the order x+y, +z, +w,
 /// then the square root) is at least [`RESCAN_DISTANCE`].
 fn box_extents(c: &mut Cpu, env: &Env, this: u32) -> R<Scan> {
     let mut scan = Scan {
-        n: 0,
-        boxes: [NO_BOX; MAX_BOXES],
+        boxes: Vec::new(),
         moved: false,
     };
     let n = num_boxes(c, this);
@@ -278,10 +242,10 @@ fn box_extents(c: &mut Cpu, env: &Env, this: u32) -> R<Scan> {
             read_focus_man(c, this, |x| (x.boxes[i].box_, x.boxes[i].last_update_pos));
         let pos = rdq_at(c, pos_at);
         let last = f32_to_lanes(last);
-        scan.boxes[i] = NativeFocusBox {
-            min: [0, 1, 2, 3].map(|k| (pos[k] - extent[k]).0),
-            max: [0, 1, 2, 3].map(|k| (pos[k] + extent[k]).0),
-        };
+        scan.boxes.push(FocusBox {
+            min: [0, 1, 2].map(|k| FpuF32((pos[k] - extent[k]).0)),
+            max: [0, 1, 2].map(|k| FpuF32((pos[k] + extent[k]).0)),
+        });
         let square = [0, 1, 2, 3].map(|k| {
             let d = last[k] - pos[k];
             d * d
@@ -291,7 +255,6 @@ fn box_extents(c: &mut Cpu, env: &Env, this: u32) -> R<Scan> {
         let sum = VuF32::madd(sum, VuF32::ONE, square[3]);
         scan.moved |= RESCAN_DISTANCE.le(FpuF32(VuF32::sqrt(sum).0));
     }
-    scan.n = n as usize;
     Ok(scan)
 }
 
@@ -312,112 +275,120 @@ fn rescan_due(c: &mut Cpu, this: u32, moved: bool) -> R<bool> {
     Ok(age >= interval)
 }
 
-/// The walk of the eight level roots over the scan's boxes, collecting into `list`.
-struct Walk<'a> {
-    env: &'a Env,
-    boxes: &'a [NativeFocusBox],
-    list: Vec<u32>,
+/// The scripted instances in the cells of the spatial hash that a box overlaps.
+fn scripted_near(c: &mut Cpu, env: &Env, boxes: &[FocusBox]) -> R<Vec<u32>> {
+    let app = rd32(c, env.world_slot);
+    let module = rd32(c, at(app, WORLD_SYSTEMS));
+    let nash = c.read_object::<GameModule, _>(module, |g| g.nash);
+    let mut found = Vec::new();
+    for k in 0..nash::ROOTS {
+        let (key, cell) = root_now(c, nash, k);
+        if cell != 0 {
+            scripted_below(c, env, boxes, (nash, k), (cell, key), &mut found)?;
+        }
+    }
+    Ok(found)
 }
 
-impl Walk<'_> {
-    /// The octree is read once; each level's root node when its turn comes (a callback of an
-    /// earlier level may have rewritten it); an empty level is skipped.
-    fn octree(&mut self, c: &mut Cpu) -> R<()> {
-        let world = rd32(c, self.env.world_slot);
-        let systems = rd32(c, at(world, WORLD_SYSTEMS));
-        let octree = c.read_object::<GameModule, _>(systems, |g| g.nash);
-        for level in 0..LEVELS {
-            let node = read_hash(c, octree, |h| h.roots[level as usize].cell);
-            if node != 0 {
-                self.level(c, level, octree, node)?;
-            }
-        }
-        Ok(())
-    }
+/// A cell whose children are being visited.
+struct Open {
+    cell: u32,
+    /// None if every cell below counts, without a look at the boxes.
+    key: Option<Key>,
+    visited: usize,
+}
 
-    /// The first box that overlaps the root's cell picks the root; later boxes are not tried.
-    fn level(&mut self, c: &mut Cpu, index: u32, octree: u32, node: u32) -> R<()> {
-        let margin_at = at(self.env.margins, 4 * index);
-        for bx in self.boxes {
-            let margin = FpuF32(rd32(c, margin_at));
-            let (level, cell) = read_hash(c, octree, |h| {
-                let root = &h.roots[index as usize];
-                (root.level, root.xyz)
-            });
-            if overlaps(margin, level, cell, bx) {
-                return self.root(c, octree, index, node, level);
-            }
-        }
-        Ok(())
-    }
-
-    /// A matching root: its objects (all descendants below level 14), else its eight children
-    /// with the doubled key one level down (none at level 11).
-    fn root(&mut self, c: &mut Cpu, octree: u32, index: u32, node: u32, level: i32) -> R<()> {
-        let subtree = level < LEAF_LEVEL;
-        collect_node_objects_native(c, self.env.script_man, &mut self.list, node, subtree)?;
-        self.check(c)?;
-        if subtree {
-            return Ok(());
-        }
-        let (level_now, xyz) = read_hash(c, octree, |h| {
-            let root = &h.roots[index as usize];
-            (root.level, root.xyz)
-        });
-        if level_now == STOP_LEVEL {
-            return Ok(());
-        }
-        let mut key = NativeFocusKey {
-            level: level_now.wrapping_sub(1),
-            xyz: xyz.map(|k| k.wrapping_shl(1)),
-        };
-        let kid = read_cell(c, node, |n| n.children[0]);
-        self.kid(c, kid, key)?;
-        for (axis, step, slot) in CHILD_STEPS {
-            key.xyz[axis] = key.xyz[axis].wrapping_add(step);
-            let kid = read_cell(c, node, |n| n.children[(slot / 4) as usize]);
-            self.kid(c, kid, key)?;
-        }
-        Ok(())
-    }
-
-    fn kid(&mut self, c: &mut Cpu, kid: u32, key: NativeFocusKey) -> R<()> {
-        if kid == 0 {
-            return Ok(());
-        }
-        collect_octree_node_native(
-            c,
-            self.env.script_man,
-            self.env.grow_at,
-            self.boxes,
-            &mut self.list,
-            kid,
-            key,
-        )?;
-        self.check(c)
-    }
-
-    fn check(&self, c: &mut Cpu) -> R<()> {
-        if self.list.len() > MAX_OBJS {
+/// Those in the cell `root` with its key `root_key`, the root `index` of the hash `hash`, and in
+/// the cells below it. How deep the cells go costs no stack, and a cell that is below itself halts.
+fn scripted_below(
+    c: &mut Cpu,
+    env: &Env,
+    boxes: &[FocusBox],
+    (hash, index): (u32, u32),
+    (root, root_key): (u32, Key),
+    found: &mut Vec<u32>,
+) -> R<()> {
+    // The cells from the root down to the one being visited.
+    let mut open: Vec<Open> = Vec::new();
+    let (mut cell, mut key) = (root, Some(root_key));
+    loop {
+        if open.iter().any(|above| above.cell == cell) {
             let msg = format!(
-                "FocusMan_Update: {} objects collected, at most {MAX_OBJS}",
-                self.list.len()
+                "FocusMan_Update: cell {cell:#x} is below itself, {} cells under the root {root:#x}",
+                open.len()
             );
             return Err(halt(c, &msg));
         }
-        Ok(())
+        if key.is_none_or(|key| boxes.iter().any(|bx| overlaps(key, bx))) {
+            key = key.filter(|key| key.level >= WHOLE_LEVEL);
+            add_scripted(c, env, cell, found)?;
+            if open.is_empty() && key.is_some() {
+                // The queries can have changed the root's key.
+                key = Some(root_now(c, hash, index).0);
+            }
+            if key.is_none_or(|key| key.level != LEAF_LEVEL) {
+                open.push(Open {
+                    cell,
+                    key,
+                    visited: 0,
+                });
+            }
+        }
+        (cell, key) = loop {
+            let Some(top) = open.last_mut() else {
+                return Ok(());
+            };
+            if top.visited == 8 {
+                open.pop();
+                continue;
+            }
+            let k = match top.key {
+                Some(_) => POINT_ORDER[top.visited],
+                None => top.visited,
+            };
+            top.visited += 1;
+            let child = nash::child(c, top.cell, k);
+            if child != 0 {
+                break (child, top.key.map(|key| child_key(key, k)));
+            }
+        };
     }
 }
 
-/// Whether the root's cell `[(k - m) 2^level, (k + 1 + m) 2^level]` (k = x, y, z; m the level's
-/// margin) overlaps the box: the lower edge at most the box's max, the upper at least its min,
-/// each axis in turn, in the original's FPU operations (`2^level` from the exponent bits).
-fn overlaps(margin: FpuF32, level: i32, cell: [i32; 3], bx: &NativeFocusBox) -> bool {
-    let scale = FpuF32((level as u32).wrapping_add(0x7f) << 23);
-    (0..3).all(|a| ((FpuF32::from_i32(cell[a]) - margin) * scale).le(FpuF32(bx.max[a])))
-        && (0..3).all(|a| {
-            FpuF32(bx.min[a]).le((FpuF32::from_i32(cell[a].wrapping_add(1)) + margin) * scale)
-        })
+/// Add the scripted instances of one cell.
+fn add_scripted(c: &mut Cpu, env: &Env, cell: u32, found: &mut Vec<u32>) -> R<()> {
+    let mut obj = nash::cell(c, cell).instances;
+    // To find a list that comes back to an instance: `mark` is the one after 1, 3, 7, ... steps.
+    let (mut mark, mut steps) = (obj, 1u32);
+    while obj != 0 {
+        let man = rd32(c, env.script_man);
+        gcall(c, IS_SCRIPTED_INSTANCE, [man, obj])?;
+        // The whole register: a nonzero high word counts.
+        if c.g[V0][0] != 0 {
+            if found.len() == MAX_OBJS {
+                let msg = format!("FocusMan_Update: more than {MAX_OBJS} objects collected");
+                return Err(halt(c, &msg));
+            }
+            found.push(obj);
+        }
+        obj = rd32(c, at(obj, OBJ_NEXT));
+        if obj == mark {
+            let msg =
+                format!("FocusMan_Update: the instances of cell {cell:#x} come back to {obj:#x}");
+            return Err(halt(c, &msg));
+        }
+        steps = steps.wrapping_add(1);
+        if steps.is_power_of_two() {
+            mark = obj;
+        }
+    }
+    Ok(())
+}
+
+/// Whether a cell and a box have a point in common, their faces included.
+fn overlaps(key: Key, bx: &FocusBox) -> bool {
+    let spans = widened(key);
+    (0..3).all(|i| spans[i].0.le(bx.max[i]) && bx.min[i].le(spans[i].1))
 }
 
 /// After a walk: stamp the rescan, remember the box positions, flip the phase, split the
@@ -480,7 +451,7 @@ fn update_focus_set(c: &mut Cpu, env: &Env, this: u32, list: &[u32]) -> R<()> {
         count = set_count(c, this)?;
     }
 
-    // The collected list was bounded by the capacity (`Walk::check`).
+    // `scripted_near` bounds the list by the capacity.
     with_focus_man(c, this, |x| {
         x.num_focus_instances = list.len() as i32;
         x.focus_instances[..list.len()].copy_from_slice(list);
@@ -545,6 +516,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 mod tests {
     // The game module's guest layout the fixture writes (the code reads `race::GameModule`).
     const SYSTEMS_OCTREE: u32 = 0x20;
+    /// A root of the hash: level, x, y, z, cell.
+    const LEVELS: u32 = 8;
+    const LEVEL_SIZE: u32 = 0x14;
+    const LEVEL_NODE: u32 = 0x10;
     /// The manager's guest layout the fixtures write (the code reads `race::FocusMan`).
     const BOX_COUNT: u32 = 0x0;
     const BOX_STRIDE: u32 = 0x20;
@@ -555,6 +530,7 @@ mod tests {
     const OBJ_COUNT: u32 = 0xd8;
     const OBJS: u32 = 0xdc;
     use super::*;
+    use crate::difftest::cells;
     use crate::difftest::fakes::{self, Map, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, RA as TEST_RA, Rng, SP as STACK_TOP, fresh};
     use ssx3_ee_rt::cpu::sx;
@@ -836,9 +812,8 @@ mod tests {
         wr32(c, SYSTEMS + SYSTEMS_OCTREE, OCTREE);
         let man = r.next_u32() | 0x100;
         wr32(c, env.script_man, man);
-        wr32(c, env.grow_at, 0x3e4c_cccd);
+        cells::put_margins_below(c, gp);
         for l in 0..LEVELS {
-            wr32(c, env.margins + 4 * l, bits(0.25));
             wr32(c, OCTREE + LEVEL_SIZE * l, 12);
             for k in 1..5 {
                 wr32(c, OCTREE + LEVEL_SIZE * l + 4 * k, 0);
@@ -895,24 +870,14 @@ mod tests {
 
     // --- The random machines. -----------------------------------------------------------------
 
-    fn margin_bits(r: &mut Rng) -> u32 {
-        match r.next_u32() % 16 {
-            0..=11 => bits(0.25),
-            12 => 0,
-            13 => bits(1.0 / 1024.0),
-            14 => bits(0.5),
-            _ => r.next_u32(),
-        }
-    }
-
     /// A write a callback can make (the callbacks of the real thing can change anything the
-    /// walk reads again): a root's level, cell or node, a child slot (forward only: no cycles),
+    /// walk reads again): a root's level, coordinate or cell, a child slot (forward only: no cycles),
     /// the box count (at most `max_count`: the rescan's boxes were measured before), the phase,
     /// the focus set's count, an object's flags or key, the set's items, the script manager, a
-    /// margin, the growth word, a box position, and (before the rescan only) the stamp.
+    /// box position, and (before the rescan only) the stamp.
     fn mutation(r: &mut Rng, env: &Env, max_count: u32, allow_stamp: bool) -> (u32, u32) {
         let desc = OCTREE + LEVEL_SIZE * (r.next_u32() % LEVELS);
-        let kinds = if allow_stamp { 15 } else { 14 };
+        let kinds = if allow_stamp { 13 } else { 12 };
         match r.next_u32() % kinds {
             0 => (
                 desc,
@@ -951,14 +916,12 @@ mod tests {
                 pick(r, &[0u32, IN_FOCUS, PHASE_MARK, 0x300]),
             ),
             8 => (env.script_man, r.next_u32() | 0x100),
-            9 => (env.margins + 4 * (r.next_u32() % LEVELS), margin_bits(r)),
-            10 => (env.grow_at, pick(r, &[0x3e4c_cccd, 0, bits(1.0)])),
-            11 => (obj(r.next_u32() % POOL) + OBJ_KEY, r.next_u32() % 5),
-            12 => (
+            9 => (obj(r.next_u32() % POOL) + OBJ_KEY, r.next_u32() % 5),
+            10 => (
                 MAN + OBJS + 4 * (r.next_u32() % 16),
                 obj(r.next_u32() % POOL),
             ),
-            13 => (
+            11 => (
                 POSQ + 0x20 * (r.next_u32() % 6) + 4 * (r.next_u32() % 4),
                 r.f32(500.0),
             ),
@@ -1032,7 +995,7 @@ mod tests {
     /// `plain` with everything varied: the box count, the stamp against the frame counter (every
     /// side of the 20-frame interval), the phase, the eight roots (level, cell, node or none),
     /// the nodes' kids, the objects' flags, keys and answers, the old focus set, the boxes and
-    /// their movement, the extent and margins, and the writes and unwinds of the callbacks.
+    /// their movement, the extent, and the writes and unwinds of the callbacks.
     fn random_setup(c: &mut Cpu, seed: u32) {
         let (mut r, gp) = plain(c, seed);
         let env = Env::for_gp(gp);
@@ -1063,13 +1026,6 @@ mod tests {
         };
         wr32(c, MAN + PHASE, phase);
 
-        let margin = margin_bits(&mut r);
-        for l in 0..LEVELS {
-            let m = if l == 0 { margin } else { margin_bits(&mut r) };
-            wr32(c, env.margins + 4 * l, m);
-        }
-        let margin = f32::from_bits(margin);
-        let margin = if margin.is_finite() { margin } else { 0.25 };
         let ext_bits = match r.next_u32() % 8 {
             0..=3 => bits(100.0),
             4 => 0,
@@ -1187,7 +1143,7 @@ mod tests {
         }
 
         for i in 0..MAX_BOXES as u32 {
-            let pos = box_pos(&mut r, &roots, margin, ext);
+            let pos = box_pos(&mut r, &roots, 0.2, ext);
             let last = box_last(&mut r, pos);
             put_quad(c, POSQ + 0x20 * i, pos);
             put_quad(c, MAN + BOX_LAST + BOX_STRIDE * i, last);
@@ -1336,38 +1292,73 @@ mod tests {
         assert!(halt_msg().contains(needle), "{}", halt_msg());
     }
 
-    /// A level-14 root whose object's query sets the root's level to 11: the level is read again
-    /// after the collector, and 11 is not descended (its child's object is never queried).
-    fn stop_setup(c: &mut Cpu, seed: u32) {
-        plain(c, seed);
-        set_boxes(c, &[[8192.0; 3]]);
-        set_root(c, 0, 14, [0; 3], node(0));
-        chain(c, node(0), 100, 1);
-        wr32(c, obj(100) + O_QMUT, OCTREE);
-        wr32(c, obj(100) + O_QMUT + 4, 11);
-        wr32(c, node(0), node(1));
-        chain(c, node(1), 101, 1);
+    /// A root at level 14 with one object and a child with another; the first one's query writes
+    /// `value` to a word of the root's key.
+    fn root_changes(word: u32, value: u32) -> impl Fn(&mut Cpu, u32) {
+        move |c, seed| {
+            plain(c, seed);
+            // In the child at any level the root gets.
+            set_boxes(c, &[[500.0; 3]]);
+            set_root(c, 0, 14, [0; 3], node(0));
+            chain(c, node(0), 100, 1);
+            wr32(c, obj(100) + O_QMUT, OCTREE + 4 * word);
+            wr32(c, obj(100) + O_QMUT + 4, value);
+            wr32(c, node(0), node(1));
+            chain(c, node(1), 101, 1);
+        }
     }
 
+    /// The root's key is read again after its own objects: at level 11 its children do not count,
+    /// and with other coordinates they are elsewhere.
     #[test]
-    fn root_level_is_read_again_after_its_collector() {
-        let mut c = directed(&stop_setup);
-        let man = rd32(&mut c, Env::for_gp(GAME_GP).script_man);
-        assert_eq!(calls(&mut c, K_QUERY), [(man, obj(100))]);
-        assert_eq!(rd32(&mut c, OCTREE), 11);
-        assert_eq!(rd32(&mut c, MAN + OBJ_COUNT), 1);
+    fn the_key_of_a_root_is_read_again_after_its_objects() {
+        for (word, value) in [(0, 11), (1, 5), (2, 5), (3, 5)] {
+            let mut c = directed(&root_changes(word, value));
+            let man = rd32(&mut c, Env::for_gp(GAME_GP).script_man);
+            assert_eq!(calls(&mut c, K_QUERY), [(man, obj(100))], "word {word}");
+            assert_eq!(rd32(&mut c, OCTREE + 4 * word), value);
+            assert_eq!(rd32(&mut c, MAN + OBJ_COUNT), 1);
+        }
     }
 
-    /// The same root without the stop: the child is collected too.
+    /// The same root with a new level that changes nothing: the child counts too. Whether a root
+    /// counts with everything under it is decided before its objects.
     #[test]
     fn matching_root_descends_into_its_children() {
-        let mut c = directed(&|c, seed| {
-            stop_setup(c, seed);
-            wr32(c, obj(100) + O_QMUT, 0);
-        });
-        let man = rd32(&mut c, Env::for_gp(GAME_GP).script_man);
-        assert_eq!(calls(&mut c, K_QUERY), [(man, obj(100)), (man, obj(101))]);
-        assert_eq!(rd32(&mut c, MAN + OBJ_COUNT), 2);
+        for level in [14, 13] {
+            let mut c = directed(&root_changes(0, level));
+            let man = rd32(&mut c, Env::for_gp(GAME_GP).script_man);
+            assert_eq!(calls(&mut c, K_QUERY), [(man, obj(100)), (man, obj(101))]);
+            assert_eq!(rd32(&mut c, MAN + OBJ_COUNT), 2);
+        }
+    }
+
+    /// A cell under two others is visited under both: only one below itself is a ring.
+    #[test]
+    fn a_cell_in_two_places_counts_twice() {
+        for level in [13, 15] {
+            let mut c = directed(&|c, seed| {
+                plain(c, seed);
+                set_boxes(c, &[[2048.0; 3]]);
+                set_root(c, 0, level, [0; 3], node(0));
+                for (cell, child) in [(0, 1), (3, 1), (6, 2)] {
+                    wr32(c, node(0) + 4 * cell, node(child));
+                }
+                wr32(c, node(1), node(2));
+                for i in 0..3 {
+                    chain(c, node(i), 100 + i, 1);
+                }
+            });
+            let asked: Vec<u32> = calls(&mut c, K_QUERY).iter().map(|q| q.1).collect();
+            let want: &[u32] = if level == 13 {
+                &[100, 101, 102, 101, 102, 102]
+            } else {
+                // Only the child at the origin has the box.
+                &[100, 101, 102]
+            };
+            let want: Vec<u32> = want.iter().map(|&i| obj(i)).collect();
+            assert_eq!(asked, want, "level {level}");
+        }
     }
 
     /// Two departures leave in key order, not set order; the first one replaces the script
@@ -1479,6 +1470,82 @@ mod tests {
             chain(c, node(0), 100, MAX_OBJS as u32 + 8);
         });
         halted(&mut c, "objects collected");
+    }
+
+    /// Cells that are below themselves, at a level where every one below counts and at one where
+    /// the boxes are asked: each is visited once, then the update halts.
+    #[test]
+    fn halts_on_a_cell_below_itself() {
+        for level in [13, 20] {
+            for (last, back_to) in [(0, 0), (2, 1), (2, 0)] {
+                let mut c = typed_only(&|c, seed| {
+                    plain(c, seed);
+                    set_boxes(c, &[[10.0; 3]]);
+                    set_root(c, 0, level, [0; 3], node(0));
+                    for i in 0..=last {
+                        let child = if i == last { back_to } else { i + 1 };
+                        wr32(c, node(i), node(child));
+                        chain(c, node(i), 100 + i, 1);
+                        // Not scripted: the capacity of the list does not end the walk.
+                        wr32(c, obj(100 + i) + O_ANS, 0);
+                    }
+                });
+                halted(
+                    &mut c,
+                    &format!("cell {:#x} is below itself", node(back_to)),
+                );
+                assert_eq!(calls(&mut c, K_QUERY).len() as u32, last + 1);
+                assert_ne!(c.pc, TEST_RA);
+            }
+        }
+    }
+
+    /// A list of instances that comes back to its head, or to a later one, halts after a few
+    /// queries.
+    #[test]
+    fn halts_on_a_list_of_instances_that_comes_back() {
+        for (last, back_to, queries) in [(0, 0, 1), (2, 0, 6), (2, 1, 3), (5, 2, 7)] {
+            let mut c = typed_only(&|c, seed| {
+                plain(c, seed);
+                set_boxes(c, &[[10.0; 3]]);
+                set_root(c, 0, 12, [0; 3], node(0));
+                chain(c, node(0), 100, last + 1);
+                wr32(c, obj(100 + last), obj(100 + back_to));
+                for i in 0..=last {
+                    wr32(c, obj(100 + i) + O_ANS, 0);
+                }
+            });
+            halted(&mut c, "come back to");
+            assert_eq!(calls(&mut c, K_QUERY).len(), queries, "{last} to {back_to}");
+        }
+    }
+
+    /// Cells far deeper than the host's stack could hold calls for.
+    #[test]
+    fn deep_cells_cost_no_stack() {
+        const DEEP: u32 = 0x00c0_0000;
+        const CELLS: u32 = 20_000;
+        for level in [13, 14 + CELLS as i32] {
+            let mut c = typed_only(&|c, seed| {
+                plain(c, seed);
+                // A box that every cell meets, whatever its size.
+                set_boxes(c, &[[0.0; 3]]);
+                put_quad(c, Env::for_gp(GAME_GP).extent, [bits(f32::MAX); 4]);
+                set_root(c, 0, level, [0; 3], DEEP);
+                for i in 0..CELLS {
+                    let cell = DEEP + 0x40 * i;
+                    for word in 0..11 {
+                        wr32(c, cell + 4 * word, 0);
+                    }
+                    if i + 1 < CELLS {
+                        wr32(c, cell, cell + 0x40);
+                    }
+                }
+                chain(c, DEEP + 0x40 * (CELLS - 1), 100, 1);
+            });
+            assert_eq!(rd32(&mut c, HALTED), 0, "{}", halt_msg());
+            assert_eq!(calls(&mut c, K_QUERY).len(), 1, "level {level}");
+        }
     }
 
     #[test]

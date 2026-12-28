@@ -28,6 +28,11 @@ pub fn root_key(nash: u32, k: u32) -> u32 {
     nash.wrapping_add(NashHash::root_offset(k))
 }
 
+/// Child `k` of the cell at `at`, as it is now; 0 for none.
+pub fn child(c: &mut Cpu, at: u32, k: usize) -> u32 {
+    read_cell(c, at, |n| n.children[k])
+}
+
 /// The cell at `at`, as it is now.
 pub fn cell(c: &mut Cpu, at: u32) -> Cell {
     read_cell(c, at, |n| {

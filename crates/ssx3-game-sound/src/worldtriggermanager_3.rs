@@ -2,7 +2,7 @@
 //! (`docs/plans/single-loop.md`, cluster n20, list `list-n20-sound-worldtriggermanager-3`):
 //! `cWorldSound_ProcessEmitter` (the per-frame emitter record walk: spheres, ellipsoids, cones and
 //! ambient zones), `cWorldSound_RefreshNearbyEmitters` (the listener's nearby-emitter list rebuild
-//! around the sound octree) and `WorldTriggerManager_Update` (the per-frame trigger instance walk).
+//! from the spatial hash) and `WorldTriggerManager_Update` (the per-frame trigger instance walk).
 //!
 //! The world sound/trigger objects stay in guest RAM at their addresses and layout because other
 //! areas are still register-level; fields are accessed through named offsets. Calls to every other
@@ -13,12 +13,11 @@
 //! listener delta and the zone/refresh lengths use the same VU0 macro sequence and stack-vector
 //! scratch layout as the old body); the raw bits of curve fields and `f12`/`f13` arguments are
 //! passed on where the old body leaves them. The position buffer (`sp+0x20`) that the typed emitter
-//! fills and lends to `WorldTriggerManager_AddTrigger` is a scratch frame below `sp`, as is the
-//! query context of `RefreshNearbyEmitters`; the record-pointer arrays and point lists are Rust
-//! values.
+//! fills and lends to `WorldTriggerManager_AddTrigger` is a scratch frame below `sp`; the
+//! record-pointer arrays and point lists are Rust values.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and register saves (apart from the
-//! scratch vectors and the lent position/query buffers), event delivery in the loops (native code
+//! scratch vectors and the lent position buffer), event delivery in the loops (native code
 //! charges no cycles), the stale argument registers left for callees that ignore them, FPU/VU
 //! scratch residue and the `v0` leftovers of void functions. Kernel services: none.
 
@@ -32,8 +31,8 @@ use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_ee_rt::vu0::{Src, W, Y, Z};
 use ssx3_game_base::audio::read_audio;
-use ssx3_game_base::nash::{NashHash, read_hash};
 use ssx3_game_base::race::{GameCamera, GameModule};
+use ssx3_game_intersect::cell_walk::cells_at;
 
 type R<T> = Result<T, Unwound>;
 
@@ -44,7 +43,6 @@ const SSX_AUDIO_SYSTEM_EMPTY_TRIGGER_UPDATE: u32 = 0x0029_b960;
 const WORLD_TRIGGER_INSTANCE_STOP: u32 = 0x002b_5758;
 const WORLD_TRIGGER_INSTANCE_UPDATE: u32 = 0x002b_4c38;
 const SSX_AUDIO_SYSTEM_GET_GAME_MODULE: u32 = 0x0028_b1c8;
-const WORLD_SOUND_QUERY_TREE_NODE: u32 = 0x002b_83f8;
 const WORLD_SOUND_COMPUTE_FALLOFF: u32 = 0x002b_82b8;
 const MATH_ASIN: u32 = 0x0031_c128;
 const WORLD_TRIGGER_MANAGER_ADD_TRIGGER: u32 = 0x002b_5c68;
@@ -73,14 +71,13 @@ const NEAR_COUNT: u32 = 0x0;
 const NEAR_POS: u32 = 0x110;
 #[cfg(test)]
 const NEAR_REFRESH: u32 = 0x11c;
-/// The sound module's emitter octree: eight 0x14-byte root cells, each with its subtree at
-/// `+0x10`, reached through `module + 0x20`.
+/// The game module's spatial hash.
 #[cfg(test)]
 const SOUND_TREE: u32 = 0x20;
-#[cfg(test)]
-const CELL_SIZE: u32 = 0x14;
-#[cfg(test)]
-const CELL_SUBTREE: u32 = 0x10;
+/// An item of the hash: the next one, its kind, and the kind of the sound emitters.
+const ITEM_NEXT: u32 = 0x0;
+const ITEM_KIND: u32 = 0x8;
+const KIND_SOUND: u32 = 5;
 
 /// An emitter source (`a3`): the placed object (`+0xc`) and the data block (`+0x10`); the
 /// object's world position is at `+0x40`.
@@ -535,15 +532,15 @@ fn listener_eye(c: &mut Cpu, pos: u32) -> [u32; 4] {
 
 /// `void cWorldSound_RefreshNearbyEmitters(NearList* list, const Vec4* pos)` (0x002b75d0):
 /// rebuild the listener's nearby-emitter list when the flag is 0 or the listener moved more than
-/// 10 units since the last build: clear it, query each root cell of the sound emitter tree with a
-/// subtree, then remember `pos`.
+/// 10 units since the last build: it gets the emitters of the cells of the spatial hash that hold
+/// `pos`, then `pos` itself.
 pub fn world_sound_refresh_nearby_emitters(c: &mut Cpu, list: u32, pos: u32) -> R<()> {
     let pos = listener_eye(c, pos);
     world_sound_refresh_nearby_emitters_at(c, list, pos)
 }
 
 /// `cWorldSound_RefreshNearbyEmitters` with the listener position (e.g. `GameCamera.eye`) as a
-/// value. The tree query gets a stack copy of it.
+/// value.
 pub fn world_sound_refresh_nearby_emitters_at(c: &mut Cpu, list: u32, pos: [u32; 4]) -> R<()> {
     with_stack(c, 0x40, |c, base| -> R<()> {
         let flag = FpuF32(c.read_object::<WorldSoundList, _>(list, |l| l.pos[3]));
@@ -557,7 +554,7 @@ pub fn world_sound_refresh_nearby_emitters_at(c: &mut Cpu, list: u32, pos: [u32;
                 return Ok(());
             }
         }
-        refresh_query(c, list, pos, base)
+        refresh_query(c, list, pos)
     })
 }
 
@@ -585,40 +582,38 @@ fn refresh_moved(c: &mut Cpu, list: u32, pos: [u32; 4], base: u32) -> R<bool> {
     Ok(ten.lt(FpuF32(c.f[0])))
 }
 
-/// Clear the list and query each root cell of the sound emitter tree into it.
-fn refresh_query(c: &mut Cpu, list: u32, pos: [u32; 4], base: u32) -> R<()> {
+/// Fill the list again: the emitters of the cells that hold `pos`.
+fn refresh_query(c: &mut Cpu, list: u32, pos: [u32; 4]) -> R<()> {
     c.object::<WorldSoundList>(list).count = 0;
-    // The tree query appends into the list block itself: write the view back and drop the
-    // object before it runs, then load what it appended.
-    c.release_object(list);
     let module = gcall(c, SSX_AUDIO_SYSTEM_GET_GAME_MODULE, [])?;
-    let tree = c.read_object::<GameModule, _>(module, |g| g.nash);
-    let ctx = base + 0x20;
-    wr32(c, ctx, list);
-    let pos_copy = base + 0x30;
-    for (i, w) in pos.iter().enumerate() {
-        wr32(c, pos_copy.wrapping_add(4 * i as u32), *w);
-    }
-    wr32(c, ctx + 4, pos_copy);
-    let ctx_pos = ctx + 4;
-    let roots = read_hash(c, tree, |h| h.roots);
-    for (k, root) in (0u32..).zip(roots) {
-        let node = root.cell;
-        if node == 0 {
-            continue;
-        }
-        // The root key is the hash's own words: the query reads it as raw guest bytes.
-        let cell = tree.wrapping_add(NashHash::root_offset(k));
-        c.peek_at(&[cell], |c| {
-            gcall(
-                c,
-                WORLD_SOUND_QUERY_TREE_NODE,
-                [base + 0x28 + k, ctx, ctx, ctx_pos, node, cell],
-            )
-        })?;
-    }
+    let nash = c.read_object::<GameModule, _>(module, |g| g.nash);
+    let point = [pos[0], pos[1], pos[2]].map(FpuF32);
+    cells_at(c, nash, |_| point, &mut |c, _, cell| {
+        add_emitters(c, list, cell.others);
+        Ok(false)
+    })?;
     c.object::<WorldSoundList>(list).pos = pos;
     Ok(())
+}
+
+/// Add the sound emitters among a cell's items to the list.
+fn add_emitters(c: &mut Cpu, list: u32, mut item: u32) {
+    while item != 0 {
+        if rd32(c, item.wrapping_add(ITEM_KIND)) == KIND_SOUND {
+            let near = c.object::<WorldSoundList>(list);
+            let n = near.count;
+            match near.ids.get_mut(n as usize) {
+                Some(id) => *id = item,
+                // Past the ids the word is the list's position, then the next list.
+                None => {
+                    let at = list.wrapping_add(4).wrapping_add(n.wrapping_mul(4));
+                    c.lend_at(&[at], |c| wr32(c, at, item));
+                }
+            }
+            c.object::<WorldSoundList>(list).count = n.wrapping_add(1);
+        }
+        item = rd32(c, item.wrapping_add(ITEM_NEXT));
+    }
 }
 
 // --- WorldTriggerManager_Update (0x002b5d78). ---------------------------------------------------
@@ -718,6 +713,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::difftest::cells::{self, Trees};
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng};
     use crate::sound_state::adopt_stale;
@@ -738,7 +734,6 @@ mod tests {
     const CFG_ACOS_CLOBBER13: u32 = 0x3c;
 
     const JOURNAL_ADD: u32 = DATA + 0x30000;
-    const JOURNAL_QT: u32 = DATA + 0x30800;
 
     // ProcessEmitter fixture.
     const SOURCE: u32 = DATA + 0x11000;
@@ -749,9 +744,15 @@ mod tests {
 
     // RefreshNearbyEmitters fixture.
     const LIST: u32 = DATA + 0x12000;
-    const POS: u32 = DATA + 0x12200;
+    const POS: u32 = DATA + 0x12300;
     const MODULE: u32 = DATA + 0x12400;
     const TREE: u32 = DATA + 0x12600;
+    const CELLS: u32 = DATA + 0x20000;
+    const ITEMS: u32 = DATA + 0x28000;
+
+    const REFRESH_NEARBY_EMITTERS: u32 = 0x002b_75d0;
+    /// The old walk, which called itself.
+    const QUERY_TREE_NODE: u32 = 0x002b_83f8;
 
     // WorldTriggerManager_Update fixture.
     const THIS: u32 = DATA + 0x14000;
@@ -801,22 +802,6 @@ mod tests {
         fake_get_game_module s07 OVERRIDE_0028B1C8 f_0028b1c8__generated |c| {
             let module = c.bus.read32(CFG + CFG_MODULE);
             answer(c, module)
-        };
-        fake_query_tree_node s08 OVERRIDE_002B83F8 f_002b83f8__generated |c| {
-            let n = c.bus.read32(JOURNAL_QT);
-            c.bus.write32(JOURNAL_QT, n.wrapping_add(1));
-            if n < 64 {
-                let at = JOURNAL_QT + 0x10 + 8 * n;
-                c.bus.write32(at, c.g[T0][0] as u32);
-                c.bus.write32(at + 4, c.g[T1][0] as u32);
-            }
-            // The query appends to the list block itself, at the count it finds there.
-            let ctx = c.g[A1][0] as u32;
-            let list = c.bus.read32(ctx);
-            let count = c.bus.read32(list);
-            c.bus.write32(list + 4 + 4 * count, 77 + n);
-            c.bus.write32(list, count + 1);
-            answer(c, 0)
         };
         fake_falloff s08 OVERRIDE_002B82B8 f_002b82b8__generated |c| {
             let n = c.bus.read32(CFG + CFG_FALLOFF_COUNT);
@@ -878,7 +863,6 @@ mod tests {
         put32(c, CFG + CFG_ACOS_CLOBBER12, 0x3dcc_cccd);
         put32(c, CFG + CFG_ACOS_CLOBBER13, 0x3f19_999a);
         put32(c, JOURNAL_ADD, 0);
-        put32(c, JOURNAL_QT, 0);
     }
 
     // --- WorldTriggerManager_Update. ------------------------------------------------------------
@@ -947,78 +931,118 @@ mod tests {
         ssx3_ee::s08::f_002b75d0__generated(c);
     }
 
-    // Branches: refresh flag 0 (always rebuild) and nonzero; distance <= 10 (early return, list
-    // untouched) and > 10 (rebuild), including a 10.0 threshold case and moves along each axis;
-    // cell 0 subtree null/non-null; each cell 1..7 subtree null/non-null and all-null trees;
-    // list count cleared before GetGameModule, query context and visited byte pointer passed on;
-    // final position copied into list+0x110.
+    /// The walk is one function here: of the old one's calls only the one for the module counts.
+    fn refresh_map(c: &mut Cpu, r: &[u64; 7]) -> fakes::Map {
+        match r[0] as u32 {
+            QUERY_TREE_NODE => fakes::Map::Drop(0),
+            _ => fakes::kernel_map(c, r),
+        }
+    }
+
+    /// The list, built where the listener was, and the listener.
+    fn refresh_fixture(c: &mut Cpu, r: &mut Rng, seed: u32, pos: [f32; 3]) {
+        put32(c, CFG + CFG_MODULE, MODULE);
+        put32(c, MODULE + SOUND_TREE, TREE);
+        cells::put_margins(c);
+        // The distance to rebuild at is 10.
+        let delta = match (seed / 3) % 7 {
+            0 => [0.0f32, 0.0, 0.0],
+            1 => [3.0, 4.0, 0.0],
+            2 => [6.0, 8.0, 0.0],
+            3 => [10.5, 0.0, 0.0],
+            4 => [0.0, 12.0, 0.0],
+            5 => [0.0, 0.0, 11.0],
+            _ => [7.0, 7.0, 7.0],
+        };
+        for (i, at) in (0..3).zip((0u32..).step_by(4)) {
+            put32(c, POS + at, pos[i].to_bits());
+            put32(c, LIST + NEAR_POS + at, (pos[i] - delta[i]).to_bits());
+        }
+        put32(c, POS + 12, r.next_u32());
+        let always = seed % 3 == 0;
+        let flag = if always { 0 } else { r.next_u32() | 1 };
+        put32(c, LIST + NEAR_REFRESH, flag);
+        put32(c, LIST + NEAR_COUNT, r.next_u32() % 8);
+        c.g[A0][0] = sx(LIST);
+        c.g[A1][0] = sx(POS);
+    }
+
+    fn setup_refresh(c: &mut Cpu, seed: u32) {
+        c.pc = REFRESH_NEARBY_EMITTERS;
+        let mut r = seed_machine(c, seed, 0x75d0);
+        clear_cfg(c);
+        let levels = (seed % 4) as i32;
+        let emitter = |c: &mut Cpu, r: &mut Rng, item: u32| {
+            let kind = cells::pick(r, &[4, KIND_SOUND, KIND_SOUND]);
+            put32(c, item + ITEM_KIND, kind);
+        };
+        Trees::put(c, &mut r, levels, [TREE, CELLS, ITEMS, 0x10], &emitter);
+        let pos = cells::pick_point(&mut r, levels);
+        refresh_fixture(c, &mut r, seed, pos);
+        adopt_stale::<WorldSoundList>(c, LIST);
+    }
+
     #[test]
     fn world_sound_refresh_nearby_emitters_boundary() {
-        fakes::boundary(
+        fakes::boundary_mapped(
             old_refresh_nearby_emitters,
             a_world_sound_refresh_nearby_emitters,
-            120,
+            400,
+            &setup_refresh,
+            refresh_map,
+            &[],
+        );
+    }
+
+    /// The fixture has listeners that stay, and lists of no, some and many emitters.
+    #[test]
+    fn the_refresh_fixture_reaches_every_case() {
+        let (mut kept, mut none, mut many) = (0, 0, 0);
+        for seed in 0..crate::difftest::seed_count(400) {
+            let mut c = crate::difftest::fresh();
+            setup_refresh(&mut c, seed);
+            a_world_sound_refresh_nearby_emitters(&mut c);
+            let near = c.object::<WorldSoundList>(LIST);
+            let moved = near.pos[3] == c.bus.read32(POS + 12);
+            let count = c.object::<WorldSoundList>(LIST).count;
+            kept += !moved as u32;
+            none += (moved && count == 0) as u32;
+            many += (moved && count > 5) as u32;
+        }
+        let all = [kept, none, many];
+        assert!(all.iter().all(|&n| n > 5), "{all:?}");
+    }
+
+    /// More emitters than the list has room for: the next words are its position, then the list of
+    /// the next listener, which is live.
+    #[test]
+    fn an_emitter_past_the_list_goes_to_the_object_there() {
+        const NEXT: u32 = LIST + 0x120;
+        fakes::boundary_mapped(
+            |c| {
+                c.release_object(NEXT);
+                old_refresh_nearby_emitters(c);
+            },
+            a_world_sound_refresh_nearby_emitters,
+            8,
             &|c, seed| {
-                c.pc = 0x002b_75d0;
-                let mut r = seed_machine(c, seed, 0x75d0);
+                c.pc = REFRESH_NEARBY_EMITTERS;
+                let mut r = seed_machine(c, seed, 0x75d1);
                 clear_cfg(c);
-                put32(c, CFG + CFG_MODULE, MODULE);
-                put32(c, MODULE + SOUND_TREE, TREE);
-                let pos = [r.f32(50.0), r.f32(50.0), r.f32(50.0), r.next_u32()];
-                let delta = match (seed / 3) % 7 {
-                    0 => [0.0f32, 0.0, 0.0],
-                    1 => [3.0, 4.0, 0.0],
-                    2 => [6.0, 8.0, 0.0],
-                    3 => [10.5, 0.0, 0.0],
-                    4 => [0.0, 12.0, 0.0],
-                    5 => [0.0, 0.0, 11.0],
-                    _ => [7.0, 7.0, 7.0],
-                };
-                let built = [
-                    (f32::from_bits(pos[0]) - delta[0]).to_bits(),
-                    (f32::from_bits(pos[1]) - delta[1]).to_bits(),
-                    (f32::from_bits(pos[2]) - delta[2]).to_bits(),
-                    r.next_u32(),
-                ];
-                for i in 0..4usize {
-                    put32(c, POS + 4 * i as u32, pos[i]);
-                    put32(c, LIST + NEAR_POS + 4 * i as u32, built[i]);
-                }
-                let always = seed % 3 == 0;
-                put32(
-                    c,
-                    LIST + NEAR_REFRESH,
-                    if always { 0 } else { r.next_u32() | 1 },
-                );
-                put32(c, LIST + NEAR_COUNT, r.next_u32() % 8);
-                let all_absent = seed % 11 == 0;
-                for k in 0..8u32 {
-                    let cell = TREE + CELL_SIZE * k;
-                    put32(c, cell, 0);
-                    put32(c, cell + 4, 0);
-                    put32(c, cell + 8, 0);
-                    put32(c, cell + 0xc, 0);
-                    let present = !all_absent
-                        && if seed % 3 == 0 {
-                            true
-                        } else {
-                            let bit = (k + seed) % 7;
-                            ((seed >> bit) ^ k) & 1 != 0
-                        };
-                    put32(
-                        c,
-                        cell + CELL_SUBTREE,
-                        if present {
-                            DATA + 0x13000 + 0x40 * k
-                        } else {
-                            0
-                        },
-                    );
+                refresh_fixture(c, &mut r, 0, [1.0; 3]);
+                cells::put_root(c, TREE, 7, 0, CELLS);
+                put32(c, CELLS + cells::OTHERS, ITEMS);
+                let count = [66, 67, 68, 71, 72, 73, 90, 139][seed as usize];
+                for i in 0..count {
+                    let item = ITEMS + 0x10 * i;
+                    put32(c, item, if i + 1 < count { item + 0x10 } else { 0 });
+                    put32(c, item + ITEM_KIND, KIND_SOUND);
                 }
                 adopt_stale::<WorldSoundList>(c, LIST);
-                c.g[A0][0] = sx(LIST);
-                c.g[A1][0] = sx(POS);
+                adopt_stale::<WorldSoundList>(c, NEXT);
             },
+            refresh_map,
+            &[],
         );
     }
 
