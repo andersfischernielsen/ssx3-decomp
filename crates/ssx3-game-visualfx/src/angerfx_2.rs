@@ -32,6 +32,7 @@ use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneMatrix, MODEL_SKEL, skel_matrix};
+use ssx3_game_base::camera_target::target_rider;
 use ssx3_game_base::emitter::{SPRAY_STRIDE, read_dyn_emitter};
 use ssx3_game_base::race::rider_handler::{
     read_anger_fx, read_board_trail_fx, read_cheat_fx, read_dynamic_spray_fx,
@@ -684,8 +685,9 @@ pub fn anger_update(c: &mut Cpu, this: u32) -> R<()> {
         let viewman = game_view_man(c, game);
         let view = view_camera(c, viewman, i);
         let a = c.read_object::<GameCamera, _>(view, |v| v.chase_controller);
-        let b = rd32(c, a.wrapping_add(0x20));
-        let other = rd32(c, b.wrapping_add(4));
+        // The chase controller's `cRiderCameraTarget` (`+0x20`) and its rider.
+        let target = rd32(c, a.wrapping_add(0x20));
+        let other = target_rider(c, target);
         if other != 0 && anger_view(c, this, game, i, other)? {
             return Ok(());
         }
@@ -2048,6 +2050,14 @@ mod tests {
                 fill(c, r, ANGER_COLOURS, 16);
                 if seed % 2 == 1 {
                     adopt_replay(c, SPLIT);
+                }
+                // The views' camera targets (`view + 0x180`) are live in about half the cases.
+                for i in 0..ANGER_SLOTS as u32 {
+                    crate::difftest::maybe_stale::<ssx3_game_base::camera_target::RiderCameraTarget>(
+                        c,
+                        r,
+                        CHAIN + 0x200 * i + 0x180,
+                    );
                 }
                 args(c, &[OBJ]);
                 stale_vbase(c, seed);

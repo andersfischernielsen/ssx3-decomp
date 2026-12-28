@@ -2,8 +2,9 @@
 //! `list-n32-camera-cameratriggerfactory-2`): `BoundedCameraAlgorithm_Reset` (0x1747a0).
 //!
 //! The algorithm stays in guest RAM where the register-level code reads it, through named
-//! offsets: its method table at `+0x10`, its camera target at `+0x30` and the target's owner at
-//! `+0x4`. The owner's rider object at `+0x6c0` has its method table in its first word. Both
+//! offsets: its method table at `+0x10` and its camera target at `+0x30`. The target's rider (its
+//! owner, `+0x4`) is read through `camera_target::target_rider` (typed state, adopted in
+//! `GameCamera_Init`). The owner's rider object at `+0x6c0` has its method table in its first word. Both
 //! virtual methods (the rider's current algorithm, slot 7, and the algorithm's own notify, slot
 //! 3) are still register-level, so they are called through `gcall` at the function pointers read
 //! from those tables. The reads keep the old body's order: the algorithm's `this` delta and its
@@ -17,6 +18,7 @@ use crate::call::{Unwound, gcall};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::RA;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::camera_target::target_rider;
 
 type R<T> = Result<T, Unwound>;
 
@@ -25,9 +27,10 @@ type R<T> = Result<T, Unwound>;
 /// The algorithm's method table (`+0x10`) and camera target (`+0x30`).
 const SELF_VTABLE: u32 = 0x10;
 const SELF_TARGET: u32 = 0x30;
-/// The camera target's owner (`+0x4`); the rider object sits at `owner + 0x6c0` and its method
-/// table is its first word.
+/// The camera target's owner (`+0x4`, `RiderCameraTarget::rider`; only fixtures write it raw).
+#[cfg(test)]
 const TARGET_OWNER: u32 = 0x4;
+/// The rider object sits at `owner + 0x6c0` and its method table is its first word.
 const RIDER_OBJECT: u32 = 0x6c0;
 /// A v-table entry is `{ i16 delta; i16; fn }` (8 bytes, the function pointer at `+4`).
 const SLOT_BYTES: u32 = 8;
@@ -47,7 +50,7 @@ fn bounded_camera_algorithm_reset(c: &mut Cpu, this: u32) -> R<()> {
     let target = c.lw(this.wrapping_add(SELF_TARGET)) as u32;
     let notify_slot = self_vtable.wrapping_add(SLOT_NOTIFY * SLOT_BYTES);
     let self_delta = c.lh(notify_slot) as u32;
-    let owner = c.lw(target.wrapping_add(TARGET_OWNER)) as u32;
+    let owner = target_rider(c, target);
     let adjusted_self = this.wrapping_add(self_delta);
     let rider_object = owner.wrapping_add(RIDER_OBJECT);
     let rider_vtable = c.lw(rider_object) as u32;
@@ -88,9 +91,10 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 mod tests {
     use super::*;
     use crate::difftest::fakes;
-    use crate::difftest::{DATA, fill};
+    use crate::difftest::{DATA, fill, maybe_stale};
     use ssx3_ee_rt::cpu::reg::{A0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::camera_target::RiderCameraTarget;
 
     const SEEDS: u32 = 64;
     /// This module's gate word and magic (`target/gate/native/n32/gates.tsv` row
@@ -139,6 +143,8 @@ mod tests {
         c.bus.write16(current_slot, current_delta as u16);
         c.bus.write32(current_slot + ENTRY_FN, CURRENT_FAKE);
         c.g[A0][0] = sx(OBJ);
+        // Half the seeds: the target is a live typed object with a wrong rider word behind it.
+        maybe_stale::<RiderCameraTarget>(c, &mut r, TARGET);
     }
 
     fn old_reset(c: &mut Cpu) {
@@ -158,7 +164,8 @@ mod tests {
     /// Straight-line (no branches): every seed runs both virtual calls — the rider's current
     /// algorithm (slot 7 at `+0x38`/`+0x3c`) and the algorithm's notify (slot 3 at
     /// `+0x18`/`+0x1c`, its function pointer read after the first call) — with zero, positive
-    /// and negative deltas. Other method-table slots hold random fixture words.
+    /// and negative deltas. Other method-table slots hold random fixture words. Half the seeds read
+    /// the target's rider from a live typed object.
     #[test]
     fn bounded_camera_algorithm_reset_boundary() {
         fakes::boundary(old_reset, new_reset, SEEDS, &|c, seed| {
