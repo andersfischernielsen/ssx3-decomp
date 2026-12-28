@@ -24,6 +24,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -179,6 +180,9 @@ const S_SIZE_A: u32 = 0x40;
 const S_SIZE_B: u32 = 0x44;
 const S_SIZE_C: u32 = 0x48;
 
+/// The four 48-byte vertices the quad call (device slot 71) reads.
+const QUAD_VERTS: u32 = 4 * 0x30;
+
 /// Rounds of the flush wait before the machine stops (about 6 seconds of scanlines).
 const WAIT_ROUNDS: u32 = 100_000;
 
@@ -194,17 +198,6 @@ fn rd32(c: &mut Cpu, a: u32) -> u32 {
 
 fn wr32(c: &mut Cpu, a: u32, v: u32) {
     c.sw(a, v as u64);
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffer a register-level callee
-/// fills or reads); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Let a scanline of time pass between two polls of the machine, delivering what falls due
@@ -228,7 +221,7 @@ fn wait_round(c: &mut Cpu, rounds: &mut u32, what: &str) -> R<()> {
 /// registers (`f12`, `f14`, `f16`, `f18`); they are spilled behind the buffer as the compiled
 /// function does, where the `va_list` reads them.
 pub fn mem_debug_printf(c: &mut Cpu, fmt: u32, va: [u64; 7], fp: [u32; 4]) -> R<()> {
-    framed(c, 0x290, |c, buf| {
+    lend(c, 0x290, |c, buf| {
         for (i, v) in va.iter().enumerate() {
             c.sd(buf.wrapping_add(0x258 + 8 * i as u32), *v);
         }
@@ -922,7 +915,7 @@ pub fn c_dsock_channel_reset_state(c: &mut Cpu, this: u32) {
 /// `a2`, `a3` pass through to the close.
 pub fn vid_engine_player_reopen(c: &mut Cpu, this: u32, p: u32, a2: u32, a3: u32) -> R<u32> {
     gcall(c, PLAYER_CLOSE, [this, p, a2, a3])?;
-    framed(c, 0x40, |c, buf| {
+    lend(c, 0x40, |c, buf| {
         gcall(c, INIT_OPEN_PARAMS, [buf])?;
         wr32(c, buf, p);
         gcall(c, PLAYER_OPEN, [this, buf])
@@ -1170,7 +1163,7 @@ pub fn vd_texture_sink_ctor(
                 c.g[T1][0] = 0;
                 c.g[T2][0] = 0;
                 c.g[T3][0] = 0;
-                let texture = framed(c, 0x20, |c, buf| {
+                let texture = lend(c, 0x20, |c, buf| {
                     wr32(c, buf, 0);
                     wr32(c, buf.wrapping_add(8), 0);
                     wr32(c, buf.wrapping_add(0x10), 0);
@@ -1229,7 +1222,9 @@ pub fn vd_texture_sink_ctor(
 /// column strip from `(x, y, z)` at `+0x40`: columns `16 * cell scale` wide, strips
 /// `height * row scale` high, offset by half a pixel.
 pub fn vd_texture_sink_draw_frame(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xd0, |c, buf| {
+    // The quad call reads the four vertices from guest memory (lent for the whole body, so the
+    // device callees' frames stay below it, as with the old frame).
+    lend(c, QUAD_VERTS, |c, buf| {
         let mut rounds = 0;
         loop {
             let dev = rd32(c, this.wrapping_add(S_DEVICE));
@@ -1391,7 +1386,7 @@ pub fn vd_texture_sink_upload_frame(c: &mut Cpu, this: u32, frame: u32) -> R<()>
                 c.g[T3][0] = 0;
                 nth += 1;
                 cell = cell.wrapping_add(1);
-                framed(c, 0x10, |c, buf| {
+                lend(c, 0x10, |c, buf| {
                     wr32(c, buf, 0);
                     wr32(c, buf.wrapping_add(8), 0);
                     gvcall(
@@ -1688,7 +1683,7 @@ pub fn c_dsock_channel_recv(c: &mut Cpu, a: [u32; 4]) -> R<u32> {
     if rd32(c, this.wrapping_add(CH_STATE)) != CH_CONNECTED {
         return Ok(0);
     }
-    framed(c, 0x170, |c, buf| {
+    lend(c, 0x170, |c, buf| {
         loop {
             let link = rd32(c, this.wrapping_add(CH_GAME_LINK));
             let n = gcall(c, NET_GAME_LINK_RECV, [link, buf, 1, a3])?;
@@ -1708,7 +1703,7 @@ pub fn c_dsock_channel_recv(c: &mut Cpu, a: [u32; 4]) -> R<u32> {
                 EA_MEM_COPY,
                 [dst, buf.wrapping_add(PACKET_PAYLOAD), len, a3],
             )?;
-            return Ok(c.lbu(buf.wrapping_add(PACKET_LEN)) as u32);
+            return Ok(len);
         }
     })
 }
@@ -1727,7 +1722,7 @@ pub fn c_dsock_channel_send(c: &mut Cpu, a: [u32; 4]) -> R<u32> {
     if (len as i32) <= 0 {
         return Ok(0);
     }
-    framed(c, 0x140, |c, buf| {
+    lend(c, 0x140, |c, buf| {
         c.sb(buf.wrapping_add(PACKET_KIND), PACKET_GAME as u64);
         c.sb(buf.wrapping_add(PACKET_LEN), len as u64);
         gcall(
@@ -1752,7 +1747,7 @@ fn open_channel(c: &mut Cpu, a: [u32; 4], mode: u32) -> R<()> {
     let util = gcall(c, NET_GAME_UTIL_CREATE, a)?;
     wr32(c, this.wrapping_add(CH_GAME_UTIL), util);
     if util != 0 {
-        framed(c, 0x140, |c, buf| {
+        lend(c, 0x140, |c, buf| -> R<()> {
             // The fifth argument.
             c.g[T0][0] = sx(n);
             gcall(c, SPRINTF, [buf, DSOCK_ADDRESS_FORMAT, addr, n])?;
