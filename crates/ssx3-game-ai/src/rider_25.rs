@@ -32,7 +32,9 @@ use crate::guest::Addr;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::audio::{SsxAudio, audio_vbase};
 use ssx3_game_base::font::with_font;
+use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, PlayerFields, with_player_fields};
 use ssx3_game_base::race::{Ai, GameModule, RiderMetrix, read_rider, with_rider};
 use ssx3_game_base::vbase::{set_vbase, vbase};
@@ -279,14 +281,15 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
                 let id = c.lb(entry.wrapping_add(0x10)) as i8;
                 if id >= 0 && rd32(c, entry.wrapping_add(0x34)) & 0x40 != 0 {
                     // The item's record in the database (`null` when its index is negative:
-                    // the flags are then read at address 2, as the old body did).
+                    // the flags are then read at address 2, as the old body did). The index map
+                    // is the profile's "Profile Bolts Map" (typed state).
                     let index = c.lh(entry.wrapping_add(4)) as u32;
                     let table_ptr = rd32(c, db.wrapping_add(0x288));
-                    let slot = c.lh(table_ptr.wrapping_add(index << 1)) as u32;
-                    let item = if (slot as i32) < 0 {
+                    let slot = bolt_slot(c, table_ptr, index);
+                    let item = if slot < 0 {
                         0
                     } else {
-                        db.wrapping_add(slot << 2).wrapping_add(0x290)
+                        db.wrapping_add((slot as u32) << 2).wrapping_add(0x290)
                     };
                     if c.lhu(item.wrapping_add(2)) & 0x10 != 0 {
                         for on in 0..4 {
@@ -308,8 +311,9 @@ pub fn rider_detach_from_script(c: &mut Cpu, rider: u32) -> R<()> {
         let sound = read_rider(c, rider, |x| x.sound_handles[slot]);
         if sound >= 0 {
             let audio = gcall(c, AUDIO_GET_INSTANCE, [])?;
-            let v1 = rd32(c, audio.wrapping_add(0x118));
-            let bank = rd32(c, v1).wrapping_add(0x1d8);
+            // `cMusicSys`'s `_vb$` word, then the virtual base's own (typed once adopted).
+            let v1 = audio_vbase(c, audio, SsxAudio::MUSIC_SYS_VBASE);
+            let bank = vbase(c, v1).wrapping_add(0x1d8);
             let id = read_rider(c, rider, |x| x.sound_handles[slot]) as u32;
             c.f[12] = 0;
             gcall(c, BANK_STOP_SOUND, [bank, id, 1])?;
@@ -1109,8 +1113,10 @@ mod tests {
     /// item count -3, 0, 1 and 2..5 (the `<= 0` skip, one and several entries), each entry's id
     /// negative or not, its flag bit 0x40 set or clear, its database index negative (the null
     /// record: the flags are read at address 2) or into the table, with the record's bit 0x10
-    /// set or clear (the four channel switches); the four sound ids -1, 0, positive, 0x80000000
-    /// (the `< 0` skip) or random. Not reachable: none.
+    /// set or clear (the four channel switches), the index map typed (half of the seeds) or guest
+    /// halfwords; the four sound ids -1, 0, positive, 0x80000000 (the `< 0` skip) or random; the
+    /// audio's two virtual-base words typed and stale (about half of the seeds) or guest words.
+    /// Not reachable: none.
     #[test]
     fn rider_detach_from_script_boundary() {
         fakes::boundary_mapped(
@@ -1180,6 +1186,18 @@ mod tests {
                     c.bus.write32(e + 0x34, flags);
                     let index = [0xffffu16, 0, 1, 2, 3, 4, 5, 6, 7][r.next_u32() as usize % 9];
                     c.bus.write16(e + 4, index);
+                }
+                // After every raw write: half of the seeds read the index map from a live typed
+                // "Profile Bolts Map", about half adopt the audio's `_vb$` word and the word it
+                // names as stale typed words.
+                if (seed / 2) % 2 == 1 {
+                    c.note_block(shorts, 0x10);
+                    ssx3_game_base::profile_bolts::adopt_profile_bolts_map(c, shorts);
+                }
+                if seed.wrapping_mul(0x9e37_79b9) >> 31 == 1 {
+                    for at in [aud + 0x118, DATA + 0x33100] {
+                        crate::difftest::adopt_stale::<ssx3_game_base::vbase::VbPtr>(c, at);
+                    }
                 }
             },
             fakes::kernel_map,

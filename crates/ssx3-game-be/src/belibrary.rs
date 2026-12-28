@@ -14,7 +14,9 @@
 //! call logs match the generated bodies' (same-unit calls included). Whole incoming lanes that
 //! the old bodies compare or forward (`self`, `rider`, `character`, `key`, `profile`, `free`) are
 //! kept whole; addresses and fields use the low word. Event back-edge checks are kept in the
-//! loops; native code charges no cycles, so the 60 Hz boundary fixtures never make an event due.
+//! loops (not in `BEBoltInt_SumEquippedBoltValue`'s); native code charges no cycles, so the 60 Hz
+//! boundary fixtures never make an event due. The profile's key table (`+0x288`, the "Profile
+//! Bolts Map") is typed state, read through `ssx3_game_base::profile_bolts`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, `mult`
 //! LO/HI leftovers, stale argument registers for callees that ignore them, and the old
@@ -32,6 +34,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
 
@@ -150,7 +153,6 @@ const LOAD_DB_FLAG_HEAD: u32 = 0x0014_c748;
 const LOAD_DB_INNER_HEAD: u32 = 0x0014_c728;
 const LOAD_DB_OUTER_HEAD: u32 = 0x0014_c718;
 const SAVE_FLAGS_HEAD: u32 = 0x0014_aee0;
-const SUM_EQUIPPED_HEAD: u32 = 0x0014_b4f0;
 const UNLOCK_LOOP_HEAD: u32 = 0x0014_b620;
 const INDEX_BOLTS_HEAD: u32 = 0x0014_c2d0;
 const INDEX_TABLE2_HEAD: u32 = 0x0014_c368;
@@ -480,7 +482,8 @@ pub fn be_bolt_int_save_equip_flags(c: &mut Cpu, slot: u32, character: u32) -> u
 
 /// `int BEBoltInt_SumEquippedBoltValue(unused, slot, character)` (0x14b478): sum the signed
 /// `+0xc` values (32-bit wrapping) of the character's bolts whose profile flag entry (indexed
-/// by the key table at `+0x288` through the bolt key at `+4`) has bit `0x10`.
+/// by the key table at `+0x288` through the bolt key at `+4`) has bit `0x10`. The key table is
+/// the profile's "Profile Bolts Map", read through `ssx3_game_base::profile_bolts`.
 pub fn be_bolt_int_sum_equipped_bolt_value(c: &mut Cpu, slot: u32, character: u64) -> R<u32> {
     let record = BOLT_LIB_BASE
         .wrapping_add(slot.wrapping_mul(PROFILE_SLOT_STRIDE))
@@ -504,9 +507,8 @@ pub fn be_bolt_int_sum_equipped_bolt_value(c: &mut Cpu, slot: u32, character: u6
     let mut bolt = bolts as u32;
     loop {
         let key = c.lh(bolt.wrapping_add(BOLT_KEY)) as i16;
-        let key_off = (key as i32 as u32).wrapping_shl(1);
-        let index = c.lh(key_table.wrapping_add(key_off));
-        let item = if (index as i64) < 0 {
+        let index = bolt_slot(c, key_table, key as i32 as u32);
+        let item = if index < 0 {
             0u32
         } else {
             record
@@ -523,9 +525,6 @@ pub fn be_bolt_int_sum_equipped_bolt_value(c: &mut Cpu, slot: u32, character: u6
             break;
         }
         bolt = bolt.wrapping_add(BOLT_STRIDE);
-        if event_due(c) {
-            deliver_event_here(c, SUM_EQUIPPED_HEAD);
-        }
     }
     Ok(sx(sum) as u32)
 }
@@ -1138,6 +1137,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `belibrary`).
@@ -2271,7 +2271,8 @@ mod tests {
     // Branches: count <= 0 (zero, whole -1) returns 0 after both calls; count 1..3 runs the loop;
     // key-table index negative (item null) and 0..3; flags bit 4 set/unset; values positive and
     // negative with 32-bit wrapping sum; whole character lane forwarded to both calls;
-    // unwinds at calls 0 and 1.
+    // unwinds at calls 0 and 1; the key table a live typed "Profile Bolts Map" (half of the
+    // seeds, each count both ways) or guest halfwords.
 
     pair!(
         old_be_bolt_int_sum_equipped_bolt_value,
@@ -2334,6 +2335,10 @@ mod tests {
                     put16(c, KEY_TABLE_FIX.wrapping_add(2 * k), idx as u16);
                 }
                 put32(c, record.wrapping_add(PROFILE_KEY_TABLE), KEY_TABLE_FIX);
+                if (seed / 6) % 2 == 1 {
+                    c.note_block(KEY_TABLE_FIX, 0x40);
+                    adopt_profile_bolts_map(c, KEY_TABLE_FIX);
+                }
                 for j in 0..4u32 {
                     let e = record
                         .wrapping_add(PROFILE_ENTRIES)

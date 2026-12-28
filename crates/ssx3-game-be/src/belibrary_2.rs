@@ -14,8 +14,10 @@
 //! whole 64-bit argument lanes (`a0`..`a3`, `t0`..`t3`), so the call logs match the
 //! generated bodies'. Whole incoming lanes the old bodies compare or forward (`self`,
 //! the profile arguments, the output buffer, the rider index) are kept whole; addresses
-//! and fields use the low word. Event back-edge checks are kept in the loops; native
-//! code charges no cycles, so the 60 Hz boundary fixtures never make an event due.
+//! and fields use the low word. Event back-edge checks are kept in the scene-graph loops;
+//! native code charges no cycles, so the 60 Hz boundary fixtures never make an event due.
+//! The texture-name builder has none, and reads the profile's `+0x288` lookup (its "Profile
+//! Bolts Map", typed state) through `ssx3_game_base::profile_bolts::bolt_slot`.
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers,
 //! `mult` LO/HI leftovers, stale argument registers for callees that ignore them (the
@@ -29,6 +31,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
 
@@ -268,9 +271,8 @@ pub fn beb_bolt_int_get_bolt_texture_name(
                 break 'entry;
             }
             let index_table = c.lw(profile_low.wrapping_add(PROFILE_INDEX)) as u32;
-            let key_off = (key_e as u32).wrapping_shl(1);
-            let k = c.lh(index_table.wrapping_add(key_off));
-            let item = if (k as i64) < 0 {
+            let k = bolt_slot(c, index_table, key_e as u32);
+            let item = if k < 0 {
                 0
             } else {
                 profile_low
@@ -299,9 +301,6 @@ pub fn beb_bolt_int_get_bolt_texture_name(
                     if next == 0 || next == b'.' as u32 {
                         break;
                     }
-                    if event_due(c) {
-                        deliver_event_here(c, 0x0014_bae0);
-                    }
                 }
             }
             let mut term = c.lb(d) as u32;
@@ -310,9 +309,6 @@ pub fn beb_bolt_int_get_bolt_texture_name(
                     break;
                 }
                 d = d.wrapping_add(1);
-                if event_due(c) {
-                    deliver_event_here(c, 0x0014_bb38);
-                }
                 term = c.lb(d) as u32;
             }
             if term != b'$' as u32 {
@@ -321,9 +317,6 @@ pub fn beb_bolt_int_get_bolt_texture_name(
         }
         i = i.wrapping_add(1);
         entry = entry.wrapping_add(ENTRY_STRIDE);
-        if (i as i64) < count && event_due(c) {
-            deliver_event_here(c, 0x0014_ba60);
-        }
     }
     Ok(1)
 }
@@ -422,6 +415,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row `belibrary_2`).
@@ -1357,6 +1351,11 @@ mod tests {
         c.g[A2][0] = b_full;
         c.g[A3][0] = high_bits(&mut r, seed / 8) | E0 as u64;
         c.g[T0][0] = out_full;
+        // Half of the seeds read the profile's lookup from a live typed map (128 slots).
+        if k % 2 == 1 {
+            c.note_block(INDEX_TABLE, 0x100);
+            adopt_profile_bolts_map(c, INDEX_TABLE);
+        }
         r
     }
 
@@ -1373,7 +1372,8 @@ mod tests {
     // address 2), profile flag 0x10 clear; substitution replacing `$`, skipping s[k] == '$',
     // skipping *p != '$', inner stop at NUL and at '.', second scan stopping at '$' (continue
     // to the next entry), at NUL and at '.', scanning ordinary characters to a later `$` or to
-    // NUL, and entry-list end; unwind at each of the seven guest calls (scenario 14, call 0..6).
+    // NUL, and entry-list end; unwind at each of the seven guest calls (scenario 14, call 0..6);
+    // the profile's lookup typed (odd `seed / 16`) or guest halfwords.
     // Unreached: the `*d == 0`/`*d == '.'` dispatch right after strchr is dead with a real
     // strchr/d invariant; event back-edges are never due in the 60 Hz fixture.
     #[test]

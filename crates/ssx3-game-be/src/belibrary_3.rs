@@ -8,7 +8,9 @@
 //! still register-level stay whole-lane `call_full` calls by address (same-unit calls included,
 //! so the call logs match the generated bodies'). `Bolts_BuildGameBolts` keeps its accumulators
 //! (source string length sum and kept-bolt count) and its loop cursors in Rust locals instead of
-//! the old guest stack slots.
+//! the old guest stack slots. The records' key tables (`mpBoltsMap`, "Profile Bolts Map") are
+//! typed state, read through `ssx3_game_base::profile_bolts::bolt_slot`, and the builder's loops
+//! have no event back-edges (native code charges no cycles).
 //!
 //! Not reproduced on purpose: cycle charges, guest stack frames and saved registers, event
 //! back-edge delivery timing (native code charges no cycles; the 60 Hz boundary fixtures never
@@ -25,6 +27,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
 
@@ -264,15 +267,12 @@ fn bgb_strlen_add(c: &mut Cpu, strings_len: &mut u32, name: u64) -> R<()> {
     Ok(())
 }
 
-fn bgb_names(c: &mut Cpu, strings_len: &mut u32, bolt: u32, head: u32) -> R<()> {
+fn bgb_names(c: &mut Cpu, strings_len: &mut u32, bolt: u32) -> R<()> {
     let mut at = bolt.wrapping_add(BOLT_SUBNAMES);
-    for j in 0..4u32 {
+    for _ in 0..4u32 {
         let name = c.lw(at);
         if name != 0 {
             bgb_strlen_add(c, strings_len, name)?;
-        }
-        if j < 3 && event_due(c) {
-            deliver_event_here(c, head);
         }
         at = at.wrapping_add(4);
     }
@@ -300,10 +300,13 @@ fn bgb_tail(
     Ok(())
 }
 
+/// The record's entry for `bolt` (`base + 0x290 + 4 * table[bolt.key]`), or 0 when the record's
+/// key table (its "Profile Bolts Map", `ssx3_game_base::profile_bolts`) maps it to a negative
+/// index.
 fn bgb_entry(c: &mut Cpu, base: u32, bolt: u32) -> u32 {
     let key = c.lh(bolt.wrapping_add(BOLT_KEY)) as u32;
     let table = rd32(c, base.wrapping_add(RECORD_KEY_TABLE));
-    let index = c.lh(table.wrapping_add(key.wrapping_shl(1))) as i32;
+    let index = bolt_slot(c, table, key);
     if index < 0 {
         0
     } else {
@@ -312,9 +315,9 @@ fn bgb_entry(c: &mut Cpu, base: u32, bolt: u32) -> u32 {
     }
 }
 
-fn bgb_tally(c: &mut Cpu, strings_len: &mut u32, kept: &mut u32, bolt: u32, head: u32) -> R<()> {
+fn bgb_tally(c: &mut Cpu, strings_len: &mut u32, kept: &mut u32, bolt: u32) -> R<()> {
     let next_kept = kept.wrapping_add(1);
-    bgb_names(c, strings_len, bolt, head)?;
+    bgb_names(c, strings_len, bolt)?;
     bgb_tail(c, strings_len, kept, next_kept, bolt)
 }
 
@@ -360,19 +363,16 @@ fn bgb_pass1_low(
                     if name != 0 {
                         bgb_strlen_add(c, strings_len, name)?;
                     }
-                    bgb_tally(c, strings_len, kept, bolt, 0x0014_c9b0)?;
+                    bgb_tally(c, strings_len, kept, bolt)?;
                 }
             } else if (check & 0x10) != 0 {
-                bgb_tally(c, strings_len, kept, bolt, 0x0014_c9f8)?;
+                bgb_tally(c, strings_len, kept, bolt)?;
             }
         }
         idx = next_idx;
         bolt = next_bolt;
         if !((sx(idx) as i64) < count) {
             break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0014_c8e8);
         }
     }
     Ok(())
@@ -406,15 +406,12 @@ fn bgb_pass1_high(
                 let next_idx = idx.wrapping_add(1);
                 let next_bolt = bolt.wrapping_add(BOLT_STRIDE);
                 if (byte >> 7) == 0 {
-                    bgb_tally(c, strings_len, kept, bolt, 0x0014_cad8)?;
+                    bgb_tally(c, strings_len, kept, bolt)?;
                 }
                 idx = next_idx;
                 bolt = next_bolt;
                 if !((sx(idx) as i64) < count) {
                     break;
-                }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0014_cab8);
                 }
             }
         }
@@ -449,7 +446,7 @@ fn bgb_pass2(c: &mut Cpu, strings_len: &mut u32, kept: &mut u32, self_arg: u64) 
                     let entry = bgb_entry(c, record_base, bolt);
                     let rec_flags = c.lhu(entry.wrapping_add(2)) as u32;
                     if (rec_flags & 0x10) != 0 {
-                        bgb_tally(c, strings_len, kept, bolt, 0x0014_cc18)?;
+                        bgb_tally(c, strings_len, kept, bolt)?;
                     }
                 }
                 idx = next_idx;
@@ -457,17 +454,11 @@ fn bgb_pass2(c: &mut Cpu, strings_len: &mut u32, kept: &mut u32, self_arg: u64) 
                 if !((sx(idx) as i64) < count) {
                     break;
                 }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0014_cbb0);
-                }
             }
         }
         let next_ch = ch.wrapping_add(1);
         if (sx(next_ch) as i64) < 10 {
             ch = next_ch;
-            if event_due(c) {
-                deliver_event_here(c, 0x0014_cb68);
-            }
         } else {
             break;
         }
@@ -498,24 +489,18 @@ fn bgb_pass3(c: &mut Cpu, strings_len: &mut u32, kept: &mut u32, self_arg: u64) 
                 let next_idx = idx.wrapping_add(1);
                 let next_bolt = bolt.wrapping_add(BOLT_STRIDE);
                 if (byte >> 7) == 0 {
-                    bgb_tally(c, strings_len, kept, bolt, 0x0014_ccf8)?;
+                    bgb_tally(c, strings_len, kept, bolt)?;
                 }
                 idx = next_idx;
                 bolt = next_bolt;
                 if !((sx(idx) as i64) < count) {
                     break;
                 }
-                if event_due(c) {
-                    deliver_event_here(c, 0x0014_ccd8);
-                }
             }
         }
         let next_ch = ch.wrapping_add(1);
         if (sx(next_ch) as i64) < 30 {
             ch = next_ch;
-            if event_due(c) {
-                deliver_event_here(c, 0x0014_cca8);
-            }
         } else {
             break;
         }
@@ -616,16 +601,13 @@ fn bgb_pass4(c: &mut Cpu, self_: u32, strings_len: u32, kept: u32, n2_word: u32)
                 let next_kept = new_index.wrapping_add(1);
                 let mut sub_dst = dst.wrapping_add(BOLT_SUBNAMES);
                 let mut sub_src = old_ptr.wrapping_add(BOLT_SUBNAMES);
-                for j in 0..4u32 {
+                for _ in 0..4u32 {
                     let name = c.lw(sub_src);
                     if name != 0 {
                         bgb_copy_named(c, &mut cursor, sub_dst, sub_src, name)?;
                     }
                     sub_dst = sub_dst.wrapping_add(4);
                     sub_src = sub_src.wrapping_add(4);
-                    if j < 3 && event_due(c) {
-                        deliver_event_here(c, 0x0014_cf18);
-                    }
                 }
 
                 let name2c = c.lw(old_ptr.wrapping_add(BOLT_NAME2C));
@@ -658,9 +640,6 @@ fn bgb_pass4(c: &mut Cpu, self_: u32, strings_len: u32, kept: u32, n2_word: u32)
             let bound = c.lw(self_.wrapping_add(DB_N0));
             if !(((old_index as i32) as i64) < (bound as i64)) {
                 break;
-            }
-            if event_due(c) {
-                deliver_event_here(c, 0x0014_cde0);
             }
         }
     }
@@ -720,9 +699,6 @@ pub fn bolts_build_game_bolts(c: &mut Cpu, this: u64) -> R<u32> {
             if !more {
                 break;
             }
-            if event_due(c) {
-                deliver_event_here(c, 0x0014_c810);
-            }
         }
     }
 
@@ -754,9 +730,6 @@ pub fn bolts_build_game_bolts(c: &mut Cpu, this: u64) -> R<u32> {
         slot = slot.wrapping_add(1);
         if !((slot as i64) < 2) {
             break;
-        }
-        if event_due(c) {
-            deliver_event_here(c, 0x0014_c858);
         }
     }
 
@@ -828,6 +801,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv`
     /// row `belibrary_3`).
@@ -1216,8 +1190,8 @@ mod tests {
     // (count zero and positive, marked/unmarked, record bit 0x10 set/clear, names and tail), and
     // pass 4 (empty and non-empty old DB, copied and skipped bolts, name classes, all sub/tail
     // pointers, table-2 copy with n2 = 0 and 1..3, free call and final DB stores), plus an unwind
-    // out of each fake callee. Not reached: event back-edge delivery (the 60 Hz fixtures never
-    // make an event due).
+    // out of each fake callee; the key table typed (half of the seeds) or guest halfwords. Not
+    // reached: none.
 
     fn old_build(c: &mut Cpu) {
         ssx3_ee::s01::f_0014c7a0__generated(c);
@@ -1396,6 +1370,11 @@ mod tests {
                 if seed % 13 == 5 { seed % 40 } else { NEVER },
             );
             c.g[A0][0] = high_bits(&mut r, seed) | DB as u64;
+            // Half of the seeds read the records' key table from a live typed map (8 slots).
+            if (seed / 3) % 2 == 1 {
+                c.note_block(KEY_TABLE, 0x10);
+                adopt_profile_bolts_map(c, KEY_TABLE);
+            }
         });
     }
 }

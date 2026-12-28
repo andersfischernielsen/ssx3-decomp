@@ -31,6 +31,7 @@ use crate::events::{back_edge_unwinds, deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
 
@@ -154,14 +155,14 @@ fn divu_remainder(n: u32, d: u32) -> u64 {
 }
 
 /// `Flag_6EE0` / `Flag_6C70`: the item flag entry at `record + 0x290 + s * 4` when the lookup
-/// halfword `s = *(int16*)(*(int16**)(record + 0x288))[id]` is non-negative, otherwise null
-/// (0), as the old body's signed test leaves it.
+/// halfword `s = mpBoltsMap[id]` (the "Profile Bolts Map" at `record + 0x288`, read through
+/// `ssx3_game_base::profile_bolts`) is non-negative, otherwise null (0), as the old body's signed
+/// test leaves it.
 #[inline]
 fn flag_entry(c: &mut Cpu, record: u32, id: u64) -> u32 {
     let table = c.lw(record.wrapping_add(RECORD_LOOKUP)) as u32;
-    let index = sx((id as u32).wrapping_shl(1));
-    let s = c.lh(table.wrapping_add(index as u32));
-    if (s as i64) < 0 {
+    let s = bolt_slot(c, table, id as u32);
+    if s < 0 {
         0
     } else {
         let offset = sx((s as u32).wrapping_shl(2));
@@ -959,6 +960,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, T0, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
@@ -1414,6 +1416,15 @@ mod tests {
         record
     }
 
+    /// Seeds 16..31 read the lookup's ids 0..15 from a live typed "Profile Bolts Map", adopted
+    /// after its last raw write; the negative ids read below its block, raw.
+    fn adopt_lookup_on_half(c: &mut Cpu, seed: u32) {
+        if (seed / 16) % 2 == 1 {
+            c.note_block(BOLT_LOOKUP + 0x40, 0x20);
+            adopt_profile_bolts_map(c, BOLT_LOOKUP + 0x40);
+        }
+    }
+
     fn setup_price_tables(c: &mut Cpu, seed: u32) {
         put32(c, REWARDS_OBJ + REWARD_VIDEO_PRICE_TABLE, VIDEO_TABLE);
         put32(c, REWARDS_OBJ + REWARD_RIDER_PRICE_TABLE, RIDER_TABLE);
@@ -1434,7 +1445,8 @@ mod tests {
 
     // --- 1. BERewardInt_PickRandomBoltFlag800. -------------------------------------------------
     // Branches reached: count <= 0 (zero and -1), count > 0; flag bit 0x800 clear and set;
-    // lookup s negative (null entry) and non-negative; item flag bit 1 clear and set; free
+    // lookup s negative (null entry) and non-negative, typed (seeds 16..31) or guest halfwords;
+    // item flag bit 1 clear and set; free
     // count zero (returns -1) and non-zero; BXrand remainder 0..; pick skips owned entries and
     // returns the selected sign-extended id; callee unwind at call positions 0..4. Not reached:
     // the second `count <= 0` check (the count was already tested before the first loop), and
@@ -1489,6 +1501,7 @@ mod tests {
             }
             // Ensure a flagged entry maps to a null lookup as well as to owned/free items.
             put32(c, record.wrapping_add(RECORD_LOOKUP), BOLT_LOOKUP + 0x40);
+            adopt_lookup_on_half(c, seed);
             put32(
                 c,
                 CFG_UNWIND,
@@ -2066,7 +2079,8 @@ mod tests {
     // --- 9. BERewardInt_PickRandomBolt. -------------------------------------------------------
     // Branches reached: count <= 0 (zero and -1); kinds 0/1/2 and unknown (3, 4, u64::MAX and
     // high-word-only); candidate predicates for the three kinds false/true; item flag bit 1
-    // clear/set; lookup s negative/non-negative; free count zero (all non-candidates) and
+    // clear/set; lookup s negative/non-negative, typed (seeds 16..31) or guest halfwords; free
+    // count zero (all non-candidates) and
     // nonzero; pick decrement and selection returning the sign-extended id (including negative
     // ids); callee unwind at call positions 0..4. Not reached: the second `count <= 0` check,
     // event back-edge unwinds (60 Hz fixtures never make an event due).
@@ -2126,6 +2140,7 @@ mod tests {
                 write_bolt_entry(c, i, flags, ids[i as usize]);
             }
             put32(c, record.wrapping_add(RECORD_LOOKUP), BOLT_LOOKUP + 0x40);
+            adopt_lookup_on_half(c, seed);
             put32(
                 c,
                 CFG_UNWIND,

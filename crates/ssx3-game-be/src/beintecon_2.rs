@@ -1,8 +1,11 @@
 //! `beintecon_2` (backend), native: the character-profile reset/bolt-map/flags helpers, the
 //! economy attribute purchase and the event reward points lookup.
 //!
-//! The character profile, economy records, bolt map/items, event reward table, jump table and
-//! vtable objects stay in guest RAM at their real layouts (the named offsets below).
+//! The character profile, economy records, bolt items, event reward table, jump table and
+//! vtable objects stay in guest RAM at their real layouts (the named offsets below). The
+//! profile's bolt id lookup (`mpBoltsMap`, "Profile Bolts Map") is typed state
+//! (`ssx3_game_base::profile_bolts`): `BE_InitCharProfileBoltMap` adopts it when it allocates it,
+//! and every slot read or write goes through `bolt_slot`/`set_bolt_slot`.
 //! Calls into code that is still register-level stay `call_full` calls by address with whole
 //! 64-bit argument lanes (same-unit calls included, so the call logs match the generated
 //! bodies'). `BE_ApplyBoltDependencies` calls the owned core `bolts_find_table2_entries_value`
@@ -17,10 +20,12 @@
 use crate::abi::{arg, arg64, set_ret};
 use crate::belibrary_6::bolts_find_table2_entries_value;
 use crate::call::{JOB_RA, Unwound, VSlot, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::{
+    ProfileBoltsMap, adopt_profile_bolts_map, bolt_slot, set_bolt_slot,
+};
 
 type R<T> = Result<T, Unwound>;
 
@@ -373,8 +378,11 @@ pub fn be_init_char_profile(c: &mut Cpu, this: u64, kind: u64, reload: u64) -> R
 
 /// `void BE_InitCharProfileBoltMap(profile, kind)` (0x151a88): fetch the character's bolt list
 /// and count from the bolt database, record `kind` and the count, allocate the id lookup on
-/// first use (filled with -1), fill the item entries with flags 0 and their ids and lookup
-/// indices, clear the remaining slots to id -1, then apply the default bolts.
+/// first use (the "Profile Bolts Map", adopted as typed state right after the allocation: this
+/// is its creator), fill it with -1, fill the item entries with flags 0 and their ids and lookup
+/// indices, clear the remaining slots to id -1, then apply the default bolts. The lookup slots go
+/// through `ssx3_game_base::profile_bolts` (the typed map when one holds the address, else the
+/// guest halfwords: an existing pointer the save loader copied in is never adopted here).
 pub fn be_init_char_profile_bolt_map(c: &mut Cpu, profile: u64, kind: u64) -> R<()> {
     let at = profile as u32;
     let db = BOLT_DB as u64;
@@ -392,22 +400,31 @@ pub fn be_init_char_profile_bolt_map(c: &mut Cpu, profile: u64, kind: u64) -> R<
             [size, PROFILE_BOLTS_TAG, 0, 0, 0, 0, 0, 0],
         )?;
         c.sw(at.wrapping_add(PROFILE_LOOKUP), lookup);
+        // The map is typed from here on (nothing when the allocation is in no live block).
+        adopt_profile_bolts_map(c, lookup as u32);
     }
+    // Nothing below writes the profile's lookup word or `kBolt_Num`: read them once.
+    let lookup = c.lw(at.wrapping_add(PROFILE_LOOKUP)) as u32;
 
-    // lookup[0..kBolt_Num] = -1.
-    let mut i: i32 = 0;
-    loop {
-        let total = c.lw(global(c, G_K_BOLT_NUM)) as i64;
-        if !((sx(i as u32) as i64) < total) {
-            break;
+    // lookup[0..kBolt_Num] = -1 (signed count).
+    let total = c.lw(global(c, G_K_BOLT_NUM)) as i64;
+    if total > 0 {
+        let n = total as u32;
+        let filled = c.live_array::<ProfileBoltsMap>(lookup).is_some_and(|m| {
+            let fits = m.len() >= n;
+            if fits {
+                m.slots_mut()[..n as usize].fill(-1);
+            }
+            fits
+        });
+        if !filled {
+            for i in 0..n {
+                set_bolt_slot(c, lookup, i, -1);
+            }
         }
-        let lookup = c.lw(at.wrapping_add(PROFILE_LOOKUP)) as u32;
-        let slot = (i as u32).wrapping_shl(1).wrapping_add(lookup);
-        c.sh(slot, u64::MAX);
-        i = i.wrapping_add(1);
     }
 
-    // Items 0..count from the bolt list.
+    // Items 0..count from the bolt list: lookup[id] = index.
     let count_i64 = count as i64;
     let mut index: i32 = 0;
     if count_i64 > 0 {
@@ -420,9 +437,7 @@ pub fn be_init_char_profile_bolt_map(c: &mut Cpu, profile: u64, kind: u64) -> R<
             let id = c.lh(def.wrapping_add(BOLT_DEF_ID));
             c.sh(item, id);
             let id2 = c.lh(def.wrapping_add(BOLT_DEF_ID));
-            let lookup = c.lw(at.wrapping_add(PROFILE_LOOKUP)) as u32;
-            let slot = (id2 as u32).wrapping_shl(1).wrapping_add(lookup);
-            c.sh(slot, sx(index as u32));
+            set_bolt_slot(c, lookup, id2 as u32, index as i16);
             index = sx((index as u32).wrapping_add(1)) as i32;
             def = def.wrapping_add(BOLT_DEF_STRIDE);
         }
@@ -459,8 +474,8 @@ pub fn be_init_char_profile_bolt_map(c: &mut Cpu, profile: u64, kind: u64) -> R<
 /// The item address of bolt `id` in `this`'s lookup (`lookup[id]`, items from `+0x290`, 4 bytes
 /// each), or 0 when the lookup holds a negative index.
 fn lookup_item(c: &mut Cpu, this: u32, lookup: u32, id: u32) -> u32 {
-    let index = c.lh(id.wrapping_shl(1).wrapping_add(lookup));
-    if (index as i64) < 0 {
+    let index = bolt_slot(c, lookup, id);
+    if index < 0 {
         0
     } else {
         this.wrapping_add(PROFILE_ITEMS)
@@ -507,10 +522,10 @@ pub fn be_apply_bolt_dependencies(c: &mut Cpu, this: u64, id: u64, on: u64) -> R
             let target_id = target as u16 as i16 as i64 as u64;
             let link_on = c.lb(link.wrapping_add(LINK_ON)) != 0;
             // The target's item: `lookup[target]` unchecked (a negative index is read as is).
-            let index = c.lh((target_id as u32).wrapping_shl(1).wrapping_add(lookup));
+            let index = bolt_slot(c, lookup, target_id as u32) as i32 as u32;
             let item = at
                 .wrapping_add(PROFILE_ITEMS)
-                .wrapping_add((index as u32).wrapping_shl(2));
+                .wrapping_add(index.wrapping_shl(2));
             let has = c.lhu(item.wrapping_add(ITEM_FLAGS)) & ITEM_OWNED != 0;
             if has == link_on {
                 if has {
@@ -558,9 +573,6 @@ pub fn be_apply_bolt_dependencies(c: &mut Cpu, this: u64, id: u64, on: u64) -> R
         if i >= count {
             return Ok(1);
         }
-        if event_due(c) {
-            deliver_event_here(c, 0x0015_1f88);
-        }
     }
 }
 
@@ -571,8 +583,7 @@ pub fn be_apply_bolt_dependencies(c: &mut Cpu, this: u64, id: u64, on: u64) -> R
 /// `self + 4 * index + 0x292`). Returns 1 when `(~flags & mask) == 0` over all 64 bits.
 pub fn be_test_char_profile_bolt_flags(c: &mut Cpu, this: u32, id: u32, mask: u64) -> u32 {
     let lookup = c.lw(this.wrapping_add(PROFILE_LOOKUP)) as u32;
-    let entry = id.wrapping_shl(1).wrapping_add(lookup);
-    let index = c.lh(entry) as u32;
+    let index = bolt_slot(c, lookup, id) as i32 as u32;
     let at = this.wrapping_add(index.wrapping_shl(2)).wrapping_add(0x292);
     let flags = c.lhu(at);
     (((!flags) & mask) == 0) as u32
@@ -757,9 +768,8 @@ fn validate_exclusive_walk(
         if (flags & BOLT_DEF_EXCLUSIVE) != 0 {
             let id = c.lh(def.wrapping_add(BOLT_DEF_ID));
             let lookup = c.lw(at.wrapping_add(PROFILE_LOOKUP)) as u32;
-            let slot = (id as u32).wrapping_shl(1).wrapping_add(lookup);
-            let index = c.lh(slot);
-            let item = if (index as i64) < 0 {
+            let index = bolt_slot(c, lookup, id as u32);
+            let item = if index < 0 {
                 0u32
             } else {
                 at.wrapping_add(PROFILE_ITEMS)
@@ -1448,7 +1458,9 @@ mod tests {
     // (0xffff_ffff); item counts 0, 1, 3, 6, 9 and negative (sign-extended -1, filling all 525
     // unused slots); item ids; each call unwound (GetCharBolts, GetCharBoltCount, operator new,
     // ApplyDefaultBolts) with both lookup paths. The whole 64-bit lanes of the callees are
-    // journaled. Not reached: event back-edge delivery.
+    // journaled. Half of the seeds note the map's block: a new map is adopted by the typed side
+    // (the creator), an existing one by the fixture, so the fill and the slot writes go to a live
+    // typed "Profile Bolts Map" (the -1 fill through its slots, ids past its end raw).
 
     fn old_bolt_map(c: &mut Cpu) {
         ssx3_ee::s01::f_00151a88__generated(c);
@@ -1464,6 +1476,8 @@ mod tests {
     fn be_init_char_profile_bolt_map_boundary() {
         const BOLTS: u32 = F + 0x20000;
         const LOOKUP: u32 = F + 0x30000;
+        /// The map's block on the adopting seeds: room for the 40 ids the fixture uses.
+        const LOOKUP_BYTES: u32 = 0x100;
         fakes::boundary(old_bolt_map, new_bolt_map, 240, &|c, seed| {
             let mut r = prepare(c, seed, 0x0015_1a88);
             fill(c, &mut r, PROFILE, 0x400);
@@ -1504,6 +1518,14 @@ mod tests {
             c.g[A1][0] = high_bits(&mut r, seed / 3) | (seed % 4) as u64;
             c.g[A2][0] = full64(&mut r);
             c.g[A3][0] = full64(&mut r);
+            // Half of the seeds give the map a block (a fixture-sized allocation): the creator
+            // adopts a new map there, an existing one is adopted here after every raw write.
+            if seed % 4 >= 2 {
+                c.note_block(LOOKUP, LOOKUP_BYTES);
+                if !lookup_zero {
+                    adopt_profile_bolts_map(c, LOOKUP);
+                }
+            }
         });
     }
 
@@ -1511,7 +1533,8 @@ mod tests {
     // Leaf (no calls; boundary_mapped with the kernel map and no skipped ranges). Branches
     // reached: lookup indices 0..63 and -1, flags words with the mask bits set/clear, whole
     // 64-bit masks zero/full/high-only/flags-copy, high bits in self and id ignored by the
-    // 32-bit address/shift. Not reached: none.
+    // 32-bit address/shift, the lookup typed (half of the seeds) or guest halfwords. Not
+    // reached: none.
 
     fn old_bolt_flags(c: &mut Cpu) {
         ssx3_ee::s01::f_00152368__generated(c);
@@ -1555,6 +1578,11 @@ mod tests {
                 c.g[A2][0] = mask;
                 c.g[A3][0] = full64(&mut r);
                 c.g[V0][0] = full64(&mut r);
+                // Half of the seeds read the slot from a live typed map (64 slots).
+                if (seed / 3) % 2 == 1 {
+                    c.note_block(map, 0x80);
+                    adopt_profile_bolts_map(c, map);
+                }
             },
             fakes::kernel_map,
             &[],
@@ -1861,7 +1889,8 @@ mod tests {
     // the link (skipped when owned; unowned and off: bolt-index lookup found/not found, definition
     // flag 8 clear (skip) / set), target `id` itself (flag set / clear, item address 0 touches
     // address 2) and another bolt (equip answer zero returns 0, nonzero continues), the
-    // noncanonical `id` lane, and each fake call unwound. Not reached: event back-edge delivery.
+    // noncanonical `id` lane, and each fake call unwound; the lookup typed (half of the seeds)
+    // or guest halfwords. Not reached: none.
 
     fn old_apply_dependencies(c: &mut Cpu) {
         ssx3_ee::s01::f_00151ef0__generated(c);
@@ -1975,6 +2004,11 @@ mod tests {
                 c.g[A1][0] = id_lane;
                 c.g[A2][0] = on_lane;
                 c.g[A3][0] = full64(&mut r);
+                // Half of the seeds read the lookup from a live typed map (32 slots).
+                if (seed / 31) % 2 == 1 {
+                    c.note_block(LOOKUP, 0x40);
+                    adopt_profile_bolts_map(c, LOOKUP);
+                }
             },
             map_drop_find_table2,
             &[],
@@ -1987,8 +2021,8 @@ mod tests {
     // reads lhu(2)), item owned bit clear/set, ApplyBoltDependencies result zero/high-only
     // nonzero/negative nonzero, second definition after a skipped one, two applicable
     // definitions, every call unwound (GetDB, GetCharBoltCount, GetCharBolts, first/second
-    // ApplyBoltDependencies), whole-64 profile/db/kind/id/changed lanes journaled. Not reached:
-    // event back-edge delivery.
+    // ApplyBoltDependencies), whole-64 profile/db/kind/id/changed lanes journaled; the lookup
+    // typed (half of the seeds) or guest halfwords. Not reached: event back-edge delivery.
 
     fn old_validate_exclusive(c: &mut Cpu) {
         ssx3_ee::s01::f_001520e8__generated(c);
@@ -2104,6 +2138,11 @@ mod tests {
                 c.g[A1][0] = high_bits(&mut r, seed / 7) | CHANGED as u64;
                 c.g[A2][0] = full64(&mut r);
                 c.g[A3][0] = full64(&mut r);
+                // Half of the seeds read the lookup from a live typed map (32 slots).
+                if seed % 4 >= 2 {
+                    c.note_block(LOOKUP, 0x40);
+                    adopt_profile_bolts_map(c, LOOKUP);
+                }
             },
         );
     }

@@ -45,6 +45,7 @@ use ssx3_game_animation::animsequencer::{
 };
 use ssx3_game_base::anim::{read_database, with_anim, with_database};
 use ssx3_game_base::anim_model::read_model;
+use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_render::particle_7::{
     IRRADIANCE_SIZE, IrradianceValue, irradiance_add_camera_relative_light_value,
     irradiance_add_scaled_value, read_irradiance, write_irradiance,
@@ -255,7 +256,9 @@ const REAL_FE_BOLTS: u32 = 0x1a70;
 const GP_BOLT_INDEX: i32 = -0x1788;
 const GP_GFX: i32 = -0x854;
 const GP_APP: i32 = -0x848;
-/// The character profile record: the bolt table (`+0x288`), the part count and the parts.
+/// The character profile record: the bolt table (`+0x288`, the pointer to its "Profile Bolts Map",
+/// typed state read through `ssx3_game_base::profile_bolts::bolt_slot`), the part count and the
+/// parts.
 const PROFILE_PART_COUNT: u32 = 0x28c;
 const PROFILE_PARTS: u32 = 0x290;
 const PROFILE_BOLT_TABLE: u32 = 0x288;
@@ -728,8 +731,8 @@ pub fn rider_preview_release_bolt_textures(c: &mut Cpu, this: u64, record: u64) 
             // The part's entry in the profile record: halfword index -> table -> parts.
             let part_index = c.lh(at(part, 4));
             let table = rd(c, record, PROFILE_BOLT_TABLE);
-            let slot = c.lh(add32(table, (part_index as u32) << 1) as u32);
-            let entry = if (slot as i64) < 0 {
+            let slot = bolt_slot(c, table as u32, part_index as u32);
+            let entry = if slot < 0 {
                 0
             } else {
                 add32(record, ((slot as u32) << 2).wrapping_add(PROFILE_PARTS))
@@ -1085,8 +1088,8 @@ fn bolt_texture_name_value(
                 break 'bolt;
             }
             let table = c.lw(record.wrapping_add(PROFILE_BOLT_TABLE)) as u32;
-            let item_index = c.lh(table.wrapping_add((other_key as u32).wrapping_shl(1)));
-            let item = if (item_index as i64) < 0 {
+            let item_index = bolt_slot(c, table, other_key as u32);
+            let item = if item_index < 0 {
                 0
             } else {
                 record
@@ -1143,8 +1146,8 @@ fn with_text<T>(c: &mut Cpu, text: &[u8], f: impl FnOnce(&mut Cpu, u32) -> R<T>)
 fn profile_entry(c: &mut Cpu, record: u64, bolt: u64) -> u64 {
     let part_index = c.lh(at(bolt, BOLT_ENTRY_KEY));
     let table = rd(c, record, PROFILE_BOLT_TABLE);
-    let slot = c.lh(add32(table, (part_index as u32) << 1) as u32);
-    if (slot as i64) < 0 {
+    let slot = bolt_slot(c, table as u32, part_index as u32);
+    if slot < 0 {
         0
     } else {
         add32(record, ((slot as u32) << 2).wrapping_add(PROFILE_PARTS))
@@ -3551,6 +3554,7 @@ mod tests {
     use crate::difftest::{self, fakes};
     use ssx3_ee as ee;
     use ssx3_ee_rt::cpu::reg::{A1, A2, A3, T1, T2, T3};
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use std::ptr::addr_of_mut;
 
     /// `cAnimModel::bones`: the bone matrix table (32 bytes a bone, the position quad first).
@@ -5491,6 +5495,14 @@ mod tests {
             c.g[A1][0] = wide(widget(seed), seed / 3);
         }
     );
+    /// Half of the seeds read the profile's bolt table from a live typed "Profile Bolts Map" (the
+    /// fixture's 32 slots), adopted after every raw write.
+    fn adopt_bolts_map_on_half(c: &mut Cpu, seed: u32) {
+        if (seed / 5) % 2 == 1 {
+            c.note_block(PROFILE_TABLE, 0x40);
+            adopt_profile_bolts_map(c, PROFILE_TABLE);
+        }
+    }
     boundary_test!(
         release_bolt_textures_boundary,
         0x0019_fa78,
@@ -5500,6 +5512,7 @@ mod tests {
         |c, seed, _rng| {
             rider(c, seed);
             c.g[A1][0] = [0, PROFILE_OBJ as u64, 0, wide(PROFILE_OBJ, seed)][digit(seed, 90, 4)];
+            adopt_bolts_map_on_half(c, seed);
         }
     );
     boundary_test!(
@@ -5597,6 +5610,7 @@ mod tests {
             bolt_names(c, seed);
             c.g[A1][0] = wide(PROFILE_OBJ, seed);
             c.g[A3][0] = [0, 1, 5, 0x1_0000_0001][digit(seed, 94, 4)];
+            adopt_bolts_map_on_half(c, seed);
         }
     );
 

@@ -9,18 +9,18 @@
 //! called directly: it returns the bolt pointer list as a Rust `Vec`, so no guest buffer is lent.
 //!
 //! Not reproduced on purpose: cycle charges, the `0x8b0`-byte guest frame and saved registers,
-//! stale argument registers for callees that ignore them, and event back-edge delivery timing
-//! (the 60 Hz boundary fixtures never make an event due). Kernel services: none.
+//! stale argument registers for callees that ignore them, and the event back edges (native code
+//! charges no cycles). Kernel services: none.
 
 use crate::abi::{arg64, set_ret};
 use crate::belibrary_5::bolts_collect_children_value;
 use crate::call::{JOB_RA, Unwound, call_ptr};
-use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
 #[cfg(test)]
 use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::bolt_slot;
 
 type R<T> = Result<T, Unwound>;
 
@@ -66,7 +66,8 @@ fn call_full(c: &mut Cpu, target: u32, regs: [u64; 8]) -> R<u64> {
 /// character's kind, when none of the group's bolts (`Bolts_CollectChildren`, all depths) is
 /// both owned (item flag `0x10`, an item-less bolt reads address 2) and a default (definition
 /// flag `0x10`), equip the group's default bolt through `BE_SetCharProfileBoltEquipped`. Returns
-/// 0 as soon as an equip fails, else 1.
+/// 0 as soon as an equip fails, else 1. The profile's id lookup (`+0x288`, the "Profile Bolts
+/// Map") is read through `ssx3_game_base::profile_bolts`.
 pub fn be_ensure_default_bolts_equipped(c: &mut Cpu, this: u64) -> R<u32> {
     let at = this as u32;
     let db = call_full(c, BOLTS_GET_DB, [0; 8])?;
@@ -88,8 +89,8 @@ pub fn be_ensure_default_bolts_equipped(c: &mut Cpu, this: u64) -> R<u32> {
         while j < found {
             let bolt = list[j as usize];
             let id = c.lh(bolt.wrapping_add(BOLT_DEF_ID));
-            let index = c.lh((id as u32).wrapping_shl(1).wrapping_add(lookup));
-            let item = if (index as i64) < 0 {
+            let index = bolt_slot(c, lookup, id as u32);
+            let item = if index < 0 {
                 0
             } else {
                 at.wrapping_add(PROFILE_ITEMS)
@@ -101,9 +102,6 @@ pub fn be_ensure_default_bolts_equipped(c: &mut Cpu, this: u64) -> R<u32> {
                 break;
             }
             j += 1;
-            if j < found && event_due(c) {
-                deliver_event_here(c, 0x0015_2280);
-            }
         }
         if j == found {
             let prize = c.lh(group.wrapping_add(GROUP_PRIZE));
@@ -121,9 +119,6 @@ pub fn be_ensure_default_bolts_equipped(c: &mut Cpu, this: u64) -> R<u32> {
             return Ok(1);
         }
         group = group.wrapping_add(GROUP_STRIDE);
-        if event_due(c) {
-            deliver_event_here(c, 0x0015_2250);
-        }
     }
 }
 
@@ -154,6 +149,7 @@ mod tests {
     use crate::difftest::{DATA, Rng, fill};
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, RA, V0};
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (n47, list `list-n47-be`).
@@ -320,8 +316,8 @@ mod tests {
     /// bolts none owned (equip), an owned bolt that is a default (skip), owned but not default
     /// (continue, then equip), item-less bolts (lookup -1: flags read at address 2), the equip
     /// answer zero (return 0 at once) / nonzero, each fake call unwound, a high-bits profile
-    /// lane. Not reached: lookup-mode collection (the group's lookup counts are zero), event
-    /// back-edge delivery.
+    /// lane, the id lookup a live typed "Profile Bolts Map" (half of the seeds) or guest
+    /// halfwords. Not reached: lookup-mode collection (the group's lookup counts are zero).
     #[test]
     fn be_ensure_default_bolts_equipped_boundary() {
         fakes::boundary_mapped(
@@ -373,6 +369,12 @@ mod tests {
                         );
                         n += 1;
                     }
+                }
+                // Half of the seeds read the id lookup from a live typed map, adopted after its
+                // last raw write.
+                if (seed / 23) % 2 == 1 {
+                    c.note_block(LOOKUP, 0x40);
+                    adopt_profile_bolts_map(c, LOOKUP);
                 }
                 // The group's table: `kind` selects the lookup/first/count words (group slot
                 // `kind`), entries start at 0.

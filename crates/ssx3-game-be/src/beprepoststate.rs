@@ -26,6 +26,7 @@ use crate::events::{deliver_event_here, event_due};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
+use ssx3_game_base::profile_bolts::{ProfileBoltsMap, set_bolt_slot};
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,12 +72,9 @@ const RIDER_BOLT_ENTRIES: u32 = 0x290;
 const BOLT_ENTRY_STRIDE: u32 = 4;
 const BOLT_ENTRY_COUNT: u32 = 525;
 
-/// Loop back-edge heads of the reset and copy loops (`event` resumes at the head).
+/// Loop back-edge heads of the reset loops (`event` resumes at the head).
 const INIT_CHAR_PROFILE_LOOP_HEAD: u32 = 0x0015_67d8;
 const RESET_RIVALRIES_LOOP_HEAD: u32 = 0x0015_6828;
-const COPY_INDEX_LOOP_HEAD: u32 = 0x0015_68c8;
-const COPY_SCAN_LOOP_HEAD: u32 = 0x0015_68f8;
-const COPY_PROFILE_LOOP_HEAD: u32 = 0x0015_6890;
 
 /// The singleton slots whose `bIsActive` word the race state callbacks touch, in load order.
 const POST_RACE_SLOTS: &[u32] = &[
@@ -202,61 +200,51 @@ pub fn be_restore_character(c: &mut Cpu, self_addr: u32) -> R<()> {
 // --- BE_CopyProfileCharacters (0x156858). ------------------------------------------------------
 
 /// `void cBEProfileLib_copy(sBEPlayerData* dst, sBEPlayerData* src)` (0x156858): copy each of
-/// the ten 0xf88-byte rider records, keep the destination's old `+0x288` index pointer, fill
-/// that index with `-1` for `bolt_count` entries (signed `lw` of `gp-0x1f08`, re-read each
-/// iteration), then walk the 525 copied 4-byte bolt entries at `+0x290` and write the entry
-/// number into `index[id]` for each non-negative signed `lh` id.
+/// the ten 0xf88-byte rider records, keep the destination's old `+0x288` index pointer (its
+/// "Profile Bolts Map"), fill that map with `-1` for `bolt_count` entries (signed `lw` of
+/// `gp-0x1f08`), then walk the 525 copied 4-byte bolt entries at `+0x290` and write the entry
+/// number into `map[id]` for each non-negative signed `lh` id. The map's slots go through
+/// `ssx3_game_base::profile_bolts` (the typed map when one holds the address, else the guest
+/// halfwords). The old body re-read the count on every pass; nothing in the loop writes it.
 pub fn be_copy_profile_characters(c: &mut Cpu, dst: u32, src: u32) -> R<()> {
     for i in 0..RIDER_COUNT {
         let offset = i.wrapping_mul(RIDER_STRIDE);
         let record = dst.wrapping_add(offset);
-        let index_ptr = c.lw(record.wrapping_add(RIDER_INDEX)) as u32;
+        let map = c.lw(record.wrapping_add(RIDER_INDEX)) as u32;
         let src_record = src.wrapping_add(offset);
         let _ = gcall(c, MEM_COPY, [record, src_record, RIDER_STRIDE])?;
         let at = slot_addr(c, D_004A11E8);
         let count = c.lw(at) as i64;
-        c.sw(record.wrapping_add(RIDER_INDEX), index_ptr as u64);
+        c.sw(record.wrapping_add(RIDER_INDEX), map as u64);
         if count > 0 {
-            let mut j: i64 = 0;
-            loop {
-                let at = index_ptr.wrapping_add((j as u32).wrapping_mul(2));
-                c.sh(at, 0xffff);
-                j = sx((j as u32).wrapping_add(1)) as i64;
-                let count_addr = slot_addr(c, D_004A11E8);
-                let count = c.lw(count_addr) as i64;
-                if j < count {
-                    if event_due(c) {
-                        deliver_event_here(c, COPY_INDEX_LOOP_HEAD);
-                    }
-                } else {
-                    break;
-                }
-            }
+            fill_unset(c, map, count as u32);
         }
-        let mut n: i64 = 0;
-        let mut entry = record.wrapping_add(RIDER_BOLT_ENTRIES);
-        let mut id = c.lh(entry) as i64;
-        loop {
-            entry = entry.wrapping_add(BOLT_ENTRY_STRIDE);
+        for n in 0..BOLT_ENTRY_COUNT {
+            let entry = record.wrapping_add(RIDER_BOLT_ENTRIES + n * BOLT_ENTRY_STRIDE);
+            let id = c.lh(entry) as i64;
             if id >= 0 {
-                let at = index_ptr.wrapping_add((id as u32) << 1);
-                c.sh(at, n as u64);
+                set_bolt_slot(c, map, id as u32, n as i16);
             }
-            n = sx((n as u32).wrapping_add(1)) as i64;
-            if n < BOLT_ENTRY_COUNT as i64 {
-                id = c.lh(entry) as i64;
-                if event_due(c) {
-                    deliver_event_here(c, COPY_SCAN_LOOP_HEAD);
-                }
-            } else {
-                break;
-            }
-        }
-        if i + 1 < RIDER_COUNT && event_due(c) {
-            deliver_event_here(c, COPY_PROFILE_LOOP_HEAD);
         }
     }
     Ok(())
+}
+
+/// `map[0..n] = -1`: in one pass over the typed slots when a live map holds them all, else slot
+/// by slot (the guest halfwords past a typed map's end).
+fn fill_unset(c: &mut Cpu, map: u32, n: u32) {
+    let filled = c.live_array::<ProfileBoltsMap>(map).is_some_and(|m| {
+        let fits = m.len() >= n;
+        if fits {
+            m.slots_mut()[..n as usize].fill(-1);
+        }
+        fits
+    });
+    if !filled {
+        for j in 0..n {
+            set_bolt_slot(c, map, j, -1);
+        }
+    }
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -353,6 +341,7 @@ mod tests {
     use crate::ssx3_ee;
     use ssx3_ee_rt::cpu::reg::{A0, A1, A2, A3, RA, V0};
     use ssx3_ee_rt::cpu::sx;
+    use ssx3_game_base::profile_bolts::adopt_profile_bolts_map;
     use std::ptr::addr_of_mut;
 
     /// This module's gate word and magic (`target/gate/native/n23/gates.tsv` row
@@ -636,11 +625,11 @@ mod tests {
 
     // --- BE_CopyProfileCharacters. --------------------------------------------------------------
     // Branches reached: ten record iterations, bolt count <= 0 (negative and zero) and > 0
-    // (1, 2, 7 and 525 index-fill iterations; the count is re-read each pass), both the
-    // negative-id skip and non-negative-id store paths of the 525-entry scan, index pointer
-    // saved before MEM_copy and restored after the fake clobbers `record+0x288`, and record
-    // strides varied by seed. Not reached: the event back edges (never due natively at 60 Hz)
-    // and the callee-unwind early return.
+    // (1, 2, 7 and 525 index-fill iterations), both the negative-id skip and non-negative-id
+    // store paths of the 525-entry scan, index pointer saved before MEM_copy and restored after
+    // the fake clobbers `record+0x288`, record strides varied by seed, and the ten maps typed
+    // (live "Profile Bolts Map"s, seeds 6..11: every count once each way) or guest halfwords.
+    // Not reached: the callee-unwind early return.
     #[test]
     fn be_copy_profile_characters_boundary() {
         let setup = |c: &mut Cpu, seed: u32| {
@@ -681,6 +670,14 @@ mod tests {
             };
             c.bus
                 .write32(GAME_GP.wrapping_sub(D_004A11E8), count as u32);
+            // Half of the seeds give each map its block and adopt it, after its last raw write.
+            if (seed / 6) % 2 == 1 {
+                for i in 0..RIDER_COUNT {
+                    let idx = F + 0x2_0000 + i * 0xb00;
+                    c.note_block(idx, 0xb00);
+                    adopt_profile_bolts_map(c, idx);
+                }
+            }
             c.g[A0][0] = ((r.next_u32() as u64) << 32) | dst as u64;
             c.g[A1][0] = ((r.next_u32() as u64) << 32) | src as u64;
             c.g[A2][0] = r.next_u32() as u64;
