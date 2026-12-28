@@ -2,9 +2,12 @@
 //! (`cRider::DoInSeqSoundUpdate`), `Rider_GetEquippedBolts` (`cRider::collectWornParts`) and
 //! `Rider_LoadBoltModels` (`cRider::parsePartsFromBuf`).
 //!
-//! The rider, the script event and its sound nodes, the audio system's bank manager (the play
-//! option arrays it keeps per slot) and the bolt database and profile stay in guest RAM at their
-//! layout, through the named offsets below. Every temporary the old bodies kept in registers or
+//! The script frame's sound nodes are typed InSeq heap records (`tSound`, an
+//! [`ObjectEntry`](ssx3_game_base::inseq_state::ObjectEntry) of the sound channel's active
+//! list), one read per node. The rider, the script frame (`tSSXFrameActor`, the caller's local),
+//! the loaded custom tag (its volume byte), the audio system's bank manager (the play option
+//! arrays it keeps per slot) and the bolt database and profile stay in guest RAM at their layout,
+//! through the named offsets below. Every temporary the old bodies kept in registers or
 //! in their frames (the four "keep" marks of the stop pass, the event's position pointer, the
 //! sound ids) is a Rust value. What a register-level callee fills or reads through a pointer
 //! lives in a scratch frame below `sp` of the size the old frame gave it: `Rider_UpdateScriptSounds`
@@ -33,6 +36,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::audio::{BANK_MANAGER, SsxAudio, read_audio, read_audio_base, with_audio_base};
+use ssx3_game_base::inseq_state::read_object_entry;
 use ssx3_game_base::profile_bolts::bolt_slot;
 use ssx3_game_base::race::{read_rider, with_rider};
 
@@ -101,15 +105,9 @@ const R_AI_INDEX: u32 = 0x86c;
 #[cfg(test)]
 const R_SCRIPT_SOUND_IDS: u32 = 0xb08;
 
-/// The script event: its sound list head (`+0xc`).
+/// The script frame (`tSSXFrameActor`, the caller's local): its sound list head (`pSoundList`,
+/// `+0xc`).
 const EV_SOUNDS: u32 = 0xc;
-/// A sound node (`tSound`): the script sound id, the frame it starts at (an int), the slot of the
-/// rider's handle table, the custom data (its first byte is the volume) and the next node.
-const SN_ID: u32 = 0x0;
-const SN_FRAME: u32 = 0x4;
-const SN_SLOT: u32 = 0xc;
-const SN_CUSTOM: u32 = 0x1c;
-const SN_NEXT: u32 = 0x20;
 
 /// The audio system: the bank manager (`+0`), the arrays of the sound type (`+4`) and of the game
 /// sound index (`+8`) per play slot, and `+0x118`, the cell that points at the bank manager the
@@ -248,6 +246,29 @@ fn done_word(c: &mut Cpu, ra: u64, r: R<u32>) {
 
 // --- Rider_UpdateScriptSounds. -----------------------------------------------------------------
 
+/// A sound node (`tSound`, an [`ObjectEntry`](ssx3_game_base::inseq_state::ObjectEntry)): the
+/// script sound id, the frame it starts at, the slot of the rider's handle table, the custom
+/// tag (loaded data, its first byte is the volume) and the next node.
+#[derive(Clone, Copy)]
+struct Sound {
+    id: u32,
+    frame: i32,
+    slot: u32,
+    custom: u32,
+    next: u32,
+}
+
+/// One read of the sound node at `node`.
+fn sound(c: &mut Cpu, node: u32) -> Sound {
+    read_object_entry(c, node, |e| Sound {
+        id: e.object_id as u32,
+        frame: e.script_start_frame,
+        slot: e.track_index as u32,
+        custom: e.custom,
+        next: e.next,
+    })
+}
+
 /// `*(*(bm + array) + slot * 4) = value` with `slot = *(bm + 0x1f4)`: one per-slot array of the
 /// bank manager `bm`.
 fn put_slot(c: &mut Cpu, bm: u32, array: fn(&SsxAudio) -> u32, value: u32) {
@@ -371,13 +392,13 @@ pub fn rider_update_script_sounds(
             // The two result words of the sound lookup: the game sound index and the type.
             let (index_out, type_out) = (buf, buf.wrapping_add(4));
             loop {
-                let frame = rd32(c, node.wrapping_add(SN_FRAME)) as i32;
-                if !FpuF32::from_i32(frame).eq_s(when) {
+                let s = sound(c, node);
+                if !FpuF32::from_i32(s.frame).eq_s(when) {
                     return Ok(());
                 }
                 wr32(c, index_out, 0);
                 wr32(c, type_out, 0);
-                let sound_id = rd32(c, node.wrapping_add(SN_ID));
+                let sound_id = s.id;
                 gcall(
                     c,
                     SOUND_BANK_ENTRY,
@@ -406,7 +427,7 @@ pub fn rider_update_script_sounds(
                 // The volume: the node's byte is the base volume, the option record gets it
                 // clamped to 0..127.
                 let cell = rd32(c, snd.wrapping_add(SND_MONITOR_REF));
-                let custom = rd32(c, node.wrapping_add(SN_CUSTOM));
+                let custom = s.custom;
                 let bm = rd32(c, cell);
                 let volume = c.lb(custom) as u32;
                 let slot = slot_of(c, bm);
@@ -447,9 +468,8 @@ pub fn rider_update_script_sounds(
 
                 // Play it and keep the handle.
                 let handle = gcall(c, PLAY_PUSHED, [snd])?;
-                let slot = rd32(c, node.wrapping_add(SN_SLOT));
-                set_sound_handle(c, rider, slot, handle);
-                node = rd32(c, node.wrapping_add(SN_NEXT));
+                set_sound_handle(c, rider, s.slot, handle);
+                node = s.next;
                 if node == 0 {
                     return Ok(());
                 }
@@ -462,11 +482,11 @@ pub fn rider_update_script_sounds(
         let mut keep = [true; 4];
         let mut node = rd32(c, ev.wrapping_add(EV_SOUNDS));
         while node != 0 {
-            let slot = rd32(c, node.wrapping_add(SN_SLOT));
-            if let Some(k) = keep.get_mut(slot as usize) {
+            let s = sound(c, node);
+            if let Some(k) = keep.get_mut(s.slot as usize) {
                 *k = false;
             }
-            node = rd32(c, node.wrapping_add(SN_NEXT));
+            node = s.next;
         }
         for (i, kept) in keep.into_iter().enumerate() {
             if !kept {
@@ -669,6 +689,12 @@ mod tests {
     const MDF: u32 = DATA + 0x19100;
 
     // --- Rider_UpdateScriptSounds. ---
+    /// A sound node's offsets (`tSound`, an `ObjectEntry`).
+    const SN_ID: u32 = 0x0;
+    const SN_FRAME: u32 = 0x4;
+    const SN_SLOT: u32 = 0xc;
+    const SN_CUSTOM: u32 = 0x1c;
+    const SN_NEXT: u32 = 0x20;
     const SND: u32 = DATA + 0x20000;
     /// The bank manager behind `*snd`, and the one behind `**(snd + 0x118)` (the same in most
     /// fixtures); each with its pool of arrays.
@@ -1065,6 +1091,15 @@ mod tests {
             next = e;
         }
         c.bus.write32(EVENT + EV_SOUNDS, next);
+        // The sound nodes are typed InSeq heap objects on about half the seeds.
+        if r.next_u32() % 2 == 0 {
+            for k in 0..n {
+                crate::difftest::adopt_stale::<ssx3_game_base::inseq_state::ObjectEntry>(
+                    c,
+                    NODES + 0x40 * k,
+                );
+            }
+        }
         c.g[A0][0] = sx(SRIDER);
         c.g[A1][0] = sx(EVENT);
         // Both passes, either, neither, and flag bits the function ignores.
