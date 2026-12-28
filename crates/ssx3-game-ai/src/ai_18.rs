@@ -21,7 +21,7 @@
 //! pass a callee's float answer on (`f0` into `f12`), it is read back after the call.
 //!
 //! The buffers a register-level callee writes through (the sine and cosine of `Math_SinCos`)
-//! live in a scratch frame of the old body's size below `sp`; the rotation quaternion is built
+//! are lent guest memory (`scratch::lend`) for the call; the rotation quaternion is built
 //! in Rust values and stored once.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers (all restored by
@@ -37,7 +37,6 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_handler::{
@@ -263,17 +262,6 @@ fn floor(v: FpuF32) -> FpuF32 {
         f = f - ONE;
     }
     f
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// writes through its pointer arguments, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- RiderBoardPressSub_CheckSpin. -------------------------------------------------------------
@@ -660,12 +648,13 @@ pub fn rider_handplant_sub_play_anim(c: &mut Cpu, this: u32, mode: u32, ty: u32)
 // --- RiderUberGrindSub_Enter. ------------------------------------------------------------------
 
 /// Build the entry rotation in the animation controller: the sine and cosine of the angle in
-/// `f12` (`Math_SinCos` writes them at `buf + at` and `buf + at + 4`), and the quaternion
+/// `f12` (`Math_SinCos` writes them through pointers into lent guest memory), and the quaternion
 /// `(sin * axis, cos)` at the controller's `+0x40`. Leaves `f12 = -1.0` for `PlayAnim`.
-fn uber_rotation(c: &mut Cpu, buf: u32, at: u32, anim_ctrl: u32) -> R<()> {
-    gcall(c, MATH_SIN_COS, [buf + at, buf + at + 4])?;
-    let sin = rdf(c, buf + at);
-    let cos = rdf(c, buf + at + 4);
+fn uber_rotation(c: &mut Cpu, anim_ctrl: u32) -> R<()> {
+    let (sin, cos) = ssx3_game_base::scratch::lend(c, 8, |c, out| -> R<(FpuF32, FpuF32)> {
+        gcall(c, MATH_SIN_COS, [out, out + 4])?;
+        Ok((rdf(c, out), rdf(c, out + 4)))
+    })?;
     let ax = rdf(c, ROT_AXIS);
     let ay = rdf(c, ROT_AXIS + 4);
     let az = rdf(c, ROT_AXIS + 8);
@@ -698,70 +687,68 @@ fn uber_play(c: &mut Cpu, this: u32, entry: u32, off: u32) -> R<()> {
 /// (its answer is the rider's boost), the stance becomes 3, the timer is cleared, the stance
 /// hook runs and both animation layers blend out at 0.33.
 pub fn rider_uber_grind_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0xa0, |c, buf| {
-        let index = read_uber_grind_control(c, this, |u| u.current_grind) as u32;
-        let rider = vbase(c, this + UG_RIDER);
-        let entry = UBER_TABLE.wrapping_add(index.wrapping_mul(UBER_STRIDE));
-        match read_rider(c, rider, |x| x.railslide_mode as u32) {
-            4 => {
-                let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-                c.f[12] = gp_word(c, LIT_UBER_ANGLE_4);
-                set_rot_base(c, anim_ctrl);
-                uber_rotation(c, buf, 0x10, anim_ctrl)?;
-                uber_play(c, this, entry, 0)?;
-            }
-            3 => {
-                let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-                let id = rd32(c, entry + UBER_ANIM_1);
-                c.f[12] = MINUS_ONE_BITS;
-                gcall(c, ANIM_PLAY_ANIM, [anim_ctrl, id, 0])?;
-            }
-            2 => {
-                with_rider(c, rider, |x| x.is_riding_fakie = 0);
-                c.f[12] = gp_word(c, LIT_UBER_ANGLE_2);
-                let rider = vbase(c, this + UG_RIDER);
-                let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-                with_anim(c, anim_ctrl, |a| a.is_flipped = 0);
-                let rider = vbase(c, this + UG_RIDER);
-                let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-                set_rot_base(c, anim_ctrl);
-                uber_rotation(c, buf, 0x18, anim_ctrl)?;
-                uber_play(c, this, entry, UBER_ANIM_2)?;
-            }
-            _ => {
-                let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-                c.f[12] = gp_word(c, LIT_UBER_ANGLE_X);
-                set_rot_base(c, anim_ctrl);
-                uber_rotation(c, buf, 0x20, anim_ctrl)?;
-                uber_play(c, this, entry, UBER_ANIM_3)?;
-            }
+    let index = read_uber_grind_control(c, this, |u| u.current_grind) as u32;
+    let rider = vbase(c, this + UG_RIDER);
+    let entry = UBER_TABLE.wrapping_add(index.wrapping_mul(UBER_STRIDE));
+    match read_rider(c, rider, |x| x.railslide_mode as u32) {
+        4 => {
+            let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
+            c.f[12] = gp_word(c, LIT_UBER_ANGLE_4);
+            set_rot_base(c, anim_ctrl);
+            uber_rotation(c, anim_ctrl)?;
+            uber_play(c, this, entry, 0)?;
         }
+        3 => {
+            let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
+            let id = rd32(c, entry + UBER_ANIM_1);
+            c.f[12] = MINUS_ONE_BITS;
+            gcall(c, ANIM_PLAY_ANIM, [anim_ctrl, id, 0])?;
+        }
+        2 => {
+            with_rider(c, rider, |x| x.is_riding_fakie = 0);
+            c.f[12] = gp_word(c, LIT_UBER_ANGLE_2);
+            let rider = vbase(c, this + UG_RIDER);
+            let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
+            with_anim(c, anim_ctrl, |a| a.is_flipped = 0);
+            let rider = vbase(c, this + UG_RIDER);
+            let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
+            set_rot_base(c, anim_ctrl);
+            uber_rotation(c, anim_ctrl)?;
+            uber_play(c, this, entry, UBER_ANIM_2)?;
+        }
+        _ => {
+            let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
+            c.f[12] = gp_word(c, LIT_UBER_ANGLE_X);
+            set_rot_base(c, anim_ctrl);
+            uber_rotation(c, anim_ctrl)?;
+            uber_play(c, this, entry, UBER_ANIM_3)?;
+        }
+    }
 
-        // The metrix starts the grind and answers the boost.
-        let rider = vbase(c, this + UG_RIDER);
-        let word = rd32(c, entry + UBER_METRIX_WORD);
-        let stance = read_rider(c, rider, |x| x.railslide_mode as u32);
-        let blend = lit(c, LIT_UBER_BLEND);
-        let metrix = read_rider(c, rider, |x| x.metrix);
-        gcall(c, METRIX_START_UBER_GRIND, [metrix, word, stance])?;
-        let rider = vbase(c, this + UG_RIDER);
-        c.f[12] = c.f[0];
-        gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
-        let rider = vbase(c, this + UG_RIDER);
-        with_rider(c, rider, |x| x.railslide_mode = 3);
-        with_uber_grind_control(c, this, |u| u.grind_state = 0);
-        let rider = vbase(c, this + UG_RIDER);
-        gcall(c, RIDER_STANCE_HOOK, [rider])?;
-        let rider = vbase(c, this + UG_RIDER);
-        c.f[12] = blend.0;
-        let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-        gcall(c, ANIM_FADE_OUT_LAYER, [anim_ctrl, 1])?;
-        let rider = vbase(c, this + UG_RIDER);
-        c.f[12] = blend.0;
-        let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
-        gcall(c, ANIM_FADE_OUT_LAYER, [anim_ctrl, 0])?;
-        Ok(())
-    })
+    // The metrix starts the grind and answers the boost.
+    let rider = vbase(c, this + UG_RIDER);
+    let word = rd32(c, entry + UBER_METRIX_WORD);
+    let stance = read_rider(c, rider, |x| x.railslide_mode as u32);
+    let blend = lit(c, LIT_UBER_BLEND);
+    let metrix = read_rider(c, rider, |x| x.metrix);
+    gcall(c, METRIX_START_UBER_GRIND, [metrix, word, stance])?;
+    let rider = vbase(c, this + UG_RIDER);
+    c.f[12] = c.f[0];
+    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    let rider = vbase(c, this + UG_RIDER);
+    with_rider(c, rider, |x| x.railslide_mode = 3);
+    with_uber_grind_control(c, this, |u| u.grind_state = 0);
+    let rider = vbase(c, this + UG_RIDER);
+    gcall(c, RIDER_STANCE_HOOK, [rider])?;
+    let rider = vbase(c, this + UG_RIDER);
+    c.f[12] = blend.0;
+    let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
+    gcall(c, ANIM_FADE_OUT_LAYER, [anim_ctrl, 1])?;
+    let rider = vbase(c, this + UG_RIDER);
+    c.f[12] = blend.0;
+    let anim_ctrl = read_rider(c, rider, |x| x.rider_anim);
+    gcall(c, ANIM_FADE_OUT_LAYER, [anim_ctrl, 0])?;
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -874,6 +861,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
 
     /// Raw offsets of the sub-state fields the fixtures write.

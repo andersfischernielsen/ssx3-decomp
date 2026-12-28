@@ -5,11 +5,14 @@
 //! chain with the virtual base `cRider` (the pointer words inside the members) and, before each
 //! sub-object is built, rewires the vtable pointers of the virtual base (`vb + 0x6e8`,
 //! `vb + 0x6d0`, `vb + 0x6c0`): first to the static vtables of the sub-object's class, then to
-//! copies of them built in the constructor's frame (`0x48` and `0xb0` bytes, with the
+//! copies of them built by the constructor (`0x48` and `0xb0` bytes, with the
 //! `this`-adjust halfword at `+8` of each copy shifted by `member - (vb - K)`). Register-level
 //! callees (the sub-object constructors) read the object through those pointers, so the copies
-//! are real guest-frame data: the frame is the old frame's size (`0x1270`) with the copies at the
-//! old offsets (stage `n` at `sp + 0x100 * n` and `+ 0x50`, the last at `sp + 0x1000`). The
+//! are guest memory, lent for the constructor (`scratch::lend`: stage `n` at `+0x100 * n`, its
+//! second copy `0x50` after the first, the last stage at `+0x1000`). The lend is the old frame's
+//! size (`0x1270`, not the `0x1100` the copies take): the copies' addresses reach guest RAM
+//! outside the stack (the virtual base's vtable pointers, which outlive the constructor when the
+//! last stage builds its copies), so they stay where the old body put them. The
 //! sixteen stages are one table ([`Stage`]); the object's layout stays in guest RAM until the
 //! constructor adopts it (the virtual base's `rider_handler` goes through the typed rider).
 //!
@@ -54,6 +57,7 @@ use ssx3_game_base::race::rider_handler::{
     SpeedBoostFx, TRICK_BOOST_FX, TrickBoostFx, WIPEOUT_CONTROL, WIPEOUT_MOTION, adopt_parts,
     with_gate_control, with_railslide_motion, with_rider_handler_state,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{adopt_vbases, rider_handler_vbase_offsets, set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -115,14 +119,15 @@ const VB_THUNK_VALUE: u32 = 0x0045_9b90;
 const VA_SIZE: u32 = 0x48;
 const VB_SIZE: u32 = 0xb0;
 const SLOT_DELTA: u32 = 8;
-/// Frame offset of the second copy of a stage, from the first.
+/// Offset of the second copy of a stage, from the first.
 const F_VB_COPY: u32 = 0x50;
 
-/// The old frame: `sp - 0x1270`.
-const FRAME: u32 = 0x1270;
+/// The lent memory of the vtable copies (sixteen stages of `0x100` bytes and the last stage, in
+/// `0x1100` bytes), as large as the old frame so that the copies keep their addresses.
+const COPIES: u32 = 0x1270;
 
 /// The static vtables and `K` of the last stage (the object's own vtable at `this + 0xde8`),
-/// its frame copies (`sp + 0x1000`) and the vtable word.
+/// its copies (lent `+0x1000`) and the vtable word.
 const LAST_VA: u32 = 0x0045_8738;
 const LAST_VB: u32 = 0x0045_8780;
 const LAST_K: u32 = 0xdf0;
@@ -142,7 +147,7 @@ const fn lit(x: u32) -> u32 {
 
 /// One construction step: the virtual-base pointer of the sub-object lives at `this + at`; the
 /// sub-object is at `this + member`; its static vtables are `va` and `vb`; the `this`-adjust is
-/// `(this + member) - (vb - k)`; the frame copies are at `buf` and `buf + 0x50`.
+/// `(this + member) - (vb - k)`; the copies are at `buf` and `buf + 0x50` of the lent memory.
 struct Stage {
     member: u32,
     at: u32,
@@ -280,8 +285,8 @@ fn build_copies(c: &mut Cpu, member: u32, ptr: u32, k: u32, va: u32, vb: u32, da
     put_shifted(c, db + SLOT_DELTA, vb + SLOT_DELTA, delta);
 }
 
-/// One stage of the table: header, then the two frame copies.
-fn run(c: &mut Cpu, this: u32, fp: u32, s: &Stage) {
+/// One stage of the table: header, then the two copies in the lent memory at `copies`.
+fn build_stage(c: &mut Cpu, this: u32, copies: u32, s: &Stage) {
     let ptr = plus(this, s.at);
     set_header(c, ptr, s.va, s.vb);
     build_copies(
@@ -291,19 +296,9 @@ fn run(c: &mut Cpu, this: u32, fp: u32, s: &Stage) {
         s.k,
         s.va,
         s.vb,
-        fp + s.buf,
-        fp + s.buf + F_VB_COPY,
+        copies + s.buf,
+        copies + s.buf + F_VB_COPY,
     );
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp`; `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- RiderBase_ctor. ---------------------------------------------------------------------------
@@ -317,7 +312,7 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// the low word of `in_chrg` is zero), the vtable word `+0xde8`, the virtual base's back
 /// pointer `+0x77c` and the two words at `+0xde0` / `+0xde4`. Answers `this`.
 pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
-    framed(c, FRAME, |c, fp| {
+    lend(c, COPIES, |c, copies| {
         if in_chrg != 0 {
             let vb = plus(this, EMBEDDED_VBASE);
             for off in VBASE_LINKS {
@@ -327,14 +322,14 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
         }
         ctor_call(c, GROUND_STATE_CTOR, plus(this, GROUND_MOTION))?;
 
-        run(c, this, fp, &A);
+        build_stage(c, this, copies, &A);
         ctor_call(c, WIPEOUT_STATE_CTOR, plus(this, WIPEOUT_MOTION))?;
 
-        run(c, this, fp, &B);
+        build_stage(c, this, copies, &B);
         let rail = plus(this, RAILSLIDE_MOTION);
         with_railslide_motion(c, rail, |m| m.spline_id = u32::MAX);
 
-        run(c, this, fp, &C);
+        build_stage(c, this, copies, &C);
         // The railslide motion's words: `spline_id` (`+0xd4`), `rail_off_center` (`+0xc8`), and
         // the 16-byte template over `rail_norm` (the `lq`/`sq` pair).
         let q = c.bus.read128(STATE_TEMPLATE & !0xf);
@@ -347,14 +342,14 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
         ctor_call(c, HANDPLANT_STATE_CTOR, plus(this, HANDPLANT_MOTION))?;
 
         for s in [&D, &E, &F, &G, &H, &I] {
-            run(c, this, fp, s);
+            build_stage(c, this, copies, s);
         }
-        run(c, this, fp, &J);
+        build_stage(c, this, copies, &J);
         with_gate_control(c, plus(this, GATE_CONTROL), |g| g.gate_state = 0);
-        run(c, this, fp, &K);
+        build_stage(c, this, copies, &K);
         ctor_call(c, WIPEOUT_SUB_CTOR, plus(this, WIPEOUT_CONTROL))?;
         for s in [&L, &M, &N, &O, &P] {
-            run(c, this, fp, s);
+            build_stage(c, this, copies, s);
         }
 
         for (ctor, member) in FX_CTORS {
@@ -373,8 +368,8 @@ pub fn rider_base_ctor(c: &mut Cpu, this: u32, in_chrg: u64) -> R<u32> {
                 LAST_K,
                 LAST_VA,
                 LAST_VB,
-                fp + LAST_BUF,
-                fp + LAST_BUF + F_VB_COPY,
+                copies + LAST_BUF,
+                copies + LAST_BUF + F_VB_COPY,
             );
         }
         let vb = vbase(c, ptr);

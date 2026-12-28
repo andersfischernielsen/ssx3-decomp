@@ -24,14 +24,14 @@
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers (all restored by
 //! the old bodies), the scratch copies of the VU0 results the old bodies bounce through their
 //! stack, the stale argument registers the old bodies leave behind for callees that do not read
-//! them, the FPU condition bit and the FPU leftovers. The gate enter's sine/cosine buffer is a
-//! real scratch frame (`framed`), because `Math_SinCos` writes through its two pointers.
+//! them, the FPU condition bit and the FPU leftovers. The gate enter's sine/cosine pair is lent
+//! guest memory (`scratch::lend`), because `Math_SinCos` writes through its two pointers.
 
 use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{read_sequence, with_anim};
 use ssx3_game_base::race::rider_handler::{
@@ -209,17 +209,6 @@ fn vlength(a: V4) -> VuF32 {
     VuF32::sqrt(vdot(a, a))
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// writes through its pointer arguments); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- RiderGateSub_Enter. -----------------------------------------------------------------------
 
 /// `void RiderGateSub_Enter(RiderGateSub* self)` (0x12be20): enter the gate sub-state. The rider's
@@ -248,7 +237,8 @@ pub fn rider_gate_sub_enter(c: &mut Cpu, this: u32) -> R<()> {
     with_anim(c, anim, |a| a.orientation_offset[0] = origin);
     let half_angle = angle * HALF;
     c.f[12] = half_angle.0;
-    let (sin, cos) = framed(c, 0x10, |c, buf| {
+    // `Math_SinCos` writes the two results through pointers: lent guest memory.
+    let (sin, cos) = ssx3_game_base::scratch::lend(c, 8, |c, buf| -> R<(FpuF32, FpuF32)> {
         gcall(c, MATH_SIN_COS, [buf, buf + 4])?;
         Ok((rdf(c, buf), rdf(c, buf + 4)))
     })?;
@@ -806,6 +796,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
 
     const SEEDS: u32 = 400;

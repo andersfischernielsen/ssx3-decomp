@@ -18,11 +18,11 @@
 //! for `Rider_LaunchIntoAir`, `ProbeGround` sets `f12 = 0.5` for the segment constructor) and
 //! never touched elsewhere; the oracle compares them at every call.
 //!
-//! Buffers a register-level callee reads keep the old frame's size and offsets: `ProbeGround`'s
-//! frame is 0x2190 bytes: the segment object at `sp+0x50`, its two end points at `sp+0x10` and
-//! `sp+0x20`, and the 64 contact records (0x80 bytes each) at `sp+0x100` that
-//! `OverlapList_CollideVolume` fills. The rest of that frame's scratch (the vector temporaries,
-//! the saved registers) is Rust values.
+//! Buffers a register-level callee reads are lent guest memory (`scratch::lend`): `ProbeGround`
+//! lends 0x20d0 bytes: the segment's two end points at `+0` and `+0x10`, the segment object at
+//! `+0x20` (the old frame's 0xb0 bytes for it), and the 64 contact records (0x80 bytes each) at
+//! `+0xd0` that `OverlapList_CollideVolume` fills. The rest of the old frame's scratch (the vector
+//! temporaries, the saved registers) is Rust values.
 //!
 //! Tick rate: `Enter` converts the air time to 60 Hz frames off 60 Hz (as the old port did); at
 //! 60 it is the original integer path. Everything else loads its step constants from `.lit4`
@@ -40,7 +40,6 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::rider_handler::{
@@ -48,6 +47,7 @@ use ssx3_game_base::race::rider_handler::{
     with_ground_motion,
 };
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 use ssx3_game_base::vbase::vbase;
 
@@ -157,12 +157,12 @@ const VT_CONTACT_SLOT: u32 = 42;
 const S_FLAGS: u32 = 0xa;
 const S_ID: u32 = 0x150;
 
-/// `ProbeGround`'s frame and the buffers in it.
-const PROBE_FRAME: u32 = 0x2190;
-const PROBE_SEG: u32 = 0x50;
-const PROBE_END_A: u32 = 0x10;
-const PROBE_END_B: u32 = 0x20;
-const PROBE_CONTACTS: u32 = 0x100;
+/// `ProbeGround`'s lent memory and the buffers in it.
+const PROBE_BYTES: u32 = 0x20d0;
+const PROBE_END_A: u32 = 0x0;
+const PROBE_END_B: u32 = 0x10;
+const PROBE_SEG: u32 = 0x20;
+const PROBE_CONTACTS: u32 = 0xd0;
 const PROBE_CONTACT_COUNT: u32 = 0x40;
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -254,17 +254,6 @@ fn vcross(a: V4, b: V4) -> V4 {
         VuF32::msub(acc[2], b[0], a[1]),
         VuF32::ZERO,
     ]
-}
-
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
-/// and fill, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- RiderRailslideState_PostUpdate. -----------------------------------------------------------
@@ -667,14 +656,16 @@ fn pick_contact(c: &mut Cpu, rider: u32, contacts: u32, n: i32) -> u32 {
 /// hit object's handler, takes the contact's normal as the new up vector, rebuilds the frame and
 /// returns true with the length of the rider's offset from the contact in the ground plane.
 pub fn rider_ground_state_probe_ground(c: &mut Cpu, this: u32, out: u32, height: u32) -> R<bool> {
-    framed(c, PROBE_FRAME, |c, sp| probe_body(c, this, out, height, sp))
+    lend(c, PROBE_BYTES, |c, lent| {
+        probe_body(c, this, out, height, lent)
+    })
 }
 
-fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, sp: u32) -> R<bool> {
-    let seg = sp + PROBE_SEG;
-    let end_a = sp + PROBE_END_A;
-    let end_b = sp + PROBE_END_B;
-    let contacts = sp + PROBE_CONTACTS;
+fn probe_body(c: &mut Cpu, this: u32, out: u32, height: u32, lent: u32) -> R<bool> {
+    let seg = lent + PROBE_SEG;
+    let end_a = lent + PROBE_END_A;
+    let end_b = lent + PROBE_END_B;
+    let contacts = lent + PROBE_CONTACTS;
 
     // The segment: start = pos + side * (speed * 45 * k); a = start - 100 up; b = start + 200 up.
     let rider = vbase(c, this + GS_RIDER);
@@ -920,6 +911,7 @@ mod tests {
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::race::rider_handler::{RailslideMotion, UberGrindControl};
     use std::cell::RefCell;
     use std::collections::BTreeSet;

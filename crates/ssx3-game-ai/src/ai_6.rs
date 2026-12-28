@@ -20,7 +20,8 @@
 //!
 //! The render pass keeps its rider, owner and visibility lists as Rust vectors (the old body
 //! held them in four 8-word stack arrays); only the pointer array it hands to
-//! `cBoardTrailFX_RenderBatch` lives in a guest buffer (offset 0x60 of the old 0x100-byte frame).
+//! `cBoardTrailFX_RenderBatch` is lent guest memory (`scratch::lend`, at least the 16 pointers
+//! of the old frame), as are the pose rotation's two `Math_SinCos` results.
 //!
 //! Not reproduced on purpose: cycle charges, stack frames and saved registers (the 0xe0-byte
 //! frame of the pose rotation with its `s0`..`s3`/`f20` saves, all restored by the old body),
@@ -37,7 +38,7 @@ use crate::abi::arg;
 use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::local_pose_entry;
 use ssx3_game_base::anim_model::read_model;
@@ -125,10 +126,9 @@ const NO_LIGHT_SLOT: i32 = -1;
 /// The graphics object's vtable pointer (`+0x10d8`) and the slot that allocates a light slot.
 const GFX_VTABLE: u32 = 0x10d8;
 const GFX_ALLOC_LIGHT_SLOT: u32 = 114;
-/// The old frame of the render pass, the offset in it of the pointer array handed to
-/// `cBoardTrailFX_RenderBatch`, and the offset of the board trail record in an owner.
-const RENDER_FRAME: u32 = 0x100;
-const PTRS_OFFSET: u32 = 0x60;
+/// The room of the pointer array lent to `cBoardTrailFX_RenderBatch` (at least the 16 pointers
+/// the old frame gave it), and the offset of the board trail record in an owner.
+const PTRS_BYTES: u32 = 0x40;
 const OWNER_TRAIL: u32 = 0x520;
 
 const HALF: FpuF32 = FpuF32(0x3f00_0000);
@@ -174,15 +174,13 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     }
 }
 
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees fill,
-/// at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
+/// `Math_SinCos(f12, &sin, &cos)`: the results go through pointers into lent guest memory and
+/// are read back right after (the cosine as the VU lane it becomes).
+fn sin_cos(c: &mut Cpu) -> R<(FpuF32, VuF32)> {
+    ssx3_game_base::scratch::lend(c, 8, |c, out| -> R<(FpuF32, VuF32)> {
+        gcall(c, MATH_SIN_COS, [out, out + 4])?;
+        Ok((rdf(c, out), rdv(c, out + 4)))
+    })
 }
 
 /// `OPMULA` + `OPMSUB`: the xyz cross product `a x b` (`mul` of the first pair, `msub` of the
@@ -300,122 +298,116 @@ fn add_to_position(c: &mut Cpu, pose: Pose, off: [VuF32; 3]) {
 /// and turned about by `(b + d) / 2`, and applied to the rotation; the offset (negated) is
 /// rotated by the final rotation and added to the position again.
 pub fn rider_spin_sub_apply_pose_rotation(c: &mut Cpu, this: u32, pose: u32) -> R<()> {
-    framed(c, 0xe0, |c, buf| {
-        // The frame offset and the two half angles.
-        let rider = vbase(c, this + SPIN_RIDER);
-        // The spin exit hands over the rider's own pose (`+0x110`): its typed fields.
-        let pose = Pose::at(rider, pose);
-        let (body, index) = read_rider(c, rider, |x| (x.anim_model, x.bone_hips as u32));
-        let Some(entry) = local_pose_entry(c, body, BODY_FRAME_TABLE, index) else {
-            (c.hooks.fatal)(
-                c,
-                0x0013_4dd0,
-                "RiderSpinSub_ApplyPoseRotation: local position array missing or frame past its block",
-            );
-            return Ok(());
-        };
-        let model_scale = read_model(c, body, |m| m.scale);
-        let mut scaled = [FpuF32::ZERO; 4];
-        for (i, lane) in scaled.iter_mut().enumerate() {
-            let e = FpuF32(entry[i]);
-            let k = FpuF32::from_f32(model_scale[i]);
-            *lane = e * k;
-        }
-        let [a, b, cc, d] = read_spin_control(c, this, |s| {
-            [
-                FpuF32::from_f32(s.trick_spin),
-                FpuF32::from_f32(s.trick_flip),
-                FpuF32::from_f32(s.air_adj_spin),
-                FpuF32::from_f32(s.air_adj_flip),
-            ]
-        });
-        let angle1 = -(a + cc) * HALF;
-        let angle2 = (b + d) * HALF;
-        let origin = rdq(c, POSE_ORIGIN);
-        let offset = [
-            VuF32(scaled[0].0) - origin[0],
-            VuF32(scaled[1].0) - origin[1],
-            VuF32(scaled[2].0) - origin[2],
-            VuF32(scaled[3].0) - origin[3],
-        ];
+    // The frame offset and the two half angles.
+    let rider = vbase(c, this + SPIN_RIDER);
+    // The spin exit hands over the rider's own pose (`+0x110`): its typed fields.
+    let pose = Pose::at(rider, pose);
+    let (body, index) = read_rider(c, rider, |x| (x.anim_model, x.bone_hips as u32));
+    let Some(entry) = local_pose_entry(c, body, BODY_FRAME_TABLE, index) else {
+        (c.hooks.fatal)(
+            c,
+            0x0013_4dd0,
+            "RiderSpinSub_ApplyPoseRotation: local position array missing or frame past its block",
+        );
+        return Ok(());
+    };
+    let model_scale = read_model(c, body, |m| m.scale);
+    let mut scaled = [FpuF32::ZERO; 4];
+    for (i, lane) in scaled.iter_mut().enumerate() {
+        let e = FpuF32(entry[i]);
+        let k = FpuF32::from_f32(model_scale[i]);
+        *lane = e * k;
+    }
+    let [a, b, cc, d] = read_spin_control(c, this, |s| {
+        [
+            FpuF32::from_f32(s.trick_spin),
+            FpuF32::from_f32(s.trick_flip),
+            FpuF32::from_f32(s.air_adj_spin),
+            FpuF32::from_f32(s.air_adj_flip),
+        ]
+    });
+    let angle1 = -(a + cc) * HALF;
+    let angle2 = (b + d) * HALF;
+    let origin = rdq(c, POSE_ORIGIN);
+    let offset = [
+        VuF32(scaled[0].0) - origin[0],
+        VuF32(scaled[1].0) - origin[1],
+        VuF32(scaled[2].0) - origin[2],
+        VuF32(scaled[3].0) - origin[3],
+    ];
 
-        // The offset rotated into the pose.
-        let rot = pose.rotation(c);
-        let moved = rotate(rot, offset);
-        add_to_position(c, pose, moved);
+    // The offset rotated into the pose.
+    let rot = pose.rotation(c);
+    let moved = rotate(rot, offset);
+    add_to_position(c, pose, moved);
 
-        // The spin about the axis.
-        c.f[12] = angle1.0;
-        gcall(c, MATH_SIN_COS, [buf + 0x70, buf + 0x74])?;
-        let sin = rdf(c, buf + 0x70);
-        let cos = rdv(c, buf + 0x74);
-        let axis = rdq(c, SPIN_AXIS);
-        let spin = [
-            VuF32((sin * FpuF32(axis[0].0)).0),
-            VuF32((sin * FpuF32(axis[1].0)).0),
-            VuF32((sin * FpuF32(axis[2].0)).0),
-            cos,
-        ];
-        let rot = pose.rotation(c);
-        let turned = qmul(rot, spin);
-        pose.set_rotation(c, turned);
+    // The spin about the axis.
+    c.f[12] = angle1.0;
+    let (sin, cos) = sin_cos(c)?;
+    let axis = rdq(c, SPIN_AXIS);
+    let spin = [
+        VuF32((sin * FpuF32(axis[0].0)).0),
+        VuF32((sin * FpuF32(axis[1].0)).0),
+        VuF32((sin * FpuF32(axis[2].0)).0),
+        cos,
+    ];
+    let rot = pose.rotation(c);
+    let turned = qmul(rot, spin);
+    pose.set_rotation(c, turned);
 
-        // Ease the lean to the spin factor (`GetSpinFactor` reads only the rider, through the
-        // `_vb$6cRider` word).
-        gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
-        let target = FpuF32(c.f[0]);
-        let current = read_spin_control(c, this, |s| FpuF32::from_f32(s.flip_axis_weight));
-        let k = lit(c, LIT_LEAN_STEP);
-        let step = (current - target).abs() * k;
-        let lean = if (target + step).lt(current) {
-            current - step
-        } else if current.lt(target - step) {
-            current + step
-        } else {
-            target
-        };
-        with_spin_control(c, this, |s| s.flip_axis_weight = lean.to_f32());
+    // Ease the lean to the spin factor (`GetSpinFactor` reads only the rider, through the
+    // `_vb$6cRider` word).
+    gcall(c, SPIN_GET_SPIN_FACTOR, [this])?;
+    let target = FpuF32(c.f[0]);
+    let current = read_spin_control(c, this, |s| FpuF32::from_f32(s.flip_axis_weight));
+    let k = lit(c, LIT_LEAN_STEP);
+    let step = (current - target).abs() * k;
+    let lean = if (target + step).lt(current) {
+        current - step
+    } else if current.lt(target - step) {
+        current + step
+    } else {
+        target
+    };
+    with_spin_control(c, this, |s| s.flip_axis_weight = lean.to_f32());
 
-        // The blended lean quaternion, normalized, turned about by the second half angle.
-        let on = rdq(c, LEAN_QUAT_ON);
-        let off = rdq(c, LEAN_QUAT_OFF);
-        let lean_v = VuF32(lean.0);
-        let rest = VuF32((FpuF32::ONE - lean).0);
-        let mut h = [VuF32::ZERO; 4];
-        for i in 0..4 {
-            h[i] = on[i] * lean_v - off[i] * rest;
-        }
-        let sq = [h[0] * h[0], h[1] * h[1], h[2] * h[2], h[3] * h[3]];
-        let sum = sq[0] + sq[1];
-        let sum = VuF32::madd(sum, VuF32::ONE, sq[2]);
-        let sum = VuF32::madd(sum, VuF32::ONE, sq[3]);
-        let q = VuF32::rsqrt(VuF32::ONE, sum);
-        let n = [h[0] * q, h[1] * q, h[2] * q, h[3] * q];
-        c.f[12] = angle2.0;
-        gcall(c, MATH_SIN_COS, [buf + 0x78, buf + 0x7c])?;
-        let sin = rdf(c, buf + 0x78);
-        let cos = rdv(c, buf + 0x7c);
-        let spin = [
-            VuF32((sin * FpuF32(n[0].0)).0),
-            VuF32((sin * FpuF32(n[1].0)).0),
-            VuF32((sin * FpuF32(n[2].0)).0),
-            cos,
-        ];
-        let rot = pose.rotation(c);
-        let turned = qmul(rot, spin);
-        pose.set_rotation(c, turned);
+    // The blended lean quaternion, normalized, turned about by the second half angle.
+    let on = rdq(c, LEAN_QUAT_ON);
+    let off = rdq(c, LEAN_QUAT_OFF);
+    let lean_v = VuF32(lean.0);
+    let rest = VuF32((FpuF32::ONE - lean).0);
+    let mut h = [VuF32::ZERO; 4];
+    for i in 0..4 {
+        h[i] = on[i] * lean_v - off[i] * rest;
+    }
+    let sq = [h[0] * h[0], h[1] * h[1], h[2] * h[2], h[3] * h[3]];
+    let sum = sq[0] + sq[1];
+    let sum = VuF32::madd(sum, VuF32::ONE, sq[2]);
+    let sum = VuF32::madd(sum, VuF32::ONE, sq[3]);
+    let q = VuF32::rsqrt(VuF32::ONE, sum);
+    let n = [h[0] * q, h[1] * q, h[2] * q, h[3] * q];
+    c.f[12] = angle2.0;
+    let (sin, cos) = sin_cos(c)?;
+    let spin = [
+        VuF32((sin * FpuF32(n[0].0)).0),
+        VuF32((sin * FpuF32(n[1].0)).0),
+        VuF32((sin * FpuF32(n[2].0)).0),
+        cos,
+    ];
+    let rot = pose.rotation(c);
+    let turned = qmul(rot, spin);
+    pose.set_rotation(c, turned);
 
-        // The negated offset, rotated by the final rotation.
-        let neg = [
-            offset[0] * MINUS_ONE,
-            offset[1] * MINUS_ONE,
-            offset[2] * MINUS_ONE,
-            offset[3] * MINUS_ONE,
-        ];
-        let moved = rotate(turned, neg);
-        add_to_position(c, pose, moved);
-        Ok(())
-    })
+    // The negated offset, rotated by the final rotation.
+    let neg = [
+        offset[0] * MINUS_ONE,
+        offset[1] * MINUS_ONE,
+        offset[2] * MINUS_ONE,
+        offset[3] * MINUS_ONE,
+    ];
+    let moved = rotate(turned, neg);
+    add_to_position(c, pose, moved);
+    Ok(())
 }
 
 // --- AI_Render. --------------------------------------------------------------------------------
@@ -462,90 +454,90 @@ fn push_actors(c: &mut Cpu, riders: &mut Vec<u32>, list: &[u32], count: u32) -> 
 /// renderer; run the FX renderers over the owners (some only for the accepted riders) and draw
 /// each rider's attached effects.
 pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, RENDER_FRAME, |c, buf| {
-        // The light slots.
-        let count = c.read_object::<Ai, _>(this, |a| a.riders_allocated);
-        if count > 0 {
-            let mut i = 0u32;
-            loop {
+    // The light slots.
+    let count = c.read_object::<Ai, _>(this, |a| a.riders_allocated);
+    if count > 0 {
+        let mut i = 0u32;
+        loop {
+            let rider = ai_rider(c, this, i)?;
+            let (visible, light_slot) =
+                read_rider(c, rider, |x| (x.render_flag, x.safe_render_tick));
+            if visible == 0 && light_slot == NO_LIGHT_SLOT {
+                let gfx = rd32(c, GP_BASE.wrapping_add(GP_GFX as u32));
+                let slot = gvcall(c, gfx, GFX_VTABLE, GFX_ALLOC_LIGHT_SLOT, &[gfx])?;
                 let rider = ai_rider(c, this, i)?;
-                let (visible, light_slot) =
-                    read_rider(c, rider, |x| (x.render_flag, x.safe_render_tick));
-                if visible == 0 && light_slot == NO_LIGHT_SLOT {
-                    let gfx = rd32(c, GP_BASE.wrapping_add(GP_GFX as u32));
-                    let slot = gvcall(c, gfx, GFX_VTABLE, GFX_ALLOC_LIGHT_SLOT, &[gfx])?;
-                    let rider = ai_rider(c, this, i)?;
-                    with_rider(c, rider, |x| {
-                        x.safe_render_tick = slot.wrapping_add(4) as i32
-                    });
-                }
-                i += 1;
-                if (i as i32) >= c.read_object::<Ai, _>(this, |a| a.riders_allocated) {
-                    break;
-                }
+                with_rider(c, rider, |x| {
+                    x.safe_render_tick = slot.wrapping_add(4) as i32
+                });
+            }
+            i += 1;
+            if (i as i32) >= c.read_object::<Ai, _>(this, |a| a.riders_allocated) {
+                break;
             }
         }
+    }
 
-        // The riders to draw.
-        let mut riders: Vec<u32> = Vec::new();
-        let (single, humans) =
-            c.read_object::<Ai, _>(this, |a| (a.mission_riders_loaded, a.players_allocated));
-        if single > 0 && humans > 0 {
-            let app = rd32(c, GP_BASE.wrapping_add(GP_APP as u32));
-            let module = rd32(c, app + APP_GAME_MODULE);
-            let section = c.read_object::<GameModule, _>(module, |g| g.playback_man);
-            if section != 0 && rd32(c, section + SECTION_HOLD) == 0 {
-                let actor = c.read_object::<Ai, _>(this, |a| a.players[0]);
-                let rider = actor_rider(c, actor);
-                riders.push(rider);
-            } else {
-                let actor = c.read_object::<Ai, _>(this, |a| a.mission_rider);
-                let rider = actor_rider(c, actor);
-                riders.push(rider);
-            }
+    // The riders to draw.
+    let mut riders: Vec<u32> = Vec::new();
+    let (single, humans) =
+        c.read_object::<Ai, _>(this, |a| (a.mission_riders_loaded, a.players_allocated));
+    if single > 0 && humans > 0 {
+        let app = rd32(c, GP_BASE.wrapping_add(GP_APP as u32));
+        let module = rd32(c, app + APP_GAME_MODULE);
+        let section = c.read_object::<GameModule, _>(module, |g| g.playback_man);
+        if section != 0 && rd32(c, section + SECTION_HOLD) == 0 {
+            let actor = c.read_object::<Ai, _>(this, |a| a.players[0]);
+            let rider = actor_rider(c, actor);
+            riders.push(rider);
         } else {
-            if humans > 0 {
-                let list = c.read_object::<Ai, _>(this, |a| a.players);
-                push_actors(c, &mut riders, &list, humans as u32)?;
-            }
-            if c.read_object::<Ai, _>(this, |a| a.computers_active) != 0 {
-                let n = c.read_object::<Ai, _>(this, |a| a.computers_allocated);
-                if n > 0 {
-                    let list = c.read_object::<Ai, _>(this, |a| a.computers);
-                    push_actors(c, &mut riders, &list, n as u32)?;
-                }
-            }
-            if c.read_object::<Ai, _>(this, |a| a.computer_actors_active) != 0 {
-                let n = c.read_object::<Ai, _>(this, |a| a.actors_allocated);
-                if n > 0 {
-                    let list = c.read_object::<Ai, _>(this, |a| a.actors);
-                    push_actors(c, &mut riders, &list, n as u32)?;
-                }
+            let actor = c.read_object::<Ai, _>(this, |a| a.mission_rider);
+            let rider = actor_rider(c, actor);
+            riders.push(rider);
+        }
+    } else {
+        if humans > 0 {
+            let list = c.read_object::<Ai, _>(this, |a| a.players);
+            push_actors(c, &mut riders, &list, humans as u32)?;
+        }
+        if c.read_object::<Ai, _>(this, |a| a.computers_active) != 0 {
+            let n = c.read_object::<Ai, _>(this, |a| a.computers_allocated);
+            if n > 0 {
+                let list = c.read_object::<Ai, _>(this, |a| a.computers);
+                push_actors(c, &mut riders, &list, n as u32)?;
             }
         }
-        let n = riders.len();
+        if c.read_object::<Ai, _>(this, |a| a.computer_actors_active) != 0 {
+            let n = c.read_object::<Ai, _>(this, |a| a.actors_allocated);
+            if n > 0 {
+                let list = c.read_object::<Ai, _>(this, |a| a.actors);
+                push_actors(c, &mut riders, &list, n as u32)?;
+            }
+        }
+    }
+    let n = riders.len();
 
-        // Visibility and owners.
-        let mut active = vec![0u32; n];
-        let mut owners = vec![0u32; n];
+    // Visibility and owners.
+    let mut active = vec![0u32; n];
+    let mut owners = vec![0u32; n];
+    for i in 0..n {
+        active[i] = gcall(c, RIDER_UPDATE_VISIBILITY, [riders[i]])?;
+        owners[i] = read_rider(c, riders[i], |x| x.rider_handler);
+    }
+    for addr in [
+        RIDER_PREPARE_LIGHTING,
+        RIDER_RENDER_MODEL,
+        RIDER_RENDER_SHADOW,
+    ] {
         for i in 0..n {
-            active[i] = gcall(c, RIDER_UPDATE_VISIBILITY, [riders[i]])?;
-            owners[i] = read_rider(c, riders[i], |x| x.rider_handler);
-        }
-        for addr in [
-            RIDER_PREPARE_LIGHTING,
-            RIDER_RENDER_MODEL,
-            RIDER_RENDER_SHADOW,
-        ] {
-            for i in 0..n {
-                if active[i] != 0 {
-                    gcall(c, addr, [riders[i]])?;
-                }
+            if active[i] != 0 {
+                gcall(c, addr, [riders[i]])?;
             }
         }
+    }
 
-        // The trail records of the owners, in one batch.
-        let ptrs = buf + PTRS_OFFSET;
+    // The trail records of the owners, in one batch: the pointer array is lent to the renderer.
+    let bytes = (4 * n as u32).max(PTRS_BYTES);
+    ssx3_game_base::scratch::lend(c, bytes, |c, ptrs| {
         for i in 0..n {
             let owner = owners[i];
             let p = if owner == 0 {
@@ -555,26 +547,26 @@ pub fn ai_render(c: &mut Cpu, this: u32) -> R<()> {
             };
             wr32(c, ptrs + 4 * i as u32, p);
         }
-        gcall(c, BOARD_TRAIL_RENDER_BATCH, [ptrs, n as u32])?;
+        gcall(c, BOARD_TRAIL_RENDER_BATCH, [ptrs, n as u32])
+    })?;
 
-        // The FX renderers.
-        for (addr, off) in ALL_FX {
-            for i in 0..n {
+    // The FX renderers.
+    for (addr, off) in ALL_FX {
+        for i in 0..n {
+            gcall(c, addr, [owners[i].wrapping_add(off)])?;
+        }
+    }
+    for (addr, off) in ACTIVE_FX {
+        for i in 0..n {
+            if active[i] != 0 {
                 gcall(c, addr, [owners[i].wrapping_add(off)])?;
             }
         }
-        for (addr, off) in ACTIVE_FX {
-            for i in 0..n {
-                if active[i] != 0 {
-                    gcall(c, addr, [owners[i].wrapping_add(off)])?;
-                }
-            }
-        }
-        for i in 0..n {
-            gcall(c, RIDER_RENDER_ATTACHED_FX, [riders[i]])?;
-        }
-        Ok(())
-    })
+    }
+    for i in 0..n {
+        gcall(c, RIDER_RENDER_ATTACHED_FX, [riders[i]])?;
+    }
+    Ok(())
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -631,6 +623,7 @@ mod tests {
     const APP_WORLD: u32 = APP_GAME_MODULE;
     const WORLD_SECTION: u32 = 0x34;
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
     // The spin control's fields the fixture writes raw.
     const SPIN_ANGLE_A: u32 = 0x20;
     const SPIN_ANGLE_B: u32 = 0x24;
@@ -786,7 +779,7 @@ mod tests {
         fake_render_shadow s00 OVERRIDE_001225F0 f_001225f0__generated scripted;
         fake_attached_fx s00 OVERRIDE_00122638 f_00122638__generated scripted;
         fake_batch s09 OVERRIDE_002EA538 f_002ea538__generated |c| {
-            // The pointer array lives in the old frame: fold its words into RAM.
+            // The pointer array lives on the stack: fold its words into RAM.
             let (p, n) = (c.g[A0][0] as u32, c.g[A1][0] as u32);
             let mut sum = n;
             for i in 0..n.min(16) {

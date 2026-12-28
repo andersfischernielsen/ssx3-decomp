@@ -18,12 +18,11 @@
 //! `PlayLandAnim*` and `AnimController_PlayAnim` read it, and the boundary oracle compares it at
 //! every call); it is never touched elsewhere. `f13` is never touched.
 //!
-//! The scratch of the old frame (`sp+0x80`.. `sp+0xe0`) is Rust values, except where a
-//! register-level callee reads or fills a buffer: the hit record at `sp+0` (filled by
-//! `CastBoardRay`, passed to the trigger object's handler and the trick boost), the translation
-//! vector and the wall push at `sp+0x80` (`Rider_Translate`, `CollideWalls`), the impulse at
-//! `sp+0x90` (the handler) and the wipeout info at `sp+0x90..0xd0`. The frame has the old size
-//! (0x150).
+//! The scratch of the old frame is Rust values, except where a register-level callee reads or
+//! fills a buffer, which is lent guest memory (`scratch::lend`, 0xe0 bytes): the hit record at
+//! `+0` (filled by `CastBoardRay`, passed to the trigger object's handler and the trick boost),
+//! the translation vector and the wall push at `+0x80` (`Rider_Translate`, `CollideWalls`), the
+//! impulse at `+0x90` (the handler) and the wipeout info at `+0x90..0xe0`.
 //!
 //! Not reproduced on purpose: cycle charges, the stack saves of `s0`-`s2`/`f20`-`f22`, VU0
 //! register/accumulator, FCC and HI/LO leftovers, the stale argument registers the callees do
@@ -40,6 +39,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::surf_prop::SurfData;
 use ssx3_game_base::race::{GameModule, read_rider, read_surf_prop, with_rider, with_sphere_tree};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -156,14 +156,14 @@ const O_HANDLER: u32 = 0xc;
 const HANDLER_VTABLE: u32 = 0xc;
 const VT_IMPULSE: u32 = 0x158;
 
-/// The wipeout info record the animations are started with (at `sp + 0x90`): the contact
+/// The wipeout info record the animations are started with (lent `+0x90`): the contact
 /// point, the direction, the up vector, the speed (one float) and the direction again.
 const INFO: u32 = 0x90;
-/// Where the wall push is written (`sp + 0x80`) and the impulse the handler is given.
+/// Where the wall push is written (lent `+0x80`) and the impulse the handler is given.
 const PUSH: u32 = 0x80;
 const IMPULSE: u32 = 0x90;
-/// The frame of the old body.
-const FRAME: u32 = 0x150;
+/// The lent buffers: the hit record (0x80 bytes), the push and the info record.
+const LENT: u32 = 0xe0;
 
 /// The animation `PostUpdate` leaves alone (no wipeout started).
 const ANIM_NONE: u32 = 0x1b6;
@@ -273,17 +273,6 @@ fn vcross(a: V4, b: V4) -> V4 {
     ]
 }
 
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
-/// and fill, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The rider's velocity as VU lanes.
 fn rider_vel(c: &mut Cpu, rider: u32) -> V4 {
     lanes(read_rider(c, rider, |r| r.velocity))
@@ -302,7 +291,7 @@ fn rider_of(c: &mut Cpu, this: u32) -> u32 {
 /// bookkeeping, speed clamp, wscript event), then update the bounds, collide with walls and
 /// check the rider collisions.
 pub fn rider_air_state_post_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, FRAME, |c, sp| post_update_body(c, this, sp))
+    lend(c, LENT, |c, sp| post_update_body(c, this, sp))
 }
 
 fn post_update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {

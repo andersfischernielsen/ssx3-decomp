@@ -6,8 +6,8 @@
 //! Rust values. Callees that are still register-level are `gcall`s by address, with every
 //! argument register the old body left set for them; the floats they read (`f12`) are set where
 //! the old body set them. The buffers they fill or read (the contact record, the rail record, the
-//! impact record, the push-out vectors, the start position and direction) live in a scratch frame
-//! below `sp` of the size the old body's frame gave them.
+//! impact record, the push-out vectors, the start position and direction) are lent guest memory
+//! ([`ssx3_game_base::scratch::lend`]) for the time of the calls that take them.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] and the VU0 macro code (vector add, subtract,
 //! scale by a register, the four-lane dot product built from `adda`/`madda`/`madd` with
@@ -30,6 +30,7 @@ use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{BoneRecord, skel_bone};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_intersect::worldsphtree_8::overlap_list_find_nearest_rail_at;
 
 type R<T> = Result<T, Unwound>;
@@ -119,26 +120,23 @@ const MINUS_ONE: FpuF32 = FpuF32(0xbf80_0000);
 /// The main state `Rider_GetMainState` answers while grinding.
 const STATE_GRINDING: u32 = 4;
 
-/// The scratch frame of `Rider_HandleWallRailContact` (the old frame's locals reached 0x1b0): the
-/// contact record `OverlapList_FindNearestRail` fills (`sp+0x10`, 0x80 bytes), the vector
-/// `Rider_Translate` reads (`sp+0xb0`), the rail record `Rider_FindRail` fills (`sp+0xd0`, 0x80
-/// bytes), the impact record `Rider_HandleImpact` reads (`sp+0x150`, 0x40 bytes) and the
-/// push-out vector the owner's push slot reads (`sp+0x190`).
-const WALL_FRAME: u32 = 0x1b0;
-const FR_CONTACT: u32 = 0x10;
-const FR_SHIFT: u32 = 0xb0;
-const FR_RAIL: u32 = 0xd0;
-const FR_IMPACT: u32 = 0x150;
-const FR_PUSH: u32 = 0x190;
+/// The buffers `Rider_HandleWallRailContact` lends: the contact record
+/// `OverlapList_FindNearestRail` fills (0x80 bytes, for the whole contact handling), the rail
+/// record `Rider_FindRail` fills (0x80 bytes) and the impact record `Rider_HandleImpact` reads
+/// (0x40 bytes); the vector `Rider_Translate` reads and the push-out vector the owner's push slot
+/// reads take 0x10 each.
+const CONTACT_RECORD: u32 = 0x80;
+const RAIL_RECORD: u32 = 0x80;
+const IMPACT_RECORD: u32 = 0x40;
 /// The impact record (`tCollideInfo`): position, direction of travel, push-out direction, and the
 /// speed into the wall at `+0x30`.
 const IMPACT_POS: u32 = 0x00;
 const IMPACT_DIR: u32 = 0x10;
 const IMPACT_PUSH_DIR: u32 = 0x20;
 const IMPACT_SPEED: u32 = 0x30;
-/// The scratch frame of `Rider_PlaceAtStart` (the old frame's locals reached 0x30): the direction
-/// (`sp+0`) and the position (`sp+0x10`) handed to `Rider_Place`.
-const START_FRAME: u32 = 0x30;
+/// The block `Rider_PlaceAtStart` lends to `Rider_Place`: the direction (`+0`) and the position
+/// (`+0x10`).
+const START_BLOCK: u32 = 0x20;
 const FR_START_DIR: u32 = 0x00;
 const FR_START_POS: u32 = 0x10;
 
@@ -240,17 +238,6 @@ fn vnormalize(a: V4) -> V4 {
     vscale(a, q)
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Call the method in slot `slot` of the owner's table (`owner + 0xc`): `this = owner + delta`,
 /// then `rest`.
 fn owner_call(c: &mut Cpu, owner: u32, slot: u32, rest: &[u32]) -> R<u32> {
@@ -315,7 +302,7 @@ pub fn rider_place_at_start(c: &mut Cpu, this: u32) -> R<()> {
     let angle = VuF32(c.f[0]);
     let pos = vadd(pos, vscale(dir, angle));
     let snap = lit(c, LIT_START_SNAP);
-    framed(c, START_FRAME, |c, buf| {
+    lend(c, START_BLOCK, |c, buf| {
         wrq(c, buf + FR_START_DIR, dir);
         wrq(c, buf + FR_START_POS, pos);
         c.f[12] = snap.0;
@@ -355,7 +342,9 @@ pub fn rider_handle_wall_rail_contact(c: &mut Cpu, r: u32) -> R<u32> {
     if state == STATE_GRINDING {
         return Ok(0);
     }
-    framed(c, WALL_FRAME, |c, buf| wall_rail_contact(c, r, buf))
+    lend(c, CONTACT_RECORD, |c, contact| {
+        wall_rail_contact(c, r, contact)
+    })
 }
 
 /// Bone `index`'s record of the skeleton object's bone array; a pointer in no live block or a
@@ -379,9 +368,8 @@ fn bone_pos(rec: &BoneRecord) -> V4 {
     [VuF32(rec[0]), VuF32(rec[1]), VuF32(rec[2]), VuF32(rec[3])]
 }
 
-/// Everything after the grinding check.
-fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
-    let contact = buf + FR_CONTACT;
+/// Everything after the grinding check (`contact` is the lent contact record).
+fn wall_rail_contact(c: &mut Cpu, r: u32, contact: u32) -> R<u32> {
     let skeleton = read_rider(c, r, |x| x.anim_model);
     let index = read_rider(c, r, |x| x.bone_hips as u32);
     let rec = bone_rec(c, skeleton, index);
@@ -451,7 +439,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     }
 
     // A rail to jump on wins.
-    if gcall(c, FIND_RAIL, [r, buf + FR_RAIL])? != 0 {
+    if lend(c, RAIL_RECORD, |c, rail| gcall(c, FIND_RAIL, [r, rail]))? != 0 {
         return Ok(0);
     }
 
@@ -478,13 +466,7 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let normal = rdq(c, contact + CONTACT_NORMAL);
     let vel_now = rider_velocity(c, r);
     let bone_at = bone_pos(&bone_rec(c, skeleton, index));
-    let impact = buf + FR_IMPACT;
-    wrq(c, impact + IMPACT_POS, pos);
-    wrq(c, impact + IMPACT_DIR, vnormalize(vel_now));
-    wrf(c, impact + IMPACT_SPEED, speed_in);
-    wr32(c, impact + IMPACT_SPEED + 4, 0);
-    wr32(c, impact + IMPACT_SPEED + 8, 0);
-    wr32(c, impact + IMPACT_SPEED + 12, 0);
+    let impact_dir = vnormalize(vel_now);
 
     // The push-out direction: from the contact to the bone, without its part along the normal,
     // (flattened onto the ground plane when on the ground), normalised (the normal when too
@@ -505,14 +487,15 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
         let inverse = VuF32::div(VuF32::ONE, vu(length));
         push = vscale(push, inverse);
     }
-    wrq(c, impact + IMPACT_PUSH_DIR, push);
 
     // Closer than 50 along the push-out direction: translate out to 50.
     let inside = fp(vdot(to_point, push));
     if inside.lt(FIFTY) {
         let shift = vscale(push, vu(FIFTY - inside));
-        wrq(c, buf + FR_SHIFT, shift);
-        gcall(c, TRANSLATE, [r, buf + FR_SHIFT])?;
+        lend(c, 0x10, |c, at| {
+            wrq(c, at, shift);
+            gcall(c, TRANSLATE, [r, at])
+        })?;
     }
 
     // The velocity loses its relative part into the wall (plus a margin); the owner is told the
@@ -530,10 +513,13 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     let gp = c.g[GP][0] as u32;
     let world = rd32(c, gp.wrapping_sub(GP_WORLD));
     let rate = FpuF32::from_i32(rd32(c, world.wrapping_add(WORLD_RATE_WORD)) as i32);
-    wrq(c, buf + FR_PUSH, vscale(change, vu(rate)));
+    let push_out = vscale(change, vu(rate));
     let owner = contact_owner(c, contact);
     if owner != 0 {
-        owner_call(c, owner, VT_PUSH, &[contact, buf + FR_PUSH, owner])?;
+        lend(c, 0x10, |c, at| {
+            wrq(c, at, push_out);
+            owner_call(c, owner, VT_PUSH, &[contact, at, owner])
+        })?;
     }
 
     // Not grinding: deflect along the wall (with the push-out direction as the normal) and
@@ -546,7 +532,16 @@ fn wall_rail_contact(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
         gcall(c, BUILD_WORLD_MATRIX, [r])?;
     }
     let mesh = rd32(c, contact + CONTACT_MESH);
-    gcall(c, HANDLE_IMPACT, [r, impact, mesh])?;
+    lend(c, IMPACT_RECORD, |c, impact| {
+        wrq(c, impact + IMPACT_POS, pos);
+        wrq(c, impact + IMPACT_DIR, impact_dir);
+        wrq(c, impact + IMPACT_PUSH_DIR, push);
+        wrf(c, impact + IMPACT_SPEED, speed_in);
+        wr32(c, impact + IMPACT_SPEED + 4, 0);
+        wr32(c, impact + IMPACT_SPEED + 8, 0);
+        wr32(c, impact + IMPACT_SPEED + 12, 0);
+        gcall(c, HANDLE_IMPACT, [r, impact, mesh])
+    })?;
     Ok(1)
 }
 

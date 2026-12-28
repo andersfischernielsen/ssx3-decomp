@@ -19,18 +19,19 @@
 //! sine/cosine helper, `ComputeEntryAngle`: the quotient for the arctangent) and never touched
 //! elsewhere; the result of a float helper is read from `f0`.
 //!
-//! Buffers a register-level callee reads or fills keep the old frame's size and offsets:
-//! `CollideWalls`' contact record at `sp+0` (0x80 bytes: `+0` the hit position, `+0x10` the
-//! normal, `+0x4c` the material, `+0x50` the hit object), the hull at `sp+0x80` (`+8` a flag word,
-//! `+0x10` the sweep direction, air state only), the push vector at `sp+0x3a0` and the impact
-//! record (air state at `sp+0x3e0`, railslide state at `sp+0x3d0`: position, direction, normal and
-//! at `+0x30` the into-wall speed (air) or the push (railslide)); frames 0x490 and 0x470.
-//! `ComputeRailFrame`'s frame is 0xc0 (the sine at `+0x70` and the cosine at `+0x74` are filled by
-//! the helper), `ComputeEntryAngle`'s 0x90 (the rail frame answered at `sp+0`), and the
-//! constructor's 0x130: when it is not constructing the most-derived object it copies the class'
-//! two vtables into its frame (`sp+0`, 0x48 bytes; `sp+0x50`, 0xb0 bytes), adjusts their `this`
-//! deltas and leaves the rider's vtable links pointing at them, exactly as the old body does (the
-//! links dangle into the dead frame; that is observable guest state, so it stays).
+//! Buffers a register-level callee reads or fills are lent guest memory
+//! ([`ssx3_game_base::scratch::lend`]) for the time of their calls: `CollideWalls`' contact record
+//! (0x80 bytes: `+0` the hit position, `+0x10` the normal, `+0x4c` the material, `+0x50` the hit
+//! object) with the hull after it (`+8` a flag word, `+0x10` the sweep direction, air state only)
+//! for the whole sweep, the push vector for `Rider_Translate` and the impact record (position,
+//! direction, normal and at `+0x30` the into-wall speed (air) or the push (railslide)) for
+//! `Rider_HandleImpact`; `ComputeRailFrame`'s sine and cosine words (read right after the helper)
+//! and `ComputeEntryAngle`'s rail frame (read right after `ComputeRailFrame`). The constructor,
+//! when it is not constructing the most-derived object, copies the class' two vtables into lent
+//! memory (0x130 bytes, the old frame, so the copies sit where they did: `+0`, 0x48 bytes;
+//! `+0x50`, 0xb0 bytes), adjusts their `this` deltas and leaves the rider's vtable links pointing
+//! at them, exactly as the old body does (the links dangle into dead stack memory; their values
+//! are observable guest state, so they stay).
 //!
 //! Tick rate: nothing here converts. The off-rail timer's step in `CollideWalls` is a `.lit4`
 //! constant (it follows the rate with the pool), the 0.5 s limit is an immediate of the original.
@@ -46,12 +47,12 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{
     read_railslide_motion, with_ground_motion, with_railslide_motion,
 };
 use ssx3_game_base::race::{Rider, read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::{set_vbase, vbase};
 
 type R<T> = Result<T, Unwound>;
@@ -150,12 +151,13 @@ const RIDER_VT_COPY: u32 = 0x50;
 /// The `this` delta halfword of a vtable (`+8`).
 const VT_DELTA: u32 = 0x8;
 
-/// The frames of the old bodies.
-const AIR_FRAME: u32 = 0x490;
-const RS_FRAME: u32 = 0x470;
-const RAIL_FRAME: u32 = 0xc0;
-const ENTRY_FRAME: u32 = 0x90;
+/// The constructor's lent vtable copies: the old frame's size, so the dangling links keep their
+/// values.
 const CTOR_FRAME: u32 = 0x130;
+/// `CollideWalls`' lent block: the contact record, then the hull (up to `0x3a0`).
+const WALL_BLOCK: u32 = 0x3a0;
+/// The impact record handed to `Rider_HandleImpact`.
+const IMPACT_RECORD: u32 = 0x40;
 /// `CollideWalls`' buffers: the contact record (position `+0`, normal `+0x10`, material `+0x4c`),
 /// the hull, the push vector and the impact records.
 const F_HIT: u32 = 0x00;
@@ -164,15 +166,9 @@ const F_HIT_MATERIAL: u32 = 0x4c;
 const F_HULL: u32 = 0x80;
 const HULL_FLAG: u32 = 0x8;
 const HULL_DIR: u32 = 0x10;
-const F_PUSH: u32 = 0x3a0;
-const F_AIR_IMPACT: u32 = 0x3e0;
-const F_RS_IMPACT: u32 = 0x3d0;
 const IMPACT_DIR: u32 = 0x10;
 const IMPACT_NORMAL: u32 = 0x20;
 const IMPACT_LAST: u32 = 0x30;
-/// `ComputeRailFrame`'s sine and cosine words.
-const RF_SIN: u32 = 0x70;
-const RF_COS: u32 = 0x74;
 /// The sub state in which the wall collisions are skipped.
 const SUB_STATE_SKIP: u32 = 9;
 
@@ -282,17 +278,6 @@ fn vcross(a: V4, b: V4) -> V4 {
     ]
 }
 
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
-/// and fill, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// `rider->controller->vt[0x40]()` ("is human"): the call leaves the controller address in `a1`.
 fn controller_is_human(c: &mut Cpu, rider: u32) -> R<u32> {
     let ctl = rider.wrapping_add(R_CONTROLLER);
@@ -308,22 +293,33 @@ fn destroy_hull(c: &mut Cpu, hull: u32) -> R<()> {
     Ok(())
 }
 
-/// `Rider_HandleImpact(rider, &record, material, lane)`: the record is `[position, direction,
-/// normal]` and, at `+0x30`, `last`; the old body leaves the first lane of a vector in `a3`.
+/// `Rider_HandleImpact(rider, &record, material, lane)`: the record (lent) is `[position,
+/// direction, normal]` and, at `+0x30`, `last`; the old body leaves the first lane of a vector
+/// in `a3`.
 fn handle_impact(
     c: &mut Cpu,
     rider: u32,
-    record: u32,
     material: u32,
     vectors: [V4; 3],
     last: FpuF32,
     lane: u32,
 ) -> R<()> {
-    wrq(c, record, vectors[0]);
-    wrq(c, record + IMPACT_DIR, vectors[1]);
-    wrq(c, record + IMPACT_NORMAL, vectors[2]);
-    wrf(c, record + IMPACT_LAST, last);
-    gcall(c, RIDER_HANDLE_IMPACT, [rider, record, material, lane])?;
+    lend(c, IMPACT_RECORD, |c, record| {
+        wrq(c, record, vectors[0]);
+        wrq(c, record + IMPACT_DIR, vectors[1]);
+        wrq(c, record + IMPACT_NORMAL, vectors[2]);
+        wrf(c, record + IMPACT_LAST, last);
+        gcall(c, RIDER_HANDLE_IMPACT, [rider, record, material, lane])
+    })?;
+    Ok(())
+}
+
+/// `Rider_Translate(rider, &push)` with the push vector lent.
+fn translate(c: &mut Cpu, rider: u32, push: V4) -> R<()> {
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, push);
+        gcall(c, RIDER_TRANSLATE, [rider, at])
+    })?;
     Ok(())
 }
 
@@ -343,10 +339,11 @@ pub fn rider_air_state_collide_walls(c: &mut Cpu, this: u32, normal_out: u32) ->
     if sub == SUB_STATE_SKIP {
         return Ok(0);
     }
-    framed(c, AIR_FRAME, |c, buf| air_hit(c, rider, normal_out, buf))
+    lend(c, WALL_BLOCK, |c, buf| air_hit(c, rider, normal_out, buf))
 }
 
-/// The hull sweep and the response (`buf` is the old frame's `sp`) for the air state's `rider`.
+/// The hull sweep and the response (`buf` is the lent contact record, the hull after it) for the
+/// air state's `rider`.
 fn air_hit(c: &mut Cpu, rider: u32, normal_out: u32, buf: u32) -> R<u32> {
     let zero = FpuF32::ZERO;
     let hull = buf.wrapping_add(F_HULL);
@@ -370,8 +367,7 @@ fn air_hit(c: &mut Cpu, rider: u32, normal_out: u32, buf: u32) -> R<u32> {
     let push_out = lit(c, LIT_AIR_PUSH_OUT);
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let out = vscale(vscale(normal, vu(push_out)), vu(depth));
-    wrq(c, buf + F_PUSH, out);
-    gcall(c, RIDER_TRANSLATE, [rider, buf + F_PUSH])?;
+    translate(c, rider, out)?;
 
     // into = -normal . vel; moving away from the wall: nothing more.
     let normal = rdq(c, buf + F_HIT_NORMAL);
@@ -403,15 +399,7 @@ fn air_hit(c: &mut Cpu, rider: u32, normal_out: u32, buf: u32) -> R<u32> {
     let pos = rdq(c, buf + F_HIT);
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let material = rd32(c, buf + F_HIT_MATERIAL);
-    handle_impact(
-        c,
-        rider,
-        buf + F_AIR_IMPACT,
-        material,
-        [pos, dir, normal],
-        into,
-        pos[0].0,
-    )?;
+    handle_impact(c, rider, material, [pos, dir, normal], into, pos[0].0)?;
     copy_q(c, buf + F_HIT_NORMAL, normal_out);
     destroy_hull(c, hull)?;
     Ok(1)
@@ -435,11 +423,11 @@ pub fn rider_railslide_state_collide_walls(c: &mut Cpu, this: u32) -> R<()> {
     if sub == SUB_STATE_SKIP {
         return Ok(());
     }
-    framed(c, RS_FRAME, |c, buf| rs_hit(c, this, rider, buf))
+    lend(c, WALL_BLOCK, |c, buf| rs_hit(c, this, rider, buf))
 }
 
-/// The hull sweep and the response (`buf` is the old frame's `sp`) for the railslide state
-/// `this` and its `rider`.
+/// The hull sweep and the response (`buf` is the lent contact record, the hull after it) for the
+/// railslide state `this` and its `rider`.
 fn rs_hit(c: &mut Cpu, this: u32, rider: u32, buf: u32) -> R<()> {
     let zero = FpuF32::ZERO;
     let hull = buf.wrapping_add(F_HULL);
@@ -474,8 +462,7 @@ fn rs_hit(c: &mut Cpu, this: u32, rider: u32, buf: u32) -> R<()> {
     let push_out = lit(c, LIT_RS_PUSH_OUT);
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let out = vscale(vscale(normal, vu(push_out)), vu(depth));
-    wrq(c, buf + F_PUSH, out);
-    gcall(c, RIDER_TRANSLATE, [rider, buf + F_PUSH])?;
+    translate(c, rider, out)?;
     gcall(c, RIDER_BUILD_WORLD_MATRIX, [rider])?;
 
     // Back to the rail: how far did the push move the rider?
@@ -539,15 +526,7 @@ fn rs_hit(c: &mut Cpu, this: u32, rider: u32, buf: u32) -> R<()> {
     let pos = rdq(c, buf + F_HIT);
     let normal = rdq(c, buf + F_HIT_NORMAL);
     let material = rd32(c, buf + F_HIT_MATERIAL);
-    handle_impact(
-        c,
-        rider,
-        buf + F_RS_IMPACT,
-        material,
-        [pos, dir, normal],
-        push,
-        normal[0].0,
-    )?;
+    handle_impact(c, rider, material, [pos, dir, normal], push, normal[0].0)?;
     destroy_hull(c, hull)
 }
 
@@ -564,15 +543,18 @@ pub fn rider_railslide_state_compute_rail_frame(
     this: u32,
     n: u32,
 ) -> R<u32> {
-    let frame = framed(c, RAIL_FRAME, |c, buf| rail_frame(c, this, n, buf))?;
+    let frame = rail_frame(c, this, n)?;
     wrq(c, out, frame);
     Ok(out)
 }
 
-fn rail_frame(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<V4> {
-    // SinCos(angle, &sin, &cos)
+fn rail_frame(c: &mut Cpu, this: u32, n: u32) -> R<V4> {
+    // SinCos(angle, &sin, &cos), the two words lent and read back at once.
     c.f[12] = read_railslide_motion(c, this, |r| r.rail_lean_angle).to_bits();
-    gcall(c, SINCOS, [buf + RF_SIN, buf + RF_COS])?;
+    let (sin, cos) = lend(c, 0x10, |c, at| {
+        gcall(c, SINCOS, [at, at + 4])?;
+        Ok((rdf(c, at), rdf(c, at + 4)))
+    })?;
     let nz = rdf(c, n + 8);
     let threshold = lit(c, LIT_STEEP);
     let normal = rdq(c, n);
@@ -594,8 +576,6 @@ fn rail_frame(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<V4> {
         let rider_up = rider_v(c, rider, |x| x.matrix[2]);
         let a = vnormalize(vcross(rider_up, normal));
         let b = vcross(normal, a);
-        let cos = rdf(c, buf + RF_COS);
-        let sin = rdf(c, buf + RF_SIN);
         Ok(vsub(vscale(b, vu(cos)), vscale(a, vu(sin))))
     }
 }
@@ -608,13 +588,12 @@ fn rail_frame(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<V4> {
 /// turn by the numerator's sign, a negative one shifts the quadrant by a half turn), clamped to
 /// the limit and stored at `this + 0x1c`.
 pub fn rider_railslide_state_compute_entry_angle(c: &mut Cpu, this: u32, n: u32) -> R<()> {
-    framed(c, ENTRY_FRAME, |c, buf| entry_angle(c, this, n, buf))
-}
-
-fn entry_angle(c: &mut Cpu, this: u32, n: u32, buf: u32) -> R<()> {
     let zero = FpuF32::ZERO;
-    c.peek_at(&[this], |c| gcall(c, COMPUTE_RAIL_FRAME, [buf, this, n]))?;
-    let frame = rdq(c, buf);
+    // The rail frame answered through lent memory, read back at once.
+    let frame = lend(c, 0x10, |c, buf| {
+        c.peek_at(&[this], |c| gcall(c, COMPUTE_RAIL_FRAME, [buf, this, n]))?;
+        Ok(rdq(c, buf))
+    })?;
     let normal = rdq(c, n);
     let side = vcross(frame, normal);
     let rider = vbase(c, this + RS_RIDER);
@@ -677,19 +656,20 @@ fn copy_dwords(c: &mut Cpu, from: u32, to: u32, bytes: u32) {
 /// frame and the links point at the copies (with `this` deltas adjusted by the subobject offset,
 /// gcc 2.9x thunks).
 pub fn rider_ground_state_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32> {
-    framed(c, CTOR_FRAME, |c, buf| {
-        if in_charge != 0 {
-            let rider = this.wrapping_add(GS_RIDER_AT);
-            set_vbase(c, this + GS_RIDER_LINK, rider);
-            gcall(c, RIDER_CTOR, [rider, in_charge])?;
-        }
-        let rider = vbase(c, this + GS_RIDER_LINK);
-        wr32(c, rider.wrapping_add(R_SCRIPT_VT), SCRIPT_VT);
-        wr32(c, rider.wrapping_add(R_SKELETON_VT), SKELETON_VT);
-        wr32(c, rider.wrapping_add(R_CONTROLLER), RIDER_VT);
-        if in_charge == 0 {
-            // A base subobject: the vtables with their deltas moved by the subobject offset.
-            let skew = this.wrapping_sub(rider.wrapping_sub(GS_RIDER_AT));
+    if in_charge != 0 {
+        let rider = this.wrapping_add(GS_RIDER_AT);
+        set_vbase(c, this + GS_RIDER_LINK, rider);
+        gcall(c, RIDER_CTOR, [rider, in_charge])?;
+    }
+    let rider = vbase(c, this + GS_RIDER_LINK);
+    wr32(c, rider.wrapping_add(R_SCRIPT_VT), SCRIPT_VT);
+    wr32(c, rider.wrapping_add(R_SKELETON_VT), SKELETON_VT);
+    wr32(c, rider.wrapping_add(R_CONTROLLER), RIDER_VT);
+    if in_charge == 0 {
+        // A base subobject: the vtables with their deltas moved by the subobject offset, copied
+        // into lent memory the rider's links keep pointing at.
+        let skew = this.wrapping_sub(rider.wrapping_sub(GS_RIDER_AT));
+        lend(c, CTOR_FRAME, |c, buf| {
             copy_dwords(c, SCRIPT_VT, buf, SCRIPT_VT_SIZE);
             wr32(c, rider.wrapping_add(R_SCRIPT_VT), buf);
             let delta = (c.lhu(SCRIPT_VT.wrapping_add(VT_DELTA)) as u32).wrapping_add(skew);
@@ -699,14 +679,14 @@ pub fn rider_ground_state_ctor(c: &mut Cpu, this: u32, in_charge: u32) -> R<u32>
             let delta = (c.lhu(RIDER_VT.wrapping_add(VT_DELTA)) as u32).wrapping_add(skew);
             c.sh(copy.wrapping_add(VT_DELTA), delta as u64);
             wr32(c, rider.wrapping_add(R_CONTROLLER), copy);
-        }
-        with_ground_motion(c, this, |g| {
-            g.ai_tick_on_lose_focus = 0;
-            g.ai_tick_on_gain_focus = 0;
         });
-        with_rider(c, rider, |x| x.chatter_mag = 0.0);
-        Ok(this)
-    })
+    }
+    with_ground_motion(c, this, |g| {
+        g.ai_tick_on_lose_focus = 0;
+        g.ai_tick_on_gain_focus = 0;
+    });
+    with_rider(c, rider, |x| x.chatter_mag = 0.0);
+    Ok(this)
 }
 
 // --- Adapters. ---------------------------------------------------------------------------------
@@ -788,6 +768,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 
 #[cfg(test)]
 mod tests {
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
     // The raw layouts of the typed parts the fixtures write.
     const RS_ANGLE: u32 = 0x10;
@@ -817,9 +798,6 @@ mod tests {
     const R_HINT: u32 = 0x868;
     const R_WALLS: u32 = 0xaa0;
 
-    /// The test machine's stack pointer at entry.
-    const STACK: u32 = crate::difftest::SP;
-
     /// The state, the rider, the wall record, the logs the fakes write.
     const THIS: u32 = DATA + 0x1_0000;
     const RIDER: u32 = DATA + 0x1_1000;
@@ -839,6 +817,8 @@ mod tests {
     const FRAMEQ: u32 = DATA + 0x1_5600;
     const NVEC: u32 = DATA + 0x1_5700;
     const OUTQ: u32 = DATA + 0x1_5800;
+    /// The contact record the fake overlap query copies (0x54 bytes).
+    const HITREC: u32 = DATA + 0x1_6000;
     /// The ground state constructor's objects: the state and, for a base subobject, the rider
     /// it is linked to.
     const CTHIS: u32 = DATA + 0x2_0000;
@@ -929,6 +909,12 @@ mod tests {
         fake_find s11 OVERRIDE_003342D0 f_003342d0__generated 0x0033_42d0 |c| {
             let hull = c.g[A1][0] as u32;
             snap(c, hull, 0x10, 1);
+            // The contact record: copied from the fixture into the caller's buffer.
+            let rec = c.g[A2][0] as u32;
+            for i in 0..0x15 {
+                let w = c.bus.read32(HITREC + 4 * i);
+                c.bus.write32(rec + 4 * i, w);
+            }
             c.f[0] = next(c, K_DEPTH);
             answer(c, 0)
         };
@@ -1102,8 +1088,8 @@ mod tests {
         );
         let vel = vec3w(&mut r, vel);
         put_vec(c, RIDER + R_VEL, vel);
-        // The contact record the fake overlap query leaves in the old frame.
-        let rec = STACK - AIR_FRAME;
+        // The contact record the fake overlap query copies into the caller's buffer.
+        let rec = HITREC;
         let pos = rand_vec(&mut r);
         put_vec(c, rec + F_HIT, pos);
         let n = vec3w(&mut r, normal);
@@ -1251,7 +1237,7 @@ mod tests {
                 [-0.6, 0.0, 0.8],
             ],
         );
-        let rec = STACK - RS_FRAME;
+        let rec = HITREC;
         let hit = rand_vec(&mut r);
         put_vec(c, rec + F_HIT, hit);
         let n = vec3w(&mut r, normal);

@@ -8,8 +8,8 @@
 //! the root-motion poses, the track delta, the scaled and rotated vectors. Only the buffers a
 //! register-level callee fills (the animation lookup's two answers, the sampled pose and its
 //! input, the root transform handed to the orientation offset, the Euler quaternion and the
-//! bound-box vector) live in one scratch frame below `sp`, each region as large as the callee's
-//! write.
+//! bound-box vector) are lent guest memory ([`ssx3_game_base::scratch::lend`]) for the calls that
+//! take them, each as large as the callee's write; what a callee fills is read back right after.
 //!
 //! Floats: the FPU code (`mul.s`, `sub.s`, `neg.s`, `div.s`, the compares, the unsigned
 //! conversion) goes through [`FpuF32`] in the old operation order; the VU0 macro code (the
@@ -28,13 +28,13 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::{local_pose_entry, skel_bone};
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::inseq_state::read_object_entry;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 type V4 = [VuF32; 4];
@@ -141,17 +141,13 @@ const SEQUENCE: u32 = 2;
 const SEQ_EVENTS: u32 = 0xb0;
 const PART: u32 = 0xb;
 
-// The scratch frame (offsets from its base): the sampled pose (0x50 bytes) and the root
-// transform's output (0x20), the transform handed to the orientation offset (0x20), the Euler
-// quaternion (0x10, with room), the bound-box vector (0x10) and the lookup's two answers.
-const FR_BUF: u32 = 0;
-const FR_POSE: u32 = 0x50;
-const FR_XF: u32 = 0x70;
-const FR_EULER: u32 = 0x90;
-const FR_BOUNDS: u32 = 0xb0;
-const FR_ANIM_ID: u32 = 0xc0;
-const FR_SOURCE_ID: u32 = 0xc8;
-const FRAME: u32 = 0xe0;
+// The lent buffers: the sampled pose (0x50 bytes) and the root transform's output (0x20, after
+// it), the transform handed to the orientation offset (0x20), the Euler quaternion and the
+// bound-box vector (0x10 each), the lookup's two answers (a word and a byte at `+8`).
+const POSE_BUF: u32 = 0x50;
+const POSE_BLOCK: u32 = 0x70;
+const XF_BLOCK: u32 = 0x20;
+const SOURCE_ID: u32 = 0x8;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -273,17 +269,6 @@ fn conjugate(q: V4) -> V4 {
     [n(q[0]), n(q[1]), n(q[2]), q[3]]
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Rider_ApplyScriptTrack. -------------------------------------------------------------------
 
 /// The new main animation's root motion (the start pose of the animation `s4`, sampled at `t`):
@@ -291,20 +276,17 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// pose, the rider's transform combined with `y` (rotations about the pivot, the inverse's
 /// position scaled by -1), the world matrix rebuilt, and `inverse(y)` handed to the rider
 /// animation's orientation offset.
-fn root_motion(c: &mut Cpu, fr: u32, rider: u32, s4: u32, t: FpuF32) -> R<()> {
-    let anim = read_rider(c, rider, |r| r.rider_anim);
-    c.f[12] = t.0;
-    gcall(
-        c,
-        SAMPLE_ANIM_POSE,
-        [fr.wrapping_add(FR_BUF), anim, ANIM_BANK, s4],
-    )?;
-    let model = read_rider(c, rider, |r| r.anim_model);
-    gcall(
-        c,
-        MODEL_ROOT_XFORM,
-        [fr.wrapping_add(FR_POSE), model, fr.wrapping_add(FR_BUF), 0],
-    )?;
+fn root_motion(c: &mut Cpu, rider: u32, s4: u32, t: FpuF32) -> R<()> {
+    // The sampled pose and the root transform (lent), the transform read back at once.
+    let (pose_p, pose_q) = lend(c, POSE_BLOCK, |c, buf| {
+        let pose = buf.wrapping_add(POSE_BUF);
+        let anim = read_rider(c, rider, |r| r.rider_anim);
+        c.f[12] = t.0;
+        gcall(c, SAMPLE_ANIM_POSE, [buf, anim, ANIM_BANK, s4])?;
+        let model = read_rider(c, rider, |r| r.anim_model);
+        gcall(c, MODEL_ROOT_XFORM, [pose, model, buf, 0])?;
+        Ok((rdq(c, pose), rdq(c, pose.wrapping_add(0x10))))
+    })?;
 
     // The hips node: its local position scaled by the model's scale, its local rotation.
     let (model, hips) = read_rider(c, rider, |r| (r.anim_model, r.bone_hips as u32));
@@ -329,8 +311,6 @@ fn root_motion(c: &mut Cpu, fr: u32, rider: u32, s4: u32, t: FpuF32) -> R<()> {
     let node_q = local_rot.map(VuF32);
 
     // The sampled root transform and its inverse.
-    let pose_p = rdq(c, fr.wrapping_add(FR_POSE));
-    let pose_q = rdq(c, fr.wrapping_add(FR_POSE + 0x10));
     let inv_q = conjugate(pose_q);
     let pivot = rdq(c, PIVOT);
     let minus_one = VuF32(MINUS_ONE);
@@ -356,10 +336,12 @@ fn root_motion(c: &mut Cpu, fr: u32, rider: u32, s4: u32, t: FpuF32) -> R<()> {
     // inverse(y) to the orientation offset (position at +0, rotation at +0x10).
     let inv_yq = conjugate(y_q);
     let inv_yp = vadd(vscale(q_rotate(inv_yq, vsub(y_p, pivot)), minus_one), pivot);
-    wrq(c, fr.wrapping_add(FR_XF), inv_yp);
-    wrq(c, fr.wrapping_add(FR_XF + 0x10), inv_yq);
     let anim = read_rider(c, rider, |r| r.rider_anim);
-    gcall(c, CHANGE_ORIENT_OFFSET, [anim, fr.wrapping_add(FR_XF)])?;
+    lend(c, XF_BLOCK, |c, xf| {
+        wrq(c, xf, inv_yp);
+        wrq(c, xf.wrapping_add(0x10), inv_yq);
+        gcall(c, CHANGE_ORIENT_OFFSET, [anim, xf])
+    })?;
     Ok(())
 }
 
@@ -390,7 +372,7 @@ fn main_anim(c: &mut Cpu, info: u32) -> MainAnim {
 /// The frame's new main animation (it starts on this frame): look it up, the root motion, the
 /// start-gate offsets, the heading flip, then play it at its speed from its start time, set the
 /// track time and update.
-fn new_animation(c: &mut Cpu, fr: u32, rider: u32, info: MainAnim, curr: FpuF32) -> R<()> {
+fn new_animation(c: &mut Cpu, rider: u32, info: MainAnim, curr: FpuF32) -> R<()> {
     let custom = info.custom;
     // The start time in seconds (f22 of the old body).
     let step = lit(c, LIT_RATE_STEP);
@@ -398,22 +380,20 @@ fn new_animation(c: &mut Cpu, fr: u32, rider: u32, info: MainAnim, curr: FpuF32)
 
     c.f[12] = curr.0;
     let object = info.object;
-    gcall(
-        c,
-        GET_ANIM_INFO,
-        [
-            rider.wrapping_add(R_SCRIPT_OBJ),
-            object,
-            fr.wrapping_add(FR_ANIM_ID),
-            fr.wrapping_add(FR_SOURCE_ID),
-        ],
-    )?;
-    let anim_id = rd32(c, fr.wrapping_add(FR_ANIM_ID));
-    let source_id = c.lbu(fr.wrapping_add(FR_SOURCE_ID)) as u32;
+    // The animation id and source id the lookup answers through two lent words.
+    let (anim_id, source_id) = lend(c, 0x10, |c, at| {
+        let source_at = at.wrapping_add(SOURCE_ID);
+        gcall(
+            c,
+            GET_ANIM_INFO,
+            [rider.wrapping_add(R_SCRIPT_OBJ), object, at, source_at],
+        )?;
+        Ok((rd32(c, at), c.lbu(source_at) as u32))
+    })?;
     let s4 = (anim_id << 8) | source_id;
 
     if rd8_set(c, custom.wrapping_add(CU_ALIGN_BODY)) {
-        root_motion(c, fr, rider, s4, start_time)?;
+        root_motion(c, rider, s4, start_time)?;
     }
 
     // The drift flag (start gate): the knee slew to the charge angle, the rider pushed forward
@@ -481,7 +461,7 @@ fn new_animation(c: &mut Cpu, fr: u32, rider: u32, info: MainAnim, curr: FpuF32)
 /// (`EulerToQuat(z, y, x)` premultiplied); world matrix, animation tick, skeleton; the
 /// board-root bone's velocity when flagged; the velocity per second when `dt > 0`; the
 /// controller's model events 0 and 1.
-fn follow_track(c: &mut Cpu, fr: u32, rider: u32, frame: u32, dt: FpuF32) -> R<()> {
+fn follow_track(c: &mut Cpu, rider: u32, frame: u32, dt: FpuF32) -> R<()> {
     let new_track = [
         VuF32(rd32(c, frame.wrapping_add(F_POS))),
         VuF32(rd32(c, frame.wrapping_add(F_POS + 4))),
@@ -530,8 +510,10 @@ fn follow_track(c: &mut Cpu, fr: u32, rider: u32, frame: u32, dt: FpuF32) -> R<(
     c.f[12] = (new_z - old_z).0;
     c.f[13] = (new_y - old_y).0;
     c.f[14] = (new_x - old_x).0;
-    gcall(c, QUAT_FROM_EULER, [rider, fr.wrapping_add(FR_EULER)])?;
-    let turn = rdq(c, fr.wrapping_add(FR_EULER));
+    let turn = lend(c, 0x10, |c, at| {
+        gcall(c, QUAT_FROM_EULER, [rider, at])?;
+        Ok(rdq(c, at))
+    })?;
     with_rider(c, rider, |r| {
         r.rotation = floats(q_mul(turn, lanes(r.rotation)))
     });
@@ -618,37 +600,37 @@ pub fn rider_apply_script_track(
     curr: FpuF32,
     dt: FpuF32,
 ) -> R<()> {
-    framed(c, FRAME, |c, fr| {
-        if events & 1 != 0 {
-            if rd32(c, frame.wrapping_add(F_NUM_MAIN)) == 0 {
-                return Ok(());
-            }
-            let info = rd32(c, frame.wrapping_add(F_MAIN_ANIM));
-            let info = main_anim(c, info);
-            let start = FpuF32::from_i32(info.start_frame);
-            if !start.eq_s(curr) {
-                return Ok(());
-            }
-            new_animation(c, fr, rider, info, curr)?;
-        } else if events & 2 != 0 && rd32(c, frame.wrapping_add(F_NUM_MAIN)) == 0 {
-            c.f[12] = MINUS_ONE;
-            let anim = read_rider(c, rider, |r| r.rider_anim);
-            gcall(c, ANIM_PLAY, [anim, ANIM_END, 0])?;
+    if events & 1 != 0 {
+        if rd32(c, frame.wrapping_add(F_NUM_MAIN)) == 0 {
+            return Ok(());
         }
+        let info = rd32(c, frame.wrapping_add(F_MAIN_ANIM));
+        let info = main_anim(c, info);
+        let start = FpuF32::from_i32(info.start_frame);
+        if !start.eq_s(curr) {
+            return Ok(());
+        }
+        new_animation(c, rider, info, curr)?;
+    } else if events & 2 != 0 && rd32(c, frame.wrapping_add(F_NUM_MAIN)) == 0 {
+        c.f[12] = MINUS_ONE;
+        let anim = read_rider(c, rider, |r| r.rider_anim);
+        gcall(c, ANIM_PLAY, [anim, ANIM_END, 0])?;
+    }
 
-        follow_track(c, fr, rider, frame, dt)?;
+    follow_track(c, rider, frame, dt)?;
 
-        // The bounds: the hips bone at the rider's height, then the sphere tree.
-        let (model, hips, height) = read_rider(c, rider, |r| {
-            (r.anim_model, r.bone_hips as u32, r.position[2])
-        });
-        let mut p = bone_position(c, model, hips);
-        p[2] = VuF32::from_f32(height);
-        wrq(c, fr.wrapping_add(FR_BOUNDS), p);
-        gcall(c, UPDATE_BOUNDS, [rider, fr.wrapping_add(FR_BOUNDS)])?;
-        gcall(c, UPDATE_SPHERE_TREE, [rider])?;
-        Ok(())
-    })
+    // The bounds: the hips bone at the rider's height, then the sphere tree.
+    let (model, hips, height) = read_rider(c, rider, |r| {
+        (r.anim_model, r.bone_hips as u32, r.position[2])
+    });
+    let mut p = bone_position(c, model, hips);
+    p[2] = VuF32::from_f32(height);
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, p);
+        gcall(c, UPDATE_BOUNDS, [rider, at])
+    })?;
+    gcall(c, UPDATE_SPHERE_TREE, [rider])?;
+    Ok(())
 }
 
 fn a_rider_apply_script_track(c: &mut Cpu) {
@@ -677,6 +659,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
     const M_BONES: u32 = 0x2c;
     const M_SCALE: u32 = 0x140;
     // The rider's raw offsets the fixture writes and compares (the code reads `race::Rider`).

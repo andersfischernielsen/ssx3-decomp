@@ -18,8 +18,7 @@
 //! `min.s`/`max.s` keep the operand order of the old code.
 //!
 //! The stick axes the old body keeps on its stack (the `float[2]` `Input_QuantizeStickDirection`
-//! rewrites) are two locals, copied to a 16-byte buffer below `sp` for that one call (the old
-//! frame keeps its saved registers from `sp + 0x10` up). `f12` and `f13` are set exactly where the
+//! rewrites) are two locals, copied to lent guest memory (`scratch::lend`) for that one call. `f12` and `f13` are set exactly where the
 //! old body set them (the quantizer, the spin direction, the arctangent sites, the metrix amounts
 //! and boosts, `AnimController_PlayAnim`), and nowhere else: later callees see the stale value the
 //! old body left. The two arctangent kinds differ in that: the stick angle site leaves `f12` alone
@@ -39,7 +38,7 @@ use crate::abi::arg;
 use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
-use ssx3_ee_rt::cpu::{reg::*, sx};
+use ssx3_ee_rt::cpu::reg::*;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_handler::{SpinControl, read_spin_control, with_spin_control};
@@ -346,17 +345,6 @@ fn set_speed(c: &mut Cpu, rider: u32, spin: bool, v: FpuF32) {
 /// A word at `gp + off` (a `.lit4` float or a tuning word).
 fn lit(c: &mut Cpu, off: i32) -> FpuF32 {
     FpuF32(rd32(c, GP_BASE.wrapping_add(off as u32)))
-}
-
-/// Run `f` with a frame of `size` bytes below `sp` (the buffer a register-level callee fills);
-/// `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// A signed bit field: `(word << shl) >> shr` (arithmetic).
@@ -1107,7 +1095,8 @@ pub fn rider_spin_sub_handle_input(c: &mut Cpu, this: u32, pad: u32) -> R<()> {
     {
         c.f[12] = lit(c, L_QUANTIZE_ANGLE).0;
         c.f[13] = ZERO.0;
-        (flip, spin) = framed(c, 0x10, |c, buf| {
+        // The two stick values go to the quantizer by address (it reads and rewrites them).
+        (flip, spin) = ssx3_game_base::scratch::lend(c, 8, |c, buf| -> R<(FpuF32, FpuF32)> {
             wrf(c, buf, flip);
             wrf(c, buf + 4, spin);
             gcall(c, INPUT_QUANTIZE_STICK_DIRECTION, [rider, buf, buf + 4])?;
@@ -1312,6 +1301,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::difftest::Portable as _;
 
     const MODE: u32 = 0x0;

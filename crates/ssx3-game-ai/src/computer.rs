@@ -257,17 +257,6 @@ fn vcross(a: V4, b: V4) -> V4 {
     ]
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The 6-bit steering field of `x`: `(int)x & 0x3f` (`cvt.w.s` truncates toward zero).
 fn steer_bits(x: FpuF32) -> u32 {
     x.to_i32() as u32 & 0x3f
@@ -453,11 +442,11 @@ fn put_steer(c: &mut Cpu, input: u32, x: FpuF32) {
 /// the board-press countdown and then resolves the jump state through the rival's path
 /// interface.
 ///
-/// The frame the old body gave its callees is a 0x70 byte stack frame: the steer target quad at
-/// `+0`, the speed marker's out word at `+0x10`, the board-press marker's at `+0x14`, the five out
+/// The callees fill and read 0x30 bytes of lent guest memory: the steer target quad at `+0`, the
+/// speed marker's out word at `+0x10`, the board-press marker's at `+0x14`, the five out
 /// pointers of the jump marker finder at `+0x18..+0x2c` and the selected rider's at `+0x2c`.
 pub fn computer_actor_rider_cruise_follow_path(c: &mut Cpu, rider: u32, input: u32) -> R<()> {
-    framed(c, 0x70, |c, buf| cruise(c, rider, input, buf))
+    ssx3_game_base::scratch::lend(c, 0x30, |c, buf| cruise(c, rider, input, buf))
 }
 
 fn cruise(c: &mut Cpu, rider: u32, input: u32, buf: u32) -> R<()> {

@@ -4,8 +4,8 @@
 //! The rider and the ground state it fills (poly id, normal, contact point, surface type, the
 //! forward/side frame, the audio levels) go through the typed `race::Rider`. The ray's two ends
 //! (lent to the ray constructor), the ray and the hit record (both filled by register-level
-//! callees and read back) live in one scratch frame of the old frame's size (`0x210`, at the same
-//! place below `sp`); every other temporary of the old body (it round-tripped each vector, the
+//! callees and read back) are one block of lent guest memory
+//! ([`ssx3_game_base::scratch::lend`]); every other temporary of the old body (it round-tripped each vector, the
 //! ray's centre included, through its stack frame) is a Rust value.
 //!
 //! The probed position comes by value through [`rider_probe_ground_at`] (typed callers: the
@@ -34,10 +34,10 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim_model::read_model;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -71,22 +71,22 @@ const BASE_SLOT_VELOCITY: u32 = 0x10 / 8;
 const OBJ_POLY: u32 = 0x150;
 const OBJ_FLAGS: u32 = 0xa;
 
-/// The scratch frame: the ray's low end (`+0x10`) and high end (`+0x20`) (the old body also kept
-/// the centre at `+0x00`; it is a Rust value now), the hit record (`+0x50`: contact point, normal
-/// at `+0x60`, ground velocity at `+0x70`, surface type at `+0x9c`, hit object at `+0xa4`, two
-/// floats at `+0xbc` and `+0xc0`) and the ray itself (`+0xd0`). The old body's frame is `0x210`
-/// bytes; the ray constructor writes into it.
-const FRAME: u32 = 0x210;
-const F_LOW: u32 = 0x10;
-const F_HIGH: u32 = 0x20;
-const F_HIT: u32 = 0x50;
-const F_HIT_NORMAL: u32 = 0x60;
-const F_HIT_VELOCITY: u32 = 0x70;
-const F_HIT_SURFACE: u32 = 0x9c;
-const F_HIT_OBJ: u32 = 0xa4;
-const F_HIT_U: u32 = 0xbc;
-const F_HIT_V: u32 = 0xc0;
-const F_RAY: u32 = 0xd0;
+/// The lent block: the ray's low end (`+0`) and high end (`+0x10`) (the old body also kept the
+/// centre in its frame; it is a Rust value now), the hit record (`+0x20`, 0x80 bytes: contact
+/// point, normal at `+0x10`, ground velocity at `+0x20`, surface type at `+0x4c`, hit object at
+/// `+0x54`, two floats at `+0x6c` and `+0x70`) and the ray itself (`+0xa0`, the 0xb0 bytes the
+/// ray constructor writes).
+const BLOCK: u32 = 0x150;
+const F_LOW: u32 = 0x00;
+const F_HIGH: u32 = 0x10;
+const F_HIT: u32 = 0x20;
+const F_RAY: u32 = 0xa0;
+const HIT_NORMAL: u32 = 0x10;
+const HIT_VELOCITY: u32 = 0x20;
+const HIT_SURFACE: u32 = 0x4c;
+const HIT_OBJ: u32 = 0x54;
+const HIT_U: u32 = 0x6c;
+const HIT_V: u32 = 0x70;
 
 /// `.lit4` words (`gp`-relative): the braking scale (0.0036), the speed scale (0.00072) and
 /// the board level (0.3).
@@ -185,17 +185,6 @@ fn ground_frame(c: &mut Cpu, r: u32, up: V4, n: V4) {
     });
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- Rider_ProbeGround. ------------------------------------------------------------------------
 
 /// `void Rider_ProbeGround(cRider* self, const Vec4* pos)` (0x1242b0): cast a ray along the
@@ -226,7 +215,8 @@ enum Pos {
 }
 
 fn probe_ground(c: &mut Cpu, r: u32, pos: Pos) -> R<()> {
-    framed(c, FRAME, |c, buf| {
+    lend(c, BLOCK, |c, buf| {
+        let hit = buf + F_HIT;
         // speed = |GetVelocity()| (vtable slot of the rider's physics base; `a1` is the base).
         let base = r.wrapping_add(R_BASE);
         let vel_at = gvcall(c, base, 0, BASE_SLOT_VELOCITY, &[base])?;
@@ -262,19 +252,19 @@ fn probe_ground(c: &mut Cpu, r: u32, pos: Pos) -> R<()> {
             [buf + F_RAY, buf + F_LOW, buf + F_HIGH, RAY_MASK],
         )?;
         let list = read_rider(c, r, |x| x.overlap_list);
-        gcall(c, FIND_CLOSEST_CONTACT, [list, buf + F_RAY, buf + F_HIT, 0])?;
+        gcall(c, FIND_CLOSEST_CONTACT, [list, buf + F_RAY, hit, 0])?;
         let dist = FpuF32(c.f[0]);
         with_rider(c, r, |x| x.last_ground_normal = x.ground_normal);
 
         // The hit object (poly id, the two floats, flags halfword), or no poly.
         let mut hit_obj = false;
         if ZERO.lt(dist) {
-            let obj = rd32(c, buf + F_HIT_OBJ);
+            let obj = rd32(c, hit + HIT_OBJ);
             if obj != 0 {
                 hit_obj = true;
                 let poly = rd32(c, obj.wrapping_add(OBJ_POLY));
-                let u = rd32(c, buf + F_HIT_U);
-                let v = rd32(c, buf + F_HIT_V);
+                let u = rd32(c, hit + HIT_U);
+                let v = rd32(c, hit + HIT_V);
                 let flags = c.lhu(obj.wrapping_add(OBJ_FLAGS)) as u16;
                 with_rider(c, r, |x| {
                     x.ground_poly_id = poly;
@@ -313,22 +303,22 @@ fn probe_ground(c: &mut Cpu, r: u32, pos: Pos) -> R<()> {
                 read_rider(c, r, |x| (x.nis_show_board_visual_fx, x.on_ground_nis));
             if spray_enabled != 0 && grounded == 0 {
                 let obj = read_rider(c, r, |x| x.rider_handler);
-                let vel = rdq(c, buf + F_HIT_VELOCITY);
+                let vel = rdq(c, hit + HIT_VELOCITY);
                 let level = VuF32::sqrt(vdot(vel, vel));
-                let surface = rd32(c, buf + F_HIT_SURFACE);
+                let surface = rd32(c, hit + HIT_SURFACE);
                 c.f[12] = level.0;
                 gcall(
                     c,
                     TRIGGER_DYNAMIC_SPRAY,
-                    [obj, buf + F_HIT, buf + F_HIT_NORMAL, surface],
+                    [obj, hit, hit + HIT_NORMAL, surface],
                 )?;
             }
             // Grounded; the surface type (-1 -> 0).
-            let surface = rd32(c, buf + F_HIT_SURFACE);
+            let surface = rd32(c, hit + HIT_SURFACE);
             // Normal, contact point and ground velocity from the hit; the ground frame.
-            let hit_normal = rdq(c, buf + F_HIT_NORMAL);
-            let hit_point = rdq(c, buf + F_HIT);
-            let hit_velocity = rdq(c, buf + F_HIT_VELOCITY);
+            let hit_normal = rdq(c, hit + HIT_NORMAL);
+            let hit_point = rdq(c, hit);
+            let hit_velocity = rdq(c, hit + HIT_VELOCITY);
             let up = with_rider(c, r, |x| {
                 x.on_ground_nis = 1;
                 x.surface_type = if surface == u32::MAX {
@@ -343,7 +333,7 @@ fn probe_ground(c: &mut Cpu, r: u32, pos: Pos) -> R<()> {
             });
             ground_frame(c, r, up, hit_normal);
             // Height above ground: (centre - contact) . normal.
-            let contact = rdq(c, buf + F_HIT);
+            let contact = rdq(c, hit);
             let diff = vsub(centre, contact);
             let (n, prev) = read_rider(c, r, |x| {
                 (lanes(x.ground_normal), FpuF32::from_f32(x.last_speed))
@@ -395,6 +385,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] =
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
     /// The model's half width (`+0x140`).
     const M_HALF_WIDTH: u32 = 0x140;
     // The rider's raw offsets the fixture writes and compares (the code reads `race::Rider`).
@@ -445,6 +436,17 @@ mod tests {
     const GET_VELOCITY: u32 = 0x0011_fee8;
     /// The difftest stack constant (the register index is `SP` in the parent module).
     const STACK: u32 = crate::difftest::SP;
+    /// The hit record the fake contact query copies into the caller's buffer (0x80 bytes).
+    const HITSRC: u32 = DATA + 0x2_7000;
+
+    /// A stack pointer (the two sides lay their buffers out differently) as one marker.
+    fn np(v: u32) -> u32 {
+        if (STACK.wrapping_sub(0x4000)..STACK).contains(&v) {
+            0x5757_0000
+        } else {
+            v
+        }
+    }
 
     fn rec_words(c: &mut Cpu, words: &[u32]) {
         let mut p = c.bus.read32(REC_NEXT);
@@ -493,13 +495,18 @@ mod tests {
         fake_ctor s11 OVERRIDE_0032E100 f_0032e100__generated |c| {
             let (a0, a1, a2, a3, f12) =
                 (reg32(c, A0), reg32(c, A1), reg32(c, A2), reg32(c, A3), c.f[12]);
-            rec_words(c, &[2, a0, a1, a2, a3, f12]);
+            rec_words(c, &[2, np(a0), np(a1), np(a2), a3, f12]);
             a0
         }
         fake_closest s11 OVERRIDE_003342D0 f_003342d0__generated |c| {
             let (a0, a1, a2, a3, f12) =
                 (reg32(c, A0), reg32(c, A1), reg32(c, A2), reg32(c, A3), c.f[12]);
-            rec_words(c, &[3, a0, a1, a2, a3, f12]);
+            rec_words(c, &[3, a0, np(a1), np(a2), a3, f12]);
+            // The hit record, copied from the fixture.
+            for i in 0..0x20 {
+                let w = c.bus.read32(HITSRC + 4 * i);
+                c.bus.write32(a2 + 4 * i, w);
+            }
             // The distance is the callee's float result.
             c.f[0] = c.bus.read32(FX_DIST);
             0
@@ -507,7 +514,7 @@ mod tests {
         fake_spray s00 OVERRIDE_00111AA0 f_00111aa0__generated |c| {
             let (a0, a1, a2, a3, f12) =
                 (reg32(c, A0), reg32(c, A1), reg32(c, A2), reg32(c, A3), c.f[12]);
-            rec_words(c, &[4, a0, a1, a2, a3, f12]);
+            rec_words(c, &[4, a0, np(a1), np(a2), a3, f12]);
             0
         }
     }
@@ -651,24 +658,23 @@ mod tests {
         c.bus.write32(GAME_GP - LIT_BOARD_LEVEL, 0.3f32.to_bits());
         put_words(c, DEFAULT_NORMAL, &up_vec);
         put_words(c, DEFAULT_GROUND_VELOCITY, &[0, 0, 0x3f80_0000, 0]);
-        // The hit record the query fills (in the caller's frame).
-        let frame = STACK - FRAME;
+        // The hit record the query fills (copied by the fake into the caller's buffer).
         for i in 0..0x20 {
-            c.bus.write32(frame + F_HIT + 4 * i, r.f32(5.0));
+            c.bus.write32(HITSRC + 4 * i, r.f32(5.0));
         }
         if degenerate {
-            put_words(c, frame + F_HIT_NORMAL, &up_vec);
+            put_words(c, HITSRC + HIT_NORMAL, &up_vec);
         }
         c.bus.write32(HIT_OBJ + OBJ_POLY, r.next_u32());
         c.bus.write16(HIT_OBJ + OBJ_FLAGS, r.next_u32() as u16);
         let obj = if seed / 3 % 4 == 0 { 0 } else { HIT_OBJ };
-        c.bus.write32(frame + F_HIT_OBJ, obj);
+        c.bus.write32(HITSRC + HIT_OBJ, obj);
         let surface = match seed / 5 % 3 {
             0 => u32::MAX,
             1 => 0,
             _ => r.next_u32() % 8,
         };
-        c.bus.write32(frame + F_HIT_SURFACE, surface);
+        c.bus.write32(HITSRC + HIT_SURFACE, surface);
         c.g[A0][0] = sx(RIDER);
         c.g[A1][0] = sx(POS);
     }

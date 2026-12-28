@@ -9,7 +9,7 @@
 //! address with every argument register the old body left set for them (the owner's contact
 //! method gets the owner in `a2`; the bounce and the sound call get the surface in `a1` / `a2`).
 //! The buffers they fill or read (the 64 contacts, the collision hull, the contact and the impact
-//! record) live in a scratch frame below `sp` of the size the old body's frame gave them.
+//! record) are lent guest memory (`scratch::lend`).
 //!
 //! Floats: FPU arithmetic and compares go through [`FpuF32`], the VU0 macro code (vector add,
 //! subtract, scale by a register, the four-lane dot product, `sqrt`, `rsqrt` and `div` into Q)
@@ -27,10 +27,10 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{RAILSLIDE_MOTION, read_railslide_motion};
 use ssx3_game_base::race::{read_rider, read_sphere_tree, with_rider};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -129,13 +129,9 @@ const MINUS_ONE: VuF32 = VuF32(0xbf80_0000);
 const STATE_GRINDING: u32 = 4;
 const SUB_STATE_SKIP: u32 = 9;
 
-/// The scratch frame of `Rider_FindWallContact` (the old frame's locals reached 0x2030): the 64
-/// contact records `OverlapList_CollideObjects` fills, from `sp`.
-const FIND_FRAME: u32 = 0x20a0;
-/// The scratch frame of `Rider_HandleWallCollision` (the old frame's locals reached 0x430): the
-/// contact (`sp`, 0x80 bytes), the impact record (`sp+0x80`, 0x40 bytes) and the collision hull
-/// (`sp+0xc0`, 0x320 bytes).
-const WALL_FRAME: u32 = 0x4a0;
+/// The guest memory `Rider_HandleWallCollision` lends: the contact (`+0`, 0x80 bytes), the impact
+/// record (`+0x80`, 0x40 bytes) and the collision hull (`+0xc0`, 0x320 bytes).
+const WALL_LENT: u32 = 0x3e0;
 const FR_CONTACT: u32 = 0x00;
 const FR_IMPACT: u32 = 0x80;
 const FR_HULL: u32 = 0xc0;
@@ -244,17 +240,6 @@ fn copy_record(c: &mut Cpu, from: u32, to: u32, len: u32) {
     }
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Call the method in slot `slot` of the owner's table (`owner + 0xc`): `this = owner + delta`,
 /// then `rest`.
 fn owner_call(c: &mut Cpu, owner: u32, slot: u32, rest: &[u32]) -> R<u32> {
@@ -354,7 +339,8 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// wall normals when there are several contacts and the sum is longer than the threshold, tell
 /// the surface's owner, and return the picked contact's depth.
 pub fn rider_find_wall_contact(c: &mut Cpu, r: u32, hull: u32, out: u32) -> R<FpuF32> {
-    framed(c, FIND_FRAME, |c, buf| {
+    // The 64 contact records `OverlapList_CollideObjects` fills.
+    lend(c, MAX_CONTACTS * CONTACT_SIZE, |c, buf| {
         find_wall_contact(c, r, hull, out, buf)
     })
 }
@@ -506,7 +492,7 @@ pub fn rider_handle_wall_collision(c: &mut Cpu, r: u32, ground: u32) -> R<()> {
     if sub == SUB_STATE_SKIP {
         return Ok(());
     }
-    framed(c, WALL_FRAME, |c, buf| wall_collision(c, r, ground, buf))
+    lend(c, WALL_LENT, |c, buf| wall_collision(c, r, ground, buf))
 }
 
 fn wall_collision(c: &mut Cpu, r: u32, ground: u32, buf: u32) -> R<()> {
@@ -647,6 +633,9 @@ mod tests {
     /// The sphere tree's `+0x10` is the centre.
     const TREE_CENTER: u32 = 0x10;
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
+    /// The old body's frame of `Rider_HandleWallCollision` (its impact record at `+0x80`).
+    const WALL_FRAME: u32 = 0x4a0;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, SP as TEST_SP, elf_image};
 
@@ -725,6 +714,16 @@ mod tests {
         c.bus.write32(REC_NEXT, p);
     }
 
+    /// A pointer into the stack window as one token: the two sides lay their stack buffers out
+    /// differently.
+    fn tok(p: u32) -> u32 {
+        if (TEST_SP - 0x4000..TEST_SP).contains(&p) {
+            0x5ac
+        } else {
+            p
+        }
+    }
+
     /// Append `len` bytes of memory to the record.
     fn rec_mem(c: &mut Cpu, a: u32, len: u32) {
         let words: Vec<u32> = (0..len / 4).map(|i| c.bus.read32(a + 4 * i)).collect();
@@ -748,7 +747,7 @@ mod tests {
         let regs = [A0, A1, A2, A3];
         let mut w = vec![id];
         for r in regs.iter().take(n) {
-            w.push(reg32(c, *r));
+            w.push(tok(reg32(c, *r)));
         }
         rec_words(c, &w);
     }
@@ -903,7 +902,10 @@ mod tests {
                 fix(c, &mut r, seed);
             },
             fakes::kernel_map,
-            &[],
+            // The rest of the stack window: the contact array `Rider_FindWallContact` fills is
+            // 0x2000 bytes, past the harness's own 0x1000 below `sp`, at a different place in
+            // the old frame and the typed lend.
+            &[TEST_SP - 0x4000..TEST_SP - 0x1000],
         );
     }
 
@@ -1067,7 +1069,7 @@ mod tests {
         run(old_wall, new_wall, 0x105398, 900, &|c, r, seed| {
             c.pc = 0x0010_5398;
             put_surfaces(c, r, &[0, 0x2000, 0, 1]);
-            // The frame the old body would use: the impact record's unwritten tail is zero.
+            // The old body's frame: the impact record's tail it never writes is zero.
             for i in 0..4u32 {
                 put32(c, TEST_SP - WALL_FRAME + FR_IMPACT + 0x30 + 4 * i, 0);
             }

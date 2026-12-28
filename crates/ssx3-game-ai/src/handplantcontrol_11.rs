@@ -9,11 +9,11 @@
 //! The destructors are one gcc 2.9x body: the rider base (reached through the pointer in the
 //! state) gets the class' own vtable words back (`+0x6e8`, `+0x6d0`, `+0x6c0`); without flags
 //! (a base subobject destructor) the script-object vtable (0x48 bytes) and the rider vtable
-//! (0xb0 bytes) are copied into the destructor's frame (`sp+0` and `sp+0x50`), their `this`
-//! deltas (the halfword at `+8` of each) adjusted by the subobject offset, and the rider's
+//! (0xb0 bytes) are copied into lent guest memory (`scratch::lend`, `+0` and `+0x50`), their
+//! `this` deltas (the halfword at `+8` of each) adjusted by the subobject offset, and the rider's
 //! vtable words (`+0x6e8`, `+0x6c0`) pointed at the copies. The rider keeps pointers into that
-//! frame after the destructor returned, so the frame has the old size (0x130) and the same
-//! offsets. With flags: `flags & 2` runs `Rider_dtor(rider, 0)`, `flags & 1` deletes the state.
+//! memory after the destructor returned, so the lend has the old frame's size (0x130): the copies
+//! keep the old addresses. With flags (nothing is copied, nothing is lent): `flags & 2` runs `Rider_dtor(rider, 0)`, `flags & 1` deletes the state.
 //!
 //! Floats: FPU compares and arithmetic go through [`FpuF32`] in the old order.
 //!
@@ -26,9 +26,9 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -127,31 +127,32 @@ const SCRIPT_RIDER_VT: u32 = 0x6470;
 const R_SCRIPT_OBJ_VT: u32 = 0x6e8;
 const R_SCRIPT_RIDER_VT: u32 = 0x6d0;
 const R_VT: u32 = 0x6c0;
-/// The destructor's frame, and what is copied into it: the script-object vtable (0x48 bytes) at
-/// `sp+0`, the rider vtable (0xb0 bytes) at `sp+0x50`; the `this` delta is the halfword at `+8`.
-const DTOR_FRAME: u32 = 0x130;
+/// The lent memory of a base subobject's destructor (the old frame's size), and what is copied
+/// into it: the script-object vtable (0x48 bytes) at `+0`, the rider vtable (0xb0 bytes) at
+/// `+0x50`; the `this` delta is the halfword at `+8`.
+const DTOR_COPIES: u32 = 0x130;
 const SCRIPT_VT_SIZE: u32 = 0x48;
 const RIDER_VT_COPY: u32 = 0x50;
 const RIDER_VT_SIZE: u32 = 0xb0;
 const VT_DELTA: u32 = 0x8;
 
-/// `T::~T(T* this, int flags)`: the rider's vtable words back to the class' own, the frame
+/// `T::~T(T* this, int flags)`: the rider's vtable words back to the class' own, the lent
 /// copies without flags, else the rider destructor (`flags & 2`) and the delete (`flags & 1`).
 fn state_dtor(c: &mut Cpu, this: u32, flags: u32, l: &DtorLayout) -> R<()> {
-    framed(c, DTOR_FRAME, |c, buf| {
-        let script_vt = VT_BASE.wrapping_sub(l.script_vt);
-        let rider_vt = VT_BASE.wrapping_sub(l.rider_vt);
-        let rider = rd32(c, this.wrapping_add(l.rider_ptr));
-        wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), script_vt);
-        wr32(
-            c,
-            rider.wrapping_add(R_SCRIPT_RIDER_VT),
-            VT_BASE.wrapping_sub(SCRIPT_RIDER_VT),
-        );
-        wr32(c, rider.wrapping_add(R_VT), rider_vt);
-        if flags == 0 {
-            // A base subobject: where the whole object starts, from the rider's address.
-            let delta = this.wrapping_sub(rider.wrapping_sub(l.stride));
+    let script_vt = VT_BASE.wrapping_sub(l.script_vt);
+    let rider_vt = VT_BASE.wrapping_sub(l.rider_vt);
+    let rider = rd32(c, this.wrapping_add(l.rider_ptr));
+    wr32(c, rider.wrapping_add(R_SCRIPT_OBJ_VT), script_vt);
+    wr32(
+        c,
+        rider.wrapping_add(R_SCRIPT_RIDER_VT),
+        VT_BASE.wrapping_sub(SCRIPT_RIDER_VT),
+    );
+    wr32(c, rider.wrapping_add(R_VT), rider_vt);
+    if flags == 0 {
+        // A base subobject: where the whole object starts, from the rider's address.
+        let delta = this.wrapping_sub(rider.wrapping_sub(l.stride));
+        lend(c, DTOR_COPIES, |c, buf| {
             for i in 0..SCRIPT_VT_SIZE / 4 {
                 let w = rd32(c, script_vt.wrapping_add(4 * i));
                 wr32(c, buf.wrapping_add(4 * i), w);
@@ -167,16 +168,17 @@ fn state_dtor(c: &mut Cpu, this: u32, flags: u32, l: &DtorLayout) -> R<()> {
             wr32(c, rider.wrapping_add(R_VT), copy);
             let d = c.lhu(rider_vt.wrapping_add(VT_DELTA)) as u32;
             c.sh(copy.wrapping_add(VT_DELTA), d.wrapping_add(delta) as u64);
-        }
-        if flags & 2 != 0 {
-            let rider = rd32(c, this.wrapping_add(l.rider_ptr));
-            gcall(c, RIDER_DTOR, [rider, 0])?;
-        }
-        if flags & 1 != 0 {
-            gcall(c, BUILTIN_DELETE, [this])?;
-        }
-        Ok(())
-    })
+        });
+        return Ok(());
+    }
+    if flags & 2 != 0 {
+        let rider = rd32(c, this.wrapping_add(l.rider_ptr));
+        gcall(c, RIDER_DTOR, [rider, 0])?;
+    }
+    if flags & 1 != 0 {
+        gcall(c, BUILTIN_DELETE, [this])?;
+    }
+    Ok(())
 }
 
 /// `RiderGroundState_dtor(this, flags)` (0x140d80).
@@ -233,17 +235,6 @@ fn wr32(c: &mut Cpu, a: u32, v: u32) {
 fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     let a = (c.g[GP][0] as u32).wrapping_sub(off);
     FpuF32(rd32(c, a))
-}
-
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
-/// and the rider keeps pointing at, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 // --- Register adapters. ------------------------------------------------------------------------
@@ -334,6 +325,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::hold_live;
+    use ssx3_ee_rt::cpu::sx;
 
     /// The heading vector: a row of the matrix.
     const R_HEADING: u32 = 0x1b0;

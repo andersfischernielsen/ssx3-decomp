@@ -16,9 +16,8 @@
 //! compares it at every call. `AnnounceTrick` passes six integer arguments to
 //! `BuildTrickDesc` (`t0` = its own `a3`, `t1` = its own `t0`).
 //!
-//! The buffers the old frames gave to register-level callees keep their sizes: `AnnounceTrick`'s
-//! trick id is 0x10 bytes (the lowest register save is at `sp+0x10`), `ShowTrickName`'s name
-//! buffer is 0x100 bytes (its saves start at `sp+0x100`).
+//! The buffers register-level callees fill and read are lent guest memory (`scratch::lend`):
+//! `AnnounceTrick`'s trick id (0x10 bytes) and `ShowTrickName`'s name (0x100 bytes).
 //!
 //! Not reproduced on purpose: cycle charges, stack frames, callee-saved register saves (`s0`..,
 //! `f20`) and the FPU scratch the old bodies left. `GetTrickScore` loads its divisor into `a1`
@@ -34,6 +33,7 @@ use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::{reg::*, sx};
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::{read_metrix, read_rider, with_metrix};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -119,17 +119,6 @@ fn rdf(c: &mut Cpu, a: u32) -> FpuF32 {
 /// A `.lit4` constant at `gp - off`.
 fn lit(c: &mut Cpu, off: u32) -> FpuF32 {
     rdf(c, GP_BASE.wrapping_sub(off))
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Return from a void function that made calls: they clobbered `ra`; a callee that unwound
@@ -323,14 +312,14 @@ fn a_show_hud_text(c: &mut Cpu) {
 /// built into a 0x100-byte buffer, shown as HUD text 0 (scale 3.0, `flag` as the last
 /// argument), and the trick is posted to the script manager (`gp + 0xce8`).
 pub fn show_trick_name(c: &mut Cpu, m: u32, id: u32, flag: u32) -> R<()> {
-    framed(c, 0x100, |c, buf| {
+    lend(c, 0x100, |c, buf| {
         gcall(c, BUILD_NAME, [buf, id, 0xff])?;
         c.f[12] = F_3_0;
-        gcall(c, SHOW_HUD_TEXT, [m, 0, buf, flag])?;
-        let man = rd32(c, GP_BASE.wrapping_add(GP_SCRIPT_MAN));
-        gcall(c, POST_TRICK_EVENT, [man, id])?;
-        Ok(())
-    })
+        gcall(c, SHOW_HUD_TEXT, [m, 0, buf, flag])
+    })?;
+    let man = rd32(c, GP_BASE.wrapping_add(GP_SCRIPT_MAN));
+    gcall(c, POST_TRICK_EVENT, [man, id])?;
+    Ok(())
 }
 
 fn a_show_trick_name(c: &mut Cpu) {
@@ -450,7 +439,7 @@ fn a_return_zero(c: &mut Cpu) {
 /// (+0x14), shows message 0x32 (scale 1.5) and tells the audio system. The repeat count of the
 /// trick decides the flag (above zero) `ShowTrickName` gets.
 pub fn announce_trick(c: &mut Cpu, m: u32, a1: u32, a2: u32, a3: u32, t0: u32) -> R<()> {
-    framed(c, 0x10, |c, buf| {
+    lend(c, 0x10, |c, buf| {
         c.g[T0][0] = sx(a3);
         c.g[T1][0] = sx(t0);
         let has = gcall(c, BUILD_TRICK_DESC, [m, buf, a1, a2])?;

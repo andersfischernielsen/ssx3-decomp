@@ -7,15 +7,15 @@
 //! word (a typed `VbPtr`, read with `vbase`) and the rider is the typed `Rider`. The callees that
 //! are still register-level (the hull, the contact search, the bounds, the wall and rider collisions, the
 //! rider translation and the hit owner's virtual method) are `gcall`s by address. The sphere and
-//! the hit record, which the contact search fills and the owner's method reads, live in a frame
-//! of the old size (0x430) at the old offsets.
+//! the hit record, which the contact search fills and the owner's method reads, are lent guest
+//! memory (`scratch::lend`, the hit at `+0`, the sphere at `+0x80`); the push-out vector is lent
+//! to the translation alone.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`], the VU0 macro code (scale, subtract, add, the
 //! four-lane dot product, the square root and reciprocal square root) through [`VuF32`] lane by
 //! lane in the old instruction order. The vector scratch of the old body is a Rust value.
 //!
-//! Not reproduced on purpose: cycle charges, stack frames (except the sphere/hit frame),
-//! saved registers, VU0 register and accumulator leftovers, FCC leftovers, the stale argument
+//! Not reproduced on purpose: cycle charges, stack frames, saved registers, VU0 register and accumulator leftovers, FCC leftovers, the stale argument
 //! registers of the old body that the callees ignore (the owner method's `a3`, which the old body
 //! left as the wall hint a real contact search clobbers, is passed as 0).
 
@@ -24,10 +24,10 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_handler::{read_wipeout_motion, with_wipeout_motion};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -60,7 +60,7 @@ const WS_RIDER: u32 = 0x40;
 
 /// The frame: the hit record (normal `+0x10`, contact velocity `+0x20`, hit object `+0x50`), the
 /// sphere at `+0x80` (flag `+0x8`, direction `+0x10`) and the offset handed to the translation.
-const FRAME: u32 = 0x430;
+const LENT: u32 = 0x3a0;
 const HIT: u32 = 0x0;
 const HIT_NORMAL: u32 = 0x10;
 const HIT_VEL: u32 = 0x20;
@@ -68,7 +68,6 @@ const HIT_OBJECT: u32 = 0x50;
 const SPHERE: u32 = 0x80;
 const SPHERE_FLAG: u32 = 0x8;
 const SPHERE_DIR: u32 = 0x10;
-const OFFSET: u32 = 0x3a0;
 
 /// `.lit4` constants at `gp - off`: the normal's lean limit, the push-out factor, the bounce
 /// floor and ceiling.
@@ -141,16 +140,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp`; `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// Finish a function that made calls: the caller's return address back (nothing if a callee
 /// unwound).
 fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
@@ -170,7 +159,7 @@ fn done_void(c: &mut Cpu, ra: u64, r: R<()>) {
 /// (`vel += n * (v + clamp(v / 2, lo, hi))`). Then bounds, wall and rider collisions; a pending
 /// flag becomes the landed flag; a velocity slower than 50 stops; the hull is destroyed.
 pub fn post_update_ground(c: &mut Cpu, state: u32) -> R<()> {
-    framed(c, FRAME, |c, buf| ground_step(c, state, buf))
+    lend(c, LENT, |c, buf| ground_step(c, state, buf))
 }
 
 fn ground_step(c: &mut Cpu, state: u32, buf: u32) -> R<()> {
@@ -253,9 +242,11 @@ fn contact(c: &mut Cpu, state: u32, buf: u32, depth: FpuF32) -> R<()> {
     let k = lit(c, LIT_PUSH);
     let normal = rdq(c, hit + HIT_NORMAL);
     let push = vscale(vscale(normal, vu(k)), vu(depth));
-    wrq(c, buf + OFFSET, push);
     let rider = vbase(c, state + WS_RIDER);
-    gcall(c, TRANSLATE, [rider, buf + OFFSET])?;
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, push);
+        gcall(c, TRANSLATE, [rider, at])
+    })?;
 
     // `v = -n . (vel - contact vel)`: moving into the contact bounces.
     let rider = vbase(c, state + WS_RIDER);
@@ -302,6 +293,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
 
     /// The wipeout part's pending flag the fixtures write raw.
     const WS_PENDING: u32 = 0x4;
@@ -385,8 +377,20 @@ mod tests {
         c.pc = c.g[RA][0] as u32;
     }
 
-    /// The low word of a register.
+    /// The low word of a register; a pointer into the stack window as one token (the two sides
+    /// lay their stack buffers out differently).
     fn reg(c: &Cpu, r: usize) -> u32 {
+        let v = c.g[r][0] as u32;
+        let sp = crate::difftest::SP;
+        if (sp - 0x4000..sp).contains(&v) {
+            0x5ac
+        } else {
+            v
+        }
+    }
+
+    /// The low word of a register as it is (a pointer the fake writes or reads through).
+    fn ptr(c: &Cpu, r: usize) -> u32 {
         c.g[r][0] as u32
     }
 
@@ -424,10 +428,11 @@ mod tests {
         fake_closest s11 OVERRIDE_003342D0 f_003342d0__generated |c| {
             let regs = [reg(c, A0), reg(c, A1), reg(c, A2), reg(c, A3)];
             // The sphere as the typed body built it: the flag and the direction.
-            let flag = c.bus.read32(regs[1] + SPHERE_FLAG);
-            let dir = quad(c, regs[1] + SPHERE_DIR);
+            let sphere = ptr(c, A1);
+            let flag = c.bus.read32(sphere + SPHERE_FLAG);
+            let dir = quad(c, sphere + SPHERE_DIR);
             sink(c, &[regs[0], regs[1], regs[2], regs[3], flag, dir[0], dir[1], dir[2], dir[3]]);
-            let hit = regs[2];
+            let hit = ptr(c, A2);
             for i in 0..0x18u32 {
                 let w = c.bus.read32(HIT_SRC + 4 * i);
                 c.bus.write32(hit + 4 * i, w);
@@ -437,7 +442,7 @@ mod tests {
         };
         fake_translate s00 OVERRIDE_00106538 f_00106538__generated |c| {
             let (rider, off) = (reg(c, A0), reg(c, A1));
-            let v = quad(c, off);
+            let v = quad(c, ptr(c, A1));
             sink(c, &[rider, off, v[0], v[1], v[2], v[3]]);
             answer(c, 0)
         };
@@ -459,7 +464,7 @@ mod tests {
         fake_method s01 OVERRIDE_0015D050 f_0015d050__generated |c| {
             let regs = [reg(c, A0), reg(c, A1), reg(c, A2), reg(c, A3)];
             // The hit record as the owner sees it (the normal may be flattened).
-            let n = quad(c, regs[1] + HIT_NORMAL);
+            let n = quad(c, ptr(c, A1) + HIT_NORMAL);
             sink(c, &[regs[0], regs[1], regs[2], regs[3], n[0], n[1], n[2], n[3]]);
             answer(c, 0)
         };

@@ -23,8 +23,8 @@
 //! the sub-state's mode), which the tables below hold directly (out-of-range indices and the
 //! "join" entries keep the current animation).
 //!
-//! Not reproduced on purpose: cycle charges, stack frames and saved registers (except the real
-//! 0x70-byte frame of `FlipStance`, whose two-float buffer `Math_SinCos` fills), the stale argument
+//! Not reproduced on purpose: cycle charges, stack frames and saved registers (`FlipStance`'s
+//! two-float buffer that `Math_SinCos` fills is lent guest memory), the stale argument
 //! registers the old bodies leave behind for callees that do not read them (`a1`/`a2` after
 //! the animation queries, the allocator's `a1`), the register garbage of the leaves (`v1`,
 //! `a0` after `IsLocalPlayer`, `f1`/`f2` after the float code), the 16-byte unaligned
@@ -217,17 +217,6 @@ const HALF: FpuF32 = FpuF32(0x3f00_0000);
 const MINUS_HALF: FpuF32 = FpuF32(0xbf00_0000);
 const MINUS_ONE: u32 = 0xbf80_0000;
 
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees fill,
-/// at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// The animation id of layer 2 of the rider's model.
 fn current_anim(c: &mut Cpu, rider: u32) -> R<u32> {
     let model = model_of(c, rider);
@@ -409,47 +398,46 @@ pub fn rider_board_press_sub_enter(c: &mut Cpu, this: u32) {
 /// (`sin` scales the three constants, `cos` is the fourth lane), copy the side into the model,
 /// toggle the stance between 1 and 2, negate the two steering words and call the empty hook.
 pub fn rider_board_press_sub_flip_stance(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, 0x70, |c, buf| {
-        let rider = vbase(c, this + PRESS_RIDER);
-        let side = with_rider(c, rider, |x| {
-            x.is_riding_fakie ^= 1;
-            x.is_riding_fakie
-        }) as u32;
-        let angle = if side == 0 {
-            -FpuF32::ZERO
-        } else {
-            -lit(c, LIT_FLIP_ANGLE)
-        };
-        let angle = angle * HALF;
-        let model = model_of(c, rider);
-        let quad: [f32; 4] =
-            std::array::from_fn(|i| f32::from_bits(rd32(c, FLIP_QUAD + 4 * i as u32)));
-        with_anim(c, model, |a| a.orientation_offset[0] = quad);
-        c.f[12] = angle.0;
-        gcall(c, MATH_SIN_COS, [buf + 0x10, buf + 0x14])?;
-        let sin = rdf(c, buf + 0x10);
-        let cos = rdf(c, buf + 0x14);
-        let k0 = rdf(c, FLIP_SCALE);
-        let k1 = rdf(c, FLIP_SCALE + 4);
-        let k2 = rdf(c, FLIP_SCALE + 8);
-        let (x, y, z) = (sin * k0, sin * k1, sin * k2);
-        let rotation = [x, y, z, cos].map(|v| f32::from_bits(v.0));
-        with_anim(c, model, |a| a.orientation_offset[1] = rotation);
-        let model = model_of(c, rider);
-        with_anim(c, model, |a| a.is_flipped = side as i32);
-        with_rider(c, rider, |x| {
-            match x.railslide_mode {
-                1 => x.railslide_mode = 2,
-                2 => x.railslide_mode = 1,
-                _ => {}
-            }
-            let flip = |v: f32| f32::from_bits(v.to_bits() ^ 0x8000_0000);
-            x.slewed[12].cur = flip(x.slewed[12].cur);
-            x.slewed[12].target = flip(x.slewed[12].target);
-        });
-        gcall(c, RIDER_EMPTY_STANCE_HOOK, [rider])?;
-        Ok(())
-    })
+    let rider = vbase(c, this + PRESS_RIDER);
+    let side = with_rider(c, rider, |x| {
+        x.is_riding_fakie ^= 1;
+        x.is_riding_fakie
+    }) as u32;
+    let angle = if side == 0 {
+        -FpuF32::ZERO
+    } else {
+        -lit(c, LIT_FLIP_ANGLE)
+    };
+    let angle = angle * HALF;
+    let model = model_of(c, rider);
+    let quad: [f32; 4] = std::array::from_fn(|i| f32::from_bits(rd32(c, FLIP_QUAD + 4 * i as u32)));
+    with_anim(c, model, |a| a.orientation_offset[0] = quad);
+    c.f[12] = angle.0;
+    // `Math_SinCos` writes the two results through pointers: lent guest memory.
+    let (sin, cos) = ssx3_game_base::scratch::lend(c, 8, |c, out| -> R<(FpuF32, FpuF32)> {
+        gcall(c, MATH_SIN_COS, [out, out + 4])?;
+        Ok((rdf(c, out), rdf(c, out + 4)))
+    })?;
+    let k0 = rdf(c, FLIP_SCALE);
+    let k1 = rdf(c, FLIP_SCALE + 4);
+    let k2 = rdf(c, FLIP_SCALE + 8);
+    let (x, y, z) = (sin * k0, sin * k1, sin * k2);
+    let rotation = [x, y, z, cos].map(|v| f32::from_bits(v.0));
+    with_anim(c, model, |a| a.orientation_offset[1] = rotation);
+    let model = model_of(c, rider);
+    with_anim(c, model, |a| a.is_flipped = side as i32);
+    with_rider(c, rider, |x| {
+        match x.railslide_mode {
+            1 => x.railslide_mode = 2,
+            2 => x.railslide_mode = 1,
+            _ => {}
+        }
+        let flip = |v: f32| f32::from_bits(v.to_bits() ^ 0x8000_0000);
+        x.slewed[12].cur = flip(x.slewed[12].cur);
+        x.slewed[12].target = flip(x.slewed[12].target);
+    });
+    gcall(c, RIDER_EMPTY_STANCE_HOOK, [rider])?;
+    Ok(())
 }
 
 /// `void RiderBoardPressSub_UpdatePhase2(self)` (0x1304d0): set the phase to 1.

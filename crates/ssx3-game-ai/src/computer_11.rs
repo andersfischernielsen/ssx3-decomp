@@ -32,10 +32,10 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{FpuF32, VuF32, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, read_computer_fields};
 use ssx3_game_base::race::{Ai, GameModule, read_ai_path, read_rider};
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::vbase::vbase;
 
 type R<T> = Result<T, Unwound>;
@@ -104,12 +104,12 @@ const FIVE: FpuF32 = FpuF32(0x40a0_0000);
 const TWO: FpuF32 = FpuF32(0x4000_0000);
 const MINUS_ONE: FpuF32 = FpuF32(0xbf80_0000);
 
-/// The guest scratch frame for the closest-point query: the probe position at `+0x20`, the output
-/// quad at `+0x30` and the distance at `+0x50` (the old frame's relative layout).
-const PROBE_FRAME: u32 = 0x60;
-const PROBE_POS: u32 = 0x20;
-const PROBE_OUT: u32 = 0x30;
-const PROBE_DIST: u32 = 0x50;
+/// The lent buffer of the closest-point query: the probe position at `+0`, the output quad at
+/// `+0x10` and the distance at `+0x20`.
+const PROBE_BYTES: u32 = 0x30;
+const PROBE_POS: u32 = 0;
+const PROBE_OUT: u32 = 0x10;
+const PROBE_DIST: u32 = 0x20;
 
 // --- Helpers. ---------------------------------------------------------------------------------------
 
@@ -165,17 +165,6 @@ fn vscale(a: V4, s: VuF32) -> V4 {
 /// `|v|` with the game's VU0 length macro (`vsqrt` of the dot product, `Q` moved to a register).
 fn vlength(v: V4) -> FpuF32 {
     fp(VuF32::sqrt(vdot(v, v)))
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// The speed class's limit: 20, 40, 60, 80, 100 and 120 for classes 1 to 6, else 0.
@@ -280,7 +269,7 @@ pub fn computer_actor_rider_score_path_branch(c: &mut Cpu, this: u32, path: u32)
     let rider = vbase(c, at(this, AI_RIDER));
     let position = lanes(read_rider(c, rider, |x| x.position));
     let ahead = vadd(position, step);
-    let distance = framed(c, PROBE_FRAME, |c, buf| {
+    let distance = lend(c, PROBE_BYTES, |c, buf| -> R<FpuF32> {
         wrq(c, at(buf, PROBE_POS), ahead);
         wrq(c, at(buf, PROBE_OUT), step);
         c.g[T0][0] = 1;
@@ -418,6 +407,7 @@ mod tests {
     const R_TARGET: u32 = 0xf8;
     const R_PATH: u32 = 0xab8;
     use crate::difftest::{DATA, GAME_GP, Rng, SP as STACK, fill};
+    use ssx3_ee_rt::cpu::sx;
 
     /// The gate word of this unit's fakes (the real bodies run when it is off).
     const GATE: u32 = DATA + 0x6250;

@@ -19,8 +19,8 @@
 //! `RiderMetrix_SetGrindOrientation`) have it read back after the call and passed on in `f12`.
 //!
 //! The buffers a register-level callee writes through (the direction vector of
-//! `Path_GetDirAtDistance`, the sine and cosine of `Math_SinCos`) live in a scratch frame of the
-//! old body's size below `sp`; the rotation quaternion of `RotateStance` is built in Rust values
+//! `Path_GetDirAtDistance`, the sine and cosine of `Math_SinCos`) are lent guest memory
+//! (`scratch::lend`) for the time of the calls; the rotation quaternion of `RotateStance` is built in Rust values
 //! and stored once.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loop of
@@ -36,7 +36,6 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::FpuF32;
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::{with_anim, with_sequence};
 use ssx3_game_base::race::rider_handler::{
@@ -184,17 +183,6 @@ fn copy_root_base(c: &mut Cpu, from: u32, anim: u32) {
     with_anim(c, anim, |a| a.orientation_offset[0] = pos);
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// writes, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 // --- RiderResetSub_HandleInput. ----------------------------------------------------------------
 
 /// The fade crossed the middle: put the rider back on the path. Snap it to the AI path, place
@@ -203,10 +191,11 @@ fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R
 /// sub-state's virtual base (`vbase` of `+8`, read once by the caller).
 fn put_rider_back(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
     gcall(c, RIDER_SNAP_TO_NEAREST_AI_PATH, [rider])?;
-    framed(c, 0x50, |c, buf| {
+    // The path's direction vector: filled by the path, read by `Rider_Place` (lent).
+    ssx3_game_base::scratch::lend(c, 0x10, |c, dir| -> R<u32> {
         let (path, distance) = read_rider(c, rider, |r| (r.ai_path, r.path_param.to_bits()));
         c.f[12] = distance;
-        gcall(c, PATH_GET_DIR_AT_DISTANCE, [buf, path])?;
+        gcall(c, PATH_GET_DIR_AT_DISTANCE, [dir, path])?;
         let be = gcall(c, BE_GET_INSTANCE, NO_ARGS)?;
         let iface = gcall64(c, BE_GET_INTERFACE, &[be, 0])?;
         let mut range = 0x4348_0000u32; // 200.0
@@ -214,15 +203,15 @@ fn put_rider_back(c: &mut Cpu, this: u32, rider: u32) -> R<()> {
             range = 0x447a_0000; // 1000.0
         }
         c.f[12] = range;
-        gcall(c, RIDER_PLACE, [rider, rider + R_RESET_POS, buf, 0x11f])?;
-        gcall(c, RIDER_RESET_MOTION, [rider, 1])?;
-        let flag = read_reset_control(c, this, |s| s.is_auto_reset) as u32;
-        let metrix = read_rider(c, rider, |r| r.metrix);
-        gcall(c, METRIX_ON_RIDER_RESET, [metrix, (flag == 0) as u32])?;
-        c.f[12] = c.f[0];
-        gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
-        Ok(())
-    })
+        gcall(c, RIDER_PLACE, [rider, rider + R_RESET_POS, dir, 0x11f])
+    })?;
+    gcall(c, RIDER_RESET_MOTION, [rider, 1])?;
+    let flag = read_reset_control(c, this, |s| s.is_auto_reset) as u32;
+    let metrix = read_rider(c, rider, |r| r.metrix);
+    gcall(c, METRIX_ON_RIDER_RESET, [metrix, (flag == 0) as u32])?;
+    c.f[12] = c.f[0];
+    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    Ok(())
 }
 
 /// `void RiderResetSub_HandleInput(ResetSub* self)` (0x12f398): move the fade percentage
@@ -375,46 +364,43 @@ enum Spin {
     Zero,
 }
 
-/// One case of the stance switch: the spin, the offset of the sine/cosine pair in the frame, the
-/// animation to play and the stance to step to.
+/// One case of the stance switch: the spin, the animation to play and the stance to step to.
 struct Case {
     spin: Spin,
-    out: u32,
     anim_id: u32,
     next: u32,
 }
 
 /// The case of stance `stance` (1..4) for the turn direction `neg`, or `None`.
 fn stance_case(neg: bool, stance: i32) -> Option<Case> {
-    let (spin, out, anim_id, next) = if neg {
+    let (spin, anim_id, next) = if neg {
         match stance {
-            1 => (Spin::Plain(-0x758c), 0x10, 0x31, 3),
-            2 => (Spin::Flip(0, -0x7588), 0x18, 0x35, 4),
-            3 => (Spin::Flip(1, -0x7584), 0x20, 0x33, 2),
-            4 => (Spin::Zero, 0x28, 0x36, 1),
+            1 => (Spin::Plain(-0x758c), 0x31, 3),
+            2 => (Spin::Flip(0, -0x7588), 0x35, 4),
+            3 => (Spin::Flip(1, -0x7584), 0x33, 2),
+            4 => (Spin::Zero, 0x36, 1),
             _ => return None,
         }
     } else {
         match stance {
-            1 => (Spin::Plain(-0x757c), 0x30, 0x32, 4),
-            2 => (Spin::Flip(0, -0x7578), 0x38, 0x34, 3),
-            3 => (Spin::Zero, 0x40, 0x33, 1),
-            4 => (Spin::Flip(1, -0x7574), 0x48, 0x36, 2),
+            1 => (Spin::Plain(-0x757c), 0x32, 4),
+            2 => (Spin::Flip(0, -0x7578), 0x34, 3),
+            3 => (Spin::Zero, 0x33, 1),
+            4 => (Spin::Flip(1, -0x7574), 0x36, 2),
             _ => return None,
         }
     };
     Some(Case {
         spin,
-        out,
         anim_id,
         next,
     })
 }
 
 /// Build the rotation of a case into the rider's animation controller: copy the base quad, get
-/// the sine and cosine of the spin angle from `Math_SinCos`, and store the quaternion
-/// `(sin * axis, cos)` at the anim's `+0x40`.
-fn build_spin(c: &mut Cpu, buf: u32, rider: u32, case: &Case) -> R<()> {
+/// the sine and cosine of the spin angle from `Math_SinCos` (written through pointers into lent
+/// guest memory), and store the quaternion `(sin * axis, cos)` at the anim's `+0x40`.
+fn build_spin(c: &mut Cpu, rider: u32, case: &Case) -> R<()> {
     let anim = match case.spin {
         Spin::Plain(off) => {
             let anim = read_rider(c, rider, |r| r.rider_anim);
@@ -443,9 +429,10 @@ fn build_spin(c: &mut Cpu, buf: u32, rider: u32, case: &Case) -> R<()> {
             anim
         }
     };
-    gcall(c, MATH_SIN_COS, [buf + case.out, buf + case.out + 4])?;
-    let sin = rdf(c, buf + case.out);
-    let cos = rdf(c, buf + case.out + 4);
+    let (sin, cos) = ssx3_game_base::scratch::lend(c, 8, |c, out| -> R<(FpuF32, FpuF32)> {
+        gcall(c, MATH_SIN_COS, [out, out + 4])?;
+        Ok((rdf(c, out), rdf(c, out + 4)))
+    })?;
     let ax = rdf(c, ROT_AXIS);
     let ay = rdf(c, ROT_AXIS + 4);
     let az = rdf(c, ROT_AXIS + 8);
@@ -461,36 +448,34 @@ fn build_spin(c: &mut Cpu, buf: u32, rider: u32, case: &Case) -> R<()> {
 /// animation (49..54) is started with a rotation quaternion from `Math_SinCos`, and the
 /// rail spin is reported to the metrix (which answers a boost for `Rider_AddBoost`).
 pub fn rider_railslide_sub_rotate_stance(c: &mut Cpu, this: u32, neg: u32) -> R<()> {
-    framed(c, 0xb0, |c, buf| {
-        let neg = neg != 0;
-        let angle = FpuF32::from_f32(read_railslide_control(c, this, |s| s.r_spin_angle));
-        let off = if neg {
-            LIT_ANGLE_STEP_NEG
-        } else {
-            LIT_ANGLE_STEP_POS
-        };
-        let step = lit(c, off);
-        let angle = if neg { angle - step } else { angle + step };
-        with_railslide_control(c, this, |s| s.r_spin_angle = angle.to_f32());
-        let rider = vbase(c, this + RAIL_RIDER);
-        let stance = read_rider(c, rider, |r| r.railslide_mode);
-        if let Some(case) = stance_case(neg, stance) {
-            build_spin(c, buf, rider, &case)?;
-            // Play the spin animation (blend -1.0) and step the stance.
-            let anim = read_rider(c, rider, |x| x.rider_anim);
-            c.f[12] = MINUS_ONE_BITS;
-            gcall(c, ANIM_PLAY_ANIM, [anim, case.anim_id, 0])?;
-            with_rider(c, rider, |x| x.railslide_mode = case.next as i32);
-        }
-        // Report the spin.
-        c.f[12] = read_railslide_control(c, this, |s| s.r_spin_angle).to_bits();
-        let (stance, metrix) = read_rider(c, rider, |r| (r.railslide_mode as u32, r.metrix));
-        gcall(c, METRIX_SET_GRIND_ORIENTATION, [metrix, stance])?;
-        c.f[12] = c.f[0];
-        gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
-        gcall(c, RIDER_STANCE_HOOK, [rider])?;
-        Ok(())
-    })
+    let neg = neg != 0;
+    let angle = FpuF32::from_f32(read_railslide_control(c, this, |s| s.r_spin_angle));
+    let off = if neg {
+        LIT_ANGLE_STEP_NEG
+    } else {
+        LIT_ANGLE_STEP_POS
+    };
+    let step = lit(c, off);
+    let angle = if neg { angle - step } else { angle + step };
+    with_railslide_control(c, this, |s| s.r_spin_angle = angle.to_f32());
+    let rider = vbase(c, this + RAIL_RIDER);
+    let stance = read_rider(c, rider, |r| r.railslide_mode);
+    if let Some(case) = stance_case(neg, stance) {
+        build_spin(c, rider, &case)?;
+        // Play the spin animation (blend -1.0) and step the stance.
+        let anim = read_rider(c, rider, |x| x.rider_anim);
+        c.f[12] = MINUS_ONE_BITS;
+        gcall(c, ANIM_PLAY_ANIM, [anim, case.anim_id, 0])?;
+        with_rider(c, rider, |x| x.railslide_mode = case.next as i32);
+    }
+    // Report the spin.
+    c.f[12] = read_railslide_control(c, this, |s| s.r_spin_angle).to_bits();
+    let (stance, metrix) = read_rider(c, rider, |r| (r.railslide_mode as u32, r.metrix));
+    gcall(c, METRIX_SET_GRIND_ORIENTATION, [metrix, stance])?;
+    c.f[12] = c.f[0];
+    gcall(c, RIDER_ADD_BOOST, [rider, 1])?;
+    gcall(c, RIDER_STANCE_HOOK, [rider])?;
+    Ok(())
 }
 
 // --- RiderRailslideSub_PlayEnterAnim. ----------------------------------------------------------
@@ -622,6 +607,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, adopt_stale, fill};
+    use ssx3_ee_rt::cpu::sx;
     use ssx3_game_base::vbase::VbPtr;
 
     const SEEDS: u32 = 300;

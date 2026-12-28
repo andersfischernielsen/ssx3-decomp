@@ -13,15 +13,15 @@
 //! (`vu0Length`: `vmul`, then the sum through `adda`/`madda`/`madd` with `vf6.x = 1`, then `sqrt`)
 //! and its normalisation (`div` of 1 by the length into Q, `vmul` by Q) on the VU0 lane functions
 //! (`VuF32`). The vector buffers the register-level callees fill and read (`Path_GetPointAtDistance`
-//! writes two points, `Rider_Place` reads the second point and the direction) live in a scratch
-//! frame of the old body's size, so the addresses handed out are the old body's.
+//! writes two points, `Rider_Place` reads the second point and the direction) are lent guest
+//! memory (`scratch::lend`, 0x30 bytes) for the placement.
 //!
 //! Not reproduced on purpose: cycle charges, event delivery inside the loops, stack frames and
 //! saved registers (except the buffers above), the stale argument registers the old bodies leave
 //! behind for callees that do not read them (`Rider_ctor` gets `a1`..`a3` from the allocator call,
 //! the other callees' trailing registers), `HI`/`LO` left by the `mult` of the staggered offset,
-//! the VU0 registers (`vf3`..`vf6`, ACC, Q) and the scratch quadword at frame `+0x30` the old
-//! bodies leave behind, and the old bodies' 64-bit compare of the `which`/count argument (the
+//! the VU0 registers (`vf3`..`vf6`, ACC, Q) and the scratch quadword the old bodies leave in
+//! their frame, and the old bodies' 64-bit compare of the `which`/count argument (the
 //! typed side compares the 32-bit value; callers pass sign-extended words).
 
 use crate::abi::arg;
@@ -218,21 +218,15 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the old body's frame: the buffers the
-/// register-level callees fill and read); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = ssx3_ee_rt::cpu::sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
+/// The guest memory a placement lends its callees: the two path points (`buf`, `buf + 0x10`:
+/// filled by the path, the second read by `Rider_Place`) and the direction (`buf + 0x20`: read by
+/// `Rider_Place`, which gets both addresses).
+const PLACE_LEND: u32 = 0x30;
 
-/// The direction a rider is placed with, written to the frame at `buf + 0x20` for `Rider_Place`:
-/// `d = a - b` (the two points at `buf` and `buf + 0x10`), normalised (`d * (1 / |d|)` through Q)
-/// when its length is above 1.0, else the rider's own facing quadword (`+0x1b0` of the rider in
-/// slot `j` of the AI's riders).
+/// The direction a rider is placed with, written to the lent buffer at `buf + 0x20` for
+/// `Rider_Place`: `d = a - b` (the two points at `buf` and `buf + 0x10`), normalised
+/// (`d * (1 / |d|)` through Q) when its length is above 1.0, else the rider's own facing quadword
+/// (`+0x1b0` of the rider in slot `j` of the AI's riders).
 fn place_direction(c: &mut Cpu, buf: u32, ai: u32, j: u32) {
     let a = rdq(c, buf);
     let b = rdq(c, buf + 0x10);
@@ -418,7 +412,7 @@ pub fn ai_place_riders_at_path_start(c: &mut Cpu, ai: u32, which: u32) -> R<()> 
     if paths <= 0 {
         return Ok(());
     }
-    framed(c, 0xd0, |c, buf| {
+    ssx3_game_base::scratch::lend(c, PLACE_LEND, |c, buf| -> R<()> {
         let mut i = 0i32;
         loop {
             let path = gcall(c, PATH_DATA_GET_TRACK_PATH, [PATH_DATA, i as u32])?;
@@ -472,7 +466,7 @@ pub fn ai_place_riders_staggered(c: &mut Cpu, ai: u32, count: u32) -> R<()> {
     if paths <= 0 {
         return Ok(());
     }
-    framed(c, 0xe0, |c, buf| {
+    ssx3_game_base::scratch::lend(c, PLACE_LEND, |c, buf| -> R<()> {
         let mut count = count;
         let mut i = 0i32;
         loop {

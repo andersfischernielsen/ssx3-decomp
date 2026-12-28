@@ -20,8 +20,8 @@
 //! `.lit4` step and follows the rate by itself; the `% 6` of the attack search is a load spread and
 //! stays in ticks.
 //!
-//! Not reproduced on purpose: cycle charges, event delivery, stack frames (except the buffers the
-//! old bodies hand to register-level callees, at the size of the old frame up to its first save),
+//! Not reproduced on purpose: cycle charges, event delivery, stack frames (the buffers the old
+//! bodies hand to register-level callees are lent guest memory, `scratch::lend`),
 //! register and FCC leftovers, the stale argument registers of calls whose callee does not take
 //! them (`Path_GetLength`, `Path_GetPointAtDistance`, `Rider_SelectRacePath`,
 //! `Rider_SelectAIPath`, `Rider_OnSplitMarker`, `AirPredictor_Reset`, `Math_Atan`, `RandU`).
@@ -39,6 +39,7 @@ use ssx3_game_base::race::{
     Ai, GameModule, path_vcall, read_rider, read_track_path, with_air_predictor, with_path_info,
     with_rider,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 use ssx3_game_base::vbase::vbase;
 
@@ -133,6 +134,9 @@ const LINK_DIST: u32 = 0x8;
 const MARKER_JUMP: u32 = 0x10;
 const MARKER_SIZE: u32 = 0x10;
 const MARKER_MAX: u32 = 12;
+/// `FindJumpMarker`'s lent buffer: the marker records at `+0` (12 * 0x10), the point result at
+/// `+0xc0`.
+const JUMP_BYTES: u32 = 0xd0;
 
 // --- Helpers. ------------------------------------------------------------------------------------
 
@@ -177,17 +181,6 @@ fn rem_s(n: i32, d: i32) -> i32 {
 fn read_quad(c: &mut Cpu, from: u32) -> [f32; 4] {
     let q = c.bus.read128(from);
     [0, 32, 64, 96].map(|s| f32::from_bits((q >> s) as u32))
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// The AI frame counter word: `manager->holder->ai->frame`.
@@ -413,8 +406,8 @@ pub fn rider_update_dist_to_finish(
 /// reports one, then tells the race-event handler about every entry (matched ones with `found`,
 /// the unmatched shared list with 1, 0).
 pub fn rider_update_race_progress(c: &mut Cpu, rider: u32) -> R<()> {
-    // The old frame's locals: the closest-point vec at sp, two floats at sp + 0x10 / 0x14.
-    framed(c, 0x20, |c, buf| race_progress(c, rider, buf))
+    // The lent buffer: the closest-point vec at `+0`, the two floats at `+0x10` / `+0x14`.
+    lend(c, 0x20, |c, buf| race_progress(c, rider, buf))
 }
 
 fn race_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
@@ -548,8 +541,8 @@ const LIT_PI_SUB: u32 = 0x7c84;
 /// current one is 500 units behind (once a second), ends within 200 units or its event test fires,
 /// then computes the AI heading (`+0x4cc`) from the look-ahead point's offset (`atan2(dy, dx)`).
 pub fn rider_update_ai_path_progress(c: &mut Cpu, rider: u32) -> R<()> {
-    // The old frame's local: the look-ahead point quad at sp.
-    framed(c, 0x10, |c, buf| ai_path_progress(c, rider, buf))
+    // The lent buffer: the look-ahead point quad.
+    lend(c, 0x10, |c, buf| ai_path_progress(c, rider, buf))
 }
 
 fn ai_path_progress(c: &mut Cpu, rider: u32, buf: u32) -> R<()> {
@@ -685,8 +678,7 @@ pub fn computer_actor_rider_find_jump_marker(
     f1: u32,
     f0: u32,
 ) -> R<u32> {
-    // The old frame: the marker records at sp (12 * 0x10), the point result at sp + 0xc0.
-    framed(c, 0xe0, |c, buf| {
+    lend(c, JUMP_BYTES, |c, buf| {
         let mut outs = JumpOuts::guest(below_out, [f3, f2, f1, f0]);
         find_jump_marker(c, this, speed_out, &mut outs, buf)
     })
@@ -709,7 +701,7 @@ pub fn computer_actor_rider_find_jump_marker_value(
     this: u32,
     speed_out: u32,
 ) -> R<Option<JumpMarker>> {
-    framed(c, 0xe0, |c, buf| {
+    lend(c, JUMP_BYTES, |c, buf| {
         let mut outs = JumpOuts::default();
         let found = find_jump_marker(c, this, speed_out, &mut outs, buf)?;
         Ok((found != 0).then_some(outs.value))

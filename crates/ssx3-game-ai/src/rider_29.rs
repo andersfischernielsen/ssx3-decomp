@@ -4,10 +4,9 @@
 //!
 //! The rider's named fields go through the typed `Rider`; its animation controller and the
 //! player record stay in guest RAM at their layout (other areas still read them), through the
-//! named offsets below. The scratch the old body kept
-//! in its frame (the axis handed to `Rider_RotateAroundAxis`, the sine and cosine of the lean)
-//! lives in a scratch frame of the old frame's size (`0xd0`, below `sp`) because register-level
-//! callees read through pointers to it.
+//! named offsets below. The axis handed to `Rider_RotateAroundAxis` and the sine and cosine
+//! `Math_SinCos` fills are lent guest memory (`scratch::lend`): the register-level callees take
+//! pointers to them.
 //!
 //! Floats: the rail alignment's vector code (the quaternion product `axis (x) up` with the axis'
 //! `w` cleared: `mul`, `opmula`/`opmsub`, `mula`/`madda`, `suba`/`msuba`/`msub`, `madd`) goes
@@ -24,11 +23,11 @@ use crate::call::{Unwound, gcall};
 use crate::ps2f::{FpuF32, VuF32, floats, lanes};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::race::rider_owner::{OWN_FIELDS, with_player_fields};
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -61,22 +60,17 @@ const BE_GET_KNEE_OFFSET: u32 = 0x0014_efa8;
 const DATA_ANIM_AXIS: u32 = 0x004f_f130;
 const DATA_UP: u32 = 0x004f_f160;
 
-/// The mode 4 lean (`.lit4` `gp - off`: the rider's turn angle and the sine's angle, the sin/cos
-/// slot in the frame) and the mirrored one of the other modes.
+/// The mode 4 lean (`.lit4` `gp - off`: the rider's turn angle and the sine's angle) and the
+/// mirrored one of the other modes.
 const LEAN_4: Lean = Lean {
     axis_angle: 0x7b80,
     sin_angle: 0x7b7c,
-    out: 0x60,
 };
 const LEAN_OTHER: Lean = Lean {
     axis_angle: 0x7b78,
     sin_angle: 0x7b74,
-    out: 0x68,
 };
 
-/// The old frame's size; the axis quad is at `+0`.
-const FRAME: u32 = 0xd0;
-const F_AXIS: u32 = 0;
 /// The start gate's charge angle: `75 + (-90) * offset` (the constants' bits).
 const GATE_SCALE: FpuF32 = FpuF32(0xc2b4_0000);
 const GATE_BASE: FpuF32 = FpuF32(0x4296_0000);
@@ -84,7 +78,6 @@ const GATE_BASE: FpuF32 = FpuF32(0x4296_0000);
 struct Lean {
     axis_angle: u32,
     sin_angle: u32,
-    out: u32,
 }
 
 // --- Helpers. ----------------------------------------------------------------------------------
@@ -118,16 +111,6 @@ fn wrq(c: &mut Cpu, a: u32, v: V4) {
     let q =
         (v[0].0 as u128) | (v[1].0 as u128) << 32 | (v[2].0 as u128) << 64 | (v[3].0 as u128) << 96;
     c.bus.write128(a, q);
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp`; `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// `opmula` then `opmsub` (`vf4 = a`, `vf5 = b`) and `w = 0`: the cross product `a x b`.
@@ -178,12 +161,14 @@ fn rebuild(c: &mut Cpu, r: u32) -> R<()> {
 /// The board lean: turn the rider about its axis and the animation roots by one angle, set the
 /// animation's axis quad, take the sine and cosine of the second angle and write the rotation
 /// quaternion (the up vector times the sine, the cosine).
-fn lean(c: &mut Cpu, r: u32, buf: u32, l: &Lean) -> R<()> {
+fn lean(c: &mut Cpu, r: u32, l: &Lean) -> R<()> {
     let axis = lanes(read_rider(c, r, |x| x.matrix[2]));
-    wrq(c, buf + F_AXIS, axis);
     let angle = lit(c, l.axis_angle);
-    c.f[12] = angle.0;
-    gcall(c, ROTATE_AROUND_AXIS, [r, buf + F_AXIS])?;
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, axis);
+        c.f[12] = angle.0;
+        gcall(c, ROTATE_AROUND_AXIS, [r, at])
+    })?;
     let anim = read_rider(c, r, |x| x.rider_anim);
     c.f[12] = angle.0;
     gcall(c, ANIM_ROTATE_ROOTS, [anim])?;
@@ -192,9 +177,10 @@ fn lean(c: &mut Cpu, r: u32, buf: u32, l: &Lean) -> R<()> {
     c.f[12] = sin_angle.0;
     let anim_axis = rdq(c, DATA_ANIM_AXIS);
     with_anim(c, anim, |a| a.orientation_offset[0] = floats(anim_axis));
-    gcall(c, MATH_SIN_COS, [buf + l.out, buf + l.out + 4])?;
-    let sin = rdf(c, buf + l.out);
-    let cos = rdf(c, buf + l.out + 4);
+    let (sin, cos) = lend(c, 0x10, |c, at| {
+        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        Ok::<_, Unwound>((rdf(c, at), rdf(c, at + 4)))
+    })?;
     let up_x = rdf(c, DATA_UP);
     let up_y = rdf(c, DATA_UP + 4);
     let up_z = rdf(c, DATA_UP + 8);
@@ -213,36 +199,34 @@ fn lean(c: &mut Cpu, r: u32, buf: u32, l: &Lean) -> R<()> {
 /// flag is set and then turns the board by a lean (mode 4 and the others differ in their angle
 /// pair). Every path ends in `Rider_EmptyStanceHook`.
 pub fn rider_align_stance_to_rail(c: &mut Cpu, r: u32) -> R<()> {
-    framed(c, FRAME, |c, buf| {
-        let (mode, flag) = read_rider(c, r, |x| {
-            (x.railslide_mode as u32, x.is_riding_fakie as u32)
-        });
-        match mode {
-            2 => {
-                if flag == 0 {
-                    rebuild(c, r)?;
-                }
-            }
-            1 => {
-                if flag != 0 {
-                    rebuild(c, r)?;
-                }
-            }
-            _ => {
-                if flag != 0 {
-                    rebuild(c, r)?;
-                }
-                let mode = read_rider(c, r, |x| x.railslide_mode as u32);
-                if mode == 4 {
-                    lean(c, r, buf, &LEAN_4)?;
-                } else {
-                    lean(c, r, buf, &LEAN_OTHER)?;
-                }
+    let (mode, flag) = read_rider(c, r, |x| {
+        (x.railslide_mode as u32, x.is_riding_fakie as u32)
+    });
+    match mode {
+        2 => {
+            if flag == 0 {
+                rebuild(c, r)?;
             }
         }
-        gcall(c, EMPTY_STANCE_HOOK, [r])?;
-        Ok(())
-    })
+        1 => {
+            if flag != 0 {
+                rebuild(c, r)?;
+            }
+        }
+        _ => {
+            if flag != 0 {
+                rebuild(c, r)?;
+            }
+            let mode = read_rider(c, r, |x| x.railslide_mode as u32);
+            if mode == 4 {
+                lean(c, r, &LEAN_4)?;
+            } else {
+                lean(c, r, &LEAN_OTHER)?;
+            }
+        }
+    }
+    gcall(c, EMPTY_STANCE_HOOK, [r])?;
+    Ok(())
 }
 
 fn a_rider_align_stance_to_rail(c: &mut Cpu) {
@@ -325,6 +309,7 @@ pub const TYPED: &[(u32, GuestFn, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx3_ee_rt::cpu::sx;
 
     /// The player record's rumble words.
     const P_RUMBLE_A: u32 = 0xdfc;
@@ -356,6 +341,17 @@ mod tests {
     const REC: u32 = DATA + 0x3_8000;
     const REC_NEXT: u32 = DATA + 0x3_7ff0;
     const RES: u32 = DATA + 0x3_7fe0;
+
+    /// A pointer into the stack window as one token: the two sides lay their stack buffers out
+    /// differently.
+    fn tok(p: u32) -> u32 {
+        let sp = crate::difftest::SP;
+        if (sp - 0x4000..sp).contains(&p) {
+            0x5ac
+        } else {
+            p
+        }
+    }
 
     fn rec_words(c: &mut Cpu, words: &[u32]) {
         let mut p = c.bus.read32(REC_NEXT);
@@ -429,7 +425,7 @@ mod tests {
         }
         fake_rotate s00 OVERRIDE_0011DFE0 f_0011dfe0__generated |c| {
             let (a0, a1, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
-            let mut w = vec![4, a0, a1, f12];
+            let mut w = vec![4, a0, tok(a1), f12];
             for i in 0..4 {
                 w.push(c.bus.read32(a1 + 4 * i));
             }
@@ -444,7 +440,7 @@ mod tests {
         // Math_SinCos: a sine and a cosine that depend on the angle, written through a0 and a1.
         fake_sincos s10 OVERRIDE_0031BE50 f_0031be50__generated |c| {
             let (sin_at, cos_at, f12) = (reg32(c, A0), reg32(c, A1), c.f[12]);
-            rec_words(c, &[6, sin_at, cos_at, f12]);
+            rec_words(c, &[6, tok(sin_at), tok(cos_at), f12]);
             c.bus.write32(sin_at, 0x3e00_0000 | (f12 & 0xffff) | (f12 & 0x8000_0000));
             c.bus.write32(cos_at, 0x3f40_0000 | ((f12 >> 3) & 0xffff));
             0

@@ -17,9 +17,9 @@
 //! old instruction order. `f12`/`f13` are set exactly where the old bodies set them (the callees
 //! read them and the boundary oracle compares them at every call), and nowhere else.
 //!
-//! Buffers a register-level callee reads keep the old frame's size and offsets: `Update`'s
-//! target vector (`sp+0`, frame 0x60) and `CastBoardRay`'s segment object (`sp+0x10`), start
-//! (`sp+0xc0`) and end (`sp+0xe0`) points (frame 0x160).
+//! Buffers a register-level callee reads are lent guest memory (`scratch::lend`): `Update`'s
+//! target vector and `CastBoardRay`'s segment object (`+0`), start (`+0xb0`) and end (`+0xc0`)
+//! points.
 //!
 //! Tick rate: `Update`'s turn gain when less than one tick of the air window is left is the
 //! executable's `time scale * (1/step)` (a `.lit4` constant) at 60 Hz and `time scale / dt` at
@@ -37,7 +37,6 @@ use crate::call::{Unwound, gcall, gvcall};
 use crate::ps2f::{self, FpuF32, VuF32};
 use ssx3_ee_rt::Cpu;
 use ssx3_ee_rt::cpu::reg::*;
-use ssx3_ee_rt::cpu::sx;
 use ssx3_ee_rt::funcs::GuestFn;
 use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::race::rider_handler::{
@@ -46,6 +45,7 @@ use ssx3_game_base::race::rider_handler::{
 use ssx3_game_base::race::{
     GameModule, read_air_predictor, read_rider, read_surf_prop, with_rider,
 };
+use ssx3_game_base::scratch::lend;
 use ssx3_game_base::tick;
 use ssx3_game_base::vbase::vbase;
 
@@ -133,13 +133,12 @@ const O_HANDLER: u32 = 0xc;
 const HANDLER_VTABLE: u32 = 0xc;
 const VT_CONTACT: u32 = 0x150;
 
-/// The frames of the old bodies.
-const UPDATE_FRAME: u32 = 0x60;
-const CAST_FRAME: u32 = 0x160;
-/// `CastBoardRay`'s buffers: the segment object, its start and end points.
-const SEGMENT: u32 = 0x10;
-const SEG_START: u32 = 0xc0;
-const SEG_END: u32 = 0xe0;
+/// `CastBoardRay`'s lent buffers: the segment object (the old frame's 0xb0 bytes for it), its
+/// start and end points.
+const CAST_BYTES: u32 = 0xd0;
+const SEGMENT: u32 = 0;
+const SEG_START: u32 = 0xb0;
+const SEG_END: u32 = 0xc0;
 /// The reach of the ray along the board's up vector.
 const RAY_LENGTH: f32 = 200.0;
 
@@ -207,17 +206,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
     VuF32::madd(acc, VuF32::ONE, p[3])
 }
 
-/// Run `f` with a frame of `size` bytes below `sp` (the buffers the register-level callees read
-/// and fill, at the offsets the old body used); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
-}
-
 /// `rider = state->rider` (the state's `_vb$6cRider` word).
 fn rider_of(c: &mut Cpu, this: u32) -> u32 {
     vbase(c, this.wrapping_add(STATE_RIDER))
@@ -256,10 +244,6 @@ fn orient(c: &mut Cpu, rider: u32, up: u32, gain: FpuF32, amount: FpuF32) -> R<(
 /// wind force, one air-prediction step, the up vector and gravity, then (while the predictor
 /// simulates in the air) the orientation steering, finally the world matrix.
 pub fn rider_air_state_update(c: &mut Cpu, this: u32) -> R<()> {
-    framed(c, UPDATE_FRAME, |c, sp| update_body(c, this, sp))
-}
-
-fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     // Wind force, then one step of the air prediction (`dt * step factor` in `f12`).
     let rider = rider_of(c, this);
     gcall(c, APPLY_WIND, [rider])?;
@@ -287,7 +271,7 @@ fn update_body(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     let predictor = read_rider(c, rider, |r| r.air_predictor);
     let state = read_air_predictor(c, predictor, |p| p.sim_state as u32);
     if state == 1 || state == 3 {
-        steer(c, this, sp)?;
+        steer(c, this)?;
     }
     let rider = rider_of(c, this);
     gcall(c, BUILD_WORLD_MATRIX, [rider])?;
@@ -313,7 +297,7 @@ fn section_blocked(c: &mut Cpu, table: u32, section: u32) -> bool {
 /// The orientation steering (0x139af4..0x139c64): in a boost section (flag bit 3, record not
 /// blocked, not the skipped section type) choose the turn gain and amount and the up vector
 /// `Rider_UpdateOrientation` aims at.
-fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
+fn steer(c: &mut Cpu, this: u32) -> R<()> {
     let rider = rider_of(c, this);
     let game = rd32(c, GP_BASE.wrapping_sub(GP_GAME));
     let (predictor, time_scale) = read_rider(c, rider, |r| {
@@ -381,9 +365,12 @@ fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
     } else {
         target
     };
-    wrq(c, sp, up);
     let rider = rider_of(c, this);
-    orient(c, rider, sp, gain, amount)
+    // The target vector `Rider_UpdateOrientation` reads through its pointer.
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, up);
+        orient(c, rider, at, gain, amount)
+    })
 }
 
 // --- RiderAirState_CastBoardRay. -------------------------------------------------------------
@@ -393,11 +380,13 @@ fn steer(c: &mut Cpu, this: u32, sp: u32) -> R<()> {
 /// overlap list; answers the distance of the closest contact (negative: none). A hit with an
 /// object dispatches to that object's handler.
 pub fn rider_air_state_cast_board_ray(c: &mut Cpu, this: u32, hit: u32) -> R<FpuF32> {
-    framed(c, CAST_FRAME, |c, sp| cast_board_ray_body(c, this, hit, sp))
+    lend(c, CAST_BYTES, |c, lent| {
+        cast_board_ray_body(c, this, hit, lent)
+    })
 }
 
-fn cast_board_ray_body(c: &mut Cpu, this: u32, hit: u32, sp: u32) -> R<FpuF32> {
-    let segment = sp + SEGMENT;
+fn cast_board_ray_body(c: &mut Cpu, this: u32, hit: u32, lent: u32) -> R<FpuF32> {
+    let segment = lent + SEGMENT;
     let rider = rider_of(c, this);
     let (source, index) = read_rider(c, rider, |r| (r.anim_model, r.bone_board_root as u32));
     let Some(entry) = skel_bone(c, source, index) else {
@@ -416,13 +405,13 @@ fn cast_board_ray_body(c: &mut Cpu, this: u32, hit: u32, sp: u32) -> R<FpuF32> {
     ];
     let axis = read_rider(c, rider, |r| ps2f::lanes(r.rider_root[2]));
     let along = vscale(axis, VuF32::from_f32(RAY_LENGTH));
-    wrq(c, sp + SEG_START, vsub(origin, along));
-    wrq(c, sp + SEG_END, vadd(origin, along));
+    wrq(c, lent + SEG_START, vsub(origin, along));
+    wrq(c, lent + SEG_END, vadd(origin, along));
     c.f[12] = lit(c, LIT_SEGMENT_RADIUS).0;
     gcall(
         c,
         COLL_SEGMENT_CTOR,
-        [segment, sp + SEG_START, sp + SEG_END, 2],
+        [segment, lent + SEG_START, lent + SEG_END, 2],
     )?;
 
     let rider = rider_of(c, this);
@@ -627,6 +616,7 @@ mod tests {
     use super::*;
     use crate::difftest::fakes::{self, fall_back, hook, prev_cell};
     use crate::difftest::{DATA, GAME_GP, Rng, put_vec};
+    use ssx3_ee_rt::cpu::sx;
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
 

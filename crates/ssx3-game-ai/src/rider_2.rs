@@ -7,8 +7,9 @@
 //! still register-level are `gcall`s by address, with every argument register the old body left
 //! set for them (`t0` through `c.g[T0]`, which `gcall` does not touch); the floats they read
 //! (`f12`, and the `f0` the landing call answers) are set where the old body set them. The rail
-//! record `Rider_FindRail` fills lives in a scratch frame below `sp` of the size the old body's
-//! frame gave it (0x140).
+//! record `Rider_FindRail` fills is lent guest memory ([`ssx3_game_base::scratch::lend`], 0x80
+//! bytes) for the whole slide start; the vectors and the sine/cosine pair a callee reads or fills
+//! are lent for their calls.
 //!
 //! Floats: FPU arithmetic goes through [`FpuF32`] (the board axes from the bone quaternion, in
 //! the order the compiler scheduled them) and the VU0 macro code (the four-lane dot product, the
@@ -31,6 +32,7 @@ use ssx3_game_animation::animmodel::skel_bone;
 use ssx3_game_base::anim::with_anim;
 use ssx3_game_base::audio::with_audio;
 use ssx3_game_base::race::{read_rider, with_rider};
+use ssx3_game_base::scratch::lend;
 
 type R<T> = Result<T, Unwound>;
 
@@ -131,14 +133,8 @@ const SUB_SIDE: u32 = 1;
 const ANIM_SIDE_LEFT: u32 = 0x1a;
 const ANIM_SIDE_RIGHT: u32 = 0x22;
 
-/// The old frame's size (saves above its locals): the rail record at `+0`, the scratch vectors up
-/// to `0xd0`. The turn's sine and cosine land at `+0xc0/+0xc4` (from 3) or `+0xc8/+0xcc` (from
-/// 4), the axis handed to `Rider_RotateAroundAxis` at `+0xb0`.
-const FRAME: u32 = 0x140;
-const FR_NEG_CHANGE: u32 = 0x90;
-const FR_TURN_AXIS: u32 = 0xb0;
-const FR_SIN_COS_FROM_3: u32 = 0xc0;
-const FR_SIN_COS_FROM_4: u32 = 0xc8;
+/// The rail record `Rider_FindRail` fills (lent).
+const RAIL_RECORD: u32 = 0x80;
 
 // --- Helpers. ----------------------------------------------------------------------------------
 
@@ -208,17 +204,6 @@ fn vdot(a: V4, b: V4) -> VuF32 {
 /// `sqrt(dot(a, a))` through the VU's `sqrt`.
 fn vlength(a: V4) -> VuF32 {
     VuF32::sqrt(vdot(a, a))
-}
-
-/// Run `f` with a scratch frame of `size` bytes below `sp` (the buffers a register-level callee
-/// reads and fills); `sp` is put back.
-fn framed<T>(c: &mut Cpu, size: u32, f: impl FnOnce(&mut Cpu, u32) -> R<T>) -> R<T> {
-    let old = c.g[SP][0];
-    let buf = (old as u32).wrapping_sub(size);
-    c.g[SP][0] = sx(buf);
-    let r = f(c, buf);
-    c.g[SP][0] = old;
-    r
 }
 
 /// Finish a function that made calls: put the result and the caller's return address back
@@ -319,9 +304,10 @@ fn board_axis_y_z(q: &Quat) -> FpuF32 {
 /// animation for the rail kind, the board turned for a sideways stance, and the look direction
 /// set. Returns whether the rider got on.
 pub fn rider_try_start_railslide(c: &mut Cpu, r: u32) -> R<u32> {
-    framed(c, FRAME, |c, buf| railslide(c, r, buf))
+    lend(c, RAIL_RECORD, |c, buf| railslide(c, r, buf))
 }
 
+/// The slide start with the lent rail record at `buf`.
 fn railslide(c: &mut Cpu, r: u32, buf: u32) -> R<u32> {
     if gcall(c, FIND_RAIL, [r, buf])? == 0 {
         return Ok(0);
@@ -368,13 +354,11 @@ fn rail_velocity(c: &mut Cpu, r: u32, buf: u32) -> R<FpuF32> {
             let vt = rd32(c, owner.wrapping_add(OWNER_VTABLE));
             let delta = rd16s(c, vt.wrapping_add(VT_VELOCITY_CHANGE));
             let func = rd32(c, vt.wrapping_add(VT_VELOCITY_CHANGE + 4));
-            wrq(c, buf + FR_NEG_CHANGE, vscale(change, vu(MINUS_ONE)));
-            c.g[T0][0] = sx(owner);
-            gcall(
-                c,
-                func,
-                [owner.wrapping_add(delta), buf, buf + FR_NEG_CHANGE, vt],
-            )?;
+            lend(c, 0x10, |c, neg| {
+                wrq(c, neg, vscale(change, vu(MINUS_ONE)));
+                c.g[T0][0] = sx(owner);
+                gcall(c, func, [owner.wrapping_add(delta), buf, neg, vt])
+            })?;
         }
     }
     Ok(speed)
@@ -531,7 +515,7 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
         }
     } else {
         let stance = read_rider(c, r, |x| x.railslide_mode as u32);
-        turn_board(c, r, buf, previous, stance)?;
+        turn_board(c, r, previous, stance)?;
     }
 
     // RiderRailslideState_ComputeEntryAngle(r->state + 0xb0, &rail_dir)
@@ -546,28 +530,31 @@ fn rail_enter(c: &mut Cpu, r: u32, buf: u32, speed: FpuF32, previous: u32) -> R<
 
 /// A stance change from 3 or 4 turns the board by a quarter turn and its animation; every change
 /// ends with the stance aligned to the rail. No change does nothing.
-fn turn_board(c: &mut Cpu, r: u32, buf: u32, previous: u32, stance: u32) -> R<()> {
+fn turn_board(c: &mut Cpu, r: u32, previous: u32, stance: u32) -> R<()> {
     if previous == stance {
         return Ok(());
     }
     if previous == 3 {
         let angle = lit(c, LIT_TURN_FROM_3);
-        turn(c, r, buf, angle, FR_SIN_COS_FROM_3)?;
+        turn(c, r, angle)?;
     } else if previous == 4 {
         let angle = lit(c, LIT_TURN_FROM_4);
-        turn(c, r, buf, angle, FR_SIN_COS_FROM_4)?;
+        turn(c, r, angle)?;
     }
     gcall(c, ALIGN_STANCE_TO_RAIL, [r])?;
     Ok(())
 }
 
 /// Turn the rider and the animation roots by `angle`, and write the animation's rotation
-/// quaternion (the up axis times the sine, the cosine) with the sine and cosine at `buf + out`.
-fn turn(c: &mut Cpu, r: u32, buf: u32, angle: FpuF32, out: u32) -> R<()> {
+/// quaternion (the up axis times the sine, the cosine); the axis and the sine/cosine pair are
+/// lent for their calls.
+fn turn(c: &mut Cpu, r: u32, angle: FpuF32) -> R<()> {
     let axis = lanes(read_rider(c, r, |x| x.matrix[2]));
-    wrq(c, buf + FR_TURN_AXIS, axis);
     c.f[12] = angle.0;
-    gcall(c, ROTATE_AROUND_AXIS, [r, buf + FR_TURN_AXIS])?;
+    lend(c, 0x10, |c, at| {
+        wrq(c, at, axis);
+        gcall(c, ROTATE_AROUND_AXIS, [r, at])
+    })?;
     let anim = read_rider(c, r, |x| x.rider_anim);
     c.f[12] = angle.0;
     gcall(c, ANIM_ROTATE_ROOTS, [anim])?;
@@ -576,9 +563,10 @@ fn turn(c: &mut Cpu, r: u32, buf: u32, angle: FpuF32, out: u32) -> R<()> {
     let anim = read_rider(c, r, |x| x.rider_anim);
     let anim_axis = rdq(c, RODATA_ANIM_AXIS);
     with_anim(c, anim, |a| a.orientation_offset[0] = floats(anim_axis));
-    gcall(c, MATH_SIN_COS, [buf + out, buf + out + 4])?;
-    let sin = rdf(c, buf + out);
-    let cos = rdf(c, buf + out + 4);
+    let (sin, cos) = lend(c, 0x10, |c, at| {
+        gcall(c, MATH_SIN_COS, [at, at + 4])?;
+        Ok((rdf(c, at), rdf(c, at + 4)))
+    })?;
     let up_x = rdf(c, RODATA_UP);
     let up_y = rdf(c, RODATA_UP + 4);
     let up_z = rdf(c, RODATA_UP + 8);
