@@ -253,6 +253,24 @@ pub fn gvcall(c: &mut Cpu, obj: u32, vtoff: u32, slot: u32, a: &[u32]) -> Result
     gcall(c, f, args)
 }
 
+/// [`gvcall`] for an object whose vtable word the caller read typed (`vtable`): slot `slot` of
+/// the vtable (rodata, read raw) is `{ short delta; short; fn }`, called with `this = obj +
+/// delta` and the arguments `a`.
+pub fn typed_vcall(
+    c: &mut Cpu,
+    obj: u32,
+    vtable: u32,
+    slot: u32,
+    a: &[u32],
+) -> Result<u32, Unwound> {
+    let at = vtable.wrapping_add(slot * 8);
+    let delta = c.lh(at) as u32;
+    let f = c.lw(at.wrapping_add(4)) as u32;
+    let mut args = vec![obj.wrapping_add(delta)];
+    args.extend_from_slice(a);
+    gcall(c, f, args)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -311,6 +329,24 @@ mod tests {
         c.sh(vt + 16, (-8i16) as u64);
         c.sw(vt + 20, TARGET as u64);
         gvcall(&mut c, obj, 4, 2, &[1, 2, 3, 4, 5, 6, 7]).unwrap();
+        assert_eq!(c.bus.read64(LOG), sx(obj - 8));
+        for i in 1..8 {
+            assert_eq!(c.bus.read64(LOG + 8 * i), i as u64);
+        }
+    }
+
+    #[test]
+    fn typed_vcall_reads_the_slot_of_the_given_vtable() {
+        let mut c = machine();
+        let (obj, vt) = (0x9000, 0xa000);
+        // The object's own vtable word is not read: the caller passes the table.
+        c.sw(obj + 0x44, 0xdead_0000);
+        c.sh(vt + 16, (-8i16) as u64);
+        c.sw(vt + 20, TARGET as u64);
+        assert_eq!(
+            typed_vcall(&mut c, obj, vt, 2, &[1, 2, 3, 4, 5, 6, 7]).unwrap(),
+            17
+        );
         assert_eq!(c.bus.read64(LOG), sx(obj - 8));
         for i in 1..8 {
             assert_eq!(c.bus.read64(LOG + 8 * i), i as u64);

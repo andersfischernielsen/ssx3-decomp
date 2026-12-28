@@ -330,6 +330,208 @@ pub fn set_wp_word(c: &mut Cpu, addr: u32, offset: u32, bits: u32) {
     }, else c.sw(at, bits as u64))
 }
 
+// --- The manager, its sections and the queries (`typed-leftovers`). ---------------------------
+
+ssx3_ee_rt::guest_struct! {
+    /// `cWorldPainterMan` (0x8, every byte a field): the section cache.
+    pub struct WpMan: 0x8 {
+        0x0 =>
+            /// `m_uiNumSections`: `Update`'s loop bound (unsigned).
+            pub num_sections: u32,
+        0x4 =>
+            /// `m_pCache`: the first section (the `new[]` block + 0x10), or 0.
+            pub cache: u32,
+    }
+}
+
+ssx3_ee_rt::guest_struct! {
+    /// `cWorldPainterSection` (0xc, every byte a field): one region file's state.
+    pub struct WpSection: 0xc {
+        0x0 =>
+            /// `m_iState`: 0 unloaded, 1 loading, 2 loaded, 3 resolved (read with `lh`).
+            pub state: i16,
+        0x2 =>
+            /// `m_iStreamed`: 1 when the data came from `load1` (not freed by unload).
+            pub streamed: i16,
+        0x4 =>
+            /// `m_iAsyncHandle`: -1 when none.
+            pub async_handle: i32,
+        0x8 =>
+            /// `m_pWPHeader`: the region file (a file image, guest).
+            pub header: u32,
+    }
+}
+
+/// The address of section `i` of the cache at `cache` (`m_iCurrSection` is never checked: an index
+/// past the array is a view at the address the raw code computed).
+pub fn section_addr(cache: u32, i: u32) -> u32 {
+    cache.wrapping_add(i.wrapping_mul(0xc))
+}
+
+/// Adopt the manager at `at` (the top of its constructor).
+pub fn adopt_wp_man(c: &mut Cpu, at: u32) {
+    c.object::<WpMan>(at);
+}
+
+/// Adopt the section at `at` (the top of `wpfile_ctor`).
+pub fn adopt_wp_section(c: &mut Cpu, at: u32) {
+    c.object::<WpSection>(at);
+}
+
+/// Read the manager at `at` (typed when live, else the guest words).
+pub fn read_wp_man<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&WpMan) -> R) -> R {
+    c.read_object(at, f)
+}
+
+/// Change the manager at `at` (typed when live, else the guest words, written back at once).
+pub fn with_wp_man<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut WpMan) -> R) -> R {
+    c.with_view(at, f)
+}
+
+/// Read the section at `at` (typed when live, else the guest words).
+pub fn read_wp_section<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&WpSection) -> R) -> R {
+    c.read_object(at, f)
+}
+
+/// Change the section at `at` (typed when live, else the guest words, written back at once).
+pub fn with_wp_section<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut WpSection) -> R) -> R {
+    c.with_view(at, f)
+}
+
+/// `WpLighting`'s eight name fields: `(offset, index)`, `0x08 + 8k`.
+const NAME_FIELDS_AT: u32 = 0x08;
+const NAME_FIELDS: u32 = 8;
+
+impl WpLighting {
+    /// The name field `k` (`0x08 + 8k`, k < 8: the name, its `last_` copy, ... in layout order).
+    pub fn name_field(&self, k: u32) -> Option<[u32; 2]> {
+        Some(match k {
+            0 => self.light_name,
+            1 => self.last_light_name,
+            2 => self.shadow_name,
+            3 => self.last_shadow_name,
+            4 => self.tunnel_name,
+            5 => self.last_tunnel_name,
+            6 => self.object_name,
+            7 => self.last_object_name,
+            _ => return None,
+        })
+    }
+
+    /// Set the name field `k`; false when `k >= 8`.
+    pub fn set_name_field(&mut self, k: u32, v: [u32; 2]) -> bool {
+        let f = match k {
+            0 => &mut self.light_name,
+            1 => &mut self.last_light_name,
+            2 => &mut self.shadow_name,
+            3 => &mut self.last_shadow_name,
+            4 => &mut self.tunnel_name,
+            5 => &mut self.last_tunnel_name,
+            6 => &mut self.object_name,
+            7 => &mut self.last_object_name,
+            _ => return false,
+        };
+        *f = v;
+        true
+    }
+}
+
+/// The live `WpLighting` that holds the name field at `at`, and the field's index: the block
+/// holding `at` starts at the object and `at` is `0x08 + 8k`.
+fn live_name_owner(c: &mut Cpu, at: u32) -> Option<(u32, u32)> {
+    let start = c.block_start(at)?;
+    let off = at.wrapping_sub(start);
+    let end = NAME_FIELDS_AT + 8 * NAME_FIELDS;
+    if !(NAME_FIELDS_AT..end).contains(&off) || off % 8 != 0 {
+        return None;
+    }
+    c.live_object::<WpLighting>(start)?;
+    Some((start, (off - NAME_FIELDS_AT) / 8))
+}
+
+/// Read the `tWPNameField` (8 bytes: an inline name, or `{handle, 0x123400}` once resolved) at
+/// `at`: the typed field when `at` is a name of a live `WpLighting`, else the guest words.
+pub fn read_name_field(c: &mut Cpu, at: u32) -> [u32; 2] {
+    if let Some((start, k)) = live_name_owner(c, at)
+        && let Some(v) = c.read_object::<WpLighting, _>(start, |l| l.name_field(k))
+    {
+        return v;
+    }
+    [c.lw(at) as u32, c.lw(at.wrapping_add(4)) as u32]
+}
+
+/// Set the `tWPNameField` at `at`, as [`read_name_field`] finds it.
+pub fn set_name_field(c: &mut Cpu, at: u32, v: [u32; 2]) {
+    if let Some((start, k)) = live_name_owner(c, at)
+        && c.with_view::<WpLighting, _>(start, |l| l.set_name_field(k, v))
+    {
+        return;
+    }
+    c.sw(at, v[0] as u64);
+    c.sw(at.wrapping_add(4), v[1] as u64);
+}
+
+/// The eight bytes of a name field, in memory order (an inline name is NUL-padded text).
+pub fn name_bytes(v: [u32; 2]) -> [u8; 8] {
+    let mut b = [0u8; 8];
+    b[..4].copy_from_slice(&v[0].to_le_bytes());
+    b[4..].copy_from_slice(&v[1].to_le_bytes());
+    b
+}
+
+/// The query's allocation tag (`new(0x18, "WorldPainterQuery")`).
+pub const QUERY_TAG: &str = "WorldPainterQuery";
+/// The query's size.
+pub const QUERY_SIZE: u32 = 0x18;
+
+ssx3_ee_rt::guest_struct! {
+    /// `cWorldPainterQuery` (0x18): the painted kind it reads and the lookup position. The vptr at
+    /// `+0x4` stays a guest word (virtual calls read it).
+    pub struct WorldPainterQuery: 0x18 {
+        0x00 =>
+            /// `m_data`: the `tWPInGameData_<X>` block of the query's kind.
+            pub data: u32,
+        0x08 =>
+            /// `m_x`.
+            pub x: f32,
+        0x0c =>
+            /// `m_y`.
+            pub y: f32,
+        0x10 =>
+            /// `m_regionType`: the ctor stores the low byte, then the word.
+            pub region_type: u32,
+        0x14 =>
+            /// `m_next`: the manager's query list.
+            pub next: u32,
+    }
+    partial: true
+}
+
+/// Read the query at `at` (typed when live, else the guest words).
+pub fn read_query<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&WorldPainterQuery) -> R) -> R {
+    c.read_object(at, f)
+}
+
+/// Change the query at `at` (typed when live, else the guest words, written back at once).
+pub fn with_query<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut WorldPainterQuery) -> R) -> R {
+    c.with_view(at, f)
+}
+
+/// The query's `m_data` (the painted block).
+pub fn query_data(c: &mut Cpu, query: u32) -> u32 {
+    read_query(c, query, |q| q.data)
+}
+
+/// Adopt the query at `at` (the top of its constructor).
+pub fn adopt_query(c: &mut Cpu, at: u32) {
+    c.object::<WorldPainterQuery>(at);
+}
+
+/// Write the query at `at` back and drop it (before its block is freed by raw code).
+pub fn release_query(c: &mut Cpu, at: u32) {
+    c.release_object(at);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,5 +620,151 @@ mod tests {
             WpFog::VTABLE,
             "the vtable stays a guest word"
         );
+    }
+
+    const MAN: u32 = 0x0010_0200;
+
+    #[test]
+    fn manager_section_query_layouts() {
+        WpMan::check_layout();
+        WpSection::check_layout();
+        WorldPainterQuery::check_layout();
+        let named = |f: &[(&str, usize, usize)]| f.iter().map(|f| f.2).sum::<usize>();
+        assert_eq!(named(WpMan::FIELDS), 0x8, "every byte a field");
+        assert_eq!(named(WpSection::FIELDS), 0xc, "every byte a field");
+        assert!(WorldPainterQuery::PARTIAL && !WpMan::PARTIAL && !WpSection::PARTIAL);
+        assert_eq!(section_addr(0x1000, 3), 0x1024);
+        assert_eq!(section_addr(0xffff_fff8, 2), 0x10, "wraps");
+        assert_eq!(section_addr(0x1000, 0xffff_ffff), 0x1000 - 0xc);
+    }
+
+    #[test]
+    fn manager_and_section_round_trip_and_fall_back() {
+        let mut c = Cpu::detached();
+        c.bus.write32(MAN, 7);
+        c.bus.write32(MAN + 4, 0x0010_1000);
+        // A view reads and writes the same bytes without adopting.
+        assert_eq!(
+            read_wp_man(&mut c, MAN, |m| (m.num_sections, m.cache)),
+            (7, 0x0010_1000)
+        );
+        with_wp_man(&mut c, MAN, |m| m.num_sections = 9);
+        assert_eq!(c.bus.read32(MAN), 9);
+        assert!(c.live_object::<WpMan>(MAN).is_none());
+
+        let s = section_addr(0x0010_1000, 1);
+        c.bus.write_bytes(s - 4, &[0xaa; 4]);
+        c.bus.write_bytes(s + 0xc, &[0xbb; 4]);
+        c.bus.write16(s, 3);
+        c.bus.write16(s + 2, 0xffff);
+        c.bus.write32(s + 4, 0xffff_ffff);
+        c.bus.write32(s + 8, 0x3000);
+        assert_eq!(
+            read_wp_section(&mut c, s, |x| (
+                x.state,
+                x.streamed,
+                x.async_handle,
+                x.header
+            )),
+            (3, -1, -1, 0x3000)
+        );
+        with_wp_section(&mut c, s, |x| {
+            x.state = 2;
+            x.header = 0;
+        });
+        assert_eq!((c.bus.read16(s), c.bus.read32(s + 8)), (2, 0));
+
+        // Adopted: the typed value changes, the neighbours' bytes stay.
+        adopt_wp_man(&mut c, MAN);
+        adopt_wp_section(&mut c, s);
+        with_wp_man(&mut c, MAN, |m| m.cache = 0x4000);
+        with_wp_section(&mut c, s, |x| x.async_handle = 5);
+        assert_eq!(c.live_object::<WpMan>(MAN).expect("live").cache, 0x4000);
+        c.flush_objects();
+        assert_eq!(c.bus.read32(MAN + 4), 0x4000);
+        assert_eq!(c.bus.read32(s + 4), 5);
+        assert_eq!(c.bus.read_bytes(s - 4, 4), [0xaa; 4]);
+        assert_eq!(c.bus.read_bytes(s + 0xc, 4), [0xbb; 4]);
+    }
+
+    #[test]
+    fn name_fields_follow_the_live_lighting() {
+        const L: u32 = 0x0010_0400;
+        const RAW: u32 = 0x0010_0800;
+        let mut c = Cpu::detached();
+        c.note_block(L, 0x58);
+        c.bus.write32(L + 4, WpLighting::VTABLE);
+        c.object::<WpLighting>(L);
+        // Every name field of a live lighting, through the typed value.
+        for k in 0..8u32 {
+            set_name_field(&mut c, L + 8 + 8 * k, [0x100 + k, 0x200 + k]);
+        }
+        for k in 0..8u32 {
+            assert_eq!(
+                read_name_field(&mut c, L + 8 + 8 * k),
+                [0x100 + k, 0x200 + k]
+            );
+        }
+        let l = c.live_object::<WpLighting>(L).expect("live");
+        assert_eq!(l.light_name, [0x100, 0x200]);
+        assert_eq!(l.last_object_name, [0x107, 0x207]);
+        c.flush_objects();
+        assert_eq!(c.bus.read32(L + 0x38), 0x106);
+        assert_eq!(c.bus.read32(L + 0x44), 0x207);
+        // The words around the fields are not names.
+        for off in [0x00, 0x04, 0x07, 0x0c, 0x48, 0x58] {
+            assert_eq!(live_name_owner(&mut c, L + off), None, "{off:#x}");
+        }
+        assert_eq!(live_name_owner(&mut c, L + 0x38), Some((L, 6)));
+        // No live lighting: the guest words.
+        set_name_field(&mut c, RAW, [0x41424344, 0x45464700]);
+        assert_eq!(read_name_field(&mut c, RAW), [0x41424344, 0x45464700]);
+        assert_eq!(c.bus.read32(RAW + 4), 0x45464700);
+        assert_eq!(name_bytes([0x41424344, 0x45464700]), *b"DCBA\0GFE");
+        // A block that is not a live lighting (a fixture's stack temporary in a noted block).
+        c.note_block(RAW + 0x100, 0x20);
+        set_name_field(&mut c, RAW + 0x108, [9, 8]);
+        assert_eq!(read_name_field(&mut c, RAW + 0x108), [9, 8]);
+        assert_eq!(c.bus.read32(RAW + 0x10c), 8);
+    }
+
+    #[test]
+    fn query_is_partial_and_keyed_by_address() {
+        const Q: u32 = 0x0010_0c00;
+        let mut c = Cpu::detached();
+        c.bus.write_bytes(Q - 4, &[0xee; 4]);
+        c.bus.write_bytes(Q + 0x18, &[0xdd; 4]);
+        c.bus.write32(Q, 0x5000);
+        c.bus.write32(Q + 4, 0x485af8);
+        c.bus.write32(Q + 8, 1.5f32.to_bits());
+        c.bus.write32(Q + 0x10, 0xabcd_ef07);
+        assert_eq!(query_data(&mut c, Q), 0x5000);
+        assert_eq!(
+            read_query(&mut c, Q, |q| (q.x, q.y, q.region_type, q.next)),
+            (1.5, 0.0, 0xabcd_ef07, 0)
+        );
+        with_query(&mut c, Q, |q| {
+            q.next = 0x6000;
+            q.y = -2.0;
+        });
+        assert_eq!(c.bus.read32(Q + 0x14), 0x6000);
+        assert!(
+            c.live_object::<WorldPainterQuery>(Q).is_none(),
+            "a view never adopts"
+        );
+
+        adopt_query(&mut c, Q);
+        with_query(&mut c, Q, |q| q.data = 0x7000);
+        c.bus.write32(Q + 4, 0x1111); // the vptr: raw code writes it
+        assert_eq!(query_data(&mut c, Q), 0x7000);
+        c.flush_objects();
+        assert_eq!(c.bus.read32(Q + 4), 0x1111, "the vptr is not owned");
+        assert_eq!(c.bus.read32(Q), 0x7000);
+        assert_eq!(c.bus.read32(Q + 0xc), (-2.0f32).to_bits());
+        release_query(&mut c, Q);
+        assert!(c.live_object::<WorldPainterQuery>(Q).is_none());
+        assert_eq!(c.bus.read_bytes(Q - 4, 4), [0xee; 4]);
+        assert_eq!(c.bus.read_bytes(Q + 0x18, 4), [0xdd; 4]);
+        assert_eq!(QUERY_TAG, "WorldPainterQuery");
     }
 }

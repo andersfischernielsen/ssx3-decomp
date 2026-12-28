@@ -219,6 +219,82 @@ pub fn with_irradiance<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut Irradiance) 
     c.with_view(at, f)
 }
 
+// --- The world-painter view sets and the rider handler's player lights. ----------------------
+
+/// The world-painter view records (`0x4fa370 + v * 0xf0`, v < 8): static, no allocation.
+pub const VIEW_QUERY_TABLE: u32 = 0x004f_a370;
+/// The distance between two view records.
+pub const VIEW_STRIDE: u32 = 0xf0;
+/// View records (and so view irradiance sets).
+pub const VIEWS: u32 = 8;
+/// The irradiance set in a view record.
+pub const VIEW_IRRADIANCE: u32 = 0x50;
+
+/// The address of view `v`'s irradiance set (`0x4fa3c0 + v * 0xf0`).
+pub fn view_irradiance_addr(v: u32) -> u32 {
+    VIEW_QUERY_TABLE.wrapping_add(v.wrapping_mul(VIEW_STRIDE) + VIEW_IRRADIANCE)
+}
+
+/// Adopt the eight view irradiance sets (statics: `c.object` needs no block). They are read by
+/// value (the rider's light set copies them, the lighting getters read them), never by a DMA
+/// reference, so they are not a frame snapshot.
+pub fn adopt_view_irradiance(c: &mut Cpu) {
+    for v in 0..VIEWS {
+        c.object::<Irradiance>(view_irradiance_addr(v));
+    }
+}
+
+/// `cRiderHandler::mPlayerLights`: where `cPlayerLights` sits in the handler.
+pub const HANDLER_PLAYER_LIGHTS: u32 = 0xd30;
+
+ssx3_ee_rt::guest_struct! {
+    /// `cPlayerLights` (0xb0, partial): the rider's own lights, at `handler + 0xd30`. Methods:
+    /// `Clear` 0x392d18 ("FXTrail_Reset"), `AddAmbient` 0x392d58, `AddDirectional` 0x392d90
+    /// ("FXTrail_AddPoint"), `PlayerIsAdditive` 0x392de0, `BoardIsAdditive` 0x392de8
+    /// ("FXTrail_SetFlagA4"). The pads at `0x4c` and `0xa8` stay guest.
+    pub struct PlayerLights: 0xb0 {
+        0x00 =>
+            /// `mExtraAmbientLight` (tRGB).
+            pub extra_ambient_light: [f32; 3],
+        0x0c =>
+            /// `mNumDirectionalLights`.
+            pub num_directional_lights: i32,
+        0x10 =>
+            /// `mDirectionalLightColours` (tRGB[5]).
+            pub directional_light_colours: [[f32; 3]; 5],
+        0x50 =>
+            /// `mDirectionalLightDirections` (t4Vector[5]).
+            pub directional_light_directions: [[f32; 4]; 5],
+        0xa0 =>
+            /// `mPlayerIsAdditive`.
+            pub player_is_additive: i32,
+        0xa4 =>
+            /// `mBoardIsAdditive`.
+            pub board_is_additive: i32,
+    }
+    partial: true
+}
+
+/// Read the player lights at `at` (typed when live, else the guest words).
+pub fn read_player_lights<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&PlayerLights) -> R) -> R {
+    c.read_object(at, f)
+}
+
+/// Change the player lights at `at` (typed when live, else the guest words, written back at once).
+pub fn with_player_lights<R>(c: &mut Cpu, at: u32, f: impl FnOnce(&mut PlayerLights) -> R) -> R {
+    c.with_view(at, f)
+}
+
+/// Adopt the player lights of the rider handler at `handler`.
+pub fn adopt_player_lights(c: &mut Cpu, handler: u32) {
+    c.object::<PlayerLights>(handler.wrapping_add(HANDLER_PLAYER_LIGHTS));
+}
+
+/// Write the player lights of the handler at `handler` back and drop them.
+pub fn release_player_lights(c: &mut Cpu, handler: u32) {
+    c.release_object(handler.wrapping_add(HANDLER_PLAYER_LIGHTS));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -305,5 +381,192 @@ mod tests {
         assert_eq!(c.bus.read_bytes(W, expect.len()), expect);
         release_world_light_man(&mut c, W);
         assert_eq!(c.bus.read_bytes(W, expect.len()), expect);
+    }
+
+    #[test]
+    fn view_sets_tile_the_records() {
+        assert_eq!(view_irradiance_addr(0), 0x004f_a3c0);
+        assert_eq!(view_irradiance_addr(7), 0x004f_a3c0 + 7 * 0xf0);
+        // The set ends where the next record begins.
+        assert_eq!(VIEW_IRRADIANCE + 0xa0, VIEW_STRIDE);
+        let mut c = Cpu::detached();
+        adopt_view_irradiance(&mut c);
+        for v in 0..VIEWS {
+            let at = view_irradiance_addr(v);
+            c.object::<Irradiance>(at).vectors[9][3] = v as f32 + 1.0;
+        }
+        c.flush_objects();
+        for v in 0..VIEWS {
+            let at = view_irradiance_addr(v);
+            assert_eq!(c.bus.read32(at + 9 * 16 + 12), (v as f32 + 1.0).to_bits());
+            // The record's other bytes (the query, at +0x0..0x50) are not touched.
+            assert_eq!(c.bus.read32(at - 4), 0);
+        }
+    }
+
+    #[test]
+    fn view_sets_fall_back_to_views() {
+        let mut c = Cpu::detached();
+        let at = view_irradiance_addr(3);
+        c.bus.write32(at, 7.0f32.to_bits());
+        assert_eq!(read_irradiance(&mut c, at, |i| i.vectors[0][0]), 7.0);
+        with_irradiance(&mut c, at, |i| i.vectors[0][1] = 2.0);
+        assert_eq!(c.bus.read32(at + 4), 2.0f32.to_bits());
+        assert!(c.live_object::<Irradiance>(at).is_none());
+        adopt_view_irradiance(&mut c);
+        assert_eq!(read_irradiance(&mut c, at, |i| i.vectors[0][1]), 2.0);
+    }
+
+    #[test]
+    fn player_lights_layout_and_neighbours() {
+        PlayerLights::check_layout();
+        assert!(PlayerLights::PARTIAL);
+        const H: u32 = 0x0020_0000;
+        let at = H + HANDLER_PLAYER_LIGHTS;
+        let mut c = Cpu::detached();
+        // The pads, the cheat part before and the handler state after keep their bytes.
+        for (a, v) in [
+            (at - 4, 0xc1u8),
+            (at + 0x4c, 0xc2),
+            (at + 0xa8, 0xc3),
+            (at + 0xb0, 0xc4),
+        ] {
+            c.bus.write_bytes(a, &[v; 4]);
+        }
+        c.bus.write32(at + 0xc, 3);
+        assert_eq!(
+            read_player_lights(&mut c, at, |l| l.num_directional_lights),
+            3
+        );
+        with_player_lights(&mut c, at, |l| l.board_is_additive = 1);
+        assert_eq!(c.bus.read32(at + 0xa4), 1);
+        assert!(c.live_object::<PlayerLights>(at).is_none());
+
+        adopt_player_lights(&mut c, H);
+        with_player_lights(&mut c, at, |l| {
+            l.extra_ambient_light = [1.0, 2.0, 3.0];
+            l.directional_light_colours[4] = [4.0, 5.0, 6.0];
+            l.directional_light_directions[4] = [7.0, 8.0, 9.0, 10.0];
+            l.player_is_additive = -1;
+        });
+        c.flush_objects();
+        assert_eq!(c.bus.read32(at + 8), 3.0f32.to_bits());
+        assert_eq!(c.bus.read32(at + 0x10 + 4 * 12 + 8), 6.0f32.to_bits());
+        assert_eq!(c.bus.read32(at + 0x50 + 4 * 16 + 12), 10.0f32.to_bits());
+        assert_eq!(c.bus.read32(at + 0xa0), u32::MAX);
+        assert_eq!(c.bus.read32(at + 0xc), 3);
+        for (a, v) in [
+            (at - 4, 0xc1u8),
+            (at + 0x4c, 0xc2),
+            (at + 0xa8, 0xc3),
+            (at + 0xb0, 0xc4),
+        ] {
+            assert_eq!(c.bus.read_bytes(a, 4), [v; 4], "{a:#x}");
+        }
+        release_player_lights(&mut c, H);
+        assert!(c.live_object::<PlayerLights>(at).is_none());
+    }
+
+    /// No generated part of the rider handler covers `handler + 0xd30 .. 0xde0`.
+    #[test]
+    fn no_handler_part_covers_the_player_lights() {
+        use crate::race::rider_handler as h;
+        let parts: [(&str, u32, u32); 27] = [
+            ("GroundMotion", h::GROUND_MOTION, h::GroundMotion::SIZE),
+            ("AirMotion", h::AIR_MOTION, h::AirMotion::SIZE),
+            ("WipeoutMotion", h::WIPEOUT_MOTION, h::WipeoutMotion::SIZE),
+            (
+                "RailslideMotion",
+                h::RAILSLIDE_MOTION,
+                h::RailslideMotion::SIZE,
+            ),
+            (
+                "HandplantMotion",
+                h::HANDPLANT_MOTION,
+                h::HandplantMotion::SIZE,
+            ),
+            (
+                "BoardPressControl",
+                h::BOARD_PRESS_CONTROL,
+                h::BoardPressControl::SIZE,
+            ),
+            (
+                "NaturalAirControl",
+                h::NATURAL_AIR_CONTROL,
+                h::NaturalAirControl::SIZE,
+            ),
+            ("SpinControl", h::SPIN_CONTROL, h::SpinControl::SIZE),
+            ("GateControl", h::GATE_CONTROL, h::GateControl::SIZE),
+            (
+                "RailslideControl",
+                h::RAILSLIDE_CONTROL,
+                h::RailslideControl::SIZE,
+            ),
+            (
+                "WipeoutControl",
+                h::WIPEOUT_CONTROL,
+                h::WipeoutControl::SIZE,
+            ),
+            ("ResetControl", h::RESET_CONTROL, h::ResetControl::SIZE),
+            (
+                "FinishLineControl",
+                h::FINISH_LINE_CONTROL,
+                h::FinishLineControl::SIZE,
+            ),
+            (
+                "HandplantControl",
+                h::HANDPLANT_CONTROL,
+                h::HandplantControl::SIZE,
+            ),
+            (
+                "UberGrindControl",
+                h::UBER_GRIND_CONTROL,
+                h::UberGrindControl::SIZE,
+            ),
+            ("BoardWakeFx", h::BOARD_WAKE_FX, h::BoardWakeFx::SIZE),
+            ("BoardSparkFx", h::BOARD_SPARK_FX, h::BoardSparkFx::SIZE),
+            ("BoardTrailFx", h::BOARD_TRAIL_FX, h::BoardTrailFx::SIZE),
+            ("SpeedBoostFx", h::SPEED_BOOST_FX, h::SpeedBoostFx::SIZE),
+            ("TrickBoostFx", h::TRICK_BOOST_FX, h::TrickBoostFx::SIZE),
+            ("AirStreamerFx", h::AIR_STREAMER_FX, h::AirStreamerFx::SIZE),
+            ("AngerFx", h::ANGER_FX, h::AngerFx::SIZE),
+            (
+                "PlayerIndicatorFx",
+                h::PLAYER_INDICATOR_FX,
+                h::PlayerIndicatorFx::SIZE,
+            ),
+            (
+                "DynamicSprayFx",
+                h::DYNAMIC_SPRAY_FX,
+                h::DynamicSprayFx::SIZE,
+            ),
+            ("PunchFx", h::PUNCH_FX, h::PunchFx::SIZE),
+            ("CheatFx", h::CHEAT_FX, h::CheatFx::SIZE),
+            (
+                "RiderHandlerState",
+                h::RIDER_HANDLER_STATE,
+                h::RiderHandlerState::SIZE,
+            ),
+        ];
+        let (lo, hi) = (
+            HANDLER_PLAYER_LIGHTS,
+            HANDLER_PLAYER_LIGHTS + PlayerLights::SIZE,
+        );
+        for (name, at, size) in parts {
+            assert!(
+                at + size <= lo || at >= hi,
+                "{name} covers the player lights"
+            );
+        }
+        assert_eq!(
+            hi,
+            h::RIDER_HANDLER_STATE,
+            "the lights end where the handler state starts"
+        );
+        assert_eq!(
+            h::CHEAT_FX + h::CheatFx::SIZE,
+            lo,
+            "the cheat part ends where they start"
+        );
     }
 }

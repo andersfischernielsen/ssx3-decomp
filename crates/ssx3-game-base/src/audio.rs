@@ -1102,6 +1102,82 @@ pub fn with_audio_base<R>(
     with_audio(c, audio_of(base_ptr, base_offset), f)
 }
 
+/// `audio + 0x62bc`: the first of `SsxAudio::sound_volume`'s 11 records.
+const SOUND_VOLUME_AT: u32 = 0x62bc;
+
+/// The vbase word of the audio system at `audio` at `offset` (one of [`SsxAudio`]'s five
+/// `*_VBASE` constants): the typed word when adopted, else the guest word.
+pub fn audio_vbase(c: &mut Cpu, audio: u32, offset: u32) -> u32 {
+    crate::vbase::vbase(c, audio.wrapping_add(offset))
+}
+
+ssx3_ee_rt::guest_struct! {
+    /// The four words of a `tSoundVolume` record read through a pointer that names no live
+    /// `SsxAudio`'s record (a view of the guest bytes).
+    struct VolumeBlock: 0x10 {
+        0x00 => set_volume: f32,
+        0x04 => cur_volume: f32,
+        0x08 => ducked_volume: f32,
+        0x0c => applied_volume: f32,
+    }
+}
+
+/// The index of the live audio system's `sound_volume` record `ptr` names, with the system's
+/// address (`gSSXAudio` live and `ptr` one of its 11 records), else `None`.
+fn live_volume_slot(c: &mut Cpu, ptr: u32) -> Option<(u32, usize)> {
+    let gp = c.g[ssx3_ee_rt::cpu::reg::GP][0] as u32;
+    let audio = c.bus.read32(gp.wrapping_add(GP_SSX_AUDIO as u32));
+    let rel = ptr.wrapping_sub(audio.wrapping_add(SOUND_VOLUME_AT));
+    let size = SsxAudio::SOUND_VOLUME_SIZE;
+    if audio == 0 || rel >= 11 * size || !rel.is_multiple_of(size) {
+        return None;
+    }
+    c.live_object::<SsxAudio>(audio)?;
+    Some((audio, (rel / size) as usize))
+}
+
+fn volume_from(b: &VolumeBlock) -> SoundVolume {
+    let mut bytes = [0u8; 0x10];
+    for (i, v) in [
+        b.set_volume,
+        b.cur_volume,
+        b.ducked_volume,
+        b.applied_volume,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        bytes[4 * i..4 * i + 4].copy_from_slice(&v.to_bits().to_le_bytes());
+    }
+    <SoundVolume as ssx3_ee_rt::guest_struct::GuestField>::from_le(&bytes)
+}
+
+/// Read the `mSoundVolume` record a stored pointer names: the typed `sound_volume[i]` when
+/// `gSSXAudio` is live and `ptr` is one of its 11 records, else a view of the guest bytes.
+pub fn read_volume_at<R>(c: &mut Cpu, ptr: u32, f: impl FnOnce(&SoundVolume) -> R) -> R {
+    if let Some((audio, i)) = live_volume_slot(c, ptr) {
+        return read_audio(c, audio, |a| f(&a.sound_volume[i]));
+    }
+    c.read_object::<VolumeBlock, _>(ptr, |b| f(&volume_from(b)))
+}
+
+/// Change the `mSoundVolume` record a stored pointer names (the same resolution as
+/// [`read_volume_at`]; a view is written straight back).
+pub fn with_volume_at<R>(c: &mut Cpu, ptr: u32, f: impl FnOnce(&mut SoundVolume) -> R) -> R {
+    if let Some((audio, i)) = live_volume_slot(c, ptr) {
+        return with_audio(c, audio, |a| f(&mut a.sound_volume[i]));
+    }
+    c.with_view::<VolumeBlock, _>(ptr, |b| {
+        let mut v = volume_from(b);
+        let r = f(&mut v);
+        b.set_volume = v.set_volume;
+        b.cur_volume = v.cur_volume;
+        b.ducked_volume = v.ducked_volume;
+        b.applied_volume = v.applied_volume;
+        r
+    })
+}
+
 ssx3_ee_rt::guest_record! {
     /// `tPS2SoundMemNode` (0x18): one sound-RAM allocation node.
     pub struct Ps2SoundMemNode: 0x18 {
@@ -1403,6 +1479,49 @@ mod tests {
         c.object::<SsxAudio>(AT).music_num_songs = 45;
         let n = read_audio_base(&mut c, AT + MUSIC_SYS, MUSIC_SYS, |a| a.music_num_songs);
         assert_eq!(n, 45, "the live object, not the stale bytes");
+    }
+
+    /// The three cases of `read_volume_at`/`with_volume_at`: a live system's record, a record
+    /// of a system that is not live, and a pointer elsewhere.
+    #[test]
+    fn a_volume_pointer_resolves_three_ways() {
+        use ssx3_ee_rt::cpu::reg::GP;
+        let mut c = Cpu::detached();
+        c.g[GP][0] = 0x0020_0000;
+        let rec = |i: u32| AT + SOUND_VOLUME_AT + 0x10 * i;
+        // Not live: a view of the bytes, written straight back.
+        c.bus.write32(0x0020_0000 + GP_SSX_AUDIO as u32, AT);
+        c.bus.write32(rec(2) + 0xc, 0.25f32.to_bits());
+        assert_eq!(read_volume_at(&mut c, rec(2), |v| v.applied_volume), 0.25);
+        with_volume_at(&mut c, rec(2), |v| v.cur_volume = 0.5);
+        assert_eq!(c.bus.read32(rec(2) + 4), 0.5f32.to_bits());
+        // Live: the typed record, not the stale bytes.
+        c.object::<SsxAudio>(AT).sound_volume[3].applied_volume = 0.75;
+        assert_eq!(read_volume_at(&mut c, rec(3), |v| v.applied_volume), 0.75);
+        with_volume_at(&mut c, rec(4), |v| v.set_volume = 2.0);
+        assert_eq!(
+            c.live_object::<SsxAudio>(AT).unwrap().sound_volume[4].set_volume,
+            2.0
+        );
+        // Not one of the 11 (or not aligned): a view.
+        c.bus.write32(rec(11), 7.0f32.to_bits());
+        assert_eq!(read_volume_at(&mut c, rec(11), |v| v.set_volume), 7.0);
+        c.bus.write32(rec(1) + 4, 9.0f32.to_bits());
+        assert_eq!(read_volume_at(&mut c, rec(1) + 4, |v| v.set_volume), 9.0);
+        // gSSXAudio unset: a view.
+        c.bus.write32(0x0020_0000 + GP_SSX_AUDIO as u32, 0);
+        c.bus.write32(0x30_0000, 3.0f32.to_bits());
+        assert_eq!(read_volume_at(&mut c, 0x30_0000, |v| v.set_volume), 3.0);
+    }
+
+    #[test]
+    fn the_audio_vbase_follows_the_word() {
+        let mut c = Cpu::detached();
+        c.bus.write32(AT + SsxAudio::STREAM_SYS_VBASE, 0x1111);
+        assert_eq!(audio_vbase(&mut c, AT, SsxAudio::STREAM_SYS_VBASE), 0x1111);
+        crate::vbase::adopt_vbases(&mut c, AT, &crate::vbase::audio_vbase_offsets());
+        crate::vbase::set_vbase(&mut c, AT + SsxAudio::OPTS_VBASE, 0x2222);
+        assert_eq!(audio_vbase(&mut c, AT, SsxAudio::OPTS_VBASE), 0x2222);
     }
 
     #[test]
